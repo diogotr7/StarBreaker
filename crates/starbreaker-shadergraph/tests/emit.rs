@@ -461,6 +461,16 @@ fn what_blender_has_no_node_for_is_refused_with_the_reason() {
     let tex = g.tex(read("Unbound", "wrap", 2), &[u, v], None);
     let r = g.tex_channel(tex, 0);
     assert_eq!(refusal(&g, r), Error::Unsupported("texture without a file: Unbound".into()));
+
+    // One texel with no filter: the contract has no such read.
+    let fetch = TexRead { mode: TexMode::Fetch, ..read("Unbound", "", 2) };
+    let tex = g.tex(fetch, &[u, v], None);
+    let r = g.tex_channel(tex, 0);
+    assert_eq!(refusal(&g, r), Error::Unsupported("texture Unbound is read by a texel fetch".into()));
+
+    // A float operation that the contract has no operation for has its own name.
+    let rem = g.op(ScalarOp::FRem, &[u, v]);
+    assert_eq!(refusal(&g, rem), Error::Unsupported("operation with no node: FRem".into()));
 }
 
 #[test]
