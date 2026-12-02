@@ -18,7 +18,7 @@ use std::collections::HashMap;
 
 use super::ir::{Roots, TOp, TRef, Tidy};
 use super::{Bindings, Surface};
-use crate::graph::{Graph, Kind, NodeId, Op, ScalarOp};
+use crate::graph::{Graph, Kind, NodeId, Op, ScalarOp, TexMode};
 use crate::{Error, InputClass, OpKind, ValueType};
 
 /// Three scalars of the scalar graph. `None` is a component that nobody reads
@@ -271,6 +271,9 @@ impl<'a> Pass<'a> {
         let Op::Tex(read) = &node.op else { return Err(Error::Malformed("a channel of a node that is no texture read".into())) };
         if read.coords != 2 {
             return unsupported(format!("texture {} is read with {} coordinates", read.image, read.coords));
+        }
+        if read.mode == TexMode::Fetch {
+            return unsupported(format!("texture {} is read by a texel fetch", read.image));
         }
         let Some(binding) = self.b.textures.get(&read.image) else {
             return unsupported(format!("texture with no binding: {}", read.image));
