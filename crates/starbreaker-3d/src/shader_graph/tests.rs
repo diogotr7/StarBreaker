@@ -1,0 +1,368 @@
+//! Tests of the shader graph export on synthetic material files and
+//! synthetic cache entries. Nothing here comes from the game.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use starbreaker_shadercache::{Masks, Permutation, Stage};
+
+use super::select::best_permutation;
+use super::values::{ParamDefaults, material_values, numbers};
+use crate::mtl::{MtlFile, parse_mtl};
+
+fn mtl(xml: &str) -> MtlFile {
+    parse_mtl(&crate::test_xml::encode(xml)).expect("the synthetic material file parses")
+}
+
+const LAYER: &str = r#"<Material Name="paint_a" Shader="Layer" StringGenMask="%DETAIL" Diffuse="0.5,0.25,1" Specular="0.04,0.04,0.04" Shininess="128">
+  <PublicParams LayerTiling="4" DetailBump="0.5"/>
+</Material>"#;
+
+const HULL: &str = r#"<Material Name="hull" Shader="HardSurface" StringGenMask="%WEAR_LAYER%VERTCOLORS">
+  <PublicParams WearBlendBase="0.25" Offset="1,2,3,4" Label="not a number"/>
+  <MatLayers>
+    <Layer Name="Primary" Path="layers/paint_a.mtl" TintColor="1,0.5,0.25" PaletteTint="2" GlossMult="0.5" UVTiling="2"/>
+  </MatLayers>
+</Material>"#;
+
+/// Defaults by family, as the decoded shader source would give them.
+struct Defaults;
+
+impl ParamDefaults for Defaults {
+    fn defaults(&self, family: &str, flags: &BTreeSet<String>) -> BTreeMap<String, Vec<f32>> {
+        match family {
+            "HardSurface" => BTreeMap::from([
+                ("WearBlendBase".to_owned(), vec![0.0]),
+                ("MacroTiling".to_owned(), vec![1.0]),
+                // A default that the material's flags select.
+                ("WearScale".to_owned(), vec![if flags.contains("WEAR_LAYER") { 2.0 } else { 9.0 }]),
+            ]),
+            "Layer" => BTreeMap::from([
+                ("LayerTiling".to_owned(), vec![1.0]),
+                ("DetailTiling".to_owned(), vec![if flags.contains("DETAIL") { 8.0 } else { 1.0 }]),
+            ]),
+            _ => BTreeMap::new(),
+        }
+    }
+}
+
+fn hull() -> crate::mtl::SubMaterial {
+    let layer = mtl(LAYER);
+    let mut hull = mtl(HULL);
+    let mut sub = hull.materials.remove(0);
+    sub.layers[0].resolved_material = Some(layer.materials[0].resolved_layer_material());
+    sub
+}
+
+#[test]
+fn numbers_are_read_from_the_text_of_an_attribute() {
+    assert_eq!(numbers("0.25"), Some(vec![0.25]));
+    assert_eq!(numbers("1, 0.5,0"), Some(vec![1.0, 0.5, 0.0]));
+    assert_eq!(numbers("metal_dense"), None);
+    assert_eq!(numbers(""), None);
+    assert_eq!(numbers("1,,2"), None);
+}
+
+#[test]
+fn public_parameters_take_the_material_value_then_the_shader_default() {
+    let v = material_values(&hull(), &Defaults, true);
+    assert_eq!(v.params["WearBlendBase"], [0.25]);
+    assert_eq!(v.params["MacroTiling"], [1.0]);
+    assert_eq!(v.params["WearScale"], [2.0]);
+    assert_eq!(v.params["Offset"], [1.0, 2.0, 3.0, 4.0]);
+    assert!(!v.params.contains_key("Label"));
+    assert!(v.has_palette);
+}
+
+#[test]
+fn a_layer_gives_its_own_attributes_and_those_of_its_material() {
+    let v = material_values(&hull(), &Defaults, false);
+    let primary = &v.layers["Primary"].sources;
+    assert_eq!(primary["layer.TintColor"], [1.0, 0.5, 0.25]);
+    assert_eq!(primary["layer.PaletteTint"], [2.0]);
+    assert_eq!(primary["layer.GlossMult"], [0.5]);
+    assert_eq!(primary["material.Diffuse"], [0.5, 0.25, 1.0]);
+    assert_eq!(primary["material.Shininess"], [128.0]);
+    // From the layer's material file, then from the default of its shader
+    // with the flags of that file.
+    assert_eq!(primary["param.LayerTiling"], [4.0]);
+    assert_eq!(primary["param.DetailTiling"], [8.0]);
+    assert_eq!(primary["param.DetailBump"], [0.5]);
+    // An attribute that the layer entry does not have is not invented.
+    assert!(!primary.contains_key("layer.WearTint"));
+    assert!(!v.has_palette);
+}
+
+#[test]
+fn a_layer_with_no_material_file_gives_only_its_own_attributes() {
+    let mut sub = hull();
+    sub.layers[0].resolved_material = None;
+    let v = material_values(&sub, &Defaults, false);
+    let primary = &v.layers["Primary"].sources;
+    assert!(primary.contains_key("layer.UVTiling"));
+    assert!(!primary.keys().any(|k| k.starts_with("material.") || k.starts_with("param.")));
+}
+
+fn perm(entry: &str, gl: u64, rt: Option<u64>, mdv: Option<u64>) -> Permutation {
+    Permutation {
+        path: format!("Demo@{entry}({gl:x})({rt:?})({mdv:?})"),
+        shader: "Demo".to_owned(),
+        entry: entry.to_owned(),
+        stage: Stage::Pixel,
+        api: "Vulkan".to_owned(),
+        masks: Masks { gl: Some(gl), rt, mdv },
+    }
+}
+
+#[test]
+fn the_shader_with_the_nearest_flags_and_no_runtime_flag_is_chosen() {
+    let perms = [
+        perm("DemoZPassPS", 0b0111, Some(0), None),
+        perm("DemoZPassPS", 0b0101, Some(4), None),
+        perm("DemoZPassPS", 0b0101, Some(0), Some(2)),
+        perm("DemoZPassPS", 0b0101, Some(0), None),
+        perm("DemoZPassPS", 0b0001, Some(0), None),
+        // Another pass with exactly the wanted flags.
+        perm("DemoShadowPS", 0b0101, Some(0), None),
+    ];
+    let best = best_permutation(perms.iter(), "Demo", "DemoZPassPS", 0b0101).unwrap();
+    assert_eq!(best.path, perms[3].path);
+    // No exact fit: fewest missing flags first, then fewest extra.
+    let best = best_permutation(perms.iter(), "Demo", "DemoZPassPS", 0b1101).unwrap();
+    assert_eq!(best.path, perms[3].path);
+    assert!(best_permutation(perms.iter(), "Demo", "DemoForwardPS", 1).is_none());
+    assert!(best_permutation(perms.iter(), "Other", "DemoZPassPS", 1).is_none());
+}
+
+// ---- textures ----------------------------------------------------------------
+
+use starbreaker_shadergraph::binding::Table;
+use starbreaker_shadergraph::emit::Channel;
+use starbreaker_shadergraph::{Encoding, InputClass};
+
+use super::textures::{DdsInfo, material_textures, volume_atlas};
+
+const TEXTURE_TABLE: &str = r#"{
+  "family": "Demo", "gbuffer_entry": "DemoPS", "material_block": "MAT.", "stage_input_prefix": "in.",
+  "view_prefixes": [], "layer_words": {}, "palette": {"entries_prefix": "PAL[", "words": {}},
+  "instance_words": {}, "instance_floats": {}, "instance_textures": {},
+  "layer_textures": {
+    "Colour": {"slot": "TexSlot1"},
+    "Normal": {"slot": "TexSlot2"},
+    "Gloss": {"slot": "TexSlot2", "attached": true},
+    "Mask": {"slot": "TexSlot8", "absent": {"channels": [1.0, 1.0, 1.0, 1.0], "assumed": "assumed: a test"}},
+    "Height": {"slot": "TexSlot3"}
+  },
+  "material_textures": {"MacroMap": {"slot": "TexSlot1"}},
+  "engine_textures": {},
+  "clamp_samplers": [],
+  "lighting_models": {}
+}"#;
+
+fn slot(slot: &str, role: &str, source: &str, export: Option<&str>) -> serde_json::Value {
+    serde_json::json!({"slot": slot, "role": role, "is_virtual": source.starts_with('$'),
+                       "source_path": source, "export_path": export})
+}
+
+/// A normal map slot whose exported image has the gloss in its alpha.
+fn normal_slot(with_gloss: bool) -> serde_json::Value {
+    let mut s = slot("TexSlot2", "normal_gloss", "tex/paint_ddna.tif", Some("Data/tex/paint_ddna_TEX0.png"));
+    if with_gloss {
+        s["alpha_semantic"] = "smoothness".into();
+    }
+    s
+}
+
+fn record() -> serde_json::Value {
+    record_with(normal_slot(true))
+}
+
+fn record_with(normal: serde_json::Value) -> serde_json::Value {
+    serde_json::json!({
+        "texture_slots": [slot("TexSlot1", "base_color", "tex/macro.tif", Some("Data/tex/macro_TEX0.png"))],
+        "layer_manifest": [{
+            "name": "Base",
+            "texture_slots": [
+                slot("TexSlot1", "base_color", "tex/paint_diff.tif", Some("Data/tex/paint_diff_TEX0.png")),
+                normal,
+                slot("TexSlot3", "height", "$Virtual", None),
+            ],
+        }],
+    })
+}
+
+fn info(path: &str) -> Option<DdsInfo> {
+    Some(DdsInfo { srgb: path.contains("diff"), signed: path.contains("ddna") })
+}
+
+#[test]
+fn the_textures_of_a_material_come_from_the_slots_of_its_record() {
+    let table = Table::parse(TEXTURE_TABLE).unwrap();
+    let t = material_textures(&table, &record(), &mut info);
+
+    let colour = &t.inputs["Base_Colour"];
+    assert_eq!((colour.class, colour.encoding), (InputClass::Texture, Encoding::Srgb));
+    assert_eq!(colour.channels, [Channel::Color(0), Channel::Color(1), Channel::Color(2), Channel::Alpha]);
+    assert_eq!(t.paths["Base_Colour"], "Data/tex/paint_diff_TEX0.png");
+
+    // A normal map: two signed channels. The exported image has no fourth one for it.
+    let normal = &t.inputs["Base_Normal"];
+    assert_eq!(normal.encoding, Encoding::Signed);
+    assert_eq!(normal.channels[..2], [Channel::Color(0), Channel::Color(1)]);
+    // The gloss is the image attached to the normal map: the alpha of the same file.
+    let gloss = &t.inputs["Base_Gloss"];
+    assert_eq!((gloss.encoding, gloss.channels[0]), (Encoding::Linear, Channel::Alpha));
+    assert_eq!(t.paths["Base_Gloss"], t.paths["Base_Normal"]);
+
+    let macro_map = &t.inputs["MacroMap"];
+    assert_eq!((macro_map.encoding, t.paths["MacroMap"].as_str()), (Encoding::Linear, "Data/tex/macro_TEX0.png"));
+
+    // No file in the slot: the rule's value if it has one, else nothing.
+    assert_eq!(t.constants, BTreeMap::from([("Base_Mask".to_owned(), [1.0; 4])]));
+    assert!(!t.inputs.contains_key("Base_Mask"));
+    assert!(!t.inputs.contains_key("Base_Height") && !t.constants.contains_key("Base_Height"));
+}
+
+#[test]
+fn a_texture_whose_format_is_not_known_has_no_input() {
+    let table = Table::parse(TEXTURE_TABLE).unwrap();
+    let t = material_textures(&table, &record(), &mut |_| None);
+    assert!(t.inputs.is_empty() && t.paths.is_empty());
+    // An attached image that the exported file does not have.
+    let t = material_textures(&table, &record_with(normal_slot(false)), &mut info);
+    assert!(t.inputs.contains_key("Base_Normal") && !t.inputs.contains_key("Base_Gloss"));
+}
+
+/// A synthetic volume file: 2 x 2 x 3, 24 bits, the colour masks of a
+/// blue-green-red byte order.
+fn volume_dds() -> Vec<u8> {
+    let mut d = Vec::new();
+    d.extend(b"DDS ");
+    let mut header = [0u32; 31];
+    header[0] = 124;
+    (header[2], header[3], header[5]) = (2, 2, 3); // height, width, depth
+    header[18] = 32; // pixel format: size
+    header[19] = 0x40; // RGB
+    header[21] = 24; // bits
+    (header[22], header[23], header[24]) = (0x00FF_0000, 0x0000_FF00, 0x0000_00FF);
+    for word in header {
+        d.extend(word.to_le_bytes());
+    }
+    // Each pixel: blue = slice, green = row, red = column.
+    for slice in 0..3u8 {
+        for row in 0..2u8 {
+            for column in 0..2u8 {
+                d.extend([slice, row, column]);
+            }
+        }
+    }
+    d
+}
+
+#[test]
+fn a_volume_texture_becomes_an_atlas_of_its_slices() {
+    let atlas = volume_atlas(&volume_dds()).unwrap();
+    assert_eq!((atlas.width, atlas.height, atlas.depth), (2, 2, 3));
+    // 6 x 2 pixels, RGBA. Pixel (x, y) is column x % 2 of slice x / 2.
+    assert_eq!(atlas.rgba.len(), 6 * 2 * 4);
+    for y in 0..2usize {
+        for x in 0..6usize {
+            let p = &atlas.rgba[(y * 6 + x) * 4..][..4];
+            assert_eq!(p, [(x % 2) as u8, y as u8, (x / 2) as u8, 255], "pixel {x},{y}");
+        }
+    }
+    let mut flat = volume_dds();
+    flat[4 + 5 * 4] = 1; // depth 1: not a volume
+    assert!(volume_atlas(&flat).is_err());
+    let mut compressed = volume_dds();
+    compressed[4 + 19 * 4] = 0x04; // a compressed format
+    assert!(volume_atlas(&compressed).is_err());
+}
+
+// ---- the material record, the index and the report --------------------------------
+
+use starbreaker_shadergraph::PalettePart;
+use starbreaker_shadergraph::variant::{Live, LiveClass, LiveValue};
+
+use super::record::{Index, IndexEntry, Report, input_values, request_hash};
+
+fn live(name: &str, component: Option<u8>, class: LiveClass, value: Option<f32>) -> (String, LiveValue) {
+    let live = Live { name: name.to_owned(), component, class, foldable: true };
+    (live.leaf(), LiveValue { live, value })
+}
+
+#[test]
+fn the_values_of_a_material_are_by_input_name() {
+    let palette = LiveClass::Palette { entry: 1, part: PalettePart::Gloss };
+    let inputs = BTreeMap::from([
+        live("Wear", None, LiveClass::Parameter, Some(0.0)),
+        live("Base Col", Some(0), LiveClass::PackedField, Some(0.25)),
+        // The graph does not read the second component: it is 0 in the record.
+        live("Base Col", Some(2), LiveClass::PackedField, Some(0.75)),
+        // A palette entry has no value in the record: the add-on connects it.
+        live("Palette Entry 1 Gloss", None, palette, None),
+    ]);
+    let values = input_values(&inputs);
+    assert_eq!(values, serde_json::json!({"Wear": 0.0, "Base Col": [0.25, 0.0, 0.75]}));
+}
+
+#[test]
+fn the_request_of_a_material_changes_with_what_the_graph_depends_on() {
+    let record = serde_json::json!({"submaterial_name": "hull", "public_params": {"Wear": 0.5}});
+    let base = request_hash(&record, "spirv", "context");
+    assert_eq!(base, request_hash(&record.clone(), "spirv", "context"));
+    let mut other = record.clone();
+    other["public_params"]["Wear"] = 0.25.into();
+    assert_ne!(base, request_hash(&other, "spirv", "context"));
+    assert_ne!(base, request_hash(&record, "other spirv", "context"));
+    assert_ne!(base, request_hash(&record, "spirv", "other context"));
+}
+
+#[test]
+fn the_index_keeps_the_result_of_each_request() {
+    let mut index = Index::default();
+    let graph = serde_json::json!({"variant_key": "abc", "values": {"Wear": 0.0}, "textures": {}});
+    let entry = IndexEntry::Graph { graph, assumed: vec!["Wear_Detail".into()] };
+    index.entries.insert("request 1".into(), entry.clone());
+    index.entries.insert("request 2".into(), IndexEntry::Refused { reason: "texture without a file: X".into() });
+    let text = serde_json::to_string(&index.to_json()).unwrap();
+    let back = Index::parse(text.as_bytes());
+    assert_eq!(back.entries["request 1"], entry);
+    assert_eq!(back.entries["request 2"], IndexEntry::Refused { reason: "texture without a file: X".into() });
+    // A file of another version, or one that is not an index, is an empty index.
+    assert!(Index::parse(br#"{"version": 1, "entries": {"a": {"reason": "b"}}}"#).entries.is_empty());
+    assert!(Index::parse(br#"{"version": 99, "entries": {"a": {"reason": "b"}}}"#).entries.is_empty());
+    assert!(Index::parse(b"not json").entries.is_empty());
+}
+
+#[test]
+fn the_report_counts_each_family_and_lists_each_reason() {
+    let mut report = Report::default();
+    let assumed = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+    report.translated("HardSurface", "key 1", false, &[]);
+    report.translated("HardSurface", "key 1", true, &assumed(&["Wear_Detail"]));
+    report.translated("HardSurface", "key 2", false, &assumed(&["Wear_Detail", "Primary_Blend"]));
+    report.refused("HardSurface", "hull.mtl: Glow", "texture without a file: X", false);
+    report.refused("Illum", "hull.mtl: Trim", "no binding table for the family Illum", false);
+    report.refused("Illum", "hull.mtl: Decal", "no binding table for the family Illum", true);
+    report.graphs_translated = 2;
+    let json = report.to_json();
+    assert_eq!(json["version"], 2);
+    assert_eq!(json["graphs_translated"], 2);
+    let hard = &json["families"]["HardSurface"];
+    assert_eq!((hard["materials"].as_u64(), hard["translated"].as_u64()), (Some(4), Some(3)));
+    assert_eq!((hard["variants"].as_u64(), hard["from_cache"].as_u64()), (Some(2), Some(1)));
+    assert_eq!(hard["not_translated"]["texture without a file: X"], serde_json::json!(["hull.mtl: Glow"]));
+    // Materials whose graph uses an assumed value of the binding table.
+    assert_eq!(hard["assumed_values"], serde_json::json!({"materials": 2, "textures": {"Primary_Blend": 1, "Wear_Detail": 2}}));
+    let illum = &json["families"]["Illum"];
+    assert_eq!((illum["materials"].as_u64(), illum["translated"].as_u64()), (Some(2), Some(0)));
+    assert_eq!(illum["from_cache"].as_u64(), Some(1));
+    assert_eq!(
+        illum["not_translated"]["no binding table for the family Illum"],
+        serde_json::json!(["hull.mtl: Trim", "hull.mtl: Decal"])
+    );
+    let lines = report.summary();
+    assert!(lines.iter().any(|l| l.contains("HardSurface") && l.contains("3 of 4")), "{lines:?}");
+    assert!(lines.iter().any(|l| l.contains("HardSurface") && l.contains("2 materials") && l.contains("assumed")), "{lines:?}");
+    assert_eq!(json["families"]["Illum"]["assumed_values"]["materials"], 0);
+}

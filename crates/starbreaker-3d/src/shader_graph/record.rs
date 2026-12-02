@@ -1,0 +1,179 @@
+//! What the shader graph export writes next to the graph files: the values
+//! of a material record, the index of earlier results, and the report.
+//!
+//! - [`input_values`]: the `values` of a material's `shader_graph` record.
+//! - [`request_hash`] and [`Index`]: the result of each material by what it
+//!   depends on, kept in `Data/ShaderGraphs/index.json`. A later export to
+//!   the same root takes the result from there and translates nothing.
+//! - [`Report`]: for each family, how many materials have a graph, and the
+//!   reason for each one that has none.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use sha2::{Digest, Sha256};
+use starbreaker_shadergraph::variant::{LiveClass, LiveValue};
+
+/// The value of each `parameter` and `packed_field` input: a number, or
+/// three numbers for a vector input. A component that the graph does not
+/// read is 0. A palette entry has no value here.
+pub(crate) fn input_values(live: &BTreeMap<String, LiveValue>) -> serde_json::Value {
+    let mut floats: BTreeMap<&str, f32> = BTreeMap::new();
+    let mut vectors: BTreeMap<&str, [f32; 3]> = BTreeMap::new();
+    for l in live.values() {
+        let (LiveClass::Parameter | LiveClass::PackedField, Some(value)) = (l.live.class, l.value) else { continue };
+        match l.live.component {
+            Some(c) => vectors.entry(l.live.name.as_str()).or_default()[c as usize % 3] = value,
+            None => drop(floats.insert(l.live.name.as_str(), value)),
+        }
+    }
+    let mut out = serde_json::Map::new();
+    out.extend(floats.into_iter().map(|(name, v)| (name.to_owned(), serde_json::json!(v))));
+    out.extend(vectors.into_iter().map(|(name, v)| (name.to_owned(), serde_json::json!(v))));
+    serde_json::Value::Object(out)
+}
+
+/// The key of one material in the index: its sidecar record (all values and
+/// texture paths of the material), its compiled shader, and `context`
+/// (versions, binding table, pixel input binding).
+pub(crate) fn request_hash(record: &serde_json::Value, spirv_hash: &str, context: &str) -> String {
+    let mut h = Sha256::new();
+    h.update(serde_json::to_vec(record).unwrap_or_default());
+    h.update([0]);
+    h.update(spirv_hash);
+    h.update([0]);
+    h.update(context);
+    h.finalize()[..16].iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The result of one request.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(untagged)]
+pub(crate) enum IndexEntry {
+    Refused { reason: String },
+    Graph {
+        /// The `shader_graph` record of the material.
+        graph: serde_json::Value,
+        /// The textures with no file for which the graph has the assumed
+        /// value of the binding table.
+        assumed: Vec<String>,
+    },
+}
+
+/// `Data/ShaderGraphs/index.json`: request to result.
+#[derive(Debug, Default, PartialEq)]
+pub(crate) struct Index {
+    pub entries: BTreeMap<String, IndexEntry>,
+}
+
+const INDEX_VERSION: u64 = 2;
+
+impl Index {
+    /// The index in `bytes`. A file that is not an index of this version is
+    /// an empty index: all materials are then translated again.
+    pub(crate) fn parse(bytes: &[u8]) -> Self {
+        #[derive(serde::Deserialize)]
+        struct File {
+            version: u64,
+            entries: BTreeMap<String, IndexEntry>,
+        }
+        match serde_json::from_slice::<File>(bytes) {
+            Ok(file) if file.version == INDEX_VERSION => Index { entries: file.entries },
+            _ => Index::default(),
+        }
+    }
+
+    pub(crate) fn to_json(&self) -> serde_json::Value {
+        serde_json::json!({"version": INDEX_VERSION, "entries": self.entries})
+    }
+}
+
+#[derive(Debug, Default)]
+struct FamilyReport {
+    materials: usize,
+    translated: usize,
+    from_cache: usize,
+    variants: BTreeSet<String>,
+    /// Materials whose graph has an assumed value, and for each texture
+    /// with no file how many materials use its assumed value.
+    assumed_materials: usize,
+    assumed_textures: BTreeMap<String, usize>,
+    not_translated: BTreeMap<String, Vec<String>>,
+}
+
+/// The report of one export.
+#[derive(Debug, Default)]
+pub(crate) struct Report {
+    families: BTreeMap<String, FamilyReport>,
+    /// Graph files that this export translated and wrote.
+    pub graphs_translated: usize,
+}
+
+impl Report {
+    /// A material that has a graph. `cached`: the result is from the index.
+    /// `assumed`: the textures with no file for which the graph has the
+    /// assumed value of the binding table.
+    pub(crate) fn translated(&mut self, family: &str, variant_key: &str, cached: bool, assumed: &[String]) {
+        let f = self.families.entry(family.to_owned()).or_default();
+        f.materials += 1;
+        f.translated += 1;
+        f.from_cache += cached as usize;
+        f.variants.insert(variant_key.to_owned());
+        f.assumed_materials += !assumed.is_empty() as usize;
+        for texture in assumed {
+            *f.assumed_textures.entry(texture.clone()).or_default() += 1;
+        }
+    }
+
+    /// A material that has no graph, with the reason.
+    pub(crate) fn refused(&mut self, family: &str, material: &str, reason: &str, cached: bool) {
+        let f = self.families.entry(family.to_owned()).or_default();
+        f.materials += 1;
+        f.from_cache += cached as usize;
+        f.not_translated.entry(reason.to_owned()).or_default().push(material.to_owned());
+    }
+
+    pub(crate) fn to_json(&self) -> serde_json::Value {
+        let families: serde_json::Map<String, serde_json::Value> = self
+            .families
+            .iter()
+            .map(|(name, f)| {
+                let family = serde_json::json!({
+                    "materials": f.materials,
+                    "translated": f.translated,
+                    "variants": f.variants.len(),
+                    "from_cache": f.from_cache,
+                    "assumed_values": {"materials": f.assumed_materials, "textures": f.assumed_textures},
+                    "not_translated": f.not_translated,
+                });
+                (name.clone(), family)
+            })
+            .collect();
+        serde_json::json!({"version": 2, "graphs_translated": self.graphs_translated, "families": families})
+    }
+
+    /// The report as lines for the log.
+    pub(crate) fn summary(&self) -> Vec<String> {
+        let mut lines = vec![format!("shader graphs: {} graph files translated in this export", self.graphs_translated)];
+        for (name, f) in &self.families {
+            lines.push(format!(
+                "shader graphs: {name}: {} of {} materials have a graph, {} variants, {} from the index",
+                f.translated,
+                f.materials,
+                f.variants.len(),
+                f.from_cache
+            ));
+            if f.assumed_materials > 0 {
+                let textures: Vec<String> = f.assumed_textures.iter().map(|(t, n)| format!("{t} {n}")).collect();
+                lines.push(format!(
+                    "shader graphs: {name}: {} materials use an assumed value for a texture with no file ({})",
+                    f.assumed_materials,
+                    textures.join(", ")
+                ));
+            }
+            for (reason, materials) in &f.not_translated {
+                lines.push(format!("shader graphs: {name}: no graph for {} materials: {reason}", materials.len()));
+            }
+        }
+        lines
+    }
+}

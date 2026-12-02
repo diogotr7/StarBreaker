@@ -1,0 +1,284 @@
+//! The binding table: the values of one material by the leaf names of its
+//! shader.
+//!
+//! The table of each test is invented (family `Demo`). The last test reads
+//! the tables that the crate ships and checks their shape only.
+
+use std::collections::BTreeMap;
+
+use starbreaker_shadergraph::binding::{LayerValues, MaterialValues, MeshSource, Table, TableBinding, tables};
+use starbreaker_shadergraph::graph::{Graph, Kind, ScalarOp};
+use starbreaker_shadergraph::variant::{Binding, LiveClass, Unpack, specialize};
+use starbreaker_shadergraph::{MeshAttribute, PalettePart};
+
+const DEMO: &str = r#"{
+  "family": "Demo",
+  "gbuffer_entry": "DemoPS",
+  "material_block": "MAT.",
+  "stage_input_prefix": "in.",
+  "view_prefixes": ["VIEW."],
+  "layer_words": {
+    "ColRGB_Extra": [
+      {"name": "Col", "component": 0, "shift": 24, "width": 8, "encode": "unorm_sqrt", "factors": ["material.Colour.0", "layer.Tint.0"]},
+      {"name": "Col", "component": 1, "shift": 16, "width": 8, "encode": "unorm_sqrt", "factors": ["material.Colour.1", "layer.Tint.1"]},
+      {"name": "Col", "component": 2, "shift": 8, "width": 8, "encode": "unorm_sqrt", "factors": ["material.Colour.2", "layer.Tint.2"]},
+      {"name": "Extra", "shift": 0, "width": 8, "encode": "unorm", "factors": ["param.Extra"]}
+    ],
+    "Scale_Shine": [
+      {"name": "Scale", "shift": 16, "width": 16, "encode": "half", "factors": ["param.Scale", "layer.Tiling"]},
+      {"name": "Shine", "shift": 8, "width": 8, "encode": "unorm", "factors": ["material.Shine"], "divide": 255},
+      {"name": "Model", "shift": 0, "width": 8, "encode": "uint", "factors": ["param.Model"]}
+    ],
+    "Flags": [
+      {"name": "Index", "shift": 0, "width": 2, "encode": "uint", "factors": ["layer.Index"]},
+      {"name": "Tinted", "shift": 2, "width": 1, "encode": "nonzero", "factors": ["layer.Index"]}
+    ]
+  },
+  "palette": {
+    "entries_prefix": "PAL[*].Entries[",
+    "words": {
+      "R_G": [
+        {"part": "diffuse", "component": 0, "shift": 16, "width": 16},
+        {"part": "diffuse", "component": 1, "shift": 0, "width": 16}
+      ],
+      "B_Gloss": [
+        {"part": "diffuse", "component": 2, "shift": 16, "width": 16},
+        {"part": "gloss", "shift": 0, "width": 16}
+      ]
+    }
+  },
+  "instance_words": {
+    "INST.state": {
+      "word": 0,
+      "fields": [
+        {"name": "Instance Wear", "shift": 0, "width": 8, "fold": false},
+        {"name": "Instance Damage", "shift": 16, "width": 8}
+      ]
+    },
+    "INST.paletteIndex": {"word": "has_palette"}
+  },
+  "instance_floats": {
+    "Instance Dirt": 0.0,
+    "INST.scale": 1.0
+  },
+  "instance_textures": {"DamageTex": [0.0, 0.0, 0.0, 0.0]},
+  "layer_textures": {},
+  "material_textures": {},
+  "engine_textures": {},
+  "clamp_samplers": [],
+  "lighting_models": {"0": "standard"}
+}"#;
+
+fn demo() -> Table {
+    Table::parse(DEMO).expect("the demo table parses")
+}
+
+fn material() -> MaterialValues {
+    let layer = LayerValues {
+        sources: BTreeMap::from([
+            ("material.Colour".to_owned(), vec![0.25, 1.0, 0.0]),
+            ("layer.Tint".to_owned(), vec![1.0, 0.25, 1.0]),
+            ("param.Extra".to_owned(), vec![0.5]),
+            ("param.Scale".to_owned(), vec![2.0]),
+            ("layer.Tiling".to_owned(), vec![0.75]),
+            ("material.Shine".to_owned(), vec![51.0]),
+            ("param.Model".to_owned(), vec![3.0]),
+            ("layer.Index".to_owned(), vec![2.0]),
+        ]),
+    };
+    MaterialValues {
+        params: BTreeMap::from([
+            ("Blend".to_owned(), vec![0.5]),
+            ("Offset".to_owned(), vec![1.0, 2.0, 3.0, 4.0]),
+            ("UseMask".to_owned(), vec![1.0]),
+        ]),
+        layers: BTreeMap::from([("Base".to_owned(), layer)]),
+        has_palette: true,
+        mesh: BTreeMap::from([
+            ("in.TEXCOORD0.x".to_owned(), MeshSource::Attribute { attribute: MeshAttribute::Uv, component: 0 }),
+            ("in.TEXCOORD0.w".to_owned(), MeshSource::Constant(1.0)),
+            ("in.DIRT".to_owned(), MeshSource::Instance("Instance Dirt".to_owned())),
+        ]),
+        ..MaterialValues::default()
+    }
+}
+
+#[test]
+fn a_layer_word_is_packed_from_the_rules_of_its_fields() {
+    let (table, m) = (demo(), material());
+    let b = TableBinding::new(&table, &m);
+    // sqrt(0.25 * 1) = 0.5 -> 128; sqrt(1 * 0.25) -> 128; 0 -> 0; 0.5 -> 128.
+    assert_eq!(b.value(Kind::I, "MAT.Base.ColRGB_Extra"), Some(0x8080_0080));
+    // half(2 * 0.75 = 1.5) = 0x3E00; 51 / 255 = 0.2 -> 51; model 3.
+    assert_eq!(b.value(Kind::I, "MAT.Base.Scale_Shine"), Some(0x3E00_3303));
+    // index 2, and the "tinted" bit.
+    assert_eq!(b.value(Kind::I, "MAT.Base.Flags"), Some(0b110));
+}
+
+#[test]
+fn a_word_with_a_source_that_the_material_does_not_have_has_no_value() {
+    let (table, mut m) = (demo(), material());
+    m.layers.get_mut("Base").unwrap().sources.remove("param.Extra");
+    let b = TableBinding::new(&table, &m);
+    assert_eq!(b.value(Kind::I, "MAT.Base.ColRGB_Extra"), None);
+    assert_eq!(b.value(Kind::I, "MAT.Base.Flags"), Some(0b110));
+    // A layer that the material does not have, and a word with no rule.
+    assert_eq!(b.value(Kind::I, "MAT.Other.Flags"), None);
+    assert_eq!(b.value(Kind::I, "MAT.Base.NoSuchWord"), None);
+}
+
+#[test]
+fn public_parameters_are_read_by_name_and_component() {
+    let (table, m) = (demo(), material());
+    let b = TableBinding::new(&table, &m);
+    assert_eq!(b.value(Kind::F, "MAT.Blend"), Some(0.5f32.to_bits()));
+    assert_eq!(b.value(Kind::F, "MAT.Offset.y"), Some(2.0f32.to_bits()));
+    assert_eq!(b.value(Kind::F, "MAT.Offset.w"), Some(4.0f32.to_bits()));
+    assert_eq!(b.value(Kind::B, "MAT.UseMask"), Some(1));
+    assert_eq!(b.value(Kind::F, "MAT.Missing"), None);
+
+    let blend = b.live("MAT.Blend", None, Unpack::Float).unwrap();
+    assert_eq!((blend.name.as_str(), blend.component, blend.class), ("Blend", None, LiveClass::Parameter));
+    let y = b.live("MAT.Offset.y", None, Unpack::Float).unwrap();
+    assert_eq!((y.name.as_str(), y.component), ("Offset", Some(1)));
+    let w = b.live("MAT.Offset.w", None, Unpack::Float).unwrap();
+    assert_eq!((w.name.as_str(), w.component), ("Offset W", None));
+}
+
+#[test]
+fn a_packed_field_gets_the_name_of_its_rule() {
+    let (table, m) = (demo(), material());
+    let b = TableBinding::new(&table, &m);
+    let green = b.live("MAT.Base.ColRGB_Extra", Some((16, 8)), Unpack::Unorm).unwrap();
+    assert_eq!((green.name.as_str(), green.component), ("Base Col", Some(1)));
+    assert_eq!((green.class, green.foldable), (LiveClass::PackedField, true));
+    let scale = b.live("MAT.Base.Scale_Shine", Some((16, 16)), Unpack::Half).unwrap();
+    assert_eq!((scale.name.as_str(), scale.component), ("Base Scale", None));
+    // The shader reads bits that no rule describes: the table is not for this shader.
+    let err = b.live("MAT.Base.Scale_Shine", Some((0, 16)), Unpack::Half).unwrap_err();
+    assert_eq!(err, "packed field without a rule: MAT.Base.Scale_Shine[0:16]");
+}
+
+#[test]
+fn palette_and_instance_values() {
+    let (table, mut m) = (demo(), material());
+    let b = TableBinding::new(&table, &m);
+    // The palette has no value in the material: the add-on connects it.
+    assert_eq!(b.value(Kind::I, "PAL[*].Entries[1].R_G"), None);
+    let green = b.live("PAL[*].Entries[1].R_G", Some((0, 16)), Unpack::Half).unwrap();
+    assert_eq!(green.name, "Palette Entry 2 Diffuse");
+    assert_eq!(green.component, Some(1));
+    assert_eq!(green.class, LiveClass::Palette { entry: 2, part: PalettePart::Diffuse });
+    assert!(!green.foldable);
+    let gloss = b.live("PAL[*].Entries[0].B_Gloss", Some((0, 16)), Unpack::Half).unwrap();
+    assert_eq!((gloss.name.as_str(), gloss.component), ("Palette Entry 1 Gloss", None));
+
+    assert_eq!(b.value(Kind::I, "INST.state"), Some(0));
+    let wear = b.live("INST.state", Some((0, 8)), Unpack::Unorm).unwrap();
+    assert_eq!((wear.name.as_str(), wear.foldable, wear.class), ("Instance Wear", false, LiveClass::Parameter));
+    assert!(b.live("INST.state", Some((16, 8)), Unpack::Unorm).unwrap().foldable);
+    assert_eq!(b.value(Kind::I, "INST.paletteIndex"), Some(1));
+    assert_eq!(b.value(Kind::F, "INST.scale"), Some(1.0f32.to_bits()));
+    assert_eq!(b.constant_texture("DamageTex"), Some([0.0; 4]));
+    assert_eq!(b.constant_texture("Other"), None);
+
+    m.has_palette = false;
+    assert_eq!(TableBinding::new(&table, &m).value(Kind::I, "INST.paletteIndex"), Some(0));
+}
+
+#[test]
+fn stage_inputs_come_from_the_mesh_binding() {
+    let (table, m) = (demo(), material());
+    let b = TableBinding::new(&table, &m);
+    assert!(b.external("in.TEXCOORD0.x"));
+    assert!(b.external("VIEW.sun.x"));
+    assert!(!b.external("MAT.Blend"));
+    // A component that the vertex shader sets to a constant.
+    assert!(!b.external("in.TEXCOORD0.w"));
+    assert_eq!(b.constant("in.TEXCOORD0.w"), Some(1.0));
+    // A value that the vertex shader makes from data of the instance.
+    assert!(!b.external("in.DIRT"));
+    assert_eq!(b.value(Kind::F, "in.DIRT"), Some(0.0f32.to_bits()));
+    assert_eq!(b.live("in.DIRT", None, Unpack::Float).unwrap().name, "Instance Dirt");
+    // A stage input that the vertex stage did not explain stays a leaf; the
+    // writer of the graph file refuses it.
+    assert!(b.external("in.TEXCOORD7.x"));
+}
+
+/// `half(word >> 16) * mesh u + (index == 2 ? wear : 0)`
+#[test]
+fn the_table_binding_drives_a_variant() {
+    let mut g = Graph::new();
+    let word = g.leaf(Kind::I, "MAT.Base.Scale_Shine");
+    let sixteen = g.int(16);
+    let top = g.op(ScalarOp::Shr, &[word, sixteen]);
+    let scale = g.op(ScalarOp::Half, &[top]);
+    let u = g.leaf(Kind::F, "in.TEXCOORD0.x");
+    let scaled = g.op(ScalarOp::Mul, &[scale, u]);
+    let flags = g.leaf(Kind::I, "MAT.Base.Flags");
+    let (three, two) = (g.int(3), g.int(2));
+    let index = g.op(ScalarOp::BAnd, &[flags, three]);
+    let is_two = g.op(ScalarOp::IEq, &[index, two]);
+    let state = g.leaf(Kind::I, "INST.state");
+    let mask = g.int(0xFF);
+    let wear = g.op(ScalarOp::BAnd, &[state, mask]);
+    let wear = g.op(ScalarOp::U2F, &[wear]);
+    let byte = g.float(1.0 / 255.0);
+    let wear = g.op(ScalarOp::Mul, &[wear, byte]);
+    let zero = g.float(0.0);
+    let chosen = g.select(is_two, wear, zero);
+    let out = g.op(ScalarOp::Add, &[scaled, chosen]);
+
+    let (table, m) = (demo(), material());
+    let v = specialize(&g, &[out], &TableBinding::new(&table, &m)).unwrap();
+    assert_eq!(v.structural, BTreeMap::from([("MAT.Base.Flags[0:2]".to_owned(), 2)]));
+    let live: Vec<(&str, Option<f32>)> = v.live.iter().map(|(k, l)| (k.as_str(), l.value)).collect();
+    assert_eq!(live, [("live:Base Scale", Some(1.5)), ("live:Instance Wear", Some(0.0))]);
+}
+
+#[test]
+fn a_table_with_a_defect_is_refused() {
+    let overlap = DEMO.replace(r#""name": "Model", "shift": 0, "width": 8"#, r#""name": "Model", "shift": 4, "width": 8"#);
+    let err = Table::parse(&overlap).unwrap_err();
+    assert!(err.contains("Scale_Shine") && err.contains("overlap"), "{err}");
+    let wide = DEMO.replace(r#""shift": 16, "width": 16, "encode": "half""#, r#""shift": 24, "width": 16, "encode": "half""#);
+    assert!(Table::parse(&wide).unwrap_err().contains("Scale_Shine"));
+    let unknown = DEMO.replace(r#""family": "Demo","#, r#""family": "Demo", "extra": 1,"#);
+    assert!(Table::parse(&unknown).is_err());
+}
+
+#[test]
+fn the_shipped_tables_parse() {
+    let all = tables().expect("the shipped tables parse");
+    assert!(all.iter().any(|t| t.family == "HardSurface"));
+    for t in &all {
+        assert!(!t.gbuffer_entry.is_empty() && !t.layer_words.is_empty(), "{}", t.family);
+    }
+}
+
+/// A layer texture with no file: the table gives the channels for six of the
+/// slots. Each such value is assumed (the game data does not say which
+/// texture the game binds), so each has a note that says so and names the
+/// place in the hand-made shader that does the same thing.
+#[test]
+fn each_value_for_a_texture_with_no_file_is_marked_as_assumed() {
+    let all = tables().expect("the shipped tables parse");
+    let hard = all.iter().find(|t| t.family == "HardSurface").expect("the HardSurface table");
+    for slot in ["Diffuse", "Gloss", "Height", "Specular", "Detail", "Blend"] {
+        let absent = hard.layer_textures[slot].absent.as_ref().unwrap_or_else(|| panic!("{slot} has no value"));
+        let note = &absent.assumed;
+        assert!(note.starts_with("assumed"), "{slot}: {note}");
+        assert!(note.contains("blender_addon/") && note.contains(".py:"), "{slot}: {note}");
+    }
+    // No value for the normal map: a material that reads one with no file has no graph.
+    assert!(hard.layer_textures["Normal"].absent.is_none());
+
+    // A value with no note is not a table.
+    let with = |absent: &str| {
+        let slot = format!(r#""layer_textures": {{"Mask": {{"slot": "TexSlot8", "absent": {absent}}}}},"#);
+        Table::parse(&DEMO.replacen(r#""layer_textures": {},"#, &slot, 1))
+    };
+    assert!(with(r#"{"channels": [1.0, 1.0, 1.0, 1.0], "assumed": "assumed: a test"}"#).is_ok());
+    assert!(with("[1.0, 1.0, 1.0, 1.0]").is_err());
+    assert!(with(r#"{"channels": [1.0, 1.0, 1.0, 1.0], "assumed": ""}"#).unwrap_err().contains("assumed"));
+}

@@ -199,6 +199,9 @@ pub struct ExportOptions {
     /// accumulating in memory until the final write loop. The write loop skips
     /// paths listed in `DecomposedExport::streamed_paths`.
     pub stream_output_root: Option<std::path::PathBuf>,
+    /// Decomposed exports: translate the compiled shader of each material to
+    /// a shader graph (`docs/shader-graph-contract.md`). `None`: no graphs.
+    pub shader_graphs: Option<crate::shader_graph::ShaderGraphOptions>,
 }
 
 impl Default for ExportOptions {
@@ -225,6 +228,7 @@ impl Default for ExportOptions {
             socpak_path_filter: None,
             geometry_tag: None,
             stream_output_root: None,
+            shader_graphs: None,
         }
     }
 }

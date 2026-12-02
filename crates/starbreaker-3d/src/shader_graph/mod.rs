@@ -1,0 +1,510 @@
+//! Shader graphs in the decomposed export: the compiled shader of each
+//! material, translated to a graph file that the Blender add-on makes node
+//! groups from (`docs/shader-graph-contract.md`).
+//!
+//! [`ShaderGraphs`] holds the state of one export: the shader cache, the
+//! binding tables, each compiled shader translated one time, the index of
+//! earlier results and the report.
+//!
+//! - [`ShaderGraphs::annotate_sidecar`] adds `shader_graph` to each
+//!   submaterial record of a material sidecar that has a graph, and writes
+//!   the graph file `Data/ShaderGraphs/<variant key>.json` and the engine
+//!   textures that the graph reads.
+//! - [`ShaderGraphs::finish`] writes the index and the report.
+//! - [`ShaderGraphs::variant`] is the variant of one material alone (for the
+//!   survey example).
+//!
+//! A material with no graph is not an error of the export: the report gives
+//! the reason, and the add-on uses its hand-made shader for it.
+//!
+//! Parts: `select` (the shader cache: which compiled shader a material
+//! selects, and the parameter defaults), `values` (the values of a
+//! material), `textures` (which image each texture reads), `record` (the
+//! values in the sidecar, the index, the report). The translation itself is
+//! in the crate `starbreaker-shadergraph`.
+
+pub(crate) mod record;
+pub(crate) mod select;
+pub(crate) mod textures;
+pub(crate) mod values;
+
+#[cfg(test)]
+mod tests;
+
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+
+use starbreaker_dds::{DdsFile, DxgiFormat, resolve_format};
+use starbreaker_p4k::MappedP4k;
+use starbreaker_shadergraph::binding::{MeshSource, Table, TableBinding, tables};
+use starbreaker_shadergraph::emit::{Channel, Emit, TRANSLATOR_VERSION, TextureInput, emit};
+use starbreaker_shadergraph::graph::{Graph, NodeId, Op};
+use starbreaker_shadergraph::tidy::surface::{Targets, decode, lighting_models};
+use starbreaker_shadergraph::variant::{VARIANT_VERSION, Variant, specialize};
+use starbreaker_shadergraph::{CONTRACT_VERSION, Encoding, InputClass, Module, translate};
+
+use crate::decomposed::OutputFiles;
+use crate::mtl::{MtlFile, ShaderFamily, SubMaterial};
+use crate::pipeline::{P4kSiblingReader, datacore_path_to_p4k};
+use record::{Index, IndexEntry, Report, input_values, request_hash};
+use textures::{DdsInfo, material_textures, volume_atlas};
+
+/// The directory of the graph files and of the index, from the export root.
+pub const GRAPH_DIR: &str = "Data/ShaderGraphs";
+/// The field of a submaterial record that connects the material to its graph.
+pub const SIDECAR_FIELD: &str = "shader_graph";
+/// The report of an export, in its package directory.
+pub const REPORT_FILE: &str = "shader_graphs.json";
+
+/// What each pixel input of one compiled pixel shader is: leaf name to the
+/// source. The key of [`MeshBindings`] is the SHA-256 of the SPIR-V, in hex.
+pub type MeshBinding = BTreeMap<String, MeshSource>;
+pub type MeshBindings = BTreeMap<String, MeshBinding>;
+
+/// The shader graph options of an export.
+#[derive(Debug, Clone, Default, serde::Serialize)]
+pub struct ShaderGraphOptions {
+    /// A file that says what the pixel inputs of each compiled pixel shader
+    /// are: JSON, SHA-256 of the SPIR-V (hex) to leaf name to the source
+    /// (`{"attribute": "uv", "component": 0}`, `{"constant": 1.0}` or
+    /// `{"instance": "<name>"}`). With no file, no pixel input has a binding,
+    /// and the report names the first one of each material.
+    ///
+    /// This is here until the export reads the bindings from the vertex
+    /// shaders itself.
+    pub mesh_bindings: Option<PathBuf>,
+}
+
+/// A material file of the game data, with the material of each layer, as
+/// the export reads it. `path` is the path that a mesh or a paint names.
+pub fn load_material_file(p4k: &MappedP4k, path: &str) -> Option<MtlFile> {
+    crate::pipeline::try_load_mtl(p4k, &datacore_path_to_p4k(path))
+}
+
+/// One compiled shader as a scalar graph: the three G-buffer targets (four
+/// scalars each) and the discard condition are the roots.
+struct Translated {
+    graph: Graph,
+    roots: Vec<NodeId>,
+}
+
+/// The variant of one material, and what it was made from.
+pub struct MaterialVariant {
+    pub variant: Variant,
+    /// SHA-256 of the SPIR-V, in hex.
+    pub spirv_hash: String,
+    pub family: String,
+}
+
+/// An engine texture in the export.
+#[derive(Clone)]
+struct EngineTexture {
+    path: String,
+    encoding: Encoding,
+    /// Width and height of the texture (of one slice for a volume).
+    size: [u32; 2],
+    /// Depth of a volume texture.
+    depth: Option<u32>,
+}
+
+/// The shader graph state of one export.
+pub struct ShaderGraphs {
+    source: select::ShaderSource,
+    tables: Rc<Vec<Table>>,
+    mesh: MeshBindings,
+    translated: HashMap<String, Rc<Result<Translated, String>>>,
+    /// The export root on disk, if the export writes to one: graph files of
+    /// earlier exports are there.
+    root: Option<PathBuf>,
+    index: Index,
+    report: Report,
+    formats: HashMap<String, Option<DdsInfo>>,
+    engine: HashMap<String, Result<EngineTexture, String>>,
+    /// Width and height of each engine texture, by its name in the shader.
+    engine_sizes: HashMap<String, [u32; 2]>,
+    /// The time that the shader graphs took in this export.
+    elapsed: std::time::Duration,
+}
+
+/// The stack that the translator gets: it recurses one time for each nested
+/// construct of the shader.
+const TRANSLATOR_STACK: usize = 256 << 20;
+
+fn translate_spirv(spirv: &[u8]) -> Result<Translated, String> {
+    let work = || -> Result<Translated, String> {
+        let module = Module::parse(spirv).map_err(|e| e.to_string())?;
+        let t = translate(&module).map_err(|e| e.to_string())?;
+        let mut roots = Vec::new();
+        for target in 0..3 {
+            let name = format!("SV_TARGET{target}");
+            let scalars = t
+                .outputs
+                .iter()
+                .find(|(output, _)| output.rsplit('.').next() == Some(name.as_str()))
+                .map(|(_, scalars)| scalars)
+                .filter(|scalars| scalars.len() == 4)
+                .ok_or_else(|| format!("the shader does not write four values to {name}"))?;
+            roots.extend(scalars);
+        }
+        roots.push(t.discard);
+        Ok(Translated { graph: t.graph, roots })
+    };
+    std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .stack_size(TRANSLATOR_STACK)
+            .spawn_scoped(scope, work)
+            .map_err(|e| format!("translator thread: {e}"))?
+            .join()
+            .map_err(|_| "the translator stopped with an error".to_owned())?
+    })
+}
+
+fn png(width: u32, height: u32, rgba: Vec<u8>) -> Result<Vec<u8>, String> {
+    let image = image::RgbaImage::from_raw(width, height, rgba).ok_or("the image has the wrong size")?;
+    let mut out = Vec::new();
+    image.write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png).map_err(|e| e.to_string())?;
+    Ok(out)
+}
+
+fn graph_path(variant_key: &str) -> String {
+    format!("{GRAPH_DIR}/{variant_key}.json")
+}
+
+impl ShaderGraphs {
+    /// Open the shader cache of the game data at `p4k`. `mesh` says what the
+    /// pixel inputs of each compiled shader are. `root` is the export root on
+    /// disk, if the export writes to one: its index and its graph files are
+    /// used again.
+    pub fn open(p4k: &Path, mesh: MeshBindings, root: Option<&Path>) -> Result<Self, String> {
+        let start = std::time::Instant::now();
+        let index = root
+            .and_then(|root| std::fs::read(root.join(GRAPH_DIR).join("index.json")).ok())
+            .map(|bytes| Index::parse(&bytes))
+            .unwrap_or_default();
+        Ok(ShaderGraphs {
+            source: select::ShaderSource::open(p4k)?,
+            tables: Rc::new(tables()?),
+            mesh,
+            translated: HashMap::new(),
+            root: root.map(Path::to_path_buf),
+            index,
+            report: Report::default(),
+            formats: HashMap::new(),
+            engine: HashMap::new(),
+            engine_sizes: HashMap::new(),
+            elapsed: start.elapsed(),
+        })
+        .inspect(|graphs: &ShaderGraphs| log::debug!("shader graphs: shader cache open in {:.2}s", graphs.elapsed.as_secs_f32()))
+    }
+
+    /// The state for an export with these options.
+    pub(crate) fn for_export(p4k: &Path, options: &ShaderGraphOptions, root: Option<&Path>) -> Result<Self, String> {
+        let mesh = match &options.mesh_bindings {
+            Some(path) => {
+                let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+                serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", path.display()))?
+            }
+            None => MeshBindings::new(),
+        };
+        Self::open(p4k, mesh, root)
+    }
+
+    fn table(&self, family: &str) -> Result<usize, String> {
+        self.tables
+            .iter()
+            .position(|t| t.family == family)
+            .ok_or_else(|| format!("no binding table for the family {family}"))
+    }
+
+    fn spirv(&self, table: usize, sub: &SubMaterial) -> Result<Rc<select::Compiled>, String> {
+        let table = &self.tables[table];
+        let flags = sub.decoded_string_gen_mask().tokens;
+        self.source.spirv(&table.family, &table.gbuffer_entry, &flags)
+    }
+
+    fn specialized(
+        &mut self,
+        table: usize,
+        sub: &SubMaterial,
+        spirv: &[u8],
+        spirv_hash: &str,
+        has_palette: bool,
+        constant_textures: BTreeMap<String, [f32; 4]>,
+    ) -> Result<Variant, String> {
+        let translated =
+            self.translated.entry(spirv_hash.to_owned()).or_insert_with(|| Rc::new(translate_spirv(spirv))).clone();
+        let translated = translated.as_ref().as_ref().map_err(String::clone)?;
+        let mut values = values::material_values(sub, &self.source, has_palette);
+        values.mesh = self.mesh.get(spirv_hash).cloned().unwrap_or_default();
+        values.constant_textures = constant_textures;
+        let binding = TableBinding::new(&self.tables[table], &values);
+        specialize(&translated.graph, &translated.roots, &binding).map_err(|e| e.to_string())
+    }
+
+    /// The variant of `sub`, or the reason why it has none.
+    /// `has_palette`: the object has a tint palette.
+    /// `constant_textures`: textures that are a constant for this material.
+    pub fn variant(
+        &mut self,
+        sub: &SubMaterial,
+        has_palette: bool,
+        constant_textures: BTreeMap<String, [f32; 4]>,
+    ) -> Result<MaterialVariant, String> {
+        let table = self.table(&sub.shader)?;
+        let compiled = self.spirv(table, sub)?;
+        let variant = self.specialized(table, sub, &compiled.spirv, &compiled.hash, has_palette, constant_textures)?;
+        Ok(MaterialVariant { variant, spirv_hash: compiled.hash.clone(), family: sub.shader.clone() })
+    }
+
+    /// True if the file is there: written by this export, or by an earlier
+    /// one to the same root.
+    fn exists(&self, files: &OutputFiles, path: &str) -> bool {
+        files.contains_key(path) || self.root.as_ref().is_some_and(|root| root.join(path).is_file())
+    }
+
+    /// The format of the source file of a material texture.
+    fn format(&mut self, p4k: &MappedP4k, source: &str) -> Option<DdsInfo> {
+        if let Some(known) = self.formats.get(source) {
+            return *known;
+        }
+        let read = || {
+            let dds = source.strip_suffix(".tif").map_or_else(|| source.to_owned(), |base| format!("{base}.dds"));
+            let entry = p4k.entry_case_insensitive(&datacore_path_to_p4k(&dds))?;
+            let header = DdsFile::headers_only(&p4k.read(entry).ok()?).ok()?;
+            let format = resolve_format(&header.header.pixel_format, header.dxt10_header.as_ref()).ok();
+            Some(DdsInfo { srgb: header.is_srgb(), signed: format == Some(DxgiFormat::BC5Snorm) })
+        };
+        let info = read();
+        self.formats.insert(source.to_owned(), info);
+        info
+    }
+
+    /// Export the engine texture at `path` (from the root of the game data).
+    fn engine_texture(&mut self, files: &mut OutputFiles, p4k: &MappedP4k, path: &str) -> Result<EngineTexture, String> {
+        if let Some(known) = self.engine.get(path) {
+            return known.clone();
+        }
+        let mut export = || -> Result<EngineTexture, String> {
+            let p4k_path = path.replace('/', "\\");
+            let missing = || format!("engine texture that is not in the game data: {path}");
+            let entry = p4k.entry_case_insensitive(&p4k_path).ok_or_else(missing)?;
+            let bytes = p4k.read(entry).map_err(|e| format!("{path}: {e}"))?;
+            let header = DdsFile::headers_only(&bytes).map_err(|e| format!("{path}: {e}"))?;
+            let encoding = if header.is_srgb() { Encoding::Srgb } else { Encoding::Linear };
+            let stem = path.rsplit_once('.').map_or(path, |(stem, _)| stem);
+            if { header.header.depth } > 1 {
+                let atlas = volume_atlas(&bytes).map_err(|e| format!("{path}: {e}"))?;
+                let out = format!("Data/{stem}_atlas.png");
+                let image = png(atlas.width * atlas.depth, atlas.height, atlas.rgba)?;
+                let out = crate::decomposed::insert_binary_file(files, out, image);
+                let size = [atlas.width, atlas.height];
+                return Ok(EngineTexture { path: out, encoding, size, depth: Some(atlas.depth) });
+            }
+            let reader = P4kSiblingReader { p4k, base_path: p4k_path };
+            let dds = DdsFile::from_split(&bytes, &reader).map_err(|e| format!("{path}: {e}"))?;
+            let (width, height) = dds.dimensions(0);
+            let image = png(width, height, dds.decode_rgba(0).map_err(|e| format!("{path}: {e}"))?)?;
+            let out = crate::decomposed::insert_binary_file(files, format!("Data/{stem}.png"), image);
+            Ok(EngineTexture { path: out, encoding, size: [width, height], depth: None })
+        };
+        let result = export();
+        self.engine.insert(path.to_owned(), result.clone());
+        result
+    }
+
+    /// The `shader_graph` record of one material, and its variant key. It
+    /// writes the graph file if the export root does not have it.
+    fn material(
+        &mut self,
+        files: &mut OutputFiles,
+        p4k: &MappedP4k,
+        table: usize,
+        sub: &SubMaterial,
+        record: &serde_json::Value,
+        spirv: &[u8],
+        spirv_hash: &str,
+    ) -> Result<(serde_json::Value, Vec<String>), String> {
+        let tables = self.tables.clone();
+        let mut textures = material_textures(&tables[table], record, &mut |source| self.format(p4k, source));
+        // The record is for all objects that use the material file. An object
+        // with no palette is the add-on's case: it has no value for the
+        // palette inputs and uses its hand-made shader.
+        let mut variant = self.specialized(table, sub, spirv, spirv_hash, true, textures.constants.clone())?;
+        // The textures with no file that the shader reads: the graph has the
+        // assumed value of the binding table for each.
+        let assumed: Vec<String> =
+            textures.constants.keys().filter(|image| variant.constant_textures.contains_key(*image)).cloned().collect();
+        let targets = Targets::from_roots(&variant.roots).map_err(|e| e.to_string())?;
+        let surface = decode(&mut variant.graph, &targets);
+        let table = &tables[table];
+        // The shader can select the lighting model for each pixel. All the
+        // models that it can write must have one lighting type.
+        let models = lighting_models(&variant.graph, targets.normal[3]).ok_or("the lighting model is not a constant")?;
+        let mut types = Vec::new();
+        for model in &models {
+            let lighting = table.lighting_models.get(&model.to_string());
+            types.push(*lighting.ok_or_else(|| format!("lighting model {model} has no lighting type"))?);
+        }
+        types.dedup();
+        let [lighting_type] = types[..] else {
+            return Err(format!("the lighting models {models:?} have more than one lighting type"));
+        };
+
+        // The textures that the graph reads, with the sampler of each read.
+        let mut read: BTreeMap<String, bool> = BTreeMap::new();
+        for n in variant.graph.live(&surface.roots()) {
+            if let Op::Tex(tex) = &variant.graph.node(n).op {
+                *read.entry(tex.image.clone()).or_default() |= table.clamp_samplers.contains(&tex.sampler);
+            }
+        }
+        let engine: Vec<(String, String)> = read
+            .keys()
+            .filter(|image| !textures.inputs.contains_key(*image))
+            .filter_map(|image| Some((image.clone(), table.engine_textures.get(image)?.clone())))
+            .collect();
+        for (image, path) in engine {
+            let t = self.engine_texture(files, p4k, &path)?;
+            let input = TextureInput {
+                name: image.clone(),
+                class: InputClass::EngineTexture,
+                encoding: t.encoding,
+                channels: [Channel::Color(0), Channel::Color(1), Channel::Color(2), Channel::Alpha],
+                clamp: None,
+                volume: t.depth.map(|depth| [t.size[0], t.size[1], depth]),
+            };
+            textures.inputs.insert(image.clone(), input);
+            textures.paths.insert(image.clone(), t.path.clone());
+            self.engine_sizes.insert(image, t.size);
+        }
+        textures.inputs.retain(|image, _| read.contains_key(image));
+        for (image, input) in &mut textures.inputs {
+            if read[image] && input.volume.is_none() {
+                // Half a pixel for an engine texture. The images of a material
+                // texture differ in size between materials of one variant, so
+                // the shared graph keeps the coordinate in 0 to 1 only.
+                input.clamp = Some(match self.engine_sizes.get(image) {
+                    Some([width, height]) => [0.5 / *width as f32, 0.5 / *height as f32],
+                    None => [0.0, 0.0],
+                });
+            }
+        }
+        let mesh = self.mesh.get(spirv_hash).cloned().unwrap_or_default();
+        let context =
+            format!("{spirv_hash} {TRANSLATOR_VERSION} {lighting_type:?} {mesh:?} {:?} {table:?}", textures.inputs);
+        let variant_key = variant.key(&context);
+        let path = graph_path(&variant_key);
+        if !self.exists(files, &path) {
+            let graph = emit(&Emit {
+                family: &table.family,
+                variant_key: &variant_key,
+                spirv_hash,
+                variant: &variant,
+                surface: &surface,
+                mesh: &mesh,
+                textures: &textures.inputs,
+                view_prefixes: &table.view_prefixes,
+                lighting_type,
+            })
+            .map_err(|e| e.to_string())?;
+            let value = serde_json::to_value(&graph).map_err(|e| e.to_string())?;
+            let written = crate::decomposed::insert_json_file(files, path.clone(), value);
+            if written != path {
+                // The export keeps two different files of one path apart.
+                // For a graph that is a defect: the key must give the content.
+                return Err(format!("two different graphs have the variant key {variant_key}"));
+            }
+            self.report.graphs_translated += 1;
+        }
+        for image in read.keys() {
+            if !textures.paths.contains_key(image) {
+                return Err(format!("texture without a file: {image}"));
+            }
+        }
+        let paths: BTreeMap<&String, &String> = textures.paths.iter().filter(|(image, _)| read.contains_key(*image)).collect();
+        let graph = serde_json::json!({
+            "variant_key": variant_key,
+            "values": input_values(&variant.live),
+            "textures": paths,
+        });
+        Ok((graph, assumed))
+    }
+
+    /// Add [`SIDECAR_FIELD`] to each submaterial record of the sidecar
+    /// `value` that has a graph. `materials` are the materials of the
+    /// records, in the same order. `sidecar` names the file in the report.
+    pub(crate) fn annotate_sidecar(
+        &mut self,
+        files: &mut OutputFiles,
+        p4k: &MappedP4k,
+        sidecar: &str,
+        value: &mut serde_json::Value,
+        materials: &MtlFile,
+    ) {
+        let start = std::time::Instant::now();
+        let Some(records) = value.get_mut("submaterials").and_then(|v| v.as_array_mut()) else { return };
+        for (record, sub) in records.iter_mut().zip(&materials.materials) {
+            if sub.shader_family() == ShaderFamily::NoDraw {
+                continue;
+            }
+            let family = sub.shader.clone();
+            let name = format!("{sidecar}: {}", sub.name);
+            let prepared = self.table(&family).and_then(|table| Ok((table, self.spirv(table, sub)?)));
+            let (table, compiled) = match prepared {
+                Ok(p) => p,
+                Err(reason) => {
+                    self.report.refused(&family, &name, &reason, false);
+                    continue;
+                }
+            };
+            let context = format!(
+                "{CONTRACT_VERSION} {VARIANT_VERSION} {TRANSLATOR_VERSION} {:?} {:?}",
+                self.mesh.get(&compiled.hash),
+                self.tables[table]
+            );
+            let request = request_hash(record, &compiled.hash, &context);
+            let known = self.index.entries.get(&request).cloned();
+            let cached = match &known {
+                Some(IndexEntry::Refused { .. }) => true,
+                // The graph file and the texture files must still be there.
+                Some(IndexEntry::Graph { graph, .. }) => {
+                    let key = graph.get("variant_key").and_then(|v| v.as_str()).unwrap_or_default();
+                    let texture_files = graph.get("textures").and_then(|v| v.as_object());
+                    self.exists(files, &graph_path(key))
+                        && texture_files.into_iter().flatten().all(|(_, path)| path.as_str().is_some_and(|p| self.exists(files, p)))
+                }
+                None => false,
+            };
+            let entry = match known.filter(|_| cached) {
+                Some(entry) => entry,
+                None => match self.material(files, p4k, table, sub, record, &compiled.spirv, &compiled.hash) {
+                    Ok((graph, assumed)) => IndexEntry::Graph { graph, assumed },
+                    Err(reason) => IndexEntry::Refused { reason },
+                },
+            };
+            match &entry {
+                IndexEntry::Graph { graph, assumed } => {
+                    let key = graph.get("variant_key").and_then(|v| v.as_str()).unwrap_or_default();
+                    self.report.translated(&family, key, cached, assumed);
+                    if let Some(object) = record.as_object_mut() {
+                        object.insert(SIDECAR_FIELD.to_owned(), graph.clone());
+                    }
+                }
+                IndexEntry::Refused { reason } => self.report.refused(&family, &name, reason, cached),
+            }
+            self.index.entries.insert(request, entry);
+        }
+        self.elapsed += start.elapsed();
+    }
+
+    /// Write the index (for the next export to the same root) and the report
+    /// of this export, and put the report in the log.
+    pub(crate) fn finish(&self, files: &mut OutputFiles, report_path: String) {
+        crate::decomposed::insert_json_file(files, format!("{GRAPH_DIR}/index.json"), self.index.to_json());
+        crate::decomposed::insert_json_file(files, report_path, self.report.to_json());
+        log::info!("[timing][decomposed] shader graphs: {:.2}s", self.elapsed.as_secs_f32());
+        for line in self.report.summary() {
+            log::info!("{line}");
+        }
+    }
+}

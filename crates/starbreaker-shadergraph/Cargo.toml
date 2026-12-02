@@ -7,6 +7,7 @@ edition = "2024"
 rspirv = "0.13"
 serde = { workspace = true }
 serde_json = { workspace = true }
+sha2 = "0.11"
 thiserror = { workspace = true }
 
 [dev-dependencies]

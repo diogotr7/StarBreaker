@@ -1,0 +1,338 @@
+//! The variant of one material: which values of the scalar graph become
+//! constants, which stay inputs, and the key that materials share.
+//!
+//! Each test makes a small scalar graph by hand and a [`Binding`] with
+//! invented names and values. Nothing here comes from a game shader.
+
+use std::collections::BTreeMap;
+
+use starbreaker_shadergraph::graph::{Graph, Inputs, Kind, NodeId, Op, ScalarOp, TexMode, TexRead};
+use starbreaker_shadergraph::variant::{Binding, Live, LiveClass, Unpack, Variant, specialize};
+use starbreaker_shadergraph::{Error, PalettePart};
+
+/// Words and floats by leaf name. A leaf that starts with `mesh.` is not
+/// material data, one that starts with `palette.` is a palette word, and
+/// `instance.wear` is never folded.
+#[derive(Default)]
+struct Table {
+    words: BTreeMap<&'static str, u32>,
+    floats: BTreeMap<&'static str, f32>,
+    textures: BTreeMap<&'static str, [f32; 4]>,
+}
+
+impl Binding for Table {
+    fn external(&self, leaf: &str) -> bool {
+        leaf.starts_with("mesh.")
+    }
+
+    fn value(&self, kind: Kind, leaf: &str) -> Option<u32> {
+        match kind {
+            Kind::F => self.floats.get(leaf).map(|v| v.to_bits()),
+            _ => self.words.get(leaf).copied(),
+        }
+    }
+
+    fn live(&self, leaf: &str, field: Option<(u32, u32)>, unpack: Unpack) -> Result<Live, String> {
+        let (base, component) = match leaf.rsplit_once('.') {
+            Some((base, "x")) if base.contains('.') => (base, Some(0)),
+            Some((base, "y")) if base.contains('.') => (base, Some(1)),
+            _ => (leaf, None),
+        };
+        let mut name = match field {
+            Some((shift, width)) => format!("{base}[{shift}:{width}]"),
+            None => base.to_owned(),
+        };
+        if unpack == Unpack::Integer {
+            name += " (integer)";
+        }
+        let class = if leaf.starts_with("palette.") {
+            LiveClass::Palette { entry: 1, part: PalettePart::Gloss }
+        } else if field.is_some() {
+            LiveClass::PackedField
+        } else {
+            LiveClass::Parameter
+        };
+        let foldable = !leaf.starts_with("palette.") && leaf != "instance.wear";
+        Ok(Live { name, component, class, foldable })
+    }
+
+    fn constant_texture(&self, image: &str) -> Option<[f32; 4]> {
+        self.textures.get(image).copied()
+    }
+}
+
+/// Values for [`Graph::evaluate`]: live inputs by their new leaf name.
+struct Values<'a>(&'a BTreeMap<String, f32>);
+
+impl Inputs for Values<'_> {
+    fn leaf(&mut self, _: Kind, name: &str) -> u32 {
+        if name.starts_with("mesh.") {
+            return 0.5f32.to_bits();
+        }
+        self.0.get(name).unwrap_or_else(|| panic!("no value for {name}")).to_bits()
+    }
+
+    fn texture(&mut self, _: &TexRead, _: &[f32], _: Option<f32>) -> [f32; 4] {
+        [0.25, 0.5, 0.75, 1.0]
+    }
+}
+
+fn leaves(v: &Variant) -> Vec<String> {
+    v.graph
+        .live(&v.roots)
+        .iter()
+        .filter_map(|&n| match &v.graph.node(n).op {
+            Op::Leaf(name) => Some(name.clone()),
+            Op::Field { leaf, .. } => Some(format!("field of {leaf}")),
+            _ => None,
+        })
+        .collect()
+}
+
+fn run(v: &Variant) -> Vec<f32> {
+    let values: BTreeMap<String, f32> =
+        v.live.iter().filter_map(|(leaf, l)| Some((leaf.clone(), l.value?))).collect();
+    v.graph.evaluate(&v.roots, &mut Values(&values)).into_iter().map(f32::from_bits).collect()
+}
+
+/// `(word & 0xFF) == 2 ? a : b`
+fn switch_graph() -> (Graph, Vec<NodeId>) {
+    let mut g = Graph::new();
+    let word = g.leaf(Kind::I, "mat.word");
+    let (mask, two) = (g.int(0xFF), g.int(2));
+    let model = g.op(ScalarOp::BAnd, &[word, mask]);
+    let is_two = g.op(ScalarOp::IEq, &[model, two]);
+    let (a, b) = (g.leaf(Kind::F, "mat.a"), g.leaf(Kind::F, "mat.b"));
+    let out = g.select(is_two, a, b);
+    (g, vec![out])
+}
+
+#[test]
+fn an_integer_in_integer_logic_is_a_constant_and_part_of_the_key() {
+    let (g, roots) = switch_graph();
+    let mut t = Table::default();
+    t.floats.extend([("mat.a", 0.25), ("mat.b", 0.5)]);
+    t.words.insert("mat.word", 0x0000_0102);
+    let two = specialize(&g, &roots, &t).unwrap();
+    assert_eq!(two.structural, BTreeMap::from([("mat.word[0:8]".to_owned(), 2)]));
+    assert_eq!(leaves(&two), ["live:mat.a"]);
+    assert_eq!(run(&two), [0.25]);
+
+    t.words.insert("mat.word", 0x0000_0103);
+    let three = specialize(&g, &roots, &t).unwrap();
+    assert_eq!(leaves(&three), ["live:mat.b"]);
+    assert_ne!(two.key("spirv"), three.key("spirv"));
+}
+
+#[test]
+fn materials_with_other_live_values_share_the_key() {
+    let (g, roots) = switch_graph();
+    let mut t = Table::default();
+    t.words.insert("mat.word", 2);
+    t.floats.extend([("mat.a", 0.25), ("mat.b", 0.5)]);
+    let first = specialize(&g, &roots, &t).unwrap();
+    t.floats.insert("mat.a", 0.75);
+    // `mat.b` is not read in this variant: its value does not matter.
+    t.floats.insert("mat.b", 0.0);
+    let second = specialize(&g, &roots, &t).unwrap();
+    assert_eq!(first.key("spirv"), second.key("spirv"));
+    assert_eq!(run(&second), [0.75]);
+    assert_ne!(first.key("spirv"), first.key("other spirv"));
+}
+
+#[test]
+fn a_field_that_is_only_unpacked_is_a_live_float() {
+    let mut g = Graph::new();
+    let word = g.leaf(Kind::I, "mat.word");
+    // Top byte as a fraction of 255.
+    let (shift, mask) = (g.int(24), g.int(0xFF));
+    let hi = g.op(ScalarOp::Shr, &[word, shift]);
+    let byte = g.op(ScalarOp::BAnd, &[hi, mask]);
+    let as_float = g.op(ScalarOp::U2F, &[byte]);
+    let scale = g.float(1.0 / 255.0);
+    let unorm = g.op(ScalarOp::Mul, &[as_float, scale]);
+    // Low half as a half float.
+    let half = g.op(ScalarOp::Half, &[word]);
+    // Second byte as a count, not scaled.
+    let (shift, mask) = (g.int(8), g.int(0xFF));
+    let mid = g.op(ScalarOp::Shr, &[word, shift]);
+    let mid = g.op(ScalarOp::BAnd, &[mid, mask]);
+    let count = g.op(ScalarOp::U2F, &[mid]);
+    let mut t = Table::default();
+    // Top byte 0x80, second byte 0x3E, and the low half 0x3E00 is the half float 1.5.
+    t.words.insert("mat.word", 0x8000_3E00);
+    let v = specialize(&g, &[unorm, half, count], &t).unwrap();
+    assert!(v.structural.is_empty());
+    assert_eq!(leaves(&v), ["live:mat.word[24:8]", "live:mat.word[0:16]", "live:mat.word[8:8] (integer)"]);
+    assert_eq!(run(&v), [128.0 / 255.0, 1.5, 62.0]);
+    let unorm = &v.live["live:mat.word[24:8]"];
+    assert_eq!((unorm.live.class, unorm.value), (LiveClass::PackedField, Some(128.0 / 255.0)));
+}
+
+#[test]
+fn a_live_value_of_zero_is_a_constant_and_part_of_the_key() {
+    let mut g = Graph::new();
+    let (a, b) = (g.leaf(Kind::F, "mat.a"), g.leaf(Kind::F, "mat.b"));
+    let out = g.op(ScalarOp::Add, &[a, b]);
+    let mut t = Table::default();
+    t.floats.extend([("mat.a", 0.0), ("mat.b", 0.5)]);
+    let v = specialize(&g, &[out], &t).unwrap();
+    assert_eq!(leaves(&v), ["live:mat.b"]);
+    assert_eq!(v.folded.keys().collect::<Vec<_>>(), ["live:mat.a"]);
+    t.floats.insert("mat.a", 0.125);
+    let other = specialize(&g, &[out], &t).unwrap();
+    assert_eq!(leaves(&other), ["live:mat.a", "live:mat.b"]);
+    assert_ne!(v.key("spirv"), other.key("spirv"));
+    // One is not folded: the rule is zero only.
+    t.floats.insert("mat.a", 1.0);
+    assert_eq!(leaves(&specialize(&g, &[out], &t).unwrap()), ["live:mat.a", "live:mat.b"]);
+}
+
+#[test]
+fn a_value_that_the_add_on_controls_stays_an_input_at_zero() {
+    let mut g = Graph::new();
+    let wear = g.leaf(Kind::F, "instance.wear");
+    let a = g.leaf(Kind::F, "mat.a");
+    let out = g.op(ScalarOp::Max, &[wear, a]);
+    let mut t = Table::default();
+    t.floats.extend([("instance.wear", 0.0), ("mat.a", 0.5)]);
+    let v = specialize(&g, &[out], &t).unwrap();
+    assert_eq!(leaves(&v), ["live:instance.wear", "live:mat.a"]);
+    assert_eq!(v.live["live:instance.wear"].value, Some(0.0));
+    assert!(v.folded.is_empty());
+}
+
+/// `half(select(index == 1, entry1, entry0) >> 16)`: the index is structural,
+/// and then the entry is a plain packed field.
+#[test]
+fn a_word_that_a_structural_index_selects_is_live_after_the_selection() {
+    let mut g = Graph::new();
+    let index = g.leaf(Kind::I, "mat.index");
+    let one = g.int(1);
+    let first = g.op(ScalarOp::IEq, &[index, one]);
+    let (e0, e1) = (g.leaf(Kind::I, "palette.entry0"), g.leaf(Kind::I, "palette.entry1"));
+    let entry = g.select(first, e1, e0);
+    let sixteen = g.int(16);
+    let top = g.op(ScalarOp::Shr, &[entry, sixteen]);
+    let gloss = g.op(ScalarOp::Half, &[top]);
+    let mut t = Table::default();
+    t.words.insert("mat.index", 1);
+    let v = specialize(&g, &[gloss], &t).unwrap();
+    assert_eq!(v.structural, BTreeMap::from([("mat.index".to_owned(), 1)]));
+    assert_eq!(leaves(&v), ["live:palette.entry1[16:16]"]);
+    // The palette has no value here: the add-on connects it.
+    let live = &v.live["live:palette.entry1[16:16]"];
+    assert_eq!(live.value, None);
+    assert_eq!(live.live.class, LiveClass::Palette { entry: 1, part: PalettePart::Gloss });
+}
+
+#[test]
+fn a_material_value_that_is_missing_is_refused_by_name() {
+    let (g, roots) = switch_graph();
+    let mut t = Table::default();
+    t.floats.extend([("mat.a", 0.25), ("mat.b", 0.5)]);
+    let no_word = specialize(&g, &roots, &t).unwrap_err();
+    assert_eq!(no_word, Error::Unsupported("input without a value: mat.word".into()));
+    t.words.insert("mat.word", 2);
+    t.floats.remove("mat.a");
+    let no_float = specialize(&g, &roots, &t).unwrap_err();
+    assert_eq!(no_float, Error::Unsupported("input without a value: mat.a".into()));
+}
+
+#[test]
+fn a_mesh_value_stays_an_input_and_cannot_go_into_integer_logic() {
+    let mut g = Graph::new();
+    let u = g.leaf(Kind::F, "mesh.uv.x");
+    let a = g.leaf(Kind::F, "mat.a");
+    let out = g.op(ScalarOp::Mul, &[u, a]);
+    let mut t = Table::default();
+    t.floats.insert("mat.a", 2.0);
+    let v = specialize(&g, &[out], &t).unwrap();
+    assert_eq!(leaves(&v), ["mesh.uv.x", "live:mat.a"]);
+    assert!(!v.live.contains_key("mesh.uv.x"));
+
+    let id = g.leaf(Kind::I, "mesh.id");
+    let one = g.int(1);
+    let is_one = g.op(ScalarOp::IEq, &[id, one]);
+    let out = g.select(is_one, u, a);
+    let err = specialize(&g, &[out], &t).unwrap_err();
+    assert_eq!(err, Error::Unsupported("mesh or view input in integer logic: mesh.id".into()));
+}
+
+#[test]
+fn a_palette_word_in_integer_logic_is_refused() {
+    let mut g = Graph::new();
+    let entry = g.leaf(Kind::I, "palette.entry0");
+    let one = g.int(1);
+    let flag = g.op(ScalarOp::IEq, &[entry, one]);
+    let (a, b) = (g.leaf(Kind::F, "mat.a"), g.leaf(Kind::F, "mat.b"));
+    let out = g.select(flag, a, b);
+    let mut t = Table::default();
+    t.floats.extend([("mat.a", 0.25), ("mat.b", 0.5)]);
+    let err = specialize(&g, &[out], &t).unwrap_err();
+    assert_eq!(err, Error::Unsupported("input without a value: palette.entry0".into()));
+}
+
+#[test]
+fn a_texture_that_is_a_constant_for_the_material_folds_and_is_part_of_the_key() {
+    let mut g = Graph::new();
+    let (u, v) = (g.leaf(Kind::F, "mesh.uv.x"), g.leaf(Kind::F, "mesh.uv.y"));
+    let read = TexRead { image: "mask".into(), sampler: "wrap".into(), mode: TexMode::Auto, coords: 2 };
+    let tex = g.tex(read, &[u, v], None);
+    let red = g.tex_channel(tex, 0);
+    let a = g.leaf(Kind::F, "mat.a");
+    let out = g.op(ScalarOp::Mul, &[red, a]);
+    let mut t = Table::default();
+    t.floats.insert("mat.a", 0.5);
+    let sampled = specialize(&g, &[out], &t).unwrap();
+    // The stand-in texture gives 0.25 in the first channel.
+    assert_eq!(run(&sampled), [0.125]);
+    assert!(sampled.constant_textures.is_empty());
+
+    t.textures.insert("mask", [1.0, 1.0, 1.0, 1.0]);
+    let constant = specialize(&g, &[out], &t).unwrap();
+    assert_eq!(leaves(&constant), ["live:mat.a"]);
+    assert_eq!(constant.constant_textures.keys().collect::<Vec<_>>(), ["mask"]);
+    assert_ne!(sampled.key("spirv"), constant.key("spirv"));
+}
+
+#[test]
+fn an_input_whose_last_use_folds_away_is_not_an_input() {
+    let mut g = Graph::new();
+    let (a, b) = (g.leaf(Kind::F, "mat.a"), g.leaf(Kind::F, "mat.b"));
+    let out = g.op(ScalarOp::Mul, &[a, b]);
+    let mut t = Table::default();
+    t.floats.extend([("mat.a", 0.5), ("mat.b", 0.0)]);
+    let v = specialize(&g, &[out], &t).unwrap();
+    assert!(v.live.is_empty(), "{:?}", v.live.keys());
+    assert_eq!(run(&v), [0.0]);
+}
+
+/// `scale * (word & 0xFF) / 255 * amount`, where `amount` is 0: the other two
+/// factors have no value, and no use after the fold.
+#[test]
+fn an_input_without_a_value_is_refused_only_if_it_is_still_read() {
+    let mut g = Graph::new();
+    let scale = g.leaf(Kind::F, "mat.scale");
+    let word = g.leaf(Kind::I, "mat.word");
+    let mask = g.int(0xFF);
+    let byte = g.op(ScalarOp::BAnd, &[word, mask]);
+    let byte = g.op(ScalarOp::U2F, &[byte]);
+    let unit = g.float(1.0 / 255.0);
+    let fraction = g.op(ScalarOp::Mul, &[byte, unit]);
+    let amount = g.leaf(Kind::F, "mat.amount");
+    let scaled = g.op(ScalarOp::Mul, &[scale, fraction]);
+    let out = g.op(ScalarOp::Mul, &[scaled, amount]);
+    let mut t = Table::default();
+    t.floats.insert("mat.amount", 0.0);
+    let v = specialize(&g, &[out], &t).unwrap();
+    assert!(v.live.is_empty());
+    assert_eq!(run(&v), [0.0]);
+
+    t.floats.insert("mat.amount", 0.5);
+    let err = specialize(&g, &[out], &t).unwrap_err();
+    assert_eq!(err, Error::Unsupported("input without a value: mat.scale".into()));
+    t.floats.insert("mat.scale", 2.0);
+    let err = specialize(&g, &[out], &t).unwrap_err();
+    assert_eq!(err, Error::Unsupported("input without a value: mat.word".into()));
+}

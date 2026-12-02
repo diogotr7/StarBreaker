@@ -15,6 +15,8 @@ starbreaker-dds = { workspace = true }
 starbreaker-gfx = { workspace = true }
 starbreaker-blend = { workspace = true }
 starbreaker-ui = { workspace = true }
+starbreaker-shadercache = { workspace = true }
+starbreaker-shadergraph = { workspace = true }
 # glTF reader for `parity` (GLB → summary).
 gltf = "1"
 gltf-json = { version = "1", features = ["names", "extras", "KHR_lights_punctual", "KHR_materials_transmission", "KHR_materials_ior", "KHR_materials_emissive_strength", "KHR_materials_volume", "KHR_texture_transform"] }

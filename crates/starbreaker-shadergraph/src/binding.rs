@@ -1,0 +1,532 @@
+//! The binding table of a shader family, and the values of one material by
+//! the leaf names of its shader.
+//!
+//! The compiled shader gives the bit layout of each packed word (its own
+//! unpack code). It does not say which material attribute the game puts in
+//! each field: that rule runs outside the shader. [`Table`] is that rule, as
+//! data (`data/<family>.json`, [`tables`]). It holds format rules only: which
+//! attribute goes into which bits and with which encoding. It holds no value
+//! of a material.
+//!
+//! - [`MaterialValues`]: what the caller read from the material files:
+//!   public parameters, the sources of each layer, and what each pixel input
+//!   is ([`MeshSource`], from the vertex stage).
+//! - [`TableBinding`]: a [`Binding`] for [`crate::variant::specialize`], from
+//!   a table and the values of one material.
+//!
+//! A field that the shader reads and the table does not describe is refused
+//! by name, so a table that does not fit a new game build cannot give a
+//! wrong value without a message.
+
+use std::collections::BTreeMap;
+
+use serde::Deserialize;
+
+use crate::contract::{LightingType, MeshAttribute, PalettePart};
+use crate::graph::Kind;
+use crate::variant::{Binding, Live, LiveClass, Unpack};
+
+/// How a number becomes the bits of a field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Encode {
+    /// `round(clamp(x, 0, 1) * (2^width - 1))`.
+    Unorm,
+    /// As `unorm`, of the square root. The shader squares the value.
+    UnormSqrt,
+    /// A 16-bit half float.
+    Half,
+    /// The integer.
+    Uint,
+    /// 1 if the number is not 0.
+    Nonzero,
+}
+
+/// One bit field of a layer word.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FieldRule {
+    /// Name of the live input, after the layer name.
+    pub name: String,
+    /// Component of a vector input.
+    #[serde(default)]
+    pub component: Option<u8>,
+    pub shift: u32,
+    pub width: u32,
+    pub encode: Encode,
+    /// Sources to multiply: `layer.<attribute>`, `material.<attribute>` or
+    /// `param.<public parameter>`, with `.<index>` for one component.
+    pub factors: Vec<String>,
+    /// The product is divided by this number.
+    #[serde(default)]
+    pub divide: Option<f32>,
+}
+
+/// One bit field of a palette word.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PaletteField {
+    pub part: PalettePart,
+    #[serde(default)]
+    pub component: Option<u8>,
+    pub shift: u32,
+    pub width: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PaletteRule {
+    /// The leaf name of a palette word is this, the entry index, `].` and
+    /// the name of the word.
+    pub entries_prefix: String,
+    pub words: BTreeMap<String, Vec<PaletteField>>,
+}
+
+/// The value of an instance word.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(untagged)]
+pub enum InstanceValue {
+    /// The word of an instance in its first state (no wear, no damage).
+    Word(u32),
+    /// A word that the export knows. `has_palette`: 1 if the object has a
+    /// tint palette, else 0.
+    Named(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InstanceField {
+    pub name: String,
+    #[serde(default)]
+    pub component: Option<u8>,
+    pub shift: u32,
+    pub width: u32,
+    /// False: the add-on controls this value, so it stays an input at 0.
+    #[serde(default = "yes")]
+    pub fold: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InstanceWord {
+    pub word: InstanceValue,
+    #[serde(default)]
+    pub fields: Vec<InstanceField>,
+}
+
+/// The channels of a texture whose slot has no file. The game binds a default
+/// texture then, and the game data does not say which one. So the value is
+/// not read from the game: it is assumed.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Absent {
+    pub channels: [f32; 4],
+    /// Why this value. It starts with the word "assumed" and names the place
+    /// in the hand-made shader of the add-on that does the same thing.
+    pub assumed: String,
+}
+
+/// Where the file of a material texture is.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TextureSlot {
+    /// The slot name in the material file, for example `TexSlot2`.
+    pub slot: String,
+    /// True: the shader reads the image that is attached to the slot's
+    /// texture (the gloss of a normal map), as one channel.
+    #[serde(default)]
+    pub attached: bool,
+    /// The channels that the shader gets when the slot has no file. No
+    /// value: a material that reads the texture with no file has no graph.
+    #[serde(default)]
+    pub absent: Option<Absent>,
+}
+
+/// The binding table of one shader family.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Table {
+    pub family: String,
+    /// The entry point of the pass that writes the surface (the G-buffer).
+    pub gbuffer_entry: String,
+    /// Prefix of the leaves of the material block.
+    pub material_block: String,
+    /// Prefix of the leaves that come from the vertex stage.
+    pub stage_input_prefix: String,
+    /// Prefixes of the leaves that are data of the view.
+    pub view_prefixes: Vec<String>,
+    /// Word name to its fields, for each layer of the material block.
+    pub layer_words: BTreeMap<String, Vec<FieldRule>>,
+    pub palette: PaletteRule,
+    /// Leaf name to the word of the instance.
+    pub instance_words: BTreeMap<String, InstanceWord>,
+    /// Float values of the instance in its first state, by leaf name or by
+    /// the name that the mesh binding gives ([`MeshSource::Instance`]).
+    pub instance_floats: BTreeMap<String, f32>,
+    /// Textures of the instance in its first state: the four channels.
+    pub instance_textures: BTreeMap<String, [f32; 4]>,
+    /// Texture name suffix (after `<layer>_`) to the slot of the layer's material.
+    pub layer_textures: BTreeMap<String, TextureSlot>,
+    /// Texture name to the slot of the material.
+    pub material_textures: BTreeMap<String, TextureSlot>,
+    /// Texture name to the path of a file that is the same for all materials.
+    pub engine_textures: BTreeMap<String, String>,
+    /// Names of the samplers that do not repeat the image.
+    pub clamp_samplers: Vec<String>,
+    /// The lighting model number that the shader writes, to the contract word.
+    pub lighting_models: BTreeMap<String, LightingType>,
+}
+
+impl Table {
+    /// Read and check a table.
+    pub fn parse(json: &str) -> Result<Self, String> {
+        let table: Table = serde_json::from_str(json).map_err(|e| e.to_string())?;
+        for (word, fields) in &table.layer_words {
+            check_fields(word, fields.iter().map(|f| (f.shift, f.width)))?;
+            for f in fields {
+                if f.encode == Encode::Half && f.width != 16 {
+                    return Err(format!("{word}: a half float field has 16 bits"));
+                }
+            }
+        }
+        for (word, fields) in &table.palette.words {
+            check_fields(word, fields.iter().map(|f| (f.shift, f.width)))?;
+        }
+        for (word, rule) in &table.instance_words {
+            check_fields(word, rule.fields.iter().map(|f| (f.shift, f.width)))?;
+        }
+        for (name, slot) in table.layer_textures.iter().chain(&table.material_textures) {
+            if slot.absent.as_ref().is_some_and(|a| !a.assumed.starts_with("assumed")) {
+                return Err(format!("{name}: the note of a value for a texture with no file starts with \"assumed\""));
+            }
+        }
+        Ok(table)
+    }
+}
+
+fn check_fields(word: &str, fields: impl Iterator<Item = (u32, u32)>) -> Result<(), String> {
+    let mut used = 0u64;
+    for (shift, width) in fields {
+        if width == 0 || shift + width > 32 {
+            return Err(format!("{word}: bits {shift}..{} are not in a 32-bit word", shift + width));
+        }
+        let mask = ((1u64 << width) - 1) << shift;
+        if used & mask != 0 {
+            return Err(format!("{word}: fields overlap at bits {shift}..{}", shift + width));
+        }
+        used |= mask;
+    }
+    Ok(())
+}
+
+/// The tables that the crate ships, one for each family that has one.
+pub fn tables() -> Result<Vec<Table>, String> {
+    [include_str!("../data/HardSurface.json")].iter().map(|json| Table::parse(json)).collect()
+}
+
+/// What a pixel shader input is. The vertex stage decides it.
+///
+/// In JSON: `{"attribute": "uv", "component": 0}`, `{"constant": 1.0}` or
+/// `{"instance": "<name>"}`.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(from = "MeshSourceJson")]
+pub enum MeshSource {
+    /// One component of a mesh attribute.
+    Attribute { attribute: MeshAttribute, component: u8 },
+    /// The vertex shader writes this constant.
+    Constant(f32),
+    /// The vertex shader makes it from data of the instance. The name is a
+    /// key of [`Table::instance_floats`] and the name of the input.
+    Instance(String),
+}
+
+#[derive(Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+enum MeshSourceJson {
+    Attribute { attribute: MeshAttribute, component: u8 },
+    Constant { constant: f32 },
+    Instance { instance: String },
+}
+
+impl From<MeshSourceJson> for MeshSource {
+    fn from(j: MeshSourceJson) -> Self {
+        match j {
+            MeshSourceJson::Attribute { attribute, component } => MeshSource::Attribute { attribute, component },
+            MeshSourceJson::Constant { constant } => MeshSource::Constant(constant),
+            MeshSourceJson::Instance { instance } => MeshSource::Instance(instance),
+        }
+    }
+}
+
+/// The sources of one layer: `layer.<attribute>`, `material.<attribute>` and
+/// `param.<public parameter>` to the numbers.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct LayerValues {
+    pub sources: BTreeMap<String, Vec<f32>>,
+}
+
+/// What the caller read for one material.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct MaterialValues {
+    /// Public parameters of the material, with the defaults of the shader
+    /// for those that the material file does not have.
+    pub params: BTreeMap<String, Vec<f32>>,
+    /// Layer name (as in the shader's material block) to its sources.
+    pub layers: BTreeMap<String, LayerValues>,
+    /// True if the object has a tint palette.
+    pub has_palette: bool,
+    /// Leaf name of a pixel input to what it is.
+    pub mesh: BTreeMap<String, MeshSource>,
+    /// Textures that are a constant for this material: name to the channels.
+    pub constant_textures: BTreeMap<String, [f32; 4]>,
+}
+
+/// The bits of the half float nearest to `v` (ties to even).
+pub fn f32_to_half(v: f32) -> u32 {
+    let bits = v.to_bits();
+    let sign = (bits >> 16) & 0x8000;
+    let exponent = ((bits >> 23) & 0xFF) as i32;
+    let mantissa = bits & 0x007F_FFFF;
+    if exponent == 0xFF {
+        return sign | 0x7C00 | if mantissa != 0 { 0x200 } else { 0 };
+    }
+    let e = exponent - 127 + 15;
+    if e >= 31 {
+        return sign | 0x7C00;
+    }
+    // The 24-bit significand, and how many of its low bits the half drops.
+    let (significand, drop) = if e <= 0 {
+        if e < -10 {
+            return sign;
+        }
+        (mantissa | 0x0080_0000, (14 - e) as u32)
+    } else {
+        (mantissa, 13)
+    };
+    let mut half = significand >> drop;
+    let rest = significand & ((1 << drop) - 1);
+    let halfway = 1 << (drop - 1);
+    if rest > halfway || (rest == halfway && half & 1 == 1) {
+        half += 1; // a carry into the exponent is the correct next value
+    }
+    sign | (if e <= 0 { half } else { ((e as u32) << 10) + half })
+}
+
+fn encode(rule: Encode, width: u32, v: f32) -> u32 {
+    let max = if width >= 32 { u32::MAX } else { (1 << width) - 1 };
+    let unorm = |x: f32| ((x.clamp(0.0, 1.0) * max as f32).round() as u32).min(max);
+    match rule {
+        Encode::Unorm => unorm(v),
+        Encode::UnormSqrt => unorm(v.max(0.0).sqrt()),
+        Encode::Half => f32_to_half(v),
+        Encode::Uint => (v.max(0.0).round() as u32).min(max),
+        Encode::Nonzero => (v != 0.0) as u32,
+    }
+}
+
+/// `name` or `name.<index>` to the number.
+fn source(sources: &BTreeMap<String, Vec<f32>>, name: &str) -> Option<f32> {
+    if let Some(v) = sources.get(name) {
+        return v.first().copied();
+    }
+    let (base, index) = name.rsplit_once('.')?;
+    sources.get(base)?.get(index.parse::<usize>().ok()?).copied()
+}
+
+fn component(letter: &str) -> Option<u8> {
+    ["x", "y", "z", "w"].iter().position(|c| *c == letter).map(|c| c as u8)
+}
+
+/// What a leaf name is, by the prefixes of the table.
+enum Leaf<'a> {
+    /// A word of a layer of the material block.
+    LayerWord { layer: &'a str, word: &'a str },
+    /// A public parameter, with its component.
+    Param { name: &'a str, component: Option<u8> },
+    Palette { entry: u32, word: &'a str },
+    Other,
+}
+
+/// A [`Binding`] from a table and the values of one material.
+pub struct TableBinding<'a> {
+    table: &'a Table,
+    material: &'a MaterialValues,
+}
+
+impl<'a> TableBinding<'a> {
+    pub fn new(table: &'a Table, material: &'a MaterialValues) -> Self {
+        TableBinding { table, material }
+    }
+
+    fn classify<'n>(&self, leaf: &'n str) -> Leaf<'n> {
+        if let Some(rest) = leaf.strip_prefix(self.table.material_block.as_str()) {
+            return match rest.split_once('.') {
+                Some((name, c)) if component(c).is_some() => Leaf::Param { name, component: component(c) },
+                Some((layer, word)) => Leaf::LayerWord { layer, word },
+                None => Leaf::Param { name: rest, component: None },
+            };
+        }
+        if let Some(rest) = leaf.strip_prefix(self.table.palette.entries_prefix.as_str()) {
+            if let Some((index, word)) = rest.split_once("].") {
+                if let Ok(entry) = index.parse::<u32>() {
+                    return Leaf::Palette { entry, word };
+                }
+            }
+        }
+        Leaf::Other
+    }
+
+    fn layer_word(&self, layer: &str, word: &str) -> Option<u32> {
+        let sources = &self.material.layers.get(layer)?.sources;
+        let mut out = 0;
+        for f in self.table.layer_words.get(word)? {
+            let mut v = 1.0;
+            for factor in &f.factors {
+                v *= source(sources, factor)?;
+            }
+            out |= encode(f.encode, f.width, v / f.divide.unwrap_or(1.0)) << f.shift;
+        }
+        Some(out)
+    }
+
+    fn instance_float(&self, leaf: &str) -> Option<f32> {
+        let key = match self.material.mesh.get(leaf) {
+            Some(MeshSource::Instance(name)) => name.as_str(),
+            Some(_) => return None,
+            None => leaf,
+        };
+        self.table.instance_floats.get(key).copied()
+    }
+}
+
+impl Binding for TableBinding<'_> {
+    fn external(&self, leaf: &str) -> bool {
+        match self.material.mesh.get(leaf) {
+            Some(MeshSource::Attribute { .. }) => true,
+            Some(_) => false,
+            None => {
+                leaf.starts_with(self.table.stage_input_prefix.as_str())
+                    || leaf.starts_with("builtin.")
+                    || self.table.view_prefixes.iter().any(|p| leaf.starts_with(p.as_str()))
+            }
+        }
+    }
+
+    fn constant(&self, leaf: &str) -> Option<f32> {
+        match self.material.mesh.get(leaf) {
+            Some(MeshSource::Constant(v)) => Some(*v),
+            _ => None,
+        }
+    }
+
+    fn value(&self, kind: Kind, leaf: &str) -> Option<u32> {
+        match self.classify(leaf) {
+            Leaf::LayerWord { layer, word } => self.layer_word(layer, word),
+            Leaf::Param { name, component } => {
+                let v = *self.material.params.get(name)?.get(component.unwrap_or(0) as usize)?;
+                Some(match kind {
+                    Kind::F | Kind::Tex => v.to_bits(),
+                    Kind::I => v as i32 as u32,
+                    Kind::B => (v != 0.0) as u32,
+                })
+            }
+            Leaf::Palette { .. } => None,
+            Leaf::Other => {
+                if let Some(rule) = self.table.instance_words.get(leaf) {
+                    return match &rule.word {
+                        InstanceValue::Word(w) => Some(*w),
+                        InstanceValue::Named(name) if name == "has_palette" => Some(self.material.has_palette as u32),
+                        InstanceValue::Named(_) => None,
+                    };
+                }
+                self.instance_float(leaf).map(f32::to_bits)
+            }
+        }
+    }
+
+    fn live(&self, leaf: &str, field: Option<(u32, u32)>, _unpack: Unpack) -> Result<Live, String> {
+        let no_rule = || match field {
+            Some((shift, width)) => format!("packed field without a rule: {leaf}[{shift}:{width}]"),
+            None => format!("input without a rule: {leaf}"),
+        };
+        match (self.classify(leaf), field) {
+            (Leaf::LayerWord { layer, word }, Some((shift, width))) => {
+                let fields = self.table.layer_words.get(word).ok_or_else(no_rule)?;
+                let f = fields.iter().find(|f| (f.shift, f.width) == (shift, width)).ok_or_else(no_rule)?;
+                Ok(Live {
+                    name: format!("{layer} {}", f.name),
+                    component: f.component,
+                    class: LiveClass::PackedField,
+                    foldable: true,
+                })
+            }
+            (Leaf::Param { name, component }, None) => Ok(match component {
+                Some(3) => Live { name: format!("{name} W"), component: None, class: LiveClass::Parameter, foldable: true },
+                c => Live { name: name.to_owned(), component: c, class: LiveClass::Parameter, foldable: true },
+            }),
+            (Leaf::Palette { entry, word }, Some((shift, width))) => {
+                let fields = self.table.palette.words.get(word).ok_or_else(no_rule)?;
+                let f = fields.iter().find(|f| (f.shift, f.width) == (shift, width)).ok_or_else(no_rule)?;
+                let part = match f.part {
+                    PalettePart::Diffuse => "Diffuse",
+                    PalettePart::Specular => "Specular",
+                    PalettePart::Gloss => "Gloss",
+                };
+                // Entry 1 is the first entry of the palette buffer.
+                Ok(Live {
+                    name: format!("Palette Entry {} {part}", entry + 1),
+                    component: f.component,
+                    class: LiveClass::Palette { entry: entry + 1, part: f.part },
+                    foldable: false,
+                })
+            }
+            (Leaf::Other, Some((shift, width))) => {
+                let rule = self.table.instance_words.get(leaf).ok_or_else(no_rule)?;
+                let f = rule.fields.iter().find(|f| (f.shift, f.width) == (shift, width)).ok_or_else(no_rule)?;
+                Ok(Live { name: f.name.clone(), component: f.component, class: LiveClass::Parameter, foldable: f.fold })
+            }
+            (Leaf::Other, None) => {
+                let name = match self.material.mesh.get(leaf) {
+                    Some(MeshSource::Instance(name)) => name.clone(),
+                    _ if self.table.instance_floats.contains_key(leaf) => leaf.to_owned(),
+                    _ => return Err(no_rule()),
+                };
+                Ok(Live { name, component: None, class: LiveClass::Parameter, foldable: true })
+            }
+            _ => Err(no_rule()),
+        }
+    }
+
+    fn constant_texture(&self, image: &str) -> Option<[f32; 4]> {
+        self.material.constant_textures.get(image).or_else(|| self.table.instance_textures.get(image)).copied()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fold::half_to_f32;
+
+    #[test]
+    fn half_floats_round_to_the_nearest() {
+        assert_eq!(f32_to_half(1.0), 0x3C00);
+        assert_eq!(f32_to_half(-2.0), 0xC000);
+        assert_eq!(f32_to_half(1.5), 0x3E00);
+        assert_eq!(f32_to_half(0.0), 0);
+        assert_eq!(f32_to_half(65536.0), 0x7C00);
+        assert_eq!(f32_to_half(2.0f32.powi(-24)), 0x0001);
+        // 0.1 is between two halves: the nearest is 0x2E66.
+        assert_eq!(f32_to_half(0.1), 0x2E66);
+        // A tie goes to the even mantissa, and a carry goes into the exponent.
+        assert_eq!(f32_to_half(1.0 + 1.0 / 2048.0), 0x3C00);
+        assert_eq!(f32_to_half(2.0 - 1.0 / 4096.0), 0x4000);
+        // Each half goes to itself.
+        for h in (0..0x7C00u32).step_by(7) {
+            assert_eq!(f32_to_half(half_to_f32(h)), h, "{h:#x}");
+        }
+    }
+}

@@ -1101,6 +1101,11 @@ pub(crate) fn write_decomposed_export(
     } else {
         opts.stream_output_root.clone()
     });
+    let mut shader_graphs = opts.shader_graphs.as_ref().filter(|_| !opts.ui_only_files).and_then(|graph_opts| {
+        let opened = crate::shader_graph::ShaderGraphs::for_export(p4k.path(), graph_opts, opts.stream_output_root.as_deref());
+        // The export does not stop: the materials then have no graph.
+        opened.map_err(|why| log::warn!("shader graphs: not written: {why}")).ok()
+    });
     let root_manufacturer_id: Option<String> =
         derive_manufacturer_id(export_entity_basename(&input.entity_name));
     // Per-ship UI values derived once from the root vehicle's DataCore
@@ -1269,6 +1274,7 @@ pub(crate) fn write_decomposed_export(
                 existing_asset_paths,
                 &mut mtl_cache,
                 opts.texture_container,
+                shader_graphs.as_mut(),
             )
         }
     }).map(|path| normalize_material_source_for_manifest(p4k, &path));
@@ -1327,6 +1333,7 @@ pub(crate) fn write_decomposed_export(
                     existing_asset_paths,
                     &mut mtl_cache,
                     opts.texture_container,
+                    shader_graphs.as_mut(),
                 )
             }
         }).map(|path| normalize_material_source_for_manifest(p4k, &path));
@@ -1467,6 +1474,7 @@ pub(crate) fn write_decomposed_export(
                     existing_asset_paths,
                     &mut mtl_cache,
                     opts.texture_container,
+                    shader_graphs.as_mut(),
                 )
             }
         }).map(|path| normalize_material_source_for_manifest(p4k, &path));
@@ -1822,6 +1830,7 @@ pub(crate) fn write_decomposed_export(
                                 existing_asset_paths,
                                 &mut mtl_cache,
                                 opts.texture_container,
+                                shader_graphs.as_mut(),
                             )
                         }
                     }).map(|path| normalize_material_source_for_manifest(p4k, &path));
@@ -2185,6 +2194,10 @@ pub(crate) fn write_decomposed_export(
             liveries_manifest_path,
             build_livery_manifest_value(&livery_usage),
         );
+        if let Some(shader_graphs) = &shader_graphs {
+            let report = package_relative_path(&package_name, crate::shader_graph::REPORT_FILE);
+            shader_graphs.finish(&mut files, report);
+        }
     }
     log::info!("[timing][decomposed] manifests: {:.2}s", phase_start.elapsed().as_secs_f32());
     log::info!("[timing][decomposed] total: {:.2}s", total_start.elapsed().as_secs_f32());
@@ -2608,6 +2621,7 @@ fn write_material_sidecar(
     existing_asset_paths: Option<&HashSet<String>>,
     mtl_cache: &mut MtlCache,
     texture_container: TextureContainer,
+    shader_graphs: Option<&mut crate::shader_graph::ShaderGraphs>,
 ) -> String {
     let source_material_path = canonical_material_source_path(
         p4k,
@@ -2653,7 +2667,7 @@ fn write_material_sidecar(
             )
         })
         .collect::<Vec<_>>();
-    let value = build_material_sidecar_value(
+    let mut value = build_material_sidecar_value(
         &sidecar_materials,
         &source_material_path,
         &relative_path,
@@ -2661,6 +2675,9 @@ fn write_material_sidecar(
         &extracted,
         &sidecar_original_indices,
     );
+    if let Some(shader_graphs) = shader_graphs {
+        shader_graphs.annotate_sidecar(files, p4k, &source_material_path, &mut value, &sidecar_materials);
+    }
     insert_json_file(files, relative_path, value)
 }
 
@@ -4619,7 +4636,7 @@ impl OutputFiles {
     }
 }
 
-fn insert_json_file(
+pub(crate) fn insert_json_file(
     files: &mut OutputFiles,
     requested_path: String,
     value: serde_json::Value,
@@ -4628,7 +4645,7 @@ fn insert_json_file(
     files.insert_canonical(requested_path, bytes)
 }
 
-fn insert_binary_file(files: &mut OutputFiles, requested_path: String, bytes: Vec<u8>) -> String {
+pub(crate) fn insert_binary_file(files: &mut OutputFiles, requested_path: String, bytes: Vec<u8>) -> String {
     files.insert_canonical_streamed(requested_path, bytes)
 }
 

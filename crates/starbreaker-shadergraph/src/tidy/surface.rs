@@ -13,6 +13,27 @@
 //!
 //! The known forms: albedo is stored as a square root; the normal as
 //! `0.5 + 0.5 * n`; the reflectance as luma and chroma of the square roots.
+//!
+//! # Where the decode comes from
+//!
+//! This is the only decode of the G-buffer in the crate. Each formula and
+//! each constant is the one of the game's own shader source: the shader
+//! include `common`, function `DecodeGBuffer` and the functions that it
+//! calls (read with the `shader_source` tool, game build 4.10):
+//!
+//! | Value | Function in `common` | Formula |
+//! |---|---|---|
+//! | normal | `DecodeGBufferNormal` | `normalize(bufferA.xyz * 2 - 1)` |
+//! | lighting model | `DecodeGBufferLightingModel` | the low 4 bits of `bufferA.w * 255` |
+//! | albedo | `DecodeGBufferAlbedo` | `bufferB.xyz ^ 2` |
+//! | smoothness | `DecodeGBufferSmoothness` | `bufferC.x` |
+//! | reflectance | `DecodeColorYCC` | [`CHROMA_ZERO`], [`CHROMA_TO_RGB`], then `^ 2` |
+//!
+//! The encode that the forms look for is `EncodeColorYCC` in the same
+//! include ([`LUMA`]). The weights are the game's numbers (four digits), not
+//! the longer ITU-R BT.601 numbers. If a later game build changes one, change
+//! it here: the numeric proof of a form compares against this decode, so it
+//! cannot find an error in this decode.
 
 use super::Surface;
 use crate::difftest::RandomInputs;
@@ -55,10 +76,48 @@ const TRIALS: u64 = 64;
 const MIN_COUNTED: u64 = 8;
 const TOLERANCE: f32 = 2e-3;
 
-/// Luma weights of the reflectance encode (ITU-R BT.601).
-const LUMA: [f32; 3] = [0.299, 0.587, 0.114];
-/// Zero point of a chroma value in an 8-bit target.
-const CHROMA_ZERO: f32 = 127.0 / 255.0;
+/// Luma weights of the reflectance encode (`EncodeColorYCC` in `common`).
+pub const LUMA: [f32; 3] = [0.299, 0.587, 0.114];
+/// Zero point of a chroma value in an 8-bit target (`midpoint` in
+/// `DecodeColorYCC` in `common`).
+pub const CHROMA_ZERO: f32 = 127.0 / 255.0;
+/// `DecodeColorYCC` in `common`: red from the red difference, green from the
+/// blue and from the red difference, blue from the blue difference.
+pub const CHROMA_TO_RGB: [f32; 4] = [1.402, -0.3441, -0.7141, 1.772];
+
+impl Targets {
+    /// The targets of the 13 roots of a G-buffer shader: the four scalars of
+    /// target 0, of target 1 and of target 2, then the discard condition.
+    pub fn from_roots(roots: &[NodeId]) -> Result<Self, crate::Error> {
+        let [n0, n1, n2, n3, a0, a1, a2, a3, s0, s1, s2, s3, discard] = *roots else {
+            return Err(crate::Error::Malformed(format!("a G-buffer shader has 13 roots, not {}", roots.len())));
+        };
+        Ok(Targets { normal: [n0, n1, n2, n3], albedo: [a0, a1, a2, a3], specular: [s0, s1, s2, s3], discard })
+    }
+}
+
+/// The lighting model numbers that a shader can write to `model`
+/// (`target0.w`: the number divided by 255, with the geometry type in the
+/// bits above it; `DecodeGBufferLightingModel` in `common`). In rising order:
+/// the constant, or each constant of a selection between constants (a shader
+/// can select the model for each pixel). `None` if the number is computed in
+/// another way.
+pub fn lighting_models(g: &Graph, model: NodeId) -> Option<Vec<u32>> {
+    let mut models = std::collections::BTreeSet::new();
+    let (mut stack, mut seen) = (vec![model], std::collections::HashSet::new());
+    while let Some(n) = stack.pop() {
+        if !seen.insert(n) {
+            continue;
+        }
+        let node = g.node(n);
+        match node.op {
+            Op::Const(bits) => drop(models.insert((f32::from_bits(bits) * 255.0).round() as u32 & 0x0F)),
+            Op::Select => stack.extend(&node.args[1..]),
+            _ => return None,
+        }
+    }
+    Some(models.into_iter().collect())
+}
 
 fn normalize(g: &mut Graph, v: [NodeId; 3]) -> [NodeId; 3] {
     let mut d = g.op(ScalarOp::Mul, &[v[0], v[0]]);
@@ -85,15 +144,16 @@ pub fn decode(g: &mut Graph, t: &Targets) -> Surface {
         let offset = g.op(ScalarOp::Sub, &[t.specular[i], zero]);
         g.op(ScalarOp::Div, &[offset, zero])
     });
-    // Luma and chroma to red, green, blue (BT.601).
+    // Luma and chroma to red, green, blue.
     let y = t.specular[1];
     let mut term = |x: NodeId, k: f32| {
         let k = g.float(k);
         g.op(ScalarOp::Mul, &[x, k])
     };
-    let (r, gb, gr, b) = (term(chroma[1], 1.402), term(chroma[0], 0.344_136), term(chroma[1], 0.714_136), term(chroma[0], 1.772));
-    let green = g.op(ScalarOp::Sub, &[y, gb]);
-    let rgb = [g.op(ScalarOp::Add, &[y, r]), g.op(ScalarOp::Sub, &[green, gr]), g.op(ScalarOp::Add, &[y, b])];
+    let [red, green_blue, green_red, blue] = CHROMA_TO_RGB;
+    let (r, gb, gr, b) = (term(chroma[1], red), term(chroma[0], green_blue), term(chroma[1], green_red), term(chroma[0], blue));
+    let green = g.op(ScalarOp::Add, &[y, gb]);
+    let rgb = [g.op(ScalarOp::Add, &[y, r]), g.op(ScalarOp::Add, &[green, gr]), g.op(ScalarOp::Add, &[y, b])];
     Surface {
         albedo: Some(albedo),
         normal: Some(normal),

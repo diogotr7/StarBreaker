@@ -14,7 +14,7 @@
 //! `mix`. An operation with no Blender node (integer
 //! logic, a screen derivative, a logarithm) is refused.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use super::ir::{Roots, TOp, TRef, Tidy};
 use super::{Bindings, Surface};
@@ -73,6 +73,8 @@ struct Pass<'a> {
     found: HashMap<NodeId, (Triple, u8)>,
     shapes: HashMap<Triple, Option<Shape>>,
     vectors: HashMap<Triple, TRef>,
+    /// The vector operations whose operands are being made now.
+    making: HashSet<Triple>,
     scalars: HashMap<NodeId, TRef>,
     conditions: HashMap<NodeId, (TRef, bool)>,
 }
@@ -200,9 +202,11 @@ impl<'a> Pass<'a> {
             (Some(Shape::Op), Some(x)) => {
                 let columns = self.align(t).ok_or_else(|| Error::Malformed("vector operation lost its operands".into()))?;
                 let mut args = Vec::with_capacity(columns.len());
+                self.making.insert(t);
                 for &c in &columns {
                     args.push(self.vector(c)?);
                 }
+                self.making.remove(&t);
                 // One condition for all components: "not" changes the places of the two values.
                 if let (Op::Select, Some(Shape::Splat), Some(c)) = (&g.node(x).op, self.shape(columns[0]), columns[0][0]) {
                     let (condition, negated) = self.condition(c)?;
@@ -326,7 +330,9 @@ impl<'a> Pass<'a> {
         let node = g.node(n);
         let r = if let Op::Const(_) = node.op {
             TRef::F(self.constant(n)?)
-        } else if let Some(&(t, i)) = self.part_of.get(&n) {
+        } else if let Some(&(t, i)) = self.part_of.get(&n).filter(|(t, _)| !self.making.contains(t)) {
+            // Not while the operands of `t` are made: a component of `t` can
+            // be below another component of it, and `t` is not there yet.
             let v = self.vector(t)?;
             self.t.component(v, i)
         } else {
@@ -491,6 +497,7 @@ pub fn vectorize(g: &Graph, surface: &Surface, b: &Bindings) -> Result<(Tidy, Ro
             found: HashMap::new(),
             shapes: HashMap::new(),
             vectors: HashMap::new(),
+            making: HashSet::new(),
             scalars: HashMap::new(),
             conditions: HashMap::new(),
         };

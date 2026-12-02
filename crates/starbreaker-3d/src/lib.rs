@@ -17,6 +17,7 @@ pub mod material_slots;
 mod material_semantics;
 pub mod nmc;
 pub(crate) mod pipeline;
+pub mod shader_graph;
 pub mod skeleton;
 pub(crate) mod socpak;
 pub mod types;

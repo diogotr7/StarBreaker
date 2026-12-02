@@ -1,0 +1,77 @@
+//! The values of one material for the binding table of its shader family.
+//!
+//! [`material_values`] reads a [`SubMaterial`] into
+//! [`starbreaker_shadergraph::binding::MaterialValues`]: the public
+//! parameters (the material's value, else the default of the shader,
+//! [`ParamDefaults`]), and for each layer the sources `layer.<attribute>`,
+//! `material.<attribute>` and `param.<public parameter>`. A value that no
+//! file and no shader default has is left out. Nothing is invented: the
+//! variant is then not translated, and the report names the input.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use starbreaker_shadergraph::binding::{LayerValues, MaterialValues};
+
+use crate::mtl::{AuthoredAttribute, PublicParam, SubMaterial};
+
+/// The defaults of the public parameters of a shader family, for a material
+/// with these generation flags. They come from the shader source in the
+/// user's own game data.
+pub(crate) trait ParamDefaults {
+    fn defaults(&self, family: &str, flags: &BTreeSet<String>) -> BTreeMap<String, Vec<f32>>;
+}
+
+/// `"0.5"` or `"1,0.5,0"` to the numbers. `None` if a part is not a number.
+pub(crate) fn numbers(text: &str) -> Option<Vec<f32>> {
+    text.split(',').map(|part| part.trim().parse::<f32>().ok().filter(|v| v.is_finite())).collect()
+}
+
+fn flags(string_gen_mask: &str) -> BTreeSet<String> {
+    string_gen_mask.split('%').filter(|t| !t.is_empty()).map(str::to_owned).collect()
+}
+
+fn with_defaults(
+    family: &str,
+    flags: &BTreeSet<String>,
+    authored: &[PublicParam],
+    defaults: &dyn ParamDefaults,
+) -> BTreeMap<String, Vec<f32>> {
+    let mut out = defaults.defaults(family, flags);
+    for p in authored {
+        match numbers(&p.value) {
+            Some(v) => drop(out.insert(p.name.clone(), v)),
+            // The material has the parameter, with a value that is not a
+            // number: the default of the shader is not its value.
+            None => drop(out.remove(&p.name)),
+        }
+    }
+    out
+}
+
+fn attributes(prefix: &str, attributes: &[AuthoredAttribute], out: &mut BTreeMap<String, Vec<f32>>) {
+    for a in attributes {
+        if let Some(v) = numbers(&a.value) {
+            out.insert(format!("{prefix}.{}", a.name), v);
+        }
+    }
+}
+
+/// The values of `sub`. `has_palette`: the object has a tint palette.
+pub(crate) fn material_values(sub: &SubMaterial, defaults: &dyn ParamDefaults, has_palette: bool) -> MaterialValues {
+    let params = with_defaults(&sub.shader, &flags(&sub.string_gen_mask), &sub.public_params, defaults);
+    let mut layers = BTreeMap::new();
+    for layer in &sub.layers {
+        let mut sources = BTreeMap::new();
+        attributes("layer", &layer.authored_attributes, &mut sources);
+        if let Some(material) = &layer.resolved_material {
+            attributes("material", &material.authored_attributes, &mut sources);
+            let mask = material.authored_attributes.iter().find(|a| a.name == "StringGenMask");
+            let layer_flags = flags(mask.map_or("", |a| a.value.as_str()));
+            for (name, v) in with_defaults(&material.shader, &layer_flags, &material.public_params, defaults) {
+                sources.insert(format!("param.{name}"), v);
+            }
+        }
+        layers.insert(layer.name.clone(), LayerValues { sources });
+    }
+    MaterialValues { params, layers, has_palette, ..MaterialValues::default() }
+}
