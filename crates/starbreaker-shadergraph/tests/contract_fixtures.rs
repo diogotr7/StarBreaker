@@ -1,4 +1,4 @@
-//! Shader graph contract v1 against the shared synthetic fixtures.
+//! Shader graph contract v3 against the shared synthetic fixtures.
 //!
 //! The add-on runs the same files (`blender_addon/tests/test_shader_graph.py`):
 //! both sides must read every file in `valid/` and refuse every case in
@@ -12,11 +12,12 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 use starbreaker_shadergraph::{
-    ErrorCode, OpKind, Ref, ShaderGraph, parse_graph, parse_graph_value, validate,
+    ErrorCode, InputClass, OpKind, PalettePart, Ref, ShaderGraph, ValueType, parse_graph,
+    parse_graph_value, validate,
 };
 
 fn fixtures() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/contract_v2")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/contract_v3")
 }
 
 fn read_json(path: &Path) -> Value {
@@ -93,6 +94,16 @@ fn invalid_cases_are_refused_with_their_code() {
     }
     let all: BTreeSet<_> = ErrorCode::ALL.iter().map(|c| c.as_str()).collect();
     assert_eq!(seen, all, "each refusal code has a case");
+}
+
+#[test]
+fn full_fixture_reads_a_decal_part_as_a_vector() {
+    let text = fs::read_to_string(fixtures().join("valid/full.json")).unwrap();
+    let graph = parse_graph(&text).unwrap();
+    let decal = graph.inputs.iter().find(|i| i.part == Some(PalettePart::Decal)).unwrap();
+    assert_eq!(decal.class, InputClass::PaletteEntry);
+    assert_eq!((decal.value_type, decal.entry), (Some(ValueType::Vector), Some(3)));
+    assert_eq!(PalettePart::Decal.value_type(), ValueType::Vector);
 }
 
 #[test]

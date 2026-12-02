@@ -264,14 +264,21 @@ fn the_shipped_tables_parse() {
 fn each_value_for_a_texture_with_no_file_is_marked_as_assumed() {
     let all = tables().expect("the shipped tables parse");
     let hard = all.iter().find(|t| t.family == "HardSurface").expect("the HardSurface table");
-    for slot in ["Diffuse", "Gloss", "Height", "Specular", "Detail", "Blend"] {
+    for slot in ["Diffuse", "Normal", "Gloss", "Height", "Specular", "Detail", "Blend"] {
         let absent = hard.layer_textures[slot].absent.as_ref().unwrap_or_else(|| panic!("{slot} has no value"));
         let note = &absent.assumed;
         assert!(note.starts_with("assumed"), "{slot}: {note}");
         assert!(note.contains("blender_addon/") && note.contains(".py:"), "{slot}: {note}");
     }
-    // No value for the normal map: a material that reads one with no file has no graph.
-    assert!(hard.layer_textures["Normal"].absent.is_none());
+    // A flat surface for a layer with no normal map: the shader reads signed values.
+    assert_eq!(hard.layer_textures["Normal"].absent.as_ref().map(|a| a.channels), Some([0.0; 4]));
+    // The same rule for each texture of the material that has a value.
+    for (name, slot) in &hard.material_textures {
+        if let Some(absent) = &slot.absent {
+            let note = &absent.assumed;
+            assert!(note.starts_with("assumed") && note.contains("blender_addon/") && note.contains(".py:"), "{name}: {note}");
+        }
+    }
 
     // A value with no note is not a table.
     let with = |absent: &str| {
@@ -370,4 +377,125 @@ fn the_table_names_the_parameter_that_is_the_depth_of_the_parallax() {
     let table = Table::parse(&DEMO.replace(r#""gbuffer_entry": "DemoPS","#, with)).expect("the table parses");
     assert_eq!(table.parallax_scale.as_deref(), Some("Depth"));
     assert!(demo().parallax_scale.is_none());
+}
+
+/// The demo table with the rules of a stencil: a palette word outside the
+/// entries, a virtual input and a view constant.
+fn stencil_table(extra: &str) -> Result<Table, String> {
+    let palette_words = r#""palette_words": {
+      "PAL[*].MarkR": {"entry": 1, "fields": [
+        {"part": "decal", "component": 0, "shift": 24, "width": 8, "sqrt": true},
+        {"part": "decal", "component": 1, "shift": 16, "width": 8, "sqrt": true},
+        {"part": "decal", "component": 2, "shift": 8, "width": 8, "sqrt": true}
+      ]},
+      "PAL[*].MarkB": {"entry": 3, "fields": [{"part": "decal", "component": 0, "shift": 24, "width": 8, "sqrt": true}]}
+    },
+    "entries_prefix""#;
+    let rules = format!(
+        r#""virtual_inputs": {{"MAT.Flags4.x": {{"virtual_input": "$PaletteMark", "input": "Palette Mark", "assumed": "assumed: a test"}}}},
+  "view_constants": {{"VIEW.samples.z": {{"value": 2.0, "assumed": "assumed: a test"}}}},
+  {extra}
+  "instance_floats""#
+    );
+    Table::parse(&DEMO.replacen(r#""entries_prefix""#, palette_words, 1).replacen(r#""instance_floats""#, &rules, 1))
+}
+
+#[test]
+fn a_palette_word_outside_the_entries_is_a_palette_input() {
+    let (table, m) = (stencil_table("").unwrap(), material());
+    let b = TableBinding::new(&table, &m);
+    // The palette has no value in the material: the add-on connects it.
+    assert_eq!(b.value(Kind::I, "PAL[*].MarkR"), None);
+    let green = b.live("PAL[*].MarkR", Some((16, 8)), Unpack::Unorm).unwrap();
+    assert_eq!((green.name.as_str(), green.component), ("Palette Entry 1 Decal", Some(1)));
+    assert_eq!(green.class, LiveClass::Palette { entry: 1, part: PalettePart::Decal });
+    // The field holds the square root, and the input is the colour.
+    assert!(green.sqrt && !green.foldable);
+    let blue = b.live("PAL[*].MarkB", Some((24, 8)), Unpack::Unorm).unwrap();
+    assert_eq!(blue.class, LiveClass::Palette { entry: 3, part: PalettePart::Decal });
+    // Bits with no rule are refused by name. A field of an entry has no square root.
+    let err = b.live("PAL[*].MarkR", Some((0, 8)), Unpack::Unorm).unwrap_err();
+    assert!(err.contains("PAL[*].MarkR[0:8]"), "{err}");
+    assert!(!b.live("PAL[*].Entries[1].R_G", Some((0, 16)), Unpack::Half).unwrap().sqrt);
+}
+
+/// The shader squares the field of a decal colour (the field is a square
+/// root). The graph reads the square root of the input, so the input is the
+/// colour.
+#[test]
+fn the_graph_reads_the_square_root_of_a_decal_colour() {
+    let mut g = Graph::new();
+    let word = g.leaf(Kind::I, "PAL[*].MarkR");
+    let (shift, mask) = (g.int(24), g.int(0xFF));
+    let red = g.op(ScalarOp::Shr, &[word, shift]);
+    let red = g.op(ScalarOp::BAnd, &[red, mask]);
+    let red = g.op(ScalarOp::U2F, &[red]);
+    let byte = g.float(1.0 / 255.0);
+    let red = g.op(ScalarOp::Mul, &[red, byte]);
+    let out = g.op(ScalarOp::Mul, &[red, red]);
+
+    let (table, m) = (stencil_table("").unwrap(), material());
+    let v = specialize(&g, &[out], &TableBinding::new(&table, &m)).unwrap();
+    assert_eq!(v.live.keys().collect::<Vec<_>>(), ["live:Palette Entry 1 Decal.x"]);
+    struct Colour;
+    impl starbreaker_shadergraph::graph::Inputs for Colour {
+        fn leaf(&mut self, _: Kind, name: &str) -> u32 {
+            assert_eq!(name, "live:Palette Entry 1 Decal.x");
+            0.25f32.to_bits()
+        }
+        fn texture(&mut self, _: &starbreaker_shadergraph::graph::TexRead, _: &[f32], _: Option<f32>) -> [f32; 4] {
+            unreachable!("the graph has no texture")
+        }
+    }
+    let result = f32::from_bits(v.graph.evaluate(&v.roots, &mut Colour)[0]);
+    assert!((result - 0.25).abs() < 1e-6, "{result}");
+}
+
+#[test]
+fn a_virtual_input_of_the_material_sets_its_value() {
+    let (table, mut m) = (stencil_table("").unwrap(), material());
+    let leaf = "MAT.Flags4.x";
+    assert_eq!(TableBinding::new(&table, &m).value(Kind::F, leaf), Some(0.0f32.to_bits()));
+    // The material record has the name in lower case.
+    m.virtual_inputs.insert("$palettemark".into());
+    let b = TableBinding::new(&table, &m);
+    assert_eq!(b.value(Kind::F, leaf), Some(1.0f32.to_bits()));
+    let live = b.live(leaf, None, Unpack::Float).unwrap();
+    assert_eq!((live.name.as_str(), live.class, live.foldable), ("Palette Mark", LiveClass::Parameter, true));
+    // Another component of the same value has no rule from this one.
+    assert_eq!(b.value(Kind::F, "MAT.Flags4.y"), None);
+}
+
+#[test]
+fn a_view_constant_is_a_constant_of_the_graph() {
+    let (table, m) = (stencil_table("").unwrap(), material());
+    let b = TableBinding::new(&table, &m);
+    assert_eq!(b.constant("VIEW.samples.z"), Some(2.0));
+    assert_eq!(b.constant("VIEW.samples.x"), None);
+    // A pixel input that the vertex stage names is not a view value.
+    assert_eq!(b.constant("in.TEXCOORD0.x"), None);
+
+    // With the constant, a branch that depends on it is not in the graph.
+    let mut g = Graph::new();
+    let samples = g.leaf(Kind::F, "VIEW.samples.z");
+    let (one, zero) = (g.float(1.0), g.float(0.0));
+    let many = g.op(ScalarOp::FGt, &[samples, one]);
+    let other = g.leaf(Kind::F, "VIEW.other.x");
+    let out = g.select(many, zero, other);
+    let v = specialize(&g, &[out], &b).unwrap();
+    assert_eq!(v.graph.const_bits(v.roots[0]), Some(0.0f32.to_bits()));
+}
+
+#[test]
+fn a_stencil_rule_with_a_defect_is_refused() {
+    assert!(stencil_table("").is_ok());
+    let with = |rule: &str| Table::parse(&DEMO.replacen(r#""instance_floats""#, &format!(r#"{rule}, "instance_floats""#), 1));
+    // A rule that the game data does not give has a note that says so.
+    let err = with(r#""view_constants": {"VIEW.samples.z": {"value": 2.0, "assumed": "a guess"}}"#).unwrap_err();
+    assert!(err.contains("VIEW.samples.z") && err.contains("assumed"), "{err}");
+    let err = with(r#""virtual_inputs": {"MAT.F.x": {"virtual_input": "$X", "input": "X", "assumed": ""}}"#).unwrap_err();
+    assert!(err.contains("MAT.F.x") && err.contains("assumed"), "{err}");
+    let entry = r#""palette": {"palette_words": {"PAL.M": {"entry": 0, "fields": []}}, "#;
+    let err = Table::parse(&DEMO.replacen(r#""palette": {"#, entry, 1)).unwrap_err();
+    assert!(err.contains("PAL.M"), "{err}");
 }

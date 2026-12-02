@@ -53,7 +53,7 @@ impl Binding for Table {
             LiveClass::Parameter
         };
         let foldable = !leaf.starts_with("palette.") && leaf != "instance.wear";
-        Ok(Live { name, component, class, foldable })
+        Ok(Live { name, component, class, foldable, sqrt: false })
     }
 
     fn constant_texture(&self, image: &str) -> Option<[f32; 4]> {

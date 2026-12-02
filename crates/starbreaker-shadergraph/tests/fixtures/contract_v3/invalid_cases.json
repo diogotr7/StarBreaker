@@ -1,5 +1,6 @@
 [
- {"name": "unknown_version__3", "code": "unknown_version", "path": ["contract_version"], "set": 3},
+ {"name": "unknown_version__4", "code": "unknown_version", "path": ["contract_version"], "set": 4},
+ {"name": "unknown_version__2", "code": "unknown_version", "path": ["contract_version"], "set": 2},
  {"name": "unknown_version__1", "code": "unknown_version", "path": ["contract_version"], "set": 1},
  {"name": "unknown_version__0", "code": "unknown_version", "path": ["contract_version"], "set": 0},
  {"name": "unknown_version__other_shape", "code": "unknown_version", "document": {"contract_version": 7, "nodes": []}},
@@ -28,6 +29,7 @@
  {"name": "malformed__parameter_with_attribute", "code": "malformed", "path": ["inputs", 0, "attribute"], "set": "uv"},
  {"name": "malformed__palette_entry_without_part", "code": "malformed", "path": ["inputs", 2, "part"], "delete": true},
  {"name": "malformed__palette_entry_negative", "code": "malformed", "path": ["inputs", 2, "entry"], "set": -1},
+ {"name": "malformed__unknown_palette_part", "code": "malformed", "path": ["inputs", 10, "part"], "set": "emission"},
  {"name": "malformed__attribute_without_attribute", "code": "malformed", "path": ["inputs", 7, "attribute"], "delete": true},
  {"name": "malformed__sample_without_texture", "code": "malformed", "path": ["ops", 0, "texture"], "delete": true},
  {"name": "malformed__call_without_region", "code": "malformed", "path": ["ops", 2, "region"], "delete": true},
@@ -63,6 +65,7 @@
  {"name": "type_mismatch__sample_of_value", "code": "type_mismatch", "path": ["ops", 0, "texture"], "set": "Test Field"},
  {"name": "type_mismatch__attribute", "code": "type_mismatch", "path": ["inputs", 8, "type"], "set": "vector"},
  {"name": "type_mismatch__palette_part", "code": "type_mismatch", "path": ["inputs", 3, "type"], "set": "vector"},
+ {"name": "type_mismatch__palette_decal", "code": "type_mismatch", "path": ["inputs", 10, "type"], "set": "float"},
  {"name": "bad_arity__math", "code": "bad_arity", "path": ["ops", 5, "args"], "set": [1.0, 2.0, 3.0]},
  {"name": "bad_arity__sample", "code": "bad_arity", "path": ["ops", 0, "args"], "set": []},
  {"name": "bad_arity__call", "code": "bad_arity", "path": ["ops", 3, "args"], "set": [{"op": "first", "output": "Colour"}, {"input": "Test Field"}]},

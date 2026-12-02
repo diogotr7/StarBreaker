@@ -1,5 +1,5 @@
 {
- "contract_version": 2,
+ "contract_version": 3,
  "source": {
   "spirv_hash": "synthetic-0000",
   "translator_version": "synthetic"
@@ -62,6 +62,13 @@
    "name": "Test View Value",
    "class": "view",
    "type": "vector"
+  },
+  {
+   "name": "Test Entry Decal",
+   "class": "palette_entry",
+   "type": "vector",
+   "entry": 3,
+   "part": "decal"
   }
  ],
  "regions": [
