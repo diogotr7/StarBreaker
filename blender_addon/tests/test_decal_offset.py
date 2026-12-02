@@ -4340,6 +4340,26 @@ class MaterialReuseTests(unittest.TestCase):
         self.assertEqual(material[PROP_TEMPLATE_KEY], "nodraw")
 
 
+class TranslatedPlanTests(unittest.TestCase):
+    def test_the_managed_build_gives_the_translated_builder_its_template_plan(self) -> None:
+        from test_templates import synthetic_submaterial
+
+        class Importer(ManagedMaterialBuildImporterUnderTest):
+            def _build_translated_material(self, material, submaterial, palette, plan) -> bool:
+                self.plans.append(plan)
+                return True
+
+        submaterial = synthetic_submaterial("HardSurface")
+        sidecar = MaterialSidecar.from_value({"source_material_path": "Data/x/a.mtl", "submaterials": []})
+        importer = Importer()
+        importer.plans = []
+
+        importer._build_managed_material(FakeMaterial("a:b"), "", sidecar, submaterial, None, "identity")
+
+        self.assertEqual(importer.plans, [template_plan_for_submaterial(submaterial)])
+        self.assertEqual(importer.build_calls, [])
+
+
 class HumanSkinDispatchTests(unittest.TestCase):
     def test_human_skin_submaterial_uses_skin_builder(self) -> None:
         from test_templates import synthetic_submaterial

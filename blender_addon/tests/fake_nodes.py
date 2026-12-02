@@ -221,6 +221,9 @@ class Material(dict):
     def __init__(self, name: str) -> None:
         super().__init__()
         self.name, self.use_nodes, self.node_tree = name, True, Tree(name)
+        # What `_configure_material` sets. The values are those of a new Blender material.
+        self.blend_method, self.shadow_method, self.surface_render_method = "OPAQUE", "OPAQUE", "DITHERED"
+        self.use_backface_culling = True
 
 
 def install(test: Any = None) -> Any:

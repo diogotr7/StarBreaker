@@ -36,13 +36,22 @@ from starbreaker_addon.runtime.constants import (  # noqa: E402
     MATERIAL_SOURCE_TRANSLATED,
     PROP_TRANSLATION_REPORT,
     SCENE_MATERIAL_SOURCE_PROP,
+    SCENE_WEAR_STRENGTH_PROP,
 )
 from starbreaker_addon.runtime.importer import graph_emit, translated  # noqa: E402
+from starbreaker_addon.runtime.importer.decals import DecalsMixin  # noqa: E402
+from starbreaker_addon.runtime.importer.layers import LayersMixin  # noqa: E402
+from starbreaker_addon.runtime.importer.materials import MaterialsMixin  # noqa: E402
 from starbreaker_addon.runtime.importer.to_principled import TO_PRINCIPLED_INPUTS  # noqa: E402
 from starbreaker_addon.runtime.importer.translated import NO_GRAPH_REASON, TranslatedMixin  # noqa: E402
 
 FIXTURES = Path(__file__).resolve().parents[2] / "crates" / "starbreaker-shadergraph" / "tests" / "fixtures" / "contract_v2"
 PALETTE = {"Primary": (0.8, 0.2, 0.1), "Primary SpecColor": (0.3, 0.4, 0.5), "Primary Glossiness": 0.6}
+
+
+def plan_for(template_key: str = "physical_surface", blend_method: str = "OPAQUE", shadow_method: str = "OPAQUE") -> types.SimpleNamespace:
+    """The part of a template plan that the translated builder reads."""
+    return types.SimpleNamespace(template_key=template_key, blend_method=blend_method, shadow_method=shadow_method)
 
 
 def stored_texel(path: str, uv: tuple) -> tuple:
@@ -73,13 +82,29 @@ def game_attributes(context: fake_nodes.FakeContext) -> dict[str, object]:
     }
 
 
-class Importer(TranslatedMixin):
-    """The mixin with the two importer methods that it uses from other mixins."""
+class Importer(TranslatedMixin, DecalsMixin):
+    """The mixin, the real decal wiring, and the importer methods that it uses from other mixins."""
 
-    def __init__(self, export_root: Path, mode: str = MATERIAL_SOURCE_TRANSLATED) -> None:
+    # The real methods of the importer: the wear slider and the material settings.
+    _wear_strength = LayersMixin._wear_strength
+    _configure_material = MaterialsMixin._configure_material
+
+    def __init__(self, export_root: Path, mode: str = MATERIAL_SOURCE_TRANSLATED, wear: float | None = None) -> None:
         self.package = types.SimpleNamespace(export_root=export_root, resolve_path=lambda relative: export_root / relative)
-        self.context = types.SimpleNamespace(scene=types.SimpleNamespace(**{SCENE_MATERIAL_SOURCE_PROP: mode}))
+        scene = {SCENE_MATERIAL_SOURCE_PROP: mode}
+        if wear is not None:
+            scene[SCENE_WEAR_STRENGTH_PROP] = wear
+        self.context = types.SimpleNamespace(scene=types.SimpleNamespace(**scene))
         self.package_root: dict = {}
+
+    def _ensure_runtime_shadowless_wrapper_group(self):
+        """A group with the sockets of the real wrapper (its nodes are not under test)."""
+        tree = bpy.data.node_groups.get("StarBreaker Runtime Shadowless Wrapper")
+        if tree is None:
+            tree = bpy.data.node_groups.new("StarBreaker Runtime Shadowless Wrapper", "ShaderNodeTree")
+            tree.interface.new_socket(name="Shader", in_out="INPUT", socket_type="NodeSocketShader")
+            tree.interface.new_socket(name="Shader", in_out="OUTPUT", socket_type="NodeSocketShader")
+        return tree
 
     def _load_image_for_color_space(self, path: str, *, is_color: bool, stored_values: bool = False) -> object:
         return types.SimpleNamespace(path=path, is_color=is_color, stored_values=stored_values)
@@ -118,9 +143,10 @@ class TranslatedCase(unittest.TestCase):
         binding = {"variant_key": document["variant_key"], "values": values or {}, "textures": textures}
         return types.SimpleNamespace(raw={planning.SIDECAR_FIELD: binding}, submaterial_name="sub", shader_family=document["family"])
 
-    def build(self, importer: Importer, record, name: str = "material", palette=None):
+    def build(self, importer: Importer, record, name: str = "material", palette=None, plan=None):
         material = fake_nodes.Material(name)
-        built = importer._build_translated_material(material, record, palette)
+        plan = plan or plan_for()
+        built = importer._build_translated_material(material, record, palette, plan)
         return material, built
 
     def surface_values(self, material, context: fake_nodes.FakeContext) -> dict[str, object]:
@@ -440,7 +466,7 @@ class SourceSettingTests(TranslatedCase):
                                      ("newer", self.record(newer, samples.OP_VALUES)), ("no texture", no_texture)):
                     material = fake_nodes.Material(name)
                     kept = material.node_tree.nodes.new("ShaderNodeValue")
-                    self.assertFalse(importer._build_translated_material(material, record, None), name)
+                    self.assertFalse(importer._build_translated_material(material, record, None, plan_for()), name)
                     self.assertEqual(list(material.node_tree.nodes), [kept])
                 with contextlib.redirect_stdout(io.StringIO()) as printed:
                     report = importer.publish_translation_report()
@@ -511,3 +537,76 @@ class PurgeTests(TranslatedCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WearSliderTests(TranslatedCase):
+    def wear_record(self, wear_value: float = 0.0, input_class: str = "parameter"):
+        document = samples.one_op("add")
+        document["inputs"][0] = {**document["inputs"][0], "name": "Instance Wear", "class": input_class}
+        document["ops"][0]["args"][0] = {"input": "Instance Wear"}
+        return self.record(document, {"Instance Wear": wear_value, "B": 0.3})
+
+    def group_input(self, material, name: str):
+        node = next(n for n in material.node_tree.nodes if n.bl_idname == "ShaderNodeGroup" and not n.node_tree.name.startswith("SB To"))
+        return node.inputs[name].default_value
+
+    def test_the_instance_wear_input_is_the_scene_wear_slider(self) -> None:
+        for input_class in ("parameter", "packed_field"):
+            with self.subTest(input_class=input_class):
+                material, built = self.build(Importer(self.root, wear=0.6), self.wear_record(0.0, input_class))
+                self.assertTrue(built)
+                self.assertEqual(self.group_input(material, "Instance Wear"), 0.6)
+
+    def test_the_slider_wins_over_the_value_of_the_record(self) -> None:
+        material, _ = self.build(Importer(self.root, wear=0.25), self.wear_record(0.9))
+        self.assertEqual(self.group_input(material, "Instance Wear"), 0.25)
+
+    def test_a_slider_above_one_is_one_and_a_slider_below_zero_is_zero(self) -> None:
+        for wear, want in ((7.0, 1.0), (-2.0, 0.0)):
+            material, _ = self.build(Importer(self.root, wear=wear), self.wear_record())
+            self.assertEqual(self.group_input(material, "Instance Wear"), want)
+
+    def test_another_parameter_keeps_the_value_of_the_record(self) -> None:
+        material, _ = self.build(Importer(self.root, wear=0.6), self.wear_record())
+        self.assertEqual(self.group_input(material, "B"), 0.3)
+
+    def test_a_slider_change_is_in_the_next_build(self) -> None:
+        importer, record = Importer(self.root, wear=0.2), self.wear_record()
+        self.assertEqual(self.group_input(self.build(importer, record)[0], "Instance Wear"), 0.2)
+        importer.context.scene.__dict__[SCENE_WEAR_STRENGTH_PROP] = 0.8
+        self.assertEqual(self.group_input(self.build(importer, record)[0], "Instance Wear"), 0.8)
+
+
+class MaterialSettingsTests(TranslatedCase):
+    def built(self, plan):
+        record = self.record(samples.one_op("add"), samples.OP_VALUES)
+        material, built = self.build(Importer(self.root), record, plan=plan)
+        self.assertTrue(built)
+        return material
+
+    def surface_link(self, material):
+        output = next(n for n in material.node_tree.nodes if n.bl_idname == "ShaderNodeOutputMaterial")
+        return output.inputs[0].links[0].from_socket.node
+
+    def test_a_blend_plan_gives_blend_and_no_shadow_and_no_backface_culling(self) -> None:
+        material = self.built(plan_for(blend_method="BLEND", shadow_method="NONE"))
+        self.assertEqual((material.blend_method, material.shadow_method), ("BLEND", "NONE"))
+        self.assertEqual(material.surface_render_method, "BLENDED")
+        self.assertFalse(material.use_backface_culling)
+
+    def test_an_opaque_plan_gives_opaque(self) -> None:
+        material = self.built(plan_for(blend_method="OPAQUE", shadow_method="OPAQUE"))
+        self.assertEqual((material.blend_method, material.shadow_method), ("OPAQUE", "OPAQUE"))
+        self.assertEqual(material.surface_render_method, "DITHERED")
+        self.assertFalse(material.use_backface_culling)
+
+    def test_a_decal_plan_puts_the_shadowless_wrapper_before_the_output(self) -> None:
+        material = self.built(plan_for("decal_stencil"))
+        wrapper = self.surface_link(material)
+        self.assertEqual(wrapper.node_tree.name, "StarBreaker Runtime Shadowless Wrapper")
+        self.assertEqual(wrapper.inputs["Shader"].links[0].from_socket.node.node_tree.name, "SB To Principled Standard")
+
+    def test_a_normal_plan_links_the_lighting_group_to_the_output(self) -> None:
+        material = self.built(plan_for())
+        self.assertTrue(self.surface_link(material).node_tree.name.startswith("SB To Principled"))
+        self.assertFalse(any(n.bl_idname == "ShaderNodeGroup" and "Shadowless" in n.node_tree.name for n in material.node_tree.nodes))
