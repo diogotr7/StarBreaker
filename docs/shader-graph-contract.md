@@ -2,7 +2,8 @@
 
 A shader graph file carries one translated shader variant from the exporter to
 the Blender add-on. The exporter translates a compiled pixel shader to a graph
-of simple operations. The add-on makes one shared node group from each graph.
+of simple operations. The add-on makes shared node groups from each graph: all
+materials of the variant use them.
 
 This document is the format. Version: **1**.
 
@@ -182,6 +183,14 @@ it writes no graph for that variant.
 - The texture is two-dimensional and repeats.
 - In a region, `texture` can name an `engine_texture` input only (see
   [Regions](#regions)).
+- A `sample` of a `texture` input is thus always at the top level. Its image
+  is material data, and a Blender node group has no image input. So its Image
+  Texture node is in the tree of the material, not in a shared node group.
+  When its `uv` is the result of an operation, the add-on puts the operations
+  before the sample and the operations after it in different shared node
+  groups. A step that is used many times and needs such a sample (for example
+  one parallax step) cannot be one region: the sample is at the top level,
+  between two `call` operations.
 
 ## Surface outputs
 
@@ -210,7 +219,7 @@ contract: both readers give the same code for the same file.
 | Code | When |
 |---|---|
 | `unknown_version` | `contract_version` is an integer, but not a version that the reader knows. |
-| `malformed` | The file does not have the shape in this document: not JSON, `contract_version` is not an integer from 0 to 2^64 - 1, a missing or unknown field, a wrong JSON type, an unknown word, an empty name, a wrong field for an input class or an operation, a region with no output, no surface value. |
+| `malformed` | The file does not have the shape in this document: not JSON, `contract_version` is not an integer from 0 to 2^64 - 1, a missing or unknown field, a wrong JSON type, an unknown word, an empty name, a wrong field for an input class or an operation, a region with no output, no surface value. For a writer: a constant that is not finite. |
 | `duplicate_name` | Two inputs, two regions, two inputs or two outputs of one region, or two operations in one list have the same name. |
 | `unknown_reference` | A reference, `texture` or `region` names a thing that does not exist there: an operation that is not earlier, an input, a socket (or a socket at the top level), a region that is not earlier, a named result that the operation does not have. |
 | `type_mismatch` | A vector where a float is necessary. A texture input used as a value. `sample` of an input that is not a texture. A `type` that is not the fixed type of the mesh attribute or the palette part. |

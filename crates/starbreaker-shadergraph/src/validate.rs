@@ -176,7 +176,8 @@ pub fn validate(graph: &ShaderGraph) -> Check {
 }
 
 /// The shape rules that serde does not hold: no empty name, the fields of each
-/// input class, `texture` and `region` on the right operations, no empty output list.
+/// input class, `texture` and `region` on the right operations, no empty output list,
+/// no constant that is not finite.
 fn check_shape(graph: &ShaderGraph) -> Check {
     named("source.spirv_hash", &graph.source.spirv_hash)?;
     named("source.translator_version", &graph.source.translator_version)?;
@@ -208,6 +209,21 @@ fn check_shape(graph: &ShaderGraph) -> Check {
     }
     if graph.outputs.values().iter().all(|(_, _, value)| value.is_none()) {
         return refuse(Malformed, "outputs has no surface value");
+    }
+    // A reader cannot get such a number from JSON, but a writer can make one. serde
+    // writes it as `null`, and a `null` field is an absent field: the value is lost.
+    let region_refs = graph.regions.iter().flat_map(|r| r.outputs.iter().map(|o| &o.value));
+    let op_refs = graph.regions.iter().flat_map(|r| &r.ops).chain(&graph.ops).flat_map(|o| &o.args);
+    let surface_refs = graph.outputs.values().into_iter().filter_map(|(_, _, value)| value);
+    for value in region_refs.chain(op_refs).chain(surface_refs) {
+        let finite = match value {
+            Ref::Float(x) => x.is_finite(),
+            Ref::Vector(v) => v.iter().all(|x| x.is_finite()),
+            _ => true,
+        };
+        if !finite {
+            return refuse(Malformed, "a constant is not a finite number");
+        }
     }
     Ok(())
 }
