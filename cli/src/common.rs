@@ -100,10 +100,6 @@ pub struct ExportOpts {
     /// the report shader_graphs.json.
     #[arg(long)]
     pub shader_graphs: bool,
-    /// With --shader-graphs: a JSON file that says what the pixel inputs of each compiled
-    /// pixel shader are. Without it no material gets a graph.
-    #[arg(long, requires = "shader_graphs")]
-    pub shader_graph_bindings: Option<std::path::PathBuf>,
 }
 
 #[derive(clap::ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
@@ -154,9 +150,7 @@ impl From<&ExportOpts> for starbreaker_3d::ExportOptions {
             texture_container: if opts.dds { starbreaker_3d::TextureContainer::Dds } else { starbreaker_3d::TextureContainer::Png },
             include_physics: false,
             stream_output_root: None,
-            shader_graphs: opts.shader_graphs.then(|| starbreaker_3d::shader_graph::ShaderGraphOptions {
-                mesh_bindings: opts.shader_graph_bindings.clone(),
-            }),
+            shader_graphs: opts.shader_graphs.then(starbreaker_3d::shader_graph::ShaderGraphOptions::default),
         }
     }
 }

@@ -353,7 +353,7 @@ channel of the palette group. The exporter's side of these fields is in
 
 This section is not part of the format. It says what the exporter writes
 today. Code: `crates/starbreaker-shadergraph` (`variant.rs`, `binding.rs`,
-`emit.rs`, and the G-buffer decode in `tidy/surface.rs`) and `crates/starbreaker-3d/src/shader_graph/`.
+`emit.rs`, the pixel input bindings in `vertex.rs`, and the G-buffer decode in `tidy/surface.rs`) and `crates/starbreaker-3d/src/shader_graph/`.
 
 The exporter writes the plain form (`emit.rs`). It does not call the tidy
 pass of the next section yet. The two give the same numbers. The tidy pass
