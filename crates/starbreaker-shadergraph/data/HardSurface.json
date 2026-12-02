@@ -95,8 +95,30 @@
   "instance_textures": {
     "DamageMapTex": [0.0, 0.0, 0.0, 0.0]
   },
-  "layer_textures": {},
-  "material_textures": {},
-  "engine_textures": {},
-  "lighting_models": {}
+  "layer_textures": {
+    "Diffuse": {"slot": "TexSlot1"},
+    "Normal": {"slot": "TexSlot2"},
+    "Gloss": {"slot": "TexSlot2", "attached": true},
+    "Height": {"slot": "TexSlot3"},
+    "Specular": {"slot": "TexSlot6"},
+    "Detail": {"slot": "TexSlot7"},
+    "Blend": {"slot": "TexSlot8"}
+  },
+  "material_textures": {
+    "MacroAOMap": {"slot": "TexSlot1"},
+    "IridescenceTex": {"slot": "TexSlot10"}
+  },
+  "engine_textures": {
+    "HueLUT": "Engine/EngineAssets/Textures/layerblendHueLUT.dds",
+    "g_NormalsCompressionTex": "Engine/EngineAssets/ScreenSpace/NormalsFitting.dds"
+  },
+  "clamp_samplers": ["LinearClampSampler", "PointClampSampler"],
+  "lighting_models": {
+    "0": "standard",
+    "1": "standard",
+    "2": "standard",
+    "3": "standard",
+    "4": "cloth",
+    "5": "standard"
+  }
 }

@@ -162,6 +162,8 @@ pub struct Table {
     pub material_textures: BTreeMap<String, TextureSlot>,
     /// Texture name to the path of a file that is the same for all materials.
     pub engine_textures: BTreeMap<String, String>,
+    /// Names of the samplers that do not repeat the image.
+    pub clamp_samplers: Vec<String>,
     /// The lighting model number that the shader writes, to the contract word.
     pub lighting_models: BTreeMap<String, LightingType>,
 }

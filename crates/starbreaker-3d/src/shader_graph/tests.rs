@@ -163,14 +163,27 @@ fn slot(slot: &str, role: &str, source: &str, export: Option<&str>) -> serde_jso
                        "source_path": source, "export_path": export})
 }
 
+/// A normal map slot whose exported image has the gloss in its alpha.
+fn normal_slot(with_gloss: bool) -> serde_json::Value {
+    let mut s = slot("TexSlot2", "normal_gloss", "tex/paint_ddna.tif", Some("Data/tex/paint_ddna_TEX0.png"));
+    if with_gloss {
+        s["alpha_semantic"] = "smoothness".into();
+    }
+    s
+}
+
 fn record() -> serde_json::Value {
+    record_with(normal_slot(true))
+}
+
+fn record_with(normal: serde_json::Value) -> serde_json::Value {
     serde_json::json!({
         "texture_slots": [slot("TexSlot1", "base_color", "tex/macro.tif", Some("Data/tex/macro_TEX0.png"))],
         "layer_manifest": [{
             "name": "Base",
             "texture_slots": [
                 slot("TexSlot1", "base_color", "tex/paint_diff.tif", Some("Data/tex/paint_diff_TEX0.png")),
-                slot("TexSlot2", "normal_gloss", "tex/paint_ddna.tif", Some("Data/tex/paint_ddna_TEX0.png")),
+                normal,
                 slot("TexSlot3", "height", "$Virtual", None),
             ],
         }],
@@ -178,7 +191,7 @@ fn record() -> serde_json::Value {
 }
 
 fn info(path: &str) -> Option<DdsInfo> {
-    Some(DdsInfo { srgb: path.contains("diff"), signed: path.contains("ddna"), alpha_image: path.contains("ddna") })
+    Some(DdsInfo { srgb: path.contains("diff"), signed: path.contains("ddna") })
 }
 
 #[test]
@@ -214,10 +227,8 @@ fn a_texture_whose_format_is_not_known_has_no_input() {
     let table = Table::parse(TEXTURE_TABLE).unwrap();
     let t = material_textures(&table, &record(), &mut |_| None);
     assert!(t.inputs.is_empty() && t.paths.is_empty());
-    // An attached image that the file does not have.
-    let t = material_textures(&table, &record(), &mut |path| {
-        info(path).map(|i| DdsInfo { alpha_image: false, ..i })
-    });
+    // An attached image that the exported file does not have.
+    let t = material_textures(&table, &record_with(normal_slot(false)), &mut info);
     assert!(t.inputs.contains_key("Base_Normal") && !t.inputs.contains_key("Base_Gloss"));
 }
 

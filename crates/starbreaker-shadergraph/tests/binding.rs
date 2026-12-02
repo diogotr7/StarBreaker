@@ -65,6 +65,7 @@ const DEMO: &str = r#"{
   "layer_textures": {},
   "material_textures": {},
   "engine_textures": {},
+  "clamp_samplers": [],
   "lighting_models": {"0": "standard"}
 }"#;
 
