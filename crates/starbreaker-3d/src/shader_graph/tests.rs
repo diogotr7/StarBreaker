@@ -277,3 +277,85 @@ fn a_volume_texture_becomes_an_atlas_of_its_slices() {
     compressed[4 + 19 * 4] = 0x04; // a compressed format
     assert!(volume_atlas(&compressed).is_err());
 }
+
+// ---- the material record, the index and the report --------------------------------
+
+use starbreaker_shadergraph::PalettePart;
+use starbreaker_shadergraph::variant::{Live, LiveClass, LiveValue};
+
+use super::record::{Index, IndexEntry, Report, input_values, request_hash};
+
+fn live(name: &str, component: Option<u8>, class: LiveClass, value: Option<f32>) -> (String, LiveValue) {
+    let live = Live { name: name.to_owned(), component, class, foldable: true };
+    (live.leaf(), LiveValue { live, value })
+}
+
+#[test]
+fn the_values_of_a_material_are_by_input_name() {
+    let palette = LiveClass::Palette { entry: 1, part: PalettePart::Gloss };
+    let inputs = BTreeMap::from([
+        live("Wear", None, LiveClass::Parameter, Some(0.0)),
+        live("Base Col", Some(0), LiveClass::PackedField, Some(0.25)),
+        // The graph does not read the second component: it is 0 in the record.
+        live("Base Col", Some(2), LiveClass::PackedField, Some(0.75)),
+        // A palette entry has no value in the record: the add-on connects it.
+        live("Palette Entry 1 Gloss", None, palette, None),
+    ]);
+    let values = input_values(&inputs);
+    assert_eq!(values, serde_json::json!({"Wear": 0.0, "Base Col": [0.25, 0.0, 0.75]}));
+}
+
+#[test]
+fn the_request_of_a_material_changes_with_what_the_graph_depends_on() {
+    let record = serde_json::json!({"submaterial_name": "hull", "public_params": {"Wear": 0.5}});
+    let base = request_hash(&record, "spirv", "context");
+    assert_eq!(base, request_hash(&record.clone(), "spirv", "context"));
+    let mut other = record.clone();
+    other["public_params"]["Wear"] = 0.25.into();
+    assert_ne!(base, request_hash(&other, "spirv", "context"));
+    assert_ne!(base, request_hash(&record, "other spirv", "context"));
+    assert_ne!(base, request_hash(&record, "spirv", "other context"));
+}
+
+#[test]
+fn the_index_keeps_the_result_of_each_request() {
+    let mut index = Index::default();
+    let graph = serde_json::json!({"variant_key": "abc", "values": {"Wear": 0.0}, "textures": {}});
+    index.entries.insert("request 1".into(), IndexEntry::Graph(graph.clone()));
+    index.entries.insert("request 2".into(), IndexEntry::Refused { reason: "texture without a file: X".into() });
+    let text = serde_json::to_string(&index.to_json()).unwrap();
+    let back = Index::parse(text.as_bytes());
+    assert_eq!(back.entries["request 1"], IndexEntry::Graph(graph));
+    assert_eq!(back.entries["request 2"], IndexEntry::Refused { reason: "texture without a file: X".into() });
+    // A file of another version, or one that is not an index, is an empty index.
+    assert!(Index::parse(br#"{"version": 99, "entries": {"a": {"reason": "b"}}}"#).entries.is_empty());
+    assert!(Index::parse(b"not json").entries.is_empty());
+}
+
+#[test]
+fn the_report_counts_each_family_and_lists_each_reason() {
+    let mut report = Report::default();
+    report.translated("HardSurface", "key 1", false);
+    report.translated("HardSurface", "key 1", true);
+    report.translated("HardSurface", "key 2", false);
+    report.refused("HardSurface", "hull.mtl: Glow", "texture without a file: X", false);
+    report.refused("Illum", "hull.mtl: Trim", "no binding table for the family Illum", false);
+    report.refused("Illum", "hull.mtl: Decal", "no binding table for the family Illum", true);
+    report.graphs_translated = 2;
+    let json = report.to_json();
+    assert_eq!(json["version"], 1);
+    assert_eq!(json["graphs_translated"], 2);
+    let hard = &json["families"]["HardSurface"];
+    assert_eq!((hard["materials"].as_u64(), hard["translated"].as_u64()), (Some(4), Some(3)));
+    assert_eq!((hard["variants"].as_u64(), hard["from_cache"].as_u64()), (Some(2), Some(1)));
+    assert_eq!(hard["not_translated"]["texture without a file: X"], serde_json::json!(["hull.mtl: Glow"]));
+    let illum = &json["families"]["Illum"];
+    assert_eq!((illum["materials"].as_u64(), illum["translated"].as_u64()), (Some(2), Some(0)));
+    assert_eq!(illum["from_cache"].as_u64(), Some(1));
+    assert_eq!(
+        illum["not_translated"]["no binding table for the family Illum"],
+        serde_json::json!(["hull.mtl: Trim", "hull.mtl: Decal"])
+    );
+    let lines = report.summary();
+    assert!(lines.iter().any(|l| l.contains("HardSurface") && l.contains("3 of 4")), "{lines:?}");
+}
