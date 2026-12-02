@@ -17,7 +17,7 @@
 //! it. It is the reference for a later pass that removes both.
 
 use crate::Error;
-use crate::graph::{Graph, NodeId, ScalarOp};
+use crate::graph::{Graph, NodeId, Op, ScalarOp};
 
 /// The surface values, as nodes of the graph.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,10 +34,26 @@ pub struct Surface {
 }
 
 impl Surface {
-    /// The lighting model number, if it is a constant of the graph.
-    pub fn lighting_model(&self, g: &Graph) -> Option<u32> {
-        let packed = f32::from_bits(g.const_bits(self.lighting_model)?);
-        Some((packed * 255.0).round() as u32 & 0x0F)
+    /// The lighting model numbers that the shader can write, in rising
+    /// order: the constant, or each constant of a selection between
+    /// constants (a shader can select the model for each pixel). `None` if
+    /// the number is computed in another way.
+    pub fn lighting_models(&self, g: &Graph) -> Option<Vec<u32>> {
+        let mut models = std::collections::BTreeSet::new();
+        let mut stack = vec![self.lighting_model];
+        let mut seen = std::collections::HashSet::new();
+        while let Some(n) = stack.pop() {
+            if !seen.insert(n) {
+                continue;
+            }
+            let node = g.node(n);
+            match node.op {
+                Op::Const(bits) => drop(models.insert((f32::from_bits(bits) * 255.0).round() as u32 & 0x0F)),
+                Op::Select => stack.extend(&node.args[1..]),
+                _ => return None,
+            }
+        }
+        Some(models.into_iter().collect())
     }
 
     /// All nodes, for a liveness walk.

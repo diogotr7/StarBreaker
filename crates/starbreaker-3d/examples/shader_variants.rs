@@ -33,7 +33,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     let p4k = MappedP4k::open(&p4k_path)?;
     let mtl = load_material_file(&p4k, &mtl_path).ok_or("the material file does not load")?;
-    let mut graphs = ShaderGraphs::open(Path::new(&p4k_path), mesh)?;
+    let mut graphs = ShaderGraphs::open(Path::new(&p4k_path), mesh, None)?;
 
     let mut keys: BTreeMap<String, usize> = BTreeMap::new();
     let mut reasons: BTreeMap<String, Vec<String>> = BTreeMap::new();

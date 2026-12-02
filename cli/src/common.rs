@@ -95,6 +95,15 @@ pub struct ExportOpts {
     /// Decomposed exports: write textures as the game's DDS blocks (TextureContainer::Dds) instead of PNG.
     #[arg(long)]
     pub dds: bool,
+    /// Decomposed exports: translate the compiled shader of each material to a shader graph
+    /// (Data/ShaderGraphs/, and `shader_graph` in the material sidecars). The package gets
+    /// the report shader_graphs.json.
+    #[arg(long)]
+    pub shader_graphs: bool,
+    /// With --shader-graphs: a JSON file that says what the pixel inputs of each compiled
+    /// pixel shader are. Without it no material gets a graph.
+    #[arg(long, requires = "shader_graphs")]
+    pub shader_graph_bindings: Option<std::path::PathBuf>,
 }
 
 #[derive(clap::ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
@@ -145,6 +154,9 @@ impl From<&ExportOpts> for starbreaker_3d::ExportOptions {
             texture_container: if opts.dds { starbreaker_3d::TextureContainer::Dds } else { starbreaker_3d::TextureContainer::Png },
             include_physics: false,
             stream_output_root: None,
+            shader_graphs: opts.shader_graphs.then(|| starbreaker_3d::shader_graph::ShaderGraphOptions {
+                mesh_bindings: opts.shader_graph_bindings.clone(),
+            }),
         }
     }
 }

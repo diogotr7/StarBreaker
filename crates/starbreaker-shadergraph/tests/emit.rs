@@ -493,6 +493,30 @@ fn the_surface_is_decoded_from_the_three_targets() {
     near(s.normal, normal);
     near(s.reflectance, reflect);
     assert_eq!(value(s.smoothness), smoothness);
-    assert_eq!(s.lighting_model(&g), Some(3));
+    assert_eq!(s.lighting_models(&g), Some(vec![3]));
     assert_eq!(g.const_bits(s.discard), Some(0));
+}
+
+/// A shader can select the lighting model for each pixel: all the numbers
+/// that the selection can give are the result.
+#[test]
+fn the_lighting_model_can_be_a_selection_between_constants() {
+    let mut g = Graph::new();
+    let x = g.leaf(Kind::F, "p.a");
+    let quarter = g.float(0.25);
+    let shiny = g.op(ScalarOp::FGt, &[x, quarter]);
+    // Model 3 with geometry type 1 in the bits above it, or model 0.
+    let (metal, plain) = (g.float((3 + 16) as f32 / 255.0), g.float(0.0));
+    let model = g.select(shiny, metal, plain);
+    let zero = g.float(0.0);
+    let mut roots = vec![zero; 13];
+    roots[3] = model;
+    roots[12] = g.boolean(false);
+    let s = decode_gbuffer(&mut g, &roots).unwrap();
+    assert_eq!(s.lighting_models(&g), Some(vec![0, 3]));
+
+    // A number that is computed is not known.
+    roots[3] = g.op(ScalarOp::Mul, &[x, quarter]);
+    let s = decode_gbuffer(&mut g, &roots).unwrap();
+    assert_eq!(s.lighting_models(&g), None);
 }
