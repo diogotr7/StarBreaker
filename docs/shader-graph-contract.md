@@ -13,9 +13,10 @@ This document is the format. Version: **1**.
 | Add-on reader, validator (no `bpy`) | `blender_addon/starbreaker_addon/runtime/shader_graph.py` |
 | Fixtures that both sides run | `crates/starbreaker-shadergraph/tests/fixtures/contract_v1` |
 
-Version 1 is the file format and its validation only. No exporter code writes
-a graph yet, and no add-on code makes nodes from one. The path of the files in
-an export, and the fields that connect a material to its graph, are added to
+Version 1 is the file format and its validation. No exporter code writes a
+graph yet. The add-on makes nodes from a graph: see
+[The add-on's emitter](#the-add-ons-emitter). The path of the files in an
+export, and the fields that connect a material to its graph, are added to
 `docs/decomposed-export-contract.md` when the exporter writes them.
 
 ## Version rule
@@ -245,6 +246,65 @@ An optional field that is `null` is the same as an absent field.
 
 When you change the contract: change this document, the two readers and the
 fixtures in the same change, and give the contract a new version.
+
+## The add-on's emitter
+
+This section is not part of the format. It says what the add-on makes from a
+valid graph. Code: `blender_addon/starbreaker_addon/runtime/shader_graph_plan.py`
+(no `bpy`), and `graph_emit.py`, `to_principled.py` and `translated.py` in
+`runtime/importer/`.
+
+- **Setting.** The scene setting `Shaders` is `Auto`, `Translated` or
+  `Hand port` (the default). With `Hand port` the add-on reads no graph.
+  `Auto` is the add-on's choice for each shader family; today it is the same
+  as `Translated`.
+- **Stages.** The Image Texture node of a `texture` input is in the tree of
+  the material. So the add-on cuts the top-level operations at each such
+  `sample` into stages. Each stage is one shared node group. A graph with no
+  `sample` whose `uv` needs another `sample` has one stage.
+- **Names.** `SB <Family> <short key>` for a stage (`[1/3]`, `[2/3]` ... after
+  it when there is more than one), `SB <Family> <short key> <region>` for a
+  region. The short key is the first 8 characters of `variant_key`, or more
+  when two keys start with the same characters. The inputs of a stage have
+  the names of the graph inputs.
+- **Shared.** A group is made one time. All materials of the variant use it.
+  A new group gets a layout; an existing group is not changed.
+- **Conversions.** Each operation is one node. The add-on adds nodes only for
+  the mesh attributes, for the V direction of a texture coordinate, and for
+  the decode of a `signed` texture. An image is loaded with the alpha mode
+  "channel packed", so its colour is the stored colour. That image datablock
+  (name suffix ` (stored)`, property `starbreaker_stored_values`) belongs to
+  the translated materials only. The hand-made builders set other alpha modes,
+  so they never use it, also not for the same file.
+- **Lighting.** The surface outputs go into the group
+  `SB To Principled <type>`, and that goes into the Material Output. Only
+  `standard` exists. It needs `albedo`, `normal`, `smoothness` and
+  `reflectance`.
+- **Values.** A `parameter` or `packed_field` value is set on the input of
+  the group node. A `palette_entry` is a link from the palette group of the
+  package (`StarBreaker Palette ...`), so a palette change needs no rebuild.
+- **Fallback.** The add-on's hand-made shader builds the material when the
+  material has no graph, the graph file is refused, an input has no value or
+  no file, the graph has a `view` input, the lighting type has no group, or
+  the palette has no value for a part that the graph reads. The import report
+  (on the package root, `starbreaker_translation_report`, and in the panel)
+  lists each such material with the reason.
+
+**Provisional: the material record.** The exporter does not write these yet,
+and the exporter step that does can change them. The add-on reads, in a
+submaterial record of `*.materials.json`:
+
+```json
+"shader_graph": {
+  "variant_key": "<key>",
+  "values": {"<parameter or packed_field input>": 0.5, "<a vector one>": [1.0, 0.5, 0.0]},
+  "textures": {"<texture or engine_texture input>": "<path from the export root>"}
+}
+```
+
+The graph file is `Data/ShaderGraphs/<variant_key>.json` under the export
+root. Palette entry `1`, `2`, `3` is the primary, secondary and tertiary
+channel of the palette group.
 
 ## Not in version 1
 

@@ -1,0 +1,476 @@
+"""Translated shaders: a material from the shader graph of its variant.
+
+Stub suite (no Blender). ``fake_nodes`` stands in for Blender's node API and
+computes the value of the nodes that the add-on makes; ``shader_graph_eval``
+computes the value of the graph. They must agree on sample points, for
+synthetic graphs (``shader_graph_samples``). ``test_translated_blender.py``
+does the same comparison in Cycles.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import gc
+import io
+import json
+import math
+import tempfile
+import types
+import unittest
+import weakref
+from pathlib import Path
+
+import fake_nodes
+import shader_graph_samples as samples
+from shader_graph_eval import evaluate as evaluate_graph
+from shader_graph_eval import vec
+
+bpy = fake_nodes.install()
+
+from starbreaker_addon.runtime import shader_graph  # noqa: E402
+from starbreaker_addon.runtime import shader_graph_plan as planning  # noqa: E402
+from starbreaker_addon.runtime import validators  # noqa: E402
+from starbreaker_addon.runtime.constants import (  # noqa: E402
+    MATERIAL_SOURCE_AUTO,
+    MATERIAL_SOURCE_HAND_PORT,
+    MATERIAL_SOURCE_TRANSLATED,
+    PROP_TRANSLATION_REPORT,
+    SCENE_MATERIAL_SOURCE_PROP,
+)
+from starbreaker_addon.runtime.importer import graph_emit  # noqa: E402
+from starbreaker_addon.runtime.importer.to_principled import TO_PRINCIPLED_INPUTS  # noqa: E402
+from starbreaker_addon.runtime.importer.translated import NO_GRAPH_REASON, TranslatedMixin  # noqa: E402
+
+FIXTURES = Path(__file__).resolve().parents[2] / "crates" / "starbreaker-shadergraph" / "tests" / "fixtures" / "contract_v1"
+PALETTE = {"Primary": (0.8, 0.2, 0.1), "Primary SpecColor": (0.3, 0.4, 0.5), "Primary Glossiness": 0.6}
+
+
+def stored_texel(path: str, uv: tuple) -> tuple:
+    """A synthetic texture: a value that changes with the file and with the coordinate."""
+    k = (sum(map(ord, Path(path).name)) % 7 + 1) / 10.0
+    frac = lambda x: x - math.floor(x)  # noqa: E731
+    return (frac(k + uv[0]), frac(2 * k + uv[1]), frac(3 * k + uv[0] + uv[1])), frac(4 * k + 0.5 * uv[0])
+
+
+def linear_to_srgb(c: float) -> float:
+    return 12.92 * c if c <= 0.0031308 else 1.055 * c ** (1 / 2.4) - 0.055
+
+
+def game_attributes(context: fake_nodes.FakeContext) -> dict[str, object]:
+    """The mesh attributes as the pixel shader gets them (the contract's table), from Blender's values."""
+    facing = 1.0 - 2.0 * context.backfacing
+    flip = lambda uv: (uv[0], 1.0 - uv[1], 0.0)  # noqa: E731
+    return {
+        "uv": flip(context.uv["UVMap"]),
+        "uv2": flip(context.uv["UVMap.001"]),
+        "tangent": context.tangent,
+        "bitangent": tuple(-facing * c for c in context.bitangent),
+        "normal": tuple(facing * c for c in context.normal),
+        "position": tuple(-context.view_distance * c for c in context.incoming),
+        "color": tuple(linear_to_srgb(c) for c in context.vertex_color),
+        "color_alpha": context.vertex_alpha,
+        "front_facing": 1.0 - context.backfacing,
+    }
+
+
+class Importer(TranslatedMixin):
+    """The mixin with the two importer methods that it uses from other mixins."""
+
+    def __init__(self, export_root: Path, mode: str = MATERIAL_SOURCE_TRANSLATED) -> None:
+        self.package = types.SimpleNamespace(export_root=export_root, resolve_path=lambda relative: export_root / relative)
+        self.context = types.SimpleNamespace(scene=types.SimpleNamespace(**{SCENE_MATERIAL_SOURCE_PROP: mode}))
+        self.package_root: dict = {}
+
+    def _load_image_for_color_space(self, path: str, *, is_color: bool, stored_values: bool = False) -> object:
+        return types.SimpleNamespace(path=path, is_color=is_color, stored_values=stored_values)
+
+    def _palette_group_node(self, nodes, links, palette, *, x, y):
+        tree = bpy.data.node_groups.get("StarBreaker Palette test")
+        if tree is None:
+            tree = bpy.data.node_groups.new("StarBreaker Palette test", "ShaderNodeTree")
+            for name in PALETTE:
+                tree.interface.new_socket(name=name, in_out="OUTPUT", socket_type="NodeSocketFloat" if name.endswith("Glossiness") else "NodeSocketColor")
+            output = tree.nodes.new("NodeGroupOutput")
+            for socket, value in zip(output.inputs, PALETTE.values()):
+                socket.default_value = value
+        node = nodes.new("ShaderNodeGroup")
+        node.node_tree = tree
+        return node
+
+
+class TranslatedCase(unittest.TestCase):
+    def setUp(self) -> None:
+        fake_nodes.install(self)
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.palette = types.SimpleNamespace(id="palette/test", raw={"finish": {"primary": {"specular": [0.3, 0.4, 0.5], "glossiness": 153}}})
+
+    def record(self, document: dict, values: dict | None = None, textures: dict | None = None) -> types.SimpleNamespace:
+        """Write the graph file and the texture files. Returns the submaterial record."""
+        path = self.root / planning.graph_relative_path(document["variant_key"])
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(document), encoding="utf-8")
+        textures = {i["name"]: f"Data/Textures/{i['name'].replace(' ', '_')}.png" for i in document["inputs"] if "encoding" in i} if textures is None else textures
+        for relative in textures.values():
+            (self.root / relative).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / relative).touch()
+        binding = {"variant_key": document["variant_key"], "values": values or {}, "textures": textures}
+        return types.SimpleNamespace(raw={planning.SIDECAR_FIELD: binding}, submaterial_name="sub", shader_family=document["family"])
+
+    def build(self, importer: Importer, record, name: str = "material", palette=None):
+        material = fake_nodes.Material(name)
+        built = importer._build_translated_material(material, record, palette)
+        return material, built
+
+    def surface_values(self, material, context: fake_nodes.FakeContext) -> dict[str, object]:
+        """What goes into ``SB To Principled``: the value of each input, by surface output."""
+        tree = material.node_tree
+        lighting = next(n for n in tree.nodes if n.bl_idname == "ShaderNodeGroup" and n.node_tree.name.startswith("SB To Principled"))
+        values = {}
+        for output, socket_name in TO_PRINCIPLED_INPUTS.items():
+            socket = lighting.inputs[socket_name]
+            if socket.links:
+                source = socket.links[0].from_socket
+                values[output] = fake_nodes._convert(fake_nodes.evaluate(source, context), source.type, socket.type)
+            else:
+                values[output] = socket.default_value
+        return values
+
+    def assert_same_as_graph(self, document: dict, values: dict, context: fake_nodes.FakeContext | None = None, palette=None) -> None:
+        context = context or fake_nodes.FakeContext()
+        context.image = lambda image, uv: stored_texel(image.path, uv)
+        record = self.record(document, values)
+        material, built = self.build(Importer(self.root), record, palette=palette)
+        self.assertTrue(built)
+        graph = shader_graph.parse_graph(document)
+        encodings = {i.name: i.encoding for i in graph.inputs}
+        files = record.raw[planning.SIDECAR_FIELD]["textures"]
+
+        def sample(texture: str, uv: tuple) -> tuple:
+            color, alpha = stored_texel(files[texture], (uv[0], 1.0 - uv[1], uv[2]))
+            return (tuple(2.0 * c - 1.0 for c in color) if encodings[texture] == "signed" else color), alpha
+
+        inputs = dict(values)
+        attributes = game_attributes(context)
+        for item in graph.inputs:
+            if item.attribute:
+                inputs[item.name] = attributes[item.attribute]
+            if item.input_class == "palette_entry":
+                channel = planning.PALETTE_ENTRY_CHANNELS[item.entry].title()
+                inputs[item.name] = PALETTE[channel + {"diffuse": "", "specular": " SpecColor", "gloss": " Glossiness"}[item.part]]
+        expected = evaluate_graph(graph, inputs, sample)
+        got = self.surface_values(material, context)
+        for name, value in expected.items():
+            want = vec(value) if shader_graph.SURFACE_OUTPUTS[name] == "vector" else value
+            for a, b in zip(vec(got[name]), vec(want)):
+                self.assertAlmostEqual(a, b, places=6, msg=f"{document['variant_key']}: {name}")
+
+
+class SameValuesTests(TranslatedCase):
+    def test_each_operation_gives_the_value_of_the_graph(self) -> None:
+        self.assertEqual(set(samples.OPERANDS) | {"sample", "call"}, set(shader_graph.OPERATIONS))
+        for op in samples.OPERANDS:
+            with self.subTest(op=op):
+                self.assert_same_as_graph(samples.one_op(op), samples.OP_VALUES)
+
+    def test_constants_in_each_place(self) -> None:
+        self.assert_same_as_graph(samples.constants(), {})
+
+    def test_mesh_attributes_on_a_front_and_a_back_face(self) -> None:
+        for backfacing in (0.0, 1.0):
+            with self.subTest(backfacing=backfacing):
+                fake_nodes.install(self)
+                self.assert_same_as_graph(samples.attributes(), {}, fake_nodes.FakeContext(backfacing=backfacing))
+
+    def test_chained_texture_reads(self) -> None:
+        for steps in (1, 3):
+            with self.subTest(steps=steps):
+                self.assert_same_as_graph(samples.parallax(steps), {"Tiling": 2.0, "Depth": 0.3}, palette=self.palette)
+
+    def test_contract_fixture_with_regions_and_an_engine_texture(self) -> None:
+        document = json.loads((FIXTURES / "valid" / "full.json").read_text(encoding="utf-8"))
+        document["inputs"] = [i for i in document["inputs"] if i["class"] != "view"]
+        document["inputs"][2]["entry"] = 1
+        del document["outputs"]["emission"]
+        self.assert_same_as_graph(document, {"Test Amount": 0.4, "Test Field": [0.2, 0.5, 0.9]}, palette=self.palette)
+
+
+class PlanTests(unittest.TestCase):
+    def plan(self, document: dict) -> planning.GraphPlan:
+        return planning.plan_graph(shader_graph.parse_graph(document))
+
+    def test_a_graph_with_no_dependent_read_is_one_stage(self) -> None:
+        plan = self.plan(samples.one_op("add"))
+        self.assertEqual(len(plan.stages), 1)
+        self.assertEqual([s.name for s in plan.stages[0].inputs], ["A", "B"])
+
+    def test_each_dependent_read_adds_a_stage(self) -> None:
+        plan = self.plan(samples.parallax(3))
+        # start | step 0 | step 1 | step 2 | after the last reads
+        self.assertEqual(len(plan.stages), 5)
+        self.assertEqual([s.op.id for s in plan.samples], ["height0", "height1", "height2", "base", "bump"])
+        self.assertEqual([s.uv for s in plan.samples[:2]], [planning.Source("stage", 0, 0), planning.Source("stage", 1, 0)])
+
+    def test_an_operation_goes_into_the_latest_stage_that_its_users_permit(self) -> None:
+        plan = self.plan(samples.parallax(3))
+        # `Depth` is a parameter of each step and of the last stage, and of no other.
+        with_depth = [index for index, stage in enumerate(plan.stages) if any(s.key == ("data", "Depth") for s in stage.inputs)]
+        self.assertEqual(with_depth, [1, 2, 3, 4])
+        self.assertEqual([op.id for op in plan.stages[0].ops], ["start"])
+
+    def test_a_read_that_no_output_needs_is_not_made(self) -> None:
+        self.assertNotIn("unused", [s.op.id for s in self.plan(samples.parallax(1)).samples])
+
+    def test_a_read_at_the_mesh_coordinate_needs_no_stage(self) -> None:
+        document = samples.document("direct", [samples.UV, samples.texture("Map", "srgb")],
+                                    [{"id": "read", "op": "sample", "args": [{"input": "UV"}], "texture": "Map"}],
+                                    {"albedo": {"op": "read", "output": "color"}})
+        plan = self.plan(document)
+        self.assertEqual(plan.stages, ())
+        self.assertEqual(plan.samples[0].uv, planning.Source("attribute", "uv"))
+        self.assertEqual(plan.outputs["albedo"], planning.Source("sample", "read", 0))
+
+    def test_a_signed_colour_is_decoded_in_a_group(self) -> None:
+        document = samples.document("signed", [samples.UV, samples.texture("Map", "signed")],
+                                    [{"id": "read", "op": "sample", "args": [{"input": "UV"}], "texture": "Map"}],
+                                    {"normal": {"op": "read", "output": "color"}, "alpha": {"op": "read", "output": "alpha"}})
+        plan = self.plan(document)
+        self.assertEqual(plan.outputs["normal"], planning.Source("stage", 0, 0))
+        self.assertEqual(plan.outputs["alpha"], planning.Source("sample", "read", 1))
+
+
+class BindingTests(unittest.TestCase):
+    def refusal(self, document: dict, binding: dict, palette_parts=None) -> str:
+        graph = shader_graph.parse_graph(document)
+        with self.assertRaises(planning.TranslationRefused) as caught:
+            planning.check_binding(graph, planning.material_binding({planning.SIDECAR_FIELD: binding}), palette_parts)
+        return caught.exception.reason
+
+    def test_a_record_with_no_field_has_no_binding(self) -> None:
+        self.assertIsNone(planning.material_binding({"shader": "x"}))
+
+    def test_refusals(self) -> None:
+        add = samples.one_op("add")
+        tinted = samples.parallax(1)
+        full = {"variant_key": tinted["variant_key"], "values": {"Tiling": 1, "Depth": 0.5},
+                "textures": {"Height Map": "h.png", "Base Map": "b.png", "Normal Map": "n.png"}}
+        unlit = samples.document("unlit", [], [], {})
+        unlit["outputs"]["lighting_type"] = "unlit"
+        view = samples.document("view", [{"name": "Eye", "class": "view", "type": "vector"}], [], {})
+        no_normal = samples.document("no-normal", [], [], {})
+        del no_normal["outputs"]["normal"]
+        entry = samples.document("entry", [{"name": "Tint", "class": "palette_entry", "type": "vector", "entry": 9, "part": "diffuse"}], [], {})
+        cases = [
+            (add, {"variant_key": "op-add", "values": {"A": 1.0}}, None, "input `B` has no float value"),
+            (add, {"variant_key": "op-add", "values": {"A": 1.0, "B": [1, 2, 3]}}, None, "input `B` has no float value"),
+            (add, {"variant_key": "op-add", "values": {"A": 1.0, "B": True}}, None, "input `B` has no float value"),
+            (add, {"variant_key": "other", "values": {"A": 1.0, "B": 2.0}}, None, "the graph file is for variant"),
+            (tinted, {**full, "textures": {}}, {"primary": {"diffuse"}}, "texture `Height Map` has no file"),
+            (tinted, full, None, "the material has no palette"),
+            (samples.one_op("vadd"), {"variant_key": "op-vadd", "values": {"VA": [1, 2, 3], "VB": 2.0}}, None, "input `VB` has no vector value"),
+            (unlit, {"variant_key": "unlit"}, None, "lighting type `unlit`"),
+            (view, {"variant_key": "view"}, None, "view input `Eye`"),
+            (no_normal, {"variant_key": "no-normal"}, None, "needs the output `normal`"),
+            (entry, {"variant_key": "entry"}, {"primary": {"diffuse"}}, "palette entry 9"),
+        ]
+        for document, binding, parts, text in cases:
+            with self.subTest(text=text):
+                self.assertIn(text, self.refusal(document, binding, parts))
+
+    def test_a_palette_with_no_finish_refuses_a_graph_that_reads_the_gloss(self) -> None:
+        document = samples.document("gloss", [{"name": "Gloss", "class": "palette_entry", "type": "float", "entry": 1, "part": "gloss"}], [], {"smoothness": {"input": "Gloss"}})
+        binding = {"variant_key": "gloss"}
+        self.assertIn("the palette has no primary gloss", self.refusal(document, binding, {"primary": {"diffuse"}}))
+        planning.check_binding(shader_graph.parse_graph(document), planning.material_binding({planning.SIDECAR_FIELD: binding}), {"primary": {"diffuse", "gloss"}})
+
+    def test_malformed_field(self) -> None:
+        for field in ("text", {"variant_key": ""}, {"variant_key": "../x"}, {"variant_key": "k", "values": []}):
+            with self.subTest(field=field), self.assertRaises(planning.TranslationRefused):
+                planning.material_binding({planning.SIDECAR_FIELD: field})
+
+
+class MaterialTreeTests(TranslatedCase):
+    def test_tree_of_the_material(self) -> None:
+        record = self.record(samples.parallax(1), {"Tiling": 2.0, "Depth": 0.3})
+        material, built = self.build(Importer(self.root), record, palette=self.palette)
+        self.assertTrue(built)
+        nodes = material.node_tree.nodes
+        kinds = sorted(n.node_tree.name if n.bl_idname == "ShaderNodeGroup" else n.bl_idname for n in nodes)
+        self.assertEqual(kinds, [
+            "SB Synthetic parallax [1/3]", "SB Synthetic parallax [2/3]", "SB Synthetic parallax [3/3]",
+            "SB To Principled Standard", "ShaderNodeOutputMaterial",
+            "ShaderNodeTexImage", "ShaderNodeTexImage", "ShaderNodeTexImage", "StarBreaker Palette test",
+        ])
+        # A value of the material is on the group node, under the game's parameter name.
+        first = next(n for n in nodes if getattr(n.node_tree, "name", "") == "SB Synthetic parallax [1/3]")
+        self.assertEqual(first.inputs["Tiling"].default_value, 2.0)
+        # The palette group gives the palette entry: a palette switch needs no rebuild.
+        last = next(n for n in nodes if getattr(n.node_tree, "name", "") == "SB Synthetic parallax [3/3]")
+        tint = last.inputs["Tint"].links[0].from_socket
+        self.assertEqual((tint.node.node_tree.name, tint.name), ("StarBreaker Palette test", "Primary"))
+        images = {n.label: n.image for n in nodes if n.bl_idname == "ShaderNodeTexImage"}
+        self.assertEqual({label: image.is_color for label, image in images.items()}, {"Height 0": False, "Base Map": True, "Normal Map": False})
+        self.assertEqual({image.stored_values for image in images.values()}, {True})
+        output = next(n for n in nodes if n.bl_idname == "ShaderNodeOutputMaterial")
+        self.assertEqual(output.inputs["Surface"].links[0].from_node.node_tree.name, "SB To Principled Standard")
+
+    def test_materials_of_one_variant_share_the_groups(self) -> None:
+        importer = Importer(self.root)
+        record = self.record(samples.parallax(2), {"Tiling": 2.0, "Depth": 0.3})
+        other = self.record(samples.parallax(2), {"Tiling": 4.0, "Depth": 0.1})
+        first, _ = self.build(importer, record, "first", self.palette)
+        groups = {tree.name: (tree, tree.created, [n.location for n in tree.nodes]) for tree in bpy.data.node_groups}
+        second, _ = self.build(importer, other, "second", self.palette)
+        # A new importer (a paint rebuild, a material refresh) finds the groups also.
+        third, _ = self.build(Importer(self.root), other, "third", self.palette)
+        after = {tree.name: (tree, tree.created, [n.location for n in tree.nodes]) for tree in bpy.data.node_groups}
+        self.assertEqual(groups, after)  # no new group, no new node, no new layout
+        trees = lambda m: [n.node_tree for n in m.node_tree.nodes if n.bl_idname == "ShaderNodeGroup"]  # noqa: E731
+        self.assertEqual(trees(first), trees(second))
+        self.assertEqual(trees(first), trees(third))
+        self.assertIn("SB Synthetic parallax Step", groups)
+
+    def test_a_region_is_one_group_that_each_call_uses(self) -> None:
+        self.build(Importer(self.root), self.record(samples.parallax(3), {"Tiling": 1.0, "Depth": 0.3}), palette=self.palette)
+        step = bpy.data.node_groups.get("SB Synthetic parallax Step")
+        self.assertEqual(step.users, 3)
+
+    def test_new_groups_are_arranged(self) -> None:
+        self.build(Importer(self.root), self.record(samples.one_op("madd"), samples.OP_VALUES))
+        tree = bpy.data.node_groups.get("SB Synthetic op-madd")
+        self.assertEqual(len({node.location for node in tree.nodes}), len(tree.nodes))
+        for link in tree.links:
+            self.assertLess(link.from_node.location[0], link.to_node.location[0])
+
+    def test_a_group_has_one_group_input_node(self) -> None:
+        self.build(Importer(self.root), self.record(samples.parallax(1), {"Tiling": 1.0, "Depth": 0.3}), palette=self.palette)
+        for tree in bpy.data.node_groups:
+            if tree.name.startswith("SB Synthetic"):
+                self.assertEqual(sum(n.bl_idname == "NodeGroupInput" for n in tree.nodes), 1, tree.name)
+
+    def test_two_variants_with_the_same_short_key_get_different_groups(self) -> None:
+        importer = Importer(self.root)
+        for key in ("0123456789abcdef-one", "0123456789abcdef-two", "01234567-three"):
+            document = samples.one_op("add")
+            document["variant_key"] = key
+            self.assertTrue(self.build(importer, self.record(document, samples.OP_VALUES), key)[1])
+        names = sorted(tree.name for tree in bpy.data.node_groups if tree.name.startswith("SB Synthetic"))
+        self.assertEqual(names, ["SB Synthetic 01234567", "SB Synthetic 01234567-three", "SB Synthetic 0123456789abcdef"])
+
+    def test_a_group_of_an_older_emitter_is_built_again_in_place(self) -> None:
+        importer = Importer(self.root)
+        record = self.record(samples.one_op("add"), samples.OP_VALUES)
+        self.build(importer, record)
+        tree = bpy.data.node_groups.get("SB Synthetic op-add")
+        tree[graph_emit.PROP_EMITTER_VERSION] = graph_emit.EMITTER_VERSION - 1
+        count = len(tree.nodes)
+        self.build(Importer(self.root), record, "again")
+        self.assertIs(bpy.data.node_groups.get("SB Synthetic op-add"), tree)
+        self.assertEqual((len(tree.nodes), tree[graph_emit.PROP_EMITTER_VERSION]), (count, graph_emit.EMITTER_VERSION))
+
+
+class SourceSettingTests(TranslatedCase):
+    def test_hand_port_builds_nothing_and_reports_nothing(self) -> None:
+        importer = Importer(self.root, MATERIAL_SOURCE_HAND_PORT)
+        material, built = self.build(importer, self.record(samples.one_op("add"), samples.OP_VALUES))
+        self.assertFalse(built)
+        self.assertEqual(len(material.node_tree.nodes), 0)
+        importer.package_root[PROP_TRANSLATION_REPORT] = "the report of an earlier run"
+        importer.publish_translation_report()
+        self.assertEqual(importer.package_root, {})
+
+    def test_the_default_is_hand_port(self) -> None:
+        importer = Importer(self.root)
+        importer.context = types.SimpleNamespace(scene=types.SimpleNamespace())
+        self.assertEqual(importer._material_source_mode(), MATERIAL_SOURCE_HAND_PORT)
+
+    def test_a_fallback_leaves_the_tree_alone_and_is_in_the_report(self) -> None:
+        good = self.record(samples.one_op("add"), samples.OP_VALUES)
+        no_value = self.record(samples.one_op("sub"), {"A": 1.0})
+        no_graph = types.SimpleNamespace(raw={}, submaterial_name="glass", shader_family="GlassPBR")
+        no_file = self.record(samples.one_op("mul"), samples.OP_VALUES)
+        (self.root / planning.graph_relative_path("op-mul")).unlink()
+        newer = samples.one_op("div")
+        newer["contract_version"] = 2
+        no_texture = self.record(samples.constants(), {})
+        (self.root / "Data/Textures/Map.png").unlink()
+        for mode in (MATERIAL_SOURCE_AUTO, MATERIAL_SOURCE_TRANSLATED):
+            with self.subTest(mode=mode):
+                importer = Importer(self.root, mode)
+                self.assertTrue(self.build(importer, good, "good")[1])
+                for name, record in (("no value", no_value), ("no graph", no_graph), ("no file", no_file),
+                                     ("newer", self.record(newer, samples.OP_VALUES)), ("no texture", no_texture)):
+                    material = fake_nodes.Material(name)
+                    kept = material.node_tree.nodes.new("ShaderNodeValue")
+                    self.assertFalse(importer._build_translated_material(material, record, None), name)
+                    self.assertEqual(list(material.node_tree.nodes), [kept])
+                with contextlib.redirect_stdout(io.StringIO()) as printed:
+                    report = importer.publish_translation_report()
+                self.assertIn("1 translated, 5 hand port", printed.getvalue())
+                self.assertIn(f"hand port, {NO_GRAPH_REASON}: 1", printed.getvalue())
+                self.assertNotIn("no graph\n", printed.getvalue())  # counts only; the names are in the stored report
+                self.assertEqual(json.loads(importer.package_root[PROP_TRANSLATION_REPORT]), report)
+                self.assertEqual((report["mode"], report["translated"]), (mode, 1))
+                reasons = {entry["material"]: entry["reason"] for entry in report["fallbacks"]}
+                self.assertEqual(reasons["no graph"], NO_GRAPH_REASON)
+                self.assertIn("input `B` has no float value", reasons["no value"])
+                self.assertEqual(reasons["no file"], "graph file `Data/ShaderGraphs/op-mul.json` is not in the export")
+                self.assertEqual(reasons["newer"], "graph file `Data/ShaderGraphs/op-div.json` is refused (unknown_version)")
+                self.assertEqual(reasons["no texture"], "texture file `Data/Textures/Map.png` is not in the export")
+
+    def test_the_importer_keeps_a_record_that_it_has_a_decision_for(self) -> None:
+        # The decision of a material is found by the identity of its record. A record that
+        # is gone can give its memory address to a new record (seen in Blender: a material
+        # was built from the graph of another one). So the importer must keep the record.
+        class Record(types.SimpleNamespace):
+            pass
+
+        importer = Importer(self.root)
+        record = Record(**vars(self.record(samples.one_op("add"), samples.OP_VALUES)))
+        alive = weakref.ref(record)
+        self.assertTrue(self.build(importer, record)[1])
+        del record
+        gc.collect()
+        self.assertIsNotNone(alive())
+
+    def test_a_material_of_the_other_source_is_stale(self) -> None:
+        record = self.record(samples.one_op("add"), samples.OP_VALUES)
+        no_graph = types.SimpleNamespace(raw={}, submaterial_name="glass", shader_family="GlassPBR")
+        hand = fake_nodes.Material("hand")  # built before the setting existed: no property
+        translated = fake_nodes.Material("translated")
+        translated["starbreaker_material_source"] = "translated"
+        for mode, record_, material, stale in (
+            (MATERIAL_SOURCE_HAND_PORT, record, hand, False),
+            (MATERIAL_SOURCE_HAND_PORT, record, translated, True),
+            (MATERIAL_SOURCE_AUTO, record, hand, True),
+            (MATERIAL_SOURCE_AUTO, record, translated, False),
+            (MATERIAL_SOURCE_AUTO, no_graph, hand, False),
+            (MATERIAL_SOURCE_AUTO, no_graph, translated, True),
+        ):
+            with self.subTest(mode=mode, material=material.name, graph=record_ is record):
+                self.assertEqual(Importer(self.root, mode)._material_source_is_stale(material, record_, None), stale)
+
+
+class PurgeTests(TranslatedCase):
+    def test_only_unused_groups_of_the_emitter_are_purged(self) -> None:
+        self.build(Importer(self.root), self.record(samples.parallax(1), {"Tiling": 1.0, "Depth": 0.3}), palette=self.palette)
+        bpy.data.node_groups.new("SB of the user", "ShaderNodeTree")
+        made = sorted(tree.name for tree in bpy.data.node_groups if tree.name.startswith("SB "))
+        validators.bpy = bpy
+
+        def batch_remove(ids: list) -> None:
+            for tree in ids:
+                bpy.data.node_groups.remove(tree)
+
+        bpy.data.batch_remove = batch_remove
+        self.addCleanup(delattr, bpy.data, "batch_remove")
+        self.assertEqual(validators._purge_orphaned_runtime_groups(), 0)
+        for tree in bpy.data.node_groups:
+            tree.users = 0  # the materials are gone
+        self.assertEqual(validators._purge_orphaned_runtime_groups(), len(made) - 1)
+        self.assertEqual([tree.name for tree in bpy.data.node_groups if tree.name.startswith("SB ")], ["SB of the user"])
+
+
+if __name__ == "__main__":
+    unittest.main()

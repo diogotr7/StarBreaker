@@ -17,6 +17,11 @@ prefer a one-liner or a compact code block over prose.
   `bpy.ops.wm.open_mainfile(<package>/scene.blend)`, *then* `starbreaker_addon.register()`
   (opening a file drops it), then `package_ops.refresh_materials_for_package_root`.
 - Run the stub suite with `PYTHONUTF8=1` on Windows (fixtures are UTF-8).
+- `tests/test_translated_blender.py` and `test_wear_input_group.py` run headless Blender when
+  `BLENDER_BIN` names it (the first also finds `blender` on `PATH`). Clear `__pycache__` after
+  an edit made in the same second as a test run: Python keeps the old bytecode.
+- Never key a cache by `id(record)` unless the cache keeps the record: a freed record gives its
+  id to a new one (a translated material was built from another material's graph).
 - Load-post material auto-refresh must treat local placeholder materials with no
   node tree as "needs refresh"; saved refreshed materials are local too, so
   checking only for linked materials is insufficient.
@@ -69,7 +74,12 @@ blender_addon/
 
 `PackageImporter` is composed from mixins in this order:
 `(PaletteMixin, DecalsMixin, LayersMixin, MaterialsMixin,
-BuildersMixin, SkinMixin, HairMixin, GroupsMixin, OrchestrationMixin)`.
+BuildersMixin, SkinMixin, HairMixin, TranslatedMixin, GroupsMixin, OrchestrationMixin)`.
+`TranslatedMixin` (`importer/translated.py`) builds a material from the shader
+graph of its variant (`docs/shader-graph-contract.md`): plan in the bpy-free
+`runtime/shader_graph_plan.py`, shared groups in `importer/graph_emit.py`,
+`SB To Principled <type>` in `importer/to_principled.py`. The scene setting
+`starbreaker_material_source` (`Auto`, `Translated`, `Hand port`) selects it.
 `HairMixin` (`importer/hair.py`) builds `HairPBR` caps and fibres (params,
 incl. CHF dye bound via `applies_to`, in `runtime/hair_utils.py`). Shared node
 math for both builders lives in `importer/node_math.py` (`NodeMath`).

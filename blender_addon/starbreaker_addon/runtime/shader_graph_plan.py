@@ -1,0 +1,344 @@
+"""From a shader graph to the plan of its node groups (bpy-free).
+
+``runtime/shader_graph.py`` reads a graph file. This module decides what the
+add-on makes from it; ``importer/graph_emit.py`` makes the nodes.
+
+**Stages.** A Blender node group has no image input, so the Image Texture node
+of a material texture is in the tree of the material (see ``sample`` in
+``docs/shader-graph-contract.md``). ``plan_graph`` therefore cuts the top-level
+operations into stages: stage ``n`` holds the operations that need the result
+of ``n`` chained material texture reads. Each stage is one shared node group.
+An operation goes into the latest stage that all its users permit, so that few
+values cross from one group to the next.
+
+**Binding.** ``material_binding`` reads the values of one material from its
+record in ``*.materials.json``; ``check_binding`` refuses a material that has
+no value for an input. ``TranslationRefused.reason`` goes into the import
+report, and the hand port builds that material.
+
+PROVISIONAL: contract v1 does not define the record fields
+(``docs/shader-graph-contract.md``, "Not in version 1"). The exporter step
+that writes them defines them; ``SIDECAR_FIELD``, ``GRAPH_DIR``,
+``material_binding`` and ``PALETTE_ENTRY_CHANNELS`` are the only places that
+know the shape.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+from .shader_graph import FLOAT, MATERIAL_DATA_CLASSES, OPERATIONS, VECTOR, GraphInput, Op, Ref, ShaderGraph
+
+#: Field of a submaterial record that connects the material to its graph.
+SIDECAR_FIELD = "shader_graph"
+#: Directory of the graph files, relative to the export root.
+GRAPH_DIR = "Data/ShaderGraphs"
+#: Lighting types that have an ``SB To Principled`` group.
+SUPPORTED_LIGHTING_TYPES = ("standard",)
+#: Surface values that a lighting type cannot work without. The others have a
+#: neutral value: no emission, opaque, not discarded.
+REQUIRED_OUTPUTS = {"standard": ("albedo", "normal", "smoothness", "reflectance")}
+#: Palette buffer entry -> channel of the add-on's palette group.
+PALETTE_ENTRY_CHANNELS = {1: "primary", 2: "secondary", 3: "tertiary"}
+UV_ATTRIBUTES = ("uv", "uv2")
+
+
+class TranslationRefused(Exception):
+    """This material cannot use its translated graph. ``reason`` is for the import report."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+# -- binding -------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class MaterialBinding:
+    """The values of one material for the inputs of its graph."""
+
+    variant_key: str
+    values: dict[str, Any]
+    textures: dict[str, str]
+
+
+def graph_relative_path(variant_key: str) -> str:
+    return f"{GRAPH_DIR}/{variant_key}.json"
+
+
+def material_binding(raw: Any) -> MaterialBinding | None:
+    """The binding in a submaterial record, or ``None`` when the record has no graph."""
+    data = raw.get(SIDECAR_FIELD) if isinstance(raw, dict) else None
+    if data is None:
+        return None
+    key = data.get("variant_key") if isinstance(data, dict) else None
+    values, textures = (data.get("values", {}), data.get("textures", {})) if isinstance(data, dict) else (None, None)
+    if not isinstance(key, str) or not key or not isinstance(values, dict) or not isinstance(textures, dict):
+        raise TranslationRefused(f"the `{SIDECAR_FIELD}` field of the material record is malformed")
+    if "/" in key or "\\" in key or key.startswith("."):
+        raise TranslationRefused("the variant key is not a file name")
+    return MaterialBinding(key, values, textures)
+
+
+def _is_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def check_binding(graph: ShaderGraph, binding: MaterialBinding, palette_parts: dict[str, set[str]] | None) -> None:
+    """Refuse the material when an input of the graph has no value.
+
+    ``palette_parts``: for each channel of the material's palette, the parts
+    (``diffuse``, ``specular``, ``gloss``) that the package has a value for.
+    ``None``: the material has no palette."""
+    if graph.variant_key != binding.variant_key:
+        raise TranslationRefused(f"the graph file is for variant {graph.variant_key!r}, not {binding.variant_key!r}")
+    if graph.lighting_type not in SUPPORTED_LIGHTING_TYPES:
+        raise TranslationRefused(f"lighting type `{graph.lighting_type}` has no SB To Principled group")
+    for name in REQUIRED_OUTPUTS[graph.lighting_type]:
+        if name not in graph.outputs:
+            raise TranslationRefused(f"lighting type `{graph.lighting_type}` needs the output `{name}`")
+    for item in graph.inputs:
+        if item.input_class == "view":
+            raise TranslationRefused(f"view input `{item.name}` has no source in the add-on")
+        if item.input_class in ("parameter", "packed_field"):
+            value = binding.values.get(item.name)
+            if item.value_type == FLOAT and _is_number(value):
+                continue
+            if item.value_type == VECTOR and isinstance(value, list) and len(value) == 3 and all(map(_is_number, value)):
+                continue
+            raise TranslationRefused(f"input `{item.name}` has no {item.value_type} value in the material record")
+        if item.input_class in ("texture", "engine_texture"):
+            if not isinstance(binding.textures.get(item.name), str) or not binding.textures[item.name]:
+                raise TranslationRefused(f"texture `{item.name}` has no file in the material record")
+        if item.input_class == "palette_entry":
+            channel = PALETTE_ENTRY_CHANNELS.get(item.entry)
+            if channel is None:
+                raise TranslationRefused(f"palette entry {item.entry} has no channel in the add-on's palette group")
+            if palette_parts is None:
+                raise TranslationRefused("the shader reads the palette and the material has no palette")
+            if item.part not in palette_parts.get(channel, ()):
+                raise TranslationRefused(f"the palette has no {channel} {item.part}: the package needs a new export")
+
+
+# -- plan ----------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Source:
+    """Where the tree of the material gets a value.
+
+    ``kind``: ``const`` (``value``), ``data`` (``value``: the name of a
+    parameter, packed field or palette entry input), ``sample`` (``value``:
+    the id of a material texture read, ``index``: 0 colour, 1 alpha),
+    ``stage`` (``value``: the stage, ``index``: its output) or ``attribute``
+    (``value``: ``uv`` or ``uv2``, in Blender's convention)."""
+
+    kind: str
+    value: Any = None
+    index: int = 0
+
+
+@dataclass(frozen=True)
+class StageSocket:
+    """One input or output of a stage group.
+
+    ``key``: ``("data", input)``, ``("sample", op id, output)``,
+    ``("op", op id, output)``, ``("input", mesh attribute input)`` or
+    ``("uv", op id)`` (the coordinate of a material texture read, in Blender's
+    convention)."""
+
+    name: str
+    value_type: str
+    key: tuple
+    source: Source | None = None
+
+
+@dataclass(frozen=True)
+class Stage:
+    ops: tuple[Op, ...]
+    inputs: tuple[StageSocket, ...]
+    outputs: tuple[StageSocket, ...]
+
+
+@dataclass(frozen=True)
+class MaterialSample:
+    """An Image Texture node in the tree of the material."""
+
+    op: Op
+    encoding: str
+    uv: Source
+
+
+@dataclass(frozen=True)
+class GraphPlan:
+    graph: ShaderGraph
+    stages: tuple[Stage, ...]
+    samples: tuple[MaterialSample, ...]
+    outputs: dict[str, Source]
+
+
+def plan_graph(graph: ShaderGraph) -> GraphPlan:
+    inputs = {item.name: item for item in graph.inputs}
+    ops = {op.id: op for op in graph.ops}
+    regions = {region.name: region for region in graph.regions}
+
+    def is_material_sample(op: Op) -> bool:
+        return op.op == "sample" and inputs[op.texture].input_class == "texture"
+
+    def is_signed(op: Op) -> bool:
+        return inputs[op.texture].encoding == "signed"
+
+    def key_type(key: tuple) -> str:
+        if key[0] in ("data", "input"):
+            return inputs[key[1]].value_type
+        if key[0] == "uv":
+            return VECTOR
+        if key[0] == "sample":
+            return VECTOR if key[2] == "color" else FLOAT
+        op = ops[key[1]]
+        if op.op == "call":
+            return next(o.value_type for o in regions[op.region].outputs if o.name == key[2])
+        result = OPERATIONS[op.op][1]
+        return result[key[2]] if isinstance(result, dict) else result
+
+    def key_name(key: tuple) -> str:
+        if key[0] in ("data", "input"):
+            return key[1]
+        op = ops[key[1]]
+        base = op.label or (op.texture if op.op == "sample" else op.id)
+        if key[0] == "uv":
+            return f"{base} UV"
+        return f"{base} {key[2].title()}" if key[2] else base
+
+    # Operations that a surface output needs.
+    live: set[str] = set()
+    todo = [ref.value for ref in graph.outputs.values() if ref.kind == "op"]
+    while todo:
+        op_id = todo.pop()
+        if op_id not in live:
+            live.add(op_id)
+            todo.extend(arg.value for arg in ops[op_id].args if arg.kind == "op")
+    live_ops = [op for op in graph.ops if op.id in live]
+
+    # The first stage that each operation can be in. For a material texture
+    # read: the stage that makes its coordinate; its result is one stage later.
+    early: dict[str, int] = {}
+    users: dict[str, list[Op]] = {op.id: [] for op in live_ops}
+    for op in live_ops:
+        level = 0
+        for arg in op.args:
+            if arg.kind == "op":
+                level = max(level, early[arg.value] + (1 if is_material_sample(ops[arg.value]) else 0))
+                users[arg.value].append(op)
+        early[op.id] = level
+    # The latest stage that all users permit.
+    stage_of: dict[str, int] = {}
+    for op in reversed(live_ops):
+        wanted = [stage_of[user.id] for user in users[op.id]]
+        stage_of[op.id] = early[op.id] if is_material_sample(op) or not wanted else min(wanted)
+
+    stage_ops: dict[int, list[Op]] = {}
+    stage_inputs: dict[int, dict[tuple, Any]] = {}  # key -> pending source
+    stage_outputs: dict[int, list[tuple]] = {}
+
+    def export(stage: int, key: tuple) -> tuple:
+        keys = stage_outputs.setdefault(stage, [])
+        if key not in keys:
+            keys.append(key)
+        return ("stage", stage, key)
+
+    def need(stage: int, key: tuple, pending: Any) -> None:
+        stage_inputs.setdefault(stage, {}).setdefault(key, pending)
+
+    def passed_through(stage: int, key: tuple, pending: Any) -> tuple:
+        """A value that a stage only hands on (after the decode or the V flip)."""
+        need(stage, key, pending)
+        return export(stage, key)
+
+    def tree_source(ref: Ref) -> Any:
+        """The pending source of a reference for a user in the tree of the material."""
+        if ref.kind in (FLOAT, VECTOR):
+            return ("const", ref.value)
+        if ref.kind == "input":
+            if inputs[ref.value].input_class in MATERIAL_DATA_CLASSES:
+                return ("data", ref.value)
+            return export(0, ("input", ref.value))
+        op = ops[ref.value]
+        if not is_material_sample(op):
+            return export(stage_of[op.id], ("op", op.id, ref.output))
+        key = ("sample", op.id, ref.output)
+        if is_signed(op) and ref.output == "color":  # the decode is a node: it is in a group
+            return passed_through(early[op.id] + 1, key, key)
+        return key
+
+    def uv_source(op: Op) -> Any:
+        ref = op.args[0]
+        if ref.kind == "input" and inputs[ref.value].attribute in UV_ATTRIBUTES:
+            return ("attribute", inputs[ref.value].attribute)
+        stage = early[op.id]
+        if ref.kind == "op":
+            source = ops[ref.value]
+            if is_material_sample(source):
+                need(stage, ("sample", source.id, ref.output), ("sample", source.id, ref.output))
+            elif stage_of[source.id] != stage:
+                need(stage, ("op", source.id, ref.output), export(stage_of[source.id], ("op", source.id, ref.output)))
+        elif ref.kind == "input" and inputs[ref.value].input_class in MATERIAL_DATA_CLASSES:
+            need(stage, ("data", ref.value), ("data", ref.value))
+        return export(stage, ("uv", op.id))
+
+    samples: list[tuple[Op, Any]] = []
+    for op in live_ops:
+        if is_material_sample(op):
+            samples.append((op, uv_source(op)))
+            continue
+        stage = stage_of[op.id]
+        stage_ops.setdefault(stage, []).append(op)
+        for arg in op.args:
+            if arg.kind == "input" and inputs[arg.value].input_class in MATERIAL_DATA_CLASSES:
+                need(stage, ("data", arg.value), ("data", arg.value))
+            elif arg.kind == "op":
+                source = ops[arg.value]
+                if is_material_sample(source):
+                    need(stage, ("sample", source.id, arg.output), ("sample", source.id, arg.output))
+                elif stage_of[source.id] != stage:
+                    key = ("op", source.id, arg.output)
+                    need(stage, key, export(stage_of[source.id], key))
+    outputs = {name: tree_source(ref) for name, ref in graph.outputs.items()}
+
+    # Stages with no content are not made.
+    used = sorted(set(stage_ops) | set(stage_outputs))
+    number = {stage: index for index, stage in enumerate(used)}
+
+    def resolve(pending: Any) -> Source:
+        if pending[0] == "stage":
+            return Source("stage", number[pending[1]], stage_outputs[pending[1]].index(pending[2]))
+        if pending[0] == "sample":
+            return Source("sample", pending[1], 0 if pending[2] == "color" else 1)
+        return Source(pending[0], pending[1])
+
+    input_order = {item.name: index for index, item in enumerate(graph.inputs)}
+    stages = []
+    for stage in used:
+        wanted = stage_inputs.get(stage, {})
+        # Material data first, in the order of the graph: these are the sockets a user sees.
+        keys = sorted((k for k in wanted if k[0] == "data"), key=lambda k: input_order[k[1]])
+        keys += [k for k in wanted if k[0] != "data"]
+        stages.append(
+            Stage(
+                tuple(stage_ops.get(stage, ())),
+                tuple(StageSocket(key_name(k), key_type(k), k, resolve(wanted[k])) for k in keys),
+                tuple(StageSocket(key_name(k), key_type(k), k) for k in stage_outputs.get(stage, ())),
+            )
+        )
+    return GraphPlan(
+        graph,
+        tuple(stages),
+        tuple(MaterialSample(op, inputs[op.texture].encoding, resolve(pending)) for op, pending in samples),
+        {name: resolve(pending) for name, pending in outputs.items()},
+    )
+
+
+def data_input(graph: ShaderGraph, name: str) -> GraphInput:
+    return next(item for item in graph.inputs if item.name == name)

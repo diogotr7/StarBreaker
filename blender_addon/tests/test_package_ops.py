@@ -262,6 +262,9 @@ def _load_package_ops() -> tuple[types.ModuleType, types.ModuleType]:
             importer_stub.events.append(("import", str(self.package.scene_path), prefer_cycles, palette_id))
             return "imported-root"
 
+        def publish_translation_report(self):
+            return {}
+
         def rebuild_object_materials(self, obj, palette_id):
             importer_stub.events.append(("rebuild", obj.name, palette_id))
             return 1
@@ -1446,6 +1449,9 @@ class PackageOpsTests(unittest.TestCase):
                 rebuild_calls.append((obj.name, obj.get("starbreaker_material_sidecar"), palette_id))
                 return 1
 
+            def publish_translation_report(self):
+                return {}
+
         importer_stub = sys.modules["sb_pkg_test_runtime.importer"]
         original_importer = importer_stub.PackageImporter
         original_loader = self.package_ops._load_package_from_root
@@ -1525,6 +1531,9 @@ class PackageOpsTests(unittest.TestCase):
             def rebuild_object_materials(self, obj, palette_id):
                 rebuild_calls.append((obj.name, obj.get("starbreaker_material_sidecar"), palette_id))
                 return 1
+
+            def publish_translation_report(self):
+                return {}
 
         importer_stub = sys.modules["sb_pkg_test_runtime.importer"]
         original_importer = importer_stub.PackageImporter

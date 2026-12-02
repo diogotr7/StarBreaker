@@ -18,8 +18,12 @@ from .palette import paint_list_canonical_id
 from .runtime import (
     DECAL_OFFSET_EXTERNAL_DEFAULT,
     DECAL_OFFSET_INTERNAL_DEFAULT,
+    MATERIAL_SOURCE_DEFAULT,
+    MATERIAL_SOURCE_ITEMS,
     POM_DETAIL_DEFAULT,
     POM_DETAIL_ITEMS,
+    PROP_TRANSLATION_REPORT,
+    SCENE_MATERIAL_SOURCE_PROP,
     PROP_DECAL_OFFSET_EXTERNAL,
     PROP_DECAL_OFFSET_INTERNAL,
     PROP_ENTITY_NAME,
@@ -228,6 +232,20 @@ def _deferred_focus_loaded_package_root(
             except Exception:
                 pass
     return None
+
+
+def _translation_report_lines(package_root: bpy.types.Object) -> list[str]:
+    """The last translated-shader report of the package: the counts, then each fallback reason."""
+    try:
+        report = json.loads(package_root.get(PROP_TRANSLATION_REPORT) or "")
+        fallbacks = report["fallbacks"]
+        lines = [f"Translated: {report['translated']}, hand port: {len(fallbacks)}"]
+        reasons: dict[str, int] = {}
+        for entry in fallbacks:
+            reasons[entry["reason"]] = reasons.get(entry["reason"], 0) + 1
+    except (ValueError, KeyError, TypeError):
+        return []
+    return lines + [f"{count}: {reason}" for reason, count in reasons.items()]
 
 
 def _update_pom_detail(_: bpy.types.ID, context: bpy.types.Context) -> None:
@@ -1345,6 +1363,9 @@ class STARBREAKER_PT_tools(Panel):
         layout.operator(STARBREAKER_OT_dump_metadata.bl_idname, icon="TEXT")
 
         tuning = layout.box()
+        tuning.prop(context.scene, SCENE_MATERIAL_SOURCE_PROP, text="Shaders")
+        for line in _translation_report_lines(package_root):
+            tuning.label(text=line)
         tuning.prop(context.scene, SCENE_POM_DETAIL_PROP, text="POM Detail")
         tuning.label(text="Layered Wear")
         tuning.prop(context.scene, SCENE_WEAR_STRENGTH_PROP, slider=True)
@@ -1701,6 +1722,20 @@ def register() -> None:
     )
     setattr(
         bpy.types.Scene,
+        SCENE_MATERIAL_SOURCE_PROP,
+        EnumProperty(
+            name="Shaders",
+            description=(
+                "Where StarBreaker materials come from: the shaders that the exporter "
+                "translated from the game, or the add-on's hand-made shaders. "
+                "Use Refresh Materials after a change"
+            ),
+            items=MATERIAL_SOURCE_ITEMS,
+            default=MATERIAL_SOURCE_DEFAULT,
+        ),
+    )
+    setattr(
+        bpy.types.Scene,
         SCENE_WEAR_STRENGTH_PROP,
         FloatProperty(
             name="Instance Wear",
@@ -1818,6 +1853,8 @@ def unregister() -> None:
         delattr(bpy.types.Scene, SCENE_POM_DETAIL_PROP)
     if hasattr(bpy.types.Scene, SCENE_WEAR_STRENGTH_PROP):
         delattr(bpy.types.Scene, SCENE_WEAR_STRENGTH_PROP)
+    if hasattr(bpy.types.Scene, SCENE_MATERIAL_SOURCE_PROP):
+        delattr(bpy.types.Scene, SCENE_MATERIAL_SOURCE_PROP)
     if hasattr(bpy.types.Scene, SCENE_ENGINE_GLOW_PROP):
         delattr(bpy.types.Scene, SCENE_ENGINE_GLOW_PROP)
     if hasattr(bpy.types.Scene, SCENE_SHARED_GLOW_PROP):

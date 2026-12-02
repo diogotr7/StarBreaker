@@ -131,6 +131,38 @@ def pom_detail_settings(mode: str) -> tuple[int, float]:
     scale_multiplier = (layers * layers) / (40.0 * 40.0)
     return int(layers), float(scale_multiplier)
 
+# Translated shaders (shader graphs from the exporter, ``importer/translated.py``).
+# The scene setting selects where a material comes from. ``TRANSLATED`` uses
+# the graph of the material when the package has one and each input has a
+# value; if not, the hand port builds the material and the import report gives
+# the reason. ``AUTO`` is the add-on's choice for each shader family. Today it
+# is the same as ``TRANSLATED``: no family is excluded.
+SCENE_MATERIAL_SOURCE_PROP = "starbreaker_material_source"
+MATERIAL_SOURCE_AUTO = "AUTO"
+MATERIAL_SOURCE_TRANSLATED = "TRANSLATED"
+MATERIAL_SOURCE_HAND_PORT = "HAND_PORT"
+MATERIAL_SOURCE_DEFAULT = MATERIAL_SOURCE_HAND_PORT
+MATERIAL_SOURCE_ITEMS = (
+    (MATERIAL_SOURCE_AUTO, "Auto", "The add-on selects for each shader family. Today: the same as Translated"),
+    (MATERIAL_SOURCE_TRANSLATED, "Translated", "Translated shader for each material that has one. The hand-made shader builds the others, and the report gives the reason"),
+    (MATERIAL_SOURCE_HAND_PORT, "Hand port", "Hand-made shader for all materials"),
+)
+# On a material: "translated" or "hand_port" (how it was built).
+PROP_MATERIAL_SOURCE = "starbreaker_material_source"
+MATERIAL_BUILT_TRANSLATED = "translated"
+MATERIAL_BUILT_HAND_PORT = "hand_port"
+# On an image: it belongs to the translated shaders, which read the stored values
+# (alpha mode ``CHANNEL_PACKED``). The hand-made builders never use such an image.
+PROP_IMAGE_STORED_VALUES = "starbreaker_stored_values"
+STORED_VALUES_IMAGE_SUFFIX = " (stored)"
+# On a package root: JSON report of the last material build (see ``translation_report``).
+PROP_TRANSLATION_REPORT = "starbreaker_translation_report"
+# ``SB To Principled Standard``: the index of refraction comes from the largest
+# channel of the reflectance colour (F0). These limits keep it finite (F0 = 1
+# has no index of refraction). Add-on choice, not game data.
+TO_PRINCIPLED_F0_MIN = 1e-4
+TO_PRINCIPLED_F0_MAX = 0.99
+
 PACKAGE_ROOT_PREFIX = "StarBreaker"
 TEMPLATE_COLLECTION_NAME = "StarBreaker Template Cache"
 GLTF_PBR_WATTS_TO_LUMENS = 683.0

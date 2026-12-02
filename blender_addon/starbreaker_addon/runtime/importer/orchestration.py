@@ -72,6 +72,7 @@ from .materials import MaterialsMixin
 from .palette import PaletteMixin
 from .hair import HairMixin
 from .skin import SkinMixin
+from .translated import TranslatedMixin
 from .types import BITANGENT_SIGN_ATTRIBUTE, ImportedTemplate, _bake_bitangent_sign_attribute
 from .utils import (
     _canonical_material_sidecar_path,
@@ -1252,7 +1253,7 @@ class OrchestrationMixin:
         mapping.location = (-600, 0)
         tex_image = nodes.new("ShaderNodeTexImage")
         tex_image.location = (-400, 0)
-        tex_image.image = bpy.data.images.load(str(resolved), check_existing=True)
+        tex_image.image = self._load_shared_image(str(resolved), is_color=True)
         gobo = nodes.new("ShaderNodeGroup")
         gobo.node_tree = gobo_group
         gobo.location = (-100, 0)
@@ -1580,6 +1581,7 @@ class PackageImporter(
     BuildersMixin,
     SkinMixin,
     HairMixin,
+    TranslatedMixin,
     GroupsMixin,
     OrchestrationMixin,
 ):

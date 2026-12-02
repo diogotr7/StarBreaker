@@ -51,10 +51,12 @@ from ...templates import (
 from ..constants import (
     NON_COLOR_INPUT_KEYWORDS,
     PROP_ASSEMBLY_KIND,
+    PROP_IMAGE_STORED_VALUES,
     PROP_IMPORTED_SLOT_MAP,
     PROP_IMPORTED_SLOT_NAMES,
     PROP_MATERIAL_IDENTITY,
     PROP_TEMPLATE_KEY,
+    STORED_VALUES_IMAGE_SUFFIX,
 )
 from ..node_utils import _input_socket, _output_socket, _refresh_group_node_sockets
 from ..record_utils import (
@@ -280,6 +282,7 @@ class MaterialsMixin:
                 isinstance(existing_identity, str)
                 and existing_identity == cache_key
                 and existing_template_key == expected_template_key
+                and not self._material_source_is_stale(reusable, submaterial, palette)
             ):
                 self.material_cache[cache_key] = reusable
                 self.material_identity_index[cache_key] = reusable
@@ -1484,7 +1487,7 @@ class MaterialsMixin:
                     return existing
             node = nodes.new("ShaderNodeTexImage")
             node.location = (x, y)
-            node.image = bpy.data.images.load(resolved_str, check_existing=True)
+            node.image = self._load_shared_image(resolved_str, is_color=is_color)
             self._refresh_image_source(node.image, resolved_str)
             if not is_color and node.image is not None and hasattr(node.image, "colorspace_settings"):
                 node.image.colorspace_settings.name = "Non-Color"
@@ -1550,10 +1553,22 @@ class MaterialsMixin:
             pass
 
 
+    @staticmethod
+    def _image_has_stored_values(image: Any) -> bool:
+        getter = getattr(image, "get", None)
+        return bool(getter(PROP_IMAGE_STORED_VALUES, False)) if callable(getter) else False
+
     @classmethod
-    def _load_image_for_color_space(cls, resolved_path: str, *, is_color: bool) -> Any:
+    def _load_image_for_color_space(cls, resolved_path: str, *, is_color: bool, stored_values: bool = False) -> Any:
+        """The image datablock of a file, for one colour space.
+
+        ``stored_values``: the image of the translated shaders (``importer/translated.py``),
+        with the alpha mode ``CHANNEL_PACKED``. The hand-made builders set other alpha
+        modes on their images, so the two kinds never share a datablock."""
         for image in getattr(bpy.data, "images", []) or []:
             if cls._image_file_path(image) != resolved_path:
+                continue
+            if cls._image_has_stored_values(image) != stored_values:
                 continue
             if cls._image_matches_color_space(image, is_color=is_color):
                 cls._refresh_image_source(image, resolved_path)
@@ -1571,6 +1586,20 @@ class MaterialsMixin:
                         color_settings.name = "Non-Color"
                     except Exception:
                         pass
+        if stored_values:
+            image[PROP_IMAGE_STORED_VALUES] = True
+            image.name = f"{image.name}{STORED_VALUES_IMAGE_SUFFIX}"
+            image.alpha_mode = "CHANNEL_PACKED"
+        return image
+
+    @classmethod
+    def _load_shared_image(cls, resolved_path: str, *, is_color: bool) -> Any:
+        """``bpy.data.images.load(check_existing=True)``, but never a stored-value image.
+
+        Blender gives the first image of that file, whatever its settings."""
+        image = bpy.data.images.load(resolved_path, check_existing=True)
+        if cls._image_has_stored_values(image):
+            image = cls._load_image_for_color_space(resolved_path, is_color=is_color)
         return image
 
 
