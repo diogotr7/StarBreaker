@@ -43,6 +43,8 @@ class TranslatedExportTests(unittest.TestCase):
             report = json.loads(result.read_text(encoding="utf-8"))
         output = run.stdout + run.stderr
         self.assertNotIn("stack space", output, "Cycles: a shader is too large for the SVM stack")
+        # Without this, a texture that Cycles could not open shows as a wrong value.
+        self.assertNotRegex(output, r"Image file .* failed to (load|open)", "Cycles could not read an image of the export")
         self.assertGreater(len(report["variants"]), 0)
         for variant in report["variants"]:
             with self.subTest(variant=variant["variant_key"]):
