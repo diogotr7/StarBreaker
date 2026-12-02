@@ -132,3 +132,137 @@ fn the_shader_with_the_nearest_flags_and_no_runtime_flag_is_chosen() {
     assert!(best_permutation(perms.iter(), "Demo", "DemoForwardPS", 1).is_none());
     assert!(best_permutation(perms.iter(), "Other", "DemoZPassPS", 1).is_none());
 }
+
+// ---- textures ----------------------------------------------------------------
+
+use starbreaker_shadergraph::binding::Table;
+use starbreaker_shadergraph::emit::Channel;
+use starbreaker_shadergraph::{Encoding, InputClass};
+
+use super::textures::{DdsInfo, material_textures, volume_atlas};
+
+const TEXTURE_TABLE: &str = r#"{
+  "family": "Demo", "gbuffer_entry": "DemoPS", "material_block": "MAT.", "stage_input_prefix": "in.",
+  "view_prefixes": [], "layer_words": {}, "palette": {"entries_prefix": "PAL[", "words": {}},
+  "instance_words": {}, "instance_floats": {}, "instance_textures": {},
+  "layer_textures": {
+    "Colour": {"slot": "TexSlot1"},
+    "Normal": {"slot": "TexSlot2"},
+    "Gloss": {"slot": "TexSlot2", "attached": true},
+    "Mask": {"slot": "TexSlot8", "absent": [1.0, 1.0, 1.0, 1.0]},
+    "Height": {"slot": "TexSlot3"}
+  },
+  "material_textures": {"MacroMap": {"slot": "TexSlot1"}},
+  "engine_textures": {},
+  "clamp_samplers": [],
+  "lighting_models": {}
+}"#;
+
+fn slot(slot: &str, role: &str, source: &str, export: Option<&str>) -> serde_json::Value {
+    serde_json::json!({"slot": slot, "role": role, "is_virtual": source.starts_with('$'),
+                       "source_path": source, "export_path": export})
+}
+
+fn record() -> serde_json::Value {
+    serde_json::json!({
+        "texture_slots": [slot("TexSlot1", "base_color", "tex/macro.tif", Some("Data/tex/macro_TEX0.png"))],
+        "layer_manifest": [{
+            "name": "Base",
+            "texture_slots": [
+                slot("TexSlot1", "base_color", "tex/paint_diff.tif", Some("Data/tex/paint_diff_TEX0.png")),
+                slot("TexSlot2", "normal_gloss", "tex/paint_ddna.tif", Some("Data/tex/paint_ddna_TEX0.png")),
+                slot("TexSlot3", "height", "$Virtual", None),
+            ],
+        }],
+    })
+}
+
+fn info(path: &str) -> Option<DdsInfo> {
+    Some(DdsInfo { srgb: path.contains("diff"), signed: path.contains("ddna"), alpha_image: path.contains("ddna") })
+}
+
+#[test]
+fn the_textures_of_a_material_come_from_the_slots_of_its_record() {
+    let table = Table::parse(TEXTURE_TABLE).unwrap();
+    let t = material_textures(&table, &record(), &mut info);
+
+    let colour = &t.inputs["Base_Colour"];
+    assert_eq!((colour.class, colour.encoding), (InputClass::Texture, Encoding::Srgb));
+    assert_eq!(colour.channels, [Channel::Color(0), Channel::Color(1), Channel::Color(2), Channel::Alpha]);
+    assert_eq!(t.paths["Base_Colour"], "Data/tex/paint_diff_TEX0.png");
+
+    // A normal map: two signed channels. The exported image has no fourth one for it.
+    let normal = &t.inputs["Base_Normal"];
+    assert_eq!(normal.encoding, Encoding::Signed);
+    assert_eq!(normal.channels[..2], [Channel::Color(0), Channel::Color(1)]);
+    // The gloss is the image attached to the normal map: the alpha of the same file.
+    let gloss = &t.inputs["Base_Gloss"];
+    assert_eq!((gloss.encoding, gloss.channels[0]), (Encoding::Linear, Channel::Alpha));
+    assert_eq!(t.paths["Base_Gloss"], t.paths["Base_Normal"]);
+
+    let macro_map = &t.inputs["MacroMap"];
+    assert_eq!((macro_map.encoding, t.paths["MacroMap"].as_str()), (Encoding::Linear, "Data/tex/macro_TEX0.png"));
+
+    // No file in the slot: the rule's value if it has one, else nothing.
+    assert_eq!(t.constants, BTreeMap::from([("Base_Mask".to_owned(), [1.0; 4])]));
+    assert!(!t.inputs.contains_key("Base_Mask"));
+    assert!(!t.inputs.contains_key("Base_Height") && !t.constants.contains_key("Base_Height"));
+}
+
+#[test]
+fn a_texture_whose_format_is_not_known_has_no_input() {
+    let table = Table::parse(TEXTURE_TABLE).unwrap();
+    let t = material_textures(&table, &record(), &mut |_| None);
+    assert!(t.inputs.is_empty() && t.paths.is_empty());
+    // An attached image that the file does not have.
+    let t = material_textures(&table, &record(), &mut |path| {
+        info(path).map(|i| DdsInfo { alpha_image: false, ..i })
+    });
+    assert!(t.inputs.contains_key("Base_Normal") && !t.inputs.contains_key("Base_Gloss"));
+}
+
+/// A synthetic volume file: 2 x 2 x 3, 24 bits, the colour masks of a
+/// blue-green-red byte order.
+fn volume_dds() -> Vec<u8> {
+    let mut d = Vec::new();
+    d.extend(b"DDS ");
+    let mut header = [0u32; 31];
+    header[0] = 124;
+    (header[2], header[3], header[5]) = (2, 2, 3); // height, width, depth
+    header[18] = 32; // pixel format: size
+    header[19] = 0x40; // RGB
+    header[21] = 24; // bits
+    (header[22], header[23], header[24]) = (0x00FF_0000, 0x0000_FF00, 0x0000_00FF);
+    for word in header {
+        d.extend(word.to_le_bytes());
+    }
+    // Each pixel: blue = slice, green = row, red = column.
+    for slice in 0..3u8 {
+        for row in 0..2u8 {
+            for column in 0..2u8 {
+                d.extend([slice, row, column]);
+            }
+        }
+    }
+    d
+}
+
+#[test]
+fn a_volume_texture_becomes_an_atlas_of_its_slices() {
+    let atlas = volume_atlas(&volume_dds()).unwrap();
+    assert_eq!((atlas.width, atlas.height, atlas.depth), (2, 2, 3));
+    // 6 x 2 pixels, RGBA. Pixel (x, y) is column x % 2 of slice x / 2.
+    assert_eq!(atlas.rgba.len(), 6 * 2 * 4);
+    for y in 0..2usize {
+        for x in 0..6usize {
+            let p = &atlas.rgba[(y * 6 + x) * 4..][..4];
+            assert_eq!(p, [(x % 2) as u8, y as u8, (x / 2) as u8, 255], "pixel {x},{y}");
+        }
+    }
+    let mut flat = volume_dds();
+    flat[4 + 5 * 4] = 1; // depth 1: not a volume
+    assert!(volume_atlas(&flat).is_err());
+    let mut compressed = volume_dds();
+    compressed[4 + 19 * 4] = 0x04; // a compressed format
+    assert!(volume_atlas(&compressed).is_err());
+}
