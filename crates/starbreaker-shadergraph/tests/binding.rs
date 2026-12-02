@@ -363,3 +363,11 @@ fn the_table_names_the_runtime_flags_of_the_surface_pass() {
     assert_eq!(table.alpha_test_flag.as_deref(), Some("%_RT_CUT"));
     assert!(demo().runtime_flags.is_empty() && demo().alpha_test_flag.is_none());
 }
+
+#[test]
+fn the_table_names_the_parameter_that_is_the_depth_of_the_parallax() {
+    let with = r#""gbuffer_entry": "DemoPS", "parallax_scale": "Depth","#;
+    let table = Table::parse(&DEMO.replace(r#""gbuffer_entry": "DemoPS","#, with)).expect("the table parses");
+    assert_eq!(table.parallax_scale.as_deref(), Some("Depth"));
+    assert!(demo().parallax_scale.is_none());
+}

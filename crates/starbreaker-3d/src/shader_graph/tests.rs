@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use starbreaker_shadercache::{Masks, Permutation, Stage};
 
 use super::select::{best_permutation, same_runtime_flags};
-use super::values::{ParamDefaults, material_values, numbers};
+use super::values::{ParamDefaults, material_values, numbers, with_parameter};
 use crate::mtl::{MtlFile, parse_mtl};
 
 fn mtl(xml: &str) -> MtlFile {
@@ -319,7 +319,7 @@ fn a_volume_texture_becomes_an_atlas_of_its_slices() {
 use starbreaker_shadergraph::PalettePart;
 use starbreaker_shadergraph::variant::{Live, LiveClass, LiveValue};
 
-use super::record::{GraphStats, Index, IndexEntry, Report, input_values, request_hash};
+use super::record::{GraphStats, Index, IndexEntry, Report, graph_files, input_values, request_hash};
 
 fn live(name: &str, component: Option<u8>, class: LiveClass, value: Option<f32>) -> (String, LiveValue) {
     let live = Live { name: name.to_owned(), component, class, foldable: true };
@@ -422,4 +422,52 @@ fn the_report_counts_each_family_and_lists_each_reason() {
     assert_eq!(json["families"]["Illum"]["assumed_values"]["materials"], 0);
     let proof = lines.iter().find(|l| l.contains("equal to their scalar graph")).expect("a line for the new graphs");
     assert!(proof.contains("2 new graphs") && proof.contains("tidy 180") && proof.contains("albedo 2, normal 1, reflectance 0"), "{proof}");
+}
+
+#[test]
+fn a_material_with_one_parameter_set_keeps_all_its_other_values() {
+    let hull = hull();
+    let before = material_values(&hull, &Defaults, true);
+    // A parameter that the material file has.
+    let flat = material_values(&with_parameter(&hull, "WearBlendBase", 0.0), &Defaults, true);
+    assert_eq!(flat.params["WearBlendBase"], [0.0]);
+    // A parameter that only the shader has a default for.
+    let other = material_values(&with_parameter(&hull, "MacroTiling", 0.0), &Defaults, true);
+    assert_eq!(other.params["MacroTiling"], [0.0]);
+    assert_eq!(other.params["WearBlendBase"], before.params["WearBlendBase"]);
+    for (name, value) in &before.params {
+        if name != "WearBlendBase" {
+            assert_eq!(&flat.params[name], value, "{name}");
+        }
+    }
+    assert_eq!(flat.layers.keys().collect::<Vec<_>>(), before.layers.keys().collect::<Vec<_>>());
+}
+
+#[test]
+fn the_files_of_a_record_are_those_of_its_graph_and_of_its_graph_without_parallax() {
+    let plain = serde_json::json!({"variant_key": "abc", "values": {}, "textures": {"A": "Data/a.png"}});
+    assert_eq!(graph_files(&plain), (vec!["abc"], vec!["Data/a.png"]));
+    let both = serde_json::json!({
+        "variant_key": "abc", "values": {}, "textures": {"A": "Data/a.png", "Height": "Data/h.png"},
+        "without_parallax": {"variant_key": "def", "values": {}, "textures": {"A": "Data/a.png"}},
+    });
+    assert_eq!(graph_files(&both), (vec!["abc", "def"], vec!["Data/a.png", "Data/h.png", "Data/a.png"]));
+}
+
+#[test]
+fn the_report_counts_the_materials_that_have_a_graph_without_parallax() {
+    let mut report = Report::default();
+    report.translated("HardSurface", "key 1", false, &[]);
+    report.without_parallax("HardSurface", "key 3", Ok(()));
+    report.translated("HardSurface", "key 2", false, &[]);
+    report.without_parallax("HardSurface", "hull.mtl: Tile", Err("texture without a file: X"));
+    let json = report.to_json();
+    let hard = &json["families"]["HardSurface"];
+    assert_eq!(hard["without_parallax"]["materials"].as_u64(), Some(1));
+    assert_eq!(hard["without_parallax"]["variants"].as_u64(), Some(1));
+    assert_eq!(hard["without_parallax"]["not_translated"]["texture without a file: X"], serde_json::json!(["hull.mtl: Tile"]));
+    // The variants of the family are those of the graphs with parallax.
+    assert_eq!(hard["variants"].as_u64(), Some(2));
+    let lines = report.summary();
+    assert!(lines.iter().any(|l| l.contains("1 materials") && l.contains("without parallax")), "{lines:?}");
 }
