@@ -854,4 +854,27 @@ mod tests {
         assert!(is_srgb(0, false, Some(99)));
         assert!(!is_srgb(0x0020_0400, true, Some(84)));
     }
+
+    /// An image with one 8-bit channel has no mask for the others. A shift by
+    /// the 32 "trailing zeros" of an empty mask stopped a debug build.
+    #[test]
+    fn an_uncompressed_image_with_one_channel_decodes() {
+        let pf = |a_bit_mask, r_bit_mask| DdsPixelFormat {
+            size: 32,
+            flags: 0,
+            four_cc: [0; 4],
+            rgb_bit_count: 8,
+            r_bit_mask,
+            g_bit_mask: 0,
+            b_bit_mask: 0,
+            a_bit_mask,
+        };
+        // Alpha only: the byte is the alpha, and (as before, in a release
+        // build) the colour channels show the same byte.
+        let alpha = decode_uncompressed(&[10, 200], 2, 1, &pf(0xFF, 0)).unwrap();
+        assert_eq!(alpha, [10, 10, 10, 10, 200, 200, 200, 200]);
+        // Luminance: one colour mask, no alpha.
+        let luminance = decode_uncompressed(&[10, 200], 2, 1, &pf(0, 0xFF)).unwrap();
+        assert_eq!(luminance, [10, 10, 10, 255, 200, 200, 200, 255]);
+    }
 }
