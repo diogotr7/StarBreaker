@@ -264,7 +264,7 @@ macro_rules! operations {
     ($($variant:ident: [$($arg:expr),*] => $out:expr,)* ; $($special:ident => $sig:expr,)*) => {
         /// The fixed operation set. Each one has a direct Blender node
         /// (the table is in `docs/shader-graph-contract.md`).
-        #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
         #[serde(rename_all = "snake_case")]
         pub enum OpKind { $($variant,)* $($special,)* }
 
