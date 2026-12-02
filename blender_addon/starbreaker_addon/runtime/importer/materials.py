@@ -35,6 +35,7 @@ from typing import Any
 
 import bpy
 
+from ..image_encoding import COLOR_SPACE_SRGB, color_space_for_color_image
 from ...manifest import (
     MaterialSidecar,
     PaletteRecord,
@@ -1575,6 +1576,8 @@ class MaterialsMixin:
                 continue
             if cls._image_matches_color_space(image, is_color=is_color):
                 cls._refresh_image_source(image, resolved_path)
+                if is_color and not stored_values:
+                    cls._apply_color_image_space(image, resolved_path)
                 return image
 
         image = bpy.data.images.load(resolved_path, check_existing=False)
@@ -1582,7 +1585,9 @@ class MaterialsMixin:
         color_settings = getattr(image, "colorspace_settings", None)
         if color_settings is not None:
             try:
-                color_settings.name = "sRGB" if is_color else "Non-Color"
+                # A translated material: `is_color` is the `srgb` encoding of its graph input.
+                color_space = COLOR_SPACE_SRGB if stored_values else color_space_for_color_image(resolved_path)
+                color_settings.name = color_space if is_color else "Non-Color"
             except Exception:
                 if not is_color:
                     try:
@@ -1603,7 +1608,26 @@ class MaterialsMixin:
         image = bpy.data.images.load(resolved_path, check_existing=True)
         if cls._image_has_stored_values(image):
             image = cls._load_image_for_color_space(resolved_path, is_color=is_color)
+        elif is_color:
+            cls._apply_color_image_space(image, resolved_path)
         return image
+
+    @staticmethod
+    def _apply_color_image_space(image: Any, resolved_path: str) -> None:
+        """Give a colour image of the hand-made builders the colour space that the exporter
+        wrote in its file (``runtime/image_encoding.py``): a colour texture is stored sRGB
+        or linear. Also corrects an image that a saved scene has with the other colour space.
+
+        A ``Non-Color`` image stays: a data use shares it."""
+        settings = getattr(image, "colorspace_settings", None)
+        if settings is None or settings.name == "Non-Color":
+            return
+        wanted = color_space_for_color_image(resolved_path)
+        if settings.name != wanted:
+            try:
+                settings.name = wanted
+            except Exception:
+                pass
 
 
     @staticmethod
