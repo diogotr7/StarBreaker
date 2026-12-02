@@ -414,6 +414,7 @@ fn encode(g: &mut Graph, albedo: [NodeId; 3], normal: [NodeId; 3], smoothness: N
         normal: [packed_normal[0], packed_normal[1], packed_normal[2], one],
         albedo: [stored[0], stored[1], stored[2], one],
         specular: [smoothness, y, cb, cr],
+        emission: None,
         discard: g.boolean(false),
     }
 }
@@ -552,6 +553,37 @@ fn a_shader_that_never_discards_has_no_discard_value() {
     let cut = g.op(S::FLt, &[amount, quarter]);
     let (surface, _) = standard(&mut g, &Targets { discard: cut, ..targets });
     assert_eq!(surface.discard, Some(cut));
+}
+
+/// A shader with the emission target: the emission is a surface value. It
+/// has no encode. A surface that emits nothing has no emission value.
+#[test]
+fn the_emission_target_is_a_surface_value_when_it_is_not_zero() {
+    let mut g = Graph::new();
+    let (albedo, normal, smoothness, reflectance) = plain_surface(&mut g);
+    let encoded = encode(&mut g, albedo, normal, smoothness, reflectance, [0.299, 0.587, 0.114]);
+    assert_eq!(standard(&mut g, &encoded).0.emission, None);
+    let zero = g.float(0.0);
+    let dark = Targets { emission: Some([zero; 3]), ..encoded };
+    assert_eq!(standard(&mut g, &dark).0.emission, None);
+
+    let [glow] = floats(&mut g, ["amount"]);
+    let emission = [g.op(S::Mul, &[albedo[0], glow]), zero, g.op(S::Mul, &[albedo[2], glow])];
+    let lit = Targets { emission: Some(emission), ..dark };
+    let (surface, _) = standard(&mut g, &lit);
+    assert_eq!(surface.emission, Some(emission));
+    let (graph, report) = run(&g, &surface);
+    assert!(graph.outputs.emission.is_some());
+    assert!(report.equal(), "{report:?}");
+
+    // The roots of a shader with the emission target: three more before the discard condition.
+    let mut roots = vec![zero; 16];
+    roots[12..15].copy_from_slice(&emission);
+    roots[15] = g.boolean(false);
+    let targets = Targets::from_roots(&roots).unwrap();
+    assert_eq!((targets.emission, targets.discard), (Some(emission), roots[15]));
+    assert_eq!(Targets::from_roots(&roots[..13]).unwrap().emission, None);
+    assert!(Targets::from_roots(&roots[..14]).is_err());
 }
 
 #[test]

@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use starbreaker_shadercache::{Masks, Permutation, Stage};
 
-use super::select::best_permutation;
+use super::select::{best_permutation, same_runtime_flags};
 use super::values::{ParamDefaults, material_values, numbers};
 use crate::mtl::{MtlFile, parse_mtl};
 
@@ -124,13 +124,49 @@ fn the_shader_with_the_nearest_flags_and_no_runtime_flag_is_chosen() {
         // Another pass with exactly the wanted flags.
         perm("DemoShadowPS", 0b0101, Some(0), None),
     ];
-    let best = best_permutation(perms.iter(), "Demo", "DemoZPassPS", 0b0101).unwrap();
+    let best = best_permutation(perms.iter(), "Demo", "DemoZPassPS", 0b0101, 0).unwrap();
     assert_eq!(best.path, perms[3].path);
     // No exact fit: fewest missing flags first, then fewest extra.
-    let best = best_permutation(perms.iter(), "Demo", "DemoZPassPS", 0b1101).unwrap();
+    let best = best_permutation(perms.iter(), "Demo", "DemoZPassPS", 0b1101, 0).unwrap();
     assert_eq!(best.path, perms[3].path);
-    assert!(best_permutation(perms.iter(), "Demo", "DemoForwardPS", 1).is_none());
-    assert!(best_permutation(perms.iter(), "Other", "DemoZPassPS", 1).is_none());
+    assert!(best_permutation(perms.iter(), "Demo", "DemoForwardPS", 1, 0).is_none());
+    assert!(best_permutation(perms.iter(), "Other", "DemoZPassPS", 1, 0).is_none());
+}
+
+#[test]
+fn the_shader_with_the_nearest_runtime_flags_is_chosen_after_the_generation_flags() {
+    let perms = [
+        perm("DemoZPassPS", 0b0101, Some(0), None),
+        perm("DemoZPassPS", 0b0101, Some(0b0110), None),
+        perm("DemoZPassPS", 0b0101, Some(0b1110), None),
+        perm("DemoZPassPS", 0b0101, Some(0b0010), None),
+        // All the wanted runtime flags, but not the generation flags.
+        perm("DemoZPassPS", 0b0001, Some(0b0110), None),
+    ];
+    let best = |want_rt| best_permutation(perms.iter(), "Demo", "DemoZPassPS", 0b0101, want_rt).unwrap().path.clone();
+    assert_eq!(best(0b0110), perms[1].path);
+    assert_eq!(best(0), perms[0].path);
+    // No exact fit: fewest wanted flags missing first, then fewest that are not wanted.
+    assert_eq!(best(0b0111), perms[1].path);
+    assert_eq!(best(0b1010), perms[2].path);
+    // The generation flags come first.
+    let best = best_permutation(perms.iter(), "Demo", "DemoZPassPS", 0b0001, 0).unwrap();
+    assert_eq!(best.path, perms[4].path);
+}
+
+#[test]
+fn a_vertex_shader_feeds_a_pixel_shader_with_the_same_value_of_each_flag_that_both_know() {
+    // Flags: 1 and 2 are known to both, 4 only to the pixel shaders, 8 only to the vertex entry point.
+    let (vertex_known, pixel_known) = (0b1011, 0b0111);
+    let same = |vertex, pixel| same_runtime_flags(vertex, vertex_known, pixel, pixel_known);
+    assert!(same(0b0001, 0b0001));
+    assert!(!same(0b0001, 0b0011));
+    assert!(!same(0b0011, 0b0001));
+    // A flag that only one of them knows does not count.
+    assert!(same(0b0001, 0b0101));
+    assert!(same(0b1001, 0b0001));
+    // A flag that another entry point of the family knows, but not this one.
+    assert!(same_runtime_flags(0b0001, 0b0001, 0b0011, 0b0011));
 }
 
 // ---- textures ----------------------------------------------------------------

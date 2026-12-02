@@ -305,3 +305,43 @@ fn a_vertex_component_becomes_a_mesh_source() {
     assert_eq!(table.mesh_source(&Component::Handedness), None);
     assert_eq!(table.mesh_source(&derived(&["in.var.TANGENT"])), None);
 }
+
+/// The game fills some shader values from attributes of the material itself.
+#[test]
+fn a_material_attribute_fills_its_leaf() {
+    let rules = r#""material_attributes": {
+    "MAT.Emit.y": {"attribute": "Emissive.1"},
+    "MAT.Emit.w": {"attribute": "Glow", "encode": "linear_glow", "input": "Emission Strength", "controlled_with": "Emissive"}
+  },
+  "instance_floats": {"#;
+    let table = Table::parse(&DEMO.replace(r#""instance_floats": {"#, rules)).expect("the table parses");
+    let mut m = material();
+    m.attributes = BTreeMap::from([("Emissive".to_owned(), vec![0.0, 0.5, 1.0]), ("Glow".to_owned(), vec![0.5])]);
+    {
+        let b = TableBinding::new(&table, &m);
+        assert_eq!(b.value(Kind::F, "MAT.Emit.y").map(f32::from_bits), Some(0.5));
+        // The glow of the material as a linear strength: 400 * 0.5 * 0.5.
+        assert_eq!(b.value(Kind::F, "MAT.Emit.w").map(f32::from_bits), Some(100.0));
+        // The add-on controls the input of a material with an emissive colour: it is never folded.
+        let live = b.live("MAT.Emit.w", None, Unpack::Float).unwrap();
+        assert_eq!((live.name.as_str(), live.component, live.foldable), ("Emission Strength", None, false));
+        // A rule with no input name: the leaf is an input by the rule of its kind.
+        let live = b.live("MAT.Emit.y", None, Unpack::Float).unwrap();
+        assert_eq!((live.name.as_str(), live.component, live.foldable), ("Emit", Some(1), true));
+    }
+    // No emissive colour: the input is folded when it is 0. No attribute: the value is 0.
+    m.attributes = BTreeMap::new();
+    let b = TableBinding::new(&table, &m);
+    assert!(b.live("MAT.Emit.w", None, Unpack::Float).unwrap().foldable);
+    assert_eq!(b.value(Kind::F, "MAT.Emit.w").map(f32::from_bits), Some(0.0));
+    assert_eq!(b.value(Kind::F, "MAT.Emit.y").map(f32::from_bits), Some(0.0));
+}
+
+#[test]
+fn the_table_names_the_runtime_flags_of_the_surface_pass() {
+    let flags = r#""gbuffer_entry": "DemoPS", "runtime_flags": ["%_RT_A", "%_RT_B"], "alpha_test_flag": "%_RT_CUT","#;
+    let table = Table::parse(&DEMO.replace(r#""gbuffer_entry": "DemoPS","#, flags)).expect("the table parses");
+    assert_eq!(table.runtime_flags, ["%_RT_A", "%_RT_B"]);
+    assert_eq!(table.alpha_test_flag.as_deref(), Some("%_RT_CUT"));
+    assert!(demo().runtime_flags.is_empty() && demo().alpha_test_flag.is_none());
+}
