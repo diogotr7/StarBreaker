@@ -1,0 +1,301 @@
+//! The texture reads of a shader as plain 2-D reads of the exported images.
+//!
+//! Each test makes a small scalar graph by hand, runs `plain_reads`, and
+//! computes the graph before and after. Before the pass a read is a read of
+//! the shader's texture; after it, a read of the exported image. [`Images`]
+//! models both: it knows each image, and how the engine reads the shader's
+//! texture from it (the channel layout, the sampler, the slices of a volume).
+
+use std::collections::BTreeMap;
+
+use starbreaker_shadergraph::graph::{Graph, Inputs, Kind, NodeId, Op, ScalarOp, TexMode, TexRead};
+use starbreaker_shadergraph::reads::{Channel, TextureInput, plain_reads};
+use starbreaker_shadergraph::{Encoding, Error, InputClass};
+
+const IMAGE: [Channel; 4] = [Channel::Color(0), Channel::Color(1), Channel::Color(2), Channel::Alpha];
+const CLAMP: &str = "clamp";
+
+fn texture(name: &str) -> TextureInput {
+    TextureInput {
+        name: name.to_owned(),
+        class: InputClass::Texture,
+        encoding: Encoding::Linear,
+        channels: IMAGE,
+        margin: [0.0, 0.0],
+        volume: None,
+        layer: None,
+    }
+}
+
+fn read(image: &str, sampler: &str, coords: u8) -> TexRead {
+    TexRead { image: image.into(), sampler: sampler.into(), mode: TexMode::Auto, coords }
+}
+
+/// One pixel of an image: any numbers that differ between pixels, channels and images.
+fn pixel(name: &str, x: i64, y: i64) -> [f32; 4] {
+    let k = name.len() as f32;
+    std::array::from_fn(|c| (x as f32 * 0.37 + y as f32 * 1.13 + k + c as f32 * 0.71).sin() * 0.5 + 0.5)
+}
+
+/// A filtered read of an image of `size` pixels that does not repeat: the
+/// mix of the four pixels around the point, with each pixel at its centre.
+fn bilinear(name: &str, size: [i64; 2], u: f32, v: f32) -> [f32; 4] {
+    let (x, y) = (u * size[0] as f32 - 0.5, v * size[1] as f32 - 0.5);
+    let (x0, y0) = (x.floor(), y.floor());
+    let (fx, fy) = (x - x0, y - y0);
+    let at = |dx: i64, dy: i64| pixel(name, (x0 as i64 + dx).clamp(0, size[0] - 1), (y0 as i64 + dy).clamp(0, size[1] - 1));
+    let (a, b, c, d) = (at(0, 0), at(1, 0), at(0, 1), at(1, 1));
+    std::array::from_fn(|i| (a[i] * (1.0 - fx) + b[i] * fx) * (1.0 - fy) + (c[i] * (1.0 - fx) + d[i] * fx) * fy)
+}
+
+/// The images of the tests, and how the engine reads a texture from each.
+struct Images<'a> {
+    leaves: &'a [(&'a str, f32)],
+    textures: &'a BTreeMap<String, TextureInput>,
+    /// Width and height of each image that is not an atlas.
+    size: [i64; 2],
+    /// 2-D reads that arrived: image and coordinates.
+    seen: Vec<(String, [f32; 2])>,
+}
+
+impl Images<'_> {
+    /// The exported image at a point. An atlas is `width * depth` pixels wide.
+    fn image(&self, name: &str, u: f32, v: f32) -> [f32; 4] {
+        let size = match self.textures[name].volume {
+            Some([w, h, d]) => [(w * d) as i64, h as i64],
+            None => self.size,
+        };
+        bilinear(name, size, u, v)
+    }
+
+    /// What the engine's 3-D read gives: the atlas holds slice `z` of the
+    /// volume at the pixels `z * width ..`, and the read mixes two slices.
+    fn volume(&self, name: &str, [w, h, d]: [u32; 3], uvw: [f32; 3]) -> [f32; 4] {
+        let z = uvw[2] * d as f32 - 0.5;
+        let (z0, f) = (z.floor(), z - z.floor());
+        let slice = |z: f32| {
+            let z = (z as i64).clamp(0, d as i64 - 1);
+            // One slice alone is an image of `w` by `h` pixels that does not repeat.
+            let (x, y) = (uvw[0] * w as f32 - 0.5, uvw[1] * h as f32 - 0.5);
+            let (x0, y0) = (x.floor(), y.floor());
+            let (fx, fy) = (x - x0, y - y0);
+            let at = |dx: i64, dy: i64| {
+                let x = (x0 as i64 + dx).clamp(0, w as i64 - 1);
+                pixel(name, z * w as i64 + x, (y0 as i64 + dy).clamp(0, h as i64 - 1))
+            };
+            let (a, b, c, e) = (at(0, 0), at(1, 0), at(0, 1), at(1, 1));
+            std::array::from_fn::<f32, 4, _>(|i| (a[i] * (1.0 - fx) + b[i] * fx) * (1.0 - fy) + (c[i] * (1.0 - fx) + e[i] * fx) * fy)
+        };
+        let (low, high) = (slice(z0), slice(z0 + 1.0));
+        std::array::from_fn(|i| low[i] * (1.0 - f) + high[i] * f)
+    }
+}
+
+/// Before the pass: the read of the shader's texture, as the engine does it.
+struct Shader<'a>(Images<'a>);
+/// After the pass: the read of the exported image, as Blender does it.
+struct Exported<'a>(Images<'a>);
+
+fn leaf_value(leaves: &[(&str, f32)], name: &str) -> u32 {
+    leaves.iter().find(|(n, _)| *n == name).unwrap_or_else(|| panic!("no value for {name}")).1.to_bits()
+}
+
+impl Inputs for Shader<'_> {
+    fn leaf(&mut self, _: Kind, name: &str) -> u32 {
+        leaf_value(self.0.leaves, name)
+    }
+
+    fn texture(&mut self, read: &TexRead, coords: &[f32], _: Option<f32>) -> [f32; 4] {
+        let t = &self.0.textures[&read.image];
+        let texel = match t.volume {
+            Some(size) => self.0.volume(&read.image, size, [coords[0], coords[1], coords[2]]),
+            // A sampler that repeats reads the image again after each whole number.
+            None if read.sampler == CLAMP => self.0.image(&read.image, coords[0], coords[1]),
+            None => {
+                let wrap = |x: f32| x - x.floor();
+                // The tests read a repeating image away from its edges.
+                self.0.image(&read.image, wrap(coords[0]), wrap(coords[1]))
+            }
+        };
+        t.channels.map(|channel| match channel {
+            Channel::Color(c) => texel[c as usize],
+            Channel::Alpha => texel[3],
+            Channel::Constant(v) => v,
+        })
+    }
+}
+
+impl Inputs for Exported<'_> {
+    fn leaf(&mut self, _: Kind, name: &str) -> u32 {
+        leaf_value(self.0.leaves, name)
+    }
+
+    fn texture(&mut self, read: &TexRead, coords: &[f32], _: Option<f32>) -> [f32; 4] {
+        assert_eq!(read.coords, 2, "after the pass each read is 2-D");
+        self.0.seen.push((read.image.clone(), [coords[0], coords[1]]));
+        // The image node repeats. A read that must not repeat stays inside 0 to 1.
+        let wrap = |x: f32| if (0.0..=1.0).contains(&x) { x } else { x - x.floor() };
+        self.0.image(&read.image, wrap(coords[0]), wrap(coords[1]))
+    }
+}
+
+struct Case {
+    g: Graph,
+    roots: Vec<NodeId>,
+    textures: BTreeMap<String, TextureInput>,
+}
+
+impl Case {
+    fn plain(&self) -> Result<(Graph, Vec<NodeId>), Error> {
+        plain_reads(&self.g, &self.roots, &self.textures, &[CLAMP.to_owned()])
+    }
+
+    /// The roots before and after the pass, and the 2-D reads after it.
+    fn both(&self, leaves: &[(&str, f32)]) -> (Vec<f32>, Vec<f32>, Vec<(String, [f32; 2])>) {
+        let images = || Images { leaves, textures: &self.textures, size: [8, 4], seen: Vec::new() };
+        let floats = |bits: Vec<u32>| bits.into_iter().map(f32::from_bits).collect();
+        let before = floats(self.g.evaluate(&self.roots, &mut Shader(images())));
+        let (g, roots) = self.plain().unwrap();
+        let mut exported = Exported(images());
+        let after = floats(g.evaluate(&roots, &mut exported));
+        (before, after, exported.0.seen)
+    }
+}
+
+fn assert_near(before: &[f32], after: &[f32]) {
+    assert_eq!(before.len(), after.len());
+    for (b, a) in before.iter().zip(after) {
+        assert!((b - a).abs() < 1e-5, "before {before:?}, after {after:?}");
+    }
+}
+
+#[test]
+fn the_channels_of_a_read_follow_the_layout_of_the_image() {
+    let mut g = Graph::new();
+    let (u, v) = (g.leaf(Kind::F, "u"), g.leaf(Kind::F, "v"));
+    let normal = g.tex(read("Normal", "wrap", 2), &[u, v], None);
+    let gloss = g.tex(read("GlossMap", "wrap", 2), &[u, v], None);
+    let roots = vec![g.tex_channel(normal, 0), g.tex_channel(normal, 1), g.tex_channel(gloss, 0), g.tex_channel(gloss, 1)];
+    let mut textures = BTreeMap::from([("Normal".to_owned(), texture("Normal"))]);
+    // The shader's one channel is the alpha of the image. The image has no other channel of it.
+    let attached = [Channel::Alpha, Channel::Constant(0.25), Channel::Constant(0.0), Channel::Constant(0.0)];
+    textures.insert("GlossMap".to_owned(), TextureInput { channels: attached, ..texture("GlossMap") });
+    let case = Case { g, roots, textures };
+    let (before, after, _) = case.both(&[("u", 0.3), ("v", 0.6)]);
+    assert_near(&before, &after);
+    assert_eq!(after[3], 0.25);
+
+    // In the new graph, channel 3 of a read is the alpha of the image.
+    let (g, roots) = case.plain().unwrap();
+    assert_eq!(g.node(roots[2]).op, Op::TexChannel(3));
+    assert_eq!(g.const_bits(roots[3]), Some(0.25f32.to_bits()));
+}
+
+#[test]
+fn a_read_with_a_clamp_sampler_stays_inside_the_image() {
+    let mut g = Graph::new();
+    let (u, v) = (g.leaf(Kind::F, "u"), g.leaf(Kind::F, "v"));
+    let clamped = g.tex(read("Lut", CLAMP, 2), &[u, v], None);
+    let repeated = g.tex(read("Lut", "wrap", 2), &[u, v], None);
+    let roots = vec![g.tex_channel(clamped, 0), g.tex_channel(repeated, 0)];
+    // Half a pixel of an image of 8 by 4 pixels.
+    let lut = TextureInput { class: InputClass::EngineTexture, margin: [0.0625, 0.125], ..texture("Lut") };
+    let case = Case { g, roots, textures: BTreeMap::from([("Lut".to_owned(), lut)]) };
+    for leaves in [[("u", 1.5), ("v", 0.4)], [("u", -0.25), ("v", 1.75)], [("u", 0.3), ("v", 0.6)]] {
+        let (before, after, seen) = case.both(&leaves);
+        assert_near(&before, &after);
+        // The clamp is for the read with the clamp sampler only.
+        let (u, v) = (leaves[0].1, leaves[1].1);
+        assert!(seen.contains(&("Lut".to_owned(), [u.clamp(0.0625, 0.9375), v.clamp(0.125, 0.875)])), "{seen:?}");
+        assert!(seen.contains(&("Lut".to_owned(), [u, v])), "{seen:?}");
+    }
+}
+
+#[test]
+fn a_volume_texture_is_two_reads_of_its_atlas_and_a_mix() {
+    let mut g = Graph::new();
+    let (u, v, w) = (g.leaf(Kind::F, "u"), g.leaf(Kind::F, "v"), g.leaf(Kind::F, "w"));
+    let hue = g.tex(read("Hue", CLAMP, 3), &[u, v, w], None);
+    let roots = (0..4).map(|c| g.tex_channel(hue, c)).collect();
+    let hue = TextureInput { class: InputClass::EngineTexture, volume: Some([8, 4, 4]), ..texture("Hue") };
+    let case = Case { g, roots, textures: BTreeMap::from([("Hue".to_owned(), hue)]) };
+    // Inside, between two slices, in the first and the last half slice, and outside on each side.
+    let points = [
+        [0.3, 0.6, 0.45],
+        [0.5, 0.5, 0.5],
+        [0.9, 0.1, 0.05],
+        [0.1, 0.9, 0.97],
+        [1.5, 0.4, 0.3],
+        [-0.2, 1.3, 0.7],
+        [0.99, 0.01, 1.4],
+        [0.01, 0.99, -0.3],
+        [0.0, 0.0, 0.0],
+        [1.0, 1.0, 1.0],
+    ];
+    for [u, v, w] in points {
+        let (before, after, seen) = case.both(&[("u", u), ("v", v), ("w", w)]);
+        assert_near(&before, &after);
+        assert_eq!(seen.len(), 2, "two reads of the atlas");
+    }
+}
+
+#[test]
+fn the_level_of_a_read_stays() {
+    let mut g = Graph::new();
+    let (u, v, level) = (g.leaf(Kind::F, "u"), g.leaf(Kind::F, "v"), g.leaf(Kind::F, "level"));
+    let lod = TexRead { mode: TexMode::Lod, ..read("Lut", CLAMP, 2) };
+    let tex = g.tex(lod, &[u, v], Some(level));
+    let roots = vec![g.tex_channel(tex, 2)];
+    let case = Case { g, roots, textures: BTreeMap::from([("Lut".to_owned(), texture("Lut"))]) };
+    let (g, roots) = case.plain().unwrap();
+    let tex = g.node(g.node(roots[0]).args[0]);
+    let Op::Tex(new) = &tex.op else { panic!("{tex:?}") };
+    assert_eq!((new.mode, new.coords, tex.args.len()), (TexMode::Lod, 2, 3));
+    assert_eq!(g.node(tex.args[2]).op, Op::Leaf("level".into()));
+    // No margin is known: the coordinate stays in 0 to 1.
+    assert_eq!(g.node(tex.args[0]).op, Op::Scalar(ScalarOp::Clamp));
+}
+
+#[test]
+fn a_read_with_no_plain_form_is_refused_with_the_reason() {
+    let refusal = |tex: TexRead, coords: usize, textures: &[TextureInput]| {
+        let mut g = Graph::new();
+        let leaves: Vec<NodeId> = ["u", "v", "w"][..coords].iter().map(|name| g.leaf(Kind::F, name)).collect();
+        let tex = g.tex(tex, &leaves, None);
+        let roots = vec![g.tex_channel(tex, 0)];
+        let textures = textures.iter().map(|t| (t.name.clone(), t.clone())).collect();
+        Case { g, roots, textures }.plain().unwrap_err()
+    };
+    let volume = TextureInput { volume: Some([8, 4, 4]), ..texture("Hue") };
+
+    assert_eq!(refusal(read("Unbound", "wrap", 2), 2, &[]), Error::Unsupported("texture without a file: Unbound".into()));
+    // One texel with no filter: the contract has no such read.
+    let fetch = TexRead { mode: TexMode::Fetch, ..read("Lut", "", 2) };
+    assert_eq!(refusal(fetch, 2, &[texture("Lut")]), Error::Unsupported("texture Lut is read by a texel fetch".into()));
+    assert_eq!(refusal(read("Lut", "wrap", 3), 3, &[texture("Lut")]), Error::Unsupported("texture with 3 coordinates: Lut".into()));
+    assert_eq!(refusal(read("Hue", "wrap", 2), 2, &[volume]), Error::Unsupported("texture with 2 coordinates: Hue".into()));
+}
+
+#[test]
+fn what_is_no_texture_read_is_the_same_graph() {
+    let mut g = Graph::new();
+    let (a, b) = (g.leaf(Kind::F, "a"), g.leaf(Kind::I, "word"));
+    let field = g.bit_field("word", 8, 8);
+    let scaled = g.op(ScalarOp::U2F, &[field]);
+    let sum = g.op(ScalarOp::Add, &[a, scaled]);
+    let test = g.op(ScalarOp::FGt, &[sum, a]);
+    let whole = g.op(ScalarOp::U2F, &[b]);
+    let picked = g.select(test, sum, whole);
+    let (new, roots) = plain_reads(&g, &[picked, test], &BTreeMap::new(), &[]).unwrap();
+    assert_eq!(new.live(&roots).len(), g.live(&[picked, test]).len());
+    struct Values;
+    impl Inputs for Values {
+        fn leaf(&mut self, kind: Kind, _: &str) -> u32 {
+            if kind == Kind::F { 0.75f32.to_bits() } else { 0x0000_4000 }
+        }
+        fn texture(&mut self, _: &TexRead, _: &[f32], _: Option<f32>) -> [f32; 4] {
+            unreachable!("the graph has no texture")
+        }
+    }
+    assert_eq!(new.evaluate(&roots, &mut Values), g.evaluate(&[picked, test], &mut Values));
+}
