@@ -274,11 +274,13 @@ impl<'a> Writer<'a> {
                         let eq = self.push(OpKind::Compare, vec![x, y, Ref::Float(0.0)]);
                         not(self, eq)
                     }
-                    IAdd | ISub | IMul | INeg | Shr | Shl | Sar | BAnd | BOr | IEq | INe | ULt | ULe | UGt | UGe | SLt
+                    IAdd | ISub | IMul | INeg | SDiv | SRem | UMod | Shr | Shl | Sar | BAnd | BOr | IEq | INe | ULt | ULe | UGt | UGe | SLt
                     | SLe | SGt | SGe | U2F | S2F | F2U | F2S | Half | Bits2F | F2Bits => {
                         return Err(unsupported(format!("integer operation on a live value: {op:?}")));
                     }
-                    // A logarithm, and each operation that a later translator adds.
+                    // The contract has no operation for these: a remainder, an
+                    // exponential, a logarithm, and each operation that a later
+                    // translator adds.
                     _ => return Err(unsupported(format!("operation with no node: {op:?}"))),
                 });
             }
@@ -296,6 +298,10 @@ impl<'a> Writer<'a> {
     }
 
     fn texture(&mut self, node: NodeId, read: &graph::TexRead, coords: &[Ref]) -> Result<(), Error> {
+        // One texel with no filter, at integer positions: the contract has no such read.
+        if read.mode == graph::TexMode::Fetch {
+            return Err(unsupported(format!("texture {} is read by a texel fetch", read.image)));
+        }
         let t = self.e.textures.get(&read.image).ok_or_else(|| unsupported(format!("texture without a file: {}", read.image)))?;
         let input = GraphInput {
             name: t.name.clone(),
