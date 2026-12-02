@@ -574,6 +574,7 @@ impl ShaderGraphs {
                 IndexEntry::Graph { graph, assumed, no_flat } => {
                     let key = graph.get("variant_key").and_then(|v| v.as_str()).unwrap_or_default();
                     self.report.translated(&family, key, cached, assumed);
+                    self.report.runtime_flags_missing(&family, &name, &compiled.missing_runtime);
                     if let Some(flat) = graph.get(WITHOUT_PARALLAX).and_then(|flat| flat.get("variant_key")) {
                         self.report.without_parallax(&family, flat.as_str().unwrap_or_default(), Ok(()));
                     }

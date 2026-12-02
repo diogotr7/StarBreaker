@@ -18,7 +18,7 @@ use sha2::{Digest, Sha256};
 
 use starbreaker_shadercache::defaults::param_defaults;
 use starbreaker_shadercache::{
-    EXT_PAK, GenMasks, Permutation, Reflection, ShaderPak, Stage, cfxb, hlsl, read_pak_entries, reflect,
+    EXT_PAK, GenMask, GenMasks, Permutation, Reflection, ShaderPak, Stage, cfxb, hlsl, read_pak_entries, reflect,
 };
 use starbreaker_shadergraph::Module;
 use starbreaker_shadergraph::vertex::{Component, VertexLayout, bind, classify};
@@ -43,6 +43,12 @@ pub(crate) fn best_permutation<'a>(
         let near = |want: u64, have: u64| ((want & !have).count_ones(), (have & !want).count_ones());
         (near(want, gl), near(want_rt, rt), rt, p.masks.mdv)
     })
+}
+
+/// The flags of `want` that the mask `have` does not have, in the order of
+/// `want`. `flags` gives the bit of each name.
+pub(crate) fn missing_flags(flags: &GenMask, want: &[String], have: u64) -> Vec<String> {
+    want.iter().filter(|flag| flags.bit(flag).is_some_and(|bit| bit & have == 0)).cloned().collect()
 }
 
 /// The flag file of the runtime flags.
@@ -91,6 +97,9 @@ pub(crate) struct Compiled {
     pub hash: String,
     /// The runtime flags of the cache entry.
     pub rt: u64,
+    /// The wanted runtime flags that the cache entry does not have. Its
+    /// graph then lacks what the flag gives (for example the emission).
+    pub missing_runtime: Vec<String>,
 }
 
 impl ShaderSource {
@@ -115,7 +124,8 @@ impl ShaderSource {
     /// these generation flags, for an object that the game draws with the
     /// runtime flags `runtime`. The shader has exactly the generation flags.
     /// It has the nearest runtime flags that the cache has: the cache holds
-    /// only the combinations that the game used.
+    /// only the combinations that the game used. [`Compiled::missing_runtime`]
+    /// names the wanted flags that it does not have.
     pub(crate) fn spirv(
         &self,
         family: &str,
@@ -128,11 +138,9 @@ impl ShaderSource {
         if !unknown.is_empty() {
             return Err(format!("flags that the family does not have: {}", unknown.join(", ")));
         }
-        let (want_rt, unknown) = self
-            .masks
-            .family(RUNTIME_FLAGS)
-            .ok_or_else(|| format!("no flag file {RUNTIME_FLAGS}"))?
-            .mask_for(runtime);
+        let runtime_flags =
+            self.masks.family(RUNTIME_FLAGS).ok_or_else(|| format!("no flag file {RUNTIME_FLAGS}"))?;
+        let (want_rt, unknown) = runtime_flags.mask_for(runtime);
         if !unknown.is_empty() {
             return Err(format!("runtime flags that the game does not have: {}", unknown.join(", ")));
         }
@@ -148,7 +156,8 @@ impl ShaderSource {
             }
             let spirv = self.pak.read_spirv(perm).map_err(|e| format!("{}: {e}", perm.path))?;
             let hash = Sha256::digest(&spirv).iter().map(|b| format!("{b:02x}")).collect();
-            Ok(Rc::new(Compiled { spirv, hash, rt: perm.masks.rt.unwrap_or(0) }))
+            let rt = perm.masks.rt.unwrap_or(0);
+            Ok(Rc::new(Compiled { spirv, hash, rt, missing_runtime: missing_flags(runtime_flags, runtime, rt) }))
         };
         let result = read();
         self.compiled.borrow_mut().insert(key, result.clone());

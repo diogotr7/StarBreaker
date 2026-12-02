@@ -150,6 +150,9 @@ struct FamilyReport {
     flat_materials: usize,
     flat_variants: BTreeSet<String>,
     flat_not_translated: BTreeMap<String, Vec<String>>,
+    /// For each runtime flag: the materials with a graph whose compiled
+    /// shader does not have the flag, although the material wants it.
+    runtime_missing: BTreeMap<String, Vec<String>>,
     /// The graph files that this export wrote, by variant key.
     graphs: BTreeMap<String, GraphStats>,
 }
@@ -192,6 +195,15 @@ impl Report {
         }
     }
 
+    /// A material that has a graph (`translated`): the runtime flags that
+    /// it wants and that its compiled shader does not have.
+    pub(crate) fn runtime_flags_missing(&mut self, family: &str, material: &str, flags: &[String]) {
+        let f = self.families.entry(family.to_owned()).or_default();
+        for flag in flags {
+            f.runtime_missing.entry(flag.clone()).or_default().push(material.to_owned());
+        }
+    }
+
     /// A graph file that this export translated and wrote.
     pub(crate) fn graph(&mut self, family: &str, variant_key: &str, stats: GraphStats) {
         self.graphs_translated += 1;
@@ -223,12 +235,13 @@ impl Report {
                         "variants": f.flat_variants.len(),
                         "not_translated": f.flat_not_translated,
                     },
+                    "runtime_flags_missing": f.runtime_missing,
                     "graphs": f.graphs,
                 });
                 (name.clone(), family)
             })
             .collect();
-        serde_json::json!({"version": 4, "graphs_translated": self.graphs_translated, "families": families})
+        serde_json::json!({"version": 5, "graphs_translated": self.graphs_translated, "families": families})
     }
 
     /// The report as lines for the log.
@@ -255,6 +268,12 @@ impl Report {
                     "shader graphs: {name}: {} materials with parallax also have a graph without parallax, {} variants",
                     f.flat_materials,
                     f.flat_variants.len()
+                ));
+            }
+            for (flag, materials) in &f.runtime_missing {
+                lines.push(format!(
+                    "shader graphs: {name}: the compiled shader of {} materials does not have the runtime flag {flag}",
+                    materials.len()
                 ));
             }
             for (reason, materials) in &f.flat_not_translated {
