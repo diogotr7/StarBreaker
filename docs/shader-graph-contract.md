@@ -252,7 +252,7 @@ value is necessary. Each value is a reference at the top level.
 | `normal` | vector | |
 | `smoothness` | float | |
 | `reflectance` | vector | |
-| `emission` | vector | |
+| `emission` | vector | The light that the surface gives: colour times strength, linear. A graph whose shader gives no light has no `emission` output. |
 | `alpha` | float | |
 | `discard` | float | 1: the pixel is not drawn. |
 
@@ -369,7 +369,7 @@ today. Code: `crates/starbreaker-shadergraph` (`variant.rs`, `binding.rs`,
 pass in `tidy/`) and `crates/starbreaker-3d/src/shader_graph/`.
 
 The exporter writes each graph with the tidy pass of the next section. It
-has no other writer. `source.translator_version` is `tidy-1`.
+has no other writer. `source.translator_version` is `tidy-2`.
 
 - **Distance from the camera.** A pixel input that the vertex shader makes
   as the length of the position from the camera is the `view` input
