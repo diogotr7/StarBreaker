@@ -102,6 +102,8 @@ pub const MAX_SET_ASIDE: u64 = 10;
 /// The result of [`check`] for one module.
 #[derive(Debug, Clone, Default)]
 pub struct Report {
+    /// Trials asked for.
+    pub trials: usize,
     /// Trials that count: equal, or different with every read in range.
     pub compared: usize,
     /// Of those, trials where both sides discarded the pixel.
@@ -119,9 +121,11 @@ pub struct Report {
 }
 
 impl Report {
-    /// True if no compared trial differs and at least one was compared.
+    /// True if no compared trial differs and every trial asked for was
+    /// compared. A report that ran short, because too many trials were set
+    /// aside, is not equal.
     pub fn equal(&self) -> bool {
-        self.mismatches.is_empty() && self.compared > 0
+        self.mismatches.is_empty() && self.trials > 0 && self.compared == self.trials
     }
 }
 
@@ -169,7 +173,7 @@ pub fn check(module: &Module, trials: u64, tolerance: f32) -> Result<Report, Err
     let t = translate(module)?;
     let roots = t.roots();
     let kinds: Vec<Kind> = roots.iter().map(|&r| t.graph.node(r).kind).collect();
-    let mut report = Report { stats: t.stats, live_nodes: t.graph.live(&roots).len(), ..Report::default() };
+    let mut report = Report { trials: trials as usize, stats: t.stats, live_nodes: t.graph.live(&roots).len(), ..Report::default() };
     for seed in 0.. {
         if report.compared as u64 == trials || report.set_aside as u64 == trials * MAX_SET_ASIDE {
             break;

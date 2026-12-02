@@ -45,8 +45,11 @@ fn judge(spirv: &[u8], trials: u64, tolerance: f32) -> Verdict {
     };
     if !report.mismatches.is_empty() {
         Verdict::Different(report)
-    } else if report.compared == 0 {
-        Verdict::Error(format!("no trial was compared ({} set aside)", report.set_aside))
+    } else if !report.equal() {
+        Verdict::Error(format!(
+            "only {} of {} trials were compared ({} set aside)",
+            report.compared, report.trials, report.set_aside
+        ))
     } else {
         Verdict::Equal(report)
     }
