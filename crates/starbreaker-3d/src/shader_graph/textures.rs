@@ -11,7 +11,7 @@
 use std::collections::BTreeMap;
 
 use starbreaker_shadergraph::binding::{Table, TextureSlot};
-use starbreaker_shadergraph::emit::{Channel, TextureInput};
+use starbreaker_shadergraph::reads::{Channel, TextureInput};
 use starbreaker_shadergraph::{Encoding, InputClass};
 
 /// What the header of a texture file says about its values.
@@ -40,6 +40,7 @@ const IMAGE: [Channel; 4] = [Channel::Color(0), Channel::Color(1), Channel::Colo
 fn resolve(
     out: &mut MaterialTextures,
     name: String,
+    layer: Option<&str>,
     rule: &TextureSlot,
     slots: Option<&Vec<serde_json::Value>>,
     info: &mut dyn FnMut(&str) -> Option<DdsInfo>,
@@ -75,7 +76,11 @@ fn resolve(
     } else {
         (if info.srgb { Encoding::Srgb } else { Encoding::Linear }, IMAGE)
     };
-    let input = TextureInput { name: name.clone(), class: InputClass::Texture, encoding, channels, clamp: None, volume: None };
+    // The images of one texture differ in size between the materials of a
+    // variant, so the shared graph has no margin for a clamp sampler.
+    let layer = layer.map(str::to_owned);
+    let input =
+        TextureInput { name: name.clone(), class: InputClass::Texture, encoding, channels, margin: [0.0, 0.0], volume: None, layer };
     out.inputs.insert(name.clone(), input);
     out.paths.insert(name, path);
 }
@@ -92,12 +97,12 @@ pub(crate) fn material_textures(
         value.get("texture_slots").and_then(|v| v.as_array())
     }
     for (name, rule) in &table.material_textures {
-        resolve(&mut out, name.clone(), rule, slots(record), info);
+        resolve(&mut out, name.clone(), None, rule, slots(record), info);
     }
     for layer in record.get("layer_manifest").and_then(|v| v.as_array()).into_iter().flatten() {
         let Some(layer_name) = layer.get("name").and_then(|v| v.as_str()) else { continue };
         for (suffix, rule) in &table.layer_textures {
-            resolve(&mut out, format!("{layer_name}_{suffix}"), rule, slots(layer), info);
+            resolve(&mut out, format!("{layer_name}_{suffix}"), Some(layer_name), rule, slots(layer), info);
         }
     }
     out

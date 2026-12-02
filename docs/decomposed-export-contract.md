@@ -820,7 +820,7 @@ graph.
 
 ```json
 {
-  "version": 2,
+  "version": 3,
   "graphs_translated": 21,
   "families": {
     "HardSurface": {
@@ -829,7 +829,15 @@ graph.
       "variants": 21,
       "from_cache": 0,
       "assumed_values": {"materials": 12, "textures": {"Wear_Detail": 12}},
-      "not_translated": {"<reason>": ["<material file>: <submaterial>"]}
+      "not_translated": {"<reason>": ["<material file>: <submaterial>"]},
+      "graphs": {
+        "<variant_key>": {
+          "scalar_nodes": 390, "tidy_nodes": 264, "regions": 9,
+          "texture_reads": 7, "volume_textures": 1, "inputs": 26,
+          "before_encode": [true, true, true],
+          "compared": 40, "set_aside": 0, "worst_error": 0.0002
+        }
+      }
     }
   }
 }
@@ -844,6 +852,18 @@ graph.
   value for a layer texture with no file, and for each such texture
   (`<layer>_<texture>`) how many materials. Version 2 of the report added
   this field.
+- `graphs` (version 3): each graph file that this export translated and
+  wrote. A file from an earlier export is not here. `scalar_nodes` is the
+  size of the shader's scalar graph for the variant, `tidy_nodes` the number
+  of nodes that the renderer gets from the file. `volume_textures`: 3-D
+  textures that the graph reads from an atlas. `before_encode`: for albedo,
+  normal and reflectance, true if the graph has the value before the G-buffer
+  encode. `compared`: the pseudo-random inputs on which the file gives the
+  numbers of the scalar graph, `worst_error` the largest relative error on
+  them. `set_aside`: inputs that do not count, because the shader itself
+  gives a value that is not finite there. A file that differs on one input
+  is not written: its materials are in `not_translated` with the reason "the
+  tidy graph is not equal to the scalar graph".
 
 The same lines go to the log at the information level.
 

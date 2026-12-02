@@ -353,34 +353,44 @@ channel of the palette group. The exporter's side of these fields is in
 
 This section is not part of the format. It says what the exporter writes
 today. Code: `crates/starbreaker-shadergraph` (`variant.rs`, `binding.rs`,
-`emit.rs`, the pixel input bindings in `vertex.rs`, and the G-buffer decode in `tidy/surface.rs`) and `crates/starbreaker-3d/src/shader_graph/`.
+`reads.rs`, `bind.rs`, the pixel input bindings in `vertex.rs`, and the tidy
+pass in `tidy/`) and `crates/starbreaker-3d/src/shader_graph/`.
 
-The exporter writes the plain form (`emit.rs`). It does not call the tidy
-pass of the next section yet. The two give the same numbers. The tidy pass
-gives fewer and larger operations in named regions.
+The exporter writes each graph with the tidy pass of the next section. It
+has no other writer. `source.translator_version` is `tidy-1`.
 
 - **Constants and inputs.** An integer that the shader uses in integer logic
   (a lighting type, a palette index, a flag) is a constant of the graph. A
   float, and a packed field that the shader only unpacks to a float, is an
   input. An input that is 0 in the material is a constant, and the graph
   folds. Palette entries and `Instance Wear` are never constants.
-- **Plain form.** One float operation for each scalar operation of the
-  shader, at the top level, with no regions. A condition is a float (1 or
-  0), "and" is `mul`, "or" is `max`, a selection is `mix`.
-- **Surface.** The shader writes its surface packed for the G-buffer. The
-  graph unpacks it the way the game's deferred pass does. The shader's pack
-  code is still in the graph in front of that.
+- **Conditions.** A condition is a float (1 or 0), "and" is `min`, "or" is
+  `max`, a selection is `mix`.
+- **Surface.** The shader writes its surface packed for the G-buffer, and
+  the game's deferred pass unpacks it. The graph has the values before the
+  pack where that is proven (see the tidy pass). A shader that never
+  discards has no `discard` output.
 - **Lighting type.** The shader writes a lighting model number, and it can
   select it for each pixel. The binding table gives the lighting type of
   each number. All numbers that a graph can write must have the same type.
-- **Clamp samplers.** For a sampler that does not repeat, the graph keeps the
-  coordinate inside the image: by half a pixel for an engine texture, and in
-  0 to 1 for a material texture (the images of one variant differ in size).
-- **3-D textures.** The image is an atlas of the slices. The graph reads two
-  slices and mixes them.
+- **Texture reads.** Before the tidy pass, one pass on the scalar graph
+  (`reads.rs`) makes each read a plain 2-D read of the exported image. It
+  does the next three items.
+- **Channels.** A channel of the shader's texture can be another channel of
+  the image: the gloss of a normal map is the alpha of the normal map image.
+- **Clamp samplers.** For a read with a sampler that does not repeat, the
+  graph keeps the coordinate inside the image: by half a pixel for an engine
+  texture, and in 0 to 1 for a material texture (the images of one variant
+  differ in size). This is for each read, not for each texture.
+- **3-D textures.** The image is an atlas of the slices. The graph reads the
+  two nearest slices and mixes them.
 - **Refused.** The exporter writes no graph when the shader needs something
-  that has no node: an integer operation on an input, a logarithm, a screen
-  derivative that is not for a texture read.
+  that has no node: an integer operation on an input, a base 2 logarithm, a
+  screen derivative that is not for a texture read, a texel fetch.
+- **Proof.** The exporter computes each new graph file and its scalar graph
+  on 40 pseudo-random inputs (`tidy::check`). If one value differs by more
+  than 0.001 (relative), it writes no file and the material has no graph.
+  The report has the result for each file.
 
 ## The translator's tidy pass
 
@@ -410,8 +420,10 @@ Code: `crates/starbreaker-shadergraph/src/tidy`.
   the detail level of a texture read, a logarithm, a constant that is not
   finite, or a texture that is read with three coordinates.
 - **Check.** `tidy::check` compares the file with the scalar graph on
-  pseudo-random inputs. `cargo run -p starbreaker-shadergraph --example
-  tidy_survey` runs it on the user's own shaders.
+  pseudo-random inputs. The exporter runs it for each graph file that it
+  writes, and the report of the export (`shader_graphs.json`, field `graphs`)
+  has the node counts and the result. That report is the survey of the tidy
+  pass on the user's own shaders.
 
 ## Not in version 2
 

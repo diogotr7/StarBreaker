@@ -273,9 +273,11 @@ fn select(g: &Graph, decoded: &mut Option<[NodeId; 3]>, forms: Vec<[NodeId; 3]>)
 }
 
 /// The surface values of a standard G-buffer shader, before the encode
-/// where a known form is proven, and which form each value has.
+/// where a known form is proven, and which form each value has. A shader
+/// that never discards has no discard value.
 pub fn standard(g: &mut Graph, t: &Targets) -> (Surface, Forms) {
     let mut s = decode(g, t);
+    s.discard = s.discard.filter(|&d| g.const_bits(d) != Some(0));
     let albedo = albedo_forms(g, t);
     let reflectance = reflectance_forms(g, t);
     let normal = normal_forms(g, t);
