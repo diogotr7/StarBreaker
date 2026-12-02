@@ -1,7 +1,9 @@
 //! The instructions added after the translator core, on SPIR-V that each test
 //! builds: remainders and integer division, `exp` and `log`, the integer
 //! library operations, `step`, `reflect` and `refract`, the matrix products,
-//! the texture size query and the texel fetch.
+//! the texture size query and the texel fetch. Also the two forms of "not
+//! equal" when an operand is not a number, and the test texture at such a
+//! coordinate.
 //!
 //! Each test compares the graph with the interpreter on random inputs, and
 //! with values worked out by hand: both readers have one author, so equality
@@ -12,7 +14,7 @@ mod common;
 use common::Frag;
 use rspirv::dr::Operand;
 use rspirv::spirv::{GlslStd450Op, ImageOperands, StorageClass, Word};
-use starbreaker_shadergraph::difftest::check;
+use starbreaker_shadergraph::difftest::{RandomInputs, check};
 use starbreaker_shadergraph::graph::{Inputs, Kind, Op, TexRead};
 use starbreaker_shadergraph::interp::interpret;
 use starbreaker_shadergraph::value::Value;
@@ -305,4 +307,92 @@ fn a_texel_fetch_is_a_texture_read_with_integer_coordinates() {
     let mut inputs = Named(vec![], vec![("texel.x", 7), ("texel.y", 3), ("level", 2)]);
     assert_output(&m, &mut inputs, "color", &floats(&[7.0, 3.0, 2.0, 1.0]));
     assert_eq!(interpret(&m, &mut inputs).unwrap().outputs["color"], Value::Agg([7.0, 3.0, 2.0, 1.0].map(Value::F).to_vec()));
+}
+
+/// A texel fetch from a texture of integers, signed or not.
+fn integer_fetch_module(signed: bool) -> Module {
+    let mut s = Frag::new();
+    let channel = if signed { s.sint } else { s.uint };
+    let base = s.texture_with("Ids", channel, false);
+    let ivec2 = s.b.type_vector(s.sint, 2);
+    let texel_ty = s.b.type_vector(channel, 4);
+    let texel_in = s.variable("texel", ivec2, StorageClass::Uniform);
+    let out = s.output("ids", texel_ty);
+    s.begin();
+    let image = s.load(base.image_ty, base.image);
+    let texel = s.load(ivec2, texel_in);
+    let ids = s.b.image_fetch(texel_ty, None, image, texel, None, []).unwrap();
+    s.store(out, ids);
+    s.b.ret().unwrap();
+    s.module()
+}
+
+#[test]
+fn a_texel_fetch_from_an_integer_texture_gives_integers() {
+    // The test texture gives (x, y, level, 1). With no level operand, the level is 0.
+    let m = integer_fetch_module(false);
+    assert_equal(&m);
+    let mut inputs = Named(vec![], vec![("texel.x", 7), ("texel.y", 3)]);
+    assert_output(&m, &mut inputs, "ids", &[7, 3, 0, 1]);
+    let t = translate(&m).unwrap();
+    assert!(t.outputs["ids"].iter().all(|&n| t.graph.node(n).kind == Kind::I));
+    let m = integer_fetch_module(true);
+    assert_equal(&m);
+    let mut inputs = Named(vec![], vec![("texel.x", -7i32 as u32), ("texel.y", 3)]);
+    assert_output(&m, &mut inputs, "ids", &[-7i32 as u32, 3, 0, 1]);
+}
+
+/// `x = uv.x / uv.y; color = (x != 1 ordered ? 1 : 2, x != 1 unordered ? 1 : 2)`
+#[test]
+fn ordered_not_equal_is_false_and_unordered_not_equal_is_true_for_a_nan() {
+    let mut s = Frag::new();
+    let uv = s.input("uv", s.vec2);
+    let out = s.output("color", s.vec2);
+    let (one, two) = (s.f(1.0), s.f(2.0));
+    s.begin();
+    let both = s.load(s.vec2, uv);
+    let a = s.b.composite_extract(s.float, None, both, [0]).unwrap();
+    let b = s.b.composite_extract(s.float, None, both, [1]).unwrap();
+    let x = s.b.f_div(s.float, None, a, b).unwrap();
+    let ordered = s.b.f_ord_not_equal(s.boolean, None, x, one).unwrap();
+    let unordered = s.b.f_unord_not_equal(s.boolean, None, x, one).unwrap();
+    let first = s.b.select(s.float, None, ordered, one, two).unwrap();
+    let second = s.b.select(s.float, None, unordered, one, two).unwrap();
+    let color = s.b.composite_construct(s.vec2, None, [first, second]).unwrap();
+    s.store(out, color);
+    s.b.ret().unwrap();
+    let m = s.module();
+    // 0 / 0 is not a number: not "ordered", so only the unordered form is true.
+    assert_output(&m, &mut Named::default(), "color", &floats(&[2.0, 1.0]));
+    assert_output(&m, &mut Named(vec![("uv.x", 3.0), ("uv.y", 1.0)], vec![]), "color", &floats(&[1.0, 1.0]));
+    assert_output(&m, &mut Named(vec![("uv.x", 1.0), ("uv.y", 1.0)], vec![]), "color", &floats(&[2.0, 2.0]));
+    assert_equal(&m);
+}
+
+#[test]
+fn the_test_texture_gives_a_texel_at_a_coordinate_that_is_not_a_number() {
+    // A texture holds finite values, wherever it is read.
+    let read = TexRead { image: "Base".into(), sampler: "BaseSampler".into(), mode: starbreaker_shadergraph::graph::TexMode::Lod, coords: 2 };
+    for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        for seed in 0..8 {
+            let texel = RandomInputs { seed }.texture(&read, &[0.25, bad], Some(bad));
+            assert!(texel.iter().all(|c| c.is_finite()), "{texel:?} at {bad}");
+        }
+    }
+    // `color = tex(0, 0 / 0).w * 0`: the graph folds the product to 0, and
+    // the interpreter must not make "not a number" from the texel.
+    let mut s = Frag::new();
+    let base = s.texture("Base");
+    let out = s.output("color", s.float);
+    let zero = s.f(0.0);
+    s.begin();
+    let nan = s.b.f_div(s.float, None, zero, zero).unwrap();
+    let at = s.b.composite_construct(s.vec2, None, [zero, nan]).unwrap();
+    let si = s.sampled(&base);
+    let texel = s.b.image_sample_implicit_lod(s.vec4, None, si, at, None, []).unwrap();
+    let w = s.b.composite_extract(s.float, None, texel, [3]).unwrap();
+    let nothing = s.b.f_mul(s.float, None, w, zero).unwrap();
+    s.store(out, nothing);
+    s.b.ret().unwrap();
+    assert_equal(&s.module());
 }

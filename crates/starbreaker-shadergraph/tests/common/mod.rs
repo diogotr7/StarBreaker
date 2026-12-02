@@ -91,8 +91,12 @@ impl Frag {
 
     /// As [`Frag::texture`]; `arrayed` makes it a 2-D texture array.
     pub fn texture_of(&mut self, name: &str, arrayed: bool) -> Texture {
-        let image_ty =
-            self.b.type_image(self.float, Dim::Dim2D, 0, arrayed as u32, 0, 1, ImageFormat::Unknown, None);
+        self.texture_with(name, self.float, arrayed)
+    }
+
+    /// As [`Frag::texture_of`]; `texel` is the scalar type of a channel.
+    pub fn texture_with(&mut self, name: &str, texel: Word, arrayed: bool) -> Texture {
+        let image_ty = self.b.type_image(texel, Dim::Dim2D, 0, arrayed as u32, 0, 1, ImageFormat::Unknown, None);
         let sampler_ty = self.b.type_sampler();
         let sampled_ty = self.b.type_sampled_image(image_ty);
         let image = self.variable(name, image_ty, StorageClass::UniformConstant);
