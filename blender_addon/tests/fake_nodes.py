@@ -1,0 +1,378 @@
+"""Test helper: a small stand-in for Blender's node API, with an evaluator.
+
+``install()`` puts a fake ``bpy`` module in ``sys.modules`` (only when Blender
+is not there) and returns it. Node trees, nodes, sockets, links and the group
+interface have the attributes that the shader graph emitter uses. The socket
+lists of each node type are those of Blender 5.x.
+
+``evaluate(socket, context)`` gives the value of an output socket as Blender
+computes it, for the node types in ``_SPECS``. ``context`` gives the mesh and
+view values (``FakeContext``). The stub tests compare it with
+``shader_graph_eval.evaluate``: the two are independent, one works on nodes by
+Blender's operation names and one on the graph by the contract's names.
+"""
+
+from __future__ import annotations
+
+import math
+import sys
+import types
+from pathlib import Path
+from dataclasses import dataclass, field
+from typing import Any, Callable
+
+from shader_graph_eval import FLOAT_OPS, apply, vec
+
+F, V, C, S = "VALUE", "VECTOR", "RGBA", "SHADER"
+#: Node type -> (inputs, outputs), each a list of (name, socket type).
+_SPECS: dict[str, tuple[list[tuple[str, str]], list[tuple[str, str]]]] = {
+    "ShaderNodeMath": ([("Value", F)] * 3, [("Value", F)]),
+    "ShaderNodeVectorMath": ([("Vector", V)] * 3 + [("Scale", F)], [("Vector", V), ("Value", F)]),
+    "ShaderNodeClamp": ([("Value", F), ("Min", F), ("Max", F)], [("Result", F)]),
+    "ShaderNodeMix": ([("Factor", F), ("Factor", V), ("A", F), ("B", F), ("A", V), ("B", V)], [("Result", F), ("Result", V)]),
+    "ShaderNodeMapRange": ([("Value", F), ("From Min", F), ("From Max", F), ("To Min", F), ("To Max", F)], [("Result", F)]),
+    "ShaderNodeCombineXYZ": ([("X", F), ("Y", F), ("Z", F)], [("Vector", V)]),
+    "ShaderNodeSeparateXYZ": ([("Vector", V)], [("X", F), ("Y", F), ("Z", F)]),
+    "ShaderNodeSeparateColor": ([("Color", C)], [("Red", F), ("Green", F), ("Blue", F)]),
+    "ShaderNodeTexImage": ([("Vector", V)], [("Color", C), ("Alpha", F)]),
+    "ShaderNodeUVMap": ([], [("UV", V)]),
+    "ShaderNodeTangent": ([], [("Tangent", V)]),
+    "ShaderNodeNewGeometry": ([], [("Position", V), ("Normal", V), ("Tangent", V), ("True Normal", V), ("Incoming", V), ("Parametric", V), ("Backfacing", F)]),
+    "ShaderNodeCameraData": ([], [("View Vector", V), ("View Z Depth", F), ("View Distance", F)]),
+    "ShaderNodeVertexColor": ([], [("Color", C), ("Alpha", F)]),
+    "ShaderNodeNormalMap": ([("Strength", F), ("Color", C)], [("Normal", V)]),
+    "ShaderNodeValue": ([], [("Value", F)]),
+    "ShaderNodeBsdfPrincipled": (
+        [("Base Color", C), ("Metallic", F), ("Roughness", F), ("IOR", F), ("Alpha", F), ("Normal", V),
+         ("Specular IOR Level", F), ("Specular Tint", C), ("Emission Color", C), ("Emission Strength", F)],
+        [("BSDF", S)],
+    ),
+    "ShaderNodeOutputMaterial": ([("Surface", S), ("Volume", S), ("Displacement", V)], []),
+    "ShaderNodeGroup": ([], []),
+    "NodeGroupInput": ([], []),
+    "NodeGroupOutput": ([], []),
+}
+_SOCKET_TYPES = {"NodeSocketFloat": F, "NodeSocketVector": V, "NodeSocketColor": C, "NodeSocketShader": S}
+_DEFAULTS: dict[str, Any] = {F: 0.0, V: (0.0, 0.0, 0.0), C: (0.0, 0.0, 0.0, 1.0), S: None}
+
+
+class Socket:
+    def __init__(self, node: "Node", name: str, socket_type: str, is_output: bool) -> None:
+        self.node, self.name, self.type, self.is_output = node, name, socket_type, is_output
+        self.default_value = _DEFAULTS[socket_type]
+        self.links: list[Link] = []
+        self.enabled, self.hide = True, False
+
+    @property
+    def is_linked(self) -> bool:
+        return bool(self.links)
+
+
+class Sockets(list):
+    def __getitem__(self, key: Any) -> Any:
+        if isinstance(key, str):
+            return next(socket for socket in self if socket.name == key)
+        return super().__getitem__(key)
+
+    def get(self, name: str) -> Any:
+        return next((socket for socket in self if socket.name == name), None)
+
+
+@dataclass
+class Link:
+    from_socket: Socket
+    to_socket: Socket
+
+    @property
+    def from_node(self) -> "Node":
+        return self.from_socket.node
+
+    @property
+    def to_node(self) -> "Node":
+        return self.to_socket.node
+
+
+class Node:
+    def __init__(self, tree: "Tree", bl_idname: str, name: str) -> None:
+        self.tree, self.bl_idname, self.name = tree, bl_idname, name
+        self.label, self.location, self.width = "", (0.0, 0.0), 140.0
+        self.image = None
+        self._node_tree: Tree | None = None
+        inputs, outputs = _SPECS[bl_idname]
+        self.inputs = Sockets(Socket(self, n, t, False) for n, t in inputs)
+        self.outputs = Sockets(Socket(self, n, t, True) for n, t in outputs)
+        if bl_idname == "NodeGroupInput":
+            self.outputs = Sockets(Socket(self, i.name, _SOCKET_TYPES[i.socket_type], True) for i in tree.interface.items("INPUT"))
+        if bl_idname == "NodeGroupOutput":
+            self.inputs = Sockets(Socket(self, i.name, _SOCKET_TYPES[i.socket_type], False) for i in tree.interface.items("OUTPUT"))
+
+    @property
+    def node_tree(self) -> Any:
+        return self._node_tree
+
+    @node_tree.setter
+    def node_tree(self, tree: "Tree") -> None:
+        self._node_tree = tree
+        tree.users += 1
+        self.inputs = Sockets()
+        for item in tree.interface.items("INPUT"):
+            socket = Socket(self, item.name, _SOCKET_TYPES[item.socket_type], False)
+            if item.default_value is not None:
+                socket.default_value = item.default_value
+            self.inputs.append(socket)
+        self.outputs = Sockets(Socket(self, i.name, _SOCKET_TYPES[i.socket_type], True) for i in tree.interface.items("OUTPUT"))
+
+
+class Nodes(list):
+    def __init__(self, tree: "Tree") -> None:
+        super().__init__()
+        self.tree = tree
+
+    def new(self, bl_idname: str) -> Node:
+        self.tree.created += 1
+        node = Node(self.tree, bl_idname, f"{bl_idname}.{self.tree.created:03d}")
+        self.append(node)
+        return node
+
+    def clear(self) -> None:
+        del self[:]
+        del self.tree.links[:]
+
+    @property
+    def id_data(self) -> "Tree":
+        return self.tree
+
+
+class Links(list):
+    def new(self, from_socket: Socket, to_socket: Socket) -> Link:
+        assert from_socket.is_output and not to_socket.is_output, "a link goes from an output to an input"
+        for old in list(to_socket.links):
+            self.remove(old)
+            old.from_socket.links.remove(old)
+        link = Link(from_socket, to_socket)
+        to_socket.links = [link]
+        from_socket.links.append(link)
+        self.append(link)
+        return link
+
+
+@dataclass
+class InterfaceItem:
+    name: str
+    in_out: str
+    socket_type: str
+    item_type: str = "SOCKET"
+    default_value: Any = None
+
+
+class Interface:
+    def __init__(self) -> None:
+        self.items_tree: list[InterfaceItem] = []
+
+    def new_socket(self, name: str, in_out: str, socket_type: str) -> InterfaceItem:
+        item = InterfaceItem(name, in_out, socket_type)
+        self.items_tree.append(item)
+        return item
+
+    def items(self, in_out: str) -> list[InterfaceItem]:
+        return [item for item in self.items_tree if item.in_out == in_out]
+
+    def clear(self) -> None:
+        del self.items_tree[:]
+
+
+class Tree(dict):
+    """A node tree. The dict part is the custom properties."""
+
+    def __init__(self, name: str) -> None:
+        super().__init__()
+        self.name, self.users, self.created = name, 0, 0
+        self.interface = Interface()
+        self.links = Links()
+        self.nodes = Nodes(self)
+
+    __hash__ = object.__hash__
+    __eq__ = object.__eq__
+
+
+class NodeGroups:
+    def __init__(self) -> None:
+        self.trees: dict[str, Tree] = {}
+
+    def get(self, name: str) -> Tree | None:
+        return self.trees.get(name)
+
+    def new(self, name: str, _tree_type: str) -> Tree:
+        assert name not in self.trees
+        self.trees[name] = Tree(name)
+        return self.trees[name]
+
+    def remove(self, tree: Tree) -> None:
+        del self.trees[tree.name]
+
+    def __iter__(self) -> Any:
+        return iter(list(self.trees.values()))
+
+    def __len__(self) -> int:
+        return len(self.trees)
+
+
+class Material(dict):
+    def __init__(self, name: str) -> None:
+        super().__init__()
+        self.name, self.use_nodes, self.node_tree = name, True, Tree(name)
+
+
+def install(test: Any = None) -> Any:
+    """The ``bpy`` of the stub suite (made here when no other test made one), with the
+    package stubs that let a test import one importer module and not the whole add-on.
+
+    With ``test``: ``bpy.data.node_groups`` is a fresh ``NodeGroups`` for that test."""
+    root = Path(__file__).resolve().parents[1] / "starbreaker_addon"
+    for name, path in (
+        ("starbreaker_addon", root),
+        ("starbreaker_addon.runtime", root / "runtime"),
+        ("starbreaker_addon.runtime.importer", root / "runtime" / "importer"),
+    ):
+        if name not in sys.modules:
+            sys.modules[name] = types.ModuleType(name)
+            sys.modules[name].__path__ = [str(path)]
+    if "mathutils" not in sys.modules:
+        mathutils = types.ModuleType("mathutils")
+        mathutils.Matrix = type("Matrix", (tuple,), {"__new__": lambda cls, rows: tuple.__new__(cls, rows), "inverted": lambda self: self})
+        mathutils.Quaternion = type("Quaternion", (tuple,), {"__new__": lambda cls, values: tuple.__new__(cls, values)})
+        sys.modules["mathutils"] = mathutils
+    bpy = sys.modules.get("bpy")
+    if bpy is None:
+        bpy = types.ModuleType("bpy")
+        bpy.types = types.SimpleNamespace(Material=object, Object=object, Node=object, Nodes=object, NodeLinks=object)
+        sys.modules["bpy"] = bpy
+    if not hasattr(bpy, "data"):
+        bpy.data = types.SimpleNamespace()
+    if test is not None:
+        missing = object()
+        before = getattr(bpy.data, "node_groups", missing)
+        bpy.data.node_groups = NodeGroups()
+        test.addCleanup(lambda: delattr(bpy.data, "node_groups") if before is missing else setattr(bpy.data, "node_groups", before))
+    return bpy
+
+
+# -- evaluator -------------------------------------------------------------------
+
+
+@dataclass
+class FakeContext:
+    """The mesh and view values at the shaded point, as Blender's nodes give them."""
+
+    uv: dict[str, tuple] = field(default_factory=lambda: {"UVMap": (0.3, 0.6, 0.0), "UVMap.001": (0.7, 0.2, 0.0)})
+    tangent: tuple = (1.0, 0.0, 0.0)
+    #: Blender's bitangent, as a Normal Map node with the colour (0.5, 1, 0.5) gives it.
+    bitangent: tuple = (0.0, 1.0, 0.0)
+    #: The geometry normal as Blender gives it: turned to the viewer on a back face.
+    normal: tuple = (0.0, 0.0, 1.0)
+    incoming: tuple = (0.0, 0.6, 0.8)
+    view_distance: float = 5.0
+    backfacing: float = 0.0
+    #: Linear RGB (Blender converts the stored byte colour) and the stored alpha.
+    vertex_color: tuple = (0.2, 0.05, 0.001)
+    vertex_alpha: float = 0.4
+    #: (image, (u, v, w) in Blender's convention) -> ((r, g, b), alpha), the stored values.
+    image: Callable[[Any, tuple], tuple] = lambda image, uv: ((0.0, 0.0, 0.0), 1.0)
+
+
+_MATH = {
+    "ADD": "add", "SUBTRACT": "sub", "MULTIPLY": "mul", "DIVIDE": "div", "MINIMUM": "min", "MAXIMUM": "max",
+    "POWER": "pow", "LESS_THAN": "lt", "GREATER_THAN": "gt", "SQRT": "sqrt", "ABSOLUTE": "abs", "FLOOR": "floor",
+    "FRACT": "fract", "SINE": "sin", "COSINE": "cos", "SIGN": "sign", "COMPARE": "compare", "MULTIPLY_ADD": "madd",
+}
+_VECTOR_MATH = {
+    "ADD": "vadd", "SUBTRACT": "vsub", "MULTIPLY": "vmul", "DIVIDE": "vdiv", "MINIMUM": "vmin", "MAXIMUM": "vmax",
+    "ABSOLUTE": "vabs", "FLOOR": "vfloor", "FRACTION": "vfract", "NORMALIZE": "normalize", "MULTIPLY_ADD": "vmadd",
+}
+_ARITY = {"sqrt": 1, "abs": 1, "floor": 1, "fract": 1, "sin": 1, "cos": 1, "sign": 1, "compare": 3, "madd": 3,
+          "vabs": 1, "vfloor": 1, "vfract": 1, "normalize": 1, "vmadd": 3}
+
+
+def _convert(value: Any, source: str, target: str) -> Any:
+    if target == F:
+        assert source == F, "the emitter must not link a vector to a float input"
+        return value
+    return vec(value)[:3] if target in (V, C) else value
+
+
+def evaluate(socket: Socket, context: FakeContext, frame: Any = None) -> Any:
+    """The value of an output socket. ``frame``: (group node, its frame) inside a group."""
+    node = socket.node
+    index = list(node.outputs).index(socket)
+
+    def read(position: int, where: Node = node, inner: Any = frame) -> Any:
+        target = where.inputs[position]
+        if target.links:
+            source = target.links[0].from_socket
+            return _convert(evaluate(source, context, inner), source.type, target.type)
+        return target.default_value[:3] if target.type in (V, C) else target.default_value
+
+    kind = node.bl_idname
+    if kind == "NodeGroupInput":
+        outer, outer_frame = frame
+        return read(index, outer, outer_frame)
+    if kind == "ShaderNodeGroup":
+        output = next(n for n in node.node_tree.nodes if n.bl_idname == "NodeGroupOutput")
+        return read(index, output, (node, frame))
+    if kind == "ShaderNodeMath":
+        assert node.use_clamp is False
+        name = _MATH[node.operation]
+        return apply(name, [read(i) for i in range(_ARITY.get(name, 2))])
+    if kind == "ShaderNodeVectorMath":
+        if node.operation == "SCALE":
+            return apply("scale", [read(0), read(3)])
+        if node.operation == "DOT_PRODUCT":
+            assert index == 1, "Dot Product gives its result on the Value output"
+            return apply("dot", [read(0), read(1)])
+        assert index == 0
+        name = _VECTOR_MATH[node.operation]
+        return apply(name, [read(i) for i in range(_ARITY.get(name, 2))])
+    if kind == "ShaderNodeClamp":
+        assert node.clamp_type == "MINMAX"
+        return apply("clamp", [read(0), read(1), read(2)])
+    if kind == "ShaderNodeMix":
+        assert node.clamp_factor is False
+        if node.data_type == "FLOAT":
+            assert index == 0
+            return apply("mix", [read(2), read(3), read(0)])
+        assert node.data_type == "VECTOR" and node.factor_mode == "NON_UNIFORM" and index == 1
+        return apply("vmix", [read(4), read(5), read(1)])
+    if kind == "ShaderNodeMapRange":
+        assert node.data_type == "FLOAT" and node.interpolation_type == "SMOOTHSTEP"
+        assert (read(3), read(4)) == (0.0, 1.0)
+        return FLOAT_OPS["smoothstep"](read(1), read(2), read(0))
+    if kind == "ShaderNodeCombineXYZ":
+        return (read(0), read(1), read(2))
+    if kind in ("ShaderNodeSeparateXYZ", "ShaderNodeSeparateColor"):
+        return read(0)[index]
+    if kind == "ShaderNodeValue":
+        return socket.default_value
+    if kind == "ShaderNodeTexImage":
+        assert node.extension == "REPEAT"
+        assert node.inputs[0].links, "an Image Texture with no coordinate uses the active UV layer"
+        return context.image(node.image, read(0))[index]
+    if kind == "ShaderNodeUVMap":
+        return context.uv[node.uv_map]
+    if kind == "ShaderNodeTangent":
+        assert node.direction_type == "UV_MAP"
+        return context.tangent
+    if kind == "ShaderNodeNormalMap":
+        assert node.space == "TANGENT" and read(0) == 1.0 and read(1) == (0.5, 1.0, 0.5)
+        return context.bitangent
+    if kind == "ShaderNodeVertexColor":
+        assert node.layer_name == "Color"
+        return (context.vertex_color, context.vertex_alpha)[index]
+    if kind == "ShaderNodeCameraData":
+        return {"View Distance": context.view_distance}[socket.name]
+    if kind == "ShaderNodeNewGeometry":
+        return {"Normal": context.normal, "Incoming": context.incoming, "Backfacing": context.backfacing}[socket.name]
+    raise KeyError(kind)
+
+
+def srgb_to_linear(c: float) -> float:
+    return c / 12.92 if c <= 0.04045 else math.pow((c + 0.055) / 1.055, 2.4)
