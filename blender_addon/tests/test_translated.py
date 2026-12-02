@@ -46,8 +46,17 @@ from starbreaker_addon.runtime.importer.materials import MaterialsMixin  # noqa:
 from starbreaker_addon.runtime.importer.to_principled import TO_PRINCIPLED_INPUTS  # noqa: E402
 from starbreaker_addon.runtime.importer.translated import NO_GRAPH_REASON, TranslatedMixin  # noqa: E402
 
-FIXTURES = Path(__file__).resolve().parents[2] / "crates" / "starbreaker-shadergraph" / "tests" / "fixtures" / "contract_v2"
-PALETTE = {"Primary": (0.8, 0.2, 0.1), "Primary SpecColor": (0.3, 0.4, 0.5), "Primary Glossiness": 0.6}
+FIXTURES = Path(__file__).resolve().parents[2] / "crates" / "starbreaker-shadergraph" / "tests" / "fixtures" / "contract_v3"
+PALETTE = {
+    "Primary": (0.8, 0.2, 0.1),
+    "Primary SpecColor": (0.3, 0.4, 0.5),
+    "Primary Glossiness": 0.6,
+    "Decal Red": (0.9, 0.1, 0.2),
+    "Decal Green": (0.1, 0.7, 0.3),
+    "Decal Blue": (0.2, 0.3, 0.6),
+}
+#: The palette record of ``PALETTE``, as the add-on reads it.
+DECALS = {"decal_red": PALETTE["Decal Red"], "decal_green": PALETTE["Decal Green"], "decal_blue": PALETTE["Decal Blue"]}
 
 
 def plan_for(template_key: str = "physical_surface", blend_method: str = "OPAQUE", shadow_method: str = "OPAQUE") -> types.SimpleNamespace:
@@ -134,7 +143,7 @@ class TranslatedCase(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
-        self.palette = types.SimpleNamespace(id="palette/test", raw={"finish": {"primary": {"specular": [0.3, 0.4, 0.5], "glossiness": 0.6}}})
+        self.palette = types.SimpleNamespace(id="palette/test", raw={"finish": {"primary": {"specular": [0.3, 0.4, 0.5], "glossiness": 0.6}}}, **DECALS)
 
     def record(self, document: dict, values: dict | None = None, textures: dict | None = None) -> types.SimpleNamespace:
         """Write the graph file and the texture files. Returns the submaterial record."""
@@ -190,8 +199,7 @@ class TranslatedCase(unittest.TestCase):
             if item.input_class == "view":
                 inputs[item.name] = context.view_distance
             if item.input_class == "palette_entry":
-                channel = planning.PALETTE_ENTRY_CHANNELS[item.entry].title()
-                inputs[item.name] = PALETTE[channel + {"diffuse": "", "specular": " SpecColor", "gloss": " Glossiness"}[item.part]]
+                inputs[item.name] = PALETTE[planning.palette_output(item.entry, item.part)]
         expected = evaluate_graph(graph, inputs, sample)
         got = self.surface_values(material, context)
         for name, value in expected.items():
@@ -340,7 +348,7 @@ class BindingTests(unittest.TestCase):
 
     def test_a_gloss_that_is_not_a_fraction_is_not_a_part_of_the_palette(self) -> None:
         # The DataCore byte of an older exporter: the palette group has no value for it.
-        palette = types.SimpleNamespace(id="palette/old", raw={"finish": {"primary": {"specular": [0.3, 0.4, 0.5], "glossiness": 153.0}}})
+        palette = types.SimpleNamespace(id="palette/old", raw={"finish": {"primary": {"specular": [0.3, 0.4, 0.5], "glossiness": 153.0}}}, decal_red=None, decal_green=None, decal_blue=None)
         self.assertEqual(translated._palette_parts(palette)["primary"], {"diffuse", "specular"})
         palette.raw["finish"]["primary"]["glossiness"] = 0.6
         self.assertEqual(translated._palette_parts(palette)["primary"], {"diffuse", "specular", "gloss"})
@@ -535,7 +543,7 @@ class SourceSettingTests(TranslatedCase):
         no_file = self.record(samples.one_op("mul"), samples.OP_VALUES)
         (self.root / planning.graph_relative_path("op-mul")).unlink()
         newer = samples.one_op("div")
-        newer["contract_version"] = 3
+        newer["contract_version"] = shader_graph.CONTRACT_VERSION + 1
         no_texture = self.record(samples.constants(), {})
         (self.root / "Data/Textures/Map.png").unlink()
         for mode in (MATERIAL_SOURCE_AUTO, MATERIAL_SOURCE_TRANSLATED):

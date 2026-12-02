@@ -1,4 +1,4 @@
-"""The palette node group has a value node only for a finish that the package has.
+"""The palette node group has a value node only for a finish (or a decal colour) that the package has.
 
 Runs the add-on's real palette group builder in headless Blender (skipped when
 ``BLENDER_BIN`` does not name it). A palette of an older exporter has a null
@@ -34,6 +34,7 @@ PALETTE = {
         "secondary": {"specular": None, "glossiness": None},
         "tertiary": {"specular": [0.25, 0.5, 0.75], "glossiness": 171.0},
     },
+    "decal": {"red": [0.75, 0.25, 0.5], "green": None, "blue": [0.125, 0.25, 1.0]},
 }
 
 SCRIPT = textwrap.dedent(
@@ -50,7 +51,7 @@ SCRIPT = textwrap.dedent(
     output = next(node for node in group.nodes if node.bl_idname == "NodeGroupOutput")
     values = {{}}
     for socket in output.inputs:
-        if socket.name.endswith(("SpecColor", "Glossiness")):
+        if socket.name.endswith(("SpecColor", "Glossiness")) or socket.name in ("Decal Red", "Decal Green", "Decal Blue"):
             value = socket.links[0].from_socket.default_value if socket.is_linked else None
             values[socket.name] = value if value is None or isinstance(value, float) else list(value)[:3]
     print("RESULT " + json.dumps(values))
@@ -114,6 +115,9 @@ class PaletteGroupBlenderTests(unittest.TestCase):
                 "Tertiary Glossiness": None,
                 "Glass SpecColor": None,
                 "Glass Glossiness": None,
+                "Decal Red": [0.75, 0.25, 0.5],
+                "Decal Green": None,
+                "Decal Blue": [0.125, 0.25, 1.0],
             },
         )
 
