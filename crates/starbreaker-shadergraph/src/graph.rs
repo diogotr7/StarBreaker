@@ -217,6 +217,32 @@ impl Graph {
     }
 
     /// One scalar operation, folded and simplified where the result is known.
+    /// True if `n` is a select between constants, or between such selects.
+    /// `top`: a constant alone is not a choice.
+    fn constant_choice(&self, n: NodeId, top: bool) -> bool {
+        let node = self.node(n);
+        match node.op {
+            Op::Const(_) => !top,
+            Op::Select => self.constant_choice(node.args[1], false) && self.constant_choice(node.args[2], false),
+            _ => false,
+        }
+    }
+
+    /// `n` ([`Self::constant_choice`]) with each constant `k` replaced by
+    /// the constant `result(k)` of kind `kind`.
+    fn for_each_choice(&mut self, n: NodeId, result: &mut dyn FnMut(u32) -> u32, kind: Kind) -> NodeId {
+        let node = self.node(n);
+        match node.op {
+            Op::Const(bits) => self.constant(kind, result(bits)),
+            _ => {
+                let (cond, k1, k2) = (node.args[0], node.args[1], node.args[2]);
+                let r1 = self.for_each_choice(k1, result, kind);
+                let r2 = self.for_each_choice(k2, result, kind);
+                self.select(cond, r1, r2)
+            }
+        }
+    }
+
     pub fn op(&mut self, op: ScalarOp, a: &[NodeId]) -> NodeId {
         use ScalarOp::*;
         let kind = op.kind();
@@ -226,21 +252,17 @@ impl Graph {
             return self.constant(kind, op.fold(&v));
         }
         // An operation on `select(c, k1, k2)` and constants has two known
-        // results: it becomes a select of the two.
+        // results: it becomes a select of the two. `k1` and `k2` can be such
+        // a select too.
         for i in 0..a.len() {
-            let node = self.node(a[i]);
-            if node.op != Op::Select || cv.iter().enumerate().any(|(j, c)| j != i && c.is_none()) {
+            if cv.iter().enumerate().any(|(j, c)| j != i && c.is_none()) || !self.constant_choice(a[i], true) {
                 continue;
             }
-            let (cond, k1, k2) = (node.args[0], node.args[1], node.args[2]);
-            if let (Some(v1), Some(v2)) = (self.const_bits(k1), self.const_bits(k2)) {
-                let mut v: Vec<u32> = cv.iter().map(|c| c.unwrap_or(0)).collect();
-                v[i] = v1;
-                let r1 = self.constant(kind, op.fold(&v));
-                v[i] = v2;
-                let r2 = self.constant(kind, op.fold(&v));
-                return self.select(cond, r1, r2);
-            }
+            let mut v: Vec<u32> = cv.iter().map(|c| c.unwrap_or(0)).collect();
+            return self.for_each_choice(a[i], &mut |bits| {
+                v[i] = bits;
+                op.fold(&v)
+            }, kind);
         }
         let fc = |i: usize| cv.get(i).copied().flatten().map(f32::from_bits);
         let (c0, c1) = (cv[0], cv.get(1).copied().flatten());
@@ -255,6 +277,17 @@ impl Graph {
             // As for a product with 0: the other operand is taken as a
             // finite number that is not 0.
             Div if fc(0) == Some(0.0) => return self.float(0.0),
+            // `x / 0` is an infinity with the sign of `x`, so a clamp of it
+            // is one of the two limits. (The division node gives 0 there.)
+            Clamp if cv[1].is_some() && cv[2].is_some() => {
+                let value = self.node(a[0]);
+                let parts = (value.op == Op::Scalar(Div)).then(|| (value.args[0], value.args[1]));
+                if let Some((x, _)) = parts.filter(|(_, d)| self.const_bits(*d) == Some(0.0f32.to_bits())) {
+                    let zero = self.float(0.0);
+                    let positive = self.op(FGt, &[x, zero]);
+                    return self.select(positive, a[2], a[1]);
+                }
+            }
             Mix if fc(2) == Some(0.0) => return a[0],
             Mix if fc(2) == Some(1.0) => return a[1],
             LAnd | LOr if a[0] == a[1] => return a[0],

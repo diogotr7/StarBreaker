@@ -63,7 +63,11 @@ fn resolve(
     let (encoding, channels) = if rule.attached {
         // The image that is attached to the slot's texture is exported in
         // the alpha of that texture's image.
+        // A texture with no attached image is as a slot with no file.
         if text(slot, "alpha_semantic").as_deref() != Some("smoothness") {
+            if let Some(absent) = &rule.absent {
+                out.constants.insert(name, absent.channels);
+            }
             return;
         }
         let none = Channel::Constant(0.0);
