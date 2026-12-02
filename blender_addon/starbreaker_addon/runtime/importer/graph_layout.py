@@ -79,6 +79,7 @@ def arrange(tree: Any) -> None:
     sizes = {name: node_size(node) for name, node in nodes.items()}
     x = 0.0
     centre: dict[str, float] = {}
+    where: dict[str, tuple[float, float]] = {}
     for index in sorted(columns):
         names = columns[index]
         width = max(sizes[name][0] for name in names)
@@ -98,5 +99,13 @@ def arrange(tree: Any) -> None:
         shift = sum(wanted[name] - (placed[name] - sizes[name][1] / 2) for name in names) / len(names)
         for name in names:
             y = placed[name] + shift
-            nodes[name].location = (x + (width - sizes[name][0]) / 2, y)
+            where[name] = (x + (width - sizes[name][0]) / 2, y)
             centre[name] = y - sizes[name][1] / 2
+
+    # One write for all nodes: Blender does work for each write of one position.
+    flat = [0.0] * (2 * len(tree.nodes))
+    tree.nodes.foreach_get("location", flat)
+    for index, node in enumerate(tree.nodes):
+        if node.name in where:
+            flat[2 * index], flat[2 * index + 1] = where[node.name]
+    tree.nodes.foreach_set("location", flat)
