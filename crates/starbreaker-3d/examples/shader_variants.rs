@@ -3,37 +3,65 @@
 //!
 //! ```text
 //! cargo run -p starbreaker-3d --example shader_variants -- <Data.p4k> <material file in the p4k> \
-//!     [--mesh <bindings.json>] [--list]
+//!     [--list] [--bindings]
 //! ```
 //!
 //! For each submaterial: the variant key, or the reason why it has none.
 //! Then the totals: keys, reasons, and the inputs, textures and scalar
 //! operations of the variants. `--list` prints the inputs of each material.
+//!
+//! `--bindings` prints only what the vertex shaders say the pixel inputs of
+//! each compiled pixel shader are, as JSON: the SHA-256 of the SPIR-V (hex)
+//! to the leaf name of each input to its source.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::path::Path;
 
-use starbreaker_3d::shader_graph::{MeshBindings, ShaderGraphs, load_material_file};
+use starbreaker_3d::shader_graph::{ShaderGraphs, load_material_file};
 use starbreaker_p4k::MappedP4k;
+use starbreaker_shadergraph::binding::MeshSource;
 use starbreaker_shadergraph::graph::Op;
 
 fn main() -> Result<(), Box<dyn Error>> {
-    let usage = "usage: shader_variants <Data.p4k> <material file> [--mesh <bindings.json>] [--list]";
+    let usage = "usage: shader_variants <Data.p4k> <material file> [--list] [--bindings]";
     let mut args = std::env::args().skip(1);
     let p4k_path = args.next().ok_or(usage)?;
     let mtl_path = args.next().ok_or(usage)?;
-    let (mut mesh, mut list) = (MeshBindings::new(), false);
+    let (mut list, mut bindings) = (false, false);
     while let Some(flag) = args.next() {
         match flag.as_str() {
-            "--mesh" => mesh = serde_json::from_slice(&std::fs::read(args.next().ok_or(usage)?)?)?,
+            "--bindings" => bindings = true,
             "--list" => list = true,
             _ => return Err(usage.into()),
         }
     }
     let p4k = MappedP4k::open(&p4k_path)?;
     let mtl = load_material_file(&p4k, &mtl_path).ok_or("the material file does not load")?;
-    let mut graphs = ShaderGraphs::open(Path::new(&p4k_path), mesh, None)?;
+    let mut graphs = ShaderGraphs::open(Path::new(&p4k_path), None)?;
+    if bindings {
+        let mut out = serde_json::Map::new();
+        for sub in &mtl.materials {
+            match graphs.material_mesh_binding(sub) {
+                Ok((hash, binding)) => {
+                    let leaves = binding.iter().map(|(leaf, source)| {
+                        let source = match source {
+                            MeshSource::Attribute { attribute, component } => {
+                                serde_json::json!({"attribute": attribute, "component": component})
+                            }
+                            MeshSource::Constant(v) => serde_json::json!({"constant": v}),
+                            MeshSource::Instance(name) => serde_json::json!({"instance": name}),
+                        };
+                        (leaf.clone(), source)
+                    });
+                    out.insert(hash, serde_json::Value::Object(leaves.collect()));
+                }
+                Err(why) => eprintln!("{}: {why}", sub.name),
+            }
+        }
+        println!("{}", serde_json::to_string_pretty(&out)?);
+        return Ok(());
+    }
 
     let mut keys: BTreeMap<String, usize> = BTreeMap::new();
     let mut reasons: BTreeMap<String, Vec<String>> = BTreeMap::new();

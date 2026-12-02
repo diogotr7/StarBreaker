@@ -1,0 +1,174 @@
+//! The inputs of one variant for the tidy pass.
+//!
+//! The tidy pass does not know what a leaf of the scalar graph is.
+//! [`bindings`] says it ([`Bindings`]), from what the exporter knows
+//! ([`Sources`]):
+//!
+//! - A live input of the variant is a `parameter`, `packed_field` or
+//!   `palette_entry` input.
+//! - A pixel input is the `mesh_attribute` that the vertex stage says it is
+//!   ([`MeshSource`]). The side of the face is always a mesh attribute.
+//! - A leaf of the view is a `view` input. `<name>.x`, `.y` and `.z` are the
+//!   components of the vector input `<name>`.
+//! - A texture is the input of its image ([`TextureInput`]). The graph must
+//!   read images already ([`crate::reads::plain_reads`]).
+//!
+//! A leaf or a texture with no source is refused with the reason.
+
+use std::collections::BTreeMap;
+
+use rspirv::spirv::BuiltIn;
+
+use crate::Error;
+use crate::binding::MeshSource;
+use crate::contract::{GraphInput, InputClass, MeshAttribute, PalettePart, ValueType};
+use crate::graph::{Graph, NodeId, Op};
+use crate::reads::TextureInput;
+use crate::tidy::{Bindings, LeafBinding, TextureBinding};
+use crate::variant::{LIVE_PREFIX, LiveClass, LiveValue};
+
+/// What the exporter knows about the leaves and the textures of a variant.
+pub struct Sources<'a> {
+    /// [`crate::variant::Variant::live`].
+    pub live: &'a BTreeMap<String, LiveValue>,
+    /// Leaf name of a pixel input to what it is.
+    pub mesh: &'a BTreeMap<String, MeshSource>,
+    /// Prefixes of the leaves that are data of the view.
+    pub view_prefixes: &'a [String],
+    /// Shader texture name to its image.
+    pub textures: &'a BTreeMap<String, TextureInput>,
+}
+
+fn unsupported(why: String) -> Error {
+    Error::Unsupported(why)
+}
+
+/// The name of the input of a mesh attribute.
+pub fn attribute_name(attribute: MeshAttribute) -> &'static str {
+    match attribute {
+        MeshAttribute::Uv => "uv",
+        MeshAttribute::Uv2 => "uv2",
+        MeshAttribute::Tangent => "tangent",
+        MeshAttribute::Bitangent => "bitangent",
+        MeshAttribute::Normal => "normal",
+        MeshAttribute::Position => "position",
+        MeshAttribute::Color => "color",
+        MeshAttribute::ColorAlpha => "color_alpha",
+        MeshAttribute::FrontFacing => "front_facing",
+    }
+}
+
+const COMPONENTS: [&str; 3] = ["x", "y", "z"];
+
+fn blank(name: &str, class: InputClass) -> GraphInput {
+    GraphInput { name: name.to_owned(), class, value_type: None, encoding: None, attribute: None, entry: None, part: None }
+}
+
+struct Binder<'a> {
+    s: &'a Sources<'a>,
+    b: Bindings,
+}
+
+impl Binder<'_> {
+    /// Declare the input, or check that it is the same as before.
+    fn declare(&mut self, input: GraphInput) -> Result<(), Error> {
+        match self.b.inputs.iter().find(|i| i.name == input.name) {
+            Some(known) if *known == input => Ok(()),
+            Some(known) if known.value_type != input.value_type && known.class == input.class => {
+                Err(Error::Malformed(format!("the input {} is read as a float and as a vector", input.name)))
+            }
+            Some(_) => Err(Error::Malformed(format!("two different inputs have the name {}", input.name))),
+            None => {
+                self.b.inputs.push(input);
+                Ok(())
+            }
+        }
+    }
+
+    /// The binding of a value input, or of one component of a vector input.
+    /// The type of a mesh attribute and of a palette part is fixed. Another
+    /// input is a vector if the leaf is a component.
+    fn value(&mut self, mut input: GraphInput, component: Option<u8>) -> Result<LeafBinding, Error> {
+        let fixed = match (input.attribute, input.part) {
+            (Some(a), _) => Some(a.value_type()),
+            (_, Some(p)) => Some(p.value_type()),
+            _ => None,
+        };
+        let ty = fixed.unwrap_or(if component.is_some() { ValueType::Vector } else { ValueType::Float });
+        input.value_type = Some(ty);
+        let name = input.name.clone();
+        self.declare(input)?;
+        let component = match (ty, component) {
+            (ValueType::Vector, Some(c)) if c < 3 => Some(c),
+            (ValueType::Float, None | Some(0)) => None,
+            _ => return Err(Error::Malformed(format!("the input {name} is read as a float and as a vector"))),
+        };
+        Ok(LeafBinding { input: name, component })
+    }
+
+    fn leaf(&mut self, name: &str) -> Result<LeafBinding, Error> {
+        if name.starts_with(LIVE_PREFIX) {
+            let live = &self.s.live.get(name).ok_or_else(|| Error::Malformed(format!("no input for {name}")))?.live;
+            let mut input = blank(&live.name, InputClass::Parameter);
+            match live.class {
+                LiveClass::Parameter => {}
+                LiveClass::PackedField => input.class = InputClass::PackedField,
+                LiveClass::Palette { entry, part } => {
+                    (input.class, input.entry, input.part) = (InputClass::PaletteEntry, Some(entry), Some(part));
+                    if (part == PalettePart::Gloss) != live.component.is_none() {
+                        return Err(Error::Malformed(format!("the palette input {} has the wrong type", live.name)));
+                    }
+                }
+            }
+            return self.value(input, live.component);
+        }
+        let front_facing = format!("builtin.{}", BuiltIn::FrontFacing as u32);
+        let source = match self.s.mesh.get(name) {
+            Some(MeshSource::Attribute { attribute, component }) => Some((*attribute, *component)),
+            None if name == front_facing => Some((MeshAttribute::FrontFacing, 0)),
+            _ => None,
+        };
+        if let Some((attribute, component)) = source {
+            let mut input = blank(attribute_name(attribute), InputClass::MeshAttribute);
+            input.attribute = Some(attribute);
+            return self.value(input, Some(component));
+        }
+        if self.s.view_prefixes.iter().any(|p| name.starts_with(p.as_str())) {
+            return match name.rsplit_once('.') {
+                Some((base, c)) if COMPONENTS.contains(&c) => {
+                    let component = COMPONENTS.iter().position(|x| *x == c).map(|i| i as u8);
+                    self.value(blank(base, InputClass::View), component)
+                }
+                Some((_, "w")) => Err(unsupported(format!("fourth component of a view value: {name}"))),
+                _ => self.value(blank(name, InputClass::View), None),
+            };
+        }
+        Err(unsupported(format!("pixel input without a binding: {name}")))
+    }
+
+    fn texture(&mut self, image: &str) -> Result<TextureBinding, Error> {
+        let t = self.s.textures.get(image).ok_or_else(|| unsupported(format!("texture without a file: {image}")))?;
+        self.declare(GraphInput { encoding: Some(t.encoding), ..blank(&t.name, t.class) })?;
+        Ok(TextureBinding { input: t.name.clone(), layer: t.layer.clone() })
+    }
+}
+
+/// The inputs that the part of `g` below `roots` reads, in the order of the
+/// first read, and the input of each leaf and of each texture.
+pub fn bindings(g: &Graph, roots: &[NodeId], s: &Sources) -> Result<Bindings, Error> {
+    let mut binder = Binder { s, b: Bindings::default() };
+    for n in g.live(roots) {
+        match &g.node(n).op {
+            Op::Leaf(name) if !binder.b.leaves.contains_key(name) => {
+                let binding = binder.leaf(name)?;
+                binder.b.leaves.insert(name.clone(), binding);
+            }
+            Op::Tex(read) if !binder.b.textures.contains_key(&read.image) => {
+                let binding = binder.texture(&read.image)?;
+                binder.b.textures.insert(read.image.clone(), binding);
+            }
+            _ => {}
+        }
+    }
+    Ok(binder.b)
+}

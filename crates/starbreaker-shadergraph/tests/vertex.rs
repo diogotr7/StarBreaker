@@ -1,0 +1,229 @@
+//! The vertex stage: what each pixel shader input is, read from vertex
+//! shaders that each test builds.
+//!
+//! The test shader decodes the tangent frame as the mesh format packs it
+//! (two 15-bit components, a sign bit for the third, a handedness bit), so
+//! the probe must give it packed streams. Nothing here is from a game shader.
+
+mod common;
+
+use std::collections::BTreeMap;
+
+use common::Frag;
+use rspirv::spirv::{GlslStd450Op, StorageClass, Word};
+use starbreaker_shadergraph::MeshAttribute::{self, *};
+use starbreaker_shadergraph::Module;
+use starbreaker_shadergraph::vertex::{Component, VertexLayout, bind, classify};
+
+fn mesh(attribute: MeshAttribute, component: u8) -> Component {
+    Component::Mesh { attribute, component }
+}
+
+fn all(attribute: MeshAttribute, count: u8) -> Vec<Component> {
+    (0..count).map(|c| mesh(attribute, c)).collect()
+}
+
+/// The three components of a packed unit vector.
+fn unpack(s: &mut Frag, bits: Word) -> [Word; 3] {
+    let (mask, shift, sign_bit, zero) = (s.u(0x7FFF), s.u(15), s.u(1 << 30), s.u(0));
+    let (mid, one, minus) = (s.f(16383.0), s.f(1.0), s.f(-1.0));
+    let mut xy = [0; 2];
+    for (i, out) in xy.iter_mut().enumerate() {
+        let word = if i == 0 { bits } else { s.b.shift_right_logical(s.uint, None, bits, shift).unwrap() };
+        let raw = s.b.bitwise_and(s.uint, None, word, mask).unwrap();
+        let f = s.b.convert_u_to_f(s.float, None, raw).unwrap();
+        let centred = s.b.f_sub(s.float, None, f, mid).unwrap();
+        *out = s.b.f_div(s.float, None, centred, mid).unwrap();
+    }
+    let xx = s.b.f_mul(s.float, None, xy[0], xy[0]).unwrap();
+    let yy = s.b.f_mul(s.float, None, xy[1], xy[1]).unwrap();
+    let sum = s.b.f_add(s.float, None, xx, yy).unwrap();
+    let rest = s.b.f_sub(s.float, None, one, sum).unwrap();
+    let z = s.ext(s.float, GlslStd450Op::Sqrt, &[rest]);
+    let bit = s.b.bitwise_and(s.uint, None, bits, sign_bit).unwrap();
+    let negative = s.b.i_not_equal(s.boolean, None, bit, zero).unwrap();
+    let sign = s.b.select(s.float, None, negative, minus, one).unwrap();
+    [xy[0], xy[1], s.b.f_mul(s.float, None, z, sign).unwrap()]
+}
+
+fn cross(s: &mut Frag, a: [Word; 3], b: [Word; 3]) -> [Word; 3] {
+    [(1, 2), (2, 0), (0, 1)].map(|(i, j)| {
+        let p = s.b.f_mul(s.float, None, a[i], b[j]).unwrap();
+        let q = s.b.f_mul(s.float, None, a[j], b[i]).unwrap();
+        s.b.f_sub(s.float, None, p, q).unwrap()
+    })
+}
+
+/// A vertex shader of a static mesh. Outputs by location:
+/// 0 `(uv, 0, 1)`, 1 `(tangent, handedness)`, 2 `(bitangent, 0)`, 3 normal,
+/// 4 position times a scale uniform, 5 the colour with red and blue
+/// exchanged, 6 a value made from the tangent frame and a uniform.
+/// `second_uv`: location 0 is the second UV set. `extra_stream`: one more
+/// vertex stream, as a skinned mesh has.
+fn vertex_shader(second_uv: bool, extra_stream: bool) -> Module {
+    vertex_shader_with(second_uv, extra_stream, |_| {})
+}
+
+/// The same, with more declarations.
+fn vertex_shader_with(second_uv: bool, extra_stream: bool, declare: impl FnOnce(&mut Frag)) -> Module {
+    let mut s = Frag::new();
+    declare(&mut s);
+    let input = StorageClass::Input;
+    let position = s.located("in.var.POSITION", s.vec3, input, 0);
+    let tangent = s.located("in.var.TANGENT", s.uint, input, 1);
+    let binormal = s.located("in.var.BINORMAL", s.uint, input, 2);
+    let uv = s.located(if second_uv { "in.var.SECOND_UV" } else { "in.var.TEXCOORD0" }, s.vec2, input, 3);
+    let color = s.located("in.var.COLOR", s.vec4, input, 4);
+    let weights = extra_stream.then(|| s.located("in.var.BLENDWEIGHT", s.float, input, 5));
+    let scale = s.variable("Mesh.PosScale", s.vec3, StorageClass::Uniform);
+    let dirt = s.variable("Instance.dirt", s.float, StorageClass::Uniform);
+    let output = StorageClass::Output;
+    let outs = [s.vec4, s.vec4, s.vec4, s.vec3, s.vec3, s.vec4, s.float];
+    let outs: Vec<Word> =
+        outs.iter().enumerate().map(|(i, &ty)| s.located(&format!("out.var.OUT{i}"), ty, output, i as u32)).collect();
+    let (zero, one, minus, top, uzero) = (s.f(0.0), s.f(1.0), s.f(-1.0), s.u(1 << 31), s.u(0));
+    s.begin();
+    let t_bits = s.load(s.uint, tangent);
+    let b_bits = s.load(s.uint, binormal);
+    let (t, b) = (unpack(&mut s, t_bits), unpack(&mut s, b_bits));
+    let bit = s.b.bitwise_and(s.uint, None, t_bits, top).unwrap();
+    let flipped = s.b.i_not_equal(s.boolean, None, bit, uzero).unwrap();
+    let hand = s.b.select(s.float, None, flipped, minus, one).unwrap();
+    let n = cross(&mut s, t, b).map(|c| s.b.f_mul(s.float, None, c, hand).unwrap());
+    let uv = s.load(s.vec2, uv);
+    let [u, v] = [0, 1].map(|i| s.b.composite_extract(s.float, None, uv, [i]).unwrap());
+    let p = s.load(s.vec3, position);
+    let k = s.load(s.vec3, scale);
+    let p = s.b.f_mul(s.vec3, None, p, k).unwrap();
+    let c = s.load(s.vec4, color);
+    let c = s.b.vector_shuffle(s.vec4, None, c, c, [2, 1, 0, 3]).unwrap();
+    let d = s.load(s.float, dirt);
+    let mut mixed = s.b.f_mul(s.float, None, t[0], b[1]).unwrap();
+    mixed = s.b.f_add(s.float, None, mixed, d).unwrap();
+    if let Some(w) = weights {
+        let w = s.load(s.float, w);
+        mixed = s.b.f_add(s.float, None, mixed, w).unwrap();
+    }
+    let values = [
+        s.b.composite_construct(s.vec4, None, [u, v, zero, one]).unwrap(),
+        s.b.composite_construct(s.vec4, None, [t[0], t[1], t[2], hand]).unwrap(),
+        s.b.composite_construct(s.vec4, None, [b[0], b[1], b[2], zero]).unwrap(),
+        s.b.composite_construct(s.vec3, None, n).unwrap(),
+        p,
+        c,
+        mixed,
+    ];
+    for (&out, value) in outs.iter().zip(values) {
+        s.store(out, value);
+    }
+    s.b.ret().unwrap();
+    s.vertex_module()
+}
+
+/// A pixel shader with these located inputs: (name, location, components).
+fn pixel_shader(inputs: &[(&str, u32, u32)]) -> Module {
+    let mut s = Frag::new();
+    for &(name, location, count) in inputs {
+        let ty = [s.float, s.vec2, s.vec3, s.vec4][count as usize - 1];
+        s.located(name, ty, StorageClass::Input, location);
+    }
+    s.begin();
+    s.b.ret().unwrap();
+    s.module()
+}
+
+#[test]
+fn each_output_of_a_static_vertex_shader_is_named_by_the_probe() {
+    let layout = classify(&vertex_shader(false, false)).unwrap().expect("a static mesh");
+    let o = &layout.outputs;
+    assert_eq!(o[&0], [mesh(Uv, 0), mesh(Uv, 1), Component::Constant(0.0), Component::Constant(1.0)]);
+    assert_eq!(o[&1], [all(Tangent, 3), vec![Component::Handedness]].concat());
+    assert_eq!(o[&2], [all(Bitangent, 3), vec![Component::Constant(0.0)]].concat());
+    assert_eq!(o[&3], all(Normal, 3));
+    // The scale uniform is 1 in the probe, so the position passes through.
+    assert_eq!(o[&4], all(Position, 3));
+    // The channel order is the shader's: red and blue are exchanged here.
+    assert_eq!(o[&5], [mesh(Color, 2), mesh(Color, 1), mesh(Color, 0), mesh(ColorAlpha, 0)]);
+    // Not one mesh value: the component says what it is made from.
+    assert_eq!(
+        o[&6],
+        [Component::Derived(vec!["Instance.dirt".into(), "in.var.BINORMAL".into(), "in.var.TANGENT".into()])]
+    );
+}
+
+#[test]
+fn the_second_uv_stream_is_its_own_attribute() {
+    let layout = classify(&vertex_shader(true, false)).unwrap().expect("a static mesh");
+    assert_eq!(layout.outputs[&0][..2], [mesh(Uv2, 0), mesh(Uv2, 1)]);
+}
+
+#[test]
+fn a_shader_with_a_stream_that_a_static_mesh_does_not_have_is_not_probed() {
+    assert_eq!(classify(&vertex_shader(false, true)).unwrap(), None);
+}
+
+#[test]
+fn a_shader_with_a_texture_or_a_storage_buffer_is_not_probed() {
+    let textured = vertex_shader_with(false, false, |s| {
+        s.texture("Deform");
+    });
+    assert_eq!(classify(&textured).unwrap(), None);
+    let buffered = vertex_shader_with(false, false, |s| {
+        s.variable("Bones", s.vec4, StorageClass::StorageBuffer);
+    });
+    assert_eq!(classify(&buffered).unwrap(), None);
+}
+
+#[test]
+fn the_binding_names_each_scalar_of_the_pixel_inputs() {
+    let layout = classify(&vertex_shader(false, false)).unwrap().unwrap();
+    // The pixel shader reads three of the four components at location 2.
+    let pixel = pixel_shader(&[("in.var.TEXCOORD0", 0, 4), ("in.var.TEXCOORD3", 2, 3), ("in.var.DIRT", 6, 1)]);
+    let binding = bind(&pixel, &[&layout]).unwrap();
+    let want: BTreeMap<String, Component> = [
+        ("in.var.TEXCOORD0.x", mesh(Uv, 0)),
+        ("in.var.TEXCOORD0.y", mesh(Uv, 1)),
+        ("in.var.TEXCOORD0.z", Component::Constant(0.0)),
+        ("in.var.TEXCOORD0.w", Component::Constant(1.0)),
+        ("in.var.TEXCOORD3.x", mesh(Bitangent, 0)),
+        ("in.var.TEXCOORD3.y", mesh(Bitangent, 1)),
+        ("in.var.TEXCOORD3.z", mesh(Bitangent, 2)),
+        // A scalar input has no component suffix.
+        ("in.var.DIRT", layout.outputs[&6][0].clone()),
+    ]
+    .into_iter()
+    .map(|(leaf, c)| (leaf.to_owned(), c))
+    .collect();
+    assert_eq!(binding, want);
+}
+
+fn layout(location: u32, components: Vec<Component>) -> VertexLayout {
+    VertexLayout { outputs: [(location, components)].into() }
+}
+
+#[test]
+fn vertex_shaders_that_name_an_input_differently_give_no_binding() {
+    let pixel = pixel_shader(&[("in.var.TEXCOORD0", 0, 2)]);
+    let (a, b) = (layout(0, all(Uv, 2)), layout(0, all(Uv2, 2)));
+    let why = bind(&pixel, &[&a, &a, &b]).unwrap_err();
+    assert!(why.contains("do not agree"), "{why}");
+}
+
+#[test]
+fn vertex_shaders_that_differ_only_in_how_a_derived_value_is_made_agree() {
+    let pixel = pixel_shader(&[("in.var.TEXCOORD0", 0, 2)]);
+    let derived = |from: &[&str]| Component::Derived(from.iter().map(|s| (*s).to_owned()).collect());
+    let a = layout(0, vec![mesh(Uv, 0), derived(&["in.var.TANGENT"])]);
+    let b = layout(0, vec![mesh(Uv, 0), derived(&["Wave.level", "in.var.TANGENT"])]);
+    // The result is that of the larger group.
+    let binding = bind(&pixel, &[&b, &a, &a]).unwrap();
+    assert_eq!(binding["in.var.TEXCOORD0.y"], derived(&["in.var.TANGENT"]));
+}
+
+#[test]
+fn no_vertex_shader_or_a_missing_output_gives_no_binding() {
+    let pixel = pixel_shader(&[("in.var.TEXCOORD0", 3, 2)]);
+    assert!(bind(&pixel, &[]).unwrap_err().contains("no vertex shader"));
+    let other = layout(0, all(Uv, 2));
+    assert!(bind(&pixel, &[&other]).unwrap_err().contains("location 3"));
+}

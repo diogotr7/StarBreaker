@@ -6,6 +6,8 @@
 //! [`ShaderSource::spirv`] gives the G-buffer pixel shader that a material
 //! selects: the entry point that the binding table names, the generation
 //! flags of the material ([`best_permutation`]), and no runtime flag.
+//! [`ShaderSource::pixel_inputs`] says what the inputs of that pixel shader
+//! are, from the vertex shaders of the family that link to it.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -15,7 +17,11 @@ use std::rc::Rc;
 use sha2::{Digest, Sha256};
 
 use starbreaker_shadercache::defaults::param_defaults;
-use starbreaker_shadercache::{EXT_PAK, GenMasks, Permutation, ShaderPak, Stage, cfxb, hlsl, read_pak_entries};
+use starbreaker_shadercache::{
+    EXT_PAK, GenMasks, Permutation, Reflection, ShaderPak, Stage, cfxb, hlsl, read_pak_entries, reflect,
+};
+use starbreaker_shadergraph::Module;
+use starbreaker_shadergraph::vertex::{Component, VertexLayout, bind, classify};
 
 use super::values::ParamDefaults;
 
@@ -45,6 +51,18 @@ pub(crate) struct ShaderSource {
     /// The compiled shader by family, entry point and flag mask. Many
     /// materials select the same one.
     compiled: RefCell<HashMap<(String, String, u64), Result<Rc<Compiled>, String>>>,
+    /// The vertex shaders of each family.
+    vertex: RefCell<HashMap<String, Result<Rc<VertexShaders>, String>>>,
+    /// The outputs of each vertex shader by its cache entry name. No value:
+    /// it is not the shader of a static mesh.
+    layouts: RefCell<HashMap<String, Result<Option<Rc<VertexLayout>>, String>>>,
+}
+
+/// The vertex shaders of one family.
+struct VertexShaders {
+    shaders: Vec<(Permutation, Reflection)>,
+    /// The runtime flags that the names of both stages of the family use.
+    shared_rt: u64,
 }
 
 /// One compiled shader.
@@ -52,6 +70,8 @@ pub(crate) struct Compiled {
     pub spirv: Vec<u8>,
     /// SHA-256 of the SPIR-V, in hex.
     pub hash: String,
+    /// The runtime flags of the cache entry.
+    pub rt: u64,
 }
 
 impl ShaderSource {
@@ -61,7 +81,15 @@ impl ShaderSource {
         let texts: Vec<(String, String)> =
             ext.iter().map(|(name, data)| (name.clone(), String::from_utf8_lossy(data).into_owned())).collect();
         let masks = GenMasks::from_ext_files(texts.iter().map(|(n, t)| (n.as_str(), t.as_str())));
-        Ok(ShaderSource { pak, masks, decoded: RefCell::default(), defaults: RefCell::default(), compiled: RefCell::default() })
+        Ok(ShaderSource {
+            pak,
+            masks,
+            decoded: RefCell::default(),
+            defaults: RefCell::default(),
+            compiled: RefCell::default(),
+            vertex: RefCell::default(),
+            layouts: RefCell::default(),
+        })
     }
 
     /// The compiled pixel shader of `entry` for a material of `family` with
@@ -84,11 +112,72 @@ impl ShaderSource {
             }
             let spirv = self.pak.read_spirv(perm).map_err(|e| format!("{}: {e}", perm.path))?;
             let hash = Sha256::digest(&spirv).iter().map(|b| format!("{b:02x}")).collect();
-            Ok(Rc::new(Compiled { spirv, hash }))
+            Ok(Rc::new(Compiled { spirv, hash, rt: perm.masks.rt.unwrap_or(0) }))
         };
         let result = read();
         self.compiled.borrow_mut().insert(key, result.clone());
         result
+    }
+
+    fn vertex_shaders(&self, family: &str) -> Result<Rc<VertexShaders>, String> {
+        if let Some(known) = self.vertex.borrow().get(family) {
+            return known.clone();
+        }
+        let read = || {
+            let (mut shaders, mut pixel_rt, mut vertex_rt) = (Vec::new(), 0, 0);
+            for perm in self.pak.family(family) {
+                let rt = perm.masks.rt.unwrap_or(0);
+                match perm.stage {
+                    Stage::Pixel => pixel_rt |= rt,
+                    Stage::Vertex => {
+                        vertex_rt |= rt;
+                        let reflection = self.pak.reflect(perm).map_err(|e| format!("{}: {e}", perm.path))?;
+                        shaders.push((perm.clone(), reflection));
+                    }
+                    _ => {}
+                }
+            }
+            Ok(Rc::new(VertexShaders { shaders, shared_rt: pixel_rt & vertex_rt }))
+        };
+        let result = read();
+        self.vertex.borrow_mut().insert(family.to_owned(), result.clone());
+        result
+    }
+
+    fn layout(&self, perm: &Permutation) -> Result<Option<Rc<VertexLayout>>, String> {
+        if let Some(known) = self.layouts.borrow().get(&perm.path) {
+            return known.clone();
+        }
+        let read = || {
+            let spirv = self.pak.read_spirv(perm).map_err(|e| e.to_string())?;
+            let layout = super::on_translator_stack(|| {
+                let module = Module::parse(&spirv).map_err(|e| e.to_string())?;
+                classify(&module).map_err(|e| e.to_string())
+            })?;
+            Ok(layout.map(Rc::new))
+        };
+        let result = read().map_err(|e: String| format!("vertex shader {}: {e}", perm.path));
+        self.layouts.borrow_mut().insert(perm.path.clone(), result.clone());
+        result
+    }
+
+    /// What each input scalar of the pixel shader `pixel` of `family` is, by
+    /// leaf name. The vertex shaders that can feed it are those of the
+    /// family that give each of its inputs (same location and type), with
+    /// the same value of each runtime flag that both stages know. The pair
+    /// is not unique, so all of them must agree.
+    pub(crate) fn pixel_inputs(&self, family: &str, pixel: &Compiled) -> Result<BTreeMap<String, Component>, String> {
+        let vertex = self.vertex_shaders(family)?;
+        let consumer = reflect(&pixel.spirv).map_err(|e| e.to_string())?;
+        let mut layouts = Vec::new();
+        for (perm, reflection) in &vertex.shaders {
+            let same_flags = (perm.masks.rt.unwrap_or(0) ^ pixel.rt) & vertex.shared_rt == 0;
+            if same_flags && reflection.feeds(&consumer) {
+                layouts.extend(self.layout(perm)?);
+            }
+        }
+        let module = Module::parse(&pixel.spirv).map_err(|e| e.to_string())?;
+        bind(&module, &layouts.iter().map(Rc::as_ref).collect::<Vec<_>>())
     }
 
     fn source(&self, stem: &str) -> Option<String> {

@@ -15,7 +15,10 @@
 //!   ([`check::check`]).
 //!
 //! The pass does not know what an input is. [`Bindings`] says which contract
-//! input each float leaf of the scalar graph is. All integer logic must be
+//! input each float leaf of the scalar graph is ([`crate::bind`] makes it for
+//! a variant). Each texture read must be a plain 2-D read of an image
+//! ([`crate::reads`]): this pass is the only writer of contract files, and it
+//! refuses a read with three coordinates and a texel fetch. All integer logic must be
 //! gone from the scalar graph before this pass: Blender has no integer node,
 //! so a graph that still has one is refused ([`Error::Unsupported`]).
 
@@ -32,6 +35,11 @@ pub mod peephole;
 pub mod regions;
 pub mod surface;
 pub mod vector;
+
+/// The text of `source.translator_version` in a file that the exporter
+/// writes. A change to what [`tidy`] writes for the same variant gets a new
+/// text, so that old graph files and index entries are not used again.
+pub const TRANSLATOR_VERSION: &str = "tidy-1";
 
 /// Which contract input a leaf of the scalar graph is.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -103,6 +111,30 @@ impl Surface {
     /// The scalars of all values that are present, in the order of [`Surface::values`].
     pub fn roots(&self) -> Vec<NodeId> {
         self.values().into_iter().flat_map(|(_, v)| v).collect()
+    }
+
+    /// The same surface in another graph: `roots` are the nodes of
+    /// [`Surface::roots`] there, in the same order.
+    pub fn with_roots(&self, roots: &[NodeId]) -> Result<Surface, Error> {
+        let count = self.roots().len();
+        if roots.len() != count {
+            return Err(Error::Malformed(format!("the surface has {count} scalars, not {}", roots.len())));
+        }
+        // The length is checked: each value that is present finds its scalars.
+        let mut at = 0;
+        let mut take = || {
+            at += 1;
+            roots[at - 1]
+        };
+        // In the order of `Surface::values`.
+        let albedo = self.albedo.map(|_| [take(), take(), take()]);
+        let normal = self.normal.map(|_| [take(), take(), take()]);
+        let smoothness = self.smoothness.map(|_| take());
+        let reflectance = self.reflectance.map(|_| [take(), take(), take()]);
+        let emission = self.emission.map(|_| [take(), take(), take()]);
+        let alpha = self.alpha.map(|_| take());
+        let discard = self.discard.map(|_| take());
+        Ok(Surface { albedo, normal, smoothness, reflectance, emission, alpha, discard })
     }
 }
 

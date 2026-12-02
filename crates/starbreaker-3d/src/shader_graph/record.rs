@@ -87,6 +87,31 @@ impl Index {
     }
 }
 
+/// One graph file that this export wrote: its size, and the proof that it
+/// gives the numbers of the scalar graph.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub(crate) struct GraphStats {
+    /// Live nodes of the scalar graph, without constants and texture channels.
+    pub scalar_nodes: usize,
+    /// Nodes that the renderer sees for the graph file.
+    pub tidy_nodes: usize,
+    pub regions: usize,
+    /// Texture reads at the top level of the file.
+    pub texture_reads: usize,
+    /// 3-D textures that the graph reads from an atlas (two reads and a mix each).
+    pub volume_textures: usize,
+    pub inputs: usize,
+    /// Albedo, normal, reflectance: true if the value is the one before the
+    /// G-buffer encode, false if it is decoded from the target.
+    pub before_encode: [bool; 3],
+    /// Pseudo-random inputs on which the file and the scalar graph are equal.
+    pub compared: usize,
+    /// Inputs set aside: the scalar graph has a value that is not finite.
+    pub set_aside: usize,
+    /// The largest relative error of a compared input.
+    pub worst_error: f32,
+}
+
 #[derive(Debug, Default)]
 struct FamilyReport {
     materials: usize,
@@ -98,6 +123,8 @@ struct FamilyReport {
     assumed_materials: usize,
     assumed_textures: BTreeMap<String, usize>,
     not_translated: BTreeMap<String, Vec<String>>,
+    /// The graph files that this export wrote, by variant key.
+    graphs: BTreeMap<String, GraphStats>,
 }
 
 /// The report of one export.
@@ -124,6 +151,12 @@ impl Report {
         }
     }
 
+    /// A graph file that this export translated and wrote.
+    pub(crate) fn graph(&mut self, family: &str, variant_key: &str, stats: GraphStats) {
+        self.graphs_translated += 1;
+        self.families.entry(family.to_owned()).or_default().graphs.insert(variant_key.to_owned(), stats);
+    }
+
     /// A material that has no graph, with the reason.
     pub(crate) fn refused(&mut self, family: &str, material: &str, reason: &str, cached: bool) {
         let f = self.families.entry(family.to_owned()).or_default();
@@ -144,11 +177,12 @@ impl Report {
                     "from_cache": f.from_cache,
                     "assumed_values": {"materials": f.assumed_materials, "textures": f.assumed_textures},
                     "not_translated": f.not_translated,
+                    "graphs": f.graphs,
                 });
                 (name.clone(), family)
             })
             .collect();
-        serde_json::json!({"version": 2, "graphs_translated": self.graphs_translated, "families": families})
+        serde_json::json!({"version": 3, "graphs_translated": self.graphs_translated, "families": families})
     }
 
     /// The report as lines for the log.
@@ -168,6 +202,26 @@ impl Report {
                     "shader graphs: {name}: {} materials use an assumed value for a texture with no file ({})",
                     f.assumed_materials,
                     textures.join(", ")
+                ));
+            }
+            if !f.graphs.is_empty() {
+                let median = |value: fn(&GraphStats) -> usize| {
+                    let mut all: Vec<usize> = f.graphs.values().map(value).collect();
+                    all.sort_unstable();
+                    all[all.len() / 2]
+                };
+                let before = |i: usize| f.graphs.values().filter(|g| g.before_encode[i]).count();
+                lines.push(format!(
+                    "shader graphs: {name}: {} new graphs are equal to their scalar graph; median nodes: scalar {}, tidy {}; \
+                     before the encode: albedo {}, normal {}, reflectance {}; {} read a 3-D texture; largest error {:.1e}",
+                    f.graphs.len(),
+                    median(|g| g.scalar_nodes),
+                    median(|g| g.tidy_nodes),
+                    before(0),
+                    before(1),
+                    before(2),
+                    f.graphs.values().filter(|g| g.volume_textures > 0).count(),
+                    f.graphs.values().map(|g| g.worst_error).fold(0.0f32, f32::max),
                 ));
             }
             for (reason, materials) in &f.not_translated {

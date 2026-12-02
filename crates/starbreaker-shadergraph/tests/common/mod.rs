@@ -153,6 +153,21 @@ impl Frag {
         self.b.module().assemble().iter().flat_map(|w| w.to_le_bytes()).collect()
     }
 
+    /// The same module as a vertex shader.
+    pub fn vertex_module(mut self) -> Module {
+        self.b.end_function().unwrap();
+        self.b.entry_point(ExecutionModel::Vertex, self.main, "main", &self.interface);
+        let bytes: Vec<u8> = self.b.module().assemble().iter().flat_map(|w| w.to_le_bytes()).collect();
+        Module::parse(&bytes).expect("the test module parses")
+    }
+
+    /// A stage input or output with a link location.
+    pub fn located(&mut self, name: &str, ty: Word, class: StorageClass, location: u32) -> Word {
+        let v = self.variable(name, ty, class);
+        self.b.decorate(v, rspirv::spirv::Decoration::Location, [Operand::LiteralBit32(location)]);
+        v
+    }
+
     pub fn module(self) -> Module {
         Module::parse(&self.finish()).expect("the test module parses")
     }
