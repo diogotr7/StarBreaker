@@ -427,3 +427,19 @@ fn an_encode_that_is_not_known_keeps_the_decode() {
     let (out, _) = run(&g, &surface);
     assert!(n(&census(&out), OpKind::Sqrt) > 0);
 }
+
+/// A component of a vector can be an operand of another component of the
+/// same vector (the green of the G-buffer decode is `luma + ... `, and red
+/// and blue can be the same node). The second round of the vector pass knows
+/// that the scalar is a component, and must not ask the vector for it while
+/// it makes that vector.
+#[test]
+fn a_component_that_is_an_operand_of_its_own_vector_does_not_loop() {
+    let mut g = Graph::new();
+    let [amount] = floats(&mut g, ["amount"]);
+    let (half, quarter) = (g.float(0.5), g.float(0.25));
+    let a = g.op(S::Add, &[amount, half]);
+    let b = g.op(S::Add, &[a, quarter]);
+    let (out, _) = run(&g, &Surface { albedo: Some([a, b, a]), ..Surface::default() });
+    assert!(n(&census(&out), OpKind::Add) + n(&census(&out), OpKind::Vadd) > 0);
+}
