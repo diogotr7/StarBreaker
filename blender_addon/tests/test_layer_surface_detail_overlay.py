@@ -7,7 +7,12 @@ renders with plain emissions of `detail_utils`' reference values:
 - Roughness: the group's roughness, with the detail gloss applied in
   smoothness space (the add-on maps smoothness to roughness as sqrt(1 - s)).
 - Normal: on a +Z plane with axis-aligned UVs the tangent frame is the world
-  frame, so the emitted world normal is the tangent-space result.
+  frame, so the emitted world normal is the tangent-space result. The base
+  normal colour is an exported game image (``UnpackNormalMap`` reads x from
+  green and y from red, in a frame whose bitangent is minus Blender's), so the
+  expected value is the engine's shader-frame result turned into Blender's
+  frame: ``shader_normal_to_blender(add_detail_normals(unpack_normal_map(R, G),
+  detail_normal(G, A, bump)))``.
 """
 
 from __future__ import annotations
@@ -40,6 +45,11 @@ NORMAL_CASES = [
     (_encode(_TILT), 128 / 255, 128 / 255, 1.0),
     (_encode(_TILT), 0.7, 0.3, 0.5),
     (_encode(_TILT), 0.9, 0.9, 0.0),
+    # Red and green differ and the detail is not flat: an exchange of the base
+    # channels or a sign error on either axis changes the result.
+    ((0.8, 0.4, 0.5), 128 / 255, 128 / 255, 1.0),
+    ((0.8, 0.4, 0.5), 0.7, 0.3, 1.0),
+    ((0.3, 0.65, 0.5), 0.35, 0.8, 0.6),
 ]
 
 SCRIPT = textwrap.dedent(
@@ -113,12 +123,17 @@ SCRIPT = textwrap.dedent(
         want = (1.0 - s) ** 0.5
         gloss.append([got[0], plain((want, want, want))[0], want])
     normals = []
-    for base, g_, a_, bump in {normal_cases!r}:
-        got = surface({{"Normal Color": (*base, 1.0), "Detail Normal X": g_, "Detail Normal Y": a_,
-                        "Detail Bump Strength": bump}}, "Normal", True)
-        n = [c * 2.0 - 1.0 for c in base]
-        want = detail_utils.add_detail_normals(n, detail_utils.detail_normal(g_, a_, bump))
-        normals.append([got, plain([c * 0.5 + 0.5 for c in want]), list(want)])
+    try:
+        for base, g_, a_, bump in {normal_cases!r}:
+            got = surface({{"Normal Color": (*base, 1.0), "Detail Normal X": g_, "Detail Normal Y": a_,
+                            "Detail Bump Strength": bump}}, "Normal", True)
+            engine = detail_utils.add_detail_normals(
+                detail_utils.unpack_normal_map(base[0], base[1]), detail_utils.detail_normal(g_, a_, bump)
+            )
+            want = detail_utils.shader_normal_to_blender(engine)
+            normals.append([got, plain([c * 0.5 + 0.5 for c in want]), list(want)])
+    except Exception as exc:
+        normals = repr(exc)
     print("SB_RESULT", json.dumps({{"gloss": gloss, "normals": normals}}))
     """
 )
@@ -150,6 +165,7 @@ class LayerSurfaceDetailOverlayTests(unittest.TestCase):
             self.assertAlmostEqual(value, expected, places=3, msg=f"case={case} engine={raw}")
 
     def test_detail_normals_use_green_alpha_and_rnm(self) -> None:
+        self.assertIsInstance(self.result["normals"], list, msg=self.result["normals"])
         for case, (value, expected, raw) in zip(NORMAL_CASES, self.result["normals"]):
             for channel in range(3):
                 self.assertAlmostEqual(

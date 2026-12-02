@@ -3929,6 +3929,7 @@ class MaterialReuseTests(unittest.TestCase):
             node_tree=FakeNodeGroupTree(
                 "SB_MeshDecal_v1",
                 starbreaker_mesh_decal_emission_patch_version=7,
+                starbreaker_game_normal_patch_version=1,
             ),
             inputs=["Emission Strength", "Use Vert Col"],
         )
@@ -3956,6 +3957,33 @@ class MaterialReuseTests(unittest.TestCase):
             node_tree=FakeNodeGroupTree(
                 "SB_MeshDecal_v1",
                 starbreaker_mesh_decal_emission_patch_version=6,
+            ),
+            inputs=["Emission Strength", "Use Vert Col"],
+        )
+        group.inputs.get("Emission Strength").default_value = 0.0
+        group.inputs.get("Use Vert Col").default_value = False
+        material.node_tree.nodes.append(group)
+
+        importer = MaterialReuseImporterUnderTest()
+
+        self.assertTrue(importer._material_needs_mesh_decal_emission_refresh(material, submaterial))
+
+    def test_mesh_decal_without_game_normal_patch_forces_refresh(self) -> None:
+        submaterial = SubmaterialRecord.from_value(
+            {
+                "shader_family": "MeshDecal",
+                "decoded_feature_flags": {
+                    "tokens": ["DIFFUSE_MAP", "PARALLAX_OCCLUSION_MAPPING"],
+                    "has_parallax_occlusion_mapping": True,
+                },
+            }
+        )
+        material = FakeNodeMaterial("bsnp_fps_behr_p6lr_mat:poms")
+        group = FakeNode(
+            "ShaderNodeGroup",
+            node_tree=FakeNodeGroupTree(
+                "SB_MeshDecal_v1",
+                starbreaker_mesh_decal_emission_patch_version=7,
             ),
             inputs=["Emission Strength", "Use Vert Col"],
         )
@@ -3995,6 +4023,7 @@ class MaterialReuseTests(unittest.TestCase):
             node_tree=FakeNodeGroupTree(
                 "SB_MeshDecal_v1",
                 starbreaker_mesh_decal_emission_patch_version=7,
+                starbreaker_game_normal_patch_version=1,
             ),
             inputs=["TexSlot1_DecalSource", "Emission Strength", "Use Vert Col"],
         )
@@ -4042,6 +4071,7 @@ class MaterialReuseTests(unittest.TestCase):
             node_tree=FakeNodeGroupTree(
                 "SB_MeshDecal_v1",
                 starbreaker_mesh_decal_emission_patch_version=7,
+                starbreaker_game_normal_patch_version=1,
             ),
             inputs=[
                 "TexSlot1_DecalSource",
@@ -4083,6 +4113,7 @@ class MaterialReuseTests(unittest.TestCase):
             node_tree=FakeNodeGroupTree(
                 "SB_MeshDecal_v1",
                 starbreaker_mesh_decal_emission_patch_version=7,
+                starbreaker_game_normal_patch_version=1,
             ),
             inputs=["TexSlot1_DecalSource", "Emission Strength", "Use Vert Col"],
         )
@@ -4131,6 +4162,7 @@ class MaterialReuseTests(unittest.TestCase):
             node_tree=FakeNodeGroupTree(
                 "SB_MeshDecal_v1",
                 starbreaker_mesh_decal_emission_patch_version=7,
+                starbreaker_game_normal_patch_version=1,
             ),
             inputs=[
                 "TexSlot1_DecalSource",
