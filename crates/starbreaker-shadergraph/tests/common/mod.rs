@@ -15,9 +15,9 @@ use rspirv::spirv::{
 use starbreaker_shadergraph::Module;
 
 pub struct Texture {
-    image: Word,
+    pub image: Word,
     sampler: Word,
-    image_ty: Word,
+    pub image_ty: Word,
     sampler_ty: Word,
     sampled_ty: Word,
 }
@@ -27,6 +27,7 @@ pub struct Frag {
     pub void: Word,
     pub float: Word,
     pub uint: Word,
+    pub sint: Word,
     pub boolean: Word,
     pub vec2: Word,
     pub vec3: Word,
@@ -46,11 +47,12 @@ impl Frag {
         let void = b.type_void();
         let float = b.type_float(32, None);
         let uint = b.type_int(32, 0);
+        let sint = b.type_int(32, 1);
         let boolean = b.type_bool();
         let vec2 = b.type_vector(float, 2);
         let vec3 = b.type_vector(float, 3);
         let vec4 = b.type_vector(float, 4);
-        Frag { b, void, float, uint, boolean, vec2, vec3, vec4, glsl, interface: Vec::new(), main: 0 }
+        Frag { b, void, float, uint, sint, boolean, vec2, vec3, vec4, glsl, interface: Vec::new(), main: 0 }
     }
 
     pub fn variable(&mut self, name: &str, ty: Word, class: StorageClass) -> Word {
@@ -71,9 +73,26 @@ impl Frag {
         self.variable(name, ty, StorageClass::Output)
     }
 
+    /// A function-local variable of type `ty`. Call it in the first block.
+    pub fn local(&mut self, ty: Word) -> Word {
+        let ptr = self.b.type_pointer(None, StorageClass::Function, ty);
+        self.b.variable(ptr, None, StorageClass::Function, None)
+    }
+
+    /// A pointer of class `class` to `ty`, for an access chain.
+    pub fn pointer(&mut self, ty: Word, class: StorageClass) -> Word {
+        self.b.type_pointer(None, class, ty)
+    }
+
     /// A 2-D texture `name` and a sampler `<name>Sampler`, as two uniform variables.
     pub fn texture(&mut self, name: &str) -> Texture {
-        let image_ty = self.b.type_image(self.float, Dim::Dim2D, 0, 0, 0, 1, ImageFormat::Unknown, None);
+        self.texture_of(name, false)
+    }
+
+    /// As [`Frag::texture`]; `arrayed` makes it a 2-D texture array.
+    pub fn texture_of(&mut self, name: &str, arrayed: bool) -> Texture {
+        let image_ty =
+            self.b.type_image(self.float, Dim::Dim2D, 0, arrayed as u32, 0, 1, ImageFormat::Unknown, None);
         let sampler_ty = self.b.type_sampler();
         let sampled_ty = self.b.type_sampled_image(image_ty);
         let image = self.variable(name, image_ty, StorageClass::UniformConstant);
@@ -94,6 +113,10 @@ impl Frag {
 
     pub fn u(&mut self, v: u32) -> Word {
         self.b.constant_bit32(self.uint, v)
+    }
+
+    pub fn i(&mut self, v: i32) -> Word {
+        self.b.constant_bit32(self.sint, v as u32)
     }
 
     /// Start the entry function and its first block. Returns the block label.
