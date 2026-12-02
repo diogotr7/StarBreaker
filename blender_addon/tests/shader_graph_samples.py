@@ -15,7 +15,7 @@ UV = {"name": "UV", "class": "mesh_attribute", "type": "vector", "attribute": "u
 
 def document(key: str, inputs: list, ops: list, outputs: dict, regions: list | None = None) -> dict[str, Any]:
     return {
-        "contract_version": 1,
+        "contract_version": 2,
         "source": {"spirv_hash": "synthetic-0000", "translator_version": "synthetic"},
         "family": "Synthetic",
         "variant_key": key,
@@ -36,8 +36,8 @@ def texture(name: str, encoding: str = "linear", input_class: str = "texture") -
 
 #: Operation -> its operand types (``f`` float, ``v`` vector). Not ``sample`` and ``call``.
 OPERANDS = {
-    **{op: "ff" for op in ("add", "sub", "mul", "div", "min", "max", "pow", "lt", "gt")},
-    **{op: "f" for op in ("sqrt", "abs", "floor", "fract", "sin", "cos", "sign")},
+    **{op: "ff" for op in ("add", "sub", "mul", "div", "min", "max", "pow", "lt", "gt", "frem", "log")},
+    **{op: "f" for op in ("sqrt", "abs", "floor", "fract", "sin", "cos", "sign", "exp")},
     **{op: "fff" for op in ("compare", "madd", "clamp", "mix", "smoothstep")},
     **{op: "vv" for op in ("vadd", "vsub", "vmul", "vdiv", "vmin", "vmax", "dot")},
     **{op: "v" for op in ("vabs", "vfloor", "vfract", "normalize", "separate")},

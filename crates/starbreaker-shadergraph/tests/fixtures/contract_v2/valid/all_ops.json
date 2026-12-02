@@ -1,5 +1,5 @@
 {
- "contract_version": 1,
+ "contract_version": 2,
  "source": {
   "spirv_hash": "synthetic-0000",
   "translator_version": "synthetic"
@@ -111,6 +111,21 @@
    "id": "sign",
    "op": "sign",
    "args": [{"input": "A"}]
+  },
+  {
+   "id": "frem",
+   "op": "frem",
+   "args": [{"input": "A"}, 0.5]
+  },
+  {
+   "id": "exp",
+   "op": "exp",
+   "args": [{"input": "A"}]
+  },
+  {
+   "id": "log",
+   "op": "log",
+   "args": [{"input": "A"}, 2.718281828459045]
   },
   {
    "id": "compare",

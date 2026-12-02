@@ -318,27 +318,57 @@ fn what_has_no_blender_node_is_refused() {
     refused(&g, texel);
 }
 
-/// A texel fetch, and the scalar operations that the contract has no
-/// operation for yet, must not become a wrong node.
+/// A texel fetch must not become a filtered sample.
 #[test]
-fn a_texel_fetch_and_an_operation_with_no_contract_operation_are_refused() {
+fn a_texel_fetch_is_refused() {
     let b = bindings();
     let refused = |g: &Graph, root: NodeId, what: &str| {
         let result = tidy(g, &Surface { smoothness: Some(root), ..Surface::default() }, &b, &meta());
         assert!(matches!(result, Err(Error::Unsupported(_))), "{what}: {result:?}");
     };
     let mut g = Graph::new();
-    let [u, v, amount] = floats(&mut g, ["uv.x", "uv.y", "amount"]);
+    let [u, v] = floats(&mut g, ["uv.x", "uv.y"]);
     // Only the mode is different from a read that the pass accepts.
     let fetch = g.tex(TexRead { image: "base_map".into(), sampler: String::new(), mode: TexMode::Fetch, coords: 2 }, &[u, v], None);
     let texel = g.tex_channel(fetch, 0);
     refused(&g, texel, "texel fetch");
-    for op in [S::Exp, S::Log] {
-        let result = g.op(op, &[amount]);
-        refused(&g, result, &format!("{op:?}"));
-    }
-    let remainder = g.op(S::FRem, &[amount, u]);
-    refused(&g, remainder, "FRem");
+}
+
+/// `amount * 5 - 2` and `wear * 3 - 1`: operands of both signs.
+fn two_signed(g: &mut Graph) -> (NodeId, NodeId) {
+    let [amount, wear] = floats(g, ["amount", "wear"]);
+    let (five, two, three, one) = (g.float(5.0), g.float(2.0), g.float(3.0), g.float(1.0));
+    let x = g.op(S::Mul, &[amount, five]);
+    let y = g.op(S::Mul, &[wear, three]);
+    (g.op(S::Sub, &[x, two]), g.op(S::Sub, &[y, one]))
+}
+
+#[test]
+fn a_float_remainder_is_one_frem_with_the_sign_of_the_dividend() {
+    let mut g = Graph::new();
+    let (x, y) = two_signed(&mut g);
+    let remainder = g.op(S::FRem, &[x, y]);
+    let (out, _) = run(&g, &Surface { smoothness: Some(remainder), ..Surface::default() });
+    assert_eq!(n(&census(&out), OpKind::Frem), 1);
+    // The same remainder for each component of a vector: no vector operation exists, so three nodes.
+    let tint = floats(&mut g, ["tint.x", "tint.y", "tint.z"]);
+    let albedo = each(&mut g, S::FRem, tint, [y; 3]);
+    let (out, _) = run(&g, &Surface { albedo: Some(albedo), ..Surface::default() });
+    assert_eq!(n(&census(&out), OpKind::Frem), 3);
+}
+
+#[test]
+fn exp_and_the_natural_logarithm_are_one_node_each() {
+    let mut g = Graph::new();
+    let (x, y) = two_signed(&mut g);
+    let power = g.op(S::Exp, &[x]);
+    let (out, _) = run(&g, &Surface { smoothness: Some(power), ..Surface::default() });
+    assert_eq!(n(&census(&out), OpKind::Exp), 1);
+    // A logarithm of a negative is not a number: the check sets such a trial aside.
+    let logarithm = g.op(S::Log, &[y]);
+    let (out, _) = run(&g, &Surface { smoothness: Some(logarithm), ..Surface::default() });
+    let log = out.regions.iter().flat_map(|r| &r.ops).chain(&out.ops).find(|op| op.op == OpKind::Log).expect("a log operation");
+    assert_eq!(log.args[1], Ref::Float(std::f64::consts::E as f32 as f64), "the base is e");
 }
 
 #[test]

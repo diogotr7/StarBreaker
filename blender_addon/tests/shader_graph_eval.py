@@ -33,6 +33,17 @@ def _pow(a: float, b: float) -> float:
     return a**b if float(b).is_integer() else 0.0
 
 
+def _frem(a: float, b: float) -> float:
+    """The sign of the result is the sign of ``a`` (truncated, as C ``fmod``)."""
+    return math.fmod(a, b) if b != 0.0 else 0.0
+
+
+def _log(a: float, base: float) -> float:
+    if a <= 0.0 or base <= 0.0:
+        return 0.0
+    return _div(math.log(a), math.log(base))
+
+
 def _smoothstep(edge0: float, edge1: float, x: float) -> float:
     t = min(max(_div(x - edge0, edge1 - edge0), 0.0), 1.0)
     return t * t * (3.0 - 2.0 * t)
@@ -55,6 +66,9 @@ FLOAT_OPS: dict[str, Callable[..., float]] = {
     "sin": math.sin,
     "cos": math.cos,
     "sign": lambda a: float((a > 0.0) - (a < 0.0)),
+    "frem": _frem,
+    "exp": math.exp,
+    "log": _log,
     "compare": lambda a, b, epsilon: float(abs(a - b) <= max(epsilon, 1e-5)),
     "madd": lambda a, b, c: a * b + c,
     "clamp": lambda x, low, high: min(max(x, low), high),

@@ -284,12 +284,13 @@ _MATH = {
     "ADD": "add", "SUBTRACT": "sub", "MULTIPLY": "mul", "DIVIDE": "div", "MINIMUM": "min", "MAXIMUM": "max",
     "POWER": "pow", "LESS_THAN": "lt", "GREATER_THAN": "gt", "SQRT": "sqrt", "ABSOLUTE": "abs", "FLOOR": "floor",
     "FRACT": "fract", "SINE": "sin", "COSINE": "cos", "SIGN": "sign", "COMPARE": "compare", "MULTIPLY_ADD": "madd",
+    "MODULO": "frem", "EXPONENT": "exp", "LOGARITHM": "log",
 }
 _VECTOR_MATH = {
     "ADD": "vadd", "SUBTRACT": "vsub", "MULTIPLY": "vmul", "DIVIDE": "vdiv", "MINIMUM": "vmin", "MAXIMUM": "vmax",
     "ABSOLUTE": "vabs", "FLOOR": "vfloor", "FRACTION": "vfract", "NORMALIZE": "normalize", "MULTIPLY_ADD": "vmadd",
 }
-_ARITY = {"sqrt": 1, "abs": 1, "floor": 1, "fract": 1, "sin": 1, "cos": 1, "sign": 1, "compare": 3, "madd": 3,
+_ARITY = {"sqrt": 1, "abs": 1, "floor": 1, "fract": 1, "sin": 1, "cos": 1, "sign": 1, "exp": 1, "compare": 3, "madd": 3,
           "vabs": 1, "vfloor": 1, "vfract": 1, "normalize": 1, "vmadd": 3}
 
 

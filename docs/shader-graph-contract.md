@@ -5,16 +5,18 @@ the Blender add-on. The exporter translates a compiled pixel shader to a graph
 of simple operations. The add-on makes shared node groups from each graph: all
 materials of the variant use them.
 
-This document is the format. Version: **1**.
+This document is the format. Version: **2**.
 
 | Side | Code |
 |---|---|
 | Rust types, reader, validator | `crates/starbreaker-shadergraph` |
 | Add-on reader, validator (no `bpy`) | `blender_addon/starbreaker_addon/runtime/shader_graph.py` |
-| Fixtures that both sides run | `crates/starbreaker-shadergraph/tests/fixtures/contract_v1` |
+| Fixtures that both sides run | `crates/starbreaker-shadergraph/tests/fixtures/contract_v2` |
 
-Version 1 is the file format and its validation. No exporter code writes a
-graph yet. The add-on makes nodes from a graph: see
+Version 1 was the file format and its validation. Version 2 adds the
+operations `frem`, `exp` and `log`; nothing else is different. A reader of
+version 2 refuses a version 1 file (`unknown_version`): no exporter wrote
+one. No exporter code writes a graph yet. The add-on makes nodes from a graph: see
 [The add-on's emitter](#the-add-ons-emitter). The path of the files in an
 export, and the fields that connect a material to its graph, are added to
 `docs/decomposed-export-contract.md` when the exporter writes them.
@@ -36,7 +38,7 @@ One JSON object. All fields are necessary.
 
 | Field | Type | Content |
 |---|---|---|
-| `contract_version` | integer | `1` |
+| `contract_version` | integer | `2` |
 | `source` | object | `spirv_hash`: hash of the compiled shader. `translator_version`: version of the translator. Both are text, not empty. |
 | `family` | text | The shader family. Not empty. |
 | `variant_key` | text | The key of this variant. Materials with the same key share the graph. Not empty. |
@@ -61,7 +63,7 @@ class sets the other fields. A field that is not in the row must be absent.
 | `texture` | `encoding` | A texture of the material. |
 | `engine_texture` | `encoding` | A texture that is the same for all materials. |
 | `mesh_attribute` | `type`, `attribute` | A value from the mesh, at the shaded point. |
-| `view` | `type` | A value from the view. Version 1 does not say where its value comes from. An add-on that has no source for it uses its hand-made shader. |
+| `view` | `type` | A value from the view. This version does not say where its value comes from. An add-on that has no source for it uses its hand-made shader. |
 
 `type` is `float` or `vector`. For `palette_entry` and `mesh_attribute` the
 type is fixed, and `type` must be equal to it.
@@ -158,6 +160,9 @@ is the result of that node. `f` is a float and `v` is a vector.
 | `min`, `max`, `pow` | `f, f` | `f` | Math: Minimum, Maximum, Power |
 | `lt`, `gt` | `f, f` | `f` (1 or 0) | Math: Less Than, Greater Than |
 | `sqrt`, `abs`, `floor`, `fract`, `sin`, `cos`, `sign` | `f` | `f` | Math: Square Root, Absolute, Floor, Fraction, Sine, Cosine, Sign |
+| `frem` | `a, b` | the remainder of `a / b`, with the sign of `a` | Math: Modulo (Truncated Modulo in the menu) |
+| `exp` | `f` | e to the power `f` | Math: Exponent |
+| `log` | `a, base` | the logarithm of `a` to `base` | Math: Logarithm |
 | `compare` | `a, b, epsilon` | `f` (1 or 0) | Math: Compare |
 | `madd` | `a, b, c` | `a * b + c` | Math: Multiply Add |
 | `clamp` | `x, low, high` | `f` | Clamp (Min Max) |
@@ -178,6 +183,17 @@ The translator must write a shader operation that is not in the table as
 operations that are (for example "less or equal" as `1 - gt`). If it cannot,
 it writes no graph for that variant.
 
+`frem`, `exp`, `log`:
+
+- `frem` is the truncated remainder (C `fmod`, the shader's `OpFRem`):
+  `frem(-7.5, 2)` is -1.5. It is not Blender's Floored Modulo. The result is
+  0 when `b` is 0.
+- `log` is `ln(a) / ln(base)`. The result is 0 when `a` or `base` is not
+  more than 0, and when `base` is 1. The translator writes the shader's
+  natural logarithm as `log(a, e)`, with e as a 32-bit float
+  (2.7182817). The logarithm of that base is not exactly 1, so the result
+  can differ from the shader's in the last bit.
+
 `compare`:
 
 - The result is 1 when `|a - b| <= max(epsilon, 0.00001)`. The Blender node
@@ -190,9 +206,10 @@ it writes no graph for that variant.
 
 Blender semantics, where the shader's result is not a finite number:
 
-- Three node results are 0 where IEEE arithmetic gives "not a number" or an
-  infinity: `div(x, 0)` (also `div(0, 0)`), `sqrt` of a negative, and `pow`
-  of a negative base with an exponent that is not an integer. The compiled
+- Five node results are 0 where IEEE arithmetic gives "not a number" or an
+  infinity: `div(x, 0)` (also `div(0, 0)`), `sqrt` of a negative, `pow`
+  of a negative base with an exponent that is not an integer, `frem(x, 0)`,
+  and `log` of 0 or of a negative. The compiled
   shader gives "not a number" or an infinity there. The graph has the result
   of the node, not of the shader.
 - The translator can thus write `0 / x` as the constant 0, and `0 * x` as the
@@ -362,7 +379,7 @@ Code: `crates/starbreaker-shadergraph/src/tidy`.
   pseudo-random inputs. `cargo run -p starbreaker-shadergraph --example
   tidy_survey` runs it on the user's own shaders.
 
-## Not in version 1
+## Not in version 2
 
 - A subsurface output. Its form is not known before the skin shaders are
   translated.

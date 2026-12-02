@@ -41,7 +41,7 @@ from starbreaker_addon.runtime.importer import graph_emit  # noqa: E402
 from starbreaker_addon.runtime.importer.to_principled import TO_PRINCIPLED_INPUTS  # noqa: E402
 from starbreaker_addon.runtime.importer.translated import NO_GRAPH_REASON, TranslatedMixin  # noqa: E402
 
-FIXTURES = Path(__file__).resolve().parents[2] / "crates" / "starbreaker-shadergraph" / "tests" / "fixtures" / "contract_v1"
+FIXTURES = Path(__file__).resolve().parents[2] / "crates" / "starbreaker-shadergraph" / "tests" / "fixtures" / "contract_v2"
 PALETTE = {"Primary": (0.8, 0.2, 0.1), "Primary SpecColor": (0.3, 0.4, 0.5), "Primary Glossiness": 0.6}
 
 
@@ -173,6 +173,21 @@ class SameValuesTests(TranslatedCase):
         for op in samples.OPERANDS:
             with self.subTest(op=op):
                 self.assert_same_as_graph(samples.one_op(op), samples.OP_VALUES)
+
+    def test_the_remainder_has_the_sign_of_the_first_operand(self) -> None:
+        from shader_graph_eval import FLOAT_OPS
+
+        cases = (((7.5, 2.0), 1.5), ((-7.5, 2.0), -1.5), ((7.5, -2.0), 1.5), ((-7.5, -2.0), -1.5), ((1.0, 0.0), 0.0))
+        for (a, b), want in cases:
+            self.assertEqual(FLOAT_OPS["frem"](a, b), want)
+            self.assert_same_as_graph(samples.one_op("frem"), {**samples.OP_VALUES, "A": a, "B": b})
+
+    def test_the_logarithm_of_a_value_that_is_not_positive_is_zero(self) -> None:
+        from shader_graph_eval import FLOAT_OPS
+
+        self.assertEqual(FLOAT_OPS["log"](8.0, 2.0), 3.0)
+        for a, base in ((0.0, 2.0), (-1.0, 2.0), (2.0, -1.0), (2.0, 1.0)):
+            self.assertEqual(FLOAT_OPS["log"](a, base), 0.0)
 
     def test_constants_in_each_place(self) -> None:
         self.assert_same_as_graph(samples.constants(), {})
@@ -407,7 +422,7 @@ class SourceSettingTests(TranslatedCase):
         no_file = self.record(samples.one_op("mul"), samples.OP_VALUES)
         (self.root / planning.graph_relative_path("op-mul")).unlink()
         newer = samples.one_op("div")
-        newer["contract_version"] = 2
+        newer["contract_version"] = 3
         no_texture = self.record(samples.constants(), {})
         (self.root / "Data/Textures/Map.png").unlink()
         for mode in (MATERIAL_SOURCE_AUTO, MATERIAL_SOURCE_TRANSLATED):
