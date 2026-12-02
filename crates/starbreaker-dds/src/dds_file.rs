@@ -673,11 +673,16 @@ fn decode_uncompressed(
             raw |= (data[off + b] as u32) << (b * 8);
         }
 
-        out[i * 4] = ((raw >> r_shift) & 0xFF) as u8;
-        out[i * 4 + 1] = ((raw >> g_shift) & 0xFF) as u8;
-        out[i * 4 + 2] = ((raw >> b_shift) & 0xFF) as u8;
+        // A channel with no mask (a luminance or an alpha-only image) has
+        // a shift of 32. It takes the low byte: the one channel of the image
+        // shows in each colour channel. This is what a release build did
+        // before (its shift wraps to 0); a debug build stopped here.
+        let channel = |shift: u32| (raw.checked_shr(shift).unwrap_or(raw) & 0xFF) as u8;
+        out[i * 4] = channel(r_shift);
+        out[i * 4 + 1] = channel(g_shift);
+        out[i * 4 + 2] = channel(b_shift);
         if has_alpha {
-            out[i * 4 + 3] = ((raw >> a_shift) & 0xFF) as u8;
+            out[i * 4 + 3] = channel(a_shift);
         }
     }
 
