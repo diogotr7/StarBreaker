@@ -209,8 +209,11 @@ pub fn tables() -> Result<Vec<Table>, String> {
 }
 
 /// What a pixel shader input is. The vertex stage decides it.
+///
+/// In JSON: `{"attribute": "uv", "component": 0}`, `{"constant": 1.0}` or
+/// `{"instance": "<name>"}`.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[serde(from = "MeshSourceJson")]
 pub enum MeshSource {
     /// One component of a mesh attribute.
     Attribute { attribute: MeshAttribute, component: u8 },
@@ -219,6 +222,24 @@ pub enum MeshSource {
     /// The vertex shader makes it from data of the instance. The name is a
     /// key of [`Table::instance_floats`] and the name of the input.
     Instance(String),
+}
+
+#[derive(Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+enum MeshSourceJson {
+    Attribute { attribute: MeshAttribute, component: u8 },
+    Constant { constant: f32 },
+    Instance { instance: String },
+}
+
+impl From<MeshSourceJson> for MeshSource {
+    fn from(j: MeshSourceJson) -> Self {
+        match j {
+            MeshSourceJson::Attribute { attribute, component } => MeshSource::Attribute { attribute, component },
+            MeshSourceJson::Constant { constant } => MeshSource::Constant(constant),
+            MeshSourceJson::Instance { instance } => MeshSource::Instance(instance),
+        }
+    }
 }
 
 /// The sources of one layer: `layer.<attribute>`, `material.<attribute>` and

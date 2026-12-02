@@ -356,6 +356,10 @@ struct LiveRules<'a> {
     integers: bool,
     live: &'a mut BTreeMap<String, LiveValue>,
     folded: &'a mut BTreeMap<String, u32>,
+    /// Inputs that have no value or no rule, by the name of the leaf, with
+    /// the reason. Each stays in the graph as it is. It is an error only if
+    /// the graph still reads it when all constants are in place.
+    refused: &'a mut BTreeMap<String, String>,
 }
 
 fn field_value(word: u32, shift: u32, width: u32) -> u32 {
@@ -365,24 +369,32 @@ fn field_value(word: u32, shift: u32, width: u32) -> u32 {
 
 impl LiveRules<'_> {
     /// The node of a live value: its leaf, or a constant by the zero rule.
-    fn keep(&mut self, out: &mut Graph, live: Live, value: Option<f32>, source: &str) -> Result<NodeId, Error> {
-        let leaf = live.leaf();
-        match value {
-            Some(v) if v == 0.0 && live.foldable => {
-                self.folded.insert(leaf, v.to_bits());
-                return Ok(out.float(v));
+    /// `None` (and a note in `refused`) if it has no rule or no value.
+    fn keep(&mut self, out: &mut Graph, live: Result<Live, String>, value: Option<f32>, source: &str) -> Option<NodeId> {
+        let live = match live {
+            Ok(live) if value.is_some() || !live.foldable => live,
+            Ok(_) => {
+                self.refused.insert(source.to_owned(), format!("input without a value: {source}"));
+                return None;
             }
-            None if live.foldable => return Err(unsupported(format!("input without a value: {source}"))),
-            _ => {}
+            Err(why) => {
+                self.refused.insert(source.to_owned(), why);
+                return None;
+            }
+        };
+        let leaf = live.leaf();
+        if let Some(v) = value.filter(|v| *v == 0.0 && live.foldable) {
+            self.folded.insert(leaf, v.to_bits());
+            return Some(out.float(v));
         }
         let id = out.leaf(Kind::F, &leaf);
         self.live.insert(leaf, LiveValue { live, value });
-        Ok(id)
+        Some(id)
     }
 
-    fn unpacked(&mut self, out: &mut Graph, field: NodeId, unpack: Unpack) -> Result<Option<NodeId>, Error> {
-        let Op::Field { leaf, shift, width } = out.node(field).op.clone() else { return Ok(None) };
-        let live = self.binding.live(&leaf, Some((shift, width)), unpack).map_err(unsupported)?;
+    fn unpacked(&mut self, out: &mut Graph, field: NodeId, unpack: Unpack) -> Option<NodeId> {
+        let Op::Field { leaf, shift, width } = out.node(field).op.clone() else { return None };
+        let live = self.binding.live(&leaf, Some((shift, width)), unpack);
         let value = self.binding.value(Kind::I, &leaf).map(|word| {
             let bits = field_value(word, shift, width);
             match unpack {
@@ -391,7 +403,7 @@ impl LiveRules<'_> {
                 Unpack::Integer | Unpack::Float => bits as f32,
             }
         });
-        self.keep(out, live, value, &leaf).map(Some)
+        self.keep(out, live, value, &leaf)
     }
 }
 
@@ -400,28 +412,29 @@ impl Rules for LiveRules<'_> {
         if self.integers || kind != Kind::F || self.binding.external(name) || name.starts_with(LIVE_PREFIX) {
             return Ok(None);
         }
-        let live = self.binding.live(name, None, Unpack::Float).map_err(unsupported)?;
+        let live = self.binding.live(name, None, Unpack::Float);
         let value = self.binding.value(Kind::F, name).map(f32::from_bits);
-        self.keep(out, live, value, name).map(Some)
+        Ok(self.keep(out, live, value, name))
     }
 
     fn scalar(&mut self, out: &mut Graph, op: ScalarOp, args: &[NodeId]) -> Result<Option<NodeId>, Error> {
         let is_field = |g: &Graph, n: NodeId| matches!(g.node(n).op, Op::Field { .. });
-        match op {
+        Ok(match op {
             ScalarOp::U2F if self.integers && is_field(out, args[0]) => self.unpacked(out, args[0], Unpack::Integer),
             ScalarOp::Half if !self.integers && is_field(out, args[0]) => self.unpacked(out, args[0], Unpack::Half),
             ScalarOp::Mul if !self.integers => {
+                let mut unorm = None;
                 for (scale, value) in [(args[0], args[1]), (args[1], args[0])] {
                     let byte = out.const_bits(scale).is_some_and(|b| (f32::from_bits(b) - 1.0 / 255.0).abs() < 1e-9);
                     let node = out.node(value);
                     if byte && node.op == Op::Scalar(ScalarOp::U2F) && is_field(out, node.args[0]) {
-                        return self.unpacked(out, node.args[0], Unpack::Unorm);
+                        unorm = self.unpacked(out, node.args[0], Unpack::Unorm);
                     }
                 }
-                Ok(None)
+                unorm
             }
-            _ => Ok(None),
-        }
+            _ => None,
+        })
     }
 }
 
@@ -467,31 +480,30 @@ pub fn specialize(graph: &Graph, roots: &[NodeId], binding: &dyn Binding) -> Res
 
     // 2. Live floats and the zero rule. Scaled fields first: a field that is
     //    left with a plain conversion is then the integer as a float.
-    let (mut live, mut folded) = (BTreeMap::new(), BTreeMap::new());
+    let (mut live, mut folded, mut refused) = (BTreeMap::new(), BTreeMap::new(), BTreeMap::new());
     for integers in [false, true] {
-        let mut rules = LiveRules { binding, integers, live: &mut live, folded: &mut folded };
+        let mut rules = LiveRules { binding, integers, live: &mut live, folded: &mut folded, refused: &mut refused };
         (g, r) = rebuild(&g, &r, &mut rules)?;
     }
-    // Folding can remove the last use of an input.
-    let used: BTreeSet<&str> = g
-        .live(&r)
-        .into_iter()
-        .filter_map(|n| match &g.node(n).op {
-            Op::Leaf(name) => Some(name.as_str()),
-            _ => None,
-        })
-        .collect();
-    live.retain(|leaf, _| used.contains(leaf.as_str()));
-    // An integer input that is still there was not judged: a defect here.
+    // Folding can remove the last use of an input: only what the graph still
+    // reads is an input, and only that needs a value.
+    let mut used = BTreeSet::new();
     for n in g.live(&r) {
         let node = g.node(n);
-        let what = match &node.op {
-            Op::Leaf(name) if node.kind == Kind::I => name.clone(),
-            Op::Field { leaf, shift, width } => format!("{leaf}[{shift}:{width}]"),
+        let name = match &node.op {
+            Op::Leaf(name) => name,
+            Op::Field { leaf, .. } => leaf,
             _ => continue,
         };
-        return Err(unsupported(format!("integer input that is not a constant: {what}")));
+        if let Some(why) = refused.get(name) {
+            return Err(unsupported(why.clone()));
+        }
+        if node.kind == Kind::I {
+            return Err(unsupported(format!("integer input that is not a constant: {name}")));
+        }
+        used.insert(name.clone());
     }
+    live.retain(|leaf, _| used.contains(leaf));
     let structural = structural.into_iter().map(|(source, v)| (source.label(), v)).collect();
     Ok(Variant { graph: g, roots: r, live, structural, folded, constant_textures })
 }
