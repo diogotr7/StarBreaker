@@ -48,8 +48,10 @@
 //!   encode.
 //! - [`binding`]: the binding table of a family (which material attribute
 //!   goes into which packed field), and the values of one material.
-//! - [`emit`]: the scalar graph of a variant as a contract file, one float
-//!   operation for each scalar node.
+//! - [`reads`]: the texture reads of a variant as plain 2-D reads of the
+//!   exported images (channel layout, clamp sampler, 3-D texture as an atlas).
+//! - [`bind`]: which contract input each leaf and each texture of a variant
+//!   is, for the tidy pass.
 //! - [`variant`]: the graph of one material: structural values as constants,
 //!   live inputs, and the variant key that materials share.
 
@@ -57,7 +59,6 @@ pub mod bind;
 pub mod binding;
 mod contract;
 pub mod difftest;
-pub mod emit;
 mod exec;
 pub mod fold;
 pub mod graph;
