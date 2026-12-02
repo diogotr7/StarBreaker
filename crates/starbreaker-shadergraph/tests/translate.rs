@@ -10,7 +10,7 @@ mod common;
 use common::Frag;
 use rspirv::dr::Operand;
 use rspirv::spirv::{GlslStd450Op, ImageOperands, LoopControl, SelectionControl, StorageClass};
-use starbreaker_shadergraph::difftest::{RandomInputs, check};
+use starbreaker_shadergraph::difftest::{RandomInputs, Report, check};
 use starbreaker_shadergraph::graph::{Deriv, Inputs, Kind, Op, ScalarOp, TexRead};
 use starbreaker_shadergraph::interp::interpret;
 use starbreaker_shadergraph::value::Value;
@@ -422,4 +422,15 @@ fn an_unknown_instruction_is_refused_by_both() {
 #[test]
 fn bytes_that_are_not_spirv_are_refused() {
     assert!(matches!(Module::parse(b"not a shader"), Err(Error::Parse(_))));
+}
+
+#[test]
+fn a_report_with_fewer_compared_trials_than_asked_for_is_not_equal() {
+    let short = Report { trials: 40, compared: 39, set_aside: 400, ..Report::default() };
+    assert!(!short.equal(), "{short:?}");
+    let full = Report { trials: 40, compared: 40, ..Report::default() };
+    assert!(full.equal(), "{full:?}");
+    assert!(!Report::default().equal(), "no trial asked for");
+    let report = check(&palette_module(true), 64, 0.0).unwrap();
+    assert_eq!((report.trials, report.compared), (64, 64));
 }
