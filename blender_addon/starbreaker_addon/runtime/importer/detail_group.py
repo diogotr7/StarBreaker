@@ -3,6 +3,13 @@
 Mirrors ``runtime.detail_utils`` node for node (engine
 ``LayerAttribs_ReadDetail`` / ``LayerAttribs_DetailOverlay``,
 ``ReconstructNormalZ``, ``AddDetailNormals``).
+
+The normal sub-graph works in Blender's tangent frame. The base "Normal Color"
+is a game normal image, converted by ``game_normal.game_normal_color``
+(x = green, y = -(2 red - 1)). The detail texel is read ``.garb`` in the same
+shader frame, so its y is negated too; ``AddDetailNormals`` commutes with that
+reflection applied to both operands, so the result is the engine's normal in
+Blender's frame.
 """
 
 from __future__ import annotations
@@ -11,6 +18,7 @@ from typing import Any
 
 from ..detail_utils import DETAIL_NORMAL_MIDPOINT, RECONSTRUCT_EPSILON
 from ..node_utils import _output_socket
+from .game_normal import game_normal_color
 
 DETAIL_NORMAL_FLAT = 128.0 / 255.0
 
@@ -54,11 +62,15 @@ def build_detail_gloss_roughness(nodes: Any, links: Any, group_input: Any, rough
 
 
 def build_detail_normal_color(nodes: Any, links: Any, group_input: Any) -> Any:
-    """Normal-map colour of the base normal with the detail normal added (RNM)."""
+    """Normal-map colour of the base normal with the detail normal added (RNM).
+
+    Every value below is in Blender's tangent frame (see the module docs).
+    """
     math = _Math(nodes, links, x=-1100, y=-560)
+    base_color = game_normal_color(nodes, links, _output_socket(group_input, "Normal Color"), location=(-1460, -560))
     base_split = nodes.new("ShaderNodeSeparateColor")
     base_split.location = (-1300, -560)
-    links.new(_output_socket(group_input, "Normal Color"), base_split.inputs[0])
+    links.new(base_color, base_split.inputs[0])
     bx = math("MULTIPLY_ADD", _output_socket(base_split, "Red"), 2.0, -1.0)
     by = math("MULTIPLY_ADD", _output_socket(base_split, "Green"), 2.0, -1.0)
     bz_plus_one = math("ADD", math.reconstruct_z(bx, by), 1.0)
@@ -69,8 +81,9 @@ def build_detail_normal_color(nodes: Any, links: Any, group_input: Any) -> Any:
         signed = math("MULTIPLY_ADD", _output_socket(group_input, name), 2.0, -DETAIL_NORMAL_MIDPOINT)
         return math("MULTIPLY", math("MINIMUM", signed, 1.0), bump)
 
+    # Detail x = G, y = A in the shader frame; y negated into Blender's frame.
     dx = unpack("Detail Normal X")
-    dy = unpack("Detail Normal Y")
+    dy = math("SUBTRACT", 0.0, unpack("Detail Normal Y"), label="Detail y in Blender's frame")
     dz = math.reconstruct_z(dx, dy)
 
     # AddDetailNormals with vBase.z += 1 and vDetail.xy negated.

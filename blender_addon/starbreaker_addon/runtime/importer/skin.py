@@ -147,7 +147,11 @@ class SkinMixin:
         smoothness = g.math("MULTIPLY", gloss, params.smoothness_scale * 0.8)
 
         # 5. micro detail
-        enc_x, enc_y, _ = g.split(normal_enc)
+        # normal_enc is a game normal colour (image + wrinkle deltas; the
+        # conversion is affine, so it holds on the sum). Blender's channel
+        # order, as game_normal.game_normal_color: red = green, green = 1 - red.
+        enc_r, enc_g, _ = g.split(normal_enc)
+        enc_x, enc_y = enc_g, g.math("SUBTRACT", 1.0, enc_r)
         nx = g.math("SUBTRACT", g.math("MULTIPLY", enc_x, 2.0), 1.0)
         ny = g.math("SUBTRACT", g.math("MULTIPLY", enc_y, 2.0), 1.0)
         micro_path = slot_path("TexSlot6")
@@ -157,6 +161,8 @@ class SkinMixin:
             micro = tex(micro_path, color=False, vector=micro_uv)
             if micro is not None:
                 # CryEngine detail-map layout: normal X in alpha, Y in green.
+                # Added in Blender's frame unchanged; the frame of this micro
+                # detail has not been verified against the engine.
                 dx = g.math("SUBTRACT", g.math("MULTIPLY", alpha_of(micro), 2.0), 1.0)
                 dy = g.math("SUBTRACT", g.math("MULTIPLY", g.split(color_of(micro))[1], 2.0), 1.0)
                 nx = g.math("ADD", nx, g.math("MULTIPLY", dx, micro_scale))

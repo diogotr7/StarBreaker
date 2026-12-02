@@ -7,15 +7,17 @@ import sys
 from typing import Any
 
 SCRIPT_DIR = Path(__file__).resolve().parent
-if str(SCRIPT_DIR) not in sys.path:
-    sys.path.insert(0, str(SCRIPT_DIR))
+BLENDER_ADDON_DIR = SCRIPT_DIR.parent
+for _path in (SCRIPT_DIR, BLENDER_ADDON_DIR):
+    if str(_path) not in sys.path:
+        sys.path.insert(0, str(_path))
 
 import bpy
 
 from node_layout import auto_layout_node_tree
+from starbreaker_addon.runtime.importer.game_normal import game_normal_color
 
 
-BLENDER_ADDON_DIR = SCRIPT_DIR.parent
 RESOURCES_DIR = BLENDER_ADDON_DIR / "starbreaker_addon" / "resources"
 CONTRACT_PATH = RESOURCES_DIR / "material_template_contract.json"
 LIBRARY_PATH = RESOURCES_DIR / "material_templates.blend"
@@ -603,7 +605,9 @@ def _connect_normal_map(node_tree: bpy.types.NodeTree, group_input: bpy.types.No
         return
     normal_map = node_tree.nodes.new("ShaderNodeNormalMap")
     normal_map.location = (-220.0, -220.0)
-    node_tree.links.new(source_socket, normal_map.inputs["Color"])
+    # The input is a game normal image: Blender's channel order is green, 1 - red.
+    normal_color = game_normal_color(node_tree.nodes, node_tree.links, source_socket, location=(-280.0, -220.0))
+    node_tree.links.new(normal_color, normal_map.inputs["Color"])
     node_tree.links.new(normal_map.outputs["Normal"], target_socket)
 
 
@@ -932,7 +936,8 @@ def _author_glass(node_tree: bpy.types.NodeTree) -> None:
         normal_map = node_tree.nodes.new("ShaderNodeNormalMap")
         normal_map.location = (-220.0, -220.0)
         normal_map.inputs["Strength"].default_value = 0.25
-        node_tree.links.new(normal_source, normal_map.inputs["Color"])
+        normal_color = game_normal_color(node_tree.nodes, node_tree.links, normal_source, location=(-280.0, -220.0))
+        node_tree.links.new(normal_color, normal_map.inputs["Color"])
         node_tree.links.new(normal_map.outputs["Normal"], normal_target)
 
 

@@ -22,6 +22,7 @@ import bpy
 from ..constants import POM_DETAIL_DEFAULT, SCENE_POM_DETAIL_PROP, pom_detail_settings
 
 from .detail_group import DETAIL_NORMAL_FLAT, build_detail_gloss_roughness, build_detail_normal_color
+from .game_normal import game_normal_color
 from .wear_group import (
     WEAR_INPUT_SIGNATURE,
     WEAR_INPUT_SOCKETS,
@@ -158,7 +159,7 @@ class GroupsMixin:
     def _ensure_runtime_layer_surface_group(self) -> bpy.types.ShaderNodeTree:
         self._invalidate_runtime_group_if_unexpected(
             "StarBreaker Runtime LayerSurface",
-            "layer_surface_v10",
+            "layer_surface_v11",
             {
                 "NodeGroupInput": 1,
                 "NodeGroupOutput": 1,
@@ -167,7 +168,7 @@ class GroupsMixin:
         )
         group_tree, group_input, group_output = self._begin_runtime_shared_group(
             "StarBreaker Runtime LayerSurface",
-            signature="layer_surface_v10",
+            signature="layer_surface_v11",
             inputs=[
                 ("Base Color", "NodeSocketColor"),
                 ("Base Alpha", "NodeSocketFloat"),
@@ -197,7 +198,7 @@ class GroupsMixin:
                 ("Metallic", "NodeSocketFloat"),
             ],
         )
-        if group_tree.get("starbreaker_runtime_built_signature") == "layer_surface_v10":
+        if group_tree.get("starbreaker_runtime_built_signature") == "layer_surface_v11":
             return group_tree
         nodes = group_tree.nodes
         links = group_tree.links
@@ -296,13 +297,13 @@ class GroupsMixin:
         links.new(specular.outputs[0], group_output.inputs["Specular"])
         links.new(_output_socket(normal_map, "Normal"), group_output.inputs["Normal"])
         links.new(_output_socket(group_input, "Metallic"), group_output.inputs["Metallic"])
-        group_tree["starbreaker_runtime_built_signature"] = "layer_surface_v10"
+        group_tree["starbreaker_runtime_built_signature"] = "layer_surface_v11"
         return group_tree
 
     def _ensure_runtime_hard_surface_group(self) -> bpy.types.ShaderNodeTree:
         self._invalidate_runtime_group_if_unexpected(
             "StarBreaker Runtime HardSurface",
-            "hard_surface_v35",
+            "hard_surface_v36",
             {
                 "NodeGroupInput": 1,
                 "NodeGroupOutput": 1,
@@ -311,7 +312,7 @@ class GroupsMixin:
         )
         group_tree, group_input, group_output = self._begin_runtime_shared_group(
             "StarBreaker Runtime HardSurface",
-            signature="hard_surface_v35",
+            signature="hard_surface_v36",
             inputs=[
                 ("Top Base Color", "NodeSocketColor"),
                 ("Top Alpha", "NodeSocketFloat"),
@@ -351,7 +352,7 @@ class GroupsMixin:
             ],
             outputs=[("Shader", "NodeSocketShader")],
         )
-        if group_tree.get("starbreaker_runtime_built_signature") == "hard_surface_v35":
+        if group_tree.get("starbreaker_runtime_built_signature") == "hard_surface_v36":
             return group_tree
         nodes = group_tree.nodes
         links = group_tree.links
@@ -702,7 +703,8 @@ class GroupsMixin:
         strength_input = _input_socket(macro_normal, "Strength")
         if strength_input is not None:
             links.new(_output_socket(group_input, "Macro Normal Strength"), strength_input)
-        links.new(_output_socket(group_input, "Macro Normal Color"), _input_socket(macro_normal, "Color"))
+        macro_color = game_normal_color(nodes, links, _output_socket(group_input, "Macro Normal Color"), location=(-700, -760))
+        links.new(macro_color, _input_socket(macro_normal, "Color"))
 
         normal_add = nodes.new("ShaderNodeVectorMath")
         normal_add.location = (-300, -520)
@@ -771,7 +773,7 @@ class GroupsMixin:
             links.new(_output_socket(group_input, "Emission Strength"), emission_strength)
 
         links.new(principled.outputs[0], group_output.inputs["Shader"])
-        group_tree["starbreaker_runtime_built_signature"] = "hard_surface_v35"
+        group_tree["starbreaker_runtime_built_signature"] = "hard_surface_v36"
         return group_tree
 
     def _ensure_runtime_wear_input_group(self) -> bpy.types.ShaderNodeTree:
@@ -930,7 +932,7 @@ class GroupsMixin:
         """
         self._invalidate_runtime_group_if_unexpected(
             "StarBreaker Runtime Glass",
-            "glass_v2",
+            "glass_v3",
             {
                 "NodeGroupInput": 1,
                 "NodeGroupOutput": 1,
@@ -943,7 +945,7 @@ class GroupsMixin:
         )
         group_tree, group_input, group_output = self._begin_runtime_shared_group(
             "StarBreaker Runtime Glass",
-            signature="glass_v2",
+            signature="glass_v3",
             inputs=[
                 ("Base Color", "NodeSocketColor"),
                 ("Roughness", "NodeSocketFloat"),
@@ -954,14 +956,15 @@ class GroupsMixin:
             ],
             outputs=[("Shader", "NodeSocketShader")],
         )
-        if group_tree.get("starbreaker_runtime_built_signature") == "glass_v2":
+        if group_tree.get("starbreaker_runtime_built_signature") == "glass_v3":
             return group_tree
         nodes = group_tree.nodes
         links = group_tree.links
 
         normal_map = nodes.new("ShaderNodeNormalMap")
         normal_map.location = (-320, -200)
-        links.new(_output_socket(group_input, "Normal Color"), _input_socket(normal_map, "Color"))
+        normal_color = game_normal_color(nodes, links, _output_socket(group_input, "Normal Color"), location=(-500, -200))
+        links.new(normal_color, _input_socket(normal_map, "Color"))
         links.new(_output_socket(group_input, "Normal Strength"), _input_socket(normal_map, "Strength"))
 
         # Mix between "no normal" (geometry) and mapped normal via Use Normal toggle.
@@ -1001,7 +1004,7 @@ class GroupsMixin:
         links.new(glass.outputs[0], mix_shader.inputs[2])
 
         links.new(mix_shader.outputs[0], group_output.inputs["Shader"])
-        group_tree["starbreaker_runtime_built_signature"] = "glass_v2"
+        group_tree["starbreaker_runtime_built_signature"] = "glass_v3"
         return group_tree
 
     def _ensure_runtime_screen_group(self) -> bpy.types.ShaderNodeTree:
@@ -1279,7 +1282,7 @@ class GroupsMixin:
         """
         self._invalidate_runtime_group_if_unexpected(
             "StarBreaker Runtime Principled",
-            "principled_v3",
+            "principled_v4",
             {
                 "NodeGroupInput": 1,
                 "NodeGroupOutput": 1,
@@ -1292,7 +1295,7 @@ class GroupsMixin:
         )
         group_tree, group_input, group_output = self._begin_runtime_shared_group(
             "StarBreaker Runtime Principled",
-            signature="principled_v3",
+            signature="principled_v4",
             inputs=[
                 ("Base Color", "NodeSocketColor"),
                 ("Roughness", "NodeSocketFloat"),
@@ -1310,7 +1313,7 @@ class GroupsMixin:
             ],
             outputs=[("Shader", "NodeSocketShader")],
         )
-        if group_tree.get("starbreaker_runtime_built_signature") == "principled_v3":
+        if group_tree.get("starbreaker_runtime_built_signature") == "principled_v4":
             return group_tree
         nodes = group_tree.nodes
         links = group_tree.links
@@ -1329,10 +1332,12 @@ class GroupsMixin:
         _set_group_input_default(group_input, "Emission Color", (0.0, 0.0, 0.0, 1.0))
         _set_group_input_default(group_input, "Emission Strength", 0.0)
 
-        # Normal map chain: NormalMap driven by Normal Color + Strength.
+        # Normal map chain: NormalMap driven by Normal Color (a game normal
+        # image, converted to Blender's channel order) + Strength.
         normal_map = nodes.new("ShaderNodeNormalMap")
         normal_map.location = (-620, -40)
-        links.new(_output_socket(group_input, "Normal Color"), _input_socket(normal_map, "Color"))
+        normal_color = game_normal_color(nodes, links, _output_socket(group_input, "Normal Color"), location=(-800, -40))
+        links.new(normal_color, _input_socket(normal_map, "Color"))
         links.new(_output_socket(group_input, "Normal Strength"), _input_socket(normal_map, "Strength"))
 
         # Fallback geometry normal.
@@ -1386,7 +1391,7 @@ class GroupsMixin:
         links.new(bump_toggle.outputs[1], _input_socket(principled, "Normal"))
 
         links.new(principled.outputs[0], group_output.inputs["Shader"])
-        group_tree["starbreaker_runtime_built_signature"] = "principled_v3"
+        group_tree["starbreaker_runtime_built_signature"] = "principled_v4"
         return group_tree
 
     def _ensure_runtime_hardsurface_stencil_group(self) -> bpy.types.ShaderNodeTree:
