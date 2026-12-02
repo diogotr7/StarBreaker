@@ -1199,6 +1199,20 @@ class PackageOpsTests(unittest.TestCase):
         base["starbreaker_translated_variant"] = "def"
         self.assertIsNot(ops._material_for_engine_glow_slot(base, "side", 4, {}), copy)
 
+    def test_a_shared_glow_copy_of_another_build_of_the_material_is_made_again(self) -> None:
+        ops = self.package_ops
+        base = FakeMaterial("ship:Glow", starbreaker_material_source="translated", starbreaker_translated_variant="abc")
+        stale = FakeMaterial("ship:Glow__shared_glow")
+        stale[ops._SHARED_GLOW_OVERRIDE_PROP] = True
+        original = ops._find_shared_glow_override_material
+        self.addCleanup(setattr, ops, "_find_shared_glow_override_material", original)
+        ops._find_shared_glow_override_material = lambda key, base_name: stale
+        copy = ops._material_for_shared_glow_slot(base, "side", 4, {})
+        self.assertIsNot(copy, stale)
+        self.assertEqual(copy.name, "ship:Glow__shared_glow")
+        ops._find_shared_glow_override_material = lambda key, base_name: copy
+        self.assertIs(ops._material_for_shared_glow_slot(base, "side", 4, {}), copy)
+
     def test_shared_glow_control_enabled_discovers_mesh_decal_glow_targets(self) -> None:
         package_root = FakeObject("Root", starbreaker_package_root=True)
         mesh = FakeObject(
