@@ -219,6 +219,11 @@ impl Inputs for ScalarInputs<'_> {
 
     fn texture(&mut self, read: &TexRead, coords: &[f32], _: Option<f32>) -> [f32; 4] {
         let (c, a) = texel(&read.image, coords[0] as f64, coords[1] as f64);
+        // What the shader's sampler returns. For `GlossMap` that is one
+        // channel, and the exported image has it in its alpha.
+        if read.image == "GlossMap" {
+            return [a as f32, 0.0, 0.0, 0.0];
+        }
         [c[0] as f32, c[1] as f32, c[2] as f32, a as f32]
     }
 }
