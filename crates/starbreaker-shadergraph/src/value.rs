@@ -19,8 +19,9 @@ pub enum Value {
     Agg(Vec<Value>),
     /// A pointer into input data: pointee type and leaf path.
     Ptr(u32, String),
-    /// An output variable.
-    Out(String),
+    /// A pointer into a function variable or an output: the variable id and
+    /// the indices from its top.
+    Local(u32, Vec<u32>),
     /// An image or sampler variable.
     Resource(String),
     /// Image and sampler.

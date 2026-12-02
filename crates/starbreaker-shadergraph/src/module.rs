@@ -4,10 +4,11 @@
 //! stage needs: the type table ([`Type`]), constants ([`Const`]), debug names,
 //! built-in decorations, global variables ([`Var`]) and the basic blocks
 //! ([`Block`], [`Inst`]) of the entry function. The leaf-name helpers
-//! ([`Module::var_name`], [`Module::member_label`], [`COMPONENTS`]) are here so
-//! that both readers give an input the same name.
+//! ([`Module::var_name`], [`Module::member_label`], [`COMPONENTS`],
+//! [`size_name`]) are here so that both readers give an input the same name.
+//! [`Module::stored_outputs`] says which output variables the function writes.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use rspirv::dr::{self, Operand};
 use rspirv::spirv::{BuiltIn, Decoration, Op, StorageClass};
@@ -17,6 +18,12 @@ use crate::graph::Kind;
 
 /// Component letters of a vector, as they appear in leaf names (`Name.x`).
 pub const COMPONENTS: [char; 4] = ['x', 'y', 'z', 'w'];
+
+/// Leaf name of one component of the size of texture `image`, in texels at
+/// detail level 0. The last component of a texture array is its layer count.
+pub fn size_name(image: &str, component: usize) -> String {
+    format!("size({image}).{}", COMPONENTS[component])
+}
 
 /// One instruction. `args` holds the id and 32-bit literal operands in order,
 /// and the bit mask of an image-operands word. Other operand kinds (memory
@@ -63,7 +70,8 @@ pub enum Type {
     RuntimeArray { elem: u32 },
     Struct { members: Vec<u32> },
     Pointer { class: StorageClass, pointee: u32 },
-    Image,
+    /// `arrayed`: a texture array (its size has one more component, the layers).
+    Image { arrayed: bool },
     Sampler,
     SampledImage,
     /// A type that no reader here uses (function types, ...).
@@ -221,7 +229,8 @@ impl Module {
                 Some(Operand::StorageClass(class)) => Type::Pointer { class: *class, pointee: arg(0)? },
                 _ => return Err(malformed(format!("pointer type %{id}"))),
             },
-            Op::TypeImage => Type::Image,
+            // Operands: sampled type, dimension, depth, arrayed, ...
+            Op::TypeImage => Type::Image { arrayed: arg(2)? != 0 },
             Op::TypeSampler => Type::Sampler,
             Op::TypeSampledImage => Type::SampledImage,
             Op::Variable => {
@@ -325,6 +334,30 @@ impl Module {
         self.blocks.get(&label).ok_or_else(|| malformed(format!("%{label} is not a block")))
     }
 
+    /// The output variables that a store instruction of the entry function
+    /// writes to, directly or through access chains. Both readers report
+    /// these outputs, and no others.
+    pub fn stored_outputs(&self) -> BTreeSet<u32> {
+        let insts = || self.blocks.values().flat_map(|b| &b.insts);
+        let base: HashMap<u32, u32> = insts()
+            .filter(|i| matches!(i.op, Op::AccessChain | Op::InBoundsAccessChain | Op::CopyObject) && !i.args.is_empty())
+            .map(|i| (i.id, i.args[0]))
+            .collect();
+        let mut out = BTreeSet::new();
+        for store in insts().filter(|i| i.op == Op::Store && !i.args.is_empty()) {
+            let mut id = store.args[0];
+            // A chain of access chains is shorter than the module.
+            for _ in 0..self.bound {
+                let Some(&b) = base.get(&id) else { break };
+                id = b;
+            }
+            if self.vars.get(&id).is_some_and(|v| v.class == StorageClass::Output) {
+                out.insert(id);
+            }
+        }
+        out
+    }
+
     /// The type id of a value id (an instruction result or a constant).
     pub fn type_of(&self, id: u32) -> Result<u32, Error> {
         self.result_types.get(&id).copied().ok_or_else(|| malformed(format!("%{id} has no type")))
@@ -361,6 +394,14 @@ impl Module {
             Type::Float { width: 32 } => Ok(Kind::F),
             Type::Vector { elem, .. } => self.scalar_kind(*elem),
             t => Err(Error::Unsupported(format!("scalar of type {t:?}"))),
+        }
+    }
+
+    /// The component type of vector type `id`, or `id` itself for a scalar.
+    pub fn vector_elem(&self, id: u32) -> Result<u32, Error> {
+        match self.ty(id)? {
+            Type::Vector { elem, .. } => Ok(*elem),
+            _ => Ok(id),
         }
     }
 

@@ -178,6 +178,16 @@ The translator must write a shader operation that is not in the table as
 operations that are (for example "less or equal" as `1 - gt`). If it cannot,
 it writes no graph for that variant.
 
+`compare`:
+
+- The result is 1 when `|a - b| <= max(epsilon, 0.00001)`. The Blender node
+  has that floor. So `compare(a, b, 0)` is not an exact "equal": two values
+  that are less than 0.00001 apart are equal.
+- The shader's "not equal" is ordered: it is false when an operand is "not a
+  number". The translator writes it as `1 - compare(a, b, 0)`. That form is
+  correct for numbers only: with a "not a number" operand `compare` is 0, and
+  the form gives 1 where the shader gives 0.
+
 `sample`:
 
 - `uv` is in the game's convention (V goes down), as the `uv` mesh attribute.

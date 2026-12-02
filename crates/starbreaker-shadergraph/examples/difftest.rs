@@ -3,11 +3,15 @@
 //!
 //! ```text
 //! cargo run -p starbreaker-shadergraph --example difftest -- <Data.p4k> \
-//!     [--family HardSurface] [--mtl <material file inside the p4k>] [--trials 40] \
-//!     [--tolerance 0] [--list]
+//!     [--family HardSurface] [--entry <entry point>] [--mtl <material file inside the p4k>] \
+//!     [--trials 40] [--tolerance 0] [--list]
 //! ```
 //!
-//! Without `--mtl`: every permutation of `<family>ZPassPS` in the shader cache.
+//! The G-buffer pass of a family is its pixel entry point with `ZPassPS` in
+//! the name (`HardSurfaceZPassPS`, `IlluminationZPassPS`, `ZPassPS`, ...).
+//! `--entry` selects one entry point by its full name.
+//!
+//! Without `--mtl`: every permutation of that pass in the shader cache.
 //! With `--mtl`: for each submaterial of that family, the permutations with
 //! the best generation-mask fit (all their runtime variants).
 //!
@@ -62,7 +66,7 @@ fn for_material<'a>(
     p4k_path: &str,
     mtl_path: &str,
     family: &str,
-    entry: &str,
+    in_pass: &dyn Fn(&Permutation) -> bool,
 ) -> Result<Vec<&'a Permutation>, Box<dyn Error>> {
     let p4k = MappedP4k::open(p4k_path)?;
     let mtl = starbreaker_3d::mtl::parse_mtl(&p4k.read_file(mtl_path)?)?;
@@ -71,8 +75,7 @@ fn for_material<'a>(
         ext.iter().map(|(n, d)| (n.clone(), String::from_utf8_lossy(d).into_owned())).collect();
     let masks = GenMasks::from_ext_files(ext_files.iter().map(|(n, t)| (n.as_str(), t.as_str())));
     let genmask = masks.family(family).ok_or("no .ext file for this family")?;
-    let all: Vec<&Permutation> =
-        pak.permutations().iter().filter(|p| p.shader == family && p.stage == Stage::Pixel && p.entry == entry).collect();
+    let all: Vec<&Permutation> = pak.permutations().iter().filter(|p| in_pass(p)).collect();
     let mut out = Vec::new();
     for sub in mtl.materials.iter().filter(|s| s.shader_family().as_str() == family) {
         let (want, _) = genmask.mask_for(&sub.decoded_string_gen_mask().tokens);
@@ -87,14 +90,16 @@ fn for_material<'a>(
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
-    let usage = "usage: difftest <Data.p4k> [--family <name>] [--mtl <path>] [--trials <n>] [--tolerance <t>] [--list]";
+    let usage = "usage: difftest <Data.p4k> [--family <name>] [--entry <name>] [--mtl <path>] [--trials <n>] [--tolerance <t>] [--list]";
     let mut args = std::env::args().skip(1);
     let p4k_path = args.next().ok_or(usage)?;
     let (mut family, mut mtl, mut trials, mut list) = ("HardSurface".to_owned(), None, 40u64, false);
     let mut tolerance = 0.0f32;
+    let mut entry: Option<String> = None;
     while let Some(flag) = args.next() {
         match flag.as_str() {
             "--family" => family = args.next().ok_or(usage)?,
+            "--entry" => entry = Some(args.next().ok_or(usage)?),
             "--mtl" => mtl = Some(args.next().ok_or(usage)?),
             "--trials" => trials = args.next().ok_or(usage)?.parse()?,
             "--tolerance" => tolerance = args.next().ok_or(usage)?.parse()?,
@@ -103,11 +108,16 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
     }
     let pak = ShaderPak::open_in_p4k(&p4k_path)?;
-    let entry = format!("{family}ZPassPS");
-    let selected: Vec<&Permutation> = match &mtl {
-        Some(path) => for_material(&pak, &p4k_path, path, &family, &entry)?,
-        None => pak.permutations().iter().filter(|p| p.shader == family && p.stage == Stage::Pixel && p.entry == entry).collect(),
+    let in_pass = |p: &Permutation| {
+        let wanted = entry.as_ref().map_or(p.entry.contains("ZPassPS"), |e| p.entry == *e);
+        p.shader == family && p.stage == Stage::Pixel && wanted
     };
+    let selected: Vec<&Permutation> = match &mtl {
+        Some(path) => for_material(&pak, &p4k_path, path, &family, &in_pass)?,
+        None => pak.permutations().iter().filter(|p| in_pass(p)).collect(),
+    };
+    let entries: BTreeSet<&str> = selected.iter().map(|p| p.entry.as_str()).collect();
+    let entry = format!("{family} {}", entries.into_iter().collect::<Vec<_>>().join(", "));
     // Many cache entries hold the same SPIR-V: one shader for each distinct content.
     let paths: BTreeSet<&str> = selected.iter().map(|p| p.path.as_str()).collect();
     let mut work: BTreeMap<Vec<u8>, &str> = BTreeMap::new();

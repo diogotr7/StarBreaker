@@ -6,6 +6,8 @@
 //! constant, ...). A texture read is one [`Op::Tex`] node plus one
 //! [`Op::TexChannel`] node for each channel. A bit field of an integer input
 //! becomes a named [`Op::Field`]: the shader's unpack code is the packing rule.
+//! The size of a texture is an integer [`Op::Leaf`] with the name
+//! `size(<image>).x` (`crate::module::size_name`).
 //! [`Graph::evaluate`] computes roots for concrete [`Inputs`].
 
 use std::collections::HashMap;
@@ -37,6 +39,9 @@ pub enum TexMode {
     Lod,
     /// Level bias: the operand after the coordinates.
     Bias,
+    /// One texel with no filter (a texel fetch). The coordinates and the
+    /// level after them are integers, in texels. There is no sampler.
+    Fetch,
 }
 
 /// A texture read: which image and sampler variable, and how.
@@ -90,6 +95,8 @@ pub trait Inputs {
     /// The 32 bits of the input scalar `name` (a boolean is 0 or 1).
     fn leaf(&mut self, kind: Kind, name: &str) -> u32;
     /// The four channels of a texture read. `extra` is the level or the bias.
+    /// For [`TexMode::Fetch`], the integer texel position and level arrive as
+    /// floats of the same value.
     fn texture(&mut self, read: &TexRead, coords: &[f32], extra: Option<f32>) -> [f32; 4];
 }
 
@@ -323,7 +330,12 @@ impl Graph {
                     (inputs.leaf(Kind::I, leaf) >> shift) & mask
                 }
                 Op::Tex(read) => {
-                    let f: Vec<f32> = a.iter().map(|&x| f32::from_bits(val[x as usize])).collect();
+                    // An integer operand (a texel fetch) is passed by its value.
+                    let number = |&x: &NodeId| match self.node(x).kind {
+                        Kind::I => val[x as usize] as i32 as f32,
+                        _ => f32::from_bits(val[x as usize]),
+                    };
+                    let f: Vec<f32> = a.iter().map(number).collect();
                     let (coords, extra) = f.split_at(read.coords as usize);
                     texels.insert(n, inputs.texture(read, coords, extra.first().copied()));
                     0

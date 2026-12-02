@@ -318,6 +318,29 @@ fn what_has_no_blender_node_is_refused() {
     refused(&g, texel);
 }
 
+/// A texel fetch, and the scalar operations that the contract has no
+/// operation for yet, must not become a wrong node.
+#[test]
+fn a_texel_fetch_and_an_operation_with_no_contract_operation_are_refused() {
+    let b = bindings();
+    let refused = |g: &Graph, root: NodeId, what: &str| {
+        let result = tidy(g, &Surface { smoothness: Some(root), ..Surface::default() }, &b, &meta());
+        assert!(matches!(result, Err(Error::Unsupported(_))), "{what}: {result:?}");
+    };
+    let mut g = Graph::new();
+    let [u, v, amount] = floats(&mut g, ["uv.x", "uv.y", "amount"]);
+    // Only the mode is different from a read that the pass accepts.
+    let fetch = g.tex(TexRead { image: "base_map".into(), sampler: String::new(), mode: TexMode::Fetch, coords: 2 }, &[u, v], None);
+    let texel = g.tex_channel(fetch, 0);
+    refused(&g, texel, "texel fetch");
+    for op in [S::Exp, S::Log] {
+        let result = g.op(op, &[amount]);
+        refused(&g, result, &format!("{op:?}"));
+    }
+    let remainder = g.op(S::FRem, &[amount, u]);
+    refused(&g, remainder, "FRem");
+}
+
 #[test]
 fn the_check_finds_a_tidy_graph_that_is_wrong() {
     let mut g = Graph::new();

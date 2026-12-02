@@ -16,15 +16,23 @@
 //! input of that name (`Name[7]` of a 3-element array): a value that is not
 //! specified, and that the graph does not use. [`Outcome::out_of_range`]
 //! counts these reads, because a result that depends on one is not defined.
+//!
+//! Function variables and outputs are memory: one [`Value`] for each
+//! variable, zero before the first store. A pointer into it is the variable
+//! and the indices of the access chains. A load that is out of range gives
+//! zero, a store that is out of range does nothing, and both are counted.
+//! The GLSL.std.450 set and the image instructions are in `interp/library.rs`.
 
 use std::collections::{BTreeMap, HashMap};
 
-use rspirv::spirv::{GlslStd450Op as Gl, Op as SpvOp, StorageClass};
+use rspirv::spirv::{Op as SpvOp, StorageClass};
 
 use crate::Error;
-use crate::graph::{Inputs, Kind, TEST_DERIVATIVE, TexMode, TexRead};
+use crate::graph::{Inputs, Kind, TEST_DERIVATIVE};
 use crate::module::{COMPONENTS, Const, Inst, Module, Type};
-use crate::value::{Value, b2, bad, boolean, dot, each, f1, f2, f3, fcmp, float, floats, half, parts, scmp, u2, ucmp, uint, vector};
+use crate::value::{Value, b2, bad, boolean, dot, each, f1, f2, fcmp, float, floats, parts, scmp, u2, ucmp, uint, vector};
+
+mod library;
 
 /// The largest number of instructions that one run executes.
 pub const MAX_STEPS: usize = 4_000_000;
@@ -45,22 +53,40 @@ fn unsupported<T>(what: impl std::fmt::Display) -> Result<T, Error> {
     Err(Error::Unsupported(what.to_string()))
 }
 
+/// The columns of a matrix value.
+fn columns(m: &Value) -> Result<Vec<Vec<f32>>, Error> {
+    parts(m)?.iter().map(floats).collect()
+}
+
+/// Matrix times vector: for each row, the dot product of the row and `x`.
+fn times_vector(columns: &[Vec<f32>], x: &[f32]) -> Value {
+    let rows = columns.first().map_or(0, Vec::len);
+    vector((0..rows).map(|r| {
+        let row: Vec<f32> = columns.iter().map(|column| column[r]).collect();
+        dot(&row, x)
+    }))
+}
+
 struct Interp<'a> {
     m: &'a Module,
     inputs: &'a mut dyn Inputs,
     env: HashMap<u32, Value>,
-    outputs: BTreeMap<String, Value>,
+    /// Function variables and outputs by variable id.
+    mem: HashMap<u32, Value>,
     out_of_range: usize,
 }
 
 /// Run the entry function of `module` for one pixel.
 pub fn interpret(module: &Module, inputs: &mut dyn Inputs) -> Result<Outcome, Error> {
-    let mut it = Interp { m: module, inputs, env: HashMap::new(), outputs: BTreeMap::new(), out_of_range: 0 };
+    let mut it = Interp { m: module, inputs, env: HashMap::new(), mem: HashMap::new(), out_of_range: 0 };
     for (&id, var) in &module.vars {
         let name = module.var_name(id);
         let value = match (module.ty(var.pointee)?, var.class) {
-            (Type::Image | Type::Sampler | Type::SampledImage, _) => Value::Resource(name),
-            (_, StorageClass::Output) => Value::Out(name),
+            (Type::Image { .. } | Type::Sampler | Type::SampledImage, _) => Value::Resource(name),
+            (_, StorageClass::Output) => {
+                it.mem.insert(id, it.zero(var.pointee)?);
+                Value::Local(id, Vec::new())
+            }
             _ => Value::Ptr(var.pointee, name),
         };
         it.env.insert(id, value);
@@ -101,7 +127,9 @@ pub fn interpret(module: &Module, inputs: &mut dyn Inputs) -> Result<Outcome, Er
             op => return unsupported(format!("terminator {op:?}")),
         };
     };
-    Ok(Outcome { discarded, outputs: it.outputs, steps, out_of_range: it.out_of_range })
+    let stored = module.stored_outputs();
+    let outputs = stored.iter().filter_map(|id| Some((module.var_name(*id), it.mem.remove(id)?))).collect();
+    Ok(Outcome { discarded, outputs, steps, out_of_range: it.out_of_range })
 }
 
 impl Interp<'_> {
@@ -162,6 +190,38 @@ impl Interp<'_> {
         })
     }
 
+    /// Load through a pointer into memory. Out of range: zero, and counted.
+    fn load_local(&mut self, ty: u32, var: u32, path: &[u32]) -> Result<Value, Error> {
+        let Some(mut at) = self.mem.get(&var) else { return bad(format!("variable %{var} is used before its declaration")) };
+        for &i in path {
+            match parts(at)?.get(i as usize) {
+                Some(part) => at = part,
+                None => {
+                    self.out_of_range += 1;
+                    return self.zero(ty);
+                }
+            }
+        }
+        Ok(at.clone())
+    }
+
+    /// Store through a pointer into memory. Out of range: nothing, and counted.
+    fn store_local(&mut self, var: u32, path: &[u32], value: Value) -> Result<(), Error> {
+        let Some(mut at) = self.mem.get_mut(&var) else { return bad(format!("variable %{var} is used before its declaration")) };
+        for &i in path {
+            let Value::Agg(inner) = at else { return bad("store into a value that is not a composite") };
+            match inner.get_mut(i as usize) {
+                Some(part) => at = part,
+                None => {
+                    self.out_of_range += 1;
+                    return Ok(());
+                }
+            }
+        }
+        *at = value;
+        Ok(())
+    }
+
     fn access(&mut self, mut ty: u32, mut path: String, indices: &[u32]) -> Result<Value, Error> {
         for &id in indices {
             let i = uint(&self.value(id)?)?;
@@ -193,81 +253,6 @@ impl Interp<'_> {
         Ok(Value::Ptr(ty, path))
     }
 
-    fn sample(&mut self, a: &[u32]) -> Result<Value, Error> {
-        let Value::Sampled(image, sampler) = self.value(a[0])? else { return bad("sample of a value that is not a sampled image") };
-        let coords = match self.value(a[1])? {
-            Value::F(x) => vec![x],
-            v => floats(&v)?,
-        };
-        // Image operands mask: Bias 1, Lod 2, Grad 4. Gradients select a detail
-        // level only, and one pixel has none: they are not passed on.
-        let (mode, extra) = match a.get(2).copied().unwrap_or(0) {
-            0 | 4 => (TexMode::Auto, None),
-            1 => (TexMode::Bias, Some(float(&self.value(a[3])?)?)),
-            2 => (TexMode::Lod, Some(float(&self.value(a[3])?)?)),
-            mask => return unsupported(format!("image operands {mask:#x}")),
-        };
-        let read = TexRead { image, sampler, mode, coords: coords.len() as u8 };
-        Ok(vector(self.inputs.texture(&read, &coords, extra)))
-    }
-
-    fn glsl(&mut self, code: u32, v: &[&Value]) -> Result<Value, Error> {
-        let Some(op) = Gl::from_u32(code) else { return unsupported(format!("GLSL.std.450 {code}")) };
-        match op {
-            Gl::FAbs => f1(v, |x| if x < 0.0 { -x } else { x }),
-            Gl::Sqrt => f1(v, f32::sqrt),
-            Gl::Floor => f1(v, f32::floor),
-            Gl::Fract => f1(v, |x| x - x.floor()),
-            Gl::Sin => f1(v, f32::sin),
-            Gl::Cos => f1(v, f32::cos),
-            Gl::Exp2 => f1(v, f32::exp2),
-            Gl::Log2 => f1(v, f32::log2),
-            Gl::FSign => f1(v, |x| if x > 0.0 { 1.0 } else if x < 0.0 { -1.0 } else { 0.0 }),
-            Gl::InverseSqrt => f1(v, |x| 1.0 / x.sqrt()),
-            Gl::Pow => f2(v, f32::powf),
-            // NMin and NMax give the other operand when one is NaN. FMin and
-            // FMax leave that case undefined: the same result here.
-            Gl::FMin | Gl::NMin => f2(v, |x, y| if x.is_nan() || y < x { y } else { x }),
-            Gl::FMax | Gl::NMax => f2(v, |x, y| if x.is_nan() || x < y { y } else { x }),
-            // FClamp is min(max(x, lo), hi), with the NaN rule above.
-            Gl::FClamp | Gl::NClamp => f3(v, |x, lo, hi| {
-                let low = if x.is_nan() || x < lo { lo } else { x };
-                if low.is_nan() || hi < low { hi } else { low }
-            }),
-            Gl::FMix => f3(v, |x, y, a| x * (1.0 - a) + y * a),
-            Gl::SmoothStep => f3(v, |edge0, edge1, x| {
-                let t = (x - edge0) / (edge1 - edge0);
-                let t = if t.is_nan() || t < 0.0 { 0.0 } else if t > 1.0 { 1.0 } else { t };
-                t * t * (3.0 - 2.0 * t)
-            }),
-            // The specification allows a fused or a plain result. Plain here.
-            Gl::Fma => f3(v, |a, b, c| a * b + c),
-            Gl::Length => {
-                let x = floats(v[0])?;
-                Ok(Value::F(dot(&x, &x).sqrt()))
-            }
-            Gl::Distance => {
-                let (x, y) = (floats(v[0])?, floats(v[1])?);
-                let d: Vec<f32> = x.iter().zip(&y).map(|(p, q)| p - q).collect();
-                Ok(Value::F(dot(&d, &d).sqrt()))
-            }
-            Gl::Normalize => {
-                let x = floats(v[0])?;
-                let length = dot(&x, &x).sqrt();
-                Ok(vector(x.iter().map(|c| c / length)))
-            }
-            Gl::Cross => {
-                let (x, y) = (floats(v[0])?, floats(v[1])?);
-                Ok(vector([x[1] * y[2] - y[1] * x[2], x[2] * y[0] - y[2] * x[0], x[0] * y[1] - y[0] * x[1]]))
-            }
-            Gl::UnpackHalf2x16 => {
-                let word = uint(v[0])?;
-                Ok(vector([half(word & 0xFFFF), half(word >> 16)]))
-            }
-            op => unsupported(format!("GLSL.std.450 {op:?}")),
-        }
-    }
-
     /// Execute one instruction. Returns the result value, if it has one.
     fn step(&mut self, ins: &Inst) -> Result<Option<Value>, Error> {
         let a = &ins.args;
@@ -276,22 +261,38 @@ impl Interp<'_> {
             SpvOp::Load => {
                 return Ok(Some(match self.value(a[0])? {
                     Value::Ptr(ty, path) => self.read(ty, &path)?,
+                    Value::Local(var, path) => self.load_local(ins.ty, var, &path)?,
                     Value::Resource(name) => Value::Resource(name),
                     other => return unsupported(format!("load from {other:?}")),
                 }));
             }
             SpvOp::AccessChain | SpvOp::InBoundsAccessChain => {
-                let Value::Ptr(ty, path) = self.value(a[0])? else {
-                    return unsupported("access chain into a variable that is not input data");
+                return Ok(Some(match self.value(a[0])? {
+                    Value::Ptr(ty, path) => self.access(ty, path, &a[1..])?,
+                    Value::Local(var, mut path) => {
+                        for &i in &a[1..] {
+                            path.push(uint(&self.value(i)?)?);
+                        }
+                        Value::Local(var, path)
+                    }
+                    other => return unsupported(format!("access chain into {other:?}")),
+                }));
+            }
+            SpvOp::Variable => {
+                let Type::Pointer { pointee, .. } = *self.m.ty(ins.ty)? else { return bad("variable with no pointer type") };
+                let start = match a.first() {
+                    Some(&initializer) => self.value(initializer)?,
+                    None => self.zero(pointee)?,
                 };
-                return self.access(ty, path, &a[1..]).map(Some);
+                self.mem.insert(ins.id, start);
+                return Ok(Some(Value::Local(ins.id, Vec::new())));
             }
             SpvOp::Store => {
-                let Value::Out(name) = self.value(a[0])? else {
-                    return unsupported("store to a variable that is not a stage output");
+                let Value::Local(var, path) = self.value(a[0])? else {
+                    return unsupported("store to a variable that is not a function variable or a stage output");
                 };
                 let value = self.value(a[1])?;
-                self.outputs.insert(name, value);
+                self.store_local(var, &path, value)?;
                 return Ok(None);
             }
             SpvOp::CompositeExtract => {
@@ -324,6 +325,8 @@ impl Interp<'_> {
                 return Ok(Some(Value::Agg(a[2..].iter().map(pick).collect())));
             }
             SpvOp::ImageSampleImplicitLod | SpvOp::ImageSampleExplicitLod => return self.sample(a).map(Some),
+            SpvOp::ImageFetch => return self.fetch(ins).map(Some),
+            SpvOp::ImageQuerySizeLod => return self.size(ins).map(Some),
             SpvOp::ExtInst => {
                 if !self.m.is_glsl_set(a[0]) {
                     return unsupported("extended instruction set that is not GLSL.std.450");
@@ -344,10 +347,18 @@ impl Interp<'_> {
             SpvOp::FSub => f2(&v, |x, y| x - y),
             SpvOp::FMul => f2(&v, |x, y| x * y),
             SpvOp::FDiv => f2(&v, |x, y| x / y),
+            // The remainder of the division rounded toward zero: the sign of x.
+            SpvOp::FRem => f2(&v, |x, y| x % y),
             SpvOp::FNegate => f1(&v, |x| -x),
             SpvOp::IAdd => u2(&v, u32::wrapping_add),
             SpvOp::ISub => u2(&v, u32::wrapping_sub),
             SpvOp::IMul => u2(&v, u32::wrapping_mul),
+            // A division by zero is undefined: zero here. The lowest integer
+            // divided by -1 does not fit: the quotient wraps to the lowest
+            // integer, and the remainder is zero.
+            SpvOp::SDiv => u2(&v, |x, y| if y == 0 { 0 } else { (x as i32).wrapping_div(y as i32) as u32 }),
+            SpvOp::SRem => u2(&v, |x, y| if y == 0 { 0 } else { (x as i32).wrapping_rem(y as i32) as u32 }),
+            SpvOp::UMod => u2(&v, |x, y| if y == 0 { 0 } else { x % y }),
             SpvOp::SNegate => each(&v, &|x| Ok(Value::U(0u32.wrapping_sub(uint(x[0])?)))),
             // A shift by the width or more is undefined: the count is taken modulo 32.
             SpvOp::ShiftRightLogical => u2(&v, |x, n| x >> (n % 32)),
@@ -404,21 +415,29 @@ impl Interp<'_> {
                 let s = float(v[1])?;
                 Ok(vector(floats(v[0])?.iter().map(|x| x * s)))
             }
+            SpvOp::MatrixTimesScalar => {
+                let s = float(v[1])?;
+                let scale = |column: &Value| Ok(vector(floats(column)?.iter().map(|x| x * s)));
+                Ok(Value::Agg(parts(v[0])?.iter().map(scale).collect::<Result<_, Error>>()?))
+            }
+            SpvOp::MatrixTimesMatrix => {
+                // Each column of the right matrix, multiplied by the left matrix.
+                let left = columns(v[0])?;
+                let through = |column: &Vec<f32>| times_vector(&left, column);
+                Ok(Value::Agg(columns(v[1])?.iter().map(through).collect()))
+            }
+            SpvOp::Transpose => {
+                let m = columns(v[0])?;
+                let rows = m.first().map_or(0, Vec::len);
+                Ok(Value::Agg((0..rows).map(|r| vector(m.iter().map(|column| column[r]))).collect()))
+            }
             SpvOp::Dot => Ok(Value::F(dot(&floats(v[0])?, &floats(v[1])?))),
             SpvOp::VectorTimesMatrix => {
                 let x = floats(v[0])?;
                 let columns: Vec<Vec<f32>> = parts(v[1])?.iter().map(floats).collect::<Result<_, _>>()?;
                 Ok(vector(columns.iter().map(|column| dot(&x, column))))
             }
-            SpvOp::MatrixTimesVector => {
-                let columns: Vec<Vec<f32>> = parts(v[0])?.iter().map(floats).collect::<Result<_, _>>()?;
-                let x = floats(v[1])?;
-                let rows = columns.first().map_or(0, Vec::len);
-                Ok(vector((0..rows).map(|r| {
-                    let row: Vec<f32> = columns.iter().map(|column| column[r]).collect();
-                    dot(&row, &x)
-                })))
-            }
+            SpvOp::MatrixTimesVector => Ok(times_vector(&columns(v[0])?, &floats(v[1])?)),
             SpvOp::Select => match v[0] {
                 Value::B(c) => Ok(if *c { owned[1].clone() } else { owned[2].clone() }),
                 _ => each(&v, &|x| Ok(if boolean(x[0])? { x[1].clone() } else { x[2].clone() })),

@@ -8,9 +8,13 @@
 //! - A loop is unrolled while its back-edge condition folds to a constant. A
 //!   loop that does not end in [`MAX_UNROLL`] iterations is refused.
 //! - `OpKill` becomes the discard condition.
+//! - Function variables and outputs are memory (`memory.rs`). Each path has
+//!   its own memory, and the memories are joined where the paths meet. An
+//!   output has the value that the path to the return stored.
+//! - A path that ends in `OpUnreachable` is not taken: it adds nothing.
 //!
-//! The instructions themselves are in `exec.rs`. The function must be fully
-//! inlined and must not use function-local memory.
+//! The instructions themselves are in `exec.rs`, `library.rs` and `image.rs`.
+//! The function must be fully inlined: a function call is refused.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -20,6 +24,7 @@ use rspirv::spirv::{Op as SpvOp, StorageClass};
 
 use crate::Error;
 use crate::graph::{Graph, NodeId, Op, ScalarOp};
+use crate::memory::{Mem, MemPtr};
 use crate::module::{Block, Merge, Module, Type};
 
 /// The largest number of iterations that a loop is unrolled to.
@@ -74,8 +79,8 @@ pub(crate) struct Pointer {
 pub(crate) enum Val {
     Scalars(Rc<[NodeId]>),
     Ptr(Rc<Pointer>),
-    /// An output variable, by name.
-    Out(Rc<str>),
+    /// A pointer into shader-local memory: a function variable or an output.
+    Mem(Rc<MemPtr>),
     /// An image or sampler variable.
     Resource(Rc<str>),
     /// Image and sampler names.
@@ -103,12 +108,16 @@ struct Arrival {
     pred: u32,
     cond: NodeId,
     env: Env,
+    mem: Mem,
+}
+
+fn memories(arrivals: &[Arrival]) -> Vec<(NodeId, Mem)> {
+    arrivals.iter().map(|a| (a.cond, a.mem.clone())).collect()
 }
 
 pub(crate) struct Translator<'m> {
     pub m: &'m Module,
     pub g: Graph,
-    pub outputs: BTreeMap<String, Vec<NodeId>>,
     pub stats: Stats,
     pub consts: HashMap<u32, Rc<[NodeId]>>,
     loop_defs: HashMap<u32, Rc<Vec<u32>>>,
@@ -120,7 +129,6 @@ pub fn translate(module: &Module) -> Result<Translation, Error> {
     let mut t = Translator {
         m: module,
         g: Graph::new(),
-        outputs: BTreeMap::new(),
         stats: Stats::default(),
         consts: HashMap::new(),
         loop_defs: HashMap::new(),
@@ -130,24 +138,36 @@ pub fn translate(module: &Module) -> Result<Translation, Error> {
         }).collect(),
     };
     let env: Env = Rc::new(RefCell::new(vec![None; module.bound as usize]));
+    let mut start = HashMap::new();
     for (&id, var) in &module.vars {
         let name: Rc<str> = module.var_name(id).into();
         let val = match (module.ty(var.pointee)?, var.class) {
-            (Type::Image | Type::Sampler | Type::SampledImage, _) => Val::Resource(name),
-            (_, StorageClass::Output) => Val::Out(name),
+            (Type::Image { .. } | Type::Sampler | Type::SampledImage, _) => Val::Resource(name),
+            (_, StorageClass::Output) => {
+                start.insert(id, t.zeros(var.pointee)?);
+                Val::Mem(Rc::new(MemPtr { var: id, ty: var.pointee, off: 0 }))
+            }
             _ => Val::Ptr(Rc::new(Pointer { ty: var.pointee, path: name.to_string(), dynamic: Vec::new() })),
         };
         t.set(&env, id, val)?;
     }
+    let start: Mem = Rc::new(start);
     let always = t.g.boolean(true);
-    let arrivals = t.run(module.entry, 0, always, &env, &[], false)?;
+    let arrivals = t.run(module.entry, 0, always, &env, start.clone(), &[], false)?;
     let mut discard = t.g.boolean(false);
+    let mut returns = Vec::new();
     for a in arrivals {
-        if a.target == Target::Kill {
-            discard = t.g.op(ScalarOp::LOr, &[discard, a.cond]);
+        match a.target {
+            Target::Kill => discard = t.g.op(ScalarOp::LOr, &[discard, a.cond]),
+            Target::Return => returns.push((a.cond, a.mem)),
+            Target::Label(_) => {}
         }
     }
-    Ok(Translation { graph: t.g, outputs: t.outputs, discard, stats: t.stats })
+    // A shader that always discards has no return: its outputs are not defined.
+    let end = if returns.is_empty() { start } else { t.join(&returns) };
+    let stored = module.stored_outputs();
+    let outputs = stored.iter().filter_map(|id| Some((module.var_name(*id), end.get(id)?.to_vec()))).collect();
+    Ok(Translation { graph: t.g, outputs, discard, stats: t.stats })
 }
 
 impl<'m> Translator<'m> {
@@ -191,6 +211,7 @@ impl<'m> Translator<'m> {
         mut pred: u32,
         mut cond: NodeId,
         env: &Env,
+        mut mem: Mem,
         stops: &[u32],
         mut start: bool,
     ) -> Result<Vec<Arrival>, Error> {
@@ -202,23 +223,24 @@ impl<'m> Translator<'m> {
                 if stops.contains(&label) {
                     // An exit from a loop keeps the values of that moment.
                     let env = if self.loop_merges.contains(&label) { snapshot(env) } else { env.clone() };
-                    left.push(Arrival { target: Target::Label(label), pred, cond, env });
+                    left.push(Arrival { target: Target::Label(label), pred, cond, env, mem });
                     return Ok(left);
                 }
                 if let Some(Merge::Loop { merge, cont }) = b.merge {
-                    let (away, after) = self.unroll(b, merge, cont, pred, cond, env, stops)?;
+                    let (away, after) = self.unroll(b, merge, cont, pred, cond, env, mem, stops)?;
                     left.extend(away);
-                    if let Some(after) = after {
-                        left.extend(self.run(merge, 0, cond, &after, stops, true)?);
+                    if let Some((after, mem)) = after {
+                        left.extend(self.run(merge, 0, cond, &after, mem, stops, true)?);
                     }
                     return Ok(left);
                 }
                 let always = self.g.boolean(true);
-                self.phis(b, &[Arrival { target: Target::Label(label), pred, cond: always, env: env.clone() }], env)?;
+                let from = Arrival { target: Target::Label(label), pred, cond: always, env: env.clone(), mem: mem.clone() };
+                self.phis(b, &[from], env)?;
             }
             start = false;
             for ins in &b.insts {
-                self.exec(env, ins)?;
+                self.exec(env, &mut mem, ins)?;
             }
             let t = &b.term;
             let edges: Vec<(u32, NodeId)> = match t.op {
@@ -227,13 +249,15 @@ impl<'m> Translator<'m> {
                     continue;
                 }
                 SpvOp::Kill => {
-                    left.push(Arrival { target: Target::Kill, pred: b.label, cond, env: env.clone() });
+                    left.push(Arrival { target: Target::Kill, pred: b.label, cond, env: env.clone(), mem });
                     return Ok(left);
                 }
-                SpvOp::Return | SpvOp::Unreachable => {
-                    left.push(Arrival { target: Target::Return, pred: b.label, cond, env: env.clone() });
+                SpvOp::Return => {
+                    left.push(Arrival { target: Target::Return, pred: b.label, cond, env: env.clone(), mem });
                     return Ok(left);
                 }
+                // Not taken when the shader runs: the path adds nothing.
+                SpvOp::Unreachable => return Ok(left),
                 SpvOp::BranchConditional => {
                     let c = self.scalar(env, t.args[0])?;
                     vec![(t.args[1], c), (t.args[2], self.g.op(ScalarOp::LNot, &[c]))]
@@ -265,7 +289,7 @@ impl<'m> Translator<'m> {
                 if self.g.const_bits(c) == Some(0) {
                     continue; // dead edge
                 }
-                for mut a in self.run(target, b.label, c, env, &inner, false)? {
+                for mut a in self.run(target, b.label, c, env, mem.clone(), &inner, false)? {
                     if merge.is_some_and(|m| a.target == Target::Label(m)) {
                         here.push(a);
                     } else {
@@ -287,6 +311,7 @@ impl<'m> Translator<'m> {
             }
             // else: all paths join again (a discarded pixel does not matter afterwards)
             self.phis(m.block_at(merge)?, &here, env)?;
+            mem = self.join(&memories(&here));
             (label, pred, start) = (merge, 0, true);
         }
     }
@@ -323,13 +348,14 @@ impl<'m> Translator<'m> {
         pred: u32,
         cond: NodeId,
         env: &Env,
+        mem: Mem,
         stops: &[u32],
-    ) -> Result<(Vec<Arrival>, Option<Env>), Error> {
+    ) -> Result<(Vec<Arrival>, Option<(Env, Mem)>), Error> {
         self.stats.loops += 1;
         let always = self.g.boolean(true);
         let mut exits = Vec::new();
         let mut away = Vec::new();
-        let mut entry = Arrival { target: Target::Label(header.label), pred, cond: always, env: env.clone() };
+        let mut entry = Arrival { target: Target::Label(header.label), pred, cond: always, env: env.clone(), mem };
         let body_stops: Vec<u32> = stops.iter().copied().chain([merge, cont, header.label]).collect();
         let cont_stops: Vec<u32> = stops.iter().copied().chain([merge, header.label]).collect();
         for iteration in 0.. {
@@ -337,17 +363,18 @@ impl<'m> Translator<'m> {
                 return Err(Error::Unsupported("loop does not fold to a constant trip count".into()));
             }
             let e = snapshot(&entry.env);
-            let from = Arrival { target: entry.target, pred: entry.pred, cond: always, env: entry.env.clone() };
+            let from =
+                Arrival { target: entry.target, pred: entry.pred, cond: always, env: entry.env.clone(), mem: entry.mem.clone() };
             self.phis(header, &[from], &e)?;
             let (to_cont, mut arrivals): (Vec<_>, Vec<_>) = self
-                .run(header.label, 0, entry.cond, &e, &body_stops, true)?
+                .run(header.label, 0, entry.cond, &e, entry.mem.clone(), &body_stops, true)?
                 .into_iter()
                 .partition(|a| a.target == Target::Label(cont));
             if to_cont.len() > 1 {
                 return Err(Error::Unsupported("loop with several continue edges".into()));
             }
             for a in to_cont {
-                arrivals.extend(self.run(cont, a.pred, a.cond, &a.env, &cont_stops, false)?);
+                arrivals.extend(self.run(cont, a.pred, a.cond, &a.env, a.mem, &cont_stops, false)?);
             }
             let mut next = Vec::new();
             for a in arrivals {
@@ -390,6 +417,7 @@ impl<'m> Translator<'m> {
             }
         }
         self.phis(self.m.block_at(merge)?, &exits, &out)?;
-        Ok((away, Some(out)))
+        let mem = self.join(&memories(&exits));
+        Ok((away, Some((out, mem))))
     }
 }

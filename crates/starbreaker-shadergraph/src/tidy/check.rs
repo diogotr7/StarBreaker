@@ -55,6 +55,8 @@ impl Report {
 struct NoLevel<'a>(&'a mut dyn Inputs);
 
 fn no_level(read: &TexRead) -> TexRead {
+    // A texel fetch is not a filtered sample. The tidy pass refuses one, so none arrives here.
+    debug_assert!(read.mode != TexMode::Fetch, "a texel fetch in a tidy check");
     TexRead { mode: TexMode::Auto, coords: 2, ..read.clone() }
 }
 
