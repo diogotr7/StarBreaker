@@ -17,6 +17,7 @@ That fallback is a complete second implementation, selected for a reason that
 from __future__ import annotations
 
 import json
+from collections import Counter
 from typing import Any
 
 import bpy
@@ -159,12 +160,11 @@ class TranslatedMixin:
     # -- build -----------------------------------------------------------------
 
     def _translated_image(self, path: str, source: GraphInput) -> Any:
-        image = self._load_image_for_color_space(path, is_color=source.encoding == "srgb")
         # The contract: alpha is the stored value, and so is the colour. With another alpha
         # mode Blender multiplies the colour by the alpha when it loads an 8-bit file, and
-        # a texel with alpha 0 has no colour.
-        self._set_image_alpha_mode(image, "CHANNEL_PACKED")
-        return image
+        # a texel with alpha 0 has no colour. The hand-made builders use other alpha modes
+        # on their images, so a translated material has its own image of the file.
+        return self._load_image_for_color_space(path, is_color=source.encoding == "srgb", stored_values=True)
 
     def _build_translated_material(
         self, material: bpy.types.Material, submaterial: SubmaterialRecord, palette: PaletteRecord | None
@@ -250,18 +250,18 @@ class TranslatedMixin:
         }
 
     def publish_translation_report(self) -> dict[str, Any]:
-        """Store the report on the package root and print it. With ``Hand port`` there is no report."""
+        """Store the report on the package root and print its counts. With ``Hand port``
+        there is no report, and the report of an earlier run is removed."""
         report = self.translation_report()
         package_root = getattr(self, "package_root", None)
-        if report["mode"] == MATERIAL_SOURCE_HAND_PORT or package_root is None:
+        if package_root is None:
+            return report
+        if report["mode"] == MATERIAL_SOURCE_HAND_PORT:
+            package_root.pop(PROP_TRANSLATION_REPORT, None)
             return report
         package_root[PROP_TRANSLATION_REPORT] = json.dumps(report, sort_keys=True)
-        by_reason: dict[str, list[str]] = {}
-        for entry in report["fallbacks"]:
-            by_reason.setdefault(entry["reason"], []).append(entry["material"])
+        by_reason = Counter(entry["reason"] for entry in report["fallbacks"])
         print(f"StarBreaker translated shaders ({report['mode']}): {report['translated']} translated, {len(report['fallbacks'])} hand port")
-        for reason, names in by_reason.items():
-            print(f"  hand port, {reason}: {len(names)}")
-            for name in names:
-                print(f"    {name}")
+        for reason, count in by_reason.items():
+            print(f"  hand port, {reason}: {count}")
         return report

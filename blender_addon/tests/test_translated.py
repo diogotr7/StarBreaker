@@ -81,12 +81,8 @@ class Importer(TranslatedMixin):
         self.context = types.SimpleNamespace(scene=types.SimpleNamespace(**{SCENE_MATERIAL_SOURCE_PROP: mode}))
         self.package_root: dict = {}
 
-    def _load_image_for_color_space(self, path: str, *, is_color: bool) -> object:
-        return types.SimpleNamespace(path=path, is_color=is_color, alpha_mode="STRAIGHT")
-
-    @staticmethod
-    def _set_image_alpha_mode(image, alpha_mode) -> None:
-        image.alpha_mode = alpha_mode
+    def _load_image_for_color_space(self, path: str, *, is_color: bool, stored_values: bool = False) -> object:
+        return types.SimpleNamespace(path=path, is_color=is_color, stored_values=stored_values)
 
     def _palette_group_node(self, nodes, links, palette, *, x, y):
         tree = bpy.data.node_groups.get("StarBreaker Palette test")
@@ -315,7 +311,7 @@ class MaterialTreeTests(TranslatedCase):
         self.assertEqual((tint.node.node_tree.name, tint.name), ("StarBreaker Palette test", "Primary"))
         images = {n.label: n.image for n in nodes if n.bl_idname == "ShaderNodeTexImage"}
         self.assertEqual({label: image.is_color for label, image in images.items()}, {"Height 0": False, "Base Map": True, "Normal Map": False})
-        self.assertEqual({image.alpha_mode for image in images.values()}, {"CHANNEL_PACKED"})
+        self.assertEqual({image.stored_values for image in images.values()}, {True})
         output = next(n for n in nodes if n.bl_idname == "ShaderNodeOutputMaterial")
         self.assertEqual(output.inputs["Surface"].links[0].from_node.node_tree.name, "SB To Principled Standard")
 
@@ -380,6 +376,7 @@ class SourceSettingTests(TranslatedCase):
         material, built = self.build(importer, self.record(samples.one_op("add"), samples.OP_VALUES))
         self.assertFalse(built)
         self.assertEqual(len(material.node_tree.nodes), 0)
+        importer.package_root[PROP_TRANSLATION_REPORT] = "the report of an earlier run"
         importer.publish_translation_report()
         self.assertEqual(importer.package_root, {})
 
@@ -411,6 +408,8 @@ class SourceSettingTests(TranslatedCase):
                 with contextlib.redirect_stdout(io.StringIO()) as printed:
                     report = importer.publish_translation_report()
                 self.assertIn("1 translated, 5 hand port", printed.getvalue())
+                self.assertIn(f"hand port, {NO_GRAPH_REASON}: 1", printed.getvalue())
+                self.assertNotIn("no graph\n", printed.getvalue())  # counts only; the names are in the stored report
                 self.assertEqual(json.loads(importer.package_root[PROP_TRANSLATION_REPORT]), report)
                 self.assertEqual((report["mode"], report["translated"]), (mode, 1))
                 reasons = {entry["material"]: entry["reason"] for entry in report["fallbacks"]}
@@ -459,6 +458,13 @@ class PurgeTests(TranslatedCase):
         bpy.data.node_groups.new("SB of the user", "ShaderNodeTree")
         made = sorted(tree.name for tree in bpy.data.node_groups if tree.name.startswith("SB "))
         validators.bpy = bpy
+
+        def batch_remove(ids: list) -> None:
+            for tree in ids:
+                bpy.data.node_groups.remove(tree)
+
+        bpy.data.batch_remove = batch_remove
+        self.addCleanup(delattr, bpy.data, "batch_remove")
         self.assertEqual(validators._purge_orphaned_runtime_groups(), 0)
         for tree in bpy.data.node_groups:
             tree.users = 0  # the materials are gone

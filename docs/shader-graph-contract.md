@@ -272,7 +272,10 @@ valid graph. Code: `blender_addon/starbreaker_addon/runtime/shader_graph_plan.py
 - **Conversions.** Each operation is one node. The add-on adds nodes only for
   the mesh attributes, for the V direction of a texture coordinate, and for
   the decode of a `signed` texture. An image is loaded with the alpha mode
-  "channel packed", so its colour is the stored colour.
+  "channel packed", so its colour is the stored colour. That image datablock
+  (name suffix ` (stored)`, property `starbreaker_stored_values`) belongs to
+  the translated materials only. The hand-made builders set other alpha modes,
+  so they never use it, also not for the same file.
 - **Lighting.** The surface outputs go into the group
   `SB To Principled <type>`, and that goes into the Material Output. Only
   `standard` exists. It needs `albedo`, `normal`, `smoothness` and

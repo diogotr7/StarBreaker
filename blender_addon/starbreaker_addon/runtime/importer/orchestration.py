@@ -1253,7 +1253,7 @@ class OrchestrationMixin:
         mapping.location = (-600, 0)
         tex_image = nodes.new("ShaderNodeTexImage")
         tex_image.location = (-400, 0)
-        tex_image.image = bpy.data.images.load(str(resolved), check_existing=True)
+        tex_image.image = self._load_shared_image(str(resolved), is_color=True)
         gobo = nodes.new("ShaderNodeGroup")
         gobo.node_tree = gobo_group
         gobo.location = (-100, 0)

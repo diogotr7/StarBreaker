@@ -4437,6 +4437,84 @@ class TestReusableMaterialIdentityCollision(unittest.TestCase):
         with self._materials() as (sidecar, submaterial, existing):
             self.assertIs(self._reuse(sidecar, submaterial, base), existing)
 
+    def _reused_or_rebuilt(self, **props) -> list[str]:
+        base = _material_identity(self.SIDECAR_PATH, self._sidecar(), self._submaterial(), None, self.PALETTE_SCOPE)
+        template_key = template_plan_for_submaterial(self._submaterial()).template_key
+        with self._materials(**{PROP_MATERIAL_IDENTITY: base, PROP_TEMPLATE_KEY: template_key, **props}) as (
+            sidecar,
+            submaterial,
+            existing,
+        ):
+            importer = MaterialReuseImporterUnderTest()
+            importer._palette_scope = lambda palette=None: self.PALETTE_SCOPE
+            self.assertIs(importer.material_for_submaterial(self.SIDECAR_PATH, sidecar, submaterial, None), existing)
+            return importer.rebuild_calls
+
+    def test_reuse_keeps_a_material_of_the_selected_source(self) -> None:
+        self.assertEqual(self._reused_or_rebuilt(), [])
+
+    def test_reuse_rebuilds_a_material_of_the_other_source(self) -> None:
+        # The scene setting is `Hand port` (the default) and the material came from a graph.
+        self.assertEqual(self._reused_or_rebuilt(starbreaker_material_source="translated"), ["SCREEN_MAT"])
+
+
+class _FakeImage(dict):
+    def __init__(self, filepath: str, color_space: str = "sRGB") -> None:
+        super().__init__()
+        self.filepath = filepath
+        self.name = Path(filepath).name
+        self.library = None
+        self.alpha_mode = "STRAIGHT"
+        self.colorspace_settings = types.SimpleNamespace(name=color_space)
+
+
+class _FakeImages(list):
+    def load(self, filepath: str, check_existing: bool = False):
+        # Blender: `check_existing` gives the first image of that file, whatever its settings.
+        image = next((i for i in self if i.filepath == filepath), None) if check_existing else None
+        if image is None:
+            image = _FakeImage(filepath)
+            self.append(image)
+        return image
+
+
+class StoredValueImageTests(unittest.TestCase):
+    """A translated material reads the stored values of a texture (`CHANNEL_PACKED`).
+    The hand-made builders must not get that image, and it must not get theirs."""
+
+    PATH = "C:/exports/Data/Textures/decals_diff_TEX0.png"
+
+    def setUp(self) -> None:
+        bpy = sys.modules["bpy"]
+        original = getattr(bpy.data, "images", None)
+        self.addCleanup(setattr, bpy.data, "images", original)
+        self.images = bpy.data.images = _FakeImages()
+        self.importer = MaterialReuseImporterUnderTest()
+
+    def test_the_stored_value_image_is_not_the_image_of_the_hand_made_builders(self) -> None:
+        load = self.importer._load_image_for_color_space
+        hand = load(self.PATH, is_color=True)
+        self.importer._set_image_alpha_mode(hand, "PREMUL")  # the illum decal builder
+        stored = load(self.PATH, is_color=True, stored_values=True)
+        self.assertIsNot(stored, hand)
+        self.assertEqual((hand.alpha_mode, stored.alpha_mode), ("PREMUL", "CHANNEL_PACKED"))
+        self.assertIs(load(self.PATH, is_color=True, stored_values=True), stored)
+        self.assertIs(load(self.PATH, is_color=True), hand)
+        self.assertEqual(len(self.images), 2)
+
+    def test_hand_made_builders_do_not_take_a_stored_value_image(self) -> None:
+        stored = self.importer._load_image_for_color_space(self.PATH, is_color=True, stored_values=True)
+        hand = self.importer._load_image_for_color_space(self.PATH, is_color=True)
+        self.assertIsNot(hand, stored)
+        self.assertEqual(hand.alpha_mode, "STRAIGHT")
+        # The builders of a ship load with `check_existing`. Blender then gives the first
+        # image of that file, and here the first one is the stored-value image.
+        self.images.remove(hand)
+        shared = self.importer._load_shared_image(self.PATH, is_color=True)
+        self.assertIsNot(shared, stored)
+        self.assertEqual((shared.alpha_mode, stored.alpha_mode), ("STRAIGHT", "CHANNEL_PACKED"))
+        self.assertIs(self.importer._load_shared_image(self.PATH, is_color=True), shared)
+
 
 if __name__ == "__main__":
     unittest.main()
