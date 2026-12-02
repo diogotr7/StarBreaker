@@ -1,0 +1,388 @@
+//! The vertex stage: what each input of a pixel shader is.
+//!
+//! A pixel shader names its inputs `TEXCOORD0..n`. A name is only the label
+//! of a link location: the same name is a UV in one shader and a tangent in
+//! another. The vertex shader that feeds the pixel shader decides it.
+//!
+//! [`classify`] translates one vertex shader and runs it on a few probe
+//! vertices with known mesh streams: a tangent frame (packed as the mesh
+//! stores it), a position, a colour and two UV sets. Each output scalar gets
+//! the name of the probe value that it is equal to on all probes
+//! ([`Component`]). [`bind`] puts the results of all vertex shaders that link
+//! to one pixel shader together, and gives no binding if they do not agree.
+//!
+//! What the probe assumes, and does not read from the shader:
+//!
+//! - The names of the vertex streams (`POSITION`, `TANGENT`, `BINORMAL`,
+//!   `TEXCOORD0`, `SECOND_UV`, `COLOR`) and the packing of a tangent frame
+//!   vector are those of the mesh format.
+//! - The object is not moved and the material does not move its UV: a
+//!   uniform that is a matrix row (`...[row].xyzw`) is that row of the
+//!   identity matrix.
+//! - A uniform whose name ends in `Scale` is 1, and all other uniforms and
+//!   built-in inputs are 0. So the position passes through, and the probe is
+//!   one instance in its first state.
+//!
+//! Only the vertex shaders of a static mesh are probed: the six streams
+//! above, no texture read and no storage buffer. A skinned or deformed mesh
+//! has more streams.
+
+use std::collections::BTreeMap;
+
+use rspirv::spirv::StorageClass;
+
+use crate::contract::MeshAttribute;
+use crate::graph::{Graph, Inputs, Kind, NodeId, Op, TexRead};
+use crate::module::Module;
+use crate::translate::translate;
+use crate::Error;
+
+/// What one scalar of a vertex shader output is.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Component {
+    /// One component of a mesh attribute.
+    Mesh { attribute: MeshAttribute, component: u8 },
+    /// The same value on all probes.
+    Constant(f32),
+    /// The handedness sign of the tangent frame (1 or -1).
+    Handedness,
+    /// Not one of the above. The names say what the shader makes it from:
+    /// vertex streams by variable name, other inputs by leaf name. Sorted.
+    Derived(Vec<String>),
+}
+
+/// The outputs of one vertex shader of a static mesh: link location to the
+/// scalars of the output.
+#[derive(Debug, Clone, PartialEq)]
+pub struct VertexLayout {
+    pub outputs: BTreeMap<u32, Vec<Component>>,
+}
+
+/// A value is equal to a probe value inside this difference. The packed
+/// tangent frame has 15 bits for each component.
+const TOLERANCE: f32 = 2e-3;
+/// Number of probe vertices.
+const PROBES: usize = 4;
+/// The smallest third component of a probe tangent or bitangent. The shader
+/// makes that component from the two others, and near 0 the 15 bits of
+/// those are not enough for [`TOLERANCE`].
+const MIN_THIRD: f32 = 0.25;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Stream {
+    Position,
+    Color,
+    Uv,
+    Uv2,
+    Tangent,
+    Bitangent,
+}
+
+impl Stream {
+    fn of(semantic: &str) -> Option<Self> {
+        Some(match semantic {
+            "POSITION" => Stream::Position,
+            "COLOR" => Stream::Color,
+            "TEXCOORD0" => Stream::Uv,
+            "SECOND_UV" => Stream::Uv2,
+            "TANGENT" => Stream::Tangent,
+            "BINORMAL" => Stream::Bitangent,
+            _ => return None,
+        })
+    }
+}
+
+/// The mesh values of one probe vertex.
+struct Probe {
+    tangent: [f32; 3],
+    bitangent: [f32; 3],
+    normal: [f32; 3],
+    sign: f32,
+    position: [f32; 3],
+    color: [f32; 4],
+    uv: [f32; 2],
+    uv2: [f32; 2],
+}
+
+/// Pseudo-random numbers for the probes (a 64-bit linear generator).
+struct Random(u64);
+
+impl Random {
+    fn between(&mut self, low: f32, high: f32) -> f32 {
+        self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        low + (high - low) * ((self.0 >> 40) as f32 / (1u64 << 24) as f32)
+    }
+
+    fn vec3(&mut self, low: f32, high: f32) -> [f32; 3] {
+        [0; 3].map(|_| self.between(low, high))
+    }
+}
+
+fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+}
+
+fn unit(v: [f32; 3]) -> Option<[f32; 3]> {
+    let length = v.iter().map(|x| x * x).sum::<f32>().sqrt();
+    (length > 1e-3).then(|| v.map(|x| x / length))
+}
+
+/// The probe vertices. The ranges keep the values of two streams apart: a
+/// colour and the first UV set are below 1, the second UV set is above 1.
+fn probes() -> Vec<Probe> {
+    let mut random = Random(7);
+    let mut out = Vec::new();
+    while out.len() < PROBES {
+        let Some(tangent) = unit(random.vec3(-1.0, 1.0)) else { continue };
+        let Some(bitangent) = unit(random.vec3(-1.0, 1.0)).and_then(|v| unit(cross(v, tangent))) else { continue };
+        if tangent[2].abs() < MIN_THIRD || bitangent[2].abs() < MIN_THIRD {
+            continue;
+        }
+        let sign = if out.len() % 2 == 1 { -1.0 } else { 1.0 };
+        out.push(Probe {
+            tangent,
+            bitangent,
+            normal: cross(tangent, bitangent).map(|x| sign * x),
+            sign,
+            position: random.vec3(-3.0, 3.0),
+            color: [0; 4].map(|_| random.between(0.1, 0.9)),
+            uv: [0; 2].map(|_| random.between(0.1, 0.9)),
+            uv2: [0; 2].map(|_| random.between(1.1, 1.9)),
+        });
+    }
+    out
+}
+
+/// A unit vector as the mesh packs it: two components of 15 bits, bit 30 if
+/// the third is negative, and bit 31 for the handedness (tangent only).
+fn pack(v: [f32; 3], top: bool) -> u32 {
+    let part = |x: f32| ((x * 16383.0).round() as i32 + 0x3FFF) as u32 & 0x7FFF;
+    part(v[0]) | part(v[1]) << 15 | u32::from(v[2] < 0.0) << 30 | u32::from(top) << 31
+}
+
+/// The inputs of one probe run.
+struct ProbeInputs<'a> {
+    probe: &'a Probe,
+    /// Variable name of each vertex stream.
+    streams: &'a [(String, Stream)],
+}
+
+/// The stream of a leaf: its variable name, the stream, and the component
+/// that the leaf is.
+fn stream_of<'a>(streams: &'a [(String, Stream)], leaf: &str) -> Option<(&'a str, Stream, usize)> {
+    streams.iter().find_map(|(name, stream)| {
+        let rest = leaf.strip_prefix(name.as_str())?;
+        let component = match rest.strip_prefix('.') {
+            Some(component) => "xyzw".find(component)?,
+            None if rest.is_empty() => 0,
+            None => return None,
+        };
+        Some((name.as_str(), *stream, component))
+    })
+}
+
+/// True for `...[<row>].<component>`, with the row and the component.
+fn matrix_cell(leaf: &str) -> Option<(usize, usize)> {
+    let (rest, component) = leaf.rsplit_once('.')?;
+    let row = rest.strip_suffix(']')?.rsplit_once('[')?.1.parse().ok()?;
+    Some((row, "xyzw".find(component).filter(|_| component.len() == 1)?))
+}
+
+impl Inputs for ProbeInputs<'_> {
+    fn leaf(&mut self, kind: Kind, name: &str) -> u32 {
+        let p = self.probe;
+        if let Some((_, stream, i)) = stream_of(self.streams, name) {
+            let values: &[f32] = match stream {
+                Stream::Tangent => return pack(p.tangent, p.sign < 0.0),
+                Stream::Bitangent => return pack(p.bitangent, false),
+                Stream::Position => &p.position,
+                Stream::Color => &p.color,
+                Stream::Uv => &p.uv,
+                Stream::Uv2 => &p.uv2,
+            };
+            // A stream with more components than the mesh value: a position
+            // with four components has 1 in the fourth.
+            return values.get(i).copied().unwrap_or(1.0).to_bits();
+        }
+        if kind != Kind::F {
+            return 0;
+        }
+        let one = match matrix_cell(name) {
+            Some((row, column)) => row == column,
+            None => name.rsplit_once('.').is_some_and(|(rest, _)| rest.ends_with("Scale")),
+        };
+        if one { 1.0f32.to_bits() } else { 0.0f32.to_bits() }
+    }
+
+    fn texture(&mut self, _: &TexRead, _: &[f32], _: Option<f32>) -> [f32; 4] {
+        [0.0; 4]
+    }
+}
+
+fn leaf_name(graph: &Graph, n: NodeId) -> Option<&str> {
+    match &graph.node(n).op {
+        Op::Leaf(name) | Op::Field { leaf: name, .. } => Some(name),
+        _ => None,
+    }
+}
+
+/// The name of the values of one output scalar on the probes.
+fn name(values: &[f32], probes: &[Probe]) -> Option<Component> {
+    use MeshAttribute::*;
+    if values.iter().any(|v| v.is_nan()) {
+        return None;
+    }
+    let mesh = |attribute, component| Component::Mesh { attribute, component };
+    let mut candidates: Vec<(Component, Box<dyn Fn(&Probe) -> f32>)> = Vec::new();
+    for i in 0..3 {
+        candidates.push((mesh(Tangent, i as u8), Box::new(move |p| p.tangent[i])));
+        candidates.push((mesh(Bitangent, i as u8), Box::new(move |p| p.bitangent[i])));
+        candidates.push((mesh(Normal, i as u8), Box::new(move |p| p.normal[i])));
+        candidates.push((mesh(Position, i as u8), Box::new(move |p| p.position[i])));
+        candidates.push((mesh(Color, i as u8), Box::new(move |p| p.color[i])));
+    }
+    for i in 0..2 {
+        candidates.push((mesh(Uv, i as u8), Box::new(move |p| p.uv[i])));
+        candidates.push((mesh(Uv2, i as u8), Box::new(move |p| p.uv2[i])));
+    }
+    candidates.push((mesh(ColorAlpha, 0), Box::new(|p| p.color[3])));
+    candidates.push((Component::Handedness, Box::new(|p| p.sign)));
+    let mut hits = candidates
+        .into_iter()
+        .filter(|(_, value)| values.iter().zip(probes).all(|(v, p)| (v - value(p)).abs() < TOLERANCE))
+        .map(|(component, _)| component);
+    match (hits.next(), hits.next()) {
+        (Some(hit), None) => Some(hit),
+        (None, _) if values.iter().all(|v| (v - values[0]).abs() < 1e-6) => Some(Component::Constant(values[0])),
+        _ => None,
+    }
+}
+
+/// The outputs of a vertex shader, or nothing if it is not the shader of a
+/// static mesh (see the module text).
+pub fn classify(module: &Module) -> Result<Option<VertexLayout>, Error> {
+    let mut streams = Vec::new();
+    let mut buffers = Vec::new();
+    let mut locations = BTreeMap::new();
+    for (&id, var) in &module.vars {
+        let name = module.var_name(id);
+        match (var.class, module.location(id)) {
+            (StorageClass::Input, Some(_)) => {
+                let Some(stream) = Stream::of(name.rsplit('.').next().unwrap_or(&name)) else { return Ok(None) };
+                streams.push((name, stream));
+            }
+            (StorageClass::Output, Some(location)) => {
+                locations.insert(name, location);
+            }
+            (StorageClass::StorageBuffer, _) => buffers.push(name),
+            _ => {}
+        }
+    }
+    let t = translate(module)?;
+    let graph = &t.graph;
+    let outputs: Vec<(u32, &Vec<NodeId>)> =
+        t.outputs.iter().filter_map(|(name, scalars)| Some((*locations.get(name)?, scalars))).collect();
+    let roots: Vec<NodeId> = outputs.iter().flat_map(|(_, scalars)| scalars.iter().copied()).collect();
+    for n in graph.live(&roots) {
+        let in_buffer = |leaf: &str| {
+            buffers.iter().any(|b| leaf.strip_prefix(b.as_str()).is_some_and(|rest| rest.starts_with(['.', '['])))
+        };
+        if matches!(graph.node(n).op, Op::Tex(_)) || leaf_name(graph, n).is_some_and(in_buffer) {
+            return Ok(None);
+        }
+    }
+    let probes = probes();
+    let runs: Vec<Vec<u32>> =
+        probes.iter().map(|probe| graph.evaluate(&roots, &mut ProbeInputs { probe, streams: &streams })).collect();
+    let mut layout = VertexLayout { outputs: BTreeMap::new() };
+    let mut k = 0;
+    for (location, scalars) in outputs {
+        let mut components = Vec::new();
+        for &root in scalars {
+            let values: Vec<f32> = runs
+                .iter()
+                .map(|run| if graph.node(root).kind == Kind::F { f32::from_bits(run[k]) } else { run[k] as f32 })
+                .collect();
+            k += 1;
+            components.push(name(&values, &probes).unwrap_or_else(|| {
+                let mut from: Vec<String> = graph
+                    .live(&[root])
+                    .into_iter()
+                    .filter_map(|n| leaf_name(graph, n))
+                    .map(|leaf| stream_of(&streams, leaf).map_or(leaf, |(name, ..)| name).to_owned())
+                    .collect();
+                from.sort();
+                from.dedup();
+                Component::Derived(from)
+            }));
+        }
+        layout.outputs.insert(location, components);
+    }
+    Ok(Some(layout))
+}
+
+/// The located inputs of a pixel shader: (location, name, number of scalars).
+pub fn pixel_inputs(module: &Module) -> Result<Vec<(u32, String, usize)>, Error> {
+    let mut inputs = Vec::new();
+    for (&id, var) in &module.vars {
+        if let (StorageClass::Input, Some(location)) = (var.class, module.location(id)) {
+            inputs.push((location, module.var_name(id), module.flat_len(var.pointee)?));
+        }
+    }
+    inputs.sort();
+    Ok(inputs)
+}
+
+/// What each input scalar of `pixel` is: leaf name (`<input>.<component>`,
+/// or `<input>` for a scalar input) to the component. `layouts` are the
+/// vertex shaders of a static mesh that link to the pixel shader.
+///
+/// The vertex shaders must agree. Two derived values are equal here: a
+/// variant of the shader for a deformed mesh changes how a derived value is
+/// made, not what a mesh value is. The result is that of the layout that
+/// the most vertex shaders have.
+pub fn bind(pixel: &Module, layouts: &[&VertexLayout]) -> Result<BTreeMap<String, Component>, String> {
+    let inputs = pixel_inputs(pixel).map_err(|e| e.to_string())?;
+    if layouts.is_empty() {
+        return Err("no vertex shader of a static mesh links to the pixel shader".to_owned());
+    }
+    let mut groups: Vec<(Vec<&Component>, usize)> = Vec::new();
+    for layout in layouts {
+        let mut signature = Vec::new();
+        for (location, _, count) in &inputs {
+            let components = layout.outputs.get(location).filter(|c| c.len() >= *count);
+            let components = components.ok_or_else(|| format!("a vertex shader has no output for location {location}"))?;
+            signature.extend(&components[..*count]);
+        }
+        match groups.iter_mut().find(|(known, _)| *known == signature) {
+            Some((_, n)) => *n += 1,
+            None => groups.push((signature, 1)),
+        }
+    }
+    let same = |a: &Component, b: &Component| {
+        a == b || matches!((a, b), (Component::Derived(_), Component::Derived(_)))
+    };
+    let (first, _) = &groups[0];
+    if groups.iter().any(|(other, _)| !first.iter().zip(other).all(|(a, b)| same(a, b))) {
+        return Err(format!(
+            "the {} vertex shaders of a static mesh do not agree on the pixel inputs",
+            layouts.len()
+        ));
+    }
+    // The first of the largest groups, so the result does not depend on a tie.
+    let mut best = 0;
+    for (i, (_, n)) in groups.iter().enumerate() {
+        if *n > groups[best].1 {
+            best = i;
+        }
+    }
+    let mut scalars = groups[best].0.iter();
+    let mut binding = BTreeMap::new();
+    for (_, name, count) in &inputs {
+        for (i, component) in scalars.by_ref().take(*count).enumerate() {
+            let leaf = if *count == 1 { name.clone() } else { format!("{name}.{}", ["x", "y", "z", "w"][i]) };
+            binding.insert(leaf, (*component).clone());
+        }
+    }
+    Ok(binding)
+}

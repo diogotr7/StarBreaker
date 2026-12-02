@@ -52,6 +52,8 @@
 //!   operation for each scalar node.
 //! - [`variant`]: the graph of one material: structural values as constants,
 //!   live inputs, and the variant key that materials share.
+//! - [`vertex`]: what each input of a pixel shader is, from a probe of the
+//!   vertex shaders that link to it.
 
 pub mod binding;
 mod contract;
@@ -70,6 +72,7 @@ pub mod translate;
 mod validate;
 pub mod value;
 pub mod variant;
+pub mod vertex;
 
 pub use contract::{
     CONTRACT_VERSION, Encoding, GraphInput, InputClass, LightingType, MeshAttribute, Op, OpKind,

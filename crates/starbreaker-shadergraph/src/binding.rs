@@ -25,6 +25,7 @@ use serde::Deserialize;
 use crate::contract::{LightingType, MeshAttribute, PalettePart};
 use crate::graph::Kind;
 use crate::variant::{Binding, Live, LiveClass, Unpack};
+use crate::vertex::Component;
 
 /// How a number becomes the bits of a field.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -167,6 +168,11 @@ pub struct Table {
     /// Float values of the instance in its first state, by leaf name or by
     /// the name that the mesh binding gives ([`MeshSource::Instance`]).
     pub instance_floats: BTreeMap<String, f32>,
+    /// Leaf name of a member of the instance in the vertex shader, to the
+    /// name of the instance value that the vertex shader makes from it (a
+    /// key of `instance_floats`).
+    #[serde(default)]
+    pub vertex_instance: BTreeMap<String, String>,
     /// Textures of the instance in its first state: the four channels.
     pub instance_textures: BTreeMap<String, [f32; 4]>,
     /// Texture name suffix (after `<layer>_`) to the slot of the layer's material.
@@ -221,6 +227,27 @@ fn check_fields(word: &str, fields: impl Iterator<Item = (u32, u32)>) -> Result<
         used |= mask;
     }
     Ok(())
+}
+
+impl Table {
+    /// The source of a pixel input scalar that the vertex stage found, or
+    /// nothing if the input has no binding: the handedness sign, and a
+    /// derived value that is not from exactly one named member of the
+    /// instance.
+    pub fn mesh_source(&self, component: &Component) -> Option<MeshSource> {
+        match component {
+            Component::Mesh { attribute, component } => {
+                Some(MeshSource::Attribute { attribute: *attribute, component: *component })
+            }
+            Component::Constant(v) => Some(MeshSource::Constant(*v)),
+            Component::Handedness => None,
+            Component::Derived(from) => {
+                let mut names = from.iter().filter_map(|leaf| self.vertex_instance.get(leaf));
+                let name = names.next()?;
+                names.all(|other| other == name).then(|| MeshSource::Instance(name.clone()))
+            }
+        }
+    }
 }
 
 /// The tables that the crate ships, one for each family that has one.
