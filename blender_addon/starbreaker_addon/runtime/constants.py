@@ -157,6 +157,9 @@ PROP_IMAGE_STORED_VALUES = "starbreaker_stored_values"
 STORED_VALUES_IMAGE_SUFFIX = " (stored)"
 # On a package root: JSON report of the last material build (see ``translation_report``).
 PROP_TRANSLATION_REPORT = "starbreaker_translation_report"
+# On a package root: JSON, by material name: the palette finish parts that the material
+# reads and the package has no value for (see ``_report_missing_palette_finish``).
+PROP_PALETTE_FINISH_REPORT = "starbreaker_palette_finish_report"
 # ``SB To Principled Standard``: the index of refraction comes from the largest
 # channel of the reflectance colour (F0). These limits keep it finite (F0 = 1
 # has no index of refraction). Add-on choice, not game data.

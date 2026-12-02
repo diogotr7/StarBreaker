@@ -740,6 +740,7 @@ class BuildersMixin:
         if not translated:  # the translated builder arranges its own tree
             self._apply_material_node_layout(material)
         self._sweep_unreachable_nodes(material)
+        self._report_missing_palette_finish(material, palette)
 
         material[PROP_MATERIAL_SOURCE] = MATERIAL_BUILT_TRANSLATED if translated else MATERIAL_BUILT_HAND_PORT
         material[PROP_SHADER_FAMILY] = submaterial.shader_family

@@ -17,7 +17,7 @@ prefer a one-liner or a compact code block over prose.
   `bpy.ops.wm.open_mainfile(<package>/scene.blend)`, *then* `starbreaker_addon.register()`
   (opening a file drops it), then `package_ops.refresh_materials_for_package_root`.
 - Run the stub suite with `PYTHONUTF8=1` on Windows (fixtures are UTF-8).
-- `tests/test_translated_blender.py` and `test_wear_input_group.py` run headless Blender when
+- `tests/test_translated_blender.py`, `test_palette_group_blender.py` and `test_wear_input_group.py` run headless Blender when
   `BLENDER_BIN` names it (the first also finds `blender` on `PATH`). Clear `__pycache__` after
   an edit made in the same second as a test run: Python keeps the old bytecode.
 - Never key a cache by `id(record)` unless the cache keeps the record: a freed record gives its
