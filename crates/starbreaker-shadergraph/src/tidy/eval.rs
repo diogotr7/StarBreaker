@@ -85,6 +85,13 @@ fn scalar(kind: OpKind, args: &[f32]) -> Option<f32> {
         (Sin, &[a]) => a.sin(),
         (Cos, &[a]) => a.cos(),
         (Sign, &[a]) => if a > 0.0 { 1.0 } else if a < 0.0 { -1.0 } else { 0.0 },
+        // The sign of the dividend, as C `fmod`.
+        (Frem, &[a, b]) => if b == 0.0 { 0.0 } else { a % b },
+        (Exp, &[a]) => a.exp(),
+        (Log, &[a, base]) => {
+            let d = base.ln();
+            if a > 0.0 && base > 0.0 && d != 0.0 { a.ln() / d } else { 0.0 }
+        }
         (Compare, &[a, b, e]) => flag((a - b).abs() <= e.max(1e-5)),
         (Madd, &[a, b, c]) => a * b + c,
         (Clamp, &[x, low, high]) => x.max(low).min(high),

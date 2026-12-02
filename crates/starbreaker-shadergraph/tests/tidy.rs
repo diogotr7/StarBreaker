@@ -367,7 +367,7 @@ fn exp_and_the_natural_logarithm_are_one_node_each() {
     // A logarithm of a negative is not a number: the check sets such a trial aside.
     let logarithm = g.op(S::Log, &[y]);
     let (out, _) = run(&g, &Surface { smoothness: Some(logarithm), ..Surface::default() });
-    let log = out.ops.iter().find(|op| op.op == OpKind::Log).expect("a log operation");
+    let log = out.regions.iter().flat_map(|r| &r.ops).chain(&out.ops).find(|op| op.op == OpKind::Log).expect("a log operation");
     assert_eq!(log.args[1], Ref::Float(std::f64::consts::E as f32 as f64), "the base is e");
 }
 

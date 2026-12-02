@@ -445,6 +445,8 @@ impl<'a> Pass<'a> {
             S::Fma => Some(K::Madd),
             S::FLt => Some(K::Lt),
             S::FGt => Some(K::Gt),
+            S::FRem => Some(K::Frem),
+            S::Exp => Some(K::Exp),
             _ => None,
         };
         if let Some(kind) = same(op) {
@@ -453,6 +455,8 @@ impl<'a> Pass<'a> {
         Ok(match op {
             S::Neg => t.math(K::Mul, &[a[0], TRef::float(-1.0)]),
             S::Exp2 => t.math(K::Pow, &[TRef::float(2.0), a[0]]),
+            // The Logarithm node divides by the logarithm of its base.
+            S::Log => t.math(K::Log, &[a[0], TRef::float(std::f32::consts::E)]),
             S::FEq => t.math(K::Compare, &[a[0], a[1], TRef::float(0.0)]),
             other => return unsupported(format!("{other:?} has no node")),
         })

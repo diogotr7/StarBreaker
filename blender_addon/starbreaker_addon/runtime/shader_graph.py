@@ -1,4 +1,4 @@
-"""Shader graph contract v1: the add-on's reader and validator (bpy-free).
+"""Shader graph contract v2: the add-on's reader and validator (bpy-free).
 
 A graph file carries one translated shader variant from the exporter to the
 add-on. The format is specified in ``docs/shader-graph-contract.md``; the Rust
@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-CONTRACT_VERSION = 1
+CONTRACT_VERSION = 2
 
 ERROR_CODES = (
     "unknown_version",
@@ -65,8 +65,8 @@ def _fixed(args: str, result: str | dict[str, str]) -> tuple[tuple[str, ...], st
 #: Operation -> (operand types, result type or named results). ``call`` takes
 #: both from its region.
 OPERATIONS: dict[str, tuple[tuple[str, ...], str | dict[str, str]] | None] = {
-    **{name: _fixed("ff", FLOAT) for name in ("add", "sub", "mul", "div", "min", "max", "pow", "lt", "gt")},
-    **{name: _fixed("f", FLOAT) for name in ("sqrt", "abs", "floor", "fract", "sin", "cos", "sign")},
+    **{name: _fixed("ff", FLOAT) for name in ("add", "sub", "mul", "div", "min", "max", "pow", "lt", "gt", "frem", "log")},
+    **{name: _fixed("f", FLOAT) for name in ("sqrt", "abs", "floor", "fract", "sin", "cos", "sign", "exp")},
     **{name: _fixed("fff", FLOAT) for name in ("compare", "madd", "clamp", "mix", "smoothstep")},
     **{name: _fixed("vv", VECTOR) for name in ("vadd", "vsub", "vmul", "vdiv", "vmin", "vmax")},
     **{name: _fixed("v", VECTOR) for name in ("vabs", "vfloor", "vfract", "normalize")},

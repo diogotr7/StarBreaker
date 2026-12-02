@@ -115,7 +115,7 @@
   {
    "id": "frem",
    "op": "frem",
-   "args": [{"input": "A"}, {"input": "B"}]
+   "args": [{"input": "A"}, 0.5]
   },
   {
    "id": "exp",

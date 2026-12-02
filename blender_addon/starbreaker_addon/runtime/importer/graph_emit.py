@@ -38,6 +38,7 @@ _MATH = {
     "add": "ADD", "sub": "SUBTRACT", "mul": "MULTIPLY", "div": "DIVIDE", "min": "MINIMUM", "max": "MAXIMUM",
     "pow": "POWER", "lt": "LESS_THAN", "gt": "GREATER_THAN", "sqrt": "SQRT", "abs": "ABSOLUTE", "floor": "FLOOR",
     "fract": "FRACT", "sin": "SINE", "cos": "COSINE", "sign": "SIGN", "compare": "COMPARE", "madd": "MULTIPLY_ADD",
+    "frem": "MODULO", "exp": "EXPONENT", "log": "LOGARITHM",
 }
 _VECTOR_MATH = {
     "vadd": "ADD", "vsub": "SUBTRACT", "vmul": "MULTIPLY", "vdiv": "DIVIDE", "vmin": "MINIMUM", "vmax": "MAXIMUM",

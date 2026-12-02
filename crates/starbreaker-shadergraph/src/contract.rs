@@ -1,4 +1,4 @@
-//! Serde types of the shader graph contract, version 1.
+//! Serde types of the shader graph contract, version 2.
 //!
 //! [`ShaderGraph`] is one file: `inputs` ([`GraphInput`]), `regions`
 //! ([`Region`]), the top-level `ops` ([`Op`], operands are [`Ref`]) and the
@@ -10,7 +10,7 @@
 use serde::{Deserialize, Serialize};
 
 /// The contract version that this build reads and writes.
-pub const CONTRACT_VERSION: u32 = 1;
+pub const CONTRACT_VERSION: u32 = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -286,6 +286,7 @@ operations! {
     Min: [F, F] => F, Max: [F, F] => F, Pow: [F, F] => F, Lt: [F, F] => F, Gt: [F, F] => F,
     Sqrt: [F] => F, Abs: [F] => F, Floor: [F] => F, Fract: [F] => F,
     Sin: [F] => F, Cos: [F] => F, Sign: [F] => F,
+    Frem: [F, F] => F, Exp: [F] => F, Log: [F, F] => F,
     Compare: [F, F, F] => F, Madd: [F, F, F] => F, Clamp: [F, F, F] => F,
     Mix: [F, F, F] => F, Smoothstep: [F, F, F] => F,
     Vadd: [V, V] => V, Vsub: [V, V] => V, Vmul: [V, V] => V, Vdiv: [V, V] => V,
