@@ -393,6 +393,23 @@ mod tests {
         assert_eq!(g.const_bits(cut), None);
     }
 
+    /// The step of a parallax search is `direction * depth / (z * steps)`.
+    /// With a depth of 0 each step reads the texture at the same place.
+    #[test]
+    fn zero_divided_by_a_value_is_zero() {
+        let mut g = Graph::new();
+        let (x, z) = (g.leaf(Kind::F, "x"), g.leaf(Kind::F, "z"));
+        let zero = g.float(0.0);
+        let step = g.op(ScalarOp::Mul, &[x, zero]);
+        let step = g.op(ScalarOp::Div, &[step, z]);
+        assert_eq!(g.const_bits(step), Some(0));
+        let uv = g.leaf(Kind::F, "uv");
+        assert_eq!(g.op(ScalarOp::Sub, &[uv, step]), uv);
+        // A value divided by 0 is not folded.
+        let other = g.op(ScalarOp::Div, &[x, zero]);
+        assert_eq!(g.const_bits(other), None);
+    }
+
     #[test]
     fn equal_nodes_are_shared_and_constants_fold() {
         let mut g = Graph::new();
