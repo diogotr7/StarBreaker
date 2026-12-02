@@ -12,6 +12,7 @@
 //!
 //! The translation itself is in the crate `starbreaker-shadergraph`.
 
+pub(crate) mod record;
 pub(crate) mod select;
 pub(crate) mod textures;
 pub(crate) mod values;
