@@ -87,6 +87,7 @@ impl Inputs for RandomInputs {
             TexMode::Auto => 0.0,
             TexMode::Lod => 0.37,
             TexMode::Bias => 0.71,
+            TexMode::Fetch => 0.53,
         };
         let mut s = mode + 0.19 * extra.unwrap_or(0.0);
         for (i, c) in coords.iter().enumerate() {

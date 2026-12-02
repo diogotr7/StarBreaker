@@ -2,17 +2,19 @@
 //!
 //! `Translator::exec` turns one instruction into graph nodes. A vector or a
 //! matrix is a list of scalars (matrices column by column). A load of a
-//! uniform or a stage input becomes named leaves; a texture read keeps its
-//! coordinates and its level or bias, and drops explicit gradients. An
-//! instruction that is not in the tables here is refused with
-//! [`Error::Unsupported`].
+//! uniform or a stage input becomes named leaves. A load or a store of a
+//! function variable or an output goes to the memory of the path
+//! (`memory.rs`). The GLSL.std.450 set is in `library.rs`, the image
+//! instructions are in `image.rs`. An instruction that is not in these tables
+//! is refused with [`Error::Unsupported`].
 
 use std::rc::Rc;
 
-use rspirv::spirv::{GlslStd450Op as Gl, ImageOperands, Op as SpvOp};
+use rspirv::spirv::Op as SpvOp;
 
 use crate::Error;
-use crate::graph::{Deriv, Kind, NodeId, ScalarOp, TexMode, TexRead};
+use crate::graph::{Deriv, Kind, NodeId, ScalarOp};
+use crate::memory::{Mem, MemPtr};
 use crate::module::{COMPONENTS, Const, Inst, Type};
 use crate::translate::{Env, Pointer, Translator, Val};
 
@@ -23,6 +25,10 @@ fn binary(op: SpvOp) -> Option<ScalarOp> {
         SpvOp::FSub => Sub,
         SpvOp::FMul => Mul,
         SpvOp::FDiv => Div,
+        SpvOp::FRem => FRem,
+        SpvOp::SDiv => SDiv,
+        SpvOp::SRem => SRem,
+        SpvOp::UMod => UMod,
         SpvOp::IAdd => IAdd,
         SpvOp::ISub => ISub,
         SpvOp::IMul => IMul,
@@ -68,35 +74,11 @@ fn unary(op: SpvOp) -> Option<ScalarOp> {
     })
 }
 
-/// A component-wise operation of the GLSL.std.450 set.
-fn glsl(op: Gl) -> Option<ScalarOp> {
-    use ScalarOp::*;
-    Some(match op {
-        Gl::FAbs => Abs,
-        Gl::Sqrt => Sqrt,
-        Gl::Floor => Floor,
-        Gl::Fract => Fract,
-        Gl::Sin => Sin,
-        Gl::Cos => Cos,
-        Gl::Exp2 => Exp2,
-        Gl::Log2 => Log2,
-        Gl::FSign => Sign,
-        Gl::FMax | Gl::NMax => Max,
-        Gl::FMin | Gl::NMin => Min,
-        Gl::Pow => Pow,
-        Gl::FMix => Mix,
-        Gl::FClamp | Gl::NClamp => Clamp,
-        Gl::SmoothStep => SmoothStep,
-        Gl::Fma => Fma,
-        _ => return None,
-    })
-}
-
-fn unsupported<T>(what: impl std::fmt::Display) -> Result<T, Error> {
+pub(crate) fn unsupported<T>(what: impl std::fmt::Display) -> Result<T, Error> {
     Err(Error::Unsupported(what.to_string()))
 }
 
-type Scalars = Rc<[NodeId]>;
+pub(crate) type Scalars = Rc<[NodeId]>;
 
 impl Translator<'_> {
     /// The scalars of a constant.
@@ -232,7 +214,7 @@ impl Translator<'_> {
         out.ok_or_else(|| Error::Malformed("array of length 0".into()))
     }
 
-    fn dot(&mut self, x: &[NodeId], y: &[NodeId]) -> NodeId {
+    pub(crate) fn dot(&mut self, x: &[NodeId], y: &[NodeId]) -> NodeId {
         let mut r = self.g.op(ScalarOp::Mul, &[x[0], y[0]]);
         for (&p, &q) in x[1..].iter().zip(&y[1..]) {
             let pq = self.g.op(ScalarOp::Mul, &[p, q]);
@@ -242,7 +224,7 @@ impl Translator<'_> {
     }
 
     /// Apply `op` to each component of operands of the same length.
-    fn map(&mut self, op: ScalarOp, v: &[Scalars]) -> Result<Vec<NodeId>, Error> {
+    pub(crate) fn map(&mut self, op: ScalarOp, v: &[Scalars]) -> Result<Vec<NodeId>, Error> {
         if v.iter().any(|x| x.len() != v[0].len()) {
             return Err(Error::Malformed(format!("{op:?}: operands of different sizes")));
         }
@@ -252,74 +234,16 @@ impl Translator<'_> {
         }).collect())
     }
 
-    fn glsl(&mut self, code: u32, v: &[Scalars]) -> Result<Vec<NodeId>, Error> {
-        let Some(op) = Gl::from_u32(code) else { return unsupported(format!("GLSL.std.450 {code}")) };
-        if let Some(o) = glsl(op) {
-            return self.map(o, v);
+    /// Rows and columns of the matrix value `id`.
+    fn shape(&self, id: u32) -> Result<(usize, usize), Error> {
+        match self.m.ty(self.m.type_of(id)?)? {
+            Type::Matrix { column, count } => Ok((self.m.flat_len(*column)?, *count as usize)),
+            t => Err(Error::Malformed(format!("%{id} is not a matrix: {t:?}"))),
         }
-        let x = &v[0];
-        Ok(match op {
-            Gl::Normalize => {
-                let d = self.dot(x, x);
-                let len = self.g.op(ScalarOp::Sqrt, &[d]);
-                x.iter().map(|&c| self.g.op(ScalarOp::Div, &[c, len])).collect()
-            }
-            Gl::InverseSqrt => {
-                let one = self.g.float(1.0);
-                x.iter().map(|&c| {
-                    let root = self.g.op(ScalarOp::Sqrt, &[c]);
-                    self.g.op(ScalarOp::Div, &[one, root])
-                }).collect()
-            }
-            Gl::Length => {
-                let d = self.dot(x, x);
-                vec![self.g.op(ScalarOp::Sqrt, &[d])]
-            }
-            Gl::Distance => {
-                let d = self.map(ScalarOp::Sub, v)?;
-                let dd = self.dot(&d, &d);
-                vec![self.g.op(ScalarOp::Sqrt, &[dd])]
-            }
-            Gl::Cross => {
-                let y = &v[1];
-                [(1, 2), (2, 0), (0, 1)].iter().map(|&(i, j)| {
-                    let l = self.g.op(ScalarOp::Mul, &[x[i], y[j]]);
-                    let r = self.g.op(ScalarOp::Mul, &[x[j], y[i]]);
-                    self.g.op(ScalarOp::Sub, &[l, r])
-                }).collect()
-            }
-            Gl::UnpackHalf2x16 => {
-                let sixteen = self.g.int(16);
-                let high = self.g.op(ScalarOp::Shr, &[x[0], sixteen]);
-                vec![self.g.op(ScalarOp::Half, &[x[0]]), self.g.op(ScalarOp::Half, &[high])]
-            }
-            op => return unsupported(format!("GLSL.std.450 {op:?}")),
-        })
     }
 
-    fn sample(&mut self, env: &Env, a: &[u32]) -> Result<Vec<NodeId>, Error> {
-        let Val::Sampled(image, sampler) = self.val(env, a[0])? else {
-            return Err(Error::Malformed("sample of a value that is not a sampled image".into()));
-        };
-        let coords = self.scalars(env, a[1])?;
-        let operands = ImageOperands::from_bits_retain(a.get(2).copied().unwrap_or(0));
-        // Explicit gradients are dropped: the renderer selects the detail level.
-        let (mode, extra) = if operands == ImageOperands::LOD {
-            (TexMode::Lod, Some(self.scalar(env, a[3])?))
-        } else if operands == ImageOperands::BIAS {
-            (TexMode::Bias, Some(self.scalar(env, a[3])?))
-        } else if operands.is_empty() || operands == ImageOperands::GRAD {
-            (TexMode::Auto, None)
-        } else {
-            return unsupported(format!("image operands {operands:?}"));
-        };
-        let read = TexRead { image: image.to_string(), sampler: sampler.to_string(), mode, coords: coords.len() as u8 };
-        let t = self.g.tex(read, &coords, extra);
-        Ok((0..4).map(|c| self.g.tex_channel(t, c)).collect())
-    }
-
-    /// Execute one instruction of a block body.
-    pub(crate) fn exec(&mut self, env: &Env, ins: &Inst) -> Result<(), Error> {
+    /// Execute one instruction of a block body. `mem` is the memory of the path.
+    pub(crate) fn exec(&mut self, env: &Env, mem: &mut Mem, ins: &Inst) -> Result<(), Error> {
         let a = &ins.args;
         let r: Vec<NodeId> = match ins.op {
             op if binary(op).is_some() => {
@@ -338,15 +262,29 @@ impl Translator<'_> {
             }
             SpvOp::Load => match self.val(env, a[0])? {
                 Val::Ptr(p) => self.load(p.ty, &p.path, &p.dynamic)?,
+                Val::Mem(p) => self.mem_load(mem, &p)?,
                 Val::Resource(name) => return self.set(env, ins.id, Val::Resource(name)),
                 other => return unsupported(format!("load from {other:?}")),
             },
             SpvOp::AccessChain | SpvOp::InBoundsAccessChain => {
-                let Val::Ptr(base) = self.val(env, a[0])? else {
-                    return unsupported("access chain into a variable that is not input data");
+                let p = match self.val(env, a[0])? {
+                    Val::Ptr(base) => Val::Ptr(Rc::new(self.access(env, &base, &a[1..])?)),
+                    Val::Mem(base) => Val::Mem(Rc::new(self.mem_access(env, &base, &a[1..])?)),
+                    other => return unsupported(format!("access chain into {other:?}")),
                 };
-                let p = self.access(env, &base, &a[1..])?;
-                return self.set(env, ins.id, Val::Ptr(Rc::new(p)));
+                return self.set(env, ins.id, p);
+            }
+            SpvOp::Variable => {
+                let Type::Pointer { pointee, .. } = *self.m.ty(ins.ty)? else {
+                    return Err(Error::Malformed(format!("variable %{} has no pointer type", ins.id)));
+                };
+                let start = match a.first() {
+                    Some(&initializer) => self.scalars(env, initializer)?,
+                    None => self.zeros(pointee)?,
+                };
+                Rc::make_mut(mem).insert(ins.id, start);
+                let p = MemPtr { var: ins.id, ty: pointee, off: 0, dynamic: Vec::new() };
+                return self.set(env, ins.id, Val::Mem(Rc::new(p)));
             }
             SpvOp::CopyObject | SpvOp::CopyLogical => self.scalars(env, a[0])?.to_vec(),
             SpvOp::CompositeExtract => {
@@ -381,7 +319,7 @@ impl Translator<'_> {
                 let undefined = self.g.float(0.0);
                 a[2..].iter().map(|&i| both.get(i as usize).copied().unwrap_or(undefined)).collect()
             }
-            SpvOp::VectorTimesScalar => {
+            SpvOp::VectorTimesScalar | SpvOp::MatrixTimesScalar => {
                 let s = self.scalar(env, a[1])?;
                 self.scalars(env, a[0])?.iter().map(|&x| self.g.op(ScalarOp::Mul, &[x, s])).collect()
             }
@@ -402,6 +340,24 @@ impl Translator<'_> {
                     let r: Vec<NodeId> = (0..v.len()).map(|c| mat[c * rows + row]).collect();
                     self.dot(&r, &v)
                 }).collect()
+            }
+            SpvOp::MatrixTimesMatrix => {
+                // L * R: each column of R through L
+                let (left, right) = (self.scalars(env, a[0])?, self.scalars(env, a[1])?);
+                let (rows, columns) = self.shape(a[0])?;
+                let mut out = Vec::new();
+                for column in right.chunks(columns) {
+                    for row in 0..rows {
+                        let r: Vec<NodeId> = (0..columns).map(|c| left[c * rows + row]).collect();
+                        out.push(self.dot(&r, column));
+                    }
+                }
+                out
+            }
+            SpvOp::Transpose => {
+                let (rows, columns) = self.shape(a[0])?;
+                let x = self.scalars(env, a[0])?;
+                (0..rows).flat_map(|r| (0..columns).map(move |c| c * rows + r)).map(|i| x[i]).collect()
             }
             SpvOp::Select => {
                 let (c, x, y) = (self.scalars(env, a[0])?, self.scalars(env, a[1])?, self.scalars(env, a[2])?);
@@ -429,6 +385,8 @@ impl Translator<'_> {
                 return self.set(env, ins.id, Val::Sampled(image, sampler));
             }
             SpvOp::ImageSampleImplicitLod | SpvOp::ImageSampleExplicitLod => self.sample(env, a)?,
+            SpvOp::ImageFetch => self.fetch(env, ins)?,
+            SpvOp::ImageQuerySizeLod => self.size(env, ins)?,
             SpvOp::ExtInst => {
                 if !self.m.is_glsl_set(a[0]) {
                     return unsupported("extended instruction set that is not GLSL.std.450");
@@ -440,14 +398,11 @@ impl Translator<'_> {
                 self.glsl(a[1], &v)?
             }
             SpvOp::Store => {
-                let Val::Out(name) = self.val(env, a[0])? else {
-                    return unsupported("store to a variable that is not a stage output");
+                let Val::Mem(p) = self.val(env, a[0])? else {
+                    return unsupported("store to a variable that is not a function variable or a stage output");
                 };
-                let value = self.scalars(env, a[1])?.to_vec();
-                if self.outputs.insert(name.to_string(), value).is_some() {
-                    return unsupported(format!("second store to output {name}"));
-                }
-                return Ok(());
+                let value = self.scalars(env, a[1])?;
+                return self.mem_store(mem, &p, &value);
             }
             op => return unsupported(format!("{op:?}")),
         };

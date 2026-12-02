@@ -36,10 +36,12 @@
 //! - [`graph`]: the scalar graph, with sharing, folding and evaluation.
 //! - [`fold`]: the scalar operation set and its arithmetic on constants.
 //! - [`mod@translate`]: SPIR-V to graph. Branches become selects, loops are
-//!   unrolled, `OpKill` becomes a discard condition. (`exec` holds the
-//!   instructions.)
+//!   unrolled, `OpKill` becomes a discard condition. (`exec`, `library` and
+//!   `image` hold the instructions, `memory` the function variables and the
+//!   outputs.)
 //! - [`interp`]: a reference interpreter with real control flow and its own
-//!   arithmetic, on the values of [`value`].
+//!   arithmetic, on the values of [`value`]. (`interp/library.rs` holds its
+//!   GLSL.std.450 and image instructions.)
 //! - [`difftest`]: translator against interpreter on pseudo-random inputs.
 //! - [`tidy`]: the scalar graph to a contract [`ShaderGraph`]: vector
 //!   operations, named regions, and the surface values before the G-buffer
@@ -50,7 +52,10 @@ pub mod difftest;
 mod exec;
 pub mod fold;
 pub mod graph;
+mod image;
 pub mod interp;
+mod library;
+mod memory;
 pub mod module;
 pub mod tidy;
 pub mod translate;
