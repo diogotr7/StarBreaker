@@ -136,7 +136,7 @@ fn the_shader_with_the_nearest_flags_and_no_runtime_flag_is_chosen() {
 // ---- textures ----------------------------------------------------------------
 
 use starbreaker_shadergraph::binding::Table;
-use starbreaker_shadergraph::emit::Channel;
+use starbreaker_shadergraph::reads::Channel;
 use starbreaker_shadergraph::{Encoding, InputClass};
 
 use super::textures::{DdsInfo, material_textures, volume_atlas};
@@ -283,7 +283,7 @@ fn a_volume_texture_becomes_an_atlas_of_its_slices() {
 use starbreaker_shadergraph::PalettePart;
 use starbreaker_shadergraph::variant::{Live, LiveClass, LiveValue};
 
-use super::record::{Index, IndexEntry, Report, input_values, request_hash};
+use super::record::{GraphStats, Index, IndexEntry, Report, input_values, request_hash};
 
 fn live(name: &str, component: Option<u8>, class: LiveClass, value: Option<f32>) -> (String, LiveValue) {
     let live = Live { name: name.to_owned(), component, class, foldable: true };
@@ -344,10 +344,29 @@ fn the_report_counts_each_family_and_lists_each_reason() {
     report.refused("HardSurface", "hull.mtl: Glow", "texture without a file: X", false);
     report.refused("Illum", "hull.mtl: Trim", "no binding table for the family Illum", false);
     report.refused("Illum", "hull.mtl: Decal", "no binding table for the family Illum", true);
-    report.graphs_translated = 2;
+    let stats = |tidy_nodes: usize, before_encode: [bool; 3]| GraphStats {
+        scalar_nodes: 300,
+        tidy_nodes,
+        regions: 4,
+        texture_reads: 3,
+        volume_textures: 1,
+        inputs: 9,
+        before_encode,
+        compared: 40,
+        set_aside: 2,
+        worst_error: 2.5e-4,
+    };
+    report.graph("HardSurface", "key 1", stats(120, [true, true, false]));
+    report.graph("HardSurface", "key 2", stats(180, [true, false, false]));
     let json = report.to_json();
-    assert_eq!(json["version"], 2);
+    assert_eq!(json["version"], 3);
     assert_eq!(json["graphs_translated"], 2);
+    // Each graph file that this export wrote, with its size and its proof.
+    let graph = &json["families"]["HardSurface"]["graphs"]["key 2"];
+    assert_eq!((graph["scalar_nodes"].as_u64(), graph["tidy_nodes"].as_u64()), (Some(300), Some(180)));
+    assert_eq!(graph["before_encode"], serde_json::json!([true, false, false]));
+    assert_eq!((graph["compared"].as_u64(), graph["set_aside"].as_u64()), (Some(40), Some(2)));
+    assert_eq!(json["families"]["Illum"]["graphs"], serde_json::json!({}));
     let hard = &json["families"]["HardSurface"];
     assert_eq!((hard["materials"].as_u64(), hard["translated"].as_u64()), (Some(4), Some(3)));
     assert_eq!((hard["variants"].as_u64(), hard["from_cache"].as_u64()), (Some(2), Some(1)));
@@ -365,4 +384,6 @@ fn the_report_counts_each_family_and_lists_each_reason() {
     assert!(lines.iter().any(|l| l.contains("HardSurface") && l.contains("3 of 4")), "{lines:?}");
     assert!(lines.iter().any(|l| l.contains("HardSurface") && l.contains("2 materials") && l.contains("assumed")), "{lines:?}");
     assert_eq!(json["families"]["Illum"]["assumed_values"]["materials"], 0);
+    let proof = lines.iter().find(|l| l.contains("equal to their scalar graph")).expect("a line for the new graphs");
+    assert!(proof.contains("2 new graphs") && proof.contains("tidy 180") && proof.contains("albedo 2, normal 1, reflectance 0"), "{proof}");
 }

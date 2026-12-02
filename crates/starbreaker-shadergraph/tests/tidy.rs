@@ -7,7 +7,7 @@ use std::collections::HashMap;
 
 use starbreaker_shadergraph::graph::{Deriv, Graph, Kind, NodeId, ScalarOp as S, TexMode, TexRead};
 use starbreaker_shadergraph::tidy::check::{Report, check};
-use starbreaker_shadergraph::tidy::surface::{Form, Targets, standard};
+use starbreaker_shadergraph::tidy::surface::{Form, Targets, decode, lighting_models, standard};
 use starbreaker_shadergraph::tidy::{Bindings, LeafBinding, Meta, Surface, TextureBinding, tidy};
 use starbreaker_shadergraph::{
     Encoding, Error, GraphInput, InputClass, LightingType, MeshAttribute, OpKind, Ref, ShaderGraph, Source, ValueType, validate,
@@ -472,4 +472,94 @@ fn a_component_that_is_an_operand_of_its_own_vector_does_not_loop() {
     let b = g.op(S::Add, &[a, quarter]);
     let (out, _) = run(&g, &Surface { albedo: Some([a, b, a]), ..Surface::default() });
     assert!(n(&census(&out), OpKind::Add) + n(&census(&out), OpKind::Vadd) > 0);
+}
+
+#[test]
+fn the_surface_is_decoded_from_the_three_targets() {
+    // Encode a known surface the way a G-buffer shader does, as constants.
+    let albedo = [0.25f32, 0.5, 1.0];
+    let normal = [0.0f32, 0.6, 0.8];
+    let (smoothness, reflect) = (0.75f32, [0.04f32, 0.09, 0.16]);
+    let root: Vec<f32> = reflect.iter().map(|c| c.sqrt()).collect();
+    let y = 0.299 * root[0] + 0.587 * root[1] + 0.114 * root[2];
+    let cb = -0.1687 * root[0] - 0.3312 * root[1] + 0.5 * root[2];
+    let cr = 0.5 * root[0] - 0.4186 * root[1] - 0.0813 * root[2];
+    let mid = 127.0 / 255.0;
+    let model = 3.0 / 255.0;
+    let targets = [
+        normal[0] * 0.5 + 0.5, normal[1] * 0.5 + 0.5, normal[2] * 0.5 + 0.5, model,
+        albedo[0].sqrt(), albedo[1].sqrt(), albedo[2].sqrt(), 0.0,
+        smoothness, y, cb * mid + mid, cr * mid + mid,
+    ];
+    let mut g = Graph::new();
+    let mut roots: Vec<NodeId> = targets.iter().map(|v| g.float(*v)).collect();
+    roots.push(g.boolean(false));
+    let targets = Targets::from_roots(&roots).unwrap();
+    let s = decode(&mut g, &targets);
+    let value = |n: NodeId| f32::from_bits(g.const_bits(n).expect("a constant"));
+    let near = |got: [NodeId; 3], want: [f32; 3]| {
+        for (n, w) in got.iter().zip(want) {
+            assert!((value(*n) - w).abs() < 2e-3, "{} {w}", value(*n));
+        }
+    };
+    near(s.albedo.unwrap(), albedo);
+    near(s.normal.unwrap(), normal);
+    near(s.reflectance.unwrap(), reflect);
+    assert_eq!(value(s.smoothness.unwrap()), smoothness);
+    assert_eq!(lighting_models(&g, targets.normal[3]), Some(vec![3]));
+    assert_eq!(g.const_bits(s.discard.unwrap()), Some(0));
+    // A G-buffer shader has 13 roots.
+    assert!(Targets::from_roots(&roots[..12]).is_err());
+}
+
+/// A shader can select the lighting model for each pixel: all the numbers
+/// that the selection can give are the result.
+#[test]
+fn the_lighting_model_can_be_a_selection_between_constants() {
+    let mut g = Graph::new();
+    let x = g.leaf(Kind::F, "p.a");
+    let quarter = g.float(0.25);
+    let shiny = g.op(S::FGt, &[x, quarter]);
+    // Model 3 with geometry type 1 in the bits above it, or model 0.
+    let (metal, plain) = (g.float((3 + 16) as f32 / 255.0), g.float(0.0));
+    let model = g.select(shiny, metal, plain);
+    let zero = g.float(0.0);
+    let mut roots = vec![zero; 13];
+    roots[3] = model;
+    roots[12] = g.boolean(false);
+    assert_eq!(lighting_models(&g, Targets::from_roots(&roots).unwrap().normal[3]), Some(vec![0, 3]));
+
+    // A number that is computed is not known.
+    roots[3] = g.op(S::Mul, &[x, quarter]);
+    assert_eq!(lighting_models(&g, Targets::from_roots(&roots).unwrap().normal[3]), None);
+}
+
+#[test]
+fn a_shader_that_never_discards_has_no_discard_value() {
+    let mut g = Graph::new();
+    let (albedo, normal, smoothness, reflectance) = plain_surface(&mut g);
+    let targets = encode(&mut g, albedo, normal, smoothness, reflectance, [0.299, 0.587, 0.114]);
+    assert_eq!(g.const_bits(targets.discard), Some(0));
+    let (surface, _) = standard(&mut g, &targets);
+    assert_eq!(surface.discard, None);
+    let (graph, report) = run(&g, &surface);
+    assert!(graph.outputs.discard.is_none());
+    assert!(report.equal(), "{report:?}");
+
+    // A condition stays.
+    let [amount] = floats(&mut g, ["amount"]);
+    let quarter = g.float(0.25);
+    let cut = g.op(S::FLt, &[amount, quarter]);
+    let (surface, _) = standard(&mut g, &Targets { discard: cut, ..targets });
+    assert_eq!(surface.discard, Some(cut));
+}
+
+#[test]
+fn a_surface_moves_to_another_graph_by_its_roots() {
+    let surface = Surface { albedo: Some([4, 5, 6]), smoothness: Some(7), discard: Some(8), ..Surface::default() };
+    assert_eq!(surface.roots(), vec![4, 5, 6, 7, 8]);
+    let moved = surface.with_roots(&[10, 11, 12, 13, 14]).unwrap();
+    assert_eq!(moved, Surface { albedo: Some([10, 11, 12]), smoothness: Some(13), discard: Some(14), ..Surface::default() });
+    assert!(surface.with_roots(&[10, 11, 12, 13]).is_err());
+    assert!(surface.with_roots(&[10, 11, 12, 13, 14, 15]).is_err());
 }
