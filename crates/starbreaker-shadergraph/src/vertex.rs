@@ -24,8 +24,8 @@
 //!   one instance in its first state.
 //!
 //! Only the vertex shaders of a static mesh are probed: the six streams
-//! above, no texture read and no storage buffer. A skinned or deformed mesh
-//! has more streams.
+//! above, no texture and no storage buffer. A skinned or deformed mesh has
+//! more streams, or reads its shape from a texture or a buffer.
 
 use std::collections::BTreeMap;
 
@@ -33,7 +33,7 @@ use rspirv::spirv::StorageClass;
 
 use crate::contract::MeshAttribute;
 use crate::graph::{Graph, Inputs, Kind, NodeId, Op, TexRead};
-use crate::module::Module;
+use crate::module::{Module, Type};
 use crate::translate::translate;
 use crate::Error;
 
@@ -262,7 +262,6 @@ fn name(values: &[f32], probes: &[Probe]) -> Option<Component> {
 /// static mesh (see the module text).
 pub fn classify(module: &Module) -> Result<Option<VertexLayout>, Error> {
     let mut streams = Vec::new();
-    let mut buffers = Vec::new();
     let mut locations = BTreeMap::new();
     for (&id, var) in &module.vars {
         let name = module.var_name(id);
@@ -274,7 +273,10 @@ pub fn classify(module: &Module) -> Result<Option<VertexLayout>, Error> {
             (StorageClass::Output, Some(location)) => {
                 locations.insert(name, location);
             }
-            (StorageClass::StorageBuffer, _) => buffers.push(name),
+            (StorageClass::StorageBuffer, _) => return Ok(None),
+            _ if matches!(module.ty(var.pointee)?, Type::Image { .. } | Type::Sampler | Type::SampledImage) => {
+                return Ok(None);
+            }
             _ => {}
         }
     }
@@ -283,14 +285,6 @@ pub fn classify(module: &Module) -> Result<Option<VertexLayout>, Error> {
     let outputs: Vec<(u32, &Vec<NodeId>)> =
         t.outputs.iter().filter_map(|(name, scalars)| Some((*locations.get(name)?, scalars))).collect();
     let roots: Vec<NodeId> = outputs.iter().flat_map(|(_, scalars)| scalars.iter().copied()).collect();
-    for n in graph.live(&roots) {
-        let in_buffer = |leaf: &str| {
-            buffers.iter().any(|b| leaf.strip_prefix(b.as_str()).is_some_and(|rest| rest.starts_with(['.', '['])))
-        };
-        if matches!(graph.node(n).op, Op::Tex(_)) || leaf_name(graph, n).is_some_and(in_buffer) {
-            return Ok(None);
-        }
-    }
     let probes = probes();
     let runs: Vec<Vec<u32>> =
         probes.iter().map(|probe| graph.evaluate(&roots, &mut ProbeInputs { probe, streams: &streams })).collect();

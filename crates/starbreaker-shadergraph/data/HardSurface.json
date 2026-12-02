@@ -92,6 +92,9 @@
   "instance_floats": {
     "Instance Dirt": 0.0
   },
+  "vertex_instance": {
+    "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.dirtAmountSH": "Instance Dirt"
+  },
   "instance_textures": {
     "DamageMapTex": [0.0, 0.0, 0.0, 0.0]
   },

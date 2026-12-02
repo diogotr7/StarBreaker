@@ -202,6 +202,11 @@ impl Table {
         for (word, fields) in &table.palette.words {
             check_fields(word, fields.iter().map(|f| (f.shift, f.width)))?;
         }
+        for (member, name) in &table.vertex_instance {
+            if !table.instance_floats.contains_key(name) {
+                return Err(format!("{member}: the instance value {name} has no value in instance_floats"));
+            }
+        }
         for (word, rule) in &table.instance_words {
             check_fields(word, rule.fields.iter().map(|f| (f.shift, f.width)))?;
         }
