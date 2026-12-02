@@ -381,7 +381,7 @@ mod tests {
 
     fn build(regions: &str, ops: &str, outputs: &str) -> ShaderGraph {
         let text = format!(
-            r#"{{"contract_version": 1, "source": {{"spirv_hash": "t", "translator_version": "t"}},
+            r#"{{"contract_version": 2, "source": {{"spirv_hash": "t", "translator_version": "t"}},
             "family": "Test", "variant_key": "t", "inputs": {INPUTS}, "regions": {regions},
             "ops": {ops}, "outputs": {{"lighting_type": "standard", {outputs}}}}}"#
         );
@@ -429,6 +429,18 @@ mod tests {
             ("sign", &[-3.0], -1.0),
             ("sign", &[0.0], 0.0),
             ("sign", &[3.0], 1.0),
+            ("frem", &[7.5, 2.0], 1.5),
+            ("frem", &[-7.5, 2.0], -1.5),
+            ("frem", &[7.5, -2.0], 1.5),
+            ("frem", &[-7.5, -2.0], -1.5),
+            ("frem", &[1.0, 0.0], 0.0),
+            ("exp", &[0.0], 1.0),
+            ("exp", &[-1.0], (-1.0f32).exp()),
+            ("log", &[8.0, 2.0], 3.0),
+            ("log", &[0.0, 2.0], 0.0),
+            ("log", &[-1.0, 2.0], 0.0),
+            ("log", &[2.0, -1.0], 0.0),
+            ("log", &[2.0, 1.0], 0.0),
             ("compare", &[1.0, 1.0, 0.0], 1.0),
             ("compare", &[1.0, 1.5, 0.1], 0.0),
             ("compare", &[1.0, 1.5, 0.5], 1.0),

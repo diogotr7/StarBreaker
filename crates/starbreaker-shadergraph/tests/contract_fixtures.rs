@@ -16,7 +16,7 @@ use starbreaker_shadergraph::{
 };
 
 fn fixtures() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/contract_v1")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/contract_v2")
 }
 
 fn read_json(path: &Path) -> Value {

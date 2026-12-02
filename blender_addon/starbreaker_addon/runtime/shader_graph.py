@@ -3,7 +3,7 @@
 A graph file carries one translated shader variant from the exporter to the
 add-on. The format is specified in ``docs/shader-graph-contract.md``; the Rust
 side is ``crates/starbreaker-shadergraph``. Both sides run the fixtures in
-``crates/starbreaker-shadergraph/tests/fixtures/contract_v1`` and must give the
+``crates/starbreaker-shadergraph/tests/fixtures/contract_v2`` and must give the
 same refusal code for the same defect.
 
 ``load_graph`` / ``parse_graph_text`` / ``parse_graph`` return a

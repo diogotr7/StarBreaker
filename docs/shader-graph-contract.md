@@ -11,7 +11,7 @@ This document is the format. Version: **1**.
 |---|---|
 | Rust types, reader, validator | `crates/starbreaker-shadergraph` |
 | Add-on reader, validator (no `bpy`) | `blender_addon/starbreaker_addon/runtime/shader_graph.py` |
-| Fixtures that both sides run | `crates/starbreaker-shadergraph/tests/fixtures/contract_v1` |
+| Fixtures that both sides run | `crates/starbreaker-shadergraph/tests/fixtures/contract_v2` |
 
 Version 1 is the file format and its validation. No exporter code writes a
 graph yet. The add-on makes nodes from a graph: see

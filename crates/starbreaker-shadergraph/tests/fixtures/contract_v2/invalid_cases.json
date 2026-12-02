@@ -1,5 +1,6 @@
 [
- {"name": "unknown_version__2", "code": "unknown_version", "path": ["contract_version"], "set": 2},
+ {"name": "unknown_version__3", "code": "unknown_version", "path": ["contract_version"], "set": 3},
+ {"name": "unknown_version__1", "code": "unknown_version", "path": ["contract_version"], "set": 1},
  {"name": "unknown_version__0", "code": "unknown_version", "path": ["contract_version"], "set": 0},
  {"name": "unknown_version__other_shape", "code": "unknown_version", "document": {"contract_version": 7, "nodes": []}},
  {"name": "malformed__not_an_object", "code": "malformed", "document": [1]},
