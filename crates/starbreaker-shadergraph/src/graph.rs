@@ -252,6 +252,9 @@ impl Graph {
             Add | Sub if fc(1) == Some(0.0) => return a[0],
             Sub if fc(0) == Some(0.0) => return self.op(Neg, &[a[1]]),
             Div | Pow if fc(1) == Some(1.0) => return a[0],
+            // As for a product with 0: the other operand is taken as a
+            // finite number that is not 0.
+            Div if fc(0) == Some(0.0) => return self.float(0.0),
             Mix if fc(2) == Some(0.0) => return a[0],
             Mix if fc(2) == Some(1.0) => return a[1],
             LAnd | LOr if a[0] == a[1] => return a[0],
