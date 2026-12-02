@@ -141,8 +141,9 @@
   },
   "material_textures": {
     "MacroAOMap": {"slot": "TexSlot1"},
-    "IridescenceTex": {"slot": "TexSlot10"},
-    "EmissiveMap": {"slot": "TexSlot14"}
+    "IridescenceTex": {"slot": "TexSlot10", "absent": {"channels": [0.25, 0.25, 0.25, 1.0], "assumed": "assumed: 0.25, the value for which the shader's iridescence tint is 1, so the reflectance does not change. The hand-made shader makes no ramp for a material with no gradient image: blender_addon/starbreaker_addon/runtime/importer/layers.py:517 (no ramp colour), and the ramp weight then stays 0: blender_addon/starbreaker_addon/runtime/importer/builders.py:1709."}},
+    "EmissiveMap": {"slot": "TexSlot14"},
+    "EmissiveArrayMap": {"slot": "TexSlot15", "absent": {"channels": [1.0, 1.0, 1.0, 1.0], "assumed": "assumed: white, the glow colour is then the emissive map and the emissive colour only. The hand-made shader reads the emissive map alone and no array: blender_addon/starbreaker_addon/runtime/importer/builders.py:1649."}}
   },
   "engine_textures": {
     "HueLUT": "Engine/EngineAssets/Textures/layerblendHueLUT.dds",

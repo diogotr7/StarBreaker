@@ -265,6 +265,14 @@ impl Graph {
                 }
             }
             LNot if self.node(a[0]).op == Op::Scalar(LNot) => return self.node(a[0]).args[0],
+            // `fract(x)` is 0 or more, or not a number: it is never below a
+            // limit of 0 or less (an ordered comparison is false for "not a number").
+            FLt if fc(1).is_some_and(|limit| limit <= 0.0) && self.node(a[0]).op == Op::Scalar(Fract) => {
+                return self.boolean(false);
+            }
+            FGt if fc(0).is_some_and(|limit| limit <= 0.0) && self.node(a[1]).op == Op::Scalar(Fract) => {
+                return self.boolean(false);
+            }
             BAnd | Shr | Half => {
                 if let Some(n) = self.field(op, a, &cv) {
                     return n;
