@@ -11,7 +11,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
-use starbreaker_shadergraph::{ErrorCode, OpKind, parse_graph, parse_graph_value};
+use starbreaker_shadergraph::{
+    ErrorCode, OpKind, Ref, ShaderGraph, parse_graph, parse_graph_value, validate,
+};
 
 fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/contract_v1")
@@ -108,4 +110,27 @@ fn all_ops_fixture_uses_each_operation() {
     let known: BTreeSet<String> =
         OpKind::ALL.iter().map(|k| name(&serde_json::to_value(k).unwrap())).collect();
     assert_eq!(used, known);
+}
+
+/// A writer builds the graph in code, so no reader has checked its numbers. JSON has
+/// no infinity and no NaN: serde writes `null`, and a `null` field is an absent field.
+#[test]
+fn validate_refuses_a_constant_that_is_not_finite() {
+    let text = fs::read_to_string(fixtures().join("valid/full.json")).unwrap();
+    let full = parse_graph(&text).unwrap();
+    assert!(!full.regions.is_empty() && !full.ops.is_empty(), "the fixture has each place");
+    let nan = || Ref::Vector([0.0, f64::NAN, 0.0]);
+    let changes: [(&str, fn(&mut ShaderGraph, Ref)); 3] = [
+        ("surface output", |g, r| g.outputs.alpha = Some(r)),
+        ("operand", |g, r| g.ops[0].args[0] = r),
+        ("region output", |g, r| g.regions[0].outputs[0].value = r),
+    ];
+    for (place, change) in changes {
+        for value in [Ref::Float(f64::INFINITY), Ref::Float(f64::NEG_INFINITY), nan()] {
+            let mut graph = full.clone();
+            change(&mut graph, value.clone());
+            let err = validate(&graph).expect_err(place);
+            assert_eq!(err.code, ErrorCode::Malformed, "{place} {value:?}: {err}");
+        }
+    }
 }
