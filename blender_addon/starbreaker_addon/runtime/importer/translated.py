@@ -33,8 +33,11 @@ from ..constants import (
     MATERIAL_SOURCE_DEFAULT,
     MATERIAL_SOURCE_HAND_PORT,
     PROP_MATERIAL_SOURCE,
+    PROP_TRANSLATED_VARIANT,
     PROP_TRANSLATION_REPORT,
     SCENE_MATERIAL_SOURCE_PROP,
+    SCENE_TRANSLATED_PARALLAX_DEFAULT,
+    SCENE_TRANSLATED_PARALLAX_PROP,
 )
 from ..shader_graph import SURFACE_OUTPUTS, VECTOR, GraphError, GraphInput, load_graph
 from ..shader_graph_plan import (
@@ -96,6 +99,10 @@ class TranslatedMixin:
         scene = getattr(getattr(self, "context", None), "scene", None)
         return str(getattr(scene, SCENE_MATERIAL_SOURCE_PROP, MATERIAL_SOURCE_DEFAULT) or MATERIAL_SOURCE_DEFAULT)
 
+    def _translated_parallax(self) -> bool:
+        scene = getattr(getattr(self, "context", None), "scene", None)
+        return bool(getattr(scene, SCENE_TRANSLATED_PARALLAX_PROP, SCENE_TRANSLATED_PARALLAX_DEFAULT))
+
     # -- decision --------------------------------------------------------------
 
     def _graph_plan(self, variant_key: str) -> GraphPlan:
@@ -124,10 +131,11 @@ class TranslatedMixin:
             return None
         state = self._translated_state()
         # The record is kept with its decision: `id` is unique only while the object lives.
-        decision_key = (id(submaterial), palette.id if palette is not None else None)
+        parallax = self._translated_parallax()
+        decision_key = (id(submaterial), palette.id if palette is not None else None, parallax)
         if decision_key not in state["decisions"]:
             try:
-                binding = material_binding(submaterial.raw)
+                binding = material_binding(submaterial.raw, parallax)
                 if binding is None:
                     raise TranslationRefused(NO_GRAPH_REASON)
                 plan = self._graph_plan(binding.variant_key)
@@ -156,12 +164,13 @@ class TranslatedMixin:
         self, material: bpy.types.Material, submaterial: SubmaterialRecord, palette: PaletteRecord | None
     ) -> bool:
         """True when the material was built from the other source than the scene setting now selects."""
-        wanted = (
-            MATERIAL_BUILT_HAND_PORT
-            if self._translation_for(material.name, submaterial, palette) is None
-            else MATERIAL_BUILT_TRANSLATED
-        )
-        return (material.get(PROP_MATERIAL_SOURCE) or MATERIAL_BUILT_HAND_PORT) != wanted
+        translation = self._translation_for(material.name, submaterial, palette)
+        wanted = MATERIAL_BUILT_HAND_PORT if translation is None else MATERIAL_BUILT_TRANSLATED
+        if (material.get(PROP_MATERIAL_SOURCE) or MATERIAL_BUILT_HAND_PORT) != wanted:
+            return True
+        # Same source: a translated material is also stale when another graph (with or
+        # without parallax) is selected now.
+        return translation is not None and material.get(PROP_TRANSLATED_VARIANT) != translation.binding.variant_key
 
     # -- build -----------------------------------------------------------------
 
@@ -244,6 +253,7 @@ class TranslatedMixin:
         self._wire_surface_shader_to_output(nodes, links, lighting.outputs[0], output, plan, submaterial)
         arrange(tree)
         self._configure_material(material, blend_method=plan.blend_method, shadow_method=plan.shadow_method)
+        material[PROP_TRANSLATED_VARIANT] = graph.variant_key
         return True
 
     # -- report ----------------------------------------------------------------

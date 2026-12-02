@@ -25,6 +25,8 @@ from .runtime import (
     PROP_PALETTE_FINISH_REPORT,
     PROP_TRANSLATION_REPORT,
     SCENE_MATERIAL_SOURCE_PROP,
+    SCENE_TRANSLATED_PARALLAX_DEFAULT,
+    SCENE_TRANSLATED_PARALLAX_PROP,
     PROP_DECAL_OFFSET_EXTERNAL,
     PROP_DECAL_OFFSET_INTERNAL,
     PROP_ENTITY_NAME,
@@ -1382,6 +1384,7 @@ class STARBREAKER_PT_tools(Panel):
             tuning.label(text=line)
         for line in _palette_finish_report_lines(package_root):
             tuning.label(text=line, icon="ERROR")
+        tuning.prop(context.scene, SCENE_TRANSLATED_PARALLAX_PROP, text="Parallax")
         tuning.prop(context.scene, SCENE_POM_DETAIL_PROP, text="POM Detail")
         tuning.label(text="Layered Wear")
         tuning.prop(context.scene, SCENE_WEAR_STRENGTH_PROP, slider=True)
@@ -1752,6 +1755,19 @@ def register() -> None:
     )
     setattr(
         bpy.types.Scene,
+        SCENE_TRANSLATED_PARALLAX_PROP,
+        BoolProperty(
+            name="Parallax",
+            description=(
+                "For translated materials. When off, a material with parallax uses its "
+                "graph without parallax, which renders faster. "
+                "Use Refresh Materials after a change"
+            ),
+            default=SCENE_TRANSLATED_PARALLAX_DEFAULT,
+        ),
+    )
+    setattr(
+        bpy.types.Scene,
         SCENE_WEAR_STRENGTH_PROP,
         FloatProperty(
             name="Instance Wear",
@@ -1871,6 +1887,8 @@ def unregister() -> None:
         delattr(bpy.types.Scene, SCENE_WEAR_STRENGTH_PROP)
     if hasattr(bpy.types.Scene, SCENE_MATERIAL_SOURCE_PROP):
         delattr(bpy.types.Scene, SCENE_MATERIAL_SOURCE_PROP)
+    if hasattr(bpy.types.Scene, SCENE_TRANSLATED_PARALLAX_PROP):
+        delattr(bpy.types.Scene, SCENE_TRANSLATED_PARALLAX_PROP)
     if hasattr(bpy.types.Scene, SCENE_ENGINE_GLOW_PROP):
         delattr(bpy.types.Scene, SCENE_ENGINE_GLOW_PROP)
     if hasattr(bpy.types.Scene, SCENE_SHARED_GLOW_PROP):

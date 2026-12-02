@@ -138,6 +138,10 @@ def pom_detail_settings(mode: str) -> tuple[int, float]:
 # the reason. ``AUTO`` is the add-on's choice for each shader family. Today it
 # is the same as ``TRANSLATED``: no family is excluded.
 SCENE_MATERIAL_SOURCE_PROP = "starbreaker_material_source"
+# For translated materials: ``False`` selects the graph without parallax of a
+# material that has parallax (a smaller graph, faster to render).
+SCENE_TRANSLATED_PARALLAX_PROP = "starbreaker_translated_parallax"
+SCENE_TRANSLATED_PARALLAX_DEFAULT = True
 MATERIAL_SOURCE_AUTO = "AUTO"
 MATERIAL_SOURCE_TRANSLATED = "TRANSLATED"
 MATERIAL_SOURCE_HAND_PORT = "HAND_PORT"
@@ -151,6 +155,8 @@ MATERIAL_SOURCE_ITEMS = (
 PROP_MATERIAL_SOURCE = "starbreaker_material_source"
 MATERIAL_BUILT_TRANSLATED = "translated"
 MATERIAL_BUILT_HAND_PORT = "hand_port"
+# On a translated material: the variant key of the graph that built it.
+PROP_TRANSLATED_VARIANT = "starbreaker_translated_variant"
 # On an image: it belongs to the translated shaders, which read the stored values
 # (alpha mode ``CHANNEL_PACKED``). The hand-made builders never use such an image.
 PROP_IMAGE_STORED_VALUES = "starbreaker_stored_values"

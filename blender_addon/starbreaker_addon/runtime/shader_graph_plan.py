@@ -32,6 +32,8 @@ from .shader_graph import FLOAT, MATERIAL_DATA_CLASSES, OPERATIONS, VECTOR, Grap
 
 #: Field of a submaterial record that connects the material to its graph.
 SIDECAR_FIELD = "shader_graph"
+#: Field of a ``shader_graph`` record: the same record for the material with no parallax.
+WITHOUT_PARALLAX_FIELD = "without_parallax"
 #: Directory of the graph files, relative to the export root.
 GRAPH_DIR = "Data/ShaderGraphs"
 #: Lighting types that have an ``SB To Principled`` group.
@@ -71,11 +73,16 @@ def graph_relative_path(variant_key: str) -> str:
     return f"{GRAPH_DIR}/{variant_key}.json"
 
 
-def material_binding(raw: Any) -> MaterialBinding | None:
-    """The binding in a submaterial record, or ``None`` when the record has no graph."""
+def material_binding(raw: Any, parallax: bool = True) -> MaterialBinding | None:
+    """The binding in a submaterial record, or ``None`` when the record has no graph.
+
+    With ``parallax`` false, a record that has a ``without_parallax`` record gives
+    the binding of that one: the graph with a parallax depth of 0."""
     data = raw.get(SIDECAR_FIELD) if isinstance(raw, dict) else None
     if data is None:
         return None
+    if not parallax and isinstance(data, dict) and WITHOUT_PARALLAX_FIELD in data:
+        data = data[WITHOUT_PARALLAX_FIELD]
     key = data.get("variant_key") if isinstance(data, dict) else None
     values, textures = (data.get("values", {}), data.get("textures", {})) if isinstance(data, dict) else (None, None)
     if not isinstance(key, str) or not key or not isinstance(values, dict) or not isinstance(textures, dict):
