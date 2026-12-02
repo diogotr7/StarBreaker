@@ -796,8 +796,22 @@ input is, and the versions of the translator.
 The export does not stop. The record has no `shader_graph` field, and the
 report gives the reason. Reasons are, for example: no binding table for the
 shader family, an instruction that the translator does not have, an input
-with no value in the material, a texture with no file, a pixel input with no
-binding.
+with no value in the material, a texture with no file and no value in the
+binding table, a pixel input with no binding.
+
+### A layer texture with no file (assumed values)
+
+A layer of a material can have no file in a texture slot that the shader
+reads. The game then binds a default texture, and the game data does not say
+which one. The binding table can give the four channels for such a slot
+(`absent`: `channels`, and the note `assumed`). The graph of the material then
+has that value as a constant, and the texture is not an input of the graph.
+
+These values are **assumed**. They are not read from the game. Each note
+names the place in the add-on's hand-made shader that does the same thing.
+The report counts each material that uses one (`assumed_values`). With no
+`absent` value for a slot, a material that reads the slot with no file has no
+graph.
 
 ### The report
 
@@ -805,7 +819,7 @@ binding.
 
 ```json
 {
-  "version": 1,
+  "version": 2,
   "graphs_translated": 21,
   "families": {
     "HardSurface": {
@@ -813,6 +827,7 @@ binding.
       "translated": 45,
       "variants": 21,
       "from_cache": 0,
+      "assumed_values": {"materials": 12, "textures": {"Wear_Detail": 12}},
       "not_translated": {"<reason>": ["<material file>: <submaterial>"]}
     }
   }
@@ -824,6 +839,10 @@ binding.
 - For each shader family: the number of material records, how many have a
   graph, the number of different variant keys, how many results came from
   the index, and each reason with the materials that have it.
+- `assumed_values`: how many of the materials with a graph have an assumed
+  value for a layer texture with no file, and for each such texture
+  (`<layer>_<texture>`) how many materials. Version 2 of the report added
+  this field.
 
 The same lines go to the log at the information level.
 
