@@ -73,6 +73,7 @@ from ..record_utils import (
     _submaterial_texture_reference,
     _suppresses_virtual_tint_palette_stencil_input,
 )
+from .game_normal import GAME_NORMAL_PATCH_PROP, GAME_NORMAL_PATCH_VERSION
 from .types import MATERIAL_NODE_LAYOUT, LayerSurfaceSockets
 from .utils import (
     _contract_input_uses_color,
@@ -405,6 +406,8 @@ class MaterialsMixin:
             if group_tree is None or group_tree.name != "SB_MeshDecal_v1":
                 continue
             if group_tree.get("starbreaker_mesh_decal_emission_patch_version") != 7:
+                return True
+            if group_tree.get(GAME_NORMAL_PATCH_PROP) != GAME_NORMAL_PATCH_VERSION:
                 return True
             for input_name in required_texture_inputs:
                 texture_socket = _input_socket(node, input_name)

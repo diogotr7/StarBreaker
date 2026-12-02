@@ -27,6 +27,8 @@ prefer a one-liner or a compact code block over prose.
   checking only for linked materials is insufficient.
 - VIEW_3D `Region.active_panel_category` may revert during load-post; reapply
   the `StarBreaker` tab from a short deferred timer after the first load callback.
+- Exported normal images are in the game's channel order: a hand-port Normal Map node needs
+  `importer/game_normal.py`'s conversion (red = green, green = 1 − red) on the base colour.
 
 ## Target Blender
 

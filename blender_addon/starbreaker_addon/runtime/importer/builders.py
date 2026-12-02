@@ -24,6 +24,7 @@ import bpy
 from .layer_blend_gloss import build_layer_blend_roughness
 from .layer_blend_color import apply_layer_blend_color
 from .layer_blend_decals import apply_layer_blend_decals
+from .game_normal import game_normal_color, patch_template_normal_maps
 
 try:
     from mathutils import kdtree as _mathutils_kdtree
@@ -820,11 +821,13 @@ class BuildersMixin:
             self._patch_glass_template_lightpath(group)
         if group is not None and group_contract.name == "SB_MeshDecal_v1":
             self._patch_mesh_decal_template_emission(group)
+        if group is not None:
+            patch_template_normal_maps(group)
         return group
 
     def _patch_glass_template_lightpath(self, group: bpy.types.ShaderNodeTree) -> None:
         """Patch the bundled GlassPBR template to the live validated graph."""
-        if group.get("starbreaker_glass_lightpath_patch_version") == 4:
+        if group.get("starbreaker_glass_lightpath_patch_version") == 5:
             return
         ddna_group = self._ensure_runtime_ddna_roughness_group()
         nodes = group.nodes
@@ -911,7 +914,10 @@ class BuildersMixin:
 
         links.new(tint_color_socket, mix_legacy.inputs[1])
         links.new(palette_glass_socket, mix_legacy.inputs[2])
-        links.new(normal_socket, normal_map.inputs["Color"])
+        links.new(
+            game_normal_color(nodes, links, normal_socket, location=(normal_map.location[0] - 60, normal_map.location[1])),
+            normal_map.inputs["Color"],
+        )
         links.new(_output_socket(mix_legacy, "Color") or mix_legacy.outputs[0], hue_saturation.inputs["Color"])
         links.new(_output_socket(map_range, "Result") or map_range.outputs[0], _input_socket(principled, "Roughness"))
         links.new(shader_output_socket, shader_input)
@@ -922,7 +928,7 @@ class BuildersMixin:
         links.new(_output_socket(hue_saturation, "Color") or hue_saturation.outputs[0], _input_socket(principled, "Base Color"))
         links.new(_output_socket(normal_map, "Normal") or normal_map.outputs[0], _input_socket(principled, "Normal"))
         group["starbreaker_glass_lightpath_patched"] = 1
-        group["starbreaker_glass_lightpath_patch_version"] = 4
+        group["starbreaker_glass_lightpath_patch_version"] = 5
 
     @staticmethod
     def _patch_mesh_decal_template_emission(group: bpy.types.ShaderNodeTree) -> None:
@@ -2637,7 +2643,8 @@ class BuildersMixin:
         if normal_node is not None:
             normal_map = nodes.new("ShaderNodeNormalMap")
             normal_map.location = (240, -220)
-            links.new(normal_node.outputs[0], _input_socket(normal_map, "Color"))
+            normal_color = game_normal_color(nodes, links, normal_node.outputs[0], location=(180, -220))
+            links.new(normal_color, _input_socket(normal_map, "Color"))
             if bump_node is not None:
                 links.new(_output_socket(normal_map, "Normal"), _input_socket(bump_node, "Normal"))
             elif normal_input is not None:
