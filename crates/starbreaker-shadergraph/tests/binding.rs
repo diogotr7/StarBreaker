@@ -255,3 +255,30 @@ fn the_shipped_tables_parse() {
         assert!(!t.gbuffer_entry.is_empty() && !t.layer_words.is_empty(), "{}", t.family);
     }
 }
+
+/// A layer texture with no file: the table gives the channels for six of the
+/// slots. Each such value is assumed (the game data does not say which
+/// texture the game binds), so each has a note that says so and names the
+/// place in the hand-made shader that does the same thing.
+#[test]
+fn each_value_for_a_texture_with_no_file_is_marked_as_assumed() {
+    let all = tables().expect("the shipped tables parse");
+    let hard = all.iter().find(|t| t.family == "HardSurface").expect("the HardSurface table");
+    for slot in ["Diffuse", "Gloss", "Height", "Specular", "Detail", "Blend"] {
+        let absent = hard.layer_textures[slot].absent.as_ref().unwrap_or_else(|| panic!("{slot} has no value"));
+        let note = &absent.assumed;
+        assert!(note.starts_with("assumed"), "{slot}: {note}");
+        assert!(note.contains("blender_addon/") && note.contains(".py:"), "{slot}: {note}");
+    }
+    // No value for the normal map: a material that reads one with no file has no graph.
+    assert!(hard.layer_textures["Normal"].absent.is_none());
+
+    // A value with no note is not a table.
+    let with = |absent: &str| {
+        let slot = format!(r#""layer_textures": {{"Mask": {{"slot": "TexSlot8", "absent": {absent}}}}},"#);
+        Table::parse(&DEMO.replacen(r#""layer_textures": {},"#, &slot, 1))
+    };
+    assert!(with(r#"{"channels": [1.0, 1.0, 1.0, 1.0], "assumed": "assumed: a test"}"#).is_ok());
+    assert!(with("[1.0, 1.0, 1.0, 1.0]").is_err());
+    assert!(with(r#"{"channels": [1.0, 1.0, 1.0, 1.0], "assumed": ""}"#).unwrap_err().contains("assumed"));
+}

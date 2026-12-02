@@ -149,7 +149,7 @@ const TEXTURE_TABLE: &str = r#"{
     "Colour": {"slot": "TexSlot1"},
     "Normal": {"slot": "TexSlot2"},
     "Gloss": {"slot": "TexSlot2", "attached": true},
-    "Mask": {"slot": "TexSlot8", "absent": [1.0, 1.0, 1.0, 1.0]},
+    "Mask": {"slot": "TexSlot8", "absent": {"channels": [1.0, 1.0, 1.0, 1.0], "assumed": "assumed: a test"}},
     "Height": {"slot": "TexSlot3"}
   },
   "material_textures": {"MacroMap": {"slot": "TexSlot1"}},
@@ -321,13 +321,15 @@ fn the_request_of_a_material_changes_with_what_the_graph_depends_on() {
 fn the_index_keeps_the_result_of_each_request() {
     let mut index = Index::default();
     let graph = serde_json::json!({"variant_key": "abc", "values": {"Wear": 0.0}, "textures": {}});
-    index.entries.insert("request 1".into(), IndexEntry::Graph(graph.clone()));
+    let entry = IndexEntry::Graph { graph, assumed: vec!["Wear_Detail".into()] };
+    index.entries.insert("request 1".into(), entry.clone());
     index.entries.insert("request 2".into(), IndexEntry::Refused { reason: "texture without a file: X".into() });
     let text = serde_json::to_string(&index.to_json()).unwrap();
     let back = Index::parse(text.as_bytes());
-    assert_eq!(back.entries["request 1"], IndexEntry::Graph(graph));
+    assert_eq!(back.entries["request 1"], entry);
     assert_eq!(back.entries["request 2"], IndexEntry::Refused { reason: "texture without a file: X".into() });
     // A file of another version, or one that is not an index, is an empty index.
+    assert!(Index::parse(br#"{"version": 1, "entries": {"a": {"reason": "b"}}}"#).entries.is_empty());
     assert!(Index::parse(br#"{"version": 99, "entries": {"a": {"reason": "b"}}}"#).entries.is_empty());
     assert!(Index::parse(b"not json").entries.is_empty());
 }
@@ -335,20 +337,23 @@ fn the_index_keeps_the_result_of_each_request() {
 #[test]
 fn the_report_counts_each_family_and_lists_each_reason() {
     let mut report = Report::default();
-    report.translated("HardSurface", "key 1", false);
-    report.translated("HardSurface", "key 1", true);
-    report.translated("HardSurface", "key 2", false);
+    let assumed = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+    report.translated("HardSurface", "key 1", false, &[]);
+    report.translated("HardSurface", "key 1", true, &assumed(&["Wear_Detail"]));
+    report.translated("HardSurface", "key 2", false, &assumed(&["Wear_Detail", "Primary_Blend"]));
     report.refused("HardSurface", "hull.mtl: Glow", "texture without a file: X", false);
     report.refused("Illum", "hull.mtl: Trim", "no binding table for the family Illum", false);
     report.refused("Illum", "hull.mtl: Decal", "no binding table for the family Illum", true);
     report.graphs_translated = 2;
     let json = report.to_json();
-    assert_eq!(json["version"], 1);
+    assert_eq!(json["version"], 2);
     assert_eq!(json["graphs_translated"], 2);
     let hard = &json["families"]["HardSurface"];
     assert_eq!((hard["materials"].as_u64(), hard["translated"].as_u64()), (Some(4), Some(3)));
     assert_eq!((hard["variants"].as_u64(), hard["from_cache"].as_u64()), (Some(2), Some(1)));
     assert_eq!(hard["not_translated"]["texture without a file: X"], serde_json::json!(["hull.mtl: Glow"]));
+    // Materials whose graph uses an assumed value of the binding table.
+    assert_eq!(hard["assumed_values"], serde_json::json!({"materials": 2, "textures": {"Primary_Blend": 1, "Wear_Detail": 2}}));
     let illum = &json["families"]["Illum"];
     assert_eq!((illum["materials"].as_u64(), illum["translated"].as_u64()), (Some(2), Some(0)));
     assert_eq!(illum["from_cache"].as_u64(), Some(1));
@@ -358,4 +363,6 @@ fn the_report_counts_each_family_and_lists_each_reason() {
     );
     let lines = report.summary();
     assert!(lines.iter().any(|l| l.contains("HardSurface") && l.contains("3 of 4")), "{lines:?}");
+    assert!(lines.iter().any(|l| l.contains("HardSurface") && l.contains("2 materials") && l.contains("assumed")), "{lines:?}");
+    assert_eq!(json["families"]["Illum"]["assumed_values"]["materials"], 0);
 }

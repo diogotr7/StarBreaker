@@ -9,7 +9,8 @@ use std::collections::BTreeMap;
 use starbreaker_shadergraph::binding::MeshSource;
 use starbreaker_shadergraph::emit::{Channel, Emit, TextureInput, emit};
 use starbreaker_shadergraph::graph::{Deriv, Graph, Inputs, Kind, NodeId, ScalarOp, TexMode, TexRead};
-use starbreaker_shadergraph::surface::{Surface, decode_gbuffer};
+use starbreaker_shadergraph::tidy::Surface;
+use starbreaker_shadergraph::tidy::surface::{Targets, decode, lighting_models};
 use starbreaker_shadergraph::variant::{Binding, Live, LiveClass, Unpack, Variant, specialize};
 use starbreaker_shadergraph::{
     Encoding, Error, GraphInput, InputClass, LightingType, MeshAttribute, OpKind, PalettePart, Ref, ShaderGraph,
@@ -67,12 +68,12 @@ fn surface_of(g: &mut Graph, roots: &[NodeId]) -> Surface {
     let pick = |i: usize| roots[i.min(roots.len() - 1)];
     let (zero, one) = (g.float(0.0), g.float(1.0));
     Surface {
-        albedo: [pick(0), pick(1), pick(2)],
-        normal: [zero, zero, one],
-        smoothness: one,
-        reflectance: [zero, zero, zero],
-        lighting_model: zero,
-        discard: g.boolean(false),
+        albedo: Some([pick(0), pick(1), pick(2)]),
+        normal: Some([zero, zero, one]),
+        smoothness: Some(one),
+        reflectance: Some([zero, zero, zero]),
+        discard: Some(g.boolean(false)),
+        ..Surface::default()
     }
 }
 
@@ -482,19 +483,22 @@ fn the_surface_is_decoded_from_the_three_targets() {
     let mut g = Graph::new();
     let mut roots: Vec<NodeId> = targets.iter().map(|v| g.float(*v)).collect();
     roots.push(g.boolean(false));
-    let s = decode_gbuffer(&mut g, &roots).unwrap();
+    let targets = Targets::from_roots(&roots).unwrap();
+    let s = decode(&mut g, &targets);
     let value = |n: NodeId| f32::from_bits(g.const_bits(n).expect("a constant"));
     let near = |got: [NodeId; 3], want: [f32; 3]| {
         for (n, w) in got.iter().zip(want) {
             assert!((value(*n) - w).abs() < 2e-3, "{} {w}", value(*n));
         }
     };
-    near(s.albedo, albedo);
-    near(s.normal, normal);
-    near(s.reflectance, reflect);
-    assert_eq!(value(s.smoothness), smoothness);
-    assert_eq!(s.lighting_models(&g), Some(vec![3]));
-    assert_eq!(g.const_bits(s.discard), Some(0));
+    near(s.albedo.unwrap(), albedo);
+    near(s.normal.unwrap(), normal);
+    near(s.reflectance.unwrap(), reflect);
+    assert_eq!(value(s.smoothness.unwrap()), smoothness);
+    assert_eq!(lighting_models(&g, targets.normal[3]), Some(vec![3]));
+    assert_eq!(g.const_bits(s.discard.unwrap()), Some(0));
+    // A G-buffer shader has 13 roots.
+    assert!(Targets::from_roots(&roots[..12]).is_err());
 }
 
 /// A shader can select the lighting model for each pixel: all the numbers
@@ -512,11 +516,9 @@ fn the_lighting_model_can_be_a_selection_between_constants() {
     let mut roots = vec![zero; 13];
     roots[3] = model;
     roots[12] = g.boolean(false);
-    let s = decode_gbuffer(&mut g, &roots).unwrap();
-    assert_eq!(s.lighting_models(&g), Some(vec![0, 3]));
+    assert_eq!(lighting_models(&g, Targets::from_roots(&roots).unwrap().normal[3]), Some(vec![0, 3]));
 
     // A number that is computed is not known.
     roots[3] = g.op(ScalarOp::Mul, &[x, quarter]);
-    let s = decode_gbuffer(&mut g, &roots).unwrap();
-    assert_eq!(s.lighting_models(&g), None);
+    assert_eq!(lighting_models(&g, Targets::from_roots(&roots).unwrap().normal[3]), None);
 }
