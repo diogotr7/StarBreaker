@@ -4,5 +4,12 @@ version.workspace = true
 edition = "2024"
 
 [dependencies]
+rspirv = "0.13"
 serde = { workspace = true }
 serde_json = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+starbreaker-3d = { workspace = true }
+starbreaker-p4k = { workspace = true }
+starbreaker-shadercache = { workspace = true }

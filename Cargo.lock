@@ -5223,8 +5223,13 @@ dependencies = [
 name = "starbreaker-shadergraph"
 version = "0.3.2"
 dependencies = [
+ "rspirv",
  "serde",
  "serde_json",
+ "starbreaker-3d",
+ "starbreaker-p4k",
+ "starbreaker-shadercache",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

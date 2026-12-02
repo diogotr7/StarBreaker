@@ -15,10 +15,15 @@ server, export pipeline). Blender-addon-specific guidance lives in
 - `crates/starbreaker-ui/` — SWF atom extractor and BuildingBlocks canvas
   composer for ship screens (its own `AGENTS.md` and `docs/`).
 - `crates/starbreaker-shadergraph/` — shader graph contract: serde
-  types, reader and validator (`docs/shader-graph-contract.md`).
+  types, reader and validator (`docs/shader-graph-contract.md`). Also
+  the translator: SPIR-V to a scalar expression graph, with a reference
+  interpreter and a difference test
+  (`cargo run -p starbreaker-shadergraph --example difftest -- <Data.p4k>`).
 - `crates/starbreaker-p4k/`, `-chunks/`, `-cryxml/`, `-datacore/`,
   `-dds/`, `-wem/`, `-wwise/`, `-chf/`, `-dna/`, `-gfx/`, `-common/` —
   format decoders.
+- `crates/starbreaker-shadercache/` — the game's Vulkan shader cache
+  (permutations, SPIR-V, reflection, decoded source).
 - `cli/` — package name is `starbreaker` (binary `starbreaker`), NOT
   `starbreaker-cli`.
 - `mcp/` — MCP server (see §MCP).

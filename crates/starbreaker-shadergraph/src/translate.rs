@@ -1,0 +1,395 @@
+//! SPIR-V entry function to a flat scalar graph: the control flow.
+//!
+//! [`translate`] executes the function symbolically and returns a
+//! [`Translation`]: the graph, the scalars of each output variable, the
+//! discard condition and [`Stats`].
+//!
+//! - A selection becomes `select(condition, a, b)` at its merge block.
+//! - A loop is unrolled while its back-edge condition folds to a constant. A
+//!   loop that does not end in [`MAX_UNROLL`] iterations is refused.
+//! - `OpKill` becomes the discard condition.
+//!
+//! The instructions themselves are in `exec.rs`. The function must be fully
+//! inlined and must not use function-local memory.
+
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::rc::Rc;
+
+use rspirv::spirv::{Op as SpvOp, StorageClass};
+
+use crate::Error;
+use crate::graph::{Graph, NodeId, Op, ScalarOp};
+use crate::module::{Block, Merge, Module, Type};
+
+/// The largest number of iterations that a loop is unrolled to.
+pub const MAX_UNROLL: usize = 64;
+
+/// Counters of one translation.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Stats {
+    pub loops: usize,
+    /// Back edges taken, over all loops.
+    pub iterations: usize,
+    /// Derivative instructions executed (texture gradients not counted).
+    pub derivatives: usize,
+}
+
+/// The result of [`translate`].
+#[derive(Debug)]
+pub struct Translation {
+    pub graph: Graph,
+    /// Output variable name to its scalars, in flat order.
+    pub outputs: BTreeMap<String, Vec<NodeId>>,
+    /// Boolean node: true when the pixel is discarded.
+    pub discard: NodeId,
+    pub stats: Stats,
+}
+
+impl Translation {
+    /// The output scalars in name order, then the discard condition.
+    pub fn roots(&self) -> Vec<NodeId> {
+        self.outputs.values().flatten().copied().chain([self.discard]).collect()
+    }
+
+    /// Number of derivative nodes that an output or the discard depends on.
+    /// A derivative that only fed a texture gradient is not in the graph.
+    pub fn live_derivatives(&self) -> usize {
+        let live = self.graph.live(&self.roots());
+        live.iter().filter(|&&n| matches!(self.graph.node(n).op, Op::Deriv(_))).count()
+    }
+}
+
+/// A pointer into input data: the leaf path so far, and the dynamic array
+/// indices in it (index node, array length), marked `[?k]` in the path.
+#[derive(Debug)]
+pub(crate) struct Pointer {
+    pub ty: u32,
+    pub path: String,
+    pub dynamic: Vec<(NodeId, u32)>,
+}
+
+/// The value of an id during translation.
+#[derive(Debug, Clone)]
+pub(crate) enum Val {
+    Scalars(Rc<[NodeId]>),
+    Ptr(Rc<Pointer>),
+    /// An output variable, by name.
+    Out(Rc<str>),
+    /// An image or sampler variable.
+    Resource(Rc<str>),
+    /// Image and sampler names.
+    Sampled(Rc<str>, Rc<str>),
+}
+
+/// Values by id. Branches of one selection share the map; a loop iteration
+/// and an exit from a loop get a copy.
+pub(crate) type Env = Rc<RefCell<Vec<Option<Val>>>>;
+
+fn snapshot(env: &Env) -> Env {
+    Rc::new(RefCell::new(env.borrow().clone()))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Target {
+    Label(u32),
+    Kill,
+    Return,
+}
+
+/// Control arriving at `target` from block `pred` under `cond`.
+struct Arrival {
+    target: Target,
+    pred: u32,
+    cond: NodeId,
+    env: Env,
+}
+
+pub(crate) struct Translator<'m> {
+    pub m: &'m Module,
+    pub g: Graph,
+    pub outputs: BTreeMap<String, Vec<NodeId>>,
+    pub stats: Stats,
+    pub consts: HashMap<u32, Rc<[NodeId]>>,
+    loop_defs: HashMap<u32, Rc<Vec<u32>>>,
+    loop_merges: HashSet<u32>,
+}
+
+/// Translate the entry function of `module`.
+pub fn translate(module: &Module) -> Result<Translation, Error> {
+    let mut t = Translator {
+        m: module,
+        g: Graph::new(),
+        outputs: BTreeMap::new(),
+        stats: Stats::default(),
+        consts: HashMap::new(),
+        loop_defs: HashMap::new(),
+        loop_merges: module.blocks.values().filter_map(|b| match b.merge {
+            Some(Merge::Loop { merge, .. }) => Some(merge),
+            _ => None,
+        }).collect(),
+    };
+    let env: Env = Rc::new(RefCell::new(vec![None; module.bound as usize]));
+    for (&id, var) in &module.vars {
+        let name: Rc<str> = module.var_name(id).into();
+        let val = match (module.ty(var.pointee)?, var.class) {
+            (Type::Image | Type::Sampler | Type::SampledImage, _) => Val::Resource(name),
+            (_, StorageClass::Output) => Val::Out(name),
+            _ => Val::Ptr(Rc::new(Pointer { ty: var.pointee, path: name.to_string(), dynamic: Vec::new() })),
+        };
+        t.set(&env, id, val)?;
+    }
+    let always = t.g.boolean(true);
+    let arrivals = t.run(module.entry, 0, always, &env, &[], false)?;
+    let mut discard = t.g.boolean(false);
+    for a in arrivals {
+        if a.target == Target::Kill {
+            discard = t.g.op(ScalarOp::LOr, &[discard, a.cond]);
+        }
+    }
+    Ok(Translation { graph: t.g, outputs: t.outputs, discard, stats: t.stats })
+}
+
+impl<'m> Translator<'m> {
+    pub(crate) fn set(&self, env: &Env, id: u32, val: Val) -> Result<(), Error> {
+        let mut e = env.borrow_mut();
+        let slot = e.get_mut(id as usize).ok_or_else(|| Error::Malformed(format!("%{id} is above the id bound")))?;
+        *slot = Some(val);
+        Ok(())
+    }
+
+    /// Evaluate the phis of `block` for these arrivals, into `env`.
+    fn phis(&mut self, block: &Block, arrivals: &[Arrival], env: &Env) -> Result<(), Error> {
+        let mut new = Vec::new();
+        for phi in &block.phis {
+            let mut out: Option<Vec<NodeId>> = None;
+            for a in arrivals.iter().rev() {
+                let source = phi.args.chunks(2).find(|c| c.get(1) == Some(&a.pred)).ok_or_else(|| {
+                    Error::Malformed(format!("phi %{} has no value for block %{}", phi.id, a.pred))
+                })?;
+                let v = self.scalars(&a.env, source[0])?;
+                out = Some(match out {
+                    None => v.to_vec(),
+                    Some(o) => v.iter().zip(o).map(|(&x, o)| self.g.select(a.cond, x, o)).collect(),
+                });
+            }
+            new.push((phi.id, out.unwrap_or_default()));
+        }
+        for (id, v) in new {
+            self.set(env, id, Val::Scalars(v.into()))?;
+        }
+        Ok(())
+    }
+
+    /// Execute from `label`. Returns the arrivals at stop labels, the kills
+    /// and the returns. `cond` is the path condition from the start of the
+    /// enclosing construct. With `start`, the phis of the first block are
+    /// already evaluated (a merge block, or a loop header in one iteration).
+    fn run(
+        &mut self,
+        mut label: u32,
+        mut pred: u32,
+        mut cond: NodeId,
+        env: &Env,
+        stops: &[u32],
+        mut start: bool,
+    ) -> Result<Vec<Arrival>, Error> {
+        let m = self.m;
+        let mut left = Vec::new(); // arrivals that left through an enclosing construct
+        loop {
+            let b = m.block_at(label)?;
+            if !start {
+                if stops.contains(&label) {
+                    // An exit from a loop keeps the values of that moment.
+                    let env = if self.loop_merges.contains(&label) { snapshot(env) } else { env.clone() };
+                    left.push(Arrival { target: Target::Label(label), pred, cond, env });
+                    return Ok(left);
+                }
+                if let Some(Merge::Loop { merge, cont }) = b.merge {
+                    let (away, after) = self.unroll(b, merge, cont, pred, cond, env, stops)?;
+                    left.extend(away);
+                    if let Some(after) = after {
+                        left.extend(self.run(merge, 0, cond, &after, stops, true)?);
+                    }
+                    return Ok(left);
+                }
+                let always = self.g.boolean(true);
+                self.phis(b, &[Arrival { target: Target::Label(label), pred, cond: always, env: env.clone() }], env)?;
+            }
+            start = false;
+            for ins in &b.insts {
+                self.exec(env, ins)?;
+            }
+            let t = &b.term;
+            let edges: Vec<(u32, NodeId)> = match t.op {
+                SpvOp::Branch => {
+                    (label, pred) = (t.args[0], b.label);
+                    continue;
+                }
+                SpvOp::Kill => {
+                    left.push(Arrival { target: Target::Kill, pred: b.label, cond, env: env.clone() });
+                    return Ok(left);
+                }
+                SpvOp::Return | SpvOp::Unreachable => {
+                    left.push(Arrival { target: Target::Return, pred: b.label, cond, env: env.clone() });
+                    return Ok(left);
+                }
+                SpvOp::BranchConditional => {
+                    let c = self.scalar(env, t.args[0])?;
+                    vec![(t.args[1], c), (t.args[2], self.g.op(ScalarOp::LNot, &[c]))]
+                }
+                SpvOp::Switch => {
+                    let selector = self.scalar(env, t.args[0])?;
+                    let mut edges = Vec::new();
+                    let mut none = self.g.boolean(true);
+                    for case in t.args[2..].chunks_exact(2) {
+                        let literal = self.g.int(case[0]);
+                        let hit = self.g.op(ScalarOp::IEq, &[selector, literal]);
+                        edges.push((case[1], hit));
+                        let miss = self.g.op(ScalarOp::LNot, &[hit]);
+                        none = self.g.op(ScalarOp::LAnd, &[none, miss]);
+                    }
+                    edges.push((t.args[1], none));
+                    edges
+                }
+                op => return Err(Error::Unsupported(format!("terminator {op:?}"))),
+            };
+            let merge = match b.merge {
+                Some(Merge::Selection { merge }) if !stops.contains(&merge) => Some(merge),
+                _ => None,
+            };
+            let inner: Vec<u32> = stops.iter().copied().chain(merge).collect();
+            let mut here = Vec::new();
+            let mut left_through_other_than_kill = false;
+            for (target, c) in edges {
+                if self.g.const_bits(c) == Some(0) {
+                    continue; // dead edge
+                }
+                for mut a in self.run(target, b.label, c, env, &inner, false)? {
+                    if merge.is_some_and(|m| a.target == Target::Label(m)) {
+                        here.push(a);
+                    } else {
+                        left_through_other_than_kill |= a.target != Target::Kill;
+                        a.cond = self.g.op(ScalarOp::LAnd, &[cond, a.cond]);
+                        left.push(a);
+                    }
+                }
+            }
+            let Some(merge) = merge.filter(|_| !here.is_empty()) else {
+                return Ok(left);
+            };
+            if left_through_other_than_kill {
+                let mut reach = self.g.boolean(false);
+                for a in &here {
+                    reach = self.g.op(ScalarOp::LOr, &[reach, a.cond]);
+                }
+                cond = self.g.op(ScalarOp::LAnd, &[cond, reach]);
+            }
+            // else: all paths join again (a discarded pixel does not matter afterwards)
+            self.phis(m.block_at(merge)?, &here, env)?;
+            (label, pred, start) = (merge, 0, true);
+        }
+    }
+
+    /// Ids defined inside the loop (header up to, not including, the merge).
+    fn loop_defs(&mut self, header: &Block, merge: u32) -> Result<Rc<Vec<u32>>, Error> {
+        if let Some(d) = self.loop_defs.get(&header.label) {
+            return Ok(d.clone());
+        }
+        let mut seen = HashSet::new();
+        let mut stack = vec![header.label];
+        let mut ids = Vec::new();
+        while let Some(x) = stack.pop() {
+            if x == merge || !seen.insert(x) {
+                continue;
+            }
+            let b = self.m.block_at(x)?;
+            stack.extend(&b.succ);
+            ids.extend(b.phis.iter().chain(&b.insts).map(|i| i.id).filter(|&id| id != 0));
+        }
+        let ids = Rc::new(ids);
+        self.loop_defs.insert(header.label, ids.clone());
+        Ok(ids)
+    }
+
+    /// Unroll the loop at `header`. Returns the arrivals elsewhere, and the
+    /// values after the loop (`None` if no path reaches the merge block).
+    #[allow(clippy::too_many_arguments)]
+    fn unroll(
+        &mut self,
+        header: &Block,
+        merge: u32,
+        cont: u32,
+        pred: u32,
+        cond: NodeId,
+        env: &Env,
+        stops: &[u32],
+    ) -> Result<(Vec<Arrival>, Option<Env>), Error> {
+        self.stats.loops += 1;
+        let always = self.g.boolean(true);
+        let mut exits = Vec::new();
+        let mut away = Vec::new();
+        let mut entry = Arrival { target: Target::Label(header.label), pred, cond: always, env: env.clone() };
+        let body_stops: Vec<u32> = stops.iter().copied().chain([merge, cont, header.label]).collect();
+        let cont_stops: Vec<u32> = stops.iter().copied().chain([merge, header.label]).collect();
+        for iteration in 0.. {
+            if iteration == MAX_UNROLL {
+                return Err(Error::Unsupported("loop does not fold to a constant trip count".into()));
+            }
+            let e = snapshot(&entry.env);
+            let from = Arrival { target: entry.target, pred: entry.pred, cond: always, env: entry.env.clone() };
+            self.phis(header, &[from], &e)?;
+            let (to_cont, mut arrivals): (Vec<_>, Vec<_>) = self
+                .run(header.label, 0, entry.cond, &e, &body_stops, true)?
+                .into_iter()
+                .partition(|a| a.target == Target::Label(cont));
+            if to_cont.len() > 1 {
+                return Err(Error::Unsupported("loop with several continue edges".into()));
+            }
+            for a in to_cont {
+                arrivals.extend(self.run(cont, a.pred, a.cond, &a.env, &cont_stops, false)?);
+            }
+            let mut next = Vec::new();
+            for a in arrivals {
+                if a.target == Target::Label(merge) {
+                    exits.push(a);
+                } else if a.target == Target::Label(header.label) {
+                    if self.g.const_bits(a.cond) != Some(0) {
+                        next.push(a);
+                    }
+                } else {
+                    away.push(a);
+                }
+            }
+            match next.len() {
+                0 => break,
+                1 => entry = next.remove(0),
+                _ => return Err(Error::Unsupported("loop with several back edges".into())),
+            }
+            self.stats.iterations += 1;
+        }
+        for a in &mut away {
+            a.cond = self.g.op(ScalarOp::LAnd, &[cond, a.cond]);
+        }
+        if exits.is_empty() {
+            return Ok((away, None));
+        }
+        // A value made in the loop and read after it: the value of the exit taken.
+        let out = snapshot(env);
+        for &id in self.loop_defs(header, merge)?.iter() {
+            let mut v: Option<Vec<NodeId>> = None;
+            for a in exits.iter().rev() {
+                let Some(Val::Scalars(x)) = a.env.borrow()[id as usize].clone() else { continue };
+                v = Some(match v {
+                    None => x.to_vec(),
+                    Some(o) => x.iter().zip(o).map(|(&p, q)| self.g.select(a.cond, p, q)).collect(),
+                });
+            }
+            if let Some(v) = v {
+                self.set(&out, id, Val::Scalars(v.into()))?;
+            }
+        }
+        self.phis(self.m.block_at(merge)?, &exits, &out)?;
+        Ok((away, Some(out)))
+    }
+}

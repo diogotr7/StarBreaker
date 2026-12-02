@@ -1,5 +1,11 @@
-//! Shader graph contract: the file that carries one translated shader variant
-//! from the exporter to the Blender add-on.
+//! Shader graph: the contract file that carries one translated shader variant
+//! from the exporter to the Blender add-on, and the translator that turns a
+//! compiled shader (SPIR-V) into a flat scalar expression graph.
+//!
+//! The crate ships no game data. It reads SPIR-V that the caller supplies, for
+//! example from the user's own shader cache through `starbreaker-shadercache`.
+//!
+//! # Contract
 //!
 //! The format is specified in `docs/shader-graph-contract.md`. This crate owns
 //! the Rust side: the serde types ([`ShaderGraph`] and its parts, in
@@ -7,13 +13,65 @@
 //! [`parse_graph_value`], [`validate`], [`ContractError`], in `validate`).
 //! The add-on side is `blender_addon/starbreaker_addon/runtime/shader_graph.py`.
 //! Both sides run the fixtures in `tests/fixtures/contract_v1`.
+//!
+//! The contract is the public face of the crate, so its names are at the
+//! crate root. The translator's types stay in their modules: [`graph::Op`] is
+//! a scalar node of the translator, [`Op`] is an operation of the contract.
+//!
+//! # Translator
+//!
+//! ```no_run
+//! use starbreaker_shadergraph::{Module, translate};
+//!
+//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
+//! let spirv = std::fs::read("shader.spv")?;
+//! let module = Module::parse(&spirv)?;
+//! let t = translate(&module)?;
+//! println!("{} nodes, {} outputs", t.graph.len(), t.outputs.len());
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! - [`module`]: the parsed SPIR-V module (types, constants, blocks).
+//! - [`graph`]: the scalar graph, with sharing, folding and evaluation.
+//! - [`fold`]: the scalar operation set and its arithmetic on constants.
+//! - [`mod@translate`]: SPIR-V to graph. Branches become selects, loops are
+//!   unrolled, `OpKill` becomes a discard condition. (`exec` holds the
+//!   instructions.)
+//! - [`interp`]: a reference interpreter with real control flow and its own
+//!   arithmetic, on the values of [`value`].
+//! - [`difftest`]: translator against interpreter on pseudo-random inputs.
 
 mod contract;
+pub mod difftest;
+mod exec;
+pub mod fold;
+pub mod graph;
+pub mod interp;
+pub mod module;
+pub mod translate;
 mod validate;
+pub mod value;
 
 pub use contract::{
     CONTRACT_VERSION, Encoding, GraphInput, InputClass, LightingType, MeshAttribute, Op, OpKind,
     OpOutputs, PalettePart, Ref, Region, RegionOutput, ShaderGraph, Signature, Socket, Source,
     SurfaceOutputs, ValueType,
 };
+pub use module::Module;
+pub use translate::{Stats, Translation, translate};
 pub use validate::{ContractError, ErrorCode, parse_graph, parse_graph_value, validate};
+
+/// Why a module was not translated or not interpreted.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum Error {
+    /// The bytes are not a SPIR-V module.
+    #[error("not a SPIR-V module: {0}")]
+    Parse(String),
+    /// The module uses something that this crate does not have yet.
+    #[error("not supported: {0}")]
+    Unsupported(String),
+    /// The module breaks a SPIR-V rule that the readers rely on.
+    #[error("malformed module: {0}")]
+    Malformed(String),
+}
