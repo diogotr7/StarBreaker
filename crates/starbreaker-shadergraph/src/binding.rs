@@ -192,6 +192,11 @@ pub struct Table {
     /// The runtime flag that the game adds for a material with an alpha test.
     #[serde(default)]
     pub alpha_test_flag: Option<String>,
+    /// The public parameter that is the depth of the parallax. With the
+    /// value 0 the surface has no parallax: the export also writes that
+    /// graph for a material with parallax.
+    #[serde(default)]
+    pub parallax_scale: Option<String>,
     /// Prefix of the leaves of the material block.
     pub material_block: String,
     /// Prefix of the leaves that come from the vertex stage.

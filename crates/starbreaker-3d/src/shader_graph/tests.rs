@@ -357,12 +357,16 @@ fn the_request_of_a_material_changes_with_what_the_graph_depends_on() {
 fn the_index_keeps_the_result_of_each_request() {
     let mut index = Index::default();
     let graph = serde_json::json!({"variant_key": "abc", "values": {"Wear": 0.0}, "textures": {}});
-    let entry = IndexEntry::Graph { graph, assumed: vec!["Wear_Detail".into()] };
+    let entry = IndexEntry::Graph { graph, assumed: vec!["Wear_Detail".into()], no_flat: None };
+    let graph = serde_json::json!({"variant_key": "abd", "values": {}, "textures": {}});
+    let no_flat = IndexEntry::Graph { graph, assumed: vec![], no_flat: Some("texture without a file: X".into()) };
+    index.entries.insert("request 3".into(), no_flat.clone());
     index.entries.insert("request 1".into(), entry.clone());
     index.entries.insert("request 2".into(), IndexEntry::Refused { reason: "texture without a file: X".into() });
     let text = serde_json::to_string(&index.to_json()).unwrap();
     let back = Index::parse(text.as_bytes());
     assert_eq!(back.entries["request 1"], entry);
+    assert_eq!(back.entries["request 3"], no_flat);
     assert_eq!(back.entries["request 2"], IndexEntry::Refused { reason: "texture without a file: X".into() });
     // A file of another version, or one that is not an index, is an empty index.
     assert!(Index::parse(br#"{"version": 1, "entries": {"a": {"reason": "b"}}}"#).entries.is_empty());
@@ -395,7 +399,7 @@ fn the_report_counts_each_family_and_lists_each_reason() {
     report.graph("HardSurface", "key 1", stats(120, [true, true, false]));
     report.graph("HardSurface", "key 2", stats(180, [true, false, false]));
     let json = report.to_json();
-    assert_eq!(json["version"], 3);
+    assert_eq!(json["version"], 4);
     assert_eq!(json["graphs_translated"], 2);
     // Each graph file that this export wrote, with its size and its proof.
     let graph = &json["families"]["HardSurface"]["graphs"]["key 2"];

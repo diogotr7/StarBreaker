@@ -5,6 +5,8 @@
 //! - [`request_hash`] and [`Index`]: the result of each material by what it
 //!   depends on, kept in `Data/ShaderGraphs/index.json`. A later export to
 //!   the same root takes the result from there and translates nothing.
+//! - [`WITHOUT_PARALLAX`] and [`graph_files`]: the second graph of a material
+//!   with parallax, and the files that a record needs.
 //! - [`Report`]: for each family, how many materials have a graph, and the
 //!   reason for each one that has none.
 
@@ -32,6 +34,22 @@ pub(crate) fn input_values(live: &BTreeMap<String, LiveValue>) -> serde_json::Va
     serde_json::Value::Object(out)
 }
 
+/// The field of a material's `shader_graph` record that is the record of
+/// its graph without parallax. Only a material with parallax has it.
+pub const WITHOUT_PARALLAX: &str = "without_parallax";
+
+/// The variant keys and the texture paths of a `shader_graph` record and of
+/// its record without parallax.
+pub(crate) fn graph_files(graph: &serde_json::Value) -> (Vec<&str>, Vec<&str>) {
+    let (mut keys, mut textures) = (Vec::new(), Vec::new());
+    for record in [Some(graph), graph.get(WITHOUT_PARALLAX)].into_iter().flatten() {
+        keys.push(record.get("variant_key").and_then(|v| v.as_str()).unwrap_or_default());
+        let files = record.get("textures").and_then(|v| v.as_object());
+        textures.extend(files.into_iter().flatten().map(|(_, path)| path.as_str().unwrap_or_default()));
+    }
+    (keys, textures)
+}
+
 /// The key of one material in the index: its sidecar record (all values and
 /// texture paths of the material), its compiled shader, and `context`
 /// (versions, binding table, pixel input binding).
@@ -56,6 +74,9 @@ pub(crate) enum IndexEntry {
         /// The textures with no file for which the graph has the assumed
         /// value of the binding table.
         assumed: Vec<String>,
+        /// For a material with parallax that has no graph without it: the reason.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        no_flat: Option<String>,
     },
 }
 
@@ -123,6 +144,12 @@ struct FamilyReport {
     assumed_materials: usize,
     assumed_textures: BTreeMap<String, usize>,
     not_translated: BTreeMap<String, Vec<String>>,
+    /// Materials with parallax that also have a graph without it, the
+    /// variants of those graphs, and the reason for each material with
+    /// parallax that has no such graph.
+    flat_materials: usize,
+    flat_variants: BTreeSet<String>,
+    flat_not_translated: BTreeMap<String, Vec<String>>,
     /// The graph files that this export wrote, by variant key.
     graphs: BTreeMap<String, GraphStats>,
 }
@@ -148,6 +175,20 @@ impl Report {
         f.assumed_materials += !assumed.is_empty() as usize;
         for texture in assumed {
             *f.assumed_textures.entry(texture.clone()).or_default() += 1;
+        }
+    }
+
+    /// A material with parallax that has a graph (`translated`): its graph
+    /// without parallax. `Ok`: `name` is the variant key. `Err`: `name` is the
+    /// material and the error is the reason why it has no such graph.
+    pub(crate) fn without_parallax(&mut self, family: &str, name: &str, result: Result<(), &str>) {
+        let f = self.families.entry(family.to_owned()).or_default();
+        match result {
+            Ok(()) => {
+                f.flat_materials += 1;
+                f.flat_variants.insert(name.to_owned());
+            }
+            Err(reason) => f.flat_not_translated.entry(reason.to_owned()).or_default().push(name.to_owned()),
         }
     }
 
@@ -177,12 +218,17 @@ impl Report {
                     "from_cache": f.from_cache,
                     "assumed_values": {"materials": f.assumed_materials, "textures": f.assumed_textures},
                     "not_translated": f.not_translated,
+                    "without_parallax": {
+                        "materials": f.flat_materials,
+                        "variants": f.flat_variants.len(),
+                        "not_translated": f.flat_not_translated,
+                    },
                     "graphs": f.graphs,
                 });
                 (name.clone(), family)
             })
             .collect();
-        serde_json::json!({"version": 3, "graphs_translated": self.graphs_translated, "families": families})
+        serde_json::json!({"version": 4, "graphs_translated": self.graphs_translated, "families": families})
     }
 
     /// The report as lines for the log.
@@ -202,6 +248,19 @@ impl Report {
                     "shader graphs: {name}: {} materials use an assumed value for a texture with no file ({})",
                     f.assumed_materials,
                     textures.join(", ")
+                ));
+            }
+            if f.flat_materials > 0 {
+                lines.push(format!(
+                    "shader graphs: {name}: {} materials with parallax also have a graph without parallax, {} variants",
+                    f.flat_materials,
+                    f.flat_variants.len()
+                ));
+            }
+            for (reason, materials) in &f.flat_not_translated {
+                lines.push(format!(
+                    "shader graphs: {name}: no graph without parallax for {} materials: {reason}",
+                    materials.len()
                 ));
             }
             if !f.graphs.is_empty() {
