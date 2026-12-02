@@ -29,12 +29,12 @@ use crate::contract::{
     ShaderGraph, Source, SurfaceOutputs, ValueType,
 };
 use crate::graph::{self, Graph, Kind, NodeId, ScalarOp};
-use crate::surface::Surface;
+use crate::tidy::Surface;
 use crate::variant::{LIVE_PREFIX, LiveClass, Variant};
 
 /// The text of `source.translator_version`. A change to what [`emit`] writes
 /// for the same variant gets a new text.
-pub const TRANSLATOR_VERSION: &str = "flat-1";
+pub const TRANSLATOR_VERSION: &str = "flat-2";
 
 /// Where one channel that the shader reads is in the exported image.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -428,19 +428,16 @@ pub fn emit(e: &Emit) -> Result<ShaderGraph, Error> {
         w.node(g, n)?;
     }
     let s = e.surface;
-    let albedo = w.vector(s.albedo);
-    let normal = w.vector(s.normal);
-    let reflectance = w.vector(s.reflectance);
     let outputs = SurfaceOutputs {
         lighting_type: e.lighting_type,
-        albedo: Some(albedo),
-        normal: Some(normal),
-        smoothness: Some(w.refs[&s.smoothness].clone()),
-        reflectance: Some(reflectance),
-        emission: None,
-        alpha: None,
+        albedo: s.albedo.map(|v| w.vector(v)),
+        normal: s.normal.map(|v| w.vector(v)),
+        smoothness: s.smoothness.map(|n| w.refs[&n].clone()),
+        reflectance: s.reflectance.map(|v| w.vector(v)),
+        emission: s.emission.map(|v| w.vector(v)),
+        alpha: s.alpha.map(|n| w.refs[&n].clone()),
         // A shader that never discards has no discard output.
-        discard: (g.const_bits(s.discard) != Some(0)).then(|| w.refs[&s.discard].clone()),
+        discard: s.discard.filter(|d| g.const_bits(*d) != Some(0)).map(|d| w.refs[&d].clone()),
     };
     let graph = ShaderGraph {
         contract_version: CONTRACT_VERSION,

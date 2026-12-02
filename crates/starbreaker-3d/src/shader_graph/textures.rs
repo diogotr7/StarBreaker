@@ -30,7 +30,8 @@ pub(crate) struct MaterialTextures {
     pub inputs: BTreeMap<String, TextureInput>,
     /// Shader texture name to the path of the image from the export root.
     pub paths: BTreeMap<String, String>,
-    /// Textures with no file, for which the table has the channels.
+    /// Textures with no file, for which the table has the channels. Each
+    /// is an assumed value ([`starbreaker_shadergraph::binding::Absent`]).
     pub constants: BTreeMap<String, [f32; 4]>,
 }
 
@@ -50,8 +51,8 @@ fn resolve(
         (named && real).then(|| Some((slot, text(slot, "source_path")?, text(slot, "export_path")?)))?
     });
     let Some((slot, source, path)) = file else {
-        if let Some(absent) = rule.absent {
-            out.constants.insert(name, absent);
+        if let Some(absent) = &rule.absent {
+            out.constants.insert(name, absent.channels);
         }
         return;
     };

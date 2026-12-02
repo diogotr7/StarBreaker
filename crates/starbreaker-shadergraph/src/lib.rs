@@ -48,7 +48,6 @@
 //!   encode.
 //! - [`binding`]: the binding table of a family (which material attribute
 //!   goes into which packed field), and the values of one material.
-//! - [`surface`]: the surface values from the three G-buffer targets.
 //! - [`emit`]: the scalar graph of a variant as a contract file, one float
 //!   operation for each scalar node.
 //! - [`variant`]: the graph of one material: structural values as constants,
@@ -67,7 +66,6 @@ mod library;
 mod memory;
 pub mod module;
 pub mod tidy;
-pub mod surface;
 pub mod translate;
 mod validate;
 pub mod value;

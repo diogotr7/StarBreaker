@@ -40,7 +40,7 @@ use starbreaker_p4k::MappedP4k;
 use starbreaker_shadergraph::binding::{MeshSource, Table, TableBinding, tables};
 use starbreaker_shadergraph::emit::{Channel, Emit, TRANSLATOR_VERSION, TextureInput, emit};
 use starbreaker_shadergraph::graph::{Graph, NodeId, Op};
-use starbreaker_shadergraph::surface::decode_gbuffer;
+use starbreaker_shadergraph::tidy::surface::{Targets, decode, lighting_models};
 use starbreaker_shadergraph::variant::{VARIANT_VERSION, Variant, specialize};
 use starbreaker_shadergraph::{CONTRACT_VERSION, Encoding, InputClass, Module, translate};
 
@@ -324,18 +324,23 @@ impl ShaderGraphs {
         record: &serde_json::Value,
         spirv: &[u8],
         spirv_hash: &str,
-    ) -> Result<serde_json::Value, String> {
+    ) -> Result<(serde_json::Value, Vec<String>), String> {
         let tables = self.tables.clone();
         let mut textures = material_textures(&tables[table], record, &mut |source| self.format(p4k, source));
         // The record is for all objects that use the material file. An object
         // with no palette is the add-on's case: it has no value for the
         // palette inputs and uses its hand-made shader.
         let mut variant = self.specialized(table, sub, spirv, spirv_hash, true, textures.constants.clone())?;
-        let surface = decode_gbuffer(&mut variant.graph, &variant.roots).map_err(|e| e.to_string())?;
+        // The textures with no file that the shader reads: the graph has the
+        // assumed value of the binding table for each.
+        let assumed: Vec<String> =
+            textures.constants.keys().filter(|image| variant.constant_textures.contains_key(*image)).cloned().collect();
+        let targets = Targets::from_roots(&variant.roots).map_err(|e| e.to_string())?;
+        let surface = decode(&mut variant.graph, &targets);
         let table = &tables[table];
         // The shader can select the lighting model for each pixel. All the
         // models that it can write must have one lighting type.
-        let models = surface.lighting_models(&variant.graph).ok_or("the lighting model is not a constant")?;
+        let models = lighting_models(&variant.graph, targets.normal[3]).ok_or("the lighting model is not a constant")?;
         let mut types = Vec::new();
         for model in &models {
             let lighting = table.lighting_models.get(&model.to_string());
@@ -417,11 +422,12 @@ impl ShaderGraphs {
             }
         }
         let paths: BTreeMap<&String, &String> = textures.paths.iter().filter(|(image, _)| read.contains_key(*image)).collect();
-        Ok(serde_json::json!({
+        let graph = serde_json::json!({
             "variant_key": variant_key,
             "values": input_values(&variant.live),
             "textures": paths,
-        }))
+        });
+        Ok((graph, assumed))
     }
 
     /// Add [`SIDECAR_FIELD`] to each submaterial record of the sidecar
@@ -461,7 +467,7 @@ impl ShaderGraphs {
             let cached = match &known {
                 Some(IndexEntry::Refused { .. }) => true,
                 // The graph file and the texture files must still be there.
-                Some(IndexEntry::Graph(graph)) => {
+                Some(IndexEntry::Graph { graph, .. }) => {
                     let key = graph.get("variant_key").and_then(|v| v.as_str()).unwrap_or_default();
                     let texture_files = graph.get("textures").and_then(|v| v.as_object());
                     self.exists(files, &graph_path(key))
@@ -472,14 +478,14 @@ impl ShaderGraphs {
             let entry = match known.filter(|_| cached) {
                 Some(entry) => entry,
                 None => match self.material(files, p4k, table, sub, record, &compiled.spirv, &compiled.hash) {
-                    Ok(graph) => IndexEntry::Graph(graph),
+                    Ok((graph, assumed)) => IndexEntry::Graph { graph, assumed },
                     Err(reason) => IndexEntry::Refused { reason },
                 },
             };
             match &entry {
-                IndexEntry::Graph(graph) => {
+                IndexEntry::Graph { graph, assumed } => {
                     let key = graph.get("variant_key").and_then(|v| v.as_str()).unwrap_or_default();
-                    self.report.translated(&family, key, cached);
+                    self.report.translated(&family, key, cached, assumed);
                     if let Some(object) = record.as_object_mut() {
                         object.insert(SIDECAR_FIELD.to_owned(), graph.clone());
                     }

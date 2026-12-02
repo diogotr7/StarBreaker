@@ -118,6 +118,18 @@ pub struct InstanceWord {
     pub fields: Vec<InstanceField>,
 }
 
+/// The channels of a texture whose slot has no file. The game binds a default
+/// texture then, and the game data does not say which one. So the value is
+/// not read from the game: it is assumed.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Absent {
+    pub channels: [f32; 4],
+    /// Why this value. It starts with the word "assumed" and names the place
+    /// in the hand-made shader of the add-on that does the same thing.
+    pub assumed: String,
+}
+
 /// Where the file of a material texture is.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -128,9 +140,10 @@ pub struct TextureSlot {
     /// texture (the gloss of a normal map), as one channel.
     #[serde(default)]
     pub attached: bool,
-    /// The channels that the shader gets when the slot has no file.
+    /// The channels that the shader gets when the slot has no file. No
+    /// value: a material that reads the texture with no file has no graph.
     #[serde(default)]
-    pub absent: Option<[f32; 4]>,
+    pub absent: Option<Absent>,
 }
 
 /// The binding table of one shader family.
@@ -185,6 +198,11 @@ impl Table {
         }
         for (word, rule) in &table.instance_words {
             check_fields(word, rule.fields.iter().map(|f| (f.shift, f.width)))?;
+        }
+        for (name, slot) in table.layer_textures.iter().chain(&table.material_textures) {
+            if slot.absent.as_ref().is_some_and(|a| !a.assumed.starts_with("assumed")) {
+                return Err(format!("{name}: the note of a value for a texture with no file starts with \"assumed\""));
+            }
         }
         Ok(table)
     }

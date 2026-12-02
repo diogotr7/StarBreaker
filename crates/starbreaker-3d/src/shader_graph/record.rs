@@ -50,8 +50,13 @@ pub(crate) fn request_hash(record: &serde_json::Value, spirv_hash: &str, context
 #[serde(untagged)]
 pub(crate) enum IndexEntry {
     Refused { reason: String },
-    /// The `shader_graph` record of the material.
-    Graph(serde_json::Value),
+    Graph {
+        /// The `shader_graph` record of the material.
+        graph: serde_json::Value,
+        /// The textures with no file for which the graph has the assumed
+        /// value of the binding table.
+        assumed: Vec<String>,
+    },
 }
 
 /// `Data/ShaderGraphs/index.json`: request to result.
@@ -60,7 +65,7 @@ pub(crate) struct Index {
     pub entries: BTreeMap<String, IndexEntry>,
 }
 
-const INDEX_VERSION: u64 = 1;
+const INDEX_VERSION: u64 = 2;
 
 impl Index {
     /// The index in `bytes`. A file that is not an index of this version is
@@ -88,6 +93,10 @@ struct FamilyReport {
     translated: usize,
     from_cache: usize,
     variants: BTreeSet<String>,
+    /// Materials whose graph has an assumed value, and for each texture
+    /// with no file how many materials use its assumed value.
+    assumed_materials: usize,
+    assumed_textures: BTreeMap<String, usize>,
     not_translated: BTreeMap<String, Vec<String>>,
 }
 
@@ -101,12 +110,18 @@ pub(crate) struct Report {
 
 impl Report {
     /// A material that has a graph. `cached`: the result is from the index.
-    pub(crate) fn translated(&mut self, family: &str, variant_key: &str, cached: bool) {
+    /// `assumed`: the textures with no file for which the graph has the
+    /// assumed value of the binding table.
+    pub(crate) fn translated(&mut self, family: &str, variant_key: &str, cached: bool, assumed: &[String]) {
         let f = self.families.entry(family.to_owned()).or_default();
         f.materials += 1;
         f.translated += 1;
         f.from_cache += cached as usize;
         f.variants.insert(variant_key.to_owned());
+        f.assumed_materials += !assumed.is_empty() as usize;
+        for texture in assumed {
+            *f.assumed_textures.entry(texture.clone()).or_default() += 1;
+        }
     }
 
     /// A material that has no graph, with the reason.
@@ -127,12 +142,13 @@ impl Report {
                     "translated": f.translated,
                     "variants": f.variants.len(),
                     "from_cache": f.from_cache,
+                    "assumed_values": {"materials": f.assumed_materials, "textures": f.assumed_textures},
                     "not_translated": f.not_translated,
                 });
                 (name.clone(), family)
             })
             .collect();
-        serde_json::json!({"version": 1, "graphs_translated": self.graphs_translated, "families": families})
+        serde_json::json!({"version": 2, "graphs_translated": self.graphs_translated, "families": families})
     }
 
     /// The report as lines for the log.
@@ -146,6 +162,14 @@ impl Report {
                 f.variants.len(),
                 f.from_cache
             ));
+            if f.assumed_materials > 0 {
+                let textures: Vec<String> = f.assumed_textures.iter().map(|(t, n)| format!("{t} {n}")).collect();
+                lines.push(format!(
+                    "shader graphs: {name}: {} materials use an assumed value for a texture with no file ({})",
+                    f.assumed_materials,
+                    textures.join(", ")
+                ));
+            }
             for (reason, materials) in &f.not_translated {
                 lines.push(format!("shader graphs: {name}: no graph for {} materials: {reason}", materials.len()));
             }

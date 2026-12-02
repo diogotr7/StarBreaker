@@ -246,7 +246,7 @@ fn assert_same(case: &Case, graph: &ShaderGraph, leaves: &[(&str, f32)], inputs:
             },
         }
     }
-    let want = case.variant.graph.evaluate(&case.surface.albedo, &mut ScalarInputs(&scalar));
+    let want = case.variant.graph.evaluate(&case.surface.albedo.unwrap(), &mut ScalarInputs(&scalar));
     let got = Eval::run(graph, contract).albedo();
     for (w, g) in want.iter().zip(got) {
         let w = f32::from_bits(*w) as f64;
