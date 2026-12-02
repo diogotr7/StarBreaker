@@ -349,6 +349,21 @@ class MaterialTreeTests(TranslatedCase):
             if tree.name.startswith("SB Synthetic"):
                 self.assertEqual(sum(n.bl_idname == "NodeGroupInput" for n in tree.nodes), 1, tree.name)
 
+    def test_the_group_input_node_shows_only_the_sockets_in_use(self) -> None:
+        document = samples.parallax(1)
+        document["regions"][0]["inputs"].append({"name": "Spare", "type": "float"})
+        next(op for op in document["ops"] if op["op"] == "call")["args"].append(0.5)
+        self.build(Importer(self.root), self.record(document, {"Tiling": 1.0, "Depth": 0.3}), palette=self.palette)
+        hidden = {}
+        for tree in bpy.data.node_groups:
+            if tree.name.startswith("SB Synthetic"):
+                group_input = next(n for n in tree.nodes if n.bl_idname == "NodeGroupInput")
+                for socket in group_input.outputs:
+                    self.assertEqual(socket.hide, not socket.is_linked, f"{tree.name}: {socket.name}")
+                    hidden[tree.name, socket.name] = socket.hide
+        self.assertTrue(hidden["SB Synthetic parallax Step", "Spare"])
+        self.assertFalse(hidden["SB Synthetic parallax Step", "Height"])
+
     def test_two_variants_with_the_same_short_key_get_different_groups(self) -> None:
         importer = Importer(self.root)
         for key in ("0123456789abcdef-one", "0123456789abcdef-two", "01234567-three"):
