@@ -77,8 +77,9 @@ pub fn load_material_file(p4k: &MappedP4k, path: &str) -> Option<MtlFile> {
     crate::pipeline::try_load_mtl(p4k, &datacore_path_to_p4k(path))
 }
 
-/// One compiled shader as a scalar graph: the three G-buffer targets (four
-/// scalars each) and the discard condition are the roots.
+/// One compiled shader as a scalar graph. The roots: the three G-buffer
+/// targets (four scalars each), the emission (three scalars, 0 for a shader
+/// with no emission target) and the discard condition.
 struct Translated {
     graph: Graph,
     roots: Vec<NodeId>,
@@ -131,6 +132,11 @@ pub struct ShaderGraphs {
 const CHECK_TRIALS: u64 = 40;
 const CHECK_TOLERANCE: f32 = 1e-3;
 
+/// The render target of the emission in the G-buffer pass (`EmissiveRT` of
+/// `pixout_gbuffer` in the shader include `FXStreamDefs`). A shader has it
+/// only with the runtime flag for emission.
+const EMISSION_TARGET: &str = "SV_TARGET4";
+
 /// The stack that the translator gets: it recurses one time for each nested
 /// construct of the shader.
 const TRANSLATOR_STACK: usize = 256 << 20;
@@ -150,7 +156,7 @@ pub(crate) fn on_translator_stack<T: Send>(work: impl FnOnce() -> Result<T, Stri
 fn translate_spirv(spirv: &[u8]) -> Result<Translated, String> {
     on_translator_stack(|| {
         let module = Module::parse(spirv).map_err(|e| e.to_string())?;
-        let t = translate(&module).map_err(|e| e.to_string())?;
+        let mut t = translate(&module).map_err(|e| e.to_string())?;
         let mut roots = Vec::new();
         for target in 0..3 {
             let name = format!("SV_TARGET{target}");
@@ -162,6 +168,16 @@ fn translate_spirv(spirv: &[u8]) -> Result<Translated, String> {
                 .filter(|scalars| scalars.len() == 4)
                 .ok_or_else(|| format!("the shader does not write four values to {name}"))?;
             roots.extend(scalars);
+        }
+        // The emission target, if the shader has one. It has no encode.
+        let emission = t.outputs.iter().find(|(output, _)| output.rsplit('.').next() == Some(EMISSION_TARGET));
+        match emission.map(|(_, scalars)| scalars.as_slice()) {
+            Some(&[r, g, b, _]) => roots.extend([r, g, b]),
+            Some(_) => return Err(format!("the shader does not write four values to {EMISSION_TARGET}")),
+            None => {
+                let zero = t.graph.float(0.0);
+                roots.extend([zero; 3]);
+            }
         }
         roots.push(t.discard);
         Ok(Translated { graph: t.graph, roots })
@@ -244,7 +260,9 @@ impl ShaderGraphs {
     fn spirv(&self, table: usize, sub: &SubMaterial) -> Result<Rc<select::Compiled>, String> {
         let table = &self.tables[table];
         let flags = sub.decoded_string_gen_mask().tokens;
-        self.source.spirv(&table.family, &table.gbuffer_entry, &flags)
+        let mut runtime = table.runtime_flags.clone();
+        runtime.extend(table.alpha_test_flag.iter().filter(|_| sub.alpha_test > 0.0).cloned());
+        self.source.spirv(&table.family, &table.gbuffer_entry, &flags, &runtime)
     }
 
     fn specialized(

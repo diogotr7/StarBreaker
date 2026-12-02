@@ -119,6 +119,37 @@ pub struct InstanceWord {
     pub fields: Vec<InstanceField>,
 }
 
+/// How the game makes a shader value from the number of a material attribute.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AttributeEncode {
+    /// The number.
+    #[default]
+    Plain,
+    /// The glow of a material as a linear strength: `400 * x * x`
+    /// (`MaterialGlowToLinearGlow` in the shader include `common`).
+    LinearGlow,
+}
+
+/// A shader value that the game fills from an attribute of the material
+/// itself (not of a layer, and not a public parameter).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AttributeRule {
+    /// `<attribute>` or `<attribute>.<index>`. A material file that does not
+    /// have the attribute has the value 0.
+    pub attribute: String,
+    #[serde(default)]
+    pub encode: AttributeEncode,
+    /// The name of the graph input, if the value has its own input.
+    #[serde(default)]
+    pub input: Option<String>,
+    /// The add-on controls the input after import if this attribute of the
+    /// material is not 0. The input is then never folded.
+    #[serde(default)]
+    pub controlled_with: Option<String>,
+}
+
 /// The channels of a texture whose slot has no file. The game binds a default
 /// texture then, and the game data does not say which one. So the value is
 /// not read from the game: it is assumed.
@@ -154,6 +185,13 @@ pub struct Table {
     pub family: String,
     /// The entry point of the pass that writes the surface (the G-buffer).
     pub gbuffer_entry: String,
+    /// The runtime flags of an object when the game draws it in that pass.
+    /// The export selects the compiled shader with the nearest flags.
+    #[serde(default)]
+    pub runtime_flags: Vec<String>,
+    /// The runtime flag that the game adds for a material with an alpha test.
+    #[serde(default)]
+    pub alpha_test_flag: Option<String>,
     /// Prefix of the leaves of the material block.
     pub material_block: String,
     /// Prefix of the leaves that come from the vertex stage.
@@ -165,6 +203,9 @@ pub struct Table {
     pub palette: PaletteRule,
     /// Leaf name to the word of the instance.
     pub instance_words: BTreeMap<String, InstanceWord>,
+    /// Leaf name to the attribute of the material that the game puts there.
+    #[serde(default)]
+    pub material_attributes: BTreeMap<String, AttributeRule>,
     /// Float values of the instance in its first state, by leaf name or by
     /// the name that the mesh binding gives ([`MeshSource::Instance`]).
     pub instance_floats: BTreeMap<String, f32>,
@@ -309,6 +350,8 @@ pub struct MaterialValues {
     pub params: BTreeMap<String, Vec<f32>>,
     /// Layer name (as in the shader's material block) to its sources.
     pub layers: BTreeMap<String, LayerValues>,
+    /// Attributes of the material itself that are numbers.
+    pub attributes: BTreeMap<String, Vec<f32>>,
     /// True if the object has a tint palette.
     pub has_palette: bool,
     /// Leaf name of a pixel input to what it is.
@@ -456,6 +499,18 @@ impl Binding for TableBinding<'_> {
     }
 
     fn value(&self, kind: Kind, leaf: &str) -> Option<u32> {
+        if let Some(rule) = self.table.material_attributes.get(leaf) {
+            let v = source(&self.material.attributes, &rule.attribute).unwrap_or(0.0);
+            let v = match rule.encode {
+                AttributeEncode::Plain => v,
+                AttributeEncode::LinearGlow => 400.0 * v * v,
+            };
+            return Some(match kind {
+                Kind::F | Kind::Tex => v.to_bits(),
+                Kind::I => v as i32 as u32,
+                Kind::B => (v != 0.0) as u32,
+            });
+        }
         match self.classify(leaf) {
             Leaf::LayerWord { layer, word } => self.layer_word(layer, word),
             Leaf::Param { name, component } => {
@@ -485,6 +540,13 @@ impl Binding for TableBinding<'_> {
             Some((shift, width)) => format!("packed field without a rule: {leaf}[{shift}:{width}]"),
             None => format!("input without a rule: {leaf}"),
         };
+        if let (Some(rule), None) = (self.table.material_attributes.get(leaf), field) {
+            if let Some(name) = &rule.input {
+                let nonzero = |a: &String| self.material.attributes.get(a).is_some_and(|v| v.iter().any(|x| *x != 0.0));
+                let controlled = rule.controlled_with.as_ref().is_some_and(nonzero);
+                return Ok(Live { name: name.clone(), component: None, class: LiveClass::Parameter, foldable: !controlled });
+            }
+        }
         match (self.classify(leaf), field) {
             (Leaf::LayerWord { layer, word }, Some((shift, width))) => {
                 let fields = self.table.layer_words.get(word).ok_or_else(no_rule)?;

@@ -1,6 +1,8 @@
 {
   "family": "HardSurface",
   "gbuffer_entry": "HardSurfaceZPassPS",
+  "runtime_flags": ["%_RT_MOTION_VECTORS", "%_RT_OBJECT_TINT", "%_RT_DISSOLVE", "%_RT_EMISSIVE"],
+  "alpha_test_flag": "%_RT_ALPHATEST",
   "material_block": "PER_MATERIAL.",
   "stage_input_prefix": "in.var.",
   "view_prefixes": ["CB_PER_VIEW_COMMON."],
@@ -87,7 +89,37 @@
         {"name": "Instance Dirt Colour Alpha", "shift": 0, "width": 8}
       ]
     },
-    "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.tintPaletteIndex": {"word": "has_palette"}
+    "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.tintPaletteIndex": {"word": "has_palette"},
+    "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.objectTint": {
+      "word": 0,
+      "fields": [
+        {"name": "Instance Tint", "component": 0, "shift": 0, "width": 8},
+        {"name": "Instance Tint", "component": 1, "shift": 8, "width": 8},
+        {"name": "Instance Tint", "component": 2, "shift": 16, "width": 8},
+        {"name": "Instance Tint Strength", "shift": 24, "width": 8}
+      ]
+    },
+    "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.glowRG": {
+      "word": 0,
+      "fields": [
+        {"name": "Instance Glow", "component": 0, "shift": 16, "width": 16},
+        {"name": "Instance Glow", "component": 1, "shift": 0, "width": 16}
+      ]
+    },
+    "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.glowB_dissolveBiasScale_skinningExtraWeights_projEffects_unused": {"word": 32768,
+      "fields": [
+        {"name": "Instance Glow Blue", "shift": 16, "width": 16},
+        {"name": "Instance Dissolve Scale", "shift": 15, "width": 1},
+        {"name": "Instance Dissolve Bias", "shift": 8, "width": 7}
+      ]
+    }
+  },
+  "material_attributes": {
+    "PER_MATERIAL.MatEmissiveColor.x": {"attribute": "Emissive.0"},
+    "PER_MATERIAL.MatEmissiveColor.y": {"attribute": "Emissive.1"},
+    "PER_MATERIAL.MatEmissiveColor.z": {"attribute": "Emissive.2"},
+    "PER_MATERIAL.MatEmissiveColor.w": {"attribute": "Glow", "encode": "linear_glow", "input": "Emission Strength", "controlled_with": "Emissive"},
+    "PER_MATERIAL._TintOverWrite_Opacity_fAlphaRef_GlowFactor.z": {"attribute": "AlphaTest"}
   },
   "instance_floats": {
     "Instance Dirt": 0.0
@@ -109,7 +141,8 @@
   },
   "material_textures": {
     "MacroAOMap": {"slot": "TexSlot1"},
-    "IridescenceTex": {"slot": "TexSlot10"}
+    "IridescenceTex": {"slot": "TexSlot10"},
+    "EmissiveMap": {"slot": "TexSlot14"}
   },
   "engine_textures": {
     "HueLUT": "Engine/EngineAssets/Textures/layerblendHueLUT.dds",

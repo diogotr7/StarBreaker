@@ -26,20 +26,27 @@ use starbreaker_shadergraph::vertex::{Component, VertexLayout, bind, classify};
 use super::values::ParamDefaults;
 
 /// The pixel shader of `entry` whose generation flags are nearest to `want`:
-/// fewest wanted flags missing, then fewest flags that are not wanted, then
-/// the lowest runtime mask and vertex-format mask (a runtime flag is a state
-/// of the game at run time; the export has none).
+/// fewest wanted flags missing, then fewest flags that are not wanted. Then
+/// the same for the runtime flags `want_rt` (a runtime flag is a state of
+/// the game when it draws the object; the binding table names the flags of
+/// an object in the G-buffer pass). Then the lowest runtime mask and
+/// vertex-format mask.
 pub(crate) fn best_permutation<'a>(
     perms: impl Iterator<Item = &'a Permutation>,
     family: &str,
     entry: &str,
     want: u64,
+    want_rt: u64,
 ) -> Option<&'a Permutation> {
     perms.filter(|p| p.shader == family && p.stage == Stage::Pixel && p.entry == entry).min_by_key(|p| {
-        let gl = p.masks.gl.unwrap_or(0);
-        ((want & !gl).count_ones(), (gl & !want).count_ones(), p.masks.rt, p.masks.mdv)
+        let (gl, rt) = (p.masks.gl.unwrap_or(0), p.masks.rt.unwrap_or(0));
+        let near = |want: u64, have: u64| ((want & !have).count_ones(), (have & !want).count_ones());
+        (near(want, gl), near(want_rt, rt), rt, p.masks.mdv)
     })
 }
+
+/// The flag file of the runtime flags.
+const RUNTIME_FLAGS: &str = "RunTime";
 
 /// The shader cache of one game build.
 pub(crate) struct ShaderSource {
@@ -50,7 +57,7 @@ pub(crate) struct ShaderSource {
     defaults: RefCell<HashMap<(String, BTreeSet<String>), BTreeMap<String, Vec<f32>>>>,
     /// The compiled shader by family, entry point and flag mask. Many
     /// materials select the same one.
-    compiled: RefCell<HashMap<(String, String, u64), Result<Rc<Compiled>, String>>>,
+    compiled: RefCell<HashMap<(String, String, u64, u64), Result<Rc<Compiled>, String>>>,
     /// The vertex shaders of each family.
     vertex: RefCell<HashMap<String, Result<Rc<VertexShaders>, String>>>,
     /// The outputs of each vertex shader by its cache entry name. No value:
@@ -61,8 +68,20 @@ pub(crate) struct ShaderSource {
 /// The vertex shaders of one family.
 struct VertexShaders {
     shaders: Vec<(Permutation, Reflection)>,
-    /// The runtime flags that the names of both stages of the family use.
-    shared_rt: u64,
+    /// The runtime flags that the names of the pixel shaders of the family use.
+    pixel_rt: u64,
+    /// For each vertex entry point: the runtime flags that its names use.
+    entry_rt: HashMap<String, u64>,
+}
+
+/// True if a vertex shader with the runtime flags `vertex` can feed a pixel
+/// shader with the runtime flags `pixel`: each flag that both know has the
+/// same value. `vertex_known` are the flags of the entry point of the vertex
+/// shader, and `pixel_known` are the flags of the pixel shaders. An entry
+/// point does not know each flag of its family: the vertex shader of the
+/// G-buffer pass has no flag for the quality of the pixel shader.
+pub(crate) fn same_runtime_flags(vertex: u64, vertex_known: u64, pixel: u64, pixel_known: u64) -> bool {
+    (vertex ^ pixel) & vertex_known & pixel_known == 0
 }
 
 /// One compiled shader.
@@ -93,19 +112,36 @@ impl ShaderSource {
     }
 
     /// The compiled pixel shader of `entry` for a material of `family` with
-    /// these generation flags.
-    pub(crate) fn spirv(&self, family: &str, entry: &str, flags: &[String]) -> Result<Rc<Compiled>, String> {
+    /// these generation flags, for an object that the game draws with the
+    /// runtime flags `runtime`. The shader has exactly the generation flags.
+    /// It has the nearest runtime flags that the cache has: the cache holds
+    /// only the combinations that the game used.
+    pub(crate) fn spirv(
+        &self,
+        family: &str,
+        entry: &str,
+        flags: &[String],
+        runtime: &[String],
+    ) -> Result<Rc<Compiled>, String> {
         let genmask = self.masks.family(family).ok_or_else(|| format!("no flag file for the family {family}"))?;
         let (want, unknown) = genmask.mask_for(flags);
         if !unknown.is_empty() {
             return Err(format!("flags that the family does not have: {}", unknown.join(", ")));
         }
-        let key = (family.to_owned(), entry.to_owned(), want);
+        let (want_rt, unknown) = self
+            .masks
+            .family(RUNTIME_FLAGS)
+            .ok_or_else(|| format!("no flag file {RUNTIME_FLAGS}"))?
+            .mask_for(runtime);
+        if !unknown.is_empty() {
+            return Err(format!("runtime flags that the game does not have: {}", unknown.join(", ")));
+        }
+        let key = (family.to_owned(), entry.to_owned(), want, want_rt);
         if let Some(known) = self.compiled.borrow().get(&key) {
             return known.clone();
         }
         let read = || {
-            let perm = best_permutation(self.pak.permutations().iter(), family, entry, want)
+            let perm = best_permutation(self.pak.permutations().iter(), family, entry, want, want_rt)
                 .ok_or_else(|| format!("the shader cache has no {entry}"))?;
             if perm.masks.gl.unwrap_or(0) != want {
                 return Err(format!("the shader cache has no {entry} with the flags of the material"));
@@ -124,20 +160,20 @@ impl ShaderSource {
             return known.clone();
         }
         let read = || {
-            let (mut shaders, mut pixel_rt, mut vertex_rt) = (Vec::new(), 0, 0);
+            let (mut shaders, mut pixel_rt, mut entry_rt) = (Vec::new(), 0, HashMap::new());
             for perm in self.pak.family(family) {
                 let rt = perm.masks.rt.unwrap_or(0);
                 match perm.stage {
                     Stage::Pixel => pixel_rt |= rt,
                     Stage::Vertex => {
-                        vertex_rt |= rt;
+                        *entry_rt.entry(perm.entry.clone()).or_default() |= rt;
                         let reflection = self.pak.reflect(perm).map_err(|e| format!("{}: {e}", perm.path))?;
                         shaders.push((perm.clone(), reflection));
                     }
                     _ => {}
                 }
             }
-            Ok(Rc::new(VertexShaders { shaders, shared_rt: pixel_rt & vertex_rt }))
+            Ok(Rc::new(VertexShaders { shaders, pixel_rt, entry_rt }))
         };
         let result = read();
         self.vertex.borrow_mut().insert(family.to_owned(), result.clone());
@@ -171,7 +207,8 @@ impl ShaderSource {
         let consumer = reflect(&pixel.spirv).map_err(|e| e.to_string())?;
         let mut layouts = Vec::new();
         for (perm, reflection) in &vertex.shaders {
-            let same_flags = (perm.masks.rt.unwrap_or(0) ^ pixel.rt) & vertex.shared_rt == 0;
+            let known = vertex.entry_rt.get(&perm.entry).copied().unwrap_or(0);
+            let same_flags = same_runtime_flags(perm.masks.rt.unwrap_or(0), known, pixel.rt, vertex.pixel_rt);
             if same_flags && reflection.feeds(&consumer) {
                 layouts.extend(self.layout(perm)?);
             }

@@ -73,5 +73,8 @@ pub(crate) fn material_values(sub: &SubMaterial, defaults: &dyn ParamDefaults, h
         }
         layers.insert(layer.name.clone(), LayerValues { sources });
     }
-    MaterialValues { params, layers, has_palette, ..MaterialValues::default() }
+    let mut own = BTreeMap::new();
+    attributes("", &sub.authored_attributes, &mut own);
+    let attributes = own.into_iter().map(|(name, v)| (name.trim_start_matches('.').to_owned(), v)).collect();
+    MaterialValues { params, layers, attributes, has_palette, ..MaterialValues::default() }
 }
