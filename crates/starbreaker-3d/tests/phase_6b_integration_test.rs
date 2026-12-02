@@ -174,7 +174,8 @@ fn test_phase_6b_export_aurora_mk2_full_integration() {
             geometry_tag: None,
             texture_container: starbreaker_3d::TextureContainer::Png,
             include_physics: false,
-        stream_output_root: None,
+            stream_output_root: None,
+            shader_graphs: None,
         };
 
         // Run the full export pipeline
@@ -259,7 +260,8 @@ fn test_phase_6b_aurora_mesh_file_count_and_headers() {
             geometry_tag: None,
             texture_container: starbreaker_3d::TextureContainer::Png,
             include_physics: false,
-        stream_output_root: None,
+            stream_output_root: None,
+            shader_graphs: None,
         };
 
         let result = starbreaker_3d::assemble_glb_with_loadout(
@@ -348,7 +350,8 @@ fn test_phase_6b_aurora_scene_json_valid() {
             geometry_tag: None,
             texture_container: starbreaker_3d::TextureContainer::Png,
             include_physics: false,
-        stream_output_root: None,
+            stream_output_root: None,
+            shader_graphs: None,
         };
 
         let result = starbreaker_3d::assemble_glb_with_loadout(
@@ -429,7 +432,8 @@ fn test_phase_6b_aurora_validation_framework() {
             geometry_tag: None,
             texture_container: starbreaker_3d::TextureContainer::Png,
             include_physics: false,
-        stream_output_root: None,
+            stream_output_root: None,
+            shader_graphs: None,
         };
 
         let result = starbreaker_3d::assemble_glb_with_loadout(
@@ -504,7 +508,8 @@ fn test_phase_6b_aurora_texture_export() {
             geometry_tag: None,
             texture_container: starbreaker_3d::TextureContainer::Png,
             include_physics: false,
-        stream_output_root: None,
+            stream_output_root: None,
+            shader_graphs: None,
         };
 
         let result = starbreaker_3d::assemble_glb_with_loadout(
