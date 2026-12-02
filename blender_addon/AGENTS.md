@@ -20,6 +20,10 @@ prefer a one-liner or a compact code block over prose.
 - `tests/test_translated_blender.py`, `test_palette_group_blender.py` and `test_wear_input_group.py` run headless Blender when
   `BLENDER_BIN` names it (the first also finds `blender` on `PATH`). Clear `__pycache__` after
   an edit made in the same second as a test run: Python keeps the old bytecode.
+- `tests/test_translated_export.py` does the check of `test_translated_blender.py` with the graphs of a
+  real export. It runs only when `STARBREAKER_SHADER_GRAPH_EXPORT` names the root of an export made
+  with `--shader-graphs` (game data: never in the repository). `translated_export_probe.py` takes
+  variant keys after the result path, to run a part of the graphs.
 - Never key a cache by `id(record)` unless the cache keeps the record: a freed record gives its
   id to a new one (a translated material was built from another material's graph).
 - Load-post material auto-refresh must treat local placeholder materials with no
