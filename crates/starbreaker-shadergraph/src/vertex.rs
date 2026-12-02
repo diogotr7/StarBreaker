@@ -8,7 +8,8 @@
 //! vertices with known mesh streams: a tangent frame (packed as the mesh
 //! stores it), a position, a colour and two UV sets. Each output scalar gets
 //! the name of the probe value that it is equal to on all probes
-//! ([`Component`]). [`bind`] puts the results of all vertex shaders that link
+//! ([`Component`]): a mesh value, the handedness sign, the distance from the
+//! camera (the length of the position), or a constant. [`bind`] puts the results of all vertex shaders that link
 //! to one pixel shader together, and gives no binding if they do not agree.
 //!
 //! What the probe assumes, and does not read from the shader:
@@ -22,6 +23,10 @@
 //! - A uniform whose name ends in `Scale` is 1, and all other uniforms and
 //!   built-in inputs are 0. So the position passes through, and the probe is
 //!   one instance in its first state.
+//! - The camera is at the origin (its position is a uniform, so it is 0). So
+//!   the distance from the camera to the point is the length of the probe
+//!   position. The probe positions have different lengths, and no other
+//!   probe value is equal to them on all probes.
 //!
 //! Only the vertex shaders of a static mesh are probed: the six streams
 //! above, no texture and no storage buffer. A skinned or deformed mesh has
@@ -46,6 +51,8 @@ pub enum Component {
     Constant(f32),
     /// The handedness sign of the tangent frame (1 or -1).
     Handedness,
+    /// The distance from the camera to the point.
+    ViewDistance,
     /// Not one of the above. The names say what the shader makes it from:
     /// vertex streams by variable name, other inputs by leaf name. Sorted.
     Derived(Vec<String>),
@@ -122,8 +129,12 @@ fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
     [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
 }
 
+fn length(v: [f32; 3]) -> f32 {
+    v.iter().map(|x| x * x).sum::<f32>().sqrt()
+}
+
 fn unit(v: [f32; 3]) -> Option<[f32; 3]> {
-    let length = v.iter().map(|x| x * x).sum::<f32>().sqrt();
+    let length = length(v);
     (length > 1e-3).then(|| v.map(|x| x / length))
 }
 
@@ -247,6 +258,7 @@ fn name(values: &[f32], probes: &[Probe]) -> Option<Component> {
     }
     candidates.push((mesh(ColorAlpha, 0), Box::new(|p| p.color[3])));
     candidates.push((Component::Handedness, Box::new(|p| p.sign)));
+    candidates.push((Component::ViewDistance, Box::new(|p| length(p.position))));
     let mut hits = candidates
         .into_iter()
         .filter(|(_, value)| values.iter().zip(probes).all(|(v, p)| (v - value(p)).abs() < TOLERANCE))
@@ -388,7 +400,7 @@ mod tests {
     #[test]
     fn the_probe_distances_are_different_and_equal_to_no_other_probe_value() {
         let probes = probes();
-        let lengths: Vec<f32> = probes.iter().map(|p| p.position.iter().map(|x| x * x).sum::<f32>().sqrt()).collect();
+        let lengths: Vec<f32> = probes.iter().map(|p| length(p.position)).collect();
         for (i, a) in lengths.iter().enumerate() {
             for b in &lengths[i + 1..] {
                 assert!((a - b).abs() >= TOLERANCE, "two probes have the same distance: {lengths:?}");

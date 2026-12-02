@@ -32,6 +32,10 @@ add-on makes nodes from a graph: see
 - Each change to what a valid file is gets a new version. This includes a new
   field, a new operation, a new input class and a new enum word. So a reader
   also refuses a field or a word that it does not know (`malformed`).
+- A meaning for a name that is already valid (the `view` input
+  `view_distance`) is not a change to what a valid file is, and keeps the
+  version. A reader that does not know the meaning reads the file; the add-on
+  then has no source for the input and uses its hand-made shader.
 
 ## File
 
@@ -64,7 +68,7 @@ class sets the other fields. A field that is not in the row must be absent.
 | `texture` | `encoding` | A texture of the material. |
 | `engine_texture` | `encoding` | A texture that is the same for all materials. |
 | `mesh_attribute` | `type`, `attribute` | A value from the mesh, at the shaded point. |
-| `view` | `type` | A value from the view. This version does not say where its value comes from. An add-on that has no source for it uses its hand-made shader. |
+| `view` | `type` | A value from the view. The input `view_distance` (type `float`) is the distance from the camera to the shaded point, in metres. Any other `view` input has no defined source: an add-on uses its hand-made shader for its material. |
 
 `type` is `float` or `vector`. For `palette_entry` and `mesh_attribute` the
 type is fixed, and `type` must be equal to it.
@@ -288,7 +292,8 @@ An optional field that is `null` is the same as an absent field.
 - The fixtures are synthetic. They contain no game data.
 
 When you change the contract: change this document, the two readers and the
-fixtures in the same change, and give the contract a new version.
+fixtures in the same change, and give the contract a new version where the
+[version rule](#version-rule) asks for one.
 
 ## The add-on's emitter
 
@@ -313,7 +318,8 @@ valid graph. Code: `blender_addon/starbreaker_addon/runtime/shader_graph_plan.py
 - **Shared.** A group is made one time. All materials of the variant use it.
   A new group gets a layout; an existing group is not changed.
 - **Conversions.** Each operation is one node. The add-on adds nodes only for
-  the mesh attributes, for the V direction of a texture coordinate, and for
+  the mesh attributes, for `view_distance` (output `View Distance` of a
+  Camera Data node, in the group), for the V direction of a texture coordinate, and for
   the decode of a `signed` texture. An image is loaded with the alpha mode
   "channel packed", so its colour is the stored colour. That image datablock
   (name suffix ` (stored)`, property `starbreaker_stored_values`) belongs to
@@ -334,7 +340,7 @@ valid graph. Code: `blender_addon/starbreaker_addon/runtime/shader_graph_plan.py
   same code as in the hand-made builders.
 - **Fallback.** The add-on's hand-made shader builds the material when the
   material has no graph, the graph file is refused, an input has no value or
-  no file, the graph has a `view` input, the lighting type has no group, or
+  no file, the graph has a `view` input other than a `float` `view_distance`, the lighting type has no group, or
   the palette has no value for a part that the graph reads. The import report
   (on the package root, `starbreaker_translation_report`, and in the panel)
   lists each such material with the reason.
@@ -365,6 +371,9 @@ pass in `tidy/`) and `crates/starbreaker-3d/src/shader_graph/`.
 The exporter writes each graph with the tidy pass of the next section. It
 has no other writer. `source.translator_version` is `tidy-1`.
 
+- **Distance from the camera.** A pixel input that the vertex shader makes
+  as the length of the position from the camera is the `view` input
+  `view_distance` (`vertex.rs`, `Component::ViewDistance`).
 - **Constants and inputs.** An integer that the shader uses in integer logic
   (a lighting type, a palette index, a flag) is a constant of the graph. A
   float, and a packed field that the shader only unpacks to a float, is an
@@ -437,5 +446,5 @@ Code: `crates/starbreaker-shadergraph/src/tidy`.
   translated.
 - Three-dimensional textures, and a texture that does not repeat. The exporter
   writes operations that give the same result (see "The exporter's writer").
-- The source of a `view` input.
+- The source of a `view` input other than `view_distance`.
 - The fourth component of a tangent (the handedness sign).

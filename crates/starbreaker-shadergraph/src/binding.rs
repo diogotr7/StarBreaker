@@ -286,6 +286,7 @@ impl Table {
                 Some(MeshSource::Attribute { attribute: *attribute, component: *component })
             }
             Component::Constant(v) => Some(MeshSource::Constant(*v)),
+            Component::ViewDistance => Some(MeshSource::ViewDistance),
             Component::Handedness => None,
             Component::Derived(from) => {
                 let mut names = from.iter().filter_map(|leaf| self.vertex_instance.get(leaf));
@@ -303,8 +304,8 @@ pub fn tables() -> Result<Vec<Table>, String> {
 
 /// What a pixel shader input is. The vertex stage decides it.
 ///
-/// In JSON: `{"attribute": "uv", "component": 0}`, `{"constant": 1.0}` or
-/// `{"instance": "<name>"}`.
+/// In JSON: `{"attribute": "uv", "component": 0}`, `{"constant": 1.0}`,
+/// `{"instance": "<name>"}` or `{"view": "distance"}`.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(from = "MeshSourceJson")]
 pub enum MeshSource {
@@ -315,6 +316,9 @@ pub enum MeshSource {
     /// The vertex shader makes it from data of the instance. The name is a
     /// key of [`Table::instance_floats`] and the name of the input.
     Instance(String),
+    /// The distance from the camera to the point. The add-on gives it: the
+    /// `view` input `view_distance` of the graph.
+    ViewDistance,
 }
 
 #[derive(Deserialize)]
@@ -323,6 +327,14 @@ enum MeshSourceJson {
     Attribute { attribute: MeshAttribute, component: u8 },
     Constant { constant: f32 },
     Instance { instance: String },
+    View { view: ViewValue },
+}
+
+/// The values of the view that a pixel input can be.
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum ViewValue {
+    Distance,
 }
 
 impl From<MeshSourceJson> for MeshSource {
@@ -331,6 +343,7 @@ impl From<MeshSourceJson> for MeshSource {
             MeshSourceJson::Attribute { attribute, component } => MeshSource::Attribute { attribute, component },
             MeshSourceJson::Constant { constant } => MeshSource::Constant(constant),
             MeshSourceJson::Instance { instance } => MeshSource::Instance(instance),
+            MeshSourceJson::View { view: ViewValue::Distance } => MeshSource::ViewDistance,
         }
     }
 }
@@ -481,7 +494,7 @@ impl<'a> TableBinding<'a> {
 impl Binding for TableBinding<'_> {
     fn external(&self, leaf: &str) -> bool {
         match self.material.mesh.get(leaf) {
-            Some(MeshSource::Attribute { .. }) => true,
+            Some(MeshSource::Attribute { .. } | MeshSource::ViewDistance) => true,
             Some(_) => false,
             None => {
                 leaf.starts_with(self.table.stage_input_prefix.as_str())

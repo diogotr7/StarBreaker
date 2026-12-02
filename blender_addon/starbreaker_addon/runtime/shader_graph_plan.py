@@ -42,6 +42,9 @@ REQUIRED_OUTPUTS = {"standard": ("albedo", "normal", "smoothness", "reflectance"
 #: Palette buffer entry -> channel of the add-on's palette group.
 PALETTE_ENTRY_CHANNELS = {1: "primary", 2: "secondary", 3: "tertiary"}
 UV_ATTRIBUTES = ("uv", "uv2")
+#: The only ``view`` input with a defined source: the distance from the camera
+#: to the shaded point (a float, in metres).
+VIEW_DISTANCE = "view_distance"
 
 
 class TranslationRefused(Exception):
@@ -100,7 +103,7 @@ def check_binding(graph: ShaderGraph, binding: MaterialBinding, palette_parts: d
         if name not in graph.outputs:
             raise TranslationRefused(f"lighting type `{graph.lighting_type}` needs the output `{name}`")
     for item in graph.inputs:
-        if item.input_class == "view":
+        if item.input_class == "view" and (item.name, item.value_type) != (VIEW_DISTANCE, FLOAT):
             raise TranslationRefused(f"view input `{item.name}` has no source in the add-on")
         if item.input_class in ("parameter", "packed_field"):
             value = binding.values.get(item.name)
