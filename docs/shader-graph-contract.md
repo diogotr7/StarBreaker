@@ -306,6 +306,37 @@ The graph file is `Data/ShaderGraphs/<variant_key>.json` under the export
 root. Palette entry `1`, `2`, `3` is the primary, secondary and tertiary
 channel of the palette group.
 
+## The translator's tidy pass
+
+This section is not part of the format. It says what the translator writes.
+Code: `crates/starbreaker-shadergraph/src/tidy`.
+
+- **Top level.** Only `call` and `sample`. Each `sample` at the top level
+  reads a `texture` input. All other operations are in regions.
+- **Regions.** `Base Color`, `Normal`, `Smoothness`, `Reflectance`,
+  `Emission`, `Alpha`, `Alpha Test`: the operations that only that surface
+  value needs. `Layer <name>`: one material layer. `Blend`: more than one
+  layer. `Coordinates` and `Coordinates <texture>`: operations that only make
+  texture coordinates. `Inputs`: the rest. A name has a number (`Normal 2`)
+  when a material texture is read between two parts of it.
+- **Shared.** A region with equal content is written one time and called
+  from each place. The steps of a parallax search are one region.
+- **Names in a region.** An input that carries a graph input has its name.
+  An input that carries a texture read is `<texture> Color` or
+  `<texture> Alpha`. An input that carries a value of another region is
+  `<region> <output>`. An output is the name of its surface value, or
+  `Value <n>` (float) or `Vector <n>`.
+- **Inputs.** The file lists only the inputs that the graph reads.
+- **Surface values.** They are the values before the G-buffer encode where
+  the translator finds a known encode and proves it on numbers. If not, the
+  graph holds the encode and the decode: it is larger, not wrong.
+- **Refused.** A graph with integer logic, a screen derivative that is not
+  the detail level of a texture read, a logarithm, a constant that is not
+  finite, or a texture that is read with three coordinates.
+- **Check.** `tidy::check` compares the file with the scalar graph on
+  pseudo-random inputs. `cargo run -p starbreaker-shadergraph --example
+  tidy_survey` runs it on the user's own shaders.
+
 ## Not in version 1
 
 - A subsurface output. Its form is not known before the skin shaders are

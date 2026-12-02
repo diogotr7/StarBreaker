@@ -25,8 +25,13 @@ use crate::graph::{Graph, NodeId};
 use crate::{Error, GraphInput, LightingType, ShaderGraph, Source};
 
 pub mod check;
+pub mod emit;
 pub mod eval;
+pub mod ir;
+pub mod peephole;
+pub mod regions;
 pub mod surface;
+pub mod vector;
 
 /// Which contract input a leaf of the scalar graph is.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -101,9 +106,24 @@ impl Surface {
     }
 }
 
+/// Stack of the thread that runs the pass. The walk of the scalar graph is
+/// recursive, and an unrolled loop makes a long chain of operands.
+const STACK_BYTES: usize = 256 << 20;
+
 /// The contract file of one variant: the part of `graph` below `surface`,
 /// as vector operations in named regions. The result passes [`crate::validate`].
 pub fn tidy(graph: &Graph, surface: &Surface, bindings: &Bindings, meta: &Meta) -> Result<ShaderGraph, Error> {
-    let _ = (graph, surface, bindings, meta);
-    Err(Error::Unsupported("the tidy pass is not built".into()))
+    let run = || {
+        let (t, roots) = vector::vectorize(graph, surface, bindings)?;
+        let (t, roots) = peephole::simplify(&t, &roots);
+        let parts = regions::assign(&t, &roots, bindings);
+        let out = emit::write(&t, &roots, &parts, bindings, meta)?;
+        crate::validate(&out).map_err(|e| Error::Malformed(format!("the tidy pass wrote a graph that is not valid: {e}")))?;
+        Ok(out)
+    };
+    std::thread::scope(|scope| {
+        let worker = std::thread::Builder::new().stack_size(STACK_BYTES).spawn_scoped(scope, run);
+        let worker = worker.map_err(|e| Error::Malformed(format!("no thread for the tidy pass: {e}")))?;
+        worker.join().map_err(|_| Error::Malformed("the tidy pass stopped with a panic".into()))?
+    })
 }

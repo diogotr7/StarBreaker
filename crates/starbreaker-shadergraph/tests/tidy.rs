@@ -177,6 +177,21 @@ fn booleans_become_floats_and_a_select_becomes_a_mix() {
 }
 
 #[test]
+fn a_select_on_a_negated_condition_needs_no_not_node() {
+    let mut g = Graph::new();
+    let [amount, wear] = floats(&mut g, ["amount", "wear"]);
+    let front = g.leaf(Kind::B, "front");
+    // `amount <= wear` is "not `amount > wear`": the mix takes its values the other way round.
+    let low = g.op(S::FLe, &[amount, wear]);
+    let back = g.op(S::LNot, &[front]);
+    let both = g.op(S::LAnd, &[low, back]);
+    let smoothness = g.select(both, amount, wear);
+    let (out, _) = run(&g, &Surface { smoothness: Some(smoothness), ..Surface::default() });
+    // Not-a and not-b is not (a or b): one `max`, and no `1 - x`.
+    assert_eq!(census(&out), HashMap::from([(OpKind::Gt, 1), (OpKind::Max, 1), (OpKind::Mix, 1), (OpKind::Call, 1)]));
+}
+
+#[test]
 fn a_select_of_three_components_is_one_vector_mix() {
     let mut g = Graph::new();
     let tint = floats(&mut g, ["tint.x", "tint.y", "tint.z"]);
@@ -209,6 +224,21 @@ fn material_data_enters_a_region_through_its_inputs() {
     assert!(names.contains(&"Base Color") && names.contains(&"Layer Base"), "{names:?}");
     let sockets: Vec<&str> = out.regions.iter().flat_map(|r| &r.inputs).map(|s| s.name.as_str()).collect();
     assert!(sockets.contains(&"Test Tint") && sockets.contains(&"Test Base Map Color"), "{sockets:?}");
+}
+
+#[test]
+fn two_surface_values_with_equal_operations_keep_their_own_regions() {
+    let mut g = Graph::new();
+    let tint = floats(&mut g, ["tint.x", "tint.y", "tint.z"]);
+    let shine = floats(&mut g, ["shine.x", "shine.y", "shine.z"]);
+    let [wear] = floats(&mut g, ["wear"]);
+    let shared = tint.map(|x| g.op(S::Mul, &[x, wear]));
+    // One region for what both values read, and one region for each value.
+    let albedo = each(&mut g, S::Mul, shared, shine);
+    let reflectance = each(&mut g, S::Add, shared, shine);
+    let (out, _) = run(&g, &Surface { albedo: Some(albedo), reflectance: Some(reflectance), ..Surface::default() });
+    let names: Vec<&str> = out.regions.iter().map(|r| r.name.as_str()).collect();
+    assert_eq!(names, ["Inputs", "Base Color", "Reflectance"]);
 }
 
 #[test]
@@ -255,6 +285,8 @@ fn the_parallax_step_is_one_region_that_is_called_for_each_step() {
     assert_eq!(calls.values().copied().max(), Some(5), "{calls:?}");
     let step = out.regions.iter().find(|r| calls[r.name.as_str()] == 5).expect("the step region");
     assert!(step.name.starts_with("Layer Base"), "{}", step.name);
+    // The coordinates are a vector of two components: no `combine` puts them together.
+    assert_eq!(n(&census(&out), OpKind::Combine), 0, "{step:#?}");
     let more = parallax(12);
     let (longer, _) = run(&more.0, &more.1);
     assert_eq!(longer.regions.len(), out.regions.len(), "more steps must not store more regions");

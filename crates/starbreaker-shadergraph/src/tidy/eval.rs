@@ -8,6 +8,12 @@
 //! operations apply the same rule to each component.
 //! The evaluator assumes a graph that passed `validate`. A bad graph gives
 //! [`Error::Malformed`], not a panic.
+//!
+//! Where IEEE arithmetic gives no finite number, the table has the rule of
+//! Blender's Math node: `x / 0` is 0, the root of a negative is 0, a negative
+//! base with a fractional exponent is 0. These rules are written from the
+//! behaviour of the nodes. This crate does not measure them: the add-on's
+//! comparison in Blender does.
 
 use std::collections::HashMap;
 
