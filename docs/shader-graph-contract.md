@@ -5,18 +5,20 @@ the Blender add-on. The exporter translates a compiled pixel shader to a graph
 of simple operations. The add-on makes shared node groups from each graph: all
 materials of the variant use them.
 
-This document is the format. Version: **2**.
+This document is the format. Version: **3**.
 
 | Side | Code |
 |---|---|
 | Rust types, reader, validator | `crates/starbreaker-shadergraph` |
 | Add-on reader, validator (no `bpy`) | `blender_addon/starbreaker_addon/runtime/shader_graph.py` |
-| Fixtures that both sides run | `crates/starbreaker-shadergraph/tests/fixtures/contract_v2` |
+| Fixtures that both sides run | `crates/starbreaker-shadergraph/tests/fixtures/contract_v3` |
 
 Version 1 was the file format and its validation. Version 2 adds the
-operations `frem`, `exp` and `log`; nothing else is different. A reader of
-version 2 refuses a version 1 file (`unknown_version`): no exporter wrote
-one. The exporter writes graphs with its shader graph option: the path of
+operations `frem`, `exp` and `log`. Version 3 adds the palette part `decal`
+(see [Palette parts](#palette-parts)); nothing else is different. A reader of
+version 3 refuses a version 1 or a version 2 file (`unknown_version`). So an
+export made with version 2 needs a new export: until then the add-on uses its
+hand-made shader for each material. The exporter writes graphs with its shader graph option: the path of
 the files in an export, and the fields that connect a material to its graph,
 are in `docs/decomposed-export-contract.md`, section "Shader Graphs". The
 add-on makes nodes from a graph: see
@@ -43,7 +45,7 @@ One JSON object. All fields are necessary.
 
 | Field | Type | Content |
 |---|---|---|
-| `contract_version` | integer | `2` |
+| `contract_version` | integer | `3` |
 | `source` | object | `spirv_hash`: hash of the compiled shader. `translator_version`: version of the translator. Both are text, not empty. |
 | `family` | text | The shader family. Not empty. |
 | `variant_key` | text | The key of this variant. Materials with the same key share the graph. Not empty. |
@@ -64,7 +66,7 @@ class sets the other fields. A field that is not in the row must be absent.
 |---|---|---|
 | `parameter` | `type` | A public parameter of the material. |
 | `packed_field` | `type` | One field of a packed parameter word, as the float after the unpack. |
-| `palette_entry` | `type`, `entry`, `part` | One part of a tint palette entry. `entry` is the index (integer, 0 or more). `part` is `diffuse` (vector), `specular` (vector) or `gloss` (float). |
+| `palette_entry` | `type`, `entry`, `part` | One part of a tint palette entry. `entry` is the index (integer, 0 or more). `part` is `diffuse` (vector), `specular` (vector), `gloss` (float) or `decal` (vector). See [Palette parts](#palette-parts). |
 | `texture` | `encoding` | A texture of the material. |
 | `engine_texture` | `encoding` | A texture that is the same for all materials. |
 | `mesh_attribute` | `type`, `attribute` | A value from the mesh, at the shaded point. |
@@ -72,6 +74,15 @@ class sets the other fields. A field that is not in the row must be absent.
 
 `type` is `float` or `vector`. For `palette_entry` and `mesh_attribute` the
 type is fixed, and `type` must be equal to it.
+
+### Palette parts
+
+| `part` | Type | Value |
+|---|---|---|
+| `diffuse` | vector | The colour of the entry. |
+| `specular` | vector | The specular colour of the entry. |
+| `gloss` | float | The gloss of the entry. |
+| `decal` | vector | A decal colour of the palette, linear. Entry 1, 2, 3 is the colour for the red, green and blue channel of a stencil texture (the palette words `DecalR`, `DecalG`, `DecalB`). Since version 3. |
 
 ### Mesh attributes
 
@@ -335,13 +346,22 @@ valid graph. Code: `blender_addon/starbreaker_addon/runtime/shader_graph_plan.py
   materials again), as for the hand-made shader. "Refresh Materials" keeps a
   material that is built, so it does not read the slider again. A `palette_entry` is a link from the palette group of the
   package (`StarBreaker Palette ...`), so a palette change needs no rebuild.
+- **Palette outputs.** Entry `1`, `2`, `3` of the part `diffuse`,
+  `specular` or `gloss` links from the output `<Channel>`,
+  `<Channel> SpecColor` or `<Channel> Glossiness` of the palette group.
+  `<Channel>` is `Primary`, `Secondary` or `Tertiary`. Entry `1`, `2`, `3` of
+  the part `decal` links from the output `Decal Red`, `Decal Green` or
+  `Decal Blue`. Each of these three outputs is one plain colour of the
+  palette (`decal_red`, `decal_green`, `decal_blue` of the palette record).
+  Code: `palette_output` in `shader_graph_plan.py`.
 - **Material settings.** The blend mode, the shadow mode, the backface
   setting and the shadowless wrapper come from the same template plan and the
   same code as in the hand-made builders.
 - **Fallback.** The add-on's hand-made shader builds the material when the
   material has no graph, the graph file is refused, an input has no value or
   no file, the graph has a `view` input other than a `float` `view_distance`, the lighting type has no group, or
-  the palette has no value for a part that the graph reads. The import report
+  the palette has no value for a part that the graph reads (for example a
+  `decal` part when the palette has no decal colour for that channel). The import report
   (on the package root, `starbreaker_translation_report`, and in the panel)
   lists each such material with the reason.
 
@@ -358,7 +378,8 @@ valid graph. Code: `blender_addon/starbreaker_addon/runtime/shader_graph_plan.py
 
 The graph file is `Data/ShaderGraphs/<variant_key>.json` under the export
 root. Palette entry `1`, `2`, `3` is the primary, secondary and tertiary
-channel of the palette group. The exporter's side of these fields is in
+channel of the palette group, and the red, green and blue decal colour for
+the part `decal`. The exporter's side of these fields is in
 `docs/decomposed-export-contract.md`, section "Shader Graphs".
 
 ## The exporter's writer
@@ -379,6 +400,31 @@ has no other writer. `source.translator_version` is `tidy-2`.
   float, and a packed field that the shader only unpacks to a float, is an
   input. An input that is 0 in the material is a constant, and the graph
   folds. Palette entries and `Instance Wear` are never constants.
+- **Palette decal colours.** The shader reads a decal colour of the palette
+  as three 8-bit fields that hold the square root of each channel, and
+  squares them. The input (`palette_entry`, part `decal`) is the colour, and
+  the graph has the square root before the shader's square
+  (`palette_words` of the binding table, field `sqrt`).
+- **Values that the game data does not give.** The binding table has a rule
+  for each, with a note that starts with "assumed":
+  - a texture slot with no file, or a normal map with no attached gloss
+    image, where the table has the channels (`absent`);
+  - a value that the game sets for a material whose texture slot names a
+    virtual input (`virtual_inputs`): for `HardSurface`, the value that the
+    shader tests to read the decal colours of the palette is 1 for a
+    material with the stencil `$TintPaletteDecal`, else 0;
+  - a value of the view that is a constant in each graph (`view_constants`).
+- **Edge of a stencil shape.** The `HardSurface` shader makes the edge of a
+  stencil shape one pixel wide with a screen derivative, or with no width
+  when the view value `g_SubpixelInfo.z` is above 1. A graph has no node for
+  a screen derivative, so the table sets that view value to 2
+  (`view_constants`): the edge has no width, and the many samples for each
+  pixel of the render make it smooth. The shader then computes
+  `clamp(x / 0, 0, 1)`: the quotient is an infinity with the sign of `x`,
+  and the result is 1 for `x` above 0, else 0. The division node gives 0
+  for a divisor of 0, so the translator writes this form as a selection on
+  `x > 0` (`Graph::op` in `graph.rs`). At `x` = 0 the shader has "not a
+  number", and the graph has the lower limit.
 - **Conditions.** A condition is a float (1 or 0), "and" is `min`, "or" is
   `max`, a selection is `mix`.
 - **Surface.** The shader writes its surface packed for the G-buffer, and
@@ -406,6 +452,20 @@ has no other writer. `source.translator_version` is `tidy-2`.
   on 40 pseudo-random inputs (`tidy::check`). If one value differs by more
   than 0.001 (relative), it writes no file and the material has no graph.
   The report has the result for each file.
+- **`HardSurface` materials with no graph.** The add-on's hand-made shader
+  stays for these, and the report of the export names each one:
+  - Flag `TERRAIN_BLENDING` ("no vertex shader of a static mesh links to the
+    pixel shader"). The vertex shader reads the ground colour of the planet
+    from a texture, with a gather instruction that the translator does not
+    have. An export has no planet, so it has no value for that colour.
+  - A material that does not have a layer that its shader reads ("input
+    without a value" for a word of `Primary` or `Secondary`): a material
+    with no layer at all, or the flag `SECONDARY_LAYER` with no secondary
+    layer. The game data does not say what the layer block holds then, and
+    the hand-made shader gives no evidence for a value.
+  - A material that can write the clear coat lighting model ("lighting model
+    5 has no lighting type"). The format has no lighting type for clear
+    coat, and the add-on has no lighting group for it.
 
 ## The translator's tidy pass
 
@@ -440,7 +500,7 @@ Code: `crates/starbreaker-shadergraph/src/tidy`.
   has the node counts and the result. That report is the survey of the tidy
   pass on the user's own shaders.
 
-## Not in version 2
+## Not in version 3
 
 - A subsurface output. Its form is not known before the skin shaders are
   translated.

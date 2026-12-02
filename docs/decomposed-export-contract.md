@@ -757,7 +757,11 @@ material file.
 - A `palette_entry` input has no value in the record. Entry `1`, `2`, `3` is
   the primary, secondary and tertiary entry of the palette of the scene
   instance (`palette_id`). The shader reads the palette buffer at the layer's
-  palette index minus 1, so entry 1 is the first buffer entry.
+  palette index minus 1, so entry 1 is the first buffer entry. The part
+  `decal` (contract version 3) is a decal colour of that palette: entry `1`,
+  `2`, `3` is the colour for the red, green and blue channel of a stencil
+  texture (`decal.red`, `decal.green`, `decal.blue` of the palette record in
+  `palettes.json`).
 - A `mesh_attribute` input has no value in the record: it comes from the mesh.
 - A record with no `shader_graph` field has no graph. The consumer uses its
   other fields, as before.
