@@ -32,7 +32,10 @@ except ImportError:  # pragma: no cover - Blender provides this at runtime.
 
 from ..constants import (
     CONTROL_ONLY_POM_DEFAULT_ROUGHNESS,
+    MATERIAL_BUILT_HAND_PORT,
+    MATERIAL_BUILT_TRANSLATED,
     MATERIAL_IDENTITY_SCHEMA,
+    PROP_MATERIAL_SOURCE,
     POM_SCALE_MAX,
     POM_SCALE_MIN,
     POM_SCALE_MULTIPLIER,
@@ -704,7 +707,10 @@ class BuildersMixin:
         material.use_nodes = True
         plan = template_plan_for_submaterial(submaterial)
         surface_mode = SURFACE_SHADER_MODE_PRINCIPLED
-        if plan.template_key == "nodraw":
+        translated = plan.template_key != "nodraw" and self._build_translated_material(material, submaterial, palette)
+        if translated:
+            pass  # built from the shader graph of its variant (importer/translated.py)
+        elif plan.template_key == "nodraw":
             self._build_nodraw_material(material)
         elif submaterial.shader_family == "HardSurface":
             self._build_hard_surface_material(material, submaterial, palette, plan)
@@ -731,9 +737,11 @@ class BuildersMixin:
             else:
                 self._build_principled_material(material, submaterial, palette, plan)
 
-        self._apply_material_node_layout(material)
+        if not translated:  # the translated builder arranges its own tree
+            self._apply_material_node_layout(material)
         self._sweep_unreachable_nodes(material)
 
+        material[PROP_MATERIAL_SOURCE] = MATERIAL_BUILT_TRANSLATED if translated else MATERIAL_BUILT_HAND_PORT
         material[PROP_SHADER_FAMILY] = submaterial.shader_family
         material[PROP_TEMPLATE_KEY] = plan.template_key
         material[PROP_PALETTE_ID] = palette_key

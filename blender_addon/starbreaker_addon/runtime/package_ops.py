@@ -78,6 +78,7 @@ def import_package(
     importer = PackageImporter(context, package, progress_callback=progress_callback)
     with _suspend_heavy_viewports(context):
         root = importer.import_scene(prefer_cycles=prefer_cycles, palette_id=palette_id)
+    importer.publish_translation_report()
     _purge_orphaned_runtime_groups()
     _purge_orphaned_file_backed_images()
     return root
@@ -376,6 +377,7 @@ def refresh_materials_for_package_root(
     if progress_callback is not None:
         progress_callback(0.95, "Cleaning up...")
     _purge_orphaned_managed_materials()
+    importer.publish_translation_report()
     _purge_orphaned_runtime_groups()
     _purge_orphaned_runtime_actions()
     _purge_orphaned_file_backed_images()
@@ -899,6 +901,7 @@ def apply_paint_to_package_root(context: bpy.types.Context, package_root: bpy.ty
     else:
         package_root.pop(PROP_PAINT_VARIANT_SIDECAR, None)
     package_root[PROP_PALETTE_ID] = palette_id
+    importer.publish_translation_report()
     _purge_orphaned_runtime_groups()
     _purge_orphaned_file_backed_images()
     return applied
@@ -940,6 +943,7 @@ def apply_livery_to_package_root(context: bpy.types.Context, package_root: bpy.t
             package.scene.root_entity.palette_id,
         ) or ""
         package_root.pop(PROP_PAINT_VARIANT_SIDECAR, None)
+    importer.publish_translation_report()
     _purge_orphaned_runtime_groups()
     _purge_orphaned_file_backed_images()
     return applied

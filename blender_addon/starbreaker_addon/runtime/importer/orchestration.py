@@ -72,6 +72,7 @@ from .materials import MaterialsMixin
 from .palette import PaletteMixin
 from .hair import HairMixin
 from .skin import SkinMixin
+from .translated import TranslatedMixin
 from .types import BITANGENT_SIGN_ATTRIBUTE, ImportedTemplate, _bake_bitangent_sign_attribute
 from .utils import (
     _canonical_material_sidecar_path,
@@ -1580,6 +1581,7 @@ class PackageImporter(
     BuildersMixin,
     SkinMixin,
     HairMixin,
+    TranslatedMixin,
     GroupsMixin,
     OrchestrationMixin,
 ):

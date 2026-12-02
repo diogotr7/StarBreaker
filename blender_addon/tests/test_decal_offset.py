@@ -97,6 +97,7 @@ from starbreaker_addon.runtime.importer.materials import (
     _mesh_decal_pom_payload_is_control_only as _materials_mesh_decal_pom_payload_is_control_only,
 )
 from starbreaker_addon.runtime.importer.orchestration import OrchestrationMixin
+from starbreaker_addon.runtime.importer.translated import TranslatedMixin
 from starbreaker_addon.material_contract import ContractInput, ShaderGroupContract
 from starbreaker_addon.runtime.importer.utils import (
     _canonical_material_sidecar_path,
@@ -528,7 +529,7 @@ class DecalDefaultsImporterUnderTest(DecalsMixin):
         self.package = FakePackage(has_decal_texture)
 
 
-class MaterialReuseImporterUnderTest(MaterialsMixin):
+class MaterialReuseImporterUnderTest(MaterialsMixin, TranslatedMixin):
     def __init__(self, *, assembly_kind: str | None = "fps_weapon"):
         self.material_cache = {}
         self.material_identity_index = {}
@@ -621,7 +622,7 @@ class ControlOnlyPomReliefBuilderUnderTest(MaterialsMixin, BuildersMixin):
         material.shadow_method = shadow_method
 
 
-class ManagedMaterialBuildImporterUnderTest(BuildersMixin):
+class ManagedMaterialBuildImporterUnderTest(BuildersMixin, TranslatedMixin):
     def __init__(self):
         self.build_calls: list[str] = []
 

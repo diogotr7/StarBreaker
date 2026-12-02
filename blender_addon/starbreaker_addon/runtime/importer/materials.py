@@ -280,6 +280,7 @@ class MaterialsMixin:
                 isinstance(existing_identity, str)
                 and existing_identity == cache_key
                 and existing_template_key == expected_template_key
+                and not self._material_source_is_stale(reusable, submaterial, palette)
             ):
                 self.material_cache[cache_key] = reusable
                 self.material_identity_index[cache_key] = reusable

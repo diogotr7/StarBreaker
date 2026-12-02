@@ -115,6 +115,7 @@ def _load_orchestration() -> types.ModuleType:
         "palette": "PaletteMixin",
         "skin": "SkinMixin",
         "hair": "HairMixin",
+        "translated": "TranslatedMixin",
     }.items():
         stub = types.ModuleType(f"sb_scene_test_runtime.importer.{submodule}")
         setattr(stub, class_name, type(class_name, (), {}))
