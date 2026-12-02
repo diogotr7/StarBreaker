@@ -430,6 +430,27 @@ class MaterialTreeTests(TranslatedCase):
         self.assertEqual(trees(first), trees(third))
         self.assertIn("SB Synthetic parallax Step", groups)
 
+    def test_one_importer_looks_for_the_image_of_a_file_one_time(self) -> None:
+        importer = Importer(self.root)
+        loads: list[tuple[str, bool]] = []
+        load = importer._load_image_for_color_space
+
+        def counted(path: str, *, is_color: bool, stored_values: bool = False) -> object:
+            loads.append((path, is_color))
+            return load(path, is_color=is_color, stored_values=stored_values)
+
+        importer._load_image_for_color_space = counted
+        record = self.record(samples.parallax(2), {"Tiling": 2.0, "Depth": 0.3})
+        other = self.record(samples.parallax(2), {"Tiling": 4.0, "Depth": 0.1})
+        first, _ = self.build(importer, record, "first", self.palette)
+        self.assertTrue(loads)
+        self.assertEqual(len(loads), len(set(loads)))
+        count = len(loads)
+        second, _ = self.build(importer, other, "second", self.palette)
+        self.assertEqual(len(loads), count)
+        images = lambda m: [n.image for n in m.node_tree.nodes if n.bl_idname == "ShaderNodeTexImage"]  # noqa: E731
+        self.assertEqual(images(first), images(second))
+
     def test_a_region_is_one_group_that_each_call_uses(self) -> None:
         self.build(Importer(self.root), self.record(samples.parallax(3), {"Tiling": 1.0, "Depth": 0.3}), palette=self.palette)
         step = bpy.data.node_groups.get("SB Synthetic parallax Step")
