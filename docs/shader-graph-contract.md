@@ -337,6 +337,10 @@ This section is not part of the format. It says what the exporter writes
 today. Code: `crates/starbreaker-shadergraph` (`variant.rs`, `binding.rs`,
 `surface.rs`, `emit.rs`) and `crates/starbreaker-3d/src/shader_graph/`.
 
+The exporter writes the plain form (`emit.rs`). It does not call the tidy
+pass of the next section yet. The two give the same numbers. The tidy pass
+gives fewer and larger operations in named regions.
+
 - **Constants and inputs.** An integer that the shader uses in integer logic
   (a lighting type, a palette index, a flag) is a constant of the graph. A
   float, and a packed field that the shader only unpacks to a float, is an
