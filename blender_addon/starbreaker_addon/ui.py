@@ -22,6 +22,7 @@ from .runtime import (
     MATERIAL_SOURCE_ITEMS,
     POM_DETAIL_DEFAULT,
     POM_DETAIL_ITEMS,
+    PROP_PALETTE_FINISH_REPORT,
     PROP_TRANSLATION_REPORT,
     SCENE_MATERIAL_SOURCE_PROP,
     PROP_DECAL_OFFSET_EXTERNAL,
@@ -246,6 +247,19 @@ def _translation_report_lines(package_root: bpy.types.Object) -> list[str]:
     except (ValueError, KeyError, TypeError):
         return []
     return lines + [f"{count}: {reason}" for reason, count in reasons.items()]
+
+
+def _palette_finish_report_lines(package_root: bpy.types.Object) -> list[str]:
+    """The materials that read a palette finish that the package does not have, and what to do."""
+    try:
+        report = json.loads(package_root.get(PROP_PALETTE_FINISH_REPORT) or "{}")
+        entries = [entry for name, entry in report.items() if bpy.data.materials.get(name) is not None]
+        parts = sorted({part for entry in entries for part in entry["missing"]})
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return []
+    if not entries:
+        return []
+    return [f"{len(entries)} materials: no palette {', '.join(parts)}", "Export the package again."]
 
 
 def _update_pom_detail(_: bpy.types.ID, context: bpy.types.Context) -> None:
@@ -1366,6 +1380,8 @@ class STARBREAKER_PT_tools(Panel):
         tuning.prop(context.scene, SCENE_MATERIAL_SOURCE_PROP, text="Shaders")
         for line in _translation_report_lines(package_root):
             tuning.label(text=line)
+        for line in _palette_finish_report_lines(package_root):
+            tuning.label(text=line, icon="ERROR")
         tuning.prop(context.scene, SCENE_POM_DETAIL_PROP, text="POM Detail")
         tuning.label(text="Layered Wear")
         tuning.prop(context.scene, SCENE_WEAR_STRENGTH_PROP, slider=True)

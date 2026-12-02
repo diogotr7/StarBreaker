@@ -23,7 +23,7 @@ from typing import Any
 import bpy
 
 from ...manifest import PaletteRecord, SubmaterialRecord
-from ...palette import palette_finish_glossiness, palette_finish_specular
+from ...palette import palette_finish_glossiness_factor, palette_finish_specular
 from ..constants import (
     MATERIAL_BUILT_HAND_PORT,
     MATERIAL_BUILT_TRANSLATED,
@@ -64,7 +64,7 @@ def _palette_parts(palette: PaletteRecord | None) -> dict[str, set[str]] | None:
         parts[channel] = {"diffuse"}
         if palette_finish_specular(palette, channel) is not None:
             parts[channel].add("specular")
-        if palette_finish_glossiness(palette, channel) is not None:
+        if palette_finish_glossiness_factor(palette, channel) is not None:
             parts[channel].add("gloss")
     return parts
 

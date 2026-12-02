@@ -707,6 +707,7 @@ The exporter-side contract gaps are now mostly closed. The remaining work is pri
 ## Palette And Livery Rules
 
 - Shared palettes are emitted once in `Packages/<package name>/palettes.json` and referenced everywhere else by `palette_id`.
+- A palette's `finish.<channel>` has `specular` (linear RGB) and `glossiness` (the `TintEntry.glossiness` byte as a 0 to 1 fraction; 1 changes nothing). `null` means that the game data has no value: `glass` has no finish. An older exporter wrote `null` or the 0 to 255 byte for `glossiness`; the add-on reads neither as a value and reports each material that reads it (`starbreaker_palette_finish_report` on the package root).
 - Material sidecars describe palette routing, but scene instances choose the concrete shared palette.
 - `Packages/<package name>/liveries.json` groups entity and material usage by shared palette identity so Blender-side tooling can switch palettes centrally.
 

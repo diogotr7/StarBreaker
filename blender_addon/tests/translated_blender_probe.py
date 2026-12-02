@@ -231,7 +231,7 @@ def main(result_path: str) -> None:
     ]
     rows = []
     importer = Importer(root)
-    palette = PaletteRecord.from_value({"id": "probe", "finish": {"primary": {"specular": [0.3, 0.4, 0.5], "glossiness": 153}}})
+    palette = PaletteRecord.from_value({"id": "probe", "finish": {"primary": {"specular": [0.3, 0.4, 0.5], "glossiness": 0.6}}})
     for document, values, front, only, tolerance in cases:
         key = document["variant_key"]
         graph_path = root / planning.graph_relative_path(key)

@@ -740,6 +740,7 @@ class BuildersMixin:
         if not translated:  # the translated builder arranges its own tree
             self._apply_material_node_layout(material)
         self._sweep_unreachable_nodes(material)
+        self._report_missing_palette_finish(material, palette)
 
         material[PROP_MATERIAL_SOURCE] = MATERIAL_BUILT_TRANSLATED if translated else MATERIAL_BUILT_HAND_PORT
         material[PROP_SHADER_FAMILY] = submaterial.shader_family
@@ -4261,7 +4262,22 @@ class BuildersMixin:
         if control_only_pom:
             clone["starbreaker_mesh_decal_variant_mode"] = variant_mode
         self._set_decal_host_variant_identity(clone, clone_name, base_key, channel, variant_mode)
+        self._wire_mesh_decal_host_variant(clone, channel, palette, output_name, control_only_pom)
+        # The clone is made after the report on its base material, and it reads the
+        # palette finish through links of its own (host specular tint, host roughness).
+        self._report_missing_palette_finish(clone, palette)
+        return clone
 
+    def _wire_mesh_decal_host_variant(
+        self,
+        clone: bpy.types.Material,
+        channel: str,
+        palette: PaletteRecord,
+        output_name: str,
+        control_only_pom: bool,
+    ) -> None:
+        """Link the host inputs of the decal group in ``clone`` to the palette
+        outputs of ``channel``: tint, specular tint, and roughness (1 - gloss)."""
         nodes = clone.node_tree.nodes
         links = clone.node_tree.links
         decal_group_node = next(
@@ -4275,12 +4291,12 @@ class BuildersMixin:
             None,
         )
         if decal_group_node is None:
-            return clone
+            return
         if control_only_pom:
             self._configure_control_only_mesh_decal_host_variant(decal_group_node)
         host_tint = decal_group_node.inputs.get("Host Tint")
         if host_tint is None:
-            return clone
+            return
         palette_group_node = next(
             (
                 n
@@ -4301,7 +4317,7 @@ class BuildersMixin:
             except Exception:
                 palette_group_node = None
         if palette_group_node is None:
-            return clone
+            return
         # Drop any existing link into Host Tint, then rewire.
         for link in list(host_tint.links):
             links.remove(link)
@@ -4311,7 +4327,7 @@ class BuildersMixin:
         else:
             new_source = _output_socket(palette_group_node, output_name)
             if new_source is None:
-                return clone
+                return
             links.new(new_source, host_tint)
 
         # Option E2-Lite metallic+roughness: also rewire Host Specular
@@ -4349,7 +4365,6 @@ class BuildersMixin:
                     links.remove(link)
                 links.new(gloss_source, inv.inputs[1])
                 links.new(inv.outputs[0], rough_input)
-        return clone
 
     def _ensure_mesh_decal_host_material_variant(
         self,
