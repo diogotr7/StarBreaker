@@ -193,8 +193,6 @@ it writes no graph for that variant.
   natural logarithm as `log(a, e)`, with e as a 32-bit float
   (2.7182817). The logarithm of that base is not exactly 1, so the result
   can differ from the shader's in the last bit.
-- Where the shader's result is not a finite number (a remainder by 0, a
-  logarithm of 0 or of a negative), the node gives 0, as `div` and `sqrt` do.
 
 `compare`:
 
@@ -208,9 +206,10 @@ it writes no graph for that variant.
 
 Blender semantics, where the shader's result is not a finite number:
 
-- Three node results are 0 where IEEE arithmetic gives "not a number" or an
-  infinity: `div(x, 0)` (also `div(0, 0)`), `sqrt` of a negative, and `pow`
-  of a negative base with an exponent that is not an integer. The compiled
+- Five node results are 0 where IEEE arithmetic gives "not a number" or an
+  infinity: `div(x, 0)` (also `div(0, 0)`), `sqrt` of a negative, `pow`
+  of a negative base with an exponent that is not an integer, `frem(x, 0)`,
+  and `log` of 0 or of a negative. The compiled
   shader gives "not a number" or an infinity there. The graph has the result
   of the node, not of the shader.
 - The translator can thus write `0 / x` as the constant 0, and `0 * x` as the
