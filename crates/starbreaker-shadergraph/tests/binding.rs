@@ -298,6 +298,9 @@ fn a_vertex_component_becomes_a_mesh_source() {
         table.mesh_source(&derived(&["Instance.dirt", "in.var.TANGENT"])),
         Some(MeshSource::Instance("Instance Dirt".into()))
     );
+    // The name must be a value of the table.
+    let unknown = DEMO.replacen(r#""instance_floats""#, r#""vertex_instance": {"Instance.dirt": "No Such Value"}, "instance_floats""#, 1);
+    assert!(Table::parse(&unknown).unwrap_err().contains("No Such Value"));
     // No binding: the handedness sign, and a value made from the mesh only.
     assert_eq!(table.mesh_source(&Component::Handedness), None);
     assert_eq!(table.mesh_source(&derived(&["in.var.TANGENT"])), None);

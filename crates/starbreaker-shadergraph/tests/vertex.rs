@@ -61,7 +61,13 @@ fn cross(s: &mut Frag, a: [Word; 3], b: [Word; 3]) -> [Word; 3] {
 /// `second_uv`: location 0 is the second UV set. `extra_stream`: one more
 /// vertex stream, as a skinned mesh has.
 fn vertex_shader(second_uv: bool, extra_stream: bool) -> Module {
+    vertex_shader_with(second_uv, extra_stream, |_| {})
+}
+
+/// The same, with more declarations.
+fn vertex_shader_with(second_uv: bool, extra_stream: bool, declare: impl FnOnce(&mut Frag)) -> Module {
     let mut s = Frag::new();
+    declare(&mut s);
     let input = StorageClass::Input;
     let position = s.located("in.var.POSITION", s.vec3, input, 0);
     let tangent = s.located("in.var.TANGENT", s.uint, input, 1);
@@ -154,6 +160,18 @@ fn the_second_uv_stream_is_its_own_attribute() {
 #[test]
 fn a_shader_with_a_stream_that_a_static_mesh_does_not_have_is_not_probed() {
     assert_eq!(classify(&vertex_shader(false, true)).unwrap(), None);
+}
+
+#[test]
+fn a_shader_with_a_texture_or_a_storage_buffer_is_not_probed() {
+    let textured = vertex_shader_with(false, false, |s| {
+        s.texture("Deform");
+    });
+    assert_eq!(classify(&textured).unwrap(), None);
+    let buffered = vertex_shader_with(false, false, |s| {
+        s.variable("Bones", s.vec4, StorageClass::StorageBuffer);
+    });
+    assert_eq!(classify(&buffered).unwrap(), None);
 }
 
 #[test]
