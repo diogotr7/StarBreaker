@@ -41,6 +41,9 @@
 //! - [`interp`]: a reference interpreter with real control flow and its own
 //!   arithmetic, on the values of [`value`].
 //! - [`difftest`]: translator against interpreter on pseudo-random inputs.
+//! - [`tidy`]: the scalar graph to a contract [`ShaderGraph`]: vector
+//!   operations, named regions, and the surface values before the G-buffer
+//!   encode.
 
 mod contract;
 pub mod difftest;
@@ -49,6 +52,7 @@ pub mod fold;
 pub mod graph;
 pub mod interp;
 pub mod module;
+pub mod tidy;
 pub mod translate;
 mod validate;
 pub mod value;

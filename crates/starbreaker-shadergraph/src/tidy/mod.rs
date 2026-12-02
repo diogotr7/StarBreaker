@@ -1,0 +1,109 @@
+//! Tidy pass: the scalar graph of one variant to a contract [`ShaderGraph`].
+//!
+//! The scalar graph has one node for each float. This pass makes what a
+//! person can read, and what the add-on can make from single Blender nodes:
+//!
+//! - `surface`: the surface values before the G-buffer encode ([`Surface`]).
+//! - `vector`: three scalar operations that do the same to x, y and z become
+//!   one vector operation; known patterns become `dot`, `normalize`, `madd`.
+//! - `regions`: each operation goes to a named region. A region with equal
+//!   content is written one time and called from each place.
+//! - `emit`: the contract file ([`tidy`]).
+//! - `eval`: computes a contract graph, with the arithmetic of the Blender
+//!   nodes ([`eval::evaluate`]).
+//! - `check`: the tidy graph against the scalar graph on pseudo-random inputs
+//!   ([`check::check`]).
+//!
+//! The pass does not know what an input is. [`Bindings`] says which contract
+//! input each float leaf of the scalar graph is. All integer logic must be
+//! gone from the scalar graph before this pass: Blender has no integer node,
+//! so a graph that still has one is refused ([`Error::Unsupported`]).
+
+use std::collections::HashMap;
+
+use crate::graph::{Graph, NodeId};
+use crate::{Error, GraphInput, LightingType, ShaderGraph, Source};
+
+pub mod check;
+pub mod eval;
+pub mod surface;
+
+/// Which contract input a leaf of the scalar graph is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LeafBinding {
+    /// Name of the contract input.
+    pub input: String,
+    /// Component (0 to 2) of a vector input. `None`: the input is a float.
+    pub component: Option<u8>,
+}
+
+/// Which contract texture input an image of the scalar graph is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TextureBinding {
+    /// Name of the contract input (class `texture` or `engine_texture`).
+    pub input: String,
+    /// The material layer that the texture belongs to, for the region names.
+    pub layer: Option<String>,
+}
+
+/// The inputs of one variant, and where the scalar graph reads each.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Bindings {
+    /// The contract inputs, in the order of the file.
+    pub inputs: Vec<GraphInput>,
+    /// Leaf name of the scalar graph to its input.
+    pub leaves: HashMap<String, LeafBinding>,
+    /// Image name of the scalar graph to its texture input.
+    pub textures: HashMap<String, TextureBinding>,
+}
+
+/// What the file says about itself.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Meta {
+    pub source: Source,
+    pub family: String,
+    pub variant_key: String,
+    pub lighting_type: LightingType,
+}
+
+/// The surface values of a variant, as scalars of the scalar graph.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Surface {
+    pub albedo: Option<[NodeId; 3]>,
+    pub normal: Option<[NodeId; 3]>,
+    pub smoothness: Option<NodeId>,
+    pub reflectance: Option<[NodeId; 3]>,
+    pub emission: Option<[NodeId; 3]>,
+    pub alpha: Option<NodeId>,
+    /// Boolean node: true when the pixel is not drawn.
+    pub discard: Option<NodeId>,
+}
+
+impl Surface {
+    /// Each value with its name, in the order of the contract document.
+    pub fn values(&self) -> [(&'static str, Vec<NodeId>); 7] {
+        let v = |x: &Option<[NodeId; 3]>| x.map(|a| a.to_vec()).unwrap_or_default();
+        let s = |x: &Option<NodeId>| x.iter().copied().collect();
+        [
+            ("albedo", v(&self.albedo)),
+            ("normal", v(&self.normal)),
+            ("smoothness", s(&self.smoothness)),
+            ("reflectance", v(&self.reflectance)),
+            ("emission", v(&self.emission)),
+            ("alpha", s(&self.alpha)),
+            ("discard", s(&self.discard)),
+        ]
+    }
+
+    /// The scalars of all values that are present, in the order of [`Surface::values`].
+    pub fn roots(&self) -> Vec<NodeId> {
+        self.values().into_iter().flat_map(|(_, v)| v).collect()
+    }
+}
+
+/// The contract file of one variant: the part of `graph` below `surface`,
+/// as vector operations in named regions. The result passes [`crate::validate`].
+pub fn tidy(graph: &Graph, surface: &Surface, bindings: &Bindings, meta: &Meta) -> Result<ShaderGraph, Error> {
+    let _ = (graph, surface, bindings, meta);
+    Err(Error::Unsupported("the tidy pass is not built".into()))
+}

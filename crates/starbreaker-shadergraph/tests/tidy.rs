@@ -1,0 +1,374 @@
+//! Tidy pass: scalar graphs that the test builds itself become contract
+//! files. Each test checks the shape of the file (which operations, which
+//! regions) and that the file computes the numbers of the scalar graph.
+//! All names are synthetic.
+
+use std::collections::HashMap;
+
+use starbreaker_shadergraph::graph::{Deriv, Graph, Kind, NodeId, ScalarOp as S, TexMode, TexRead};
+use starbreaker_shadergraph::tidy::check::{Report, check};
+use starbreaker_shadergraph::tidy::surface::{Form, Targets, standard};
+use starbreaker_shadergraph::tidy::{Bindings, LeafBinding, Meta, Surface, TextureBinding, tidy};
+use starbreaker_shadergraph::{
+    Encoding, Error, GraphInput, InputClass, LightingType, MeshAttribute, OpKind, Ref, ShaderGraph, Source, ValueType, validate,
+};
+
+fn input(name: &str, class: InputClass) -> GraphInput {
+    GraphInput { name: name.into(), class, value_type: None, encoding: None, attribute: None, entry: None, part: None }
+}
+
+/// The inputs of every test graph, and the leaf names that read them.
+fn bindings() -> Bindings {
+    let mut b = Bindings::default();
+    let mut value = |name: &str, class, value_type, attribute: Option<MeshAttribute>, leaves: &[&str]| {
+        b.inputs.push(GraphInput { value_type: Some(value_type), attribute, ..input(name, class) });
+        for (c, leaf) in leaves.iter().enumerate() {
+            let component = (value_type == ValueType::Vector).then_some(c as u8);
+            b.leaves.insert((*leaf).into(), LeafBinding { input: name.into(), component });
+        }
+    };
+    use InputClass::{MeshAttribute as Mesh, PackedField, Parameter};
+    value("Test UV", Mesh, ValueType::Vector, Some(MeshAttribute::Uv), &["uv.x", "uv.y"]);
+    value("Test Normal", Mesh, ValueType::Vector, Some(MeshAttribute::Normal), &["nrm.x", "nrm.y", "nrm.z"]);
+    value("Test Front", Mesh, ValueType::Float, Some(MeshAttribute::FrontFacing), &["front"]);
+    value("Test Tint", Parameter, ValueType::Vector, None, &["tint.x", "tint.y", "tint.z"]);
+    value("Test Shine", Parameter, ValueType::Vector, None, &["shine.x", "shine.y", "shine.z"]);
+    value("Test Amount", Parameter, ValueType::Float, None, &["amount"]);
+    value("Test Wear", PackedField, ValueType::Float, None, &["wear"]);
+    let mut texture = |image: &str, name: &str, class, layer: Option<&str>| {
+        b.inputs.push(GraphInput { encoding: Some(Encoding::Linear), ..input(name, class) });
+        b.textures.insert(image.into(), TextureBinding { input: name.into(), layer: layer.map(Into::into) });
+    };
+    texture("base_map", "Test Base Map", InputClass::Texture, Some("Base"));
+    texture("height_map", "Test Height Map", InputClass::Texture, Some("Base"));
+    texture("detail_map", "Test Detail Map", InputClass::Texture, Some("Detail"));
+    texture("table", "Test Table", InputClass::EngineTexture, None);
+    b
+}
+
+fn meta() -> Meta {
+    Meta {
+        source: Source { spirv_hash: "synthetic-0000".into(), translator_version: "synthetic".into() },
+        family: "Synthetic".into(),
+        variant_key: "test".into(),
+        lighting_type: LightingType::Standard,
+    }
+}
+
+fn floats<const N: usize>(g: &mut Graph, names: [&str; N]) -> [NodeId; N] {
+    names.map(|n| g.leaf(Kind::F, n))
+}
+
+fn read(g: &mut Graph, image: &str, u: NodeId, v: NodeId) -> [NodeId; 4] {
+    let tex = g.tex(TexRead { image: image.into(), sampler: "sampler".into(), mode: TexMode::Auto, coords: 2 }, &[u, v], None);
+    [0, 1, 2, 3].map(|c| g.tex_channel(tex, c))
+}
+
+fn rgb(v: [NodeId; 4]) -> [NodeId; 3] {
+    [v[0], v[1], v[2]]
+}
+
+fn each(g: &mut Graph, op: S, a: [NodeId; 3], b: [NodeId; 3]) -> [NodeId; 3] {
+    [0, 1, 2].map(|i| g.op(op, &[a[i], b[i]]))
+}
+
+fn dot(g: &mut Graph, a: [NodeId; 3], b: [NodeId; 3]) -> NodeId {
+    let p = each(g, S::Mul, a, b);
+    let sum = g.op(S::Add, &[p[0], p[1]]);
+    g.op(S::Add, &[sum, p[2]])
+}
+
+/// The tidy graph of `surface`. It must be valid and equal to the scalar graph.
+fn run(g: &Graph, surface: &Surface) -> (ShaderGraph, Report) {
+    let b = bindings();
+    let out = tidy(g, surface, &b, &meta()).expect("the tidy pass refused the graph");
+    validate(&out).expect("the tidy graph is not valid");
+    let report = check(g, surface, &b, &out, 40, 1e-4).expect("the evaluator refused the graph");
+    assert!(report.equal(), "the tidy graph differs: {report:?}");
+    (out, report)
+}
+
+/// How many times each operation is in the file (regions and top level).
+fn census(graph: &ShaderGraph) -> HashMap<OpKind, usize> {
+    let mut count = HashMap::new();
+    for op in graph.regions.iter().flat_map(|r| &r.ops).chain(&graph.ops) {
+        *count.entry(op.op).or_insert(0) += 1;
+    }
+    count
+}
+
+fn n(count: &HashMap<OpKind, usize>, kind: OpKind) -> usize {
+    count.get(&kind).copied().unwrap_or(0)
+}
+
+#[test]
+fn three_equal_scalar_operations_become_one_vector_operation() {
+    let mut g = Graph::new();
+    let [u, v] = floats(&mut g, ["uv.x", "uv.y"]);
+    let colour = rgb(read(&mut g, "base_map", u, v));
+    let tint = floats(&mut g, ["tint.x", "tint.y", "tint.z"]);
+    let albedo = each(&mut g, S::Mul, colour, tint);
+    let (out, _) = run(&g, &Surface { albedo: Some(albedo), ..Surface::default() });
+    let count = census(&out);
+    assert_eq!(n(&count, OpKind::Vmul), 1);
+    assert_eq!(n(&count, OpKind::Mul) + n(&count, OpKind::Combine) + n(&count, OpKind::Separate), 0, "{out:#?}");
+}
+
+#[test]
+fn a_sum_of_three_products_is_a_dot_product() {
+    let mut g = Graph::new();
+    let normal = floats(&mut g, ["nrm.x", "nrm.y", "nrm.z"]);
+    let tint = floats(&mut g, ["tint.x", "tint.y", "tint.z"]);
+    let smoothness = dot(&mut g, normal, tint);
+    let (out, report) = run(&g, &Surface { smoothness: Some(smoothness), ..Surface::default() });
+    assert_eq!(census(&out), HashMap::from([(OpKind::Dot, 1), (OpKind::Call, 1)]));
+    assert_eq!((report.scalar_nodes, report.tidy_nodes), (11, 1));
+}
+
+#[test]
+fn a_vector_divided_by_its_length_is_normalize() {
+    let mut g = Graph::new();
+    let normal = floats(&mut g, ["nrm.x", "nrm.y", "nrm.z"]);
+    let tint = floats(&mut g, ["tint.x", "tint.y", "tint.z"]);
+    let v = each(&mut g, S::Add, normal, tint);
+    let square = dot(&mut g, v, v);
+    let (one, root) = (g.float(1.0), g.op(S::Sqrt, &[square]));
+    let inverse = g.op(S::Div, &[one, root]);
+    let unit = v.map(|x| g.op(S::Mul, &[x, inverse]));
+    let (out, _) = run(&g, &Surface { normal: Some(unit), ..Surface::default() });
+    assert_eq!(census(&out), HashMap::from([(OpKind::Vadd, 1), (OpKind::Normalize, 1), (OpKind::Call, 1)]));
+}
+
+#[test]
+fn a_chain_of_constant_multiply_and_add_is_one_madd() {
+    let mut g = Graph::new();
+    let [amount] = floats(&mut g, ["amount"]);
+    let (two, one, three, half) = (g.float(2.0), g.float(1.0), g.float(3.0), g.float(0.5));
+    let a = g.op(S::Mul, &[amount, two]);
+    let b = g.op(S::Add, &[a, one]);
+    let c = g.op(S::Mul, &[b, three]);
+    let d = g.op(S::Sub, &[c, half]);
+    let (out, _) = run(&g, &Surface { smoothness: Some(d), ..Surface::default() });
+    assert_eq!(census(&out), HashMap::from([(OpKind::Madd, 1), (OpKind::Call, 1)]));
+    // (x * 2 + 1) * 3 - 0.5 is x * 6 + 2.5.
+    assert_eq!(out.regions[0].ops[0].args[1..], [Ref::Float(6.0), Ref::Float(2.5)]);
+}
+
+#[test]
+fn booleans_become_floats_and_a_select_becomes_a_mix() {
+    let mut g = Graph::new();
+    let [amount, wear] = floats(&mut g, ["amount", "wear"]);
+    let front = g.leaf(Kind::B, "front");
+    let more = g.op(S::FGt, &[amount, wear]);
+    let both = g.op(S::LAnd, &[more, front]);
+    let back = g.op(S::LNot, &[front]);
+    let either = g.op(S::LOr, &[both, back]);
+    let (two, quarter) = (g.float(2.0), g.float(0.25));
+    let double = g.op(S::Mul, &[amount, two]);
+    let negative = g.op(S::Neg, &[wear]);
+    let smoothness = g.select(either, double, negative);
+    let discard = g.op(S::FLe, &[amount, quarter]);
+    let alpha = g.op(S::Exp2, &[wear]);
+    let surface = Surface { smoothness: Some(smoothness), alpha: Some(alpha), discard: Some(discard), ..Surface::default() };
+    let (out, _) = run(&g, &surface);
+    let count = census(&out);
+    assert_eq!(n(&count, OpKind::Mix), 1);
+    assert_eq!(n(&count, OpKind::Pow), 1);
+}
+
+#[test]
+fn a_select_of_three_components_is_one_vector_mix() {
+    let mut g = Graph::new();
+    let tint = floats(&mut g, ["tint.x", "tint.y", "tint.z"]);
+    let shine = floats(&mut g, ["shine.x", "shine.y", "shine.z"]);
+    let front = g.leaf(Kind::B, "front");
+    let albedo = [0, 1, 2].map(|i| g.select(front, tint[i], shine[i]));
+    let (out, _) = run(&g, &Surface { albedo: Some(albedo), ..Surface::default() });
+    assert_eq!(census(&out), HashMap::from([(OpKind::Vmix, 1), (OpKind::Call, 1)]));
+}
+
+#[test]
+fn material_data_enters_a_region_through_its_inputs() {
+    let mut g = Graph::new();
+    let [u, v, wear] = floats(&mut g, ["uv.x", "uv.y", "wear"]);
+    let colour = read(&mut g, "base_map", u, v);
+    let table = read(&mut g, "table", colour[3], wear);
+    let tint = floats(&mut g, ["tint.x", "tint.y", "tint.z"]);
+    let albedo = each(&mut g, S::Mul, rgb(colour), tint);
+    let smoothness = g.op(S::Mul, &[table[0], wear]);
+    let reflectance = each(&mut g, S::Add, rgb(table), rgb(colour));
+    let surface = Surface { albedo: Some(albedo), smoothness: Some(smoothness), reflectance: Some(reflectance), ..Surface::default() };
+    // `run` validates the file: a region that reads material data directly is refused there.
+    let (out, _) = run(&g, &surface);
+    assert!(out.ops.iter().all(|op| matches!(op.op, OpKind::Call | OpKind::Sample)), "{:#?}", out.ops);
+    let top: Vec<&str> = out.ops.iter().filter_map(|op| op.texture.as_deref()).collect();
+    assert_eq!(top, ["Test Base Map"]);
+    let in_regions: Vec<&str> = out.regions.iter().flat_map(|r| &r.ops).filter_map(|op| op.texture.as_deref()).collect();
+    assert_eq!(in_regions, ["Test Table"]);
+    let names: Vec<&str> = out.regions.iter().map(|r| r.name.as_str()).collect();
+    assert!(names.contains(&"Base Color") && names.contains(&"Layer Base"), "{names:?}");
+    let sockets: Vec<&str> = out.regions.iter().flat_map(|r| &r.inputs).map(|s| s.name.as_str()).collect();
+    assert!(sockets.contains(&"Test Tint") && sockets.contains(&"Test Base Map Color"), "{sockets:?}");
+}
+
+#[test]
+fn inputs_that_the_graph_does_not_read_are_not_in_the_file() {
+    let mut g = Graph::new();
+    let [amount] = floats(&mut g, ["amount"]);
+    let (out, _) = run(&g, &Surface { smoothness: Some(amount), ..Surface::default() });
+    let names: Vec<&str> = out.inputs.iter().map(|i| i.name.as_str()).collect();
+    assert_eq!(names, ["Test Amount"]);
+    assert_eq!(out.outputs.smoothness, Some(Ref::Input { input: "Test Amount".into() }));
+}
+
+/// A search that reads a height map `steps` times: each step moves the
+/// coordinates by the height that it read.
+fn parallax(steps: usize) -> (Graph, Surface) {
+    let mut g = Graph::new();
+    let [mut u, mut v, dx, dy, amount, wear] = floats(&mut g, ["uv.x", "uv.y", "nrm.x", "nrm.y", "amount", "wear"]);
+    let half = g.float(0.5);
+    for _ in 0..steps {
+        let height = read(&mut g, "height_map", u, v)[3];
+        let depth = g.op(S::Sub, &[height, half]);
+        let scale = g.op(S::Mul, &[depth, amount]);
+        let (su, sv) = (g.op(S::Mul, &[dx, scale]), g.op(S::Mul, &[dy, scale]));
+        (u, v) = (g.op(S::Add, &[u, su]), g.op(S::Add, &[v, sv]));
+    }
+    let colour = read(&mut g, "base_map", u, v);
+    let smoothness = g.op(S::Mul, &[colour[3], wear]);
+    (g, Surface { albedo: Some(rgb(colour)), smoothness: Some(smoothness), ..Surface::default() })
+}
+
+#[test]
+fn the_parallax_step_is_one_region_that_is_called_for_each_step() {
+    let (g, surface) = parallax(6);
+    let (out, _) = run(&g, &surface);
+    let reads = out.ops.iter().filter(|op| op.texture.as_deref() == Some("Test Height Map")).count();
+    assert_eq!(reads, 6);
+    let mut calls: HashMap<&str, usize> = HashMap::new();
+    for op in &out.ops {
+        if let Some(region) = &op.region {
+            *calls.entry(region).or_insert(0) += 1;
+        }
+    }
+    // The first step reads the mesh coordinates. The other five are equal.
+    assert_eq!(calls.values().copied().max(), Some(5), "{calls:?}");
+    let step = out.regions.iter().find(|r| calls[r.name.as_str()] == 5).expect("the step region");
+    assert!(step.name.starts_with("Layer Base"), "{}", step.name);
+    let more = parallax(12);
+    let (longer, _) = run(&more.0, &more.1);
+    assert_eq!(longer.regions.len(), out.regions.len(), "more steps must not store more regions");
+}
+
+#[test]
+fn what_has_no_blender_node_is_refused() {
+    let b = bindings();
+    let refused = |g: &Graph, root: NodeId| {
+        let result = tidy(g, &Surface { smoothness: Some(root), ..Surface::default() }, &b, &meta());
+        assert!(matches!(result, Err(Error::Unsupported(_))), "{result:?}");
+    };
+    let mut g = Graph::new();
+    let word = g.leaf(Kind::I, "word");
+    let (eight, mask) = (g.int(8), g.int(0xFF));
+    let high = g.op(S::Shr, &[word, eight]);
+    let field = g.op(S::BAnd, &[high, mask]);
+    let integer = g.op(S::U2F, &[field]);
+    refused(&g, integer);
+    let [amount] = floats(&mut g, ["amount"]);
+    let slope = g.deriv(Deriv::Dx, amount);
+    refused(&g, slope);
+    let logarithm = g.op(S::Log2, &[amount]);
+    refused(&g, logarithm);
+    let unbound = g.leaf(Kind::F, "nobody.bound.this");
+    refused(&g, unbound);
+    let volume = g.tex(TexRead { image: "table".into(), sampler: "s".into(), mode: TexMode::Auto, coords: 3 }, &[amount, amount, amount], None);
+    let texel = g.tex_channel(volume, 0);
+    refused(&g, texel);
+}
+
+#[test]
+fn the_check_finds_a_tidy_graph_that_is_wrong() {
+    let mut g = Graph::new();
+    let [amount] = floats(&mut g, ["amount"]);
+    let two = g.float(2.0);
+    let smoothness = g.op(S::Mul, &[amount, two]);
+    let surface = Surface { smoothness: Some(smoothness), ..Surface::default() };
+    let (mut out, _) = run(&g, &surface);
+    let constant = out.regions[0].ops[0].args.iter_mut().find(|a| matches!(a, Ref::Float(_))).expect("the constant operand");
+    *constant = Ref::Float(2.001);
+    let report = check(&g, &surface, &bindings(), &out, 40, 1e-4).expect("the evaluator refused the graph");
+    assert!(!report.equal() && !report.mismatches.is_empty(), "{report:?}");
+}
+
+/// The three render targets of a shader that packs `albedo`, `normal`,
+/// `smoothness` and `reflectance`. `luma` are the weights of its reflectance encode.
+fn encode(g: &mut Graph, albedo: [NodeId; 3], normal: [NodeId; 3], smoothness: NodeId, reflectance: [NodeId; 3], luma: [f32; 3]) -> Targets {
+    let (half, one) = (g.float(0.5), g.float(1.0));
+    let length = {
+        let square = dot(g, normal, normal);
+        g.op(S::Sqrt, &[square])
+    };
+    let packed_normal = normal.map(|x| {
+        let unit = g.op(S::Div, &[x, length]);
+        let scaled = g.op(S::Mul, &[unit, half]);
+        g.op(S::Add, &[scaled, half])
+    });
+    let root = reflectance.map(|x| g.op(S::Sqrt, &[x]));
+    let weights = luma.map(|k| g.float(k));
+    let y = dot(g, root, weights);
+    let zero = g.float(127.0 / 255.0);
+    let mut chroma = |channel: NodeId, range: f32| {
+        let (difference, range) = (g.op(S::Sub, &[channel, y]), g.float(range));
+        let value = g.op(S::Div, &[difference, range]);
+        let scaled = g.op(S::Mul, &[value, zero]);
+        g.op(S::Add, &[scaled, zero])
+    };
+    let (cb, cr) = (chroma(root[2], 1.772), chroma(root[0], 1.402));
+    let stored = albedo.map(|x| g.op(S::Sqrt, &[x]));
+    Targets {
+        normal: [packed_normal[0], packed_normal[1], packed_normal[2], one],
+        albedo: [stored[0], stored[1], stored[2], one],
+        specular: [smoothness, y, cb, cr],
+        discard: g.boolean(false),
+    }
+}
+
+/// Surface values that are positive, so that the encode takes no root of a negative.
+fn plain_surface(g: &mut Graph) -> ([NodeId; 3], [NodeId; 3], NodeId, [NodeId; 3]) {
+    let [u, v, wear] = floats(g, ["uv.x", "uv.y", "wear"]);
+    let albedo = rgb(read(g, "base_map", u, v));
+    let reflectance = rgb(read(g, "detail_map", u, v));
+    let normal = floats(g, ["nrm.x", "nrm.y", "nrm.z"]);
+    (albedo, normal, wear, reflectance)
+}
+
+#[test]
+fn the_surface_values_are_taken_before_a_known_encode() {
+    let mut g = Graph::new();
+    let (albedo, normal, smoothness, reflectance) = plain_surface(&mut g);
+    let targets = encode(&mut g, albedo, normal, smoothness, reflectance, [0.299, 0.587, 0.114]);
+    let (surface, forms) = standard(&mut g, &targets);
+    assert_eq!((forms.albedo, forms.normal, forms.reflectance), (Form::BeforeEncode, Form::BeforeEncode, Form::BeforeEncode));
+    assert_eq!(surface.albedo, Some(albedo));
+    assert_eq!(surface.reflectance, Some(reflectance));
+    assert_eq!(surface.smoothness, Some(smoothness));
+    let (out, _) = run(&g, &surface);
+    // The normal of the mesh is not a unit vector, so the value before the encode is its normalize.
+    assert_eq!(census(&out), HashMap::from([(OpKind::Normalize, 1), (OpKind::Sample, 2), (OpKind::Call, 1)]));
+}
+
+#[test]
+fn an_encode_that_is_not_known_keeps_the_decode() {
+    let mut g = Graph::new();
+    let (albedo, normal, smoothness, reflectance) = plain_surface(&mut g);
+    // Other luma weights: the form does not fit, or its value is not the decoded value.
+    let mut targets = encode(&mut g, albedo, normal, smoothness, reflectance, [0.25, 0.5, 0.25]);
+    let half = g.float(0.5);
+    targets.albedo[0] = g.op(S::Mul, &[albedo[0], half]);
+    let (surface, forms) = standard(&mut g, &targets);
+    assert_eq!((forms.albedo, forms.normal, forms.reflectance), (Form::Decode, Form::BeforeEncode, Form::Decode));
+    assert_ne!(surface.reflectance, Some(reflectance));
+    // The decode is larger, and still equal to the scalar graph.
+    let (out, _) = run(&g, &surface);
+    assert!(n(&census(&out), OpKind::Sqrt) > 0);
+}
