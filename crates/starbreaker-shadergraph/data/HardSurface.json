@@ -48,7 +48,8 @@
     ],
     "Padding_TintIdx": [
       {"name": "TintIdx", "shift": 0, "width": 2, "encode": "uint", "factors": ["layer.PaletteTint"]},
-      {"name": "Tinted", "shift": 2, "width": 1, "encode": "nonzero", "factors": ["layer.PaletteTint"]}
+      {"name": "TintDiffuse", "shift": 2, "width": 1, "encode": "nonzero", "factors": ["layer.PaletteTint"], "zero_when": {"param.TintMode": 2}},
+      {"name": "TintSpecular", "shift": 3, "width": 1, "encode": "nonzero", "factors": ["layer.PaletteTint"], "zero_when": {"param.TintMode": 1}}
     ]
   },
   "palette": {
