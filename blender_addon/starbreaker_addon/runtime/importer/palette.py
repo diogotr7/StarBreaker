@@ -100,8 +100,11 @@ class PaletteMixin:
         """Record on the package root the finish parts that this material reads from
         the palette group and that the package has no value for, and print them.
 
-        The palette group has no value node for such a part, so the palette finish
-        is not applied. Only a new export of the package gives the value."""
+        The palette group has no value node for such a part. Its output then gives
+        the default of the interface socket: 0.0 for a gloss, black for a specular.
+        ``StarBreaker Runtime LayerSurface`` reads that as no palette finish. The
+        mesh-decal host clone does not: it gets roughness 1.0 and a black specular
+        tint. Only a new export of the package gives the value."""
         node_tree = material.node_tree
         read = [
             socket.name
@@ -128,7 +131,7 @@ class PaletteMixin:
         if missing:
             print(
                 f"StarBreaker: material {material.name} reads the {', '.join(missing)} of palette {palette.id}. "
-                "The package has no value for it, so the palette finish is not applied. Export the package again."
+                "The package has no value for it, so the material gets gloss 0 or a black specular. Export the package again."
             )
 
     def _rewire_layer_palette_channels(
@@ -550,8 +553,9 @@ class PaletteMixin:
         for socket_name, channel_name, y in channel_specs:
             if socket_name.endswith("SpecColor"):
                 # The package has no value: the group makes no value node. The output
-                # stays (a palette change keeps the links of the materials), and
-                # ``_report_missing_palette_finish`` names each material that reads it.
+                # stays (a palette change keeps the links of the materials). It gives
+                # the default of the interface socket (0.0, black) to a material that
+                # links it, so ``_report_missing_palette_finish`` names each such material.
                 spec = palette_finish_specular(palette, channel_name)
                 if spec is None:
                     continue

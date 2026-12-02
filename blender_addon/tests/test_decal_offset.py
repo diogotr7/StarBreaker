@@ -429,6 +429,9 @@ class ImporterUnderTest(BuildersMixin):
         self.illum_decal_material_calls: list[tuple[str, str]] = []
         self.illum_host_decal_calls: list[tuple[str, str]] = []
 
+    def _report_missing_palette_finish(self, material, palette) -> None:
+        self.finish_checked = [*getattr(self, "finish_checked", []), material.name]
+
     def _mesh_decal_host_channel_for_object(self, obj):
         return self.channel
 
@@ -506,6 +509,9 @@ class MeshDecalVariantImporterUnderTest(BuildersMixin):
         node.location = types.SimpleNamespace(x=float(x), y=float(y))
         nodes.append(node)
         return node
+
+    def _report_missing_palette_finish(self, material, palette) -> None:
+        self.finish_checked = [*getattr(self, "finish_checked", []), material.name]
 
 
 class HostRoutingImporterUnderTest(BuildersMixin):
@@ -2072,12 +2078,15 @@ class DecalOffsetTests(unittest.TestCase):
                 glass=(0.9, 0.9, 0.95),
             )
 
-            variant = MeshDecalVariantImporterUnderTest()._ensure_mesh_decal_host_variant(
+            importer = MeshDecalVariantImporterUnderTest()
+            variant = importer._ensure_mesh_decal_host_variant(
                 pom_control,
                 "secondary",
                 palette,
             )
 
+            # The clone goes to the palette finish report (it has links of its own to the palette).
+            self.assertEqual(importer.finish_checked, [variant.name])
             variant_group = next(
                 node
                 for node in variant.node_tree.nodes
