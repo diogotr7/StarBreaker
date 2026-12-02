@@ -363,6 +363,28 @@ impl Graph {
 mod tests {
     use super::*;
 
+    /// The fractional part of a number is not below 0. A shader that fades
+    /// an object out compares a noise value of this form with the amount of
+    /// the fade: with no fade, the comparison is false at each pixel.
+    #[test]
+    fn a_fractional_part_is_never_below_zero() {
+        let mut g = Graph::new();
+        let x = g.leaf(Kind::F, "x");
+        let noise = g.op(ScalarOp::Fract, &[x]);
+        let (zero, below, above) = (g.float(0.0), g.float(-0.5), g.float(0.25));
+        for limit in [zero, below] {
+            let cut = g.op(ScalarOp::FLt, &[noise, limit]);
+            assert_eq!(g.const_bits(cut), Some(0));
+            let cut = g.op(ScalarOp::FGt, &[limit, noise]);
+            assert_eq!(g.const_bits(cut), Some(0));
+        }
+        // A limit above 0 can be true, and another value can be below 0.
+        let cut = g.op(ScalarOp::FLt, &[noise, above]);
+        assert_eq!(g.const_bits(cut), None);
+        let cut = g.op(ScalarOp::FLt, &[x, zero]);
+        assert_eq!(g.const_bits(cut), None);
+    }
+
     #[test]
     fn equal_nodes_are_shared_and_constants_fold() {
         let mut g = Graph::new();
