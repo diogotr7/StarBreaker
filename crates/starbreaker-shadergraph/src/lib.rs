@@ -46,9 +46,12 @@
 //! - [`tidy`]: the scalar graph to a contract [`ShaderGraph`]: vector
 //!   operations, named regions, and the surface values before the G-buffer
 //!   encode.
+//! - [`binding`]: the binding table of a family (which material attribute
+//!   goes into which packed field), and the values of one material.
 //! - [`variant`]: the graph of one material: structural values as constants,
 //!   live inputs, and the variant key that materials share.
 
+pub mod binding;
 mod contract;
 pub mod difftest;
 mod exec;

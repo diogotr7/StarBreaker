@@ -88,6 +88,13 @@ pub trait Binding {
     /// It stays a leaf of the graph with its name.
     fn external(&self, leaf: &str) -> bool;
 
+    /// A float leaf that is the same constant for all materials of the
+    /// shader (a pixel input that the vertex shader sets to a constant). The
+    /// caller must hash these into the key, see [`Variant::key`].
+    fn constant(&self, _leaf: &str) -> Option<f32> {
+        None
+    }
+
     /// The 32 bits of the material's value for `leaf` (a float by its bits, a
     /// whole integer word, a boolean as 0 or 1). `None`: the material has no
     /// value for it.
@@ -324,6 +331,9 @@ struct Structural<'a> {
 
 impl Rules for Structural<'_> {
     fn leaf(&mut self, out: &mut Graph, kind: Kind, name: &str) -> Result<Option<NodeId>, Error> {
+        if kind == Kind::F {
+            return Ok(self.binding.constant(name).map(|v| out.float(v)));
+        }
         let key = Source::Leaf(name.to_owned(), if kind == Kind::B { Kind2::Bool } else { Kind2::Int });
         Ok(self.values.get(&key).map(|&v| out.constant(kind, v)))
     }

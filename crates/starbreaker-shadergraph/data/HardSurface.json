@@ -1,0 +1,102 @@
+{
+  "family": "HardSurface",
+  "gbuffer_entry": "HardSurfaceZPassPS",
+  "material_block": "PER_MATERIAL.",
+  "stage_input_prefix": "in.var.",
+  "view_prefixes": ["CB_PER_VIEW_COMMON."],
+  "layer_words": {
+    "DiffRGB_DetailDiff": [
+      {"name": "Diff", "component": 0, "shift": 24, "width": 8, "encode": "unorm_sqrt", "factors": ["material.Diffuse.0", "layer.TintColor.0"]},
+      {"name": "Diff", "component": 1, "shift": 16, "width": 8, "encode": "unorm_sqrt", "factors": ["material.Diffuse.1", "layer.TintColor.1"]},
+      {"name": "Diff", "component": 2, "shift": 8, "width": 8, "encode": "unorm_sqrt", "factors": ["material.Diffuse.2", "layer.TintColor.2"]},
+      {"name": "DetailDiff", "shift": 0, "width": 8, "encode": "unorm", "factors": ["param.DetailDiffuse"]}
+    ],
+    "SpecRGB_DetailBump": [
+      {"name": "Spec", "component": 0, "shift": 24, "width": 8, "encode": "unorm_sqrt", "factors": ["material.Specular.0"]},
+      {"name": "Spec", "component": 1, "shift": 16, "width": 8, "encode": "unorm_sqrt", "factors": ["material.Specular.1"]},
+      {"name": "Spec", "component": 2, "shift": 8, "width": 8, "encode": "unorm_sqrt", "factors": ["material.Specular.2"]},
+      {"name": "DetailBump", "shift": 0, "width": 8, "encode": "unorm", "factors": ["param.DetailBump"]}
+    ],
+    "Tiling_DetailTiling": [
+      {"name": "Tiling", "shift": 16, "width": 16, "encode": "half", "factors": ["param.LayerTiling", "layer.UVTiling"]},
+      {"name": "DetailTiling", "shift": 0, "width": 16, "encode": "half", "factors": ["param.DetailTiling"]}
+    ],
+    "Gloss_SSS_Falloff_ShadingModel": [
+      {"name": "Gloss", "shift": 24, "width": 8, "encode": "unorm", "factors": ["material.Shininess", "layer.GlossMult"], "divide": 255},
+      {"name": "SSS", "shift": 16, "width": 8, "encode": "unorm", "factors": ["param.SubsurfaceScattering"]},
+      {"name": "Falloff", "shift": 8, "width": 8, "encode": "unorm", "factors": ["param.WearDirtBlendFalloff"]},
+      {"name": "ShadingModel", "shift": 0, "width": 8, "encode": "uint", "factors": ["param.ShadingModel"]}
+    ],
+    "WearDiffRGB_DetailGloss": [
+      {"name": "WearDiff", "component": 0, "shift": 24, "width": 8, "encode": "unorm_sqrt", "factors": ["param.WearDiffuseColor.0", "layer.WearTint.0"]},
+      {"name": "WearDiff", "component": 1, "shift": 16, "width": 8, "encode": "unorm_sqrt", "factors": ["param.WearDiffuseColor.1", "layer.WearTint.1"]},
+      {"name": "WearDiff", "component": 2, "shift": 8, "width": 8, "encode": "unorm_sqrt", "factors": ["param.WearDiffuseColor.2", "layer.WearTint.2"]},
+      {"name": "DetailGloss", "shift": 0, "width": 8, "encode": "unorm", "factors": ["param.DetailGloss"]}
+    ],
+    "WearSpecRGB_WearGloss": [
+      {"name": "WearSpec", "component": 0, "shift": 24, "width": 8, "encode": "unorm_sqrt", "factors": ["param.WearSpecularColor.0"]},
+      {"name": "WearSpec", "component": 1, "shift": 16, "width": 8, "encode": "unorm_sqrt", "factors": ["param.WearSpecularColor.1"]},
+      {"name": "WearSpec", "component": 2, "shift": 8, "width": 8, "encode": "unorm_sqrt", "factors": ["param.WearSpecularColor.2"]},
+      {"name": "WearGloss", "shift": 0, "width": 8, "encode": "unorm", "factors": ["param.WearGlossiness", "layer.WearGloss"]}
+    ],
+    "HeightScaleBias": [
+      {"name": "HeightScale", "shift": 16, "width": 16, "encode": "half", "factors": ["layer.HeightScale"]},
+      {"name": "HeightBias", "shift": 0, "width": 16, "encode": "half", "factors": ["layer.HeightBias"]}
+    ],
+    "Padding_TintIdx": [
+      {"name": "TintIdx", "shift": 0, "width": 2, "encode": "uint", "factors": ["layer.PaletteTint"]},
+      {"name": "Tinted", "shift": 2, "width": 1, "encode": "nonzero", "factors": ["layer.PaletteTint"]}
+    ]
+  },
+  "palette": {
+    "entries_prefix": "PackedTintPaletteBuffer.0[*].Entries[",
+    "words": {
+      "DiffR_DiffG": [
+        {"part": "diffuse", "component": 0, "shift": 16, "width": 16},
+        {"part": "diffuse", "component": 1, "shift": 0, "width": 16}
+      ],
+      "DiffB_padding": [
+        {"part": "diffuse", "component": 2, "shift": 16, "width": 16}
+      ],
+      "SpecR_SpecG": [
+        {"part": "specular", "component": 0, "shift": 16, "width": 16},
+        {"part": "specular", "component": 1, "shift": 0, "width": 16}
+      ],
+      "SpecB_Gloss": [
+        {"part": "specular", "component": 2, "shift": 16, "width": 16},
+        {"part": "gloss", "shift": 0, "width": 16}
+      ]
+    }
+  },
+  "instance_words": {
+    "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.wearFrostDamageInterference": {
+      "word": 0,
+      "fields": [
+        {"name": "Instance Wear", "shift": 0, "width": 8, "fold": false},
+        {"name": "Instance Frost", "shift": 8, "width": 8},
+        {"name": "Instance Damage", "shift": 16, "width": 8},
+        {"name": "Instance Interference", "shift": 24, "width": 8}
+      ]
+    },
+    "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.dirtColor": {
+      "word": 0,
+      "fields": [
+        {"name": "Instance Dirt Colour", "component": 0, "shift": 24, "width": 8},
+        {"name": "Instance Dirt Colour", "component": 1, "shift": 16, "width": 8},
+        {"name": "Instance Dirt Colour", "component": 2, "shift": 8, "width": 8},
+        {"name": "Instance Dirt Colour Alpha", "shift": 0, "width": 8}
+      ]
+    },
+    "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.tintPaletteIndex": {"word": "has_palette"}
+  },
+  "instance_floats": {
+    "Instance Dirt": 0.0
+  },
+  "instance_textures": {
+    "DamageMapTex": [0.0, 0.0, 0.0, 0.0]
+  },
+  "layer_textures": {},
+  "material_textures": {},
+  "engine_textures": {},
+  "lighting_models": {}
+}
