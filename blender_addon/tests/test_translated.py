@@ -36,13 +36,23 @@ from starbreaker_addon.runtime.constants import (  # noqa: E402
     MATERIAL_SOURCE_TRANSLATED,
     PROP_TRANSLATION_REPORT,
     SCENE_MATERIAL_SOURCE_PROP,
+    SCENE_TRANSLATED_PARALLAX_PROP,
+    SCENE_WEAR_STRENGTH_PROP,
 )
 from starbreaker_addon.runtime.importer import graph_emit, translated  # noqa: E402
+from starbreaker_addon.runtime.importer.decals import DecalsMixin  # noqa: E402
+from starbreaker_addon.runtime.importer.layers import LayersMixin  # noqa: E402
+from starbreaker_addon.runtime.importer.materials import MaterialsMixin  # noqa: E402
 from starbreaker_addon.runtime.importer.to_principled import TO_PRINCIPLED_INPUTS  # noqa: E402
 from starbreaker_addon.runtime.importer.translated import NO_GRAPH_REASON, TranslatedMixin  # noqa: E402
 
 FIXTURES = Path(__file__).resolve().parents[2] / "crates" / "starbreaker-shadergraph" / "tests" / "fixtures" / "contract_v2"
 PALETTE = {"Primary": (0.8, 0.2, 0.1), "Primary SpecColor": (0.3, 0.4, 0.5), "Primary Glossiness": 0.6}
+
+
+def plan_for(template_key: str = "physical_surface", blend_method: str = "OPAQUE", shadow_method: str = "OPAQUE") -> types.SimpleNamespace:
+    """The part of a template plan that the translated builder reads."""
+    return types.SimpleNamespace(template_key=template_key, blend_method=blend_method, shadow_method=shadow_method)
 
 
 def stored_texel(path: str, uv: tuple) -> tuple:
@@ -73,13 +83,33 @@ def game_attributes(context: fake_nodes.FakeContext) -> dict[str, object]:
     }
 
 
-class Importer(TranslatedMixin):
-    """The mixin with the two importer methods that it uses from other mixins."""
+class Importer(TranslatedMixin, DecalsMixin):
+    """The mixin, the real decal wiring, and the importer methods that it uses from other mixins."""
 
-    def __init__(self, export_root: Path, mode: str = MATERIAL_SOURCE_TRANSLATED) -> None:
+    # The real methods of the importer: the wear slider and the material settings.
+    _wear_strength = LayersMixin._wear_strength
+    _configure_material = MaterialsMixin._configure_material
+
+    def __init__(
+        self, export_root: Path, mode: str = MATERIAL_SOURCE_TRANSLATED, wear: float | None = None, parallax: bool | None = None
+    ) -> None:
         self.package = types.SimpleNamespace(export_root=export_root, resolve_path=lambda relative: export_root / relative)
-        self.context = types.SimpleNamespace(scene=types.SimpleNamespace(**{SCENE_MATERIAL_SOURCE_PROP: mode}))
+        scene = {SCENE_MATERIAL_SOURCE_PROP: mode}
+        if wear is not None:
+            scene[SCENE_WEAR_STRENGTH_PROP] = wear
+        if parallax is not None:
+            scene[SCENE_TRANSLATED_PARALLAX_PROP] = parallax
+        self.context = types.SimpleNamespace(scene=types.SimpleNamespace(**scene))
         self.package_root: dict = {}
+
+    def _ensure_runtime_shadowless_wrapper_group(self):
+        """A group with the sockets of the real wrapper (its nodes are not under test)."""
+        tree = bpy.data.node_groups.get("StarBreaker Runtime Shadowless Wrapper")
+        if tree is None:
+            tree = bpy.data.node_groups.new("StarBreaker Runtime Shadowless Wrapper", "ShaderNodeTree")
+            tree.interface.new_socket(name="Shader", in_out="INPUT", socket_type="NodeSocketShader")
+            tree.interface.new_socket(name="Shader", in_out="OUTPUT", socket_type="NodeSocketShader")
+        return tree
 
     def _load_image_for_color_space(self, path: str, *, is_color: bool, stored_values: bool = False) -> object:
         return types.SimpleNamespace(path=path, is_color=is_color, stored_values=stored_values)
@@ -118,9 +148,10 @@ class TranslatedCase(unittest.TestCase):
         binding = {"variant_key": document["variant_key"], "values": values or {}, "textures": textures}
         return types.SimpleNamespace(raw={planning.SIDECAR_FIELD: binding}, submaterial_name="sub", shader_family=document["family"])
 
-    def build(self, importer: Importer, record, name: str = "material", palette=None):
+    def build(self, importer: Importer, record, name: str = "material", palette=None, plan=None):
         material = fake_nodes.Material(name)
-        built = importer._build_translated_material(material, record, palette)
+        plan = plan or plan_for()
+        built = importer._build_translated_material(material, record, palette, plan)
         return material, built
 
     def surface_values(self, material, context: fake_nodes.FakeContext) -> dict[str, object]:
@@ -156,6 +187,8 @@ class TranslatedCase(unittest.TestCase):
         for item in graph.inputs:
             if item.attribute:
                 inputs[item.name] = attributes[item.attribute]
+            if item.input_class == "view":
+                inputs[item.name] = context.view_distance
             if item.input_class == "palette_entry":
                 channel = planning.PALETTE_ENTRY_CHANNELS[item.entry].title()
                 inputs[item.name] = PALETTE[channel + {"diffuse": "", "specular": " SpecColor", "gloss": " Glossiness"}[item.part]]
@@ -197,6 +230,9 @@ class SameValuesTests(TranslatedCase):
             with self.subTest(backfacing=backfacing):
                 fake_nodes.install(self)
                 self.assert_same_as_graph(samples.attributes(), {}, fake_nodes.FakeContext(backfacing=backfacing))
+
+    def test_the_distance_from_the_camera_is_the_view_distance_of_the_camera_data(self) -> None:
+        self.assert_same_as_graph(samples.view_distance(), {"Fade": 0.1}, fake_nodes.FakeContext(view_distance=3.5))
 
     def test_chained_texture_reads(self) -> None:
         for steps in (1, 3):
@@ -293,6 +329,15 @@ class BindingTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertIn(text, self.refusal(document, binding, parts))
 
+    def test_the_view_distance_is_the_only_view_input_with_a_source(self) -> None:
+        distance = {"name": "view_distance", "class": "view", "type": "float"}
+        planning.check_binding(shader_graph.parse_graph(samples.document("distance", [distance], [], {})),
+                               planning.material_binding({planning.SIDECAR_FIELD: {"variant_key": "distance"}}), None)
+        as_vector = samples.document("distance-vector", [{**distance, "type": "vector"}], [], {})
+        self.assertIn("view input `view_distance`", self.refusal(as_vector, {"variant_key": "distance-vector"}))
+        other = samples.document("depth", [{"name": "view_depth", "class": "view", "type": "float"}], [], {})
+        self.assertIn("view input `view_depth`", self.refusal(other, {"variant_key": "depth"}))
+
     def test_a_gloss_that_is_not_a_fraction_is_not_a_part_of_the_palette(self) -> None:
         # The DataCore byte of an older exporter: the palette group has no value for it.
         palette = types.SimpleNamespace(id="palette/old", raw={"finish": {"primary": {"specular": [0.3, 0.4, 0.5], "glossiness": 153.0}}})
@@ -310,6 +355,38 @@ class BindingTests(unittest.TestCase):
         for field in ("text", {"variant_key": ""}, {"variant_key": "../x"}, {"variant_key": "k", "values": []}):
             with self.subTest(field=field), self.assertRaises(planning.TranslationRefused):
                 planning.material_binding({planning.SIDECAR_FIELD: field})
+
+
+class ParallaxBindingTests(unittest.TestCase):
+    RECORD = {
+        "variant_key": "with",
+        "values": {"Depth": 0.3},
+        "textures": {"Map": "a.png"},
+        "without_parallax": {"variant_key": "without", "values": {"Depth": 0.0}, "textures": {"Map": "b.png"}},
+    }
+
+    def binding(self, field: dict, **kwargs):
+        return planning.material_binding({planning.SIDECAR_FIELD: field}, **kwargs)
+
+    def test_parallax_selects_the_outer_record_by_default(self) -> None:
+        for kwargs in ({}, {"parallax": True}):
+            self.assertEqual(self.binding(self.RECORD, **kwargs).variant_key, "with")
+
+    def test_no_parallax_selects_the_inner_record(self) -> None:
+        binding = self.binding(self.RECORD, parallax=False)
+        self.assertEqual((binding.variant_key, binding.values, binding.textures), ("without", {"Depth": 0.0}, {"Map": "b.png"}))
+
+    def test_no_parallax_without_the_field_is_the_outer_record(self) -> None:
+        field = {k: v for k, v in self.RECORD.items() if k != "without_parallax"}
+        self.assertEqual(self.binding(field, parallax=False).variant_key, "with")
+
+    def test_a_malformed_inner_record_is_refused_only_without_parallax(self) -> None:
+        for inner in ("text", {"variant_key": ""}, {"variant_key": "../x"}, {"variant_key": "k", "values": []}):
+            field = {**self.RECORD, "without_parallax": inner}
+            with self.subTest(inner=inner):
+                self.assertEqual(self.binding(field, parallax=True).variant_key, "with")
+                with self.assertRaises(planning.TranslationRefused):
+                    self.binding(field, parallax=False)
 
 
 class MaterialTreeTests(TranslatedCase):
@@ -353,6 +430,27 @@ class MaterialTreeTests(TranslatedCase):
         self.assertEqual(trees(first), trees(third))
         self.assertIn("SB Synthetic parallax Step", groups)
 
+    def test_one_importer_looks_for_the_image_of_a_file_one_time(self) -> None:
+        importer = Importer(self.root)
+        loads: list[tuple[str, bool]] = []
+        load = importer._load_image_for_color_space
+
+        def counted(path: str, *, is_color: bool, stored_values: bool = False) -> object:
+            loads.append((path, is_color))
+            return load(path, is_color=is_color, stored_values=stored_values)
+
+        importer._load_image_for_color_space = counted
+        record = self.record(samples.parallax(2), {"Tiling": 2.0, "Depth": 0.3})
+        other = self.record(samples.parallax(2), {"Tiling": 4.0, "Depth": 0.1})
+        first, _ = self.build(importer, record, "first", self.palette)
+        self.assertTrue(loads)
+        self.assertEqual(len(loads), len(set(loads)))
+        count = len(loads)
+        second, _ = self.build(importer, other, "second", self.palette)
+        self.assertEqual(len(loads), count)
+        images = lambda m: [n.image for n in m.node_tree.nodes if n.bl_idname == "ShaderNodeTexImage"]  # noqa: E731
+        self.assertEqual(images(first), images(second))
+
     def test_a_region_is_one_group_that_each_call_uses(self) -> None:
         self.build(Importer(self.root), self.record(samples.parallax(3), {"Tiling": 1.0, "Depth": 0.3}), palette=self.palette)
         step = bpy.data.node_groups.get("SB Synthetic parallax Step")
@@ -364,6 +462,14 @@ class MaterialTreeTests(TranslatedCase):
         self.assertEqual(len({node.location for node in tree.nodes}), len(tree.nodes))
         for link in tree.links:
             self.assertLess(link.from_node.location[0], link.to_node.location[0])
+
+    def test_the_positions_of_a_group_are_written_with_one_call(self) -> None:
+        # Blender does work for each write of a node position. A ship has many thousand nodes.
+        self.build(Importer(self.root), self.record(samples.parallax(2), {"Tiling": 1.0, "Depth": 0.3}), palette=self.palette)
+        for tree in bpy.data.node_groups:
+            if tree.name.startswith("SB Synthetic"):
+                self.assertEqual(getattr(tree, "location_writes", 0), 1, tree.name)
+                self.assertEqual(len({node.location for node in tree.nodes}), len(tree.nodes))
 
     def test_a_group_has_one_group_input_node(self) -> None:
         self.build(Importer(self.root), self.record(samples.parallax(1), {"Tiling": 1.0, "Depth": 0.3}), palette=self.palette)
@@ -440,7 +546,7 @@ class SourceSettingTests(TranslatedCase):
                                      ("newer", self.record(newer, samples.OP_VALUES)), ("no texture", no_texture)):
                     material = fake_nodes.Material(name)
                     kept = material.node_tree.nodes.new("ShaderNodeValue")
-                    self.assertFalse(importer._build_translated_material(material, record, None), name)
+                    self.assertFalse(importer._build_translated_material(material, record, None, plan_for()), name)
                     self.assertEqual(list(material.node_tree.nodes), [kept])
                 with contextlib.redirect_stdout(io.StringIO()) as printed:
                     report = importer.publish_translation_report()
@@ -477,6 +583,7 @@ class SourceSettingTests(TranslatedCase):
         hand = fake_nodes.Material("hand")  # built before the setting existed: no property
         translated = fake_nodes.Material("translated")
         translated["starbreaker_material_source"] = "translated"
+        translated["starbreaker_translated_variant"] = record.raw[planning.SIDECAR_FIELD]["variant_key"]
         for mode, record_, material, stale in (
             (MATERIAL_SOURCE_HAND_PORT, record, hand, False),
             (MATERIAL_SOURCE_HAND_PORT, record, translated, True),
@@ -487,6 +594,61 @@ class SourceSettingTests(TranslatedCase):
         ):
             with self.subTest(mode=mode, material=material.name, graph=record_ is record):
                 self.assertEqual(Importer(self.root, mode)._material_source_is_stale(material, record_, None), stale)
+
+
+class ParallaxSettingTests(TranslatedCase):
+    def parallax_record(self):
+        record = self.record(samples.one_op("add"), samples.OP_VALUES)
+        outer = record.raw[planning.SIDECAR_FIELD]
+        other = self.record(samples.one_op("mul"), samples.OP_VALUES).raw[planning.SIDECAR_FIELD]
+        outer["without_parallax"] = other
+        return record, outer["variant_key"], other["variant_key"]
+
+    def test_the_setting_selects_the_graph(self) -> None:
+        record, with_key, without_key = self.parallax_record()
+        for parallax, key in ((True, with_key), (False, without_key)):
+            translation = Importer(self.root, parallax=parallax)._translation_for("m", record, None)
+            self.assertEqual(translation.binding.variant_key, key)
+
+    def test_the_default_is_parallax(self) -> None:
+        record, with_key, _ = self.parallax_record()
+        self.assertEqual(Importer(self.root)._translation_for("m", record, None).binding.variant_key, with_key)
+
+    def test_one_importer_does_not_return_the_decision_of_the_other_setting(self) -> None:
+        record, with_key, without_key = self.parallax_record()
+        importer = Importer(self.root, parallax=True)
+        self.assertEqual(importer._translation_for("m", record, None).binding.variant_key, with_key)
+        setattr(importer.context.scene, SCENE_TRANSLATED_PARALLAX_PROP, False)
+        self.assertEqual(importer._translation_for("m", record, None).binding.variant_key, without_key)
+
+    def test_the_material_records_its_variant(self) -> None:
+        record, _, without_key = self.parallax_record()
+        material, built = self.build(Importer(self.root, parallax=False), record)
+        self.assertTrue(built)
+        self.assertEqual(material["starbreaker_translated_variant"], without_key)
+
+    def test_a_material_of_the_other_graph_is_stale(self) -> None:
+        record, with_key, without_key = self.parallax_record()
+        for parallax, built_key, stale in (
+            (True, with_key, False),
+            (True, without_key, True),
+            (False, with_key, True),
+            (False, without_key, False),
+        ):
+            material = fake_nodes.Material("m")
+            material["starbreaker_material_source"] = "translated"
+            material["starbreaker_translated_variant"] = built_key
+            with self.subTest(parallax=parallax, built=built_key):
+                self.assertEqual(Importer(self.root, parallax=parallax)._material_source_is_stale(material, record, None), stale)
+
+    def test_a_material_without_the_field_is_not_stale_when_the_setting_changes(self) -> None:
+        record = self.record(samples.one_op("add"), samples.OP_VALUES)
+        key = record.raw[planning.SIDECAR_FIELD]["variant_key"]
+        material = fake_nodes.Material("m")
+        material["starbreaker_material_source"] = "translated"
+        material["starbreaker_translated_variant"] = key
+        for parallax in (True, False):
+            self.assertFalse(Importer(self.root, parallax=parallax)._material_source_is_stale(material, record, None))
 
 
 class PurgeTests(TranslatedCase):
@@ -511,3 +673,76 @@ class PurgeTests(TranslatedCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WearSliderTests(TranslatedCase):
+    def wear_record(self, wear_value: float = 0.0, input_class: str = "parameter"):
+        document = samples.one_op("add")
+        document["inputs"][0] = {**document["inputs"][0], "name": "Instance Wear", "class": input_class}
+        document["ops"][0]["args"][0] = {"input": "Instance Wear"}
+        return self.record(document, {"Instance Wear": wear_value, "B": 0.3})
+
+    def group_input(self, material, name: str):
+        node = next(n for n in material.node_tree.nodes if n.bl_idname == "ShaderNodeGroup" and not n.node_tree.name.startswith("SB To"))
+        return node.inputs[name].default_value
+
+    def test_the_instance_wear_input_is_the_scene_wear_slider(self) -> None:
+        for input_class in ("parameter", "packed_field"):
+            with self.subTest(input_class=input_class):
+                material, built = self.build(Importer(self.root, wear=0.6), self.wear_record(0.0, input_class))
+                self.assertTrue(built)
+                self.assertEqual(self.group_input(material, "Instance Wear"), 0.6)
+
+    def test_the_slider_wins_over_the_value_of_the_record(self) -> None:
+        material, _ = self.build(Importer(self.root, wear=0.25), self.wear_record(0.9))
+        self.assertEqual(self.group_input(material, "Instance Wear"), 0.25)
+
+    def test_a_slider_above_one_is_one_and_a_slider_below_zero_is_zero(self) -> None:
+        for wear, want in ((7.0, 1.0), (-2.0, 0.0)):
+            material, _ = self.build(Importer(self.root, wear=wear), self.wear_record())
+            self.assertEqual(self.group_input(material, "Instance Wear"), want)
+
+    def test_another_parameter_keeps_the_value_of_the_record(self) -> None:
+        material, _ = self.build(Importer(self.root, wear=0.6), self.wear_record())
+        self.assertEqual(self.group_input(material, "B"), 0.3)
+
+    def test_a_slider_change_is_in_the_next_build(self) -> None:
+        importer, record = Importer(self.root, wear=0.2), self.wear_record()
+        self.assertEqual(self.group_input(self.build(importer, record)[0], "Instance Wear"), 0.2)
+        importer.context.scene.__dict__[SCENE_WEAR_STRENGTH_PROP] = 0.8
+        self.assertEqual(self.group_input(self.build(importer, record)[0], "Instance Wear"), 0.8)
+
+
+class MaterialSettingsTests(TranslatedCase):
+    def built(self, plan):
+        record = self.record(samples.one_op("add"), samples.OP_VALUES)
+        material, built = self.build(Importer(self.root), record, plan=plan)
+        self.assertTrue(built)
+        return material
+
+    def surface_link(self, material):
+        output = next(n for n in material.node_tree.nodes if n.bl_idname == "ShaderNodeOutputMaterial")
+        return output.inputs[0].links[0].from_socket.node
+
+    def test_a_blend_plan_gives_blend_and_no_shadow_and_no_backface_culling(self) -> None:
+        material = self.built(plan_for(blend_method="BLEND", shadow_method="NONE"))
+        self.assertEqual((material.blend_method, material.shadow_method), ("BLEND", "NONE"))
+        self.assertEqual(material.surface_render_method, "BLENDED")
+        self.assertFalse(material.use_backface_culling)
+
+    def test_an_opaque_plan_gives_opaque(self) -> None:
+        material = self.built(plan_for(blend_method="OPAQUE", shadow_method="OPAQUE"))
+        self.assertEqual((material.blend_method, material.shadow_method), ("OPAQUE", "OPAQUE"))
+        self.assertEqual(material.surface_render_method, "DITHERED")
+        self.assertFalse(material.use_backface_culling)
+
+    def test_a_decal_plan_puts_the_shadowless_wrapper_before_the_output(self) -> None:
+        material = self.built(plan_for("decal_stencil"))
+        wrapper = self.surface_link(material)
+        self.assertEqual(wrapper.node_tree.name, "StarBreaker Runtime Shadowless Wrapper")
+        self.assertEqual(wrapper.inputs["Shader"].links[0].from_socket.node.node_tree.name, "SB To Principled Standard")
+
+    def test_a_normal_plan_links_the_lighting_group_to_the_output(self) -> None:
+        material = self.built(plan_for())
+        self.assertTrue(self.surface_link(material).node_tree.name.startswith("SB To Principled"))
+        self.assertFalse(any(n.bl_idname == "ShaderNodeGroup" and "Shadowless" in n.node_tree.name for n in material.node_tree.nodes))

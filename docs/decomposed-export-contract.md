@@ -761,10 +761,29 @@ material file.
 - A `mesh_attribute` input has no value in the record: it comes from the mesh.
 - A record with no `shader_graph` field has no graph. The consumer uses its
   other fields, as before.
+- `without_parallax`: only for a material with parallax. It is a second
+  record with the same three fields (`variant_key`, `values`, `textures`):
+  the graph of the same material with a parallax depth of 0. That graph has
+  no parallax search, so it is much smaller. A consumer selects one of the
+  two graphs.
+
+```json
+"shader_graph": {
+  "variant_key": "<key>", "values": {}, "textures": {},
+  "without_parallax": {"variant_key": "<other key>", "values": {}, "textures": {}}
+}
+```
 
 Values of the instance: the record has the values of an object in its first
 state. Wear (`Instance Wear`) is 0 and is always an input, so a consumer can
-change it. Dirt and damage are 0 and are constants of the graph.
+change it. Dirt and damage are 0 and are constants of the graph. The object
+tint and the glow of the instance are 0, and the object is not in a fade.
+
+Glow: a material with an emissive colour that is not 0 has the input
+`Emission Strength`. Its value is the linear glow of the shader, `400 *
+Glow * Glow` for the material attribute `Glow`. It is always an input (also
+with the value 0), so a consumer can change it. The `emission` output of the
+graph is the colour times this strength.
 
 A packed field value is the number that the shader gets after its unpack: a
 byte field as `byte / 255`, a half float as its value. A colour field that
@@ -820,7 +839,7 @@ graph.
 
 ```json
 {
-  "version": 3,
+  "version": 4,
   "graphs_translated": 21,
   "families": {
     "HardSurface": {
@@ -830,6 +849,7 @@ graph.
       "from_cache": 0,
       "assumed_values": {"materials": 12, "textures": {"Wear_Detail": 12}},
       "not_translated": {"<reason>": ["<material file>: <submaterial>"]},
+      "without_parallax": {"materials": 30, "variants": 12, "not_translated": {}},
       "graphs": {
         "<variant_key>": {
           "scalar_nodes": 390, "tidy_nodes": 264, "regions": 9,
@@ -865,6 +885,12 @@ graph.
   is not written: its materials are in `not_translated` with the reason "the
   tidy graph is not equal to the scalar graph".
 
+- `without_parallax` (version 4): how many materials with a graph also have
+  a graph without parallax, the number of different variant keys of those
+  graphs, and each reason with the materials that have parallax and no such
+  graph. `variants` of the family does not count these graphs. `graphs` has
+  them.
+
 The same lines go to the log at the information level.
 
 ### The index
@@ -890,7 +916,7 @@ shaders (`crates/starbreaker-shadergraph/src/vertex.rs`):
 
 1. The candidates are all vertex shaders of the family that give each input
    of the pixel shader (same location and type), with the same value of each
-   runtime flag that the names of both stages use. The pair is not unique.
+   runtime flag that the two entry points both have. The pair is not unique.
 2. Only the vertex shaders of a static mesh are used: the streams
    `POSITION`, `TANGENT`, `BINORMAL`, `TEXCOORD0`, `SECOND_UV` and `COLOR`,
    no texture and no storage buffer.
@@ -899,7 +925,9 @@ shaders (`crates/starbreaker-shadergraph/src/vertex.rs`):
    texture matrix of the material are the identity. Each output scalar that
    is equal to a probe value on all probes gets its name: a component of
    `uv`, `uv2`, `tangent`, `bitangent`, `normal`, `position`, `color` or
-   `color_alpha`. A scalar that is the same on all probes is a constant.
+   `color_alpha`. A scalar that is the same on all probes is a constant. A
+   scalar that is the length of the position is the distance from the
+   camera: the `view` input `view_distance` of the graph.
 4. All candidates must agree. If they do not, or if there is none, the
    material has no graph, and the report gives the reason.
 
@@ -915,6 +943,18 @@ The binding is part of the variant key and of the index hash.
 Limit: the probe does not move the UV. A material with a texture matrix that
 is not the identity gets the UV of the mesh in the graph.
 
+### Which compiled shader
+
+The game has many compiled shaders for one entry point. The exporter selects
+one with the flags of the material:
+
+- The generation flags (`StringGenMask` of the material) must be equal.
+- The runtime flags are the flags of an object in the surface pass. The
+  binding table names them (`runtime_flags`). A material with an alpha test
+  also has the flag `alpha_test_flag`: that shader discards the pixels below
+  the limit, and the graph has a `discard` output. The exporter takes the
+  shader with the nearest runtime flags.
+
 ### The binding table
 
 The compiled shader gives the bit layout of its packed parameter words. It
@@ -925,6 +965,18 @@ only (which attribute, which bits, which encoding, which texture slot). It
 has no value of a material. A field that the shader reads and the table does
 not have is refused by name, so a table that does not fit a new game build
 gives a reason in the report and not a wrong value.
+
+Other fields of the table:
+
+- `runtime_flags`, `alpha_test_flag`: see "Which compiled shader".
+- `material_attributes`: a leaf of the shader that is an attribute of the
+  material itself (for example the emissive colour, the glow, the alpha test
+  limit), with its encoding and, for a value that a consumer controls, the
+  name of the graph input.
+- `parallax_scale`: the public parameter that is the depth of the parallax.
+  See `without_parallax` in "The material record".
+- `material_textures` and `layer_textures`: the texture slot of each texture,
+  and the assumed value for a slot with no file (`absent`).
 
 ## Path Rules
 

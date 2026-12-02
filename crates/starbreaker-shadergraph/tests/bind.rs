@@ -56,6 +56,7 @@ fn mesh() -> BTreeMap<String, MeshSource> {
         ("in.uv.x".to_owned(), attribute(MeshAttribute::Uv, 0)),
         ("in.uv.y".to_owned(), attribute(MeshAttribute::Uv, 1)),
         ("in.col.w".to_owned(), attribute(MeshAttribute::ColorAlpha, 0)),
+        ("in.dist".to_owned(), MeshSource::ViewDistance),
     ])
 }
 
@@ -157,6 +158,20 @@ fn the_side_of_the_face_is_a_mesh_attribute_with_no_table_entry() {
     let facing = input(&b, "front_facing");
     assert_eq!((facing.class, facing.attribute), (InputClass::MeshAttribute, Some(MeshAttribute::FrontFacing)));
     assert_eq!(b.leaves["builtin.17"], leaf("front_facing", None));
+    case.assert_tidy(&b);
+}
+
+#[test]
+fn the_distance_from_the_camera_is_the_view_input_view_distance() {
+    let mut g = Graph::new();
+    let distance = g.leaf(Kind::F, "in.dist");
+    let a = g.leaf(Kind::F, "p.a");
+    let root = g.op(ScalarOp::Mul, &[a, distance]);
+    let case = Case::new(&g, &[root]);
+    let b = case.bindings().unwrap();
+    let input = input(&b, "view_distance");
+    assert_eq!((input.class, input.value_type, input.attribute), (InputClass::View, Some(ValueType::Float), None));
+    assert_eq!(b.leaves["in.dist"], leaf("view_distance", None));
     case.assert_tidy(&b);
 }
 

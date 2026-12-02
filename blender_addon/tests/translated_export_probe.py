@@ -112,8 +112,14 @@ def first_records(root: Path) -> dict[str, tuple[str, dict, dict]]:
         sidecar = json.loads(path.read_text(encoding="utf-8"))
         for record in sidecar.get("submaterials", []):
             binding = record.get(planning.SIDECAR_FIELD)
-            if isinstance(binding, dict) and binding.get("variant_key") not in found:
-                found[binding["variant_key"]] = (path.relative_to(root).as_posix(), sidecar, record)
+            if not isinstance(binding, dict):
+                continue
+            # The graph without parallax of the material is a variant also: the
+            # same record, with that graph as its graph.
+            flat = binding.get(planning.WITHOUT_PARALLAX_FIELD)
+            for graph in (binding, flat) if isinstance(flat, dict) else (binding,):
+                if graph.get("variant_key") not in found:
+                    found[graph["variant_key"]] = (path.relative_to(root).as_posix(), sidecar, {**record, planning.SIDECAR_FIELD: graph})
     return found
 
 
@@ -140,6 +146,8 @@ def reference(graph, values: dict, attributes: dict, sample) -> dict | None:
                 if item.attribute in planning.UV_ATTRIBUTES:
                     value = (value[0] + du, value[1] + dv, value[2])
                 inputs[item.name] = value
+            if item.input_class == "view":  # the camera looks straight at the point
+                inputs[item.name] = probe.CAMERA_DISTANCE
         return evaluate(graph, inputs, sample)
 
     try:

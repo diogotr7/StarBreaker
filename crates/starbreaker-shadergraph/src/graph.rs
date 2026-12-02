@@ -252,6 +252,9 @@ impl Graph {
             Add | Sub if fc(1) == Some(0.0) => return a[0],
             Sub if fc(0) == Some(0.0) => return self.op(Neg, &[a[1]]),
             Div | Pow if fc(1) == Some(1.0) => return a[0],
+            // As for a product with 0: the other operand is taken as a
+            // finite number that is not 0.
+            Div if fc(0) == Some(0.0) => return self.float(0.0),
             Mix if fc(2) == Some(0.0) => return a[0],
             Mix if fc(2) == Some(1.0) => return a[1],
             LAnd | LOr if a[0] == a[1] => return a[0],
@@ -265,6 +268,14 @@ impl Graph {
                 }
             }
             LNot if self.node(a[0]).op == Op::Scalar(LNot) => return self.node(a[0]).args[0],
+            // `fract(x)` is 0 or more, or not a number: it is never below a
+            // limit of 0 or less (an ordered comparison is false for "not a number").
+            FLt if fc(1).is_some_and(|limit| limit <= 0.0) && self.node(a[0]).op == Op::Scalar(Fract) => {
+                return self.boolean(false);
+            }
+            FGt if fc(0).is_some_and(|limit| limit <= 0.0) && self.node(a[1]).op == Op::Scalar(Fract) => {
+                return self.boolean(false);
+            }
             BAnd | Shr | Half => {
                 if let Some(n) = self.field(op, a, &cv) {
                     return n;
@@ -362,6 +373,45 @@ impl Graph {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The fractional part of a number is not below 0. A shader that fades
+    /// an object out compares a noise value of this form with the amount of
+    /// the fade: with no fade, the comparison is false at each pixel.
+    #[test]
+    fn a_fractional_part_is_never_below_zero() {
+        let mut g = Graph::new();
+        let x = g.leaf(Kind::F, "x");
+        let noise = g.op(ScalarOp::Fract, &[x]);
+        let (zero, below, above) = (g.float(0.0), g.float(-0.5), g.float(0.25));
+        for limit in [zero, below] {
+            let cut = g.op(ScalarOp::FLt, &[noise, limit]);
+            assert_eq!(g.const_bits(cut), Some(0));
+            let cut = g.op(ScalarOp::FGt, &[limit, noise]);
+            assert_eq!(g.const_bits(cut), Some(0));
+        }
+        // A limit above 0 can be true, and another value can be below 0.
+        let cut = g.op(ScalarOp::FLt, &[noise, above]);
+        assert_eq!(g.const_bits(cut), None);
+        let cut = g.op(ScalarOp::FLt, &[x, zero]);
+        assert_eq!(g.const_bits(cut), None);
+    }
+
+    /// The step of a parallax search is `direction * depth / (z * steps)`.
+    /// With a depth of 0 each step reads the texture at the same place.
+    #[test]
+    fn zero_divided_by_a_value_is_zero() {
+        let mut g = Graph::new();
+        let (x, z) = (g.leaf(Kind::F, "x"), g.leaf(Kind::F, "z"));
+        let zero = g.float(0.0);
+        let step = g.op(ScalarOp::Mul, &[x, zero]);
+        let step = g.op(ScalarOp::Div, &[step, z]);
+        assert_eq!(g.const_bits(step), Some(0));
+        let uv = g.leaf(Kind::F, "uv");
+        assert_eq!(g.op(ScalarOp::Sub, &[uv, step]), uv);
+        // A value divided by 0 is not folded.
+        let other = g.op(ScalarOp::Div, &[x, zero]);
+        assert_eq!(g.const_bits(other), None);
+    }
 
     #[test]
     fn equal_nodes_are_shared_and_constants_fold() {

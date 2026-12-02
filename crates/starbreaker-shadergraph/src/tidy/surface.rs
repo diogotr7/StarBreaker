@@ -48,6 +48,9 @@ pub struct Targets {
     pub albedo: [NodeId; 4],
     /// Target 2: smoothness, then luma and two chroma values of the reflectance.
     pub specular: [NodeId; 4],
+    /// The emission target, if the shader has one: the colour that the
+    /// surface emits. It has no encode.
+    pub emission: Option<[NodeId; 3]>,
     /// Boolean node: true when the pixel is not drawn.
     pub discard: NodeId,
 }
@@ -86,13 +89,20 @@ pub const CHROMA_ZERO: f32 = 127.0 / 255.0;
 pub const CHROMA_TO_RGB: [f32; 4] = [1.402, -0.3441, -0.7141, 1.772];
 
 impl Targets {
-    /// The targets of the 13 roots of a G-buffer shader: the four scalars of
-    /// target 0, of target 1 and of target 2, then the discard condition.
+    /// The targets of the roots of a G-buffer shader: the four scalars of
+    /// target 0, of target 1 and of target 2, then the three scalars of the
+    /// emission target if the shader has one, then the discard condition
+    /// (13 or 16 roots).
     pub fn from_roots(roots: &[NodeId]) -> Result<Self, crate::Error> {
-        let [n0, n1, n2, n3, a0, a1, a2, a3, s0, s1, s2, s3, discard] = *roots else {
-            return Err(crate::Error::Malformed(format!("a G-buffer shader has 13 roots, not {}", roots.len())));
+        let (emission, discard) = match roots.get(12..) {
+            Some(&[discard]) => (None, discard),
+            Some(&[r, g, b, discard]) => (Some([r, g, b]), discard),
+            _ => {
+                return Err(crate::Error::Malformed(format!("a G-buffer shader has 13 or 16 roots, not {}", roots.len())));
+            }
         };
-        Ok(Targets { normal: [n0, n1, n2, n3], albedo: [a0, a1, a2, a3], specular: [s0, s1, s2, s3], discard })
+        let [n0, n1, n2, n3, a0, a1, a2, a3, s0, s1, s2, s3] = roots[..12] else { unreachable!() };
+        Ok(Targets { normal: [n0, n1, n2, n3], albedo: [a0, a1, a2, a3], specular: [s0, s1, s2, s3], emission, discard })
     }
 }
 
@@ -159,7 +169,7 @@ pub fn decode(g: &mut Graph, t: &Targets) -> Surface {
         normal: Some(normal),
         smoothness: Some(t.specular[0]),
         reflectance: Some(rgb.map(|x| g.op(ScalarOp::Mul, &[x, x]))),
-        emission: None,
+        emission: t.emission,
         alpha: None,
         discard: Some(t.discard),
     }
@@ -274,10 +284,12 @@ fn select(g: &Graph, decoded: &mut Option<[NodeId; 3]>, forms: Vec<[NodeId; 3]>)
 
 /// The surface values of a standard G-buffer shader, before the encode
 /// where a known form is proven, and which form each value has. A shader
-/// that never discards has no discard value.
+/// that never discards has no discard value, and a surface that emits
+/// nothing has no emission value.
 pub fn standard(g: &mut Graph, t: &Targets) -> (Surface, Forms) {
     let mut s = decode(g, t);
     s.discard = s.discard.filter(|&d| g.const_bits(d) != Some(0));
+    s.emission = s.emission.filter(|e| e.iter().any(|&x| g.const_bits(x).map(f32::from_bits) != Some(0.0)));
     let albedo = albedo_forms(g, t);
     let reflectance = reflectance_forms(g, t);
     let normal = normal_forms(g, t);

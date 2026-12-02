@@ -1,6 +1,9 @@
 {
   "family": "HardSurface",
   "gbuffer_entry": "HardSurfaceZPassPS",
+  "runtime_flags": ["%_RT_MOTION_VECTORS", "%_RT_OBJECT_TINT", "%_RT_DISSOLVE", "%_RT_EMISSIVE"],
+  "alpha_test_flag": "%_RT_ALPHATEST",
+  "parallax_scale": "PomDisplacement",
   "material_block": "PER_MATERIAL.",
   "stage_input_prefix": "in.var.",
   "view_prefixes": ["CB_PER_VIEW_COMMON."],
@@ -87,7 +90,37 @@
         {"name": "Instance Dirt Colour Alpha", "shift": 0, "width": 8}
       ]
     },
-    "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.tintPaletteIndex": {"word": "has_palette"}
+    "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.tintPaletteIndex": {"word": "has_palette"},
+    "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.objectTint": {
+      "word": 0,
+      "fields": [
+        {"name": "Instance Tint", "component": 0, "shift": 0, "width": 8},
+        {"name": "Instance Tint", "component": 1, "shift": 8, "width": 8},
+        {"name": "Instance Tint", "component": 2, "shift": 16, "width": 8},
+        {"name": "Instance Tint Strength", "shift": 24, "width": 8}
+      ]
+    },
+    "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.glowRG": {
+      "word": 0,
+      "fields": [
+        {"name": "Instance Glow", "component": 0, "shift": 16, "width": 16},
+        {"name": "Instance Glow", "component": 1, "shift": 0, "width": 16}
+      ]
+    },
+    "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.glowB_dissolveBiasScale_skinningExtraWeights_projEffects_unused": {"word": 32768,
+      "fields": [
+        {"name": "Instance Glow Blue", "shift": 16, "width": 16},
+        {"name": "Instance Dissolve Scale", "shift": 15, "width": 1},
+        {"name": "Instance Dissolve Bias", "shift": 8, "width": 7}
+      ]
+    }
+  },
+  "material_attributes": {
+    "PER_MATERIAL.MatEmissiveColor.x": {"attribute": "Emissive.0"},
+    "PER_MATERIAL.MatEmissiveColor.y": {"attribute": "Emissive.1"},
+    "PER_MATERIAL.MatEmissiveColor.z": {"attribute": "Emissive.2"},
+    "PER_MATERIAL.MatEmissiveColor.w": {"attribute": "Glow", "encode": "linear_glow", "input": "Emission Strength", "controlled_with": "Emissive"},
+    "PER_MATERIAL._TintOverWrite_Opacity_fAlphaRef_GlowFactor.z": {"attribute": "AlphaTest"}
   },
   "instance_floats": {
     "Instance Dirt": 0.0
@@ -109,7 +142,9 @@
   },
   "material_textures": {
     "MacroAOMap": {"slot": "TexSlot1"},
-    "IridescenceTex": {"slot": "TexSlot10"}
+    "IridescenceTex": {"slot": "TexSlot10", "absent": {"channels": [0.25, 0.25, 0.25, 1.0], "assumed": "assumed: 0.25, the value for which the shader's iridescence tint is 1, so the reflectance does not change. The hand-made shader makes no ramp for a material with no gradient image: blender_addon/starbreaker_addon/runtime/importer/layers.py:517 (no ramp colour), and the ramp weight then stays 0: blender_addon/starbreaker_addon/runtime/importer/builders.py:1709."}},
+    "EmissiveMap": {"slot": "TexSlot14"},
+    "EmissiveArrayMap": {"slot": "TexSlot15", "absent": {"channels": [1.0, 1.0, 1.0, 1.0], "assumed": "assumed: white, the glow colour is then the emissive map and the emissive colour only. The hand-made shader reads the emissive map alone and no array: blender_addon/starbreaker_addon/runtime/importer/builders.py:1649."}}
   },
   "engine_textures": {
     "HueLUT": "Engine/EngineAssets/Textures/layerblendHueLUT.dds",

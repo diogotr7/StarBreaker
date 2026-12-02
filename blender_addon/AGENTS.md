@@ -86,6 +86,12 @@ graph of its variant (`docs/shader-graph-contract.md`): plan in the bpy-free
 `runtime/shader_graph_plan.py`, shared groups in `importer/graph_emit.py`,
 `SB To Principled <type>` in `importer/to_principled.py`. The scene setting
 `starbreaker_material_source` (`Auto`, `Translated`, `Hand port`) selects it.
+The scene setting `starbreaker_translated_parallax` (default on) selects the
+graph of a material with parallax: off uses its `without_parallax` record,
+a smaller graph. A material records its graph (`starbreaker_translated_variant`);
+a material refresh builds it again when the setting selects the other graph.
+The engine glow control writes the graph input `Emission Strength` (linear
+glow). A glow copy of a material follows the build of that material.
 `HairMixin` (`importer/hair.py`) builds `HairPBR` caps and fibres (params,
 incl. CHF dye bound via `applies_to`, in `runtime/hair_utils.py`). Shared node
 math for both builders lives in `importer/node_math.py` (`NodeMath`).

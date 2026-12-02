@@ -36,8 +36,10 @@ from .constants import (
     PROP_LIGHT_ACTIVE_STATE,
     PROP_LIGHT_SEMANTIC_KIND,
     PROP_LIGHT_STATES_JSON,
+    MATERIAL_BUILT_HAND_PORT,
     PROP_MATERIAL_IDENTITY,
     PROP_MATERIAL_SIDECAR,
+    PROP_MATERIAL_SOURCE,
     PROP_MESH_ASSET,
     PROP_PACKAGE_ROOT,
     PROP_PAINT_VARIANT_SIDECAR,
@@ -48,6 +50,7 @@ from .constants import (
     PROP_SOURCE_NODE_NAME,
     PROP_SUBMATERIAL_JSON,
     PROP_TEMPLATE_PATH,
+    PROP_TRANSLATED_VARIANT,
 )
 from .animation_fps import (
     FPS_POLICY_ADAPT_SCENE,
@@ -1475,6 +1478,21 @@ def _find_shared_glow_override_material(key: tuple[str, int], base_name: str) ->
     return material
 
 
+def _same_material_build(copy: bpy.types.Material, material: bpy.types.Material) -> bool:
+    """True when ``copy`` is a copy of this build of ``material``.
+
+    A material refresh can build the material again from the other shader
+    source, or from its other graph. A glow copy of the earlier build then
+    has the nodes of that build."""
+    if copy is material:
+        return True
+
+    def build(item: bpy.types.Material) -> tuple[Any, Any]:
+        return (item.get(PROP_MATERIAL_SOURCE) or MATERIAL_BUILT_HAND_PORT, item.get(PROP_TRANSLATED_VARIANT))
+
+    return build(copy) == build(material)
+
+
 def _material_for_shared_glow_slot(
     material: bpy.types.Material,
     sidecar_key: str,
@@ -1487,9 +1505,12 @@ def _material_for_shared_glow_slot(
         return existing
     base_name = material.name.split("__shared_glow", 1)[0]
     existing = _find_shared_glow_override_material(key, base_name)
-    if existing is not None:
+    if existing is not None and _same_material_build(existing, material):
         override_cache[key] = existing
         return existing
+    if existing is not None:
+        # A copy of an earlier build: a new copy takes its name. The purge removes it.
+        existing.name = f"{existing.name}__earlier"
     if bool(material.get(_SHARED_GLOW_OVERRIDE_PROP)):
         material[_SHARED_GLOW_OVERRIDE_SIDECAR_PROP] = sidecar_key
         material[_SHARED_GLOW_OVERRIDE_INDEX_PROP] = int(source_index)
@@ -1622,9 +1643,12 @@ def _material_for_engine_glow_slot(
         return existing
     base_name = material.name.split("__engine_glow", 1)[0]
     existing = _find_engine_glow_override_material(key, base_name)
-    if existing is not None:
+    if existing is not None and _same_material_build(existing, material):
         override_cache[key] = existing
         return existing
+    if existing is not None:
+        # A copy of an earlier build: a new copy takes its name. The purge removes it.
+        existing.name = f"{existing.name}__earlier"
     if bool(material.get(_ENGINE_GLOW_OVERRIDE_PROP)):
         material[_ENGINE_GLOW_OVERRIDE_SIDECAR_PROP] = sidecar_key
         material[_ENGINE_GLOW_OVERRIDE_INDEX_PROP] = int(source_index)

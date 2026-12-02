@@ -7,8 +7,9 @@ the stages, ``SB <Family> <short key> <region>`` for the regions.
 
 Each operation of the contract is one node (``docs/shader-graph-contract.md``).
 The nodes that this module adds are the conversions between the game's
-conventions and Blender's: the mesh attributes, the V flip of a texture
-coordinate, and the decode of a ``signed`` texture.
+conventions and Blender's: the mesh attributes, the distance from the camera
+(the ``view`` input ``view_distance``), the V flip of a texture coordinate,
+and the decode of a ``signed`` texture.
 """
 
 from __future__ import annotations
@@ -18,7 +19,7 @@ from typing import Any, Callable
 import bpy
 
 from ..shader_graph import FLOAT, VECTOR, GraphInput, Op, Ref, Region, ShaderGraph
-from ..shader_graph_plan import UV_ATTRIBUTES, GraphPlan, Stage
+from ..shader_graph_plan import UV_ATTRIBUTES, VIEW_DISTANCE, GraphPlan, Stage
 from .graph_layout import arrange
 
 #: A change to the nodes that this module makes for the same graph gets a new
@@ -296,6 +297,8 @@ class _Body:
         return self.once(attribute, "ShaderNodeUVMap", uv_map=UV_LAYERS[attribute])
 
     def attribute(self, source: GraphInput) -> Any:
+        if source.input_class == "view" and source.name == VIEW_DISTANCE:
+            return self.once("camera", "ShaderNodeCameraData").outputs["View Distance"]
         if source.attribute is None:
             raise KeyError(f"input {source.name!r} has no source in a node group")
         if source.attribute not in self.attributes:

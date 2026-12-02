@@ -157,6 +157,37 @@ fn the_second_uv_stream_is_its_own_attribute() {
     assert_eq!(layout.outputs[&0][..2], [mesh(Uv2, 0), mesh(Uv2, 1)]);
 }
 
+/// A vertex shader of a static mesh with the distance from the camera:
+/// location 0 is `distance(position, camera)`, location 1 is twice that.
+/// The camera position is a uniform, so it is 0 in the probe.
+fn distance_shader() -> Module {
+    let mut s = Frag::new();
+    let position = s.located("in.var.POSITION", s.vec3, StorageClass::Input, 0);
+    let camera = s.variable("View.CameraPos", s.vec3, StorageClass::Uniform);
+    let near = s.located("out.var.DISTANCE", s.float, StorageClass::Output, 0);
+    let twice = s.located("out.var.TWICE", s.float, StorageClass::Output, 1);
+    let two = s.f(2.0);
+    s.begin();
+    let p = s.load(s.vec3, position);
+    let c = s.load(s.vec3, camera);
+    let d = s.ext(s.float, GlslStd450Op::Distance, &[p, c]);
+    let d2 = s.b.f_mul(s.float, None, d, two).unwrap();
+    s.store(near, d);
+    s.store(twice, d2);
+    s.b.ret().unwrap();
+    s.vertex_module()
+}
+
+#[test]
+fn the_distance_from_the_camera_is_named_by_the_probe() {
+    let layout = classify(&distance_shader()).unwrap().expect("a static mesh");
+    assert_eq!(layout.outputs[&0], [Component::ViewDistance]);
+    // Another value made from the position is not the distance.
+    assert!(matches!(layout.outputs[&1][..], [Component::Derived(_)]), "{:?}", layout.outputs[&1]);
+    let pixel = pixel_shader(&[("in.var.TEXCOORD9", 0, 1)]);
+    assert_eq!(bind(&pixel, &[&layout]).unwrap()["in.var.TEXCOORD9"], Component::ViewDistance);
+}
+
 #[test]
 fn a_shader_with_a_stream_that_a_static_mesh_does_not_have_is_not_probed() {
     assert_eq!(classify(&vertex_shader(false, true)).unwrap(), None);

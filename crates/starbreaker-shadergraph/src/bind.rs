@@ -7,7 +7,8 @@
 //! - A live input of the variant is a `parameter`, `packed_field` or
 //!   `palette_entry` input.
 //! - A pixel input is the `mesh_attribute` that the vertex stage says it is
-//!   ([`MeshSource`]). The side of the face is always a mesh attribute.
+//!   ([`MeshSource`]). The side of the face is always a mesh attribute. The
+//!   distance from the camera is the float `view` input [`VIEW_DISTANCE`].
 //! - A leaf of the view is a `view` input. `<name>.x`, `.y` and `.z` are the
 //!   components of the vector input `<name>`.
 //! - A texture is the input of its image ([`TextureInput`]). The graph must
@@ -57,6 +58,10 @@ pub fn attribute_name(attribute: MeshAttribute) -> &'static str {
         MeshAttribute::FrontFacing => "front_facing",
     }
 }
+
+/// The name of the `view` input that is the distance from the camera to the
+/// shaded point (`docs/shader-graph-contract.md`).
+pub const VIEW_DISTANCE: &str = "view_distance";
 
 const COMPONENTS: [&str; 3] = ["x", "y", "z"];
 
@@ -125,6 +130,7 @@ impl Binder<'_> {
         let front_facing = format!("builtin.{}", BuiltIn::FrontFacing as u32);
         let source = match self.s.mesh.get(name) {
             Some(MeshSource::Attribute { attribute, component }) => Some((*attribute, *component)),
+            Some(MeshSource::ViewDistance) => return self.value(blank(VIEW_DISTANCE, InputClass::View), None),
             None if name == front_facing => Some((MeshAttribute::FrontFacing, 0)),
             _ => None,
         };

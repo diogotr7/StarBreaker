@@ -92,10 +92,17 @@ class Link:
         return self.to_socket.node
 
 
+class _Location(tuple):
+    """A node location: a pair with the ``x`` and ``y`` of Blender's vector."""
+
+    x = property(lambda self: self[0])
+    y = property(lambda self: self[1])
+
+
 class Node:
     def __init__(self, tree: "Tree", bl_idname: str, name: str) -> None:
         self.tree, self.bl_idname, self.name = tree, bl_idname, name
-        self.label, self.location, self.width = "", (0.0, 0.0), 140.0
+        self.label, self.location, self.width = "", _Location((0.0, 0.0)), 140.0
         self.image = None
         self._node_tree: Tree | None = None
         inputs, outputs = _SPECS[bl_idname]
@@ -137,6 +144,18 @@ class Nodes(list):
     def clear(self) -> None:
         del self[:]
         del self.tree.links[:]
+
+    # As ``bpy_prop_collection``: one call for a property of all nodes.
+    def foreach_get(self, name: str, values: list) -> None:
+        assert name == "location" and len(values) == 2 * len(self)
+        for index, node in enumerate(self):
+            values[2 * index], values[2 * index + 1] = node.location
+
+    def foreach_set(self, name: str, values: list) -> None:
+        assert name == "location" and len(values) == 2 * len(self)
+        self.tree.location_writes = getattr(self.tree, "location_writes", 0) + 1
+        for index, node in enumerate(self):
+            node.location = (values[2 * index], values[2 * index + 1])
 
     @property
     def id_data(self) -> "Tree":
@@ -221,6 +240,9 @@ class Material(dict):
     def __init__(self, name: str) -> None:
         super().__init__()
         self.name, self.use_nodes, self.node_tree = name, True, Tree(name)
+        # What `_configure_material` sets. The values are those of a new Blender material.
+        self.blend_method, self.shadow_method, self.surface_render_method = "OPAQUE", "OPAQUE", "DITHERED"
+        self.use_backface_culling = True
 
 
 def install(test: Any = None) -> Any:

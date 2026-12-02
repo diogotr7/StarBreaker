@@ -5,6 +5,9 @@ The exporter translates a compiled shader to a shader graph
 graph of its variant: shared node groups (``graph_emit.py``), the textures and
 values of the material in its own tree, the palette group, then
 ``SB To Principled <type>`` (``to_principled.py``) and the Material Output.
+The scene's wear slider gives the ``Instance Wear`` input. The blend mode, the
+shadow mode, the backface setting and the shadowless wrapper come from the
+template plan, through the code of the hand-made builders.
 
 ``_build_translated_material`` is the entry: ``_build_managed_material`` calls
 it before the hand-made builders, so the import, the material refresh and the
@@ -30,8 +33,11 @@ from ..constants import (
     MATERIAL_SOURCE_DEFAULT,
     MATERIAL_SOURCE_HAND_PORT,
     PROP_MATERIAL_SOURCE,
+    PROP_TRANSLATED_VARIANT,
     PROP_TRANSLATION_REPORT,
     SCENE_MATERIAL_SOURCE_PROP,
+    SCENE_TRANSLATED_PARALLAX_DEFAULT,
+    SCENE_TRANSLATED_PARALLAX_PROP,
 )
 from ..shader_graph import SURFACE_OUTPUTS, VECTOR, GraphError, GraphInput, load_graph
 from ..shader_graph_plan import (
@@ -52,6 +58,9 @@ from .to_principled import TO_PRINCIPLED_INPUTS, ensure_to_principled_group
 
 #: Palette part -> output socket of the palette group, after the channel name.
 _PALETTE_SOCKET_SUFFIX = {"diffuse": "", "specular": " SpecColor", "gloss": " Glossiness"}
+#: The exporter's binding table gives the instance wear this name, the hand-made wear group
+#: uses the same name, and the add-on controls it after import with the scene's wear slider.
+INSTANCE_WEAR_INPUT = "Instance Wear"
 NO_GRAPH_REASON = "the package has no graph for this material"
 
 
@@ -82,13 +91,17 @@ class TranslatedMixin:
     def _translated_state(self) -> dict[str, Any]:
         state = getattr(self, "_translated_state_store", None)
         if state is None:
-            state = {"plans": {}, "groups": {}, "decisions": {}, "report": {}}
+            state = {"plans": {}, "groups": {}, "decisions": {}, "report": {}, "images": {}, "files": {}}
             self._translated_state_store = state
         return state
 
     def _material_source_mode(self) -> str:
         scene = getattr(getattr(self, "context", None), "scene", None)
         return str(getattr(scene, SCENE_MATERIAL_SOURCE_PROP, MATERIAL_SOURCE_DEFAULT) or MATERIAL_SOURCE_DEFAULT)
+
+    def _translated_parallax(self) -> bool:
+        scene = getattr(getattr(self, "context", None), "scene", None)
+        return bool(getattr(scene, SCENE_TRANSLATED_PARALLAX_PROP, SCENE_TRANSLATED_PARALLAX_DEFAULT))
 
     # -- decision --------------------------------------------------------------
 
@@ -118,20 +131,24 @@ class TranslatedMixin:
             return None
         state = self._translated_state()
         # The record is kept with its decision: `id` is unique only while the object lives.
-        decision_key = (id(submaterial), palette.id if palette is not None else None)
+        parallax = self._translated_parallax()
+        decision_key = (id(submaterial), palette.id if palette is not None else None, parallax)
         if decision_key not in state["decisions"]:
             try:
-                binding = material_binding(submaterial.raw)
+                binding = material_binding(submaterial.raw, parallax)
                 if binding is None:
                     raise TranslationRefused(NO_GRAPH_REASON)
                 plan = self._graph_plan(binding.variant_key)
                 check_binding(plan.graph, binding, _palette_parts(palette))
                 files = {}
                 for name, relative in binding.textures.items():
-                    resolved = self.package.resolve_path(relative)
-                    if resolved is None or not resolved.is_file():
+                    # Many materials name the same file: one look at the disk for each.
+                    if relative not in state["files"]:
+                        resolved = self.package.resolve_path(relative)
+                        state["files"][relative] = str(resolved) if resolved is not None and resolved.is_file() else None
+                    if state["files"][relative] is None:
                         raise TranslationRefused(f"texture file `{relative}` is not in the export")
-                    files[name] = str(resolved)
+                    files[name] = state["files"][relative]
                 state["decisions"][decision_key] = (submaterial, _Translation(plan, binding, files))
             except TranslationRefused as refused:
                 state["decisions"][decision_key] = (submaterial, refused)
@@ -150,12 +167,13 @@ class TranslatedMixin:
         self, material: bpy.types.Material, submaterial: SubmaterialRecord, palette: PaletteRecord | None
     ) -> bool:
         """True when the material was built from the other source than the scene setting now selects."""
-        wanted = (
-            MATERIAL_BUILT_HAND_PORT
-            if self._translation_for(material.name, submaterial, palette) is None
-            else MATERIAL_BUILT_TRANSLATED
-        )
-        return (material.get(PROP_MATERIAL_SOURCE) or MATERIAL_BUILT_HAND_PORT) != wanted
+        translation = self._translation_for(material.name, submaterial, palette)
+        wanted = MATERIAL_BUILT_HAND_PORT if translation is None else MATERIAL_BUILT_TRANSLATED
+        if (material.get(PROP_MATERIAL_SOURCE) or MATERIAL_BUILT_HAND_PORT) != wanted:
+            return True
+        # Same source: a translated material is also stale when another graph (with or
+        # without parallax) is selected now.
+        return translation is not None and material.get(PROP_TRANSLATED_VARIANT) != translation.binding.variant_key
 
     # -- build -----------------------------------------------------------------
 
@@ -164,20 +182,25 @@ class TranslatedMixin:
         # mode Blender multiplies the colour by the alpha when it loads an 8-bit file, and
         # a texel with alpha 0 has no colour. The hand-made builders use other alpha modes
         # on their images, so a translated material has its own image of the file.
-        return self._load_image_for_color_space(path, is_color=source.encoding == "srgb", stored_values=True)
+        # One search of the images of the file for each image of this run.
+        images = self._translated_state()["images"]
+        key = (path, source.encoding == "srgb")
+        if key not in images:
+            images[key] = self._load_image_for_color_space(path, is_color=key[1], stored_values=True)
+        return images[key]
 
     def _build_translated_material(
-        self, material: bpy.types.Material, submaterial: SubmaterialRecord, palette: PaletteRecord | None
+        self, material: bpy.types.Material, submaterial: SubmaterialRecord, palette: PaletteRecord | None, plan: Any
     ) -> bool:
         translation = self._translation_for(material.name, submaterial, palette)
         if translation is None:
             return False
-        plan, binding, files = translation.plan, translation.binding, translation.files
-        graph = plan.graph
+        graph_plan, binding, files = translation.plan, translation.binding, translation.files
+        graph = graph_plan.graph
         groups = self._translated_state()["groups"]
         if graph.variant_key not in groups:
             groups[graph.variant_key] = ensure_graph_groups(
-                plan, lambda source: self._translated_image(files[source.name], source)
+                graph_plan, lambda source: self._translated_image(files[source.name], source)
             )
 
         tree = material.node_tree
@@ -189,7 +212,7 @@ class TranslatedMixin:
             node.node_tree = group
             stage_nodes.append(node)
         sample_nodes = {}
-        for sample in plan.samples:
+        for sample in graph_plan.samples:
             node = nodes.new("ShaderNodeTexImage")
             node.extension = "REPEAT"
             node.image = self._translated_image(files[sample.op.texture], data_input(graph, sample.op.texture))
@@ -211,6 +234,8 @@ class TranslatedMixin:
                 item = data_input(graph, source.value)
                 if item.input_class == "palette_entry":
                     links.new(palette_socket(item), socket)
+                elif item.name == INSTANCE_WEAR_INPUT and item.input_class in ("parameter", "packed_field"):
+                    set_socket_value(socket, self._wear_strength(), value_type)
                 else:
                     set_socket_value(socket, binding.values[item.name], value_type)
             elif source.kind == "sample":
@@ -223,18 +248,20 @@ class TranslatedMixin:
                     uv_nodes[source.value].uv_map = UV_LAYERS[source.value]
                 links.new(uv_nodes[source.value].outputs[0], socket)
 
-        for node, stage in zip(stage_nodes, plan.stages):
+        for node, stage in zip(stage_nodes, graph_plan.stages):
             for index, socket in enumerate(stage.inputs):
                 connect(socket.source, node.inputs[index], socket.value_type)
-        for sample in plan.samples:
+        for sample in graph_plan.samples:
             connect(sample.uv, sample_nodes[sample.op.id].inputs[0], VECTOR)
         lighting = nodes.new("ShaderNodeGroup")
         lighting.node_tree = ensure_to_principled_group(graph.lighting_type)
-        for name, source in plan.outputs.items():
+        for name, source in graph_plan.outputs.items():
             connect(source, lighting.inputs[TO_PRINCIPLED_INPUTS[name]], SURFACE_OUTPUTS[name])
         output = nodes.new("ShaderNodeOutputMaterial")
-        links.new(lighting.outputs[0], output.inputs[0])
+        self._wire_surface_shader_to_output(nodes, links, lighting.outputs[0], output, plan, submaterial)
         arrange(tree)
+        self._configure_material(material, blend_method=plan.blend_method, shadow_method=plan.shadow_method)
+        material[PROP_TRANSLATED_VARIANT] = graph.variant_key
         return True
 
     # -- report ----------------------------------------------------------------

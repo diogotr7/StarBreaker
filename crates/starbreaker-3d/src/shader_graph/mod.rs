@@ -51,7 +51,8 @@ use starbreaker_shadergraph::{CONTRACT_VERSION, Encoding, InputClass, Module, Op
 use crate::decomposed::OutputFiles;
 use crate::mtl::{MtlFile, ShaderFamily, SubMaterial};
 use crate::pipeline::{P4kSiblingReader, datacore_path_to_p4k};
-use record::{GraphStats, Index, IndexEntry, Report, input_values, request_hash};
+use record::{GraphStats, Index, IndexEntry, Report, WITHOUT_PARALLAX, graph_files, input_values, request_hash};
+use values::with_parameter;
 use textures::{DdsInfo, material_textures, volume_atlas};
 
 /// The directory of the graph files and of the index, from the export root.
@@ -77,8 +78,9 @@ pub fn load_material_file(p4k: &MappedP4k, path: &str) -> Option<MtlFile> {
     crate::pipeline::try_load_mtl(p4k, &datacore_path_to_p4k(path))
 }
 
-/// One compiled shader as a scalar graph: the three G-buffer targets (four
-/// scalars each) and the discard condition are the roots.
+/// One compiled shader as a scalar graph. The roots: the three G-buffer
+/// targets (four scalars each), the emission (three scalars, 0 for a shader
+/// with no emission target) and the discard condition.
 struct Translated {
     graph: Graph,
     roots: Vec<NodeId>,
@@ -131,6 +133,11 @@ pub struct ShaderGraphs {
 const CHECK_TRIALS: u64 = 40;
 const CHECK_TOLERANCE: f32 = 1e-3;
 
+/// The render target of the emission in the G-buffer pass (`EmissiveRT` of
+/// `pixout_gbuffer` in the shader include `FXStreamDefs`). A shader has it
+/// only with the runtime flag for emission.
+const EMISSION_TARGET: &str = "SV_TARGET4";
+
 /// The stack that the translator gets: it recurses one time for each nested
 /// construct of the shader.
 const TRANSLATOR_STACK: usize = 256 << 20;
@@ -150,7 +157,7 @@ pub(crate) fn on_translator_stack<T: Send>(work: impl FnOnce() -> Result<T, Stri
 fn translate_spirv(spirv: &[u8]) -> Result<Translated, String> {
     on_translator_stack(|| {
         let module = Module::parse(spirv).map_err(|e| e.to_string())?;
-        let t = translate(&module).map_err(|e| e.to_string())?;
+        let mut t = translate(&module).map_err(|e| e.to_string())?;
         let mut roots = Vec::new();
         for target in 0..3 {
             let name = format!("SV_TARGET{target}");
@@ -162,6 +169,16 @@ fn translate_spirv(spirv: &[u8]) -> Result<Translated, String> {
                 .filter(|scalars| scalars.len() == 4)
                 .ok_or_else(|| format!("the shader does not write four values to {name}"))?;
             roots.extend(scalars);
+        }
+        // The emission target, if the shader has one. It has no encode.
+        let emission = t.outputs.iter().find(|(output, _)| output.rsplit('.').next() == Some(EMISSION_TARGET));
+        match emission.map(|(_, scalars)| scalars.as_slice()) {
+            Some(&[r, g, b, _]) => roots.extend([r, g, b]),
+            Some(_) => return Err(format!("the shader does not write four values to {EMISSION_TARGET}")),
+            None => {
+                let zero = t.graph.float(0.0);
+                roots.extend([zero; 3]);
+            }
         }
         roots.push(t.discard);
         Ok(Translated { graph: t.graph, roots })
@@ -244,7 +261,9 @@ impl ShaderGraphs {
     fn spirv(&self, table: usize, sub: &SubMaterial) -> Result<Rc<select::Compiled>, String> {
         let table = &self.tables[table];
         let flags = sub.decoded_string_gen_mask().tokens;
-        self.source.spirv(&table.family, &table.gbuffer_entry, &flags)
+        let mut runtime = table.runtime_flags.clone();
+        runtime.extend(table.alpha_test_flag.iter().filter(|_| sub.alpha_test > 0.0).cloned());
+        self.source.spirv(&table.family, &table.gbuffer_entry, &flags, &runtime)
     }
 
     fn specialized(
@@ -341,9 +360,37 @@ impl ShaderGraphs {
         result
     }
 
-    /// The `shader_graph` record of one material, and its variant key. It
-    /// writes the graph file if the export root does not have it.
+    /// The result for one material: its `shader_graph` record. A material
+    /// with parallax also gets the record of its graph without parallax
+    /// ([`WITHOUT_PARALLAX`]): the same material with a parallax depth of 0.
+    /// The add-on selects one of the two.
     fn material(
+        &mut self,
+        files: &mut OutputFiles,
+        p4k: &MappedP4k,
+        table: usize,
+        sub: &SubMaterial,
+        record: &serde_json::Value,
+        compiled: &select::Compiled,
+        mesh: &MeshBinding,
+    ) -> Result<IndexEntry, String> {
+        let (mut graph, assumed) = self.graph_record(files, p4k, table, sub, record, compiled, mesh)?;
+        let mut no_flat = None;
+        if let Some(depth) = self.tables[table].parallax_scale.clone() {
+            let flat = with_parameter(sub, &depth, 0.0);
+            match self.graph_record(files, p4k, table, &flat, record, compiled, mesh) {
+                // The shader of this material does not read the depth, or the depth is 0.
+                Ok((flat, _)) if flat == graph => {}
+                Ok((flat, _)) => graph[WITHOUT_PARALLAX] = flat,
+                Err(reason) => no_flat = Some(reason),
+            }
+        }
+        Ok(IndexEntry::Graph { graph, assumed, no_flat })
+    }
+
+    /// The `shader_graph` record of `sub` with no second graph. It writes
+    /// the graph file if the export root does not have it.
+    fn graph_record(
         &mut self,
         files: &mut OutputFiles,
         p4k: &MappedP4k,
@@ -511,24 +558,28 @@ impl ShaderGraphs {
                 Some(IndexEntry::Refused { .. }) => true,
                 // The graph file and the texture files must still be there.
                 Some(IndexEntry::Graph { graph, .. }) => {
-                    let key = graph.get("variant_key").and_then(|v| v.as_str()).unwrap_or_default();
-                    let texture_files = graph.get("textures").and_then(|v| v.as_object());
-                    self.exists(files, &graph_path(key))
-                        && texture_files.into_iter().flatten().all(|(_, path)| path.as_str().is_some_and(|p| self.exists(files, p)))
+                    let (keys, textures) = graph_files(graph);
+                    keys.iter().all(|key| self.exists(files, &graph_path(key)))
+                        && textures.iter().all(|path| self.exists(files, path))
                 }
                 None => false,
             };
             let entry = match known.filter(|_| cached) {
                 Some(entry) => entry,
-                None => match self.material(files, p4k, table, sub, record, &compiled, &mesh) {
-                    Ok((graph, assumed)) => IndexEntry::Graph { graph, assumed },
-                    Err(reason) => IndexEntry::Refused { reason },
-                },
+                None => self
+                    .material(files, p4k, table, sub, record, &compiled, &mesh)
+                    .unwrap_or_else(|reason| IndexEntry::Refused { reason }),
             };
             match &entry {
-                IndexEntry::Graph { graph, assumed } => {
+                IndexEntry::Graph { graph, assumed, no_flat } => {
                     let key = graph.get("variant_key").and_then(|v| v.as_str()).unwrap_or_default();
                     self.report.translated(&family, key, cached, assumed);
+                    if let Some(flat) = graph.get(WITHOUT_PARALLAX).and_then(|flat| flat.get("variant_key")) {
+                        self.report.without_parallax(&family, flat.as_str().unwrap_or_default(), Ok(()));
+                    }
+                    if let Some(reason) = no_flat {
+                        self.report.without_parallax(&family, &name, Err(reason));
+                    }
                     if let Some(object) = record.as_object_mut() {
                         object.insert(SIDECAR_FIELD.to_owned(), graph.clone());
                     }

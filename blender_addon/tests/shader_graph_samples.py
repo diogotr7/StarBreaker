@@ -105,6 +105,22 @@ def attributes() -> dict[str, Any]:
     return document("attributes", inputs, ops, outputs)
 
 
+def view_distance() -> dict[str, Any]:
+    """The distance from the camera (the ``view`` input ``view_distance``), in a region and at the top level."""
+    region = {
+        "name": "Fade",
+        "inputs": [{"name": "Scale", "type": "float"}],
+        "ops": [{"id": "far", "op": "mul", "args": [{"input": "view_distance"}, {"socket": "Scale"}]}],
+        "outputs": [{"name": "Far", "type": "float", "value": {"op": "far"}}],
+    }
+    ops = [
+        {"id": "fade", "op": "call", "args": [{"input": "Fade"}], "region": "Fade"},
+        {"id": "near", "op": "sub", "args": [{"input": "view_distance"}, 1.0]},
+    ]
+    inputs = [parameter("Fade"), {"name": "view_distance", "class": "view", "type": "float"}]
+    return document("view-distance", inputs, ops, {"smoothness": {"op": "fade", "output": "Far"}, "alpha": {"op": "near"}}, [region])
+
+
 def parallax(steps: int = 3) -> dict[str, Any]:
     """A chain of texture reads where each coordinate needs the read before it.
 

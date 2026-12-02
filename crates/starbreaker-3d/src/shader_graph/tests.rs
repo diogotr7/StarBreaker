@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use starbreaker_shadercache::{Masks, Permutation, Stage};
 
-use super::select::best_permutation;
-use super::values::{ParamDefaults, material_values, numbers};
+use super::select::{best_permutation, same_runtime_flags};
+use super::values::{ParamDefaults, material_values, numbers, with_parameter};
 use crate::mtl::{MtlFile, parse_mtl};
 
 fn mtl(xml: &str) -> MtlFile {
@@ -124,13 +124,49 @@ fn the_shader_with_the_nearest_flags_and_no_runtime_flag_is_chosen() {
         // Another pass with exactly the wanted flags.
         perm("DemoShadowPS", 0b0101, Some(0), None),
     ];
-    let best = best_permutation(perms.iter(), "Demo", "DemoZPassPS", 0b0101).unwrap();
+    let best = best_permutation(perms.iter(), "Demo", "DemoZPassPS", 0b0101, 0).unwrap();
     assert_eq!(best.path, perms[3].path);
     // No exact fit: fewest missing flags first, then fewest extra.
-    let best = best_permutation(perms.iter(), "Demo", "DemoZPassPS", 0b1101).unwrap();
+    let best = best_permutation(perms.iter(), "Demo", "DemoZPassPS", 0b1101, 0).unwrap();
     assert_eq!(best.path, perms[3].path);
-    assert!(best_permutation(perms.iter(), "Demo", "DemoForwardPS", 1).is_none());
-    assert!(best_permutation(perms.iter(), "Other", "DemoZPassPS", 1).is_none());
+    assert!(best_permutation(perms.iter(), "Demo", "DemoForwardPS", 1, 0).is_none());
+    assert!(best_permutation(perms.iter(), "Other", "DemoZPassPS", 1, 0).is_none());
+}
+
+#[test]
+fn the_shader_with_the_nearest_runtime_flags_is_chosen_after_the_generation_flags() {
+    let perms = [
+        perm("DemoZPassPS", 0b0101, Some(0), None),
+        perm("DemoZPassPS", 0b0101, Some(0b0110), None),
+        perm("DemoZPassPS", 0b0101, Some(0b1110), None),
+        perm("DemoZPassPS", 0b0101, Some(0b0010), None),
+        // All the wanted runtime flags, but not the generation flags.
+        perm("DemoZPassPS", 0b0001, Some(0b0110), None),
+    ];
+    let best = |want_rt| best_permutation(perms.iter(), "Demo", "DemoZPassPS", 0b0101, want_rt).unwrap().path.clone();
+    assert_eq!(best(0b0110), perms[1].path);
+    assert_eq!(best(0), perms[0].path);
+    // No exact fit: fewest wanted flags missing first, then fewest that are not wanted.
+    assert_eq!(best(0b0111), perms[1].path);
+    assert_eq!(best(0b1010), perms[2].path);
+    // The generation flags come first.
+    let best = best_permutation(perms.iter(), "Demo", "DemoZPassPS", 0b0001, 0).unwrap();
+    assert_eq!(best.path, perms[4].path);
+}
+
+#[test]
+fn a_vertex_shader_feeds_a_pixel_shader_with_the_same_value_of_each_flag_that_both_know() {
+    // Flags: 1 and 2 are known to both, 4 only to the pixel shaders, 8 only to the vertex entry point.
+    let (vertex_known, pixel_known) = (0b1011, 0b0111);
+    let same = |vertex, pixel| same_runtime_flags(vertex, vertex_known, pixel, pixel_known);
+    assert!(same(0b0001, 0b0001));
+    assert!(!same(0b0001, 0b0011));
+    assert!(!same(0b0011, 0b0001));
+    // A flag that only one of them knows does not count.
+    assert!(same(0b0001, 0b0101));
+    assert!(same(0b1001, 0b0001));
+    // A flag that another entry point of the family knows, but not this one.
+    assert!(same_runtime_flags(0b0001, 0b0001, 0b0011, 0b0011));
 }
 
 // ---- textures ----------------------------------------------------------------
@@ -283,7 +319,7 @@ fn a_volume_texture_becomes_an_atlas_of_its_slices() {
 use starbreaker_shadergraph::PalettePart;
 use starbreaker_shadergraph::variant::{Live, LiveClass, LiveValue};
 
-use super::record::{GraphStats, Index, IndexEntry, Report, input_values, request_hash};
+use super::record::{GraphStats, Index, IndexEntry, Report, graph_files, input_values, request_hash};
 
 fn live(name: &str, component: Option<u8>, class: LiveClass, value: Option<f32>) -> (String, LiveValue) {
     let live = Live { name: name.to_owned(), component, class, foldable: true };
@@ -321,12 +357,16 @@ fn the_request_of_a_material_changes_with_what_the_graph_depends_on() {
 fn the_index_keeps_the_result_of_each_request() {
     let mut index = Index::default();
     let graph = serde_json::json!({"variant_key": "abc", "values": {"Wear": 0.0}, "textures": {}});
-    let entry = IndexEntry::Graph { graph, assumed: vec!["Wear_Detail".into()] };
+    let entry = IndexEntry::Graph { graph, assumed: vec!["Wear_Detail".into()], no_flat: None };
+    let graph = serde_json::json!({"variant_key": "abd", "values": {}, "textures": {}});
+    let no_flat = IndexEntry::Graph { graph, assumed: vec![], no_flat: Some("texture without a file: X".into()) };
+    index.entries.insert("request 3".into(), no_flat.clone());
     index.entries.insert("request 1".into(), entry.clone());
     index.entries.insert("request 2".into(), IndexEntry::Refused { reason: "texture without a file: X".into() });
     let text = serde_json::to_string(&index.to_json()).unwrap();
     let back = Index::parse(text.as_bytes());
     assert_eq!(back.entries["request 1"], entry);
+    assert_eq!(back.entries["request 3"], no_flat);
     assert_eq!(back.entries["request 2"], IndexEntry::Refused { reason: "texture without a file: X".into() });
     // A file of another version, or one that is not an index, is an empty index.
     assert!(Index::parse(br#"{"version": 1, "entries": {"a": {"reason": "b"}}}"#).entries.is_empty());
@@ -359,7 +399,7 @@ fn the_report_counts_each_family_and_lists_each_reason() {
     report.graph("HardSurface", "key 1", stats(120, [true, true, false]));
     report.graph("HardSurface", "key 2", stats(180, [true, false, false]));
     let json = report.to_json();
-    assert_eq!(json["version"], 3);
+    assert_eq!(json["version"], 4);
     assert_eq!(json["graphs_translated"], 2);
     // Each graph file that this export wrote, with its size and its proof.
     let graph = &json["families"]["HardSurface"]["graphs"]["key 2"];
@@ -386,4 +426,52 @@ fn the_report_counts_each_family_and_lists_each_reason() {
     assert_eq!(json["families"]["Illum"]["assumed_values"]["materials"], 0);
     let proof = lines.iter().find(|l| l.contains("equal to their scalar graph")).expect("a line for the new graphs");
     assert!(proof.contains("2 new graphs") && proof.contains("tidy 180") && proof.contains("albedo 2, normal 1, reflectance 0"), "{proof}");
+}
+
+#[test]
+fn a_material_with_one_parameter_set_keeps_all_its_other_values() {
+    let hull = hull();
+    let before = material_values(&hull, &Defaults, true);
+    // A parameter that the material file has.
+    let flat = material_values(&with_parameter(&hull, "WearBlendBase", 0.0), &Defaults, true);
+    assert_eq!(flat.params["WearBlendBase"], [0.0]);
+    // A parameter that only the shader has a default for.
+    let other = material_values(&with_parameter(&hull, "MacroTiling", 0.0), &Defaults, true);
+    assert_eq!(other.params["MacroTiling"], [0.0]);
+    assert_eq!(other.params["WearBlendBase"], before.params["WearBlendBase"]);
+    for (name, value) in &before.params {
+        if name != "WearBlendBase" {
+            assert_eq!(&flat.params[name], value, "{name}");
+        }
+    }
+    assert_eq!(flat.layers.keys().collect::<Vec<_>>(), before.layers.keys().collect::<Vec<_>>());
+}
+
+#[test]
+fn the_files_of_a_record_are_those_of_its_graph_and_of_its_graph_without_parallax() {
+    let plain = serde_json::json!({"variant_key": "abc", "values": {}, "textures": {"A": "Data/a.png"}});
+    assert_eq!(graph_files(&plain), (vec!["abc"], vec!["Data/a.png"]));
+    let both = serde_json::json!({
+        "variant_key": "abc", "values": {}, "textures": {"A": "Data/a.png", "Height": "Data/h.png"},
+        "without_parallax": {"variant_key": "def", "values": {}, "textures": {"A": "Data/a.png"}},
+    });
+    assert_eq!(graph_files(&both), (vec!["abc", "def"], vec!["Data/a.png", "Data/h.png", "Data/a.png"]));
+}
+
+#[test]
+fn the_report_counts_the_materials_that_have_a_graph_without_parallax() {
+    let mut report = Report::default();
+    report.translated("HardSurface", "key 1", false, &[]);
+    report.without_parallax("HardSurface", "key 3", Ok(()));
+    report.translated("HardSurface", "key 2", false, &[]);
+    report.without_parallax("HardSurface", "hull.mtl: Tile", Err("texture without a file: X"));
+    let json = report.to_json();
+    let hard = &json["families"]["HardSurface"];
+    assert_eq!(hard["without_parallax"]["materials"].as_u64(), Some(1));
+    assert_eq!(hard["without_parallax"]["variants"].as_u64(), Some(1));
+    assert_eq!(hard["without_parallax"]["not_translated"]["texture without a file: X"], serde_json::json!(["hull.mtl: Tile"]));
+    // The variants of the family are those of the graphs with parallax.
+    assert_eq!(hard["variants"].as_u64(), Some(2));
+    let lines = report.summary();
+    assert!(lines.iter().any(|l| l.contains("1 materials") && l.contains("without parallax")), "{lines:?}");
 }
