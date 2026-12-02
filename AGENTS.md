@@ -18,7 +18,12 @@ server, export pipeline). Blender-addon-specific guidance lives in
   types, reader and validator (`docs/shader-graph-contract.md`). Also
   the translator: SPIR-V to a scalar expression graph, with a reference
   interpreter and a difference test
-  (`cargo run -p starbreaker-shadergraph --example difftest -- <Data.p4k>`).
+  (`cargo run -p starbreaker-shadergraph --example difftest -- <Data.p4k>`),
+  the variant of one material (constants, live inputs, variant key), the
+  binding tables (`data/<family>.json`) and the writer of the graph file.
+  The decomposed export calls it from `crates/starbreaker-3d/src/shader_graph/`
+  (`--shader-graphs`; survey:
+  `cargo run -p starbreaker-3d --example shader_variants -- <Data.p4k> <material file>`).
 - `crates/starbreaker-p4k/`, `-chunks/`, `-cryxml/`, `-datacore/`,
   `-dds/`, `-wem/`, `-wwise/`, `-chf/`, `-dna/`, `-gfx/`, `-common/` —
   format decoders.

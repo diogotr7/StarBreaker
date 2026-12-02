@@ -1,7 +1,8 @@
 //! The compiled shader of a material, and the shader source that gives the
 //! parameter defaults, from the shader cache in the user's own game data.
 //!
-//! [`ShaderSource`] opens the cache one time for an export.
+//! [`ShaderSource`] opens the cache one time for an export, and reads each
+//! compiled shader one time.
 //! [`ShaderSource::spirv`] gives the G-buffer pixel shader that a material
 //! selects: the entry point that the binding table names, the generation
 //! flags of the material ([`best_permutation`]), and no runtime flag.
@@ -9,6 +10,9 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
+use std::rc::Rc;
+
+use sha2::{Digest, Sha256};
 
 use starbreaker_shadercache::defaults::param_defaults;
 use starbreaker_shadercache::{EXT_PAK, GenMasks, Permutation, ShaderPak, Stage, cfxb, hlsl, read_pak_entries};
@@ -38,6 +42,16 @@ pub(crate) struct ShaderSource {
     /// Decoded shader source by file stem.
     decoded: RefCell<HashMap<String, Option<String>>>,
     defaults: RefCell<HashMap<(String, BTreeSet<String>), BTreeMap<String, Vec<f32>>>>,
+    /// The compiled shader by family, entry point and flag mask. Many
+    /// materials select the same one.
+    compiled: RefCell<HashMap<(String, String, u64), Result<Rc<Compiled>, String>>>,
+}
+
+/// One compiled shader.
+pub(crate) struct Compiled {
+    pub spirv: Vec<u8>,
+    /// SHA-256 of the SPIR-V, in hex.
+    pub hash: String,
 }
 
 impl ShaderSource {
@@ -47,23 +61,34 @@ impl ShaderSource {
         let texts: Vec<(String, String)> =
             ext.iter().map(|(name, data)| (name.clone(), String::from_utf8_lossy(data).into_owned())).collect();
         let masks = GenMasks::from_ext_files(texts.iter().map(|(n, t)| (n.as_str(), t.as_str())));
-        Ok(ShaderSource { pak, masks, decoded: RefCell::default(), defaults: RefCell::default() })
+        Ok(ShaderSource { pak, masks, decoded: RefCell::default(), defaults: RefCell::default(), compiled: RefCell::default() })
     }
 
-    /// The SPIR-V of the pixel shader of `entry` for a material of `family`
-    /// with these generation flags.
-    pub(crate) fn spirv(&self, family: &str, entry: &str, flags: &[String]) -> Result<Vec<u8>, String> {
+    /// The compiled pixel shader of `entry` for a material of `family` with
+    /// these generation flags.
+    pub(crate) fn spirv(&self, family: &str, entry: &str, flags: &[String]) -> Result<Rc<Compiled>, String> {
         let genmask = self.masks.family(family).ok_or_else(|| format!("no flag file for the family {family}"))?;
         let (want, unknown) = genmask.mask_for(flags);
         if !unknown.is_empty() {
             return Err(format!("flags that the family does not have: {}", unknown.join(", ")));
         }
-        let perm = best_permutation(self.pak.permutations().iter(), family, entry, want)
-            .ok_or_else(|| format!("the shader cache has no {entry}"))?;
-        if perm.masks.gl.unwrap_or(0) != want {
-            return Err(format!("the shader cache has no {entry} with the flags of the material"));
+        let key = (family.to_owned(), entry.to_owned(), want);
+        if let Some(known) = self.compiled.borrow().get(&key) {
+            return known.clone();
         }
-        self.pak.read_spirv(perm).map_err(|e| format!("{}: {e}", perm.path))
+        let read = || {
+            let perm = best_permutation(self.pak.permutations().iter(), family, entry, want)
+                .ok_or_else(|| format!("the shader cache has no {entry}"))?;
+            if perm.masks.gl.unwrap_or(0) != want {
+                return Err(format!("the shader cache has no {entry} with the flags of the material"));
+            }
+            let spirv = self.pak.read_spirv(perm).map_err(|e| format!("{}: {e}", perm.path))?;
+            let hash = Sha256::digest(&spirv).iter().map(|b| format!("{b:02x}")).collect();
+            Ok(Rc::new(Compiled { spirv, hash }))
+        };
+        let result = read();
+        self.compiled.borrow_mut().insert(key, result.clone());
+        result
     }
 
     fn source(&self, stem: &str) -> Option<String> {

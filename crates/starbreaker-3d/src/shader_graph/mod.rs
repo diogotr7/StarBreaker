@@ -35,7 +35,6 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use sha2::{Digest, Sha256};
 use starbreaker_dds::{DdsFile, DxgiFormat, resolve_format};
 use starbreaker_p4k::MappedP4k;
 use starbreaker_shadergraph::binding::{MeshSource, Table, TableBinding, tables};
@@ -124,6 +123,8 @@ pub struct ShaderGraphs {
     engine: HashMap<String, Result<EngineTexture, String>>,
     /// Width and height of each engine texture, by its name in the shader.
     engine_sizes: HashMap<String, [u32; 2]>,
+    /// The time that the shader graphs took in this export.
+    elapsed: std::time::Duration,
 }
 
 /// The stack that the translator gets: it recurses one time for each nested
@@ -176,6 +177,7 @@ impl ShaderGraphs {
     /// disk, if the export writes to one: its index and its graph files are
     /// used again.
     pub fn open(p4k: &Path, mesh: MeshBindings, root: Option<&Path>) -> Result<Self, String> {
+        let start = std::time::Instant::now();
         let index = root
             .and_then(|root| std::fs::read(root.join(GRAPH_DIR).join("index.json")).ok())
             .map(|bytes| Index::parse(&bytes))
@@ -191,7 +193,9 @@ impl ShaderGraphs {
             formats: HashMap::new(),
             engine: HashMap::new(),
             engine_sizes: HashMap::new(),
+            elapsed: start.elapsed(),
         })
+        .inspect(|graphs: &ShaderGraphs| log::debug!("shader graphs: shader cache open in {:.2}s", graphs.elapsed.as_secs_f32()))
     }
 
     /// The state for an export with these options.
@@ -213,12 +217,10 @@ impl ShaderGraphs {
             .ok_or_else(|| format!("no binding table for the family {family}"))
     }
 
-    fn spirv(&self, table: usize, sub: &SubMaterial) -> Result<(Vec<u8>, String), String> {
+    fn spirv(&self, table: usize, sub: &SubMaterial) -> Result<Rc<select::Compiled>, String> {
         let table = &self.tables[table];
         let flags = sub.decoded_string_gen_mask().tokens;
-        let spirv = self.source.spirv(&table.family, &table.gbuffer_entry, &flags)?;
-        let hash = Sha256::digest(&spirv).iter().map(|b| format!("{b:02x}")).collect();
-        Ok((spirv, hash))
+        self.source.spirv(&table.family, &table.gbuffer_entry, &flags)
     }
 
     fn specialized(
@@ -250,9 +252,9 @@ impl ShaderGraphs {
         constant_textures: BTreeMap<String, [f32; 4]>,
     ) -> Result<MaterialVariant, String> {
         let table = self.table(&sub.shader)?;
-        let (spirv, spirv_hash) = self.spirv(table, sub)?;
-        let variant = self.specialized(table, sub, &spirv, &spirv_hash, has_palette, constant_textures)?;
-        Ok(MaterialVariant { variant, spirv_hash, family: sub.shader.clone() })
+        let compiled = self.spirv(table, sub)?;
+        let variant = self.specialized(table, sub, &compiled.spirv, &compiled.hash, has_palette, constant_textures)?;
+        Ok(MaterialVariant { variant, spirv_hash: compiled.hash.clone(), family: sub.shader.clone() })
     }
 
     /// True if the file is there: written by this export, or by an earlier
@@ -428,6 +430,7 @@ impl ShaderGraphs {
         value: &mut serde_json::Value,
         materials: &MtlFile,
     ) {
+        let start = std::time::Instant::now();
         let Some(records) = value.get_mut("submaterials").and_then(|v| v.as_array_mut()) else { return };
         for (record, sub) in records.iter_mut().zip(&materials.materials) {
             if sub.shader_family() == ShaderFamily::NoDraw {
@@ -436,7 +439,7 @@ impl ShaderGraphs {
             let family = sub.shader.clone();
             let name = format!("{sidecar}: {}", sub.name);
             let prepared = self.table(&family).and_then(|table| Ok((table, self.spirv(table, sub)?)));
-            let (table, (spirv, spirv_hash)) = match prepared {
+            let (table, compiled) = match prepared {
                 Ok(p) => p,
                 Err(reason) => {
                     self.report.refused(&family, &name, &reason, false);
@@ -445,10 +448,10 @@ impl ShaderGraphs {
             };
             let context = format!(
                 "{CONTRACT_VERSION} {VARIANT_VERSION} {TRANSLATOR_VERSION} {:?} {:?}",
-                self.mesh.get(&spirv_hash),
+                self.mesh.get(&compiled.hash),
                 self.tables[table]
             );
-            let request = request_hash(record, &spirv_hash, &context);
+            let request = request_hash(record, &compiled.hash, &context);
             let known = self.index.entries.get(&request).cloned();
             let cached = match &known {
                 Some(IndexEntry::Refused { .. }) => true,
@@ -463,7 +466,7 @@ impl ShaderGraphs {
             };
             let entry = match known.filter(|_| cached) {
                 Some(entry) => entry,
-                None => match self.material(files, p4k, table, sub, record, &spirv, &spirv_hash) {
+                None => match self.material(files, p4k, table, sub, record, &compiled.spirv, &compiled.hash) {
                     Ok(graph) => IndexEntry::Graph(graph),
                     Err(reason) => IndexEntry::Refused { reason },
                 },
@@ -480,6 +483,7 @@ impl ShaderGraphs {
             }
             self.index.entries.insert(request, entry);
         }
+        self.elapsed += start.elapsed();
     }
 
     /// Write the index (for the next export to the same root) and the report
@@ -487,6 +491,7 @@ impl ShaderGraphs {
     pub(crate) fn finish(&self, files: &mut OutputFiles, report_path: String) {
         crate::decomposed::insert_json_file(files, format!("{GRAPH_DIR}/index.json"), self.index.to_json());
         crate::decomposed::insert_json_file(files, report_path, self.report.to_json());
+        log::info!("[timing][decomposed] shader graphs: {:.2}s", self.elapsed.as_secs_f32());
         for line in self.report.summary() {
             log::info!("{line}");
         }

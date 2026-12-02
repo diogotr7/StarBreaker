@@ -13,6 +13,7 @@ Within that export root:
 - `Packages/<package name>/paints.json` (only when the entity has paint variants) lists each variant's `subgeometry_tag`, `palette_id`, `display_name`, and `exterior_material_sidecar`. The addon treats it as optional.
 - `Packages/<package name>/animations/<clip>.json` holds per-clip animation bodies (see [Animation Records](#animation-records)).
 - `Packages/<package name>/weapon_assembly_diagnostics.json` is written only for FPS weapon assemblies that produced diagnostics.
+- `Packages/<package name>/shader_graphs.json` and `Data/ShaderGraphs/...` are written only with the shader graph option (see [Shader Graphs](#shader-graphs)).
 - `Data/...` contains reusable mesh assets, material sidecars, and exported textures using canonical P4k-style paths rooted at `Data/`. Mesh assets are `.glb` with the Glb format and `.blend` with the Blend format (`mesh_asset_extension`); the Blend format also writes `Packages/<package name>/scene.blend`, which links the mesh `.blend` files.
 - exporting another ship to the same root reuses matching `Data/...` assets instead of duplicating category-specific copies.
 
@@ -709,6 +710,158 @@ The exporter-side contract gaps are now mostly closed. The remaining work is pri
 - Shared palettes are emitted once in `Packages/<package name>/palettes.json` and referenced everywhere else by `palette_id`.
 - Material sidecars describe palette routing, but scene instances choose the concrete shared palette.
 - `Packages/<package name>/liveries.json` groups entity and material usage by shared palette identity so Blender-side tooling can switch palettes centrally.
+
+## Shader Graphs
+
+Optional. With `ExportOptions::shader_graphs` (CLI: `--shader-graphs`) the
+exporter translates the compiled G-buffer pixel shader of each material to a
+shader graph. The add-on makes shared node groups from the graphs. The graph
+file format is `docs/shader-graph-contract.md`. The code is
+`crates/starbreaker-3d/src/shader_graph/` and the crate
+`starbreaker-shadergraph`.
+
+The compiled shaders come from the user's own game data at export time. The
+repository has no shader and no game value.
+
+### Files
+
+| File | Content |
+|---|---|
+| `Data/ShaderGraphs/<variant_key>.json` | One graph. All materials with this variant key use it, in all packages of the export root. |
+| `Data/ShaderGraphs/index.json` | The exporter's own record of earlier results. Consumers do not read it. |
+| `Data/Engine/...png` | An engine texture that a graph reads. It is at the texture's path in the game data, below `Data/`. A 3-D texture is `..._atlas.png`: its slices side by side along U. |
+| `Packages/<package name>/shader_graphs.json` | The report of this export. |
+
+### The material record
+
+A submaterial record of a `*.materials.json` sidecar that has a graph gets
+the field `shader_graph`. This is the same for the sidecar of a paint's own
+material file.
+
+```json
+"shader_graph": {
+  "variant_key": "<key>",
+  "values": {"WearBlendBase": 0.5, "Primary Diff": [1.0, 0.5, 0.0]},
+  "textures": {"Primary_Diffuse": "Data/Textures/.../paint_diff_TEX0.png"}
+}
+```
+
+- `variant_key`: the graph is `Data/ShaderGraphs/<variant_key>.json`.
+- `values`: one entry for each `parameter` and `packed_field` input of the
+  graph, by the name of the input. A float input has a number. A vector
+  input has three numbers; a component that the graph does not read is 0.
+- `textures`: one entry for each `texture` and `engine_texture` input of the
+  graph, by the name of the input: the path of the image from the export
+  root.
+- A `palette_entry` input has no value in the record. Entry `1`, `2`, `3` is
+  the primary, secondary and tertiary entry of the palette of the scene
+  instance (`palette_id`). The shader reads the palette buffer at the layer's
+  palette index minus 1, so entry 1 is the first buffer entry.
+- A `mesh_attribute` input has no value in the record: it comes from the mesh.
+- A record with no `shader_graph` field has no graph. The consumer uses its
+  other fields, as before.
+
+Values of the instance: the record has the values of an object in its first
+state. Wear (`Instance Wear`) is 0 and is always an input, so a consumer can
+change it. Dirt and damage are 0 and are constants of the graph.
+
+A packed field value is the number that the shader gets after its unpack: a
+byte field as `byte / 255`, a half float as its value. A colour field that
+the game stores as a square root has the square root as its value.
+
+### The variant key
+
+Materials with the same key have the same graph. The key is a hash of: the
+compiled shader, the values that are constants in the graph (integers that
+the shader uses in integer logic, and inputs that are 0 in the material), the
+textures that are constants, how each texture image is read, what each pixel
+input is, and the versions of the translator.
+
+### Textures
+
+- A texture input names its `encoding`. It comes from the format of the
+  source texture file, not from the slot name: `srgb` for an sRGB format,
+  `signed` for a signed two-channel normal map, else `linear`.
+- A normal map image has the two channels of the game's texture in red and
+  green, each as `value * 0.5 + 0.5`. In the game's normal maps the first
+  channel is the slope along V and the second is the slope along U. The
+  shader's own code exchanges them. The graph has that code, so the consumer
+  does not exchange the channels.
+- The gloss of a normal map is in the alpha of the normal map image. The
+  graph has a second input for it (for example `Primary_Gloss`) with the path
+  of the same image.
+
+### When a material has no graph
+
+The export does not stop. The record has no `shader_graph` field, and the
+report gives the reason. Reasons are, for example: no binding table for the
+shader family, an instruction that the translator does not have, an input
+with no value in the material, a texture with no file, a pixel input with no
+binding.
+
+### The report
+
+`Packages/<package name>/shader_graphs.json`:
+
+```json
+{
+  "version": 1,
+  "graphs_translated": 21,
+  "families": {
+    "HardSurface": {
+      "materials": 47,
+      "translated": 45,
+      "variants": 21,
+      "from_cache": 0,
+      "not_translated": {"<reason>": ["<material file>: <submaterial>"]}
+    }
+  }
+}
+```
+
+- `graphs_translated`: the graph files that this export translated and
+  wrote. It is 0 when all results came from the index.
+- For each shader family: the number of material records, how many have a
+  graph, the number of different variant keys, how many results came from
+  the index, and each reason with the materials that have it.
+
+The same lines go to the log at the information level.
+
+### The index
+
+`Data/ShaderGraphs/index.json` has the result for each material by a hash of
+what the result depends on: the material record (all values and texture
+paths), the compiled shader, the binding table, the pixel input binding and
+the versions. A later export to the same root takes the result from the
+index if the graph file and the texture files are still there. It then
+translates nothing. A change to one of these things gives a new hash, and
+only that material is translated again.
+
+An export with `--skip-existing-assets` does not write a sidecar that is
+already in the export root. So the first export with the shader graph option
+to a root that has sidecars must be without `--skip-existing-assets`.
+
+### Pixel input bindings
+
+A pixel shader does not say what its inputs are (texture coordinate, tangent,
+vertex colour). The vertex shader decides it. Until the exporter reads this
+from the vertex shaders itself, a file gives it
+(`ShaderGraphOptions::mesh_bindings`, CLI: `--shader-graph-bindings`): JSON,
+the SHA-256 of the compiled pixel shader (hex) to the leaf name of each
+input to its source. A source is `{"attribute": "uv", "component": 0}`,
+`{"constant": 1.0}` or `{"instance": "<input name>"}`. With no file, no
+material gets a graph, and the report says which input has no binding.
+
+### The binding table
+
+The compiled shader gives the bit layout of its packed parameter words. It
+does not say which material attribute the game puts into each field. That
+rule is a data file for each shader family:
+`crates/starbreaker-shadergraph/data/<family>.json`. It has format rules
+only (which attribute, which bits, which encoding, which texture slot). It
+has no value of a material. A field that the shader reads and the table does
+not have is refused by name, so a table that does not fit a new game build
+gives a reason in the report and not a wrong value.
 
 ## Path Rules
 

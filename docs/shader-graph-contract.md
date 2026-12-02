@@ -13,11 +13,11 @@ This document is the format. Version: **1**.
 | Add-on reader, validator (no `bpy`) | `blender_addon/starbreaker_addon/runtime/shader_graph.py` |
 | Fixtures that both sides run | `crates/starbreaker-shadergraph/tests/fixtures/contract_v1` |
 
-Version 1 is the file format and its validation. No exporter code writes a
-graph yet. The add-on makes nodes from a graph: see
-[The add-on's emitter](#the-add-ons-emitter). The path of the files in an
-export, and the fields that connect a material to its graph, are added to
-`docs/decomposed-export-contract.md` when the exporter writes them.
+Version 1 is the file format and its validation. The exporter writes graphs
+with its shader graph option: the path of the files in an export, and the
+fields that connect a material to its graph, are in
+`docs/decomposed-export-contract.md`, section "Shader Graphs". The add-on
+makes nodes from a graph: see [The add-on's emitter](#the-add-ons-emitter).
 
 ## Version rule
 
@@ -315,9 +315,8 @@ valid graph. Code: `blender_addon/starbreaker_addon/runtime/shader_graph_plan.py
   (on the package root, `starbreaker_translation_report`, and in the panel)
   lists each such material with the reason.
 
-**Provisional: the material record.** The exporter does not write these yet,
-and the exporter step that does can change them. The add-on reads, in a
-submaterial record of `*.materials.json`:
+**The material record.** The add-on reads, in a submaterial record of
+`*.materials.json`:
 
 ```json
 "shader_graph": {
@@ -329,7 +328,37 @@ submaterial record of `*.materials.json`:
 
 The graph file is `Data/ShaderGraphs/<variant_key>.json` under the export
 root. Palette entry `1`, `2`, `3` is the primary, secondary and tertiary
-channel of the palette group.
+channel of the palette group. The exporter's side of these fields is in
+`docs/decomposed-export-contract.md`, section "Shader Graphs".
+
+## The exporter's writer
+
+This section is not part of the format. It says what the exporter writes
+today. Code: `crates/starbreaker-shadergraph` (`variant.rs`, `binding.rs`,
+`surface.rs`, `emit.rs`) and `crates/starbreaker-3d/src/shader_graph/`.
+
+- **Constants and inputs.** An integer that the shader uses in integer logic
+  (a lighting type, a palette index, a flag) is a constant of the graph. A
+  float, and a packed field that the shader only unpacks to a float, is an
+  input. An input that is 0 in the material is a constant, and the graph
+  folds. Palette entries and `Instance Wear` are never constants.
+- **Plain form.** One float operation for each scalar operation of the
+  shader, at the top level, with no regions. A condition is a float (1 or
+  0), "and" is `mul`, "or" is `max`, a selection is `mix`.
+- **Surface.** The shader writes its surface packed for the G-buffer. The
+  graph unpacks it the way the game's deferred pass does. The shader's pack
+  code is still in the graph in front of that.
+- **Lighting type.** The shader writes a lighting model number, and it can
+  select it for each pixel. The binding table gives the lighting type of
+  each number. All numbers that a graph can write must have the same type.
+- **Clamp samplers.** For a sampler that does not repeat, the graph keeps the
+  coordinate inside the image: by half a pixel for an engine texture, and in
+  0 to 1 for a material texture (the images of one variant differ in size).
+- **3-D textures.** The image is an atlas of the slices. The graph reads two
+  slices and mixes them.
+- **Refused.** The exporter writes no graph when the shader needs something
+  that has no node: an integer operation on an input, a logarithm, a screen
+  derivative that is not for a texture read.
 
 ## The translator's tidy pass
 
@@ -366,7 +395,7 @@ Code: `crates/starbreaker-shadergraph/src/tidy`.
 
 - A subsurface output. Its form is not known before the skin shaders are
   translated.
-- Three-dimensional textures, and a texture that does not repeat.
+- Three-dimensional textures, and a texture that does not repeat. The exporter
+  writes operations that give the same result (see "The exporter's writer").
 - The source of a `view` input.
 - The fourth component of a tangent (the handedness sign).
-- The fields in the material sidecar that give each input its value.

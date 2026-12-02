@@ -274,8 +274,12 @@ impl<'a> Writer<'a> {
                         let eq = self.push(OpKind::Compare, vec![x, y, Ref::Float(0.0)]);
                         not(self, eq)
                     }
-                    Log2 => return Err(unsupported(format!("operation with no node: {op:?}"))),
-                    _ => return Err(unsupported(format!("integer operation on a live value: {op:?}"))),
+                    IAdd | ISub | IMul | INeg | Shr | Shl | Sar | BAnd | BOr | IEq | INe | ULt | ULe | UGt | UGe | SLt
+                    | SLe | SGt | SGe | U2F | S2F | F2U | F2S | Half | Bits2F | F2Bits => {
+                        return Err(unsupported(format!("integer operation on a live value: {op:?}")));
+                    }
+                    // A logarithm, and each operation that a later translator adds.
+                    _ => return Err(unsupported(format!("operation with no node: {op:?}"))),
                 });
             }
         };
