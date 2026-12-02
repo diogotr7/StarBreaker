@@ -353,8 +353,8 @@ channel of the palette group. The exporter's side of these fields is in
 
 This section is not part of the format. It says what the exporter writes
 today. Code: `crates/starbreaker-shadergraph` (`variant.rs`, `binding.rs`,
-`reads.rs`, `bind.rs` and the tidy pass in `tidy/`) and
-`crates/starbreaker-3d/src/shader_graph/`.
+`reads.rs`, `bind.rs`, the pixel input bindings in `vertex.rs`, and the tidy
+pass in `tidy/`) and `crates/starbreaker-3d/src/shader_graph/`.
 
 The exporter writes each graph with the tidy pass of the next section. It
 has no other writer. `source.translator_version` is `tidy-1`.

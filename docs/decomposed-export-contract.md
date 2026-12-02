@@ -884,13 +884,36 @@ to a root that has sidecars must be without `--skip-existing-assets`.
 ### Pixel input bindings
 
 A pixel shader does not say what its inputs are (texture coordinate, tangent,
-vertex colour). The vertex shader decides it. Until the exporter reads this
-from the vertex shaders itself, a file gives it
-(`ShaderGraphOptions::mesh_bindings`, CLI: `--shader-graph-bindings`): JSON,
-the SHA-256 of the compiled pixel shader (hex) to the leaf name of each
-input to its source. A source is `{"attribute": "uv", "component": 0}`,
-`{"constant": 1.0}` or `{"instance": "<input name>"}`. With no file, no
-material gets a graph, and the report says which input has no binding.
+vertex colour). A name such as `TEXCOORD2` is only the label of a link
+location. The vertex shader decides it. So the exporter reads the vertex
+shaders (`crates/starbreaker-shadergraph/src/vertex.rs`):
+
+1. The candidates are all vertex shaders of the family that give each input
+   of the pixel shader (same location and type), with the same value of each
+   runtime flag that the names of both stages use. The pair is not unique.
+2. Only the vertex shaders of a static mesh are used: the streams
+   `POSITION`, `TANGENT`, `BINORMAL`, `TEXCOORD0`, `SECOND_UV` and `COLOR`,
+   no texture and no storage buffer.
+3. The exporter runs each one on four probe vertices with known streams (the
+   tangent frame packed as the mesh stores it). The object matrix and the
+   texture matrix of the material are the identity. Each output scalar that
+   is equal to a probe value on all probes gets its name: a component of
+   `uv`, `uv2`, `tangent`, `bitangent`, `normal`, `position`, `color` or
+   `color_alpha`. A scalar that is the same on all probes is a constant.
+4. All candidates must agree. If they do not, or if there is none, the
+   material has no graph, and the report gives the reason.
+
+An input with no name has no binding: the handedness sign of the tangent
+frame, and a value that the vertex shader derives (for example the position
+on the screen). A material whose graph reads such an input has no graph. One
+exception is in the binding table: `vertex_instance` names a member of the
+instance data in the vertex shader. A derived value that is made from that
+member is the instance value of that name (`instance_floats`).
+
+The binding is part of the variant key and of the index hash.
+
+Limit: the probe does not move the UV. A material with a texture matrix that
+is not the identity gets the UV of the mesh in the graph.
 
 ### The binding table
 

@@ -107,6 +107,7 @@ pub struct Module {
     names: HashMap<u32, String>,
     member_names: HashMap<(u32, u32), String>,
     builtins: HashMap<u32, BuiltIn>,
+    locations: HashMap<u32, u32>,
     result_types: HashMap<u32, u32>,
     input_loads: HashSet<u32>,
     glsl_set: u32,
@@ -154,6 +155,7 @@ impl Module {
             names: HashMap::new(),
             member_names: HashMap::new(),
             builtins: HashMap::new(),
+            locations: HashMap::new(),
             result_types: HashMap::new(),
             input_loads: HashSet::new(),
             glsl_set: 0,
@@ -184,6 +186,11 @@ impl Module {
                 i.operands.as_slice()
             {
                 out.builtins.insert(*id, *b);
+            }
+            if let [Operand::IdRef(id), Operand::Decoration(Decoration::Location), Operand::LiteralBit32(n)] =
+                i.operands.as_slice()
+            {
+                out.locations.insert(*id, *n);
             }
         }
         for i in &m.types_global_values {
@@ -379,6 +386,11 @@ impl Module {
             return format!("builtin.{}", *b as u32);
         }
         self.names.get(&id).cloned().unwrap_or_else(|| format!("_{id}"))
+    }
+
+    /// The link location of a stage input or output variable.
+    pub fn location(&self, id: u32) -> Option<u32> {
+        self.locations.get(&id).copied()
     }
 
     /// Leaf label of struct member `index`: its debug name, or the index.

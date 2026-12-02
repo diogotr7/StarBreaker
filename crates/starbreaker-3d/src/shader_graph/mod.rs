@@ -18,7 +18,8 @@
 //! the reason, and the add-on uses its hand-made shader for it.
 //!
 //! Parts: `select` (the shader cache: which compiled shader a material
-//! selects, and the parameter defaults), `values` (the values of a
+//! selects, what its inputs are from the vertex shaders, and the parameter
+//! defaults), `values` (the values of a
 //! material), `textures` (which image each texture reads), `record` (the
 //! values in the sidecar, the index, the report). The translation itself is
 //! in the crate `starbreaker-shadergraph`.
@@ -61,23 +62,14 @@ pub const SIDECAR_FIELD: &str = "shader_graph";
 pub const REPORT_FILE: &str = "shader_graphs.json";
 
 /// What each pixel input of one compiled pixel shader is: leaf name to the
-/// source. The key of [`MeshBindings`] is the SHA-256 of the SPIR-V, in hex.
+/// source. The export reads it from the vertex shaders of the family
+/// (`starbreaker_shadergraph::vertex`). An input that is not in it has no
+/// binding, and a material whose graph reads that input has no graph.
 pub type MeshBinding = BTreeMap<String, MeshSource>;
-pub type MeshBindings = BTreeMap<String, MeshBinding>;
 
-/// The shader graph options of an export.
+/// The shader graph options of an export. There is no option yet.
 #[derive(Debug, Clone, Default, serde::Serialize)]
-pub struct ShaderGraphOptions {
-    /// A file that says what the pixel inputs of each compiled pixel shader
-    /// are: JSON, SHA-256 of the SPIR-V (hex) to leaf name to the source
-    /// (`{"attribute": "uv", "component": 0}`, `{"constant": 1.0}` or
-    /// `{"instance": "<name>"}`). With no file, no pixel input has a binding,
-    /// and the report names the first one of each material.
-    ///
-    /// This is here until the export reads the bindings from the vertex
-    /// shaders itself.
-    pub mesh_bindings: Option<PathBuf>,
-}
+pub struct ShaderGraphOptions {}
 
 /// A material file of the game data, with the material of each layer, as
 /// the export reads it. `path` is the path that a mesh or a paint names.
@@ -115,7 +107,8 @@ struct EngineTexture {
 pub struct ShaderGraphs {
     source: select::ShaderSource,
     tables: Rc<Vec<Table>>,
-    mesh: MeshBindings,
+    /// The binding of each compiled pixel shader, by the hash of its SPIR-V.
+    mesh: HashMap<String, Result<Rc<MeshBinding>, String>>,
     translated: HashMap<String, Rc<Result<Translated, String>>>,
     /// The export root on disk, if the export writes to one: graph files of
     /// earlier exports are there.
@@ -126,6 +119,8 @@ pub struct ShaderGraphs {
     engine: HashMap<String, Result<EngineTexture, String>>,
     /// The time that the shader graphs took in this export.
     elapsed: std::time::Duration,
+    /// The part of it for the read of the vertex shaders.
+    vertex_elapsed: std::time::Duration,
 }
 
 /// How each new graph file is proven: [`check`] computes it and the scalar
@@ -140,8 +135,20 @@ const CHECK_TOLERANCE: f32 = 1e-3;
 /// construct of the shader.
 const TRANSLATOR_STACK: usize = 256 << 20;
 
+/// Run `work` on a thread with [`TRANSLATOR_STACK`].
+pub(crate) fn on_translator_stack<T: Send>(work: impl FnOnce() -> Result<T, String> + Send) -> Result<T, String> {
+    std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .stack_size(TRANSLATOR_STACK)
+            .spawn_scoped(scope, work)
+            .map_err(|e| format!("translator thread: {e}"))?
+            .join()
+            .map_err(|_| "the translator stopped with an error".to_owned())?
+    })
+}
+
 fn translate_spirv(spirv: &[u8]) -> Result<Translated, String> {
-    let work = || -> Result<Translated, String> {
+    on_translator_stack(|| {
         let module = Module::parse(spirv).map_err(|e| e.to_string())?;
         let t = translate(&module).map_err(|e| e.to_string())?;
         let mut roots = Vec::new();
@@ -158,14 +165,6 @@ fn translate_spirv(spirv: &[u8]) -> Result<Translated, String> {
         }
         roots.push(t.discard);
         Ok(Translated { graph: t.graph, roots })
-    };
-    std::thread::scope(|scope| {
-        std::thread::Builder::new()
-            .stack_size(TRANSLATOR_STACK)
-            .spawn_scoped(scope, work)
-            .map_err(|e| format!("translator thread: {e}"))?
-            .join()
-            .map_err(|_| "the translator stopped with an error".to_owned())?
     })
 }
 
@@ -181,11 +180,10 @@ fn graph_path(variant_key: &str) -> String {
 }
 
 impl ShaderGraphs {
-    /// Open the shader cache of the game data at `p4k`. `mesh` says what the
-    /// pixel inputs of each compiled shader are. `root` is the export root on
-    /// disk, if the export writes to one: its index and its graph files are
-    /// used again.
-    pub fn open(p4k: &Path, mesh: MeshBindings, root: Option<&Path>) -> Result<Self, String> {
+    /// Open the shader cache of the game data at `p4k`. `root` is the export
+    /// root on disk, if the export writes to one: its index and its graph
+    /// files are used again.
+    pub fn open(p4k: &Path, root: Option<&Path>) -> Result<Self, String> {
         let start = std::time::Instant::now();
         let index = root
             .and_then(|root| std::fs::read(root.join(GRAPH_DIR).join("index.json")).ok())
@@ -194,7 +192,7 @@ impl ShaderGraphs {
         Ok(ShaderGraphs {
             source: select::ShaderSource::open(p4k)?,
             tables: Rc::new(tables()?),
-            mesh,
+            mesh: HashMap::new(),
             translated: HashMap::new(),
             root: root.map(Path::to_path_buf),
             index,
@@ -202,20 +200,38 @@ impl ShaderGraphs {
             formats: HashMap::new(),
             engine: HashMap::new(),
             elapsed: start.elapsed(),
+            vertex_elapsed: std::time::Duration::ZERO,
         })
         .inspect(|graphs: &ShaderGraphs| log::debug!("shader graphs: shader cache open in {:.2}s", graphs.elapsed.as_secs_f32()))
     }
 
     /// The state for an export with these options.
-    pub(crate) fn for_export(p4k: &Path, options: &ShaderGraphOptions, root: Option<&Path>) -> Result<Self, String> {
-        let mesh = match &options.mesh_bindings {
-            Some(path) => {
-                let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-                serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", path.display()))?
-            }
-            None => MeshBindings::new(),
-        };
-        Self::open(p4k, mesh, root)
+    pub(crate) fn for_export(p4k: &Path, _options: &ShaderGraphOptions, root: Option<&Path>) -> Result<Self, String> {
+        Self::open(p4k, root)
+    }
+
+    /// What the inputs of the compiled pixel shader are, from the vertex
+    /// shaders. A pixel shader whose vertex shaders do not agree has none.
+    fn mesh_binding(&mut self, table: usize, compiled: &select::Compiled) -> Result<Rc<MeshBinding>, String> {
+        if let Some(known) = self.mesh.get(&compiled.hash) {
+            return known.clone();
+        }
+        let start = std::time::Instant::now();
+        let table = &self.tables[table];
+        let binding = self.source.pixel_inputs(&table.family, compiled).map(|inputs| {
+            Rc::new(inputs.iter().filter_map(|(leaf, c)| Some((leaf.clone(), table.mesh_source(c)?))).collect())
+        });
+        self.vertex_elapsed += start.elapsed();
+        self.mesh.insert(compiled.hash.clone(), binding.clone());
+        binding
+    }
+
+    /// The binding of the pixel shader that `sub` selects, with the SHA-256
+    /// of that shader's SPIR-V in hex (for the survey example).
+    pub fn material_mesh_binding(&mut self, sub: &SubMaterial) -> Result<(String, Rc<MeshBinding>), String> {
+        let table = self.table(&sub.shader)?;
+        let compiled = self.spirv(table, sub)?;
+        Ok((compiled.hash.clone(), self.mesh_binding(table, &compiled)?))
     }
 
     fn table(&self, family: &str) -> Result<usize, String> {
@@ -235,16 +251,19 @@ impl ShaderGraphs {
         &mut self,
         table: usize,
         sub: &SubMaterial,
-        spirv: &[u8],
-        spirv_hash: &str,
+        compiled: &select::Compiled,
+        mesh: &MeshBinding,
         has_palette: bool,
         constant_textures: BTreeMap<String, [f32; 4]>,
     ) -> Result<Variant, String> {
-        let translated =
-            self.translated.entry(spirv_hash.to_owned()).or_insert_with(|| Rc::new(translate_spirv(spirv))).clone();
+        let translated = self
+            .translated
+            .entry(compiled.hash.clone())
+            .or_insert_with(|| Rc::new(translate_spirv(&compiled.spirv)))
+            .clone();
         let translated = translated.as_ref().as_ref().map_err(String::clone)?;
         let mut values = values::material_values(sub, &self.source, has_palette);
-        values.mesh = self.mesh.get(spirv_hash).cloned().unwrap_or_default();
+        values.mesh = mesh.clone();
         values.constant_textures = constant_textures;
         let binding = TableBinding::new(&self.tables[table], &values);
         specialize(&translated.graph, &translated.roots, &binding).map_err(|e| e.to_string())
@@ -261,7 +280,8 @@ impl ShaderGraphs {
     ) -> Result<MaterialVariant, String> {
         let table = self.table(&sub.shader)?;
         let compiled = self.spirv(table, sub)?;
-        let variant = self.specialized(table, sub, &compiled.spirv, &compiled.hash, has_palette, constant_textures)?;
+        let mesh = self.mesh_binding(table, &compiled)?;
+        let variant = self.specialized(table, sub, &compiled, &mesh, has_palette, constant_textures)?;
         Ok(MaterialVariant { variant, spirv_hash: compiled.hash.clone(), family: sub.shader.clone() })
     }
 
@@ -330,15 +350,15 @@ impl ShaderGraphs {
         table: usize,
         sub: &SubMaterial,
         record: &serde_json::Value,
-        spirv: &[u8],
-        spirv_hash: &str,
+        compiled: &select::Compiled,
+        mesh: &MeshBinding,
     ) -> Result<(serde_json::Value, Vec<String>), String> {
         let tables = self.tables.clone();
         let mut textures = material_textures(&tables[table], record, &mut |source| self.format(p4k, source));
         // The record is for all objects that use the material file. An object
         // with no palette is the add-on's case: it has no value for the
         // palette inputs and uses its hand-made shader.
-        let mut variant = self.specialized(table, sub, spirv, spirv_hash, true, textures.constants.clone())?;
+        let mut variant = self.specialized(table, sub, compiled, mesh, true, textures.constants.clone())?;
         // The textures with no file that the shader reads: the graph has the
         // assumed value of the binding table for each.
         let assumed: Vec<String> =
@@ -392,10 +412,10 @@ impl ShaderGraphs {
         let (graph, roots) = plain_reads(&variant.graph, &surface.roots(), &textures.inputs, &table.clamp_samplers)
             .map_err(|e| e.to_string())?;
         let surface = surface.with_roots(&roots).map_err(|e| e.to_string())?;
-        let mesh = self.mesh.get(spirv_hash).cloned().unwrap_or_default();
         let sources =
-            Sources { live: &variant.live, mesh: &mesh, view_prefixes: &table.view_prefixes, textures: &textures.inputs };
+            Sources { live: &variant.live, mesh, view_prefixes: &table.view_prefixes, textures: &textures.inputs };
         let inputs = bindings(&graph, &roots, &sources).map_err(|e| e.to_string())?;
+        let spirv_hash = compiled.hash.as_str();
         let context =
             format!("{spirv_hash} {TRANSLATOR_VERSION} {lighting_type:?} {mesh:?} {:?} {table:?}", textures.inputs);
         let variant_key = variant.key(&context);
@@ -468,8 +488,12 @@ impl ShaderGraphs {
             }
             let family = sub.shader.clone();
             let name = format!("{sidecar}: {}", sub.name);
-            let prepared = self.table(&family).and_then(|table| Ok((table, self.spirv(table, sub)?)));
-            let (table, compiled) = match prepared {
+            let prepared = self.table(&family).and_then(|table| {
+                let compiled = self.spirv(table, sub)?;
+                let mesh = self.mesh_binding(table, &compiled)?;
+                Ok((table, compiled, mesh))
+            });
+            let (table, compiled, mesh) = match prepared {
                 Ok(p) => p,
                 Err(reason) => {
                     self.report.refused(&family, &name, &reason, false);
@@ -478,7 +502,7 @@ impl ShaderGraphs {
             };
             let context = format!(
                 "{CONTRACT_VERSION} {VARIANT_VERSION} {TRANSLATOR_VERSION} {:?} {:?}",
-                self.mesh.get(&compiled.hash),
+                mesh,
                 self.tables[table]
             );
             let request = request_hash(record, &compiled.hash, &context);
@@ -496,7 +520,7 @@ impl ShaderGraphs {
             };
             let entry = match known.filter(|_| cached) {
                 Some(entry) => entry,
-                None => match self.material(files, p4k, table, sub, record, &compiled.spirv, &compiled.hash) {
+                None => match self.material(files, p4k, table, sub, record, &compiled, &mesh) {
                     Ok((graph, assumed)) => IndexEntry::Graph { graph, assumed },
                     Err(reason) => IndexEntry::Refused { reason },
                 },
@@ -521,7 +545,12 @@ impl ShaderGraphs {
     pub(crate) fn finish(&self, files: &mut OutputFiles, report_path: String) {
         crate::decomposed::insert_json_file(files, format!("{GRAPH_DIR}/index.json"), self.index.to_json());
         crate::decomposed::insert_json_file(files, report_path, self.report.to_json());
-        log::info!("[timing][decomposed] shader graphs: {:.2}s", self.elapsed.as_secs_f32());
+        log::info!(
+            "[timing][decomposed] shader graphs: {:.2}s ({:.2}s for {} pixel input bindings)",
+            self.elapsed.as_secs_f32(),
+            self.vertex_elapsed.as_secs_f32(),
+            self.mesh.len()
+        );
         for line in self.report.summary() {
             log::info!("{line}");
         }

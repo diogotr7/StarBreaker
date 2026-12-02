@@ -282,3 +282,26 @@ fn each_value_for_a_texture_with_no_file_is_marked_as_assumed() {
     assert!(with("[1.0, 1.0, 1.0, 1.0]").is_err());
     assert!(with(r#"{"channels": [1.0, 1.0, 1.0, 1.0], "assumed": ""}"#).unwrap_err().contains("assumed"));
 }
+
+#[test]
+fn a_vertex_component_becomes_a_mesh_source() {
+    use starbreaker_shadergraph::vertex::Component;
+    let mut table = demo();
+    table.vertex_instance.insert("Instance.dirt".into(), "Instance Dirt".into());
+    let derived = |from: &[&str]| Component::Derived(from.iter().map(|s| (*s).to_owned()).collect());
+    let uv = Component::Mesh { attribute: MeshAttribute::Uv, component: 1 };
+    assert_eq!(table.mesh_source(&uv), Some(MeshSource::Attribute { attribute: MeshAttribute::Uv, component: 1 }));
+    assert_eq!(table.mesh_source(&Component::Constant(1.0)), Some(MeshSource::Constant(1.0)));
+    // A value that the vertex shader makes from a member of the instance
+    // that the table names is that instance value.
+    assert_eq!(
+        table.mesh_source(&derived(&["Instance.dirt", "in.var.TANGENT"])),
+        Some(MeshSource::Instance("Instance Dirt".into()))
+    );
+    // The name must be a value of the table.
+    let unknown = DEMO.replacen(r#""instance_floats""#, r#""vertex_instance": {"Instance.dirt": "No Such Value"}, "instance_floats""#, 1);
+    assert!(Table::parse(&unknown).unwrap_err().contains("No Such Value"));
+    // No binding: the handedness sign, and a value made from the mesh only.
+    assert_eq!(table.mesh_source(&Component::Handedness), None);
+    assert_eq!(table.mesh_source(&derived(&["in.var.TANGENT"])), None);
+}
