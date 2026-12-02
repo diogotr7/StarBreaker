@@ -5220,6 +5220,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "starbreaker-shadergraph"
+version = "0.3.2"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "starbreaker-ui"
 version = "0.3.2"
 dependencies = [

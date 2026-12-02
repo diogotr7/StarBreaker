@@ -28,6 +28,16 @@ fn step<'a>(node: &'a mut Value, key: &Value) -> &'a mut Value {
     }
 }
 
+/// As `step`, but a key that an object does not have is made (for `set`).
+fn step_or_insert<'a>(node: &'a mut Value, key: &Value) -> &'a mut Value {
+    match (key, node) {
+        (Value::String(name), Value::Object(map)) => {
+            map.entry(name.as_str()).or_insert(Value::Null)
+        }
+        (_, node) => step(node, key),
+    }
+}
+
 /// `valid/full.json` with the one change of `case`.
 fn apply(case: &Value, full: &Value) -> Value {
     if let Some(document) = case.get("document") {
@@ -41,12 +51,14 @@ fn apply(case: &Value, full: &Value) -> Value {
         return doc;
     }
     let (last, parents) = path.split_last().unwrap();
-    let parent = parents.iter().fold(&mut doc, step).as_object_mut().unwrap();
-    let key = last.as_str().unwrap();
-    match case.get("set") {
-        Some(value) => parent.insert(key.to_string(), value.clone()),
-        None => Some(parent.remove(key).expect("delete: the key exists")),
-    };
+    let parent = parents.iter().fold(&mut doc, step);
+    match (case.get("set"), last.as_str()) {
+        (Some(value), _) => *step_or_insert(parent, last) = value.clone(),
+        (None, Some(key)) => {
+            parent.as_object_mut().unwrap().remove(key).expect("delete: the key exists");
+        }
+        (None, None) => panic!("delete needs a key"),
+    }
     doc
 }
 
@@ -91,7 +103,9 @@ fn text_that_is_not_json_is_malformed() {
 fn all_ops_fixture_uses_each_operation() {
     let doc = read_json(&fixtures().join("valid/all_ops.json"));
     let name = |v: &Value| v.as_str().unwrap().to_string();
-    let used: BTreeSet<String> = doc["ops"].as_array().unwrap().iter().map(|op| name(&op["op"])).collect();
-    let known: BTreeSet<String> = OpKind::ALL.iter().map(|k| name(&serde_json::to_value(k).unwrap())).collect();
+    let ops = doc["ops"].as_array().unwrap();
+    let used: BTreeSet<String> = ops.iter().map(|op| name(&op["op"])).collect();
+    let known: BTreeSet<String> =
+        OpKind::ALL.iter().map(|k| name(&serde_json::to_value(k).unwrap())).collect();
     assert_eq!(used, known);
 }

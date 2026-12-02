@@ -1,0 +1,300 @@
+//! Serde types of the shader graph contract, version 1.
+//!
+//! [`ShaderGraph`] is one file: `inputs` ([`GraphInput`]), `regions`
+//! ([`Region`]), the top-level `ops` ([`Op`], operands are [`Ref`]) and the
+//! surface `outputs` ([`SurfaceOutputs`]). [`OpKind`] is the fixed operation
+//! set; [`OpKind::signature`] gives the operand and result types of each.
+//! The types hold the shape only. The rules between the parts (names,
+//! references, types) are in `validate`.
+
+use serde::{Deserialize, Serialize};
+
+/// The contract version that this build reads and writes.
+pub const CONTRACT_VERSION: u32 = 1;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ValueType {
+    Float,
+    Vector,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InputClass {
+    Parameter,
+    PackedField,
+    PaletteEntry,
+    Texture,
+    EngineTexture,
+    MeshAttribute,
+    View,
+}
+
+impl InputClass {
+    /// A texture is read with `sample`; it is not a value.
+    pub fn is_texture(self) -> bool {
+        matches!(self, Self::Texture | Self::EngineTexture)
+    }
+
+    /// Material data differs between materials of one variant, so a region
+    /// (a shared node group) cannot read it directly.
+    pub fn is_material_data(self) -> bool {
+        matches!(self, Self::Parameter | Self::PackedField | Self::PaletteEntry | Self::Texture)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Encoding {
+    Srgb,
+    Linear,
+    Signed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MeshAttribute {
+    Uv,
+    Uv2,
+    Tangent,
+    Bitangent,
+    Normal,
+    Position,
+    Color,
+    ColorAlpha,
+    FrontFacing,
+}
+
+impl MeshAttribute {
+    pub fn value_type(self) -> ValueType {
+        match self {
+            Self::ColorAlpha | Self::FrontFacing => ValueType::Float,
+            _ => ValueType::Vector,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PalettePart {
+    Diffuse,
+    Specular,
+    Gloss,
+}
+
+impl PalettePart {
+    pub fn value_type(self) -> ValueType {
+        match self {
+            Self::Gloss => ValueType::Float,
+            _ => ValueType::Vector,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LightingType {
+    Standard,
+    Skin,
+    Eye,
+    Hair,
+    Cloth,
+    Unlit,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Source {
+    pub spirv_hash: String,
+    pub translator_version: String,
+}
+
+/// One input of the variant. Which optional fields are present follows from `class`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GraphInput {
+    pub name: String,
+    pub class: InputClass,
+    #[serde(rename = "type", default, skip_serializing_if = "Option::is_none")]
+    pub value_type: Option<ValueType>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub encoding: Option<Encoding>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attribute: Option<MeshAttribute>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entry: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part: Option<PalettePart>,
+}
+
+/// An operand: a constant, the result of an earlier operation, a graph input
+/// or (in a region) a region input.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum Ref {
+    Float(f64),
+    Vector([f64; 3]),
+    Op {
+        op: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        output: Option<String>,
+    },
+    Input {
+        input: String,
+    },
+    Socket {
+        socket: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Op {
+    pub id: String,
+    pub op: OpKind,
+    pub args: Vec<Ref>,
+    /// `sample` only: the name of the texture input.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub texture: Option<String>,
+    /// `call` only: the name of the region.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub region: Option<String>,
+    /// Label of the Blender node. It has no effect on the result.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Socket {
+    pub name: String,
+    #[serde(rename = "type")]
+    pub value_type: ValueType,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RegionOutput {
+    pub name: String,
+    #[serde(rename = "type")]
+    pub value_type: ValueType,
+    pub value: Ref,
+}
+
+/// A named part of the graph. It becomes one node group; `call` uses it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Region {
+    pub name: String,
+    pub inputs: Vec<Socket>,
+    pub ops: Vec<Op>,
+    pub outputs: Vec<RegionOutput>,
+}
+
+/// The surface values before the G-buffer encode.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SurfaceOutputs {
+    pub lighting_type: LightingType,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub albedo: Option<Ref>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub normal: Option<Ref>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub smoothness: Option<Ref>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reflectance: Option<Ref>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub emission: Option<Ref>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alpha: Option<Ref>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub discard: Option<Ref>,
+}
+
+impl SurfaceOutputs {
+    /// Each surface value with its name and type, in the document's order.
+    pub fn values(&self) -> [(&'static str, ValueType, Option<&Ref>); 7] {
+        use ValueType::{Float, Vector};
+        [
+            ("albedo", Vector, self.albedo.as_ref()),
+            ("normal", Vector, self.normal.as_ref()),
+            ("smoothness", Float, self.smoothness.as_ref()),
+            ("reflectance", Vector, self.reflectance.as_ref()),
+            ("emission", Vector, self.emission.as_ref()),
+            ("alpha", Float, self.alpha.as_ref()),
+            ("discard", Float, self.discard.as_ref()),
+        ]
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ShaderGraph {
+    pub contract_version: u32,
+    pub source: Source,
+    pub family: String,
+    pub variant_key: String,
+    pub inputs: Vec<GraphInput>,
+    pub regions: Vec<Region>,
+    pub ops: Vec<Op>,
+    pub outputs: SurfaceOutputs,
+}
+
+/// The results of an operation: one value, or values that a reference selects with `output`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OpOutputs {
+    One(ValueType),
+    Named(&'static [(&'static str, ValueType)]),
+}
+
+/// Operand and result types of an operation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Signature {
+    Fixed(&'static [ValueType], OpOutputs),
+    /// Operands and results are the inputs and outputs of the called region.
+    Call,
+}
+
+const F: ValueType = ValueType::Float;
+const V: ValueType = ValueType::Vector;
+
+macro_rules! operations {
+    ($($variant:ident: [$($arg:expr),*] => $out:expr,)* ; $($special:ident => $sig:expr,)*) => {
+        /// The fixed operation set. Each one has a direct Blender node
+        /// (the table is in `docs/shader-graph-contract.md`).
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+        #[serde(rename_all = "snake_case")]
+        pub enum OpKind { $($variant,)* $($special,)* }
+
+        impl OpKind {
+            pub const ALL: &'static [OpKind] = &[$(OpKind::$variant,)* $(OpKind::$special,)*];
+
+            pub fn signature(self) -> Signature {
+                match self {
+                    $(OpKind::$variant => Signature::Fixed(&[$($arg),*], OpOutputs::One($out)),)*
+                    $(OpKind::$special => $sig,)*
+                }
+            }
+        }
+    };
+}
+
+operations! {
+    Add: [F, F] => F, Sub: [F, F] => F, Mul: [F, F] => F, Div: [F, F] => F,
+    Min: [F, F] => F, Max: [F, F] => F, Pow: [F, F] => F, Lt: [F, F] => F, Gt: [F, F] => F,
+    Sqrt: [F] => F, Abs: [F] => F, Floor: [F] => F, Fract: [F] => F,
+    Sin: [F] => F, Cos: [F] => F, Sign: [F] => F,
+    Compare: [F, F, F] => F, Madd: [F, F, F] => F, Clamp: [F, F, F] => F,
+    Mix: [F, F, F] => F, Smoothstep: [F, F, F] => F,
+    Vadd: [V, V] => V, Vsub: [V, V] => V, Vmul: [V, V] => V, Vdiv: [V, V] => V,
+    Vmin: [V, V] => V, Vmax: [V, V] => V,
+    Vabs: [V] => V, Vfloor: [V] => V, Vfract: [V] => V, Normalize: [V] => V,
+    Vmadd: [V, V, V] => V, Vmix: [V, V, V] => V,
+    Scale: [V, F] => V, Dot: [V, V] => F, Combine: [F, F, F] => V,
+    ;
+    Separate => Signature::Fixed(&[V], OpOutputs::Named(&[("x", F), ("y", F), ("z", F)])),
+    Sample => Signature::Fixed(&[V], OpOutputs::Named(&[("color", V), ("alpha", F)])),
+    Call => Signature::Call,
+}
