@@ -145,7 +145,7 @@ pub fn translate(module: &Module) -> Result<Translation, Error> {
             (Type::Image { .. } | Type::Sampler | Type::SampledImage, _) => Val::Resource(name),
             (_, StorageClass::Output) => {
                 start.insert(id, t.zeros(var.pointee)?);
-                Val::Mem(Rc::new(MemPtr { var: id, ty: var.pointee, off: 0, dynamic: Vec::new() }))
+                Val::Mem(Rc::new(MemPtr { var: id, ty: var.pointee, off: 0 }))
             }
             _ => Val::Ptr(Rc::new(Pointer { ty: var.pointee, path: name.to_string(), dynamic: Vec::new() })),
         };

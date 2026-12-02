@@ -5,9 +5,9 @@
 //! - `Translator::fetch`: one texel by its integer position (`OpImageFetch`).
 //!   A texture read gives numbers; for a texture of integers, each channel
 //!   is converted to an integer.
-//! - `Translator::size`: the size of a texture at a detail level
-//!   (`OpImageQuerySizeLod`). The size at level 0 is an integer input with
-//!   the name `size(<image>).x`; the instruction is arithmetic on it.
+//! - `Translator::size`: the size of a texture (`OpImageQuerySizeLod`), as
+//!   integer inputs with the names `size(<image>).x`, `.y`, `.z`. The level
+//!   must be the constant 0: no shader in scope asks for another.
 
 use rspirv::spirv::ImageOperands;
 
@@ -76,28 +76,15 @@ impl Translator<'_> {
         }).collect())
     }
 
-    /// `OpImageQuerySizeLod`: image, level. Each further level halves the
-    /// width, the height and the depth, to at least 1. The layer count of a
-    /// texture array does not change.
+    /// `OpImageQuerySizeLod`: image, level. The last component of a texture
+    /// array is its layer count.
     pub(crate) fn size(&mut self, env: &Env, ins: &Inst) -> Result<Vec<NodeId>, Error> {
         let a = &ins.args;
         let image = self.image(env, a[0], "size")?;
-        let arrayed = matches!(self.m.ty(self.m.type_of(a[0])?)?, Type::Image { arrayed: true });
         let level = self.scalar(env, a[1])?;
-        let base = self.g.const_bits(level) == Some(0);
-        let count = self.m.flat_len(ins.ty)?;
-        let (zero, one) = (self.g.int(0), self.g.int(1));
-        Ok((0..count).map(|c| {
-            let full = self.g.leaf(Kind::I, &size_name(&image, c));
-            if base || (arrayed && c + 1 == count) {
-                return full;
-            }
-            let halved = self.g.op(ScalarOp::Shr, &[full, level]);
-            let gone = self.g.op(ScalarOp::IEq, &[halved, zero]);
-            let at_level = self.g.select(gone, one, halved);
-            // Level 0 is the size itself, also for a size that no texture has.
-            let first = self.g.op(ScalarOp::IEq, &[level, zero]);
-            self.g.select(first, full, at_level)
-        }).collect())
+        if self.g.const_bits(level) != Some(0) {
+            return unsupported("texture size at a detail level that is not the constant 0");
+        }
+        Ok((0..self.m.flat_len(ins.ty)?).map(|c| self.g.leaf(Kind::I, &size_name(&image, c))).collect())
     }
 }
