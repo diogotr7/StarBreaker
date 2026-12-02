@@ -169,6 +169,12 @@ impl Graph {
         self.intern(Op::Leaf(name.to_owned()), kind, Vec::new())
     }
 
+    /// Bits `shift .. shift + width` of the integer input `leaf`, as the node
+    /// that a shift and a mask of that input fold to.
+    pub fn bit_field(&mut self, leaf: &str, shift: u32, width: u32) -> NodeId {
+        self.intern(Op::Field { leaf: leaf.to_owned(), shift, width }, Kind::I, Vec::new())
+    }
+
     /// The bits of a constant node, else `None`.
     pub fn const_bits(&self, n: NodeId) -> Option<u32> {
         match self.node(n).op {

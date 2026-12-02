@@ -5226,6 +5226,7 @@ dependencies = [
  "rspirv",
  "serde",
  "serde_json",
+ "sha2 0.11.1",
  "starbreaker-3d",
  "starbreaker-p4k",
  "starbreaker-shadercache",

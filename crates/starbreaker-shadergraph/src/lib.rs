@@ -46,6 +46,8 @@
 //! - [`tidy`]: the scalar graph to a contract [`ShaderGraph`]: vector
 //!   operations, named regions, and the surface values before the G-buffer
 //!   encode.
+//! - [`variant`]: the graph of one material: structural values as constants,
+//!   live inputs, and the variant key that materials share.
 
 mod contract;
 pub mod difftest;
@@ -61,6 +63,7 @@ pub mod tidy;
 pub mod translate;
 mod validate;
 pub mod value;
+pub mod variant;
 
 pub use contract::{
     CONTRACT_VERSION, Encoding, GraphInput, InputClass, LightingType, MeshAttribute, Op, OpKind,

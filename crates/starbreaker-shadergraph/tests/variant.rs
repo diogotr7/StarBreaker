@@ -66,6 +66,9 @@ struct Values<'a>(&'a BTreeMap<String, f32>);
 
 impl Inputs for Values<'_> {
     fn leaf(&mut self, _: Kind, name: &str) -> u32 {
+        if name.starts_with("mesh.") {
+            return 0.5f32.to_bits();
+        }
         self.0.get(name).unwrap_or_else(|| panic!("no value for {name}")).to_bits()
     }
 
@@ -282,6 +285,7 @@ fn a_texture_that_is_a_constant_for_the_material_folds_and_is_part_of_the_key() 
     let mut t = Table::default();
     t.floats.insert("mat.a", 0.5);
     let sampled = specialize(&g, &[out], &t).unwrap();
+    // The stand-in texture gives 0.25 in the first channel.
     assert_eq!(run(&sampled), [0.125]);
     assert!(sampled.constant_textures.is_empty());
 
