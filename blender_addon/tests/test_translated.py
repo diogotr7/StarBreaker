@@ -37,7 +37,7 @@ from starbreaker_addon.runtime.constants import (  # noqa: E402
     PROP_TRANSLATION_REPORT,
     SCENE_MATERIAL_SOURCE_PROP,
 )
-from starbreaker_addon.runtime.importer import graph_emit  # noqa: E402
+from starbreaker_addon.runtime.importer import graph_emit, translated  # noqa: E402
 from starbreaker_addon.runtime.importer.to_principled import TO_PRINCIPLED_INPUTS  # noqa: E402
 from starbreaker_addon.runtime.importer.translated import NO_GRAPH_REASON, TranslatedMixin  # noqa: E402
 
@@ -104,7 +104,7 @@ class TranslatedCase(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
-        self.palette = types.SimpleNamespace(id="palette/test", raw={"finish": {"primary": {"specular": [0.3, 0.4, 0.5], "glossiness": 153}}})
+        self.palette = types.SimpleNamespace(id="palette/test", raw={"finish": {"primary": {"specular": [0.3, 0.4, 0.5], "glossiness": 0.6}}})
 
     def record(self, document: dict, values: dict | None = None, textures: dict | None = None) -> types.SimpleNamespace:
         """Write the graph file and the texture files. Returns the submaterial record."""
@@ -292,6 +292,13 @@ class BindingTests(unittest.TestCase):
         for document, binding, parts, text in cases:
             with self.subTest(text=text):
                 self.assertIn(text, self.refusal(document, binding, parts))
+
+    def test_a_gloss_that_is_not_a_fraction_is_not_a_part_of_the_palette(self) -> None:
+        # The DataCore byte of an older exporter: the palette group has no value for it.
+        palette = types.SimpleNamespace(id="palette/old", raw={"finish": {"primary": {"specular": [0.3, 0.4, 0.5], "glossiness": 153.0}}})
+        self.assertEqual(translated._palette_parts(palette)["primary"], {"diffuse", "specular"})
+        palette.raw["finish"]["primary"]["glossiness"] = 0.6
+        self.assertEqual(translated._palette_parts(palette)["primary"], {"diffuse", "specular", "gloss"})
 
     def test_a_palette_with_no_finish_refuses_a_graph_that_reads_the_gloss(self) -> None:
         document = samples.document("gloss", [{"name": "Gloss", "class": "palette_entry", "type": "float", "entry": 1, "part": "gloss"}], [], {"smoothness": {"input": "Gloss"}})

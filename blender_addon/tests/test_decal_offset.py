@@ -644,6 +644,9 @@ class ManagedMaterialBuildImporterUnderTest(BuildersMixin, TranslatedMixin):
     def _build_hair_fibre_material(self, material, sidecar, submaterial, plan) -> None:
         self.build_calls.append("hair_fibre")
 
+    def _report_missing_palette_finish(self, material, palette) -> None:
+        self.finish_checked = getattr(self, "finish_checked", 0) + 1
+
     def _group_contract_for_submaterial(self, submaterial):
         return None
 

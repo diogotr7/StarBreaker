@@ -64,6 +64,7 @@ from starbreaker_addon.palette import (
     palette_color,
     palette_finish_glossiness,
     palette_finish_glossiness_factor,
+    palette_finish_missing,
     palette_finish_specular,
     palette_for_id,
     palette_id_for_livery_instance,
@@ -165,23 +166,38 @@ class PaletteTests(unittest.TestCase):
         )
         self.assertIsNone(palette_finish_glossiness(palette, "primary"))
 
-    def test_palette_finish_glossiness_factor_normalizes_raw_datacore_scale(self) -> None:
-        palette = PaletteRecord.from_value(
+    def _finish_palette(self, finish: dict) -> PaletteRecord:
+        white = [1.0, 1.0, 1.0]
+        return PaletteRecord.from_value(
+            {"id": "palette/test", "primary": white, "secondary": white, "tertiary": white, "glass": white, "finish": finish}
+        )
+
+    def test_palette_finish_glossiness_factor_is_the_fraction_that_the_exporter_writes(self) -> None:
+        palette = self._finish_palette(
+            {"primary": {"glossiness": 0.53}, "secondary": {"glossiness": 1.0}, "tertiary": {"glossiness": 0.0}}
+        )
+        self.assertEqual(palette_finish_glossiness_factor(palette, "primary"), 0.53)
+        self.assertEqual(palette_finish_glossiness_factor(palette, "secondary"), 1.0)
+        self.assertEqual(palette_finish_glossiness_factor(palette, "tertiary"), 0.0)
+
+    def test_palette_finish_glossiness_factor_does_not_guess_a_byte(self) -> None:
+        # A package from an older exporter has the DataCore byte, or null. Neither is a fraction.
+        palette = self._finish_palette({"primary": {"glossiness": 136.0}, "secondary": {"glossiness": None}})
+        self.assertIsNone(palette_finish_glossiness_factor(palette, "primary"))
+        self.assertIsNone(palette_finish_glossiness_factor(palette, "secondary"))
+
+    def test_palette_finish_missing_names_the_parts_that_a_material_reads_and_the_package_lacks(self) -> None:
+        palette = self._finish_palette(
             {
-                "id": "palette/test",
-                "primary": [1.0, 1.0, 1.0],
-                "secondary": [1.0, 1.0, 1.0],
-                "tertiary": [1.0, 1.0, 1.0],
-                "glass": [1.0, 1.0, 1.0],
-                "finish": {
-                    "primary": {"glossiness": 136.0, "specular": [0.0, 0.0, 0.0]},
-                },
+                "primary": {"glossiness": None, "specular": [0.1, 0.1, 0.1]},
+                "secondary": {"glossiness": 0.4, "specular": None},
+                "tertiary": {"glossiness": 171.0, "specular": [0.1, 0.1, 0.1]},
             }
         )
-        self.assertAlmostEqual(
-            palette_finish_glossiness_factor(palette, "primary"),
-            136.0 / 255.0,
-        )
+        read = ["Primary", "Primary Glossiness", "Primary SpecColor", "Secondary Glossiness", "Tertiary Glossiness", "Decal Color"]
+        self.assertEqual(palette_finish_missing(palette, read), ["primary gloss", "tertiary gloss"])
+        self.assertEqual(palette_finish_missing(palette, ["Secondary SpecColor", "Glass Glossiness"]), ["glass gloss", "secondary specular"])
+        self.assertEqual(palette_finish_missing(palette, ["Secondary Glossiness", "Primary SpecColor"]), [])
 
     def test_null_child_palette_inherits_package_root_palette(self) -> None:
         package = PackageBundle.load(ARGO_SCENE)
