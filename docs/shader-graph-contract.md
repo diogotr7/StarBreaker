@@ -256,6 +256,8 @@ valid graph. Code: `blender_addon/starbreaker_addon/runtime/shader_graph_plan.py
 
 - **Setting.** The scene setting `Shaders` is `Auto`, `Translated` or
   `Hand port` (the default). With `Hand port` the add-on reads no graph.
+  `Auto` is the add-on's choice for each shader family; today it is the same
+  as `Translated`.
 - **Stages.** The Image Texture node of a `texture` input is in the tree of
   the material. So the add-on cuts the top-level operations at each such
   `sample` into stages. Each stage is one shared node group. A graph with no

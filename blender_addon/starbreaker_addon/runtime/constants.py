@@ -132,18 +132,19 @@ def pom_detail_settings(mode: str) -> tuple[int, float]:
     return int(layers), float(scale_multiplier)
 
 # Translated shaders (shader graphs from the exporter, ``importer/translated.py``).
-# The scene setting selects where a material comes from. ``AUTO`` and
-# ``TRANSLATED`` use the graph of the material when the package has one and
-# each input has a value; if not, the hand port builds the material and the
-# import report gives the reason.
+# The scene setting selects where a material comes from. ``TRANSLATED`` uses
+# the graph of the material when the package has one and each input has a
+# value; if not, the hand port builds the material and the import report gives
+# the reason. ``AUTO`` is the add-on's choice for each shader family. Today it
+# is the same as ``TRANSLATED``: no family is excluded.
 SCENE_MATERIAL_SOURCE_PROP = "starbreaker_material_source"
 MATERIAL_SOURCE_AUTO = "AUTO"
 MATERIAL_SOURCE_TRANSLATED = "TRANSLATED"
 MATERIAL_SOURCE_HAND_PORT = "HAND_PORT"
 MATERIAL_SOURCE_DEFAULT = MATERIAL_SOURCE_HAND_PORT
 MATERIAL_SOURCE_ITEMS = (
-    (MATERIAL_SOURCE_AUTO, "Auto", "Translated shader when the package has one for the material, hand-made shader if not"),
-    (MATERIAL_SOURCE_TRANSLATED, "Translated", "Translated shader. A material that cannot use it gets the hand-made shader, with a warning in the import report"),
+    (MATERIAL_SOURCE_AUTO, "Auto", "The add-on selects for each shader family. Today: the same as Translated"),
+    (MATERIAL_SOURCE_TRANSLATED, "Translated", "Translated shader for each material that has one. The hand-made shader builds the others, and the report gives the reason"),
     (MATERIAL_SOURCE_HAND_PORT, "Hand port", "Hand-made shader for all materials"),
 )
 # On a material: "translated" or "hand_port" (how it was built).
