@@ -307,3 +307,32 @@ fn an_input_whose_last_use_folds_away_is_not_an_input() {
     assert!(v.live.is_empty(), "{:?}", v.live.keys());
     assert_eq!(run(&v), [0.0]);
 }
+
+/// `scale * (word & 0xFF) / 255 * amount`, where `amount` is 0: the other two
+/// factors have no value, and no use after the fold.
+#[test]
+fn an_input_without_a_value_is_refused_only_if_it_is_still_read() {
+    let mut g = Graph::new();
+    let scale = g.leaf(Kind::F, "mat.scale");
+    let word = g.leaf(Kind::I, "mat.word");
+    let mask = g.int(0xFF);
+    let byte = g.op(ScalarOp::BAnd, &[word, mask]);
+    let byte = g.op(ScalarOp::U2F, &[byte]);
+    let unit = g.float(1.0 / 255.0);
+    let fraction = g.op(ScalarOp::Mul, &[byte, unit]);
+    let amount = g.leaf(Kind::F, "mat.amount");
+    let scaled = g.op(ScalarOp::Mul, &[scale, fraction]);
+    let out = g.op(ScalarOp::Mul, &[scaled, amount]);
+    let mut t = Table::default();
+    t.floats.insert("mat.amount", 0.0);
+    let v = specialize(&g, &[out], &t).unwrap();
+    assert!(v.live.is_empty());
+    assert_eq!(run(&v), [0.0]);
+
+    t.floats.insert("mat.amount", 0.5);
+    let err = specialize(&g, &[out], &t).unwrap_err();
+    assert_eq!(err, Error::Unsupported("input without a value: mat.scale".into()));
+    t.floats.insert("mat.scale", 2.0);
+    let err = specialize(&g, &[out], &t).unwrap_err();
+    assert_eq!(err, Error::Unsupported("input without a value: mat.word".into()));
+}
