@@ -463,6 +463,14 @@ class MaterialTreeTests(TranslatedCase):
         for link in tree.links:
             self.assertLess(link.from_node.location[0], link.to_node.location[0])
 
+    def test_the_positions_of_a_group_are_written_with_one_call(self) -> None:
+        # Blender does work for each write of a node position. A ship has many thousand nodes.
+        self.build(Importer(self.root), self.record(samples.parallax(2), {"Tiling": 1.0, "Depth": 0.3}), palette=self.palette)
+        for tree in bpy.data.node_groups:
+            if tree.name.startswith("SB Synthetic"):
+                self.assertEqual(getattr(tree, "location_writes", 0), 1, tree.name)
+                self.assertEqual(len({node.location for node in tree.nodes}), len(tree.nodes))
+
     def test_a_group_has_one_group_input_node(self) -> None:
         self.build(Importer(self.root), self.record(samples.parallax(1), {"Tiling": 1.0, "Depth": 0.3}), palette=self.palette)
         for tree in bpy.data.node_groups:

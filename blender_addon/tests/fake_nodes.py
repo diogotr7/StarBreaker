@@ -145,6 +145,18 @@ class Nodes(list):
         del self[:]
         del self.tree.links[:]
 
+    # As ``bpy_prop_collection``: one call for a property of all nodes.
+    def foreach_get(self, name: str, values: list) -> None:
+        assert name == "location" and len(values) == 2 * len(self)
+        for index, node in enumerate(self):
+            values[2 * index], values[2 * index + 1] = node.location
+
+    def foreach_set(self, name: str, values: list) -> None:
+        assert name == "location" and len(values) == 2 * len(self)
+        self.tree.location_writes = getattr(self.tree, "location_writes", 0) + 1
+        for index, node in enumerate(self):
+            node.location = (values[2 * index], values[2 * index + 1])
+
     @property
     def id_data(self) -> "Tree":
         return self.tree
