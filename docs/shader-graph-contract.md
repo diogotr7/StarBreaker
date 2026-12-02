@@ -1,0 +1,256 @@
+# Shader Graph Contract
+
+A shader graph file carries one translated shader variant from the exporter to
+the Blender add-on. The exporter translates a compiled pixel shader to a graph
+of simple operations. The add-on makes shared node groups from each graph: all
+materials of the variant use them.
+
+This document is the format. Version: **1**.
+
+| Side | Code |
+|---|---|
+| Rust types, reader, validator | `crates/starbreaker-shadergraph` |
+| Add-on reader, validator (no `bpy`) | `blender_addon/starbreaker_addon/runtime/shader_graph.py` |
+| Fixtures that both sides run | `crates/starbreaker-shadergraph/tests/fixtures/contract_v1` |
+
+Version 1 is the file format and its validation only. No exporter code writes
+a graph yet, and no add-on code makes nodes from one. The path of the files in
+an export, and the fields that connect a material to its graph, are added to
+`docs/decomposed-export-contract.md` when the exporter writes them.
+
+## Version rule
+
+`contract_version` is an integer. A reader reads it before all other fields.
+
+- A reader refuses a version that it does not know (`unknown_version`). It
+  does not try to read the other fields. The add-on then uses its hand-made
+  shader for that material.
+- Each change to what a valid file is gets a new version. This includes a new
+  field, a new operation, a new input class and a new enum word. So a reader
+  also refuses a field or a word that it does not know (`malformed`).
+
+## File
+
+One JSON object. All fields are necessary.
+
+| Field | Type | Content |
+|---|---|---|
+| `contract_version` | integer | `1` |
+| `source` | object | `spirv_hash`: hash of the compiled shader. `translator_version`: version of the translator. Both are text, not empty. |
+| `family` | text | The shader family. Not empty. |
+| `variant_key` | text | The key of this variant. Materials with the same key share the graph. Not empty. |
+| `inputs` | list | [Inputs](#inputs) |
+| `regions` | list | [Regions](#regions) |
+| `ops` | list | The top-level [operations](#operations) |
+| `outputs` | object | [Surface outputs](#surface-outputs) |
+
+A value has one of two types: `float`, or `vector` (three floats). A colour is
+a vector. A condition is a float: 1 is true, 0 is false.
+
+## Inputs
+
+Each input has a `name` (not empty, used one time only) and a `class`. The
+class sets the other fields. A field that is not in the row must be absent.
+
+| `class` | Other fields | What it is |
+|---|---|---|
+| `parameter` | `type` | A public parameter of the material. |
+| `packed_field` | `type` | One field of a packed parameter word, as the float after the unpack. |
+| `palette_entry` | `type`, `entry`, `part` | One part of a tint palette entry. `entry` is the index (integer, 0 or more). `part` is `diffuse` (vector), `specular` (vector) or `gloss` (float). |
+| `texture` | `encoding` | A texture of the material. |
+| `engine_texture` | `encoding` | A texture that is the same for all materials. |
+| `mesh_attribute` | `type`, `attribute` | A value from the mesh, at the shaded point. |
+| `view` | `type` | A value from the view. Version 1 does not say where its value comes from. An add-on that has no source for it uses its hand-made shader. |
+
+`type` is `float` or `vector`. For `palette_entry` and `mesh_attribute` the
+type is fixed, and `type` must be equal to it.
+
+### Mesh attributes
+
+The value is what the pixel shader gets, in the game's conventions. The add-on
+makes it from Blender's data.
+
+| `attribute` | Type | Value |
+|---|---|---|
+| `uv`, `uv2` | vector | First and second texture coordinate. V goes down. The third component is 0. |
+| `tangent`, `bitangent`, `normal` | vector | The tangent frame. |
+| `position` | vector | The position of the point from the camera. |
+| `color` | vector | The first three channels of the vertex colour, as stored (no colour space conversion). |
+| `color_alpha` | float | The fourth channel of the vertex colour. |
+| `front_facing` | float | 1 on a front face, 0 on a back face. |
+
+### Texture encodings
+
+`encoding` says how the exported image gives the value that the shader's
+sampler returns.
+
+| `encoding` | Rule |
+|---|---|
+| `srgb` | The colour channels are sRGB. The value is the linear colour. |
+| `linear` | The value is the stored value. |
+| `signed` | The value of each colour channel is `stored * 2 - 1`. |
+
+Alpha is always the stored value.
+
+## References
+
+An operand is one of these:
+
+| Form | Meaning | Type |
+|---|---|---|
+| `0.5` | A constant. | float |
+| `[1.0, 0.0, 0.5]` | A constant. Three numbers. | vector |
+| `{"op": "<id>"}` | The result of an operation. | the result type |
+| `{"op": "<id>", "output": "<name>"}` | One named result of `separate`, `sample` or `call`. | the type of that result |
+| `{"input": "<name>"}` | A graph input. Not a texture. | the input's type |
+| `{"socket": "<name>"}` | An input of the region. Only in a region. | the socket's type |
+
+- `{"op": ...}` can name only an operation that is earlier in the same list.
+  So a graph has no loop.
+- `output` is necessary for `separate`, `sample` and `call`. It must be absent
+  for all other operations.
+- A float can go where a vector is necessary: it is used for all three
+  components. A vector cannot go where a float is necessary.
+- A number is finite. `true`, `false` and text are not numbers.
+
+## Regions
+
+A region is a named part of the graph. It becomes one node group. `call` uses
+it, and more than one `call` can use the same region.
+
+| Field | Content |
+|---|---|
+| `name` | Not empty. Used one time only. |
+| `inputs` | List of `{"name", "type"}`. Names are not empty and used one time only in the region. |
+| `ops` | The [operations](#operations) of the region. |
+| `outputs` | List of `{"name", "type", "value"}`. At least one. `value` is a reference. Names are not empty and used one time only in the region. |
+
+Rules:
+
+- A region can call only a region that is earlier in `regions`. So there is no
+  recursion.
+- **A region holds no material data.** Its operations can refer to graph
+  inputs of the classes `engine_texture`, `mesh_attribute` and `view` only.
+  The values of `parameter`, `packed_field` and `palette_entry` inputs, and
+  the results of `sample` on a `texture` input, come in through the region's
+  inputs. This is what lets all materials of a variant share the node group.
+
+## Operations
+
+An operation is `{"id", "op", "args"}`, plus:
+
+- `texture` (for `sample` only, and necessary there): the name of a `texture`
+  or `engine_texture` input.
+- `region` (for `call` only, and necessary there): the name of a region.
+- `label` (optional): the label of the Blender node. It does not change the
+  result.
+
+`id` is not empty and is used one time only in its list. The top level and
+each region have their own ids.
+
+The operation set is fixed. Each operation is one Blender node, and its result
+is the result of that node. `f` is a float and `v` is a vector.
+
+| `op` | Operands | Result | Blender node |
+|---|---|---|---|
+| `add`, `sub`, `mul`, `div` | `f, f` | `f` | Math: Add, Subtract, Multiply, Divide |
+| `min`, `max`, `pow` | `f, f` | `f` | Math: Minimum, Maximum, Power |
+| `lt`, `gt` | `f, f` | `f` (1 or 0) | Math: Less Than, Greater Than |
+| `sqrt`, `abs`, `floor`, `fract`, `sin`, `cos`, `sign` | `f` | `f` | Math: Square Root, Absolute, Floor, Fraction, Sine, Cosine, Sign |
+| `compare` | `a, b, epsilon` | `f` (1 or 0) | Math: Compare |
+| `madd` | `a, b, c` | `a * b + c` | Math: Multiply Add |
+| `clamp` | `x, low, high` | `f` | Clamp (Min Max) |
+| `mix` | `a, b, t` | `a * (1 - t) + b * t`, `t` is not clamped | Mix (Float) |
+| `smoothstep` | `edge0, edge1, x` | `f` | Map Range (Smooth Step, to 0..1) |
+| `vadd`, `vsub`, `vmul`, `vdiv`, `vmin`, `vmax` | `v, v` | `v` | Vector Math: Add, Subtract, Multiply, Divide, Minimum, Maximum |
+| `vabs`, `vfloor`, `vfract`, `normalize` | `v` | `v` | Vector Math: Absolute, Floor, Fraction, Normalize |
+| `vmadd` | `a, b, c` (all `v`) | `a * b + c` | Vector Math: Multiply Add |
+| `vmix` | `a, b, t` (all `v`) | for each component, as `mix` | Mix (Vector, non-uniform factor) |
+| `scale` | `v, f` | `v` | Vector Math: Scale |
+| `dot` | `v, v` | `f` | Vector Math: Dot Product |
+| `combine` | `f, f, f` | `v` | Combine XYZ |
+| `separate` | `v` | `x`, `y`, `z` (each `f`) | Separate XYZ |
+| `sample` | `uv` (`v`) | `color` (`v`), `alpha` (`f`) | Image Texture |
+| `call` | one for each input of the region, in the region's order | the outputs of the region, by name | Group |
+
+The translator must write a shader operation that is not in the table as
+operations that are (for example "less or equal" as `1 - gt`). If it cannot,
+it writes no graph for that variant.
+
+`sample`:
+
+- `uv` is in the game's convention (V goes down), as the `uv` mesh attribute.
+- The texture is two-dimensional and repeats.
+- In a region, `texture` can name an `engine_texture` input only (see
+  [Regions](#regions)).
+- A `sample` of a `texture` input is thus always at the top level. Its image
+  is material data, and a Blender node group has no image input. So its Image
+  Texture node is in the tree of the material, not in a shared node group.
+  When its `uv` is the result of an operation, the add-on puts the operations
+  before the sample and the operations after it in different shared node
+  groups. A step that is used many times and needs such a sample (for example
+  one parallax step) cannot be one region: the sample is at the top level,
+  between two `call` operations.
+
+## Surface outputs
+
+`outputs` is an object. `lighting_type` is necessary. At least one surface
+value is necessary. Each value is a reference at the top level.
+
+| Field | Type | Content |
+|---|---|---|
+| `lighting_type` | word | `standard`, `skin`, `eye`, `hair`, `cloth` or `unlit`. It selects the add-on's lighting table. |
+| `albedo` | vector | |
+| `normal` | vector | |
+| `smoothness` | float | |
+| `reflectance` | vector | |
+| `emission` | vector | |
+| `alpha` | float | |
+| `discard` | float | 1: the pixel is not drawn. |
+
+The values are the surface values before the shader packs them for its render
+targets.
+
+## Refusal codes
+
+A reader refuses a file with one of these codes. The codes are part of the
+contract: both readers give the same code for the same file.
+
+| Code | When |
+|---|---|
+| `unknown_version` | `contract_version` is an integer, but not a version that the reader knows. |
+| `malformed` | The file does not have the shape in this document: not JSON, `contract_version` is not an integer from 0 to 2^64 - 1, a missing or unknown field, a wrong JSON type, an unknown word, an empty name, a wrong field for an input class or an operation, a region with no output, no surface value. For a writer: a constant that is not finite. |
+| `duplicate_name` | Two inputs, two regions, two inputs or two outputs of one region, or two operations in one list have the same name. |
+| `unknown_reference` | A reference, `texture` or `region` names a thing that does not exist there: an operation that is not earlier, an input, a socket (or a socket at the top level), a region that is not earlier, a named result that the operation does not have. |
+| `type_mismatch` | A vector where a float is necessary. A texture input used as a value. `sample` of an input that is not a texture. A `type` that is not the fixed type of the mesh attribute or the palette part. |
+| `bad_arity` | The number of operands is wrong. |
+| `material_data_in_region` | A region refers to an input of the class `parameter`, `packed_field`, `palette_entry` or `texture`. |
+
+Order of the checks: the version, then the shape of the whole file, then the
+other rules from the start of the file to its end (inputs, each region,
+top-level operations, surface outputs). In an operation: `texture`, `region`,
+the number of operands, each operand, then the `id`. The first failure gives
+the code.
+
+An optional field that is `null` is the same as an absent field.
+
+## Tests
+
+- `valid/*.json`: both readers must read each file. `all_ops.json` uses each
+  operation. Each side checks that the operations in that file are equal to
+  its own operation table.
+- `invalid_cases.json`: each case is `valid/full.json` with one change, and
+  names the code. Both readers must refuse it with that code.
+- The fixtures are synthetic. They contain no game data.
+
+When you change the contract: change this document, the two readers and the
+fixtures in the same change, and give the contract a new version.
+
+## Not in version 1
+
+- A subsurface output. Its form is not known before the skin shaders are
+  translated.
+- Three-dimensional textures, and a texture that does not repeat.
+- The source of a `view` input.
+- The fourth component of a tangent (the handedness sign).
+- The fields in the material sidecar that give each input its value.

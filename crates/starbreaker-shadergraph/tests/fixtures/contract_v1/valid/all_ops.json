@@ -1,0 +1,244 @@
+{
+ "contract_version": 1,
+ "source": {
+  "spirv_hash": "synthetic-0000",
+  "translator_version": "synthetic"
+ },
+ "family": "Synthetic",
+ "variant_key": "all-ops",
+ "inputs": [
+  {
+   "name": "A",
+   "class": "parameter",
+   "type": "float"
+  },
+  {
+   "name": "V",
+   "class": "parameter",
+   "type": "vector"
+  },
+  {
+   "name": "T",
+   "class": "texture",
+   "encoding": "linear"
+  }
+ ],
+ "regions": [
+  {
+   "name": "R",
+   "inputs": [{"name": "X", "type": "float"}],
+   "ops": [],
+   "outputs": [{"name": "X", "type": "float", "value": {"socket": "X"}}]
+  }
+ ],
+ "ops": [
+  {
+   "id": "add",
+   "op": "add",
+   "args": [{"input": "A"}, 0.5]
+  },
+  {
+   "id": "sub",
+   "op": "sub",
+   "args": [{"input": "A"}, 0.5]
+  },
+  {
+   "id": "mul",
+   "op": "mul",
+   "args": [{"input": "A"}, 0.5]
+  },
+  {
+   "id": "div",
+   "op": "div",
+   "args": [{"input": "A"}, 0.5]
+  },
+  {
+   "id": "min",
+   "op": "min",
+   "args": [{"input": "A"}, 0.5]
+  },
+  {
+   "id": "max",
+   "op": "max",
+   "args": [{"input": "A"}, 0.5]
+  },
+  {
+   "id": "pow",
+   "op": "pow",
+   "args": [{"input": "A"}, 0.5]
+  },
+  {
+   "id": "lt",
+   "op": "lt",
+   "args": [{"input": "A"}, 0.5]
+  },
+  {
+   "id": "gt",
+   "op": "gt",
+   "args": [{"input": "A"}, 0.5]
+  },
+  {
+   "id": "sqrt",
+   "op": "sqrt",
+   "args": [{"input": "A"}]
+  },
+  {
+   "id": "abs",
+   "op": "abs",
+   "args": [{"input": "A"}]
+  },
+  {
+   "id": "floor",
+   "op": "floor",
+   "args": [{"input": "A"}]
+  },
+  {
+   "id": "fract",
+   "op": "fract",
+   "args": [{"input": "A"}]
+  },
+  {
+   "id": "sin",
+   "op": "sin",
+   "args": [{"input": "A"}]
+  },
+  {
+   "id": "cos",
+   "op": "cos",
+   "args": [{"input": "A"}]
+  },
+  {
+   "id": "sign",
+   "op": "sign",
+   "args": [{"input": "A"}]
+  },
+  {
+   "id": "compare",
+   "op": "compare",
+   "args": [{"input": "A"}, 0.25, 0.75]
+  },
+  {
+   "id": "madd",
+   "op": "madd",
+   "args": [{"input": "A"}, 0.25, 0.75]
+  },
+  {
+   "id": "clamp",
+   "op": "clamp",
+   "args": [{"input": "A"}, 0.25, 0.75]
+  },
+  {
+   "id": "mix",
+   "op": "mix",
+   "args": [{"input": "A"}, 0.25, 0.75]
+  },
+  {
+   "id": "smoothstep",
+   "op": "smoothstep",
+   "args": [{"input": "A"}, 0.25, 0.75]
+  },
+  {
+   "id": "vadd",
+   "op": "vadd",
+   "args": [{"input": "V"}, [1.0, 2.0, 3.0]]
+  },
+  {
+   "id": "vsub",
+   "op": "vsub",
+   "args": [{"input": "V"}, [1.0, 2.0, 3.0]]
+  },
+  {
+   "id": "vmul",
+   "op": "vmul",
+   "args": [{"input": "V"}, [1.0, 2.0, 3.0]]
+  },
+  {
+   "id": "vdiv",
+   "op": "vdiv",
+   "args": [{"input": "V"}, [1.0, 2.0, 3.0]]
+  },
+  {
+   "id": "vmin",
+   "op": "vmin",
+   "args": [{"input": "V"}, [1.0, 2.0, 3.0]]
+  },
+  {
+   "id": "vmax",
+   "op": "vmax",
+   "args": [{"input": "V"}, [1.0, 2.0, 3.0]]
+  },
+  {
+   "id": "vabs",
+   "op": "vabs",
+   "args": [{"input": "V"}]
+  },
+  {
+   "id": "vfloor",
+   "op": "vfloor",
+   "args": [{"input": "V"}]
+  },
+  {
+   "id": "vfract",
+   "op": "vfract",
+   "args": [{"input": "V"}]
+  },
+  {
+   "id": "normalize",
+   "op": "normalize",
+   "args": [{"input": "V"}]
+  },
+  {
+   "id": "vmadd",
+   "op": "vmadd",
+   "args": [{"input": "V"}, {"input": "V"}, {"input": "A"}]
+  },
+  {
+   "id": "vmix",
+   "op": "vmix",
+   "args": [{"input": "V"}, {"op": "vabs"}, {"input": "A"}]
+  },
+  {
+   "id": "scale",
+   "op": "scale",
+   "args": [{"input": "V"}, {"input": "A"}]
+  },
+  {
+   "id": "dot",
+   "op": "dot",
+   "args": [{"input": "V"}, {"op": "vadd"}]
+  },
+  {
+   "id": "combine",
+   "op": "combine",
+   "args": [{"op": "add"}, {"op": "sqrt"}, {"op": "dot"}]
+  },
+  {
+   "id": "separate",
+   "op": "separate",
+   "args": [{"op": "combine"}]
+  },
+  {
+   "id": "sample",
+   "op": "sample",
+   "args": [{"input": "V"}],
+   "texture": "T"
+  },
+  {
+   "id": "call",
+   "op": "call",
+   "args": [{"op": "separate", "output": "y"}],
+   "region": "R"
+  }
+ ],
+ "outputs": {
+  "lighting_type": "standard",
+  "albedo": {
+   "op": "sample",
+   "output": "color"
+  },
+  "smoothness": {
+   "op": "call",
+   "output": "X"
+  }
+ }
+}

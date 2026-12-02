@@ -14,6 +14,8 @@ server, export pipeline). Blender-addon-specific guidance lives in
   decomposed export.
 - `crates/starbreaker-ui/` — SWF atom extractor and BuildingBlocks canvas
   composer for ship screens (its own `AGENTS.md` and `docs/`).
+- `crates/starbreaker-shadergraph/` — shader graph contract: serde
+  types, reader and validator (`docs/shader-graph-contract.md`).
 - `crates/starbreaker-p4k/`, `-chunks/`, `-cryxml/`, `-datacore/`,
   `-dds/`, `-wem/`, `-wwise/`, `-chf/`, `-dna/`, `-gfx/`, `-common/` —
   format decoders.
@@ -422,6 +424,9 @@ graphify-mcp --transport http --port 8080        # or Streamable HTTP
 - `docs/decomposed-export-contract.md` — scene.json / palettes.json /
   liveries.json / material-sidecar contract. Update when adding new
   fields to the exporter.
+- `docs/shader-graph-contract.md` — the versioned graph file for one
+  translated shader variant (exporter to add-on), its refusal codes and
+  the fixtures that both sides run. A change to it needs a new version.
 - `docs/blender-material-contract-naming-rules.md` — how shader
   families and slots are named and reconstructed.
 - `docs/blender-material-slot-evidence.md` — evidence dumps used to

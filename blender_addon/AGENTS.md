@@ -59,6 +59,7 @@ blender_addon/
 │       ├── record_utils.py
 │       ├── skin_utils.py / hair_utils.py   # bpy-free character material params
 │       ├── validators.py
+│       ├── shader_graph.py     # bpy-free reader/validator of docs/shader-graph-contract.md
 │       └── importer/           # package import pipeline (mixins)
 ├── tests/                      # unittest suite (stubs bpy)
 └── scripts/                    # material-template library tooling
