@@ -37,6 +37,7 @@ import bpy
 from ...manifest import PaletteRecord, SubmaterialRecord
 from ...palette import (
     palette_color,
+    palette_decal_color,
     palette_decal_texture,
     palette_finish_glossiness_factor,
     palette_finish_missing,
@@ -52,6 +53,11 @@ from ..palette_utils import (
 )
 from .types import LayerSurfaceSockets
 from .utils import _palette_group_name, _safe_identifier
+
+
+#: Palette group output -> the stencil channel of its decal colour. The names
+#: are ``shader_graph_plan.palette_output`` of the part ``decal``.
+_DECAL_COLOR_OUTPUTS = {"Decal Red": "red", "Decal Green": "green", "Decal Blue": "blue"}
 
 
 class PaletteMixin:
@@ -456,6 +462,7 @@ class PaletteMixin:
             "Glass Color",
             "Glass SpecColor",
             "Glass Glossiness",
+            *_DECAL_COLOR_OUTPUTS,
         }
         _stale_outputs = {
             "Palette Decal Color",
@@ -489,6 +496,7 @@ class PaletteMixin:
         for socket_name in (
             "Decal Color",
             "Decal Alpha",
+            *_DECAL_COLOR_OUTPUTS,
         ):
             if socket_name not in existing_outputs:
                 group.interface.new_socket(
@@ -584,6 +592,18 @@ class PaletteMixin:
                 )
                 rgb.outputs[0].default_value = (*color_rgb, 1.0)
                 group.links.new(rgb.outputs[0], output.inputs[socket_name])
+
+        for index, (socket_name, decal_channel) in enumerate(_DECAL_COLOR_OUTPUTS.items()):
+            # The decal colour of one stencil channel, for a translated shader. As for the
+            # finish: no value in the package, no value node (the material is refused).
+            decal = palette_decal_color(palette, decal_channel)
+            if decal is None:
+                continue
+            rgb = group.nodes.new("ShaderNodeRGB")
+            rgb.location = (120, -1280 - 120 * index)
+            rgb.label = socket_name
+            rgb.outputs[0].default_value = (*decal, 1.0)
+            group.links.new(rgb.outputs[0], output.inputs[socket_name])
 
         group["starbreaker_palette_signature"] = group_signature
         return group

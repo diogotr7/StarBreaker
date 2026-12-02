@@ -1,9 +1,9 @@
-"""Shader graph contract v2: the add-on's reader and validator (bpy-free).
+"""Shader graph contract v3: the add-on's reader and validator (bpy-free).
 
 A graph file carries one translated shader variant from the exporter to the
 add-on. The format is specified in ``docs/shader-graph-contract.md``; the Rust
 side is ``crates/starbreaker-shadergraph``. Both sides run the fixtures in
-``crates/starbreaker-shadergraph/tests/fixtures/contract_v2`` and must give the
+``crates/starbreaker-shadergraph/tests/fixtures/contract_v3`` and must give the
 same refusal code for the same defect.
 
 ``load_graph`` / ``parse_graph_text`` / ``parse_graph`` return a
@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-CONTRACT_VERSION = 2
+CONTRACT_VERSION = 3
 
 ERROR_CODES = (
     "unknown_version",
@@ -44,7 +44,7 @@ MESH_ATTRIBUTES = {
     "uv": VECTOR, "uv2": VECTOR, "tangent": VECTOR, "bitangent": VECTOR, "normal": VECTOR,
     "position": VECTOR, "color": VECTOR, "color_alpha": FLOAT, "front_facing": FLOAT,
 }
-PALETTE_PARTS = {"diffuse": VECTOR, "specular": VECTOR, "gloss": FLOAT}
+PALETTE_PARTS = {"diffuse": VECTOR, "specular": VECTOR, "gloss": FLOAT, "decal": VECTOR}
 SURFACE_OUTPUTS = {
     "albedo": VECTOR, "normal": VECTOR, "smoothness": FLOAT, "reflectance": VECTOR,
     "emission": VECTOR, "alpha": FLOAT, "discard": FLOAT,

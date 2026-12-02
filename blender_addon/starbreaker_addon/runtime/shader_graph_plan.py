@@ -19,8 +19,9 @@ report, and the hand port builds that material.
 The record fields are in ``docs/shader-graph-contract.md``, section "The
 add-on's emitter", and the exporter's side is in
 ``docs/decomposed-export-contract.md``, section "Shader Graphs".
-``SIDECAR_FIELD``, ``GRAPH_DIR``, ``material_binding`` and
-``PALETTE_ENTRY_CHANNELS`` are the only places that know the shape.
+``SIDECAR_FIELD``, ``GRAPH_DIR``, ``material_binding``,
+``PALETTE_ENTRY_CHANNELS``, ``PALETTE_ENTRY_DECALS`` and ``palette_output``
+are the only places that know the shape.
 """
 
 from __future__ import annotations
@@ -43,6 +44,10 @@ SUPPORTED_LIGHTING_TYPES = ("standard",)
 REQUIRED_OUTPUTS = {"standard": ("albedo", "normal", "smoothness", "reflectance")}
 #: Palette buffer entry -> channel of the add-on's palette group.
 PALETTE_ENTRY_CHANNELS = {1: "primary", 2: "secondary", 3: "tertiary"}
+#: Palette buffer entry -> the stencil channel of its decal colour (part ``decal``).
+PALETTE_ENTRY_DECALS = {1: "red", 2: "green", 3: "blue"}
+#: Palette part -> output of the palette group, after the channel name. Not ``decal``.
+_PALETTE_OUTPUT_SUFFIX = {"diffuse": "", "specular": " SpecColor", "gloss": " Glossiness"}
 UV_ATTRIBUTES = ("uv", "uv2")
 #: The only ``view`` input with a defined source: the distance from the camera
 #: to the shaded point (a float, in metres).
@@ -96,12 +101,21 @@ def _is_number(value: Any) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
+def palette_output(entry: int, part: str) -> str:
+    """The output of the add-on's palette group that gives ``part`` of palette entry ``entry``."""
+    if part == "decal":
+        return f"Decal {PALETTE_ENTRY_DECALS[entry].title()}"
+    return PALETTE_ENTRY_CHANNELS[entry].title() + _PALETTE_OUTPUT_SUFFIX[part]
+
+
 def check_binding(graph: ShaderGraph, binding: MaterialBinding, palette_parts: dict[str, set[str]] | None) -> None:
     """Refuse the material when an input of the graph has no value.
 
     ``palette_parts``: for each channel of the material's palette, the parts
-    (``diffuse``, ``specular``, ``gloss``) that the package has a value for.
-    ``None``: the material has no palette."""
+    (``diffuse``, ``specular``, ``gloss``, ``decal``) that the package has a
+    value for. ``decal`` of a channel is the decal colour of the entry's
+    stencil channel (``PALETTE_ENTRY_DECALS``). ``None``: the material has no
+    palette."""
     if graph.variant_key != binding.variant_key:
         raise TranslationRefused(f"the graph file is for variant {graph.variant_key!r}, not {binding.variant_key!r}")
     if graph.lighting_type not in SUPPORTED_LIGHTING_TYPES:
@@ -129,7 +143,8 @@ def check_binding(graph: ShaderGraph, binding: MaterialBinding, palette_parts: d
             if palette_parts is None:
                 raise TranslationRefused("the shader reads the palette and the material has no palette")
             if item.part not in palette_parts.get(channel, ()):
-                raise TranslationRefused(f"the palette has no {channel} {item.part}: the package needs a new export")
+                part = f"decal {PALETTE_ENTRY_DECALS[item.entry]} colour" if item.part == "decal" else f"{channel} {item.part}"
+                raise TranslationRefused(f"the palette has no {part}: the package needs a new export")
 
 
 # -- plan ----------------------------------------------------------------------
