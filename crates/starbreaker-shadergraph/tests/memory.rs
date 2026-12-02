@@ -2,10 +2,11 @@
 //!
 //! One test for each rule: a local variable gives back what was stored, a
 //! store on one path becomes a select where the paths join, a loop counter in
-//! memory unrolls, a dynamic index into a local array reads and writes every
-//! element, and an output is memory too (two stores, a store of one part, a
-//! return inside a branch). A function call is refused: no shader in scope has
-//! one. Each test also runs the difference test against the interpreter.
+//! memory unrolls, an index into a local array is a constant, and an output is
+//! memory too (two stores, a store of one part, a return inside a branch).
+//! Refused, because no shader in scope has one: an index into a local array
+//! that is not a constant in range, and a function call. Each test also runs
+//! the difference test against the interpreter.
 
 mod common;
 
@@ -150,7 +151,8 @@ fn a_loop_with_its_counter_in_memory_is_unrolled() {
 }
 
 /// `a = {x, y, x * y}; a[index] = 5; color = pick < 3 ? a[pick] : 0.5;`
-fn local_array_module() -> Module {
+/// `index` and `pick` are the uniforms of those names, or the constants given.
+fn local_array_module(constants: Option<(u32, u32)>) -> Module {
     let mut s = Frag::new();
     let uv = s.input("uv", s.vec2);
     let index_in = s.variable("index", s.uint, StorageClass::Uniform);
@@ -167,10 +169,16 @@ fn local_array_module() -> Module {
     let xy = s.b.f_mul(s.float, None, x, y).unwrap();
     let whole = s.b.composite_construct(array_ty, None, [x, y, xy]).unwrap();
     s.store(a, whole);
-    let index = s.load(s.uint, index_in);
+    let index = match constants {
+        Some((index, _)) => s.u(index),
+        None => s.load(s.uint, index_in),
+    };
     let slot = s.b.access_chain(element, None, a, [index]).unwrap();
     s.store(slot, five);
-    let pick = s.load(s.uint, pick_in);
+    let pick = match constants {
+        Some((_, pick)) => s.u(pick),
+        None => s.load(s.uint, pick_in),
+    };
     let from = s.b.access_chain(element, None, a, [pick]).unwrap();
     let entry = s.load(s.float, from);
     let used = s.b.u_less_than(s.boolean, None, pick, three).unwrap();
@@ -181,19 +189,34 @@ fn local_array_module() -> Module {
 }
 
 #[test]
-fn a_dynamic_index_into_a_local_array_reads_and_writes_every_element() {
-    let m = local_array_module();
-    let t = translate(&m).unwrap();
-    // (index, pick, result, reads and writes out of range), with x = 2 and y = 3.
+fn a_constant_index_into_a_local_array_reads_and_writes_one_element() {
+    // (index, pick, result), with x = 2 and y = 3.
+    for (index, pick, want) in [(1, 1, 5.0f32), (1, 0, 2.0), (1, 2, 6.0), (2, 2, 5.0)] {
+        let m = local_array_module(Some((index, pick)));
+        let t = translate(&m).unwrap();
+        let mut inputs = Named(vec![("uv.x", 2.0), ("uv.y", 3.0)], vec![]);
+        assert_eq!(t.graph.evaluate(&t.roots(), &mut inputs)[0], want.to_bits(), "index {index}, pick {pick}");
+        assert_eq!(interpret(&m, &mut inputs).unwrap().outputs["color"], Value::F(want), "index {index}, pick {pick}");
+        assert_equal(&m);
+    }
+}
+
+#[test]
+fn an_index_into_a_local_array_that_is_not_a_constant_in_range_is_refused() {
+    let refused = |m: &Module| matches!(translate(m), Err(Error::Unsupported(why)) if why.contains("index into a local variable"));
+    let m = local_array_module(None);
+    assert!(refused(&m), "an index that is an input");
+    assert!(refused(&local_array_module(Some((7, 1)))), "a store out of range");
+    assert!(refused(&local_array_module(Some((1, 7)))), "a load out of range");
+    // The interpreter has no such limit. Out of range, a load gives zero and
+    // a store does nothing; it counts both. With x = 2 and y = 3:
     for (index, pick, want, out_of_range) in
         [(1, 1, 5.0f32, 0), (1, 0, 2.0, 0), (1, 2, 6.0, 0), (2, 2, 5.0, 0), (7, 2, 6.0, 1), (0, 7, 0.5, 1)]
     {
         let mut inputs = Named(vec![("uv.x", 2.0), ("uv.y", 3.0)], vec![("index", index), ("pick", pick)]);
-        assert_eq!(t.graph.evaluate(&t.roots(), &mut inputs)[0], want.to_bits(), "index {index}, pick {pick}");
         let run = interpret(&m, &mut inputs).unwrap();
         assert_eq!((&run.outputs["color"], run.out_of_range), (&Value::F(want), out_of_range), "index {index}, pick {pick}");
     }
-    assert_equal(&m);
 }
 
 /// `if (x < 0.5) color = y * 2; else color = y + 1;` with no phi.

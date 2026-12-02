@@ -18,7 +18,7 @@ use starbreaker_shadergraph::difftest::{RandomInputs, check};
 use starbreaker_shadergraph::graph::{Inputs, Kind, Op, TexRead};
 use starbreaker_shadergraph::interp::interpret;
 use starbreaker_shadergraph::value::Value;
-use starbreaker_shadergraph::{Module, Translation, translate};
+use starbreaker_shadergraph::{Error, Module, Translation, translate};
 
 /// The graph and the interpreter agree on 64 seeds, exactly.
 fn assert_equal(m: &Module) {
@@ -267,18 +267,30 @@ fn the_size_of_a_texture_is_a_named_integer_input() {
 }
 
 #[test]
-fn the_size_at_a_detail_level_is_halved_for_each_level_and_is_at_least_one() {
-    let m = size_module(false, false);
+fn the_size_of_a_texture_array_has_the_layer_count_last() {
+    let m = size_module(true, true);
     assert_equal(&m);
+    let mut inputs = Named(vec![], vec![("size(Base).x", 64), ("size(Base).y", 32), ("size(Base).z", 6)]);
+    assert_output(&m, &mut inputs, "size", &[64, 32, 6]);
+}
+
+/// No shader in scope asks for the size at another level than the constant 0.
+#[test]
+fn the_size_at_a_detail_level_that_is_not_the_constant_0_is_refused() {
+    let m = size_module(false, false);
+    assert!(matches!(translate(&m), Err(Error::Unsupported(why)) if why.contains("detail level")));
+    // The interpreter has no such limit: each level halves the size, to at least 1.
+    let size_at = |m: &Module, level: u32| {
+        let values = vec![("size(Base).x", 64), ("size(Base).y", 32), ("size(Base).z", 6), ("level", level)];
+        let mut flat = Vec::new();
+        interpret(m, &mut Named(vec![], values)).unwrap().outputs["size"].flatten(&mut flat);
+        flat
+    };
     for (level, want) in [(0, [64, 32]), (2, [16, 8]), (5, [2, 1]), (9, [1, 1])] {
-        let mut inputs = Named(vec![], vec![("size(Base).x", 64), ("size(Base).y", 32), ("level", level)]);
-        assert_output(&m, &mut inputs, "size", &want);
+        assert_eq!(size_at(&m, level), want, "level {level}");
     }
     // The number of layers of a texture array does not change with the level.
-    let m = size_module(true, false);
-    assert_equal(&m);
-    let mut inputs = Named(vec![], vec![("size(Base).x", 64), ("size(Base).y", 32), ("size(Base).z", 6), ("level", 2)]);
-    assert_output(&m, &mut inputs, "size", &[16, 8, 6]);
+    assert_eq!(size_at(&size_module(true, false), 2), [16, 8, 6]);
 }
 
 #[test]
