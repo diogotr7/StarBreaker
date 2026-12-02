@@ -403,7 +403,12 @@ impl ShaderGraphs {
             })
             .map_err(|e| e.to_string())?;
             let value = serde_json::to_value(&graph).map_err(|e| e.to_string())?;
-            crate::decomposed::insert_json_file(files, path, value);
+            let written = crate::decomposed::insert_json_file(files, path.clone(), value);
+            if written != path {
+                // The export keeps two different files of one path apart.
+                // For a graph that is a defect: the key must give the content.
+                return Err(format!("two different graphs have the variant key {variant_key}"));
+            }
             self.report.graphs_translated += 1;
         }
         for image in read.keys() {
