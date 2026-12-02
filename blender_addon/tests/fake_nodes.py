@@ -92,10 +92,17 @@ class Link:
         return self.to_socket.node
 
 
+class _Location(tuple):
+    """A node location: a pair with the ``x`` and ``y`` of Blender's vector."""
+
+    x = property(lambda self: self[0])
+    y = property(lambda self: self[1])
+
+
 class Node:
     def __init__(self, tree: "Tree", bl_idname: str, name: str) -> None:
         self.tree, self.bl_idname, self.name = tree, bl_idname, name
-        self.label, self.location, self.width = "", (0.0, 0.0), 140.0
+        self.label, self.location, self.width = "", _Location((0.0, 0.0)), 140.0
         self.image = None
         self._node_tree: Tree | None = None
         inputs, outputs = _SPECS[bl_idname]

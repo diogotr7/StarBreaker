@@ -324,8 +324,13 @@ valid graph. Code: `blender_addon/starbreaker_addon/runtime/shader_graph_plan.py
   `standard` exists. It needs `albedo`, `normal`, `smoothness` and
   `reflectance`.
 - **Values.** A `parameter` or `packed_field` value is set on the input of
-  the group node. A `palette_entry` is a link from the palette group of the
+  the group node, except `Instance Wear`: it gets the value of the scene's
+  wear slider at build time. A slider change needs "Refresh Materials", as for
+  the hand-made shader. A `palette_entry` is a link from the palette group of the
   package (`StarBreaker Palette ...`), so a palette change needs no rebuild.
+- **Material settings.** The blend mode, the shadow mode, the backface
+  setting and the shadowless wrapper come from the same template plan and the
+  same code as in the hand-made builders.
 - **Fallback.** The add-on's hand-made shader builds the material when the
   material has no graph, the graph file is refused, an input has no value or
   no file, the graph has a `view` input, the lighting type has no group, or

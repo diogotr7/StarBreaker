@@ -5,6 +5,9 @@ The exporter translates a compiled shader to a shader graph
 graph of its variant: shared node groups (``graph_emit.py``), the textures and
 values of the material in its own tree, the palette group, then
 ``SB To Principled <type>`` (``to_principled.py``) and the Material Output.
+The scene's wear slider gives the ``Instance Wear`` input. The blend mode, the
+shadow mode, the backface setting and the shadowless wrapper come from the
+template plan, through the code of the hand-made builders.
 
 ``_build_translated_material`` is the entry: ``_build_managed_material`` calls
 it before the hand-made builders, so the import, the material refresh and the
@@ -52,6 +55,9 @@ from .to_principled import TO_PRINCIPLED_INPUTS, ensure_to_principled_group
 
 #: Palette part -> output socket of the palette group, after the channel name.
 _PALETTE_SOCKET_SUFFIX = {"diffuse": "", "specular": " SpecColor", "gloss": " Glossiness"}
+#: The exporter's binding table gives the instance wear this name, the hand-made wear group
+#: uses the same name, and the add-on controls it after import with the scene's wear slider.
+INSTANCE_WEAR_INPUT = "Instance Wear"
 NO_GRAPH_REASON = "the package has no graph for this material"
 
 
@@ -167,17 +173,17 @@ class TranslatedMixin:
         return self._load_image_for_color_space(path, is_color=source.encoding == "srgb", stored_values=True)
 
     def _build_translated_material(
-        self, material: bpy.types.Material, submaterial: SubmaterialRecord, palette: PaletteRecord | None
+        self, material: bpy.types.Material, submaterial: SubmaterialRecord, palette: PaletteRecord | None, plan: Any
     ) -> bool:
         translation = self._translation_for(material.name, submaterial, palette)
         if translation is None:
             return False
-        plan, binding, files = translation.plan, translation.binding, translation.files
-        graph = plan.graph
+        graph_plan, binding, files = translation.plan, translation.binding, translation.files
+        graph = graph_plan.graph
         groups = self._translated_state()["groups"]
         if graph.variant_key not in groups:
             groups[graph.variant_key] = ensure_graph_groups(
-                plan, lambda source: self._translated_image(files[source.name], source)
+                graph_plan, lambda source: self._translated_image(files[source.name], source)
             )
 
         tree = material.node_tree
@@ -189,7 +195,7 @@ class TranslatedMixin:
             node.node_tree = group
             stage_nodes.append(node)
         sample_nodes = {}
-        for sample in plan.samples:
+        for sample in graph_plan.samples:
             node = nodes.new("ShaderNodeTexImage")
             node.extension = "REPEAT"
             node.image = self._translated_image(files[sample.op.texture], data_input(graph, sample.op.texture))
@@ -211,6 +217,8 @@ class TranslatedMixin:
                 item = data_input(graph, source.value)
                 if item.input_class == "palette_entry":
                     links.new(palette_socket(item), socket)
+                elif item.name == INSTANCE_WEAR_INPUT and item.input_class in ("parameter", "packed_field"):
+                    set_socket_value(socket, self._wear_strength(), value_type)
                 else:
                     set_socket_value(socket, binding.values[item.name], value_type)
             elif source.kind == "sample":
@@ -223,18 +231,19 @@ class TranslatedMixin:
                     uv_nodes[source.value].uv_map = UV_LAYERS[source.value]
                 links.new(uv_nodes[source.value].outputs[0], socket)
 
-        for node, stage in zip(stage_nodes, plan.stages):
+        for node, stage in zip(stage_nodes, graph_plan.stages):
             for index, socket in enumerate(stage.inputs):
                 connect(socket.source, node.inputs[index], socket.value_type)
-        for sample in plan.samples:
+        for sample in graph_plan.samples:
             connect(sample.uv, sample_nodes[sample.op.id].inputs[0], VECTOR)
         lighting = nodes.new("ShaderNodeGroup")
         lighting.node_tree = ensure_to_principled_group(graph.lighting_type)
-        for name, source in plan.outputs.items():
+        for name, source in graph_plan.outputs.items():
             connect(source, lighting.inputs[TO_PRINCIPLED_INPUTS[name]], SURFACE_OUTPUTS[name])
         output = nodes.new("ShaderNodeOutputMaterial")
-        links.new(lighting.outputs[0], output.inputs[0])
+        self._wire_surface_shader_to_output(nodes, links, lighting.outputs[0], output, plan, submaterial)
         arrange(tree)
+        self._configure_material(material, blend_method=plan.blend_method, shadow_method=plan.shadow_method)
         return True
 
     # -- report ----------------------------------------------------------------
