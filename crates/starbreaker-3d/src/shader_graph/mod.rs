@@ -31,23 +31,26 @@ pub(crate) mod values;
 #[cfg(test)]
 mod tests;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use starbreaker_dds::{DdsFile, DxgiFormat, resolve_format};
 use starbreaker_p4k::MappedP4k;
+use starbreaker_shadergraph::bind::{Sources, bindings};
 use starbreaker_shadergraph::binding::{MeshSource, Table, TableBinding, tables};
-use starbreaker_shadergraph::emit::{Channel, Emit, TRANSLATOR_VERSION, TextureInput, emit};
 use starbreaker_shadergraph::graph::{Graph, NodeId, Op};
-use starbreaker_shadergraph::tidy::surface::{Targets, decode, lighting_models};
+use starbreaker_shadergraph::reads::{Channel, TextureInput, plain_reads};
+use starbreaker_shadergraph::tidy::check::check;
+use starbreaker_shadergraph::tidy::surface::{Form, Targets, lighting_models, standard};
+use starbreaker_shadergraph::tidy::{Meta, TRANSLATOR_VERSION, tidy};
 use starbreaker_shadergraph::variant::{VARIANT_VERSION, Variant, specialize};
-use starbreaker_shadergraph::{CONTRACT_VERSION, Encoding, InputClass, Module, translate};
+use starbreaker_shadergraph::{CONTRACT_VERSION, Encoding, InputClass, Module, OpKind, Source, translate};
 
 use crate::decomposed::OutputFiles;
 use crate::mtl::{MtlFile, ShaderFamily, SubMaterial};
 use crate::pipeline::{P4kSiblingReader, datacore_path_to_p4k};
-use record::{Index, IndexEntry, Report, input_values, request_hash};
+use record::{GraphStats, Index, IndexEntry, Report, input_values, request_hash};
 use textures::{DdsInfo, material_textures, volume_atlas};
 
 /// The directory of the graph files and of the index, from the export root.
@@ -121,11 +124,17 @@ pub struct ShaderGraphs {
     report: Report,
     formats: HashMap<String, Option<DdsInfo>>,
     engine: HashMap<String, Result<EngineTexture, String>>,
-    /// Width and height of each engine texture, by its name in the shader.
-    engine_sizes: HashMap<String, [u32; 2]>,
     /// The time that the shader graphs took in this export.
     elapsed: std::time::Duration,
 }
+
+/// How each new graph file is proven: [`check`] computes it and the scalar
+/// graph on this number of pseudo-random inputs. A value passes when its
+/// relative error is at most the tolerance: a quarter of the step of an 8-bit
+/// render target. (The tidy pass folds chains of constant multiply and add
+/// into one node, and that changes the rounding.)
+const CHECK_TRIALS: u64 = 40;
+const CHECK_TOLERANCE: f32 = 1e-3;
 
 /// The stack that the translator gets: it recurses one time for each nested
 /// construct of the shader.
@@ -192,7 +201,6 @@ impl ShaderGraphs {
             report: Report::default(),
             formats: HashMap::new(),
             engine: HashMap::new(),
-            engine_sizes: HashMap::new(),
             elapsed: start.elapsed(),
         })
         .inspect(|graphs: &ShaderGraphs| log::debug!("shader graphs: shader cache open in {:.2}s", graphs.elapsed.as_secs_f32()))
@@ -336,7 +344,6 @@ impl ShaderGraphs {
         let assumed: Vec<String> =
             textures.constants.keys().filter(|image| variant.constant_textures.contains_key(*image)).cloned().collect();
         let targets = Targets::from_roots(&variant.roots).map_err(|e| e.to_string())?;
-        let surface = decode(&mut variant.graph, &targets);
         let table = &tables[table];
         // The shader can select the lighting model for each pixel. All the
         // models that it can write must have one lighting type.
@@ -350,16 +357,18 @@ impl ShaderGraphs {
         let [lighting_type] = types[..] else {
             return Err(format!("the lighting models {models:?} have more than one lighting type"));
         };
+        // The surface values before the G-buffer encode, where that is proven.
+        let (surface, forms) = standard(&mut variant.graph, &targets);
 
-        // The textures that the graph reads, with the sampler of each read.
-        let mut read: BTreeMap<String, bool> = BTreeMap::new();
+        // The textures that the graph reads.
+        let mut read: BTreeSet<String> = BTreeSet::new();
         for n in variant.graph.live(&surface.roots()) {
             if let Op::Tex(tex) = &variant.graph.node(n).op {
-                *read.entry(tex.image.clone()).or_default() |= table.clamp_samplers.contains(&tex.sampler);
+                read.insert(tex.image.clone());
             }
         }
         let engine: Vec<(String, String)> = read
-            .keys()
+            .iter()
             .filter(|image| !textures.inputs.contains_key(*image))
             .filter_map(|image| Some((image.clone(), table.engine_textures.get(image)?.clone())))
             .collect();
@@ -370,58 +379,68 @@ impl ShaderGraphs {
                 class: InputClass::EngineTexture,
                 encoding: t.encoding,
                 channels: [Channel::Color(0), Channel::Color(1), Channel::Color(2), Channel::Alpha],
-                clamp: None,
+                // An engine texture is one image for all materials: half a pixel.
+                margin: [0.5 / t.size[0] as f32, 0.5 / t.size[1] as f32],
                 volume: t.depth.map(|depth| [t.size[0], t.size[1], depth]),
+                layer: None,
             };
             textures.inputs.insert(image.clone(), input);
-            textures.paths.insert(image.clone(), t.path.clone());
-            self.engine_sizes.insert(image, t.size);
+            textures.paths.insert(image, t.path.clone());
         }
-        textures.inputs.retain(|image, _| read.contains_key(image));
-        for (image, input) in &mut textures.inputs {
-            if read[image] && input.volume.is_none() {
-                // Half a pixel for an engine texture. The images of a material
-                // texture differ in size between materials of one variant, so
-                // the shared graph keeps the coordinate in 0 to 1 only.
-                input.clamp = Some(match self.engine_sizes.get(image) {
-                    Some([width, height]) => [0.5 / *width as f32, 0.5 / *height as f32],
-                    None => [0.0, 0.0],
-                });
-            }
-        }
+        textures.inputs.retain(|image, _| read.contains(image));
+        // Each read as plain 2-D reads of the exported image, then the inputs.
+        let (graph, roots) = plain_reads(&variant.graph, &surface.roots(), &textures.inputs, &table.clamp_samplers)
+            .map_err(|e| e.to_string())?;
+        let surface = surface.with_roots(&roots).map_err(|e| e.to_string())?;
         let mesh = self.mesh.get(spirv_hash).cloned().unwrap_or_default();
+        let sources =
+            Sources { live: &variant.live, mesh: &mesh, view_prefixes: &table.view_prefixes, textures: &textures.inputs };
+        let inputs = bindings(&graph, &roots, &sources).map_err(|e| e.to_string())?;
         let context =
             format!("{spirv_hash} {TRANSLATOR_VERSION} {lighting_type:?} {mesh:?} {:?} {table:?}", textures.inputs);
         let variant_key = variant.key(&context);
         let path = graph_path(&variant_key);
         if !self.exists(files, &path) {
-            let graph = emit(&Emit {
-                family: &table.family,
-                variant_key: &variant_key,
-                spirv_hash,
-                variant: &variant,
-                surface: &surface,
-                mesh: &mesh,
-                textures: &textures.inputs,
-                view_prefixes: &table.view_prefixes,
+            let meta = Meta {
+                source: Source { spirv_hash: spirv_hash.to_owned(), translator_version: TRANSLATOR_VERSION.to_owned() },
+                family: table.family.clone(),
+                variant_key: variant_key.clone(),
                 lighting_type,
-            })
-            .map_err(|e| e.to_string())?;
-            let value = serde_json::to_value(&graph).map_err(|e| e.to_string())?;
+            };
+            let tidy_graph = tidy(&graph, &surface, &inputs, &meta).map_err(|e| e.to_string())?;
+            // No file for a graph that does not give the numbers of the shader.
+            let proof =
+                check(&graph, &surface, &inputs, &tidy_graph, CHECK_TRIALS, CHECK_TOLERANCE).map_err(|e| e.to_string())?;
+            if let Some(difference) = proof.mismatches.first() {
+                return Err(format!("the tidy graph is not equal to the scalar graph: {difference}"));
+            }
+            let stats = GraphStats {
+                scalar_nodes: proof.scalar_nodes,
+                tidy_nodes: proof.tidy_nodes,
+                regions: tidy_graph.regions.len(),
+                texture_reads: tidy_graph.ops.iter().filter(|op| op.op == OpKind::Sample).count(),
+                volume_textures: textures.inputs.values().filter(|t| t.volume.is_some()).count(),
+                inputs: tidy_graph.inputs.len(),
+                before_encode: [forms.albedo, forms.normal, forms.reflectance].map(|form| form == Form::BeforeEncode),
+                compared: proof.compared,
+                set_aside: proof.set_aside,
+                worst_error: proof.worst_error,
+            };
+            let value = serde_json::to_value(&tidy_graph).map_err(|e| e.to_string())?;
             let written = crate::decomposed::insert_json_file(files, path.clone(), value);
             if written != path {
                 // The export keeps two different files of one path apart.
                 // For a graph that is a defect: the key must give the content.
                 return Err(format!("two different graphs have the variant key {variant_key}"));
             }
-            self.report.graphs_translated += 1;
+            self.report.graph(&table.family, &variant_key, stats);
         }
-        for image in read.keys() {
+        for image in &read {
             if !textures.paths.contains_key(image) {
                 return Err(format!("texture without a file: {image}"));
             }
         }
-        let paths: BTreeMap<&String, &String> = textures.paths.iter().filter(|(image, _)| read.contains_key(*image)).collect();
+        let paths: BTreeMap<&String, &String> = textures.paths.iter().filter(|(image, _)| read.contains(*image)).collect();
         let graph = serde_json::json!({
             "variant_key": variant_key,
             "values": input_values(&variant.live),
