@@ -306,6 +306,24 @@ fn a_vertex_component_becomes_a_mesh_source() {
     assert_eq!(table.mesh_source(&derived(&["in.var.TANGENT"])), None);
 }
 
+#[test]
+fn the_distance_from_the_camera_is_a_mesh_source_that_stays_a_leaf() {
+    use starbreaker_shadergraph::vertex::Component;
+    let table = demo();
+    assert_eq!(table.mesh_source(&Component::ViewDistance), Some(MeshSource::ViewDistance));
+    let source: MeshSource = serde_json::from_str(r#"{"view": "distance"}"#).unwrap();
+    assert_eq!(source, MeshSource::ViewDistance);
+    assert!(serde_json::from_str::<MeshSource>(r#"{"view": "depth"}"#).is_err());
+    assert!(serde_json::from_str::<MeshSource>(r#"{"view": "distance", "component": 0}"#).is_err());
+    // The value is not known at export: the leaf stays an input of the graph.
+    let mut m = material();
+    m.mesh.insert("in.TEXCOORD9".to_owned(), MeshSource::ViewDistance);
+    let b = TableBinding::new(&table, &m);
+    assert!(b.external("in.TEXCOORD9"));
+    assert_eq!(b.constant("in.TEXCOORD9"), None);
+    assert_eq!(b.value(Kind::F, "in.TEXCOORD9"), None);
+}
+
 /// The game fills some shader values from attributes of the material itself.
 #[test]
 fn a_material_attribute_fills_its_leaf() {

@@ -182,6 +182,8 @@ class TranslatedCase(unittest.TestCase):
         for item in graph.inputs:
             if item.attribute:
                 inputs[item.name] = attributes[item.attribute]
+            if item.input_class == "view":
+                inputs[item.name] = context.view_distance
             if item.input_class == "palette_entry":
                 channel = planning.PALETTE_ENTRY_CHANNELS[item.entry].title()
                 inputs[item.name] = PALETTE[channel + {"diffuse": "", "specular": " SpecColor", "gloss": " Glossiness"}[item.part]]
@@ -223,6 +225,9 @@ class SameValuesTests(TranslatedCase):
             with self.subTest(backfacing=backfacing):
                 fake_nodes.install(self)
                 self.assert_same_as_graph(samples.attributes(), {}, fake_nodes.FakeContext(backfacing=backfacing))
+
+    def test_the_distance_from_the_camera_is_the_view_distance_of_the_camera_data(self) -> None:
+        self.assert_same_as_graph(samples.view_distance(), {"Fade": 0.1}, fake_nodes.FakeContext(view_distance=3.5))
 
     def test_chained_texture_reads(self) -> None:
         for steps in (1, 3):
@@ -318,6 +323,15 @@ class BindingTests(unittest.TestCase):
         for document, binding, parts, text in cases:
             with self.subTest(text=text):
                 self.assertIn(text, self.refusal(document, binding, parts))
+
+    def test_the_view_distance_is_the_only_view_input_with_a_source(self) -> None:
+        distance = {"name": "view_distance", "class": "view", "type": "float"}
+        planning.check_binding(shader_graph.parse_graph(samples.document("distance", [distance], [], {})),
+                               planning.material_binding({planning.SIDECAR_FIELD: {"variant_key": "distance"}}), None)
+        as_vector = samples.document("distance-vector", [{**distance, "type": "vector"}], [], {})
+        self.assertIn("view input `view_distance`", self.refusal(as_vector, {"variant_key": "distance-vector"}))
+        other = samples.document("depth", [{"name": "view_depth", "class": "view", "type": "float"}], [], {})
+        self.assertIn("view input `view_depth`", self.refusal(other, {"variant_key": "depth"}))
 
     def test_a_gloss_that_is_not_a_fraction_is_not_a_part_of_the_palette(self) -> None:
         # The DataCore byte of an older exporter: the palette group has no value for it.

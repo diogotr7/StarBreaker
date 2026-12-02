@@ -227,6 +227,7 @@ def main(result_path: str) -> None:
         (samples.attributes(), {}, True, None, NEAR),
         (samples.attributes(), {}, False, None, NEAR),
         (samples.parallax(2), {"Tiling": 2.0, "Depth": 0.3}, True, None, EXACT),
+        (samples.view_distance(), {"Fade": 0.1}, True, None, NEAR),
         (full, {"Test Amount": 0.4, "Test Field": [0.2, 0.5, 0.9]}, True, None, NEAR),
     ]
     rows = []
@@ -264,6 +265,8 @@ def main(result_path: str) -> None:
         for item in graph.inputs:
             if item.attribute:
                 inputs[item.name] = attributes[item.attribute]
+            if item.input_class == "view":  # the camera looks straight at the point
+                inputs[item.name] = CAMERA_DISTANCE
             if item.input_class == "palette_entry":
                 channel = planning.PALETTE_ENTRY_CHANNELS[item.entry].title()
                 inputs[item.name] = PALETTE[channel + {"diffuse": "", "specular": " SpecColor", "gloss": " Glossiness"}[item.part]]

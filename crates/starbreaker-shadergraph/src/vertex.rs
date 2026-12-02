@@ -380,3 +380,21 @@ pub fn bind(pixel: &Module, layouts: &[&VertexLayout]) -> Result<BTreeMap<String
     }
     Ok(binding)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_probe_distances_are_different_and_equal_to_no_other_probe_value() {
+        let probes = probes();
+        let lengths: Vec<f32> = probes.iter().map(|p| p.position.iter().map(|x| x * x).sum::<f32>().sqrt()).collect();
+        for (i, a) in lengths.iter().enumerate() {
+            for b in &lengths[i + 1..] {
+                assert!((a - b).abs() >= TOLERANCE, "two probes have the same distance: {lengths:?}");
+            }
+        }
+        // Only one probe value is equal to the distances on all probes.
+        assert_eq!(name(&lengths, &probes), Some(Component::ViewDistance));
+    }
+}
