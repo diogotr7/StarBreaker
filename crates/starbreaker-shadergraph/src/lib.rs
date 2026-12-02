@@ -53,6 +53,7 @@
 //! - [`variant`]: the graph of one material: structural values as constants,
 //!   live inputs, and the variant key that materials share.
 
+pub mod bind;
 pub mod binding;
 mod contract;
 pub mod difftest;
@@ -65,6 +66,7 @@ pub mod interp;
 mod library;
 mod memory;
 pub mod module;
+pub mod reads;
 pub mod tidy;
 pub mod translate;
 mod validate;
