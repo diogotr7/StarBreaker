@@ -325,8 +325,9 @@ valid graph. Code: `blender_addon/starbreaker_addon/runtime/shader_graph_plan.py
   `reflectance`.
 - **Values.** A `parameter` or `packed_field` value is set on the input of
   the group node, except `Instance Wear`: it gets the value of the scene's
-  wear slider at build time. A slider change needs "Refresh Materials", as for
-  the hand-made shader. A `palette_entry` is a link from the palette group of the
+  wear slider when the material is built (import, or a paint that builds the
+  materials again), as for the hand-made shader. "Refresh Materials" keeps a
+  material that is built, so it does not read the slider again. A `palette_entry` is a link from the palette group of the
   package (`StarBreaker Palette ...`), so a palette change needs no rebuild.
 - **Material settings.** The blend mode, the shadow mode, the backface
   setting and the shadowless wrapper come from the same template plan and the
