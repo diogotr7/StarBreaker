@@ -16,11 +16,11 @@ record in ``*.materials.json``; ``check_binding`` refuses a material that has
 no value for an input. ``TranslationRefused.reason`` goes into the import
 report, and the hand port builds that material.
 
-PROVISIONAL: contract v1 does not define the record fields
-(``docs/shader-graph-contract.md``, "Not in version 1"). The exporter step
-that writes them defines them; ``SIDECAR_FIELD``, ``GRAPH_DIR``,
-``material_binding`` and ``PALETTE_ENTRY_CHANNELS`` are the only places that
-know the shape.
+The record fields are in ``docs/shader-graph-contract.md``, section "The
+add-on's emitter", and the exporter's side is in
+``docs/decomposed-export-contract.md``, section "Shader Graphs".
+``SIDECAR_FIELD``, ``GRAPH_DIR``, ``material_binding`` and
+``PALETTE_ENTRY_CHANNELS`` are the only places that know the shape.
 """
 
 from __future__ import annotations
