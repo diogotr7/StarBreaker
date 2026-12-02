@@ -188,6 +188,21 @@ it writes no graph for that variant.
   correct for numbers only: with a "not a number" operand `compare` is 0, and
   the form gives 1 where the shader gives 0.
 
+Blender semantics, where the shader's result is not a finite number:
+
+- Three node results are 0 where IEEE arithmetic gives "not a number" or an
+  infinity: `div(x, 0)` (also `div(0, 0)`), `sqrt` of a negative, and `pow`
+  of a negative base with an exponent that is not an integer. The compiled
+  shader gives "not a number" or an infinity there. The graph has the result
+  of the node, not of the shader.
+- The translator can thus write `0 / x` as the constant 0, and `0 * x` as the
+  constant 0. That is the result of the Blender node for each finite `x`,
+  and for `x` = 0. It is not the IEEE result: `0 / 0` and `0 * infinity` are
+  "not a number" in the shader. Today the translator does this for `0 * x`
+  only (`Graph::op` in `crates/starbreaker-shadergraph/src/graph.rs`).
+- A check of a graph against the shader must not count a pixel where the
+  shader has such a value (`tidy/check.rs` sets the trial aside).
+
 `sample`:
 
 - `uv` is in the game's convention (V goes down), as the `uv` mesh attribute.
