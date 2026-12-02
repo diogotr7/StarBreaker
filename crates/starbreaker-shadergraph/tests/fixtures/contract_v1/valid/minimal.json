@@ -1,0 +1,20 @@
+{
+ "contract_version": 1,
+ "source": {
+  "spirv_hash": "synthetic-0000",
+  "translator_version": "synthetic"
+ },
+ "family": "Synthetic",
+ "variant_key": "minimal",
+ "inputs": [],
+ "regions": [],
+ "ops": [],
+ "outputs": {
+  "lighting_type": "unlit",
+  "emission": [
+   1.0,
+   0.0,
+   0.5
+  ]
+ }
+}
