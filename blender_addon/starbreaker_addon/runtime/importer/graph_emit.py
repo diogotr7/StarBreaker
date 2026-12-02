@@ -94,7 +94,10 @@ def ensure_graph_groups(plan: GraphPlan, load_image: ImageLoader) -> list[Any]:
         for in_out, sockets in (("INPUT", sockets_in), ("OUTPUT", sockets_out)):
             for socket_name, value_type in sockets:
                 tree.interface.new_socket(name=socket_name, in_out=in_out, socket_type=SOCKET_TYPES[value_type])
-        fill(_Body(tree, inputs, region_trees, load_image))
+        body = _Body(tree, inputs, region_trees, load_image)
+        fill(body)
+        for socket in body.group_input.outputs:  # show only the sockets in use
+            socket.hide = not socket.is_linked
         arrange(tree)
         tree[PROP_VARIANT_KEY] = graph.variant_key
         tree[PROP_EMITTER_VERSION] = EMITTER_VERSION
