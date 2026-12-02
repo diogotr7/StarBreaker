@@ -91,7 +91,7 @@ class TranslatedMixin:
     def _translated_state(self) -> dict[str, Any]:
         state = getattr(self, "_translated_state_store", None)
         if state is None:
-            state = {"plans": {}, "groups": {}, "decisions": {}, "report": {}}
+            state = {"plans": {}, "groups": {}, "decisions": {}, "report": {}, "images": {}, "files": {}}
             self._translated_state_store = state
         return state
 
@@ -142,10 +142,13 @@ class TranslatedMixin:
                 check_binding(plan.graph, binding, _palette_parts(palette))
                 files = {}
                 for name, relative in binding.textures.items():
-                    resolved = self.package.resolve_path(relative)
-                    if resolved is None or not resolved.is_file():
+                    # Many materials name the same file: one look at the disk for each.
+                    if relative not in state["files"]:
+                        resolved = self.package.resolve_path(relative)
+                        state["files"][relative] = str(resolved) if resolved is not None and resolved.is_file() else None
+                    if state["files"][relative] is None:
                         raise TranslationRefused(f"texture file `{relative}` is not in the export")
-                    files[name] = str(resolved)
+                    files[name] = state["files"][relative]
                 state["decisions"][decision_key] = (submaterial, _Translation(plan, binding, files))
             except TranslationRefused as refused:
                 state["decisions"][decision_key] = (submaterial, refused)
@@ -179,7 +182,12 @@ class TranslatedMixin:
         # mode Blender multiplies the colour by the alpha when it loads an 8-bit file, and
         # a texel with alpha 0 has no colour. The hand-made builders use other alpha modes
         # on their images, so a translated material has its own image of the file.
-        return self._load_image_for_color_space(path, is_color=source.encoding == "srgb", stored_values=True)
+        # One search of the images of the file for each image of this run.
+        images = self._translated_state()["images"]
+        key = (path, source.encoding == "srgb")
+        if key not in images:
+            images[key] = self._load_image_for_color_space(path, is_color=key[1], stored_values=True)
+        return images[key]
 
     def _build_translated_material(
         self, material: bpy.types.Material, submaterial: SubmaterialRecord, palette: PaletteRecord | None, plan: Any
