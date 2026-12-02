@@ -44,9 +44,6 @@ impl Interp<'_> {
     pub(super) fn fetch(&mut self, ins: &Inst) -> Result<Value, Error> {
         let a = &ins.args;
         let image = self.image(a[0])?;
-        if self.m.scalar_kind(ins.ty)? != Kind::F {
-            return unsupported("texel fetch from an integer texture");
-        }
         let at: Vec<u32> = match self.value(a[1])? {
             Value::U(x) => vec![x],
             v => parts(&v)?.iter().map(uint).collect::<Result<_, _>>()?,
@@ -60,7 +57,15 @@ impl Interp<'_> {
         // The texture gets the position and the level as numbers.
         let coords: Vec<f32> = at.iter().map(|&x| x as i32 as f32).collect();
         let read = TexRead { image, sampler: String::new(), mode: TexMode::Fetch, coords: coords.len() as u8 };
-        Ok(vector(self.inputs.texture(&read, &coords, Some(level as i32 as f32))))
+        let texel = self.inputs.texture(&read, &coords, Some(level as i32 as f32));
+        // The test texture holds numbers. A texture of integers gives them
+        // rounded toward zero, as a conversion instruction does.
+        Ok(match self.m.ty(self.m.vector_elem(ins.ty)?)? {
+            Type::Float { .. } => vector(texel),
+            Type::Int { signed: true, .. } => Value::Agg(texel.iter().map(|c| Value::U(c.trunc() as i32 as u32)).collect()),
+            Type::Int { signed: false, .. } => Value::Agg(texel.iter().map(|c| Value::U(c.trunc() as u32)).collect()),
+            t => return unsupported(format!("texel fetch of {t:?}")),
+        })
     }
 
     /// `OpImageQuerySizeLod`. The size at level 0 is an input. Each further

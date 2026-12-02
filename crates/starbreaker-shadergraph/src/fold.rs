@@ -14,6 +14,7 @@ use crate::graph::Kind;
 pub enum ScalarOp {
     Add, Sub, Mul, Div, FRem, Neg, Abs, Min, Max, Sqrt, Pow, Floor, Fract, Sin, Cos, Exp, Exp2, Log, Log2, Sign,
     Mix, Clamp, SmoothStep, Fma,
+    /// Float comparisons. All are ordered: false when an operand is NaN.
     FLt, FGt, FLe, FGe, FEq, FNe,
     LAnd, LOr, LNot,
     IAdd, ISub, IMul, SDiv, SRem, UMod, INeg, Shr, Shl, Sar, BAnd, BOr,
@@ -102,7 +103,8 @@ impl ScalarOp {
             FLe => b(f(a[0]) <= f(a[1])),
             FGe => b(f(a[0]) >= f(a[1])),
             FEq => b(f(a[0]) == f(a[1])),
-            FNe => b(f(a[0]) != f(a[1])),
+            // Ordered, as the other comparisons: false when an operand is NaN.
+            FNe => b(f(a[0]) < f(a[1]) || f(a[0]) > f(a[1])),
             LAnd => b(a[0] != 0 && a[1] != 0),
             LOr => b(a[0] != 0 || a[1] != 0),
             LNot => b(a[0] == 0),

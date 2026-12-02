@@ -397,6 +397,14 @@ impl Module {
         }
     }
 
+    /// The component type of vector type `id`, or `id` itself for a scalar.
+    pub fn vector_elem(&self, id: u32) -> Result<u32, Error> {
+        match self.ty(id)? {
+            Type::Vector { elem, .. } => Ok(*elem),
+            _ => Ok(id),
+        }
+    }
+
     /// The scalar kinds of a value of type `id`, in flat order (vector
     /// components, matrix columns, array elements, struct members).
     pub fn flat_kinds(&self, id: u32) -> Result<Vec<Kind>, Error> {

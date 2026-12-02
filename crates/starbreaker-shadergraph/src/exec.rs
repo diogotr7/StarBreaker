@@ -42,8 +42,7 @@ fn binary(op: SpvOp) -> Option<ScalarOp> {
         SpvOp::FOrdLessThanEqual => FLe,
         SpvOp::FOrdGreaterThanEqual => FGe,
         SpvOp::FOrdEqual => FEq,
-        // The ordered form differs only when an operand is NaN.
-        SpvOp::FOrdNotEqual | SpvOp::FUnordNotEqual => FNe,
+        SpvOp::FOrdNotEqual => FNe,
         SpvOp::IEqual => IEq,
         SpvOp::INotEqual => INe,
         SpvOp::ULessThan => ULt,
@@ -253,6 +252,11 @@ impl Translator<'_> {
             op if unary(op).is_some() => {
                 let v = [self.scalars(env, a[0])?];
                 self.map(unary(op).unwrap_or(ScalarOp::Neg), &v)?
+            }
+            // Unordered not-equal is true for a NaN: it is "not (ordered) equal".
+            SpvOp::FUnordNotEqual => {
+                let v = [self.scalars(env, a[0])?, self.scalars(env, a[1])?];
+                self.map(ScalarOp::FEq, &v)?.iter().map(|&equal| self.g.op(ScalarOp::LNot, &[equal])).collect()
             }
             SpvOp::Bitcast => {
                 let to = self.m.scalar_kind(ins.ty)?;

@@ -89,9 +89,12 @@ impl Inputs for RandomInputs {
             TexMode::Bias => 0.71,
             TexMode::Fetch => 0.53,
         };
-        let mut s = mode + 0.19 * extra.unwrap_or(0.0);
+        // A texture holds finite values wherever it is read: a coordinate, a
+        // level or a bias that is not finite counts as 0.
+        let finite = |x: f32| if x.is_finite() { x } else { 0.0 };
+        let mut s = mode + 0.19 * finite(extra.unwrap_or(0.0));
         for (i, c) in coords.iter().enumerate() {
-            s += (i as f32 + 1.3) * c;
+            s += (i as f32 + 1.3) * finite(*c);
         }
         std::array::from_fn(|j| 0.5 + 0.5 * (k + s * (3.1 + j as f32) + j as f32).sin())
     }

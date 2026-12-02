@@ -3,6 +3,8 @@
 //! - `Translator::sample`: a filtered texture read. It keeps the coordinates
 //!   and the level or the bias, and drops explicit gradients.
 //! - `Translator::fetch`: one texel by its integer position (`OpImageFetch`).
+//!   A texture read gives numbers; for a texture of integers, each channel
+//!   is converted to an integer.
 //! - `Translator::size`: the size of a texture at a detail level
 //!   (`OpImageQuerySizeLod`). The size at level 0 is an integer input with
 //!   the name `size(<image>).x`; the instruction is arithmetic on it.
@@ -49,9 +51,6 @@ impl Translator<'_> {
     pub(crate) fn fetch(&mut self, env: &Env, ins: &Inst) -> Result<Vec<NodeId>, Error> {
         let a = &ins.args;
         let image = self.image(env, a[0], "texel fetch")?;
-        if self.m.scalar_kind(ins.ty)? != Kind::F {
-            return unsupported("texel fetch from an integer texture");
-        }
         let coords = self.scalars(env, a[1])?;
         let operands = ImageOperands::from_bits_retain(a.get(2).copied().unwrap_or(0));
         let level = if operands == ImageOperands::LOD {
@@ -63,7 +62,18 @@ impl Translator<'_> {
         };
         let read = TexRead { image, sampler: String::new(), mode: TexMode::Fetch, coords: coords.len() as u8 };
         let t = self.g.tex(read, &coords, Some(level));
-        Ok((0..4).map(|c| self.g.tex_channel(t, c)).collect())
+        // A channel of the graph is a number. A texture of integers gives
+        // that number as an integer.
+        let convert = match self.m.ty(self.m.vector_elem(ins.ty)?)? {
+            Type::Float { .. } => None,
+            Type::Int { signed: true, .. } => Some(ScalarOp::F2S),
+            Type::Int { signed: false, .. } => Some(ScalarOp::F2U),
+            t => return unsupported(format!("texel fetch of {t:?}")),
+        };
+        Ok((0..4).map(|c| {
+            let channel = self.g.tex_channel(t, c);
+            convert.map_or(channel, |op| self.g.op(op, &[channel]))
+        }).collect())
     }
 
     /// `OpImageQuerySizeLod`: image, level. Each further level halves the
