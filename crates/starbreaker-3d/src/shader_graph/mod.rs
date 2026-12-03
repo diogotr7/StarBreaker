@@ -34,10 +34,13 @@ mod tests;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
+use std::sync::{Arc, Mutex, OnceLock};
+
+use rayon::prelude::*;
 
 use starbreaker_dds::{DdsFile, DxgiFormat, resolve_format};
 use starbreaker_p4k::MappedP4k;
+use starbreaker_shadercache::{EXT_PAK, VULKAN_PAK, pak_entry};
 use starbreaker_shadergraph::bind::{Sources, bindings};
 use starbreaker_shadergraph::binding::{Blend, MeshSource, Table, TableBinding, tables};
 use starbreaker_shadergraph::graph::{Graph, NodeId, Op};
@@ -107,27 +110,64 @@ struct EngineTexture {
     depth: Option<u32>,
 }
 
-/// The shader graph state of one export.
-pub struct ShaderGraphs {
-    source: select::ShaderSource,
-    tables: Rc<Vec<Table>>,
-    /// The binding of each compiled pixel shader, by the hash of its SPIR-V.
-    mesh: HashMap<String, Result<Rc<MeshBinding>, String>>,
-    /// Each compiled shader translated, by the hash of its SPIR-V and the
-    /// blend of its pass (the blend decides which targets are roots).
-    translated: HashMap<(String, Option<Blend>), Rc<Result<Translated, String>>>,
+/// The output files of an export, shared by the worker threads.
+type Files<'a> = Mutex<&'a mut OutputFiles>;
+
+/// The part of the state of one export that the worker threads share.
+struct Shared {
+    /// The shader cache. An export opens it at the first material that is
+    /// not in the index.
+    source: OnceLock<Result<select::ShaderSource, String>>,
+    tables: Vec<Table>,
     /// The export root on disk, if the export writes to one: graph files of
     /// earlier exports are there.
     root: Option<PathBuf>,
+    formats: Mutex<HashMap<String, Option<DdsInfo>>>,
+    engine: Mutex<HashMap<String, Result<EngineTexture, String>>>,
+    /// For each path that was looked for in the export root: true if the
+    /// file is there.
+    on_disk: Mutex<HashMap<String, bool>>,
+}
+
+/// What the work on one material that is not in the index starts from.
+struct Prepared {
+    table: usize,
+    compiled: Arc<select::Compiled>,
+    blend: Option<Blend>,
+    mesh: Arc<MeshBinding>,
+    translated: Arc<Result<Translated, String>>,
+}
+
+/// A graph file that one material's work wrote, with its variant key.
+type NewGraph = (String, GraphStats);
+
+/// The shader graph state of one export.
+pub struct ShaderGraphs {
+    shared: Shared,
+    /// For each binding table: the part of the index key that is the same
+    /// for all its materials (versions, table, shader cache files).
+    contexts: Vec<String>,
+    /// The binding of each compiled pixel shader, by the hash of its SPIR-V.
+    mesh: HashMap<String, Result<Arc<MeshBinding>, String>>,
+    /// Each compiled shader translated, by the hash of its SPIR-V and the
+    /// blend of its pass (the blend decides which targets are roots).
+    translated: HashMap<(String, Option<Blend>), Arc<Result<Translated, String>>>,
     index: Index,
     report: Report,
-    formats: HashMap<String, Option<DdsInfo>>,
-    engine: HashMap<String, Result<EngineTexture, String>>,
+    /// The worker threads for the materials that are not in the index.
+    pool: OnceLock<Option<rayon::ThreadPool>>,
     /// The time that the shader graphs took in this export.
     elapsed: std::time::Duration,
+    /// The part of it for the shader cache open.
+    open_elapsed: std::time::Duration,
     /// The part of it for the read of the vertex shaders.
     vertex_elapsed: std::time::Duration,
 }
+
+/// The stack of each worker thread of the material work (specialize, tidy,
+/// check). That work ran on the main thread (8 MiB) before; the rayon default
+/// (2 MiB) is too small for it.
+const WORKER_STACK: usize = 64 << 20;
 
 /// How each new graph file is proven: [`check`] computes it and the scalar
 /// graph on this number of pseudo-random inputs. A value passes when its
@@ -213,60 +253,15 @@ fn graph_path(variant_key: &str) -> String {
     format!("{GRAPH_DIR}/{variant_key}.json")
 }
 
-impl ShaderGraphs {
-    /// Open the shader cache of the game data at `p4k`. `root` is the export
-    /// root on disk, if the export writes to one: its index and its graph
-    /// files are used again.
-    pub fn open(p4k: &Path, root: Option<&Path>) -> Result<Self, String> {
-        let start = std::time::Instant::now();
-        let index = root
-            .and_then(|root| std::fs::read(root.join(GRAPH_DIR).join("index.json")).ok())
-            .map(|bytes| Index::parse(&bytes))
-            .unwrap_or_default();
-        Ok(ShaderGraphs {
-            source: select::ShaderSource::open(p4k)?,
-            tables: Rc::new(tables()?),
-            mesh: HashMap::new(),
-            translated: HashMap::new(),
-            root: root.map(Path::to_path_buf),
-            index,
-            report: Report::default(),
-            formats: HashMap::new(),
-            engine: HashMap::new(),
-            elapsed: start.elapsed(),
-            vertex_elapsed: std::time::Duration::ZERO,
-        })
-        .inspect(|graphs: &ShaderGraphs| log::debug!("shader graphs: shader cache open in {:.2}s", graphs.elapsed.as_secs_f32()))
+impl Shared {
+    /// The shader cache, opened at the first call.
+    fn source(&self, p4k: &MappedP4k) -> Result<&select::ShaderSource, String> {
+        self.source.get_or_init(|| select::ShaderSource::open(p4k)).as_ref().map_err(String::clone)
     }
 
-    /// The state for an export with these options.
-    pub(crate) fn for_export(p4k: &Path, _options: &ShaderGraphOptions, root: Option<&Path>) -> Result<Self, String> {
-        Self::open(p4k, root)
-    }
-
-    /// What the inputs of the compiled pixel shader are, from the vertex
-    /// shaders. A pixel shader whose vertex shaders do not agree has none.
-    fn mesh_binding(&mut self, table: usize, compiled: &select::Compiled) -> Result<Rc<MeshBinding>, String> {
-        if let Some(known) = self.mesh.get(&compiled.hash) {
-            return known.clone();
-        }
-        let start = std::time::Instant::now();
-        let table = &self.tables[table];
-        let binding = self
-            .source
-            .pixel_inputs(&table.family, table.vertex_entry.as_deref(), compiled)
-            .map(|inputs| Rc::new(table.pixel_sources(&inputs)));
-        self.vertex_elapsed += start.elapsed();
-        self.mesh.insert(compiled.hash.clone(), binding.clone());
-        binding
-    }
-
-    /// The binding of the pixel shader that `sub` selects, with the SHA-256
-    /// of that shader's SPIR-V in hex (for the survey example).
-    pub fn material_mesh_binding(&mut self, sub: &SubMaterial) -> Result<(String, Rc<MeshBinding>), String> {
-        let table = self.table(&sub.shader)?;
-        let (compiled, _) = self.spirv(table, sub)?;
-        Ok((compiled.hash.clone(), self.mesh_binding(table, &compiled)?))
+    /// The shader cache, if it is open.
+    fn opened(&self) -> Result<&select::ShaderSource, String> {
+        self.source.get().ok_or("the shader cache is not open")?.as_ref().map_err(String::clone)
     }
 
     fn table(&self, family: &str) -> Result<usize, String> {
@@ -276,9 +271,14 @@ impl ShaderGraphs {
             .ok_or_else(|| format!("no binding table for the family {family}"))
     }
 
-/// The compiled pixel shader of the pass of `sub`, and the blend of that
+    /// The compiled pixel shader of the pass of `sub`, and the blend of that
     /// pass (`None` for a G-buffer pass).
-    fn spirv(&self, table: usize, sub: &SubMaterial) -> Result<(Rc<select::Compiled>, Option<Blend>), String> {
+    fn spirv(
+        &self,
+        source: &select::ShaderSource,
+        table: usize,
+        sub: &SubMaterial,
+    ) -> Result<(Arc<select::Compiled>, Option<Blend>), String> {
         let table = &self.tables[table];
         let flags = sub.decoded_string_gen_mask().tokens;
         let pass = table
@@ -287,27 +287,22 @@ impl ShaderGraphs {
         let mut runtime = table.runtime_flags.clone();
         runtime.extend(pass.runtime_flags);
         runtime.extend(table.alpha_test_flag.iter().filter(|_| sub.alpha_test > 0.0).cloned());
-        Ok((self.source.spirv(&table.family, &pass.entry, &flags, &runtime)?, pass.blend))
+        Ok((source.spirv(&table.family, &pass.entry, &flags, &runtime)?, pass.blend))
     }
 
     fn specialized(
-        &mut self,
+        &self,
+        source: &select::ShaderSource,
         table: usize,
         sub: &SubMaterial,
-        compiled: &select::Compiled,
-        blend: Option<Blend>,
+        translated: &Result<Translated, String>,
         mesh: &MeshBinding,
         has_palette: bool,
         constant_textures: BTreeMap<String, [f32; 4]>,
         texture_sizes: BTreeMap<String, (u32, u32)>,
     ) -> Result<Variant, String> {
-        let translated = self
-            .translated
-            .entry((compiled.hash.clone(), blend))
-            .or_insert_with(|| Rc::new(translate_spirv(&compiled.spirv, blend)))
-            .clone();
-        let translated = translated.as_ref().as_ref().map_err(String::clone)?;
-        let mut values = values::material_values(sub, &self.source, has_palette);
+        let translated = translated.as_ref().map_err(String::clone)?;
+        let mut values = values::material_values(sub, source, has_palette);
         values.mesh = mesh.clone();
         values.constant_textures = constant_textures;
         values.texture_sizes = texture_sizes;
@@ -315,69 +310,24 @@ impl ShaderGraphs {
         specialize(&translated.graph, &translated.roots, &binding).map_err(|e| e.to_string())
     }
 
-    /// The variant of `sub`, or the reason why it has none.
-    /// `has_palette`: the object has a tint palette.
-    /// `constant_textures`: textures that are a constant for this material.
-    /// `texture_sizes`: the size of level 0 of the file of each texture
-    /// ([`ShaderGraphs::material_texture_sizes`]).
-    pub fn variant(
-        &mut self,
-        sub: &SubMaterial,
-        has_palette: bool,
-        constant_textures: BTreeMap<String, [f32; 4]>,
-        texture_sizes: BTreeMap<String, (u32, u32)>,
-    ) -> Result<MaterialVariant, String> {
-        let table = self.table(&sub.shader)?;
-        let (compiled, blend) = self.spirv(table, sub)?;
-        let mesh = self.mesh_binding(table, &compiled)?;
-        let variant = self.specialized(table, sub, &compiled, blend, &mesh, has_palette, constant_textures, texture_sizes)?;
-        Ok(MaterialVariant { variant, spirv_hash: compiled.hash.clone(), family: sub.shader.clone() })
-    }
-
-    /// The size of level 0 of the file of each texture of the material
-    /// itself (not of its layers), by shader texture name. For a survey that
-    /// has the material file and no export record.
-    pub fn material_texture_sizes(&mut self, p4k: &MappedP4k, sub: &SubMaterial) -> BTreeMap<String, (u32, u32)> {
-        let Ok(table) = self.table(&sub.shader) else { return BTreeMap::new() };
-        let slots: Vec<serde_json::Value> = sub
-            .texture_slots
-            .iter()
-            .map(|s| serde_json::json!({"slot": s.slot, "is_virtual": s.is_virtual, "source_path": s.path, "export_path": s.path}))
-            .collect();
-        let record = serde_json::json!({ "texture_slots": slots });
-        let tables = self.tables.clone();
-        material_textures(&tables[table], &record, &mut |source| self.format(p4k, source)).sizes
-    }
-
-    /// The `shader_graph` record of `sub` as the export makes it, with a
-    /// record of the material's own texture slots, or the reason why it has
-    /// none. Nothing is written to disk. For the survey example.
-    pub fn material_graph(&mut self, p4k: &MappedP4k, sub: &SubMaterial) -> Result<serde_json::Value, String> {
-        let table = self.table(&sub.shader)?;
-        let (compiled, blend) = self.spirv(table, sub)?;
-        let mesh = self.mesh_binding(table, &compiled)?;
-        let slots: Vec<serde_json::Value> = sub
-            .texture_slots
-            .iter()
-            .map(|s| serde_json::json!({"slot": s.slot, "is_virtual": s.is_virtual, "source_path": s.path, "export_path": s.path}))
-            .collect();
-        let record = serde_json::json!({ "texture_slots": slots });
-        let mut files = OutputFiles::new();
-        match self.material(&mut files, p4k, table, sub, &record, &compiled, blend, &mesh)? {
-            IndexEntry::Graph { graph, .. } => Ok(graph),
-            IndexEntry::Refused { reason } => Err(reason),
-        }
-    }
-
     /// True if the file is there: written by this export, or by an earlier
     /// one to the same root.
-    fn exists(&self, files: &OutputFiles, path: &str) -> bool {
-        files.contains_key(path) || self.root.as_ref().is_some_and(|root| root.join(path).is_file())
+    fn exists(&self, files: &Files, path: &str) -> bool {
+        if files.lock().unwrap().contains_key(path) {
+            return true;
+        }
+        let Some(root) = &self.root else { return false };
+        if let Some(&known) = self.on_disk.lock().unwrap().get(path) {
+            return known;
+        }
+        let found = root.join(path).is_file();
+        self.on_disk.lock().unwrap().insert(path.to_owned(), found);
+        found
     }
 
     /// The format of the source file of a material texture.
-    fn format(&mut self, p4k: &MappedP4k, source: &str) -> Option<DdsInfo> {
-        if let Some(known) = self.formats.get(source) {
+    fn format(&self, p4k: &MappedP4k, source: &str) -> Option<DdsInfo> {
+        if let Some(known) = self.formats.lock().unwrap().get(source) {
             return *known;
         }
         let read = || {
@@ -389,16 +339,18 @@ impl ShaderGraphs {
             Some(DdsInfo { srgb: header.is_srgb(), signed: format == Some(DxgiFormat::BC5Snorm), size })
         };
         let info = read();
-        self.formats.insert(source.to_owned(), info);
+        self.formats.lock().unwrap().insert(source.to_owned(), info);
         info
     }
 
     /// Export the engine texture at `path` (from the root of the game data).
-    fn engine_texture(&mut self, files: &mut OutputFiles, p4k: &MappedP4k, path: &str) -> Result<EngineTexture, String> {
-        if let Some(known) = self.engine.get(path) {
+    /// One thread exports it; the others wait for it.
+    fn engine_texture(&self, files: &Files, p4k: &MappedP4k, path: &str) -> Result<EngineTexture, String> {
+        let mut engine = self.engine.lock().unwrap();
+        if let Some(known) = engine.get(path) {
             return known.clone();
         }
-        let mut export = || -> Result<EngineTexture, String> {
+        let export = || -> Result<EngineTexture, String> {
             let p4k_path = path.replace('/', "\\");
             let missing = || format!("engine texture that is not in the game data: {path}");
             let entry = p4k.entry_case_insensitive(&p4k_path).ok_or_else(missing)?;
@@ -410,7 +362,7 @@ impl ShaderGraphs {
                 let atlas = volume_atlas(&bytes).map_err(|e| format!("{path}: {e}"))?;
                 let out = format!("Data/{stem}_atlas.png");
                 let image = png(atlas.width * atlas.depth, atlas.height, atlas.rgba)?;
-                let out = crate::decomposed::insert_binary_file(files, out, image);
+                let out = crate::decomposed::insert_binary_file(&mut files.lock().unwrap(), out, image);
                 let size = [atlas.width, atlas.height];
                 return Ok(EngineTexture { path: out, encoding, size, depth: Some(atlas.depth) });
             }
@@ -418,67 +370,87 @@ impl ShaderGraphs {
             let dds = DdsFile::from_split(&bytes, &reader).map_err(|e| format!("{path}: {e}"))?;
             let (width, height) = dds.dimensions(0);
             let image = png(width, height, dds.decode_rgba(0).map_err(|e| format!("{path}: {e}"))?)?;
-            let out = crate::decomposed::insert_binary_file(files, format!("Data/{stem}.png"), image);
+            let out = crate::decomposed::insert_binary_file(&mut files.lock().unwrap(), format!("Data/{stem}.png"), image);
             Ok(EngineTexture { path: out, encoding, size: [width, height], depth: None })
         };
         let result = export();
-        self.engine.insert(path.to_owned(), result.clone());
+        engine.insert(path.to_owned(), result.clone());
         result
     }
 
-    /// The result for one material: its `shader_graph` record. A material
-    /// with parallax also gets the record of its graph without parallax
-    /// ([`WITHOUT_PARALLAX`]): the same material with a parallax depth of 0.
-    /// The add-on selects one of the two.
+    /// The result for one material: its `shader_graph` record, and the graph
+    /// files that this call wrote. A material with parallax also gets the
+    /// record of its graph without parallax ([`WITHOUT_PARALLAX`]): the same
+    /// material with a parallax depth of 0. The add-on selects one of the
+    /// two. `parallel`: this runs on a worker thread, and the two graphs are
+    /// made at the same time.
     fn material(
-        &mut self,
-        files: &mut OutputFiles,
+        &self,
+        files: &Files,
         p4k: &MappedP4k,
-        table: usize,
+        source: &select::ShaderSource,
         sub: &SubMaterial,
         record: &serde_json::Value,
-        compiled: &select::Compiled,
-        blend: Option<Blend>,
-        mesh: &MeshBinding,
-    ) -> Result<IndexEntry, String> {
-        let (mut graph, assumed) = self.graph_record(files, p4k, table, sub, record, compiled, blend, mesh)?;
+        prepared: &Prepared,
+        parallel: bool,
+    ) -> Result<(IndexEntry, Vec<NewGraph>), String> {
+        let record_of = |sub: &SubMaterial| self.graph_record(files, p4k, source, sub, record, prepared);
+        let flat = self.tables[prepared.table].parallax_scale.as_ref().map(|depth| with_parameter(sub, depth, 0.0));
+        let main = || record_of(sub);
+        let flat = || flat.as_ref().map(|flat| record_of(flat));
+        // Outside the worker threads, `rayon::join` would run on the global
+        // pool, whose stacks are too small.
+        let (main, flat) = if parallel { rayon::join(main, flat) } else { (main(), flat()) };
+        let (mut graph, assumed, written) = main?;
+        let mut new: Vec<NewGraph> = written.into_iter().collect();
         let mut no_flat = None;
-        if let Some(depth) = self.tables[table].parallax_scale.clone() {
-            let flat = with_parameter(sub, &depth, 0.0);
-            match self.graph_record(files, p4k, table, &flat, record, compiled, blend, mesh) {
-                // The shader of this material does not read the depth, or the depth is 0.
-                Ok((flat, _)) if flat == graph => {}
-                Ok((flat, _)) => graph[WITHOUT_PARALLAX] = flat,
-                Err(reason) => no_flat = Some(reason),
+        match flat {
+            None => {}
+            // The shader of this material does not read the depth, or the depth is 0.
+            Some(Ok((flat, _, _))) if flat == graph => {}
+            Some(Ok((flat, _, written))) => {
+                graph[WITHOUT_PARALLAX] = flat;
+                new.extend(written);
             }
+            Some(Err(reason)) => no_flat = Some(reason),
         }
-        Ok(IndexEntry::Graph { graph, assumed, no_flat })
+        let missing_runtime = prepared.compiled.missing_runtime.clone();
+        Ok((IndexEntry::Graph { graph, assumed, no_flat, missing_runtime }, new))
     }
 
     /// The `shader_graph` record of `sub` with no second graph. It writes
-    /// the graph file if the export root does not have it.
+    /// the graph file if the export root does not have it, and then gives
+    /// its variant key and its proof.
     fn graph_record(
-        &mut self,
-        files: &mut OutputFiles,
+        &self,
+        files: &Files,
         p4k: &MappedP4k,
-        table: usize,
+        source: &select::ShaderSource,
         sub: &SubMaterial,
         record: &serde_json::Value,
-        compiled: &select::Compiled,
-        blend: Option<Blend>,
-        mesh: &MeshBinding,
-    ) -> Result<(serde_json::Value, Vec<String>), String> {
-        let tables = self.tables.clone();
-        let mut textures = material_textures(&tables[table], record, &mut |source| self.format(p4k, source));
+        prepared: &Prepared,
+    ) -> Result<(serde_json::Value, Vec<String>, Option<NewGraph>), String> {
+        let Prepared { table, compiled, blend, mesh, translated } = prepared;
+        let (table, blend, mesh) = (*table, *blend, mesh.as_ref());
+        let mut textures = material_textures(&self.tables[table], record, &mut |source| self.format(p4k, source));
         // The record is for all objects that use the material file. An object
         // with no palette is the add-on's case: it has no value for the
         // palette inputs and uses its hand-made shader.
-        let mut variant = self.specialized(table, sub, compiled, blend, mesh, true, textures.constants.clone(), textures.sizes.clone())?;
+        let mut variant = self.specialized(
+            source,
+            table,
+            sub,
+            translated,
+            mesh,
+            true,
+            textures.constants.clone(),
+            textures.sizes.clone(),
+        )?;
         // The textures with no file that the shader reads: the graph has the
         // assumed value of the binding table for each.
         let assumed: Vec<String> =
             textures.constants.keys().filter(|image| variant.constant_textures.contains_key(*image)).cloned().collect();
-        let table = &tables[table];
+        let table = &self.tables[table];
         let (lighting_type, surface, forms) = match blend {
             Some(blend) => {
                 let surface = unlit(&mut variant.graph, blend, &variant.roots).map_err(|e| e.to_string())?;
@@ -489,7 +461,7 @@ impl ShaderGraphs {
                 // A decal that the game blends onto the surface below writes no
                 // lighting model: it is lit as the surface of lighting model 0.
                 let decal_blend =
-                    table.alpha_blend_flag.as_deref().is_some_and(|flag| self.source.has_runtime_flag(compiled, flag));
+                    table.alpha_blend_flag.as_deref().is_some_and(|flag| source.has_runtime_flag(compiled, flag));
                 let lighting_type = if decal_blend {
                     *table.lighting_models.get("0").ok_or("lighting model 0 has no lighting type")?
                 } else {
@@ -562,6 +534,7 @@ impl ShaderGraphs {
             format!("{spirv_hash} {TRANSLATOR_VERSION} {lighting_type:?} {blend:?} {mesh:?} {:?} {table:?}", textures.inputs);
         let variant_key = variant.key(&context);
         let path = graph_path(&variant_key);
+        let mut written = None;
         if !self.exists(files, &path) {
             let meta = Meta {
                 source: Source { spirv_hash: spirv_hash.to_owned(), translator_version: TRANSLATOR_VERSION.to_owned() },
@@ -590,13 +563,17 @@ impl ShaderGraphs {
                 worst_error: proof.worst_error,
             };
             let value = serde_json::to_value(&tidy_graph).map_err(|e| e.to_string())?;
-            let written = crate::decomposed::insert_json_file(files, path.clone(), value);
-            if written != path {
-                // The export keeps two different files of one path apart.
-                // For a graph that is a defect: the key must give the content.
-                return Err(format!("two different graphs have the variant key {variant_key}"));
+            let mut files = files.lock().unwrap();
+            // Another thread can have made the same graph in the meantime.
+            if !files.contains_key(&path) {
+                let written_path = crate::decomposed::insert_json_file(&mut files, path.clone(), value);
+                if written_path != path {
+                    // The export keeps two different files of one path apart.
+                    // For a graph that is a defect: the key must give the content.
+                    return Err(format!("two different graphs have the variant key {variant_key}"));
+                }
+                written = Some((variant_key.clone(), stats));
             }
-            self.report.graph(&table.family, &variant_key, stats);
         }
         for image in &read {
             if !textures.paths.contains_key(image) {
@@ -609,12 +586,180 @@ impl ShaderGraphs {
             "values": input_values(&variant.live),
             "textures": paths,
         });
-        Ok((graph, assumed))
+        Ok((graph, assumed, written))
+    }
+}
+
+/// The identity of the shader cache files of the game archive: a new game
+/// build that changes them changes each index key.
+fn archive_identity(p4k: &MappedP4k) -> Result<String, String> {
+    let mut identity = String::new();
+    for name in [VULKAN_PAK, EXT_PAK] {
+        let e = pak_entry(p4k, name).map_err(|e| format!("shader cache: {e}"))?;
+        identity += &format!(
+            "{} {} {} {} {:08x} {};",
+            e.name, e.offset, e.compressed_size, e.uncompressed_size, e.crc32, e.last_modified
+        );
+    }
+    Ok(identity)
+}
+
+impl ShaderGraphs {
+    /// Open the shader cache of the game data `p4k`. `root` is the export
+    /// root on disk, if the export writes to one: its index and its graph
+    /// files are used again.
+    pub fn open(p4k: &MappedP4k, root: Option<&Path>) -> Result<Self, String> {
+        let mut graphs = Self::for_export(p4k, &ShaderGraphOptions::default(), root)?;
+        let start = std::time::Instant::now();
+        graphs.shared.source(p4k)?;
+        graphs.open_elapsed += start.elapsed();
+        Ok(graphs)
+    }
+
+    /// The state for an export with these options. The shader cache is not
+    /// opened here: an export whose materials are all in the index does not
+    /// need it.
+    pub(crate) fn for_export(p4k: &MappedP4k, _options: &ShaderGraphOptions, root: Option<&Path>) -> Result<Self, String> {
+        let start = std::time::Instant::now();
+        let index = root
+            .and_then(|root| std::fs::read(root.join(GRAPH_DIR).join("index.json")).ok())
+            .map(|bytes| Index::parse(&bytes))
+            .unwrap_or_default();
+        let tables = tables()?;
+        let archive = archive_identity(p4k)?;
+        let contexts = tables
+            .iter()
+            .map(|table| format!("{CONTRACT_VERSION} {VARIANT_VERSION} {TRANSLATOR_VERSION} {archive} {table:?}"))
+            .collect();
+        Ok(ShaderGraphs {
+            shared: Shared {
+                source: OnceLock::new(),
+                tables,
+                root: root.map(Path::to_path_buf),
+                formats: Mutex::default(),
+                engine: Mutex::default(),
+                on_disk: Mutex::default(),
+            },
+            contexts,
+            mesh: HashMap::new(),
+            translated: HashMap::new(),
+            index,
+            report: Report::default(),
+            pool: OnceLock::new(),
+            elapsed: start.elapsed(),
+            open_elapsed: std::time::Duration::ZERO,
+            vertex_elapsed: std::time::Duration::ZERO,
+        })
+    }
+
+    /// What the inputs of the compiled pixel shader are, from the vertex
+    /// shaders. A pixel shader whose vertex shaders do not agree has none.
+    fn mesh_binding(&mut self, table: usize, compiled: &select::Compiled) -> Result<Arc<MeshBinding>, String> {
+        if let Some(known) = self.mesh.get(&compiled.hash) {
+            return known.clone();
+        }
+        let start = std::time::Instant::now();
+        let table = &self.shared.tables[table];
+        let binding = self
+            .shared
+            .opened()?
+            .pixel_inputs(&table.family, table.vertex_entry.as_deref(), compiled)
+            .map(|inputs| Arc::new(table.pixel_sources(&inputs)));
+        self.vertex_elapsed += start.elapsed();
+        self.mesh.insert(compiled.hash.clone(), binding.clone());
+        binding
+    }
+
+    /// The compiled shader of `sub`, its binding and its translation: all
+    /// that the work on the material needs from the shader cache, which must
+    /// be open.
+    fn prepare(&mut self, table: usize, sub: &SubMaterial) -> Result<Prepared, String> {
+        let (compiled, blend) = self.shared.spirv(self.shared.opened()?, table, sub)?;
+        let mesh = self.mesh_binding(table, &compiled)?;
+        let translated = self
+            .translated
+            .entry((compiled.hash.clone(), blend))
+            .or_insert_with(|| Arc::new(translate_spirv(&compiled.spirv, blend)))
+            .clone();
+        Ok(Prepared { table, compiled, blend, mesh, translated })
+    }
+
+    /// The binding of the pixel shader that `sub` selects, with the SHA-256
+    /// of that shader's SPIR-V in hex (for the survey example).
+    pub fn material_mesh_binding(&mut self, sub: &SubMaterial) -> Result<(String, Arc<MeshBinding>), String> {
+        let table = self.shared.table(&sub.shader)?;
+        let (compiled, _) = self.shared.spirv(self.shared.opened()?, table, sub)?;
+        Ok((compiled.hash.clone(), self.mesh_binding(table, &compiled)?))
+    }
+
+    /// The variant of `sub`, or the reason why it has none.
+    /// `has_palette`: the object has a tint palette.
+    /// `constant_textures`: textures that are a constant for this material.
+    /// `texture_sizes`: the size of level 0 of the file of each texture
+    /// ([`ShaderGraphs::material_texture_sizes`]).
+    pub fn variant(
+        &mut self,
+        sub: &SubMaterial,
+        has_palette: bool,
+        constant_textures: BTreeMap<String, [f32; 4]>,
+        texture_sizes: BTreeMap<String, (u32, u32)>,
+    ) -> Result<MaterialVariant, String> {
+        let table = self.shared.table(&sub.shader)?;
+        let p = self.prepare(table, sub)?;
+        let source = self.shared.opened()?;
+        let variant =
+            self.shared.specialized(source, table, sub, &p.translated, &p.mesh, has_palette, constant_textures, texture_sizes)?;
+        Ok(MaterialVariant { variant, spirv_hash: p.compiled.hash.clone(), family: sub.shader.clone() })
+    }
+
+    /// The size of level 0 of the file of each texture of the material
+    /// itself (not of its layers), by shader texture name. For a survey that
+    /// has the material file and no export record.
+    pub fn material_texture_sizes(&mut self, p4k: &MappedP4k, sub: &SubMaterial) -> BTreeMap<String, (u32, u32)> {
+        let Ok(table) = self.shared.table(&sub.shader) else { return BTreeMap::new() };
+        let record = slots_record(sub);
+        material_textures(&self.shared.tables[table], &record, &mut |source| self.shared.format(p4k, source)).sizes
+    }
+
+    /// The `shader_graph` record of `sub` as the export makes it, with a
+    /// record of the material's own texture slots, or the reason why it has
+    /// none. Nothing is written to disk. For the survey example.
+    pub fn material_graph(&mut self, p4k: &MappedP4k, sub: &SubMaterial) -> Result<serde_json::Value, String> {
+        let table = self.shared.table(&sub.shader)?;
+        let prepared = self.prepare(table, sub)?;
+        let record = slots_record(sub);
+        let mut files = OutputFiles::new();
+        let files = Mutex::new(&mut files);
+        match self.shared.material(&files, p4k, self.shared.opened()?, sub, &record, &prepared, false)?.0 {
+            IndexEntry::Graph { graph, .. } => Ok(graph),
+            IndexEntry::Refused { reason } => Err(reason),
+        }
+    }
+
+    /// The worker threads, made at the first call. `None`: they could not be
+    /// made, and the work runs on this thread.
+    fn pool(&self) -> Option<&rayon::ThreadPool> {
+        self.pool
+            .get_or_init(|| {
+                rayon::ThreadPoolBuilder::new()
+                    .num_threads(rayon::current_num_threads())
+                    .stack_size(WORKER_STACK)
+                    .thread_name(|i| format!("shader-graph-{i}"))
+                    .build()
+                    .inspect_err(|e| log::warn!("shader graphs: no worker threads, one thread does the work: {e}"))
+                    .ok()
+            })
+            .as_ref()
     }
 
     /// Add [`SIDECAR_FIELD`] to each submaterial record of the sidecar
     /// `value` that has a graph. `materials` are the materials of the
     /// records, in the same order. `sidecar` names the file in the report.
+    ///
+    /// A material in the index needs no shader cache. The others are made
+    /// in three steps: the shader cache work for each (one thread, it is
+    /// cached), the graphs of all of them (worker threads), then the report,
+    /// the records and the index in the order of the materials.
     pub(crate) fn annotate_sidecar(
         &mut self,
         files: &mut OutputFiles,
@@ -625,52 +770,101 @@ impl ShaderGraphs {
     ) {
         let start = std::time::Instant::now();
         let Some(records) = value.get_mut("submaterials").and_then(|v| v.as_array_mut()) else { return };
-        for (record, sub) in records.iter_mut().zip(&materials.materials) {
+        let files: Files = Mutex::new(files);
+        // For each material: the result and whether it is from the index, or
+        // the work that gives the result. No result: the material is left out.
+        enum Step {
+            Done { entry: IndexEntry, cached: bool, indexed: bool },
+            Work(Prepared),
+        }
+        let mut steps: Vec<Option<(String, Step)>> = Vec::with_capacity(records.len());
+        for (record, sub) in records.iter().zip(&materials.materials) {
             if sub.shader_family() == ShaderFamily::NoDraw {
+                steps.push(None);
                 continue;
             }
-            let family = sub.shader.clone();
-            let name = format!("{sidecar}: {}", sub.name);
-            let prepared = self.table(&family).and_then(|table| {
-                let (compiled, blend) = self.spirv(table, sub)?;
-                let mesh = self.mesh_binding(table, &compiled)?;
-                Ok((table, compiled, blend, mesh))
-            });
-            let (table, compiled, blend, mesh) = match prepared {
-                Ok(p) => p,
+            let table = match self.shared.table(&sub.shader) {
+                Ok(table) => table,
                 Err(reason) => {
-                    self.report.refused(&family, &name, &reason, false);
+                    let entry = IndexEntry::Refused { reason };
+                    steps.push(Some((String::new(), Step::Done { entry, cached: false, indexed: false })));
                     continue;
                 }
             };
-            let context = format!(
-                "{CONTRACT_VERSION} {VARIANT_VERSION} {TRANSLATOR_VERSION} {:?} {:?}",
-                mesh,
-                self.tables[table]
-            );
-            let request = request_hash(record, &compiled.hash, &context);
-            let known = self.index.entries.get(&request).cloned();
-            let cached = match &known {
-                Some(IndexEntry::Refused { .. }) => true,
+            let request = request_hash(record, &format!("{sub:?}"), &self.contexts[table]);
+            let known = self.index.entries.get(&request).filter(|entry| match entry {
+                IndexEntry::Refused { .. } => true,
                 // The graph file and the texture files must still be there.
-                Some(IndexEntry::Graph { graph, .. }) => {
+                IndexEntry::Graph { graph, .. } => {
                     let (keys, textures) = graph_files(graph);
-                    keys.iter().all(|key| self.exists(files, &graph_path(key)))
-                        && textures.iter().all(|path| self.exists(files, path))
+                    keys.iter().all(|key| self.shared.exists(&files, &graph_path(key)))
+                        && textures.iter().all(|path| self.shared.exists(&files, path))
                 }
-                None => false,
+            });
+            let step = match known {
+                Some(entry) => Step::Done { entry: entry.clone(), cached: true, indexed: true },
+                None => {
+                    let (was_open, open) = (self.shared.source.get().is_some(), std::time::Instant::now());
+                    let opened = self.shared.source(p4k).map(|_| ());
+                    if !was_open {
+                        self.open_elapsed = open.elapsed();
+                    }
+                    match opened {
+                        // Not a result of the material: it is not kept in the index.
+                        Err(reason) => Step::Done { entry: IndexEntry::Refused { reason }, cached: false, indexed: false },
+                        Ok(()) => match self.prepare(table, sub) {
+                            Ok(prepared) => Step::Work(prepared),
+                            Err(reason) => Step::Done { entry: IndexEntry::Refused { reason }, cached: false, indexed: true },
+                        },
+                    }
+                }
             };
-            let entry = match known.filter(|_| cached) {
-                Some(entry) => entry,
-                None => self
-                    .material(files, p4k, table, sub, record, &compiled, blend, &mesh)
-                    .unwrap_or_else(|reason| IndexEntry::Refused { reason }),
+            steps.push(Some((request, step)));
+        }
+
+        // The graphs of the materials that are not in the index.
+        let shared = &self.shared;
+        let records_read: &Vec<serde_json::Value> = records;
+        let work: Vec<(usize, &Prepared)> = steps
+            .iter()
+            .enumerate()
+            .filter_map(|(i, step)| match step {
+                Some((_, Step::Work(prepared))) => Some((i, prepared)),
+                _ => None,
+            })
+            .collect();
+        let made = |&(i, prepared): &(usize, &Prepared), parallel: bool| {
+            let source = shared.opened()?;
+            shared.material(&files, p4k, source, &materials.materials[i], &records_read[i], prepared, parallel)
+        };
+        let pool = self.pool().filter(|_| !work.is_empty());
+        let results: Vec<Result<(IndexEntry, Vec<NewGraph>), String>> = match pool {
+            Some(pool) => pool.install(|| work.par_iter().map(|w| made(w, true)).collect()),
+            None => work.iter().map(|w| made(w, false)).collect(),
+        };
+        let mut results = work.iter().map(|(i, _)| *i).zip(results).collect::<HashMap<_, _>>();
+
+        for (i, (record, sub)) in records.iter_mut().zip(&materials.materials).enumerate() {
+            let Some((request, step)) = steps[i].take() else { continue };
+            let family = sub.shader.clone();
+            let name = format!("{sidecar}: {}", sub.name);
+            let (entry, cached, indexed) = match step {
+                Step::Done { entry, cached, indexed } => (entry, cached, indexed),
+                Step::Work(_) => match results.remove(&i).expect("each work has a result") {
+                    Ok((entry, new)) => {
+                        for (key, stats) in new {
+                            self.report.graph(&family, &key, stats);
+                        }
+                        (entry, false, true)
+                    }
+                    Err(reason) => (IndexEntry::Refused { reason }, false, true),
+                },
             };
             match &entry {
-                IndexEntry::Graph { graph, assumed, no_flat } => {
+                IndexEntry::Graph { graph, assumed, no_flat, missing_runtime } => {
                     let key = graph.get("variant_key").and_then(|v| v.as_str()).unwrap_or_default();
                     self.report.translated(&family, key, cached, assumed);
-                    self.report.runtime_flags_missing(&family, &name, &compiled.missing_runtime);
+                    self.report.runtime_flags_missing(&family, &name, missing_runtime);
                     if let Some(flat) = graph.get(WITHOUT_PARALLAX).and_then(|flat| flat.get("variant_key")) {
                         self.report.without_parallax(&family, flat.as_str().unwrap_or_default(), Ok(()));
                     }
@@ -683,7 +877,9 @@ impl ShaderGraphs {
                 }
                 IndexEntry::Refused { reason } => self.report.refused(&family, &name, reason, cached),
             }
-            self.index.entries.insert(request, entry);
+            if indexed {
+                self.index.entries.insert(request, entry);
+            }
         }
         self.elapsed += start.elapsed();
     }
@@ -694,13 +890,26 @@ impl ShaderGraphs {
         crate::decomposed::insert_json_file(files, format!("{GRAPH_DIR}/index.json"), self.index.to_json());
         crate::decomposed::insert_json_file(files, report_path, self.report.to_json());
         log::info!(
-            "[timing][decomposed] shader graphs: {:.2}s ({:.2}s for {} pixel input bindings)",
+            "[timing][decomposed] shader graphs: {:.2}s ({:.2}s for {} pixel input bindings, {:.2}s shader cache open{})",
             self.elapsed.as_secs_f32(),
             self.vertex_elapsed.as_secs_f32(),
-            self.mesh.len()
+            self.mesh.len(),
+            self.open_elapsed.as_secs_f32(),
+            if self.shared.source.get().is_some() { "" } else { ": not opened, all materials are in the index" },
         );
         for line in self.report.summary() {
             log::info!("{line}");
         }
     }
+}
+
+/// A record of the material's own texture slots, for a survey that has no
+/// export record.
+fn slots_record(sub: &SubMaterial) -> serde_json::Value {
+    let slots: Vec<serde_json::Value> = sub
+        .texture_slots
+        .iter()
+        .map(|s| serde_json::json!({"slot": s.slot, "is_virtual": s.is_virtual, "source_path": s.path, "export_path": s.path}))
+        .collect();
+    serde_json::json!({ "texture_slots": slots })
 }

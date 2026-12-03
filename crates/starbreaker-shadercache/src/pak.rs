@@ -24,6 +24,13 @@ pub const VULKAN_PAK: &str = r"Engine\ShaderCache_Vulkan.pak";
 /// Shader template property definitions inside `Data.p4k`.
 pub const EXT_PAK: &str = r"Engine\ShaderCache_EXT.pak";
 
+/// The entry of the pak `name` (`VULKAN_PAK`, `EXT_PAK`) in `Data.p4k`.
+pub fn pak_entry<'a>(p4k: &'a MappedP4k, name: &str) -> Result<&'a P4kEntry, ShaderCacheError> {
+    p4k.entry_case_insensitive(name)
+        .or_else(|| p4k.entry_case_insensitive(&name.replace('\\', "/")))
+        .ok_or_else(|| ShaderCacheError::EntryNotFound(name.to_owned()))
+}
+
 /// Read every entry of a secondary pak stored inside `Data.p4k`.
 ///
 /// Used for the `.ext` template/property files, which carry the flag→bit table
@@ -32,12 +39,15 @@ pub fn read_pak_entries(
     p4k: impl AsRef<Path>,
     entry_name: &str,
 ) -> Result<Vec<(String, Vec<u8>)>, ShaderCacheError> {
-    let p4k = MappedP4k::open(p4k)?;
-    let entry = p4k
-        .entry_case_insensitive(entry_name)
-        .or_else(|| p4k.entry_case_insensitive(&entry_name.replace('\\', "/")))
-        .ok_or_else(|| ShaderCacheError::EntryNotFound(entry_name.to_owned()))?;
+    read_pak_entries_in(&MappedP4k::open(p4k)?, entry_name)
+}
 
+/// [`read_pak_entries`] from a `Data.p4k` that is already open.
+pub fn read_pak_entries_in(
+    p4k: &MappedP4k,
+    entry_name: &str,
+) -> Result<Vec<(String, Vec<u8>)>, ShaderCacheError> {
+    let entry = pak_entry(p4k, entry_name)?;
     let mut file = OpenOptions::new().read(true).open(p4k.path())?;
     let mut header = [0u8; 30];
     file.seek(SeekFrom::Start(entry.offset))?;
@@ -153,11 +163,12 @@ impl ShaderPak {
 
     /// Open the Vulkan shader cache in place, without extracting it.
     pub fn open_in_p4k(path: impl AsRef<Path>) -> Result<Self, ShaderCacheError> {
-        let p4k = MappedP4k::open(path)?;
-        let entry = p4k
-            .entry_case_insensitive(VULKAN_PAK)
-            .or_else(|| p4k.entry_case_insensitive(&VULKAN_PAK.replace('\\', "/")))
-            .ok_or_else(|| ShaderCacheError::EntryNotFound(VULKAN_PAK.to_owned()))?;
+        Self::open_in_mapped(&MappedP4k::open(path)?)
+    }
+
+    /// [`ShaderPak::open_in_p4k`] from a `Data.p4k` that is already open.
+    pub fn open_in_mapped(p4k: &MappedP4k) -> Result<Self, ShaderCacheError> {
+        let entry = pak_entry(p4k, VULKAN_PAK)?;
 
         // The pak is stored uncompressed, so its ZIP starts right after the
         // entry's local header.

@@ -31,7 +31,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
-use std::path::Path;
 
 use starbreaker_3d::shader_graph::{ShaderGraphs, load_material_file};
 use starbreaker_p4k::MappedP4k;
@@ -60,7 +59,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     let p4k = MappedP4k::open(&p4k_path)?;
     let mtl = load_material_file(&p4k, &mtl_path).ok_or("the material file does not load")?;
-    let mut graphs = ShaderGraphs::open(Path::new(&p4k_path), None)?;
+    let mut graphs = ShaderGraphs::open(&p4k, None)?;
     if bindings {
         let mut out = serde_json::Map::new();
         for sub in &mtl.materials {
@@ -170,7 +169,7 @@ fn surface_check(tables: &[Table], v: starbreaker_3d::shader_graph::MaterialVari
 /// Translated share of each family over all material files of the p4k.
 fn family_census(p4k_path: &str, families: &[String], list: Option<&str>) -> Result<(), Box<dyn Error>> {
     let p4k = MappedP4k::open(p4k_path)?;
-    let mut graphs = ShaderGraphs::open(Path::new(p4k_path), None)?;
+    let mut graphs = ShaderGraphs::open(&p4k, None)?;
     let paths: Vec<String> = match list {
         Some(list) => std::fs::read_to_string(list)?.lines().filter(|l| !l.is_empty()).map(str::to_owned).collect(),
         None => p4k
