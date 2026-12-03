@@ -96,6 +96,7 @@ impl Interp<'_> {
             Gl::FAbs => f1(v, |x| if x < 0.0 { -x } else { x }),
             Gl::Sqrt => f1(v, f32::sqrt),
             Gl::Floor => f1(v, f32::floor),
+            Gl::Ceil => f1(v, f32::ceil),
             Gl::Fract => f1(v, |x| x - x.floor()),
             Gl::Sin => f1(v, f32::sin),
             Gl::Cos => f1(v, f32::cos),

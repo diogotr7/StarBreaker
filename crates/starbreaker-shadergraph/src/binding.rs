@@ -521,6 +521,7 @@ pub fn tables() -> Result<Vec<Table>, String> {
         include_str!("../data/Hologram.json"),
         include_str!("../data/HologramCIG.json"),
         include_str!("../data/UIPlane.json"),
+        include_str!("../data/UIMesh.json"),
     ]
     .iter()
     .map(|json| Table::parse(json))

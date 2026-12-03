@@ -1,0 +1,217 @@
+{
+  "family": "UIMesh",
+  "forward": [
+    {
+      "entry": "UIMeshAdditivePS",
+      "flag": "SINGLE_PASS_ADDITIVE_BLENDING",
+      "blend": "additive"
+    },
+    {
+      "entry": "UIMeshPS",
+      "blend": "alpha"
+    }
+  ],
+  "material_block": "PER_MATERIAL.",
+  "stage_input_prefix": "in.var.",
+  "view_prefixes": [
+    "CB_PER_VIEW_COMMON."
+  ],
+  "clamp_samplers": [
+    "LinearClampSampler",
+    "PointClampSampler"
+  ],
+  "material_attributes": {
+    "PER_MATERIAL.MatDifColor.x": {
+      "attribute": "Diffuse.0"
+    },
+    "PER_MATERIAL.MatDifColor.y": {
+      "attribute": "Diffuse.1"
+    },
+    "PER_MATERIAL.MatDifColor.z": {
+      "attribute": "Diffuse.2"
+    },
+    "PER_MATERIAL.MatDifColor.w": {
+      "attribute": "Opacity"
+    },
+    "PER_MATERIAL.MatSpecColor.x": {
+      "attribute": "Specular.0"
+    },
+    "PER_MATERIAL.MatSpecColor.y": {
+      "attribute": "Specular.1"
+    },
+    "PER_MATERIAL.MatSpecColor.z": {
+      "attribute": "Specular.2"
+    },
+    "PER_MATERIAL.MatSpecColor.w": {
+      "attribute": "Shininess",
+      "divide": 255
+    },
+    "PER_MATERIAL.MatEmissiveColor.x": {
+      "attribute": "Emissive.0"
+    },
+    "PER_MATERIAL.MatEmissiveColor.y": {
+      "attribute": "Emissive.1"
+    },
+    "PER_MATERIAL.MatEmissiveColor.z": {
+      "attribute": "Emissive.2"
+    },
+    "PER_MATERIAL.MatEmissiveColor.w": {
+      "attribute": "Glow",
+      "encode": "linear_glow",
+      "input": "Emission Strength",
+      "controlled_with": "Glow"
+    }
+  },
+  "view_constants": {
+    "builtin.15.x": {
+      "value": 0.0,
+      "assumed": "assumed: 0. The shader makes the direction from the camera to the pixel as g_PixelToWorldData[2] + x * g_PixelToWorldData[0] + y * g_PixelToWorldData[1], with the pixel position x, y. The graph reads this direction at pixel 0, 0, where it is g_PixelToWorldData[2], and g_PixelToWorldData[2] is the direction to the shaded point (see uniform_sources)."
+    },
+    "builtin.15.y": {
+      "value": 0.0,
+      "assumed": "assumed: 0. The shader makes the direction from the camera to the pixel as g_PixelToWorldData[2] + x * g_PixelToWorldData[0] + y * g_PixelToWorldData[1], with the pixel position x, y. The graph reads this direction at pixel 0, 0, where it is g_PixelToWorldData[2], and g_PixelToWorldData[2] is the direction to the shaded point (see uniform_sources)."
+    },
+    "CB_PER_VIEW_COMMON.g_PixelToWorldData[0].x": {
+      "value": 0.0,
+      "assumed": "assumed: 0, at pixel 0, 0 the shader multiplies this row by 0 (see builtin.15.x)."
+    },
+    "CB_PER_VIEW_COMMON.g_PixelToWorldData[0].y": {
+      "value": 0.0,
+      "assumed": "assumed: 0, at pixel 0, 0 the shader multiplies this row by 0 (see builtin.15.x)."
+    },
+    "CB_PER_VIEW_COMMON.g_PixelToWorldData[0].z": {
+      "value": 0.0,
+      "assumed": "assumed: 0, at pixel 0, 0 the shader multiplies this row by 0 (see builtin.15.x)."
+    },
+    "CB_PER_VIEW_COMMON.g_PixelToWorldData[1].x": {
+      "value": 0.0,
+      "assumed": "assumed: 0, at pixel 0, 0 the shader multiplies this row by 0 (see builtin.15.x)."
+    },
+    "CB_PER_VIEW_COMMON.g_PixelToWorldData[1].y": {
+      "value": 0.0,
+      "assumed": "assumed: 0, at pixel 0, 0 the shader multiplies this row by 0 (see builtin.15.x)."
+    },
+    "CB_PER_VIEW_COMMON.g_PixelToWorldData[1].z": {
+      "value": 0.0,
+      "assumed": "assumed: 0, at pixel 0, 0 the shader multiplies this row by 0 (see builtin.15.x)."
+    },
+    "CB_PER_VIEW_COMMON.g_RTTViewParams.HolographicSourceVolumeScaleAndInvFadeDist.z": {
+      "value": 0.0,
+      "assumed": "assumed: 0, the screen is not in a holographic volume. The shader fades the UI at the edge of a box (z more than 0) or a sphere (z = -1) round the holographic source, by HoloVolumeFadeGradient. With 0 it does no fade. A ship screen is not in a holographic volume."
+    },
+    "CB_PER_VIEW_COMMON.g_Time.x": {
+      "value": 0.0,
+      "assumed": "assumed: 0, the first frame. A still picture has no time. The shader uses the time for the pulse (frac(time * PulseSpeed + axis / PulseDistance)) and as the seed of the random offset of the outer alpha noise (pcg_hash(asuint(time) + 1))."
+    },
+    "CB_PER_VIEW_COMMON.g_RTTViewParams.PingSizeWS.x": {
+      "value": 0.0,
+      "assumed": "assumed: 0, no radar ping. The shader adds the ping only when PingSizeWS.x is more than 0 (AddPing). The game starts a ping at run time; the first state of the object has none. The hand-made shader has no ping: blender_addon/scripts/material_template_library.py:1475."
+    },
+    "CB_PER_VIEW_COMMON.g_NearFarClipDist.y": {
+      "value": 100000.0,
+      "assumed": "assumed: 100 km, a far plane that is far from every object of a ship. The shader tints the colour to FarPlaneTint by saturate(distance / far plane), for objects near the far plane. Objects in a ship are some metres from the camera, so the tint is less than 0.1 %. The game's far plane is not in the game data. The hand-made shader has no far-plane tint: blender_addon/scripts/material_template_library.py:1475."
+    }
+  },
+  "instance_floats": {
+    "cbInstanceBuffer.InstanceBuffer[*].forwardInstData.opacity": 1.0,
+    "Instance Glow": 0.0
+  },
+  "vertex_instance": {
+    "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.glowRG": "Instance Glow",
+    "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.glowB_dissolveBiasScale_skinningExtraWeights_projEffects_unused": "Instance Glow"
+  },
+  "uniform_sources": {
+    "CB_PER_VIEW_COMMON.g_PixelToWorldData[2].x": {
+      "source": {
+        "attribute": "position",
+        "component": 0
+      },
+      "assumed": "assumed: the vector from the camera to the shaded point (the mesh attribute position). The shader normalises g_PixelToWorldData[2] + x * g_PixelToWorldData[0] + y * g_PixelToWorldData[1], the direction from the camera through the pixel, and uses it only for the view angle cut (ViewingAngle). The vector to the shaded point has the same direction."
+    },
+    "CB_PER_VIEW_COMMON.g_PixelToWorldData[2].y": {
+      "source": {
+        "attribute": "position",
+        "component": 1
+      },
+      "assumed": "assumed: the vector from the camera to the shaded point (the mesh attribute position). The shader normalises g_PixelToWorldData[2] + x * g_PixelToWorldData[0] + y * g_PixelToWorldData[1], the direction from the camera through the pixel, and uses it only for the view angle cut (ViewingAngle). The vector to the shaded point has the same direction."
+    },
+    "CB_PER_VIEW_COMMON.g_PixelToWorldData[2].z": {
+      "source": {
+        "attribute": "position",
+        "component": 2
+      },
+      "assumed": "assumed: the vector from the camera to the shaded point (the mesh attribute position). The shader normalises g_PixelToWorldData[2] + x * g_PixelToWorldData[0] + y * g_PixelToWorldData[1], the direction from the camera through the pixel, and uses it only for the view angle cut (ViewingAngle). The vector to the shaded point has the same direction."
+    }
+  },
+  "material_textures": {
+    "EmissiveTexture": {
+      "slot": "TexSlot1"
+    },
+    "PixelGridMap": {
+      "slot": "TexSlot17",
+      "absent": {
+        "channels": [
+          0.5,
+          0.5,
+          0.5,
+          0.5
+        ],
+        "assumed": "assumed: 0.5, the mean of the pixel grid. The shader multiplies the UI colour by 2 times the grid, so the mean colour does not change, as from a distance. The engine makes the grid at run time (CDirectRTTStage::UpdatePixelGridTexture), and the game data has no file for it. The hand-made shader has no pixel grid by default: builders.py:2242 (pixelate off). The slot is not proven: DisplayScreen materials put their pixel layout image in TexSlot17."
+      }
+    },
+    "PulseTexture": {
+      "slot": "TexSlot9",
+      "absent": {
+        "channels": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "assumed": "assumed: black, no pulse. The shader names the texture $DecalOverlay (TexSlot9; a UIMesh material with the pulse flag has its pulse gradient file there). It mixes the alpha to PulseAlpha and adds PulseColor by the red channel of this texture, so black changes nothing. Most materials with the pulse flag have no file in the slot, and the engine's texture for an empty slot is not in the game data. The hand-made shader has no pulse: blender_addon/scripts/material_template_library.py:1475 (a fixed emission colour and a fixed mix with transparent)."
+      }
+    }
+  },
+  "instance_words": {
+    "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.glowRG": {
+      "word": 0,
+      "fields": [
+        {
+          "name": "Instance Glow",
+          "component": 0,
+          "shift": 16,
+          "width": 16
+        },
+        {
+          "name": "Instance Glow",
+          "component": 1,
+          "shift": 0,
+          "width": 16
+        }
+      ]
+    },
+    "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.glowB_dissolveBiasScale_skinningExtraWeights_projEffects_unused": {
+      "word": 32768,
+      "fields": [
+        {
+          "name": "Instance Glow Blue",
+          "shift": 16,
+          "width": 16
+        },
+        {
+          "name": "Instance Dissolve Scale",
+          "shift": 15,
+          "width": 1
+        },
+        {
+          "name": "Instance Dissolve Bias",
+          "shift": 8,
+          "width": 7
+        }
+      ]
+    }
+  },
+  "engine_textures": {
+    "outerAlphaNoiseMap": "Engine/EngineAssets/ScreenSpace/grain_bayer_mul.dds"
+  }
+}

@@ -257,7 +257,7 @@ fn the_shipped_tables_parse() {
             None => assert!(!t.forward.is_empty(), "{}", t.family),
         }
     }
-    for family in ["Hologram", "HologramCIG", "UIPlane"] {
+    for family in ["Hologram", "HologramCIG", "UIPlane", "UIMesh"] {
         assert!(all.iter().any(|t| t.family == family && !t.forward.is_empty()), "{family}");
     }
 }
@@ -288,6 +288,24 @@ fn a_material_takes_the_first_forward_pass_whose_flag_it_has() {
     // A G-buffer table has one pass with no blend.
     let gbuffer = demo().pass(&flags(&["SHADOW"]), true).unwrap();
     assert_eq!((gbuffer.entry.as_str(), gbuffer.blend), ("DemoPS", None));
+}
+
+/// `UIMesh` draws two passes for most materials: `UIMeshAlphaPS` writes
+/// `(0, 0, 0, a)` with `ONE, InvSrcAlpha`, then `UIMeshAdditivePS` writes
+/// `rgb * a` with `ONE, ONE`. Together: `a * rgb + (1 - a) * behind`, the
+/// alpha blend of `UIMeshPS`, which returns `(rgb, a)` of the same function.
+/// With `SINGLE_PASS_ADDITIVE_BLENDING` only the additive pass is drawn.
+#[test]
+fn the_two_passes_of_uimesh_are_one_alpha_blended_pass() {
+    let all = tables().expect("the shipped tables parse");
+    let ui = all.iter().find(|t| t.family == "UIMesh").expect("the UIMesh table");
+    let plain = ui.pass(&["PULSEGRADIENT".to_owned()], false).unwrap();
+    assert_eq!((plain.entry.as_str(), plain.blend), ("UIMeshPS", Some(Blend::Alpha)));
+    assert!(plain.runtime_flags.is_empty());
+    // The additive flag of the material does not change the technique.
+    assert_eq!(ui.pass(&[], true).unwrap(), plain);
+    let single = ui.pass(&["SINGLE_PASS_ADDITIVE_BLENDING".to_owned()], false).unwrap();
+    assert_eq!((single.entry.as_str(), single.blend), ("UIMeshAdditivePS", Some(Blend::Additive)));
 }
 
 #[test]
