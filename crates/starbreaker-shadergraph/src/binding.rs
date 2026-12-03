@@ -288,6 +288,12 @@ pub struct Table {
     pub engine_textures: BTreeMap<String, String>,
     /// Names of the samplers that do not repeat the image.
     pub clamp_samplers: Vec<String>,
+    /// Texture name to why its texel fetch is the `view` input
+    /// `view_dither`: a texture of noise that the game gives for each pixel
+    /// and frame ([`crate::reads::plain_reads`]). The note starts with
+    /// "assumed".
+    #[serde(default)]
+    pub dither_textures: BTreeMap<String, String>,
     /// The lighting model number that the shader writes, to the contract word.
     pub lighting_models: BTreeMap<String, LightingType>,
 }
@@ -324,6 +330,11 @@ impl Table {
         for (leaf, rule) in &table.virtual_inputs {
             if !rule.assumed.starts_with("assumed") {
                 return Err(format!("{leaf}: the note of a virtual input rule starts with \"assumed\""));
+            }
+        }
+        for (texture, note) in &table.dither_textures {
+            if !note.starts_with("assumed") {
+                return Err(format!("{texture}: the note of a dither texture starts with \"assumed\""));
             }
         }
         for (member, name) in &table.vertex_instance {

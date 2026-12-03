@@ -448,11 +448,14 @@ impl ShaderGraphs {
         // The surface values before the G-buffer encode, where that is proven.
         let (surface, forms) = standard(&mut variant.graph, &targets).map_err(|e| e.to_string())?;
 
-        // The textures that the graph reads.
+        // The textures that the graph reads. A dither texture has no file:
+        // its read becomes the `view` input `view_dither` (`plain_reads`).
         let mut read: BTreeSet<String> = BTreeSet::new();
         for n in variant.graph.live(&surface.roots()) {
             if let Op::Tex(tex) = &variant.graph.node(n).op {
-                read.insert(tex.image.clone());
+                if !table.dither_textures.contains_key(&tex.image) {
+                    read.insert(tex.image.clone());
+                }
             }
         }
         let engine: Vec<(String, String)> = read
@@ -477,7 +480,8 @@ impl ShaderGraphs {
         }
         textures.inputs.retain(|image, _| read.contains(image));
         // Each read as plain 2-D reads of the exported image, then the inputs.
-        let (graph, roots) = plain_reads(&variant.graph, &surface.roots(), &textures.inputs, &table.clamp_samplers)
+        let dither: Vec<String> = table.dither_textures.keys().cloned().collect();
+        let (graph, roots) = plain_reads(&variant.graph, &surface.roots(), &textures.inputs, &table.clamp_samplers, &dither)
             .map_err(|e| e.to_string())?;
         let surface = surface.with_roots(&roots).map_err(|e| e.to_string())?;
         let sources =
