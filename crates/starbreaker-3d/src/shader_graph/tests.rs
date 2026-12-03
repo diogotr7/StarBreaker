@@ -6,8 +6,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use starbreaker_shadercache::{Masks, Permutation, Stage};
 
 use super::select::{
-    VertexFlags, best_permutation, material_mask, missing_flags, no_entry_reason, of_pass, same_runtime_flags,
-    tested_flags,
+    VertexFlags, best_permutation, cache_key_flags, material_mask, missing_flags, no_entry_reason, of_pass,
+    same_runtime_flags, tested_flags,
 };
 use super::values::{ParamDefaults, material_values, numbers, with_parameter};
 use crate::mtl::{MtlFile, parse_mtl};
@@ -155,6 +155,30 @@ fn the_shader_with_the_nearest_flags_and_no_runtime_flag_is_chosen() {
     assert_eq!(best.path, perms[3].path);
     assert!(best_permutation(perms.iter(), "Demo", "DemoForwardPS", 1, 0).is_none());
     assert!(best_permutation(perms.iter(), "Other", "DemoZPassPS", 1, 0).is_none());
+}
+
+#[test]
+fn the_pixel_shader_key_has_only_the_flags_that_a_pixel_shader_of_the_family_has() {
+    // HologramCIG: %EQUALIZER (0b0100) is in the keys of a vertex shader
+    // only. The pixel shader key does not have it.
+    let mut vertex = perm("DemoVS", 0b0100, Some(0), None);
+    vertex.stage = Stage::Vertex;
+    let perms = [
+        perm("DemoForwardPS", 0b0000, Some(0), None),
+        perm("DemoForwardPS", 0b0001, Some(0), None),
+        perm("DemoForwardPS", 0b1010, Some(0), None),
+        // A flag of another pass (HairPBR %HAIR_CAP in HairPS only).
+        perm("DemoZPassPS", 0b10000, Some(0), None),
+        vertex,
+    ];
+    assert_eq!(cache_key_flags(perms.iter(), "Demo", 0b0100), 0);
+    assert_eq!(cache_key_flags(perms.iter(), "Demo", 0b0101), 0b0001);
+    // A flag that a key has stays, also with no exact key.
+    assert_eq!(cache_key_flags(perms.iter(), "Demo", 0b0011), 0b0011);
+    // A flag of another pixel entry stays, so the material is refused with
+    // the passes that have its flags (`no_entry_reason`).
+    assert_eq!(cache_key_flags(perms.iter(), "Demo", 0b10001), 0b10001);
+    assert_eq!(cache_key_flags(perms.iter(), "Other", 0b0101), 0);
 }
 
 #[test]
