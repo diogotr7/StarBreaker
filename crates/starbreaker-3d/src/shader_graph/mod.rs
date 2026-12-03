@@ -32,7 +32,7 @@ pub(crate) mod values;
 #[cfg(test)]
 mod tests;
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -124,9 +124,10 @@ struct Shared {
     root: Option<PathBuf>,
     formats: Mutex<HashMap<String, Option<DdsInfo>>>,
     engine: Mutex<HashMap<String, Result<EngineTexture, String>>>,
-    /// For each path that was looked for in the export root: true if the
-    /// file is there.
-    on_disk: Mutex<HashMap<String, bool>>,
+    /// The names of the files of each directory of the export root that was
+    /// looked in. One read of a directory is faster than a check of each of
+    /// its files.
+    on_disk: Mutex<HashMap<PathBuf, Arc<HashSet<std::ffi::OsString>>>>,
 }
 
 /// What the work on one material that is not in the index starts from.
@@ -162,6 +163,8 @@ pub struct ShaderGraphs {
     open_elapsed: std::time::Duration,
     /// The part of it for the read of the vertex shaders.
     vertex_elapsed: std::time::Duration,
+    /// The part of it for the graphs of the materials on the worker threads.
+    graphs_elapsed: std::time::Duration,
 }
 
 /// The stack of each worker thread of the material work (specialize, tidy,
@@ -317,12 +320,22 @@ impl Shared {
             return true;
         }
         let Some(root) = &self.root else { return false };
-        if let Some(&known) = self.on_disk.lock().unwrap().get(path) {
-            return known;
-        }
-        let found = root.join(path).is_file();
-        self.on_disk.lock().unwrap().insert(path.to_owned(), found);
-        found
+        let path = root.join(path);
+        let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else { return false };
+        let known = self.on_disk.lock().unwrap().get(dir).cloned();
+        let names = known.unwrap_or_else(|| {
+            let names: HashSet<_> = std::fs::read_dir(dir)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .filter(|entry| entry.file_type().is_ok_and(|t| t.is_file()))
+                .map(|entry| entry.file_name())
+                .collect();
+            let names = Arc::new(names);
+            self.on_disk.lock().unwrap().insert(dir.to_path_buf(), names.clone());
+            names
+        });
+        names.contains(name)
     }
 
     /// The format of the source file of a material texture.
@@ -644,6 +657,7 @@ impl ShaderGraphs {
             elapsed: start.elapsed(),
             open_elapsed: std::time::Duration::ZERO,
             vertex_elapsed: std::time::Duration::ZERO,
+            graphs_elapsed: std::time::Duration::ZERO,
         })
     }
 
@@ -832,11 +846,13 @@ impl ShaderGraphs {
             let source = shared.opened()?;
             shared.material(&files, p4k, source, &materials.materials[i], &records_read[i], prepared)
         };
+        let graphs_start = std::time::Instant::now();
         let pool = self.pool().filter(|_| !work.is_empty());
         let results: Vec<Result<(IndexEntry, Vec<NewGraph>), String>> = match pool {
             Some(pool) => pool.install(|| work.par_iter().map(made).collect()),
             None => work.iter().map(made).collect(),
         };
+        self.graphs_elapsed += graphs_start.elapsed();
         let mut results = work.iter().map(|(i, _)| *i).zip(results).collect::<HashMap<_, _>>();
 
         for (i, (record, sub)) in records.iter_mut().zip(&materials.materials).enumerate() {
@@ -885,8 +901,11 @@ impl ShaderGraphs {
         crate::decomposed::insert_json_file(files, format!("{GRAPH_DIR}/index.json"), self.index.to_json());
         crate::decomposed::insert_json_file(files, report_path, self.report.to_json());
         log::info!(
-            "[timing][decomposed] shader graphs: {:.2}s ({:.2}s for {} pixel input bindings, {:.2}s shader cache open{})",
+            "[timing][decomposed] shader graphs: {:.2}s ({:.2}s for the graphs of {} materials on {} threads, {:.2}s for {} pixel input bindings, {:.2}s shader cache open{})",
             self.elapsed.as_secs_f32(),
+            self.graphs_elapsed.as_secs_f32(),
+            self.index.entries.len(),
+            self.pool.get().and_then(Option::as_ref).map_or(1, rayon::ThreadPool::current_num_threads),
             self.vertex_elapsed.as_secs_f32(),
             self.mesh.len(),
             self.open_elapsed.as_secs_f32(),
