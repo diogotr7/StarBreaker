@@ -90,11 +90,13 @@ pub struct Surface {
     pub alpha: Option<NodeId>,
     /// Boolean node: true when the pixel is not drawn.
     pub discard: Option<NodeId>,
+    /// The cloth amount of a shader that writes the cloth lighting model.
+    pub cloth: Option<NodeId>,
 }
 
 impl Surface {
     /// Each value with its name, in the order of the contract document.
-    pub fn values(&self) -> [(&'static str, Vec<NodeId>); 7] {
+    pub fn values(&self) -> [(&'static str, Vec<NodeId>); 8] {
         let v = |x: &Option<[NodeId; 3]>| x.map(|a| a.to_vec()).unwrap_or_default();
         let s = |x: &Option<NodeId>| x.iter().copied().collect();
         [
@@ -105,6 +107,7 @@ impl Surface {
             ("emission", v(&self.emission)),
             ("alpha", s(&self.alpha)),
             ("discard", s(&self.discard)),
+            ("cloth", s(&self.cloth)),
         ]
     }
 
@@ -134,7 +137,8 @@ impl Surface {
         let emission = self.emission.map(|_| [take(), take(), take()]);
         let alpha = self.alpha.map(|_| take());
         let discard = self.discard.map(|_| take());
-        Ok(Surface { albedo, normal, smoothness, reflectance, emission, alpha, discard })
+        let cloth = self.cloth.map(|_| take());
+        Ok(Surface { albedo, normal, smoothness, reflectance, emission, alpha, discard, cloth })
     }
 }
 

@@ -10,7 +10,7 @@
 use serde::{Deserialize, Serialize};
 
 /// The contract version that this build reads and writes.
-pub const CONTRACT_VERSION: u32 = 3;
+pub const CONTRACT_VERSION: u32 = 4;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -214,11 +214,14 @@ pub struct SurfaceOutputs {
     pub alpha: Option<Ref>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub discard: Option<Ref>,
+    /// The cloth amount of lighting type `cloth`. Since version 4.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cloth: Option<Ref>,
 }
 
 impl SurfaceOutputs {
     /// Each surface value with its name and type, in the document's order.
-    pub fn values(&self) -> [(&'static str, ValueType, Option<&Ref>); 7] {
+    pub fn values(&self) -> [(&'static str, ValueType, Option<&Ref>); 8] {
         use ValueType::{Float, Vector};
         [
             ("albedo", Vector, self.albedo.as_ref()),
@@ -228,6 +231,7 @@ impl SurfaceOutputs {
             ("emission", Vector, self.emission.as_ref()),
             ("alpha", Float, self.alpha.as_ref()),
             ("discard", Float, self.discard.as_ref()),
+            ("cloth", Float, self.cloth.as_ref()),
         ]
     }
 }
