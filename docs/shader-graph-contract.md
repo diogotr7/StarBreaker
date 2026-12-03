@@ -420,7 +420,14 @@ has no other writer. `source.translator_version` is `tidy-2`.
     virtual input (`virtual_inputs`): for `HardSurface`, the value that the
     shader tests to read the decal colours of the palette is 1 for a
     material with the stencil `$TintPaletteDecal`, else 0;
-  - a value of the view that is a constant in each graph (`view_constants`).
+  - a value of the view that is a constant in each graph (`view_constants`);
+  - one value for each screen derivative (`screen_derivative`): Blender has
+    no screen derivative. `HumanSkin_V2` uses the derivatives of the texture
+    coordinates only as a ratio, and 1 gives the full micro detail.
+    `HairPBR` uses 0.5: the opacity map is read at level 0;
+  - a texture that the shader reads with a texel fetch as a noise value for
+    each pixel (`dither_textures`): the read is the `view` input
+    `view_dither`, a random number from 0 to 1.
 - **Edge of a stencil shape.** The `HardSurface` shader makes the edge of a
   stencil shape one pixel wide with a screen derivative, or with no width
   when the view value `g_SubpixelInfo.z` is above 1. A graph has no node for
@@ -488,7 +495,9 @@ has no other writer. `source.translator_version` is `tidy-2`.
   float number. In 5.0.0 the same members are integers.
 - **Refused.** The exporter writes no graph when the shader needs something
   that has no node: an integer operation on an input, a base 2 logarithm, a
-  screen derivative that is not for a texture read, a texel fetch.
+  screen derivative that is not for a texture read (when the table has no
+  `screen_derivative`), a texel fetch that is not of a `dither_textures`
+  texture.
 - **Proof.** The exporter computes each new graph file and its scalar graph
   on 40 pseudo-random inputs (`tidy::check`). If one value differs by more
   than 0.001 (relative), it writes no file and the material has no graph.
