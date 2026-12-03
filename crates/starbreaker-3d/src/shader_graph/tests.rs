@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use starbreaker_shadercache::{Masks, Permutation, Stage};
 
-use super::select::{best_permutation, missing_flags, same_runtime_flags, tested_flags};
+use super::select::{VertexFlags, best_permutation, missing_flags, same_runtime_flags, tested_flags};
 use super::values::{ParamDefaults, material_values, numbers, with_parameter};
 use crate::mtl::{MtlFile, parse_mtl};
 
@@ -60,6 +60,22 @@ fn numbers_are_read_from_the_text_of_an_attribute() {
     assert_eq!(numbers("metal_dense"), None);
     assert_eq!(numbers(""), None);
     assert_eq!(numbers("1,,2"), None);
+}
+
+#[test]
+fn the_texture_modifier_of_a_slot_is_an_attribute_of_the_material() {
+    let text = r#"<Material Name="trim" Shader="Illum" StringGenMask="%DETAIL_MAPPING">
+  <Textures>
+    <Texture Map="TexSlot6" File="textures/detail.tif"><TexMod TexMod_RotateType="0" TileU="30" TileV="31"/></Texture>
+    <Texture Map="TexSlot1" File="textures/diff.tif"/>
+  </Textures>
+</Material>"#;
+    let v = material_values(&mtl(text).materials.remove(0), &Defaults, false);
+    assert_eq!(v.attributes["TexSlot6.TexMod.TileU"], [30.0]);
+    assert_eq!(v.attributes["TexSlot6.TexMod.TileV"], [31.0]);
+    assert_eq!(v.attributes["TexSlot6.TexMod.TexMod_RotateType"], [0.0]);
+    // A slot with no texture modifier gives no attribute.
+    assert!(!v.attributes.keys().any(|k| k.starts_with("TexSlot1.")));
 }
 
 #[test]
@@ -194,6 +210,33 @@ fn a_vertex_shader_feeds_a_pixel_shader_with_the_same_value_of_each_flag_that_bo
     assert!(same(0b1001, 0b0001));
     // A flag that another entry point of the family knows, but not this one.
     assert!(same_runtime_flags(0b0001, 0b0001, 0b0011, 0b0011));
+}
+
+#[test]
+fn a_vertex_shader_feeds_a_pixel_shader_compiled_from_the_same_material_flags() {
+    // Generation flag 1 is tested by the vertex entry point, 2 only by the
+    // pixel shader. Runtime flag 0x10 (an alpha test) is tested by the vertex
+    // shader only for generation flag 1, as a source that reads it inside
+    // `#if` of that flag.
+    let vertex = |gl, rt| {
+        let mut p = perm("DemoZPassVS", gl, Some(rt), None);
+        p.stage = Stage::Vertex;
+        p
+    };
+    let shaders = [vertex(0, 0), vertex(1, 0), vertex(1, 0x10)];
+    let flags = VertexFlags::new(shaders.iter());
+    let (pixel_known, alpha) = (0x10, 0x10);
+    let feeds = |p: &Permutation, gl, rt| flags.feeds(p, gl, rt, pixel_known);
+    // A material with flag 2 and an alpha test: only the vertex shader with
+    // no flag feeds it. It does not test the alpha test.
+    assert!(feeds(&shaders[0], 0b10, alpha));
+    assert!(!feeds(&shaders[1], 0b10, alpha));
+    assert!(!feeds(&shaders[2], 0b10, alpha));
+    // A material with flag 1: the vertex shader with its value of the alpha test.
+    assert!(!feeds(&shaders[0], 0b01, alpha));
+    assert!(!feeds(&shaders[1], 0b01, alpha));
+    assert!(feeds(&shaders[2], 0b01, alpha));
+    assert!(feeds(&shaders[1], 0b01, 0));
 }
 
 // ---- textures ----------------------------------------------------------------

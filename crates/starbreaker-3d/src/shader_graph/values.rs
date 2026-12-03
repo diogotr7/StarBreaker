@@ -4,7 +4,8 @@
 //! [`starbreaker_shadergraph::binding::MaterialValues`]: the public
 //! parameters (the material's value, else the default of the shader,
 //! [`ParamDefaults`]), and for each layer the sources `layer.<attribute>`,
-//! `material.<attribute>` and `param.<public parameter>`. A value that no
+//! `material.<attribute>` and `param.<public parameter>`, and the texture
+//! modifier of each slot as the attribute `<slot>.TexMod.<name>`. A value that no
 //! file and no shader default has is left out. Nothing is invented: the
 //! variant is then not translated, and the report names the input.
 
@@ -75,6 +76,14 @@ pub(crate) fn material_values(sub: &SubMaterial, defaults: &dyn ParamDefaults, h
     }
     let mut own = BTreeMap::new();
     attributes("", &sub.authored_attributes, &mut own);
+    // The texture modifier of a slot (tiling, offset), as
+    // `<slot>.TexMod.<attribute>`. The engine fills some material constants
+    // from it (for example the tiling of the detail map).
+    for texture in &sub.authored_textures {
+        for block in texture.child_blocks.iter().filter(|b| b.tag == "TexMod") {
+            attributes(&format!(".{}.TexMod", texture.slot), &block.attributes, &mut own);
+        }
+    }
     let attributes = own.into_iter().map(|(name, v)| (name.trim_start_matches('.').to_owned(), v)).collect();
     let virtual_inputs =
         sub.texture_slots.iter().filter(|slot| slot.is_virtual).map(|slot| slot.path.to_ascii_lowercase()).collect();
