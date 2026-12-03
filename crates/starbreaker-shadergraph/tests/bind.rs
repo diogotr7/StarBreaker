@@ -176,6 +176,20 @@ fn the_distance_from_the_camera_is_the_view_input_view_distance() {
 }
 
 #[test]
+fn the_dither_value_is_the_view_input_view_dither() {
+    let mut g = Graph::new();
+    let dither = g.leaf(Kind::F, "view_dither");
+    let a = g.leaf(Kind::F, "p.a");
+    let root = g.op(ScalarOp::FLe, &[a, dither]);
+    let case = Case::new(&g, &[root]);
+    let b = case.bindings().unwrap();
+    let input = input(&b, "view_dither");
+    assert_eq!((input.class, input.value_type, input.attribute), (InputClass::View, Some(ValueType::Float), None));
+    assert_eq!(b.leaves["view_dither"], leaf("view_dither", None));
+    case.assert_tidy(&b);
+}
+
+#[test]
 fn a_texture_is_an_input_with_its_class_its_encoding_and_its_layer() {
     let mut g = Graph::new();
     let (u, v) = (g.leaf(Kind::F, "in.uv.x"), g.leaf(Kind::F, "in.uv.y"));

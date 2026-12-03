@@ -284,3 +284,17 @@ fn animated_packages_carry_actions() {
     assert!(!has(&blend(&export, "scene.blend"), b"ACexpression\0"), "the face clip joined the body clip");
     assert!(has(&blend(&export, "_head_LOD0.blend"), b"ACchar_customizer_stand_idle_01_shapes\0"));
 }
+
+/// The character customizer adds the makeup and tattoo variant's flags to
+/// the head and body skin (`customizableMaterials` in DataCore).
+#[test]
+fn customizer_adds_the_advanced_skin_flags_to_the_head() {
+    use starbreaker_3d::character::customization::{customizable_materials, port_material_slot};
+    let Some(p4k) = p4k() else { return };
+    let dcb = p4k.read_file(r"Data\Game2.dcb").or_else(|_| p4k.read_file(r"Data\Game.dcb")).unwrap();
+    let db = Database::from_bytes(&dcb).unwrap();
+    let editable = customizable_materials(&db);
+    let head = editable.get(&port_material_slot("head_itemport")).expect("head is customizable");
+    assert_eq!(head.submaterials, vec![0]);
+    assert!(head.additional_flags.contains("%CUSTOMISATION_ADVANCED"), "{}", head.additional_flags);
+}

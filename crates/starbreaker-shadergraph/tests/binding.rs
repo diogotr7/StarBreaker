@@ -250,14 +250,18 @@ fn a_table_with_a_defect_is_refused() {
 #[test]
 fn the_shipped_tables_parse() {
     let all = tables().expect("the shipped tables parse");
-    assert!(all.iter().any(|t| t.family == "HardSurface"));
+    for family in ["HardSurface", "LayerBlend_V2", "HumanSkin_V2", "Eye", "HairPBR"] {
+        assert!(all.iter().any(|t| t.family == family), "{family}");
+    }
     // The layers of both families are the same struct of the shader includes.
     let hard_surface = all.iter().find(|t| t.family == "HardSurface").unwrap();
     let layer_blend = all.iter().find(|t| t.family == "LayerBlend_V2").expect("a table for LayerBlend_V2");
     assert_eq!(layer_blend.layer_words, hard_surface.layer_words);
     for t in &all {
-        assert!(!t.gbuffer_entry.is_empty() && !t.layer_words.is_empty(), "{}", t.family);
+        assert!(!t.gbuffer_entry.is_empty() && !t.lighting_models.is_empty(), "{}", t.family);
     }
+    // Only a family with layers has layer words (the character families have none).
+    assert!(!hard_surface.layer_words.is_empty());
 }
 
 /// A layer texture with no file: the table gives the channels for six of the
@@ -553,6 +557,22 @@ fn the_tint_mode_of_a_hard_surface_layer_selects_the_palette_bits() {
     for mode in [0.0, 1.0, 2.0] {
         assert_eq!(word(mode, 0.0), Some(0));
     }
+}
+
+#[test]
+fn the_size_of_a_texture_is_a_value_only_when_the_material_has_its_file() {
+    let m = MaterialValues {
+        texture_sizes: BTreeMap::from([("Opacity".to_owned(), (512, 256))]),
+        ..MaterialValues::default()
+    };
+    let table = demo();
+    let b = TableBinding::new(&table, &m);
+    assert_eq!(b.value(Kind::I, "size(Opacity).x"), Some(512));
+    assert_eq!(b.value(Kind::I, "size(Opacity).y"), Some(256));
+    assert_eq!(b.value(Kind::F, "size(Opacity).x"), Some(512.0f32.to_bits()));
+    // No file, no size; a depth or a layer count is not a size of a 2-D file.
+    assert_eq!(b.value(Kind::I, "size(Other).x"), None);
+    assert_eq!(b.value(Kind::I, "size(Opacity).z"), None);
 }
 
 /// A material block with an array of layers, image arrays and words of the

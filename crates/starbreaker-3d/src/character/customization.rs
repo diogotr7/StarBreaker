@@ -77,6 +77,81 @@ fn entries(table: &Value, field: &str) -> HashMap<CigGuid, String> {
         .collect()
 }
 
+/// What the game's character customizer edits on one item: the
+/// submaterials (by index) and the generation flags that it adds to them
+/// (`SCustomizableMaterialParams`).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct CustomizableMaterial {
+    pub submaterials: Vec<u32>,
+    pub additional_flags: String,
+}
+
+/// The `customizableMaterials` of the character customizer
+/// (`EntityComponentCharacterCustomizerParams` of an entity class), by CHF
+/// material slot: the slot is the CRC32 of the item's `attachmentName`
+/// ([`port_material_slot`]). Each entity class that has the component
+/// counts, whatever its name. A slot that two customizers edit in different
+/// ways has no single answer: it is left out, with a warning.
+pub fn customizable_materials(db: &Database) -> HashMap<u32, CustomizableMaterial> {
+    let mut out = HashMap::new();
+    let mut by_slot: HashMap<u32, Vec<(String, CustomizableMaterial)>> = HashMap::new();
+    let Some(sid) = db.struct_id("EntityClassDefinition") else { return out };
+    // `customizableMaterials` holds pointers: the path must name their type.
+    let path = match db.compile_path::<Value>(
+        sid,
+        "Components[EntityComponentCharacterCustomizerParams].customizableMaterials[SCustomizableMaterialParams]",
+    ) {
+        Ok(path) => path,
+        Err(e) => {
+            log::warn!("character customizer materials: {e:?}");
+            return out;
+        }
+    };
+    for record in db.records_of_type(sid) {
+        let Ok(values) = db.query::<Value>(&path, record) else { continue };
+        let items = values.iter().flat_map(|v| match v {
+            Value::Array(items) => items.iter().collect::<Vec<_>>(),
+            other => vec![other],
+        });
+        for item in items {
+            let Some(Value::String(attachment)) = object_field(item, "attachmentName") else { continue };
+            let submaterials = match object_field(item, "submaterialsToEdit") {
+                Some(Value::Array(indices)) => indices
+                    .iter()
+                    .filter_map(|i| match i {
+                        Value::Int32(i) => u32::try_from(*i).ok(),
+                        Value::UInt32(i) => Some(*i),
+                        _ => None,
+                    })
+                    .collect(),
+                _ => Vec::new(),
+            };
+            let additional_flags = match object_field(item, "additionalFlags") {
+                Some(Value::String(flags)) => (*flags).to_owned(),
+                _ => String::new(),
+            };
+            let slot = crc32fast::hash(attachment.to_lowercase().as_bytes());
+            let name = db.resolve_string2(record.name_offset).to_owned();
+            by_slot.entry(slot).or_default().push((name, CustomizableMaterial { submaterials, additional_flags }));
+        }
+    }
+    for (slot, found) in by_slot {
+        match agreed(&found) {
+            Some(material) => {
+                out.insert(slot, material.clone());
+            }
+            None => log::warn!("character customizer materials: slot {slot:#010x} differs between {found:?}; left out"),
+        }
+    }
+    out
+}
+
+/// The one value that all customizers give, if they agree.
+fn agreed(found: &[(String, CustomizableMaterial)]) -> Option<&CustomizableMaterial> {
+    let (_, first) = found.first()?;
+    found.iter().all(|(_, m)| m == first).then_some(first)
+}
+
 fn object_field<'v, 'a>(v: &'v Value<'a>, name: &str) -> Option<&'v Value<'a>> {
     match v {
         Value::Object { fields, .. } => fields.iter().find(|(k, _)| *k == name).map(|(_, v)| v),
@@ -92,7 +167,9 @@ pub struct CustomizedMaterial {
     /// Raw slot hash (see [`port_material_slot`]).
     #[serde(skip)]
     pub slot: u32,
-    /// The `.mtl` the CHF selects for this slot, when it selects one.
+    /// The `.mtl` the CHF selects for this slot, when it selects one. In a
+    /// package, the head's is the character's own merged material
+    /// (`super::package`).
     pub mtl_path: Option<String>,
     /// The item material these overrides apply to (set by [`bind_item_materials`]).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -180,6 +257,16 @@ mod tests {
     use super::*;
     use starbreaker_chf::{MaterialParam, SubMaterial, Texture};
     use starbreaker_common::ColorRgba;
+
+    #[test]
+    fn customizers_that_disagree_on_a_slot_give_no_value() {
+        let m = |flags: &str| CustomizableMaterial { submaterials: vec![0], additional_flags: flags.into() };
+        let same = [("a".to_owned(), m("%X")), ("b".to_owned(), m("%X"))];
+        assert_eq!(agreed(&same), Some(&m("%X")));
+        let differ = [("a".to_owned(), m("%X")), ("b".to_owned(), m("%Y"))];
+        assert_eq!(agreed(&differ), None);
+        assert_eq!(agreed(&[]), None);
+    }
 
     fn guid(b: u8) -> CigGuid {
         CigGuid::from_bytes([b; 16])

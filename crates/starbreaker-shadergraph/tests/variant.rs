@@ -18,6 +18,7 @@ struct Table {
     words: BTreeMap<&'static str, u32>,
     floats: BTreeMap<&'static str, f32>,
     textures: BTreeMap<&'static str, [f32; 4]>,
+    derivative: Option<f32>,
     /// Leaves whose fields are an index into an image array.
     indices: Vec<&'static str>,
     /// Image array and index to the image of that element.
@@ -64,6 +65,10 @@ impl Binding for Table {
 
     fn constant_texture(&self, image: &str) -> Option<[f32; 4]> {
         self.textures.get(image).copied()
+    }
+
+    fn derivative(&self) -> Option<f32> {
+        self.derivative
     }
 
     fn structural(&self, leaf: &str) -> bool {
@@ -353,6 +358,28 @@ fn an_input_without_a_value_is_refused_only_if_it_is_still_read() {
     t.floats.insert("mat.scale", 2.0);
     let err = specialize(&g, &[out], &t).unwrap_err();
     assert_eq!(err, Error::Unsupported("input without a value: mat.word".into()));
+}
+
+/// Blender has no screen derivative. A family whose table assumes a value
+/// for each one gets a constant in its place; with no such value the
+/// derivative stays (and the tidy pass refuses it).
+#[test]
+fn a_screen_derivative_is_the_assumed_value_of_the_table() {
+    use starbreaker_shadergraph::graph::Deriv;
+    let mut g = Graph::new();
+    let u = g.leaf(Kind::F, "mesh.u");
+    let (dx, dy) = (g.deriv(Deriv::Dx, u), g.deriv(Deriv::Dy, u));
+    let ratio = g.op(ScalarOp::Div, &[dx, dy]);
+    let a = g.leaf(Kind::F, "mat.a");
+    let out = g.op(ScalarOp::Mul, &[ratio, a]);
+    let mut t = Table::default();
+    t.floats.insert("mat.a", 0.25);
+    let kept = specialize(&g, &[out], &t).unwrap();
+    assert!(kept.graph.live(&kept.roots).iter().any(|&n| matches!(kept.graph.node(n).op, Op::Deriv(_))));
+    t.derivative = Some(1.0);
+    let assumed = specialize(&g, &[out], &t).unwrap();
+    assert!(!assumed.graph.live(&assumed.roots).iter().any(|&n| matches!(assumed.graph.node(n).op, Op::Deriv(_))));
+    assert_eq!(run(&assumed), [0.25]);
 }
 
 /// `arr[u, v, (ids >> 8) & 0xFF].r * a`: the index of the image array is a

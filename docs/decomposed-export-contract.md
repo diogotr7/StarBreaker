@@ -105,6 +105,14 @@ assets (`decomposed_physics.rs`):
   socpak scene root, or a character whose head a full helmet hides); the
   `.blend` then has no root mesh object and the package armature sits at the
   entity root.
+  In a character package the head material is the `.mtl` that the CHF
+  selects with the CHF overrides merged in (textures, parameters, colours
+  and the customizer's generation flags), as the game draws it. It is this
+  character's own material, so its sidecar and `material_path` are at
+  `Characters/<name>/<file>.mtl`, not at the game path. The head's entry in
+  `character.customization[]` names the same path in `mtl_path`. A consumer
+  finds the CHF overrides of a material by this path, so the two are
+  always equal.
 - `export_options`: `kind`, `format`, `material_mode`, `lod_level`,
   `texture_mip`, `include_attachments`, `include_interior`, `include_lights`
 - `children[]`: one scene instance per attached child entity (below)
@@ -1006,6 +1014,18 @@ Other fields of the table:
   the layer of each word of array indices; `texture_arrays` names the layer
   texture of each array. See "Image arrays" in
   `docs/shader-graph-contract.md`.
+- `divide` on a `material_attributes` rule or a word field: the value is
+  divided by this number after the encode (the `.mtl` stores `Shininess`
+  from 0 to 255, the shader reads 0 to 1).
+- A leaf `size(<image>).x` or `.y`: the width or height of level 0 of the
+  exported file of that texture. It has a value only when the material has
+  the file.
+- `screen_derivative`: one assumed value for each screen derivative of the
+  shader (Blender has none), with a note that starts with "assumed". With no
+  rule, a derivative that is not for a texture read is refused.
+- `dither_textures`: a texture that the shader reads with a texel fetch for
+  each pixel as a noise value. The read is the `view` input `view_dither`.
+  Each has a note that starts with "assumed".
 
 ## Path Rules
 

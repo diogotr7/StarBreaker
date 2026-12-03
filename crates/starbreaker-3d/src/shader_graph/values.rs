@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use starbreaker_shadergraph::binding::{LayerValues, MaterialValues};
 
-use crate::mtl::{AuthoredAttribute, PublicParam, SubMaterial};
+use crate::mtl::{AuthoredAttribute, AuthoredTexture, PublicParam, SubMaterial};
 
 /// The defaults of the public parameters of a shader family, for a material
 /// with these generation flags. They come from the shader source in the
@@ -56,6 +56,19 @@ fn attributes(prefix: &str, attributes: &[AuthoredAttribute], out: &mut BTreeMap
     }
 }
 
+/// The tiling U, V of a texture slot: its `TexMod` `TileU` and `TileV`. The
+/// engine's tiling is 1 when the slot has no `TexMod` or the `TexMod` does
+/// not set it. The engine gives a shader the tiling of a slot as a material
+/// value (`DetailTiling`, `PM_DetailTiling` in the shader include
+/// `FXConstantDefs`, is the tiling of the detail slot).
+fn tiling(texture: &AuthoredTexture) -> [f32; 2] {
+    let modifier = texture.child_blocks.iter().find(|b| b.tag == "TexMod");
+    ["TileU", "TileV"].map(|name| {
+        let value = modifier.and_then(|m| m.attributes.iter().find(|a| a.name == name));
+        value.and_then(|a| numbers(&a.value)).and_then(|v| v.first().copied()).unwrap_or(1.0)
+    })
+}
+
 /// The values of `sub`. `has_palette`: the object has a tint palette.
 pub(crate) fn material_values(sub: &SubMaterial, defaults: &dyn ParamDefaults, has_palette: bool) -> MaterialValues {
     let params = with_defaults(&sub.shader, &flags(&sub.string_gen_mask), &sub.public_params, defaults);
@@ -75,7 +88,11 @@ pub(crate) fn material_values(sub: &SubMaterial, defaults: &dyn ParamDefaults, h
     }
     let mut own = BTreeMap::new();
     attributes("", &sub.authored_attributes, &mut own);
-    let attributes = own.into_iter().map(|(name, v)| (name.trim_start_matches('.').to_owned(), v)).collect();
+    let mut attributes: BTreeMap<String, Vec<f32>> =
+        own.into_iter().map(|(name, v)| (name.trim_start_matches('.').to_owned(), v)).collect();
+    for texture in &sub.authored_textures {
+        attributes.insert(format!("{}.Tiling", texture.slot), tiling(texture).to_vec());
+    }
     let virtual_inputs =
         sub.texture_slots.iter().filter(|slot| slot.is_virtual).map(|slot| slot.path.to_ascii_lowercase()).collect();
     MaterialValues { params, layers, attributes, has_palette, virtual_inputs, ..MaterialValues::default() }

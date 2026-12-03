@@ -13,7 +13,10 @@
 //! same meshes the character GLB writes; the root carries the rig's
 //! skeleton (the scene.blend armature every skinned part binds to) and the
 //! head its blendshapes as shape keys. The head uses the `.mtl` the CHF
-//! selects (`Head Material`, resolved through DataCore).
+//! selects (`Head Material`, resolved through DataCore), with the CHF
+//! overrides merged in ([`super::material_overrides`]) under the
+//! character's own path `Characters/<name>/<file>.mtl` (the `mtl_path` of
+//! the head's customization entry).
 //!
 //! Reshaped parts are the character's own geometry, so their mesh assets
 //! live in `Characters/<name>/` ([`character_geometry_path`]). With a
@@ -33,7 +36,10 @@ use starbreaker_datacore::Database;
 use starbreaker_p4k::MappedP4k;
 use std::sync::Arc;
 
-use super::customization::{MaterialLookup, bind_item_materials, resolve_chf_materials};
+use super::customization::{
+    MaterialLookup, bind_item_materials, customizable_materials, port_material_slot, resolve_chf_materials,
+};
+use super::material_overrides::customize_material;
 use super::identity_context::HeadAssets;
 use super::items::{load_head_items, resolve_head_items};
 use super::part_source::{PartSource, geometry_path};
@@ -54,6 +60,17 @@ fn character_geometry_path(character: &str, p4k_path: &str) -> String {
     let path = geometry_path(p4k_path);
     let file = path.rsplit('/').next().unwrap_or(&path);
     format!("Characters/{}/{file}", crate::decomposed::sanitize_identifier(character))
+}
+
+/// Give the merged head material `mtl` the character's own path, and name
+/// that path in the head's customization entry. The two must stay equal: the
+/// add-on finds the CHF overrides of a material by its path.
+fn own_head_material(character: &str, mtl: &mut crate::mtl::MtlFile, head: &mut super::customization::CustomizedMaterial) {
+    if let Some(source) = mtl.source_path.as_deref() {
+        let own = character_geometry_path(character, source);
+        mtl.source_path = Some(own.clone());
+        head.mtl_path = Some(own);
+    }
 }
 
 /// Export a CHF character as a decomposed package (in memory; the caller
@@ -99,6 +116,17 @@ pub fn export_character_package(
     }
     let mut root_mesh = rig.head_mesh()?;
     let (mut root_mtl, mut root_nmc) = (rig.head_materials(), rig.head_source.nmc.clone().filter(|_| !rig.head_hidden));
+    // The CHF overrides merged into the head material, as the game draws it.
+    // The result is this character's own material: its own source path, so
+    // its sidecar does not replace the sidecar of the shared `.mtl`.
+    let head_slot = port_material_slot("head_itemport");
+    if let (Some(mtl), Some(head)) = (root_mtl.as_mut(), customization.iter_mut().find(|m| m.slot == head_slot)) {
+        let unknown = customize_material(mtl, head, customizable_materials(db).get(&head_slot));
+        if !unknown.is_empty() {
+            log::warn!("CHF head colours with no shader parameter: {unknown:?}");
+        }
+        own_head_material(name, mtl, head);
+    }
     let mut children = rig.part_payloads(name, |source| character_geometry_path(name, &source.skin_path))?;
 
     // GLB parts carry their own complete bind rig and follow the package leader.
@@ -216,5 +244,25 @@ mod tests {
             "Characters/mascu_line/b.skin"
         );
         assert_ne!(character_geometry_path("a", "Objects/b.skin"), character_geometry_path("c", "Objects/b.skin"));
+    }
+
+    #[test]
+    fn the_head_material_and_its_customization_entry_name_one_path() {
+        let mut mtl = crate::mtl::MtlFile {
+            materials: Vec::new(),
+            source_path: Some(r"Data\Objects\Heads\head.mtl".into()),
+            paint_override: None,
+            material_set: Default::default(),
+        };
+        let mut head = super::super::customization::CustomizedMaterial {
+            name: "Head Material".into(),
+            slot: 0,
+            mtl_path: Some(r"Data\Objects\Heads\head.mtl".into()),
+            applies_to: None,
+            submaterials: Vec::new(),
+        };
+        own_head_material("Mascu Line", &mut mtl, &mut head);
+        assert_eq!(mtl.source_path.as_deref(), Some("Characters/mascu_line/head.mtl"));
+        assert_eq!(head.mtl_path, mtl.source_path);
     }
 }

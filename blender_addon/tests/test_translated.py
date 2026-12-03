@@ -43,7 +43,14 @@ from starbreaker_addon.runtime.importer import graph_emit, translated  # noqa: E
 from starbreaker_addon.runtime.importer.decals import DecalsMixin  # noqa: E402
 from starbreaker_addon.runtime.importer.layers import LayersMixin  # noqa: E402
 from starbreaker_addon.runtime.importer.materials import MaterialsMixin  # noqa: E402
-from starbreaker_addon.runtime.importer.to_principled import TO_PRINCIPLED_INPUTS  # noqa: E402
+from starbreaker_addon.runtime.constants import (  # noqa: E402
+    SKIN_SUBSURFACE_METHOD,
+    SKIN_SUBSURFACE_RADIUS,
+    SKIN_SUBSURFACE_SCALE,
+    SKIN_SUBSURFACE_WEIGHT,
+)
+from starbreaker_addon.runtime.importer.to_principled import ensure_to_principled_group  # noqa: E402
+from starbreaker_addon.runtime.importer.to_principled import TO_PRINCIPLED_INPUTS, to_principled_name  # noqa: E402
 from starbreaker_addon.runtime.importer.translated import NO_GRAPH_REASON, TranslatedMixin  # noqa: E402
 
 FIXTURES = Path(__file__).resolve().parents[2] / "crates" / "starbreaker-shadergraph" / "tests" / "fixtures" / "contract_v3"
@@ -197,7 +204,7 @@ class TranslatedCase(unittest.TestCase):
             if item.attribute:
                 inputs[item.name] = attributes[item.attribute]
             if item.input_class == "view":
-                inputs[item.name] = context.view_distance
+                inputs[item.name] = context.dither if item.name == "view_dither" else context.view_distance
             if item.input_class == "palette_entry":
                 inputs[item.name] = PALETTE[planning.palette_output(item.entry, item.part)]
         expected = evaluate_graph(graph, inputs, sample)
@@ -241,6 +248,9 @@ class SameValuesTests(TranslatedCase):
 
     def test_the_distance_from_the_camera_is_the_view_distance_of_the_camera_data(self) -> None:
         self.assert_same_as_graph(samples.view_distance(), {"Fade": 0.1}, fake_nodes.FakeContext(view_distance=3.5))
+
+    def test_the_random_number_of_a_pixel_is_the_white_noise_of_the_position(self) -> None:
+        self.assert_same_as_graph(samples.view_dither(), {"Cut": 0.9}, fake_nodes.FakeContext(dither=0.35))
 
     def test_chained_texture_reads(self) -> None:
         for steps in (1, 3):
@@ -316,6 +326,8 @@ class BindingTests(unittest.TestCase):
                 "textures": {"Height Map": "h.png", "Base Map": "b.png", "Normal Map": "n.png"}}
         unlit = samples.document("unlit", [], [], {})
         unlit["outputs"]["lighting_type"] = "unlit"
+        cloth = samples.document("cloth", [], [], {})
+        cloth["outputs"]["lighting_type"] = "cloth"
         view = samples.document("view", [{"name": "Eye", "class": "view", "type": "vector"}], [], {})
         no_normal = samples.document("no-normal", [], [], {})
         del no_normal["outputs"]["normal"]
@@ -329,6 +341,7 @@ class BindingTests(unittest.TestCase):
             (tinted, full, None, "the material has no palette"),
             (samples.one_op("vadd"), {"variant_key": "op-vadd", "values": {"VA": [1, 2, 3], "VB": 2.0}}, None, "input `VB` has no vector value"),
             (unlit, {"variant_key": "unlit"}, None, "lighting type `unlit`"),
+            (cloth, {"variant_key": "cloth"}, None, "lighting type `cloth`"),
             (view, {"variant_key": "view"}, None, "view input `Eye`"),
             (no_normal, {"variant_key": "no-normal"}, None, "needs the output `normal`"),
             (entry, {"variant_key": "entry"}, {"primary": {"diffuse"}}, "palette entry 9"),
@@ -337,12 +350,26 @@ class BindingTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertIn(text, self.refusal(document, binding, parts))
 
-    def test_the_view_distance_is_the_only_view_input_with_a_source(self) -> None:
+    def test_the_character_lighting_types_are_accepted(self) -> None:
+        for lighting_type in ("skin", "eye", "hair"):
+            with self.subTest(lighting_type=lighting_type):
+                document = samples.document(lighting_type, [], [], {})
+                document["outputs"]["lighting_type"] = lighting_type
+                graph = shader_graph.parse_graph(document)
+                planning.check_binding(graph, planning.material_binding({planning.SIDECAR_FIELD: {"variant_key": lighting_type}}), None)
+                self.assertEqual(to_principled_name(graph.lighting_type), f"SB To Principled {lighting_type.title()}")
+
+    def test_the_view_distance_and_the_view_dither_are_the_only_view_inputs_with_a_source(self) -> None:
         distance = {"name": "view_distance", "class": "view", "type": "float"}
         planning.check_binding(shader_graph.parse_graph(samples.document("distance", [distance], [], {})),
                                planning.material_binding({planning.SIDECAR_FIELD: {"variant_key": "distance"}}), None)
         as_vector = samples.document("distance-vector", [{**distance, "type": "vector"}], [], {})
         self.assertIn("view input `view_distance`", self.refusal(as_vector, {"variant_key": "distance-vector"}))
+        dither = {"name": "view_dither", "class": "view", "type": "float"}
+        planning.check_binding(shader_graph.parse_graph(samples.document("dither", [dither], [], {})),
+                               planning.material_binding({planning.SIDECAR_FIELD: {"variant_key": "dither"}}), None)
+        as_vector = samples.document("dither-vector", [{**dither, "type": "vector"}], [], {})
+        self.assertIn("view input `view_dither`", self.refusal(as_vector, {"variant_key": "dither-vector"}))
         other = samples.document("depth", [{"name": "view_depth", "class": "view", "type": "float"}], [], {})
         self.assertIn("view input `view_depth`", self.refusal(other, {"variant_key": "depth"}))
 
@@ -749,6 +776,28 @@ class MaterialSettingsTests(TranslatedCase):
         wrapper = self.surface_link(material)
         self.assertEqual(wrapper.node_tree.name, "StarBreaker Runtime Shadowless Wrapper")
         self.assertEqual(wrapper.inputs["Shader"].links[0].from_socket.node.node_tree.name, "SB To Principled Standard")
+
+    def test_the_lighting_group_of_a_character_type_is_in_the_material(self) -> None:
+        for lighting_type in ("skin", "eye", "hair"):
+            with self.subTest(lighting_type=lighting_type):
+                document = samples.document(f"char-{lighting_type}", [], [], {})
+                document["outputs"]["lighting_type"] = lighting_type
+                material, built = self.build(Importer(self.root), self.record(document))
+                self.assertTrue(built)
+                self.assertEqual(self.surface_link(material).node_tree.name, f"SB To Principled {lighting_type.title()}")
+
+    def test_only_skin_and_eye_groups_have_subsurface(self) -> None:
+        for lighting_type, has_subsurface in (("standard", False), ("hair", False), ("skin", True), ("eye", True)):
+            with self.subTest(lighting_type=lighting_type):
+                tree = ensure_to_principled_group(lighting_type)
+                principled = next(n for n in tree.nodes if n.bl_idname == "ShaderNodeBsdfPrincipled")
+                self.assertEqual(principled.inputs["Subsurface Weight"].default_value, SKIN_SUBSURFACE_WEIGHT if has_subsurface else 0.0)
+                if has_subsurface:
+                    self.assertEqual(tuple(principled.inputs["Subsurface Radius"].default_value), SKIN_SUBSURFACE_RADIUS)
+                    self.assertEqual(principled.inputs["Subsurface Scale"].default_value, SKIN_SUBSURFACE_SCALE)
+                    self.assertEqual(principled.subsurface_method, SKIN_SUBSURFACE_METHOD)
+                else:
+                    self.assertNotEqual(getattr(principled, "subsurface_method", None), SKIN_SUBSURFACE_METHOD)
 
     def test_a_normal_plan_links_the_lighting_group_to_the_output(self) -> None:
         material = self.built(plan_for())

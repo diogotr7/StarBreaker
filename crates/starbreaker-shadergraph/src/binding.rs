@@ -179,6 +179,10 @@ pub struct AttributeRule {
     pub attribute: String,
     #[serde(default)]
     pub encode: AttributeEncode,
+    /// The value is divided by this number after the encode (the game puts
+    /// the shininess 0 to 255 of a material into a smoothness 0 to 1).
+    #[serde(default)]
+    pub divide: Option<f32>,
     /// The name of the graph input, if the value has its own input.
     #[serde(default)]
     pub input: Option<String>,
@@ -268,6 +272,10 @@ pub struct Table {
     /// Leaf name of a view value to the constant that each graph has for it.
     #[serde(default)]
     pub view_constants: BTreeMap<String, ViewConstant>,
+    /// The value of each screen derivative of the family's shader, with why.
+    /// No value: a shader that uses a derivative as a value has no graph.
+    #[serde(default)]
+    pub screen_derivative: Option<ViewConstant>,
     /// Word name to its fields, for each layer of the material block.
     pub layer_words: BTreeMap<String, Vec<FieldRule>>,
     /// The array of layers in the material block: element `k` is the layer
@@ -323,6 +331,12 @@ pub struct Table {
     pub engine_textures: BTreeMap<String, String>,
     /// Names of the samplers that do not repeat the image.
     pub clamp_samplers: Vec<String>,
+    /// Texture name to why its texel fetch is the `view` input
+    /// `view_dither`: a texture of noise that the game gives for each pixel
+    /// and frame ([`crate::reads::plain_reads`]). The note starts with
+    /// "assumed".
+    #[serde(default)]
+    pub dither_textures: BTreeMap<String, String>,
     /// The lighting model number that the shader writes, to the contract word.
     pub lighting_models: BTreeMap<String, LightingType>,
 }
@@ -379,9 +393,17 @@ impl Table {
                 return Err(format!("{leaf}: a view constant is a finite number with a note that starts with \"assumed\""));
             }
         }
+        if table.screen_derivative.as_ref().is_some_and(|r| !r.assumed.starts_with("assumed") || !r.value.is_finite()) {
+            return Err("the screen derivative is a finite number with a note that starts with \"assumed\"".to_owned());
+        }
         for (leaf, rule) in &table.virtual_inputs {
             if !rule.assumed.starts_with("assumed") {
                 return Err(format!("{leaf}: the note of a virtual input rule starts with \"assumed\""));
+            }
+        }
+        for (texture, note) in &table.dither_textures {
+            if !note.starts_with("assumed") {
+                return Err(format!("{texture}: the note of a dither texture starts with \"assumed\""));
             }
         }
         for (member, name) in &table.vertex_instance {
@@ -440,7 +462,16 @@ impl Table {
 
 /// The tables that the crate ships, one for each family that has one.
 pub fn tables() -> Result<Vec<Table>, String> {
-    [include_str!("../data/HardSurface.json"), include_str!("../data/LayerBlend_V2.json")].iter().map(|json| Table::parse(json)).collect()
+    [
+        include_str!("../data/HardSurface.json"),
+        include_str!("../data/LayerBlend_V2.json"),
+        include_str!("../data/HumanSkin_V2.json"),
+        include_str!("../data/Eye.json"),
+        include_str!("../data/HairPBR.json"),
+    ]
+    .iter()
+    .map(|json| Table::parse(json))
+    .collect()
 }
 
 /// What a pixel shader input is. The vertex stage decides it.
@@ -515,6 +546,10 @@ pub struct MaterialValues {
     /// The virtual inputs that the texture slots of the material name, in
     /// lower case.
     pub virtual_inputs: BTreeSet<String>,
+    /// Image name (as in the shader) to the width and height in texels of
+    /// level 0 of the file that the material has for it. An image with no
+    /// file has no entry: its size is not invented.
+    pub texture_sizes: BTreeMap<String, (u32, u32)>,
 }
 
 /// The bits of the half float nearest to `v` (ties to even).
@@ -738,6 +773,18 @@ impl Binding for TableBinding<'_> {
     }
 
     fn value(&self, kind: Kind, leaf: &str) -> Option<u32> {
+        if let Some((image, c)) = leaf.strip_prefix("size(").and_then(|rest| rest.rsplit_once(").")) {
+            let (width, height) = *self.material.texture_sizes.get(image)?;
+            let v = match c {
+                "x" => width,
+                "y" => height,
+                _ => return None,
+            };
+            return Some(match kind {
+                Kind::F | Kind::Tex => (v as f32).to_bits(),
+                Kind::I | Kind::B => v,
+            });
+        }
         if let Some(word) = self.member(leaf).and_then(|member| self.block_word(member)) {
             // A member that a build declares as a float holds the word as a
             // float number: the shader converts it back to an integer.
@@ -752,7 +799,7 @@ impl Binding for TableBinding<'_> {
             let v = match rule.encode {
                 AttributeEncode::Plain => v,
                 AttributeEncode::LinearGlow => 400.0 * v * v,
-            };
+            } / rule.divide.unwrap_or(1.0);
             return Some(match kind {
                 Kind::F | Kind::Tex => v.to_bits(),
                 Kind::I => v as i32 as u32,
@@ -854,6 +901,10 @@ impl Binding for TableBinding<'_> {
 
     fn constant_texture(&self, image: &str) -> Option<[f32; 4]> {
         self.material.constant_textures.get(image).or_else(|| self.table.instance_textures.get(image)).copied()
+    }
+
+    fn derivative(&self) -> Option<f32> {
+        self.table.screen_derivative.as_ref().map(|rule| rule.value)
     }
 
     fn structural(&self, leaf: &str) -> bool {

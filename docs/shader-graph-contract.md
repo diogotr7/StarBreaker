@@ -70,7 +70,7 @@ class sets the other fields. A field that is not in the row must be absent.
 | `texture` | `encoding` | A texture of the material. |
 | `engine_texture` | `encoding` | A texture that is the same for all materials. |
 | `mesh_attribute` | `type`, `attribute` | A value from the mesh, at the shaded point. |
-| `view` | `type` | A value from the view. The input `view_distance` (type `float`) is the distance from the camera to the shaded point, in metres. Any other `view` input has no defined source: an add-on uses its hand-made shader for its material. |
+| `view` | `type` | A value from the view. The input `view_distance` (type `float`) is the distance from the camera to the shaded point, in metres. The input `view_dither` (type `float`) is a random number from 0 to 1 for each pixel (for each render sample), with a uniform distribution. It is the value of a dither texture of the game. Any other `view` input has no defined source: an add-on uses its hand-made shader for its material. |
 
 `type` is `float` or `vector`. For `palette_entry` and `mesh_attribute` the
 type is fixed, and `type` must be equal to it.
@@ -330,7 +330,8 @@ valid graph. Code: `blender_addon/starbreaker_addon/runtime/shader_graph_plan.py
   A new group gets a layout; an existing group is not changed.
 - **Conversions.** Each operation is one node. The add-on adds nodes only for
   the mesh attributes, for `view_distance` (output `View Distance` of a
-  Camera Data node, in the group), for the V direction of a texture coordinate, and for
+  Camera Data node, in the group), for `view_dither` (output `Value` of a
+  White Noise Texture node of the `Position` of a Geometry node, in the group), for the V direction of a texture coordinate, and for
   the decode of a `signed` texture. An image is loaded with the alpha mode
   "channel packed", so its colour is the stored colour. That image datablock
   (name suffix ` (stored)`, property `starbreaker_stored_values`) belongs to
@@ -359,7 +360,7 @@ valid graph. Code: `blender_addon/starbreaker_addon/runtime/shader_graph_plan.py
   same code as in the hand-made builders.
 - **Fallback.** The add-on's hand-made shader builds the material when the
   material has no graph, the graph file is refused, an input has no value or
-  no file, the graph has a `view` input other than a `float` `view_distance`, the lighting type has no group, or
+  no file, the graph has a `view` input other than a `float` `view_distance` or `view_dither`, the lighting type has no group, or
   the palette has no value for a part that the graph reads (for example a
   `decal` part when the palette has no decal colour for that channel). The import report
   (on the package root, `starbreaker_translation_report`, and in the panel)
@@ -419,7 +420,14 @@ has no other writer. `source.translator_version` is `tidy-2`.
     virtual input (`virtual_inputs`): for `HardSurface`, the value that the
     shader tests to read the decal colours of the palette is 1 for a
     material with the stencil `$TintPaletteDecal`, else 0;
-  - a value of the view that is a constant in each graph (`view_constants`).
+  - a value of the view that is a constant in each graph (`view_constants`);
+  - one value for each screen derivative (`screen_derivative`): Blender has
+    no screen derivative. `HumanSkin_V2` uses the derivatives of the texture
+    coordinates only as a ratio, and 1 gives the full micro detail.
+    `HairPBR` uses 0.5: the opacity map is read at level 0;
+  - a texture that the shader reads with a texel fetch as a noise value for
+    each pixel (`dither_textures`): the read is the `view` input
+    `view_dither`, a random number from 0 to 1.
 - **Edge of a stencil shape.** The `HardSurface` shader makes the edge of a
   stencil shape one pixel wide with a screen derivative, or with no width
   when the view value `g_SubpixelInfo.z` is above 1. A graph has no node for
@@ -487,7 +495,9 @@ has no other writer. `source.translator_version` is `tidy-2`.
   float number. In 5.0.0 the same members are integers.
 - **Refused.** The exporter writes no graph when the shader needs something
   that has no node: an integer operation on an input, a base 2 logarithm, a
-  screen derivative that is not for a texture read, a texel fetch.
+  screen derivative that is not for a texture read (when the table has no
+  `screen_derivative`), a texel fetch that is not of a `dither_textures`
+  texture.
 - **Proof.** The exporter computes each new graph file and its scalar graph
   on 40 pseudo-random inputs (`tidy::check`). If one value differs by more
   than 0.001 (relative), it writes no file and the material has no graph.
@@ -558,5 +568,5 @@ Code: `crates/starbreaker-shadergraph/src/tidy`.
   translated.
 - Three-dimensional textures, and a texture that does not repeat. The exporter
   writes operations that give the same result (see "The exporter's writer").
-- The source of a `view` input other than `view_distance`.
+- The source of a `view` input other than `view_distance` and `view_dither`.
 - The fourth component of a tangent (the handedness sign).
