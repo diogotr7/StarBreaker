@@ -42,6 +42,11 @@ use super::customization::{CustomizableMaterial, CustomizedMaterial, CustomizedS
 ///
 /// The CHF stores the integer parameters (`*NumTilesU`, `*OffsetV`, …) as
 /// colours: the red byte is the value.
+///
+/// Known gap: this map is written by hand. It must come from the
+/// serialization presets in DataCore (`shaderParamsToExport`), as must the
+/// hand port's `BodyColor` → `FinalSkinTone` copy. Until then, a colour that
+/// is not here is reported (a warning), not dropped in silence.
 pub(crate) fn shader_colour(name: &str, rgba: [f32; 4]) -> Option<(String, String)> {
     let linear = || rgba[..3].iter().map(|&c| srgb_to_linear(c).to_string()).collect::<Vec<_>>().join(",");
     for (region, layer) in [("Eye", 1), ("Cheek", 2), ("Lip", 3)] {

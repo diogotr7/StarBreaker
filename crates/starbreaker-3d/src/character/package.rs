@@ -62,6 +62,17 @@ fn character_geometry_path(character: &str, p4k_path: &str) -> String {
     format!("Characters/{}/{file}", crate::decomposed::sanitize_identifier(character))
 }
 
+/// Give the merged head material `mtl` the character's own path, and name
+/// that path in the head's customization entry. The two must stay equal: the
+/// add-on finds the CHF overrides of a material by its path.
+fn own_head_material(character: &str, mtl: &mut crate::mtl::MtlFile, head: &mut super::customization::CustomizedMaterial) {
+    if let Some(source) = mtl.source_path.as_deref() {
+        let own = character_geometry_path(character, source);
+        mtl.source_path = Some(own.clone());
+        head.mtl_path = Some(own);
+    }
+}
+
 /// Export a CHF character as a decomposed package (in memory; the caller
 /// writes [`DecomposedExport::files`] under its export root). `name` is the
 /// root scene instance (and so the package directory) name. `opts.kind`
@@ -112,13 +123,9 @@ pub fn export_character_package(
     if let (Some(mtl), Some(head)) = (root_mtl.as_mut(), customization.iter_mut().find(|m| m.slot == head_slot)) {
         let unknown = customize_material(mtl, head, customizable_materials(db).get(&head_slot));
         if !unknown.is_empty() {
-            eprintln!("CHF head colours with no shader parameter: {unknown:?}");
+            log::warn!("CHF head colours with no shader parameter: {unknown:?}");
         }
-        if let Some(source) = mtl.source_path.clone() {
-            let own = character_geometry_path(name, &source);
-            mtl.source_path = Some(own.clone());
-            head.mtl_path = Some(own);
-        }
+        own_head_material(name, mtl, head);
     }
     let mut children = rig.part_payloads(name, |source| character_geometry_path(name, &source.skin_path))?;
 
@@ -237,5 +244,25 @@ mod tests {
             "Characters/mascu_line/b.skin"
         );
         assert_ne!(character_geometry_path("a", "Objects/b.skin"), character_geometry_path("c", "Objects/b.skin"));
+    }
+
+    #[test]
+    fn the_head_material_and_its_customization_entry_name_one_path() {
+        let mut mtl = crate::mtl::MtlFile {
+            materials: Vec::new(),
+            source_path: Some(r"Data\Objects\Heads\head.mtl".into()),
+            paint_override: None,
+            material_set: Default::default(),
+        };
+        let mut head = super::super::customization::CustomizedMaterial {
+            name: "Head Material".into(),
+            slot: 0,
+            mtl_path: Some(r"Data\Objects\Heads\head.mtl".into()),
+            applies_to: None,
+            submaterials: Vec::new(),
+        };
+        own_head_material("Mascu Line", &mut mtl, &mut head);
+        assert_eq!(mtl.source_path.as_deref(), Some("Characters/mascu_line/head.mtl"));
+        assert_eq!(head.mtl_path, mtl.source_path);
     }
 }
