@@ -12,6 +12,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 
+use rayon::prelude::*;
 use sha2::{Digest, Sha256};
 
 use starbreaker_shadercache::defaults::param_defaults;
@@ -294,18 +295,16 @@ impl ShaderSource {
             return known.clone();
         }
         let read = || {
-            let (mut shaders, mut pixel_rt) = (Vec::new(), 0);
-            for perm in self.pak.family(family) {
-                let rt = perm.masks.rt.unwrap_or(0);
-                match perm.stage {
-                    Stage::Pixel => pixel_rt |= rt,
-                    Stage::Vertex => {
-                        let reflection = self.pak.reflect(perm).map_err(|e| format!("{}: {e}", perm.path))?;
-                        shaders.push((perm.clone(), reflection));
-                    }
-                    _ => {}
-                }
-            }
+            let pixel_rt = self.pak.family(family).filter(|p| p.stage == Stage::Pixel).fold(0, |rt, p| rt | p.masks.rt.unwrap_or(0));
+            // Each vertex shader of the family is read; on all threads.
+            let vertex: Vec<&Permutation> = self.pak.family(family).filter(|p| p.stage == Stage::Vertex).collect();
+            let shaders = vertex
+                .par_iter()
+                .map(|perm| Ok(((*perm).clone(), self.pak.reflect(perm).map_err(|e| format!("{}: {e}", perm.path))?)))
+                .collect::<Vec<Result<_, String>>>()
+                // The first error in the order of the shaders, as on one thread.
+                .into_iter()
+                .collect::<Result<Vec<_>, String>>()?;
             let flags = VertexFlags::new(shaders.iter().map(|(perm, _)| perm));
             Ok(Arc::new(VertexShaders { shaders, pixel_rt, flags }))
         };
@@ -344,15 +343,26 @@ impl ShaderSource {
     ) -> Result<BTreeMap<String, Component>, String> {
         let vertex = self.vertex_shaders(family)?;
         let consumer = reflect(&pixel.spirv).map_err(|e| e.to_string())?;
-        let mut layouts = Vec::new();
-        for (perm, reflection) in &vertex.shaders {
-            if of_pass(perm, vertex_entry)
-                && vertex.flags.feeds(perm, pixel.gl, pixel.rt, vertex.pixel_rt)
-                && reflection.feeds(&consumer)
-            {
-                layouts.extend(self.layout(perm)?);
-            }
-        }
+        let feeding: Vec<&Permutation> = vertex
+            .shaders
+            .iter()
+            .filter(|(perm, reflection)| {
+                of_pass(perm, vertex_entry)
+                    && vertex.flags.feeds(perm, pixel.gl, pixel.rt, vertex.pixel_rt)
+                    && reflection.feeds(&consumer)
+            })
+            .map(|(perm, _)| perm)
+            .collect();
+        // The layout of each, on all threads, in the order of the shaders.
+        let layouts: Vec<Arc<VertexLayout>> = feeding
+            .par_iter()
+            .map(|perm| self.layout(perm))
+            .collect::<Vec<_>>()
+            .into_iter()
+            .collect::<Result<Vec<_>, String>>()?
+            .into_iter()
+            .flatten()
+            .collect();
         let module = Module::parse(&pixel.spirv).map_err(|e| e.to_string())?;
         bind(&module, &layouts.iter().map(Arc::as_ref).collect::<Vec<_>>())
     }
