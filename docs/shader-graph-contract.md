@@ -407,7 +407,11 @@ has no other writer. `source.translator_version` is `tidy-2`.
   (a lighting type, a palette index, a flag) is a constant of the graph. A
   float, and a packed field that the shader only unpacks to a float, is an
   input. An input that is 0 in the material is a constant, and the graph
-  folds. Palette entries and `Instance Wear` are never constants.
+  folds. Palette entries and `Instance Wear` are never constants. Nor is an
+  instance value that the add-on drives after import (`instance_inputs` of
+  the binding table): the 24 wrinkle weights of `HumanSkin_V2`
+  (`wrinkle_00` to `wrinkle_23`, `PI_WrinklesMask` in flat order, as the
+  hand-made skin shader names them) and its `Sweat Amount`.
 - **Flags in a word with a value.** The shader tests a flag with a mask
   (`word & 8`). A mask that is one run of bits is a bit field of the word,
   shifted back into place (`Graph::field` in `graph.rs`). Then the flag is
