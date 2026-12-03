@@ -304,8 +304,10 @@ fn a_material_takes_the_first_forward_pass_whose_flag_it_has() {
 /// `rgb * a` with `ONE, ONE`. Together: `a * rgb + (1 - a) * behind`, the
 /// alpha blend of `UIMeshPS`, which returns `(rgb, a)` of the same function.
 /// With `SINGLE_PASS_ADDITIVE_BLENDING` only the additive pass is drawn.
+/// This test checks only the pass that the table selects; the equality of
+/// the two passes and `UIMeshPS` is the reasoning above, not a test.
 #[test]
-fn the_two_passes_of_uimesh_are_one_alpha_blended_pass() {
+fn uimesh_selects_the_alpha_blended_pass_unless_the_material_is_single_pass_additive() {
     let all = tables().expect("the shipped tables parse");
     let ui = all.iter().find(|t| t.family == "UIMesh").expect("the UIMesh table");
     let plain = ui.pass(&["PULSEGRADIENT".to_owned()], false).unwrap();
