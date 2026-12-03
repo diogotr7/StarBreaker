@@ -23,6 +23,15 @@
     "PER_INSTANCE.PI_WrinklesMask[9].x": 0.0, "PER_INSTANCE.PI_WrinklesMask[9].y": 0.0, "PER_INSTANCE.PI_WrinklesMask[9].z": 0.0, "PER_INSTANCE.PI_WrinklesMask[9].w": 0.0,
     "PER_INSTANCE.PI_WrinklesMask[10].x": 0.0, "PER_INSTANCE.PI_WrinklesMask[10].y": 0.0, "PER_INSTANCE.PI_WrinklesMask[10].z": 0.0, "PER_INSTANCE.PI_WrinklesMask[10].w": 0.0
   },
+  "instance_inputs": {
+    "PER_INSTANCE.GameSweatAmount": "Sweat Amount",
+    "PER_INSTANCE.PI_WrinklesMask[0].x": "wrinkle_00", "PER_INSTANCE.PI_WrinklesMask[0].y": "wrinkle_01", "PER_INSTANCE.PI_WrinklesMask[0].z": "wrinkle_02", "PER_INSTANCE.PI_WrinklesMask[0].w": "wrinkle_03",
+    "PER_INSTANCE.PI_WrinklesMask[1].x": "wrinkle_04", "PER_INSTANCE.PI_WrinklesMask[1].y": "wrinkle_05", "PER_INSTANCE.PI_WrinklesMask[1].z": "wrinkle_06", "PER_INSTANCE.PI_WrinklesMask[1].w": "wrinkle_07",
+    "PER_INSTANCE.PI_WrinklesMask[2].x": "wrinkle_08", "PER_INSTANCE.PI_WrinklesMask[2].y": "wrinkle_09", "PER_INSTANCE.PI_WrinklesMask[2].z": "wrinkle_10", "PER_INSTANCE.PI_WrinklesMask[2].w": "wrinkle_11",
+    "PER_INSTANCE.PI_WrinklesMask[3].x": "wrinkle_12", "PER_INSTANCE.PI_WrinklesMask[3].y": "wrinkle_13", "PER_INSTANCE.PI_WrinklesMask[3].z": "wrinkle_14", "PER_INSTANCE.PI_WrinklesMask[3].w": "wrinkle_15",
+    "PER_INSTANCE.PI_WrinklesMask[4].x": "wrinkle_16", "PER_INSTANCE.PI_WrinklesMask[4].y": "wrinkle_17", "PER_INSTANCE.PI_WrinklesMask[4].z": "wrinkle_18", "PER_INSTANCE.PI_WrinklesMask[4].w": "wrinkle_19",
+    "PER_INSTANCE.PI_WrinklesMask[5].x": "wrinkle_20", "PER_INSTANCE.PI_WrinklesMask[5].y": "wrinkle_21", "PER_INSTANCE.PI_WrinklesMask[5].z": "wrinkle_22", "PER_INSTANCE.PI_WrinklesMask[5].w": "wrinkle_23"
+  },
   "instance_textures": {
     "trickleMap": [0.0, 0.0, 0.0, 0.0]
   },
