@@ -575,22 +575,138 @@ fn the_values_of_a_material_are_by_input_name() {
 #[test]
 fn the_request_of_a_material_changes_with_what_the_graph_depends_on() {
     let record = serde_json::json!({"submaterial_name": "hull", "public_params": {"Wear": 0.5}});
-    let base = request_hash(&record, "spirv", "context");
-    assert_eq!(base, request_hash(&record.clone(), "spirv", "context"));
+    let base = request_hash(&record, "material", "context");
+    assert_eq!(base, request_hash(&record.clone(), "material", "context"));
     let mut other = record.clone();
     other["public_params"]["Wear"] = 0.25.into();
-    assert_ne!(base, request_hash(&other, "spirv", "context"));
-    assert_ne!(base, request_hash(&record, "other spirv", "context"));
-    assert_ne!(base, request_hash(&record, "spirv", "other context"));
+    assert_ne!(base, request_hash(&other, "material", "context"));
+    assert_ne!(base, request_hash(&record, "other material", "context"));
+    assert_ne!(base, request_hash(&record, "material", "other context"));
+}
+
+/// A ZIP file that stores `files` with no compression (and a CRC of 0: the
+/// archive reader does not check it).
+fn stored_zip(files: &[(&str, &[u8])]) -> Vec<u8> {
+    let (mut out, mut central) = (Vec::new(), Vec::new());
+    for (name, data) in files {
+        let (crc, offset, size) = (0u32, out.len() as u32, data.len() as u32);
+        out.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
+        out.extend_from_slice(&[20, 0, 0, 0, 0, 0, 0, 0, 0, 0]); // version, flags, stored, time and date
+        out.extend_from_slice(&crc.to_le_bytes());
+        out.extend_from_slice(&size.to_le_bytes());
+        out.extend_from_slice(&size.to_le_bytes());
+        out.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(name.as_bytes());
+        out.extend_from_slice(data);
+        central.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
+        central.extend_from_slice(&[20, 0, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0]); // versions, flags, stored, time and date
+        central.extend_from_slice(&crc.to_le_bytes());
+        central.extend_from_slice(&size.to_le_bytes());
+        central.extend_from_slice(&size.to_le_bytes());
+        central.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        central.extend_from_slice(&[0; 12]); // extra, comment, disk, attributes
+        central.extend_from_slice(&offset.to_le_bytes());
+        central.extend_from_slice(name.as_bytes());
+    }
+    let (cd_offset, cd_size, count) = (out.len() as u32, central.len() as u32, files.len() as u16);
+    out.extend_from_slice(&central);
+    out.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
+    out.extend_from_slice(&[0; 4]); // disks
+    out.extend_from_slice(&count.to_le_bytes());
+    out.extend_from_slice(&count.to_le_bytes());
+    out.extend_from_slice(&cd_size.to_le_bytes());
+    out.extend_from_slice(&cd_offset.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out
+}
+
+/// A game archive whose shader cache files hold `pak` (not a shader cache:
+/// an open of it fails), and an empty export root. Both in a new directory.
+fn game_and_root(tag: &str, pak: &[u8]) -> (starbreaker_p4k::MappedP4k, std::path::PathBuf) {
+    let dir = std::env::temp_dir().join(format!("sb-shader-graph-{tag}-{}", std::process::id()));
+    std::fs::remove_dir_all(&dir).ok();
+    std::fs::create_dir_all(dir.join("root").join(super::GRAPH_DIR)).unwrap();
+    let files = [(r"Engine\ShaderCache_Vulkan.pak", pak), (r"Engine\ShaderCache_EXT.pak", pak)];
+    std::fs::write(dir.join("Data.p4k"), stored_zip(&files)).unwrap();
+    let p4k = starbreaker_p4k::MappedP4k::open(dir.join("Data.p4k")).expect("the synthetic archive opens");
+    (p4k, dir)
+}
+
+#[test]
+fn the_index_key_changes_with_the_shader_cache_files_of_the_game() {
+    let (old, old_dir) = game_and_root("key-old", b"one build");
+    let (new, new_dir) = game_and_root("key-new", b"another build");
+    let opts = super::ShaderGraphOptions::default();
+    let old_graphs = super::ShaderGraphs::for_export(&old, &opts, None, 0).unwrap();
+    let again = super::ShaderGraphs::for_export(&old, &opts, None, 0).unwrap();
+    let new_graphs = super::ShaderGraphs::for_export(&new, &opts, None, 0).unwrap();
+    assert_eq!(old_graphs.contexts, again.contexts);
+    for (old, new) in old_graphs.contexts.iter().zip(&new_graphs.contexts) {
+        assert_ne!(old, new);
+    }
+    std::fs::remove_dir_all(old_dir).ok();
+    std::fs::remove_dir_all(new_dir).ok();
+}
+
+#[test]
+fn an_export_whose_materials_are_all_in_the_index_does_not_open_the_shader_cache() {
+    let (p4k, dir) = game_and_root("index", b"not a shader cache");
+    let root = dir.join("root");
+    let opts = super::ShaderGraphOptions::default();
+    let mut graphs = super::ShaderGraphs::for_export(&p4k, &opts, Some(&root), 0).unwrap();
+    let known = hull();
+    let mut unknown = hull();
+    unknown.public_params[0].value = "0.5".into();
+    let record = serde_json::json!({"submaterial_name": "hull"});
+    // An earlier export to the same root made the graph of `known`.
+    let table = graphs.shared.table(&known.shader).unwrap();
+    let request = request_hash(&record, &format!("{known:?}"), &graphs.contexts[table]);
+    let graph = serde_json::json!({"variant_key": "abc", "values": {}, "textures": {}});
+    let entry = IndexEntry::Graph { graph: graph.clone(), assumed: vec![], no_flat: None, missing_runtime: vec![] };
+    graphs.index.entries.insert(request, entry);
+    std::fs::write(root.join(super::GRAPH_DIR).join("abc.json"), "{}").unwrap();
+    let sidecar = |sub: &crate::mtl::SubMaterial| {
+        let mut materials = mtl(HULL);
+        materials.materials = vec![sub.clone()];
+        (serde_json::json!({"submaterials": [record.clone()]}), materials)
+    };
+    let mut files = crate::decomposed::OutputFiles::new();
+
+    let (mut value, materials) = sidecar(&known);
+    graphs.annotate_sidecar(&mut files, &p4k, "known.json", &mut value, &materials);
+    assert_eq!(value["submaterials"][0][super::SIDECAR_FIELD], graph);
+    assert!(graphs.shared.source.get().is_none(), "the shader cache was opened");
+
+    // An index entry whose graph file is not in the root is not used.
+    let mut later = super::ShaderGraphs::for_export(&p4k, &opts, Some(&root), 0).unwrap();
+    later.index = super::record::Index { entries: graphs.index.entries.clone() };
+    std::fs::remove_file(root.join(super::GRAPH_DIR).join("abc.json")).unwrap();
+    let mut later_files = crate::decomposed::OutputFiles::new();
+    let (mut later_value, _) = sidecar(&known);
+    later.annotate_sidecar(&mut later_files, &p4k, "known.json", &mut later_value, &materials);
+    assert!(later_value["submaterials"][0].get(super::SIDECAR_FIELD).is_none());
+    assert!(later.shared.source.get().is_some(), "the shader cache was not opened");
+
+    // A material that is not in the index needs the shader cache. Its open
+    // fails here: the material has no graph, and the index does not keep
+    // that, because it is not a result of the material.
+    let (mut value, materials) = sidecar(&unknown);
+    let entries = graphs.index.entries.len();
+    graphs.annotate_sidecar(&mut files, &p4k, "unknown.json", &mut value, &materials);
+    assert!(value["submaterials"][0].get(super::SIDECAR_FIELD).is_none());
+    assert!(graphs.shared.source.get().is_some_and(|source| source.is_err()));
+    assert_eq!(graphs.index.entries.len(), entries);
+    std::fs::remove_dir_all(dir).ok();
 }
 
 #[test]
 fn the_index_keeps_the_result_of_each_request() {
     let mut index = Index::default();
     let graph = serde_json::json!({"variant_key": "abc", "values": {"Wear": 0.0}, "textures": {}});
-    let entry = IndexEntry::Graph { graph, assumed: vec!["Wear_Detail".into()], no_flat: None };
+    let entry = IndexEntry::Graph { graph, assumed: vec!["Wear_Detail".into()], no_flat: None, missing_runtime: vec!["BLEND_WITH_TERRAIN_COLOR".into()] };
     let graph = serde_json::json!({"variant_key": "abd", "values": {}, "textures": {}});
-    let no_flat = IndexEntry::Graph { graph, assumed: vec![], no_flat: Some("texture without a file: X".into()) };
+    let no_flat = IndexEntry::Graph { graph, assumed: vec![], no_flat: Some("texture without a file: X".into()), missing_runtime: vec![] };
     index.entries.insert("request 3".into(), no_flat.clone());
     index.entries.insert("request 1".into(), entry.clone());
     index.entries.insert("request 2".into(), IndexEntry::Refused { reason: "texture without a file: X".into() });

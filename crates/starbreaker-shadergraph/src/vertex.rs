@@ -1,5 +1,9 @@
 //! The vertex stage: what each input of a pixel shader is.
 //!
+//! The export index of `starbreaker-3d` does not see a change here: a change
+//! to what [`classify`] or [`bind`] gives needs a new `SELECT_VERSION` in
+//! `starbreaker-3d/src/shader_graph/select.rs`.
+//!
 //! A pixel shader names its inputs `TEXCOORD0..n`. A name is only the label
 //! of a link location: the same name is a UV in one shader and a tangent in
 //! another. The vertex shader that feeds the pixel shader decides it.

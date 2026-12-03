@@ -922,12 +922,26 @@ The same lines go to the log at the information level.
 ### The index
 
 `Data/ShaderGraphs/index.json` has the result for each material by a hash of
-what the result depends on: the material record (all values and texture
-paths), the compiled shader, the binding table, the pixel input binding and
-the versions. A later export to the same root takes the result from the
-index if the graph file and the texture files are still there. It then
-translates nothing. A change to one of these things gives a new hash, and
-only that material is translated again.
+what the result depends on: the material record (texture paths), the
+material as its material file gives it (family, flags, values, layers), the
+binding table, the versions, and the identity of the shader cache files in
+`Data.p4k` (`Engine\ShaderCache_Vulkan.pak` and `Engine\ShaderCache_EXT.pak`:
+offset, sizes, CRC and time of each entry). The compiled shader and the pixel
+input binding come from those files, so the hash needs no read of the shader
+cache. A later export to the same root takes the result from the index if
+the graph file and the texture files are still there. It then translates
+nothing, and it does not open the shader cache. The exporter opens the
+shader cache at the first material that is not in the index. A change to one
+of these things gives a new hash, and only that material is translated
+again. A new game build with other shader cache files gives each material a
+new hash. The hash does not see the code that selects the compiled shader
+of a material or binds its pixel inputs. A change to that code gets a new
+`SELECT_VERSION` (`crates/starbreaker-3d/src/shader_graph/select.rs`), which
+is one of the versions in the hash.
+
+The exporter makes the graphs of the materials of one sidecar that are not
+in the index on all cores (the `--threads` setting). The files and the
+records are the same as on one thread.
 
 An export with `--skip-existing-assets` does not write a sidecar that is
 already in the export root. So the first export with the shader graph option
@@ -984,7 +998,8 @@ member is the instance value of that name (`instance_floats`).
 `uniform_sources` gives a uniform of the pixel shader a source of this list
 (for example a mesh attribute), with a note that starts with "assumed".
 
-The binding is part of the variant key and of the index hash.
+The binding is part of the variant key. The index hash has the shader cache
+files that give it.
 
 Limit: the probe does not move the UV. A material with a texture matrix that
 is not the identity gets the UV of the mesh in the graph.

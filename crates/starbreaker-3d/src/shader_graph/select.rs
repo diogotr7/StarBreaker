@@ -9,21 +9,33 @@
 //! [`ShaderSource::pixel_inputs`] says what the inputs of that pixel shader
 //! are, from the vertex shaders of the family that link to it.
 
-use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::path::Path;
-use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 
+use rayon::prelude::*;
 use sha2::{Digest, Sha256};
 
 use starbreaker_shadercache::defaults::param_defaults;
 use starbreaker_shadercache::{
-    EXT_PAK, GenMask, GenMasks, Permutation, Reflection, ShaderPak, Stage, cfxb, hlsl, read_pak_entries, reflect,
+    EXT_PAK, GenMask, GenMasks, Permutation, Reflection, ShaderPak, Stage, cfxb, hlsl, read_pak_entries_in, reflect,
 };
+use starbreaker_p4k::MappedP4k;
 use starbreaker_shadergraph::Module;
 use starbreaker_shadergraph::vertex::{Component, VertexLayout, bind, classify};
 
 use super::values::ParamDefaults;
+
+/// The version of how a material gets its compiled shader and the inputs of
+/// that shader, in the key of the export index. The index key has the
+/// material and the identity of the shader cache files, not the compiled
+/// shader, so it does not see a change to this code. A change to which
+/// compiled shader a material selects (this module: [`best_permutation`],
+/// the generation and runtime flags, [`ShaderSource::spirv`]) or to its pixel
+/// input binding ([`ShaderSource::pixel_inputs`],
+/// `starbreaker_shadergraph::vertex::{classify, bind}`, the pixel sources of
+/// the binding table) gets a new number, so that old index entries are not
+/// used again.
+pub(crate) const SELECT_VERSION: u32 = 1;
 
 /// The pixel shader of `entry` whose generation flags are nearest to `want`:
 /// fewest wanted flags missing, then fewest flags that are not wanted. Then
@@ -140,18 +152,18 @@ pub(crate) struct ShaderSource {
     pak: ShaderPak,
     masks: GenMasks,
     /// Decoded shader source by file stem.
-    decoded: RefCell<HashMap<String, Option<String>>>,
-    defaults: RefCell<HashMap<(String, BTreeSet<String>), BTreeMap<String, Vec<f32>>>>,
+    decoded: Mutex<HashMap<String, Option<String>>>,
+    defaults: Mutex<HashMap<(String, BTreeSet<String>), BTreeMap<String, Vec<f32>>>>,
     /// The generation flags that each family tests ([`tested_flags`]).
-    tested: RefCell<HashMap<String, u64>>,
+    tested: Mutex<HashMap<String, u64>>,
     /// The compiled shader by family, entry point and flag mask. Many
     /// materials select the same one.
-    compiled: RefCell<HashMap<(String, String, u64, u64), Result<Rc<Compiled>, String>>>,
+    compiled: Mutex<HashMap<(String, String, u64, u64), Result<Arc<Compiled>, String>>>,
     /// The vertex shaders of each family.
-    vertex: RefCell<HashMap<String, Result<Rc<VertexShaders>, String>>>,
+    vertex: Mutex<HashMap<String, Result<Arc<VertexShaders>, String>>>,
     /// The outputs of each vertex shader by its cache entry name. No value:
     /// it is not the shader of a static mesh.
-    layouts: RefCell<HashMap<String, Result<Option<Rc<VertexLayout>>, String>>>,
+    layouts: Mutex<HashMap<String, Result<Option<Arc<VertexLayout>>, String>>>,
 }
 
 /// The vertex shaders of one family.
@@ -225,21 +237,21 @@ pub(crate) struct Compiled {
 }
 
 impl ShaderSource {
-    pub(crate) fn open(p4k: &Path) -> Result<Self, String> {
-        let pak = ShaderPak::open_in_p4k(p4k).map_err(|e| format!("shader cache: {e}"))?;
-        let ext = read_pak_entries(p4k, EXT_PAK).map_err(|e| format!("shader flag files: {e}"))?;
+    pub(crate) fn open(p4k: &MappedP4k) -> Result<Self, String> {
+        let pak = ShaderPak::open_in_mapped(p4k).map_err(|e| format!("shader cache: {e}"))?;
+        let ext = read_pak_entries_in(p4k, EXT_PAK).map_err(|e| format!("shader flag files: {e}"))?;
         let texts: Vec<(String, String)> =
             ext.iter().map(|(name, data)| (name.clone(), String::from_utf8_lossy(data).into_owned())).collect();
         let masks = GenMasks::from_ext_files(texts.iter().map(|(n, t)| (n.as_str(), t.as_str())));
         Ok(ShaderSource {
             pak,
             masks,
-            decoded: RefCell::default(),
-            defaults: RefCell::default(),
-            tested: RefCell::default(),
-            compiled: RefCell::default(),
-            vertex: RefCell::default(),
-            layouts: RefCell::default(),
+            decoded: Mutex::default(),
+            defaults: Mutex::default(),
+            tested: Mutex::default(),
+            compiled: Mutex::default(),
+            vertex: Mutex::default(),
+            layouts: Mutex::default(),
         })
     }
 
@@ -263,7 +275,7 @@ impl ShaderSource {
         entry: &str,
         flags: &[String],
         runtime: &[String],
-    ) -> Result<Rc<Compiled>, String> {
+    ) -> Result<Arc<Compiled>, String> {
         let (want, dropped) = material_mask(self.masks.family(family), self.tested(family), flags, family)?;
         // The runtime flags below come from the binding table, so an unknown
         // one there is an error of the table.
@@ -274,7 +286,7 @@ impl ShaderSource {
             return Err(format!("runtime flags that the game does not have: {}", unknown.join(", ")));
         }
         let key = (family.to_owned(), entry.to_owned(), want, want_rt);
-        if let Some(known) = self.compiled.borrow().get(&key) {
+        if let Some(known) = self.compiled.lock().unwrap().get(&key) {
             return known.clone();
         }
         if !dropped.is_empty() {
@@ -293,48 +305,46 @@ impl ShaderSource {
             let spirv = self.pak.read_spirv(perm).map_err(|e| format!("{}: {e}", perm.path))?;
             let hash = Sha256::digest(&spirv).iter().map(|b| format!("{b:02x}")).collect();
             let rt = perm.masks.rt.unwrap_or(0);
-            Ok(Rc::new(Compiled { spirv, hash, gl: want, rt, missing_runtime: missing_flags(runtime_flags, runtime, rt) }))
+            Ok(Arc::new(Compiled { spirv, hash, gl: want, rt, missing_runtime: missing_flags(runtime_flags, runtime, rt) }))
         };
         let result = read();
-        self.compiled.borrow_mut().insert(key, result.clone());
+        self.compiled.lock().unwrap().insert(key, result.clone());
         result
     }
 
     fn tested(&self, family: &str) -> u64 {
         *self
             .tested
-            .borrow_mut()
+            .lock().unwrap()
             .entry(family.to_owned())
             .or_insert_with(|| tested_flags(self.pak.permutations().iter(), family))
     }
 
-    fn vertex_shaders(&self, family: &str) -> Result<Rc<VertexShaders>, String> {
-        if let Some(known) = self.vertex.borrow().get(family) {
+    fn vertex_shaders(&self, family: &str) -> Result<Arc<VertexShaders>, String> {
+        if let Some(known) = self.vertex.lock().unwrap().get(family) {
             return known.clone();
         }
         let read = || {
-            let (mut shaders, mut pixel_rt) = (Vec::new(), 0);
-            for perm in self.pak.family(family) {
-                let rt = perm.masks.rt.unwrap_or(0);
-                match perm.stage {
-                    Stage::Pixel => pixel_rt |= rt,
-                    Stage::Vertex => {
-                        let reflection = self.pak.reflect(perm).map_err(|e| format!("{}: {e}", perm.path))?;
-                        shaders.push((perm.clone(), reflection));
-                    }
-                    _ => {}
-                }
-            }
+            let pixel_rt = self.pak.family(family).filter(|p| p.stage == Stage::Pixel).fold(0, |rt, p| rt | p.masks.rt.unwrap_or(0));
+            // Each vertex shader of the family is read; on all threads.
+            let vertex: Vec<&Permutation> = self.pak.family(family).filter(|p| p.stage == Stage::Vertex).collect();
+            let shaders = vertex
+                .par_iter()
+                .map(|perm| Ok(((*perm).clone(), self.pak.reflect(perm).map_err(|e| format!("{}: {e}", perm.path))?)))
+                .collect::<Vec<Result<_, String>>>()
+                // The first error in the order of the shaders, as on one thread.
+                .into_iter()
+                .collect::<Result<Vec<_>, String>>()?;
             let flags = VertexFlags::new(shaders.iter().map(|(perm, _)| perm));
-            Ok(Rc::new(VertexShaders { shaders, pixel_rt, flags }))
+            Ok(Arc::new(VertexShaders { shaders, pixel_rt, flags }))
         };
         let result = read();
-        self.vertex.borrow_mut().insert(family.to_owned(), result.clone());
+        self.vertex.lock().unwrap().insert(family.to_owned(), result.clone());
         result
     }
 
-    fn layout(&self, perm: &Permutation) -> Result<Option<Rc<VertexLayout>>, String> {
-        if let Some(known) = self.layouts.borrow().get(&perm.path) {
+    fn layout(&self, perm: &Permutation) -> Result<Option<Arc<VertexLayout>>, String> {
+        if let Some(known) = self.layouts.lock().unwrap().get(&perm.path) {
             return known.clone();
         }
         let read = || {
@@ -343,10 +353,10 @@ impl ShaderSource {
                 let module = Module::parse(&spirv).map_err(|e| e.to_string())?;
                 classify(&module).map_err(|e| e.to_string())
             })?;
-            Ok(layout.map(Rc::new))
+            Ok(layout.map(Arc::new))
         };
         let result = read().map_err(|e: String| format!("vertex shader {}: {e}", perm.path));
-        self.layouts.borrow_mut().insert(perm.path.clone(), result.clone());
+        self.layouts.lock().unwrap().insert(perm.path.clone(), result.clone());
         result
     }
 
@@ -363,21 +373,32 @@ impl ShaderSource {
     ) -> Result<BTreeMap<String, Component>, String> {
         let vertex = self.vertex_shaders(family)?;
         let consumer = reflect(&pixel.spirv).map_err(|e| e.to_string())?;
-        let mut layouts = Vec::new();
-        for (perm, reflection) in &vertex.shaders {
-            if of_pass(perm, vertex_entry)
-                && vertex.flags.feeds(perm, pixel.gl, pixel.rt, vertex.pixel_rt)
-                && reflection.feeds(&consumer)
-            {
-                layouts.extend(self.layout(perm)?);
-            }
-        }
+        let feeding: Vec<&Permutation> = vertex
+            .shaders
+            .iter()
+            .filter(|(perm, reflection)| {
+                of_pass(perm, vertex_entry)
+                    && vertex.flags.feeds(perm, pixel.gl, pixel.rt, vertex.pixel_rt)
+                    && reflection.feeds(&consumer)
+            })
+            .map(|(perm, _)| perm)
+            .collect();
+        // The layout of each, on all threads, in the order of the shaders.
+        let layouts: Vec<Arc<VertexLayout>> = feeding
+            .par_iter()
+            .map(|perm| self.layout(perm))
+            .collect::<Vec<_>>()
+            .into_iter()
+            .collect::<Result<Vec<_>, String>>()?
+            .into_iter()
+            .flatten()
+            .collect();
         let module = Module::parse(&pixel.spirv).map_err(|e| e.to_string())?;
-        bind(&module, &layouts.iter().map(Rc::as_ref).collect::<Vec<_>>())
+        bind(&module, &layouts.iter().map(Arc::as_ref).collect::<Vec<_>>())
     }
 
     fn source(&self, stem: &str) -> Option<String> {
-        if let Some(text) = self.decoded.borrow().get(stem) {
+        if let Some(text) = self.decoded.lock().unwrap().get(stem) {
             return text.clone();
         }
         let text = self
@@ -386,7 +407,7 @@ impl ShaderSource {
             .ok()
             .and_then(|bytes| cfxb::parse(&bytes).ok())
             .and_then(|bin| hlsl::decode(&bin).ok());
-        self.decoded.borrow_mut().insert(stem.to_owned(), text.clone());
+        self.decoded.lock().unwrap().insert(stem.to_owned(), text.clone());
         text
     }
 }
@@ -394,7 +415,7 @@ impl ShaderSource {
 impl ParamDefaults for ShaderSource {
     fn defaults(&self, family: &str, flags: &BTreeSet<String>) -> BTreeMap<String, Vec<f32>> {
         let key = (family.to_owned(), flags.clone());
-        if let Some(d) = self.defaults.borrow().get(&key) {
+        if let Some(d) = self.defaults.lock().unwrap().get(&key) {
             return d.clone();
         }
         // A family whose source does not decode has no defaults: a parameter
@@ -402,7 +423,7 @@ impl ParamDefaults for ShaderSource {
         let d: BTreeMap<String, Vec<f32>> = param_defaults(family, &|stem| self.source(stem), flags)
             .map(|d| d.into_iter().map(|(name, p)| (name, p.values)).collect())
             .unwrap_or_default();
-        self.defaults.borrow_mut().insert(key, d.clone());
+        self.defaults.lock().unwrap().insert(key, d.clone());
         d
     }
 }
