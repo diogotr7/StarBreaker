@@ -31,6 +31,9 @@ prefer a one-liner or a compact code block over prose.
   checking only for linked materials is insufficient.
 - VIEW_3D `Region.active_panel_category` may revert during load-post; reapply
   the `StarBreaker` tab from a short deferred timer after the first load callback.
+- A colour texture is stored sRGB or linear, for each texture and not for each slot. The exporter
+  marks the PNG (`sRGB` chunk, or `gAMA` 1.0 for linear) and Blender does not read the mark:
+  a hand-port colour image gets its colour space from `runtime/image_encoding.py`.
 - Exported normal images are in the game's channel order: a hand-port Normal Map node needs
   `importer/game_normal.py`'s conversion (red = green, green = 1 − red) on the base colour.
 
@@ -70,6 +73,7 @@ blender_addon/
 │       ├── record_utils.py
 │       ├── skin_utils.py / hair_utils.py   # bpy-free character material params
 │       ├── validators.py
+│       ├── image_encoding.py   # bpy-free: the colour encoding mark of an exported PNG
 │       ├── shader_graph.py     # bpy-free reader/validator of docs/shader-graph-contract.md
 │       └── importer/           # package import pipeline (mixins)
 ├── tests/                      # unittest suite (stubs bpy)

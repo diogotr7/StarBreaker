@@ -4580,5 +4580,61 @@ class StoredValueImageTests(unittest.TestCase):
         self.assertIs(self.importer._load_shared_image(self.PATH, is_color=True), shared)
 
 
+class ColorImageSpaceTests(unittest.TestCase):
+    """The hand-made builders read a colour image with the colour space that the exporter
+    wrote in the file: a `_diff` texture is stored sRGB or linear."""
+
+    def setUp(self) -> None:
+        import tempfile
+
+        from test_image_encoding import LINEAR_CHUNK, SRGB_CHUNK, png_bytes
+
+        bpy = sys.modules["bpy"]
+        self.addCleanup(setattr, bpy.data, "images", getattr(bpy.data, "images", None))
+        self.images = bpy.data.images = _FakeImages()
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.linear = str(Path(directory.name) / "paint_diff_TEX0.png")
+        self.srgb = str(Path(directory.name) / "glow_diff_TEX0.png")
+        Path(self.linear).write_bytes(png_bytes(LINEAR_CHUNK))
+        Path(self.srgb).write_bytes(png_bytes(SRGB_CHUNK))
+        self.importer = MaterialReuseImporterUnderTest()
+
+    def _space(self, image) -> str:
+        return image.colorspace_settings.name
+
+    def test_a_new_colour_image_gets_the_colour_space_of_its_file(self) -> None:
+        load = self.importer._load_image_for_color_space
+        self.assertEqual(self._space(load(self.linear, is_color=True)), "Linear Rec.709")
+        self.assertEqual(self._space(load(self.srgb, is_color=True)), "sRGB")
+
+    def test_a_data_image_stays_non_color(self) -> None:
+        load = self.importer._load_image_for_color_space
+        self.assertEqual(self._space(load(self.linear, is_color=False)), "Non-Color")
+        self.assertEqual(self._space(load(self.srgb, is_color=False)), "Non-Color")
+
+    def test_a_colour_image_from_an_earlier_build_is_corrected(self) -> None:
+        # A saved scene has the image with the sRGB reading of an earlier add-on.
+        old = self.images.load(self.linear)
+        self.assertEqual(self._space(old), "sRGB")
+        self.assertIs(self.importer._load_image_for_color_space(self.linear, is_color=True), old)
+        self.assertEqual(self._space(old), "Linear Rec.709")
+        old.colorspace_settings.name = "sRGB"
+        self.assertIs(self.importer._load_shared_image(self.linear, is_color=True), old)
+        self.assertEqual(self._space(old), "Linear Rec.709")
+
+    def test_a_colour_use_does_not_change_a_shared_data_image(self) -> None:
+        # The ship builders share one image for each file. A data use makes it Non-Color.
+        shared = self.images.load(self.linear)
+        shared.colorspace_settings.name = "Non-Color"
+        self.assertIs(self.importer._load_shared_image(self.linear, is_color=True), shared)
+        self.assertEqual(self._space(shared), "Non-Color")
+
+    def test_the_image_of_a_translated_material_follows_its_graph(self) -> None:
+        # The graph input says `srgb`: the file's mark is not asked.
+        stored = self.importer._load_image_for_color_space(self.linear, is_color=True, stored_values=True)
+        self.assertEqual(self._space(stored), "sRGB")
+
+
 if __name__ == "__main__":
     unittest.main()

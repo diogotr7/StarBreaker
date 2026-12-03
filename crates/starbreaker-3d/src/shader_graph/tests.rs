@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use starbreaker_shadercache::{Masks, Permutation, Stage};
 
-use super::select::{best_permutation, same_runtime_flags};
+use super::select::{best_permutation, missing_flags, same_runtime_flags};
 use super::values::{ParamDefaults, material_values, numbers, with_parameter};
 use crate::mtl::{MtlFile, parse_mtl};
 
@@ -152,6 +152,18 @@ fn the_shader_with_the_nearest_runtime_flags_is_chosen_after_the_generation_flag
     // The generation flags come first.
     let best = best_permutation(perms.iter(), "Demo", "DemoZPassPS", 0b0001, 0).unwrap();
     assert_eq!(best.path, perms[4].path);
+}
+
+#[test]
+fn the_wanted_runtime_flags_that_the_chosen_shader_does_not_have_are_named() {
+    let flags = starbreaker_shadercache::GenMask::parse(
+        "Property\n{\n  Name = %_RT_GLOW\n  Mask = 0x2\n}\nProperty\n{\n  Name = %_RT_CUT\n  Mask = 0x4\n}\n",
+    );
+    let want = ["%_RT_GLOW".to_owned(), "%_RT_CUT".to_owned()];
+    assert_eq!(missing_flags(&flags, &want, 0b0110), Vec::<String>::new());
+    assert_eq!(missing_flags(&flags, &want, 0b0100), ["%_RT_GLOW"]);
+    assert_eq!(missing_flags(&flags, &want, 0b1001), ["%_RT_GLOW", "%_RT_CUT"]);
+    assert_eq!(missing_flags(&flags, &[], 0), Vec::<String>::new());
 }
 
 #[test]
@@ -414,7 +426,7 @@ fn the_report_counts_each_family_and_lists_each_reason() {
     report.graph("HardSurface", "key 1", stats(120, [true, true, false]));
     report.graph("HardSurface", "key 2", stats(180, [true, false, false]));
     let json = report.to_json();
-    assert_eq!(json["version"], 4);
+    assert_eq!(json["version"], 5);
     assert_eq!(json["graphs_translated"], 2);
     // Each graph file that this export wrote, with its size and its proof.
     let graph = &json["families"]["HardSurface"]["graphs"]["key 2"];
@@ -489,4 +501,28 @@ fn the_report_counts_the_materials_that_have_a_graph_without_parallax() {
     assert_eq!(hard["variants"].as_u64(), Some(2));
     let lines = report.summary();
     assert!(lines.iter().any(|l| l.contains("1 materials") && l.contains("without parallax")), "{lines:?}");
+}
+
+#[test]
+fn the_report_lists_the_materials_whose_shader_lacks_a_wanted_runtime_flag() {
+    let mut report = Report::default();
+    let flags = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+    report.translated("HardSurface", "key 1", false, &[]);
+    report.runtime_flags_missing("HardSurface", "hull.mtl: Glow", &flags(&["%_RT_GLOW"]));
+    report.translated("HardSurface", "key 2", false, &[]);
+    report.runtime_flags_missing("HardSurface", "hull.mtl: Grill", &flags(&["%_RT_GLOW", "%_RT_CUT"]));
+    report.translated("HardSurface", "key 3", false, &[]);
+    report.runtime_flags_missing("HardSurface", "hull.mtl: Paint", &[]);
+    let json = report.to_json();
+    let missing = &json["families"]["HardSurface"]["runtime_flags_missing"];
+    assert_eq!(missing["%_RT_GLOW"], serde_json::json!(["hull.mtl: Glow", "hull.mtl: Grill"]));
+    assert_eq!(missing["%_RT_CUT"], serde_json::json!(["hull.mtl: Grill"]));
+    assert_eq!(missing.as_object().map(|m| m.len()), Some(2));
+    let lines = report.summary();
+    assert!(lines.iter().any(|l| l.contains("%_RT_GLOW") && l.contains("2 materials")), "{lines:?}");
+    // A family with no such material has an empty table and no line.
+    let mut none = Report::default();
+    none.translated("HardSurface", "key 1", false, &[]);
+    assert_eq!(none.to_json()["families"]["HardSurface"]["runtime_flags_missing"], serde_json::json!({}));
+    assert!(!none.summary().iter().any(|l| l.contains("runtime flag")));
 }

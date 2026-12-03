@@ -843,7 +843,7 @@ graph.
 
 ```json
 {
-  "version": 4,
+  "version": 5,
   "graphs_translated": 21,
   "families": {
     "HardSurface": {
@@ -854,6 +854,7 @@ graph.
       "assumed_values": {"materials": 12, "textures": {"Wear_Detail": 12}},
       "not_translated": {"<reason>": ["<material file>: <submaterial>"]},
       "without_parallax": {"materials": 30, "variants": 12, "not_translated": {}},
+      "runtime_flags_missing": {"<runtime flag>": ["<material file>: <submaterial>"]},
       "graphs": {
         "<variant_key>": {
           "scalar_nodes": 390, "tidy_nodes": 264, "regions": 9,
@@ -894,6 +895,11 @@ graph.
   graphs, and each reason with the materials that have parallax and no such
   graph. `variants` of the family does not count these graphs. `graphs` has
   them.
+- `runtime_flags_missing` (version 5): for each runtime flag, the materials
+  with a graph whose compiled shader does not have the flag, although the
+  material wants it (see "Which compiled shader"). Such a graph lacks what
+  the flag gives: no `emission` output, or no `discard` output. The table is
+  empty when each material got a shader with all its flags.
 
 The same lines go to the log at the information level.
 
@@ -957,7 +963,9 @@ one with the flags of the material:
   binding table names them (`runtime_flags`). A material with an alpha test
   also has the flag `alpha_test_flag`: that shader discards the pixels below
   the limit, and the graph has a `discard` output. The exporter takes the
-  shader with the nearest runtime flags.
+  shader with the nearest runtime flags. The shader cache has only the
+  combinations that the game used, so the nearest shader can lack a wanted
+  flag. The report names each such material (`runtime_flags_missing`).
 
 ### The binding table
 

@@ -31,6 +31,7 @@ try:
 except ImportError:  # pragma: no cover - Blender provides this at runtime.
     _mathutils_kdtree = None
 
+from ..image_encoding import color_space_for_color_image
 from ..constants import (
     CONTROL_ONLY_POM_DEFAULT_ROUGHNESS,
     MATERIAL_BUILT_HAND_PORT,
@@ -4519,7 +4520,12 @@ class BuildersMixin:
             settings = getattr(getattr(tex, "image", None), "colorspace_settings", None)
             if settings is not None:
                 try:
-                    settings.name = "sRGB" if is_color else "Non-Color"
+                    if is_color:
+                        # The colour space that the exporter wrote in the file.
+                        path = bpy.path.abspath(tex.image.filepath, library=tex.image.library)
+                        settings.name = color_space_for_color_image(path)
+                    else:
+                        settings.name = "Non-Color"
                 except Exception:
                     pass
             return tex

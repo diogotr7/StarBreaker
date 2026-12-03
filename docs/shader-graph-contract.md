@@ -425,6 +425,17 @@ has no other writer. `source.translator_version` is `tidy-2`.
   for a divisor of 0, so the translator writes this form as a selection on
   `x > 0` (`Graph::op` in `graph.rs`). At `x` = 0 the shader has "not a
   number", and the graph has the lower limit.
+- **Palette tint of a layer.** The shader reads three things from the
+  palette word of a layer (`Padding_TintIdx`): the entry (bits 0 and 1), a
+  bit that lets the palette tint the albedo (bit 2) and a bit that lets the
+  palette specular colour take the place of the layer's specular colour
+  (bit 3). The table sets the two bits only for a layer with a palette
+  entry, from the layer's `TintMode`: 0 sets the two bits, 1 sets bit 2
+  only, 2 sets bit 3 only (table field `zero_when`). The shader of the layer
+  gives these modes their names ("Diffuse and Specular", "Diffuse only",
+  "Specular only"). The game makes the word outside the shader, so the
+  mode-to-bit rule is taken from those names and the names of the two bits
+  in the shader.
 - **Conditions.** A condition is a float (1 or 0), "and" is `min`, "or" is
   `max`, a selection is `mix`.
 - **Surface.** The shader writes its surface packed for the G-buffer, and

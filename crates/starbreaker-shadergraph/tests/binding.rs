@@ -499,3 +499,54 @@ fn a_stencil_rule_with_a_defect_is_refused() {
     let err = Table::parse(&DEMO.replacen(r#""palette": {"#, entry, 1)).unwrap_err();
     assert!(err.contains("PAL.M"), "{err}");
 }
+
+/// A field can depend on a mode: `zero_when` names a source and the number
+/// for which the field is 0.
+#[test]
+fn a_field_is_zero_when_a_source_has_the_number_of_its_rule() {
+    let tinted = r#"{"name": "Tinted", "shift": 2, "width": 1, "encode": "nonzero", "factors": ["layer.Index"]}"#;
+    let by_mode = r#"{"name": "Tinted", "shift": 2, "width": 1, "encode": "nonzero", "factors": ["layer.Index"], "zero_when": {"param.Mode": 2}},
+      {"name": "Shiny", "shift": 3, "width": 1, "encode": "nonzero", "factors": ["layer.Index"], "zero_when": {"param.Mode": 1}}"#;
+    let table = Table::parse(&DEMO.replace(tinted, by_mode)).expect("the table parses");
+    let word = |mode: Option<f32>, index: f32| {
+        let mut m = material();
+        let sources = &mut m.layers.get_mut("Base").unwrap().sources;
+        sources.insert("layer.Index".to_owned(), vec![index]);
+        if let Some(mode) = mode {
+            sources.insert("param.Mode".to_owned(), vec![mode]);
+        }
+        TableBinding::new(&table, &m).value(Kind::I, "MAT.Base.Flags")
+    };
+    assert_eq!(word(Some(0.0), 2.0), Some(0b1110));
+    assert_eq!(word(Some(1.0), 2.0), Some(0b0110));
+    assert_eq!(word(Some(2.0), 2.0), Some(0b1010));
+    assert_eq!(word(Some(0.0), 0.0), Some(0));
+    // The mode is a source as the factors are: without it the word has no value.
+    assert_eq!(word(None, 2.0), None);
+}
+
+/// The palette word of a `HardSurface` layer: the entry, the bit that lets
+/// the palette tint the albedo and the bit that lets it tint the
+/// reflectance. The tint mode of the layer selects the bits.
+#[test]
+fn the_tint_mode_of_a_hard_surface_layer_selects_the_palette_bits() {
+    let all = tables().expect("the shipped tables parse");
+    let table = all.iter().find(|t| t.family == "HardSurface").expect("the HardSurface table");
+    let word = |tint_mode: f32, palette_tint: f32| {
+        let sources = BTreeMap::from([
+            ("layer.PaletteTint".to_owned(), vec![palette_tint]),
+            ("param.TintMode".to_owned(), vec![tint_mode]),
+        ]);
+        let layers = BTreeMap::from([("Primary".to_owned(), LayerValues { sources })]);
+        let m = MaterialValues { layers, has_palette: true, ..MaterialValues::default() };
+        TableBinding::new(table, &m).value(Kind::I, "PER_MATERIAL.Primary.Padding_TintIdx")
+    };
+    // Mode 0: albedo and reflectance. Mode 1: albedo only. Mode 2: reflectance only.
+    assert_eq!(word(0.0, 3.0), Some(0b1111));
+    assert_eq!(word(1.0, 3.0), Some(0b0111));
+    assert_eq!(word(2.0, 3.0), Some(0b1011));
+    // A layer that takes no palette entry has no bit, with each mode.
+    for mode in [0.0, 1.0, 2.0] {
+        assert_eq!(word(mode, 0.0), Some(0));
+    }
+}
