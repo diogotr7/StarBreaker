@@ -14,15 +14,22 @@
 //! `$scalpVHair_36+`), and an item's `materialVariants` tree resolved against
 //! it overrides the sub-geometry's default material (the universal scalp
 //! takes the hairstyle's `f_hair_NN.mtl` this way).
+//!
+//! [`default_loadout_parts`]: what the CHF items' own default loadouts put on
+//! the ports the CHF leaves empty (the PU head's eye details), with their
+//! `.mtl` — the material of the CDF parts whose `.skin` names none.
 
 use starbreaker_chf::ItemPort;
 use starbreaker_common::CigGuid;
 use starbreaker_datacore::Database;
 use starbreaker_datacore::loadout::EntityIndex;
 use starbreaker_datacore::material_variants::{item_tags, material_node, published_tags};
+use starbreaker_datacore::query::value::Value;
+use starbreaker_datacore::types::Record;
 use starbreaker_p4k::MappedP4k;
 
 use super::head_skin::{self, BindPoseSkeleton, HeadMesh};
+use super::loadout::{WornGeometry, parse_loadout, worn_geometry};
 use super::part_source::PartSource;
 use super::CharacterError;
 use std::sync::Arc;
@@ -63,21 +70,7 @@ pub fn is_wrap_deformer(deformer: &str) -> bool {
 /// record, records without such a variant, and duplicates are skipped.
 pub fn resolve_head_items(db: &Database, root: &ItemPort, gender: &str) -> Vec<HeadItem> {
     let index = EntityIndex::new(db);
-    let mut ports = Vec::new();
-    let mut stack = vec![root];
-    while let Some(port) = stack.pop() {
-        stack.extend(port.children.iter().rev());
-        if !port.id.is_empty()
-            && let Some(record) = db.record_by_id(&port.id)
-        {
-            ports.push((port, record));
-        }
-    }
-    let mut context = vec![gender.to_owned()];
-    for (_, record) in &ports {
-        context.extend(published_tags(&item_tags(db, record)));
-    }
-
+    let (ports, context) = chf_items(db, root, gender);
     let mut out: Vec<HeadItem> = Vec::new();
     for (port, record) in ports {
         let variant = index
@@ -100,6 +93,72 @@ pub fn resolve_head_items(db: &Database, root: &ItemPort, gender: &str) -> Vec<H
         }
     }
     out
+}
+
+/// The CHF's ports that name a record, with their records, and the tag
+/// context of their materials: `gender` plus every tag the items publish.
+fn chf_items<'p, 'd>(db: &'d Database, root: &'p ItemPort, gender: &str) -> (Vec<(&'p ItemPort, &'d Record)>, Vec<String>) {
+    let mut ports = Vec::new();
+    let mut stack = vec![root];
+    while let Some(port) = stack.pop() {
+        stack.extend(port.children.iter().rev());
+        if !port.id.is_empty()
+            && let Some(record) = db.record_by_id(&port.id)
+        {
+            ports.push((port, record));
+        }
+    }
+    let mut context = vec![gender.to_owned()];
+    for (_, record) in &ports {
+        context.extend(published_tags(&item_tags(db, record)));
+    }
+    (ports, context)
+}
+
+/// What the default loadouts of the CHF's items put on the ports the CHF
+/// leaves empty, as worn by `gender` ([`worn_geometry`]: `.skin` and `.mtl`).
+/// An item's default loadout is the file its
+/// `SEntityComponentDefaultLoadoutParams.loadout.loadoutPath` names (the PU
+/// head's `head_default.xml` puts the eye details on `Eyedetail_ItemPort`).
+/// Loadouts that fail to read are reported on stderr and skipped.
+pub fn default_loadout_parts(p4k: &MappedP4k, db: &Database, root: &ItemPort, gender: &str) -> Vec<WornGeometry> {
+    let index = EntityIndex::new(db);
+    let (ports, context) = chf_items(db, root, gender);
+    let mut out = Vec::new();
+    for (port, record) in ports {
+        let Some(path) = loadout_path(db, record) else { continue };
+        let entries = match super::p4k_read(p4k, &format!(r"Data\{}", path.replace('/', r"\"))).and_then(|b| parse_loadout(&b)) {
+            Ok(entries) => entries,
+            Err(e) => {
+                eprintln!("default loadout {path}: skipped ({e})");
+                continue;
+            }
+        };
+        let filled = |name: &str| port.children.iter().any(|c| !c.id.is_empty() && c.name.to_string().eq_ignore_ascii_case(name));
+        for entry in entries.iter().filter(|e| !filled(&e.port)) {
+            if let Some(item) = index.find_record(&entry.item)
+                && let Some(worn) = worn_geometry(db, item, gender, &context)
+            {
+                out.push(worn);
+            }
+        }
+    }
+    out
+}
+
+/// `SEntityComponentDefaultLoadoutParams.loadout.loadoutPath` of `record`.
+fn loadout_path(db: &Database, record: &Record) -> Option<String> {
+    let path = db.compile_path::<Value>(record.struct_id(), "Components[SEntityComponentDefaultLoadoutParams]").ok()?;
+    fn field<'a>(v: &Value<'a>, name: &str) -> Option<Value<'a>> {
+        match v {
+            Value::Object { fields, .. } => fields.iter().find(|(k, _)| *k == name).map(|(_, v)| v.clone()),
+            _ => None,
+        }
+    }
+    db.query::<Value>(&path, record).ok()?.iter().find_map(|c| match field(&field(c, "loadout")?, "loadoutPath")? {
+        Value::String(s) if !s.is_empty() => Some(s.to_owned()),
+        _ => None,
+    })
 }
 
 /// Load each item's `.skin` + `.skinm` (head parser and entity pipeline).

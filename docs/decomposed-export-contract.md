@@ -989,6 +989,23 @@ Other fields of the table:
   See `without_parallax` in "The material record".
 - `material_textures` and `layer_textures`: the texture slot of each texture,
   and the assumed value for a slot with no file (`absent`).
+- `layer_array` and `layer_names`: a material block that holds its layers as
+  an array (`LayerBlend_V2`: `layerDefinition[8]`). Element `k` is the layer
+  `layer_names[k]` of the material file.
+- `material_words`: the fields of a word of the material itself (not of a
+  layer), with the same field rules as `layer_words`. The sources are
+  `param.<public parameter>`, `material.<attribute>` (0 if the material file
+  does not have it) and `virtual.<virtual input>` (1 if a texture slot of
+  the material names it). A field can have a `constant` in place of its
+  sources, or a value for a source that the material does not have
+  (`if_missing`); each has a note that starts with "assumed".
+- `parameter_names`: a member of the material block that a public parameter
+  with another name fills.
+- `texture_ids` and `texture_arrays`: a shader that reads its layer images
+  from image arrays that the game makes at run time. `texture_ids` names
+  the layer of each word of array indices; `texture_arrays` names the layer
+  texture of each array. See "Image arrays" in
+  `docs/shader-graph-contract.md`.
 
 ## Path Rules
 

@@ -84,7 +84,8 @@ pub fn export_character_package(
     let mut customization = resolve_chf_materials(&MaterialLookup::load(db)?, &chf.materials);
     let item_defs = resolve_head_items(db, &chf.itemport, gender);
     let items = load_head_items(p4k, &item_defs);
-    let assets = HeadAssets::load(p4k, chf.dna.gender_hash, chf.dna.variant_hash)?;
+    let mut assets = HeadAssets::load(p4k, chf.dna.gender_hash, chf.dna.variant_hash)?;
+    assets.bind_part_materials(p4k, &super::items::default_loadout_parts(p4k, db, &chf.itemport, gender))?;
     let outfit = Outfit::load(p4k, db, &chf, loadout);
     // Neutral identity, every part, the head's blendshapes (a face clip's
     // expression blendshapes), the outfit and the clip.

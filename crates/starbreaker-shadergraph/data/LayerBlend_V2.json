@@ -1,0 +1,255 @@
+{
+  "family": "LayerBlend_V2",
+  "gbuffer_entry": "LayerBlendZPassPS",
+  "runtime_flags": ["%_RT_MOTION_VECTORS", "%_RT_OBJECT_TINT", "%_RT_DISSOLVE", "%_RT_EMISSIVE"],
+  "alpha_test_flag": "%_RT_ALPHATEST",
+  "parallax_scale": "PomDisplacement",
+  "material_block": "CustomMaterialData.g_layerBlendData[*].",
+  "stage_input_prefix": "in.var.",
+  "view_prefixes": ["CB_PER_VIEW_COMMON."],
+  "layer_words": {
+    "DiffRGB_DetailDiff": [
+      {"name": "Diff", "component": 0, "shift": 24, "width": 8, "encode": "unorm_sqrt", "factors": ["material.Diffuse.0", "layer.TintColor.0"]},
+      {"name": "Diff", "component": 1, "shift": 16, "width": 8, "encode": "unorm_sqrt", "factors": ["material.Diffuse.1", "layer.TintColor.1"]},
+      {"name": "Diff", "component": 2, "shift": 8, "width": 8, "encode": "unorm_sqrt", "factors": ["material.Diffuse.2", "layer.TintColor.2"]},
+      {"name": "DetailDiff", "shift": 0, "width": 8, "encode": "unorm", "factors": ["param.DetailDiffuse"]}
+    ],
+    "SpecRGB_DetailBump": [
+      {"name": "Spec", "component": 0, "shift": 24, "width": 8, "encode": "unorm_sqrt", "factors": ["material.Specular.0"]},
+      {"name": "Spec", "component": 1, "shift": 16, "width": 8, "encode": "unorm_sqrt", "factors": ["material.Specular.1"]},
+      {"name": "Spec", "component": 2, "shift": 8, "width": 8, "encode": "unorm_sqrt", "factors": ["material.Specular.2"]},
+      {"name": "DetailBump", "shift": 0, "width": 8, "encode": "unorm", "factors": ["param.DetailBump"]}
+    ],
+    "Tiling_DetailTiling": [
+      {"name": "Tiling", "shift": 16, "width": 16, "encode": "half", "factors": ["param.LayerTiling", "layer.UVTiling"]},
+      {"name": "DetailTiling", "shift": 0, "width": 16, "encode": "half", "factors": ["param.DetailTiling"]}
+    ],
+    "Gloss_SSS_Falloff_ShadingModel": [
+      {"name": "Gloss", "shift": 24, "width": 8, "encode": "unorm", "factors": ["material.Shininess", "layer.GlossMult"], "divide": 255},
+      {"name": "SSS", "shift": 16, "width": 8, "encode": "unorm", "factors": ["param.SubsurfaceScattering"]},
+      {"name": "Falloff", "shift": 8, "width": 8, "encode": "unorm", "factors": ["param.WearDirtBlendFalloff"]},
+      {"name": "ShadingModel", "shift": 0, "width": 8, "encode": "uint", "factors": ["param.ShadingModel"]}
+    ],
+    "WearDiffRGB_DetailGloss": [
+      {"name": "WearDiff", "component": 0, "shift": 24, "width": 8, "encode": "unorm_sqrt", "factors": ["param.WearDiffuseColor.0", "layer.WearTint.0"]},
+      {"name": "WearDiff", "component": 1, "shift": 16, "width": 8, "encode": "unorm_sqrt", "factors": ["param.WearDiffuseColor.1", "layer.WearTint.1"]},
+      {"name": "WearDiff", "component": 2, "shift": 8, "width": 8, "encode": "unorm_sqrt", "factors": ["param.WearDiffuseColor.2", "layer.WearTint.2"]},
+      {"name": "DetailGloss", "shift": 0, "width": 8, "encode": "unorm", "factors": ["param.DetailGloss"]}
+    ],
+    "WearSpecRGB_WearGloss": [
+      {"name": "WearSpec", "component": 0, "shift": 24, "width": 8, "encode": "unorm_sqrt", "factors": ["param.WearSpecularColor.0"]},
+      {"name": "WearSpec", "component": 1, "shift": 16, "width": 8, "encode": "unorm_sqrt", "factors": ["param.WearSpecularColor.1"]},
+      {"name": "WearSpec", "component": 2, "shift": 8, "width": 8, "encode": "unorm_sqrt", "factors": ["param.WearSpecularColor.2"]},
+      {"name": "WearGloss", "shift": 0, "width": 8, "encode": "unorm", "factors": ["param.WearGlossiness", "layer.WearGloss"]}
+    ],
+    "HeightScaleBias": [
+      {"name": "HeightScale", "shift": 16, "width": 16, "encode": "half", "factors": ["layer.HeightScale"]},
+      {"name": "HeightBias", "shift": 0, "width": 16, "encode": "half", "factors": ["layer.HeightBias"]}
+    ],
+    "Padding_TintIdx": [
+      {"name": "TintIdx", "shift": 0, "width": 2, "encode": "uint", "factors": ["layer.PaletteTint"]},
+      {"name": "TintDiffuse", "shift": 2, "width": 1, "encode": "nonzero", "factors": ["layer.PaletteTint"], "zero_when": {"param.TintMode": 2}},
+      {"name": "TintSpecular", "shift": 3, "width": 1, "encode": "nonzero", "factors": ["layer.PaletteTint"], "zero_when": {"param.TintMode": 1}}
+    ]
+  },
+  "layer_array": "layerDefinition",
+  "layer_names": ["BaseLayer1", "BaseLayer2", "BaseLayer3", "BaseLayer4", "WearLayer1", "WearLayer2", "WearLayer3", "WearLayer4"],
+  "material_words": {
+    "blendTiling_alphaRef": [
+      {"name": "Blend Map Tiling", "shift": 16, "width": 16, "encode": "half", "factors": ["param.BlendMapTiling"]},
+      {"name": "Alpha Reference", "shift": 0, "width": 16, "encode": "half", "factors": ["material.AlphaTest"]}
+    ],
+    "mtlGlow_glowFactor": [
+      {"name": "Material Glow", "shift": 16, "width": 16, "encode": "half", "factors": ["material.Glow", "material.Glow"], "divide": 0.0025},
+      {"name": "Glow Factor", "shift": 0, "width": 16, "encode": "half", "constant": {"value": 0.0, "assumed": "assumed: 0. No attribute or public parameter of this family names it. The shader multiplies the glow of the object by it only when the flag Linked Glow is set, and that flag is 0."}}
+    ],
+    "pomBias_pomSelfShadow": [
+      {"name": "Height Bias", "shift": 16, "width": 16, "encode": "half", "factors": ["param.PomHeightBias"]},
+      {"name": "Self Shadow", "shift": 0, "width": 16, "encode": "half", "factors": ["param.PomSelfShadowStrength"]}
+    ],
+    "pomDispl_miscFlags": [
+      {"name": "Displacement", "shift": 16, "width": 16, "encode": "half", "factors": ["param.PomDisplacement"]},
+      {"name": "Linked Glow", "shift": 0, "width": 1, "encode": "nonzero", "constant": {"value": 0.0, "assumed": "assumed: 0. No attribute or public parameter of this family names a link between the glow of the material and the glow of the object. With 0 the glow of the object adds no light (CalculateEmissive in the shader LayerBlend_V2 gets 0 for it). The hand-made shader of this family has no glow of the object either: blender_addon/starbreaker_addon/runtime/importer/layer_blend_color.py."}},
+      {"name": "Rotate Layers", "shift": 1, "width": 1, "encode": "nonzero", "factors": ["param.RotateLayerUVs"]},
+      {"name": "Tint Palette Decal", "shift": 2, "width": 1, "encode": "nonzero", "factors": ["virtual.$TintPaletteDecal"]},
+      {"name": "Emissive Map", "shift": 3, "width": 1, "encode": "nonzero", "factors": ["param.EmissiveMode"]}
+    ],
+    "pomBias_pomDispl": [
+      {"name": "Height Bias", "shift": 16, "width": 16, "encode": "half", "factors": ["param.PomHeightBias"]},
+      {"name": "Displacement", "shift": 0, "width": 16, "encode": "half", "factors": ["param.PomDisplacement"]}
+    ],
+    "iridStrength_miscFlags": [
+      {"name": "Iridescence Strength", "shift": 16, "width": 16, "encode": "half", "factors": ["param.IridescenceStrength"], "if_missing": {"value": 0.0, "assumed": "assumed: 0 for a material with no iridescence parameters. Its shader (no generation flag IRIDESCENCE) does not read this half; the word is still read for its flags."}},
+      {"name": "Linked Glow", "shift": 0, "width": 1, "encode": "nonzero", "constant": {"value": 0.0, "assumed": "assumed: 0. No attribute or public parameter of this family names a link between the glow of the material and the glow of the object. With 0 the glow of the object adds no light (CalculateEmissive in the shader LayerBlend_V2 gets 0 for it). The hand-made shader of this family has no glow of the object either: blender_addon/starbreaker_addon/runtime/importer/layer_blend_color.py."}},
+      {"name": "Rotate Layers", "shift": 1, "width": 1, "encode": "nonzero", "factors": ["param.RotateLayerUVs"]},
+      {"name": "Tint Palette Decal", "shift": 2, "width": 1, "encode": "nonzero", "factors": ["virtual.$TintPaletteDecal"]},
+      {"name": "Emissive Map", "shift": 3, "width": 1, "encode": "nonzero", "factors": ["param.EmissiveMode"]}
+    ],
+    "iridescenceThickness": [
+      {"name": "Iridescence Thickness U", "shift": 16, "width": 16, "encode": "half", "factors": ["param.IridescenceThicknessU"]},
+      {"name": "Iridescence Thickness V", "shift": 0, "width": 16, "encode": "half", "factors": ["param.IridescenceThicknessV"]}
+    ]
+  },
+  "parameter_names": {"iridStrength": "IridescenceStrength"},
+  "texture_ids": {"baseTexIDs.x": "BaseLayer1", "baseTexIDs.y": "BaseLayer2", "baseTexIDs.z": "BaseLayer3", "baseTexIDs.w": "BaseLayer4", "wearTexIDs.x": "WearLayer1", "wearTexIDs.y": "WearLayer2", "wearTexIDs.z": "WearLayer3", "wearTexIDs.w": "WearLayer4"},
+  "texture_arrays": {"diffuseTexArray": "Diffuse", "normalTexArray": "Normal", "glossTexArray": "Gloss"},
+  "palette": {
+    "entries_prefix": "PackedTintPaletteBuffer.0[*].Entries[",
+    "words": {
+      "DiffR_DiffG": [
+        {"part": "diffuse", "component": 0, "shift": 16, "width": 16},
+        {"part": "diffuse", "component": 1, "shift": 0, "width": 16}
+      ],
+      "DiffB_padding": [
+        {"part": "diffuse", "component": 2, "shift": 16, "width": 16}
+      ],
+      "SpecR_SpecG": [
+        {"part": "specular", "component": 0, "shift": 16, "width": 16},
+        {"part": "specular", "component": 1, "shift": 0, "width": 16}
+      ],
+      "SpecB_Gloss": [
+        {"part": "specular", "component": 2, "shift": 16, "width": 16},
+        {"part": "gloss", "shift": 0, "width": 16}
+      ]
+    },
+    "palette_words": {
+      "PackedTintPaletteBuffer.0[*].DecalR": {
+        "entry": 1,
+        "fields": [
+          {"part": "decal", "component": 0, "shift": 24, "width": 8, "sqrt": true},
+          {"part": "decal", "component": 1, "shift": 16, "width": 8, "sqrt": true},
+          {"part": "decal", "component": 2, "shift": 8, "width": 8, "sqrt": true}
+        ]
+      },
+      "PackedTintPaletteBuffer.0[*].DecalG": {
+        "entry": 2,
+        "fields": [
+          {"part": "decal", "component": 0, "shift": 24, "width": 8, "sqrt": true},
+          {"part": "decal", "component": 1, "shift": 16, "width": 8, "sqrt": true},
+          {"part": "decal", "component": 2, "shift": 8, "width": 8, "sqrt": true}
+        ]
+      },
+      "PackedTintPaletteBuffer.0[*].DecalB": {
+        "entry": 3,
+        "fields": [
+          {"part": "decal", "component": 0, "shift": 24, "width": 8, "sqrt": true},
+          {"part": "decal", "component": 1, "shift": 16, "width": 8, "sqrt": true},
+          {"part": "decal", "component": 2, "shift": 8, "width": 8, "sqrt": true}
+        ]
+      }
+    }
+  },
+  "instance_words": {
+    "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.wearFrostDamageInterference": {
+      "word": 0,
+      "fields": [
+        {"name": "Instance Wear", "shift": 0, "width": 8, "fold": false},
+        {"name": "Instance Frost", "shift": 8, "width": 8},
+        {"name": "Instance Damage", "shift": 16, "width": 8},
+        {"name": "Instance Interference", "shift": 24, "width": 8}
+      ]
+    },
+    "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.dirtColor": {
+      "word": 0,
+      "fields": [
+        {"name": "Instance Dirt Colour", "component": 0, "shift": 24, "width": 8},
+        {"name": "Instance Dirt Colour", "component": 1, "shift": 16, "width": 8},
+        {"name": "Instance Dirt Colour", "component": 2, "shift": 8, "width": 8},
+        {"name": "Instance Dirt Colour Alpha", "shift": 0, "width": 8}
+      ]
+    },
+    "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.tintPaletteIndex": {"word": "has_palette"},
+    "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.objectTint": {
+      "word": 0,
+      "fields": [
+        {"name": "Instance Tint", "component": 0, "shift": 0, "width": 8},
+        {"name": "Instance Tint", "component": 1, "shift": 8, "width": 8},
+        {"name": "Instance Tint", "component": 2, "shift": 16, "width": 8},
+        {"name": "Instance Tint Strength", "shift": 24, "width": 8}
+      ]
+    },
+    "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.glowRG": {
+      "word": 0,
+      "fields": [
+        {"name": "Instance Glow", "component": 0, "shift": 16, "width": 16},
+        {"name": "Instance Glow", "component": 1, "shift": 0, "width": 16}
+      ]
+    },
+    "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.glowB_dissolveBiasScale_skinningExtraWeights_projEffects_unused": {
+      "word": 32768,
+      "fields": [
+        {"name": "Instance Glow Blue", "shift": 16, "width": 16},
+        {"name": "Instance Dissolve Scale", "shift": 15, "width": 1},
+        {"name": "Instance Dissolve Bias", "shift": 8, "width": 7}
+      ]
+    }
+  },
+  "instance_floats": {"Instance Dirt": 0.0},
+  "vertex_instance": {"cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.dirtAmountSH": "Instance Dirt"},
+  "instance_textures": {
+    "DamageMapTex": [0.0, 0.0, 0.0, 0.0]
+  },
+  "layer_textures": {
+    "Diffuse": {
+      "slot": "TexSlot1",
+      "absent": {
+        "channels": [1.0, 1.0, 1.0, 1.0],
+        "assumed": "assumed: white, the colour is then the tint and the palette only. The hand-made shader does the same: blender_addon/starbreaker_addon/runtime/importer/layers.py:244 (Base Color stays 1, 1, 1 when the layer has no image)."
+      }
+    },
+    "Normal": {
+      "slot": "TexSlot2",
+      "absent": {
+        "channels": [0.0, 0.0, 0.0, 0.0],
+        "assumed": "assumed: 0 for the two channels, a flat surface (the shader reads signed values and makes the third component). The hand-made shader uses the flat normal colour for a layer with no normal image: blender_addon/starbreaker_addon/runtime/importer/layers.py:263."
+      }
+    },
+    "Gloss": {
+      "slot": "TexSlot2",
+      "attached": true,
+      "absent": {
+        "channels": [0.7975, 0.7975, 0.7975, 0.7975],
+        "assumed": "assumed: the smoothness that the hand-made shader uses when the normal map has no gloss: blender_addon/starbreaker_addon/runtime/importer/layers.py:264 (Roughness Source 0.45), and roughness is sqrt(1 - smoothness) in blender_addon/starbreaker_addon/runtime/importer/groups.py:1825, so smoothness is 1 - 0.45 * 0.45. This is the value of the hand-made shader, not the neutral value 1."
+      }
+    }
+  },
+  "material_textures": {
+    "BlendMap": {"slot": "TexSlot12"},
+    "WearMap": {
+      "slot": "TexSlot11",
+      "absent": {
+        "channels": [1.0, 1.0, 1.0, 1.0],
+        "assumed": "assumed: 1, the wear blend of each layer is then 0 at each wear amount (CalcBlendAlpha in the shader include layerLib), so the layers show no wear. The hand-made shader of this family reads no wear map and makes no wear for it: blender_addon/starbreaker_addon/runtime/wear_utils.py:102."
+      }
+    },
+    "MacroNormalMap": {"slot": "TexSlot3"},
+    "SharedGlossMap": {
+      "slot": "TexSlot3",
+      "attached": true,
+      "absent": {
+        "channels": [1.0, 1.0, 1.0, 1.0],
+        "assumed": "assumed: 1, the large scale normal map then changes no gloss (LayerAttribs_AddMacroSurface in the shader include layerLib multiplies the smoothness by it). The hand-made shader reads only the normal of that map: blender_addon/starbreaker_addon/runtime/importer/builders.py:1885."
+      }
+    },
+    "HueAoLumMap": {
+      "slot": "TexSlot13",
+      "absent": {
+        "channels": [0.5, 1.0, 0.5, 1.0],
+        "assumed": "assumed: the neutral values of the shader's decode: red 0.5 is no hue shift ((r - 0.5) * 2), green 1 is no occlusion, blue 0.5 is a luminance factor of 1 (Layer_ApplyComplementWearAndHAL in the shader include layerLib). The hand-made shader of this family reads no HAL map: blender_addon/starbreaker_addon/runtime/importer/layer_blend_color.py."
+      }
+    },
+    "heightMapTexture": {"slot": "TexSlot8"},
+    "OpacityMap": {"slot": "TexSlot14"},
+    "EmissiveMap": {"slot": "TexSlot15"},
+    "IridescenceTex": {
+      "slot": "TexSlot5",
+      "absent": {
+        "channels": [0.25, 0.25, 0.25, 1.0],
+        "assumed": "assumed: 0.25, the value for which the shader's iridescence tint is 1, so the reflectance does not change. The hand-made shader makes no ramp for a material with no gradient image: blender_addon/starbreaker_addon/runtime/importer/layers.py:517 (no ramp colour), and the ramp weight then stays 0: blender_addon/starbreaker_addon/runtime/importer/builders.py:1709."
+      }
+    }
+  },
+  "engine_textures": {"HueLUT": "Engine/EngineAssets/Textures/layerblendHueLUT.dds", "g_NormalsCompressionTex": "Engine/EngineAssets/ScreenSpace/NormalsFitting.dds", "WearDirtFrostDetailMap": "Engine/EngineAssets/Textures/wearDirtFrost_mask.dds"},
+  "clamp_samplers": ["LinearClampSampler", "PointClampSampler"],
+  "lighting_models": {"0": "standard", "1": "standard", "2": "standard", "3": "standard", "4": "cloth"}
+}
