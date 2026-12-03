@@ -434,3 +434,38 @@ fn a_report_with_fewer_compared_trials_than_asked_for_is_not_equal() {
     let report = check(&palette_module(true), 64, 0.0).unwrap();
     assert_eq!((report.trials, report.compared), (64, 64));
 }
+
+/// `color = textureLodOffset(map, uv, 0, ivec2(2, -1)).r`: the offset moves
+/// the coordinates by whole texels of the image size.
+#[test]
+fn a_constant_texel_offset_moves_the_coordinates() {
+    let mut s = Frag::new();
+    let uv_in = s.input("uv", s.vec2);
+    let out = s.output("color", s.float);
+    let tex = s.texture("map");
+    let ivec2 = s.b.type_vector(s.sint, 2);
+    let (two, minus_one, level) = (s.i(2), s.i(-1), s.f(0.0));
+    let offset = s.b.constant_composite(ivec2, [two, minus_one]);
+    s.begin();
+    let uv = s.load(s.vec2, uv_in);
+    let sampled = s.sampled(&tex);
+    let texel = s
+        .b
+        .image_sample_explicit_lod(
+            s.vec4,
+            None,
+            sampled,
+            uv,
+            ImageOperands::LOD | ImageOperands::CONST_OFFSET,
+            [Operand::IdRef(level), Operand::IdRef(offset)],
+        )
+        .unwrap();
+    let r = s.b.composite_extract(s.float, None, texel, [0]).unwrap();
+    s.store(out, r);
+    s.b.ret().unwrap();
+    let m = s.module();
+    let t = translate(&m).unwrap();
+    let leaves: Vec<Op> = ops(&t).into_iter().filter(|o| matches!(o, Op::Leaf(n) if n.starts_with("size(map)"))).collect();
+    assert_eq!(leaves.len(), 2, "{leaves:?}");
+    assert_equal(&m);
+}

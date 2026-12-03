@@ -22,12 +22,30 @@ impl Interp<'_> {
         };
         // Image operands mask: Bias 1, Lod 2, Grad 4. Gradients select a detail
         // level only, and one pixel has none: they are not passed on.
+        // ConstOffset 8, at an explicit level: `offset * 2^level / size` in
+        // each axis that it has, with the size from the input `size(<image>)`.
         let (mode, extra) = match a.get(2).copied().unwrap_or(0) {
             0 | 4 => (TexMode::Auto, None),
             1 => (TexMode::Bias, Some(float(&self.value(a[3])?)?)),
-            2 => (TexMode::Lod, Some(float(&self.value(a[3])?)?)),
+            2 | 10 => (TexMode::Lod, Some(float(&self.value(a[3])?)?)),
             mask => return unsupported(format!("image operands {mask:#x}")),
         };
+        let mut coords = coords;
+        if a.get(2) == Some(&10) {
+            let level = extra.unwrap_or(0.0);
+            if level.fract() != 0.0 {
+                return unsupported("a texel offset at a level that is not whole");
+            }
+            let offset: Vec<u32> = match self.value(a[4])? {
+                Value::U(x) => vec![x],
+                Value::Agg(v) => v.iter().map(uint).collect::<Result<_, _>>()?,
+                _ => return bad("a texel offset that is not an integer"),
+            };
+            for (c, &o) in offset.iter().enumerate().take(coords.len()) {
+                let size = self.inputs.leaf(Kind::I, &size_name(&image, c)) as i32 as f32;
+                coords[c] += (o as i32 as f32) * level.exp2() / size;
+            }
+        }
         let read = TexRead { image, sampler, mode, coords: coords.len() as u8 };
         Ok(vector(self.inputs.texture(&read, &coords, extra)))
     }
