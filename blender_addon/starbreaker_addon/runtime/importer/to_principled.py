@@ -3,7 +3,10 @@
 One small hand-made group for each lighting type of the shader graph contract
 (``docs/shader-graph-contract.md``, "Surface outputs"). Blender lights the
 surface: this group is the add-on's choice of how the game's surface values
-go into the Principled BSDF. Only ``standard`` exists.
+go into the Principled BSDF. Types: ``standard``, ``hair`` (the standard content),
+``skin`` and ``eye`` (the standard content plus random-walk subsurface; the game
+lights the eye with its skin lighting model). The shared part is built once in
+``ensure_to_principled_group``; a type adds its own on top (``_TYPE_ADDITIONS``).
 
 Inputs: the surface values, by name (``TO_PRINCIPLED_INPUTS``). A value that a
 graph does not give keeps its neutral default: no emission, opaque, drawn.
@@ -15,12 +18,21 @@ from typing import Any
 
 import bpy
 
-from ..constants import TO_PRINCIPLED_F0_MAX, TO_PRINCIPLED_F0_MIN
+from ..constants import (
+    SKIN_SUBSURFACE_METHOD,
+    SKIN_SUBSURFACE_RADIUS,
+    SKIN_SUBSURFACE_SCALE,
+    SKIN_SUBSURFACE_WEIGHT,
+    TO_PRINCIPLED_F0_MAX,
+    TO_PRINCIPLED_F0_MIN,
+)
 from ..node_utils import _input_socket
 from ..shader_graph import SURFACE_OUTPUTS
 from .graph_emit import PROP_EMITTER_VERSION, SOCKET_TYPES
 from .graph_layout import arrange
 
+#: Bumped when the content of a group that exists changes. Adding a type needs no bump (it has no
+#: tree yet) and the standard content is the same, so version 1 trees stay valid.
 TO_PRINCIPLED_VERSION = 1
 #: Surface output -> input socket of the group, in socket order.
 TO_PRINCIPLED_INPUTS = {name: name.title() for name in SURFACE_OUTPUTS}
@@ -31,8 +43,20 @@ def to_principled_name(lighting_type: str) -> str:
     return f"SB To Principled {lighting_type.title()}"
 
 
+def _add_subsurface(principled: Any) -> None:
+    """Skin and eye: random-walk subsurface, with the settings of the hand-made skin shader."""
+    _input_socket(principled, "Subsurface Weight", "Subsurface").default_value = SKIN_SUBSURFACE_WEIGHT
+    principled.subsurface_method = SKIN_SUBSURFACE_METHOD
+    _input_socket(principled, "Subsurface Radius").default_value = SKIN_SUBSURFACE_RADIUS
+    _input_socket(principled, "Subsurface Scale").default_value = SKIN_SUBSURFACE_SCALE
+
+
+#: Lighting type -> what the type adds to the shared Principled BSDF.
+_TYPE_ADDITIONS = {"standard": None, "hair": None, "skin": _add_subsurface, "eye": _add_subsurface}
+
+
 def ensure_to_principled_group(lighting_type: str) -> Any:
-    if lighting_type != "standard":
+    if lighting_type not in _TYPE_ADDITIONS:
         raise KeyError(f"lighting type {lighting_type!r} has no SB To Principled group")
     name = to_principled_name(lighting_type)
     tree = bpy.data.node_groups.get(name)
@@ -92,6 +116,9 @@ def ensure_to_principled_group(lighting_type: str) -> Any:
         links.new(source, _input_socket(principled, socket_name))
     _input_socket(principled, "Emission Strength").default_value = 1.0
     links.new(principled.outputs[0], group_output.inputs[0])
+    addition = _TYPE_ADDITIONS[lighting_type]
+    if addition is not None:
+        addition(principled)
     arrange(tree)
     tree[PROP_EMITTER_VERSION] = TO_PRINCIPLED_VERSION
     return tree

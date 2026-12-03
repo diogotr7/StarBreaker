@@ -38,10 +38,12 @@ WITHOUT_PARALLAX_FIELD = "without_parallax"
 #: Directory of the graph files, relative to the export root.
 GRAPH_DIR = "Data/ShaderGraphs"
 #: Lighting types that have an ``SB To Principled`` group.
-SUPPORTED_LIGHTING_TYPES = ("standard",)
+SUPPORTED_LIGHTING_TYPES = ("standard", "skin", "eye", "hair")
 #: Surface values that a lighting type cannot work without. The others have a
 #: neutral value: no emission, opaque, not discarded.
-REQUIRED_OUTPUTS = {"standard": ("albedo", "normal", "smoothness", "reflectance")}
+REQUIRED_OUTPUTS = {
+    lighting_type: ("albedo", "normal", "smoothness", "reflectance") for lighting_type in SUPPORTED_LIGHTING_TYPES
+}
 #: Palette buffer entry -> channel of the add-on's palette group.
 PALETTE_ENTRY_CHANNELS = {1: "primary", 2: "secondary", 3: "tertiary"}
 #: Palette buffer entry -> the stencil channel of its decal colour (part ``decal``).

@@ -44,7 +44,8 @@ _SPECS: dict[str, tuple[list[tuple[str, str]], list[tuple[str, str]]]] = {
     "ShaderNodeValue": ([], [("Value", F)]),
     "ShaderNodeBsdfPrincipled": (
         [("Base Color", C), ("Metallic", F), ("Roughness", F), ("IOR", F), ("Alpha", F), ("Normal", V),
-         ("Specular IOR Level", F), ("Specular Tint", C), ("Emission Color", C), ("Emission Strength", F)],
+         ("Specular IOR Level", F), ("Specular Tint", C), ("Emission Color", C), ("Emission Strength", F),
+         ("Subsurface Weight", F), ("Subsurface Radius", V), ("Subsurface Scale", F)],
         [("BSDF", S)],
     ),
     "ShaderNodeOutputMaterial": ([("Surface", S), ("Volume", S), ("Displacement", V)], []),
