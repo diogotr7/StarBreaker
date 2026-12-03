@@ -503,6 +503,26 @@ fn a_blended_decal_that_one_alpha_does_not_describe_is_refused() {
     assert!(blended(&mut g, &other).is_err());
 }
 
+/// A decal with a black reflectance (`MatSpecColor` 0): the compiler folds
+/// the encode to a luma of 0 and a neutral blue chroma. There is no `sqrt`
+/// form, but a luma of 0 has one reflectance: each channel is 0.
+#[test]
+fn a_blended_decal_with_a_luma_of_zero_has_a_black_reflectance() {
+    let mut g = Graph::new();
+    let (albedo, normal, smoothness, reflectance) = plain_surface(&mut g);
+    let mut targets = encode(&mut g, albedo, normal, smoothness, reflectance, [0.299, 0.587, 0.114]);
+    let [opacity] = floats(&mut g, ["opacity"]);
+    blend(&mut targets, opacity, opacity, opacity);
+    (targets.specular[1], targets.specular[2]) = (g.float(0.0), g.float(127.0 / 255.0));
+    let (surface, forms) = blended(&mut g, &targets).unwrap();
+    assert_eq!(forms.reflectance, Form::BeforeEncode);
+    let black = surface.reflectance.unwrap().map(|c| g.const_bits(c).map(f32::from_bits));
+    assert_eq!(black, [Some(0.0); 3]);
+    // A luma of 0 with a chroma that is not neutral is not an encode: refused.
+    targets.specular[2] = g.float(0.25);
+    assert!(blended(&mut g, &targets).is_err());
+}
+
 /// A component of a vector can be an operand of another component of the
 /// same vector (the green of the G-buffer decode is `luma + ... `, and red
 /// and blue can be the same node). The second round of the vector pass knows

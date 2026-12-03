@@ -331,7 +331,14 @@ pub fn blended(g: &mut Graph, t: &Targets) -> Result<(Surface, Forms), String> {
         let stored = g.op(ScalarOp::Add, &[scaled, zero]);
         equal(g, &[t.specular[2]; 3], &[stored; 3])
     });
-    let reflectance = reflectance.ok_or("the reflectance of a blended decal has no known form")?;
+    // A black reflectance folds to a luma of 0 and a neutral chroma, with no
+    // `sqrt` left. The luma weights are positive and a root is not negative,
+    // so a luma of 0 has one reflectance: 0 in each channel.
+    let black = || {
+        let constant = |n: NodeId| g.const_bits(n).map(f32::from_bits);
+        (constant(t.specular[1]) == Some(0.0) && constant(t.specular[2]) == Some(CHROMA_ZERO)).then(|| [g.float(0.0); 3])
+    };
+    let reflectance = reflectance.or_else(black).ok_or("the reflectance of a blended decal has no known form")?;
     // The other values as for a standard surface, with a neutral red chroma
     // in place of the opacity.
     let own = Targets { specular: [t.specular[0], t.specular[1], t.specular[2], zero], ..t.clone() };
