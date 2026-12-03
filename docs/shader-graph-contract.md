@@ -631,8 +631,14 @@ has no other writer. `source.translator_version` is `tidy-3`.
   shader with the flags of the material ("the shader cache has no
   ClothZPassPS with the flags of the material").
 - **`Layer` materials with no graph.** A material that can write the clear
-  coat lighting model, as for `HardSurface`. A material whose height file
-  has a format that the export does not read.
+  coat lighting model, as for `HardSurface`. A material whose texture
+  files are not in the game data: the shader always reads the size of the
+  height texture, and the material file names a height file that the p4k
+  does not have ("input without a value: size(LayerHeightSampler).x"). The
+  other texture files of these materials are missing too (38 of 39 in the
+  LIVE data of 3 Dec 2026 have no normal map), so the export would refuse them with
+  "texture without a file" if the height had a value. The export does not
+  give an assumed value to a file that is missing.
 - **Families with no table.** The add-on's hand-made shader stays:
   - `Monitor` and `ScopePBR`. Their G-buffer pass has no visible surface:
     `Monitor`'s writes the normal only, `ScopePBR`'s writes zeros. The game
