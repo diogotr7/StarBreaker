@@ -37,7 +37,8 @@ pub(crate) struct MaterialTextures {
     /// is an assumed value ([`starbreaker_shadergraph::binding::Absent`]).
     pub constants: BTreeMap<String, [f32; 4]>,
     /// Shader texture name to the size of level 0 of its file, for each
-    /// texture that has a file.
+    /// texture that has a file. A texture of `constants` is one texel
+    /// ([`constant`]).
     pub sizes: BTreeMap<String, (u32, u32)>,
 }
 
@@ -53,6 +54,15 @@ const IMAGE: [Channel; 4] = [Channel::Color(0), Channel::Color(1), Channel::Colo
 /// material file, so its path is this name, and the add-on replaces it with
 /// the palette's decal texture (`docs/shader-graph-contract.md`).
 pub(crate) const PALETTE_DECAL_TEXTURE: &str = "$TintPaletteDecal";
+
+/// A texture with no file: the table's assumed channels, as an image of one
+/// texel. Each read of a constant image gives the same value at any size, so
+/// the size counts only where the shader uses it as a number: the aspect of a
+/// parallax step (height / width) is then 1, as for any square texture.
+fn constant(out: &mut MaterialTextures, name: String, channels: [f32; 4]) {
+    out.sizes.insert(name.clone(), (1, 1));
+    out.constants.insert(name, channels);
+}
 
 fn resolve(
     out: &mut MaterialTextures,
@@ -111,7 +121,7 @@ fn resolve(
     });
     let Some((slot, source, path)) = file else {
         if let Some(absent) = &rule.absent {
-            out.constants.insert(name, absent.channels);
+            constant(out, name, absent.channels);
         }
         return;
     };
@@ -124,7 +134,7 @@ fn resolve(
         // A texture with no attached image is as a slot with no file.
         if text(slot, "alpha_semantic").as_deref() != Some("smoothness") {
             if let Some(absent) = &rule.absent {
-                out.constants.insert(name, absent.channels);
+                constant(out, name, absent.channels);
             }
             return;
         }

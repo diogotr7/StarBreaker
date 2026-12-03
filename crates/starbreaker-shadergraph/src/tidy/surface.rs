@@ -250,7 +250,25 @@ pub fn decode(g: &mut Graph, t: &Targets) -> Result<Surface, crate::Error> {
         emission: t.emission,
         alpha: None,
         discard: Some(t.discard),
+        cloth: cloth(g, t),
     })
+}
+
+/// The lighting model of cloth (`LIGHTINGMODEL_CLOTH`). The decoded source
+/// has the name, not the number. A shader writes it when its cloth amount is
+/// above 0 (`MaterialAttribs_WriteGBuffer` in `fragLib`); the `Cloth` shader
+/// and the cloth layers of `HardSurface` write 4.
+pub const CLOTH_MODEL: u32 = 4;
+
+/// The cloth amount, if the shader writes only the cloth lighting model:
+/// the fourth channel of target 1. `EncodeGBuffer` in `common` writes it there
+/// for that model, and `DecodeGBufferLightingModelProperties` reads it. For
+/// the other models that channel is another value (the self shadow of the
+/// sun, the clear coat). A shader that selects between cloth and another
+/// model for each pixel has more than one lighting type, which the export
+/// refuses.
+fn cloth(g: &Graph, t: &Targets) -> Option<NodeId> {
+    (lighting_models(g, t.normal[3])? == [CLOTH_MODEL]).then_some(t.albedo[3])
 }
 
 /// `n` as a sum of terms `x * k`. `x` is `None` for a constant term.
@@ -395,6 +413,7 @@ pub fn unlit(g: &mut Graph, blend: Blend, roots: &[NodeId]) -> Result<Surface, c
         emission: Some(emission),
         alpha: Some(alpha),
         discard: Some(discard).filter(|&d| g.const_bits(d) != Some(0)),
+        cloth: None,
     })
 }
 
@@ -463,5 +482,7 @@ pub fn blended(g: &mut Graph, t: &Targets) -> Result<(Surface, Forms), String> {
     surface.reflectance = Some(reflectance);
     forms.reflectance = Form::BeforeEncode;
     surface.alpha = Some(t.albedo[3]);
+    // The fourth channel of target 1 is the colour opacity, not a cloth amount.
+    surface.cloth = None;
     Ok((surface, forms))
 }

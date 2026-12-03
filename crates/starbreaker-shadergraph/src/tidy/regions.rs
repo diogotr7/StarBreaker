@@ -165,6 +165,7 @@ fn output_name(surface: &str) -> &'static str {
         "reflectance" => "Reflectance",
         "emission" => "Emission",
         "alpha" => "Alpha",
+        "cloth" => "Cloth",
         _ => "Alpha Test",
     }
 }

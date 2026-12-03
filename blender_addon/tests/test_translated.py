@@ -53,7 +53,7 @@ from starbreaker_addon.runtime.importer.to_principled import ensure_to_principle
 from starbreaker_addon.runtime.importer.to_principled import TO_PRINCIPLED_INPUTS, to_principled_name  # noqa: E402
 from starbreaker_addon.runtime.importer.translated import NO_GRAPH_REASON, TranslatedMixin  # noqa: E402
 
-FIXTURES = Path(__file__).resolve().parents[2] / "crates" / "starbreaker-shadergraph" / "tests" / "fixtures" / "contract_v3"
+FIXTURES = Path(__file__).resolve().parents[2] / "crates" / "starbreaker-shadergraph" / "tests" / "fixtures" / "contract_v4"
 PALETTE = {
     "Primary": (0.8, 0.2, 0.1),
     "Primary SpecColor": (0.3, 0.4, 0.5),
@@ -373,8 +373,6 @@ class BindingTests(unittest.TestCase):
         tinted = samples.parallax(1)
         full = {"variant_key": tinted["variant_key"], "values": {"Tiling": 1, "Depth": 0.5},
                 "textures": {"Height Map": "h.png", "Base Map": "b.png", "Normal Map": "n.png"}}
-        cloth = samples.document("cloth", [], [], {})
-        cloth["outputs"]["lighting_type"] = "cloth"
         view = samples.document("view", [{"name": "Eye", "class": "view", "type": "vector"}], [], {})
         no_normal = samples.document("no-normal", [], [], {})
         del no_normal["outputs"]["normal"]
@@ -387,7 +385,6 @@ class BindingTests(unittest.TestCase):
             (tinted, {**full, "textures": {}}, {"primary": {"diffuse"}}, "texture `Height Map` has no file"),
             (tinted, full, None, "the material has no palette"),
             (samples.one_op("vadd"), {"variant_key": "op-vadd", "values": {"VA": [1, 2, 3], "VB": 2.0}}, None, "input `VB` has no vector value"),
-            (cloth, {"variant_key": "cloth"}, None, "lighting type `cloth`"),
             (view, {"variant_key": "view"}, None, "view input `Eye`"),
             (no_normal, {"variant_key": "no-normal"}, None, "needs the output `normal`"),
             (entry, {"variant_key": "entry"}, {"primary": {"diffuse"}}, "palette entry 9"),
@@ -420,8 +417,9 @@ class BindingTests(unittest.TestCase):
         planning.check_binding(shader_graph.parse_graph(samples.unlit()), binding, None)
         planning.check_binding(shader_graph.parse_graph(samples.unlit({"emission": [1, 1, 1]})), binding, None)
         self.assertIn("needs the output `emission`", self.refusal(samples.unlit({"alpha": 0.5}), {"variant_key": "unlit"}))
+
     def test_the_character_lighting_types_are_accepted(self) -> None:
-        for lighting_type in ("skin", "eye", "hair"):
+        for lighting_type in ("skin", "eye", "hair", "cloth"):
             with self.subTest(lighting_type=lighting_type):
                 document = samples.document(lighting_type, [], [], {})
                 document["outputs"]["lighting_type"] = lighting_type
@@ -890,6 +888,23 @@ class MaterialSettingsTests(TranslatedCase):
                 self.assertTrue(built)
                 self.assertEqual(self.surface_link(material).node_tree.name, f"SB To Principled {lighting_type.title()}")
 
+    def test_only_the_cloth_group_has_sheen_from_the_cloth_amount(self) -> None:
+        for lighting_type in ("standard", "hair", "skin", "eye", "cloth"):
+            with self.subTest(lighting_type=lighting_type):
+                tree = ensure_to_principled_group(lighting_type)
+                principled = next(n for n in tree.nodes if n.bl_idname == "ShaderNodeBsdfPrincipled")
+                links = principled.inputs["Sheen Weight"].links
+                if lighting_type == "cloth":
+                    self.assertEqual(links[0].from_socket.name, TO_PRINCIPLED_INPUTS["cloth"])
+                    self.assertEqual(links[0].from_node.bl_idname, "NodeGroupInput")
+                else:
+                    self.assertEqual(links, [])
+
+    def test_a_graph_with_no_cloth_amount_has_no_sheen(self) -> None:
+        tree = ensure_to_principled_group("cloth")
+        item = next(i for i in tree.interface.items_tree if i.name == TO_PRINCIPLED_INPUTS["cloth"])
+        self.assertEqual(item.default_value, 0.0)
+
     def test_only_skin_and_eye_groups_have_subsurface(self) -> None:
         for lighting_type, has_subsurface in (("standard", False), ("hair", False), ("skin", True), ("eye", True)):
             with self.subTest(lighting_type=lighting_type):
@@ -917,7 +932,7 @@ class ToPrincipledGroupTests(unittest.TestCase):
         from starbreaker_addon.runtime.importer.to_principled import ensure_to_principled_group
 
         with self.assertRaises(KeyError):
-            ensure_to_principled_group("cloth")
+            ensure_to_principled_group("glass")
         self.assertEqual(ensure_to_principled_group("unlit").name, "SB To Principled Unlit")
 
     def test_the_unlit_group_adds_the_emission_and_keeps_the_rest_of_the_picture(self) -> None:

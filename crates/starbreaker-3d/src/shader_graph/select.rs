@@ -82,6 +82,43 @@ pub(crate) fn missing_flags(flags: &GenMask, want: &[String], have: u64) -> Vec<
     want.iter().filter(|flag| flags.bit(flag).is_some_and(|bit| bit & have == 0)).cloned().collect()
 }
 
+/// The generation mask of a material with the flags `flags`, and the flags
+/// with no bit. `tested`: the flags that the family's shaders test
+/// ([`tested_flags`]).
+///
+/// A flag that the family's flag file does not have has no bit, so the
+/// engine's mask of the material does not have it either. Material files keep
+/// flags of older versions of a shader (`%NORMAL_MAP` on a `HumanSkin_V2`
+/// material). Only the flags that the source tests count: a material can name
+/// a flag that no cached shader has and that changes nothing.
+///
+/// A family with no flag file (`Layer`) whose cached shaders have no
+/// generation flag: its source tests no flag, so each material has the empty
+/// mask. With no flag file and flags in the cache, the bits are not known.
+pub(crate) fn material_mask(
+    file: Option<&GenMask>,
+    tested: u64,
+    flags: &[String],
+    family: &str,
+) -> Result<(u64, Vec<String>), String> {
+    match file {
+        Some(file) => {
+            let (want, dropped) = file.mask_for(flags);
+            Ok((want & tested, dropped))
+        }
+        None if tested == 0 => Ok((0, Vec::new())),
+        None => Err(format!("no flag file for the family {family}")),
+    }
+}
+
+/// True if the vertex shader `perm` is of the vertex entry point of the pass
+/// (the binding table's `vertex_entry`). The game pairs the two entry points
+/// in a technique of the shader file; the cache names do not. With no entry
+/// named, each vertex entry point of the family can feed the pixel shader.
+pub(crate) fn of_pass(perm: &Permutation, vertex_entry: Option<&str>) -> bool {
+    vertex_entry.is_none_or(|entry| perm.entry == entry)
+}
+
 /// The flag file of the runtime flags.
 const RUNTIME_FLAGS: &str = "RunTime";
 
@@ -211,16 +248,9 @@ impl ShaderSource {
         flags: &[String],
         runtime: &[String],
     ) -> Result<Rc<Compiled>, String> {
-        let genmask = self.masks.family(family).ok_or_else(|| format!("no flag file for the family {family}"))?;
-        // A flag that the family's flag file does not have has no bit, so the
-        // engine's mask of the material does not have it either. Material
-        // files keep flags of older versions of a shader (`%NORMAL_MAP` on a
-        // `HumanSkin_V2` material). The runtime flags below come from the
-        // binding table, so an unknown one there is an error of the table.
-        let (want, dropped) = genmask.mask_for(flags);
-        // Only the flags that the source tests: a material can name a flag that no
-        // cached shader has and that changes nothing (see `tested_flags`).
-        let want = want & self.tested(family);
+        let (want, dropped) = material_mask(self.masks.family(family), self.tested(family), flags, family)?;
+        // The runtime flags below come from the binding table, so an unknown
+        // one there is an error of the table.
         let runtime_flags =
             self.masks.family(RUNTIME_FLAGS).ok_or_else(|| format!("no flag file {RUNTIME_FLAGS}"))?;
         let (want_rt, unknown) = runtime_flags.mask_for(runtime);
@@ -307,12 +337,20 @@ impl ShaderSource {
     /// family that were compiled from the same material flags
     /// ([`VertexFlags::feeds`]) and give each of its inputs (same location
     /// and type). The pair is not unique, so all of them must agree.
-    pub(crate) fn pixel_inputs(&self, family: &str, pixel: &Compiled) -> Result<BTreeMap<String, Component>, String> {
+    pub(crate) fn pixel_inputs(
+        &self,
+        family: &str,
+        vertex_entry: Option<&str>,
+        pixel: &Compiled,
+    ) -> Result<BTreeMap<String, Component>, String> {
         let vertex = self.vertex_shaders(family)?;
         let consumer = reflect(&pixel.spirv).map_err(|e| e.to_string())?;
         let mut layouts = Vec::new();
         for (perm, reflection) in &vertex.shaders {
-            if vertex.flags.feeds(perm, pixel.gl, pixel.rt, vertex.pixel_rt) && reflection.feeds(&consumer) {
+            if of_pass(perm, vertex_entry)
+                && vertex.flags.feeds(perm, pixel.gl, pixel.rt, vertex.pixel_rt)
+                && reflection.feeds(&consumer)
+            {
                 layouts.extend(self.layout(perm)?);
             }
         }

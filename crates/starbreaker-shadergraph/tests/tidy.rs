@@ -477,6 +477,26 @@ fn an_encode_that_is_not_known_keeps_the_decode() {
     assert!(n(&census(&out), OpKind::Sqrt) > 0);
 }
 
+#[test]
+fn a_cloth_surface_gives_its_cloth_amount() {
+    let mut g = Graph::new();
+    let (albedo, normal, smoothness, reflectance) = plain_surface(&mut g);
+    let mut targets = encode(&mut g, albedo, normal, smoothness, reflectance, [0.299, 0.587, 0.114]);
+    // Lighting model 4 (cloth): `EncodeGBuffer` in `common` writes the cloth
+    // amount to the fourth channel of target 1, and the deferred pass reads
+    // it there for that model (`DecodeGBufferLightingModelProperties`).
+    let [amount] = floats(&mut g, ["amount"]);
+    (targets.normal[3], targets.albedo[3]) = (g.float(4.0 / 255.0), amount);
+    let (surface, _) = standard(&mut g, &targets).unwrap();
+    assert_eq!(surface.cloth, Some(amount));
+    let (out, _) = run(&g, &surface);
+    assert!(out.outputs.cloth.is_some());
+    // Another lighting model: that channel holds another value (the self shadow of the sun).
+    let targets = encode(&mut g, albedo, normal, smoothness, reflectance, [0.299, 0.587, 0.114]);
+    let (surface, _) = standard(&mut g, &targets).unwrap();
+    assert_eq!(surface.cloth, None);
+}
+
 /// A decal that the game blends onto the surface below
 /// (`SetGBufferBlending`): the fourth channel of the normal and the
 /// reflectance target is its opacity, and that of the colour target is the

@@ -310,6 +310,11 @@ pub struct Table {
     /// A family with no G-buffer pass has [`Table::forward`] in its place.
     #[serde(default)]
     pub gbuffer_entry: Option<String>,
+    /// The vertex entry point that the game pairs with `gbuffer_entry` (its
+    /// technique in the shader file). Only its shaders give the pixel inputs.
+    /// None: each vertex entry point of the family that fits.
+    #[serde(default)]
+    pub vertex_entry: Option<String>,
     /// The passes of a family that the game draws with no lighting, in one
     /// pass that writes the final colour (group B of the plan: no G-buffer).
     /// A material uses the first pass whose `flag` it has, or a pass with no
@@ -639,6 +644,8 @@ pub fn tables() -> Result<Vec<Table>, String> {
         include_str!("../data/HologramCIG.json"),
         include_str!("../data/UIPlane.json"),
         include_str!("../data/UIMesh.json"),
+        include_str!("../data/Cloth.json"),
+        include_str!("../data/Layer.json"),
     ]
     .iter()
     .map(|json| Table::parse(json))

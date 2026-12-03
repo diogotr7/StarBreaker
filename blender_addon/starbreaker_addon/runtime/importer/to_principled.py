@@ -5,13 +5,14 @@ One small hand-made group for each lighting type of the shader graph contract
 surface: this group is the add-on's choice of how the game's surface values
 go into the Principled BSDF or are added to the picture. Types: ``standard``,
 ``hair`` (the standard content), ``skin`` and ``eye`` (the standard content plus
-random-walk subsurface; the game lights the eye with its skin lighting model), and
+random-walk subsurface; the game lights the eye with its skin lighting model),
+``cloth`` (the standard content plus sheen: its weight is the graph's cloth amount), and
 ``unlit`` (an Emission shader and a Transparent BSDF, no lighting; the picture is
 ``emission + (1 - alpha) * behind``, and a discarded pixel adds and hides nothing).
 Each type has its builder in ``_BUILDERS``.
 
 Inputs: the surface values, by name (``TO_PRINCIPLED_INPUTS``). A value that a
-graph does not give keeps its neutral default: no emission, opaque, drawn.
+graph does not give keeps its neutral default: no emission, opaque, drawn, no cloth.
 """
 
 from __future__ import annotations
@@ -34,19 +35,20 @@ from .graph_emit import PROP_EMITTER_VERSION, SOCKET_TYPES
 from .graph_layout import arrange
 
 #: Bumped when the content of a group that exists changes. Adding a type needs no bump (it has no
-#: tree yet) and the standard content is the same, so version 1 trees stay valid.
-TO_PRINCIPLED_VERSION = 1
-TO_PRINCIPLED_UNLIT_VERSION = 1
+#: tree yet). Version 2: the ``Cloth`` input of each group (contract version 4).
+TO_PRINCIPLED_VERSION = 2
+TO_PRINCIPLED_UNLIT_VERSION = 2
 _VERSIONS = {
     "standard": TO_PRINCIPLED_VERSION,
     "hair": TO_PRINCIPLED_VERSION,
     "skin": TO_PRINCIPLED_VERSION,
     "eye": TO_PRINCIPLED_VERSION,
+    "cloth": TO_PRINCIPLED_VERSION,
     "unlit": TO_PRINCIPLED_UNLIT_VERSION,
 }
 #: Surface output -> input socket of the group, in socket order.
 TO_PRINCIPLED_INPUTS = {name: name.title() for name in SURFACE_OUTPUTS}
-_NEUTRAL = {"alpha": 1.0, "discard": 0.0}
+_NEUTRAL = {"alpha": 1.0, "discard": 0.0, "cloth": 0.0}
 
 
 def _standard(nodes: Any, links: Any, value: dict[str, Any], math: Callable[..., Any]) -> Any:
@@ -112,8 +114,22 @@ def _subsurface(nodes: Any, links: Any, value: dict[str, Any], math: Callable[..
     return shader
 
 
+def _sheen(nodes: Any, links: Any, value: dict[str, Any], math: Callable[..., Any]) -> Any:
+    """Cloth: the standard content plus sheen with the cloth amount as its weight.
+
+    The game's cloth lighting model has its own specular term (an inverted Gaussian
+    distribution of the fibres, ``SpecularCloth`` in the shader include ``clothLib``).
+    Blender's sheen is the nearest closure. Its tint and roughness keep Blender's defaults.
+    """
+    shader = _standard(nodes, links, value, math)
+    links.new(value["cloth"], _input_socket(shader.node, "Sheen Weight"))
+    return shader
+
+
 #: Lighting type -> the builder of its group content; it returns the shader output.
-_BUILDERS = {"standard": _standard, "hair": _standard, "skin": _subsurface, "eye": _subsurface, "unlit": _unlit}
+_BUILDERS = {
+    "standard": _standard, "hair": _standard, "skin": _subsurface, "eye": _subsurface, "cloth": _sheen, "unlit": _unlit,
+}
 
 
 def to_principled_name(lighting_type: str) -> str:
