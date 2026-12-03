@@ -405,6 +405,38 @@ fn a_material_attribute_fills_its_leaf() {
     assert!(Table::parse(&DEMO.replace(r#""instance_floats": {"#, &bad)).unwrap_err().contains("assumed"));
 }
 
+/// A material file can leave out each attribute. Each shipped table then
+/// gives the value that the export reads for it (`starbreaker-3d` `mtl.rs`
+/// and the tiling of a slot with no `TexMod`), so such a material keeps its
+/// graph. Before the `absent` field, the binding used 0 for every attribute.
+#[test]
+fn each_shipped_table_gives_the_export_value_for_an_absent_attribute() {
+    let export_value = |attribute: &str| -> f32 {
+        let base = attribute.split('.').next().unwrap();
+        match base {
+            "Diffuse" | "Opacity" => 1.0,
+            "Specular" => 0.04,
+            "Shininess" => 128.0,
+            "Emissive" | "Glow" | "AlphaTest" => 0.0,
+            _ if attribute.contains(".Tiling.") => 1.0,
+            _ => panic!("no export value known for the attribute {attribute}"),
+        }
+    };
+    let empty = MaterialValues::default();
+    for table in tables().expect("the shipped tables parse") {
+        let b = TableBinding::new(&table, &empty);
+        for (leaf, rule) in &table.material_attributes {
+            let got = b.value(Kind::F, leaf).map(f32::from_bits);
+            let raw = export_value(&rule.attribute);
+            let v = match rule.encode {
+                starbreaker_shadergraph::binding::AttributeEncode::Plain => raw,
+                starbreaker_shadergraph::binding::AttributeEncode::LinearGlow => 400.0 * raw * raw,
+            } / rule.divide.unwrap_or(1.0);
+            assert_eq!(got, Some(v), "{}: {leaf} ({})", table.family, rule.attribute);
+        }
+    }
+}
+
 #[test]
 fn the_table_names_the_runtime_flags_of_the_surface_pass() {
     let flags = r#""gbuffer_entry": "DemoPS", "runtime_flags": ["%_RT_A", "%_RT_B"], "alpha_test_flag": "%_RT_CUT","#;

@@ -91,9 +91,9 @@
     }
   },
   "material_attributes": {
-    "PER_MATERIAL.MatDifColor.x": {"attribute": "Diffuse.0"},
-    "PER_MATERIAL.MatDifColor.y": {"attribute": "Diffuse.1"},
-    "PER_MATERIAL.MatDifColor.z": {"attribute": "Diffuse.2"},
+    "PER_MATERIAL.MatDifColor.x": {"attribute": "Diffuse.0", "absent": {"value": 1.0, "assumed": "assumed: 1, a white diffuse colour. The export reads the same value for a material with no Diffuse attribute: crates/starbreaker-3d/src/mtl.rs (diffuse starts at 1)."}},
+    "PER_MATERIAL.MatDifColor.y": {"attribute": "Diffuse.1", "absent": {"value": 1.0, "assumed": "assumed: 1, a white diffuse colour. The export reads the same value for a material with no Diffuse attribute: crates/starbreaker-3d/src/mtl.rs (diffuse starts at 1)."}},
+    "PER_MATERIAL.MatDifColor.z": {"attribute": "Diffuse.2", "absent": {"value": 1.0, "assumed": "assumed: 1, a white diffuse colour. The export reads the same value for a material with no Diffuse attribute: crates/starbreaker-3d/src/mtl.rs (diffuse starts at 1)."}},
     "PER_MATERIAL.MatDifColor.w": {"attribute": "Opacity", "absent": {"value": 1.0, "assumed": "assumed: 1, an opaque material. The export reads the same value for a material with no Opacity attribute: crates/starbreaker-3d/src/mtl.rs (opacity starts at 1)."}},
     "PER_MATERIAL.MatSpecColor.x": {"attribute": "Specular.0", "absent": {"value": 0.04, "assumed": "assumed: 0.04, the reflectance of a dielectric. The export reads the same value for a material with no Specular attribute: crates/starbreaker-3d/src/mtl.rs (specular starts at 0.04), and the hand-made shader uses it: blender_addon/starbreaker_addon/runtime/importer/layers.py:276."}},
     "PER_MATERIAL.MatSpecColor.y": {"attribute": "Specular.1", "absent": {"value": 0.04, "assumed": "assumed: 0.04, the reflectance of a dielectric. The export reads the same value for a material with no Specular attribute: crates/starbreaker-3d/src/mtl.rs (specular starts at 0.04), and the hand-made shader uses it: blender_addon/starbreaker_addon/runtime/importer/layers.py:276."}},

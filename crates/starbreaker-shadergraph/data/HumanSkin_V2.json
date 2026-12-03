@@ -28,17 +28,17 @@
   },
   "layer_textures": {},
   "material_attributes": {
-    "PER_MATERIAL.MatDifColor.x": {"attribute": "Diffuse.0"},
-    "PER_MATERIAL.MatDifColor.y": {"attribute": "Diffuse.1"},
-    "PER_MATERIAL.MatDifColor.z": {"attribute": "Diffuse.2"},
-    "PER_MATERIAL.MatDifColor.w": {"attribute": "Opacity"},
-    "PER_MATERIAL.MatSpecColor.x": {"attribute": "Specular.0"},
-    "PER_MATERIAL.MatSpecColor.y": {"attribute": "Specular.1"},
-    "PER_MATERIAL.MatSpecColor.z": {"attribute": "Specular.2"},
-    "PER_MATERIAL.MatSpecColor.w": {"attribute": "Shininess", "divide": 255},
-    "PER_MATERIAL.DetailTiling.x": {"attribute": "TexSlot6.Tiling.0"},
-    "PER_MATERIAL.DetailTiling.y": {"attribute": "TexSlot6.Tiling.1"},
-    "PER_MATERIAL._TintOverWrite_Opacity_fAlphaRef_GlowFactor.z": {"attribute": "AlphaTest"}
+    "PER_MATERIAL.MatDifColor.x": {"attribute": "Diffuse.0", "absent": {"value": 1.0, "assumed": "assumed: 1, a white diffuse colour. The export reads the same value for a material with no Diffuse attribute: crates/starbreaker-3d/src/mtl.rs (diffuse starts at 1)."}},
+    "PER_MATERIAL.MatDifColor.y": {"attribute": "Diffuse.1", "absent": {"value": 1.0, "assumed": "assumed: 1, a white diffuse colour. The export reads the same value for a material with no Diffuse attribute: crates/starbreaker-3d/src/mtl.rs (diffuse starts at 1)."}},
+    "PER_MATERIAL.MatDifColor.z": {"attribute": "Diffuse.2", "absent": {"value": 1.0, "assumed": "assumed: 1, a white diffuse colour. The export reads the same value for a material with no Diffuse attribute: crates/starbreaker-3d/src/mtl.rs (diffuse starts at 1)."}},
+    "PER_MATERIAL.MatDifColor.w": {"attribute": "Opacity", "absent": {"value": 1.0, "assumed": "assumed: 1, an opaque material. The export reads the same value for a material with no Opacity attribute: crates/starbreaker-3d/src/mtl.rs (opacity starts at 1)."}},
+    "PER_MATERIAL.MatSpecColor.x": {"attribute": "Specular.0", "absent": {"value": 0.04, "assumed": "assumed: 0.04, the reflectance of a dielectric. The export reads the same value for a material with no Specular attribute: crates/starbreaker-3d/src/mtl.rs (specular starts at 0.04)."}},
+    "PER_MATERIAL.MatSpecColor.y": {"attribute": "Specular.1", "absent": {"value": 0.04, "assumed": "assumed: 0.04, the reflectance of a dielectric. The export reads the same value for a material with no Specular attribute: crates/starbreaker-3d/src/mtl.rs (specular starts at 0.04)."}},
+    "PER_MATERIAL.MatSpecColor.z": {"attribute": "Specular.2", "absent": {"value": 0.04, "assumed": "assumed: 0.04, the reflectance of a dielectric. The export reads the same value for a material with no Specular attribute: crates/starbreaker-3d/src/mtl.rs (specular starts at 0.04)."}},
+    "PER_MATERIAL.MatSpecColor.w": {"attribute": "Shininess", "divide": 255, "absent": {"value": 128.0, "assumed": "assumed: 128 (0.502 after the division by 255). The export reads the same value for a material with no Shininess attribute: crates/starbreaker-3d/src/mtl.rs (shininess starts at 128)."}},
+    "PER_MATERIAL.DetailTiling.x": {"attribute": "TexSlot6.Tiling.0", "absent": {"value": 1.0, "assumed": "assumed: 1, no tiling, for a material with no TexSlot6 texture. The engine fills this constant from the tiling of the texture modifier of TexSlot6, and a slot with no modifier has tiling 1 (crates/starbreaker-3d/src/shader_graph/values.rs, fn tiling)."}},
+    "PER_MATERIAL.DetailTiling.y": {"attribute": "TexSlot6.Tiling.1", "absent": {"value": 1.0, "assumed": "assumed: 1, no tiling, for a material with no TexSlot6 texture. The engine fills this constant from the tiling of the texture modifier of TexSlot6, and a slot with no modifier has tiling 1 (crates/starbreaker-3d/src/shader_graph/values.rs, fn tiling)."}},
+    "PER_MATERIAL._TintOverWrite_Opacity_fAlphaRef_GlowFactor.z": {"attribute": "AlphaTest", "absent": {"value": 0.0, "assumed": "assumed: 0, no alpha test. The export reads the same value for a material with no AlphaTest attribute: crates/starbreaker-3d/src/mtl.rs (alpha_test starts at 0)."}}
   },
   "material_textures": {
     "diffuseMap": {"slot": "TexSlot1", "absent": {"channels": [1.0, 1.0, 1.0, 1.0], "assumed": "assumed: white, the albedo is then the diffuse colour of the material only. The hand-made skin shader does the same: blender_addon/starbreaker_addon/runtime/importer/skin.py:100 (albedo 1, 1, 1 when the material has no TexSlot1 image)."}},

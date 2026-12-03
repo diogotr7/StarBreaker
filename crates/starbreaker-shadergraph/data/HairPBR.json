@@ -13,10 +13,10 @@
   "instance_textures": {},
   "layer_textures": {},
   "material_attributes": {
-    "PER_MATERIAL.MatDifColor.x": {"attribute": "Diffuse.0"},
-    "PER_MATERIAL.MatDifColor.y": {"attribute": "Diffuse.1"},
-    "PER_MATERIAL.MatDifColor.z": {"attribute": "Diffuse.2"},
-    "PER_MATERIAL._TintOverWrite_Opacity_fAlphaRef_GlowFactor.z": {"attribute": "AlphaTest"}
+    "PER_MATERIAL.MatDifColor.x": {"attribute": "Diffuse.0", "absent": {"value": 1.0, "assumed": "assumed: 1, a white diffuse colour. The export reads the same value for a material with no Diffuse attribute: crates/starbreaker-3d/src/mtl.rs (diffuse starts at 1)."}},
+    "PER_MATERIAL.MatDifColor.y": {"attribute": "Diffuse.1", "absent": {"value": 1.0, "assumed": "assumed: 1, a white diffuse colour. The export reads the same value for a material with no Diffuse attribute: crates/starbreaker-3d/src/mtl.rs (diffuse starts at 1)."}},
+    "PER_MATERIAL.MatDifColor.z": {"attribute": "Diffuse.2", "absent": {"value": 1.0, "assumed": "assumed: 1, a white diffuse colour. The export reads the same value for a material with no Diffuse attribute: crates/starbreaker-3d/src/mtl.rs (diffuse starts at 1)."}},
+    "PER_MATERIAL._TintOverWrite_Opacity_fAlphaRef_GlowFactor.z": {"attribute": "AlphaTest", "absent": {"value": 0.0, "assumed": "assumed: 0, no alpha test. The export reads the same value for a material with no AlphaTest attribute: crates/starbreaker-3d/src/mtl.rs (alpha_test starts at 0)."}}
   },
   "material_textures": {
     "OpacityMap": {"slot": "TexSlot1"},
