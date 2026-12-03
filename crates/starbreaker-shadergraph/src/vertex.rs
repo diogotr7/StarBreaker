@@ -11,9 +11,10 @@
 //! ([`Component`]): a mesh value, the handedness sign, the distance from the
 //! camera (the length of the position), the vector to the camera in the
 //! tangent frame, the position on the screen (from the clip-space position
-//! that the shader writes), or a constant. Two names come from the form of
+//! that the shader writes), or a constant. Three names come from the form of
 //! the value, not from its numbers: the clip-space `w` that the shader writes
-//! again (the depth of the point), and a product of uniforms and constants.
+//! again (the depth of the point), a product of uniforms and constants, and
+//! such a product times one mesh value.
 //! [`bind`] puts the results of all vertex shaders that link to one pixel
 //! shader together, and gives no binding if they do not agree.
 //!
@@ -86,6 +87,10 @@ pub enum Component {
     /// `leaves` (leaf names, sorted, a repeat is kept). It is one number for
     /// each material.
     Uniforms { factor: f32, leaves: Vec<String> },
+    /// One component of a mesh attribute times a product of uniforms
+    /// ([`Component::Uniforms`]), for example the vertex colour alpha times
+    /// the opacity of the material. Found by form, as the product.
+    ScaledMesh { attribute: MeshAttribute, component: u8, factor: f32, leaves: Vec<String> },
     /// Not one of the above. The names say what the shader makes it from:
     /// vertex streams by variable name, other inputs by leaf name. Sorted.
     Derived(Vec<String>),
@@ -323,11 +328,16 @@ fn name(values: &[f32], probes: &[Probe], clips: Option<&[[f32; 4]]>) -> Option<
     }
 }
 
-/// The factor and the sorted leaves of a value that is only a product of
-/// float constants and uniform leaves ([`Component::Uniforms`]), or nothing.
-/// A leaf that is used two times is in the list two times.
-fn uniform_product(graph: &Graph, root: NodeId, streams: &[(String, Stream)]) -> Option<(f32, Vec<String>)> {
-    let (mut factor, mut leaves, mut stack) = (1.0f32, Vec::new(), vec![root]);
+/// A value that is only a product of float constants, uniform leaves and at
+/// most one component of a vertex stream: the factor, the sorted uniform
+/// leaves (a leaf that is used two times is in the list two times), and the
+/// mesh value. Nothing for another value, or with no uniform.
+fn uniform_product(
+    graph: &Graph,
+    root: NodeId,
+    streams: &[(String, Stream)],
+) -> Option<(f32, Vec<String>, Option<(MeshAttribute, u8)>)> {
+    let (mut factor, mut leaves, mut mesh, mut stack) = (1.0f32, Vec::new(), None, vec![root]);
     while let Some(n) = stack.pop() {
         let node = graph.node(n);
         if node.kind != Kind::F {
@@ -335,13 +345,32 @@ fn uniform_product(graph: &Graph, root: NodeId, streams: &[(String, Stream)]) ->
         }
         match &node.op {
             Op::Const(bits) => factor *= f32::from_bits(*bits),
-            Op::Leaf(name) if stream_of(streams, name).is_none() => leaves.push(name.clone()),
+            Op::Leaf(name) => match stream_of(streams, name) {
+                None => leaves.push(name.clone()),
+                Some((_, stream, i)) if mesh.is_none() => mesh = Some(mesh_value(stream, i)?),
+                Some(_) => return None,
+            },
             Op::Scalar(ScalarOp::Mul) => stack.extend(&node.args),
             _ => return None,
         }
     }
     leaves.sort();
-    (!leaves.is_empty()).then_some((factor, leaves))
+    (!leaves.is_empty()).then_some((factor, leaves, mesh))
+}
+
+/// The mesh value that component `i` of a stream is, as [`name`] names the
+/// probe values. A packed stream (the tangent frame) is no mesh value.
+fn mesh_value(stream: Stream, i: usize) -> Option<(MeshAttribute, u8)> {
+    use MeshAttribute::*;
+    let attribute = match (stream, i) {
+        (Stream::Position, 0..3) => Position,
+        (Stream::Color, 0..3) => Color,
+        (Stream::Color, 3) => return Some((ColorAlpha, 0)),
+        (Stream::Uv, 0..2) => Uv,
+        (Stream::Uv2, 0..2) => Uv2,
+        _ => return None,
+    };
+    Some((attribute, i as u8))
 }
 
 /// The outputs of a vertex shader, or nothing if it is not the shader of a
@@ -405,8 +434,9 @@ pub fn classify(module: &Module) -> Result<Option<VertexLayout>, Error> {
                 components.push(Component::ViewDepth);
                 continue;
             }
-            if let Some((factor, leaves)) = uniform_product(graph, root, &streams) {
-                components.push(Component::Uniforms { factor, leaves });
+            let product = uniform_product(graph, root, &streams);
+            if let Some((factor, leaves, None)) = &product {
+                components.push(Component::Uniforms { factor: *factor, leaves: leaves.clone() });
                 continue;
             }
             let leaves: Vec<&str> = graph.live(&[root]).into_iter().filter_map(|n| leaf_name(graph, n)).collect();
@@ -415,7 +445,14 @@ pub fn classify(module: &Module) -> Result<Option<VertexLayout>, Error> {
             // the material's (`MatDifColor.w * opacity` would be 0).
             let reads_uniform = leaves.iter().any(|leaf| stream_of(&streams, leaf).is_none());
             let named = name(&values, &probes, clips.as_deref()).filter(|c| !(reads_uniform && matches!(c, Component::Constant(_))));
-            components.push(named.unwrap_or_else(|| {
+            // A mesh value times uniforms only if the probe gives it no name:
+            // a mesh value times a uniform named `...Scale` (1 on the probe)
+            // stays that mesh value, as before.
+            let scaled = || {
+                let (factor, leaves, (attribute, component)) = product.and_then(|(f, l, m)| Some((f, l, m?)))?;
+                Some(Component::ScaledMesh { attribute, component, factor, leaves })
+            };
+            components.push(named.or_else(scaled).unwrap_or_else(|| {
                 let mut from: Vec<String> = leaves
                     .iter()
                     .map(|leaf| stream_of(&streams, leaf).map_or(*leaf, |(name, ..)| name).to_owned())
@@ -469,7 +506,8 @@ pub fn bind(pixel: &Module, layouts: &[&VertexLayout]) -> Result<BTreeMap<String
             None => groups.push((signature, 1)),
         }
     }
-    // `Uniforms` is not in the exception: a product agrees only with itself.
+    // `Uniforms` and `ScaledMesh` are not in the exception: a product agrees
+    // only with itself.
     let same = |a: &Component, b: &Component| {
         a == b || matches!((a, b), (Component::Derived(_), Component::Derived(_)))
     };

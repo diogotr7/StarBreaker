@@ -452,7 +452,8 @@ impl Table {
                 }
                 _ => Some(MeshSource::Uniforms { factor: *factor, leaves: leaves.clone() }),
             },
-            Component::Handedness => None,
+            // Two leaves: see `mesh_sources`.
+            Component::Handedness | Component::ScaledMesh { .. } => None,
             Component::Derived(from) => {
                 let mut names = from.iter().filter_map(|leaf| self.vertex_instance.get(leaf));
                 let name = names.next()?;
@@ -460,6 +461,29 @@ impl Table {
             }
         }
     }
+}
+
+impl Table {
+    /// The sources of the pixel input scalar `leaf`: the leaf and its
+    /// [`Table::mesh_source`], or nothing. A mesh value times a product of
+    /// uniforms ([`Component::ScaledMesh`]) is two leaves: the mesh value
+    /// (`<leaf>*mesh`) and the product (`<leaf>*uniforms`). The variant reads
+    /// `leaf` as the product of the two ([`Binding::product`]).
+    pub fn mesh_sources(&self, leaf: &str, component: &Component) -> Vec<(String, MeshSource)> {
+        let Component::ScaledMesh { attribute, component, factor, leaves } = component else {
+            return self.mesh_source(component).map(|s| (leaf.to_owned(), s)).into_iter().collect();
+        };
+        let uniforms = Component::Uniforms { factor: *factor, leaves: leaves.clone() };
+        let Some(uniforms) = self.mesh_source(&uniforms) else { return Vec::new() };
+        let [mesh, product] = scaled_leaves(leaf);
+        vec![(mesh, MeshSource::Attribute { attribute: *attribute, component: *component }), (product, uniforms)]
+    }
+}
+
+/// The names of the two leaves of a [`Component::ScaledMesh`] input: the
+/// mesh value and the product of uniforms.
+fn scaled_leaves(leaf: &str) -> [String; 2] {
+    [format!("{leaf}*mesh"), format!("{leaf}*uniforms")]
 }
 
 /// The tables that the crate ships, one for each family that has one.
@@ -748,6 +772,11 @@ impl<'a> TableBinding<'a> {
 }
 
 impl Binding for TableBinding<'_> {
+    fn product(&self, leaf: &str) -> Option<[String; 2]> {
+        let names = scaled_leaves(leaf);
+        names.iter().all(|n| self.material.mesh.contains_key(n)).then_some(names)
+    }
+
     fn external(&self, leaf: &str) -> bool {
         match self.material.mesh.get(leaf) {
             Some(

@@ -694,3 +694,58 @@ fn a_product_of_uniforms_is_one_number_for_each_material() {
     let member = Component::Uniforms { factor: 1.0, leaves: vec!["V.opacity".into()] };
     assert_eq!(table.mesh_source(&member), Some(MeshSource::Instance("Instance Opacity".into())));
 }
+
+#[test]
+fn a_mesh_value_times_uniforms_is_two_leaves_and_their_product() {
+    use starbreaker_shadergraph::graph::Op;
+    use starbreaker_shadergraph::vertex::Component;
+    let table = uniforms_table();
+    // The vertex colour alpha times the material opacity and the instance gain.
+    let component = Component::ScaledMesh {
+        attribute: MeshAttribute::ColorAlpha,
+        component: 0,
+        factor: 2.0,
+        leaves: vec!["V.Dif.w".into(), "V.gain".into()],
+    };
+    assert_eq!(table.mesh_source(&component), None);
+    let sources = table.mesh_sources("in.ALPHA", &component);
+    let uniforms = MeshSource::Uniforms { factor: 2.0, leaves: vec!["V.Dif.w".into(), "V.gain".into()] };
+    assert_eq!(
+        sources,
+        [
+            ("in.ALPHA*mesh".to_owned(), MeshSource::Attribute { attribute: MeshAttribute::ColorAlpha, component: 0 }),
+            ("in.ALPHA*uniforms".to_owned(), uniforms),
+        ]
+    );
+    // A source that is one leaf stays one leaf.
+    let one = Component::Mesh { attribute: MeshAttribute::Uv, component: 1 };
+    assert_eq!(
+        table.mesh_sources("in.UV", &one),
+        [("in.UV".to_owned(), MeshSource::Attribute { attribute: MeshAttribute::Uv, component: 1 })]
+    );
+
+    let mut m = material();
+    m.attributes.insert("Opacity".to_owned(), vec![0.8]);
+    m.mesh.extend(sources);
+    let b = TableBinding::new(&table, &m);
+    assert_eq!(b.product("in.ALPHA"), Some(["in.ALPHA*mesh".to_owned(), "in.ALPHA*uniforms".to_owned()]));
+    assert_eq!(b.product("in.UV"), None);
+
+    // In a variant the leaf is the mesh value times the live product.
+    let mut g = Graph::new();
+    let alpha = g.leaf(Kind::F, "in.ALPHA");
+    let v = specialize(&g, &[alpha], &b).unwrap();
+    let node = v.graph.node(v.roots[0]);
+    assert!(matches!(node.op, Op::Scalar(ScalarOp::Mul)), "{:?}", node.op);
+    let mut names: Vec<String> = node
+        .args
+        .iter()
+        .map(|&a| match &v.graph.node(a).op {
+            Op::Leaf(name) => name.clone(),
+            other => format!("{other:?}"),
+        })
+        .collect();
+    names.sort();
+    assert_eq!(names, ["in.ALPHA*mesh", "live:2 * V.Dif.w * V.gain"]);
+    assert_eq!(v.live["live:2 * V.Dif.w * V.gain"].value, Some(2.0 * 0.8 * 3.0));
+}

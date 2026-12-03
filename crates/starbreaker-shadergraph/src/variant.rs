@@ -98,6 +98,13 @@ pub trait Binding {
         None
     }
 
+    /// The two float leaves whose product a float leaf is (a mesh value
+    /// times a product of uniforms that the vertex shader makes). The
+    /// variant reads the two leaves in place of `leaf`.
+    fn product(&self, _leaf: &str) -> Option<[String; 2]> {
+        None
+    }
+
     /// The 32 bits of the material's value for `leaf` (a float by its bits, a
     /// whole integer word, a boolean as 0 or 1). `None`: the material has no
     /// value for it.
@@ -335,6 +342,10 @@ struct Structural<'a> {
 impl Rules for Structural<'_> {
     fn leaf(&mut self, out: &mut Graph, kind: Kind, name: &str) -> Result<Option<NodeId>, Error> {
         if kind == Kind::F {
+            if let Some([a, b]) = self.binding.product(name) {
+                let (a, b) = (out.leaf(Kind::F, &a), out.leaf(Kind::F, &b));
+                return Ok(Some(out.op(ScalarOp::Mul, &[a, b])));
+            }
             return Ok(self.binding.constant(name).map(|v| out.float(v)));
         }
         let key = Source::Leaf(name.to_owned(), if kind == Kind::B { Kind2::Bool } else { Kind2::Int });

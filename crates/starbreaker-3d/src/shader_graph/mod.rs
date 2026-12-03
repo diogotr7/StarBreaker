@@ -253,7 +253,7 @@ impl ShaderGraphs {
         let start = std::time::Instant::now();
         let table = &self.tables[table];
         let binding = self.source.pixel_inputs(&table.family, compiled).map(|inputs| {
-            Rc::new(inputs.iter().filter_map(|(leaf, c)| Some((leaf.clone(), table.mesh_source(c)?))).collect())
+            Rc::new(inputs.iter().flat_map(|(leaf, c)| table.mesh_sources(leaf, c)).collect())
         });
         self.vertex_elapsed += start.elapsed();
         self.mesh.insert(compiled.hash.clone(), binding.clone());

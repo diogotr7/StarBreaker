@@ -528,3 +528,46 @@ fn a_repeated_uniform_is_a_repeated_leaf() {
         [Component::Uniforms { factor: 1.0, leaves: vec!["Material.Gain".into(), "Material.Gain".into()] }]
     );
 }
+
+/// A vertex shader that writes the colour alpha times a uniform and 2 at
+/// location 0, and the colour alpha times the first UV at location 1.
+fn scaled_colour_shader() -> Module {
+    let mut s = Frag::new();
+    let position = s.located("in.var.POSITION", s.vec3, StorageClass::Input, 0);
+    let color = s.located("in.var.COLOR", s.vec4, StorageClass::Input, 1);
+    let uv = s.located("in.var.TEXCOORD0", s.vec2, StorageClass::Input, 2);
+    let opacity = s.variable("Material.Opacity", s.float, StorageClass::Uniform);
+    let scaled = s.located("out.var.ALPHA", s.float, StorageClass::Output, 0);
+    let two_streams = s.located("out.var.MIXED", s.float, StorageClass::Output, 1);
+    let two = s.f(2.0);
+    s.begin();
+    let _ = s.load(s.vec3, position);
+    let c = s.load(s.vec4, color);
+    let a = s.b.composite_extract(s.float, None, c, [3]).unwrap();
+    let t = s.load(s.vec2, uv);
+    let u = s.b.composite_extract(s.float, None, t, [0]).unwrap();
+    let o = s.load(s.float, opacity);
+    let ao = s.b.f_mul(s.float, None, a, o).unwrap();
+    let product = s.b.f_mul(s.float, None, ao, two).unwrap();
+    s.store(scaled, product);
+    let au = s.b.f_mul(s.float, None, a, u).unwrap();
+    s.store(two_streams, au);
+    s.b.ret().unwrap();
+    s.vertex_module()
+}
+
+#[test]
+fn a_mesh_value_times_uniforms_is_named_with_the_mesh_value_and_the_product() {
+    let layout = classify(&scaled_colour_shader()).unwrap().expect("a static mesh");
+    assert_eq!(
+        layout.outputs[&0],
+        [Component::ScaledMesh {
+            attribute: ColorAlpha,
+            component: 0,
+            factor: 2.0,
+            leaves: vec!["Material.Opacity".into()]
+        }]
+    );
+    // A product of two mesh values is not one mesh value: it stays derived.
+    assert!(matches!(layout.outputs[&1][..], [Component::Derived(_)]), "{:?}", layout.outputs[&1]);
+}
