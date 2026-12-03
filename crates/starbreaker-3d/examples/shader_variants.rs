@@ -16,7 +16,10 @@
 //!
 //! `--families` reads each material file of the p4k and gives, for each
 //! named family, how many of its submaterials have a variant, and the
-//! reasons of the others (with three examples each).
+//! reasons of the others (with three examples each). A third argument, a
+//! text file with one material file path on each line, reads only those
+//! files. Each file that has a named family is printed to stderr as
+//! `file <family> <path>`.
 //!
 //! `--bindings` prints only what the vertex shaders say the pixel inputs of
 //! each compiled pixel shader are, as JSON: the SHA-256 of the SPIR-V (hex)
@@ -38,7 +41,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mtl_path = args.next().ok_or(usage)?;
     if mtl_path == "--families" {
         let families: Vec<String> = args.next().ok_or(usage)?.split(',').map(str::to_owned).collect();
-        return family_census(&p4k_path, &families);
+        let list = args.next();
+        return family_census(&p4k_path, &families, list.as_deref());
     }
     let (mut list, mut bindings) = (false, false);
     while let Some(flag) = args.next() {
@@ -137,21 +141,28 @@ fn main() -> Result<(), Box<dyn Error>> {
 }
 
 /// Translated share of each family over all material files of the p4k.
-fn family_census(p4k_path: &str, families: &[String]) -> Result<(), Box<dyn Error>> {
+fn family_census(p4k_path: &str, families: &[String], list: Option<&str>) -> Result<(), Box<dyn Error>> {
     let p4k = MappedP4k::open(p4k_path)?;
     let mut graphs = ShaderGraphs::open(Path::new(p4k_path), None)?;
-    let paths: Vec<String> = p4k
-        .entries()
-        .iter()
-        .filter(|e| e.name.to_ascii_lowercase().ends_with(".mtl"))
-        .map(|e| e.name.trim_start_matches("Data\\").replace('\\', "/"))
-        .collect();
+    let paths: Vec<String> = match list {
+        Some(list) => std::fs::read_to_string(list)?.lines().filter(|l| !l.is_empty()).map(str::to_owned).collect(),
+        None => p4k
+            .entries()
+            .iter()
+            .filter(|e| e.name.to_ascii_lowercase().ends_with(".mtl"))
+            .map(|e| e.name.trim_start_matches("Data\\").replace('\\', "/"))
+            .collect(),
+    };
     // family -> (submaterials, translated, reason -> examples)
     let mut out: BTreeMap<&str, (usize, usize, BTreeMap<String, Vec<String>>)> = BTreeMap::new();
     for path in &paths {
         let Some(mtl) = load_material_file(&p4k, path) else { continue };
+        let mut found = BTreeSet::new();
         for sub in &mtl.materials {
             let Some(family) = families.iter().find(|f| f.eq_ignore_ascii_case(&sub.shader)) else { continue };
+            if found.insert(family.as_str()) {
+                eprintln!("file {family} {path}");
+            }
             let entry = out.entry(family.as_str()).or_default();
             entry.0 += 1;
             let sizes = graphs.material_texture_sizes(&p4k, sub);

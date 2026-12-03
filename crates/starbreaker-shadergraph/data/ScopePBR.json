@@ -1,0 +1,19 @@
+{
+  "family": "ScopePBR",
+  "gbuffer_entry": "ScopePBRZPassPS",
+  "runtime_flags": [],
+  "material_block": "PER_MATERIAL.",
+  "stage_input_prefix": "in.var.",
+  "view_prefixes": ["CB_PER_VIEW_COMMON."],
+  "layer_words": {},
+  "palette": {"entries_prefix": "PackedTintPaletteBuffer.0[*].Entries[", "words": {}},
+  "instance_words": {},
+  "instance_floats": {},
+  "instance_textures": {},
+  "layer_textures": {},
+  "material_attributes": {},
+  "material_textures": {},
+  "engine_textures": {},
+  "clamp_samplers": ["LinearClampSampler", "PointClampSampler"],
+  "lighting_models": {}
+}
