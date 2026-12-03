@@ -125,11 +125,22 @@ impl ShaderPak {
     }
 
     /// Read a `.cfxb` / `.cfib` descriptor by stem (e.g. `Decal`, `common`).
+    /// An exact stem wins. Else the one stem that is equal with another case:
+    /// a shader source can name an include with another case than the file
+    /// (`#include shadeLib` for `ShadeLib`), and the game's file system does
+    /// not see the case. Two such stems and no exact one: not found.
     pub fn read_shader_bin(&self, stem: &str) -> Result<Vec<u8>, ShaderCacheError> {
-        let idx = *self
-            .cfxib
-            .get(stem)
-            .ok_or_else(|| ShaderCacheError::EntryNotFound(stem.to_owned()))?;
+        let not_found = || ShaderCacheError::EntryNotFound(stem.to_owned());
+        let idx = match self.cfxib.get(stem) {
+            Some(&idx) => idx,
+            None => {
+                let mut fits = self.cfxib.iter().filter(|(name, _)| name.eq_ignore_ascii_case(stem));
+                match (fits.next(), fits.next()) {
+                    (Some((_, &idx)), None) => idx,
+                    _ => return Err(not_found()),
+                }
+            }
+        };
         Ok(P4kArchive::read_from_file_at(&self.file, &self.entries[idx])?)
     }
 
