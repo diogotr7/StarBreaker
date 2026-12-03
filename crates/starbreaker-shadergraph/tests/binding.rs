@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 
-use starbreaker_shadergraph::binding::{LayerValues, MaterialValues, MeshSource, Table, TableBinding, tables};
+use starbreaker_shadergraph::binding::{Blend, LayerValues, MaterialValues, MeshSource, Table, TableBinding, tables};
 use starbreaker_shadergraph::graph::{Graph, Kind, ScalarOp};
 use starbreaker_shadergraph::variant::{Binding, LiveClass, Unpack, specialize};
 use starbreaker_shadergraph::{MeshAttribute, PalettePart};
@@ -252,8 +252,57 @@ fn the_shipped_tables_parse() {
     let all = tables().expect("the shipped tables parse");
     assert!(all.iter().any(|t| t.family == "HardSurface"));
     for t in &all {
-        assert!(!t.gbuffer_entry.is_empty() && !t.layer_words.is_empty(), "{}", t.family);
+        match &t.gbuffer_entry {
+            Some(entry) => assert!(!entry.is_empty() && !t.layer_words.is_empty() && t.forward.is_empty(), "{}", t.family),
+            None => assert!(!t.forward.is_empty(), "{}", t.family),
+        }
     }
+    for family in ["Hologram", "HologramCIG", "UIPlane"] {
+        assert!(all.iter().any(|t| t.family == family && !t.forward.is_empty()), "{family}");
+    }
+}
+
+/// The demo table with forward passes in place of the G-buffer entry.
+fn forward_table() -> Table {
+    let passes = r#""forward": [
+        {"entry": "ShadowPS", "flag": "SHADOW", "blend": "dual_source"},
+        {"entry": "PlainPS", "blend": "additive", "alpha_blend_flag": "%_RT_BLEND"}
+    ],"#;
+    Table::parse(&DEMO.replace(r#""gbuffer_entry": "DemoPS","#, passes)).expect("the table parses")
+}
+
+#[test]
+fn a_material_takes_the_first_forward_pass_whose_flag_it_has() {
+    let t = forward_table();
+    let flags = |f: &[&str]| f.iter().map(|x| (*x).to_owned()).collect::<Vec<_>>();
+    let shadow = t.pass(&flags(&["OTHER", "SHADOW"]), false).unwrap();
+    assert_eq!((shadow.entry.as_str(), shadow.blend), ("ShadowPS", Some(Blend::DualSource)));
+    assert!(shadow.runtime_flags.is_empty());
+    // No flag: the pass of all other materials. The additive flag of the
+    // material decides its blend and its runtime flag.
+    let additive = t.pass(&flags(&["OTHER"]), true).unwrap();
+    assert_eq!((additive.entry.as_str(), additive.blend), ("PlainPS", Some(Blend::Additive)));
+    assert!(additive.runtime_flags.is_empty());
+    let blended = t.pass(&[], false).unwrap();
+    assert_eq!((blended.blend, blended.runtime_flags), (Some(Blend::Alpha), vec!["%_RT_BLEND".to_owned()]));
+    // A G-buffer table has one pass with no blend.
+    let gbuffer = demo().pass(&flags(&["SHADOW"]), true).unwrap();
+    assert_eq!((gbuffer.entry.as_str(), gbuffer.blend), ("DemoPS", None));
+}
+
+#[test]
+fn a_forward_table_with_no_pass_for_the_flags_gives_no_pass() {
+    let only_flagged = r#""forward": [{"entry": "ShadowPS", "flag": "SHADOW", "blend": "premultiplied"}],"#;
+    let t = Table::parse(&DEMO.replace(r#""gbuffer_entry": "DemoPS","#, only_flagged)).unwrap();
+    assert_eq!(t.pass(&[], false), None);
+}
+
+#[test]
+fn a_table_has_a_g_buffer_entry_or_forward_passes() {
+    let both = DEMO.replace(r#""gbuffer_entry": "DemoPS","#, r#""gbuffer_entry": "DemoPS", "forward": [{"entry": "F", "blend": "additive"}],"#);
+    assert!(Table::parse(&both).unwrap_err().contains("not both"));
+    let neither = DEMO.replace(r#""gbuffer_entry": "DemoPS","#, "");
+    assert!(Table::parse(&neither).unwrap_err().contains("not both"));
 }
 
 /// A layer texture with no file: the table gives the channels for six of the
@@ -549,4 +598,15 @@ fn the_tint_mode_of_a_hard_surface_layer_selects_the_palette_bits() {
     for mode in [0.0, 1.0, 2.0] {
         assert_eq!(word(mode, 0.0), Some(0));
     }
+}
+
+#[test]
+fn a_material_attribute_can_be_divided() {
+    let rules = r#""material_attributes": {"MAT.Spec.w": {"attribute": "Shine", "divide": 255}},
+  "instance_floats": {"#;
+    let table = Table::parse(&DEMO.replace(r#""instance_floats": {"#, rules)).expect("the table parses");
+    let mut m = material();
+    m.attributes = BTreeMap::from([("Shine".to_owned(), vec![51.0])]);
+    let b = TableBinding::new(&table, &m);
+    assert_eq!(b.value(Kind::F, "MAT.Spec.w").map(f32::from_bits), Some(0.2));
 }

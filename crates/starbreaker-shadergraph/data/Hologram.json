@@ -1,0 +1,60 @@
+{
+  "family": "Hologram",
+  "forward": [
+    {
+      "entry": "HologramPS",
+      "blend": "additive"
+    }
+  ],
+  "material_block": "PER_MATERIAL.",
+  "stage_input_prefix": "in.var.",
+  "view_prefixes": [
+    "CB_PER_VIEW_COMMON."
+  ],
+  "material_attributes": {
+    "PER_MATERIAL.MatDifColor.x": {
+      "attribute": "Diffuse.0"
+    },
+    "PER_MATERIAL.MatDifColor.y": {
+      "attribute": "Diffuse.1"
+    },
+    "PER_MATERIAL.MatDifColor.z": {
+      "attribute": "Diffuse.2"
+    },
+    "PER_MATERIAL.MatDifColor.w": {
+      "attribute": "Opacity"
+    },
+    "PER_MATERIAL.MatSpecColor.x": {
+      "attribute": "Specular.0"
+    },
+    "PER_MATERIAL.MatSpecColor.y": {
+      "attribute": "Specular.1"
+    },
+    "PER_MATERIAL.MatSpecColor.z": {
+      "attribute": "Specular.2"
+    },
+    "PER_MATERIAL.MatSpecColor.w": {
+      "attribute": "Shininess",
+      "divide": 255
+    },
+    "PER_MATERIAL.MatEmissiveColor.x": {
+      "attribute": "Emissive.0"
+    },
+    "PER_MATERIAL.MatEmissiveColor.y": {
+      "attribute": "Emissive.1"
+    },
+    "PER_MATERIAL.MatEmissiveColor.z": {
+      "attribute": "Emissive.2"
+    },
+    "PER_MATERIAL.MatEmissiveColor.w": {
+      "attribute": "Glow",
+      "encode": "linear_glow",
+      "input": "Emission Strength",
+      "controlled_with": "Glow"
+    }
+  },
+  "clamp_samplers": [
+    "LinearClampSampler",
+    "PointClampSampler"
+  ]
+}

@@ -90,11 +90,28 @@ pub(crate) fn same_runtime_flags(vertex: u64, vertex_known: u64, pixel: u64, pix
     (vertex ^ pixel) & vertex_known & pixel_known == 0
 }
 
+/// True if a vertex shader with the generation flags `vertex` is the one
+/// that the game draws with a pixel shader with the flags `pixel`. The cache
+/// keeps for a vertex shader only the flags that the vertex stage uses, so
+/// its flags are a part of the material's flags. Of the vertex shaders in
+/// `linked` (the flags of each one that links), only those with the most
+/// flags of the material fit: a vertex shader whose flags are a strict part
+/// of another one's (both a part of the material's flags) is for a material
+/// that does not have the other flags. Example: with the flag for vertex
+/// colours, the vertex shader that passes the colour fits, and the one that
+/// writes white does not.
+pub(crate) fn vertex_flags_fit(vertex: u64, pixel: u64, linked: &[u64]) -> bool {
+    let part = |a: u64| a & !pixel == 0;
+    part(vertex) && !linked.iter().any(|&other| part(other) && other != vertex && other & vertex == vertex)
+}
+
 /// One compiled shader.
 pub(crate) struct Compiled {
     pub spirv: Vec<u8>,
     /// SHA-256 of the SPIR-V, in hex.
     pub hash: String,
+    /// The generation flags of the cache entry.
+    pub gl: u64,
     /// The runtime flags of the cache entry.
     pub rt: u64,
     /// The wanted runtime flags that the cache entry does not have. Its
@@ -157,7 +174,7 @@ impl ShaderSource {
             let spirv = self.pak.read_spirv(perm).map_err(|e| format!("{}: {e}", perm.path))?;
             let hash = Sha256::digest(&spirv).iter().map(|b| format!("{b:02x}")).collect();
             let rt = perm.masks.rt.unwrap_or(0);
-            Ok(Rc::new(Compiled { spirv, hash, rt, missing_runtime: missing_flags(runtime_flags, runtime, rt) }))
+            Ok(Rc::new(Compiled { spirv, hash, gl: want, rt, missing_runtime: missing_flags(runtime_flags, runtime, rt) }))
         };
         let result = read();
         self.compiled.borrow_mut().insert(key, result.clone());
@@ -209,16 +226,26 @@ impl ShaderSource {
     /// What each input scalar of the pixel shader `pixel` of `family` is, by
     /// leaf name. The vertex shaders that can feed it are those of the
     /// family that give each of its inputs (same location and type), with
-    /// the same value of each runtime flag that both stages know. The pair
+    /// the same value of each runtime flag that both stages know, and with
+    /// the generation flags of the material ([`vertex_flags_fit`]). The pair
     /// is not unique, so all of them must agree.
     pub(crate) fn pixel_inputs(&self, family: &str, pixel: &Compiled) -> Result<BTreeMap<String, Component>, String> {
         let vertex = self.vertex_shaders(family)?;
         let consumer = reflect(&pixel.spirv).map_err(|e| e.to_string())?;
+        let linked: Vec<&Permutation> = vertex
+            .shaders
+            .iter()
+            .filter(|(perm, reflection)| {
+                let known = vertex.entry_rt.get(&perm.entry).copied().unwrap_or(0);
+                same_runtime_flags(perm.masks.rt.unwrap_or(0), known, pixel.rt, vertex.pixel_rt)
+                    && reflection.feeds(&consumer)
+            })
+            .map(|(perm, _)| perm)
+            .collect();
+        let gls: Vec<u64> = linked.iter().map(|perm| perm.masks.gl.unwrap_or(0)).collect();
         let mut layouts = Vec::new();
-        for (perm, reflection) in &vertex.shaders {
-            let known = vertex.entry_rt.get(&perm.entry).copied().unwrap_or(0);
-            let same_flags = same_runtime_flags(perm.masks.rt.unwrap_or(0), known, pixel.rt, vertex.pixel_rt);
-            if same_flags && reflection.feeds(&consumer) {
+        for perm in linked {
+            if vertex_flags_fit(perm.masks.gl.unwrap_or(0), pixel.gl, &gls) {
                 layouts.extend(self.layout(perm)?);
             }
         }

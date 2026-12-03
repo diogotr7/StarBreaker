@@ -843,7 +843,7 @@ graph.
 
 ```json
 {
-  "version": 5,
+  "version": 6,
   "graphs_translated": 21,
   "families": {
     "HardSurface": {
@@ -883,7 +883,8 @@ graph.
   of nodes that the renderer gets from the file. `volume_textures`: 3-D
   textures that the graph reads from an atlas. `before_encode`: for albedo,
   normal and reflectance, true if the graph has the value before the G-buffer
-  encode. `compared`: the pseudo-random inputs on which the file gives the
+  encode; `null` for a forward pass (version 6), which has no encode.
+  `compared`: the pseudo-random inputs on which the file gives the
   numbers of the scalar graph, `worst_error` the largest relative error on
   them. `set_aside`: inputs that do not count, because the shader itself
   gives a value that is not finite there. A file that differs on one input
@@ -927,17 +928,27 @@ shaders (`crates/starbreaker-shadergraph/src/vertex.rs`):
 1. The candidates are all vertex shaders of the family that give each input
    of the pixel shader (same location and type), with the same value of each
    runtime flag that the two entry points both have. The pair is not unique.
+   The generation flags of a candidate are a part of the material's flags
+   (the cache keeps for a vertex shader only the flags that it uses), and of
+   those candidates only the ones with the most flags count: with the flag
+   for vertex colours, the shader that passes the colour counts, and the one
+   that writes white does not.
 2. Only the vertex shaders of a static mesh are used: the streams
-   `POSITION`, `TANGENT`, `BINORMAL`, `TEXCOORD0`, `SECOND_UV` and `COLOR`,
-   no texture and no storage buffer.
+   `POSITION`, `TANGENT`, `BINORMAL`, `TEXCOORD0`, `SECOND_UV` and `COLOR`
+   with a position, no texture and no storage buffer. A vertex shader with
+   no position (the triangle of a full-screen pass) draws no mesh.
 3. The exporter runs each one on four probe vertices with known streams (the
    tangent frame packed as the mesh stores it). The object matrix and the
    texture matrix of the material are the identity. Each output scalar that
    is equal to a probe value on all probes gets its name: a component of
    `uv`, `uv2`, `tangent`, `bitangent`, `normal`, `position`, `color` or
-   `color_alpha`. A scalar that is the same on all probes is a constant. A
+   `color_alpha`. A scalar that is the same on all probes and reads no
+   uniform is a constant. A
    scalar that is the length of the position is the distance from the
-   camera: the `view` input `view_distance` of the graph.
+   camera: the `view` input `view_distance` of the graph. A scalar that is
+   `0.5 * x + 0.5 * w` or `-0.5 * y + 0.5 * w` of the clip-space position
+   that the shader writes is an axis of the position on the screen: the
+   `view` input `screen_position`.
 4. All candidates must agree. If they do not, or if there is none, the
    material has no graph, and the report gives the reason.
 

@@ -197,7 +197,8 @@ class TranslatedCase(unittest.TestCase):
             if item.attribute:
                 inputs[item.name] = attributes[item.attribute]
             if item.input_class == "view":
-                inputs[item.name] = context.view_distance
+                x, y, _ = context.window
+                inputs[item.name] = (x, 1.0 - y, 0.0) if item.name == "screen_position" else context.view_distance
             if item.input_class == "palette_entry":
                 inputs[item.name] = PALETTE[planning.palette_output(item.entry, item.part)]
         expected = evaluate_graph(graph, inputs, sample)
@@ -241,6 +242,13 @@ class SameValuesTests(TranslatedCase):
 
     def test_the_distance_from_the_camera_is_the_view_distance_of_the_camera_data(self) -> None:
         self.assert_same_as_graph(samples.view_distance(), {"Fade": 0.1}, fake_nodes.FakeContext(view_distance=3.5))
+
+    def test_the_screen_position_is_the_window_coordinate_from_the_top(self) -> None:
+        self.assert_same_as_graph(samples.screen_position(), {}, fake_nodes.FakeContext(window=(0.25, 0.8, 0.0)))
+        material, _ = self.build(Importer(self.root), self.record(samples.screen_position(), {}))
+        group = next(n for n in material.node_tree.nodes if n.bl_idname == "ShaderNodeGroup" and "Synthetic" in n.node_tree.name)
+        kinds = [n.bl_idname for n in group.node_tree.nodes]
+        self.assertEqual(kinds.count("ShaderNodeTexCoord"), 1)
 
     def test_chained_texture_reads(self) -> None:
         for steps in (1, 3):
@@ -315,7 +323,7 @@ class BindingTests(unittest.TestCase):
         full = {"variant_key": tinted["variant_key"], "values": {"Tiling": 1, "Depth": 0.5},
                 "textures": {"Height Map": "h.png", "Base Map": "b.png", "Normal Map": "n.png"}}
         unlit = samples.document("unlit", [], [], {})
-        unlit["outputs"]["lighting_type"] = "unlit"
+        unlit["outputs"]["lighting_type"] = "skin"
         view = samples.document("view", [{"name": "Eye", "class": "view", "type": "vector"}], [], {})
         no_normal = samples.document("no-normal", [], [], {})
         del no_normal["outputs"]["normal"]
@@ -328,7 +336,7 @@ class BindingTests(unittest.TestCase):
             (tinted, {**full, "textures": {}}, {"primary": {"diffuse"}}, "texture `Height Map` has no file"),
             (tinted, full, None, "the material has no palette"),
             (samples.one_op("vadd"), {"variant_key": "op-vadd", "values": {"VA": [1, 2, 3], "VB": 2.0}}, None, "input `VB` has no vector value"),
-            (unlit, {"variant_key": "unlit"}, None, "lighting type `unlit`"),
+            (unlit, {"variant_key": "unlit"}, None, "lighting type `skin`"),
             (view, {"variant_key": "view"}, None, "view input `Eye`"),
             (no_normal, {"variant_key": "no-normal"}, None, "needs the output `normal`"),
             (entry, {"variant_key": "entry"}, {"primary": {"diffuse"}}, "palette entry 9"),
@@ -345,6 +353,19 @@ class BindingTests(unittest.TestCase):
         self.assertIn("view input `view_distance`", self.refusal(as_vector, {"variant_key": "distance-vector"}))
         other = samples.document("depth", [{"name": "view_depth", "class": "view", "type": "float"}], [], {})
         self.assertIn("view input `view_depth`", self.refusal(other, {"variant_key": "depth"}))
+
+    def test_screen_position_is_a_view_input_with_a_source_when_it_is_a_vector(self) -> None:
+        position = {"name": "screen_position", "class": "view", "type": "vector"}
+        document = samples.document("position", [position], [], {})
+        planning.check_binding(shader_graph.parse_graph(document), planning.material_binding({planning.SIDECAR_FIELD: {"variant_key": "position"}}), None)
+        as_float = samples.document("position-float", [{**position, "type": "float"}], [], {})
+        self.assertIn("view input `screen_position`", self.refusal(as_float, {"variant_key": "position-float"}))
+
+    def test_an_unlit_graph_needs_only_the_emission(self) -> None:
+        binding = planning.material_binding({planning.SIDECAR_FIELD: {"variant_key": "unlit"}})
+        planning.check_binding(shader_graph.parse_graph(samples.unlit()), binding, None)
+        planning.check_binding(shader_graph.parse_graph(samples.unlit({"emission": [1, 1, 1]})), binding, None)
+        self.assertIn("needs the output `emission`", self.refusal(samples.unlit({"alpha": 0.5}), {"variant_key": "unlit"}))
 
     def test_a_gloss_that_is_not_a_fraction_is_not_a_part_of_the_palette(self) -> None:
         # The DataCore byte of an older exporter: the palette group has no value for it.
@@ -754,3 +775,59 @@ class MaterialSettingsTests(TranslatedCase):
         material = self.built(plan_for())
         self.assertTrue(self.surface_link(material).node_tree.name.startswith("SB To Principled"))
         self.assertFalse(any(n.bl_idname == "ShaderNodeGroup" and "Shadowless" in n.node_tree.name for n in material.node_tree.nodes))
+
+
+class ToPrincipledGroupTests(unittest.TestCase):
+    def setUp(self) -> None:
+        fake_nodes.install(self)
+
+    def test_only_the_lighting_types_with_a_group(self) -> None:
+        from starbreaker_addon.runtime.importer.to_principled import ensure_to_principled_group
+
+        with self.assertRaises(KeyError):
+            ensure_to_principled_group("skin")
+        self.assertEqual(ensure_to_principled_group("unlit").name, "SB To Principled Unlit")
+
+    def test_the_unlit_group_adds_the_emission_and_keeps_the_rest_of_the_picture(self) -> None:
+        from starbreaker_addon.runtime.importer.to_principled import ensure_to_principled_group
+
+        tree = ensure_to_principled_group("unlit")
+        self.assertEqual([i.name for i in tree.interface.items("INPUT")], list(TO_PRINCIPLED_INPUTS.values()))
+        defaults = {i.name: i.default_value for i in tree.interface.items("INPUT")}
+        self.assertEqual((defaults["Alpha"], defaults["Discard"]), (1.0, 0.0))
+        kinds = sorted(n.bl_idname for n in tree.nodes)
+        self.assertEqual(kinds.count("ShaderNodeEmission"), 1)
+        self.assertEqual(kinds.count("ShaderNodeBsdfTransparent"), 1)
+        self.assertEqual(kinds.count("ShaderNodeAddShader"), 1)
+        self.assertNotIn("ShaderNodeBsdfPrincipled", kinds)
+        output = next(n for n in tree.nodes if n.bl_idname == "NodeGroupOutput")
+        add = output.inputs["Shader"].links[0].from_node
+        self.assertEqual(add.bl_idname, "ShaderNodeAddShader")
+        emission = next(n for n in tree.nodes if n.bl_idname == "ShaderNodeEmission")
+        self.assertEqual(emission.inputs["Strength"].default_value, 1.0)
+        self.assertEqual({l.from_node.bl_idname for l in add.inputs[0].links + add.inputs[1].links}, {"ShaderNodeEmission", "ShaderNodeBsdfTransparent"})
+
+    def test_the_unlit_values_of_a_pixel(self) -> None:
+        from starbreaker_addon.runtime.importer.to_principled import ensure_to_principled_group
+
+        tree = ensure_to_principled_group("unlit")
+        names = {n: i for i, n in enumerate(i.name for i in tree.interface.items("INPUT"))}
+        group = next(iter(fake_nodes.Nodes(fake_nodes.Tree("outer")) for _ in [0]))
+        node = group.new("ShaderNodeGroup")
+        node.node_tree = tree
+        emission = next(n for n in tree.nodes if n.bl_idname == "ShaderNodeEmission")
+        transparent = next(n for n in tree.nodes if n.bl_idname == "ShaderNodeBsdfTransparent")
+        context = fake_nodes.FakeContext()
+
+        def values(emit, alpha, discard):
+            node.inputs["Emission"].default_value = emit
+            node.inputs["Alpha"].default_value = alpha
+            node.inputs["Discard"].default_value = discard
+            def read(socket):
+                link = socket.links[0]
+                return fake_nodes.evaluate(link.from_socket, context, (node, None))
+            return read(emission.inputs["Color"]), read(transparent.inputs["Color"])
+
+        self.assertEqual(values((0.2, 0.4, 0.6), 0.25, 0.0), ((0.2, 0.4, 0.6), 0.75))
+        self.assertEqual(values((0.2, 0.4, 0.6), 0.0, 0.0)[1], 1.0)
+        self.assertEqual(values((0.2, 0.4, 0.6), 0.25, 1.0), ((0.0, 0.0, 0.0), 1.0))

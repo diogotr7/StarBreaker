@@ -47,6 +47,10 @@ _SPECS: dict[str, tuple[list[tuple[str, str]], list[tuple[str, str]]]] = {
          ("Specular IOR Level", F), ("Specular Tint", C), ("Emission Color", C), ("Emission Strength", F)],
         [("BSDF", S)],
     ),
+    "ShaderNodeTexCoord": ([], [("Generated", V), ("Normal", V), ("UV", V), ("Object", V), ("Camera", V), ("Window", V), ("Reflection", V)]),
+    "ShaderNodeEmission": ([("Color", C), ("Strength", F)], [("Emission", S)]),
+    "ShaderNodeBsdfTransparent": ([("Color", C)], [("BSDF", S)]),
+    "ShaderNodeAddShader": ([("Shader", S), ("Shader", S)], [("Shader", S)]),
     "ShaderNodeOutputMaterial": ([("Surface", S), ("Volume", S), ("Displacement", V)], []),
     "ShaderNodeGroup": ([], []),
     "NodeGroupInput": ([], []),
@@ -294,6 +298,8 @@ class FakeContext:
     normal: tuple = (0.0, 0.0, 1.0)
     incoming: tuple = (0.0, 0.6, 0.8)
     view_distance: float = 5.0
+    #: The Window coordinate: 0..1 from the left and from the bottom of the image.
+    window: tuple = (0.25, 0.8, 0.0)
     backfacing: float = 0.0
     #: Linear RGB (Blender converts the stored byte colour) and the stored alpha.
     vertex_color: tuple = (0.2, 0.05, 0.001)
@@ -392,6 +398,8 @@ def evaluate(socket: Socket, context: FakeContext, frame: Any = None) -> Any:
         return (context.vertex_color, context.vertex_alpha)[index]
     if kind == "ShaderNodeCameraData":
         return {"View Distance": context.view_distance}[socket.name]
+    if kind == "ShaderNodeTexCoord":
+        return {"Window": context.window}[socket.name]
     if kind == "ShaderNodeNewGeometry":
         return {"Normal": context.normal, "Incoming": context.incoming, "Backfacing": context.backfacing}[socket.name]
     raise KeyError(kind)

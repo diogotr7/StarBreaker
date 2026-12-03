@@ -1,0 +1,90 @@
+{
+  "family": "HologramCIG",
+  "forward": [
+    {
+      "entry": "HologramCIG_RTT_PS",
+      "blend": "premultiplied"
+    }
+  ],
+  "material_block": "PER_MATERIAL.",
+  "stage_input_prefix": "in.var.",
+  "view_prefixes": [
+    "CB_PER_VIEW_COMMON."
+  ],
+  "clamp_samplers": [
+    "LinearClampSampler",
+    "PointClampSampler"
+  ],
+  "material_attributes": {
+    "PER_MATERIAL.MatDifColor.x": {
+      "attribute": "Diffuse.0"
+    },
+    "PER_MATERIAL.MatDifColor.y": {
+      "attribute": "Diffuse.1"
+    },
+    "PER_MATERIAL.MatDifColor.z": {
+      "attribute": "Diffuse.2"
+    },
+    "PER_MATERIAL.MatDifColor.w": {
+      "attribute": "Opacity"
+    },
+    "PER_MATERIAL.MatSpecColor.x": {
+      "attribute": "Specular.0"
+    },
+    "PER_MATERIAL.MatSpecColor.y": {
+      "attribute": "Specular.1"
+    },
+    "PER_MATERIAL.MatSpecColor.z": {
+      "attribute": "Specular.2"
+    },
+    "PER_MATERIAL.MatSpecColor.w": {
+      "attribute": "Shininess",
+      "divide": 255
+    },
+    "PER_MATERIAL.MatEmissiveColor.x": {
+      "attribute": "Emissive.0"
+    },
+    "PER_MATERIAL.MatEmissiveColor.y": {
+      "attribute": "Emissive.1"
+    },
+    "PER_MATERIAL.MatEmissiveColor.z": {
+      "attribute": "Emissive.2"
+    },
+    "PER_MATERIAL.MatEmissiveColor.w": {
+      "attribute": "Glow",
+      "encode": "linear_glow",
+      "input": "Emission Strength",
+      "controlled_with": "Glow"
+    }
+  },
+  "view_constants": {
+    "CB_PER_VIEW_COMMON.g_Time.x": {
+      "value": 0.0,
+      "assumed": "assumed: 0, the first frame. A still picture has no time: the interference pattern does not move."
+    },
+    "CB_PER_VIEW_COMMON.g_RenderResolution.x": {
+      "value": 1920.0,
+      "assumed": "assumed: 1920 pixels. The shader scales its screen-space interference pattern by the render size (one cell for 128 pixels). Blender gives no render size to a shader."
+    },
+    "CB_PER_VIEW_COMMON.g_RenderResolution.y": {
+      "value": 1080.0,
+      "assumed": "assumed: 1080 pixels, for the same reason as the width."
+    },
+    "builtin.15.w": {
+      "value": 1.0,
+      "assumed": "assumed: 1. The shader divides its screen position by the clip-space w of the pixel. The add-on gives the screen position after that divide (the view input screen_position), so the divisor is 1."
+    },
+    "ExposureState.0[*].adaptedLuminance": {
+      "value": 0.18,
+      "assumed": "assumed: 0.18, the middle grey of the game's exposure. The shader multiplies its colour by the adapted scene luminance divided by 0.18 (GetGlobalDBAMultiplier_HDR in the shader include OpticsExposure), so that the game's automatic exposure does not change the hologram. Blender has no automatic exposure, so the multiplier is 1 (if the game's limits of the adapted luminance contain 0.18)."
+    }
+  },
+  "material_textures": {
+    "diffuseMap": {
+      "slot": "TexSlot1"
+    }
+  },
+  "engine_textures": {
+    "InterferenceTex": "Engine/EngineAssets/Textures/interference.dds"
+  }
+}

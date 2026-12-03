@@ -70,7 +70,7 @@ class sets the other fields. A field that is not in the row must be absent.
 | `texture` | `encoding` | A texture of the material. |
 | `engine_texture` | `encoding` | A texture that is the same for all materials. |
 | `mesh_attribute` | `type`, `attribute` | A value from the mesh, at the shaded point. |
-| `view` | `type` | A value from the view. The input `view_distance` (type `float`) is the distance from the camera to the shaded point, in metres. Any other `view` input has no defined source: an add-on uses its hand-made shader for its material. |
+| `view` | `type` | A value from the view. The input `view_distance` (type `float`) is the distance from the camera to the shaded point, in metres. The input `screen_position` (type `vector`) is the position of the shaded point in the rendered image: 0 to 1 from the left edge, 0 to 1 from the top edge, then 0. Any other `view` input has no defined source: an add-on uses its hand-made shader for its material. |
 
 `type` is `float` or `vector`. For `palette_entry` and `mesh_attribute` the
 type is fixed, and `type` must be equal to it.
@@ -270,6 +270,13 @@ value is necessary. Each value is a reference at the top level.
 The values are the surface values before the shader packs them for its render
 targets.
 
+Lighting type `unlit`: the game does not light the surface. Its picture is
+`emission + (1 - alpha) * behind`, where `behind` is what the surface covers.
+So `emission` is the light that the surface adds (already multiplied by its
+coverage), and `alpha` is how much of what is behind it the surface hides: 0
+adds light only, 1 hides all. An `unlit` graph has `emission`; with no
+`alpha` it hides all.
+
 ## Refusal codes
 
 A reader refuses a file with one of these codes. The codes are part of the
@@ -330,16 +337,19 @@ valid graph. Code: `blender_addon/starbreaker_addon/runtime/shader_graph_plan.py
   A new group gets a layout; an existing group is not changed.
 - **Conversions.** Each operation is one node. The add-on adds nodes only for
   the mesh attributes, for `view_distance` (output `View Distance` of a
-  Camera Data node, in the group), for the V direction of a texture coordinate, and for
+  Camera Data node, in the group), for `screen_position` (output `Window`
+  of a Texture Coordinate node, in the group, with `1 - y`), for the V direction of a texture coordinate, and for
   the decode of a `signed` texture. An image is loaded with the alpha mode
   "channel packed", so its colour is the stored colour. That image datablock
   (name suffix ` (stored)`, property `starbreaker_stored_values`) belongs to
   the translated materials only. The hand-made builders set other alpha modes,
   so they never use it, also not for the same file.
 - **Lighting.** The surface outputs go into the group
-  `SB To Principled <type>`, and that goes into the Material Output. Only
-  `standard` exists. It needs `albedo`, `normal`, `smoothness` and
-  `reflectance`.
+  `SB To Principled <type>`, and that goes into the Material Output.
+  `standard` needs `albedo`, `normal`, `smoothness` and `reflectance`.
+  `unlit` needs `emission`: an Emission shader (strength 1) added to a
+  Transparent BSDF whose colour is `1 - alpha`. A discarded pixel adds and
+  hides nothing. The other lighting types have no group yet.
 - **Values.** A `parameter` or `packed_field` value is set on the input of
   the group node, except `Instance Wear`: it gets the value of the scene's
   wear slider when the material is built (import, or a paint that builds the
@@ -359,7 +369,7 @@ valid graph. Code: `blender_addon/starbreaker_addon/runtime/shader_graph_plan.py
   same code as in the hand-made builders.
 - **Fallback.** The add-on's hand-made shader builds the material when the
   material has no graph, the graph file is refused, an input has no value or
-  no file, the graph has a `view` input other than a `float` `view_distance`, the lighting type has no group, or
+  no file, the graph has a `view` input other than a `float` `view_distance` or a `vector` `screen_position`, the lighting type has no group, or
   the palette has no value for a part that the graph reads (for example a
   `decal` part when the palette has no decal colour for that channel). The import report
   (on the package root, `starbreaker_translation_report`, and in the panel)
@@ -395,6 +405,23 @@ has no other writer. `source.translator_version` is `tidy-2`.
 - **Distance from the camera.** A pixel input that the vertex shader makes
   as the length of the position from the camera is the `view` input
   `view_distance` (`vertex.rs`, `Component::ViewDistance`).
+- **Position on the screen.** A pixel input that the vertex shader makes as
+  `0.5 * x + 0.5 * w` or `-0.5 * y + 0.5 * w` of the clip-space position that
+  it writes is the `view` input `screen_position`, component 0 or 1
+  (`Component::Screen`). The shader divides it by the clip-space `w` of the
+  pixel. The add-on gives it after that divide, so the binding table gives
+  the divisor as 1 (`view_constants`).
+- **Forward passes.** A family with no G-buffer pass (`Hologram`,
+  `HologramCIG`, `UIPlane`) has forward passes in its binding table in place
+  of the G-buffer entry: the entry point, the generation flag that selects
+  the pass, and the blend of the pass from the technique of the shader. The
+  graph has lighting type `unlit`, and `emission` and `alpha` in the form of
+  [Surface outputs](#surface-outputs) for each blend: additive (`alpha` 0),
+  premultiplied, alpha blend (the colour times the alpha), and dual source
+  (`alpha` from the second render target, which must be the same for each
+  colour channel). A pass with an alpha-blend runtime flag uses it and the
+  alpha blend for a material that does not have the additive flag of the
+  material file.
 - **Constants and inputs.** An integer that the shader uses in integer logic
   (a lighting type, a palette index, a flag) is a constant of the graph. A
   float, and a packed field that the shader only unpacks to a float, is an
@@ -517,5 +544,6 @@ Code: `crates/starbreaker-shadergraph/src/tidy`.
   translated.
 - Three-dimensional textures, and a texture that does not repeat. The exporter
   writes operations that give the same result (see "The exporter's writer").
-- The source of a `view` input other than `view_distance`.
+- The source of a `view` input other than `view_distance` and
+  `screen_position`.
 - The fourth component of a tangent (the handedness sign).

@@ -91,7 +91,7 @@ pub struct PaletteWord {
     pub fields: Vec<PaletteField>,
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PaletteRule {
     /// The leaf name of a palette word is this, the entry index, `].` and
@@ -101,6 +101,41 @@ pub struct PaletteRule {
     /// Leaf name of a word of the palette itself to its fields.
     #[serde(default)]
     pub palette_words: BTreeMap<String, PaletteWord>,
+}
+
+/// How the game adds the colour of a forward pass to what is behind the
+/// surface: the blend state of the pass in the technique of the shader. `c`
+/// is the first render target, `o` the second.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Blend {
+    /// `SrcBlend = ONE, DestBlend = ONE`: `c.rgb + behind`.
+    Additive,
+    /// `SrcBlend = ONE, DestBlend = InvSrcAlpha`: `c.rgb + (1 - c.a) * behind`.
+    Premultiplied,
+    /// `SrcBlend = SrcAlpha, DestBlend = InvSrcAlpha`: `c.a * c.rgb + (1 - c.a) * behind`.
+    Alpha,
+    /// `SrcBlend = ONE, DestBlend = INV_SRC1_COLOR`: `c.rgb + (1 - o.rgb) * behind`.
+    DualSource,
+}
+
+/// One forward pass of a family with no G-buffer pass.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ForwardPass {
+    /// The entry point of the pixel shader.
+    pub entry: String,
+    /// The generation flag that selects this pass (`#if %FLAG` around the
+    /// pass in the technique). No flag: the pass of all other materials.
+    #[serde(default)]
+    pub flag: Option<String>,
+    /// The blend of the pass for a material with the additive flag, or for
+    /// all materials if the pass has no `alpha_blend_flag`.
+    pub blend: Blend,
+    /// The runtime flag that the game adds for a material that is not
+    /// additive. Then the blend is [`Blend::Alpha`].
+    #[serde(default)]
+    pub alpha_blend_flag: Option<String>,
 }
 
 /// The value of an instance word.
@@ -161,6 +196,9 @@ pub struct AttributeRule {
     pub attribute: String,
     #[serde(default)]
     pub encode: AttributeEncode,
+    /// The value is divided by this number (before the encode).
+    #[serde(default)]
+    pub divide: Option<f32>,
     /// The name of the graph input, if the value has its own input.
     #[serde(default)]
     pub input: Option<String>,
@@ -228,7 +266,15 @@ pub struct TextureSlot {
 pub struct Table {
     pub family: String,
     /// The entry point of the pass that writes the surface (the G-buffer).
-    pub gbuffer_entry: String,
+    /// A family with no G-buffer pass has [`Table::forward`] in its place.
+    #[serde(default)]
+    pub gbuffer_entry: Option<String>,
+    /// The passes of a family that the game draws with no lighting, in one
+    /// pass that writes the final colour (group B of the plan: no G-buffer).
+    /// A material uses the first pass whose `flag` it has, or a pass with no
+    /// `flag`.
+    #[serde(default)]
+    pub forward: Vec<ForwardPass>,
     /// The runtime flags of an object when the game draws it in that pass.
     /// The export selects the compiled shader with the nearest flags.
     #[serde(default)]
@@ -251,9 +297,12 @@ pub struct Table {
     #[serde(default)]
     pub view_constants: BTreeMap<String, ViewConstant>,
     /// Word name to its fields, for each layer of the material block.
+    #[serde(default)]
     pub layer_words: BTreeMap<String, Vec<FieldRule>>,
+    #[serde(default)]
     pub palette: PaletteRule,
     /// Leaf name to the word of the instance.
+    #[serde(default)]
     pub instance_words: BTreeMap<String, InstanceWord>,
     /// Leaf name to the attribute of the material that the game puts there.
     #[serde(default)]
@@ -264,6 +313,7 @@ pub struct Table {
     pub virtual_inputs: BTreeMap<String, VirtualInputRule>,
     /// Float values of the instance in its first state, by leaf name or by
     /// the name that the mesh binding gives ([`MeshSource::Instance`]).
+    #[serde(default)]
     pub instance_floats: BTreeMap<String, f32>,
     /// Leaf name of a member of the instance in the vertex shader, to the
     /// name of the instance value that the vertex shader makes from it (a
@@ -271,16 +321,22 @@ pub struct Table {
     #[serde(default)]
     pub vertex_instance: BTreeMap<String, String>,
     /// Textures of the instance in its first state: the four channels.
+    #[serde(default)]
     pub instance_textures: BTreeMap<String, [f32; 4]>,
     /// Texture name suffix (after `<layer>_`) to the slot of the layer's material.
+    #[serde(default)]
     pub layer_textures: BTreeMap<String, TextureSlot>,
     /// Texture name to the slot of the material.
+    #[serde(default)]
     pub material_textures: BTreeMap<String, TextureSlot>,
     /// Texture name to the path of a file that is the same for all materials.
+    #[serde(default)]
     pub engine_textures: BTreeMap<String, String>,
     /// Names of the samplers that do not repeat the image.
+    #[serde(default)]
     pub clamp_samplers: Vec<String>,
     /// The lighting model number that the shader writes, to the contract word.
+    #[serde(default)]
     pub lighting_models: BTreeMap<String, LightingType>,
 }
 
@@ -288,6 +344,9 @@ impl Table {
     /// Read and check a table.
     pub fn parse(json: &str) -> Result<Self, String> {
         let table: Table = serde_json::from_str(json).map_err(|e| e.to_string())?;
+        if table.gbuffer_entry.is_some() == !table.forward.is_empty() {
+            return Err(format!("{}: a table has a G-buffer entry or forward passes, not both and not neither", table.family));
+        }
         for (word, fields) in &table.layer_words {
             check_fields(word, fields.iter().map(|f| (f.shift, f.width)))?;
             for f in fields {
@@ -347,7 +406,31 @@ fn check_fields(word: &str, fields: impl Iterator<Item = (u32, u32)>) -> Result<
     Ok(())
 }
 
+/// The pass of one material: its entry point, the runtime flags that the
+/// game adds to those of the table, and the blend (no blend: the G-buffer).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pass {
+    pub entry: String,
+    pub runtime_flags: Vec<String>,
+    pub blend: Option<Blend>,
+}
+
 impl Table {
+    /// The pass of a material with these generation flags. `additive`: the
+    /// material has the additive flag. `None`: the table has no pass for
+    /// these flags.
+    pub fn pass(&self, flags: &[String], additive: bool) -> Option<Pass> {
+        if let Some(entry) = &self.gbuffer_entry {
+            return Some(Pass { entry: entry.clone(), runtime_flags: Vec::new(), blend: None });
+        }
+        let pass = self.forward.iter().find(|p| p.flag.as_ref().is_none_or(|flag| flags.contains(flag)))?;
+        let (runtime_flags, blend) = match &pass.alpha_blend_flag {
+            Some(flag) if !additive => (vec![flag.clone()], Blend::Alpha),
+            _ => (Vec::new(), pass.blend),
+        };
+        Some(Pass { entry: pass.entry.clone(), runtime_flags, blend: Some(blend) })
+    }
+
     /// The source of a pixel input scalar that the vertex stage found, or
     /// nothing if the input has no binding: the handedness sign, and a
     /// derived value that is not from exactly one named member of the
@@ -359,6 +442,7 @@ impl Table {
             }
             Component::Constant(v) => Some(MeshSource::Constant(*v)),
             Component::ViewDistance => Some(MeshSource::ViewDistance),
+            Component::Screen(axis) => Some(MeshSource::Screen(*axis)),
             Component::Handedness => None,
             Component::Derived(from) => {
                 let mut names = from.iter().filter_map(|leaf| self.vertex_instance.get(leaf));
@@ -371,13 +455,21 @@ impl Table {
 
 /// The tables that the crate ships, one for each family that has one.
 pub fn tables() -> Result<Vec<Table>, String> {
-    [include_str!("../data/HardSurface.json")].iter().map(|json| Table::parse(json)).collect()
+    [
+        include_str!("../data/HardSurface.json"),
+        include_str!("../data/Hologram.json"),
+        include_str!("../data/HologramCIG.json"),
+        include_str!("../data/UIPlane.json"),
+    ]
+    .iter()
+    .map(|json| Table::parse(json))
+    .collect()
 }
 
 /// What a pixel shader input is. The vertex stage decides it.
 ///
 /// In JSON: `{"attribute": "uv", "component": 0}`, `{"constant": 1.0}`,
-/// `{"instance": "<name>"}` or `{"view": "distance"}`.
+/// `{"instance": "<name>"}`, `{"view": "distance"}` or `{"screen": 0}`.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(from = "MeshSourceJson")]
 pub enum MeshSource {
@@ -391,6 +483,10 @@ pub enum MeshSource {
     /// The distance from the camera to the point. The add-on gives it: the
     /// `view` input `view_distance` of the graph.
     ViewDistance,
+    /// One axis of the position of the point on the screen
+    /// ([`Component::Screen`]). The add-on gives it: the `view` input
+    /// `screen_position` of the graph.
+    Screen(u8),
 }
 
 #[derive(Deserialize)]
@@ -400,6 +496,7 @@ enum MeshSourceJson {
     Constant { constant: f32 },
     Instance { instance: String },
     View { view: ViewValue },
+    Screen { screen: u8 },
 }
 
 /// The values of the view that a pixel input can be.
@@ -416,6 +513,7 @@ impl From<MeshSourceJson> for MeshSource {
             MeshSourceJson::Constant { constant } => MeshSource::Constant(constant),
             MeshSourceJson::Instance { instance } => MeshSource::Instance(instance),
             MeshSourceJson::View { view: ViewValue::Distance } => MeshSource::ViewDistance,
+            MeshSourceJson::Screen { screen } => MeshSource::Screen(screen),
         }
     }
 }
@@ -592,7 +690,7 @@ impl<'a> TableBinding<'a> {
 impl Binding for TableBinding<'_> {
     fn external(&self, leaf: &str) -> bool {
         match self.material.mesh.get(leaf) {
-            Some(MeshSource::Attribute { .. } | MeshSource::ViewDistance) => true,
+            Some(MeshSource::Attribute { .. } | MeshSource::ViewDistance | MeshSource::Screen(_)) => true,
             Some(_) => false,
             None => {
                 leaf.starts_with(self.table.stage_input_prefix.as_str())
@@ -612,7 +710,7 @@ impl Binding for TableBinding<'_> {
 
     fn value(&self, kind: Kind, leaf: &str) -> Option<u32> {
         if let Some(rule) = self.table.material_attributes.get(leaf) {
-            let v = source(&self.material.attributes, &rule.attribute).unwrap_or(0.0);
+            let v = source(&self.material.attributes, &rule.attribute).unwrap_or(0.0) / rule.divide.unwrap_or(1.0);
             let v = match rule.encode {
                 AttributeEncode::Plain => v,
                 AttributeEncode::LinearGlow => 400.0 * v * v,

@@ -8,7 +8,8 @@ the stages, ``SB <Family> <short key> <region>`` for the regions.
 Each operation of the contract is one node (``docs/shader-graph-contract.md``).
 The nodes that this module adds are the conversions between the game's
 conventions and Blender's: the mesh attributes, the distance from the camera
-(the ``view`` input ``view_distance``), the V flip of a texture coordinate,
+(the ``view`` input ``view_distance``), the place in the image (``screen_position``:
+the Window coordinate with the V flip), the V flip of a texture coordinate,
 and the decode of a ``signed`` texture.
 """
 
@@ -19,7 +20,7 @@ from typing import Any, Callable
 import bpy
 
 from ..shader_graph import FLOAT, VECTOR, GraphInput, Op, Ref, Region, ShaderGraph
-from ..shader_graph_plan import UV_ATTRIBUTES, VIEW_DISTANCE, GraphPlan, Stage
+from ..shader_graph_plan import SCREEN_POSITION, UV_ATTRIBUTES, VIEW_DISTANCE, GraphPlan, Stage
 from .graph_layout import arrange
 
 #: A change to the nodes that this module makes for the same graph gets a new
@@ -34,6 +35,8 @@ COLOR_ATTRIBUTE = "Color"
 UV_LAYERS = {"uv": "UVMap", "uv2": "UVMap.001"}
 #: Game coordinate (V down) <-> Blender coordinate (V up): ``v * scale + offset``.
 V_FLIP_SCALE, V_FLIP_OFFSET = (1.0, -1.0, 1.0), (0.0, 1.0, 0.0)
+#: Window (0..1 from the bottom) -> the game's screen position (from the top, z = 0).
+SCREEN_FLIP_SCALE, SCREEN_FLIP_OFFSET = (1.0, -1.0, 0.0), (0.0, 1.0, 0.0)
 
 _MATH = {
     "add": "ADD", "sub": "SUBTRACT", "mul": "MULTIPLY", "div": "DIVIDE", "min": "MINIMUM", "max": "MAXIMUM",
@@ -299,6 +302,9 @@ class _Body:
     def attribute(self, source: GraphInput) -> Any:
         if source.input_class == "view" and source.name == VIEW_DISTANCE:
             return self.once("camera", "ShaderNodeCameraData").outputs["View Distance"]
+        if source.input_class == "view" and source.name == SCREEN_POSITION:
+            window = self.once("window", "ShaderNodeTexCoord").outputs["Window"]
+            return self.vector_math("MULTIPLY_ADD", window, SCREEN_FLIP_SCALE, SCREEN_FLIP_OFFSET, label="Screen position")
         if source.attribute is None:
             raise KeyError(f"input {source.name!r} has no source in a node group")
         if source.attribute not in self.attributes:

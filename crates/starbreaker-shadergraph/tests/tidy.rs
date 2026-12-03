@@ -7,7 +7,8 @@ use std::collections::HashMap;
 
 use starbreaker_shadergraph::graph::{Deriv, Graph, Kind, NodeId, ScalarOp as S, TexMode, TexRead};
 use starbreaker_shadergraph::tidy::check::{Report, check};
-use starbreaker_shadergraph::tidy::surface::{Form, Targets, decode, lighting_models, standard};
+use starbreaker_shadergraph::binding::Blend;
+use starbreaker_shadergraph::tidy::surface::{Form, Targets, decode, lighting_models, standard, unlit};
 use starbreaker_shadergraph::tidy::{Bindings, LeafBinding, Meta, Surface, TextureBinding, tidy};
 use starbreaker_shadergraph::{
     Encoding, Error, GraphInput, InputClass, LightingType, MeshAttribute, OpKind, Ref, ShaderGraph, Source, ValueType, validate,
@@ -594,4 +595,67 @@ fn a_surface_moves_to_another_graph_by_its_roots() {
     assert_eq!(moved, Surface { albedo: Some([10, 11, 12]), smoothness: Some(13), discard: Some(14), ..Surface::default() });
     assert!(surface.with_roots(&[10, 11, 12, 13]).is_err());
     assert!(surface.with_roots(&[10, 11, 12, 13, 14, 15]).is_err());
+}
+
+/// The roots of a forward pass: the first target, the second target for a
+/// dual-source blend, then the discard condition.
+fn forward_roots(g: &mut Graph, dual: bool, second: [&str; 4]) -> Vec<NodeId> {
+    let mut roots = floats(g, ["red", "green", "blue", "cover"]).to_vec();
+    if dual {
+        roots.extend(second.map(|name| g.leaf(Kind::F, name)));
+    }
+    roots.push(g.boolean(false));
+    roots
+}
+
+#[test]
+fn a_forward_pass_gives_the_light_that_it_adds_and_how_much_it_hides() {
+    let mut g = Graph::new();
+    let roots = forward_roots(&mut g, false, ["", "", "", ""]);
+    let [r, gr, b, a] = [roots[0], roots[1], roots[2], roots[3]];
+
+    // Additive: the colour is added, nothing is hidden.
+    let s = unlit(&mut g, Blend::Additive, &roots).unwrap();
+    assert_eq!(s.emission, Some([r, gr, b]));
+    assert_eq!(s.alpha.and_then(|x| g.const_bits(x)), Some(0.0f32.to_bits()));
+    assert_eq!((s.albedo, s.normal, s.discard), (None, None, None));
+
+    // Premultiplied: the colour is the light already, the alpha hides.
+    let s = unlit(&mut g, Blend::Premultiplied, &roots).unwrap();
+    assert_eq!((s.emission, s.alpha), (Some([r, gr, b]), Some(a)));
+
+    // Alpha blend: the light is the colour times the alpha.
+    let s = unlit(&mut g, Blend::Alpha, &roots).unwrap();
+    assert_eq!(s.alpha, Some(a));
+    for (e, c) in s.emission.unwrap().iter().zip([r, gr, b]) {
+        let node = g.node(*e);
+        assert_eq!(node.op, starbreaker_shadergraph::graph::Op::Scalar(S::Mul));
+        assert!(node.args.contains(&c) && node.args.contains(&a));
+    }
+}
+
+#[test]
+fn a_dual_source_blend_hides_with_its_second_target_if_each_channel_is_equal() {
+    let mut g = Graph::new();
+    let roots = forward_roots(&mut g, true, ["hide", "hide", "hide", "unused"]);
+    let s = unlit(&mut g, Blend::DualSource, &roots).unwrap();
+    assert_eq!((s.emission, s.alpha), (Some([roots[0], roots[1], roots[2]]), Some(roots[4])));
+
+    // An opacity for each colour channel has no form in the contract.
+    let mut g = Graph::new();
+    let roots = forward_roots(&mut g, true, ["hide red", "hide green", "hide blue", "unused"]);
+    assert!(unlit(&mut g, Blend::DualSource, &roots).is_err());
+    // The number of roots must fit the blend.
+    assert!(unlit(&mut g, Blend::Additive, &roots).is_err());
+}
+
+#[test]
+fn a_forward_pass_that_can_discard_keeps_the_condition() {
+    let mut g = Graph::new();
+    let mut roots = forward_roots(&mut g, false, ["", "", "", ""]);
+    let [amount] = floats(&mut g, ["amount"]);
+    let half = g.float(0.5);
+    roots[4] = g.op(S::FLt, &[amount, half]);
+    let s = unlit(&mut g, Blend::Premultiplied, &roots).unwrap();
+    assert_eq!(s.discard, Some(roots[4]));
 }

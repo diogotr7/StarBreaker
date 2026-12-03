@@ -52,6 +52,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                             MeshSource::Constant(v) => serde_json::json!({"constant": v}),
                             MeshSource::Instance(name) => serde_json::json!({"instance": name}),
                             MeshSource::ViewDistance => serde_json::json!({"view": "distance"}),
+                            MeshSource::Screen(axis) => serde_json::json!({"screen": axis}),
                         };
                         (leaf.clone(), source)
                     });

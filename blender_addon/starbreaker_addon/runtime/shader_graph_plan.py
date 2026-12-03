@@ -38,10 +38,10 @@ WITHOUT_PARALLAX_FIELD = "without_parallax"
 #: Directory of the graph files, relative to the export root.
 GRAPH_DIR = "Data/ShaderGraphs"
 #: Lighting types that have an ``SB To Principled`` group.
-SUPPORTED_LIGHTING_TYPES = ("standard",)
+SUPPORTED_LIGHTING_TYPES = ("standard", "unlit")
 #: Surface values that a lighting type cannot work without. The others have a
 #: neutral value: no emission, opaque, not discarded.
-REQUIRED_OUTPUTS = {"standard": ("albedo", "normal", "smoothness", "reflectance")}
+REQUIRED_OUTPUTS = {"standard": ("albedo", "normal", "smoothness", "reflectance"), "unlit": ("emission",)}
 #: Palette buffer entry -> channel of the add-on's palette group.
 PALETTE_ENTRY_CHANNELS = {1: "primary", 2: "secondary", 3: "tertiary"}
 #: Palette buffer entry -> the stencil channel of its decal colour (part ``decal``).
@@ -49,9 +49,12 @@ PALETTE_ENTRY_DECALS = {1: "red", 2: "green", 3: "blue"}
 #: Palette part -> output of the palette group, after the channel name. Not ``decal``.
 _PALETTE_OUTPUT_SUFFIX = {"diffuse": "", "specular": " SpecColor", "gloss": " Glossiness"}
 UV_ATTRIBUTES = ("uv", "uv2")
-#: The only ``view`` input with a defined source: the distance from the camera
-#: to the shaded point (a float, in metres).
+#: The ``view`` inputs with a defined source: the distance from the camera to
+#: the shaded point (a float, in metres), and the place in the image (a vector:
+#: 0..1 from the left edge, 0..1 from the top edge, 0).
 VIEW_DISTANCE = "view_distance"
+SCREEN_POSITION = "screen_position"
+VIEW_INPUTS = {VIEW_DISTANCE: FLOAT, SCREEN_POSITION: VECTOR}
 
 
 class TranslationRefused(Exception):
@@ -124,7 +127,7 @@ def check_binding(graph: ShaderGraph, binding: MaterialBinding, palette_parts: d
         if name not in graph.outputs:
             raise TranslationRefused(f"lighting type `{graph.lighting_type}` needs the output `{name}`")
     for item in graph.inputs:
-        if item.input_class == "view" and (item.name, item.value_type) != (VIEW_DISTANCE, FLOAT):
+        if item.input_class == "view" and VIEW_INPUTS.get(item.name) != item.value_type:
             raise TranslationRefused(f"view input `{item.name}` has no source in the add-on")
         if item.input_class in ("parameter", "packed_field"):
             value = binding.values.get(item.name)

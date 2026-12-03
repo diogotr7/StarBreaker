@@ -1,0 +1,66 @@
+{
+  "family": "UIPlane",
+  "forward": [
+    {
+      "entry": "UIPlaneDualColourPS",
+      "flag": "EMISSIVE_DROP_SHADOW",
+      "blend": "dual_source"
+    },
+    {
+      "entry": "UIPlanePS",
+      "blend": "additive",
+      "alpha_blend_flag": "%_RT_ALPHABLEND"
+    }
+  ],
+  "material_block": "PER_MATERIAL.",
+  "stage_input_prefix": "in.var.",
+  "view_prefixes": [
+    "CB_PER_VIEW_COMMON."
+  ],
+  "clamp_samplers": [
+    "LinearClampSampler",
+    "PointClampSampler"
+  ],
+  "material_attributes": {
+    "PER_MATERIAL.MatDifColor.x": {
+      "attribute": "Diffuse.0"
+    },
+    "PER_MATERIAL.MatDifColor.y": {
+      "attribute": "Diffuse.1"
+    },
+    "PER_MATERIAL.MatDifColor.z": {
+      "attribute": "Diffuse.2"
+    },
+    "PER_MATERIAL.MatDifColor.w": {
+      "attribute": "Opacity"
+    },
+    "PER_MATERIAL.MatSpecColor.x": {
+      "attribute": "Specular.0"
+    },
+    "PER_MATERIAL.MatSpecColor.y": {
+      "attribute": "Specular.1"
+    },
+    "PER_MATERIAL.MatSpecColor.z": {
+      "attribute": "Specular.2"
+    },
+    "PER_MATERIAL.MatSpecColor.w": {
+      "attribute": "Shininess",
+      "divide": 255
+    },
+    "PER_MATERIAL.MatEmissiveColor.x": {
+      "attribute": "Emissive.0"
+    },
+    "PER_MATERIAL.MatEmissiveColor.y": {
+      "attribute": "Emissive.1"
+    },
+    "PER_MATERIAL.MatEmissiveColor.z": {
+      "attribute": "Emissive.2"
+    },
+    "PER_MATERIAL.MatEmissiveColor.w": {
+      "attribute": "Glow",
+      "encode": "linear_glow",
+      "input": "Emission Strength",
+      "controlled_with": "Glow"
+    }
+  }
+}

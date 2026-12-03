@@ -1,4 +1,5 @@
-//! The surface values of a G-buffer shader, before the G-buffer encode.
+//! The surface values of a G-buffer shader, before the G-buffer encode, and
+//! of a forward pass with no lighting ([`unlit`]).
 //!
 //! A G-buffer pixel shader packs the surface into three render targets. The
 //! deferred pass of the engine unpacks them again. Both halves are nodes that
@@ -36,6 +37,7 @@
 //! cannot find an error in this decode.
 
 use super::Surface;
+use crate::binding::Blend;
 use crate::difftest::RandomInputs;
 use crate::graph::{Graph, NodeId, Op, ScalarOp};
 
@@ -280,6 +282,44 @@ fn select(g: &Graph, decoded: &mut Option<[NodeId; 3]>, forms: Vec<[NodeId; 3]>)
         }
         None => Form::Decode,
     }
+}
+
+/// The surface values of a forward pass with no lighting (lighting type
+/// `unlit`), from its roots: the four scalars of the first render target,
+/// for [`Blend::DualSource`] the four of the second, then the discard
+/// condition. The values have one form for all blends: the light that the
+/// surface adds (`emission`) and how much it hides of what is behind it
+/// (`alpha`), so that the picture is `emission + (1 - alpha) * behind`.
+///
+/// A dual-source blend has an opacity for each colour channel. The contract
+/// has one alpha, so the three must be equal on pseudo-random inputs.
+pub fn unlit(g: &mut Graph, blend: Blend, roots: &[NodeId]) -> Result<Surface, crate::Error> {
+    let want = if blend == Blend::DualSource { 9 } else { 5 };
+    if roots.len() != want {
+        return Err(crate::Error::Malformed(format!("a {blend:?} forward shader has {want} roots, not {}", roots.len())));
+    }
+    let (c, discard) = ([roots[0], roots[1], roots[2]], roots[want - 1]);
+    let (emission, alpha) = match blend {
+        Blend::Additive => (c, g.float(0.0)),
+        Blend::Premultiplied => (c, roots[3]),
+        Blend::Alpha => (c.map(|x| g.op(ScalarOp::Mul, &[x, roots[3]])), roots[3]),
+        Blend::DualSource => {
+            let o = [roots[4], roots[5], roots[6]];
+            if !equal(g, &[o[0]; 3], &o) {
+                return Err(crate::Error::Unsupported("the opacity of the dual-source blend is not the same for each colour channel".into()));
+            }
+            (c, o[0])
+        }
+    };
+    Ok(Surface {
+        albedo: None,
+        normal: None,
+        smoothness: None,
+        reflectance: None,
+        emission: Some(emission),
+        alpha: Some(alpha),
+        discard: Some(discard).filter(|&d| g.const_bits(d) != Some(0)),
+    })
 }
 
 /// The surface values of a standard G-buffer shader, before the encode

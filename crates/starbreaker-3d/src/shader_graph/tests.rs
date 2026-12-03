@@ -418,7 +418,7 @@ fn the_report_counts_each_family_and_lists_each_reason() {
         texture_reads: 3,
         volume_textures: 1,
         inputs: 9,
-        before_encode,
+        before_encode: Some(before_encode),
         compared: 40,
         set_aside: 2,
         worst_error: 2.5e-4,
@@ -426,7 +426,7 @@ fn the_report_counts_each_family_and_lists_each_reason() {
     report.graph("HardSurface", "key 1", stats(120, [true, true, false]));
     report.graph("HardSurface", "key 2", stats(180, [true, false, false]));
     let json = report.to_json();
-    assert_eq!(json["version"], 5);
+    assert_eq!(json["version"], 6);
     assert_eq!(json["graphs_translated"], 2);
     // Each graph file that this export wrote, with its size and its proof.
     let graph = &json["families"]["HardSurface"]["graphs"]["key 2"];

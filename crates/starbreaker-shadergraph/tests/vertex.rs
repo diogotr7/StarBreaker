@@ -10,7 +10,8 @@ mod common;
 use std::collections::BTreeMap;
 
 use common::Frag;
-use rspirv::spirv::{GlslStd450Op, StorageClass, Word};
+use rspirv::dr::Operand;
+use rspirv::spirv::{BuiltIn, Decoration, GlslStd450Op, StorageClass, Word};
 use starbreaker_shadergraph::MeshAttribute::{self, *};
 use starbreaker_shadergraph::Module;
 use starbreaker_shadergraph::vertex::{Component, VertexLayout, bind, classify};
@@ -257,4 +258,86 @@ fn no_vertex_shader_or_a_missing_output_gives_no_binding() {
     assert!(bind(&pixel, &[]).unwrap_err().contains("no vertex shader"));
     let other = layout(0, all(Uv, 2));
     assert!(bind(&pixel, &[&other]).unwrap_err().contains("location 3"));
+}
+
+/// A vertex shader that writes a clip-space position `(x, y, z, 1)` from the
+/// position stream, and at location 0 the screen position before the divide
+/// by `w`: `(0.5 x + 0.5 w, -0.5 y + 0.5 w, w)`. At location 1: `0.5 x`, a
+/// value made from the clip position that is not a screen axis.
+fn screen_shader() -> Module {
+    let mut s = Frag::new();
+    let position = s.located("in.var.POSITION", s.vec3, StorageClass::Input, 0);
+    let clip = s.variable("gl_Position", s.vec4, StorageClass::Output);
+    s.b.decorate(clip, Decoration::BuiltIn, [Operand::BuiltIn(BuiltIn::Position)]);
+    let screen = s.located("out.var.SCREEN", s.vec3, StorageClass::Output, 0);
+    let half_x = s.located("out.var.HALF", s.float, StorageClass::Output, 1);
+    let (half, minus_half, one) = (s.f(0.5), s.f(-0.5), s.f(1.0));
+    s.begin();
+    let p = s.load(s.vec3, position);
+    let [x, y, z] = [0, 1, 2].map(|i| s.b.composite_extract(s.float, None, p, [i]).unwrap());
+    let c = s.b.composite_construct(s.vec4, None, [x, y, z, one]).unwrap();
+    s.store(clip, c);
+    let hx = s.b.f_mul(s.float, None, x, half).unwrap();
+    let hw = s.b.f_mul(s.float, None, one, half).unwrap();
+    let u = s.b.f_add(s.float, None, hx, hw).unwrap();
+    let my = s.b.f_mul(s.float, None, y, minus_half).unwrap();
+    let v = s.b.f_add(s.float, None, my, hw).unwrap();
+    let out = s.b.composite_construct(s.vec3, None, [u, v, one]).unwrap();
+    s.store(screen, out);
+    s.store(half_x, hx);
+    s.b.ret().unwrap();
+    s.vertex_module()
+}
+
+#[test]
+fn the_screen_position_is_named_from_the_clip_position_of_the_shader() {
+    let layout = classify(&screen_shader()).unwrap().expect("a static mesh");
+    assert_eq!(layout.outputs[&0], [Component::Screen(0), Component::Screen(1), Component::Constant(1.0)]);
+    assert!(matches!(layout.outputs[&1][..], [Component::Derived(_)]), "{:?}", layout.outputs[&1]);
+}
+
+/// A vertex shader with no position stream: the triangle of a full-screen
+/// pass, made from the vertex number.
+fn full_screen_shader() -> Module {
+    let mut s = Frag::new();
+    let vertex = s.variable("gl_VertexIndex", s.uint, StorageClass::Input);
+    s.b.decorate(vertex, Decoration::BuiltIn, [Operand::BuiltIn(BuiltIn::VertexIndex)]);
+    let uv = s.located("out.var.UV", s.float, StorageClass::Output, 0);
+    s.begin();
+    let n = s.load(s.uint, vertex);
+    let f = s.b.convert_u_to_f(s.float, None, n).unwrap();
+    s.store(uv, f);
+    s.b.ret().unwrap();
+    s.vertex_module()
+}
+
+#[test]
+fn a_shader_with_no_position_stream_draws_no_mesh_and_is_not_probed() {
+    assert_eq!(classify(&full_screen_shader()).unwrap(), None);
+}
+
+/// A vertex shader that writes a uniform of the material at location 0 and
+/// a literal number at location 1.
+fn uniform_shader() -> Module {
+    let mut s = Frag::new();
+    let position = s.located("in.var.POSITION", s.vec3, StorageClass::Input, 0);
+    let opacity = s.variable("Material.Opacity", s.float, StorageClass::Uniform);
+    let from_uniform = s.located("out.var.OPACITY", s.float, StorageClass::Output, 0);
+    let literal = s.located("out.var.ONE", s.float, StorageClass::Output, 1);
+    let one = s.f(1.0);
+    s.begin();
+    let _ = s.load(s.vec3, position);
+    let o = s.load(s.float, opacity);
+    s.store(from_uniform, o);
+    s.store(literal, one);
+    s.b.ret().unwrap();
+    s.vertex_module()
+}
+
+#[test]
+fn a_value_that_reads_a_uniform_is_not_a_constant_also_when_the_probe_gives_one_value() {
+    let layout = classify(&uniform_shader()).unwrap().expect("a static mesh");
+    // The probe gives the uniform 0 on all probes; the material has its own value.
+    assert_eq!(layout.outputs[&0], [Component::Derived(vec!["Material.Opacity".into()])]);
+    assert_eq!(layout.outputs[&1], [Component::Constant(1.0)]);
 }

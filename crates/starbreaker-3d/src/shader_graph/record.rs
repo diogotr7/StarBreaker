@@ -123,8 +123,9 @@ pub(crate) struct GraphStats {
     pub volume_textures: usize,
     pub inputs: usize,
     /// Albedo, normal, reflectance: true if the value is the one before the
-    /// G-buffer encode, false if it is decoded from the target.
-    pub before_encode: [bool; 3],
+    /// G-buffer encode, false if it is decoded from the target. No value for
+    /// a forward pass: it has no encode.
+    pub before_encode: Option<[bool; 3]>,
     /// Pseudo-random inputs on which the file and the scalar graph are equal.
     pub compared: usize,
     /// Inputs set aside: the scalar graph has a value that is not finite.
@@ -241,7 +242,7 @@ impl Report {
                 (name.clone(), family)
             })
             .collect();
-        serde_json::json!({"version": 5, "graphs_translated": self.graphs_translated, "families": families})
+        serde_json::json!({"version": 6, "graphs_translated": self.graphs_translated, "families": families})
     }
 
     /// The report as lines for the log.
@@ -288,7 +289,7 @@ impl Report {
                     all.sort_unstable();
                     all[all.len() / 2]
                 };
-                let before = |i: usize| f.graphs.values().filter(|g| g.before_encode[i]).count();
+                let before = |i: usize| f.graphs.values().filter(|g| g.before_encode.is_some_and(|b| b[i])).count();
                 lines.push(format!(
                     "shader graphs: {name}: {} new graphs are equal to their scalar graph; median nodes: scalar {}, tidy {}; \
                      before the encode: albedo {}, normal {}, reflectance {}; {} read a 3-D texture; largest error {:.1e}",

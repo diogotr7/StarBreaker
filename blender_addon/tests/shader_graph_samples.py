@@ -121,6 +121,20 @@ def view_distance() -> dict[str, Any]:
     return document("view-distance", inputs, ops, {"smoothness": {"op": "fade", "output": "Far"}, "alpha": {"op": "near"}}, [region])
 
 
+def screen_position() -> dict[str, Any]:
+    """The place in the image (the ``view`` input ``screen_position``) as the albedo and the emission."""
+    inputs = [{"name": "screen_position", "class": "view", "type": "vector"}]
+    ops = [{"id": "x", "op": "separate", "args": [{"input": "screen_position"}]}]
+    return document("screen-position", inputs, ops, {"albedo": {"input": "screen_position"}, "alpha": {"op": "x", "output": "y"}})
+
+
+def unlit(outputs: dict[str, Any] | None = None) -> dict[str, Any]:
+    """A graph of the ``unlit`` lighting type: only the outputs that it has."""
+    doc = document("unlit", [], [], {})
+    doc["outputs"] = {"lighting_type": "unlit", **(outputs if outputs is not None else {"emission": [0.2, 0.4, 0.6], "alpha": 0.5})}
+    return doc
+
+
 def parallax(steps: int = 3) -> dict[str, Any]:
     """A chain of texture reads where each coordinate needs the read before it.
 
