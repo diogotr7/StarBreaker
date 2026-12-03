@@ -18,11 +18,16 @@
 //!    *specular* light, another light term is *diffuse* light. In each colour
 //!    channel, the terms of one class must have one coefficient (numeric
 //!    check on pseudo-random inputs): that is the `specular` weight and the
-//!    `albedo`.
+//!    `albedo`. A coefficient that reads the smoothness is left out: it holds
+//!    a part of the reflection model (the environment Fresnel of a light
+//!    probe, `mix(R, .., (1 - N.V)^5 / (40 - 39 s))`), which Blender's shader
+//!    has itself. A class whose coefficients all read it is refused.
 //! 3. **Behind.** The rest is light-free. Its reads of an image of
 //!    [`Roles::behind`] (the refraction read of the picture behind the
-//!    surface) are split out as for the light: their coefficient is the light
-//!    that passes through. With the blend factor of a dual-source blend
+//!    surface) are split out as for the light. Each read must give the same
+//!    colour channel of the picture; the sum of their coefficients is the
+//!    light that passes through (reads at two blur levels with weights `1 - g`
+//!    and `g` pass `1`). With the blend factor of a dual-source blend
 //!    (`colour + (1 - opacity) * behind`), the `transmission` is that
 //!    coefficient plus `1 - opacity`. The rest of the rest is the `emission`.
 //!
@@ -34,7 +39,7 @@ use serde::Deserialize;
 
 use super::surface::equal_values;
 use crate::cut;
-use crate::graph::{Graph, NodeId, ScalarOp};
+use crate::graph::{Graph, NodeId, Op, ScalarOp};
 use crate::light::LightRule;
 
 /// A rule that names a light-free value by the sources in its cone
@@ -137,18 +142,66 @@ fn one_value(g: &Graph, values: &[NodeId]) -> bool {
     values.iter().all(|&v| v == values[0] || equal_values(g, &[values[0]], &[v]))
 }
 
-/// The surface of a lit forward pass: `colour` is the lit colour of the
-/// first render target, `opacity` the blend factor of a dual-source blend
-/// (`None`: the colour hides what is behind). An error says why the shader
-/// does not fit the rules.
-pub fn lit(
+/// The light-free parts of a lit colour, on the graph of the shader: the
+/// role values, and for each colour channel the coefficients of the diffuse
+/// and of the specular light terms, and the rest. The values of a material
+/// (`crate::variant::specialize` of [`LitCut::roots`]) come before
+/// [`surface`]: an effect that the material turns off folds away there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LitCut {
+    pub normal: [NodeId; 3],
+    pub smoothness: NodeId,
+    pub reflectance: [NodeId; 3],
+    pub diffuse: [Vec<NodeId>; 3],
+    pub specular: [Vec<NodeId>; 3],
+    pub rest: [NodeId; 3],
+}
+
+impl LitCut {
+    /// All values, in a fixed order ([`LitCut::with_roots`]).
+    pub fn roots(&self) -> Vec<NodeId> {
+        let mut out = self.normal.to_vec();
+        out.push(self.smoothness);
+        out.extend(self.reflectance);
+        for c in 0..3 {
+            out.extend(&self.diffuse[c]);
+            out.extend(&self.specular[c]);
+        }
+        out.extend(self.rest);
+        out
+    }
+
+    /// The same parts, with the nodes `roots` in the order of
+    /// [`LitCut::roots`] (of another graph).
+    pub fn with_roots(&self, roots: &[NodeId]) -> Result<LitCut, String> {
+        if roots.len() != self.roots().len() {
+            return Err(format!("the cut has {} values, not {}", self.roots().len(), roots.len()));
+        }
+        let mut it = roots.iter().copied();
+        let mut take = || it.next().unwrap_or_default();
+        let normal = [take(), take(), take()];
+        let smoothness = take();
+        let reflectance = [take(), take(), take()];
+        let (mut diffuse, mut specular) = (<[Vec<NodeId>; 3]>::default(), <[Vec<NodeId>; 3]>::default());
+        for c in 0..3 {
+            diffuse[c] = self.diffuse[c].iter().map(|_| take()).collect();
+            specular[c] = self.specular[c].iter().map(|_| take()).collect();
+        }
+        let rest = [take(), take(), take()];
+        Ok(LitCut { normal, smoothness, reflectance, diffuse, specular, rest })
+    }
+}
+
+/// The cut of the lit colour `colour` (the first render target): the roles
+/// of `roles`, and the terms of the light of `light` by class. An error
+/// says why the shader does not fit the rules.
+pub fn cut(
     g: &mut Graph,
     light: &LightRule,
     witness: &BTreeMap<NodeId, NodeId>,
     roles: &Roles,
     colour: [NodeId; 3],
-    opacity: Option<[NodeId; 3]>,
-) -> Result<LitSurface, String> {
+) -> Result<LitCut, String> {
     let lit = cut::lit_mask(g, light);
     let boundary = cut::boundary(g, &lit, witness, &colour);
     let normal = role(g, witness, &boundary, &roles.normal).ok_or("no boundary value fits the normal rule")?;
@@ -166,21 +219,49 @@ pub fn lit(
         }
         None => return Err("no boundary value fits the reflectance rule".into()),
     };
-
     let parts = cut::split(g, &lit, &colour);
+    let (mut diffuse, mut specular) = (<[Vec<NodeId>; 3]>::default(), <[Vec<NodeId>; 3]>::default());
+    for (c, part) in parts.iter().enumerate() {
+        let (mut model, mut found) = ([0usize; 2], [false; 2]);
+        for (&term, &coefficient) in &part.terms {
+            let class = usize::from(cut::cone(g, witness, &[term]).contains(&smoothness));
+            found[class] = true;
+            // A coefficient that reads the smoothness holds a part of the
+            // reflection model (the environment Fresnel of a light probe),
+            // not a surface value: Blender's shader has its own.
+            if g.live(&[coefficient]).contains(&smoothness) {
+                model[class] += 1;
+                continue;
+            }
+            [&mut diffuse, &mut specular][class][c].push(coefficient);
+        }
+        for (class, name) in [(0, "diffuse"), (1, "specular")] {
+            if found[class] && [&diffuse, &specular][class][c].is_empty() {
+                return Err(format!("each {name} coefficient of colour channel {c} reads the smoothness ({})", model[class]));
+            }
+        }
+    }
+    let rest = [parts[0].rest, parts[1].rest, parts[2].rest];
+    Ok(LitCut { normal, smoothness, reflectance, diffuse, specular, rest })
+}
+
+/// The surface of a lit forward pass from its cut (after the values of the
+/// material). `behind` names the images of the picture behind the surface;
+/// `opacity` is the blend factor of a dual-source blend (`None`: the colour
+/// hides what is behind).
+pub fn surface(
+    g: &mut Graph,
+    cut: &LitCut,
+    behind: &[String],
+    opacity: Option<[NodeId; 3]>,
+) -> Result<LitSurface, String> {
     let zero = g.float(0.0);
     let one = g.float(1.0);
     let (mut albedo, mut specular) = ([zero; 3], [zero; 3]);
-    for (c, part) in parts.iter().enumerate() {
-        let (mut diffuse, mut glossy) = (Vec::new(), Vec::new());
-        for (&term, &coefficient) in &part.terms {
-            if cut::cone(g, witness, &[term]).contains(&smoothness) {
-                glossy.push(coefficient);
-            } else {
-                diffuse.push(coefficient);
-            }
-        }
-        for (class, coefficients, out) in [("diffuse", &diffuse, &mut albedo), ("specular", &glossy, &mut specular)] {
+    for c in 0..3 {
+        for (class, coefficients, out) in
+            [("diffuse", &cut.diffuse[c], &mut albedo), ("specular", &cut.specular[c], &mut specular)]
+        {
             if coefficients.is_empty() {
                 continue;
             }
@@ -190,19 +271,25 @@ pub fn lit(
             out[c] = coefficients[0];
         }
     }
-
-    let behind = cut::lit_mask(g, &LightRule { sources: roles.behind.clone() });
-    let rests: Vec<NodeId> = parts.iter().map(|p| p.rest).collect();
-    let rests = cut::split(g, &behind, &rests);
+    let mask = cut::lit_mask(g, &LightRule { sources: behind.to_vec() });
+    let rests = cut::split(g, &mask, &cut.rest);
     let mut transmission = [zero; 3];
     let mut emission = [zero; 3];
     for (c, part) in rests.iter().enumerate() {
-        let coefficients: Vec<NodeId> = part.terms.values().copied().collect();
-        let through = match coefficients.first() {
-            Some(&k) if one_value(g, &coefficients) => k,
-            Some(_) => return Err(format!("the reads of the picture behind, colour channel {c}, have more than one coefficient")),
-            None => zero,
-        };
+        // Each read of the picture behind gives this channel of it. Reads
+        // at more than one blur level (the glare of `GlassPBR`) are a sum
+        // with weights: the light that passes is the sum of the weights.
+        let mut through = zero;
+        for (&term, &k) in &part.terms {
+            let node = g.node(term);
+            let read = node.args.first().map(|&r| &g.node(r).op);
+            let fits = node.op == Op::TexChannel(c as u8)
+                && matches!(read, Some(Op::Tex(r)) if behind.iter().any(|b| *b == r.image));
+            if !fits {
+                return Err(format!("colour channel {c} reads the picture behind as {:?}, not as its channel {c}", node.op));
+            }
+            through = g.op(ScalarOp::Add, &[through, k]);
+        }
         transmission[c] = match opacity {
             Some(o) => {
                 let blend = g.op(ScalarOp::Sub, &[one, o[c]]);
@@ -212,5 +299,13 @@ pub fn lit(
         };
         emission[c] = part.rest;
     }
-    Ok(LitSurface { normal, smoothness, reflectance, albedo, specular, transmission, emission })
+    Ok(LitSurface {
+        normal: cut.normal,
+        smoothness: cut.smoothness,
+        reflectance: cut.reflectance,
+        albedo,
+        specular,
+        transmission,
+        emission,
+    })
 }

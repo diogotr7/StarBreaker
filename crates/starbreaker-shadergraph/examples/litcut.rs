@@ -14,6 +14,9 @@
 //! takes the smallest one whose outputs read a source with `name` in its name.
 //! `--roles <file>` runs the role and class rules of `tidy::lit` (a JSON
 //! `Roles`) on each translated shader and counts the reasons it refuses.
+//! `--neutral <file>` (lines `name=value`) sets the leaves whose name starts
+//! with `name` to `value` before `tidy::lit::surface`, in place of the
+//! values of a material.
 //! Nothing is written to disk.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -36,6 +39,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let (mut vars, mut dump) = (false, false);
     let mut need: Vec<String> = Vec::new();
     let mut fail: Option<String> = None;
+    let mut neutral: Vec<(String, f32)> = Vec::new();
     let mut roles: Option<lit::Roles> = None;
     let mut fits = BTreeMap::<String, usize>::new();
     let mut it = rest.iter();
@@ -48,6 +52,13 @@ fn main() -> Result<(), Box<dyn Error>> {
             "--vars" => vars = true,
             "--roles" => roles = Some(serde_json::from_str(&std::fs::read_to_string(it.next().ok_or("--roles needs a file")?)?)?),
             "--dump" => dump = true,
+            "--neutral" => {
+                let text = std::fs::read_to_string(it.next().ok_or("--neutral needs a file")?)?;
+                for line in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+                    let (name, value) = line.split_once('=').ok_or("a neutral line is name=value")?;
+                    neutral.push((name.trim().to_owned(), value.trim().parse()?));
+                }
+            }
             "--fail" => fail = Some(it.next().ok_or("--fail needs a text")?.clone()),
             "--need" => need.push(it.next().ok_or("--need needs a source name")?.clone()),
             other => return Err(format!("unknown argument {other}").into()),
@@ -79,8 +90,19 @@ fn main() -> Result<(), Box<dyn Error>> {
                         Some(colour) => {
                             let opacity = target(&t, "SV_TARGET1");
                             let witness = t.witness.clone();
-                            match lit::lit(&mut t.graph, &rule, &witness, roles, colour, opacity) {
-                                Ok(_) => "fits".to_owned(),
+                            match lit::cut(&mut t.graph, &rule, &witness, roles, colour) {
+                                Ok(c) => {
+                                    let mut roots = c.roots();
+                                    roots.extend(opacity.iter().flatten());
+                                    let (mut g, fixed) = substitute(&t.graph, &roots, &neutral);
+                                    let n = c.roots().len();
+                                    let c = c.with_roots(&fixed[..n])?;
+                                    let opacity = opacity.map(|_| [fixed[n], fixed[n + 1], fixed[n + 2]]);
+                                    match lit::surface(&mut g, &c, &roles.behind, opacity) {
+                                        Ok(_) => "fits".to_owned(),
+                                        Err(e) => e,
+                                    }
+                                }
                                 Err(e) => e,
                             }
                         }
@@ -122,7 +144,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         println!("  var {name}");
     }
     if let Some((_, t)) = smallest.filter(|_| dump) {
-        print_cut(t, &rule, roles.as_ref());
+        print_cut(t, &rule, roles.as_ref(), &neutral);
     }
     Ok(())
 }
@@ -142,7 +164,7 @@ fn short(g: &starbreaker_shadergraph::graph::Graph, n: u32) -> String {
     names.into_iter().collect::<Vec<_>>().join(" ")
 }
 
-fn print_cut(mut t: starbreaker_shadergraph::Translation, rule: &LightRule, roles: Option<&lit::Roles>) {
+fn print_cut(mut t: starbreaker_shadergraph::Translation, rule: &LightRule, roles: Option<&lit::Roles>, neutral: &[(String, f32)]) {
     let colour: Vec<u32> = t.outputs.iter().find(|(k, _)| k.ends_with("SV_TARGET0")).map(|(_, v)| v[..3].to_vec()).unwrap_or_default();
     let lit = cut::lit_mask(&t.graph, rule);
     let parts = cut::split(&mut t.graph, &lit, &colour);
@@ -151,6 +173,9 @@ fn print_cut(mut t: starbreaker_shadergraph::Translation, rule: &LightRule, role
         for (&term, &coef) in &part.terms {
             let op = &t.graph.node(term).op;
             println!("   term n{term} {op:?}\n      lit <- {}\n      coef <- {}", short(&t.graph, term), short(&t.graph, coef));
+            if roles.is_some() {
+                println!("      term = {}\n      coef = {}", expr(&t.graph, term, 4), expr(&t.graph, coef, 6));
+            }
             for &a in &t.graph.node(term).args {
                 let bits = t.graph.const_bits(a).map(|b| f32::from_bits(b).to_string()).unwrap_or_default();
                 println!("      arg n{a} {:?} {bits}", t.graph.node(a).op);
@@ -165,6 +190,13 @@ fn print_cut(mut t: starbreaker_shadergraph::Translation, rule: &LightRule, role
                 let full: Vec<String> = cut::sources(&t.graph, &t.witness, b).into_iter().filter(|s| !s.starts_with("ForwardShadows")).collect();
                 println!("   n{b} {:?} <- {}\n      = {}", t.graph.node(b).op, full.join(" "), expr(&t.graph, b, 4));
             }
+        }
+        let (mut g, rest) = substitute(&t.graph, &[parts[0].rest], neutral);
+        let behind = cut::lit_mask(&g, &LightRule { sources: roles.behind.clone() });
+        let back = cut::split(&mut g, &behind, &rest).remove(0);
+        println!("== behind, colour 0: {} terms", back.terms.len());
+        for (&term, &coef) in &back.terms {
+            println!("   term n{term} = {}\n      coef <- {}\n      coef = {}", expr(&g, term, 5), short(&g, coef), expr(&g, coef, 4));
         }
         return;
     }
@@ -187,4 +219,44 @@ fn expr(g: &starbreaker_shadergraph::graph::Graph, n: u32, depth: usize) -> Stri
     }
     let args: Vec<String> = node.args.iter().map(|&a| expr(g, a, depth - 1)).collect();
     format!("{:?}({})", node.op, args.join(", "))
+}
+
+/// `roots` of `g` in a new graph, with each float leaf that `values` names
+/// (by a prefix that ends at `.`, `[` or the end) a constant.
+fn substitute(
+    g: &starbreaker_shadergraph::graph::Graph,
+    roots: &[u32],
+    values: &[(String, f32)],
+) -> (starbreaker_shadergraph::graph::Graph, Vec<u32>) {
+    use starbreaker_shadergraph::graph::Graph;
+    let fixed = |name: &str| {
+        values.iter().find_map(|(p, v)| {
+            name.strip_prefix(p.as_str()).filter(|r| r.is_empty() || r.starts_with(['.', '['])).map(|_| *v)
+        })
+    };
+    let mut out = Graph::new();
+    let mut map = std::collections::HashMap::new();
+    for n in g.live(roots) {
+        let node = g.node(n);
+        let a: Vec<u32> = node.args.iter().map(|x| map[x]).collect();
+        let new = match &node.op {
+            Op::Const(bits) => out.constant(node.kind, *bits),
+            Op::Leaf(name) => match fixed(name) {
+                Some(v) => out.float(v),
+                None => out.leaf(node.kind, name),
+            },
+            Op::Field { leaf, shift, width } => out.bit_field(leaf, *shift, *width),
+            Op::Tex(read) => {
+                let (coords, extra) = a.split_at(read.coords as usize);
+                out.tex(read.clone(), coords, extra.first().copied())
+            }
+            Op::TexChannel(c) => out.tex_channel(a[0], *c),
+            Op::Select => out.select(a[0], a[1], a[2]),
+            Op::Deriv(d) => out.deriv(*d, a[0]),
+            Op::Scalar(op) => out.op(*op, &a),
+        };
+        map.insert(n, new);
+    }
+    let r = roots.iter().map(|x| map[x]).collect();
+    (out, r)
 }
