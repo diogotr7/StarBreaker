@@ -432,8 +432,6 @@ mod tests {
         assert_eq!(g.const_bits(cut), None);
     }
 
-    /// The step of a parallax search is `direction * depth / (z * steps)`.
-    /// With a depth of 0 each step reads the texture at the same place.
     #[test]
     fn a_mix_of_a_value_with_itself_is_that_value() {
         let mut g = Graph::new();
@@ -449,6 +447,8 @@ mod tests {
         assert_ne!(g.op(ScalarOp::Mix, &[a, b, t]), a);
     }
 
+    /// The step of a parallax search is `direction * depth / (z * steps)`.
+    /// With a depth of 0 each step reads the texture at the same place.
     #[test]
     fn zero_divided_by_a_value_is_zero() {
         let mut g = Graph::new();
