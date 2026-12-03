@@ -50,6 +50,12 @@ pub struct Translation {
     /// Boolean node: true when the pixel is discarded.
     pub discard: NodeId,
     pub stats: Stats,
+    /// For a light leaf of an opaque light loop (`light.rs`): the value that
+    /// the leaf has after one translated iteration of the loop. It is not
+    /// the value of the leaf, but its cone shows what the loop reads for
+    /// each light (the normal, the smoothness): the facts that `cut.rs` needs
+    /// to name the lit terms.
+    pub witness: BTreeMap<NodeId, NodeId>,
 }
 
 impl Translation {
@@ -127,6 +133,8 @@ pub(crate) struct Translator<'m> {
     pub light: Option<LightRule>,
     /// For each node: true if it is lit ([`Translator::is_lit`]).
     pub lit: Vec<bool>,
+    /// See [`Translation::witness`].
+    pub witness: BTreeMap<NodeId, NodeId>,
 }
 
 /// Translate the entry function of `module`.
@@ -154,6 +162,7 @@ fn translate_with(module: &Module, light: Option<LightRule>) -> Result<Translati
         }).collect(),
         light,
         lit: Vec::new(),
+        witness: BTreeMap::new(),
     };
     let env: Env = Rc::new(RefCell::new(vec![None; module.bound as usize]));
     let mut start = HashMap::new();
@@ -185,7 +194,7 @@ fn translate_with(module: &Module, light: Option<LightRule>) -> Result<Translati
     let end = if returns.is_empty() { start } else { t.join(&returns) };
     let stored = module.stored_outputs();
     let outputs = stored.iter().filter_map(|id| Some((module.var_name(*id), end.get(id)?.to_vec()))).collect();
-    Ok(Translation { graph: t.g, outputs, discard, stats: t.stats })
+    Ok(Translation { graph: t.g, outputs, discard, stats: t.stats, witness: t.witness })
 }
 
 impl<'m> Translator<'m> {

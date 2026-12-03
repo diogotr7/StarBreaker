@@ -16,7 +16,9 @@
 //!
 //! - A loop whose back-edge condition is not a constant and is lit (the loop
 //!   over the lights of a screen tile): each value and each memory slot that
-//!   the loop writes is a light leaf ([`Translator::opaque_loop`]).
+//!   the loop writes is a light leaf ([`Translator::opaque_loop`]). Its value
+//!   after one iteration is kept as the leaf's witness
+//!   ([`crate::Translation::witness`]).
 //! - An instruction that the translator does not have, with a lit operand
 //!   (for example a shadow compare read of a shadow map): its result is light
 //!   leaves ([`Translator::opaque_result`]).
@@ -145,7 +147,9 @@ impl Translator<'_> {
             let v: Vec<NodeId> = (0..x.len())
                 .map(|k| {
                     let kind = self.g.node(x[k]).kind;
-                    self.g.leaf(kind, &format!("{LIGHT_PREFIX}loop%{}.%{id}.{k}", header.label))
+                    let leaf = self.g.leaf(kind, &format!("{LIGHT_PREFIX}loop%{}.%{id}.{k}", header.label));
+                    self.witness.insert(leaf, x[k]);
+                    leaf
                 })
                 .collect();
             self.set(&out, id, Val::Scalars(v.into()))?;
@@ -153,6 +157,14 @@ impl Translator<'_> {
         let m = self.m;
         for phi in &m.block_at(merge)?.phis {
             let v = self.light_leaves(phi.ty, &format!("loop%{}.%{}", header.label, phi.id))?;
+            // The witness of a phi: its first value that the iteration defines.
+            let once = phi.args.chunks(2).find_map(|c| match after.0.borrow().get(c[0] as usize) {
+                Some(Some(Val::Scalars(x))) if x.len() == v.len() => Some(x.clone()),
+                _ => None,
+            });
+            for (&leaf, &w) in v.iter().zip(once.iter().flat_map(|x| x.iter())) {
+                self.witness.insert(leaf, w);
+            }
             self.set(&out, phi.id, Val::Scalars(v.into()))?;
         }
         let mut mem = (**entry).clone();
@@ -173,7 +185,9 @@ impl Translator<'_> {
                         return s;
                     }
                     let kind = self.g.node(s).kind;
-                    self.g.leaf(kind, &format!("{LIGHT_PREFIX}loop%{}.mem%{var}.{k}", header.label))
+                    let leaf = self.g.leaf(kind, &format!("{LIGHT_PREFIX}loop%{}.mem%{var}.{k}", header.label));
+                    self.witness.insert(leaf, s);
+                    leaf
                 })
                 .collect();
             mem.insert(var, v.into());

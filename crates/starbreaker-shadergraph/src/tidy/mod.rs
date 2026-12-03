@@ -4,6 +4,8 @@
 //! person can read, and what the add-on can make from single Blender nodes:
 //!
 //! - `surface`: the surface values before the G-buffer encode ([`Surface`]).
+//! - `lit`: the surface values of a forward pass with lighting, from its lit
+//!   colour ([`lit::lit`]).
 //! - `vector`: three scalar operations that do the same to x, y and z become
 //!   one vector operation; known patterns become `dot`, `normalize`, `madd`.
 //! - `regions`: each operation goes to a named region. A region with equal
@@ -31,6 +33,7 @@ pub mod check;
 pub mod emit;
 pub mod eval;
 pub mod ir;
+pub mod lit;
 pub mod peephole;
 pub mod regions;
 pub mod surface;

@@ -19,7 +19,9 @@
 //!   the surface values after the lighting: the albedo of the diffuse light,
 //!   the weight of the specular light.
 //! - [`boundary`]: the light-free nodes that a lit node reads: the inputs of
-//!   the lighting (normal, smoothness, reflectance, view vector, flags).
+//!   the lighting (normal, smoothness, reflectance, view vector, flags). An
+//!   opaque light loop hides what it reads; the [`cone`] of a node goes
+//!   through the witness of each light leaf to show it.
 //!
 //! Which term is diffuse light and which is specular, and which boundary
 //! value is the normal, is a rule of the family (the role table of the
@@ -230,12 +232,27 @@ pub fn split(g: &mut Graph, lit: &[bool], roots: &[NodeId]) -> Vec<Linear> {
     roots.iter().map(|&r| s.split(r)).collect()
 }
 
-/// The light-free nodes that a lit node in the cone of `roots` reads, in
+/// The nodes in the cone of `roots`, through the witnesses of light leaves
+/// ([`crate::Translation::witness`]): a light leaf with a witness adds the
+/// cone of the witness. In rising order.
+pub fn cone(g: &Graph, witness: &BTreeMap<NodeId, NodeId>, roots: &[NodeId]) -> Vec<NodeId> {
+    let mut seen = vec![false; g.len()];
+    let mut stack = roots.to_vec();
+    while let Some(n) = stack.pop() {
+        if !std::mem::replace(&mut seen[n as usize], true) {
+            stack.extend(&g.node(n).args);
+            stack.extend(witness.get(&n));
+        }
+    }
+    (0..g.len() as NodeId).filter(|&n| seen[n as usize]).collect()
+}
+
+/// The light-free nodes that a lit node in the [`cone`] of `roots` reads, in
 /// rising order. Constants are not counted.
-pub fn boundary(g: &Graph, lit: &[bool], roots: &[NodeId]) -> Vec<NodeId> {
+pub fn boundary(g: &Graph, lit: &[bool], witness: &BTreeMap<NodeId, NodeId>, roots: &[NodeId]) -> Vec<NodeId> {
     let is_lit = |n: NodeId| lit.get(n as usize).copied().unwrap_or(false);
     let mut out = BTreeSet::new();
-    for n in g.live(roots) {
+    for n in cone(g, witness, roots) {
         if !is_lit(n) {
             continue;
         }
@@ -248,10 +265,10 @@ pub fn boundary(g: &Graph, lit: &[bool], roots: &[NodeId]) -> Vec<NodeId> {
     out.into_iter().collect()
 }
 
-/// The named leaves and images in the cone of `n`: a leaf by its name, a
+/// The named leaves and images in the [`cone`] of `n`: a leaf by its name, a
 /// texture read by `tex:<image>`.
-pub fn sources(g: &Graph, n: NodeId) -> BTreeSet<String> {
-    g.live(&[n])
+pub fn sources(g: &Graph, witness: &BTreeMap<NodeId, NodeId>, n: NodeId) -> BTreeSet<String> {
+    cone(g, witness, &[n])
         .into_iter()
         .filter_map(|m| match &g.node(m).op {
             Op::Leaf(name) | Op::Field { leaf: name, .. } => Some(name.clone()),
