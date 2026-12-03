@@ -507,7 +507,9 @@ has no other writer. `source.translator_version` is `tidy-2`.
 - **Proof.** The exporter computes each new graph file and its scalar graph
   on 40 pseudo-random inputs (`tidy::check`). If one value differs by more
   than 0.001 (relative), it writes no file and the material has no graph.
-  The report has the result for each file.
+  The report has the result for each file. Pixel inputs that the vertex
+  shader fills with one value (one input of the graph, for example the
+  depth written two times) get one pseudo-random value on both sides.
 - **`HardSurface` materials with no graph.** The add-on's hand-made shader
   stays for these, and the report of the export names each one:
   - Flag `TERRAIN_BLENDING` ("no vertex shader of a static mesh links to the

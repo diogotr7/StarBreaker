@@ -386,6 +386,21 @@ fn the_check_finds_a_tidy_graph_that_is_wrong() {
     assert!(!report.equal() && !report.mismatches.is_empty(), "{report:?}");
 }
 
+#[test]
+fn two_leaves_of_one_input_have_one_value_in_the_check() {
+    // Two pixel inputs that the vertex shader fills with one value (for
+    // example the depth, written two times) are one input of the graph.
+    let mut b = bindings();
+    b.leaves.insert("amount.again".into(), LeafBinding { input: "Test Amount".into(), component: None });
+    let mut g = Graph::new();
+    let [amount, again] = floats(&mut g, ["amount", "amount.again"]);
+    let smoothness = g.op(S::Sub, &[amount, again]);
+    let surface = Surface { smoothness: Some(smoothness), ..Surface::default() };
+    let out = tidy(&g, &surface, &b, &meta()).expect("the tidy pass refused the graph");
+    let report = check(&g, &surface, &b, &out, 40, 1e-4).expect("the evaluator refused the graph");
+    assert!(report.equal(), "{report:?}");
+}
+
 /// The three render targets of a shader that packs `albedo`, `normal`,
 /// `smoothness` and `reflectance`. `luma` are the weights of its reflectance encode.
 fn encode(g: &mut Graph, albedo: [NodeId; 3], normal: [NodeId; 3], smoothness: NodeId, reflectance: [NodeId; 3], luma: [f32; 3]) -> Targets {
