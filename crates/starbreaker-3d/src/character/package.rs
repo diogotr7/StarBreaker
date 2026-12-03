@@ -13,7 +13,10 @@
 //! same meshes the character GLB writes; the root carries the rig's
 //! skeleton (the scene.blend armature every skinned part binds to) and the
 //! head its blendshapes as shape keys. The head uses the `.mtl` the CHF
-//! selects (`Head Material`, resolved through DataCore).
+//! selects (`Head Material`, resolved through DataCore), with the CHF
+//! overrides merged in ([`super::material_overrides`]) under the
+//! character's own path `Characters/<name>/<file>.mtl` (the `mtl_path` of
+//! the head's customization entry).
 //!
 //! Reshaped parts are the character's own geometry, so their mesh assets
 //! live in `Characters/<name>/` ([`character_geometry_path`]). With a
@@ -33,7 +36,10 @@ use starbreaker_datacore::Database;
 use starbreaker_p4k::MappedP4k;
 use std::sync::Arc;
 
-use super::customization::{MaterialLookup, bind_item_materials, resolve_chf_materials};
+use super::customization::{
+    MaterialLookup, bind_item_materials, customizable_materials, port_material_slot, resolve_chf_materials,
+};
+use super::material_overrides::customize_material;
 use super::identity_context::HeadAssets;
 use super::items::{load_head_items, resolve_head_items};
 use super::part_source::{PartSource, geometry_path};
@@ -98,6 +104,21 @@ pub fn export_character_package(
     }
     let mut root_mesh = rig.head_mesh()?;
     let (mut root_mtl, mut root_nmc) = (rig.head_materials(), rig.head_source.nmc.clone().filter(|_| !rig.head_hidden));
+    // The CHF overrides merged into the head material, as the game draws it.
+    // The result is this character's own material: its own source path, so
+    // its sidecar does not replace the sidecar of the shared `.mtl`.
+    let head_slot = port_material_slot("head_itemport");
+    if let (Some(mtl), Some(head)) = (root_mtl.as_mut(), customization.iter_mut().find(|m| m.slot == head_slot)) {
+        let unknown = customize_material(mtl, head, customizable_materials(db).get(&head_slot));
+        if !unknown.is_empty() {
+            eprintln!("CHF head colours with no shader parameter: {unknown:?}");
+        }
+        if let Some(source) = mtl.source_path.clone() {
+            let own = character_geometry_path(name, &source);
+            mtl.source_path = Some(own.clone());
+            head.mtl_path = Some(own);
+        }
+    }
     let mut children = rig.part_payloads(name, |source| character_geometry_path(name, &source.skin_path))?;
 
     // GLB parts carry their own complete bind rig and follow the package leader.

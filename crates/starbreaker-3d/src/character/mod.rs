@@ -24,6 +24,7 @@ pub mod blendshapes;
 pub mod cdf;
 pub mod controls;
 pub mod customization;
+pub mod material_overrides;
 pub mod dna_matrix;
 pub mod expression;
 pub mod submesh;

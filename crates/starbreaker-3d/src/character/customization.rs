@@ -77,6 +77,66 @@ fn entries(table: &Value, field: &str) -> HashMap<CigGuid, String> {
         .collect()
 }
 
+/// What the game's character customizer edits on one item: the
+/// submaterials (by index) and the generation flags that it adds to them
+/// (`SCustomizableMaterialParams`).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct CustomizableMaterial {
+    pub submaterials: Vec<u32>,
+    pub additional_flags: String,
+}
+
+/// The `customizableMaterials` of the character customizer
+/// (`EntityComponentCharacterCustomizerParams` of an entity class), by CHF
+/// material slot: the slot is the CRC32 of the item's `attachmentName`
+/// ([`port_material_slot`]).
+pub fn customizable_materials(db: &Database) -> HashMap<u32, CustomizableMaterial> {
+    let mut out = HashMap::new();
+    let Some(sid) = db.struct_id("EntityClassDefinition") else { return out };
+    // `customizableMaterials` holds pointers: the path must name their type.
+    let path = match db.compile_path::<Value>(
+        sid,
+        "Components[EntityComponentCharacterCustomizerParams].customizableMaterials[SCustomizableMaterialParams]",
+    ) {
+        Ok(path) => path,
+        Err(e) => {
+            log::warn!("character customizer materials: {e:?}");
+            return out;
+        }
+    };
+    for record in db.records_of_type(sid) {
+        if !db.resolve_string2(record.name_offset).to_ascii_lowercase().contains("charactercustomizer") {
+            continue;
+        }
+        let Ok(values) = db.query::<Value>(&path, record) else { continue };
+        let items = values.iter().flat_map(|v| match v {
+            Value::Array(items) => items.iter().collect::<Vec<_>>(),
+            other => vec![other],
+        });
+        for item in items {
+            let Some(Value::String(attachment)) = object_field(item, "attachmentName") else { continue };
+            let submaterials = match object_field(item, "submaterialsToEdit") {
+                Some(Value::Array(indices)) => indices
+                    .iter()
+                    .filter_map(|i| match i {
+                        Value::Int32(i) => u32::try_from(*i).ok(),
+                        Value::UInt32(i) => Some(*i),
+                        _ => None,
+                    })
+                    .collect(),
+                _ => Vec::new(),
+            };
+            let additional_flags = match object_field(item, "additionalFlags") {
+                Some(Value::String(flags)) => (*flags).to_owned(),
+                _ => String::new(),
+            };
+            let slot = crc32fast::hash(attachment.to_lowercase().as_bytes());
+            out.entry(slot).or_insert(CustomizableMaterial { submaterials, additional_flags });
+        }
+    }
+    out
+}
+
 fn object_field<'v, 'a>(v: &'v Value<'a>, name: &str) -> Option<&'v Value<'a>> {
     match v {
         Value::Object { fields, .. } => fields.iter().find(|(k, _)| *k == name).map(|(_, v)| v),
@@ -92,7 +152,9 @@ pub struct CustomizedMaterial {
     /// Raw slot hash (see [`port_material_slot`]).
     #[serde(skip)]
     pub slot: u32,
-    /// The `.mtl` the CHF selects for this slot, when it selects one.
+    /// The `.mtl` the CHF selects for this slot, when it selects one. In a
+    /// package, the head's is the character's own merged material
+    /// (`super::package`).
     pub mtl_path: Option<String>,
     /// The item material these overrides apply to (set by [`bind_item_materials`]).
     #[serde(skip_serializing_if = "Option::is_none")]
