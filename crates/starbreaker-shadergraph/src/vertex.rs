@@ -440,19 +440,24 @@ pub fn classify(module: &Module) -> Result<Option<VertexLayout>, Error> {
                 continue;
             }
             let leaves: Vec<&str> = graph.live(&[root]).into_iter().filter_map(|n| leaf_name(graph, n)).collect();
-            // A value that is the same on all probes is a constant only if it
-            // reads no uniform: the probe gives a uniform a value that is not
-            // the material's (`MatDifColor.w * opacity` would be 0).
             let reads_uniform = leaves.iter().any(|leaf| stream_of(&streams, leaf).is_none());
-            let named = name(&values, &probes, clips.as_deref()).filter(|c| !(reads_uniform && matches!(c, Component::Constant(_))));
+            let scaled = product.and_then(|(factor, leaves, mesh)| {
+                let (attribute, component) = mesh?;
+                Some(Component::ScaledMesh { attribute, component, factor, leaves })
+            });
             // A mesh value times uniforms only if the probe gives it no name:
             // a mesh value times a uniform named `...Scale` (1 on the probe)
-            // stays that mesh value, as before.
-            let scaled = || {
-                let (factor, leaves, (attribute, component)) = product.and_then(|(f, l, m)| Some((f, l, m?)))?;
-                Some(Component::ScaledMesh { attribute, component, factor, leaves })
+            // stays that mesh value, as before. One exception: a value that is
+            // the same on all probes and reads a uniform is that product if it
+            // has the form, as the probe gives a uniform a value that is not
+            // the material's (`COLOR.w * MatDifColor.w * opacity` would be 0).
+            // Else it stays a constant (the Illum and LayerBlend_V2 vertex
+            // shaders write constants that read uniforms).
+            let named = match name(&values, &probes, clips.as_deref()) {
+                Some(Component::Constant(_)) if reads_uniform && scaled.is_some() => None,
+                other => other,
             };
-            components.push(named.or_else(scaled).unwrap_or_else(|| {
+            components.push(named.or(scaled).unwrap_or_else(|| {
                 let mut from: Vec<String> = leaves
                     .iter()
                     .map(|leaf| stream_of(&streams, leaf).map_or(*leaf, |(name, ..)| name).to_owned())

@@ -954,8 +954,10 @@ shaders (`crates/starbreaker-shadergraph/src/vertex.rs`):
    texture matrix of the material are the identity. Each output scalar that
    is equal to a probe value on all probes gets its name: a component of
    `uv`, `uv2`, `tangent`, `bitangent`, `normal`, `position`, `color` or
-   `color_alpha`. A scalar that is the same on all probes and reads no
-   uniform is a constant. A
+   `color_alpha`. A scalar that is the same on all probes is a constant,
+   except a mesh value times a product of uniforms: the probe gives each
+   uniform 0, which is not the material's value, so that scalar is the mesh
+   value times the product for the material. A
    scalar that is the length of the position is the distance from the
    camera: the `view` input `view_distance` of the graph. A scalar that is
    `0.5 * x + 0.5 * w` or `-0.5 * y + 0.5 * w` of the clip-space position
