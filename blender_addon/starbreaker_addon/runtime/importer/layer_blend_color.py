@@ -94,6 +94,7 @@ def apply_layer_blend_color(importer, nodes, submaterial, palette, wear_factor, 
         color = _color_mix(nodes, wear_factor, color, wear_color)
         specular = _color_mix(nodes, wear_factor, specular, wear_specular)
         metallic = _float_mix(nodes, wear_factor, metallic, wear_metallic)
-    for name, socket in (("Base Color", color), ("Specular Tint", specular), ("Metallic", metallic)):
-        principled.id_data.links.new(socket, principled.inputs[name])
+    # With one layer nothing is mixed: a value can be a number, not a socket.
+    for name, value in (("Base Color", color), ("Specular Tint", specular), ("Metallic", metallic)):
+        _connect(principled, principled.inputs[name], value)
     return True

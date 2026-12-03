@@ -43,6 +43,7 @@ from ..shader_graph import SURFACE_OUTPUTS, VECTOR, GraphError, GraphInput, load
 from ..shader_graph_plan import (
     PALETTE_ENTRY_CHANNELS,
     PALETTE_ENTRY_DECALS,
+    RENDER_TO_TEXTURE,
     GraphPlan,
     MaterialBinding,
     Source,
@@ -147,6 +148,9 @@ class TranslatedMixin:
                 check_binding(plan.graph, binding, _palette_parts(palette))
                 files = {}
                 for name, relative in binding.textures.items():
+                    if relative == RENDER_TO_TEXTURE:
+                        files[name] = RENDER_TO_TEXTURE  # the object's UI image, at build time
+                        continue
                     if relative == PALETTE_DECAL_TEXTURE:
                         # The image is the decal texture of the object's palette.
                         relative = palette_decal_texture(palette)
@@ -200,12 +204,25 @@ class TranslatedMixin:
         return images[key]
 
     def _build_translated_material(
-        self, material: bpy.types.Material, submaterial: SubmaterialRecord, palette: PaletteRecord | None, plan: Any
+        self,
+        material: bpy.types.Material,
+        submaterial: SubmaterialRecord,
+        palette: PaletteRecord | None,
+        plan: Any,
+        ui_image_path: str | None = None,
     ) -> bool:
         translation = self._translation_for(material.name, submaterial, palette)
         if translation is None:
             return False
         graph_plan, binding, files = translation.plan, translation.binding, translation.files
+        if RENDER_TO_TEXTURE in files.values():
+            # A screen: its render target is the UI image of this object (one material per image).
+            resolved = self.package.resolve_path(ui_image_path) if ui_image_path else None
+            if resolved is None or not resolved.is_file():
+                entry = self._translated_state()["report"][material.name]
+                entry.update(source=MATERIAL_BUILT_HAND_PORT, reason="the object has no UI image for its render target")
+                return False
+            files = {name: str(resolved) if path == RENDER_TO_TEXTURE else path for name, path in files.items()}
         graph = graph_plan.graph
         groups = self._translated_state()["groups"]
         if graph.variant_key not in groups:

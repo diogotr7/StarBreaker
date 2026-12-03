@@ -57,6 +57,9 @@ fn mesh() -> BTreeMap<String, MeshSource> {
         ("in.uv.y".to_owned(), attribute(MeshAttribute::Uv, 1)),
         ("in.col.w".to_owned(), attribute(MeshAttribute::ColorAlpha, 0)),
         ("in.dist".to_owned(), MeshSource::ViewDistance),
+        ("in.view.x".to_owned(), MeshSource::ViewTangent(0)),
+        ("in.view.z".to_owned(), MeshSource::ViewTangent(2)),
+        ("in.view.w".to_owned(), MeshSource::ViewDepth),
     ])
 }
 
@@ -172,6 +175,25 @@ fn the_distance_from_the_camera_is_the_view_input_view_distance() {
     let input = input(&b, "view_distance");
     assert_eq!((input.class, input.value_type, input.attribute), (InputClass::View, Some(ValueType::Float), None));
     assert_eq!(b.leaves["in.dist"], leaf("view_distance", None));
+    case.assert_tidy(&b);
+}
+
+#[test]
+fn the_depth_and_the_vector_to_the_camera_are_view_inputs() {
+    let mut g = Graph::new();
+    let (x, z, w) = (g.leaf(Kind::F, "in.view.x"), g.leaf(Kind::F, "in.view.z"), g.leaf(Kind::F, "in.view.w"));
+    let a = g.leaf(Kind::F, "p.a");
+    let sum = g.op(ScalarOp::Add, &[x, z]);
+    let root = g.op(ScalarOp::Mul, &[sum, w]);
+    let root = g.op(ScalarOp::Mul, &[root, a]);
+    let case = Case::new(&g, &[root]);
+    let b = case.bindings().unwrap();
+    let depth = input(&b, "view_depth");
+    assert_eq!((depth.class, depth.value_type), (InputClass::View, Some(ValueType::Float)));
+    let tangent = input(&b, "view_tangent");
+    assert_eq!((tangent.class, tangent.value_type), (InputClass::View, Some(ValueType::Vector)));
+    assert_eq!(b.leaves["in.view.w"], leaf("view_depth", None));
+    assert_eq!(b.leaves["in.view.z"], leaf("view_tangent", Some(2)));
     case.assert_tidy(&b);
 }
 

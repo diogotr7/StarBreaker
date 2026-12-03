@@ -5,6 +5,11 @@
 //! contract file. Both get their inputs from [`RandomInputs`] with the same
 //! seed. [`Report`] says where they differ.
 //!
+//! Leaves of the scalar graph that the bindings give to one input (and one
+//! component) are one value of the shader: the vertex shader fills them
+//! with the same value, for example the depth two times. The scalar graph
+//! reads them all as the leaf that the tidy graph reads.
+//!
 //! Two differences are known and are not counted:
 //!
 //! - The level of a texture read. The contract has no level (Blender selects
@@ -70,6 +75,22 @@ impl Inputs for NoLevel<'_> {
     }
 }
 
+/// Each leaf of the scalar graph as the leaf of its input that the tidy graph reads.
+struct Aliased<'a> {
+    inner: &'a mut dyn Inputs,
+    to: &'a HashMap<&'a str, &'a str>,
+}
+
+impl Inputs for Aliased<'_> {
+    fn leaf(&mut self, kind: Kind, name: &str) -> u32 {
+        self.inner.leaf(kind, self.to.get(name).copied().unwrap_or(name))
+    }
+
+    fn texture(&mut self, read: &TexRead, coords: &[f32], extra: Option<f32>) -> [f32; 4] {
+        self.inner.texture(read, coords, extra)
+    }
+}
+
 /// The inputs of the contract graph from the inputs of the scalar graph.
 struct Bound<'a> {
     inner: &'a mut dyn Inputs,
@@ -130,6 +151,16 @@ pub fn check(graph: &Graph, surface: &Surface, bindings: &Bindings, tidy: &Shade
             _ => {}
         }
     }
+    // The leaf that stands for each (input, component): the one in `leaves`.
+    let mut to = HashMap::new();
+    for &n in &live {
+        if let Op::Leaf(name) = &graph.node(n).op
+            && let Some(binding) = bindings.leaves.get(name)
+            && let Some((one, _)) = leaves[binding.input.as_str()][binding.component.unwrap_or(0).min(2) as usize]
+        {
+            to.insert(name.as_str(), one);
+        }
+    }
     let floats: Vec<NodeId> = live.iter().copied().filter(|&n| graph.node(n).kind == Kind::F).collect();
     let wanted: Vec<NodeId> = roots.iter().chain(&floats).copied().collect();
     let counted = |n: &&NodeId| !matches!(graph.node(**n).op, Op::Const(_) | Op::TexChannel(_));
@@ -143,7 +174,7 @@ pub fn check(graph: &Graph, surface: &Surface, bindings: &Bindings, tidy: &Shade
         if report.compared as u64 == trials || report.set_aside as u64 == trials * MAX_SET_ASIDE {
             break;
         }
-        let values = graph.evaluate(&wanted, &mut NoLevel(&mut RandomInputs { seed }));
+        let values = graph.evaluate(&wanted, &mut NoLevel(&mut Aliased { inner: &mut RandomInputs { seed }, to: &to }));
         let finite = values[roots.len()..].iter().all(|&v| f32::from_bits(v).is_finite());
         let want: Vec<f32> = roots
             .iter()

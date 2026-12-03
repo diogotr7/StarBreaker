@@ -55,6 +55,27 @@ pub(crate) fn tested_flags<'a>(perms: impl Iterator<Item = &'a Permutation>, fam
     perms.filter(|p| p.shader == family).fold(0, |all, p| all | p.masks.gl.unwrap_or(0))
 }
 
+/// Why no pixel shader `entry` of `family` has the generation flags `want`.
+/// Some flags take a pass out of the technique (for example the Z pass of a
+/// blended overlay): the reason names the pixel shaders that the cache has
+/// with those flags, so the report shows which pass draws the material.
+pub(crate) fn no_entry_reason<'a>(
+    perms: impl Iterator<Item = &'a Permutation>,
+    family: &str,
+    entry: &str,
+    want: u64,
+) -> String {
+    let others: BTreeSet<&str> = perms
+        .filter(|p| p.shader == family && p.stage == Stage::Pixel && p.masks.gl.unwrap_or(0) == want)
+        .map(|p| p.entry.as_str())
+        .collect();
+    let reason = format!("the shader cache has no {entry} with the flags of the material");
+    if others.is_empty() {
+        return reason;
+    }
+    format!("{reason} (with these flags the cache has only: {})", others.into_iter().collect::<Vec<_>>().join(", "))
+}
+
 /// The flags of `want` that the mask `have` does not have, in the order of
 /// `want`. `flags` gives the bit of each name.
 pub(crate) fn missing_flags(flags: &GenMask, want: &[String], have: u64) -> Vec<String> {
@@ -249,7 +270,7 @@ impl ShaderSource {
             let perm = best_permutation(self.pak.permutations().iter(), family, entry, want, want_rt)
                 .ok_or_else(|| format!("the shader cache has no {entry}"))?;
             if perm.masks.gl.unwrap_or(0) != want {
-                return Err(format!("the shader cache has no {entry} with the flags of the material"));
+                return Err(no_entry_reason(self.pak.permutations().iter(), family, entry, want));
             }
             let spirv = self.pak.read_spirv(perm).map_err(|e| format!("{}: {e}", perm.path))?;
             let hash = Sha256::digest(&spirv).iter().map(|b| format!("{b:02x}")).collect();

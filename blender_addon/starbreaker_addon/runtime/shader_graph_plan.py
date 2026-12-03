@@ -33,16 +33,20 @@ from .shader_graph import FLOAT, MATERIAL_DATA_CLASSES, OPERATIONS, VECTOR, Grap
 
 #: Field of a submaterial record that connects the material to its graph.
 SIDECAR_FIELD = "shader_graph"
+#: Value of a ``textures`` entry in place of a path: the image that the game draws on
+#: the object's screen at run time. The importer uses the object's UI image.
+RENDER_TO_TEXTURE = "$RenderToTexture"
 #: Field of a ``shader_graph`` record: the same record for the material with no parallax.
 WITHOUT_PARALLAX_FIELD = "without_parallax"
 #: Directory of the graph files, relative to the export root.
 GRAPH_DIR = "Data/ShaderGraphs"
 #: Lighting types that have an ``SB To Principled`` group.
-SUPPORTED_LIGHTING_TYPES = ("standard", "skin", "eye", "hair", "cloth")
+SUPPORTED_LIGHTING_TYPES = ("standard", "skin", "eye", "hair", "cloth", "unlit")
 #: Surface values that a lighting type cannot work without. The others have a
 #: neutral value: no emission, opaque, not discarded.
 REQUIRED_OUTPUTS = {
-    lighting_type: ("albedo", "normal", "smoothness", "reflectance") for lighting_type in SUPPORTED_LIGHTING_TYPES
+    **{lighting_type: ("albedo", "normal", "smoothness", "reflectance") for lighting_type in ("standard", "skin", "eye", "hair", "cloth")},
+    "unlit": ("emission",),
 }
 #: Palette buffer entry -> channel of the add-on's palette group.
 PALETTE_ENTRY_CHANNELS = {1: "primary", 2: "secondary", 3: "tertiary"}
@@ -51,11 +55,20 @@ PALETTE_ENTRY_DECALS = {1: "red", 2: "green", 3: "blue"}
 #: Palette part -> output of the palette group, after the channel name. Not ``decal``.
 _PALETTE_OUTPUT_SUFFIX = {"diffuse": "", "specular": " SpecColor", "gloss": " Glossiness"}
 UV_ATTRIBUTES = ("uv", "uv2")
-#: The ``view`` inputs with a defined source, both floats: the distance from
-#: the camera to the shaded point (in metres), and a random number from 0 to 1
-#: for each render sample (the value of a dither texture of the game).
+#: The ``view`` inputs with a defined source: the distance from the camera to
+#: the shaded point (a float, in metres), the depth of the point along the
+#: camera axis (a float, in metres), the vector from the point to the camera in
+#: the tangent frame (a vector: dot products with the tangent, the bitangent and
+#: the normal), the place in the image before the divide by the depth (a
+#: vector: after the divide 0..1 from the left edge, 0..1 from the top edge; 0),
+#: and a random number from 0 to 1 for each render sample (a float: the value of
+#: a dither texture of the game).
 VIEW_DISTANCE = "view_distance"
+VIEW_DEPTH = "view_depth"
+VIEW_TANGENT = "view_tangent"
+SCREEN_POSITION = "screen_position"
 VIEW_DITHER = "view_dither"
+VIEW_INPUTS = {VIEW_DISTANCE: FLOAT, VIEW_DEPTH: FLOAT, VIEW_TANGENT: VECTOR, SCREEN_POSITION: VECTOR, VIEW_DITHER: FLOAT}
 
 
 class TranslationRefused(Exception):
@@ -128,7 +141,7 @@ def check_binding(graph: ShaderGraph, binding: MaterialBinding, palette_parts: d
         if name not in graph.outputs:
             raise TranslationRefused(f"lighting type `{graph.lighting_type}` needs the output `{name}`")
     for item in graph.inputs:
-        if item.input_class == "view" and (item.name, item.value_type) not in ((VIEW_DISTANCE, FLOAT), (VIEW_DITHER, FLOAT)):
+        if item.input_class == "view" and VIEW_INPUTS.get(item.name) != item.value_type:
             raise TranslationRefused(f"view input `{item.name}` has no source in the add-on")
         if item.input_class in ("parameter", "packed_field"):
             value = binding.values.get(item.name)
