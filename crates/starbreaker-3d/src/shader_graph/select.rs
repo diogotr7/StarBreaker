@@ -45,6 +45,27 @@ pub(crate) fn best_permutation<'a>(
     })
 }
 
+/// The generation flags of `want` that are in the cache key of the pixel
+/// shader `entry`: those that a cache entry of `entry` has. The engine keeps
+/// in the key of a shader only the flags that its code uses. A flag that
+/// selects only the passes of the technique (UIMesh `%DEPTHPASS`), or that
+/// only the vertex shader uses (HologramCIG `%EQUALIZER`), is not in the key
+/// of the pixel shader. Proof: the engine's `Engine/ShaderList_Vulkan.txt`
+/// names each UIMeshPS with `%DEPTHPASS`, and each cache entry of UIMeshPS is
+/// that name without `%DEPTHPASS`, `%DISABLEDEPTHTEST` and
+/// `%SINGLE_PASS_ADDITIVE_BLENDING`.
+pub(crate) fn cache_key_flags<'a>(
+    perms: impl Iterator<Item = &'a Permutation>,
+    family: &str,
+    entry: &str,
+    want: u64,
+) -> u64 {
+    let used = perms
+        .filter(|p| p.shader == family && p.stage == Stage::Pixel && p.entry == entry)
+        .fold(0, |used, p| used | p.masks.gl.unwrap_or(0));
+    want & used
+}
+
 /// The flags of `want` that the mask `have` does not have, in the order of
 /// `want`. `flags` gives the bit of each name.
 pub(crate) fn missing_flags(flags: &GenMask, want: &[String], have: u64) -> Vec<String> {
@@ -110,7 +131,9 @@ pub(crate) struct Compiled {
     pub spirv: Vec<u8>,
     /// SHA-256 of the SPIR-V, in hex.
     pub hash: String,
-    /// The generation flags of the cache entry.
+    /// The generation flags of the material. The cache entry has only those
+    /// of them that are in its key ([`cache_key_flags`]); the vertex shader
+    /// of the material can have the others ([`ShaderSource::pixel_inputs`]).
     pub gl: u64,
     /// The runtime flags of the cache entry.
     pub rt: u64,
@@ -139,8 +162,8 @@ impl ShaderSource {
 
     /// The compiled pixel shader of `entry` for a material of `family` with
     /// these generation flags, for an object that the game draws with the
-    /// runtime flags `runtime`. The shader has exactly the generation flags.
-    /// It has the nearest runtime flags that the cache has: the cache holds
+    /// runtime flags `runtime`. The shader has exactly the generation flags
+    /// that are in its cache key ([`cache_key_flags`]). It has the nearest runtime flags that the cache has: the cache holds
     /// only the combinations that the game used. [`Compiled::missing_runtime`]
     /// names the wanted flags that it does not have.
     pub(crate) fn spirv(
@@ -166,9 +189,11 @@ impl ShaderSource {
             return known.clone();
         }
         let read = || {
-            let perm = best_permutation(self.pak.permutations().iter(), family, entry, want, want_rt)
+            let perms = self.pak.permutations();
+            let key = cache_key_flags(perms.iter(), family, entry, want);
+            let perm = best_permutation(perms.iter(), family, entry, key, want_rt)
                 .ok_or_else(|| format!("the shader cache has no {entry}"))?;
-            if perm.masks.gl.unwrap_or(0) != want {
+            if perm.masks.gl.unwrap_or(0) != key {
                 return Err(format!("the shader cache has no {entry} with the flags of the material"));
             }
             let spirv = self.pak.read_spirv(perm).map_err(|e| format!("{}: {e}", perm.path))?;

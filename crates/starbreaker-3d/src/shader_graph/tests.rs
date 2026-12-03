@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use starbreaker_shadercache::{Masks, Permutation, Stage};
 
-use super::select::{best_permutation, missing_flags, same_runtime_flags};
+use super::select::{best_permutation, cache_key_flags, missing_flags, same_runtime_flags};
 use super::values::{ParamDefaults, material_values, numbers, with_parameter};
 use crate::mtl::{MtlFile, parse_mtl};
 
@@ -131,6 +131,27 @@ fn the_shader_with_the_nearest_flags_and_no_runtime_flag_is_chosen() {
     assert_eq!(best.path, perms[3].path);
     assert!(best_permutation(perms.iter(), "Demo", "DemoForwardPS", 1, 0).is_none());
     assert!(best_permutation(perms.iter(), "Other", "DemoZPassPS", 1, 0).is_none());
+}
+
+#[test]
+fn the_cache_key_has_only_the_flags_that_the_entry_point_uses() {
+    // UIMesh: %DEPTHPASS (0b0100) selects the passes of the technique only.
+    // The engine's shader list names UIMeshPS only with it, but no cache
+    // entry of UIMeshPS has its bit: the key keeps the flags that the code
+    // of the entry point uses.
+    let perms = [
+        perm("DemoForwardPS", 0b0000, Some(0), None),
+        perm("DemoForwardPS", 0b0001, Some(0), None),
+        perm("DemoForwardPS", 0b1010, Some(0), None),
+        // Another entry point with the bit.
+        perm("DemoDepthPS", 0b0100, Some(0), None),
+    ];
+    assert_eq!(cache_key_flags(perms.iter(), "Demo", "DemoForwardPS", 0b0100), 0);
+    assert_eq!(cache_key_flags(perms.iter(), "Demo", "DemoForwardPS", 0b0101), 0b0001);
+    // A flag that a key of the entry has stays, also with no exact key.
+    assert_eq!(cache_key_flags(perms.iter(), "Demo", "DemoForwardPS", 0b0011), 0b0011);
+    assert_eq!(cache_key_flags(perms.iter(), "Demo", "DemoDepthPS", 0b0101), 0b0100);
+    assert_eq!(cache_key_flags(perms.iter(), "Other", "DemoForwardPS", 0b0101), 0);
 }
 
 #[test]

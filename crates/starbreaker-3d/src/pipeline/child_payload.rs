@@ -215,9 +215,8 @@ pub(crate) fn empty_child_mesh() -> crate::types::Mesh {
 
 pub(crate) fn normalize_decomposed_source_path(p4k: &MappedP4k, path: &str) -> String {
     let p4k_path = datacore_path_to_p4k(path);
-    p4k.entry_case_insensitive(&p4k_path)
-        .map(|entry| entry.name.replace('\\', "/"))
-        .unwrap_or_else(|| p4k_path.replace('\\', "/"))
+    let name = p4k.entry_case_insensitive(&p4k_path).map_or(p4k_path.as_str(), |entry| entry.name.as_str());
+    crate::decomposed::export_rooted_source_path(name)
 }
 
 pub(crate) fn replace_extension(path: &str, new_extension: &str) -> String {

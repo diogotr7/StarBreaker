@@ -111,8 +111,11 @@ struct EngineTexture {
 pub struct ShaderGraphs {
     source: select::ShaderSource,
     tables: Rc<Vec<Table>>,
-    /// The binding of each compiled pixel shader, by the hash of its SPIR-V.
-    mesh: HashMap<String, Result<Rc<MeshBinding>, String>>,
+    /// The binding of each compiled pixel shader, by the hash of its SPIR-V
+    /// and the generation flags of the material. One pixel shader can have
+    /// more than one vertex shader: a flag that only the vertex shader uses
+    /// is not in the key of the pixel shader.
+    mesh: HashMap<(String, u64), Result<Rc<MeshBinding>, String>>,
     /// Each compiled shader translated, by the hash of its SPIR-V and the
     /// blend of its pass (the blend decides which targets are roots).
     translated: HashMap<(String, Option<Blend>), Rc<Result<Translated, String>>>,
@@ -247,14 +250,15 @@ impl ShaderGraphs {
     /// What the inputs of the compiled pixel shader are, from the vertex
     /// shaders. A pixel shader whose vertex shaders do not agree has none.
     fn mesh_binding(&mut self, table: usize, compiled: &select::Compiled) -> Result<Rc<MeshBinding>, String> {
-        if let Some(known) = self.mesh.get(&compiled.hash) {
+        let key = (compiled.hash.clone(), compiled.gl);
+        if let Some(known) = self.mesh.get(&key) {
             return known.clone();
         }
         let start = std::time::Instant::now();
         let table = &self.tables[table];
         let binding = self.source.pixel_inputs(&table.family, compiled).map(|inputs| Rc::new(table.pixel_sources(&inputs)));
         self.vertex_elapsed += start.elapsed();
-        self.mesh.insert(compiled.hash.clone(), binding.clone());
+        self.mesh.insert(key, binding.clone());
         binding
     }
 

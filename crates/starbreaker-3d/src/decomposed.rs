@@ -4279,14 +4279,24 @@ fn insert_stem_suffix(path: &str, suffix: &str) -> String {
     format!("{dir}{stem}{suffix}{ext}")
 }
 
+/// The path of a P4k entry in the export: with `/`, and under `Data/`. An
+/// engine asset (`Engine\EngineAssets\...`) keeps its game path under
+/// `Data/`, as the engine textures of the shader graphs do.
+/// [`crate::pipeline::datacore_path_to_p4k`] reads the path back.
+pub(crate) fn export_rooted_source_path(p4k_path: &str) -> String {
+    let path = p4k_path.replace('\\', "/");
+    let under_data = path.get(..5).is_some_and(|head| head.eq_ignore_ascii_case("Data/"));
+    if under_data { path } else { format!("Data/{path}") }
+}
+
 fn normalize_requested_source_path(path: &str) -> String {
-    crate::pipeline::datacore_path_to_p4k(path).replace('\\', "/")
+    export_rooted_source_path(&crate::pipeline::datacore_path_to_p4k(path))
 }
 
 pub(crate) fn normalize_source_path(p4k: &MappedP4k, path: &str) -> String {
     let p4k_path = crate::pipeline::datacore_path_to_p4k(path);
     p4k.entry_case_insensitive(&p4k_path)
-        .map(|entry| entry.name.replace('\\', "/"))
+        .map(|entry| export_rooted_source_path(&entry.name))
         .unwrap_or_else(|| normalize_requested_source_path(path))
 }
 
@@ -6383,6 +6393,33 @@ mod tests {
         assert_eq!(
             normalize_requested_source_path("Data\\Objects\\Ships\\Test\\hull_diff.dds"),
             "Data/Objects/Ships/Test/hull_diff.dds"
+        );
+    }
+
+    #[test]
+    fn an_engine_texture_exports_under_data() {
+        // The export writes all assets under Data/. An engine texture keeps
+        // its game path under it, as the shader graph engine textures do.
+        assert_eq!(
+            normalize_requested_source_path("Data/engineassets/textures/perlinnoise2d.dds"),
+            "Data/Engine/engineassets/textures/perlinnoise2d.dds"
+        );
+        assert_eq!(
+            export_rooted_source_path("Engine\\EngineAssets\\Textures\\perlinNoise2d.dds"),
+            "Data/Engine/EngineAssets/Textures/perlinNoise2d.dds"
+        );
+        assert_eq!(
+            export_rooted_source_path("Data\\Objects\\Ships\\Test\\hull_diff.dds"),
+            "Data/Objects/Ships/Test/hull_diff.dds"
+        );
+        assert_eq!(
+            texture_relative_path_from_normalized(
+                &normalize_requested_source_path("engineassets/textures/perlinnoise2d.dds"),
+                TextureFlavor::Generic,
+                0,
+                TextureContainer::Png
+            ),
+            "Data/Engine/engineassets/textures/perlinnoise2d_TEX0.png"
         );
     }
 
