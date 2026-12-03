@@ -43,7 +43,7 @@ use starbreaker_shadergraph::binding::{Blend, MeshSource, Table, TableBinding, t
 use starbreaker_shadergraph::graph::{Graph, NodeId, Op};
 use starbreaker_shadergraph::reads::{Channel, TextureInput, plain_reads};
 use starbreaker_shadergraph::tidy::check::check;
-use starbreaker_shadergraph::tidy::surface::{Form, Targets, lighting_models, standard, unlit};
+use starbreaker_shadergraph::tidy::surface::{Form, Targets, blended, lighting_models, standard, unlit};
 use starbreaker_shadergraph::tidy::{Meta, TRANSLATOR_VERSION, tidy};
 use starbreaker_shadergraph::variant::{VARIANT_VERSION, Variant, specialize};
 use starbreaker_shadergraph::{CONTRACT_VERSION, Encoding, InputClass, LightingType, Module, OpKind, Source, translate};
@@ -296,6 +296,7 @@ impl ShaderGraphs {
         mesh: &MeshBinding,
         has_palette: bool,
         constant_textures: BTreeMap<String, [f32; 4]>,
+        texture_sizes: BTreeMap<String, (u32, u32)>,
     ) -> Result<Variant, String> {
         let translated = self
             .translated
@@ -306,6 +307,7 @@ impl ShaderGraphs {
         let mut values = values::material_values(sub, &self.source, has_palette);
         values.mesh = mesh.clone();
         values.constant_textures = constant_textures;
+        values.texture_sizes = texture_sizes;
         let binding = TableBinding::new(&self.tables[table], &values);
         specialize(&translated.graph, &translated.roots, &binding).map_err(|e| e.to_string())
     }
@@ -313,17 +315,35 @@ impl ShaderGraphs {
     /// The variant of `sub`, or the reason why it has none.
     /// `has_palette`: the object has a tint palette.
     /// `constant_textures`: textures that are a constant for this material.
+    /// `texture_sizes`: the size of level 0 of the file of each texture
+    /// ([`ShaderGraphs::material_texture_sizes`]).
     pub fn variant(
         &mut self,
         sub: &SubMaterial,
         has_palette: bool,
         constant_textures: BTreeMap<String, [f32; 4]>,
+        texture_sizes: BTreeMap<String, (u32, u32)>,
     ) -> Result<MaterialVariant, String> {
         let table = self.table(&sub.shader)?;
         let (compiled, blend) = self.spirv(table, sub)?;
         let mesh = self.mesh_binding(table, &compiled)?;
-        let variant = self.specialized(table, sub, &compiled, blend, &mesh, has_palette, constant_textures)?;
+        let variant = self.specialized(table, sub, &compiled, blend, &mesh, has_palette, constant_textures, texture_sizes)?;
         Ok(MaterialVariant { variant, spirv_hash: compiled.hash.clone(), family: sub.shader.clone() })
+    }
+
+    /// The size of level 0 of the file of each texture of the material
+    /// itself (not of its layers), by shader texture name. For a survey that
+    /// has the material file and no export record.
+    pub fn material_texture_sizes(&mut self, p4k: &MappedP4k, sub: &SubMaterial) -> BTreeMap<String, (u32, u32)> {
+        let Ok(table) = self.table(&sub.shader) else { return BTreeMap::new() };
+        let slots: Vec<serde_json::Value> = sub
+            .texture_slots
+            .iter()
+            .map(|s| serde_json::json!({"slot": s.slot, "is_virtual": s.is_virtual, "source_path": s.path, "export_path": s.path}))
+            .collect();
+        let record = serde_json::json!({ "texture_slots": slots });
+        let tables = self.tables.clone();
+        material_textures(&tables[table], &record, &mut |source| self.format(p4k, source)).sizes
     }
 
     /// True if the file is there: written by this export, or by an earlier
@@ -342,7 +362,8 @@ impl ShaderGraphs {
             let entry = p4k.entry_case_insensitive(&datacore_path_to_p4k(&dds))?;
             let header = DdsFile::headers_only(&p4k.read(entry).ok()?).ok()?;
             let format = resolve_format(&header.header.pixel_format, header.dxt10_header.as_ref()).ok();
-            Some(DdsInfo { srgb: header.is_srgb(), signed: format == Some(DxgiFormat::BC5Snorm) })
+            let size = (header.header.width, header.header.height);
+            Some(DdsInfo { srgb: header.is_srgb(), signed: format == Some(DxgiFormat::BC5Snorm), size })
         };
         let info = read();
         self.formats.insert(source.to_owned(), info);
@@ -429,7 +450,7 @@ impl ShaderGraphs {
         // The record is for all objects that use the material file. An object
         // with no palette is the add-on's case: it has no value for the
         // palette inputs and uses its hand-made shader.
-        let mut variant = self.specialized(table, sub, compiled, blend, mesh, true, textures.constants.clone())?;
+        let mut variant = self.specialized(table, sub, compiled, blend, mesh, true, textures.constants.clone(), textures.sizes.clone())?;
         // The textures with no file that the shader reads: the graph has the
         // assumed value of the binding table for each.
         let assumed: Vec<String> =
@@ -442,30 +463,46 @@ impl ShaderGraphs {
             }
             None => {
                 let targets = Targets::from_roots(&variant.roots).map_err(|e| e.to_string())?;
-                // The shader can select the lighting model for each pixel. All the
-                // models that it can write must have one lighting type.
-                let models =
-                    lighting_models(&variant.graph, targets.normal[3]).ok_or("the lighting model is not a constant")?;
-                let mut types = Vec::new();
-                for model in &models {
-                    let lighting = table.lighting_models.get(&model.to_string());
-                    types.push(*lighting.ok_or_else(|| format!("lighting model {model} has no lighting type"))?);
-                }
-                types.dedup();
-                let [lighting_type] = types[..] else {
-                    return Err(format!("the lighting models {models:?} have more than one lighting type"));
+                // A decal that the game blends onto the surface below writes no
+                // lighting model: it is lit as the surface of lighting model 0.
+                let decal_blend =
+                    table.alpha_blend_flag.as_deref().is_some_and(|flag| self.source.has_runtime_flag(compiled, flag));
+                let lighting_type = if decal_blend {
+                    *table.lighting_models.get("0").ok_or("lighting model 0 has no lighting type")?
+                } else {
+                    // The shader can select the lighting model for each pixel. All the
+                    // models that it can write must have one lighting type.
+                    let models = lighting_models(&variant.graph, targets.normal[3])
+                        .ok_or("the lighting model is not a constant")?;
+                    let mut types = Vec::new();
+                    for model in &models {
+                        let lighting = table.lighting_models.get(&model.to_string());
+                        types.push(*lighting.ok_or_else(|| format!("lighting model {model} has no lighting type"))?);
+                    }
+                    types.dedup();
+                    let [lighting_type] = types[..] else {
+                        return Err(format!("the lighting models {models:?} have more than one lighting type"));
+                    };
+                    lighting_type
                 };
                 // The surface values before the G-buffer encode, where that is proven.
-                let (surface, forms) = standard(&mut variant.graph, &targets);
+                let (surface, forms) = if decal_blend {
+                    blended(&mut variant.graph, &targets)?
+                } else {
+                    standard(&mut variant.graph, &targets).map_err(|e| e.to_string())?
+                };
                 (lighting_type, surface, Some(forms))
             }
         };
 
-        // The textures that the graph reads.
+        // The textures that the graph reads. A dither texture has no file:
+        // its read becomes the `view` input `view_dither` (`plain_reads`).
         let mut read: BTreeSet<String> = BTreeSet::new();
         for n in variant.graph.live(&surface.roots()) {
             if let Op::Tex(tex) = &variant.graph.node(n).op {
-                read.insert(tex.image.clone());
+                if !table.dither_textures.contains_key(&tex.image) {
+                    read.insert(tex.image.clone());
+                }
             }
         }
         let engine: Vec<(String, String)> = read
@@ -490,7 +527,8 @@ impl ShaderGraphs {
         }
         textures.inputs.retain(|image, _| read.contains(image));
         // Each read as plain 2-D reads of the exported image, then the inputs.
-        let (graph, roots) = plain_reads(&variant.graph, &surface.roots(), &textures.inputs, &table.clamp_samplers)
+        let dither: Vec<String> = table.dither_textures.keys().cloned().collect();
+        let (graph, roots) = plain_reads(&variant.graph, &surface.roots(), &textures.inputs, &table.clamp_samplers, &dither)
             .map_err(|e| e.to_string())?;
         let surface = surface.with_roots(&roots).map_err(|e| e.to_string())?;
         let sources =

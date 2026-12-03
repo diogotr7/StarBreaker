@@ -9,7 +9,7 @@
 use std::collections::BTreeMap;
 
 use starbreaker_shadergraph::graph::{Graph, Inputs, Kind, NodeId, Op, ScalarOp, TexMode, TexRead};
-use starbreaker_shadergraph::reads::{Channel, TextureInput, plain_reads};
+use starbreaker_shadergraph::reads::{Channel, TextureInput, VIEW_DITHER, plain_reads};
 use starbreaker_shadergraph::{Encoding, Error, InputClass};
 
 const IMAGE: [Channel; 4] = [Channel::Color(0), Channel::Color(1), Channel::Color(2), Channel::Alpha];
@@ -147,7 +147,7 @@ struct Case {
 
 impl Case {
     fn plain(&self) -> Result<(Graph, Vec<NodeId>), Error> {
-        plain_reads(&self.g, &self.roots, &self.textures, &[CLAMP.to_owned()])
+        plain_reads(&self.g, &self.roots, &self.textures, &[CLAMP.to_owned()], &[])
     }
 
     /// The roots before and after the pass, and the 2-D reads after it.
@@ -286,7 +286,7 @@ fn what_is_no_texture_read_is_the_same_graph() {
     let test = g.op(ScalarOp::FGt, &[sum, a]);
     let whole = g.op(ScalarOp::U2F, &[b]);
     let picked = g.select(test, sum, whole);
-    let (new, roots) = plain_reads(&g, &[picked, test], &BTreeMap::new(), &[]).unwrap();
+    let (new, roots) = plain_reads(&g, &[picked, test], &BTreeMap::new(), &[], &[]).unwrap();
     assert_eq!(new.live(&roots).len(), g.live(&[picked, test]).len());
     struct Values;
     impl Inputs for Values {
@@ -298,4 +298,40 @@ fn what_is_no_texture_read_is_the_same_graph() {
         }
     }
     assert_eq!(new.evaluate(&roots, &mut Values), g.evaluate(&[picked, test], &mut Values));
+}
+
+/// A texel fetch of a dither texture is the view value `view_dither`: one
+/// random number from 0 to 1 for each pixel. Its coordinates (the pixel and
+/// the frame) do not matter then, so they are not in the new graph.
+#[test]
+fn a_fetch_of_a_dither_texture_is_the_view_value_view_dither() {
+    let mut g = Graph::new();
+    let (x, frame, alpha) = (g.leaf(Kind::I, "pixel.x"), g.leaf(Kind::I, "frame"), g.leaf(Kind::F, "alpha"));
+    let fetch = TexRead { mode: TexMode::Fetch, ..read("Dither", "", 3) };
+    let tex = g.tex(fetch, &[x, x, frame], None);
+    let (r, a) = (g.tex_channel(tex, 0), g.tex_channel(tex, 3));
+    let test = g.op(ScalarOp::FLe, &[alpha, r]);
+    let (new, roots) = plain_reads(&g, &[test, a], &BTreeMap::new(), &[], &["Dither".to_owned()]).unwrap();
+
+    let mut leaves: Vec<String> = new
+        .live(&roots)
+        .into_iter()
+        .filter_map(|n| match &new.node(n).op {
+            Op::Leaf(name) => Some(name.clone()),
+            Op::Tex(_) => panic!("a dither fetch is no texture read"),
+            _ => None,
+        })
+        .collect();
+    leaves.sort();
+    assert_eq!(leaves, ["alpha", VIEW_DITHER]);
+    // A texture of one float: alpha 1.
+    assert_eq!(new.const_bits(roots[1]), Some(1.0f32.to_bits()));
+    // Another texture with a texel fetch is still refused.
+    let fetch = TexRead { mode: TexMode::Fetch, ..read("Lut", "", 2) };
+    let mut g = Graph::new();
+    let u = g.leaf(Kind::I, "u");
+    let tex = g.tex(fetch, &[u, u], None);
+    let root = g.tex_channel(tex, 0);
+    let refused = plain_reads(&g, &[root], &BTreeMap::new(), &[], &["Dither".to_owned()]).unwrap_err();
+    assert_eq!(refused, Error::Unsupported("texture Lut is read by a texel fetch".into()));
 }

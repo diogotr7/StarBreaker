@@ -57,7 +57,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut reasons: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut census: BTreeMap<String, usize> = BTreeMap::new();
     for (index, sub) in mtl.materials.iter().enumerate() {
-        let v = match graphs.variant(sub, true, BTreeMap::new()) {
+        let sizes = graphs.material_texture_sizes(&p4k, sub);
+        let v = match graphs.variant(sub, true, BTreeMap::new(), sizes) {
             Ok(v) => v,
             Err(why) => {
                 reasons.entry(why).or_default().push(format!("{index} {}", sub.name));

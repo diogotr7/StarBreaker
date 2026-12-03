@@ -3,9 +3,12 @@
 One small hand-made group for each lighting type of the shader graph contract
 (``docs/shader-graph-contract.md``, "Surface outputs"). Blender lights the
 surface: this group is the add-on's choice of how the game's surface values
-go into the Principled BSDF (``standard``) or are added to the picture
-(``unlit``: an Emission shader and a Transparent BSDF, no lighting; the picture
-is ``emission + (1 - alpha) * behind``, and a discarded pixel adds and hides nothing).
+go into the Principled BSDF or are added to the picture. Types: ``standard``,
+``hair`` (the standard content), ``skin`` and ``eye`` (the standard content plus
+random-walk subsurface; the game lights the eye with its skin lighting model), and
+``unlit`` (an Emission shader and a Transparent BSDF, no lighting; the picture is
+``emission + (1 - alpha) * behind``, and a discarded pixel adds and hides nothing).
+Each type has its builder in ``_BUILDERS``.
 
 Inputs: the surface values, by name (``TO_PRINCIPLED_INPUTS``). A value that a
 graph does not give keeps its neutral default: no emission, opaque, drawn.
@@ -17,15 +20,30 @@ from typing import Any, Callable
 
 import bpy
 
-from ..constants import TO_PRINCIPLED_F0_MAX, TO_PRINCIPLED_F0_MIN
+from ..constants import (
+    SKIN_SUBSURFACE_METHOD,
+    SKIN_SUBSURFACE_RADIUS,
+    SKIN_SUBSURFACE_SCALE,
+    SKIN_SUBSURFACE_WEIGHT,
+    TO_PRINCIPLED_F0_MAX,
+    TO_PRINCIPLED_F0_MIN,
+)
 from ..node_utils import _input_socket
 from ..shader_graph import SURFACE_OUTPUTS
 from .graph_emit import PROP_EMITTER_VERSION, SOCKET_TYPES
 from .graph_layout import arrange
 
+#: Bumped when the content of a group that exists changes. Adding a type needs no bump (it has no
+#: tree yet) and the standard content is the same, so version 1 trees stay valid.
 TO_PRINCIPLED_VERSION = 1
 TO_PRINCIPLED_UNLIT_VERSION = 1
-_VERSIONS = {"standard": TO_PRINCIPLED_VERSION, "unlit": TO_PRINCIPLED_UNLIT_VERSION}
+_VERSIONS = {
+    "standard": TO_PRINCIPLED_VERSION,
+    "hair": TO_PRINCIPLED_VERSION,
+    "skin": TO_PRINCIPLED_VERSION,
+    "eye": TO_PRINCIPLED_VERSION,
+    "unlit": TO_PRINCIPLED_UNLIT_VERSION,
+}
 #: Surface output -> input socket of the group, in socket order.
 TO_PRINCIPLED_INPUTS = {name: name.title() for name in SURFACE_OUTPUTS}
 _NEUTRAL = {"alpha": 1.0, "discard": 0.0}
@@ -82,7 +100,20 @@ def _unlit(nodes: Any, links: Any, value: dict[str, Any], math: Callable[..., An
     return both.outputs[0]
 
 
-_BUILDERS = {"standard": _standard, "unlit": _unlit}
+def _subsurface(nodes: Any, links: Any, value: dict[str, Any], math: Callable[..., Any]) -> Any:
+    """Skin and eye: the standard content plus random-walk subsurface, with the settings of the
+    hand-made skin shader."""
+    shader = _standard(nodes, links, value, math)
+    principled = shader.node
+    _input_socket(principled, "Subsurface Weight", "Subsurface").default_value = SKIN_SUBSURFACE_WEIGHT
+    principled.subsurface_method = SKIN_SUBSURFACE_METHOD
+    _input_socket(principled, "Subsurface Radius").default_value = SKIN_SUBSURFACE_RADIUS
+    _input_socket(principled, "Subsurface Scale").default_value = SKIN_SUBSURFACE_SCALE
+    return shader
+
+
+#: Lighting type -> the builder of its group content; it returns the shader output.
+_BUILDERS = {"standard": _standard, "hair": _standard, "skin": _subsurface, "eye": _subsurface, "unlit": _unlit}
 
 
 def to_principled_name(lighting_type: str) -> str:
@@ -90,7 +121,7 @@ def to_principled_name(lighting_type: str) -> str:
 
 
 def ensure_to_principled_group(lighting_type: str) -> Any:
-    if lighting_type not in _VERSIONS:
+    if lighting_type not in _BUILDERS:
         raise KeyError(f"lighting type {lighting_type!r} has no SB To Principled group")
     name = to_principled_name(lighting_type)
     tree = bpy.data.node_groups.get(name)

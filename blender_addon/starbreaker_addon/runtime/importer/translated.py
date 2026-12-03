@@ -26,7 +26,7 @@ from typing import Any
 import bpy
 
 from ...manifest import PaletteRecord, SubmaterialRecord
-from ...palette import palette_decal_color, palette_finish_glossiness_factor, palette_finish_specular
+from ...palette import palette_decal_color, palette_decal_texture, palette_finish_glossiness_factor, palette_finish_specular
 from ..constants import (
     MATERIAL_BUILT_HAND_PORT,
     MATERIAL_BUILT_TRANSLATED,
@@ -63,6 +63,9 @@ from .to_principled import TO_PRINCIPLED_INPUTS, ensure_to_principled_group
 #: uses the same name, and the add-on controls it after import with the scene's wear slider.
 INSTANCE_WEAR_INPUT = "Instance Wear"
 NO_GRAPH_REASON = "the package has no graph for this material"
+#: The path of a texture whose image is the decal texture of the object's palette
+#: (``docs/shader-graph-contract.md``, the material record).
+PALETTE_DECAL_TEXTURE = "$TintPaletteDecal"
 
 
 def _palette_parts(palette: PaletteRecord | None) -> dict[str, set[str]] | None:
@@ -148,6 +151,11 @@ class TranslatedMixin:
                     if relative == RENDER_TO_TEXTURE:
                         files[name] = RENDER_TO_TEXTURE  # the object's UI image, at build time
                         continue
+                    if relative == PALETTE_DECAL_TEXTURE:
+                        # The image is the decal texture of the object's palette.
+                        relative = palette_decal_texture(palette)
+                        if not relative:
+                            raise TranslationRefused("the palette has no decal texture")
                     # Many materials name the same file: one look at the disk for each.
                     if relative not in state["files"]:
                         resolved = self.package.resolve_path(relative)

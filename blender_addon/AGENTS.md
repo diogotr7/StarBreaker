@@ -20,6 +20,8 @@ prefer a one-liner or a compact code block over prose.
 - `tests/test_translated_blender.py`, `test_palette_group_blender.py` and `test_wear_input_group.py` run headless Blender when
   `BLENDER_BIN` names it (the first also finds `blender` on `PATH`). Clear `__pycache__` after
   an edit made in the same second as a test run: Python keeps the old bytecode.
+- A test that reads a node value from a tiny Cycles render must set `scene.cycles.use_denoising = False`
+  and fill the view with the plane: the denoiser changes the values of a flat 4x4 image.
 - `tests/test_translated_export.py` does the check of `test_translated_blender.py` with the graphs of a
   real export. It runs only when `STARBREAKER_SHADER_GRAPH_EXPORT` names the root of an export made
   with `--shader-graphs` (game data: never in the repository). `translated_export_probe.py` takes
@@ -95,7 +97,9 @@ graph of a material with parallax: off uses its `without_parallax` record,
 a smaller graph. A material records its graph (`starbreaker_translated_variant`);
 a material refresh builds it again when the setting selects the other graph.
 The engine glow control writes the graph input `Emission Strength` (linear
-glow). A glow copy of a material follows the build of that material.
+glow). The shared glow control writes `Glow + strength` into a hand-port
+group and `400 * (Glow + strength)^2` (linear glow) into a translated one.
+A glow copy of a material follows the build of that material.
 `HairMixin` (`importer/hair.py`) builds `HairPBR` caps and fibres (params,
 incl. CHF dye bound via `applies_to`, in `runtime/hair_utils.py`). Shared node
 math for both builders lives in `importer/node_math.py` (`NodeMath`).

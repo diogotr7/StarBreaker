@@ -11,8 +11,8 @@ conventions and Blender's: the mesh attributes, the distance from the camera
 (the ``view`` input ``view_distance``), the depth along the camera axis
 (``view_depth``), the vector to the camera in the tangent frame (``view_tangent``),
 the place in the image (``screen_position``: the Window coordinate with the V
-flip, times the depth), the V flip of a texture coordinate, and the decode of a
-``signed`` texture.
+flip, times the depth), the random number of a pixel (``view_dither``), the V
+flip of a texture coordinate, and the decode of a ``signed`` texture.
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ from typing import Any, Callable
 import bpy
 
 from ..shader_graph import FLOAT, VECTOR, GraphInput, Op, Ref, Region, ShaderGraph
-from ..shader_graph_plan import SCREEN_POSITION, UV_ATTRIBUTES, VIEW_DEPTH, VIEW_DISTANCE, VIEW_TANGENT, GraphPlan, Stage
+from ..shader_graph_plan import SCREEN_POSITION, UV_ATTRIBUTES, VIEW_DEPTH, VIEW_DISTANCE, VIEW_DITHER, VIEW_TANGENT, GraphPlan, Stage
 from .graph_layout import arrange
 
 #: A change to the nodes that this module makes for the same graph gets a new
@@ -307,6 +307,14 @@ class _Body:
             if key not in self.attributes:
                 self.attributes[key] = self._view(source.name)
             return self.attributes[key]
+        if source.input_class == "view" and source.name == VIEW_DITHER:
+            # The position of the shaded point changes with each render sample in a pixel, and
+            # White Noise hashes it: each sample gets a new random number from 0 to 1, so the
+            # average coverage is the game's.
+            if "dither" not in self.shared:
+                noise = self.once("dither", "ShaderNodeTexWhiteNoise", noise_dimensions="3D")
+                self.link(self.once("geometry", "ShaderNodeNewGeometry").outputs["Position"], noise.inputs["Vector"])
+            return self.shared["dither"].outputs["Value"]
         if source.attribute is None:
             raise KeyError(f"input {source.name!r} has no source in a node group")
         return self.mesh_attribute(source.attribute)

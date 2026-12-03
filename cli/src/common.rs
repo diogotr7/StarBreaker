@@ -95,11 +95,25 @@ pub struct ExportOpts {
     /// Decomposed exports: write textures as the game's DDS blocks (TextureContainer::Dds) instead of PNG.
     #[arg(long)]
     pub dds: bool,
+    #[command(flatten)]
+    pub shader_graphs: ShaderGraphArgs,
+}
+
+/// The `--shader-graphs` option of the commands that write a decomposed export.
+#[derive(clap::Args, Debug, Clone, Copy, Default)]
+pub struct ShaderGraphArgs {
     /// Decomposed exports: translate the compiled shader of each material to a shader graph
     /// (Data/ShaderGraphs/, and `shader_graph` in the material sidecars). The package gets
     /// the report shader_graphs.json.
-    #[arg(long)]
-    pub shader_graphs: bool,
+    #[arg(long = "shader-graphs")]
+    pub enabled: bool,
+}
+
+impl ShaderGraphArgs {
+    /// The export option: the translation, with its defaults, when asked for.
+    pub fn options(self) -> Option<starbreaker_3d::shader_graph::ShaderGraphOptions> {
+        self.enabled.then(starbreaker_3d::shader_graph::ShaderGraphOptions::default)
+    }
 }
 
 #[derive(clap::ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
@@ -150,7 +164,7 @@ impl From<&ExportOpts> for starbreaker_3d::ExportOptions {
             texture_container: if opts.dds { starbreaker_3d::TextureContainer::Dds } else { starbreaker_3d::TextureContainer::Png },
             include_physics: false,
             stream_output_root: None,
-            shader_graphs: opts.shader_graphs.then(starbreaker_3d::shader_graph::ShaderGraphOptions::default),
+            shader_graphs: opts.shader_graphs.options(),
         }
     }
 }
@@ -191,6 +205,9 @@ mod tests {
         assert_eq!(starbreaker_3d::ExportOptions::from(&glb.opts).format,
             starbreaker_3d::ExportFormat::Glb);
         assert!(Args::try_parse_from(["test", "--format", "invalid"]).is_err());
+        assert!(starbreaker_3d::ExportOptions::from(&default.opts).shader_graphs.is_none());
+        let graphs = Args::try_parse_from(["test", "--shader-graphs"]).unwrap();
+        assert!(starbreaker_3d::ExportOptions::from(&graphs.opts).shader_graphs.is_some());
     }
 
     // Typical P4k entry paths (backslash-separated, rooted at Data\).

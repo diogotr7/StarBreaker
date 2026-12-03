@@ -1364,6 +1364,49 @@ class PackageOpsTests(unittest.TestCase):
         )
         self.assertAlmostEqual(float(package_root.get("starbreaker_shared_glow_strength")), 2.0)
 
+    def test_shared_glow_writes_the_linear_glow_into_a_translated_decal(self) -> None:
+        # A translated graph's `Emission Strength` is the shader's linear glow, 400 * Glow * Glow
+        # (docs/decomposed-export-contract.md); the hand port's input is the Glow attribute.
+        package_root = FakeObject("Root", starbreaker_package_root=True)
+        material = FakeMaterial("test:Decal_Glow#translated", starbreaker_material_source="translated")
+        material.node_tree = FakeNodeTree(400.0 * 0.16 * 0.16)
+        mesh = FakeObject("mesh", starbreaker_material_sidecar="Data/Objects/Ships/Test/root.materials.json")
+        mesh.type = "MESH"
+        mesh.parent = package_root
+        mesh.material_slots = [FakeSlot(material)]
+        package_root.children.append(mesh)
+        sidecar = types.SimpleNamespace(
+            submaterials=[
+                types.SimpleNamespace(
+                    index=32,
+                    submaterial_name="Decal_Glow",
+                    blender_material_name="test:Decal_Glow",
+                    shader_family="MeshDecal",
+                    decoded_feature_flags=types.SimpleNamespace(
+                        has_parallax_occlusion_mapping=False, has_stencil_map=False
+                    ),
+                    texture_slots=[
+                        types.SimpleNamespace(slot="TexSlot1", export_path="Data/Textures/Ships/Test/Glows/glow_diff.png")
+                    ],
+                    raw={"authored_attributes": [{"name": "Glow", "value": "0.16"}]},
+                ),
+            ]
+        )
+        package = types.SimpleNamespace(load_material_sidecar=lambda _path: sidecar)
+        original_load = self.package_ops._load_package_from_root
+        try:
+            self.package_ops._load_package_from_root = lambda _root: package
+            updated = self.package_ops.apply_shared_glow_to_package_root(package_root, 2.0)
+        finally:
+            self.package_ops._load_package_from_root = original_load
+
+        self.assertEqual(updated, 1)
+        self.assertAlmostEqual(
+            mesh.material_slots[0].material.node_tree.nodes[0].inputs["Emission Strength"].default_value,
+            400.0 * 2.16 * 2.16,
+            places=3,
+        )
+
     def test_refresh_materials_for_package_root_reapplies_shared_glow(self) -> None:
         @contextmanager
         def _no_suspend(_context):

@@ -13,6 +13,8 @@
 //!   vector to the camera in the tangent frame the vector `view` input
 //!   [`VIEW_TANGENT`], and the position on the screen the vector `view`
 //!   input [`SCREEN_POSITION`].
+//!   The value of a dither texture is the float `view` input
+//!   [`crate::reads::VIEW_DITHER`].
 //! - A leaf of the view is a `view` input. `<name>.x`, `.y` and `.z` are the
 //!   components of the vector input `<name>`.
 //! - A texture is the input of its image ([`TextureInput`]). The graph must
@@ -154,6 +156,7 @@ impl Binder<'_> {
                 return self.value(blank(SCREEN_POSITION, InputClass::View), Some(*axis));
             }
             None if name == front_facing => Some((MeshAttribute::FrontFacing, 0)),
+            None if name == crate::reads::VIEW_DITHER => return self.value(blank(name, InputClass::View), None),
             _ => None,
         };
         if let Some((attribute, component)) = source {
