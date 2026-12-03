@@ -413,6 +413,7 @@ pub fn unlit(g: &mut Graph, blend: Blend, roots: &[NodeId]) -> Result<Surface, c
         emission: Some(emission),
         alpha: Some(alpha),
         discard: Some(discard).filter(|&d| g.const_bits(d) != Some(0)),
+        cloth: None,
     })
 }
 
