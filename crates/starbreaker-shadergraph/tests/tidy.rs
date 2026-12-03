@@ -410,8 +410,10 @@ fn encode(g: &mut Graph, albedo: [NodeId; 3], normal: [NodeId; 3], smoothness: N
     };
     let (cb, cr) = (chroma(root[2], 1.772), chroma(root[0], 1.402));
     let stored = albedo.map(|x| g.op(S::Sqrt, &[x]));
+    // Lighting model 0 (dielectric): the reflectance is stored as a colour.
+    let dielectric = g.float(0.0);
     Targets {
-        normal: [packed_normal[0], packed_normal[1], packed_normal[2], one],
+        normal: [packed_normal[0], packed_normal[1], packed_normal[2], dielectric],
         albedo: [stored[0], stored[1], stored[2], one],
         specular: [smoothness, y, cb, cr],
         emission: None,
@@ -433,7 +435,7 @@ fn the_surface_values_are_taken_before_a_known_encode() {
     let mut g = Graph::new();
     let (albedo, normal, smoothness, reflectance) = plain_surface(&mut g);
     let targets = encode(&mut g, albedo, normal, smoothness, reflectance, [0.299, 0.587, 0.114]);
-    let (surface, forms) = standard(&mut g, &targets);
+    let (surface, forms) = standard(&mut g, &targets).unwrap();
     assert_eq!((forms.albedo, forms.normal, forms.reflectance), (Form::BeforeEncode, Form::BeforeEncode, Form::BeforeEncode));
     assert_eq!(surface.albedo, Some(albedo));
     assert_eq!(surface.reflectance, Some(reflectance));
@@ -451,7 +453,7 @@ fn an_encode_that_is_not_known_keeps_the_decode() {
     let mut targets = encode(&mut g, albedo, normal, smoothness, reflectance, [0.25, 0.5, 0.25]);
     let half = g.float(0.5);
     targets.albedo[0] = g.op(S::Mul, &[albedo[0], half]);
-    let (surface, forms) = standard(&mut g, &targets);
+    let (surface, forms) = standard(&mut g, &targets).unwrap();
     assert_eq!((forms.albedo, forms.normal, forms.reflectance), (Form::Decode, Form::BeforeEncode, Form::Decode));
     assert_ne!(surface.reflectance, Some(reflectance));
     // The decode is larger, and still equal to the scalar graph.
@@ -496,7 +498,7 @@ fn the_surface_is_decoded_from_the_three_targets() {
     let mut roots: Vec<NodeId> = targets.iter().map(|v| g.float(*v)).collect();
     roots.push(g.boolean(false));
     let targets = Targets::from_roots(&roots).unwrap();
-    let s = decode(&mut g, &targets);
+    let s = decode(&mut g, &targets).unwrap();
     let value = |n: NodeId| f32::from_bits(g.const_bits(n).expect("a constant"));
     let near = |got: [NodeId; 3], want: [f32; 3]| {
         for (n, w) in got.iter().zip(want) {
@@ -541,7 +543,7 @@ fn a_shader_that_never_discards_has_no_discard_value() {
     let (albedo, normal, smoothness, reflectance) = plain_surface(&mut g);
     let targets = encode(&mut g, albedo, normal, smoothness, reflectance, [0.299, 0.587, 0.114]);
     assert_eq!(g.const_bits(targets.discard), Some(0));
-    let (surface, _) = standard(&mut g, &targets);
+    let (surface, _) = standard(&mut g, &targets).unwrap();
     assert_eq!(surface.discard, None);
     let (graph, report) = run(&g, &surface);
     assert!(graph.outputs.discard.is_none());
@@ -551,7 +553,7 @@ fn a_shader_that_never_discards_has_no_discard_value() {
     let [amount] = floats(&mut g, ["amount"]);
     let quarter = g.float(0.25);
     let cut = g.op(S::FLt, &[amount, quarter]);
-    let (surface, _) = standard(&mut g, &Targets { discard: cut, ..targets });
+    let (surface, _) = standard(&mut g, &Targets { discard: cut, ..targets }).unwrap();
     assert_eq!(surface.discard, Some(cut));
 }
 
@@ -562,15 +564,15 @@ fn the_emission_target_is_a_surface_value_when_it_is_not_zero() {
     let mut g = Graph::new();
     let (albedo, normal, smoothness, reflectance) = plain_surface(&mut g);
     let encoded = encode(&mut g, albedo, normal, smoothness, reflectance, [0.299, 0.587, 0.114]);
-    assert_eq!(standard(&mut g, &encoded).0.emission, None);
+    assert_eq!(standard(&mut g, &encoded).unwrap().0.emission, None);
     let zero = g.float(0.0);
     let dark = Targets { emission: Some([zero; 3]), ..encoded };
-    assert_eq!(standard(&mut g, &dark).0.emission, None);
+    assert_eq!(standard(&mut g, &dark).unwrap().0.emission, None);
 
     let [glow] = floats(&mut g, ["amount"]);
     let emission = [g.op(S::Mul, &[albedo[0], glow]), zero, g.op(S::Mul, &[albedo[2], glow])];
     let lit = Targets { emission: Some(emission), ..dark };
-    let (surface, _) = standard(&mut g, &lit);
+    let (surface, _) = standard(&mut g, &lit).unwrap();
     assert_eq!(surface.emission, Some(emission));
     let (graph, report) = run(&g, &surface);
     assert!(graph.outputs.emission.is_some());
@@ -594,4 +596,78 @@ fn a_surface_moves_to_another_graph_by_its_roots() {
     assert_eq!(moved, Surface { albedo: Some([10, 11, 12]), smoothness: Some(13), discard: Some(14), ..Surface::default() });
     assert!(surface.with_roots(&[10, 11, 12, 13]).is_err());
     assert!(surface.with_roots(&[10, 11, 12, 13, 14, 15]).is_err());
+}
+
+/// One input value for each leaf, by name.
+struct Named(HashMap<&'static str, f32>);
+
+impl starbreaker_shadergraph::graph::Inputs for Named {
+    fn leaf(&mut self, _: Kind, name: &str) -> u32 {
+        self.0[name].to_bits()
+    }
+    fn texture(&mut self, _: &TexRead, _: &[f32], _: Option<f32>) -> [f32; 4] {
+        [0.0; 4]
+    }
+}
+
+/// The targets of a skin shader that selects the lighting model for each
+/// pixel, as `EncodeGBuffer` in the shader include `common` packs them:
+/// model 3 (metal) stores the reflectance as luma and two chroma values;
+/// model 9 (skin) stores the luma, the transmittance in `C.z`, and 0 in `C.w`.
+fn skin_targets(g: &mut Graph, reflect: [f32; 3], transmittance: f32) -> Targets {
+    let x = g.leaf(Kind::F, "metal");
+    let half = g.float(0.5);
+    let metal = g.op(S::FGt, &[x, half]);
+    let root: Vec<f32> = reflect.iter().map(|c| c.sqrt()).collect();
+    let mid = 127.0 / 255.0;
+    let y = g.float(0.299 * root[0] + 0.587 * root[1] + 0.114 * root[2]);
+    let cb = g.float((-0.1687 * root[0] - 0.3312 * root[1] + 0.5 * root[2]) * mid + mid);
+    let cr = g.float((0.5 * root[0] - 0.4186 * root[1] - 0.0813 * root[2]) * mid + mid);
+    let (t, zero, one) = (g.float(transmittance), g.float(0.0), g.float(1.0));
+    let (m3, m9) = (g.float(3.0 / 255.0), g.float(9.0 / 255.0));
+    let model = g.select(metal, m3, m9);
+    let cz = g.select(metal, cb, t);
+    let cw = g.select(metal, cr, zero);
+    Targets {
+        normal: [half, half, one, model],
+        albedo: [half, half, half, zero],
+        specular: [half, y, cz, cw],
+        emission: None,
+        discard: g.boolean(false),
+    }
+}
+
+/// The deferred pass reads the reflectance as a colour for a lighting model
+/// up to clear coat, and as grey (the luma squared) above it
+/// (`DecodeGBufferReflectance` in `common`). For a shader that selects the
+/// model for each pixel, the decode follows the same selection.
+#[test]
+fn the_reflectance_is_grey_for_a_lighting_model_above_clear_coat() {
+    let reflect = [0.04f32, 0.09, 0.16];
+    let mut g = Graph::new();
+    let targets = skin_targets(&mut g, reflect, 0.2);
+    let (surface, _) = standard(&mut g, &targets).expect("models 3 and 9 have a known decode");
+    let roots = surface.reflectance.unwrap();
+    let at = |g: &Graph, metal: f32| -> Vec<f32> {
+        g.evaluate(&roots, &mut Named(HashMap::from([("metal", metal)]))).into_iter().map(f32::from_bits).collect()
+    };
+    for (got, want) in at(&g, 1.0).iter().zip(reflect) {
+        assert!((got - want).abs() < 2e-3, "metal: {got} {want}");
+    }
+    let root: Vec<f32> = reflect.iter().map(|c| c.sqrt()).collect();
+    let grey = (0.299 * root[0] + 0.587 * root[1] + 0.114 * root[2]).powi(2);
+    for got in at(&g, 0.0) {
+        assert!((got - grey).abs() < 1e-5, "skin: {got} {grey}");
+    }
+}
+
+/// The number of the clear coat model is not in the shader source. Models 5
+/// and 6 can be on either side of it, so a shader that writes one has no decode.
+#[test]
+fn a_lighting_model_with_no_known_reflectance_decode_is_refused() {
+    let mut g = Graph::new();
+    let mut targets = skin_targets(&mut g, [0.04, 0.04, 0.04], 0.0);
+    targets.normal[3] = g.float(5.0 / 255.0);
+    let error = standard(&mut g, &targets).unwrap_err().to_string();
+    assert!(error.contains("lighting model 5"), "{error}");
 }

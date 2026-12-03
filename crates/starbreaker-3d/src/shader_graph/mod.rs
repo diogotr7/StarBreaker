@@ -425,7 +425,7 @@ impl ShaderGraphs {
             return Err(format!("the lighting models {models:?} have more than one lighting type"));
         };
         // The surface values before the G-buffer encode, where that is proven.
-        let (surface, forms) = standard(&mut variant.graph, &targets);
+        let (surface, forms) = standard(&mut variant.graph, &targets).map_err(|e| e.to_string())?;
 
         // The textures that the graph reads.
         let mut read: BTreeSet<String> = BTreeSet::new();
