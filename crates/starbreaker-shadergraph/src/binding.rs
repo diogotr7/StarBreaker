@@ -169,13 +169,22 @@ pub enum AttributeEncode {
     LinearGlow,
 }
 
+/// The value of a material attribute that the material file does not have.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AbsentAttribute {
+    pub value: f32,
+    /// Why this value. The game data does not give it, so the note starts
+    /// with the word "assumed".
+    pub assumed: String,
+}
+
 /// A shader value that the game fills from an attribute of the material
 /// itself (not of a layer, and not a public parameter).
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AttributeRule {
-    /// `<attribute>` or `<attribute>.<index>`. A material file that does not
-    /// have the attribute has the value 0.
+    /// `<attribute>` or `<attribute>.<index>`.
     pub attribute: String,
     #[serde(default)]
     pub encode: AttributeEncode,
@@ -190,6 +199,10 @@ pub struct AttributeRule {
     /// material is not 0. The input is then never folded.
     #[serde(default)]
     pub controlled_with: Option<String>,
+    /// The value for a material file that does not have the attribute. No
+    /// value: such a material has no graph, and the report names the leaf.
+    #[serde(default)]
+    pub absent: Option<AbsentAttribute>,
 }
 
 /// A shader value that the game sets when a texture slot of the material
@@ -258,6 +271,11 @@ pub struct Table {
     /// The runtime flag that the game adds for a material with an alpha test.
     #[serde(default)]
     pub alpha_test_flag: Option<String>,
+    /// The runtime flag of a compiled shader that blends the material onto
+    /// the surface below (a decal). Its targets have an opacity in place of
+    /// the lighting model ([`crate::tidy::surface::blended`]).
+    #[serde(default)]
+    pub alpha_blend_flag: Option<String>,
     /// The public parameter that is the depth of the parallax. With the
     /// value 0 the surface has no parallax: the export also writes that
     /// graph for a material with parallax.
@@ -398,6 +416,11 @@ impl Table {
                 return Err(format!("{leaf}: a view constant is a finite number with a note that starts with \"assumed\""));
             }
         }
+        for (leaf, rule) in &table.material_attributes {
+            if rule.absent.as_ref().is_some_and(|a| !a.assumed.starts_with("assumed") || !a.value.is_finite()) {
+                return Err(format!("{leaf}: the value for an absent attribute is a finite number with a note that starts with \"assumed\""));
+            }
+        }
         if table.screen_derivative.as_ref().is_some_and(|r| !r.assumed.starts_with("assumed") || !r.value.is_finite()) {
             return Err("the screen derivative is a finite number with a note that starts with \"assumed\"".to_owned());
         }
@@ -474,6 +497,8 @@ impl Table {
 pub fn tables() -> Result<Vec<Table>, String> {
     [
         include_str!("../data/HardSurface.json"),
+        include_str!("../data/Illum.json"),
+        include_str!("../data/MeshDecal.json"),
         include_str!("../data/LayerBlend_V2.json"),
         include_str!("../data/HumanSkin_V2.json"),
         include_str!("../data/Eye.json"),
@@ -805,7 +830,7 @@ impl Binding for TableBinding<'_> {
             });
         }
         if let Some(rule) = self.table.material_attributes.get(leaf) {
-            let v = source(&self.material.attributes, &rule.attribute).unwrap_or(0.0);
+            let v = source(&self.material.attributes, &rule.attribute).or(rule.absent.as_ref().map(|a| a.value))?;
             let v = match rule.encode {
                 AttributeEncode::Plain => v,
                 AttributeEncode::LinearGlow => 400.0 * v * v,

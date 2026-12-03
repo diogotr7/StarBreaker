@@ -39,13 +39,16 @@ pub(crate) fn input_values(live: &BTreeMap<String, LiveValue>) -> serde_json::Va
 pub const WITHOUT_PARALLAX: &str = "without_parallax";
 
 /// The variant keys and the texture paths of a `shader_graph` record and of
-/// its record without parallax.
+/// its record without parallax. A virtual path is not a file, so it is not
+/// in the list.
 pub(crate) fn graph_files(graph: &serde_json::Value) -> (Vec<&str>, Vec<&str>) {
     let (mut keys, mut textures) = (Vec::new(), Vec::new());
     for record in [Some(graph), graph.get(WITHOUT_PARALLAX)].into_iter().flatten() {
         keys.push(record.get("variant_key").and_then(|v| v.as_str()).unwrap_or_default());
         let files = record.get("textures").and_then(|v| v.as_object());
-        textures.extend(files.into_iter().flatten().map(|(_, path)| path.as_str().unwrap_or_default()));
+        let paths = files.into_iter().flatten().map(|(_, path)| path.as_str().unwrap_or_default());
+        // A virtual file (`$TintPaletteDecal`) is not in the export root.
+        textures.extend(paths.filter(|path| !path.starts_with('$')));
     }
     (keys, textures)
 }

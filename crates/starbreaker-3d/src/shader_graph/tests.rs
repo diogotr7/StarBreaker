@@ -5,7 +5,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use starbreaker_shadercache::{Masks, Permutation, Stage};
 
-use super::select::{best_permutation, missing_flags, no_entry_reason, same_runtime_flags};
+use super::select::{
+    VertexFlags, best_permutation, missing_flags, no_entry_reason, same_runtime_flags, tested_flags,
+};
 use super::values::{ParamDefaults, material_values, numbers, with_parameter};
 use crate::mtl::{MtlFile, parse_mtl};
 
@@ -155,6 +157,21 @@ fn the_shader_with_the_nearest_flags_and_no_runtime_flag_is_chosen() {
 }
 
 #[test]
+fn a_flag_that_no_shader_of_the_family_has_is_not_tested_by_the_shader() {
+    let mut other = perm("OtherZPassPS", 0b1000, Some(0), None);
+    other.shader = "Other".to_owned();
+    let perms = [
+        perm("DemoZPassPS", 0b0101, Some(0), None),
+        perm("DemoZPassPS", 0b0001, Some(0), None),
+        // Another entry point of the same shader file.
+        perm("DemoPS", 0b0010, Some(0), None),
+        other,
+    ];
+    assert_eq!(tested_flags(perms.iter(), "Demo"), 0b0111);
+    assert_eq!(tested_flags(perms.iter(), "None"), 0);
+}
+
+#[test]
 fn the_shader_with_the_nearest_runtime_flags_is_chosen_after_the_generation_flags() {
     let perms = [
         perm("DemoZPassPS", 0b0101, Some(0), None),
@@ -224,13 +241,40 @@ fn a_vertex_shader_feeds_a_pixel_shader_with_the_same_value_of_each_flag_that_bo
     assert!(same_runtime_flags(0b0001, 0b0001, 0b0011, 0b0011));
 }
 
+#[test]
+fn a_vertex_shader_feeds_a_pixel_shader_compiled_from_the_same_material_flags() {
+    // Generation flag 1 is tested by the vertex entry point, 2 only by the
+    // pixel shader. Runtime flag 0x10 (an alpha test) is tested by the vertex
+    // shader only for generation flag 1, as a source that reads it inside
+    // `#if` of that flag.
+    let vertex = |gl, rt| {
+        let mut p = perm("DemoZPassVS", gl, Some(rt), None);
+        p.stage = Stage::Vertex;
+        p
+    };
+    let shaders = [vertex(0, 0), vertex(1, 0), vertex(1, 0x10)];
+    let flags = VertexFlags::new(shaders.iter());
+    let (pixel_known, alpha) = (0x10, 0x10);
+    let feeds = |p: &Permutation, gl, rt| flags.feeds(p, gl, rt, pixel_known);
+    // A material with flag 2 and an alpha test: only the vertex shader with
+    // no flag feeds it. It does not test the alpha test.
+    assert!(feeds(&shaders[0], 0b10, alpha));
+    assert!(!feeds(&shaders[1], 0b10, alpha));
+    assert!(!feeds(&shaders[2], 0b10, alpha));
+    // A material with flag 1: the vertex shader with its value of the alpha test.
+    assert!(!feeds(&shaders[0], 0b01, alpha));
+    assert!(!feeds(&shaders[1], 0b01, alpha));
+    assert!(feeds(&shaders[2], 0b01, alpha));
+    assert!(feeds(&shaders[1], 0b01, 0));
+}
+
 // ---- textures ----------------------------------------------------------------
 
 use starbreaker_shadergraph::binding::Table;
 use starbreaker_shadergraph::reads::Channel;
 use starbreaker_shadergraph::{Encoding, InputClass};
 
-use super::textures::{DdsInfo, material_textures, volume_atlas};
+use super::textures::{DdsInfo, PALETTE_DECAL_TEXTURE, material_textures, volume_atlas};
 
 const TEXTURE_TABLE: &str = r#"{
   "family": "Demo", "gbuffer_entry": "DemoPS", "material_block": "MAT.", "stage_input_prefix": "in.",
@@ -334,6 +378,30 @@ fn a_texture_whose_format_is_not_known_has_no_input() {
     // It is as a slot with no file: the rule's value if it has one, else nothing.
     assert_eq!(t.constants.get("Base_Sheen"), Some(&[0.5; 4]));
     assert!(!t.constants.contains_key("Base_Gloss") && !t.inputs.contains_key("Base_Sheen"));
+}
+
+#[test]
+fn the_palette_decal_texture_is_an_input_that_the_palette_gives() {
+    let table = Table::parse(&TEXTURE_TABLE.replace(
+        r#""MacroMap": {"slot": "TexSlot1"}"#,
+        r#""MacroMap": {"slot": "TexSlot1"}, "Stencil": {"slot": "TexSlot7", "absent": {"channels": [0.0, 0.0, 0.0, 0.0], "assumed": "assumed: a test"}}"#,
+    ))
+    .unwrap();
+    let mut r = record();
+    r["texture_slots"].as_array_mut().unwrap().push(slot("TexSlot7", "tint_palette_decal", "$TintPaletteDecal", None));
+    let mut asked = Vec::new();
+    let t = material_textures(&table, &r, &mut |path| {
+        asked.push(path.to_owned());
+        info(path)
+    });
+    // The image is the decal texture of the object's palette: the add-on
+    // replaces the path with it. Its file is not known here, so it has no
+    // size, and it is not the table's value for a slot with no file.
+    let stencil = &t.inputs["Stencil"];
+    assert_eq!((stencil.class, stencil.encoding), (InputClass::Texture, Encoding::Linear));
+    assert_eq!(t.paths["Stencil"], PALETTE_DECAL_TEXTURE);
+    assert!(!t.sizes.contains_key("Stencil") && !t.constants.contains_key("Stencil"));
+    assert!(!asked.iter().any(|path| path.starts_with('$')));
 }
 
 #[test]
@@ -533,6 +601,9 @@ fn the_files_of_a_record_are_those_of_its_graph_and_of_its_graph_without_paralla
         "without_parallax": {"variant_key": "def", "values": {}, "textures": {"A": "Data/a.png"}},
     });
     assert_eq!(graph_files(&both), (vec!["abc", "def"], vec!["Data/a.png", "Data/h.png", "Data/a.png"]));
+    // The palette decal texture is not a file of the export root.
+    let palette = serde_json::json!({"variant_key": "abc", "values": {}, "textures": {"A": "Data/a.png", "S": "$TintPaletteDecal"}});
+    assert_eq!(graph_files(&palette), (vec!["abc"], vec!["Data/a.png"]));
 }
 
 #[test]

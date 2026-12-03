@@ -486,6 +486,23 @@ class MaterialTreeTests(TranslatedCase):
         images = lambda m: [n.image for n in m.node_tree.nodes if n.bl_idname == "ShaderNodeTexImage"]  # noqa: E731
         self.assertEqual(images(first), images(second))
 
+    def test_the_palette_decal_texture_is_the_image_of_the_palette(self) -> None:
+        document = samples.parallax(1)
+        textures = {"Height Map": "Data/Textures/Height_Map.png", "Base Map": "$TintPaletteDecal", "Normal Map": "Data/Textures/Normal_Map.png"}
+        record = self.record(document, {"Tiling": 2.0, "Depth": 0.3}, {k: v for k, v in textures.items() if not v.startswith("$")})
+        record.raw[planning.SIDECAR_FIELD]["textures"] = textures
+        decal = "Data/Textures/emblem_stencil_TEX0.png"
+        (self.root / decal).touch()
+        importer = Importer(self.root)
+        material, built = self.build(importer, record, "with decal", types.SimpleNamespace(**{**vars(self.palette), "id": "palette/a", "decal_texture": decal}))
+        self.assertTrue(built)
+        images = {n.label: n.image.path for n in material.node_tree.nodes if n.bl_idname == "ShaderNodeTexImage"}
+        self.assertEqual(images["Base Map"], str(self.root / decal))
+        # A palette with no decal texture: the hand port builds the material.
+        _, built = self.build(importer, record, "no decal", types.SimpleNamespace(**{**vars(self.palette), "id": "palette/b", "decal_texture": None}))
+        self.assertFalse(built)
+        self.assertEqual(importer.translation_report()["fallbacks"][0]["reason"], "the palette has no decal texture")
+
     def test_a_region_is_one_group_that_each_call_uses(self) -> None:
         self.build(Importer(self.root), self.record(samples.parallax(3), {"Tiling": 1.0, "Depth": 0.3}), palette=self.palette)
         step = bpy.data.node_groups.get("SB Synthetic parallax Step")

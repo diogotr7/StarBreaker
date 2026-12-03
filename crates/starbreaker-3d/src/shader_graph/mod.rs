@@ -43,7 +43,7 @@ use starbreaker_shadergraph::binding::{MeshSource, Table, TableBinding, tables};
 use starbreaker_shadergraph::graph::{Graph, NodeId, Op};
 use starbreaker_shadergraph::reads::{Channel, TextureInput, plain_reads};
 use starbreaker_shadergraph::tidy::check::check;
-use starbreaker_shadergraph::tidy::surface::{Form, Targets, lighting_models, standard};
+use starbreaker_shadergraph::tidy::surface::{Form, Targets, blended, lighting_models, standard};
 use starbreaker_shadergraph::tidy::{Meta, TRANSLATOR_VERSION, tidy};
 use starbreaker_shadergraph::variant::{VARIANT_VERSION, Variant, specialize};
 use starbreaker_shadergraph::{CONTRACT_VERSION, Encoding, InputClass, Module, OpKind, Source, translate};
@@ -453,20 +453,32 @@ impl ShaderGraphs {
             textures.constants.keys().filter(|image| variant.constant_textures.contains_key(*image)).cloned().collect();
         let targets = Targets::from_roots(&variant.roots).map_err(|e| e.to_string())?;
         let table = &tables[table];
-        // The shader can select the lighting model for each pixel. All the
-        // models that it can write must have one lighting type.
-        let models = lighting_models(&variant.graph, targets.normal[3]).ok_or("the lighting model is not a constant")?;
-        let mut types = Vec::new();
-        for model in &models {
-            let lighting = table.lighting_models.get(&model.to_string());
-            types.push(*lighting.ok_or_else(|| format!("lighting model {model} has no lighting type"))?);
-        }
-        types.dedup();
-        let [lighting_type] = types[..] else {
-            return Err(format!("the lighting models {models:?} have more than one lighting type"));
+        // A decal that the game blends onto the surface below writes no
+        // lighting model: it is lit as the surface of lighting model 0.
+        let blend = table.alpha_blend_flag.as_deref().is_some_and(|flag| self.source.has_runtime_flag(compiled, flag));
+        let lighting_type = if blend {
+            *table.lighting_models.get("0").ok_or("lighting model 0 has no lighting type")?
+        } else {
+            // The shader can select the lighting model for each pixel. All the
+            // models that it can write must have one lighting type.
+            let models = lighting_models(&variant.graph, targets.normal[3]).ok_or("the lighting model is not a constant")?;
+            let mut types = Vec::new();
+            for model in &models {
+                let lighting = table.lighting_models.get(&model.to_string());
+                types.push(*lighting.ok_or_else(|| format!("lighting model {model} has no lighting type"))?);
+            }
+            types.dedup();
+            let [lighting_type] = types[..] else {
+                return Err(format!("the lighting models {models:?} have more than one lighting type"));
+            };
+            lighting_type
         };
         // The surface values before the G-buffer encode, where that is proven.
-        let (surface, forms) = standard(&mut variant.graph, &targets).map_err(|e| e.to_string())?;
+        let (surface, forms) = if blend {
+            blended(&mut variant.graph, &targets)?
+        } else {
+            standard(&mut variant.graph, &targets).map_err(|e| e.to_string())?
+        };
 
         // The textures that the graph reads. A dither texture has no file:
         // its read becomes the `view` input `view_dither` (`plain_reads`).

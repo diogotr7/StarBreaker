@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 
 use starbreaker_shadergraph::binding::{LayerValues, MaterialValues, MeshSource, Table, TableBinding, tables};
 use starbreaker_shadergraph::graph::{Graph, Kind, ScalarOp};
+use starbreaker_shadergraph::module::size_name;
 use starbreaker_shadergraph::variant::{Binding, LiveClass, Unpack, specialize};
 use starbreaker_shadergraph::{MeshAttribute, PalettePart};
 
@@ -250,7 +251,7 @@ fn a_table_with_a_defect_is_refused() {
 #[test]
 fn the_shipped_tables_parse() {
     let all = tables().expect("the shipped tables parse");
-    for family in ["HardSurface", "LayerBlend_V2", "HumanSkin_V2", "Eye", "HairPBR"] {
+    for family in ["HardSurface", "Illum", "MeshDecal", "LayerBlend_V2", "HumanSkin_V2", "Eye", "HairPBR"] {
         assert!(all.iter().any(|t| t.family == family), "{family}");
     }
     // The layers of both families are the same struct of the shader includes.
@@ -339,20 +340,46 @@ fn the_distance_from_the_camera_is_a_mesh_source_that_stays_a_leaf() {
     assert_eq!(b.value(Kind::F, "in.TEXCOORD9"), None);
 }
 
+/// A shader can read the size of a texture (the aspect of a height map for
+/// parallax). It is the size of the material's file, at detail level 0.
+#[test]
+fn the_size_of_a_texture_comes_from_its_file() {
+    let table = demo();
+    let mut m = material();
+    m.texture_sizes = BTreeMap::from([("heightMap".to_owned(), (512, 256))]);
+    let b = TableBinding::new(&table, &m);
+    assert_eq!(b.value(Kind::I, &size_name("heightMap", 0)), Some(512));
+    assert_eq!(b.value(Kind::I, &size_name("heightMap", 1)), Some(256));
+    // A 2-D texture has no third component, and a texture with no file has no size.
+    assert_eq!(b.value(Kind::I, &size_name("heightMap", 2)), None);
+    assert_eq!(b.value(Kind::I, &size_name("diffuse", 0)), None);
+}
+
 /// The game fills some shader values from attributes of the material itself.
 #[test]
 fn a_material_attribute_fills_its_leaf() {
     let rules = r#""material_attributes": {
-    "MAT.Emit.y": {"attribute": "Emissive.1"},
-    "MAT.Emit.w": {"attribute": "Glow", "encode": "linear_glow", "input": "Emission Strength", "controlled_with": "Emissive"}
+    "MAT.Emit.y": {"attribute": "Emissive.1", "absent": {"value": 0.0, "assumed": "assumed: a test"}},
+    "MAT.Emit.w": {"attribute": "Glow", "encode": "linear_glow", "input": "Emission Strength", "controlled_with": "Emissive",
+                   "absent": {"value": 0.0, "assumed": "assumed: a test"}},
+    "MAT.Spec.w": {"attribute": "Shininess", "divide": 255.0},
+    "MAT.Dif.w": {"attribute": "Opacity", "absent": {"value": 1.0, "assumed": "assumed: a test"}}
   },
   "instance_floats": {"#;
     let table = Table::parse(&DEMO.replace(r#""instance_floats": {"#, rules)).expect("the table parses");
     let mut m = material();
-    m.attributes = BTreeMap::from([("Emissive".to_owned(), vec![0.0, 0.5, 1.0]), ("Glow".to_owned(), vec![0.5])]);
+    m.attributes = BTreeMap::from([
+        ("Emissive".to_owned(), vec![0.0, 0.5, 1.0]),
+        ("Glow".to_owned(), vec![0.5]),
+        ("Shininess".to_owned(), vec![51.0]),
+        ("Opacity".to_owned(), vec![0.25]),
+    ]);
     {
         let b = TableBinding::new(&table, &m);
         assert_eq!(b.value(Kind::F, "MAT.Emit.y").map(f32::from_bits), Some(0.5));
+        // A value from 0 to 255 in the material file is 0 to 1 in the shader.
+        assert_eq!(b.value(Kind::F, "MAT.Spec.w").map(f32::from_bits), Some(0.2));
+        assert_eq!(b.value(Kind::F, "MAT.Dif.w").map(f32::from_bits), Some(0.25));
         // The glow of the material as a linear strength: 400 * 0.5 * 0.5.
         assert_eq!(b.value(Kind::F, "MAT.Emit.w").map(f32::from_bits), Some(100.0));
         // The add-on controls the input of a material with an emissive colour: it is never folded.
@@ -362,12 +389,52 @@ fn a_material_attribute_fills_its_leaf() {
         let live = b.live("MAT.Emit.y", None, Unpack::Float).unwrap();
         assert_eq!((live.name.as_str(), live.component, live.foldable), ("Emit", Some(1), true));
     }
-    // No emissive colour: the input is folded when it is 0. No attribute: the value is 0.
+    // No emissive colour: the input is folded when it is 0. No attribute: the
+    // value of the rule for an absent attribute.
     m.attributes = BTreeMap::new();
     let b = TableBinding::new(&table, &m);
     assert!(b.live("MAT.Emit.w", None, Unpack::Float).unwrap().foldable);
     assert_eq!(b.value(Kind::F, "MAT.Emit.w").map(f32::from_bits), Some(0.0));
     assert_eq!(b.value(Kind::F, "MAT.Emit.y").map(f32::from_bits), Some(0.0));
+    assert_eq!(b.value(Kind::F, "MAT.Dif.w").map(f32::from_bits), Some(1.0));
+    // A rule with no such value: the leaf has no value, so the material has no
+    // graph and the report names the leaf. Nothing is invented.
+    assert_eq!(b.value(Kind::F, "MAT.Spec.w"), None);
+    // The value for an absent attribute is assumed, so its note says so.
+    let bad = rules.replace(r#""assumed": "assumed: a test"}},"#, r#""assumed": "a test"}},"#);
+    assert!(Table::parse(&DEMO.replace(r#""instance_floats": {"#, &bad)).unwrap_err().contains("assumed"));
+}
+
+/// A material file can leave out each attribute. Each shipped table then
+/// gives the value that the export reads for it (`starbreaker-3d` `mtl.rs`
+/// and the tiling of a slot with no `TexMod`), so such a material keeps its
+/// graph. Before the `absent` field, the binding used 0 for every attribute.
+#[test]
+fn each_shipped_table_gives_the_export_value_for_an_absent_attribute() {
+    let export_value = |attribute: &str| -> f32 {
+        let base = attribute.split('.').next().unwrap();
+        match base {
+            "Diffuse" | "Opacity" => 1.0,
+            "Specular" => 0.04,
+            "Shininess" => 128.0,
+            "Emissive" | "Glow" | "AlphaTest" => 0.0,
+            _ if attribute.contains(".Tiling.") => 1.0,
+            _ => panic!("no export value known for the attribute {attribute}"),
+        }
+    };
+    let empty = MaterialValues::default();
+    for table in tables().expect("the shipped tables parse") {
+        let b = TableBinding::new(&table, &empty);
+        for (leaf, rule) in &table.material_attributes {
+            let got = b.value(Kind::F, leaf).map(f32::from_bits);
+            let raw = export_value(&rule.attribute);
+            let v = match rule.encode {
+                starbreaker_shadergraph::binding::AttributeEncode::Plain => raw,
+                starbreaker_shadergraph::binding::AttributeEncode::LinearGlow => 400.0 * raw * raw,
+            } / rule.divide.unwrap_or(1.0);
+            assert_eq!(got, Some(v), "{}: {leaf} ({})", table.family, rule.attribute);
+        }
+    }
 }
 
 #[test]
