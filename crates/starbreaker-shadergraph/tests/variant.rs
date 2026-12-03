@@ -19,6 +19,8 @@ struct Table {
     floats: BTreeMap<&'static str, f32>,
     textures: BTreeMap<&'static str, [f32; 4]>,
     derivative: Option<f32>,
+    /// (leaf, x axis) to the input that is its screen derivative.
+    derivative_inputs: BTreeMap<(&'static str, bool), &'static str>,
     /// Leaves whose fields are an index into an image array.
     indices: Vec<&'static str>,
     /// Image array and index to the image of that element.
@@ -69,6 +71,16 @@ impl Binding for Table {
 
     fn derivative(&self) -> Option<f32> {
         self.derivative
+    }
+
+    fn derivative_input(&self, which: starbreaker_shadergraph::graph::Deriv, leaf: &str) -> Option<String> {
+        use starbreaker_shadergraph::graph::Deriv;
+        let x = match which {
+            Deriv::Dx => true,
+            Deriv::Dy => false,
+            Deriv::Width => return None,
+        };
+        self.derivative_inputs.get(&(leaf, x)).map(|s| (*s).to_owned())
     }
 
     fn structural(&self, leaf: &str) -> bool {
@@ -380,6 +392,30 @@ fn a_screen_derivative_is_the_assumed_value_of_the_table() {
     let assumed = specialize(&g, &[out], &t).unwrap();
     assert!(!assumed.graph.live(&assumed.roots).iter().any(|&n| matches!(assumed.graph.node(n).op, Op::Deriv(_))));
     assert_eq!(run(&assumed), [0.25]);
+}
+
+/// The screen derivatives of a position input are the tangent frame of the
+/// surface when the binding names an input for them, so that
+/// `cross(ddy(p), ddx(p))` is not a zero vector. Each is that input times the
+/// assumed value; a derivative with no input keeps the assumed value.
+#[test]
+fn a_screen_derivative_of_an_input_with_a_frame_is_that_input_times_the_assumed_value() {
+    use starbreaker_shadergraph::graph::Deriv;
+    let mut g = Graph::new();
+    let p = g.leaf(Kind::F, "mesh.p");
+    let (dx, dy) = (g.deriv(Deriv::Dx, p), g.deriv(Deriv::Dy, p));
+    let width = g.deriv(Deriv::Width, p);
+    let sum = g.op(ScalarOp::Add, &[dx, dy]);
+    let out = g.op(ScalarOp::Add, &[sum, width]);
+    let mut t = Table { derivative: Some(2.0), ..Table::default() };
+    t.derivative_inputs.insert(("mesh.p", true), "mesh.t");
+    t.derivative_inputs.insert(("mesh.p", false), "mesh.b");
+    let v = specialize(&g, &[out], &t).unwrap();
+    let found = leaves(&v);
+    assert!(found.contains(&"mesh.t".to_owned()) && found.contains(&"mesh.b".to_owned()), "{found:?}");
+    assert!(!v.graph.live(&v.roots).iter().any(|&n| matches!(v.graph.node(n).op, Op::Deriv(_))));
+    // Each mesh leaf is 0.5: 0.5 * 2 + 0.5 * 2 + 2.
+    assert_eq!(run(&v), [4.0]);
 }
 
 /// `arr[u, v, (ids >> 8) & 0xFF].r * a`: the index of the image array is a

@@ -424,7 +424,11 @@ has no other writer. `source.translator_version` is `tidy-2`.
   - one value for each screen derivative (`screen_derivative`): Blender has
     no screen derivative. `HumanSkin_V2` uses the derivatives of the texture
     coordinates only as a ratio, and 1 gives the full micro detail.
-    `HairPBR` uses 0.5: the opacity map is read at level 0;
+    `HairPBR` uses 0.5: the opacity map is read at level 0. The derivative
+    of a pixel input that is the mesh position is not a constant: it is the
+    tangent (screen x) or the bitangent (screen y) times the value, so that
+    the normal of a hair card from `cross(ddy(P), ddx(P))` is the normal of
+    the surface and not a zero vector (`Binding::derivative_input`);
   - a texture that the shader reads with a texel fetch as a noise value for
     each pixel (`dither_textures`): the read is the `view` input
     `view_dither`, a random number from 0 to 1.

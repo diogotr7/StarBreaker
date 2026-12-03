@@ -5,7 +5,7 @@
   "material_block": "PER_MATERIAL.",
   "stage_input_prefix": "in.var.",
   "view_prefixes": ["CB_PER_VIEW_COMMON."],
-  "screen_derivative": {"value": 0.5, "assumed": "assumed: each screen derivative is half a unit. The shader uses them only for the opacity of a hair card: the detail level of the opacity map (half a texel for each pixel is level 0, the image seen close) and the normal of the card from the derivatives of the position (two equal derivatives give no normal, so the card is seen edge on). The opacity is then the opacity map with no scale, as in the hand-made hair shader. Blender has no screen derivative."},
+  "screen_derivative": {"value": 0.5, "assumed": "assumed: each screen derivative is half a unit. The shader uses them only for the opacity of a hair card: the detail level of the opacity map (half a texel for each pixel is level 0, the image seen close) and the normal of the card from the derivatives of the position. The derivative of the position is the tangent (screen x) or the bitangent (screen y) times this value, so the normal of the card is the normal of the surface. The opacity is then the opacity map with no scale, as in the hand-made hair shader. Blender has no screen derivative."},
   "layer_words": {},
   "palette": {"entries_prefix": "PackedTintPaletteBuffer.0[*].Entries[", "words": {}},
   "instance_words": {},
