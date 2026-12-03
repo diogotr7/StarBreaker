@@ -499,11 +499,8 @@ pub fn tables() -> Result<Vec<Table>, String> {
         include_str!("../data/Eye.json"),
         include_str!("../data/HairPBR.json"),
         include_str!("../data/Cloth.json"),
-        include_str!("../data/Organic.json"),
         include_str!("../data/Layer.json"),
         include_str!("../data/DisplayScreen.json"),
-        include_str!("../data/Monitor.json"),
-        include_str!("../data/ScopePBR.json"),
     ]
     .iter()
     .map(|json| Table::parse(json))
