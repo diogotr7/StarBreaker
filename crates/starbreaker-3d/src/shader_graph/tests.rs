@@ -298,7 +298,7 @@ fn record_with(normal: serde_json::Value) -> serde_json::Value {
 }
 
 fn info(path: &str) -> Option<DdsInfo> {
-    Some(DdsInfo { srgb: path.contains("diff"), signed: path.contains("ddna") })
+    Some(DdsInfo { srgb: path.contains("diff"), signed: path.contains("ddna"), size: [64, 32] })
 }
 
 #[test]
@@ -329,6 +329,10 @@ fn the_textures_of_a_material_come_from_the_slots_of_its_record() {
     assert_eq!(t.constants, BTreeMap::from([("Base_Mask".to_owned(), [1.0; 4])]));
     assert!(!t.inputs.contains_key("Base_Mask"));
     assert!(!t.inputs.contains_key("Base_Height") && !t.constants.contains_key("Base_Height"));
+
+    // Each texture with a file has the size of that file; a constant has none.
+    assert_eq!(t.sizes.keys().collect::<Vec<_>>(), t.inputs.keys().collect::<Vec<_>>());
+    assert_eq!(t.sizes["Base_Gloss"], [64, 32]);
 }
 
 #[test]

@@ -274,6 +274,7 @@ impl ShaderGraphs {
         mesh: &MeshBinding,
         has_palette: bool,
         constant_textures: BTreeMap<String, [f32; 4]>,
+        texture_sizes: BTreeMap<String, [u32; 2]>,
     ) -> Result<Variant, String> {
         let translated = self
             .translated
@@ -284,6 +285,7 @@ impl ShaderGraphs {
         let mut values = values::material_values(sub, &self.source, has_palette);
         values.mesh = mesh.clone();
         values.constant_textures = constant_textures;
+        values.texture_sizes = texture_sizes;
         let binding = TableBinding::new(&self.tables[table], &values);
         specialize(&translated.graph, &translated.roots, &binding).map_err(|e| e.to_string())
     }
@@ -300,7 +302,8 @@ impl ShaderGraphs {
         let table = self.table(&sub.shader)?;
         let compiled = self.spirv(table, sub)?;
         let mesh = self.mesh_binding(table, &compiled)?;
-        let variant = self.specialized(table, sub, &compiled, &mesh, has_palette, constant_textures)?;
+        // No texture files here: a shader that reads the size of a texture has no variant.
+        let variant = self.specialized(table, sub, &compiled, &mesh, has_palette, constant_textures, BTreeMap::new())?;
         Ok(MaterialVariant { variant, spirv_hash: compiled.hash.clone(), family: sub.shader.clone() })
     }
 
@@ -320,7 +323,8 @@ impl ShaderGraphs {
             let entry = p4k.entry_case_insensitive(&datacore_path_to_p4k(&dds))?;
             let header = DdsFile::headers_only(&p4k.read(entry).ok()?).ok()?;
             let format = resolve_format(&header.header.pixel_format, header.dxt10_header.as_ref()).ok();
-            Some(DdsInfo { srgb: header.is_srgb(), signed: format == Some(DxgiFormat::BC5Snorm) })
+            let (width, height) = header.dimensions(0);
+            Some(DdsInfo { srgb: header.is_srgb(), signed: format == Some(DxgiFormat::BC5Snorm), size: [width, height] })
         };
         let info = read();
         self.formats.insert(source.to_owned(), info);
@@ -405,7 +409,8 @@ impl ShaderGraphs {
         // The record is for all objects that use the material file. An object
         // with no palette is the add-on's case: it has no value for the
         // palette inputs and uses its hand-made shader.
-        let mut variant = self.specialized(table, sub, compiled, mesh, true, textures.constants.clone())?;
+        let mut variant =
+            self.specialized(table, sub, compiled, mesh, true, textures.constants.clone(), textures.sizes.clone())?;
         // The textures with no file that the shader reads: the graph has the
         // assumed value of the binding table for each.
         let assumed: Vec<String> =

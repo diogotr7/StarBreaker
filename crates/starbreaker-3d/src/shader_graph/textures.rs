@@ -21,6 +21,8 @@ pub(crate) struct DdsInfo {
     pub srgb: bool,
     /// A two-channel image with signed values.
     pub signed: bool,
+    /// Width and height at detail level 0.
+    pub size: [u32; 2],
 }
 
 /// The textures of one material.
@@ -33,6 +35,9 @@ pub(crate) struct MaterialTextures {
     /// Textures with no file, for which the table has the channels. Each
     /// is an assumed value ([`starbreaker_shadergraph::binding::Absent`]).
     pub constants: BTreeMap<String, [f32; 4]>,
+    /// Shader texture name to the size of its file ([`DdsInfo::size`]), for
+    /// each texture with an input.
+    pub sizes: BTreeMap<String, [u32; 2]>,
 }
 
 const IMAGE: [Channel; 4] = [Channel::Color(0), Channel::Color(1), Channel::Color(2), Channel::Alpha];
@@ -86,6 +91,7 @@ fn resolve(
     let input =
         TextureInput { name: name.clone(), class: InputClass::Texture, encoding, channels, margin: [0.0, 0.0], volume: None, layer };
     out.inputs.insert(name.clone(), input);
+    out.sizes.insert(name.clone(), info.size);
     out.paths.insert(name, path);
 }
 

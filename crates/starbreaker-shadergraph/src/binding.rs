@@ -470,6 +470,10 @@ pub struct MaterialValues {
     /// The virtual inputs that the texture slots of the material name, in
     /// lower case.
     pub virtual_inputs: BTreeSet<String>,
+    /// Texture name to the width and height of its file at detail level 0,
+    /// for each texture that has a file. The shader can read it
+    /// ([`crate::module::size_name`]).
+    pub texture_sizes: BTreeMap<String, [u32; 2]>,
 }
 
 /// The bits of the half float nearest to `v` (ties to even).
@@ -603,6 +607,14 @@ impl<'a> TableBinding<'a> {
         Some(out)
     }
 
+    /// The value of a leaf `size(<texture>).<component>`: `None` if the leaf
+    /// is not one, `Some(None)` if the texture has no file or no such component.
+    fn texture_size(&self, leaf: &str) -> Option<Option<u32>> {
+        let (image, c) = leaf.strip_prefix("size(")?.rsplit_once(").")?;
+        let c = crate::module::COMPONENTS.iter().position(|x| c.len() == 1 && c.starts_with(*x))?;
+        Some(self.material.texture_sizes.get(image).and_then(|size| size.get(c).copied()))
+    }
+
     fn instance_float(&self, leaf: &str) -> Option<f32> {
         let key = match self.material.mesh.get(leaf) {
             Some(MeshSource::Instance(name)) => name.as_str(),
@@ -635,6 +647,9 @@ impl Binding for TableBinding<'_> {
     }
 
     fn value(&self, kind: Kind, leaf: &str) -> Option<u32> {
+        if let Some(size) = self.texture_size(leaf) {
+            return size;
+        }
         if let Some(rule) = self.table.material_attributes.get(leaf) {
             let v = source(&self.material.attributes, &rule.attribute).or(rule.absent.as_ref().map(|a| a.value))?;
             let v = match rule.encode {

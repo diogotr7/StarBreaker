@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 
 use starbreaker_shadergraph::binding::{LayerValues, MaterialValues, MeshSource, Table, TableBinding, tables};
 use starbreaker_shadergraph::graph::{Graph, Kind, ScalarOp};
+use starbreaker_shadergraph::module::size_name;
 use starbreaker_shadergraph::variant::{Binding, LiveClass, Unpack, specialize};
 use starbreaker_shadergraph::{MeshAttribute, PalettePart};
 
@@ -332,6 +333,21 @@ fn the_distance_from_the_camera_is_a_mesh_source_that_stays_a_leaf() {
     assert!(b.external("in.TEXCOORD9"));
     assert_eq!(b.constant("in.TEXCOORD9"), None);
     assert_eq!(b.value(Kind::F, "in.TEXCOORD9"), None);
+}
+
+/// A shader can read the size of a texture (the aspect of a height map for
+/// parallax). It is the size of the material's file, at detail level 0.
+#[test]
+fn the_size_of_a_texture_comes_from_its_file() {
+    let table = demo();
+    let mut m = material();
+    m.texture_sizes = BTreeMap::from([("heightMap".to_owned(), [512, 256])]);
+    let b = TableBinding::new(&table, &m);
+    assert_eq!(b.value(Kind::I, &size_name("heightMap", 0)), Some(512));
+    assert_eq!(b.value(Kind::I, &size_name("heightMap", 1)), Some(256));
+    // A 2-D texture has no third component, and a texture with no file has no size.
+    assert_eq!(b.value(Kind::I, &size_name("heightMap", 2)), None);
+    assert_eq!(b.value(Kind::I, &size_name("diffuse", 0)), None);
 }
 
 /// The game fills some shader values from attributes of the material itself.
