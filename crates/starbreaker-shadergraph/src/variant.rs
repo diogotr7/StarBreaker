@@ -19,6 +19,12 @@
 //! Which of the first two a value is comes from how the graph uses it, not
 //! from a table. The rule runs to a fixed point, because a constant index
 //! turns `select(index, word 0, word 1) >> 16` into a plain field of one word.
+//! Two exceptions come from the binding: a field that is the index of an
+//! element of an image array is structural ([`Binding::structural`]), and the
+//! read of that element becomes a 2-D read of its own image
+//! ([`Binding::array_image`]); Blender has no image array. A float member
+//! that holds a packed word and that the shader converts to an integer is
+//! that word ([`Binding::packed_float`]).
 //!
 //! [`Variant::key`] is the hash that materials with the same graph share.
 
@@ -28,12 +34,12 @@ use sha2::{Digest, Sha256};
 
 use crate::Error;
 use crate::contract::PalettePart;
-use crate::graph::{Graph, Kind, NodeId, Op, ScalarOp};
+use crate::graph::{Graph, Kind, NodeId, Op, ScalarOp, TexRead};
 
 /// Version of the rules in this module. A change that can give another graph
 /// for the same shader and material gets a new number, so old graph files are
 /// not reused.
-pub const VARIANT_VERSION: u32 = 2;
+pub const VARIANT_VERSION: u32 = 3;
 
 /// Prefix of the leaf name of a live input in [`Variant::graph`].
 pub const LIVE_PREFIX: &str = "live:";
@@ -112,6 +118,26 @@ pub trait Binding {
     /// this material (for example a damage map that is empty). `None`: the
     /// texture stays a read in the graph.
     fn constant_texture(&self, image: &str) -> Option<[f32; 4]>;
+
+    /// True for an integer leaf whose fields are the index of an element of
+    /// an image array. Such a field is a constant also when the shader only
+    /// converts it to a float.
+    fn structural(&self, _leaf: &str) -> bool {
+        false
+    }
+
+    /// True for a float leaf that holds a packed integer word: the shader
+    /// converts it to an integer and reads its fields. The conversion is then
+    /// the integer leaf of the same name.
+    fn packed_float(&self, _leaf: &str) -> bool {
+        false
+    }
+
+    /// The image of element `index` of the image array `image`. `None`: the
+    /// read stays a read of the array.
+    fn array_image(&self, _image: &str, _index: u32) -> Option<String> {
+        None
+    }
 }
 
 /// One live input component and its value.
@@ -183,6 +209,11 @@ trait Rules {
     fn texture(&mut self, _image: &str) -> Option<[f32; 4]> {
         None
     }
+    /// A read of an image array at an element that `coords` (nodes of `out`)
+    /// make a constant, as a read of that element's image. `None` keeps it.
+    fn array(&mut self, _out: &Graph, _read: &TexRead, _coords: &[NodeId]) -> Option<TexRead> {
+        None
+    }
     /// `args` are nodes of `out`.
     fn scalar(&mut self, _out: &mut Graph, _op: ScalarOp, _args: &[NodeId]) -> Result<Option<NodeId>, Error> {
         Ok(None)
@@ -215,13 +246,17 @@ fn rebuild(g: &Graph, roots: &[NodeId], rules: &mut dyn Rules) -> Result<(Graph,
                 Some(id) => id,
                 None => out.bit_field(leaf, *shift, *width),
             }),
-            Op::Tex(read) => match rules.texture(&read.image) {
-                Some(texel) => Mapped::Texel(texel),
-                None => {
-                    let (coords, extra) = args.split_at(read.coords as usize);
-                    Mapped::Node(out.tex(read.clone(), coords, extra.first().copied()))
+            Op::Tex(read) => {
+                let (coords, extra) = args.split_at(read.coords as usize);
+                let (read, coords) = match rules.array(&out, read, coords) {
+                    Some(element) => (element, &coords[..2]),
+                    None => (read.clone(), coords),
+                };
+                match rules.texture(&read.image) {
+                    Some(texel) => Mapped::Texel(texel),
+                    None => Mapped::Node(out.tex(read, coords, extra.first().copied())),
                 }
-            },
+            }
             Op::TexChannel(c) => Mapped::Node(match map[&node.args[0]] {
                 Mapped::Texel(texel) => out.float(texel[*c as usize]),
                 Mapped::Node(tex) => out.tex_channel(tex, *c),
@@ -299,8 +334,9 @@ fn integer_sources(g: &Graph, roots: &[NodeId], binding: &dyn Binding, strict: b
         match (&node.op, node.kind) {
             (Op::Leaf(name), Kind::B) if !binding.external(name) => bad.push(n),
             (Op::Const(_), _) | (_, Kind::F | Kind::B | Kind::Tex) => {}
-            (Op::Field { .. }, _)
-                if us.iter().all(|&u| matches!(g.node(u).op, Op::Scalar(ScalarOp::U2F | ScalarOp::Half))) => {}
+            (Op::Field { leaf, .. }, _)
+                if !binding.structural(leaf)
+                    && us.iter().all(|&u| matches!(g.node(u).op, Op::Scalar(ScalarOp::U2F | ScalarOp::Half))) => {}
             (Op::Leaf(_) | Op::Select, _) if !strict && us.iter().all(|&u| chosen_by_select(n, u)) => {}
             _ => bad.push(n),
         }
@@ -349,6 +385,33 @@ impl Rules for Structural<'_> {
         let texel = self.binding.constant_texture(image)?;
         self.textures.insert(image.to_owned(), texel.map(f32::to_bits));
         Some(texel)
+    }
+
+    fn array(&mut self, out: &Graph, read: &TexRead, coords: &[NodeId]) -> Option<TexRead> {
+        let [_, _, index] = coords else { return None };
+        let index = f32::from_bits(out.const_bits(*index)?);
+        if !(index >= 0.0 && index.fract() == 0.0) {
+            return None;
+        }
+        let image = self.binding.array_image(&read.image, index as u32)?;
+        Some(TexRead { image, coords: 2, ..read.clone() })
+    }
+
+    fn scalar(&mut self, out: &mut Graph, op: ScalarOp, args: &[NodeId]) -> Result<Option<NodeId>, Error> {
+        // A float member that holds a packed word, converted to an integer:
+        // the word. Its fields are then the same as in a build that declares
+        // the member as an integer.
+        if op != ScalarOp::F2U {
+            return Ok(None);
+        }
+        let node = out.node(args[0]);
+        Ok(match &node.op {
+            Op::Leaf(name) if node.kind == Kind::F && self.binding.packed_float(name) => {
+                let name = name.clone();
+                Some(out.leaf(Kind::I, &name))
+            }
+            _ => None,
+        })
     }
 }
 

@@ -400,6 +400,12 @@ has no other writer. `source.translator_version` is `tidy-2`.
   float, and a packed field that the shader only unpacks to a float, is an
   input. An input that is 0 in the material is a constant, and the graph
   folds. Palette entries and `Instance Wear` are never constants.
+- **Flags in a word with a value.** The shader tests a flag with a mask
+  (`word & 8`). A mask that is one run of bits is a bit field of the word,
+  shifted back into place (`Graph::field` in `graph.rs`). Then the flag is
+  the constant, and the other bits of the word (for example the parallax
+  depth in `pomDispl_miscFlags`) stay an input. Without this rule the whole
+  word is a constant, and each value of the depth gives one more variant.
 - **Palette decal colours.** The shader reads a decal colour of the palette
   as three 8-bit fields that hold the square root of each channel, and
   squares them. The input (`palette_entry`, part `decal`) is the colour, and
@@ -456,6 +462,29 @@ has no other writer. `source.translator_version` is `tidy-2`.
   differ in size). This is for each read, not for each texture.
 - **3-D textures.** The image is an atlas of the slices. The graph reads the
   two nearest slices and mixes them.
+- **Image arrays.** The `LayerBlend_V2` shader reads the images of its layers
+  from three image arrays (diffuse, normal, gloss) that the game makes at
+  run time, at an index from a packed word of the material
+  (`baseTexIDs`, `wearTexIDs`). Blender has no image array. The game data
+  does not give the indices, so the exporter chooses them: each byte of the
+  word is the index of the layer in `layer_names` (`texture_ids`). These
+  fields are constants, also where the shader only converts them to a float
+  (`Binding::structural`). The read of element `k` is then a 2-D read of
+  the image of layer `k` (`texture_arrays`, for example
+  `BaseLayer1_Diffuse`), and that image has the same slot rules as a layer
+  texture of `HardSurface`.
+- **Members with two values.** A member of the `LayerBlend_V2` material
+  block with two names holds two values, for example
+  `pomBias_pomDispl` (5.0.0) and `pomDispl_miscFlags` (4.10). The first
+  name is in the high bits. The proof is in the 4.10 shader: its parallax
+  reads the height bias and the depth only, and it reads bits 16 to 31 of
+  `pomBias_pomSelfShadow` only. The layer words follow the same order
+  (`DiffRGB_DetailDiff` has red in bits 24 to 31). The table has a field
+  rule for each value (`material_words`). In 4.10 three of these members
+  are declared as floats, and the shader converts them to an integer word
+  (`uint(x)`, not a bit cast). The exporter takes such a member as its word
+  (`Binding::packed_float`): it assumes that the game stores the word as a
+  float number. In 5.0.0 the same members are integers.
 - **Refused.** The exporter writes no graph when the shader needs something
   that has no node: an integer operation on an input, a base 2 logarithm, a
   screen derivative that is not for a texture read, a texel fetch.
@@ -477,6 +506,18 @@ has no other writer. `source.translator_version` is `tidy-2`.
   - A material that can write the clear coat lighting model ("lighting model
     5 has no lighting type"). The format has no lighting type for clear
     coat, and the add-on has no lighting group for it.
+- **`LayerBlend_V2` materials with no graph.** The add-on's hand-made shader
+  stays for these:
+  - A material that does not have a layer that its shader reads ("input
+    without a value" for a word of `layerDefinition[k]`). The rule is the
+    same as for `HardSurface`.
+  - Flag `DECALS`. The decal stencil block (`stencilData`) has no rules in
+    the table.
+  - A material that mixes a cloth layer with standard layers ("the lighting
+    models [0, 3, 4] have more than one lighting type"): the shader selects
+    the model for each pixel, and a graph has one lighting type.
+  - A material that can write the clear coat lighting model, as for
+    `HardSurface`.
 
 ## The translator's tidy pass
 

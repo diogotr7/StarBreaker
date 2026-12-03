@@ -14,6 +14,12 @@
 //! - [`TableBinding`]: a [`Binding`] for [`crate::variant::specialize`], from
 //!   a table and the values of one material.
 //!
+//! A material block can hold its layers as an array (`layer_array`, named
+//! by `layer_names`), words of the material itself (`material_words`, for
+//! example two half floats in one member), and the indices of image arrays
+//! (`texture_ids`): the read of an array element becomes a read of the image
+//! of one layer (`texture_arrays`).
+//!
 //! A field that the shader reads and the table does not describe is refused
 //! by name, so a table that does not fit a new game build cannot give a
 //! wrong value without a message.
@@ -56,8 +62,20 @@ pub struct FieldRule {
     pub width: u32,
     pub encode: Encode,
     /// Sources to multiply: `layer.<attribute>`, `material.<attribute>` or
-    /// `param.<public parameter>`, with `.<index>` for one component.
+    /// `param.<public parameter>`, with `.<index>` for one component. In a
+    /// word of the material itself also `virtual.<virtual input>`: 1 if a
+    /// texture slot of the material names it.
+    #[serde(default)]
     pub factors: Vec<String>,
+    /// The value of a field that the game data does not give, in place of
+    /// the factors.
+    #[serde(default)]
+    pub constant: Option<ViewConstant>,
+    /// The value when a factor has no number. For a field that the shader
+    /// reads only with a generation flag that also gives the factor its
+    /// parameter, in a word with other fields that are always read.
+    #[serde(default)]
+    pub if_missing: Option<ViewConstant>,
     /// The product is divided by this number.
     #[serde(default)]
     pub divide: Option<f32>,
@@ -252,6 +270,31 @@ pub struct Table {
     pub view_constants: BTreeMap<String, ViewConstant>,
     /// Word name to its fields, for each layer of the material block.
     pub layer_words: BTreeMap<String, Vec<FieldRule>>,
+    /// The array of layers in the material block: element `k` is the layer
+    /// `layer_names[k]`.
+    #[serde(default)]
+    pub layer_array: Option<String>,
+    #[serde(default)]
+    pub layer_names: Vec<String>,
+    /// Member of the material block (after its prefix) to its fields: a word
+    /// of the material itself.
+    #[serde(default)]
+    pub material_words: BTreeMap<String, Vec<FieldRule>>,
+    /// Member of the material block to the public parameter that fills it,
+    /// where the two names differ.
+    #[serde(default)]
+    pub parameter_names: BTreeMap<String, String>,
+    /// Member of the material block that holds the indices of image array
+    /// elements, to the layer whose images they are. Each byte of the word is
+    /// the index of that layer in `layer_names`. The game data does not give
+    /// the indices: the game makes the arrays at run time, and the export
+    /// gives each element its own image.
+    #[serde(default)]
+    pub texture_ids: BTreeMap<String, String>,
+    /// Image array to the suffix of a `layer_textures` rule: element `k` is
+    /// that texture of the layer `layer_names[k]`.
+    #[serde(default)]
+    pub texture_arrays: BTreeMap<String, String>,
     pub palette: PaletteRule,
     /// Leaf name to the word of the instance.
     pub instance_words: BTreeMap<String, InstanceWord>,
@@ -288,12 +331,38 @@ impl Table {
     /// Read and check a table.
     pub fn parse(json: &str) -> Result<Self, String> {
         let table: Table = serde_json::from_str(json).map_err(|e| e.to_string())?;
-        for (word, fields) in &table.layer_words {
+        for (word, fields) in table.layer_words.iter().chain(&table.material_words) {
             check_fields(word, fields.iter().map(|f| (f.shift, f.width)))?;
             for f in fields {
                 if f.encode == Encode::Half && f.width != 16 {
                     return Err(format!("{word}: a half float field has 16 bits"));
                 }
+                match &f.constant {
+                    Some(_) if !f.factors.is_empty() => {
+                        return Err(format!("{word}: the field {} has factors and a constant", f.name));
+                    }
+                    Some(c) if !c.assumed.starts_with("assumed") || !c.value.is_finite() => {
+                        return Err(format!("{word}: the constant of {} is a finite number with a note that starts with \"assumed\"", f.name));
+                    }
+                    None if f.factors.is_empty() => return Err(format!("{word}: the field {} has no factors", f.name)),
+                    _ => {}
+                }
+                if f.if_missing.as_ref().is_some_and(|c| !c.assumed.starts_with("assumed") || !c.value.is_finite()) {
+                    return Err(format!("{word}: the value of {} for a missing source has a note that starts with \"assumed\"", f.name));
+                }
+            }
+        }
+        if table.layer_array.is_some() == table.layer_names.is_empty() {
+            return Err("a layer array has layer names, and layer names have a layer array".into());
+        }
+        for (member, layer) in &table.texture_ids {
+            if !table.layer_names.contains(layer) {
+                return Err(format!("{member}: the layer {layer} is not in layer_names"));
+            }
+        }
+        for (array, suffix) in &table.texture_arrays {
+            if !table.layer_textures.contains_key(suffix) {
+                return Err(format!("{array}: the layer texture {suffix} is not in layer_textures"));
             }
         }
         for (word, fields) in &table.palette.words {
@@ -371,7 +440,7 @@ impl Table {
 
 /// The tables that the crate ships, one for each family that has one.
 pub fn tables() -> Result<Vec<Table>, String> {
-    [include_str!("../data/HardSurface.json")].iter().map(|json| Table::parse(json)).collect()
+    [include_str!("../data/HardSurface.json"), include_str!("../data/LayerBlend_V2.json")].iter().map(|json| Table::parse(json)).collect()
 }
 
 /// What a pixel shader input is. The vertex stage decides it.
@@ -479,6 +548,35 @@ pub fn f32_to_half(v: f32) -> u32 {
     sign | (if e <= 0 { half } else { ((e as u32) << 10) + half })
 }
 
+/// The word of `fields`, with the numbers of `source`. `None` if a source has
+/// no number.
+fn pack(fields: &[FieldRule], source: &dyn Fn(&str) -> Option<f32>) -> Option<u32> {
+    let mut out = 0;
+    for f in fields {
+        let mut v = 1.0;
+        for factor in &f.factors {
+            match (source(factor), &f.if_missing) {
+                (Some(x), _) => v *= x,
+                (None, Some(missing)) => {
+                    v = missing.value;
+                    break;
+                }
+                (None, None) => return None,
+            }
+        }
+        if let Some(constant) = &f.constant {
+            v = constant.value;
+        }
+        for (name, off) in &f.zero_when {
+            if source(name)? == *off {
+                v = 0.0;
+            }
+        }
+        out |= encode(f.encode, f.width, v / f.divide.unwrap_or(1.0)) << f.shift;
+    }
+    Some(out)
+}
+
 fn encode(rule: Encode, width: u32, v: f32) -> u32 {
     let max = if width >= 32 { u32::MAX } else { (1 << width) - 1 };
     let unorm = |x: f32| ((x.clamp(0.0, 1.0) * max as f32).round() as u32).min(max);
@@ -543,12 +641,31 @@ impl<'a> TableBinding<'a> {
         TableBinding { table, material }
     }
 
-    fn classify<'n>(&self, leaf: &'n str) -> Leaf<'n> {
-        if let Some(rest) = leaf.strip_prefix(self.table.material_block.as_str()) {
+    /// The member of the material block that `leaf` is.
+    fn member<'n>(&self, leaf: &'n str) -> Option<&'n str> {
+        leaf.strip_prefix(self.table.material_block.as_str())
+    }
+
+    /// `<layer array>[k].<word>` to the name of layer `k` and the word.
+    fn array_layer<'n>(&self, member: &'n str) -> Option<(&'a str, &'n str)> {
+        let rest = member.strip_prefix(self.table.layer_array.as_deref()?)?.strip_prefix('[')?;
+        let (index, word) = rest.split_once("].")?;
+        Some((self.table.layer_names.get(index.parse::<usize>().ok()?)?.as_str(), word))
+    }
+
+    fn classify<'n>(&self, leaf: &'n str) -> Leaf<'n>
+    where
+        'a: 'n,
+    {
+        if let Some(rest) = self.member(leaf) {
+            if let Some((layer, word)) = self.array_layer(rest) {
+                return Leaf::LayerWord { layer, word };
+            }
+            let param = |name: &'n str| -> &'n str { self.table.parameter_names.get(name).map_or(name, String::as_str) };
             return match rest.split_once('.') {
-                Some((name, c)) if component(c).is_some() => Leaf::Param { name, component: component(c) },
+                Some((name, c)) if component(c).is_some() => Leaf::Param { name: param(name), component: component(c) },
                 Some((layer, word)) => Leaf::LayerWord { layer, word },
-                None => Leaf::Param { name: rest, component: None },
+                None => Leaf::Param { name: param(rest), component: None },
             };
         }
         if let Some(rest) = leaf.strip_prefix(self.table.palette.entries_prefix.as_str()) {
@@ -563,20 +680,30 @@ impl<'a> TableBinding<'a> {
 
     fn layer_word(&self, layer: &str, word: &str) -> Option<u32> {
         let sources = &self.material.layers.get(layer)?.sources;
-        let mut out = 0;
-        for f in self.table.layer_words.get(word)? {
-            let mut v = 1.0;
-            for factor in &f.factors {
-                v *= source(sources, factor)?;
-            }
-            for (name, off) in &f.zero_when {
-                if source(sources, name)? == *off {
-                    v = 0.0;
-                }
-            }
-            out |= encode(f.encode, f.width, v / f.divide.unwrap_or(1.0)) << f.shift;
+        pack(self.table.layer_words.get(word)?, &|name| source(sources, name))
+    }
+
+    /// A source of a word of the material itself. An attribute that the
+    /// material file does not have is 0, as for [`AttributeRule`].
+    fn material_source(&self, name: &str) -> Option<f32> {
+        if let Some(param) = name.strip_prefix("param.") {
+            return source(&self.material.params, param);
         }
-        Some(out)
+        if let Some(attribute) = name.strip_prefix("material.") {
+            return Some(source(&self.material.attributes, attribute).unwrap_or(0.0));
+        }
+        let virtual_input = name.strip_prefix("virtual.")?;
+        Some(self.material.virtual_inputs.contains(&virtual_input.to_ascii_lowercase()) as u32 as f32)
+    }
+
+    /// The word of a member of the material block that has rules of its own.
+    fn block_word(&self, member: &str) -> Option<u32> {
+        if let Some(fields) = self.table.material_words.get(member) {
+            return pack(fields, &|name| self.material_source(name));
+        }
+        let layer = self.table.texture_ids.get(member)?;
+        let index = self.table.layer_names.iter().position(|name| name == layer)? as u32;
+        Some(index * 0x0101_0101)
     }
 
     fn instance_float(&self, leaf: &str) -> Option<f32> {
@@ -611,6 +738,15 @@ impl Binding for TableBinding<'_> {
     }
 
     fn value(&self, kind: Kind, leaf: &str) -> Option<u32> {
+        if let Some(word) = self.member(leaf).and_then(|member| self.block_word(member)) {
+            // A member that a build declares as a float holds the word as a
+            // float number: the shader converts it back to an integer.
+            return Some(match kind {
+                Kind::F | Kind::Tex => (word as f32).to_bits(),
+                Kind::I => word,
+                Kind::B => (word != 0) as u32,
+            });
+        }
         if let Some(rule) = self.table.material_attributes.get(leaf) {
             let v = source(&self.material.attributes, &rule.attribute).unwrap_or(0.0);
             let v = match rule.encode {
@@ -669,6 +805,10 @@ impl Binding for TableBinding<'_> {
         if let (Some(rule), None) = (self.table.virtual_inputs.get(leaf), field) {
             return Ok(Live { name: rule.input.clone(), component: None, class: LiveClass::Parameter, foldable: true, sqrt: false });
         }
+        if let (Some(fields), Some((shift, width))) = (self.member(leaf).and_then(|m| self.table.material_words.get(m)), field) {
+            let f = fields.iter().find(|f| (f.shift, f.width) == (shift, width)).ok_or_else(no_rule)?;
+            return Ok(Live { name: f.name.clone(), component: f.component, class: LiveClass::PackedField, foldable: true, sqrt: false });
+        }
         if let (Some(word), Some((shift, width))) = (self.table.palette.palette_words.get(leaf), field) {
             let f = word.fields.iter().find(|f| (f.shift, f.width) == (shift, width)).ok_or_else(no_rule)?;
             return Ok(palette_live(word.entry, f));
@@ -714,6 +854,19 @@ impl Binding for TableBinding<'_> {
 
     fn constant_texture(&self, image: &str) -> Option<[f32; 4]> {
         self.material.constant_textures.get(image).or_else(|| self.table.instance_textures.get(image)).copied()
+    }
+
+    fn structural(&self, leaf: &str) -> bool {
+        self.member(leaf).is_some_and(|member| self.table.texture_ids.contains_key(member))
+    }
+
+    fn packed_float(&self, leaf: &str) -> bool {
+        self.member(leaf).is_some_and(|member| self.table.material_words.contains_key(member))
+    }
+
+    fn array_image(&self, image: &str, index: u32) -> Option<String> {
+        let suffix = self.table.texture_arrays.get(image)?;
+        Some(format!("{}_{suffix}", self.table.layer_names.get(index as usize)?))
     }
 }
 

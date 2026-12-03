@@ -251,6 +251,10 @@ fn a_table_with_a_defect_is_refused() {
 fn the_shipped_tables_parse() {
     let all = tables().expect("the shipped tables parse");
     assert!(all.iter().any(|t| t.family == "HardSurface"));
+    // The layers of both families are the same struct of the shader includes.
+    let hard_surface = all.iter().find(|t| t.family == "HardSurface").unwrap();
+    let layer_blend = all.iter().find(|t| t.family == "LayerBlend_V2").expect("a table for LayerBlend_V2");
+    assert_eq!(layer_blend.layer_words, hard_surface.layer_words);
     for t in &all {
         assert!(!t.gbuffer_entry.is_empty() && !t.layer_words.is_empty(), "{}", t.family);
     }
@@ -549,4 +553,139 @@ fn the_tint_mode_of_a_hard_surface_layer_selects_the_palette_bits() {
     for mode in [0.0, 1.0, 2.0] {
         assert_eq!(word(mode, 0.0), Some(0));
     }
+}
+
+/// A material block with an array of layers, image arrays and words of the
+/// material itself (the layout of a family that blends layers by masks).
+const BLOCK: &str = r#"{
+  "family": "Block",
+  "gbuffer_entry": "BlockPS",
+  "material_block": "MAT.",
+  "stage_input_prefix": "in.",
+  "view_prefixes": [],
+  "layer_array": "layers",
+  "layer_names": ["Base", "Wear"],
+  "layer_words": {
+    "Flags": [{"name": "Index", "shift": 0, "width": 2, "encode": "uint", "factors": ["layer.Index"]}]
+  },
+  "material_words": {
+    "pair_flags": [
+      {"name": "Pair", "shift": 16, "width": 16, "encode": "half", "factors": ["param.Blend"]},
+      {"name": "Linked", "shift": 0, "width": 1, "encode": "nonzero", "constant": {"value": 0, "assumed": "assumed: invented for the test"}},
+      {"name": "Rotate", "shift": 1, "width": 1, "encode": "nonzero", "factors": ["param.UseMask"]},
+      {"name": "Glow", "shift": 2, "width": 1, "encode": "nonzero", "factors": ["material.Glow"]},
+      {"name": "Decal", "shift": 3, "width": 1, "encode": "nonzero", "factors": ["virtual.$Decal"]}
+    ],
+    "strength_flags": [
+      {"name": "Strength", "shift": 16, "width": 16, "encode": "half", "factors": ["param.Strength"], "if_missing": {"value": 0, "assumed": "assumed: invented for the test"}},
+      {"name": "Rotate", "shift": 1, "width": 1, "encode": "nonzero", "factors": ["param.UseMask"]}
+    ]
+  },
+  "parameter_names": {"strength": "Blend"},
+  "texture_ids": {"ids.x": "Base", "ids.y": "Wear"},
+  "texture_arrays": {"diffArray": "Diffuse"},
+  "palette": {"entries_prefix": "PAL[*].Entries[", "words": {}},
+  "instance_words": {},
+  "instance_floats": {},
+  "instance_textures": {},
+  "layer_textures": {"Diffuse": {"slot": "TexSlot1"}},
+  "material_textures": {},
+  "engine_textures": {},
+  "clamp_samplers": [],
+  "lighting_models": {"0": "standard"}
+}"#;
+
+fn block_material() -> MaterialValues {
+    let layer = |index: f32| LayerValues { sources: BTreeMap::from([("layer.Index".to_owned(), vec![index])]) };
+    MaterialValues {
+        params: BTreeMap::from([("Blend".to_owned(), vec![0.5]), ("UseMask".to_owned(), vec![1.0])]),
+        layers: BTreeMap::from([("Base".to_owned(), layer(1.0)), ("Wear".to_owned(), layer(3.0))]),
+        ..MaterialValues::default()
+    }
+}
+
+#[test]
+fn an_element_of_the_layer_array_is_the_layer_of_that_name() {
+    let table = Table::parse(BLOCK).unwrap();
+    let m = block_material();
+    let b = TableBinding::new(&table, &m);
+    assert_eq!(b.value(Kind::I, "MAT.layers[0].Flags"), Some(1));
+    assert_eq!(b.value(Kind::I, "MAT.layers[1].Flags"), Some(3));
+    assert_eq!(b.value(Kind::I, "MAT.layers[2].Flags"), None);
+    let index = b.live("MAT.layers[1].Flags", Some((0, 2)), Unpack::Integer).unwrap();
+    assert_eq!(index.name, "Wear Index");
+}
+
+#[test]
+fn a_word_of_the_material_is_packed_from_its_parameters_and_attributes() {
+    let table = Table::parse(BLOCK).unwrap();
+    let mut m = block_material();
+    // half(0.5) = 0x3800; "Rotate" is set; no Glow attribute is 0; no virtual input.
+    assert_eq!(TableBinding::new(&table, &m).value(Kind::I, "MAT.pair_flags"), Some(0x3800_0002));
+    m.attributes.insert("Glow".to_owned(), vec![0.25]);
+    m.virtual_inputs.insert("$decal".to_owned());
+    let b = TableBinding::new(&table, &m);
+    assert_eq!(b.value(Kind::I, "MAT.pair_flags"), Some(0x3800_000E));
+    // A float member that holds the word: the word as a float number.
+    assert_eq!(b.value(Kind::F, "MAT.pair_flags"), Some((0x3800_000E_u32 as f32).to_bits()));
+    assert!(b.packed_float("MAT.pair_flags"));
+    assert!(!b.packed_float("MAT.strength"));
+    let pair = b.live("MAT.pair_flags", Some((16, 16)), Unpack::Half).unwrap();
+    assert_eq!((pair.name.as_str(), pair.class, pair.foldable), ("Pair", LiveClass::PackedField, true));
+    assert!(b.live("MAT.pair_flags", Some((4, 4)), Unpack::Integer).is_err());
+    // A parameter without a value: the word has none.
+    m.params.remove("Blend");
+    assert_eq!(TableBinding::new(&table, &m).value(Kind::I, "MAT.pair_flags"), None);
+}
+
+#[test]
+fn a_member_with_another_name_reads_its_parameter() {
+    let table = Table::parse(BLOCK).unwrap();
+    let m = block_material();
+    let b = TableBinding::new(&table, &m);
+    assert_eq!(b.value(Kind::F, "MAT.strength"), Some(0.5f32.to_bits()));
+    assert_eq!(b.live("MAT.strength", None, Unpack::Float).unwrap().name, "Blend");
+}
+
+#[test]
+fn the_index_of_an_image_array_selects_the_image_of_a_layer() {
+    let table = Table::parse(BLOCK).unwrap();
+    let m = block_material();
+    let b = TableBinding::new(&table, &m);
+    // Each byte of the word is the index of the layer in `layer_names`.
+    assert_eq!(b.value(Kind::I, "MAT.ids.x"), Some(0));
+    assert_eq!(b.value(Kind::I, "MAT.ids.y"), Some(0x0101_0101));
+    assert!(b.structural("MAT.ids.y"));
+    assert!(!b.structural("MAT.pair_flags"));
+    assert_eq!(b.array_image("diffArray", 1).as_deref(), Some("Wear_Diffuse"));
+    assert_eq!(b.array_image("diffArray", 2), None);
+    assert_eq!(b.array_image("other", 0), None);
+}
+
+#[test]
+fn a_table_with_a_defect_in_its_block_rules_is_refused() {
+    let unknown_layer = BLOCK.replace(r#""ids.y": "Wear""#, r#""ids.y": "Top""#);
+    assert!(Table::parse(&unknown_layer).unwrap_err().contains("Top"));
+    let unknown_texture = BLOCK.replace(r#""diffArray": "Diffuse""#, r#""diffArray": "Normal""#);
+    assert!(Table::parse(&unknown_texture).unwrap_err().contains("Normal"));
+    let no_note = BLOCK.replace("assumed: invented for the test", "invented");
+    assert!(Table::parse(&no_note).unwrap_err().contains("assumed"));
+    let both = BLOCK.replace(r#""constant": {"value": 0"#, r#""factors": ["param.Blend"], "constant": {"value": 0"#);
+    assert!(Table::parse(&both).is_err());
+    let overlap = BLOCK.replace(r#""name": "Rotate", "shift": 1"#, r#""name": "Rotate", "shift": 0"#);
+    assert!(Table::parse(&overlap).unwrap_err().contains("overlap"));
+}
+
+#[test]
+fn a_field_with_a_value_for_a_missing_source_keeps_its_word() {
+    let table = Table::parse(BLOCK).unwrap();
+    let mut m = block_material();
+    assert_eq!(TableBinding::new(&table, &m).value(Kind::I, "MAT.strength_flags"), Some(0x0000_0002));
+    m.params.insert("Strength".to_owned(), vec![1.0]);
+    assert_eq!(TableBinding::new(&table, &m).value(Kind::I, "MAT.strength_flags"), Some(0x3C00_0002));
+    // The other fields still need their sources.
+    m.params.remove("UseMask");
+    assert_eq!(TableBinding::new(&table, &m).value(Kind::I, "MAT.strength_flags"), None);
+    let no_note = BLOCK.replace(r#""if_missing": {"value": 0, "assumed": "assumed: invented for the test"}"#, r#""if_missing": {"value": 0, "assumed": "x"}"#);
+    assert!(Table::parse(&no_note).unwrap_err().contains("assumed"));
 }
