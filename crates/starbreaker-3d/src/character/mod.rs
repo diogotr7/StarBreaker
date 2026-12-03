@@ -131,7 +131,8 @@ pub fn chf_to_character_glb(
         p4k,
         &items::resolve_head_items(db, &chf.itemport, gender_tag(chf.dna.gender_hash)),
     );
-    let assets = identity_context::HeadAssets::load(p4k, chf.dna.gender_hash, chf.dna.variant_hash)?;
+    let mut assets = identity_context::HeadAssets::load(p4k, chf.dna.gender_hash, chf.dna.variant_hash)?;
+    assets.bind_part_materials(p4k, &items::default_loadout_parts(p4k, db, &chf.itemport, gender_tag(chf.dna.gender_hash)))?;
     let outfit = outfit::Outfit::load(p4k, db, &chf, loadout);
     assets.character_rig(&chf.dna, &items, &outfit, animation)?.to_glb()
 }
