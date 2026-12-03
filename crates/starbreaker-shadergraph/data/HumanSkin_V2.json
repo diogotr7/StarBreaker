@@ -5,6 +5,7 @@
   "material_block": "PER_MATERIAL.",
   "stage_input_prefix": "in.var.",
   "view_prefixes": ["CB_PER_VIEW_COMMON."],
+  "screen_derivative": {"value": 1.0, "assumed": "assumed: each screen derivative has the same size, a pixel footprint that is a square in texture space (the surface seen face on). The shader uses the derivatives of the texture coordinates only as the ratio of their lengths, which fades the micro detail normal at grazing angles; the ratio is then 1, the full micro detail. Blender has no screen derivative."},
   "layer_words": {},
   "palette": {"entries_prefix": "PackedTintPaletteBuffer.0[*].Entries[", "words": {}},
   "instance_words": {},

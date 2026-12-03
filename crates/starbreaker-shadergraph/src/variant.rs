@@ -112,6 +112,14 @@ pub trait Binding {
     /// this material (for example a damage map that is empty). `None`: the
     /// texture stays a read in the graph.
     fn constant_texture(&self, image: &str) -> Option<[f32; 4]>;
+
+    /// The value of each screen derivative, if the family assumes one.
+    /// Blender has no screen derivative. `None`: the derivative stays in the
+    /// graph. A derivative that sets the detail level of a texture read is
+    /// dropped later in any case (Blender selects the level).
+    fn derivative(&self) -> Option<f32> {
+        None
+    }
 }
 
 /// One live input component and its value.
@@ -187,6 +195,10 @@ trait Rules {
     fn scalar(&mut self, _out: &mut Graph, _op: ScalarOp, _args: &[NodeId]) -> Result<Option<NodeId>, Error> {
         Ok(None)
     }
+    /// The constant for each screen derivative ([`Binding::derivative`]).
+    fn derivative(&mut self) -> Option<f32> {
+        None
+    }
 }
 
 /// Copy the part of `g` that `roots` read into a new graph. The new graph
@@ -227,7 +239,10 @@ fn rebuild(g: &Graph, roots: &[NodeId], rules: &mut dyn Rules) -> Result<(Graph,
                 Mapped::Node(tex) => out.tex_channel(tex, *c),
             }),
             Op::Select => Mapped::Node(out.select(args[0], args[1], args[2])),
-            Op::Deriv(which) => Mapped::Node(out.deriv(*which, args[0])),
+            Op::Deriv(which) => Mapped::Node(match rules.derivative() {
+                Some(v) => out.float(v),
+                None => out.deriv(*which, args[0]),
+            }),
             Op::Scalar(op) => Mapped::Node(match rules.scalar(&mut out, *op, &args)? {
                 Some(id) => id,
                 None => out.op(*op, &args),
@@ -333,6 +348,10 @@ struct Structural<'a> {
 }
 
 impl Rules for Structural<'_> {
+    fn derivative(&mut self) -> Option<f32> {
+        self.binding.derivative()
+    }
+
     fn leaf(&mut self, out: &mut Graph, kind: Kind, name: &str) -> Result<Option<NodeId>, Error> {
         if kind == Kind::F {
             return Ok(self.binding.constant(name).map(|v| out.float(v)));

@@ -254,6 +254,10 @@ pub struct Table {
     /// Leaf name of a view value to the constant that each graph has for it.
     #[serde(default)]
     pub view_constants: BTreeMap<String, ViewConstant>,
+    /// The value of each screen derivative of the family's shader, with why.
+    /// No value: a shader that uses a derivative as a value has no graph.
+    #[serde(default)]
+    pub screen_derivative: Option<ViewConstant>,
     /// Word name to its fields, for each layer of the material block.
     pub layer_words: BTreeMap<String, Vec<FieldRule>>,
     pub palette: PaletteRule,
@@ -313,6 +317,9 @@ impl Table {
             if !rule.assumed.starts_with("assumed") || !rule.value.is_finite() {
                 return Err(format!("{leaf}: a view constant is a finite number with a note that starts with \"assumed\""));
             }
+        }
+        if table.screen_derivative.as_ref().is_some_and(|r| !r.assumed.starts_with("assumed") || !r.value.is_finite()) {
+            return Err("the screen derivative is a finite number with a note that starts with \"assumed\"".to_owned());
         }
         for (leaf, rule) in &table.virtual_inputs {
             if !rule.assumed.starts_with("assumed") {
@@ -726,6 +733,10 @@ impl Binding for TableBinding<'_> {
 
     fn constant_texture(&self, image: &str) -> Option<[f32; 4]> {
         self.material.constant_textures.get(image).or_else(|| self.table.instance_textures.get(image)).copied()
+    }
+
+    fn derivative(&self) -> Option<f32> {
+        self.table.screen_derivative.as_ref().map(|rule| rule.value)
     }
 }
 
