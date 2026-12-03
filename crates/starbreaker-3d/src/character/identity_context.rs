@@ -476,6 +476,13 @@ impl HeadIdentityContext {
         })
     }
 
+    /// Bind the head sub-meshes' default-loadout materials
+    /// ([`HeadAssets::bind_part_materials`]); the eye details have none
+    /// otherwise.
+    pub fn bind_part_materials(&mut self, p4k: &MappedP4k, parts: &[WornGeometry]) -> Result<(), CharacterError> {
+        self.assets.bind_part_materials(p4k, parts)
+    }
+
     /// Build a rest-pose, per-character neutral-identity head GLB.
     ///
     /// - `full = true` includes eyes/teeth/eye-details sub-meshes; `false` is
