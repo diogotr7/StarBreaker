@@ -429,7 +429,7 @@ has no other writer. `source.translator_version` is `tidy-3`.
   product; a product that is 0 is folded. A uniform with no value gives the
   input no value (the material has no graph), except when another uniform of
   the product is 0: then the product is 0.
-- **Forward passes.** A family with no G-buffer pass (`Hologram`,
+- **Forward passes.** A family with no G-buffer pass (`Hologram`, `UIMesh`,
   `HologramCIG`, `UIPlane`) has forward passes in its binding table in place
   of the G-buffer entry: the entry point, the generation flag that selects
   the pass, and the blend of the pass from the technique of the shader. The
@@ -439,7 +439,12 @@ has no other writer. `source.translator_version` is `tidy-3`.
   (`alpha` from the second render target, which must be the same for each
   colour channel). A pass with an alpha-blend runtime flag uses it and the
   alpha blend for a material that does not have the additive flag of the
-  material file.
+  material file. A technique of two passes that add to one blend has the
+  pass that gives that blend: `UIMesh` draws `UIMeshAlphaPS` (`ONE,
+  InvSrcAlpha`, colour 0) and then `UIMeshAdditivePS` (`ONE, ONE`, colour
+  `rgb * a`), which is `a * rgb + (1 - a) * behind`, the alpha blend of
+  `UIMeshPS` (`rgb, a` of the same function). A material with
+  `SINGLE_PASS_ADDITIVE_BLENDING` draws only the additive pass.
 - **Constants and inputs.** An integer that the shader uses in integer logic
   (a lighting type, a palette index, a flag) is a constant of the graph. A
   float, and a packed field that the shader only unpacks to a float, is an
