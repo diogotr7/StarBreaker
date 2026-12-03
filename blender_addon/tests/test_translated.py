@@ -204,7 +204,7 @@ class TranslatedCase(unittest.TestCase):
             if item.attribute:
                 inputs[item.name] = attributes[item.attribute]
             if item.input_class == "view":
-                inputs[item.name] = context.view_distance
+                inputs[item.name] = context.dither if item.name == "view_dither" else context.view_distance
             if item.input_class == "palette_entry":
                 inputs[item.name] = PALETTE[planning.palette_output(item.entry, item.part)]
         expected = evaluate_graph(graph, inputs, sample)
@@ -248,6 +248,9 @@ class SameValuesTests(TranslatedCase):
 
     def test_the_distance_from_the_camera_is_the_view_distance_of_the_camera_data(self) -> None:
         self.assert_same_as_graph(samples.view_distance(), {"Fade": 0.1}, fake_nodes.FakeContext(view_distance=3.5))
+
+    def test_the_random_number_of_a_pixel_is_the_white_noise_of_the_position(self) -> None:
+        self.assert_same_as_graph(samples.view_dither(), {"Cut": 0.9}, fake_nodes.FakeContext(dither=0.35))
 
     def test_chained_texture_reads(self) -> None:
         for steps in (1, 3):
@@ -356,12 +359,17 @@ class BindingTests(unittest.TestCase):
                 planning.check_binding(graph, planning.material_binding({planning.SIDECAR_FIELD: {"variant_key": lighting_type}}), None)
                 self.assertEqual(to_principled_name(graph.lighting_type), f"SB To Principled {lighting_type.title()}")
 
-    def test_the_view_distance_is_the_only_view_input_with_a_source(self) -> None:
+    def test_the_view_distance_and_the_view_dither_are_the_only_view_inputs_with_a_source(self) -> None:
         distance = {"name": "view_distance", "class": "view", "type": "float"}
         planning.check_binding(shader_graph.parse_graph(samples.document("distance", [distance], [], {})),
                                planning.material_binding({planning.SIDECAR_FIELD: {"variant_key": "distance"}}), None)
         as_vector = samples.document("distance-vector", [{**distance, "type": "vector"}], [], {})
         self.assertIn("view input `view_distance`", self.refusal(as_vector, {"variant_key": "distance-vector"}))
+        dither = {"name": "view_dither", "class": "view", "type": "float"}
+        planning.check_binding(shader_graph.parse_graph(samples.document("dither", [dither], [], {})),
+                               planning.material_binding({planning.SIDECAR_FIELD: {"variant_key": "dither"}}), None)
+        as_vector = samples.document("dither-vector", [{**dither, "type": "vector"}], [], {})
+        self.assertIn("view input `view_dither`", self.refusal(as_vector, {"variant_key": "dither-vector"}))
         other = samples.document("depth", [{"name": "view_depth", "class": "view", "type": "float"}], [], {})
         self.assertIn("view input `view_depth`", self.refusal(other, {"variant_key": "depth"}))
 

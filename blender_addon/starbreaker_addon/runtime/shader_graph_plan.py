@@ -51,9 +51,11 @@ PALETTE_ENTRY_DECALS = {1: "red", 2: "green", 3: "blue"}
 #: Palette part -> output of the palette group, after the channel name. Not ``decal``.
 _PALETTE_OUTPUT_SUFFIX = {"diffuse": "", "specular": " SpecColor", "gloss": " Glossiness"}
 UV_ATTRIBUTES = ("uv", "uv2")
-#: The only ``view`` input with a defined source: the distance from the camera
-#: to the shaded point (a float, in metres).
+#: The ``view`` inputs with a defined source, both floats: the distance from
+#: the camera to the shaded point (in metres), and a random number from 0 to 1
+#: for each render sample (the value of a dither texture of the game).
 VIEW_DISTANCE = "view_distance"
+VIEW_DITHER = "view_dither"
 
 
 class TranslationRefused(Exception):
@@ -126,7 +128,7 @@ def check_binding(graph: ShaderGraph, binding: MaterialBinding, palette_parts: d
         if name not in graph.outputs:
             raise TranslationRefused(f"lighting type `{graph.lighting_type}` needs the output `{name}`")
     for item in graph.inputs:
-        if item.input_class == "view" and (item.name, item.value_type) != (VIEW_DISTANCE, FLOAT):
+        if item.input_class == "view" and (item.name, item.value_type) not in ((VIEW_DISTANCE, FLOAT), (VIEW_DITHER, FLOAT)):
             raise TranslationRefused(f"view input `{item.name}` has no source in the add-on")
         if item.input_class in ("parameter", "packed_field"):
             value = binding.values.get(item.name)

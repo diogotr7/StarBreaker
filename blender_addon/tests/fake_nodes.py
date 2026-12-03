@@ -38,6 +38,7 @@ _SPECS: dict[str, tuple[list[tuple[str, str]], list[tuple[str, str]]]] = {
     "ShaderNodeUVMap": ([], [("UV", V)]),
     "ShaderNodeTangent": ([], [("Tangent", V)]),
     "ShaderNodeNewGeometry": ([], [("Position", V), ("Normal", V), ("Tangent", V), ("True Normal", V), ("Incoming", V), ("Parametric", V), ("Backfacing", F)]),
+    "ShaderNodeTexWhiteNoise": ([("Vector", V)], [("Value", F), ("Color", C)]),
     "ShaderNodeCameraData": ([], [("View Vector", V), ("View Z Depth", F), ("View Distance", F)]),
     "ShaderNodeVertexColor": ([], [("Color", C), ("Alpha", F)]),
     "ShaderNodeNormalMap": ([("Strength", F), ("Color", C)], [("Normal", V)]),
@@ -295,6 +296,8 @@ class FakeContext:
     normal: tuple = (0.0, 0.0, 1.0)
     incoming: tuple = (0.0, 0.6, 0.8)
     view_distance: float = 5.0
+    #: The random number from 0 to 1 that a White Noise node gives for the shaded point.
+    dither: float = 0.25
     backfacing: float = 0.0
     #: Linear RGB (Blender converts the stored byte colour) and the stored alpha.
     vertex_color: tuple = (0.2, 0.05, 0.001)
@@ -393,8 +396,13 @@ def evaluate(socket: Socket, context: FakeContext, frame: Any = None) -> Any:
         return (context.vertex_color, context.vertex_alpha)[index]
     if kind == "ShaderNodeCameraData":
         return {"View Distance": context.view_distance}[socket.name]
+    if kind == "ShaderNodeTexWhiteNoise":
+        assert node.noise_dimensions == "3D"
+        assert node.inputs[0].links and node.inputs[0].links[0].from_socket.name == "Position"
+        assert node.inputs[0].links[0].from_socket.node.bl_idname == "ShaderNodeNewGeometry"
+        return (context.dither, (context.dither,) * 3)[index]
     if kind == "ShaderNodeNewGeometry":
-        return {"Normal": context.normal, "Incoming": context.incoming, "Backfacing": context.backfacing}[socket.name]
+        return {"Position": (0.0, 0.0, 0.0), "Normal": context.normal, "Incoming": context.incoming, "Backfacing": context.backfacing}[socket.name]
     raise KeyError(kind)
 
 
