@@ -50,11 +50,16 @@ PALETTE_ENTRY_DECALS = {1: "red", 2: "green", 3: "blue"}
 _PALETTE_OUTPUT_SUFFIX = {"diffuse": "", "specular": " SpecColor", "gloss": " Glossiness"}
 UV_ATTRIBUTES = ("uv", "uv2")
 #: The ``view`` inputs with a defined source: the distance from the camera to
-#: the shaded point (a float, in metres), and the place in the image (a vector:
-#: 0..1 from the left edge, 0..1 from the top edge, 0).
+#: the shaded point (a float, in metres), the depth of the point along the
+#: camera axis (a float, in metres), the vector from the point to the camera in
+#: the tangent frame (a vector: dot products with the tangent, the bitangent and
+#: the normal), and the place in the image before the divide by the depth (a
+#: vector: after the divide 0..1 from the left edge, 0..1 from the top edge; 0).
 VIEW_DISTANCE = "view_distance"
+VIEW_DEPTH = "view_depth"
+VIEW_TANGENT = "view_tangent"
 SCREEN_POSITION = "screen_position"
-VIEW_INPUTS = {VIEW_DISTANCE: FLOAT, SCREEN_POSITION: VECTOR}
+VIEW_INPUTS = {VIEW_DISTANCE: FLOAT, VIEW_DEPTH: FLOAT, VIEW_TANGENT: VECTOR, SCREEN_POSITION: VECTOR}
 
 
 class TranslationRefused(Exception):

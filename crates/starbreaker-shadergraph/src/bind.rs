@@ -9,8 +9,10 @@
 //! - A pixel input is the `mesh_attribute` that the vertex stage says it is
 //!   ([`MeshSource`]). The side of the face is always a mesh attribute. The
 //!   distance from the camera is the float `view` input [`VIEW_DISTANCE`],
-//!   and the position on the screen the vector `view` input
-//!   [`SCREEN_POSITION`].
+//!   the depth of the point the float `view` input [`VIEW_DEPTH`], the
+//!   vector to the camera in the tangent frame the vector `view` input
+//!   [`VIEW_TANGENT`], and the position on the screen the vector `view`
+//!   input [`SCREEN_POSITION`].
 //! - A leaf of the view is a `view` input. `<name>.x`, `.y` and `.z` are the
 //!   components of the vector input `<name>`.
 //! - A texture is the input of its image ([`TextureInput`]). The graph must
@@ -64,11 +66,17 @@ pub fn attribute_name(attribute: MeshAttribute) -> &'static str {
 /// The name of the `view` input that is the distance from the camera to the
 /// shaded point (`docs/shader-graph-contract.md`).
 pub const VIEW_DISTANCE: &str = "view_distance";
-/// The `view` input of the position of the point on the screen (a vector):
-/// 0 to 1 from the left edge, 0 to 1 from the top edge, then 0. The vertex
-/// stage gives it before the divide by the clip-space `w`; the add-on gives
-/// it after the divide, so the table gives that divisor as 1.
+/// The `view` input of the position of the point on the screen (a vector),
+/// before the divide by the clip-space `w` ([`VIEW_DEPTH`]): after the
+/// divide, 0 to 1 from the left edge, 0 to 1 from the top edge; then 0.
 pub const SCREEN_POSITION: &str = "screen_position";
+/// The `view` input of the depth of the point along the camera axis, in
+/// metres: the clip-space `w` of a perspective camera (a float).
+pub const VIEW_DEPTH: &str = "view_depth";
+/// The `view` input of the vector from the point to the camera in the
+/// tangent frame, not normalised (a vector): the dot products with the
+/// tangent, the bitangent and the normal.
+pub const VIEW_TANGENT: &str = "view_tangent";
 
 const COMPONENTS: [&str; 3] = ["x", "y", "z"];
 
@@ -138,6 +146,10 @@ impl Binder<'_> {
         let source = match self.s.mesh.get(name) {
             Some(MeshSource::Attribute { attribute, component }) => Some((*attribute, *component)),
             Some(MeshSource::ViewDistance) => return self.value(blank(VIEW_DISTANCE, InputClass::View), None),
+            Some(MeshSource::ViewDepth) => return self.value(blank(VIEW_DEPTH, InputClass::View), None),
+            Some(MeshSource::ViewTangent(axis)) => {
+                return self.value(blank(VIEW_TANGENT, InputClass::View), Some(*axis));
+            }
             Some(MeshSource::Screen(axis)) => {
                 return self.value(blank(SCREEN_POSITION, InputClass::View), Some(*axis));
             }

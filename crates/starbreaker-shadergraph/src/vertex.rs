@@ -9,9 +9,13 @@
 //! stores it), a position, a colour and two UV sets. Each output scalar gets
 //! the name of the probe value that it is equal to on all probes
 //! ([`Component`]): a mesh value, the handedness sign, the distance from the
-//! camera (the length of the position), the position on the screen (from the
-//! clip-space position that the shader writes), or a constant. [`bind`] puts the results of all vertex shaders that link
-//! to one pixel shader together, and gives no binding if they do not agree.
+//! camera (the length of the position), the vector to the camera in the
+//! tangent frame, the position on the screen (from the clip-space position
+//! that the shader writes), or a constant. Two names come from the form of
+//! the value, not from its numbers: the clip-space `w` that the shader writes
+//! again (the depth of the point), and a product of uniforms and constants.
+//! [`bind`] puts the results of all vertex shaders that link to one pixel
+//! shader together, and gives no binding if they do not agree.
 //!
 //! What the probe assumes, and does not read from the shader:
 //!
@@ -32,7 +36,8 @@
 //! - The camera is at the origin (its position is a uniform, so it is 0). So
 //!   the distance from the camera to the point is the length of the probe
 //!   position. The probe positions have different lengths, and no other
-//!   probe value is equal to them on all probes.
+//!   probe value is equal to them on all probes. The vector from the point to
+//!   the camera is minus the position.
 //!
 //! Only the vertex shaders of a static mesh are probed: the six streams
 //! above with a position, no texture and no storage buffer. A skinned or
@@ -45,7 +50,7 @@ use std::collections::BTreeMap;
 use rspirv::spirv::{BuiltIn, StorageClass};
 
 use crate::contract::MeshAttribute;
-use crate::graph::{Graph, Inputs, Kind, NodeId, Op, TexRead};
+use crate::graph::{Graph, Inputs, Kind, NodeId, Op, ScalarOp, TexRead};
 use crate::module::{Module, Type};
 use crate::translate::translate;
 use crate::Error;
@@ -61,11 +66,26 @@ pub enum Component {
     Handedness,
     /// The distance from the camera to the point.
     ViewDistance,
+    /// The clip-space `w` that the shader writes: the depth of the point
+    /// along the camera axis (perspective). Found by form: the scalar is the
+    /// same graph node as the fourth scalar of the clip-space position, and
+    /// that is not a constant.
+    ViewDepth,
+    /// One axis of the vector from the point to the camera in the tangent
+    /// frame, not normalised: axis 0 is `dot(tangent, camera - point)`, 1 is
+    /// with the bitangent, 2 with the normal (the normal with the handedness
+    /// sign, as [`MeshAttribute::Normal`]).
+    ViewTangent(u8),
     /// One axis of the position of the point on the screen, before the
     /// divide by the clip-space `w`: axis 0 is `0.5 * x + 0.5 * w`, axis 1
     /// is `-0.5 * y + 0.5 * w` of the clip-space position that the shader
     /// writes. After the divide: 0 to 1 from the left and from the top edge.
     Screen(u8),
+    /// A value that reads no vertex stream and is only a product of float
+    /// constants and uniforms: `factor` times the product of the uniforms
+    /// `leaves` (leaf names, sorted, a repeat is kept). It is one number for
+    /// each material.
+    Uniforms { factor: f32, leaves: Vec<String> },
     /// Not one of the above. The names say what the shader makes it from:
     /// vertex streams by variable name, other inputs by leaf name. Sorted.
     Derived(Vec<String>),
@@ -140,6 +160,10 @@ impl Random {
 
 fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
     [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+}
+
+fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
+    a.iter().zip(b).map(|(x, y)| x * y).sum()
 }
 
 fn length(v: [f32; 3]) -> f32 {
@@ -273,6 +297,11 @@ fn name(values: &[f32], probes: &[Probe], clips: Option<&[[f32; 4]]>) -> Option<
     candidates.push((mesh(ColorAlpha, 0), Box::new(|p| p.color[3])));
     candidates.push((Component::Handedness, Box::new(|p| p.sign)));
     candidates.push((Component::ViewDistance, Box::new(|p| length(p.position))));
+    // The camera is at the origin: the vector from the point to it is minus the position.
+    for i in 0..3 {
+        let row = move |p: &Probe| [p.tangent, p.bitangent, p.normal][i];
+        candidates.push((Component::ViewTangent(i as u8), Box::new(move |p| -dot(row(p), p.position))));
+    }
     let mut hits: Vec<Component> = candidates
         .into_iter()
         .filter(|(_, value)| values.iter().zip(probes).all(|(v, p)| (v - value(p)).abs() < TOLERANCE))
@@ -292,6 +321,27 @@ fn name(values: &[f32], probes: &[Probe], clips: Option<&[[f32; 4]]>) -> Option<
         (None, _) if values.iter().all(|v| (v - values[0]).abs() < 1e-6) => Some(Component::Constant(values[0])),
         _ => None,
     }
+}
+
+/// The factor and the sorted leaves of a value that is only a product of
+/// float constants and uniform leaves ([`Component::Uniforms`]), or nothing.
+/// A leaf that is used two times is in the list two times.
+fn uniform_product(graph: &Graph, root: NodeId, streams: &[(String, Stream)]) -> Option<(f32, Vec<String>)> {
+    let (mut factor, mut leaves, mut stack) = (1.0f32, Vec::new(), vec![root]);
+    while let Some(n) = stack.pop() {
+        let node = graph.node(n);
+        if node.kind != Kind::F {
+            return None;
+        }
+        match &node.op {
+            Op::Const(bits) => factor *= f32::from_bits(*bits),
+            Op::Leaf(name) if stream_of(streams, name).is_none() => leaves.push(name.clone()),
+            Op::Scalar(ScalarOp::Mul) => stack.extend(&node.args),
+            _ => return None,
+        }
+    }
+    leaves.sort();
+    (!leaves.is_empty()).then_some((factor, leaves))
 }
 
 /// The outputs of a vertex shader, or nothing if it is not the shader of a
@@ -328,9 +378,13 @@ pub fn classify(module: &Module) -> Result<Option<VertexLayout>, Error> {
     let mut roots: Vec<NodeId> = outputs.iter().flat_map(|(_, scalars)| scalars.iter().copied()).collect();
     let located = roots.len();
     let clip_name = format!("builtin.{}", BuiltIn::Position as u32);
-    if let Some((_, clip)) = t.outputs.iter().find(|(name, scalars)| **name == clip_name && scalars.len() == 4) {
+    let clip = t.outputs.iter().find(|(name, scalars)| **name == clip_name && scalars.len() == 4).map(|(_, c)| c);
+    if let Some(clip) = clip {
         roots.extend(clip);
     }
+    // The clip-space w. The graph is hash-consed, so a value that the shader
+    // writes again is the same node. A constant w is no depth (no perspective).
+    let clip_w = clip.map(|c| c[3]).filter(|&w| !matches!(graph.node(w).op, Op::Const(_)));
     let probes = probes();
     let runs: Vec<Vec<u32>> =
         probes.iter().map(|probe| graph.evaluate(&roots, &mut ProbeInputs { probe, streams: &streams })).collect();
@@ -347,6 +401,14 @@ pub fn classify(module: &Module) -> Result<Option<VertexLayout>, Error> {
                 .map(|run| if graph.node(root).kind == Kind::F { f32::from_bits(run[k]) } else { run[k] as f32 })
                 .collect();
             k += 1;
+            if Some(root) == clip_w {
+                components.push(Component::ViewDepth);
+                continue;
+            }
+            if let Some((factor, leaves)) = uniform_product(graph, root, &streams) {
+                components.push(Component::Uniforms { factor, leaves });
+                continue;
+            }
             let leaves: Vec<&str> = graph.live(&[root]).into_iter().filter_map(|n| leaf_name(graph, n)).collect();
             // A value that is the same on all probes is a constant only if it
             // reads no uniform: the probe gives a uniform a value that is not
@@ -386,7 +448,8 @@ pub fn pixel_inputs(module: &Module) -> Result<Vec<(u32, String, usize)>, Error>
 ///
 /// The vertex shaders must agree. Two derived values are equal here: a
 /// variant of the shader for a deformed mesh changes how a derived value is
-/// made, not what a mesh value is. The result is that of the layout that
+/// made, not what a mesh value is. Two products of uniforms are equal only if
+/// they have the same factor and leaves. The result is that of the layout that
 /// the most vertex shaders have.
 pub fn bind(pixel: &Module, layouts: &[&VertexLayout]) -> Result<BTreeMap<String, Component>, String> {
     let inputs = pixel_inputs(pixel).map_err(|e| e.to_string())?;
@@ -406,6 +469,7 @@ pub fn bind(pixel: &Module, layouts: &[&VertexLayout]) -> Result<BTreeMap<String
             None => groups.push((signature, 1)),
         }
     }
+    // `Uniforms` is not in the exception: a product agrees only with itself.
     let same = |a: &Component, b: &Component| {
         a == b || matches!((a, b), (Component::Derived(_), Component::Derived(_)))
     };

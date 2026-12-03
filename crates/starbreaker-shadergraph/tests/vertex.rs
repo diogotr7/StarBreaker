@@ -338,6 +338,193 @@ fn uniform_shader() -> Module {
 fn a_value_that_reads_a_uniform_is_not_a_constant_also_when_the_probe_gives_one_value() {
     let layout = classify(&uniform_shader()).unwrap().expect("a static mesh");
     // The probe gives the uniform 0 on all probes; the material has its own value.
-    assert_eq!(layout.outputs[&0], [Component::Derived(vec!["Material.Opacity".into()])]);
+    assert_eq!(layout.outputs[&0], [Component::Uniforms { factor: 1.0, leaves: vec!["Material.Opacity".into()] }]);
     assert_eq!(layout.outputs[&1], [Component::Constant(1.0)]);
+}
+
+/// A vertex shader of an unlit forward pass. Clip-space position
+/// `(x, y, z, z * View.DepthScale)`. Outputs by location:
+/// 0 the vector from the point to the camera in the tangent frame (rows:
+/// tangent, bitangent, normal with the handedness), and the clip `w`;
+/// 1 the screen position before the divide, with `z` and the clip `w`;
+/// 2 `View.Time.x * 2 * Material.SpeedScale`, then that times 2 plus
+/// `Material.SpeedScale`; 3 `(1, 1, 1, 1 * Instance.opacity * Material.DifColor.w)`;
+/// 4 the position `z`: on the probe the same number as the clip `w`.
+fn forward_shader() -> Module {
+    let mut s = Frag::new();
+    let input = StorageClass::Input;
+    let position = s.located("in.var.POSITION", s.vec3, input, 0);
+    let tangent = s.located("in.var.TANGENT", s.uint, input, 1);
+    let binormal = s.located("in.var.BINORMAL", s.uint, input, 2);
+    let uniform = StorageClass::Uniform;
+    let camera = s.variable("View.CameraPos", s.vec3, uniform);
+    let depth_scale = s.variable("View.DepthScale", s.float, uniform);
+    let time = s.variable("View.Time", s.vec4, uniform);
+    let speed = s.variable("Material.SpeedScale", s.float, uniform);
+    let dif = s.variable("Material.DifColor", s.vec4, uniform);
+    let opacity = s.variable("Instance.opacity", s.float, uniform);
+    let clip = s.variable("gl_Position", s.vec4, StorageClass::Output);
+    s.b.decorate(clip, Decoration::BuiltIn, [Operand::BuiltIn(BuiltIn::Position)]);
+    let output = StorageClass::Output;
+    let outs: Vec<Word> = [s.vec4, s.vec4, s.vec4, s.vec4, s.float]
+        .iter()
+        .enumerate()
+        .map(|(i, &ty)| s.located(&format!("out.var.OUT{i}"), ty, output, i as u32))
+        .collect();
+    let (half, minus_half, one, two, minus) = (s.f(0.5), s.f(-0.5), s.f(1.0), s.f(2.0), s.f(-1.0));
+    let (top, uzero) = (s.u(1 << 31), s.u(0));
+    s.begin();
+    let t_bits = s.load(s.uint, tangent);
+    let b_bits = s.load(s.uint, binormal);
+    let (t, b) = (unpack(&mut s, t_bits), unpack(&mut s, b_bits));
+    let bit = s.b.bitwise_and(s.uint, None, t_bits, top).unwrap();
+    let flipped = s.b.i_not_equal(s.boolean, None, bit, uzero).unwrap();
+    let hand = s.b.select(s.float, None, flipped, minus, one).unwrap();
+    let n = cross(&mut s, t, b).map(|c| s.b.f_mul(s.float, None, c, hand).unwrap());
+    let p = s.load(s.vec3, position);
+    let [x, y, z] = [0, 1, 2].map(|i| s.b.composite_extract(s.float, None, p, [i]).unwrap());
+    let k = s.load(s.float, depth_scale);
+    let w = s.b.f_mul(s.float, None, z, k).unwrap();
+    let c = s.b.composite_construct(s.vec4, None, [x, y, z, w]).unwrap();
+    s.store(clip, c);
+    // The vector from the point to the camera, in the tangent frame.
+    let eye = s.load(s.vec3, camera);
+    let v = s.b.f_sub(s.vec3, None, eye, p).unwrap();
+    let rows = [t, b, n].map(|row| {
+        let row = s.b.composite_construct(s.vec3, None, row).unwrap();
+        s.b.dot(s.float, None, row, v).unwrap()
+    });
+    let view = s.b.composite_construct(s.vec4, None, [rows[0], rows[1], rows[2], w]).unwrap();
+    // The screen position before the divide.
+    let hx = s.b.f_mul(s.float, None, x, half).unwrap();
+    let hw = s.b.f_mul(s.float, None, w, half).unwrap();
+    let u = s.b.f_add(s.float, None, hx, hw).unwrap();
+    let my = s.b.f_mul(s.float, None, y, minus_half).unwrap();
+    let v_axis = s.b.f_add(s.float, None, my, hw).unwrap();
+    let screen = s.b.composite_construct(s.vec4, None, [u, v_axis, z, w]).unwrap();
+    // Products of uniforms and constants, and one that is not a product.
+    let tv = s.load(s.vec4, time);
+    let tx = s.b.composite_extract(s.float, None, tv, [0]).unwrap();
+    let sp = s.load(s.float, speed);
+    let doubled = s.b.f_mul(s.float, None, tx, two).unwrap();
+    let product = s.b.f_mul(s.float, None, doubled, sp).unwrap();
+    let product2 = s.b.f_mul(s.float, None, product, two).unwrap();
+    let sum = s.b.f_add(s.float, None, product2, sp).unwrap();
+    let consts = s.b.composite_construct(s.vec4, None, [product, sum, product, sum]).unwrap();
+    let o = s.load(s.float, opacity);
+    let dv = s.load(s.vec4, dif);
+    let da = s.b.composite_extract(s.float, None, dv, [3]).unwrap();
+    let alpha = s.b.f_mul(s.float, None, one, o).unwrap();
+    let alpha = s.b.f_mul(s.float, None, alpha, da).unwrap();
+    let color = s.b.composite_construct(s.vec4, None, [one, one, one, alpha]).unwrap();
+    for (&out, value) in outs.iter().zip([view, screen, consts, color, z]) {
+        s.store(out, value);
+    }
+    s.b.ret().unwrap();
+    s.vertex_module()
+}
+
+#[test]
+fn the_clip_w_that_the_shader_writes_again_is_the_view_depth() {
+    let layout = classify(&forward_shader()).unwrap().expect("a static mesh");
+    assert_eq!(layout.outputs[&0][3], Component::ViewDepth);
+    assert_eq!(
+        layout.outputs[&1],
+        [Component::Screen(0), Component::Screen(1), mesh(Position, 2), Component::ViewDepth]
+    );
+    // The same number as the clip w on the probe, but another value.
+    assert_eq!(layout.outputs[&4], [mesh(Position, 2)]);
+    let pixel = pixel_shader(&[("in.var.TEXCOORD1", 1, 4)]);
+    assert_eq!(bind(&pixel, &[&layout]).unwrap()["in.var.TEXCOORD1.w"], Component::ViewDepth);
+}
+
+#[test]
+fn a_constant_clip_w_is_not_the_view_depth() {
+    // The clip w of this shader is the constant 1, and location 0 writes it again.
+    let layout = classify(&screen_shader()).unwrap().expect("a static mesh");
+    assert_eq!(layout.outputs[&0][2], Component::Constant(1.0));
+}
+
+#[test]
+fn the_vector_to_the_camera_in_the_tangent_frame_is_named_by_the_probe() {
+    let layout = classify(&forward_shader()).unwrap().expect("a static mesh");
+    // The rows of the frame are the tangent, the bitangent and the normal
+    // with the handedness sign: the probe's vectors.
+    assert_eq!(
+        layout.outputs[&0][..3],
+        [Component::ViewTangent(0), Component::ViewTangent(1), Component::ViewTangent(2)]
+    );
+}
+
+/// As the shader of [`forward_shader`], with the vector from the camera to
+/// the point (the wrong direction) at location 0.
+fn reversed_view_shader() -> Module {
+    let mut s = Frag::new();
+    let position = s.located("in.var.POSITION", s.vec3, StorageClass::Input, 0);
+    let tangent = s.located("in.var.TANGENT", s.uint, StorageClass::Input, 1);
+    let camera = s.variable("View.CameraPos", s.vec3, StorageClass::Uniform);
+    let out = s.located("out.var.VIEW", s.float, StorageClass::Output, 0);
+    s.begin();
+    let t_bits = s.load(s.uint, tangent);
+    let t = unpack(&mut s, t_bits);
+    let p = s.load(s.vec3, position);
+    let eye = s.load(s.vec3, camera);
+    let v = s.b.f_sub(s.vec3, None, p, eye).unwrap();
+    let row = s.b.composite_construct(s.vec3, None, t).unwrap();
+    let d = s.b.dot(s.float, None, row, v).unwrap();
+    s.store(out, d);
+    s.b.ret().unwrap();
+    s.vertex_module()
+}
+
+#[test]
+fn the_vector_from_the_camera_is_not_the_view_tangent() {
+    let layout = classify(&reversed_view_shader()).unwrap().expect("a static mesh");
+    assert!(matches!(layout.outputs[&0][..], [Component::Derived(_)]), "{:?}", layout.outputs[&0]);
+}
+
+#[test]
+fn a_product_of_uniforms_and_constants_is_named_with_its_factor_and_leaves() {
+    let layout = classify(&forward_shader()).unwrap().expect("a static mesh");
+    let uniforms = |factor: f32, leaves: &[&str]| Component::Uniforms {
+        factor,
+        leaves: leaves.iter().map(|s| (*s).to_owned()).collect(),
+    };
+    let time = uniforms(2.0, &["Material.SpeedScale", "View.Time.x"]);
+    assert_eq!(layout.outputs[&2][0], time);
+    // A sum is not a product: it stays derived.
+    assert!(matches!(layout.outputs[&2][1], Component::Derived(_)), "{:?}", layout.outputs[&2][1]);
+    assert_eq!(
+        layout.outputs[&3],
+        [
+            Component::Constant(1.0),
+            Component::Constant(1.0),
+            Component::Constant(1.0),
+            uniforms(1.0, &["Instance.opacity", "Material.DifColor.w"])
+        ]
+    );
+    // Two vertex shaders agree on a product only if it is the same.
+    let pixel = pixel_shader(&[("in.var.TEXCOORD2", 2, 1)]);
+    let other = VertexLayout { outputs: [(2, vec![uniforms(4.0, &["Material.SpeedScale", "View.Time.x"])])].into() };
+    assert_eq!(bind(&pixel, &[&layout, &layout]).unwrap()["in.var.TEXCOORD2"], time);
+    assert!(bind(&pixel, &[&layout, &other]).unwrap_err().contains("do not agree"));
+}
+
+#[test]
+fn a_repeated_uniform_is_a_repeated_leaf() {
+    let mut s = Frag::new();
+    let position = s.located("in.var.POSITION", s.vec3, StorageClass::Input, 0);
+    let gain = s.variable("Material.Gain", s.float, StorageClass::Uniform);
+    let out = s.located("out.var.SQUARE", s.float, StorageClass::Output, 0);
+    s.begin();
+    let _ = s.load(s.vec3, position);
+    let g = s.load(s.float, gain);
+    let square = s.b.f_mul(s.float, None, g, g).unwrap();
+    s.store(out, square);
+    s.b.ret().unwrap();
+    let layout = classify(&s.vertex_module()).unwrap().expect("a static mesh");
+    assert_eq!(
+        layout.outputs[&0],
+        [Component::Uniforms { factor: 1.0, leaves: vec!["Material.Gain".into(), "Material.Gain".into()] }]
+    );
 }

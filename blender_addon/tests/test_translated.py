@@ -92,6 +92,20 @@ def game_attributes(context: fake_nodes.FakeContext) -> dict[str, object]:
     }
 
 
+def view_input(name: str, context: fake_nodes.FakeContext) -> object:
+    """A ``view`` input as the contract defines it, from Blender's values."""
+    if name == "screen_position":  # before the divide by the clip-space w (the depth)
+        x, y, _ = context.window
+        return (x * context.view_z_depth, (1.0 - y) * context.view_z_depth, 0.0)
+    if name == "view_depth":
+        return context.view_z_depth
+    if name == "view_tangent":  # camera - point, in the frame of the mesh attributes
+        attributes = game_attributes(context)
+        to_camera = tuple(context.view_distance * c for c in context.incoming)
+        return tuple(sum(a * b for a, b in zip(attributes[axis], to_camera)) for axis in ("tangent", "bitangent", "normal"))
+    return context.view_distance
+
+
 class Importer(TranslatedMixin, DecalsMixin):
     """The mixin, the real decal wiring, and the importer methods that it uses from other mixins."""
 
@@ -197,8 +211,7 @@ class TranslatedCase(unittest.TestCase):
             if item.attribute:
                 inputs[item.name] = attributes[item.attribute]
             if item.input_class == "view":
-                x, y, _ = context.window
-                inputs[item.name] = (x, 1.0 - y, 0.0) if item.name == "screen_position" else context.view_distance
+                inputs[item.name] = view_input(item.name, context)
             if item.input_class == "palette_entry":
                 inputs[item.name] = PALETTE[planning.palette_output(item.entry, item.part)]
         expected = evaluate_graph(graph, inputs, sample)
@@ -243,12 +256,38 @@ class SameValuesTests(TranslatedCase):
     def test_the_distance_from_the_camera_is_the_view_distance_of_the_camera_data(self) -> None:
         self.assert_same_as_graph(samples.view_distance(), {"Fade": 0.1}, fake_nodes.FakeContext(view_distance=3.5))
 
-    def test_the_screen_position_is_the_window_coordinate_from_the_top(self) -> None:
-        self.assert_same_as_graph(samples.screen_position(), {}, fake_nodes.FakeContext(window=(0.25, 0.8, 0.0)))
-        material, _ = self.build(Importer(self.root), self.record(samples.screen_position(), {}))
-        group = next(n for n in material.node_tree.nodes if n.bl_idname == "ShaderNodeGroup" and "Synthetic" in n.node_tree.name)
-        kinds = [n.bl_idname for n in group.node_tree.nodes]
+    def test_the_screen_position_is_the_window_coordinate_from_the_top_times_the_depth(self) -> None:
+        self.assert_same_as_graph(samples.screen_position(), {}, fake_nodes.FakeContext(window=(0.25, 0.8, 0.0), view_z_depth=2.5))
+        kinds = self.group_node_kinds(samples.screen_position())
         self.assertEqual(kinds.count("ShaderNodeTexCoord"), 1)
+        self.assertEqual(kinds.count("ShaderNodeCameraData"), 1)
+
+    def test_the_view_depth_is_the_view_z_depth_of_the_camera_data(self) -> None:
+        self.assert_same_as_graph(samples.view_depth(), {}, fake_nodes.FakeContext(view_z_depth=3.25))
+        self.assertEqual(self.group_node_kinds(samples.view_depth()).count("ShaderNodeCameraData"), 1)
+
+    def test_the_view_tangent_is_the_vector_to_the_camera_in_the_frame_of_the_mesh_attributes(self) -> None:
+        frame = {"tangent": (0.6, 0.8, 0.0), "bitangent": (-0.8, 0.6, 0.0), "normal": (0.0, 0.0, 1.0), "incoming": (0.36, 0.48, 0.8)}
+        for backfacing in (0.0, 1.0):
+            with self.subTest(backfacing=backfacing):
+                fake_nodes.install(self)
+                self.assert_same_as_graph(samples.view_tangent(), {}, fake_nodes.FakeContext(**frame, backfacing=backfacing, view_distance=2.0))
+        nodes = self.group_nodes(samples.view_tangent())
+        kinds = [n.bl_idname for n in nodes]
+        # One camera, one geometry, and the mesh attributes' own nodes for the frame.
+        for kind in ("ShaderNodeCameraData", "ShaderNodeNewGeometry", "ShaderNodeTangent", "ShaderNodeNormalMap"):
+            self.assertEqual(kinds.count(kind), 1, kind)
+        self.assertEqual(sum(getattr(n, "operation", None) == "DOT_PRODUCT" for n in nodes), 3)
+
+    def group_nodes(self, document: dict) -> list:
+        """The nodes in the stage group of a graph."""
+        material, _ = self.build(Importer(self.root), self.record(document, {}))
+        group = next(n for n in material.node_tree.nodes if n.bl_idname == "ShaderNodeGroup" and "Synthetic" in n.node_tree.name)
+        return list(group.node_tree.nodes)
+
+    def group_node_kinds(self, document: dict) -> list[str]:
+        """The node types in the stage group of a graph."""
+        return [n.bl_idname for n in self.group_nodes(document)]
 
     def test_chained_texture_reads(self) -> None:
         for steps in (1, 3):
@@ -345,14 +384,17 @@ class BindingTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertIn(text, self.refusal(document, binding, parts))
 
-    def test_the_view_distance_is_the_only_view_input_with_a_source(self) -> None:
-        distance = {"name": "view_distance", "class": "view", "type": "float"}
-        planning.check_binding(shader_graph.parse_graph(samples.document("distance", [distance], [], {})),
-                               planning.material_binding({planning.SIDECAR_FIELD: {"variant_key": "distance"}}), None)
-        as_vector = samples.document("distance-vector", [{**distance, "type": "vector"}], [], {})
-        self.assertIn("view input `view_distance`", self.refusal(as_vector, {"variant_key": "distance-vector"}))
-        other = samples.document("depth", [{"name": "view_depth", "class": "view", "type": "float"}], [], {})
-        self.assertIn("view input `view_depth`", self.refusal(other, {"variant_key": "depth"}))
+    def test_the_view_inputs_with_a_source_have_their_type(self) -> None:
+        for name, value_type in (("view_distance", "float"), ("view_depth", "float"), ("view_tangent", "vector")):
+            with self.subTest(name=name):
+                view = {"name": name, "class": "view", "type": value_type}
+                planning.check_binding(shader_graph.parse_graph(samples.document(name, [view], [], {})),
+                                       planning.material_binding({planning.SIDECAR_FIELD: {"variant_key": name}}), None)
+                other_type = "vector" if value_type == "float" else "float"
+                wrong = samples.document(f"{name}-wrong", [{**view, "type": other_type}], [], {})
+                self.assertIn(f"view input `{name}`", self.refusal(wrong, {"variant_key": f"{name}-wrong"}))
+        other = samples.document("height", [{"name": "view_height", "class": "view", "type": "float"}], [], {})
+        self.assertIn("view input `view_height`", self.refusal(other, {"variant_key": "height"}))
 
     def test_screen_position_is_a_view_input_with_a_source_when_it_is_a_vector(self) -> None:
         position = {"name": "screen_position", "class": "view", "type": "vector"}

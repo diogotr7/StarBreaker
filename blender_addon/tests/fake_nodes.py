@@ -298,6 +298,8 @@ class FakeContext:
     normal: tuple = (0.0, 0.0, 1.0)
     incoming: tuple = (0.0, 0.6, 0.8)
     view_distance: float = 5.0
+    #: The depth of the point along the camera axis (Camera Data "View Z Depth").
+    view_z_depth: float = 4.0
     #: The Window coordinate: 0..1 from the left and from the bottom of the image.
     window: tuple = (0.25, 0.8, 0.0)
     backfacing: float = 0.0
@@ -397,7 +399,7 @@ def evaluate(socket: Socket, context: FakeContext, frame: Any = None) -> Any:
         assert node.layer_name == "Color"
         return (context.vertex_color, context.vertex_alpha)[index]
     if kind == "ShaderNodeCameraData":
-        return {"View Distance": context.view_distance}[socket.name]
+        return {"View Distance": context.view_distance, "View Z Depth": context.view_z_depth}[socket.name]
     if kind == "ShaderNodeTexCoord":
         return {"Window": context.window}[socket.name]
     if kind == "ShaderNodeNewGeometry":

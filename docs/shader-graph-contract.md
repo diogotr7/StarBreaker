@@ -70,7 +70,7 @@ class sets the other fields. A field that is not in the row must be absent.
 | `texture` | `encoding` | A texture of the material. |
 | `engine_texture` | `encoding` | A texture that is the same for all materials. |
 | `mesh_attribute` | `type`, `attribute` | A value from the mesh, at the shaded point. |
-| `view` | `type` | A value from the view. The input `view_distance` (type `float`) is the distance from the camera to the shaded point, in metres. The input `screen_position` (type `vector`) is the position of the shaded point in the rendered image: 0 to 1 from the left edge, 0 to 1 from the top edge, then 0. Any other `view` input has no defined source: an add-on uses its hand-made shader for its material. |
+| `view` | `type` | A value from the view. The input `view_distance` (type `float`) is the distance from the camera to the shaded point, in metres. The input `view_depth` (type `float`) is the depth of the shaded point along the camera axis, in metres (the clip-space `w` of a perspective camera). The input `view_tangent` (type `vector`) is the vector from the shaded point to the camera, not normalised, in metres, in the tangent frame: its dot products with the `tangent`, the `bitangent` and the `normal` mesh attributes. The input `screen_position` (type `vector`) is the position of the shaded point in the rendered image before the divide by `view_depth`: after that divide, 0 to 1 from the left edge, 0 to 1 from the top edge; the third component is 0. Any other `view` input has no defined source: an add-on uses its hand-made shader for its material. |
 
 `type` is `float` or `vector`. For `palette_entry` and `mesh_attribute` the
 type is fixed, and `type` must be equal to it.
@@ -337,8 +337,12 @@ valid graph. Code: `blender_addon/starbreaker_addon/runtime/shader_graph_plan.py
   A new group gets a layout; an existing group is not changed.
 - **Conversions.** Each operation is one node. The add-on adds nodes only for
   the mesh attributes, for `view_distance` (output `View Distance` of a
-  Camera Data node, in the group), for `screen_position` (output `Window`
-  of a Texture Coordinate node, in the group, with `1 - y`), for the V direction of a texture coordinate, and for
+  Camera Data node, in the group), for `view_depth` (output `View Z Depth`
+  of the Camera Data node), for `view_tangent` (output `Incoming` of a
+  Geometry node times `View Distance`, dotted with the nodes of the
+  `tangent`, `bitangent` and `normal` mesh attributes, then Combine XYZ), for
+  `screen_position` (output `Window` of a Texture Coordinate node, in the
+  group, with `1 - y`, times `View Z Depth`), for the V direction of a texture coordinate, and for
   the decode of a `signed` texture. An image is loaded with the alpha mode
   "channel packed", so its colour is the stored colour. That image datablock
   (name suffix ` (stored)`, property `starbreaker_stored_values`) belongs to
@@ -369,7 +373,7 @@ valid graph. Code: `blender_addon/starbreaker_addon/runtime/shader_graph_plan.py
   same code as in the hand-made builders.
 - **Fallback.** The add-on's hand-made shader builds the material when the
   material has no graph, the graph file is refused, an input has no value or
-  no file, the graph has a `view` input other than a `float` `view_distance` or a `vector` `screen_position`, the lighting type has no group, or
+  no file, the graph has a `view` input other than a `float` `view_distance` or `view_depth`, or a `vector` `view_tangent` or `screen_position`, the lighting type has no group, or
   the palette has no value for a part that the graph reads (for example a
   `decal` part when the palette has no decal colour for that channel). The import report
   (on the package root, `starbreaker_translation_report`, and in the panel)
@@ -408,9 +412,23 @@ has no other writer. `source.translator_version` is `tidy-2`.
 - **Position on the screen.** A pixel input that the vertex shader makes as
   `0.5 * x + 0.5 * w` or `-0.5 * y + 0.5 * w` of the clip-space position that
   it writes is the `view` input `screen_position`, component 0 or 1
-  (`Component::Screen`). The shader divides it by the clip-space `w` of the
-  pixel. The add-on gives it after that divide, so the binding table gives
-  the divisor as 1 (`view_constants`).
+  (`Component::Screen`), before the divide by the clip-space `w`.
+- **Depth.** A pixel input that the vertex shader writes from the same value
+  as the clip-space `w` of its position (the same node of the scalar graph,
+  not a constant) is the `view` input `view_depth` (`Component::ViewDepth`).
+  The shader divides the screen position by it.
+- **Vector to the camera.** A pixel input that the vertex shader makes as
+  `dot(tangent, camera - position)`, or with the bitangent or the normal, is
+  the `view` input `view_tangent`, component 0, 1 or 2
+  (`Component::ViewTangent`).
+- **Products of uniforms.** A pixel input that the vertex shader makes only
+  by multiplying float constants and uniforms (no vertex stream) is one
+  number for each material (`Component::Uniforms`): the constants times the
+  value that the binding table gives each uniform (a material attribute, an
+  instance value, a view constant). It is a `parameter` input named by the
+  product; a product that is 0 is folded. A uniform with no value gives the
+  input no value (the material has no graph), except when another uniform of
+  the product is 0: then the product is 0.
 - **Forward passes.** A family with no G-buffer pass (`Hologram`,
   `HologramCIG`, `UIPlane`) has forward passes in its binding table in place
   of the G-buffer entry: the entry point, the generation flag that selects
@@ -544,6 +562,6 @@ Code: `crates/starbreaker-shadergraph/src/tidy`.
   translated.
 - Three-dimensional textures, and a texture that does not repeat. The exporter
   writes operations that give the same result (see "The exporter's writer").
-- The source of a `view` input other than `view_distance` and
-  `screen_position`.
+- The source of a `view` input other than `view_distance`, `view_depth`,
+  `view_tangent` and `screen_position`.
 - The fourth component of a tangent (the handedness sign).

@@ -434,7 +434,8 @@ impl Table {
     /// The source of a pixel input scalar that the vertex stage found, or
     /// nothing if the input has no binding: the handedness sign, and a
     /// derived value that is not from exactly one named member of the
-    /// instance.
+    /// instance. A product of uniforms that is one named member of the
+    /// instance alone is that instance value.
     pub fn mesh_source(&self, component: &Component) -> Option<MeshSource> {
         match component {
             Component::Mesh { attribute, component } => {
@@ -442,7 +443,15 @@ impl Table {
             }
             Component::Constant(v) => Some(MeshSource::Constant(*v)),
             Component::ViewDistance => Some(MeshSource::ViewDistance),
+            Component::ViewDepth => Some(MeshSource::ViewDepth),
+            Component::ViewTangent(axis) => Some(MeshSource::ViewTangent(*axis)),
             Component::Screen(axis) => Some(MeshSource::Screen(*axis)),
+            Component::Uniforms { factor, leaves } => match &leaves[..] {
+                [leaf] if *factor == 1.0 && self.vertex_instance.contains_key(leaf) => {
+                    Some(MeshSource::Instance(self.vertex_instance[leaf].clone()))
+                }
+                _ => Some(MeshSource::Uniforms { factor: *factor, leaves: leaves.clone() }),
+            },
             Component::Handedness => None,
             Component::Derived(from) => {
                 let mut names = from.iter().filter_map(|leaf| self.vertex_instance.get(leaf));
@@ -469,7 +478,9 @@ pub fn tables() -> Result<Vec<Table>, String> {
 /// What a pixel shader input is. The vertex stage decides it.
 ///
 /// In JSON: `{"attribute": "uv", "component": 0}`, `{"constant": 1.0}`,
-/// `{"instance": "<name>"}`, `{"view": "distance"}` or `{"screen": 0}`.
+/// `{"instance": "<name>"}`, `{"view": "distance"}`, `{"view": "depth"}`,
+/// `{"view_tangent": 0}`, `{"screen": 0}` or
+/// `{"uniforms": ["<leaf>", ...], "factor": 1.0}` ([`MeshSource::to_json`]).
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(from = "MeshSourceJson")]
 pub enum MeshSource {
@@ -483,10 +494,42 @@ pub enum MeshSource {
     /// The distance from the camera to the point. The add-on gives it: the
     /// `view` input `view_distance` of the graph.
     ViewDistance,
+    /// The depth of the point along the camera axis: the clip-space `w`
+    /// ([`Component::ViewDepth`]). The add-on gives it: the `view` input
+    /// `view_depth` of the graph.
+    ViewDepth,
+    /// One axis of the vector from the point to the camera in the tangent
+    /// frame ([`Component::ViewTangent`]). The add-on gives it: the `view`
+    /// input `view_tangent` of the graph.
+    ViewTangent(u8),
     /// One axis of the position of the point on the screen
     /// ([`Component::Screen`]). The add-on gives it: the `view` input
     /// `screen_position` of the graph.
     Screen(u8),
+    /// The vertex shader writes `factor` times the product of these uniform
+    /// leaves of the vertex shader ([`Component::Uniforms`]). It is one
+    /// number for each material: the binding gives each leaf the value that
+    /// it gives a leaf of that name. A leaf with no value gives the product
+    /// no value, except when another leaf is 0: then the product is 0 (the
+    /// time 0 times a parameter that the material does not have).
+    Uniforms { factor: f32, leaves: Vec<String> },
+}
+
+impl MeshSource {
+    /// The JSON form (see the type).
+    pub fn to_json(&self) -> serde_json::Value {
+        use serde_json::json;
+        match self {
+            MeshSource::Attribute { attribute, component } => json!({"attribute": attribute, "component": component}),
+            MeshSource::Constant(v) => json!({"constant": v}),
+            MeshSource::Instance(name) => json!({"instance": name}),
+            MeshSource::ViewDistance => json!({"view": "distance"}),
+            MeshSource::ViewDepth => json!({"view": "depth"}),
+            MeshSource::ViewTangent(axis) => json!({"view_tangent": axis}),
+            MeshSource::Screen(axis) => json!({"screen": axis}),
+            MeshSource::Uniforms { factor, leaves } => json!({"uniforms": leaves, "factor": factor}),
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -496,7 +539,9 @@ enum MeshSourceJson {
     Constant { constant: f32 },
     Instance { instance: String },
     View { view: ViewValue },
+    ViewTangent { view_tangent: u8 },
     Screen { screen: u8 },
+    Uniforms { uniforms: Vec<String>, factor: f32 },
 }
 
 /// The values of the view that a pixel input can be.
@@ -504,6 +549,7 @@ enum MeshSourceJson {
 #[serde(rename_all = "snake_case")]
 enum ViewValue {
     Distance,
+    Depth,
 }
 
 impl From<MeshSourceJson> for MeshSource {
@@ -513,7 +559,10 @@ impl From<MeshSourceJson> for MeshSource {
             MeshSourceJson::Constant { constant } => MeshSource::Constant(constant),
             MeshSourceJson::Instance { instance } => MeshSource::Instance(instance),
             MeshSourceJson::View { view: ViewValue::Distance } => MeshSource::ViewDistance,
+            MeshSourceJson::View { view: ViewValue::Depth } => MeshSource::ViewDepth,
+            MeshSourceJson::ViewTangent { view_tangent } => MeshSource::ViewTangent(view_tangent),
             MeshSourceJson::Screen { screen } => MeshSource::Screen(screen),
+            MeshSourceJson::Uniforms { uniforms, factor } => MeshSource::Uniforms { factor, leaves: uniforms },
         }
     }
 }
@@ -677,20 +726,37 @@ impl<'a> TableBinding<'a> {
         Some(out)
     }
 
+    /// The instance value of a pixel leaf, of a member of the instance in
+    /// the vertex shader (`vertex_instance`), or of a leaf by its name.
     fn instance_float(&self, leaf: &str) -> Option<f32> {
         let key = match self.material.mesh.get(leaf) {
             Some(MeshSource::Instance(name)) => name.as_str(),
             Some(_) => return None,
-            None => leaf,
+            None => self.table.vertex_instance.get(leaf).map_or(leaf, String::as_str),
         };
         self.table.instance_floats.get(key).copied()
+    }
+
+    /// The value of a [`MeshSource::Uniforms`] product (see there).
+    fn uniforms(&self, factor: f32, leaves: &[String]) -> Option<f32> {
+        let values: Vec<Option<f32>> = leaves.iter().map(|l| self.value(Kind::F, l).map(f32::from_bits)).collect();
+        if values.contains(&Some(0.0)) {
+            return Some(0.0);
+        }
+        values.into_iter().try_fold(factor, |product, v| Some(product * v?))
     }
 }
 
 impl Binding for TableBinding<'_> {
     fn external(&self, leaf: &str) -> bool {
         match self.material.mesh.get(leaf) {
-            Some(MeshSource::Attribute { .. } | MeshSource::ViewDistance | MeshSource::Screen(_)) => true,
+            Some(
+                MeshSource::Attribute { .. }
+                | MeshSource::ViewDistance
+                | MeshSource::ViewDepth
+                | MeshSource::ViewTangent(_)
+                | MeshSource::Screen(_),
+            ) => true,
             Some(_) => false,
             None => {
                 leaf.starts_with(self.table.stage_input_prefix.as_str())
@@ -709,6 +775,17 @@ impl Binding for TableBinding<'_> {
     }
 
     fn value(&self, kind: Kind, leaf: &str) -> Option<u32> {
+        let as_kind = |v: f32| match kind {
+            Kind::F | Kind::Tex => v.to_bits(),
+            Kind::I => v as i32 as u32,
+            Kind::B => (v != 0.0) as u32,
+        };
+        if let Some(MeshSource::Uniforms { factor, leaves }) = self.material.mesh.get(leaf) {
+            return self.uniforms(*factor, leaves).map(as_kind);
+        }
+        if let Some(rule) = self.table.view_constants.get(leaf) {
+            return Some(as_kind(rule.value));
+        }
         if let Some(rule) = self.table.material_attributes.get(leaf) {
             let v = source(&self.material.attributes, &rule.attribute).unwrap_or(0.0) / rule.divide.unwrap_or(1.0);
             let v = match rule.encode {
@@ -801,6 +878,11 @@ impl Binding for TableBinding<'_> {
             (Leaf::Other, None) => {
                 let name = match self.material.mesh.get(leaf) {
                     Some(MeshSource::Instance(name)) => name.clone(),
+                    // The input of a product of uniforms is named by the product.
+                    Some(MeshSource::Uniforms { factor, leaves }) => {
+                        let product = leaves.join(" * ");
+                        if *factor == 1.0 { product } else { format!("{factor} * {product}") }
+                    }
                     _ if self.table.instance_floats.contains_key(leaf) => leaf.to_owned(),
                     _ => return Err(no_rule()),
                 };

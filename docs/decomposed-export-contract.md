@@ -948,7 +948,13 @@ shaders (`crates/starbreaker-shadergraph/src/vertex.rs`):
    camera: the `view` input `view_distance` of the graph. A scalar that is
    `0.5 * x + 0.5 * w` or `-0.5 * y + 0.5 * w` of the clip-space position
    that the shader writes is an axis of the position on the screen: the
-   `view` input `screen_position`.
+   `view` input `screen_position`. A scalar that is the clip-space `w` that
+   the shader writes (the same value, not a constant) is the depth: the
+   `view` input `view_depth`. A scalar that is the dot product of the
+   tangent, the bitangent or the normal with the vector from the point to
+   the camera is the `view` input `view_tangent`. A scalar that only
+   multiplies constants and uniforms is one number for each material, from
+   the values that the binding table gives the uniforms.
 4. All candidates must agree. If they do not, or if there is none, the
    material has no graph, and the report gives the reason.
 

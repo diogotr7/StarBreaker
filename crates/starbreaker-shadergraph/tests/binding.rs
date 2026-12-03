@@ -369,7 +369,7 @@ fn the_distance_from_the_camera_is_a_mesh_source_that_stays_a_leaf() {
     assert_eq!(table.mesh_source(&Component::ViewDistance), Some(MeshSource::ViewDistance));
     let source: MeshSource = serde_json::from_str(r#"{"view": "distance"}"#).unwrap();
     assert_eq!(source, MeshSource::ViewDistance);
-    assert!(serde_json::from_str::<MeshSource>(r#"{"view": "depth"}"#).is_err());
+    assert!(serde_json::from_str::<MeshSource>(r#"{"view": "height"}"#).is_err());
     assert!(serde_json::from_str::<MeshSource>(r#"{"view": "distance", "component": 0}"#).is_err());
     // The value is not known at export: the leaf stays an input of the graph.
     let mut m = material();
@@ -609,4 +609,88 @@ fn a_material_attribute_can_be_divided() {
     m.attributes = BTreeMap::from([("Shine".to_owned(), vec![51.0])]);
     let b = TableBinding::new(&table, &m);
     assert_eq!(b.value(Kind::F, "MAT.Spec.w").map(f32::from_bits), Some(0.2));
+}
+
+#[test]
+fn the_depth_and_the_vector_to_the_camera_are_mesh_sources_that_stay_leaves() {
+    use starbreaker_shadergraph::vertex::Component;
+    let table = demo();
+    assert_eq!(table.mesh_source(&Component::ViewDepth), Some(MeshSource::ViewDepth));
+    assert_eq!(table.mesh_source(&Component::ViewTangent(2)), Some(MeshSource::ViewTangent(2)));
+    let mut m = material();
+    m.mesh.insert("in.VIEW.w".to_owned(), MeshSource::ViewDepth);
+    m.mesh.insert("in.VIEW.y".to_owned(), MeshSource::ViewTangent(1));
+    let b = TableBinding::new(&table, &m);
+    for leaf in ["in.VIEW.w", "in.VIEW.y"] {
+        assert!(b.external(leaf));
+        assert_eq!(b.constant(leaf), None);
+        assert_eq!(b.value(Kind::F, leaf), None);
+    }
+}
+
+#[test]
+fn the_json_forms_of_the_view_and_uniform_sources() {
+    let read = |json: &str| serde_json::from_str::<MeshSource>(json);
+    assert_eq!(read(r#"{"view": "depth"}"#).unwrap(), MeshSource::ViewDepth);
+    assert_eq!(read(r#"{"view_tangent": 2}"#).unwrap(), MeshSource::ViewTangent(2));
+    let uniforms = MeshSource::Uniforms { factor: 2.0, leaves: vec!["A.x".into(), "B".into(), "B".into()] };
+    assert_eq!(read(r#"{"uniforms": ["A.x", "B", "B"], "factor": 2.0}"#).unwrap(), uniforms);
+    // The form that the writer gives reads back to the same source.
+    for source in [MeshSource::ViewDepth, MeshSource::ViewTangent(0), uniforms] {
+        assert_eq!(read(&source.to_json().to_string()).unwrap(), source);
+    }
+    assert!(read(r#"{"uniforms": ["A"]}"#).is_err());
+    assert!(read(r#"{"view_tangent": 1, "component": 0}"#).is_err());
+}
+
+/// A table with a material attribute, an instance value of a vertex member
+/// and the time of the view, for the products of [`MeshSource::Uniforms`].
+fn uniforms_table() -> Table {
+    let rules = r#""material_attributes": {"V.Dif.w": {"attribute": "Opacity"}},
+  "view_constants": {"VIEW.Time.x": {"value": 0.0, "assumed": "assumed: a test"}},
+  "vertex_instance": {"V.opacity": "Instance Opacity"},
+  "instance_floats": {"Instance Opacity": 0.5, "V.gain": 3.0, "#;
+    Table::parse(&DEMO.replace(r#""instance_floats": {"#, rules)).expect("the table parses")
+}
+
+#[test]
+fn a_product_of_uniforms_is_one_number_for_each_material() {
+    use starbreaker_shadergraph::vertex::Component;
+    let table = uniforms_table();
+    let product = |factor: f32, leaves: &[&str]| MeshSource::Uniforms {
+        factor,
+        leaves: leaves.iter().map(|s| (*s).to_owned()).collect(),
+    };
+    let mut m = material();
+    m.attributes.insert("Opacity".to_owned(), vec![0.8]);
+    m.mesh.insert("in.ALPHA".to_owned(), product(2.0, &["V.Dif.w", "V.gain", "V.opacity"]));
+    m.mesh.insert("in.TIME".to_owned(), product(2.0, &["V.Unknown", "VIEW.Time.x"]));
+    m.mesh.insert("in.NONE".to_owned(), product(2.0, &["V.Dif.w", "V.Unknown"]));
+    let b = TableBinding::new(&table, &m);
+    // 2 * 0.8 (material attribute) * 3 (instance value by leaf) * 0.5 (by the vertex member's name).
+    assert!(!b.external("in.ALPHA"));
+    assert_eq!(b.constant("in.ALPHA"), None);
+    assert_eq!(b.value(Kind::F, "in.ALPHA").map(f32::from_bits), Some(2.0 * 0.8 * 3.0 * 0.5));
+    // A factor that is 0 makes the product 0, also with a factor that has no value.
+    assert_eq!(b.value(Kind::F, "in.TIME").map(f32::from_bits), Some(0.0));
+    // Else a factor with no value gives no value.
+    assert_eq!(b.value(Kind::F, "in.NONE"), None);
+    let live = b.live("in.ALPHA", None, Unpack::Float).unwrap();
+    assert_eq!((live.class, live.component, live.foldable), (LiveClass::Parameter, None, true));
+    assert_eq!(live.name, "2 * V.Dif.w * V.gain * V.opacity");
+
+    // In a variant, the value of the material is the value of the input; 0 is folded.
+    let mut g = Graph::new();
+    let (alpha, time) = (g.leaf(Kind::F, "in.ALPHA"), g.leaf(Kind::F, "in.TIME"));
+    let out = g.op(ScalarOp::Add, &[alpha, time]);
+    let v = specialize(&g, &[out], &b).unwrap();
+    let live: Vec<(&str, Option<f32>)> = v.live.iter().map(|(k, l)| (k.as_str(), l.value)).collect();
+    assert_eq!(live, [("live:2 * V.Dif.w * V.gain * V.opacity", Some(2.0 * 0.8 * 3.0 * 0.5))]);
+
+    // The vertex stage's product becomes this source. One instance member
+    // alone stays the instance value of its name.
+    let component = Component::Uniforms { factor: 2.0, leaves: vec!["V.Dif.w".into(), "V.gain".into()] };
+    assert_eq!(table.mesh_source(&component), Some(product(2.0, &["V.Dif.w", "V.gain"])));
+    let member = Component::Uniforms { factor: 1.0, leaves: vec!["V.opacity".into()] };
+    assert_eq!(table.mesh_source(&member), Some(MeshSource::Instance("Instance Opacity".into())));
 }

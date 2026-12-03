@@ -20,7 +20,6 @@ use std::path::Path;
 
 use starbreaker_3d::shader_graph::{ShaderGraphs, load_material_file};
 use starbreaker_p4k::MappedP4k;
-use starbreaker_shadergraph::binding::MeshSource;
 use starbreaker_shadergraph::graph::Op;
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -44,18 +43,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         for sub in &mtl.materials {
             match graphs.material_mesh_binding(sub) {
                 Ok((hash, binding)) => {
-                    let leaves = binding.iter().map(|(leaf, source)| {
-                        let source = match source {
-                            MeshSource::Attribute { attribute, component } => {
-                                serde_json::json!({"attribute": attribute, "component": component})
-                            }
-                            MeshSource::Constant(v) => serde_json::json!({"constant": v}),
-                            MeshSource::Instance(name) => serde_json::json!({"instance": name}),
-                            MeshSource::ViewDistance => serde_json::json!({"view": "distance"}),
-                            MeshSource::Screen(axis) => serde_json::json!({"screen": axis}),
-                        };
-                        (leaf.clone(), source)
-                    });
+                    let leaves = binding.iter().map(|(leaf, source)| (leaf.clone(), source.to_json()));
                     out.insert(hash, serde_json::Value::Object(leaves.collect()));
                 }
                 Err(why) => eprintln!("{}: {why}", sub.name),
