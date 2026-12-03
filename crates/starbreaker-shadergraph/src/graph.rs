@@ -345,6 +345,18 @@ impl Graph {
                     _ => None,
                 }
             }
+            // One run of bits above bit 0 (a flag): the field, shifted back
+            // into place. Then only those bits are a value of the material.
+            (ScalarOp::BAnd, Op::Leaf(name), Some(c)) if source.kind == Kind::I && c != 0 => {
+                let low = c.trailing_zeros();
+                let run = c >> low;
+                if run & run.wrapping_add(1) != 0 {
+                    return None;
+                }
+                let field = make(self, name, low, 32 - run.leading_zeros());
+                let low = self.int(low);
+                Some(self.op(ScalarOp::Shl, &[field, low]))
+            }
             (ScalarOp::Half, Op::Leaf(name), _) if source.kind == Kind::I => {
                 let low = make(self, name, 0, 16);
                 Some(self.intern(Op::Scalar(ScalarOp::Half), Kind::F, vec![low]))
