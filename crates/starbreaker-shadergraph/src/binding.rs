@@ -61,6 +61,10 @@ pub struct FieldRule {
     /// The product is divided by this number.
     #[serde(default)]
     pub divide: Option<f32>,
+    /// Source to number: the field is 0 when a source has its number. For a
+    /// field that a mode of the layer turns off.
+    #[serde(default)]
+    pub zero_when: BTreeMap<String, f32>,
 }
 
 /// One bit field of a palette word.
@@ -480,6 +484,11 @@ impl<'a> TableBinding<'a> {
             let mut v = 1.0;
             for factor in &f.factors {
                 v *= source(sources, factor)?;
+            }
+            for (name, off) in &f.zero_when {
+                if source(sources, name)? == *off {
+                    v = 0.0;
+                }
             }
             out |= encode(f.encode, f.width, v / f.divide.unwrap_or(1.0)) << f.shift;
         }
