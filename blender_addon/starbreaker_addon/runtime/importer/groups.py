@@ -23,6 +23,7 @@ from ..constants import POM_DETAIL_DEFAULT, SCENE_POM_DETAIL_PROP, pom_detail_se
 
 from .detail_group import DETAIL_NORMAL_FLAT, build_detail_gloss_roughness, build_detail_normal_color
 from .game_normal import game_normal_color
+from .reflectance import link_reflectance
 from .wear_group import (
     WEAR_INPUT_SIGNATURE,
     WEAR_INPUT_SOCKETS,
@@ -303,7 +304,7 @@ class GroupsMixin:
     def _ensure_runtime_hard_surface_group(self) -> bpy.types.ShaderNodeTree:
         self._invalidate_runtime_group_if_unexpected(
             "StarBreaker Runtime HardSurface",
-            "hard_surface_v36",
+            "hard_surface_v37",
             {
                 "NodeGroupInput": 1,
                 "NodeGroupOutput": 1,
@@ -312,7 +313,7 @@ class GroupsMixin:
         )
         group_tree, group_input, group_output = self._begin_runtime_shared_group(
             "StarBreaker Runtime HardSurface",
-            signature="hard_surface_v36",
+            signature="hard_surface_v37",
             inputs=[
                 ("Top Base Color", "NodeSocketColor"),
                 ("Top Alpha", "NodeSocketFloat"),
@@ -352,7 +353,7 @@ class GroupsMixin:
             ],
             outputs=[("Shader", "NodeSocketShader")],
         )
-        if group_tree.get("starbreaker_runtime_built_signature") == "hard_surface_v36":
+        if group_tree.get("starbreaker_runtime_built_signature") == "hard_surface_v37":
             return group_tree
         nodes = group_tree.nodes
         links = group_tree.links
@@ -747,9 +748,7 @@ class GroupsMixin:
         metallic_input = _input_socket(principled, "Metallic")
         if metallic_input is not None:
             links.new(metallic_max.outputs[0], metallic_input)
-        specular_input = _input_socket(principled, "Specular IOR Level", "Specular")
-        if specular_input is not None:
-            links.new(specular_mix.outputs[0], specular_input)
+        link_reflectance(nodes, links, principled, specular_mix.outputs[0], location=(100, -260))
         specular_tint_input = _input_socket(principled, "Specular Tint")
         if specular_tint_input is not None:
             links.new(iridescence_specular_tint_mix.outputs[0], specular_tint_input)
@@ -773,7 +772,7 @@ class GroupsMixin:
             links.new(_output_socket(group_input, "Emission Strength"), emission_strength)
 
         links.new(principled.outputs[0], group_output.inputs["Shader"])
-        group_tree["starbreaker_runtime_built_signature"] = "hard_surface_v36"
+        group_tree["starbreaker_runtime_built_signature"] = "hard_surface_v37"
         return group_tree
 
     def _ensure_runtime_wear_input_group(self) -> bpy.types.ShaderNodeTree:
@@ -1942,7 +1941,7 @@ class GroupsMixin:
     def _ensure_runtime_illum_group(self) -> bpy.types.ShaderNodeTree:
         self._invalidate_runtime_group_if_unexpected(
             "StarBreaker Runtime Illum",
-            "illum_v5",
+            "illum_v6",
             {
                 "NodeGroupInput": 1,
                 "NodeGroupOutput": 1,
@@ -1954,7 +1953,7 @@ class GroupsMixin:
         )
         group_tree, group_input, group_output = self._begin_runtime_shared_group(
             "StarBreaker Runtime Illum",
-            signature="illum_v5",
+            signature="illum_v6",
             inputs=[
                 ("Primary Color", "NodeSocketColor"),
                 ("Primary Alpha", "NodeSocketFloat"),
@@ -1975,7 +1974,7 @@ class GroupsMixin:
             ],
             outputs=[("Shader", "NodeSocketShader")],
         )
-        if group_tree.get("starbreaker_runtime_built_signature") == "illum_v5":
+        if group_tree.get("starbreaker_runtime_built_signature") == "illum_v6":
             return group_tree
         nodes = group_tree.nodes
         links = group_tree.links
@@ -2038,9 +2037,7 @@ class GroupsMixin:
         links.new(color_mix.outputs[0], _input_socket(principled, "Base Color"))
         links.new(alpha_mix.outputs[0], _input_socket(principled, "Alpha"))
         links.new(roughness_mix.outputs[0], _input_socket(principled, "Roughness"))
-        specular_input = _input_socket(principled, "Specular IOR Level", "Specular")
-        if specular_input is not None:
-            links.new(specular_mix.outputs[0], specular_input)
+        link_reflectance(nodes, links, principled, specular_mix.outputs[0], location=(-340, -300))
         normal_input = _input_socket(principled, "Normal")
         if normal_input is not None:
             links.new(bump.outputs[0], normal_input)
@@ -2062,7 +2059,7 @@ class GroupsMixin:
         links.new(emission.outputs[0], add_shader.inputs[1])
 
         links.new(add_shader.outputs[0], group_output.inputs["Shader"])
-        group_tree["starbreaker_runtime_built_signature"] = "illum_v5"
+        group_tree["starbreaker_runtime_built_signature"] = "illum_v6"
         return group_tree
 
     def _ensure_runtime_parallax_group(
