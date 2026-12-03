@@ -299,9 +299,9 @@ fn customizer_adds_the_advanced_skin_flags_to_the_head() {
     assert!(head.additional_flags.contains("%CUSTOMISATION_ADVANCED"), "{}", head.additional_flags);
 }
 
-/// The CHF overrides of the body slot (`BodyMaterial`: blemish textures,
-/// skin tone) are merged into the body material, as for the head: the body
-/// sidecar has the customizer's flags and the CHF's texture slots, under the
+/// The CHF overrides of the body slot (`BodyMaterial`: the skin tone) are
+/// merged into the body material, as for the head: the body sidecar has the
+/// customizer's flags and the CHF colour as `FinalSkinTone`, under the
 /// character's own path, which the body's customization entry names.
 #[test]
 fn chf_body_overrides_are_merged_into_the_body_material() {
@@ -314,7 +314,8 @@ fn chf_body_overrides_are_merged_into_the_body_material() {
         let path = path.to_lowercase();
         export.files.iter().find(|f| f.relative_path.to_lowercase() == path).map(|f| &f.bytes)
     };
-    let scene: serde_json::Value = serde_json::from_slice(file("Packages/femininedefault/scene.json").expect("scene.json")).unwrap();
+    let scene = export.files.iter().find(|f| f.relative_path.ends_with("/scene.json")).expect("scene.json");
+    let scene: serde_json::Value = serde_json::from_slice(&scene.bytes).unwrap();
     let customization = scene["root_entity"]["character"]["customization"].as_array().unwrap();
     let body = customization.iter().find(|m| m["name"] == "BodyMaterial").expect("BodyMaterial");
     let own = body["mtl_path"].as_str().expect("body mtl_path");
@@ -328,15 +329,12 @@ fn chf_body_overrides_are_merged_into_the_body_material() {
         .find(|s| s.to_lowercase().contains("characters/femininedefault/") && s.to_lowercase().contains("body"))
         .expect("body sidecar under the character's path");
     let sidecar: serde_json::Value = serde_json::from_slice(file(sidecar_path).expect("body sidecar file")).unwrap();
-    let chf_slots: Vec<&str> =
-        body["submaterials"].as_array().unwrap().iter().flat_map(|s| s["textures"].as_object().unwrap().keys()).map(String::as_str).collect();
-    assert!(!chf_slots.is_empty(), "the CHF has body textures");
-    for name in body["submaterials"].as_array().unwrap().iter().filter_map(|s| s["name"].as_str()) {
-        let sub = sidecar["submaterials"].as_array().unwrap().iter().find(|s| s["submaterial_name"].as_str().is_some_and(|n| n.eq_ignore_ascii_case(name)));
-        let sub = sub.unwrap_or_else(|| panic!("no body submaterial {name}: {sidecar}"));
-        let slots: Vec<&str> = sub["texture_slots"].as_array().unwrap().iter().filter_map(|t| t["slot"].as_str()).collect();
-        for slot in &chf_slots {
-            assert!(slots.contains(slot), "{name} lacks the CHF slot {slot}: {slots:?}");
-        }
+    let names: Vec<&str> = body["submaterials"].as_array().unwrap().iter().filter_map(|s| s["name"].as_str()).collect();
+    assert!(!names.is_empty());
+    for name in names {
+        let sub = sidecar["submaterials"].as_array().unwrap().iter().find(|s| s.to_string().contains(&format!("\"{name}\"")));
+        let sub = sub.unwrap_or_else(|| panic!("no body submaterial {name}")).to_string();
+        assert!(sub.contains("%MELANIN_CONTROLS"), "{name} lacks the customizer flags");
+        assert!(sub.contains("FinalSkinTone"), "{name} lacks the CHF skin tone");
     }
 }
