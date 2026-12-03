@@ -3,6 +3,7 @@
   "gbuffer_entry": "IlluminationZPassPS",
   "runtime_flags": ["%_RT_MOTION_VECTORS", "%_RT_OBJECT_TINT", "%_RT_DISSOLVE", "%_RT_EMISSIVE"],
   "alpha_test_flag": "%_RT_ALPHATEST",
+  "alpha_blend_flag": "%_RT_ALPHABLEND",
   "parallax_scale": "PomDisplacement",
   "material_block": "PER_MATERIAL.",
   "stage_input_prefix": "in.var.",

@@ -264,7 +264,7 @@ value is necessary. Each value is a reference at the top level.
 | `smoothness` | float | |
 | `reflectance` | vector | |
 | `emission` | vector | The light that the surface gives: colour times strength, linear. A graph whose shader gives no light has no `emission` output. |
-| `alpha` | float | |
+| `alpha` | float | The opacity of a decal that the game blends onto the surface below (see Blended decals). A graph of another surface has no `alpha` output. |
 | `discard` | float | 1: the pixel is not drawn. |
 
 The values are the surface values before the shader packs them for its render
@@ -445,6 +445,23 @@ has no other writer. `source.translator_version` is `tidy-2`.
 - **Lighting type.** The shader writes a lighting model number, and it can
   select it for each pixel. The binding table gives the lighting type of
   each number. All numbers that a graph can write must have the same type.
+- **Blended decals.** A compiled shader with the runtime flag of the table's
+  `alpha_blend_flag` blends the surface onto the surface below
+  (`SetGBufferBlending` in `common`). The fourth channel of each target is
+  then an opacity, not the lighting model, the self shadow or the red chroma
+  of the reflectance. The graph has:
+  - `alpha`: the opacity of the colour (the opacity times the material's
+    `DecalDiffuseOpacity`). Blender draws the decal as one surface with one
+    alpha. The game blends the normal and the reflectance with the opacity,
+    so where `DecalDiffuseOpacity` is below 1 they show less in Blender than
+    in the game. The hand-made shader does the same. If the reflectance has
+    another opacity than the normal, the material has no graph.
+  - `reflectance`: the value before the encode, proven on the luma and the
+    blue chroma. The engine keeps the red chroma of the surface below; the
+    graph has the decal's own. With no proven form the material has no
+    graph.
+  - `lighting_type`: the type of lighting model 0. The decal writes no
+    lighting model; the engine lights it with the model of the surface below.
 - **Texture reads.** Before the tidy pass, one pass on the scalar graph
   (`reads.rs`) makes each read a plain 2-D read of the exported image. It
   does the next three items.

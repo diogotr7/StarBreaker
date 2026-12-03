@@ -255,6 +255,11 @@ pub struct Table {
     /// The runtime flag that the game adds for a material with an alpha test.
     #[serde(default)]
     pub alpha_test_flag: Option<String>,
+    /// The runtime flag of a compiled shader that blends the material onto
+    /// the surface below (a decal). Its targets have an opacity in place of
+    /// the lighting model ([`crate::tidy::surface::blended`]).
+    #[serde(default)]
+    pub alpha_blend_flag: Option<String>,
     /// The public parameter that is the depth of the parallax. With the
     /// value 0 the surface has no parallax: the export also writes that
     /// graph for a material with parallax.

@@ -170,6 +170,13 @@ impl ShaderSource {
         })
     }
 
+    /// True if the compiled shader has the runtime flag `name`.
+    pub(crate) fn has_runtime_flag(&self, compiled: &Compiled, name: &str) -> bool {
+        let Some(flags) = self.masks.family(RUNTIME_FLAGS) else { return false };
+        let (bits, unknown) = flags.mask_for(&[name.to_owned()]);
+        unknown.is_empty() && bits != 0 && compiled.rt & bits == bits
+    }
+
     /// The compiled pixel shader of `entry` for a material of `family` with
     /// these generation flags, for an object that the game draws with the
     /// runtime flags `runtime`. The shader has exactly the generation flags.

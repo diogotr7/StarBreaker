@@ -7,7 +7,7 @@ use std::collections::HashMap;
 
 use starbreaker_shadergraph::graph::{Deriv, Graph, Kind, NodeId, ScalarOp as S, TexMode, TexRead};
 use starbreaker_shadergraph::tidy::check::{Report, check};
-use starbreaker_shadergraph::tidy::surface::{Form, Targets, decode, lighting_models, standard};
+use starbreaker_shadergraph::tidy::surface::{Form, Targets, blended, decode, lighting_models, standard};
 use starbreaker_shadergraph::tidy::{Bindings, LeafBinding, Meta, Surface, TextureBinding, tidy};
 use starbreaker_shadergraph::{
     Encoding, Error, GraphInput, InputClass, LightingType, MeshAttribute, OpKind, Ref, ShaderGraph, Source, ValueType, validate,
@@ -457,6 +457,50 @@ fn an_encode_that_is_not_known_keeps_the_decode() {
     // The decode is larger, and still equal to the scalar graph.
     let (out, _) = run(&g, &surface);
     assert!(n(&census(&out), OpKind::Sqrt) > 0);
+}
+
+/// A decal that the game blends onto the surface below
+/// (`SetGBufferBlending`): the fourth channel of the normal and the
+/// reflectance target is its opacity, and that of the colour target is the
+/// opacity of its colour. They replace the lighting model, the self shadow
+/// and the red chroma of the reflectance.
+fn blend(t: &mut Targets, opacity: NodeId, colour_opacity: NodeId, reflectance_opacity: NodeId) {
+    (t.normal[3], t.albedo[3], t.specular[3]) = (opacity, colour_opacity, reflectance_opacity);
+}
+
+#[test]
+fn a_blended_decal_has_its_opacity_as_alpha_and_its_reflectance_before_the_encode() {
+    let mut g = Graph::new();
+    let (albedo, normal, smoothness, reflectance) = plain_surface(&mut g);
+    let mut targets = encode(&mut g, albedo, normal, smoothness, reflectance, [0.299, 0.587, 0.114]);
+    let [opacity, colour_opacity] = floats(&mut g, ["opacity", "DecalDiffuseOpacity"]);
+    let colour_opacity = g.op(S::Mul, &[opacity, colour_opacity]);
+    blend(&mut targets, opacity, colour_opacity, opacity);
+    let (surface, forms) = blended(&mut g, &targets).unwrap();
+    // Blender draws one surface: its alpha is the opacity of the colour.
+    assert_eq!(surface.alpha, Some(colour_opacity));
+    // The red chroma is not in the targets: the reflectance is its value before the encode.
+    assert_eq!((forms.reflectance, surface.reflectance), (Form::BeforeEncode, Some(reflectance)));
+    assert_eq!((surface.albedo, surface.smoothness), (Some(albedo), Some(smoothness)));
+}
+
+#[test]
+fn a_blended_decal_that_one_alpha_does_not_describe_is_refused() {
+    let mut g = Graph::new();
+    let (albedo, normal, smoothness, reflectance) = plain_surface(&mut g);
+    let targets = encode(&mut g, albedo, normal, smoothness, reflectance, [0.299, 0.587, 0.114]);
+    let [opacity] = floats(&mut g, ["opacity"]);
+    // The reflectance has another opacity than the normal.
+    let half = g.float(0.5);
+    let other_opacity = g.op(S::Mul, &[opacity, half]);
+    let mut partial = targets.clone();
+    blend(&mut partial, opacity, opacity, other_opacity);
+    assert!(blended(&mut g, &partial).is_err());
+    // A reflectance encode that is not known: no value before the encode, and
+    // the decode would read the opacity as the red chroma.
+    let mut other = encode(&mut g, albedo, normal, smoothness, reflectance, [0.25, 0.5, 0.25]);
+    blend(&mut other, opacity, opacity, opacity);
+    assert!(blended(&mut g, &other).is_err());
 }
 
 /// A component of a vector can be an operand of another component of the
