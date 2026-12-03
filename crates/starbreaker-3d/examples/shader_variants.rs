@@ -10,6 +10,14 @@
 //! Then the totals: keys, reasons, and the inputs, textures and scalar
 //! operations of the variants. `--list` prints the inputs of each material.
 //!
+//! ```text
+//! cargo run -p starbreaker-3d --example shader_variants -- <Data.p4k> --families <F1,F2,...>
+//! ```
+//!
+//! `--families` reads each material file of the p4k and gives, for each
+//! named family, how many of its submaterials have a variant, and the
+//! reasons of the others (with three examples each).
+//!
 //! `--bindings` prints only what the vertex shaders say the pixel inputs of
 //! each compiled pixel shader are, as JSON: the SHA-256 of the SPIR-V (hex)
 //! to the leaf name of each input to its source.
@@ -28,6 +36,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut args = std::env::args().skip(1);
     let p4k_path = args.next().ok_or(usage)?;
     let mtl_path = args.next().ok_or(usage)?;
+    if mtl_path == "--families" {
+        let families: Vec<String> = args.next().ok_or(usage)?.split(',').map(str::to_owned).collect();
+        return family_census(&p4k_path, &families);
+    }
     let (mut list, mut bindings) = (false, false);
     while let Some(flag) = args.next() {
         match flag.as_str() {
@@ -120,6 +132,49 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("in how many variants each thing is:");
     for (what, n) in &census {
         println!("  {n:4} {what}");
+    }
+    Ok(())
+}
+
+/// Translated share of each family over all material files of the p4k.
+fn family_census(p4k_path: &str, families: &[String]) -> Result<(), Box<dyn Error>> {
+    let p4k = MappedP4k::open(p4k_path)?;
+    let mut graphs = ShaderGraphs::open(Path::new(p4k_path), None)?;
+    let paths: Vec<String> = p4k
+        .entries()
+        .iter()
+        .filter(|e| e.name.to_ascii_lowercase().ends_with(".mtl"))
+        .map(|e| e.name.trim_start_matches("Data\\").replace('\\', "/"))
+        .collect();
+    // family -> (submaterials, translated, reason -> examples)
+    let mut out: BTreeMap<&str, (usize, usize, BTreeMap<String, Vec<String>>)> = BTreeMap::new();
+    for path in &paths {
+        let Some(mtl) = load_material_file(&p4k, path) else { continue };
+        for sub in &mtl.materials {
+            let Some(family) = families.iter().find(|f| f.eq_ignore_ascii_case(&sub.shader)) else { continue };
+            let entry = out.entry(family.as_str()).or_default();
+            entry.0 += 1;
+            let sizes = graphs.material_texture_sizes(&p4k, sub);
+            match graphs.variant(sub, true, BTreeMap::new(), sizes) {
+                Ok(_) => entry.1 += 1,
+                Err(why) => entry.2.entry(why).or_default().push(format!("{path} {}", sub.name)),
+            }
+        }
+    }
+    for family in families {
+        let Some((total, translated, reasons)) = out.get(family.as_str()) else {
+            println!("{family}: no submaterial");
+            continue;
+        };
+        println!("{family}: {translated} of {total} submaterials have a variant");
+        let mut reasons: Vec<_> = reasons.iter().collect();
+        reasons.sort_by_key(|(_, names)| std::cmp::Reverse(names.len()));
+        for (why, names) in reasons {
+            println!("  {:5} {why}", names.len());
+            for name in names.iter().take(3) {
+                println!("          {name}");
+            }
+        }
     }
     Ok(())
 }
