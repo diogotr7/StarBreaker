@@ -112,12 +112,15 @@
     "PER_MATERIAL._TintOverWrite_Opacity_fAlphaRef_GlowFactor.x": {"virtual_input": "$TintPaletteDecal", "input": "Tint Palette Decal", "assumed": "assumed: the game sets this value above 0 for a material whose stencil slot names the decal texture of the palette. The shader only tests it (HasTintPaletteDecal in the shader include FXConstantDefs, passed to GetStencilLayer_Premultiplied in GetStencilDecal) and then reads the decal colours of the palette. The hand-made shader recognises the same virtual input for a MeshDecal stencil: blender_addon/starbreaker_addon/runtime/record_utils.py:159."}
   },
   "instance_floats": {
-    "Instance Dirt": 0.0
+    "Instance Dirt": 0.0,
+    "PER_INSTANCE.RenderToTextureSizeParams[1].w": 0.0
   },
   "vertex_instance": {
     "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.dirtAmountSH": "Instance Dirt"
   },
-  "instance_textures": {},
+  "instance_textures": {
+    "DamageMapTex": [0.0, 0.0, 0.0, 0.0]
+  },
   "layer_textures": {},
   "material_textures": {
     "DiffuseTexture": {"slot": "TexSlot1"},
