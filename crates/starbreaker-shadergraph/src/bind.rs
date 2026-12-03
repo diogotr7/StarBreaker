@@ -9,6 +9,8 @@
 //! - A pixel input is the `mesh_attribute` that the vertex stage says it is
 //!   ([`MeshSource`]). The side of the face is always a mesh attribute. The
 //!   distance from the camera is the float `view` input [`VIEW_DISTANCE`].
+//!   The value of a dither texture is the float `view` input
+//!   [`crate::reads::VIEW_DITHER`].
 //! - A leaf of the view is a `view` input. `<name>.x`, `.y` and `.z` are the
 //!   components of the vector input `<name>`.
 //! - A texture is the input of its image ([`TextureInput`]). The graph must
@@ -132,6 +134,7 @@ impl Binder<'_> {
             Some(MeshSource::Attribute { attribute, component }) => Some((*attribute, *component)),
             Some(MeshSource::ViewDistance) => return self.value(blank(VIEW_DISTANCE, InputClass::View), None),
             None if name == front_facing => Some((MeshAttribute::FrontFacing, 0)),
+            None if name == crate::reads::VIEW_DITHER => return self.value(blank(name, InputClass::View), None),
             _ => None,
         };
         if let Some((attribute, component)) = source {

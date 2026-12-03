@@ -21,8 +21,9 @@ pub(crate) struct DdsInfo {
     pub srgb: bool,
     /// A two-channel image with signed values.
     pub signed: bool,
-    /// Width and height at detail level 0.
-    pub size: [u32; 2],
+    /// Width and height in texels of level 0: the size that the game binds
+    /// when the texture is fully streamed.
+    pub size: (u32, u32),
 }
 
 /// The textures of one material.
@@ -35,9 +36,9 @@ pub(crate) struct MaterialTextures {
     /// Textures with no file, for which the table has the channels. Each
     /// is an assumed value ([`starbreaker_shadergraph::binding::Absent`]).
     pub constants: BTreeMap<String, [f32; 4]>,
-    /// Shader texture name to the size of its file ([`DdsInfo::size`]), for
-    /// each texture with an input.
-    pub sizes: BTreeMap<String, [u32; 2]>,
+    /// Shader texture name to the size of level 0 of its file, for each
+    /// texture that has a file.
+    pub sizes: BTreeMap<String, (u32, u32)>,
 }
 
 const IMAGE: [Channel; 4] = [Channel::Color(0), Channel::Color(1), Channel::Color(2), Channel::Alpha];

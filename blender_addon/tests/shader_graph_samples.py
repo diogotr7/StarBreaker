@@ -121,6 +121,22 @@ def view_distance() -> dict[str, Any]:
     return document("view-distance", inputs, ops, {"smoothness": {"op": "fade", "output": "Far"}, "alpha": {"op": "near"}}, [region])
 
 
+def view_dither() -> dict[str, Any]:
+    """The random number of each pixel (the ``view`` input ``view_dither``), in a region and at the top level."""
+    region = {
+        "name": "Cut",
+        "inputs": [{"name": "Scale", "type": "float"}],
+        "ops": [{"id": "keep", "op": "sub", "args": [{"socket": "Scale"}, {"input": "view_dither"}]}],
+        "outputs": [{"name": "Keep", "type": "float", "value": {"op": "keep"}}],
+    }
+    ops = [
+        {"id": "cut", "op": "call", "args": [{"input": "Cut"}], "region": "Cut"},
+        {"id": "noise", "op": "mul", "args": [{"input": "view_dither"}, 2.0]},
+    ]
+    inputs = [parameter("Cut"), {"name": "view_dither", "class": "view", "type": "float"}]
+    return document("view-dither", inputs, ops, {"smoothness": {"op": "cut", "output": "Keep"}, "alpha": {"op": "noise"}}, [region])
+
+
 def parallax(steps: int = 3) -> dict[str, Any]:
     """A chain of texture reads where each coordinate needs the read before it.
 

@@ -27,7 +27,16 @@
 //! | lighting model | `DecodeGBufferLightingModel` | the low 4 bits of `bufferA.w * 255` |
 //! | albedo | `DecodeGBufferAlbedo` | `bufferB.xyz ^ 2` |
 //! | smoothness | `DecodeGBufferSmoothness` | `bufferC.x` |
-//! | reflectance | `DecodeColorYCC` | [`CHROMA_ZERO`], [`CHROMA_TO_RGB`], then `^ 2` |
+//! | reflectance, lighting model up to clear coat | `DecodeColorYCC` | [`CHROMA_ZERO`], [`CHROMA_TO_RGB`], then `^ 2` |
+//! | reflectance, lighting model above clear coat | `DecodeColorYYY` | `bufferC.y ^ 2`, grey |
+//!
+//! The reflectance decode depends on the lighting model
+//! (`DecodeGBufferReflectance`): above clear coat, `bufferC.z` and `bufferC.w`
+//! hold other values (the transmittance of skin, the glint of hair). The
+//! number of the clear coat model is a define that the decoded source does
+//! not have. The shaders show where it is ([`colour_reflectance`]). A shader
+//! can select the model for each pixel; the decode then follows the same
+//! selection.
 //!
 //! The encode that the forms look for is `EncodeColorYCC` in the same
 //! include ([`LUMA`]). The weights are the game's numbers (four digits), not
@@ -106,6 +115,28 @@ impl Targets {
     }
 }
 
+/// The lighting model in the low 4 bits of the value of `target0.w`.
+fn model_number(bits: u32) -> u32 {
+    (f32::from_bits(bits) * 255.0).round() as u32 & 0x0F
+}
+
+/// True if the deferred pass reads the reflectance of lighting model `model`
+/// as a colour, false if as grey. `None` if this is not known.
+///
+/// `DecodeGBufferReflectance` in `common` reads a colour for a model up to
+/// `LIGHTINGMODEL_CLEARCOAT`. The game's shaders show the bound: `HardSurface`
+/// writes the reflectance chroma with model 3 (metal) and 4 (cloth);
+/// `HumanSkin_V2` writes the transmittance in its place with model 9 (skin)
+/// and 10 (teeth), and `HairPBR` the glint with model 7 (hair). So clear coat
+/// is 4, 5 or 6, and models 5 and 6 are not known.
+pub fn colour_reflectance(model: u32) -> Option<bool> {
+    match model {
+        0..=4 => Some(true),
+        7..=15 => Some(false),
+        _ => None,
+    }
+}
+
 /// The lighting model numbers that a shader can write to `model`
 /// (`target0.w`: the number divided by 255, with the geometry type in the
 /// bits above it; `DecodeGBufferLightingModel` in `common`). In rising order:
@@ -121,7 +152,7 @@ pub fn lighting_models(g: &Graph, model: NodeId) -> Option<Vec<u32>> {
         }
         let node = g.node(n);
         match node.op {
-            Op::Const(bits) => drop(models.insert((f32::from_bits(bits) * 255.0).round() as u32 & 0x0F)),
+            Op::Const(bits) => drop(models.insert(model_number(bits))),
             Op::Select => stack.extend(&node.args[1..]),
             _ => return None,
         }
@@ -140,15 +171,8 @@ fn normalize(g: &mut Graph, v: [NodeId; 3]) -> [NodeId; 3] {
     v.map(|x| g.op(ScalarOp::Mul, &[x, inverse]))
 }
 
-/// The surface values as the deferred pass reads them from the targets.
-pub fn decode(g: &mut Graph, t: &Targets) -> Surface {
-    let albedo = [0, 1, 2].map(|i| g.op(ScalarOp::Mul, &[t.albedo[i], t.albedo[i]]));
-    let (one, two) = (g.float(1.0), g.float(2.0));
-    let signed = [0, 1, 2].map(|i| {
-        let double = g.op(ScalarOp::Mul, &[t.normal[i], two]);
-        g.op(ScalarOp::Sub, &[double, one])
-    });
-    let normal = normalize(g, signed);
+/// The reflectance as a colour: luma and two chroma values (`DecodeColorYCC`).
+fn colour(g: &mut Graph, t: &Targets) -> [NodeId; 3] {
     let zero = g.float(CHROMA_ZERO);
     let chroma = [2, 3].map(|i| {
         let offset = g.op(ScalarOp::Sub, &[t.specular[i], zero]);
@@ -164,15 +188,67 @@ pub fn decode(g: &mut Graph, t: &Targets) -> Surface {
     let (r, gb, gr, b) = (term(chroma[1], red), term(chroma[0], green_blue), term(chroma[1], green_red), term(chroma[0], blue));
     let green = g.op(ScalarOp::Add, &[y, gb]);
     let rgb = [g.op(ScalarOp::Add, &[y, r]), g.op(ScalarOp::Add, &[green, gr]), g.op(ScalarOp::Add, &[y, b])];
-    Surface {
+    rgb.map(|x| g.op(ScalarOp::Mul, &[x, x]))
+}
+
+/// The reflectance for each lighting model that the select tree `n` of
+/// `target0.w` can give: the same selection, with the decode of each model.
+fn by_model(g: &mut Graph, n: NodeId, decoded: &[(u32, [NodeId; 3])]) -> Option<[NodeId; 3]> {
+    let node = g.node(n).clone();
+    match node.op {
+        Op::Const(bits) => decoded.iter().find(|(m, _)| *m == model_number(bits)).map(|(_, v)| *v),
+        Op::Select => {
+            let a = by_model(g, node.args[1], decoded)?;
+            let b = by_model(g, node.args[2], decoded)?;
+            Some([0, 1, 2].map(|i| g.select(node.args[0], a[i], b[i])))
+        }
+        _ => None,
+    }
+}
+
+/// The reflectance as the deferred pass reads it for the lighting model of
+/// each pixel. A model that is not a constant or a selection between
+/// constants has the colour decode (the export refuses such a shader).
+fn reflectance(g: &mut Graph, t: &Targets) -> Result<[NodeId; 3], crate::Error> {
+    let Some(models) = lighting_models(g, t.normal[3]) else { return Ok(colour(g, t)) };
+    let mut decoded = Vec::new();
+    for model in models {
+        let as_colour = colour_reflectance(model).ok_or_else(|| {
+            crate::Error::Unsupported(format!("lighting model {model}: the decode of its reflectance is not known"))
+        })?;
+        let value = if as_colour {
+            colour(g, t)
+        } else {
+            let y = t.specular[1];
+            [g.op(ScalarOp::Mul, &[y, y]); 3]
+        };
+        decoded.push((model, value));
+    }
+    match decoded[..] {
+        [(_, value)] => Ok(value),
+        _ => by_model(g, t.normal[3], &decoded)
+            .ok_or_else(|| crate::Error::Malformed("the lighting model selection changed".to_owned())),
+    }
+}
+
+/// The surface values as the deferred pass reads them from the targets.
+pub fn decode(g: &mut Graph, t: &Targets) -> Result<Surface, crate::Error> {
+    let albedo = [0, 1, 2].map(|i| g.op(ScalarOp::Mul, &[t.albedo[i], t.albedo[i]]));
+    let (one, two) = (g.float(1.0), g.float(2.0));
+    let signed = [0, 1, 2].map(|i| {
+        let double = g.op(ScalarOp::Mul, &[t.normal[i], two]);
+        g.op(ScalarOp::Sub, &[double, one])
+    });
+    let normal = normalize(g, signed);
+    Ok(Surface {
         albedo: Some(albedo),
         normal: Some(normal),
         smoothness: Some(t.specular[0]),
-        reflectance: Some(rgb.map(|x| g.op(ScalarOp::Mul, &[x, x]))),
+        reflectance: Some(reflectance(g, t)?),
         emission: t.emission,
         alpha: None,
         discard: Some(t.discard),
-    }
+    })
 }
 
 /// `n` as a sum of terms `x * k`. `x` is `None` for a constant term.
@@ -285,9 +361,10 @@ fn select(g: &Graph, decoded: &mut Option<[NodeId; 3]>, forms: Vec<[NodeId; 3]>)
 /// The surface values of a standard G-buffer shader, before the encode
 /// where a known form is proven, and which form each value has. A shader
 /// that never discards has no discard value, and a surface that emits
-/// nothing has no emission value.
-pub fn standard(g: &mut Graph, t: &Targets) -> (Surface, Forms) {
-    let mut s = decode(g, t);
+/// nothing has no emission value. An error if a lighting model of the
+/// shader has no known decode.
+pub fn standard(g: &mut Graph, t: &Targets) -> Result<(Surface, Forms), crate::Error> {
+    let mut s = decode(g, t)?;
     s.discard = s.discard.filter(|&d| g.const_bits(d) != Some(0));
     s.emission = s.emission.filter(|e| e.iter().any(|&x| g.const_bits(x).map(f32::from_bits) != Some(0.0)));
     let albedo = albedo_forms(g, t);
@@ -298,7 +375,7 @@ pub fn standard(g: &mut Graph, t: &Targets) -> (Surface, Forms) {
         normal: select(g, &mut s.normal, normal),
         reflectance: select(g, &mut s.reflectance, reflectance),
     };
-    (s, forms)
+    Ok((s, forms))
 }
 
 /// The surface values of a decal that the game blends onto the surface below
@@ -342,7 +419,7 @@ pub fn blended(g: &mut Graph, t: &Targets) -> Result<(Surface, Forms), String> {
     // The other values as for a standard surface, with a neutral red chroma
     // in place of the opacity.
     let own = Targets { specular: [t.specular[0], t.specular[1], t.specular[2], zero], ..t.clone() };
-    let (mut surface, mut forms) = standard(g, &own);
+    let (mut surface, mut forms) = standard(g, &own).map_err(|e| e.to_string())?;
     surface.reflectance = Some(reflectance);
     forms.reflectance = Form::BeforeEncode;
     surface.alpha = Some(t.albedo[3]);

@@ -166,7 +166,7 @@ PROP_TRANSLATION_REPORT = "starbreaker_translation_report"
 # On a package root: JSON, by material name: the palette finish parts that the material
 # reads and the package has no value for (see ``_report_missing_palette_finish``).
 PROP_PALETTE_FINISH_REPORT = "starbreaker_palette_finish_report"
-# ``SB To Principled Standard``: the index of refraction comes from the largest
+# ``SB To Principled <type>``: the index of refraction comes from the largest
 # channel of the reflectance colour (F0). These limits keep it finite (F0 = 1
 # has no index of refraction). Add-on choice, not game data.
 TO_PRINCIPLED_F0_MIN = 1e-4
@@ -209,6 +209,9 @@ MATERIAL_IDENTITY_SCHEMA = "runtime_material_v11"
 # HumanSkin_V2 → Principled BSDF. CryEngine's LIGHTINGMODEL_SKIN (screen-space
 # skin scattering + thin-region transmittance) has no direct Principled
 # equivalent; skin is rendered as random-walk subsurface with these knobs.
+# Shared by the hand-made skin shader and the ``SB To Principled`` skin and eye groups.
+SKIN_SUBSURFACE_WEIGHT = 1.0
+SKIN_SUBSURFACE_METHOD = "RANDOM_WALK"
 SKIN_SUBSURFACE_RADIUS = (1.0, 0.35, 0.2)  # per-channel scatter ratio; red travels furthest
 SKIN_SUBSURFACE_SCALE = 0.004  # metres (packages are metre-scale)
 # HumanSkin_V2 transmittance = TexSlot12.r * TranslucencyMultiplier * 0.25;

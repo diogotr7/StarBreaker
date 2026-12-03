@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use clap::Subcommand;
 
-use crate::common::load_dcb_bytes;
+use crate::common::{ShaderGraphArgs, load_dcb_bytes};
 use crate::error::{CliError, Result};
 
 /// What a character export wears and plays (face and/or body clip; with
@@ -97,6 +97,8 @@ pub enum ChfCommand {
         #[arg(long, default_value = "0")]
         texture_mip: u32,
         #[command(flatten)]
+        shader_graphs: ShaderGraphArgs,
+        #[command(flatten)]
         animation: CharacterArgs,
     },
     /// Export a .chf character as a rigged glTF binary.
@@ -122,7 +124,9 @@ impl ChfCommand {
         match self {
             Self::ToJson { input, output } => to_json(input, output),
             Self::FromJson { input, output } => from_json(input, output),
-            Self::ToPackage { input, output, p4k, texture_mip, animation } => to_package(input, output, p4k, texture_mip, animation),
+            Self::ToPackage { input, output, p4k, texture_mip, shader_graphs, animation } => {
+                to_package(input, output, p4k, texture_mip, shader_graphs, animation)
+            },
             Self::ToGlb { input, output, p4k, animation } => to_glb(input, output, p4k, animation),
         }
     }
@@ -155,6 +159,7 @@ fn to_package(
     output: PathBuf,
     p4k_path: Option<PathBuf>,
     texture_mip: u32,
+    shader_graphs: ShaderGraphArgs,
     animation: CharacterArgs,
 ) -> Result<()> {
     let chf_bytes = std::fs::read(&input)
@@ -168,6 +173,7 @@ fn to_package(
         format: starbreaker_3d::ExportFormat::Blend,
         texture_mip,
         decomposed_package_subdir: None,
+        shader_graphs: shader_graphs.options(),
         ..starbreaker_3d::ExportOptions::default()
     };
     let (caf, body) = load_animation(&p4k, &animation)?;
@@ -216,3 +222,29 @@ fn to_glb(input: PathBuf, output: Option<PathBuf>, p4k_path: Option<PathBuf>, an
     Ok(())
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::Parser;
+
+    #[derive(Parser)]
+    struct Cli {
+        #[command(subcommand)]
+        command: ChfCommand,
+    }
+
+    #[test]
+    fn to_package_has_the_shader_graphs_option() {
+        let parse = |extra: &[&str]| {
+            let mut args = vec!["t", "to-package", "in.chf", "out"];
+            args.extend_from_slice(extra);
+            match Cli::try_parse_from(args).unwrap().command {
+                ChfCommand::ToPackage { shader_graphs, .. } => shader_graphs.options().is_some(),
+                _ => unreachable!(),
+            }
+        };
+        assert!(!parse(&[]));
+        assert!(parse(&["--shader-graphs"]));
+    }
+}

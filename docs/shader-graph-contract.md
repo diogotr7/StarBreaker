@@ -70,7 +70,7 @@ class sets the other fields. A field that is not in the row must be absent.
 | `texture` | `encoding` | A texture of the material. |
 | `engine_texture` | `encoding` | A texture that is the same for all materials. |
 | `mesh_attribute` | `type`, `attribute` | A value from the mesh, at the shaded point. |
-| `view` | `type` | A value from the view. The input `view_distance` (type `float`) is the distance from the camera to the shaded point, in metres. Any other `view` input has no defined source: an add-on uses its hand-made shader for its material. |
+| `view` | `type` | A value from the view. The input `view_distance` (type `float`) is the distance from the camera to the shaded point, in metres. The input `view_dither` (type `float`) is a random number from 0 to 1 for each pixel (for each render sample), with a uniform distribution. It is the value of a dither texture of the game. Any other `view` input has no defined source: an add-on uses its hand-made shader for its material. |
 
 `type` is `float` or `vector`. For `palette_entry` and `mesh_attribute` the
 type is fixed, and `type` must be equal to it.
@@ -330,7 +330,8 @@ valid graph. Code: `blender_addon/starbreaker_addon/runtime/shader_graph_plan.py
   A new group gets a layout; an existing group is not changed.
 - **Conversions.** Each operation is one node. The add-on adds nodes only for
   the mesh attributes, for `view_distance` (output `View Distance` of a
-  Camera Data node, in the group), for the V direction of a texture coordinate, and for
+  Camera Data node, in the group), for `view_dither` (output `Value` of a
+  White Noise Texture node of the `Position` of a Geometry node, in the group), for the V direction of a texture coordinate, and for
   the decode of a `signed` texture. An image is loaded with the alpha mode
   "channel packed", so its colour is the stored colour. That image datablock
   (name suffix ` (stored)`, property `starbreaker_stored_values`) belongs to
@@ -359,7 +360,7 @@ valid graph. Code: `blender_addon/starbreaker_addon/runtime/shader_graph_plan.py
   same code as in the hand-made builders.
 - **Fallback.** The add-on's hand-made shader builds the material when the
   material has no graph, the graph file is refused, an input has no value or
-  no file, the graph has a `view` input other than a `float` `view_distance`, the lighting type has no group, or
+  no file, the graph has a `view` input other than a `float` `view_distance` or `view_dither`, the lighting type has no group, or
   the palette has no value for a part that the graph reads (for example a
   `decal` part when the palette has no decal colour for that channel). The import report
   (on the package root, `starbreaker_translation_report`, and in the panel)
@@ -407,6 +408,12 @@ has no other writer. `source.translator_version` is `tidy-2`.
   float, and a packed field that the shader only unpacks to a float, is an
   input. An input that is 0 in the material is a constant, and the graph
   folds. Palette entries and `Instance Wear` are never constants.
+- **Flags in a word with a value.** The shader tests a flag with a mask
+  (`word & 8`). A mask that is one run of bits is a bit field of the word,
+  shifted back into place (`Graph::field` in `graph.rs`). Then the flag is
+  the constant, and the other bits of the word (for example the parallax
+  depth in `pomDispl_miscFlags`) stay an input. Without this rule the whole
+  word is a constant, and each value of the depth gives one more variant.
 - **Palette decal colours.** The shader reads a decal colour of the palette
   as three 8-bit fields that hold the square root of each channel, and
   squares them. The input (`palette_entry`, part `decal`) is the colour, and
@@ -420,7 +427,14 @@ has no other writer. `source.translator_version` is `tidy-2`.
     virtual input (`virtual_inputs`): for `HardSurface`, the value that the
     shader tests to read the decal colours of the palette is 1 for a
     material with the stencil `$TintPaletteDecal`, else 0;
-  - a value of the view that is a constant in each graph (`view_constants`).
+  - a value of the view that is a constant in each graph (`view_constants`);
+  - one value for each screen derivative (`screen_derivative`): Blender has
+    no screen derivative. `HumanSkin_V2` uses the derivatives of the texture
+    coordinates only as a ratio, and 1 gives the full micro detail.
+    `HairPBR` uses 0.5: the opacity map is read at level 0;
+  - a texture that the shader reads with a texel fetch as a noise value for
+    each pixel (`dither_textures`): the read is the `view` input
+    `view_dither`, a random number from 0 to 1.
 - **Edge of a stencil shape.** The `HardSurface` shader makes the edge of a
   stencil shape one pixel wide with a screen derivative, or with no width
   when the view value `g_SubpixelInfo.z` is above 1. A graph has no node for
@@ -480,9 +494,34 @@ has no other writer. `source.translator_version` is `tidy-2`.
   differ in size). This is for each read, not for each texture.
 - **3-D textures.** The image is an atlas of the slices. The graph reads the
   two nearest slices and mixes them.
+- **Image arrays.** The `LayerBlend_V2` shader reads the images of its layers
+  from three image arrays (diffuse, normal, gloss) that the game makes at
+  run time, at an index from a packed word of the material
+  (`baseTexIDs`, `wearTexIDs`). Blender has no image array. The game data
+  does not give the indices, so the exporter chooses them: each byte of the
+  word is the index of the layer in `layer_names` (`texture_ids`). These
+  fields are constants, also where the shader only converts them to a float
+  (`Binding::structural`). The read of element `k` is then a 2-D read of
+  the image of layer `k` (`texture_arrays`, for example
+  `BaseLayer1_Diffuse`), and that image has the same slot rules as a layer
+  texture of `HardSurface`.
+- **Members with two values.** A member of the `LayerBlend_V2` material
+  block with two names holds two values, for example
+  `pomBias_pomDispl` (5.0.0) and `pomDispl_miscFlags` (4.10). The first
+  name is in the high bits. The proof is in the 4.10 shader: its parallax
+  reads the height bias and the depth only, and it reads bits 16 to 31 of
+  `pomBias_pomSelfShadow` only. The layer words follow the same order
+  (`DiffRGB_DetailDiff` has red in bits 24 to 31). The table has a field
+  rule for each value (`material_words`). In 4.10 three of these members
+  are declared as floats, and the shader converts them to an integer word
+  (`uint(x)`, not a bit cast). The exporter takes such a member as its word
+  (`Binding::packed_float`): it assumes that the game stores the word as a
+  float number. In 5.0.0 the same members are integers.
 - **Refused.** The exporter writes no graph when the shader needs something
   that has no node: an integer operation on an input, a base 2 logarithm, a
-  screen derivative that is not for a texture read, a texel fetch.
+  screen derivative that is not for a texture read (when the table has no
+  `screen_derivative`), a texel fetch that is not of a `dither_textures`
+  texture.
 - **Proof.** The exporter computes each new graph file and its scalar graph
   on 40 pseudo-random inputs (`tidy::check`). If one value differs by more
   than 0.001 (relative), it writes no file and the material has no graph.
@@ -501,6 +540,18 @@ has no other writer. `source.translator_version` is `tidy-2`.
   - A material that can write the clear coat lighting model ("lighting model
     5 has no lighting type"). The format has no lighting type for clear
     coat, and the add-on has no lighting group for it.
+- **`LayerBlend_V2` materials with no graph.** The add-on's hand-made shader
+  stays for these:
+  - A material that does not have a layer that its shader reads ("input
+    without a value" for a word of `layerDefinition[k]`). The rule is the
+    same as for `HardSurface`.
+  - Flag `DECALS`. The decal stencil block (`stencilData`) has no rules in
+    the table.
+  - A material that mixes a cloth layer with standard layers ("the lighting
+    models [0, 3, 4] have more than one lighting type"): the shader selects
+    the model for each pixel, and a graph has one lighting type.
+  - A material that can write the clear coat lighting model, as for
+    `HardSurface`.
 
 ## The translator's tidy pass
 
@@ -541,5 +592,5 @@ Code: `crates/starbreaker-shadergraph/src/tidy`.
   translated.
 - Three-dimensional textures, and a texture that does not repeat. The exporter
   writes operations that give the same result (see "The exporter's writer").
-- The source of a `view` input other than `view_distance`.
+- The source of a `view` input other than `view_distance` and `view_dither`.
 - The fourth component of a tangent (the handedness sign).
