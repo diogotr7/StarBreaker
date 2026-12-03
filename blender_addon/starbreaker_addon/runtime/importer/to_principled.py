@@ -5,11 +5,12 @@ One small hand-made group for each lighting type of the shader graph contract
 surface: this group is the add-on's choice of how the game's surface values
 go into the Principled BSDF. Types: ``standard``, ``hair`` (the standard content),
 ``skin`` and ``eye`` (the standard content plus random-walk subsurface; the game
-lights the eye with its skin lighting model). The shared part is built once in
+lights the eye with its skin lighting model), ``cloth`` (the standard content plus
+sheen: its weight is the graph's cloth amount). The shared part is built once in
 ``ensure_to_principled_group``; a type adds its own on top (``_TYPE_ADDITIONS``).
 
 Inputs: the surface values, by name (``TO_PRINCIPLED_INPUTS``). A value that a
-graph does not give keeps its neutral default: no emission, opaque, drawn.
+graph does not give keeps its neutral default: no emission, opaque, drawn, no cloth.
 """
 
 from __future__ import annotations
@@ -32,18 +33,18 @@ from .graph_emit import PROP_EMITTER_VERSION, SOCKET_TYPES
 from .graph_layout import arrange
 
 #: Bumped when the content of a group that exists changes. Adding a type needs no bump (it has no
-#: tree yet) and the standard content is the same, so version 1 trees stay valid.
-TO_PRINCIPLED_VERSION = 1
+#: tree yet). Version 2: the ``Cloth`` input (contract version 4).
+TO_PRINCIPLED_VERSION = 2
 #: Surface output -> input socket of the group, in socket order.
 TO_PRINCIPLED_INPUTS = {name: name.title() for name in SURFACE_OUTPUTS}
-_NEUTRAL = {"alpha": 1.0, "discard": 0.0}
+_NEUTRAL = {"alpha": 1.0, "discard": 0.0, "cloth": 0.0}
 
 
 def to_principled_name(lighting_type: str) -> str:
     return f"SB To Principled {lighting_type.title()}"
 
 
-def _add_subsurface(principled: Any) -> None:
+def _add_subsurface(principled: Any, value: dict[str, Any], links: Any) -> None:
     """Skin and eye: random-walk subsurface, with the settings of the hand-made skin shader."""
     _input_socket(principled, "Subsurface Weight", "Subsurface").default_value = SKIN_SUBSURFACE_WEIGHT
     principled.subsurface_method = SKIN_SUBSURFACE_METHOD
@@ -51,8 +52,20 @@ def _add_subsurface(principled: Any) -> None:
     _input_socket(principled, "Subsurface Scale").default_value = SKIN_SUBSURFACE_SCALE
 
 
+def _add_sheen(principled: Any, value: dict[str, Any], links: Any) -> None:
+    """Cloth: sheen with the cloth amount as its weight.
+
+    The game's cloth lighting model has its own specular term (an inverted Gaussian
+    distribution of the fibres, ``SpecularCloth`` in the shader include ``clothLib``).
+    Blender's sheen is the nearest closure. Its tint and roughness keep Blender's defaults.
+    """
+    links.new(value["cloth"], _input_socket(principled, "Sheen Weight"))
+
+
 #: Lighting type -> what the type adds to the shared Principled BSDF.
-_TYPE_ADDITIONS = {"standard": None, "hair": None, "skin": _add_subsurface, "eye": _add_subsurface}
+_TYPE_ADDITIONS = {
+    "standard": None, "hair": None, "skin": _add_subsurface, "eye": _add_subsurface, "cloth": _add_sheen,
+}
 
 
 def ensure_to_principled_group(lighting_type: str) -> Any:
@@ -118,7 +131,7 @@ def ensure_to_principled_group(lighting_type: str) -> Any:
     links.new(principled.outputs[0], group_output.inputs[0])
     addition = _TYPE_ADDITIONS[lighting_type]
     if addition is not None:
-        addition(principled)
+        addition(principled, value, links)
     arrange(tree)
     tree[PROP_EMITTER_VERSION] = TO_PRINCIPLED_VERSION
     return tree

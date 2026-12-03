@@ -54,7 +54,7 @@ def _apply(case: dict, full: dict):
 class ContractFixtureTests(unittest.TestCase):
     def test_valid_fixtures_are_read(self) -> None:
         paths = sorted((FIXTURES / "valid").glob("*.json"))
-        self.assertEqual(len(paths), 3)
+        self.assertEqual(len(paths), 4)
         for path in paths:
             with self.subTest(path.name):
                 graph = shader_graph.load_graph(path)

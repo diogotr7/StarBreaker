@@ -326,8 +326,6 @@ class BindingTests(unittest.TestCase):
                 "textures": {"Height Map": "h.png", "Base Map": "b.png", "Normal Map": "n.png"}}
         unlit = samples.document("unlit", [], [], {})
         unlit["outputs"]["lighting_type"] = "unlit"
-        cloth = samples.document("cloth", [], [], {})
-        cloth["outputs"]["lighting_type"] = "cloth"
         view = samples.document("view", [{"name": "Eye", "class": "view", "type": "vector"}], [], {})
         no_normal = samples.document("no-normal", [], [], {})
         del no_normal["outputs"]["normal"]
@@ -341,7 +339,6 @@ class BindingTests(unittest.TestCase):
             (tinted, full, None, "the material has no palette"),
             (samples.one_op("vadd"), {"variant_key": "op-vadd", "values": {"VA": [1, 2, 3], "VB": 2.0}}, None, "input `VB` has no vector value"),
             (unlit, {"variant_key": "unlit"}, None, "lighting type `unlit`"),
-            (cloth, {"variant_key": "cloth"}, None, "lighting type `cloth`"),
             (view, {"variant_key": "view"}, None, "view input `Eye`"),
             (no_normal, {"variant_key": "no-normal"}, None, "needs the output `normal`"),
             (entry, {"variant_key": "entry"}, {"primary": {"diffuse"}}, "palette entry 9"),
@@ -351,7 +348,7 @@ class BindingTests(unittest.TestCase):
                 self.assertIn(text, self.refusal(document, binding, parts))
 
     def test_the_character_lighting_types_are_accepted(self) -> None:
-        for lighting_type in ("skin", "eye", "hair"):
+        for lighting_type in ("skin", "eye", "hair", "cloth"):
             with self.subTest(lighting_type=lighting_type):
                 document = samples.document(lighting_type, [], [], {})
                 document["outputs"]["lighting_type"] = lighting_type
@@ -802,6 +799,23 @@ class MaterialSettingsTests(TranslatedCase):
                 material, built = self.build(Importer(self.root), self.record(document))
                 self.assertTrue(built)
                 self.assertEqual(self.surface_link(material).node_tree.name, f"SB To Principled {lighting_type.title()}")
+
+    def test_only_the_cloth_group_has_sheen_from_the_cloth_amount(self) -> None:
+        for lighting_type in ("standard", "hair", "skin", "eye", "cloth"):
+            with self.subTest(lighting_type=lighting_type):
+                tree = ensure_to_principled_group(lighting_type)
+                principled = next(n for n in tree.nodes if n.bl_idname == "ShaderNodeBsdfPrincipled")
+                links = principled.inputs["Sheen Weight"].links
+                if lighting_type == "cloth":
+                    self.assertEqual(links[0].from_socket.name, TO_PRINCIPLED_INPUTS["cloth"])
+                    self.assertEqual(links[0].from_node.bl_idname, "NodeGroupInput")
+                else:
+                    self.assertEqual(links, [])
+
+    def test_a_graph_with_no_cloth_amount_has_no_sheen(self) -> None:
+        tree = ensure_to_principled_group("cloth")
+        item = next(i for i in tree.interface.items_tree if i.name == TO_PRINCIPLED_INPUTS["cloth"])
+        self.assertEqual(item.default_value, 0.0)
 
     def test_only_skin_and_eye_groups_have_subsurface(self) -> None:
         for lighting_type, has_subsurface in (("standard", False), ("hair", False), ("skin", True), ("eye", True)):

@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-CONTRACT_VERSION = 3
+CONTRACT_VERSION = 4
 
 ERROR_CODES = (
     "unknown_version",
@@ -47,7 +47,7 @@ MESH_ATTRIBUTES = {
 PALETTE_PARTS = {"diffuse": VECTOR, "specular": VECTOR, "gloss": FLOAT, "decal": VECTOR}
 SURFACE_OUTPUTS = {
     "albedo": VECTOR, "normal": VECTOR, "smoothness": FLOAT, "reflectance": VECTOR,
-    "emission": VECTOR, "alpha": FLOAT, "discard": FLOAT,
+    "emission": VECTOR, "alpha": FLOAT, "discard": FLOAT, "cloth": FLOAT,
 }
 #: Optional fields of an input that each class must have (all others must be absent).
 _CLASS_FIELDS = {
