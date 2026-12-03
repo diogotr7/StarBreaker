@@ -54,6 +54,7 @@ from ..constants import (
     PROP_PALETTE_SCOPE,
     PROP_PALETTE_SCOPE_MAP,
     PROP_SHADER_FAMILY,
+    PROP_TRANSLATED_VARIANT,
     SCENE_POM_DETAIL_PROP,
     PROP_SUBMATERIAL_JSON,
     PROP_SURFACE_SHADER_MODE,
@@ -3125,7 +3126,12 @@ class BuildersMixin:
     def _decal_host_material_key(cls, material: bpy.types.Material) -> str:
         identity = material.get(PROP_MATERIAL_IDENTITY) if hasattr(material, "get") else None
         if isinstance(identity, str) and identity:
-            source = identity
+            # The identity does not change when Refresh Materials builds the material from
+            # the other source or another translated variant: the key must.
+            source = f"{identity}:{material.get(PROP_MATERIAL_SOURCE) or MATERIAL_BUILT_HAND_PORT}"
+            variant = material.get(PROP_TRANSLATED_VARIANT)
+            if variant:
+                source = f"{source}:{variant}"
         else:
             source = f"{getattr(material, 'name', 'material')}:{cls._id_pointer(material)}"
         return uuid.uuid5(uuid.NAMESPACE_URL, source).hex[:8]
@@ -4213,8 +4219,11 @@ class BuildersMixin:
         clone_name = f"{self._decal_host_variant_base_name(material)}__host_{channel}"
         control_only_pom = self._mesh_decal_pom_is_control_only(base_material)
         variant_mode = "control_only_pom_host_tinted_v8" if control_only_pom else ""
+        # The relief inputs below belong to the hand-port decal group. A translated tree
+        # never has them, so they cannot tell whether its variant is current.
+        hand_port_pom = control_only_pom and base_material.get(PROP_MATERIAL_SOURCE) != MATERIAL_BUILT_TRANSLATED
         needs_decal_source = (
-            control_only_pom
+            hand_port_pom
             and self._mesh_decal_pom_material_requires_decal_source_texture(base_material)
         )
         clone = bpy.data.materials.get(clone_name)
@@ -4230,7 +4239,7 @@ class BuildersMixin:
                         not needs_decal_source
                         or self._mesh_decal_group_input_is_linked(clone, "TexSlot1_DecalSource")
                     )
-                    and self._mesh_decal_pom_required_texture_inputs_are_linked(clone)
+                    and (not hand_port_pom or self._mesh_decal_pom_required_texture_inputs_are_linked(clone))
                 )
             )
         ):
