@@ -367,7 +367,18 @@ pub(crate) fn datacore_path_to_p4k(path: &str) -> String {
         .or_else(|| path.strip_prefix("Data\\"))
         .or_else(|| path.strip_prefix("data\\"))
         .unwrap_or(path);
-    format!("Data\\{}", clean.replace('/', "\\"))
+    let clean = clean.replace('/', "\\");
+    // A material names an engine asset from the engine folder
+    // (`engineassets/textures/...`). The game data has engine assets only
+    // under `Engine\EngineAssets\`, not under `Data\`.
+    let first = clean.split('\\').next().unwrap_or_default();
+    if first.eq_ignore_ascii_case("Engine") {
+        clean
+    } else if first.eq_ignore_ascii_case("EngineAssets") {
+        format!("Engine\\{clean}")
+    } else {
+        format!("Data\\{clean}")
+    }
 }
 
 ///
@@ -1251,6 +1262,31 @@ mod tests {
     #[test]
     fn test_datacore_path_to_p4k_no_slashes() {
         assert_eq!(datacore_path_to_p4k("file.skin"), "Data\\file.skin");
+    }
+
+    #[test]
+    fn an_engine_asset_path_is_under_the_engine_folder() {
+        // holovolume.mtl names engineassets/textures/perlinnoise2d.dds; the
+        // game data has it only as Engine\EngineAssets\Textures\perlinNoise2d.dds.
+        assert_eq!(
+            datacore_path_to_p4k("engineassets/textures/perlinnoise2d.dds"),
+            "Engine\\engineassets\\textures\\perlinnoise2d.dds"
+        );
+        assert_eq!(
+            datacore_path_to_p4k("Data/EngineAssets/Textures/perlinnoise2d.dds"),
+            "Engine\\EngineAssets\\Textures\\perlinnoise2d.dds"
+        );
+        assert_eq!(
+            datacore_path_to_p4k("Data/Engine/EngineAssets/Textures/perlinnoise2d.dds"),
+            "Engine\\EngineAssets\\Textures\\perlinnoise2d.dds"
+        );
+        assert_eq!(
+            datacore_path_to_p4k("Engine/EngineAssets/Textures/perlinnoise2d.dds"),
+            "Engine\\EngineAssets\\Textures\\perlinnoise2d.dds"
+        );
+        // A folder whose name only starts with the same letters is game data.
+        assert_eq!(datacore_path_to_p4k("EngineAssetsOld/a.dds"), "Data\\EngineAssetsOld\\a.dds");
+        assert_eq!(datacore_path_to_p4k("Objects/engineassets/a.dds"), "Data\\Objects\\engineassets\\a.dds");
     }
 
     #[test]

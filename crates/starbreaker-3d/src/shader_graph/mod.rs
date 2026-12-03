@@ -151,8 +151,11 @@ pub struct ShaderGraphs {
     /// For each binding table: the part of the index key that is the same
     /// for all its materials (versions, table, shader cache files).
     contexts: Vec<String>,
-    /// The binding of each compiled pixel shader, by the hash of its SPIR-V.
-    mesh: HashMap<String, Result<Arc<MeshBinding>, String>>,
+    /// The binding of each compiled pixel shader, by the hash of its SPIR-V
+    /// and the generation flags of the material. One pixel shader can have
+    /// more than one vertex shader: a flag that only the vertex shader uses
+    /// is not in the key of the pixel shader.
+    mesh: HashMap<(String, u64), Result<Arc<MeshBinding>, String>>,
     /// Each compiled shader translated, by the hash of its SPIR-V and the
     /// blend of its pass (the blend decides which targets are roots).
     translated: HashMap<(String, Option<Blend>), Arc<Result<Translated, String>>>,
@@ -676,7 +679,8 @@ impl ShaderGraphs {
     /// What the inputs of the compiled pixel shader are, from the vertex
     /// shaders. A pixel shader whose vertex shaders do not agree has none.
     fn mesh_binding(&mut self, table: usize, compiled: &select::Compiled) -> Result<Arc<MeshBinding>, String> {
-        if let Some(known) = self.mesh.get(&compiled.hash) {
+        let key = (compiled.hash.clone(), compiled.gl);
+        if let Some(known) = self.mesh.get(&key) {
             return known.clone();
         }
         let start = std::time::Instant::now();
@@ -687,7 +691,7 @@ impl ShaderGraphs {
             .pixel_inputs(&table.family, table.vertex_entry.as_deref(), compiled)
             .map(|inputs| Arc::new(table.pixel_sources(&inputs)));
         self.vertex_elapsed += start.elapsed();
-        self.mesh.insert(compiled.hash.clone(), binding.clone());
+        self.mesh.insert(key, binding.clone());
         binding
     }
 
