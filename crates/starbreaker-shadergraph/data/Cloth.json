@@ -4,16 +4,369 @@
   "runtime_flags": [],
   "material_block": "PER_MATERIAL.",
   "stage_input_prefix": "in.var.",
-  "view_prefixes": ["CB_PER_VIEW_COMMON."],
+  "view_prefixes": [
+    "CB_PER_VIEW_COMMON."
+  ],
   "layer_words": {},
-  "palette": {"entries_prefix": "PackedTintPaletteBuffer.0[*].Entries[", "words": {}},
-  "instance_words": {},
-  "instance_floats": {},
-  "instance_textures": {},
+  "palette": {
+    "entries_prefix": "PackedTintPaletteBuffer.0[*].Entries[",
+    "words": {},
+    "palette_words": {
+      "PackedTintPaletteBuffer.0[*].DecalR": {
+        "entry": 1,
+        "fields": [
+          {
+            "part": "decal",
+            "component": 0,
+            "shift": 24,
+            "width": 8,
+            "sqrt": true
+          },
+          {
+            "part": "decal",
+            "component": 1,
+            "shift": 16,
+            "width": 8,
+            "sqrt": true
+          },
+          {
+            "part": "decal",
+            "component": 2,
+            "shift": 8,
+            "width": 8,
+            "sqrt": true
+          }
+        ]
+      },
+      "PackedTintPaletteBuffer.0[*].DecalG": {
+        "entry": 2,
+        "fields": [
+          {
+            "part": "decal",
+            "component": 0,
+            "shift": 24,
+            "width": 8,
+            "sqrt": true
+          },
+          {
+            "part": "decal",
+            "component": 1,
+            "shift": 16,
+            "width": 8,
+            "sqrt": true
+          },
+          {
+            "part": "decal",
+            "component": 2,
+            "shift": 8,
+            "width": 8,
+            "sqrt": true
+          }
+        ]
+      },
+      "PackedTintPaletteBuffer.0[*].DecalB": {
+        "entry": 3,
+        "fields": [
+          {
+            "part": "decal",
+            "component": 0,
+            "shift": 24,
+            "width": 8,
+            "sqrt": true
+          },
+          {
+            "part": "decal",
+            "component": 1,
+            "shift": 16,
+            "width": 8,
+            "sqrt": true
+          },
+          {
+            "part": "decal",
+            "component": 2,
+            "shift": 8,
+            "width": 8,
+            "sqrt": true
+          }
+        ]
+      }
+    }
+  },
+  "instance_words": {
+    "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.wearFrostDamageInterference": {
+      "word": 0,
+      "fields": [
+        {
+          "name": "Instance Wear",
+          "shift": 0,
+          "width": 8,
+          "fold": false
+        },
+        {
+          "name": "Instance Frost",
+          "shift": 8,
+          "width": 8
+        },
+        {
+          "name": "Instance Damage",
+          "shift": 16,
+          "width": 8
+        },
+        {
+          "name": "Instance Interference",
+          "shift": 24,
+          "width": 8
+        }
+      ]
+    },
+    "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.dirtColor": {
+      "word": 0,
+      "fields": [
+        {
+          "name": "Instance Dirt Colour",
+          "component": 0,
+          "shift": 24,
+          "width": 8
+        },
+        {
+          "name": "Instance Dirt Colour",
+          "component": 1,
+          "shift": 16,
+          "width": 8
+        },
+        {
+          "name": "Instance Dirt Colour",
+          "component": 2,
+          "shift": 8,
+          "width": 8
+        },
+        {
+          "name": "Instance Dirt Colour Alpha",
+          "shift": 0,
+          "width": 8
+        }
+      ]
+    },
+    "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.tintPaletteIndex": {
+      "word": "has_palette"
+    },
+    "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.objectTint": {
+      "word": 0,
+      "fields": [
+        {
+          "name": "Instance Tint",
+          "component": 0,
+          "shift": 0,
+          "width": 8
+        },
+        {
+          "name": "Instance Tint",
+          "component": 1,
+          "shift": 8,
+          "width": 8
+        },
+        {
+          "name": "Instance Tint",
+          "component": 2,
+          "shift": 16,
+          "width": 8
+        },
+        {
+          "name": "Instance Tint Strength",
+          "shift": 24,
+          "width": 8
+        }
+      ]
+    },
+    "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.glowRG": {
+      "word": 0,
+      "fields": [
+        {
+          "name": "Instance Glow",
+          "component": 0,
+          "shift": 16,
+          "width": 16
+        },
+        {
+          "name": "Instance Glow",
+          "component": 1,
+          "shift": 0,
+          "width": 16
+        }
+      ]
+    },
+    "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.glowB_dissolveBiasScale_skinningExtraWeights_projEffects_unused": {
+      "word": 32768,
+      "fields": [
+        {
+          "name": "Instance Glow Blue",
+          "shift": 16,
+          "width": 16
+        },
+        {
+          "name": "Instance Dissolve Scale",
+          "shift": 15,
+          "width": 1
+        },
+        {
+          "name": "Instance Dissolve Bias",
+          "shift": 8,
+          "width": 7
+        }
+      ]
+    }
+  },
+  "instance_floats": {
+    "Instance Dirt": 0.0,
+    "cbInstanceBuffer.InstanceBuffer[*].forwardInstData.opacity": 1.0
+  },
+  "instance_textures": {
+    "DamageMapTex": [
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ]
+  },
   "layer_textures": {},
-  "material_attributes": {},
+  "material_attributes": {
+    "PER_MATERIAL.MatDifColor.x": {
+      "attribute": "Diffuse.0",
+      "absent": {
+        "value": 1.0,
+        "assumed": "assumed: 1, a white diffuse colour. The export reads the same value for a material with no Diffuse attribute: crates/starbreaker-3d/src/mtl.rs (diffuse starts at 1)."
+      }
+    },
+    "PER_MATERIAL.MatDifColor.y": {
+      "attribute": "Diffuse.1",
+      "absent": {
+        "value": 1.0,
+        "assumed": "assumed: 1, a white diffuse colour. The export reads the same value for a material with no Diffuse attribute: crates/starbreaker-3d/src/mtl.rs (diffuse starts at 1)."
+      }
+    },
+    "PER_MATERIAL.MatDifColor.z": {
+      "attribute": "Diffuse.2",
+      "absent": {
+        "value": 1.0,
+        "assumed": "assumed: 1, a white diffuse colour. The export reads the same value for a material with no Diffuse attribute: crates/starbreaker-3d/src/mtl.rs (diffuse starts at 1)."
+      }
+    },
+    "PER_MATERIAL.MatDifColor.w": {
+      "attribute": "Opacity",
+      "absent": {
+        "value": 1.0,
+        "assumed": "assumed: 1, an opaque material. The export reads the same value for a material with no Opacity attribute: crates/starbreaker-3d/src/mtl.rs (opacity starts at 1)."
+      }
+    },
+    "PER_MATERIAL.MatSpecColor.x": {
+      "attribute": "Specular.0",
+      "absent": {
+        "value": 0.04,
+        "assumed": "assumed: 0.04, the reflectance of a dielectric. The export reads the same value for a material with no Specular attribute: crates/starbreaker-3d/src/mtl.rs (specular starts at 0.04), and the hand-made shader uses it: blender_addon/starbreaker_addon/runtime/importer/layers.py:276."
+      }
+    },
+    "PER_MATERIAL.MatSpecColor.y": {
+      "attribute": "Specular.1",
+      "absent": {
+        "value": 0.04,
+        "assumed": "assumed: 0.04, the reflectance of a dielectric. The export reads the same value for a material with no Specular attribute: crates/starbreaker-3d/src/mtl.rs (specular starts at 0.04), and the hand-made shader uses it: blender_addon/starbreaker_addon/runtime/importer/layers.py:276."
+      }
+    },
+    "PER_MATERIAL.MatSpecColor.z": {
+      "attribute": "Specular.2",
+      "absent": {
+        "value": 0.04,
+        "assumed": "assumed: 0.04, the reflectance of a dielectric. The export reads the same value for a material with no Specular attribute: crates/starbreaker-3d/src/mtl.rs (specular starts at 0.04), and the hand-made shader uses it: blender_addon/starbreaker_addon/runtime/importer/layers.py:276."
+      }
+    },
+    "PER_MATERIAL.MatSpecColor.w": {
+      "attribute": "Shininess",
+      "divide": 255.0,
+      "absent": {
+        "value": 128.0,
+        "assumed": "assumed: 128 (0.502 after the division by 255). The export reads the same value for a material with no Shininess attribute: crates/starbreaker-3d/src/mtl.rs (shininess starts at 128)."
+      }
+    },
+    "PER_MATERIAL.DetailTiling.x": {
+      "attribute": "TexSlot6.Tiling.0",
+      "absent": {
+        "value": 1.0,
+        "assumed": "assumed: 1, no tiling, for a slot with no texture (a texture with no modifier has tiling 1 from the export). The engine fills this constant from the tiling of the texture modifier of TexSlot6 (no material of the family has a DetailTiling parameter, and each material with a detail map and a value has the modifier). The hand-made shader samples the detail map with tiling 1: blender_addon/starbreaker_addon/runtime/importer/layers.py:380."
+      }
+    },
+    "PER_MATERIAL.DetailTiling.y": {
+      "attribute": "TexSlot6.Tiling.1",
+      "absent": {
+        "value": 1.0,
+        "assumed": "assumed: 1, no tiling, for a slot with no texture (a texture with no modifier has tiling 1 from the export). The engine fills this constant from the tiling of the texture modifier of TexSlot6 (no material of the family has a DetailTiling parameter, and each material with a detail map and a value has the modifier). The hand-made shader samples the detail map with tiling 1: blender_addon/starbreaker_addon/runtime/importer/layers.py:380."
+      }
+    },
+    "PER_MATERIAL.DetailTiling.z": {
+      "attribute": "TexSlot13.Tiling.0",
+      "absent": {
+        "value": 1.0,
+        "assumed": "assumed: 1, no tiling, for a slot with no texture (a texture with no modifier has tiling 1 from the export). The engine fills this constant from the tiling of the texture modifier of TexSlot13 (no material of the family has a DetailTiling parameter, and each material with a detail map and a value has the modifier). The hand-made shader samples the detail map with tiling 1: blender_addon/starbreaker_addon/runtime/importer/layers.py:380."
+      }
+    },
+    "PER_MATERIAL.DetailTiling.w": {
+      "attribute": "TexSlot13.Tiling.1",
+      "absent": {
+        "value": 1.0,
+        "assumed": "assumed: 1, no tiling, for a slot with no texture (a texture with no modifier has tiling 1 from the export). The engine fills this constant from the tiling of the texture modifier of TexSlot13 (no material of the family has a DetailTiling parameter, and each material with a detail map and a value has the modifier). The hand-made shader samples the detail map with tiling 1: blender_addon/starbreaker_addon/runtime/importer/layers.py:380."
+      }
+    },
+    "PER_MATERIAL.MatEmissiveColor.x": {
+      "attribute": "Emissive.0",
+      "absent": {
+        "value": 0.0,
+        "assumed": "assumed: 0, no emissive colour. The export reads the same value for a material with no Emissive attribute: crates/starbreaker-3d/src/mtl.rs (emissive starts at 0), and the hand-made shader then makes no emission: blender_addon/starbreaker_addon/runtime/importer/builders.py:1916."
+      }
+    },
+    "PER_MATERIAL.MatEmissiveColor.y": {
+      "attribute": "Emissive.1",
+      "absent": {
+        "value": 0.0,
+        "assumed": "assumed: 0, no emissive colour. The export reads the same value for a material with no Emissive attribute: crates/starbreaker-3d/src/mtl.rs (emissive starts at 0), and the hand-made shader then makes no emission: blender_addon/starbreaker_addon/runtime/importer/builders.py:1916."
+      }
+    },
+    "PER_MATERIAL.MatEmissiveColor.z": {
+      "attribute": "Emissive.2",
+      "absent": {
+        "value": 0.0,
+        "assumed": "assumed: 0, no emissive colour. The export reads the same value for a material with no Emissive attribute: crates/starbreaker-3d/src/mtl.rs (emissive starts at 0), and the hand-made shader then makes no emission: blender_addon/starbreaker_addon/runtime/importer/builders.py:1916."
+      }
+    },
+    "PER_MATERIAL.MatEmissiveColor.w": {
+      "attribute": "Glow",
+      "encode": "linear_glow",
+      "input": "Emission Strength",
+      "controlled_with": "Emissive",
+      "absent": {
+        "value": 0.0,
+        "assumed": "assumed: 0, no glow. The export reads the same value for a material with no Glow attribute: crates/starbreaker-3d/src/mtl.rs (glow starts at 0)."
+      }
+    },
+    "PER_MATERIAL._TintOverWrite_Opacity_fAlphaRef_GlowFactor.z": {
+      "attribute": "AlphaTest",
+      "absent": {
+        "value": 0.0,
+        "assumed": "assumed: 0, no alpha test. The export reads the same value for a material with no AlphaTest attribute: crates/starbreaker-3d/src/mtl.rs (alpha_test starts at 0)."
+      }
+    }
+  },
   "material_textures": {},
-  "engine_textures": {},
-  "clamp_samplers": ["LinearClampSampler", "PointClampSampler"],
-  "lighting_models": {}
+  "engine_textures": {
+    "HueLUT": "Engine/EngineAssets/Textures/layerblendHueLUT.dds",
+    "g_NormalsCompressionTex": "Engine/EngineAssets/ScreenSpace/NormalsFitting.dds"
+  },
+  "clamp_samplers": [
+    "LinearClampSampler",
+    "PointClampSampler"
+  ],
+  "lighting_models": {
+    "4": "cloth"
+  },
+  "vertex_instance": {
+    "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.dirtAmountSH": "Instance Dirt"
+  }
 }

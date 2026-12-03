@@ -31,7 +31,8 @@ use std::path::Path;
 
 use starbreaker_3d::shader_graph::{ShaderGraphs, load_material_file};
 use starbreaker_p4k::MappedP4k;
-use starbreaker_shadergraph::binding::MeshSource;
+use starbreaker_shadergraph::binding::{MeshSource, Table};
+use starbreaker_shadergraph::tidy::surface::{Targets, lighting_models, standard};
 use starbreaker_shadergraph::graph::Op;
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -140,6 +141,26 @@ fn main() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+/// The lighting type and the surface decode of a variant, as the export
+/// checks them before it writes a graph. A blended decal is not checked.
+fn surface_check(tables: &[Table], v: starbreaker_3d::shader_graph::MaterialVariant) -> Result<String, String> {
+    let table = tables.iter().find(|t| t.family == v.family).ok_or("no table")?;
+    let mut graph = v.variant.graph;
+    let targets = Targets::from_roots(&v.variant.roots).map_err(|e| e.to_string())?;
+    let models = lighting_models(&graph, targets.normal[3]).ok_or("the lighting model is not a constant")?;
+    let mut types = Vec::new();
+    for model in &models {
+        let lighting = table.lighting_models.get(&model.to_string());
+        types.push(*lighting.ok_or_else(|| format!("lighting model {model} has no lighting type"))?);
+    }
+    types.dedup();
+    let [lighting_type] = types[..] else {
+        return Err(format!("the lighting models {models:?} have more than one lighting type"));
+    };
+    standard(&mut graph, &targets).map_err(|e| e.to_string())?;
+    Ok(format!("{lighting_type:?}"))
+}
+
 /// Translated share of each family over all material files of the p4k.
 fn family_census(p4k_path: &str, families: &[String], list: Option<&str>) -> Result<(), Box<dyn Error>> {
     let p4k = MappedP4k::open(p4k_path)?;
@@ -153,8 +174,10 @@ fn family_census(p4k_path: &str, families: &[String], list: Option<&str>) -> Res
             .map(|e| e.name.trim_start_matches("Data\\").replace('\\', "/"))
             .collect(),
     };
-    // family -> (submaterials, translated, reason -> examples)
-    let mut out: BTreeMap<&str, (usize, usize, BTreeMap<String, Vec<String>>)> = BTreeMap::new();
+    let tables = starbreaker_shadergraph::binding::tables()?;
+    // family -> (submaterials, translated, reason -> examples, lighting type -> count)
+    #[allow(clippy::type_complexity)]
+    let mut out: BTreeMap<&str, (usize, usize, BTreeMap<String, Vec<String>>, BTreeMap<String, usize>)> = BTreeMap::new();
     for path in &paths {
         let Some(mtl) = load_material_file(&p4k, path) else { continue };
         let mut found = BTreeSet::new();
@@ -166,18 +189,21 @@ fn family_census(p4k_path: &str, families: &[String], list: Option<&str>) -> Res
             let entry = out.entry(family.as_str()).or_default();
             entry.0 += 1;
             let sizes = graphs.material_texture_sizes(&p4k, sub);
-            match graphs.variant(sub, true, BTreeMap::new(), sizes) {
-                Ok(_) => entry.1 += 1,
+            match graphs.variant(sub, true, BTreeMap::new(), sizes).and_then(|v| surface_check(&tables, v)) {
+                Ok(lighting) => {
+                    entry.1 += 1;
+                    *entry.3.entry(lighting).or_default() += 1;
+                }
                 Err(why) => entry.2.entry(why).or_default().push(format!("{path} {}", sub.name)),
             }
         }
     }
     for family in families {
-        let Some((total, translated, reasons)) = out.get(family.as_str()) else {
+        let Some((total, translated, reasons, lighting)) = out.get(family.as_str()) else {
             println!("{family}: no submaterial");
             continue;
         };
-        println!("{family}: {translated} of {total} submaterials have a variant");
+        println!("{family}: {translated} of {total} submaterials have a surface, lighting types {lighting:?}");
         let mut reasons: Vec<_> = reasons.iter().collect();
         reasons.sort_by_key(|(_, names)| std::cmp::Reverse(names.len()));
         for (why, names) in reasons {
