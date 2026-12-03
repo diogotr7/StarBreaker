@@ -5,7 +5,7 @@ the Blender add-on. The exporter translates a compiled pixel shader to a graph
 of simple operations. The add-on makes shared node groups from each graph: all
 materials of the variant use them.
 
-This document is the format. Version: **3**.
+This document is the format. Version: **4**.
 
 | Side | Code |
 |---|---|
@@ -15,10 +15,11 @@ This document is the format. Version: **3**.
 
 Version 1 was the file format and its validation. Version 2 adds the
 operations `frem`, `exp` and `log`. Version 3 adds the palette part `decal`
-(see [Palette parts](#palette-parts)); nothing else is different. A reader of
-version 3 refuses a version 1 or a version 2 file (`unknown_version`). So an
-export made with version 2 needs a new export: until then the add-on uses its
-hand-made shader for each material. The exporter writes graphs with its shader graph option: the path of
+(see [Palette parts](#palette-parts)). Version 4 adds the surface output
+`cloth` (see [Surface outputs](#surface-outputs)); nothing else is different.
+A reader of version 4 refuses a file of an earlier version
+(`unknown_version`). So an export made with version 3 needs a new export:
+until then the add-on uses its hand-made shader for each material. The exporter writes graphs with its shader graph option: the path of
 the files in an export, and the fields that connect a material to its graph,
 are in `docs/decomposed-export-contract.md`, section "Shader Graphs". The
 add-on makes nodes from a graph: see
@@ -266,6 +267,7 @@ value is necessary. Each value is a reference at the top level.
 | `emission` | vector | The light that the surface gives: colour times strength, linear. A graph whose shader gives no light has no `emission` output. |
 | `alpha` | float | The opacity of a decal that the game blends onto the surface below (see Blended decals). A graph of another surface has no `alpha` output. |
 | `discard` | float | 1: the pixel is not drawn. |
+| `cloth` | float | The cloth amount, 0 to 1: the value that the game's deferred pass reads for its cloth lighting model. A writer writes it only with `lighting_type` `cloth`. Since version 4. |
 
 The values are the surface values before the shader packs them for its render
 targets.
@@ -338,9 +340,14 @@ valid graph. Code: `blender_addon/starbreaker_addon/runtime/shader_graph_plan.py
   the translated materials only. The hand-made builders set other alpha modes,
   so they never use it, also not for the same file.
 - **Lighting.** The surface outputs go into the group
-  `SB To Principled <type>`, and that goes into the Material Output. Only
-  `standard` exists. It needs `albedo`, `normal`, `smoothness` and
-  `reflectance`.
+  `SB To Principled <type>`, and that goes into the Material Output. The
+  types `standard`, `skin`, `eye`, `hair` and `cloth` exist; `unlit` does
+  not. Each needs `albedo`, `normal`, `smoothness` and `reflectance`.
+  `skin` and `eye` add random-walk subsurface. `cloth` adds sheen: its
+  weight is the `cloth` output (0 if the graph has none), its tint and
+  roughness are Blender's defaults. The game's cloth model has its own
+  specular term for the fibres (`SpecularCloth` in the shader include
+  `clothLib`); sheen is the nearest Blender closure, a choice of the add-on.
 - **Values.** A `parameter` or `packed_field` value is set on the input of
   the group node, except `Instance Wear`: it gets the value of the scene's
   wear slider when the material is built (import, or a paint that builds the
@@ -466,6 +473,23 @@ has no other writer. `source.translator_version` is `tidy-2`.
 - **Lighting type.** The shader writes a lighting model number, and it can
   select it for each pixel. The binding table gives the lighting type of
   each number. All numbers that a graph can write must have the same type.
+- **Cloth amount.** A shader that writes only lighting model 4 (cloth)
+  writes its cloth amount to the fourth channel of target 1 (`EncodeGBuffer`
+  in `common`). That value is the `cloth` output.
+- **Vertex entry point.** The game pairs the pixel entry point of the
+  G-buffer pass with one vertex entry point in a technique of the shader
+  file (`technique ZPass`: `ZPassVS` with `ZPassPS`). The cache names do not
+  say it. The table field `vertex_entry` names it: only its shaders give the
+  pixel inputs. With no `vertex_entry`, each vertex entry point of the family
+  whose outputs fit can feed the pixel shader, and they must all agree.
+- **Families with no flag file.** `Layer` has no flag file, and its cached
+  shaders have no generation flag. Each `Layer` material then has the
+  shader with no flag.
+- **Size of a texture with no file.** A texture with no file that has the
+  table's channels (`absent`) is an image of one texel: its size is 1 x 1.
+  Each read of a constant image gives the same value at any size; a shader
+  that uses the size as a number (the aspect of a parallax step) then gets
+  1, as for any square texture.
 - **Blended decals.** A compiled shader with the runtime flag of the table's
   `alpha_blend_flag` blends the surface onto the surface below
   (`SetGBufferBlending` in `common`). The fourth channel of each target is
@@ -540,6 +564,23 @@ has no other writer. `source.translator_version` is `tidy-2`.
   - A material that can write the clear coat lighting model ("lighting model
     5 has no lighting type"). The format has no lighting type for clear
     coat, and the add-on has no lighting group for it.
+- **`Cloth` materials with no graph.** The shader cache has no G-buffer
+  shader with the flags of the material ("the shader cache has no
+  ClothZPassPS with the flags of the material").
+- **`Layer` materials with no graph.** A material that can write the clear
+  coat lighting model, as for `HardSurface`. A material whose height file
+  has a format that the export does not read.
+- **`DisplayScreen` materials with no graph.** A shader that reads the size
+  of its render-to-texture image (`PER_INSTANCE.RenderToTextureSizeParams`).
+  The game draws that image (the live screen) at run time; an export has no
+  such image. Also a material with no G-buffer shader in the cache.
+- **Families with no table.** The add-on's hand-made shader stays:
+  - `Monitor` and `ScopePBR`. Their G-buffer pass has no visible surface:
+    `Monitor`'s writes the normal only, `ScopePBR`'s writes zeros. The game
+    draws what is seen in their forward pass.
+  - `Organic`. Its G-buffer pass has a hull and a domain shader
+    (tessellation) between the vertex and the pixel shader; the translator
+    reads the pixel inputs from a vertex shader only.
 - **`LayerBlend_V2` materials with no graph.** The add-on's hand-made shader
   stays for these:
   - A material that does not have a layer that its shader reads ("input
@@ -586,7 +627,7 @@ Code: `crates/starbreaker-shadergraph/src/tidy`.
   has the node counts and the result. That report is the survey of the tidy
   pass on the user's own shaders.
 
-## Not in version 3
+## Not in version 4
 
 - A subsurface output. Its form is not known before the skin shaders are
   translated.
