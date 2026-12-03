@@ -18,7 +18,7 @@
 //! by name, so a table that does not fit a new game build cannot give a
 //! wrong value without a message.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Deserialize;
 
@@ -76,6 +76,19 @@ pub struct PaletteField {
     pub component: Option<u8>,
     pub shift: u32,
     pub width: u32,
+    /// True: the field holds the square root of the value, and the shader
+    /// squares it. The graph input is the value.
+    #[serde(default)]
+    pub sqrt: bool,
+}
+
+/// A word of the palette that is not in an entry.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PaletteWord {
+    /// The entry number of the graph input (1 or more).
+    pub entry: u32,
+    pub fields: Vec<PaletteField>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -85,6 +98,9 @@ pub struct PaletteRule {
     /// the name of the word.
     pub entries_prefix: String,
     pub words: BTreeMap<String, Vec<PaletteField>>,
+    /// Leaf name of a word of the palette itself to its fields.
+    #[serde(default)]
+    pub palette_words: BTreeMap<String, PaletteWord>,
 }
 
 /// The value of an instance word.
@@ -154,6 +170,30 @@ pub struct AttributeRule {
     pub controlled_with: Option<String>,
 }
 
+/// A shader value that the game sets when a texture slot of the material
+/// names a virtual input (a texture that the game gives, not a file).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VirtualInputRule {
+    /// The name of the virtual input, for example `$TintPaletteDecal`.
+    pub virtual_input: String,
+    /// The name of the graph input.
+    pub input: String,
+    /// Why this rule. The game data does not give it, so the note starts
+    /// with the word "assumed".
+    pub assumed: String,
+}
+
+/// A value of the view that is a constant in each graph.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ViewConstant {
+    pub value: f32,
+    /// Why this value. The game data does not give it, so the note starts
+    /// with the word "assumed".
+    pub assumed: String,
+}
+
 /// The channels of a texture whose slot has no file. The game binds a default
 /// texture then, and the game data does not say which one. So the value is
 /// not read from the game: it is assumed.
@@ -207,6 +247,9 @@ pub struct Table {
     pub stage_input_prefix: String,
     /// Prefixes of the leaves that are data of the view.
     pub view_prefixes: Vec<String>,
+    /// Leaf name of a view value to the constant that each graph has for it.
+    #[serde(default)]
+    pub view_constants: BTreeMap<String, ViewConstant>,
     /// Word name to its fields, for each layer of the material block.
     pub layer_words: BTreeMap<String, Vec<FieldRule>>,
     pub palette: PaletteRule,
@@ -215,6 +258,10 @@ pub struct Table {
     /// Leaf name to the attribute of the material that the game puts there.
     #[serde(default)]
     pub material_attributes: BTreeMap<String, AttributeRule>,
+    /// Leaf name to the virtual input that makes it 1. It is 0 for a
+    /// material that does not name that virtual input.
+    #[serde(default)]
+    pub virtual_inputs: BTreeMap<String, VirtualInputRule>,
     /// Float values of the instance in its first state, by leaf name or by
     /// the name that the mesh binding gives ([`MeshSource::Instance`]).
     pub instance_floats: BTreeMap<String, f32>,
@@ -251,6 +298,22 @@ impl Table {
         }
         for (word, fields) in &table.palette.words {
             check_fields(word, fields.iter().map(|f| (f.shift, f.width)))?;
+        }
+        for (word, rule) in &table.palette.palette_words {
+            check_fields(word, rule.fields.iter().map(|f| (f.shift, f.width)))?;
+            if rule.entry == 0 {
+                return Err(format!("{word}: the first entry of a palette input is 1"));
+            }
+        }
+        for (leaf, rule) in &table.view_constants {
+            if !rule.assumed.starts_with("assumed") || !rule.value.is_finite() {
+                return Err(format!("{leaf}: a view constant is a finite number with a note that starts with \"assumed\""));
+            }
+        }
+        for (leaf, rule) in &table.virtual_inputs {
+            if !rule.assumed.starts_with("assumed") {
+                return Err(format!("{leaf}: the note of a virtual input rule starts with \"assumed\""));
+            }
         }
         for (member, name) in &table.vertex_instance {
             if !table.instance_floats.contains_key(name) {
@@ -380,6 +443,9 @@ pub struct MaterialValues {
     pub mesh: BTreeMap<String, MeshSource>,
     /// Textures that are a constant for this material: name to the channels.
     pub constant_textures: BTreeMap<String, [f32; 4]>,
+    /// The virtual inputs that the texture slots of the material name, in
+    /// lower case.
+    pub virtual_inputs: BTreeSet<String>,
 }
 
 /// The bits of the half float nearest to `v` (ties to even).
@@ -446,6 +512,24 @@ enum Leaf<'a> {
     Param { name: &'a str, component: Option<u8> },
     Palette { entry: u32, word: &'a str },
     Other,
+}
+
+/// The graph input of a palette field. It is never folded: the add-on
+/// connects it.
+fn palette_live(entry: u32, f: &PaletteField) -> Live {
+    let part = match f.part {
+        PalettePart::Diffuse => "Diffuse",
+        PalettePart::Specular => "Specular",
+        PalettePart::Gloss => "Gloss",
+        PalettePart::Decal => "Decal",
+    };
+    Live {
+        name: format!("Palette Entry {entry} {part}"),
+        component: f.component,
+        class: LiveClass::Palette { entry, part: f.part },
+        foldable: false,
+        sqrt: f.sqrt,
+    }
 }
 
 /// A [`Binding`] from a table and the values of one material.
@@ -521,7 +605,8 @@ impl Binding for TableBinding<'_> {
     fn constant(&self, leaf: &str) -> Option<f32> {
         match self.material.mesh.get(leaf) {
             Some(MeshSource::Constant(v)) => Some(*v),
-            _ => None,
+            Some(_) => None,
+            None => self.table.view_constants.get(leaf).map(|rule| rule.value),
         }
     }
 
@@ -536,6 +621,13 @@ impl Binding for TableBinding<'_> {
                 Kind::F | Kind::Tex => v.to_bits(),
                 Kind::I => v as i32 as u32,
                 Kind::B => (v != 0.0) as u32,
+            });
+        }
+        if let Some(rule) = self.table.virtual_inputs.get(leaf) {
+            let v = self.material.virtual_inputs.contains(&rule.virtual_input.to_ascii_lowercase()) as u32 as f32;
+            return Some(match kind {
+                Kind::F | Kind::Tex => v.to_bits(),
+                Kind::I | Kind::B => v as u32,
             });
         }
         match self.classify(leaf) {
@@ -571,8 +663,15 @@ impl Binding for TableBinding<'_> {
             if let Some(name) = &rule.input {
                 let nonzero = |a: &String| self.material.attributes.get(a).is_some_and(|v| v.iter().any(|x| *x != 0.0));
                 let controlled = rule.controlled_with.as_ref().is_some_and(nonzero);
-                return Ok(Live { name: name.clone(), component: None, class: LiveClass::Parameter, foldable: !controlled });
+                return Ok(Live { name: name.clone(), component: None, class: LiveClass::Parameter, foldable: !controlled, sqrt: false });
             }
+        }
+        if let (Some(rule), None) = (self.table.virtual_inputs.get(leaf), field) {
+            return Ok(Live { name: rule.input.clone(), component: None, class: LiveClass::Parameter, foldable: true, sqrt: false });
+        }
+        if let (Some(word), Some((shift, width))) = (self.table.palette.palette_words.get(leaf), field) {
+            let f = word.fields.iter().find(|f| (f.shift, f.width) == (shift, width)).ok_or_else(no_rule)?;
+            return Ok(palette_live(word.entry, f));
         }
         match (self.classify(leaf), field) {
             (Leaf::LayerWord { layer, word }, Some((shift, width))) => {
@@ -583,32 +682,23 @@ impl Binding for TableBinding<'_> {
                     component: f.component,
                     class: LiveClass::PackedField,
                     foldable: true,
+                    sqrt: false,
                 })
             }
             (Leaf::Param { name, component }, None) => Ok(match component {
-                Some(3) => Live { name: format!("{name} W"), component: None, class: LiveClass::Parameter, foldable: true },
-                c => Live { name: name.to_owned(), component: c, class: LiveClass::Parameter, foldable: true },
+                Some(3) => Live { name: format!("{name} W"), component: None, class: LiveClass::Parameter, foldable: true, sqrt: false },
+                c => Live { name: name.to_owned(), component: c, class: LiveClass::Parameter, foldable: true, sqrt: false },
             }),
             (Leaf::Palette { entry, word }, Some((shift, width))) => {
                 let fields = self.table.palette.words.get(word).ok_or_else(no_rule)?;
                 let f = fields.iter().find(|f| (f.shift, f.width) == (shift, width)).ok_or_else(no_rule)?;
-                let part = match f.part {
-                    PalettePart::Diffuse => "Diffuse",
-                    PalettePart::Specular => "Specular",
-                    PalettePart::Gloss => "Gloss",
-                };
                 // Entry 1 is the first entry of the palette buffer.
-                Ok(Live {
-                    name: format!("Palette Entry {} {part}", entry + 1),
-                    component: f.component,
-                    class: LiveClass::Palette { entry: entry + 1, part: f.part },
-                    foldable: false,
-                })
+                Ok(palette_live(entry + 1, f))
             }
             (Leaf::Other, Some((shift, width))) => {
                 let rule = self.table.instance_words.get(leaf).ok_or_else(no_rule)?;
                 let f = rule.fields.iter().find(|f| (f.shift, f.width) == (shift, width)).ok_or_else(no_rule)?;
-                Ok(Live { name: f.name.clone(), component: f.component, class: LiveClass::Parameter, foldable: f.fold })
+                Ok(Live { name: f.name.clone(), component: f.component, class: LiveClass::Parameter, foldable: f.fold, sqrt: false })
             }
             (Leaf::Other, None) => {
                 let name = match self.material.mesh.get(leaf) {
@@ -616,7 +706,7 @@ impl Binding for TableBinding<'_> {
                     _ if self.table.instance_floats.contains_key(leaf) => leaf.to_owned(),
                     _ => return Err(no_rule()),
                 };
-                Ok(Live { name, component: None, class: LiveClass::Parameter, foldable: true })
+                Ok(Live { name, component: None, class: LiveClass::Parameter, foldable: true, sqrt: false })
             }
             _ => Err(no_rule()),
         }

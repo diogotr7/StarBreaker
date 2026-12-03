@@ -33,7 +33,7 @@ use crate::graph::{Graph, Kind, NodeId, Op, ScalarOp};
 /// Version of the rules in this module. A change that can give another graph
 /// for the same shader and material gets a new number, so old graph files are
 /// not reused.
-pub const VARIANT_VERSION: u32 = 1;
+pub const VARIANT_VERSION: u32 = 2;
 
 /// Prefix of the leaf name of a live input in [`Variant::graph`].
 pub const LIVE_PREFIX: &str = "live:";
@@ -70,6 +70,9 @@ pub struct Live {
     /// False for a value that the add-on controls after import: it stays an
     /// input also when it is 0.
     pub foldable: bool,
+    /// True: the shader reads the square root of the input (a field that
+    /// stores a square root, which the shader squares).
+    pub sqrt: bool,
 }
 
 impl Live {
@@ -388,6 +391,7 @@ impl LiveRules<'_> {
             return Some(out.float(v));
         }
         let id = out.leaf(Kind::F, &leaf);
+        let id = if live.sqrt { out.op(ScalarOp::Sqrt, &[id]) } else { id };
         self.live.insert(leaf, LiveValue { live, value });
         Some(id)
     }

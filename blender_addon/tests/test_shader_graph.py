@@ -1,4 +1,4 @@
-"""Shader graph contract v1: the add-on reader against the shared fixtures.
+"""Shader graph contract v3: the add-on reader against the shared fixtures.
 
 The Rust side runs the same files
 (``crates/starbreaker-shadergraph/tests/contract_fixtures.rs``). Both must read
@@ -17,7 +17,7 @@ import unittest
 from pathlib import Path
 
 ADDON_ROOT = Path(__file__).resolve().parents[1]
-FIXTURES = ADDON_ROOT.parent / "crates" / "starbreaker-shadergraph" / "tests" / "fixtures" / "contract_v2"
+FIXTURES = ADDON_ROOT.parent / "crates" / "starbreaker-shadergraph" / "tests" / "fixtures" / "contract_v3"
 _SPEC = importlib.util.spec_from_file_location(
     "sb_shader_graph", ADDON_ROOT / "starbreaker_addon" / "runtime" / "shader_graph.py"
 )
@@ -95,6 +95,22 @@ class LoadedGraphTests(unittest.TestCase):
         self.assertEqual(second.args[2], shader_graph.Ref("float", 0.25))
         self.assertEqual(graph.outputs["reflectance"], shader_graph.Ref("float", 0.125))
         self.assertEqual(graph.lighting_type, "standard")
+
+    def test_a_decal_part_is_a_vector(self) -> None:
+        full = _read(FIXTURES / "valid" / "full.json")
+        decal = shader_graph.load_graph(FIXTURES / "valid" / "full.json").inputs[10]
+        self.assertEqual((decal.input_class, decal.value_type, decal.entry, decal.part), ("palette_entry", "vector", 3, "decal"))
+        full["inputs"][10]["type"] = "float"
+        with self.assertRaises(shader_graph.GraphError) as raised:
+            shader_graph.parse_graph(full)
+        self.assertEqual(raised.exception.code, "type_mismatch")
+
+    def test_a_file_of_version_2_is_refused(self) -> None:
+        full = _read(FIXTURES / "valid" / "full.json")
+        full["contract_version"] = 2
+        with self.assertRaises(shader_graph.GraphError) as raised:
+            shader_graph.parse_graph(full)
+        self.assertEqual(raised.exception.code, "unknown_version")
 
 
 if __name__ == "__main__":

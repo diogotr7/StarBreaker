@@ -1,4 +1,4 @@
-//! Serde types of the shader graph contract, version 2.
+//! Serde types of the shader graph contract, version 3.
 //!
 //! [`ShaderGraph`] is one file: `inputs` ([`GraphInput`]), `regions`
 //! ([`Region`]), the top-level `ops` ([`Op`], operands are [`Ref`]) and the
@@ -10,7 +10,7 @@
 use serde::{Deserialize, Serialize};
 
 /// The contract version that this build reads and writes.
-pub const CONTRACT_VERSION: u32 = 2;
+pub const CONTRACT_VERSION: u32 = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -81,6 +81,9 @@ pub enum PalettePart {
     Diffuse,
     Specular,
     Gloss,
+    /// A decal colour of the palette. Entry 1, 2, 3 is the colour for the
+    /// red, green and blue channel of a stencil texture.
+    Decal,
 }
 
 impl PalettePart {

@@ -198,6 +198,7 @@ const TEXTURE_TABLE: &str = r#"{
     "Normal": {"slot": "TexSlot2"},
     "Gloss": {"slot": "TexSlot2", "attached": true},
     "Mask": {"slot": "TexSlot8", "absent": {"channels": [1.0, 1.0, 1.0, 1.0], "assumed": "assumed: a test"}},
+    "Sheen": {"slot": "TexSlot2", "attached": true, "absent": {"channels": [0.5, 0.5, 0.5, 0.5], "assumed": "assumed: a test"}},
     "Height": {"slot": "TexSlot3"}
   },
   "material_textures": {"MacroMap": {"slot": "TexSlot1"}},
@@ -265,6 +266,8 @@ fn the_textures_of_a_material_come_from_the_slots_of_its_record() {
     assert_eq!((macro_map.encoding, t.paths["MacroMap"].as_str()), (Encoding::Linear, "Data/tex/macro_TEX0.png"));
 
     // No file in the slot: the rule's value if it has one, else nothing.
+    // An attached image that the file has is not a constant.
+    assert!(t.inputs.contains_key("Base_Sheen"));
     assert_eq!(t.constants, BTreeMap::from([("Base_Mask".to_owned(), [1.0; 4])]));
     assert!(!t.inputs.contains_key("Base_Mask"));
     assert!(!t.inputs.contains_key("Base_Height") && !t.constants.contains_key("Base_Height"));
@@ -278,6 +281,18 @@ fn a_texture_whose_format_is_not_known_has_no_input() {
     // An attached image that the exported file does not have.
     let t = material_textures(&table, &record_with(normal_slot(false)), &mut info);
     assert!(t.inputs.contains_key("Base_Normal") && !t.inputs.contains_key("Base_Gloss"));
+    // It is as a slot with no file: the rule's value if it has one, else nothing.
+    assert_eq!(t.constants.get("Base_Sheen"), Some(&[0.5; 4]));
+    assert!(!t.constants.contains_key("Base_Gloss") && !t.inputs.contains_key("Base_Sheen"));
+}
+
+#[test]
+fn the_virtual_inputs_of_a_material_are_in_its_values() {
+    let v = material_values(&hull(), &Defaults, true);
+    assert!(v.virtual_inputs.is_empty());
+    let text = HULL.replace("<MatLayers>", r#"<Textures><Texture Map="TexSlot7" File="$PaletteMark"/><Texture Map="TexSlot1" File="a/b_diff.tif"/></Textures><MatLayers>"#);
+    let v = material_values(&mtl(&text).materials.remove(0), &Defaults, true);
+    assert_eq!(v.virtual_inputs.iter().collect::<Vec<_>>(), ["$palettemark"]);
 }
 
 /// A synthetic volume file: 2 x 2 x 3, 24 bits, the colour masks of a
@@ -334,7 +349,7 @@ use starbreaker_shadergraph::variant::{Live, LiveClass, LiveValue};
 use super::record::{GraphStats, Index, IndexEntry, Report, graph_files, input_values, request_hash};
 
 fn live(name: &str, component: Option<u8>, class: LiveClass, value: Option<f32>) -> (String, LiveValue) {
-    let live = Live { name: name.to_owned(), component, class, foldable: true };
+    let live = Live { name: name.to_owned(), component, class, foldable: true, sqrt: false };
     (live.leaf(), LiveValue { live, value })
 }
 

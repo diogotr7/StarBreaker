@@ -56,8 +56,8 @@ PALETTE = {
     "Primary": (0.8, 0.2, 0.1), "Primary SpecColor": (0.3, 0.4, 0.5), "Primary Glossiness": 0.6,
     "Secondary": (0.1, 0.5, 0.7), "Secondary SpecColor": (0.6, 0.2, 0.3), "Secondary Glossiness": 0.35,
     "Tertiary": (0.4, 0.9, 0.2), "Tertiary SpecColor": (0.15, 0.25, 0.7), "Tertiary Glossiness": 0.8,
+    "Decal Red": (0.9, 0.1, 0.2), "Decal Green": (0.1, 0.7, 0.3), "Decal Blue": (0.2, 0.3, 0.6),
 }
-_PALETTE_SUFFIX = {"diffuse": "", "specular": " SpecColor", "gloss": " Glossiness"}
 
 
 class Texels:
@@ -172,7 +172,10 @@ def main(root: Path, result_path: str, only: list[str]) -> None:
     scene.world = bpy.data.worlds.new("world")
     importer = probe.Importer(root)
     finish = {"specular": [0.3, 0.4, 0.5], "glossiness": 0.6}
-    palette = PaletteRecord.from_value({"id": "probe", "finish": {channel: finish for channel in planning.PALETTE_ENTRY_CHANNELS.values()}})
+    decal = {colour: list(PALETTE["Decal " + colour.title()]) for colour in ("red", "green", "blue")}
+    palette = PaletteRecord.from_value(
+        {"id": "probe", "finish": {channel: finish for channel in planning.PALETTE_ENTRY_CHANNELS.values()}, "decal": decal}
+    )
     texels = Texels()
     rows, variants = [], []
     graph_files = sorted(p for p in (root / planning.GRAPH_DIR).glob("*.json") if p.name != "index.json")
@@ -208,7 +211,7 @@ def main(root: Path, result_path: str, only: list[str]) -> None:
         values = dict(binding.values)
         for item in graph.inputs:
             if item.input_class == "palette_entry":
-                values[item.name] = PALETTE[planning.PALETTE_ENTRY_CHANNELS[item.entry].title() + _PALETTE_SUFFIX[item.part]]
+                values[item.name] = PALETTE[planning.palette_output(item.entry, item.part)]
         files = {name: str(root / relative) for name, relative in binding.textures.items()}
         sample = texels.sampler(files, {i.name: i.encoding for i in graph.inputs})
         for point, front in POINTS:

@@ -40,12 +40,15 @@ from starbreaker_addon.runtime.constants import (  # noqa: E402
 from starbreaker_addon.runtime.importer import PackageImporter  # noqa: E402
 from starbreaker_addon.runtime.importer.to_principled import TO_PRINCIPLED_INPUTS  # noqa: E402
 
-FIXTURES = TESTS.parents[1] / "crates" / "starbreaker-shadergraph" / "tests" / "fixtures" / "contract_v2"
+FIXTURES = TESTS.parents[1] / "crates" / "starbreaker-shadergraph" / "tests" / "fixtures" / "contract_v3"
 SIZE = 4  # texels on each side of a test texture
 POINT = (0.3, -0.2)  # where the camera looks, on a plane from -1 to 1
 CAMERA_DISTANCE = 3.0
 VERTEX_COLOR = (128 / 255, 64 / 255, 191 / 255, 102 / 255)  # stored bytes
-PALETTE = {"Primary": (0.8, 0.2, 0.1), "Primary SpecColor": (0.3, 0.4, 0.5), "Primary Glossiness": 0.6}
+PALETTE = {
+    "Primary": (0.8, 0.2, 0.1), "Primary SpecColor": (0.3, 0.4, 0.5), "Primary Glossiness": 0.6,
+    "Decal Red": (0.9, 0.1, 0.2), "Decal Green": (0.1, 0.7, 0.3), "Decal Blue": (0.2, 0.3, 0.6),
+}
 # An emission cannot be negative: the probe renders `value * SCALE + OFFSET`.
 SCALE, OFFSET = 0.1, 0.5
 EXACT, NEAR = 2e-4, 2e-2  # tolerance: a value of constants, and a value that changes over the pixel
@@ -232,7 +235,8 @@ def main(result_path: str) -> None:
     ]
     rows = []
     importer = Importer(root)
-    palette = PaletteRecord.from_value({"id": "probe", "finish": {"primary": {"specular": [0.3, 0.4, 0.5], "glossiness": 0.6}}})
+    decal = {colour: list(PALETTE["Decal " + colour.title()]) for colour in ("red", "green", "blue")}
+    palette = PaletteRecord.from_value({"id": "probe", "finish": {"primary": {"specular": [0.3, 0.4, 0.5], "glossiness": 0.6}}, "decal": decal})
     for document, values, front, only, tolerance in cases:
         key = document["variant_key"]
         graph_path = root / planning.graph_relative_path(key)
@@ -268,8 +272,7 @@ def main(result_path: str) -> None:
             if item.input_class == "view":  # the camera looks straight at the point
                 inputs[item.name] = CAMERA_DISTANCE
             if item.input_class == "palette_entry":
-                channel = planning.PALETTE_ENTRY_CHANNELS[item.entry].title()
-                inputs[item.name] = PALETTE[channel + {"diffuse": "", "specular": " SpecColor", "gloss": " Glossiness"}[item.part]]
+                inputs[item.name] = PALETTE[planning.palette_output(item.entry, item.part)]
         want = evaluate(graph, inputs, sampler(textures, {i.name: i.encoding for i in graph.inputs}))
         got = surface_values(scene, material)
         for name, value in want.items():

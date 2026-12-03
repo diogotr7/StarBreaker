@@ -26,7 +26,7 @@ from typing import Any
 import bpy
 
 from ...manifest import PaletteRecord, SubmaterialRecord
-from ...palette import palette_finish_glossiness_factor, palette_finish_specular
+from ...palette import palette_decal_color, palette_finish_glossiness_factor, palette_finish_specular
 from ..constants import (
     MATERIAL_BUILT_HAND_PORT,
     MATERIAL_BUILT_TRANSLATED,
@@ -42,6 +42,7 @@ from ..constants import (
 from ..shader_graph import SURFACE_OUTPUTS, VECTOR, GraphError, GraphInput, load_graph
 from ..shader_graph_plan import (
     PALETTE_ENTRY_CHANNELS,
+    PALETTE_ENTRY_DECALS,
     GraphPlan,
     MaterialBinding,
     Source,
@@ -50,14 +51,13 @@ from ..shader_graph_plan import (
     data_input,
     graph_relative_path,
     material_binding,
+    palette_output,
     plan_graph,
 )
 from .graph_emit import UV_LAYERS, ensure_graph_groups, set_socket_value
 from .graph_layout import arrange
 from .to_principled import TO_PRINCIPLED_INPUTS, ensure_to_principled_group
 
-#: Palette part -> output socket of the palette group, after the channel name.
-_PALETTE_SOCKET_SUFFIX = {"diffuse": "", "specular": " SpecColor", "gloss": " Glossiness"}
 #: The exporter's binding table gives the instance wear this name, the hand-made wear group
 #: uses the same name, and the add-on controls it after import with the scene's wear slider.
 INSTANCE_WEAR_INPUT = "Instance Wear"
@@ -69,12 +69,14 @@ def _palette_parts(palette: PaletteRecord | None) -> dict[str, set[str]] | None:
     if palette is None:
         return None
     parts = {}
-    for channel in PALETTE_ENTRY_CHANNELS.values():
+    for entry, channel in PALETTE_ENTRY_CHANNELS.items():
         parts[channel] = {"diffuse"}
         if palette_finish_specular(palette, channel) is not None:
             parts[channel].add("specular")
         if palette_finish_glossiness_factor(palette, channel) is not None:
             parts[channel].add("gloss")
+        if palette_decal_color(palette, PALETTE_ENTRY_DECALS[entry]) is not None:
+            parts[channel].add("decal")
     return parts
 
 
@@ -224,8 +226,7 @@ class TranslatedMixin:
         def palette_socket(source: GraphInput) -> Any:
             if not palette_node:
                 palette_node.append(self._palette_group_node(nodes, links, palette, x=0, y=0))
-            channel = PALETTE_ENTRY_CHANNELS[source.entry].title()
-            return palette_node[0].outputs[channel + _PALETTE_SOCKET_SUFFIX[source.part]]
+            return palette_node[0].outputs[palette_output(source.entry, source.part)]
 
         def connect(source: Source, socket: Any, value_type: str) -> None:
             if source.kind == "const":

@@ -35,14 +35,14 @@ impl Binding for Params {
     fn live(&self, leaf: &str, _: Option<(u32, u32)>, _: Unpack) -> Result<Live, String> {
         if leaf == "pal.gloss" {
             let class = LiveClass::Palette { entry: 2, part: PalettePart::Gloss };
-            return Ok(Live { name: "Palette Entry 2 Gloss".into(), component: None, class, foldable: false });
+            return Ok(Live { name: "Palette Entry 2 Gloss".into(), component: None, class, foldable: false, sqrt: false });
         }
         let name = leaf.strip_prefix("p.").unwrap();
         let (name, component) = match name.rsplit_once('.') {
             Some((base, c)) => (base, Some("xyz".find(c).unwrap() as u8)),
             None => (name, None),
         };
-        Ok(Live { name: name.to_owned(), component, class: LiveClass::Parameter, foldable: true })
+        Ok(Live { name: name.to_owned(), component, class: LiveClass::Parameter, foldable: true, sqrt: false })
     }
 
     fn constant_texture(&self, _: &str) -> Option<[f32; 4]> {

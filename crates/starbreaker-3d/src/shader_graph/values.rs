@@ -76,7 +76,9 @@ pub(crate) fn material_values(sub: &SubMaterial, defaults: &dyn ParamDefaults, h
     let mut own = BTreeMap::new();
     attributes("", &sub.authored_attributes, &mut own);
     let attributes = own.into_iter().map(|(name, v)| (name.trim_start_matches('.').to_owned(), v)).collect();
-    MaterialValues { params, layers, attributes, has_palette, ..MaterialValues::default() }
+    let virtual_inputs =
+        sub.texture_slots.iter().filter(|slot| slot.is_virtual).map(|slot| slot.path.to_ascii_lowercase()).collect();
+    MaterialValues { params, layers, attributes, has_palette, virtual_inputs, ..MaterialValues::default() }
 }
 
 /// `sub` with the public parameter `name` set to `value`. All other values
