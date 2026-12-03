@@ -382,8 +382,9 @@ impl Shared {
     /// files that this call wrote. A material with parallax also gets the
     /// record of its graph without parallax ([`WITHOUT_PARALLAX`]): the same
     /// material with a parallax depth of 0. The add-on selects one of the
-    /// two. `parallel`: this runs on a worker thread, and the two graphs are
-    /// made at the same time.
+    /// two. The second graph is made only when the first one is (not at the
+    /// same time): it must not write a graph file for a material that has
+    /// no graph.
     fn material(
         &self,
         files: &Files,
@@ -392,27 +393,21 @@ impl Shared {
         sub: &SubMaterial,
         record: &serde_json::Value,
         prepared: &Prepared,
-        parallel: bool,
     ) -> Result<(IndexEntry, Vec<NewGraph>), String> {
-        let record_of = |sub: &SubMaterial| self.graph_record(files, p4k, source, sub, record, prepared);
-        let flat = self.tables[prepared.table].parallax_scale.as_ref().map(|depth| with_parameter(sub, depth, 0.0));
-        let main = || record_of(sub);
-        let flat = || flat.as_ref().map(|flat| record_of(flat));
-        // Outside the worker threads, `rayon::join` would run on the global
-        // pool, whose stacks are too small.
-        let (main, flat) = if parallel { rayon::join(main, flat) } else { (main(), flat()) };
-        let (mut graph, assumed, written) = main?;
+        let (mut graph, assumed, written) = self.graph_record(files, p4k, source, sub, record, prepared)?;
         let mut new: Vec<NewGraph> = written.into_iter().collect();
         let mut no_flat = None;
-        match flat {
-            None => {}
-            // The shader of this material does not read the depth, or the depth is 0.
-            Some(Ok((flat, _, _))) if flat == graph => {}
-            Some(Ok((flat, _, written))) => {
-                graph[WITHOUT_PARALLAX] = flat;
-                new.extend(written);
+        if let Some(depth) = self.tables[prepared.table].parallax_scale.as_ref() {
+            let flat = with_parameter(sub, depth, 0.0);
+            match self.graph_record(files, p4k, source, &flat, record, prepared) {
+                // The shader of this material does not read the depth, or the depth is 0.
+                Ok((flat, _, _)) if flat == graph => {}
+                Ok((flat, _, written)) => {
+                    graph[WITHOUT_PARALLAX] = flat;
+                    new.extend(written);
+                }
+                Err(reason) => no_flat = Some(reason),
             }
-            Some(Err(reason)) => no_flat = Some(reason),
         }
         let missing_runtime = prepared.compiled.missing_runtime.clone();
         Ok((IndexEntry::Graph { graph, assumed, no_flat, missing_runtime }, new))
@@ -730,7 +725,7 @@ impl ShaderGraphs {
         let record = slots_record(sub);
         let mut files = OutputFiles::new();
         let files = Mutex::new(&mut files);
-        match self.shared.material(&files, p4k, self.shared.opened()?, sub, &record, &prepared, false)?.0 {
+        match self.shared.material(&files, p4k, self.shared.opened()?, sub, &record, &prepared)?.0 {
             IndexEntry::Graph { graph, .. } => Ok(graph),
             IndexEntry::Refused { reason } => Err(reason),
         }
@@ -833,14 +828,14 @@ impl ShaderGraphs {
                 _ => None,
             })
             .collect();
-        let made = |&(i, prepared): &(usize, &Prepared), parallel: bool| {
+        let made = |&(i, prepared): &(usize, &Prepared)| {
             let source = shared.opened()?;
-            shared.material(&files, p4k, source, &materials.materials[i], &records_read[i], prepared, parallel)
+            shared.material(&files, p4k, source, &materials.materials[i], &records_read[i], prepared)
         };
         let pool = self.pool().filter(|_| !work.is_empty());
         let results: Vec<Result<(IndexEntry, Vec<NewGraph>), String>> = match pool {
-            Some(pool) => pool.install(|| work.par_iter().map(|w| made(w, true)).collect()),
-            None => work.iter().map(|w| made(w, false)).collect(),
+            Some(pool) => pool.install(|| work.par_iter().map(made).collect()),
+            None => work.iter().map(made).collect(),
         };
         let mut results = work.iter().map(|(i, _)| *i).zip(results).collect::<HashMap<_, _>>();
 
