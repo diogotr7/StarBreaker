@@ -465,6 +465,10 @@ pub struct MaterialValues {
     /// The virtual inputs that the texture slots of the material name, in
     /// lower case.
     pub virtual_inputs: BTreeSet<String>,
+    /// Image name (as in the shader) to the width and height in texels of
+    /// level 0 of the file that the material has for it. An image with no
+    /// file has no entry: its size is not invented.
+    pub texture_sizes: BTreeMap<String, (u32, u32)>,
 }
 
 /// The bits of the half float nearest to `v` (ties to even).
@@ -630,6 +634,18 @@ impl Binding for TableBinding<'_> {
     }
 
     fn value(&self, kind: Kind, leaf: &str) -> Option<u32> {
+        if let Some((image, c)) = leaf.strip_prefix("size(").and_then(|rest| rest.rsplit_once(").")) {
+            let (width, height) = *self.material.texture_sizes.get(image)?;
+            let v = match c {
+                "x" => width,
+                "y" => height,
+                _ => return None,
+            };
+            return Some(match kind {
+                Kind::F | Kind::Tex => (v as f32).to_bits(),
+                Kind::I | Kind::B => v,
+            });
+        }
         if let Some(rule) = self.table.material_attributes.get(leaf) {
             let v = source(&self.material.attributes, &rule.attribute).unwrap_or(0.0);
             let v = match rule.encode {

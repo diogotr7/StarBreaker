@@ -555,3 +555,19 @@ fn the_tint_mode_of_a_hard_surface_layer_selects_the_palette_bits() {
         assert_eq!(word(mode, 0.0), Some(0));
     }
 }
+
+#[test]
+fn the_size_of_a_texture_is_a_value_only_when_the_material_has_its_file() {
+    let m = MaterialValues {
+        texture_sizes: BTreeMap::from([("Opacity".to_owned(), (512, 256))]),
+        ..MaterialValues::default()
+    };
+    let table = demo();
+    let b = TableBinding::new(&table, &m);
+    assert_eq!(b.value(Kind::I, "size(Opacity).x"), Some(512));
+    assert_eq!(b.value(Kind::I, "size(Opacity).y"), Some(256));
+    assert_eq!(b.value(Kind::F, "size(Opacity).x"), Some(512.0f32.to_bits()));
+    // No file, no size; a depth or a layer count is not a size of a 2-D file.
+    assert_eq!(b.value(Kind::I, "size(Other).x"), None);
+    assert_eq!(b.value(Kind::I, "size(Opacity).z"), None);
+}
