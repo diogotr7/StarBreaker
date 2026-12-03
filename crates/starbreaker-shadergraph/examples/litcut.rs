@@ -186,9 +186,38 @@ fn print_cut(mut t: starbreaker_shadergraph::Translation, rule: &LightRule, role
     if let Some(roles) = roles {
         for (name, rules) in [("normal", &roles.normal), ("smoothness", &roles.smoothness), ("reflectance", &roles.reflectance)] {
             println!("== role {name}");
-            for b in lit::role(&t.graph, &t.witness, &boundary, rules).unwrap_or_default() {
+            for b in lit::role(&t.graph, &t.witness, &boundary, rules, &[]).unwrap_or_default() {
                 let full: Vec<String> = cut::sources(&t.graph, &t.witness, b).into_iter().filter(|s| !s.starts_with("ForwardShadows")).collect();
                 println!("   n{b} {:?} <- {}\n      = {}", t.graph.node(b).op, full.join(" "), expr(&t.graph, b, 4));
+            }
+        }
+        let witness = t.witness.clone();
+        match lit::cut(&mut t.graph, rule, &witness, roles, [colour[0], colour[1], colour[2]]) {
+            Ok(c) => {
+                let g = &t.graph;
+                println!("== cut: normal {:?}", c.normal.map(|n| expr(g, n, 2)));
+                println!("   smoothness = {}", expr(g, c.smoothness, 4));
+                println!("   reflectance = {:?}", c.reflectance.map(|n| expr(g, n, 3)));
+                println!("   terms: diffuse {:?}, specular {:?}", c.diffuse.each_ref().map(Vec::len), c.specular.each_ref().map(Vec::len));
+            }
+            Err(e) => {
+                println!("== cut: {e}");
+                let lit = cut::lit_mask(&t.graph, rule);
+                let b = cut::boundary(&t.graph, &lit, &t.witness, &colour);
+                let base = lit::role(&t.graph, &t.witness, &b, &roles.smoothness, &[]).unwrap_or_default();
+                if let Some(s) = lit::scalar_role(&t.graph, &roles.smoothness, &base) {
+                    println!("   smoothness n{s} = {}", expr(&t.graph, s, 5));
+                }
+                for &x in &base {
+                    println!("   base n{x} = {}", expr(&t.graph, x, 7));
+                }
+            }
+        }
+        println!("== boundary values with MatSpecColor.x");
+        for &b in &boundary {
+            let src = cut::sources(&t.graph, &t.witness, b);
+            if src.iter().any(|s| s.ends_with("MatSpecColor.x")) {
+                println!("   n{b} = {}", expr(&t.graph, b, 4));
             }
         }
         let (mut g, rest) = substitute(&t.graph, &[parts[0].rest], neutral);

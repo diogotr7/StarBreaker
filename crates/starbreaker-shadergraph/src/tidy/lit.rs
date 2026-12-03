@@ -14,8 +14,9 @@
 //!    forms, it is the latest value that fits and that each of them reads
 //!    ([`scalar_role`]). No fit, or a wrong count: the shader is refused,
 //!    and the material keeps the hand port.
-//! 2. **Classes.** A light term whose [`cut::cone`] reads the smoothness is
-//!    *specular* light, another light term is *diffuse* light. In each colour
+//! 2. **Classes.** A light term whose [`cut::cone`] reads the smoothness (by
+//!    a path past the reflectance, which can read it too) is *specular*
+//!    light, another light term is *diffuse* light. In each colour
 //!    channel, the terms of one class must have one coefficient (numeric
 //!    check on pseudo-random inputs): that is the `specular` weight and the
 //!    `albedo`. A coefficient that reads the smoothness is left out: it holds
@@ -75,7 +76,8 @@ pub struct Roles {
     pub normal: Vec<Signature>,
     /// One value.
     pub smoothness: Vec<Signature>,
-    /// One value (grey) or three.
+    /// One value (grey) or three. A value that derives from the smoothness
+    /// does not fit (the environment Fresnel reads both).
     pub reflectance: Vec<Signature>,
     /// The images of the picture behind the surface.
     #[serde(default)]
@@ -99,15 +101,19 @@ pub struct LitSurface {
 
 /// The role value for `rules` among the boundary values `boundary`: the
 /// values that fit the first rule that fits any, less those that derive from
-/// another one that fits. `None` if no rule fits.
+/// another one that fits. A value that derives from one of `not_from` (the
+/// values of the roles before) does not fit. `None` if no rule fits.
 pub fn role(
     g: &Graph,
     witness: &BTreeMap<NodeId, NodeId>,
     boundary: &[NodeId],
     rules: &[Signature],
+    not_from: &[NodeId],
 ) -> Option<Vec<NodeId>> {
+    let free = |b: NodeId| not_from.is_empty() || !g.live(&[b]).iter().any(|n| not_from.contains(n));
     for rule in rules {
-        let fit: Vec<NodeId> = boundary.iter().copied().filter(|&b| rule.fits(&cut::sources(g, witness, b))).collect();
+        let fit: Vec<NodeId> =
+            boundary.iter().copied().filter(|&b| free(b) && rule.fits(&cut::sources(g, witness, b))).collect();
         if fit.is_empty() {
             continue;
         }
@@ -121,7 +127,7 @@ pub fn role(
 /// one value if there is one; else the latest node that fits `rule` and is
 /// in the cone of each of them. The lighting can read only forms of a value
 /// (`(1 - s)^2` and `6 - 6 s` for the smoothness `s`), not the value.
-fn scalar_role(g: &Graph, rules: &[Signature], base: &[NodeId]) -> Option<NodeId> {
+pub fn scalar_role(g: &Graph, rules: &[Signature], base: &[NodeId]) -> Option<NodeId> {
     if let [one] = base {
         return Some(*one);
     }
@@ -135,6 +141,24 @@ fn scalar_role(g: &Graph, rules: &[Signature], base: &[NodeId]) -> Option<NodeId
         });
     }
     common?.into_iter().rev().find(|&n| g.const_bits(n).is_none() && rule.fits(&cut::sources(g, &BTreeMap::new(), n)))
+}
+
+/// True if `target` is in the [`cut::cone`] of `root` by a path that does
+/// not go through a node of `past` (other than `target`).
+fn reads(g: &Graph, witness: &BTreeMap<NodeId, NodeId>, root: NodeId, target: NodeId, past: &[NodeId]) -> bool {
+    let mut seen = std::collections::HashSet::new();
+    let mut stack = vec![root];
+    while let Some(n) = stack.pop() {
+        if n == target {
+            return true;
+        }
+        if past.contains(&n) || !seen.insert(n) {
+            continue;
+        }
+        stack.extend(&g.node(n).args);
+        stack.extend(witness.get(&n));
+    }
+    false
 }
 
 /// Each of `values` is equal to the first one, on pseudo-random inputs.
@@ -204,13 +228,13 @@ pub fn cut(
 ) -> Result<LitCut, String> {
     let lit = cut::lit_mask(g, light);
     let boundary = cut::boundary(g, &lit, witness, &colour);
-    let normal = role(g, witness, &boundary, &roles.normal).ok_or("no boundary value fits the normal rule")?;
+    let normal = role(g, witness, &boundary, &roles.normal, &[]).ok_or("no boundary value fits the normal rule")?;
     let normal: [NodeId; 3] =
         normal.as_slice().try_into().map_err(|_| format!("the normal rule fits {} base values, not 3", normal.len()))?;
-    let base = role(g, witness, &boundary, &roles.smoothness).ok_or("no boundary value fits the smoothness rule")?;
+    let base = role(g, witness, &boundary, &roles.smoothness, &[]).ok_or("no boundary value fits the smoothness rule")?;
     let smoothness = scalar_role(g, &roles.smoothness, &base)
         .ok_or_else(|| format!("the {} smoothness values have no common value that fits the rule", base.len()))?;
-    let reflectance = match role(g, witness, &boundary, &roles.reflectance).as_deref() {
+    let reflectance = match role(g, witness, &boundary, &roles.reflectance, &[]).as_deref() {
         Some(&[r, g_, b]) => [r, g_, b],
         Some(base) => {
             let r = scalar_role(g, &roles.reflectance, base)
@@ -224,12 +248,14 @@ pub fn cut(
     for (c, part) in parts.iter().enumerate() {
         let (mut model, mut found) = ([0usize; 2], [false; 2]);
         for (&term, &coefficient) in &part.terms {
-            let class = usize::from(cut::cone(g, witness, &[term]).contains(&smoothness));
+            // The reflectance can read the smoothness (a crack mask that
+            // reads both): only a path past the reflectance counts.
+            let class = usize::from(reads(g, witness, term, smoothness, &reflectance));
             found[class] = true;
             // A coefficient that reads the smoothness holds a part of the
             // reflection model (the environment Fresnel of a light probe),
             // not a surface value: Blender's shader has its own.
-            if g.live(&[coefficient]).contains(&smoothness) {
+            if reads(g, &BTreeMap::new(), coefficient, smoothness, &reflectance) {
                 model[class] += 1;
                 continue;
             }
