@@ -5,7 +5,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use starbreaker_shadercache::{Masks, Permutation, Stage};
 
-use super::select::{VertexFlags, best_permutation, missing_flags, same_runtime_flags, tested_flags};
+use super::select::{
+    VertexFlags, best_permutation, missing_flags, no_entry_reason, same_runtime_flags, tested_flags,
+};
 use super::values::{ParamDefaults, material_values, numbers, with_parameter};
 use crate::mtl::{MtlFile, parse_mtl};
 
@@ -190,6 +192,28 @@ fn the_shader_with_the_nearest_runtime_flags_is_chosen_after_the_generation_flag
     assert_eq!(best.path, perms[4].path);
 }
 
+/// Some flags take the Z pass out of the technique: the game draws such a
+/// material only in its forward pass. The reason names the pixel shaders that
+/// the cache has with the flags of the material.
+#[test]
+fn a_material_with_no_surface_pass_shader_names_the_passes_that_have_its_flags() {
+    let perms = [
+        perm("DemoZPassPS", 0b0001, Some(0), None),
+        perm("DemoPS", 0b0101, Some(0), None),
+        perm("DemoPS", 0b0101, Some(2), None),
+        perm("DemoShadowPS", 0b0011, Some(0), None),
+    ];
+    assert_eq!(
+        no_entry_reason(perms.iter(), "Demo", "DemoZPassPS", 0b0101),
+        "the shader cache has no DemoZPassPS with the flags of the material \
+         (with these flags the cache has only: DemoPS)"
+    );
+    assert_eq!(
+        no_entry_reason(perms.iter(), "Demo", "DemoZPassPS", 0b1000),
+        "the shader cache has no DemoZPassPS with the flags of the material"
+    );
+}
+
 #[test]
 fn the_wanted_runtime_flags_that_the_chosen_shader_does_not_have_are_named() {
     let flags = starbreaker_shadercache::GenMask::parse(
@@ -341,6 +365,22 @@ fn the_textures_of_a_material_come_from_the_slots_of_its_record() {
     assert_eq!(t.sizes["Base_Colour"], ("tex/paint_diff.tif".len() as u32, 4));
     assert_eq!(t.sizes["MacroMap"], ("tex/macro.tif".len() as u32, 4));
     assert!(!t.sizes.contains_key("Base_Mask") && !t.sizes.contains_key("Base_Height"));
+}
+
+#[test]
+fn a_slot_with_the_render_target_is_the_ui_image_of_the_object() {
+    use super::textures::RENDER_TO_TEXTURE;
+    let table = Table::parse(TEXTURE_TABLE).unwrap();
+    let screen = serde_json::json!({"texture_slots": [slot("TexSlot1", "render_to_texture", "$RenderToTexture", None)]});
+    // No format to read: the image is made at import, from the object's UI.
+    let t = material_textures(&table, &screen, &mut |_| None);
+    let ui = &t.inputs["MacroMap"];
+    assert_eq!((ui.class, ui.encoding), (InputClass::Texture, Encoding::Srgb));
+    assert_eq!(ui.channels, [Channel::Color(0), Channel::Color(1), Channel::Color(2), Channel::Alpha]);
+    assert_eq!(t.paths["MacroMap"], RENDER_TO_TEXTURE);
+    // A virtual slot with another source is still a slot with no file.
+    let other = serde_json::json!({"texture_slots": [slot("TexSlot1", "base_color", "$Other", None)]});
+    assert!(material_textures(&table, &other, &mut info).inputs.is_empty());
 }
 
 #[test]
@@ -512,7 +552,7 @@ fn the_report_counts_each_family_and_lists_each_reason() {
         texture_reads: 3,
         volume_textures: 1,
         inputs: 9,
-        before_encode,
+        before_encode: Some(before_encode),
         compared: 40,
         set_aside: 2,
         worst_error: 2.5e-4,
@@ -520,7 +560,7 @@ fn the_report_counts_each_family_and_lists_each_reason() {
     report.graph("HardSurface", "key 1", stats(120, [true, true, false]));
     report.graph("HardSurface", "key 2", stats(180, [true, false, false]));
     let json = report.to_json();
-    assert_eq!(json["version"], 5);
+    assert_eq!(json["version"], 6);
     assert_eq!(json["graphs_translated"], 2);
     // Each graph file that this export wrote, with its size and its proof.
     let graph = &json["families"]["HardSurface"]["graphs"]["key 2"];

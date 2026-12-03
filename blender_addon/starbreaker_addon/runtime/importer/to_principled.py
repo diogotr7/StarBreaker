@@ -3,10 +3,12 @@
 One small hand-made group for each lighting type of the shader graph contract
 (``docs/shader-graph-contract.md``, "Surface outputs"). Blender lights the
 surface: this group is the add-on's choice of how the game's surface values
-go into the Principled BSDF. Types: ``standard``, ``hair`` (the standard content),
-``skin`` and ``eye`` (the standard content plus random-walk subsurface; the game
-lights the eye with its skin lighting model). The shared part is built once in
-``ensure_to_principled_group``; a type adds its own on top (``_TYPE_ADDITIONS``).
+go into the Principled BSDF or are added to the picture. Types: ``standard``,
+``hair`` (the standard content), ``skin`` and ``eye`` (the standard content plus
+random-walk subsurface; the game lights the eye with its skin lighting model), and
+``unlit`` (an Emission shader and a Transparent BSDF, no lighting; the picture is
+``emission + (1 - alpha) * behind``, and a discarded pixel adds and hides nothing).
+Each type has its builder in ``_BUILDERS``.
 
 Inputs: the surface values, by name (``TO_PRINCIPLED_INPUTS``). A value that a
 graph does not give keeps its neutral default: no emission, opaque, drawn.
@@ -14,7 +16,7 @@ graph does not give keeps its neutral default: no emission, opaque, drawn.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Callable
 
 import bpy
 
@@ -34,58 +36,20 @@ from .graph_layout import arrange
 #: Bumped when the content of a group that exists changes. Adding a type needs no bump (it has no
 #: tree yet) and the standard content is the same, so version 1 trees stay valid.
 TO_PRINCIPLED_VERSION = 1
+TO_PRINCIPLED_UNLIT_VERSION = 1
+_VERSIONS = {
+    "standard": TO_PRINCIPLED_VERSION,
+    "hair": TO_PRINCIPLED_VERSION,
+    "skin": TO_PRINCIPLED_VERSION,
+    "eye": TO_PRINCIPLED_VERSION,
+    "unlit": TO_PRINCIPLED_UNLIT_VERSION,
+}
 #: Surface output -> input socket of the group, in socket order.
 TO_PRINCIPLED_INPUTS = {name: name.title() for name in SURFACE_OUTPUTS}
 _NEUTRAL = {"alpha": 1.0, "discard": 0.0}
 
 
-def to_principled_name(lighting_type: str) -> str:
-    return f"SB To Principled {lighting_type.title()}"
-
-
-def _add_subsurface(principled: Any) -> None:
-    """Skin and eye: random-walk subsurface, with the settings of the hand-made skin shader."""
-    _input_socket(principled, "Subsurface Weight", "Subsurface").default_value = SKIN_SUBSURFACE_WEIGHT
-    principled.subsurface_method = SKIN_SUBSURFACE_METHOD
-    _input_socket(principled, "Subsurface Radius").default_value = SKIN_SUBSURFACE_RADIUS
-    _input_socket(principled, "Subsurface Scale").default_value = SKIN_SUBSURFACE_SCALE
-
-
-#: Lighting type -> what the type adds to the shared Principled BSDF.
-_TYPE_ADDITIONS = {"standard": None, "hair": None, "skin": _add_subsurface, "eye": _add_subsurface}
-
-
-def ensure_to_principled_group(lighting_type: str) -> Any:
-    if lighting_type not in _TYPE_ADDITIONS:
-        raise KeyError(f"lighting type {lighting_type!r} has no SB To Principled group")
-    name = to_principled_name(lighting_type)
-    tree = bpy.data.node_groups.get(name)
-    if tree is not None and tree.get(PROP_EMITTER_VERSION) == TO_PRINCIPLED_VERSION:
-        return tree
-    if tree is None:
-        tree = bpy.data.node_groups.new(name, "ShaderNodeTree")
-    else:
-        tree.nodes.clear()
-        tree.interface.clear()
-    for output, socket_name in TO_PRINCIPLED_INPUTS.items():
-        item = tree.interface.new_socket(name=socket_name, in_out="INPUT", socket_type=SOCKET_TYPES[SURFACE_OUTPUTS[output]])
-        if output in _NEUTRAL:
-            item.default_value = _NEUTRAL[output]
-    tree.interface.new_socket(name="Shader", in_out="OUTPUT", socket_type="NodeSocketShader")
-    nodes, links = tree.nodes, tree.links
-    group_input, group_output = nodes.new("NodeGroupInput"), nodes.new("NodeGroupOutput")
-    value = {output: group_input.outputs[index] for index, output in enumerate(TO_PRINCIPLED_INPUTS)}
-
-    def math(operation: str, *operands: Any, label: str = "") -> Any:
-        node = nodes.new("ShaderNodeMath")
-        node.operation, node.use_clamp, node.label = operation, False, label
-        for index, operand in enumerate(operands):
-            if isinstance(operand, float):
-                node.inputs[index].default_value = operand
-            else:
-                links.new(operand, node.inputs[index])
-        return node.outputs[0]
-
+def _standard(nodes: Any, links: Any, value: dict[str, Any], math: Callable[..., Any]) -> Any:
     # The engine's GGX alpha is (1 - smoothness)^2. Cycles squares its roughness input also.
     roughness = math("SUBTRACT", 1.0, value["smoothness"], label="Roughness")
     # Reflectance colour (F0): index of refraction from the largest channel, tint from the ratio.
@@ -115,11 +79,81 @@ def ensure_to_principled_group(lighting_type: str) -> Any:
     ):
         links.new(source, _input_socket(principled, socket_name))
     _input_socket(principled, "Emission Strength").default_value = 1.0
-    links.new(principled.outputs[0], group_output.inputs[0])
-    addition = _TYPE_ADDITIONS[lighting_type]
-    if addition is not None:
-        addition(principled)
+    return principled.outputs[0]
+
+
+def _unlit(nodes: Any, links: Any, value: dict[str, Any], math: Callable[..., Any]) -> Any:
+    keep = math("SUBTRACT", 1.0, value["discard"], label="Keep")
+    emission = nodes.new("ShaderNodeVectorMath")
+    emission.operation, emission.label = "SCALE", "Emission Kept"
+    links.new(value["emission"], emission.inputs[0])
+    links.new(keep, emission.inputs[3])
+    adds = nodes.new("ShaderNodeEmission")
+    links.new(emission.outputs[0], adds.inputs[0])
+    adds.inputs[1].default_value = 1.0
+    # Transparent BSDF: the colour is the share of what is behind that stays, 1 - alpha.
+    behind = nodes.new("ShaderNodeBsdfTransparent")
+    links.new(math("SUBTRACT", 1.0, math("MULTIPLY", value["alpha"], keep)), behind.inputs[0])
+    both = nodes.new("ShaderNodeAddShader")
+    links.new(adds.outputs[0], both.inputs[0])
+    links.new(behind.outputs[0], both.inputs[1])
+    return both.outputs[0]
+
+
+def _subsurface(nodes: Any, links: Any, value: dict[str, Any], math: Callable[..., Any]) -> Any:
+    """Skin and eye: the standard content plus random-walk subsurface, with the settings of the
+    hand-made skin shader."""
+    shader = _standard(nodes, links, value, math)
+    principled = shader.node
+    _input_socket(principled, "Subsurface Weight", "Subsurface").default_value = SKIN_SUBSURFACE_WEIGHT
+    principled.subsurface_method = SKIN_SUBSURFACE_METHOD
+    _input_socket(principled, "Subsurface Radius").default_value = SKIN_SUBSURFACE_RADIUS
+    _input_socket(principled, "Subsurface Scale").default_value = SKIN_SUBSURFACE_SCALE
+    return shader
+
+
+#: Lighting type -> the builder of its group content; it returns the shader output.
+_BUILDERS = {"standard": _standard, "hair": _standard, "skin": _subsurface, "eye": _subsurface, "unlit": _unlit}
+
+
+def to_principled_name(lighting_type: str) -> str:
+    return f"SB To Principled {lighting_type.title()}"
+
+
+def ensure_to_principled_group(lighting_type: str) -> Any:
+    if lighting_type not in _BUILDERS:
+        raise KeyError(f"lighting type {lighting_type!r} has no SB To Principled group")
+    name = to_principled_name(lighting_type)
+    tree = bpy.data.node_groups.get(name)
+    version = _VERSIONS[lighting_type]
+    if tree is not None and tree.get(PROP_EMITTER_VERSION) == version:
+        return tree
+    if tree is None:
+        tree = bpy.data.node_groups.new(name, "ShaderNodeTree")
+    else:
+        tree.nodes.clear()
+        tree.interface.clear()
+    for output, socket_name in TO_PRINCIPLED_INPUTS.items():
+        item = tree.interface.new_socket(name=socket_name, in_out="INPUT", socket_type=SOCKET_TYPES[SURFACE_OUTPUTS[output]])
+        if output in _NEUTRAL:
+            item.default_value = _NEUTRAL[output]
+    tree.interface.new_socket(name="Shader", in_out="OUTPUT", socket_type="NodeSocketShader")
+    nodes, links = tree.nodes, tree.links
+    group_input, group_output = nodes.new("NodeGroupInput"), nodes.new("NodeGroupOutput")
+    value = {output: group_input.outputs[index] for index, output in enumerate(TO_PRINCIPLED_INPUTS)}
+
+    def math(operation: str, *operands: Any, label: str = "") -> Any:
+        node = nodes.new("ShaderNodeMath")
+        node.operation, node.use_clamp, node.label = operation, False, label
+        for index, operand in enumerate(operands):
+            if isinstance(operand, float):
+                node.inputs[index].default_value = operand
+            else:
+                links.new(operand, node.inputs[index])
+        return node.outputs[0]
+
+    links.new(_BUILDERS[lighting_type](nodes, links, value, math), group_output.inputs[0])
     arrange(tree)
-    tree[PROP_EMITTER_VERSION] = TO_PRINCIPLED_VERSION
+    tree[PROP_EMITTER_VERSION] = version
     return tree
 

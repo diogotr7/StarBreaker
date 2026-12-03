@@ -112,7 +112,10 @@ assets (`decomposed_physics.rs`):
   `Characters/<name>/<file>.mtl`, not at the game path. The head's entry in
   `character.customization[]` names the same path in `mtl_path`. A consumer
   finds the CHF overrides of a material by this path, so the two are
-  always equal.
+  always equal. The body is the same: its material gets the overrides of
+  the CHF slot of its port (`BodyMaterial`: the skin tone) and the
+  customizer's flags, at `Characters/<name>/<file>.mtl`, and that entry's
+  `mtl_path` and `applies_to.mtl_path` name this path.
 - `export_options`: `kind`, `format`, `material_mode`, `lod_level`,
   `texture_mip`, `include_attachments`, `include_interior`, `include_lights`
 - `children[]`: one scene instance per attached child entity (below)
@@ -761,7 +764,11 @@ material file.
   input has three numbers; a component that the graph does not read is 0.
 - `textures`: one entry for each `texture` and `engine_texture` input of the
   graph, by the name of the input: the path of the image from the export
-  root.
+  root. The value `$RenderToTexture` is not a path: the material's slot is
+  the render target of a screen, which the game draws at run time. The
+  consumer uses the UI image of each object (its UI binding,
+  `generated_image_path`), sRGB with straight alpha. An object with no UI
+  image has no graph for that material.
 - A `palette_entry` input has no value in the record. Entry `1`, `2`, `3` is
   the primary, secondary and tertiary entry of the palette of the scene
   instance (`palette_id`). The shader reads the palette buffer at the layer's
@@ -851,7 +858,7 @@ graph.
 
 ```json
 {
-  "version": 5,
+  "version": 6,
   "graphs_translated": 21,
   "families": {
     "HardSurface": {
@@ -891,7 +898,8 @@ graph.
   of nodes that the renderer gets from the file. `volume_textures`: 3-D
   textures that the graph reads from an atlas. `before_encode`: for albedo,
   normal and reflectance, true if the graph has the value before the G-buffer
-  encode. `compared`: the pseudo-random inputs on which the file gives the
+  encode; `null` for a forward pass (version 6), which has no encode.
+  `compared`: the pseudo-random inputs on which the file gives the
   numbers of the scalar graph, `worst_error` the largest relative error on
   them. `set_aside`: inputs that do not count, because the shader itself
   gives a value that is not finite there. A file that differs on one input
@@ -935,17 +943,35 @@ shaders (`crates/starbreaker-shadergraph/src/vertex.rs`):
 1. The candidates are all vertex shaders of the family that give each input
    of the pixel shader (same location and type), with the same value of each
    runtime flag that the two entry points both have. The pair is not unique.
+   The generation flags of a candidate are a part of the material's flags
+   (the cache keeps for a vertex shader only the flags that it uses), and of
+   those candidates only the ones with the most flags count: with the flag
+   for vertex colours, the shader that passes the colour counts, and the one
+   that writes white does not.
 2. Only the vertex shaders of a static mesh are used: the streams
-   `POSITION`, `TANGENT`, `BINORMAL`, `TEXCOORD0`, `SECOND_UV` and `COLOR`,
-   no texture and no storage buffer.
+   `POSITION`, `TANGENT`, `BINORMAL`, `TEXCOORD0`, `SECOND_UV` and `COLOR`
+   with a position, no texture and no storage buffer. A vertex shader with
+   no position (the triangle of a full-screen pass) draws no mesh.
 3. The exporter runs each one on four probe vertices with known streams (the
    tangent frame packed as the mesh stores it). The object matrix and the
    texture matrix of the material are the identity. Each output scalar that
    is equal to a probe value on all probes gets its name: a component of
    `uv`, `uv2`, `tangent`, `bitangent`, `normal`, `position`, `color` or
-   `color_alpha`. A scalar that is the same on all probes is a constant. A
+   `color_alpha`. A scalar that is the same on all probes is a constant,
+   except a mesh value times a product of uniforms: the probe gives each
+   uniform 0, which is not the material's value, so that scalar is the mesh
+   value times the product for the material. A
    scalar that is the length of the position is the distance from the
-   camera: the `view` input `view_distance` of the graph.
+   camera: the `view` input `view_distance` of the graph. A scalar that is
+   `0.5 * x + 0.5 * w` or `-0.5 * y + 0.5 * w` of the clip-space position
+   that the shader writes is an axis of the position on the screen: the
+   `view` input `screen_position`. A scalar that is the clip-space `w` that
+   the shader writes (the same value, not a constant) is the depth: the
+   `view` input `view_depth`. A scalar that is the dot product of the
+   tangent, the bitangent or the normal with the vector from the point to
+   the camera is the `view` input `view_tangent`. A scalar that only
+   multiplies constants and uniforms is one number for each material, from
+   the values that the binding table gives the uniforms.
 4. All candidates must agree. If they do not, or if there is none, the
    material has no graph, and the report gives the reason.
 
@@ -955,6 +981,8 @@ on the screen). A material whose graph reads such an input has no graph. One
 exception is in the binding table: `vertex_instance` names a member of the
 instance data in the vertex shader. A derived value that is made from that
 member is the instance value of that name (`instance_floats`).
+`uniform_sources` gives a uniform of the pixel shader a source of this list
+(for example a mesh attribute), with a note that starts with "assumed".
 
 The binding is part of the variant key and of the index hash.
 
@@ -974,6 +1002,13 @@ one with the flags of the material:
   shader with the nearest runtime flags. The shader cache has only the
   combinations that the game used, so the nearest shader can lack a wanted
   flag. The report names each such material (`runtime_flags_missing`).
+- Some generation flags take the surface pass out of the technique of the
+  shader. Examples: `HairPBR` with `%HAIR_CAP` (the scalp) and `Eye` with
+  `%EYE_SPECULAR_OVERLAY` or `%EYE_AO_OVERLAY` (the wet and shadow layers
+  of the eye). The game draws such a material only in its forward pass,
+  blended over the surface behind it. It has no surface pass shader, so it
+  has no graph: the reason in the report names the pixel shaders that the
+  cache has with its flags (for example `HairPS`, `EyePS`).
 
 ### The binding table
 

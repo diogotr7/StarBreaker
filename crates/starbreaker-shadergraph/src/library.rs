@@ -65,6 +65,13 @@ impl Translator<'_> {
         }
         let x = &v[0];
         Ok(match op {
+            // `ceil(x)` is `-floor(-x)`, exact for every float (also -0 and NaN),
+            // so the graph needs no operation of its own for it.
+            Gl::Ceil => x.iter().map(|&c| {
+                let n = self.g.op(ScalarOp::Neg, &[c]);
+                let f = self.g.op(ScalarOp::Floor, &[n]);
+                self.g.op(ScalarOp::Neg, &[f])
+            }).collect(),
             Gl::Normalize => {
                 let d = self.dot(x, x);
                 let len = self.g.op(ScalarOp::Sqrt, &[d]);

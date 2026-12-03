@@ -16,7 +16,8 @@
 //! selects (`Head Material`, resolved through DataCore), with the CHF
 //! overrides merged in ([`super::material_overrides`]) under the
 //! character's own path `Characters/<name>/<file>.mtl` (the `mtl_path` of
-//! the head's customization entry).
+//! the head's customization entry). The body's material gets the overrides
+//! of its port's slot (`BodyMaterial`) the same way.
 //!
 //! Reshaped parts are the character's own geometry, so their mesh assets
 //! live in `Characters/<name>/` ([`character_geometry_path`]). With a
@@ -62,15 +63,24 @@ fn character_geometry_path(character: &str, p4k_path: &str) -> String {
     format!("Characters/{}/{file}", crate::decomposed::sanitize_identifier(character))
 }
 
-/// Give the merged head material `mtl` the character's own path, and name
-/// that path in the head's customization entry. The two must stay equal: the
-/// add-on finds the CHF overrides of a material by its path.
-fn own_head_material(character: &str, mtl: &mut crate::mtl::MtlFile, head: &mut super::customization::CustomizedMaterial) {
+/// Merge the CHF overrides `entry` into `mtl` (the customizer's
+/// `customizable_materials` say what it edits), give the result the
+/// character's own path, and name that path in the entry. The two must stay
+/// equal: the add-on finds the CHF overrides of a material by its path.
+/// Returns the CHF colours with no shader parameter.
+fn own_material(
+    character: &str,
+    mtl: &mut crate::mtl::MtlFile,
+    entry: &mut super::customization::CustomizedMaterial,
+    editable: Option<&super::customization::CustomizableMaterial>,
+) -> Vec<String> {
+    let unknown = customize_material(mtl, entry, editable);
     if let Some(source) = mtl.source_path.as_deref() {
         let own = character_geometry_path(character, source);
         mtl.source_path = Some(own.clone());
-        head.mtl_path = Some(own);
+        entry.mtl_path = Some(own);
     }
+    unknown
 }
 
 /// Export a CHF character as a decomposed package (in memory; the caller
@@ -119,13 +129,30 @@ pub fn export_character_package(
     // The CHF overrides merged into the head material, as the game draws it.
     // The result is this character's own material: its own source path, so
     // its sidecar does not replace the sidecar of the shared `.mtl`.
+    let editable = customizable_materials(db);
     let head_slot = port_material_slot("head_itemport");
     if let (Some(mtl), Some(head)) = (root_mtl.as_mut(), customization.iter_mut().find(|m| m.slot == head_slot)) {
-        let unknown = customize_material(mtl, head, customizable_materials(db).get(&head_slot));
+        let unknown = own_material(name, mtl, head, editable.get(&head_slot));
         if !unknown.is_empty() {
             log::warn!("CHF head colours with no shader parameter: {unknown:?}");
         }
-        own_head_material(name, mtl, head);
+    }
+    // The same for the body: the CHF slot of its port (`BodyMaterial`).
+    let mut body_mtl = None;
+    if let Some(body) = &outfit.body {
+        let slot = port_material_slot(&body.item.port);
+        let part = rig.parts.iter_mut().find(|p| Arc::ptr_eq(&p.source, &body.source));
+        if let (Some(part), Some(entry)) = (part, customization.iter_mut().find(|m| m.slot == slot)) {
+            let mut source = (*part.source).clone();
+            if let Some(mtl) = source.materials.as_mut() {
+                let unknown = own_material(name, mtl, entry, editable.get(&slot));
+                if !unknown.is_empty() {
+                    log::warn!("CHF body colours with no shader parameter: {unknown:?}");
+                }
+                body_mtl = mtl.source_path.clone();
+            }
+            part.source = Arc::new(source);
+        }
     }
     let mut children = rig.part_payloads(name, |source| character_geometry_path(name, &source.skin_path))?;
 
@@ -150,8 +177,11 @@ pub fn export_character_package(
     let item_materials: Vec<(String, String)> = items
         .iter()
         .map(|i| (&i.item.port, &i.source))
-        .chain(outfit.body.as_ref().map(|b| (&b.item.port, &b.source)))
         .filter_map(|(port, source)| Some((port.clone(), source.materials.as_ref()?.source_path.clone()?)))
+        .chain(outfit.body.as_ref().and_then(|b| {
+            let mtl = body_mtl.clone().or_else(|| b.source.materials.as_ref()?.source_path.clone())?;
+            Some((b.item.port.clone(), mtl))
+        }))
         .collect();
     let pairs: Vec<(&str, &str)> = item_materials.iter().map(|(p, m)| (p.as_str(), m.as_str())).collect();
     bind_item_materials(&mut customization, &pairs);
@@ -261,7 +291,7 @@ mod tests {
             applies_to: None,
             submaterials: Vec::new(),
         };
-        own_head_material("Mascu Line", &mut mtl, &mut head);
+        own_material("Mascu Line", &mut mtl, &mut head, None);
         assert_eq!(mtl.source_path.as_deref(), Some("Characters/mascu_line/head.mtl"));
         assert_eq!(head.mtl_path, mtl.source_path);
     }

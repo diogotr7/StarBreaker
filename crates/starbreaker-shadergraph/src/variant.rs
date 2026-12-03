@@ -34,12 +34,12 @@ use sha2::{Digest, Sha256};
 
 use crate::Error;
 use crate::contract::PalettePart;
-use crate::graph::{Graph, Kind, NodeId, Op, ScalarOp, TexRead};
+use crate::graph::{Deriv, Graph, Kind, NodeId, Op, ScalarOp, TexRead};
 
 /// Version of the rules in this module. A change that can give another graph
 /// for the same shader and material gets a new number, so old graph files are
 /// not reused.
-pub const VARIANT_VERSION: u32 = 3;
+pub const VARIANT_VERSION: u32 = 4;
 
 /// Prefix of the leaf name of a live input in [`Variant::graph`].
 pub const LIVE_PREFIX: &str = "live:";
@@ -104,6 +104,13 @@ pub trait Binding {
         None
     }
 
+    /// The two float leaves whose product a float leaf is (a mesh value
+    /// times a product of uniforms that the vertex shader makes). The
+    /// variant reads the two leaves in place of `leaf`.
+    fn product(&self, _leaf: &str) -> Option<[String; 2]> {
+        None
+    }
+
     /// The 32 bits of the material's value for `leaf` (a float by its bits, a
     /// whole integer word, a boolean as 0 or 1). `None`: the material has no
     /// value for it.
@@ -124,6 +131,14 @@ pub trait Binding {
     /// graph. A derivative that sets the detail level of a texture read is
     /// dropped later in any case (Blender selects the level).
     fn derivative(&self) -> Option<f32> {
+        None
+    }
+
+    /// The pixel input that is the screen derivative `which` of the pixel
+    /// input `leaf`, if the family assumes one (for a position: the tangent
+    /// frame of the surface). The graph has that input times
+    /// [`Binding::derivative`]. `None`: the derivative is that constant.
+    fn derivative_input(&self, _which: Deriv, _leaf: &str) -> Option<String> {
         None
     }
 
@@ -230,6 +245,10 @@ trait Rules {
     fn derivative(&mut self) -> Option<f32> {
         None
     }
+    /// The input that is a screen derivative of `leaf` ([`Binding::derivative_input`]).
+    fn derivative_input(&mut self, _which: Deriv, _leaf: &str) -> Option<String> {
+        None
+    }
 }
 
 /// Copy the part of `g` that `roots` read into a new graph. The new graph
@@ -275,7 +294,23 @@ fn rebuild(g: &Graph, roots: &[NodeId], rules: &mut dyn Rules) -> Result<(Graph,
             }),
             Op::Select => Mapped::Node(out.select(args[0], args[1], args[2])),
             Op::Deriv(which) => Mapped::Node(match rules.derivative() {
-                Some(v) => out.float(v),
+                Some(v) => {
+                    let input = match &out.node(args[0]).op {
+                        Op::Leaf(name) => rules.derivative_input(*which, &name.clone()),
+                        _ => None,
+                    };
+                    let scale = out.float(v);
+                    match input {
+                        Some(input) => {
+                            let input = match rules.leaf(&mut out, Kind::F, &input)? {
+                                Some(id) => id,
+                                None => out.leaf(Kind::F, &input),
+                            };
+                            out.op(ScalarOp::Mul, &[input, scale])
+                        }
+                        None => scale,
+                    }
+                }
                 None => out.deriv(*which, args[0]),
             }),
             Op::Scalar(op) => Mapped::Node(match rules.scalar(&mut out, *op, &args)? {
@@ -388,8 +423,16 @@ impl Rules for Structural<'_> {
         self.binding.derivative()
     }
 
+    fn derivative_input(&mut self, which: Deriv, leaf: &str) -> Option<String> {
+        self.binding.derivative_input(which, leaf)
+    }
+
     fn leaf(&mut self, out: &mut Graph, kind: Kind, name: &str) -> Result<Option<NodeId>, Error> {
         if kind == Kind::F {
+            if let Some([a, b]) = self.binding.product(name) {
+                let (a, b) = (out.leaf(Kind::F, &a), out.leaf(Kind::F, &b));
+                return Ok(Some(out.op(ScalarOp::Mul, &[a, b])));
+            }
             return Ok(self.binding.constant(name).map(|v| out.float(v)));
         }
         let key = Source::Leaf(name.to_owned(), if kind == Kind::B { Kind2::Bool } else { Kind2::Int });

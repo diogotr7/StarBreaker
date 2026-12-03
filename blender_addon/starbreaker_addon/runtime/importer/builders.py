@@ -710,7 +710,9 @@ class BuildersMixin:
         material.use_nodes = True
         plan = template_plan_for_submaterial(submaterial)
         surface_mode = SURFACE_SHADER_MODE_PRINCIPLED
-        translated = plan.template_key != "nodraw" and self._build_translated_material(material, submaterial, palette, plan)
+        translated = plan.template_key != "nodraw" and self._build_translated_material(
+            material, submaterial, palette, plan, ui_image_path
+        )
         if translated:
             pass  # built from the shader graph of its variant (importer/translated.py)
         elif plan.template_key == "nodraw":

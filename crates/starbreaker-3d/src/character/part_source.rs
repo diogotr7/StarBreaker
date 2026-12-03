@@ -40,6 +40,7 @@ pub(crate) fn geometry_path(p4k_path: &str) -> String {
 
 /// One part's pipeline mesh (LOD0, at the source file's shape) with its
 /// materials (see the module docs).
+#[derive(Clone)]
 pub(crate) struct PartSource {
     /// P4k path of the part's `.skin`.
     pub skin_path: String,

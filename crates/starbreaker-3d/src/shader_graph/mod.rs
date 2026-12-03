@@ -39,14 +39,14 @@ use std::rc::Rc;
 use starbreaker_dds::{DdsFile, DxgiFormat, resolve_format};
 use starbreaker_p4k::MappedP4k;
 use starbreaker_shadergraph::bind::{Sources, bindings};
-use starbreaker_shadergraph::binding::{MeshSource, Table, TableBinding, tables};
+use starbreaker_shadergraph::binding::{Blend, MeshSource, Table, TableBinding, tables};
 use starbreaker_shadergraph::graph::{Graph, NodeId, Op};
 use starbreaker_shadergraph::reads::{Channel, TextureInput, plain_reads};
 use starbreaker_shadergraph::tidy::check::check;
-use starbreaker_shadergraph::tidy::surface::{Form, Targets, blended, lighting_models, standard};
+use starbreaker_shadergraph::tidy::surface::{Form, Targets, blended, lighting_models, standard, unlit};
 use starbreaker_shadergraph::tidy::{Meta, TRANSLATOR_VERSION, tidy};
 use starbreaker_shadergraph::variant::{VARIANT_VERSION, Variant, specialize};
-use starbreaker_shadergraph::{CONTRACT_VERSION, Encoding, InputClass, Module, OpKind, Source, translate};
+use starbreaker_shadergraph::{CONTRACT_VERSION, Encoding, InputClass, LightingType, Module, OpKind, Source, translate};
 
 use crate::decomposed::OutputFiles;
 use crate::mtl::{MtlFile, ShaderFamily, SubMaterial};
@@ -78,9 +78,11 @@ pub fn load_material_file(p4k: &MappedP4k, path: &str) -> Option<MtlFile> {
     crate::pipeline::try_load_mtl(p4k, &datacore_path_to_p4k(path))
 }
 
-/// One compiled shader as a scalar graph. The roots: the three G-buffer
-/// targets (four scalars each), the emission (three scalars, 0 for a shader
-/// with no emission target) and the discard condition.
+/// One compiled shader as a scalar graph. The roots of a G-buffer shader:
+/// the three G-buffer targets (four scalars each), the emission (three
+/// scalars, 0 for a shader with no emission target) and the discard
+/// condition. The roots of a forward pass: the four scalars of the first
+/// target, of the second for a dual-source blend, then the discard condition.
 struct Translated {
     graph: Graph,
     roots: Vec<NodeId>,
@@ -111,7 +113,9 @@ pub struct ShaderGraphs {
     tables: Rc<Vec<Table>>,
     /// The binding of each compiled pixel shader, by the hash of its SPIR-V.
     mesh: HashMap<String, Result<Rc<MeshBinding>, String>>,
-    translated: HashMap<String, Rc<Result<Translated, String>>>,
+    /// Each compiled shader translated, by the hash of its SPIR-V and the
+    /// blend of its pass (the blend decides which targets are roots).
+    translated: HashMap<(String, Option<Blend>), Rc<Result<Translated, String>>>,
     /// The export root on disk, if the export writes to one: graph files of
     /// earlier exports are there.
     root: Option<PathBuf>,
@@ -154,21 +158,34 @@ pub(crate) fn on_translator_stack<T: Send>(work: impl FnOnce() -> Result<T, Stri
     })
 }
 
-fn translate_spirv(spirv: &[u8]) -> Result<Translated, String> {
+/// The four scalars that the shader writes to the render target `target`.
+fn target(t: &starbreaker_shadergraph::Translation, target: usize) -> Result<&[NodeId], String> {
+    let name = format!("SV_TARGET{target}");
+    t.outputs
+        .iter()
+        .find(|(output, _)| output.rsplit('.').next() == Some(name.as_str()))
+        .map(|(_, scalars)| scalars.as_slice())
+        .filter(|scalars| scalars.len() == 4)
+        .ok_or_else(|| format!("the shader does not write four values to {name}"))
+}
+
+/// Translate a compiled pixel shader. `blend`: the blend of a forward pass,
+/// `None` for a G-buffer shader.
+fn translate_spirv(spirv: &[u8], blend: Option<Blend>) -> Result<Translated, String> {
     on_translator_stack(|| {
         let module = Module::parse(spirv).map_err(|e| e.to_string())?;
         let mut t = translate(&module).map_err(|e| e.to_string())?;
         let mut roots = Vec::new();
-        for target in 0..3 {
-            let name = format!("SV_TARGET{target}");
-            let scalars = t
-                .outputs
-                .iter()
-                .find(|(output, _)| output.rsplit('.').next() == Some(name.as_str()))
-                .map(|(_, scalars)| scalars)
-                .filter(|scalars| scalars.len() == 4)
-                .ok_or_else(|| format!("the shader does not write four values to {name}"))?;
-            roots.extend(scalars);
+        if let Some(blend) = blend {
+            let targets = if blend == Blend::DualSource { 2 } else { 1 };
+            for n in 0..targets {
+                roots.extend(target(&t, n)?);
+            }
+            roots.push(t.discard);
+            return Ok(Translated { graph: t.graph, roots });
+        }
+        for n in 0..3 {
+            roots.extend(target(&t, n)?);
         }
         // The emission target, if the shader has one. It has no encode.
         let emission = t.outputs.iter().find(|(output, _)| output.rsplit('.').next() == Some(EMISSION_TARGET));
@@ -235,9 +252,7 @@ impl ShaderGraphs {
         }
         let start = std::time::Instant::now();
         let table = &self.tables[table];
-        let binding = self.source.pixel_inputs(&table.family, compiled).map(|inputs| {
-            Rc::new(inputs.iter().filter_map(|(leaf, c)| Some((leaf.clone(), table.mesh_source(c)?))).collect())
-        });
+        let binding = self.source.pixel_inputs(&table.family, compiled).map(|inputs| Rc::new(table.pixel_sources(&inputs)));
         self.vertex_elapsed += start.elapsed();
         self.mesh.insert(compiled.hash.clone(), binding.clone());
         binding
@@ -247,7 +262,7 @@ impl ShaderGraphs {
     /// of that shader's SPIR-V in hex (for the survey example).
     pub fn material_mesh_binding(&mut self, sub: &SubMaterial) -> Result<(String, Rc<MeshBinding>), String> {
         let table = self.table(&sub.shader)?;
-        let compiled = self.spirv(table, sub)?;
+        let (compiled, _) = self.spirv(table, sub)?;
         Ok((compiled.hash.clone(), self.mesh_binding(table, &compiled)?))
     }
 
@@ -258,12 +273,18 @@ impl ShaderGraphs {
             .ok_or_else(|| format!("no binding table for the family {family}"))
     }
 
-    fn spirv(&self, table: usize, sub: &SubMaterial) -> Result<Rc<select::Compiled>, String> {
+/// The compiled pixel shader of the pass of `sub`, and the blend of that
+    /// pass (`None` for a G-buffer pass).
+    fn spirv(&self, table: usize, sub: &SubMaterial) -> Result<(Rc<select::Compiled>, Option<Blend>), String> {
         let table = &self.tables[table];
         let flags = sub.decoded_string_gen_mask().tokens;
+        let pass = table
+            .pass(&flags, sub.is_additive())
+            .ok_or_else(|| format!("the family {} has no pass for the flags of the material", table.family))?;
         let mut runtime = table.runtime_flags.clone();
+        runtime.extend(pass.runtime_flags);
         runtime.extend(table.alpha_test_flag.iter().filter(|_| sub.alpha_test > 0.0).cloned());
-        self.source.spirv(&table.family, &table.gbuffer_entry, &flags, &runtime)
+        Ok((self.source.spirv(&table.family, &pass.entry, &flags, &runtime)?, pass.blend))
     }
 
     fn specialized(
@@ -271,6 +292,7 @@ impl ShaderGraphs {
         table: usize,
         sub: &SubMaterial,
         compiled: &select::Compiled,
+        blend: Option<Blend>,
         mesh: &MeshBinding,
         has_palette: bool,
         constant_textures: BTreeMap<String, [f32; 4]>,
@@ -278,8 +300,8 @@ impl ShaderGraphs {
     ) -> Result<Variant, String> {
         let translated = self
             .translated
-            .entry(compiled.hash.clone())
-            .or_insert_with(|| Rc::new(translate_spirv(&compiled.spirv)))
+            .entry((compiled.hash.clone(), blend))
+            .or_insert_with(|| Rc::new(translate_spirv(&compiled.spirv, blend)))
             .clone();
         let translated = translated.as_ref().as_ref().map_err(String::clone)?;
         let mut values = values::material_values(sub, &self.source, has_palette);
@@ -303,9 +325,9 @@ impl ShaderGraphs {
         texture_sizes: BTreeMap<String, (u32, u32)>,
     ) -> Result<MaterialVariant, String> {
         let table = self.table(&sub.shader)?;
-        let compiled = self.spirv(table, sub)?;
+        let (compiled, blend) = self.spirv(table, sub)?;
         let mesh = self.mesh_binding(table, &compiled)?;
-        let variant = self.specialized(table, sub, &compiled, &mesh, has_palette, constant_textures, texture_sizes)?;
+        let variant = self.specialized(table, sub, &compiled, blend, &mesh, has_palette, constant_textures, texture_sizes)?;
         Ok(MaterialVariant { variant, spirv_hash: compiled.hash.clone(), family: sub.shader.clone() })
     }
 
@@ -322,6 +344,26 @@ impl ShaderGraphs {
         let record = serde_json::json!({ "texture_slots": slots });
         let tables = self.tables.clone();
         material_textures(&tables[table], &record, &mut |source| self.format(p4k, source)).sizes
+    }
+
+    /// The `shader_graph` record of `sub` as the export makes it, with a
+    /// record of the material's own texture slots, or the reason why it has
+    /// none. Nothing is written to disk. For the survey example.
+    pub fn material_graph(&mut self, p4k: &MappedP4k, sub: &SubMaterial) -> Result<serde_json::Value, String> {
+        let table = self.table(&sub.shader)?;
+        let (compiled, blend) = self.spirv(table, sub)?;
+        let mesh = self.mesh_binding(table, &compiled)?;
+        let slots: Vec<serde_json::Value> = sub
+            .texture_slots
+            .iter()
+            .map(|s| serde_json::json!({"slot": s.slot, "is_virtual": s.is_virtual, "source_path": s.path, "export_path": s.path}))
+            .collect();
+        let record = serde_json::json!({ "texture_slots": slots });
+        let mut files = OutputFiles::new();
+        match self.material(&mut files, p4k, table, sub, &record, &compiled, blend, &mesh)? {
+            IndexEntry::Graph { graph, .. } => Ok(graph),
+            IndexEntry::Refused { reason } => Err(reason),
+        }
     }
 
     /// True if the file is there: written by this export, or by an earlier
@@ -393,13 +435,14 @@ impl ShaderGraphs {
         sub: &SubMaterial,
         record: &serde_json::Value,
         compiled: &select::Compiled,
+        blend: Option<Blend>,
         mesh: &MeshBinding,
     ) -> Result<IndexEntry, String> {
-        let (mut graph, assumed) = self.graph_record(files, p4k, table, sub, record, compiled, mesh)?;
+        let (mut graph, assumed) = self.graph_record(files, p4k, table, sub, record, compiled, blend, mesh)?;
         let mut no_flat = None;
         if let Some(depth) = self.tables[table].parallax_scale.clone() {
             let flat = with_parameter(sub, &depth, 0.0);
-            match self.graph_record(files, p4k, table, &flat, record, compiled, mesh) {
+            match self.graph_record(files, p4k, table, &flat, record, compiled, blend, mesh) {
                 // The shader of this material does not read the depth, or the depth is 0.
                 Ok((flat, _)) if flat == graph => {}
                 Ok((flat, _)) => graph[WITHOUT_PARALLAX] = flat,
@@ -419,6 +462,7 @@ impl ShaderGraphs {
         sub: &SubMaterial,
         record: &serde_json::Value,
         compiled: &select::Compiled,
+        blend: Option<Blend>,
         mesh: &MeshBinding,
     ) -> Result<(serde_json::Value, Vec<String>), String> {
         let tables = self.tables.clone();
@@ -426,38 +470,49 @@ impl ShaderGraphs {
         // The record is for all objects that use the material file. An object
         // with no palette is the add-on's case: it has no value for the
         // palette inputs and uses its hand-made shader.
-        let mut variant = self.specialized(table, sub, compiled, mesh, true, textures.constants.clone(), textures.sizes.clone())?;
+        let mut variant = self.specialized(table, sub, compiled, blend, mesh, true, textures.constants.clone(), textures.sizes.clone())?;
         // The textures with no file that the shader reads: the graph has the
         // assumed value of the binding table for each.
         let assumed: Vec<String> =
             textures.constants.keys().filter(|image| variant.constant_textures.contains_key(*image)).cloned().collect();
-        let targets = Targets::from_roots(&variant.roots).map_err(|e| e.to_string())?;
         let table = &tables[table];
-        // A decal that the game blends onto the surface below writes no
-        // lighting model: it is lit as the surface of lighting model 0.
-        let blend = table.alpha_blend_flag.as_deref().is_some_and(|flag| self.source.has_runtime_flag(compiled, flag));
-        let lighting_type = if blend {
-            *table.lighting_models.get("0").ok_or("lighting model 0 has no lighting type")?
-        } else {
-            // The shader can select the lighting model for each pixel. All the
-            // models that it can write must have one lighting type.
-            let models = lighting_models(&variant.graph, targets.normal[3]).ok_or("the lighting model is not a constant")?;
-            let mut types = Vec::new();
-            for model in &models {
-                let lighting = table.lighting_models.get(&model.to_string());
-                types.push(*lighting.ok_or_else(|| format!("lighting model {model} has no lighting type"))?);
+        let (lighting_type, surface, forms) = match blend {
+            Some(blend) => {
+                let surface = unlit(&mut variant.graph, blend, &variant.roots).map_err(|e| e.to_string())?;
+                (LightingType::Unlit, surface, None)
             }
-            types.dedup();
-            let [lighting_type] = types[..] else {
-                return Err(format!("the lighting models {models:?} have more than one lighting type"));
-            };
-            lighting_type
-        };
-        // The surface values before the G-buffer encode, where that is proven.
-        let (surface, forms) = if blend {
-            blended(&mut variant.graph, &targets)?
-        } else {
-            standard(&mut variant.graph, &targets).map_err(|e| e.to_string())?
+            None => {
+                let targets = Targets::from_roots(&variant.roots).map_err(|e| e.to_string())?;
+                // A decal that the game blends onto the surface below writes no
+                // lighting model: it is lit as the surface of lighting model 0.
+                let decal_blend =
+                    table.alpha_blend_flag.as_deref().is_some_and(|flag| self.source.has_runtime_flag(compiled, flag));
+                let lighting_type = if decal_blend {
+                    *table.lighting_models.get("0").ok_or("lighting model 0 has no lighting type")?
+                } else {
+                    // The shader can select the lighting model for each pixel. All the
+                    // models that it can write must have one lighting type.
+                    let models = lighting_models(&variant.graph, targets.normal[3])
+                        .ok_or("the lighting model is not a constant")?;
+                    let mut types = Vec::new();
+                    for model in &models {
+                        let lighting = table.lighting_models.get(&model.to_string());
+                        types.push(*lighting.ok_or_else(|| format!("lighting model {model} has no lighting type"))?);
+                    }
+                    types.dedup();
+                    let [lighting_type] = types[..] else {
+                        return Err(format!("the lighting models {models:?} have more than one lighting type"));
+                    };
+                    lighting_type
+                };
+                // The surface values before the G-buffer encode, where that is proven.
+                let (surface, forms) = if decal_blend {
+                    blended(&mut variant.graph, &targets)?
+                } else {
+                    standard(&mut variant.graph, &targets).map_err(|e| e.to_string())?
+                };
+                (lighting_type, surface, Some(forms))
+            }
         };
 
         // The textures that the graph reads. A dither texture has no file:
@@ -501,7 +556,7 @@ impl ShaderGraphs {
         let inputs = bindings(&graph, &roots, &sources).map_err(|e| e.to_string())?;
         let spirv_hash = compiled.hash.as_str();
         let context =
-            format!("{spirv_hash} {TRANSLATOR_VERSION} {lighting_type:?} {mesh:?} {:?} {table:?}", textures.inputs);
+            format!("{spirv_hash} {TRANSLATOR_VERSION} {lighting_type:?} {blend:?} {mesh:?} {:?} {table:?}", textures.inputs);
         let variant_key = variant.key(&context);
         let path = graph_path(&variant_key);
         if !self.exists(files, &path) {
@@ -525,7 +580,8 @@ impl ShaderGraphs {
                 texture_reads: tidy_graph.ops.iter().filter(|op| op.op == OpKind::Sample).count(),
                 volume_textures: textures.inputs.values().filter(|t| t.volume.is_some()).count(),
                 inputs: tidy_graph.inputs.len(),
-                before_encode: [forms.albedo, forms.normal, forms.reflectance].map(|form| form == Form::BeforeEncode),
+                before_encode: forms
+                    .map(|forms| [forms.albedo, forms.normal, forms.reflectance].map(|form| form == Form::BeforeEncode)),
                 compared: proof.compared,
                 set_aside: proof.set_aside,
                 worst_error: proof.worst_error,
@@ -573,11 +629,11 @@ impl ShaderGraphs {
             let family = sub.shader.clone();
             let name = format!("{sidecar}: {}", sub.name);
             let prepared = self.table(&family).and_then(|table| {
-                let compiled = self.spirv(table, sub)?;
+                let (compiled, blend) = self.spirv(table, sub)?;
                 let mesh = self.mesh_binding(table, &compiled)?;
-                Ok((table, compiled, mesh))
+                Ok((table, compiled, blend, mesh))
             });
-            let (table, compiled, mesh) = match prepared {
+            let (table, compiled, blend, mesh) = match prepared {
                 Ok(p) => p,
                 Err(reason) => {
                     self.report.refused(&family, &name, &reason, false);
@@ -604,7 +660,7 @@ impl ShaderGraphs {
             let entry = match known.filter(|_| cached) {
                 Some(entry) => entry,
                 None => self
-                    .material(files, p4k, table, sub, record, &compiled, &mesh)
+                    .material(files, p4k, table, sub, record, &compiled, blend, &mesh)
                     .unwrap_or_else(|reason| IndexEntry::Refused { reason }),
             };
             match &entry {
