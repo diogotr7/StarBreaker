@@ -18,7 +18,75 @@
   "instance_textures": {},
   "layer_textures": {},
   "material_attributes": {},
-  "material_textures": {},
+  "material_textures": {
+    "LayerDiffuseSampler": {
+      "slot": "TexSlot1",
+      "absent": {
+        "channels": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "assumed": "assumed: white, the colour is then MatDifColor and the opacity 1. The engine loads a white default texture for empty slots (Engine/EngineAssets/Textures/White.dds, 1, 1, 1, 1), but which default it binds for each slot is engine code, not game data. The hand-made shader does the same: blender_addon/starbreaker_addon/runtime/importer/layers.py:244."
+      }
+    },
+    "LayerNormalSampler": {
+      "slot": "TexSlot2",
+      "absent": {
+        "channels": [
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "assumed": "assumed: 0 for the two channels, a flat surface (the shader reads signed values and makes the third component). The engine default normal map Engine/EngineAssets/Textures/White_ddn.dds is a signed two-channel image with the value 0. The hand-made shader uses the flat normal colour: blender_addon/starbreaker_addon/runtime/importer/layers.py:263."
+      }
+    },
+    "LayerGlossSampler": {
+      "slot": "TexSlot2",
+      "attached": true,
+      "absent": {
+        "channels": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "assumed": "assumed: 1, the smoothness is then the gloss of the material (MatSpecColor.w, Shininess / 255) only. The engine loads a white default texture for empty slots (Engine/EngineAssets/Textures/White.dds, 1, 1, 1, 1), but which default it binds for each slot is engine code, not game data. The hand-made shader uses a fixed roughness here (blender_addon/starbreaker_addon/runtime/importer/layers.py:264), not the gloss of the material."
+      }
+    },
+    "LayerHeightSampler": {
+      "slot": "TexSlot3",
+      "absent": {
+        "channels": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "assumed": "assumed: white, the top of the height range. The shader has no flag for its parallax step, so it reads the height of each material. With no height file the engine binds its white default texture for an empty slot (Engine/EngineAssets/Textures/White.dds), as for the other textures of the Illum table: each step of the parallax search reads the top, so the surface does not move."
+      }
+    },
+    "LayerBlendSampler": {
+      "slot": "TexSlot8"
+    },
+    "LayerSpecularSampler": {
+      "slot": "TexSlot6",
+      "absent": {
+        "channels": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "assumed": "assumed: white, the reflectance is then MatSpecColor only. The engine loads a white default texture for empty slots (Engine/EngineAssets/Textures/White.dds, 1, 1, 1, 1), but which default it binds for each slot is engine code, not game data. The hand-made shader reads no specular image and no MatSpecColor here: blender_addon/starbreaker_addon/runtime/importer/builders.py:2026."
+      }
+    },
+    "LayerDetailSampler": {
+      "slot": "TexSlot7"
+    }
+  },
   "engine_textures": {},
   "clamp_samplers": [
     "LinearClampSampler",
@@ -29,5 +97,6 @@
     "1": "standard",
     "2": "standard",
     "3": "standard"
-  }
+  },
+  "parallax_scale": "PomDisplacement"
 }

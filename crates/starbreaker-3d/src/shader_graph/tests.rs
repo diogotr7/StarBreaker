@@ -370,7 +370,8 @@ fn the_textures_of_a_material_come_from_the_slots_of_its_record() {
     // virtual slot have none.
     assert_eq!(t.sizes["Base_Colour"], ("tex/paint_diff.tif".len() as u32, 4));
     assert_eq!(t.sizes["MacroMap"], ("tex/macro.tif".len() as u32, 4));
-    assert!(!t.sizes.contains_key("Base_Mask") && !t.sizes.contains_key("Base_Height"));
+    // A texture with no file and no assumed value has no size.
+    assert!(!t.sizes.contains_key("Base_Height"));
 }
 
 #[test]
@@ -408,6 +409,20 @@ fn the_palette_decal_texture_is_an_input_that_the_palette_gives() {
     assert_eq!(t.paths["Stencil"], PALETTE_DECAL_TEXTURE);
     assert!(!t.sizes.contains_key("Stencil") && !t.constants.contains_key("Stencil"));
     assert!(!asked.iter().any(|path| path.starts_with('$')));
+}
+
+#[test]
+fn a_texture_with_no_file_is_one_texel_of_the_assumed_value() {
+    // The mask slot has no file: the table's channels. A shader that reads
+    // the size of the texture (the aspect of a parallax step) gets 1 x 1:
+    // one texel of a constant image gives the same reads at any size.
+    let table = Table::parse(TEXTURE_TABLE).unwrap();
+    let t = material_textures(&table, &record(), &mut info);
+    assert_eq!(t.constants["Base_Mask"], [1.0; 4]);
+    assert_eq!(t.sizes["Base_Mask"], (1, 1));
+    // An attached image with no file: the same.
+    let t = material_textures(&table, &record_with(normal_slot(false)), &mut info);
+    assert_eq!((t.constants["Base_Sheen"], t.sizes["Base_Sheen"]), ([0.5; 4], (1, 1)));
 }
 
 #[test]
