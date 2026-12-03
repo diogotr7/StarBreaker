@@ -1,6 +1,7 @@
 {
   "family": "ScopePBR",
   "gbuffer_entry": "ScopePBRZPassPS",
+  "vertex_entry": "ScopePBRZPassVS",
   "runtime_flags": [],
   "material_block": "PER_MATERIAL.",
   "stage_input_prefix": "in.var.",
@@ -24,6 +25,9 @@
     "PointClampSampler"
   ],
   "lighting_models": {
-    "0": "standard"
+    "0": "standard",
+    "1": "standard",
+    "2": "standard",
+    "3": "standard"
   }
 }

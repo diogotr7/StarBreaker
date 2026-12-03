@@ -1,6 +1,7 @@
 {
   "family": "Cloth",
   "gbuffer_entry": "ClothZPassPS",
+  "vertex_entry": "ClothZPassVS",
   "runtime_flags": [],
   "material_block": "PER_MATERIAL.",
   "stage_input_prefix": "in.var.",

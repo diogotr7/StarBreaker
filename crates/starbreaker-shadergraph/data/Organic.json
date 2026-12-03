@@ -1,6 +1,7 @@
 {
   "family": "Organic",
   "gbuffer_entry": "OrganicZPassPS",
+  "vertex_entry": "OrganicZPassVS",
   "runtime_flags": [],
   "material_block": "PER_MATERIAL.",
   "stage_input_prefix": "in.var.",
@@ -364,7 +365,10 @@
     "PointClampSampler"
   ],
   "lighting_models": {
-    "0": "standard"
+    "0": "standard",
+    "1": "standard",
+    "2": "standard",
+    "3": "standard"
   },
   "vertex_instance": {
     "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.dirtAmountSH": "Instance Dirt"

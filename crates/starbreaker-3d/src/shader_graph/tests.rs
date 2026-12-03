@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use starbreaker_shadercache::{Masks, Permutation, Stage};
 
-use super::select::{VertexFlags, best_permutation, missing_flags, same_runtime_flags, tested_flags};
+use super::select::{VertexFlags, best_permutation, material_mask, missing_flags, of_pass, same_runtime_flags, tested_flags};
 use super::values::{ParamDefaults, material_values, numbers, with_parameter};
 use crate::mtl::{MtlFile, parse_mtl};
 
@@ -242,6 +242,36 @@ fn a_vertex_shader_feeds_a_pixel_shader_compiled_from_the_same_material_flags() 
     assert!(!feeds(&shaders[1], 0b01, alpha));
     assert!(feeds(&shaders[2], 0b01, alpha));
     assert!(feeds(&shaders[1], 0b01, 0));
+}
+
+#[test]
+fn a_family_with_no_flag_file_and_no_flag_in_its_cache_has_the_empty_mask() {
+    let flags = ["%DETAIL_MAPPING".to_owned(), "%VERTCOLORS".to_owned()];
+    // No shader of the family has a generation flag: the source tests none,
+    // so the flags of the material change nothing.
+    assert_eq!(material_mask(None, 0, &flags, "Demo"), Ok((0, Vec::new())));
+    // The cache has flags but the game has no flag file: the bits are not known.
+    assert_eq!(material_mask(None, 0b10, &flags, "Demo"), Err("no flag file for the family Demo".to_owned()));
+    let file = starbreaker_shadercache::GenMask::parse("Property\n{\n  Name = %VERTCOLORS\n  Mask = 0x2\n}\n");
+    assert_eq!(material_mask(Some(&file), 0b10, &flags, "Demo"), Ok((0b10, vec!["%DETAIL_MAPPING".to_owned()])));
+    // A flag that no cached shader has is not tested.
+    assert_eq!(material_mask(Some(&file), 0b01, &flags, "Demo"), Ok((0, vec!["%DETAIL_MAPPING".to_owned()])));
+}
+
+#[test]
+fn only_the_vertex_entry_of_the_pass_feeds_its_pixel_shader() {
+    let vertex = |entry: &str| {
+        let mut p = perm(entry, 0, Some(0), None);
+        p.stage = Stage::Vertex;
+        p
+    };
+    // The game pairs the entries in a technique: ZPassVS with ZPassPS. The
+    // vertex shader of the forward pass has the same flags and can have the
+    // same outputs.
+    assert!(of_pass(&vertex("ZPassVS"), Some("ZPassVS")));
+    assert!(!of_pass(&vertex("MonitorVS"), Some("ZPassVS")));
+    // A table that names no vertex entry: each entry of the family.
+    assert!(of_pass(&vertex("MonitorVS"), None));
 }
 
 // ---- textures ----------------------------------------------------------------

@@ -264,6 +264,11 @@ pub struct Table {
     pub family: String,
     /// The entry point of the pass that writes the surface (the G-buffer).
     pub gbuffer_entry: String,
+    /// The vertex entry point that the game pairs with `gbuffer_entry` (its
+    /// technique in the shader file). Only its shaders give the pixel inputs.
+    /// None: each vertex entry point of the family that fits.
+    #[serde(default)]
+    pub vertex_entry: Option<String>,
     /// The runtime flags of an object when the game draws it in that pass.
     /// The export selects the compiled shader with the nearest flags.
     #[serde(default)]
