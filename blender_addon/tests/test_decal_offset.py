@@ -71,6 +71,10 @@ if "numpy" not in sys.modules:
 
 
 from starbreaker_addon.runtime.constants import (
+    MATERIAL_BUILT_HAND_PORT,
+    MATERIAL_BUILT_TRANSLATED,
+    PROP_MATERIAL_SOURCE,
+    PROP_TRANSLATED_VARIANT,
     PROP_ASSEMBLY_KIND,
     PROP_DECAL_HOST_CHANNEL,
     PROP_DECAL_HOST_RGB,
@@ -2210,6 +2214,99 @@ class DecalOffsetTests(unittest.TestCase):
             tex_source = variant_group.inputs.get("TexSlot1_DecalSource")
             self.assertEqual(len(tex_source.links), 1)
             self.assertEqual(tex_source.links[0].from_socket.node.name, "POM Diffuse")
+        finally:
+            if original_materials is None:
+                delattr(bpy.data, "materials")
+            else:
+                bpy.data.materials = original_materials
+
+    @staticmethod
+    def _control_only_pom_decal(name: str, source: str) -> FakeNodeMaterial:
+        """A control-only POM MeshDecal material with its decal source texture, built from ``source``."""
+        payload = {
+            "shader_family": "MeshDecal",
+            "decoded_feature_flags": {
+                "tokens": ["DIFFUSE_MAP", "PARALLAX_OCCLUSION_MAPPING"],
+                "has_decal": False,
+                "has_stencil_map": False,
+                "has_parallax_occlusion_mapping": True,
+            },
+            "texture_slots": [
+                {"slot": "TexSlot1", "role": "base_color", "export_path": "Data/synthetic/pom_diff.png"},
+                {"slot": "TexSlot3", "role": "normal_gloss"},
+                {"slot": "TexSlot4", "role": "height"},
+            ],
+        }
+        material = FakeNodeMaterial(
+            name,
+            starbreaker_shader_family="MeshDecal",
+            **{
+                PROP_HAS_POM: True,
+                PROP_SUBMATERIAL_JSON: json.dumps(payload),
+                PROP_MATERIAL_IDENTITY: "synthetic-identity",
+                PROP_MATERIAL_SOURCE: source,
+            },
+        )
+        if source == MATERIAL_BUILT_TRANSLATED:
+            material[PROP_TRANSLATED_VARIANT] = "synthetic-variant"
+            return material  # a translated tree has no hand-port decal group
+        group = FakeNode(
+            "ShaderNodeGroup",
+            name="Mesh Decal",
+            node_tree=FakeNodeGroupTree("SB_MeshDecal_v1"),
+            inputs=["TexSlot1_DecalSource", "Host Tint"],
+            outputs=["Shader"],
+        )
+        texture = FakeNode("ShaderNodeTexImage", name="POM Diffuse", outputs=["Color", "Alpha"])
+        material.node_tree.nodes.extend([texture, group])
+        material.node_tree.links.new(texture.outputs.get("Color"), group.inputs.get("TexSlot1_DecalSource"))
+        return material
+
+    def test_translated_control_only_mesh_decal_host_variant_is_reused(self) -> None:
+        # The hand-port relief inputs never exist in a translated tree: they must not make
+        # each refresh delete and copy the variant again.
+        import bpy
+
+        original_materials = getattr(bpy.data, "materials", None)
+        bpy.data.materials = FakeMaterialsCollection()
+        try:
+            base = self._control_only_pom_decal("synthetic:poms", MATERIAL_BUILT_TRANSLATED)
+            bpy.data.materials[base.name] = base
+            palette = types.SimpleNamespace(primary=(0.2, 0.3, 0.4), secondary=(0.5, 0.6, 0.7))
+            importer = MeshDecalVariantImporterUnderTest()
+
+            first = importer._ensure_mesh_decal_host_variant(base, "secondary", palette)
+            bpy.data.materials[first.name] = first
+            second = importer._ensure_mesh_decal_host_variant(base, "secondary", palette)
+
+            self.assertIsNot(first, base)
+            self.assertIs(second, first)
+        finally:
+            if original_materials is None:
+                delattr(bpy.data, "materials")
+            else:
+                bpy.data.materials = original_materials
+
+    def test_mesh_decal_host_variant_is_copied_again_when_the_base_changes_source(self) -> None:
+        import bpy
+
+        original_materials = getattr(bpy.data, "materials", None)
+        bpy.data.materials = FakeMaterialsCollection()
+        try:
+            hand_port = self._control_only_pom_decal("synthetic:poms", MATERIAL_BUILT_HAND_PORT)
+            bpy.data.materials[hand_port.name] = hand_port
+            palette = types.SimpleNamespace(primary=(0.2, 0.3, 0.4), secondary=(0.5, 0.6, 0.7))
+            importer = MeshDecalVariantImporterUnderTest()
+            old = importer._ensure_mesh_decal_host_variant(hand_port, "secondary", palette)
+            bpy.data.materials[old.name] = old
+
+            # Refresh Materials with the other source: same material, same identity, new tree.
+            translated = self._control_only_pom_decal("synthetic:poms", MATERIAL_BUILT_TRANSLATED)
+            bpy.data.materials[translated.name] = translated
+            new = importer._ensure_mesh_decal_host_variant(translated, "secondary", palette)
+
+            self.assertIsNot(new, old)
+            self.assertEqual(new.get(PROP_MATERIAL_SOURCE), MATERIAL_BUILT_TRANSLATED)
         finally:
             if original_materials is None:
                 delattr(bpy.data, "materials")
