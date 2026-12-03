@@ -749,3 +749,35 @@ fn a_mesh_value_times_uniforms_is_two_leaves_and_their_product() {
     assert_eq!(names, ["in.ALPHA*mesh", "live:2 * V.Dif.w * V.gain"]);
     assert_eq!(v.live["live:2 * V.Dif.w * V.gain"].value, Some(2.0 * 0.8 * 3.0));
 }
+
+#[test]
+fn a_uniform_with_a_source_rule_is_a_mesh_value() {
+    use starbreaker_shadergraph::vertex::Component;
+    let rule = |assumed: &str| {
+        format!(
+            r#""uniform_sources": {{"VIEW.ray.x": {{"source": {{"attribute": "position", "component": 0}}, "assumed": "{assumed}"}}}},
+  "instance_floats": {{"#
+        )
+    };
+    let table = Table::parse(&DEMO.replace(r#""instance_floats": {"#, &rule("assumed: a test"))).unwrap();
+    assert!(Table::parse(&DEMO.replace(r#""instance_floats": {"#, &rule("a test"))).is_err());
+
+    // The sources of a pixel shader: its inputs from the vertex stage, and the uniforms with a rule.
+    let inputs = BTreeMap::from([("in.UV".to_owned(), Component::Mesh { attribute: MeshAttribute::Uv, component: 1 })]);
+    let position = MeshSource::Attribute { attribute: MeshAttribute::Position, component: 0 };
+    assert_eq!(
+        table.pixel_sources(&inputs),
+        BTreeMap::from([
+            ("VIEW.ray.x".to_owned(), position),
+            ("in.UV".to_owned(), MeshSource::Attribute { attribute: MeshAttribute::Uv, component: 1 }),
+        ])
+    );
+
+    // The uniform is then an input of the graph from the mesh, not a constant.
+    let mut m = material();
+    m.mesh = table.pixel_sources(&inputs);
+    let b = TableBinding::new(&table, &m);
+    assert!(b.external("VIEW.ray.x"));
+    assert_eq!(b.constant("VIEW.ray.x"), None);
+    assert_eq!(b.value(Kind::F, "VIEW.ray.x"), None);
+}

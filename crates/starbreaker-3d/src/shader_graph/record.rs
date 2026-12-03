@@ -45,7 +45,9 @@ pub(crate) fn graph_files(graph: &serde_json::Value) -> (Vec<&str>, Vec<&str>) {
     for record in [Some(graph), graph.get(WITHOUT_PARALLAX)].into_iter().flatten() {
         keys.push(record.get("variant_key").and_then(|v| v.as_str()).unwrap_or_default());
         let files = record.get("textures").and_then(|v| v.as_object());
-        textures.extend(files.into_iter().flatten().map(|(_, path)| path.as_str().unwrap_or_default()));
+        // The render target of the object is not a file of the export.
+        let paths = files.into_iter().flatten().map(|(_, path)| path.as_str().unwrap_or_default());
+        textures.extend(paths.filter(|path| *path != super::textures::RENDER_TO_TEXTURE));
     }
     (keys, textures)
 }

@@ -753,7 +753,11 @@ material file.
   input has three numbers; a component that the graph does not read is 0.
 - `textures`: one entry for each `texture` and `engine_texture` input of the
   graph, by the name of the input: the path of the image from the export
-  root.
+  root. The value `$RenderToTexture` is not a path: the material's slot is
+  the render target of a screen, which the game draws at run time. The
+  consumer uses the UI image of each object (its UI binding,
+  `generated_image_path`), sRGB with straight alpha. An object with no UI
+  image has no graph for that material.
 - A `palette_entry` input has no value in the record. Entry `1`, `2`, `3` is
   the primary, secondary and tertiary entry of the palette of the scene
   instance (`palette_id`). The shader reads the palette buffer at the layer's
@@ -964,6 +968,8 @@ on the screen). A material whose graph reads such an input has no graph. One
 exception is in the binding table: `vertex_instance` names a member of the
 instance data in the vertex shader. A derived value that is made from that
 member is the instance value of that name (`instance_floats`).
+`uniform_sources` gives a uniform of the pixel shader a source of this list
+(for example a mesh attribute), with a note that starts with "assumed".
 
 The binding is part of the variant key and of the index hash.
 

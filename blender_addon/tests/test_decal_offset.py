@@ -4345,7 +4345,7 @@ class TranslatedPlanTests(unittest.TestCase):
         from test_templates import synthetic_submaterial
 
         class Importer(ManagedMaterialBuildImporterUnderTest):
-            def _build_translated_material(self, material, submaterial, palette, plan) -> bool:
+            def _build_translated_material(self, material, submaterial, palette, plan, ui_image_path=None) -> bool:
                 self.plans.append(plan)
                 return True
 

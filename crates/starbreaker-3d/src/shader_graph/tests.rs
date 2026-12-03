@@ -274,6 +274,22 @@ fn the_textures_of_a_material_come_from_the_slots_of_its_record() {
 }
 
 #[test]
+fn a_slot_with_the_render_target_is_the_ui_image_of_the_object() {
+    use super::textures::RENDER_TO_TEXTURE;
+    let table = Table::parse(TEXTURE_TABLE).unwrap();
+    let screen = serde_json::json!({"texture_slots": [slot("TexSlot1", "render_to_texture", "$RenderToTexture", None)]});
+    // No format to read: the image is made at import, from the object's UI.
+    let t = material_textures(&table, &screen, &mut |_| None);
+    let ui = &t.inputs["MacroMap"];
+    assert_eq!((ui.class, ui.encoding), (InputClass::Texture, Encoding::Srgb));
+    assert_eq!(ui.channels, [Channel::Color(0), Channel::Color(1), Channel::Color(2), Channel::Alpha]);
+    assert_eq!(t.paths["MacroMap"], RENDER_TO_TEXTURE);
+    // A virtual slot with another source is still a slot with no file.
+    let other = serde_json::json!({"texture_slots": [slot("TexSlot1", "base_color", "$Other", None)]});
+    assert!(material_textures(&table, &other, &mut info).inputs.is_empty());
+}
+
+#[test]
 fn a_texture_whose_format_is_not_known_has_no_input() {
     let table = Table::parse(TEXTURE_TABLE).unwrap();
     let t = material_textures(&table, &record(), &mut |_| None);

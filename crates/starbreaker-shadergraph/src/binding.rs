@@ -232,6 +232,15 @@ pub struct ViewConstant {
     pub assumed: String,
 }
 
+/// A uniform that is a value of the mesh or the view at the shaded point.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UniformSource {
+    pub source: MeshSource,
+    /// Why the uniform is this value. The note starts with the word "assumed".
+    pub assumed: String,
+}
+
 /// The channels of a texture whose slot has no file. The game binds a default
 /// texture then, and the game data does not say which one. So the value is
 /// not read from the game: it is assumed.
@@ -311,6 +320,12 @@ pub struct Table {
     /// material that does not name that virtual input.
     #[serde(default)]
     pub virtual_inputs: BTreeMap<String, VirtualInputRule>,
+    /// Leaf name of a uniform to the value of the mesh or the view that the
+    /// graph reads in its place (an input of the graph). For example, the
+    /// engine's matrix from the pixel position to the world, read at pixel
+    /// 0, 0, is the direction from the camera to the point.
+    #[serde(default)]
+    pub uniform_sources: BTreeMap<String, UniformSource>,
     /// Float values of the instance in its first state, by leaf name or by
     /// the name that the mesh binding gives ([`MeshSource::Instance`]).
     #[serde(default)]
@@ -367,6 +382,11 @@ impl Table {
         for (leaf, rule) in &table.view_constants {
             if !rule.assumed.starts_with("assumed") || !rule.value.is_finite() {
                 return Err(format!("{leaf}: a view constant is a finite number with a note that starts with \"assumed\""));
+            }
+        }
+        for (leaf, rule) in &table.uniform_sources {
+            if !rule.assumed.starts_with("assumed") {
+                return Err(format!("{leaf}: a uniform source has a note that starts with \"assumed\""));
             }
         }
         for (leaf, rule) in &table.virtual_inputs {
@@ -464,6 +484,14 @@ impl Table {
 }
 
 impl Table {
+    /// The sources of the leaves of a pixel shader: the inputs that the
+    /// vertex stage found ([`Table::mesh_sources`]), and the uniforms with a
+    /// rule in [`Table::uniform_sources`].
+    pub fn pixel_sources(&self, inputs: &BTreeMap<String, Component>) -> BTreeMap<String, MeshSource> {
+        let uniforms = self.uniform_sources.iter().map(|(leaf, rule)| (leaf.clone(), rule.source.clone()));
+        inputs.iter().flat_map(|(leaf, c)| self.mesh_sources(leaf, c)).chain(uniforms).collect()
+    }
+
     /// The sources of the pixel input scalar `leaf`: the leaf and its
     /// [`Table::mesh_source`], or nothing. A mesh value times a product of
     /// uniforms ([`Component::ScaledMesh`]) is two leaves: the mesh value

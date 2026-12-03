@@ -584,6 +584,37 @@ class MaterialTreeTests(TranslatedCase):
         self.assertEqual((len(tree.nodes), tree[graph_emit.PROP_EMITTER_VERSION]), (count, graph_emit.EMITTER_VERSION))
 
 
+class RenderTargetTests(TranslatedCase):
+    def test_the_render_target_is_the_ui_image_of_the_object(self) -> None:
+        document = samples.constants()
+        # The exporter gives a render target the encoding of the UI images: sRGB.
+        next(i for i in document["inputs"] if i["name"] == "Map")["encoding"] = "srgb"
+        textures = {"Map": planning.RENDER_TO_TEXTURE, "Table": "Data/Textures/Table.png"}
+        (self.root / "Data/Textures").mkdir(parents=True)
+        (self.root / "Data/Textures/Table.png").touch()
+        (self.root / "Data/UI").mkdir(parents=True)
+        for name in ("screen_a.png", "screen_b.png"):
+            (self.root / "Data/UI" / name).touch()
+        record = self.record(document, {}, textures)
+        importer = Importer(self.root)
+        images = {}
+        for name in ("screen_a.png", "screen_b.png"):
+            material = fake_nodes.Material(name)
+            self.assertTrue(importer._build_translated_material(material, record, None, plan_for(), f"Data/UI/{name}"))
+            read = next(n for n in material.node_tree.nodes if n.bl_idname == "ShaderNodeTexImage" and n.label == "Map")
+            images[name] = (read.image.path, read.image.is_color)
+        # Two objects of one material: each shows its own UI image, as sRGB colour.
+        self.assertEqual(images, {name: (str(self.root / "Data/UI" / name), True) for name in images})
+
+        # No UI image for the object: the hand port builds it, and the report says why.
+        material = fake_nodes.Material("no ui")
+        self.assertFalse(importer._build_translated_material(material, record, None, plan_for()))
+        with contextlib.redirect_stdout(io.StringIO()):
+            report = importer.publish_translation_report()
+        reasons = {entry["material"]: entry["reason"] for entry in report["fallbacks"]}
+        self.assertEqual(reasons, {"no ui": "the object has no UI image for its render target"})
+
+
 class SourceSettingTests(TranslatedCase):
     def test_hand_port_builds_nothing_and_reports_nothing(self) -> None:
         importer = Importer(self.root, MATERIAL_SOURCE_HAND_PORT)

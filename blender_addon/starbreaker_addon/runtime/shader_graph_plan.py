@@ -33,6 +33,9 @@ from .shader_graph import FLOAT, MATERIAL_DATA_CLASSES, OPERATIONS, VECTOR, Grap
 
 #: Field of a submaterial record that connects the material to its graph.
 SIDECAR_FIELD = "shader_graph"
+#: Value of a ``textures`` entry in place of a path: the image that the game draws on
+#: the object's screen at run time. The importer uses the object's UI image.
+RENDER_TO_TEXTURE = "$RenderToTexture"
 #: Field of a ``shader_graph`` record: the same record for the material with no parallax.
 WITHOUT_PARALLAX_FIELD = "without_parallax"
 #: Directory of the graph files, relative to the export root.
