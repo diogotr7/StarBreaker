@@ -1102,7 +1102,12 @@ pub(crate) fn write_decomposed_export(
         opts.stream_output_root.clone()
     });
     let mut shader_graphs = opts.shader_graphs.as_ref().filter(|_| !opts.ui_only_files).and_then(|graph_opts| {
-        let opened = crate::shader_graph::ShaderGraphs::for_export(p4k, graph_opts, opts.stream_output_root.as_deref());
+        let opened = crate::shader_graph::ShaderGraphs::for_export(
+            p4k,
+            graph_opts,
+            opts.stream_output_root.as_deref(),
+            opts.threads,
+        );
         // The export does not stop: the materials then have no graph.
         opened.map_err(|why| log::warn!("shader graphs: not written: {why}")).ok()
     });

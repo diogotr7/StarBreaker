@@ -614,9 +614,9 @@ fn the_index_key_changes_with_the_shader_cache_files_of_the_game() {
     let (old, old_dir) = game_and_root("key-old", b"one build");
     let (new, new_dir) = game_and_root("key-new", b"another build");
     let opts = super::ShaderGraphOptions::default();
-    let old_graphs = super::ShaderGraphs::for_export(&old, &opts, None).unwrap();
-    let again = super::ShaderGraphs::for_export(&old, &opts, None).unwrap();
-    let new_graphs = super::ShaderGraphs::for_export(&new, &opts, None).unwrap();
+    let old_graphs = super::ShaderGraphs::for_export(&old, &opts, None, 0).unwrap();
+    let again = super::ShaderGraphs::for_export(&old, &opts, None, 0).unwrap();
+    let new_graphs = super::ShaderGraphs::for_export(&new, &opts, None, 0).unwrap();
     assert_eq!(old_graphs.contexts, again.contexts);
     for (old, new) in old_graphs.contexts.iter().zip(&new_graphs.contexts) {
         assert_ne!(old, new);
@@ -630,7 +630,7 @@ fn an_export_whose_materials_are_all_in_the_index_does_not_open_the_shader_cache
     let (p4k, dir) = game_and_root("index", b"not a shader cache");
     let root = dir.join("root");
     let opts = super::ShaderGraphOptions::default();
-    let mut graphs = super::ShaderGraphs::for_export(&p4k, &opts, Some(&root)).unwrap();
+    let mut graphs = super::ShaderGraphs::for_export(&p4k, &opts, Some(&root), 0).unwrap();
     let known = hull();
     let mut unknown = hull();
     unknown.public_params[0].value = "0.5".into();
@@ -653,6 +653,16 @@ fn an_export_whose_materials_are_all_in_the_index_does_not_open_the_shader_cache
     graphs.annotate_sidecar(&mut files, &p4k, "known.json", &mut value, &materials);
     assert_eq!(value["submaterials"][0][super::SIDECAR_FIELD], graph);
     assert!(graphs.shared.source.get().is_none(), "the shader cache was opened");
+
+    // An index entry whose graph file is not in the root is not used.
+    let mut later = super::ShaderGraphs::for_export(&p4k, &opts, Some(&root), 0).unwrap();
+    later.index = super::record::Index { entries: graphs.index.entries.clone() };
+    std::fs::remove_file(root.join(super::GRAPH_DIR).join("abc.json")).unwrap();
+    let mut later_files = crate::decomposed::OutputFiles::new();
+    let (mut later_value, _) = sidecar(&known);
+    later.annotate_sidecar(&mut later_files, &p4k, "known.json", &mut later_value, &materials);
+    assert!(later_value["submaterials"][0].get(super::SIDECAR_FIELD).is_none());
+    assert!(later.shared.source.get().is_some(), "the shader cache was not opened");
 
     // A material that is not in the index needs the shader cache. Its open
     // fails here: the material has no graph, and the index does not keep

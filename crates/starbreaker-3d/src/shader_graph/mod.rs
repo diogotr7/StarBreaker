@@ -4,7 +4,10 @@
 //!
 //! [`ShaderGraphs`] holds the state of one export: the shader cache, the
 //! binding tables, each compiled shader translated one time, the index of
-//! earlier results and the report.
+//! earlier results and the report. The index key needs no shader cache
+//! ([`record::request_hash`]): an export whose materials are all in the index
+//! does not open it. The graphs of the other materials of a sidecar are made
+//! on worker threads.
 //!
 //! - [`ShaderGraphs::annotate_sidecar`] adds `shader_graph` to each
 //!   submaterial record of a material sidecar that has a graph, and writes
@@ -155,7 +158,10 @@ pub struct ShaderGraphs {
     translated: HashMap<(String, Option<Blend>), Arc<Result<Translated, String>>>,
     index: Index,
     report: Report,
-    /// The worker threads for the materials that are not in the index.
+    /// The number of worker threads (the export's `threads`: 0 for all
+    /// cores, 1 for none), and the threads, made at the first material that
+    /// is not in the index.
+    threads: usize,
     pool: OnceLock<Option<rayon::ThreadPool>>,
     /// The time that the shader graphs took in this export.
     elapsed: std::time::Duration,
@@ -617,17 +623,22 @@ impl ShaderGraphs {
     /// root on disk, if the export writes to one: its index and its graph
     /// files are used again.
     pub fn open(p4k: &MappedP4k, root: Option<&Path>) -> Result<Self, String> {
-        let mut graphs = Self::for_export(p4k, &ShaderGraphOptions::default(), root)?;
+        let mut graphs = Self::for_export(p4k, &ShaderGraphOptions::default(), root, 0)?;
         let start = std::time::Instant::now();
         graphs.shared.source(p4k)?;
         graphs.open_elapsed += start.elapsed();
         Ok(graphs)
     }
 
-    /// The state for an export with these options. The shader cache is not
-    /// opened here: an export whose materials are all in the index does not
-    /// need it.
-    pub(crate) fn for_export(p4k: &MappedP4k, _options: &ShaderGraphOptions, root: Option<&Path>) -> Result<Self, String> {
+    /// The state for an export with these options and `threads` worker
+    /// threads (0: all cores). The shader cache is not opened here: an export
+    /// whose materials are all in the index does not need it.
+    pub(crate) fn for_export(
+        p4k: &MappedP4k,
+        _options: &ShaderGraphOptions,
+        root: Option<&Path>,
+        threads: usize,
+    ) -> Result<Self, String> {
         let start = std::time::Instant::now();
         let index = root
             .and_then(|root| std::fs::read(root.join(GRAPH_DIR).join("index.json")).ok())
@@ -653,6 +664,7 @@ impl ShaderGraphs {
             translated: HashMap::new(),
             index,
             report: Report::default(),
+            threads,
             pool: OnceLock::new(),
             elapsed: start.elapsed(),
             open_elapsed: std::time::Duration::ZERO,
@@ -745,13 +757,17 @@ impl ShaderGraphs {
         }
     }
 
-    /// The worker threads, made at the first call. `None`: they could not be
-    /// made, and the work runs on this thread.
+    /// The worker threads, made at the first call. `None`: the export wants
+    /// one thread, or they could not be made; the work runs on this thread.
     fn pool(&self) -> Option<&rayon::ThreadPool> {
         self.pool
             .get_or_init(|| {
+                let threads = if self.threads == 0 { rayon::current_num_threads() } else { self.threads };
+                if threads < 2 {
+                    return None;
+                }
                 rayon::ThreadPoolBuilder::new()
-                    .num_threads(rayon::current_num_threads())
+                    .num_threads(threads)
                     .stack_size(WORKER_STACK)
                     .thread_name(|i| format!("shader-graph-{i}"))
                     .build()
