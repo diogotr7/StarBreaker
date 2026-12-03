@@ -149,6 +149,22 @@ pub enum AttributeEncode {
     /// The glow of a material as a linear strength: `400 * x * x`
     /// (`MaterialGlowToLinearGlow` in the shader include `common`).
     LinearGlow,
+    /// `x / 255`: a value from 0 to 255 in the material file (`Shininess`)
+    /// that the shader uses from 0 to 1. The shader does the same division
+    /// for the gloss of a public parameter (`BlendLayer2Glossiness / 255` in
+    /// the shader `Illum`).
+    #[serde(rename = "over_255")]
+    Over255,
+}
+
+/// The value of a material attribute that the material file does not have.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AbsentAttribute {
+    pub value: f32,
+    /// Why this value. The game data does not give it, so the note starts
+    /// with the word "assumed".
+    pub assumed: String,
 }
 
 /// A shader value that the game fills from an attribute of the material
@@ -156,8 +172,7 @@ pub enum AttributeEncode {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AttributeRule {
-    /// `<attribute>` or `<attribute>.<index>`. A material file that does not
-    /// have the attribute has the value 0.
+    /// `<attribute>` or `<attribute>.<index>`.
     pub attribute: String,
     #[serde(default)]
     pub encode: AttributeEncode,
@@ -168,6 +183,10 @@ pub struct AttributeRule {
     /// material is not 0. The input is then never folded.
     #[serde(default)]
     pub controlled_with: Option<String>,
+    /// The value for a material file that does not have the attribute. No
+    /// value: such a material has no graph, and the report names the leaf.
+    #[serde(default)]
+    pub absent: Option<AbsentAttribute>,
 }
 
 /// A shader value that the game sets when a texture slot of the material
@@ -310,6 +329,11 @@ impl Table {
                 return Err(format!("{leaf}: a view constant is a finite number with a note that starts with \"assumed\""));
             }
         }
+        for (leaf, rule) in &table.material_attributes {
+            if rule.absent.as_ref().is_some_and(|a| !a.assumed.starts_with("assumed") || !a.value.is_finite()) {
+                return Err(format!("{leaf}: the value for an absent attribute is a finite number with a note that starts with \"assumed\""));
+            }
+        }
         for (leaf, rule) in &table.virtual_inputs {
             if !rule.assumed.starts_with("assumed") {
                 return Err(format!("{leaf}: the note of a virtual input rule starts with \"assumed\""));
@@ -371,7 +395,7 @@ impl Table {
 
 /// The tables that the crate ships, one for each family that has one.
 pub fn tables() -> Result<Vec<Table>, String> {
-    [include_str!("../data/HardSurface.json")].iter().map(|json| Table::parse(json)).collect()
+    [include_str!("../data/HardSurface.json"), include_str!("../data/Illum.json")].iter().map(|json| Table::parse(json)).collect()
 }
 
 /// What a pixel shader input is. The vertex stage decides it.
@@ -612,10 +636,11 @@ impl Binding for TableBinding<'_> {
 
     fn value(&self, kind: Kind, leaf: &str) -> Option<u32> {
         if let Some(rule) = self.table.material_attributes.get(leaf) {
-            let v = source(&self.material.attributes, &rule.attribute).unwrap_or(0.0);
+            let v = source(&self.material.attributes, &rule.attribute).or(rule.absent.as_ref().map(|a| a.value))?;
             let v = match rule.encode {
                 AttributeEncode::Plain => v,
                 AttributeEncode::LinearGlow => 400.0 * v * v,
+                AttributeEncode::Over255 => v / 255.0,
             };
             return Some(match kind {
                 Kind::F | Kind::Tex => v.to_bits(),

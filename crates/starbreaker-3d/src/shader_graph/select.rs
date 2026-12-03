@@ -45,6 +45,16 @@ pub(crate) fn best_permutation<'a>(
     })
 }
 
+/// The generation flags that the shader file of `family` tests: the flags of
+/// all its cached shaders. The shader compiler keeps in the mask of a
+/// compiled shader only the flags that the source tests. A material can name
+/// a flag that the source never tests (for example a flag that the material
+/// editor sets from a texture slot): no cached shader has it, and it changes
+/// nothing in the shader.
+pub(crate) fn tested_flags<'a>(perms: impl Iterator<Item = &'a Permutation>, family: &str) -> u64 {
+    perms.filter(|p| p.shader == family).fold(0, |all, p| all | p.masks.gl.unwrap_or(0))
+}
+
 /// The flags of `want` that the mask `have` does not have, in the order of
 /// `want`. `flags` gives the bit of each name.
 pub(crate) fn missing_flags(flags: &GenMask, want: &[String], have: u64) -> Vec<String> {
@@ -61,6 +71,8 @@ pub(crate) struct ShaderSource {
     /// Decoded shader source by file stem.
     decoded: RefCell<HashMap<String, Option<String>>>,
     defaults: RefCell<HashMap<(String, BTreeSet<String>), BTreeMap<String, Vec<f32>>>>,
+    /// The generation flags that each family tests ([`tested_flags`]).
+    tested: RefCell<HashMap<String, u64>>,
     /// The compiled shader by family, entry point and flag mask. Many
     /// materials select the same one.
     compiled: RefCell<HashMap<(String, String, u64, u64), Result<Rc<Compiled>, String>>>,
@@ -114,6 +126,7 @@ impl ShaderSource {
             masks,
             decoded: RefCell::default(),
             defaults: RefCell::default(),
+            tested: RefCell::default(),
             compiled: RefCell::default(),
             vertex: RefCell::default(),
             layouts: RefCell::default(),
@@ -138,6 +151,7 @@ impl ShaderSource {
         if !unknown.is_empty() {
             return Err(format!("flags that the family does not have: {}", unknown.join(", ")));
         }
+        let want = want & self.tested(family);
         let runtime_flags =
             self.masks.family(RUNTIME_FLAGS).ok_or_else(|| format!("no flag file {RUNTIME_FLAGS}"))?;
         let (want_rt, unknown) = runtime_flags.mask_for(runtime);
@@ -162,6 +176,14 @@ impl ShaderSource {
         let result = read();
         self.compiled.borrow_mut().insert(key, result.clone());
         result
+    }
+
+    fn tested(&self, family: &str) -> u64 {
+        *self
+            .tested
+            .borrow_mut()
+            .entry(family.to_owned())
+            .or_insert_with(|| tested_flags(self.pak.permutations().iter(), family))
     }
 
     fn vertex_shaders(&self, family: &str) -> Result<Rc<VertexShaders>, String> {

@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use starbreaker_shadercache::{Masks, Permutation, Stage};
 
-use super::select::{best_permutation, missing_flags, same_runtime_flags};
+use super::select::{best_permutation, missing_flags, same_runtime_flags, tested_flags};
 use super::values::{ParamDefaults, material_values, numbers, with_parameter};
 use crate::mtl::{MtlFile, parse_mtl};
 
@@ -131,6 +131,21 @@ fn the_shader_with_the_nearest_flags_and_no_runtime_flag_is_chosen() {
     assert_eq!(best.path, perms[3].path);
     assert!(best_permutation(perms.iter(), "Demo", "DemoForwardPS", 1, 0).is_none());
     assert!(best_permutation(perms.iter(), "Other", "DemoZPassPS", 1, 0).is_none());
+}
+
+#[test]
+fn a_flag_that_no_shader_of_the_family_has_is_not_tested_by_the_shader() {
+    let mut other = perm("OtherZPassPS", 0b1000, Some(0), None);
+    other.shader = "Other".to_owned();
+    let perms = [
+        perm("DemoZPassPS", 0b0101, Some(0), None),
+        perm("DemoZPassPS", 0b0001, Some(0), None),
+        // Another entry point of the same shader file.
+        perm("DemoPS", 0b0010, Some(0), None),
+        other,
+    ];
+    assert_eq!(tested_flags(perms.iter(), "Demo"), 0b0111);
+    assert_eq!(tested_flags(perms.iter(), "None"), 0);
 }
 
 #[test]

@@ -250,10 +250,13 @@ fn a_table_with_a_defect_is_refused() {
 #[test]
 fn the_shipped_tables_parse() {
     let all = tables().expect("the shipped tables parse");
-    assert!(all.iter().any(|t| t.family == "HardSurface"));
+    let families: Vec<&str> = all.iter().map(|t| t.family.as_str()).collect();
+    assert_eq!(families, ["HardSurface", "Illum"]);
     for t in &all {
-        assert!(!t.gbuffer_entry.is_empty() && !t.layer_words.is_empty(), "{}", t.family);
+        assert!(!t.gbuffer_entry.is_empty(), "{}", t.family);
     }
+    // A family with layers has the rules of their packed words.
+    assert!(!all[0].layer_words.is_empty());
 }
 
 /// A layer texture with no file: the table gives the channels for six of the
@@ -335,16 +338,27 @@ fn the_distance_from_the_camera_is_a_mesh_source_that_stays_a_leaf() {
 #[test]
 fn a_material_attribute_fills_its_leaf() {
     let rules = r#""material_attributes": {
-    "MAT.Emit.y": {"attribute": "Emissive.1"},
-    "MAT.Emit.w": {"attribute": "Glow", "encode": "linear_glow", "input": "Emission Strength", "controlled_with": "Emissive"}
+    "MAT.Emit.y": {"attribute": "Emissive.1", "absent": {"value": 0.0, "assumed": "assumed: a test"}},
+    "MAT.Emit.w": {"attribute": "Glow", "encode": "linear_glow", "input": "Emission Strength", "controlled_with": "Emissive",
+                   "absent": {"value": 0.0, "assumed": "assumed: a test"}},
+    "MAT.Spec.w": {"attribute": "Shininess", "encode": "over_255"},
+    "MAT.Dif.w": {"attribute": "Opacity", "absent": {"value": 1.0, "assumed": "assumed: a test"}}
   },
   "instance_floats": {"#;
     let table = Table::parse(&DEMO.replace(r#""instance_floats": {"#, rules)).expect("the table parses");
     let mut m = material();
-    m.attributes = BTreeMap::from([("Emissive".to_owned(), vec![0.0, 0.5, 1.0]), ("Glow".to_owned(), vec![0.5])]);
+    m.attributes = BTreeMap::from([
+        ("Emissive".to_owned(), vec![0.0, 0.5, 1.0]),
+        ("Glow".to_owned(), vec![0.5]),
+        ("Shininess".to_owned(), vec![51.0]),
+        ("Opacity".to_owned(), vec![0.25]),
+    ]);
     {
         let b = TableBinding::new(&table, &m);
         assert_eq!(b.value(Kind::F, "MAT.Emit.y").map(f32::from_bits), Some(0.5));
+        // A value from 0 to 255 in the material file is 0 to 1 in the shader.
+        assert_eq!(b.value(Kind::F, "MAT.Spec.w").map(f32::from_bits), Some(0.2));
+        assert_eq!(b.value(Kind::F, "MAT.Dif.w").map(f32::from_bits), Some(0.25));
         // The glow of the material as a linear strength: 400 * 0.5 * 0.5.
         assert_eq!(b.value(Kind::F, "MAT.Emit.w").map(f32::from_bits), Some(100.0));
         // The add-on controls the input of a material with an emissive colour: it is never folded.
@@ -354,12 +368,20 @@ fn a_material_attribute_fills_its_leaf() {
         let live = b.live("MAT.Emit.y", None, Unpack::Float).unwrap();
         assert_eq!((live.name.as_str(), live.component, live.foldable), ("Emit", Some(1), true));
     }
-    // No emissive colour: the input is folded when it is 0. No attribute: the value is 0.
+    // No emissive colour: the input is folded when it is 0. No attribute: the
+    // value of the rule for an absent attribute.
     m.attributes = BTreeMap::new();
     let b = TableBinding::new(&table, &m);
     assert!(b.live("MAT.Emit.w", None, Unpack::Float).unwrap().foldable);
     assert_eq!(b.value(Kind::F, "MAT.Emit.w").map(f32::from_bits), Some(0.0));
     assert_eq!(b.value(Kind::F, "MAT.Emit.y").map(f32::from_bits), Some(0.0));
+    assert_eq!(b.value(Kind::F, "MAT.Dif.w").map(f32::from_bits), Some(1.0));
+    // A rule with no such value: the leaf has no value, so the material has no
+    // graph and the report names the leaf. Nothing is invented.
+    assert_eq!(b.value(Kind::F, "MAT.Spec.w"), None);
+    // The value for an absent attribute is assumed, so its note says so.
+    let bad = rules.replace(r#""assumed": "assumed: a test"}},"#, r#""assumed": "a test"}},"#);
+    assert!(Table::parse(&DEMO.replace(r#""instance_floats": {"#, &bad)).unwrap_err().contains("assumed"));
 }
 
 #[test]
