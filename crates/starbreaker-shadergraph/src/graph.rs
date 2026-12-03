@@ -216,7 +216,6 @@ impl Graph {
         self.intern(Op::Select, kind, vec![c, a, b])
     }
 
-    /// One scalar operation, folded and simplified where the result is known.
     /// True if `n` is a select between constants, or between such selects.
     /// `top`: a constant alone is not a choice.
     fn constant_choice(&self, n: NodeId, top: bool) -> bool {
@@ -243,6 +242,7 @@ impl Graph {
         }
     }
 
+    /// One scalar operation, folded and simplified where the result is known.
     pub fn op(&mut self, op: ScalarOp, a: &[NodeId]) -> NodeId {
         use ScalarOp::*;
         let kind = op.kind();
