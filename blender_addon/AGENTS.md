@@ -97,7 +97,9 @@ graph of a material with parallax: off uses its `without_parallax` record,
 a smaller graph. A material records its graph (`starbreaker_translated_variant`);
 a material refresh builds it again when the setting selects the other graph.
 The engine glow control writes the graph input `Emission Strength` (linear
-glow). A glow copy of a material follows the build of that material.
+glow). The shared glow control writes `Glow + strength` into a hand-port
+group and `400 * (Glow + strength)^2` (linear glow) into a translated one.
+A glow copy of a material follows the build of that material.
 `HairMixin` (`importer/hair.py`) builds `HairPBR` caps and fibres (params,
 incl. CHF dye bound via `applies_to`, in `runtime/hair_utils.py`). Shared node
 math for both builders lives in `importer/node_math.py` (`NodeMath`).
