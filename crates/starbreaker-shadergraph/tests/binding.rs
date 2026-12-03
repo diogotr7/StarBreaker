@@ -252,7 +252,7 @@ fn a_table_with_a_defect_is_refused() {
 fn the_shipped_tables_parse() {
     let all = tables().expect("the shipped tables parse");
     let families: Vec<&str> = all.iter().map(|t| t.family.as_str()).collect();
-    assert_eq!(families, ["HardSurface", "Illum"]);
+    assert_eq!(families, ["HardSurface", "Illum", "MeshDecal"]);
     for t in &all {
         assert!(!t.gbuffer_entry.is_empty(), "{}", t.family);
     }

@@ -400,7 +400,7 @@ impl Table {
 
 /// The tables that the crate ships, one for each family that has one.
 pub fn tables() -> Result<Vec<Table>, String> {
-    [include_str!("../data/HardSurface.json"), include_str!("../data/Illum.json")].iter().map(|json| Table::parse(json)).collect()
+    [include_str!("../data/HardSurface.json"), include_str!("../data/Illum.json"), include_str!("../data/MeshDecal.json")].iter().map(|json| Table::parse(json)).collect()
 }
 
 /// What a pixel shader input is. The vertex stage decides it.
