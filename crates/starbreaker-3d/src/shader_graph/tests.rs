@@ -245,7 +245,7 @@ use starbreaker_shadergraph::binding::Table;
 use starbreaker_shadergraph::reads::Channel;
 use starbreaker_shadergraph::{Encoding, InputClass};
 
-use super::textures::{DdsInfo, material_textures, volume_atlas};
+use super::textures::{DdsInfo, PALETTE_DECAL_TEXTURE, material_textures, volume_atlas};
 
 const TEXTURE_TABLE: &str = r#"{
   "family": "Demo", "gbuffer_entry": "DemoPS", "material_block": "MAT.", "stage_input_prefix": "in.",
@@ -346,6 +346,30 @@ fn a_texture_whose_format_is_not_known_has_no_input() {
     // It is as a slot with no file: the rule's value if it has one, else nothing.
     assert_eq!(t.constants.get("Base_Sheen"), Some(&[0.5; 4]));
     assert!(!t.constants.contains_key("Base_Gloss") && !t.inputs.contains_key("Base_Sheen"));
+}
+
+#[test]
+fn the_palette_decal_texture_is_an_input_that_the_palette_gives() {
+    let table = Table::parse(&TEXTURE_TABLE.replace(
+        r#""MacroMap": {"slot": "TexSlot1"}"#,
+        r#""MacroMap": {"slot": "TexSlot1"}, "Stencil": {"slot": "TexSlot7", "absent": {"channels": [0.0, 0.0, 0.0, 0.0], "assumed": "assumed: a test"}}"#,
+    ))
+    .unwrap();
+    let mut r = record();
+    r["texture_slots"].as_array_mut().unwrap().push(slot("TexSlot7", "tint_palette_decal", "$TintPaletteDecal", None));
+    let mut asked = Vec::new();
+    let t = material_textures(&table, &r, &mut |path| {
+        asked.push(path.to_owned());
+        info(path)
+    });
+    // The image is the decal texture of the object's palette: the add-on
+    // replaces the path with it. Its file is not known here, so it has no
+    // size, and it is not the table's value for a slot with no file.
+    let stencil = &t.inputs["Stencil"];
+    assert_eq!((stencil.class, stencil.encoding), (InputClass::Texture, Encoding::Linear));
+    assert_eq!(t.paths["Stencil"], PALETTE_DECAL_TEXTURE);
+    assert!(!t.sizes.contains_key("Stencil") && !t.constants.contains_key("Stencil"));
+    assert!(!asked.iter().any(|path| path.starts_with('$')));
 }
 
 #[test]
@@ -545,6 +569,9 @@ fn the_files_of_a_record_are_those_of_its_graph_and_of_its_graph_without_paralla
         "without_parallax": {"variant_key": "def", "values": {}, "textures": {"A": "Data/a.png"}},
     });
     assert_eq!(graph_files(&both), (vec!["abc", "def"], vec!["Data/a.png", "Data/h.png", "Data/a.png"]));
+    // The palette decal texture is not a file of the export root.
+    let palette = serde_json::json!({"variant_key": "abc", "values": {}, "textures": {"A": "Data/a.png", "S": "$TintPaletteDecal"}});
+    assert_eq!(graph_files(&palette), (vec!["abc"], vec!["Data/a.png"]));
 }
 
 #[test]

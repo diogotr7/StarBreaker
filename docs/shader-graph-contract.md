@@ -376,6 +376,13 @@ valid graph. Code: `blender_addon/starbreaker_addon/runtime/shader_graph_plan.py
 }
 ```
 
+A texture path that is `$TintPaletteDecal` is not a file: the image is the
+decal texture of the object's palette (`decal.export_path` in
+`palettes.json`). The game binds that texture for a material whose stencil
+slot names `$TintPaletteDecal`. The graph reads it as `linear` (the palette
+decal textures are one-channel masks). A palette with no decal texture is a
+fallback to the hand-made shader.
+
 The graph file is `Data/ShaderGraphs/<variant_key>.json` under the export
 root. Palette entry `1`, `2`, `3` is the primary, secondary and tertiary
 channel of the palette group, and the red, green and blue decal colour for

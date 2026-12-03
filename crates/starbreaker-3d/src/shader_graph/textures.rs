@@ -42,6 +42,12 @@ pub(crate) struct MaterialTextures {
 
 const IMAGE: [Channel; 4] = [Channel::Color(0), Channel::Color(1), Channel::Color(2), Channel::Alpha];
 
+/// The virtual file of a slot whose image is the decal texture of the
+/// object's tint palette. The record is for all objects that use the
+/// material file, so its path is this name, and the add-on replaces it with
+/// the palette's decal texture (`docs/shader-graph-contract.md`).
+pub(crate) const PALETTE_DECAL_TEXTURE: &str = "$TintPaletteDecal";
+
 fn resolve(
     out: &mut MaterialTextures,
     name: String,
@@ -51,6 +57,28 @@ fn resolve(
     info: &mut dyn FnMut(&str) -> Option<DdsInfo>,
 ) {
     let text = |slot: &serde_json::Value, key: &str| slot.get(key).and_then(|v| v.as_str()).map(str::to_owned);
+    let palette_decal = !rule.attached
+        && slots.into_iter().flatten().any(|slot| {
+            text(slot, "slot").is_some_and(|s| s.eq_ignore_ascii_case(&rule.slot))
+                && text(slot, "source_path").is_some_and(|s| s.eq_ignore_ascii_case(PALETTE_DECAL_TEXTURE))
+        });
+    if palette_decal {
+        // The palette decal textures are one-channel stencil masks with
+        // linear values (R8_UNORM); the encoding is fixed, as the image
+        // differs between objects.
+        let input = TextureInput {
+            name: name.clone(),
+            class: InputClass::Texture,
+            encoding: Encoding::Linear,
+            channels: IMAGE,
+            margin: [0.0, 0.0],
+            volume: None,
+            layer: layer.map(str::to_owned),
+        };
+        out.inputs.insert(name.clone(), input);
+        out.paths.insert(name, PALETTE_DECAL_TEXTURE.to_owned());
+        return;
+    }
     let file = slots.into_iter().flatten().find_map(|slot| {
         let named = text(slot, "slot").is_some_and(|s| s.eq_ignore_ascii_case(&rule.slot));
         let real = slot.get("is_virtual").and_then(|v| v.as_bool()) == Some(false);
