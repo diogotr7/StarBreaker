@@ -2,7 +2,12 @@
   "family": "DisplayScreen",
   "gbuffer_entry": "DisplayScreenZPassPS",
   "vertex_entry": "DisplayScreenZPassVS",
-  "runtime_flags": [],
+  "runtime_flags": [
+    "%_RT_MOTION_VECTORS",
+    "%_RT_OBJECT_TINT",
+    "%_RT_DISSOLVE",
+    "%_RT_EMISSIVE"
+  ],
   "material_block": "PER_MATERIAL.",
   "stage_input_prefix": "in.var.",
   "view_prefixes": [

@@ -157,8 +157,9 @@ fn surface_check(tables: &[Table], v: starbreaker_3d::shader_graph::MaterialVari
     let [lighting_type] = types[..] else {
         return Err(format!("the lighting models {models:?} have more than one lighting type"));
     };
-    standard(&mut graph, &targets).map_err(|e| e.to_string())?;
-    Ok(format!("{lighting_type:?}"))
+    let (surface, _) = standard(&mut graph, &targets).map_err(|e| e.to_string())?;
+    let emission = if surface.emission.is_some() { " with emission" } else { "" };
+    Ok(format!("{lighting_type:?}{emission}"))
 }
 
 /// Translated share of each family over all material files of the p4k.
