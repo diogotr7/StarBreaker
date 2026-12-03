@@ -5,7 +5,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use starbreaker_shadercache::{Masks, Permutation, Stage};
 
-use super::select::{best_permutation, cache_key_flags, missing_flags, same_runtime_flags};
+use super::select::{
+    VertexFlags, best_permutation, cache_key_flags, missing_flags, no_entry_reason, same_runtime_flags, tested_flags,
+};
 use super::values::{ParamDefaults, material_values, numbers, with_parameter};
 use crate::mtl::{MtlFile, parse_mtl};
 
@@ -102,6 +104,27 @@ fn a_layer_with_no_material_file_gives_only_its_own_attributes() {
     assert!(!primary.keys().any(|k| k.starts_with("material.") || k.starts_with("param.")));
 }
 
+/// The tiling of a texture slot is a value of the material: the engine puts
+/// the tiling of the detail slot into `DetailTiling` (`PM_DetailTiling`).
+/// A slot with no `TexMod`, or a `TexMod` with no tiling, has the engine's
+/// tiling 1. A slot with no texture has no tiling.
+#[test]
+fn each_texture_slot_gives_its_tiling() {
+    let skin = mtl(r#"<Material Name="skin" Shader="HumanSkin_V2" Shininess="200">
+  <Textures>
+    <Texture Map="TexSlot1" File="a_diff.tif"/>
+    <Texture Map="TexSlot6" File="detail.tif"><TexMod TexMod_RotateType="0" TileU="30" TileV="20"/></Texture>
+    <Texture Map="TexSlot7" File="mask.tif"><TexMod TexMod_RotateType="0" TileV="2"/></Texture>
+  </Textures>
+</Material>"#);
+    let v = material_values(&skin.materials[0], &Defaults, false);
+    assert_eq!(v.attributes["Shininess"], [200.0]);
+    assert_eq!(v.attributes["TexSlot6.Tiling"], [30.0, 20.0]);
+    assert_eq!(v.attributes["TexSlot7.Tiling"], [1.0, 2.0]);
+    assert_eq!(v.attributes["TexSlot1.Tiling"], [1.0, 1.0]);
+    assert!(!v.attributes.contains_key("TexSlot2.Tiling"));
+}
+
 fn perm(entry: &str, gl: u64, rt: Option<u64>, mdv: Option<u64>) -> Permutation {
     Permutation {
         path: format!("Demo@{entry}({gl:x})({rt:?})({mdv:?})"),
@@ -134,24 +157,42 @@ fn the_shader_with_the_nearest_flags_and_no_runtime_flag_is_chosen() {
 }
 
 #[test]
-fn the_cache_key_has_only_the_flags_that_the_entry_point_uses() {
-    // UIMesh: %DEPTHPASS (0b0100) selects the passes of the technique only.
-    // The engine's shader list names UIMeshPS only with it, but no cache
-    // entry of UIMeshPS has its bit: the key keeps the flags that the code
-    // of the entry point uses.
+fn the_pixel_shader_key_has_only_the_flags_that_a_pixel_shader_of_the_family_has() {
+    // HologramCIG: %EQUALIZER (0b0100) is in the keys of a vertex shader
+    // only. The pixel shader key does not have it.
+    let mut vertex = perm("DemoVS", 0b0100, Some(0), None);
+    vertex.stage = Stage::Vertex;
     let perms = [
         perm("DemoForwardPS", 0b0000, Some(0), None),
         perm("DemoForwardPS", 0b0001, Some(0), None),
         perm("DemoForwardPS", 0b1010, Some(0), None),
-        // Another entry point with the bit.
-        perm("DemoDepthPS", 0b0100, Some(0), None),
+        // A flag of another pass (HairPBR %HAIR_CAP in HairPS only).
+        perm("DemoZPassPS", 0b10000, Some(0), None),
+        vertex,
     ];
-    assert_eq!(cache_key_flags(perms.iter(), "Demo", "DemoForwardPS", 0b0100), 0);
-    assert_eq!(cache_key_flags(perms.iter(), "Demo", "DemoForwardPS", 0b0101), 0b0001);
-    // A flag that a key of the entry has stays, also with no exact key.
-    assert_eq!(cache_key_flags(perms.iter(), "Demo", "DemoForwardPS", 0b0011), 0b0011);
-    assert_eq!(cache_key_flags(perms.iter(), "Demo", "DemoDepthPS", 0b0101), 0b0100);
-    assert_eq!(cache_key_flags(perms.iter(), "Other", "DemoForwardPS", 0b0101), 0);
+    assert_eq!(cache_key_flags(perms.iter(), "Demo", 0b0100), 0);
+    assert_eq!(cache_key_flags(perms.iter(), "Demo", 0b0101), 0b0001);
+    // A flag that a key has stays, also with no exact key.
+    assert_eq!(cache_key_flags(perms.iter(), "Demo", 0b0011), 0b0011);
+    // A flag of another pixel entry stays, so the material is refused with
+    // the passes that have its flags (`no_entry_reason`).
+    assert_eq!(cache_key_flags(perms.iter(), "Demo", 0b10001), 0b10001);
+    assert_eq!(cache_key_flags(perms.iter(), "Other", 0b0101), 0);
+}
+
+#[test]
+fn a_flag_that_no_shader_of_the_family_has_is_not_tested_by_the_shader() {
+    let mut other = perm("OtherZPassPS", 0b1000, Some(0), None);
+    other.shader = "Other".to_owned();
+    let perms = [
+        perm("DemoZPassPS", 0b0101, Some(0), None),
+        perm("DemoZPassPS", 0b0001, Some(0), None),
+        // Another entry point of the same shader file.
+        perm("DemoPS", 0b0010, Some(0), None),
+        other,
+    ];
+    assert_eq!(tested_flags(perms.iter(), "Demo"), 0b0111);
+    assert_eq!(tested_flags(perms.iter(), "None"), 0);
 }
 
 #[test]
@@ -173,6 +214,28 @@ fn the_shader_with_the_nearest_runtime_flags_is_chosen_after_the_generation_flag
     // The generation flags come first.
     let best = best_permutation(perms.iter(), "Demo", "DemoZPassPS", 0b0001, 0).unwrap();
     assert_eq!(best.path, perms[4].path);
+}
+
+/// Some flags take the Z pass out of the technique: the game draws such a
+/// material only in its forward pass. The reason names the pixel shaders that
+/// the cache has with the flags of the material.
+#[test]
+fn a_material_with_no_surface_pass_shader_names_the_passes_that_have_its_flags() {
+    let perms = [
+        perm("DemoZPassPS", 0b0001, Some(0), None),
+        perm("DemoPS", 0b0101, Some(0), None),
+        perm("DemoPS", 0b0101, Some(2), None),
+        perm("DemoShadowPS", 0b0011, Some(0), None),
+    ];
+    assert_eq!(
+        no_entry_reason(perms.iter(), "Demo", "DemoZPassPS", 0b0101),
+        "the shader cache has no DemoZPassPS with the flags of the material \
+         (with these flags the cache has only: DemoPS)"
+    );
+    assert_eq!(
+        no_entry_reason(perms.iter(), "Demo", "DemoZPassPS", 0b1000),
+        "the shader cache has no DemoZPassPS with the flags of the material"
+    );
 }
 
 #[test]
@@ -202,13 +265,40 @@ fn a_vertex_shader_feeds_a_pixel_shader_with_the_same_value_of_each_flag_that_bo
     assert!(same_runtime_flags(0b0001, 0b0001, 0b0011, 0b0011));
 }
 
+#[test]
+fn a_vertex_shader_feeds_a_pixel_shader_compiled_from_the_same_material_flags() {
+    // Generation flag 1 is tested by the vertex entry point, 2 only by the
+    // pixel shader. Runtime flag 0x10 (an alpha test) is tested by the vertex
+    // shader only for generation flag 1, as a source that reads it inside
+    // `#if` of that flag.
+    let vertex = |gl, rt| {
+        let mut p = perm("DemoZPassVS", gl, Some(rt), None);
+        p.stage = Stage::Vertex;
+        p
+    };
+    let shaders = [vertex(0, 0), vertex(1, 0), vertex(1, 0x10)];
+    let flags = VertexFlags::new(shaders.iter());
+    let (pixel_known, alpha) = (0x10, 0x10);
+    let feeds = |p: &Permutation, gl, rt| flags.feeds(p, gl, rt, pixel_known);
+    // A material with flag 2 and an alpha test: only the vertex shader with
+    // no flag feeds it. It does not test the alpha test.
+    assert!(feeds(&shaders[0], 0b10, alpha));
+    assert!(!feeds(&shaders[1], 0b10, alpha));
+    assert!(!feeds(&shaders[2], 0b10, alpha));
+    // A material with flag 1: the vertex shader with its value of the alpha test.
+    assert!(!feeds(&shaders[0], 0b01, alpha));
+    assert!(!feeds(&shaders[1], 0b01, alpha));
+    assert!(feeds(&shaders[2], 0b01, alpha));
+    assert!(feeds(&shaders[1], 0b01, 0));
+}
+
 // ---- textures ----------------------------------------------------------------
 
 use starbreaker_shadergraph::binding::Table;
 use starbreaker_shadergraph::reads::Channel;
 use starbreaker_shadergraph::{Encoding, InputClass};
 
-use super::textures::{DdsInfo, material_textures, volume_atlas};
+use super::textures::{DdsInfo, PALETTE_DECAL_TEXTURE, material_textures, volume_atlas};
 
 const TEXTURE_TABLE: &str = r#"{
   "family": "Demo", "gbuffer_entry": "DemoPS", "material_block": "MAT.", "stage_input_prefix": "in.",
@@ -261,7 +351,7 @@ fn record_with(normal: serde_json::Value) -> serde_json::Value {
 }
 
 fn info(path: &str) -> Option<DdsInfo> {
-    Some(DdsInfo { srgb: path.contains("diff"), signed: path.contains("ddna") })
+    Some(DdsInfo { srgb: path.contains("diff"), signed: path.contains("ddna"), size: (path.len() as u32, 4) })
 }
 
 #[test]
@@ -292,6 +382,13 @@ fn the_textures_of_a_material_come_from_the_slots_of_its_record() {
     assert_eq!(t.constants, BTreeMap::from([("Base_Mask".to_owned(), [1.0; 4])]));
     assert!(!t.inputs.contains_key("Base_Mask"));
     assert!(!t.inputs.contains_key("Base_Height") && !t.constants.contains_key("Base_Height"));
+
+    // The size of an image is the size of level 0 of its source file, for
+    // each image that has a file. A constant, a slot with no file and a
+    // virtual slot have none.
+    assert_eq!(t.sizes["Base_Colour"], ("tex/paint_diff.tif".len() as u32, 4));
+    assert_eq!(t.sizes["MacroMap"], ("tex/macro.tif".len() as u32, 4));
+    assert!(!t.sizes.contains_key("Base_Mask") && !t.sizes.contains_key("Base_Height"));
 }
 
 #[test]
@@ -321,6 +418,30 @@ fn a_texture_whose_format_is_not_known_has_no_input() {
     // It is as a slot with no file: the rule's value if it has one, else nothing.
     assert_eq!(t.constants.get("Base_Sheen"), Some(&[0.5; 4]));
     assert!(!t.constants.contains_key("Base_Gloss") && !t.inputs.contains_key("Base_Sheen"));
+}
+
+#[test]
+fn the_palette_decal_texture_is_an_input_that_the_palette_gives() {
+    let table = Table::parse(&TEXTURE_TABLE.replace(
+        r#""MacroMap": {"slot": "TexSlot1"}"#,
+        r#""MacroMap": {"slot": "TexSlot1"}, "Stencil": {"slot": "TexSlot7", "absent": {"channels": [0.0, 0.0, 0.0, 0.0], "assumed": "assumed: a test"}}"#,
+    ))
+    .unwrap();
+    let mut r = record();
+    r["texture_slots"].as_array_mut().unwrap().push(slot("TexSlot7", "tint_palette_decal", "$TintPaletteDecal", None));
+    let mut asked = Vec::new();
+    let t = material_textures(&table, &r, &mut |path| {
+        asked.push(path.to_owned());
+        info(path)
+    });
+    // The image is the decal texture of the object's palette: the add-on
+    // replaces the path with it. Its file is not known here, so it has no
+    // size, and it is not the table's value for a slot with no file.
+    let stencil = &t.inputs["Stencil"];
+    assert_eq!((stencil.class, stencil.encoding), (InputClass::Texture, Encoding::Linear));
+    assert_eq!(t.paths["Stencil"], PALETTE_DECAL_TEXTURE);
+    assert!(!t.sizes.contains_key("Stencil") && !t.constants.contains_key("Stencil"));
+    assert!(!asked.iter().any(|path| path.starts_with('$')));
 }
 
 #[test]
@@ -520,6 +641,9 @@ fn the_files_of_a_record_are_those_of_its_graph_and_of_its_graph_without_paralla
         "without_parallax": {"variant_key": "def", "values": {}, "textures": {"A": "Data/a.png"}},
     });
     assert_eq!(graph_files(&both), (vec!["abc", "def"], vec!["Data/a.png", "Data/h.png", "Data/a.png"]));
+    // The palette decal texture is not a file of the export root.
+    let palette = serde_json::json!({"variant_key": "abc", "values": {}, "textures": {"A": "Data/a.png", "S": "$TintPaletteDecal"}});
+    assert_eq!(graph_files(&palette), (vec!["abc"], vec!["Data/a.png"]));
 }
 
 #[test]

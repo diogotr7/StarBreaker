@@ -492,8 +492,10 @@ fn a_product_of_uniforms_and_constants_is_named_with_its_factor_and_leaves() {
     };
     let time = uniforms(2.0, &["Material.SpeedScale", "View.Time.x"]);
     assert_eq!(layout.outputs[&2][0], time);
-    // A sum is not a product: it stays derived.
-    assert!(matches!(layout.outputs[&2][1], Component::Derived(_)), "{:?}", layout.outputs[&2][1]);
+    // A sum is not a product. It reads only uniforms, which are 0 on the
+    // probe, so the probe reads it as a constant (the rule of the G-buffer
+    // families, whose vertex shaders write such values).
+    assert_eq!(layout.outputs[&2][1], Component::Constant(0.0));
     assert_eq!(
         layout.outputs[&3],
         [
@@ -539,7 +541,9 @@ fn scaled_colour_shader() -> Module {
     let opacity = s.variable("Material.Opacity", s.float, StorageClass::Uniform);
     let scaled = s.located("out.var.ALPHA", s.float, StorageClass::Output, 0);
     let two_streams = s.located("out.var.MIXED", s.float, StorageClass::Output, 1);
+    let through_uniform = s.located("out.var.FLAG", s.float, StorageClass::Output, 2);
     let two = s.f(2.0);
+    let one = s.f(1.0);
     s.begin();
     let _ = s.load(s.vec3, position);
     let c = s.load(s.vec4, color);
@@ -552,6 +556,8 @@ fn scaled_colour_shader() -> Module {
     s.store(scaled, product);
     let au = s.b.f_mul(s.float, None, a, u).unwrap();
     s.store(two_streams, au);
+    let flag = s.b.f_add(s.float, None, o, one).unwrap();
+    s.store(through_uniform, flag);
     s.b.ret().unwrap();
     s.vertex_module()
 }
@@ -570,4 +576,8 @@ fn a_mesh_value_times_uniforms_is_named_with_the_mesh_value_and_the_product() {
     );
     // A product of two mesh values is not one mesh value: it stays derived.
     assert!(matches!(layout.outputs[&1][..], [Component::Derived(_)]), "{:?}", layout.outputs[&1]);
+    // A value that reads a uniform, is the same on all probes and is no mesh
+    // value times uniforms stays a constant (Illum and LayerBlend_V2 vertex
+    // shaders write such values).
+    assert_eq!(layout.outputs[&2], [Component::Constant(1.0)]);
 }

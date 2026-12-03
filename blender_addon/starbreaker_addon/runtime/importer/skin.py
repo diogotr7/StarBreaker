@@ -29,7 +29,13 @@ from typing import Any
 
 import bpy
 
-from ..constants import SKIN_SUBSURFACE_RADIUS, SKIN_SUBSURFACE_SCALE, SKIN_TRANSMITTANCE_SCALE_GAIN
+from ..constants import (
+    SKIN_SUBSURFACE_METHOD,
+    SKIN_SUBSURFACE_RADIUS,
+    SKIN_SUBSURFACE_SCALE,
+    SKIN_SUBSURFACE_WEIGHT,
+    SKIN_TRANSMITTANCE_SCALE_GAIN,
+)
 from ..node_utils import _input_socket, _output_socket
 from ..record_utils import _submaterial_texture_reference
 from ..skin_utils import LUMINANCE, HumanSkinParams, human_skin_params, tone_constants
@@ -196,7 +202,8 @@ class SkinMixin:
         links.new(encoded, _input_socket(normal_map, "Color"))
         links.new(_output_socket(normal_map, "Normal"), _input_socket(principled, "Normal"))
 
-        _input_socket(principled, "Subsurface Weight", "Subsurface").default_value = 1.0
+        _input_socket(principled, "Subsurface Weight", "Subsurface").default_value = SKIN_SUBSURFACE_WEIGHT
+        principled.subsurface_method = SKIN_SUBSURFACE_METHOD
         radius = _input_socket(principled, "Subsurface Radius")
         if radius is not None:
             radius.default_value = SKIN_SUBSURFACE_RADIUS

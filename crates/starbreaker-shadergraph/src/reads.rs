@@ -12,7 +12,11 @@
 //!   slices side by side along U. One read becomes two reads, one in each of
 //!   the two nearest slices, and a mix.
 //!
-//! [`plain_reads`] writes all three into the scalar graph. After it, each
+//! - **Dither.** A texel fetch of a dither texture (a texture of noise that
+//!   the game gives for each pixel and frame) is one random number from 0 to
+//!   1. It becomes the leaf [`VIEW_DITHER`], the `view` input of that name.
+//!
+//! [`plain_reads`] writes all of these into the scalar graph. After it, each
 //! read has two coordinates and the name of the image's input, channels 0 to
 //! 2 are the colour of the image, and channel 3 is its alpha. A writer of
 //! contract files then needs to know nothing about a texture but its input.
@@ -59,11 +63,17 @@ fn unsupported(why: String) -> Error {
     Error::Unsupported(why)
 }
 
+/// The leaf and the `view` input that is the value of a dither texture: a
+/// random number from 0 to 1 for each pixel (`docs/shader-graph-contract.md`).
+pub const VIEW_DITHER: &str = "view_dither";
+
 /// A texture read of the old graph in the new one.
 enum Plain<'a> {
     One(NodeId, &'a TextureInput),
     /// The reads of two slices of an atlas, and the weight of the second.
     Two([NodeId; 2], NodeId, &'a TextureInput),
+    /// A fetch of a dither texture: the leaf [`VIEW_DITHER`].
+    Dither(NodeId),
 }
 
 /// `x` kept between `margin` and `1 - margin`.
@@ -130,6 +140,8 @@ fn channel(g: &mut Graph, tex: NodeId, t: &TextureInput, channel: u8) -> NodeId 
 /// The part of `g` below `roots` with each texture read as plain 2-D reads
 /// of its image in `textures` (by the name of the shader's texture), and the
 /// roots in the new graph. A sampler in `clamp_samplers` does not repeat.
+/// A texel fetch of a texture in `dither` is the leaf [`VIEW_DITHER`], in
+/// channel 0 of a texture of one float.
 ///
 /// A read with no plain form is refused with the reason: a texture with no
 /// image, a texel fetch, a number of coordinates that does not fit the image.
@@ -138,6 +150,7 @@ pub fn plain_reads(
     roots: &[NodeId],
     textures: &BTreeMap<String, TextureInput>,
     clamp_samplers: &[String],
+    dither: &[String],
 ) -> Result<(Graph, Vec<NodeId>), Error> {
     let mut out = Graph::new();
     let mut new: HashMap<NodeId, NodeId> = HashMap::new();
@@ -146,6 +159,10 @@ pub fn plain_reads(
     for n in g.live(roots) {
         let node = g.node(n);
         let made = match &node.op {
+            Op::Tex(read) if read.mode == TexMode::Fetch && dither.contains(&read.image) => {
+                reads.insert(n, Plain::Dither(out.leaf(crate::graph::Kind::F, VIEW_DITHER)));
+                continue;
+            }
             Op::Tex(read) => {
                 let args: Vec<NodeId> = node.args.iter().map(|x| new.get(x).copied().ok_or_else(lost)).collect::<Result<_, _>>()?;
                 reads.insert(n, plain(&mut out, read, &args, textures, clamp_samplers)?);
@@ -157,6 +174,12 @@ pub fn plain_reads(
                     let (low, high) = (channel(&mut out, *low, t, *c), channel(&mut out, *high, t, *c));
                     out.op(ScalarOp::Mix, &[low, high, *weight])
                 }
+                // A texture of one float reads (x, 0, 0, 1).
+                Plain::Dither(leaf) => match c % 4 {
+                    0 => *leaf,
+                    3 => out.float(1.0),
+                    _ => out.float(0.0),
+                },
             },
             other => {
                 let a: Vec<NodeId> = node.args.iter().map(|x| new.get(x).copied().ok_or_else(lost)).collect::<Result<_, _>>()?;

@@ -1,0 +1,35 @@
+{
+  "family": "HairPBR",
+  "gbuffer_entry": "ZPassPS",
+  "runtime_flags": [],
+  "material_block": "PER_MATERIAL.",
+  "stage_input_prefix": "in.var.",
+  "view_prefixes": ["CB_PER_VIEW_COMMON."],
+  "screen_derivative": {"value": 0.5, "assumed": "assumed: each screen derivative is half a unit. The shader uses them only for the opacity of a hair card: the detail level of the opacity map (half a texel for each pixel is level 0, the image seen close) and the normal of the card from the derivatives of the position. The derivative of the position is the tangent (screen x) or the bitangent (screen y) times this value, so the normal of the card is the normal of the surface. The opacity is then the opacity map with no scale, as in the hand-made hair shader. Blender has no screen derivative."},
+  "layer_words": {},
+  "palette": {"entries_prefix": "PackedTintPaletteBuffer.0[*].Entries[", "words": {}},
+  "instance_words": {},
+  "instance_floats": {},
+  "instance_textures": {},
+  "layer_textures": {},
+  "material_attributes": {
+    "PER_MATERIAL.MatDifColor.x": {"attribute": "Diffuse.0", "absent": {"value": 1.0, "assumed": "assumed: 1, a white diffuse colour. The export reads the same value for a material with no Diffuse attribute: crates/starbreaker-3d/src/mtl.rs (diffuse starts at 1)."}},
+    "PER_MATERIAL.MatDifColor.y": {"attribute": "Diffuse.1", "absent": {"value": 1.0, "assumed": "assumed: 1, a white diffuse colour. The export reads the same value for a material with no Diffuse attribute: crates/starbreaker-3d/src/mtl.rs (diffuse starts at 1)."}},
+    "PER_MATERIAL.MatDifColor.z": {"attribute": "Diffuse.2", "absent": {"value": 1.0, "assumed": "assumed: 1, a white diffuse colour. The export reads the same value for a material with no Diffuse attribute: crates/starbreaker-3d/src/mtl.rs (diffuse starts at 1)."}},
+    "PER_MATERIAL._TintOverWrite_Opacity_fAlphaRef_GlowFactor.z": {"attribute": "AlphaTest", "absent": {"value": 0.0, "assumed": "assumed: 0, no alpha test. The export reads the same value for a material with no AlphaTest attribute: crates/starbreaker-3d/src/mtl.rs (alpha_test starts at 0)."}}
+  },
+  "material_textures": {
+    "OpacityMap": {"slot": "TexSlot1"},
+    "ColorMap": {"slot": "TexSlot1"},
+    "HairIDMap": {"slot": "TexSlot4"},
+    "DirectionMap": {"slot": "TexSlot6"},
+    "DyeColorMap": {"slot": "TexSlot11", "absent": {"channels": [1.0, 1.0, 1.0, 1.0], "assumed": "assumed: white, no dye texture: the dye colour and amount are then the material values only. The shader names the slot $CustomMap; TexSlot11 is inferred from the other names ($Specular TexSlot4, $Detail TexSlot6, the decal TexSlot9), and no HairPBR material of the game data has a file there. The hand-made hair shader does the same: blender_addon/starbreaker_addon/runtime/importer/hair.py:233 (DyeColorMap unbound, white)."}}
+  },
+  "engine_textures": {
+    "NoiseMap": "Engine/EngineAssets/Textures/perlinnoise_tiling_1.dds",
+    "g_NormalsCompressionTex": "Engine/EngineAssets/ScreenSpace/NormalsFitting.dds"
+  },
+  "clamp_samplers": ["LinearClampSampler", "PointClampSampler"],
+  "dither_textures": {"DitherNoiseTextures": "assumed: the shader reads one texel for each pixel and frame and discards the pixel when the opacity is not above it; the game's texture is noise, so the texel is a random number from 0 to 1"},
+  "lighting_models": {"7": "hair"}
+}

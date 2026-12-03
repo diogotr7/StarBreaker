@@ -16,7 +16,7 @@ use starbreaker_p4k::MappedP4k;
 
 use super::{
     apply, cdf, controls, dna_matrix, face_anim, head_skin, identity, load_head_submeshes, HeadSubMesh,
-    clips::CharacterAnimation, items::HeadItemMesh, morphing, outfit::Outfit, normals, p4k_read, part_source::PartSource, read_bshapes_gpu_from_skinm, shared,
+    clips::CharacterAnimation, items::HeadItemMesh, loadout::WornGeometry, morphing, outfit::Outfit, normals, p4k_read, part_source::{self, PartSource}, read_bshapes_gpu_from_skinm, shared,
     submesh, CharacterError,
 };
 use crate::riglogic::RigLogic;
@@ -73,6 +73,23 @@ impl HeadAssets {
             head_skin_path: paths.head_skin.to_owned(),
             head_source,
         })
+    }
+
+    /// Give each sub-mesh whose `.skin` names no material the `.mtl` of the
+    /// loadout part with the same `.skin` (`parts`:
+    /// [`super::items::default_loadout_parts`]). The CDF names no material
+    /// for the eye details; the engine binds the item's.
+    pub fn bind_part_materials(&mut self, p4k: &MappedP4k, parts: &[WornGeometry]) -> Result<(), CharacterError> {
+        for sm in &mut self.submeshes {
+            if sm.source.materials.is_some() {
+                continue;
+            }
+            let geometry = part_source::geometry_path(&sm.skin_path);
+            if let Some(part) = parts.iter().find(|p| !p.material.is_empty() && p.geometry.eq_ignore_ascii_case(&geometry)) {
+                sm.source = Arc::new(PartSource::load(p4k, &sm.skin_path, &part.material)?);
+            }
+        }
+        Ok(())
     }
 
     /// The per-character NEUTRAL skeleton as a re-bound rest pose: slot-15
@@ -457,6 +474,13 @@ impl HeadIdentityContext {
         Ok(Self {
             assets: HeadAssets::load(p4k, gender_hash, variant_hash)?,
         })
+    }
+
+    /// Bind the head sub-meshes' default-loadout materials
+    /// ([`HeadAssets::bind_part_materials`]); the eye details have none
+    /// otherwise.
+    pub fn bind_part_materials(&mut self, p4k: &MappedP4k, parts: &[WornGeometry]) -> Result<(), CharacterError> {
+        self.assets.bind_part_materials(p4k, parts)
     }
 
     /// Build a rest-pose, per-character neutral-identity head GLB.

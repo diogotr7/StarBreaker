@@ -45,25 +45,48 @@ pub(crate) fn best_permutation<'a>(
     })
 }
 
-/// The generation flags of `want` that are in the cache key of the pixel
-/// shader `entry`: those that a cache entry of `entry` has. The engine keeps
-/// in the key of a shader only the flags that its code uses. A flag that
-/// selects only the passes of the technique (UIMesh `%DEPTHPASS`), or that
-/// only the vertex shader uses (HologramCIG `%EQUALIZER`), is not in the key
-/// of the pixel shader. Proof: the engine's `Engine/ShaderList_Vulkan.txt`
-/// names each UIMeshPS with `%DEPTHPASS`, and each cache entry of UIMeshPS is
-/// that name without `%DEPTHPASS`, `%DISABLEDEPTHTEST` and
-/// `%SINGLE_PASS_ADDITIVE_BLENDING`.
-pub(crate) fn cache_key_flags<'a>(
+/// The generation flags of `want` that are in the cache key of a pixel
+/// shader of `family`: those that a cached pixel shader of the family has.
+/// The engine keeps in the key of a shader only the flags that its code
+/// uses. A flag that only the vertex shader uses (HologramCIG `%EQUALIZER`)
+/// is not in the key of the pixel shader. A flag of another pixel entry
+/// stays (HairPBR `%HAIR_CAP` is only in HairPS): the game does not draw the
+/// material in the pass of `entry`, and [`no_entry_reason`] says so.
+pub(crate) fn cache_key_flags<'a>(perms: impl Iterator<Item = &'a Permutation>, family: &str, want: u64) -> u64 {
+    let used =
+        perms.filter(|p| p.shader == family && p.stage == Stage::Pixel).fold(0, |used, p| used | p.masks.gl.unwrap_or(0));
+    want & used
+}
+
+/// The generation flags that the shader file of `family` tests: the flags of
+/// all its cached shaders. The shader compiler keeps in the mask of a
+/// compiled shader only the flags that the source tests. A material can name
+/// a flag that the source never tests (for example a flag that the material
+/// editor sets from a texture slot): no cached shader has it, and it changes
+/// nothing in the shader.
+pub(crate) fn tested_flags<'a>(perms: impl Iterator<Item = &'a Permutation>, family: &str) -> u64 {
+    perms.filter(|p| p.shader == family).fold(0, |all, p| all | p.masks.gl.unwrap_or(0))
+}
+
+/// Why no pixel shader `entry` of `family` has the generation flags `want`.
+/// Some flags take a pass out of the technique (for example the Z pass of a
+/// blended overlay): the reason names the pixel shaders that the cache has
+/// with those flags, so the report shows which pass draws the material.
+pub(crate) fn no_entry_reason<'a>(
     perms: impl Iterator<Item = &'a Permutation>,
     family: &str,
     entry: &str,
     want: u64,
-) -> u64 {
-    let used = perms
-        .filter(|p| p.shader == family && p.stage == Stage::Pixel && p.entry == entry)
-        .fold(0, |used, p| used | p.masks.gl.unwrap_or(0));
-    want & used
+) -> String {
+    let others: BTreeSet<&str> = perms
+        .filter(|p| p.shader == family && p.stage == Stage::Pixel && p.masks.gl.unwrap_or(0) == want)
+        .map(|p| p.entry.as_str())
+        .collect();
+    let reason = format!("the shader cache has no {entry} with the flags of the material");
+    if others.is_empty() {
+        return reason;
+    }
+    format!("{reason} (with these flags the cache has only: {})", others.into_iter().collect::<Vec<_>>().join(", "))
 }
 
 /// The flags of `want` that the mask `have` does not have, in the order of
@@ -82,6 +105,8 @@ pub(crate) struct ShaderSource {
     /// Decoded shader source by file stem.
     decoded: RefCell<HashMap<String, Option<String>>>,
     defaults: RefCell<HashMap<(String, BTreeSet<String>), BTreeMap<String, Vec<f32>>>>,
+    /// The generation flags that each family tests ([`tested_flags`]).
+    tested: RefCell<HashMap<String, u64>>,
     /// The compiled shader by family, entry point and flag mask. Many
     /// materials select the same one.
     compiled: RefCell<HashMap<(String, String, u64, u64), Result<Rc<Compiled>, String>>>,
@@ -97,33 +122,52 @@ struct VertexShaders {
     shaders: Vec<(Permutation, Reflection)>,
     /// The runtime flags that the names of the pixel shaders of the family use.
     pixel_rt: u64,
-    /// For each vertex entry point: the runtime flags that its names use.
-    entry_rt: HashMap<String, u64>,
+    flags: VertexFlags,
+}
+
+/// The flags that the vertex shaders of a family test. The engine compiles
+/// the vertex and the pixel shader of a material from the same flags, and
+/// the compiler keeps in each the flags that its source tests. A source can
+/// test a flag only inside the `#if` of another flag, so the runtime flags
+/// that a vertex shader tests are those of the shaders with its entry point
+/// and its generation flags, not those of all shaders of its entry point.
+pub(crate) struct VertexFlags {
+    /// For each entry point: the generation flags of its shaders.
+    entry_gl: HashMap<String, u64>,
+    /// For each entry point and generation flags: the runtime flags.
+    group_rt: HashMap<(String, u64), u64>,
+}
+
+impl VertexFlags {
+    pub(crate) fn new<'a>(shaders: impl Iterator<Item = &'a Permutation>) -> Self {
+        let mut flags = VertexFlags { entry_gl: HashMap::new(), group_rt: HashMap::new() };
+        for perm in shaders {
+            let gl = perm.masks.gl.unwrap_or(0);
+            *flags.entry_gl.entry(perm.entry.clone()).or_default() |= gl;
+            *flags.group_rt.entry((perm.entry.clone(), gl)).or_default() |= perm.masks.rt.unwrap_or(0);
+        }
+        flags
+    }
+
+    /// True if the vertex shader `perm` is the one of a material with the
+    /// generation flags `gl` and a pixel shader with the runtime flags `rt`.
+    /// `pixel_known`: the runtime flags of the pixel shaders of the family.
+    pub(crate) fn feeds(&self, perm: &Permutation, gl: u64, rt: u64, pixel_known: u64) -> bool {
+        let tested = self.entry_gl.get(&perm.entry).copied().unwrap_or(0);
+        let own = perm.masks.gl.unwrap_or(0);
+        let known = self.group_rt.get(&(perm.entry.clone(), own)).copied().unwrap_or(0);
+        own == gl & tested && same_runtime_flags(perm.masks.rt.unwrap_or(0), known, rt, pixel_known)
+    }
 }
 
 /// True if a vertex shader with the runtime flags `vertex` can feed a pixel
 /// shader with the runtime flags `pixel`: each flag that both know has the
-/// same value. `vertex_known` are the flags of the entry point of the vertex
-/// shader, and `pixel_known` are the flags of the pixel shaders. An entry
+/// same value. `vertex_known` are the flags that the vertex shader tests
+/// ([`VertexFlags`]), and `pixel_known` are the flags of the pixel shaders. An entry
 /// point does not know each flag of its family: the vertex shader of the
 /// G-buffer pass has no flag for the quality of the pixel shader.
 pub(crate) fn same_runtime_flags(vertex: u64, vertex_known: u64, pixel: u64, pixel_known: u64) -> bool {
     (vertex ^ pixel) & vertex_known & pixel_known == 0
-}
-
-/// True if a vertex shader with the generation flags `vertex` is the one
-/// that the game draws with a pixel shader with the flags `pixel`. The cache
-/// keeps for a vertex shader only the flags that the vertex stage uses, so
-/// its flags are a part of the material's flags. Of the vertex shaders in
-/// `linked` (the flags of each one that links), only those with the most
-/// flags of the material fit: a vertex shader whose flags are a strict part
-/// of another one's (both a part of the material's flags) is for a material
-/// that does not have the other flags. Example: with the flag for vertex
-/// colours, the vertex shader that passes the colour fits, and the one that
-/// writes white does not.
-pub(crate) fn vertex_flags_fit(vertex: u64, pixel: u64, linked: &[u64]) -> bool {
-    let part = |a: u64| a & !pixel == 0;
-    part(vertex) && !linked.iter().any(|&other| part(other) && other != vertex && other & vertex == vertex)
 }
 
 /// One compiled shader.
@@ -131,9 +175,10 @@ pub(crate) struct Compiled {
     pub spirv: Vec<u8>,
     /// SHA-256 of the SPIR-V, in hex.
     pub hash: String,
-    /// The generation flags of the material. The cache entry has only those
-    /// of them that are in its key ([`cache_key_flags`]); the vertex shader
-    /// of the material can have the others ([`ShaderSource::pixel_inputs`]).
+    /// The generation flags of the material that the family tests. The
+    /// cache entry has only those of them that are in its key
+    /// ([`cache_key_flags`]); the vertex shader of the material can have the
+    /// others ([`ShaderSource::pixel_inputs`]).
     pub gl: u64,
     /// The runtime flags of the cache entry.
     pub rt: u64,
@@ -154,18 +199,27 @@ impl ShaderSource {
             masks,
             decoded: RefCell::default(),
             defaults: RefCell::default(),
+            tested: RefCell::default(),
             compiled: RefCell::default(),
             vertex: RefCell::default(),
             layouts: RefCell::default(),
         })
     }
 
+    /// True if the compiled shader has the runtime flag `name`.
+    pub(crate) fn has_runtime_flag(&self, compiled: &Compiled, name: &str) -> bool {
+        let Some(flags) = self.masks.family(RUNTIME_FLAGS) else { return false };
+        let (bits, unknown) = flags.mask_for(&[name.to_owned()]);
+        unknown.is_empty() && bits != 0 && compiled.rt & bits == bits
+    }
+
     /// The compiled pixel shader of `entry` for a material of `family` with
     /// these generation flags, for an object that the game draws with the
     /// runtime flags `runtime`. The shader has exactly the generation flags
-    /// that are in its cache key ([`cache_key_flags`]). It has the nearest runtime flags that the cache has: the cache holds
-    /// only the combinations that the game used. [`Compiled::missing_runtime`]
-    /// names the wanted flags that it does not have.
+    /// that are in its cache key ([`cache_key_flags`]). It has the nearest
+    /// runtime flags that the cache has: the cache holds only the
+    /// combinations that the game used. [`Compiled::missing_runtime`] names
+    /// the wanted flags that it does not have.
     pub(crate) fn spirv(
         &self,
         family: &str,
@@ -174,10 +228,15 @@ impl ShaderSource {
         runtime: &[String],
     ) -> Result<Rc<Compiled>, String> {
         let genmask = self.masks.family(family).ok_or_else(|| format!("no flag file for the family {family}"))?;
-        let (want, unknown) = genmask.mask_for(flags);
-        if !unknown.is_empty() {
-            return Err(format!("flags that the family does not have: {}", unknown.join(", ")));
-        }
+        // A flag that the family's flag file does not have has no bit, so the
+        // engine's mask of the material does not have it either. Material
+        // files keep flags of older versions of a shader (`%NORMAL_MAP` on a
+        // `HumanSkin_V2` material). The runtime flags below come from the
+        // binding table, so an unknown one there is an error of the table.
+        let (want, dropped) = genmask.mask_for(flags);
+        // Only the flags that the source tests: a material can name a flag that no
+        // cached shader has and that changes nothing (see `tested_flags`).
+        let want = want & self.tested(family);
         let runtime_flags =
             self.masks.family(RUNTIME_FLAGS).ok_or_else(|| format!("no flag file {RUNTIME_FLAGS}"))?;
         let (want_rt, unknown) = runtime_flags.mask_for(runtime);
@@ -188,13 +247,18 @@ impl ShaderSource {
         if let Some(known) = self.compiled.borrow().get(&key) {
             return known.clone();
         }
+        if !dropped.is_empty() {
+            // Logged once per shader: a renamed flag of a new game build
+            // would otherwise select another variant with no sign.
+            log::warn!("{family} {entry}: material flags with no bit, left out: {}", dropped.join(", "));
+        }
         let read = || {
             let perms = self.pak.permutations();
-            let key = cache_key_flags(perms.iter(), family, entry, want);
+            let key = cache_key_flags(perms.iter(), family, want);
             let perm = best_permutation(perms.iter(), family, entry, key, want_rt)
                 .ok_or_else(|| format!("the shader cache has no {entry}"))?;
             if perm.masks.gl.unwrap_or(0) != key {
-                return Err(format!("the shader cache has no {entry} with the flags of the material"));
+                return Err(no_entry_reason(self.pak.permutations().iter(), family, entry, want));
             }
             let spirv = self.pak.read_spirv(perm).map_err(|e| format!("{}: {e}", perm.path))?;
             let hash = Sha256::digest(&spirv).iter().map(|b| format!("{b:02x}")).collect();
@@ -206,25 +270,33 @@ impl ShaderSource {
         result
     }
 
+    fn tested(&self, family: &str) -> u64 {
+        *self
+            .tested
+            .borrow_mut()
+            .entry(family.to_owned())
+            .or_insert_with(|| tested_flags(self.pak.permutations().iter(), family))
+    }
+
     fn vertex_shaders(&self, family: &str) -> Result<Rc<VertexShaders>, String> {
         if let Some(known) = self.vertex.borrow().get(family) {
             return known.clone();
         }
         let read = || {
-            let (mut shaders, mut pixel_rt, mut entry_rt) = (Vec::new(), 0, HashMap::new());
+            let (mut shaders, mut pixel_rt) = (Vec::new(), 0);
             for perm in self.pak.family(family) {
                 let rt = perm.masks.rt.unwrap_or(0);
                 match perm.stage {
                     Stage::Pixel => pixel_rt |= rt,
                     Stage::Vertex => {
-                        *entry_rt.entry(perm.entry.clone()).or_default() |= rt;
                         let reflection = self.pak.reflect(perm).map_err(|e| format!("{}: {e}", perm.path))?;
                         shaders.push((perm.clone(), reflection));
                     }
                     _ => {}
                 }
             }
-            Ok(Rc::new(VertexShaders { shaders, pixel_rt, entry_rt }))
+            let flags = VertexFlags::new(shaders.iter().map(|(perm, _)| perm));
+            Ok(Rc::new(VertexShaders { shaders, pixel_rt, flags }))
         };
         let result = read();
         self.vertex.borrow_mut().insert(family.to_owned(), result.clone());
@@ -250,27 +322,15 @@ impl ShaderSource {
 
     /// What each input scalar of the pixel shader `pixel` of `family` is, by
     /// leaf name. The vertex shaders that can feed it are those of the
-    /// family that give each of its inputs (same location and type), with
-    /// the same value of each runtime flag that both stages know, and with
-    /// the generation flags of the material ([`vertex_flags_fit`]). The pair
-    /// is not unique, so all of them must agree.
+    /// family that were compiled from the same material flags
+    /// ([`VertexFlags::feeds`]) and give each of its inputs (same location
+    /// and type). The pair is not unique, so all of them must agree.
     pub(crate) fn pixel_inputs(&self, family: &str, pixel: &Compiled) -> Result<BTreeMap<String, Component>, String> {
         let vertex = self.vertex_shaders(family)?;
         let consumer = reflect(&pixel.spirv).map_err(|e| e.to_string())?;
-        let linked: Vec<&Permutation> = vertex
-            .shaders
-            .iter()
-            .filter(|(perm, reflection)| {
-                let known = vertex.entry_rt.get(&perm.entry).copied().unwrap_or(0);
-                same_runtime_flags(perm.masks.rt.unwrap_or(0), known, pixel.rt, vertex.pixel_rt)
-                    && reflection.feeds(&consumer)
-            })
-            .map(|(perm, _)| perm)
-            .collect();
-        let gls: Vec<u64> = linked.iter().map(|perm| perm.masks.gl.unwrap_or(0)).collect();
         let mut layouts = Vec::new();
-        for perm in linked {
-            if vertex_flags_fit(perm.masks.gl.unwrap_or(0), pixel.gl, &gls) {
+        for (perm, reflection) in &vertex.shaders {
+            if vertex.flags.feeds(perm, pixel.gl, pixel.rt, vertex.pixel_rt) && reflection.feeds(&consumer) {
                 layouts.extend(self.layout(perm)?);
             }
         }

@@ -37,6 +37,7 @@ from .constants import (
     PROP_LIGHT_SEMANTIC_KIND,
     PROP_LIGHT_STATES_JSON,
     MATERIAL_BUILT_HAND_PORT,
+    MATERIAL_BUILT_TRANSLATED,
     PROP_MATERIAL_IDENTITY,
     PROP_MATERIAL_SIDECAR,
     PROP_MATERIAL_SOURCE,
@@ -1614,7 +1615,10 @@ def apply_shared_glow_to_package_root(package_root: bpy.types.Object, strength: 
             node_tree = getattr(material, "node_tree", None)
             if node_tree is None:
                 continue
-            base_strength = _submaterial_authored_glow(submaterial)
+            glow = _submaterial_authored_glow(submaterial) + strength
+            # A translated graph's input is the shader's linear glow (docs/decomposed-export-contract.md).
+            if material.get(PROP_MATERIAL_SOURCE) == MATERIAL_BUILT_TRANSLATED:
+                glow = 400.0 * glow * glow
             material_changed = False
             for node in getattr(node_tree, "nodes", []):
                 if getattr(node, "bl_idname", "") != "ShaderNodeGroup":
@@ -1622,7 +1626,7 @@ def apply_shared_glow_to_package_root(package_root: bpy.types.Object, strength: 
                 strength_input = getattr(node, "inputs", {}).get("Emission Strength")
                 if strength_input is None:
                     continue
-                strength_input.default_value = base_strength + strength
+                strength_input.default_value = glow
                 material_changed = True
             if material_changed:
                 updated += 1

@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 
 use starbreaker_shadergraph::binding::{Blend, LayerValues, MaterialValues, MeshSource, Table, TableBinding, tables};
 use starbreaker_shadergraph::graph::{Graph, Kind, ScalarOp};
+use starbreaker_shadergraph::module::size_name;
 use starbreaker_shadergraph::variant::{Binding, LiveClass, Unpack, specialize};
 use starbreaker_shadergraph::{MeshAttribute, PalettePart};
 
@@ -250,16 +251,24 @@ fn a_table_with_a_defect_is_refused() {
 #[test]
 fn the_shipped_tables_parse() {
     let all = tables().expect("the shipped tables parse");
-    assert!(all.iter().any(|t| t.family == "HardSurface"));
+    for family in ["HardSurface", "Illum", "MeshDecal", "LayerBlend_V2", "HumanSkin_V2", "Eye", "HairPBR"] {
+        assert!(all.iter().any(|t| t.family == family), "{family}");
+    }
+    // The layers of both families are the same struct of the shader includes.
+    let hard_surface = all.iter().find(|t| t.family == "HardSurface").unwrap();
+    let layer_blend = all.iter().find(|t| t.family == "LayerBlend_V2").expect("a table for LayerBlend_V2");
+    assert_eq!(layer_blend.layer_words, hard_surface.layer_words);
     for t in &all {
         match &t.gbuffer_entry {
-            Some(entry) => assert!(!entry.is_empty() && !t.layer_words.is_empty() && t.forward.is_empty(), "{}", t.family),
+            Some(entry) => assert!(!entry.is_empty() && !t.lighting_models.is_empty() && t.forward.is_empty(), "{}", t.family),
             None => assert!(!t.forward.is_empty(), "{}", t.family),
         }
     }
     for family in ["Hologram", "HologramCIG", "UIPlane", "UIMesh"] {
         assert!(all.iter().any(|t| t.family == family && !t.forward.is_empty()), "{family}");
     }
+    // Only a family with layers has layer words (the character families have none).
+    assert!(!hard_surface.layer_words.is_empty());
 }
 
 /// The demo table with forward passes in place of the G-buffer entry.
@@ -295,8 +304,10 @@ fn a_material_takes_the_first_forward_pass_whose_flag_it_has() {
 /// `rgb * a` with `ONE, ONE`. Together: `a * rgb + (1 - a) * behind`, the
 /// alpha blend of `UIMeshPS`, which returns `(rgb, a)` of the same function.
 /// With `SINGLE_PASS_ADDITIVE_BLENDING` only the additive pass is drawn.
+/// This test checks only the pass that the table selects; the equality of
+/// the two passes and `UIMeshPS` is the reasoning above, not a test.
 #[test]
-fn the_two_passes_of_uimesh_are_one_alpha_blended_pass() {
+fn uimesh_selects_the_alpha_blended_pass_unless_the_material_is_single_pass_additive() {
     let all = tables().expect("the shipped tables parse");
     let ui = all.iter().find(|t| t.family == "UIMesh").expect("the UIMesh table");
     let plain = ui.pass(&["PULSEGRADIENT".to_owned()], false).unwrap();
@@ -398,20 +409,46 @@ fn the_distance_from_the_camera_is_a_mesh_source_that_stays_a_leaf() {
     assert_eq!(b.value(Kind::F, "in.TEXCOORD9"), None);
 }
 
+/// A shader can read the size of a texture (the aspect of a height map for
+/// parallax). It is the size of the material's file, at detail level 0.
+#[test]
+fn the_size_of_a_texture_comes_from_its_file() {
+    let table = demo();
+    let mut m = material();
+    m.texture_sizes = BTreeMap::from([("heightMap".to_owned(), (512, 256))]);
+    let b = TableBinding::new(&table, &m);
+    assert_eq!(b.value(Kind::I, &size_name("heightMap", 0)), Some(512));
+    assert_eq!(b.value(Kind::I, &size_name("heightMap", 1)), Some(256));
+    // A 2-D texture has no third component, and a texture with no file has no size.
+    assert_eq!(b.value(Kind::I, &size_name("heightMap", 2)), None);
+    assert_eq!(b.value(Kind::I, &size_name("diffuse", 0)), None);
+}
+
 /// The game fills some shader values from attributes of the material itself.
 #[test]
 fn a_material_attribute_fills_its_leaf() {
     let rules = r#""material_attributes": {
-    "MAT.Emit.y": {"attribute": "Emissive.1"},
-    "MAT.Emit.w": {"attribute": "Glow", "encode": "linear_glow", "input": "Emission Strength", "controlled_with": "Emissive"}
+    "MAT.Emit.y": {"attribute": "Emissive.1", "absent": {"value": 0.0, "assumed": "assumed: a test"}},
+    "MAT.Emit.w": {"attribute": "Glow", "encode": "linear_glow", "input": "Emission Strength", "controlled_with": "Emissive",
+                   "absent": {"value": 0.0, "assumed": "assumed: a test"}},
+    "MAT.Spec.w": {"attribute": "Shininess", "divide": 255.0},
+    "MAT.Dif.w": {"attribute": "Opacity", "absent": {"value": 1.0, "assumed": "assumed: a test"}}
   },
   "instance_floats": {"#;
     let table = Table::parse(&DEMO.replace(r#""instance_floats": {"#, rules)).expect("the table parses");
     let mut m = material();
-    m.attributes = BTreeMap::from([("Emissive".to_owned(), vec![0.0, 0.5, 1.0]), ("Glow".to_owned(), vec![0.5])]);
+    m.attributes = BTreeMap::from([
+        ("Emissive".to_owned(), vec![0.0, 0.5, 1.0]),
+        ("Glow".to_owned(), vec![0.5]),
+        ("Shininess".to_owned(), vec![51.0]),
+        ("Opacity".to_owned(), vec![0.25]),
+    ]);
     {
         let b = TableBinding::new(&table, &m);
         assert_eq!(b.value(Kind::F, "MAT.Emit.y").map(f32::from_bits), Some(0.5));
+        // A value from 0 to 255 in the material file is 0 to 1 in the shader.
+        assert_eq!(b.value(Kind::F, "MAT.Spec.w").map(f32::from_bits), Some(0.2));
+        assert_eq!(b.value(Kind::F, "MAT.Dif.w").map(f32::from_bits), Some(0.25));
         // The glow of the material as a linear strength: 400 * 0.5 * 0.5.
         assert_eq!(b.value(Kind::F, "MAT.Emit.w").map(f32::from_bits), Some(100.0));
         // The add-on controls the input of a material with an emissive colour: it is never folded.
@@ -421,12 +458,52 @@ fn a_material_attribute_fills_its_leaf() {
         let live = b.live("MAT.Emit.y", None, Unpack::Float).unwrap();
         assert_eq!((live.name.as_str(), live.component, live.foldable), ("Emit", Some(1), true));
     }
-    // No emissive colour: the input is folded when it is 0. No attribute: the value is 0.
+    // No emissive colour: the input is folded when it is 0. No attribute: the
+    // value of the rule for an absent attribute.
     m.attributes = BTreeMap::new();
     let b = TableBinding::new(&table, &m);
     assert!(b.live("MAT.Emit.w", None, Unpack::Float).unwrap().foldable);
     assert_eq!(b.value(Kind::F, "MAT.Emit.w").map(f32::from_bits), Some(0.0));
     assert_eq!(b.value(Kind::F, "MAT.Emit.y").map(f32::from_bits), Some(0.0));
+    assert_eq!(b.value(Kind::F, "MAT.Dif.w").map(f32::from_bits), Some(1.0));
+    // A rule with no such value: the leaf has no value, so the material has no
+    // graph and the report names the leaf. Nothing is invented.
+    assert_eq!(b.value(Kind::F, "MAT.Spec.w"), None);
+    // The value for an absent attribute is assumed, so its note says so.
+    let bad = rules.replace(r#""assumed": "assumed: a test"}},"#, r#""assumed": "a test"}},"#);
+    assert!(Table::parse(&DEMO.replace(r#""instance_floats": {"#, &bad)).unwrap_err().contains("assumed"));
+}
+
+/// A material file can leave out each attribute. Each shipped table then
+/// gives the value that the export reads for it (`starbreaker-3d` `mtl.rs`
+/// and the tiling of a slot with no `TexMod`), so such a material keeps its
+/// graph. Before the `absent` field, the binding used 0 for every attribute.
+#[test]
+fn each_shipped_table_gives_the_export_value_for_an_absent_attribute() {
+    let export_value = |attribute: &str| -> f32 {
+        let base = attribute.split('.').next().unwrap();
+        match base {
+            "Diffuse" | "Opacity" => 1.0,
+            "Specular" => 0.04,
+            "Shininess" => 128.0,
+            "Emissive" | "Glow" | "AlphaTest" => 0.0,
+            _ if attribute.contains(".Tiling.") => 1.0,
+            _ => panic!("no export value known for the attribute {attribute}"),
+        }
+    };
+    let empty = MaterialValues::default();
+    for table in tables().expect("the shipped tables parse") {
+        let b = TableBinding::new(&table, &empty);
+        for (leaf, rule) in &table.material_attributes {
+            let got = b.value(Kind::F, leaf).map(f32::from_bits);
+            let raw = export_value(&rule.attribute);
+            let v = match rule.encode {
+                starbreaker_shadergraph::binding::AttributeEncode::Plain => raw,
+                starbreaker_shadergraph::binding::AttributeEncode::LinearGlow => 400.0 * raw * raw,
+            } / rule.divide.unwrap_or(1.0);
+            assert_eq!(got, Some(v), "{}: {leaf} ({})", table.family, rule.attribute);
+        }
+    }
 }
 
 #[test]
@@ -798,4 +875,155 @@ fn a_uniform_with_a_source_rule_is_a_mesh_value() {
     assert!(b.external("VIEW.ray.x"));
     assert_eq!(b.constant("VIEW.ray.x"), None);
     assert_eq!(b.value(Kind::F, "VIEW.ray.x"), None);
+}
+
+#[test]
+fn the_size_of_a_texture_is_a_value_only_when_the_material_has_its_file() {
+    let m = MaterialValues {
+        texture_sizes: BTreeMap::from([("Opacity".to_owned(), (512, 256))]),
+        ..MaterialValues::default()
+    };
+    let table = demo();
+    let b = TableBinding::new(&table, &m);
+    assert_eq!(b.value(Kind::I, "size(Opacity).x"), Some(512));
+    assert_eq!(b.value(Kind::I, "size(Opacity).y"), Some(256));
+    assert_eq!(b.value(Kind::F, "size(Opacity).x"), Some(512.0f32.to_bits()));
+    // No file, no size; a depth or a layer count is not a size of a 2-D file.
+    assert_eq!(b.value(Kind::I, "size(Other).x"), None);
+    assert_eq!(b.value(Kind::I, "size(Opacity).z"), None);
+}
+
+/// A material block with an array of layers, image arrays and words of the
+/// material itself (the layout of a family that blends layers by masks).
+const BLOCK: &str = r#"{
+  "family": "Block",
+  "gbuffer_entry": "BlockPS",
+  "material_block": "MAT.",
+  "stage_input_prefix": "in.",
+  "view_prefixes": [],
+  "layer_array": "layers",
+  "layer_names": ["Base", "Wear"],
+  "layer_words": {
+    "Flags": [{"name": "Index", "shift": 0, "width": 2, "encode": "uint", "factors": ["layer.Index"]}]
+  },
+  "material_words": {
+    "pair_flags": [
+      {"name": "Pair", "shift": 16, "width": 16, "encode": "half", "factors": ["param.Blend"]},
+      {"name": "Linked", "shift": 0, "width": 1, "encode": "nonzero", "constant": {"value": 0, "assumed": "assumed: invented for the test"}},
+      {"name": "Rotate", "shift": 1, "width": 1, "encode": "nonzero", "factors": ["param.UseMask"]},
+      {"name": "Glow", "shift": 2, "width": 1, "encode": "nonzero", "factors": ["material.Glow"]},
+      {"name": "Decal", "shift": 3, "width": 1, "encode": "nonzero", "factors": ["virtual.$Decal"]}
+    ],
+    "strength_flags": [
+      {"name": "Strength", "shift": 16, "width": 16, "encode": "half", "factors": ["param.Strength"], "if_missing": {"value": 0, "assumed": "assumed: invented for the test"}},
+      {"name": "Rotate", "shift": 1, "width": 1, "encode": "nonzero", "factors": ["param.UseMask"]}
+    ]
+  },
+  "parameter_names": {"strength": "Blend"},
+  "texture_ids": {"ids.x": "Base", "ids.y": "Wear"},
+  "texture_arrays": {"diffArray": "Diffuse"},
+  "palette": {"entries_prefix": "PAL[*].Entries[", "words": {}},
+  "instance_words": {},
+  "instance_floats": {},
+  "instance_textures": {},
+  "layer_textures": {"Diffuse": {"slot": "TexSlot1"}},
+  "material_textures": {},
+  "engine_textures": {},
+  "clamp_samplers": [],
+  "lighting_models": {"0": "standard"}
+}"#;
+
+fn block_material() -> MaterialValues {
+    let layer = |index: f32| LayerValues { sources: BTreeMap::from([("layer.Index".to_owned(), vec![index])]) };
+    MaterialValues {
+        params: BTreeMap::from([("Blend".to_owned(), vec![0.5]), ("UseMask".to_owned(), vec![1.0])]),
+        layers: BTreeMap::from([("Base".to_owned(), layer(1.0)), ("Wear".to_owned(), layer(3.0))]),
+        ..MaterialValues::default()
+    }
+}
+
+#[test]
+fn an_element_of_the_layer_array_is_the_layer_of_that_name() {
+    let table = Table::parse(BLOCK).unwrap();
+    let m = block_material();
+    let b = TableBinding::new(&table, &m);
+    assert_eq!(b.value(Kind::I, "MAT.layers[0].Flags"), Some(1));
+    assert_eq!(b.value(Kind::I, "MAT.layers[1].Flags"), Some(3));
+    assert_eq!(b.value(Kind::I, "MAT.layers[2].Flags"), None);
+    let index = b.live("MAT.layers[1].Flags", Some((0, 2)), Unpack::Integer).unwrap();
+    assert_eq!(index.name, "Wear Index");
+}
+
+#[test]
+fn a_word_of_the_material_is_packed_from_its_parameters_and_attributes() {
+    let table = Table::parse(BLOCK).unwrap();
+    let mut m = block_material();
+    // half(0.5) = 0x3800; "Rotate" is set; no Glow attribute is 0; no virtual input.
+    assert_eq!(TableBinding::new(&table, &m).value(Kind::I, "MAT.pair_flags"), Some(0x3800_0002));
+    m.attributes.insert("Glow".to_owned(), vec![0.25]);
+    m.virtual_inputs.insert("$decal".to_owned());
+    let b = TableBinding::new(&table, &m);
+    assert_eq!(b.value(Kind::I, "MAT.pair_flags"), Some(0x3800_000E));
+    // A float member that holds the word: the word as a float number.
+    assert_eq!(b.value(Kind::F, "MAT.pair_flags"), Some((0x3800_000E_u32 as f32).to_bits()));
+    assert!(b.packed_float("MAT.pair_flags"));
+    assert!(!b.packed_float("MAT.strength"));
+    let pair = b.live("MAT.pair_flags", Some((16, 16)), Unpack::Half).unwrap();
+    assert_eq!((pair.name.as_str(), pair.class, pair.foldable), ("Pair", LiveClass::PackedField, true));
+    assert!(b.live("MAT.pair_flags", Some((4, 4)), Unpack::Integer).is_err());
+    // A parameter without a value: the word has none.
+    m.params.remove("Blend");
+    assert_eq!(TableBinding::new(&table, &m).value(Kind::I, "MAT.pair_flags"), None);
+}
+
+#[test]
+fn a_member_with_another_name_reads_its_parameter() {
+    let table = Table::parse(BLOCK).unwrap();
+    let m = block_material();
+    let b = TableBinding::new(&table, &m);
+    assert_eq!(b.value(Kind::F, "MAT.strength"), Some(0.5f32.to_bits()));
+    assert_eq!(b.live("MAT.strength", None, Unpack::Float).unwrap().name, "Blend");
+}
+
+#[test]
+fn the_index_of_an_image_array_selects_the_image_of_a_layer() {
+    let table = Table::parse(BLOCK).unwrap();
+    let m = block_material();
+    let b = TableBinding::new(&table, &m);
+    // Each byte of the word is the index of the layer in `layer_names`.
+    assert_eq!(b.value(Kind::I, "MAT.ids.x"), Some(0));
+    assert_eq!(b.value(Kind::I, "MAT.ids.y"), Some(0x0101_0101));
+    assert!(b.structural("MAT.ids.y"));
+    assert!(!b.structural("MAT.pair_flags"));
+    assert_eq!(b.array_image("diffArray", 1).as_deref(), Some("Wear_Diffuse"));
+    assert_eq!(b.array_image("diffArray", 2), None);
+    assert_eq!(b.array_image("other", 0), None);
+}
+
+#[test]
+fn a_table_with_a_defect_in_its_block_rules_is_refused() {
+    let unknown_layer = BLOCK.replace(r#""ids.y": "Wear""#, r#""ids.y": "Top""#);
+    assert!(Table::parse(&unknown_layer).unwrap_err().contains("Top"));
+    let unknown_texture = BLOCK.replace(r#""diffArray": "Diffuse""#, r#""diffArray": "Normal""#);
+    assert!(Table::parse(&unknown_texture).unwrap_err().contains("Normal"));
+    let no_note = BLOCK.replace("assumed: invented for the test", "invented");
+    assert!(Table::parse(&no_note).unwrap_err().contains("assumed"));
+    let both = BLOCK.replace(r#""constant": {"value": 0"#, r#""factors": ["param.Blend"], "constant": {"value": 0"#);
+    assert!(Table::parse(&both).is_err());
+    let overlap = BLOCK.replace(r#""name": "Rotate", "shift": 1"#, r#""name": "Rotate", "shift": 0"#);
+    assert!(Table::parse(&overlap).unwrap_err().contains("overlap"));
+}
+
+#[test]
+fn a_field_with_a_value_for_a_missing_source_keeps_its_word() {
+    let table = Table::parse(BLOCK).unwrap();
+    let mut m = block_material();
+    assert_eq!(TableBinding::new(&table, &m).value(Kind::I, "MAT.strength_flags"), Some(0x0000_0002));
+    m.params.insert("Strength".to_owned(), vec![1.0]);
+    assert_eq!(TableBinding::new(&table, &m).value(Kind::I, "MAT.strength_flags"), Some(0x3C00_0002));
+    // The other fields still need their sources.
+    m.params.remove("UseMask");
+    assert_eq!(TableBinding::new(&table, &m).value(Kind::I, "MAT.strength_flags"), None);
+    let no_note = BLOCK.replace(r#""if_missing": {"value": 0, "assumed": "assumed: invented for the test"}"#, r#""if_missing": {"value": 0, "assumed": "x"}"#);
+    assert!(Table::parse(&no_note).unwrap_err().contains("assumed"));
 }

@@ -41,10 +41,13 @@ WITHOUT_PARALLAX_FIELD = "without_parallax"
 #: Directory of the graph files, relative to the export root.
 GRAPH_DIR = "Data/ShaderGraphs"
 #: Lighting types that have an ``SB To Principled`` group.
-SUPPORTED_LIGHTING_TYPES = ("standard", "unlit")
+SUPPORTED_LIGHTING_TYPES = ("standard", "skin", "eye", "hair", "unlit")
 #: Surface values that a lighting type cannot work without. The others have a
 #: neutral value: no emission, opaque, not discarded.
-REQUIRED_OUTPUTS = {"standard": ("albedo", "normal", "smoothness", "reflectance"), "unlit": ("emission",)}
+REQUIRED_OUTPUTS = {
+    **{lighting_type: ("albedo", "normal", "smoothness", "reflectance") for lighting_type in ("standard", "skin", "eye", "hair")},
+    "unlit": ("emission",),
+}
 #: Palette buffer entry -> channel of the add-on's palette group.
 PALETTE_ENTRY_CHANNELS = {1: "primary", 2: "secondary", 3: "tertiary"}
 #: Palette buffer entry -> the stencil channel of its decal colour (part ``decal``).
@@ -56,13 +59,16 @@ UV_ATTRIBUTES = ("uv", "uv2")
 #: the shaded point (a float, in metres), the depth of the point along the
 #: camera axis (a float, in metres), the vector from the point to the camera in
 #: the tangent frame (a vector: dot products with the tangent, the bitangent and
-#: the normal), and the place in the image before the divide by the depth (a
-#: vector: after the divide 0..1 from the left edge, 0..1 from the top edge; 0).
+#: the normal), the place in the image before the divide by the depth (a
+#: vector: after the divide 0..1 from the left edge, 0..1 from the top edge; 0),
+#: and a random number from 0 to 1 for each render sample (a float: the value of
+#: a dither texture of the game).
 VIEW_DISTANCE = "view_distance"
 VIEW_DEPTH = "view_depth"
 VIEW_TANGENT = "view_tangent"
 SCREEN_POSITION = "screen_position"
-VIEW_INPUTS = {VIEW_DISTANCE: FLOAT, VIEW_DEPTH: FLOAT, VIEW_TANGENT: VECTOR, SCREEN_POSITION: VECTOR}
+VIEW_DITHER = "view_dither"
+VIEW_INPUTS = {VIEW_DISTANCE: FLOAT, VIEW_DEPTH: FLOAT, VIEW_TANGENT: VECTOR, SCREEN_POSITION: VECTOR, VIEW_DITHER: FLOAT}
 
 
 class TranslationRefused(Exception):

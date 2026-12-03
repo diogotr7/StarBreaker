@@ -21,6 +21,9 @@ pub(crate) struct DdsInfo {
     pub srgb: bool,
     /// A two-channel image with signed values.
     pub signed: bool,
+    /// Width and height in texels of level 0: the size that the game binds
+    /// when the texture is fully streamed.
+    pub size: (u32, u32),
 }
 
 /// The textures of one material.
@@ -33,6 +36,9 @@ pub(crate) struct MaterialTextures {
     /// Textures with no file, for which the table has the channels. Each
     /// is an assumed value ([`starbreaker_shadergraph::binding::Absent`]).
     pub constants: BTreeMap<String, [f32; 4]>,
+    /// Shader texture name to the size of level 0 of its file, for each
+    /// texture that has a file.
+    pub sizes: BTreeMap<String, (u32, u32)>,
 }
 
 /// The value in place of a path for the render target of the object (the
@@ -41,6 +47,12 @@ pub(crate) struct MaterialTextures {
 pub(crate) const RENDER_TO_TEXTURE: &str = "$RenderToTexture";
 
 const IMAGE: [Channel; 4] = [Channel::Color(0), Channel::Color(1), Channel::Color(2), Channel::Alpha];
+
+/// The virtual file of a slot whose image is the decal texture of the
+/// object's tint palette. The record is for all objects that use the
+/// material file, so its path is this name, and the add-on replaces it with
+/// the palette's decal texture (`docs/shader-graph-contract.md`).
+pub(crate) const PALETTE_DECAL_TEXTURE: &str = "$TintPaletteDecal";
 
 fn resolve(
     out: &mut MaterialTextures,
@@ -68,6 +80,28 @@ fn resolve(
         };
         out.inputs.insert(name.clone(), input);
         out.paths.insert(name, RENDER_TO_TEXTURE.to_owned());
+        return;
+    }
+    let palette_decal = !rule.attached
+        && slots.into_iter().flatten().any(|slot| {
+            text(slot, "slot").is_some_and(|s| s.eq_ignore_ascii_case(&rule.slot))
+                && text(slot, "source_path").is_some_and(|s| s.eq_ignore_ascii_case(PALETTE_DECAL_TEXTURE))
+        });
+    if palette_decal {
+        // The palette decal textures are one-channel stencil masks with
+        // linear values (R8_UNORM); the encoding is fixed, as the image
+        // differs between objects.
+        let input = TextureInput {
+            name: name.clone(),
+            class: InputClass::Texture,
+            encoding: Encoding::Linear,
+            channels: IMAGE,
+            margin: [0.0, 0.0],
+            volume: None,
+            layer: layer.map(str::to_owned),
+        };
+        out.inputs.insert(name.clone(), input);
+        out.paths.insert(name, PALETTE_DECAL_TEXTURE.to_owned());
         return;
     }
     let file = slots.into_iter().flatten().find_map(|slot| {
@@ -110,6 +144,7 @@ fn resolve(
     let input =
         TextureInput { name: name.clone(), class: InputClass::Texture, encoding, channels, margin: [0.0, 0.0], volume: None, layer };
     out.inputs.insert(name.clone(), input);
+    out.sizes.insert(name.clone(), info.size);
     out.paths.insert(name, path);
 }
 

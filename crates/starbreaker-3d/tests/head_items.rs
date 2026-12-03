@@ -284,3 +284,57 @@ fn animated_packages_carry_actions() {
     assert!(!has(&blend(&export, "scene.blend"), b"ACexpression\0"), "the face clip joined the body clip");
     assert!(has(&blend(&export, "_head_LOD0.blend"), b"ACchar_customizer_stand_idle_01_shapes\0"));
 }
+
+/// The character customizer adds the makeup and tattoo variant's flags to
+/// the head and body skin (`customizableMaterials` in DataCore).
+#[test]
+fn customizer_adds_the_advanced_skin_flags_to_the_head() {
+    use starbreaker_3d::character::customization::{customizable_materials, port_material_slot};
+    let Some(p4k) = p4k() else { return };
+    let dcb = p4k.read_file(r"Data\Game2.dcb").or_else(|_| p4k.read_file(r"Data\Game.dcb")).unwrap();
+    let db = Database::from_bytes(&dcb).unwrap();
+    let editable = customizable_materials(&db);
+    let head = editable.get(&port_material_slot("head_itemport")).expect("head is customizable");
+    assert_eq!(head.submaterials, vec![0]);
+    assert!(head.additional_flags.contains("%CUSTOMISATION_ADVANCED"), "{}", head.additional_flags);
+}
+
+/// The CHF overrides of the body slot (`BodyMaterial`: the skin tone) are
+/// merged into the body material, as for the head: the body sidecar has the
+/// customizer's flags and the CHF colour as `FinalSkinTone`, under the
+/// character's own path, which the body's customization entry names.
+#[test]
+fn chf_body_overrides_are_merged_into_the_body_material() {
+    use starbreaker_3d::character::clips::CharacterAnimation;
+    let Some(p4k) = p4k() else { return };
+    let dcb = p4k.read_file(r"Data\Game2.dcb").or_else(|_| p4k.read_file(r"Data\Game.dcb")).unwrap();
+    let db = Database::from_bytes(&dcb).unwrap();
+    let export = package(&p4k, &db, "femininedefault", &CharacterAnimation::default());
+    let file = |path: &str| {
+        let path = path.to_lowercase();
+        export.files.iter().find(|f| f.relative_path.to_lowercase() == path).map(|f| &f.bytes)
+    };
+    let scene = export.files.iter().find(|f| f.relative_path.ends_with("/scene.json")).expect("scene.json");
+    let scene: serde_json::Value = serde_json::from_slice(&scene.bytes).unwrap();
+    let customization = scene["root_entity"]["character"]["customization"].as_array().unwrap();
+    let body = customization.iter().find(|m| m["name"] == "BodyMaterial").expect("BodyMaterial");
+    let own = body["mtl_path"].as_str().expect("body mtl_path");
+    assert!(own.starts_with("Characters/femininedefault/"), "the body material is the character's own: {own}");
+    assert_eq!(body["applies_to"]["mtl_path"].as_str(), Some(own));
+    let sidecar_path = scene["children"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|c| c["material_sidecar"].as_str())
+        .find(|s| s.to_lowercase().contains("characters/femininedefault/") && s.to_lowercase().contains("body"))
+        .expect("body sidecar under the character's path");
+    let sidecar: serde_json::Value = serde_json::from_slice(file(sidecar_path).expect("body sidecar file")).unwrap();
+    let names: Vec<&str> = body["submaterials"].as_array().unwrap().iter().filter_map(|s| s["name"].as_str()).collect();
+    assert!(!names.is_empty());
+    for name in names {
+        let sub = sidecar["submaterials"].as_array().unwrap().iter().find(|s| s.to_string().contains(&format!("\"{name}\"")));
+        let sub = sub.unwrap_or_else(|| panic!("no body submaterial {name}")).to_string();
+        assert!(sub.contains("%MELANIN_CONTROLS"), "{name} lacks the customizer flags");
+        assert!(sub.contains("FinalSkinTone"), "{name} lacks the CHF skin tone");
+    }
+}

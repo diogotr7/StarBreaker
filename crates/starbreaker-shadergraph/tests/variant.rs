@@ -18,6 +18,15 @@ struct Table {
     words: BTreeMap<&'static str, u32>,
     floats: BTreeMap<&'static str, f32>,
     textures: BTreeMap<&'static str, [f32; 4]>,
+    derivative: Option<f32>,
+    /// (leaf, x axis) to the input that is its screen derivative.
+    derivative_inputs: BTreeMap<(&'static str, bool), &'static str>,
+    /// Leaves whose fields are an index into an image array.
+    indices: Vec<&'static str>,
+    /// Image array and index to the image of that element.
+    arrays: BTreeMap<(&'static str, u32), &'static str>,
+    /// Float members that hold a packed word.
+    packed: Vec<&'static str>,
 }
 
 impl Binding for Table {
@@ -58,6 +67,32 @@ impl Binding for Table {
 
     fn constant_texture(&self, image: &str) -> Option<[f32; 4]> {
         self.textures.get(image).copied()
+    }
+
+    fn derivative(&self) -> Option<f32> {
+        self.derivative
+    }
+
+    fn derivative_input(&self, which: starbreaker_shadergraph::graph::Deriv, leaf: &str) -> Option<String> {
+        use starbreaker_shadergraph::graph::Deriv;
+        let x = match which {
+            Deriv::Dx => true,
+            Deriv::Dy => false,
+            Deriv::Width => return None,
+        };
+        self.derivative_inputs.get(&(leaf, x)).map(|s| (*s).to_owned())
+    }
+
+    fn structural(&self, leaf: &str) -> bool {
+        self.indices.contains(&leaf)
+    }
+
+    fn packed_float(&self, leaf: &str) -> bool {
+        self.packed.contains(&leaf)
+    }
+
+    fn array_image(&self, image: &str, index: u32) -> Option<String> {
+        self.arrays.iter().find(|((a, i), _)| *a == image && *i == index).map(|(_, name)| (*name).to_owned())
     }
 }
 
@@ -335,4 +370,146 @@ fn an_input_without_a_value_is_refused_only_if_it_is_still_read() {
     t.floats.insert("mat.scale", 2.0);
     let err = specialize(&g, &[out], &t).unwrap_err();
     assert_eq!(err, Error::Unsupported("input without a value: mat.word".into()));
+}
+
+/// Blender has no screen derivative. A family whose table assumes a value
+/// for each one gets a constant in its place; with no such value the
+/// derivative stays (and the tidy pass refuses it).
+#[test]
+fn a_screen_derivative_is_the_assumed_value_of_the_table() {
+    use starbreaker_shadergraph::graph::Deriv;
+    let mut g = Graph::new();
+    let u = g.leaf(Kind::F, "mesh.u");
+    let (dx, dy) = (g.deriv(Deriv::Dx, u), g.deriv(Deriv::Dy, u));
+    let ratio = g.op(ScalarOp::Div, &[dx, dy]);
+    let a = g.leaf(Kind::F, "mat.a");
+    let out = g.op(ScalarOp::Mul, &[ratio, a]);
+    let mut t = Table::default();
+    t.floats.insert("mat.a", 0.25);
+    let kept = specialize(&g, &[out], &t).unwrap();
+    assert!(kept.graph.live(&kept.roots).iter().any(|&n| matches!(kept.graph.node(n).op, Op::Deriv(_))));
+    t.derivative = Some(1.0);
+    let assumed = specialize(&g, &[out], &t).unwrap();
+    assert!(!assumed.graph.live(&assumed.roots).iter().any(|&n| matches!(assumed.graph.node(n).op, Op::Deriv(_))));
+    assert_eq!(run(&assumed), [0.25]);
+}
+
+/// The screen derivatives of a position input are the tangent frame of the
+/// surface when the binding names an input for them, so that
+/// `cross(ddy(p), ddx(p))` is not a zero vector. Each is that input times the
+/// assumed value; a derivative with no input keeps the assumed value.
+#[test]
+fn a_screen_derivative_of_an_input_with_a_frame_is_that_input_times_the_assumed_value() {
+    use starbreaker_shadergraph::graph::Deriv;
+    let mut g = Graph::new();
+    let p = g.leaf(Kind::F, "mesh.p");
+    let (dx, dy) = (g.deriv(Deriv::Dx, p), g.deriv(Deriv::Dy, p));
+    let width = g.deriv(Deriv::Width, p);
+    let sum = g.op(ScalarOp::Add, &[dx, dy]);
+    let out = g.op(ScalarOp::Add, &[sum, width]);
+    let mut t = Table { derivative: Some(2.0), ..Table::default() };
+    t.derivative_inputs.insert(("mesh.p", true), "mesh.t");
+    t.derivative_inputs.insert(("mesh.p", false), "mesh.b");
+    let v = specialize(&g, &[out], &t).unwrap();
+    let found = leaves(&v);
+    assert!(found.contains(&"mesh.t".to_owned()) && found.contains(&"mesh.b".to_owned()), "{found:?}");
+    assert!(!v.graph.live(&v.roots).iter().any(|&n| matches!(v.graph.node(n).op, Op::Deriv(_))));
+    // Each mesh leaf is 0.5: 0.5 * 2 + 0.5 * 2 + 2.
+    assert_eq!(run(&v), [4.0]);
+}
+
+/// `arr[u, v, (ids >> 8) & 0xFF].r * a`: the index of the image array is a
+/// constant, and the read becomes a 2-D read of the image of that element.
+#[test]
+fn an_index_into_an_image_array_is_a_constant_and_the_read_is_of_its_image() {
+    let mut g = Graph::new();
+    let (u, v) = (g.leaf(Kind::F, "mesh.uv.x"), g.leaf(Kind::F, "mesh.uv.y"));
+    let ids = g.leaf(Kind::I, "mat.ids");
+    let (eight, mask) = (g.int(8), g.int(0xFF));
+    let id = g.op(ScalarOp::Shr, &[ids, eight]);
+    let id = g.op(ScalarOp::BAnd, &[id, mask]);
+    let layer = g.op(ScalarOp::U2F, &[id]);
+    let read = TexRead { image: "arr".into(), sampler: "wrap".into(), mode: TexMode::Auto, coords: 3 };
+    let tex = g.tex(read, &[u, v, layer], None);
+    let red = g.tex_channel(tex, 0);
+    let a = g.leaf(Kind::F, "mat.a");
+    let out = g.op(ScalarOp::Mul, &[red, a]);
+    let mut t = Table::default();
+    t.floats.insert("mat.a", 0.5);
+    t.words.insert("mat.ids", 0x0303_0303);
+    t.indices.push("mat.ids");
+    t.arrays.insert(("arr", 3), "Wear_Diffuse");
+    let variant = specialize(&g, &[out], &t).unwrap();
+    assert_eq!(variant.structural, BTreeMap::from([("mat.ids[8:8]".to_owned(), 3)]));
+    assert_eq!(leaves(&variant), ["mesh.uv.x", "mesh.uv.y", "live:mat.a"]);
+    let reads: Vec<(String, u8)> = variant
+        .graph
+        .live(&variant.roots)
+        .iter()
+        .filter_map(|&n| match &variant.graph.node(n).op {
+            Op::Tex(read) => Some((read.image.clone(), read.coords)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(reads, [("Wear_Diffuse".to_owned(), 2)]);
+    // A texture that is a constant for the material is found by the image of the element.
+    t.textures.insert("Wear_Diffuse", [1.0, 1.0, 1.0, 1.0]);
+    let constant = specialize(&g, &[out], &t).unwrap();
+    assert_eq!(constant.constant_textures.keys().collect::<Vec<_>>(), ["Wear_Diffuse"]);
+    assert_eq!(run(&constant), [0.5]);
+    // An element with no image is refused by the writer later: the read stays as it is.
+    t.arrays.clear();
+    let kept = specialize(&g, &[out], &t).unwrap();
+    assert!(kept.graph.live(&kept.roots).iter().any(|&n| matches!(&kept.graph.node(n).op, Op::Tex(r) if r.coords == 3)));
+}
+
+/// `half(uint(pair) >> 16)`: a member that the shader declares as a float
+/// and converts to an integer holds a packed word. It is that word.
+#[test]
+fn a_float_member_that_holds_a_packed_word_is_that_word() {
+    let mut g = Graph::new();
+    let pair = g.leaf(Kind::F, "mat.pair");
+    let word = g.op(ScalarOp::F2U, &[pair]);
+    let sixteen = g.int(16);
+    let top = g.op(ScalarOp::Shr, &[word, sixteen]);
+    let high = g.op(ScalarOp::Half, &[top]);
+    let mut t = Table::default();
+    // The half float 1.5 in the high half.
+    t.words.insert("mat.pair", 0x3E00_0000);
+    t.packed.push("mat.pair");
+    let v = specialize(&g, &[high], &t).unwrap();
+    assert_eq!(leaves(&v), ["live:mat.pair[16:16]"]);
+    assert_eq!(run(&v), [1.5]);
+    // Another float that the shader converts to an integer stays as it is.
+    t.packed.clear();
+    t.floats.insert("mat.pair", 2.0);
+    let other = specialize(&g, &[high], &t).unwrap();
+    assert_eq!(leaves(&other), ["live:mat.pair"]);
+}
+
+/// `(word & 8) != 0 ? a : b` with a half float in the high bits: only the
+/// flag bit is a constant, so the materials share the key whatever the half.
+#[test]
+fn a_flag_bit_that_the_shader_masks_is_a_constant_alone() {
+    let mut g = Graph::new();
+    let word = g.leaf(Kind::I, "mat.word");
+    let (eight, zero) = (g.int(8), g.int(0));
+    let flag = g.op(ScalarOp::BAnd, &[word, eight]);
+    let set = g.op(ScalarOp::INe, &[flag, zero]);
+    let (a, b) = (g.leaf(Kind::F, "mat.a"), g.leaf(Kind::F, "mat.b"));
+    let chosen = g.select(set, a, b);
+    let sixteen = g.int(16);
+    let top = g.op(ScalarOp::Shr, &[word, sixteen]);
+    let half = g.op(ScalarOp::Half, &[top]);
+    let out = g.op(ScalarOp::Mul, &[chosen, half]);
+    let mut t = Table::default();
+    t.floats.extend([("mat.a", 0.25), ("mat.b", 0.5)]);
+    t.words.insert("mat.word", 0x3C00_0008);
+    let one = specialize(&g, &[out], &t).unwrap();
+    assert_eq!(one.structural, BTreeMap::from([("mat.word[3:1]".to_owned(), 1)]));
+    assert_eq!(run(&one), [0.25]);
+    t.words.insert("mat.word", 0x4000_000A);
+    let two = specialize(&g, &[out], &t).unwrap();
+    assert_eq!(one.key("spirv"), two.key("spirv"));
+    assert_eq!(run(&two), [0.5]);
 }

@@ -3,7 +3,7 @@
 //!
 //! ```text
 //! cargo run -p starbreaker-3d --example shader_variants -- <Data.p4k> <material file in the p4k> \
-//!     [--list] [--bindings]
+//!     [--list] [--bindings] [--graphs]
 //! ```
 //!
 //! For each submaterial: the variant key, or the reason why it has none.
@@ -13,6 +13,10 @@
 //! `--bindings` prints only what the vertex shaders say the pixel inputs of
 //! each compiled pixel shader are, as JSON: the SHA-256 of the SPIR-V (hex)
 //! to the leaf name of each input to its source.
+//!
+//! `--graphs` makes the graph of each submaterial as the export does (with
+//! the material's own texture slots), and prints its variant key or the
+//! reason why it has none.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
@@ -23,15 +27,16 @@ use starbreaker_p4k::MappedP4k;
 use starbreaker_shadergraph::graph::Op;
 
 fn main() -> Result<(), Box<dyn Error>> {
-    let usage = "usage: shader_variants <Data.p4k> <material file> [--list] [--bindings]";
+    let usage = "usage: shader_variants <Data.p4k> <material file> [--list] [--bindings] [--graphs]";
     let mut args = std::env::args().skip(1);
     let p4k_path = args.next().ok_or(usage)?;
     let mtl_path = args.next().ok_or(usage)?;
-    let (mut list, mut bindings) = (false, false);
+    let (mut list, mut bindings, mut graphs_only) = (false, false, false);
     while let Some(flag) = args.next() {
         match flag.as_str() {
             "--bindings" => bindings = true,
             "--list" => list = true,
+            "--graphs" => graphs_only = true,
             _ => return Err(usage.into()),
         }
     }
@@ -53,11 +58,22 @@ fn main() -> Result<(), Box<dyn Error>> {
         return Ok(());
     }
 
+    if graphs_only {
+        for (index, sub) in mtl.materials.iter().enumerate() {
+            match graphs.material_graph(&p4k, sub) {
+                Ok(graph) => println!("{index:3} {:32} graph {}", sub.name, graph["variant_key"]),
+                Err(why) => println!("{index:3} {:32} refused: {why}", sub.name),
+            }
+        }
+        return Ok(());
+    }
+
     let mut keys: BTreeMap<String, usize> = BTreeMap::new();
     let mut reasons: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut census: BTreeMap<String, usize> = BTreeMap::new();
     for (index, sub) in mtl.materials.iter().enumerate() {
-        let v = match graphs.variant(sub, true, BTreeMap::new()) {
+        let sizes = graphs.material_texture_sizes(&p4k, sub);
+        let v = match graphs.variant(sub, true, BTreeMap::new(), sizes) {
             Ok(v) => v,
             Err(why) => {
                 reasons.entry(why).or_default().push(format!("{index} {}", sub.name));
