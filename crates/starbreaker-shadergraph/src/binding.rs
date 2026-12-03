@@ -29,7 +29,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Deserialize;
 
 use crate::contract::{LightingType, MeshAttribute, PalettePart};
-use crate::graph::Kind;
+use crate::graph::{Deriv, Kind};
 use crate::variant::{Binding, Live, LiveClass, Unpack};
 use crate::vertex::Component;
 
@@ -1160,6 +1160,22 @@ impl Binding for TableBinding<'_> {
 
     fn derivative(&self) -> Option<f32> {
         self.table.screen_derivative.as_ref().map(|rule| rule.value)
+    }
+
+    /// The screen x axis follows the tangent of the surface, the y axis the
+    /// bitangent: the derivatives of the position are the tangent frame
+    /// (one axis for each texture coordinate), so they are not parallel.
+    fn derivative_input(&self, which: Deriv, leaf: &str) -> Option<String> {
+        let MeshSource::Attribute { attribute: MeshAttribute::Position, component } = self.material.mesh.get(leaf)? else {
+            return None;
+        };
+        let axis = match which {
+            Deriv::Dx => MeshAttribute::Tangent,
+            Deriv::Dy => MeshAttribute::Bitangent,
+            Deriv::Width => return None,
+        };
+        let wanted = MeshSource::Attribute { attribute: axis, component: *component };
+        self.material.mesh.iter().find(|(_, source)| **source == wanted).map(|(name, _)| name.clone())
     }
 
     fn structural(&self, leaf: &str) -> bool {
