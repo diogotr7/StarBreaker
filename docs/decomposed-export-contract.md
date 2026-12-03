@@ -112,7 +112,10 @@ assets (`decomposed_physics.rs`):
   `Characters/<name>/<file>.mtl`, not at the game path. The head's entry in
   `character.customization[]` names the same path in `mtl_path`. A consumer
   finds the CHF overrides of a material by this path, so the two are
-  always equal.
+  always equal. The body is the same: its material gets the overrides of
+  the CHF slot of its port (`BodyMaterial`: the skin tone) and the
+  customizer's flags, at `Characters/<name>/<file>.mtl`, and that entry's
+  `mtl_path` and `applies_to.mtl_path` name this path.
 - `export_options`: `kind`, `format`, `material_mode`, `lod_level`,
   `texture_mip`, `include_attachments`, `include_interior`, `include_lights`
 - `children[]`: one scene instance per attached child entity (below)
@@ -974,6 +977,13 @@ one with the flags of the material:
   shader with the nearest runtime flags. The shader cache has only the
   combinations that the game used, so the nearest shader can lack a wanted
   flag. The report names each such material (`runtime_flags_missing`).
+- Some generation flags take the surface pass out of the technique of the
+  shader. Examples: `HairPBR` with `%HAIR_CAP` (the scalp) and `Eye` with
+  `%EYE_SPECULAR_OVERLAY` or `%EYE_AO_OVERLAY` (the wet and shadow layers
+  of the eye). The game draws such a material only in its forward pass,
+  blended over the surface behind it. It has no surface pass shader, so it
+  has no graph: the reason in the report names the pixel shaders that the
+  cache has with its flags (for example `HairPS`, `EyePS`).
 
 ### The binding table
 

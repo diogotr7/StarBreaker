@@ -5,7 +5,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use starbreaker_shadercache::{Masks, Permutation, Stage};
 
-use super::select::{VertexFlags, best_permutation, missing_flags, same_runtime_flags, tested_flags};
+use super::select::{
+    VertexFlags, best_permutation, missing_flags, no_entry_reason, same_runtime_flags, tested_flags,
+};
 use super::values::{ParamDefaults, material_values, numbers, with_parameter};
 use crate::mtl::{MtlFile, parse_mtl};
 
@@ -188,6 +190,28 @@ fn the_shader_with_the_nearest_runtime_flags_is_chosen_after_the_generation_flag
     // The generation flags come first.
     let best = best_permutation(perms.iter(), "Demo", "DemoZPassPS", 0b0001, 0).unwrap();
     assert_eq!(best.path, perms[4].path);
+}
+
+/// Some flags take the Z pass out of the technique: the game draws such a
+/// material only in its forward pass. The reason names the pixel shaders that
+/// the cache has with the flags of the material.
+#[test]
+fn a_material_with_no_surface_pass_shader_names_the_passes_that_have_its_flags() {
+    let perms = [
+        perm("DemoZPassPS", 0b0001, Some(0), None),
+        perm("DemoPS", 0b0101, Some(0), None),
+        perm("DemoPS", 0b0101, Some(2), None),
+        perm("DemoShadowPS", 0b0011, Some(0), None),
+    ];
+    assert_eq!(
+        no_entry_reason(perms.iter(), "Demo", "DemoZPassPS", 0b0101),
+        "the shader cache has no DemoZPassPS with the flags of the material \
+         (with these flags the cache has only: DemoPS)"
+    );
+    assert_eq!(
+        no_entry_reason(perms.iter(), "Demo", "DemoZPassPS", 0b1000),
+        "the shader cache has no DemoZPassPS with the flags of the material"
+    );
 }
 
 #[test]
