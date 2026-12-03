@@ -67,6 +67,7 @@ pub mod graph;
 mod image;
 pub mod interp;
 mod library;
+pub mod light;
 mod memory;
 pub mod module;
 pub mod reads;
@@ -83,7 +84,7 @@ pub use contract::{
     SurfaceOutputs, ValueType,
 };
 pub use module::Module;
-pub use translate::{Stats, Translation, translate};
+pub use translate::{Stats, Translation, translate, translate_lit};
 pub use validate::{ContractError, ErrorCode, parse_graph, parse_graph_value, validate};
 
 /// Why a module was not translated or not interpreted.
