@@ -974,6 +974,13 @@ one with the flags of the material:
   shader with the nearest runtime flags. The shader cache has only the
   combinations that the game used, so the nearest shader can lack a wanted
   flag. The report names each such material (`runtime_flags_missing`).
+- Some generation flags take the surface pass out of the technique of the
+  shader. Examples: `HairPBR` with `%HAIR_CAP` (the scalp) and `Eye` with
+  `%EYE_SPECULAR_OVERLAY` or `%EYE_AO_OVERLAY` (the wet and shadow layers
+  of the eye). The game draws such a material only in its forward pass,
+  blended over the surface behind it. It has no surface pass shader, so it
+  has no graph: the reason in the report names the pixel shaders that the
+  cache has with its flags (for example `HairPS`, `EyePS`).
 
 ### The binding table
 
