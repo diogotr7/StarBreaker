@@ -651,6 +651,12 @@ impl SubMaterial {
         self.material_flags() & 0x8000 != 0
     }
 
+    /// Authored MTL_FLAG_ADDITIVE: the game adds the colour of a forward
+    /// pass to what is behind the surface.
+    pub fn is_additive(&self) -> bool {
+        self.material_flags() & 0x4 != 0
+    }
+
     /// Authored MTL_FLAG_2SIDED, separate from the legacy decal-sidedness policy.
     pub fn authored_two_sided(&self) -> bool {
         self.material_flags() & 0x2 != 0

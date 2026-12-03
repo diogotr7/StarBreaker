@@ -37,6 +37,7 @@ fn binary(op: SpvOp) -> Option<ScalarOp> {
         SpvOp::ShiftLeftLogical => Shl,
         SpvOp::BitwiseAnd => BAnd,
         SpvOp::BitwiseOr => BOr,
+        SpvOp::BitwiseXor => BXor,
         SpvOp::FOrdLessThan => FLt,
         SpvOp::FOrdGreaterThan => FGt,
         SpvOp::FOrdLessThanEqual => FLe,

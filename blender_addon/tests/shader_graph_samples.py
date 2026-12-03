@@ -121,6 +121,34 @@ def view_distance() -> dict[str, Any]:
     return document("view-distance", inputs, ops, {"smoothness": {"op": "fade", "output": "Far"}, "alpha": {"op": "near"}}, [region])
 
 
+def view_depth() -> dict[str, Any]:
+    """The depth of the point along the camera axis (the ``view`` input ``view_depth``)."""
+    inputs = [{"name": "view_depth", "class": "view", "type": "float"}]
+    ops = [{"id": "far", "op": "mul", "args": [{"input": "view_depth"}, 0.25]}]
+    return document("view-depth", inputs, ops, {"smoothness": {"op": "far"}, "alpha": {"input": "view_depth"}})
+
+
+def view_tangent() -> dict[str, Any]:
+    """The vector to the camera in the tangent frame (the ``view`` input ``view_tangent``) as the albedo."""
+    inputs = [{"name": "view_tangent", "class": "view", "type": "vector"}]
+    ops = [{"id": "axes", "op": "separate", "args": [{"input": "view_tangent"}]}]
+    return document("view-tangent", inputs, ops, {"albedo": {"input": "view_tangent"}, "alpha": {"op": "axes", "output": "z"}})
+
+
+def screen_position() -> dict[str, Any]:
+    """The place in the image (the ``view`` input ``screen_position``) as the albedo and the emission."""
+    inputs = [{"name": "screen_position", "class": "view", "type": "vector"}]
+    ops = [{"id": "x", "op": "separate", "args": [{"input": "screen_position"}]}]
+    return document("screen-position", inputs, ops, {"albedo": {"input": "screen_position"}, "alpha": {"op": "x", "output": "y"}})
+
+
+def unlit(outputs: dict[str, Any] | None = None) -> dict[str, Any]:
+    """A graph of the ``unlit`` lighting type: only the outputs that it has."""
+    doc = document("unlit", [], [], {})
+    doc["outputs"] = {"lighting_type": "unlit", **(outputs if outputs is not None else {"emission": [0.2, 0.4, 0.6], "alpha": 0.5})}
+    return doc
+
+
 def view_dither() -> dict[str, Any]:
     """The random number of each pixel (the ``view`` input ``view_dither``), in a region and at the top level."""
     region = {

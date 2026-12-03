@@ -17,7 +17,7 @@ pub enum ScalarOp {
     /// Float comparisons. All are ordered: false when an operand is NaN.
     FLt, FGt, FLe, FGe, FEq, FNe,
     LAnd, LOr, LNot,
-    IAdd, ISub, IMul, SDiv, SRem, UMod, INeg, Shr, Shl, Sar, BAnd, BOr,
+    IAdd, ISub, IMul, SDiv, SRem, UMod, INeg, Shr, Shl, Sar, BAnd, BOr, BXor,
     IEq, INe, ULt, ULe, UGt, UGe, SLt, SLe, SGt, SGe,
     U2F, S2F, F2U, F2S, Half, Bits2F, F2Bits,
 }
@@ -48,14 +48,14 @@ impl ScalarOp {
             | Log | Log2 | Sign | Mix | Clamp | SmoothStep | Fma | U2F | S2F | Half | Bits2F => Kind::F,
             FLt | FGt | FLe | FGe | FEq | FNe | LAnd | LOr | LNot | IEq | INe | ULt | ULe | UGt | UGe | SLt | SLe
             | SGt | SGe => Kind::B,
-            IAdd | ISub | IMul | SDiv | SRem | UMod | INeg | Shr | Shl | Sar | BAnd | BOr | F2U | F2S | F2Bits => Kind::I,
+            IAdd | ISub | IMul | SDiv | SRem | UMod | INeg | Shr | Shl | Sar | BAnd | BOr | BXor | F2U | F2S | F2Bits => Kind::I,
         }
     }
 
     /// True if the two operands can change places.
     pub fn commutative(self) -> bool {
         use ScalarOp::*;
-        matches!(self, Add | Mul | Min | Max | LAnd | LOr | IAdd | IMul | BAnd | BOr | FEq | FNe | IEq | INe)
+        matches!(self, Add | Mul | Min | Max | LAnd | LOr | IAdd | IMul | BAnd | BOr | BXor | FEq | FNe | IEq | INe)
     }
 
     /// The result for concrete operands. Results that SPIR-V leaves undefined
@@ -120,6 +120,7 @@ impl ScalarOp {
             Sar => (a[0] as i32).wrapping_shr(a[1]) as u32,
             BAnd => a[0] & a[1],
             BOr => a[0] | a[1],
+            BXor => a[0] ^ a[1],
             IEq => b(a[0] == a[1]),
             INe => b(a[0] != a[1]),
             ULt => b(a[0] < a[1]),

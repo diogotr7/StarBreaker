@@ -366,6 +366,7 @@ impl Interp<'_> {
             SpvOp::ShiftLeftLogical => u2(&v, |x, n| x << (n % 32)),
             SpvOp::BitwiseAnd => u2(&v, |x, y| x & y),
             SpvOp::BitwiseOr => u2(&v, |x, y| x | y),
+            SpvOp::BitwiseXor => u2(&v, |x, y| x ^ y),
             // Ordered comparisons are false when an operand is NaN.
             SpvOp::FOrdLessThan => fcmp(&v, |x, y| x < y),
             SpvOp::FOrdGreaterThan => fcmp(&v, |x, y| x > y),

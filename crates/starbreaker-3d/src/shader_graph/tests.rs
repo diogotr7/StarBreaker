@@ -368,6 +368,22 @@ fn the_textures_of_a_material_come_from_the_slots_of_its_record() {
 }
 
 #[test]
+fn a_slot_with_the_render_target_is_the_ui_image_of_the_object() {
+    use super::textures::RENDER_TO_TEXTURE;
+    let table = Table::parse(TEXTURE_TABLE).unwrap();
+    let screen = serde_json::json!({"texture_slots": [slot("TexSlot1", "render_to_texture", "$RenderToTexture", None)]});
+    // No format to read: the image is made at import, from the object's UI.
+    let t = material_textures(&table, &screen, &mut |_| None);
+    let ui = &t.inputs["MacroMap"];
+    assert_eq!((ui.class, ui.encoding), (InputClass::Texture, Encoding::Srgb));
+    assert_eq!(ui.channels, [Channel::Color(0), Channel::Color(1), Channel::Color(2), Channel::Alpha]);
+    assert_eq!(t.paths["MacroMap"], RENDER_TO_TEXTURE);
+    // A virtual slot with another source is still a slot with no file.
+    let other = serde_json::json!({"texture_slots": [slot("TexSlot1", "base_color", "$Other", None)]});
+    assert!(material_textures(&table, &other, &mut info).inputs.is_empty());
+}
+
+#[test]
 fn a_texture_whose_format_is_not_known_has_no_input() {
     let table = Table::parse(TEXTURE_TABLE).unwrap();
     let t = material_textures(&table, &record(), &mut |_| None);
@@ -536,7 +552,7 @@ fn the_report_counts_each_family_and_lists_each_reason() {
         texture_reads: 3,
         volume_textures: 1,
         inputs: 9,
-        before_encode,
+        before_encode: Some(before_encode),
         compared: 40,
         set_aside: 2,
         worst_error: 2.5e-4,
@@ -544,7 +560,7 @@ fn the_report_counts_each_family_and_lists_each_reason() {
     report.graph("HardSurface", "key 1", stats(120, [true, true, false]));
     report.graph("HardSurface", "key 2", stats(180, [true, false, false]));
     let json = report.to_json();
-    assert_eq!(json["version"], 5);
+    assert_eq!(json["version"], 6);
     assert_eq!(json["graphs_translated"], 2);
     // Each graph file that this export wrote, with its size and its proof.
     let graph = &json["families"]["HardSurface"]["graphs"]["key 2"];

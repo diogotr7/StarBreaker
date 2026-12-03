@@ -41,6 +41,11 @@ pub(crate) struct MaterialTextures {
     pub sizes: BTreeMap<String, (u32, u32)>,
 }
 
+/// The value in place of a path for the render target of the object (the
+/// slot file `$RenderToTexture`): the image that the game draws on a screen at
+/// run time. The consumer gives the UI image of the object.
+pub(crate) const RENDER_TO_TEXTURE: &str = "$RenderToTexture";
+
 const IMAGE: [Channel; 4] = [Channel::Color(0), Channel::Color(1), Channel::Color(2), Channel::Alpha];
 
 /// The virtual file of a slot whose image is the decal texture of the
@@ -58,6 +63,25 @@ fn resolve(
     info: &mut dyn FnMut(&str) -> Option<DdsInfo>,
 ) {
     let text = |slot: &serde_json::Value, key: &str| slot.get(key).and_then(|v| v.as_str()).map(str::to_owned);
+    let named = |slot: &&serde_json::Value| text(slot, "slot").is_some_and(|s| s.eq_ignore_ascii_case(&rule.slot));
+    let render_target = slots.into_iter().flatten().filter(named).any(|slot| {
+        text(slot, "source_path").is_some_and(|s| s.eq_ignore_ascii_case(RENDER_TO_TEXTURE))
+    });
+    if render_target {
+        // The UI images that the exporter writes are sRGB colour with straight alpha.
+        let input = TextureInput {
+            name: name.clone(),
+            class: InputClass::Texture,
+            encoding: Encoding::Srgb,
+            channels: IMAGE,
+            margin: [0.0, 0.0],
+            volume: None,
+            layer: layer.map(str::to_owned),
+        };
+        out.inputs.insert(name.clone(), input);
+        out.paths.insert(name, RENDER_TO_TEXTURE.to_owned());
+        return;
+    }
     let palette_decal = !rule.attached
         && slots.into_iter().flatten().any(|slot| {
             text(slot, "slot").is_some_and(|s| s.eq_ignore_ascii_case(&rule.slot))
