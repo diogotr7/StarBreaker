@@ -581,14 +581,16 @@ impl Shared {
             };
             let value = serde_json::to_value(&tidy_graph).map_err(|e| e.to_string())?;
             let mut files = files.lock().unwrap();
-            // Another thread can have made the same graph in the meantime.
-            if !files.contains_key(&path) {
-                let written_path = crate::decomposed::insert_json_file(&mut files, path.clone(), value);
-                if written_path != path {
-                    // The export keeps two different files of one path apart.
-                    // For a graph that is a defect: the key must give the content.
-                    return Err(format!("two different graphs have the variant key {variant_key}"));
-                }
+            // Another thread can have made the same graph in the meantime. The
+            // insert keeps one file for equal content, so it also checks that.
+            let had = files.contains_key(&path);
+            let written_path = crate::decomposed::insert_json_file(&mut files, path.clone(), value);
+            if written_path != path {
+                // The export keeps two different files of one path apart.
+                // For a graph that is a defect: the key must give the content.
+                return Err(format!("two different graphs have the variant key {variant_key}"));
+            }
+            if !had {
                 written = Some((variant_key.clone(), stats));
             }
         }
@@ -651,7 +653,10 @@ impl ShaderGraphs {
         let archive = archive_identity(p4k)?;
         let contexts = tables
             .iter()
-            .map(|table| format!("{CONTRACT_VERSION} {VARIANT_VERSION} {TRANSLATOR_VERSION} {archive} {table:?}"))
+            .map(|table| format!(
+                    "{CONTRACT_VERSION} {VARIANT_VERSION} {TRANSLATOR_VERSION} {} {archive} {table:?}",
+                    select::SELECT_VERSION
+                ))
             .collect();
         Ok(ShaderGraphs {
             shared: Shared {

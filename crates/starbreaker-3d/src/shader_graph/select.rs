@@ -25,6 +25,18 @@ use starbreaker_shadergraph::vertex::{Component, VertexLayout, bind, classify};
 
 use super::values::ParamDefaults;
 
+/// The version of how a material gets its compiled shader and the inputs of
+/// that shader, in the key of the export index. The index key has the
+/// material and the identity of the shader cache files, not the compiled
+/// shader, so it does not see a change to this code. A change to which
+/// compiled shader a material selects (this module: [`best_permutation`],
+/// the generation and runtime flags, [`ShaderSource::spirv`]) or to its pixel
+/// input binding ([`ShaderSource::pixel_inputs`],
+/// `starbreaker_shadergraph::vertex::{classify, bind}`, the pixel sources of
+/// the binding table) gets a new number, so that old index entries are not
+/// used again.
+pub(crate) const SELECT_VERSION: u32 = 1;
+
 /// The pixel shader of `entry` whose generation flags are nearest to `want`:
 /// fewest wanted flags missing, then fewest flags that are not wanted. Then
 /// the same for the runtime flags `want_rt` (a runtime flag is a state of

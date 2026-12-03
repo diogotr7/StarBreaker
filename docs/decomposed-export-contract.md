@@ -934,7 +934,10 @@ nothing, and it does not open the shader cache. The exporter opens the
 shader cache at the first material that is not in the index. A change to one
 of these things gives a new hash, and only that material is translated
 again. A new game build with other shader cache files gives each material a
-new hash.
+new hash. The hash does not see the code that selects the compiled shader
+of a material or binds its pixel inputs. A change to that code gets a new
+`SELECT_VERSION` (`crates/starbreaker-3d/src/shader_graph/select.rs`), which
+is one of the versions in the hash.
 
 The exporter makes the graphs of the materials of one sidecar that are not
 in the index on all cores (the `--threads` setting). The files and the
