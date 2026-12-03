@@ -60,6 +60,7 @@
 pub mod bind;
 pub mod binding;
 mod contract;
+pub mod cut;
 pub mod difftest;
 mod exec;
 pub mod fold;

@@ -61,6 +61,18 @@ impl LightRule {
     }
 }
 
+impl LightRule {
+    /// True if the node operation `op` reads a light source: a leaf, a bit
+    /// field or a texture read of one.
+    pub fn is_source(&self, op: &Op) -> bool {
+        match op {
+            Op::Leaf(name) | Op::Field { leaf: name, .. } => self.matches(name),
+            Op::Tex(read) => self.matches(&read.image),
+            _ => false,
+        }
+    }
+}
+
 impl Translator<'_> {
     /// True if the node `n` depends on a light source. Always false in a
     /// translation with no [`LightRule`].
@@ -70,12 +82,7 @@ impl Translator<'_> {
         // the taint of the new nodes follows from that of the old ones.
         for i in self.lit.len()..self.g.len() {
             let node = self.g.node(i as NodeId);
-            let source = match &node.op {
-                Op::Leaf(name) | Op::Field { leaf: name, .. } => rule.matches(name),
-                Op::Tex(read) => rule.matches(&read.image),
-                _ => false,
-            };
-            let lit = source || node.args.iter().any(|&a| self.lit[a as usize]);
+            let lit = rule.is_source(&node.op) || node.args.iter().any(|&a| self.lit[a as usize]);
             self.lit.push(lit);
         }
         self.lit[n as usize]

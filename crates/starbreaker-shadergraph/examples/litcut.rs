@@ -9,12 +9,15 @@
 //! For each shader: translated or not, with the reason; for the translated
 //! ones, the number of live nodes and of live light leaves. `--vars` prints
 //! the names of the resources of the sampled shaders (to write the rule).
+//! `--dump` prints the linear split of the colour and the boundary of the
+//! smallest translated shader (`cut.rs`).
 //! Nothing is written to disk.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 
 use starbreaker_shadercache::{ShaderPak, Stage};
+use starbreaker_shadergraph::cut;
 use starbreaker_shadergraph::graph::Op;
 use starbreaker_shadergraph::light::{LIGHT_PREFIX, LightRule};
 use starbreaker_shadergraph::{Module, translate_lit};
@@ -26,7 +29,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     };
     let sample: usize = sample.parse()?;
     let mut rule = LightRule::default();
-    let mut vars = false;
+    let (mut vars, mut dump) = (false, false);
     let mut it = rest.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -35,6 +38,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 rule.sources = text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).map(String::from).collect();
             }
             "--vars" => vars = true,
+            "--dump" => dump = true,
             other => return Err(format!("unknown argument {other}").into()),
         }
     }
@@ -44,6 +48,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut seen = BTreeSet::new();
     let (mut names, mut reasons) = (BTreeSet::new(), BTreeMap::<String, usize>::new());
     let mut done = Vec::new();
+    let mut smallest: Option<(usize, starbreaker_shadergraph::Translation)> = None;
     for perm in perms.iter().step_by(step) {
         let spirv = pak.read_spirv(perm)?;
         if !seen.insert(spirv.clone()) {
@@ -61,6 +66,9 @@ fn main() -> Result<(), Box<dyn Error>> {
                     .filter(|&&n| matches!(&t.graph.node(n).op, Op::Leaf(s) if s.starts_with(LIGHT_PREFIX)))
                     .count();
                 done.push((live.len(), light));
+                if light > 0 && smallest.as_ref().is_none_or(|(n, _)| live.len() < *n) {
+                    smallest = Some((live.len(), t));
+                }
             }
             Err(e) => *reasons.entry(e.to_string()).or_default() += 1,
         }
@@ -75,5 +83,38 @@ fn main() -> Result<(), Box<dyn Error>> {
     for name in names {
         println!("  var {name}");
     }
+    if let Some((_, t)) = smallest.filter(|_| dump) {
+        print_cut(t, &rule);
+    }
     Ok(())
+}
+
+/// The sources of `n`, short: the leaf names without their components.
+fn short(g: &starbreaker_shadergraph::graph::Graph, n: u32) -> String {
+    let names: BTreeSet<String> = cut::sources(g, n)
+        .into_iter()
+        .map(|s| s.trim_end_matches(|c: char| c == 'x' || c == 'y' || c == 'z' || c == 'w').trim_end_matches('.').to_owned())
+        .collect();
+    names.into_iter().collect::<Vec<_>>().join(" ")
+}
+
+fn print_cut(mut t: starbreaker_shadergraph::Translation, rule: &LightRule) {
+    let colour: Vec<u32> = t.outputs.iter().find(|(k, _)| k.ends_with("SV_TARGET0")).map(|(_, v)| v[..3].to_vec()).unwrap_or_default();
+    let lit = cut::lit_mask(&t.graph, rule);
+    let parts = cut::split(&mut t.graph, &lit, &colour);
+    for (c, part) in parts.iter().enumerate() {
+        println!("== colour {c}: {} terms; rest <- {}", part.terms.len(), short(&t.graph, part.rest));
+        for (&term, &coef) in &part.terms {
+            let op = &t.graph.node(term).op;
+            println!("   term n{term} {op:?}\n      lit <- {}\n      coef <- {}", short(&t.graph, term), short(&t.graph, coef));
+            for &a in &t.graph.node(term).args {
+                let bits = t.graph.const_bits(a).map(|b| f32::from_bits(b).to_string()).unwrap_or_default();
+                println!("      arg n{a} {:?} {bits}", t.graph.node(a).op);
+            }
+        }
+    }
+    println!("== boundary");
+    for b in cut::boundary(&t.graph, &lit, &colour) {
+        println!("   n{b} {:?} <- {}", t.graph.node(b).op, short(&t.graph, b));
+    }
 }
