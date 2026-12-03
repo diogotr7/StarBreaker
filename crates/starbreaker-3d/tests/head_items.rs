@@ -298,3 +298,45 @@ fn customizer_adds_the_advanced_skin_flags_to_the_head() {
     assert_eq!(head.submaterials, vec![0]);
     assert!(head.additional_flags.contains("%CUSTOMISATION_ADVANCED"), "{}", head.additional_flags);
 }
+
+/// The CHF overrides of the body slot (`BodyMaterial`: blemish textures,
+/// skin tone) are merged into the body material, as for the head: the body
+/// sidecar has the customizer's flags and the CHF's texture slots, under the
+/// character's own path, which the body's customization entry names.
+#[test]
+fn chf_body_overrides_are_merged_into_the_body_material() {
+    use starbreaker_3d::character::clips::CharacterAnimation;
+    let Some(p4k) = p4k() else { return };
+    let dcb = p4k.read_file(r"Data\Game2.dcb").or_else(|_| p4k.read_file(r"Data\Game.dcb")).unwrap();
+    let db = Database::from_bytes(&dcb).unwrap();
+    let export = package(&p4k, &db, "femininedefault", &CharacterAnimation::default());
+    let file = |path: &str| {
+        let path = path.to_lowercase();
+        export.files.iter().find(|f| f.relative_path.to_lowercase() == path).map(|f| &f.bytes)
+    };
+    let scene: serde_json::Value = serde_json::from_slice(file("Packages/femininedefault/scene.json").expect("scene.json")).unwrap();
+    let customization = scene["root_entity"]["character"]["customization"].as_array().unwrap();
+    let body = customization.iter().find(|m| m["name"] == "BodyMaterial").expect("BodyMaterial");
+    let own = body["mtl_path"].as_str().expect("body mtl_path");
+    assert!(own.starts_with("Characters/femininedefault/"), "the body material is the character's own: {own}");
+    assert_eq!(body["applies_to"]["mtl_path"].as_str(), Some(own));
+    let sidecar_path = scene["children"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|c| c["material_sidecar"].as_str())
+        .find(|s| s.to_lowercase().contains("characters/femininedefault/") && s.to_lowercase().contains("body"))
+        .expect("body sidecar under the character's path");
+    let sidecar: serde_json::Value = serde_json::from_slice(file(sidecar_path).expect("body sidecar file")).unwrap();
+    let chf_slots: Vec<&str> =
+        body["submaterials"].as_array().unwrap().iter().flat_map(|s| s["textures"].as_object().unwrap().keys()).map(String::as_str).collect();
+    assert!(!chf_slots.is_empty(), "the CHF has body textures");
+    for name in body["submaterials"].as_array().unwrap().iter().filter_map(|s| s["name"].as_str()) {
+        let sub = sidecar["submaterials"].as_array().unwrap().iter().find(|s| s["submaterial_name"].as_str().is_some_and(|n| n.eq_ignore_ascii_case(name)));
+        let sub = sub.unwrap_or_else(|| panic!("no body submaterial {name}: {sidecar}"));
+        let slots: Vec<&str> = sub["texture_slots"].as_array().unwrap().iter().filter_map(|t| t["slot"].as_str()).collect();
+        for slot in &chf_slots {
+            assert!(slots.contains(slot), "{name} lacks the CHF slot {slot}: {slots:?}");
+        }
+    }
+}
