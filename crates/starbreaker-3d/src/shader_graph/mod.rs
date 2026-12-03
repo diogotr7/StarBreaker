@@ -324,6 +324,26 @@ impl ShaderGraphs {
         material_textures(&tables[table], &record, &mut |source| self.format(p4k, source)).sizes
     }
 
+    /// The `shader_graph` record of `sub` as the export makes it, with a
+    /// record of the material's own texture slots, or the reason why it has
+    /// none. Nothing is written to disk. For the survey example.
+    pub fn material_graph(&mut self, p4k: &MappedP4k, sub: &SubMaterial) -> Result<serde_json::Value, String> {
+        let table = self.table(&sub.shader)?;
+        let compiled = self.spirv(table, sub)?;
+        let mesh = self.mesh_binding(table, &compiled)?;
+        let slots: Vec<serde_json::Value> = sub
+            .texture_slots
+            .iter()
+            .map(|s| serde_json::json!({"slot": s.slot, "is_virtual": s.is_virtual, "source_path": s.path, "export_path": s.path}))
+            .collect();
+        let record = serde_json::json!({ "texture_slots": slots });
+        let mut files = OutputFiles::new();
+        match self.material(&mut files, p4k, table, sub, &record, &compiled, &mesh)? {
+            IndexEntry::Graph { graph, .. } => Ok(graph),
+            IndexEntry::Refused { reason } => Err(reason),
+        }
+    }
+
     /// True if the file is there: written by this export, or by an earlier
     /// one to the same root.
     fn exists(&self, files: &OutputFiles, path: &str) -> bool {
