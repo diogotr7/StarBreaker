@@ -161,6 +161,10 @@ pub struct AttributeRule {
     pub attribute: String,
     #[serde(default)]
     pub encode: AttributeEncode,
+    /// The value is divided by this number after the encode (the game puts
+    /// the shininess 0 to 255 of a material into a smoothness 0 to 1).
+    #[serde(default)]
+    pub divide: Option<f32>,
     /// The name of the graph input, if the value has its own input.
     #[serde(default)]
     pub input: Option<String>,
@@ -371,7 +375,15 @@ impl Table {
 
 /// The tables that the crate ships, one for each family that has one.
 pub fn tables() -> Result<Vec<Table>, String> {
-    [include_str!("../data/HardSurface.json")].iter().map(|json| Table::parse(json)).collect()
+    [
+        include_str!("../data/HardSurface.json"),
+        include_str!("../data/HumanSkin_V2.json"),
+        include_str!("../data/Eye.json"),
+        include_str!("../data/HairPBR.json"),
+    ]
+    .iter()
+    .map(|json| Table::parse(json))
+    .collect()
 }
 
 /// What a pixel shader input is. The vertex stage decides it.
@@ -616,7 +628,7 @@ impl Binding for TableBinding<'_> {
             let v = match rule.encode {
                 AttributeEncode::Plain => v,
                 AttributeEncode::LinearGlow => 400.0 * v * v,
-            };
+            } / rule.divide.unwrap_or(1.0);
             return Some(match kind {
                 Kind::F | Kind::Tex => v.to_bits(),
                 Kind::I => v as i32 as u32,

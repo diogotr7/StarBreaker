@@ -134,10 +134,12 @@ impl ShaderSource {
         runtime: &[String],
     ) -> Result<Rc<Compiled>, String> {
         let genmask = self.masks.family(family).ok_or_else(|| format!("no flag file for the family {family}"))?;
-        let (want, unknown) = genmask.mask_for(flags);
-        if !unknown.is_empty() {
-            return Err(format!("flags that the family does not have: {}", unknown.join(", ")));
-        }
+        // A flag that the family's flag file does not have has no bit, so the
+        // engine's mask of the material does not have it either. Material
+        // files keep flags of older versions of a shader (`%NORMAL_MAP` on a
+        // `HumanSkin_V2` material). The runtime flags below come from the
+        // binding table, so an unknown one there is an error of the table.
+        let (want, _) = genmask.mask_for(flags);
         let runtime_flags =
             self.masks.family(RUNTIME_FLAGS).ok_or_else(|| format!("no flag file {RUNTIME_FLAGS}"))?;
         let (want_rt, unknown) = runtime_flags.mask_for(runtime);

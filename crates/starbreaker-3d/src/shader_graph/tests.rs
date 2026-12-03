@@ -102,6 +102,27 @@ fn a_layer_with_no_material_file_gives_only_its_own_attributes() {
     assert!(!primary.keys().any(|k| k.starts_with("material.") || k.starts_with("param.")));
 }
 
+/// The tiling of a texture slot is a value of the material: the engine puts
+/// the tiling of the detail slot into `DetailTiling` (`PM_DetailTiling`).
+/// A slot with no `TexMod`, or a `TexMod` with no tiling, has the engine's
+/// tiling 1. A slot with no texture has no tiling.
+#[test]
+fn each_texture_slot_gives_its_tiling() {
+    let skin = mtl(r#"<Material Name="skin" Shader="HumanSkin_V2" Shininess="200">
+  <Textures>
+    <Texture Map="TexSlot1" File="a_diff.tif"/>
+    <Texture Map="TexSlot6" File="detail.tif"><TexMod TexMod_RotateType="0" TileU="30" TileV="20"/></Texture>
+    <Texture Map="TexSlot7" File="mask.tif"><TexMod TexMod_RotateType="0" TileV="2"/></Texture>
+  </Textures>
+</Material>"#);
+    let v = material_values(&skin.materials[0], &Defaults, false);
+    assert_eq!(v.attributes["Shininess"], [200.0]);
+    assert_eq!(v.attributes["TexSlot6.Tiling"], [30.0, 20.0]);
+    assert_eq!(v.attributes["TexSlot7.Tiling"], [1.0, 2.0]);
+    assert_eq!(v.attributes["TexSlot1.Tiling"], [1.0, 1.0]);
+    assert!(!v.attributes.contains_key("TexSlot2.Tiling"));
+}
+
 fn perm(entry: &str, gl: u64, rt: Option<u64>, mdv: Option<u64>) -> Permutation {
     Permutation {
         path: format!("Demo@{entry}({gl:x})({rt:?})({mdv:?})"),

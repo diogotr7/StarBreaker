@@ -250,10 +250,15 @@ fn a_table_with_a_defect_is_refused() {
 #[test]
 fn the_shipped_tables_parse() {
     let all = tables().expect("the shipped tables parse");
-    assert!(all.iter().any(|t| t.family == "HardSurface"));
-    for t in &all {
-        assert!(!t.gbuffer_entry.is_empty() && !t.layer_words.is_empty(), "{}", t.family);
+    for family in ["HardSurface", "HumanSkin_V2", "Eye", "HairPBR"] {
+        assert!(all.iter().any(|t| t.family == family), "{family}");
     }
+    for t in &all {
+        assert!(!t.gbuffer_entry.is_empty() && !t.lighting_models.is_empty(), "{}", t.family);
+    }
+    // Only a family with layers has layer words (the character families have none).
+    let hard = all.iter().find(|t| t.family == "HardSurface").expect("the HardSurface table");
+    assert!(!hard.layer_words.is_empty());
 }
 
 /// A layer texture with no file: the table gives the channels for six of the
