@@ -290,6 +290,9 @@ impl Graph {
             }
             Mix if fc(2) == Some(0.0) => return a[0],
             Mix if fc(2) == Some(1.0) => return a[1],
+            // Both ends are the same value: `a + (a - a) * t` is `a`. As for
+            // a product with 0, `t` is taken as a finite number.
+            Mix if a[0] == a[1] => return a[0],
             LAnd | LOr if a[0] == a[1] => return a[0],
             LAnd | LOr => {
                 // One operand is a constant: the result is it or the other operand.
@@ -439,6 +442,21 @@ mod tests {
         assert_eq!(g.const_bits(cut), None);
         let cut = g.op(ScalarOp::FLt, &[x, zero]);
         assert_eq!(g.const_bits(cut), None);
+    }
+
+    #[test]
+    fn a_mix_of_a_value_with_itself_is_that_value() {
+        let mut g = Graph::new();
+        let (a, t) = (g.leaf(Kind::F, "a"), g.leaf(Kind::F, "t"));
+        assert_eq!(g.op(ScalarOp::Mix, &[a, a, t]), a);
+        // Two layers that both have no clear coat: the mix is 0 for each `t`,
+        // so a test of it above 0 is a constant.
+        let zero = g.float(0.0);
+        let coat = g.op(ScalarOp::Mix, &[zero, zero, t]);
+        let has_coat = g.op(ScalarOp::FGt, &[coat, zero]);
+        assert_eq!(g.const_bits(has_coat), Some(0));
+        let b = g.leaf(Kind::F, "b");
+        assert_ne!(g.op(ScalarOp::Mix, &[a, b, t]), a);
     }
 
     /// The step of a parallax search is `direction * depth / (z * steps)`.
