@@ -46,7 +46,7 @@ One JSON object. All fields are necessary.
 
 | Field | Type | Content |
 |---|---|---|
-| `contract_version` | integer | `3` |
+| `contract_version` | integer | `4` |
 | `source` | object | `spirv_hash`: hash of the compiled shader. `translator_version`: version of the translator. Both are text, not empty. |
 | `family` | text | The shader family. Not empty. |
 | `variant_key` | text | The key of this variant. Materials with the same key share the graph. Not empty. |
