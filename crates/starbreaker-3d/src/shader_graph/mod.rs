@@ -351,8 +351,7 @@ impl Shared {
         let pass = table
             .pass(&flags, sub.is_additive(), sub.opacity)
             .ok_or_else(|| format!("the family {} has no pass for the flags of the material", table.family))?;
-        let mut runtime = table.runtime_flags.clone();
-        runtime.extend(pass.runtime_flags);
+        let mut runtime = pass.runtime_flags;
         runtime.extend(table.alpha_test_flag.iter().filter(|_| sub.alpha_test > 0.0).cloned());
         Ok((source.spirv(&table.family, &pass.entry, &flags, &runtime)?, pass.blend))
     }
@@ -771,7 +770,9 @@ impl ShaderGraphs {
         let (compiled, blend) = self.shared.spirv(self.shared.opened()?, table, sub)?;
         let mesh = self.mesh_binding(table, &compiled)?;
         let flags = sub.decoded_string_gen_mask().tokens;
-        let lit = self.shared.tables[table].lit.as_ref().filter(|rule| rule.lights(&flags));
+        // A family with a G-buffer pass and a transparent pass lights only
+        // in the transparent pass (a forward blend).
+        let lit = self.shared.tables[table].lit.as_ref().filter(|rule| blend.is_some() && rule.lights(&flags));
         let translated = self
             .translated
             .entry((compiled.hash.clone(), blend, lit.map(|_| Arc::as_ptr(&mesh) as usize)))

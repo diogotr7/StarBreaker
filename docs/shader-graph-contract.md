@@ -546,6 +546,24 @@ has no other writer. `source.translator_version` is `tidy-8`.
   hologram colour also reads the mesh normal (its `N.V`) and is a boundary
   value (the mix by `LightingBlendFactor` is lit): the normal rule leaves it
   out by its material and view values.
+- **The transparent pass of a G-buffer family.** The engine draws a
+  material with the additive flag or an opacity below 1 in the transparent
+  forward pass, not in the G-buffer (`transparent` in the table). `Illum`:
+  technique `General`, pass `p0`, `IlluminationPS` with `IlluminationVS`.
+  The pass has no blend state, so it blends as the material says
+  (`material_state`), and it is lit (the table's `lit` rule, used only in
+  this pass). Its runtime flags are its own (`runtime_flags` of the pass),
+  not the G-buffer's: the cache compiles `IlluminationPS` with
+  `%_RT_OBJECT_TINT` and `%_RT_DISSOLVE` (about a third of its 11,972 LIVE
+  permutations each), never with `%_RT_MOTION_VECTORS` or `%_RT_EMISSIVE`
+  (4.x LIVE, 4 Dec 2026). The shader
+  reads `forwardInstData.IsTransparent()` (bit 0 of `instanceFlags`, set in
+  this pass) to keep the material opacity. With the alpha test the pass
+  clips twice: `diffuseMap.a - AlphaTest`, then `diffuseMap.a * opacity *
+  MatDifColor.a (* vertex alpha) - AlphaTest`; so a material with `Opacity <
+  AlphaTest` draws nothing (`crates/starbreaker-3d/tests/illum_transparent.rs`).
+  A material with `DECAL` stays in the G-buffer pass (`not_flag`): its
+  shader script declares it a `Decal`, and the engine draws it as a decal.
 - **Constants and inputs.** An integer that the shader uses in integer logic
   (a lighting type, a palette index, a flag) is a constant of the graph. A
   float, and a packed field that the shader only unpacks to a float, is an
@@ -772,7 +790,7 @@ has no other writer. `source.translator_version` is `tidy-8`.
   | `Hologram` | 327 of 328 | 99.7 % | A texture file that is not in the game data (1) |
   | `HologramCIG` | 281 of 294 | 95.6 % | A texture file that is not in the game data (12) |
   | `HumanSkin_V2` | 549 of 649 | 84.6 % | No vertex shader of a static mesh links (81); texture files (19) |
-  | `Illum` | 62257 of 67117 | 92.8 % | Texture slots with no file (1502, of which `sssMap` 101); no vertex shader of a static mesh links (1173); no compiled G-buffer shader (1172); size of a height texture with no file (548); `TintColorMap` read by a texel fetch (464). Recounted after lighting model 11 (WOR-873) |
+  | `Illum` | 62257 of 67117 | 92.8 % | Texture slots with no file (1502, of which `sssMap` 101); no vertex shader of a static mesh links (1173); no compiled G-buffer shader (1172); size of a height texture with no file (548); `TintColorMap` read by a texel fetch (464). Recounted after lighting model 11 (WOR-873). The transparent pass (WOR-889, lighting type `glass`) was counted separately before WOR-873: 3062 materials, of which 33 fail on the specular role rule. Recount with both changes is due |
   | `Layer` | 473 of 2241 | 21.1 % | See below |
   | `LayerBlend_V2` | 21759 of 47440 | 45.9 % | See below |
   | `MeshDecal` | 5887 of 7138 | 82.5 % | `RenderToTextureSizeParams` has no rule (759); the reflectance of a blended decal has no known form (200); a palette decal word with no value (172); texture slots with no file (106) |

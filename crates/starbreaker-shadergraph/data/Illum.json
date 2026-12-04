@@ -4,10 +4,81 @@
   "runtime_flags": ["%_RT_MOTION_VECTORS", "%_RT_OBJECT_TINT", "%_RT_DISSOLVE", "%_RT_EMISSIVE"],
   "alpha_test_flag": "%_RT_ALPHATEST",
   "alpha_blend_flag": "%_RT_ALPHABLEND",
+  "transparent": {"entry": "IlluminationPS", "not_flag": "DECAL", "blend": "opaque", "material_state": true, "runtime_flags": ["%_RT_OBJECT_TINT", "%_RT_DISSOLVE"]},
+  "lit": {
+    "light": [
+      "TiledLightsLightBoxesCB",
+      "TiledLightsProjectorMatricesCB",
+      "TiledLightsShadeInfoCB",
+      "TiledLightsShadowDataCB",
+      "TileLightIndices",
+      "ForwardShadowsDataCB",
+      "ShadowPool",
+      "shadowPoolTexture",
+      "shadowRotTexture",
+      "FourierShadowPool",
+      "PlanetTerrainShadowsShadowMap",
+      "SpotTexArray",
+      "DiffuseCubeArray",
+      "SpecCubeArray",
+      "EnvProbeDefault",
+      "GITransparency_DiffuseVolume",
+      "CB_PER_VIEW_COMMON.g_SunLightDir",
+      "CB_PER_VIEW_COMMON.g_SunModeBulbRadius",
+      "CB_PER_VIEW_COMMON.g_AmbientColor",
+      "CB_PER_VIEW_COMMON.g_GITransparencyParams",
+      "ScatteringQueryResults.0[*].attenuatedSunAtP",
+      "ScatteringQueryResults.0[*].irradianceAtP",
+      "RandomRotations"
+    ],
+    "roles": {
+      "normal": [
+        {
+          "with": [
+            "tex:normalMapTexture"
+          ],
+          "without": [
+            "PER_MATERIAL.MatSpecColor",
+            "PER_MATERIAL.MatDifColor"
+          ]
+        },
+        {
+          "with": [
+            "mesh:normal"
+          ],
+          "without": [
+            "PER_MATERIAL.MatSpecColor",
+            "PER_MATERIAL.MatDifColor"
+          ]
+        }
+      ],
+      "smoothness": [
+        {
+          "with": [
+            "PER_MATERIAL.MatSpecColor.w"
+          ],
+          "without": [
+            "tex:specularMap",
+            "PER_MATERIAL.MatSpecColor.x"
+          ]
+        }
+      ],
+      "reflectance": [
+        {
+          "with": [
+            "PER_MATERIAL.MatSpecColor.x"
+          ],
+          "without": [
+            "tex:diffuseMap"
+          ]
+        }
+      ]
+    }
+  },
   "parallax_scale": "PomDisplacement",
   "material_block": "PER_MATERIAL.",
   "stage_input_prefix": "in.var.",
-  "view_prefixes": ["CB_PER_VIEW_COMMON."],
+  "view_prefixes": ["CB_PER_VIEW_COMMON.", "ScatteringQueryResults."],
   "layer_words": {},
   "palette": {
     "entries_prefix": "PackedTintPaletteBuffer.0[*].Entries[",
@@ -47,6 +118,7 @@
     }
   },
   "instance_words": {
+    "cbInstanceBuffer.InstanceBuffer[*].forwardInstData.instanceFlags": {"word": 3},
     "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.wearFrostDamageInterference": {
       "word": 0,
       "fields": [
@@ -111,6 +183,17 @@
   },
   "virtual_inputs": {
     "PER_MATERIAL._TintOverWrite_Opacity_fAlphaRef_GlowFactor.x": {"virtual_input": "$TintPaletteDecal", "input": "Tint Palette Decal", "assumed": "assumed: the game sets this value above 0 for a material whose stencil slot names the decal texture of the palette. The shader only tests it (HasTintPaletteDecal in the shader include FXConstantDefs) and then reads the decal colours of the palette. The hand-made shader does the same: blender_addon/starbreaker_addon/runtime/importer/layers.py:469 (the palette mode for a virtual stencil)."}
+  },
+  "view_constants": {
+    "ScatteringQueryResults.0[*].outscatterPtoV.x": {"value": 1.0, "assumed": "assumed: 1, no fog between the camera and the surface. The transparent pass of Illum (IlluminationPS) multiplies the lit colour by the light that the air takes out on the way to the camera (frag_basic, through Reflectance_SingleColourBlend). The objects of a ship or a room are some metres from the camera, so the fog is near 0. The G-buffer pass has no fog, and GlassPBR and UIMesh have the same value."},
+    "ScatteringQueryResults.0[*].inscatterPtoV.x": {"value": 0.0, "assumed": "assumed: 0, no fog between the camera and the surface: the light that the air adds on the way to the camera. See outscatterPtoV."},
+    "ScatteringQueryResults.0[*].outscatterPtoV.y": {"value": 1.0, "assumed": "assumed: 1, no fog between the camera and the surface. The transparent pass of Illum (IlluminationPS) multiplies the lit colour by the light that the air takes out on the way to the camera (frag_basic, through Reflectance_SingleColourBlend). The objects of a ship or a room are some metres from the camera, so the fog is near 0. The G-buffer pass has no fog, and GlassPBR and UIMesh have the same value."},
+    "ScatteringQueryResults.0[*].inscatterPtoV.y": {"value": 0.0, "assumed": "assumed: 0, no fog between the camera and the surface: the light that the air adds on the way to the camera. See outscatterPtoV."},
+    "ScatteringQueryResults.0[*].outscatterPtoV.z": {"value": 1.0, "assumed": "assumed: 1, no fog between the camera and the surface. The transparent pass of Illum (IlluminationPS) multiplies the lit colour by the light that the air takes out on the way to the camera (frag_basic, through Reflectance_SingleColourBlend). The objects of a ship or a room are some metres from the camera, so the fog is near 0. The G-buffer pass has no fog, and GlassPBR and UIMesh have the same value."},
+    "ScatteringQueryResults.0[*].inscatterPtoV.z": {"value": 0.0, "assumed": "assumed: 0, no fog between the camera and the surface: the light that the air adds on the way to the camera. See outscatterPtoV."}
+  },
+  "view_textures": {
+    "VolFog_Texture": {"channels": [0.0, 0.0, 0.0, 1.0], "assumed": "assumed: no fog. The engine renders the fog volume of the scene for each frame (SRV_VolumetricFog), so the game data has no file for it. The transparent pass reads it only with the runtime flag %_RT_FOG. VolFog_Apply (shader include VolumetricFog) makes the inscatter vf.xyz and the outscatter vf.w, so (0, 0, 0, 1) gives 0 and 1, the values with no fog. GlassPBR has the same value."}
   },
   "instance_floats": {
     "Instance Dirt": 0.0,
