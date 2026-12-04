@@ -15,7 +15,7 @@ UV = {"name": "UV", "class": "mesh_attribute", "type": "vector", "attribute": "u
 
 def document(key: str, inputs: list, ops: list, outputs: dict, regions: list | None = None) -> dict[str, Any]:
     return {
-        "contract_version": 4,
+        "contract_version": 5,
         "source": {"spirv_hash": "synthetic-0000", "translator_version": "synthetic"},
         "family": "Synthetic",
         "variant_key": key,
@@ -140,6 +140,13 @@ def screen_position() -> dict[str, Any]:
     inputs = [{"name": "screen_position", "class": "view", "type": "vector"}]
     ops = [{"id": "x", "op": "separate", "args": [{"input": "screen_position"}]}]
     return document("screen-position", inputs, ops, {"albedo": {"input": "screen_position"}, "alpha": {"op": "x", "output": "y"}})
+
+
+def camera_right() -> dict[str, Any]:
+    """The camera's right direction in the world (the ``view`` input ``camera_right``) as the albedo."""
+    inputs = [{"name": "camera_right", "class": "view", "type": "vector"}]
+    ops = [{"id": "axes", "op": "separate", "args": [{"input": "camera_right"}]}]
+    return document("camera-right", inputs, ops, {"albedo": {"input": "camera_right"}, "alpha": {"op": "axes", "output": "z"}})
 
 
 def unlit(outputs: dict[str, Any] | None = None) -> dict[str, Any]:

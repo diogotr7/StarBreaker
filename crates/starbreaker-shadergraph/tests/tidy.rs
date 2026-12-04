@@ -310,8 +310,6 @@ fn what_has_no_blender_node_is_refused() {
     let [amount] = floats(&mut g, ["amount"]);
     let slope = g.deriv(Deriv::Dx, amount);
     refused(&g, slope);
-    let logarithm = g.op(S::Log2, &[amount]);
-    refused(&g, logarithm);
     let unbound = g.leaf(Kind::F, "nobody.bound.this");
     refused(&g, unbound);
     let volume = g.tex(TexRead { image: "table".into(), sampler: "s".into(), mode: TexMode::Auto, coords: 3 }, &[amount, amount, amount], None);
@@ -495,6 +493,18 @@ fn a_cloth_surface_gives_its_cloth_amount() {
     let targets = encode(&mut g, albedo, normal, smoothness, reflectance, [0.299, 0.587, 0.114]);
     let (surface, _) = standard(&mut g, &targets).unwrap();
     assert_eq!(surface.cloth, None);
+}
+
+#[test]
+fn a_surface_with_specular_weight_and_transmission_gives_both_outputs() {
+    let mut g = Graph::new();
+    let weight = floats(&mut g, ["tint.x", "tint.y", "tint.z"]);
+    let transmission = floats(&mut g, ["shine.x", "shine.y", "shine.z"]);
+    let surface = Surface { specular_weight: Some(weight), transmission: Some(transmission), ..Surface::default() };
+    let (out, _) = run(&g, &surface);
+    assert!(out.outputs.specular_weight.is_some());
+    assert!(out.outputs.transmission.is_some());
+    assert!(out.outputs.albedo.is_none());
 }
 
 /// A decal that the game blends onto the surface below
@@ -833,4 +843,22 @@ fn a_lighting_model_with_no_known_reflectance_decode_is_refused() {
     targets.normal[3] = g.float(5.0 / 255.0);
     let error = standard(&mut g, &targets).unwrap_err().to_string();
     assert!(error.contains("lighting model 5"), "{error}");
+}
+
+/// `log2` is a Logarithm node of base 2 (the blur level of the refraction
+/// read of `GlassPBR`).
+#[test]
+fn a_base_2_logarithm_is_a_logarithm_node() {
+    let b = bindings();
+    let mut g = Graph::new();
+    let [amount] = floats(&mut g, ["amount"]);
+    let square = g.op(S::Mul, &[amount, amount]);
+    let one = g.float(1.0);
+    let positive = g.op(S::Add, &[square, one]);
+    let logarithm = g.op(S::Log2, &[positive]);
+    let surface = Surface { smoothness: Some(logarithm), ..Surface::default() };
+    let out = tidy(&g, &surface, &b, &meta()).expect("log2 has a node");
+    assert!(out.ops.iter().chain(out.regions.iter().flat_map(|r| &r.ops)).any(|op| op.op == OpKind::Log));
+    let proof = starbreaker_shadergraph::tidy::check::check(&g, &surface, &b, &out, 64, 1e-4).expect("check");
+    assert!(proof.mismatches.is_empty(), "{:?}", proof.mismatches.first());
 }

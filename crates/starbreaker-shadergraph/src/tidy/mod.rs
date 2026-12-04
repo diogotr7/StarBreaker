@@ -4,6 +4,8 @@
 //! person can read, and what the add-on can make from single Blender nodes:
 //!
 //! - `surface`: the surface values before the G-buffer encode ([`Surface`]).
+//! - `lit`: the surface values of a forward pass with lighting, from its lit
+//!   colour ([`lit::lit`]).
 //! - `vector`: three scalar operations that do the same to x, y and z become
 //!   one vector operation; known patterns become `dot`, `normalize`, `madd`.
 //! - `regions`: each operation goes to a named region. A region with equal
@@ -31,6 +33,7 @@ pub mod check;
 pub mod emit;
 pub mod eval;
 pub mod ir;
+pub mod lit;
 pub mod peephole;
 pub mod regions;
 pub mod surface;
@@ -40,7 +43,7 @@ pub mod vector;
 /// writes. A change to what [`tidy`] writes for the same variant, or to the
 /// variants that [`check::check`] refuses, gets a new text, so that old graph
 /// files and index entries (refusals too) are not used again.
-pub const TRANSLATOR_VERSION: &str = "tidy-5";
+pub const TRANSLATOR_VERSION: &str = "tidy-7";
 
 /// Which contract input a leaf of the scalar graph is.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -93,11 +96,15 @@ pub struct Surface {
     pub discard: Option<NodeId>,
     /// The cloth amount of a shader that writes the cloth lighting model.
     pub cloth: Option<NodeId>,
+    /// The weight of the specular light, for each colour channel.
+    pub specular_weight: Option<[NodeId; 3]>,
+    /// The light that passes through the surface, for each colour channel.
+    pub transmission: Option<[NodeId; 3]>,
 }
 
 impl Surface {
     /// Each value with its name, in the order of the contract document.
-    pub fn values(&self) -> [(&'static str, Vec<NodeId>); 8] {
+    pub fn values(&self) -> [(&'static str, Vec<NodeId>); 10] {
         let v = |x: &Option<[NodeId; 3]>| x.map(|a| a.to_vec()).unwrap_or_default();
         let s = |x: &Option<NodeId>| x.iter().copied().collect();
         [
@@ -109,6 +116,8 @@ impl Surface {
             ("alpha", s(&self.alpha)),
             ("discard", s(&self.discard)),
             ("cloth", s(&self.cloth)),
+            ("specular_weight", v(&self.specular_weight)),
+            ("transmission", v(&self.transmission)),
         ]
     }
 
@@ -139,7 +148,9 @@ impl Surface {
         let alpha = self.alpha.map(|_| take());
         let discard = self.discard.map(|_| take());
         let cloth = self.cloth.map(|_| take());
-        Ok(Surface { albedo, normal, smoothness, reflectance, emission, alpha, discard, cloth })
+        let specular_weight = self.specular_weight.map(|_| [take(), take(), take()]);
+        let transmission = self.transmission.map(|_| [take(), take(), take()]);
+        Ok(Surface { albedo, normal, smoothness, reflectance, emission, alpha, discard, cloth, specular_weight, transmission })
     }
 }
 

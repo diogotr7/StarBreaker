@@ -288,6 +288,22 @@ impl Graph {
                     return self.select(positive, a[2], a[1]);
                 }
             }
+            // An infinite constant (`log2(0)`, a blur level of a glass with
+            // no blur): the other operand is taken as a finite number, as for
+            // a product with 0. Blender has no infinite constant.
+            Add | Sub | Min | Max if fc(0).or(fc(1)).is_some_and(f32::is_infinite) => {
+                let (at, inf) = if fc(0).is_some_and(f32::is_infinite) { (0, fc(0)) } else { (1, fc(1)) };
+                let inf = inf.unwrap_or_default();
+                let other = a[1 - at];
+                return match op {
+                    Add => a[at],
+                    Sub if at == 0 => a[0],
+                    Sub => self.float(-inf),
+                    Min if inf > 0.0 => other,
+                    Max if inf < 0.0 => other,
+                    _ => a[at],
+                };
+            }
             Mix if fc(2) == Some(0.0) => return a[0],
             Mix if fc(2) == Some(1.0) => return a[1],
             // Both ends are the same value: `a + (a - a) * t` is `a`. As for

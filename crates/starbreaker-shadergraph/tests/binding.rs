@@ -731,7 +731,8 @@ fn the_json_forms_of_the_view_and_uniform_sources() {
     let uniforms = MeshSource::Uniforms { factor: 2.0, leaves: vec!["A.x".into(), "B".into(), "B".into()] };
     assert_eq!(read(r#"{"uniforms": ["A.x", "B", "B"], "factor": 2.0}"#).unwrap(), uniforms);
     // The form that the writer gives reads back to the same source.
-    for source in [MeshSource::ViewDepth, MeshSource::ViewTangent(0), uniforms] {
+    assert_eq!(read(r#"{"camera_right": 1}"#).unwrap(), MeshSource::CameraRight(1));
+    for source in [MeshSource::ViewDepth, MeshSource::ViewTangent(0), MeshSource::CameraRight(2), uniforms] {
         assert_eq!(read(&source.to_json().to_string()).unwrap(), source);
     }
     assert!(read(r#"{"uniforms": ["A"]}"#).is_err());
@@ -1026,4 +1027,24 @@ fn a_field_with_a_value_for_a_missing_source_keeps_its_word() {
     assert_eq!(TableBinding::new(&table, &m).value(Kind::I, "MAT.strength_flags"), None);
     let no_note = BLOCK.replace(r#""if_missing": {"value": 0, "assumed": "assumed: invented for the test"}"#, r#""if_missing": {"value": 0, "assumed": "x"}"#);
     assert!(Table::parse(&no_note).unwrap_err().contains("assumed"));
+}
+
+/// The glass colour of the palette is one word, `Glass`, in the table of
+/// GlassPBR: entry 1, part `glass`, the same field layout as a decal colour.
+#[test]
+fn the_glass_word_of_the_palette_is_the_part_glass() {
+    let table = tables().unwrap().into_iter().find(|t| t.family == "GlassPBR").expect("a table for GlassPBR");
+    let m = material();
+    let b = TableBinding::new(&table, &m);
+    let word = "PackedTintPaletteBuffer.0[*].Glass";
+    assert_eq!(b.value(Kind::I, word), None);
+    for (component, shift) in [(0u8, 24u32), (1, 16), (2, 8)] {
+        let live = b.live(word, Some((shift, 8)), Unpack::Unorm).expect("the glass field binds");
+        assert_eq!((live.name.as_str(), live.component), ("Palette Entry 1 Glass", Some(component)));
+        assert_eq!(live.class, LiveClass::Palette { entry: 1, part: PalettePart::Glass });
+        assert!(live.sqrt && !live.foldable);
+    }
+    assert_eq!(PalettePart::Glass.value_type(), starbreaker_shadergraph::ValueType::Vector);
+    let err = b.live(word, Some((0, 8)), Unpack::Unorm).unwrap_err();
+    assert!(err.contains("Glass[0:8]"), "{err}");
 }

@@ -171,6 +171,10 @@ PROP_PALETTE_FINISH_REPORT = "starbreaker_palette_finish_report"
 # has no index of refraction). Add-on choice, not game data.
 TO_PRINCIPLED_F0_MIN = 1e-4
 TO_PRINCIPLED_F0_MAX = 0.99
+# ``SB To Principled Glass``: the index of refraction of the light behind a pane. The game
+# moves its read of the picture behind by a small screen offset; a pane is often one face
+# with no back face. 1.05 is the hand-made glass shader's value. Add-on choice.
+TO_PRINCIPLED_GLASS_IOR = 1.05
 
 PACKAGE_ROOT_PREFIX = "StarBreaker"
 TEMPLATE_COLLECTION_NAME = "StarBreaker Template Cache"

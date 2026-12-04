@@ -251,6 +251,8 @@ pub fn decode(g: &mut Graph, t: &Targets) -> Result<Surface, crate::Error> {
         alpha: None,
         discard: Some(t.discard),
         cloth: cloth(g, t),
+        specular_weight: None,
+        transmission: None,
     })
 }
 
@@ -350,11 +352,18 @@ fn normal_forms(g: &mut Graph, t: &Targets) -> Vec<[NodeId; 3]> {
 /// where the decoded value is not a number (the encode took the root of a
 /// negative) is not counted; [`MIN_COUNTED`] trials must count.
 fn equal(g: &Graph, want: &[NodeId; 3], got: &[NodeId; 3]) -> bool {
+    equal_values(g, want, got)
+}
+
+/// [`equal`] for any number of values: `want[i]` is `got[i]` for each `i`.
+pub(crate) fn equal_values(g: &Graph, want: &[NodeId], got: &[NodeId]) -> bool {
+    assert_eq!(want.len(), got.len());
+    let k = want.len();
     let roots: Vec<NodeId> = want.iter().chain(got).copied().collect();
     let mut counted = 0;
     for seed in 0..TRIALS {
         let values: Vec<f32> = g.evaluate(&roots, &mut RandomInputs { seed }).into_iter().map(f32::from_bits).collect();
-        let (w, x) = values.split_at(3);
+        let (w, x) = values.split_at(k);
         if w.iter().any(|a| a.is_nan()) {
             continue;
         }
@@ -414,6 +423,8 @@ pub fn unlit(g: &mut Graph, blend: Blend, roots: &[NodeId]) -> Result<Surface, c
         alpha: Some(alpha),
         discard: Some(discard).filter(|&d| g.const_bits(d) != Some(0)),
         cloth: None,
+        specular_weight: None,
+        transmission: None,
     })
 }
 

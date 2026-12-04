@@ -1,5 +1,6 @@
 [
- {"name": "unknown_version__5", "code": "unknown_version", "path": ["contract_version"], "set": 5},
+ {"name": "unknown_version__6", "code": "unknown_version", "path": ["contract_version"], "set": 6},
+ {"name": "unknown_version__4", "code": "unknown_version", "path": ["contract_version"], "set": 4},
  {"name": "unknown_version__3", "code": "unknown_version", "path": ["contract_version"], "set": 3},
  {"name": "unknown_version__2", "code": "unknown_version", "path": ["contract_version"], "set": 2},
  {"name": "unknown_version__1", "code": "unknown_version", "path": ["contract_version"], "set": 1},
@@ -15,7 +16,7 @@
  {"name": "malformed__unknown_class", "code": "malformed", "path": ["inputs", 0, "class"], "set": "constant"},
  {"name": "malformed__unknown_encoding", "code": "malformed", "path": ["inputs", 4, "encoding"], "set": "gamma"},
  {"name": "malformed__unknown_attribute", "code": "malformed", "path": ["inputs", 7, "attribute"], "set": "weight"},
- {"name": "malformed__unknown_lighting_type", "code": "malformed", "path": ["outputs", "lighting_type"], "set": "glass"},
+ {"name": "malformed__unknown_lighting_type", "code": "malformed", "path": ["outputs", "lighting_type"], "set": "plastic"},
  {"name": "malformed__unknown_output", "code": "malformed", "path": ["outputs", "roughness"], "set": 0.5},
  {"name": "malformed__no_output_value", "code": "malformed", "path": ["outputs"], "set": {"lighting_type": "standard"}},
  {"name": "malformed__reference_with_two_keys", "code": "malformed", "path": ["ops", 4, "args"], "set": [{"op": "signed", "input": "Test UV"}]},

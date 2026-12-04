@@ -5,20 +5,22 @@ the Blender add-on. The exporter translates a compiled pixel shader to a graph
 of simple operations. The add-on makes shared node groups from each graph: all
 materials of the variant use them.
 
-This document is the format. Version: **4**.
+This document is the format. Version: **5**.
 
 | Side | Code |
 |---|---|
 | Rust types, reader, validator | `crates/starbreaker-shadergraph` |
 | Add-on reader, validator (no `bpy`) | `blender_addon/starbreaker_addon/runtime/shader_graph.py` |
-| Fixtures that both sides run | `crates/starbreaker-shadergraph/tests/fixtures/contract_v4` |
+| Fixtures that both sides run | `crates/starbreaker-shadergraph/tests/fixtures/contract_v5` |
 
 Version 1 was the file format and its validation. Version 2 adds the
 operations `frem`, `exp` and `log`. Version 3 adds the palette part `decal`
 (see [Palette parts](#palette-parts)). Version 4 adds the surface output
-`cloth` (see [Surface outputs](#surface-outputs)); nothing else is different.
-A reader of version 4 refuses a file of an earlier version
-(`unknown_version`). So an export made with version 3 needs a new export:
+`cloth` (see [Surface outputs](#surface-outputs)). Version 5 adds the lighting
+type `glass` and the surface outputs `specular_weight` and `transmission`;
+nothing else is different. A reader of version 5 refuses a file of an earlier
+version (`unknown_version`). So an export made with version 4 or earlier needs
+a new export:
 until then the add-on uses its hand-made shader for each material. The exporter writes graphs with its shader graph option: the path of
 the files in an export, and the fields that connect a material to its graph,
 are in `docs/decomposed-export-contract.md`, section "Shader Graphs". The
@@ -46,7 +48,7 @@ One JSON object. All fields are necessary.
 
 | Field | Type | Content |
 |---|---|---|
-| `contract_version` | integer | `4` |
+| `contract_version` | integer | `5` |
 | `source` | object | `spirv_hash`: hash of the compiled shader. `translator_version`: version of the translator. Both are text, not empty. |
 | `family` | text | The shader family. Not empty. |
 | `variant_key` | text | The key of this variant. Materials with the same key share the graph. Not empty. |
@@ -67,11 +69,11 @@ class sets the other fields. A field that is not in the row must be absent.
 |---|---|---|
 | `parameter` | `type` | A public parameter of the material. |
 | `packed_field` | `type` | One field of a packed parameter word, as the float after the unpack. |
-| `palette_entry` | `type`, `entry`, `part` | One part of a tint palette entry. `entry` is the index (integer, 0 or more). `part` is `diffuse` (vector), `specular` (vector), `gloss` (float) or `decal` (vector). See [Palette parts](#palette-parts). |
+| `palette_entry` | `type`, `entry`, `part` | One part of a tint palette entry. `entry` is the index (integer, 0 or more). `part` is `diffuse` (vector), `specular` (vector), `gloss` (float), `decal` (vector) or `glass` (vector). See [Palette parts](#palette-parts). |
 | `texture` | `encoding` | A texture of the material. |
 | `engine_texture` | `encoding` | A texture that is the same for all materials. |
 | `mesh_attribute` | `type`, `attribute` | A value from the mesh, at the shaded point. |
-| `view` | `type` | A value from the view. The input `view_distance` (type `float`) is the distance from the camera to the shaded point, in metres. The input `view_depth` (type `float`) is the depth of the shaded point along the camera axis, in metres (the clip-space `w` of a perspective camera). The input `view_tangent` (type `vector`) is the vector from the shaded point to the camera, not normalised, in metres, in the tangent frame: its dot products with the `tangent`, the `bitangent` and the `normal` mesh attributes. The input `screen_position` (type `vector`) is the position of the shaded point in the rendered image before the divide by `view_depth`: after that divide, 0 to 1 from the left edge, 0 to 1 from the top edge; the third component is 0. The input `view_dither` (type `float`) is a random number from 0 to 1 for each pixel (for each render sample), with a uniform distribution. It is the value of a dither texture of the game. Any other `view` input has no defined source: an add-on uses its hand-made shader for its material. |
+| `view` | `type` | A value from the view. The input `view_distance` (type `float`) is the distance from the camera to the shaded point, in metres. The input `view_depth` (type `float`) is the depth of the shaded point along the camera axis, in metres (the clip-space `w` of a perspective camera). The input `view_tangent` (type `vector`) is the vector from the shaded point to the camera, not normalised, in metres, in the tangent frame: its dot products with the `tangent`, the `bitangent` and the `normal` mesh attributes. The input `screen_position` (type `vector`) is the position of the shaded point in the rendered image before the divide by `view_depth`: after that divide, 0 to 1 from the left edge, 0 to 1 from the top edge; the third component is 0. The input `view_dither` (type `float`) is a random number from 0 to 1 for each pixel (for each render sample), with a uniform distribution. It is the value of a dither texture of the game. The input `camera_right` (type `vector`) is the camera's right direction in the world, length 1, in the frame of the mesh attribute `position`. Any other `view` input has no defined source: an add-on uses its hand-made shader for its material. |
 
 `type` is `float` or `vector`. For `palette_entry` and `mesh_attribute` the
 type is fixed, and `type` must be equal to it.
@@ -84,6 +86,7 @@ type is fixed, and `type` must be equal to it.
 | `specular` | vector | The specular colour of the entry. |
 | `gloss` | float | The gloss of the entry. |
 | `decal` | vector | A decal colour of the palette, linear. Entry 1, 2, 3 is the colour for the red, green and blue channel of a stencil texture (the palette words `DecalR`, `DecalG`, `DecalB`). Since version 3. |
+| `glass` | vector | The glass colour of the palette, linear (the palette word `Glass`). One per palette, not one per entry: `entry` is 1. |
 
 ### Mesh attributes
 
@@ -259,7 +262,7 @@ value is necessary. Each value is a reference at the top level.
 
 | Field | Type | Content |
 |---|---|---|
-| `lighting_type` | word | `standard`, `skin`, `eye`, `hair`, `cloth` or `unlit`. It selects the add-on's lighting table. |
+| `lighting_type` | word | `standard`, `skin`, `eye`, `hair`, `cloth`, `glass` or `unlit`. It selects the add-on's lighting table. |
 | `albedo` | vector | |
 | `normal` | vector | |
 | `smoothness` | float | |
@@ -268,9 +271,15 @@ value is necessary. Each value is a reference at the top level.
 | `alpha` | float | The opacity of a decal that the game blends onto the surface below (see Blended decals). A graph of another surface has no `alpha` output. |
 | `discard` | float | 1: the pixel is not drawn. |
 | `cloth` | float | The cloth amount, 0 to 1: the value that the game's deferred pass reads for its cloth lighting model. A writer writes it only with `lighting_type` `cloth`. Since version 4. |
+| `specular_weight` | vector | The weight of the specular light, for each colour channel. Since version 5. |
+| `transmission` | vector | The light that passes through the surface, for each colour channel. Since version 5. |
 
 The values are the surface values before the shader packs them for its render
 targets.
+
+Lighting type `glass`: a lit forward pass whose surface Blender lights itself.
+Its outputs are `albedo`, `normal`, `smoothness`, `reflectance`,
+`specular_weight`, `transmission` and `emission`.
 
 Lighting type `unlit`: the game does not light the surface. Its picture is
 `emission + (1 - alpha) * behind`, where `behind` is what the surface covers.
@@ -345,7 +354,8 @@ valid graph. Code: `blender_addon/starbreaker_addon/runtime/shader_graph_plan.py
   `tangent`, `bitangent` and `normal` mesh attributes, then Combine XYZ), for
   `screen_position` (output `Window` of a Texture Coordinate node, in the
   group, with `1 - y`, times `View Z Depth`), for `view_dither` (output `Value` of a
-  White Noise Texture node of the `Position` of a Geometry node, in the group), for the V direction of a texture coordinate, and for
+  White Noise Texture node of the `Position` of a Geometry node, in the group), for `camera_right` (a Vector Transform node,
+  vector from camera to world, of (1, 0, 0)), for the V direction of a texture coordinate, and for
   the decode of a `signed` texture. An image is loaded with the alpha mode
   "channel packed", so its colour is the stored colour. That image datablock
   (name suffix ` (stored)`, property `starbreaker_stored_values`) belongs to
@@ -363,6 +373,17 @@ valid graph. Code: `blender_addon/starbreaker_addon/runtime/shader_graph_plan.py
   `unlit` needs `emission`: an Emission shader (strength 1) added to a
   Transparent BSDF whose colour is `1 - alpha`. A discarded pixel adds and
   hides nothing.
+  `glass` needs `albedo`, `normal`, `smoothness`, `reflectance`,
+  `specular_weight` and `transmission`. Its picture is the one of the forward
+  pass: a Diffuse BSDF (colour `albedo`), a Glossy BSDF (colour
+  `specular_weight` times the Schlick Fresnel of `reflectance` at `|N.V|`),
+  a Refraction BSDF (colour `transmission`, index of refraction 1.05, the
+  value of the hand-made glass shader) and an Emission shader (strength 1).
+  The Fresnel is in the add-on because the graph leaves out the probe's own;
+  `transmission` already holds the share that the front reflects away, so
+  the refraction has none. Only a camera ray sees the closures: another ray
+  sees a clear Transparent BSDF (as the hand-made glass shader), so a view
+  through stacked panes is not darkened. Emission is on every ray.
 - **Values.** A `parameter` or `packed_field` value is set on the input of
   the group node, except `Instance Wear`: it gets the value of the scene's
   wear slider when the material is built (import, or a paint that builds the
@@ -376,13 +397,15 @@ valid graph. Code: `blender_addon/starbreaker_addon/runtime/shader_graph_plan.py
   the part `decal` links from the output `Decal Red`, `Decal Green` or
   `Decal Blue`. Each of these three outputs is one plain colour of the
   palette (`decal_red`, `decal_green`, `decal_blue` of the palette record).
+  The part `glass` (entry 1) links from the output `Glass Color`, the glass
+  colour of the palette (`glass` of the palette record).
   Code: `palette_output` in `shader_graph_plan.py`.
 - **Material settings.** The blend mode, the shadow mode, the backface
   setting and the shadowless wrapper come from the same template plan and the
   same code as in the hand-made builders.
 - **Fallback.** The add-on's hand-made shader builds the material when the
   material has no graph, the graph file is refused, an input has no value or
-  no file, the graph has a `view` input other than a `float` `view_distance`, `view_depth` or `view_dither`, or a `vector` `view_tangent` or `screen_position`, the lighting type has no group, or
+  no file, the graph has a `view` input other than a `float` `view_distance`, `view_depth` or `view_dither`, or a `vector` `view_tangent`, `screen_position` or `camera_right`, the lighting type has no group, or
   the palette has no value for a part that the graph reads (for example a
   `decal` part when the palette has no decal colour for that channel). The import report
   (on the package root, `starbreaker_translation_report`, and in the panel)
@@ -461,6 +484,22 @@ has no other writer. `source.translator_version` is `tidy-3`.
   `rgb * a`), which is `a * rgb + (1 - a) * behind`, the alpha blend of
   `UIMeshPS` (`rgb, a` of the same function). A material with
   `SINGLE_PASS_ADDITIVE_BLENDING` draws only the additive pass.
+- **Lit forward passes.** A family whose forward pass lights the surface
+  itself (`GlassPBR`) has a `lit` rule in its table: the resources whose
+  reads are light, and the role rules. The export translates the shader with
+  the light rule (light loops and shadow reads become light values), cuts
+  the colour at the lighting (`tidy::lit::cut`: the normal, the smoothness
+  and the reflectance by role, and the light terms by class), then puts in
+  the values of the material, then makes the surface (`tidy::lit::glass`):
+  `albedo` and `specular_weight` are the weights of the diffuse and the
+  specular light, `transmission` is the light of the reads of the picture
+  behind plus `1 - opacity` of the dual-source blend, and `emission` is the
+  rest. The graph has lighting type `glass`. A shader that does not fit the
+  rules has no graph, with the reason. The cut comes before the material
+  values because the shadow code of the sun reads view data that the
+  values do not fold. A channel of a texture that the game fills at run
+  time can be a constant (`constant_channels`): the alpha of the picture
+  behind a glass is 1.
 - **Constants and inputs.** An integer that the shader uses in integer logic
   (a lighting type, a palette index, a flag) is a constant of the graph. A
   float, and a packed field that the shader only unpacks to a float, is an
@@ -491,7 +530,10 @@ has no other writer. `source.translator_version` is `tidy-3`.
     position to the world gives the direction from the camera through the
     pixel; the table reads it at pixel 0, 0 (`view_constants`), where it is
     one row, and that row is the mesh attribute `position` (the vector from
-    the camera to the point, the same direction);
+    the camera to the point, the same direction). For `GlassPBR`, the
+    camera's right direction `g_CameraRight` is the `view` input
+    `camera_right` (`{"camera_right": axis}`): the shader measures the
+    refraction offset on the screen with it;
   - one value for each screen derivative (`screen_derivative`): Blender has
     no screen derivative. `HumanSkin_V2` uses the derivatives of the texture
     coordinates only as a ratio, and 1 gives the full micro detail.
@@ -697,12 +739,12 @@ Code: `crates/starbreaker-shadergraph/src/tidy`.
   has the node counts and the result. That report is the survey of the tidy
   pass on the user's own shaders.
 
-## Not in version 4
+## Not in version 5
 
 - A subsurface output. Its form is not known before the skin shaders are
   translated.
 - Three-dimensional textures, and a texture that does not repeat. The exporter
   writes operations that give the same result (see "The exporter's writer").
 - The source of a `view` input other than `view_distance`, `view_depth`,
-  `view_tangent`, `screen_position` and `view_dither`.
+  `view_tangent`, `screen_position`, `view_dither` and `camera_right`.
 - The fourth component of a tangent (the handedness sign).

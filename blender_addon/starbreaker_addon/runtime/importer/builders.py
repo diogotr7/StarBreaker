@@ -110,6 +110,7 @@ from ..palette_utils import _hard_surface_palette_iridescence_channel
 from ..hair_utils import is_hair_cap, is_hair_fibre
 from ..skin_utils import HUMAN_SKIN_FAMILY
 from .types import LayerSurfaceSockets
+from .to_principled import TO_PRINCIPLED_PREFIX, to_principled_name
 
 
 def _canonical_material_sidecar_path(sidecar_path: str, sidecar: MaterialSidecar) -> str:
@@ -3137,6 +3138,13 @@ class BuildersMixin:
         return uuid.uuid5(uuid.NAMESPACE_URL, source).hex[:8]
 
     @staticmethod
+    def _translated_host_color_input(group_name: str) -> str | None:
+        """The input of an ``SB To Principled`` group that is the host colour of a decal:
+        ``Albedo``. Glass has none, as the hand port's glass (its group ``SB_GlassPBR_v1``
+        has no host colour here)."""
+        return None if group_name == to_principled_name("glass") else "Albedo"
+
+    @staticmethod
     def _host_material_color_socket(material: bpy.types.Material | None) -> Any:
         node_tree = getattr(material, "node_tree", None)
         if node_tree is None:
@@ -3155,6 +3163,9 @@ class BuildersMixin:
                 target = node.inputs.get("Primary Color")
             elif tree.name.startswith("StarBreaker Runtime Glass"):
                 target = node.inputs.get("Base Color")
+            elif tree.name.startswith(TO_PRINCIPLED_PREFIX):
+                name = BuildersMixin._translated_host_color_input(tree.name)
+                target = node.inputs.get(name) if name else None
             else:
                 target = None
             source = BuildersMixin._socket_link_source(target)
@@ -3409,6 +3420,9 @@ class BuildersMixin:
                 target = node.inputs.get("Primary Color")
             elif tree.name.startswith("StarBreaker Runtime Glass"):
                 target = node.inputs.get("Base Color")
+            elif tree.name.startswith(TO_PRINCIPLED_PREFIX):
+                name = BuildersMixin._translated_host_color_input(tree.name)
+                target = node.inputs.get(name) if name else None
             else:
                 target = None
             if target is not None:

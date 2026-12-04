@@ -137,6 +137,19 @@ pub enum Blend {
     DualSource,
 }
 
+/// The lighting of a family whose forward pass lights the surface itself
+/// (lighting type `glass`). The export cuts the lit colour at the lighting
+/// ([`crate::translate_lit`], [`crate::tidy::lit`]) and gives Blender the
+/// surface values. A shader that does not fit the rules has no graph.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LitRule {
+    /// The resources whose reads are light ([`crate::light::LightRule`]).
+    pub light: Vec<String>,
+    /// The names of the values at the cut.
+    pub roles: crate::tidy::lit::Roles,
+}
+
 /// One forward pass of a family with no G-buffer pass.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -264,6 +277,17 @@ pub struct ViewConstant {
     pub assumed: String,
 }
 
+/// One channel of a texture that the game fills at run time, with the value
+/// it has at each point ([`crate::variant::Binding::constant_channel`]).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConstantChannel {
+    pub channel: u8,
+    pub value: f32,
+    /// Why this value. The note starts with the word "assumed".
+    pub assumed: String,
+}
+
 /// A uniform that is a value of the mesh or the view at the shaded point.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -321,6 +345,10 @@ pub struct Table {
     /// `flag`.
     #[serde(default)]
     pub forward: Vec<ForwardPass>,
+    /// For a family whose forward passes light the surface: the light and
+    /// the role rules. None: the forward passes have no lighting.
+    #[serde(default)]
+    pub lit: Option<LitRule>,
     /// The runtime flags of an object when the game draws it in that pass.
     /// The export selects the compiled shader with the nearest flags.
     #[serde(default)]
@@ -412,6 +440,9 @@ pub struct Table {
     /// Texture name suffix (after `<layer>_`) to the slot of the layer's material.
     #[serde(default)]
     pub layer_textures: BTreeMap<String, TextureSlot>,
+    /// Texture name to one of its channels that is a constant.
+    #[serde(default)]
+    pub constant_channels: BTreeMap<String, ConstantChannel>,
     /// Texture name to the slot of the material.
     #[serde(default)]
     pub material_textures: BTreeMap<String, TextureSlot>,
@@ -460,6 +491,9 @@ impl Table {
                 }
             }
         }
+        if table.lit.is_some() && table.forward.is_empty() {
+            return Err(format!("{}: a lit rule is for forward passes", table.family));
+        }
         if table.layer_array.is_some() == table.layer_names.is_empty() {
             return Err("a layer array has layer names, and layer names have a layer array".into());
         }
@@ -485,6 +519,11 @@ impl Table {
         for (leaf, rule) in &table.view_constants {
             if !rule.assumed.starts_with("assumed") || !rule.value.is_finite() {
                 return Err(format!("{leaf}: a view constant is a finite number with a note that starts with \"assumed\""));
+            }
+        }
+        for (image, rule) in &table.constant_channels {
+            if !rule.assumed.starts_with("assumed") || !rule.value.is_finite() || rule.channel > 3 {
+                return Err(format!("{image}: a constant channel is 0 to 3, a finite number with a note that starts with \"assumed\""));
             }
         }
         for (leaf, rule) in &table.uniform_sources {
@@ -646,6 +685,7 @@ pub fn tables() -> Result<Vec<Table>, String> {
         include_str!("../data/UIMesh.json"),
         include_str!("../data/Cloth.json"),
         include_str!("../data/Layer.json"),
+        include_str!("../data/GlassPBR.json"),
     ]
     .iter()
     .map(|json| Table::parse(json))
@@ -656,7 +696,7 @@ pub fn tables() -> Result<Vec<Table>, String> {
 ///
 /// In JSON: `{"attribute": "uv", "component": 0}`, `{"constant": 1.0}`,
 /// `{"instance": "<name>"}`, `{"view": "distance"}`, `{"view": "depth"}`,
-/// `{"view_tangent": 0}`, `{"screen": 0}` or
+/// `{"view_tangent": 0}`, `{"screen": 0}`, `{"camera_right": 0}` or
 /// `{"uniforms": ["<leaf>", ...], "factor": 1.0}` ([`MeshSource::to_json`]).
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(from = "MeshSourceJson")]
@@ -683,6 +723,10 @@ pub enum MeshSource {
     /// ([`Component::Screen`]). The add-on gives it: the `view` input
     /// `screen_position` of the graph.
     Screen(u8),
+    /// One axis of the camera's right direction in the world, length 1
+    /// (a uniform of the view, [`Table::uniform_sources`]). The add-on gives
+    /// it: the `view` input `camera_right` of the graph.
+    CameraRight(u8),
     /// The vertex shader writes `factor` times the product of these uniform
     /// leaves of the vertex shader ([`Component::Uniforms`]). It is one
     /// number for each material: the binding gives each leaf the value that
@@ -704,6 +748,7 @@ impl MeshSource {
             MeshSource::ViewDepth => json!({"view": "depth"}),
             MeshSource::ViewTangent(axis) => json!({"view_tangent": axis}),
             MeshSource::Screen(axis) => json!({"screen": axis}),
+            MeshSource::CameraRight(axis) => json!({"camera_right": axis}),
             MeshSource::Uniforms { factor, leaves } => json!({"uniforms": leaves, "factor": factor}),
         }
     }
@@ -718,6 +763,7 @@ enum MeshSourceJson {
     View { view: ViewValue },
     ViewTangent { view_tangent: u8 },
     Screen { screen: u8 },
+    CameraRight { camera_right: u8 },
     Uniforms { uniforms: Vec<String>, factor: f32 },
 }
 
@@ -739,6 +785,7 @@ impl From<MeshSourceJson> for MeshSource {
             MeshSourceJson::View { view: ViewValue::Depth } => MeshSource::ViewDepth,
             MeshSourceJson::ViewTangent { view_tangent } => MeshSource::ViewTangent(view_tangent),
             MeshSourceJson::Screen { screen } => MeshSource::Screen(screen),
+            MeshSourceJson::CameraRight { camera_right } => MeshSource::CameraRight(camera_right),
             MeshSourceJson::Uniforms { uniforms, factor } => MeshSource::Uniforms { factor, leaves: uniforms },
         }
     }
@@ -879,6 +926,7 @@ fn palette_live(entry: u32, f: &PaletteField) -> Live {
         PalettePart::Specular => "Specular",
         PalettePart::Gloss => "Gloss",
         PalettePart::Decal => "Decal",
+        PalettePart::Glass => "Glass",
     };
     Live {
         name: format!("Palette Entry {entry} {part}"),
@@ -999,7 +1047,8 @@ impl Binding for TableBinding<'_> {
                 | MeshSource::ViewDistance
                 | MeshSource::ViewDepth
                 | MeshSource::ViewTangent(_)
-                | MeshSource::Screen(_),
+                | MeshSource::Screen(_)
+                | MeshSource::CameraRight(_),
             ) => true,
             Some(_) => false,
             None => {
@@ -1163,6 +1212,10 @@ impl Binding for TableBinding<'_> {
 
     fn constant_texture(&self, image: &str) -> Option<[f32; 4]> {
         self.material.constant_textures.get(image).or_else(|| self.table.instance_textures.get(image)).copied()
+    }
+
+    fn constant_channel(&self, image: &str, channel: u8) -> Option<f32> {
+        self.table.constant_channels.get(image).filter(|rule| rule.channel == channel).map(|rule| rule.value)
     }
 
     fn derivative(&self) -> Option<f32> {

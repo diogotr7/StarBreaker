@@ -1,7 +1,8 @@
 //! SPIR-V to scalar graph: the image instructions.
 //!
 //! - `Translator::sample`: a filtered texture read. It keeps the coordinates
-//!   and the level or the bias, and drops explicit gradients.
+//!   and the level or the bias, and drops explicit gradients. A constant
+//!   texel offset at an explicit constant level moves the coordinates.
 //! - `Translator::fetch`: one texel by its integer position (`OpImageFetch`).
 //!   A texture read gives numbers; for a texture of integers, each channel
 //!   is converted to an integer.
@@ -22,8 +23,16 @@ impl Translator<'_> {
         let Val::Sampled(image, sampler) = self.val(env, a[0])? else {
             return Err(Error::Malformed("sample of a value that is not a sampled image".into()));
         };
-        let coords = self.scalars(env, a[1])?;
-        let operands = ImageOperands::from_bits_retain(a.get(2).copied().unwrap_or(0));
+        let mut coords = self.scalars(env, a[1])?.to_vec();
+        let mut operands = ImageOperands::from_bits_retain(a.get(2).copied().unwrap_or(0));
+        // A constant texel offset is the last operand (operands are in the
+        // order of their bits; a gradient has two).
+        let offset = operands.contains(ImageOperands::CONST_OFFSET).then(|| {
+            operands.remove(ImageOperands::CONST_OFFSET);
+            let before = [ImageOperands::BIAS, ImageOperands::LOD].iter().filter(|&&o| operands.contains(o)).count()
+                + 2 * usize::from(operands.contains(ImageOperands::GRAD));
+            a.get(3 + before).copied()
+        });
         // Explicit gradients are dropped: the renderer selects the detail level.
         let (mode, extra) = if operands == ImageOperands::LOD {
             (TexMode::Lod, Some(self.scalar(env, a[3])?))
@@ -34,9 +43,34 @@ impl Translator<'_> {
         } else {
             return unsupported(format!("image operands {operands:?}"));
         };
+        if let Some(offset) = offset {
+            let offset = self.scalars(env, offset.ok_or_else(|| Error::Malformed("image operand with no value".into()))?)?;
+            self.offset(&image, &mut coords, &offset, mode, extra)?;
+        }
         let read = TexRead { image: image.to_string(), sampler: sampler.to_string(), mode, coords: coords.len() as u8 };
         let t = self.g.tex(read, &coords, extra);
         Ok((0..4).map(|c| self.g.tex_channel(t, c)).collect())
+    }
+
+    /// A constant texel offset, added to the coordinates: `offset * 2^level /
+    /// size` for each axis that it has. The size is the input
+    /// `size(<image>)` (as for `OpImageQuerySizeLod`), and the level must be
+    /// an explicit constant: with an implicit level the texel is not known.
+    fn offset(&mut self, image: &str, coords: &mut [NodeId], offset: &[NodeId], mode: TexMode, level: Option<NodeId>) -> Result<(), Error> {
+        let level = level.filter(|_| mode == TexMode::Lod).and_then(|l| self.g.const_bits(l)).map(f32::from_bits);
+        let Some(level) = level.filter(|l| l.fract() == 0.0) else {
+            return unsupported("a texel offset with a detail level that is not an explicit constant");
+        };
+        let scale = self.g.float(level.exp2());
+        for (c, &o) in offset.iter().enumerate().take(coords.len()) {
+            let size = self.g.leaf(Kind::I, &size_name(image, c));
+            let size = self.g.op(ScalarOp::S2F, &[size]);
+            let texels = self.g.op(ScalarOp::S2F, &[o]);
+            let scaled = self.g.op(ScalarOp::Mul, &[texels, scale]);
+            let step = self.g.op(ScalarOp::Div, &[scaled, size]);
+            coords[c] = self.g.op(ScalarOp::Add, &[coords[c], step]);
+        }
+        Ok(())
     }
 
     /// The image variable that the operand `id` was loaded from.

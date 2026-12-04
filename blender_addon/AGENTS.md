@@ -20,6 +20,9 @@ prefer a one-liner or a compact code block over prose.
 - `tests/test_translated_blender.py`, `test_palette_group_blender.py` and `test_wear_input_group.py` run headless Blender when
   `BLENDER_BIN` names it (the first also finds `blender` on `PATH`). Clear `__pycache__` after
   an edit made in the same second as a test run: Python keeps the old bytecode.
+  `test_translated_glass.py` also runs one (`translated_glass_blender_probe.py`). A snap Blender has
+  its own `/tmp`: set `TMPDIR` to a folder under your home, or the probe finds no file.
+- A probe that renders from `--factory-startup` must delete the default cube first: it hides the object.
 - A test that reads a node value from a tiny Cycles render must set `scene.cycles.use_denoising = False`
   and fill the view with the plane: the denoiser changes the values of a flat 4x4 image.
 - `tests/test_translated_export.py` does the check of `test_translated_blender.py` with the graphs of a
