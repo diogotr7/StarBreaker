@@ -609,6 +609,25 @@ has no other writer. `source.translator_version` is `tidy-3`.
   say it. The table field `vertex_entry` names it: only its shaders give the
   pixel inputs. With no `vertex_entry`, each vertex entry point of the family
   whose outputs fit can feed the pixel shader, and they must all agree.
+  The vertex shader of a material has the flags of the material that its
+  source tests. A source can test a flag only for another flag (the
+  `Organic` vertex shader tests `HEIGHT_BLEND` only with
+  `DISPLACEMENT_MAPPING`), so its flags are a largest set of the material's
+  flags that a vertex shader of the entry point has.
+- **Domain entry point.** A technique with tessellation (`Organic`) has a
+  hull and a domain shader between the vertex and the pixel shader. The
+  game uses it for a pixel shader with the runtime flag
+  `_RT_TESSELLATION`; each domain shader has that flag. The table field
+  `domain_entry` names the domain entry point. When a domain shader of the
+  material's flags links to the pixel shader, the pixel inputs are those of
+  the domain shader, fed by the vertex shader (`starbreaker_shadergraph::
+  domain`): the probe of the vertex stage runs through the domain shader at
+  a corner of the patch, where a mix of the three control points is the
+  vertex value. The hull shader is taken to pass each control point through
+  (the source of `OrganicHS` is `return inputPatch[uCPID];`). The domain
+  shader writes the screen position where the vertex shader of the hull
+  link writes the position, so the vertex shader alone gives wrong inputs
+  there.
 - **Families with no flag file.** `Layer` has no flag file, and its cached
   shaders have no generation flag. Each `Layer` material then has the
   shader with no flag.
@@ -762,9 +781,21 @@ has no other writer. `source.translator_version` is `tidy-3`.
     the others do not read the image at all. A graph would replace the
     hand-made screen shader (the UI image, the screen effects, the blend
     mode) with a plain surface.
-  - `Organic`. Its G-buffer pass has a hull and a domain shader
-    (tessellation) between the vertex and the pixel shader; the translator
-    reads the pixel inputs from a vertex shader only.
+- **`Organic` materials with no graph.** The add-on's hand-made shader
+  stays for these (LIVE data of 4 Dec 2026: 1891 of 2434 submaterials):
+  - Flag `PLANET_DRIVEN_SHADING` (1721, "no vertex shader of a static mesh
+    links to the pixel shader"). The vertex shader reads the planet's
+    terrain, climate and ecosystem images (`PlanetTerrainSplat`,
+    `PlanetClimate`, `AlbedoEcoSystem` and more), that the game binds for
+    each planet at run time. An export has no planet, as for the
+    `HardSurface` flag `TERRAIN_BLENDING`.
+  - A material that does not have a layer that its shader reads (165, "input
+    without a value" for a word of `Layer1` to `Layer4`): most name a layer
+    file that the p4k does not have. The rule is the same as for
+    `HardSurface`.
+  - A material that can write lighting model 8 (4, "lighting model 8 has no
+    lighting type").
+  - One material whose flags have no cached G-buffer shader.
 - **`LayerBlend_V2` materials with no graph.** The add-on's hand-made shader
   stays for these:
   - A material that does not have a layer that its shader reads ("input
