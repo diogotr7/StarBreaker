@@ -4,7 +4,9 @@
 //! [`starbreaker_shadergraph::binding::MaterialValues`]: the public
 //! parameters (the material's value, else the default of the shader,
 //! [`ParamDefaults`]), and for each layer the sources `layer.<attribute>`,
-//! `material.<attribute>` and `param.<public parameter>`. A value that no
+//! `material.<attribute>` and `param.<public parameter>`; the tiling of each
+//! texture slot and the texture coordinate matrix (`TexCoordMatrix`, only
+//! for a material with no `TexMod`). A value that no
 //! file and no shader default has is left out. Nothing is invented: the
 //! variant is then not translated, and the report names the input.
 
@@ -69,6 +71,15 @@ fn tiling(texture: &AuthoredTexture) -> [f32; 2] {
     })
 }
 
+/// The texture coordinate matrix of the slots, row by row (the engine gives it
+/// to a shader as `MatDecalOverlayTCMatrix`): the identity when no slot of
+/// the material has a `TexMod`. A `TexMod` can move the coordinates over time
+/// (an oscillator), so a material that has one has no value.
+fn texture_matrix(textures: &[AuthoredTexture]) -> Option<Vec<f32>> {
+    let modified = textures.iter().any(|t| t.child_blocks.iter().any(|b| b.tag == "TexMod"));
+    (!modified).then(|| (0..16).map(|i| if i % 5 == 0 { 1.0 } else { 0.0 }).collect())
+}
+
 /// The values of `sub`. `has_palette`: the object has a tint palette.
 pub(crate) fn material_values(sub: &SubMaterial, defaults: &dyn ParamDefaults, has_palette: bool) -> MaterialValues {
     let params = with_defaults(&sub.shader, &flags(&sub.string_gen_mask), &sub.public_params, defaults);
@@ -92,6 +103,9 @@ pub(crate) fn material_values(sub: &SubMaterial, defaults: &dyn ParamDefaults, h
         own.into_iter().map(|(name, v)| (name.trim_start_matches('.').to_owned(), v)).collect();
     for texture in &sub.authored_textures {
         attributes.insert(format!("{}.Tiling", texture.slot), tiling(texture).to_vec());
+    }
+    if let Some(matrix) = texture_matrix(&sub.authored_textures) {
+        attributes.insert("TexCoordMatrix".to_owned(), matrix);
     }
     let virtual_inputs =
         sub.texture_slots.iter().filter(|slot| slot.is_virtual).map(|slot| slot.path.to_ascii_lowercase()).collect();

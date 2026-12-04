@@ -54,6 +54,7 @@ from ..constants import (
     PROP_PALETTE_SCOPE,
     PROP_PALETTE_SCOPE_MAP,
     PROP_SHADER_FAMILY,
+    PROP_TRANSLATED_VARIANT,
     SCENE_POM_DETAIL_PROP,
     PROP_SUBMATERIAL_JSON,
     PROP_SURFACE_SHADER_MODE,
@@ -109,6 +110,7 @@ from ..palette_utils import _hard_surface_palette_iridescence_channel
 from ..hair_utils import is_hair_cap, is_hair_fibre
 from ..skin_utils import HUMAN_SKIN_FAMILY
 from .types import LayerSurfaceSockets
+from .to_principled import TO_PRINCIPLED_PREFIX, to_principled_name
 
 
 def _canonical_material_sidecar_path(sidecar_path: str, sidecar: MaterialSidecar) -> str:
@@ -709,7 +711,9 @@ class BuildersMixin:
         material.use_nodes = True
         plan = template_plan_for_submaterial(submaterial)
         surface_mode = SURFACE_SHADER_MODE_PRINCIPLED
-        translated = plan.template_key != "nodraw" and self._build_translated_material(material, submaterial, palette, plan)
+        translated = plan.template_key != "nodraw" and self._build_translated_material(
+            material, submaterial, palette, plan, ui_image_path
+        )
         if translated:
             pass  # built from the shader graph of its variant (importer/translated.py)
         elif plan.template_key == "nodraw":
@@ -3123,10 +3127,22 @@ class BuildersMixin:
     def _decal_host_material_key(cls, material: bpy.types.Material) -> str:
         identity = material.get(PROP_MATERIAL_IDENTITY) if hasattr(material, "get") else None
         if isinstance(identity, str) and identity:
-            source = identity
+            # The identity does not change when Refresh Materials builds the material from
+            # the other source or another translated variant: the key must.
+            source = f"{identity}:{material.get(PROP_MATERIAL_SOURCE) or MATERIAL_BUILT_HAND_PORT}"
+            variant = material.get(PROP_TRANSLATED_VARIANT)
+            if variant:
+                source = f"{source}:{variant}"
         else:
             source = f"{getattr(material, 'name', 'material')}:{cls._id_pointer(material)}"
         return uuid.uuid5(uuid.NAMESPACE_URL, source).hex[:8]
+
+    @staticmethod
+    def _translated_host_color_input(group_name: str) -> str | None:
+        """The input of an ``SB To Principled`` group that is the host colour of a decal:
+        ``Albedo``. Glass has none, as the hand port's glass (its group ``SB_GlassPBR_v1``
+        has no host colour here)."""
+        return None if group_name == to_principled_name("glass") else "Albedo"
 
     @staticmethod
     def _host_material_color_socket(material: bpy.types.Material | None) -> Any:
@@ -3147,6 +3163,9 @@ class BuildersMixin:
                 target = node.inputs.get("Primary Color")
             elif tree.name.startswith("StarBreaker Runtime Glass"):
                 target = node.inputs.get("Base Color")
+            elif tree.name.startswith(TO_PRINCIPLED_PREFIX):
+                name = BuildersMixin._translated_host_color_input(tree.name)
+                target = node.inputs.get(name) if name else None
             else:
                 target = None
             source = BuildersMixin._socket_link_source(target)
@@ -3401,6 +3420,9 @@ class BuildersMixin:
                 target = node.inputs.get("Primary Color")
             elif tree.name.startswith("StarBreaker Runtime Glass"):
                 target = node.inputs.get("Base Color")
+            elif tree.name.startswith(TO_PRINCIPLED_PREFIX):
+                name = BuildersMixin._translated_host_color_input(tree.name)
+                target = node.inputs.get(name) if name else None
             else:
                 target = None
             if target is not None:
@@ -4210,9 +4232,14 @@ class BuildersMixin:
         base_key = self._decal_host_material_key(base_material)
         clone_name = f"{self._decal_host_variant_base_name(material)}__host_{channel}"
         control_only_pom = self._mesh_decal_pom_is_control_only(base_material)
-        variant_mode = "control_only_pom_host_tinted_v8" if control_only_pom else ""
+        # The relief inputs below belong to the hand-port decal group. A translated tree
+        # never has them, so they cannot tell whether its variant is current.
+        hand_port_pom = control_only_pom and base_material.get(PROP_MATERIAL_SOURCE) != MATERIAL_BUILT_TRANSLATED
+        variant_mode = ""
+        if control_only_pom:
+            variant_mode = "control_only_pom_host_tinted_v8" if hand_port_pom else "translated_relief_pom_host_tint_v1"
         needs_decal_source = (
-            control_only_pom
+            hand_port_pom
             and self._mesh_decal_pom_material_requires_decal_source_texture(base_material)
         )
         clone = bpy.data.materials.get(clone_name)
@@ -4228,7 +4255,7 @@ class BuildersMixin:
                         not needs_decal_source
                         or self._mesh_decal_group_input_is_linked(clone, "TexSlot1_DecalSource")
                     )
-                    and self._mesh_decal_pom_required_texture_inputs_are_linked(clone)
+                    and (not hand_port_pom or self._mesh_decal_pom_required_texture_inputs_are_linked(clone))
                 )
             )
         ):
@@ -4298,13 +4325,16 @@ class BuildersMixin:
             ),
             None,
         )
-        if decal_group_node is None:
+        translated_pom = control_only_pom and clone.get(PROP_MATERIAL_SOURCE) == MATERIAL_BUILT_TRANSLATED
+        if decal_group_node is None and not translated_pom:
             return
-        if control_only_pom:
-            self._configure_control_only_mesh_decal_host_variant(decal_group_node)
-        host_tint = decal_group_node.inputs.get("Host Tint")
-        if host_tint is None:
-            return
+        host_tint = None
+        if decal_group_node is not None:
+            if control_only_pom:
+                self._configure_control_only_mesh_decal_host_variant(decal_group_node)
+            host_tint = decal_group_node.inputs.get("Host Tint")
+            if host_tint is None:
+                return
         palette_group_node = next(
             (
                 n
@@ -4325,6 +4355,16 @@ class BuildersMixin:
             except Exception:
                 palette_group_node = None
         if palette_group_node is None:
+            return
+        if host_tint is None:
+            # A translated relief-only POM: the same host colour as the hand port's
+            # Host Tint below, on the translated albedo.
+            if self._palette_channel_is_black(palette, channel):
+                self._tint_translated_relief_pom(clone, (1.0, 1.0, 1.0))
+            else:
+                new_source = _output_socket(palette_group_node, output_name)
+                if new_source is not None:
+                    self._tint_translated_relief_pom(clone, new_source)
             return
         # Drop any existing link into Host Tint, then rewire.
         for link in list(host_tint.links):
@@ -4463,6 +4503,11 @@ class BuildersMixin:
             None,
         )
         if decal_group_node is None:
+            if clone.get(PROP_MATERIAL_SOURCE) != MATERIAL_BUILT_TRANSLATED:
+                return clone
+            copied_color = self._copy_host_material_color_source_into_tree(nodes, clone.node_tree, host_material)
+            if copied_color is not None:
+                self._tint_translated_relief_pom(clone, copied_color)
             return clone
         self._configure_control_only_mesh_decal_host_variant(decal_group_node)
         host_tint = decal_group_node.inputs.get("Host Tint")
@@ -4827,6 +4872,61 @@ class BuildersMixin:
             if socket is not None and hasattr(socket, "default_value"):
                 socket.default_value = 1.0
 
+    #: The node that tints the albedo of a translated relief-only POM decal.
+    TRANSLATED_RELIEF_POM_TINT = "SB_ReliefPOMHostTint"
+
+    @staticmethod
+    def _tint_translated_relief_pom(clone: bpy.types.Material, host_color: Any) -> bool:
+        """Multiply the albedo of a translated relief-only MeshDecal POM by the host colour.
+
+        Add-on rule, not in the shader (WOR-854): the game's decal writes its own
+        diffuse (light grey) into the colour target. The hand port tints that diffuse
+        with the colour of the host (its ``Host Tint``), and the translated decal does
+        the same. ``host_color`` is a socket or an RGB tuple. The node is reused, so a
+        second call only changes the host colour. False if ``clone`` is not translated.
+        """
+
+        if clone is None or clone.get(PROP_MATERIAL_SOURCE) != MATERIAL_BUILT_TRANSLATED:
+            return False
+        node_tree = getattr(clone, "node_tree", None)
+        if node_tree is None:
+            return False
+        nodes, links = node_tree.nodes, node_tree.links
+        surface = next(
+            (
+                n
+                for n in nodes
+                if n.bl_idname == "ShaderNodeGroup"
+                and getattr(n, "node_tree", None) is not None
+                and n.node_tree.name.startswith(TO_PRINCIPLED_PREFIX)
+            ),
+            None,
+        )
+        name = BuildersMixin._translated_host_color_input(surface.node_tree.name) if surface is not None else None
+        albedo = surface.inputs.get(name) if name else None
+        if albedo is None:
+            return False
+        tint = nodes.get(BuildersMixin.TRANSLATED_RELIEF_POM_TINT)
+        if tint is None:
+            source = BuildersMixin._socket_link_source(albedo)
+            if source is None:
+                return False
+            tint = nodes.new("ShaderNodeMixRGB")
+            tint.name = BuildersMixin.TRANSLATED_RELIEF_POM_TINT
+            tint.label = "Host tint (add-on rule, WOR-854)"
+            tint.blend_type = "MULTIPLY"
+            tint.inputs[0].default_value = 1.0
+            tint.location = (surface.location.x - 220.0, surface.location.y + 260.0)
+            links.new(source, tint.inputs[1])
+            links.new(tint.outputs[0], albedo)
+        for link in list(tint.inputs[2].links):
+            links.remove(link)
+        if isinstance(host_color, tuple):
+            tint.inputs[2].default_value = (*host_color[:3], 1.0)
+        else:
+            links.new(host_color, tint.inputs[2])
+        return True
+
     @staticmethod
     def _mesh_decal_group_input_is_linked(material: bpy.types.Material, input_name: str) -> bool:
         node_tree = getattr(material, "node_tree", None)
@@ -5109,14 +5209,19 @@ class BuildersMixin:
         base_material = self._decal_host_variant_base_material(material)
         clone_name = f"{self._decal_host_variant_base_name(material)}__host_rgb_{rgb_key}"
         clone = bpy.data.materials.get(clone_name)
+        relief_pom = self._mesh_decal_pom_is_control_only(base_material)
         if clone is not None and clone.get("starbreaker_decal_host_rgb_key") == rgb_key:
             self._set_decal_host_variant_identity(clone, clone_name, rgb_key, "mesh_rgb")
+            if relief_pom:
+                self._tint_translated_relief_pom(clone, tuple(rgb))
             return clone
         if clone is None:
             clone = base_material.copy()
             clone.name = clone_name
         clone["starbreaker_decal_host_rgb_key"] = rgb_key
         self._set_decal_host_variant_identity(clone, clone_name, rgb_key, "mesh_rgb")
+        if relief_pom and self._tint_translated_relief_pom(clone, tuple(rgb)):
+            return clone
         nodes = clone.node_tree.nodes
         links = clone.node_tree.links
         decal_group_node = next(

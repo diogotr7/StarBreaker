@@ -8,9 +8,12 @@ the stages, ``SB <Family> <short key> <region>`` for the regions.
 Each operation of the contract is one node (``docs/shader-graph-contract.md``).
 The nodes that this module adds are the conversions between the game's
 conventions and Blender's: the mesh attributes, the distance from the camera
-(the ``view`` input ``view_distance``), the random number of a pixel (the
-``view`` input ``view_dither``), the V flip of a texture coordinate,
-and the decode of a ``signed`` texture.
+(the ``view`` input ``view_distance``), the depth along the camera axis
+(``view_depth``), the vector to the camera in the tangent frame (``view_tangent``),
+the place in the image (``screen_position``: the Window coordinate with the V
+flip, times the depth), the random number of a pixel (``view_dither``), the
+camera's right direction (``camera_right``: camera X to world), the V
+flip of a texture coordinate, and the decode of a ``signed`` texture.
 """
 
 from __future__ import annotations
@@ -20,12 +23,12 @@ from typing import Any, Callable
 import bpy
 
 from ..shader_graph import FLOAT, VECTOR, GraphInput, Op, Ref, Region, ShaderGraph
-from ..shader_graph_plan import UV_ATTRIBUTES, VIEW_DISTANCE, VIEW_DITHER, GraphPlan, Stage
+from ..shader_graph_plan import CAMERA_RIGHT, SCREEN_POSITION, UV_ATTRIBUTES, VIEW_DEPTH, VIEW_DISTANCE, VIEW_DITHER, VIEW_TANGENT, GraphPlan, Stage
 from .graph_layout import arrange
 
 #: A change to the nodes that this module makes for the same graph gets a new
 #: number. A group of another number is built again.
-EMITTER_VERSION = 1
+EMITTER_VERSION = 2
 GROUP_PREFIX = "SB "
 PROP_VARIANT_KEY = "starbreaker_variant_key"
 PROP_EMITTER_VERSION = "starbreaker_graph_emitter_version"
@@ -35,6 +38,8 @@ COLOR_ATTRIBUTE = "Color"
 UV_LAYERS = {"uv": "UVMap", "uv2": "UVMap.001"}
 #: Game coordinate (V down) <-> Blender coordinate (V up): ``v * scale + offset``.
 V_FLIP_SCALE, V_FLIP_OFFSET = (1.0, -1.0, 1.0), (0.0, 1.0, 0.0)
+#: Window (0..1 from the bottom) -> the game's screen position (from the top, z = 0).
+SCREEN_FLIP_SCALE, SCREEN_FLIP_OFFSET = (1.0, -1.0, 0.0), (0.0, 1.0, 0.0)
 
 _MATH = {
     "add": "ADD", "sub": "SUBTRACT", "mul": "MULTIPLY", "div": "DIVIDE", "min": "MINIMUM", "max": "MAXIMUM",
@@ -298,8 +303,11 @@ class _Body:
         return self.once(attribute, "ShaderNodeUVMap", uv_map=UV_LAYERS[attribute])
 
     def attribute(self, source: GraphInput) -> Any:
-        if source.input_class == "view" and source.name == VIEW_DISTANCE:
-            return self.once("camera", "ShaderNodeCameraData").outputs["View Distance"]
+        if source.input_class == "view" and source.name in (VIEW_DISTANCE, VIEW_DEPTH, VIEW_TANGENT, SCREEN_POSITION, CAMERA_RIGHT):
+            key = f"view {source.name}"
+            if key not in self.attributes:
+                self.attributes[key] = self._view(source.name)
+            return self.attributes[key]
         if source.input_class == "view" and source.name == VIEW_DITHER:
             # The position of the shaded point changes with each render sample in a pixel, and
             # White Noise hashes it: each sample gets a new random number from 0 to 1, so the
@@ -310,9 +318,49 @@ class _Body:
             return self.shared["dither"].outputs["Value"]
         if source.attribute is None:
             raise KeyError(f"input {source.name!r} has no source in a node group")
-        if source.attribute not in self.attributes:
-            self.attributes[source.attribute] = getattr(self, f"_attribute_{source.attribute}")()
-        return self.attributes[source.attribute]
+        return self.mesh_attribute(source.attribute)
+
+    def _view(self, name: str) -> Any:
+        camera = self.once("camera", "ShaderNodeCameraData")
+        if name == VIEW_DISTANCE:
+            return camera.outputs["View Distance"]
+        if name == VIEW_DEPTH:
+            return camera.outputs["View Z Depth"]
+        if name == VIEW_TANGENT:
+            return self._view_tangent()
+        if name == CAMERA_RIGHT:
+            # The camera's X axis in the world, the frame of the mesh attribute position.
+            node = self.node("ShaderNodeVectorTransform", "Camera Right", vector_type="VECTOR", convert_from="CAMERA", convert_to="WORLD")
+            node.inputs["Vector"].default_value = (1.0, 0.0, 0.0)
+            return node.outputs["Vector"]
+        # The game's screen position before its divide by the clip-space w (the depth).
+        window = self.once("window", "ShaderNodeTexCoord").outputs["Window"]
+        flipped = self.vector_math("MULTIPLY_ADD", window, SCREEN_FLIP_SCALE, SCREEN_FLIP_OFFSET, label="Screen position")
+        node = self.node("ShaderNodeVectorMath", "Screen Position Times Depth", operation="SCALE")
+        self.link(flipped, node.inputs[0])
+        self.link(camera.outputs["View Z Depth"], node.inputs[3])
+        return node.outputs[0]
+
+    def mesh_attribute(self, attribute: str) -> Any:
+        """A mesh attribute in the game's convention, made one time in the group."""
+        if attribute not in self.attributes:
+            self.attributes[attribute] = getattr(self, f"_attribute_{attribute}")()
+        return self.attributes[attribute]
+
+    def _view_tangent(self) -> Any:
+        # Camera - point: Incoming points to the camera and has length 1.
+        geometry = self.once("geometry", "ShaderNodeNewGeometry")
+        camera = self.once("camera", "ShaderNodeCameraData")
+        to_camera = self.node("ShaderNodeVectorMath", "To Camera", operation="SCALE")
+        self.link(geometry.outputs["Incoming"], to_camera.inputs[0])
+        self.link(camera.outputs["View Distance"], to_camera.inputs[3])
+        combine = self.node("ShaderNodeCombineXYZ", "View Vector, tangent frame")
+        for index, axis in enumerate(("tangent", "bitangent", "normal")):
+            dot = self.node("ShaderNodeVectorMath", operation="DOT_PRODUCT")
+            self.link(self.mesh_attribute(axis), dot.inputs[0])
+            self.link(to_camera.outputs[0], dot.inputs[1])
+            self.link(dot.outputs[1], combine.inputs[index])
+        return combine.outputs[0]
 
     def _attribute_uv(self, attribute: str = "uv") -> Any:
         return self.vector_math("MULTIPLY_ADD", self.uv_map(attribute).outputs[0], V_FLIP_SCALE, V_FLIP_OFFSET, label="V down")

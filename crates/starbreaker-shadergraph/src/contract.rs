@@ -10,7 +10,7 @@
 use serde::{Deserialize, Serialize};
 
 /// The contract version that this build reads and writes.
-pub const CONTRACT_VERSION: u32 = 3;
+pub const CONTRACT_VERSION: u32 = 5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -84,6 +84,9 @@ pub enum PalettePart {
     /// A decal colour of the palette. Entry 1, 2, 3 is the colour for the
     /// red, green and blue channel of a stencil texture.
     Decal,
+    /// The glass colour of the palette (the palette word `Glass`). One per
+    /// palette, not one per entry: the entry is 1.
+    Glass,
 }
 
 impl PalettePart {
@@ -103,6 +106,7 @@ pub enum LightingType {
     Eye,
     Hair,
     Cloth,
+    Glass,
     Unlit,
 }
 
@@ -214,11 +218,20 @@ pub struct SurfaceOutputs {
     pub alpha: Option<Ref>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub discard: Option<Ref>,
+    /// The cloth amount of lighting type `cloth`. Since version 4.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cloth: Option<Ref>,
+    /// The weight of the specular light, for each colour channel. Since version 5.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub specular_weight: Option<Ref>,
+    /// The light that passes through the surface, for each colour channel. Since version 5.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transmission: Option<Ref>,
 }
 
 impl SurfaceOutputs {
     /// Each surface value with its name and type, in the document's order.
-    pub fn values(&self) -> [(&'static str, ValueType, Option<&Ref>); 7] {
+    pub fn values(&self) -> [(&'static str, ValueType, Option<&Ref>); 10] {
         use ValueType::{Float, Vector};
         [
             ("albedo", Vector, self.albedo.as_ref()),
@@ -228,6 +241,9 @@ impl SurfaceOutputs {
             ("emission", Vector, self.emission.as_ref()),
             ("alpha", Float, self.alpha.as_ref()),
             ("discard", Float, self.discard.as_ref()),
+            ("cloth", Float, self.cloth.as_ref()),
+            ("specular_weight", Vector, self.specular_weight.as_ref()),
+            ("transmission", Vector, self.transmission.as_ref()),
         ]
     }
 }

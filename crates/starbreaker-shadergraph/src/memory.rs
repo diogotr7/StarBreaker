@@ -7,8 +7,10 @@
 //!
 //! [`MemPtr`] is a pointer into a variable: a flat offset. Every index of an
 //! access chain must be a constant in range (after loop unrolling, the index
-//! of a loop counter is one). Another index is refused: no shader in scope
-//! has one, so there is no data to test it with.
+//! of a loop counter is one). Another index is refused, except a lit index
+//! in a translation with a light rule (`light.rs`): the pointer is then
+//! opaque. A load through it gives light leaves, and a store through it makes
+//! each scalar of the variable a light leaf.
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -29,6 +31,8 @@ pub(crate) struct MemPtr {
     pub ty: u32,
     /// Flat offset in the variable.
     pub off: usize,
+    /// The place is not known: an index was lit.
+    pub opaque: bool,
 }
 
 impl Translator<'_> {
@@ -40,7 +44,7 @@ impl Translator<'_> {
 
     /// Extend a pointer by the indices of an access chain.
     pub(crate) fn mem_access(&mut self, env: &Env, base: &MemPtr, indices: &[u32]) -> Result<MemPtr, Error> {
-        let mut p = MemPtr { var: base.var, ty: base.ty, off: base.off };
+        let mut p = MemPtr { var: base.var, ty: base.ty, off: base.off, opaque: base.opaque };
         for &i in indices {
             let index = self.scalar(env, i)?;
             let count = match self.m.ty(p.ty)? {
@@ -48,8 +52,16 @@ impl Translator<'_> {
                 Type::Array { len: count, .. } | Type::Vector { count, .. } | Type::Matrix { count, .. } => *count,
                 t => return Err(Error::Unsupported(format!("access into {t:?}"))),
             };
-            let Some(c) = self.g.const_bits(index).filter(|&c| c < count) else {
-                return Err(Error::Unsupported("index into a local variable that is not a constant in range".into()));
+            let c = match self.g.const_bits(index).filter(|&c| c < count) {
+                Some(c) => c,
+                // Each element of an array has one type: element 0 gives it.
+                None if self.is_lit(index) && matches!(self.m.ty(p.ty)?, Type::Array { .. }) => {
+                    p.opaque = true;
+                    0
+                }
+                None => {
+                    return Err(Error::Unsupported("index into a local variable that is not a constant in range".into()));
+                }
             };
             let (off, member) = self.m.member(p.ty, c)?;
             (p.off, p.ty) = (p.off + off, member);
@@ -63,6 +75,9 @@ impl Translator<'_> {
 
     /// The scalars that `p` points to.
     pub(crate) fn mem_load(&mut self, mem: &Mem, p: &MemPtr) -> Result<Vec<NodeId>, Error> {
+        if p.opaque {
+            return self.light_leaves(p.ty, &format!("mem%{}@{}", p.var, self.g.len()));
+        }
         let whole = self.variable(mem, p.var)?;
         let part = whole.get(p.off..p.off + self.m.flat_len(p.ty)?);
         part.map(<[NodeId]>::to_vec).ok_or_else(|| Error::Malformed(format!("load past the end of %{}", p.var)))
@@ -70,6 +85,14 @@ impl Translator<'_> {
 
     /// Store `value` where `p` points to.
     pub(crate) fn mem_store(&mut self, mem: &mut Mem, p: &MemPtr, value: &[NodeId]) -> Result<(), Error> {
+        if p.opaque {
+            let kinds: Vec<_> = self.variable(mem, p.var)?.iter().map(|&s| self.g.node(s).kind).collect();
+            let at = self.g.len();
+            let name = |k: usize| format!("{}mem%{}@{at}.{k}", crate::light::LIGHT_PREFIX, p.var);
+            let whole: Vec<NodeId> = kinds.iter().enumerate().map(|(k, &kind)| self.g.leaf(kind, &name(k))).collect();
+            Rc::make_mut(mem).insert(p.var, whole.into());
+            return Ok(());
+        }
         let mut whole = self.variable(mem, p.var)?.to_vec();
         let Some(part) = whole.get_mut(p.off..p.off + value.len()) else {
             return Err(Error::Malformed(format!("store of {} scalars past the end of %{}", value.len(), p.var)));

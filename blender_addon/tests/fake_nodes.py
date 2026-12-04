@@ -40,15 +40,28 @@ _SPECS: dict[str, tuple[list[tuple[str, str]], list[tuple[str, str]]]] = {
     "ShaderNodeNewGeometry": ([], [("Position", V), ("Normal", V), ("Tangent", V), ("True Normal", V), ("Incoming", V), ("Parametric", V), ("Backfacing", F)]),
     "ShaderNodeTexWhiteNoise": ([("Vector", V)], [("Value", F), ("Color", C)]),
     "ShaderNodeCameraData": ([], [("View Vector", V), ("View Z Depth", F), ("View Distance", F)]),
+    "ShaderNodeVectorTransform": ([("Vector", V)], [("Vector", V)]),
     "ShaderNodeVertexColor": ([], [("Color", C), ("Alpha", F)]),
     "ShaderNodeNormalMap": ([("Strength", F), ("Color", C)], [("Normal", V)]),
     "ShaderNodeValue": ([], [("Value", F)]),
     "ShaderNodeBsdfPrincipled": (
         [("Base Color", C), ("Metallic", F), ("Roughness", F), ("IOR", F), ("Alpha", F), ("Normal", V),
          ("Specular IOR Level", F), ("Specular Tint", C), ("Emission Color", C), ("Emission Strength", F),
-         ("Subsurface Weight", F), ("Subsurface Radius", V), ("Subsurface Scale", F)],
+         ("Subsurface Weight", F), ("Subsurface Radius", V), ("Subsurface Scale", F),
+         ("Sheen Weight", F), ("Sheen Roughness", F), ("Sheen Tint", C)],
         [("BSDF", S)],
     ),
+    "ShaderNodeTexCoord": ([], [("Generated", V), ("Normal", V), ("UV", V), ("Object", V), ("Camera", V), ("Window", V), ("Reflection", V)]),
+    "ShaderNodeEmission": ([("Color", C), ("Strength", F)], [("Emission", S)]),
+    "ShaderNodeBsdfDiffuse": ([("Color", C), ("Roughness", F), ("Normal", V)], [("BSDF", S)]),
+    "ShaderNodeBsdfAnisotropic": (
+        [("Color", C), ("Roughness", F), ("Anisotropy", F), ("Rotation", F), ("Normal", V), ("Tangent", V)], [("BSDF", S)],
+    ),
+    "ShaderNodeBsdfRefraction": ([("Color", C), ("Roughness", F), ("IOR", F), ("Normal", V)], [("BSDF", S)]),
+    "ShaderNodeLightPath": ([], [("Is Camera Ray", F), ("Is Shadow Ray", F)]),
+    "ShaderNodeMixShader": ([("Fac", F), ("Shader", S), ("Shader", S)], [("Shader", S)]),
+    "ShaderNodeBsdfTransparent": ([("Color", C)], [("BSDF", S)]),
+    "ShaderNodeAddShader": ([("Shader", S), ("Shader", S)], [("Shader", S)]),
     "ShaderNodeOutputMaterial": ([("Surface", S), ("Volume", S), ("Displacement", V)], []),
     "ShaderNodeGroup": ([], []),
     "NodeGroupInput": ([], []),
@@ -143,6 +156,10 @@ class Nodes(list):
         self.append(node)
         return node
 
+    def get(self, name: str) -> Node | None:
+        """As ``bpy_prop_collection.get``: the node of that name."""
+        return next((node for node in self if node.name == name), None)
+
     def clear(self) -> None:
         del self[:]
         del self.tree.links[:]
@@ -165,11 +182,18 @@ class Nodes(list):
 
 
 class Links(list):
+    def remove(self, link: Link) -> None:
+        """As ``NodeLinks.remove``: the link also leaves the sockets."""
+        super().remove(link)
+        if link in link.from_socket.links:
+            link.from_socket.links.remove(link)
+        if link in link.to_socket.links:
+            link.to_socket.links.remove(link)
+
     def new(self, from_socket: Socket, to_socket: Socket) -> Link:
         assert from_socket.is_output and not to_socket.is_output, "a link goes from an output to an input"
         for old in list(to_socket.links):
             self.remove(old)
-            old.from_socket.links.remove(old)
         link = Link(from_socket, to_socket)
         to_socket.links = [link]
         from_socket.links.append(link)
@@ -296,6 +320,12 @@ class FakeContext:
     normal: tuple = (0.0, 0.0, 1.0)
     incoming: tuple = (0.0, 0.6, 0.8)
     view_distance: float = 5.0
+    #: The depth of the point along the camera axis (Camera Data "View Z Depth").
+    view_z_depth: float = 4.0
+    #: The Window coordinate: 0..1 from the left and from the bottom of the image.
+    window: tuple = (0.25, 0.8, 0.0)
+    #: The camera's X axis in the world (a Vector Transform from camera to world of (1, 0, 0)).
+    camera_right: tuple = (0.6, 0.0, -0.8)
     #: The random number from 0 to 1 that a White Noise node gives for the shaded point.
     dither: float = 0.25
     backfacing: float = 0.0
@@ -395,7 +425,13 @@ def evaluate(socket: Socket, context: FakeContext, frame: Any = None) -> Any:
         assert node.layer_name == "Color"
         return (context.vertex_color, context.vertex_alpha)[index]
     if kind == "ShaderNodeCameraData":
-        return {"View Distance": context.view_distance}[socket.name]
+        return {"View Distance": context.view_distance, "View Z Depth": context.view_z_depth}[socket.name]
+    if kind == "ShaderNodeTexCoord":
+        return {"Window": context.window}[socket.name]
+    if kind == "ShaderNodeVectorTransform":
+        assert (node.vector_type, node.convert_from, node.convert_to) == ("VECTOR", "CAMERA", "WORLD")
+        assert not node.inputs[0].links and tuple(read(0)) == (1.0, 0.0, 0.0)
+        return context.camera_right
     if kind == "ShaderNodeTexWhiteNoise":
         assert node.noise_dimensions == "3D"
         assert node.inputs[0].links and node.inputs[0].links[0].from_socket.name == "Position"

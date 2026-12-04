@@ -1,4 +1,5 @@
-//! The surface values of a G-buffer shader, before the G-buffer encode.
+//! The surface values of a G-buffer shader, before the G-buffer encode, and
+//! of a forward pass with no lighting ([`unlit`]).
 //!
 //! A G-buffer pixel shader packs the surface into three render targets. The
 //! deferred pass of the engine unpacks them again. Both halves are nodes that
@@ -45,6 +46,7 @@
 //! cannot find an error in this decode.
 
 use super::Surface;
+use crate::binding::Blend;
 use crate::difftest::RandomInputs;
 use crate::graph::{Graph, NodeId, Op, ScalarOp};
 
@@ -248,7 +250,27 @@ pub fn decode(g: &mut Graph, t: &Targets) -> Result<Surface, crate::Error> {
         emission: t.emission,
         alpha: None,
         discard: Some(t.discard),
+        cloth: cloth(g, t),
+        specular_weight: None,
+        transmission: None,
     })
+}
+
+/// The lighting model of cloth (`LIGHTINGMODEL_CLOTH`). The decoded source
+/// has the name, not the number. A shader writes it when its cloth amount is
+/// above 0 (`MaterialAttribs_WriteGBuffer` in `fragLib`); the `Cloth` shader
+/// and the cloth layers of `HardSurface` write 4.
+pub const CLOTH_MODEL: u32 = 4;
+
+/// The cloth amount, if the shader writes only the cloth lighting model:
+/// the fourth channel of target 1. `EncodeGBuffer` in `common` writes it there
+/// for that model, and `DecodeGBufferLightingModelProperties` reads it. For
+/// the other models that channel is another value (the self shadow of the
+/// sun, the clear coat). A shader that selects between cloth and another
+/// model for each pixel has more than one lighting type, which the export
+/// refuses.
+fn cloth(g: &Graph, t: &Targets) -> Option<NodeId> {
+    (lighting_models(g, t.normal[3])? == [CLOTH_MODEL]).then_some(t.albedo[3])
 }
 
 /// `n` as a sum of terms `x * k`. `x` is `None` for a constant term.
@@ -330,11 +352,18 @@ fn normal_forms(g: &mut Graph, t: &Targets) -> Vec<[NodeId; 3]> {
 /// where the decoded value is not a number (the encode took the root of a
 /// negative) is not counted; [`MIN_COUNTED`] trials must count.
 fn equal(g: &Graph, want: &[NodeId; 3], got: &[NodeId; 3]) -> bool {
+    equal_values(g, want, got)
+}
+
+/// [`equal`] for any number of values: `want[i]` is `got[i]` for each `i`.
+pub(crate) fn equal_values(g: &Graph, want: &[NodeId], got: &[NodeId]) -> bool {
+    assert_eq!(want.len(), got.len());
+    let k = want.len();
     let roots: Vec<NodeId> = want.iter().chain(got).copied().collect();
     let mut counted = 0;
     for seed in 0..TRIALS {
         let values: Vec<f32> = g.evaluate(&roots, &mut RandomInputs { seed }).into_iter().map(f32::from_bits).collect();
-        let (w, x) = values.split_at(3);
+        let (w, x) = values.split_at(k);
         if w.iter().any(|a| a.is_nan()) {
             continue;
         }
@@ -356,6 +385,47 @@ fn select(g: &Graph, decoded: &mut Option<[NodeId; 3]>, forms: Vec<[NodeId; 3]>)
         }
         None => Form::Decode,
     }
+}
+
+/// The surface values of a forward pass with no lighting (lighting type
+/// `unlit`), from its roots: the four scalars of the first render target,
+/// for [`Blend::DualSource`] the four of the second, then the discard
+/// condition. The values have one form for all blends: the light that the
+/// surface adds (`emission`) and how much it hides of what is behind it
+/// (`alpha`), so that the picture is `emission + (1 - alpha) * behind`.
+///
+/// A dual-source blend has an opacity for each colour channel. The contract
+/// has one alpha, so the three must be equal on pseudo-random inputs.
+pub fn unlit(g: &mut Graph, blend: Blend, roots: &[NodeId]) -> Result<Surface, crate::Error> {
+    let want = if blend == Blend::DualSource { 9 } else { 5 };
+    if roots.len() != want {
+        return Err(crate::Error::Malformed(format!("a {blend:?} forward shader has {want} roots, not {}", roots.len())));
+    }
+    let (c, discard) = ([roots[0], roots[1], roots[2]], roots[want - 1]);
+    let (emission, alpha) = match blend {
+        Blend::Additive => (c, g.float(0.0)),
+        Blend::Premultiplied => (c, roots[3]),
+        Blend::Alpha => (c.map(|x| g.op(ScalarOp::Mul, &[x, roots[3]])), roots[3]),
+        Blend::DualSource => {
+            let o = [roots[4], roots[5], roots[6]];
+            if !equal(g, &[o[0]; 3], &o) {
+                return Err(crate::Error::Unsupported("the opacity of the dual-source blend is not the same for each colour channel".into()));
+            }
+            (c, o[0])
+        }
+    };
+    Ok(Surface {
+        albedo: None,
+        normal: None,
+        smoothness: None,
+        reflectance: None,
+        emission: Some(emission),
+        alpha: Some(alpha),
+        discard: Some(discard).filter(|&d| g.const_bits(d) != Some(0)),
+        cloth: None,
+        specular_weight: None,
+        transmission: None,
+    })
 }
 
 /// The surface values of a standard G-buffer shader, before the encode
@@ -423,5 +493,7 @@ pub fn blended(g: &mut Graph, t: &Targets) -> Result<(Surface, Forms), String> {
     surface.reflectance = Some(reflectance);
     forms.reflectance = Form::BeforeEncode;
     surface.alpha = Some(t.albedo[3]);
+    // The fourth channel of target 1 is the colour opacity, not a cloth amount.
+    surface.cloth = None;
     Ok((surface, forms))
 }

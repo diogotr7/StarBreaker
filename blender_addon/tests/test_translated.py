@@ -53,11 +53,12 @@ from starbreaker_addon.runtime.importer.to_principled import ensure_to_principle
 from starbreaker_addon.runtime.importer.to_principled import TO_PRINCIPLED_INPUTS, to_principled_name  # noqa: E402
 from starbreaker_addon.runtime.importer.translated import NO_GRAPH_REASON, TranslatedMixin  # noqa: E402
 
-FIXTURES = Path(__file__).resolve().parents[2] / "crates" / "starbreaker-shadergraph" / "tests" / "fixtures" / "contract_v3"
+FIXTURES = Path(__file__).resolve().parents[2] / "crates" / "starbreaker-shadergraph" / "tests" / "fixtures" / "contract_v5"
 PALETTE = {
     "Primary": (0.8, 0.2, 0.1),
     "Primary SpecColor": (0.3, 0.4, 0.5),
     "Primary Glossiness": 0.6,
+    "Glass Color": (0.5, 0.6, 0.7),
     "Decal Red": (0.9, 0.1, 0.2),
     "Decal Green": (0.1, 0.7, 0.3),
     "Decal Blue": (0.2, 0.3, 0.6),
@@ -97,6 +98,24 @@ def game_attributes(context: fake_nodes.FakeContext) -> dict[str, object]:
         "color_alpha": context.vertex_alpha,
         "front_facing": 1.0 - context.backfacing,
     }
+
+
+def view_input(name: str, context: fake_nodes.FakeContext) -> object:
+    """A ``view`` input as the contract defines it, from Blender's values."""
+    if name == "screen_position":  # before the divide by the clip-space w (the depth)
+        x, y, _ = context.window
+        return (x * context.view_z_depth, (1.0 - y) * context.view_z_depth, 0.0)
+    if name == "view_depth":
+        return context.view_z_depth
+    if name == "view_dither":
+        return context.dither
+    if name == "camera_right":
+        return context.camera_right
+    if name == "view_tangent":  # camera - point, in the frame of the mesh attributes
+        attributes = game_attributes(context)
+        to_camera = tuple(context.view_distance * c for c in context.incoming)
+        return tuple(sum(a * b for a, b in zip(attributes[axis], to_camera)) for axis in ("tangent", "bitangent", "normal"))
+    return context.view_distance
 
 
 class Importer(TranslatedMixin, DecalsMixin):
@@ -204,7 +223,7 @@ class TranslatedCase(unittest.TestCase):
             if item.attribute:
                 inputs[item.name] = attributes[item.attribute]
             if item.input_class == "view":
-                inputs[item.name] = context.dither if item.name == "view_dither" else context.view_distance
+                inputs[item.name] = view_input(item.name, context)
             if item.input_class == "palette_entry":
                 inputs[item.name] = PALETTE[planning.palette_output(item.entry, item.part)]
         expected = evaluate_graph(graph, inputs, sample)
@@ -248,6 +267,43 @@ class SameValuesTests(TranslatedCase):
 
     def test_the_distance_from_the_camera_is_the_view_distance_of_the_camera_data(self) -> None:
         self.assert_same_as_graph(samples.view_distance(), {"Fade": 0.1}, fake_nodes.FakeContext(view_distance=3.5))
+
+    def test_the_screen_position_is_the_window_coordinate_from_the_top_times_the_depth(self) -> None:
+        self.assert_same_as_graph(samples.screen_position(), {}, fake_nodes.FakeContext(window=(0.25, 0.8, 0.0), view_z_depth=2.5))
+        kinds = self.group_node_kinds(samples.screen_position())
+        self.assertEqual(kinds.count("ShaderNodeTexCoord"), 1)
+        self.assertEqual(kinds.count("ShaderNodeCameraData"), 1)
+
+    def test_the_camera_right_is_the_camera_x_axis_in_the_world(self) -> None:
+        self.assert_same_as_graph(samples.camera_right(), {}, fake_nodes.FakeContext(camera_right=(0.0, -0.6, 0.8)))
+        self.assertEqual(self.group_node_kinds(samples.camera_right()).count("ShaderNodeVectorTransform"), 1)
+
+    def test_the_view_depth_is_the_view_z_depth_of_the_camera_data(self) -> None:
+        self.assert_same_as_graph(samples.view_depth(), {}, fake_nodes.FakeContext(view_z_depth=3.25))
+        self.assertEqual(self.group_node_kinds(samples.view_depth()).count("ShaderNodeCameraData"), 1)
+
+    def test_the_view_tangent_is_the_vector_to_the_camera_in_the_frame_of_the_mesh_attributes(self) -> None:
+        frame = {"tangent": (0.6, 0.8, 0.0), "bitangent": (-0.8, 0.6, 0.0), "normal": (0.0, 0.0, 1.0), "incoming": (0.36, 0.48, 0.8)}
+        for backfacing in (0.0, 1.0):
+            with self.subTest(backfacing=backfacing):
+                fake_nodes.install(self)
+                self.assert_same_as_graph(samples.view_tangent(), {}, fake_nodes.FakeContext(**frame, backfacing=backfacing, view_distance=2.0))
+        nodes = self.group_nodes(samples.view_tangent())
+        kinds = [n.bl_idname for n in nodes]
+        # One camera, one geometry, and the mesh attributes' own nodes for the frame.
+        for kind in ("ShaderNodeCameraData", "ShaderNodeNewGeometry", "ShaderNodeTangent", "ShaderNodeNormalMap"):
+            self.assertEqual(kinds.count(kind), 1, kind)
+        self.assertEqual(sum(getattr(n, "operation", None) == "DOT_PRODUCT" for n in nodes), 3)
+
+    def group_nodes(self, document: dict) -> list:
+        """The nodes in the stage group of a graph."""
+        material, _ = self.build(Importer(self.root), self.record(document, {}))
+        group = next(n for n in material.node_tree.nodes if n.bl_idname == "ShaderNodeGroup" and "Synthetic" in n.node_tree.name)
+        return list(group.node_tree.nodes)
+
+    def group_node_kinds(self, document: dict) -> list[str]:
+        """The node types in the stage group of a graph."""
+        return [n.bl_idname for n in self.group_nodes(document)]
 
     def test_the_random_number_of_a_pixel_is_the_white_noise_of_the_position(self) -> None:
         self.assert_same_as_graph(samples.view_dither(), {"Cut": 0.9}, fake_nodes.FakeContext(dither=0.35))
@@ -324,10 +380,6 @@ class BindingTests(unittest.TestCase):
         tinted = samples.parallax(1)
         full = {"variant_key": tinted["variant_key"], "values": {"Tiling": 1, "Depth": 0.5},
                 "textures": {"Height Map": "h.png", "Base Map": "b.png", "Normal Map": "n.png"}}
-        unlit = samples.document("unlit", [], [], {})
-        unlit["outputs"]["lighting_type"] = "unlit"
-        cloth = samples.document("cloth", [], [], {})
-        cloth["outputs"]["lighting_type"] = "cloth"
         view = samples.document("view", [{"name": "Eye", "class": "view", "type": "vector"}], [], {})
         no_normal = samples.document("no-normal", [], [], {})
         del no_normal["outputs"]["normal"]
@@ -340,8 +392,6 @@ class BindingTests(unittest.TestCase):
             (tinted, {**full, "textures": {}}, {"primary": {"diffuse"}}, "texture `Height Map` has no file"),
             (tinted, full, None, "the material has no palette"),
             (samples.one_op("vadd"), {"variant_key": "op-vadd", "values": {"VA": [1, 2, 3], "VB": 2.0}}, None, "input `VB` has no vector value"),
-            (unlit, {"variant_key": "unlit"}, None, "lighting type `unlit`"),
-            (cloth, {"variant_key": "cloth"}, None, "lighting type `cloth`"),
             (view, {"variant_key": "view"}, None, "view input `Eye`"),
             (no_normal, {"variant_key": "no-normal"}, None, "needs the output `normal`"),
             (entry, {"variant_key": "entry"}, {"primary": {"diffuse"}}, "palette entry 9"),
@@ -350,28 +400,39 @@ class BindingTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertIn(text, self.refusal(document, binding, parts))
 
+    def test_the_view_inputs_with_a_source_have_their_type(self) -> None:
+        for name, value_type in (("view_distance", "float"), ("view_depth", "float"), ("view_tangent", "vector"), ("view_dither", "float"), ("camera_right", "vector")):
+            with self.subTest(name=name):
+                view = {"name": name, "class": "view", "type": value_type}
+                planning.check_binding(shader_graph.parse_graph(samples.document(name, [view], [], {})),
+                                       planning.material_binding({planning.SIDECAR_FIELD: {"variant_key": name}}), None)
+                other_type = "vector" if value_type == "float" else "float"
+                wrong = samples.document(f"{name}-wrong", [{**view, "type": other_type}], [], {})
+                self.assertIn(f"view input `{name}`", self.refusal(wrong, {"variant_key": f"{name}-wrong"}))
+        other = samples.document("height", [{"name": "view_height", "class": "view", "type": "float"}], [], {})
+        self.assertIn("view input `view_height`", self.refusal(other, {"variant_key": "height"}))
+
+    def test_screen_position_is_a_view_input_with_a_source_when_it_is_a_vector(self) -> None:
+        position = {"name": "screen_position", "class": "view", "type": "vector"}
+        document = samples.document("position", [position], [], {})
+        planning.check_binding(shader_graph.parse_graph(document), planning.material_binding({planning.SIDECAR_FIELD: {"variant_key": "position"}}), None)
+        as_float = samples.document("position-float", [{**position, "type": "float"}], [], {})
+        self.assertIn("view input `screen_position`", self.refusal(as_float, {"variant_key": "position-float"}))
+
+    def test_an_unlit_graph_needs_only_the_emission(self) -> None:
+        binding = planning.material_binding({planning.SIDECAR_FIELD: {"variant_key": "unlit"}})
+        planning.check_binding(shader_graph.parse_graph(samples.unlit()), binding, None)
+        planning.check_binding(shader_graph.parse_graph(samples.unlit({"emission": [1, 1, 1]})), binding, None)
+        self.assertIn("needs the output `emission`", self.refusal(samples.unlit({"alpha": 0.5}), {"variant_key": "unlit"}))
+
     def test_the_character_lighting_types_are_accepted(self) -> None:
-        for lighting_type in ("skin", "eye", "hair"):
+        for lighting_type in ("skin", "eye", "hair", "cloth"):
             with self.subTest(lighting_type=lighting_type):
                 document = samples.document(lighting_type, [], [], {})
                 document["outputs"]["lighting_type"] = lighting_type
                 graph = shader_graph.parse_graph(document)
                 planning.check_binding(graph, planning.material_binding({planning.SIDECAR_FIELD: {"variant_key": lighting_type}}), None)
                 self.assertEqual(to_principled_name(graph.lighting_type), f"SB To Principled {lighting_type.title()}")
-
-    def test_the_view_distance_and_the_view_dither_are_the_only_view_inputs_with_a_source(self) -> None:
-        distance = {"name": "view_distance", "class": "view", "type": "float"}
-        planning.check_binding(shader_graph.parse_graph(samples.document("distance", [distance], [], {})),
-                               planning.material_binding({planning.SIDECAR_FIELD: {"variant_key": "distance"}}), None)
-        as_vector = samples.document("distance-vector", [{**distance, "type": "vector"}], [], {})
-        self.assertIn("view input `view_distance`", self.refusal(as_vector, {"variant_key": "distance-vector"}))
-        dither = {"name": "view_dither", "class": "view", "type": "float"}
-        planning.check_binding(shader_graph.parse_graph(samples.document("dither", [dither], [], {})),
-                               planning.material_binding({planning.SIDECAR_FIELD: {"variant_key": "dither"}}), None)
-        as_vector = samples.document("dither-vector", [{**dither, "type": "vector"}], [], {})
-        self.assertIn("view input `view_dither`", self.refusal(as_vector, {"variant_key": "dither-vector"}))
-        other = samples.document("depth", [{"name": "view_depth", "class": "view", "type": "float"}], [], {})
-        self.assertIn("view input `view_depth`", self.refusal(other, {"variant_key": "depth"}))
 
     def test_a_gloss_that_is_not_a_fraction_is_not_a_part_of_the_palette(self) -> None:
         # The DataCore byte of an older exporter: the palette group has no value for it.
@@ -563,6 +624,37 @@ class MaterialTreeTests(TranslatedCase):
         self.build(Importer(self.root), record, "again")
         self.assertIs(bpy.data.node_groups.get("SB Synthetic op-add"), tree)
         self.assertEqual((len(tree.nodes), tree[graph_emit.PROP_EMITTER_VERSION]), (count, graph_emit.EMITTER_VERSION))
+
+
+class RenderTargetTests(TranslatedCase):
+    def test_the_render_target_is_the_ui_image_of_the_object(self) -> None:
+        document = samples.constants()
+        # The exporter gives a render target the encoding of the UI images: sRGB.
+        next(i for i in document["inputs"] if i["name"] == "Map")["encoding"] = "srgb"
+        textures = {"Map": planning.RENDER_TO_TEXTURE, "Table": "Data/Textures/Table.png"}
+        (self.root / "Data/Textures").mkdir(parents=True)
+        (self.root / "Data/Textures/Table.png").touch()
+        (self.root / "Data/UI").mkdir(parents=True)
+        for name in ("screen_a.png", "screen_b.png"):
+            (self.root / "Data/UI" / name).touch()
+        record = self.record(document, {}, textures)
+        importer = Importer(self.root)
+        images = {}
+        for name in ("screen_a.png", "screen_b.png"):
+            material = fake_nodes.Material(name)
+            self.assertTrue(importer._build_translated_material(material, record, None, plan_for(), f"Data/UI/{name}"))
+            read = next(n for n in material.node_tree.nodes if n.bl_idname == "ShaderNodeTexImage" and n.label == "Map")
+            images[name] = (read.image.path, read.image.is_color)
+        # Two objects of one material: each shows its own UI image, as sRGB colour.
+        self.assertEqual(images, {name: (str(self.root / "Data/UI" / name), True) for name in images})
+
+        # No UI image for the object: the hand port builds it, and the report says why.
+        material = fake_nodes.Material("no ui")
+        self.assertFalse(importer._build_translated_material(material, record, None, plan_for()))
+        with contextlib.redirect_stdout(io.StringIO()):
+            report = importer.publish_translation_report()
+        reasons = {entry["material"]: entry["reason"] for entry in report["fallbacks"]}
+        self.assertEqual(reasons, {"no ui": "the object has no UI image for its render target"})
 
 
 class SourceSettingTests(TranslatedCase):
@@ -803,6 +895,23 @@ class MaterialSettingsTests(TranslatedCase):
                 self.assertTrue(built)
                 self.assertEqual(self.surface_link(material).node_tree.name, f"SB To Principled {lighting_type.title()}")
 
+    def test_only_the_cloth_group_has_sheen_from_the_cloth_amount(self) -> None:
+        for lighting_type in ("standard", "hair", "skin", "eye", "cloth"):
+            with self.subTest(lighting_type=lighting_type):
+                tree = ensure_to_principled_group(lighting_type)
+                principled = next(n for n in tree.nodes if n.bl_idname == "ShaderNodeBsdfPrincipled")
+                links = principled.inputs["Sheen Weight"].links
+                if lighting_type == "cloth":
+                    self.assertEqual(links[0].from_socket.name, TO_PRINCIPLED_INPUTS["cloth"])
+                    self.assertEqual(links[0].from_node.bl_idname, "NodeGroupInput")
+                else:
+                    self.assertEqual(links, [])
+
+    def test_a_graph_with_no_cloth_amount_has_no_sheen(self) -> None:
+        tree = ensure_to_principled_group("cloth")
+        item = next(i for i in tree.interface.items_tree if i.name == TO_PRINCIPLED_INPUTS["cloth"])
+        self.assertEqual(item.default_value, 0.0)
+
     def test_only_skin_and_eye_groups_have_subsurface(self) -> None:
         for lighting_type, has_subsurface in (("standard", False), ("hair", False), ("skin", True), ("eye", True)):
             with self.subTest(lighting_type=lighting_type):
@@ -820,3 +929,59 @@ class MaterialSettingsTests(TranslatedCase):
         material = self.built(plan_for())
         self.assertTrue(self.surface_link(material).node_tree.name.startswith("SB To Principled"))
         self.assertFalse(any(n.bl_idname == "ShaderNodeGroup" and "Shadowless" in n.node_tree.name for n in material.node_tree.nodes))
+
+
+class ToPrincipledGroupTests(unittest.TestCase):
+    def setUp(self) -> None:
+        fake_nodes.install(self)
+
+    def test_only_the_lighting_types_with_a_group(self) -> None:
+        from starbreaker_addon.runtime.importer.to_principled import ensure_to_principled_group
+
+        with self.assertRaises(KeyError):
+            ensure_to_principled_group("volume")
+        self.assertEqual(ensure_to_principled_group("unlit").name, "SB To Principled Unlit")
+
+    def test_the_unlit_group_adds_the_emission_and_keeps_the_rest_of_the_picture(self) -> None:
+        from starbreaker_addon.runtime.importer.to_principled import ensure_to_principled_group
+
+        tree = ensure_to_principled_group("unlit")
+        self.assertEqual([i.name for i in tree.interface.items("INPUT")], list(TO_PRINCIPLED_INPUTS.values()))
+        defaults = {i.name: i.default_value for i in tree.interface.items("INPUT")}
+        self.assertEqual((defaults["Alpha"], defaults["Discard"]), (1.0, 0.0))
+        kinds = sorted(n.bl_idname for n in tree.nodes)
+        self.assertEqual(kinds.count("ShaderNodeEmission"), 1)
+        self.assertEqual(kinds.count("ShaderNodeBsdfTransparent"), 1)
+        self.assertEqual(kinds.count("ShaderNodeAddShader"), 1)
+        self.assertNotIn("ShaderNodeBsdfPrincipled", kinds)
+        output = next(n for n in tree.nodes if n.bl_idname == "NodeGroupOutput")
+        add = output.inputs["Shader"].links[0].from_node
+        self.assertEqual(add.bl_idname, "ShaderNodeAddShader")
+        emission = next(n for n in tree.nodes if n.bl_idname == "ShaderNodeEmission")
+        self.assertEqual(emission.inputs["Strength"].default_value, 1.0)
+        self.assertEqual({l.from_node.bl_idname for l in add.inputs[0].links + add.inputs[1].links}, {"ShaderNodeEmission", "ShaderNodeBsdfTransparent"})
+
+    def test_the_unlit_values_of_a_pixel(self) -> None:
+        from starbreaker_addon.runtime.importer.to_principled import ensure_to_principled_group
+
+        tree = ensure_to_principled_group("unlit")
+        names = {n: i for i, n in enumerate(i.name for i in tree.interface.items("INPUT"))}
+        group = next(iter(fake_nodes.Nodes(fake_nodes.Tree("outer")) for _ in [0]))
+        node = group.new("ShaderNodeGroup")
+        node.node_tree = tree
+        emission = next(n for n in tree.nodes if n.bl_idname == "ShaderNodeEmission")
+        transparent = next(n for n in tree.nodes if n.bl_idname == "ShaderNodeBsdfTransparent")
+        context = fake_nodes.FakeContext()
+
+        def values(emit, alpha, discard):
+            node.inputs["Emission"].default_value = emit
+            node.inputs["Alpha"].default_value = alpha
+            node.inputs["Discard"].default_value = discard
+            def read(socket):
+                link = socket.links[0]
+                return fake_nodes.evaluate(link.from_socket, context, (node, None))
+            return read(emission.inputs["Color"]), read(transparent.inputs["Color"])
+
+        self.assertEqual(values((0.2, 0.4, 0.6), 0.25, 0.0), ((0.2, 0.4, 0.6), 0.75))
+        self.assertEqual(values((0.2, 0.4, 0.6), 0.0, 0.0)[1], 1.0)
+        self.assertEqual(values((0.2, 0.4, 0.6), 0.25, 1.0), ((0.0, 0.0, 0.0), 1.0))

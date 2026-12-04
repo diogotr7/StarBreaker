@@ -14,7 +14,7 @@ Within that export root:
 - `Packages/<package name>/animations/<clip>.json` holds per-clip animation bodies (see [Animation Records](#animation-records)).
 - `Packages/<package name>/weapon_assembly_diagnostics.json` is written only for FPS weapon assemblies that produced diagnostics.
 - `Packages/<package name>/shader_graphs.json` and `Data/ShaderGraphs/...` are written only with the shader graph option (see [Shader Graphs](#shader-graphs)).
-- `Data/...` contains reusable mesh assets, material sidecars, and exported textures using canonical P4k-style paths rooted at `Data/`. Mesh assets are `.glb` with the Glb format and `.blend` with the Blend format (`mesh_asset_extension`); the Blend format also writes `Packages/<package name>/scene.blend`, which links the mesh `.blend` files.
+- `Data/...` contains reusable mesh assets, material sidecars, and exported textures using canonical P4k-style paths rooted at `Data/`. An engine asset that a material names (`engineassets/...`) is in the game data at `Engine/EngineAssets/...`; it is exported, and named in `source_path`, at `Data/Engine/EngineAssets/...`. Mesh assets are `.glb` with the Glb format and `.blend` with the Blend format (`mesh_asset_extension`); the Blend format also writes `Packages/<package name>/scene.blend`, which links the mesh `.blend` files.
 - exporting another ship to the same root reuses matching `Data/...` assets instead of duplicating category-specific copies.
 
 ## Scene Manifest
@@ -473,7 +473,11 @@ Every child scene instance carries an exporter-resolved local transform
 
 A world-space `world_transform_sc` was proposed but is **not emitted**.
 Interior containers and placements carry plain `container_transform` /
-`transform` matrices and no basis label.
+`transform` matrices and no basis label. They are in the CryEngine Z-up
+basis, relative to the parent helper (`parent_node_name`) or the package
+root. An importer that converts the placements to a Y-up frame must undo
+that conversion on the container (the Blender add-on and the `.blend`
+writer both do; WOR-847).
 
 The exporter owns Star Citizen-specific transform composition, helper
 resolution, and duplicate-offset suppression. Importers own only the final
@@ -764,7 +768,11 @@ material file.
   input has three numbers; a component that the graph does not read is 0.
 - `textures`: one entry for each `texture` and `engine_texture` input of the
   graph, by the name of the input: the path of the image from the export
-  root.
+  root. The value `$RenderToTexture` is not a path: the material's slot is
+  the render target of a screen, which the game draws at run time. The
+  consumer uses the UI image of each object (its UI binding,
+  `generated_image_path`), sRGB with straight alpha. An object with no UI
+  image has no graph for that material.
 - A `palette_entry` input has no value in the record. Entry `1`, `2`, `3` is
   the primary, secondary and tertiary entry of the palette of the scene
   instance (`palette_id`). The shader reads the palette buffer at the layer's
@@ -854,7 +862,7 @@ graph.
 
 ```json
 {
-  "version": 5,
+  "version": 6,
   "graphs_translated": 21,
   "families": {
     "HardSurface": {
@@ -894,7 +902,8 @@ graph.
   of nodes that the renderer gets from the file. `volume_textures`: 3-D
   textures that the graph reads from an atlas. `before_encode`: for albedo,
   normal and reflectance, true if the graph has the value before the G-buffer
-  encode. `compared`: the pseudo-random inputs on which the file gives the
+  encode; `null` for a forward pass (version 6), which has no encode.
+  `compared`: the pseudo-random inputs on which the file gives the
   numbers of the scalar graph, `worst_error` the largest relative error on
   them. `set_aside`: inputs that do not count, because the shader itself
   gives a value that is not finite there. A file that differs on one input
@@ -917,12 +926,26 @@ The same lines go to the log at the information level.
 ### The index
 
 `Data/ShaderGraphs/index.json` has the result for each material by a hash of
-what the result depends on: the material record (all values and texture
-paths), the compiled shader, the binding table, the pixel input binding and
-the versions. A later export to the same root takes the result from the
-index if the graph file and the texture files are still there. It then
-translates nothing. A change to one of these things gives a new hash, and
-only that material is translated again.
+what the result depends on: the material record (texture paths), the
+material as its material file gives it (family, flags, values, layers), the
+binding table, the versions, and the identity of the shader cache files in
+`Data.p4k` (`Engine\ShaderCache_Vulkan.pak` and `Engine\ShaderCache_EXT.pak`:
+offset, sizes, CRC and time of each entry). The compiled shader and the pixel
+input binding come from those files, so the hash needs no read of the shader
+cache. A later export to the same root takes the result from the index if
+the graph file and the texture files are still there. It then translates
+nothing, and it does not open the shader cache. The exporter opens the
+shader cache at the first material that is not in the index. A change to one
+of these things gives a new hash, and only that material is translated
+again. A new game build with other shader cache files gives each material a
+new hash. The hash does not see the code that selects the compiled shader
+of a material or binds its pixel inputs. A change to that code gets a new
+`SELECT_VERSION` (`crates/starbreaker-3d/src/shader_graph/select.rs`), which
+is one of the versions in the hash.
+
+The exporter makes the graphs of the materials of one sidecar that are not
+in the index on all cores (the `--threads` setting). The files and the
+records are the same as on one thread.
 
 An export with `--skip-existing-assets` does not write a sidecar that is
 already in the export root. So the first export with the shader graph option
@@ -938,17 +961,35 @@ shaders (`crates/starbreaker-shadergraph/src/vertex.rs`):
 1. The candidates are all vertex shaders of the family that give each input
    of the pixel shader (same location and type), with the same value of each
    runtime flag that the two entry points both have. The pair is not unique.
+   The generation flags of a candidate are a part of the material's flags
+   (the cache keeps for a vertex shader only the flags that it uses), and of
+   those candidates only the ones with the most flags count: with the flag
+   for vertex colours, the shader that passes the colour counts, and the one
+   that writes white does not.
 2. Only the vertex shaders of a static mesh are used: the streams
-   `POSITION`, `TANGENT`, `BINORMAL`, `TEXCOORD0`, `SECOND_UV` and `COLOR`,
-   no texture and no storage buffer.
+   `POSITION`, `TANGENT`, `BINORMAL`, `TEXCOORD0`, `SECOND_UV` and `COLOR`
+   with a position, no texture and no storage buffer. A vertex shader with
+   no position (the triangle of a full-screen pass) draws no mesh.
 3. The exporter runs each one on four probe vertices with known streams (the
    tangent frame packed as the mesh stores it). The object matrix and the
    texture matrix of the material are the identity. Each output scalar that
    is equal to a probe value on all probes gets its name: a component of
    `uv`, `uv2`, `tangent`, `bitangent`, `normal`, `position`, `color` or
-   `color_alpha`. A scalar that is the same on all probes is a constant. A
+   `color_alpha`. A scalar that is the same on all probes is a constant,
+   except a mesh value times a product of uniforms: the probe gives each
+   uniform 0, which is not the material's value, so that scalar is the mesh
+   value times the product for the material. A
    scalar that is the length of the position is the distance from the
-   camera: the `view` input `view_distance` of the graph.
+   camera: the `view` input `view_distance` of the graph. A scalar that is
+   `0.5 * x + 0.5 * w` or `-0.5 * y + 0.5 * w` of the clip-space position
+   that the shader writes is an axis of the position on the screen: the
+   `view` input `screen_position`. A scalar that is the clip-space `w` that
+   the shader writes (the same value, not a constant) is the depth: the
+   `view` input `view_depth`. A scalar that is the dot product of the
+   tangent, the bitangent or the normal with the vector from the point to
+   the camera is the `view` input `view_tangent`. A scalar that only
+   multiplies constants and uniforms is one number for each material, from
+   the values that the binding table gives the uniforms.
 4. All candidates must agree. If they do not, or if there is none, the
    material has no graph, and the report gives the reason.
 
@@ -958,8 +999,11 @@ on the screen). A material whose graph reads such an input has no graph. One
 exception is in the binding table: `vertex_instance` names a member of the
 instance data in the vertex shader. A derived value that is made from that
 member is the instance value of that name (`instance_floats`).
+`uniform_sources` gives a uniform of the pixel shader a source of this list
+(for example a mesh attribute), with a note that starts with "assumed".
 
-The binding is part of the variant key and of the index hash.
+The binding is part of the variant key. The index hash has the shader cache
+files that give it.
 
 Limit: the probe does not move the UV. A material with a texture matrix that
 is not the identity gets the UV of the mesh in the graph.
@@ -969,7 +1013,15 @@ is not the identity gets the UV of the mesh in the graph.
 The game has many compiled shaders for one entry point. The exporter selects
 one with the flags of the material:
 
-- The generation flags (`StringGenMask` of the material) must be equal.
+- The generation flags (`StringGenMask` of the material) must be equal, for
+  the flags that are in the cache key of a pixel shader. The engine keeps in
+  a key only the flags that the code of the shader uses: a flag that selects
+  only the passes of the technique (UIMesh `%DEPTHPASS`, in no cache entry),
+  or that only the vertex shader uses (HologramCIG `%EQUALIZER`), is not in
+  the key of the pixel shader. The exporter leaves out the flags that no
+  cached pixel shader of the family has. A flag of another pixel entry point
+  stays, so the material is refused (see the forward pass below). The vertex
+  shader is selected with all the flags of the material.
 - The runtime flags are the flags of an object in the surface pass. The
   binding table names them (`runtime_flags`). A material with an alpha test
   also has the flag `alpha_test_flag`: that shader discards the pixels below

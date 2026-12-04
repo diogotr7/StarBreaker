@@ -104,6 +104,13 @@ pub trait Binding {
         None
     }
 
+    /// The two float leaves whose product a float leaf is (a mesh value
+    /// times a product of uniforms that the vertex shader makes). The
+    /// variant reads the two leaves in place of `leaf`.
+    fn product(&self, _leaf: &str) -> Option<[String; 2]> {
+        None
+    }
+
     /// The 32 bits of the material's value for `leaf` (a float by its bits, a
     /// whole integer word, a boolean as 0 or 1). `None`: the material has no
     /// value for it.
@@ -118,6 +125,13 @@ pub trait Binding {
     /// this material (for example a damage map that is empty). `None`: the
     /// texture stays a read in the graph.
     fn constant_texture(&self, image: &str) -> Option<[f32; 4]>;
+
+    /// The value of one channel of a texture that the game fills at run
+    /// time, where that channel is the same at each point (the alpha of the
+    /// picture behind a glass). `None`: the channel stays a read.
+    fn constant_channel(&self, _image: &str, _channel: u8) -> Option<f32> {
+        None
+    }
 
     /// The value of each screen derivative, if the family assumes one.
     /// Blender has no screen derivative. `None`: the derivative stays in the
@@ -225,6 +239,9 @@ trait Rules {
     fn texture(&mut self, _image: &str) -> Option<[f32; 4]> {
         None
     }
+    fn channel(&mut self, _image: &str, _channel: u8) -> Option<f32> {
+        None
+    }
     /// A read of an image array at an element that `coords` (nodes of `out`)
     /// make a constant, as a read of that element's image. `None` keeps it.
     fn array(&mut self, _out: &Graph, _read: &TexRead, _coords: &[NodeId]) -> Option<TexRead> {
@@ -283,7 +300,16 @@ fn rebuild(g: &Graph, roots: &[NodeId], rules: &mut dyn Rules) -> Result<(Graph,
             }
             Op::TexChannel(c) => Mapped::Node(match map[&node.args[0]] {
                 Mapped::Texel(texel) => out.float(texel[*c as usize]),
-                Mapped::Node(tex) => out.tex_channel(tex, *c),
+                Mapped::Node(tex) => {
+                    let image = match &out.node(tex).op {
+                        Op::Tex(read) => Some(read.image.clone()),
+                        _ => None,
+                    };
+                    match image.and_then(|image| rules.channel(&image, *c)) {
+                        Some(v) => out.float(v),
+                        None => out.tex_channel(tex, *c),
+                    }
+                }
             }),
             Op::Select => Mapped::Node(out.select(args[0], args[1], args[2])),
             Op::Deriv(which) => Mapped::Node(match rules.derivative() {
@@ -422,6 +448,10 @@ impl Rules for Structural<'_> {
 
     fn leaf(&mut self, out: &mut Graph, kind: Kind, name: &str) -> Result<Option<NodeId>, Error> {
         if kind == Kind::F {
+            if let Some([a, b]) = self.binding.product(name) {
+                let (a, b) = (out.leaf(Kind::F, &a), out.leaf(Kind::F, &b));
+                return Ok(Some(out.op(ScalarOp::Mul, &[a, b])));
+            }
             return Ok(self.binding.constant(name).map(|v| out.float(v)));
         }
         let key = Source::Leaf(name.to_owned(), if kind == Kind::B { Kind2::Bool } else { Kind2::Int });
@@ -430,6 +460,10 @@ impl Rules for Structural<'_> {
 
     fn field(&mut self, out: &mut Graph, leaf: &str, shift: u32, width: u32) -> Result<Option<NodeId>, Error> {
         Ok(self.values.get(&Source::Field(leaf.to_owned(), shift, width)).map(|&v| out.int(v)))
+    }
+
+    fn channel(&mut self, image: &str, channel: u8) -> Option<f32> {
+        self.binding.constant_channel(image, channel)
     }
 
     fn texture(&mut self, image: &str) -> Option<[f32; 4]> {

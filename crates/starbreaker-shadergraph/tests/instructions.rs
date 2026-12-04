@@ -160,6 +160,37 @@ fn integer_library_operations() {
     assert_output(&m, &mut inputs, "unsigned", &[3, u32::MAX, 3]);
 }
 
+/// `UIMesh` hashes its screen noise with an exclusive or, and rounds up with `ceil`.
+#[test]
+fn exclusive_or_and_round_up() {
+    let mut s = Frag::new();
+    let uvec2 = s.b.type_vector(s.uint, 2);
+    let u_in = s.variable("u", uvec2, StorageClass::Uniform);
+    let x_in = s.input("x", s.float);
+    let out_u = s.output("xor", s.uint);
+    let out_f = s.output("ceil", s.float);
+    s.begin();
+    let u = s.load(uvec2, u_in);
+    let uint = s.uint;
+    let ux = s.b.composite_extract(uint, None, u, [0]).unwrap();
+    let uy = s.b.composite_extract(uint, None, u, [1]).unwrap();
+    let xor = s.b.bitwise_xor(uint, None, ux, uy).unwrap();
+    s.store(out_u, xor);
+    let x = s.load(s.float, x_in);
+    let up = s.ext(s.float, GlslStd450Op::Ceil, &[x]);
+    s.store(out_f, up);
+    s.b.ret().unwrap();
+    let m = s.module();
+    assert_equal(&m);
+    let mut inputs = Named(vec![("x", -1.5)], vec![("u.x", 0b1100), ("u.y", 0b1010)]);
+    assert_output(&m, &mut inputs, "xor", &[0b0110]);
+    assert_output(&m, &mut inputs, "ceil", &floats(&[-1.0]));
+    // All bits set on both sides: none in the result. Ceil of a small fraction is 1.
+    let mut inputs = Named(vec![("x", 0.25)], vec![("u.x", u32::MAX), ("u.y", u32::MAX)]);
+    assert_output(&m, &mut inputs, "xor", &[0]);
+    assert_output(&m, &mut inputs, "ceil", &floats(&[1.0]));
+}
+
 #[test]
 fn step_reflect_and_refract() {
     let mut s = Frag::new();

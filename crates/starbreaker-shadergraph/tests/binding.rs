@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 
-use starbreaker_shadergraph::binding::{LayerValues, MaterialValues, MeshSource, Table, TableBinding, tables};
+use starbreaker_shadergraph::binding::{Blend, LayerValues, MaterialValues, MeshSource, Table, TableBinding, tables};
 use starbreaker_shadergraph::graph::{Graph, Kind, ScalarOp};
 use starbreaker_shadergraph::module::size_name;
 use starbreaker_shadergraph::variant::{Binding, LiveClass, Unpack, specialize};
@@ -63,6 +63,7 @@ const DEMO: &str = r#"{
     "INST.scale": 1.0
   },
   "instance_textures": {"DamageTex": [0.0, 0.0, 0.0, 0.0]},
+  "view_textures": {"FogTex": {"channels": [0.0, 0.0, 0.0, 1.0], "assumed": "assumed: a test"}},
   "layer_textures": {},
   "material_textures": {},
   "engine_textures": {},
@@ -182,6 +183,7 @@ fn palette_and_instance_values() {
     assert_eq!(b.value(Kind::F, "INST.scale"), Some(1.0f32.to_bits()));
     assert_eq!(b.constant_texture("DamageTex"), Some([0.0; 4]));
     assert_eq!(b.constant_texture("Other"), None);
+    assert_eq!(b.constant_texture("FogTex"), Some([0.0, 0.0, 0.0, 1.0]));
 
     m.has_palette = false;
     assert_eq!(TableBinding::new(&table, &m).value(Kind::I, "INST.paletteIndex"), Some(0));
@@ -246,6 +248,39 @@ fn a_table_with_a_defect_is_refused() {
     assert!(Table::parse(&wide).unwrap_err().contains("Scale_Shine"));
     let unknown = DEMO.replace(r#""family": "Demo","#, r#""family": "Demo", "extra": 1,"#);
     assert!(Table::parse(&unknown).is_err());
+    let no_note = DEMO.replace(r#""assumed": "assumed: a test"}},"#, r#""assumed": ""}},"#);
+    assert!(Table::parse(&no_note).unwrap_err().contains("FogTex"));
+}
+
+#[test]
+fn the_glass_fog_volume_is_no_fog() {
+    // GlassPBR_PS with the runtime flag %_RT_FOG: VolFog_Apply (volumetricFog
+    // in the shader include) makes the inscatter vf.xyz and the outscatter
+    // vf.w. (0, 0, 0, 1) gives the values of the shader with no fog, 0 and 1.
+    let all = tables().unwrap();
+    let glass = all.iter().find(|t| t.family == "GlassPBR").unwrap();
+    assert_eq!(glass.view_textures["VolFog_Texture"].channels, [0.0, 0.0, 0.0, 1.0]);
+}
+
+#[test]
+fn the_glass_emissive_image_is_read_at_the_mesh_uv() {
+    // GlassPBR's emissive map (renderToTextureLib): RTT_GetUVOffsetScale is
+    // RenderToTextureSizeParams[0], the shader reads at uv * zw + xy. The
+    // values are those of UIPlane, the other family that reads the image.
+    let all = tables().unwrap();
+    let glass = all.iter().find(|t| t.family == "GlassPBR").unwrap();
+    let plane = all.iter().find(|t| t.family == "UIPlane").unwrap();
+    for c in ["x", "y", "z", "w"] {
+        for row in 0..2 {
+            let leaf = format!("PER_INSTANCE.RenderToTextureSizeParams[{row}].{c}");
+            assert_eq!(glass.view_constants[&leaf].value, plane.view_constants[&leaf].value, "{leaf}");
+        }
+    }
+    // The texture matrix of the slot: the material value TexCoordMatrix, row by row.
+    for (row, c, at) in [(0, "x", 0), (0, "y", 1), (1, "x", 4), (3, "w", 15)] {
+        let rule = &glass.material_attributes[&format!("PER_MATERIAL.MatDecalOverlayTCMatrix[{row}].{c}")];
+        assert_eq!((rule.attribute.as_str(), rule.absent.is_none()), (format!("TexCoordMatrix.{at}").as_str(), true));
+    }
 }
 
 #[test]
@@ -259,10 +294,79 @@ fn the_shipped_tables_parse() {
     let layer_blend = all.iter().find(|t| t.family == "LayerBlend_V2").expect("a table for LayerBlend_V2");
     assert_eq!(layer_blend.layer_words, hard_surface.layer_words);
     for t in &all {
-        assert!(!t.gbuffer_entry.is_empty() && !t.lighting_models.is_empty(), "{}", t.family);
+        match &t.gbuffer_entry {
+            Some(entry) => assert!(!entry.is_empty() && !t.lighting_models.is_empty() && t.forward.is_empty(), "{}", t.family),
+            None => assert!(!t.forward.is_empty(), "{}", t.family),
+        }
+    }
+    for family in ["Hologram", "HologramCIG", "UIPlane", "UIMesh"] {
+        assert!(all.iter().any(|t| t.family == family && !t.forward.is_empty()), "{family}");
     }
     // Only a family with layers has layer words (the character families have none).
     assert!(!hard_surface.layer_words.is_empty());
+}
+
+/// The demo table with forward passes in place of the G-buffer entry.
+fn forward_table() -> Table {
+    let passes = r#""forward": [
+        {"entry": "ShadowPS", "flag": "SHADOW", "blend": "dual_source"},
+        {"entry": "PlainPS", "blend": "additive", "alpha_blend_flag": "%_RT_BLEND"}
+    ],"#;
+    Table::parse(&DEMO.replace(r#""gbuffer_entry": "DemoPS","#, passes)).expect("the table parses")
+}
+
+#[test]
+fn a_material_takes_the_first_forward_pass_whose_flag_it_has() {
+    let t = forward_table();
+    let flags = |f: &[&str]| f.iter().map(|x| (*x).to_owned()).collect::<Vec<_>>();
+    let shadow = t.pass(&flags(&["OTHER", "SHADOW"]), false).unwrap();
+    assert_eq!((shadow.entry.as_str(), shadow.blend), ("ShadowPS", Some(Blend::DualSource)));
+    assert!(shadow.runtime_flags.is_empty());
+    // No flag: the pass of all other materials. The additive flag of the
+    // material decides its blend and its runtime flag.
+    let additive = t.pass(&flags(&["OTHER"]), true).unwrap();
+    assert_eq!((additive.entry.as_str(), additive.blend), ("PlainPS", Some(Blend::Additive)));
+    assert!(additive.runtime_flags.is_empty());
+    let blended = t.pass(&[], false).unwrap();
+    assert_eq!((blended.blend, blended.runtime_flags), (Some(Blend::Alpha), vec!["%_RT_BLEND".to_owned()]));
+    // A G-buffer table has one pass with no blend.
+    let gbuffer = demo().pass(&flags(&["SHADOW"]), true).unwrap();
+    assert_eq!((gbuffer.entry.as_str(), gbuffer.blend), ("DemoPS", None));
+}
+
+/// `UIMesh` draws two passes for most materials: `UIMeshAlphaPS` writes
+/// `(0, 0, 0, a)` with `ONE, InvSrcAlpha`, then `UIMeshAdditivePS` writes
+/// `rgb * a` with `ONE, ONE`. Together: `a * rgb + (1 - a) * behind`, the
+/// alpha blend of `UIMeshPS`, which returns `(rgb, a)` of the same function.
+/// With `SINGLE_PASS_ADDITIVE_BLENDING` only the additive pass is drawn.
+/// This test checks only the pass that the table selects; the equality of
+/// the two passes and `UIMeshPS` is the reasoning above, not a test.
+#[test]
+fn uimesh_selects_the_alpha_blended_pass_unless_the_material_is_single_pass_additive() {
+    let all = tables().expect("the shipped tables parse");
+    let ui = all.iter().find(|t| t.family == "UIMesh").expect("the UIMesh table");
+    let plain = ui.pass(&["PULSEGRADIENT".to_owned()], false).unwrap();
+    assert_eq!((plain.entry.as_str(), plain.blend), ("UIMeshPS", Some(Blend::Alpha)));
+    assert!(plain.runtime_flags.is_empty());
+    // The additive flag of the material does not change the technique.
+    assert_eq!(ui.pass(&[], true).unwrap(), plain);
+    let single = ui.pass(&["SINGLE_PASS_ADDITIVE_BLENDING".to_owned()], false).unwrap();
+    assert_eq!((single.entry.as_str(), single.blend), ("UIMeshAdditivePS", Some(Blend::Additive)));
+}
+
+#[test]
+fn a_forward_table_with_no_pass_for_the_flags_gives_no_pass() {
+    let only_flagged = r#""forward": [{"entry": "ShadowPS", "flag": "SHADOW", "blend": "premultiplied"}],"#;
+    let t = Table::parse(&DEMO.replace(r#""gbuffer_entry": "DemoPS","#, only_flagged)).unwrap();
+    assert_eq!(t.pass(&[], false), None);
+}
+
+#[test]
+fn a_table_has_a_g_buffer_entry_or_forward_passes() {
+    let both = DEMO.replace(r#""gbuffer_entry": "DemoPS","#, r#""gbuffer_entry": "DemoPS", "forward": [{"entry": "F", "blend": "additive"}],"#);
+    assert!(Table::parse(&both).unwrap_err().contains("not both"));
+    let neither = DEMO.replace(r#""gbuffer_entry": "DemoPS","#, "");
+    assert!(Table::parse(&neither).unwrap_err().contains("not both"));
 }
 
 /// A layer texture with no file: the table gives the channels for six of the
@@ -329,7 +433,7 @@ fn the_distance_from_the_camera_is_a_mesh_source_that_stays_a_leaf() {
     assert_eq!(table.mesh_source(&Component::ViewDistance), Some(MeshSource::ViewDistance));
     let source: MeshSource = serde_json::from_str(r#"{"view": "distance"}"#).unwrap();
     assert_eq!(source, MeshSource::ViewDistance);
-    assert!(serde_json::from_str::<MeshSource>(r#"{"view": "depth"}"#).is_err());
+    assert!(serde_json::from_str::<MeshSource>(r#"{"view": "height"}"#).is_err());
     assert!(serde_json::from_str::<MeshSource>(r#"{"view": "distance", "component": 0}"#).is_err());
     // The value is not known at export: the leaf stays an input of the graph.
     let mut m = material();
@@ -409,6 +513,9 @@ fn a_material_attribute_fills_its_leaf() {
 /// gives the value that the export reads for it (`starbreaker-3d` `mtl.rs`
 /// and the tiling of a slot with no `TexMod`), so such a material keeps its
 /// graph. Before the `absent` field, the binding used 0 for every attribute.
+/// The one exception is the texture matrix (`TexCoordMatrix`): the export
+/// gives it to each material with no `TexMod`, and a material with one has
+/// no value (an oscillator moves the matrix over time).
 #[test]
 fn each_shipped_table_gives_the_export_value_for_an_absent_attribute() {
     let export_value = |attribute: &str| -> f32 {
@@ -427,6 +534,10 @@ fn each_shipped_table_gives_the_export_value_for_an_absent_attribute() {
         let b = TableBinding::new(&table, &empty);
         for (leaf, rule) in &table.material_attributes {
             let got = b.value(Kind::F, leaf).map(f32::from_bits);
+            if rule.attribute.starts_with("TexCoordMatrix.") {
+                assert_eq!(got, None, "{}: {leaf}", table.family);
+                continue;
+            }
             let raw = export_value(&rule.attribute);
             let v = match rule.encode {
                 starbreaker_shadergraph::binding::AttributeEncode::Plain => raw,
@@ -627,6 +738,189 @@ fn the_tint_mode_of_a_hard_surface_layer_selects_the_palette_bits() {
 }
 
 #[test]
+fn a_material_attribute_can_be_divided() {
+    let rules = r#""material_attributes": {"MAT.Spec.w": {"attribute": "Shine", "divide": 255}},
+  "instance_floats": {"#;
+    let table = Table::parse(&DEMO.replace(r#""instance_floats": {"#, rules)).expect("the table parses");
+    let mut m = material();
+    m.attributes = BTreeMap::from([("Shine".to_owned(), vec![51.0])]);
+    let b = TableBinding::new(&table, &m);
+    assert_eq!(b.value(Kind::F, "MAT.Spec.w").map(f32::from_bits), Some(0.2));
+}
+
+#[test]
+fn the_depth_and_the_vector_to_the_camera_are_mesh_sources_that_stay_leaves() {
+    use starbreaker_shadergraph::vertex::Component;
+    let table = demo();
+    assert_eq!(table.mesh_source(&Component::ViewDepth), Some(MeshSource::ViewDepth));
+    assert_eq!(table.mesh_source(&Component::ViewTangent(2)), Some(MeshSource::ViewTangent(2)));
+    let mut m = material();
+    m.mesh.insert("in.VIEW.w".to_owned(), MeshSource::ViewDepth);
+    m.mesh.insert("in.VIEW.y".to_owned(), MeshSource::ViewTangent(1));
+    let b = TableBinding::new(&table, &m);
+    for leaf in ["in.VIEW.w", "in.VIEW.y"] {
+        assert!(b.external(leaf));
+        assert_eq!(b.constant(leaf), None);
+        assert_eq!(b.value(Kind::F, leaf), None);
+    }
+}
+
+#[test]
+fn the_json_forms_of_the_view_and_uniform_sources() {
+    let read = |json: &str| serde_json::from_str::<MeshSource>(json);
+    assert_eq!(read(r#"{"view": "depth"}"#).unwrap(), MeshSource::ViewDepth);
+    assert_eq!(read(r#"{"view_tangent": 2}"#).unwrap(), MeshSource::ViewTangent(2));
+    let uniforms = MeshSource::Uniforms { factor: 2.0, leaves: vec!["A.x".into(), "B".into(), "B".into()] };
+    assert_eq!(read(r#"{"uniforms": ["A.x", "B", "B"], "factor": 2.0}"#).unwrap(), uniforms);
+    // The form that the writer gives reads back to the same source.
+    assert_eq!(read(r#"{"camera_right": 1}"#).unwrap(), MeshSource::CameraRight(1));
+    for source in [MeshSource::ViewDepth, MeshSource::ViewTangent(0), MeshSource::CameraRight(2), uniforms] {
+        assert_eq!(read(&source.to_json().to_string()).unwrap(), source);
+    }
+    assert!(read(r#"{"uniforms": ["A"]}"#).is_err());
+    assert!(read(r#"{"view_tangent": 1, "component": 0}"#).is_err());
+}
+
+/// A table with a material attribute, an instance value of a vertex member
+/// and the time of the view, for the products of [`MeshSource::Uniforms`].
+fn uniforms_table() -> Table {
+    let rules = r#""material_attributes": {"V.Dif.w": {"attribute": "Opacity"}},
+  "view_constants": {"VIEW.Time.x": {"value": 0.0, "assumed": "assumed: a test"}},
+  "vertex_instance": {"V.opacity": "Instance Opacity"},
+  "instance_floats": {"Instance Opacity": 0.5, "V.gain": 3.0, "#;
+    Table::parse(&DEMO.replace(r#""instance_floats": {"#, rules)).expect("the table parses")
+}
+
+#[test]
+fn a_product_of_uniforms_is_one_number_for_each_material() {
+    use starbreaker_shadergraph::vertex::Component;
+    let table = uniforms_table();
+    let product = |factor: f32, leaves: &[&str]| MeshSource::Uniforms {
+        factor,
+        leaves: leaves.iter().map(|s| (*s).to_owned()).collect(),
+    };
+    let mut m = material();
+    m.attributes.insert("Opacity".to_owned(), vec![0.8]);
+    m.mesh.insert("in.ALPHA".to_owned(), product(2.0, &["V.Dif.w", "V.gain", "V.opacity"]));
+    m.mesh.insert("in.TIME".to_owned(), product(2.0, &["V.Unknown", "VIEW.Time.x"]));
+    m.mesh.insert("in.NONE".to_owned(), product(2.0, &["V.Dif.w", "V.Unknown"]));
+    let b = TableBinding::new(&table, &m);
+    // 2 * 0.8 (material attribute) * 3 (instance value by leaf) * 0.5 (by the vertex member's name).
+    assert!(!b.external("in.ALPHA"));
+    assert_eq!(b.constant("in.ALPHA"), None);
+    assert_eq!(b.value(Kind::F, "in.ALPHA").map(f32::from_bits), Some(2.0 * 0.8 * 3.0 * 0.5));
+    // A factor that is 0 makes the product 0, also with a factor that has no value.
+    assert_eq!(b.value(Kind::F, "in.TIME").map(f32::from_bits), Some(0.0));
+    // Else a factor with no value gives no value.
+    assert_eq!(b.value(Kind::F, "in.NONE"), None);
+    let live = b.live("in.ALPHA", None, Unpack::Float).unwrap();
+    assert_eq!((live.class, live.component, live.foldable), (LiveClass::Parameter, None, true));
+    assert_eq!(live.name, "2 * V.Dif.w * V.gain * V.opacity");
+
+    // In a variant, the value of the material is the value of the input; 0 is folded.
+    let mut g = Graph::new();
+    let (alpha, time) = (g.leaf(Kind::F, "in.ALPHA"), g.leaf(Kind::F, "in.TIME"));
+    let out = g.op(ScalarOp::Add, &[alpha, time]);
+    let v = specialize(&g, &[out], &b).unwrap();
+    let live: Vec<(&str, Option<f32>)> = v.live.iter().map(|(k, l)| (k.as_str(), l.value)).collect();
+    assert_eq!(live, [("live:2 * V.Dif.w * V.gain * V.opacity", Some(2.0 * 0.8 * 3.0 * 0.5))]);
+
+    // The vertex stage's product becomes this source. One instance member
+    // alone stays the instance value of its name.
+    let component = Component::Uniforms { factor: 2.0, leaves: vec!["V.Dif.w".into(), "V.gain".into()] };
+    assert_eq!(table.mesh_source(&component), Some(product(2.0, &["V.Dif.w", "V.gain"])));
+    let member = Component::Uniforms { factor: 1.0, leaves: vec!["V.opacity".into()] };
+    assert_eq!(table.mesh_source(&member), Some(MeshSource::Instance("Instance Opacity".into())));
+}
+
+#[test]
+fn a_mesh_value_times_uniforms_is_two_leaves_and_their_product() {
+    use starbreaker_shadergraph::graph::Op;
+    use starbreaker_shadergraph::vertex::Component;
+    let table = uniforms_table();
+    // The vertex colour alpha times the material opacity and the instance gain.
+    let component = Component::ScaledMesh {
+        attribute: MeshAttribute::ColorAlpha,
+        component: 0,
+        factor: 2.0,
+        leaves: vec!["V.Dif.w".into(), "V.gain".into()],
+    };
+    assert_eq!(table.mesh_source(&component), None);
+    let sources = table.mesh_sources("in.ALPHA", &component);
+    let uniforms = MeshSource::Uniforms { factor: 2.0, leaves: vec!["V.Dif.w".into(), "V.gain".into()] };
+    assert_eq!(
+        sources,
+        [
+            ("in.ALPHA*mesh".to_owned(), MeshSource::Attribute { attribute: MeshAttribute::ColorAlpha, component: 0 }),
+            ("in.ALPHA*uniforms".to_owned(), uniforms),
+        ]
+    );
+    // A source that is one leaf stays one leaf.
+    let one = Component::Mesh { attribute: MeshAttribute::Uv, component: 1 };
+    assert_eq!(
+        table.mesh_sources("in.UV", &one),
+        [("in.UV".to_owned(), MeshSource::Attribute { attribute: MeshAttribute::Uv, component: 1 })]
+    );
+
+    let mut m = material();
+    m.attributes.insert("Opacity".to_owned(), vec![0.8]);
+    m.mesh.extend(sources);
+    let b = TableBinding::new(&table, &m);
+    assert_eq!(b.product("in.ALPHA"), Some(["in.ALPHA*mesh".to_owned(), "in.ALPHA*uniforms".to_owned()]));
+    assert_eq!(b.product("in.UV"), None);
+
+    // In a variant the leaf is the mesh value times the live product.
+    let mut g = Graph::new();
+    let alpha = g.leaf(Kind::F, "in.ALPHA");
+    let v = specialize(&g, &[alpha], &b).unwrap();
+    let node = v.graph.node(v.roots[0]);
+    assert!(matches!(node.op, Op::Scalar(ScalarOp::Mul)), "{:?}", node.op);
+    let mut names: Vec<String> = node
+        .args
+        .iter()
+        .map(|&a| match &v.graph.node(a).op {
+            Op::Leaf(name) => name.clone(),
+            other => format!("{other:?}"),
+        })
+        .collect();
+    names.sort();
+    assert_eq!(names, ["in.ALPHA*mesh", "live:2 * V.Dif.w * V.gain"]);
+    assert_eq!(v.live["live:2 * V.Dif.w * V.gain"].value, Some(2.0 * 0.8 * 3.0));
+}
+
+#[test]
+fn a_uniform_with_a_source_rule_is_a_mesh_value() {
+    use starbreaker_shadergraph::vertex::Component;
+    let rule = |assumed: &str| {
+        format!(
+            r#""uniform_sources": {{"VIEW.ray.x": {{"source": {{"attribute": "position", "component": 0}}, "assumed": "{assumed}"}}}},
+  "instance_floats": {{"#
+        )
+    };
+    let table = Table::parse(&DEMO.replace(r#""instance_floats": {"#, &rule("assumed: a test"))).unwrap();
+    assert!(Table::parse(&DEMO.replace(r#""instance_floats": {"#, &rule("a test"))).is_err());
+
+    // The sources of a pixel shader: its inputs from the vertex stage, and the uniforms with a rule.
+    let inputs = BTreeMap::from([("in.UV".to_owned(), Component::Mesh { attribute: MeshAttribute::Uv, component: 1 })]);
+    let position = MeshSource::Attribute { attribute: MeshAttribute::Position, component: 0 };
+    assert_eq!(
+        table.pixel_sources(&inputs),
+        BTreeMap::from([
+            ("VIEW.ray.x".to_owned(), position),
+            ("in.UV".to_owned(), MeshSource::Attribute { attribute: MeshAttribute::Uv, component: 1 }),
+        ])
+    );
+
+    // The uniform is then an input of the graph from the mesh, not a constant.
+    let mut m = material();
+    m.mesh = table.pixel_sources(&inputs);
+    let b = TableBinding::new(&table, &m);
+    assert!(b.external("VIEW.ray.x"));
+    assert_eq!(b.constant("VIEW.ray.x"), None);
+    assert_eq!(b.value(Kind::F, "VIEW.ray.x"), None);
+}
+
+#[test]
 fn the_size_of_a_texture_is_a_value_only_when_the_material_has_its_file() {
     let m = MaterialValues {
         texture_sizes: BTreeMap::from([("Opacity".to_owned(), (512, 256))]),
@@ -802,4 +1096,24 @@ fn an_instance_input_keeps_its_name_and_is_never_folded() {
     // The leaf must be a value of the table (`INST.wrinkle[0].x` is not).
     let err = with(r#"{"INST.wrinkle[0].x": "wrinkle_00"}"#).unwrap_err();
     assert!(err.contains("INST.wrinkle[0].x"), "{err}");
+}
+
+/// The glass colour of the palette is one word, `Glass`, in the table of
+/// GlassPBR: entry 1, part `glass`, the same field layout as a decal colour.
+#[test]
+fn the_glass_word_of_the_palette_is_the_part_glass() {
+    let table = tables().unwrap().into_iter().find(|t| t.family == "GlassPBR").expect("a table for GlassPBR");
+    let m = material();
+    let b = TableBinding::new(&table, &m);
+    let word = "PackedTintPaletteBuffer.0[*].Glass";
+    assert_eq!(b.value(Kind::I, word), None);
+    for (component, shift) in [(0u8, 24u32), (1, 16), (2, 8)] {
+        let live = b.live(word, Some((shift, 8)), Unpack::Unorm).expect("the glass field binds");
+        assert_eq!((live.name.as_str(), live.component), ("Palette Entry 1 Glass", Some(component)));
+        assert_eq!(live.class, LiveClass::Palette { entry: 1, part: PalettePart::Glass });
+        assert!(live.sqrt && !live.foldable);
+    }
+    assert_eq!(PalettePart::Glass.value_type(), starbreaker_shadergraph::ValueType::Vector);
+    let err = b.live(word, Some((0, 8)), Unpack::Unorm).unwrap_err();
+    assert!(err.contains("Glass[0:8]"), "{err}");
 }

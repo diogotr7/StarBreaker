@@ -37,9 +37,15 @@ pub(crate) struct MaterialTextures {
     /// is an assumed value ([`starbreaker_shadergraph::binding::Absent`]).
     pub constants: BTreeMap<String, [f32; 4]>,
     /// Shader texture name to the size of level 0 of its file, for each
-    /// texture that has a file.
+    /// texture that has a file. A texture of `constants` is one texel
+    /// ([`constant`]).
     pub sizes: BTreeMap<String, (u32, u32)>,
 }
+
+/// The value in place of a path for the render target of the object (the
+/// slot file `$RenderToTexture`): the image that the game draws on a screen at
+/// run time. The consumer gives the UI image of the object.
+pub(crate) const RENDER_TO_TEXTURE: &str = "$RenderToTexture";
 
 const IMAGE: [Channel; 4] = [Channel::Color(0), Channel::Color(1), Channel::Color(2), Channel::Alpha];
 
@@ -48,6 +54,15 @@ const IMAGE: [Channel; 4] = [Channel::Color(0), Channel::Color(1), Channel::Colo
 /// material file, so its path is this name, and the add-on replaces it with
 /// the palette's decal texture (`docs/shader-graph-contract.md`).
 pub(crate) const PALETTE_DECAL_TEXTURE: &str = "$TintPaletteDecal";
+
+/// A texture with no file: the table's assumed channels, as an image of one
+/// texel. Each read of a constant image gives the same value at any size, so
+/// the size counts only where the shader uses it as a number: the aspect of a
+/// parallax step (height / width) is then 1, as for any square texture.
+fn constant(out: &mut MaterialTextures, name: String, channels: [f32; 4]) {
+    out.sizes.insert(name.clone(), (1, 1));
+    out.constants.insert(name, channels);
+}
 
 fn resolve(
     out: &mut MaterialTextures,
@@ -58,6 +73,25 @@ fn resolve(
     info: &mut dyn FnMut(&str) -> Option<DdsInfo>,
 ) {
     let text = |slot: &serde_json::Value, key: &str| slot.get(key).and_then(|v| v.as_str()).map(str::to_owned);
+    let named = |slot: &&serde_json::Value| text(slot, "slot").is_some_and(|s| s.eq_ignore_ascii_case(&rule.slot));
+    let render_target = slots.into_iter().flatten().filter(named).any(|slot| {
+        text(slot, "source_path").is_some_and(|s| s.eq_ignore_ascii_case(RENDER_TO_TEXTURE))
+    });
+    if render_target {
+        // The UI images that the exporter writes are sRGB colour with straight alpha.
+        let input = TextureInput {
+            name: name.clone(),
+            class: InputClass::Texture,
+            encoding: Encoding::Srgb,
+            channels: IMAGE,
+            margin: [0.0, 0.0],
+            volume: None,
+            layer: layer.map(str::to_owned),
+        };
+        out.inputs.insert(name.clone(), input);
+        out.paths.insert(name, RENDER_TO_TEXTURE.to_owned());
+        return;
+    }
     let palette_decal = !rule.attached
         && slots.into_iter().flatten().any(|slot| {
             text(slot, "slot").is_some_and(|s| s.eq_ignore_ascii_case(&rule.slot))
@@ -87,7 +121,7 @@ fn resolve(
     });
     let Some((slot, source, path)) = file else {
         if let Some(absent) = &rule.absent {
-            out.constants.insert(name, absent.channels);
+            constant(out, name, absent.channels);
         }
         return;
     };
@@ -100,7 +134,7 @@ fn resolve(
         // A texture with no attached image is as a slot with no file.
         if text(slot, "alpha_semantic").as_deref() != Some("smoothness") {
             if let Some(absent) = &rule.absent {
-                out.constants.insert(name, absent.channels);
+                constant(out, name, absent.channels);
             }
             return;
         }

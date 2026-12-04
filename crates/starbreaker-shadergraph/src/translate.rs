@@ -24,6 +24,7 @@ use rspirv::spirv::{Op as SpvOp, StorageClass};
 
 use crate::Error;
 use crate::graph::{Graph, NodeId, Op, ScalarOp};
+use crate::light::LightRule;
 use crate::memory::{Mem, MemPtr};
 use crate::module::{Block, Merge, Module, Type};
 
@@ -49,6 +50,12 @@ pub struct Translation {
     /// Boolean node: true when the pixel is discarded.
     pub discard: NodeId,
     pub stats: Stats,
+    /// For a light leaf of an opaque light loop (`light.rs`): the value that
+    /// the leaf has after one translated iteration of the loop. It is not
+    /// the value of the leaf, but its cone shows what the loop reads for
+    /// each light (the normal, the smoothness): the facts that `cut.rs` needs
+    /// to name the lit terms.
+    pub witness: BTreeMap<NodeId, NodeId>,
 }
 
 impl Translation {
@@ -91,7 +98,7 @@ pub(crate) enum Val {
 /// and an exit from a loop get a copy.
 pub(crate) type Env = Rc<RefCell<Vec<Option<Val>>>>;
 
-fn snapshot(env: &Env) -> Env {
+pub(crate) fn snapshot(env: &Env) -> Env {
     Rc::new(RefCell::new(env.borrow().clone()))
 }
 
@@ -122,10 +129,27 @@ pub(crate) struct Translator<'m> {
     pub consts: HashMap<u32, Rc<[NodeId]>>,
     loop_defs: HashMap<u32, Rc<Vec<u32>>>,
     loop_merges: HashSet<u32>,
+    /// The light sources of a translation that cuts away the lit part.
+    pub light: Option<LightRule>,
+    /// For each node: true if it is lit ([`Translator::is_lit`]).
+    pub lit: Vec<bool>,
+    /// See [`Translation::witness`].
+    pub witness: BTreeMap<NodeId, NodeId>,
 }
 
 /// Translate the entry function of `module`.
 pub fn translate(module: &Module) -> Result<Translation, Error> {
+    translate_with(module, None)
+}
+
+/// Translate the entry function of a forward shader with lighting. The
+/// values that depend on the light sources of `light` can be light leaves
+/// (`light.rs`); the other values are exact, as with [`translate`].
+pub fn translate_lit(module: &Module, light: &LightRule) -> Result<Translation, Error> {
+    translate_with(module, Some(light.clone()))
+}
+
+fn translate_with(module: &Module, light: Option<LightRule>) -> Result<Translation, Error> {
     let mut t = Translator {
         m: module,
         g: Graph::new(),
@@ -136,6 +160,9 @@ pub fn translate(module: &Module) -> Result<Translation, Error> {
             Some(Merge::Loop { merge, .. }) => Some(merge),
             _ => None,
         }).collect(),
+        light,
+        lit: Vec::new(),
+        witness: BTreeMap::new(),
     };
     let env: Env = Rc::new(RefCell::new(vec![None; module.bound as usize]));
     let mut start = HashMap::new();
@@ -145,7 +172,7 @@ pub fn translate(module: &Module) -> Result<Translation, Error> {
             (Type::Image { .. } | Type::Sampler | Type::SampledImage, _) => Val::Resource(name),
             (_, StorageClass::Output) => {
                 start.insert(id, t.zeros(var.pointee)?);
-                Val::Mem(Rc::new(MemPtr { var: id, ty: var.pointee, off: 0 }))
+                Val::Mem(Rc::new(MemPtr { var: id, ty: var.pointee, off: 0, opaque: false }))
             }
             _ => Val::Ptr(Rc::new(Pointer { ty: var.pointee, path: name.to_string(), dynamic: Vec::new() })),
         };
@@ -167,7 +194,7 @@ pub fn translate(module: &Module) -> Result<Translation, Error> {
     let end = if returns.is_empty() { start } else { t.join(&returns) };
     let stored = module.stored_outputs();
     let outputs = stored.iter().filter_map(|id| Some((module.var_name(*id), end.get(id)?.to_vec()))).collect();
-    Ok(Translation { graph: t.g, outputs, discard, stats: t.stats })
+    Ok(Translation { graph: t.g, outputs, discard, stats: t.stats, witness: t.witness })
 }
 
 impl<'m> Translator<'m> {
@@ -240,7 +267,14 @@ impl<'m> Translator<'m> {
             }
             start = false;
             for ins in &b.insts {
-                self.exec(env, &mut mem, ins)?;
+                match self.exec(env, &mut mem, ins) {
+                    Err(Error::Unsupported(why)) => {
+                        if self.opaque_result(env, ins)?.is_none() {
+                            return Err(Error::Unsupported(why));
+                        }
+                    }
+                    other => other?,
+                }
             }
             let t = &b.term;
             let edges: Vec<(u32, NodeId)> = match t.op {
@@ -317,7 +351,7 @@ impl<'m> Translator<'m> {
     }
 
     /// Ids defined inside the loop (header up to, not including, the merge).
-    fn loop_defs(&mut self, header: &Block, merge: u32) -> Result<Rc<Vec<u32>>, Error> {
+    pub(crate) fn loop_defs(&mut self, header: &Block, merge: u32) -> Result<Rc<Vec<u32>>, Error> {
         if let Some(d) = self.loop_defs.get(&header.label) {
             return Ok(d.clone());
         }
@@ -355,6 +389,7 @@ impl<'m> Translator<'m> {
         let always = self.g.boolean(true);
         let mut exits = Vec::new();
         let mut away = Vec::new();
+        let before = mem.clone();
         let mut entry = Arrival { target: Target::Label(header.label), pred, cond: always, env: env.clone(), mem };
         let body_stops: Vec<u32> = stops.iter().copied().chain([merge, cont, header.label]).collect();
         let cont_stops: Vec<u32> = stops.iter().copied().chain([merge, header.label]).collect();
@@ -390,6 +425,15 @@ impl<'m> Translator<'m> {
             }
             match next.len() {
                 0 => break,
+                // The loop over the lights: its trip count depends on them.
+                1 if self.g.const_bits(next[0].cond).is_none() && self.is_lit(next[0].cond) => {
+                    if !away.is_empty() {
+                        return Err(Error::Unsupported("a loop over the lights that leaves the function".into()));
+                    }
+                    let a = next.remove(0);
+                    let after = self.opaque_loop(header, merge, env, &before, (&a.env, &a.mem))?;
+                    return Ok((Vec::new(), Some(after)));
+                }
                 1 => entry = next.remove(0),
                 _ => return Err(Error::Unsupported("loop with several back edges".into())),
             }

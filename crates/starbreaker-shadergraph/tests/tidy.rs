@@ -7,7 +7,8 @@ use std::collections::HashMap;
 
 use starbreaker_shadergraph::graph::{Deriv, Graph, Kind, NodeId, ScalarOp as S, TexMode, TexRead};
 use starbreaker_shadergraph::tidy::check::{Report, check};
-use starbreaker_shadergraph::tidy::surface::{Form, Targets, blended, decode, lighting_models, standard};
+use starbreaker_shadergraph::binding::Blend;
+use starbreaker_shadergraph::tidy::surface::{Form, Targets, blended, decode, lighting_models, standard, unlit};
 use starbreaker_shadergraph::tidy::{Bindings, LeafBinding, Meta, Surface, TextureBinding, tidy};
 use starbreaker_shadergraph::{
     Encoding, Error, GraphInput, InputClass, LightingType, MeshAttribute, OpKind, Ref, ShaderGraph, Source, ValueType, validate,
@@ -309,8 +310,6 @@ fn what_has_no_blender_node_is_refused() {
     let [amount] = floats(&mut g, ["amount"]);
     let slope = g.deriv(Deriv::Dx, amount);
     refused(&g, slope);
-    let logarithm = g.op(S::Log2, &[amount]);
-    refused(&g, logarithm);
     let unbound = g.leaf(Kind::F, "nobody.bound.this");
     refused(&g, unbound);
     let volume = g.tex(TexRead { image: "table".into(), sampler: "s".into(), mode: TexMode::Auto, coords: 3 }, &[amount, amount, amount], None);
@@ -383,6 +382,21 @@ fn the_check_finds_a_tidy_graph_that_is_wrong() {
     *constant = Ref::Float(2.001);
     let report = check(&g, &surface, &bindings(), &out, 40, 1e-4).expect("the evaluator refused the graph");
     assert!(!report.equal() && !report.mismatches.is_empty(), "{report:?}");
+}
+
+#[test]
+fn two_leaves_of_one_input_have_one_value_in_the_check() {
+    // Two pixel inputs that the vertex shader fills with one value (for
+    // example the depth, written two times) are one input of the graph.
+    let mut b = bindings();
+    b.leaves.insert("amount.again".into(), LeafBinding { input: "Test Amount".into(), component: None });
+    let mut g = Graph::new();
+    let [amount, again] = floats(&mut g, ["amount", "amount.again"]);
+    let smoothness = g.op(S::Sub, &[amount, again]);
+    let surface = Surface { smoothness: Some(smoothness), ..Surface::default() };
+    let out = tidy(&g, &surface, &b, &meta()).expect("the tidy pass refused the graph");
+    let report = check(&g, &surface, &b, &out, 40, 1e-4).expect("the evaluator refused the graph");
+    assert!(report.equal(), "{report:?}");
 }
 
 /// The three render targets of a shader that packs `albedo`, `normal`,
@@ -459,6 +473,38 @@ fn an_encode_that_is_not_known_keeps_the_decode() {
     // The decode is larger, and still equal to the scalar graph.
     let (out, _) = run(&g, &surface);
     assert!(n(&census(&out), OpKind::Sqrt) > 0);
+}
+
+#[test]
+fn a_cloth_surface_gives_its_cloth_amount() {
+    let mut g = Graph::new();
+    let (albedo, normal, smoothness, reflectance) = plain_surface(&mut g);
+    let mut targets = encode(&mut g, albedo, normal, smoothness, reflectance, [0.299, 0.587, 0.114]);
+    // Lighting model 4 (cloth): `EncodeGBuffer` in `common` writes the cloth
+    // amount to the fourth channel of target 1, and the deferred pass reads
+    // it there for that model (`DecodeGBufferLightingModelProperties`).
+    let [amount] = floats(&mut g, ["amount"]);
+    (targets.normal[3], targets.albedo[3]) = (g.float(4.0 / 255.0), amount);
+    let (surface, _) = standard(&mut g, &targets).unwrap();
+    assert_eq!(surface.cloth, Some(amount));
+    let (out, _) = run(&g, &surface);
+    assert!(out.outputs.cloth.is_some());
+    // Another lighting model: that channel holds another value (the self shadow of the sun).
+    let targets = encode(&mut g, albedo, normal, smoothness, reflectance, [0.299, 0.587, 0.114]);
+    let (surface, _) = standard(&mut g, &targets).unwrap();
+    assert_eq!(surface.cloth, None);
+}
+
+#[test]
+fn a_surface_with_specular_weight_and_transmission_gives_both_outputs() {
+    let mut g = Graph::new();
+    let weight = floats(&mut g, ["tint.x", "tint.y", "tint.z"]);
+    let transmission = floats(&mut g, ["shine.x", "shine.y", "shine.z"]);
+    let surface = Surface { specular_weight: Some(weight), transmission: Some(transmission), ..Surface::default() };
+    let (out, _) = run(&g, &surface);
+    assert!(out.outputs.specular_weight.is_some());
+    assert!(out.outputs.transmission.is_some());
+    assert!(out.outputs.albedo.is_none());
 }
 
 /// A decal that the game blends onto the surface below
@@ -662,6 +708,69 @@ fn a_surface_moves_to_another_graph_by_its_roots() {
     assert!(surface.with_roots(&[10, 11, 12, 13, 14, 15]).is_err());
 }
 
+/// The roots of a forward pass: the first target, the second target for a
+/// dual-source blend, then the discard condition.
+fn forward_roots(g: &mut Graph, dual: bool, second: [&str; 4]) -> Vec<NodeId> {
+    let mut roots = floats(g, ["red", "green", "blue", "cover"]).to_vec();
+    if dual {
+        roots.extend(second.map(|name| g.leaf(Kind::F, name)));
+    }
+    roots.push(g.boolean(false));
+    roots
+}
+
+#[test]
+fn a_forward_pass_gives_the_light_that_it_adds_and_how_much_it_hides() {
+    let mut g = Graph::new();
+    let roots = forward_roots(&mut g, false, ["", "", "", ""]);
+    let [r, gr, b, a] = [roots[0], roots[1], roots[2], roots[3]];
+
+    // Additive: the colour is added, nothing is hidden.
+    let s = unlit(&mut g, Blend::Additive, &roots).unwrap();
+    assert_eq!(s.emission, Some([r, gr, b]));
+    assert_eq!(s.alpha.and_then(|x| g.const_bits(x)), Some(0.0f32.to_bits()));
+    assert_eq!((s.albedo, s.normal, s.discard), (None, None, None));
+
+    // Premultiplied: the colour is the light already, the alpha hides.
+    let s = unlit(&mut g, Blend::Premultiplied, &roots).unwrap();
+    assert_eq!((s.emission, s.alpha), (Some([r, gr, b]), Some(a)));
+
+    // Alpha blend: the light is the colour times the alpha.
+    let s = unlit(&mut g, Blend::Alpha, &roots).unwrap();
+    assert_eq!(s.alpha, Some(a));
+    for (e, c) in s.emission.unwrap().iter().zip([r, gr, b]) {
+        let node = g.node(*e);
+        assert_eq!(node.op, starbreaker_shadergraph::graph::Op::Scalar(S::Mul));
+        assert!(node.args.contains(&c) && node.args.contains(&a));
+    }
+}
+
+#[test]
+fn a_dual_source_blend_hides_with_its_second_target_if_each_channel_is_equal() {
+    let mut g = Graph::new();
+    let roots = forward_roots(&mut g, true, ["hide", "hide", "hide", "unused"]);
+    let s = unlit(&mut g, Blend::DualSource, &roots).unwrap();
+    assert_eq!((s.emission, s.alpha), (Some([roots[0], roots[1], roots[2]]), Some(roots[4])));
+
+    // An opacity for each colour channel has no form in the contract.
+    let mut g = Graph::new();
+    let roots = forward_roots(&mut g, true, ["hide red", "hide green", "hide blue", "unused"]);
+    assert!(unlit(&mut g, Blend::DualSource, &roots).is_err());
+    // The number of roots must fit the blend.
+    assert!(unlit(&mut g, Blend::Additive, &roots).is_err());
+}
+
+#[test]
+fn a_forward_pass_that_can_discard_keeps_the_condition() {
+    let mut g = Graph::new();
+    let mut roots = forward_roots(&mut g, false, ["", "", "", ""]);
+    let [amount] = floats(&mut g, ["amount"]);
+    let half = g.float(0.5);
+    roots[4] = g.op(S::FLt, &[amount, half]);
+    let s = unlit(&mut g, Blend::Premultiplied, &roots).unwrap();
+    assert_eq!(s.discard, Some(roots[4]));
+}
+
 /// One input value for each leaf, by name.
 struct Named(HashMap<&'static str, f32>);
 
@@ -734,4 +843,22 @@ fn a_lighting_model_with_no_known_reflectance_decode_is_refused() {
     targets.normal[3] = g.float(5.0 / 255.0);
     let error = standard(&mut g, &targets).unwrap_err().to_string();
     assert!(error.contains("lighting model 5"), "{error}");
+}
+
+/// `log2` is a Logarithm node of base 2 (the blur level of the refraction
+/// read of `GlassPBR`).
+#[test]
+fn a_base_2_logarithm_is_a_logarithm_node() {
+    let b = bindings();
+    let mut g = Graph::new();
+    let [amount] = floats(&mut g, ["amount"]);
+    let square = g.op(S::Mul, &[amount, amount]);
+    let one = g.float(1.0);
+    let positive = g.op(S::Add, &[square, one]);
+    let logarithm = g.op(S::Log2, &[positive]);
+    let surface = Surface { smoothness: Some(logarithm), ..Surface::default() };
+    let out = tidy(&g, &surface, &b, &meta()).expect("log2 has a node");
+    assert!(out.ops.iter().chain(out.regions.iter().flat_map(|r| &r.ops)).any(|op| op.op == OpKind::Log));
+    let proof = starbreaker_shadergraph::tidy::check::check(&g, &surface, &b, &out, 64, 1e-4).expect("check");
+    assert!(proof.mismatches.is_empty(), "{:?}", proof.mismatches.first());
 }

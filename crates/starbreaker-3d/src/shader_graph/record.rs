@@ -47,20 +47,25 @@ pub(crate) fn graph_files(graph: &serde_json::Value) -> (Vec<&str>, Vec<&str>) {
         keys.push(record.get("variant_key").and_then(|v| v.as_str()).unwrap_or_default());
         let files = record.get("textures").and_then(|v| v.as_object());
         let paths = files.into_iter().flatten().map(|(_, path)| path.as_str().unwrap_or_default());
-        // A virtual file (`$TintPaletteDecal`) is not in the export root.
+        // A virtual file (`$TintPaletteDecal`, `$RenderToTexture`) is not in
+        // the export root.
         textures.extend(paths.filter(|path| !path.starts_with('$')));
     }
     (keys, textures)
 }
 
-/// The key of one material in the index: its sidecar record (all values and
-/// texture paths of the material), its compiled shader, and `context`
-/// (versions, binding table, pixel input binding).
-pub(crate) fn request_hash(record: &serde_json::Value, spirv_hash: &str, context: &str) -> String {
+/// The key of one material in the index: its sidecar record (the texture
+/// paths of the material), `material` (the material as the material file
+/// gives it, with its family, flags and values), and `context` (versions,
+/// binding table, and the identity of the shader cache files in the game
+/// archive). The key needs no read of the shader cache: a later export finds
+/// each known material in the index and opens the shader cache only for a
+/// material that is not there.
+pub(crate) fn request_hash(record: &serde_json::Value, material: &str, context: &str) -> String {
     let mut h = Sha256::new();
     h.update(serde_json::to_vec(record).unwrap_or_default());
     h.update([0]);
-    h.update(spirv_hash);
+    h.update(material);
     h.update([0]);
     h.update(context);
     h.finalize()[..16].iter().map(|b| format!("{b:02x}")).collect()
@@ -80,6 +85,10 @@ pub(crate) enum IndexEntry {
         /// For a material with parallax that has no graph without it: the reason.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         no_flat: Option<String>,
+        /// The runtime flags that the material wants and that its compiled
+        /// shader does not have (for the report).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        missing_runtime: Vec<String>,
     },
 }
 
@@ -89,7 +98,7 @@ pub(crate) struct Index {
     pub entries: BTreeMap<String, IndexEntry>,
 }
 
-const INDEX_VERSION: u64 = 2;
+const INDEX_VERSION: u64 = 3;
 
 impl Index {
     /// The index in `bytes`. A file that is not an index of this version is
@@ -126,8 +135,9 @@ pub(crate) struct GraphStats {
     pub volume_textures: usize,
     pub inputs: usize,
     /// Albedo, normal, reflectance: true if the value is the one before the
-    /// G-buffer encode, false if it is decoded from the target.
-    pub before_encode: [bool; 3],
+    /// G-buffer encode, false if it is decoded from the target. No value for
+    /// a forward pass: it has no encode.
+    pub before_encode: Option<[bool; 3]>,
     /// Pseudo-random inputs on which the file and the scalar graph are equal.
     pub compared: usize,
     /// Inputs set aside: the scalar graph has a value that is not finite.
@@ -244,7 +254,7 @@ impl Report {
                 (name.clone(), family)
             })
             .collect();
-        serde_json::json!({"version": 5, "graphs_translated": self.graphs_translated, "families": families})
+        serde_json::json!({"version": 6, "graphs_translated": self.graphs_translated, "families": families})
     }
 
     /// The report as lines for the log.
@@ -291,7 +301,7 @@ impl Report {
                     all.sort_unstable();
                     all[all.len() / 2]
                 };
-                let before = |i: usize| f.graphs.values().filter(|g| g.before_encode[i]).count();
+                let before = |i: usize| f.graphs.values().filter(|g| g.before_encode.is_some_and(|b| b[i])).count();
                 lines.push(format!(
                     "shader graphs: {name}: {} new graphs are equal to their scalar graph; median nodes: scalar {}, tidy {}; \
                      before the encode: albedo {}, normal {}, reflectance {}; {} read a 3-D texture; largest error {:.1e}",

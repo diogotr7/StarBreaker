@@ -1,0 +1,262 @@
+{
+  "family": "UIPlane",
+  "forward": [
+    {
+      "entry": "UIPlaneDualColourPS",
+      "flag": "EMISSIVE_DROP_SHADOW",
+      "blend": "dual_source"
+    },
+    {
+      "entry": "UIPlanePS",
+      "blend": "additive",
+      "alpha_blend_flag": "%_RT_ALPHABLEND"
+    }
+  ],
+  "material_block": "PER_MATERIAL.",
+  "stage_input_prefix": "in.var.",
+  "view_prefixes": [
+    "CB_PER_VIEW_COMMON."
+  ],
+  "clamp_samplers": [
+    "LinearClampSampler",
+    "PointClampSampler"
+  ],
+  "material_attributes": {
+    "PER_MATERIAL.MatDifColor.x": {
+      "attribute": "Diffuse.0",
+      "absent": {
+        "value": 1.0,
+        "assumed": "assumed: 1, a white diffuse colour. The export reads the same value for a material with no Diffuse attribute: crates/starbreaker-3d/src/mtl.rs (diffuse starts at 1)."
+      }
+    },
+    "PER_MATERIAL.MatDifColor.y": {
+      "attribute": "Diffuse.1",
+      "absent": {
+        "value": 1.0,
+        "assumed": "assumed: 1, a white diffuse colour. The export reads the same value for a material with no Diffuse attribute: crates/starbreaker-3d/src/mtl.rs (diffuse starts at 1)."
+      }
+    },
+    "PER_MATERIAL.MatDifColor.z": {
+      "attribute": "Diffuse.2",
+      "absent": {
+        "value": 1.0,
+        "assumed": "assumed: 1, a white diffuse colour. The export reads the same value for a material with no Diffuse attribute: crates/starbreaker-3d/src/mtl.rs (diffuse starts at 1)."
+      }
+    },
+    "PER_MATERIAL.MatDifColor.w": {
+      "attribute": "Opacity",
+      "absent": {
+        "value": 1.0,
+        "assumed": "assumed: 1, an opaque material. The export reads the same value for a material with no Opacity attribute: crates/starbreaker-3d/src/mtl.rs (opacity starts at 1)."
+      }
+    },
+    "PER_MATERIAL.MatSpecColor.x": {
+      "attribute": "Specular.0",
+      "absent": {
+        "value": 0.04,
+        "assumed": "assumed: 0.04, the reflectance of a dielectric. The export reads the same value for a material with no Specular attribute: crates/starbreaker-3d/src/mtl.rs (specular starts at 0.04), and the hand-made shader uses it: blender_addon/starbreaker_addon/runtime/importer/layers.py:276."
+      }
+    },
+    "PER_MATERIAL.MatSpecColor.y": {
+      "attribute": "Specular.1",
+      "absent": {
+        "value": 0.04,
+        "assumed": "assumed: 0.04, the reflectance of a dielectric. The export reads the same value for a material with no Specular attribute: crates/starbreaker-3d/src/mtl.rs (specular starts at 0.04), and the hand-made shader uses it: blender_addon/starbreaker_addon/runtime/importer/layers.py:276."
+      }
+    },
+    "PER_MATERIAL.MatSpecColor.z": {
+      "attribute": "Specular.2",
+      "absent": {
+        "value": 0.04,
+        "assumed": "assumed: 0.04, the reflectance of a dielectric. The export reads the same value for a material with no Specular attribute: crates/starbreaker-3d/src/mtl.rs (specular starts at 0.04), and the hand-made shader uses it: blender_addon/starbreaker_addon/runtime/importer/layers.py:276."
+      }
+    },
+    "PER_MATERIAL.MatSpecColor.w": {
+      "attribute": "Shininess",
+      "divide": 255,
+      "absent": {
+        "value": 128.0,
+        "assumed": "assumed: 128 (0.502 after the division by 255). The export reads the same value for a material with no Shininess attribute: crates/starbreaker-3d/src/mtl.rs (shininess starts at 128)."
+      }
+    },
+    "PER_MATERIAL.MatEmissiveColor.x": {
+      "attribute": "Emissive.0",
+      "absent": {
+        "value": 0.0,
+        "assumed": "assumed: 0, no emissive colour. The export reads the same value for a material with no Emissive attribute: crates/starbreaker-3d/src/mtl.rs (emissive starts at 0), and the hand-made shader then makes no emission: blender_addon/starbreaker_addon/runtime/importer/builders.py:1916."
+      }
+    },
+    "PER_MATERIAL.MatEmissiveColor.y": {
+      "attribute": "Emissive.1",
+      "absent": {
+        "value": 0.0,
+        "assumed": "assumed: 0, no emissive colour. The export reads the same value for a material with no Emissive attribute: crates/starbreaker-3d/src/mtl.rs (emissive starts at 0), and the hand-made shader then makes no emission: blender_addon/starbreaker_addon/runtime/importer/builders.py:1916."
+      }
+    },
+    "PER_MATERIAL.MatEmissiveColor.z": {
+      "attribute": "Emissive.2",
+      "absent": {
+        "value": 0.0,
+        "assumed": "assumed: 0, no emissive colour. The export reads the same value for a material with no Emissive attribute: crates/starbreaker-3d/src/mtl.rs (emissive starts at 0), and the hand-made shader then makes no emission: blender_addon/starbreaker_addon/runtime/importer/builders.py:1916."
+      }
+    },
+    "PER_MATERIAL.MatEmissiveColor.w": {
+      "attribute": "Glow",
+      "encode": "linear_glow",
+      "input": "Emission Strength",
+      "controlled_with": "Glow",
+      "absent": {
+        "value": 0.0,
+        "assumed": "assumed: 0, no glow. The export reads the same value for a material with no Glow attribute: crates/starbreaker-3d/src/mtl.rs (glow starts at 0)."
+      }
+    }
+  },
+  "view_constants": {
+    "PER_INSTANCE.RenderToTextureSizeParams[0].x": {
+      "value": 0.0,
+      "assumed": "assumed: the rectangle of the object's render target in the shared render-to-texture atlas is all of the image: offset 0, 0 and size 1, 1. The shader reads the UI image at offset + size * UV. The exporter writes one UI image for each object (the UI render replay), and the hand-made shader also reads it at the mesh UV with no change: blender_addon/starbreaker_addon/runtime/importer/builders.py:2225."
+    },
+    "PER_INSTANCE.RenderToTextureSizeParams[0].y": {
+      "value": 0.0,
+      "assumed": "assumed: see RenderToTextureSizeParams[0].x."
+    },
+    "PER_INSTANCE.RenderToTextureSizeParams[0].z": {
+      "value": 1.0,
+      "assumed": "assumed: see RenderToTextureSizeParams[0].x."
+    },
+    "PER_INSTANCE.RenderToTextureSizeParams[0].w": {
+      "value": 1.0,
+      "assumed": "assumed: see RenderToTextureSizeParams[0].x."
+    },
+    "PER_INSTANCE.RenderToTextureSizeParams[1].x": {
+      "value": 0.0,
+      "assumed": "assumed: 0. Two half floats: the place of the mean texel of the render target, for the exposure fit. With RenderToTextureSizeParams[1].y below 0 the shader does no exposure fit and does not read this value."
+    },
+    "PER_INSTANCE.RenderToTextureSizeParams[1].y": {
+      "value": -1.0,
+      "assumed": "assumed: -1, no exposure fit. When this value is 0 or more, the shader reads the mean of the render target at this mip level and scales the UI colour to the exposure of the scene. The exported UI image is already the picture of the screen, and the hand-made shader shows it with no scale (builders.py:2225). With a value below 0 the shader uses the colour of the image as it is."
+    },
+    "PER_INSTANCE.RenderToTextureSizeParams[1].z": {
+      "value": 0.0,
+      "assumed": "assumed: 0, no mip bias on the reads of the UI image. The engine sets a bias for the size of the render target; the exported image has its own size, and Blender selects its own detail."
+    },
+    "PER_INSTANCE.RenderToTextureSizeParams[1].w": {
+      "value": 0.0,
+      "assumed": "assumed: 0, no flag bits. Bit 512 divides the UI colour by its alpha (a premultiplied render target); the exported UI image has straight alpha (crates/starbreaker-ui/src/pipeline/mod.rs: straight RGBA8), so it must not be divided. Bit 256 selects the fixed exposure, only with an exposure fit, see RenderToTextureSizeParams[1].y."
+    },
+    "PER_INSTANCE.RandomValue.x": {
+      "value": 0.5,
+      "assumed": "assumed: 0.5, the mean of a random value from 0 to 1 for each object. The shader uses it only in the glitch effect of a damaged screen (when the pixel input TEXCOORD5.y is more than 0): the place of the shifted blocks and the strength of the colour shift."
+    },
+    "PER_INSTANCE.RandomValue.z": {
+      "value": 0.5,
+      "assumed": "assumed: 0.5, the mean of a random value from 0 to 1 for each object. The shader uses it only in the glitch effect of a damaged screen (when the pixel input TEXCOORD5.y is more than 0): the place of the shifted blocks and the strength of the colour shift."
+    },
+    "ExposureState.0[*].adaptedLuminance": {
+      "value": 0.18,
+      "assumed": "assumed: 0.18, the middle grey of the game's exposure. The shader multiplies the UI colour by the adapted scene luminance divided by 0.18 (clamp(luminance, 0.00025, 2.048) * 5.5556), so that the game's automatic exposure does not change the screen. Blender has no automatic exposure, so the multiplier is 1. The same rule as HologramCIG."
+    },
+    "ExposureState.0[*].logLumAvg": {
+      "value": -2.4739312,
+      "assumed": "assumed: log2(0.18), the mean scene luminance at the middle grey, the same scene as the adapted luminance 0.18. The shader scales the drop shadow by saturate((logLumAvg + 12.966) / 8), so the shadow is at full strength, as in a scene that is not dark."
+    },
+    "builtin.15.x": {
+      "value": 0.0,
+      "assumed": "assumed: 0. The shader makes the direction from the camera to the pixel as g_PixelToWorldData[2] + x * g_PixelToWorldData[0] + y * g_PixelToWorldData[1], with the pixel position x, y. The graph reads this direction at pixel 0, 0, where it is g_PixelToWorldData[2], and g_PixelToWorldData[2] is the direction to the shaded point (see uniform_sources)."
+    },
+    "builtin.15.y": {
+      "value": 0.0,
+      "assumed": "assumed: 0. The shader makes the direction from the camera to the pixel as g_PixelToWorldData[2] + x * g_PixelToWorldData[0] + y * g_PixelToWorldData[1], with the pixel position x, y. The graph reads this direction at pixel 0, 0, where it is g_PixelToWorldData[2], and g_PixelToWorldData[2] is the direction to the shaded point (see uniform_sources)."
+    },
+    "CB_PER_VIEW_COMMON.g_PixelToWorldData[0].x": {
+      "value": 0.0,
+      "assumed": "assumed: 0, at pixel 0, 0 the shader multiplies this row by 0 (see builtin.15.x)."
+    },
+    "CB_PER_VIEW_COMMON.g_PixelToWorldData[0].y": {
+      "value": 0.0,
+      "assumed": "assumed: 0, at pixel 0, 0 the shader multiplies this row by 0 (see builtin.15.x)."
+    },
+    "CB_PER_VIEW_COMMON.g_PixelToWorldData[0].z": {
+      "value": 0.0,
+      "assumed": "assumed: 0, at pixel 0, 0 the shader multiplies this row by 0 (see builtin.15.x)."
+    },
+    "CB_PER_VIEW_COMMON.g_PixelToWorldData[1].x": {
+      "value": 0.0,
+      "assumed": "assumed: 0, at pixel 0, 0 the shader multiplies this row by 0 (see builtin.15.x)."
+    },
+    "CB_PER_VIEW_COMMON.g_PixelToWorldData[1].y": {
+      "value": 0.0,
+      "assumed": "assumed: 0, at pixel 0, 0 the shader multiplies this row by 0 (see builtin.15.x)."
+    },
+    "CB_PER_VIEW_COMMON.g_PixelToWorldData[1].z": {
+      "value": 0.0,
+      "assumed": "assumed: 0, at pixel 0, 0 the shader multiplies this row by 0 (see builtin.15.x)."
+    },
+    "CB_PER_VIEW_COMMON.g_RTTViewParams.HolographicSourceVolumeScaleAndInvFadeDist.z": {
+      "value": 0.0,
+      "assumed": "assumed: 0, the screen is not in a holographic volume. The shader fades the UI at the edge of a box (z more than 0) or a sphere (z = -1) round the holographic source, by HoloVolumeFadeGradient. With 0 it does no fade. A ship screen is not in a holographic volume."
+    }
+  },
+  "instance_floats": {
+    "cbInstanceBuffer.InstanceBuffer[*].forwardInstData.opacity": 1.0,
+    "Instance Wear Frost Damage Interference": 0.0,
+    "Instance Glow": 0.0
+  },
+  "vertex_instance": {
+    "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.wearFrostDamageInterference": "Instance Wear Frost Damage Interference",
+    "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.glowRG": "Instance Glow",
+    "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.glowB_dissolveBiasScale_skinningExtraWeights_projEffects_unused": "Instance Glow"
+  },
+  "uniform_sources": {
+    "CB_PER_VIEW_COMMON.g_PixelToWorldData[2].x": {
+      "source": {
+        "attribute": "position",
+        "component": 0
+      },
+      "assumed": "assumed: the vector from the camera to the shaded point (the mesh attribute position). The shader normalises g_PixelToWorldData[2] + x * g_PixelToWorldData[0] + y * g_PixelToWorldData[1], the direction from the camera through the pixel, and uses it only for the view angle cut (ViewingAngle). The vector to the shaded point has the same direction."
+    },
+    "CB_PER_VIEW_COMMON.g_PixelToWorldData[2].y": {
+      "source": {
+        "attribute": "position",
+        "component": 1
+      },
+      "assumed": "assumed: the vector from the camera to the shaded point (the mesh attribute position). The shader normalises g_PixelToWorldData[2] + x * g_PixelToWorldData[0] + y * g_PixelToWorldData[1], the direction from the camera through the pixel, and uses it only for the view angle cut (ViewingAngle). The vector to the shaded point has the same direction."
+    },
+    "CB_PER_VIEW_COMMON.g_PixelToWorldData[2].z": {
+      "source": {
+        "attribute": "position",
+        "component": 2
+      },
+      "assumed": "assumed: the vector from the camera to the shaded point (the mesh attribute position). The shader normalises g_PixelToWorldData[2] + x * g_PixelToWorldData[0] + y * g_PixelToWorldData[1], the direction from the camera through the pixel, and uses it only for the view angle cut (ViewingAngle). The vector to the shaded point has the same direction."
+    }
+  },
+  "material_textures": {
+    "emissiveTextureMat": {
+      "slot": "TexSlot9"
+    },
+    "opacityTextureMat": {
+      "slot": "TexSlot12",
+      "absent": {
+        "channels": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "assumed": "assumed: white, the screen is not cut (the shader multiplies the colour and the alpha by the red channel). The hand-made shader has no opacity mask: blender_addon/starbreaker_addon/runtime/importer/builders.py:2207. The slot is not proven: the shader names the texture $Opacity, TexSlot12 is its place in the engine's texture list (after $CustomMap, TexSlot10, and $CustomSecondaryMap), and no material of this family in the game data has a file there."
+      }
+    },
+    "PixelGridMap": {
+      "slot": "TexSlot17",
+      "absent": {
+        "channels": [
+          0.5,
+          0.5,
+          0.5,
+          0.5
+        ],
+        "assumed": "assumed: 0.5, the mean of the pixel grid. The shader multiplies the UI colour by 2 times the grid, so the mean colour does not change, as from a distance. The engine makes the grid at run time (CDirectRTTStage::UpdatePixelGridTexture), and the game data has no file for it. The hand-made shader has no pixel grid by default: builders.py:2242 (pixelate off). The slot is not proven: DisplayScreen materials put their pixel layout image in TexSlot17."
+      }
+    }
+  }
+}

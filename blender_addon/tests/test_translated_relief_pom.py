@@ -1,0 +1,217 @@
+"""Translated relief-only MeshDecal POM: the host tint (WOR-854, add-on rule).
+
+The add-on multiplies the albedo of a translated relief-only POM decal by the colour of
+its host (``BuildersMixin._tint_translated_relief_pom``). Stub suite (no Blender): the
+translated material is built by the real translated builder, the host variants by the
+real ``BuildersMixin`` methods.
+"""
+
+from __future__ import annotations
+
+import json
+import types
+import unittest
+
+import shader_graph_samples as samples
+import test_translated as base
+
+fake_nodes = base.fake_nodes
+
+# The stub node API has no Mix (legacy) node: Blender's ``ShaderNodeMixRGB`` sockets.
+fake_nodes._SPECS.setdefault(
+    "ShaderNodeMixRGB",
+    ([("Fac", fake_nodes.F), ("Color1", fake_nodes.C), ("Color2", fake_nodes.C)], [("Color", fake_nodes.C)]),
+)
+
+from starbreaker_addon.runtime.constants import (  # noqa: E402
+    MATERIAL_BUILT_HAND_PORT,
+    MATERIAL_BUILT_TRANSLATED,
+    PROP_HAS_POM,
+    PROP_MATERIAL_SOURCE,
+    PROP_SHADER_FAMILY,
+    PROP_SUBMATERIAL_JSON,
+)
+from starbreaker_addon.runtime.importer.builders import BuildersMixin  # noqa: E402
+
+TINT = "SB_ReliefPOMHostTint"
+CONTROL_JSON = json.dumps(
+    {
+        "shader_family": "MeshDecal",
+        "decoded_feature_flags": {
+            "tokens": ["DIFFUSE_MAP", "PARALLAX_OCCLUSION_MAPPING"],
+            "has_decal": False,
+            "has_stencil_map": False,
+            "has_parallax_occlusion_mapping": True,
+        },
+        "texture_slots": [{"slot": "TexSlot1", "role": "base_color"}, {"slot": "TexSlot4", "role": "height"}],
+    }
+)
+VISIBLE_JSON = json.dumps(
+    {
+        "shader_family": "MeshDecal",
+        "decoded_feature_flags": {"tokens": ["DECAL", "PARALLAX_OCCLUSION_MAPPING"], "has_decal": True},
+        "texture_slots": [{"slot": "TexSlot1", "role": "decal_sheet"}],
+    }
+)
+
+
+def uv_albedo_graph() -> dict:
+    """A graph whose albedo is a node (so the surface group has a linked ``Albedo``)."""
+    ops = [{"id": "n1", "op": "scale", "args": [{"input": "UV"}, 0.5]}]
+    return samples.document("relief", [samples.UV], ops, {"albedo": {"op": "n1"}})
+
+
+class Importer(base.Importer, BuildersMixin):
+    """The translated importer with the real host-variant methods of the builders."""
+
+    def _palette_group_node(self, nodes, links, palette, *, x: int, y: int):
+        node = nodes.new("ShaderNodeGroup")
+        tree = fake_nodes.Tree("StarBreaker Palette test")
+        for name in ("Primary", "Secondary", "Tertiary", "Glass Color"):
+            tree.interface.new_socket(name, "OUTPUT", "NodeSocketColor")
+        node.node_tree = tree
+        node.name = "Palette"
+        return node
+
+    def _report_missing_palette_finish(self, material, palette) -> None:
+        pass
+
+
+class ReliefPomTintTests(base.TranslatedCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.palette = types.SimpleNamespace(
+            id="palette/test",
+            raw={},
+            primary=(0.8, 0.2, 0.1),
+            secondary=(0.1, 0.6, 0.3),
+            tertiary=(0.2, 0.3, 0.9),
+            glass=(0.5, 0.6, 0.7),
+            **base.DECALS,
+        )
+        self.materials = {}
+        bpy = base.bpy
+        self.addCleanup(lambda: setattr(bpy.data, "materials", self._before))
+        self._before = getattr(bpy.data, "materials", None)
+        bpy.data.materials = types.SimpleNamespace(
+            get=self.materials.get,
+            remove=lambda material, do_unlink=True: self.materials.pop(material.name, None),
+        )
+
+    def relief_material(self, family: str = "MeshDecal", payload: str = CONTROL_JSON, translated: bool = True):
+        importer = Importer(self.root)
+        if translated:
+            material, built = self.build(importer, self.record(uv_albedo_graph()), "pom", palette=self.palette)
+            self.assertTrue(built)
+            material[PROP_MATERIAL_SOURCE] = MATERIAL_BUILT_TRANSLATED  # the material builder sets it
+        else:
+            material, _ = self.build(importer, self.record(uv_albedo_graph()), "pom", palette=self.palette)
+            material[PROP_MATERIAL_SOURCE] = MATERIAL_BUILT_HAND_PORT
+        for node in material.node_tree.nodes:  # Blender's location is a vector with x and y
+            node.location = fake_nodes._Location(tuple(node.location))
+        material[PROP_SHADER_FAMILY] = family
+        material[PROP_HAS_POM] = True
+        material[PROP_SUBMATERIAL_JSON] = payload
+        material.copy = lambda: self.copy_of(material)
+        self.materials[material.name] = material
+        return importer, material
+
+    def copy_of(self, material):
+        """A copy of the material: the same node tree (shared, which the tests do not mind)."""
+        clone = fake_nodes.Material(material.name + ".001")
+        clone.update(material)
+        clone.node_tree = material.node_tree
+        clone.copy = lambda: self.copy_of(clone)
+        return clone
+
+    @staticmethod
+    def surface(material):
+        return next(
+            n for n in material.node_tree.nodes if n.bl_idname == "ShaderNodeGroup" and n.node_tree.name.startswith("SB To Principled")
+        )
+
+    @staticmethod
+    def tints(material):
+        return [n for n in material.node_tree.nodes if n.name == TINT]
+
+    def test_the_channel_variant_tints_the_albedo_with_the_palette_channel(self) -> None:
+        importer, material = self.relief_material()
+        old_source = self.surface(material).inputs["Albedo"].links[0].from_socket
+        variant = importer._ensure_mesh_decal_host_variant(material, "secondary", self.palette)
+        self.assertEqual(variant["starbreaker_mesh_decal_variant_mode"], "translated_relief_pom_host_tint_v1")
+        (tint,) = self.tints(variant)
+        self.assertEqual(tint.bl_idname, "ShaderNodeMixRGB")
+        self.assertEqual(tint.blend_type, "MULTIPLY")
+        self.assertEqual(tint.inputs[0].default_value, 1.0)
+        albedo = self.surface(variant).inputs["Albedo"]
+        self.assertEqual([l.from_socket for l in albedo.links], [tint.outputs[0]])
+        self.assertIs(tint.inputs[1].links[0].from_socket, old_source)
+        host = tint.inputs[2].links[0].from_socket
+        self.assertEqual((host.node.node_tree.name, host.name), ("StarBreaker Palette test", "Secondary"))
+
+    def test_a_black_palette_channel_gives_a_white_tint(self) -> None:
+        self.palette.secondary = (0.0, 0.0, 0.0)
+        importer, material = self.relief_material()
+        variant = importer._ensure_mesh_decal_host_variant(material, "secondary", self.palette)
+        (tint,) = self.tints(variant)
+        self.assertEqual(tuple(tint.inputs[2].default_value), (1.0, 1.0, 1.0, 1.0))
+        self.assertFalse(tint.inputs[2].links)
+
+    def test_the_hand_port_variant_keeps_its_own_mode_and_gets_no_tint_node(self) -> None:
+        importer, material = self.relief_material(translated=False)
+        variant = importer._ensure_mesh_decal_host_variant(material, "secondary", self.palette)
+        self.assertEqual(variant["starbreaker_mesh_decal_variant_mode"], "control_only_pom_host_tinted_v8")
+        self.assertEqual(self.tints(variant), [])
+
+    def test_a_second_tint_reuses_the_node_and_changes_only_the_host_colour(self) -> None:
+        _, material = self.relief_material()
+        self.assertTrue(BuildersMixin._tint_translated_relief_pom(material, (0.1, 0.2, 0.3)))
+        (first,) = self.tints(material)
+        old_source = first.inputs[1].links[0].from_socket
+        self.assertTrue(BuildersMixin._tint_translated_relief_pom(material, (0.4, 0.5, 0.6)))
+        (second,) = self.tints(material)
+        self.assertIs(first, second)
+        self.assertEqual(len([n for n in material.node_tree.nodes if n.bl_idname == "ShaderNodeMixRGB"]), 1)
+        self.assertIs(second.inputs[1].links[0].from_socket, old_source)
+        self.assertEqual(tuple(second.inputs[2].default_value), (0.4, 0.5, 0.6, 1.0))
+        self.assertEqual([l.from_socket for l in self.surface(material).inputs["Albedo"].links], [second.outputs[0]])
+
+    def test_a_second_tint_with_a_socket_replaces_the_colour_link(self) -> None:
+        importer, material = self.relief_material()
+        BuildersMixin._tint_translated_relief_pom(material, (0.1, 0.2, 0.3))
+        group = importer._palette_group_node(material.node_tree.nodes, material.node_tree.links, self.palette, x=0, y=0)
+        BuildersMixin._tint_translated_relief_pom(material, group.outputs["Tertiary"])
+        (tint,) = self.tints(material)
+        self.assertEqual(tint.inputs[2].links[0].from_socket.name, "Tertiary")
+        BuildersMixin._tint_translated_relief_pom(material, (0.7, 0.7, 0.7))
+        self.assertFalse(tint.inputs[2].links)
+
+    def test_a_hand_port_material_is_not_tinted(self) -> None:
+        _, material = self.relief_material(translated=False)
+        count = len(material.node_tree.nodes)
+        self.assertFalse(BuildersMixin._tint_translated_relief_pom(material, (0.1, 0.2, 0.3)))
+        self.assertEqual(self.tints(material), [])
+        self.assertEqual(len(material.node_tree.nodes), count)
+
+    def test_the_rgb_variant_of_a_relief_only_pom_tints_with_the_fixed_colour(self) -> None:
+        importer, material = self.relief_material()
+        old_source = self.surface(material).inputs["Albedo"].links[0].from_socket
+        variant = importer._ensure_mesh_decal_host_rgb_variant(material, (0.25, 0.5, 0.75))
+        (tint,) = self.tints(variant)
+        self.assertEqual(tuple(tint.inputs[2].default_value), (0.25, 0.5, 0.75, 1.0))
+        self.assertFalse(tint.inputs[2].links)
+        self.assertIs(tint.inputs[1].links[0].from_socket, old_source)
+        self.assertEqual([l.from_socket for l in self.surface(variant).inputs["Albedo"].links], [tint.outputs[0]])
+
+    def test_a_translated_decal_that_is_not_relief_only_gets_no_tint(self) -> None:
+        importer, material = self.relief_material(payload=VISIBLE_JSON)
+        self.assertFalse(importer._mesh_decal_pom_is_control_only(material))
+        variant = importer._ensure_mesh_decal_host_variant(material, "secondary", self.palette)
+        self.assertEqual(self.tints(variant), [])
+        self.assertNotEqual(variant.get("starbreaker_mesh_decal_variant_mode"), "translated_relief_pom_host_tint_v1")
+        rgb = importer._ensure_mesh_decal_host_rgb_variant(material, (0.25, 0.5, 0.75))
+        self.assertEqual(self.tints(rgb), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

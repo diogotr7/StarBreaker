@@ -37,6 +37,7 @@ fn binary(op: SpvOp) -> Option<ScalarOp> {
         SpvOp::ShiftLeftLogical => Shl,
         SpvOp::BitwiseAnd => BAnd,
         SpvOp::BitwiseOr => BOr,
+        SpvOp::BitwiseXor => BXor,
         SpvOp::FOrdLessThan => FLt,
         SpvOp::FOrdGreaterThan => FGt,
         SpvOp::FOrdLessThanEqual => FLe,
@@ -287,7 +288,7 @@ impl Translator<'_> {
                     None => self.zeros(pointee)?,
                 };
                 Rc::make_mut(mem).insert(ins.id, start);
-                let p = MemPtr { var: ins.id, ty: pointee, off: 0 };
+                let p = MemPtr { var: ins.id, ty: pointee, off: 0, opaque: false };
                 return self.set(env, ins.id, Val::Mem(Rc::new(p)));
             }
             SpvOp::CopyObject | SpvOp::CopyLogical => self.scalars(env, a[0])?.to_vec(),
