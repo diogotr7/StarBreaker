@@ -455,6 +455,10 @@ pub fn unlit(g: &mut Graph, blend: Blend, roots: &[NodeId]) -> Result<Surface, c
         Blend::Opaque => (c, g.float(1.0)),
         Blend::Additive => (c, g.float(0.0)),
         Blend::Premultiplied => (c, roots[3]),
+        Blend::OneSrcAlpha => {
+            let one = g.float(1.0);
+            (c, g.op(ScalarOp::Sub, &[one, roots[3]]))
+        }
         Blend::Alpha => (c.map(|x| g.op(ScalarOp::Mul, &[x, roots[3]])), roots[3]),
         Blend::DualSource => {
             let o = [roots[4], roots[5], roots[6]];

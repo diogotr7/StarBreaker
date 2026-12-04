@@ -221,11 +221,12 @@ pub(crate) fn on_translator_stack<T: Send>(work: impl FnOnce() -> Result<T, Stri
 }
 
 /// The four scalars that the shader writes to the render target `target`.
+/// An HLSL semantic has no case: the `Eye` pass `EyePS` writes `SV_Target0`.
 fn target(t: &starbreaker_shadergraph::Translation, target: usize) -> Result<&[NodeId], String> {
     let name = format!("SV_TARGET{target}");
     t.outputs
         .iter()
-        .find(|(output, _)| output.rsplit('.').next() == Some(name.as_str()))
+        .find(|(output, _)| output.rsplit('.').next().is_some_and(|n| n.eq_ignore_ascii_case(&name)))
         .map(|(_, scalars)| scalars.as_slice())
         .filter(|scalars| scalars.len() == 4)
         .ok_or_else(|| format!("the shader does not write four values to {name}"))
@@ -270,6 +271,14 @@ fn translate_spirv(spirv: &[u8], blend: Option<Blend>, lit: Option<(&LitRule, &M
         let mut roots = Vec::new();
         if let Some(blend) = blend {
             let targets = if blend == Blend::DualSource { 2 } else { 1 };
+            // A shader that always discards (`Eye` with `%EYE_AO_OVERLAY`)
+            // writes no target: the game draws nothing, so the colour is 0.
+            if t.graph.const_bits(t.discard) == Some(1) {
+                let zero = t.graph.float(0.0);
+                roots.extend(std::iter::repeat_n(zero, 4 * targets));
+                roots.push(t.discard);
+                return Ok(Translated { graph: t.graph, roots, lit: None });
+            }
             for n in 0..targets {
                 roots.extend(target(&t, n)?);
             }

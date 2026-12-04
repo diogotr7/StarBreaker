@@ -563,6 +563,51 @@ has no other writer. `source.translator_version` is `tidy-12`.
   hologram colour also reads the mesh normal (its `N.V`) and is a boundary
   value (the mix by `LightingBlendFactor` is lit): the normal rule leaves it
   out by its material and view values.
+- <a id="flag-selected-forward-passes"></a>**Flag-selected forward passes**
+  (WOR-944). Some generation flags take the Z pass out of the technique of
+  a G-buffer family: the technique `General` then draws only its forward
+  pass. A G-buffer table can name such passes in `forward`, each with a
+  `flag`; a material with that flag uses the pass in place of the G-buffer
+  pass. The blend comes from the technique (decoded with the `reconstruct`
+  example of `starbreaker-shadercache`). A pixel shader that always
+  discards writes no render target; its graph has colour 0 and `discard` 1.
+  A render target name has no case (`EyePS` writes `SV_Target0`).
+  - `HairPBR` with `%HAIR_CAP` (the scalp cap; its script declares it a
+    `Decal`): `HairPS`, `SrcBlend = SRC_ALPHA, DestBlend =
+    ONE_MINUS_SRC_ALPHA` (alpha), no Z pass and no shadow pass. Lighting type
+    `glass`. `HairShading` of a cap returns diffuse light only:
+    `lerp(wrap(N.L), KajiyaKay(T, L), 0.5) * hairColor * 0.5 * shadow` for
+    each light, inside the light loop, and `0.375 * hairColor` times the
+    probe light. So the cut cannot take the colour from a coefficient. The
+    `albedo` rule of the roles names it: for each colour channel, the latest
+    light-free value that fits the rule and that each light term reads (in
+    the term through the witnesses of the light loop, or in its
+    coefficient). That value is `hairColor = clamp(ColorMap.rgb *
+    BaseTintColor * MatDifColor, 0.0001, 0.99)`, the value that the G-buffer
+    pass of the other hair stores as albedo; the deferred hair pass lights it
+    with the same model, so the factors 0.5 and 0.375 are the light model's.
+    The smoothness and the reflectance are 0 (`constants`: no specular
+    lobe). The normal is the strand normal of the game,
+    `normalize(V - T (V.T))` with `T` the bitangent (the rule names the mesh
+    attributes `bitangent` and `position`). The alpha is `ColorMap.a` times
+    a fade at the silhouette, `1 - (1 - N.V)^16`.
+  - `Eye` with `%EYE_SPECULAR_OVERLAY` (the wet layer): `EyePS`,
+    `SrcBlend = ONE, DestBlend = SRC_ALPHA` (`one_src_alpha`: `c.rgb + c.a *
+    behind`, so `o = 1 - c.a`). Lighting type `glass`, with specular light
+    only: `specular_weight` is `DiffuseTex.r * DiffuseTex.a`, the normal is
+    `NormalTex`, the reflectance 0.055 (`constants`), and `transmission` 1.
+    The shader multiplies the smoothness by 0.85, and the compiler folds that
+    factor into each form that the lighting reads (`6 - 5.1 t`), so no node
+    is the smoothness: `smoothness_scale` of the roles gives it. With the
+    render feature `REFRACTION` the pass writes the picture behind at four
+    small offsets and alpha 0, else colour 0 and alpha 1: the blend gives the
+    same picture behind. `g_RenderFeatureFlags` is 0 (`view_constants`); a
+    view constant of the table also folds in integer logic. Most wet layers
+    have no texture: the empty slots have the engine defaults of the other
+    tables (white, a flat normal).
+  - `Eye` with `%EYE_AO_OVERLAY`: `EyePS` discards each pixel and the
+    technique has no Z pass, so the game draws nothing. The graph is `unlit`
+    with `discard` 1.
 - **The transparent pass of a G-buffer family.** The engine draws a
   material with the additive flag or an opacity below 1 in the transparent
   forward pass, not in the G-buffer (`transparent` in the table). `Illum`:
@@ -879,9 +924,9 @@ has no other writer. `source.translator_version` is `tidy-12`.
   |---|---|---|---|
   | `Cloth` | 101 of 101 | 100 % | None. Recounted after the texture slot rules (WOR-891) |
   | `DisplayScreen` | 2256 of 2686 | 84.0 % | See below |
-  | `Eye` | 158 of 319 | 49.5 % | No `EyeZPassPS` for the flags, the cache has only the forward `EyePS` (153) |
+  | `Eye` | 316 of 319 | 99.1 % | A blended caruncle overlay: lighting model 0 has no lighting type (2); no `DiffuseTex` file for an eyeball (1). The wet and AO overlays draw `EyePS` (WOR-944) |
   | `GlassPBR` | 8057 of 8391 | 96.0 % | See below |
-  | `HairPBR` | 2026 of 3770 | 53.7 % | No `ZPassPS` for the flags (1604: 1524 where the cache has only the forward `HairPS`, 80 with no other pass); no opacity file (133); no vertex shader of a static mesh links (6); no `HairIDMap` file (1). Recounted after the tangent frame for the position derivative (WOR-893) |
+  | `HairPBR` | 3542 of 3770 | 94.0 % | No opacity file (133); no compiled `HairPS` for the flags (78) and no `ZPassPS` (2); no `ColorMap` file for a cap (8); no vertex shader of a static mesh links (6); no `HairIDMap` file (1). The caps draw `HairPS` (WOR-944) |
   | `HardSurface` | 23532 of 24584 | 95.7 % | See below. Recounted after the clear coat (WOR-934) |
   | `Hologram` | 327 of 328 | 99.7 % | A texture file that is not in the game data (1) |
   | `HologramCIG` | 281 of 294 | 95.6 % | A texture file that is not in the game data (12) |
@@ -1074,7 +1119,8 @@ has no other writer. `source.translator_version` is `tidy-12`.
   - A packed field of `stainParams` with no rule (1).
 - **Causes left after the final audit** (WOR-914, LIVE data of 4 Dec
   2026). 158707 of 170591 submaterials have a graph (93.0 %); 11884 have
-  none. Tom stopped the audit at this point (WOR-931, option A): each
+  none. After the hair caps and the eye overlays (WOR-944): 160381 of
+  170591 (94.0 %). Tom stopped the audit at this point (WOR-931, option A): each
   cause left gives less than 1.5 points, and the add-on's hand-made shader
   renders each material that has no graph. The counts are the first reason
   of each material.
@@ -1083,7 +1129,7 @@ has no other writer. `source.translator_version` is `tidy-12`.
   |---|---|---|
   | No vertex shader of a static mesh links to the pixel shader | 3452 | `Organic` `PLANET_DRIVEN_SHADING` (1721) and `HardSurface` `TERRAIN_BLENDING` (454): the vertex shader reads planet images that an export does not have. `Illum` (1172): also flag `TERRAIN_BLENDING` (73 of 78 in a 1/16 sample; WOR-938). Each of its 726 `IlluminationVS` shaders with the flag reads 8 planet images (`PlanetTerrainSplat`, `PlanetClimate`, `AlbedoEcoSystem` and more), so it is not the shader of a static mesh. Not a link error: an export has no planet. `HumanSkin_V2` (81): body materials with only `%CUSTOMISATION_ADVANCED`, no planet flag, so another cause; not investigated (WOR-938 rule). Others (24): not investigated |
   | A texture with no file: the slot is empty and the table has no `absent` value, or the file is not in the p4k | about 2300 | No value in the game data: the engine's default image for an empty slot is engine code, and a missing file has no data. `Illum` 1419, `GlassPBR` about 200, `LayerBlend_V2` 206, `HairPBR` 134, `MeshDecal` 105, `UIPlane` 106, `UIMesh` 90, others |
-  | Forward-only pass: the cache has only `HairPS` or `EyePS` for the flags | 1677 | Not done (WOR-938 estimate: a new design, not a table row). `HairPBR`: 104 of 105 in a 1/16 sample have `%HAIR_CAP`; the script declares that material a `Decal`, not `SupportsDeferredShading`, so it is a lit scalp decal over the skin. `Eye`: `%EYE_AO_OVERLAY` and `%EYE_SPECULAR_OVERLAY`; the specular overlay is `Refractive` and reads the picture behind (`BackBufferTex`). Each needs (1) a pass selected by a flag beside the G-buffer pass, (2) the blend state of the pass, which the decoded source does not give (the technique is not decoded), (3) lit roles for a hair cap and an eye cornea, (4) a decal or refraction contract in the add-on |
+  | Forward-only pass: the cache has only `HairPS` or `EyePS` for the flags | 1677 | Done in WOR-944 (1674 have a graph now; see [Flag-selected forward passes](#flag-selected-forward-passes)). Before: `HairPBR`: 104 of 105 in a 1/16 sample have `%HAIR_CAP`; the script declares that material a `Decal`, not `SupportsDeferredShading`, so it is a lit scalp decal over the skin. `Eye`: `%EYE_AO_OVERLAY` and `%EYE_SPECULAR_OVERLAY`; the specular overlay is `Refractive` and reads the picture behind (`BackBufferTex`). Each needs (1) a pass selected by a flag beside the G-buffer pass, (2) the blend state of the pass, which the decoded source does not give (the technique is not decoded), (3) lit roles for a hair cap and an eye cornea, (4) a decal or refraction contract in the add-on |
   | No compiled G-buffer shader for the flags | about 1330 | The cache has no shader for these flags, and a near shader differs by a flag that changes the code. `Illum` 1140, `HairPBR` 80, `LayerBlend_V2` 76, others |
   | A layer with no value (no layer, or a layer file not in the p4k) | about 1040 | `LayerBlend_V2` 411, `HardSurface` 466, `Organic` 165. A missing file has no data; a rule for a missing `HardSurface` or `Organic` layer is Tom's decision ([WOR-924](/WOR/issues/WOR-924)) |
   | Size of a height texture whose file is not in the p4k | 602 | No value: the file is missing (`Illum` 548, `Layer` 54) |

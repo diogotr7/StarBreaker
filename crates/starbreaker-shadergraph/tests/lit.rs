@@ -406,3 +406,91 @@ fn constant_roles_and_the_class_by_the_coefficient() {
     let e = cut(&mut g, &light(), &witness, &BTreeMap::new(), &r, [colour; 3]).unwrap_err();
     assert!(e.contains("diffuse rule"), "{e}");
 }
+
+/// A `HairPBR` cap: `HairShading` multiplies each light by the hair colour
+/// inside the light loop (`lerp(wrap(N.L), KajiyaKay, 0.5) * colour * 0.5`),
+/// and the probe light by `0.375 * colour` outside it. Each term is diffuse
+/// light, and the weight is the hair colour, not a light model factor.
+#[test]
+fn the_albedo_rule_takes_the_colour_out_of_a_light_loop() {
+    let mut g = Graph::new();
+    let n = ["in.n.x", "in.n.y", "in.n.z"].map(|name| g.leaf(Kind::F, name));
+    let (map, tint, emit) = (g.leaf(Kind::F, "tex.map"), g.leaf(Kind::F, "mat.dif"), g.leaf(Kind::F, "mat.emit"));
+    let raw = g.op(ScalarOp::Mul, &[map, tint]);
+    let (lo, hi) = (g.float(0.0001), g.float(0.99));
+    let colour = g.op(ScalarOp::Clamp, &[raw, lo, hi]);
+    // The loop output: its witness is one light times the colour times 0.5.
+    let sun = g.leaf(Kind::F, "sun.x");
+    let [lx, ly, lz] = n.map(|axis| g.op(ScalarOp::Mul, &[sun, axis]));
+    let ndl = g.op(ScalarOp::Add, &[lx, ly]);
+    let ndl = g.op(ScalarOp::Add, &[ndl, lz]);
+    let half = g.float(0.5);
+    let w = g.op(ScalarOp::Mul, &[ndl, colour]);
+    let w = g.op(ScalarOp::Mul, &[w, half]);
+    let mut witness = BTreeMap::new();
+    let lights = g.leaf(Kind::F, "light:loop%1.%2.0");
+    witness.insert(lights, w);
+    // The probe light outside the loop: 0.375 * colour * probe.
+    let probe = g.leaf(Kind::F, "light:%5.0");
+    let k = g.float(0.375);
+    let kc = g.op(ScalarOp::Mul, &[colour, k]);
+    let ambient = g.op(ScalarOp::Mul, &[kc, probe]);
+    let total = g.op(ScalarOp::Add, &[lights, ambient]);
+    let total = g.op(ScalarOp::Add, &[total, emit]);
+    let constant = |value| Some(RoleConstant { value, assumed: "assumed: a test value".into() });
+    let roles = Roles {
+        normal: vec![sig(&["in.n"], &["mat"])],
+        constants: RoleConstants { smoothness: constant(0.0), reflectance: constant(0.0) },
+        albedo: vec![sig(&["mat.dif"], &[])],
+        ..Roles::default()
+    };
+    let c = cut(&mut g, &light(), &witness, &BTreeMap::new(), &roles, [total; 3]).unwrap();
+    assert_eq!(c.diffuse[0], vec![colour]);
+    assert!(c.specular[0].is_empty());
+    assert_eq!(c.rest[0], emit);
+    // The albedo rule needs constant roles: the light model has no specular lobe.
+    let mut r = roles.clone();
+    r.constants.reflectance = None;
+    r.reflectance = vec![sig(&["mat.dif"], &[])];
+    let e = cut(&mut g, &light(), &witness, &BTreeMap::new(), &r, [total; 3]).unwrap_err();
+    assert!(e.contains("constant roles"), "{e}");
+    // A term that does not read the colour has no albedo.
+    let other = g.leaf(Kind::F, "light:%6.0");
+    let bad = g.op(ScalarOp::Add, &[total, other]);
+    let e = cut(&mut g, &light(), &witness, &BTreeMap::new(), &roles, [bad; 3]).unwrap_err();
+    assert!(e.contains("albedo rule"), "{e}");
+}
+
+/// A factor of the smoothness that the compiler folds into each form
+/// (`Eye`: `SmoothnessTex * 0.85`): the classes follow the role value, and
+/// the surface gets the role value times the factor of the table.
+#[test]
+fn the_smoothness_scale_multiplies_the_role_value_after_the_classes() {
+    let mut x = glass(|_, _, spec_x| spec_x);
+    let mut r = roles();
+    r.smoothness_scale = Some(RoleConstant { value: 0.85, assumed: "assumed: a test value".into() });
+    let c = cut(&mut x.g, &light(), &x.witness, &BTreeMap::new(), &r, [x.colour; 3]).unwrap();
+    let node = x.g.node(c.smoothness).clone();
+    assert_eq!(node.op, starbreaker_shadergraph::graph::Op::Scalar(ScalarOp::Mul));
+    assert_eq!(node.args[0], x.smoothness);
+    assert_eq!(x.g.const_bits(node.args[1]), Some(0.85f32.to_bits()));
+    assert_eq!(c.specular[0], vec![x.weight, x.weight]);
+    assert_eq!(c.diffuse[0], vec![x.albedo]);
+}
+
+/// The wet layer of `Eye` (`ONE, SRC_ALPHA`) draws `colour + a * behind`:
+/// the weights are those of the colour, and `a` of what is behind passes.
+#[test]
+fn the_glass_surface_of_a_one_src_alpha_blend() {
+    let mut g = Graph::new();
+    let (albedo, emit, a) = (g.leaf(Kind::F, "mat.albedo"), g.leaf(Kind::F, "mat.emit"), g.leaf(Kind::F, "mat.alpha"));
+    let never = g.constant(Kind::B, 0);
+    let c = diffuse_and_rest(&mut g, albedo, emit);
+    let mut roots = c.roots();
+    roots.extend([a, never]);
+    let s = glass_surface(&mut g, &c, Blend::OneSrcAlpha, &roots, &[]).unwrap();
+    assert_eq!(s.albedo, Some([albedo; 3]));
+    assert_eq!(s.emission, Some([emit; 3]));
+    let v = values(&g, &[s.transmission.unwrap()[0], a], 17);
+    assert!((v[0] - v[1]).abs() < 1e-6, "{v:?}");
+}

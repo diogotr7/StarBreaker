@@ -650,7 +650,9 @@ pub fn specialize(graph: &Graph, roots: &[NodeId], binding: &dyn Binding) -> Res
             break;
         }
         for source in new {
-            if binding.external(source.leaf()) {
+            // A view value with a constant of the table (`Eye`:
+            // `g_RenderFeatureFlags`) folds as a material value does.
+            if binding.external(source.leaf()) && binding.constant(source.leaf()).is_none() {
                 return Err(unsupported(format!("mesh or view input in integer logic: {}", source.leaf())));
             }
             let kind = if matches!(source, Source::Leaf(_, Kind2::Bool)) { Kind::B } else { Kind::I };
