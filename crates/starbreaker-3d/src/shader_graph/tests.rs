@@ -337,6 +337,24 @@ fn a_vertex_shader_feeds_a_material_with_a_flag_that_it_tests_only_under_another
 }
 
 #[test]
+fn only_a_pixel_shader_with_the_tessellation_flag_has_a_domain_shader() {
+    // Runtime flag 0x10 is the tessellation: each domain shader has it, and
+    // the pixel shaders of the family have it or not.
+    let tessellation = 0x10;
+    let domain = |gl| {
+        let mut p = perm("DemoDS", gl, Some(tessellation), None);
+        p.stage = Stage::Domain;
+        p
+    };
+    let shaders = [domain(0), domain(0b1)];
+    let flags = VertexFlags::new(shaders.iter());
+    let pixel_known = tessellation;
+    assert!(flags.feeds(&shaders[1], 0b1, tessellation, pixel_known));
+    assert!(!flags.feeds(&shaders[1], 0b1, 0, pixel_known));
+    assert!(!flags.feeds(&shaders[0], 0b1, tessellation, pixel_known));
+}
+
+#[test]
 fn a_family_with_no_flag_file_and_no_flag_in_its_cache_has_the_empty_mask() {
     let flags = ["%DETAIL_MAPPING".to_owned(), "%VERTCOLORS".to_owned()];
     // No shader of the family has a generation flag: the source tests none,

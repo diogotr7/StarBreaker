@@ -730,7 +730,7 @@ impl ShaderGraphs {
         let binding = self
             .shared
             .opened()?
-            .pixel_inputs(&table.family, table.vertex_entry.as_deref(), compiled)
+            .pixel_inputs(&table.family, table.vertex_entry.as_deref(), table.domain_entry.as_deref(), compiled)
             .map(|inputs| Arc::new(table.pixel_sources(&inputs)));
         self.vertex_elapsed += start.elapsed();
         self.mesh.insert(key, binding.clone());

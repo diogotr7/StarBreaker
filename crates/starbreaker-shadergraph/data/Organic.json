@@ -2,6 +2,7 @@
   "family": "Organic",
   "gbuffer_entry": "OrganicZPassPS",
   "vertex_entry": "OrganicZPassVS",
+  "domain_entry": "OrganicDS",
   "runtime_flags": [
     "%_RT_MOTION_VECTORS",
     "%_RT_OBJECT_TINT",

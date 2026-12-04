@@ -339,6 +339,12 @@ pub struct Table {
     /// None: each vertex entry point of the family that fits.
     #[serde(default)]
     pub vertex_entry: Option<String>,
+    /// The domain entry point of the pass, for a technique with tessellation
+    /// (a hull and a domain shader after the vertex shader). Its shaders give
+    /// the pixel inputs of a pixel shader that they link to. None: the pass
+    /// has no tessellation.
+    #[serde(default)]
+    pub domain_entry: Option<String>,
     /// The passes of a family that the game draws with no lighting, in one
     /// pass that writes the final colour (group B of the plan: no G-buffer).
     /// A material uses the first pass whose `flag` it has, or a pass with no
