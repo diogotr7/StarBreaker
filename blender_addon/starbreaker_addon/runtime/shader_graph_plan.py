@@ -66,14 +66,18 @@ UV_ATTRIBUTES = ("uv", "uv2")
 #: the tangent frame (a vector: dot products with the tangent, the bitangent and
 #: the normal), the place in the image before the divide by the depth (a
 #: vector: after the divide 0..1 from the left edge, 0..1 from the top edge; 0),
-#: and a random number from 0 to 1 for each render sample (a float: the value of
-#: a dither texture of the game).
+#: a random number from 0 to 1 for each render sample (a float: the value of
+#: a dither texture of the game), and the camera's right direction in the world
+#: (a vector of length 1, in the frame of the mesh attribute ``position``).
 VIEW_DISTANCE = "view_distance"
 VIEW_DEPTH = "view_depth"
 VIEW_TANGENT = "view_tangent"
 SCREEN_POSITION = "screen_position"
 VIEW_DITHER = "view_dither"
-VIEW_INPUTS = {VIEW_DISTANCE: FLOAT, VIEW_DEPTH: FLOAT, VIEW_TANGENT: VECTOR, SCREEN_POSITION: VECTOR, VIEW_DITHER: FLOAT}
+CAMERA_RIGHT = "camera_right"
+VIEW_INPUTS = {
+    VIEW_DISTANCE: FLOAT, VIEW_DEPTH: FLOAT, VIEW_TANGENT: VECTOR, SCREEN_POSITION: VECTOR, VIEW_DITHER: FLOAT, CAMERA_RIGHT: VECTOR,
+}
 
 
 class TranslationRefused(Exception):

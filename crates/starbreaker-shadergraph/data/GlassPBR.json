@@ -728,5 +728,25 @@
   },
   "engine_textures": {
     "thinFilmTex": "Engine/EngineAssets/Textures/thinfilm.dds"
+  },
+  "uniform_sources": {
+    "CB_PER_VIEW_COMMON.g_CameraRight.x": {
+      "source": {
+        "camera_right": 0
+      },
+      "assumed": "assumed: the camera's right direction in the world (the view input camera_right), in the frame of the mesh attribute position. The shader uses it with the position to measure the refraction offset on the screen in pixels (CalculateRefraction in transparentLib): a refraction under RefractionMinPixels is not drawn."
+    },
+    "CB_PER_VIEW_COMMON.g_CameraRight.y": {
+      "source": {
+        "camera_right": 1
+      },
+      "assumed": "assumed: the camera's right direction in the world (the view input camera_right), in the frame of the mesh attribute position. The shader uses it with the position to measure the refraction offset on the screen in pixels (CalculateRefraction in transparentLib): a refraction under RefractionMinPixels is not drawn."
+    },
+    "CB_PER_VIEW_COMMON.g_CameraRight.z": {
+      "source": {
+        "camera_right": 2
+      },
+      "assumed": "assumed: the camera's right direction in the world (the view input camera_right), in the frame of the mesh attribute position. The shader uses it with the position to measure the refraction offset on the screen in pixels (CalculateRefraction in transparentLib): a refraction under RefractionMinPixels is not drawn."
+    }
   }
 }

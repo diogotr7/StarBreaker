@@ -60,6 +60,8 @@ fn mesh() -> BTreeMap<String, MeshSource> {
         ("in.view.x".to_owned(), MeshSource::ViewTangent(0)),
         ("in.view.z".to_owned(), MeshSource::ViewTangent(2)),
         ("in.view.w".to_owned(), MeshSource::ViewDepth),
+        ("V.right.x".to_owned(), MeshSource::CameraRight(0)),
+        ("V.right.y".to_owned(), MeshSource::CameraRight(1)),
     ])
 }
 
@@ -194,6 +196,24 @@ fn the_depth_and_the_vector_to_the_camera_are_view_inputs() {
     assert_eq!((tangent.class, tangent.value_type), (InputClass::View, Some(ValueType::Vector)));
     assert_eq!(b.leaves["in.view.w"], leaf("view_depth", None));
     assert_eq!(b.leaves["in.view.z"], leaf("view_tangent", Some(2)));
+    case.assert_tidy(&b);
+}
+
+/// A uniform with the table rule `{"camera_right": axis}` (the camera's
+/// right direction of `GlassPBR`) is the vector view input `camera_right`.
+#[test]
+fn the_right_direction_of_the_camera_is_the_view_input_camera_right() {
+    let mut g = Graph::new();
+    let (x, y) = (g.leaf(Kind::F, "V.right.x"), g.leaf(Kind::F, "V.right.y"));
+    let a = g.leaf(Kind::F, "p.a");
+    let sum = g.op(ScalarOp::Add, &[x, y]);
+    let root = g.op(ScalarOp::Mul, &[sum, a]);
+    let case = Case::new(&g, &[root]);
+    let b = case.bindings().unwrap();
+    let right = input(&b, "camera_right");
+    assert_eq!((right.class, right.value_type, right.attribute), (InputClass::View, Some(ValueType::Vector), None));
+    assert_eq!(b.leaves["V.right.x"], leaf("camera_right", Some(0)));
+    assert_eq!(b.leaves["V.right.y"], leaf("camera_right", Some(1)));
     case.assert_tidy(&b);
 }
 

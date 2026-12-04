@@ -73,7 +73,7 @@ class sets the other fields. A field that is not in the row must be absent.
 | `texture` | `encoding` | A texture of the material. |
 | `engine_texture` | `encoding` | A texture that is the same for all materials. |
 | `mesh_attribute` | `type`, `attribute` | A value from the mesh, at the shaded point. |
-| `view` | `type` | A value from the view. The input `view_distance` (type `float`) is the distance from the camera to the shaded point, in metres. The input `view_depth` (type `float`) is the depth of the shaded point along the camera axis, in metres (the clip-space `w` of a perspective camera). The input `view_tangent` (type `vector`) is the vector from the shaded point to the camera, not normalised, in metres, in the tangent frame: its dot products with the `tangent`, the `bitangent` and the `normal` mesh attributes. The input `screen_position` (type `vector`) is the position of the shaded point in the rendered image before the divide by `view_depth`: after that divide, 0 to 1 from the left edge, 0 to 1 from the top edge; the third component is 0. The input `view_dither` (type `float`) is a random number from 0 to 1 for each pixel (for each render sample), with a uniform distribution. It is the value of a dither texture of the game. Any other `view` input has no defined source: an add-on uses its hand-made shader for its material. |
+| `view` | `type` | A value from the view. The input `view_distance` (type `float`) is the distance from the camera to the shaded point, in metres. The input `view_depth` (type `float`) is the depth of the shaded point along the camera axis, in metres (the clip-space `w` of a perspective camera). The input `view_tangent` (type `vector`) is the vector from the shaded point to the camera, not normalised, in metres, in the tangent frame: its dot products with the `tangent`, the `bitangent` and the `normal` mesh attributes. The input `screen_position` (type `vector`) is the position of the shaded point in the rendered image before the divide by `view_depth`: after that divide, 0 to 1 from the left edge, 0 to 1 from the top edge; the third component is 0. The input `view_dither` (type `float`) is a random number from 0 to 1 for each pixel (for each render sample), with a uniform distribution. It is the value of a dither texture of the game. The input `camera_right` (type `vector`) is the camera's right direction in the world, length 1, in the frame of the mesh attribute `position`. Any other `view` input has no defined source: an add-on uses its hand-made shader for its material. |
 
 `type` is `float` or `vector`. For `palette_entry` and `mesh_attribute` the
 type is fixed, and `type` must be equal to it.
@@ -354,7 +354,8 @@ valid graph. Code: `blender_addon/starbreaker_addon/runtime/shader_graph_plan.py
   `tangent`, `bitangent` and `normal` mesh attributes, then Combine XYZ), for
   `screen_position` (output `Window` of a Texture Coordinate node, in the
   group, with `1 - y`, times `View Z Depth`), for `view_dither` (output `Value` of a
-  White Noise Texture node of the `Position` of a Geometry node, in the group), for the V direction of a texture coordinate, and for
+  White Noise Texture node of the `Position` of a Geometry node, in the group), for `camera_right` (a Vector Transform node,
+  vector from camera to world, of (1, 0, 0)), for the V direction of a texture coordinate, and for
   the decode of a `signed` texture. An image is loaded with the alpha mode
   "channel packed", so its colour is the stored colour. That image datablock
   (name suffix ` (stored)`, property `starbreaker_stored_values`) belongs to
@@ -404,7 +405,7 @@ valid graph. Code: `blender_addon/starbreaker_addon/runtime/shader_graph_plan.py
   same code as in the hand-made builders.
 - **Fallback.** The add-on's hand-made shader builds the material when the
   material has no graph, the graph file is refused, an input has no value or
-  no file, the graph has a `view` input other than a `float` `view_distance`, `view_depth` or `view_dither`, or a `vector` `view_tangent` or `screen_position`, the lighting type has no group, or
+  no file, the graph has a `view` input other than a `float` `view_distance`, `view_depth` or `view_dither`, or a `vector` `view_tangent`, `screen_position` or `camera_right`, the lighting type has no group, or
   the palette has no value for a part that the graph reads (for example a
   `decal` part when the palette has no decal colour for that channel). The import report
   (on the package root, `starbreaker_translation_report`, and in the panel)
@@ -529,7 +530,10 @@ has no other writer. `source.translator_version` is `tidy-3`.
     position to the world gives the direction from the camera through the
     pixel; the table reads it at pixel 0, 0 (`view_constants`), where it is
     one row, and that row is the mesh attribute `position` (the vector from
-    the camera to the point, the same direction);
+    the camera to the point, the same direction). For `GlassPBR`, the
+    camera's right direction `g_CameraRight` is the `view` input
+    `camera_right` (`{"camera_right": axis}`): the shader measures the
+    refraction offset on the screen with it;
   - one value for each screen derivative (`screen_derivative`): Blender has
     no screen derivative. `HumanSkin_V2` uses the derivatives of the texture
     coordinates only as a ratio, and 1 gives the full micro detail.
@@ -742,5 +746,5 @@ Code: `crates/starbreaker-shadergraph/src/tidy`.
 - Three-dimensional textures, and a texture that does not repeat. The exporter
   writes operations that give the same result (see "The exporter's writer").
 - The source of a `view` input other than `view_distance`, `view_depth`,
-  `view_tangent`, `screen_position` and `view_dither`.
+  `view_tangent`, `screen_position`, `view_dither` and `camera_right`.
 - The fourth component of a tangent (the handedness sign).

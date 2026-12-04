@@ -109,6 +109,8 @@ def view_input(name: str, context: fake_nodes.FakeContext) -> object:
         return context.view_z_depth
     if name == "view_dither":
         return context.dither
+    if name == "camera_right":
+        return context.camera_right
     if name == "view_tangent":  # camera - point, in the frame of the mesh attributes
         attributes = game_attributes(context)
         to_camera = tuple(context.view_distance * c for c in context.incoming)
@@ -272,6 +274,10 @@ class SameValuesTests(TranslatedCase):
         self.assertEqual(kinds.count("ShaderNodeTexCoord"), 1)
         self.assertEqual(kinds.count("ShaderNodeCameraData"), 1)
 
+    def test_the_camera_right_is_the_camera_x_axis_in_the_world(self) -> None:
+        self.assert_same_as_graph(samples.camera_right(), {}, fake_nodes.FakeContext(camera_right=(0.0, -0.6, 0.8)))
+        self.assertEqual(self.group_node_kinds(samples.camera_right()).count("ShaderNodeVectorTransform"), 1)
+
     def test_the_view_depth_is_the_view_z_depth_of_the_camera_data(self) -> None:
         self.assert_same_as_graph(samples.view_depth(), {}, fake_nodes.FakeContext(view_z_depth=3.25))
         self.assertEqual(self.group_node_kinds(samples.view_depth()).count("ShaderNodeCameraData"), 1)
@@ -395,7 +401,7 @@ class BindingTests(unittest.TestCase):
                 self.assertIn(text, self.refusal(document, binding, parts))
 
     def test_the_view_inputs_with_a_source_have_their_type(self) -> None:
-        for name, value_type in (("view_distance", "float"), ("view_depth", "float"), ("view_tangent", "vector"), ("view_dither", "float")):
+        for name, value_type in (("view_distance", "float"), ("view_depth", "float"), ("view_tangent", "vector"), ("view_dither", "float"), ("camera_right", "vector")):
             with self.subTest(name=name):
                 view = {"name": name, "class": "view", "type": value_type}
                 planning.check_binding(shader_graph.parse_graph(samples.document(name, [view], [], {})),

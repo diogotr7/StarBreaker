@@ -142,6 +142,13 @@ def screen_position() -> dict[str, Any]:
     return document("screen-position", inputs, ops, {"albedo": {"input": "screen_position"}, "alpha": {"op": "x", "output": "y"}})
 
 
+def camera_right() -> dict[str, Any]:
+    """The camera's right direction in the world (the ``view`` input ``camera_right``) as the albedo."""
+    inputs = [{"name": "camera_right", "class": "view", "type": "vector"}]
+    ops = [{"id": "axes", "op": "separate", "args": [{"input": "camera_right"}]}]
+    return document("camera-right", inputs, ops, {"albedo": {"input": "camera_right"}, "alpha": {"op": "axes", "output": "z"}})
+
+
 def unlit(outputs: dict[str, Any] | None = None) -> dict[str, Any]:
     """A graph of the ``unlit`` lighting type: only the outputs that it has."""
     doc = document("unlit", [], [], {})

@@ -11,7 +11,8 @@ conventions and Blender's: the mesh attributes, the distance from the camera
 (the ``view`` input ``view_distance``), the depth along the camera axis
 (``view_depth``), the vector to the camera in the tangent frame (``view_tangent``),
 the place in the image (``screen_position``: the Window coordinate with the V
-flip, times the depth), the random number of a pixel (``view_dither``), the V
+flip, times the depth), the random number of a pixel (``view_dither``), the
+camera's right direction (``camera_right``: camera X to world), the V
 flip of a texture coordinate, and the decode of a ``signed`` texture.
 """
 
@@ -22,7 +23,7 @@ from typing import Any, Callable
 import bpy
 
 from ..shader_graph import FLOAT, VECTOR, GraphInput, Op, Ref, Region, ShaderGraph
-from ..shader_graph_plan import SCREEN_POSITION, UV_ATTRIBUTES, VIEW_DEPTH, VIEW_DISTANCE, VIEW_DITHER, VIEW_TANGENT, GraphPlan, Stage
+from ..shader_graph_plan import CAMERA_RIGHT, SCREEN_POSITION, UV_ATTRIBUTES, VIEW_DEPTH, VIEW_DISTANCE, VIEW_DITHER, VIEW_TANGENT, GraphPlan, Stage
 from .graph_layout import arrange
 
 #: A change to the nodes that this module makes for the same graph gets a new
@@ -302,7 +303,7 @@ class _Body:
         return self.once(attribute, "ShaderNodeUVMap", uv_map=UV_LAYERS[attribute])
 
     def attribute(self, source: GraphInput) -> Any:
-        if source.input_class == "view" and source.name in (VIEW_DISTANCE, VIEW_DEPTH, VIEW_TANGENT, SCREEN_POSITION):
+        if source.input_class == "view" and source.name in (VIEW_DISTANCE, VIEW_DEPTH, VIEW_TANGENT, SCREEN_POSITION, CAMERA_RIGHT):
             key = f"view {source.name}"
             if key not in self.attributes:
                 self.attributes[key] = self._view(source.name)
@@ -327,6 +328,11 @@ class _Body:
             return camera.outputs["View Z Depth"]
         if name == VIEW_TANGENT:
             return self._view_tangent()
+        if name == CAMERA_RIGHT:
+            # The camera's X axis in the world, the frame of the mesh attribute position.
+            node = self.node("ShaderNodeVectorTransform", "Camera Right", vector_type="VECTOR", convert_from="CAMERA", convert_to="WORLD")
+            node.inputs["Vector"].default_value = (1.0, 0.0, 0.0)
+            return node.outputs["Vector"]
         # The game's screen position before its divide by the clip-space w (the depth).
         window = self.once("window", "ShaderNodeTexCoord").outputs["Window"]
         flipped = self.vector_math("MULTIPLY_ADD", window, SCREEN_FLIP_SCALE, SCREEN_FLIP_OFFSET, label="Screen position")

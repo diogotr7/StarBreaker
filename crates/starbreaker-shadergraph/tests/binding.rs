@@ -731,7 +731,8 @@ fn the_json_forms_of_the_view_and_uniform_sources() {
     let uniforms = MeshSource::Uniforms { factor: 2.0, leaves: vec!["A.x".into(), "B".into(), "B".into()] };
     assert_eq!(read(r#"{"uniforms": ["A.x", "B", "B"], "factor": 2.0}"#).unwrap(), uniforms);
     // The form that the writer gives reads back to the same source.
-    for source in [MeshSource::ViewDepth, MeshSource::ViewTangent(0), uniforms] {
+    assert_eq!(read(r#"{"camera_right": 1}"#).unwrap(), MeshSource::CameraRight(1));
+    for source in [MeshSource::ViewDepth, MeshSource::ViewTangent(0), MeshSource::CameraRight(2), uniforms] {
         assert_eq!(read(&source.to_json().to_string()).unwrap(), source);
     }
     assert!(read(r#"{"uniforms": ["A"]}"#).is_err());

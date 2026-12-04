@@ -11,8 +11,9 @@
 //!   distance from the camera is the float `view` input [`VIEW_DISTANCE`],
 //!   the depth of the point the float `view` input [`VIEW_DEPTH`], the
 //!   vector to the camera in the tangent frame the vector `view` input
-//!   [`VIEW_TANGENT`], and the position on the screen the vector `view`
-//!   input [`SCREEN_POSITION`].
+//!   [`VIEW_TANGENT`], the position on the screen the vector `view`
+//!   input [`SCREEN_POSITION`], and the camera's right direction (a uniform
+//!   with a table rule) the vector `view` input [`CAMERA_RIGHT`].
 //!   The value of a dither texture is the float `view` input
 //!   [`crate::reads::VIEW_DITHER`].
 //! - A leaf of the view is a `view` input. `<name>.x`, `.y` and `.z` are the
@@ -79,6 +80,9 @@ pub const VIEW_DEPTH: &str = "view_depth";
 /// tangent frame, not normalised (a vector): the dot products with the
 /// tangent, the bitangent and the normal.
 pub const VIEW_TANGENT: &str = "view_tangent";
+/// The `view` input of the camera's right direction in the world, length 1
+/// (a vector), in the frame of the mesh attribute `position`.
+pub const CAMERA_RIGHT: &str = "camera_right";
 
 const COMPONENTS: [&str; 3] = ["x", "y", "z"];
 
@@ -154,6 +158,9 @@ impl Binder<'_> {
             }
             Some(MeshSource::Screen(axis)) => {
                 return self.value(blank(SCREEN_POSITION, InputClass::View), Some(*axis));
+            }
+            Some(MeshSource::CameraRight(axis)) => {
+                return self.value(blank(CAMERA_RIGHT, InputClass::View), Some(*axis));
             }
             None if name == front_facing => Some((MeshAttribute::FrontFacing, 0)),
             None if name == crate::reads::VIEW_DITHER => return self.value(blank(name, InputClass::View), None),

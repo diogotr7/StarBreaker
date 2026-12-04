@@ -40,6 +40,7 @@ _SPECS: dict[str, tuple[list[tuple[str, str]], list[tuple[str, str]]]] = {
     "ShaderNodeNewGeometry": ([], [("Position", V), ("Normal", V), ("Tangent", V), ("True Normal", V), ("Incoming", V), ("Parametric", V), ("Backfacing", F)]),
     "ShaderNodeTexWhiteNoise": ([("Vector", V)], [("Value", F), ("Color", C)]),
     "ShaderNodeCameraData": ([], [("View Vector", V), ("View Z Depth", F), ("View Distance", F)]),
+    "ShaderNodeVectorTransform": ([("Vector", V)], [("Vector", V)]),
     "ShaderNodeVertexColor": ([], [("Color", C), ("Alpha", F)]),
     "ShaderNodeNormalMap": ([("Strength", F), ("Color", C)], [("Normal", V)]),
     "ShaderNodeValue": ([], [("Value", F)]),
@@ -312,6 +313,8 @@ class FakeContext:
     view_z_depth: float = 4.0
     #: The Window coordinate: 0..1 from the left and from the bottom of the image.
     window: tuple = (0.25, 0.8, 0.0)
+    #: The camera's X axis in the world (a Vector Transform from camera to world of (1, 0, 0)).
+    camera_right: tuple = (0.6, 0.0, -0.8)
     #: The random number from 0 to 1 that a White Noise node gives for the shaded point.
     dither: float = 0.25
     backfacing: float = 0.0
@@ -414,6 +417,10 @@ def evaluate(socket: Socket, context: FakeContext, frame: Any = None) -> Any:
         return {"View Distance": context.view_distance, "View Z Depth": context.view_z_depth}[socket.name]
     if kind == "ShaderNodeTexCoord":
         return {"Window": context.window}[socket.name]
+    if kind == "ShaderNodeVectorTransform":
+        assert (node.vector_type, node.convert_from, node.convert_to) == ("VECTOR", "CAMERA", "WORLD")
+        assert not node.inputs[0].links and tuple(read(0)) == (1.0, 0.0, 0.0)
+        return context.camera_right
     if kind == "ShaderNodeTexWhiteNoise":
         assert node.noise_dimensions == "3D"
         assert node.inputs[0].links and node.inputs[0].links[0].from_socket.name == "Position"

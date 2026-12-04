@@ -696,7 +696,7 @@ pub fn tables() -> Result<Vec<Table>, String> {
 ///
 /// In JSON: `{"attribute": "uv", "component": 0}`, `{"constant": 1.0}`,
 /// `{"instance": "<name>"}`, `{"view": "distance"}`, `{"view": "depth"}`,
-/// `{"view_tangent": 0}`, `{"screen": 0}` or
+/// `{"view_tangent": 0}`, `{"screen": 0}`, `{"camera_right": 0}` or
 /// `{"uniforms": ["<leaf>", ...], "factor": 1.0}` ([`MeshSource::to_json`]).
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(from = "MeshSourceJson")]
@@ -723,6 +723,10 @@ pub enum MeshSource {
     /// ([`Component::Screen`]). The add-on gives it: the `view` input
     /// `screen_position` of the graph.
     Screen(u8),
+    /// One axis of the camera's right direction in the world, length 1
+    /// (a uniform of the view, [`Table::uniform_sources`]). The add-on gives
+    /// it: the `view` input `camera_right` of the graph.
+    CameraRight(u8),
     /// The vertex shader writes `factor` times the product of these uniform
     /// leaves of the vertex shader ([`Component::Uniforms`]). It is one
     /// number for each material: the binding gives each leaf the value that
@@ -744,6 +748,7 @@ impl MeshSource {
             MeshSource::ViewDepth => json!({"view": "depth"}),
             MeshSource::ViewTangent(axis) => json!({"view_tangent": axis}),
             MeshSource::Screen(axis) => json!({"screen": axis}),
+            MeshSource::CameraRight(axis) => json!({"camera_right": axis}),
             MeshSource::Uniforms { factor, leaves } => json!({"uniforms": leaves, "factor": factor}),
         }
     }
@@ -758,6 +763,7 @@ enum MeshSourceJson {
     View { view: ViewValue },
     ViewTangent { view_tangent: u8 },
     Screen { screen: u8 },
+    CameraRight { camera_right: u8 },
     Uniforms { uniforms: Vec<String>, factor: f32 },
 }
 
@@ -779,6 +785,7 @@ impl From<MeshSourceJson> for MeshSource {
             MeshSourceJson::View { view: ViewValue::Depth } => MeshSource::ViewDepth,
             MeshSourceJson::ViewTangent { view_tangent } => MeshSource::ViewTangent(view_tangent),
             MeshSourceJson::Screen { screen } => MeshSource::Screen(screen),
+            MeshSourceJson::CameraRight { camera_right } => MeshSource::CameraRight(camera_right),
             MeshSourceJson::Uniforms { uniforms, factor } => MeshSource::Uniforms { factor, leaves: uniforms },
         }
     }
@@ -1040,7 +1047,8 @@ impl Binding for TableBinding<'_> {
                 | MeshSource::ViewDistance
                 | MeshSource::ViewDepth
                 | MeshSource::ViewTangent(_)
-                | MeshSource::Screen(_),
+                | MeshSource::Screen(_)
+                | MeshSource::CameraRight(_),
             ) => true,
             Some(_) => false,
             None => {
