@@ -27,6 +27,8 @@ struct Table {
     arrays: BTreeMap<(&'static str, u32), &'static str>,
     /// Float members that hold a packed word.
     packed: Vec<&'static str>,
+    /// Mesh or view leaves with a constant of the table (`view_constants`).
+    view: BTreeMap<&'static str, f32>,
 }
 
 impl Binding for Table {
@@ -35,10 +37,17 @@ impl Binding for Table {
     }
 
     fn value(&self, kind: Kind, leaf: &str) -> Option<u32> {
+        if let Some(&v) = self.view.get(leaf) {
+            return Some(if kind == Kind::F { v.to_bits() } else { v as i32 as u32 });
+        }
         match kind {
             Kind::F => self.floats.get(leaf).map(|v| v.to_bits()),
             _ => self.words.get(leaf).copied(),
         }
+    }
+
+    fn constant(&self, leaf: &str) -> Option<f32> {
+        self.view.get(leaf).copied()
     }
 
     fn live(&self, leaf: &str, field: Option<(u32, u32)>, unpack: Unpack) -> Result<Live, String> {
@@ -292,6 +301,11 @@ fn a_mesh_value_stays_an_input_and_cannot_go_into_integer_logic() {
     let out = g.select(is_one, u, a);
     let err = specialize(&g, &[out], &t).unwrap_err();
     assert_eq!(err, Error::Unsupported("mesh or view input in integer logic: mesh.id".into()));
+    // A view value with a constant of the table (`Eye`: `g_RenderFeatureFlags`)
+    // folds as a material word does.
+    t.view.insert("mesh.id", 1.0);
+    let v = specialize(&g, &[out], &t).unwrap();
+    assert_eq!(leaves(&v), ["mesh.uv.x"]);
 }
 
 #[test]

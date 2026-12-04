@@ -1033,9 +1033,12 @@ one with the flags of the material:
   shader. Examples: `HairPBR` with `%HAIR_CAP` (the scalp) and `Eye` with
   `%EYE_SPECULAR_OVERLAY` or `%EYE_AO_OVERLAY` (the wet and shadow layers
   of the eye). The game draws such a material only in its forward pass,
-  blended over the surface behind it. It has no surface pass shader, so it
-  has no graph: the reason in the report names the pixel shaders that the
-  cache has with its flags (for example `HairPS`, `EyePS`).
+  blended over the surface behind it. The binding table names that pass for
+  the flag (`forward` with a `flag` in a G-buffer family), and the graph is
+  the one of the forward pass (see the shader graph contract, "Flag-selected
+  forward passes"). A flag with no such pass in the table has no graph: the
+  reason in the report names the pixel shaders that the cache has with its
+  flags (for example `HairPS`, `EyePS`).
 
 ### The binding table
 

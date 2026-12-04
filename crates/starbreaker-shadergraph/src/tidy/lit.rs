@@ -124,6 +124,12 @@ pub struct Roles {
     /// The roles that the lighting reads as constants of the shader.
     #[serde(default)]
     pub constants: RoleConstants,
+    /// A constant factor of the smoothness that the compiler folds into each
+    /// form that the lighting reads (`Eye`: `SmoothnessTex * 0.85`, read as
+    /// `6 - 5.1 t` and `1 - min(0.85 t, ..)`), so no node is the smoothness.
+    /// The smoothness is the role value times this.
+    #[serde(default)]
+    pub smoothness_scale: Option<RoleConstant>,
     /// With a constant smoothness, the class of a light term comes from its
     /// coefficient: a coefficient that fits one of these is diffuse light,
     /// another is specular light.
@@ -132,6 +138,13 @@ pub struct Roles {
     /// The images of the picture behind the surface.
     #[serde(default)]
     pub behind: Vec<String>,
+    /// The albedo of a light model that multiplies each light by it inside
+    /// the light loop (`HairShading` of a `HairPBR` cap). Then each light
+    /// term is diffuse light, and its weight is the albedo ([`albedo_role`]).
+    /// The constants of the light model stay with the light. Needs constant
+    /// roles for the smoothness and the reflectance.
+    #[serde(default)]
+    pub albedo: Vec<Signature>,
 }
 
 /// Roles that the lighting reads as constants of the shader (for example a
@@ -215,6 +228,40 @@ pub fn scalar_role(g: &Graph, mesh: &BTreeMap<String, MeshSource>, rules: &[Sign
         });
     }
     common?.into_iter().rev().find(|&n| g.const_bits(n).is_none() && rule.fits(&named_sources(g, &BTreeMap::new(), mesh, n)))
+}
+
+/// The albedo of one colour channel for the rule `rules`: the latest node
+/// that fits it and that each light term of `terms` (`term -> coefficient`)
+/// reads, in the term (through the witnesses of light leaves) or in its
+/// coefficient. A light model can multiply each light by the albedo inside
+/// the light loop (`HairShading` of a `HairPBR` cap: `lerp(wrap(N.L),
+/// KajiyaKay, 0.5) * hairColor * 0.5`), and the probe light by it outside
+/// (`0.375 * hairColor`): the albedo is `hairColor`, the value that the
+/// G-buffer pass of the other hair stores, and the factors are the light
+/// model's. Only a light-free node (`lit` false) is the albedo. `None`: no
+/// term, or no common node fits.
+pub fn albedo_role(
+    g: &Graph,
+    lit: &[bool],
+    witness: &BTreeMap<NodeId, NodeId>,
+    mesh: &BTreeMap<String, MeshSource>,
+    rules: &[Signature],
+    terms: &BTreeMap<NodeId, NodeId>,
+) -> Option<NodeId> {
+    let mut common: Option<std::collections::BTreeSet<NodeId>> = None;
+    for (&term, &coefficient) in terms {
+        let cone: std::collections::BTreeSet<NodeId> = cut::cone(g, witness, &[term, coefficient]).into_iter().collect();
+        common = Some(match common {
+            None => cone,
+            Some(c) => c.intersection(&cone).copied().collect(),
+        });
+    }
+    let fits = |n: NodeId| {
+        let sources = named_sources(g, &BTreeMap::new(), mesh, n);
+        rules.iter().any(|r| r.fits(&sources))
+    };
+    let free = |n: NodeId| !lit.get(n as usize).copied().unwrap_or(false);
+    common?.into_iter().rev().find(|&n| free(n) && g.const_bits(n).is_none() && fits(n))
 }
 
 /// True if `target` is in the [`cut::cone`] of `root` by a path that does
@@ -308,8 +355,11 @@ pub fn cut(
     let normal: [NodeId; 3] =
         normal.as_slice().try_into().map_err(|_| format!("the normal rule fits {} base values, not 3", normal.len()))?;
     let constant_smoothness = roles.constants.smoothness.as_ref().map(|c| c.value);
-    if constant_smoothness.is_some() && roles.diffuse.is_empty() {
-        return Err("a constant smoothness needs the diffuse rule of the table".into());
+    if constant_smoothness.is_some() && roles.diffuse.is_empty() && roles.albedo.is_empty() {
+        return Err("a constant smoothness needs the diffuse rule or the albedo rule of the table".into());
+    }
+    if !roles.albedo.is_empty() && (constant_smoothness.is_none() || roles.constants.reflectance.is_none()) {
+        return Err("the albedo rule needs constant roles for the smoothness and the reflectance".into());
     }
     let smoothness = match constant_smoothness {
         Some(value) => g.float(value),
@@ -333,6 +383,15 @@ pub fn cut(
     let parts = cut::split(g, &lit, &colour);
     let (mut diffuse, mut specular) = (<[Vec<NodeId>; 3]>::default(), <[Vec<NodeId>; 3]>::default());
     for (c, part) in parts.iter().enumerate() {
+        if !roles.albedo.is_empty() {
+            // Each light term is diffuse light, and its weight is the albedo.
+            if !part.terms.is_empty() {
+                let albedo = albedo_role(g, &lit, witness, mesh, &roles.albedo, &part.terms)
+                    .ok_or_else(|| format!("the light terms of colour channel {c} read no common value that fits the albedo rule"))?;
+                diffuse[c].push(albedo);
+            }
+            continue;
+        }
         let (mut model, mut found) = ([0usize; 2], [false; 2]);
         // The coefficients of the light terms that do not read the
         // smoothness: the engine multiplies all diffuse light by one albedo
@@ -381,6 +440,15 @@ pub fn cut(
         }
     }
     let rest = [parts[0].rest, parts[1].rest, parts[2].rest];
+    // The classes above follow the node that the forms read; the surface
+    // gets the smoothness with the folded factor.
+    let smoothness = match &roles.smoothness_scale {
+        Some(k) => {
+            let k = g.float(k.value);
+            g.op(ScalarOp::Mul, &[smoothness, k])
+        }
+        None => smoothness,
+    };
     Ok(LitCut { normal, smoothness, reflectance, diffuse, specular, rest })
 }
 
@@ -477,7 +545,8 @@ pub fn opacity_roots(blend: Blend) -> usize {
 /// Each blend is `k * colour + (1 - o) * behind` ([`Blend`]): an alpha blend
 /// has `k = o = alpha`, so the weights and the emission are multiplied by
 /// the alpha; the others have `k = 1`, and `o` is 1 (opaque), 0 (additive),
-/// the alpha (premultiplied) or the opacity of each channel (dual source).
+/// the alpha (premultiplied), `1 - alpha` (`ONE, SRC_ALPHA`) or the opacity
+/// of each channel (dual source).
 pub fn glass(g: &mut Graph, cut: &LitCut, blend: Blend, roots: &[NodeId], behind: &[String]) -> Result<Surface, String> {
     let n = cut.roots().len();
     let extra = opacity_roots(blend);
@@ -492,6 +561,7 @@ pub fn glass(g: &mut Graph, cut: &LitCut, blend: Blend, roots: &[NodeId], behind
         Blend::Opaque => [one; 3],
         Blend::Additive => [zero; 3],
         Blend::Premultiplied | Blend::Alpha => [alpha; 3],
+        Blend::OneSrcAlpha => [g.op(ScalarOp::Sub, &[one, alpha]); 3],
         Blend::DualSource => [roots[n], roots[n + 1], roots[n + 2]],
     };
     if blend == Blend::Alpha {

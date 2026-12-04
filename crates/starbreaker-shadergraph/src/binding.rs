@@ -137,6 +137,9 @@ pub enum Blend {
     Alpha,
     /// `SrcBlend = ONE, DestBlend = INV_SRC1_COLOR`: `c.rgb + (1 - o.rgb) * behind`.
     DualSource,
+    /// `SrcBlend = ONE, DestBlend = SRC_ALPHA`: `c.rgb + c.a * behind` (the
+    /// wet layer of `Eye`, `%EYE_SPECULAR_OVERLAY`).
+    OneSrcAlpha,
 }
 
 /// The lighting of a family whose forward pass lights the surface itself
@@ -403,7 +406,8 @@ pub struct Table {
     /// The passes of a family that the game draws with no lighting, in one
     /// pass that writes the final colour (group B of the plan: no G-buffer).
     /// A material uses the first pass whose `flag` it has, or a pass with no
-    /// `flag`.
+    /// `flag`. In a G-buffer family each forward pass has a flag, and a
+    /// material with that flag uses the pass in place of the G-buffer pass.
     #[serde(default)]
     pub forward: Vec<ForwardPass>,
     /// The forward pass of a G-buffer family for a material that the engine
@@ -560,8 +564,14 @@ impl Table {
     /// Read and check a table.
     pub fn parse(json: &str) -> Result<Self, String> {
         let table: Table = serde_json::from_str(json).map_err(|e| e.to_string())?;
-        if table.gbuffer_entry.is_some() == !table.forward.is_empty() {
-            return Err(format!("{}: a table has a G-buffer entry or forward passes, not both and not neither", table.family));
+        // A G-buffer family can have forward passes that a flag selects (a
+        // HairPBR `%HAIR_CAP` material draws only `HairPS`).
+        let flagged = table.forward.iter().all(|p| p.flag.is_some());
+        if table.gbuffer_entry.is_none() && table.forward.is_empty() || table.gbuffer_entry.is_some() && !flagged {
+            return Err(format!(
+                "{}: a table has a G-buffer entry or forward passes, not neither, and both only if each forward pass has a flag",
+                table.family
+            ));
         }
         for (word, fields) in table.layer_words.iter().chain(&table.material_words) {
             check_fields(word, fields.iter().map(|f| (f.shift, f.width)))?;
@@ -748,6 +758,11 @@ impl Table {
     /// material. `None`: the table has no pass for these flags.
     pub fn pass(&self, flags: &[String], additive: bool, opacity: f32) -> Option<Pass> {
         if let Some(entry) = &self.gbuffer_entry {
+            // A flag can select a forward pass in place of the G-buffer pass:
+            // the technique of the shader has no Z pass for that flag.
+            if let Some(pass) = self.forward.iter().find(|p| p.draws(flags)) {
+                return Some(forward_pass(pass, self.runtime_flags.clone(), additive, opacity));
+            }
             // The engine draws a material with the additive flag or an
             // opacity below 1 in the transparent pass, not in the G-buffer.
             return Some(match &self.transparent {

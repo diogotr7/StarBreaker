@@ -374,7 +374,11 @@ fn the_shipped_tables_parse() {
     assert_eq!(layer_blend.layer_words, hard_surface.layer_words);
     for t in &all {
         match &t.gbuffer_entry {
-            Some(entry) => assert!(!entry.is_empty() && !t.lighting_models.is_empty() && t.forward.is_empty(), "{}", t.family),
+            Some(entry) => assert!(
+                !entry.is_empty() && !t.lighting_models.is_empty() && t.forward.iter().all(|p| p.flag.is_some()),
+                "{}",
+                t.family
+            ),
             None => assert!(!t.forward.is_empty(), "{}", t.family),
         }
     }
@@ -500,9 +504,22 @@ fn a_forward_table_with_no_pass_for_the_flags_gives_no_pass() {
 #[test]
 fn a_table_has_a_g_buffer_entry_or_forward_passes() {
     let both = DEMO.replace(r#""gbuffer_entry": "DemoPS","#, r#""gbuffer_entry": "DemoPS", "forward": [{"entry": "F", "blend": "additive"}],"#);
-    assert!(Table::parse(&both).unwrap_err().contains("not both"));
+    assert!(Table::parse(&both).unwrap_err().contains("each forward pass has a flag"));
     let neither = DEMO.replace(r#""gbuffer_entry": "DemoPS","#, "");
-    assert!(Table::parse(&neither).unwrap_err().contains("not both"));
+    assert!(Table::parse(&neither).unwrap_err().contains("not neither"));
+}
+
+/// A G-buffer family whose technique has no Z pass for a flag (HairPBR
+/// `%HAIR_CAP`: only `HairPS`, alpha blended): the flag selects a forward
+/// pass in place of the G-buffer pass. Other materials keep the G-buffer.
+#[test]
+fn a_flag_selects_a_forward_pass_in_place_of_the_g_buffer_pass() {
+    let flagged = r#""gbuffer_entry": "DemoPS", "forward": [{"entry": "CapPS", "flag": "CAP", "blend": "alpha"}],"#;
+    let t = Table::parse(&DEMO.replace(r#""gbuffer_entry": "DemoPS","#, flagged)).expect("the table parses");
+    let cap = t.pass(&["CAP".to_owned()], false, 1.0).unwrap();
+    assert_eq!((cap.entry.as_str(), cap.blend), ("CapPS", Some(Blend::Alpha)));
+    let other = t.pass(&["OTHER".to_owned()], false, 1.0).unwrap();
+    assert_eq!((other.entry.as_str(), other.blend), ("DemoPS", None));
 }
 
 /// A layer texture with no file: the table gives the channels for six of the
@@ -1278,4 +1295,23 @@ fn a_layer_blend_decal_coordinate_is_zero_so_no_decal_branch_runs() {
     let out = g.select(decal, stencil, base);
     let v = specialize(&g, &[out], &b).unwrap();
     assert_eq!(v.graph.const_bits(v.roots[0]), Some(0.25f32.to_bits()));
+}
+
+/// `HairPBR` with `%HAIR_CAP` and `Eye` with an overlay flag have no Z pass:
+/// the technique `General` draws only the forward pass (`HairPS`, alpha
+/// blended; `EyePS`, `ONE, SRC_ALPHA` for the wet layer, no blend for the AO
+/// overlay, whose pixels are all discarded). Other materials keep the G-buffer.
+#[test]
+fn hair_caps_and_eye_overlays_draw_their_forward_pass() {
+    let all = tables().expect("the shipped tables parse");
+    let pass = |family: &str, flag: &str| {
+        let t = all.iter().find(|t| t.family == family).unwrap();
+        let p = t.pass(&[flag.to_owned()], false, 1.0).unwrap();
+        (p.entry, p.blend, t.lit.as_ref().is_some_and(|rule| rule.lights(&[flag.to_owned()])))
+    };
+    assert_eq!(pass("HairPBR", "HAIR_CAP"), ("HairPS".into(), Some(Blend::Alpha), true));
+    assert_eq!(pass("HairPBR", "HAIR_CARDS"), ("ZPassPS".into(), None, false));
+    assert_eq!(pass("Eye", "EYE_SPECULAR_OVERLAY"), ("EyePS".into(), Some(Blend::OneSrcAlpha), true));
+    assert_eq!(pass("Eye", "EYE_AO_OVERLAY"), ("EyePS".into(), Some(Blend::Opaque), false));
+    assert_eq!(pass("Eye", "EYE_PROCEDURAL_EYEBALL"), ("EyeZPassPS".into(), None, false));
 }
