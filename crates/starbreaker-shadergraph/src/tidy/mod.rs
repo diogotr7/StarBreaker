@@ -96,11 +96,15 @@ pub struct Surface {
     pub discard: Option<NodeId>,
     /// The cloth amount of a shader that writes the cloth lighting model.
     pub cloth: Option<NodeId>,
+    /// The weight of the specular light, for each colour channel.
+    pub specular_weight: Option<[NodeId; 3]>,
+    /// The light that passes through the surface, for each colour channel.
+    pub transmission: Option<[NodeId; 3]>,
 }
 
 impl Surface {
     /// Each value with its name, in the order of the contract document.
-    pub fn values(&self) -> [(&'static str, Vec<NodeId>); 8] {
+    pub fn values(&self) -> [(&'static str, Vec<NodeId>); 10] {
         let v = |x: &Option<[NodeId; 3]>| x.map(|a| a.to_vec()).unwrap_or_default();
         let s = |x: &Option<NodeId>| x.iter().copied().collect();
         [
@@ -112,6 +116,8 @@ impl Surface {
             ("alpha", s(&self.alpha)),
             ("discard", s(&self.discard)),
             ("cloth", s(&self.cloth)),
+            ("specular_weight", v(&self.specular_weight)),
+            ("transmission", v(&self.transmission)),
         ]
     }
 
@@ -142,7 +148,9 @@ impl Surface {
         let alpha = self.alpha.map(|_| take());
         let discard = self.discard.map(|_| take());
         let cloth = self.cloth.map(|_| take());
-        Ok(Surface { albedo, normal, smoothness, reflectance, emission, alpha, discard, cloth })
+        let specular_weight = self.specular_weight.map(|_| [take(), take(), take()]);
+        let transmission = self.transmission.map(|_| [take(), take(), take()]);
+        Ok(Surface { albedo, normal, smoothness, reflectance, emission, alpha, discard, cloth, specular_weight, transmission })
     }
 }
 

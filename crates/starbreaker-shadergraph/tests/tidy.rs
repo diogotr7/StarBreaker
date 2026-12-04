@@ -497,6 +497,18 @@ fn a_cloth_surface_gives_its_cloth_amount() {
     assert_eq!(surface.cloth, None);
 }
 
+#[test]
+fn a_surface_with_specular_weight_and_transmission_gives_both_outputs() {
+    let mut g = Graph::new();
+    let weight = floats(&mut g, ["tint.x", "tint.y", "tint.z"]);
+    let transmission = floats(&mut g, ["shine.x", "shine.y", "shine.z"]);
+    let surface = Surface { specular_weight: Some(weight), transmission: Some(transmission), ..Surface::default() };
+    let (out, _) = run(&g, &surface);
+    assert!(out.outputs.specular_weight.is_some());
+    assert!(out.outputs.transmission.is_some());
+    assert!(out.outputs.albedo.is_none());
+}
+
 /// A decal that the game blends onto the surface below
 /// (`SetGBufferBlending`): the fourth channel of the normal and the
 /// reflectance target is its opacity, and that of the colour target is the

@@ -272,6 +272,8 @@ pub fn write(t: &Tidy, roots: &Roots, parts: &Parts, b: &Bindings, meta: &Meta) 
             alpha: surface.remove("alpha"),
             discard: surface.remove("discard"),
             cloth: surface.remove("cloth"),
+            specular_weight: surface.remove("specular_weight"),
+            transmission: surface.remove("transmission"),
         },
     })
 }

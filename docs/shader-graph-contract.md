@@ -5,20 +5,22 @@ the Blender add-on. The exporter translates a compiled pixel shader to a graph
 of simple operations. The add-on makes shared node groups from each graph: all
 materials of the variant use them.
 
-This document is the format. Version: **4**.
+This document is the format. Version: **5**.
 
 | Side | Code |
 |---|---|
 | Rust types, reader, validator | `crates/starbreaker-shadergraph` |
 | Add-on reader, validator (no `bpy`) | `blender_addon/starbreaker_addon/runtime/shader_graph.py` |
-| Fixtures that both sides run | `crates/starbreaker-shadergraph/tests/fixtures/contract_v4` |
+| Fixtures that both sides run | `crates/starbreaker-shadergraph/tests/fixtures/contract_v5` |
 
 Version 1 was the file format and its validation. Version 2 adds the
 operations `frem`, `exp` and `log`. Version 3 adds the palette part `decal`
 (see [Palette parts](#palette-parts)). Version 4 adds the surface output
-`cloth` (see [Surface outputs](#surface-outputs)); nothing else is different.
-A reader of version 4 refuses a file of an earlier version
-(`unknown_version`). So an export made with version 3 needs a new export:
+`cloth` (see [Surface outputs](#surface-outputs)). Version 5 adds the lighting
+type `glass` and the surface outputs `specular_weight` and `transmission`;
+nothing else is different. A reader of version 5 refuses a file of an earlier
+version (`unknown_version`). So an export made with version 4 or earlier needs
+a new export:
 until then the add-on uses its hand-made shader for each material. The exporter writes graphs with its shader graph option: the path of
 the files in an export, and the fields that connect a material to its graph,
 are in `docs/decomposed-export-contract.md`, section "Shader Graphs". The
@@ -46,7 +48,7 @@ One JSON object. All fields are necessary.
 
 | Field | Type | Content |
 |---|---|---|
-| `contract_version` | integer | `4` |
+| `contract_version` | integer | `5` |
 | `source` | object | `spirv_hash`: hash of the compiled shader. `translator_version`: version of the translator. Both are text, not empty. |
 | `family` | text | The shader family. Not empty. |
 | `variant_key` | text | The key of this variant. Materials with the same key share the graph. Not empty. |
@@ -259,7 +261,7 @@ value is necessary. Each value is a reference at the top level.
 
 | Field | Type | Content |
 |---|---|---|
-| `lighting_type` | word | `standard`, `skin`, `eye`, `hair`, `cloth` or `unlit`. It selects the add-on's lighting table. |
+| `lighting_type` | word | `standard`, `skin`, `eye`, `hair`, `cloth`, `glass` or `unlit`. It selects the add-on's lighting table. |
 | `albedo` | vector | |
 | `normal` | vector | |
 | `smoothness` | float | |
@@ -268,9 +270,15 @@ value is necessary. Each value is a reference at the top level.
 | `alpha` | float | The opacity of a decal that the game blends onto the surface below (see Blended decals). A graph of another surface has no `alpha` output. |
 | `discard` | float | 1: the pixel is not drawn. |
 | `cloth` | float | The cloth amount, 0 to 1: the value that the game's deferred pass reads for its cloth lighting model. A writer writes it only with `lighting_type` `cloth`. Since version 4. |
+| `specular_weight` | vector | The weight of the specular light, for each colour channel. Since version 5. |
+| `transmission` | vector | The light that passes through the surface, for each colour channel. Since version 5. |
 
 The values are the surface values before the shader packs them for its render
 targets.
+
+Lighting type `glass`: a lit forward pass whose surface Blender lights itself.
+Its outputs are `albedo`, `normal`, `smoothness`, `reflectance`,
+`specular_weight`, `transmission` and `emission`.
 
 Lighting type `unlit`: the game does not light the surface. Its picture is
 `emission + (1 - alpha) * behind`, where `behind` is what the surface covers.
@@ -691,7 +699,7 @@ Code: `crates/starbreaker-shadergraph/src/tidy`.
   has the node counts and the result. That report is the survey of the tidy
   pass on the user's own shaders.
 
-## Not in version 4
+## Not in version 5
 
 - A subsurface output. Its form is not known before the skin shaders are
   translated.

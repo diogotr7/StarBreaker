@@ -251,6 +251,8 @@ pub fn decode(g: &mut Graph, t: &Targets) -> Result<Surface, crate::Error> {
         alpha: None,
         discard: Some(t.discard),
         cloth: cloth(g, t),
+        specular_weight: None,
+        transmission: None,
     })
 }
 
@@ -421,6 +423,8 @@ pub fn unlit(g: &mut Graph, blend: Blend, roots: &[NodeId]) -> Result<Surface, c
         alpha: Some(alpha),
         discard: Some(discard).filter(|&d| g.const_bits(d) != Some(0)),
         cloth: None,
+        specular_weight: None,
+        transmission: None,
     })
 }
 

@@ -10,7 +10,7 @@
 use serde::{Deserialize, Serialize};
 
 /// The contract version that this build reads and writes.
-pub const CONTRACT_VERSION: u32 = 4;
+pub const CONTRACT_VERSION: u32 = 5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -103,6 +103,7 @@ pub enum LightingType {
     Eye,
     Hair,
     Cloth,
+    Glass,
     Unlit,
 }
 
@@ -217,11 +218,17 @@ pub struct SurfaceOutputs {
     /// The cloth amount of lighting type `cloth`. Since version 4.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cloth: Option<Ref>,
+    /// The weight of the specular light, for each colour channel. Since version 5.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub specular_weight: Option<Ref>,
+    /// The light that passes through the surface, for each colour channel. Since version 5.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transmission: Option<Ref>,
 }
 
 impl SurfaceOutputs {
     /// Each surface value with its name and type, in the document's order.
-    pub fn values(&self) -> [(&'static str, ValueType, Option<&Ref>); 8] {
+    pub fn values(&self) -> [(&'static str, ValueType, Option<&Ref>); 10] {
         use ValueType::{Float, Vector};
         [
             ("albedo", Vector, self.albedo.as_ref()),
@@ -232,6 +239,8 @@ impl SurfaceOutputs {
             ("alpha", Float, self.alpha.as_ref()),
             ("discard", Float, self.discard.as_ref()),
             ("cloth", Float, self.cloth.as_ref()),
+            ("specular_weight", Vector, self.specular_weight.as_ref()),
+            ("transmission", Vector, self.transmission.as_ref()),
         ]
     }
 }

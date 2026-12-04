@@ -17,7 +17,7 @@ import unittest
 from pathlib import Path
 
 ADDON_ROOT = Path(__file__).resolve().parents[1]
-FIXTURES = ADDON_ROOT.parent / "crates" / "starbreaker-shadergraph" / "tests" / "fixtures" / "contract_v4"
+FIXTURES = ADDON_ROOT.parent / "crates" / "starbreaker-shadergraph" / "tests" / "fixtures" / "contract_v5"
 _SPEC = importlib.util.spec_from_file_location(
     "sb_shader_graph", ADDON_ROOT / "starbreaker_addon" / "runtime" / "shader_graph.py"
 )
@@ -54,7 +54,7 @@ def _apply(case: dict, full: dict):
 class ContractFixtureTests(unittest.TestCase):
     def test_valid_fixtures_are_read(self) -> None:
         paths = sorted((FIXTURES / "valid").glob("*.json"))
-        self.assertEqual(len(paths), 4)
+        self.assertEqual(len(paths), 5)
         for path in paths:
             with self.subTest(path.name):
                 graph = shader_graph.load_graph(path)
