@@ -25,6 +25,22 @@
 //! only its result counts. `CENSUS_SHARD=k/n` (environment) reads only every
 //! n-th file from the k-th, so that n processes can run one census.
 //!
+//! ```text
+//! cargo run -p starbreaker-3d --example shader_variants -- <Data.p4k> --inventory <out dir>
+//! ```
+//!
+//! `--inventory` goes the export path for each submaterial of each material
+//! file of the p4k, of every shader (also those with no binding table), and
+//! writes one JSON line for each to `<out dir>/rows-<k>.jsonl`: the file,
+//! the submaterial, the shader, its flags (`string_gen_mask`), the export's
+//! submaterial record (with the texture slots of the material file in place
+//! of the images), and the `shader_graph` record or the reason why it has
+//! none. The
+//! graph files go to `<out dir>/export/`, as in an export, so that the
+//! add-on's import decision can read them
+//! (`blender_addon/tools/translation_inventory.py`). `CENSUS_SHARD=k/n` as
+//! for `--families`.
+//!
 //! `--bindings` prints only what the vertex shaders say the pixel inputs of
 //! each compiled pixel shader are, as JSON: the SHA-256 of the SPIR-V (hex)
 //! to the leaf name of each input to its source.
@@ -49,6 +65,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         let families: Vec<String> = args.next().ok_or(usage)?.split(',').map(str::to_owned).collect();
         let list = args.next();
         return family_census(&p4k_path, &families, list.as_deref());
+    }
+    if mtl_path == "--inventory" {
+        return inventory(&p4k_path, std::path::Path::new(&args.next().ok_or(usage)?));
     }
     let (mut list, mut bindings, mut graphs_only) = (false, false, false);
     while let Some(flag) = args.next() {
@@ -147,10 +166,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// Translated share of each family over all material files of the p4k.
-fn family_census(p4k_path: &str, families: &[String], list: Option<&str>) -> Result<(), Box<dyn Error>> {
-    let p4k = MappedP4k::open(p4k_path)?;
-    let mut graphs = ShaderGraphs::open(&p4k, None)?;
+/// The material files of the p4k, or of `CENSUS_SHARD=k/n`'s share of them.
+fn census_paths(p4k: &MappedP4k, list: Option<&str>) -> Result<Vec<String>, Box<dyn Error>> {
     let paths: Vec<String> = match list {
         Some(list) => std::fs::read_to_string(list)?.lines().filter(|l| !l.is_empty()).map(str::to_owned).collect(),
         None => p4k
@@ -162,13 +179,63 @@ fn family_census(p4k_path: &str, families: &[String], list: Option<&str>) -> Res
     };
     // `CENSUS_SHARD=k/n` keeps every n-th file from the k-th, so that n
     // processes can share one census (each process is single-threaded).
-    let paths: Vec<String> = match std::env::var("CENSUS_SHARD").ok().and_then(|s| {
+    Ok(match std::env::var("CENSUS_SHARD").ok().and_then(|s| {
         let (k, n) = s.split_once('/')?;
         Some((k.parse::<usize>().ok()?, n.parse::<usize>().ok()?))
     }) {
         Some((k, n)) => paths.into_iter().enumerate().filter(|(i, _)| i % n == k).map(|(_, p)| p).collect(),
         None => paths,
-    };
+    })
+}
+
+/// One JSON line for each submaterial of each material file: see the module doc.
+fn inventory(p4k_path: &str, out: &std::path::Path) -> Result<(), Box<dyn Error>> {
+    use std::io::Write;
+    let p4k = MappedP4k::open(p4k_path)?;
+    let mut graphs = ShaderGraphs::open(&p4k, None)?;
+    let shard = std::env::var("CENSUS_SHARD").unwrap_or_else(|_| "0/1".to_owned());
+    let export = out.join("export");
+    std::fs::create_dir_all(&export)?;
+    let rows_path = out.join(format!("rows-{}.jsonl", shard.split('/').next().unwrap_or("0")));
+    let mut rows = std::io::BufWriter::new(std::fs::File::create(rows_path)?);
+    for path in census_paths(&p4k, None)? {
+        let Some(mtl) = load_material_file(&p4k, &path) else {
+            writeln!(rows, "{}", serde_json::json!({ "path": path, "unreadable": true }))?;
+            continue;
+        };
+        for (index, sub) in mtl.materials.iter().enumerate() {
+            let mut row = serde_json::json!({
+                "path": path,
+                "index": index,
+                "submaterial": sub.name,
+                "shader": sub.shader,
+                "flags": sub.string_gen_mask,
+                "record": ShaderGraphs::survey_submaterial_record(sub, &path, index),
+            });
+            match graphs.material_graph_files(&p4k, sub) {
+                Ok((record, files)) => {
+                    row["shader_graph"] = record;
+                    for (name, bytes) in files.into_iter().filter(|(name, _)| name.ends_with(".json")) {
+                        let target = export.join(&name);
+                        if !target.exists() {
+                            std::fs::create_dir_all(target.parent().ok_or("no parent")?)?;
+                            std::fs::write(target, bytes)?;
+                        }
+                    }
+                }
+                Err(why) => row["refused"] = why.into(),
+            }
+            writeln!(rows, "{row}")?;
+        }
+    }
+    Ok(())
+}
+
+/// Translated share of each family over all material files of the p4k.
+fn family_census(p4k_path: &str, families: &[String], list: Option<&str>) -> Result<(), Box<dyn Error>> {
+    let p4k = MappedP4k::open(p4k_path)?;
+    let mut graphs = ShaderGraphs::open(&p4k, None)?;
+    let paths = census_paths(&p4k, list)?;
     // family -> (submaterials, translated, reason -> examples)
     let mut out: BTreeMap<&str, (usize, usize, BTreeMap<String, Vec<String>>)> = BTreeMap::new();
     for path in &paths {

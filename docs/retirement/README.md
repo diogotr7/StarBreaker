@@ -1,0 +1,34 @@
+# Retirement inventory (WOR-949)
+
+The material inventory for the retirement of the hand-made material builders
+(plan: WOR-924, section 1). LIVE data of 4 Dec 2026, `feature/shader-graph`
+`85a848862` plus the inventory tool of WOR-949.
+
+- `result-LIVE-2026-12-04.json`: counts (planet or not; graph, hand port or
+  no draw), the causes of each shader, and the materials that have a graph only
+  when the object has a palette.
+- `refusals-LIVE-2026-12-04.tsv.gz`: one line for each material that a
+  hand-made builder builds: planet input, shader, builder, material file,
+  index, submaterial, flags, cause.
+- `fixtures.tsv`: up to 3 materials (different files) for each non-planet
+  shader and cause. `fixture-files.txt`: their material files.
+
+## Run again
+
+```text
+cargo build --release -p starbreaker-3d --example shader_variants
+# 28 shards, 14 at a time: about 2 minutes for each batch of 14
+CENSUS_SHARD=k/28 shader_variants <Data.p4k> --inventory <dir>
+python3 blender_addon/tests/translation_inventory.py <dir> <dir>/result.json <dir>/refusals.tsv
+```
+
+For one fix, check only its fixtures (a few seconds):
+
+```text
+shader_variants <Data.p4k> --families <Family> docs/retirement/fixture-files.txt
+```
+
+The import decision is the add-on's own code (`template_plan_for_submaterial`,
+`TranslatedMixin._translation_for`), run with the test suite's stub `bpy`.
+Texture files of a graph count as exported. The palette has every part, and a
+second run with no palette gives the palette-only count.

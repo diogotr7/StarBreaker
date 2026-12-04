@@ -3090,6 +3090,24 @@ fn preferred_blender_material_names(materials: &[SubMaterial], source_stem: &str
         .collect()
 }
 
+/// The submaterial record of an export for a survey that writes no image:
+/// the texture slots of the material file stand for the exported images.
+pub(crate) fn survey_submaterial_json(material: &SubMaterial, source_material_path: &str, index: usize) -> serde_json::Value {
+    let slots = material
+        .texture_slots
+        .iter()
+        .map(|s| serde_json::json!({"slot": s.slot, "is_virtual": s.is_virtual, "source_path": s.path, "export_path": s.path}))
+        .collect();
+    let extracted = ExtractedMaterialEntry {
+        slot_exports: slots,
+        direct_texture_exports: Vec::new(),
+        layer_exports: Vec::new(),
+        derived_texture_exports: Vec::new(),
+        ddna_derivations: Vec::new(),
+    };
+    build_submaterial_json(material, source_material_path, "", &material.name, index, &extracted)
+}
+
 fn build_submaterial_json(
     material: &SubMaterial,
     source_material_path: &str,
