@@ -38,9 +38,10 @@ use super::values::ParamDefaults;
 /// `starbreaker_shadergraph::vertex::{classify, bind}`,
 /// `starbreaker_shadergraph::domain`, the pixel sources of the binding table)
 /// or to the parameter defaults that the shader source gives
-/// (`starbreaker_shadercache::defaults`) gets a new number, so that old index
+/// (`starbreaker_shadercache::defaults`, and the decoder `hlsl::render`
+/// that gives it the source text) gets a new number, so that old index
 /// entries are not used again.
-pub(crate) const SELECT_VERSION: u32 = 3;
+pub(crate) const SELECT_VERSION: u32 = 4;
 
 /// The pixel shader of `entry` whose generation flags are nearest to `want`:
 /// fewest wanted flags missing, then fewest flags that are not wanted. Then
