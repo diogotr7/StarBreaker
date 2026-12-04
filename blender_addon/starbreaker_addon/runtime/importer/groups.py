@@ -21,7 +21,7 @@ import bpy
 
 from ..constants import POM_DETAIL_DEFAULT, SCENE_POM_DETAIL_PROP, pom_detail_settings
 
-from .detail_group import DETAIL_NORMAL_FLAT, build_detail_gloss_roughness, build_detail_normal_color
+from .detail_group import DETAIL_NORMAL_FLAT, _Math, build_detail_gloss_roughness, build_detail_normal_color
 from .game_normal import game_normal_color
 from .reflectance import link_reflectance
 from .wear_group import (
@@ -160,7 +160,7 @@ class GroupsMixin:
     def _ensure_runtime_layer_surface_group(self) -> bpy.types.ShaderNodeTree:
         self._invalidate_runtime_group_if_unexpected(
             "StarBreaker Runtime LayerSurface",
-            "layer_surface_v11",
+            "layer_surface_v12",
             {
                 "NodeGroupInput": 1,
                 "NodeGroupOutput": 1,
@@ -169,7 +169,7 @@ class GroupsMixin:
         )
         group_tree, group_input, group_output = self._begin_runtime_shared_group(
             "StarBreaker Runtime LayerSurface",
-            signature="layer_surface_v11",
+            signature="layer_surface_v12",
             inputs=[
                 ("Base Color", "NodeSocketColor"),
                 ("Base Alpha", "NodeSocketFloat"),
@@ -185,6 +185,7 @@ class GroupsMixin:
                 ("Normal Color", "NodeSocketColor"),
                 ("Roughness Source", "NodeSocketFloat"),
                 ("Palette Glossiness", "NodeSocketFloat"),
+                ("Palette Gloss Weight", "NodeSocketFloat"),
                 ("Specular Value", "NodeSocketFloat"),
                 ("Palette Specular", "NodeSocketFloat"),
                 ("Metallic", "NodeSocketFloat"),
@@ -199,7 +200,7 @@ class GroupsMixin:
                 ("Metallic", "NodeSocketFloat"),
             ],
         )
-        if group_tree.get("starbreaker_runtime_built_signature") == "layer_surface_v11":
+        if group_tree.get("starbreaker_runtime_built_signature") == "layer_surface_v12":
             return group_tree
         nodes = group_tree.nodes
         links = group_tree.links
@@ -245,21 +246,28 @@ class GroupsMixin:
         links.new(palette_mix.outputs[0], final_color.inputs[1])
         links.new(detail_mix.outputs[0], final_color.inputs[2])
 
-        palette_roughness = nodes.new("ShaderNodeGroup")
-        palette_roughness.node_tree = self._ensure_runtime_ddna_roughness_group()
-        _refresh_group_node_sockets(palette_roughness)
-        palette_roughness.location = (-520, -300)
-        palette_roughness.label = "StarBreaker Palette Roughness"
-        links.new(_output_socket(group_input, "Palette Glossiness"), palette_roughness.inputs["Smoothness"])
-
-        palette_scaled_roughness = nodes.new("ShaderNodeMath")
-        palette_scaled_roughness.location = (-120, -300)
-        palette_scaled_roughness.operation = "MULTIPLY"
-        links.new(_output_socket(group_input, "Roughness Source"), palette_scaled_roughness.inputs[0])
-        links.new(palette_roughness.outputs["Roughness"], palette_scaled_roughness.inputs[1])
+        # Palette gloss, in smoothness space. The game multiplies the layer
+        # smoothness by the palette gloss (HardSurface graph: Primary Gloss *
+        # Palette Entry 1 Gloss), so 1 changes nothing and 0 is fully rough.
+        # Roughness Source is sqrt(1 - s) (DDNA Roughness group), so s = 1 - r^2.
+        # Palette Gloss Weight is 0 for a package with no palette gloss: the
+        # factor is then 1 and the palette gloss is not applied.
+        _set_group_input_default(group_input, "Palette Gloss Weight", 0.0)
+        math = _Math(nodes, links, x=-720, y=-300)
+        source = _output_socket(group_input, "Roughness Source")
+        smoothness = math("SUBTRACT", 1.0, math("MULTIPLY", source, source))
+        factor = math(
+            "MULTIPLY_ADD",
+            math("SUBTRACT", _output_socket(group_input, "Palette Glossiness"), 1.0),
+            _output_socket(group_input, "Palette Gloss Weight"),
+            1.0,
+            label="Palette gloss factor",
+        )
+        palette_smoothness = math("MULTIPLY", smoothness, factor, clamp=True, label="Palette smoothness")
+        palette_roughness = math("SQRT", math("SUBTRACT", 1.0, palette_smoothness), label="Palette roughness")
 
         # Detail gloss, as LayerAttribs_DetailOverlay (smoothness space).
-        roughness = build_detail_gloss_roughness(nodes, links, group_input, palette_scaled_roughness.outputs[0])
+        roughness = build_detail_gloss_roughness(nodes, links, group_input, palette_roughness)
 
         specular = nodes.new("ShaderNodeMath")
         specular.location = (-320, -420)
@@ -298,7 +306,7 @@ class GroupsMixin:
         links.new(specular.outputs[0], group_output.inputs["Specular"])
         links.new(_output_socket(normal_map, "Normal"), group_output.inputs["Normal"])
         links.new(_output_socket(group_input, "Metallic"), group_output.inputs["Metallic"])
-        group_tree["starbreaker_runtime_built_signature"] = "layer_surface_v11"
+        group_tree["starbreaker_runtime_built_signature"] = "layer_surface_v12"
         return group_tree
 
     def _ensure_runtime_hard_surface_group(self) -> bpy.types.ShaderNodeTree:

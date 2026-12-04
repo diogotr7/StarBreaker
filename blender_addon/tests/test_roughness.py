@@ -22,11 +22,8 @@ for package_name in (
 
 
 from starbreaker_addon.runtime.importer.roughness import (
-    combine_glossiness_signals,
-    ddna_and_palette_gloss_to_roughness,
     ddna_smoothness_to_roughness,
     glossiness_to_perceptual_roughness,
-    roughness_and_palette_gloss_to_roughness,
 )
 
 
@@ -48,23 +45,6 @@ class DdnaRoughnessTests(unittest.TestCase):
         self.assertAlmostEqual(
             glossiness_to_perceptual_roughness(0.25),
             ddna_smoothness_to_roughness(0.25),
-        )
-
-    def test_combine_glossiness_signals_preserves_endpoint_behavior(self) -> None:
-        self.assertAlmostEqual(combine_glossiness_signals(0.0, 0.0), 0.0)
-        self.assertAlmostEqual(combine_glossiness_signals(1.0, 0.0), 1.0)
-        self.assertAlmostEqual(combine_glossiness_signals(0.0, 1.0), 1.0)
-
-    def test_ddna_and_palette_gloss_combine_before_one_remap(self) -> None:
-        self.assertAlmostEqual(
-            ddna_and_palette_gloss_to_roughness(0.25, 0.5),
-            0.6123724356957945,
-        )
-
-    def test_derived_roughness_and_palette_gloss_do_not_remap_roughness_twice(self) -> None:
-        self.assertAlmostEqual(
-            roughness_and_palette_gloss_to_roughness(0.8660254037844386, 0.5),
-            0.6123724356957945,
         )
 
 
