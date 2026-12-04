@@ -461,7 +461,11 @@ Every child scene instance carries an exporter-resolved local transform
 
 A world-space `world_transform_sc` was proposed but is **not emitted**.
 Interior containers and placements carry plain `container_transform` /
-`transform` matrices and no basis label.
+`transform` matrices and no basis label. They are in the CryEngine Z-up
+basis, relative to the parent helper (`parent_node_name`) or the package
+root. An importer that converts the placements to a Y-up frame must undo
+that conversion on the container (the Blender add-on and the `.blend`
+writer both do; WOR-847).
 
 The exporter owns Star Citizen-specific transform composition, helper
 resolution, and duplicate-offset suppression. Importers own only the final

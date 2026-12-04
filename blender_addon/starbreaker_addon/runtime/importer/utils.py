@@ -298,6 +298,20 @@ def _scene_matrix_to_blender(matrix_rows: Any) -> Matrix:
     return SCENE_AXIS_CONVERSION @ matrix @ SCENE_AXIS_CONVERSION_INV
 
 
+def _scene_container_matrix_to_blender(matrix_rows: Any) -> Matrix:
+    """Local matrix of an interior container anchor.
+
+    The placements and lights under the anchor use the axis-converted frame
+    (``_scene_matrix_to_blender``, ``_scene_position_to_blender``), and the
+    placed template meshes carry that conversion too. The parent (package root
+    or a hull helper such as ``hardpoint_interior_oc``) is in the Z-up frame.
+    The extra inverse conversion takes the content back to that frame, as the
+    Rust .blend writer does (``apply_reference_root_conversion``). Without it,
+    the interior is rotated +90 degrees on X against the hull.
+    """
+    return SCENE_AXIS_CONVERSION_INV @ _scene_matrix_to_blender(matrix_rows)
+
+
 def _gltf_matrix_to_blender_basis(matrix_rows: Any) -> Matrix:
     """Interpret a glTF Y-up matrix payload directly as Blender basis."""
     return Matrix(matrix_rows).transposed()
