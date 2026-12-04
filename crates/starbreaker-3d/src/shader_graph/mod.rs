@@ -239,6 +239,11 @@ fn target(t: &starbreaker_shadergraph::Translation, target: usize) -> Result<&[N
 /// `specialize` does not take.
 fn translate_spirv(spirv: &[u8], blend: Option<Blend>, lit: Option<(&LitRule, &MeshBinding)>) -> Result<Translated, String> {
     on_translator_stack(|| {
+        // The lit cut is made only for a forward pass. A lit material with no
+        // blend is refused: the G-buffer path would drop its light.
+        if lit.is_some() && blend.is_none() {
+            return Err("a lit material without a forward blend has no lit cut".into());
+        }
         let module = Module::parse(spirv).map_err(|e| e.to_string())?;
         if let (Some((rule, mesh)), Some(blend)) = (lit, blend) {
             let light = LightRule { sources: rule.light.clone() };

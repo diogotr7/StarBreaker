@@ -976,3 +976,14 @@ fn a_survey_record_has_the_texture_slots_of_each_layer() {
     assert_eq!(t.paths["Base_Colour"], "tex/paint_diff.tif");
     assert_eq!(t.paths["Base_Height"], "tex/paint_displ.tif");
 }
+
+/// A lit material with no forward blend is refused: the G-buffer path would
+/// read three G-buffer targets and drop the light (Elrond, WOR-813).
+#[test]
+fn a_lit_material_without_a_forward_blend_is_refused() {
+    let tables = starbreaker_shadergraph::binding::tables().unwrap();
+    let ui = tables.iter().find(|t| t.family == "UIMesh").unwrap();
+    let rule = ui.lit.as_ref().expect("UIMesh has a lit rule");
+    let refused = super::translate_spirv(&[], None, Some((rule, &super::MeshBinding::new()))).err().unwrap();
+    assert!(refused.contains("without a forward blend"), "{refused}");
+}
