@@ -368,6 +368,40 @@ fn uimesh_selects_the_alpha_blended_pass_unless_the_material_is_single_pass_addi
     assert_eq!((single.entry.as_str(), single.blend), ("UIMeshAdditivePS", Some(Blend::Additive)));
 }
 
+/// The engine draws an `Illum` material with an opacity below 1 or the
+/// additive flag only in its transparent pass: technique `General`, pass
+/// `p0`, `IlluminationPS`. That pass has no blend state, so it blends as the
+/// material says, and it does not take the G-buffer's runtime flags. An
+/// opaque material keeps the G-buffer pass.
+#[test]
+fn illum_draws_a_transparent_material_in_its_forward_pass() {
+    let all = tables().expect("the shipped tables parse");
+    let illum = all.iter().find(|t| t.family == "Illum").expect("the Illum table");
+    let opaque = illum.pass(&[], false, 1.0).unwrap();
+    assert_eq!((opaque.entry.as_str(), opaque.blend), ("IlluminationZPassPS", None));
+    assert_eq!(opaque.runtime_flags, illum.runtime_flags);
+    let faded = illum.pass(&[], false, 0.5).unwrap();
+    assert_eq!((faded.entry.as_str(), faded.blend), ("IlluminationPS", Some(Blend::Alpha)));
+    assert!(faded.runtime_flags.is_empty());
+    let additive = illum.pass(&[], true, 1.0).unwrap();
+    assert_eq!((additive.entry.as_str(), additive.blend), ("IlluminationPS", Some(Blend::Additive)));
+    assert!(illum.lit.is_some(), "the transparent pass is lit");
+    // The engine draws a material with `DECAL` as a decal: it keeps the G-buffer pass.
+    let decal = illum.pass(&["DECAL".to_owned()], false, 0.5).unwrap();
+    assert_eq!((decal.entry.as_str(), decal.blend), ("IlluminationZPassPS", None));
+}
+
+#[test]
+fn a_transparent_pass_is_for_a_g_buffer_family_and_blends_as_the_material_says() {
+    let pass = r#""transparent": {"entry": "T", "blend": "opaque", "material_state": true},"#;
+    let forward = DEMO.replace(r#""gbuffer_entry": "DemoPS","#, &format!(r#""forward": [{{"entry": "F", "blend": "additive"}}], {pass}"#));
+    assert!(Table::parse(&forward).unwrap_err().contains("transparent pass"));
+    let fixed = DEMO.replace(r#""gbuffer_entry": "DemoPS","#, r#""gbuffer_entry": "DemoPS", "transparent": {"entry": "T", "blend": "alpha"},"#);
+    assert!(Table::parse(&fixed).unwrap_err().contains("transparent pass"));
+    let good = DEMO.replace(r#""gbuffer_entry": "DemoPS","#, &format!(r#""gbuffer_entry": "DemoPS", {pass}"#));
+    assert!(Table::parse(&good).is_ok());
+}
+
 #[test]
 fn a_forward_table_with_no_pass_for_the_flags_gives_no_pass() {
     let only_flagged = r#""forward": [{"entry": "ShadowPS", "flag": "SHADOW", "blend": "premultiplied"}],"#;

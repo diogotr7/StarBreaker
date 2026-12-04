@@ -174,6 +174,12 @@ pub struct ForwardPass {
     /// pass in the technique). No flag: the pass of all other materials.
     #[serde(default)]
     pub flag: Option<String>,
+    /// A material with this generation flag is not drawn in this pass. The
+    /// transparent pass of `Illum` has `DECAL`: the shader script of such a
+    /// material declares it a `Decal` (`STANDARDSGLOBAL`), and the engine
+    /// draws it as a decal, so it keeps the G-buffer pass.
+    #[serde(default)]
+    pub not_flag: Option<String>,
     /// The blend of the pass for a material with the additive flag, or for
     /// all materials if the pass has no `alpha_blend_flag`.
     pub blend: Blend,
@@ -370,6 +376,13 @@ pub struct Table {
     /// `flag`.
     #[serde(default)]
     pub forward: Vec<ForwardPass>,
+    /// The forward pass of a G-buffer family for a material that the engine
+    /// draws in its transparent pass: a material with the additive flag or
+    /// with an opacity below 1 (`Illum`: technique `General`, pass `p0`,
+    /// `IlluminationPS`). The pass has `material_state`. It does not take the
+    /// G-buffer's `runtime_flags`.
+    #[serde(default)]
+    pub transparent: Option<ForwardPass>,
     /// For a family whose forward passes light the surface: the light and
     /// the role rules. None: the forward passes have no lighting.
     #[serde(default)]
@@ -535,7 +548,15 @@ impl Table {
         if table.needs_emission.is_some() && table.gbuffer_entry.is_none() {
             return Err(format!("{}: only a G-buffer pass has an emission target that must emit", table.family));
         }
-        if table.lit.is_some() && table.forward.is_empty() {
+        if let Some(pass) = &table.transparent {
+            if table.gbuffer_entry.is_none() || !pass.material_state || pass.flag.is_some() {
+                return Err(format!(
+                    "{}: a transparent pass is for a G-buffer family, blends as the material says and has no flag",
+                    table.family
+                ));
+            }
+        }
+        if table.lit.is_some() && table.forward.is_empty() && table.transparent.is_none() {
             return Err(format!("{}: a lit rule is for forward passes", table.family));
         }
         if table.layer_array.is_some() == table.layer_names.is_empty() {
@@ -620,6 +641,29 @@ impl Table {
     }
 }
 
+impl ForwardPass {
+    /// True if the pass draws a material with the generation flags `flags`.
+    fn draws(&self, flags: &[String]) -> bool {
+        self.flag.as_ref().is_none_or(|flag| flags.contains(flag))
+            && self.not_flag.as_ref().is_none_or(|flag| !flags.contains(flag))
+    }
+}
+
+/// The pass of a material in the forward pass `pass`: the runtime flags
+/// `runtime_flags` and those that the blend adds.
+fn forward_pass(pass: &ForwardPass, mut runtime_flags: Vec<String>, additive: bool, opacity: f32) -> Pass {
+    let blend = match &pass.alpha_blend_flag {
+        _ if pass.material_state && additive => Blend::Additive,
+        _ if pass.material_state && opacity < 1.0 => Blend::Alpha,
+        Some(flag) if !additive => {
+            runtime_flags.push(flag.clone());
+            Blend::Alpha
+        }
+        _ => pass.blend,
+    };
+    Pass { entry: pass.entry.clone(), runtime_flags, blend: Some(blend) }
+}
+
 fn check_fields(word: &str, fields: impl Iterator<Item = (u32, u32)>) -> Result<(), String> {
     let mut used = 0u64;
     for (shift, width) in fields {
@@ -635,8 +679,9 @@ fn check_fields(word: &str, fields: impl Iterator<Item = (u32, u32)>) -> Result<
     Ok(())
 }
 
-/// The pass of one material: its entry point, the runtime flags that the
-/// game adds to those of the table, and the blend (no blend: the G-buffer).
+/// The pass of one material: its entry point, the runtime flags of the
+/// object in that pass (without the alpha test flag), and the blend (no
+/// blend: the G-buffer).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pass {
     pub entry: String,
@@ -650,16 +695,17 @@ impl Table {
     /// material. `None`: the table has no pass for these flags.
     pub fn pass(&self, flags: &[String], additive: bool, opacity: f32) -> Option<Pass> {
         if let Some(entry) = &self.gbuffer_entry {
-            return Some(Pass { entry: entry.clone(), runtime_flags: Vec::new(), blend: None });
+            // The engine draws a material with the additive flag or an
+            // opacity below 1 in the transparent pass, not in the G-buffer.
+            return Some(match &self.transparent {
+                Some(pass) if (additive || opacity < 1.0) && pass.draws(flags) => {
+                    forward_pass(pass, Vec::new(), additive, opacity)
+                }
+                _ => Pass { entry: entry.clone(), runtime_flags: self.runtime_flags.clone(), blend: None },
+            });
         }
-        let pass = self.forward.iter().find(|p| p.flag.as_ref().is_none_or(|flag| flags.contains(flag)))?;
-        let (runtime_flags, blend) = match &pass.alpha_blend_flag {
-            _ if pass.material_state && additive => (Vec::new(), Blend::Additive),
-            _ if pass.material_state && opacity < 1.0 => (Vec::new(), Blend::Alpha),
-            Some(flag) if !additive => (vec![flag.clone()], Blend::Alpha),
-            _ => (Vec::new(), pass.blend),
-        };
-        Some(Pass { entry: pass.entry.clone(), runtime_flags, blend: Some(blend) })
+        let pass = self.forward.iter().find(|p| p.draws(flags))?;
+        Some(forward_pass(pass, self.runtime_flags.clone(), additive, opacity))
     }
 
     /// The source of a pixel input scalar that the vertex stage found, or
