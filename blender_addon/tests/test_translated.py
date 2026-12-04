@@ -733,10 +733,10 @@ class SourceSettingTests(TranslatedCase):
         importer.publish_translation_report()
         self.assertEqual(importer.package_root, {})
 
-    def test_the_default_is_hand_port(self) -> None:
+    def test_the_default_is_auto(self) -> None:
         importer = Importer(self.root)
         importer.context = types.SimpleNamespace(scene=types.SimpleNamespace())
-        self.assertEqual(importer._material_source_mode(), MATERIAL_SOURCE_HAND_PORT)
+        self.assertEqual(importer._material_source_mode(), MATERIAL_SOURCE_AUTO)
 
     def test_a_fallback_leaves_the_tree_alone_and_is_in_the_report(self) -> None:
         good = self.record(samples.one_op("add"), samples.OP_VALUES)

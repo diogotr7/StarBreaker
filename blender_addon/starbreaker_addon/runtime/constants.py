@@ -145,7 +145,7 @@ SCENE_TRANSLATED_PARALLAX_DEFAULT = True
 MATERIAL_SOURCE_AUTO = "AUTO"
 MATERIAL_SOURCE_TRANSLATED = "TRANSLATED"
 MATERIAL_SOURCE_HAND_PORT = "HAND_PORT"
-MATERIAL_SOURCE_DEFAULT = MATERIAL_SOURCE_HAND_PORT
+MATERIAL_SOURCE_DEFAULT = MATERIAL_SOURCE_AUTO
 MATERIAL_SOURCE_ITEMS = (
     (MATERIAL_SOURCE_AUTO, "Auto", "The add-on selects for each shader family. Today: the same as Translated"),
     (MATERIAL_SOURCE_TRANSLATED, "Translated", "Translated shader for each material that has one. The hand-made shader builds the others, and the report gives the reason"),

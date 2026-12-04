@@ -4615,7 +4615,7 @@ class TestReusableMaterialIdentityCollision(unittest.TestCase):
         self.assertEqual(self._reused_or_rebuilt(), [])
 
     def test_reuse_rebuilds_a_material_of_the_other_source(self) -> None:
-        # The scene setting is `Hand port` (the default) and the material came from a graph.
+        # The scene setting is `Hand port` and the material came from a graph.
         self.assertEqual(self._reused_or_rebuilt(starbreaker_material_source="translated"), ["SCREEN_MAT"])
 
 
