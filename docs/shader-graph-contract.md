@@ -671,10 +671,17 @@ has no other writer. `source.translator_version` is `tidy-11`.
   discards has no `discard` output.
 - **Lighting type.** The shader writes a lighting model number, and it can
   select it for each pixel. The binding table gives the lighting type of
-  each number. All numbers that a graph can write must have the same type.
-- **Cloth amount.** A shader that writes only lighting model 4 (cloth)
-  writes its cloth amount to the fourth channel of target 1 (`EncodeGBuffer`
-  in `common`). That value is the `cloth` output.
+  each number. All numbers that a graph can write must have the same type,
+  with one exception: `standard` and `cloth` numbers mix as `cloth`
+  (WOR-932). The add-on's `cloth` is `standard` plus sheen with the cloth
+  amount as weight, so a cloth amount of 0 is the standard lighting.
+- **Cloth amount.** A shader that writes lighting model 4 (cloth) writes
+  its cloth amount to the fourth channel of target 1 (`EncodeGBuffer` in
+  `common`). That value is the `cloth` output. A shader that selects cloth
+  or another model for each pixel (the cloth layers of `LayerBlend_V2`) has
+  the same selection for `cloth`: that channel on cloth pixels, 0 on the
+  others, where the channel holds another value (the self shadow of the
+  sun).
 - **Transmittance lighting.** `Illum` with `%TRANSMITTANCE_LIGHTING`
   writes lighting model 11 (`LIGHTINGMODEL_TRANSMITTANCE` in `layerLib`), or
   metal where `MatSpecColor.x > 0.25`. For model 11 the G-buffer holds a
@@ -853,13 +860,13 @@ has no other writer. `source.translator_version` is `tidy-11`.
   | `Eye` | 158 of 319 | 49.5 % | No `EyeZPassPS` for the flags, the cache has only the forward `EyePS` (153) |
   | `GlassPBR` | 8057 of 8391 | 96.0 % | See below |
   | `HairPBR` | 2026 of 3770 | 53.7 % | No `ZPassPS` for the flags (1604: 1524 where the cache has only the forward `HairPS`, 80 with no other pass); no opacity file (133); no vertex shader of a static mesh links (6); no `HairIDMap` file (1). Recounted after the tangent frame for the position derivative (WOR-893) |
-  | `HardSurface` | 22899 of 24584 | 93.1 % | See below |
+  | `HardSurface` | 22908 of 24584 | 93.2 % | See below. Recounted after the cloth mix (WOR-932) |
   | `Hologram` | 327 of 328 | 99.7 % | A texture file that is not in the game data (1) |
   | `HologramCIG` | 281 of 294 | 95.6 % | A texture file that is not in the game data (12) |
   | `HumanSkin_V2` | 549 of 649 | 84.6 % | No vertex shader of a static mesh links (81); texture files (19) |
   | `Illum` | 62782 of 67124 | 93.5 % | Texture slots with no file (1455, of which `BlendMapTexture` 597, `DetailMap2Texture` 408); no vertex shader of a static mesh links (1172); no compiled G-buffer shader (1163); size of a height texture with no file (548); no compiled `IlluminationPS` for the flags (3); the reflectance of a blended decal (1). Recounted after the LUT tint (WOR-899): the texel fetch of `TintColorMap` and the empty `sssMap` refuse no material now. LIVE, 4 Dec 2026 |
   | `Layer` | 2039 of 2241 | 91.0 % | See below. Recounted after the detail and blend slot rules (WOR-892) |
-  | `LayerBlend_V2` | 29161 of 47440 | 61.5 % | See below. Recounted after the missing layer rule (WOR-923) |
+  | `LayerBlend_V2` | 45760 of 47440 | 96.5 % | See below. Recounted after the cloth mix (WOR-932) |
   | `MeshDecal` | 6646 of 7138 | 93.1 % | The reflectance of a blended decal has no known form (200); a palette decal word with no value (172); texture slots with no file (106); the vertex shaders of a static mesh do not agree on `TEXCOORD0.w` (12). Recounted after the rule for `RenderToTextureSizeParams[0]` (WOR-894) |
   | `Monitor` | 1474 of 1484 | 99.3 % | See below |
   | `Organic` | 510 of 2434 | 21.0 % | See below |
@@ -892,8 +899,6 @@ has no other writer. `source.translator_version` is `tidy-11`.
     (34).
   - No compiled G-buffer shader for the flags of the material (23).
   - The proof (14): one surface value differs on one seed.
-  - A material that mixes a cloth layer with standard layers (9), as for
-    `LayerBlend_V2`.
   - A value of massive instancing (`MassiveInstancing.matInfo`) with no
     rule (4).
 - **`Cloth` texture slots.** The shader reads three textures: `diffuseMap`
@@ -1036,22 +1041,18 @@ has no other writer. `source.translator_version` is `tidy-11`.
   shader of this family has no decal either. A decal needs a new mesh
   attribute that the exporter writes for each vertex
   ([WOR-924](/WOR/issues/WOR-924), Tom's decision).
-- **`LayerBlend_V2` materials with no graph** (12067 of 47440 in the LIVE
-  data of 4 Dec 2026, after the missing layer rule of WOR-923 and the
-  `DECAL_TC` rule of WOR-927; before them 25681). The census gives the
-  first reason of each material. The add-on's hand-made shader stays for
-  these:
-  - A material that mixes a cloth layer with standard layers (10404, "the
-    lighting models [0, 3, 4] have more than one lighting type"): the
-    shader selects the model for each pixel, and a graph has one lighting
-    type.
+- **`LayerBlend_V2` materials with no graph** (1680 of 47440 in the LIVE
+  data of 4 Dec 2026, after the missing layer rule of WOR-923, the
+  `DECAL_TC` rule of WOR-927 and the cloth mix of WOR-932; before them
+  25681). The census gives the first reason of each material. The add-on's
+  hand-made shader stays for these:
   - A material that can write the clear coat lighting model (992, "lighting
     model 5 has no lighting type"), as for `HardSurface`.
   - A layer with no value (411, "input without a value" for a word of
     `layerDefinition[k]`): no layer at all (382), a layer file that is not
     in the game data (about 22), only wear layers (5). See "Missing layers".
-  - A texture file that is not in the game data (183; most of them the wear
-    map).
+  - A texture file that is not in the game data (200; most of them the wear
+    map, 165).
   - No compiled G-buffer shader for the flags of the material (76).
   - A packed field of `stainParams` with no rule (1).
 

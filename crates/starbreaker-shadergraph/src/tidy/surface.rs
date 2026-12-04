@@ -300,15 +300,25 @@ fn transmittance(g: &mut Graph, t: &Targets) -> Option<NodeId> {
 /// and the cloth layers of `HardSurface` write 4.
 pub const CLOTH_MODEL: u32 = 4;
 
-/// The cloth amount, if the shader writes only the cloth lighting model:
-/// the fourth channel of target 1. `EncodeGBuffer` in `common` writes it there
+/// The cloth amount, if the shader can write the cloth lighting model: the
+/// fourth channel of target 1. `EncodeGBuffer` in `common` writes it there
 /// for that model, and `DecodeGBufferLightingModelProperties` reads it. For
 /// the other models that channel is another value (the self shadow of the
-/// sun, the clear coat). A shader that selects between cloth and another
-/// model for each pixel has more than one lighting type, which the export
-/// refuses.
-fn cloth(g: &Graph, t: &Targets) -> Option<NodeId> {
-    (lighting_models(g, t.normal[3])? == [CLOTH_MODEL]).then_some(t.albedo[3])
+/// sun, the clear coat), so a shader that selects between cloth and another
+/// model for each pixel (the cloth layers of `LayerBlend_V2`) gets 0 there:
+/// no sheen, which is the standard lighting of the add-on.
+fn cloth(g: &mut Graph, t: &Targets) -> Option<NodeId> {
+    let models = lighting_models(g, t.normal[3])?;
+    if !models.contains(&CLOTH_MODEL) {
+        return None;
+    }
+    let zero = g.float(0.0);
+    let decoded: Vec<(u32, [NodeId; 3])> =
+        models.iter().map(|&m| (m, [if m == CLOTH_MODEL { t.albedo[3] } else { zero }; 3])).collect();
+    match decoded[..] {
+        [(_, value)] => Some(value[0]),
+        _ => by_model(g, t.normal[3], &decoded).map(|v| v[0]),
+    }
 }
 
 /// `n` as a sum of terms `x * k`. `x` is `None` for a constant term.

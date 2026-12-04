@@ -495,6 +495,36 @@ fn a_cloth_surface_gives_its_cloth_amount() {
     assert_eq!(surface.cloth, None);
 }
 
+/// A shader that selects cloth or metal for each pixel (the cloth layers of
+/// `LayerBlend_V2`) has the cloth amount on cloth pixels and 0 (no sheen, the
+/// standard lighting) on the others, where that channel is another value.
+#[test]
+fn a_cloth_or_metal_surface_gives_the_cloth_amount_on_cloth_pixels() {
+    let mut g = Graph::new();
+    let (albedo, normal, smoothness, reflectance) = plain_surface(&mut g);
+    let mut targets = encode(&mut g, albedo, normal, smoothness, reflectance, [0.299, 0.587, 0.114]);
+    let [x, amount] = floats(&mut g, ["wear", "amount"]);
+    let half = g.float(0.5);
+    let is_cloth = g.op(S::FLt, &[x, half]);
+    let (cloth_model, metal_model) = (g.float(4.0 / 255.0), g.float(3.0 / 255.0));
+    (targets.normal[3], targets.albedo[3]) = (g.select(is_cloth, cloth_model, metal_model), amount);
+    let (surface, _) = standard(&mut g, &targets).unwrap();
+    let c = surface.cloth.expect("a cloth amount");
+    struct At(f32);
+    impl starbreaker_shadergraph::graph::Inputs for At {
+        fn leaf(&mut self, _: Kind, name: &str) -> u32 {
+            if name == "wear" { self.0.to_bits() } else { 0.6f32.to_bits() }
+        }
+        fn texture(&mut self, _: &TexRead, _: &[f32], _: Option<f32>) -> [f32; 4] {
+            [0.5; 4]
+        }
+    }
+    for (wear, want) in [(0.25f32, 0.6f32), (0.75, 0.0)] {
+        let got = f32::from_bits(g.evaluate(&[c], &mut At(wear))[0]);
+        assert_eq!(got, want, "wear {wear}");
+    }
+}
+
 /// Lighting model 9 (skin) and 10 (teeth): `EncodeGBuffer` in `common` writes
 /// the transmittance to `bufferC.z`, the place of the blue chroma. A shader
 /// that selects skin or metal for each pixel (`HumanSkin_V2`) has the
