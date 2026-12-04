@@ -780,6 +780,18 @@
     },
     "frostTexture": {
       "slot": "TexSlot11"
+    },
+    "PixelGridMap": {
+      "slot": "TexSlot17",
+      "absent": {
+        "channels": [
+          0.5,
+          0.5,
+          0.5,
+          0.5
+        ],
+        "assumed": "assumed: 0.5, the mean of the pixel grid. The shader multiplies the UI colour by 2 times the grid, so the mean colour does not change, as from a distance. The engine makes the grid at run time (CDirectRTTStage::UpdatePixelGridTexture), and the game data has no file for it. The hand-made shader has no pixel grid by default: builders.py:2242 (pixelate off). The shader include MonitorEffects declares PixelGridMap with Texture = $TexSlot17. The same rule as DisplayScreen and UIMesh (glassLib reads it the same way)."
+      }
     }
   },
   "constant_channels": {
