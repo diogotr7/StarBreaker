@@ -22,7 +22,8 @@
 //! `file <family> <path>`, and each submaterial with no surface as
 //! `fail <family> <path> <submaterial>\t<reason>`. Each submaterial goes the
 //! whole export path (the graph file is made and checked, not written), and
-//! only its result counts.
+//! only its result counts. `CENSUS_SHARD=k/n` (environment) reads only every
+//! n-th file from the k-th, so that n processes can run one census.
 //!
 //! `--bindings` prints only what the vertex shaders say the pixel inputs of
 //! each compiled pixel shader are, as JSON: the SHA-256 of the SPIR-V (hex)
@@ -158,6 +159,15 @@ fn family_census(p4k_path: &str, families: &[String], list: Option<&str>) -> Res
             .filter(|e| e.name.to_ascii_lowercase().ends_with(".mtl"))
             .map(|e| e.name.trim_start_matches("Data\\").replace('\\', "/"))
             .collect(),
+    };
+    // `CENSUS_SHARD=k/n` keeps every n-th file from the k-th, so that n
+    // processes can share one census (each process is single-threaded).
+    let paths: Vec<String> = match std::env::var("CENSUS_SHARD").ok().and_then(|s| {
+        let (k, n) = s.split_once('/')?;
+        Some((k.parse::<usize>().ok()?, n.parse::<usize>().ok()?))
+    }) {
+        Some((k, n)) => paths.into_iter().enumerate().filter(|(i, _)| i % n == k).map(|(_, p)| p).collect(),
+        None => paths,
     };
     // family -> (submaterials, translated, reason -> examples)
     let mut out: BTreeMap<&str, (usize, usize, BTreeMap<String, Vec<String>>)> = BTreeMap::new();
