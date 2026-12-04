@@ -1128,3 +1128,19 @@ fn a_missing_layer_rule_is_checked() {
     assert!(Table::parse(&rule("A", "C", "assumed: C")).is_err());
     assert!(Table::parse(&rule("A", "B", "B")).is_err());
 }
+
+/// Standard, clear coat and cloth models mix as the largest of them; any
+/// other two types do not mix (WOR-932, WOR-934).
+#[test]
+fn lighting_types_of_a_per_pixel_model_mix_as_cloth_then_clear_coat() {
+    use starbreaker_shadergraph::LightingType::{ClearCoat, Cloth, Glass, Skin, Standard};
+    let mix = super::mixed_lighting_type;
+    assert_eq!(mix(&[Standard, Standard]), Some(Standard));
+    assert_eq!(mix(&[Skin, Skin]), Some(Skin));
+    assert_eq!(mix(&[Standard, ClearCoat]), Some(ClearCoat));
+    assert_eq!(mix(&[Standard, Cloth]), Some(Cloth));
+    assert_eq!(mix(&[Standard, Standard, Cloth, ClearCoat]), Some(Cloth));
+    assert_eq!(mix(&[Standard, Skin]), None);
+    assert_eq!(mix(&[ClearCoat, Glass]), None);
+    assert_eq!(mix(&[]), None);
+}

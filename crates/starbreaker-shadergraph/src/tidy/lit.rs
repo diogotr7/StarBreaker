@@ -515,5 +515,6 @@ pub fn glass(g: &mut Graph, cut: &LitCut, blend: Blend, roots: &[NodeId], behind
         specular_weight: Some(s.specular),
         transmission: Some(s.transmission),
         transmittance: None,
+        coat: None,
     })
 }

@@ -949,15 +949,58 @@ fn the_reflectance_is_grey_for_a_lighting_model_above_clear_coat() {
     }
 }
 
-/// The number of the clear coat model is not in the shader source. Models 5
-/// and 6 can be on either side of it, so a shader that writes one has no decode.
+/// Lighting model 5 (clear coat): `EncodeGBuffer` in `common` writes the clear
+/// coat amount to the fourth channel of target 1, and the reflectance as a
+/// colour (the model is the bound of the colour decode).
 #[test]
-fn a_lighting_model_with_no_known_reflectance_decode_is_refused() {
+fn a_clear_coat_surface_gives_its_coat_amount_and_a_colour_reflectance() {
     let mut g = Graph::new();
-    let mut targets = skin_targets(&mut g, [0.04, 0.04, 0.04], 0.0);
-    targets.normal[3] = g.float(5.0 / 255.0);
-    let error = standard(&mut g, &targets).unwrap_err().to_string();
-    assert!(error.contains("lighting model 5"), "{error}");
+    let (albedo, normal, smoothness, reflectance) = plain_surface(&mut g);
+    let mut targets = encode(&mut g, albedo, normal, smoothness, reflectance, [0.299, 0.587, 0.114]);
+    let [amount] = floats(&mut g, ["amount"]);
+    (targets.normal[3], targets.albedo[3]) = (g.float(5.0 / 255.0), amount);
+    let (surface, forms) = standard(&mut g, &targets).unwrap();
+    assert_eq!((surface.coat, surface.cloth), (Some(amount), None));
+    assert_eq!((forms.reflectance, surface.reflectance), (Form::BeforeEncode, Some(reflectance)));
+    let (out, _) = run(&g, &surface);
+    assert!(out.outputs.coat.is_some());
+    // Model 6 is above clear coat: a grey reflectance, and no coat.
+    targets.normal[3] = g.float(6.0 / 255.0);
+    let (surface, _) = standard(&mut g, &targets).unwrap();
+    assert_eq!(surface.coat, None);
+    assert_ne!(surface.reflectance, Some(reflectance));
+}
+
+/// A shader that selects clear coat, cloth or metal for each pixel (the
+/// layers of `HardSurface` and `LayerBlend_V2`) has the coat amount on clear
+/// coat pixels and the cloth amount on cloth pixels, both from the same
+/// channel, and 0 for each where the pixel has another model.
+#[test]
+fn a_clear_coat_cloth_or_metal_surface_gives_each_amount_on_its_own_pixels() {
+    let mut g = Graph::new();
+    let (albedo, normal, smoothness, reflectance) = plain_surface(&mut g);
+    let mut targets = encode(&mut g, albedo, normal, smoothness, reflectance, [0.299, 0.587, 0.114]);
+    let [x, amount] = floats(&mut g, ["wear", "amount"]);
+    let (third, two_thirds) = (g.float(1.0 / 3.0), g.float(2.0 / 3.0));
+    let (is_coat, is_cloth) = (g.op(S::FLt, &[x, third]), g.op(S::FLt, &[x, two_thirds]));
+    let [coat_model, cloth_model, metal_model] = [5.0, 4.0, 3.0].map(|m| g.float(m / 255.0));
+    let cloth_or_metal = g.select(is_cloth, cloth_model, metal_model);
+    (targets.normal[3], targets.albedo[3]) = (g.select(is_coat, coat_model, cloth_or_metal), amount);
+    let (surface, _) = standard(&mut g, &targets).unwrap();
+    let roots = [surface.coat.expect("a coat amount"), surface.cloth.expect("a cloth amount")];
+    struct At(f32);
+    impl starbreaker_shadergraph::graph::Inputs for At {
+        fn leaf(&mut self, _: Kind, name: &str) -> u32 {
+            if name == "wear" { self.0.to_bits() } else { 0.6f32.to_bits() }
+        }
+        fn texture(&mut self, _: &TexRead, _: &[f32], _: Option<f32>) -> [f32; 4] {
+            [0.5; 4]
+        }
+    }
+    for (wear, want) in [(0.2f32, [0.6f32, 0.0]), (0.5, [0.0, 0.6]), (0.8, [0.0, 0.0])] {
+        let got: Vec<f32> = g.evaluate(&roots, &mut At(wear)).into_iter().map(f32::from_bits).collect();
+        assert_eq!(got, want, "wear {wear}");
+    }
 }
 
 /// `log2` is a Logarithm node of base 2 (the blur level of the refraction

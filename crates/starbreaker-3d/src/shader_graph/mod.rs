@@ -557,17 +557,8 @@ impl Shared {
                         let lighting = table.lighting_models.get(&model.to_string());
                         types.push(*lighting.ok_or_else(|| format!("lighting model {model} has no lighting type"))?);
                     }
-                    // Cloth is the standard lighting plus sheen, and the cloth
-                    // amount is 0 for each pixel of another model (`cloth` in
-                    // `tidy::surface`). So standard and cloth models mix as cloth.
-                    if types.contains(&LightingType::Cloth) && types.contains(&LightingType::Standard) {
-                        types.retain(|t| *t != LightingType::Standard);
-                    }
-                    types.dedup();
-                    let [lighting_type] = types[..] else {
-                        return Err(format!("the lighting models {models:?} have more than one lighting type"));
-                    };
-                    lighting_type
+                    mixed_lighting_type(&types)
+                        .ok_or_else(|| format!("the lighting models {models:?} have more than one lighting type"))?
                 };
                 // The surface values before the G-buffer encode, where that is proven.
                 let (surface, forms) = if decal_blend {
@@ -683,6 +674,25 @@ impl Shared {
 
 /// The layers that `values` does not have and that `variant` reads (a word,
 /// the image indices or the blend channel of the layer), as `layer <name>`.
+/// The one lighting type of a shader that can write the lighting models of
+/// `types` (one for each model). `None` if they do not mix.
+///
+/// `cloth` and `clear_coat` are the standard lighting plus one layer (sheen,
+/// coat) with an amount, and the amount is 0 on each pixel of another model
+/// (`only_for` in `tidy::surface`). The add-on gives each of these groups the
+/// coat, so standard, clear coat and cloth mix as the largest of them: cloth,
+/// else clear coat (WOR-932, WOR-934).
+fn mixed_lighting_type(types: &[LightingType]) -> Option<LightingType> {
+    use LightingType::{ClearCoat, Cloth, Standard};
+    let rank = |t: &LightingType| [Standard, ClearCoat, Cloth].iter().position(|x| x == t);
+    match types {
+        [] => None,
+        [first, rest @ ..] if rest.iter().all(|t| t == first) => Some(*first),
+        _ if types.iter().all(|t| rank(t).is_some()) => types.iter().max_by_key(|t| rank(t)).copied(),
+        _ => None,
+    }
+}
+
 fn missing_layers_read(table: &Table, values: &MaterialValues, variant: &Variant) -> Vec<String> {
     let binding = TableBinding::new(table, values);
     let copied = binding.copied_layers();

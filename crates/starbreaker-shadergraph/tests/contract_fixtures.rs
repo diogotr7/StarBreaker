@@ -1,4 +1,4 @@
-//! Shader graph contract v6 against the shared synthetic fixtures.
+//! Shader graph contract v7 against the shared synthetic fixtures.
 //!
 //! The add-on runs the same files (`blender_addon/tests/test_shader_graph.py`):
 //! both sides must read every file in `valid/` and refuse every case in
@@ -17,7 +17,7 @@ use starbreaker_shadergraph::{
 };
 
 fn fixtures() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/contract_v6")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/contract_v7")
 }
 
 fn read_json(path: &Path) -> Value {
@@ -78,7 +78,7 @@ fn valid_fixtures_are_read_and_written_back_unchanged() {
         assert_eq!(serde_json::to_value(&graph).unwrap(), source, "{}", path.display());
         count += 1;
     }
-    assert_eq!(count, 5);
+    assert_eq!(count, 6);
 }
 
 #[test]

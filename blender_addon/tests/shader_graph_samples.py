@@ -15,7 +15,7 @@ UV = {"name": "UV", "class": "mesh_attribute", "type": "vector", "attribute": "u
 
 def document(key: str, inputs: list, ops: list, outputs: dict, regions: list | None = None) -> dict[str, Any]:
     return {
-        "contract_version": 6,
+        "contract_version": 7,
         "source": {"spirv_hash": "synthetic-0000", "translator_version": "synthetic"},
         "family": "Synthetic",
         "variant_key": key,

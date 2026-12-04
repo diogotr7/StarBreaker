@@ -7,13 +7,16 @@ go into the Principled BSDF or are added to the picture. Types: ``standard``,
 ``hair`` (the standard content), ``skin`` and ``eye`` (the standard content plus
 random-walk subsurface; the game lights the eye with its skin lighting model),
 ``cloth`` (the standard content plus sheen: its weight is the graph's cloth amount),
-``glass`` (a lit forward pass: see ``_glass``), and
+``clear_coat`` (the standard content), ``glass`` (a lit forward pass: see ``_glass``), and
 ``unlit`` (an Emission shader and a Transparent BSDF, no lighting; the picture is
 ``emission + (1 - alpha) * behind``, and a discarded pixel adds and hides nothing).
 Each type has its builder in ``_BUILDERS``.
 
 Inputs: the surface values, by name (``TO_PRINCIPLED_INPUTS``). A value that a
-graph does not give keeps its neutral default: no emission, opaque, drawn, no cloth.
+graph does not give keeps its neutral default: no emission, opaque, drawn, no cloth, no coat.
+The standard content has the coat: its weight is the graph's ``coat`` (0 if none), so
+``cloth`` and ``clear_coat`` take a graph whose shader selects cloth or clear coat for each
+pixel (contract, "Lighting type").
 """
 
 from __future__ import annotations
@@ -28,6 +31,8 @@ from ..constants import (
     SKIN_SUBSURFACE_SCALE,
     SKIN_SUBSURFACE_WEIGHT,
     SKIN_TRANSMITTANCE_SCALE_GAIN,
+    TO_PRINCIPLED_COAT_IOR,
+    TO_PRINCIPLED_COAT_ROUGHNESS,
     TO_PRINCIPLED_F0_MAX,
     TO_PRINCIPLED_F0_MIN,
     TO_PRINCIPLED_GLASS_IOR,
@@ -41,21 +46,23 @@ from .graph_layout import arrange
 #: tree yet). Version 2: the ``Cloth`` input of each group (contract version 4). Version 3: the
 #: ``Specular Weight`` and ``Transmission`` inputs of each group (contract version 5). Version 4: the
 #: ``Transmittance`` input of each group, which widens the skin and eye subsurface (contract version 6).
-TO_PRINCIPLED_VERSION = 4
-TO_PRINCIPLED_UNLIT_VERSION = 4
-TO_PRINCIPLED_GLASS_VERSION = 2
+#: Version 5: the ``Coat`` input of each group, the coat of the standard content (contract version 7).
+TO_PRINCIPLED_VERSION = 5
+TO_PRINCIPLED_UNLIT_VERSION = 5
+TO_PRINCIPLED_GLASS_VERSION = 3
 _VERSIONS = {
     "standard": TO_PRINCIPLED_VERSION,
     "hair": TO_PRINCIPLED_VERSION,
     "skin": TO_PRINCIPLED_VERSION,
     "eye": TO_PRINCIPLED_VERSION,
     "cloth": TO_PRINCIPLED_VERSION,
+    "clear_coat": TO_PRINCIPLED_VERSION,
     "glass": TO_PRINCIPLED_GLASS_VERSION,
     "unlit": TO_PRINCIPLED_UNLIT_VERSION,
 }
 #: Surface output -> input socket of the group, in socket order.
 TO_PRINCIPLED_INPUTS = {name: name.replace("_", " ").title() for name in SURFACE_OUTPUTS}
-_NEUTRAL = {"alpha": 1.0, "discard": 0.0, "cloth": 0.0, "transmittance": 0.0}
+_NEUTRAL = {"alpha": 1.0, "discard": 0.0, "cloth": 0.0, "transmittance": 0.0, "coat": 0.0}
 
 
 def _standard(nodes: Any, links: Any, value: dict[str, Any], math: Callable[..., Any]) -> Any:
@@ -85,9 +92,14 @@ def _standard(nodes: Any, links: Any, value: dict[str, Any], math: Callable[...,
         ("Normal", value["normal"]),
         ("Emission Color", value["emission"]),
         ("Alpha", opacity),
+        # The game's clear coat: a mirror reflection of the same normal (``TO_PRINCIPLED_COAT_IOR``).
+        ("Coat Weight", value["coat"]),
+        ("Coat Normal", value["normal"]),
     ):
         links.new(source, _input_socket(principled, socket_name))
     _input_socket(principled, "Emission Strength").default_value = 1.0
+    _input_socket(principled, "Coat Roughness").default_value = TO_PRINCIPLED_COAT_ROUGHNESS
+    _input_socket(principled, "Coat IOR").default_value = TO_PRINCIPLED_COAT_IOR
     return principled.outputs[0]
 
 
@@ -203,7 +215,8 @@ def _glass(nodes: Any, links: Any, value: dict[str, Any], math: Callable[..., An
 
 #: Lighting type -> the builder of its group content; it returns the shader output.
 _BUILDERS = {
-    "standard": _standard, "hair": _standard, "skin": _subsurface, "eye": _subsurface, "cloth": _sheen, "glass": _glass, "unlit": _unlit,
+    "standard": _standard, "hair": _standard, "skin": _subsurface, "eye": _subsurface, "cloth": _sheen,
+    "clear_coat": _standard, "glass": _glass, "unlit": _unlit,
 }
 
 

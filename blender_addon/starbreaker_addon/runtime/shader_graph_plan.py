@@ -41,11 +41,11 @@ WITHOUT_PARALLAX_FIELD = "without_parallax"
 #: Directory of the graph files, relative to the export root.
 GRAPH_DIR = "Data/ShaderGraphs"
 #: Lighting types that have an ``SB To Principled`` group.
-SUPPORTED_LIGHTING_TYPES = ("standard", "skin", "eye", "hair", "cloth", "glass", "unlit")
+SUPPORTED_LIGHTING_TYPES = ("standard", "skin", "eye", "hair", "cloth", "clear_coat", "glass", "unlit")
 #: Surface values that a lighting type cannot work without. The others have a
 #: neutral value: no emission, opaque, not discarded.
 REQUIRED_OUTPUTS = {
-    **{lighting_type: ("albedo", "normal", "smoothness", "reflectance") for lighting_type in ("standard", "skin", "eye", "hair", "cloth")},
+    **{lighting_type: ("albedo", "normal", "smoothness", "reflectance") for lighting_type in ("standard", "skin", "eye", "hair", "cloth", "clear_coat")},
     "glass": ("albedo", "normal", "smoothness", "reflectance", "specular_weight", "transmission"),
     "unlit": ("emission",),
 }
