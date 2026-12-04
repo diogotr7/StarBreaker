@@ -6,7 +6,7 @@ Two modes, each in its own Blender session:
         prepare <scene.json> <base.blend>
     blender -b --factory-startup --python blender_addon/tests/shader_graph_bench.py -- \
         bench <base.blend> <result.json> [--source translated|hand_port] [--parallax on|off] \
-        [--family <shader family>] [--save <out.blend>] [--samples 32,288] [--no-render]
+        [--family <shader family>] [--save <out.blend>] [--samples 32,288] [--no-render] [--device gpu|cpu]
 
 ``prepare`` imports the package one time and saves it with no materials and no node
 groups: the meshes, the lights and the objects only. Its result (``<base>.json``) has the
@@ -23,6 +23,7 @@ scene. One method for the shader translator's speed targets (plan section 3.8):
   setup. The lower of two runs each.
 - ``blend_mb`` / ``blend_compressed_mb``: the saved file, without and with compression.
   The material data is this size minus the size of the base file.
+- ``--device cpu``: Cycles on the CPU (when another program holds the GPU's memory).
 - ``--family F``: only the materials of shader family F use their translation; all others
   use the hand port. This gives the cost of one family.
 """
@@ -47,7 +48,7 @@ def parse_args() -> dict:
     if len(argv) < 3 or argv[0] not in ("prepare", "bench"):
         raise SystemExit(__doc__)
     opts = {"mode": argv[0], "input": argv[1], "output": argv[2], "source": "translated", "parallax": "on",
-            "family": None, "save": None, "samples": "32,288", "render": True}
+            "family": None, "save": None, "samples": "32,288", "render": True, "device": "gpu"}
     rest = iter(argv[3:])
     for flag in rest:
         if flag == "--no-render":
@@ -115,8 +116,8 @@ def render_seconds(scene: bpy.types.Scene, samples: int, pictures: Path) -> floa
     return min(render_once(scene, pictures / f"bench_{samples}_{run}.png") for run in range(2))
 
 
-def measure_render(scene: bpy.types.Scene, samples: str, pictures: Path) -> dict:
-    out = {"device": enable_gpu()}
+def measure_render(scene: bpy.types.Scene, samples: str, pictures: Path, device: str = "gpu") -> dict:
+    out = {"device": enable_gpu() if device == "gpu" else "CPU"}
     scene.render.engine = "CYCLES"
     scene.cycles.device = "GPU" if out["device"] != "CPU" else "CPU"
     scene.render.resolution_x, scene.render.resolution_y, scene.render.resolution_percentage = 1280, 720, 100
@@ -199,7 +200,7 @@ def bench(opts: dict) -> dict:
         result[key] = time.perf_counter() - start
     result["materials"] = built_materials()
     if opts["render"]:
-        result.update(measure_render(scene, opts["samples"], Path(opts["output"]).resolve().parent))
+        result.update(measure_render(scene, opts["samples"], Path(opts["output"]).resolve().parent, opts["device"]))
     if opts["save"]:
         result.update(save_sizes(Path(opts["save"])))
     return result
