@@ -600,8 +600,10 @@ has no other writer. `source.translator_version` is `tidy-11`.
     shader tests to read the decal colours of the palette is 1 for a
     material with the stencil `$TintPaletteDecal`, else 0;
   - a value of the view that is a constant in each graph (`view_constants`);
-  - a uniform that is a value of the mesh or the view at the shaded point
-    (`uniform_sources`). For `UIPlane`, the engine's matrix from the pixel
+  - a uniform or a pixel input that is a value of the mesh or the view at
+    the shaded point, or a constant (`uniform_sources`; a rule replaces the
+    source from the vertex stage, for example `LayerBlend_V2`'s `DECAL_TC`
+    is 0, see below). For `UIPlane`, the engine's matrix from the pixel
     position to the world gives the direction from the camera through the
     pixel; the table reads it at pixel 0, 0 (`view_constants`), where it is
     one row, and that row is the mesh attribute `position` (the vector from
@@ -1024,20 +1026,27 @@ has no other writer. `source.translator_version` is `tidy-11`.
   - A material that can write lighting model 8 (4, "lighting model 8 has no
     lighting type").
   - One material whose flags have no cached G-buffer shader.
-- **`LayerBlend_V2` materials with no graph** (18279 of 47440 in the LIVE
-  data of 4 Dec 2026, after the missing layer rule of WOR-923; before it
-  25681). The census gives the first reason of each material. Of the 13080
-  materials with a missing layer, 7402 have a graph now; most of the others
-  now show the next reason (`DECALS`, more than one lighting type). The
-  add-on's hand-made shader stays for these:
-  - Flag `DECALS` (9436). The decal stencil block (`stencilData`) has no
-    rules in the table.
-  - A material that mixes a cloth layer with standard layers (7551, "the
+- **`LayerBlend_V2` decals (flag `DECALS`).** The vertex shader decodes the
+  decal coordinates (`DECAL_TC`) from the 24 bits of the vertex colour, for
+  each vertex. The mesh attributes of this contract have no such value, and
+  a decode of the interpolated colour in the pixel graph is wrong inside a
+  triangle. So the table gives `DECAL_TC` the assumed value 0
+  (`uniform_sources`): no decal branch of the shader runs (stencil, POM
+  decal, diffuse decal), and the translator removes them. The hand-made
+  shader of this family has no decal either. A decal needs a new mesh
+  attribute that the exporter writes for each vertex
+  ([WOR-924](/WOR/issues/WOR-924), Tom's decision).
+- **`LayerBlend_V2` materials with no graph** (12067 of 47440 in the LIVE
+  data of 4 Dec 2026, after the missing layer rule of WOR-923 and the
+  `DECAL_TC` rule of WOR-927; before them 25681). The census gives the
+  first reason of each material. The add-on's hand-made shader stays for
+  these:
+  - A material that mixes a cloth layer with standard layers (10404, "the
     lighting models [0, 3, 4] have more than one lighting type"): the
     shader selects the model for each pixel, and a graph has one lighting
     type.
-  - A material that can write the clear coat lighting model (621), as for
-    `HardSurface`.
+  - A material that can write the clear coat lighting model (992, "lighting
+    model 5 has no lighting type"), as for `HardSurface`.
   - A layer with no value (411, "input without a value" for a word of
     `layerDefinition[k]`): no layer at all (382), a layer file that is not
     in the game data (about 22), only wear layers (5). See "Missing layers".

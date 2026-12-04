@@ -489,10 +489,13 @@ pub struct Table {
     /// material that does not name that virtual input.
     #[serde(default)]
     pub virtual_inputs: BTreeMap<String, VirtualInputRule>,
-    /// Leaf name of a uniform to the value of the mesh or the view that the
-    /// graph reads in its place (an input of the graph). For example, the
-    /// engine's matrix from the pixel position to the world, read at pixel
-    /// 0, 0, is the direction from the camera to the point.
+    /// Leaf name of a uniform or a pixel input to the source that the graph
+    /// reads in its place: a value of the mesh or the view (an input of the
+    /// graph), or a constant. A rule here replaces the source that the
+    /// vertex stage gives. For example, the engine's matrix from the pixel
+    /// position to the world, read at pixel 0, 0, is the direction from the
+    /// camera to the point; the `LayerBlend_V2` input `in.var.DECAL_TC.x`,
+    /// which the graph cannot decode, is the constant 0.
     #[serde(default)]
     pub uniform_sources: BTreeMap<String, UniformSource>,
     /// Float values of the instance in its first state, by leaf name or by
