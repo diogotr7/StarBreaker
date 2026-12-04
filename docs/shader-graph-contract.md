@@ -1072,6 +1072,26 @@ has no other writer. `source.translator_version` is `tidy-12`.
     map, 168).
   - No compiled G-buffer shader for the flags of the material (76).
   - A packed field of `stainParams` with no rule (1).
+- **Causes left after the final audit** (WOR-914, LIVE data of 4 Dec
+  2026). 158707 of 170591 submaterials have a graph (93.0 %); 11884 have
+  none. Tom stopped the audit at this point (WOR-931, option A): each
+  cause left gives less than 1.5 points, and the add-on's hand-made shader
+  renders each material that has no graph. The counts are the first reason
+  of each material.
+
+  | Cause | Materials | Reason not fixed |
+  |---|---|---|
+  | No vertex shader of a static mesh links to the pixel shader | 3452 | `Organic` `PLANET_DRIVEN_SHADING` (1721) and `HardSurface` `TERRAIN_BLENDING` (454): the vertex shader reads planet images that an export does not have. `Illum` (1172), `HumanSkin_V2` (81) and others (24): not investigated (stopped by option A) |
+  | A texture with no file: the slot is empty and the table has no `absent` value, or the file is not in the p4k | about 2300 | No value in the game data: the engine's default image for an empty slot is engine code, and a missing file has no data. `Illum` 1419, `GlassPBR` about 200, `LayerBlend_V2` 206, `HairPBR` 134, `MeshDecal` 105, `UIPlane` 106, `UIMesh` 90, others |
+  | Forward-only pass: the cache has only `HairPS` or `EyePS` for the flags | 1677 | A new pass translation for the family (as `IlluminationPS` on WOR-889). Not done (option A) |
+  | No compiled G-buffer shader for the flags | about 1330 | The cache has no shader for these flags, and a near shader differs by a flag that changes the code. `Illum` 1140, `HairPBR` 80, `LayerBlend_V2` 76, others |
+  | A layer with no value (no layer, or a layer file not in the p4k) | about 1040 | `LayerBlend_V2` 411, `HardSurface` 466, `Organic` 165. A missing file has no data; a rule for a missing `HardSurface` or `Organic` layer is Tom's decision ([WOR-924](/WOR/issues/WOR-924)) |
+  | Size of a height texture whose file is not in the p4k | 602 | No value: the file is missing (`Illum` 548, `Layer` 54) |
+  | Screen glow set at run time | 346 | `DisplayScreen`: see above (no value in the game data) |
+  | Reflectance of a blended decal | 201 | `MeshDecal`: no known form. Not investigated (option A) |
+  | Palette decal word with no value | 172 | `MeshDecal` (`PackedTintPaletteBuffer`): not investigated (option A) |
+  | `InterferenceAmount` with no value | 158 | `UIMesh`: a value of the material with no default in the game data |
+  | Small causes, each under 100 | about 600 | Fewer than 50 materials each, or not investigated (option A): `TexMod` matrix, `ExposureState`, instance values, screen derivative, proof failures and others |
 
 ## The translator's tidy pass
 
