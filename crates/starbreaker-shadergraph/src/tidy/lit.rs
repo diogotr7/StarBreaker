@@ -322,13 +322,6 @@ pub fn surface(
                         format!("{:?} <- [{}]", g.node(x).op, s.join(" "))
                     })
                     .collect();
-                fn ex(g: &Graph, n: NodeId, d: usize) -> String {
-                    let node = g.node(n);
-                    match &node.op { Op::Const(b) => return format!("{}", f32::from_bits(*b)), Op::Leaf(l) => return l.clone(), Op::Tex(r) => return format!("tex:{}", r.image), _ => {} }
-                    if d == 0 { return format!("n{n}"); }
-                    format!("{:?}({})", node.op, node.args.iter().map(|&a| ex(g, a, d - 1)).collect::<Vec<_>>().join(", "))
-                }
-                if std::env::var("SB_LIT_DEBUG").is_ok() { eprintln!("TERM {}\nCOEF {}", ex(g, term, 9), ex(g, k, 5)); }
                 return Err(format!(
                     "colour channel {c} reads the picture behind as {:?}, not as its channel {c} (operands: {})",
                     node.op,

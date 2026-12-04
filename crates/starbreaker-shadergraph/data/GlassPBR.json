@@ -574,6 +574,22 @@
     "CB_PER_VIEW_COMMON.g_RenderResolution.w": {
       "value": 0.000925925925925926,
       "assumed": "assumed: 1 / 1080, a full-HD picture. The shader uses the size of the picture only for the screen offset of the refraction read (aspectRatio in CalculateRefraction, transparentLib), and the graph keeps the light of that read, not where it reads."
+    },
+    "PER_INSTANCE.RenderToTextureSizeParams[1].x": {
+      "value": 1.0,
+      "assumed": "assumed: 1. The engine gives the second set of atlas values of the water target (RenderToTextureSizeSurfaceWaterParams, glassLib). The water target has one colour (see SurfaceParticleRTT_Water), so these values do not change the result; 1 keeps a division by them finite."
+    },
+    "PER_INSTANCE.RenderToTextureSizeParams[1].y": {
+      "value": 1.0,
+      "assumed": "assumed: 1. The engine gives the second set of atlas values of the water target (RenderToTextureSizeSurfaceWaterParams, glassLib). The water target has one colour (see SurfaceParticleRTT_Water), so these values do not change the result; 1 keeps a division by them finite."
+    },
+    "PER_INSTANCE.RenderToTextureSizeParams[1].z": {
+      "value": 1.0,
+      "assumed": "assumed: 1. The engine gives the second set of atlas values of the water target (RenderToTextureSizeSurfaceWaterParams, glassLib). The water target has one colour (see SurfaceParticleRTT_Water), so these values do not change the result; 1 keeps a division by them finite."
+    },
+    "PER_INSTANCE.RenderToTextureSizeParams[1].w": {
+      "value": 1.0,
+      "assumed": "assumed: 1. The engine gives the second set of atlas values of the water target (RenderToTextureSizeSurfaceWaterParams, glassLib). The water target has one colour (see SurfaceParticleRTT_Water), so these values do not change the result; 1 keeps a division by them finite."
     }
   },
   "material_textures": {
@@ -661,7 +677,16 @@
       }
     },
     "crackMask": {
-      "slot": "TexSlot10"
+      "slot": "TexSlot10",
+      "absent": {
+        "channels": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "assumed": "assumed: 0, no crack shape. The shader blends the crack layer by the green channel and refracts at the edges of the red channel of this mask (glassLib, %CRACKS); 0 in each channel gives a pane with no crack edges. The engine's texture for an empty slot is engine code, not game data."
+      }
     },
     "condensationNormalTexture": {
       "slot": "TexSlot15",
@@ -679,7 +704,16 @@
       "slot": "TexSlot9"
     },
     "dirtTexture": {
-      "slot": "TexSlot11"
+      "slot": "TexSlot11",
+      "absent": {
+        "channels": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "assumed": "assumed: 0, no dirt. The shader makes the dirt opacity from the alpha of this texture (saturate(dirtDiffuse.a * dirtAmt * 2), glassLib), so 0 adds no dirt layer. The engine's texture for an empty slot is engine code, not game data. The hand-made shader adds dirt only from a dirt texture."
+      }
     },
     "frostTexture": {
       "slot": "TexSlot11"
@@ -691,5 +725,8 @@
       "value": 1.0,
       "assumed": "assumed: 1, an opaque scene behind the glass. The shader takes the opacity of the dual-source blend from the alpha of its read of the picture behind (Reflectance_TransparencyBlend in GlassPBR: result.Opacity = backgroundColour.aaa). With 1 the read replaces what is behind, so the light that passes is the light of the read, once. With 0 the blend would add the picture behind a second time. Blender has no back buffer: its refraction gives the light behind."
     }
+  },
+  "engine_textures": {
+    "thinFilmTex": "Engine/EngineAssets/Textures/thinfilm.dds"
   }
 }
