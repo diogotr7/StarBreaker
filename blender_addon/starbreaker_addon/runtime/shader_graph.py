@@ -3,7 +3,7 @@
 A graph file carries one translated shader variant from the exporter to the
 add-on. The format is specified in ``docs/shader-graph-contract.md``; the Rust
 side is ``crates/starbreaker-shadergraph``. Both sides run the fixtures in
-``crates/starbreaker-shadergraph/tests/fixtures/contract_v5`` and must give the
+``crates/starbreaker-shadergraph/tests/fixtures/contract_v6`` and must give the
 same refusal code for the same defect.
 
 ``load_graph`` / ``parse_graph_text`` / ``parse_graph`` return a
@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-CONTRACT_VERSION = 5
+CONTRACT_VERSION = 6
 
 ERROR_CODES = (
     "unknown_version",
@@ -48,7 +48,7 @@ PALETTE_PARTS = {"diffuse": VECTOR, "specular": VECTOR, "gloss": FLOAT, "decal":
 SURFACE_OUTPUTS = {
     "albedo": VECTOR, "normal": VECTOR, "smoothness": FLOAT, "reflectance": VECTOR,
     "emission": VECTOR, "alpha": FLOAT, "discard": FLOAT, "cloth": FLOAT,
-    "specular_weight": VECTOR, "transmission": VECTOR,
+    "specular_weight": VECTOR, "transmission": VECTOR, "transmittance": FLOAT,
 }
 #: Optional fields of an input that each class must have (all others must be absent).
 _CLASS_FIELDS = {

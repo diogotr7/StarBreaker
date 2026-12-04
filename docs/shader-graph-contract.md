@@ -11,15 +11,16 @@ This document is the format. Version: **5**.
 |---|---|
 | Rust types, reader, validator | `crates/starbreaker-shadergraph` |
 | Add-on reader, validator (no `bpy`) | `blender_addon/starbreaker_addon/runtime/shader_graph.py` |
-| Fixtures that both sides run | `crates/starbreaker-shadergraph/tests/fixtures/contract_v5` |
+| Fixtures that both sides run | `crates/starbreaker-shadergraph/tests/fixtures/contract_v6` |
 
 Version 1 was the file format and its validation. Version 2 adds the
 operations `frem`, `exp` and `log`. Version 3 adds the palette part `decal`
 (see [Palette parts](#palette-parts)). Version 4 adds the surface output
 `cloth` (see [Surface outputs](#surface-outputs)). Version 5 adds the lighting
-type `glass` and the surface outputs `specular_weight` and `transmission`;
-nothing else is different. A reader of version 5 refuses a file of an earlier
-version (`unknown_version`). So an export made with version 4 or earlier needs
+type `glass` and the surface outputs `specular_weight` and `transmission`.
+Version 6 adds the surface output `transmittance`; nothing else is
+different. A reader of version 6 refuses a file of an earlier version
+(`unknown_version`). So an export made with version 5 or earlier needs
 a new export:
 until then the add-on uses its hand-made shader for each material. The exporter writes graphs with its shader graph option: the path of
 the files in an export, and the fields that connect a material to its graph,
@@ -273,6 +274,7 @@ value is necessary. Each value is a reference at the top level.
 | `cloth` | float | The cloth amount, 0 to 1: the value that the game's deferred pass reads for its cloth lighting model. A writer writes it only with `lighting_type` `cloth`. Since version 4. |
 | `specular_weight` | vector | The weight of the specular light, for each colour channel. Since version 5. |
 | `transmission` | vector | The light that passes through the surface, for each colour channel. Since version 5. |
+| `transmittance` | float | The transmittance of skin and teeth: the value that the game's G-buffer stores for its skin and teeth lighting models (`bufferC.z`, not the colour that the deferred pass makes of it), 0 for a pixel of another model. A graph whose value is always 0 has no `transmittance` output. Since version 6. |
 
 The values are the surface values before the shader packs them for its render
 targets.
@@ -365,7 +367,9 @@ valid graph. Code: `blender_addon/starbreaker_addon/runtime/shader_graph_plan.py
   `SB To Principled <type>`, and that goes into the Material Output. Each
   type has a group. `standard`, `skin`, `eye`, `hair` and `cloth` need
   `albedo`, `normal`, `smoothness` and `reflectance`. `skin` and `eye` add
-  random-walk subsurface. `cloth` adds sheen: its weight is the `cloth`
+  random-walk subsurface. Its scale is the hand-made skin shader's: the
+  constant scale times `1 + 4 * transmittance` (`transmittance` 0 if the
+  graph has none), so thin regions such as ears scatter further. `cloth` adds sheen: its weight is the `cloth`
   output (0 if the graph has none), its tint and roughness are Blender's
   defaults. The game's cloth model has its own specular term for the fibres
   (`SpecularCloth` in the shader include `clothLib`); sheen is the nearest
@@ -815,10 +819,12 @@ Code: `crates/starbreaker-shadergraph/src/tidy`.
   has the node counts and the result. That report is the survey of the tidy
   pass on the user's own shaders.
 
-## Not in version 5
+## Not in version 6
 
-- A subsurface output. Its form is not known before the skin shaders are
-  translated.
+- The colour of the light through thin skin (`exp((1 - saturate(4 *
+  transmittance)) * (-8, -40, -64))` in the game's deferred pass). Blender's
+  subsurface has no input for it; `transmittance` widens the subsurface
+  distance instead.
 - Three-dimensional textures, and a texture that does not repeat. The exporter
   writes operations that give the same result (see "The exporter's writer").
 - The source of a `view` input other than `view_distance`, `view_depth`,
