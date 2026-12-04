@@ -625,6 +625,49 @@ class MaterialTreeTests(TranslatedCase):
         self.assertIs(bpy.data.node_groups.get("SB Synthetic op-add"), tree)
         self.assertEqual((len(tree.nodes), tree[graph_emit.PROP_EMITTER_VERSION]), (count, graph_emit.EMITTER_VERSION))
 
+    @staticmethod
+    def group_parts(prefix: str) -> dict[str, tuple[list, list[str]]]:
+        """Group name after the prefix -> (interface, sorted node types)."""
+        return {
+            tree.name[len(prefix) + 1:]: (
+                [(i.in_out, i.name, i.socket_type) for i in tree.interface.items_tree],
+                sorted(n.bl_idname for n in tree.nodes),
+            )
+            for tree in bpy.data.node_groups
+            if tree.name.startswith(prefix + " ")
+        }
+
+    def test_a_group_with_the_sockets_of_another_group_is_a_copy_of_its_interface(self) -> None:
+        # In Blender each new interface socket updates the users of the group in the whole file
+        # (about 1 ms in a ship). A ship has about 4 times more new groups than socket lists.
+        importer = Importer(self.root)
+        other = samples.parallax(2)
+        other["variant_key"] = "parallax-other"
+        self.build(importer, self.record(samples.parallax(2), {"Tiling": 2.0, "Depth": 0.3}), "first", self.palette)
+        calls = fake_nodes.Interface.new_socket_calls
+        _, built = self.build(importer, self.record(other, {"Tiling": 2.0, "Depth": 0.3}), "second", self.palette)
+        self.assertTrue(built)
+        self.assertEqual(fake_nodes.Interface.new_socket_calls, calls)
+        # The same sockets and the same nodes: the nodes of the copied group are not kept.
+        first, second = self.group_parts("SB Synthetic parallax"), self.group_parts("SB Synthetic parallax-other")
+        self.assertEqual(sorted(second), ["Step", "[1/4]", "[2/4]", "[3/4]", "[4/4]"])
+        self.assertEqual(second, {name: first[name] for name in second})
+        for name in second:
+            self.assertEqual(bpy.data.node_groups.get(f"SB Synthetic parallax-other {name}")[graph_emit.PROP_VARIANT_KEY], "parallax-other")
+        self.assertFalse([tree.name for tree in bpy.data.node_groups if ".0" in tree.name])
+
+    def test_a_group_is_not_copied_from_a_group_with_other_sockets(self) -> None:
+        importer = Importer(self.root)
+        self.build(importer, self.record(samples.one_op("add"), samples.OP_VALUES), "first")
+        bpy.data.node_groups.get("SB Synthetic op-add").interface.items_tree[0].name = "Changed by the user"
+        other = samples.one_op("add")
+        other["variant_key"] = "op-add-other"
+        calls = fake_nodes.Interface.new_socket_calls
+        self.build(importer, self.record(other, samples.OP_VALUES), "second")
+        self.assertGreater(fake_nodes.Interface.new_socket_calls, calls)
+        names = [i.name for i in bpy.data.node_groups.get("SB Synthetic op-add-o").interface.items_tree]
+        self.assertNotIn("Changed by the user", names)
+
 
 class RenderTargetTests(TranslatedCase):
     def test_the_render_target_is_the_ui_image_of_the_object(self) -> None:

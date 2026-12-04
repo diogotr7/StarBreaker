@@ -29,6 +29,12 @@ prefer a one-liner or a compact code block over prose.
   real export. It runs only when `STARBREAKER_SHADER_GRAPH_EXPORT` names the root of an export made
   with `--shader-graphs` (game data: never in the repository). `translated_export_probe.py` takes
   variant keys after the result path, to run a part of the graphs.
+- Node tree build cost (Blender 5.3, measured in WOR-828): each `interface.new_socket`, `node_groups.new`
+  and `ID.copy` updates the whole file (about 1 ms in a ship). Each `links.new`, `nodes.new` and node
+  property set updates the whole tree (cost grows with its node count). `verify_limits=False` does not
+  help, and a link to the empty socket of a Group Input does not make an interface socket from Python.
+  `graph_emit` copies a group with the same interface instead of making its sockets again. A node group
+  with 0 users is not saved.
 - Never key a cache by `id(record)` unless the cache keeps the record: a freed record gives its
   id to a new one (a translated material was built from another material's graph).
 - `Mesh.materials.clear()` also deletes the face attribute `material_index` (all faces fall to
