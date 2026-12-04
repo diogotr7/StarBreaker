@@ -314,6 +314,29 @@ fn a_vertex_shader_feeds_a_pixel_shader_compiled_from_the_same_material_flags() 
 }
 
 #[test]
+fn a_vertex_shader_feeds_a_material_with_a_flag_that_it_tests_only_under_another_flag() {
+    // The vertex source tests flag 2 only inside `#if` of flag 1 (as the
+    // Organic vertex shader tests its height blend only for displacement).
+    // So no vertex shader has flag 2 without flag 1, and a material with
+    // flags 2 and 4 has the vertex shader of flag 4 only.
+    let vertex = |gl| {
+        let mut p = perm("DemoZPassVS", gl, Some(0), None);
+        p.stage = Stage::Vertex;
+        p
+    };
+    let shaders = [vertex(0), vertex(0b100), vertex(0b011), vertex(0b111)];
+    let flags = VertexFlags::new(shaders.iter());
+    let feeds = |p: &Permutation, gl| flags.feeds(p, gl, 0, 0);
+    assert!(feeds(&shaders[1], 0b110));
+    assert!(!feeds(&shaders[0], 0b110));
+    assert!(!feeds(&shaders[2], 0b110));
+    // With flag 1 the vertex shader has flag 2 too.
+    assert!(feeds(&shaders[3], 0b111));
+    assert!(!feeds(&shaders[1], 0b111));
+    assert!(feeds(&shaders[2], 0b011));
+}
+
+#[test]
 fn a_family_with_no_flag_file_and_no_flag_in_its_cache_has_the_empty_mask() {
     let flags = ["%DETAIL_MAPPING".to_owned(), "%VERTCOLORS".to_owned()];
     // No shader of the family has a generation flag: the source tests none,

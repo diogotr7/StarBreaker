@@ -35,7 +35,7 @@ use super::values::ParamDefaults;
 /// `starbreaker_shadergraph::vertex::{classify, bind}`, the pixel sources of
 /// the binding table) gets a new number, so that old index entries are not
 /// used again.
-pub(crate) const SELECT_VERSION: u32 = 1;
+pub(crate) const SELECT_VERSION: u32 = 2;
 
 /// The pixel shader of `entry` whose generation flags are nearest to `want`:
 /// fewest wanted flags missing, then fewest flags that are not wanted. Then
@@ -177,12 +177,16 @@ struct VertexShaders {
 /// The flags that the vertex shaders of a family test. The engine compiles
 /// the vertex and the pixel shader of a material from the same flags, and
 /// the compiler keeps in each the flags that its source tests. A source can
-/// test a flag only inside the `#if` of another flag, so the runtime flags
+/// test a flag only inside the `#if` of another flag. So the runtime flags
 /// that a vertex shader tests are those of the shaders with its entry point
 /// and its generation flags, not those of all shaders of its entry point.
+/// And the generation flags of the vertex shader of a material are not the
+/// material's flags that some shader of the entry point has: the Organic
+/// vertex source tests `%HEIGHT_BLEND` only for `%DISPLACEMENT_MAPPING`, so
+/// no vertex shader has the height blend alone ([`VertexFlags::feeds`]).
 pub(crate) struct VertexFlags {
-    /// For each entry point: the generation flags of its shaders.
-    entry_gl: HashMap<String, u64>,
+    /// For each entry point: the generation flags of each of its shaders.
+    entry_gl: HashMap<String, BTreeSet<u64>>,
     /// For each entry point and generation flags: the runtime flags.
     group_rt: HashMap<(String, u64), u64>,
 }
@@ -192,7 +196,7 @@ impl VertexFlags {
         let mut flags = VertexFlags { entry_gl: HashMap::new(), group_rt: HashMap::new() };
         for perm in shaders {
             let gl = perm.masks.gl.unwrap_or(0);
-            *flags.entry_gl.entry(perm.entry.clone()).or_default() |= gl;
+            flags.entry_gl.entry(perm.entry.clone()).or_default().insert(gl);
             *flags.group_rt.entry((perm.entry.clone(), gl)).or_default() |= perm.masks.rt.unwrap_or(0);
         }
         flags
@@ -201,11 +205,22 @@ impl VertexFlags {
     /// True if the vertex shader `perm` is the one of a material with the
     /// generation flags `gl` and a pixel shader with the runtime flags `rt`.
     /// `pixel_known`: the runtime flags of the pixel shaders of the family.
+    ///
+    /// Its generation flags are a largest set of flags of the material that a
+    /// shader of its entry point has: each other such set has a flag that it
+    /// does not have, or is a part of it. If the source tests each flag of the
+    /// material, that is the one set of all of them. If it tests a flag only
+    /// when another flag is off, two sets can be largest; then the pixel
+    /// inputs are of the vertex shaders of both, and they must agree.
     pub(crate) fn feeds(&self, perm: &Permutation, gl: u64, rt: u64, pixel_known: u64) -> bool {
-        let tested = self.entry_gl.get(&perm.entry).copied().unwrap_or(0);
         let own = perm.masks.gl.unwrap_or(0);
+        let largest = own & !gl == 0
+            && self
+                .entry_gl
+                .get(&perm.entry)
+                .is_none_or(|all| !all.iter().any(|&other| other & !gl == 0 && other & own == own && other != own));
         let known = self.group_rt.get(&(perm.entry.clone(), own)).copied().unwrap_or(0);
-        own == gl & tested && same_runtime_flags(perm.masks.rt.unwrap_or(0), known, rt, pixel_known)
+        largest && same_runtime_flags(perm.masks.rt.unwrap_or(0), known, rt, pixel_known)
     }
 }
 
