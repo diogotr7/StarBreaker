@@ -228,10 +228,11 @@ it writes no graph for that variant.
 
 Blender semantics, where the shader's result is not a finite number:
 
-- Five node results are 0 where IEEE arithmetic gives "not a number" or an
+- Six node results are 0 where IEEE arithmetic gives "not a number" or an
   infinity: `div(x, 0)` (also `div(0, 0)`), `sqrt` of a negative, `pow`
   of a negative base with an exponent that is not an integer, `frem(x, 0)`,
-  and `log` of 0 or of a negative. The compiled
+  `log` of 0 or of a negative, and each component of `vdiv` with a zero
+  divisor. The compiled
   shader gives "not a number" or an infinity there. The graph has the result
   of the node, not of the shader.
 - The translator can thus write `0 / x` as the constant 0, and `0 * x` as the
@@ -934,7 +935,9 @@ has no other writer. `source.translator_version` is `tidy-13`.
   - A missing `WearLayerN`: a copy of `BaseLayerN`. Exact at the instance
     wear 0 (the wear weight is then 0, `CalcBlendAlpha`). At a higher wear the
     worn part shows the base layer without the paint wear and hue effects
-    of the base branch; the hand-made shader shows no wear.
+    of the base branch. If `WearLayer4` is missing, the hand-made shader
+    shows no wear. If only `WearLayer1`–`WearLayer3` is missing, it keeps
+    the wear blend but gives that missing layer weight 0.
   - No layer at all, or a layer whose file is not in the game data: no
     value, no graph.
   `HardSurface` and `Organic` have no such rule: the hand-made shader gives
@@ -1179,8 +1182,11 @@ has no other writer. `source.translator_version` is `tidy-13`.
   (94.8 %). After the transparent pass fallback (WOR-964): 161733 of
   170591 (94.8 %). Tom stopped the audit at this point (WOR-931, option A): each
   cause left gives less than 1.5 points, and the add-on's hand-made shader
-  renders each material that has no graph. The counts are the first reason
-  of each material.
+  renders each material that has no graph. This is a historical stop report,
+  not one census snapshot: the cause estimates mix the first audit census
+  with later family recounts and need not add to 11884. Each census counts
+  only the first reason of each material. The later retirement inventory in
+  `docs/retirement/` is the source for exact non-planet totals.
 
   | Cause | Materials | Reason not fixed |
   |---|---|---|
@@ -1205,12 +1211,12 @@ has no other writer. `source.translator_version` is `tidy-13`.
   it`; for a layer `the material has no layer <name>`, `the layer <name> has
   no file`, `the layer file <file> is not in the game data`, `the layer file
   <file> is not read`, `the layer material <file> has no value for it`.
-  - Missing data (broken source data, no fix): 722 materials name a
-    texture file that is not in the game data (first reason: 626 in the
-    texture bucket, 96 in the height size bucket), and 258 materials a
-    layer file. No file was found but not read (no resolver or exporter
-    fault). The 718 below are distinct texture paths, not materials: of
-    the 718 texture paths checked, 660
+  - Missing data (broken source data, no fix): 722 material refusals name a
+    texture file absent from the game data: 626 texture-input refusals in
+    the table above plus 96 height-size refusals. Another 258 material
+    refusals name a missing layer file. These are material counts, not a
+    count of distinct paths. No file was found but not read (no resolver or
+    exporter fault). In the separate check of 718 texture paths, 660
     have no file of that name in the p4k, and 58 have a file of that name
     only in another folder (the asset moved; the engine looks up the path
     that the material names). Of the 258 layer files, 49 are only in

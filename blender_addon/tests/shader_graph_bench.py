@@ -85,9 +85,9 @@ def make_paths_relative(folder: Path) -> None:
 def save_sizes(path: Path) -> dict:
     make_paths_relative(path.resolve().parent)
     bpy.context.preferences.filepaths.save_version = 0
-    bpy.ops.wm.save_as_mainfile(filepath=str(path), compress=False, copy=True)
+    bpy.ops.wm.save_as_mainfile(filepath=str(path), compress=False, copy=True, relative_remap=False)
     plain = path.stat().st_size / 1e6
-    bpy.ops.wm.save_as_mainfile(filepath=str(path), compress=True, copy=True)
+    bpy.ops.wm.save_as_mainfile(filepath=str(path), compress=True, copy=True, relative_remap=False)
     return {"blend_mb": plain, "blend_compressed_mb": path.stat().st_size / 1e6}
 
 

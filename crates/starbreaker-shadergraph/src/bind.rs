@@ -185,8 +185,8 @@ impl Binder<'_> {
                 return self.value(blank(CAMERA_RIGHT, InputClass::View), Some(*axis));
             }
             None if name == front_facing => Some((MeshAttribute::FrontFacing, 0)),
-            None if parse_mesh_leaf(name).is_some() => parse_mesh_leaf(name),
             None if name == crate::reads::VIEW_DITHER => return self.value(blank(name, InputClass::View), None),
+            None => parse_mesh_leaf(name),
             _ => None,
         };
         if let Some((attribute, component)) = source {

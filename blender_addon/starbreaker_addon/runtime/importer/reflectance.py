@@ -10,7 +10,7 @@ so a level of 0.5 gives the F0 of the IOR. The hand port keeps the IOR at
 :data:`SURFACE_IOR` (Blender's default, F0 0.04 at level 0.5) and divides the
 game F0 by ``2 * ((IOR - 1) / (IOR + 1))^2`` = 0.08.
 
-:func:`link_reflectance` makes that link. ``skin.py`` does the same division.
+:func:`link_reflectance` makes that link for the surface and skin builders.
 """
 
 from __future__ import annotations

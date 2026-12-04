@@ -160,6 +160,7 @@ PROP_TRANSLATED_VARIANT = "starbreaker_translated_variant"
 # On an image: it belongs to the translated shaders, which read the stored values
 # (alpha mode ``CHANNEL_PACKED``). The hand-made builders never use such an image.
 PROP_IMAGE_STORED_VALUES = "starbreaker_stored_values"
+PROP_IMAGE_PACKED_ALPHA = "starbreaker_image_packed_alpha"
 STORED_VALUES_IMAGE_SUFFIX = " (stored)"
 # On a package root: JSON report of the last material build (see ``translation_report``).
 PROP_TRANSLATION_REPORT = "starbreaker_translation_report"

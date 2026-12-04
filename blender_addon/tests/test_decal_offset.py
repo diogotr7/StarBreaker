@@ -4663,6 +4663,35 @@ class StoredValueImageTests(unittest.TestCase):
         self.assertIs(load(self.PATH, is_color=True), hand)
         self.assertEqual(len(self.images), 2)
 
+    def test_packed_alpha_character_images_do_not_change_other_consumers(self) -> None:
+        load = self.importer._load_image_for_color_space
+        hand = load(self.PATH, is_color=True)
+        hand.alpha_mode = "PREMUL"
+        packed = load(self.PATH, is_color=True, channel_packed=True)
+        stored = load(self.PATH, is_color=True, stored_values=True)
+        self.assertIsNot(packed, hand)
+        self.assertIsNot(packed, stored)
+        self.assertEqual((hand.alpha_mode, packed.alpha_mode), ("PREMUL", "CHANNEL_PACKED"))
+        self.assertIs(load(self.PATH, is_color=True, channel_packed=True), packed)
+        self.images.remove(hand)
+        shared = self.importer._load_shared_image(self.PATH, is_color=True)
+        self.assertIsNot(shared, packed)
+        self.assertIsNot(shared, stored)
+        self.assertEqual(shared.alpha_mode, "STRAIGHT")
+
+    def test_an_older_character_tree_with_shared_packed_alpha_needs_a_rebuild(self) -> None:
+        image = self.images.load(self.PATH)
+        image.alpha_mode = "CHANNEL_PACKED"
+        material = types.SimpleNamespace(node_tree=types.SimpleNamespace(nodes=[types.SimpleNamespace(image=image)]))
+        skin = types.SimpleNamespace(shader_family="HumanSkin_V2")
+        check = self.importer._character_images_need_alpha_refresh
+        self.assertTrue(check(material, skin))
+        packed = self.importer._load_image_for_color_space(self.PATH, is_color=True, channel_packed=True)
+        material.node_tree.nodes[0].image = packed
+        self.assertFalse(check(material, skin))
+        material.node_tree.nodes[0].image = self.importer._load_image_for_color_space(self.PATH, is_color=True, stored_values=True)
+        self.assertFalse(check(material, skin))
+
     def test_hand_made_builders_do_not_take_a_stored_value_image(self) -> None:
         stored = self.importer._load_image_for_color_space(self.PATH, is_color=True, stored_values=True)
         hand = self.importer._load_image_for_color_space(self.PATH, is_color=True)

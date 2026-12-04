@@ -744,6 +744,7 @@ class BuildersMixin:
                 self._build_principled_material(material, submaterial, palette, plan)
 
         if not translated:  # the translated builder arranges its own tree
+            material.pop(PROP_TRANSLATED_VARIANT, None)
             self._apply_material_node_layout(material)
         self._sweep_unreachable_nodes(material)
         self._report_missing_palette_finish(material, palette)
@@ -4259,6 +4260,7 @@ class BuildersMixin:
                 )
             )
         ):
+            self._report_missing_palette_finish(clone, palette)
             return clone
         if (
             clone is not None
@@ -4457,7 +4459,10 @@ class BuildersMixin:
                 or (
                     not use_host_overlay
                     and self._control_only_pom_host_color_is_linked(clone)
-                    and self._mesh_decal_pom_required_texture_inputs_are_linked(clone)
+                    and (
+                        base_material.get(PROP_MATERIAL_SOURCE) == MATERIAL_BUILT_TRANSLATED
+                        or self._mesh_decal_pom_required_texture_inputs_are_linked(clone)
+                    )
                 )
             )
         ):
@@ -4744,6 +4749,12 @@ class BuildersMixin:
 
     @classmethod
     def _control_only_pom_host_color_is_linked(cls, material: bpy.types.Material) -> bool:
+        if material.get(PROP_MATERIAL_SOURCE) == MATERIAL_BUILT_TRANSLATED:
+            tree = material.node_tree
+            tint = tree.nodes.get(cls.TRANSLATED_RELIEF_POM_TINT)
+            if tint is None or not tint.inputs[2].links:
+                return False
+            return any(link.from_socket == tint.outputs[0] for link in tree.links)
         relief_group = cls._control_only_pom_relief_group_node(material)
         if relief_group is not None:
             base_color = relief_group.inputs.get("Base Color")

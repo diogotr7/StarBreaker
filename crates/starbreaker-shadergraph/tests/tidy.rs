@@ -887,6 +887,16 @@ fn an_opaque_forward_pass_hides_all_that_is_behind_it() {
 }
 
 #[test]
+fn a_one_src_alpha_pass_keeps_emission_and_hides_by_one_minus_alpha() {
+    let mut g = Graph::new();
+    let roots = [0.2, 0.3, 0.4, 0.75].map(|v| g.float(v));
+    let discard = g.boolean(false);
+    let s = unlit(&mut g, Blend::OneSrcAlpha, &[roots[0], roots[1], roots[2], roots[3], discard]).unwrap();
+    assert_eq!(s.emission, Some([roots[0], roots[1], roots[2]]));
+    assert_eq!(s.alpha.and_then(|n| g.const_bits(n)), Some(0.25f32.to_bits()));
+}
+
+#[test]
 fn a_dual_source_blend_hides_with_its_second_target_if_each_channel_is_equal() {
     let mut g = Graph::new();
     let roots = forward_roots(&mut g, true, ["hide", "hide", "hide", "unused"]);

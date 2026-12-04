@@ -943,6 +943,10 @@ of a material or binds its pixel inputs. A change to that code gets a new
 `SELECT_VERSION` (`crates/starbreaker-3d/src/shader_graph/select.rs`), which
 is one of the versions in the hash.
 
+Index format 4 invalidates older stored results once. Engine texture paths
+now keep one `Data/` root, including source paths that already start there,
+and image-size refusals distinguish an existing input from a missing slot.
+
 The exporter makes the graphs of the materials of one sidecar that are not
 in the index on all cores (the `--threads` setting). The files and the
 records are the same as on one thread.

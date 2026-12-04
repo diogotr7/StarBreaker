@@ -1242,3 +1242,57 @@ fn the_texture_rules_of_the_flag_file_set_and_clear_flags() {
     // A normal map: NORMAL_MAP is set and POM stays.
     assert_eq!(engine_flags(flags(&["POM"]), &rules, &textures, slot, with(&["TexSlot2"])), flags(&["POM", "NORMAL_MAP"]));
 }
+
+#[test]
+fn engine_images_have_one_data_root_and_keep_engine_paths() {
+    assert_eq!(super::engine_output_path("Data/Textures/synthetic.dds", false), "Data/Textures/synthetic.png");
+    assert_eq!(super::engine_output_path("data\\Textures\\synthetic.dds", true), "Data/Textures/synthetic_atlas.png");
+    assert_eq!(super::engine_output_path("Engine/Textures/synthetic.dds", false), "Data/Engine/Textures/synthetic.png");
+}
+
+#[test]
+fn an_image_with_an_input_but_no_size_is_not_an_absent_slot() {
+    let table = Table::parse(include_str!("../../../starbreaker-shadergraph/data/Cloth.json")).unwrap();
+    // A virtual input is bound but has no static image size.
+    let record = serde_json::json!({"texture_slots": [{"slot": "TexSlot1", "source_path": "$RenderToTexture"}]});
+    let textures = super::textures::material_textures(&table, &record, &mut |_| unreachable!());
+    assert!(textures.inputs.contains_key("diffuseMap"));
+    let reason = super::with_size_reason("input without a value: size(diffuseMap).x".into(), &textures);
+    assert!(reason.contains("has an input but no image size"), "{reason}");
+    let empty = super::MaterialTextures::default();
+    assert!(super::with_size_reason("input without a value: size(diffuseMap).x".into(), &empty).contains("no slot"));
+}
+
+#[test]
+fn a_failed_material_load_keeps_the_path_and_parse_reason() {
+    let (p4k, dir) = game_and_root("material-reason", b"not a material");
+    let missing = crate::pipeline::load_mtl_with_reason(&p4k, "Data/missing.mtl").err().unwrap();
+    assert!(missing.contains("Data/missing.mtl") && missing.contains("not in the game data"));
+    let path = r"Engine\ShaderCache_Vulkan.pak";
+    let malformed = crate::pipeline::load_mtl_with_reason(&p4k, path).err().unwrap();
+    assert!(malformed.starts_with(path) && malformed.len() > path.len() + 2);
+    assert!(crate::pipeline::try_load_mtl(&p4k, path).is_none());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn an_always_discarding_forward_shader_needs_no_colour_target() {
+    use starbreaker_shadergraph::binding::Blend;
+    // Synthetic SPIR-V: Shader capability, Fragment main with OriginUpperLeft,
+    // void function containing one label and OpKill. No output variables.
+    let words = [
+        0x07230203u32, 0x00010000, 0, 5, 0,
+        0x00020011, 1, 0x0003000e, 0, 1,
+        0x0005000f, 4, 3, 0x6e69616d, 0, 0x00030010, 3, 7,
+        0x00020013, 1, 0x00030021, 2, 1,
+        0x00050036, 1, 3, 0, 2, 0x000200f8, 4, 0x000100fc, 0x00010038,
+    ];
+    let spirv: Vec<u8> = words.into_iter().flat_map(u32::to_le_bytes).collect();
+    for blend in [Blend::Alpha, Blend::DualSource] {
+        let translated = super::translate_spirv(&spirv, Some(blend), None).unwrap();
+        let (discard, colour) = translated.roots.split_last().unwrap();
+        assert_eq!(translated.graph.const_bits(*discard), Some(1));
+        assert_eq!(colour.len(), if blend == Blend::DualSource { 8 } else { 4 });
+        assert!(colour.iter().all(|&n| translated.graph.const_bits(n) == Some(0.0f32.to_bits())));
+    }
+}
