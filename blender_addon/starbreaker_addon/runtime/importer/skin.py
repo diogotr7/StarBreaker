@@ -40,6 +40,7 @@ from ..node_utils import _input_socket, _output_socket
 from ..record_utils import _submaterial_texture_reference
 from ..skin_utils import LUMINANCE, HumanSkinParams, human_skin_params, tone_constants
 from .node_math import NodeMath, Operand, Socket
+from .reflectance import link_reflectance
 from ...manifest import MaterialSidecar, SubmaterialRecord
 
 # CalculateSkinBlemishes melanin endpoints and luminance range.
@@ -85,13 +86,11 @@ class SkinMixin:
             interpolation: str = "Linear",
             extension: str = "REPEAT",
         ) -> Any:
-            node = self._image_node(nodes, path, x=-1200, y=0, is_color=color)
+            node = self._image_node(nodes, path, x=-1200, y=0, is_color=color, alpha_mode=None if color else "CHANNEL_PACKED")
             if node is None:
                 return None
             node.interpolation = interpolation
             node.extension = extension
-            if node.image is not None and not color:
-                node.image.alpha_mode = "CHANNEL_PACKED"
             links.new(vector if vector is not None else uv_node.outputs[0], node.inputs[0])
             return node
 
@@ -189,9 +188,8 @@ class SkinMixin:
         else:
             links.new(albedo, base_color)
         links.new(g.math("SUBTRACT", 1.0, smoothness, clamp=True), _input_socket(principled, "Roughness"))
-        _input_socket(principled, "IOR").default_value = 1.5
         f0 = g.vec("DOT_PRODUCT", reflectance, LUMINANCE)
-        links.new(g.math("DIVIDE", f0, 0.08), _input_socket(principled, "Specular IOR Level", "Specular"))
+        link_reflectance(nodes, links, principled, f0)
 
         nz = g.math(
             "SQRT",

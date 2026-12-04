@@ -23,6 +23,10 @@ prefer a one-liner or a compact code block over prose.
   `test_translated_glass.py` also runs one (`translated_glass_blender_probe.py`). A snap Blender has
   its own `/tmp`: set `TMPDIR` to a folder under your home, or the probe finds no file.
 - A probe that renders from `--factory-startup` must delete the default cube first: it hides the object.
+- If Cycles drops images or the linker fails with a very large file-descriptor limit,
+  lower `ulimit -n` in the probe shell (WOR-683); check image-load errors before trusting a render.
+- Hair and skin packed-alpha images need a separate datablock from shared decal images;
+  request `alpha_mode="CHANNEL_PACKED"` from `_image_node`, never mutate a shared image's alpha mode.
 - A test that reads a node value from a tiny Cycles render must set `scene.cycles.use_denoising = False`
   and fill the view with the plane: the denoiser changes the values of a flat 4x4 image.
 - `tests/test_translated_export.py` does the check of `test_translated_blender.py` with the graphs of a
@@ -55,17 +59,17 @@ prefer a one-liner or a compact code block over prose.
 
 ## Target Blender
 
-- **Latest LTS** and **latest release** — currently Blender 5.1.x.
+- **Latest LTS** and **latest release**. Record the versions used for each release check.
   Cycles is the priority renderer; EEVEE parity should be considered
   where it's cheap, but do not compromise Cycles output for it.
-- Python 3.13 (bundled with Blender 5.1).
+- Use the Python bundled with the Blender version under test.
 - The addon is a legacy `bl_info` addon (not a Blender extension — there
   is no `blender_manifest.toml`). It installs into the user addons folder:
   - Windows: `%APPDATA%\Blender Foundation\Blender\5.1\scripts\addons\starbreaker_addon\`
   - Linux: `~/.config/blender/5.1/scripts/addons/starbreaker_addon/`
   - macOS: `~/Library/Application Support/Blender/5.1/scripts/addons/starbreaker_addon/`
 
-  Point-version bumps (5.2, 5.3, …) change the path; update the deploy
+  The 5.1 paths above are examples. Point-version bumps change the path; update the deploy
   commands below if the user moves to a newer Blender.
 
 ## Repository Layout

@@ -166,9 +166,8 @@ pub struct ShaderGraphs {
     /// Each compiled shader translated, by the hash of its SPIR-V, the blend
     /// of its pass (the blend decides which targets are roots) and, for a lit
     /// pass, its pixel inputs (the role rules name mesh attributes): the
-    /// address of the binding, which [`ShaderGraphs::mesh`] keeps for the
-    /// whole export.
-    translated: HashMap<(String, Option<Blend>, Option<usize>), Arc<Result<Translated, String>>>,
+    /// mesh binding's key (shader hash and material generation flags).
+    translated: HashMap<(String, Option<Blend>, Option<(String, u64)>), Arc<Result<Translated, String>>>,
     index: Index,
     report: Report,
     /// The number of worker threads (the export's `threads`: 0 for all
@@ -465,10 +464,9 @@ impl Shared {
             let bytes = p4k.read(entry).map_err(|e| format!("{path}: {e}"))?;
             let header = DdsFile::headers_only(&bytes).map_err(|e| format!("{path}: {e}"))?;
             let encoding = if header.is_srgb() { Encoding::Srgb } else { Encoding::Linear };
-            let stem = path.rsplit_once('.').map_or(path, |(stem, _)| stem);
             if { header.header.depth } > 1 {
                 let atlas = volume_atlas(&bytes).map_err(|e| format!("{path}: {e}"))?;
-                let out = format!("Data/{stem}_atlas.png");
+                let out = engine_output_path(path, true);
                 let image = png(atlas.width * atlas.depth, atlas.height, atlas.rgba)?;
                 let out = crate::decomposed::insert_binary_file(&mut files.lock().unwrap(), out, image);
                 let size = [atlas.width, atlas.height];
@@ -478,7 +476,7 @@ impl Shared {
             let dds = DdsFile::from_split(&bytes, &reader).map_err(|e| format!("{path}: {e}"))?;
             let (width, height) = dds.dimensions(0);
             let image = png(width, height, dds.decode_rgba(0).map_err(|e| format!("{path}: {e}"))?)?;
-            let out = crate::decomposed::insert_binary_file(&mut files.lock().unwrap(), format!("Data/{stem}.png"), image);
+            let out = crate::decomposed::insert_binary_file(&mut files.lock().unwrap(), engine_output_path(path, false), image);
             Ok(EngineTexture { path: out, encoding, size: [width, height], depth: None })
         };
         let result = export();
@@ -707,7 +705,22 @@ impl Shared {
 /// Why the texture `image` has no input: the reason of the slot, or no slot
 /// rule in the binding table.
 fn no_file_reason<'a>(textures: &'a MaterialTextures, image: &str) -> &'a str {
-    textures.missing.get(image).map_or("the binding table has no slot for it", String::as_str)
+    if let Some(reason) = textures.missing.get(image) {
+        reason
+    } else if textures.inputs.contains_key(image) {
+        "the texture has an input but no image size"
+    } else {
+        "the binding table has no slot for it"
+    }
+}
+
+/// The image path in the export root, for a regular texture or a volume atlas.
+fn engine_output_path(path: &str, atlas: bool) -> String {
+    let path = path.replace('\\', "/");
+    let path = path.split_once('/').filter(|(root, _)| root.eq_ignore_ascii_case("Data")).map_or(path.as_str(), |(_, rest)| rest);
+    let stem = path.rsplit_once('.').map_or(path, |(stem, _)| stem);
+    let suffix = if atlas { "_atlas" } else { "" };
+    format!("Data/{stem}{suffix}.png")
 }
 
 /// The refusal `reason` with the reason of the texture if it is the size of a
@@ -858,7 +871,7 @@ impl ShaderGraphs {
         let lit = self.shared.tables[table].lit.as_ref().filter(|rule| blend.is_some() && rule.lights(&flags));
         let translated = self
             .translated
-            .entry((compiled.hash.clone(), blend, lit.map(|_| Arc::as_ptr(&mesh) as usize)))
+            .entry((compiled.hash.clone(), blend, lit.map(|_| (compiled.hash.clone(), compiled.gl))))
             .or_insert_with(|| Arc::new(translate_spirv(&compiled.spirv, blend, lit.map(|rule| (rule, mesh.as_ref())))))
             .clone();
         Ok(Prepared { table, compiled, blend, mesh, translated })
@@ -1146,11 +1159,16 @@ fn survey_record_of(p4k: &MappedP4k, sub: &SubMaterial) -> serde_json::Value {
         .layers
         .iter()
         .map(|layer| {
-            let slots = load_material_file(p4k, &layer.path)
+            let slots = crate::pipeline::load_mtl_with_reason(p4k, &datacore_path_to_p4k(&layer.path))
                 .and_then(|mtl| {
-                    crate::mtl::resolve_layer_submaterial(&mtl, &layer.sub_material).map(|s| s.texture_slots.clone())
+                    crate::mtl::resolve_layer_submaterial(&mtl, &layer.sub_material)
+                        .map(|s| s.texture_slots.clone())
+                        .ok_or_else(|| format!("{} has no submaterial {:?}", layer.path, layer.sub_material))
                 })
-                .unwrap_or_default();
+                .unwrap_or_else(|reason| {
+                    log::warn!("shader graph survey: layer {}: {reason}", layer.name);
+                    Vec::new()
+                });
             (layer.name.as_str(), slots)
         })
         .collect();

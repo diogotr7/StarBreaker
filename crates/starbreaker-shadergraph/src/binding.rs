@@ -1301,6 +1301,8 @@ impl Binding for TableBinding<'_> {
         if let Some(word) = self.member(leaf).and_then(|member| self.block_word(member)) {
             // A member that a build declares as a float holds the word as a
             // float number: the shader converts it back to an integer.
+            // Block words are scalars; Kind::Tex is only kept exhaustive for
+            // the Binding trait and uses its float representation here.
             return Some(match kind {
                 Kind::F | Kind::Tex => (word as f32).to_bits(),
                 Kind::I => word,

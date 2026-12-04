@@ -99,7 +99,7 @@ pub(crate) struct Index {
     pub entries: BTreeMap<String, IndexEntry>,
 }
 
-const INDEX_VERSION: u64 = 3;
+const INDEX_VERSION: u64 = 4;
 
 impl Index {
     /// The index in `bytes`. A file that is not an index of this version is

@@ -541,9 +541,10 @@ pub fn blended(g: &mut Graph, t: &Targets) -> Result<(Surface, Forms), String> {
     // A constant reflectance folds to a constant luma and blue chroma, with no
     // `sqrt` left (black: `MatSpecColor` 0; white: the (1, 1, 1) of
     // `LayerAttribs_Default`). The luma weights sum to 1, so the grey of luma
-    // `y` is `y ^ 2`. It is the reflectance if its blue chroma fits. The red
-    // chroma, the third value, is not in the target (the opacity is there);
-    // for a luma of 0 the grey is the only reflectance.
+    // `y` is `y ^ 2`. A fitting blue chroma gives grey only under the neutral
+    // red-chroma assumption also used by `own` below. Red chroma is absent
+    // from this target (the opacity is there), so it cannot be checked here.
+    // For a luma of 0 the grey is the only reflectance.
     let reflectance = reflectance.or_else(|| {
         let luma = g.const_bits(t.specular[1]).map(f32::from_bits).filter(|y| *y >= 0.0)?;
         let grey = [g.float(luma * luma); 3];
