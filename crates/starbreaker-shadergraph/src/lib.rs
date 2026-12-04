@@ -56,11 +56,14 @@
 //!   live inputs, and the variant key that materials share.
 //! - [`vertex`]: what each input of a pixel shader is, from a probe of the
 //!   vertex shaders that link to it.
+//! - [`domain`]: the same for a pass with tessellation, from the domain
+//!   shader that the vertex shader feeds.
 
 pub mod bind;
 pub mod binding;
 mod contract;
 pub mod cut;
+pub mod domain;
 pub mod difftest;
 mod exec;
 pub mod fold;
