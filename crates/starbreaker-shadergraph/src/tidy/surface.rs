@@ -196,14 +196,19 @@ fn colour(g: &mut Graph, t: &Targets) -> [NodeId; 3] {
 
 /// The reflectance for each lighting model that the select tree `n` of
 /// `target0.w` can give: the same selection, with the decode of each model.
+/// Each branch knows its condition ([`Graph::assume`]): a target can hold
+/// another value for each model (the chroma of the reflectance for metal,
+/// the transmittance colour for model 11), and the decode of one model must
+/// not read what only the other model writes.
 fn by_model(g: &mut Graph, n: NodeId, decoded: &[(u32, [NodeId; 3])]) -> Option<[NodeId; 3]> {
     let node = g.node(n).clone();
     match node.op {
         Op::Const(bits) => decoded.iter().find(|(m, _)| *m == model_number(bits)).map(|(_, v)| *v),
         Op::Select => {
-            let a = by_model(g, node.args[1], decoded)?;
-            let b = by_model(g, node.args[2], decoded)?;
-            Some([0, 1, 2].map(|i| g.select(node.args[0], a[i], b[i])))
+            let c = node.args[0];
+            let a = by_model(g, node.args[1], decoded)?.map(|x| g.assume(x, c, true));
+            let b = by_model(g, node.args[2], decoded)?.map(|x| g.assume(x, c, false));
+            Some([0, 1, 2].map(|i| g.select(c, a[i], b[i])))
         }
         _ => None,
     }

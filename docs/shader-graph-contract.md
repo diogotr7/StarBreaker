@@ -459,7 +459,7 @@ today. Code: `crates/starbreaker-shadergraph` (`variant.rs`, `binding.rs`,
 pass in `tidy/`) and `crates/starbreaker-3d/src/shader_graph/`.
 
 The exporter writes each graph with the tidy pass of the next section. It
-has no other writer. `source.translator_version` is `tidy-3`.
+has no other writer. `source.translator_version` is `tidy-8`.
 
 - **Distance from the camera.** A pixel input that the vertex shader makes
   as the length of the position from the camera is the `view` input
@@ -642,6 +642,22 @@ has no other writer. `source.translator_version` is `tidy-3`.
 - **Cloth amount.** A shader that writes only lighting model 4 (cloth)
   writes its cloth amount to the fourth channel of target 1 (`EncodeGBuffer`
   in `common`). That value is the `cloth` output.
+- **Transmittance lighting.** `Illum` with `%TRANSMITTANCE_LIGHTING`
+  writes lighting model 11 (`LIGHTINGMODEL_TRANSMITTANCE` in `layerLib`), or
+  metal where `MatSpecColor.x > 0.25`. For model 11 the G-buffer holds a
+  grey reflectance and the transmittance colour
+  (`TransmittanceColor * sssMap.r`, YCC in `bufferB.w`, `bufferC.z`,
+  `bufferC.w`; `EncodeGBuffer` in `common`). The binding table gives model
+  11 the lighting type `standard`: the add-on's hand-made shader builds
+  these materials as plain `Illum`, with no transmittance, and the graph
+  does the same. The transmittance colour is not an output. Where a shader
+  selects the model for each pixel, the decode of each model sees only its
+  own branch of the selection (`Graph::assume`), so the reflectance of
+  metal does not read `sssMap`.
+  The SSS mask `sssMap` (`$SecondaryMap`) is in `TexSlot17`: the spruce
+  billboards of `Objects/planet/flora/tree/spruce_01` have their `_sss`
+  file there. With `%LUT_TINTING` the mask selects the tint row, so the
+  albedo reads it.
 - **Vertex entry point.** The game pairs the pixel entry point of the
   G-buffer pass with one vertex entry point in a technique of the shader
   file (`technique ZPass`: `ZPassVS` with `ZPassPS`). The cache names do not
@@ -756,7 +772,7 @@ has no other writer. `source.translator_version` is `tidy-3`.
   | `Hologram` | 327 of 328 | 99.7 % | A texture file that is not in the game data (1) |
   | `HologramCIG` | 281 of 294 | 95.6 % | A texture file that is not in the game data (12) |
   | `HumanSkin_V2` | 549 of 649 | 84.6 % | No vertex shader of a static mesh links (81); texture files (19) |
-  | `Illum` | 61632 of 67117 | 91.8 % | No vertex shader of a static mesh links (1173); no compiled G-buffer shader (1172); lighting model 11 (1105); texture slots with no file (1397); size of a height texture with no file (548) |
+  | `Illum` | 62257 of 67117 | 92.8 % | Texture slots with no file (1502, of which `sssMap` 101); no vertex shader of a static mesh links (1173); no compiled G-buffer shader (1172); size of a height texture with no file (548); `TintColorMap` read by a texel fetch (464). Recounted after lighting model 11 (WOR-873) |
   | `Layer` | 473 of 2241 | 21.1 % | See below |
   | `LayerBlend_V2` | 21759 of 47440 | 45.9 % | See below |
   | `MeshDecal` | 5887 of 7138 | 82.5 % | `RenderToTextureSizeParams` has no rule (759); the reflectance of a blended decal has no known form (200); a palette decal word with no value (172); texture slots with no file (106) |

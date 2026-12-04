@@ -137,7 +137,8 @@
     "HeightMap2Texture": {"slot": "TexSlot11"},
     "BlendMapTexture": {"slot": "TexSlot12"},
     "DecalOpacityMap": {"slot": "TexSlot12", "absent": {"channels": [1.0, 1.0, 1.0, 1.0], "assumed": "assumed: 1, the opacity of the decal is then that of the diffuse alpha. A material with the flag DECAL_OPACITY_MAP and no file in the slot. The engine loads a white default texture for empty slots (Engine/EngineAssets/Textures/White.dds, 1, 1, 1, 1), but which default it binds for each slot is engine code, not game data. The hand-made shader reads no opacity map then."}},
-    "DetailMap2Texture": {"slot": "TexSlot13"}
+    "DetailMap2Texture": {"slot": "TexSlot13"},
+    "sssMap": {"slot": "TexSlot17"}
   },
   "engine_textures": {
     "HueLUT": "Engine/EngineAssets/Textures/layerblendHueLUT.dds",
@@ -149,6 +150,7 @@
     "1": "standard",
     "2": "standard",
     "3": "standard",
-    "4": "cloth"
+    "4": "cloth",
+    "11": "standard"
   }
 }
