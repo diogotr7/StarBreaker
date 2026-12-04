@@ -7,7 +7,8 @@
 //! selects: the entry point that the binding table names, the generation
 //! flags of the material ([`best_permutation`]), and no runtime flag.
 //! [`ShaderSource::pixel_inputs`] says what the inputs of that pixel shader
-//! are, from the vertex shaders of the family that link to it.
+//! are, from the vertex shaders of the family that link to it, or in a pass
+//! with tessellation from the domain shaders that they feed.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
@@ -21,6 +22,7 @@ use starbreaker_shadercache::{
 };
 use starbreaker_p4k::MappedP4k;
 use starbreaker_shadergraph::Module;
+use starbreaker_shadergraph::domain::classify_tessellated;
 use starbreaker_shadergraph::vertex::{Component, VertexLayout, bind, classify};
 
 use super::values::ParamDefaults;
@@ -32,10 +34,12 @@ use super::values::ParamDefaults;
 /// compiled shader a material selects (this module: [`best_permutation`],
 /// the generation and runtime flags, [`ShaderSource::spirv`]) or to its pixel
 /// input binding ([`ShaderSource::pixel_inputs`],
-/// `starbreaker_shadergraph::vertex::{classify, bind}`, the pixel sources of
-/// the binding table) gets a new number, so that old index entries are not
-/// used again.
-pub(crate) const SELECT_VERSION: u32 = 1;
+/// `starbreaker_shadergraph::vertex::{classify, bind}`,
+/// `starbreaker_shadergraph::domain`, the pixel sources of the binding table)
+/// or to the parameter defaults that the shader source gives
+/// (`starbreaker_shadercache::defaults`) gets a new number, so that old index
+/// entries are not used again.
+pub(crate) const SELECT_VERSION: u32 = 2;
 
 /// The pixel shader of `entry` whose generation flags are nearest to `want`:
 /// fewest wanted flags missing, then fewest flags that are not wanted. Then
@@ -159,14 +163,15 @@ pub(crate) struct ShaderSource {
     /// The compiled shader by family, entry point and flag mask. Many
     /// materials select the same one.
     compiled: Mutex<HashMap<(String, String, u64, u64), Result<Arc<Compiled>, String>>>,
-    /// The vertex shaders of each family.
+    /// The vertex and domain shaders of each family.
     vertex: Mutex<HashMap<String, Result<Arc<VertexShaders>, String>>>,
-    /// The outputs of each vertex shader by its cache entry name. No value:
-    /// it is not the shader of a static mesh.
+    /// The outputs of each vertex shader by its cache entry name, and of each
+    /// domain shader by the names of the vertex and the domain shader. No
+    /// value: the vertex shader is not the shader of a static mesh.
     layouts: Mutex<HashMap<String, Result<Option<Arc<VertexLayout>>, String>>>,
 }
 
-/// The vertex shaders of one family.
+/// The vertex and the domain shaders of one family.
 struct VertexShaders {
     shaders: Vec<(Permutation, Reflection)>,
     /// The runtime flags that the names of the pixel shaders of the family use.
@@ -177,12 +182,16 @@ struct VertexShaders {
 /// The flags that the vertex shaders of a family test. The engine compiles
 /// the vertex and the pixel shader of a material from the same flags, and
 /// the compiler keeps in each the flags that its source tests. A source can
-/// test a flag only inside the `#if` of another flag, so the runtime flags
+/// test a flag only inside the `#if` of another flag. So the runtime flags
 /// that a vertex shader tests are those of the shaders with its entry point
 /// and its generation flags, not those of all shaders of its entry point.
+/// And the generation flags of the vertex shader of a material are not the
+/// material's flags that some shader of the entry point has: the Organic
+/// vertex source tests `%HEIGHT_BLEND` only for `%DISPLACEMENT_MAPPING`, so
+/// no vertex shader has the height blend alone ([`VertexFlags::feeds`]).
 pub(crate) struct VertexFlags {
-    /// For each entry point: the generation flags of its shaders.
-    entry_gl: HashMap<String, u64>,
+    /// For each entry point: the generation flags of each of its shaders.
+    entry_gl: HashMap<String, BTreeSet<u64>>,
     /// For each entry point and generation flags: the runtime flags.
     group_rt: HashMap<(String, u64), u64>,
 }
@@ -192,7 +201,7 @@ impl VertexFlags {
         let mut flags = VertexFlags { entry_gl: HashMap::new(), group_rt: HashMap::new() };
         for perm in shaders {
             let gl = perm.masks.gl.unwrap_or(0);
-            *flags.entry_gl.entry(perm.entry.clone()).or_default() |= gl;
+            flags.entry_gl.entry(perm.entry.clone()).or_default().insert(gl);
             *flags.group_rt.entry((perm.entry.clone(), gl)).or_default() |= perm.masks.rt.unwrap_or(0);
         }
         flags
@@ -201,11 +210,22 @@ impl VertexFlags {
     /// True if the vertex shader `perm` is the one of a material with the
     /// generation flags `gl` and a pixel shader with the runtime flags `rt`.
     /// `pixel_known`: the runtime flags of the pixel shaders of the family.
+    ///
+    /// Its generation flags are a largest set of flags of the material that a
+    /// shader of its entry point has: each other such set has a flag that it
+    /// does not have, or is a part of it. If the source tests each flag of the
+    /// material, that is the one set of all of them. If it tests a flag only
+    /// when another flag is off, two sets can be largest; then the pixel
+    /// inputs are of the vertex shaders of both, and they must agree.
     pub(crate) fn feeds(&self, perm: &Permutation, gl: u64, rt: u64, pixel_known: u64) -> bool {
-        let tested = self.entry_gl.get(&perm.entry).copied().unwrap_or(0);
         let own = perm.masks.gl.unwrap_or(0);
+        let largest = own & !gl == 0
+            && self
+                .entry_gl
+                .get(&perm.entry)
+                .is_none_or(|all| !all.iter().any(|&other| other & !gl == 0 && other & own == own && other != own));
         let known = self.group_rt.get(&(perm.entry.clone(), own)).copied().unwrap_or(0);
-        own == gl & tested && same_runtime_flags(perm.masks.rt.unwrap_or(0), known, rt, pixel_known)
+        largest && same_runtime_flags(perm.masks.rt.unwrap_or(0), known, rt, pixel_known)
     }
 }
 
@@ -327,7 +347,8 @@ impl ShaderSource {
         let read = || {
             let pixel_rt = self.pak.family(family).filter(|p| p.stage == Stage::Pixel).fold(0, |rt, p| rt | p.masks.rt.unwrap_or(0));
             // Each vertex shader of the family is read; on all threads.
-            let vertex: Vec<&Permutation> = self.pak.family(family).filter(|p| p.stage == Stage::Vertex).collect();
+            let vertex: Vec<&Permutation> =
+                self.pak.family(family).filter(|p| matches!(p.stage, Stage::Vertex | Stage::Domain)).collect();
             let shaders = vertex
                 .par_iter()
                 .map(|perm| Ok(((*perm).clone(), self.pak.reflect(perm).map_err(|e| format!("{}: {e}", perm.path))?)))
@@ -343,20 +364,36 @@ impl ShaderSource {
         result
     }
 
-    fn layout(&self, perm: &Permutation) -> Result<Option<Arc<VertexLayout>>, String> {
-        if let Some(known) = self.layouts.lock().unwrap().get(&perm.path) {
+    /// The outputs of the vertex shader `perm`, or with `domain` those of
+    /// that domain shader when `perm` feeds it.
+    fn layout(&self, perm: &Permutation, domain: Option<&Permutation>) -> Result<Option<Arc<VertexLayout>>, String> {
+        let key = match domain {
+            Some(domain) => format!("{} -> {}", perm.path, domain.path),
+            None => perm.path.clone(),
+        };
+        if let Some(known) = self.layouts.lock().unwrap().get(&key) {
             return known.clone();
         }
         let read = || {
             let spirv = self.pak.read_spirv(perm).map_err(|e| e.to_string())?;
+            let domain_spirv = domain.map(|d| self.pak.read_spirv(d)).transpose().map_err(|e| e.to_string())?;
             let layout = super::on_translator_stack(|| {
                 let module = Module::parse(&spirv).map_err(|e| e.to_string())?;
-                classify(&module).map_err(|e| e.to_string())
+                match &domain_spirv {
+                    Some(d) => {
+                        let domain = Module::parse(d).map_err(|e| e.to_string())?;
+                        classify_tessellated(&module, &domain).map_err(|e| e.to_string())
+                    }
+                    None => classify(&module).map_err(|e| e.to_string()),
+                }
             })?;
             Ok(layout.map(Arc::new))
         };
-        let result = read().map_err(|e: String| format!("vertex shader {}: {e}", perm.path));
-        self.layouts.lock().unwrap().insert(perm.path.clone(), result.clone());
+        let result = read().map_err(|e: String| match domain {
+            Some(domain) => format!("vertex shader {} with domain shader {}: {e}", perm.path, domain.path),
+            None => format!("vertex shader {}: {e}", perm.path),
+        });
+        self.layouts.lock().unwrap().insert(key, result.clone());
         result
     }
 
@@ -365,28 +402,56 @@ impl ShaderSource {
     /// family that were compiled from the same material flags
     /// ([`VertexFlags::feeds`]) and give each of its inputs (same location
     /// and type). The pair is not unique, so all of them must agree.
+    ///
+    /// A pass with tessellation: when a domain shader of `domain_entry` with
+    /// the same material flags links to the pixel shader, the inputs come
+    /// from the domain shaders, each fed by each such vertex shader
+    /// ([`classify_tessellated`]). The runtime flag of the tessellation keeps
+    /// the two passes apart: each domain shader has it, so a pixel shader
+    /// without it has no domain shader.
     pub(crate) fn pixel_inputs(
         &self,
         family: &str,
         vertex_entry: Option<&str>,
+        domain_entry: Option<&str>,
         pixel: &Compiled,
     ) -> Result<BTreeMap<String, Component>, String> {
         let vertex = self.vertex_shaders(family)?;
         let consumer = reflect(&pixel.spirv).map_err(|e| e.to_string())?;
-        let feeding: Vec<&Permutation> = vertex
+        let same_flags = |perm: &Permutation| vertex.flags.feeds(perm, pixel.gl, pixel.rt, vertex.pixel_rt);
+        let domains: Vec<&Permutation> = vertex
             .shaders
             .iter()
             .filter(|(perm, reflection)| {
-                of_pass(perm, vertex_entry)
-                    && vertex.flags.feeds(perm, pixel.gl, pixel.rt, vertex.pixel_rt)
+                perm.stage == Stage::Domain
+                    && domain_entry.is_some_and(|entry| perm.entry == entry)
+                    && same_flags(perm)
                     && reflection.feeds(&consumer)
             })
             .map(|(perm, _)| perm)
             .collect();
+        // With a domain stage the vertex shader links to the hull shader,
+        // not to the pixel shader.
+        let feeding: Vec<&Permutation> = vertex
+            .shaders
+            .iter()
+            .filter(|(perm, reflection)| {
+                perm.stage == Stage::Vertex
+                    && of_pass(perm, vertex_entry)
+                    && same_flags(perm)
+                    && (!domains.is_empty() || reflection.feeds(&consumer))
+            })
+            .map(|(perm, _)| perm)
+            .collect();
+        let pairs: Vec<(&Permutation, Option<&Permutation>)> = if domains.is_empty() {
+            feeding.iter().map(|&v| (v, None)).collect()
+        } else {
+            domains.iter().flat_map(|&d| feeding.iter().map(move |&v| (v, Some(d)))).collect()
+        };
         // The layout of each, on all threads, in the order of the shaders.
-        let layouts: Vec<Arc<VertexLayout>> = feeding
+        let layouts: Vec<Arc<VertexLayout>> = pairs
             .par_iter()
-            .map(|perm| self.layout(perm))
+            .map(|(perm, domain)| self.layout(perm, *domain))
             .collect::<Vec<_>>()
             .into_iter()
             .collect::<Result<Vec<_>, String>>()?

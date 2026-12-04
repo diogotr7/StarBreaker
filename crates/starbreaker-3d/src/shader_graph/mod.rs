@@ -57,7 +57,7 @@ use starbreaker_shadergraph::variant::{VARIANT_VERSION, Variant, specialize};
 use starbreaker_shadergraph::{CONTRACT_VERSION, Encoding, InputClass, LightingType, Module, OpKind, Source, cut, translate, translate_lit};
 
 use crate::decomposed::OutputFiles;
-use crate::mtl::{MtlFile, ShaderFamily, SubMaterial};
+use crate::mtl::{MtlFile, ShaderFamily, SubMaterial, TextureSlotBinding};
 use crate::pipeline::{P4kSiblingReader, datacore_path_to_p4k};
 use record::{GraphStats, Index, IndexEntry, Report, WITHOUT_PARALLAX, graph_files, input_values, request_hash};
 use values::with_parameter;
@@ -752,7 +752,7 @@ impl ShaderGraphs {
         let binding = self
             .shared
             .opened()?
-            .pixel_inputs(&table.family, table.vertex_entry.as_deref(), compiled)
+            .pixel_inputs(&table.family, table.vertex_entry.as_deref(), table.domain_entry.as_deref(), compiled)
             .map(|inputs| Arc::new(table.pixel_sources(&inputs)));
         self.vertex_elapsed += start.elapsed();
         self.mesh.insert(key, binding.clone());
@@ -813,12 +813,13 @@ impl ShaderGraphs {
     }
 
     /// The `shader_graph` record of `sub` as the export makes it, with a
-    /// record of the material's own texture slots, or the reason why it has
-    /// none. Nothing is written to disk. For the survey example.
+    /// record of the texture slots of the material and of its layers, or the
+    /// reason why it has none. Nothing is written to disk. For the survey
+    /// example.
     pub fn material_graph(&mut self, p4k: &MappedP4k, sub: &SubMaterial) -> Result<serde_json::Value, String> {
         let table = self.shared.table(&sub.shader)?;
         let prepared = self.prepare(table, sub)?;
-        let record = slots_record(sub);
+        let record = survey_record_of(p4k, sub);
         let mut files = OutputFiles::new();
         let files = Mutex::new(&mut files);
         match self.shared.material(&files, p4k, self.shared.opened()?, sub, &record, &prepared)?.0 {
@@ -1006,10 +1007,40 @@ impl ShaderGraphs {
 /// A record of the material's own texture slots, for a survey that has no
 /// export record.
 fn slots_record(sub: &SubMaterial) -> serde_json::Value {
-    let slots: Vec<serde_json::Value> = sub
-        .texture_slots
+    survey_record(&sub.texture_slots, &[])
+}
+
+/// A record of the texture slots of the material (`own`) and of each of its
+/// layers (name, slots of the layer's submaterial), for a survey that has no
+/// export record. The export path is the source path: the survey writes no
+/// image.
+fn survey_record(own: &[TextureSlotBinding], layers: &[(&str, &[TextureSlotBinding])]) -> serde_json::Value {
+    let slots = |slots: &[TextureSlotBinding]| -> Vec<serde_json::Value> {
+        slots
+            .iter()
+            .map(|s| serde_json::json!({"slot": s.slot, "is_virtual": s.is_virtual, "source_path": s.path, "export_path": s.path}))
+            .collect()
+    };
+    let layers: Vec<serde_json::Value> =
+        layers.iter().map(|(name, layer)| serde_json::json!({"name": name, "texture_slots": slots(layer)})).collect();
+    serde_json::json!({ "texture_slots": slots(own), "layer_manifest": layers })
+}
+
+/// [`survey_record`] of `sub`, with the slots of each layer from its layer
+/// file. A layer whose file does not load has no slots.
+fn survey_record_of(p4k: &MappedP4k, sub: &SubMaterial) -> serde_json::Value {
+    let layers: Vec<(&str, Vec<TextureSlotBinding>)> = sub
+        .layers
         .iter()
-        .map(|s| serde_json::json!({"slot": s.slot, "is_virtual": s.is_virtual, "source_path": s.path, "export_path": s.path}))
+        .map(|layer| {
+            let slots = load_material_file(p4k, &layer.path)
+                .and_then(|mtl| {
+                    crate::mtl::resolve_layer_submaterial(&mtl, &layer.sub_material).map(|s| s.texture_slots.clone())
+                })
+                .unwrap_or_default();
+            (layer.name.as_str(), slots)
+        })
         .collect();
-    serde_json::json!({ "texture_slots": slots })
+    let layers: Vec<(&str, &[TextureSlotBinding])> = layers.iter().map(|(name, slots)| (*name, &slots[..])).collect();
+    survey_record(&sub.texture_slots, &layers)
 }

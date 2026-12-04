@@ -314,6 +314,47 @@ fn a_vertex_shader_feeds_a_pixel_shader_compiled_from_the_same_material_flags() 
 }
 
 #[test]
+fn a_vertex_shader_feeds_a_material_with_a_flag_that_it_tests_only_under_another_flag() {
+    // The vertex source tests flag 2 only inside `#if` of flag 1 (as the
+    // Organic vertex shader tests its height blend only for displacement).
+    // So no vertex shader has flag 2 without flag 1, and a material with
+    // flags 2 and 4 has the vertex shader of flag 4 only.
+    let vertex = |gl| {
+        let mut p = perm("DemoZPassVS", gl, Some(0), None);
+        p.stage = Stage::Vertex;
+        p
+    };
+    let shaders = [vertex(0), vertex(0b100), vertex(0b011), vertex(0b111)];
+    let flags = VertexFlags::new(shaders.iter());
+    let feeds = |p: &Permutation, gl| flags.feeds(p, gl, 0, 0);
+    assert!(feeds(&shaders[1], 0b110));
+    assert!(!feeds(&shaders[0], 0b110));
+    assert!(!feeds(&shaders[2], 0b110));
+    // With flag 1 the vertex shader has flag 2 too.
+    assert!(feeds(&shaders[3], 0b111));
+    assert!(!feeds(&shaders[1], 0b111));
+    assert!(feeds(&shaders[2], 0b011));
+}
+
+#[test]
+fn only_a_pixel_shader_with_the_tessellation_flag_has_a_domain_shader() {
+    // Runtime flag 0x10 is the tessellation: each domain shader has it, and
+    // the pixel shaders of the family have it or not.
+    let tessellation = 0x10;
+    let domain = |gl| {
+        let mut p = perm("DemoDS", gl, Some(tessellation), None);
+        p.stage = Stage::Domain;
+        p
+    };
+    let shaders = [domain(0), domain(0b1)];
+    let flags = VertexFlags::new(shaders.iter());
+    let pixel_known = tessellation;
+    assert!(flags.feeds(&shaders[1], 0b1, tessellation, pixel_known));
+    assert!(!flags.feeds(&shaders[1], 0b1, 0, pixel_known));
+    assert!(!flags.feeds(&shaders[0], 0b1, tessellation, pixel_known));
+}
+
+#[test]
 fn a_family_with_no_flag_file_and_no_flag_in_its_cache_has_the_empty_mask() {
     let flags = ["%DETAIL_MAPPING".to_owned(), "%VERTCOLORS".to_owned()];
     // No shader of the family has a generation flag: the source tests none,
@@ -917,4 +958,21 @@ fn a_screen_with_glow_zero_keeps_the_hand_made_shader_and_its_image() {
     // A family with no such rule keeps each graph.
     let hull = tables.iter().find(|t| t.family == "HardSurface").unwrap();
     super::screen_emission(hull, &screen_variant(0.0)).unwrap();
+}
+
+/// The survey record has the slots of each layer as well, so that the
+/// survey binds the layer textures as the export does.
+#[test]
+fn a_survey_record_has_the_texture_slots_of_each_layer() {
+    use crate::mtl::TextureSlotBinding;
+    let binding = |slot: &str, path: &str| TextureSlotBinding { slot: slot.into(), path: path.into(), is_virtual: false };
+    let own = [binding("TexSlot1", "tex/macro.tif")];
+    let layer = [binding("TexSlot1", "tex/paint_diff.tif"), binding("TexSlot3", "tex/paint_displ.tif")];
+    let record = super::survey_record(&own, &[("Base", &layer[..])]);
+
+    let table = Table::parse(TEXTURE_TABLE).unwrap();
+    let t = material_textures(&table, &record, &mut info);
+    assert_eq!(t.paths["MacroMap"], "tex/macro.tif");
+    assert_eq!(t.paths["Base_Colour"], "tex/paint_diff.tif");
+    assert_eq!(t.paths["Base_Height"], "tex/paint_displ.tif");
 }
