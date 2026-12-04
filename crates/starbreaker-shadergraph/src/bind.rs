@@ -15,7 +15,8 @@
 //!   input [`SCREEN_POSITION`], and the camera's right direction (a uniform
 //!   with a table rule) the vector `view` input [`CAMERA_RIGHT`].
 //!   The value of a dither texture is the float `view` input
-//!   [`crate::reads::VIEW_DITHER`].
+//!   [`crate::reads::VIEW_DITHER`]. A leaf [`mesh_leaf`] is a component of a
+//!   mesh attribute that no pixel input carries.
 //! - A leaf of the view is a `view` input. `<name>.x`, `.y` and `.z` are the
 //!   components of the vector input `<name>`.
 //! - A texture is the input of its image ([`TextureInput`]). The graph must
@@ -64,6 +65,27 @@ pub fn attribute_name(attribute: MeshAttribute) -> &'static str {
         MeshAttribute::ColorAlpha => "color_alpha",
         MeshAttribute::FrontFacing => "front_facing",
     }
+}
+
+/// The leaf of one component of a mesh attribute that no pixel input
+/// carries. The translator makes it for the screen derivative of the
+/// position ([`crate::variant::Binding::derivative_input`]): a pixel shader
+/// can read the position and not the tangent.
+pub fn mesh_leaf(attribute: MeshAttribute, component: u8) -> String {
+    format!("{MESH_PREFIX}{}.{}", attribute_name(attribute), crate::module::COMPONENTS[component as usize])
+}
+
+const MESH_PREFIX: &str = "mesh.";
+
+/// The attribute and the component of a [`mesh_leaf`].
+pub(crate) fn parse_mesh_leaf(name: &str) -> Option<(MeshAttribute, u8)> {
+    let (attribute, c) = name.strip_prefix(MESH_PREFIX)?.rsplit_once('.')?;
+    let component = crate::module::COMPONENTS[..3].iter().position(|x| c.len() == 1 && c.starts_with(*x))? as u8;
+    use MeshAttribute::*;
+    [Uv, Uv2, Tangent, Bitangent, Normal, Position, Color]
+        .into_iter()
+        .find(|a| attribute_name(*a) == attribute)
+        .map(|a| (a, component))
 }
 
 /// The name of the `view` input that is the distance from the camera to the
@@ -163,6 +185,7 @@ impl Binder<'_> {
                 return self.value(blank(CAMERA_RIGHT, InputClass::View), Some(*axis));
             }
             None if name == front_facing => Some((MeshAttribute::FrontFacing, 0)),
+            None if parse_mesh_leaf(name).is_some() => parse_mesh_leaf(name),
             None if name == crate::reads::VIEW_DITHER => return self.value(blank(name, InputClass::View), None),
             _ => None,
         };

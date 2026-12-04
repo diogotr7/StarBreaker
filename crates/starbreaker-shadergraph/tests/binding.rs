@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 
 use starbreaker_shadergraph::binding::{Blend, LayerValues, MaterialValues, MeshSource, Table, TableBinding, tables};
-use starbreaker_shadergraph::graph::{Graph, Kind, ScalarOp};
+use starbreaker_shadergraph::graph::{Deriv, Graph, Kind, Op, ScalarOp};
 use starbreaker_shadergraph::module::size_name;
 use starbreaker_shadergraph::variant::{Binding, LiveClass, Unpack, specialize};
 use starbreaker_shadergraph::{MeshAttribute, PalettePart};
@@ -237,6 +237,68 @@ fn the_table_binding_drives_a_variant() {
     assert_eq!(v.structural, BTreeMap::from([("MAT.Base.Flags[0:2]".to_owned(), 2)]));
     let live: Vec<(&str, Option<f32>)> = v.live.iter().map(|(k, l)| (k.as_str(), l.value)).collect();
     assert_eq!(live, [("live:Base Scale", Some(1.5)), ("live:Instance Wear", Some(0.0))]);
+}
+
+/// The normal of a hair card, `normalize(cross(ddy(P), ddx(P)))`, with the
+/// position in `in.var.TEXCOORD5`. With no pixel input for the tangent (no
+/// normal map) a constant for each derivative made the cross product 0 and
+/// the normalize 0 / 0, a NaN (WOR-893). The derivatives are the mesh tangent
+/// and bitangent times the table value, with or without a pixel input.
+#[test]
+fn the_position_derivative_is_the_tangent_frame_also_with_no_tangent_input() {
+    let mut g = Graph::new();
+    let p: Vec<_> = ["x", "y", "z"].iter().map(|c| g.leaf(Kind::F, &format!("in.var.TEXCOORD5.{c}"))).collect();
+    let dy: Vec<_> = p.iter().map(|&c| g.deriv(Deriv::Dy, c)).collect();
+    let dx: Vec<_> = p.iter().map(|&c| g.deriv(Deriv::Dx, c)).collect();
+    let mut cross = Vec::new();
+    for (i, j) in [(1, 2), (2, 0), (0, 1)] {
+        let a = g.op(ScalarOp::Mul, &[dy[i], dx[j]]);
+        let b = g.op(ScalarOp::Mul, &[dy[j], dx[i]]);
+        cross.push(g.op(ScalarOp::Sub, &[a, b]));
+    }
+    let squares: Vec<_> = cross.iter().map(|&c| g.op(ScalarOp::Mul, &[c, c])).collect();
+    let sum = g.op(ScalarOp::Add, &[squares[0], squares[1]]);
+    let sum = g.op(ScalarOp::Add, &[sum, squares[2]]);
+    let length = g.op(ScalarOp::Sqrt, &[sum]);
+    let normal: Vec<_> = cross.iter().map(|&c| g.op(ScalarOp::Div, &[c, length])).collect();
+
+    let all = tables().unwrap();
+    let hair = all.iter().find(|t| t.family == "HairPBR").unwrap();
+    let attribute = |attribute, component| MeshSource::Attribute { attribute, component };
+    let mut m = MaterialValues::default();
+    for c in 0..3u8 {
+        let name = format!("in.var.TEXCOORD5.{}", ["x", "y", "z"][c as usize]);
+        m.mesh.insert(name, attribute(MeshAttribute::Position, c));
+    }
+    let leaves = |m: &MaterialValues| {
+        let v = specialize(&g, &normal, &TableBinding::new(hair, m)).unwrap();
+        for &r in &v.roots {
+            let bits = v.graph.const_bits(r);
+            assert!(bits.is_none_or(|b| f32::from_bits(b).is_finite()), "a constant normal: {bits:?}");
+        }
+        let mut names: Vec<String> = v
+            .graph
+            .live(&v.roots)
+            .into_iter()
+            .filter_map(|n| match &v.graph.node(n).op {
+                Op::Leaf(name) => Some(name.clone()),
+                _ => None,
+            })
+            .collect();
+        names.sort();
+        names
+    };
+    // No pixel input for the tangent frame: the mesh attributes.
+    let frame = ["mesh.bitangent.x", "mesh.bitangent.y", "mesh.bitangent.z", "mesh.tangent.x", "mesh.tangent.y", "mesh.tangent.z"];
+    assert_eq!(leaves(&m), frame);
+    // With pixel inputs for them: those inputs.
+    for c in 0..3u8 {
+        let x = ["x", "y", "z"][c as usize];
+        m.mesh.insert(format!("in.var.TEXCOORD2.{x}"), attribute(MeshAttribute::Tangent, c));
+        m.mesh.insert(format!("in.var.TEXCOORD3.{x}"), attribute(MeshAttribute::Bitangent, c));
+    }
+    let inputs: Vec<String> = ["2", "3"].iter().flat_map(|t| ["x", "y", "z"].map(|c| format!("in.var.TEXCOORD{t}.{c}"))).collect();
+    assert_eq!(leaves(&m), inputs);
 }
 
 #[test]

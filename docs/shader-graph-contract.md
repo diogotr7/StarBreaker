@@ -459,7 +459,7 @@ today. Code: `crates/starbreaker-shadergraph` (`variant.rs`, `binding.rs`,
 pass in `tidy/`) and `crates/starbreaker-3d/src/shader_graph/`.
 
 The exporter writes each graph with the tidy pass of the next section. It
-has no other writer. `source.translator_version` is `tidy-9`.
+has no other writer. `source.translator_version` is `tidy-10`.
 
 - **Distance from the camera.** A pixel input that the vertex shader makes
   as the length of the position from the camera is the `view` input
@@ -616,7 +616,13 @@ has no other writer. `source.translator_version` is `tidy-9`.
     of a pixel input that is the mesh position is not a constant: it is the
     tangent (screen x) or the bitangent (screen y) times the value, so that
     the normal of a hair card from `cross(ddy(P), ddx(P))` is the normal of
-    the surface and not a zero vector (`Binding::derivative_input`);
+    the surface and not a zero vector (`Binding::derivative_input`). The
+    tangent is the pixel input that carries it, else the mesh attribute
+    itself: a `HairPBR` pixel shader with no normal map reads the position
+    and no tangent. (The graph leaf is `mesh.tangent.x` and so on,
+    `bind::mesh_leaf`; it binds to the `mesh_attribute` input.) With a
+    constant there, the normal was `normalize(0)`, 0 / 0, and 1059 `HairPBR`
+    submaterials had no graph (WOR-893);
   - a texture that the shader reads with a texel fetch as a noise value for
     each pixel (`dither_textures`): the read is the `view` input
     `view_dither`, a random number from 0 to 1;
@@ -792,7 +798,7 @@ has no other writer. `source.translator_version` is `tidy-9`.
   | `DisplayScreen` | 2256 of 2686 | 84.0 % | See below |
   | `Eye` | 158 of 319 | 49.5 % | No `EyeZPassPS` for the flags, the cache has only the forward `EyePS` (153) |
   | `GlassPBR` | 8057 of 8391 | 96.0 % | See below |
-  | `HairPBR` | 967 of 3770 | 25.6 % | No `ZPassPS` for the flags, the cache has only the forward `HairPS` (1604); "the constant NaN is not finite" (1059); no opacity file (133) |
+  | `HairPBR` | 2026 of 3770 | 53.7 % | No `ZPassPS` for the flags (1604: 1524 where the cache has only the forward `HairPS`, 80 with no other pass); no opacity file (133); no vertex shader of a static mesh links (6); no `HairIDMap` file (1). Recounted after the tangent frame for the position derivative (WOR-893) |
   | `HardSurface` | 22899 of 24584 | 93.1 % | See below |
   | `Hologram` | 327 of 328 | 99.7 % | A texture file that is not in the game data (1) |
   | `HologramCIG` | 281 of 294 | 95.6 % | A texture file that is not in the game data (12) |
