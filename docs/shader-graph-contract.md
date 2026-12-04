@@ -654,6 +654,10 @@ has no other writer. `source.translator_version` is `tidy-3`.
   selects the model for each pixel, the decode of each model sees only its
   own branch of the selection (`Graph::assume`), so the reflectance of
   metal does not read `sssMap`.
+  The SSS mask `sssMap` (`$SecondaryMap`) is in `TexSlot17`: the spruce
+  billboards of `Objects/planet/flora/tree/spruce_01` have their `_sss`
+  file there. With `%LUT_TINTING` the mask selects the tint row, so the
+  albedo reads it.
 - **Vertex entry point.** The game pairs the pixel entry point of the
   G-buffer pass with one vertex entry point in a technique of the shader
   file (`technique ZPass`: `ZPassVS` with `ZPassPS`). The cache names do not
