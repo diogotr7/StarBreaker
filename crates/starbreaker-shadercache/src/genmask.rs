@@ -26,6 +26,24 @@ use std::collections::HashMap;
 #[derive(Debug, Clone, Default)]
 pub struct GenMask {
     bits: HashMap<String, u64>,
+    /// The texture rules of the flags, in the order of the file.
+    dependencies: Vec<Dependency>,
+}
+
+/// A flag that a texture of the material sets or clears. The property of
+/// the flag in the `.ext` file has `DependencySet = $TEX_<texture>` (the
+/// engine sets the flag when the material has that texture) or
+/// `DependencyReset = $TEX_<texture>` (the engine clears it when the material
+/// does not have that texture). `<texture>` is the name that a texture of
+/// the shader source names in `Texture = $<texture>`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Dependency {
+    /// The flag, without `%`.
+    pub flag: String,
+    /// The texture, without `$TEX_`.
+    pub texture: String,
+    /// True for `DependencySet`, false for `DependencyReset`.
+    pub set: bool,
 }
 
 fn parse_hex(text: &str) -> Option<u64> {
@@ -40,20 +58,33 @@ impl GenMask {
     /// Parse one `.ext` file.
     pub fn parse(text: &str) -> Self {
         let mut bits = HashMap::new();
+        let mut dependencies = Vec::new();
         let mut name: Option<String> = None;
         let mut mask: Option<u64> = None;
+        let mut rules: Vec<(String, bool)> = Vec::new();
         for line in text.lines() {
             let line = line.trim();
             if let Some(rest) = line.strip_prefix("Name = %") {
                 name = Some(rest.trim().to_owned());
             } else if let Some(rest) = line.strip_prefix("Mask = ") {
                 mask = parse_hex(rest);
-            } else if line == "}"
-                && let (Some(n), Some(m)) = (name.take(), mask.take()) {
+            } else if let Some((key, value)) = line.split_once('=')
+                && let set @ ("DependencySet" | "DependencyReset") = key.trim()
+            {
+                for texture in value.split(['|', ' ', '\t']).filter_map(|t| t.strip_prefix("$TEX_")) {
+                    rules.push((texture.to_owned(), set == "DependencySet"));
+                }
+            } else if line == "}" {
+                if let (Some(n), Some(m)) = (name.take(), mask.take()) {
+                    for (texture, set) in rules.drain(..) {
+                        dependencies.push(Dependency { flag: n.clone(), texture, set });
+                    }
                     bits.insert(n, m);
                 }
+                rules.clear();
+            }
         }
-        Self { bits }
+        Self { bits, dependencies }
     }
 
     /// The bit for a flag name (accepts an optional leading `%`).
@@ -73,6 +104,25 @@ impl GenMask {
             }
         }
         (mask, unknown)
+    }
+
+    /// The texture rules of the flags ([`Dependency`]).
+    pub fn dependencies(&self) -> &[Dependency] {
+        &self.dependencies
+    }
+
+    /// The names of the flags in `mask`, in the order of their bits. A bit
+    /// with no name is given in hex.
+    pub fn names(&self, mask: u64) -> Vec<String> {
+        let mut named: Vec<(u64, String)> =
+            self.bits.iter().filter(|(_, bit)| **bit & mask != 0).map(|(n, b)| (*b, format!("%{n}"))).collect();
+        named.sort();
+        let known = named.iter().fold(0, |all, (bit, _)| all | bit);
+        let mut names: Vec<String> = named.into_iter().map(|(_, n)| n).collect();
+        if mask & !known != 0 {
+            names.push(format!("0x{:x}", mask & !known));
+        }
+        names
     }
 
     /// Number of flags known.

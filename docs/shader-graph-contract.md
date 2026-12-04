@@ -494,6 +494,31 @@ has no other writer. `source.translator_version` is `tidy-13`.
   product; a product that is 0 is folded. A uniform with no value gives the
   input no value (the material has no graph), except when another uniform of
   the product is 0: then the product is 0.
+- <a id="engine-flags"></a>**Engine flags** (WOR-952). The flags that
+  select the pass and the compiled shader are the flags of the material file
+  after two rules of the game data, in this order:
+  - The texture rules of the family's `.ext` file: `DependencySet =
+    $TEX_<name>` sets the flag when the material has a file in the slot of
+    that texture, `DependencyReset = $TEX_<name>` clears it when the slot is
+    empty. `<name>` is the texture that a texture of the shader source names
+    (`Texture = $<name>`), and its slot is that of the binding table
+    (HardSurface `%MACRO_AO_MAP` with `$TEX_TexSlot1`, Illum
+    `%PARALLAX_OCCLUSION_MAPPING` with `$TEX_Normal`). A rule whose texture
+    is in no slot of the table, or in two, changes nothing.
+  - The source's own flag rules: `#undefine %FLAG` (and `#define %FLAG`) on
+    the path that the flags take. `IllumValidations` removes `%DECAL` when
+    the material has `%BLENDLAYER`, and `%DISPLACEMENT_MAPPING`,
+    `%PHONG_TESSELLATION` and `%PN_TESSELLATION` when it has
+    `%PARALLAX_OCCLUSION_MAPPING`. `HairPBR` keeps one of `%HAIR_CARDS`,
+    `%HAIR_STRANDS`, `%HAIR_COAT`, `%HAIR_CAP`. `HardSurface`, `LayerBlend_V2`,
+    `Eye`, `Cloth`, `HumanSkin_V2` and `UIMesh` have such rules too. The
+    parameter defaults use the same flags.
+
+  Proof: the shader cache has no Illum pixel shader with both
+  `%PARALLAX_OCCLUSION_MAPPING` and `%DISPLACEMENT_MAPPING` (0 of 25,000;
+  each flag alone in thousands), and the LIVE census of 4 Dec 2026 gives
+  1211 more graphs and no new refusal. The exact match of the flags in the
+  cache key is not changed.
 - **Forward passes.** A family with no G-buffer pass (`Hologram`, `UIMesh`,
   `HologramCIG`, `UIPlane`) has forward passes in its binding table in place
   of the G-buffer entry: the entry point, the generation flag that selects
@@ -942,14 +967,14 @@ has no other writer. `source.translator_version` is `tidy-13`.
   | `DisplayScreen` | 2256 of 2686 | 84.0 % | See below |
   | `Eye` | 316 of 319 | 99.1 % | A blended caruncle overlay: lighting model 0 has no lighting type (2); no `DiffuseTex` file for an eyeball (1). The wet and AO overlays draw `EyePS` (WOR-944) |
   | `GlassPBR` | 8057 of 8391 | 96.0 % | See below |
-  | `HairPBR` | 3542 of 3770 | 94.0 % | No opacity file (133); no compiled `HairPS` for the flags (78) and no `ZPassPS` (2); no `ColorMap` file for a cap (8); no vertex shader of a static mesh links (6); no `HairIDMap` file (1). The caps draw `HairPS` (WOR-944) |
+  | `HairPBR` | 3620 of 3770 | 96.0 % | No opacity file (133); no `ColorMap` file for a cap (8); no vertex shader of a static mesh links (6); instance values (2); no `HairIDMap` file (1). The caps draw `HairPS` (WOR-944). The 78 with no compiled `HairPS` had two hair type flags; the source keeps one ([Engine flags](#engine-flags), WOR-952) |
   | `HardSurface` | 23532 of 24584 | 95.7 % | See below. Recounted after the clear coat (WOR-934) |
   | `Hologram` | 327 of 328 | 99.7 % | A texture file that is not in the game data (1) |
   | `HologramCIG` | 281 of 294 | 95.6 % | A texture file that is not in the game data (12) |
   | `HumanSkin_V2` | 549 of 649 | 84.6 % | No vertex shader of a static mesh links (81); texture files (19) |
-  | `Illum` | 62782 of 67124 | 93.5 % | Texture slots with no file (1455, of which `BlendMapTexture` 597, `DetailMap2Texture` 408); no vertex shader of a static mesh links (1172); no compiled G-buffer shader (1163); size of a height texture with no file (548); no compiled `IlluminationPS` for the flags (3); the reflectance of a blended decal (1). Recounted after the LUT tint (WOR-899): the texel fetch of `TintColorMap` and the empty `sssMap` refuse no material now. LIVE, 4 Dec 2026 |
+  | `Illum` | 63831 of 67117 | 95.1 % | No vertex shader of a static mesh links (1180); texture slots with no file (`BlendMapTexture` 659, `DetailMap2Texture` 418, `HeightMap2Texture` 184, `diffuseMap` 171, `screenNoiseMap` 48); size of a height texture with no file (507); no compiled shader for the flags (32). Recounted after the [engine flags](#engine-flags) (WOR-952): 1056 more; before it no compiled G-buffer shader refused 1163. LIVE, 4 Dec 2026 |
   | `Layer` | 2138 of 2241 | 95.4 % | See below. Recounted after the clear coat (WOR-934) |
-  | `LayerBlend_V2` | 46746 of 47440 | 98.5 % | See below. Recounted after the clear coat (WOR-934) |
+  | `LayerBlend_V2` | 46821 of 47440 | 98.7 % | See below. Recounted after the [engine flags](#engine-flags) (WOR-952) |
   | `MeshDecal` | 6646 of 7138 | 93.1 % | The reflectance of a blended decal has no known form (200); a palette decal word with no value (172); texture slots with no file (106); the vertex shaders of a static mesh do not agree on `TEXCOORD0.w` (12). Recounted after the rule for `RenderToTextureSizeParams[0]` (WOR-894) |
   | `Monitor` | 1474 of 1484 | 99.3 % | See below |
   | `Organic` | 510 of 2434 | 21.0 % | See below |
@@ -1131,12 +1156,15 @@ has no other writer. `source.translator_version` is `tidy-13`.
     in the game data (about 22), only wear layers (5). See "Missing layers".
   - A texture file that is not in the game data (206; most of them the wear
     map, 168).
-  - No compiled G-buffer shader for the flags of the material (76).
+  - No compiled G-buffer shader for the flags of the material (1; 76
+    before the [engine flags](#engine-flags) of WOR-952:
+    `%STENCIL_AS_STICKER` with no `%DECALS`).
   - A packed field of `stainParams` with no rule (1).
 - **Causes left after the final audit** (WOR-914, LIVE data of 4 Dec
   2026). 158707 of 170591 submaterials have a graph (93.0 %); 11884 have
   none. After the hair caps and the eye overlays (WOR-944): 160381 of
-  170591 (94.0 %). Tom stopped the audit at this point (WOR-931, option A): each
+  170591 (94.0 %). After the engine flags (WOR-952): 161719 of 170591
+  (94.8 %). Tom stopped the audit at this point (WOR-931, option A): each
   cause left gives less than 1.5 points, and the add-on's hand-made shader
   renders each material that has no graph. The counts are the first reason
   of each material.
@@ -1146,7 +1174,7 @@ has no other writer. `source.translator_version` is `tidy-13`.
   | No vertex shader of a static mesh links to the pixel shader | 3452 | `Organic` `PLANET_DRIVEN_SHADING` (1721) and `HardSurface` `TERRAIN_BLENDING` (454): the vertex shader reads planet images that an export does not have. `Illum` (1172): also flag `TERRAIN_BLENDING` (73 of 78 in a 1/16 sample; WOR-938). Each of its 726 `IlluminationVS` shaders with the flag reads 8 planet images (`PlanetTerrainSplat`, `PlanetClimate`, `AlbedoEcoSystem` and more), so it is not the shader of a static mesh. Not a link error: an export has no planet. `HumanSkin_V2` (81): body materials with only `%CUSTOMISATION_ADVANCED`, no planet flag, so another cause; not investigated (WOR-938 rule). Others (24): not investigated |
   | A texture with no file (split on WOR-951, see below) | 2738 | Empty slot with no `absent` value 1722; file not in the game data 626; a texture that the table has no slot for 390 (engine and run-time images) |
   | Forward-only pass: the cache has only `HairPS` or `EyePS` for the flags | 1677 | Done in WOR-944 (1674 have a graph now; see [Flag-selected forward passes](#flag-selected-forward-passes)). Before: `HairPBR`: 104 of 105 in a 1/16 sample have `%HAIR_CAP`; the script declares that material a `Decal`, not `SupportsDeferredShading`, so it is a lit scalp decal over the skin. `Eye`: `%EYE_AO_OVERLAY` and `%EYE_SPECULAR_OVERLAY`; the specular overlay is `Refractive` and reads the picture behind (`BackBufferTex`). Each needs (1) a pass selected by a flag beside the G-buffer pass, (2) the blend state of the pass, which the decoded source does not give (the technique is not decoded), (3) lit roles for a hair cap and an eye cornea, (4) a decal or refraction contract in the add-on |
-  | No compiled G-buffer shader for the flags | about 1330 | The cache has no shader for these flags, and a near shader differs by a flag that changes the code. `Illum` 1140, `HairPBR` 80, `LayerBlend_V2` 76, others |
+  | No compiled shader for the flags | 159 (about 1330 before WOR-952) | WOR-952 applied the [engine flags](#engine-flags): 1211 materials have a graph now (`Illum` 1056, `HairPBR` 78, `LayerBlend_V2` 75, `HardSurface` 2). Left: another pass draws the material (41: `Illum` with `%TRANSMITTANCE_LIGHTING` only in the forward `IlluminationPS` 14, `Illum` only in shadow and custom passes 9, `UIMesh` only in its blend passes 9, `DisplayScreen` and `HardSurface` only in their forward pass 6, `UIPlane` only in `UIPlaneCompPS` 3); no compiled variant in the cache (118: `GlassPBR` 65, of which `%MONITOREFFECTS_VIDEO` 27; `DisplayScreen` 20, most with a render target that sets `%EMISSIVE_MAP` at run time; `HardSurface` 21; others). The cache holds the variants that the game drew when it was made. A variant that is not there needs another source: see [WOR-924](/WOR/issues/WOR-924) |
   | A layer with no value (split on WOR-951, see below) | 1041 | No layer entry 711; layer file not in the game data 258; the layer material has no value 72. A rule for a missing `HardSurface` or `Organic` layer is Tom's decision ([WOR-924](/WOR/issues/WOR-924)) |
   | Size of a height texture with no file | 602 | Empty slot 506 (`Illum` `heightMapTexture` with `PARALLAX_OCCLUSION_MAPPING`, not a missing file); file not in the game data 96 (`Layer` 54, `Illum` 42) |
   | Screen glow set at run time | 346 | `DisplayScreen`: see above (no value in the game data) |
@@ -1164,9 +1192,12 @@ has no other writer. `source.translator_version` is `tidy-13`.
   it`; for a layer `the material has no layer <name>`, `the layer <name> has
   no file`, `the layer file <file> is not in the game data`, `the layer file
   <file> is not read`, `the layer material <file> has no value for it`.
-  - Missing data (broken source data, no fix): 722 texture files and 258
-    layer files are not in the game data. No file was found but not read
-    (no resolver or exporter fault). Of the 718 texture paths checked, 660
+  - Missing data (broken source data, no fix): 722 materials name a
+    texture file that is not in the game data (first reason: 626 in the
+    texture bucket, 96 in the height size bucket), and 258 materials a
+    layer file. No file was found but not read (no resolver or exporter
+    fault). The 718 below are distinct texture paths, not materials: of
+    the 718 texture paths checked, 660
     have no file of that name in the p4k, and 58 have a file of that name
     only in another folder (the asset moved; the engine looks up the path
     that the material names). Of the 258 layer files, 49 are only in

@@ -6,8 +6,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use starbreaker_shadercache::{Masks, Permutation, Stage};
 
 use super::select::{
-    VertexFlags, best_permutation, cache_key_flags, material_mask, missing_flags, no_entry_reason, of_pass,
-    same_runtime_flags, tested_flags,
+    VertexFlags, best_permutation, cache_key_flags, engine_flags, material_mask, missing_flags, no_entry_reason,
+    of_pass, same_runtime_flags, tested_flags,
 };
 use super::values::{ParamDefaults, material_values, numbers, with_parameter};
 use crate::mtl::{MtlFile, parse_mtl};
@@ -265,15 +265,27 @@ fn a_material_with_no_surface_pass_shader_names_the_passes_that_have_its_flags()
         perm("DemoPS", 0b0101, Some(2), None),
         perm("DemoShadowPS", 0b0011, Some(0), None),
     ];
+    let names = |mask: u64| (0..4).filter(|b| mask & (1 << b) != 0).map(|b| format!("%F{b}")).collect();
     assert_eq!(
-        no_entry_reason(perms.iter(), "Demo", "DemoZPassPS", 0b0101),
+        no_entry_reason(perms.iter(), "Demo", "DemoZPassPS", 0b0101, names),
         "the shader cache has no DemoZPassPS with the flags of the material \
          (with these flags the cache has only: DemoPS)"
     );
+    // No pixel shader has the flags: the reason names how the nearest
+    // DemoZPassPS differs. Flag 3 is not in the cache key of the family.
     assert_eq!(
-        no_entry_reason(perms.iter(), "Demo", "DemoZPassPS", 0b1000),
-        "the shader cache has no DemoZPassPS with the flags of the material"
+        no_entry_reason(perms.iter(), "Demo", "DemoZPassPS", 0b1010, names),
+        "the shader cache has no DemoZPassPS with the flags of the material \
+         (the nearest lacks %F1; it adds %F0)"
     );
+}
+
+#[test]
+fn a_mask_gives_the_names_of_its_flags_in_bit_order() {
+    let flags = starbreaker_shadercache::GenMask::parse(
+        "Property\n{\n  Name = %B\n  Mask = 0x4\n}\nProperty\n{\n  Name = %A\n  Mask = 0x1\n}\n",
+    );
+    assert_eq!(flags.names(0b1101), ["%A", "%B", "0x8"]);
 }
 
 #[test]
@@ -1184,4 +1196,49 @@ fn lighting_types_of_a_per_pixel_model_mix_as_cloth_then_clear_coat() {
     assert_eq!(mix(&[Standard, Skin]), None);
     assert_eq!(mix(&[ClearCoat, Glass]), None);
     assert_eq!(mix(&[]), None);
+}
+
+/// The texture rules of the `.ext` file: `DependencySet` adds the flag when
+/// the material has the texture, `DependencyReset` removes it when the
+/// material does not. The slot of a texture is that of the binding table, by
+/// the texture of the source that names it. A rule whose texture is in no
+/// slot, or in two slots, changes nothing.
+#[test]
+fn the_texture_rules_of_the_flag_file_set_and_clear_flags() {
+    use starbreaker_shadercache::Dependency;
+    let rule = |flag: &str, texture: &str, set: bool| Dependency { flag: flag.into(), texture: texture.into(), set };
+    let rules = [
+        rule("NORMAL_MAP", "Normal", true),
+        rule("POM", "Normal", false),
+        rule("BLEND_MAP", "Opacity", true),
+        rule("GLOW", "Custom5", false),
+        rule("TWO", "Twice", false),
+    ];
+    let textures: BTreeMap<String, String> = [
+        ("normalMapTexture", "Normal"),
+        ("BlendMapTexture", "Opacity"),
+        ("AnimGlowPulse", "Custom5"),
+        ("A", "Twice"),
+        ("B", "Twice"),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_owned(), v.to_owned()))
+    .collect();
+    let slot = |name: &str| match name {
+        "normalMapTexture" => Some("TexSlot2".to_owned()),
+        "BlendMapTexture" => Some("TexSlot12".to_owned()),
+        "A" => Some("TexSlot5".to_owned()),
+        "B" => Some("TexSlot6".to_owned()),
+        _ => None,
+    };
+    let flags = |list: &[&str]| list.iter().map(|f| f.to_string()).collect::<Vec<_>>();
+    // No normal map: POM is cleared. A blend map: BLEND_MAP is set. GLOW's
+    // texture has no slot in the table and TWO's has two: both stay.
+    let with = |slots: &'static [&str]| move |s: &str| slots.contains(&s);
+    assert_eq!(
+        engine_flags(flags(&["POM", "GLOW", "TWO"]), &rules, &textures, slot, with(&["TexSlot12"])),
+        flags(&["GLOW", "TWO", "BLEND_MAP"])
+    );
+    // A normal map: NORMAL_MAP is set and POM stays.
+    assert_eq!(engine_flags(flags(&["POM"]), &rules, &textures, slot, with(&["TexSlot2"])), flags(&["POM", "NORMAL_MAP"]));
 }

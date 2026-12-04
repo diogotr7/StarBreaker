@@ -82,8 +82,21 @@ fn texture_matrix(textures: &[AuthoredTexture]) -> Option<Vec<f32>> {
 }
 
 /// The values of `sub`. `has_palette`: the object has a tint palette.
+#[cfg(test)]
 pub(crate) fn material_values(sub: &SubMaterial, defaults: &dyn ParamDefaults, has_palette: bool) -> MaterialValues {
-    let params = with_defaults(&sub.shader, &flags(&sub.string_gen_mask), &sub.public_params, defaults);
+    material_values_with_flags(sub, &flags(&sub.string_gen_mask), defaults, has_palette)
+}
+
+/// The values of `sub` with the generation flags `material_flags` (the
+/// flags as the engine has them, `select::engine_flags`). `has_palette`: the
+/// object has a tint palette.
+pub(crate) fn material_values_with_flags(
+    sub: &SubMaterial,
+    material_flags: &BTreeSet<String>,
+    defaults: &dyn ParamDefaults,
+    has_palette: bool,
+) -> MaterialValues {
+    let params = with_defaults(&sub.shader, material_flags, &sub.public_params, defaults);
     let mut layers = BTreeMap::new();
     for layer in &sub.layers {
         let mut sources = BTreeMap::new();

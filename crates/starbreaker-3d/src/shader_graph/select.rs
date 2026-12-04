@@ -16,9 +16,10 @@ use std::sync::{Arc, Mutex};
 use rayon::prelude::*;
 use sha2::{Digest, Sha256};
 
-use starbreaker_shadercache::defaults::param_defaults;
+use starbreaker_shadercache::defaults::{param_defaults, source_flags, texture_sources};
 use starbreaker_shadercache::{
-    EXT_PAK, GenMask, GenMasks, Permutation, Reflection, ShaderPak, Stage, cfxb, hlsl, read_pak_entries_in, reflect,
+    Dependency, EXT_PAK, GenMask, GenMasks, Permutation, Reflection, ShaderPak, Stage, cfxb, hlsl, read_pak_entries_in,
+    reflect,
 };
 use starbreaker_p4k::MappedP4k;
 use starbreaker_shadergraph::Module;
@@ -39,7 +40,7 @@ use super::values::ParamDefaults;
 /// or to the parameter defaults that the shader source gives
 /// (`starbreaker_shadercache::defaults`) gets a new number, so that old index
 /// entries are not used again.
-pub(crate) const SELECT_VERSION: u32 = 2;
+pub(crate) const SELECT_VERSION: u32 = 3;
 
 /// The pixel shader of `entry` whose generation flags are nearest to `want`:
 /// fewest wanted flags missing, then fewest flags that are not wanted. Then
@@ -88,21 +89,37 @@ pub(crate) fn tested_flags<'a>(perms: impl Iterator<Item = &'a Permutation>, fam
 /// Some flags take a pass out of the technique (for example the Z pass of a
 /// blended overlay): the reason names the pixel shaders that the cache has
 /// with those flags, so the report shows which pass draws the material.
+/// Else it names how the flags of the nearest `entry` in the cache
+/// ([`best_permutation`] for the flags in the cache key) differ: the flags of
+/// the material that it lacks and the flags that it has in addition. `names`
+/// gives the names of the flags in a mask.
 pub(crate) fn no_entry_reason<'a>(
-    perms: impl Iterator<Item = &'a Permutation>,
+    perms: impl Iterator<Item = &'a Permutation> + Clone,
     family: &str,
     entry: &str,
     want: u64,
+    names: impl Fn(u64) -> Vec<String>,
 ) -> String {
     let others: BTreeSet<&str> = perms
+        .clone()
         .filter(|p| p.shader == family && p.stage == Stage::Pixel && p.masks.gl.unwrap_or(0) == want)
         .map(|p| p.entry.as_str())
         .collect();
     let reason = format!("the shader cache has no {entry} with the flags of the material");
-    if others.is_empty() {
-        return reason;
+    if !others.is_empty() {
+        return format!(
+            "{reason} (with these flags the cache has only: {})",
+            others.into_iter().collect::<Vec<_>>().join(", ")
+        );
     }
-    format!("{reason} (with these flags the cache has only: {})", others.into_iter().collect::<Vec<_>>().join(", "))
+    let key = cache_key_flags(perms.clone(), family, want);
+    let Some(near) = best_permutation(perms, family, entry, key, 0) else { return reason };
+    let have = near.masks.gl.unwrap_or(0);
+    let list = |mask: u64| match mask {
+        0 => "nothing".to_owned(),
+        _ => names(mask).join(" "),
+    };
+    format!("{reason} (the nearest lacks {}; it adds {})", list(key & !have), list(have & !key))
 }
 
 /// The flags of `want` that the mask `have` does not have, in the order of
@@ -140,6 +157,40 @@ pub(crate) fn material_mask(
     }
 }
 
+/// The generation flags of a material as the engine has them: the flags of
+/// the material file `flags`, with the texture rules of the family's `.ext`
+/// file applied ([`Dependency`]). A `DependencySet` rule adds its flag when
+/// the material has the texture, a `DependencyReset` rule removes it when the
+/// material does not have it. Illum `%PARALLAX_OCCLUSION_MAPPING` has
+/// `DependencyReset = $TEX_Normal`: a material with the flag and no normal
+/// map has no parallax, and the shader cache has its shader without the flag.
+///
+/// `textures`: the texture that each texture of the shader source names
+/// (`BlendMapTexture` → `Opacity`). `slot`: the slot of the material file of
+/// a texture of the shader (the binding table). `has`: true if the material
+/// file has a texture in a slot. A rule whose texture the source does not
+/// name, or names in textures of no slot or of two slots, changes nothing.
+pub(crate) fn engine_flags(
+    mut flags: Vec<String>,
+    rules: &[Dependency],
+    textures: &BTreeMap<String, String>,
+    slot: impl Fn(&str) -> Option<String>,
+    has: impl Fn(&str) -> bool,
+) -> Vec<String> {
+    for rule in rules {
+        let slots: BTreeSet<String> =
+            textures.iter().filter(|(_, texture)| **texture == rule.texture).filter_map(|(name, _)| slot(name)).collect();
+        let [slot] = &slots.into_iter().collect::<Vec<_>>()[..] else { continue };
+        let named = flags.iter().any(|f| f.eq_ignore_ascii_case(&rule.flag));
+        match (rule.set, has(slot)) {
+            (true, true) if !named => flags.push(rule.flag.clone()),
+            (false, false) if named => flags.retain(|f| !f.eq_ignore_ascii_case(&rule.flag)),
+            _ => {}
+        }
+    }
+    flags
+}
+
 /// True if the vertex shader `perm` is of the vertex entry point of the pass
 /// (the binding table's `vertex_entry`). The game pairs the two entry points
 /// in a technique of the shader file; the cache names do not. With no entry
@@ -158,6 +209,10 @@ pub(crate) struct ShaderSource {
     /// Decoded shader source by file stem.
     decoded: Mutex<HashMap<String, Option<String>>>,
     defaults: Mutex<HashMap<(String, BTreeSet<String>), BTreeMap<String, Vec<f32>>>>,
+    /// The texture that each texture of the source names, by family and flags.
+    textures: Mutex<HashMap<(String, BTreeSet<String>), Arc<BTreeMap<String, String>>>>,
+    /// The flags after the source's own rules, by family and flags.
+    source_flags: Mutex<HashMap<(String, BTreeSet<String>), BTreeSet<String>>>,
     /// The generation flags that each family tests ([`tested_flags`]).
     tested: Mutex<HashMap<String, u64>>,
     /// The compiled shader by family, entry point and flag mask. Many
@@ -268,11 +323,54 @@ impl ShaderSource {
             masks,
             decoded: Mutex::default(),
             defaults: Mutex::default(),
+            textures: Mutex::default(),
+            source_flags: Mutex::default(),
             tested: Mutex::default(),
             compiled: Mutex::default(),
             vertex: Mutex::default(),
             layouts: Mutex::default(),
         })
+    }
+
+    /// The flags of a material of `family` with the material file's flags
+    /// `flags`, as the engine has them: the texture rules of the `.ext` file
+    /// ([`engine_flags`]; `slot` and `has` as there), then the source's own
+    /// flag rules ([`source_flags`]: `#undefine %FLAG` in `IllumValidations`
+    /// and others). The flags keep their order; a flag that the source
+    /// defines comes last.
+    pub(crate) fn engine_flags(
+        &self,
+        family: &str,
+        flags: Vec<String>,
+        slot: impl Fn(&str) -> Option<String>,
+        has: impl Fn(&str) -> bool,
+    ) -> Vec<String> {
+        let mut flags = match self.masks.family(family).map(GenMask::dependencies).filter(|r| !r.is_empty()) {
+            Some(rules) => {
+                let key = (family.to_owned(), flags.iter().cloned().collect::<BTreeSet<_>>());
+                let known = self.textures.lock().unwrap().get(&key).cloned();
+                let textures = known.unwrap_or_else(|| {
+                    // A family whose source does not decode names no
+                    // texture: its rules change nothing.
+                    let t = Arc::new(texture_sources(family, &|stem| self.source(stem), &key.1).unwrap_or_default());
+                    self.textures.lock().unwrap().insert(key, t.clone());
+                    t
+                });
+                engine_flags(flags, rules, &textures, slot, has)
+            }
+            None => flags,
+        };
+        let key = (family.to_owned(), flags.iter().cloned().collect::<BTreeSet<_>>());
+        let known = self.source_flags.lock().unwrap().get(&key).cloned();
+        let after = known.unwrap_or_else(|| {
+            // A family whose source does not decode or walk keeps the flags.
+            let after = source_flags(family, &|stem| self.source(stem), &key.1).unwrap_or_else(|_| key.1.clone());
+            self.source_flags.lock().unwrap().insert(key.clone(), after.clone());
+            after
+        });
+        flags.retain(|f| after.contains(f));
+        flags.extend(after.into_iter().filter(|f| !key.1.contains(f)));
+        flags
     }
 
     /// True if the compiled shader has the runtime flag `name`.
@@ -320,7 +418,8 @@ impl ShaderSource {
             let perm = best_permutation(perms.iter(), family, entry, key, want_rt)
                 .ok_or_else(|| format!("the shader cache has no {entry}"))?;
             if perm.masks.gl.unwrap_or(0) != key {
-                return Err(no_entry_reason(self.pak.permutations().iter(), family, entry, want));
+                let names = |mask| self.masks.family(family).map(|f| f.names(mask)).unwrap_or_default();
+                return Err(no_entry_reason(self.pak.permutations().iter(), family, entry, want, names));
             }
             let spirv = self.pak.read_spirv(perm).map_err(|e| format!("{}: {e}", perm.path))?;
             let hash = Sha256::digest(&spirv).iter().map(|b| format!("{b:02x}")).collect();

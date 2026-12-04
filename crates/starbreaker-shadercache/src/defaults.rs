@@ -13,6 +13,8 @@
 //!   undefined name is 0; literals, `defined(X)`, `! - * / + - < <= > >= ==
 //!   != && ||` and parentheses;
 //! - `#ifdef` / `#ifndef` / `#else` / `#endif` / `#define` / `#undef`;
+//! - `#undefine %FLAG` / `#define %FLAG`: the source's own flag rules turn a
+//!   material flag off or on for the rest of the walk ([`source_flags`]);
 //! - `#include Name [code…]`: each stem is walked once, at its first include.
 //!
 //! The last definition on the active path wins. An expression it cannot
@@ -44,10 +46,14 @@ fn error(file: &str, line: usize, why: impl std::fmt::Display) -> ShaderCacheErr
 
 struct Walker<'a> {
     sources: &'a dyn Fn(&str) -> Option<String>,
-    flags: &'a BTreeSet<String>,
+    /// The material's flags, as the source's own rules leave them so far:
+    /// `#undefine %FLAG` removes a flag, `#define %FLAG` adds one.
+    flags: BTreeSet<String>,
     defines: HashMap<String, String>,
     visited: HashSet<String>,
     out: BTreeMap<String, ParamDefault>,
+    /// The texture that each texture declaration names: `Texture = $Name`.
+    textures: BTreeMap<String, String>,
 }
 
 /// `#if` stack frame.
@@ -129,9 +135,23 @@ impl Walker<'_> {
                 "#define" if active(&stack) => {
                     let (name, value) = rest.split_once(char::is_whitespace).unwrap_or((rest, "1"));
                     self.defines.insert(name.to_owned(), value.trim().to_owned());
+                    if let Some(flag) = name.strip_prefix('%') {
+                        self.flags.insert(flag.to_owned());
+                    }
                 }
                 "#undef" if active(&stack) => {
                     self.defines.remove(first_word(rest));
+                }
+                // The source's own flag rules: `IllumValidations` has
+                // `#if %BLENDLAYER` `#undefine %DECAL`. The flag is then off
+                // for the rest of the source, and the compiled shader does not
+                // have it.
+                "#undefine" if active(&stack) => {
+                    let name = first_word(rest);
+                    self.defines.remove(name);
+                    if let Some(flag) = name.strip_prefix('%') {
+                        self.flags.remove(flag);
+                    }
                 }
                 "#include" if active(&stack) => {
                     let (name, tail) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
@@ -198,6 +218,7 @@ impl Walker<'_> {
 
     /// Record every annotated declaration in `code`.
     fn scan(&mut self, code: &str, file: &str) {
+        self.scan_textures(code);
         let b = code.as_bytes();
         let mut i = 0;
         while let Some(off) = code[i..].find('<') {
@@ -212,6 +233,36 @@ impl Walker<'_> {
                 self.out.insert(name.to_owned(), ParamDefault { ty: ty.to_owned(), values, file: file.to_owned() });
             }
             i = gt + 1;
+        }
+    }
+}
+
+impl Walker<'_> {
+    /// Record the texture of each texture declaration in `code`:
+    /// `Texture2D <float4> BlendMapTexture: register (t9) { …; Texture = $Opacity; … };`
+    /// gives `BlendMapTexture` → `Opacity`. A declaration whose block has no
+    /// `$` texture (a file path) is left out.
+    fn scan_textures(&mut self, code: &str) {
+        let mut i = 0;
+        while let Some(off) = code[i..].find("Texture = $") {
+            let at = i + off;
+            i = at + 1;
+            let Some(open) = code[..at].rfind('{') else { continue };
+            if code[open..at].contains('}') {
+                continue;
+            }
+            let head = &code[..open];
+            let head = &head[head.rfind([';', '}']).map_or(0, |e| e + 1)..];
+            let head = head.split(':').next().unwrap_or("").trim();
+            if !head.starts_with("Texture") {
+                continue;
+            }
+            let Some(name) = head.rsplit(|c: char| !is_ident(c)).next().filter(|n| !n.is_empty()) else { continue };
+            let value = &code[at + "Texture = $".len()..];
+            let texture: String = value.chars().take_while(|&c| is_ident(c)).collect();
+            if !texture.is_empty() {
+                self.textures.insert(name.to_owned(), texture);
+            }
         }
     }
 }
@@ -448,7 +499,48 @@ pub fn param_defaults(
     sources: &dyn Fn(&str) -> Option<String>,
     flags: &BTreeSet<String>,
 ) -> Result<BTreeMap<String, ParamDefault>, ShaderCacheError> {
-    let mut w = Walker { sources, flags, defines: HashMap::new(), visited: HashSet::new(), out: BTreeMap::new() };
+    let mut w = walker(sources, flags);
     w.walk(family)?;
     Ok(w.out)
+}
+
+/// The flags of a material of `family` with the material's `flags` after the
+/// source's own flag rules (`#undefine %FLAG`, `#define %FLAG` on the path
+/// that the flags take). `IllumValidations` removes `%DECAL` when the
+/// material has `%BLENDLAYER`, and the tessellation flags when it has
+/// `%PARALLAX_OCCLUSION_MAPPING`: the compiled shader of such a material does
+/// not have the removed flags.
+pub fn source_flags(
+    family: &str,
+    sources: &dyn Fn(&str) -> Option<String>,
+    flags: &BTreeSet<String>,
+) -> Result<BTreeSet<String>, ShaderCacheError> {
+    let mut w = walker(sources, flags);
+    w.walk(family)?;
+    Ok(w.flags)
+}
+
+/// The texture that each texture of `family` names (`Texture = $Name`), by
+/// the name of the texture in the shader, with the material's `flags`. For
+/// example `BlendMapTexture` → `Opacity`. The `.ext` rules of a flag name a
+/// texture this way ([`crate::Dependency`]).
+pub fn texture_sources(
+    family: &str,
+    sources: &dyn Fn(&str) -> Option<String>,
+    flags: &BTreeSet<String>,
+) -> Result<BTreeMap<String, String>, ShaderCacheError> {
+    let mut w = walker(sources, flags);
+    w.walk(family)?;
+    Ok(w.textures)
+}
+
+fn walker<'a>(sources: &'a dyn Fn(&str) -> Option<String>, flags: &BTreeSet<String>) -> Walker<'a> {
+    Walker {
+        sources,
+        flags: flags.clone(),
+        defines: HashMap::new(),
+        visited: HashSet::new(),
+        out: BTreeMap::new(),
+        textures: BTreeMap::new(),
+    }
 }

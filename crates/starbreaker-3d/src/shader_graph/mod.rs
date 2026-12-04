@@ -347,6 +347,23 @@ impl Shared {
             .ok_or_else(|| format!("no binding table for the family {family}"))
     }
 
+    /// The generation flags of `sub` as the engine has them: those of the
+    /// material file with the texture rules of the family
+    /// ([`select::engine_flags`]). The slot of a texture is that of the
+    /// binding table (not an attached image).
+    fn flags(&self, source: &select::ShaderSource, table: usize, sub: &SubMaterial) -> Vec<String> {
+        let table = &self.tables[table];
+        let slot = |name: &str| table.material_textures.get(name).filter(|t| !t.attached).map(|t| t.slot.clone());
+        let has = |slot: &str| sub.texture_slots.iter().any(|t| t.slot.eq_ignore_ascii_case(slot) && !t.path.trim().is_empty());
+        source.engine_flags(&table.family, sub.decoded_string_gen_mask().tokens, slot, has)
+    }
+
+    /// The values of `sub` with its flags as the engine has them.
+    fn values(&self, source: &select::ShaderSource, table: usize, sub: &SubMaterial, has_palette: bool) -> MaterialValues {
+        let flags = self.flags(source, table, sub).into_iter().collect();
+        values::material_values_with_flags(sub, &flags, source, has_palette)
+    }
+
     /// The compiled pixel shader of the pass of `sub`, and the blend of that
     /// pass (`None` for a G-buffer pass).
     fn spirv(
@@ -355,8 +372,8 @@ impl Shared {
         table: usize,
         sub: &SubMaterial,
     ) -> Result<(Arc<select::Compiled>, Option<Blend>), String> {
+        let flags = self.flags(source, table, sub);
         let table = &self.tables[table];
-        let flags = sub.decoded_string_gen_mask().tokens;
         let pass = table
             .pass(&flags, sub.is_additive(), sub.opacity)
             .ok_or_else(|| format!("the family {} has no pass for the flags of the material", table.family))?;
@@ -377,7 +394,7 @@ impl Shared {
         texture_sizes: BTreeMap<String, (u32, u32)>,
     ) -> Result<Variant, String> {
         let translated = translated.as_ref().map_err(String::clone)?;
-        let mut values = values::material_values(sub, source, has_palette);
+        let mut values = self.values(source, table, sub, has_palette);
         values.mesh = mesh.clone();
         values.constant_textures = constant_textures;
         values.texture_sizes = texture_sizes;
@@ -396,7 +413,7 @@ impl Shared {
         sub: &SubMaterial,
     ) -> String {
         let Some((_, leaf)) = reason.split_once("input without a value: ") else { return reason };
-        let values = values::material_values(sub, source, true);
+        let values = self.values(source, table, sub, true);
         let Some(layer) = TableBinding::new(&self.tables[table], &values).leaf_layer(leaf.trim()) else { return reason };
         let in_game_data = |path: &str| p4k.entry_case_insensitive(&datacore_path_to_p4k(path)).is_some();
         let why = values::layer_reason(sub, &layer, &in_game_data);
@@ -560,7 +577,7 @@ impl Shared {
             textures.constants.keys().filter(|image| variant.constant_textures.contains_key(*image)).cloned().collect();
         // The layers that the material does not have and that the graph reads:
         // the graph has the copy of the binding table for each.
-        assumed.extend(missing_layers_read(&self.tables[table], &values::material_values(sub, source, true), &variant));
+        assumed.extend(missing_layers_read(&self.tables[table], &self.values(source, table, sub, true), &variant));
         // The cut of a lit forward pass: the translation made it.
         let cut = translated.as_ref().as_ref().ok().and_then(|t| t.lit.clone());
         let table = &self.tables[table];
@@ -852,7 +869,7 @@ impl ShaderGraphs {
     fn prepare(&mut self, table: usize, sub: &SubMaterial) -> Result<Prepared, String> {
         let (compiled, blend) = self.shared.spirv(self.shared.opened()?, table, sub)?;
         let mesh = self.mesh_binding(table, &compiled)?;
-        let flags = sub.decoded_string_gen_mask().tokens;
+        let flags = self.shared.flags(self.shared.opened()?, table, sub);
         // A family with a G-buffer pass and a transparent pass lights only
         // in the transparent pass (a forward blend).
         let lit = self.shared.tables[table].lit.as_ref().filter(|rule| blend.is_some() && rule.lights(&flags));
