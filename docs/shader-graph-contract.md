@@ -1051,8 +1051,8 @@ has no other writer. `source.translator_version` is `tidy-11`.
   - A layer with no value (411, "input without a value" for a word of
     `layerDefinition[k]`): no layer at all (382), a layer file that is not
     in the game data (about 22), only wear layers (5). See "Missing layers".
-  - A texture file that is not in the game data (183; most of them the wear
-    map).
+  - A texture file that is not in the game data (200; most of them the wear
+    map, 165).
   - No compiled G-buffer shader for the flags of the material (76).
   - A packed field of `stainParams` with no rule (1).
 
