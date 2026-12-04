@@ -552,7 +552,11 @@ has no other writer. `source.translator_version` is `tidy-3`.
   technique `General`, pass `p0`, `IlluminationPS` with `IlluminationVS`.
   The pass has no blend state, so it blends as the material says
   (`material_state`), and it is lit (the table's `lit` rule, used only in
-  this pass). It does not take the G-buffer's runtime flags. The shader
+  this pass). Its runtime flags are its own (`runtime_flags` of the pass),
+  not the G-buffer's: the cache compiles `IlluminationPS` with
+  `%_RT_OBJECT_TINT` and `%_RT_DISSOLVE` (about a third of its 11,972 LIVE
+  permutations each), never with `%_RT_MOTION_VECTORS` or `%_RT_EMISSIVE`
+  (4.x LIVE, 4 Dec 2026). The shader
   reads `forwardInstData.IsTransparent()` (bit 0 of `instanceFlags`, set in
   this pass) to keep the material opacity. With the alpha test the pass
   clips twice: `diffuseMap.a - AlphaTest`, then `diffuseMap.a * opacity *

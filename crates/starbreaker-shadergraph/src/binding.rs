@@ -192,6 +192,12 @@ pub struct ForwardPass {
     /// additive flag, [`Blend::Alpha`] with an opacity below 1, else `blend`.
     #[serde(default)]
     pub material_state: bool,
+    /// The runtime flags of an object in the transparent pass of a G-buffer
+    /// family (the G-buffer has its own). Only the flags that the cache
+    /// compiles into the pass's entry point. A pure forward pass takes the
+    /// table's `runtime_flags`, so it has none here.
+    #[serde(default)]
+    pub runtime_flags: Vec<String>,
 }
 
 /// The value of an instance word.
@@ -379,8 +385,10 @@ pub struct Table {
     /// The forward pass of a G-buffer family for a material that the engine
     /// draws in its transparent pass: a material with the additive flag or
     /// with an opacity below 1 (`Illum`: technique `General`, pass `p0`,
-    /// `IlluminationPS`). The pass has `material_state`. It does not take the
-    /// G-buffer's `runtime_flags`.
+    /// `IlluminationPS`). The pass has `material_state`. Its runtime flags
+    /// are its own (`ForwardPass::runtime_flags`), not the G-buffer's: the
+    /// cache compiles `IlluminationPS` with `%_RT_OBJECT_TINT` and
+    /// `%_RT_DISSOLVE`, never with `%_RT_MOTION_VECTORS` or `%_RT_EMISSIVE`.
     #[serde(default)]
     pub transparent: Option<ForwardPass>,
     /// For a family whose forward passes light the surface: the light and
@@ -556,6 +564,9 @@ impl Table {
                 ));
             }
         }
+        if table.forward.iter().any(|p| !p.runtime_flags.is_empty()) {
+            return Err(format!("{}: only a transparent pass has its own runtime flags", table.family));
+        }
         if table.lit.is_some() && table.forward.is_empty() && table.transparent.is_none() {
             return Err(format!("{}: a lit rule is for forward passes", table.family));
         }
@@ -699,7 +710,7 @@ impl Table {
             // opacity below 1 in the transparent pass, not in the G-buffer.
             return Some(match &self.transparent {
                 Some(pass) if (additive || opacity < 1.0) && pass.draws(flags) => {
-                    forward_pass(pass, Vec::new(), additive, opacity)
+                    forward_pass(pass, pass.runtime_flags.clone(), additive, opacity)
                 }
                 _ => Pass { entry: entry.clone(), runtime_flags: self.runtime_flags.clone(), blend: None },
             });

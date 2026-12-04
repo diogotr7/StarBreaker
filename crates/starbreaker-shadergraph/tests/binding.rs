@@ -371,8 +371,10 @@ fn uimesh_selects_the_alpha_blended_pass_unless_the_material_is_single_pass_addi
 /// The engine draws an `Illum` material with an opacity below 1 or the
 /// additive flag only in its transparent pass: technique `General`, pass
 /// `p0`, `IlluminationPS`. That pass has no blend state, so it blends as the
-/// material says, and it does not take the G-buffer's runtime flags. An
-/// opaque material keeps the G-buffer pass.
+/// material says. Its object flags are its own: the cache compiles
+/// `IlluminationPS` with `%_RT_OBJECT_TINT` and `%_RT_DISSOLVE`, never with
+/// the G-buffer's `%_RT_MOTION_VECTORS` or `%_RT_EMISSIVE`. An opaque
+/// material keeps the G-buffer pass.
 #[test]
 fn illum_draws_a_transparent_material_in_its_forward_pass() {
     let all = tables().expect("the shipped tables parse");
@@ -380,11 +382,13 @@ fn illum_draws_a_transparent_material_in_its_forward_pass() {
     let opaque = illum.pass(&[], false, 1.0).unwrap();
     assert_eq!((opaque.entry.as_str(), opaque.blend), ("IlluminationZPassPS", None));
     assert_eq!(opaque.runtime_flags, illum.runtime_flags);
+    let object = ["%_RT_OBJECT_TINT".to_owned(), "%_RT_DISSOLVE".to_owned()];
     let faded = illum.pass(&[], false, 0.5).unwrap();
     assert_eq!((faded.entry.as_str(), faded.blend), ("IlluminationPS", Some(Blend::Alpha)));
-    assert!(faded.runtime_flags.is_empty());
+    assert_eq!(faded.runtime_flags, object);
     let additive = illum.pass(&[], true, 1.0).unwrap();
     assert_eq!((additive.entry.as_str(), additive.blend), ("IlluminationPS", Some(Blend::Additive)));
+    assert_eq!(additive.runtime_flags, object);
     assert!(illum.lit.is_some(), "the transparent pass is lit");
     // The engine draws a material with `DECAL` as a decal: it keeps the G-buffer pass.
     let decal = illum.pass(&["DECAL".to_owned()], false, 0.5).unwrap();
@@ -400,6 +404,11 @@ fn a_transparent_pass_is_for_a_g_buffer_family_and_blends_as_the_material_says()
     assert!(Table::parse(&fixed).unwrap_err().contains("transparent pass"));
     let good = DEMO.replace(r#""gbuffer_entry": "DemoPS","#, &format!(r#""gbuffer_entry": "DemoPS", {pass}"#));
     assert!(Table::parse(&good).is_ok());
+    // Only the transparent pass has its own runtime flags: a pure forward
+    // pass takes the table's.
+    let own = r#""forward": [{"entry": "F", "blend": "additive", "runtime_flags": ["%_RT_FOG"]}],"#;
+    let forward_flags = DEMO.replace(r#""gbuffer_entry": "DemoPS","#, own);
+    assert!(Table::parse(&forward_flags).unwrap_err().contains("runtime flags"));
 }
 
 #[test]

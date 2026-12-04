@@ -13,6 +13,7 @@ the pass discards each pixel (each pixel with a diffuse alpha below 1 when
 `Opacity == AlphaTest`).
 
 Validator: `tests/illum_transparent.rs` re-reads each row from the data at
-hand (set `SC_DATA_P4K`) and fails if a row is no longer an `Illum`
+hand (the installed `Data.p4k`, found by `find_p4k`; it runs in a plain
+`cargo test`) and fails if a row is no longer an `Illum`
 submaterial with `Opacity <= AlphaTest < 1`. To regenerate, apply the
 filter above to a new build and replace the rows.

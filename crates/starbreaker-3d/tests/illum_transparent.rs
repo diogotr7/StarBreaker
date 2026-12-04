@@ -10,11 +10,10 @@
 //! and one with no alpha test that blends at its opacity (`Screen Effects`, 0.5).
 //!
 //! Each graph is evaluated with the material's own values and random texture
-//! reads and mesh values. Gated on `Data.p4k`: set `SC_DATA_P4K` to its path.
-//! Skips when absent.
+//! reads and mesh values. Gated on `Data.p4k`, found as the CLI finds it
+//! (`starbreaker_common::discover::find_p4k`). Skips when absent.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
 
 use starbreaker_3d::shader_graph::{ShaderGraphs, load_material_file};
 use starbreaker_p4k::MappedP4k;
@@ -61,11 +60,11 @@ fn alpha_and_discard(variant: &Variant, seed: u64, alpha: Option<f32>) -> (f32, 
 }
 
 fn p4k() -> Option<MappedP4k> {
-    let Some(path) = std::env::var_os("SC_DATA_P4K").map(PathBuf::from).filter(|p| p.exists()) else {
-        eprintln!("SC_DATA_P4K is not set or does not exist, skipping");
+    let Ok(found) = starbreaker_common::discover::find_p4k() else {
+        eprintln!("skipping: no Data.p4k installed");
         return None;
     };
-    Some(MappedP4k::open(&path).expect("open p4k"))
+    Some(MappedP4k::open(found.path).expect("open p4k"))
 }
 
 /// Each `Illum` submaterial that is not a decal and has `Opacity < 1` and

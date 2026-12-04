@@ -4,7 +4,7 @@
   "runtime_flags": ["%_RT_MOTION_VECTORS", "%_RT_OBJECT_TINT", "%_RT_DISSOLVE", "%_RT_EMISSIVE"],
   "alpha_test_flag": "%_RT_ALPHATEST",
   "alpha_blend_flag": "%_RT_ALPHABLEND",
-  "transparent": {"entry": "IlluminationPS", "not_flag": "DECAL", "blend": "opaque", "material_state": true},
+  "transparent": {"entry": "IlluminationPS", "not_flag": "DECAL", "blend": "opaque", "material_state": true, "runtime_flags": ["%_RT_OBJECT_TINT", "%_RT_DISSOLVE"]},
   "lit": {
     "light": [
       "TiledLightsLightBoxesCB",
