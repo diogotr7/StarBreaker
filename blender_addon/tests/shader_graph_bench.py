@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import sys
 import time
 from pathlib import Path
@@ -59,7 +60,29 @@ def parse_args() -> dict:
     return opts
 
 
+PATH_PROPS = ("starbreaker_scene_path", "starbreaker_export_root")
+
+
+def make_paths_relative(folder: Path) -> None:
+    """Make image paths and the package path properties relative to ``folder``.
+
+    Other users (Tom) open the bench files and cannot read this user's home folder:
+    an absolute path gives magenta textures (WOR-829). The add-on finds a relative
+    scene path from the .blend folder and its parents.
+    """
+    for img in bpy.data.images:
+        if img.filepath and not img.filepath.startswith("//") and os.path.isabs(img.filepath):
+            img.filepath = bpy.path.relpath(img.filepath, start=str(folder))
+    for ids in (bpy.data.objects, bpy.data.scenes, bpy.data.collections):
+        for idb in ids:
+            for key in PATH_PROPS:
+                value = idb.get(key)
+                if isinstance(value, str) and os.path.isabs(value):
+                    idb[key] = os.path.relpath(value, folder)
+
+
 def save_sizes(path: Path) -> dict:
+    make_paths_relative(path.resolve().parent)
     bpy.context.preferences.filepaths.save_version = 0
     bpy.ops.wm.save_as_mainfile(filepath=str(path), compress=False, copy=True)
     plain = path.stat().st_size / 1e6
@@ -147,19 +170,26 @@ def built_materials() -> dict[str, dict[str, int]]:
     return built
 
 
+def strip_materials() -> None:
+    """Remove all materials and node groups, and keep the meshes' material slots.
+
+    Do not call ``Mesh.materials.clear()``: it also deletes the face attribute
+    ``material_index``, so after Refresh Materials every face uses slot 0.
+    Removing a material only empties the slots that used it.
+    """
+    for mat in list(bpy.data.materials):
+        bpy.data.materials.remove(mat)
+    for group in list(bpy.data.node_groups):
+        bpy.data.node_groups.remove(group)
+
+
 def prepare(opts: dict) -> dict:
     from starbreaker_addon.runtime import package_ops
 
     start = time.perf_counter()
     package_ops.import_package(bpy.context, opts["input"])
     result = {"import_s": time.perf_counter() - start}
-    for obj in bpy.data.objects:
-        if obj.type == "MESH":
-            obj.data.materials.clear()
-    for mat in list(bpy.data.materials):
-        bpy.data.materials.remove(mat)
-    for group in list(bpy.data.node_groups):
-        bpy.data.node_groups.remove(group)
+    strip_materials()
     bpy.data.orphans_purge(do_local_ids=True, do_linked_ids=True, do_recursive=True)
     result.update(save_sizes(Path(opts["output"])))
     return result
@@ -225,4 +255,5 @@ def main() -> None:
     print("BENCH", json.dumps(result))
 
 
-main()
+if __name__ == "__main__":
+    main()
