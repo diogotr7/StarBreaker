@@ -34,9 +34,11 @@ use super::values::ParamDefaults;
 /// compiled shader a material selects (this module: [`best_permutation`],
 /// the generation and runtime flags, [`ShaderSource::spirv`]) or to its pixel
 /// input binding ([`ShaderSource::pixel_inputs`],
-/// `starbreaker_shadergraph::vertex::{classify, bind}`, the pixel sources of
-/// the binding table) gets a new number, so that old index entries are not
-/// used again.
+/// `starbreaker_shadergraph::vertex::{classify, bind}`,
+/// `starbreaker_shadergraph::domain`, the pixel sources of the binding table)
+/// or to the parameter defaults that the shader source gives
+/// (`starbreaker_shadercache::defaults`) gets a new number, so that old index
+/// entries are not used again.
 pub(crate) const SELECT_VERSION: u32 = 2;
 
 /// The pixel shader of `entry` whose generation flags are nearest to `want`:
