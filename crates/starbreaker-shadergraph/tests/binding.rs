@@ -63,6 +63,7 @@ const DEMO: &str = r#"{
     "INST.scale": 1.0
   },
   "instance_textures": {"DamageTex": [0.0, 0.0, 0.0, 0.0]},
+  "view_textures": {"FogTex": {"channels": [0.0, 0.0, 0.0, 1.0], "assumed": "assumed: a test"}},
   "layer_textures": {},
   "material_textures": {},
   "engine_textures": {},
@@ -182,6 +183,7 @@ fn palette_and_instance_values() {
     assert_eq!(b.value(Kind::F, "INST.scale"), Some(1.0f32.to_bits()));
     assert_eq!(b.constant_texture("DamageTex"), Some([0.0; 4]));
     assert_eq!(b.constant_texture("Other"), None);
+    assert_eq!(b.constant_texture("FogTex"), Some([0.0, 0.0, 0.0, 1.0]));
 
     m.has_palette = false;
     assert_eq!(TableBinding::new(&table, &m).value(Kind::I, "INST.paletteIndex"), Some(0));
@@ -246,6 +248,18 @@ fn a_table_with_a_defect_is_refused() {
     assert!(Table::parse(&wide).unwrap_err().contains("Scale_Shine"));
     let unknown = DEMO.replace(r#""family": "Demo","#, r#""family": "Demo", "extra": 1,"#);
     assert!(Table::parse(&unknown).is_err());
+    let no_note = DEMO.replace(r#""assumed": "assumed: a test"}},"#, r#""assumed": ""}},"#);
+    assert!(Table::parse(&no_note).unwrap_err().contains("FogTex"));
+}
+
+#[test]
+fn the_glass_fog_volume_is_no_fog() {
+    // GlassPBR_PS with the runtime flag %_RT_FOG: VolFog_Apply (volumetricFog
+    // in the shader include) makes the inscatter vf.xyz and the outscatter
+    // vf.w. (0, 0, 0, 1) gives the values of the shader with no fog, 0 and 1.
+    let all = tables().unwrap();
+    let glass = all.iter().find(|t| t.family == "GlassPBR").unwrap();
+    assert_eq!(glass.view_textures["VolFog_Texture"].channels, [0.0, 0.0, 0.0, 1.0]);
 }
 
 #[test]

@@ -470,6 +470,17 @@
       0.0
     ]
   },
+  "view_textures": {
+    "VolFog_Texture": {
+      "channels": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "assumed": "assumed: no fog. The engine renders the fog volume of the scene for each frame (SRV_VolumetricFog), so the game data has no file for it. The shader reads it only with the runtime flag %_RT_FOG, and some materials have a compiled GlassPBR_PS with that flag only. VolFog_Apply (shader include VolumetricFog) makes the inscatter vf.xyz and the outscatter vf.w, so (0, 0, 0, 1) gives 0 and 1: the values of the shader with no fog (GlassPBR_PS: fogFrontInscatter = 0, fogFrontOutscatter = 1). The hand-made glass has no fog either."
+    }
+  },
   "view_constants": {
     "size(SurfaceParticleRTT_Water).x": {
       "value": 1024.0,
