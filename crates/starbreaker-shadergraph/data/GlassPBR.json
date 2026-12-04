@@ -508,6 +508,162 @@
     "PER_INSTANCE.LightAmplificationSaturationEVAmplification.y": {
       "value": 0.0,
       "assumed": "assumed: 0, no light amplification (see PER_INSTANCE.LightAmplificationColourAmount)."
+    },
+    "ScatteringQueryResults.0[*].outscatterPtoV.x": {
+      "value": 1.0,
+      "assumed": "assumed: 1, no fog between the camera and the glass. The engine gives the light that the air takes out on the way to the camera (Reflectance_TransparencyBlend in transparentLib: Reflected *= outscatterPtoV). A ship is some metres from the camera, so the fog is near 0. Blender adds its own volume."
+    },
+    "ScatteringQueryResults.0[*].inscatterPtoV.x": {
+      "value": 0.0,
+      "assumed": "assumed: 0, no fog between the camera and the glass. The engine gives the light that the air adds on the way to the camera (Reflectance_TransparencyBlend in transparentLib: Reflected += Opacity * inscatterPtoV). See outscatterPtoV."
+    },
+    "ScatteringQueryResults.0[*].outscatterPtoV.y": {
+      "value": 1.0,
+      "assumed": "assumed: 1, no fog between the camera and the glass. The engine gives the light that the air takes out on the way to the camera (Reflectance_TransparencyBlend in transparentLib: Reflected *= outscatterPtoV). A ship is some metres from the camera, so the fog is near 0. Blender adds its own volume."
+    },
+    "ScatteringQueryResults.0[*].inscatterPtoV.y": {
+      "value": 0.0,
+      "assumed": "assumed: 0, no fog between the camera and the glass. The engine gives the light that the air adds on the way to the camera (Reflectance_TransparencyBlend in transparentLib: Reflected += Opacity * inscatterPtoV). See outscatterPtoV."
+    },
+    "ScatteringQueryResults.0[*].outscatterPtoV.z": {
+      "value": 1.0,
+      "assumed": "assumed: 1, no fog between the camera and the glass. The engine gives the light that the air takes out on the way to the camera (Reflectance_TransparencyBlend in transparentLib: Reflected *= outscatterPtoV). A ship is some metres from the camera, so the fog is near 0. Blender adds its own volume."
+    },
+    "ScatteringQueryResults.0[*].inscatterPtoV.z": {
+      "value": 0.0,
+      "assumed": "assumed: 0, no fog between the camera and the glass. The engine gives the light that the air adds on the way to the camera (Reflectance_TransparencyBlend in transparentLib: Reflected += Opacity * inscatterPtoV). See outscatterPtoV."
+    },
+    "CB_PER_VIEW_COMMON.g_RenderResolution.x": {
+      "value": 1920.0,
+      "assumed": "assumed: the width 1920, a full-HD picture. The shader uses the size of the picture only for the screen offset of the refraction read (aspectRatio in CalculateRefraction, transparentLib), and the graph keeps the light of that read, not where it reads."
+    },
+    "CB_PER_VIEW_COMMON.g_RenderResolution.y": {
+      "value": 1080.0,
+      "assumed": "assumed: the height 1080, a full-HD picture. The shader uses the size of the picture only for the screen offset of the refraction read (aspectRatio in CalculateRefraction, transparentLib), and the graph keeps the light of that read, not where it reads."
+    },
+    "CB_PER_VIEW_COMMON.g_RenderResolution.z": {
+      "value": 0.0005208333333333333,
+      "assumed": "assumed: 1 / 1920, a full-HD picture. The shader uses the size of the picture only for the screen offset of the refraction read (aspectRatio in CalculateRefraction, transparentLib), and the graph keeps the light of that read, not where it reads."
+    },
+    "CB_PER_VIEW_COMMON.g_RenderResolution.w": {
+      "value": 0.000925925925925926,
+      "assumed": "assumed: 1 / 1080, a full-HD picture. The shader uses the size of the picture only for the screen offset of the refraction read (aspectRatio in CalculateRefraction, transparentLib), and the graph keeps the light of that read, not where it reads."
+    }
+  },
+  "material_textures": {
+    "blendTexture": {
+      "slot": "TexSlot16"
+    },
+    "normalTexture": {
+      "slot": "TexSlot2",
+      "absent": {
+        "channels": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "assumed": "assumed: 0 for the two channels, a flat glass. The engine default normal map Engine/EngineAssets/Textures/White_ddn.dds is a signed two-channel image with the value 0."
+      }
+    },
+    "smoothnessTexture": {
+      "slot": "TexSlot2",
+      "attached": true,
+      "absent": {
+        "channels": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "assumed": "assumed: 1, the smoothness is then the gloss of the material (MatSpecColor.w) only. The engine loads a white default texture for empty slots (Engine/EngineAssets/Textures/White.dds, 1, 1, 1, 1), but which default it binds for each slot is engine code, not game data."
+      }
+    },
+    "heightTexture": {
+      "slot": "TexSlot8"
+    },
+    "tintTexture": {
+      "slot": "TexSlot4",
+      "absent": {
+        "channels": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "assumed": "assumed: white, the glass colour is then that of the material and the palette only. The engine loads a white default texture for empty slots (Engine/EngineAssets/Textures/White.dds, 1, 1, 1, 1), but which default it binds for each slot is engine code, not game data."
+      }
+    },
+    "wearSmoothnessTexture": {
+      "slot": "TexSlot6",
+      "absent": {
+        "channels": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "assumed": "assumed: 1, the wear then does not change the smoothness. The engine loads a white default texture for empty slots (Engine/EngineAssets/Textures/White.dds, 1, 1, 1, 1), but which default it binds for each slot is engine code, not game data."
+      }
+    },
+    "decalTexture": {
+      "slot": "TexSlot13"
+    },
+    "crackNormalTexture": {
+      "slot": "TexSlot3",
+      "absent": {
+        "channels": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "assumed": "assumed: 0 for the two channels, a flat crack layer. The engine default normal map Engine/EngineAssets/Textures/White_ddn.dds is a signed two-channel image with the value 0."
+      }
+    },
+    "crackSmoothnessTexture": {
+      "slot": "TexSlot3",
+      "attached": true,
+      "absent": {
+        "channels": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "assumed": "assumed: 1, the cracks then do not change the smoothness. The engine loads a white default texture for empty slots (Engine/EngineAssets/Textures/White.dds, 1, 1, 1, 1), but which default it binds for each slot is engine code, not game data."
+      }
+    },
+    "crackMask": {
+      "slot": "TexSlot10"
+    },
+    "condensationNormalTexture": {
+      "slot": "TexSlot15",
+      "absent": {
+        "channels": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "assumed": "assumed: 0 for the two channels, a flat condensation layer. The engine default normal map Engine/EngineAssets/Textures/White_ddn.dds is a signed two-channel image with the value 0."
+      }
+    },
+    "emissiveTexture": {
+      "slot": "TexSlot9"
+    },
+    "dirtTexture": {
+      "slot": "TexSlot11"
+    },
+    "frostTexture": {
+      "slot": "TexSlot11"
+    }
+  },
+  "constant_channels": {
+    "backBufferTex": {
+      "channel": 3,
+      "value": 1.0,
+      "assumed": "assumed: 1, an opaque scene behind the glass. The shader takes the opacity of the dual-source blend from the alpha of its read of the picture behind (Reflectance_TransparencyBlend in GlassPBR: result.Opacity = backgroundColour.aaa). With 1 the read replaces what is behind, so the light that passes is the light of the read, once. With 0 the blend would add the picture behind a second time. Blender has no back buffer: its refraction gives the light behind."
     }
   }
 }

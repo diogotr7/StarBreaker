@@ -277,6 +277,17 @@ pub struct ViewConstant {
     pub assumed: String,
 }
 
+/// One channel of a texture that the game fills at run time, with the value
+/// it has at each point ([`crate::variant::Binding::constant_channel`]).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConstantChannel {
+    pub channel: u8,
+    pub value: f32,
+    /// Why this value. The note starts with the word "assumed".
+    pub assumed: String,
+}
+
 /// A uniform that is a value of the mesh or the view at the shaded point.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -429,6 +440,9 @@ pub struct Table {
     /// Texture name suffix (after `<layer>_`) to the slot of the layer's material.
     #[serde(default)]
     pub layer_textures: BTreeMap<String, TextureSlot>,
+    /// Texture name to one of its channels that is a constant.
+    #[serde(default)]
+    pub constant_channels: BTreeMap<String, ConstantChannel>,
     /// Texture name to the slot of the material.
     #[serde(default)]
     pub material_textures: BTreeMap<String, TextureSlot>,
@@ -505,6 +519,11 @@ impl Table {
         for (leaf, rule) in &table.view_constants {
             if !rule.assumed.starts_with("assumed") || !rule.value.is_finite() {
                 return Err(format!("{leaf}: a view constant is a finite number with a note that starts with \"assumed\""));
+            }
+        }
+        for (image, rule) in &table.constant_channels {
+            if !rule.assumed.starts_with("assumed") || !rule.value.is_finite() || rule.channel > 3 {
+                return Err(format!("{image}: a constant channel is 0 to 3, a finite number with a note that starts with \"assumed\""));
             }
         }
         for (leaf, rule) in &table.uniform_sources {
@@ -1184,6 +1203,10 @@ impl Binding for TableBinding<'_> {
 
     fn constant_texture(&self, image: &str) -> Option<[f32; 4]> {
         self.material.constant_textures.get(image).or_else(|| self.table.instance_textures.get(image)).copied()
+    }
+
+    fn constant_channel(&self, image: &str, channel: u8) -> Option<f32> {
+        self.table.constant_channels.get(image).filter(|rule| rule.channel == channel).map(|rule| rule.value)
     }
 
     fn derivative(&self) -> Option<f32> {
