@@ -203,8 +203,12 @@ _BUILDERS = {
 }
 
 
+#: The name of each ``SB To Principled`` group starts with this.
+TO_PRINCIPLED_PREFIX = "SB To Principled "
+
+
 def to_principled_name(lighting_type: str) -> str:
-    return f"SB To Principled {lighting_type.title()}"
+    return f"{TO_PRINCIPLED_PREFIX}{lighting_type.title()}"
 
 
 def ensure_to_principled_group(lighting_type: str) -> Any:
