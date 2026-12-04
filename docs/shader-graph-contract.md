@@ -459,7 +459,7 @@ today. Code: `crates/starbreaker-shadergraph` (`variant.rs`, `binding.rs`,
 pass in `tidy/`) and `crates/starbreaker-3d/src/shader_graph/`.
 
 The exporter writes each graph with the tidy pass of the next section. It
-has no other writer. `source.translator_version` is `tidy-8`.
+has no other writer. `source.translator_version` is `tidy-9`.
 
 - **Distance from the camera.** A pixel input that the vertex shader makes
   as the length of the position from the camera is the `view` input
@@ -526,6 +526,13 @@ has no other writer. `source.translator_version` is `tidy-8`.
   values do not fold. A channel of a texture that the game fills at run
   time can be a constant (`constant_channels`): the alpha of the picture
   behind a glass is 1.
+  A light term that reads the smoothness is specular light, another is
+  diffuse light. A diffuse model can read the roughness too: the light
+  callback of `Illum` with `%TRANSMITTANCE_LIGHTING` lights the diffuse part
+  with `DiffuseApproxOrenNayar`. The engine multiplies all diffuse light by
+  one albedo (`(Diffuse + Ambient) * Albedo`), so a term that does not read
+  the reflectance and has the coefficient of a diffuse term is diffuse
+  light (WOR-897).
   Each blend is `k * colour + (1 - o) * behind`: an alpha blend has `k = o =
   alpha` (the weights and the emission are multiplied by the alpha), the
   others `k = 1` with `o` 1 (opaque), 0 (additive), the alpha
