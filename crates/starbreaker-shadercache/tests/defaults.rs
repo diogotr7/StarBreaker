@@ -151,3 +151,17 @@ fn code_joined_onto_if_lines_is_code() {
     assert_eq!(d["P"].values, vec![4.0]);
     assert!(!d.contains_key("Q"));
 }
+
+/// The decoder can join a character that is not a space onto a directive:
+/// `Eye` has `#endif> {` (the end of an annotation block). The directive is
+/// the word after `#`; the rest of the line is code.
+#[test]
+fn a_directive_ends_at_the_first_character_that_is_not_a_letter() {
+    let fam = "#if %A\nstring S = \" a \";\n#endif> {\n\
+               float P <string UIName = \" p \";>= 4.0;\n\
+               #if %NOPE\nfloat Q <string UIName = \" q \";>= 5.0;\n#else{\nfloat R <string UIName = \" r \";>= 6.0;\n#endif}\n";
+    let d = param_defaults("Fam", &sources(&[("Fam", fam)]), &flags(&["A"])).unwrap();
+    assert_eq!(d["P"].values, vec![4.0]);
+    assert_eq!(d["R"].values, vec![6.0]);
+    assert!(!d.contains_key("Q"));
+}

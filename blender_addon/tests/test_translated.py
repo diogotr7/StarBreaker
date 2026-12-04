@@ -47,13 +47,14 @@ from starbreaker_addon.runtime.constants import (  # noqa: E402
     SKIN_SUBSURFACE_METHOD,
     SKIN_SUBSURFACE_RADIUS,
     SKIN_SUBSURFACE_SCALE,
+    SKIN_TRANSMITTANCE_SCALE_GAIN,
     SKIN_SUBSURFACE_WEIGHT,
 )
 from starbreaker_addon.runtime.importer.to_principled import ensure_to_principled_group  # noqa: E402
 from starbreaker_addon.runtime.importer.to_principled import TO_PRINCIPLED_INPUTS, to_principled_name  # noqa: E402
 from starbreaker_addon.runtime.importer.translated import NO_GRAPH_REASON, TranslatedMixin  # noqa: E402
 
-FIXTURES = Path(__file__).resolve().parents[2] / "crates" / "starbreaker-shadergraph" / "tests" / "fixtures" / "contract_v5"
+FIXTURES = Path(__file__).resolve().parents[2] / "crates" / "starbreaker-shadergraph" / "tests" / "fixtures" / "contract_v6"
 PALETTE = {
     "Primary": (0.8, 0.2, 0.1),
     "Primary SpecColor": (0.3, 0.4, 0.5),
@@ -920,7 +921,14 @@ class MaterialSettingsTests(TranslatedCase):
                 self.assertEqual(principled.inputs["Subsurface Weight"].default_value, SKIN_SUBSURFACE_WEIGHT if has_subsurface else 0.0)
                 if has_subsurface:
                     self.assertEqual(tuple(principled.inputs["Subsurface Radius"].default_value), SKIN_SUBSURFACE_RADIUS)
-                    self.assertEqual(principled.inputs["Subsurface Scale"].default_value, SKIN_SUBSURFACE_SCALE)
+                    # scale * (1 + transmittance * gain), as the hand-made skin shader.
+                    scale = principled.inputs["Subsurface Scale"].links[0].from_node
+                    self.assertEqual((scale.operation, scale.inputs[1].default_value), ("MULTIPLY", SKIN_SUBSURFACE_SCALE))
+                    widen = scale.inputs[0].links[0].from_node
+                    self.assertEqual((widen.operation, widen.inputs[0].default_value), ("ADD", 1.0))
+                    gain = widen.inputs[1].links[0].from_node
+                    self.assertEqual((gain.operation, gain.inputs[1].default_value), ("MULTIPLY", SKIN_TRANSMITTANCE_SCALE_GAIN))
+                    self.assertEqual(gain.inputs[0].links[0].from_socket.name, TO_PRINCIPLED_INPUTS["transmittance"])
                     self.assertEqual(principled.subsurface_method, SKIN_SUBSURFACE_METHOD)
                 else:
                     self.assertNotEqual(getattr(principled, "subsurface_method", None), SKIN_SUBSURFACE_METHOD)

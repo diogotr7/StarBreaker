@@ -30,6 +30,7 @@
 //! | smoothness | `DecodeGBufferSmoothness` | `bufferC.x` |
 //! | reflectance, lighting model up to clear coat | `DecodeColorYCC` | [`CHROMA_ZERO`], [`CHROMA_TO_RGB`], then `^ 2` |
 //! | reflectance, lighting model above clear coat | `DecodeColorYYY` | `bufferC.y ^ 2`, grey |
+//! | transmittance, lighting model 9 and 10 | `DecodeGBufferLightingModelProperties` | `bufferC.z`, as stored ([`transmittance`]) |
 //!
 //! The reflectance decode depends on the lighting model
 //! (`DecodeGBufferReflectance`): above clear coat, `bufferC.z` and `bufferC.w`
@@ -253,7 +254,39 @@ pub fn decode(g: &mut Graph, t: &Targets) -> Result<Surface, crate::Error> {
         cloth: cloth(g, t),
         specular_weight: None,
         transmission: None,
+        transmittance: transmittance(g, t),
     })
+}
+
+/// The lighting models of skin and teeth (`LIGHTINGMODEL_SKIN`,
+/// `LIGHTINGMODEL_TEETH`). The decoded source has the names, not the numbers;
+/// `HumanSkin_V2` writes 9 for skin and 10 for teeth.
+pub const SKIN_MODELS: [u32; 2] = [9, 10];
+
+/// The transmittance of skin and teeth, as the G-buffer stores it, if the
+/// shader can write one of [`SKIN_MODELS`]; 0 for each pixel of another model.
+///
+/// `EncodeGBuffer` in `common` writes `Transmittance.r` to `bufferC.z` for
+/// these models, with no encode. The deferred pass reads it as
+/// `exp((1 - saturate(4 * bufferC.z)) * (-8, -40, -64))`, the colour of light
+/// through blood (`DecodeGBufferLightingModelProperties`). The output is the
+/// stored value, not that colour: Blender's subsurface has no input for the
+/// colour of thin regions, and the hand-made skin shader widens the
+/// subsurface distance with the stored value. For another model `bufferC.z`
+/// is a chroma or a terrain value, so the selection gives 0 there
+/// (`HumanSkin_V2` selects skin or metal for each pixel).
+fn transmittance(g: &mut Graph, t: &Targets) -> Option<NodeId> {
+    let models = lighting_models(g, t.normal[3])?;
+    if !models.iter().any(|m| SKIN_MODELS.contains(m)) {
+        return None;
+    }
+    let zero = g.float(0.0);
+    let decoded: Vec<(u32, [NodeId; 3])> =
+        models.iter().map(|&m| (m, [if SKIN_MODELS.contains(&m) { t.specular[2] } else { zero }; 3])).collect();
+    match decoded[..] {
+        [(_, value)] => Some(value[0]),
+        _ => by_model(g, t.normal[3], &decoded).map(|v| v[0]),
+    }
 }
 
 /// The lighting model of cloth (`LIGHTINGMODEL_CLOTH`). The decoded source
@@ -426,6 +459,7 @@ pub fn unlit(g: &mut Graph, blend: Blend, roots: &[NodeId]) -> Result<Surface, c
         cloth: None,
         specular_weight: None,
         transmission: None,
+        transmittance: None,
     })
 }
 
@@ -438,6 +472,7 @@ pub fn standard(g: &mut Graph, t: &Targets) -> Result<(Surface, Forms), crate::E
     let mut s = decode(g, t)?;
     s.discard = s.discard.filter(|&d| g.const_bits(d) != Some(0));
     s.emission = s.emission.filter(|e| e.iter().any(|&x| g.const_bits(x).map(f32::from_bits) != Some(0.0)));
+    s.transmittance = s.transmittance.filter(|&x| g.const_bits(x).map(f32::from_bits) != Some(0.0));
     let albedo = albedo_forms(g, t);
     let reflectance = reflectance_forms(g, t);
     let normal = normal_forms(g, t);
@@ -496,5 +531,7 @@ pub fn blended(g: &mut Graph, t: &Targets) -> Result<(Surface, Forms), String> {
     surface.alpha = Some(t.albedo[3]);
     // The fourth channel of target 1 is the colour opacity, not a cloth amount.
     surface.cloth = None;
+    // A decal keeps the transmittance of the surface below.
+    surface.transmittance = None;
     Ok((surface, forms))
 }

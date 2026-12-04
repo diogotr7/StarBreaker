@@ -27,6 +27,7 @@ from ..constants import (
     SKIN_SUBSURFACE_RADIUS,
     SKIN_SUBSURFACE_SCALE,
     SKIN_SUBSURFACE_WEIGHT,
+    SKIN_TRANSMITTANCE_SCALE_GAIN,
     TO_PRINCIPLED_F0_MAX,
     TO_PRINCIPLED_F0_MIN,
     TO_PRINCIPLED_GLASS_IOR,
@@ -38,10 +39,11 @@ from .graph_layout import arrange
 
 #: Bumped when the content of a group that exists changes. Adding a type needs no bump (it has no
 #: tree yet). Version 2: the ``Cloth`` input of each group (contract version 4). Version 3: the
-#: ``Specular Weight`` and ``Transmission`` inputs of each group (contract version 5).
-TO_PRINCIPLED_VERSION = 3
-TO_PRINCIPLED_UNLIT_VERSION = 3
-TO_PRINCIPLED_GLASS_VERSION = 1
+#: ``Specular Weight`` and ``Transmission`` inputs of each group (contract version 5). Version 4: the
+#: ``Transmittance`` input of each group, which widens the skin and eye subsurface (contract version 6).
+TO_PRINCIPLED_VERSION = 4
+TO_PRINCIPLED_UNLIT_VERSION = 4
+TO_PRINCIPLED_GLASS_VERSION = 2
 _VERSIONS = {
     "standard": TO_PRINCIPLED_VERSION,
     "hair": TO_PRINCIPLED_VERSION,
@@ -53,7 +55,7 @@ _VERSIONS = {
 }
 #: Surface output -> input socket of the group, in socket order.
 TO_PRINCIPLED_INPUTS = {name: name.replace("_", " ").title() for name in SURFACE_OUTPUTS}
-_NEUTRAL = {"alpha": 1.0, "discard": 0.0, "cloth": 0.0}
+_NEUTRAL = {"alpha": 1.0, "discard": 0.0, "cloth": 0.0, "transmittance": 0.0}
 
 
 def _standard(nodes: Any, links: Any, value: dict[str, Any], math: Callable[..., Any]) -> Any:
@@ -109,13 +111,15 @@ def _unlit(nodes: Any, links: Any, value: dict[str, Any], math: Callable[..., An
 
 def _subsurface(nodes: Any, links: Any, value: dict[str, Any], math: Callable[..., Any]) -> Any:
     """Skin and eye: the standard content plus random-walk subsurface, with the settings of the
-    hand-made skin shader."""
+    hand-made skin shader. As there, the transmittance widens the subsurface distance:
+    ``scale * (1 + transmittance * gain)`` (``importer/skin.py``)."""
     shader = _standard(nodes, links, value, math)
     principled = shader.node
     _input_socket(principled, "Subsurface Weight", "Subsurface").default_value = SKIN_SUBSURFACE_WEIGHT
     principled.subsurface_method = SKIN_SUBSURFACE_METHOD
     _input_socket(principled, "Subsurface Radius").default_value = SKIN_SUBSURFACE_RADIUS
-    _input_socket(principled, "Subsurface Scale").default_value = SKIN_SUBSURFACE_SCALE
+    widen = math("ADD", 1.0, math("MULTIPLY", value["transmittance"], SKIN_TRANSMITTANCE_SCALE_GAIN))
+    links.new(math("MULTIPLY", widen, SKIN_SUBSURFACE_SCALE, label="Subsurface Scale"), _input_socket(principled, "Subsurface Scale"))
     return shader
 
 

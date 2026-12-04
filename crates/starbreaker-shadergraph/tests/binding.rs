@@ -1085,6 +1085,33 @@ fn a_field_with_a_value_for_a_missing_source_keeps_its_word() {
     assert!(Table::parse(&no_note).unwrap_err().contains("assumed"));
 }
 
+/// An instance value that the add-on drives after import (a wrinkle weight
+/// of the skin, keyed by animation) is an input with the table's name. It is
+/// never folded, also at 0, its first state.
+#[test]
+fn an_instance_input_keeps_its_name_and_is_never_folded() {
+    let with = |inputs: &str| {
+        Table::parse(&DEMO.replacen(r#""instance_floats""#, &format!(r#""instance_inputs": {inputs}, "instance_floats""#), 1))
+    };
+    let table = with(r#"{"Instance Dirt": "Dirt"}"#).expect("an instance input of a value of the table parses");
+    let m = material();
+    let b = TableBinding::new(&table, &m);
+    assert_eq!(b.value(Kind::F, "Instance Dirt"), Some(0.0f32.to_bits()));
+    let live = b.live("Instance Dirt", None, Unpack::Float).unwrap();
+    assert_eq!((live.name.as_str(), live.foldable, live.class), ("Dirt", false, LiveClass::Parameter));
+
+    let mut g = Graph::new();
+    let dirt = g.leaf(Kind::F, "Instance Dirt");
+    let v = specialize(&g, &[dirt], &b).unwrap();
+    let live: Vec<(&str, Option<f32>)> = v.live.iter().map(|(k, l)| (k.as_str(), l.value)).collect();
+    assert_eq!(live, [("live:Dirt", Some(0.0))]);
+    assert!(v.folded.is_empty());
+
+    // The leaf must be a value of the table (`INST.wrinkle[0].x` is not).
+    let err = with(r#"{"INST.wrinkle[0].x": "wrinkle_00"}"#).unwrap_err();
+    assert!(err.contains("INST.wrinkle[0].x"), "{err}");
+}
+
 /// The glass colour of the palette is one word, `Glass`, in the table of
 /// GlassPBR: entry 1, part `glass`, the same field layout as a decal colour.
 #[test]

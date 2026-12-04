@@ -436,6 +436,11 @@ pub struct Table {
     /// the name that the mesh binding gives ([`MeshSource::Instance`]).
     #[serde(default)]
     pub instance_floats: BTreeMap<String, f32>,
+    /// Key of `instance_floats` to the name of its graph input, for a value
+    /// that the add-on drives after import (for example a wrinkle weight of
+    /// the skin, keyed by animation). It is never folded, also at 0.
+    #[serde(default)]
+    pub instance_inputs: BTreeMap<String, String>,
     /// Leaf name of a member of the instance in the vertex shader, to the
     /// name of the instance value that the vertex shader makes from it (a
     /// key of `instance_floats`).
@@ -578,6 +583,11 @@ impl Table {
         for (member, name) in &table.vertex_instance {
             if !table.instance_floats.contains_key(name) {
                 return Err(format!("{member}: the instance value {name} has no value in instance_floats"));
+            }
+        }
+        for key in table.instance_inputs.keys() {
+            if !table.instance_floats.contains_key(key) {
+                return Err(format!("{key}: an instance input has no value in instance_floats"));
             }
         }
         for (word, rule) in &table.instance_words {
@@ -1234,7 +1244,10 @@ impl Binding for TableBinding<'_> {
                     _ if self.table.instance_floats.contains_key(leaf) => leaf.to_owned(),
                     _ => return Err(no_rule()),
                 };
-                Ok(Live { name, component: None, class: LiveClass::Parameter, foldable: true, sqrt: false })
+                Ok(match self.table.instance_inputs.get(&name) {
+                    Some(input) => Live { name: input.clone(), component: None, class: LiveClass::Parameter, foldable: false, sqrt: false },
+                    None => Live { name, component: None, class: LiveClass::Parameter, foldable: true, sqrt: false },
+                })
             }
             _ => Err(no_rule()),
         }

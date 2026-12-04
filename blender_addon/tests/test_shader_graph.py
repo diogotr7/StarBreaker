@@ -17,7 +17,7 @@ import unittest
 from pathlib import Path
 
 ADDON_ROOT = Path(__file__).resolve().parents[1]
-FIXTURES = ADDON_ROOT.parent / "crates" / "starbreaker-shadergraph" / "tests" / "fixtures" / "contract_v5"
+FIXTURES = ADDON_ROOT.parent / "crates" / "starbreaker-shadergraph" / "tests" / "fixtures" / "contract_v6"
 _SPEC = importlib.util.spec_from_file_location(
     "sb_shader_graph", ADDON_ROOT / "starbreaker_addon" / "runtime" / "shader_graph.py"
 )

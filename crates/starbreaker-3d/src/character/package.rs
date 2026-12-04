@@ -38,7 +38,7 @@ use starbreaker_p4k::MappedP4k;
 use std::sync::Arc;
 
 use super::customization::{
-    MaterialLookup, bind_item_materials, customizable_materials, port_material_slot, resolve_chf_materials,
+    MaterialLookup, bind_item_materials, customizable_materials, exported_parameters, port_material_slot, resolve_chf_materials,
 };
 use super::material_overrides::customize_material;
 use super::identity_context::HeadAssets;
@@ -67,14 +67,15 @@ fn character_geometry_path(character: &str, p4k_path: &str) -> String {
 /// `customizable_materials` say what it edits), give the result the
 /// character's own path, and name that path in the entry. The two must stay
 /// equal: the add-on finds the CHF overrides of a material by its path.
-/// Returns the CHF colours with no shader parameter.
+/// Returns the CHF colours whose shader parameter the presets do not export.
 fn own_material(
     character: &str,
     mtl: &mut crate::mtl::MtlFile,
     entry: &mut super::customization::CustomizedMaterial,
     editable: Option<&super::customization::CustomizableMaterial>,
+    exported: Option<&std::collections::BTreeSet<String>>,
 ) -> Vec<String> {
-    let unknown = customize_material(mtl, entry, editable);
+    let unknown = customize_material(mtl, entry, editable, exported.unwrap_or(&Default::default()));
     if let Some(source) = mtl.source_path.as_deref() {
         let own = character_geometry_path(character, source);
         mtl.source_path = Some(own.clone());
@@ -130,11 +131,12 @@ pub fn export_character_package(
     // The result is this character's own material: its own source path, so
     // its sidecar does not replace the sidecar of the shared `.mtl`.
     let editable = customizable_materials(db);
+    let exported = exported_parameters(db);
     let head_slot = port_material_slot("head_itemport");
     if let (Some(mtl), Some(head)) = (root_mtl.as_mut(), customization.iter_mut().find(|m| m.slot == head_slot)) {
-        let unknown = own_material(name, mtl, head, editable.get(&head_slot));
+        let unknown = own_material(name, mtl, head, editable.get(&head_slot), exported.get(&head_slot));
         if !unknown.is_empty() {
-            log::warn!("CHF head colours with no shader parameter: {unknown:?}");
+            log::warn!("CHF head colours that no serialization preset exports, not applied: {unknown:?}");
         }
     }
     // The same for the body: the CHF slot of its port (`BodyMaterial`).
@@ -145,9 +147,9 @@ pub fn export_character_package(
         if let (Some(part), Some(entry)) = (part, customization.iter_mut().find(|m| m.slot == slot)) {
             let mut source = (*part.source).clone();
             if let Some(mtl) = source.materials.as_mut() {
-                let unknown = own_material(name, mtl, entry, editable.get(&slot));
+                let unknown = own_material(name, mtl, entry, editable.get(&slot), exported.get(&slot));
                 if !unknown.is_empty() {
-                    log::warn!("CHF body colours with no shader parameter: {unknown:?}");
+                    log::warn!("CHF body colours that no serialization preset exports, not applied: {unknown:?}");
                 }
                 body_mtl = mtl.source_path.clone();
             }
@@ -291,7 +293,7 @@ mod tests {
             applies_to: None,
             submaterials: Vec::new(),
         };
-        own_material("Mascu Line", &mut mtl, &mut head, None);
+        own_material("Mascu Line", &mut mtl, &mut head, None, None);
         assert_eq!(mtl.source_path.as_deref(), Some("Characters/mascu_line/head.mtl"));
         assert_eq!(head.mtl_path, mtl.source_path);
     }
