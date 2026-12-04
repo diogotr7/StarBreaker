@@ -127,7 +127,7 @@ mod tests {
     fn domain_stage() -> (Graph, BTreeMap<String, Vec<NodeId>>) {
         let mut d = Graph::new();
         let w = ["x", "y", "z"].map(|c| d.leaf(Kind::F, &format!("builtin.{}.{c}", BuiltIn::TessCoord as u32)));
-        let mut mix = |d: &mut Graph, leaf: &dyn Fn(usize) -> String| {
+        let mix = |d: &mut Graph, leaf: &dyn Fn(usize) -> String| {
             let terms: Vec<NodeId> = (0..3)
                 .map(|k| {
                     let x = d.leaf(Kind::F, &leaf(k));
