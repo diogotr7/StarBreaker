@@ -647,6 +647,32 @@ fn a_blended_decal_with_a_luma_of_zero_has_a_black_reflectance() {
     assert!(blended(&mut g, &targets).is_err());
 }
 
+/// A decal that keeps the reflectance of `LayerAttribs_Default` (1, 1, 1),
+/// MeshDecal with a stencil only: the encode folds to a luma of 1 and the
+/// blue chroma of white. `EncodeColorYCC` (`common`) has blue weights whose sum
+/// is 0.0001, not 0, so the stored chroma is a little above the zero point.
+/// The grey with this luma has this blue chroma.
+#[test]
+fn a_blended_decal_with_a_constant_grey_encode_has_that_grey() {
+    let mut g = Graph::new();
+    let (albedo, normal, smoothness, reflectance) = plain_surface(&mut g);
+    let mut targets = encode(&mut g, albedo, normal, smoothness, reflectance, [0.299, 0.587, 0.114]);
+    let [opacity] = floats(&mut g, ["opacity"]);
+    blend(&mut targets, opacity, opacity, opacity);
+    let midpoint = 127.0f32 / 255.0;
+    for (luma, grey) in [(1.0f32, 1.0f32), (0.5, 0.25)] {
+        let blue = (luma * (-0.1687f32 - 0.3312 + 0.5)) * midpoint + midpoint;
+        (targets.specular[1], targets.specular[2]) = (g.float(luma), g.float(blue));
+        let (surface, forms) = blended(&mut g, &targets).unwrap();
+        assert_eq!(forms.reflectance, Form::BeforeEncode);
+        let got = surface.reflectance.unwrap().map(|c| g.const_bits(c).map(f32::from_bits));
+        assert_eq!(got, [Some(grey); 3], "luma {luma}");
+    }
+    // A blue chroma that no grey has: refused.
+    targets.specular[2] = g.float(0.25);
+    assert!(blended(&mut g, &targets).is_err());
+}
+
 /// A component of a vector can be an operand of another component of the
 /// same vector (the green of the G-buffer decode is `luma + ... `, and red
 /// and blue can be the same node). The second round of the vector pass knows
