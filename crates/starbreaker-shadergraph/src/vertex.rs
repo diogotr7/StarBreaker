@@ -45,7 +45,8 @@
 //!   the camera is minus the position.
 //!
 //! Only the vertex shaders of a static mesh are probed: the six streams
-//! above with a position, no texture and no storage buffer. A skinned or
+//! above with a position, no texture (also no array of textures or
+//! samplers) and no storage buffer. A skinned or
 //! deformed mesh has more streams, or reads its shape from a texture or a
 //! buffer. A vertex shader with no position draws no mesh (a full-screen
 //! pass).
@@ -398,9 +399,7 @@ pub(crate) fn static_streams(module: &Module) -> Result<Option<Vec<(String, Stre
             }
             (StorageClass::Output, Some(_)) => {}
             (StorageClass::StorageBuffer, _) => return Ok(None),
-            _ if matches!(module.ty(var.pointee)?, Type::Image { .. } | Type::Sampler | Type::SampledImage) => {
-                return Ok(None);
-            }
+            _ if is_texture(module, var.pointee)? => return Ok(None),
             _ => {}
         }
     }
@@ -410,6 +409,17 @@ pub(crate) fn static_streams(module: &Module) -> Result<Option<Vec<(String, Stre
         return Ok(None);
     }
     Ok(Some(streams))
+}
+
+/// True for a texture, a sampler, or an array of them (bindless).
+fn is_texture(module: &Module, mut ty: u32) -> Result<bool, Error> {
+    loop {
+        match module.ty(ty)? {
+            Type::Image { .. } | Type::Sampler | Type::SampledImage => return Ok(true),
+            Type::Array { elem, .. } | Type::RuntimeArray { elem } => ty = *elem,
+            _ => return Ok(false),
+        }
+    }
 }
 
 /// The link location of each located output of a shader, by variable name.
@@ -455,7 +465,12 @@ pub(crate) fn layout(
         for &root in scalars {
             let values: Vec<f32> = runs
                 .iter()
-                .map(|run| if graph.node(root).kind == Kind::F { f32::from_bits(run[k]) } else { run[k] as f32 })
+                .map(|run| match graph.node(root).kind {
+                    Kind::F => f32::from_bits(run[k]),
+                    // An integer is its signed value, as the tidy pass reads
+                    // it (`integer_op`); a boolean is 0 or 1.
+                    _ => run[k] as i32 as f32,
+                })
                 .collect();
             k += 1;
             if Some(root) == clip_w {
@@ -500,6 +515,16 @@ pub(crate) fn layout(
     layout
 }
 
+/// The instance value that a derived value made `from` these leaves is: the
+/// one value of `vertex_instance` (member of the instance in the vertex
+/// shader, to the name of the instance value) that its leaves name. Nothing
+/// if it reads no member, or members of two values.
+pub fn instance_value<'a>(from: &[String], vertex_instance: &'a BTreeMap<String, String>) -> Option<&'a String> {
+    let mut names = from.iter().filter_map(|leaf| vertex_instance.get(leaf));
+    let name = names.next()?;
+    names.all(|other| other == name).then_some(name)
+}
+
 /// The located inputs of a pixel shader: (location, name, number of scalars).
 pub fn pixel_inputs(module: &Module) -> Result<Vec<(u32, String, usize)>, Error> {
     let mut inputs = Vec::new();
@@ -516,12 +541,20 @@ pub fn pixel_inputs(module: &Module) -> Result<Vec<(u32, String, usize)>, Error>
 /// or `<input>` for a scalar input) to the component. `layouts` are the
 /// vertex shaders of a static mesh that link to the pixel shader.
 ///
-/// The vertex shaders must agree. Two derived values are equal here: a
-/// variant of the shader for a deformed mesh changes how a derived value is
-/// made, not what a mesh value is. Two products of uniforms are equal only if
-/// they have the same factor and leaves. The result is that of the layout that
-/// the most vertex shaders have.
-pub fn bind(pixel: &Module, layouts: &[&VertexLayout]) -> Result<BTreeMap<String, Component>, String> {
+/// The vertex shaders must agree. Two derived values are equal here if they
+/// are the same instance value, or both no instance value
+/// ([`instance_value`] with `vertex_instance`, the table's members of the
+/// instance): a variant of the shader for a deformed mesh changes how a
+/// derived value is made, not what a mesh value is. A derived value that is
+/// an instance value in one shader and not in another has two sources, and
+/// the majority does not decide (WOR-640 review). Two products of uniforms
+/// are equal only if they have the same factor and leaves. The result is that
+/// of the layout that the most vertex shaders have.
+pub fn bind(
+    pixel: &Module,
+    layouts: &[&VertexLayout],
+    vertex_instance: &BTreeMap<String, String>,
+) -> Result<BTreeMap<String, Component>, String> {
     let inputs = pixel_inputs(pixel).map_err(|e| e.to_string())?;
     if layouts.is_empty() {
         return Err("no vertex shader of a static mesh links to the pixel shader".to_owned());
@@ -541,8 +574,11 @@ pub fn bind(pixel: &Module, layouts: &[&VertexLayout]) -> Result<BTreeMap<String
     }
     // `Uniforms` and `ScaledMesh` are not in the exception: a product agrees
     // only with itself.
-    let same = |a: &Component, b: &Component| {
-        a == b || matches!((a, b), (Component::Derived(_), Component::Derived(_)))
+    let same = |a: &Component, b: &Component| match (a, b) {
+        (Component::Derived(a), Component::Derived(b)) => {
+            instance_value(a, vertex_instance) == instance_value(b, vertex_instance)
+        }
+        _ => a == b,
     };
     let leaves: Vec<String> = inputs
         .iter()

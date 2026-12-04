@@ -333,6 +333,25 @@ fn a_texel_fetch_is_refused() {
     refused(&g, texel, "texel fetch");
 }
 
+/// The check compares a filtered sample with a filtered sample. A texel fetch
+/// that reaches it (the reads pass rewrites the fetches that it can, WOR-899,
+/// and the tidy pass refuses the rest) is an error, also in a release build.
+#[test]
+fn the_check_refuses_a_texel_fetch() {
+    let mut plain = Graph::new();
+    let [u, v] = floats(&mut plain, ["uv.x", "uv.y"]);
+    let read = |mode| TexRead { image: "base_map".into(), sampler: String::new(), mode, coords: 2 };
+    let sample = plain.tex(read(TexMode::Auto), &[u, v], None);
+    let texel = plain.tex_channel(sample, 0);
+    let (out, _) = run(&plain, &Surface { smoothness: Some(texel), ..Surface::default() });
+    let mut g = Graph::new();
+    let [u, v] = floats(&mut g, ["uv.x", "uv.y"]);
+    let fetch = g.tex(read(TexMode::Fetch), &[u, v], None);
+    let texel = g.tex_channel(fetch, 0);
+    let result = check(&g, &Surface { smoothness: Some(texel), ..Surface::default() }, &bindings(), &out, 4, 1e-4);
+    assert!(matches!(result, Err(Error::Unsupported(_))), "{result:?}");
+}
+
 /// `amount * 5 - 2` and `wear * 3 - 1`: operands of both signs.
 fn two_signed(g: &mut Graph) -> (NodeId, NodeId) {
     let [amount, wear] = floats(g, ["amount", "wear"]);

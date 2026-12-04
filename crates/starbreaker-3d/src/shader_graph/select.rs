@@ -41,7 +41,7 @@ use super::values::ParamDefaults;
 /// (`starbreaker_shadercache::defaults`, and the decoder `hlsl::render`
 /// that gives it the source text) gets a new number, so that old index
 /// entries are not used again.
-pub(crate) const SELECT_VERSION: u32 = 4;
+pub(crate) const SELECT_VERSION: u32 = 5;
 
 /// The pixel shader of `entry` whose generation flags are nearest to `want`:
 /// fewest wanted flags missing, then fewest flags that are not wanted. Then
@@ -514,6 +514,7 @@ impl ShaderSource {
         family: &str,
         vertex_entry: Option<&str>,
         domain_entry: Option<&str>,
+        vertex_instance: &BTreeMap<String, String>,
         pixel: &Compiled,
     ) -> Result<BTreeMap<String, Component>, String> {
         let vertex = self.vertex_shaders(family)?;
@@ -559,7 +560,7 @@ impl ShaderSource {
             .flatten()
             .collect();
         let module = Module::parse(&pixel.spirv).map_err(|e| e.to_string())?;
-        bind(&module, &layouts.iter().map(Arc::as_ref).collect::<Vec<_>>())
+        bind(&module, &layouts.iter().map(Arc::as_ref).collect::<Vec<_>>(), vertex_instance)
     }
 
     fn source(&self, stem: &str) -> Option<String> {

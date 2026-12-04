@@ -59,9 +59,11 @@ impl Report {
 /// Reads textures with no level, so that both sides ask for the same texel.
 struct NoLevel<'a>(&'a mut dyn Inputs);
 
+/// A texel fetch is not a filtered sample: [`check`] refuses one before it
+/// reads. The reads pass makes a fetch of an image of known size a plain read
+/// (WOR-899), and the tidy pass refuses the other fetches, so an export
+/// graph has none here.
 fn no_level(read: &TexRead) -> TexRead {
-    // A texel fetch is not a filtered sample. The tidy pass refuses one, so none arrives here.
-    debug_assert!(read.mode != TexMode::Fetch, "a texel fetch in a tidy check");
     TexRead { mode: TexMode::Auto, coords: 2, ..read.clone() }
 }
 
@@ -142,6 +144,9 @@ pub fn check(graph: &Graph, surface: &Surface, bindings: &Bindings, tidy: &Shade
                     let slot: &mut [Option<(&str, Kind)>; 3] = leaves.entry(binding.input.as_str()).or_default();
                     slot[binding.component.unwrap_or(0).min(2) as usize] = Some((name.as_str(), node.kind));
                 }
+            }
+            Op::Tex(read) if read.mode == TexMode::Fetch => {
+                return Err(Error::Unsupported(format!("texture {} is read by a texel fetch", read.image)));
             }
             Op::Tex(read) => {
                 if let Some(binding) = bindings.textures.get(&read.image) {
