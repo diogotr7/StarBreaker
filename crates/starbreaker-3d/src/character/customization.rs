@@ -20,6 +20,12 @@
 //! `.mtl`s, …) and `textures[{guid, filePath}]` ([`MaterialLookup`]).
 //! [`resolve_chf_materials`] produces [`CustomizedMaterial`]s with names
 //! de-hashed and paths resolved.
+//!
+//! The serialization presets (records of type
+//! `CharacterSerializationSettingsPreset`) also decide which CHF colours are
+//! applied: [`exported_parameters`] gives, for each slot, the shader
+//! parameters the presets export. A CHF colour whose parameter is not in that
+//! set is a warning and is not applied.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 

@@ -5,7 +5,7 @@ the Blender add-on. The exporter translates a compiled pixel shader to a graph
 of simple operations. The add-on makes shared node groups from each graph: all
 materials of the variant use them.
 
-This document is the format. Version: **5**.
+This document is the format. Version: **6**.
 
 | Side | Code |
 |---|---|
