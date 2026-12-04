@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 
-use starbreaker_shadergraph::bind::{Sources, bindings};
+use starbreaker_shadergraph::bind::{Sources, bindings, mesh_leaf};
 use starbreaker_shadergraph::binding::MeshSource;
 use starbreaker_shadergraph::graph::{Graph, Kind, NodeId, ScalarOp, TexMode, TexRead};
 use starbreaker_shadergraph::reads::{Channel, TextureInput};
@@ -150,6 +150,26 @@ fn inputs_have_the_class_and_the_type_of_their_source() {
     assert_eq!(b.leaves["VIEW.sun.y"], leaf("VIEW.sun", Some(1)));
     assert_eq!(b.leaves["VIEW.time"], leaf("VIEW.time", None));
     case.assert_tidy(&b);
+}
+
+#[test]
+fn a_mesh_leaf_is_the_mesh_attribute_that_no_pixel_input_carries() {
+    // The screen derivative of the position in a pixel shader that reads no
+    // tangent (WOR-893).
+    let (tx, by) = (mesh_leaf(MeshAttribute::Tangent, 0), mesh_leaf(MeshAttribute::Bitangent, 2));
+    assert_eq!((tx.as_str(), by.as_str()), ("mesh.tangent.x", "mesh.bitangent.z"));
+    let mut g = Graph::new();
+    let (t, b) = (g.leaf(Kind::F, &tx), g.leaf(Kind::F, &by));
+    let a = g.leaf(Kind::F, "p.a");
+    let c = g.op(ScalarOp::Mul, &[t, a]);
+    let case = Case::new(&g, &[c, b]);
+    let bindings = case.bindings().unwrap();
+    let tangent = input(&bindings, "tangent");
+    assert_eq!((tangent.class, tangent.attribute), (InputClass::MeshAttribute, Some(MeshAttribute::Tangent)));
+    assert_eq!(input(&bindings, "bitangent").attribute, Some(MeshAttribute::Bitangent));
+    assert_eq!(bindings.leaves[&tx], leaf("tangent", Some(0)));
+    assert_eq!(bindings.leaves[&by], leaf("bitangent", Some(2)));
+    case.assert_tidy(&bindings);
 }
 
 #[test]

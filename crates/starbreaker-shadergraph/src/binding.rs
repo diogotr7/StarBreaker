@@ -1170,6 +1170,7 @@ impl Binding for TableBinding<'_> {
             None => {
                 leaf.starts_with(self.table.stage_input_prefix.as_str())
                     || leaf.starts_with("builtin.")
+                    || crate::bind::parse_mesh_leaf(leaf).is_some()
                     || self.table.view_prefixes.iter().any(|p| leaf.starts_with(p.as_str()))
             }
         }
@@ -1358,8 +1359,14 @@ impl Binding for TableBinding<'_> {
             Deriv::Dy => MeshAttribute::Bitangent,
             Deriv::Width => return None,
         };
+        // The pixel input of that axis, else the mesh attribute itself: a
+        // pixel shader can read the position and not the tangent (`HairPBR`
+        // with no normal map). With a constant there, the normal of a hair
+        // card `cross(ddy(P), ddx(P))` is a zero vector, and its normalize
+        // is 0 / 0.
         let wanted = MeshSource::Attribute { attribute: axis, component: *component };
-        self.material.mesh.iter().find(|(_, source)| **source == wanted).map(|(name, _)| name.clone())
+        let input = self.material.mesh.iter().find(|(_, source)| **source == wanted).map(|(name, _)| name.clone());
+        Some(input.unwrap_or_else(|| crate::bind::mesh_leaf(axis, *component)))
     }
 
     fn structural(&self, leaf: &str) -> bool {
