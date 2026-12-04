@@ -521,7 +521,11 @@ pub fn pixel_inputs(module: &Module) -> Result<Vec<(u32, String, usize)>, Error>
 /// made, not what a mesh value is. Two products of uniforms are equal only if
 /// they have the same factor and leaves. The result is that of the layout that
 /// the most vertex shaders have.
-pub fn bind(pixel: &Module, layouts: &[&VertexLayout]) -> Result<BTreeMap<String, Component>, String> {
+pub fn bind(
+    pixel: &Module,
+    layouts: &[&VertexLayout],
+    vertex_instance: &BTreeMap<String, String>,
+) -> Result<BTreeMap<String, Component>, String> {
     let inputs = pixel_inputs(pixel).map_err(|e| e.to_string())?;
     if layouts.is_empty() {
         return Err("no vertex shader of a static mesh links to the pixel shader".to_owned());
