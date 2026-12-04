@@ -1,0 +1,365 @@
+{
+ "counts": {
+  "non-planet / graph": 159866,
+  "non-planet / hand port": 14886,
+  "non-planet / nodraw": 25726,
+  "planet / hand port": 3478
+ },
+ "graph_only_with_palette": {
+  "GlassPBR": 674,
+  "MeshDecal": 1509,
+  "HardSurface": 9845,
+  "LayerBlend_V2": 5983
+ },
+ "causes": {
+  "non-planet ": {
+   "no binding table for the family ": 3
+  },
+  "non-planet AuxMesh": {
+   "no binding table for the family AuxMesh": 1
+  },
+  "non-planet CharCustomizerHighlighting": {
+   "no binding table for the family CharCustomizerHighlighting": 2
+  },
+  "non-planet Common.Cloud": {
+   "no binding table for the family Common.Cloud": 11
+  },
+  "non-planet CubemapBackdrop.General": {
+   "no binding table for the family CubemapBackdrop.General": 1
+  },
+  "non-planet Decal": {
+   "no binding table for the family Decal": 1728
+  },
+  "non-planet DisplayScreen": {
+   "add-on: view input `CB_PER_VIEW_COMMON.g_Time` has no source in the add-on": 428,
+   "no emission with the values of the material: the surface is a screen. The shader writes the screen image as emission times the glow of the material (MatEmissiveColor.w, from Glow) plus the glow of the instance. The game sets the glow of the instance at run time (nonMassInstData.glowRG and glowB, from the state of the entity); the game data has no value for it, so the record has 0. With Glow 0 the graph shows no screen image, but the hand-made shader shows it at Emission Strength 3 for each screen: blender_addon/starbreaker_addon/runtime/importer/builders.py:2224.": 346,
+   "not supported: input without a value: PER_MATERIAL.MatDecalOverlayTCMatrix[0].x": 55,
+   "the shader cache has no DisplayScreenZPassPS with the flags of the material": 20,
+   "the shader cache has no DisplayScreenZPassPS with the flags of the material (with these flags the cache has only: DisplayScreenPS)": 4,
+   "not supported: texture without a file: emissiveTexture": 3,
+   "not supported: texture without a file: dirtTexture": 1,
+   "not supported: texture without a file: wearSmoothnessTexture": 1
+  },
+  "non-planet DistanceClouds": {
+   "no binding table for the family DistanceClouds": 32
+  },
+  "non-planet DistanceNebula": {
+   "no binding table for the family DistanceNebula": 128
+  },
+  "non-planet Eye": {
+   "lighting model 0 has no lighting type": 2,
+   "not supported: texture without a file: DiffuseTex": 1
+  },
+  "non-planet GeometryBeam": {
+   "no binding table for the family GeometryBeam": 18
+  },
+  "non-planet GlassPBR": {
+   "not supported: texture without a file: PixelGridMap": 161,
+   "the shader cache has no GlassPBR_PS with the flags of the material": 65,
+   "the lit colour does not fit the rules of the table: no boundary value fits the normal rule": 40,
+   "not supported: input without a value: PER_MATERIAL.MatDecalOverlayTCMatrix[0].x": 29,
+   "not supported: texture without a file: normalTexture": 10,
+   "not supported: texture without a file: crackMask": 7,
+   "not supported: texture without a file: frostTexture": 6,
+   "not supported: texture without a file: decalTexture": 3,
+   "not supported: texture without a file: wearSmoothnessTexture": 2,
+   "not supported: texture without a file: frostMaskTexture": 2,
+   "not supported: texture without a file: dirtTexture": 2,
+   "not supported: texture without a file: blendTexture": 2,
+   "the tidy graph is not equal to the scalar graph: seed 2: surface scalar 17 (transmission) is 0.24972379, scalar graph 0": 1,
+   "not supported: texture without a file: crackNormalTexture": 1,
+   "not supported: the constant inf is not finite": 1,
+   "not supported: texture without a file: condensationNormalTexture": 1,
+   "not supported: input without a rule: ExposureState.0[*].adaptedLuminance": 1
+  },
+  "non-planet Hair": {
+   "no binding table for the family Hair": 4234
+  },
+  "non-planet HairPBR": {
+   "not supported: texture without a file: OpacityMap": 133,
+   "the shader cache has no HairPS with the flags of the material": 78,
+   "not supported: texture without a file: ColorMap": 8,
+   "no vertex shader of a static mesh links to the pixel shader": 6,
+   "the shader cache has no ZPassPS with the flags of the material": 2,
+   "not supported: texture without a file: HairIDMap": 1
+  },
+  "non-planet HardSurface": {
+   "not supported: input without a value: PER_MATERIAL.Primary.Padding_TintIdx": 265,
+   "not supported: input without a value: PER_MATERIAL.Wear.Padding_TintIdx": 130,
+   "not supported: input without a value: PER_MATERIAL.Primary.Gloss_SSS_Falloff_ShadingModel": 48,
+   "not supported: a screen derivative that is not the detail level of a texture read": 34,
+   "the shader cache has no HardSurfaceZPassPS with the flags of the material": 20,
+   "not supported: texture without a file: Primary_Height": 17,
+   "not supported: input without a value: PER_MATERIAL.Secondary.Gloss_SSS_Falloff_ShadingModel": 15,
+   "the tidy graph is not equal to the scalar graph: seed 5: surface scalar 10 (emission) is 0.007647957, scalar graph 0": 12,
+   "not supported: texture without a file: RoomLayoutMap": 10,
+   "not supported: texture without a file: Primary_Blend": 9,
+   "not supported: texture without a file: Wear_Diffuse": 8,
+   "not supported: input without a value: PER_MATERIAL.Wear.Gloss_SSS_Falloff_ShadingModel": 8,
+   "not supported: texture without a file: Primary_Diffuse": 5,
+   "not supported: input without a rule: cbMassiveInstancing.MassiveInstancing[*].matInfo.x": 4,
+   "not supported: texture without a file: MacroAOMap": 3,
+   "not supported: texture without a file: Wear_Specular": 3,
+   "the shader cache has no HardSurfaceZPassPS with the flags of the material (with these flags the cache has only: HardSurfacePS)": 2,
+   "the tidy graph is not equal to the scalar graph: seed 5: surface scalar 10 (emission) is 0.006552351, scalar graph 0": 2,
+   "no vertex shader of a static mesh links to the pixel shader": 1,
+   "not supported: texture without a file: StencilMap": 1,
+   "not supported: texture without a file: Secondary_Diffuse": 1
+  },
+  "non-planet Hologram": {
+   "not supported: texture without a file: normalMapTexture": 1
+  },
+  "non-planet HologramCIG": {
+   "not supported: texture without a file: diffuseMap": 12
+  },
+  "non-planet Hologramcig": {
+   "no binding table for the family Hologramcig": 1
+  },
+  "non-planet HolographicProjection": {
+   "no binding table for the family HolographicProjection": 39
+  },
+  "non-planet HumanSkin_V2": {
+   "no vertex shader of a static mesh links to the pixel shader": 81,
+   "not supported: texture without a file: wrinkleMask": 7,
+   "not supported: texture without a file: toneAdjustmentMaskTex": 5,
+   "not supported: texture without a file: wrinkleDiffuseAtlas": 3,
+   "not supported: texture without a file: wrinkleNormalAtlas": 2,
+   "not supported: texture without a file: normalMapTexture": 1,
+   "not supported: texture without a file: diffuseMap": 1
+  },
+  "non-planet Illum": {
+   "the shader cache has no IlluminationZPassPS with the flags of the material": 1131,
+   "not supported: texture without a file: BlendMapTexture": 597,
+   "not supported: input without a value: size(heightMapTexture).x": 548,
+   "not supported: texture without a file: DetailMap2Texture": 408,
+   "not supported: texture without a file: HeightMap2Texture": 193,
+   "not supported: texture without a file: diffuseMap": 173,
+   "not supported: texture without a file: screenNoiseMap": 48,
+   "the shader cache has no IlluminationZPassPS with the flags of the material (with these flags the cache has only: IlluminationPS)": 14,
+   "not supported: texture without a file: AnimGlowTexture": 13,
+   "not supported: texture without a file: DiffuseMap2Texture": 11,
+   "the shader cache has no IlluminationZPassPS with the flags of the material (with these flags the cache has only: CustomRenderPassPS, ShadowGenPS)": 8,
+   "not supported: texture without a file: normalMapTexture": 6,
+   "no vertex shader of a static mesh links to the pixel shader": 3,
+   "the shader cache has no IlluminationPS with the flags of the material": 3,
+   "not supported: texture without a file: BumpMap2Texture": 2,
+   "not supported: texture without a file: detailMapTexture": 2,
+   "the shader cache has no IlluminationZPassPS with the flags of the material (with these flags the cache has only: ShadowGenPS)": 1,
+   "not supported: texture without a file: DecalOpacityMap": 1,
+   "the reflectance of a blended decal has no known form": 1,
+   "not supported: texture without a file: specularMap": 1
+  },
+  "non-planet JumpPointTunnel": {
+   "no binding table for the family JumpPointTunnel": 3
+  },
+  "non-planet Laser_projectile": {
+   "no binding table for the family Laser_projectile": 34
+  },
+  "non-planet Layer": {
+   "not supported: input without a value: size(LayerHeightSampler).x": 54,
+   "not supported: texture without a file: LayerDiffuseSampler": 39,
+   "not supported: texture without a file: LayerSpecularSampler": 5,
+   "not supported: texture without a file: LayerNormalSampler": 2,
+   "not supported: texture without a file: LayerBlendSampler": 2,
+   "not supported: texture without a file: LayerDetailSampler": 1
+  },
+  "non-planet LayerBlend_V2": {
+   "not supported: input without a value: CustomMaterialData.g_layerBlendData[*].layerDefinition[0].Padding_TintIdx": 363,
+   "not supported: texture without a file: WearMap": 168,
+   "the shader cache has no LayerBlendZPassPS with the flags of the material": 76,
+   "not supported: input without a value: CustomMaterialData.g_layerBlendData[*].layerDefinition[3].Padding_TintIdx": 41,
+   "not supported: texture without a file: BlendMap": 16,
+   "not supported: texture without a file: MacroNormalMap": 11,
+   "not supported: texture without a file: HueAoLumMap": 10,
+   "not supported: input without a value: CustomMaterialData.g_layerBlendData[*].layerDefinition[1].Padding_TintIdx": 5,
+   "not supported: input without a value: CustomMaterialData.g_layerBlendData[*].layerDefinition[5].Padding_TintIdx": 2,
+   "not supported: texture without a file: EmissiveMap": 1,
+   "not supported: packed field without a rule: CustomMaterialData.g_layerBlendData[*].stainParams[0:8]": 1
+  },
+  "non-planet Lensoptics.Enable": {
+   "no binding table for the family Lensoptics.Enable": 1
+  },
+  "non-planet LightBeam.LightBeam": {
+   "no binding table for the family LightBeam.LightBeam": 71
+  },
+  "non-planet Lightning": {
+   "no binding table for the family Lightning": 5
+  },
+  "non-planet MeshDataDebug": {
+   "no binding table for the family MeshDataDebug": 10
+  },
+  "non-planet MeshDecal": {
+   "the reflectance of a blended decal has no known form": 200,
+   "not supported: input without a value: PackedTintPaletteBuffer.0[*].Entries[0].DiffB_padding": 172,
+   "not supported: texture without a file: StencilMap": 68,
+   "not supported: texture without a file: TintModeTexture": 19,
+   "not supported: texture without a file: HeightTexture": 12,
+   "the 3 vertex shaders of a static mesh do not agree on the pixel inputs: in.var.TEXCOORD0.w is Constant(1.0) or Constant(0.0)": 8,
+   "not supported: texture without a file: NormalTexture": 6,
+   "the 6 vertex shaders of a static mesh do not agree on the pixel inputs: in.var.TEXCOORD0.w is Constant(1.0) or Constant(0.0)": 4,
+   "not supported: texture without a file: DiffuseTexture": 1,
+   "the shader cache has no MeshDecalZPassPS with the flags of the material": 1,
+   "no vertex shader of a static mesh links to the pixel shader": 1
+  },
+  "non-planet Monitor": {
+   "not supported: texture without a file: diffuseMap": 10
+  },
+  "non-planet Organic": {
+   "not supported: input without a value: PER_MATERIAL.Layer1.Gloss_SSS_Falloff_ShadingModel": 75,
+   "not supported: input without a value: PER_MATERIAL.Layer4.Tiling_DetailTiling": 18,
+   "not supported: input without a value: PER_MATERIAL.Layer3.Tiling_DetailTiling": 18,
+   "not supported: input without a value: PER_MATERIAL.Layer1.Tiling_DetailTiling": 17,
+   "not supported: input without a value: PER_MATERIAL.Layer3.Gloss_SSS_Falloff_ShadingModel": 16,
+   "not supported: input without a value: PER_MATERIAL.Layer1.DiffRGB_DetailDiff": 14,
+   "not supported: texture without a file: MacroDiffuseMap": 12,
+   "not supported: texture without a file: Layer2_Diffuse": 8,
+   "not supported: texture without a file: BlendMap": 8,
+   "not supported: texture without a file: Layer1_Diffuse": 6,
+   "not supported: input without a value: PER_MATERIAL.Layer2.Tiling_DetailTiling": 4,
+   "lighting model 8 has no lighting type": 4,
+   "not supported: input without a value: PER_MATERIAL.Layer2.Gloss_SSS_Falloff_ShadingModel": 2
+  },
+  "non-planet Particleimposter": {
+   "no binding table for the family Particleimposter": 36
+  },
+  "non-planet Particles": {
+   "no binding table for the family Particles": 286
+  },
+  "non-planet Ping": {
+   "no binding table for the family Ping": 63
+  },
+  "non-planet PingCIG": {
+   "no binding table for the family PingCIG": 4
+  },
+  "non-planet QuantumDriveInternal": {
+   "no binding table for the family QuantumDriveInternal": 1
+  },
+  "non-planet RaindropOccluder": {
+   "no binding table for the family RaindropOccluder": 1
+  },
+  "non-planet ReferenceImage": {
+   "no binding table for the family ReferenceImage": 1
+  },
+  "non-planet SDFImpactGlow": {
+   "no binding table for the family SDFImpactGlow": 8
+  },
+  "non-planet ScopePBR": {
+   "no binding table for the family ScopePBR": 105
+  },
+  "non-planet Scopes": {
+   "no binding table for the family Scopes": 1
+  },
+  "non-planet SdfDebugDraw": {
+   "no binding table for the family SdfDebugDraw": 1
+  },
+  "non-planet Shield": {
+   "no binding table for the family Shield": 3
+  },
+  "non-planet Shield_FromConcept2": {
+   "no binding table for the family Shield_FromConcept2": 3
+  },
+  "non-planet Shield_Holo": {
+   "no binding table for the family Shield_Holo": 5
+  },
+  "non-planet Shield_UVWVolume": {
+   "no binding table for the family Shield_UVWVolume": 2
+  },
+  "non-planet Sky": {
+   "no binding table for the family Sky": 2
+  },
+  "non-planet SkyHDR": {
+   "no binding table for the family SkyHDR": 2
+  },
+  "non-planet SpaceDust": {
+   "no binding table for the family SpaceDust": 76
+  },
+  "non-planet Starfield": {
+   "no binding table for the family Starfield": 6
+  },
+  "non-planet TemplBeamProc": {
+   "no binding table for the family TemplBeamProc": 109
+  },
+  "non-planet UIMesh": {
+   "not supported: input without a value: PER_MATERIAL.InterferenceAmount": 158,
+   "not supported: texture without a file: InterferenceTexture": 80,
+   "not supported: input without a rule: ExposureState.0[*].adaptedLuminance": 40,
+   "not supported: packed field without a rule: cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.wearFrostDamageInterference[0:8]": 35,
+   "not supported: input without a rule: cbInstanceBuffer.InstanceBuffer[*].generalInstData.matWorld[0].x": 20,
+   "not supported: texture without a file: EmissiveTexture": 10,
+   "the shader cache has no UIMeshPS with the flags of the material (with these flags the cache has only: UIMeshAdditivePS, UIMeshAlphaPS)": 9,
+   "no vertex shader of a static mesh links to the pixel shader": 7,
+   "not supported: texture without a file: PulseTexture": 2,
+   "not supported: texture without a file: AlbedoTexture": 1
+  },
+  "non-planet UIPlane": {
+   "not supported: texture without a file: ScanlinesMap": 39,
+   "not supported: texture without a file: emissiveTextureMat": 37,
+   "not supported: texture without a file: InterferenceTexture": 29,
+   "no vertex shader of a static mesh links to the pixel shader": 10,
+   "not supported: a texel offset with a detail level that is not an explicit constant": 3,
+   "the shader cache has no UIPlanePS with the flags of the material (with these flags the cache has only: UIPlaneCompPS)": 2,
+   "not supported: texture without a file: VolFog_Texture": 1,
+   "the shader cache has no UIPlaneDualColourPS with the flags of the material (with these flags the cache has only: UIPlaneCompPS)": 1
+  },
+  "non-planet UpscaleHalfRes": {
+   "no binding table for the family UpscaleHalfRes": 1
+  },
+  "non-planet VFX_Transparent": {
+   "no binding table for the family VFX_Transparent": 200
+  },
+  "non-planet Vegetation": {
+   "no binding table for the family Vegetation": 286
+  },
+  "non-planet VolumeObject": {
+   "no binding table for the family VolumeObject": 14
+  },
+  "non-planet Water": {
+   "no binding table for the family Water": 4
+  },
+  "non-planet WaterDecal": {
+   "no binding table for the family WaterDecal": 17
+  },
+  "non-planet WaterVolume": {
+   "no binding table for the family WaterVolume": 29
+  },
+  "non-planet Waterfall": {
+   "no binding table for the family Waterfall": 15
+  },
+  "planet Decal": {
+   "no binding table for the family Decal": 3
+  },
+  "planet FrozenOcean": {
+   "no binding table for the family FrozenOcean": 5
+  },
+  "planet HardSurface": {
+   "no vertex shader of a static mesh links to the pixel shader": 453,
+   "the shader cache has no HardSurfaceZPassPS with the flags of the material": 1
+  },
+  "planet Illum": {
+   "no vertex shader of a static mesh links to the pixel shader": 1169,
+   "the shader cache has no IlluminationZPassPS with the flags of the material": 9
+  },
+  "planet Organic": {
+   "no vertex shader of a static mesh links to the pixel shader": 1721,
+   "the shader cache has no OrganicZPassPS with the flags of the material": 1
+  },
+  "planet Planet": {
+   "no binding table for the family Planet": 20
+  },
+  "planet PlanetOcean": {
+   "no binding table for the family PlanetOcean": 23
+  },
+  "planet PlanetTerrain": {
+   "no binding table for the family PlanetTerrain": 37
+  },
+  "planet Planetterrainv5": {
+   "no binding table for the family Planetterrainv5": 1
+  },
+  "planet Terrain.Layer": {
+   "no binding table for the family Terrain.Layer": 2
+  },
+  "planet Vegetation": {
+   "no binding table for the family Vegetation": 33
+  }
+ }
+}

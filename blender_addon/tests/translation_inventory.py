@@ -47,11 +47,13 @@ fake_nodes.install()
 from starbreaker_addon.manifest import SubmaterialRecord  # noqa: E402
 from starbreaker_addon.runtime import shader_graph_plan as planning  # noqa: E402
 from starbreaker_addon.runtime.importer import translated  # noqa: E402
+from starbreaker_addon.runtime.hair_utils import is_hair_cap, is_hair_fibre  # noqa: E402
 from starbreaker_addon.templates import template_plan_for_submaterial  # noqa: E402
 
 #: Flags whose shader reads planet data that an export does not have
 #: (docs/shader-graph-contract.md, "Causes left after the final audit").
-PLANET_FLAGS = {"PLANET_DRIVEN_SHADING", "TERRAIN_BLENDING", "CONFORM_TO_TERRAIN", "PLANET_CLIMATE_MAP"}
+#: Not `CONFORM_TO_TERRAIN`: Illum materials with only that flag have a graph.
+PLANET_FLAGS = {"PLANET_DRIVEN_SHADING", "TERRAIN_BLENDING", "PLANET_CLIMATE_MAP"}
 #: Shaders of the planet surface, its water and its terrain layers.
 PLANET_SHADERS = {"planet", "planetterrain", "planetterrainv5", "planetocean", "terrain.layer", "frozenocean"}
 
@@ -73,6 +75,25 @@ class _Importer(translated.TranslatedMixin):
         self.context = types.SimpleNamespace(scene=None)
 
 
+def builder(sub: SubmaterialRecord, template_key: str) -> str:
+    """The hand-made builder that ``_build_managed_material`` (importer/builders.py) calls.
+
+    The last branch is the contract group, glass, effect or Principled builder: which
+    one needs Blender (``_group_contract_for_submaterial``), so it is named by template."""
+    family = sub.shader_family
+    if family in ("HardSurface", "Illum", "HumanSkin_V2"):
+        return family
+    if is_hair_cap(sub):
+        return "hair cap"
+    if is_hair_fibre(sub):
+        return "hair fibre"
+    if template_key == "screen_hud":
+        return "screen"
+    if family == "GlassPBR":
+        return "contract group or glass"
+    return f"contract group or {'effect' if template_key == 'effects' else 'principled'} ({template_key})"
+
+
 def planet_case(row: dict) -> str | None:
     tokens = {t.upper() for t in row["flags"].split("%") if t}
     hit = sorted(tokens & PLANET_FLAGS)
@@ -89,7 +110,9 @@ def decide(importer: _Importer, row: dict, palette: object | None) -> str | None
     if "shader_graph" in row:
         record[planning.SIDECAR_FIELD] = row["shader_graph"]
     sub = SubmaterialRecord.from_value(record)
-    importer._translated_state_store = None  # decisions are cached by id()
+    state = importer._translated_state()
+    state["decisions"].clear()  # cached by id(): a later record can reuse an id
+    state["report"].clear()
     result = importer._translation_for(f"{row['path']}:{row['index']}", sub, palette)
     return None if result is not None else importer._translated_state()["report"][f"{row['path']}:{row['index']}"]["reason"]
 
@@ -116,7 +139,8 @@ def main() -> None:
                 sub = SubmaterialRecord.from_value(row["record"])
                 planet = planet_case(row)
                 scope = "planet" if planet else "non-planet"
-                if template_plan_for_submaterial(sub).template_key == "nodraw":
+                template_key = template_plan_for_submaterial(sub).template_key
+                if template_key == "nodraw":
                     counts[(scope, "nodraw")] += 1
                     continue
                 if "shader_graph" in row:
@@ -131,7 +155,7 @@ def main() -> None:
                     continue
                 counts[(scope, "hand port")] += 1
                 causes[(scope, row["shader"])][cause] += 1
-                lines.append("\t".join([scope, planet or "", row["shader"], row["path"], str(row["index"]),
+                lines.append("\t".join([scope, planet or "", row["shader"], builder(sub, template_key), row["path"], str(row["index"]),
                                         row["submaterial"], row["flags"], cause.replace("\t", " ").replace("\n", " ")]))
     out = {
         "counts": {" / ".join(k) if isinstance(k, tuple) else k: v for k, v in sorted(counts.items(), key=str)},
@@ -142,7 +166,7 @@ def main() -> None:
     }
     result_path.write_text(json.dumps(out, indent=1), encoding="utf-8")
     if refusals_path:
-        header = "scope\tplanet input\tshader\tmaterial file\tindex\tsubmaterial\tflags\tcause\n"
+        header = "scope\tplanet input\tshader\tbuilder\tmaterial file\tindex\tsubmaterial\tflags\tcause\n"
         refusals_path.write_text(header + "\n".join(sorted(lines)) + "\n", encoding="utf-8")
     print(json.dumps(out["counts"], indent=1))
 
