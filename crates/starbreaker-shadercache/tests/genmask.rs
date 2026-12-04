@@ -36,3 +36,22 @@ fn family_lookup_ignores_case_and_rejects_unknown_families() {
     assert!(m.family("Gamma").is_none());
     assert_eq!(m.families(), vec!["Alpha", "Beta"]);
 }
+
+/// A flag that a texture sets or clears: `DependencySet` and
+/// `DependencyReset` in the property of the flag (Illum `%NORMAL_MAP`,
+/// HardSurface `%MACRO_AO_MAP` with `$TEX_TexSlot1`).
+#[test]
+fn texture_rules_of_a_flag_are_read() {
+    let text = "Property\n{\n  Name = %NORMAL_MAP\n  Mask = 0x1\n  DependencySet = $TEX_Normal\n  DependencyReset = $TEX_Normal\n  Hidden\n}\n\
+                Property\n{\n  Name = %POM\n  Mask = 0x2\n  DependencyReset = $TEX_TexSlot3\n}\n\
+                Property\n{\n  Name = %GLOW\n  Mask = 0x4\n}\n";
+    let m = GenMasks::from_ext_files([("Shaders/Fam.ext", text)]);
+    let rules: Vec<(&str, &str, bool)> = m
+        .family("Fam")
+        .unwrap()
+        .dependencies()
+        .iter()
+        .map(|d| (d.flag.as_str(), d.texture.as_str(), d.set))
+        .collect();
+    assert_eq!(rules, [("NORMAL_MAP", "Normal", true), ("NORMAL_MAP", "Normal", false), ("POM", "TexSlot3", false)]);
+}

@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use starbreaker_shadercache::defaults::param_defaults;
+use starbreaker_shadercache::defaults::{param_defaults, source_flags, texture_sources};
 
 fn sources(files: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> + use<> {
     let map: BTreeMap<String, String> = files.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
@@ -174,4 +174,37 @@ fn a_directive_ends_at_the_first_character_that_is_not_a_letter() {
     assert_eq!(d["P"].values, vec![4.0]);
     assert_eq!(d["R"].values, vec![6.0]);
     assert!(!d.contains_key("Q"));
+}
+
+/// The source's own flag rules (Illum includes `IllumValidations`):
+/// `#undefine %FLAG` turns a flag off for the rest of the source, and
+/// `#define %FLAG` turns one on. Only a rule on the path that the flags take
+/// counts.
+#[test]
+fn undefine_turns_a_material_flag_off() {
+    let rules = "#if %BLENDLAYER\n#if %DECAL\n#undefine %DECAL\n#endif\n#endif\n\
+                 #if %HAIR_CARDS\n#define %PN 1\n#endif\n";
+    let fam = "#include Rules\n#if %DECAL\nfloat DecalFalloff <string UIName = \" a \";>= 2;\n#endif\n";
+    let src = sources(&[("Fam", fam), ("Rules", rules)]);
+    assert_eq!(source_flags("Fam", &src, &flags(&["BLENDLAYER", "DECAL", "VERTCOLORS"])).unwrap(), flags(&["BLENDLAYER", "VERTCOLORS"]));
+    assert_eq!(source_flags("Fam", &src, &flags(&["DECAL"])).unwrap(), flags(&["DECAL"]));
+    assert_eq!(source_flags("Fam", &src, &flags(&["HAIR_CARDS"])).unwrap(), flags(&["HAIR_CARDS", "PN"]));
+    // The parameter of the removed flag has no default.
+    assert!(param_defaults("Fam", &src, &flags(&["BLENDLAYER", "DECAL"])).unwrap().get("DecalFalloff").is_none());
+    assert!(param_defaults("Fam", &src, &flags(&["DECAL"])).unwrap().contains_key("DecalFalloff"));
+}
+
+/// The texture that each texture declaration names (`Texture = $Name`); a
+/// declaration of a file path names none.
+#[test]
+fn texture_declarations_name_their_texture() {
+    let fam = "SamplerState S: register (s8) { Filter = LINEAR; }; Texture2D <float4> diffuseMap { TexUsage = Albedo; Texture = $Diffuse; UITexSlot = 0; }; \
+               Texture2D <float2> normalMapTexture: register (t1) { TexUsage = Normal; Texture = $Normal; UITexSlot = 1; };\n\
+               Texture2D <float3> TintColorMap: register (auto) { Texture = Textures / gradient.tif; };\n\
+               #if %BLEND\nTexture2D <float4> BlendMapTexture { Texture = $Opacity; };\n#endif\n";
+    let src = sources(&[("Fam", fam)]);
+    let t = texture_sources("Fam", &src, &flags(&["BLEND"])).unwrap();
+    let names: Vec<(&str, &str)> = t.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    assert_eq!(names, [("BlendMapTexture", "Opacity"), ("diffuseMap", "Diffuse"), ("normalMapTexture", "Normal")]);
+    assert!(!texture_sources("Fam", &src, &flags(&[])).unwrap().contains_key("BlendMapTexture"));
 }
