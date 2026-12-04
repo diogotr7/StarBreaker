@@ -38,7 +38,7 @@
 //! none. The
 //! graph files go to `<out dir>/export/`, as in an export, so that the
 //! add-on's import decision can read them
-//! (`blender_addon/tools/translation_inventory.py`). `CENSUS_SHARD=k/n` as
+//! (`blender_addon/tests/translation_inventory.py`). `CENSUS_SHARD=k/n` as
 //! for `--families`.
 //!
 //! `--bindings` prints only what the vertex shaders say the pixel inputs of

@@ -862,10 +862,6 @@ impl ShaderGraphs {
         material_textures(&self.shared.tables[table], &record, &mut |source| self.shared.format(p4k, source)).sizes
     }
 
-    /// The `shader_graph` record of `sub` as the export makes it, with a
-    /// record of the texture slots of the material and of its layers, or the
-    /// reason why it has none. Nothing is written to disk. For the survey
-    /// example.
     /// The export's submaterial record of `sub` with no image written (the
     /// texture slots of the material file stand for the images). For the
     /// inventory (`shader_variants --inventory`).
@@ -873,6 +869,10 @@ impl ShaderGraphs {
         crate::decomposed::survey_submaterial_json(sub, path, index)
     }
 
+    /// The `shader_graph` record of `sub` as the export makes it, with a
+    /// record of the texture slots of the material and of its layers, or the
+    /// reason why it has none. Nothing is written to disk. For the survey
+    /// example.
     pub fn material_graph(&mut self, p4k: &MappedP4k, sub: &SubMaterial) -> Result<serde_json::Value, String> {
         self.material_graph_files(p4k, sub).map(|(graph, _)| graph)
     }
