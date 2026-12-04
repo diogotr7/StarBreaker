@@ -61,7 +61,7 @@ use crate::mtl::{MtlFile, ShaderFamily, SubMaterial, TextureSlotBinding};
 use crate::pipeline::{P4kSiblingReader, datacore_path_to_p4k};
 use record::{GraphStats, Index, IndexEntry, Report, WITHOUT_PARALLAX, graph_files, input_values, request_hash};
 use values::with_parameter;
-use textures::{DdsInfo, material_textures, volume_atlas};
+use textures::{DdsInfo, MaterialTextures, material_textures, volume_atlas};
 
 /// The directory of the graph files and of the index, from the export root.
 pub const GRAPH_DIR: &str = "Data/ShaderGraphs";
@@ -132,7 +132,7 @@ struct Shared {
     /// The export root on disk, if the export writes to one: graph files of
     /// earlier exports are there.
     root: Option<PathBuf>,
-    formats: Mutex<HashMap<String, Option<DdsInfo>>>,
+    formats: Mutex<HashMap<String, Result<DdsInfo, String>>>,
     engine: Mutex<HashMap<String, Result<EngineTexture, String>>>,
     /// The names of the files of each directory of the export root that was
     /// looked in. One read of a directory is faster than a check of each of
@@ -410,21 +410,26 @@ impl Shared {
         names.contains(name)
     }
 
-    /// The format of the source file of a material texture.
-    fn format(&self, p4k: &MappedP4k, source: &str) -> Option<DdsInfo> {
+    /// The format of the source file of a material texture, or why it has
+    /// none: the game data does not have the file, or its header is not one
+    /// of a texture.
+    fn format(&self, p4k: &MappedP4k, source: &str) -> Result<DdsInfo, String> {
         if let Some(known) = self.formats.lock().unwrap().get(source) {
-            return *known;
+            return known.clone();
         }
         let read = || {
             let dds = source.strip_suffix(".tif").map_or_else(|| source.to_owned(), |base| format!("{base}.dds"));
-            let entry = p4k.entry_case_insensitive(&datacore_path_to_p4k(&dds))?;
-            let header = DdsFile::headers_only(&p4k.read(entry).ok()?).ok()?;
+            let entry = p4k
+                .entry_case_insensitive(&datacore_path_to_p4k(&dds))
+                .ok_or_else(|| format!("{source} is not in the game data"))?;
+            let bytes = p4k.read(entry).map_err(|e| format!("{source}: {e}"))?;
+            let header = DdsFile::headers_only(&bytes).map_err(|e| format!("{source}: {e}"))?;
             let format = resolve_format(&header.header.pixel_format, header.dxt10_header.as_ref()).ok();
             let size = (header.header.width, header.header.height);
-            Some(DdsInfo { srgb: header.is_srgb(), signed: format == Some(DxgiFormat::BC5Snorm), size })
+            Ok(DdsInfo { srgb: header.is_srgb(), signed: format == Some(DxgiFormat::BC5Snorm), size })
         };
         let info = read();
-        self.formats.lock().unwrap().insert(source.to_owned(), info);
+        self.formats.lock().unwrap().insert(source.to_owned(), info.clone());
         info
     }
 
@@ -525,7 +530,8 @@ impl Shared {
             true,
             textures.constants.clone(),
             textures.sizes.clone(),
-        )?;
+        )
+        .map_err(|e| with_size_reason(e, &textures))?;
         if blend.is_none() {
             screen_emission(&self.tables[table], &variant)?;
         }
@@ -610,6 +616,9 @@ impl Shared {
             textures.paths.insert(image, t.path.clone());
         }
         textures.inputs.retain(|image, _| read.contains(image));
+        if let Some(image) = read.iter().find(|image| !textures.inputs.contains_key(*image)) {
+            return Err(format!("texture without a file: {image} ({})", no_file_reason(&textures, image)));
+        }
         // Each read as plain 2-D reads of the exported image, then the inputs.
         let dither: Vec<String> = table.dither_textures.keys().cloned().collect();
         let (graph, roots) = plain_reads(&variant.graph, &surface.roots(), &textures.inputs, &table.clamp_samplers, &dither)
@@ -666,11 +675,6 @@ impl Shared {
                 written = Some((variant_key.clone(), stats));
             }
         }
-        for image in &read {
-            if !textures.paths.contains_key(image) {
-                return Err(format!("texture without a file: {image}"));
-            }
-        }
         let paths: BTreeMap<&String, &String> = textures.paths.iter().filter(|(image, _)| read.contains(*image)).collect();
         let graph = serde_json::json!({
             "variant_key": variant_key,
@@ -678,6 +682,22 @@ impl Shared {
             "textures": paths,
         });
         Ok((graph, assumed, written))
+    }
+}
+
+/// Why the texture `image` has no input: the reason of the slot, or no slot
+/// rule in the binding table.
+fn no_file_reason<'a>(textures: &'a MaterialTextures, image: &str) -> &'a str {
+    textures.missing.get(image).map_or("the binding table has no slot for it", String::as_str)
+}
+
+/// The refusal `reason` with the reason of the texture if it is the size of a
+/// texture with no file (`size(<image>)`).
+fn with_size_reason(reason: String, textures: &MaterialTextures) -> String {
+    let image = reason.split_once("size(").and_then(|(_, rest)| rest.split_once(')')).map(|(image, _)| image);
+    match image {
+        Some(image) if !textures.sizes.contains_key(image) => format!("{reason} ({})", no_file_reason(textures, image)),
+        _ => reason,
     }
 }
 

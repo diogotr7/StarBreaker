@@ -442,8 +442,8 @@ fn record_with(normal: serde_json::Value) -> serde_json::Value {
     })
 }
 
-fn info(path: &str) -> Option<DdsInfo> {
-    Some(DdsInfo { srgb: path.contains("diff"), signed: path.contains("ddna"), size: (path.len() as u32, 4) })
+fn info(path: &str) -> Result<DdsInfo, String> {
+    Ok(DdsInfo { srgb: path.contains("diff"), signed: path.contains("ddna"), size: (path.len() as u32, 4) })
 }
 
 #[test]
@@ -490,7 +490,7 @@ fn a_slot_with_the_render_target_is_the_ui_image_of_the_object() {
     let table = Table::parse(TEXTURE_TABLE).unwrap();
     let screen = serde_json::json!({"texture_slots": [slot("TexSlot1", "render_to_texture", "$RenderToTexture", None)]});
     // No format to read: the image is made at import, from the object's UI.
-    let t = material_textures(&table, &screen, &mut |_| None);
+    let t = material_textures(&table, &screen, &mut |_| Err(String::new()));
     let ui = &t.inputs["MacroMap"];
     assert_eq!((ui.class, ui.encoding), (InputClass::Texture, Encoding::Srgb));
     assert_eq!(ui.channels, [Channel::Color(0), Channel::Color(1), Channel::Color(2), Channel::Alpha]);
@@ -503,7 +503,7 @@ fn a_slot_with_the_render_target_is_the_ui_image_of_the_object() {
 #[test]
 fn a_texture_whose_format_is_not_known_has_no_input() {
     let table = Table::parse(TEXTURE_TABLE).unwrap();
-    let t = material_textures(&table, &record(), &mut |_| None);
+    let t = material_textures(&table, &record(), &mut |_| Err(String::new()));
     assert!(t.inputs.is_empty() && t.paths.is_empty());
     // An attached image that the exported file does not have.
     let t = material_textures(&table, &record_with(normal_slot(false)), &mut info);
@@ -511,6 +511,30 @@ fn a_texture_whose_format_is_not_known_has_no_input() {
     // It is as a slot with no file: the rule's value if it has one, else nothing.
     assert_eq!(t.constants.get("Base_Sheen"), Some(&[0.5; 4]));
     assert!(!t.constants.contains_key("Base_Gloss") && !t.inputs.contains_key("Base_Sheen"));
+}
+
+/// A texture with no input says why: missing data (a file that the game
+/// data does not have) is not missing rules (an empty slot with no `absent`
+/// value) (WOR-951).
+#[test]
+fn a_texture_with_no_input_has_the_reason() {
+    let table = Table::parse(TEXTURE_TABLE).unwrap();
+    let mut empty = record();
+    empty["layer_manifest"][0]["texture_slots"].as_array_mut().unwrap().retain(|s| s["slot"] != "TexSlot3");
+    let t = material_textures(&table, &empty, &mut info);
+    assert_eq!(t.missing["Base_Height"], "the slot is empty");
+    let t = material_textures(&table, &record(), &mut info);
+    assert_eq!(t.missing["Base_Height"], "the slot has the virtual input $Virtual");
+    let t = material_textures(&table, &record(), &mut |path| Err(format!("{path} is not in the game data")));
+    assert_eq!(t.missing["Base_Colour"], "tex/paint_diff.tif is not in the game data");
+    let t = material_textures(&table, &record_with(normal_slot(false)), &mut info);
+    assert_eq!(t.missing["Base_Gloss"], "tex/paint_ddna.tif has no attached gloss image");
+    let mut unexported = record();
+    unexported["texture_slots"][0]["export_path"] = serde_json::Value::Null;
+    let t = material_textures(&table, &unexported, &mut info);
+    assert_eq!(t.missing["MacroMap"], "the export has no image of tex/macro.tif");
+    // A texture with an input or an assumed value has no reason.
+    assert!(!t.missing.contains_key("Base_Colour") && !t.missing.contains_key("Base_Mask"));
 }
 
 #[test]
