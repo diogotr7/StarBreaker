@@ -169,6 +169,54 @@
         "value": 0.0,
         "assumed": "assumed: 0, no glow. The export reads the same value for a material with no Glow attribute: crates/starbreaker-3d/src/mtl.rs (glow starts at 0)."
       }
+    },
+    "PER_MATERIAL.MatDecalOverlayTCMatrix[0].x": {
+      "attribute": "TexCoordMatrix.0"
+    },
+    "PER_MATERIAL.MatDecalOverlayTCMatrix[0].y": {
+      "attribute": "TexCoordMatrix.1"
+    },
+    "PER_MATERIAL.MatDecalOverlayTCMatrix[0].z": {
+      "attribute": "TexCoordMatrix.2"
+    },
+    "PER_MATERIAL.MatDecalOverlayTCMatrix[0].w": {
+      "attribute": "TexCoordMatrix.3"
+    },
+    "PER_MATERIAL.MatDecalOverlayTCMatrix[1].x": {
+      "attribute": "TexCoordMatrix.4"
+    },
+    "PER_MATERIAL.MatDecalOverlayTCMatrix[1].y": {
+      "attribute": "TexCoordMatrix.5"
+    },
+    "PER_MATERIAL.MatDecalOverlayTCMatrix[1].z": {
+      "attribute": "TexCoordMatrix.6"
+    },
+    "PER_MATERIAL.MatDecalOverlayTCMatrix[1].w": {
+      "attribute": "TexCoordMatrix.7"
+    },
+    "PER_MATERIAL.MatDecalOverlayTCMatrix[2].x": {
+      "attribute": "TexCoordMatrix.8"
+    },
+    "PER_MATERIAL.MatDecalOverlayTCMatrix[2].y": {
+      "attribute": "TexCoordMatrix.9"
+    },
+    "PER_MATERIAL.MatDecalOverlayTCMatrix[2].z": {
+      "attribute": "TexCoordMatrix.10"
+    },
+    "PER_MATERIAL.MatDecalOverlayTCMatrix[2].w": {
+      "attribute": "TexCoordMatrix.11"
+    },
+    "PER_MATERIAL.MatDecalOverlayTCMatrix[3].x": {
+      "attribute": "TexCoordMatrix.12"
+    },
+    "PER_MATERIAL.MatDecalOverlayTCMatrix[3].y": {
+      "attribute": "TexCoordMatrix.13"
+    },
+    "PER_MATERIAL.MatDecalOverlayTCMatrix[3].z": {
+      "attribute": "TexCoordMatrix.14"
+    },
+    "PER_MATERIAL.MatDecalOverlayTCMatrix[3].w": {
+      "attribute": "TexCoordMatrix.15"
     }
   },
   "palette": {
@@ -470,6 +518,17 @@
       0.0
     ]
   },
+  "view_textures": {
+    "VolFog_Texture": {
+      "channels": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "assumed": "assumed: no fog. The engine renders the fog volume of the scene for each frame (SRV_VolumetricFog), so the game data has no file for it. The shader reads it only with the runtime flag %_RT_FOG, and some materials have a compiled GlassPBR_PS with that flag only. VolFog_Apply (shader include VolumetricFog) makes the inscatter vf.xyz and the outscatter vf.w, so (0, 0, 0, 1) gives 0 and 1: the values of the shader with no fog (GlassPBR_PS: fogFrontInscatter = 0, fogFrontOutscatter = 1). The hand-made glass has no fog either."
+    }
+  },
   "view_constants": {
     "size(SurfaceParticleRTT_Water).x": {
       "value": 1024.0,
@@ -497,19 +556,19 @@
     },
     "PER_INSTANCE.RenderToTextureSizeParams[0].x": {
       "value": 0.0,
-      "assumed": "assumed: 0. The engine gives the place of the water target in its atlas (RenderToTextureSizeSurfaceWaterParams, glassLib). The water target has one colour (see SurfaceParticleRTT_Water), so where the shader reads it does not change the result."
+      "assumed": "assumed: the emissive image (TexSlot9: the object's UI image for $RenderToTexture, else the material's file) is read at the mesh UV: offset 0, 0 and size 1, 1. The shader reads it at uv * size + offset (RTT_GetUVOffsetScale in renderToTextureLib returns RenderToTextureSizeParams[0]). The exporter writes one UI image for each object, as for UIPlane (the same values and reasons), and the hand-made shader reads the image at the mesh UV with no change: blender_addon/starbreaker_addon/runtime/importer/builders.py:2225."
     },
     "PER_INSTANCE.RenderToTextureSizeParams[0].y": {
       "value": 0.0,
-      "assumed": "assumed: 0. The engine gives the place of the water target in its atlas (RenderToTextureSizeSurfaceWaterParams, glassLib). The water target has one colour (see SurfaceParticleRTT_Water), so where the shader reads it does not change the result."
+      "assumed": "assumed: see RenderToTextureSizeParams[0].x."
     },
     "PER_INSTANCE.RenderToTextureSizeParams[0].z": {
-      "value": 0.0,
-      "assumed": "assumed: 0. The engine gives the place of the water target in its atlas (RenderToTextureSizeSurfaceWaterParams, glassLib). The water target has one colour (see SurfaceParticleRTT_Water), so where the shader reads it does not change the result."
+      "value": 1.0,
+      "assumed": "assumed: see RenderToTextureSizeParams[0].x."
     },
     "PER_INSTANCE.RenderToTextureSizeParams[0].w": {
-      "value": 0.0,
-      "assumed": "assumed: 0. The engine gives the place of the water target in its atlas (RenderToTextureSizeSurfaceWaterParams, glassLib). The water target has one colour (see SurfaceParticleRTT_Water), so where the shader reads it does not change the result."
+      "value": 1.0,
+      "assumed": "assumed: see RenderToTextureSizeParams[0].x."
     },
     "PER_INSTANCE.LightAmplificationColourAmount.x": {
       "value": 0.0,
@@ -576,20 +635,20 @@
       "assumed": "assumed: 1 / 1080, a full-HD picture. The shader uses the size of the picture only for the screen offset of the refraction read (aspectRatio in CalculateRefraction, transparentLib), and the graph keeps the light of that read, not where it reads."
     },
     "PER_INSTANCE.RenderToTextureSizeParams[1].x": {
-      "value": 1.0,
-      "assumed": "assumed: 1. The engine gives the second set of atlas values of the water target (RenderToTextureSizeSurfaceWaterParams, glassLib). The water target has one colour (see SurfaceParticleRTT_Water), so these values do not change the result; 1 keeps a division by them finite."
+      "value": 0.0,
+      "assumed": "assumed: 0. Two half floats: the place of the mean texel of the render target, for the exposure fit. With RenderToTextureSizeParams[1].y below 0 the shader does no exposure fit and does not read this value."
     },
     "PER_INSTANCE.RenderToTextureSizeParams[1].y": {
-      "value": 1.0,
-      "assumed": "assumed: 1. The engine gives the second set of atlas values of the water target (RenderToTextureSizeSurfaceWaterParams, glassLib). The water target has one colour (see SurfaceParticleRTT_Water), so these values do not change the result; 1 keeps a division by them finite."
+      "value": -1.0,
+      "assumed": "assumed: -1, no exposure fit. When this value is 0 or more, the shader reads the mean of the render target at this mip level and scales the UI colour to the exposure of the scene. The exported UI image is already the picture of the screen, and the hand-made shader shows it with no scale (builders.py:2225). With a value below 0 the shader uses the colour of the image as it is."
     },
     "PER_INSTANCE.RenderToTextureSizeParams[1].z": {
-      "value": 1.0,
-      "assumed": "assumed: 1. The engine gives the second set of atlas values of the water target (RenderToTextureSizeSurfaceWaterParams, glassLib). The water target has one colour (see SurfaceParticleRTT_Water), so these values do not change the result; 1 keeps a division by them finite."
+      "value": 0.0,
+      "assumed": "assumed: 0, no mip bias on the reads of the UI image. The engine sets a bias for the size of the render target; the exported image has its own size, and Blender selects its own detail."
     },
     "PER_INSTANCE.RenderToTextureSizeParams[1].w": {
-      "value": 1.0,
-      "assumed": "assumed: 1. The engine gives the second set of atlas values of the water target (RenderToTextureSizeSurfaceWaterParams, glassLib). The water target has one colour (see SurfaceParticleRTT_Water), so these values do not change the result; 1 keeps a division by them finite."
+      "value": 0.0,
+      "assumed": "assumed: 0, no flag bits. Bit 512 divides the UI colour by its alpha (a premultiplied render target); the exported UI image has straight alpha (crates/starbreaker-ui/src/pipeline/mod.rs: straight RGBA8), so it must not be divided. Bit 256 selects the fixed exposure, only with an exposure fit, see RenderToTextureSizeParams[1].y."
     }
   },
   "material_textures": {

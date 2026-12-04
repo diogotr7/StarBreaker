@@ -437,6 +437,11 @@ pub struct Table {
     /// Textures of the instance in its first state: the four channels.
     #[serde(default)]
     pub instance_textures: BTreeMap<String, [f32; 4]>,
+    /// Textures of the view (a volume of the scene that the engine renders
+    /// for each frame) that are one colour for each graph: the four channels,
+    /// with why.
+    #[serde(default)]
+    pub view_textures: BTreeMap<String, Absent>,
     /// Texture name suffix (after `<layer>_`) to the slot of the layer's material.
     #[serde(default)]
     pub layer_textures: BTreeMap<String, TextureSlot>,
@@ -524,6 +529,11 @@ impl Table {
         for (image, rule) in &table.constant_channels {
             if !rule.assumed.starts_with("assumed") || !rule.value.is_finite() || rule.channel > 3 {
                 return Err(format!("{image}: a constant channel is 0 to 3, a finite number with a note that starts with \"assumed\""));
+            }
+        }
+        for (image, rule) in &table.view_textures {
+            if !rule.assumed.starts_with("assumed") || rule.channels.iter().any(|c| !c.is_finite()) {
+                return Err(format!("{image}: a view texture is four finite numbers with a note that starts with \"assumed\""));
             }
         }
         for (leaf, rule) in &table.uniform_sources {
@@ -1211,7 +1221,12 @@ impl Binding for TableBinding<'_> {
     }
 
     fn constant_texture(&self, image: &str) -> Option<[f32; 4]> {
-        self.material.constant_textures.get(image).or_else(|| self.table.instance_textures.get(image)).copied()
+        self.material
+            .constant_textures
+            .get(image)
+            .or_else(|| self.table.instance_textures.get(image))
+            .or_else(|| self.table.view_textures.get(image).map(|rule| &rule.channels))
+            .copied()
     }
 
     fn constant_channel(&self, image: &str, channel: u8) -> Option<f32> {

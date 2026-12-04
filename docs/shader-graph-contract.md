@@ -555,7 +555,20 @@ has no other writer. `source.translator_version` is `tidy-3`.
     the surface and not a zero vector (`Binding::derivative_input`);
   - a texture that the shader reads with a texel fetch as a noise value for
     each pixel (`dither_textures`): the read is the `view` input
-    `view_dither`, a random number from 0 to 1.
+    `view_dither`, a random number from 0 to 1;
+  - a texture of the view that is one colour in each graph
+    (`view_textures`). For `GlassPBR`, the fog volume of the scene
+    (`VolFog_Texture`, read only with the runtime flag `%_RT_FOG`) is
+    (0, 0, 0, 1): `VolFog_Apply` then gives the inscatter 0 and the
+    outscatter 1, the values of the shader with no fog.
+- **Texture matrix.** The engine gives a shader the texture coordinate
+  matrix of a slot (`GlassPBR`: `MatDecalOverlayTCMatrix`, for its emissive
+  image). The export gives each material with no `TexMod` the identity, as
+  the material value `TexCoordMatrix` (16 numbers, row by row), as it gives
+  the tiling 1 to a slot with no `TexMod`. A `TexMod` can move the
+  coordinates over time (an oscillator), and the game data does not say
+  which slot the matrix is of. So a material with a `TexMod` on any slot has
+  no value, and no graph if the shader reads the matrix.
 - **Edge of a stencil shape.** The `HardSurface` shader makes the edge of a
   stencil shape one pixel wide with a screen derivative, or with no width
   when the view value `g_SubpixelInfo.z` is above 1. A graph has no node for
@@ -692,6 +705,35 @@ has no other writer. `source.translator_version` is `tidy-3`.
   LIVE data of 3 Dec 2026 have no normal map), so the export would refuse them with
   "texture without a file" if the height had a value. The export does not
   give an assumed value to a file that is missing.
+- **`GlassPBR` materials with no graph.** The add-on's hand-made glass stays
+  for these (LIVE data of 4 Dec 2026: 334 of 8391 submaterials):
+  - Flag `EMISSIVE_MAP` (191). The emissive image is a screen or a sign on
+    the glass. With a glow, the shader needs values that the game data does
+    not give: the image of the
+    empty slot `PixelGridMap` (`$TexSlot17`, the pixel grid of the screen;
+    no material sets it), the interference of the screen
+    (`InterferenceAmount`, a value of the material that has no default), and
+    the exposure of the scene (`ExposureState`). A material with a `TexMod`
+    has no texture matrix (see above).
+  - Flag `SCREENSPACE_LIGHTING` ("no boundary value fits the normal rule").
+    The forward pass has no lighting (`LightingResult lighting = 0`): the
+    engine lights the glass in another pass, so the cut finds no lit
+    colour.
+  - No compiled shader for the flags of the material ("the shader cache has
+    no GlassPBR_PS with the flags of the material"). No pass of `GlassPBR`
+    in the cache has these flags. The nearest compiled shader differs by a
+    flag that changes the code (most often `MONITOREFFECTS_VIDEO`, tested in
+    the shader include `MonitorEffects`), so the export does not use it.
+  - A texture whose file is not in the game data, or an empty slot that the
+    shader reads and the table has no `absent` value for (`frostTexture`,
+    `decalTexture`, `blendTexture`, `frostMaskTexture`): the engine's
+    default image for an empty slot is not in the game data.
+  - `GlassTiling` 0 ("the constant inf is not finite"): the shader divides
+    by it.
+  - One material (`Nasty_water_2`, flag `HEIGHT_MAP`) fails the proof: 6 of
+    2000 pseudo-random inputs differ, all in one surface value. The cause is
+    probably a step of the height search that a rounding difference moves;
+    it is not proven.
 - **Families with no table.** The add-on's hand-made shader stays:
   - `Monitor`. Its G-buffer pass writes the normal only. The game draws
     what is seen in its forward pass.
