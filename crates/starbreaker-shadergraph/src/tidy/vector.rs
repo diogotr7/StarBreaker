@@ -484,9 +484,9 @@ impl<'a> Pass<'a> {
     /// Signed integer logic on floats of the mesh or the material (an
     /// array index from `floor(uv)`, paletteLib): Blender has no integer
     /// node, so each integer is the float of the same value. That is exact
-    /// for the small integers of an index or a count. Only signed and sign-
-    /// free operations: an unsigned compare or conversion of a negative
-    /// integer, and the bit operations, have no float form.
+    /// for the small integers of an index or a count. An unsigned integer is
+    /// the float of its signed value too. No float form: an unsigned compare
+    /// and the bit operations.
     fn integer_op(&mut self, op: ScalarOp, a: &[TRef]) -> Result<TRef, Error> {
         use OpKind as K;
         use ScalarOp as S;
@@ -500,6 +500,17 @@ impl<'a> Pass<'a> {
             S::SLt => t.math(K::Lt, a),
             S::SGt => t.math(K::Gt, a),
             S::S2F => a[0],
+            // Below 0 the signed value is the unsigned value less 2^32. The
+            // sum rounds once, as the conversion of the unsigned value does.
+            S::U2F => {
+                let negative = t.math(K::Lt, &[a[0], TRef::float(0.0)]);
+                t.math(K::Madd, &[negative, TRef::float(4_294_967_296.0), a[0]])
+            }
+            // The scalar graph (and the GPU) saturate a negative float to 0.
+            S::F2U => {
+                let positive = t.math(K::Max, &[a[0], TRef::float(0.0)]);
+                t.math(K::Floor, &[positive])
+            }
             // Towards zero: `sign(x) * floor(|x|)`.
             S::F2S => {
                 let magnitude = t.math(K::Abs, &[a[0]]);

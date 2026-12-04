@@ -1053,6 +1053,12 @@ fn integer_logic_on_a_mesh_float_is_float_math() {
     let truncated = g.op(S::F2S, &[slope]);
     let not_equal = g.op(S::INe, &[truncated, zero]);
     let back = g.op(S::S2F, &[entry]);
+    // An unsigned index times a float, back to an unsigned integer.
+    let index = g.op(S::U2F, &[entry]);
+    let scaled = g.op(S::Mul, &[index, v]);
+    let unsigned = g.op(S::F2U, &[scaled]);
+    let back = g.op(S::IAdd, &[unsigned, entry]);
+    let back = g.op(S::S2F, &[back]);
     let back_t = g.op(S::S2F, &[truncated]);
     let sum = g.op(S::Add, &[picked, back]);
     let sum = g.op(S::Add, &[sum, back_t]);
