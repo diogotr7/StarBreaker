@@ -156,6 +156,10 @@ class Nodes(list):
         self.append(node)
         return node
 
+    def get(self, name: str) -> Node | None:
+        """As ``bpy_prop_collection.get``: the node of that name."""
+        return next((node for node in self if node.name == name), None)
+
     def clear(self) -> None:
         del self[:]
         del self.tree.links[:]
@@ -178,11 +182,18 @@ class Nodes(list):
 
 
 class Links(list):
+    def remove(self, link: Link) -> None:
+        """As ``NodeLinks.remove``: the link also leaves the sockets."""
+        super().remove(link)
+        if link in link.from_socket.links:
+            link.from_socket.links.remove(link)
+        if link in link.to_socket.links:
+            link.to_socket.links.remove(link)
+
     def new(self, from_socket: Socket, to_socket: Socket) -> Link:
         assert from_socket.is_output and not to_socket.is_output, "a link goes from an output to an input"
         for old in list(to_socket.links):
             self.remove(old)
-            old.from_socket.links.remove(old)
         link = Link(from_socket, to_socket)
         to_socket.links = [link]
         from_socket.links.append(link)

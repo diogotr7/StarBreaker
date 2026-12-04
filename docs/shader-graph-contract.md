@@ -403,6 +403,17 @@ valid graph. Code: `blender_addon/starbreaker_addon/runtime/shader_graph_plan.py
 - **Material settings.** The blend mode, the shadow mode, the backface
   setting and the shadowless wrapper come from the same template plan and the
   same code as in the hand-made builders.
+- **Host tint of a relief-only POM decal (add-on rule, not in the shader).**
+  A `MeshDecal` with parallax and no colour signal (`relief_only` in
+  `material_semantics.rs`) writes its own diffuse into the colour target in
+  the game: light grey for `rsi_pom_diff`. The hand port multiplies that
+  diffuse by the colour of the host (`Host Tint`), and so does the translated
+  decal: the host variant (`__host_<channel>`, `__host_rgb_<hex>`,
+  `__host_<key>`) puts the node `SB_ReliefPOMHostTint` (multiply) between the
+  albedo and the `Albedo` input of the `SB To Principled` group. The host
+  colour is the palette channel output, the fixed RGB, or the copied host
+  colour chain. The alpha stays the shader's. Code:
+  `_tint_translated_relief_pom` in `builders.py` (WOR-854).
 - **Fallback.** The add-on's hand-made shader builds the material when the
   material has no graph, the graph file is refused, an input has no value or
   no file, the graph has a `view` input other than a `float` `view_distance`, `view_depth` or `view_dither`, or a `vector` `view_tangent`, `screen_position` or `camera_right`, the lighting type has no group, or
