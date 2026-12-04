@@ -735,7 +735,18 @@
       }
     }
   },
-  "material_textures": {},
+  "material_textures": {
+    "BlendMap": {"slot": "TexSlot1"},
+    "MacroNormalMap": {"slot": "TexSlot2"},
+    "MacroGlossMap": {
+      "slot": "TexSlot2",
+      "attached": true,
+      "absent": {
+        "channels": [0.5, 0.5, 0.5, 0.5],
+        "assumed": "assumed: 0.5, the macro gloss that the shader uses where the macro surface has no effect: OrganicZPassPS sets lerp(0.5, macroGloss, Vert.Color.a) when VertexColorHeightBlend is set, so 0.5 is the gloss of a point with no macro surface. A normal map with no gloss in its alpha then changes no gloss."
+      }
+    }
+  },
   "engine_textures": {
     "HueLUT": "Engine/EngineAssets/Textures/layerblendHueLUT.dds",
     "g_NormalsCompressionTex": "Engine/EngineAssets/ScreenSpace/NormalsFitting.dds"
