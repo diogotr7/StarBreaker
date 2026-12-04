@@ -1020,3 +1020,42 @@ fn a_base_2_logarithm_is_a_logarithm_node() {
     let proof = starbreaker_shadergraph::tidy::check::check(&g, &surface, &b, &out, 64, 1e-4).expect("check");
     assert!(proof.mismatches.is_empty(), "{:?}", proof.mismatches.first());
 }
+
+/// Integer logic on a float of the mesh (paletteLib's tint entry of a
+/// UDIM tile: `floor(uv)` to an integer, clamped, compared): Blender has no
+/// integer node, and small integers are exact in a float, so each integer
+/// operation is the float operation of the same value.
+#[test]
+fn integer_logic_on_a_mesh_float_is_float_math() {
+    let mut g = Graph::new();
+    let [u, v, amount] = floats(&mut g, ["uv.x", "uv.y", "amount"]);
+    let [eight, four] = [g.float(8.0), g.float(4.0)];
+    let wide = g.op(S::Mul, &[u, eight]);
+    let wide = g.op(S::Sub, &[wide, four]);
+    let floor = g.op(S::Floor, &[wide]);
+    let tile = g.op(S::F2S, &[floor]);
+    let [minus_four, zero, one, three, four_i] = [-4i32, 0, 1, 3, 4].map(|x| g.int(x as u32));
+    let low = g.op(S::SLt, &[tile, minus_four]);
+    let clamped = g.select(low, minus_four, tile);
+    let high = g.op(S::SLt, &[three, clamped]);
+    let clamped = g.select(high, three, clamped);
+    let negative = g.op(S::INeg, &[clamped]);
+    let wrapped = g.op(S::ISub, &[four_i, negative]);
+    let ge = g.op(S::SGe, &[tile, zero]);
+    let entry = g.select(ge, clamped, wrapped);
+    let product = g.op(S::IMul, &[entry, one]);
+    let is_one = g.op(S::IEq, &[product, one]);
+    let picked = g.select(is_one, amount, u);
+    // A conversion that is not of a whole number: towards zero.
+    let six = g.float(6.0);
+    let slope = g.op(S::Mul, &[v, six]);
+    let slope = g.op(S::Sub, &[slope, four]);
+    let truncated = g.op(S::F2S, &[slope]);
+    let not_equal = g.op(S::INe, &[truncated, zero]);
+    let back = g.op(S::S2F, &[entry]);
+    let back_t = g.op(S::S2F, &[truncated]);
+    let sum = g.op(S::Add, &[picked, back]);
+    let sum = g.op(S::Add, &[sum, back_t]);
+    let gated = g.select(not_equal, sum, amount);
+    run(&g, &Surface { smoothness: Some(gated), ..Surface::default() });
+}

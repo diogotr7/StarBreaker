@@ -20,9 +20,11 @@
 //! input each float leaf of the scalar graph is ([`crate::bind`] makes it for
 //! a variant). Each texture read must be a plain 2-D read of an image
 //! ([`crate::reads`]): this pass is the only writer of contract files, and it
-//! refuses a read with three coordinates and a texel fetch. All integer logic must be
-//! gone from the scalar graph before this pass: Blender has no integer node,
-//! so a graph that still has one is refused ([`Error::Unsupported`]).
+//! refuses a read with three coordinates and a texel fetch. Integer logic on
+//! material words must be gone from the scalar graph before this pass.
+//! Blender has no integer node: signed integer logic on floats of the mesh (an
+//! index from `floor(uv)`) becomes float math of the same small integers; a
+//! bit operation or an unsigned compare is refused ([`Error::Unsupported`]).
 
 use std::collections::HashMap;
 
