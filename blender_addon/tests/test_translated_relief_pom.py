@@ -149,6 +149,27 @@ class ReliefPomTintTests(base.TranslatedCase):
         host = tint.inputs[2].links[0].from_socket
         self.assertEqual((host.node.node_tree.name, host.name), ("StarBreaker Palette test", "Secondary"))
 
+    def test_a_reused_channel_clone_is_reported_for_the_new_import(self) -> None:
+        importer, material = self.relief_material()
+        variant = importer._ensure_mesh_decal_host_variant(material, "secondary", self.palette)
+        self.materials[variant.name] = variant
+        reported = []
+        importer._report_missing_palette_finish = lambda clone, palette: reported.append(clone)
+        self.assertIs(importer._ensure_mesh_decal_host_variant(material, "secondary", self.palette), variant)
+        self.assertEqual(reported, [variant])
+
+    def test_the_material_host_variant_tints_and_reuses_a_translated_decal(self) -> None:
+        importer, material = self.relief_material()
+        host = self.copy_of(material)
+        host.name = "synthetic host"
+        host["starbreaker_material_identity"] = "synthetic host identity"
+        first = importer._ensure_mesh_decal_host_material_variant(material, host)
+        self.materials[first.name] = first
+        self.assertEqual(len(self.tints(first)), 1)
+        self.assertTrue(self.tints(first)[0].inputs[2].links)
+        second = importer._ensure_mesh_decal_host_material_variant(material, host)
+        self.assertIs(second, first)
+
     def test_a_black_palette_channel_gives_a_white_tint(self) -> None:
         self.palette.secondary = (0.0, 0.0, 0.0)
         importer, material = self.relief_material()

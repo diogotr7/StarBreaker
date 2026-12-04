@@ -4663,6 +4663,22 @@ class StoredValueImageTests(unittest.TestCase):
         self.assertIs(load(self.PATH, is_color=True), hand)
         self.assertEqual(len(self.images), 2)
 
+    def test_packed_alpha_character_images_do_not_change_other_consumers(self) -> None:
+        load = self.importer._load_image_for_color_space
+        hand = load(self.PATH, is_color=True)
+        hand.alpha_mode = "PREMUL"
+        packed = load(self.PATH, is_color=True, channel_packed=True)
+        stored = load(self.PATH, is_color=True, stored_values=True)
+        self.assertIsNot(packed, hand)
+        self.assertIsNot(packed, stored)
+        self.assertEqual((hand.alpha_mode, packed.alpha_mode), ("PREMUL", "CHANNEL_PACKED"))
+        self.assertIs(load(self.PATH, is_color=True, channel_packed=True), packed)
+        self.images.remove(hand)
+        shared = self.importer._load_shared_image(self.PATH, is_color=True)
+        self.assertIsNot(shared, packed)
+        self.assertIsNot(shared, stored)
+        self.assertEqual(shared.alpha_mode, "STRAIGHT")
+
     def test_hand_made_builders_do_not_take_a_stored_value_image(self) -> None:
         stored = self.importer._load_image_for_color_space(self.PATH, is_color=True, stored_values=True)
         hand = self.importer._load_image_for_color_space(self.PATH, is_color=True)
