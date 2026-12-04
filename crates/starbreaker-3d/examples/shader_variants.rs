@@ -32,8 +32,10 @@
 //! `--inventory` goes the export path for each submaterial of each material
 //! file of the p4k, of every shader (also those with no binding table), and
 //! writes one JSON line for each to `<out dir>/rows-<k>.jsonl`: the file,
-//! the submaterial, the shader, its flags (`string_gen_mask`), whether it is
-//! `NoDraw`, and the `shader_graph` record or the reason why it has none. The
+//! the submaterial, the shader, its flags (`string_gen_mask`), the export's
+//! submaterial record (with the texture slots of the material file in place
+//! of the images), and the `shader_graph` record or the reason why it has
+//! none. The
 //! graph files go to `<out dir>/export/`, as in an export, so that the
 //! add-on's import decision can read them
 //! (`blender_addon/tools/translation_inventory.py`). `CENSUS_SHARD=k/n` as
@@ -207,9 +209,8 @@ fn inventory(p4k_path: &str, out: &std::path::Path) -> Result<(), Box<dyn Error>
                 "index": index,
                 "submaterial": sub.name,
                 "shader": sub.shader,
-                "family": format!("{:?}", sub.shader_family()),
                 "flags": sub.string_gen_mask,
-                "nodraw": sub.is_nodraw,
+                "record": ShaderGraphs::survey_submaterial_record(sub, &path, index),
             });
             match graphs.material_graph_files(&p4k, sub) {
                 Ok((record, files)) => {
