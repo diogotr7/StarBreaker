@@ -1144,16 +1144,58 @@ has no other writer. `source.translator_version` is `tidy-13`.
   | Cause | Materials | Reason not fixed |
   |---|---|---|
   | No vertex shader of a static mesh links to the pixel shader | 3452 | `Organic` `PLANET_DRIVEN_SHADING` (1721) and `HardSurface` `TERRAIN_BLENDING` (454): the vertex shader reads planet images that an export does not have. `Illum` (1172): also flag `TERRAIN_BLENDING` (73 of 78 in a 1/16 sample; WOR-938). Each of its 726 `IlluminationVS` shaders with the flag reads 8 planet images (`PlanetTerrainSplat`, `PlanetClimate`, `AlbedoEcoSystem` and more), so it is not the shader of a static mesh. Not a link error: an export has no planet. `HumanSkin_V2` (81): body materials with only `%CUSTOMISATION_ADVANCED`, no planet flag, so another cause; not investigated (WOR-938 rule). Others (24): not investigated |
-  | A texture with no file: the slot is empty and the table has no `absent` value, or the file is not in the p4k | about 2300 | No value in the game data: the engine's default image for an empty slot is engine code, and a missing file has no data. `Illum` 1419, `GlassPBR` about 200, `LayerBlend_V2` 206, `HairPBR` 134, `MeshDecal` 105, `UIPlane` 106, `UIMesh` 90, others |
+  | A texture with no file (split on WOR-951, see below) | 2738 | Empty slot with no `absent` value 1722; file not in the game data 626; a texture that the table has no slot for 390 (engine and run-time images) |
   | Forward-only pass: the cache has only `HairPS` or `EyePS` for the flags | 1677 | Done in WOR-944 (1674 have a graph now; see [Flag-selected forward passes](#flag-selected-forward-passes)). Before: `HairPBR`: 104 of 105 in a 1/16 sample have `%HAIR_CAP`; the script declares that material a `Decal`, not `SupportsDeferredShading`, so it is a lit scalp decal over the skin. `Eye`: `%EYE_AO_OVERLAY` and `%EYE_SPECULAR_OVERLAY`; the specular overlay is `Refractive` and reads the picture behind (`BackBufferTex`). Each needs (1) a pass selected by a flag beside the G-buffer pass, (2) the blend state of the pass, which the decoded source does not give (the technique is not decoded), (3) lit roles for a hair cap and an eye cornea, (4) a decal or refraction contract in the add-on |
   | No compiled G-buffer shader for the flags | about 1330 | The cache has no shader for these flags, and a near shader differs by a flag that changes the code. `Illum` 1140, `HairPBR` 80, `LayerBlend_V2` 76, others |
-  | A layer with no value (no layer, or a layer file not in the p4k) | about 1040 | `LayerBlend_V2` 411, `HardSurface` 466, `Organic` 165. A missing file has no data; a rule for a missing `HardSurface` or `Organic` layer is Tom's decision ([WOR-924](/WOR/issues/WOR-924)) |
-  | Size of a height texture whose file is not in the p4k | 602 | No value: the file is missing (`Illum` 548, `Layer` 54) |
+  | A layer with no value (split on WOR-951, see below) | 1041 | No layer entry 711; layer file not in the game data 258; the layer material has no value 72. A rule for a missing `HardSurface` or `Organic` layer is Tom's decision ([WOR-924](/WOR/issues/WOR-924)) |
+  | Size of a height texture with no file | 602 | Empty slot 506 (`Illum` `heightMapTexture` with `PARALLAX_OCCLUSION_MAPPING`, not a missing file); file not in the game data 96 (`Layer` 54, `Illum` 42) |
   | Screen glow set at run time | 346 | `DisplayScreen`: see above (no value in the game data) |
   | Reflectance of a blended decal | 201 | `MeshDecal`: no known form. Not investigated (option A) |
   | Palette decal word with no value | 172 | `MeshDecal` (`PackedTintPaletteBuffer`): not investigated (option A) |
   | `InterferenceAmount` with no value | 158 | `UIMesh`: a value of the material with no default in the game data |
   | Small causes, each under 100 | about 600 | Fewer than 50 materials each, or not investigated (option A): `TexMod` matrix, `ExposureState`, instance values, screen derivative, proof failures and others |
+
+- **Missing data and missing rules** (WOR-951, LIVE data of 4 Dec 2026,
+  after WOR-950; counts are the first reason of each non-planet material).
+  Each refusal for a texture or a layer now says why in brackets: `the slot
+  is empty`, `the slot has the virtual input <file>`, `<file> is not in the
+  game data`, `<file>: <read error>`, `the export has no image of <file>`,
+  `<file> has no attached gloss image`, `the binding table has no slot for
+  it`; for a layer `the material has no layer <name>`, `the layer <name> has
+  no file`, `the layer file <file> is not in the game data`, `the layer file
+  <file> is not read`, `the layer material <file> has no value for it`.
+  - Missing data (broken source data, no fix): 722 texture files and 258
+    layer files are not in the game data. No file was found but not read
+    (no resolver or exporter fault). Of the 718 texture paths checked, 660
+    have no file of that name in the p4k, and 58 have a file of that name
+    only in another folder (the asset moved; the engine looks up the path
+    that the material names). Of the 258 layer files, 49 are only in
+    another folder, and one path starts with a space
+    (` materials/layers/synthetic/plastic_scratched_01.mtl`).
+  - Missing rules, empty slots (2228): `Illum` `BlendMapTexture` 574,
+    `heightMapTexture` 506, `DetailMap2Texture` 414, `HeightMap2Texture`
+    184; `MeshDecal` `StencilMap` 259, `TintModeTexture` 59; `HairPBR`
+    `OpacityMap` 120; others under 40. The flag files have
+    `DependencySet`/`DependencyReset` rules (a flag that a slot sets or
+    clears), but none for these slots, so the shader reads the slot. The
+    engine binds a default image then. Star Engine's own default images are
+    in the p4k (`Engine/EngineAssets/Textures/White.dds`, `Grey.dds`,
+    `White_ddn.dds`, `flatHeight_displ.dds`, `hal.dds`), but which one it
+    binds for each slot is code in the game executable, not game data. The
+    Lumberyard table (`TextureManager.cpp`, height white, detail grey) is
+    not Star Engine's: Star Engine has a flat height image that Lumberyard
+    does not have. So no default is verified, and these slots have no
+    `absent` value. The decision is with Tom ([WOR-924](/WOR/issues/WOR-924)).
+  - Missing rules, no slot in the table (390): `PixelGridMap` 161,
+    `InterferenceTexture` 118, `screenNoiseMap` 48, `ScanlinesMap` 30,
+    `AnimGlowPulseTexture` 14, `InteriorLightTintMap` 10, `frostMaskTexture`
+    8. These are screen and run-time images that the engine makes or binds
+    (`CDirectRTTStage::UpdatePixelGridTexture`); retirement step 5.
+  - Missing rules, layers (711 with no layer entry): `LayerBlend_V2`
+    `BaseLayer1` 346 (no layer at all), `BaseLayer4` 41; `HardSurface`
+    `Primary` 133, `Wear` 119, `Secondary` 15; `Organic` 57. No flag file
+    or game data gives a rule; the hand-made shader gives no value. See
+    "Missing layers" and [WOR-924](/WOR/issues/WOR-924) item 1.
 
 ## The translator's tidy pass
 
