@@ -737,32 +737,79 @@ has no other writer. `source.translator_version` is `tidy-3`.
   The report has the result for each file. Pixel inputs that the vertex
   shader fills with one value (one input of the graph, for example the
   depth written two times) get one pseudo-random value on both sides.
-- **`HardSurface` materials with no graph.** The add-on's hand-made shader
-  stays for these, and the report of the export names each one:
-  - Flag `TERRAIN_BLENDING` ("no vertex shader of a static mesh links to the
-    pixel shader"). The vertex shader reads the ground colour of the planet
-    from a texture, with a gather instruction that the translator does not
-    have. An export has no planet, so it has no value for that colour.
-  - A material that does not have a layer that its shader reads ("input
-    without a value" for a word of `Primary` or `Secondary`): a material
-    with no layer at all, or the flag `SECONDARY_LAYER` with no secondary
-    layer. The game data does not say what the layer block holds then, and
-    the hand-made shader gives no evidence for a value.
-  - A material that can write the clear coat lighting model ("lighting model
-    5 has no lighting type"). The format has no lighting type for clear
-    coat, and the add-on has no lighting group for it.
-- **`Cloth` materials with no graph.** The shader cache has no G-buffer
-  shader with the flags of the material ("the shader cache has no
-  ClothZPassPS with the flags of the material").
-- **`Layer` materials with no graph.** A material that can write the clear
-  coat lighting model, as for `HardSurface`. A material whose texture
-  files are not in the game data: the shader always reads the size of the
-  height texture, and the material file names a height file that the p4k
-  does not have ("input without a value: size(LayerHeightSampler).x"). The
-  other texture files of these materials are missing too (38 of 39 in the
-  LIVE data of 3 Dec 2026 have no normal map), so the export would refuse them with
-  "texture without a file" if the height had a value. The export does not
-  give an assumed value to a file that is missing.
+- **Translated share.** The submaterials of each family that get a graph
+  on the export path (`shader_variants --families`, all material files of
+  the p4k; LIVE data of 4 Dec 2026). The census counts only the result of
+  the export: it binds the texture slots, checks the surface and proves the
+  tidy graph. The census before 4 Dec 2026 checked the G-buffer surface
+  without the texture slots, and gave higher shares (for example `Layer`
+  2084 of 2223, `Cloth` 72 of 101).
+
+  | Family | Graph | Share | Most frequent reasons of the others |
+  |---|---|---|---|
+  | `Cloth` | 0 of 101 | 0 % | No texture slot rules (101) |
+  | `DisplayScreen` | 2256 of 2686 | 84.0 % | See below |
+  | `Eye` | 158 of 319 | 49.5 % | No `EyeZPassPS` for the flags, the cache has only the forward `EyePS` (153) |
+  | `GlassPBR` | 8057 of 8391 | 96.0 % | See below |
+  | `HairPBR` | 967 of 3770 | 25.6 % | No `ZPassPS` for the flags, the cache has only the forward `HairPS` (1604); "the constant NaN is not finite" (1059); no opacity file (133) |
+  | `HardSurface` | 22899 of 24584 | 93.1 % | See below |
+  | `Hologram` | 327 of 328 | 99.7 % | A texture file that is not in the game data (1) |
+  | `HologramCIG` | 281 of 294 | 95.6 % | A texture file that is not in the game data (12) |
+  | `HumanSkin_V2` | 549 of 649 | 84.6 % | No vertex shader of a static mesh links (81); texture files (19) |
+  | `Illum` | 61632 of 67117 | 91.8 % | No vertex shader of a static mesh links (1173); no compiled G-buffer shader (1172); lighting model 11 (1105); texture slots with no file (1397); size of a height texture with no file (548) |
+  | `Layer` | 473 of 2241 | 21.1 % | See below |
+  | `LayerBlend_V2` | 21759 of 47440 | 45.9 % | See below |
+  | `MeshDecal` | 5887 of 7138 | 82.5 % | `RenderToTextureSizeParams` has no rule (759); the reflectance of a blended decal has no known form (200); a palette decal word with no value (172); texture slots with no file (106) |
+  | `Monitor` | 1474 of 1484 | 99.3 % | See below |
+  | `Organic` | 510 of 2434 | 21.0 % | See below |
+  | `UIMesh` | 238 of 600 | 39.7 % | `InterferenceAmount` with no value (158); no interference image (80); exposure (40); instance values (55) |
+  | `UIPlane` | 893 of 1015 | 88.0 % | Texture slots with no file (106); no vertex shader of a static mesh links (10) |
+
+- **`HardSurface` materials with no graph** (1685 of 24584 in the LIVE data
+  of 4 Dec 2026). The add-on's hand-made shader stays for these, and the
+  report of the export names each one:
+  - A material that can write the clear coat lighting model (626, "lighting
+    model 5 has no lighting type"). The format has no lighting type for
+    clear coat, and the add-on has no lighting group for it.
+  - A material that does not have a layer that its shader reads (466,
+    "input without a value" for a word of `Primary`, `Secondary` or
+    `Wear`): a material with no layer at all, or the flag `SECONDARY_LAYER`
+    with no secondary layer. The game data does not say what the layer
+    block holds then, and the hand-made shader gives no evidence for a
+    value.
+  - Flag `TERRAIN_BLENDING` (454, "no vertex shader of a static mesh links
+    to the pixel shader"). The vertex shader reads the ground colour of the
+    planet from a texture, with a gather instruction that the translator
+    does not have. An export has no planet, so it has no value for that
+    colour.
+  - A texture file that is not in the game data, or an empty slot with no
+    `absent` value (55).
+  - A screen derivative that is not the detail level of a texture read
+    (34).
+  - No compiled G-buffer shader for the flags of the material (23).
+  - The proof (14): one surface value differs on one seed.
+  - A material that mixes a cloth layer with standard layers (9), as for
+    `LayerBlend_V2`.
+  - A value of massive instancing (`MassiveInstancing.matInfo`) with no
+    rule (4).
+- **`Cloth` materials with no graph** (all 101 in the LIVE data of 4 Dec
+  2026). The table has no texture slot rules (`material_textures` is
+  empty), so the export binds no texture ("texture without a file:
+  normalMap"). The census before 4 Dec 2026 found no compiled G-buffer
+  shader for the flags of 29 of them.
+- **`Layer` materials with no graph** (1768 of 2241 in the LIVE data of 4
+  Dec 2026):
+  - An empty detail slot (`TexSlot7`, 1194) or blend slot (`TexSlot8`, 375)
+    ("texture without a file: LayerDetailSampler" or
+    "LayerBlendSampler"). The table has no `absent` value for these slots.
+  - A material that can write the clear coat lighting model (100), as for
+    `HardSurface`.
+  - A material whose texture files are not in the game data: the shader
+    always reads the size of the height texture, and the material file
+    names a height file that the p4k does not have (54, "input without a
+    value: size(LayerHeightSampler).x"). The export does not give an
+    assumed value to a file that is missing.
+  - Another texture file that is not in the game data (45).
 - **`GlassPBR` materials with no graph.** The add-on's hand-made glass stays
   for these (LIVE data of 4 Dec 2026: 334 of 8391 submaterials):
   - Flag `EMISSIVE_MAP` (191). The emissive image is a screen or a sign on
@@ -862,18 +909,23 @@ has no other writer. `source.translator_version` is `tidy-3`.
   - A material that can write lighting model 8 (4, "lighting model 8 has no
     lighting type").
   - One material whose flags have no cached G-buffer shader.
-- **`LayerBlend_V2` materials with no graph.** The add-on's hand-made shader
-  stays for these:
-  - A material that does not have a layer that its shader reads ("input
-    without a value" for a word of `layerDefinition[k]`). The rule is the
-    same as for `HardSurface`.
-  - Flag `DECALS`. The decal stencil block (`stencilData`) has no rules in
-    the table.
-  - A material that mixes a cloth layer with standard layers ("the lighting
-    models [0, 3, 4] have more than one lighting type"): the shader selects
-    the model for each pixel, and a graph has one lighting type.
-  - A material that can write the clear coat lighting model, as for
+- **`LayerBlend_V2` materials with no graph** (25681 of 47440 in the LIVE
+  data of 4 Dec 2026). The add-on's hand-made shader stays for these:
+  - A material that does not have a layer that its shader reads (13080,
+    "input without a value" for a word of `layerDefinition[k]`). The rule
+    is the same as for `HardSurface`.
+  - Flag `DECALS` (7220). The decal stencil block (`stencilData`) has no
+    rules in the table.
+  - A material that mixes a cloth layer with standard layers (4713, "the
+    lighting models [0, 3, 4] have more than one lighting type"): the
+    shader selects the model for each pixel, and a graph has one lighting
+    type.
+  - A material that can write the clear coat lighting model (435), as for
     `HardSurface`.
+  - A texture file that is not in the game data (156; 144 of them the wear
+    map).
+  - No compiled G-buffer shader for the flags of the material (76).
+  - A packed field of `stainParams` with no rule (1).
 
 ## The translator's tidy pass
 
