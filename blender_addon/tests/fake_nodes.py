@@ -52,6 +52,13 @@ _SPECS: dict[str, tuple[list[tuple[str, str]], list[tuple[str, str]]]] = {
     ),
     "ShaderNodeTexCoord": ([], [("Generated", V), ("Normal", V), ("UV", V), ("Object", V), ("Camera", V), ("Window", V), ("Reflection", V)]),
     "ShaderNodeEmission": ([("Color", C), ("Strength", F)], [("Emission", S)]),
+    "ShaderNodeBsdfDiffuse": ([("Color", C), ("Roughness", F), ("Normal", V)], [("BSDF", S)]),
+    "ShaderNodeBsdfAnisotropic": (
+        [("Color", C), ("Roughness", F), ("Anisotropy", F), ("Rotation", F), ("Normal", V), ("Tangent", V)], [("BSDF", S)],
+    ),
+    "ShaderNodeBsdfRefraction": ([("Color", C), ("Roughness", F), ("IOR", F), ("Normal", V)], [("BSDF", S)]),
+    "ShaderNodeLightPath": ([], [("Is Camera Ray", F), ("Is Shadow Ray", F)]),
+    "ShaderNodeMixShader": ([("Fac", F), ("Shader", S), ("Shader", S)], [("Shader", S)]),
     "ShaderNodeBsdfTransparent": ([("Color", C)], [("BSDF", S)]),
     "ShaderNodeAddShader": ([("Shader", S), ("Shader", S)], [("Shader", S)]),
     "ShaderNodeOutputMaterial": ([("Surface", S), ("Volume", S), ("Displacement", V)], []),

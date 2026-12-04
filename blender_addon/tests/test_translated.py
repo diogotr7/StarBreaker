@@ -933,7 +933,7 @@ class ToPrincipledGroupTests(unittest.TestCase):
         from starbreaker_addon.runtime.importer.to_principled import ensure_to_principled_group
 
         with self.assertRaises(KeyError):
-            ensure_to_principled_group("glass")
+            ensure_to_principled_group("volume")
         self.assertEqual(ensure_to_principled_group("unlit").name, "SB To Principled Unlit")
 
     def test_the_unlit_group_adds_the_emission_and_keeps_the_rest_of_the_picture(self) -> None:

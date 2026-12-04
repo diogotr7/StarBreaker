@@ -6,7 +6,8 @@ surface: this group is the add-on's choice of how the game's surface values
 go into the Principled BSDF or are added to the picture. Types: ``standard``,
 ``hair`` (the standard content), ``skin`` and ``eye`` (the standard content plus
 random-walk subsurface; the game lights the eye with its skin lighting model),
-``cloth`` (the standard content plus sheen: its weight is the graph's cloth amount), and
+``cloth`` (the standard content plus sheen: its weight is the graph's cloth amount),
+``glass`` (a lit forward pass: see ``_glass``), and
 ``unlit`` (an Emission shader and a Transparent BSDF, no lighting; the picture is
 ``emission + (1 - alpha) * behind``, and a discarded pixel adds and hides nothing).
 Each type has its builder in ``_BUILDERS``.
@@ -28,6 +29,7 @@ from ..constants import (
     SKIN_SUBSURFACE_WEIGHT,
     TO_PRINCIPLED_F0_MAX,
     TO_PRINCIPLED_F0_MIN,
+    TO_PRINCIPLED_GLASS_IOR,
 )
 from ..node_utils import _input_socket
 from ..shader_graph import SURFACE_OUTPUTS
@@ -35,19 +37,22 @@ from .graph_emit import PROP_EMITTER_VERSION, SOCKET_TYPES
 from .graph_layout import arrange
 
 #: Bumped when the content of a group that exists changes. Adding a type needs no bump (it has no
-#: tree yet). Version 2: the ``Cloth`` input of each group (contract version 4).
-TO_PRINCIPLED_VERSION = 2
-TO_PRINCIPLED_UNLIT_VERSION = 2
+#: tree yet). Version 2: the ``Cloth`` input of each group (contract version 4). Version 3: the
+#: ``Specular Weight`` and ``Transmission`` inputs of each group (contract version 5).
+TO_PRINCIPLED_VERSION = 3
+TO_PRINCIPLED_UNLIT_VERSION = 3
+TO_PRINCIPLED_GLASS_VERSION = 1
 _VERSIONS = {
     "standard": TO_PRINCIPLED_VERSION,
     "hair": TO_PRINCIPLED_VERSION,
     "skin": TO_PRINCIPLED_VERSION,
     "eye": TO_PRINCIPLED_VERSION,
     "cloth": TO_PRINCIPLED_VERSION,
+    "glass": TO_PRINCIPLED_GLASS_VERSION,
     "unlit": TO_PRINCIPLED_UNLIT_VERSION,
 }
 #: Surface output -> input socket of the group, in socket order.
-TO_PRINCIPLED_INPUTS = {name: name.title() for name in SURFACE_OUTPUTS}
+TO_PRINCIPLED_INPUTS = {name: name.replace("_", " ").title() for name in SURFACE_OUTPUTS}
 _NEUTRAL = {"alpha": 1.0, "discard": 0.0, "cloth": 0.0}
 
 
@@ -126,9 +131,75 @@ def _sheen(nodes: Any, links: Any, value: dict[str, Any], math: Callable[..., An
     return shader
 
 
+def _glass(nodes: Any, links: Any, value: dict[str, Any], math: Callable[..., Any]) -> Any:
+    """Glass: the picture of the game's lit forward pass, ``albedo * diffuse light +
+    specular_weight * specular light + emission + transmission * behind``.
+
+    The specular light has the Fresnel of the reflectance (Schlick: the game's lighting has
+    it, and the graph leaves out the probe's own Fresnel). ``transmission`` already holds the
+    share that the front reflects away and the opacity, so the refraction has no Fresnel.
+    As in the hand-made glass shader, only a camera ray sees this: another ray (a refracted
+    view, a shadow, a bounce) passes through clear, so stacked panes do not darken the view.
+    Emission is on every ray.
+    """
+    roughness = math("SUBTRACT", 1.0, value["smoothness"], label="Roughness")
+    diffuse = nodes.new("ShaderNodeBsdfDiffuse")
+    links.new(value["albedo"], diffuse.inputs["Color"])
+    links.new(value["normal"], diffuse.inputs["Normal"])
+
+    geometry = nodes.new("ShaderNodeNewGeometry")
+    facing = nodes.new("ShaderNodeVectorMath")
+    facing.operation, facing.label = "DOT_PRODUCT", "N.V"
+    links.new(value["normal"], facing.inputs[0])
+    links.new(geometry.outputs["Incoming"], facing.inputs[1])
+    # |N.V|: a pane is seen from both sides.
+    cosine = math("MINIMUM", math("ABSOLUTE", facing.outputs["Value"]), 1.0)
+    grazing = math("POWER", math("SUBTRACT", 1.0, cosine), 5.0, label="Fresnel Weight")
+    fresnel = nodes.new("ShaderNodeMix")
+    fresnel.data_type, fresnel.factor_mode, fresnel.clamp_factor, fresnel.label = "VECTOR", "NON_UNIFORM", False, "Fresnel"
+    links.new(grazing, fresnel.inputs[1])
+    links.new(value["reflectance"], fresnel.inputs[4])
+    fresnel.inputs[5].default_value = (1.0, 1.0, 1.0)
+    weight = nodes.new("ShaderNodeVectorMath")
+    weight.operation, weight.label = "MULTIPLY", "Specular Colour"
+    links.new(fresnel.outputs[1], weight.inputs[0])
+    links.new(value["specular_weight"], weight.inputs[1])
+    glossy = nodes.new("ShaderNodeBsdfAnisotropic")  # the Glossy BSDF
+    links.new(weight.outputs[0], glossy.inputs["Color"])
+    links.new(roughness, glossy.inputs["Roughness"])
+    links.new(value["normal"], glossy.inputs["Normal"])
+
+    refraction = nodes.new("ShaderNodeBsdfRefraction")
+    links.new(value["transmission"], refraction.inputs["Color"])
+    links.new(roughness, refraction.inputs["Roughness"])
+    refraction.inputs["IOR"].default_value = TO_PRINCIPLED_GLASS_IOR
+    links.new(value["normal"], refraction.inputs["Normal"])
+
+    emission = nodes.new("ShaderNodeEmission")
+    links.new(value["emission"], emission.inputs[0])
+    emission.inputs[1].default_value = 1.0
+
+    def add(first: Any, second: Any) -> Any:
+        node = nodes.new("ShaderNodeAddShader")
+        links.new(first, node.inputs[0])
+        links.new(second, node.inputs[1])
+        return node.outputs[0]
+
+    seen = add(add(diffuse.outputs[0], glossy.outputs[0]), refraction.outputs[0])
+    clear = nodes.new("ShaderNodeBsdfTransparent")
+    clear.inputs[0].default_value = (1.0, 1.0, 1.0, 1.0)
+    clear.label = "Non-Camera Passthrough"
+    light_path = nodes.new("ShaderNodeLightPath")
+    camera = nodes.new("ShaderNodeMixShader")
+    links.new(light_path.outputs["Is Camera Ray"], camera.inputs[0])
+    links.new(clear.outputs[0], camera.inputs[1])
+    links.new(seen, camera.inputs[2])
+    return add(camera.outputs[0], emission.outputs[0])
+
+
 #: Lighting type -> the builder of its group content; it returns the shader output.
 _BUILDERS = {
-    "standard": _standard, "hair": _standard, "skin": _subsurface, "eye": _subsurface, "cloth": _sheen, "unlit": _unlit,
+    "standard": _standard, "hair": _standard, "skin": _subsurface, "eye": _subsurface, "cloth": _sheen, "glass": _glass, "unlit": _unlit,
 }
 
 

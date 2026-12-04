@@ -84,5 +84,114 @@ class GlassMaterialTests(base.TranslatedCase):
         self.assertEqual(reasons["plain"], "the palette has no glass colour: the package needs a new export")
 
 
+GLASS_VALUES = {"specular_weight": [1.5, 1.0, 0.5], "transmission": [0.2, 0.3, 0.4], "emission": [0.0, 0.1, 0.0]}
+
+
+def lit_glass_graph(key: str = "lit-glass", **outputs) -> dict:
+    document = samples.document(key, [], [], {**GLASS_VALUES, **outputs})
+    document["outputs"]["lighting_type"] = "glass"
+    return document
+
+
+class GlassLightingTypeTests(unittest.TestCase):
+    def test_a_glass_graph_with_its_outputs_is_accepted(self) -> None:
+        graph = shader_graph.parse_graph(lit_glass_graph())
+        planning.check_binding(graph, planning.material_binding({planning.SIDECAR_FIELD: {"variant_key": "lit-glass"}}), None)
+
+    def test_a_glass_graph_needs_the_transmission_and_the_specular_weight(self) -> None:
+        for missing in ("transmission", "specular_weight"):
+            with self.subTest(missing=missing):
+                document = lit_glass_graph()
+                del document["outputs"][missing]
+                graph = shader_graph.parse_graph(document)
+                binding = planning.material_binding({planning.SIDECAR_FIELD: {"variant_key": "lit-glass"}})
+                with self.assertRaises(planning.TranslationRefused) as caught:
+                    planning.check_binding(graph, binding, None)
+                self.assertEqual(caught.exception.reason, f"lighting type `glass` needs the output `{missing}`")
+
+
+class GlassGroupTests(unittest.TestCase):
+    def setUp(self) -> None:
+        base.fake_nodes.install(self)
+        from starbreaker_addon.runtime.importer.to_principled import ensure_to_principled_group
+
+        self.tree = ensure_to_principled_group("glass")
+        self.node = base.fake_nodes.Nodes(base.fake_nodes.Tree("outer")).new("ShaderNodeGroup")
+        self.node.node_tree = self.tree
+
+    def one(self, kind: str):
+        found = [n for n in self.tree.nodes if n.bl_idname == kind]
+        self.assertEqual(len(found), 1, kind)
+        return found[0]
+
+    def value(self, socket, context=None):
+        link = socket.links[0]
+        return base.fake_nodes.evaluate(link.from_socket, context or base.fake_nodes.FakeContext(), (self.node, None))
+
+    def set_inputs(self, **values) -> None:
+        for name, value in values.items():
+            self.node.inputs[base.TO_PRINCIPLED_INPUTS[name]].default_value = value
+
+    def test_the_new_inputs_have_readable_names(self) -> None:
+        names = [i.name for i in self.tree.interface.items("INPUT")]
+        self.assertIn("Specular Weight", names)
+        self.assertIn("Transmission", names)
+
+    def test_only_a_camera_ray_sees_the_glass_and_every_ray_sees_its_emission(self) -> None:
+        output = self.one("NodeGroupOutput")
+        top = output.inputs["Shader"].links[0].from_node
+        self.assertEqual(top.bl_idname, "ShaderNodeAddShader")
+        sources = {l.from_node.bl_idname: l.from_node for l in top.inputs[0].links + top.inputs[1].links}
+        self.assertEqual(set(sources), {"ShaderNodeMixShader", "ShaderNodeEmission"})
+        mix = sources["ShaderNodeMixShader"]
+        factor = mix.inputs[0].links[0].from_socket
+        self.assertEqual((factor.node.bl_idname, factor.name), ("ShaderNodeLightPath", "Is Camera Ray"))
+        clear = mix.inputs[1].links[0].from_node
+        self.assertEqual(clear.bl_idname, "ShaderNodeBsdfTransparent")
+        self.assertEqual(tuple(clear.inputs["Color"].default_value), (1.0, 1.0, 1.0, 1.0))
+        seen, todo = set(), [mix.inputs[2].links[0].from_node]
+        while todo:
+            node = todo.pop()
+            if node.bl_idname == "ShaderNodeAddShader":
+                todo.extend(l.from_node for l in node.inputs[0].links + node.inputs[1].links)
+            else:
+                seen.add(node.bl_idname)
+        self.assertEqual(seen, {"ShaderNodeBsdfDiffuse", "ShaderNodeBsdfAnisotropic", "ShaderNodeBsdfRefraction"})
+        self.assertEqual(self.one("ShaderNodeEmission").inputs["Strength"].default_value, 1.0)
+        self.assertNotIn("ShaderNodeBsdfPrincipled", [n.bl_idname for n in self.tree.nodes])
+
+    def test_the_closure_colours_of_a_pixel(self) -> None:
+        self.set_inputs(
+            albedo=(0.1, 0.2, 0.3), smoothness=0.75, reflectance=(0.04, 0.04, 0.04),
+            specular_weight=(1.5, 1.0, 0.5), transmission=(0.2, 0.3, 0.4), emission=(0.0, 0.1, 0.0), normal=(0.0, 0.0, 1.0),
+        )
+        diffuse, glossy = self.one("ShaderNodeBsdfDiffuse"), self.one("ShaderNodeBsdfAnisotropic")
+        refraction, emission = self.one("ShaderNodeBsdfRefraction"), self.one("ShaderNodeEmission")
+        self.assertEqual(self.value(diffuse.inputs["Color"]), (0.1, 0.2, 0.3))
+        self.assertEqual(self.value(refraction.inputs["Color"]), (0.2, 0.3, 0.4))
+        self.assertEqual(self.value(emission.inputs["Color"]), (0.0, 0.1, 0.0))
+        for closure in (glossy, refraction):
+            self.assertAlmostEqual(self.value(closure.inputs["Roughness"]), 0.25)
+        self.assertEqual(refraction.inputs["IOR"].default_value, 1.05)
+        # Schlick: F0 + (1 - F0) (1 - |N.V|)^5, N.V = 0.8 in the fake context, times the weight.
+        fresnel = 0.04 + 0.96 * 0.2**5
+        for normal in ((0.0, 0.0, 1.0), (0.0, 0.0, -1.0)):
+            with self.subTest(normal=normal):
+                self.set_inputs(normal=normal)
+                colour = self.value(glossy.inputs["Color"])
+                for got, weight in zip(colour, (1.5, 1.0, 0.5)):
+                    self.assertAlmostEqual(got, fresnel * weight)
+        self.set_inputs(normal=(0.0, 1.0, 0.0))  # N.V = 0.6
+        self.assertAlmostEqual(self.value(glossy.inputs["Color"])[1], 0.04 + 0.96 * 0.4**5)
+
+
+class GlassLitMaterialTests(base.TranslatedCase):
+    def test_a_glass_graph_builds_with_the_glass_group(self) -> None:
+        material, built = self.build(base.Importer(self.root), self.record(lit_glass_graph()))
+        self.assertTrue(built)
+        output = next(n for n in material.node_tree.nodes if n.bl_idname == "ShaderNodeOutputMaterial")
+        self.assertEqual(output.inputs[0].links[0].from_socket.node.node_tree.name, "SB To Principled Glass")
+
+
 if __name__ == "__main__":
     unittest.main()
