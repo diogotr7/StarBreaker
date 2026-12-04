@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import json
+import stat
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -807,7 +808,10 @@ class PackageBundle:
     palettes: dict[str, PaletteRecord]
     liveries: dict[str, LiveryRecord]
     paints: dict[str, PaintVariantRecord]
-    _material_cache: dict[str, tuple[int, MaterialSidecar]] = field(default_factory=dict, repr=False)
+    #: Sidecar path -> (file mtime, sidecar, check round of the last mtime check).
+    _material_cache: dict[str, tuple[int, MaterialSidecar, int]] = field(default_factory=dict, repr=False)
+    #: ``load`` starts a new round: a refresh checks each sidecar file one time.
+    _check_round: int = field(default=0, repr=False)
     _path_index: dict[str, Path] | None = field(default=None, repr=False)
     _resolve_cache: dict[str, Path | None] = field(default_factory=dict, repr=False)
 
@@ -818,6 +822,7 @@ class PackageBundle:
         manifest_signature = _package_bundle_manifest_signature(scene_path)
         cached = _PACKAGE_BUNDLE_CACHE.get(cache_key)
         if cached is not None and cached[0] == manifest_signature:
+            cached[1]._check_round += 1
             return cached[1]
         if not scene_path.is_file():
             raise FileNotFoundError(f"Scene manifest not found: {scene_path}")
@@ -894,15 +899,25 @@ class PackageBundle:
         normalized = _normalize_relative_path(relative_path)
         if normalized is None:
             return None
-        resolved = self.resolve_path(normalized)
-        if resolved is None or not resolved.is_file():
-            return None
-        sidecar_mtime_ns = resolved.stat().st_mtime_ns
+        # A refresh asks for the sidecar of each object: thousands of calls for about a
+        # hundred files. Each file is checked one time in a round (``load``), because a
+        # ``stat`` costs about 1 ms on a network or FUSE disk.
         cached = self._material_cache.get(normalized)
-        if cached is not None and cached[0] == sidecar_mtime_ns:
+        if cached is not None and cached[2] == self._check_round:
+            return cached[1]
+        resolved = self.resolve_path(normalized)
+        try:
+            status = resolved.stat() if resolved is not None else None
+        except OSError:
+            status = None
+        if status is None or not stat.S_ISREG(status.st_mode):
+            self._material_cache.pop(normalized, None)
+            return None
+        if cached is not None and cached[0] == status.st_mtime_ns:
+            self._material_cache[normalized] = (cached[0], cached[1], self._check_round)
             return cached[1]
         sidecar = MaterialSidecar.from_file(resolved)
-        self._material_cache[normalized] = (sidecar_mtime_ns, sidecar)
+        self._material_cache[normalized] = (status.st_mtime_ns, sidecar, self._check_round)
         return sidecar
 
     def _build_path_index(self) -> dict[str, Path]:

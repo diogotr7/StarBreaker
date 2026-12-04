@@ -94,14 +94,24 @@ def ensure_graph_groups(plan: GraphPlan, load_image: ImageLoader) -> list[Any]:
         tree = bpy.data.node_groups.get(name)
         if tree is not None and tree.get(PROP_VARIANT_KEY) == graph.variant_key and tree.get(PROP_EMITTER_VERSION) == EMITTER_VERSION:
             return tree
-        if tree is None:
-            tree = bpy.data.node_groups.new(name, "ShaderNodeTree")
-        else:  # an older emitter made it: same name and users, new content
+        interface = _interface_key(sockets_in, sockets_out)
+        source = bpy.data.node_groups.get(_INTERFACE_SOURCES.get(interface, ""))
+        if tree is None and source is not None and _interface_key_of(source) == interface:
+            tree = source.copy()
+            for key in (PROP_VARIANT_KEY, PROP_EMITTER_VERSION):  # set only after a full fill
+                if key in tree:
+                    del tree[key]
             tree.nodes.clear()
-            tree.interface.clear()
-        for in_out, sockets in (("INPUT", sockets_in), ("OUTPUT", sockets_out)):
-            for socket_name, value_type in sockets:
-                tree.interface.new_socket(name=socket_name, in_out=in_out, socket_type=SOCKET_TYPES[value_type])
+            tree.name = name
+        else:
+            if tree is None:
+                tree = bpy.data.node_groups.new(name, "ShaderNodeTree")
+            else:  # an older emitter made it: same name and users, new content
+                tree.nodes.clear()
+                tree.interface.clear()
+            for in_out, socket_name, socket_type in interface:
+                tree.interface.new_socket(name=socket_name, in_out=in_out, socket_type=socket_type)
+            _INTERFACE_SOURCES[interface] = tree.name
         body = _Body(tree, inputs, region_trees, load_image)
         fill(body)
         for socket in body.group_input.outputs:  # show only the sockets in use
@@ -423,6 +433,30 @@ class _Body:
     def _attribute_front_facing(self) -> Any:
         geometry = self.once("geometry", "ShaderNodeNewGeometry")
         return self.math("SUBTRACT", 1.0, geometry.outputs["Backfacing"], label="Front Facing")
+
+
+#: Interface key -> name of a group with that interface. A new group with the same
+#: sockets is a copy of that group with no nodes. In Blender each ``new_socket`` call
+#: updates the users of the group in the whole file (about 1 ms in a ship), and a ship
+#: has about 4 times more new groups than interfaces. Only names are kept: an undo or
+#: a new file frees the groups, and ``_interface_key_of`` checks the group again.
+_INTERFACE_SOURCES: dict[tuple, str] = {}
+
+
+def _interface_key(sockets_in: list[tuple[str, str]], sockets_out: list[tuple[str, str]]) -> tuple:
+    return tuple(
+        (in_out, socket_name, SOCKET_TYPES[value_type])
+        for in_out, sockets in (("INPUT", sockets_in), ("OUTPUT", sockets_out))
+        for socket_name, value_type in sockets
+    )
+
+
+def _interface_key_of(tree: Any) -> tuple:
+    return tuple(
+        (item.in_out, item.name, item.socket_type)
+        for in_out in ("INPUT", "OUTPUT")
+        for item in _interface(tree, in_out)
+    )
 
 
 def _interface(tree: Any, in_out: str) -> list[Any]:

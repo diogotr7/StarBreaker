@@ -18,7 +18,7 @@ import math
 import sys
 import types
 from pathlib import Path
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Callable
 
 from shader_graph_eval import FLOAT_OPS, apply, vec
@@ -211,10 +211,15 @@ class InterfaceItem:
 
 
 class Interface:
+    #: Calls of ``new_socket`` in all trees. In Blender each one updates the users of the
+    #: group in the whole file: a test can count them.
+    new_socket_calls = 0
+
     def __init__(self) -> None:
         self.items_tree: list[InterfaceItem] = []
 
     def new_socket(self, name: str, in_out: str, socket_type: str) -> InterfaceItem:
+        Interface.new_socket_calls += 1
         item = InterfaceItem(name, in_out, socket_type)
         self.items_tree.append(item)
         return item
@@ -239,6 +244,25 @@ class Tree(dict):
     __hash__ = object.__hash__
     __eq__ = object.__eq__
 
+    def __setattr__(self, key: str, value: Any) -> None:
+        """A new name of a tree in ``bpy.data.node_groups`` is also its key there."""
+        groups = self.__dict__.get("groups")
+        if key == "name" and groups is not None and groups.trees.get(self.name) is self:
+            groups.rename(self, value)
+        else:
+            super().__setattr__(key, value)
+
+    def copy(self) -> "Tree":
+        """As ``ID.copy``: a new tree with the interface, the nodes (unlinked here) and the custom properties."""
+        groups: NodeGroups = self.groups
+        name = next(f"{self.name}.{n:03d}" for n in range(1, 1000) if f"{self.name}.{n:03d}" not in groups.trees)
+        tree = groups.new(name, "ShaderNodeTree")
+        tree.update(self)
+        tree.interface.items_tree = [replace(item) for item in self.interface.items_tree]
+        for node in self.nodes:
+            tree.nodes.new(node.bl_idname)
+        return tree
+
 
 class NodeGroups:
     def __init__(self) -> None:
@@ -250,10 +274,17 @@ class NodeGroups:
     def new(self, name: str, _tree_type: str) -> Tree:
         assert name not in self.trees
         self.trees[name] = Tree(name)
+        self.trees[name].groups = self
         return self.trees[name]
 
     def remove(self, tree: Tree) -> None:
         del self.trees[tree.name]
+
+    def rename(self, tree: Tree, name: str) -> None:
+        assert name not in self.trees
+        del self.trees[tree.name]
+        tree.__dict__["name"] = name
+        self.trees[name] = tree
 
     def __iter__(self) -> Any:
         return iter(list(self.trees.values()))
