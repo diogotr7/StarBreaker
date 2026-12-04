@@ -867,13 +867,30 @@ impl ShaderGraphs {
     /// reason why it has none. Nothing is written to disk. For the survey
     /// example.
     pub fn material_graph(&mut self, p4k: &MappedP4k, sub: &SubMaterial) -> Result<serde_json::Value, String> {
+        self.material_graph_files(p4k, sub).map(|(graph, _)| graph)
+    }
+
+    /// [`Self::material_graph`] and the JSON files that the export writes for
+    /// it (path in the export root, bytes): the graph files and the engine
+    /// textures. The inventory (`shader_variants --inventory`) gives them to
+    /// the add-on's import decision.
+    pub fn material_graph_files(
+        &mut self,
+        p4k: &MappedP4k,
+        sub: &SubMaterial,
+    ) -> Result<(serde_json::Value, Vec<(String, Vec<u8>)>), String> {
         let table = self.shared.table(&sub.shader)?;
         let prepared = self.prepare(table, sub)?;
         let record = survey_record_of(p4k, sub);
-        let mut files = OutputFiles::new();
-        let files = Mutex::new(&mut files);
-        match self.shared.material(&files, p4k, self.shared.opened()?, sub, &record, &prepared)?.0 {
-            IndexEntry::Graph { graph, .. } => Ok(graph),
+        let mut out = OutputFiles::new();
+        let files = Mutex::new(&mut out);
+        let entry = self.shared.material(&files, p4k, self.shared.opened()?, sub, &record, &prepared)?.0;
+        drop(files);
+        match entry {
+            IndexEntry::Graph { graph, .. } => {
+                let written = out.keys().cloned().collect::<Vec<_>>();
+                Ok((graph, written.into_iter().filter_map(|k| Some((k.clone(), out.get(&k)?))).collect()))
+            }
             IndexEntry::Refused { reason } => Err(reason),
         }
     }
