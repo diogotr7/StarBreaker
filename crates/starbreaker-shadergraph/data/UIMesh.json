@@ -239,6 +239,10 @@
     "ScatteringQueryResults.0[*].inscatterPtoV.z": {
       "value": 0.0,
       "assumed": "assumed: 0, no fog between the camera and the star map: the light that the air adds on the way to the camera. See outscatterPtoV."
+    },
+    "ExposureState.0[*].adaptedLuminance": {
+      "value": 0.18,
+      "assumed": "assumed: 0.18, the middle grey of the game's exposure. With the flag DBA_GLOBAL the shader multiplies the colour by GetGlobalDBAMultiplier_HDR (OpticsExposure): the adapted scene luminance divided by 0.18 (clamp(luminance, 0.00025, 2.048) * 5.5556), so that the game's automatic exposure does not change the surface. Blender has no automatic exposure, so the multiplier is 1. The same rule as DisplayScreen, UIPlane and HologramCIG."
     }
   },
   "instance_floats": {
@@ -311,6 +315,9 @@
     },
     "AlbedoTexture": {
       "slot": "TexSlot4"
+    },
+    "NoiseTexture": {
+      "slot": "TexSlot2"
     }
   },
   "instance_words": {
@@ -350,9 +357,47 @@
           "width": 7
         }
       ]
+    },
+    "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.wearFrostDamageInterference": {
+      "word": 0,
+      "fields": [
+        {
+          "name": "Instance Wear",
+          "shift": 0,
+          "width": 8,
+          "fold": false
+        },
+        {
+          "name": "Instance Frost",
+          "shift": 8,
+          "width": 8
+        },
+        {
+          "name": "Instance Damage",
+          "shift": 16,
+          "width": 8
+        },
+        {
+          "name": "Instance Interference",
+          "shift": 24,
+          "width": 8
+        }
+      ]
     }
   },
   "engine_textures": {
-    "outerAlphaNoiseMap": "Engine/EngineAssets/ScreenSpace/grain_bayer_mul.dds"
+    "outerAlphaNoiseMap": "Engine/EngineAssets/ScreenSpace/grain_bayer_mul.dds",
+    "InterferenceTexture": "Engine/EngineAssets/Textures/interference.dds"
+  },
+  "view_textures": {
+    "VolFog_Texture": {
+      "channels": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "assumed": "assumed: no fog. The engine renders the fog volume of the scene for each frame (SRV_VolumetricFog), so the game data has no file for it. The shader reads it only with the runtime flag %_RT_FOG, and some materials have a compiled GlassPBR_PS with that flag only. VolFog_Apply (shader include VolumetricFog) makes the inscatter vf.xyz and the outscatter vf.w, so (0, 0, 0, 1) gives 0 and 1: the values of the shader with no fog (GlassPBR_PS: fogFrontInscatter = 0, fogFrontOutscatter = 1). The hand-made glass has no fog either."
+    }
   }
 }
