@@ -571,6 +571,10 @@
     "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.dirtAmountSH": "Instance Dirt"
   },
   "view_constants": {
+    "CB_PER_VIEW_COMMON.g_Time.x": {
+      "value": 0.25,
+      "assumed": "assumed: 0.25, one still frame. DisplayScreenPS steps the interference noise with the time: k = floor(4 * g_Time.x), x = 2 * fract(k / 8) - 1, s = x - x * abs(x), and it divides by a value made from s. At k = 0 and k = 4 (mod 8) s is 0 and the shader divides 0 by 0; the GPU then handles a NaN, which a graph cannot do. 0.25 is the first time with k = 1, where the value is defined. A still render has no time, so the noise stays at this step. Monitor and UIMesh use 0, the first frame; their time terms have no such division."
+    },
     "PER_INSTANCE.RenderToTextureSizeParams[0].x": {
       "value": 0.0,
       "assumed": "assumed: the rectangle of the object's render target in the shared render-to-texture atlas is all of the image: offset 0, 0 and size 1, 1. The shader reads the UI image at offset + size * UV. The exporter writes one UI image for each object (the UI render replay), and the hand-made shader also reads it at the mesh UV with no change: blender_addon/starbreaker_addon/runtime/importer/builders.py:2225."

@@ -35,7 +35,8 @@
 //! the submaterial, the shader, its flags (`string_gen_mask`), the export's
 //! submaterial record (with the texture slots of the material file in place
 //! of the images), and the `shader_graph` record or the reason why it has
-//! none. The
+//! none. A third argument, a material file list, reads only those files
+//! (as for `--families`). The
 //! graph files go to `<out dir>/export/`, as in an export, so that the
 //! add-on's import decision can read them
 //! (`blender_addon/tests/translation_inventory.py`). `CENSUS_SHARD=k/n` as
@@ -67,7 +68,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         return family_census(&p4k_path, &families, list.as_deref());
     }
     if mtl_path == "--inventory" {
-        return inventory(&p4k_path, std::path::Path::new(&args.next().ok_or(usage)?));
+        let out = args.next().ok_or(usage)?;
+        return inventory(&p4k_path, std::path::Path::new(&out), args.next().as_deref());
     }
     let (mut list, mut bindings, mut graphs_only) = (false, false, false);
     while let Some(flag) = args.next() {
@@ -189,7 +191,7 @@ fn census_paths(p4k: &MappedP4k, list: Option<&str>) -> Result<Vec<String>, Box<
 }
 
 /// One JSON line for each submaterial of each material file: see the module doc.
-fn inventory(p4k_path: &str, out: &std::path::Path) -> Result<(), Box<dyn Error>> {
+fn inventory(p4k_path: &str, out: &std::path::Path, list: Option<&str>) -> Result<(), Box<dyn Error>> {
     use std::io::Write;
     let p4k = MappedP4k::open(p4k_path)?;
     let mut graphs = ShaderGraphs::open(&p4k, None)?;
@@ -198,7 +200,7 @@ fn inventory(p4k_path: &str, out: &std::path::Path) -> Result<(), Box<dyn Error>
     std::fs::create_dir_all(&export)?;
     let rows_path = out.join(format!("rows-{}.jsonl", shard.split('/').next().unwrap_or("0")));
     let mut rows = std::io::BufWriter::new(std::fs::File::create(rows_path)?);
-    for path in census_paths(&p4k, None)? {
+    for path in census_paths(&p4k, list)? {
         let Some(mtl) = load_material_file(&p4k, &path) else {
             writeln!(rows, "{}", serde_json::json!({ "path": path, "unreadable": true }))?;
             continue;

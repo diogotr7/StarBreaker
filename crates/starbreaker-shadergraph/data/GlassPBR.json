@@ -649,6 +649,10 @@
     "PER_INSTANCE.RenderToTextureSizeParams[1].w": {
       "value": 0.0,
       "assumed": "assumed: 0, no flag bits. Bit 512 divides the UI colour by its alpha (a premultiplied render target); the exported UI image has straight alpha (crates/starbreaker-ui/src/pipeline/mod.rs: straight RGBA8), so it must not be divided. Bit 256 selects the fixed exposure, only with an exposure fit, see RenderToTextureSizeParams[1].y."
+    },
+    "ExposureState.0[*].adaptedLuminance": {
+      "value": 0.18,
+      "assumed": "assumed: 0.18, the middle grey of the game's exposure. With the flag DBA_GLOBAL the shader multiplies the colour by GetGlobalDBAMultiplier_HDR (OpticsExposure): the adapted scene luminance divided by 0.18 (clamp(luminance, 0.00025, 2.048) * 5.5556), so that the game's automatic exposure does not change the surface. Blender has no automatic exposure, so the multiplier is 1. The same rule as DisplayScreen, UIPlane and HologramCIG."
     }
   },
   "material_textures": {
@@ -776,6 +780,18 @@
     },
     "frostTexture": {
       "slot": "TexSlot11"
+    },
+    "PixelGridMap": {
+      "slot": "TexSlot17",
+      "absent": {
+        "channels": [
+          0.5,
+          0.5,
+          0.5,
+          0.5
+        ],
+        "assumed": "assumed: 0.5, the mean of the pixel grid. The shader multiplies the UI colour by 2 times the grid, so the mean colour does not change, as from a distance. The engine makes the grid at run time (CDirectRTTStage::UpdatePixelGridTexture), and the game data has no file for it. The hand-made shader has no pixel grid by default: builders.py:2242 (pixelate off). The shader include MonitorEffects declares PixelGridMap with Texture = $TexSlot17. The same rule as DisplayScreen and UIMesh (glassLib reads it the same way)."
+      }
     }
   },
   "constant_channels": {

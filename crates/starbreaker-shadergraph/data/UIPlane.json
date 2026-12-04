@@ -195,6 +195,14 @@
     "CB_PER_VIEW_COMMON.g_RTTViewParams.HolographicSourceVolumeScaleAndInvFadeDist.z": {
       "value": 0.0,
       "assumed": "assumed: 0, the screen is not in a holographic volume. The shader fades the UI at the edge of a box (z more than 0) or a sphere (z = -1) round the holographic source, by HoloVolumeFadeGradient. With 0 it does no fade. A ship screen is not in a holographic volume."
+    },
+    "CB_PER_VIEW_COMMON.g_Time.x": {
+      "value": 0.0,
+      "assumed": "assumed: 0, the first frame, as for UIMesh and Monitor. A still picture has no time. The shader moves the interference noise (Interference_GetInterference: g_Time.x * InterferenceSpeed) and the screen noise lines of %AR_COMPOSITE (UV + g_Time.xy * (0, 2)) with the time; with 0 they stay at their start place."
+    },
+    "CB_PER_VIEW_COMMON.g_Time.y": {
+      "value": 0.0,
+      "assumed": "assumed: 0, the first frame (see g_Time.x). The shader moves the screen noise lines of %AR_COMPOSITE by g_Time.y * 2 in V; with 0 they stay at their start place."
     }
   },
   "instance_floats": {
@@ -257,6 +265,21 @@
         ],
         "assumed": "assumed: 0.5, the mean of the pixel grid. The shader multiplies the UI colour by 2 times the grid, so the mean colour does not change, as from a distance. The engine makes the grid at run time (CDirectRTTStage::UpdatePixelGridTexture), and the game data has no file for it. The hand-made shader has no pixel grid by default: builders.py:2242 (pixelate off). The slot is not proven: DisplayScreen materials put their pixel layout image in TexSlot17."
       }
+    }
+  },
+  "engine_textures": {
+    "InterferenceTexture": "Engine/EngineAssets/Textures/interference.dds",
+    "ScanlinesMap": "Engine/EngineAssets/Textures/ScreenInterference/scanlines_01.dds"
+  },
+  "view_textures": {
+    "VolFog_Texture": {
+      "channels": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "assumed": "assumed: no fog. The engine renders the fog volume of the scene for each frame (SRV_VolumetricFog), so the game data has no file for it. The shader reads it only with the runtime flag %_RT_FOG, and some materials have a compiled GlassPBR_PS with that flag only. VolFog_Apply (shader include VolumetricFog) makes the inscatter vf.xyz and the outscatter vf.w, so (0, 0, 0, 1) gives 0 and 1: the values of the shader with no fog (GlassPBR_PS: fogFrontInscatter = 0, fogFrontOutscatter = 1). The hand-made glass has no fog either."
     }
   }
 }

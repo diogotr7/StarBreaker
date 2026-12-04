@@ -82,6 +82,18 @@ fn renders_and_validates() {
 }
 
 #[test]
+fn defined_and_its_operand_stay_on_the_if_line() {
+    // `#if defined %FLAG` then code: the condition keeps its operand (UIMesh,
+    // WOR-953); the code after it goes on a new line.
+    let grammar = Grammar::parse("2\tfloat4\n7\t;\n8\t#if\n10\t#endif\n11\tdefined\n").expect("grammar");
+    let table: HashMap<u32, String> =
+        [(0xAAAA_0001u32, "%DEPTH_AS_COLOR".to_owned()), (0xAAAA_0002, "x".to_owned())].into_iter().collect();
+    let tokens = [8, 11, 0xAAAA_0001, 2, 0xAAAA_0002, 7, 0, 10, 0];
+    let text = hlsl::render(&tokens, &grammar, &table);
+    assert!(text.starts_with("#if defined %DEPTH_AS_COLOR\nfloat4 x;"), "got: {text}");
+}
+
+#[test]
 fn rejects_unresolved_ids() {
     // Every id shifted by one: `#include` lands on 2, and 11 resolves to nothing.
     let shifted = Grammar::parse("2\t#include\n3\tfloat4\n4\t(\n5\t)\n6\t{\n7\t}\n8\t;\n")

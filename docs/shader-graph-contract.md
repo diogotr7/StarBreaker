@@ -1057,9 +1057,11 @@ has no other writer. `source.translator_version` is `tidy-13`.
     not give: the image of the
     empty slot `PixelGridMap` (`$TexSlot17`, the pixel grid of the screen;
     no material sets it), the interference of the screen
-    (`InterferenceAmount`, a value of the material that has no default), and
+    (`InterferenceAmount`), and
     the exposure of the scene (`ExposureState`). A material with a `TexMod`
-    has no texture matrix (see above).
+    has no texture matrix (see above). WOR-953 gave `PixelGridMap` and
+    `ExposureState` the rules of `DisplayScreen` (see "Run-time inputs"
+    below).
   - Flag `SCREENSPACE_LIGHTING` ("no boundary value fits the normal rule").
     The forward pass has no lighting (`LightingResult lighting = 0`): the
     engine lights the glass in another pass, so the cut finds no lit
@@ -1199,7 +1201,7 @@ has no other writer. `source.translator_version` is `tidy-13`.
   | Screen glow set at run time | 346 | `DisplayScreen`: see above (no value in the game data) |
   | Reflectance of a blended decal | 201 | `MeshDecal`: no known form. Not investigated (option A) |
   | Palette decal word with no value | 172 | `MeshDecal` (`PackedTintPaletteBuffer`): not investigated (option A) |
-  | `InterferenceAmount` with no value | 158 | `UIMesh`: a value of the material with no default in the game data |
+  | `InterferenceAmount` with no value | 158 | Done in WOR-953: the default is 0 in the shader include `Interference`; the decoder lost all `UIMesh` defaults (see "Run-time inputs") |
   | Small causes, each under 100 | about 600 | Fewer than 50 materials each, or not investigated (option A): `TexMod` matrix, `ExposureState`, instance values, screen derivative, proof failures and others |
 
 - **Missing data and missing rules** (WOR-951, LIVE data of 4 Dec 2026,
@@ -1240,7 +1242,44 @@ has no other writer. `source.translator_version` is `tidy-13`.
     `InterferenceTexture` 118, `screenNoiseMap` 48, `ScanlinesMap` 30,
     `AnimGlowPulseTexture` 14, `InteriorLightTintMap` 10, `frostMaskTexture`
     8. These are screen and run-time images that the engine makes or binds
-    (`CDirectRTTStage::UpdatePixelGridTexture`); retirement step 5.
+    (`CDirectRTTStage::UpdatePixelGridTexture`); retirement step 5. WOR-953
+    gave rules to `PixelGridMap` (`GlassPBR`), `InterferenceTexture` and
+    `ScanlinesMap` (see "Run-time inputs").
+- **Run-time inputs** (WOR-953, retirement step 5, LIVE data of 4 Dec 2026).
+  Inputs that the game sets for each frame or each entity. Each rule is in
+  the binding table with an `assumed` note that says what a still Blender
+  render shows.
+  - Game time `g_Time`. `DisplayScreen` uses 0.25 s: its interference noise
+    steps with `k = floor(4 * g_Time.x)` and divides 0 by 0 at `k = 0` and
+    `k = 4` (mod 8), so 0 gives a NaN constant; 0.25 is the first defined
+    step. `UIPlane` uses 0 for `x` and `y`, as `UIMesh`, `Monitor` and the
+    holograms. Before, the export wrote a `view` input `g_Time` and the
+    add-on refused the graph (428 `DisplayScreen`).
+  - Parameter defaults of `UIMesh`. The decoder broke the line
+    `#if defined %DEPTH_AS_COLOR` after `defined` (a word after a word is
+    code joined onto the line, except the operand of `defined`). The
+    defaults walker then failed on the whole family, so no `UIMesh`
+    parameter had a default (`InterferenceAmount` 158). `SELECT_VERSION` 4.
+  - Engine images of the include `Interference` and of `MonitorEffects`:
+    `InterferenceTexture` (`UIMesh`, `UIPlane`) and `ScanlinesMap`
+    (`UIPlane`), with the files that the source names. `PixelGridMap`
+    (`GlassPBR`): `$TexSlot17` (declared in `MonitorEffects`), 0.5 when the
+    slot is empty, as for `DisplayScreen`.
+  - Fog (`VolFog_Texture`, `UIMesh` and `UIPlane`): no fog, as for
+    `GlassPBR`. Exposure (`ExposureState.adaptedLuminance`, `UIMesh` and
+    `GlassPBR`): 0.18, multiplier 1, as for `DisplayScreen` and `UIPlane`.
+    Instance word `wearFrostDamageInterference` (`UIMesh`): 0, as for
+    `DisplayScreen`. `NoiseTexture` (`UIMesh` `%BOUNDARY_AREA`): `$TexSlot2`.
+  - Result (add-on decision on the full inventory, as WOR-949): 766 more
+    materials build from the graph (`DisplayScreen` 428, `UIMesh` 269,
+    `UIPlane` 69). No other family changed. The `GlassPBR` rules came
+    after that count: the export now has a graph for 8215 of 8391
+    `GlassPBR` submaterials (before: 8057), 158 more.
+  - Left: screen glow (346, Tom's decision, [WOR-924](/WOR/issues/WOR-924)
+    item 3); `ScopePBR` (105, no table); `GlassPBR` `SCREENSPACE_LIGHTING`
+    (40); `UIMesh`: empty `NoiseTexture` slot (22), the object matrix
+    `matWorld` for the wireframe thickness (20), and the scene depth and
+    pixel position for the intersection glow (13).
   - Missing rules, layers (711 with no layer entry): `LayerBlend_V2`
     `BaseLayer1` 346 (no layer at all), `BaseLayer4` 41; `HardSurface`
     `Primary` 133, `Wear` 119, `Secondary` 15; `Organic` 57. No flag file
