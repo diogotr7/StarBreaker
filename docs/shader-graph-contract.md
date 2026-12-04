@@ -600,8 +600,10 @@ has no other writer. `source.translator_version` is `tidy-11`.
     shader tests to read the decal colours of the palette is 1 for a
     material with the stencil `$TintPaletteDecal`, else 0;
   - a value of the view that is a constant in each graph (`view_constants`);
-  - a uniform that is a value of the mesh or the view at the shaded point
-    (`uniform_sources`). For `UIPlane`, the engine's matrix from the pixel
+  - a uniform or a pixel input that is a value of the mesh or the view at
+    the shaded point, or a constant (`uniform_sources`; a rule replaces the
+    source from the vertex stage, for example `LayerBlend_V2`'s `DECAL_TC`
+    is 0, see below). For `UIPlane`, the engine's matrix from the pixel
     position to the world gives the direction from the camera through the
     pixel; the table reads it at pixel 0, 0 (`view_constants`), where it is
     one row, and that row is the mesh attribute `position` (the vector from

@@ -1253,3 +1253,29 @@ fn the_glass_word_of_the_palette_is_the_part_glass() {
     let err = b.live(word, Some((0, 8)), Unpack::Unorm).unwrap_err();
     assert!(err.contains("Glass[0:8]"), "{err}");
 }
+
+#[test]
+fn a_layer_blend_decal_coordinate_is_zero_so_no_decal_branch_runs() {
+    // LayerBlend_V2 with DECALS: the vertex shader decodes DECAL_TC from the
+    // vertex colour for each vertex, which the graph cannot do. The table
+    // makes it 0, and each decal branch of the pixel shader tests a
+    // coordinate above 0, so the branch and its stencil reads fold away.
+    let all = tables().unwrap();
+    let table = all.iter().find(|t| t.family == "LayerBlend_V2").unwrap();
+    let sources = table.pixel_sources(&BTreeMap::new());
+    for leaf in ["in.var.DECAL_TC.x", "in.var.DECAL_TC.y"] {
+        assert_eq!(sources.get(leaf), Some(&MeshSource::Constant(0.0)), "{leaf}");
+    }
+
+    let m = MaterialValues { mesh: sources, ..MaterialValues::default() };
+    let b = TableBinding::new(table, &m);
+    let mut g = Graph::new();
+    let tc = g.leaf(Kind::F, "in.var.DECAL_TC.x");
+    let zero = g.float(0.0);
+    let decal = g.op(ScalarOp::FGt, &[tc, zero]);
+    let stencil = g.leaf(Kind::F, "CustomMaterialData.g_layerBlendData[0].stencilData.diffRGB1_opacity");
+    let base = g.float(0.25);
+    let out = g.select(decal, stencil, base);
+    let v = specialize(&g, &[out], &b).unwrap();
+    assert_eq!(v.graph.const_bits(v.roots[0]), Some(0.25f32.to_bits()));
+}
