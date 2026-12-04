@@ -152,6 +152,16 @@ fn code_joined_onto_if_lines_is_code() {
     assert!(!d.contains_key("Q"));
 }
 
+/// The decoder can join code onto a directive with no space between them
+/// (`#endif>;` closes the `#if` inside a technique annotation of `Organic`).
+#[test]
+fn a_directive_ends_where_its_name_ends() {
+    let fam = "technique T <string Script = \"\n#if %A \" Extra; \"\n#endif>;\n\
+               float P <string UIName = \" p \";>= 4.0;\n";
+    let d = param_defaults("Fam", &sources(&[("Fam", fam)]), &flags(&[])).unwrap();
+    assert_eq!(d["P"].values, vec![4.0]);
+}
+
 /// The decoder can join a character that is not a space onto a directive:
 /// `Eye` has `#endif> {` (the end of an annotation block). The directive is
 /// the word after `#`; the rest of the line is code.

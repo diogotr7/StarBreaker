@@ -118,7 +118,7 @@ const PROBES: usize = 4;
 const MIN_THIRD: f32 = 0.25;
 
 #[derive(Clone, Copy, PartialEq)]
-enum Stream {
+pub(crate) enum Stream {
     Position,
     Color,
     Uv,
@@ -380,8 +380,15 @@ fn mesh_value(stream: Stream, i: usize) -> Option<(MeshAttribute, u8)> {
 /// The outputs of a vertex shader, or nothing if it is not the shader of a
 /// static mesh (see the module text).
 pub fn classify(module: &Module) -> Result<Option<VertexLayout>, Error> {
+    let Some(streams) = static_streams(module)? else { return Ok(None) };
+    let t = translate(module)?;
+    Ok(Some(layout(&t.graph, &t.outputs, &output_locations(module), &streams)))
+}
+
+/// The vertex streams of a vertex shader by variable name, or nothing if it
+/// is not the shader of a static mesh (see the module text).
+pub(crate) fn static_streams(module: &Module) -> Result<Option<Vec<(String, Stream)>>, Error> {
     let mut streams = Vec::new();
-    let mut locations = BTreeMap::new();
     for (&id, var) in &module.vars {
         let name = module.var_name(id);
         match (var.class, module.location(id)) {
@@ -389,9 +396,7 @@ pub fn classify(module: &Module) -> Result<Option<VertexLayout>, Error> {
                 let Some(stream) = Stream::of(name.rsplit('.').next().unwrap_or(&name)) else { return Ok(None) };
                 streams.push((name, stream));
             }
-            (StorageClass::Output, Some(location)) => {
-                locations.insert(name, location);
-            }
+            (StorageClass::Output, Some(_)) => {}
             (StorageClass::StorageBuffer, _) => return Ok(None),
             _ if matches!(module.ty(var.pointee)?, Type::Image { .. } | Type::Sampler | Type::SampledImage) => {
                 return Ok(None);
@@ -404,14 +409,34 @@ pub fn classify(module: &Module) -> Result<Option<VertexLayout>, Error> {
     if !streams.iter().any(|(_, stream)| *stream == Stream::Position) {
         return Ok(None);
     }
-    let t = translate(module)?;
-    let graph = &t.graph;
-    let outputs: Vec<(u32, &Vec<NodeId>)> =
-        t.outputs.iter().filter_map(|(name, scalars)| Some((*locations.get(name)?, scalars))).collect();
-    let mut roots: Vec<NodeId> = outputs.iter().flat_map(|(_, scalars)| scalars.iter().copied()).collect();
-    let located = roots.len();
+    Ok(Some(streams))
+}
+
+/// The link location of each located output of a shader, by variable name.
+pub(crate) fn output_locations(module: &Module) -> BTreeMap<String, u32> {
+    module
+        .vars
+        .iter()
+        .filter(|(_, var)| var.class == StorageClass::Output)
+        .filter_map(|(&id, _)| Some((module.var_name(id), module.location(id)?)))
+        .collect()
+}
+
+/// The names of the located outputs of a stage: `outputs` are the scalars of
+/// each output variable in `graph`, `locations` their link locations, and
+/// `streams` the vertex streams that the probe fills.
+pub(crate) fn layout(
+    graph: &Graph,
+    outputs: &BTreeMap<String, Vec<NodeId>>,
+    locations: &BTreeMap<String, u32>,
+    streams: &[(String, Stream)],
+) -> VertexLayout {
+    let located: Vec<(u32, &Vec<NodeId>)> =
+        outputs.iter().filter_map(|(name, scalars)| Some((*locations.get(name)?, scalars))).collect();
+    let mut roots: Vec<NodeId> = located.iter().flat_map(|(_, scalars)| scalars.iter().copied()).collect();
+    let count = roots.len();
     let clip_name = format!("builtin.{}", BuiltIn::Position as u32);
-    let clip = t.outputs.iter().find(|(name, scalars)| **name == clip_name && scalars.len() == 4).map(|(_, c)| c);
+    let clip = outputs.iter().find(|(name, scalars)| **name == clip_name && scalars.len() == 4).map(|(_, c)| c);
     if let Some(clip) = clip {
         roots.extend(clip);
     }
@@ -419,14 +444,13 @@ pub fn classify(module: &Module) -> Result<Option<VertexLayout>, Error> {
     // writes again is the same node. A constant w is no depth (no perspective).
     let clip_w = clip.map(|c| c[3]).filter(|&w| !matches!(graph.node(w).op, Op::Const(_)));
     let probes = probes();
-    let runs: Vec<Vec<u32>> =
-        probes.iter().map(|probe| graph.evaluate(&roots, &mut ProbeInputs { probe, streams: &streams })).collect();
+    let runs: Vec<Vec<u32>> = probes.iter().map(|probe| graph.evaluate(&roots, &mut ProbeInputs { probe, streams })).collect();
     // The clip-space position on each probe, if the shader writes one.
-    let clips: Option<Vec<[f32; 4]>> = (roots.len() == located + 4)
-        .then(|| runs.iter().map(|run| [0, 1, 2, 3].map(|i| f32::from_bits(run[located + i]))).collect());
+    let clips: Option<Vec<[f32; 4]>> = (roots.len() == count + 4)
+        .then(|| runs.iter().map(|run| [0, 1, 2, 3].map(|i| f32::from_bits(run[count + i]))).collect());
     let mut layout = VertexLayout { outputs: BTreeMap::new() };
     let mut k = 0;
-    for (location, scalars) in outputs {
+    for (location, scalars) in located {
         let mut components = Vec::new();
         for &root in scalars {
             let values: Vec<f32> = runs
@@ -438,13 +462,13 @@ pub fn classify(module: &Module) -> Result<Option<VertexLayout>, Error> {
                 components.push(Component::ViewDepth);
                 continue;
             }
-            let product = uniform_product(graph, root, &streams);
+            let product = uniform_product(graph, root, streams);
             if let Some((factor, leaves, None)) = &product {
                 components.push(Component::Uniforms { factor: *factor, leaves: leaves.clone() });
                 continue;
             }
             let leaves: Vec<&str> = graph.live(&[root]).into_iter().filter_map(|n| leaf_name(graph, n)).collect();
-            let reads_uniform = leaves.iter().any(|leaf| stream_of(&streams, leaf).is_none());
+            let reads_uniform = leaves.iter().any(|leaf| stream_of(streams, leaf).is_none());
             let scaled = product.and_then(|(factor, leaves, mesh)| {
                 let (attribute, component) = mesh?;
                 Some(Component::ScaledMesh { attribute, component, factor, leaves })
@@ -464,7 +488,7 @@ pub fn classify(module: &Module) -> Result<Option<VertexLayout>, Error> {
             components.push(named.or(scaled).unwrap_or_else(|| {
                 let mut from: Vec<String> = leaves
                     .iter()
-                    .map(|leaf| stream_of(&streams, leaf).map_or(*leaf, |(name, ..)| name).to_owned())
+                    .map(|leaf| stream_of(streams, leaf).map_or(*leaf, |(name, ..)| name).to_owned())
                     .collect();
                 from.sort();
                 from.dedup();
@@ -473,7 +497,7 @@ pub fn classify(module: &Module) -> Result<Option<VertexLayout>, Error> {
         }
         layout.outputs.insert(location, components);
     }
-    Ok(Some(layout))
+    layout
 }
 
 /// The located inputs of a pixel shader: (location, name, number of scalars).
