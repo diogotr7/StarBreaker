@@ -436,6 +436,7 @@ pub fn unlit(g: &mut Graph, blend: Blend, roots: &[NodeId]) -> Result<Surface, c
     }
     let (c, discard) = ([roots[0], roots[1], roots[2]], roots[want - 1]);
     let (emission, alpha) = match blend {
+        Blend::Opaque => (c, g.float(1.0)),
         Blend::Additive => (c, g.float(0.0)),
         Blend::Premultiplied => (c, roots[3]),
         Blend::Alpha => (c.map(|x| g.op(ScalarOp::Mul, &[x, roots[3]])), roots[3]),

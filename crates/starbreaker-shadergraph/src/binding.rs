@@ -127,6 +127,8 @@ pub struct PaletteRule {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Blend {
+    /// No blend state: `c.rgb`, in place of what is behind.
+    Opaque,
     /// `SrcBlend = ONE, DestBlend = ONE`: `c.rgb + behind`.
     Additive,
     /// `SrcBlend = ONE, DestBlend = InvSrcAlpha`: `c.rgb + (1 - c.a) * behind`.
@@ -167,6 +169,11 @@ pub struct ForwardPass {
     /// additive. Then the blend is [`Blend::Alpha`].
     #[serde(default)]
     pub alpha_blend_flag: Option<String>,
+    /// The pass has no blend state and no `IgnoreMaterialState`, so the
+    /// engine blends as the material says: [`Blend::Additive`] with the
+    /// additive flag, [`Blend::Alpha`] with an opacity below 1, else `blend`.
+    #[serde(default)]
+    pub material_state: bool,
 }
 
 /// The value of an instance word.
@@ -471,6 +478,12 @@ pub struct Table {
     /// The lighting model number that the shader writes, to the contract word.
     #[serde(default)]
     pub lighting_models: BTreeMap<String, LightingType>,
+    /// Why the surface of the family must emit (a screen: the add-on's
+    /// hand-made shader always shows the screen image). A material of a
+    /// G-buffer family whose emission is 0 with its own values then has no
+    /// graph, and the add-on keeps its hand-made shader.
+    #[serde(default)]
+    pub needs_emission: Option<String>,
 }
 
 impl Table {
@@ -500,6 +513,9 @@ impl Table {
                     return Err(format!("{word}: the value of {} for a missing source has a note that starts with \"assumed\"", f.name));
                 }
             }
+        }
+        if table.needs_emission.is_some() && table.gbuffer_entry.is_none() {
+            return Err(format!("{}: only a G-buffer pass has an emission target that must emit", table.family));
         }
         if table.lit.is_some() && table.forward.is_empty() {
             return Err(format!("{}: a lit rule is for forward passes", table.family));
@@ -612,14 +628,16 @@ pub struct Pass {
 
 impl Table {
     /// The pass of a material with these generation flags. `additive`: the
-    /// material has the additive flag. `None`: the table has no pass for
-    /// these flags.
-    pub fn pass(&self, flags: &[String], additive: bool) -> Option<Pass> {
+    /// material has the additive flag. `opacity`: the opacity of the
+    /// material. `None`: the table has no pass for these flags.
+    pub fn pass(&self, flags: &[String], additive: bool, opacity: f32) -> Option<Pass> {
         if let Some(entry) = &self.gbuffer_entry {
             return Some(Pass { entry: entry.clone(), runtime_flags: Vec::new(), blend: None });
         }
         let pass = self.forward.iter().find(|p| p.flag.as_ref().is_none_or(|flag| flags.contains(flag)))?;
         let (runtime_flags, blend) = match &pass.alpha_blend_flag {
+            _ if pass.material_state && additive => (Vec::new(), Blend::Additive),
+            _ if pass.material_state && opacity < 1.0 => (Vec::new(), Blend::Alpha),
             Some(flag) if !additive => (vec![flag.clone()], Blend::Alpha),
             _ => (Vec::new(), pass.blend),
         };
@@ -706,6 +724,8 @@ pub fn tables() -> Result<Vec<Table>, String> {
         include_str!("../data/Cloth.json"),
         include_str!("../data/Layer.json"),
         include_str!("../data/GlassPBR.json"),
+        include_str!("../data/Monitor.json"),
+        include_str!("../data/DisplayScreen.json"),
     ]
     .iter()
     .map(|json| Table::parse(json))

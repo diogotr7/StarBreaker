@@ -792,6 +792,17 @@ fn a_forward_pass_gives_the_light_that_it_adds_and_how_much_it_hides() {
 }
 
 #[test]
+fn an_opaque_forward_pass_hides_all_that_is_behind_it() {
+    // A pass with no blend state (Monitor) writes its colour in place of the
+    // surface below. Its alpha target is not used.
+    let mut g = Graph::new();
+    let roots = forward_roots(&mut g, false, ["", "", "", ""]);
+    let s = unlit(&mut g, Blend::Opaque, &roots).unwrap();
+    assert_eq!(s.emission, Some([roots[0], roots[1], roots[2]]));
+    assert_eq!(s.alpha.and_then(|x| g.const_bits(x)), Some(1.0f32.to_bits()));
+}
+
+#[test]
 fn a_dual_source_blend_hides_with_its_second_target_if_each_channel_is_equal() {
     let mut g = Graph::new();
     let roots = forward_roots(&mut g, true, ["hide", "hide", "hide", "unused"]);

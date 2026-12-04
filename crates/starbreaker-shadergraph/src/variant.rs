@@ -34,7 +34,8 @@ use sha2::{Digest, Sha256};
 
 use crate::Error;
 use crate::contract::PalettePart;
-use crate::graph::{Deriv, Graph, Kind, NodeId, Op, ScalarOp, TexRead};
+use crate::difftest::RandomInputs;
+use crate::graph::{Deriv, Graph, Inputs, Kind, NodeId, Op, ScalarOp, TexRead};
 
 /// Version of the rules in this module. A change that can give another graph
 /// for the same shader and material gets a new number, so old graph files are
@@ -213,6 +214,34 @@ impl Variant {
             h.update(format!("t {name} {v:?}\n"));
         }
         h.finalize()[..8].iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    /// True if one of `roots` (nodes of [`Variant::graph`]) is a finite
+    /// number that is not 0 for one of `trials` seeds. Each live input has
+    /// the value of the material (also an input that the add-on controls);
+    /// the other inputs and the textures have the values of
+    /// [`RandomInputs`]. False: with its own values the material gives 0
+    /// (for example a screen with no glow emits nothing).
+    pub fn emits(&self, roots: &[NodeId], trials: u64) -> bool {
+        struct Material<'a> {
+            live: &'a BTreeMap<String, LiveValue>,
+            random: RandomInputs,
+        }
+        impl Inputs for Material<'_> {
+            fn leaf(&mut self, kind: Kind, name: &str) -> u32 {
+                match self.live.get(name).and_then(|l| l.value) {
+                    Some(v) => v.to_bits(),
+                    None => self.random.leaf(kind, name),
+                }
+            }
+            fn texture(&mut self, read: &TexRead, coords: &[f32], extra: Option<f32>) -> [f32; 4] {
+                self.random.texture(read, coords, extra)
+            }
+        }
+        (0..trials).any(|seed| {
+            let mut inputs = Material { live: &self.live, random: RandomInputs { seed } };
+            self.graph.evaluate(roots, &mut inputs).into_iter().map(f32::from_bits).any(|v| v.is_finite() && v != 0.0)
+        })
     }
 }
 

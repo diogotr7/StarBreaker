@@ -306,6 +306,20 @@ fn the_shipped_tables_parse() {
     assert!(!hard_surface.layer_words.is_empty());
 }
 
+/// A pass with no blend state and no `IgnoreMaterialState` (`Monitor`) takes
+/// its blend from the material: additive with the additive flag, an alpha
+/// blend with an opacity below 1, else none.
+#[test]
+fn a_pass_with_the_material_state_blends_as_the_material_says() {
+    let all = tables().expect("the shipped tables parse");
+    let monitor = all.iter().find(|t| t.family == "Monitor").expect("the Monitor table");
+    let blend = |additive, opacity| monitor.pass(&[], additive, opacity).unwrap().blend;
+    assert_eq!(blend(true, 0.5), Some(Blend::Additive));
+    assert_eq!(blend(false, 0.08), Some(Blend::Alpha));
+    assert_eq!(blend(false, 1.0), Some(Blend::Opaque));
+    assert!(monitor.pass(&[], false, 0.5).unwrap().runtime_flags.is_empty());
+}
+
 /// The demo table with forward passes in place of the G-buffer entry.
 fn forward_table() -> Table {
     let passes = r#""forward": [
@@ -319,18 +333,18 @@ fn forward_table() -> Table {
 fn a_material_takes_the_first_forward_pass_whose_flag_it_has() {
     let t = forward_table();
     let flags = |f: &[&str]| f.iter().map(|x| (*x).to_owned()).collect::<Vec<_>>();
-    let shadow = t.pass(&flags(&["OTHER", "SHADOW"]), false).unwrap();
+    let shadow = t.pass(&flags(&["OTHER", "SHADOW"]), false, 1.0).unwrap();
     assert_eq!((shadow.entry.as_str(), shadow.blend), ("ShadowPS", Some(Blend::DualSource)));
     assert!(shadow.runtime_flags.is_empty());
     // No flag: the pass of all other materials. The additive flag of the
     // material decides its blend and its runtime flag.
-    let additive = t.pass(&flags(&["OTHER"]), true).unwrap();
+    let additive = t.pass(&flags(&["OTHER"]), true, 1.0).unwrap();
     assert_eq!((additive.entry.as_str(), additive.blend), ("PlainPS", Some(Blend::Additive)));
     assert!(additive.runtime_flags.is_empty());
-    let blended = t.pass(&[], false).unwrap();
+    let blended = t.pass(&[], false, 1.0).unwrap();
     assert_eq!((blended.blend, blended.runtime_flags), (Some(Blend::Alpha), vec!["%_RT_BLEND".to_owned()]));
     // A G-buffer table has one pass with no blend.
-    let gbuffer = demo().pass(&flags(&["SHADOW"]), true).unwrap();
+    let gbuffer = demo().pass(&flags(&["SHADOW"]), true, 1.0).unwrap();
     assert_eq!((gbuffer.entry.as_str(), gbuffer.blend), ("DemoPS", None));
 }
 
@@ -345,12 +359,12 @@ fn a_material_takes_the_first_forward_pass_whose_flag_it_has() {
 fn uimesh_selects_the_alpha_blended_pass_unless_the_material_is_single_pass_additive() {
     let all = tables().expect("the shipped tables parse");
     let ui = all.iter().find(|t| t.family == "UIMesh").expect("the UIMesh table");
-    let plain = ui.pass(&["PULSEGRADIENT".to_owned()], false).unwrap();
+    let plain = ui.pass(&["PULSEGRADIENT".to_owned()], false, 1.0).unwrap();
     assert_eq!((plain.entry.as_str(), plain.blend), ("UIMeshPS", Some(Blend::Alpha)));
     assert!(plain.runtime_flags.is_empty());
     // The additive flag of the material does not change the technique.
-    assert_eq!(ui.pass(&[], true).unwrap(), plain);
-    let single = ui.pass(&["SINGLE_PASS_ADDITIVE_BLENDING".to_owned()], false).unwrap();
+    assert_eq!(ui.pass(&[], true, 1.0).unwrap(), plain);
+    let single = ui.pass(&["SINGLE_PASS_ADDITIVE_BLENDING".to_owned()], false, 1.0).unwrap();
     assert_eq!((single.entry.as_str(), single.blend), ("UIMeshAdditivePS", Some(Blend::Additive)));
 }
 
@@ -358,7 +372,7 @@ fn uimesh_selects_the_alpha_blended_pass_unless_the_material_is_single_pass_addi
 fn a_forward_table_with_no_pass_for_the_flags_gives_no_pass() {
     let only_flagged = r#""forward": [{"entry": "ShadowPS", "flag": "SHADOW", "blend": "premultiplied"}],"#;
     let t = Table::parse(&DEMO.replace(r#""gbuffer_entry": "DemoPS","#, only_flagged)).unwrap();
-    assert_eq!(t.pass(&[], false), None);
+    assert_eq!(t.pass(&[], false, 1.0), None);
 }
 
 #[test]
