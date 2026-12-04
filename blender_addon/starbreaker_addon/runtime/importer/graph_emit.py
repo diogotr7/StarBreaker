@@ -98,6 +98,9 @@ def ensure_graph_groups(plan: GraphPlan, load_image: ImageLoader) -> list[Any]:
         source = bpy.data.node_groups.get(_INTERFACE_SOURCES.get(interface, ""))
         if tree is None and source is not None and _interface_key_of(source) == interface:
             tree = source.copy()
+            for key in (PROP_VARIANT_KEY, PROP_EMITTER_VERSION):  # set only after a full fill
+                if key in tree:
+                    del tree[key]
             tree.nodes.clear()
             tree.name = name
         else:

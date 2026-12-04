@@ -18,6 +18,7 @@ import tempfile
 import types
 import unittest
 import weakref
+from unittest import mock
 from pathlib import Path
 
 import fake_nodes
@@ -655,6 +656,27 @@ class MaterialTreeTests(TranslatedCase):
         for name in second:
             self.assertEqual(bpy.data.node_groups.get(f"SB Synthetic parallax-other {name}")[graph_emit.PROP_VARIANT_KEY], "parallax-other")
         self.assertFalse([tree.name for tree in bpy.data.node_groups if ".0" in tree.name])
+
+    def test_a_copied_group_is_not_up_to_date_until_it_is_filled(self) -> None:
+        # ID.copy keeps the custom properties. If the fill fails, the copy must not carry the
+        # "up to date" tags of its source, or the next build reuses an empty group.
+        importer = Importer(self.root)
+        self.build(importer, self.record(samples.parallax(2), {"Tiling": 2.0, "Depth": 0.3}), "first", self.palette)
+        other = samples.parallax(2)
+        other["variant_key"] = "parallax-other"
+        record = self.record(other, {"Tiling": 2.0, "Depth": 0.3})
+        with mock.patch.object(graph_emit._Body, "emit_ops", side_effect=RuntimeError("fill failed")):
+            with self.assertRaises(RuntimeError):
+                self.build(importer, record, "second", self.palette)
+        failed = [tree for tree in bpy.data.node_groups if tree.name.startswith("SB Synthetic parallax-other ")]
+        self.assertTrue(failed)
+        for tree in failed:
+            self.assertNotIn(graph_emit.PROP_VARIANT_KEY, tree)
+            self.assertNotIn(graph_emit.PROP_EMITTER_VERSION, tree)
+        _, built = self.build(importer, record, "second", self.palette)
+        self.assertTrue(built)
+        first, second = self.group_parts("SB Synthetic parallax"), self.group_parts("SB Synthetic parallax-other")
+        self.assertEqual(second, {name: first[name] for name in second})
 
     def test_a_group_is_not_copied_from_a_group_with_other_sockets(self) -> None:
         importer = Importer(self.root)
