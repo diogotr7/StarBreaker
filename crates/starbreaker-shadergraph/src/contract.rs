@@ -84,6 +84,9 @@ pub enum PalettePart {
     /// A decal colour of the palette. Entry 1, 2, 3 is the colour for the
     /// red, green and blue channel of a stencil texture.
     Decal,
+    /// The glass colour of the palette (the palette word `Glass`). One per
+    /// palette, not one per entry: the entry is 1.
+    Glass,
 }
 
 impl PalettePart {

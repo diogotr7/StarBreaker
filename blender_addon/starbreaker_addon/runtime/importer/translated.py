@@ -43,6 +43,7 @@ from ..shader_graph import SURFACE_OUTPUTS, VECTOR, GraphError, GraphInput, load
 from ..shader_graph_plan import (
     PALETTE_ENTRY_CHANNELS,
     PALETTE_ENTRY_DECALS,
+    PALETTE_WHOLE,
     RENDER_TO_TEXTURE,
     GraphPlan,
     MaterialBinding,
@@ -81,6 +82,11 @@ def _palette_parts(palette: PaletteRecord | None) -> dict[str, set[str]] | None:
             parts[channel].add("gloss")
         if palette_decal_color(palette, PALETTE_ENTRY_DECALS[entry]) is not None:
             parts[channel].add("decal")
+    # The palette record always has a `glass` field in the dataclass (zeros when
+    # the export has none), so the record's raw value tells if it was exported.
+    raw = getattr(palette, "raw", None)
+    if isinstance(raw, dict) and isinstance(raw.get("glass"), (list, tuple)):
+        parts[PALETTE_WHOLE] = {"glass"}
     return parts
 
 

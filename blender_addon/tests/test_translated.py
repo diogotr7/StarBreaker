@@ -58,6 +58,7 @@ PALETTE = {
     "Primary": (0.8, 0.2, 0.1),
     "Primary SpecColor": (0.3, 0.4, 0.5),
     "Primary Glossiness": 0.6,
+    "Glass Color": (0.5, 0.6, 0.7),
     "Decal Red": (0.9, 0.1, 0.2),
     "Decal Green": (0.1, 0.7, 0.3),
     "Decal Blue": (0.2, 0.3, 0.6),

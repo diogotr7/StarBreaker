@@ -302,6 +302,32 @@
             "sqrt": true
           }
         ]
+      },
+      "PackedTintPaletteBuffer.0[*].Glass": {
+        "entry": 1,
+        "fields": [
+          {
+            "part": "glass",
+            "component": 0,
+            "shift": 24,
+            "width": 8,
+            "sqrt": true
+          },
+          {
+            "part": "glass",
+            "component": 1,
+            "shift": 16,
+            "width": 8,
+            "sqrt": true
+          },
+          {
+            "part": "glass",
+            "component": 2,
+            "shift": 8,
+            "width": 8,
+            "sqrt": true
+          }
+        ]
       }
     }
   },

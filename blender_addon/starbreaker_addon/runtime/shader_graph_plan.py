@@ -52,8 +52,12 @@ REQUIRED_OUTPUTS = {
 PALETTE_ENTRY_CHANNELS = {1: "primary", 2: "secondary", 3: "tertiary"}
 #: Palette buffer entry -> the stencil channel of its decal colour (part ``decal``).
 PALETTE_ENTRY_DECALS = {1: "red", 2: "green", 3: "blue"}
-#: Palette part -> output of the palette group, after the channel name. Not ``decal``.
+#: Palette part -> output of the palette group, after the channel name. Not ``decal`` or ``glass``.
 _PALETTE_OUTPUT_SUFFIX = {"diffuse": "", "specular": " SpecColor", "gloss": " Glossiness"}
+#: The output of the palette group for part ``glass``: one glass colour per palette.
+PALETTE_GLASS_OUTPUT = "Glass Color"
+#: The key of ``palette_parts`` for the parts of the palette as a whole (``glass``).
+PALETTE_WHOLE = "palette"
 UV_ATTRIBUTES = ("uv", "uv2")
 #: The ``view`` inputs with a defined source: the distance from the camera to
 #: the shaded point (a float, in metres), the depth of the point along the
@@ -122,6 +126,8 @@ def palette_output(entry: int, part: str) -> str:
     """The output of the add-on's palette group that gives ``part`` of palette entry ``entry``."""
     if part == "decal":
         return f"Decal {PALETTE_ENTRY_DECALS[entry].title()}"
+    if part == "glass":
+        return PALETTE_GLASS_OUTPUT
     return PALETTE_ENTRY_CHANNELS[entry].title() + _PALETTE_OUTPUT_SUFFIX[part]
 
 
@@ -130,7 +136,8 @@ def check_binding(graph: ShaderGraph, binding: MaterialBinding, palette_parts: d
 
     ``palette_parts``: for each channel of the material's palette, the parts
     (``diffuse``, ``specular``, ``gloss``, ``decal``) that the package has a
-    value for. ``decal`` of a channel is the decal colour of the entry's
+    value for. ``PALETTE_WHOLE`` holds the parts of the palette as a whole:
+    ``glass`` when the palette record has a glass colour. ``decal`` of a channel is the decal colour of the entry's
     stencil channel (``PALETTE_ENTRY_DECALS``). ``None``: the material has no
     palette."""
     if graph.variant_key != binding.variant_key:
@@ -153,7 +160,12 @@ def check_binding(graph: ShaderGraph, binding: MaterialBinding, palette_parts: d
         if item.input_class in ("texture", "engine_texture"):
             if not isinstance(binding.textures.get(item.name), str) or not binding.textures[item.name]:
                 raise TranslationRefused(f"texture `{item.name}` has no file in the material record")
-        if item.input_class == "palette_entry":
+        if item.input_class == "palette_entry" and item.part == "glass":
+            if palette_parts is None:
+                raise TranslationRefused("the shader reads the palette and the material has no palette")
+            if "glass" not in palette_parts.get(PALETTE_WHOLE, ()):
+                raise TranslationRefused("the palette has no glass colour: the package needs a new export")
+        elif item.input_class == "palette_entry":
             channel = PALETTE_ENTRY_CHANNELS.get(item.entry)
             if channel is None:
                 raise TranslationRefused(f"palette entry {item.entry} has no channel in the add-on's palette group")

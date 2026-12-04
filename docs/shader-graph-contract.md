@@ -69,7 +69,7 @@ class sets the other fields. A field that is not in the row must be absent.
 |---|---|---|
 | `parameter` | `type` | A public parameter of the material. |
 | `packed_field` | `type` | One field of a packed parameter word, as the float after the unpack. |
-| `palette_entry` | `type`, `entry`, `part` | One part of a tint palette entry. `entry` is the index (integer, 0 or more). `part` is `diffuse` (vector), `specular` (vector), `gloss` (float) or `decal` (vector). See [Palette parts](#palette-parts). |
+| `palette_entry` | `type`, `entry`, `part` | One part of a tint palette entry. `entry` is the index (integer, 0 or more). `part` is `diffuse` (vector), `specular` (vector), `gloss` (float), `decal` (vector) or `glass` (vector). See [Palette parts](#palette-parts). |
 | `texture` | `encoding` | A texture of the material. |
 | `engine_texture` | `encoding` | A texture that is the same for all materials. |
 | `mesh_attribute` | `type`, `attribute` | A value from the mesh, at the shaded point. |
@@ -86,6 +86,7 @@ type is fixed, and `type` must be equal to it.
 | `specular` | vector | The specular colour of the entry. |
 | `gloss` | float | The gloss of the entry. |
 | `decal` | vector | A decal colour of the palette, linear. Entry 1, 2, 3 is the colour for the red, green and blue channel of a stencil texture (the palette words `DecalR`, `DecalG`, `DecalB`). Since version 3. |
+| `glass` | vector | The glass colour of the palette, linear (the palette word `Glass`). One per palette, not one per entry: `entry` is 1. |
 
 ### Mesh attributes
 
@@ -384,6 +385,8 @@ valid graph. Code: `blender_addon/starbreaker_addon/runtime/shader_graph_plan.py
   the part `decal` links from the output `Decal Red`, `Decal Green` or
   `Decal Blue`. Each of these three outputs is one plain colour of the
   palette (`decal_red`, `decal_green`, `decal_blue` of the palette record).
+  The part `glass` (entry 1) links from the output `Glass Color`, the glass
+  colour of the palette (`glass` of the palette record).
   Code: `palette_output` in `shader_graph_plan.py`.
 - **Material settings.** The blend mode, the shadow mode, the backface
   setting and the shadowless wrapper come from the same template plan and the

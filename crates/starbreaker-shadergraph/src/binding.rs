@@ -919,6 +919,7 @@ fn palette_live(entry: u32, f: &PaletteField) -> Live {
         PalettePart::Specular => "Specular",
         PalettePart::Gloss => "Gloss",
         PalettePart::Decal => "Decal",
+        PalettePart::Glass => "Glass",
     };
     Live {
         name: format!("Palette Entry {entry} {part}"),

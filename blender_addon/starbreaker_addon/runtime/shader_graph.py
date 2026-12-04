@@ -44,7 +44,7 @@ MESH_ATTRIBUTES = {
     "uv": VECTOR, "uv2": VECTOR, "tangent": VECTOR, "bitangent": VECTOR, "normal": VECTOR,
     "position": VECTOR, "color": VECTOR, "color_alpha": FLOAT, "front_facing": FLOAT,
 }
-PALETTE_PARTS = {"diffuse": VECTOR, "specular": VECTOR, "gloss": FLOAT, "decal": VECTOR}
+PALETTE_PARTS = {"diffuse": VECTOR, "specular": VECTOR, "gloss": FLOAT, "decal": VECTOR, "glass": VECTOR}
 SURFACE_OUTPUTS = {
     "albedo": VECTOR, "normal": VECTOR, "smoothness": FLOAT, "reflectance": VECTOR,
     "emission": VECTOR, "alpha": FLOAT, "discard": FLOAT, "cloth": FLOAT,
