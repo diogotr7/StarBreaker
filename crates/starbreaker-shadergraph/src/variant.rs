@@ -194,6 +194,9 @@ pub struct Variant {
     pub folded: BTreeMap<String, u32>,
     /// Textures that are constants: image name to the bits of the channels.
     pub constant_textures: BTreeMap<String, [u32; 4]>,
+    /// Texture channels that are constants (`<image>.<channel>`) to the
+    /// bits: a rule of the table, or the blend channel of a missing layer.
+    pub constant_channels: BTreeMap<String, u32>,
 }
 
 impl Variant {
@@ -212,6 +215,9 @@ impl Variant {
         }
         for (name, v) in &self.constant_textures {
             h.update(format!("t {name} {v:?}\n"));
+        }
+        for (name, v) in &self.constant_channels {
+            h.update(format!("c {name} {v}\n"));
         }
         h.finalize()[..8].iter().map(|b| format!("{b:02x}")).collect()
     }
@@ -464,6 +470,7 @@ struct Structural<'a> {
     binding: &'a dyn Binding,
     values: &'a BTreeMap<Source, u32>,
     textures: &'a mut BTreeMap<String, [u32; 4]>,
+    channels: &'a mut BTreeMap<String, u32>,
 }
 
 impl Rules for Structural<'_> {
@@ -492,7 +499,9 @@ impl Rules for Structural<'_> {
     }
 
     fn channel(&mut self, image: &str, channel: u8) -> Option<f32> {
-        self.binding.constant_channel(image, channel)
+        let v = self.binding.constant_channel(image, channel)?;
+        self.channels.insert(format!("{image}.{channel}"), v.to_bits());
+        Some(v)
     }
 
     fn texture(&mut self, image: &str) -> Option<[f32; 4]> {
@@ -625,7 +634,9 @@ pub fn specialize(graph: &Graph, roots: &[NodeId], binding: &dyn Binding) -> Res
     // 1. Structural values, to a fixed point.
     let mut structural: BTreeMap<Source, u32> = BTreeMap::new();
     let mut constant_textures = BTreeMap::new();
-    let mut rules = Structural { binding, values: &structural, textures: &mut constant_textures };
+    let mut constant_channels = BTreeMap::new();
+    let mut rules =
+        Structural { binding, values: &structural, textures: &mut constant_textures, channels: &mut constant_channels };
     let (mut g, mut r) = rebuild(graph, roots, &mut rules)?;
     let mut settled = false;
     for _ in 0..8 {
@@ -652,7 +663,8 @@ pub fn specialize(graph: &Graph, roots: &[NodeId], binding: &dyn Binding) -> Res
             };
             structural.insert(source, value);
         }
-        let mut rules = Structural { binding, values: &structural, textures: &mut constant_textures };
+        let mut rules =
+            Structural { binding, values: &structural, textures: &mut constant_textures, channels: &mut constant_channels };
         (g, r) = rebuild(graph, roots, &mut rules)?;
     }
     if !settled {
@@ -686,5 +698,5 @@ pub fn specialize(graph: &Graph, roots: &[NodeId], binding: &dyn Binding) -> Res
     }
     live.retain(|leaf, _| used.contains(leaf));
     let structural = structural.into_iter().map(|(source, v)| (source.label(), v)).collect();
-    Ok(Variant { graph: g, roots: r, live, structural, folded, constant_textures })
+    Ok(Variant { graph: g, roots: r, live, structural, folded, constant_textures, constant_channels })
 }

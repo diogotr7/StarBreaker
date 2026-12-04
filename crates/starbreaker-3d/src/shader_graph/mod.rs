@@ -45,7 +45,7 @@ use starbreaker_dds::{DdsFile, DxgiFormat, resolve_format};
 use starbreaker_p4k::MappedP4k;
 use starbreaker_shadercache::{EXT_PAK, VULKAN_PAK, pak_entry};
 use starbreaker_shadergraph::bind::{Sources, bindings};
-use starbreaker_shadergraph::binding::{Blend, LitRule, MeshSource, Table, TableBinding, tables};
+use starbreaker_shadergraph::binding::{Blend, LitRule, MaterialValues, MeshSource, Table, TableBinding, tables};
 use starbreaker_shadergraph::graph::{Graph, NodeId, Op};
 use starbreaker_shadergraph::light::LightRule;
 use starbreaker_shadergraph::reads::{Channel, TextureInput, plain_reads};
@@ -522,8 +522,11 @@ impl Shared {
         }
         // The textures with no file that the shader reads: the graph has the
         // assumed value of the binding table for each.
-        let assumed: Vec<String> =
+        let mut assumed: Vec<String> =
             textures.constants.keys().filter(|image| variant.constant_textures.contains_key(*image)).cloned().collect();
+        // The layers that the material does not have and that the graph reads:
+        // the graph has the copy of the binding table for each.
+        assumed.extend(missing_layers_read(&self.tables[table], &values::material_values(sub, source, true), &variant));
         // The cut of a lit forward pass: the translation made it.
         let cut = translated.as_ref().as_ref().ok().and_then(|t| t.lit.clone());
         let table = &self.tables[table];
@@ -670,6 +673,22 @@ impl Shared {
         });
         Ok((graph, assumed, written))
     }
+}
+
+/// The layers that `values` does not have and that `variant` reads (a word,
+/// the image indices or the blend channel of the layer), as `layer <name>`.
+fn missing_layers_read(table: &Table, values: &MaterialValues, variant: &Variant) -> Vec<String> {
+    let binding = TableBinding::new(table, values);
+    let copied = binding.copied_layers();
+    let leaves = variant.live.keys().chain(variant.structural.keys()).chain(variant.folded.keys());
+    let mut read: BTreeSet<String> = leaves.filter_map(|leaf| binding.leaf_layer(leaf)).collect();
+    for (layer, rule) in &table.missing_layers {
+        let channel = rule.channel.as_ref().map(|c| format!("{}.{}", c.image, c.channel));
+        if channel.is_some_and(|c| variant.constant_channels.contains_key(&c)) {
+            read.insert(layer.clone());
+        }
+    }
+    copied.keys().filter(|layer| read.contains(*layer)).map(|layer| format!("layer {layer}")).collect()
 }
 
 /// The identity of the shader cache files of the game archive: a new game

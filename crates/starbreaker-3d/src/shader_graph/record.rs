@@ -80,7 +80,8 @@ pub(crate) enum IndexEntry {
         /// The `shader_graph` record of the material.
         graph: serde_json::Value,
         /// The textures with no file for which the graph has the assumed
-        /// value of the binding table.
+        /// value of the binding table, and `layer <name>` for each layer that
+        /// the material does not have and the graph copies.
         assumed: Vec<String>,
         /// For a material with parallax that has no graph without it: the reason.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -271,7 +272,7 @@ impl Report {
             if f.assumed_materials > 0 {
                 let textures: Vec<String> = f.assumed_textures.iter().map(|(t, n)| format!("{t} {n}")).collect();
                 lines.push(format!(
-                    "shader graphs: {name}: {} materials use an assumed value for a texture with no file ({})",
+                    "shader graphs: {name}: {} materials use an assumed value for a texture with no file or a missing layer ({})",
                     f.assumed_materials,
                     textures.join(", ")
                 ));

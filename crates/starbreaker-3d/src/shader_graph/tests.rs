@@ -941,6 +941,7 @@ fn screen_variant(glow: f32) -> Variant {
         structural: BTreeMap::new(),
         folded: BTreeMap::new(),
         constant_textures: BTreeMap::new(),
+        constant_channels: BTreeMap::new(),
     }
 }
 
@@ -986,4 +987,144 @@ fn a_lit_material_without_a_forward_blend_is_refused() {
     let rule = ui.lit.as_ref().expect("UIMesh has a lit rule");
     let refused = super::translate_spirv(&[], None, Some((rule, &super::MeshBinding::new()))).err().unwrap();
     assert!(refused.contains("without a forward blend"), "{refused}");
+}
+
+use starbreaker_shadergraph::binding::TableBinding;
+
+/// The `LayerBlend_V2` values of a material with only the layers `names`.
+/// Each layer has its own tint, so its words differ from the others.
+fn layer_blend_values(names: &[&str]) -> starbreaker_shadergraph::binding::MaterialValues {
+    let layers = names
+        .iter()
+        .enumerate()
+        .map(|(i, name)| {
+            let tint = 0.1 * (i + 1) as f32;
+            let sources = BTreeMap::from([
+                ("layer.PaletteTint".to_owned(), vec![i as f32]),
+                ("layer.TintColor".to_owned(), vec![tint, tint, tint]),
+                ("material.Diffuse".to_owned(), vec![1.0, 1.0, 1.0]),
+                ("param.DetailDiffuse".to_owned(), vec![0.5]),
+                ("param.TintMode".to_owned(), vec![0.0]),
+            ]);
+            (name.to_string(), starbreaker_shadergraph::binding::LayerValues { sources })
+        })
+        .collect();
+    starbreaker_shadergraph::binding::MaterialValues { layers, ..Default::default() }
+}
+
+fn layer_blend_table() -> Table {
+    let tables = starbreaker_shadergraph::binding::tables().unwrap();
+    tables.into_iter().find(|t| t.family == "LayerBlend_V2").unwrap()
+}
+
+const BLOCK: &str = "CustomMaterialData.g_layerBlendData[*].";
+
+/// A layer entry with `Path=""` has no layer material: the material does not
+/// have that layer (WOR-923).
+#[test]
+fn a_layer_with_an_empty_path_is_not_a_layer_of_the_material() {
+    let file = mtl(r#"<Material Name="hat" Shader="LayerBlend_V2">
+  <MatLayers>
+    <Layer Name="BaseLayer1" Path="" TintColor="1,0,0"/>
+    <Layer Name="BaseLayer4" Path="layers/paint_a.mtl"/>
+  </MatLayers>
+</Material>"#);
+    let names: Vec<&str> = file.materials[0].layers.iter().map(|l| l.name.as_str()).collect();
+    assert_eq!(names, ["BaseLayer4"]);
+}
+
+/// A missing `BaseLayer1` to `BaseLayer3`: its channel of the blend map is
+/// 0, so it has no weight, as the hand-made shader skips it. Its words and
+/// images are those of the nearest layer that the material has (WOR-923).
+#[test]
+fn a_missing_base_layer_has_no_blend_weight_and_copies_a_present_layer() {
+    use starbreaker_shadergraph::graph::Kind;
+    use starbreaker_shadergraph::variant::Binding;
+    let table = layer_blend_table();
+    let values = layer_blend_values(&["BaseLayer3", "BaseLayer4", "WearLayer3", "WearLayer4"]);
+    let b = TableBinding::new(&table, &values);
+    let word = |k: usize| b.value(Kind::I, &format!("{BLOCK}layerDefinition[{k}].DiffRGB_DetailDiff"));
+    // BaseLayer1 and BaseLayer2 copy BaseLayer3; their blend channels are 0.
+    assert_eq!(word(0), word(2));
+    assert_eq!(word(1), word(2));
+    assert_ne!(word(2), word(3));
+    assert_eq!(b.constant_channel("BlendMap", 0), Some(0.0));
+    assert_eq!(b.constant_channel("BlendMap", 1), Some(0.0));
+    // BaseLayer3 is there: its channel stays a read of the blend map.
+    assert_eq!(b.constant_channel("BlendMap", 2), None);
+    // The image indices of a missing layer are those of the copied layer.
+    assert_eq!(b.value(Kind::I, &format!("{BLOCK}baseTexIDs.x")), Some(2 * 0x0101_0101));
+    assert_eq!(b.value(Kind::I, &format!("{BLOCK}baseTexIDs.z")), Some(2 * 0x0101_0101));
+    assert_eq!(b.value(Kind::I, &format!("{BLOCK}baseTexIDs.w")), Some(3 * 0x0101_0101));
+    // A missing wear layer is the base layer of the same weight.
+    assert_eq!(b.value(Kind::I, &format!("{BLOCK}wearTexIDs.x")), Some(2 * 0x0101_0101));
+    let copied = b.copied_layers();
+    assert_eq!(copied["BaseLayer1"], "BaseLayer3");
+    assert_eq!(copied["WearLayer2"], "BaseLayer3");
+    assert!(!copied.contains_key("BaseLayer4"));
+}
+
+/// With only `BaseLayer1`, each other layer is a copy of it, so the whole
+/// surface is `BaseLayer1`, as the hand-made shader shows it. A material with
+/// no layer at all keeps the refusal (WOR-923).
+#[test]
+fn a_missing_base_layer_4_copies_the_layer_below_and_no_layer_has_no_value() {
+    use starbreaker_shadergraph::graph::Kind;
+    use starbreaker_shadergraph::variant::Binding;
+    let table = layer_blend_table();
+    let values = layer_blend_values(&["BaseLayer1"]);
+    let b = TableBinding::new(&table, &values);
+    let word = |k: usize| b.value(Kind::I, &format!("{BLOCK}layerDefinition[{k}].Padding_TintIdx"));
+    for k in 1..8 {
+        assert_eq!(word(k), word(0), "layer {k}");
+    }
+    // BaseLayer4 has no blend channel: it takes the rest of the weight.
+    assert_eq!(b.constant_channel("BlendMap", 0), None);
+    assert_eq!(b.constant_channel("BlendMap", 1), Some(0.0));
+
+    let none = layer_blend_values(&[]);
+    let b = TableBinding::new(&table, &none);
+    assert_eq!(b.value(Kind::I, &format!("{BLOCK}layerDefinition[3].Padding_TintIdx")), None);
+    assert!(b.copied_layers().is_empty());
+}
+
+/// The report names each missing layer that the graph reads: by a word, by
+/// its image indices or by its blend channel. A missing layer that the graph
+/// does not read is not named (WOR-923).
+#[test]
+fn the_report_names_the_missing_layers_that_the_graph_reads() {
+    let table = layer_blend_table();
+    let values = layer_blend_values(&["BaseLayer3", "BaseLayer4"]);
+    let mut variant = screen_variant(1.0);
+    variant.structural.insert(format!("{BLOCK}baseTexIDs.x"), 0);
+    variant.structural.insert(format!("{BLOCK}layerDefinition[6].Padding_TintIdx[0:2]"), 0);
+    variant.constant_channels.insert("BlendMap.1".to_owned(), 0);
+    let read = super::missing_layers_read(&table, &values, &variant);
+    assert_eq!(read, ["layer BaseLayer1", "layer BaseLayer2", "layer WearLayer3"]);
+}
+
+/// A material whose missing layer makes a texture channel a constant has
+/// another variant key than one where the channel is read.
+#[test]
+fn a_constant_channel_changes_the_variant_key() {
+    let read = screen_variant(1.0);
+    let mut constant = screen_variant(1.0);
+    constant.constant_channels.insert("BlendMap.0".to_owned(), 0);
+    assert_ne!(read.key("spirv"), constant.key("spirv"));
+}
+
+/// The `missing_layers` rule of a table names layers of the table and has
+/// a note that starts with "assumed".
+#[test]
+fn a_missing_layer_rule_is_checked() {
+    let rule = |layer: &str, copy: &str, note: &str| {
+        format!(
+            r#"{{"family": "F", "gbuffer_entry": "PS", "material_block": "M.", "stage_input_prefix": "in.", "view_prefixes": [],
+            "layer_array": "layers", "layer_names": ["A", "B"],
+            "missing_layers": {{"{layer}": {{"copy": ["{copy}"], "assumed": "{note}"}}}}}}"#
+        )
+    };
+    Table::parse(&rule("A", "B", "assumed: B")).unwrap();
+    assert!(Table::parse(&rule("A", "C", "assumed: C")).is_err());
+    assert!(Table::parse(&rule("A", "B", "B")).is_err());
 }
