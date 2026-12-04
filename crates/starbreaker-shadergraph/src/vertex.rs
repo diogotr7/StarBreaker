@@ -613,6 +613,9 @@ pub fn pixel_inputs(module: &Module) -> Result<Vec<(u32, String, usize)>, Error>
     Ok(inputs)
 }
 
+/// The error of [`bind`] when no vertex shader links to the pixel shader.
+pub const NO_VERTEX_SHADER: &str = "no vertex shader of a static mesh links to the pixel shader";
+
 /// What each input scalar of `pixel` is: leaf name (`<input>.<component>`,
 /// or `<input>` for a scalar input) to the component. `layouts` are the
 /// vertex shaders of a static mesh that link to the pixel shader.
@@ -625,7 +628,7 @@ pub fn pixel_inputs(module: &Module) -> Result<Vec<(u32, String, usize)>, Error>
 pub fn bind(pixel: &Module, layouts: &[&VertexLayout]) -> Result<BTreeMap<String, Component>, String> {
     let inputs = pixel_inputs(pixel).map_err(|e| e.to_string())?;
     if layouts.is_empty() {
-        return Err("no vertex shader of a static mesh links to the pixel shader".to_owned());
+        return Err(NO_VERTEX_SHADER.to_owned());
     }
     let mut groups: Vec<(Vec<&Component>, usize)> = Vec::new();
     for layout in layouts {

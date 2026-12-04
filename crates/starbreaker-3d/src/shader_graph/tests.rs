@@ -7,7 +7,7 @@ use starbreaker_shadercache::{Masks, Permutation, Stage};
 
 use super::select::{
     VertexFlags, best_permutation, cache_key_flags, engine_flags, material_mask, missing_flags, no_entry_reason,
-    of_pass, same_runtime_flags, tested_flags,
+    of_pass, same_runtime_flags, tested_flags, twin_flags,
 };
 use super::values::{ParamDefaults, material_values, numbers, with_parameter};
 use crate::mtl::{MtlFile, parse_mtl};
@@ -313,6 +313,30 @@ fn a_vertex_shader_feeds_a_pixel_shader_with_the_same_value_of_each_flag_that_bo
     assert!(same(0b1001, 0b0001));
     // A flag that another entry point of the family knows, but not this one.
     assert!(same_runtime_flags(0b0001, 0b0001, 0b0011, 0b0011));
+}
+
+#[test]
+fn a_twin_pixel_shader_has_the_same_program_under_other_runtime_flags() {
+    // Pixel shaders by (generation flags, runtime flags) with a program
+    // number. Runtime flags 1 and 2 (two skinning paths) give one program;
+    // runtime flag 4 (emission) changes it.
+    let programs: BTreeMap<(u64, u64), u32> =
+        [((0, 1), 10), ((0, 2), 10), ((0, 4), 11), ((8, 1), 20), ((8, 4), 21), ((16, 1), 30), ((16, 2), 31)].into();
+    let twins = |key: u64, rt: u64| {
+        let own = programs[&(key, rt)];
+        twin_flags(&programs, key, rt, |p| Ok(*p == own), |a, b| Ok(a == b)).unwrap()
+    };
+    // The cache has both: the same program.
+    assert_eq!(twins(0, 1), [2]);
+    // Key 8 has no shader of runtime flags 2: key 0 has both and the same
+    // program, but key 16 has both and two programs, so 2 is no twin.
+    assert_eq!(twins(8, 1), Vec::<u64>::new());
+    // Without key 16 the one witness, key 0, makes 2 a twin of key 8.
+    let witness: BTreeMap<(u64, u64), u32> = programs.iter().filter(|((gl, _), _)| *gl != 16).map(|(k, v)| (*k, *v)).collect();
+    let own = witness[&(8, 1)];
+    assert_eq!(twin_flags(&witness, 8, 1, |p| Ok(*p == own), |a, b| Ok(a == b)).unwrap(), [2]);
+    // Emission is a program of its own: never a twin.
+    assert!(!twins(0, 1).contains(&4));
 }
 
 #[test]
