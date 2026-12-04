@@ -699,6 +699,7 @@ pub fn tables() -> Result<Vec<Table>, String> {
         include_str!("../data/Layer.json"),
         include_str!("../data/GlassPBR.json"),
         include_str!("../data/Monitor.json"),
+        include_str!("../data/DisplayScreen.json"),
     ]
     .iter()
     .map(|json| Table::parse(json))
