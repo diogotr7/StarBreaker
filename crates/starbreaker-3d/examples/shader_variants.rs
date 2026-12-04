@@ -15,7 +15,7 @@
 //! ```
 //!
 //! `--families` reads each material file of the p4k and gives, for each
-//! named family, how many of its submaterials have a variant, and the
+//! named family, how many of its submaterials have a graph, and the
 //! reasons of the others (with three examples each). A third argument, a
 //! text file with one material file path on each line, reads only those
 //! files. Each file that has a named family is printed to stderr as
@@ -159,9 +159,8 @@ fn family_census(p4k_path: &str, families: &[String], list: Option<&str>) -> Res
             .map(|e| e.name.trim_start_matches("Data\\").replace('\\', "/"))
             .collect(),
     };
-    // family -> (submaterials, translated, reason -> examples, lighting type -> count)
-    #[allow(clippy::type_complexity)]
-    let mut out: BTreeMap<&str, (usize, usize, BTreeMap<String, Vec<String>>, BTreeMap<String, usize>)> = BTreeMap::new();
+    // family -> (submaterials, translated, reason -> examples)
+    let mut out: BTreeMap<&str, (usize, usize, BTreeMap<String, Vec<String>>)> = BTreeMap::new();
     for path in &paths {
         let Some(mtl) = load_material_file(&p4k, path) else { continue };
         let mut found = BTreeSet::new();
@@ -176,18 +175,8 @@ fn family_census(p4k_path: &str, families: &[String], list: Option<&str>) -> Res
             // the surface and proves the tidy graph. A census check of its own
             // would refuse what the export keeps (blended decals write no
             // lighting model) or keep what it refuses.
-            let result = graphs.material_graph(&p4k, sub).map(|graph| {
-                let outputs = &graph["outputs"];
-                let lighting = outputs["lighting_type"].as_str().unwrap_or("?");
-                let emission = if outputs.get("emission").is_some() { " with emission" } else { "" };
-                let decal = if outputs.get("alpha").is_some() { " decal" } else { "" };
-                format!("{lighting}{decal}{emission}")
-            });
-            match result {
-                Ok(lighting) => {
-                    entry.1 += 1;
-                    *entry.3.entry(lighting).or_default() += 1;
-                }
+            match graphs.material_graph(&p4k, sub) {
+                Ok(_) => entry.1 += 1,
                 Err(why) => {
                     eprintln!("fail {family} {path} {}\t{why}", sub.name);
                     entry.2.entry(why).or_default().push(format!("{path} {}", sub.name))
@@ -196,11 +185,11 @@ fn family_census(p4k_path: &str, families: &[String], list: Option<&str>) -> Res
         }
     }
     for family in families {
-        let Some((total, translated, reasons, lighting)) = out.get(family.as_str()) else {
+        let Some((total, translated, reasons)) = out.get(family.as_str()) else {
             println!("{family}: no submaterial");
             continue;
         };
-        println!("{family}: {translated} of {total} submaterials have a surface, lighting types {lighting:?}");
+        println!("{family}: {translated} of {total} submaterials have a graph");
         let mut reasons: Vec<_> = reasons.iter().collect();
         reasons.sort_by_key(|(_, names)| std::cmp::Reverse(names.len()));
         for (why, names) in reasons {
