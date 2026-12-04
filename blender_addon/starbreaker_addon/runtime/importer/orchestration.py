@@ -80,6 +80,7 @@ from .utils import (
     _gltf_matrix_to_blender_basis,
     _remapped_submaterial_for_slot,
     _scene_attachment_offset_to_blender,
+    _scene_container_matrix_to_blender,
     _scene_light_quaternion_to_blender,
     _scene_matrix_to_blender,
     _scene_position_to_blender,
@@ -1026,7 +1027,7 @@ class OrchestrationMixin:
                 or package_root
             )
         anchor.parent = parent
-        anchor.matrix_local = _scene_matrix_to_blender(interior.container_transform)
+        anchor.matrix_local = _scene_container_matrix_to_blender(interior.container_transform)
         interior_collection = self._ensure_interior_collection()
         interior_collection.objects.link(anchor)
 
