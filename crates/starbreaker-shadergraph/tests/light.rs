@@ -97,6 +97,14 @@ fn a_loop_over_the_lights_becomes_light_leaves() {
     assert!(leaves.contains(&"y".to_owned()) && !leaves.contains(&"x".to_owned()), "{leaves:?}");
     // The unlit part is exact: with no light, the colour is 2 y.
     assert_eq!(color(&t, 3.0), 6.0);
+    // The witness of the leaf is its value after one iteration: it reads `x`.
+    let leaf = t.graph.live(&t.roots()).into_iter().find(|&n| matches!(&t.graph.node(n).op, Op::Leaf(s) if s.starts_with(LIGHT_PREFIX))).unwrap();
+    let witness = t.witness[&leaf];
+    let read: Vec<String> = t.graph.live(&[witness]).into_iter().filter_map(|n| match &t.graph.node(n).op {
+        Op::Leaf(s) => Some(s.clone()),
+        _ => None,
+    }).collect();
+    assert!(read.contains(&"x".to_owned()), "{read:?}");
 }
 
 #[test]

@@ -144,11 +144,21 @@ impl Translator<'_> {
         let defs = self.loop_defs(header, merge)?;
         for &id in defs.iter() {
             let Some(Val::Scalars(x)) = after.0.borrow()[id as usize].clone() else { continue };
+            // A phi of the header still has its value from before the
+            // iteration (the accumulator's start): its witness is its value
+            // from inside the loop, after the iteration.
+            let inside = header.phis.iter().find(|p| p.id == id).and_then(|p| {
+                p.args.chunks(2).map(|c| c[0]).find(|v| *v != id && defs.contains(v))
+            });
+            let once = match inside.and_then(|v| after.0.borrow().get(v as usize).cloned().flatten()) {
+                Some(Val::Scalars(w)) if w.len() == x.len() => w,
+                _ => x.clone(),
+            };
             let v: Vec<NodeId> = (0..x.len())
                 .map(|k| {
                     let kind = self.g.node(x[k]).kind;
                     let leaf = self.g.leaf(kind, &format!("{LIGHT_PREFIX}loop%{}.%{id}.{k}", header.label));
-                    self.witness.insert(leaf, x[k]);
+                    self.witness.insert(leaf, once[k]);
                     leaf
                 })
                 .collect();
