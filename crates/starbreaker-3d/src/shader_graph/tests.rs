@@ -1207,6 +1207,18 @@ fn an_image_with_an_input_but_no_size_is_not_an_absent_slot() {
 }
 
 #[test]
+fn a_failed_material_load_keeps_the_path_and_parse_reason() {
+    let (p4k, dir) = game_and_root("material-reason", b"not a material");
+    let missing = crate::pipeline::load_mtl_with_reason(&p4k, "Data/missing.mtl").err().unwrap();
+    assert!(missing.contains("Data/missing.mtl") && missing.contains("not in the game data"));
+    let path = r"Engine\ShaderCache_Vulkan.pak";
+    let malformed = crate::pipeline::load_mtl_with_reason(&p4k, path).err().unwrap();
+    assert!(malformed.starts_with(path) && malformed.len() > path.len() + 2);
+    assert!(crate::pipeline::try_load_mtl(&p4k, path).is_none());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn an_always_discarding_forward_shader_needs_no_colour_target() {
     use starbreaker_shadergraph::binding::Blend;
     // Synthetic SPIR-V: Shader capability, Fragment main with OriginUpperLeft,
