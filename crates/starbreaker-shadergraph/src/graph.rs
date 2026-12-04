@@ -216,6 +216,41 @@ impl Graph {
         self.intern(Op::Select, kind, vec![c, a, b])
     }
 
+    /// `n` where the boolean `c` is known to be `value`: each select on `c`
+    /// (or on its logical not) takes its branch, so what only the other
+    /// branch reads is dropped. Where `c` is `value`, the result has the
+    /// value of `n`.
+    pub fn assume(&mut self, n: NodeId, c: NodeId, value: bool) -> NodeId {
+        self.assume_in(n, c, value, &mut HashMap::new())
+    }
+
+    fn assume_in(&mut self, n: NodeId, c: NodeId, value: bool, memo: &mut HashMap<NodeId, NodeId>) -> NodeId {
+        if let Some(&done) = memo.get(&n) {
+            return done;
+        }
+        let node = self.node(n).clone();
+        let known = |g: &Self, x: NodeId| match &g.node(x).op {
+            _ if x == c => Some(value),
+            Op::Scalar(ScalarOp::LNot) if g.node(x).args[0] == c => Some(!value),
+            _ => None,
+        };
+        let out = if node.args.is_empty() {
+            n
+        } else if let (Op::Select, Some(taken)) = (&node.op, known(self, node.args[0])) {
+            self.assume_in(node.args[if taken { 1 } else { 2 }], c, value, memo)
+        } else {
+            let args: Vec<NodeId> = node.args.iter().map(|&x| self.assume_in(x, c, value, memo)).collect();
+            match node.op {
+                _ if args == node.args => n,
+                Op::Select => self.select(args[0], args[1], args[2]),
+                Op::Scalar(op) => self.op(op, &args),
+                op => self.intern(op, node.kind, args),
+            }
+        };
+        memo.insert(n, out);
+        out
+    }
+
     /// True if `n` is a select between constants, or between such selects.
     /// `top`: a constant alone is not a choice.
     fn constant_choice(&self, n: NodeId, top: bool) -> bool {
