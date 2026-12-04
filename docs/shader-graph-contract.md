@@ -763,7 +763,7 @@ has no other writer. `source.translator_version` is `tidy-8`.
 
   | Family | Graph | Share | Most frequent reasons of the others |
   |---|---|---|---|
-  | `Cloth` | 0 of 101 | 0 % | No texture slot rules (101) |
+  | `Cloth` | 101 of 101 | 100 % | None. Recounted after the texture slot rules (WOR-891) |
   | `DisplayScreen` | 2256 of 2686 | 84.0 % | See below |
   | `Eye` | 158 of 319 | 49.5 % | No `EyeZPassPS` for the flags, the cache has only the forward `EyePS` (153) |
   | `GlassPBR` | 8057 of 8391 | 96.0 % | See below |
@@ -808,11 +808,16 @@ has no other writer. `source.translator_version` is `tidy-8`.
     `LayerBlend_V2`.
   - A value of massive instancing (`MassiveInstancing.matInfo`) with no
     rule (4).
-- **`Cloth` materials with no graph** (all 101 in the LIVE data of 4 Dec
-  2026). The table has no texture slot rules (`material_textures` is
-  empty), so the export binds no texture ("texture without a file:
-  normalMap"). The census before 4 Dec 2026 found no compiled G-buffer
-  shader for the flags of 29 of them.
+- **`Cloth` texture slots.** The shader reads three textures: `diffuseMap`
+  (`$Diffuse`, `TexSlot1`), `normalMap` (`$Normal`, `TexSlot2`, flag
+  `NORMAL_MAP`) and `detailMap` (`$Detail`, `TexSlot6`, flag
+  `DETAIL_MAPPING`). `normalMap` is a two-channel texture: the shader reads
+  no gloss from it, and the smoothness is `FiberSmoothness` (with the detail
+  gloss). An empty `TexSlot1` is white and an empty `TexSlot2` is flat
+  (assumed, as for `Illum`); an empty `TexSlot6` has no value. All 101
+  submaterials have a graph (LIVE data of 4 Dec 2026). The census before 4
+  Dec 2026 found no compiled G-buffer shader for the flags of 29 of them;
+  the export path finds one for each.
 - **`Layer` materials with no graph** (1768 of 2241 in the LIVE data of 4
   Dec 2026):
   - An empty detail slot (`TexSlot7`, 1194) or blend slot (`TexSlot8`, 375)
