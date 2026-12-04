@@ -132,6 +132,55 @@ fn a_reflectance_that_reads_the_smoothness_keeps_the_classes() {
     assert_eq!(c.diffuse[0], vec![x.albedo]);
 }
 
+/// The light callback of `%TRANSMITTANCE_LIGHTING` lights the diffuse part
+/// with `DiffuseApproxOrenNayar`: `N.L * max(A + B * x, 0)`, where `A` and
+/// `B` read the roughness. The engine still multiplies all diffuse light by
+/// the one albedo (`(Diffuse + Ambient) * Albedo`): the term is diffuse
+/// light, as its coefficient says.
+#[test]
+fn a_diffuse_term_that_reads_the_roughness_is_diffuse_light() {
+    let mut x = glass(|_, _, spec_x| spec_x);
+    let g = &mut x.g;
+    let sun = g.leaf(Kind::F, "sun.y");
+    let one = g.float(1.0);
+    let rough = g.op(ScalarOp::Sub, &[one, x.smoothness]);
+    let a = g.op(ScalarOp::Add, &[one, rough]);
+    let a = g.op(ScalarOp::Div, &[one, a]);
+    let b = g.op(ScalarOp::Mul, &[rough, a]);
+    let ndl = g.op(ScalarOp::Mul, &[sun, x.normal[0]]);
+    let on = g.op(ScalarOp::Mul, &[b, ndl]);
+    let on = g.op(ScalarOp::Add, &[a, on]);
+    let zero = g.float(0.0);
+    let on = g.op(ScalarOp::Max, &[on, zero]);
+    let on = g.op(ScalarOp::Mul, &[ndl, on]);
+    let diffuse = g.op(ScalarOp::Mul, &[x.albedo, on]);
+    let colour = g.op(ScalarOp::Add, &[x.colour, diffuse]);
+    let c = cut(&mut x.g, &light(), &x.witness, &BTreeMap::new(), &roles(), [colour; 3]).unwrap();
+    assert_eq!(c.specular[0], vec![x.weight, x.weight]);
+    assert_eq!(c.diffuse[0], vec![x.albedo, x.albedo]);
+    let s = surface(&mut x.g, &c, &[], None).unwrap();
+    assert_eq!(s.albedo, [x.albedo; 3]);
+    assert_eq!(s.specular, [x.weight; 3]);
+}
+
+/// A term that reads the reflectance is specular light, even if its
+/// coefficient is the albedo.
+#[test]
+fn a_term_that_reads_the_reflectance_stays_specular_light() {
+    let mut x = glass(|_, _, spec_x| spec_x);
+    let g = &mut x.g;
+    let sun = g.leaf(Kind::F, "sun.y");
+    let ndl = g.op(ScalarOp::Mul, &[sun, x.normal[0]]);
+    let t = g.op(ScalarOp::Mul, &[ndl, x.smoothness]);
+    let t = g.op(ScalarOp::Mul, &[t, x.reflectance]);
+    let t = g.op(ScalarOp::Exp, &[t]);
+    let term = g.op(ScalarOp::Mul, &[x.albedo, t]);
+    let colour = g.op(ScalarOp::Add, &[x.colour, term]);
+    let c = cut(&mut x.g, &light(), &x.witness, &BTreeMap::new(), &roles(), [colour; 3]).unwrap();
+    assert_eq!(c.diffuse[0], vec![x.albedo]);
+    assert_eq!(c.specular[0].len(), 3);
+}
+
 #[test]
 fn no_value_for_a_role_refuses_the_shader() {
     let mut x = glass(|_, _, spec_x| spec_x);

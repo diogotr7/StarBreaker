@@ -16,7 +16,12 @@
 //!    and the material keeps the hand port.
 //! 2. **Classes.** A light term whose [`cut::cone`] reads the smoothness (by
 //!    a path past the reflectance, which can read it too) is *specular*
-//!    light, another light term is *diffuse* light. In each colour
+//!    light, another light term is *diffuse* light. One exception: a diffuse
+//!    model can read the roughness too (the Oren-Nayar diffuse of the
+//!    `%TRANSMITTANCE_LIGHTING` light callback). The engine multiplies all
+//!    diffuse light by one albedo, so a term that does not read the
+//!    reflectance and has the coefficient of a term of the first kind is
+//!    diffuse light. In each colour
 //!    channel, the terms of one class must have one coefficient (numeric
 //!    check on pseudo-random inputs): that is the `specular` weight and the
 //!    `albedo`. A coefficient that reads the smoothness is left out: it holds
@@ -329,6 +334,21 @@ pub fn cut(
     let (mut diffuse, mut specular) = (<[Vec<NodeId>; 3]>::default(), <[Vec<NodeId>; 3]>::default());
     for (c, part) in parts.iter().enumerate() {
         let (mut model, mut found) = ([0usize; 2], [false; 2]);
+        // The coefficients of the light terms that do not read the
+        // smoothness: the engine multiplies all diffuse light by one albedo
+        // (`(Diffuse + Ambient) * Albedo`).
+        let albedo: Vec<NodeId> = match constant_smoothness {
+            Some(_) => Vec::new(),
+            None => part
+                .terms
+                .iter()
+                .filter(|&(&term, &k)| g.const_bits(k).is_none() && !reads(g, witness, term, smoothness, &reflectance))
+                .map(|(_, &k)| k)
+                .collect(),
+        };
+        let is_albedo = |k: NodeId| albedo.iter().any(|&a| a == k || equal_values(g, &[a], &[k]));
+        let reads_reflectance =
+            |term: NodeId| reflectance.iter().any(|&r| g.const_bits(r).is_none() && reads(g, witness, term, r, &[]));
         for (&term, &coefficient) in &part.terms {
             if constant_smoothness.is_some() {
                 // No smoothness value to follow: the coefficient names the class.
@@ -339,7 +359,11 @@ pub fn cut(
             }
             // The reflectance can read the smoothness (a crack mask that
             // reads both): only a path past the reflectance counts.
-            let class = usize::from(reads(g, witness, term, smoothness, &reflectance));
+            // A diffuse model can read the roughness too (the Oren-Nayar
+            // diffuse of a light callback): a term under the albedo that
+            // does not read the reflectance is diffuse light.
+            let rough = reads(g, witness, term, smoothness, &reflectance);
+            let class = usize::from(rough && !(is_albedo(coefficient) && !reads_reflectance(term)));
             found[class] = true;
             // A coefficient that reads the smoothness holds a part of the
             // reflection model (the environment Fresnel of a light probe),
