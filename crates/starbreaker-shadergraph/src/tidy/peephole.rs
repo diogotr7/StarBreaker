@@ -5,7 +5,10 @@
 //!
 //! - `v * (1 / sqrt(dot(v, v)))` becomes `normalize(v)`.
 //! - A chain of "multiply by a constant" and "add a constant" becomes one
-//!   `madd` (`x * a + b`), or `x` itself when a is 1 and b is 0.
+//!   `madd` (`x * a + b`), or `x` itself when a is 1 and b is 0. A step that
+//!   adds a constant ends a chain: in f32 the add rounds, and a step after it
+//!   works on the rounded value. `1 - (1 - x)` is 0 for a small x, not x, and
+//!   a shader that compares it with 0 would take the other side.
 
 use std::collections::HashMap;
 
@@ -89,14 +92,20 @@ pub fn simplify(t: &Tidy, roots: &Roots) -> (Tidy, Roots) {
         }
         let vector = t.is_vector(TRef::N(n, 0));
         let mut form = affine(kind, &args);
-        // The base is `y * a2 + c2` itself: one operation on `y`.
+        // The base is `y * a2` itself: one operation on `y`. A base that
+        // adds a constant (`c2`) is not, as its add rounds (module text).
         let chain = match form {
-            Some((TRef::N(b, 0), a, c)) => forms.get(&b).map(|&(y, a2, c2)| (y, zip(a, a2, |p, q| p * q), zip(zip(a, c2, |p, q| p * q), c, |p, q| p + q))),
+            Some((TRef::N(b, 0), a, c)) => forms
+                .get(&b)
+                .filter(|(_, _, c2)| c2.iter().all(|&v| v == 0.0))
+                .map(|&(y, a2, _)| (y, zip(a, a2, |p, q| p * q), c)),
             _ => None,
         };
         if let Some((y, a, c)) = chain {
+            // A scale near 1 keeps the sign and the size of `y`; an add of
+            // even a small constant does not (a compare with 0).
             let near = |v: Constant, k: f32| v.iter().all(|x| (x - k).abs() < 1e-6);
-            if near(a, 1.0) && near(c, 0.0) && (out.is_vector(y) || !vector) {
+            if near(a, 1.0) && c.iter().all(|&v| v == 0.0) && (out.is_vector(y) || !vector) {
                 whole.insert(n, y);
                 continue;
             }
