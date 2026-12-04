@@ -372,6 +372,17 @@ valid graph. Code: `blender_addon/starbreaker_addon/runtime/shader_graph_plan.py
   `unlit` needs `emission`: an Emission shader (strength 1) added to a
   Transparent BSDF whose colour is `1 - alpha`. A discarded pixel adds and
   hides nothing.
+  `glass` needs `albedo`, `normal`, `smoothness`, `reflectance`,
+  `specular_weight` and `transmission`. Its picture is the one of the forward
+  pass: a Diffuse BSDF (colour `albedo`), a Glossy BSDF (colour
+  `specular_weight` times the Schlick Fresnel of `reflectance` at `|N.V|`),
+  a Refraction BSDF (colour `transmission`, index of refraction 1.05, the
+  value of the hand-made glass shader) and an Emission shader (strength 1).
+  The Fresnel is in the add-on because the graph leaves out the probe's own;
+  `transmission` already holds the share that the front reflects away, so
+  the refraction has none. Only a camera ray sees the closures: another ray
+  sees a clear Transparent BSDF (as the hand-made glass shader), so a view
+  through stacked panes is not darkened. Emission is on every ray.
 - **Values.** A `parameter` or `packed_field` value is set on the input of
   the group node, except `Instance Wear`: it gets the value of the scene's
   wear slider when the material is built (import, or a paint that builds the

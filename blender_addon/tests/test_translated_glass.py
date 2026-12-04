@@ -9,8 +9,14 @@ record has a ``glass`` field. Stub suite (no Blender), with the helpers of
 
 from __future__ import annotations
 
+import json
+import os
+import shutil
+import subprocess
+import tempfile
 import types
 import unittest
+from pathlib import Path
 
 import shader_graph_samples as samples
 import test_translated as base
@@ -191,6 +197,36 @@ class GlassLitMaterialTests(base.TranslatedCase):
         self.assertTrue(built)
         output = next(n for n in material.node_tree.nodes if n.bl_idname == "ShaderNodeOutputMaterial")
         self.assertEqual(output.inputs[0].links[0].from_socket.node.node_tree.name, "SB To Principled Glass")
+
+
+PROBE = Path(__file__).resolve().parent / "translated_glass_blender_probe.py"
+BLENDER = os.environ.get("BLENDER_BIN") or shutil.which("blender")
+
+
+@unittest.skipUnless(BLENDER and Path(BLENDER).is_file(), "requires Blender (set BLENDER_BIN)")
+class GlassBlenderTests(unittest.TestCase):
+    """The glass group in Cycles gives the picture of the game's forward pass."""
+
+    def test_the_rendered_pane_has_the_colour_of_the_forward_pass(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            result = Path(directory) / "result.json"
+            run = subprocess.run(
+                [BLENDER, "-b", "--factory-startup", "--python-exit-code", "1", "--python", str(PROBE), "--", str(result)],
+                capture_output=True, text=True, timeout=600,
+            )
+            self.assertTrue(result.is_file(), run.stdout[-3000:] + run.stderr[-3000:])
+            report = json.loads(result.read_text(encoding="utf-8"))
+        world = report["world"]
+        want = {
+            "transmission": [w * t for w, t in zip(world, (0.5, 0.25, 1.0))],
+            "emission": [0.1, 0.2, 0.3],
+            "specular": [0.04 * w for w in world],  # F0 at normal incidence, the world reflected
+            "stacked": [0.5 * w for w in world],  # the pane behind is clear to a refracted view
+        }
+        for name, colour in want.items():
+            with self.subTest(case=name):
+                for got, expected in zip(report["rows"][name], colour):
+                    self.assertAlmostEqual(got, expected, delta=0.005, msg=f"Blender {report['blender']}")
 
 
 if __name__ == "__main__":
