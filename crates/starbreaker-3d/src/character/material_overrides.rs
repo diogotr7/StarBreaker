@@ -16,38 +16,42 @@
 //!   or adds the slot;
 //! - shader parameters by name (the CHF stores the names of the shader's
 //!   public parameters, `shaderParamsToExport` of the serialization presets);
-//! - colours ([`shader_colour`]).
+//! - colours ([`shader_colour`]), each only if a serialization preset of
+//!   the slot exports its shader parameter
+//!   ([`super::customization::exported_parameters`]); another is a warning.
 //!
 //! [`customize_material`] does the merge. The shader graphs and the material
 //! sidecar then read the material that the game draws.
+
+use std::collections::BTreeSet;
 
 use crate::mtl::{AuthoredAttribute, AuthoredTexture, MtlFile, PublicParam, SubMaterial, TextureSlotBinding};
 
 use super::customization::{CustomizableMaterial, CustomizedMaterial, CustomizedSubmaterial};
 
 /// The shader parameter and its material value (as the `.mtl` text) of the
-/// CHF colour `name` with the value `rgba` (0..1, from bytes).
+/// CHF colour `name` with the value `rgba` (0..1, from bytes). The caller
+/// applies it only if a serialization preset exports that parameter.
 ///
-/// The CHF stores colours under a hash that is not the hash of the shader
-/// parameter's name; the names here are the labels of those hashes
-/// (`starbreaker_common::name_hash`). Each is the colour parameter of the
-/// serialization preset that exports it: `BodyColor` is `FinalSkinTone`
-/// (the only colour of the skin presets), `EyeColor` is `IrisColor` (the
-/// only colour of the eye preset), and the makeup colours are the diffuse
-/// colours of the three makeup layers. A layer is one makeup texture
-/// (`Makeup_1` eyes in TexSlot13, `Makeup_2` cheeks in TexSlot14, `Makeup_3`
-/// lips in TexSlot15) and its colours 1, 2, 3 are the colours of the mask's
-/// red, green and blue channels (`Makeup1DiffuseR`, `G`, `B`). A colour is
-/// sRGB in the CHF and linear in a material.
+/// The CHF keys most colours by the CRC32C of the shader parameter's name
+/// (`DyeColor`, `BaseTintColor`, the integer parameters): the parameter is
+/// `name`. The skin, eye and makeup colours have other keys. They are not the
+/// hash of any DataCore string (CRC32C and CRC32 of the 463,829 strings of
+/// game build 4.10, as is and lower case; `cli/examples/crack_chf_hashes.rs`),
+/// so DataCore cannot give their parameter. Their names are the labels of
+/// those keys (`starbreaker_common::name_hash`), and their parameter is the
+/// colour that the slot's presets export for them: `BodyColor` is
+/// `FinalSkinTone` (the only colour of the head and body presets),
+/// `EyeColor` is `IrisColor` (the only parameter of the eye preset), and the
+/// makeup colours are the diffuse colours of the three makeup layers. A layer
+/// is one makeup texture (`Makeup_1` eyes in TexSlot13, `Makeup_2` cheeks in
+/// TexSlot14, `Makeup_3` lips in TexSlot15) and its colours 1, 2, 3 are the
+/// colours of the mask's red, green and blue channels (`Makeup1DiffuseR`,
+/// `G`, `B`). A colour is sRGB in the CHF and linear in a material.
 ///
 /// The CHF stores the integer parameters (`*NumTilesU`, `*OffsetV`, …) as
 /// colours: the red byte is the value.
-///
-/// Known gap: this map is written by hand. It must come from the
-/// serialization presets in DataCore (`shaderParamsToExport`), as must the
-/// hand port's `BodyColor` → `FinalSkinTone` copy. Until then, a colour that
-/// is not here is reported (a warning), not dropped in silence.
-pub(crate) fn shader_colour(name: &str, rgba: [f32; 4]) -> Option<(String, String)> {
+pub(crate) fn shader_colour(name: &str, rgba: [f32; 4]) -> (String, String) {
     let linear = || rgba[..3].iter().map(|&c| srgb_to_linear(c).to_string()).collect::<Vec<_>>().join(",");
     for (region, layer) in [("Eye", 1), ("Cheek", 2), ("Lip", 3)] {
         if let Some(n) = name.strip_prefix(region).and_then(|rest| rest.strip_prefix("MakeupColor")) {
@@ -55,22 +59,21 @@ pub(crate) fn shader_colour(name: &str, rgba: [f32; 4]) -> Option<(String, Strin
                 "1" => 'R',
                 "2" => 'G',
                 "3" => 'B',
-                _ => return None,
+                _ => continue,
             };
-            return Some((format!("Makeup{layer}Diffuse{channel}"), linear()));
+            return (format!("Makeup{layer}Diffuse{channel}"), linear());
         }
     }
     let integer = ["NumTilesU", "NumTilesV", "OffsetU", "OffsetV"].iter().any(|s| name.ends_with(s));
     if integer {
-        return Some((name.to_owned(), ((rgba[0] * 255.0).round() as i32).to_string()));
+        return (name.to_owned(), ((rgba[0] * 255.0).round() as i32).to_string());
     }
     let parameter = match name {
         "BodyColor" => "FinalSkinTone",
         "EyeColor" => "IrisColor",
-        "DyeColor" | "BaseTintColor" => name,
-        _ => return None,
+        _ => name,
     };
-    Some((parameter.to_owned(), linear()))
+    (parameter.to_owned(), linear())
 }
 
 fn srgb_to_linear(c: f32) -> f32 {
@@ -79,11 +82,14 @@ fn srgb_to_linear(c: f32) -> f32 {
 
 /// Merge the CHF overrides `customized` into `mtl`. `editable`: what the
 /// game's customizer edits for this item (the submaterials that get its
-/// generation flags). Returns the CHF colours that have no shader parameter.
+/// generation flags). `exported`: the shader parameters that the
+/// serialization presets export for this slot. Returns the CHF colours whose
+/// parameter is not exported; they are not applied.
 pub fn customize_material(
     mtl: &mut MtlFile,
     customized: &CustomizedMaterial,
     editable: Option<&CustomizableMaterial>,
+    exported: &BTreeSet<String>,
 ) -> Vec<String> {
     let mut unknown = Vec::new();
     if let Some(editable) = editable {
@@ -97,7 +103,7 @@ pub fn customize_material(
         let Some(sub) = mtl.materials.iter_mut().find(|s| s.name.eq_ignore_ascii_case(&overrides.name)) else {
             continue;
         };
-        unknown.extend(customize_submaterial(sub, overrides));
+        unknown.extend(customize_submaterial(sub, overrides, exported));
     }
     unknown
 }
@@ -127,9 +133,9 @@ fn set_param(sub: &mut SubMaterial, name: &str, value: String) {
     }
 }
 
-/// Apply one submaterial's overrides. Returns the colours that have no
-/// shader parameter.
-fn customize_submaterial(sub: &mut SubMaterial, overrides: &CustomizedSubmaterial) -> Vec<String> {
+/// Apply one submaterial's overrides. Returns the colours whose parameter is
+/// not in `exported`.
+fn customize_submaterial(sub: &mut SubMaterial, overrides: &CustomizedSubmaterial, exported: &BTreeSet<String>) -> Vec<String> {
     for (slot, path) in &overrides.textures {
         match sub.authored_textures.iter_mut().find(|t| t.slot == *slot) {
             Some(t) => {
@@ -161,9 +167,11 @@ fn customize_submaterial(sub: &mut SubMaterial, overrides: &CustomizedSubmateria
     }
     let mut unknown = Vec::new();
     for (name, rgba) in &overrides.colors {
-        match shader_colour(name, *rgba) {
-            Some((parameter, value)) => set_param(sub, &parameter, value),
-            None => unknown.push(name.clone()),
+        let (parameter, value) = shader_colour(name, *rgba);
+        if exported.contains(&parameter) {
+            set_param(sub, &parameter, value);
+        } else {
+            unknown.push(name.clone());
         }
     }
     unknown
@@ -211,6 +219,11 @@ mod tests {
         }
     }
 
+    /// Part of what the head presets export (`head_itemport_skinitemport`).
+    fn exported() -> BTreeSet<String> {
+        ["FrecklesAmount", "FinalSkinTone", "Makeup2DiffuseB", "Makeup2NumTilesV"].map(String::from).into()
+    }
+
     fn param<'a>(sub: &'a SubMaterial, name: &str) -> Option<&'a str> {
         sub.public_params.iter().find(|p| p.name == name).map(|p| p.value.as_str())
     }
@@ -222,7 +235,7 @@ mod tests {
             submaterials: vec![0],
             additional_flags: "%CUSTOMISATION_ADVANCED%MELANIN_CONTROLS%TONE_ADJUSTMENT".into(),
         };
-        customize_material(&mut mtl, &overrides(), Some(&editable));
+        customize_material(&mut mtl, &overrides(), Some(&editable), &exported());
         let sub = &mtl.materials[0];
         assert_eq!(sub.string_gen_mask, "%NORMAL_MAP%TONE_ADJUSTMENT%CUSTOMISATION_ADVANCED%MELANIN_CONTROLS");
         let authored = sub.authored_attributes.iter().find(|a| a.name == "StringGenMask").unwrap();
@@ -233,7 +246,7 @@ mod tests {
     #[test]
     fn chf_textures_replace_or_add_slots() {
         let mut mtl = head();
-        customize_material(&mut mtl, &overrides(), None);
+        customize_material(&mut mtl, &overrides(), None, &exported());
         let sub = &mtl.materials[0];
         let diffuse = sub.authored_textures.iter().find(|t| t.slot == "TexSlot1").unwrap();
         assert_eq!(diffuse.path, "objects/other_diff.tif");
@@ -250,7 +263,7 @@ mod tests {
     #[test]
     fn chf_params_and_colours_become_shader_parameters() {
         let mut mtl = head();
-        let unknown = customize_material(&mut mtl, &overrides(), None);
+        let unknown = customize_material(&mut mtl, &overrides(), None, &exported());
         let sub = &mtl.materials[0];
         assert_eq!(param(sub, "FrecklesAmount"), Some("0.25"));
         assert_eq!(param(sub, "Makeup2OpacityR"), Some("0.4"));
@@ -264,13 +277,32 @@ mod tests {
         assert_eq!(unknown, vec!["Unlabelled".to_owned()]);
     }
 
+    /// A colour whose parameter the slot's presets do not export is a
+    /// warning, and the material keeps its own value.
+    #[test]
+    fn a_colour_that_the_presets_do_not_export_is_not_applied() {
+        let mut mtl = head();
+        let skin_only = BTreeSet::from(["FinalSkinTone".to_owned()]);
+        let mut unknown = customize_material(&mut mtl, &overrides(), None, &skin_only);
+        unknown.sort();
+        assert_eq!(unknown, ["CheekMakeupColor3", "Makeup2NumTilesV", "Unlabelled"]);
+        let sub = &mtl.materials[0];
+        assert_eq!(param(sub, "Makeup2DiffuseB"), None);
+        assert!(param(sub, "FinalSkinTone").is_some_and(|t| t.starts_with("1,")));
+        // No preset for the slot: nothing is applied.
+        let mut mtl = head();
+        assert_eq!(customize_material(&mut mtl, &overrides(), None, &BTreeSet::new()).len(), 4);
+        assert_eq!(param(&mtl.materials[0], "FinalSkinTone"), Some("0.1,0.05,0.03"));
+    }
+
     #[test]
     fn makeup_colours_are_the_layer_diffuse_of_their_channel() {
         let c = [0.0, 0.0, 0.0, 1.0];
-        assert_eq!(shader_colour("EyeMakeupColor1", c).unwrap().0, "Makeup1DiffuseR");
-        assert_eq!(shader_colour("CheekMakeupColor2", c).unwrap().0, "Makeup2DiffuseG");
-        assert_eq!(shader_colour("LipMakeupColor3", c).unwrap().0, "Makeup3DiffuseB");
-        assert_eq!(shader_colour("EyeColor", c).unwrap().0, "IrisColor");
-        assert_eq!(shader_colour("TattooOffsetU", [2.0 / 255.0, 0.0, 0.0, 0.0]).unwrap(), ("TattooOffsetU".into(), "2".into()));
+        assert_eq!(shader_colour("EyeMakeupColor1", c).0, "Makeup1DiffuseR");
+        assert_eq!(shader_colour("CheekMakeupColor2", c).0, "Makeup2DiffuseG");
+        assert_eq!(shader_colour("LipMakeupColor3", c).0, "Makeup3DiffuseB");
+        assert_eq!(shader_colour("EyeColor", c).0, "IrisColor");
+        assert_eq!(shader_colour("DyeColor", c).0, "DyeColor");
+        assert_eq!(shader_colour("TattooOffsetU", [2.0 / 255.0, 0.0, 0.0, 0.0]), ("TattooOffsetU".into(), "2".into()));
     }
 }

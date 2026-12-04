@@ -5,21 +5,22 @@ the Blender add-on. The exporter translates a compiled pixel shader to a graph
 of simple operations. The add-on makes shared node groups from each graph: all
 materials of the variant use them.
 
-This document is the format. Version: **5**.
+This document is the format. Version: **6**.
 
 | Side | Code |
 |---|---|
 | Rust types, reader, validator | `crates/starbreaker-shadergraph` |
 | Add-on reader, validator (no `bpy`) | `blender_addon/starbreaker_addon/runtime/shader_graph.py` |
-| Fixtures that both sides run | `crates/starbreaker-shadergraph/tests/fixtures/contract_v5` |
+| Fixtures that both sides run | `crates/starbreaker-shadergraph/tests/fixtures/contract_v6` |
 
 Version 1 was the file format and its validation. Version 2 adds the
 operations `frem`, `exp` and `log`. Version 3 adds the palette part `decal`
 (see [Palette parts](#palette-parts)). Version 4 adds the surface output
 `cloth` (see [Surface outputs](#surface-outputs)). Version 5 adds the lighting
-type `glass` and the surface outputs `specular_weight` and `transmission`;
-nothing else is different. A reader of version 5 refuses a file of an earlier
-version (`unknown_version`). So an export made with version 4 or earlier needs
+type `glass` and the surface outputs `specular_weight` and `transmission`.
+Version 6 adds the surface output `transmittance`; nothing else is
+different. A reader of version 6 refuses a file of an earlier version
+(`unknown_version`). So an export made with version 5 or earlier needs
 a new export:
 until then the add-on uses its hand-made shader for each material. The exporter writes graphs with its shader graph option: the path of
 the files in an export, and the fields that connect a material to its graph,
@@ -273,6 +274,7 @@ value is necessary. Each value is a reference at the top level.
 | `cloth` | float | The cloth amount, 0 to 1: the value that the game's deferred pass reads for its cloth lighting model. A writer writes it only with `lighting_type` `cloth`. Since version 4. |
 | `specular_weight` | vector | The weight of the specular light, for each colour channel. Since version 5. |
 | `transmission` | vector | The light that passes through the surface, for each colour channel. Since version 5. |
+| `transmittance` | float | The transmittance of skin and teeth: the value that the game's G-buffer stores for its skin and teeth lighting models (`bufferC.z`, not the colour that the deferred pass makes of it), 0 for a pixel of another model. A graph whose value is always 0 has no `transmittance` output. Since version 6. |
 
 The values are the surface values before the shader packs them for its render
 targets.
@@ -365,7 +367,9 @@ valid graph. Code: `blender_addon/starbreaker_addon/runtime/shader_graph_plan.py
   `SB To Principled <type>`, and that goes into the Material Output. Each
   type has a group. `standard`, `skin`, `eye`, `hair` and `cloth` need
   `albedo`, `normal`, `smoothness` and `reflectance`. `skin` and `eye` add
-  random-walk subsurface. `cloth` adds sheen: its weight is the `cloth`
+  random-walk subsurface. Its scale is the hand-made skin shader's: the
+  constant scale times `1 + 4 * transmittance` (`transmittance` 0 if the
+  graph has none), so thin regions such as ears scatter further. `cloth` adds sheen: its weight is the `cloth`
   output (0 if the graph has none), its tint and roughness are Blender's
   defaults. The game's cloth model has its own specular term for the fibres
   (`SpecularCloth` in the shader include `clothLib`); sheen is the nearest
@@ -495,6 +499,16 @@ has no other writer. `source.translator_version` is `tidy-3`.
   `rgb * a`), which is `a * rgb + (1 - a) * behind`, the alpha blend of
   `UIMeshPS` (`rgb, a` of the same function). A material with
   `SINGLE_PASS_ADDITIVE_BLENDING` draws only the additive pass.
+- **Forward passes with the material's blend.** A pass with no blend state
+  and no `IgnoreMaterialState` blends as the material says
+  (`material_state` in the table): additive for a material with the
+  additive flag, the alpha blend for an opacity below 1, else no blend
+  (`opaque`: `alpha` 1). `Monitor` has one such pass (`MonitorPS`, with
+  `MonitorVS`): its G-buffer pass writes only the normal, and the game draws
+  the screen in this pass over it. In the LIVE data of 4 Dec 2026, 1038 of
+  1484 `Monitor` submaterials are opaque, 296 alpha blended and 150
+  additive. An alpha-blended `Monitor` (often an opacity near 0.1) is a
+  faint glow over the layers below it, which carry the text of the screen.
 - **Lit forward passes.** A family whose forward pass lights the surface
   itself (`GlassPBR`) has a `lit` rule in its table: the resources whose
   reads are light, and the role rules. The export translates the shader with
@@ -515,7 +529,11 @@ has no other writer. `source.translator_version` is `tidy-3`.
   (a lighting type, a palette index, a flag) is a constant of the graph. A
   float, and a packed field that the shader only unpacks to a float, is an
   input. An input that is 0 in the material is a constant, and the graph
-  folds. Palette entries and `Instance Wear` are never constants.
+  folds. Palette entries and `Instance Wear` are never constants. Nor is an
+  instance value that the add-on drives after import (`instance_inputs` of
+  the binding table): the 24 wrinkle weights of `HumanSkin_V2`
+  (`wrinkle_00` to `wrinkle_23`, `PI_WrinklesMask` in flat order, as the
+  hand-made skin shader names them) and its `Sweat Amount`.
 - **Flags in a word with a value.** The shader tests a flag with a mask
   (`word & 8`). A mask that is one run of bits is a bit field of the word,
   shifted back into place (`Graph::field` in `graph.rs`). Then the flag is
@@ -753,9 +771,34 @@ has no other writer. `source.translator_version` is `tidy-3`.
     2000 pseudo-random inputs differ, all in one surface value. The cause is
     probably a step of the height search that a rounding difference moves;
     it is not proven.
+- **`Monitor` materials with no graph** (10 of 1484): the material names a
+  diffuse file that is not in the game data.
+- **`DisplayScreen`.** The table has the G-buffer pass
+  (`DisplayScreenZPassPS`): the shader says `SupportsDeferredShading`, and
+  this pass writes the screen image as emission (`glassLib`, flag
+  `EMISSIVE_MAP`). The image is `$RenderToTexture` in `TexSlot9` (the UI
+  image of the object, as for `UIPlane`) or an image file. The size of the
+  render target (`RenderToTextureSizeParams`) has the values of the
+  `UIPlane` table: the read of the image is `uv * size + offset` and the
+  bias and the exposure fit come from the same engine helpers
+  (`renderToTextureLib`). Materials with no graph (430 of 2686 in the LIVE
+  data of 4 Dec 2026):
+  - No emission with the values of the material (346; 93 of them name
+    `$RenderToTexture`). The shader multiplies the screen image by
+    `MatEmissiveColor.a` (from `Glow`) plus the glow of the instance. The
+    game sets the glow of the instance at run time from the state of the
+    entity, and the game data has no value for it, so the record has 0. A
+    material with `Glow` 0, or with no `EMISSIVE_MAP`, would show no screen
+    image, but the hand-made screen shader always shows it (Emission
+    Strength 3). The table field `needs_emission` names the family: the
+    export evaluates the emission of the G-buffer variant with each live
+    input at the value of the material (16 pseudo-random seeds for the
+    other inputs and the textures), and refuses the graph if it is 0 for
+    each seed. The add-on then keeps its hand-made shader.
+  - A `TexMod` on a texture (55): no texture matrix, as for `GlassPBR`.
+  - No compiled shader for the flags of the material (24).
+  - A texture file that is not in the game data (5).
 - **Families with no table.** The add-on's hand-made shader stays:
-  - `Monitor`. Its G-buffer pass writes the normal only. The game draws
-    what is seen in its forward pass.
   - `ScopePBR` (the lenses of weapon sights and binoculars; 105
     submaterials in the LIVE data of 4 Dec 2026). Its G-buffer pass writes
     zeros. The technique `General` draws one forward pass for each material:
@@ -776,11 +819,6 @@ has no other writer. `source.translator_version` is `tidy-3`.
       `VignetteOffAxisDarkening` 0.65, at more than about 1.6 degrees), so
       the game shows a black lens with reflections. The pass
       `ScopePBRPS_UI` (dual source) adds only the glow of the reticle.
-  - `DisplayScreen`. Most of its G-buffer shaders read the size of the
-    render-to-texture image (`PER_INSTANCE.RenderToTextureSizeParams`), and
-    the others do not read the image at all. A graph would replace the
-    hand-made screen shader (the UI image, the screen effects, the blend
-    mode) with a plain surface.
 - **`Organic` materials with no graph.** The add-on's hand-made shader
   stays for these (LIVE data of 4 Dec 2026: 1891 of 2434 submaterials):
   - Flag `PLANET_DRIVEN_SHADING` (1721, "no vertex shader of a static mesh
@@ -842,10 +880,12 @@ Code: `crates/starbreaker-shadergraph/src/tidy`.
   has the node counts and the result. That report is the survey of the tidy
   pass on the user's own shaders.
 
-## Not in version 5
+## Not in version 6
 
-- A subsurface output. Its form is not known before the skin shaders are
-  translated.
+- The colour of the light through thin skin (`exp((1 - saturate(4 *
+  transmittance)) * (-8, -40, -64))` in the game's deferred pass). Blender's
+  subsurface has no input for it; `transmittance` widens the subsurface
+  distance instead.
 - Three-dimensional textures, and a texture that does not repeat. The exporter
   writes operations that give the same result (see "The exporter's writer").
 - The source of a `view` input other than `view_distance`, `view_depth`,

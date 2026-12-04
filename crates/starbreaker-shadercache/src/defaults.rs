@@ -77,8 +77,9 @@ impl Walker<'_> {
                 }
                 continue;
             }
-            // The name of the directive is `#` and its letters: the decoder
-            // can join code with no space (`#endif>;`).
+            // The directive is `#` and a word: the decoder can join a
+            // character that is not a space onto it (`#endif> {` in `Eye`,
+            // `#endif>;` in `Organic`).
             let end = t[1..].find(|c: char| !c.is_ascii_alphabetic()).map_or(t.len(), |i| i + 1);
             let (directive, rest) = t.split_at(end);
             let rest = rest.trim();

@@ -18,6 +18,7 @@ import tempfile
 import types
 import unittest
 import weakref
+from unittest import mock
 from pathlib import Path
 
 import fake_nodes
@@ -47,13 +48,14 @@ from starbreaker_addon.runtime.constants import (  # noqa: E402
     SKIN_SUBSURFACE_METHOD,
     SKIN_SUBSURFACE_RADIUS,
     SKIN_SUBSURFACE_SCALE,
+    SKIN_TRANSMITTANCE_SCALE_GAIN,
     SKIN_SUBSURFACE_WEIGHT,
 )
 from starbreaker_addon.runtime.importer.to_principled import ensure_to_principled_group  # noqa: E402
 from starbreaker_addon.runtime.importer.to_principled import TO_PRINCIPLED_INPUTS, to_principled_name  # noqa: E402
 from starbreaker_addon.runtime.importer.translated import NO_GRAPH_REASON, TranslatedMixin  # noqa: E402
 
-FIXTURES = Path(__file__).resolve().parents[2] / "crates" / "starbreaker-shadergraph" / "tests" / "fixtures" / "contract_v5"
+FIXTURES = Path(__file__).resolve().parents[2] / "crates" / "starbreaker-shadergraph" / "tests" / "fixtures" / "contract_v6"
 PALETTE = {
     "Primary": (0.8, 0.2, 0.1),
     "Primary SpecColor": (0.3, 0.4, 0.5),
@@ -625,6 +627,70 @@ class MaterialTreeTests(TranslatedCase):
         self.assertIs(bpy.data.node_groups.get("SB Synthetic op-add"), tree)
         self.assertEqual((len(tree.nodes), tree[graph_emit.PROP_EMITTER_VERSION]), (count, graph_emit.EMITTER_VERSION))
 
+    @staticmethod
+    def group_parts(prefix: str) -> dict[str, tuple[list, list[str]]]:
+        """Group name after the prefix -> (interface, sorted node types)."""
+        return {
+            tree.name[len(prefix) + 1:]: (
+                [(i.in_out, i.name, i.socket_type) for i in tree.interface.items_tree],
+                sorted(n.bl_idname for n in tree.nodes),
+            )
+            for tree in bpy.data.node_groups
+            if tree.name.startswith(prefix + " ")
+        }
+
+    def test_a_group_with_the_sockets_of_another_group_is_a_copy_of_its_interface(self) -> None:
+        # In Blender each new interface socket updates the users of the group in the whole file
+        # (about 1 ms in a ship). A ship has about 4 times more new groups than socket lists.
+        importer = Importer(self.root)
+        other = samples.parallax(2)
+        other["variant_key"] = "parallax-other"
+        self.build(importer, self.record(samples.parallax(2), {"Tiling": 2.0, "Depth": 0.3}), "first", self.palette)
+        calls = fake_nodes.Interface.new_socket_calls
+        _, built = self.build(importer, self.record(other, {"Tiling": 2.0, "Depth": 0.3}), "second", self.palette)
+        self.assertTrue(built)
+        self.assertEqual(fake_nodes.Interface.new_socket_calls, calls)
+        # The same sockets and the same nodes: the nodes of the copied group are not kept.
+        first, second = self.group_parts("SB Synthetic parallax"), self.group_parts("SB Synthetic parallax-other")
+        self.assertEqual(sorted(second), ["Step", "[1/4]", "[2/4]", "[3/4]", "[4/4]"])
+        self.assertEqual(second, {name: first[name] for name in second})
+        for name in second:
+            self.assertEqual(bpy.data.node_groups.get(f"SB Synthetic parallax-other {name}")[graph_emit.PROP_VARIANT_KEY], "parallax-other")
+        self.assertFalse([tree.name for tree in bpy.data.node_groups if ".0" in tree.name])
+
+    def test_a_copied_group_is_not_up_to_date_until_it_is_filled(self) -> None:
+        # ID.copy keeps the custom properties. If the fill fails, the copy must not carry the
+        # "up to date" tags of its source, or the next build reuses an empty group.
+        importer = Importer(self.root)
+        self.build(importer, self.record(samples.parallax(2), {"Tiling": 2.0, "Depth": 0.3}), "first", self.palette)
+        other = samples.parallax(2)
+        other["variant_key"] = "parallax-other"
+        record = self.record(other, {"Tiling": 2.0, "Depth": 0.3})
+        with mock.patch.object(graph_emit._Body, "emit_ops", side_effect=RuntimeError("fill failed")):
+            with self.assertRaises(RuntimeError):
+                self.build(importer, record, "second", self.palette)
+        failed = [tree for tree in bpy.data.node_groups if tree.name.startswith("SB Synthetic parallax-other ")]
+        self.assertTrue(failed)
+        for tree in failed:
+            self.assertNotIn(graph_emit.PROP_VARIANT_KEY, tree)
+            self.assertNotIn(graph_emit.PROP_EMITTER_VERSION, tree)
+        _, built = self.build(importer, record, "second", self.palette)
+        self.assertTrue(built)
+        first, second = self.group_parts("SB Synthetic parallax"), self.group_parts("SB Synthetic parallax-other")
+        self.assertEqual(second, {name: first[name] for name in second})
+
+    def test_a_group_is_not_copied_from_a_group_with_other_sockets(self) -> None:
+        importer = Importer(self.root)
+        self.build(importer, self.record(samples.one_op("add"), samples.OP_VALUES), "first")
+        bpy.data.node_groups.get("SB Synthetic op-add").interface.items_tree[0].name = "Changed by the user"
+        other = samples.one_op("add")
+        other["variant_key"] = "op-add-other"
+        calls = fake_nodes.Interface.new_socket_calls
+        self.build(importer, self.record(other, samples.OP_VALUES), "second")
+        self.assertGreater(fake_nodes.Interface.new_socket_calls, calls)
+        names = [i.name for i in bpy.data.node_groups.get("SB Synthetic op-add-o").interface.items_tree]
+        self.assertNotIn("Changed by the user", names)
+
 
 class RenderTargetTests(TranslatedCase):
     def test_the_render_target_is_the_ui_image_of_the_object(self) -> None:
@@ -920,7 +986,14 @@ class MaterialSettingsTests(TranslatedCase):
                 self.assertEqual(principled.inputs["Subsurface Weight"].default_value, SKIN_SUBSURFACE_WEIGHT if has_subsurface else 0.0)
                 if has_subsurface:
                     self.assertEqual(tuple(principled.inputs["Subsurface Radius"].default_value), SKIN_SUBSURFACE_RADIUS)
-                    self.assertEqual(principled.inputs["Subsurface Scale"].default_value, SKIN_SUBSURFACE_SCALE)
+                    # scale * (1 + transmittance * gain), as the hand-made skin shader.
+                    scale = principled.inputs["Subsurface Scale"].links[0].from_node
+                    self.assertEqual((scale.operation, scale.inputs[1].default_value), ("MULTIPLY", SKIN_SUBSURFACE_SCALE))
+                    widen = scale.inputs[0].links[0].from_node
+                    self.assertEqual((widen.operation, widen.inputs[0].default_value), ("ADD", 1.0))
+                    gain = widen.inputs[1].links[0].from_node
+                    self.assertEqual((gain.operation, gain.inputs[1].default_value), ("MULTIPLY", SKIN_TRANSMITTANCE_SCALE_GAIN))
+                    self.assertEqual(gain.inputs[0].links[0].from_socket.name, TO_PRINCIPLED_INPUTS["transmittance"])
                     self.assertEqual(principled.subsurface_method, SKIN_SUBSURFACE_METHOD)
                 else:
                     self.assertNotEqual(getattr(principled, "subsurface_method", None), SKIN_SUBSURFACE_METHOD)

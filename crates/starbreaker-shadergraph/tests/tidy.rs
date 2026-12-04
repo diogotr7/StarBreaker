@@ -495,6 +495,52 @@ fn a_cloth_surface_gives_its_cloth_amount() {
     assert_eq!(surface.cloth, None);
 }
 
+/// Lighting model 9 (skin) and 10 (teeth): `EncodeGBuffer` in `common` writes
+/// the transmittance to `bufferC.z`, the place of the blue chroma. A shader
+/// that selects skin or metal for each pixel (`HumanSkin_V2`) has the
+/// transmittance on skin pixels and 0 on metal pixels.
+#[test]
+fn a_skin_surface_gives_its_transmittance() {
+    let mut g = Graph::new();
+    let (albedo, normal, smoothness, reflectance) = plain_surface(&mut g);
+    let mut targets = encode(&mut g, albedo, normal, smoothness, reflectance, [0.299, 0.587, 0.114]);
+    let [thin] = floats(&mut g, ["amount"]);
+    (targets.normal[3], targets.specular[2]) = (g.float(9.0 / 255.0), thin);
+    let (surface, _) = standard(&mut g, &targets).unwrap();
+    assert_eq!(surface.transmittance, Some(thin));
+    let (out, _) = run(&g, &surface);
+    assert!(out.outputs.transmittance.is_some());
+
+    // Skin or metal for each pixel: a selection with the same condition.
+    let [x] = floats(&mut g, ["wear"]);
+    let half = g.float(0.5);
+    let skin = g.op(S::FLt, &[x, half]);
+    let (skin_model, metal_model) = (g.float(9.0 / 255.0), g.float(3.0 / 255.0));
+    targets.normal[3] = g.select(skin, skin_model, metal_model);
+    let (surface, _) = standard(&mut g, &targets).unwrap();
+    let t = surface.transmittance.expect("a transmittance");
+    struct At(f32);
+    impl starbreaker_shadergraph::graph::Inputs for At {
+        fn leaf(&mut self, _: Kind, name: &str) -> u32 {
+            if name == "wear" { self.0.to_bits() } else { 0.6f32.to_bits() }
+        }
+        fn texture(&mut self, _: &TexRead, _: &[f32], _: Option<f32>) -> [f32; 4] {
+            [0.5; 4]
+        }
+    }
+    for (metal, want) in [(0.25f32, 0.6f32), (0.75, 0.0)] {
+        let got = f32::from_bits(g.evaluate(&[t], &mut At(metal))[0]);
+        assert_eq!(got, want, "metal {metal}");
+    }
+
+    // A transmittance of 0 is no output; another model has none.
+    targets.normal[3] = g.float(9.0 / 255.0);
+    targets.specular[2] = g.float(0.0);
+    assert_eq!(standard(&mut g, &targets).unwrap().0.transmittance, None);
+    let targets = encode(&mut g, albedo, normal, smoothness, reflectance, [0.299, 0.587, 0.114]);
+    assert_eq!(standard(&mut g, &targets).unwrap().0.transmittance, None);
+}
+
 #[test]
 fn a_surface_with_specular_weight_and_transmission_gives_both_outputs() {
     let mut g = Graph::new();
@@ -743,6 +789,17 @@ fn a_forward_pass_gives_the_light_that_it_adds_and_how_much_it_hides() {
         assert_eq!(node.op, starbreaker_shadergraph::graph::Op::Scalar(S::Mul));
         assert!(node.args.contains(&c) && node.args.contains(&a));
     }
+}
+
+#[test]
+fn an_opaque_forward_pass_hides_all_that_is_behind_it() {
+    // A pass with no blend state (Monitor) writes its colour in place of the
+    // surface below. Its alpha target is not used.
+    let mut g = Graph::new();
+    let roots = forward_roots(&mut g, false, ["", "", "", ""]);
+    let s = unlit(&mut g, Blend::Opaque, &roots).unwrap();
+    assert_eq!(s.emission, Some([roots[0], roots[1], roots[2]]));
+    assert_eq!(s.alpha.and_then(|x| g.const_bits(x)), Some(1.0f32.to_bits()));
 }
 
 #[test]

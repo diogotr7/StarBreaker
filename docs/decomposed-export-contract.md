@@ -1085,6 +1085,10 @@ Other fields of the table:
 - `screen_derivative`: one assumed value for each screen derivative of the
   shader (Blender has none), with a note that starts with "assumed". With no
   rule, a derivative that is not for a texture read is refused.
+- `needs_emission`: a G-buffer family whose surface must emit (a screen),
+  with why. A material whose emission is 0 with its own values has no
+  graph, and the add-on keeps its hand-made shader. See `DisplayScreen` in
+  `docs/shader-graph-contract.md`.
 - `dither_textures`: a texture that the shader reads with a texel fetch for
   each pixel as a noise value. The read is the `view` input `view_dither`.
   Each has a note that starts with "assumed".

@@ -910,3 +910,52 @@ fn the_report_lists_the_materials_whose_shader_lacks_a_wanted_runtime_flag() {
     assert_eq!(none.to_json()["families"]["HardSurface"]["runtime_flags_missing"], serde_json::json!({}));
     assert!(!none.summary().iter().any(|l| l.contains("runtime flag")));
 }
+
+use starbreaker_shadergraph::graph::{Graph, Kind, ScalarOp, TexMode, TexRead};
+use starbreaker_shadergraph::variant::Variant;
+
+/// A `DisplayScreen` G-buffer variant: the three targets are 0, and the
+/// emission is the UI image (`$RenderToTexture` in the emissive slot) times
+/// the input `Emission Strength` with the value `glow`.
+fn screen_variant(glow: f32) -> Variant {
+    let mut graph = Graph::new();
+    let (u, v) = (graph.leaf(Kind::F, "in.var.TEXCOORD0.x"), graph.leaf(Kind::F, "in.var.TEXCOORD0.y"));
+    let read = TexRead { image: "emissiveTexture".into(), sampler: "wrap".into(), mode: TexMode::Auto, coords: 2 };
+    let tex = graph.tex(read, &[u, v], None);
+    let (strength_leaf, strength) = live("Emission Strength", None, LiveClass::Parameter, Some(glow));
+    let strength_node = graph.leaf(Kind::F, &strength_leaf);
+    let emission: Vec<_> = (0..3)
+        .map(|c| {
+            let channel = graph.tex_channel(tex, c);
+            graph.op(ScalarOp::Mul, &[channel, strength_node])
+        })
+        .collect();
+    let (zero, no) = (graph.float(0.0), graph.boolean(false));
+    let mut roots = vec![zero; 12];
+    roots.extend(emission);
+    roots.push(no);
+    Variant {
+        graph,
+        roots,
+        live: BTreeMap::from([(strength_leaf, strength)]),
+        structural: BTreeMap::new(),
+        folded: BTreeMap::new(),
+        constant_textures: BTreeMap::new(),
+    }
+}
+
+#[test]
+fn a_screen_with_glow_zero_keeps_the_hand_made_shader_and_its_image() {
+    let tables = starbreaker_shadergraph::binding::tables().unwrap();
+    let screen = tables.iter().find(|t| t.family == "DisplayScreen").unwrap();
+    // Glow 0: the graph would show no UI image. The export refuses it, so the
+    // add-on's screen shader shows the image.
+    let refused = super::screen_emission(screen, &screen_variant(0.0)).unwrap_err();
+    assert!(refused.contains("no emission"), "{refused}");
+    assert!(refused.contains("builders.py"), "{refused}");
+    // With a glow the graph shows the image.
+    super::screen_emission(screen, &screen_variant(0.5)).unwrap();
+    // A family with no such rule keeps each graph.
+    let hull = tables.iter().find(|t| t.family == "HardSurface").unwrap();
+    super::screen_emission(hull, &screen_variant(0.0)).unwrap();
+}
