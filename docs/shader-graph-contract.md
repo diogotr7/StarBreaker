@@ -820,7 +820,8 @@ has no other writer. `source.translator_version` is `tidy-3`.
       the game shows a black lens with reflections. The pass
       `ScopePBRPS_UI` (dual source) adds only the glow of the reticle.
 - **`Organic` materials with no graph.** The add-on's hand-made shader
-  stays for these (LIVE data of 4 Dec 2026: 1891 of 2434 submaterials):
+  stays for these (LIVE data of 4 Dec 2026, on the export path: 1924 of
+  2434 submaterials):
   - Flag `PLANET_DRIVEN_SHADING` (1721, "no vertex shader of a static mesh
     links to the pixel shader"). The vertex shader reads the planet's
     terrain, climate and ecosystem images (`PlanetTerrainSplat`,
@@ -831,6 +832,12 @@ has no other writer. `source.translator_version` is `tidy-3`.
     without a value" for a word of `Layer1` to `Layer4`): most name a layer
     file that the p4k does not have. The rule is the same as for
     `HardSurface`.
+  - A texture with no file (33, "texture without a file"). The material
+    has no file in the slot of the blend map (`TexSlot1`) or of the macro
+    diffuse map (`TexSlot3`, flag `LAYERS_AS_DETAIL`): which default image
+    the engine binds for an empty slot is engine code, so these slots have
+    no assumed value. Or a layer names a diffuse map that the p4k does not
+    have.
   - A material that can write lighting model 8 (4, "lighting model 8 has no
     lighting type").
   - One material whose flags have no cached G-buffer shader.
