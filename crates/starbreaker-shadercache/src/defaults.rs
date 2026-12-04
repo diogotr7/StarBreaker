@@ -77,7 +77,10 @@ impl Walker<'_> {
                 }
                 continue;
             }
-            let (directive, rest) = t.split_once(char::is_whitespace).unwrap_or((t, ""));
+            // The name of the directive is `#` and its letters: the decoder
+            // can join code with no space (`#endif>;`).
+            let end = t[1..].find(|c: char| !c.is_ascii_alphabetic()).map_or(t.len(), |i| i + 1);
+            let (directive, rest) = t.split_at(end);
             let rest = rest.trim();
             // The decoder can join code onto a directive line; `tail` is that
             // code, kept when the directive leaves the path active.
