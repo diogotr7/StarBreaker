@@ -385,6 +385,24 @@ impl Shared {
         specialize(&translated.graph, &translated.roots, &binding).map_err(|e| e.to_string())
     }
 
+    /// The refusal `reason` with why the layer has no value, if it is a
+    /// value of a layer with no value (`input without a value: <leaf>`).
+    fn with_layer_reason(
+        &self,
+        reason: String,
+        p4k: &MappedP4k,
+        source: &select::ShaderSource,
+        table: usize,
+        sub: &SubMaterial,
+    ) -> String {
+        let Some((_, leaf)) = reason.split_once("input without a value: ") else { return reason };
+        let values = values::material_values(sub, source, true);
+        let Some(layer) = TableBinding::new(&self.tables[table], &values).leaf_layer(leaf.trim()) else { return reason };
+        let in_game_data = |path: &str| p4k.entry_case_insensitive(&datacore_path_to_p4k(path)).is_some();
+        let why = values::layer_reason(sub, &layer, &in_game_data);
+        format!("{reason} ({why})")
+    }
+
     /// True if the file is there: written by this export, or by an earlier
     /// one to the same root.
     fn exists(&self, files: &Files, path: &str) -> bool {
@@ -531,7 +549,8 @@ impl Shared {
             textures.constants.clone(),
             textures.sizes.clone(),
         )
-        .map_err(|e| with_size_reason(e, &textures))?;
+        .map_err(|e| with_size_reason(e, &textures))
+        .map_err(|e| self.with_layer_reason(e, p4k, source, table, sub))?;
         if blend.is_none() {
             screen_emission(&self.tables[table], &variant)?;
         }

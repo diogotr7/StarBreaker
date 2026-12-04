@@ -105,6 +105,23 @@ fn a_layer_with_no_material_file_gives_only_its_own_attributes() {
     assert!(!primary.keys().any(|k| k.starts_with("material.") || k.starts_with("param.")));
 }
 
+/// A layer value with no value says why: no layer, a layer with no file, a
+/// file that the game data does not have, a file that is not read, or a
+/// layer material without the value (WOR-951).
+#[test]
+fn a_layer_with_no_value_has_the_reason() {
+    use super::values::layer_reason;
+    let mut sub = hull();
+    let all = |_: &str| true;
+    assert_eq!(layer_reason(&sub, "Wear", &all), "the material has no layer Wear");
+    assert_eq!(layer_reason(&sub, "Primary", &all), "the layer material layers/paint_a.mtl has no value for it");
+    sub.layers[0].resolved_material = None;
+    assert_eq!(layer_reason(&sub, "Primary", &|_| false), "the layer file layers/paint_a.mtl is not in the game data");
+    assert_eq!(layer_reason(&sub, "Primary", &all), "the layer file layers/paint_a.mtl is not read");
+    sub.layers[0].path.clear();
+    assert_eq!(layer_reason(&sub, "Primary", &all), "the layer Primary has no file");
+}
+
 /// The tiling of a texture slot is a value of the material: the engine puts
 /// the tiling of the detail slot into `DetailTiling` (`PM_DetailTiling`).
 /// A slot with no `TexMod`, or a `TexMod` with no tiling, has the engine's
