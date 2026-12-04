@@ -21,7 +21,7 @@
 //! [`resolve_chf_materials`] produces [`CustomizedMaterial`]s with names
 //! de-hashed and paths resolved.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use starbreaker_chf::MaterialDefinition;
 use starbreaker_common::{CigGuid, NameHash};
@@ -141,6 +141,45 @@ pub fn customizable_materials(db: &Database) -> HashMap<u32, CustomizableMateria
                 out.insert(slot, material.clone());
             }
             None => log::warn!("character customizer materials: slot {slot:#010x} differs between {found:?}; left out"),
+        }
+    }
+    out
+}
+
+/// The shader parameters that the game's serialization presets export, by
+/// CHF material slot: for each record of type
+/// `CharacterSerializationSettingsPreset`, each `materialSettings` item
+/// (`SCharacterSerializationMaterialsSettingsPreset`) adds its
+/// `shaderParamsToExport` to the slot of its `attachmentName` (the CRC32 of
+/// the lower-case name, as in [`customizable_materials`]). A preset exports
+/// a part of a character (only the makeup, only the eye colour); the union
+/// is what a CHF can carry. A CHF colour whose parameter is not here is not
+/// applied (`super::material_overrides::customize_material`).
+pub fn exported_parameters(db: &Database) -> HashMap<u32, BTreeSet<String>> {
+    let mut out: HashMap<u32, BTreeSet<String>> = HashMap::new();
+    let Some(sid) = db.struct_id("CharacterSerializationSettingsPreset") else { return out };
+    let path = match db.compile_path::<Value>(sid, "materialSettings") {
+        Ok(path) => path,
+        Err(e) => {
+            log::warn!("character serialization presets: {e:?}");
+            return out;
+        }
+    };
+    for record in db.records_of_type(sid) {
+        let Ok(values) = db.query::<Value>(&path, record) else { continue };
+        let items = values.iter().flat_map(|v| match v {
+            Value::Array(items) => items.iter().collect::<Vec<_>>(),
+            other => vec![other],
+        });
+        for item in items {
+            let Some(Value::String(attachment)) = object_field(item, "attachmentName") else { continue };
+            let Some(Value::Array(names)) = object_field(item, "shaderParamsToExport") else { continue };
+            let slot = crc32fast::hash(attachment.to_lowercase().as_bytes());
+            let names = names.iter().filter_map(|n| match n {
+                Value::String(n) => Some((*n).to_owned()),
+                _ => None,
+            });
+            out.entry(slot).or_default().extend(names);
         }
     }
     out

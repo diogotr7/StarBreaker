@@ -174,6 +174,10 @@ def human_skin_params(
 
     override = chf_submaterial_overrides(character, source_material_path, submaterial.submaterial_name)
     if override is not None:
+        # The exporter merges the CHF colours into the character's own .mtl (since 3 Dec 2026),
+        # each only if a serialization preset exports its parameter (``material_overrides.rs``);
+        # the head and body presets export ``FinalSkinTone``, so this copy gives the same value.
+        # It stays for packages exported before that merge.
         body = (override.get("colors") or {}).get("BodyColor")
         if isinstance(body, (list, tuple)) and len(body) >= 3:
             params.final_tone = tuple(srgb_to_linear(float(c)) for c in body[:3])

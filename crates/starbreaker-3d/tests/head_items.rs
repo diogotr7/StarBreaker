@@ -299,6 +299,26 @@ fn customizer_adds_the_advanced_skin_flags_to_the_head() {
     assert!(head.additional_flags.contains("%CUSTOMISATION_ADVANCED"), "{}", head.additional_flags);
 }
 
+/// The serialization presets export, for each CHF slot, the shader
+/// parameters that a CHF colour can set: the skin tone for the head and the
+/// body, the makeup for the head, the iris for the eyes, the dye for hair.
+#[test]
+fn the_presets_export_the_parameters_of_the_chf_colours() {
+    use starbreaker_3d::character::customization::{exported_parameters, port_material_slot};
+    let Some(p4k) = p4k() else { return };
+    let dcb = p4k.read_file(r"Data\Game2.dcb").or_else(|_| p4k.read_file(r"Data\Game.dcb")).unwrap();
+    let db = Database::from_bytes(&dcb).unwrap();
+    let exported = exported_parameters(&db);
+    let slot = |port: &str| exported.get(&port_material_slot(port)).unwrap_or_else(|| panic!("no preset for {port}"));
+    for name in ["FinalSkinTone", "Makeup1DiffuseR", "Makeup3DiffuseB", "Makeup2NumTilesV", "TattooOffsetU"] {
+        assert!(slot("head_itemport").contains(name), "head {name}");
+    }
+    assert!(slot("body_itemport").contains("FinalSkinTone"));
+    assert!(!slot("body_itemport").contains("Makeup1DiffuseR"), "the body has no makeup");
+    assert_eq!(slot("eyes_itemport").iter().collect::<Vec<_>>(), ["IrisColor"]);
+    assert!(slot("hair_itemport").contains("DyeColor") && slot("hair_itemport").contains("BaseTintColor"));
+}
+
 /// The CHF overrides of the body slot (`BodyMaterial`: the skin tone) are
 /// merged into the body material, as for the head: the body sidecar has the
 /// customizer's flags and the CHF colour as `FinalSkinTone`, under the
