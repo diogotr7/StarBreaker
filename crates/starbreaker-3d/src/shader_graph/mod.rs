@@ -672,8 +672,6 @@ impl Shared {
     }
 }
 
-/// The layers that `values` does not have and that `variant` reads (a word,
-/// the image indices or the blend channel of the layer), as `layer <name>`.
 /// The one lighting type of a shader that can write the lighting models of
 /// `types` (one for each model). `None` if they do not mix.
 ///
@@ -693,6 +691,8 @@ fn mixed_lighting_type(types: &[LightingType]) -> Option<LightingType> {
     }
 }
 
+/// The layers that `values` does not have and that `variant` reads (a word,
+/// the image indices or the blend channel of the layer), as `layer <name>`.
 fn missing_layers_read(table: &Table, values: &MaterialValues, variant: &Variant) -> Vec<String> {
     let binding = TableBinding::new(table, values);
     let copied = binding.copied_layers();
