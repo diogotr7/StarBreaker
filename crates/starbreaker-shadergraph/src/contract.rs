@@ -10,7 +10,7 @@
 use serde::{Deserialize, Serialize};
 
 /// The contract version that this build reads and writes.
-pub const CONTRACT_VERSION: u32 = 6;
+pub const CONTRACT_VERSION: u32 = 7;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -106,6 +106,8 @@ pub enum LightingType {
     Eye,
     Hair,
     Cloth,
+    /// The standard lighting plus a clear coat (lighting model 5). Since version 7.
+    ClearCoat,
     Glass,
     Unlit,
 }
@@ -231,11 +233,15 @@ pub struct SurfaceOutputs {
     /// G-buffer stores for it (0 is none). Since version 6.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transmittance: Option<Ref>,
+    /// The clear coat amount of lighting type `clear_coat`: the value that
+    /// the G-buffer stores for it (0 is none). Since version 7.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coat: Option<Ref>,
 }
 
 impl SurfaceOutputs {
     /// Each surface value with its name and type, in the document's order.
-    pub fn values(&self) -> [(&'static str, ValueType, Option<&Ref>); 11] {
+    pub fn values(&self) -> [(&'static str, ValueType, Option<&Ref>); 12] {
         use ValueType::{Float, Vector};
         [
             ("albedo", Vector, self.albedo.as_ref()),
@@ -249,6 +255,7 @@ impl SurfaceOutputs {
             ("specular_weight", Vector, self.specular_weight.as_ref()),
             ("transmission", Vector, self.transmission.as_ref()),
             ("transmittance", Float, self.transmittance.as_ref()),
+            ("coat", Float, self.coat.as_ref()),
         ]
     }
 }

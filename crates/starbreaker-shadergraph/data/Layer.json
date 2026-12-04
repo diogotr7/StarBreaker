@@ -460,7 +460,8 @@
     "1": "standard",
     "2": "standard",
     "3": "standard",
-    "4": "cloth"
+    "4": "cloth",
+    "5": "clear_coat"
   },
   "parallax_scale": "PomDisplacement",
   "vertex_instance": {

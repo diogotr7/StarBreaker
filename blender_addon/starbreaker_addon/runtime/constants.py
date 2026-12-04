@@ -175,6 +175,13 @@ TO_PRINCIPLED_F0_MAX = 0.99
 # moves its read of the picture behind by a small screen offset; a pane is often one face
 # with no back face. 1.05 is the hand-made glass shader's value. Add-on choice.
 TO_PRINCIPLED_GLASS_IOR = 1.05
+# ``SB To Principled`` coat (lighting type ``clear_coat``). The game's deferred pass
+# (``MergedTiledShading``) mixes in a mirror reflection of the environment (the probe at
+# level 0) with weight ``coat * lerp(0.02, 1, Fresnel)``: a coat with no roughness and a
+# reflectance of 0.02 at normal incidence, so the index of refraction is
+# ``(1 + sqrt(0.02)) / (1 - sqrt(0.02))``, about 1.33. From the engine's shader source.
+TO_PRINCIPLED_COAT_ROUGHNESS = 0.0
+TO_PRINCIPLED_COAT_IOR = (1.0 + 0.02**0.5) / (1.0 - 0.02**0.5)
 
 PACKAGE_ROOT_PREFIX = "StarBreaker"
 TEMPLATE_COLLECTION_NAME = "StarBreaker Template Cache"

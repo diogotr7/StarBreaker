@@ -43,7 +43,7 @@ pub mod vector;
 /// writes. A change to what [`tidy`] writes for the same variant, or to the
 /// variants that [`check::check`] refuses, gets a new text, so that old graph
 /// files and index entries (refusals too) are not used again.
-pub const TRANSLATOR_VERSION: &str = "tidy-11";
+pub const TRANSLATOR_VERSION: &str = "tidy-12";
 
 /// Which contract input a leaf of the scalar graph is.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -103,11 +103,14 @@ pub struct Surface {
     /// The transmittance of skin and teeth (lighting model 9 and 10): the
     /// value that the G-buffer stores in `bufferC.z`.
     pub transmittance: Option<NodeId>,
+    /// The clear coat amount (lighting model 5): the value that the G-buffer
+    /// stores in `bufferB.w`.
+    pub coat: Option<NodeId>,
 }
 
 impl Surface {
     /// Each value with its name, in the order of the contract document.
-    pub fn values(&self) -> [(&'static str, Vec<NodeId>); 11] {
+    pub fn values(&self) -> [(&'static str, Vec<NodeId>); 12] {
         let v = |x: &Option<[NodeId; 3]>| x.map(|a| a.to_vec()).unwrap_or_default();
         let s = |x: &Option<NodeId>| x.iter().copied().collect();
         [
@@ -122,6 +125,7 @@ impl Surface {
             ("specular_weight", v(&self.specular_weight)),
             ("transmission", v(&self.transmission)),
             ("transmittance", s(&self.transmittance)),
+            ("coat", s(&self.coat)),
         ]
     }
 
@@ -155,7 +159,8 @@ impl Surface {
         let specular_weight = self.specular_weight.map(|_| [take(), take(), take()]);
         let transmission = self.transmission.map(|_| [take(), take(), take()]);
         let transmittance = self.transmittance.map(|_| take());
-        Ok(Surface { albedo, normal, smoothness, reflectance, emission, alpha, discard, cloth, specular_weight, transmission, transmittance })
+        let coat = self.coat.map(|_| take());
+        Ok(Surface { albedo, normal, smoothness, reflectance, emission, alpha, discard, cloth, specular_weight, transmission, transmittance, coat })
     }
 }
 

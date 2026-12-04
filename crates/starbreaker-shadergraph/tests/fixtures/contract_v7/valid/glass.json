@@ -1,0 +1,42 @@
+{
+ "contract_version": 7,
+ "source": {
+  "spirv_hash": "synthetic-0000",
+  "translator_version": "synthetic"
+ },
+ "family": "Synthetic",
+ "variant_key": "glass",
+ "inputs": [],
+ "regions": [],
+ "ops": [],
+ "outputs": {
+  "lighting_type": "glass",
+  "albedo": [
+   0.5,
+   0.25,
+   0.125
+  ],
+  "normal": [
+   0.0,
+   0.0,
+   1.0
+  ],
+  "smoothness": 0.5,
+  "reflectance": 0.04,
+  "specular_weight": [
+   1.0,
+   0.5,
+   0.25
+  ],
+  "transmission": [
+   0.75,
+   0.5,
+   0.25
+  ],
+  "emission": [
+   0.0,
+   0.0,
+   0.0
+  ]
+ }
+}

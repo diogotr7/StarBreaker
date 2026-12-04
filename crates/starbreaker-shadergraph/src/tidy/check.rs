@@ -182,13 +182,13 @@ pub fn check(graph: &Graph, surface: &Surface, bindings: &Bindings, tidy: &Shade
             .map(|(&r, &v)| if graph.node(r).kind == Kind::F { f32::from_bits(v) } else { v as f32 })
             .collect();
         let mut random = RandomInputs { seed };
-        let got: Vec<f32> = evaluate(tidy, &mut Bound { inner: &mut random, leaves: &leaves, reads: &reads })?
+        let (names, got): (Vec<String>, Vec<f32>) = evaluate(tidy, &mut Bound { inner: &mut random, leaves: &leaves, reads: &reads })?
             .into_iter()
-            .flat_map(|(_, v)| match v {
-                Val::F(x) => vec![x],
-                Val::V(v) => v.to_vec(),
+            .flat_map(|(name, v)| match v {
+                Val::F(x) => vec![(name.to_string(), x)],
+                Val::V(v) => v.iter().map(|&x| (name.to_string(), x)).collect(),
             })
-            .collect();
+            .unzip();
         if got.len() != want.len() {
             return Err(Error::Malformed(format!("the tidy graph has {} surface scalars, the scalar graph {}", got.len(), want.len())));
         }
@@ -203,7 +203,7 @@ pub fn check(graph: &Graph, surface: &Surface, bindings: &Bindings, tidy: &Shade
         } else {
             report.compared += 1;
             let at = want.iter().zip(&got).position(|p| !(error(p) <= tolerance)).unwrap_or(0);
-            report.mismatches.push(format!("seed {seed}: surface scalar {at} is {}, scalar graph {}", got[at], want[at]));
+            report.mismatches.push(format!("seed {seed}: surface scalar {at} ({}) is {}, scalar graph {}", names[at], got[at], want[at]));
         }
     }
     Ok(report)

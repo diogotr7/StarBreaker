@@ -5,22 +5,23 @@ the Blender add-on. The exporter translates a compiled pixel shader to a graph
 of simple operations. The add-on makes shared node groups from each graph: all
 materials of the variant use them.
 
-This document is the format. Version: **6**.
+This document is the format. Version: **7**.
 
 | Side | Code |
 |---|---|
 | Rust types, reader, validator | `crates/starbreaker-shadergraph` |
 | Add-on reader, validator (no `bpy`) | `blender_addon/starbreaker_addon/runtime/shader_graph.py` |
-| Fixtures that both sides run | `crates/starbreaker-shadergraph/tests/fixtures/contract_v6` |
+| Fixtures that both sides run | `crates/starbreaker-shadergraph/tests/fixtures/contract_v7` |
 
 Version 1 was the file format and its validation. Version 2 adds the
 operations `frem`, `exp` and `log`. Version 3 adds the palette part `decal`
 (see [Palette parts](#palette-parts)). Version 4 adds the surface output
 `cloth` (see [Surface outputs](#surface-outputs)). Version 5 adds the lighting
 type `glass` and the surface outputs `specular_weight` and `transmission`.
-Version 6 adds the surface output `transmittance`; nothing else is
-different. A reader of version 6 refuses a file of an earlier version
-(`unknown_version`). So an export made with version 5 or earlier needs
+Version 6 adds the surface output `transmittance`. Version 7 adds the
+lighting type `clear_coat` and the surface output `coat`; nothing else is
+different. A reader of version 7 refuses a file of an earlier version
+(`unknown_version`). So an export made with version 6 or earlier needs
 a new export:
 until then the add-on uses its hand-made shader for each material. The exporter writes graphs with its shader graph option: the path of
 the files in an export, and the fields that connect a material to its graph,
@@ -263,7 +264,7 @@ value is necessary. Each value is a reference at the top level.
 
 | Field | Type | Content |
 |---|---|---|
-| `lighting_type` | word | `standard`, `skin`, `eye`, `hair`, `cloth`, `glass` or `unlit`. It selects the add-on's lighting table. |
+| `lighting_type` | word | `standard`, `skin`, `eye`, `hair`, `cloth`, `clear_coat`, `glass` or `unlit`. It selects the add-on's lighting table. `clear_coat` since version 7. |
 | `albedo` | vector | |
 | `normal` | vector | |
 | `smoothness` | float | |
@@ -275,6 +276,7 @@ value is necessary. Each value is a reference at the top level.
 | `specular_weight` | vector | The weight of the specular light, for each colour channel. Since version 5. |
 | `transmission` | vector | The light that passes through the surface, for each colour channel. Since version 5. |
 | `transmittance` | float | The transmittance of skin and teeth: the value that the game's G-buffer stores for its skin and teeth lighting models (`bufferC.z`, not the colour that the deferred pass makes of it), 0 for a pixel of another model. A graph whose value is always 0 has no `transmittance` output. Since version 6. |
+| `coat` | float | The clear coat amount, 0 to 1: the value that the game's G-buffer stores for its clear coat lighting model (`bufferB.w`), 0 for a pixel of another model. A writer writes it only with `lighting_type` `clear_coat` or `cloth` (a shader that selects cloth or clear coat for each pixel). A graph whose value is always 0 has no `coat` output. Since version 7. |
 
 The values are the surface values before the shader packs them for its render
 targets.
@@ -366,8 +368,16 @@ valid graph. Code: `blender_addon/starbreaker_addon/runtime/shader_graph_plan.py
   so they never use it, also not for the same file.
 - **Lighting.** The surface outputs go into the group
   `SB To Principled <type>`, and that goes into the Material Output. Each
-  type has a group. `standard`, `skin`, `eye`, `hair` and `cloth` need
-  `albedo`, `normal`, `smoothness` and `reflectance`. `skin` and `eye` add
+  type has a group. `standard`, `skin`, `eye`, `hair`, `cloth` and
+  `clear_coat` need `albedo`, `normal`, `smoothness` and `reflectance`.
+  Each of these groups has the game's clear coat: the Principled BSDF's
+  coat with the `coat` output as weight (0 if the graph has none), the
+  `normal` as coat normal, roughness 0 and index of refraction
+  `(1 + sqrt(0.02)) / (1 - sqrt(0.02))`, about 1.33. The game's deferred
+  pass (`MergedTiledShading`) mixes a mirror reflection of the environment
+  (the probe at level 0, the same normal) into the specular light with
+  weight `coat * lerp(0.02, 1, Fresnel)`. Blender's coat also covers the
+  direct lights, a choice of the add-on. `clear_coat` is this content. `skin` and `eye` add
   random-walk subsurface. Its scale is the hand-made skin shader's: the
   constant scale times `1 + 4 * transmittance` (`transmittance` 0 if the
   graph has none), so thin regions such as ears scatter further. `cloth` adds sheen: its weight is the `cloth`
@@ -459,7 +469,7 @@ today. Code: `crates/starbreaker-shadergraph` (`variant.rs`, `binding.rs`,
 pass in `tidy/`) and `crates/starbreaker-3d/src/shader_graph/`.
 
 The exporter writes each graph with the tidy pass of the next section. It
-has no other writer. `source.translator_version` is `tidy-11`.
+has no other writer. `source.translator_version` is `tidy-12`.
 
 - **Distance from the camera.** A pixel input that the vertex shader makes
   as the length of the position from the camera is the `view` input
@@ -672,9 +682,11 @@ has no other writer. `source.translator_version` is `tidy-11`.
 - **Lighting type.** The shader writes a lighting model number, and it can
   select it for each pixel. The binding table gives the lighting type of
   each number. All numbers that a graph can write must have the same type,
-  with one exception: `standard` and `cloth` numbers mix as `cloth`
-  (WOR-932). The add-on's `cloth` is `standard` plus sheen with the cloth
-  amount as weight, so a cloth amount of 0 is the standard lighting.
+  with one exception: `standard`, `clear_coat` and `cloth` numbers mix as
+  the last of them in that order: `cloth`, else `clear_coat` (WOR-932,
+  WOR-934). The add-on's `cloth` and `clear_coat` are `standard` plus one
+  layer (sheen, coat) with an amount as weight, and each group has the coat.
+  So an amount of 0 is the standard lighting.
 - **Cloth amount.** A shader that writes lighting model 4 (cloth) writes
   its cloth amount to the fourth channel of target 1 (`EncodeGBuffer` in
   `common`). That value is the `cloth` output. A shader that selects cloth
@@ -682,6 +694,16 @@ has no other writer. `source.translator_version` is `tidy-11`.
   the same selection for `cloth`: that channel on cloth pixels, 0 on the
   others, where the channel holds another value (the self shadow of the
   sun).
+- **Clear coat amount.** `MaterialAttribs_WriteGBuffer` in `fragLib` writes
+  lighting model `LIGHTINGMODEL_CLEARCOAT` when the clear coat amount is
+  above 0. The shaders write it as 5: the only number that they write and
+  that no other model name explains. The reflectance of model 5 is a
+  colour (`DecodeGBufferReflectance` reads a colour up to clear coat, so
+  model 6 is grey). `EncodeGBuffer` writes the amount to the fourth channel
+  of target 1, as the cloth amount. That value is the `coat` output, with
+  the same selection for each pixel as `cloth` (the layers of `HardSurface`,
+  `Layer` and `LayerBlend_V2` select clear coat, cloth or metal). The binding
+  tables of these families and of `Organic` map model 5 to `clear_coat`.
 - **Transmittance lighting.** `Illum` with `%TRANSMITTANCE_LIGHTING`
   writes lighting model 11 (`LIGHTINGMODEL_TRANSMITTANCE` in `layerLib`), or
   metal where `MatSpecColor.x > 0.25`. For model 11 the G-buffer holds a
@@ -860,25 +882,23 @@ has no other writer. `source.translator_version` is `tidy-11`.
   | `Eye` | 158 of 319 | 49.5 % | No `EyeZPassPS` for the flags, the cache has only the forward `EyePS` (153) |
   | `GlassPBR` | 8057 of 8391 | 96.0 % | See below |
   | `HairPBR` | 2026 of 3770 | 53.7 % | No `ZPassPS` for the flags (1604: 1524 where the cache has only the forward `HairPS`, 80 with no other pass); no opacity file (133); no vertex shader of a static mesh links (6); no `HairIDMap` file (1). Recounted after the tangent frame for the position derivative (WOR-893) |
-  | `HardSurface` | 22908 of 24584 | 93.2 % | See below. Recounted after the cloth mix (WOR-932) |
+  | `HardSurface` | 23532 of 24584 | 95.7 % | See below. Recounted after the clear coat (WOR-934) |
   | `Hologram` | 327 of 328 | 99.7 % | A texture file that is not in the game data (1) |
   | `HologramCIG` | 281 of 294 | 95.6 % | A texture file that is not in the game data (12) |
   | `HumanSkin_V2` | 549 of 649 | 84.6 % | No vertex shader of a static mesh links (81); texture files (19) |
   | `Illum` | 62782 of 67124 | 93.5 % | Texture slots with no file (1455, of which `BlendMapTexture` 597, `DetailMap2Texture` 408); no vertex shader of a static mesh links (1172); no compiled G-buffer shader (1163); size of a height texture with no file (548); no compiled `IlluminationPS` for the flags (3); the reflectance of a blended decal (1). Recounted after the LUT tint (WOR-899): the texel fetch of `TintColorMap` and the empty `sssMap` refuse no material now. LIVE, 4 Dec 2026 |
-  | `Layer` | 2039 of 2241 | 91.0 % | See below. Recounted after the detail and blend slot rules (WOR-892) |
-  | `LayerBlend_V2` | 45760 of 47440 | 96.5 % | See below. Recounted after the cloth mix (WOR-932) |
+  | `Layer` | 2138 of 2241 | 95.4 % | See below. Recounted after the clear coat (WOR-934) |
+  | `LayerBlend_V2` | 46746 of 47440 | 98.5 % | See below. Recounted after the clear coat (WOR-934) |
   | `MeshDecal` | 6646 of 7138 | 93.1 % | The reflectance of a blended decal has no known form (200); a palette decal word with no value (172); texture slots with no file (106); the vertex shaders of a static mesh do not agree on `TEXCOORD0.w` (12). Recounted after the rule for `RenderToTextureSizeParams[0]` (WOR-894) |
   | `Monitor` | 1474 of 1484 | 99.3 % | See below |
   | `Organic` | 510 of 2434 | 21.0 % | See below |
   | `UIMesh` | 238 of 600 | 39.7 % | `InterferenceAmount` with no value (158); no interference image (80); exposure (40); instance values (55) |
   | `UIPlane` | 893 of 1015 | 88.0 % | Texture slots with no file (106); no vertex shader of a static mesh links (10) |
 
-- **`HardSurface` materials with no graph** (1685 of 24584 in the LIVE data
-  of 4 Dec 2026). The add-on's hand-made shader stays for these, and the
-  report of the export names each one:
-  - A material that can write the clear coat lighting model (626, "lighting
-    model 5 has no lighting type"). The format has no lighting type for
-    clear coat, and the add-on has no lighting group for it.
+- **`HardSurface` materials with no graph** (1052 of 24584 in the LIVE data
+  of 4 Dec 2026, after the clear coat of WOR-934; before it 1685). The
+  add-on's hand-made shader stays for these, and the report of the export
+  names each one:
   - A material that does not have a layer that its shader reads, or whose
     layer file is not in the game data (466, "input without a value" for a
     word of `Primary`, `Secondary` or `Wear`; WOR-923): no `Wear` layer
@@ -894,11 +914,12 @@ has no other writer. `source.translator_version` is `tidy-11`.
     does not have. An export has no planet, so it has no value for that
     colour.
   - A texture file that is not in the game data, or an empty slot with no
-    `absent` value (55).
+    `absent` value (57).
   - A screen derivative that is not the detail level of a texture read
     (34).
   - No compiled G-buffer shader for the flags of the material (23).
-  - The proof (14): one surface value differs on one seed.
+  - The proof (14): one surface value differs on one seed. All 14 are the
+    `emission` of `trim_greeble` (lowtech alpha exteriors).
   - A value of massive instancing (`MassiveInstancing.matInfo`) with no
     rule (4).
 - **`Cloth` texture slots.** The shader reads three textures: `diffuseMap`
@@ -919,17 +940,15 @@ has no other writer. `source.translator_version` is `tidy-11`.
   slot (`TexSlot8`, `LayerBlendSampler`) is 1, so the layer has no wear
   (assumed, as for `HardSurface`). Before these rules 1194 submaterials with
   an empty detail slot and 375 with an empty blend slot had no graph.
-- **`Layer` materials with no graph** (202 of 2241 in the LIVE data of 4
-  Dec 2026):
-  - A material that can write the clear coat lighting model (100), as for
-    `HardSurface`.
+- **`Layer` materials with no graph** (103 of 2241 in the LIVE data of 4
+  Dec 2026, after the clear coat of WOR-934; before it 202):
   - A material whose texture files are not in the game data: the shader
     always reads the size of the height texture, and the material file
     names a height file that the p4k does not have (54, "input without a
     value: size(LayerHeightSampler).x"). The export does not give an
     assumed value to a file that is missing.
-  - Another texture file that is not in the game data (48, "texture without
-    a file": diffuse 38, specular 5, blend 2, normal 2, detail 1).
+  - Another texture file that is not in the game data (49, "texture without
+    a file": diffuse 39, specular 5, blend 2, normal 2, detail 1).
 - **`GlassPBR` materials with no graph.** The add-on's hand-made glass stays
   for these (LIVE data of 4 Dec 2026: 334 of 8391 submaterials):
   - Flag `EMISSIVE_MAP` (191). The emissive image is a screen or a sign on
@@ -1041,18 +1060,16 @@ has no other writer. `source.translator_version` is `tidy-11`.
   shader of this family has no decal either. A decal needs a new mesh
   attribute that the exporter writes for each vertex
   ([WOR-924](/WOR/issues/WOR-924), Tom's decision).
-- **`LayerBlend_V2` materials with no graph** (1680 of 47440 in the LIVE
+- **`LayerBlend_V2` materials with no graph** (694 of 47440 in the LIVE
   data of 4 Dec 2026, after the missing layer rule of WOR-923, the
-  `DECAL_TC` rule of WOR-927 and the cloth mix of WOR-932; before them
-  25681). The census gives the first reason of each material. The add-on's
-  hand-made shader stays for these:
-  - A material that can write the clear coat lighting model (992, "lighting
-    model 5 has no lighting type"), as for `HardSurface`.
+  `DECAL_TC` rule of WOR-927, the cloth mix of WOR-932 and the clear coat of
+  WOR-934; before them 25681). The census gives the first reason of each
+  material. The add-on's hand-made shader stays for these:
   - A layer with no value (411, "input without a value" for a word of
     `layerDefinition[k]`): no layer at all (382), a layer file that is not
     in the game data (about 22), only wear layers (5). See "Missing layers".
-  - A texture file that is not in the game data (200; most of them the wear
-    map, 165).
+  - A texture file that is not in the game data (206; most of them the wear
+    map, 168).
   - No compiled G-buffer shader for the flags of the material (76).
   - A packed field of `stainParams` with no rule (1).
 
@@ -1089,8 +1106,10 @@ Code: `crates/starbreaker-shadergraph/src/tidy`.
   has the node counts and the result. That report is the survey of the tidy
   pass on the user's own shaders.
 
-## Not in version 6
+## Not in version 7
 
+- The game lights the clear coat only for the light of the environment
+  (`MergedTiledShading`); Blender's coat also has the direct lights.
 - The colour of the light through thin skin (`exp((1 - saturate(4 *
   transmittance)) * (-8, -40, -64))` in the game's deferred pass). Blender's
   subsurface has no input for it; `transmittance` widens the subsurface

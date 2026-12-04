@@ -265,5 +265,5 @@
     "in.var.DECAL_TC.y": {"source": {"constant": 0.0}, "assumed": "assumed: 0, no decal. The vertex shader decodes the decal coordinates from the 24 bits of the vertex colour (UnpackVertexColourDataIndex in the shader LayerBlend_V2, flag DECALS) for each vertex; the mesh attributes of the contract have no such value, and a decode of the interpolated colour in the pixel graph is wrong inside a triangle. With 0 no decal branch of the pixel shader runs (each tests a coordinate above 0). The hand-made shader of this family has no decal either: blender_addon/starbreaker_addon/runtime/importer/layer_blend_color.py and layer_blend_gloss.py."}
   },
   "clamp_samplers": ["LinearClampSampler", "PointClampSampler"],
-  "lighting_models": {"0": "standard", "1": "standard", "2": "standard", "3": "standard", "4": "cloth"}
+  "lighting_models": {"0": "standard", "1": "standard", "2": "standard", "3": "standard", "4": "cloth", "5": "clear_coat"}
 }

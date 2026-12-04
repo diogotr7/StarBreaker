@@ -765,7 +765,8 @@
     "0": "standard",
     "1": "standard",
     "2": "standard",
-    "3": "standard"
+    "3": "standard",
+    "5": "clear_coat"
   },
   "vertex_instance": {
     "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.dirtAmountSH": "Instance Dirt"

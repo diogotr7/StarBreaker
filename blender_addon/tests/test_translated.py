@@ -50,12 +50,14 @@ from starbreaker_addon.runtime.constants import (  # noqa: E402
     SKIN_SUBSURFACE_SCALE,
     SKIN_TRANSMITTANCE_SCALE_GAIN,
     SKIN_SUBSURFACE_WEIGHT,
+    TO_PRINCIPLED_COAT_IOR,
+    TO_PRINCIPLED_COAT_ROUGHNESS,
 )
 from starbreaker_addon.runtime.importer.to_principled import ensure_to_principled_group  # noqa: E402
 from starbreaker_addon.runtime.importer.to_principled import TO_PRINCIPLED_INPUTS, to_principled_name  # noqa: E402
 from starbreaker_addon.runtime.importer.translated import NO_GRAPH_REASON, TranslatedMixin  # noqa: E402
 
-FIXTURES = Path(__file__).resolve().parents[2] / "crates" / "starbreaker-shadergraph" / "tests" / "fixtures" / "contract_v6"
+FIXTURES = Path(__file__).resolve().parents[2] / "crates" / "starbreaker-shadergraph" / "tests" / "fixtures" / "contract_v7"
 PALETTE = {
     "Primary": (0.8, 0.2, 0.1),
     "Primary SpecColor": (0.3, 0.4, 0.5),
@@ -428,7 +430,7 @@ class BindingTests(unittest.TestCase):
         self.assertIn("needs the output `emission`", self.refusal(samples.unlit({"alpha": 0.5}), {"variant_key": "unlit"}))
 
     def test_the_character_lighting_types_are_accepted(self) -> None:
-        for lighting_type in ("skin", "eye", "hair", "cloth"):
+        for lighting_type in ("skin", "eye", "hair", "cloth", "clear_coat"):
             with self.subTest(lighting_type=lighting_type):
                 document = samples.document(lighting_type, [], [], {})
                 document["outputs"]["lighting_type"] = lighting_type
@@ -972,6 +974,23 @@ class MaterialSettingsTests(TranslatedCase):
                     self.assertEqual(links[0].from_node.bl_idname, "NodeGroupInput")
                 else:
                     self.assertEqual(links, [])
+
+    def test_each_principled_group_has_the_coat_of_the_game(self) -> None:
+        # Coat weight from the graph's coat (0 if none), with the normal, no roughness and the
+        # engine's coat reflectance of 0.02 (``MergedTiledShading``).
+        for lighting_type in ("standard", "hair", "skin", "eye", "cloth", "clear_coat"):
+            with self.subTest(lighting_type=lighting_type):
+                tree = ensure_to_principled_group(lighting_type)
+                principled = next(n for n in tree.nodes if n.bl_idname == "ShaderNodeBsdfPrincipled")
+                for socket, output in (("Coat Weight", "coat"), ("Coat Normal", "normal")):
+                    links = principled.inputs[socket].links
+                    self.assertEqual(links[0].from_socket.name, TO_PRINCIPLED_INPUTS[output])
+                    self.assertEqual(links[0].from_node.bl_idname, "NodeGroupInput")
+                self.assertEqual(principled.inputs["Coat Roughness"].default_value, TO_PRINCIPLED_COAT_ROUGHNESS)
+                self.assertEqual(principled.inputs["Coat IOR"].default_value, TO_PRINCIPLED_COAT_IOR)
+                item = next(i for i in tree.interface.items_tree if i.name == TO_PRINCIPLED_INPUTS["coat"])
+                self.assertEqual(item.default_value, 0.0)
+        self.assertAlmostEqual(((TO_PRINCIPLED_COAT_IOR - 1) / (TO_PRINCIPLED_COAT_IOR + 1)) ** 2, 0.02)
 
     def test_a_graph_with_no_cloth_amount_has_no_sheen(self) -> None:
         tree = ensure_to_principled_group("cloth")
