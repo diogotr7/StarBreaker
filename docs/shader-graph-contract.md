@@ -495,6 +495,16 @@ has no other writer. `source.translator_version` is `tidy-3`.
   `rgb * a`), which is `a * rgb + (1 - a) * behind`, the alpha blend of
   `UIMeshPS` (`rgb, a` of the same function). A material with
   `SINGLE_PASS_ADDITIVE_BLENDING` draws only the additive pass.
+- **Forward passes with the material's blend.** A pass with no blend state
+  and no `IgnoreMaterialState` blends as the material says
+  (`material_state` in the table): additive for a material with the
+  additive flag, the alpha blend for an opacity below 1, else no blend
+  (`opaque`: `alpha` 1). `Monitor` has one such pass (`MonitorPS`, with
+  `MonitorVS`): its G-buffer pass writes only the normal, and the game draws
+  the screen in this pass over it. In the LIVE data of 4 Dec 2026, 1038 of
+  1484 `Monitor` submaterials are opaque, 296 alpha blended and 150
+  additive. An alpha-blended `Monitor` (often an opacity near 0.1) is a
+  faint glow over the layers below it, which carry the text of the screen.
 - **Lit forward passes.** A family whose forward pass lights the surface
   itself (`GlassPBR`) has a `lit` rule in its table: the resources whose
   reads are light, and the role rules. The export translates the shader with
@@ -734,9 +744,34 @@ has no other writer. `source.translator_version` is `tidy-3`.
     2000 pseudo-random inputs differ, all in one surface value. The cause is
     probably a step of the height search that a rounding difference moves;
     it is not proven.
+- **`Monitor` materials with no graph** (10 of 1484): the material names a
+  diffuse file that is not in the game data.
+- **`DisplayScreen`.** The table has the G-buffer pass
+  (`DisplayScreenZPassPS`): the shader says `SupportsDeferredShading`, and
+  this pass writes the screen image as emission (`glassLib`, flag
+  `EMISSIVE_MAP`). The image is `$RenderToTexture` in `TexSlot9` (the UI
+  image of the object, as for `UIPlane`) or an image file. The size of the
+  render target (`RenderToTextureSizeParams`) has the values of the
+  `UIPlane` table: the read of the image is `uv * size + offset` and the
+  bias and the exposure fit come from the same engine helpers
+  (`renderToTextureLib`). Materials with no graph (430 of 2686 in the LIVE
+  data of 4 Dec 2026):
+  - No emission with the values of the material (346; 93 of them name
+    `$RenderToTexture`). The shader multiplies the screen image by
+    `MatEmissiveColor.a` (from `Glow`) plus the glow of the instance. The
+    game sets the glow of the instance at run time from the state of the
+    entity, and the game data has no value for it, so the record has 0. A
+    material with `Glow` 0, or with no `EMISSIVE_MAP`, would show no screen
+    image, but the hand-made screen shader always shows it (Emission
+    Strength 3). The table field `needs_emission` names the family: the
+    export evaluates the emission of the G-buffer variant with each live
+    input at the value of the material (16 pseudo-random seeds for the
+    other inputs and the textures), and refuses the graph if it is 0 for
+    each seed. The add-on then keeps its hand-made shader.
+  - A `TexMod` on a texture (55): no texture matrix, as for `GlassPBR`.
+  - No compiled shader for the flags of the material (24).
+  - A texture file that is not in the game data (5).
 - **Families with no table.** The add-on's hand-made shader stays:
-  - `Monitor`. Its G-buffer pass writes the normal only. The game draws
-    what is seen in its forward pass.
   - `ScopePBR` (the lenses of weapon sights and binoculars; 105
     submaterials in the LIVE data of 4 Dec 2026). Its G-buffer pass writes
     zeros. The technique `General` draws one forward pass for each material:
@@ -757,11 +792,6 @@ has no other writer. `source.translator_version` is `tidy-3`.
       `VignetteOffAxisDarkening` 0.65, at more than about 1.6 degrees), so
       the game shows a black lens with reflections. The pass
       `ScopePBRPS_UI` (dual source) adds only the glow of the reticle.
-  - `DisplayScreen`. Most of its G-buffer shaders read the size of the
-    render-to-texture image (`PER_INSTANCE.RenderToTextureSizeParams`), and
-    the others do not read the image at all. A graph would replace the
-    hand-made screen shader (the UI image, the screen effects, the blend
-    mode) with a plain surface.
   - `Organic`. Its G-buffer pass has a hull and a domain shader
     (tessellation) between the vertex and the pixel shader; the translator
     reads the pixel inputs from a vertex shader only.
