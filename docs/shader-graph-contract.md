@@ -754,11 +754,20 @@ has no other writer. `source.translator_version` is `tidy-3`.
   render target (`RenderToTextureSizeParams`) has the values of the
   `UIPlane` table: the read of the image is `uv * size + offset` and the
   bias and the exposure fit come from the same engine helpers
-  (`renderToTextureLib`). A material with no `EMISSIVE_MAP`, or with `Glow`
-  0, has no emission: the shader multiplies the image by
-  `MatEmissiveColor.a` plus the glow of the instance, which is 0 (in the LIVE
-  data of 4 Dec 2026, 93 materials that name `$RenderToTexture` have `Glow`
-  0). Materials with no graph (84 of 2686):
+  (`renderToTextureLib`). Materials with no graph (430 of 2686 in the LIVE
+  data of 4 Dec 2026):
+  - No emission with the values of the material (346; 93 of them name
+    `$RenderToTexture`). The shader multiplies the screen image by
+    `MatEmissiveColor.a` (from `Glow`) plus the glow of the instance. The
+    game sets the glow of the instance at run time from the state of the
+    entity, and the game data has no value for it, so the record has 0. A
+    material with `Glow` 0, or with no `EMISSIVE_MAP`, would show no screen
+    image, but the hand-made screen shader always shows it (Emission
+    Strength 3). The table field `needs_emission` names the family: the
+    export evaluates the emission of the G-buffer variant with each live
+    input at the value of the material (16 pseudo-random seeds for the
+    other inputs and the textures), and refuses the graph if it is 0 for
+    each seed. The add-on then keeps its hand-made shader.
   - A `TexMod` on a texture (55): no texture matrix, as for `GlassPBR`.
   - No compiled shader for the flags of the material (24).
   - A texture file that is not in the game data (5).
