@@ -513,3 +513,51 @@ fn a_flag_bit_that_the_shader_masks_is_a_constant_alone() {
     assert_eq!(one.key("spirv"), two.key("spirv"));
     assert_eq!(run(&two), [0.5]);
 }
+
+/// A screen: the UI image times the glow of the material plus the glow of
+/// the instance, as `DisplayScreen` writes its emission.
+fn screen_graph() -> (Graph, Vec<NodeId>) {
+    let mut g = Graph::new();
+    let (u, v) = (g.leaf(Kind::F, "mesh.u"), g.leaf(Kind::F, "mesh.v"));
+    let read = TexRead { image: "ui".into(), sampler: "wrap".into(), mode: TexMode::Auto, coords: 2 };
+    let tex = g.tex(read, &[u, v], None);
+    let red = g.tex_channel(tex, 0);
+    let (glow, instance) = (g.leaf(Kind::F, "mat.glow"), g.leaf(Kind::F, "mat.instance_glow"));
+    let strength = g.op(ScalarOp::Add, &[glow, instance]);
+    let out = g.op(ScalarOp::Mul, &[red, strength]);
+    (g, vec![out])
+}
+
+#[test]
+fn a_screen_with_no_glow_emits_nothing_with_the_values_of_its_material() {
+    let (g, roots) = screen_graph();
+    let mut t = Table::default();
+    t.floats.extend([("mat.glow", 0.0), ("mat.instance_glow", 0.0)]);
+    // Both values fold: the emission is the constant 0.
+    let v = specialize(&g, &roots, &t).unwrap();
+    assert!(!v.emits(&v.roots, 16));
+    t.floats.insert("mat.glow", 0.5);
+    let v = specialize(&g, &roots, &t).unwrap();
+    assert!(v.emits(&v.roots, 16));
+}
+
+#[test]
+fn an_input_that_the_add_on_controls_emits_with_its_value_in_the_material() {
+    // `instance.wear` stays an input at 0 (the add-on controls it), so the
+    // graph is not the constant 0. With the value of the material it is.
+    let mut g = Graph::new();
+    let (u, v) = (g.leaf(Kind::F, "mesh.u"), g.leaf(Kind::F, "mesh.v"));
+    let read = TexRead { image: "ui".into(), sampler: "wrap".into(), mode: TexMode::Auto, coords: 2 };
+    let tex = g.tex(read, &[u, v], None);
+    let red = g.tex_channel(tex, 0);
+    let glow = g.leaf(Kind::F, "instance.wear");
+    let out = g.op(ScalarOp::Mul, &[red, glow]);
+    let mut t = Table::default();
+    t.floats.insert("instance.wear", 0.0);
+    let v = specialize(&g, &[out], &t).unwrap();
+    assert_eq!(v.live["live:instance.wear"].value, Some(0.0));
+    assert!(!v.emits(&v.roots, 16));
+    t.floats.insert("instance.wear", 2.0);
+    let v = specialize(&g, &[out], &t).unwrap();
+    assert!(v.emits(&v.roots, 16));
+}

@@ -473,6 +473,12 @@ pub struct Table {
     /// The lighting model number that the shader writes, to the contract word.
     #[serde(default)]
     pub lighting_models: BTreeMap<String, LightingType>,
+    /// Why the surface of the family must emit (a screen: the add-on's
+    /// hand-made shader always shows the screen image). A material of a
+    /// G-buffer family whose emission is 0 with its own values then has no
+    /// graph, and the add-on keeps its hand-made shader.
+    #[serde(default)]
+    pub needs_emission: Option<String>,
 }
 
 impl Table {
@@ -502,6 +508,9 @@ impl Table {
                     return Err(format!("{word}: the value of {} for a missing source has a note that starts with \"assumed\"", f.name));
                 }
             }
+        }
+        if table.needs_emission.is_some() && table.gbuffer_entry.is_none() {
+            return Err(format!("{}: only a G-buffer pass has an emission target that must emit", table.family));
         }
         if table.lit.is_some() && table.forward.is_empty() {
             return Err(format!("{}: a lit rule is for forward passes", table.family));

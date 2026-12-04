@@ -285,6 +285,21 @@ fn translate_spirv(spirv: &[u8], blend: Option<Blend>, lit: Option<(&LitRule, &M
     })
 }
 
+/// Seeds of the emission test of [`screen_emission`].
+const EMISSION_TRIALS: u64 = 16;
+
+/// A family that must emit ([`Table::needs_emission`]): an error if the
+/// emission of the G-buffer variant is 0 with the values of the material.
+/// The add-on then keeps its hand-made shader for the material.
+fn screen_emission(table: &Table, variant: &Variant) -> Result<(), String> {
+    let Some(why) = &table.needs_emission else { return Ok(()) };
+    let emission = Targets::from_roots(&variant.roots).map_err(|e| e.to_string())?.emission;
+    if emission.is_some_and(|e| variant.emits(&e, EMISSION_TRIALS)) {
+        return Ok(());
+    }
+    Err(format!("no emission with the values of the material: {why}"))
+}
+
 fn png(width: u32, height: u32, rgba: Vec<u8>) -> Result<Vec<u8>, String> {
     let image = image::RgbaImage::from_raw(width, height, rgba).ok_or("the image has the wrong size")?;
     let mut out = Vec::new();
@@ -494,6 +509,9 @@ impl Shared {
             textures.constants.clone(),
             textures.sizes.clone(),
         )?;
+        if blend.is_none() {
+            screen_emission(&self.tables[table], &variant)?;
+        }
         // The textures with no file that the shader reads: the graph has the
         // assumed value of the binding table for each.
         let assumed: Vec<String> =
