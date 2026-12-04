@@ -137,6 +137,19 @@ pub enum Blend {
     DualSource,
 }
 
+/// The lighting of a family whose forward pass lights the surface itself
+/// (lighting type `glass`). The export cuts the lit colour at the lighting
+/// ([`crate::translate_lit`], [`crate::tidy::lit`]) and gives Blender the
+/// surface values. A shader that does not fit the rules has no graph.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LitRule {
+    /// The resources whose reads are light ([`crate::light::LightRule`]).
+    pub light: Vec<String>,
+    /// The names of the values at the cut.
+    pub roles: crate::tidy::lit::Roles,
+}
+
 /// One forward pass of a family with no G-buffer pass.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -321,6 +334,10 @@ pub struct Table {
     /// `flag`.
     #[serde(default)]
     pub forward: Vec<ForwardPass>,
+    /// For a family whose forward passes light the surface: the light and
+    /// the role rules. None: the forward passes have no lighting.
+    #[serde(default)]
+    pub lit: Option<LitRule>,
     /// The runtime flags of an object when the game draws it in that pass.
     /// The export selects the compiled shader with the nearest flags.
     #[serde(default)]
@@ -459,6 +476,9 @@ impl Table {
                     return Err(format!("{word}: the value of {} for a missing source has a note that starts with \"assumed\"", f.name));
                 }
             }
+        }
+        if table.lit.is_some() && table.forward.is_empty() {
+            return Err(format!("{}: a lit rule is for forward passes", table.family));
         }
         if table.layer_array.is_some() == table.layer_names.is_empty() {
             return Err("a layer array has layer names, and layer names have a layer array".into());

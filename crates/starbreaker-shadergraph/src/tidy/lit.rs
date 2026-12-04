@@ -38,7 +38,9 @@ use std::collections::BTreeMap;
 
 use serde::Deserialize;
 
+use super::Surface;
 use super::surface::equal_values;
+use crate::binding::Blend;
 use crate::cut;
 use crate::graph::{Graph, NodeId, Op, ScalarOp};
 use crate::light::LightRule;
@@ -333,5 +335,36 @@ pub fn surface(
         specular,
         transmission,
         emission,
+    })
+}
+
+/// The contract surface of a lit forward pass with a dual-source blend
+/// (lighting type `glass`). `roots` are, after the values of the material,
+/// the nodes of [`LitCut::roots`] of `cut`, then the three opacities of the
+/// second render target, then the discard condition. The `alpha` is not
+/// given: the light that passes is in `transmission`.
+pub fn glass(g: &mut Graph, cut: &LitCut, blend: Blend, roots: &[NodeId], behind: &[String]) -> Result<Surface, String> {
+    if blend != Blend::DualSource {
+        return Err(format!("a lit forward pass with the blend {blend:?} (only a dual-source blend is known)"));
+    }
+    let n = cut.roots().len();
+    if roots.len() != n + 4 {
+        return Err(format!("a lit forward pass has {} roots, not {}", roots.len(), n + 4));
+    }
+    let values = cut.with_roots(&roots[..n])?;
+    let opacity = [roots[n], roots[n + 1], roots[n + 2]];
+    let discard = roots[n + 3];
+    let s = surface(g, &values, behind, Some(opacity))?;
+    Ok(Surface {
+        albedo: Some(s.albedo),
+        normal: Some(s.normal),
+        smoothness: Some(s.smoothness),
+        reflectance: Some(s.reflectance),
+        emission: Some(s.emission),
+        alpha: None,
+        discard: Some(discard).filter(|&d| g.const_bits(d) != Some(0)),
+        cloth: None,
+        specular_weight: Some(s.specular),
+        transmission: Some(s.transmission),
     })
 }
