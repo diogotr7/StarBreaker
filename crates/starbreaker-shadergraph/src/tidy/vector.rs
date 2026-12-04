@@ -463,6 +463,7 @@ impl<'a> Pass<'a> {
             S::Exp2 => t.math(K::Pow, &[TRef::float(2.0), a[0]]),
             // The Logarithm node divides by the logarithm of its base.
             S::Log => t.math(K::Log, &[a[0], TRef::float(std::f32::consts::E)]),
+            S::Log2 => t.math(K::Log, &[a[0], TRef::float(2.0)]),
             S::FEq => t.math(K::Compare, &[a[0], a[1], TRef::float(0.0)]),
             other => return unsupported(format!("{other:?} has no node")),
         })
