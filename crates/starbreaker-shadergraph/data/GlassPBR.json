@@ -45,7 +45,7 @@
         },
         {
           "with": [
-            "in.var.TEXCOORD4"
+            "mesh:normal"
           ],
           "without": [
             "PER_MATERIAL.MatSpecColor",

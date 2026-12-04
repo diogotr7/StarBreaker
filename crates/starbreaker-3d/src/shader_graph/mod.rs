@@ -163,9 +163,12 @@ pub struct ShaderGraphs {
     /// more than one vertex shader: a flag that only the vertex shader uses
     /// is not in the key of the pixel shader.
     mesh: HashMap<(String, u64), Result<Arc<MeshBinding>, String>>,
-    /// Each compiled shader translated, by the hash of its SPIR-V and the
-    /// blend of its pass (the blend decides which targets are roots).
-    translated: HashMap<(String, Option<Blend>), Arc<Result<Translated, String>>>,
+    /// Each compiled shader translated, by the hash of its SPIR-V, the blend
+    /// of its pass (the blend decides which targets are roots) and, for a lit
+    /// pass, its pixel inputs (the role rules name mesh attributes): the
+    /// address of the binding, which [`ShaderGraphs::mesh`] keeps for the
+    /// whole export.
+    translated: HashMap<(String, Option<Blend>, Option<usize>), Arc<Result<Translated, String>>>,
     index: Index,
     report: Report,
     /// The number of worker threads (the export's `threads`: 0 for all
@@ -230,13 +233,14 @@ fn target(t: &starbreaker_shadergraph::Translation, target: usize) -> Result<&[N
 
 /// Translate a compiled pixel shader. `blend`: the blend of a forward pass,
 /// `None` for a G-buffer shader. `lit`: the rule of a forward pass with
-/// lighting. Its colour is cut at the lighting before the values of a
+/// lighting, and the pixel inputs of the shader (its role rules name mesh
+/// attributes). Its colour is cut at the lighting before the values of a
 /// material are known: the shadow code of the sun reads view data that
 /// `specialize` does not take.
-fn translate_spirv(spirv: &[u8], blend: Option<Blend>, lit: Option<&LitRule>) -> Result<Translated, String> {
+fn translate_spirv(spirv: &[u8], blend: Option<Blend>, lit: Option<(&LitRule, &MeshBinding)>) -> Result<Translated, String> {
     on_translator_stack(|| {
         let module = Module::parse(spirv).map_err(|e| e.to_string())?;
-        if let Some(rule) = lit {
+        if let Some((rule, mesh)) = lit {
             if blend != Some(Blend::DualSource) {
                 return Err(format!("a lit forward pass with the blend {blend:?} (only a dual-source blend is known)"));
             }
@@ -246,7 +250,7 @@ fn translate_spirv(spirv: &[u8], blend: Option<Blend>, lit: Option<&LitRule>) ->
             let colour = [colour[0], colour[1], colour[2]];
             let opacity = target(&t, 1)?[..3].to_vec();
             let witness = std::mem::take(&mut t.witness);
-            let cut = lit::cut(&mut t.graph, &light, &witness, &rule.roles, colour)
+            let cut = lit::cut(&mut t.graph, &light, &witness, mesh, &rule.roles, colour)
                 .map_err(|e| format!("the lit colour does not fit the rules of the table: {e}"))?;
             let mut roots = cut.roots();
             roots.extend(opacity);
@@ -742,8 +746,8 @@ impl ShaderGraphs {
         let lit = self.shared.tables[table].lit.as_ref();
         let translated = self
             .translated
-            .entry((compiled.hash.clone(), blend))
-            .or_insert_with(|| Arc::new(translate_spirv(&compiled.spirv, blend, lit)))
+            .entry((compiled.hash.clone(), blend, lit.map(|_| Arc::as_ptr(&mesh) as usize)))
+            .or_insert_with(|| Arc::new(translate_spirv(&compiled.spirv, blend, lit.map(|rule| (rule, mesh.as_ref())))))
             .clone();
         Ok(Prepared { table, compiled, blend, mesh, translated })
     }

@@ -100,7 +100,7 @@ fn glass(reflectance: impl Fn(&mut Graph, NodeId, NodeId) -> NodeId) -> Glass {
 #[test]
 fn the_roles_classes_and_weights_of_a_glass_colour() {
     let mut x = glass(|_, _, spec_x| spec_x);
-    let c = cut(&mut x.g, &light(), &x.witness, &roles(), [x.colour; 3]).unwrap();
+    let c = cut(&mut x.g, &light(), &x.witness, &BTreeMap::new(), &roles(), [x.colour; 3]).unwrap();
     assert_eq!(c.normal, x.normal);
     // The common value of (1 - s)^2 and 6 - 6 s.
     assert_eq!(c.smoothness, x.smoothness);
@@ -125,7 +125,7 @@ fn a_reflectance_that_reads_the_smoothness_keeps_the_classes() {
         let t = g.op(ScalarOp::Mul, &[s, crack]);
         g.op(ScalarOp::Mix, &[spec_x, one, t])
     });
-    let c = cut(&mut x.g, &light(), &x.witness, &roles(), [x.colour; 3]).unwrap();
+    let c = cut(&mut x.g, &light(), &x.witness, &BTreeMap::new(), &roles(), [x.colour; 3]).unwrap();
     assert_eq!(c.reflectance, [x.reflectance; 3]);
     assert_eq!(c.specular[0], vec![x.weight, x.weight]);
     assert_eq!(c.diffuse[0], vec![x.albedo]);
@@ -136,7 +136,27 @@ fn no_value_for_a_role_refuses_the_shader() {
     let mut x = glass(|_, _, spec_x| spec_x);
     let mut r = roles();
     r.normal = vec![sig(&["in.other"], &[])];
-    let e = cut(&mut x.g, &light(), &x.witness, &r, [x.colour; 3]).unwrap_err();
+    let e = cut(&mut x.g, &light(), &x.witness, &BTreeMap::new(), &r, [x.colour; 3]).unwrap_err();
+    assert!(e.contains("normal"), "{e}");
+}
+
+/// A `mesh:<attribute>` pattern names a pixel input by the mesh attribute
+/// that the vertex stage makes it from, not by its interpolator: a shader
+/// variant can put the position in the slot where another has the normal.
+#[test]
+fn a_mesh_pattern_follows_the_binding_of_the_pixel_inputs() {
+    use starbreaker_shadergraph::MeshAttribute;
+    use starbreaker_shadergraph::binding::MeshSource;
+    let mesh = |attribute: MeshAttribute| -> BTreeMap<String, MeshSource> {
+        (0..3u8).map(|c| (format!("in.n.{}", ["x", "y", "z"][c as usize]), MeshSource::Attribute { attribute, component: c })).collect()
+    };
+    let mut r = roles();
+    r.normal = vec![sig(&["mesh:normal"], &["mat"])];
+    let mut x = glass(|_, _, spec_x| spec_x);
+    let c = cut(&mut x.g, &light(), &x.witness, &mesh(MeshAttribute::Normal), &r, [x.colour; 3]).unwrap();
+    assert_eq!(c.normal, x.normal);
+    let mut x = glass(|_, _, spec_x| spec_x);
+    let e = cut(&mut x.g, &light(), &x.witness, &mesh(MeshAttribute::Position), &r, [x.colour; 3]).unwrap_err();
     assert!(e.contains("normal"), "{e}");
 }
 

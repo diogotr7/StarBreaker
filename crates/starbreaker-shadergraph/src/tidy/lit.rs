@@ -40,14 +40,18 @@ use serde::Deserialize;
 
 use super::Surface;
 use super::surface::equal_values;
-use crate::binding::Blend;
+use crate::bind::attribute_name;
+use crate::binding::{Blend, MeshSource};
 use crate::cut;
 use crate::graph::{Graph, NodeId, Op, ScalarOp};
 use crate::light::LightRule;
 
 /// A rule that names a light-free value by the sources in its cone
-/// ([`cut::sources`]). A pattern matches a source with that name, or whose
-/// name starts with it and then `.` or `[`.
+/// ([`named_sources`]). A pattern matches a source with that name, or whose
+/// name starts with it and then `.` or `[`. `mesh:<attribute>` matches a
+/// pixel input that the vertex stage makes from that mesh attribute (for
+/// example `mesh:normal`): the interpolator of an attribute changes with the
+/// flags of the shader.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Signature {
@@ -56,6 +60,27 @@ pub struct Signature {
     /// No pattern may match a source of the value.
     #[serde(default)]
     pub without: Vec<String>,
+}
+
+/// The sources of `n` ([`cut::sources`]), and `mesh:<attribute>` for each
+/// leaf that `mesh` (the pixel inputs of the shader) says is a component of
+/// that mesh attribute.
+pub fn named_sources(
+    g: &Graph,
+    witness: &BTreeMap<NodeId, NodeId>,
+    mesh: &BTreeMap<String, MeshSource>,
+    n: NodeId,
+) -> std::collections::BTreeSet<String> {
+    let mut out = cut::sources(g, witness, n);
+    let attributes: Vec<String> = out
+        .iter()
+        .filter_map(|leaf| match mesh.get(leaf) {
+            Some(MeshSource::Attribute { attribute, .. }) => Some(format!("mesh:{}", attribute_name(*attribute))),
+            _ => None,
+        })
+        .collect();
+    out.extend(attributes);
+    out
 }
 
 fn matches(pattern: &str, name: &str) -> bool {
@@ -105,9 +130,11 @@ pub struct LitSurface {
 /// values that fit the first rule that fits any, less those that derive from
 /// another one that fits. A value that derives from one of `not_from` (the
 /// values of the roles before) does not fit. `None` if no rule fits.
+/// `mesh`: the pixel inputs of the shader ([`named_sources`]).
 pub fn role(
     g: &Graph,
     witness: &BTreeMap<NodeId, NodeId>,
+    mesh: &BTreeMap<String, MeshSource>,
     boundary: &[NodeId],
     rules: &[Signature],
     not_from: &[NodeId],
@@ -115,7 +142,7 @@ pub fn role(
     let free = |b: NodeId| not_from.is_empty() || !g.live(&[b]).iter().any(|n| not_from.contains(n));
     for rule in rules {
         let fit: Vec<NodeId> =
-            boundary.iter().copied().filter(|&b| free(b) && rule.fits(&cut::sources(g, witness, b))).collect();
+            boundary.iter().copied().filter(|&b| free(b) && rule.fits(&named_sources(g, witness, mesh, b))).collect();
         if fit.is_empty() {
             continue;
         }
@@ -129,11 +156,11 @@ pub fn role(
 /// one value if there is one; else the latest node that fits `rule` and is
 /// in the cone of each of them. The lighting can read only forms of a value
 /// (`(1 - s)^2` and `6 - 6 s` for the smoothness `s`), not the value.
-pub fn scalar_role(g: &Graph, rules: &[Signature], base: &[NodeId]) -> Option<NodeId> {
+pub fn scalar_role(g: &Graph, mesh: &BTreeMap<String, MeshSource>, rules: &[Signature], base: &[NodeId]) -> Option<NodeId> {
     if let [one] = base {
         return Some(*one);
     }
-    let rule = rules.iter().find(|r| base.iter().all(|&b| r.fits(&cut::sources(g, &BTreeMap::new(), b))))?;
+    let rule = rules.iter().find(|r| base.iter().all(|&b| r.fits(&named_sources(g, &BTreeMap::new(), mesh, b))))?;
     let mut common: Option<std::collections::BTreeSet<NodeId>> = None;
     for &b in base {
         let cone: std::collections::BTreeSet<NodeId> = g.live(&[b]).into_iter().collect();
@@ -142,7 +169,7 @@ pub fn scalar_role(g: &Graph, rules: &[Signature], base: &[NodeId]) -> Option<No
             Some(c) => c.intersection(&cone).copied().collect(),
         });
     }
-    common?.into_iter().rev().find(|&n| g.const_bits(n).is_none() && rule.fits(&cut::sources(g, &BTreeMap::new(), n)))
+    common?.into_iter().rev().find(|&n| g.const_bits(n).is_none() && rule.fits(&named_sources(g, &BTreeMap::new(), mesh, n)))
 }
 
 /// True if `target` is in the [`cut::cone`] of `root` by a path that does
@@ -220,26 +247,28 @@ impl LitCut {
 
 /// The cut of the lit colour `colour` (the first render target): the roles
 /// of `roles`, and the terms of the light of `light` by class. An error
-/// says why the shader does not fit the rules.
+/// says why the shader does not fit the rules. `mesh`: the pixel inputs of
+/// the shader, for the `mesh:<attribute>` patterns ([`named_sources`]).
 pub fn cut(
     g: &mut Graph,
     light: &LightRule,
     witness: &BTreeMap<NodeId, NodeId>,
+    mesh: &BTreeMap<String, MeshSource>,
     roles: &Roles,
     colour: [NodeId; 3],
 ) -> Result<LitCut, String> {
     let lit = cut::lit_mask(g, light);
     let boundary = cut::boundary(g, &lit, witness, &colour);
-    let normal = role(g, witness, &boundary, &roles.normal, &[]).ok_or("no boundary value fits the normal rule")?;
+    let normal = role(g, witness, mesh, &boundary, &roles.normal, &[]).ok_or("no boundary value fits the normal rule")?;
     let normal: [NodeId; 3] =
         normal.as_slice().try_into().map_err(|_| format!("the normal rule fits {} base values, not 3", normal.len()))?;
-    let base = role(g, witness, &boundary, &roles.smoothness, &[]).ok_or("no boundary value fits the smoothness rule")?;
-    let smoothness = scalar_role(g, &roles.smoothness, &base)
+    let base = role(g, witness, mesh, &boundary, &roles.smoothness, &[]).ok_or("no boundary value fits the smoothness rule")?;
+    let smoothness = scalar_role(g, mesh, &roles.smoothness, &base)
         .ok_or_else(|| format!("the {} smoothness values have no common value that fits the rule", base.len()))?;
-    let reflectance = match role(g, witness, &boundary, &roles.reflectance, &[]).as_deref() {
+    let reflectance = match role(g, witness, mesh, &boundary, &roles.reflectance, &[]).as_deref() {
         Some(&[r, g_, b]) => [r, g_, b],
         Some(base) => {
-            let r = scalar_role(g, &roles.reflectance, base)
+            let r = scalar_role(g, mesh, &roles.reflectance, base)
                 .ok_or_else(|| format!("the {} reflectance values have no common value that fits the rule", base.len()))?;
             [r; 3]
         }
