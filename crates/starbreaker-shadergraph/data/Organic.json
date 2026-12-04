@@ -738,6 +738,12 @@
   "material_textures": {
     "BlendMap": {"slot": "TexSlot1"},
     "MacroNormalMap": {"slot": "TexSlot2"},
+    "MacroDiffuseMap": {"slot": "TexSlot3"},
+    "Organic_DamageGradientTex": {"slot": "TexSlot4"},
+    "Organic_DamageBlendsTex": {"slot": "TexSlot5"},
+    "Organic_DamageBurnNormalTex": {"slot": "TexSlot6"},
+    "Organic_DamageDentNormalTex": {"slot": "TexSlot7"},
+    "Organic_DamageMask": {"slot": "TexSlot8"},
     "MacroGlossMap": {
       "slot": "TexSlot2",
       "attached": true,
