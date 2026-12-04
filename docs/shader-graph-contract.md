@@ -791,7 +791,7 @@ has no other writer. `source.translator_version` is `tidy-8`.
   | `HologramCIG` | 281 of 294 | 95.6 % | A texture file that is not in the game data (12) |
   | `HumanSkin_V2` | 549 of 649 | 84.6 % | No vertex shader of a static mesh links (81); texture files (19) |
   | `Illum` | 62257 of 67117 | 92.8 % | Texture slots with no file (1502, of which `sssMap` 101); no vertex shader of a static mesh links (1173); no compiled G-buffer shader (1172); size of a height texture with no file (548); `TintColorMap` read by a texel fetch (464). Recounted after lighting model 11 (WOR-873). The transparent pass (WOR-889, lighting type `glass`) was counted separately before WOR-873: 3062 materials, of which 33 fail on the specular role rule. Recount with both changes is due |
-  | `Layer` | 473 of 2241 | 21.1 % | See below |
+  | `Layer` | 2039 of 2241 | 91.0 % | See below. Recounted after the detail and blend slot rules (WOR-892) |
   | `LayerBlend_V2` | 21759 of 47440 | 45.9 % | See below |
   | `MeshDecal` | 5887 of 7138 | 82.5 % | `RenderToTextureSizeParams` has no rule (759); the reflectance of a blended decal has no known form (200); a palette decal word with no value (172); texture slots with no file (106) |
   | `Monitor` | 1474 of 1484 | 99.3 % | See below |
@@ -836,11 +836,16 @@ has no other writer. `source.translator_version` is `tidy-8`.
   submaterials have a graph (LIVE data of 4 Dec 2026). The census before 4
   Dec 2026 found no compiled G-buffer shader for the flags of 29 of them;
   the export path finds one for each.
-- **`Layer` materials with no graph** (1768 of 2241 in the LIVE data of 4
+- **`Layer` texture slots.** An empty detail slot (`TexSlot7`,
+  `LayerDetailSampler`) has the neutral value of each channel: 0.5 for red
+  (colour) and blue (gloss), 128/255 for green and alpha (normal x and y),
+  so the detail changes nothing (`UnpackDetailMap`; assumed, see
+  `blender_addon/starbreaker_addon/runtime/detail_utils.py`). An empty blend
+  slot (`TexSlot8`, `LayerBlendSampler`) is 1, so the layer has no wear
+  (assumed, as for `HardSurface`). Before these rules 1194 submaterials with
+  an empty detail slot and 375 with an empty blend slot had no graph.
+- **`Layer` materials with no graph** (202 of 2241 in the LIVE data of 4
   Dec 2026):
-  - An empty detail slot (`TexSlot7`, 1194) or blend slot (`TexSlot8`, 375)
-    ("texture without a file: LayerDetailSampler" or
-    "LayerBlendSampler"). The table has no `absent` value for these slots.
   - A material that can write the clear coat lighting model (100), as for
     `HardSurface`.
   - A material whose texture files are not in the game data: the shader
@@ -848,7 +853,8 @@ has no other writer. `source.translator_version` is `tidy-8`.
     names a height file that the p4k does not have (54, "input without a
     value: size(LayerHeightSampler).x"). The export does not give an
     assumed value to a file that is missing.
-  - Another texture file that is not in the game data (45).
+  - Another texture file that is not in the game data (48, "texture without
+    a file": diffuse 38, specular 5, blend 2, normal 2, detail 1).
 - **`GlassPBR` materials with no graph.** The add-on's hand-made glass stays
   for these (LIVE data of 4 Dec 2026: 334 of 8391 submaterials):
   - Flag `EMISSIVE_MAP` (191). The emissive image is a screen or a sign on
