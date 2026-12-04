@@ -772,7 +772,7 @@ has no other writer. `source.translator_version` is `tidy-3`.
   | `Hologram` | 327 of 328 | 99.7 % | A texture file that is not in the game data (1) |
   | `HologramCIG` | 281 of 294 | 95.6 % | A texture file that is not in the game data (12) |
   | `HumanSkin_V2` | 549 of 649 | 84.6 % | No vertex shader of a static mesh links (81); texture files (19) |
-  | `Illum` | 61632 of 67117 | 91.8 % | No vertex shader of a static mesh links (1173); no compiled G-buffer shader (1172); lighting model 11 (1105); texture slots with no file (1397); size of a height texture with no file (548) |
+  | `Illum` | 62257 of 67117 | 92.8 % | Texture slots with no file (1502, of which `sssMap` 101); no vertex shader of a static mesh links (1173); no compiled G-buffer shader (1172); size of a height texture with no file (548); `TintColorMap` read by a texel fetch (464). Recounted after lighting model 11 (WOR-873) |
   | `Layer` | 473 of 2241 | 21.1 % | See below |
   | `LayerBlend_V2` | 21759 of 47440 | 45.9 % | See below |
   | `MeshDecal` | 5887 of 7138 | 82.5 % | `RenderToTextureSizeParams` has no rule (759); the reflectance of a blended decal has no known form (200); a palette decal word with no value (172); texture slots with no file (106) |
