@@ -32,6 +32,12 @@ BLENDER = Path(os.environ.get("BLENDER_BIN", r"C:\Program Files\Blender Foundati
 # (roughness source, detail B, DetailGloss)
 GLOSS_CASES = [(0.6, 0.5, 1.0), (0.6, 0.75, 0.5), (0.3, 0.2, 1.0), (0.8, 1.0, 0.8), (0.5, 0.9, 0.0)]
 
+# (roughness source, palette gloss, palette gloss weight). The game multiplies
+# the layer smoothness by the palette gloss (HardSurface graph: Primary Gloss *
+# Palette Entry 1 Gloss), so 1 changes nothing and 0 is fully rough. Weight 0
+# is a package with no palette gloss: the group does not apply it.
+PALETTE_GLOSS_CASES = [(0.6, 1.0, 1.0), (0.6, 0.0, 1.0), (0.6, 0.5, 1.0), (0.3, 0.39, 1.0), (0.6, 0.0, 0.0)]
+
 
 def _encode(n):
     return [c * 0.5 + 0.5 for c in n]
@@ -117,11 +123,21 @@ SCRIPT = textwrap.dedent(
         return material(build)
     gloss = []
     for rough, b, strength in {gloss_cases!r}:
-        got = surface({{"Roughness Source": rough, "Palette Glossiness": 0.0,
+        got = surface({{"Roughness Source": rough, "Palette Glossiness": 1.0, "Palette Gloss Weight": 1.0,
                         "Detail Gloss Mask": b, "Detail Gloss Strength": strength}}, "Roughness", False)
         s = detail_utils.detail_smoothness(1.0 - rough * rough, b, strength)
         want = (1.0 - s) ** 0.5
         gloss.append([got[0], plain((want, want, want))[0], want])
+    palette_gloss = []
+    try:
+        for rough, pg, weight in {palette_gloss_cases!r}:
+            got = surface({{"Roughness Source": rough, "Palette Glossiness": pg, "Palette Gloss Weight": weight,
+                            "Detail Gloss Strength": 0.0}}, "Roughness", False)
+            s = (1.0 - rough * rough) * (pg if weight else 1.0)
+            want = (1.0 - s) ** 0.5
+            palette_gloss.append([got[0], plain((want, want, want))[0], want])
+    except Exception as exc:
+        palette_gloss = repr(exc)
     normals = []
     try:
         for base, g_, a_, bump in {normal_cases!r}:
@@ -134,7 +150,7 @@ SCRIPT = textwrap.dedent(
             normals.append([got, plain([c * 0.5 + 0.5 for c in want]), list(want)])
     except Exception as exc:
         normals = repr(exc)
-    print("SB_RESULT", json.dumps({{"gloss": gloss, "normals": normals}}))
+    print("SB_RESULT", json.dumps({{"gloss": gloss, "palette_gloss": palette_gloss, "normals": normals}}))
     """
 )
 
@@ -148,7 +164,7 @@ class LayerSurfaceDetailOverlayTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             script = Path(tmp) / "overlay.py"
             script.write_text(
-                SCRIPT.format(addon=str(ADDON_ROOT), gloss_cases=GLOSS_CASES, normal_cases=NORMAL_CASES),
+                SCRIPT.format(addon=str(ADDON_ROOT), gloss_cases=GLOSS_CASES, palette_gloss_cases=PALETTE_GLOSS_CASES, normal_cases=NORMAL_CASES),
                 encoding="utf-8",
             )
             run = subprocess.run(
@@ -162,6 +178,11 @@ class LayerSurfaceDetailOverlayTests(unittest.TestCase):
 
     def test_detail_gloss_scales_smoothness(self) -> None:
         for case, (value, expected, raw) in zip(GLOSS_CASES, self.result["gloss"]):
+            self.assertAlmostEqual(value, expected, places=3, msg=f"case={case} engine={raw}")
+
+    def test_palette_gloss_scales_smoothness(self) -> None:
+        self.assertIsInstance(self.result["palette_gloss"], list, msg=self.result["palette_gloss"])
+        for case, (value, expected, raw) in zip(PALETTE_GLOSS_CASES, self.result["palette_gloss"]):
             self.assertAlmostEqual(value, expected, places=3, msg=f"case={case} engine={raw}")
 
     def test_detail_normals_use_green_alpha_and_rnm(self) -> None:
