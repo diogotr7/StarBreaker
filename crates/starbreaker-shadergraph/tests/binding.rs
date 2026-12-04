@@ -478,6 +478,24 @@ fn illum_draws_a_transparent_material_in_its_forward_pass() {
     assert_eq!((decal.entry.as_str(), decal.blend), ("IlluminationZPassPS", None));
 }
 
+/// When the cache has no G-buffer shader for the flags, the export can take
+/// the transparent pass for any opacity (WOR-964): an opaque material then
+/// blends as the material says, with the pass's own runtime flags. A pure
+/// forward table and a decal have no such pass.
+#[test]
+fn the_transparent_pass_is_there_for_any_opacity_of_a_g_buffer_family() {
+    let all = tables().expect("the shipped tables parse");
+    let illum = all.iter().find(|t| t.family == "Illum").expect("the Illum table");
+    let opaque = illum.transparent_pass(&[], false, 1.0).unwrap();
+    assert_eq!((opaque.entry.as_str(), opaque.blend), ("IlluminationPS", Some(Blend::Opaque)));
+    assert_eq!(opaque.runtime_flags, ["%_RT_OBJECT_TINT".to_owned(), "%_RT_DISSOLVE".to_owned()]);
+    let faded = illum.transparent_pass(&[], false, 0.5).unwrap();
+    assert_eq!(faded.blend, Some(Blend::Alpha));
+    assert_eq!(illum.transparent_pass(&["DECAL".to_owned()], false, 1.0), None);
+    let uimesh = all.iter().find(|t| t.family == "UIMesh").expect("the UIMesh table");
+    assert_eq!(uimesh.transparent_pass(&[], false, 1.0), None);
+}
+
 #[test]
 fn a_transparent_pass_is_for_a_g_buffer_family_and_blends_as_the_material_says() {
     let pass = r#""transparent": {"entry": "T", "blend": "opaque", "material_state": true},"#;

@@ -633,7 +633,7 @@ has no other writer. `source.translator_version` is `tidy-13`.
   - `Eye` with `%EYE_AO_OVERLAY`: `EyePS` discards each pixel and the
     technique has no Z pass, so the game draws nothing. The graph is `unlit`
     with `discard` 1.
-- **The transparent pass of a G-buffer family.** The engine draws a
+- <a id="the-transparent-pass-of-a-g-buffer-family"></a>**The transparent pass of a G-buffer family.** The engine draws a
   material with the additive flag or an opacity below 1 in the transparent
   forward pass, not in the G-buffer (`transparent` in the table). `Illum`:
   technique `General`, pass `p0`, `IlluminationPS` with `IlluminationVS`.
@@ -651,6 +651,18 @@ has no other writer. `source.translator_version` is `tidy-13`.
   AlphaTest` draws nothing (`crates/starbreaker-3d/tests/illum_transparent.rs`).
   A material with `DECAL` stays in the G-buffer pass (`not_flag`): its
   shader script declares it a `Decal`, and the engine draws it as a decal.
+  The cache holds only the shaders that the game used. When it has no
+  G-buffer shader for the flags of a material but has the transparent pass
+  shader for them, the game draws the material only in the transparent
+  pass, for any opacity (`Table::transparent_pass`, WOR-964). The blend is
+  still the material's: opaque for an opacity of 1. LIVE, 4 Dec 2026: 14
+  `Illum` materials with `%TRANSMITTANCE_LIGHTING`. 2 of them (the derelict
+  Javelin hull, with parallax and a blend layer) have `IlluminationPS` with
+  the runtime flags of the main view (`%_RT_TILED_SHADING %_RT_FOG`) and
+  `IlluminationVS` with `%_RT_ALPHABLEND`. The other 12 (`Paint_Wet` of the
+  paint bucket icons) have only `IlluminationPS` with
+  `%_RT_GLOBAL_ILLUMINATION` and no tiled lights: their graph is the only
+  shader that the game has for them.
 - **Constants and inputs.** An integer that the shader uses in integer logic
   (a lighting type, a palette index, a flag) is a constant of the graph. A
   float, and a packed field that the shader only unpacks to a float, is an
@@ -1164,7 +1176,8 @@ has no other writer. `source.translator_version` is `tidy-13`.
   2026). 158707 of 170591 submaterials have a graph (93.0 %); 11884 have
   none. After the hair caps and the eye overlays (WOR-944): 160381 of
   170591 (94.0 %). After the engine flags (WOR-952): 161719 of 170591
-  (94.8 %). Tom stopped the audit at this point (WOR-931, option A): each
+  (94.8 %). After the transparent pass fallback (WOR-964): 161733 of
+  170591 (94.8 %). Tom stopped the audit at this point (WOR-931, option A): each
   cause left gives less than 1.5 points, and the add-on's hand-made shader
   renders each material that has no graph. The counts are the first reason
   of each material.
@@ -1174,7 +1187,7 @@ has no other writer. `source.translator_version` is `tidy-13`.
   | No vertex shader of a static mesh links to the pixel shader | 3452 | `Organic` `PLANET_DRIVEN_SHADING` (1721) and `HardSurface` `TERRAIN_BLENDING` (454): the vertex shader reads planet images that an export does not have. `Illum` (1172): also flag `TERRAIN_BLENDING` (73 of 78 in a 1/16 sample; WOR-938). Each of its 726 `IlluminationVS` shaders with the flag reads 8 planet images (`PlanetTerrainSplat`, `PlanetClimate`, `AlbedoEcoSystem` and more), so it is not the shader of a static mesh. Not a link error: an export has no planet. `HumanSkin_V2` (81): body materials with only `%CUSTOMISATION_ADVANCED`, no planet flag, so another cause; not investigated (WOR-938 rule). Others (24): not investigated |
   | A texture with no file (split on WOR-951, see below) | 2738 | Empty slot with no `absent` value 1722; file not in the game data 626; a texture that the table has no slot for 390 (engine and run-time images) |
   | Forward-only pass: the cache has only `HairPS` or `EyePS` for the flags | 1677 | Done in WOR-944 (1674 have a graph now; see [Flag-selected forward passes](#flag-selected-forward-passes)). Before: `HairPBR`: 104 of 105 in a 1/16 sample have `%HAIR_CAP`; the script declares that material a `Decal`, not `SupportsDeferredShading`, so it is a lit scalp decal over the skin. `Eye`: `%EYE_AO_OVERLAY` and `%EYE_SPECULAR_OVERLAY`; the specular overlay is `Refractive` and reads the picture behind (`BackBufferTex`). Each needs (1) a pass selected by a flag beside the G-buffer pass, (2) the blend state of the pass, which the decoded source does not give (the technique is not decoded), (3) lit roles for a hair cap and an eye cornea, (4) a decal or refraction contract in the add-on |
-  | No compiled shader for the flags | 159 (about 1330 before WOR-952) | WOR-952 applied the [engine flags](#engine-flags): 1211 materials have a graph now (`Illum` 1056, `HairPBR` 78, `LayerBlend_V2` 75, `HardSurface` 2). Left: another pass draws the material (41: `Illum` with `%TRANSMITTANCE_LIGHTING` only in the forward `IlluminationPS` 14, `Illum` only in shadow and custom passes 9, `UIMesh` only in its blend passes 9, `DisplayScreen` and `HardSurface` only in their forward pass 6, `UIPlane` only in `UIPlaneCompPS` 3); no compiled variant in the cache (118: `GlassPBR` 65, of which `%MONITOREFFECTS_VIDEO` 27; `DisplayScreen` 20, most with a render target that sets `%EMISSIVE_MAP` at run time; `HardSurface` 21; others). The cache holds the variants that the game drew when it was made. A variant that is not there needs another source: see [WOR-924](/WOR/issues/WOR-924) |
+  | No compiled shader for the flags | 145 (159 before WOR-964, about 1330 before WOR-952) | WOR-952 applied the [engine flags](#engine-flags): 1211 materials have a graph now (`Illum` 1056, `HairPBR` 78, `LayerBlend_V2` 75, `HardSurface` 2). WOR-964: 14 `Illum` materials with `%TRANSMITTANCE_LIGHTING` and only `IlluminationPS` in the cache draw in the [transparent pass](#the-transparent-pass-of-a-g-buffer-family) now. Left: another pass draws the material (27, from the techniques decoded with `reconstruct` and the runtime flags of the cached shaders, LIVE 4 Dec 2026): `Illum` 9 not in the main view: 8 plant pots with `%BLENDLAYER %PN_TESSELLATION` have only `CustomRenderPassPS` and `ShadowGenPS`, and the Hornet F7C-S `glow` (`%BLENDLAYER %PAINT_MASK`) has only `ShadowGenPS` (its `IlluminationZPassVS` is there, no pixel shader); `UIMesh` 9 with neither `%DEPTHPASS` nor `%SINGLE_PASS_ADDITIVE_BLENDING`: the technique draws two passes, `UIMeshAlphaPS` (`ONE, INV_SRC_ALPHA`, colour 0 and the alpha `a`) then `UIMeshAdditivePS` (`ONE, ONE`, `rgb * a`), so together an alpha blend of `ComputeColourAndAlpha`; a graph needs the colour of one shader and the alpha of the other; `DisplayScreen` 4 drawn in the main view only by the lit forward pass `DisplayScreenPS` (`%_RT_TILED_SHADING`; no blend, `IgnoreMaterialState`), which needs a `lit` rule for the family; `HardSurface` 2 with only `HardSurfacePS` without tiled lights (`%_RT_GLOBAL_ILLUMINATION` or none), not in the main view; `UIPlane` 3 lens composites with `%RTT_COMPOSITE`: that branch of the source has only the technique `FullScreenPass` (`UIPlaneCompPS` over the whole screen), so no mesh draws it. No compiled variant in the cache (118: `GlassPBR` 65, of which `%MONITOREFFECTS_VIDEO` 27; `DisplayScreen` 20, most with a render target that sets `%EMISSIVE_MAP` at run time; `HardSurface` 21; others). The cache holds the variants that the game drew when it was made. A variant that is not there needs another source: see [WOR-924](/WOR/issues/WOR-924) |
   | A layer with no value (split on WOR-951, see below) | 1041 | No layer entry 711; layer file not in the game data 258; the layer material has no value 72. A rule for a missing `HardSurface` or `Organic` layer is Tom's decision ([WOR-924](/WOR/issues/WOR-924)) |
   | Size of a height texture with no file | 602 | Empty slot 506 (`Illum` `heightMapTexture` with `PARALLAX_OCCLUSION_MAPPING`, not a missing file); file not in the game data 96 (`Layer` 54, `Illum` 42) |
   | Screen glow set at run time | 346 | `DisplayScreen`: see above (no value in the game data) |

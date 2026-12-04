@@ -776,6 +776,16 @@ impl Table {
         Some(forward_pass(pass, self.runtime_flags.clone(), additive, opacity))
     }
 
+    /// The transparent pass of a G-buffer family for these flags, for any
+    /// opacity. The export uses it only when the shader cache has no
+    /// G-buffer shader for the flags but has this one: the cache holds only
+    /// the shaders that the game used, so the game draws the material only
+    /// in this pass (WOR-964).
+    pub fn transparent_pass(&self, flags: &[String], additive: bool, opacity: f32) -> Option<Pass> {
+        let pass = self.transparent.as_ref().filter(|p| self.gbuffer_entry.is_some() && p.draws(flags))?;
+        Some(forward_pass(pass, pass.runtime_flags.clone(), additive, opacity))
+    }
+
     /// The source of a pixel input scalar that the vertex stage found, or
     /// nothing if the input has no binding: the handedness sign, and a
     /// derived value that is not from exactly one named member of the

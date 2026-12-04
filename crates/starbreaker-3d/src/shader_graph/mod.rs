@@ -377,9 +377,23 @@ impl Shared {
         let pass = table
             .pass(&flags, sub.is_additive(), sub.opacity)
             .ok_or_else(|| format!("the family {} has no pass for the flags of the material", table.family))?;
+        let alpha_test = table.alpha_test_flag.iter().filter(|_| sub.alpha_test > 0.0).cloned();
         let mut runtime = pass.runtime_flags;
-        runtime.extend(table.alpha_test_flag.iter().filter(|_| sub.alpha_test > 0.0).cloned());
-        Ok((source.spirv(&table.family, &pass.entry, &flags, &runtime)?, pass.blend))
+        runtime.extend(alpha_test.clone());
+        let compiled = source.spirv(&table.family, &pass.entry, &flags, &runtime);
+        // The cache holds only the shaders that the game used. With no
+        // G-buffer shader for the flags but the transparent pass shader for
+        // them, the game draws the material only in the transparent pass.
+        if let (Err(_), None) = (&compiled, pass.blend)
+            && let Some(forward) = table.transparent_pass(&flags, sub.is_additive(), sub.opacity)
+        {
+            let mut runtime = forward.runtime_flags;
+            runtime.extend(alpha_test);
+            if let Ok(compiled) = source.spirv(&table.family, &forward.entry, &flags, &runtime) {
+                return Ok((compiled, forward.blend));
+            }
+        }
+        Ok((compiled?, pass.blend))
     }
 
     fn specialized(
