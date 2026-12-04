@@ -789,8 +789,10 @@ has no other writer. `source.translator_version` is `tidy-10`.
   the p4k; LIVE data of 4 Dec 2026). The census counts only the result of
   the export: it binds the texture slots, checks the surface and proves the
   tidy graph. The census before 4 Dec 2026 checked the G-buffer surface
-  without the texture slots, and gave higher shares (for example `Layer`
-  2084 of 2223, `Cloth` 72 of 101).
+  without the texture slots. Its shares are not comparable: some are
+  higher (for example `Layer` 2084 of 2223), some are lower (for example
+  `MeshDecal` 265, against 5887 in the first census of 4 Dec 2026; also
+  `Illum` and `HardSurface`).
 
   | Family | Graph | Share | Most frequent reasons of the others |
   |---|---|---|---|
@@ -806,7 +808,7 @@ has no other writer. `source.translator_version` is `tidy-10`.
   | `Illum` | 62218 of 67117 | 92.7 % | Texture slots with no file (1549, of which `BlendMapTexture` 597, `sssMap` 101); no vertex shader of a static mesh links (1172); no compiled G-buffer shader (1163); size of a height texture with no file (548); `TintColorMap` read by a texel fetch (463); no compiled `IlluminationPS` for the flags (3). Recounted after the transparent pass (WOR-889, lighting type `glass`) and the class of a rough diffuse term (WOR-897): no transparent material fails on a lit rule now. LIVE, 4 Dec 2026 |
   | `Layer` | 2039 of 2241 | 91.0 % | See below. Recounted after the detail and blend slot rules (WOR-892) |
   | `LayerBlend_V2` | 21759 of 47440 | 45.9 % | See below |
-  | `MeshDecal` | 5887 of 7138 | 82.5 % | `RenderToTextureSizeParams` has no rule (759); the reflectance of a blended decal has no known form (200); a palette decal word with no value (172); texture slots with no file (106) |
+  | `MeshDecal` | 6646 of 7138 | 93.1 % | The reflectance of a blended decal has no known form (200); a palette decal word with no value (172); texture slots with no file (106); the vertex shaders of a static mesh do not agree on `TEXCOORD0.w` (12). Recounted after the rule for `RenderToTextureSizeParams[0]` (WOR-894) |
   | `Monitor` | 1474 of 1484 | 99.3 % | See below |
   | `Organic` | 510 of 2434 | 21.0 % | See below |
   | `UIMesh` | 238 of 600 | 39.7 % | `InterferenceAmount` with no value (158); no interference image (80); exposure (40); instance values (55) |

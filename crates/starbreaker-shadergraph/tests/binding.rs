@@ -346,6 +346,23 @@ fn the_glass_emissive_image_is_read_at_the_mesh_uv() {
 }
 
 #[test]
+fn the_decal_render_to_texture_image_is_read_at_the_mesh_uv() {
+    // MeshDecal with USE_RTT_UV_FOR_DIFFUSE reads its diffuse image at
+    // uv * RTT_GetUVOffsetScale().zw + .xy (renderToTextureLib), the same
+    // helper as UIPlane, so the offset and size are those of UIPlane.
+    let all = tables().unwrap();
+    let decal = all.iter().find(|t| t.family == "MeshDecal").unwrap();
+    let plane = all.iter().find(|t| t.family == "UIPlane").unwrap();
+    for c in ["x", "y", "z", "w"] {
+        let leaf = format!("PER_INSTANCE.RenderToTextureSizeParams[0].{c}");
+        assert_eq!(decal.view_constants[&leaf].value, plane.view_constants[&leaf].value, "{leaf}");
+    }
+    // The flags (premultiplied source): none, as for UIPlane.
+    let flags = "PER_INSTANCE.RenderToTextureSizeParams[1].w";
+    assert_eq!(decal.instance_floats[flags], plane.view_constants[flags].value);
+}
+
+#[test]
 fn the_shipped_tables_parse() {
     let all = tables().expect("the shipped tables parse");
     for family in ["HardSurface", "Illum", "MeshDecal", "LayerBlend_V2", "HumanSkin_V2", "Eye", "HairPBR"] {

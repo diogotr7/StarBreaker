@@ -9,7 +9,11 @@
   "stage_input_prefix": "in.var.",
   "view_prefixes": ["CB_PER_VIEW_COMMON."],
   "view_constants": {
-    "CB_PER_VIEW_COMMON.g_SubpixelInfo.z": {"value": 2.0, "assumed": "assumed: 2, a value above 1. The shader then makes the edge of a stencil shape with no width, and reads no screen derivative (CalcStencilParams in the shader include stencilLib, as for HardSurface). A graph has no node for a screen derivative. Blender takes many samples for each pixel, so the edge is smooth in the render."}
+    "CB_PER_VIEW_COMMON.g_SubpixelInfo.z": {"value": 2.0, "assumed": "assumed: 2, a value above 1. The shader then makes the edge of a stencil shape with no width, and reads no screen derivative (CalcStencilParams in the shader include stencilLib, as for HardSurface). A graph has no node for a screen derivative. Blender takes many samples for each pixel, so the edge is smooth in the render."},
+    "PER_INSTANCE.RenderToTextureSizeParams[0].x": {"value": 0.0, "assumed": "assumed: the diffuse image of a decal with the flag USE_RTT_UV_FOR_DIFFUSE (the object's UI image for $RenderToTexture, for example a ship's name plate) is read at the mesh UV: offset 0, 0 and size 1, 1. The shader reads it at uv * size + offset (RTT_GetUVOffsetScale in renderToTextureLib returns RenderToTextureSizeParams[0]). The exporter writes one UI image for each object, as for UIPlane and GlassPBR (the same values and reasons), and the hand-made shader reads the image at the mesh UV with no change."},
+    "PER_INSTANCE.RenderToTextureSizeParams[0].y": {"value": 0.0, "assumed": "assumed: see RenderToTextureSizeParams[0].x."},
+    "PER_INSTANCE.RenderToTextureSizeParams[0].z": {"value": 1.0, "assumed": "assumed: see RenderToTextureSizeParams[0].x."},
+    "PER_INSTANCE.RenderToTextureSizeParams[0].w": {"value": 1.0, "assumed": "assumed: see RenderToTextureSizeParams[0].x."}
   },
   "layer_words": {},
   "palette": {
