@@ -263,6 +263,27 @@ fn the_glass_fog_volume_is_no_fog() {
 }
 
 #[test]
+fn the_glass_emissive_image_is_read_at_the_mesh_uv() {
+    // GlassPBR's emissive map (renderToTextureLib): RTT_GetUVOffsetScale is
+    // RenderToTextureSizeParams[0], the shader reads at uv * zw + xy. The
+    // values are those of UIPlane, the other family that reads the image.
+    let all = tables().unwrap();
+    let glass = all.iter().find(|t| t.family == "GlassPBR").unwrap();
+    let plane = all.iter().find(|t| t.family == "UIPlane").unwrap();
+    for c in ["x", "y", "z", "w"] {
+        for row in 0..2 {
+            let leaf = format!("PER_INSTANCE.RenderToTextureSizeParams[{row}].{c}");
+            assert_eq!(glass.view_constants[&leaf].value, plane.view_constants[&leaf].value, "{leaf}");
+        }
+    }
+    // The texture matrix of the slot: the material value TexCoordMatrix, row by row.
+    for (row, c, at) in [(0, "x", 0), (0, "y", 1), (1, "x", 4), (3, "w", 15)] {
+        let rule = &glass.material_attributes[&format!("PER_MATERIAL.MatDecalOverlayTCMatrix[{row}].{c}")];
+        assert_eq!((rule.attribute.as_str(), rule.absent.is_none()), (format!("TexCoordMatrix.{at}").as_str(), true));
+    }
+}
+
+#[test]
 fn the_shipped_tables_parse() {
     let all = tables().expect("the shipped tables parse");
     for family in ["HardSurface", "Illum", "MeshDecal", "LayerBlend_V2", "HumanSkin_V2", "Eye", "HairPBR"] {
@@ -492,6 +513,9 @@ fn a_material_attribute_fills_its_leaf() {
 /// gives the value that the export reads for it (`starbreaker-3d` `mtl.rs`
 /// and the tiling of a slot with no `TexMod`), so such a material keeps its
 /// graph. Before the `absent` field, the binding used 0 for every attribute.
+/// The one exception is the texture matrix (`TexCoordMatrix`): the export
+/// gives it to each material with no `TexMod`, and a material with one has
+/// no value (an oscillator moves the matrix over time).
 #[test]
 fn each_shipped_table_gives_the_export_value_for_an_absent_attribute() {
     let export_value = |attribute: &str| -> f32 {
@@ -510,6 +534,10 @@ fn each_shipped_table_gives_the_export_value_for_an_absent_attribute() {
         let b = TableBinding::new(&table, &empty);
         for (leaf, rule) in &table.material_attributes {
             let got = b.value(Kind::F, leaf).map(f32::from_bits);
+            if rule.attribute.starts_with("TexCoordMatrix.") {
+                assert_eq!(got, None, "{}: {leaf}", table.family);
+                continue;
+            }
             let raw = export_value(&rule.attribute);
             let v = match rule.encode {
                 starbreaker_shadergraph::binding::AttributeEncode::Plain => raw,
