@@ -12,6 +12,14 @@ use starbreaker_shadergraph::module::size_name;
 use starbreaker_shadergraph::variant::{Binding, LiveClass, Unpack, specialize};
 use starbreaker_shadergraph::{MeshAttribute, PalettePart};
 
+#[test]
+fn the_cloth_table_binds_all_three_texture_parameters() {
+    let table = Table::parse(include_str!("../data/Cloth.json")).unwrap();
+    for name in ["diffuseMap", "normalMap", "detailMap"] {
+        assert!(table.material_textures.contains_key(name), "Cloth lost {name}");
+    }
+}
+
 const DEMO: &str = r#"{
   "family": "Demo",
   "gbuffer_entry": "DemoPS",
