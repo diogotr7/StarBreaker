@@ -51,7 +51,7 @@
       "constants": {
         "smoothness": {
           "value": 0.8748,
-          "assumed": "assumed: 0.8748, the smoothness of the engine's default surface layer. AddLighting in UIMesh lights the albedo texture with LayerAttribs_Default (the include that defines it is not in the game data). The value folds into the light code, so no boundary value has it. In the LIVE data of 4 Dec 2026, each of the 708 distinct lit UIMeshPS and UIMeshAdditivePS shaders with a GGX light loop has the square of the GGX alpha as the constant 0.00024605918, and none has another value. The engine's GGX alpha is (1 - smoothness)^2, so 1 - smoothness = 0.00024605918^(1/4) = 0.1252."
+          "assumed": "assumed: 0.8748, the smoothness of the engine's default surface layer. AddLighting in UIMesh lights the albedo texture with LayerAttribs_Default (the include that defines it is not in the game data). The value folds into the light code, so no boundary value has it. In the LIVE data of 4 Dec 2026, each of the 708 distinct lit UIMeshPS and UIMeshAdditivePS shaders with a GGX light loop has the square of the GGX alpha as the folded constant 0.00024605918; the only other folded constant near it is 0.75 times it. The engine's GGX alpha is (1 - smoothness)^2, so 1 - smoothness = 0.00024605918^(1/4) = 0.1252. tests/live_uimesh.rs re-checks this value against Data.p4k (set SC_DATA_P4K)."
         },
         "reflectance": {
           "value": 0.0,
