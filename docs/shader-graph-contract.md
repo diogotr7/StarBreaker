@@ -642,6 +642,18 @@ has no other writer. `source.translator_version` is `tidy-3`.
 - **Cloth amount.** A shader that writes only lighting model 4 (cloth)
   writes its cloth amount to the fourth channel of target 1 (`EncodeGBuffer`
   in `common`). That value is the `cloth` output.
+- **Transmittance lighting.** `Illum` with `%TRANSMITTANCE_LIGHTING`
+  writes lighting model 11 (`LIGHTINGMODEL_TRANSMITTANCE` in `layerLib`), or
+  metal where `MatSpecColor.x > 0.25`. For model 11 the G-buffer holds a
+  grey reflectance and the transmittance colour
+  (`TransmittanceColor * sssMap.r`, YCC in `bufferB.w`, `bufferC.z`,
+  `bufferC.w`; `EncodeGBuffer` in `common`). The binding table gives model
+  11 the lighting type `standard`: the add-on's hand-made shader builds
+  these materials as plain `Illum`, with no transmittance, and the graph
+  does the same. The transmittance colour is not an output. Where a shader
+  selects the model for each pixel, the decode of each model sees only its
+  own branch of the selection (`Graph::assume`), so the reflectance of
+  metal does not read `sssMap`.
 - **Vertex entry point.** The game pairs the pixel entry point of the
   G-buffer pass with one vertex entry point in a technique of the shader
   file (`technique ZPass`: `ZPassVS` with `ZPassPS`). The cache names do not
