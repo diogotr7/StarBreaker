@@ -67,3 +67,36 @@ fn an_operation_on_nested_selects_of_constants_is_a_select_of_constants() {
     let kept = g.op(ScalarOp::BAnd, &[open, mask]);
     assert_eq!(g.node(kept).op, Op::Scalar(ScalarOp::BAnd));
 }
+
+/// `clamp(log2(0) + x, 0, 10)`: the blur level of a glass with no blur.
+/// `log2(0)` is minus infinity, so the sum is minus infinity for each
+/// finite `x` and the level is 0. Blender has no infinite constant, so the
+/// graph must not keep it. As for a product with 0, `x` is taken as a
+/// finite number.
+#[test]
+fn an_infinite_constant_absorbs_a_sum_and_a_limit() {
+    let mut g = Graph::new();
+    let x = g.leaf(Kind::F, "x");
+    let (zero, ten) = (g.float(0.0), g.float(10.0));
+    let (inf, minus_inf) = (g.float(f32::INFINITY), g.float(f32::NEG_INFINITY));
+    let log = g.op(ScalarOp::Log2, &[zero]);
+    assert_eq!(log, minus_inf);
+    let sum = g.op(ScalarOp::Add, &[log, x]);
+    assert_eq!(sum, minus_inf);
+    let low = g.op(ScalarOp::Max, &[zero, sum]);
+    let level = g.op(ScalarOp::Min, &[ten, low]);
+    assert_eq!(g.const_bits(level), Some(0.0f32.to_bits()));
+    // Each side of a sum and a difference.
+    assert_eq!(g.op(ScalarOp::Add, &[x, inf]), inf);
+    assert_eq!(g.op(ScalarOp::Sub, &[inf, x]), inf);
+    assert_eq!(g.op(ScalarOp::Sub, &[x, inf]), minus_inf);
+    assert_eq!(g.op(ScalarOp::Sub, &[x, minus_inf]), inf);
+    // A limit at an infinity: the other operand, or the infinity.
+    assert_eq!(g.op(ScalarOp::Max, &[x, minus_inf]), x);
+    assert_eq!(g.op(ScalarOp::Min, &[inf, x]), x);
+    assert_eq!(g.op(ScalarOp::Max, &[inf, x]), inf);
+    assert_eq!(g.op(ScalarOp::Min, &[x, minus_inf]), minus_inf);
+    // A finite constant: no change.
+    let kept = g.op(ScalarOp::Add, &[x, ten]);
+    assert_eq!(g.node(kept).op, Op::Scalar(ScalarOp::Add));
+}
