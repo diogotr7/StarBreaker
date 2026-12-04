@@ -28,6 +28,11 @@ prefer a one-liner or a compact code block over prose.
   variant keys after the result path, to run a part of the graphs.
 - Never key a cache by `id(record)` unless the cache keeps the record: a freed record gives its
   id to a new one (a translated material was built from another material's graph).
+- `Mesh.materials.clear()` also deletes the face attribute `material_index` (all faces fall to
+  slot 0). To strip materials, remove them from `bpy.data.materials` and keep the slots.
+- With a .blend open, `bpy.data.images.load(abs_path)` stays absolute when saved. Files for
+  another user (Tom cannot read `/home/paperclip-aqua`) need relative image paths and a relative
+  `starbreaker_scene_path`: see `make_paths_relative` in `tests/shader_graph_bench.py`.
 - Load-post material auto-refresh must treat local placeholder materials with no
   node tree as "needs refresh"; saved refreshed materials are local too, so
   checking only for linked materials is insufficient.
