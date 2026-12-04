@@ -40,6 +40,9 @@ pub(crate) struct MaterialTextures {
     /// texture that has a file. A texture of `constants` is one texel
     /// ([`constant`]).
     pub sizes: BTreeMap<String, (u32, u32)>,
+    /// Textures with no input and no assumed value: why. An empty slot (no
+    /// rule) is not a file that the game data does not have (no data).
+    pub missing: BTreeMap<String, String>,
 }
 
 /// The value in place of a path for the render target of the object (the
@@ -70,7 +73,7 @@ fn resolve(
     layer: Option<&str>,
     rule: &TextureSlot,
     slots: Option<&Vec<serde_json::Value>>,
-    info: &mut dyn FnMut(&str) -> Option<DdsInfo>,
+    info: &mut dyn FnMut(&str) -> Result<DdsInfo, String>,
 ) {
     let text = |slot: &serde_json::Value, key: &str| slot.get(key).and_then(|v| v.as_str()).map(str::to_owned);
     let named = |slot: &&serde_json::Value| text(slot, "slot").is_some_and(|s| s.eq_ignore_ascii_case(&rule.slot));
@@ -122,19 +125,37 @@ fn resolve(
     let Some((slot, source, path)) = file else {
         if let Some(absent) = &rule.absent {
             constant(out, name, absent.channels);
+            return;
         }
+        let named = slots.into_iter().flatten().find(named);
+        let source = named.and_then(|slot| text(slot, "source_path")).filter(|s| !s.is_empty());
+        let virtual_slot = named.and_then(|slot| slot.get("is_virtual")).and_then(|v| v.as_bool()) == Some(true);
+        let why = match source {
+            Some(source) if virtual_slot => format!("the slot has the virtual input {source}"),
+            Some(source) => format!("the export has no image of {source}"),
+            None => "the slot is empty".to_owned(),
+        };
+        out.missing.insert(name, why);
         return;
     };
-    // No format, no input: the reason is then "texture without a file".
-    let Some(info) = info(&source) else { return };
+    let info = match info(&source) {
+        Ok(info) => info,
+        Err(why) => {
+            out.missing.insert(name, why);
+            return;
+        }
+    };
     let normal = text(slot, "role").as_deref() == Some("normal_gloss");
     let (encoding, channels) = if rule.attached {
         // The image that is attached to the slot's texture is exported in
         // the alpha of that texture's image.
         // A texture with no attached image is as a slot with no file.
         if text(slot, "alpha_semantic").as_deref() != Some("smoothness") {
-            if let Some(absent) = &rule.absent {
-                constant(out, name, absent.channels);
+            match &rule.absent {
+                Some(absent) => constant(out, name, absent.channels),
+                None => {
+                    out.missing.insert(name, format!("{source} has no attached gloss image"));
+                }
             }
             return;
         }
@@ -159,11 +180,12 @@ fn resolve(
 }
 
 /// The textures of the material with the sidecar record `record`.
-/// `info(source path)` gives the format of a texture's source file.
+/// `info(source path)` gives the format of a texture's source file, or why
+/// it has none.
 pub(crate) fn material_textures(
     table: &Table,
     record: &serde_json::Value,
-    info: &mut dyn FnMut(&str) -> Option<DdsInfo>,
+    info: &mut dyn FnMut(&str) -> Result<DdsInfo, String>,
 ) -> MaterialTextures {
     let mut out = MaterialTextures::default();
     fn slots(value: &serde_json::Value) -> Option<&Vec<serde_json::Value>> {

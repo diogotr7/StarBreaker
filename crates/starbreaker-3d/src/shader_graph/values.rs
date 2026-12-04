@@ -8,7 +8,8 @@
 //! texture slot and the texture coordinate matrix (`TexCoordMatrix`, only
 //! for a material with no `TexMod`). A value that no
 //! file and no shader default has is left out. Nothing is invented: the
-//! variant is then not translated, and the report names the input.
+//! variant is then not translated, and the report names the input;
+//! [`layer_reason`] says why a layer gives no value.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -110,6 +111,22 @@ pub(crate) fn material_values(sub: &SubMaterial, defaults: &dyn ParamDefaults, h
     let virtual_inputs =
         sub.texture_slots.iter().filter(|slot| slot.is_virtual).map(|slot| slot.path.to_ascii_lowercase()).collect();
     MaterialValues { params, layers, attributes, has_palette, virtual_inputs, ..MaterialValues::default() }
+}
+
+/// Why the layer `layer` of `sub` gives no value: missing data (a file that
+/// the game data does not have, `in_game_data`) or a missing rule (no layer,
+/// a layer with no file). For the report of a refused material.
+pub(crate) fn layer_reason(sub: &SubMaterial, layer: &str, in_game_data: &dyn Fn(&str) -> bool) -> String {
+    let Some(entry) = sub.layers.iter().find(|l| l.name.eq_ignore_ascii_case(layer)) else {
+        return format!("the material has no layer {layer}");
+    };
+    let path = &entry.path;
+    match &entry.resolved_material {
+        _ if path.is_empty() => format!("the layer {layer} has no file"),
+        Some(_) => format!("the layer material {path} has no value for it"),
+        None if in_game_data(path) => format!("the layer file {path} is not read"),
+        None => format!("the layer file {path} is not in the game data"),
+    }
 }
 
 /// `sub` with the public parameter `name` set to `value`. All other values
