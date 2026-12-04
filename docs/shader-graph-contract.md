@@ -459,7 +459,7 @@ today. Code: `crates/starbreaker-shadergraph` (`variant.rs`, `binding.rs`,
 pass in `tidy/`) and `crates/starbreaker-3d/src/shader_graph/`.
 
 The exporter writes each graph with the tidy pass of the next section. It
-has no other writer. `source.translator_version` is `tidy-3`.
+has no other writer. `source.translator_version` is `tidy-8`.
 
 - **Distance from the camera.** A pixel input that the vertex shader makes
   as the length of the position from the camera is the `view` input
@@ -660,6 +660,22 @@ has no other writer. `source.translator_version` is `tidy-3`.
 - **Cloth amount.** A shader that writes only lighting model 4 (cloth)
   writes its cloth amount to the fourth channel of target 1 (`EncodeGBuffer`
   in `common`). That value is the `cloth` output.
+- **Transmittance lighting.** `Illum` with `%TRANSMITTANCE_LIGHTING`
+  writes lighting model 11 (`LIGHTINGMODEL_TRANSMITTANCE` in `layerLib`), or
+  metal where `MatSpecColor.x > 0.25`. For model 11 the G-buffer holds a
+  grey reflectance and the transmittance colour
+  (`TransmittanceColor * sssMap.r`, YCC in `bufferB.w`, `bufferC.z`,
+  `bufferC.w`; `EncodeGBuffer` in `common`). The binding table gives model
+  11 the lighting type `standard`: the add-on's hand-made shader builds
+  these materials as plain `Illum`, with no transmittance, and the graph
+  does the same. The transmittance colour is not an output. Where a shader
+  selects the model for each pixel, the decode of each model sees only its
+  own branch of the selection (`Graph::assume`), so the reflectance of
+  metal does not read `sssMap`.
+  The SSS mask `sssMap` (`$SecondaryMap`) is in `TexSlot17`: the spruce
+  billboards of `Objects/planet/flora/tree/spruce_01` have their `_sss`
+  file there. With `%LUT_TINTING` the mask selects the tint row, so the
+  albedo reads it.
 - **Vertex entry point.** The game pairs the pixel entry point of the
   G-buffer pass with one vertex entry point in a technique of the shader
   file (`technique ZPass`: `ZPassVS` with `ZPassPS`). The cache names do not
@@ -765,7 +781,7 @@ has no other writer. `source.translator_version` is `tidy-3`.
 
   | Family | Graph | Share | Most frequent reasons of the others |
   |---|---|---|---|
-  | `Cloth` | 0 of 101 | 0 % | No texture slot rules (101) |
+  | `Cloth` | 101 of 101 | 100 % | None. Recounted after the texture slot rules (WOR-891) |
   | `DisplayScreen` | 2256 of 2686 | 84.0 % | See below |
   | `Eye` | 158 of 319 | 49.5 % | No `EyeZPassPS` for the flags, the cache has only the forward `EyePS` (153) |
   | `GlassPBR` | 8057 of 8391 | 96.0 % | See below |
@@ -774,8 +790,8 @@ has no other writer. `source.translator_version` is `tidy-3`.
   | `Hologram` | 327 of 328 | 99.7 % | A texture file that is not in the game data (1) |
   | `HologramCIG` | 281 of 294 | 95.6 % | A texture file that is not in the game data (12) |
   | `HumanSkin_V2` | 549 of 649 | 84.6 % | No vertex shader of a static mesh links (81); texture files (19) |
-  | `Illum` | 61595 of 67117 | 91.8 % | No vertex shader of a static mesh links (1169); no compiled G-buffer shader (1163); lighting model 11 (1071); texture slots with no file (1445); size of a height texture with no file (548); transparent pass: specular role rule (33). 3062 of them are in the transparent pass (WOR-889, lighting type `glass`) |
-  | `Layer` | 473 of 2241 | 21.1 % | See below |
+  | `Illum` | 62257 of 67117 | 92.8 % | Texture slots with no file (1502, of which `sssMap` 101); no vertex shader of a static mesh links (1173); no compiled G-buffer shader (1172); size of a height texture with no file (548); `TintColorMap` read by a texel fetch (464). Recounted after lighting model 11 (WOR-873). The transparent pass (WOR-889, lighting type `glass`) was counted separately before WOR-873: 3062 materials, of which 33 fail on the specular role rule. Recount with both changes is due |
+  | `Layer` | 2039 of 2241 | 91.0 % | See below. Recounted after the detail and blend slot rules (WOR-892) |
   | `LayerBlend_V2` | 21759 of 47440 | 45.9 % | See below |
   | `MeshDecal` | 5887 of 7138 | 82.5 % | `RenderToTextureSizeParams` has no rule (759); the reflectance of a blended decal has no known form (200); a palette decal word with no value (172); texture slots with no file (106) |
   | `Monitor` | 1474 of 1484 | 99.3 % | See below |
@@ -810,16 +826,26 @@ has no other writer. `source.translator_version` is `tidy-3`.
     `LayerBlend_V2`.
   - A value of massive instancing (`MassiveInstancing.matInfo`) with no
     rule (4).
-- **`Cloth` materials with no graph** (all 101 in the LIVE data of 4 Dec
-  2026). The table has no texture slot rules (`material_textures` is
-  empty), so the export binds no texture ("texture without a file:
-  normalMap"). The census before 4 Dec 2026 found no compiled G-buffer
-  shader for the flags of 29 of them.
-- **`Layer` materials with no graph** (1768 of 2241 in the LIVE data of 4
+- **`Cloth` texture slots.** The shader reads three textures: `diffuseMap`
+  (`$Diffuse`, `TexSlot1`), `normalMap` (`$Normal`, `TexSlot2`, flag
+  `NORMAL_MAP`) and `detailMap` (`$Detail`, `TexSlot6`, flag
+  `DETAIL_MAPPING`). `normalMap` is a two-channel texture: the shader reads
+  no gloss from it, and the smoothness is `FiberSmoothness` (with the detail
+  gloss). An empty `TexSlot1` is white and an empty `TexSlot2` is flat
+  (assumed, as for `Illum`); an empty `TexSlot6` has no value. All 101
+  submaterials have a graph (LIVE data of 4 Dec 2026). The census before 4
+  Dec 2026 found no compiled G-buffer shader for the flags of 29 of them;
+  the export path finds one for each.
+- **`Layer` texture slots.** An empty detail slot (`TexSlot7`,
+  `LayerDetailSampler`) has the neutral value of each channel: 0.5 for red
+  (colour) and blue (gloss), 128/255 for green and alpha (normal x and y),
+  so the detail changes nothing (`UnpackDetailMap`; assumed, see
+  `blender_addon/starbreaker_addon/runtime/detail_utils.py`). An empty blend
+  slot (`TexSlot8`, `LayerBlendSampler`) is 1, so the layer has no wear
+  (assumed, as for `HardSurface`). Before these rules 1194 submaterials with
+  an empty detail slot and 375 with an empty blend slot had no graph.
+- **`Layer` materials with no graph** (202 of 2241 in the LIVE data of 4
   Dec 2026):
-  - An empty detail slot (`TexSlot7`, 1194) or blend slot (`TexSlot8`, 375)
-    ("texture without a file: LayerDetailSampler" or
-    "LayerBlendSampler"). The table has no `absent` value for these slots.
   - A material that can write the clear coat lighting model (100), as for
     `HardSurface`.
   - A material whose texture files are not in the game data: the shader
@@ -827,7 +853,8 @@ has no other writer. `source.translator_version` is `tidy-3`.
     names a height file that the p4k does not have (54, "input without a
     value: size(LayerHeightSampler).x"). The export does not give an
     assumed value to a file that is missing.
-  - Another texture file that is not in the game data (45).
+  - Another texture file that is not in the game data (48, "texture without
+    a file": diffuse 38, specular 5, blend 2, normal 2, detail 1).
 - **`GlassPBR` materials with no graph.** The add-on's hand-made glass stays
   for these (LIVE data of 4 Dec 2026: 334 of 8391 submaterials):
   - Flag `EMISSIVE_MAP` (191). The emissive image is a screen or a sign on

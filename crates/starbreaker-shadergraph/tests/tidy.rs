@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 
-use starbreaker_shadergraph::graph::{Deriv, Graph, Kind, NodeId, ScalarOp as S, TexMode, TexRead};
+use starbreaker_shadergraph::graph::{Deriv, Graph, Kind, NodeId, Op, ScalarOp as S, TexMode, TexRead};
 use starbreaker_shadergraph::tidy::check::{Report, check};
 use starbreaker_shadergraph::binding::Blend;
 use starbreaker_shadergraph::tidy::surface::{Form, Targets, blended, decode, lighting_models, standard, unlit};
@@ -691,6 +691,34 @@ fn the_lighting_model_can_be_a_selection_between_constants() {
     // A number that is computed is not known.
     roots[3] = g.op(S::Mul, &[x, quarter]);
     assert_eq!(lighting_models(&g, Targets::from_roots(&roots).unwrap().normal[3]), None);
+}
+
+/// `Illum` with `%TRANSMITTANCE_LIGHTING` selects metal (model 3) or
+/// transmittance (model 11) for each pixel. For model 11 the chroma channels
+/// hold the transmittance colour, which reads the SSS mask (`sssMap`); the
+/// reflectance of model 11 is grey and never reads them. The decode selects
+/// with the same condition, so the branch of model 11 in the chroma of the
+/// metal reflectance is dead: the surface must not read the mask.
+#[test]
+fn a_value_of_one_lighting_model_drops_what_only_another_model_reads() {
+    let mut g = Graph::new();
+    let (albedo, normal, smoothness, reflectance) = plain_surface(&mut g);
+    let mut targets = encode(&mut g, albedo, normal, smoothness, reflectance, [0.299, 0.587, 0.114]);
+    let [u, v, spec] = floats(&mut g, ["uv.x", "uv.y", "spec"]);
+    let quarter = g.float(0.25);
+    let metal = g.op(S::FGt, &[spec, quarter]);
+    let not_metal = g.op(S::LNot, &[metal]);
+    let [mask, ..] = read(&mut g, "sssMap", u, v);
+    let zero = g.float(0.0);
+    for i in [2, 3] {
+        let transmittance = g.select(not_metal, mask, zero);
+        targets.specular[i] = g.select(metal, targets.specular[i], transmittance);
+    }
+    let (model_3, model_11) = (g.float(3.0 / 255.0), g.float(11.0 / 255.0));
+    targets.normal[3] = g.select(metal, model_3, model_11);
+    let (surface, _) = standard(&mut g, &targets).unwrap();
+    let reads_mask = g.live(&surface.roots()).into_iter().any(|n| matches!(&g.node(n).op, Op::Tex(t) if t.image == "sssMap"));
+    assert!(!reads_mask, "the surface reads the SSS mask");
 }
 
 #[test]
