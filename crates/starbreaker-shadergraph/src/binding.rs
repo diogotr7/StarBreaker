@@ -319,6 +319,30 @@ pub struct ConstantChannel {
     pub assumed: String,
 }
 
+/// A layer that the shader reads and the material does not have. The graph
+/// uses the words and the images of the first layer of `copy` that the
+/// material has. `channel`: the channel of a texture that weights the layer in
+/// the blend, with its value for a missing layer (0: the layer has no effect,
+/// so its copied values do not change the result).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MissingLayer {
+    pub copy: Vec<String>,
+    #[serde(default)]
+    pub channel: Option<LayerChannel>,
+    /// Why. The note starts with the word "assumed".
+    pub assumed: String,
+}
+
+/// One channel of a texture, at a value, for a missing layer.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LayerChannel {
+    pub image: String,
+    pub channel: u8,
+    pub value: f32,
+}
+
 /// A uniform that is a value of the mesh or the view at the shaded point.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -499,6 +523,10 @@ pub struct Table {
     /// Texture name to one of its channels that is a constant.
     #[serde(default)]
     pub constant_channels: BTreeMap<String, ConstantChannel>,
+    /// Layer name to what the graph uses when the material does not have
+    /// that layer ([`MissingLayer`]).
+    #[serde(default)]
+    pub missing_layers: BTreeMap<String, MissingLayer>,
     /// Texture name to the slot of the material.
     #[serde(default)]
     pub material_textures: BTreeMap<String, TextureSlot>,
@@ -600,6 +628,17 @@ impl Table {
         for (image, rule) in &table.constant_channels {
             if !rule.assumed.starts_with("assumed") || !rule.value.is_finite() || rule.channel > 3 {
                 return Err(format!("{image}: a constant channel is 0 to 3, a finite number with a note that starts with \"assumed\""));
+            }
+        }
+        for (layer, rule) in &table.missing_layers {
+            let bad_channel = rule.channel.as_ref().is_some_and(|c| c.channel > 3 || !c.value.is_finite());
+            if !rule.assumed.starts_with("assumed") || rule.copy.is_empty() || bad_channel {
+                return Err(format!(
+                    "{layer}: a missing layer copies a layer, has a channel 0 to 3 at a finite value, and a note that starts with \"assumed\""
+                ));
+            }
+            if !table.layer_names.is_empty() && rule.copy.iter().chain([layer]).any(|l| !table.layer_names.contains(l)) {
+                return Err(format!("{layer}: a missing layer and its copies are in layer_names"));
             }
         }
         for (image, rule) in &table.view_textures {
@@ -1101,8 +1140,39 @@ impl<'a> TableBinding<'a> {
         Leaf::Other
     }
 
+    /// The layer whose values the graph uses for `layer`: itself, or for a
+    /// layer that the material does not have, the first layer of its
+    /// `missing_layers` copy list that the material has.
+    fn present<'s>(&'s self, layer: &'s str) -> Option<&'s str> {
+        if self.material.layers.contains_key(layer) {
+            return Some(layer);
+        }
+        let rule = self.table.missing_layers.get(layer)?;
+        rule.copy.iter().map(String::as_str).find(|l| self.material.layers.contains_key(*l))
+    }
+
+    /// Each layer that the material does not have and that the table fills,
+    /// to the layer that it copies.
+    pub fn copied_layers(&self) -> BTreeMap<String, String> {
+        let missing = self.table.missing_layers.keys().filter(|l| !self.material.layers.contains_key(*l));
+        missing.filter_map(|l| Some((l.clone(), self.present(l)?.to_owned()))).collect()
+    }
+
+    /// The layer that a leaf (or `leaf[shift:width]`) of the material block
+    /// belongs to: a word of the layer, or the image indices of the layer.
+    pub fn leaf_layer(&self, leaf: &str) -> Option<String> {
+        let leaf = leaf.rsplit_once('[').filter(|(_, field)| field.ends_with(']') && field.contains(':')).map_or(leaf, |(l, _)| l);
+        if let Some(layer) = self.member(leaf).and_then(|m| self.table.texture_ids.get(m)) {
+            return Some(layer.clone());
+        }
+        match self.classify(leaf) {
+            Leaf::LayerWord { layer, .. } => Some(layer.to_owned()),
+            _ => None,
+        }
+    }
+
     fn layer_word(&self, layer: &str, word: &str) -> Option<u32> {
-        let sources = &self.material.layers.get(layer)?.sources;
+        let sources = &self.material.layers.get(self.present(layer)?)?.sources;
         pack(self.table.layer_words.get(word)?, &|name| source(sources, name))
     }
 
@@ -1125,6 +1195,8 @@ impl<'a> TableBinding<'a> {
             return pack(fields, &|name| self.material_source(name));
         }
         let layer = self.table.texture_ids.get(member)?;
+        // A missing layer reads the images of the layer that it copies.
+        let layer = self.present(layer).unwrap_or(layer);
         let index = self.table.layer_names.iter().position(|name| name == layer)? as u32;
         Some(index * 0x0101_0101)
     }
@@ -1340,7 +1412,12 @@ impl Binding for TableBinding<'_> {
     }
 
     fn constant_channel(&self, image: &str, channel: u8) -> Option<f32> {
-        self.table.constant_channels.get(image).filter(|rule| rule.channel == channel).map(|rule| rule.value)
+        if let Some(rule) = self.table.constant_channels.get(image).filter(|rule| rule.channel == channel) {
+            return Some(rule.value);
+        }
+        // The blend channel of a layer that the material does not have.
+        let mut missing = self.table.missing_layers.iter().filter(|(layer, _)| !self.material.layers.contains_key(*layer));
+        missing.find_map(|(_, rule)| rule.channel.as_ref().filter(|c| c.image == image && c.channel == channel)).map(|c| c.value)
     }
 
     fn derivative(&self) -> Option<f32> {

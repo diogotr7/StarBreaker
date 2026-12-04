@@ -783,6 +783,34 @@ has no other writer. `source.translator_version` is `tidy-11`.
   the image of layer `k` (`texture_arrays`, for example
   `BaseLayer1_Diffuse`), and that image has the same slot rules as a layer
   texture of `HardSurface`.
+- **Missing layers.** A `LayerBlend_V2` material can have fewer layers than
+  the shader reads (for example only `BaseLayer1`, or four base layers and no
+  wear layer). A layer entry with `Path=""` has no layer material, and the
+  export reads it as no layer. The table field `missing_layers` gives each
+  layer a copy list: a missing layer has the words and the images (the
+  indices in `baseTexIDs`, `wearTexIDs`) of the first layer of its list that
+  the material has. All values are assumed, as the hand-made shader renders
+  them, and the report names each one (`layer <name>`). The shader weights
+  the layers front to back by the blend map: `BaseLayer1` to `BaseLayer3` by
+  its channels x, y, z, and `BaseLayer4` by the rest. The hand-made shader
+  mixes the same chain and skips a missing layer
+  (`layer_blend_color.py`, `layer_blend_gloss.py`).
+  - A missing `BaseLayer1` to `BaseLayer3`: its channel of `BlendMap` is 0
+    (table field `channel`), so it has no weight. Exact: the result is the
+    hand-made shader's, and the graph reads no value of that layer.
+  - A missing `BaseLayer4`: a copy of the nearest base layer below it. With
+    one base layer this is exact (that layer on the whole surface, as the
+    hand-made shader shows it). With more base layers the graph keeps their
+    blend; the hand-made shader has no blend then and shows its first layer.
+  - A missing `WearLayerN`: a copy of `BaseLayerN`. Exact at the instance
+    wear 0 (the wear weight is then 0, `CalcBlendAlpha`). At a higher wear the
+    worn part shows the base layer without the paint wear and hue effects
+    of the base branch; the hand-made shader shows no wear.
+  - No layer at all, or a layer whose file is not in the game data: no
+    value, no graph.
+  `HardSurface` and `Organic` have no such rule: the hand-made shader gives
+  no value for a missing layer, and the decision is with Tom
+  ([WOR-924](/WOR/issues/WOR-924)).
 - **Members with two values.** A member of the `LayerBlend_V2` material
   block with two names holds two values, for example
   `pomBias_pomDispl` (5.0.0) and `pomDispl_miscFlags` (4.10). The first
@@ -829,7 +857,7 @@ has no other writer. `source.translator_version` is `tidy-11`.
   | `HumanSkin_V2` | 549 of 649 | 84.6 % | No vertex shader of a static mesh links (81); texture files (19) |
   | `Illum` | 62782 of 67124 | 93.5 % | Texture slots with no file (1455, of which `BlendMapTexture` 597, `DetailMap2Texture` 408); no vertex shader of a static mesh links (1172); no compiled G-buffer shader (1163); size of a height texture with no file (548); no compiled `IlluminationPS` for the flags (3); the reflectance of a blended decal (1). Recounted after the LUT tint (WOR-899): the texel fetch of `TintColorMap` and the empty `sssMap` refuse no material now. LIVE, 4 Dec 2026 |
   | `Layer` | 2039 of 2241 | 91.0 % | See below. Recounted after the detail and blend slot rules (WOR-892) |
-  | `LayerBlend_V2` | 21759 of 47440 | 45.9 % | See below |
+  | `LayerBlend_V2` | 29161 of 47440 | 61.5 % | See below. Recounted after the missing layer rule (WOR-923) |
   | `MeshDecal` | 6646 of 7138 | 93.1 % | The reflectance of a blended decal has no known form (200); a palette decal word with no value (172); texture slots with no file (106); the vertex shaders of a static mesh do not agree on `TEXCOORD0.w` (12). Recounted after the rule for `RenderToTextureSizeParams[0]` (WOR-894) |
   | `Monitor` | 1474 of 1484 | 99.3 % | See below |
   | `Organic` | 510 of 2434 | 21.0 % | See below |
@@ -842,12 +870,15 @@ has no other writer. `source.translator_version` is `tidy-11`.
   - A material that can write the clear coat lighting model (626, "lighting
     model 5 has no lighting type"). The format has no lighting type for
     clear coat, and the add-on has no lighting group for it.
-  - A material that does not have a layer that its shader reads (466,
-    "input without a value" for a word of `Primary`, `Secondary` or
-    `Wear`): a material with no layer at all, or the flag `SECONDARY_LAYER`
-    with no secondary layer. The game data does not say what the layer
-    block holds then, and the hand-made shader gives no evidence for a
-    value.
+  - A material that does not have a layer that its shader reads, or whose
+    layer file is not in the game data (466, "input without a value" for a
+    word of `Primary`, `Secondary` or `Wear`; WOR-923): no `Wear` layer
+    (152), no layer at all (133), a layer file that the p4k does not have
+    (about 128), the flag `SECONDARY_LAYER` with no secondary layer (15). The
+    game data does not say what the layer block holds then. The hand-made
+    shader takes its layers by position and gives no value for a missing
+    layer, so a rule as for `LayerBlend_V2` is Tom's decision
+    ([WOR-924](/WOR/issues/WOR-924)).
   - Flag `TERRAIN_BLENDING` (454, "no vertex shader of a static mesh links
     to the pixel shader"). The vertex shader reads the ground colour of the
     planet from a texture, with a gather instruction that the translator
@@ -980,8 +1011,10 @@ has no other writer. `source.translator_version` is `tidy-11`.
     `HardSurface` flag `TERRAIN_BLENDING`.
   - A material that does not have a layer that its shader reads (165, "input
     without a value" for a word of `Layer1` to `Layer4`): most name a layer
-    file that the p4k does not have. The rule is the same as for
-    `HardSurface`.
+    file that the p4k does not have (about 120), and about 41 do not have
+    `Layer2`, `Layer3` or `Layer4`. The hand-made shader has no layer blend
+    for `Organic`, so a rule for a missing layer is Tom's decision
+    ([WOR-924](/WOR/issues/WOR-924)).
   - A texture with no file (33, "texture without a file"). The material
     has no file in the slot of the blend map (`TexSlot1`) or of the macro
     diffuse map (`TexSlot3`, flag `LAYERS_AS_DETAIL`): which default image
@@ -991,20 +1024,24 @@ has no other writer. `source.translator_version` is `tidy-11`.
   - A material that can write lighting model 8 (4, "lighting model 8 has no
     lighting type").
   - One material whose flags have no cached G-buffer shader.
-- **`LayerBlend_V2` materials with no graph** (25681 of 47440 in the LIVE
-  data of 4 Dec 2026). The add-on's hand-made shader stays for these:
-  - A material that does not have a layer that its shader reads (13080,
-    "input without a value" for a word of `layerDefinition[k]`). The rule
-    is the same as for `HardSurface`.
-  - Flag `DECALS` (7220). The decal stencil block (`stencilData`) has no
+- **`LayerBlend_V2` materials with no graph** (18279 of 47440 in the LIVE
+  data of 4 Dec 2026, after the missing layer rule of WOR-923; before it
+  25681). The census gives the first reason of each material. Of the 13080
+  materials with a missing layer, 7402 have a graph now; most of the others
+  now show the next reason (`DECALS`, more than one lighting type). The
+  add-on's hand-made shader stays for these:
+  - Flag `DECALS` (9436). The decal stencil block (`stencilData`) has no
     rules in the table.
-  - A material that mixes a cloth layer with standard layers (4713, "the
+  - A material that mixes a cloth layer with standard layers (7551, "the
     lighting models [0, 3, 4] have more than one lighting type"): the
     shader selects the model for each pixel, and a graph has one lighting
     type.
-  - A material that can write the clear coat lighting model (435), as for
+  - A material that can write the clear coat lighting model (621), as for
     `HardSurface`.
-  - A texture file that is not in the game data (156; 144 of them the wear
+  - A layer with no value (411, "input without a value" for a word of
+    `layerDefinition[k]`): no layer at all (382), a layer file that is not
+    in the game data (about 22), only wear layers (5). See "Missing layers".
+  - A texture file that is not in the game data (183; most of them the wear
     map).
   - No compiled G-buffer shader for the flags of the material (76).
   - A packed field of `stainParams` with no rule (1).
