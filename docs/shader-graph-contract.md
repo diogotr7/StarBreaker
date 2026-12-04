@@ -472,6 +472,22 @@ has no other writer. `source.translator_version` is `tidy-3`.
   `rgb * a`), which is `a * rgb + (1 - a) * behind`, the alpha blend of
   `UIMeshPS` (`rgb, a` of the same function). A material with
   `SINGLE_PASS_ADDITIVE_BLENDING` draws only the additive pass.
+- **Lit forward passes.** A family whose forward pass lights the surface
+  itself (`GlassPBR`) has a `lit` rule in its table: the resources whose
+  reads are light, and the role rules. The export translates the shader with
+  the light rule (light loops and shadow reads become light values), cuts
+  the colour at the lighting (`tidy::lit::cut`: the normal, the smoothness
+  and the reflectance by role, and the light terms by class), then puts in
+  the values of the material, then makes the surface (`tidy::lit::glass`):
+  `albedo` and `specular_weight` are the weights of the diffuse and the
+  specular light, `transmission` is the light of the reads of the picture
+  behind plus `1 - opacity` of the dual-source blend, and `emission` is the
+  rest. The graph has lighting type `glass`. A shader that does not fit the
+  rules has no graph, with the reason. The cut comes before the material
+  values because the shadow code of the sun reads view data that the
+  values do not fold. A channel of a texture that the game fills at run
+  time can be a constant (`constant_channels`): the alpha of the picture
+  behind a glass is 1.
 - **Constants and inputs.** An integer that the shader uses in integer logic
   (a lighting type, a palette index, a flag) is a constant of the graph. A
   float, and a packed field that the shader only unpacks to a float, is an

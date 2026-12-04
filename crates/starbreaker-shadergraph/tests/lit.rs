@@ -6,7 +6,8 @@ use std::collections::BTreeMap;
 
 use starbreaker_shadergraph::graph::{Graph, Kind, NodeId, ScalarOp, TexMode, TexRead};
 use starbreaker_shadergraph::light::LightRule;
-use starbreaker_shadergraph::tidy::lit::{LitCut, Roles, Signature, cut, surface};
+use starbreaker_shadergraph::binding::Blend;
+use starbreaker_shadergraph::tidy::lit::{LitCut, Roles, Signature, cut, glass as glass_surface, surface};
 
 fn sig(with: &[&str], without: &[&str]) -> Signature {
     Signature { with: with.iter().map(|s| s.to_string()).collect(), without: without.iter().map(|s| s.to_string()).collect() }
@@ -217,4 +218,31 @@ fn terms_of_one_class_with_two_coefficients_are_refused() {
     let again = g.op(ScalarOp::Mul, &[twice, half]);
     c.specular = [vec![same, again], vec![a], vec![a]];
     assert!(surface(&mut g, &c, &[], None).is_ok());
+}
+
+/// The contract surface of a lit pass: the roots of the cut after the
+/// material values, the three opacities, the discard. The light that passes
+/// is the transmission; there is no alpha.
+#[test]
+fn the_glass_surface_of_a_dual_source_pass() {
+    let mut g = Graph::new();
+    let emit = g.leaf(Kind::F, "mat.emit");
+    let o = g.leaf(Kind::F, "mat.opacity");
+    let never = g.constant(Kind::B, 0);
+    let c = rest_only(&mut g, [emit; 3]);
+    let mut roots = c.roots();
+    roots.extend([o, o, o, never]);
+    let s = glass_surface(&mut g, &c, Blend::DualSource, &roots, &["back".into()]).unwrap();
+    assert_eq!(s.emission, Some([emit; 3]));
+    assert_eq!(s.alpha, None);
+    assert_eq!(s.discard, None, "a pass that never discards has no discard value");
+    assert!(s.specular_weight.is_some() && s.albedo.is_some());
+    let t = s.transmission.unwrap();
+    let v = g.evaluate(&[t[0], o], &mut starbreaker_shadergraph::difftest::RandomInputs { seed: 7 });
+    assert_eq!(f32::from_bits(v[0]), 1.0 - f32::from_bits(v[1]));
+    // Another blend, or roots of another count, is refused.
+    let e = glass_surface(&mut g, &c, Blend::Alpha, &roots, &[]).unwrap_err();
+    assert!(e.contains("dual-source"), "{e}");
+    let e = glass_surface(&mut g, &c, Blend::DualSource, &roots[1..], &[]).unwrap_err();
+    assert!(e.contains("roots"), "{e}");
 }
