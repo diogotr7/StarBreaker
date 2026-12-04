@@ -1,13 +1,13 @@
 {
  "counts": {
-  "non-planet / graph": 159866,
-  "non-planet / hand port": 14886,
+  "non-planet / graph": 159993,
+  "non-planet / hand port": 14759,
   "non-planet / nodraw": 25726,
   "planet / hand port": 3478
  },
  "graph_only_with_palette": {
   "GlassPBR": 674,
-  "MeshDecal": 1509,
+  "MeshDecal": 1635,
   "HardSurface": 9845,
   "LayerBlend_V2": 5983
  },
@@ -189,13 +189,11 @@
    "no binding table for the family MeshDataDebug": 10
   },
   "non-planet MeshDecal": {
-   "the reflectance of a blended decal has no known form": 200,
-   "not supported: input without a value: PackedTintPaletteBuffer.0[*].Entries[0].DiffB_padding": 172,
-   "not supported: texture without a file: StencilMap": 68,
-   "not supported: texture without a file: TintModeTexture": 19,
-   "not supported: texture without a file: HeightTexture": 12,
+   "not supported: texture without a file: StencilMap": 261,
+   "not supported: texture without a file: TintModeTexture": 59,
+   "not supported: texture without a file: HeightTexture": 23,
    "the 3 vertex shaders of a static mesh do not agree on the pixel inputs: in.var.TEXCOORD0.w is Constant(1.0) or Constant(0.0)": 8,
-   "not supported: texture without a file: NormalTexture": 6,
+   "not supported: texture without a file: NormalTexture": 7,
    "the 6 vertex shaders of a static mesh do not agree on the pixel inputs: in.var.TEXCOORD0.w is Constant(1.0) or Constant(0.0)": 4,
    "not supported: texture without a file: DiffuseTexture": 1,
    "the shader cache has no MeshDecalZPassPS with the flags of the material": 1,

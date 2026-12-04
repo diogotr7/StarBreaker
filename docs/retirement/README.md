@@ -2,7 +2,10 @@
 
 The material inventory for the retirement of the hand-made material builders
 (plan: WOR-924, section 1). LIVE data of 4 Dec 2026, `feature/shader-graph`
-`85a848862` plus the inventory tool of WOR-949.
+`85a848862` plus the inventory tool of WOR-949. Recounted after WOR-950
+(MeshDecal: the palette entry chosen at run time and the constant grey
+reflectance): non-planet graph 159,993, hand port 14,759. `fixtures.tsv` is
+still the list of WOR-949.
 
 - `result-LIVE-2026-12-04.json`: counts (planet or not; graph, hand port or
   no draw), the causes of each shader, and the materials that have a graph only
@@ -17,7 +20,7 @@ The material inventory for the retirement of the hand-made material builders
 
 ```text
 cargo build --release -p starbreaker-3d --example shader_variants
-# 28 shards, 14 at a time: about 2 minutes for each batch of 14
+# 28 shards (k = 0 to 27), 14 at a time: about 2 minutes for each batch of 14
 CENSUS_SHARD=k/28 shader_variants <Data.p4k> --inventory <dir>
 python3 blender_addon/tests/translation_inventory.py <dir> <dir>/result.json <dir>/refusals.tsv
 ```
