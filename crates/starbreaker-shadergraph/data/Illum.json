@@ -221,11 +221,12 @@
     "BlendMapTexture": {"slot": "TexSlot12"},
     "DecalOpacityMap": {"slot": "TexSlot12", "absent": {"channels": [1.0, 1.0, 1.0, 1.0], "assumed": "assumed: 1, the opacity of the decal is then that of the diffuse alpha. A material with the flag DECAL_OPACITY_MAP and no file in the slot. The engine loads a white default texture for empty slots (Engine/EngineAssets/Textures/White.dds, 1, 1, 1, 1), but which default it binds for each slot is engine code, not game data. The hand-made shader reads no opacity map then."}},
     "DetailMap2Texture": {"slot": "TexSlot13"},
-    "sssMap": {"slot": "TexSlot17"}
+    "sssMap": {"slot": "TexSlot17", "absent": {"channels": [1.0, 1.0, 1.0, 1.0], "assumed": "assumed: 1, the transmittance covers the whole surface. A material with the flag TRANSMITTANCE_LIGHTING and no SSS mask in the slot ($SecondaryMap). With LUT_TINTING the mask then selects the tint row TransmittanceGradientIndex (sssMask > 0.5). The engine loads a white default texture for empty slots (Engine/EngineAssets/Textures/White.dds, 1, 1, 1, 1), but which default it binds for each slot is engine code, not game data. The hand-made shader reads no SSS mask and no tint."}}
   },
   "engine_textures": {
     "HueLUT": "Engine/EngineAssets/Textures/layerblendHueLUT.dds",
-    "g_NormalsCompressionTex": "Engine/EngineAssets/ScreenSpace/NormalsFitting.dds"
+    "g_NormalsCompressionTex": "Engine/EngineAssets/ScreenSpace/NormalsFitting.dds",
+    "TintColorMap": "Data/Textures/planets/flora/gradient_objects.dds"
   },
   "clamp_samplers": ["LinearClampSampler", "PointClampSampler"],
   "lighting_models": {

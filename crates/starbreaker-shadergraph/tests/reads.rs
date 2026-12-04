@@ -335,3 +335,78 @@ fn a_fetch_of_a_dither_texture_is_the_view_value_view_dither() {
     let refused = plain_reads(&g, &[root], &BTreeMap::new(), &[], &["Dither".to_owned()]).unwrap_err();
     assert_eq!(refused, Error::Unsupported("texture Lut is read by a texel fetch".into()));
 }
+
+/// A texel fetch of an image of known size (a lookup table: the margin is
+/// half a pixel) is a filtered read at the centre of the texel, which gives
+/// the texel alone. Another level, or an image of unknown size, is refused.
+#[test]
+fn a_fetch_of_an_image_of_known_size_reads_the_centre_of_the_texel() {
+    let size = [16i64, 8];
+    let lut = TextureInput { margin: [0.5 / size[0] as f32, 0.5 / size[1] as f32], ..texture("Lut") };
+    let textures: BTreeMap<String, TextureInput> = [("Lut".to_owned(), lut)].into();
+    let fetch = TexRead { mode: TexMode::Fetch, ..read("Lut", "", 2) };
+    let mut g = Graph::new();
+    let (x, y) = (g.leaf(Kind::I, "x"), g.leaf(Kind::I, "y"));
+    let level = g.constant(Kind::I, 0);
+    let tex = g.tex(fetch.clone(), &[x, y], Some(level));
+    let roots: Vec<NodeId> = (0..4).map(|c| g.tex_channel(tex, c)).collect();
+    let (new, roots) = plain_reads(&g, &roots, &textures, &[], &[]).unwrap();
+
+    struct Texels([i64; 2], [i64; 2]);
+    impl Inputs for Texels {
+        fn leaf(&mut self, _: Kind, name: &str) -> u32 {
+            (if name == "x" { self.1[0] } else { self.1[1] }) as u32
+        }
+        fn texture(&mut self, read: &TexRead, uv: &[f32], _: Option<f32>) -> [f32; 4] {
+            assert_eq!(read.mode, TexMode::Auto);
+            bilinear(&read.image, self.0, uv[0], uv[1])
+        }
+    }
+    for at in [[0, 0], [1, 0], [15, 7], [9, 3]] {
+        let got = new.evaluate(&roots, &mut Texels(size, at));
+        let want = pixel("Lut", at[0], at[1]);
+        for (got, want) in got.iter().zip(want) {
+            assert!((f32::from_bits(*got) - want).abs() < 1e-5, "texel {at:?}: {} for {want}", f32::from_bits(*got));
+        }
+    }
+
+    let refused = |level: Option<u32>, textures: &BTreeMap<String, TextureInput>| {
+        let mut g = Graph::new();
+        let x = g.leaf(Kind::I, "x");
+        let level = level.map(|l| g.constant(Kind::I, l));
+        let tex = g.tex(fetch.clone(), &[x, x], level);
+        let root = g.tex_channel(tex, 0);
+        plain_reads(&g, &[root], textures, &[], &[]).unwrap_err()
+    };
+    // The row of a lookup table as the shader picks it: a selection of two
+    // material floats made integers (`F2U`). The new graph has floats only.
+    let mut g = Graph::new();
+    let (x, mask, a, b) = (g.constant(Kind::I, 1), g.leaf(Kind::F, "mask"), g.leaf(Kind::F, "a"), g.leaf(Kind::F, "b"));
+    let half = g.float(0.5);
+    let test = g.op(ScalarOp::FGt, &[mask, half]);
+    let (ia, ib) = (g.op(ScalarOp::F2U, &[a]), g.op(ScalarOp::F2U, &[b]));
+    let row = g.select(test, ia, ib);
+    let zero = g.constant(Kind::I, 0);
+    let tex = g.tex(fetch.clone(), &[x, row], Some(zero));
+    let root = g.tex_channel(tex, 1);
+    let (new, roots) = plain_reads(&g, &[root], &textures, &[], &[]).unwrap();
+    assert!(new.live(&roots).iter().all(|&n| new.node(n).kind != Kind::I), "an integer is left");
+    struct Floats([f32; 3]);
+    impl Inputs for Floats {
+        fn leaf(&mut self, _: Kind, name: &str) -> u32 {
+            self.0[["mask", "a", "b"].iter().position(|n| *n == name).unwrap()].to_bits()
+        }
+        fn texture(&mut self, read: &TexRead, uv: &[f32], _: Option<f32>) -> [f32; 4] {
+            bilinear(&read.image, [16, 8], uv[0], uv[1])
+        }
+    }
+    for (values, y) in [([0.9, 6.7, 2.2], 6), ([0.1, 6.7, 2.2], 2), ([0.9, 0.0, 5.0], 0)] {
+        let got = f32::from_bits(new.evaluate(&roots, &mut Floats(values))[0]);
+        assert!((got - pixel("Lut", 1, y)[1]).abs() < 1e-5, "{values:?}: row {y}");
+    }
+
+    let why = Error::Unsupported("texture Lut is read by a texel fetch".into());
+    assert_eq!(refused(Some(1), &textures), why);
+    let unknown: BTreeMap<String, TextureInput> = [("Lut".to_owned(), texture("Lut"))].into();
+    assert_eq!(refused(Some(0), &unknown), why);
+}

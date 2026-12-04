@@ -15,6 +15,8 @@
 //! - **Dither.** A texel fetch of a dither texture (a texture of noise that
 //!   the game gives for each pixel and frame) is one random number from 0 to
 //!   1. It becomes the leaf [`VIEW_DITHER`], the `view` input of that name.
+//! - **Texel fetch.** Another texel fetch of an image of known size (a
+//!   lookup table) is a read at the centre of the texel.
 //!
 //! [`plain_reads`] writes all of these into the scalar graph. After it, each
 //! read has two coordinates and the name of the image's input, channels 0 to
@@ -89,9 +91,8 @@ fn plain<'a>(
     textures: &'a BTreeMap<String, TextureInput>,
     clamp_samplers: &[String],
 ) -> Result<Plain<'a>, Error> {
-    // One texel with no filter, at integer positions: the contract has no such read.
     if read.mode == TexMode::Fetch {
-        return Err(unsupported(format!("texture {} is read by a texel fetch", read.image)));
+        return fetch(g, read, args, textures);
     }
     let t = textures.get(&read.image).ok_or_else(|| unsupported(format!("texture without a file: {}", read.image)))?;
     let (coords, extra) = args.split_at(read.coords as usize);
@@ -125,6 +126,56 @@ fn plain<'a>(
             Ok(Plain::Two([slice(low), slice(high)], weight, t))
         }
         _ => Err(unsupported(format!("texture with {} coordinates: {}", coords.len(), read.image))),
+    }
+}
+
+/// A texel fetch: one texel with no filter, at integer positions. With the
+/// size of the image known (the margin is half a pixel), it is a read at the
+/// centre of the texel, where a filter gives the texel alone: `(2x + 1) *
+/// margin`. Only level 0, and only a 2-D image. A position outside the image
+/// repeats, where the engine's fetch gives an undefined value.
+fn fetch<'a>(
+    g: &mut Graph,
+    read: &TexRead,
+    args: &[NodeId],
+    textures: &'a BTreeMap<String, TextureInput>,
+) -> Result<Plain<'a>, Error> {
+    let refused = || unsupported(format!("texture {} is read by a texel fetch", read.image));
+    let t = textures.get(&read.image).filter(|t| t.volume.is_none() && t.margin.iter().all(|&m| m > 0.0)).ok_or_else(refused)?;
+    let (&[x, y], level) = (&args[..read.coords as usize], args.get(read.coords as usize)) else { return Err(refused()) };
+    if level.is_some_and(|&l| g.const_bits(l) != Some(0)) {
+        return Err(refused());
+    }
+    let mut centre = |i: NodeId, margin: f32| {
+        let i = texel_index(g, i);
+        let (two, margin) = (g.float(2.0 * margin), g.float(margin));
+        g.op(ScalarOp::Fma, &[i, two, margin])
+    };
+    let (u, v) = (centre(x, t.margin[0]), centre(y, t.margin[1]));
+    let flat = TexRead { image: t.name.clone(), mode: TexMode::Auto, coords: 2, ..read.clone() };
+    Ok(Plain::One(g.tex(flat, &[u, v], None), t))
+}
+
+/// The integer texel position `i` as a float, with no integer operation
+/// where a float one gives the same number: a contract graph has floats
+/// only. A selection of two integers is a selection of the two floats, and a
+/// float made an integer (`F2U`, as a material value that is an index) is
+/// `floor(max(x, 0))`: the same for each index from 0 up, and 0 below, as the
+/// fold of `F2U`. Any other integer is converted as it is.
+fn texel_index(g: &mut Graph, i: NodeId) -> NodeId {
+    let node = g.node(i).clone();
+    match node.op {
+        Op::Const(bits) => g.float(bits as i32 as f32),
+        Op::Select => {
+            let (a, b) = (texel_index(g, node.args[1]), texel_index(g, node.args[2]));
+            g.select(node.args[0], a, b)
+        }
+        Op::Scalar(ScalarOp::F2U) => {
+            let zero = g.float(0.0);
+            let x = g.op(ScalarOp::Max, &[node.args[0], zero]);
+            g.op(ScalarOp::Floor, &[x])
+        }
+        _ => g.op(ScalarOp::S2F, &[i]),
     }
 }
 
