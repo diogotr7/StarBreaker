@@ -459,7 +459,7 @@ today. Code: `crates/starbreaker-shadergraph` (`variant.rs`, `binding.rs`,
 pass in `tidy/`) and `crates/starbreaker-3d/src/shader_graph/`.
 
 The exporter writes each graph with the tidy pass of the next section. It
-has no other writer. `source.translator_version` is `tidy-10`.
+has no other writer. `source.translator_version` is `tidy-11`.
 
 - **Distance from the camera.** A pixel input that the vertex shader makes
   as the length of the position from the camera is the `view` input
@@ -688,7 +688,29 @@ has no other writer. `source.translator_version` is `tidy-10`.
   The SSS mask `sssMap` (`$SecondaryMap`) is in `TexSlot17`: the spruce
   billboards of `Objects/planet/flora/tree/spruce_01` have their `_sss`
   file there. With `%LUT_TINTING` the mask selects the tint row, so the
-  albedo reads it.
+  albedo reads it. A material with an empty `TexSlot17` gets the mask 1
+  (white, as the other empty slots; assumed): the transmittance covers the
+  whole surface, and the tint row is `TransmittanceGradientIndex`.
+- **LUT tint.** `Illum` with `%LUT_TINTING` tints the albedo
+  (`OverlayBlendApprox`) with one texel of `TintColorMap`:
+  `TintColorMap.Load(int3(indexLUT, row, 0))`. The shader names the file
+  (`Texture = Textures/planets/flora/gradient_objects.tif`, point filter),
+  and the material has no slot for it, so the table gives it as an engine
+  texture (`Data/Textures/planets/flora/gradient_objects.dds`, 256 by 256,
+  sRGB, so each index from 0 to 255 is inside). The column
+  `indexLUT` is `max(word & 0xff, 1)` of the instance word
+  `wearFrostDamageInterference`: an integer, so a constant of the graph.
+  The export has no instance, so the word is 0 and the column is 1, the
+  first colour variation. The game picks the column for each instance. The
+  row is `GradientIndex`, or `TransmittanceGradientIndex` where the SSS mask
+  is above 0.5. The hand-made shader has no LUT tint.
+- **Texel fetch.** A texel fetch at level 0 of an image of known size (an
+  engine texture: one image for all materials) is a read at the centre of
+  the texel, `(2i + 1) / (2 * size)`, where a filter gives the texel alone
+  (`reads.rs`). The integer position becomes a float: a selection of two
+  integers is a selection of the floats, and a material float made an
+  integer (`F2U`) is `floor(max(x, 0))`. A position outside the image
+  repeats; the engine's fetch gives no defined value there.
 - **Vertex entry point.** The game pairs the pixel entry point of the
   G-buffer pass with one vertex entry point in a technique of the shader
   file (`technique ZPass`: `ZPassVS` with `ZPassPS`). The cache names do not
@@ -777,7 +799,7 @@ has no other writer. `source.translator_version` is `tidy-10`.
   that has no node: an integer operation on an input, a base 2 logarithm, a
   screen derivative that is not for a texture read (when the table has no
   `screen_derivative`), a texel fetch that is not of a `dither_textures`
-  texture.
+  texture or of an image of known size at level 0.
 - **Proof.** The exporter computes each new graph file and its scalar graph
   on 40 pseudo-random inputs (`tidy::check`). If one value differs by more
   than 0.001 (relative), it writes no file and the material has no graph.
@@ -805,7 +827,7 @@ has no other writer. `source.translator_version` is `tidy-10`.
   | `Hologram` | 327 of 328 | 99.7 % | A texture file that is not in the game data (1) |
   | `HologramCIG` | 281 of 294 | 95.6 % | A texture file that is not in the game data (12) |
   | `HumanSkin_V2` | 549 of 649 | 84.6 % | No vertex shader of a static mesh links (81); texture files (19) |
-  | `Illum` | 62218 of 67117 | 92.7 % | Texture slots with no file (1549, of which `BlendMapTexture` 597, `sssMap` 101); no vertex shader of a static mesh links (1172); no compiled G-buffer shader (1163); size of a height texture with no file (548); `TintColorMap` read by a texel fetch (463); no compiled `IlluminationPS` for the flags (3). Recounted after the transparent pass (WOR-889, lighting type `glass`) and the class of a rough diffuse term (WOR-897): no transparent material fails on a lit rule now. LIVE, 4 Dec 2026 |
+  | `Illum` | 62782 of 67124 | 93.5 % | Texture slots with no file (1455, of which `BlendMapTexture` 597, `DetailMap2Texture` 408); no vertex shader of a static mesh links (1172); no compiled G-buffer shader (1163); size of a height texture with no file (548); no compiled `IlluminationPS` for the flags (3); the reflectance of a blended decal (1). Recounted after the LUT tint (WOR-899): the texel fetch of `TintColorMap` and the empty `sssMap` refuse no material now. LIVE, 4 Dec 2026 |
   | `Layer` | 2039 of 2241 | 91.0 % | See below. Recounted after the detail and blend slot rules (WOR-892) |
   | `LayerBlend_V2` | 21759 of 47440 | 45.9 % | See below |
   | `MeshDecal` | 6646 of 7138 | 93.1 % | The reflectance of a blended decal has no known form (200); a palette decal word with no value (172); texture slots with no file (106); the vertex shaders of a static mesh do not agree on `TEXCOORD0.w` (12). Recounted after the rule for `RenderToTextureSizeParams[0]` (WOR-894) |
