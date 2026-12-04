@@ -693,9 +693,28 @@ has no other writer. `source.translator_version` is `tidy-3`.
   "texture without a file" if the height had a value. The export does not
   give an assumed value to a file that is missing.
 - **Families with no table.** The add-on's hand-made shader stays:
-  - `Monitor` and `ScopePBR`. Their G-buffer pass has no visible surface:
-    `Monitor`'s writes the normal only, `ScopePBR`'s writes zeros. The game
-    draws what is seen in their forward pass.
+  - `Monitor`. Its G-buffer pass writes the normal only. The game draws
+    what is seen in its forward pass.
+  - `ScopePBR` (the lenses of weapon sights and binoculars; 105
+    submaterials in the LIVE data of 4 Dec 2026). Its G-buffer pass writes
+    zeros. The technique `General` draws one forward pass for each material:
+    - Flag `%MASK` (42): `ScopePBRMaskPS` returns 0 for each channel, with
+      no blend state and the script `WriteStencilMask`. The pass marks the
+      stencil for the lens. The technique does not say if the game writes
+      its colour, so the export cannot say if the surface is black or not
+      seen.
+    - No flag (63): `ScopePBRPS` is opaque (no blend), lit, with a second
+      specular lobe. Its colour is the picture through the scope
+      (`envMapRefr`, zoomed) and the reticle (`diffuseMap`; 62 of 63 name
+      `$RenderToTexture`, an image that the game renders at run time),
+      times a vignette. The vignette needs the camera position in the frame
+      of the object, the ideal eye point that the engine sets for the sight
+      (`PER_INSTANCE.IdealViewPosOS_LightAmp`) and the screen position of
+      the lens centre. The format has none of these view inputs. Off the
+      axis of the scope the vignette is 0 (with `VignetteParallax` 24 and
+      `VignetteOffAxisDarkening` 0.65, at more than about 1.6 degrees), so
+      the game shows a black lens with reflections. The pass
+      `ScopePBRPS_UI` (dual source) adds only the glow of the reticle.
   - `DisplayScreen`. Most of its G-buffer shaders read the size of the
     render-to-texture image (`PER_INSTANCE.RenderToTextureSizeParams`), and
     the others do not read the image at all. A graph would replace the
