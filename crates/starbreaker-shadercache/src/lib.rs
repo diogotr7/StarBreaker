@@ -48,7 +48,7 @@ pub use error::ShaderCacheError;
 pub use genmask::{GenMask, GenMasks};
 pub use grammar::{Grammar, SUPPORTED_CACHE_VERSION};
 pub use name::{Masks, Permutation, Stage};
-pub use pak::{EXT_PAK, ShaderPak, VULKAN_PAK, read_pak_entries};
+pub use pak::{EXT_PAK, ShaderPak, VULKAN_PAK, pak_entry, read_pak_entries, read_pak_entries_in};
 pub use reflect::{Binding, EntryPoint, Member, Reflection, ResourceClass, StageVar, reflect};
 pub use shcb::{SHCB_HEADER_LEN, SPIRV_MAGIC, Shcb};
 

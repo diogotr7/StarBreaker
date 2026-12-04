@@ -14,7 +14,7 @@ Within that export root:
 - `Packages/<package name>/animations/<clip>.json` holds per-clip animation bodies (see [Animation Records](#animation-records)).
 - `Packages/<package name>/weapon_assembly_diagnostics.json` is written only for FPS weapon assemblies that produced diagnostics.
 - `Packages/<package name>/shader_graphs.json` and `Data/ShaderGraphs/...` are written only with the shader graph option (see [Shader Graphs](#shader-graphs)).
-- `Data/...` contains reusable mesh assets, material sidecars, and exported textures using canonical P4k-style paths rooted at `Data/`. Mesh assets are `.glb` with the Glb format and `.blend` with the Blend format (`mesh_asset_extension`); the Blend format also writes `Packages/<package name>/scene.blend`, which links the mesh `.blend` files.
+- `Data/...` contains reusable mesh assets, material sidecars, and exported textures using canonical P4k-style paths rooted at `Data/`. An engine asset that a material names (`engineassets/...`) is in the game data at `Engine/EngineAssets/...`; it is exported, and named in `source_path`, at `Data/Engine/EngineAssets/...`. Mesh assets are `.glb` with the Glb format and `.blend` with the Blend format (`mesh_asset_extension`); the Blend format also writes `Packages/<package name>/scene.blend`, which links the mesh `.blend` files.
 - exporting another ship to the same root reuses matching `Data/...` assets instead of duplicating category-specific copies.
 
 ## Scene Manifest
@@ -922,12 +922,26 @@ The same lines go to the log at the information level.
 ### The index
 
 `Data/ShaderGraphs/index.json` has the result for each material by a hash of
-what the result depends on: the material record (all values and texture
-paths), the compiled shader, the binding table, the pixel input binding and
-the versions. A later export to the same root takes the result from the
-index if the graph file and the texture files are still there. It then
-translates nothing. A change to one of these things gives a new hash, and
-only that material is translated again.
+what the result depends on: the material record (texture paths), the
+material as its material file gives it (family, flags, values, layers), the
+binding table, the versions, and the identity of the shader cache files in
+`Data.p4k` (`Engine\ShaderCache_Vulkan.pak` and `Engine\ShaderCache_EXT.pak`:
+offset, sizes, CRC and time of each entry). The compiled shader and the pixel
+input binding come from those files, so the hash needs no read of the shader
+cache. A later export to the same root takes the result from the index if
+the graph file and the texture files are still there. It then translates
+nothing, and it does not open the shader cache. The exporter opens the
+shader cache at the first material that is not in the index. A change to one
+of these things gives a new hash, and only that material is translated
+again. A new game build with other shader cache files gives each material a
+new hash. The hash does not see the code that selects the compiled shader
+of a material or binds its pixel inputs. A change to that code gets a new
+`SELECT_VERSION` (`crates/starbreaker-3d/src/shader_graph/select.rs`), which
+is one of the versions in the hash.
+
+The exporter makes the graphs of the materials of one sidecar that are not
+in the index on all cores (the `--threads` setting). The files and the
+records are the same as on one thread.
 
 An export with `--skip-existing-assets` does not write a sidecar that is
 already in the export root. So the first export with the shader graph option
@@ -984,7 +998,8 @@ member is the instance value of that name (`instance_floats`).
 `uniform_sources` gives a uniform of the pixel shader a source of this list
 (for example a mesh attribute), with a note that starts with "assumed".
 
-The binding is part of the variant key and of the index hash.
+The binding is part of the variant key. The index hash has the shader cache
+files that give it.
 
 Limit: the probe does not move the UV. A material with a texture matrix that
 is not the identity gets the UV of the mesh in the graph.
@@ -994,7 +1009,15 @@ is not the identity gets the UV of the mesh in the graph.
 The game has many compiled shaders for one entry point. The exporter selects
 one with the flags of the material:
 
-- The generation flags (`StringGenMask` of the material) must be equal.
+- The generation flags (`StringGenMask` of the material) must be equal, for
+  the flags that are in the cache key of a pixel shader. The engine keeps in
+  a key only the flags that the code of the shader uses: a flag that selects
+  only the passes of the technique (UIMesh `%DEPTHPASS`, in no cache entry),
+  or that only the vertex shader uses (HologramCIG `%EQUALIZER`), is not in
+  the key of the pixel shader. The exporter leaves out the flags that no
+  cached pixel shader of the family has. A flag of another pixel entry point
+  stays, so the material is refused (see the forward pass below). The vertex
+  shader is selected with all the flags of the material.
 - The runtime flags are the flags of an object in the surface pass. The
   binding table names them (`runtime_flags`). A material with an alpha test
   also has the flag `alpha_test_flag`: that shader discards the pixels below

@@ -54,14 +54,18 @@ pub(crate) fn graph_files(graph: &serde_json::Value) -> (Vec<&str>, Vec<&str>) {
     (keys, textures)
 }
 
-/// The key of one material in the index: its sidecar record (all values and
-/// texture paths of the material), its compiled shader, and `context`
-/// (versions, binding table, pixel input binding).
-pub(crate) fn request_hash(record: &serde_json::Value, spirv_hash: &str, context: &str) -> String {
+/// The key of one material in the index: its sidecar record (the texture
+/// paths of the material), `material` (the material as the material file
+/// gives it, with its family, flags and values), and `context` (versions,
+/// binding table, and the identity of the shader cache files in the game
+/// archive). The key needs no read of the shader cache: a later export finds
+/// each known material in the index and opens the shader cache only for a
+/// material that is not there.
+pub(crate) fn request_hash(record: &serde_json::Value, material: &str, context: &str) -> String {
     let mut h = Sha256::new();
     h.update(serde_json::to_vec(record).unwrap_or_default());
     h.update([0]);
-    h.update(spirv_hash);
+    h.update(material);
     h.update([0]);
     h.update(context);
     h.finalize()[..16].iter().map(|b| format!("{b:02x}")).collect()
@@ -81,6 +85,10 @@ pub(crate) enum IndexEntry {
         /// For a material with parallax that has no graph without it: the reason.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         no_flat: Option<String>,
+        /// The runtime flags that the material wants and that its compiled
+        /// shader does not have (for the report).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        missing_runtime: Vec<String>,
     },
 }
 
@@ -90,7 +98,7 @@ pub(crate) struct Index {
     pub entries: BTreeMap<String, IndexEntry>,
 }
 
-const INDEX_VERSION: u64 = 2;
+const INDEX_VERSION: u64 = 3;
 
 impl Index {
     /// The index in `bytes`. A file that is not an index of this version is

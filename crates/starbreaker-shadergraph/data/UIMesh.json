@@ -201,7 +201,7 @@
           1,
           1
         ],
-        "assumed": "assumed: white, so the colour is the diffuse colour of the material and the alpha is the alpha of the material (the shader multiplies MatDifColor.rgb by the texture colour, and the opacity by the texture alpha). The engine's texture for an empty $TexSlot1 is not in the game data. This value is also used when the named file is not in the export: in the game data some UIMesh materials name a .tif that is not there, or an engine texture under engineassets/. The hand-made shader has no texture: blender_addon/scripts/material_template_library.py:1475 (a fixed emission colour and a fixed mix with transparent)."
+        "assumed": "assumed: white, so the colour is the diffuse colour of the material and the alpha is the alpha of the material (the shader multiplies MatDifColor.rgb by the texture colour, and the opacity by the texture alpha). The engine's texture for an empty $TexSlot1 is not in the game data. This value is also used when the named file is not in the export: in the game data some UIMesh materials name a .tif that is not there. The hand-made shader has no texture: blender_addon/scripts/material_template_library.py:1475 (a fixed emission colour and a fixed mix with transparent)."
       }
     },
     "PixelGridMap": {
