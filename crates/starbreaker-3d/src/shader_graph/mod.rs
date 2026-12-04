@@ -54,7 +54,7 @@ use starbreaker_shadergraph::tidy::lit::{self, LitCut};
 use starbreaker_shadergraph::tidy::surface::{Form, Targets, blended, lighting_models, standard, unlit};
 use starbreaker_shadergraph::tidy::{Meta, TRANSLATOR_VERSION, tidy};
 use starbreaker_shadergraph::variant::{VARIANT_VERSION, Variant, specialize};
-use starbreaker_shadergraph::{CONTRACT_VERSION, Encoding, InputClass, LightingType, Module, OpKind, Source, translate, translate_lit};
+use starbreaker_shadergraph::{CONTRACT_VERSION, Encoding, InputClass, LightingType, Module, OpKind, Source, cut, translate, translate_lit};
 
 use crate::decomposed::OutputFiles;
 use crate::mtl::{MtlFile, ShaderFamily, SubMaterial, TextureSlotBinding};
@@ -239,16 +239,25 @@ fn target(t: &starbreaker_shadergraph::Translation, target: usize) -> Result<&[N
 /// `specialize` does not take.
 fn translate_spirv(spirv: &[u8], blend: Option<Blend>, lit: Option<(&LitRule, &MeshBinding)>) -> Result<Translated, String> {
     on_translator_stack(|| {
+        // The lit cut is made only for a forward pass. A lit material with no
+        // blend is refused: the G-buffer path would drop its light.
+        if lit.is_some() && blend.is_none() {
+            return Err("a lit material without a forward blend has no lit cut".into());
+        }
         let module = Module::parse(spirv).map_err(|e| e.to_string())?;
-        if let Some((rule, mesh)) = lit {
-            if blend != Some(Blend::DualSource) {
-                return Err(format!("a lit forward pass with the blend {blend:?} (only a dual-source blend is known)"));
-            }
+        if let (Some((rule, mesh)), Some(blend)) = (lit, blend) {
             let light = LightRule { sources: rule.light.clone() };
             let mut t = translate_lit(&module, &light).map_err(|e| e.to_string())?;
-            let colour = target(&t, 0)?;
-            let colour = [colour[0], colour[1], colour[2]];
-            let opacity = target(&t, 1)?[..3].to_vec();
+            let first = target(&t, 0)?.to_vec();
+            let colour = [first[0], first[1], first[2]];
+            let opacity = match lit::opacity_roots(blend) {
+                1 => vec![first[3]],
+                _ => target(&t, 1)?[..3].to_vec(),
+            };
+            let mask = cut::lit_mask(&t.graph, &light);
+            if opacity.iter().chain([&t.discard]).any(|&n| mask[n as usize]) {
+                return Err("the opacity or the discard of a lit forward pass reads light".into());
+            }
             let witness = std::mem::take(&mut t.witness);
             let cut = lit::cut(&mut t.graph, &light, &witness, mesh, &rule.roles, colour)
                 .map_err(|e| format!("the lit colour does not fit the rules of the table: {e}"))?;
@@ -761,7 +770,8 @@ impl ShaderGraphs {
     fn prepare(&mut self, table: usize, sub: &SubMaterial) -> Result<Prepared, String> {
         let (compiled, blend) = self.shared.spirv(self.shared.opened()?, table, sub)?;
         let mesh = self.mesh_binding(table, &compiled)?;
-        let lit = self.shared.tables[table].lit.as_ref();
+        let flags = sub.decoded_string_gen_mask().tokens;
+        let lit = self.shared.tables[table].lit.as_ref().filter(|rule| rule.lights(&flags));
         let translated = self
             .translated
             .entry((compiled.hash.clone(), blend, lit.map(|_| Arc::as_ptr(&mesh) as usize)))

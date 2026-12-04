@@ -31,6 +31,13 @@
 //!    and `g` pass `1`). With the blend factor of a dual-source blend
 //!    (`colour + (1 - opacity) * behind`), the `transmission` is that
 //!    coefficient plus `1 - opacity`. The rest of the rest is the `emission`.
+//!    [`glass`] puts the other blends in the same form.
+//!
+//! A shader can light a default surface layer whose smoothness and
+//! reflectance are constants (`UIMesh`): they fold into the light code, so
+//! no boundary value has them. Then the table gives them
+//! ([`RoleConstants`]), and the class of a term comes from its coefficient
+//! ([`Roles::diffuse`]).
 //!
 //! No rule here names a game value: the names are in the table.
 
@@ -96,19 +103,52 @@ impl Signature {
 
 /// The role rules of a family. For each role, the first signature that fits
 /// a boundary value is used.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Roles {
     /// Three values.
     pub normal: Vec<Signature>,
-    /// One value.
+    /// One value. Not used if `constants` has the smoothness.
+    #[serde(default)]
     pub smoothness: Vec<Signature>,
     /// One value (grey) or three. A value that derives from the smoothness
-    /// does not fit (the environment Fresnel reads both).
+    /// does not fit (the environment Fresnel reads both). Not used if
+    /// `constants` has the reflectance.
+    #[serde(default)]
     pub reflectance: Vec<Signature>,
+    /// The roles that the lighting reads as constants of the shader.
+    #[serde(default)]
+    pub constants: RoleConstants,
+    /// With a constant smoothness, the class of a light term comes from its
+    /// coefficient: a coefficient that fits one of these is diffuse light,
+    /// another is specular light.
+    #[serde(default)]
+    pub diffuse: Vec<Signature>,
     /// The images of the picture behind the surface.
     #[serde(default)]
     pub behind: Vec<String>,
+}
+
+/// Roles that the lighting reads as constants of the shader (for example a
+/// default of the engine's surface layer), not as boundary values. The
+/// constant folds into the light code, so the graph does not show it: the
+/// table gives the value, with a note that starts with "assumed".
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RoleConstants {
+    #[serde(default)]
+    pub smoothness: Option<RoleConstant>,
+    /// Grey.
+    #[serde(default)]
+    pub reflectance: Option<RoleConstant>,
+}
+
+/// The value of a constant role, and why.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RoleConstant {
+    pub value: f32,
+    pub assumed: String,
 }
 
 /// The surface values of a lit forward pass (lighting type `glass`).
@@ -262,23 +302,41 @@ pub fn cut(
     let normal = role(g, witness, mesh, &boundary, &roles.normal, &[]).ok_or("no boundary value fits the normal rule")?;
     let normal: [NodeId; 3] =
         normal.as_slice().try_into().map_err(|_| format!("the normal rule fits {} base values, not 3", normal.len()))?;
-    let base = role(g, witness, mesh, &boundary, &roles.smoothness, &[]).ok_or("no boundary value fits the smoothness rule")?;
-    let smoothness = scalar_role(g, mesh, &roles.smoothness, &base)
-        .ok_or_else(|| format!("the {} smoothness values have no common value that fits the rule", base.len()))?;
-    let reflectance = match role(g, witness, mesh, &boundary, &roles.reflectance, &[]).as_deref() {
-        Some(&[r, g_, b]) => [r, g_, b],
-        Some(base) => {
+    let constant_smoothness = roles.constants.smoothness.as_ref().map(|c| c.value);
+    if constant_smoothness.is_some() && roles.diffuse.is_empty() {
+        return Err("a constant smoothness needs the diffuse rule of the table".into());
+    }
+    let smoothness = match constant_smoothness {
+        Some(value) => g.float(value),
+        None => {
+            let base =
+                role(g, witness, mesh, &boundary, &roles.smoothness, &[]).ok_or("no boundary value fits the smoothness rule")?;
+            scalar_role(g, mesh, &roles.smoothness, &base)
+                .ok_or_else(|| format!("the {} smoothness values have no common value that fits the rule", base.len()))?
+        }
+    };
+    let reflectance = match (&roles.constants.reflectance, role(g, witness, mesh, &boundary, &roles.reflectance, &[]).as_deref()) {
+        (Some(constant), _) => [g.float(constant.value); 3],
+        (None, Some(&[r, g_, b])) => [r, g_, b],
+        (None, Some(base)) => {
             let r = scalar_role(g, mesh, &roles.reflectance, base)
                 .ok_or_else(|| format!("the {} reflectance values have no common value that fits the rule", base.len()))?;
             [r; 3]
         }
-        None => return Err("no boundary value fits the reflectance rule".into()),
+        (None, None) => return Err("no boundary value fits the reflectance rule".into()),
     };
     let parts = cut::split(g, &lit, &colour);
     let (mut diffuse, mut specular) = (<[Vec<NodeId>; 3]>::default(), <[Vec<NodeId>; 3]>::default());
     for (c, part) in parts.iter().enumerate() {
         let (mut model, mut found) = ([0usize; 2], [false; 2]);
         for (&term, &coefficient) in &part.terms {
+            if constant_smoothness.is_some() {
+                // No smoothness value to follow: the coefficient names the class.
+                let sources = named_sources(g, &BTreeMap::new(), mesh, coefficient);
+                let class = usize::from(!roles.diffuse.iter().any(|rule| rule.fits(&sources)));
+                [&mut diffuse, &mut specular][class][c].push(coefficient);
+                continue;
+            }
             // The reflectance can read the smoothness (a crack mask that
             // reads both): only a path past the reflectance counts.
             let class = usize::from(reads(g, witness, term, smoothness, &reflectance));
@@ -379,22 +437,47 @@ pub fn surface(
     })
 }
 
-/// The contract surface of a lit forward pass with a dual-source blend
-/// (lighting type `glass`). `roots` are, after the values of the material,
-/// the nodes of [`LitCut::roots`] of `cut`, then the three opacities of the
-/// second render target, then the discard condition. The `alpha` is not
-/// given: the light that passes is in `transmission`.
+/// The number of opacity roots of a lit forward pass with `blend`
+/// ([`glass`]): the three opacities of the second render target for a
+/// dual-source blend, else the alpha of the first.
+pub fn opacity_roots(blend: Blend) -> usize {
+    if blend == Blend::DualSource { 3 } else { 1 }
+}
+
+/// The contract surface of a lit forward pass (lighting type `glass`).
+/// `roots` are, after the values of the material, the nodes of
+/// [`LitCut::roots`] of `cut`, then the [`opacity_roots`] of the blend, then
+/// the discard condition. The `alpha` is not given: the light that passes is
+/// in `transmission`.
+///
+/// Each blend is `k * colour + (1 - o) * behind` ([`Blend`]): an alpha blend
+/// has `k = o = alpha`, so the weights and the emission are multiplied by
+/// the alpha; the others have `k = 1`, and `o` is 1 (opaque), 0 (additive),
+/// the alpha (premultiplied) or the opacity of each channel (dual source).
 pub fn glass(g: &mut Graph, cut: &LitCut, blend: Blend, roots: &[NodeId], behind: &[String]) -> Result<Surface, String> {
-    if blend != Blend::DualSource {
-        return Err(format!("a lit forward pass with the blend {blend:?} (only a dual-source blend is known)"));
-    }
     let n = cut.roots().len();
-    if roots.len() != n + 4 {
-        return Err(format!("a lit forward pass has {} roots, not {}", roots.len(), n + 4));
+    let extra = opacity_roots(blend);
+    if roots.len() != n + extra + 1 {
+        return Err(format!("a lit forward pass has {} roots, not {}", roots.len(), n + extra + 1));
     }
-    let values = cut.with_roots(&roots[..n])?;
-    let opacity = [roots[n], roots[n + 1], roots[n + 2]];
-    let discard = roots[n + 3];
+    let mut values = cut.with_roots(&roots[..n])?;
+    let alpha = roots[n];
+    let discard = roots[n + extra];
+    let (zero, one) = (g.float(0.0), g.float(1.0));
+    let opacity = match blend {
+        Blend::Opaque => [one; 3],
+        Blend::Additive => [zero; 3],
+        Blend::Premultiplied | Blend::Alpha => [alpha; 3],
+        Blend::DualSource => [roots[n], roots[n + 1], roots[n + 2]],
+    };
+    if blend == Blend::Alpha {
+        let mut scale = |x: &mut NodeId| *x = g.op(ScalarOp::Mul, &[*x, alpha]);
+        for c in 0..3 {
+            values.diffuse[c].iter_mut().for_each(&mut scale);
+            values.specular[c].iter_mut().for_each(&mut scale);
+            scale(&mut values.rest[c]);
+        }
+    }
     let s = surface(g, &values, behind, Some(opacity))?;
     Ok(Surface {
         albedo: Some(s.albedo),

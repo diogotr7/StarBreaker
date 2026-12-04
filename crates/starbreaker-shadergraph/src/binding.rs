@@ -148,8 +148,20 @@ pub enum Blend {
 pub struct LitRule {
     /// The resources whose reads are light ([`crate::light::LightRule`]).
     pub light: Vec<String>,
+    /// The generation flag that turns the lighting of the pass on (`UIMesh`:
+    /// `SCENE_LIGHTING`). A material without it has the forward pass with no
+    /// lighting (lighting type `unlit`). No flag: each material is lit.
+    #[serde(default)]
+    pub flag: Option<String>,
     /// The names of the values at the cut.
     pub roles: crate::tidy::lit::Roles,
+}
+
+impl LitRule {
+    /// True if a material with the generation flags `flags` is lit.
+    pub fn lights(&self, flags: &[String]) -> bool {
+        self.flag.as_ref().is_none_or(|flag| flags.contains(flag))
+    }
 }
 
 /// One forward pass of a family with no G-buffer pass.
