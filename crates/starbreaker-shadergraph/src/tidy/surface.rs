@@ -519,15 +519,16 @@ pub fn standard(g: &mut Graph, t: &Targets) -> Result<(Surface, Forms), crate::E
 ///   (`DecalDiffuseOpacity`) is below 1. The opacity of the normal and that of
 ///   the reflectance must be one value, else the decal is refused.
 /// - The reflectance is its value before the encode, proven on the luma and
-///   the blue chroma. With no such form the decal is refused: the decode
-///   would read the opacity as the red chroma.
+///   the blue chroma, or for a constant luma and blue chroma the grey that
+///   has them. With no such form the decal is refused: the decode would read
+///   the opacity as the red chroma.
 pub fn blended(g: &mut Graph, t: &Targets) -> Result<(Surface, Forms), String> {
     if t.specular[3] != t.normal[3] {
         return Err("a blended decal whose reflectance opacity is not its normal opacity".into());
     }
     let zero = g.float(CHROMA_ZERO);
-    let reflectance = reflectance_forms(g, t).into_iter().find(|rgb| {
-        // The blue chroma of `rgb`, as the encode stores it.
+    // `rgb` fits if its blue chroma, as the encode stores it, is the target's.
+    let fits = |g: &mut Graph, rgb: &[NodeId; 3]| {
         let root = g.op(ScalarOp::Sqrt, &[rgb[2]]);
         let difference = g.op(ScalarOp::Sub, &[root, t.specular[1]]);
         let range = g.float(CHROMA_TO_RGB[3]);
@@ -535,15 +536,20 @@ pub fn blended(g: &mut Graph, t: &Targets) -> Result<(Surface, Forms), String> {
         let scaled = g.op(ScalarOp::Mul, &[chroma, zero]);
         let stored = g.op(ScalarOp::Add, &[scaled, zero]);
         equal(g, &[t.specular[2]; 3], &[stored; 3])
-    });
-    // A black reflectance folds to a luma of 0 and a neutral chroma, with no
-    // `sqrt` left. The luma weights are positive and a root is not negative,
-    // so a luma of 0 has one reflectance: 0 in each channel.
-    let black = || {
-        let constant = |n: NodeId| g.const_bits(n).map(f32::from_bits);
-        (constant(t.specular[1]) == Some(0.0) && constant(t.specular[2]) == Some(CHROMA_ZERO)).then(|| [g.float(0.0); 3])
     };
-    let reflectance = reflectance.or_else(black).ok_or("the reflectance of a blended decal has no known form")?;
+    let reflectance = reflectance_forms(g, t).into_iter().find(|rgb| fits(g, rgb));
+    // A constant reflectance folds to a constant luma and blue chroma, with no
+    // `sqrt` left (black: `MatSpecColor` 0; white: the (1, 1, 1) of
+    // `LayerAttribs_Default`). The luma weights sum to 1, so the grey of luma
+    // `y` is `y ^ 2`. It is the reflectance if its blue chroma fits. The red
+    // chroma, the third value, is not in the target (the opacity is there);
+    // for a luma of 0 the grey is the only reflectance.
+    let reflectance = reflectance.or_else(|| {
+        let luma = g.const_bits(t.specular[1]).map(f32::from_bits).filter(|y| *y >= 0.0)?;
+        let grey = [g.float(luma * luma); 3];
+        fits(g, &grey).then_some(grey)
+    });
+    let reflectance = reflectance.ok_or("the reflectance of a blended decal has no known form")?;
     // The other values as for a standard surface, with a neutral red chroma
     // in place of the opacity.
     let own = Targets { specular: [t.specular[0], t.specular[1], t.specular[2], zero], ..t.clone() };

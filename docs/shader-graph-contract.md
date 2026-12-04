@@ -469,7 +469,7 @@ today. Code: `crates/starbreaker-shadergraph` (`variant.rs`, `binding.rs`,
 pass in `tidy/`) and `crates/starbreaker-3d/src/shader_graph/`.
 
 The exporter writes each graph with the tidy pass of the next section. It
-has no other writer. `source.translator_version` is `tidy-12`.
+has no other writer. `source.translator_version` is `tidy-13`.
 
 - **Distance from the camera.** A pixel input that the vertex shader makes
   as the length of the position from the camera is the `view` input
@@ -635,6 +635,18 @@ has no other writer. `source.translator_version` is `tidy-12`.
   the binding table): the 24 wrinkle weights of `HumanSkin_V2`
   (`wrinkle_00` to `wrinkle_23`, `PI_WrinklesMask` in flat order, as the
   hand-made skin shader names them) and its `Sweat Amount`.
+- **A word chosen at run time.** `Entries[tintEntry - 1]` with an entry
+  that the mesh decides (paletteLib, a `MeshDecal` tint mode from the UV
+  tile or the vertex colour): the shader chooses one of the words, then
+  unpacks it. The bit field of a chosen word is the choice of the bit fields
+  of the words (`Graph::field`), so each stays a palette input.
+- **Integer logic on mesh floats.** Such an entry is integer logic on a float
+  of the mesh (`int(floor(uv))`, clamped, compared). Blender has no integer
+  node, so the tidy pass writes each signed integer as the float of the same
+  value, exact for the small integers of an index (`tidy/vector.rs`,
+  `integer_op`). An unsigned conversion of a negative integer is the float
+  plus 2^32; a float made unsigned is `floor(max(x, 0))`, as the scalar graph
+  and the GPU saturate. Bit operations and unsigned compares stay refused.
 - **Flags in a word with a value.** The shader tests a flag with a mask
   (`word & 8`). A mask that is one run of bits is a bit field of the word,
   shifted back into place (`Graph::field` in `graph.rs`). Then the flag is
@@ -833,8 +845,12 @@ has no other writer. `source.translator_version` is `tidy-12`.
     another opacity than the normal, the material has no graph.
   - `reflectance`: the value before the encode, proven on the luma and the
     blue chroma. The engine keeps the red chroma of the surface below; the
-    graph has the decal's own. With no proven form the material has no
-    graph.
+    graph has the decal's own. A constant reflectance folds to a constant
+    luma and blue chroma with no root left: the graph has the grey of that
+    luma if its blue chroma fits (a `MeshDecal` with a stencil only keeps the
+    reflectance (1, 1, 1) of `LayerAttribs_Default`; `EncodeColorYCC` stores
+    its blue chroma a little above the zero point, as its blue weights add
+    up to 0.0001). With no proven form the material has no graph.
   - `lighting_type`: the type of lighting model 0. The decal writes no
     lighting model; the engine lights it with the model of the surface below.
 - **Texture reads.** Before the tidy pass, one pass on the scalar graph
@@ -1163,7 +1179,8 @@ Code: `crates/starbreaker-shadergraph/src/tidy`.
 - **Surface values.** They are the values before the G-buffer encode where
   the translator finds a known encode and proves it on numbers. If not, the
   graph holds the encode and the decode: it is larger, not wrong.
-- **Refused.** A graph with integer logic, a screen derivative that is not
+- **Refused.** A graph with a bit operation or an unsigned compare on a
+  value that is not a constant, a screen derivative that is not
   the detail level of a texture read, a logarithm, a constant that is not
   finite, or a texture that is read with three coordinates.
 - **Check.** `tidy::check` compares the file with the scalar graph on

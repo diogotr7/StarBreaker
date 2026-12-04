@@ -163,6 +163,8 @@ impl<'a> Pass<'a> {
             Kind::B => Ok((bits as f32).to_bits()),
             Kind::F if f32::from_bits(bits).is_finite() => Ok(bits),
             Kind::F => unsupported(format!("the constant {} is not finite", f32::from_bits(bits))),
+            // A signed integer: see `integer_op`.
+            Kind::I => Ok((bits as i32 as f32).to_bits()),
             _ => unsupported("integer constant"),
         }
     }
@@ -350,13 +352,23 @@ impl<'a> Pass<'a> {
                     let s = self.sample(node.args[0])?;
                     if *c == 3 { TRef::N(s, 1) } else { self.t.component(TRef::N(s, 0), *c) }
                 }
-                Op::Select if node.kind != Kind::I => {
+                Op::Select => {
                     let (c, negated) = self.condition(node.args[0])?;
                     let (a, b) = (self.scalar(node.args[1])?, self.scalar(node.args[2])?);
                     // `c ? a : b` is `mix(b, a, c)` with c as 1 or 0.
                     self.t.math(OpKind::Mix, &if negated { [a, b, c] } else { [b, a, c] })
                 }
-                Op::Scalar(ScalarOp::FLe | ScalarOp::FGe | ScalarOp::FNe | ScalarOp::LNot | ScalarOp::LAnd | ScalarOp::LOr) => {
+                Op::Scalar(
+                    ScalarOp::FLe
+                    | ScalarOp::FGe
+                    | ScalarOp::FNe
+                    | ScalarOp::SLe
+                    | ScalarOp::SGe
+                    | ScalarOp::INe
+                    | ScalarOp::LNot
+                    | ScalarOp::LAnd
+                    | ScalarOp::LOr,
+                ) => {
                     let (c, negated) = self.condition(n)?;
                     if negated { self.t.math(OpKind::Sub, &[TRef::float(1.0), c]) } else { c }
                 }
@@ -395,11 +407,11 @@ impl<'a> Pass<'a> {
         }
         let node = self.g.node(n);
         let r = match node.op {
-            Op::Scalar(op @ (S::FLe | S::FGe | S::FNe)) => {
+            Op::Scalar(op @ (S::FLe | S::FGe | S::FNe | S::SLe | S::SGe | S::INe)) => {
                 let (a, b) = (self.scalar(node.args[0])?, self.scalar(node.args[1])?);
                 let not = match op {
-                    S::FLe => self.t.math(K::Gt, &[a, b]),
-                    S::FGe => self.t.math(K::Lt, &[a, b]),
+                    S::FLe | S::SLe => self.t.math(K::Gt, &[a, b]),
+                    S::FGe | S::SGe => self.t.math(K::Lt, &[a, b]),
                     _ => self.t.math(K::Compare, &[a, b, TRef::float(0.0)]),
                 };
                 (not, true)
@@ -465,6 +477,47 @@ impl<'a> Pass<'a> {
             S::Log => t.math(K::Log, &[a[0], TRef::float(std::f32::consts::E)]),
             S::Log2 => t.math(K::Log, &[a[0], TRef::float(2.0)]),
             S::FEq => t.math(K::Compare, &[a[0], a[1], TRef::float(0.0)]),
+            other => return self.integer_op(other, a),
+        })
+    }
+
+    /// Signed integer logic on floats of the mesh or the material (an
+    /// array index from `floor(uv)`, paletteLib): Blender has no integer
+    /// node, so each integer is the float of the same value. That is exact
+    /// for the small integers of an index or a count. An unsigned integer is
+    /// the float of its signed value too. No float form: an unsigned compare
+    /// and the bit operations.
+    fn integer_op(&mut self, op: ScalarOp, a: &[TRef]) -> Result<TRef, Error> {
+        use OpKind as K;
+        use ScalarOp as S;
+        let t = &mut self.t;
+        Ok(match op {
+            S::IAdd => t.math(K::Add, a),
+            S::ISub => t.math(K::Sub, a),
+            S::IMul => t.math(K::Mul, a),
+            S::INeg => t.math(K::Mul, &[a[0], TRef::float(-1.0)]),
+            S::IEq => t.math(K::Compare, &[a[0], a[1], TRef::float(0.0)]),
+            S::SLt => t.math(K::Lt, a),
+            S::SGt => t.math(K::Gt, a),
+            S::S2F => a[0],
+            // Below 0 the signed value is the unsigned value less 2^32. The
+            // sum rounds once, as the conversion of the unsigned value does.
+            S::U2F => {
+                let negative = t.math(K::Lt, &[a[0], TRef::float(0.0)]);
+                t.math(K::Madd, &[negative, TRef::float(4_294_967_296.0), a[0]])
+            }
+            // The scalar graph (and the GPU) saturate a negative float to 0.
+            S::F2U => {
+                let positive = t.math(K::Max, &[a[0], TRef::float(0.0)]);
+                t.math(K::Floor, &[positive])
+            }
+            // Towards zero: `sign(x) * floor(|x|)`.
+            S::F2S => {
+                let magnitude = t.math(K::Abs, &[a[0]]);
+                let whole = t.math(K::Floor, &[magnitude]);
+                let sign = t.math(K::Sign, &[a[0]]);
+                t.math(K::Mul, &[sign, whole])
+            }
             other => return unsupported(format!("{other:?} has no node")),
         })
     }

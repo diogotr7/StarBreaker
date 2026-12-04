@@ -647,6 +647,32 @@ fn a_blended_decal_with_a_luma_of_zero_has_a_black_reflectance() {
     assert!(blended(&mut g, &targets).is_err());
 }
 
+/// A decal that keeps the reflectance of `LayerAttribs_Default` (1, 1, 1),
+/// MeshDecal with a stencil only: the encode folds to a luma of 1 and the
+/// blue chroma of white. `EncodeColorYCC` (`common`) has blue weights whose sum
+/// is 0.0001, not 0, so the stored chroma is a little above the zero point.
+/// The grey with this luma has this blue chroma.
+#[test]
+fn a_blended_decal_with_a_constant_grey_encode_has_that_grey() {
+    let mut g = Graph::new();
+    let (albedo, normal, smoothness, reflectance) = plain_surface(&mut g);
+    let mut targets = encode(&mut g, albedo, normal, smoothness, reflectance, [0.299, 0.587, 0.114]);
+    let [opacity] = floats(&mut g, ["opacity"]);
+    blend(&mut targets, opacity, opacity, opacity);
+    let midpoint = 127.0f32 / 255.0;
+    for (luma, grey) in [(1.0f32, 1.0f32), (0.5, 0.25)] {
+        let blue = (luma * (-0.1687f32 - 0.3312 + 0.5)) * midpoint + midpoint;
+        (targets.specular[1], targets.specular[2]) = (g.float(luma), g.float(blue));
+        let (surface, forms) = blended(&mut g, &targets).unwrap();
+        assert_eq!(forms.reflectance, Form::BeforeEncode);
+        let got = surface.reflectance.unwrap().map(|c| g.const_bits(c).map(f32::from_bits));
+        assert_eq!(got, [Some(grey); 3], "luma {luma}");
+    }
+    // A blue chroma that no grey has: refused.
+    targets.specular[2] = g.float(0.25);
+    assert!(blended(&mut g, &targets).is_err());
+}
+
 /// A component of a vector can be an operand of another component of the
 /// same vector (the green of the G-buffer decode is `luma + ... `, and red
 /// and blue can be the same node). The second round of the vector pass knows
@@ -1019,4 +1045,49 @@ fn a_base_2_logarithm_is_a_logarithm_node() {
     assert!(out.ops.iter().chain(out.regions.iter().flat_map(|r| &r.ops)).any(|op| op.op == OpKind::Log));
     let proof = starbreaker_shadergraph::tidy::check::check(&g, &surface, &b, &out, 64, 1e-4).expect("check");
     assert!(proof.mismatches.is_empty(), "{:?}", proof.mismatches.first());
+}
+
+/// Integer logic on a float of the mesh (paletteLib's tint entry of a
+/// UDIM tile: `floor(uv)` to an integer, clamped, compared): Blender has no
+/// integer node, and small integers are exact in a float, so each integer
+/// operation is the float operation of the same value.
+#[test]
+fn integer_logic_on_a_mesh_float_is_float_math() {
+    let mut g = Graph::new();
+    let [u, v, amount] = floats(&mut g, ["uv.x", "uv.y", "amount"]);
+    let [eight, four] = [g.float(8.0), g.float(4.0)];
+    let wide = g.op(S::Mul, &[u, eight]);
+    let wide = g.op(S::Sub, &[wide, four]);
+    let floor = g.op(S::Floor, &[wide]);
+    let tile = g.op(S::F2S, &[floor]);
+    let [minus_four, zero, one, three, four_i] = [-4i32, 0, 1, 3, 4].map(|x| g.int(x as u32));
+    let low = g.op(S::SLt, &[tile, minus_four]);
+    let clamped = g.select(low, minus_four, tile);
+    let high = g.op(S::SLt, &[three, clamped]);
+    let clamped = g.select(high, three, clamped);
+    let negative = g.op(S::INeg, &[clamped]);
+    let wrapped = g.op(S::ISub, &[four_i, negative]);
+    let ge = g.op(S::SGe, &[tile, zero]);
+    let entry = g.select(ge, clamped, wrapped);
+    let product = g.op(S::IMul, &[entry, one]);
+    let is_one = g.op(S::IEq, &[product, one]);
+    let picked = g.select(is_one, amount, u);
+    // A conversion that is not of a whole number: towards zero.
+    let six = g.float(6.0);
+    let slope = g.op(S::Mul, &[v, six]);
+    let slope = g.op(S::Sub, &[slope, four]);
+    let truncated = g.op(S::F2S, &[slope]);
+    let not_equal = g.op(S::INe, &[truncated, zero]);
+    let back = g.op(S::S2F, &[entry]);
+    // An unsigned index times a float, back to an unsigned integer.
+    let index = g.op(S::U2F, &[entry]);
+    let scaled = g.op(S::Mul, &[index, v]);
+    let unsigned = g.op(S::F2U, &[scaled]);
+    let back = g.op(S::IAdd, &[unsigned, entry]);
+    let back = g.op(S::S2F, &[back]);
+    let back_t = g.op(S::S2F, &[truncated]);
+    let sum = g.op(S::Add, &[picked, back]);
+    let sum = g.op(S::Add, &[sum, back_t]);
+    let gated = g.select(not_equal, sum, amount);
+    run(&g, &Surface { smoothness: Some(gated), ..Surface::default() });
 }

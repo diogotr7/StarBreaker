@@ -384,6 +384,16 @@ impl Graph {
             (_, c) => (a[0], c),
         };
         let source = self.node(x).clone();
+        // A word that the shader chooses at run time from input words (an
+        // array read with a run-time index): the field of each word, chosen.
+        if source.op == Op::Select && source.kind == Kind::I && self.word_choice(x) {
+            let mut branch = |g: &mut Self, w: NodeId| {
+                let args: Vec<NodeId> = a.iter().map(|&n| if n == x { w } else { n }).collect();
+                g.op(op, &args)
+            };
+            let (t, f) = (branch(self, source.args[1]), branch(self, source.args[2]));
+            return Some(self.select(source.args[0], t, f));
+        }
         let make = |g: &mut Self, leaf: &str, shift: u32, width: u32| {
             g.intern(Op::Field { leaf: leaf.to_owned(), shift, width }, Kind::I, Vec::new())
         };
@@ -416,6 +426,17 @@ impl Graph {
                 Some(self.intern(Op::Scalar(ScalarOp::Half), Kind::F, vec![low]))
             }
             _ => None,
+        }
+    }
+
+    /// `n` is an integer input word or a field of one, or a select of such.
+    fn word_choice(&self, n: NodeId) -> bool {
+        let node = self.node(n);
+        match node.op {
+            Op::Leaf(_) => node.kind == Kind::I,
+            Op::Field { .. } => true,
+            Op::Select => self.word_choice(node.args[1]) && self.word_choice(node.args[2]),
+            _ => false,
         }
     }
 
@@ -570,5 +591,26 @@ mod tests {
         let hi = g.op(ScalarOp::Shr, &[w, eight]);
         let field = g.op(ScalarOp::BAnd, &[mask, hi]);
         assert_eq!(g.node(field).op, Op::Field { leaf: "word".into(), shift: 8, width: 8 });
+    }
+
+    /// `Entries[tintEntry - 1]` with a run-time entry (paletteLib,
+    /// MeshDecal): the shader chooses the word, then unpacks it. The unpack
+    /// of the chosen word is the choice of the unpacked fields.
+    #[test]
+    fn field_of_a_chosen_word_is_the_choice_of_the_fields() {
+        let mut g = Graph::new();
+        let c = g.leaf(Kind::B, "c");
+        let (a, b) = (g.leaf(Kind::I, "a"), g.leaf(Kind::I, "b"));
+        let word = g.select(c, a, b);
+        let sixteen = g.int(16);
+        let high = g.op(ScalarOp::Shr, &[word, sixteen]);
+        let half = g.op(ScalarOp::Half, &[high]);
+        assert_eq!(g.node(half).op, Op::Select);
+        for (branch, leaf) in [(1, "a"), (2, "b")] {
+            let unpacked = g.node(half).args[branch];
+            assert_eq!(g.node(unpacked).op, Op::Scalar(ScalarOp::Half));
+            let field = g.node(unpacked).args[0];
+            assert_eq!(g.node(field).op, Op::Field { leaf: leaf.into(), shift: 16, width: 16 });
+        }
     }
 }
