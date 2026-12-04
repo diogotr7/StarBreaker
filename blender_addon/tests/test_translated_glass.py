@@ -198,8 +198,8 @@ class GlassLitMaterialTests(base.TranslatedCase):
         output = next(n for n in material.node_tree.nodes if n.bl_idname == "ShaderNodeOutputMaterial")
         self.assertEqual(output.inputs[0].links[0].from_socket.node.node_tree.name, "SB To Principled Glass")
 
-    def test_a_decal_on_translated_glass_takes_the_transmission_as_host_colour(self) -> None:
-        # Parity: the hand port gives a decal the glass group's ``Base Color`` (the tint).
+    def test_a_decal_on_translated_glass_has_no_host_colour(self) -> None:
+        # Parity: the hand port's glass (group SB_GlassPBR_v1) gives a decal no host colour.
         from starbreaker_addon.runtime.importer.builders import BuildersMixin
 
         document = glass_graph()
@@ -207,19 +207,14 @@ class GlassLitMaterialTests(base.TranslatedCase):
         palette = palette_with(raw=self.palette.raw | {"glass": [0.5, 0.6, 0.7]})
         material, built = self.build(base.Importer(self.root), self.record(document), palette=palette)
         self.assertTrue(built)
-        group = next(n for n in material.node_tree.nodes if getattr(n, "node_tree", None) and n.node_tree.name == "SB To Principled Glass")
-        transmission = group.inputs.get("Transmission")
-        self.assertTrue(transmission.links)
-        self.assertIs(BuildersMixin._host_material_color_socket(material), transmission.links[0].from_socket)
-        target, source = BuildersMixin._host_material_color_target(material)
-        self.assertIs(target, transmission)
-        self.assertIs(source, transmission.links[0].from_socket)
+        self.assertIsNone(BuildersMixin._host_material_color_socket(material))
+        self.assertEqual(BuildersMixin._host_material_color_target(material), (None, None))
 
     def test_other_translated_groups_give_the_albedo_as_host_colour(self) -> None:
         from starbreaker_addon.runtime.importer.builders import BuildersMixin
 
         self.assertEqual(BuildersMixin._translated_host_color_input("SB To Principled Standard"), "Albedo")
-        self.assertEqual(BuildersMixin._translated_host_color_input("SB To Principled Glass"), "Transmission")
+        self.assertIsNone(BuildersMixin._translated_host_color_input("SB To Principled Glass"))
 
 
 PROBE = Path(__file__).resolve().parent / "translated_glass_blender_probe.py"
