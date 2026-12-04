@@ -557,6 +557,12 @@ impl Shared {
                         let lighting = table.lighting_models.get(&model.to_string());
                         types.push(*lighting.ok_or_else(|| format!("lighting model {model} has no lighting type"))?);
                     }
+                    // Cloth is the standard lighting plus sheen, and the cloth
+                    // amount is 0 for each pixel of another model (`cloth` in
+                    // `tidy::surface`). So standard and cloth models mix as cloth.
+                    if types.contains(&LightingType::Cloth) && types.contains(&LightingType::Standard) {
+                        types.retain(|t| *t != LightingType::Standard);
+                    }
                     types.dedup();
                     let [lighting_type] = types[..] else {
                         return Err(format!("the lighting models {models:?} have more than one lighting type"));
