@@ -590,11 +590,11 @@
       "absent": {
         "channels": [
           0.5,
+          0.5019608,
           0.5,
-          0.5,
-          0.5
+          0.5019608
         ],
-        "assumed": "assumed: the middle value, the detail then changes no colour, no gloss and no normal. The hand-made shader sets each detail strength to 0 for a layer with no detail image: blender_addon/starbreaker_addon/runtime/importer/layers.py:50."
+        "assumed": "assumed: the neutral value of each channel, the detail then changes no colour, no gloss and no normal. The shader reads the detail texel as .garb (GetDetailMapGrad in common.cfib): red is the colour and blue the gloss (UnpackDetailMap: 2v - 1, 0 at 0.5), green and alpha are the normal x and y (2v - 256/255, 0 at 128/255). The hand-made shader sets each detail strength to 0 for a layer with no detail image: blender_addon/starbreaker_addon/runtime/importer/layers.py:50; the engine formulas are in blender_addon/starbreaker_addon/runtime/detail_utils.py."
       }
     },
     "Blend": {
