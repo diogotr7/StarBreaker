@@ -198,13 +198,15 @@ fn family_census(p4k_path: &str, families: &[String], list: Option<&str>) -> Res
             let sizes = graphs.material_texture_sizes(&p4k, sub);
             // A forward pass has its surface only on the export path (for a lit
             // pass: cut, values, surface); `surface_check` reads G-buffer targets.
+            // Each family then goes the export path, which also binds the
+            // texture slots: a share without it counts graphs that the export refuses.
             let forward = tables.iter().find(|t| t.family == sub.shader && !t.forward.is_empty());
             let result = if let Some(table) = forward {
-                let lighting = if table.lit.is_some() { "Glass" } else { "Unlit" };
-                graphs.material_graph(&p4k, sub).map(|_| lighting.to_owned())
+                Ok(if table.lit.is_some() { "Glass" } else { "Unlit" }.to_owned())
             } else {
                 graphs.variant(sub, true, BTreeMap::new(), sizes).and_then(|v| surface_check(&tables, v))
             };
+            let result = result.and_then(|lighting| graphs.material_graph(&p4k, sub).map(|_| lighting));
             match result {
                 Ok(lighting) => {
                     entry.1 += 1;

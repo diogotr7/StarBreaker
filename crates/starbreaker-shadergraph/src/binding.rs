@@ -169,6 +169,11 @@ pub struct ForwardPass {
     /// additive. Then the blend is [`Blend::Alpha`].
     #[serde(default)]
     pub alpha_blend_flag: Option<String>,
+    /// The pass has no blend state and no `IgnoreMaterialState`, so the
+    /// engine blends as the material says: [`Blend::Additive`] with the
+    /// additive flag, [`Blend::Alpha`] with an opacity below 1, else `blend`.
+    #[serde(default)]
+    pub material_state: bool,
 }
 
 /// The value of an instance word.
@@ -604,14 +609,16 @@ pub struct Pass {
 
 impl Table {
     /// The pass of a material with these generation flags. `additive`: the
-    /// material has the additive flag. `None`: the table has no pass for
-    /// these flags.
-    pub fn pass(&self, flags: &[String], additive: bool) -> Option<Pass> {
+    /// material has the additive flag. `opacity`: the opacity of the
+    /// material. `None`: the table has no pass for these flags.
+    pub fn pass(&self, flags: &[String], additive: bool, opacity: f32) -> Option<Pass> {
         if let Some(entry) = &self.gbuffer_entry {
             return Some(Pass { entry: entry.clone(), runtime_flags: Vec::new(), blend: None });
         }
         let pass = self.forward.iter().find(|p| p.flag.as_ref().is_none_or(|flag| flags.contains(flag)))?;
         let (runtime_flags, blend) = match &pass.alpha_blend_flag {
+            _ if pass.material_state && additive => (Vec::new(), Blend::Additive),
+            _ if pass.material_state && opacity < 1.0 => (Vec::new(), Blend::Alpha),
             Some(flag) if !additive => (vec![flag.clone()], Blend::Alpha),
             _ => (Vec::new(), pass.blend),
         };

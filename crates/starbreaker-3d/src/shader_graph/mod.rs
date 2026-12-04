@@ -325,7 +325,7 @@ impl Shared {
         let table = &self.tables[table];
         let flags = sub.decoded_string_gen_mask().tokens;
         let pass = table
-            .pass(&flags, sub.is_additive())
+            .pass(&flags, sub.is_additive(), sub.opacity)
             .ok_or_else(|| format!("the family {} has no pass for the flags of the material", table.family))?;
         let mut runtime = table.runtime_flags.clone();
         runtime.extend(pass.runtime_flags);
