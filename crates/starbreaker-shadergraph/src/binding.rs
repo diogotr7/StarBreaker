@@ -127,6 +127,8 @@ pub struct PaletteRule {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Blend {
+    /// No blend state: `c.rgb`, in place of what is behind.
+    Opaque,
     /// `SrcBlend = ONE, DestBlend = ONE`: `c.rgb + behind`.
     Additive,
     /// `SrcBlend = ONE, DestBlend = InvSrcAlpha`: `c.rgb + (1 - c.a) * behind`.
@@ -696,6 +698,7 @@ pub fn tables() -> Result<Vec<Table>, String> {
         include_str!("../data/Cloth.json"),
         include_str!("../data/Layer.json"),
         include_str!("../data/GlassPBR.json"),
+        include_str!("../data/Monitor.json"),
     ]
     .iter()
     .map(|json| Table::parse(json))

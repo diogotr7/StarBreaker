@@ -20,8 +20,8 @@
 //! text file with one material file path on each line, reads only those
 //! files. Each file that has a named family is printed to stderr as
 //! `file <family> <path>`, and each submaterial with no surface as
-//! `fail <family> <path> <submaterial>\t<reason>`. A family with a lit rule (`GlassPBR`) goes the
-//! whole export path (the graph file is made and checked, not written).
+//! `fail <family> <path> <submaterial>\t<reason>`. A family with forward passes (`GlassPBR`, `Monitor`) goes
+//! the whole export path (the graph file is made and checked, not written).
 //!
 //! `--bindings` prints only what the vertex shaders say the pixel inputs of
 //! each compiled pixel shader are, as JSON: the SHA-256 of the SPIR-V (hex)
@@ -196,10 +196,12 @@ fn family_census(p4k_path: &str, families: &[String], list: Option<&str>) -> Res
             let entry = out.entry(family.as_str()).or_default();
             entry.0 += 1;
             let sizes = graphs.material_texture_sizes(&p4k, sub);
-            // A lit forward pass has its surface only on the export path (cut, values, surface).
-            let lit = tables.iter().any(|t| t.family == sub.shader && t.lit.is_some());
-            let result = if lit {
-                graphs.material_graph(&p4k, sub).map(|_| "Glass".to_owned())
+            // A forward pass has its surface only on the export path (for a lit
+            // pass: cut, values, surface); `surface_check` reads G-buffer targets.
+            let forward = tables.iter().find(|t| t.family == sub.shader && !t.forward.is_empty());
+            let result = if let Some(table) = forward {
+                let lighting = if table.lit.is_some() { "Glass" } else { "Unlit" };
+                graphs.material_graph(&p4k, sub).map(|_| lighting.to_owned())
             } else {
                 graphs.variant(sub, true, BTreeMap::new(), sizes).and_then(|v| surface_check(&tables, v))
             };
