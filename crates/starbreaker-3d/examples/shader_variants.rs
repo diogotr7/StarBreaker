@@ -19,7 +19,8 @@
 //! reasons of the others (with three examples each). A third argument, a
 //! text file with one material file path on each line, reads only those
 //! files. Each file that has a named family is printed to stderr as
-//! `file <family> <path>`. A family with a lit rule (`GlassPBR`) goes the
+//! `file <family> <path>`, and each submaterial with no surface as
+//! `fail <family> <path> <submaterial>\t<reason>`. A family with a lit rule (`GlassPBR`) goes the
 //! whole export path (the graph file is made and checked, not written).
 //!
 //! `--bindings` prints only what the vertex shaders say the pixel inputs of
@@ -207,7 +208,10 @@ fn family_census(p4k_path: &str, families: &[String], list: Option<&str>) -> Res
                     entry.1 += 1;
                     *entry.3.entry(lighting).or_default() += 1;
                 }
-                Err(why) => entry.2.entry(why).or_default().push(format!("{path} {}", sub.name)),
+                Err(why) => {
+                    eprintln!("fail {family} {path} {}\t{why}", sub.name);
+                    entry.2.entry(why).or_default().push(format!("{path} {}", sub.name))
+                }
             }
         }
     }
