@@ -526,6 +526,26 @@ has no other writer. `source.translator_version` is `tidy-3`.
   values do not fold. A channel of a texture that the game fills at run
   time can be a constant (`constant_channels`): the alpha of the picture
   behind a glass is 1.
+  Each blend is `k * colour + (1 - o) * behind`: an alpha blend has `k = o =
+  alpha` (the weights and the emission are multiplied by the alpha), the
+  others `k = 1` with `o` 1 (opaque), 0 (additive), the alpha
+  (premultiplied) or the second render target (dual source). The
+  `transmission` adds `1 - o`.
+  `UIMesh` lights only a material with the flag `SCENE_LIGHTING` (the `flag`
+  of its `lit` rule; the others are `unlit`). In the LIVE data of 4 Dec 2026
+  these are the planets and moons of the star map
+  (`Materials/UI/Starmap/PlanetsMoons`). `AddLighting` in `UIMesh` lights
+  the albedo texture (`$TexSlot4`) with the engine's default surface layer
+  and mixes the lit colour into the hologram colour by
+  `LightingBlendFactor`: the graph's `albedo` and `specular_weight` hold
+  that factor, and its `emission` holds the hologram colour times one minus
+  it. The default layer's smoothness and reflectance fold into the light
+  code, so the cut cannot find them: the table gives them (`constants` of
+  the roles, with an "assumed" note), and a light term is diffuse if its
+  coefficient reads the albedo texture (`diffuse` of the roles). The
+  hologram colour also reads the mesh normal (its `N.V`) and is a boundary
+  value (the mix by `LightingBlendFactor` is lit): the normal rule leaves it
+  out by its material and view values.
 - **Constants and inputs.** An integer that the shader uses in integer logic
   (a lighting type, a palette index, a flag) is a constant of the graph. A
   float, and a packed field that the shader only unpacks to a float, is an

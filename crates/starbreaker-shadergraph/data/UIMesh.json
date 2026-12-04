@@ -11,10 +11,67 @@
       "blend": "alpha"
     }
   ],
+  "lit": {
+    "light": [
+      "TiledLightsLightBoxesCB",
+      "TiledLightsProjectorMatricesCB",
+      "TiledLightsShadeInfoCB",
+      "TiledLightsShadowDataCB",
+      "TileLightIndices",
+      "ForwardShadowsDataCB",
+      "ShadowPool",
+      "shadowPoolTexture",
+      "shadowRotTexture",
+      "RandomRotations",
+      "FourierShadowPool",
+      "PlanetTerrainShadowsShadowMap",
+      "SpotTexArray",
+      "DiffuseCubeArray",
+      "SpecCubeArray",
+      "EnvProbeDefault",
+      "CB_PER_VIEW_COMMON.g_SunLightDir",
+      "CB_PER_VIEW_COMMON.g_SunModeBulbRadius",
+      "CB_PER_VIEW_COMMON.g_AmbientColor",
+      "ScatteringQueryResults.0[*].attenuatedSunAtP",
+      "ScatteringQueryResults.0[*].irradianceAtP"
+    ],
+    "flag": "SCENE_LIGHTING",
+    "roles": {
+      "normal": [
+        {
+          "with": [
+            "mesh:normal"
+          ],
+          "without": [
+            "PER_MATERIAL",
+            "CB_PER_VIEW_COMMON"
+          ]
+        }
+      ],
+      "constants": {
+        "smoothness": {
+          "value": 0.8748,
+          "assumed": "assumed: 0.8748, the smoothness of the engine's default surface layer. AddLighting in UIMesh lights the albedo texture with LayerAttribs_Default (the include that defines it is not in the game data). The value folds into the light code, so no boundary value has it. In the LIVE data of 4 Dec 2026, each of the 708 distinct lit UIMeshPS and UIMeshAdditivePS shaders with a GGX light loop has the square of the GGX alpha as the constant 0.00024605918, and none has another value. The engine's GGX alpha is (1 - smoothness)^2, so 1 - smoothness = 0.00024605918^(1/4) = 0.1252."
+        },
+        "reflectance": {
+          "value": 0.0,
+          "assumed": "assumed: 0, as the shader sets it: AddLighting in UIMesh has layer.Reflectance = float3(0, 0, 0). The value folds into the light code, so no boundary value has it."
+        }
+      },
+      "diffuse": [
+        {
+          "with": [
+            "tex:AlbedoTexture"
+          ]
+        }
+      ]
+    }
+  },
   "material_block": "PER_MATERIAL.",
   "stage_input_prefix": "in.var.",
   "view_prefixes": [
-    "CB_PER_VIEW_COMMON."
+    "CB_PER_VIEW_COMMON.",
+    "ScatteringQueryResults."
   ],
   "clamp_samplers": [
     "LinearClampSampler",
@@ -158,6 +215,30 @@
     "CB_PER_VIEW_COMMON.g_NearFarClipDist.y": {
       "value": 100000.0,
       "assumed": "assumed: 100 km, a far plane that is far from every object of a ship. The shader tints the colour to FarPlaneTint by saturate(distance / far plane), for objects near the far plane. Objects in a ship are some metres from the camera, so the tint is less than 0.1 %. The game's far plane is not in the game data. The hand-made shader has no far-plane tint: blender_addon/scripts/material_template_library.py:1475."
+    },
+    "ScatteringQueryResults.0[*].outscatterPtoV.x": {
+      "value": 1.0,
+      "assumed": "assumed: 1, no fog between the camera and the star map. The engine multiplies the lit colour by the light that the air takes out on the way to the camera (AddLighting in UIMesh, through Reflectance_SingleColourBlend). The star map is a hologram some metres from the camera, so the fog is near 0. GlassPBR has the same value."
+    },
+    "ScatteringQueryResults.0[*].inscatterPtoV.x": {
+      "value": 0.0,
+      "assumed": "assumed: 0, no fog between the camera and the star map: the light that the air adds on the way to the camera. See outscatterPtoV."
+    },
+    "ScatteringQueryResults.0[*].outscatterPtoV.y": {
+      "value": 1.0,
+      "assumed": "assumed: 1, no fog between the camera and the star map. The engine multiplies the lit colour by the light that the air takes out on the way to the camera (AddLighting in UIMesh, through Reflectance_SingleColourBlend). The star map is a hologram some metres from the camera, so the fog is near 0. GlassPBR has the same value."
+    },
+    "ScatteringQueryResults.0[*].inscatterPtoV.y": {
+      "value": 0.0,
+      "assumed": "assumed: 0, no fog between the camera and the star map: the light that the air adds on the way to the camera. See outscatterPtoV."
+    },
+    "ScatteringQueryResults.0[*].outscatterPtoV.z": {
+      "value": 1.0,
+      "assumed": "assumed: 1, no fog between the camera and the star map. The engine multiplies the lit colour by the light that the air takes out on the way to the camera (AddLighting in UIMesh, through Reflectance_SingleColourBlend). The star map is a hologram some metres from the camera, so the fog is near 0. GlassPBR has the same value."
+    },
+    "ScatteringQueryResults.0[*].inscatterPtoV.z": {
+      "value": 0.0,
+      "assumed": "assumed: 0, no fog between the camera and the star map: the light that the air adds on the way to the camera. See outscatterPtoV."
     }
   },
   "instance_floats": {
@@ -227,6 +308,9 @@
         ],
         "assumed": "assumed: black, no pulse. The shader names the texture $DecalOverlay (TexSlot9; a UIMesh material with the pulse flag has its pulse gradient file there). It mixes the alpha to PulseAlpha and adds PulseColor by the red channel of this texture, so black changes nothing. Most materials with the pulse flag have no file in the slot, and the engine's texture for an empty slot is not in the game data. The hand-made shader has no pulse: blender_addon/scripts/material_template_library.py:1475 (a fixed emission colour and a fixed mix with transparent)."
       }
+    },
+    "AlbedoTexture": {
+      "slot": "TexSlot4"
     }
   },
   "instance_words": {

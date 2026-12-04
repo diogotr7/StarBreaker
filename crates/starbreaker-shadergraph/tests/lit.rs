@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use starbreaker_shadergraph::graph::{Graph, Kind, NodeId, ScalarOp, TexMode, TexRead};
 use starbreaker_shadergraph::light::LightRule;
 use starbreaker_shadergraph::binding::Blend;
-use starbreaker_shadergraph::tidy::lit::{LitCut, Roles, Signature, cut, glass as glass_surface, surface};
+use starbreaker_shadergraph::tidy::lit::{LitCut, RoleConstant, RoleConstants, Roles, Signature, cut, glass as glass_surface, surface};
 
 fn sig(with: &[&str], without: &[&str]) -> Signature {
     Signature { with: with.iter().map(|s| s.to_string()).collect(), without: without.iter().map(|s| s.to_string()).collect() }
@@ -19,6 +19,7 @@ fn roles() -> Roles {
         smoothness: vec![sig(&["mat.spec.w"], &["mat.spec.x"])],
         reflectance: vec![sig(&["mat.spec.x"], &[])],
         behind: vec!["back".into()],
+        ..Roles::default()
     }
 }
 
@@ -260,9 +261,99 @@ fn the_glass_surface_of_a_dual_source_pass() {
     let t = s.transmission.unwrap();
     let v = g.evaluate(&[t[0], o], &mut starbreaker_shadergraph::difftest::RandomInputs { seed: 7 });
     assert_eq!(f32::from_bits(v[0]), 1.0 - f32::from_bits(v[1]));
-    // Another blend, or roots of another count, is refused.
+    // Roots of another count (here: those of a blend with one opacity) are refused.
     let e = glass_surface(&mut g, &c, Blend::Alpha, &roots, &[]).unwrap_err();
-    assert!(e.contains("dual-source"), "{e}");
+    assert!(e.contains("roots"), "{e}");
     let e = glass_surface(&mut g, &c, Blend::DualSource, &roots[1..], &[]).unwrap_err();
     assert!(e.contains("roots"), "{e}");
+}
+
+/// A cut with one diffuse term of weight `albedo` and the rest `emit`.
+fn diffuse_and_rest(g: &mut Graph, albedo: NodeId, emit: NodeId) -> LitCut {
+    let mut c = rest_only(g, [emit; 3]);
+    c.diffuse = [vec![albedo], vec![albedo], vec![albedo]];
+    c
+}
+
+fn values(g: &Graph, roots: &[NodeId], seed: u64) -> Vec<f32> {
+    g.evaluate(roots, &mut starbreaker_shadergraph::difftest::RandomInputs { seed }).into_iter().map(f32::from_bits).collect()
+}
+
+/// An alpha blend (`UIMeshPS`) draws `a * colour + (1 - a) * behind`: the
+/// weights and the emission are multiplied by the alpha, and `1 - a` passes.
+#[test]
+fn the_glass_surface_of_an_alpha_blend() {
+    let mut g = Graph::new();
+    let (albedo, emit, a) = (g.leaf(Kind::F, "mat.albedo"), g.leaf(Kind::F, "mat.emit"), g.leaf(Kind::F, "mat.alpha"));
+    let never = g.constant(Kind::B, 0);
+    let c = diffuse_and_rest(&mut g, albedo, emit);
+    let mut roots = c.roots();
+    roots.extend([a, never]);
+    let s = glass_surface(&mut g, &c, Blend::Alpha, &roots, &[]).unwrap();
+    let v = values(&g, &[s.albedo.unwrap()[0], s.emission.unwrap()[1], s.transmission.unwrap()[2], albedo, emit, a], 11);
+    let (albedo, emit, a) = (v[3], v[4], v[5]);
+    assert_eq!(v[0], albedo * a);
+    assert_eq!(v[1], emit * a);
+    assert_eq!(v[2], 1.0 - a);
+}
+
+/// An additive pass (`UIMeshAdditivePS`) adds its colour: all of what is
+/// behind passes, and the weights are those of the colour.
+#[test]
+fn the_glass_surface_of_an_additive_pass() {
+    let mut g = Graph::new();
+    let (albedo, emit, a) = (g.leaf(Kind::F, "mat.albedo"), g.leaf(Kind::F, "mat.emit"), g.leaf(Kind::F, "mat.alpha"));
+    let never = g.constant(Kind::B, 0);
+    let c = diffuse_and_rest(&mut g, albedo, emit);
+    let mut roots = c.roots();
+    roots.extend([a, never]);
+    let s = glass_surface(&mut g, &c, Blend::Additive, &roots, &[]).unwrap();
+    assert_eq!(s.albedo, Some([albedo; 3]));
+    assert_eq!(s.emission, Some([emit; 3]));
+    assert_eq!(values(&g, &[s.transmission.unwrap()[0]], 13), vec![1.0]);
+}
+
+/// The roles of a shader that lights a default surface layer (`UIMesh`):
+/// the smoothness and the reflectance are constants that fold into the light
+/// code, so the table gives them, and the coefficient names the class.
+fn constant_roles() -> Roles {
+    let constant = |value| Some(RoleConstant { value, assumed: "assumed: a test value".into() });
+    Roles {
+        normal: vec![sig(&["in.n"], &["mat"])],
+        constants: RoleConstants { smoothness: constant(0.9), reflectance: constant(0.0) },
+        diffuse: vec![sig(&["mat.albedo"], &[])],
+        ..Roles::default()
+    }
+}
+
+#[test]
+fn constant_roles_and_the_class_by_the_coefficient() {
+    let mut g = Graph::new();
+    let n = ["in.n.x", "in.n.y", "in.n.z"].map(|name| g.leaf(Kind::F, name));
+    let (albedo, blend, emit) = (g.leaf(Kind::F, "mat.albedo"), g.leaf(Kind::F, "mat.blend"), g.leaf(Kind::F, "mat.emit"));
+    // Two light loop outputs that read the normal: diffuse light under the
+    // albedo, specular light under the blend factor only.
+    let mut witness = BTreeMap::new();
+    let (diffuse, specular) = (g.leaf(Kind::F, "light:loop%1.%2.0"), g.leaf(Kind::F, "light:loop%1.%3.0"));
+    let sun = g.leaf(Kind::F, "sun.x");
+    let [lx, ly, lz] = n.map(|axis| g.op(ScalarOp::Mul, &[sun, axis]));
+    witness.insert(diffuse, lx);
+    let w = g.op(ScalarOp::Add, &[ly, lz]);
+    witness.insert(specular, w);
+    let weight = g.op(ScalarOp::Mul, &[blend, albedo]);
+    let d = g.op(ScalarOp::Mul, &[weight, diffuse]);
+    let s = g.op(ScalarOp::Mul, &[blend, specular]);
+    let colour = g.op(ScalarOp::Add, &[d, s]);
+    let colour = g.op(ScalarOp::Add, &[colour, emit]);
+    let c = cut(&mut g, &light(), &witness, &BTreeMap::new(), &constant_roles(), [colour; 3]).unwrap();
+    assert_eq!(c.normal, n);
+    assert_eq!(g.const_bits(c.smoothness), Some(0.9f32.to_bits()));
+    assert_eq!(c.reflectance.map(|r| g.const_bits(r)), [Some(0.0f32.to_bits()); 3]);
+    assert_eq!(c.diffuse[0], vec![weight]);
+    assert_eq!(c.specular[0], vec![blend]);
+    // A constant smoothness with no diffuse rule cannot name the classes.
+    let mut r = constant_roles();
+    r.diffuse.clear();
+    let e = cut(&mut g, &light(), &witness, &BTreeMap::new(), &r, [colour; 3]).unwrap_err();
+    assert!(e.contains("diffuse rule"), "{e}");
 }
