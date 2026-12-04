@@ -333,10 +333,11 @@ valid graph. Code: `blender_addon/starbreaker_addon/runtime/shader_graph_plan.py
 (no `bpy`), and `graph_emit.py`, `to_principled.py` and `translated.py` in
 `runtime/importer/`.
 
-- **Setting.** The scene setting `Shaders` is `Auto`, `Translated` or
-  `Hand port` (the default). With `Hand port` the add-on reads no graph.
+- **Setting.** The scene setting `Shaders` is `Auto` (the default),
+  `Translated` or `Hand port`. With `Hand port` the add-on reads no graph.
   `Auto` is the add-on's choice for each shader family; today it is the same
-  as `Translated`.
+  as `Translated`. A material with no usable graph uses the hand port, and the
+  import report gives the reason.
 - **Stages.** The Image Texture node of a `texture` input is in the tree of
   the material. So the add-on cuts the top-level operations at each such
   `sample` into stages. Each stage is one shared node group. A graph with no
