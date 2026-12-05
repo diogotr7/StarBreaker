@@ -1365,6 +1365,39 @@ has no other writer. `source.translator_version` is `tidy-18`.
   | `InterferenceAmount` with no value | 158 | Done in WOR-953: the default is 0 in the shader include `Interference`; the decoder lost all `UIMesh` defaults (see "Run-time inputs") |
   | Small causes, each under 100 | about 600 | Fewer than 50 materials each, or not investigated (option A): `TexMod` matrix, `ExposureState`, instance values, screen derivative, proof failures and others |
 
+- **Kept on the hand port after WOR-980** (WOR-1028; counts from
+  `docs/retirement/refusals-LIVE-2026-12-04.tsv.gz`, non-planet). Each cause
+  needs a new mechanism (a contract version, a pattern or a mesh stream) for
+  at most 34 materials, about 67 of some 175000 in total (0.04 %). WOR-980
+  added one graph. By the rule of option A (WOR-931) none is worth the
+  mechanism. The add-on's hand-made shader draws each of them. Do them only
+  if a material of this list shows a visible fault.
+  - `HardSurface` (34) and `GlassPBR` (4): a screen derivative that is not
+    the detail level of a texture read. In `HardSurface` with
+    `USE_UV2_FOR_MACRO_MAPS` and POM, `cross(ddx_fine(PosCR), N)` and
+    `ddx_fine(secondUV)` make the tangent frame of the second UV set. A graph
+    needs the pattern, a mesh input "tangent of UV map 2" (new contract
+    version) and the add-on side.
+  - `UIPlane` (10): no vertex shader of a static mesh links to the pixel
+    shader. All 10 have `%ANTI_ALIASED_BORDERS`; its vertex shaders read an
+    extra stream `AACOORDS` that the probe does not know. What the mesh
+    stores there was not looked up.
+  - `Illum` (10): no vertex shader of a static mesh links to the pixel
+    shader (6 with `%BLENDLAYER %VERTCOLORS %DECAL %PAINT_MASK`, 4 with
+    `%TRANSMITTANCE_LIGHTING`, tessellation or wind bending). Not
+    investigated.
+  - `Organic` (4): the material can write lighting model 8, and the table
+    has no lighting type for it. All 4 are crafting icons
+    (`Objects/UI/Crafting/icons/`).
+  - `UIPlane` (3, `%EDGE_HIGHLIGHT`): a texel offset with a detail level
+    that is not an explicit constant.
+  - `Eye` (2): the caruncle overlay (`EYE_CARUNCLE_BLEND_OVERLAY`) blends
+    only the colour (`SetGBufferBlending(…, 0, fDiffuseBlend, 0)`); a
+    material flag turns the blend on, not `%_RT_ALPHABLEND`. A graph needs
+    a colour-only overlay form.
+  - `GlassPBR` (1): `GlassTiling` 0, "the constant inf is not finite".
+  - `LayerBlend_V2` (1): a packed field of `stainParams` with no rule.
+
 - **Missing data and missing rules** (WOR-951, LIVE data of 4 Dec 2026,
   after WOR-950; counts are the first reason of each non-planet material).
   Each refusal for a texture or a layer now says why in brackets: `the slot
