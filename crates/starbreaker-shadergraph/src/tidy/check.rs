@@ -10,7 +10,7 @@
 //! with the same value, for example the depth two times. The scalar graph
 //! reads them all as the leaf that the tidy graph reads.
 //!
-//! Two differences are known and are not counted:
+//! Known differences and invalid intrinsic domains are not counted:
 //!
 //! - The level of a texture read. The contract has no level (Blender selects
 //!   it), so both sides read without one.
@@ -18,6 +18,8 @@
 //!   arithmetic. A Blender node does not: `x / 0` is 0 and the root of a
 //!   negative is 0. A trial where the two sides differ and the scalar graph
 //!   has such a value is set aside, and the next seed takes its place.
+//! - `SmoothStep` with unordered or equal edges is undefined in SPIR-V.
+//!   Such a trial is set aside, even if its final value is finite or equal.
 
 use std::collections::HashMap;
 
@@ -37,7 +39,7 @@ pub struct Report {
     pub trials: usize,
     /// Trials that count: equal, or different with all values finite.
     pub compared: usize,
-    /// Trials set aside (see the module text).
+    /// Trials set aside: invalid intrinsic domains or differing non-finite arithmetic.
     pub set_aside: usize,
     /// One line for each compared trial that differs.
     pub mismatches: Vec<String>,
@@ -168,6 +170,15 @@ pub fn check(graph: &Graph, surface: &Surface, bindings: &Bindings, tidy: &Shade
     }
     let floats: Vec<NodeId> = live.iter().copied().filter(|&n| graph.node(n).kind == Kind::F).collect();
     let wanted: Vec<NodeId> = roots.iter().chain(&floats).copied().collect();
+    let float_positions: HashMap<NodeId, usize> = floats.iter().enumerate().map(|(i, &n)| (n, roots.len() + i)).collect();
+    // GLSL.std.450 SmoothStep is undefined for edge0 >= edge1. Its
+    // intermediate division can be non-finite even when its final clamp
+    // is finite; inspect the operands rather than the intrinsic result.
+    let smooth_edges: Vec<(usize, usize)> = floats.iter().filter_map(|&n| {
+        let node = graph.node(n);
+        (node.op == Op::Scalar(crate::graph::ScalarOp::SmoothStep))
+            .then(|| (float_positions[&node.args[0]], float_positions[&node.args[1]]))
+    }).collect();
     let counted = |n: &&NodeId| !matches!(graph.node(**n).op, Op::Const(_) | Op::TexChannel(_));
     let mut report = Report {
         trials: trials as usize,
@@ -180,6 +191,10 @@ pub fn check(graph: &Graph, surface: &Surface, bindings: &Bindings, tidy: &Shade
             break;
         }
         let values = graph.evaluate(&wanted, &mut NoLevel(&mut Aliased { inner: &mut RandomInputs { seed }, to: &to }));
+        if smooth_edges.iter().any(|&(a, b)| !(f32::from_bits(values[a]) < f32::from_bits(values[b]))) {
+            report.set_aside += 1;
+            continue;
+        }
         let finite = values[roots.len()..].iter().all(|&v| f32::from_bits(v).is_finite());
         let want: Vec<f32> = roots
             .iter()

@@ -765,6 +765,9 @@ impl Shared {
             if let Some(difference) = proof.mismatches.first() {
                 return Err(format!("the tidy graph is not equal to the scalar graph: {difference}"));
             }
+            if !proof.equal() {
+                return Err(format!("the tidy graph has only {} valid proof trials of {} ({} set aside)", proof.compared, proof.trials, proof.set_aside));
+            }
             let stats = GraphStats {
                 scalar_nodes: proof.scalar_nodes,
                 tidy_nodes: proof.tidy_nodes,

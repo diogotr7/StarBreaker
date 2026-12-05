@@ -245,6 +245,15 @@ class SameValuesTests(TranslatedCase):
             with self.subTest(op=op):
                 self.assert_same_as_graph(samples.one_op(op), samples.OP_VALUES)
 
+    def test_compare_uses_float32_epsilon_at_a_zero_epsilon_socket(self) -> None:
+        from shader_graph_eval import FLOAT_OPS
+
+        # IEEE f32 machine epsilon, a host arithmetic constant.
+        epsilon = 2.0 ** -23
+        for other, want in ((epsilon, 1.0), (2.0 * epsilon, 0.0)):
+            self.assertEqual(FLOAT_OPS["compare"](0.0, other, 0.0), want)
+            self.assert_same_as_graph(samples.one_op("compare"), {"A": 0.0, "B": other, "C": 0.0})
+
     def test_the_remainder_has_the_sign_of_the_first_operand(self) -> None:
         from shader_graph_eval import FLOAT_OPS
 

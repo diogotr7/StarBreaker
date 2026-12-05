@@ -69,7 +69,8 @@ FLOAT_OPS: dict[str, Callable[..., float]] = {
     "frem": _frem,
     "exp": math.exp,
     "log": _log,
-    "compare": lambda a, b, epsilon: float(abs(a - b) <= max(epsilon, 1e-5)),
+    # Cycles svm_math NODE_MATH_COMPARE: FLT_EPSILON = 2^-23.
+    "compare": lambda a, b, epsilon: float(a == b or abs(a - b) <= max(epsilon, 2.0 ** -23)),
     "madd": lambda a, b, c: a * b + c,
     "clamp": lambda x, low, high: min(max(x, low), high),
     "mix": lambda a, b, t: a * (1.0 - t) + b * t,

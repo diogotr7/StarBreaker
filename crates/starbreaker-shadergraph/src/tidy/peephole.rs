@@ -9,6 +9,8 @@
 //!   adds a constant ends a chain: in f32 the add rounds, and a step after it
 //!   works on the rounded value. `1 - (1 - x)` is 0 for a small x, not x, and
 //!   a shader that compares it with 0 would take the other side.
+//! - Arithmetic below comparisons keeps each rounding step: even reciprocal
+//!   scales can change an equality or threshold by one ULP.
 
 use std::collections::HashMap;
 
@@ -78,6 +80,10 @@ pub fn simplify(t: &Tidy, roots: &Roots) -> (Tidy, Roots) {
         constant => constant,
     };
     let live = t.live(&roots.iter().map(|r| r.1).collect::<Vec<_>>());
+    let comparisons: Vec<TRef> = live.iter().filter_map(|&n| {
+        matches!(t.node(n).op, TOp::Math(OpKind::Compare | OpKind::Lt | OpKind::Gt)).then_some(TRef::N(n, 0))
+    }).collect();
+    let precise: std::collections::HashSet<u32> = t.live(&comparisons).into_iter().collect();
     for n in live {
         let node = t.node(n);
         let args: Vec<TRef> = node.args.iter().map(|&a| map(a, &new, &whole)).collect();
@@ -85,6 +91,10 @@ pub fn simplify(t: &Tidy, roots: &Roots) -> (Tidy, Roots) {
             new.insert(n, out.add(node.op.clone(), args));
             continue;
         };
+        if precise.contains(&n) {
+            new.insert(n, out.add(node.op.clone(), args));
+            continue;
+        }
         if let Some(v) = normalized(&out, kind, &args) {
             let is_unit = matches!(v, TRef::N(x, 0) if out.node(x).op == TOp::Math(OpKind::Normalize));
             whole.insert(n, if is_unit { v } else { out.math(OpKind::Normalize, &[v]) });

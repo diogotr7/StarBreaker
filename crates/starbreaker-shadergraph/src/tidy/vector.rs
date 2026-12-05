@@ -415,7 +415,7 @@ impl<'a> Pass<'a> {
         }
         let node = self.g.node(n);
         let r = match node.op {
-            Op::Scalar(op @ (S::FLe | S::FGe | S::FNe | S::SLe | S::SGe | S::INe)) => {
+            Op::Scalar(op @ (S::FLe | S::FGe | S::SLe | S::SGe | S::INe)) => {
                 let (a, b) = (self.scalar(node.args[0])?, self.scalar(node.args[1])?);
                 let not = match op {
                     S::FLe | S::SLe => self.t.math(K::Gt, &[a, b]),
@@ -423,6 +423,12 @@ impl<'a> Pass<'a> {
                     _ => self.t.math(K::Compare, &[a, b, TRef::float(0.0)]),
                 };
                 (not, true)
+            }
+            Op::Scalar(S::FNe) => {
+                let (a, b) = (self.scalar(node.args[0])?, self.scalar(node.args[1])?);
+                let lt = self.t.math(K::Lt, &[a, b]);
+                let gt = self.t.math(K::Gt, &[a, b]);
+                (self.t.math(K::Max, &[lt, gt]), false)
             }
             Op::Scalar(S::LNot) => {
                 let (c, negated) = self.condition(node.args[0])?;
@@ -484,7 +490,15 @@ impl<'a> Pass<'a> {
             // The Logarithm node divides by the logarithm of its base.
             S::Log => t.math(K::Log, &[a[0], TRef::float(std::f32::consts::E)]),
             S::Log2 => t.math(K::Log, &[a[0], TRef::float(2.0)]),
-            S::FEq => t.math(K::Compare, &[a[0], a[1], TRef::float(0.0)]),
+            // Blender Compare has a minimum epsilon, including when its
+            // epsilon socket is zero. Ordered comparisons keep exact f32
+            // equality on finite values instead.
+            S::FEq => {
+                let lt = t.math(K::Lt, a);
+                let gt = t.math(K::Gt, a);
+                let unequal = t.math(K::Max, &[lt, gt]);
+                t.math(K::Sub, &[TRef::float(1.0), unequal])
+            }
             other => return self.integer_op(other, a),
         })
     }

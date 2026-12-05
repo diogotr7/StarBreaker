@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import os
 import sys
 import unittest
 import subprocess
@@ -8,7 +9,7 @@ import subprocess
 
 ADDON_ROOT = Path(__file__).resolve().parents[1]
 STARBREAKER_ROOT = ADDON_ROOT.parent
-REPO_ROOT = STARBREAKER_ROOT.parent
+REPO_ROOT = Path(os.environ.get("STARBREAKER_TEST_WORKSPACE", STARBREAKER_ROOT.parent))
 
 sys.path.insert(0, str(ADDON_ROOT))
 

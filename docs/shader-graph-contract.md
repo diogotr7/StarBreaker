@@ -1103,7 +1103,9 @@ has no other writer. `source.translator_version` is `tidy-17`.
 - **Proof.** The exporter computes each new graph file and its scalar graph
   on 40 pseudo-random inputs (`tidy::check`). If one value differs by more
   than 0.001 (relative), it writes no file and the material has no graph.
-  The report has the result for each file. Pixel inputs that the vertex
+  Undefined `SmoothStep` trials (`edge0 >= edge1`) are set aside before
+  comparison. All 40 trials must be valid and compared; zero mismatches
+  alone is insufficient. The report has the result for each file. Pixel inputs that the vertex
   shader fills with one value (one input of the graph, for example the
   depth written two times) get one pseudo-random value on both sides.
 - **Translated share.** The submaterials of each family that get a graph
@@ -1224,10 +1226,13 @@ has no other writer. `source.translator_version` is `tidy-17`.
     default image for an empty slot is not in the game data.
   - `GlassTiling` 0 ("the constant inf is not finite"): the shader divides
     by it.
-  - One material (`Nasty_water_2`, flag `HEIGHT_MAP`) fails the proof: 6 of
-    2000 pseudo-random inputs differ, all in one surface value. The cause is
-    probably a step of the height search that a rounding difference moves;
-    it is not proven.
+  - The `Nasty_water_2` proof failure is fixed in WOR-980. The first
+    differing scalar node was `SmoothStep`, not the height search. Random
+    zero `RefractionMinPixels` inputs made its edges equal, outside the
+    SPIR-V domain. The authored positive value does not do that. The proof
+    now sets aside undefined trials and requires 40 valid comparisons.
+    A material with no valid trials is refused rather than accepted with
+    an empty mismatch list.
 - **`Monitor` materials with no graph** (10 of 1484): the material names a
   diffuse file that is not in the game data.
 - **`DisplayScreen`.** The table has the G-buffer pass
