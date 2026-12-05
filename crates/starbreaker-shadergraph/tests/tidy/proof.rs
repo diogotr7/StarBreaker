@@ -33,17 +33,16 @@ fn smoothstep_proof_counts_only_ordered_edges() {
     assert!(proof.set_aside > 0);
 }
 
+/// Equal constant edges (an authored zero width) are outside the SPIR-V
+/// domain on every trial. When both sides still agree, the trials count:
+/// a material must not lose its graph for an undefined input that the
+/// translation keeps unchanged.
 #[test]
-fn smoothstep_with_no_valid_edge_trial_is_not_proven() {
+fn smoothstep_with_equal_edges_on_both_sides_is_proven() {
     let mut g = Graph::new();
     let [value] = floats(&mut g, ["amount"]);
     let edge = g.float(0.0);
     let result = g.op(S::SmoothStep, &[edge, edge, value]);
-    let surface = Surface { smoothness: Some(result), ..Surface::default() };
-    let b = bindings();
-    let out = tidy(&g, &surface, &b, &meta()).unwrap();
-    let report = check(&g, &surface, &b, &out, 4, 1e-4).unwrap();
-    assert!(!report.equal());
-    assert_eq!(report.compared, 0);
-    assert_eq!(report.set_aside, 4 * starbreaker_shadergraph::tidy::check::MAX_SET_ASIDE as usize);
+    let (_, proof) = run(&g, &Surface { smoothness: Some(result), ..Surface::default() });
+    assert!(proof.equal());
 }

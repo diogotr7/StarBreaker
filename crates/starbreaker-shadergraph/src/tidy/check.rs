@@ -19,7 +19,8 @@
 //!   negative is 0. A trial where the two sides differ and the scalar graph
 //!   has such a value is set aside, and the next seed takes its place.
 //! - `SmoothStep` with unordered or equal edges is undefined in SPIR-V.
-//!   Such a trial is set aside, even if its final value is finite or equal.
+//!   A trial where the two sides differ and such an edge pair occurs is set
+//!   aside, even if every value is finite.
 
 use std::collections::HashMap;
 
@@ -37,9 +38,10 @@ pub const MAX_SET_ASIDE: u64 = 10;
 pub struct Report {
     /// Trials asked for.
     pub trials: usize,
-    /// Trials that count: equal, or different with all values finite.
+    /// Trials that count: equal, or different with all values defined.
     pub compared: usize,
-    /// Trials set aside: invalid intrinsic domains or differing non-finite arithmetic.
+    /// Trials set aside: the sides differ and a value is not finite or a
+    /// `SmoothStep` has unordered edges.
     pub set_aside: usize,
     /// One line for each compared trial that differs.
     pub mismatches: Vec<String>,
@@ -174,6 +176,8 @@ pub fn check(graph: &Graph, surface: &Surface, bindings: &Bindings, tidy: &Shade
     // GLSL.std.450 SmoothStep is undefined for edge0 >= edge1. Its
     // intermediate division can be non-finite even when its final clamp
     // is finite; inspect the operands rather than the intrinsic result.
+    // Like a non-finite value, such a trial is set aside only if the two
+    // sides differ: equal values are still a valid comparison.
     let smooth_edges: Vec<(usize, usize)> = floats.iter().filter_map(|&n| {
         let node = graph.node(n);
         (node.op == Op::Scalar(crate::graph::ScalarOp::SmoothStep))
@@ -191,11 +195,8 @@ pub fn check(graph: &Graph, surface: &Surface, bindings: &Bindings, tidy: &Shade
             break;
         }
         let values = graph.evaluate(&wanted, &mut NoLevel(&mut Aliased { inner: &mut RandomInputs { seed }, to: &to }));
-        if smooth_edges.iter().any(|&(a, b)| !(f32::from_bits(values[a]) < f32::from_bits(values[b]))) {
-            report.set_aside += 1;
-            continue;
-        }
-        let finite = values[roots.len()..].iter().all(|&v| f32::from_bits(v).is_finite());
+        let undefined = smooth_edges.iter().any(|&(a, b)| !(f32::from_bits(values[a]) < f32::from_bits(values[b])));
+        let defined = !undefined && values[roots.len()..].iter().all(|&v| f32::from_bits(v).is_finite());
         let want: Vec<f32> = roots
             .iter()
             .zip(&values)
@@ -218,7 +219,7 @@ pub fn check(graph: &Graph, surface: &Surface, bindings: &Bindings, tidy: &Shade
         if worst <= tolerance {
             report.compared += 1;
             report.worst_error = report.worst_error.max(worst);
-        } else if !finite {
+        } else if !defined {
             report.set_aside += 1;
         } else {
             report.compared += 1;
