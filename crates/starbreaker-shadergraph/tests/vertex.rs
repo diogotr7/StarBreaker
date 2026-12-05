@@ -14,7 +14,8 @@ use rspirv::dr::Operand;
 use rspirv::spirv::{BuiltIn, Decoration, GlslStd450Op, StorageClass, Word};
 use starbreaker_shadergraph::MeshAttribute::{self, *};
 use starbreaker_shadergraph::Module;
-use starbreaker_shadergraph::vertex::{Component, VertexLayout, bind, classify};
+use starbreaker_shadergraph::graph::Kind;
+use starbreaker_shadergraph::vertex::{Assumption, Component, Probed, VertexLayout, assumed, bind, classify};
 
 /// No member of the instance: no derived value is an instance value.
 fn none() -> BTreeMap<String, String> {
@@ -235,7 +236,7 @@ fn the_binding_names_each_scalar_of_the_pixel_inputs() {
 }
 
 fn layout(location: u32, components: Vec<Component>) -> VertexLayout {
-    VertexLayout { outputs: [(location, components)].into() }
+    VertexLayout { outputs: [(location, components)].into(), ..Default::default() }
 }
 
 #[test]
@@ -373,6 +374,22 @@ fn a_massive_instance_that_is_not_moved_passes_the_position_through() {
     let layout = classify(&massive_instance_shader()).unwrap().expect("a static mesh");
     // The scale `posWorld.w` is 1 and `posWorld.xyz` is 0 in the probe.
     assert_eq!(layout.outputs[&0], all(Position, 3));
+}
+
+#[test]
+fn a_material_probe_keeps_massive_instance_assumptions_and_can_override_them() {
+    let probed = Probed::new(&massive_instance_shader()).unwrap().expect("a static mesh");
+    let ordinary = probed.layout();
+    assert_eq!(ordinary.outputs[&0], all(Position, 3));
+    let scale = "cbMassiveInstancing.MassiveInstancing[0].posWorld.w";
+    for component in &ordinary.assumed[&0] {
+        assert!(component.contains(&Assumption { leaf: scale.into(), kind: Kind::F, bits: 1.0_f32.to_bits() }));
+    }
+    // Synthetic material override: zero scale collapses this test mesh.
+    let collapsed =
+        probed.layout_with(&|kind, leaf| (kind == Kind::F && leaf == scale).then_some(0.0_f32.to_bits()));
+    assert_eq!(collapsed.outputs[&0], vec![Component::Constant(0.0); 3]);
+    assert_eq!(collapsed.assumed, ordinary.assumed);
 }
 
 /// A vertex shader of an unlit forward pass. Clip-space position
@@ -540,7 +557,10 @@ fn a_product_of_uniforms_and_constants_is_named_with_its_factor_and_leaves() {
     );
     // Two vertex shaders agree on a product only if it is the same.
     let pixel = pixel_shader(&[("in.var.TEXCOORD2", 2, 1)]);
-    let other = VertexLayout { outputs: [(2, vec![uniforms(4.0, &["Material.SpeedScale", "View.Time.x"])])].into() };
+    let other = VertexLayout {
+        outputs: [(2, vec![uniforms(4.0, &["Material.SpeedScale", "View.Time.x"])])].into(),
+        ..Default::default()
+    };
     assert_eq!(bind(&pixel, &[&layout, &layout], &none()).unwrap()["in.var.TEXCOORD2"], time);
     assert!(bind(&pixel, &[&layout, &other], &none()).unwrap_err().contains("do not agree"));
 }
@@ -669,4 +689,84 @@ fn a_signed_integer_output_is_named_by_its_signed_value() {
     s.b.ret().unwrap();
     let layout = classify(&s.vertex_module()).unwrap().expect("a static mesh");
     assert_eq!(layout.outputs[&0], [Component::Constant(-1.0)]);
+}
+
+/// A name from the probe values keeps the uniforms that it reads and their
+/// probe values; a name from the form of the value keeps none (WOR-975).
+#[test]
+fn a_name_from_the_probe_values_keeps_the_probe_values_of_its_uniforms() {
+    let layout = classify(&vertex_shader(false, false)).unwrap().expect("a static mesh");
+    // The position times `Mesh.PosScale`, 1 on the probe.
+    let one = 1.0f32.to_bits();
+    for (i, c) in ["x", "y", "z"].iter().enumerate() {
+        let leaf = format!("Mesh.PosScale.{c}");
+        assert_eq!(layout.assumed[&4][i], [Assumption { leaf, kind: Kind::F, bits: one }]);
+    }
+    // A mesh value that reads no uniform, and a derived value, assume nothing.
+    assert!(layout.assumed[&0].iter().all(Vec::is_empty));
+    assert_eq!(layout.assumed[&6], [Vec::<Assumption>::new()]);
+    // A product of uniforms is the material's value: it assumes nothing.
+    let product = classify(&uniform_shader()).unwrap().expect("a static mesh");
+    assert_eq!(product.assumed[&0], [Vec::<Assumption>::new()]);
+
+    // The pixel input gets the assumptions of each vertex shader that feeds it.
+    let pixel = pixel_shader(&[("in.var.P", 4, 3), ("in.var.UV", 0, 2)]);
+    let other = VertexLayout {
+        outputs: [(4, all(Position, 3))].into(),
+        assumed: [(4, vec![vec![Assumption { leaf: "Other.Bias".into(), kind: Kind::F, bits: 0 }], vec![], vec![]])].into(),
+    };
+    let found = assumed(&pixel, &[&layout, &other]).unwrap();
+    let leaves: Vec<&str> = found["in.var.P.x"].iter().map(|a| a.leaf.as_str()).collect();
+    assert_eq!(leaves, ["Mesh.PosScale.x", "Other.Bias"]);
+    assert_eq!(found["in.var.P.y"].len(), 1);
+    assert!(!found.contains_key("in.var.UV.x"));
+}
+
+/// A vertex shader whose outputs read a material uniform `Material.Ref`
+/// in a form that is not a product: 0 `Ref + 0.5`, 1 the first UV
+/// coordinate plus `Ref` times the position `x`.
+fn reference_shader() -> Module {
+    let mut s = Frag::new();
+    let position = s.located("in.var.POSITION", s.vec3, StorageClass::Input, 0);
+    let uv = s.located("in.var.TEXCOORD0", s.vec2, StorageClass::Input, 1);
+    let reference = s.variable("Material.Ref", s.float, StorageClass::Uniform);
+    let shifted = s.located("out.var.SHIFTED", s.float, StorageClass::Output, 0);
+    let moved = s.located("out.var.MOVED", s.float, StorageClass::Output, 1);
+    let half = s.f(0.5);
+    s.begin();
+    let p = s.load(s.vec3, position);
+    let x = s.b.composite_extract(s.float, None, p, [0]).unwrap();
+    let uv = s.load(s.vec2, uv);
+    let u = s.b.composite_extract(s.float, None, uv, [0]).unwrap();
+    let r = s.load(s.float, reference);
+    let sum = s.b.f_add(s.float, None, r, half).unwrap();
+    s.store(shifted, sum);
+    let rx = s.b.f_mul(s.float, None, r, x).unwrap();
+    let ux = s.b.f_add(s.float, None, u, rx).unwrap();
+    s.store(moved, ux);
+    s.b.ret().unwrap();
+    s.vertex_module()
+}
+
+/// The names that the probe values give hold for the probe's uniform
+/// values. With the material's values the shader gives other names
+/// (WOR-975): the probe gives the material uniform 0.
+#[test]
+fn the_shader_probed_with_the_material_values_gives_the_names_for_that_material() {
+    let probed = Probed::new(&reference_shader()).unwrap().expect("a static mesh");
+    let layout = probed.layout();
+    assert_eq!(layout.outputs[&0], [Component::Constant(0.5)]);
+    assert_eq!(layout.outputs[&1], [mesh(Uv, 0)]);
+    let reference = Assumption { leaf: "Material.Ref".into(), kind: Kind::F, bits: 0 };
+    assert_eq!(layout.assumed[&0], [vec![reference.clone()]]);
+    assert_eq!(layout.assumed[&1], [vec![reference]]);
+    assert_eq!(classify(&reference_shader()).unwrap(), Some(layout));
+
+    let value = |v: f32| move |kind: Kind, leaf: &str| (kind == Kind::F && leaf == "Material.Ref").then_some(v.to_bits());
+    // The material's value is the probe's: the same names.
+    assert_eq!(probed.layout_with(&value(0.0)).outputs, probed.layout().outputs);
+    // Another value: another constant, and the UV moves with the position.
+    let other = probed.layout_with(&value(0.25));
+    assert_eq!(other.outputs[&0], [Component::Constant(0.75)]);
+    assert_eq!(other.outputs[&1], [Component::Derived(vec!["Material.Ref".into(), "in.var.POSITION".into(), "in.var.TEXCOORD0".into()])]);
 }

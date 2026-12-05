@@ -1347,3 +1347,42 @@ fn hair_caps_and_eye_overlays_draw_their_forward_pass() {
     assert_eq!(pass("Eye", "EYE_AO_OVERLAY"), ("EyePS".into(), Some(Blend::Opaque), false));
     assert_eq!(pass("Eye", "EYE_PROCEDURAL_EYEBALL"), ("EyeZPassPS".into(), None, false));
 }
+
+/// A pixel input whose vertex binding assumes the probe's uniform values
+/// keeps its binding only for a material with those values (WOR-975).
+#[test]
+fn a_binding_that_assumes_a_probe_uniform_holds_only_for_a_material_with_that_value() {
+    use starbreaker_shadergraph::vertex::Assumption;
+    let table = uniforms_table();
+    let assume = |leaf: &str, kind: Kind, bits: u32| Assumption { leaf: leaf.to_owned(), kind, bits };
+    let mut m = material();
+    m.params.insert("Tiling".to_owned(), vec![0.0]);
+    m.params.insert("WorldTiling".to_owned(), vec![2.0]);
+    m.params.insert("PosScale".to_owned(), vec![1.0]);
+    let assumed = BTreeMap::from([
+        // The material has the probe's value: the binding holds.
+        ("in.UV.x".to_owned(), vec![assume("MAT.Tiling", Kind::F, 0.0f32.to_bits())]),
+        ("in.P.x".to_owned(), vec![assume("MAT.PosScale", Kind::F, 1.0f32.to_bits())]),
+        // The material has another value.
+        ("in.UV.y".to_owned(), vec![assume("MAT.WorldTiling", Kind::F, 0.0f32.to_bits())]),
+        // A member of the material block with no value keeps the probe's.
+        ("in.UV.z".to_owned(), vec![assume("MAT.Missing", Kind::F, 0.0f32.to_bits())]),
+        // The first assumption that fails is the reason.
+        (
+            "in.UV.w".to_owned(),
+            vec![assume("MAT.Missing", Kind::F, 0), assume("MAT.PosScale", Kind::F, 0), assume("MAT.WorldTiling", Kind::F, 0)],
+        ),
+        // Not of the material, and no value: the view is not moved.
+        ("in.S.x".to_owned(), vec![assume("CAM.Pos.x", Kind::F, 0.0f32.to_bits())]),
+        // Not of the material, with a value of the table that differs.
+        ("in.S.y".to_owned(), vec![assume("V.gain", Kind::F, 0.0f32.to_bits())]),
+    ]);
+    let failures = TableBinding::new(&table, &m).assumption_failures(&assumed);
+    let keys: Vec<&str> = failures.keys().map(String::as_str).collect();
+    assert_eq!(keys, ["in.S.y", "in.UV.w", "in.UV.y"]);
+    assert_eq!(
+        failures["in.UV.y"],
+        "the vertex stage binds the pixel input in.UV.y for MAT.WorldTiling = 0; the material has 2"
+    );
+    assert!(failures["in.UV.w"].contains("MAT.PosScale = 0; the material has 1"), "{}", failures["in.UV.w"]);
+}

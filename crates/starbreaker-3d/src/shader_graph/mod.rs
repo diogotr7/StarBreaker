@@ -46,14 +46,15 @@ use starbreaker_p4k::MappedP4k;
 use starbreaker_shadercache::{EXT_PAK, VULKAN_PAK, pak_entry};
 use starbreaker_shadergraph::bind::{Sources, bindings};
 use starbreaker_shadergraph::binding::{Blend, LitRule, MaterialValues, MeshSource, Table, TableBinding, tables};
-use starbreaker_shadergraph::graph::{Graph, NodeId, Op};
+use starbreaker_shadergraph::graph::{Graph, Kind, NodeId, Op};
 use starbreaker_shadergraph::light::LightRule;
 use starbreaker_shadergraph::reads::{Channel, TextureInput, plain_reads};
 use starbreaker_shadergraph::tidy::check::check;
 use starbreaker_shadergraph::tidy::lit::{self, LitCut};
 use starbreaker_shadergraph::tidy::surface::{Form, Targets, blended, lighting_models, standard, unlit};
 use starbreaker_shadergraph::tidy::{Meta, TRANSLATOR_VERSION, tidy};
-use starbreaker_shadergraph::variant::{VARIANT_VERSION, Variant, specialize};
+use starbreaker_shadergraph::variant::{Binding, VARIANT_VERSION, Variant, specialize};
+use starbreaker_shadergraph::vertex::Assumption;
 use starbreaker_shadergraph::{CONTRACT_VERSION, Encoding, InputClass, LightingType, Module, OpKind, Source, cut, translate, translate_lit};
 
 use crate::decomposed::OutputFiles;
@@ -75,6 +76,11 @@ pub const REPORT_FILE: &str = "shader_graphs.json";
 /// (`starbreaker_shadergraph::vertex`). An input that is not in it has no
 /// binding, and a material whose graph reads that input has no graph.
 pub type MeshBinding = BTreeMap<String, MeshSource>;
+
+/// What the binding of each pixel input assumes of the material: the
+/// uniforms whose probe value it holds for
+/// (`starbreaker_shadergraph::vertex::assumed`, WOR-975).
+pub type MeshAssumed = BTreeMap<String, Vec<Assumption>>;
 
 /// The shader graph options of an export. There is no option yet.
 #[derive(Debug, Clone, Default, serde::Serialize)]
@@ -146,6 +152,7 @@ struct Prepared {
     compiled: Arc<select::Compiled>,
     blend: Option<Blend>,
     mesh: Arc<MeshBinding>,
+    assumed: Arc<MeshAssumed>,
     translated: Arc<Result<Translated, String>>,
 }
 
@@ -162,7 +169,7 @@ pub struct ShaderGraphs {
     /// and the generation flags of the material. One pixel shader can have
     /// more than one vertex shader: a flag that only the vertex shader uses
     /// is not in the key of the pixel shader.
-    mesh: HashMap<(String, u64), Result<Arc<MeshBinding>, String>>,
+    mesh: HashMap<(String, u64), Result<(Arc<MeshBinding>, Arc<MeshAssumed>), String>>,
     /// Each compiled shader translated, by the hash of its SPIR-V, the blend
     /// of its pass (the blend decides which targets are roots) and, for a lit
     /// pass, its pixel inputs (the role rules name mesh attributes): the
@@ -395,24 +402,98 @@ impl Shared {
         Ok((compiled?, pass.blend))
     }
 
+    /// The variant of `sub`, and the binding of its pixel inputs
+    /// ([`Shared::material_mesh`]).
     fn specialized(
         &self,
         source: &select::ShaderSource,
         table: usize,
         sub: &SubMaterial,
-        translated: &Result<Translated, String>,
-        mesh: &MeshBinding,
+        prepared: &Prepared,
         has_palette: bool,
         constant_textures: BTreeMap<String, [f32; 4]>,
         texture_sizes: BTreeMap<String, (u32, u32)>,
-    ) -> Result<Variant, String> {
-        let translated = translated.as_ref().map_err(String::clone)?;
+    ) -> Result<(Variant, MeshBinding), String> {
+        let translated = prepared.translated.as_ref().as_ref().map_err(String::clone)?;
         let mut values = self.values(source, table, sub, has_palette);
-        values.mesh = mesh.clone();
         values.constant_textures = constant_textures;
         values.texture_sizes = texture_sizes;
+        let (mesh, failures) = self.material_mesh(source, table, prepared, &values);
+        values.mesh = mesh;
         let binding = TableBinding::new(&self.tables[table], &values);
-        specialize(&translated.graph, &translated.roots, &binding).map_err(|e| e.to_string())
+        let variant = specialize(&translated.graph, &translated.roots, &binding).map_err(|e| e.to_string())?;
+        // The material has no graph only if its graph still reads an input
+        // with no binding.
+        if !failures.is_empty() {
+            for n in variant.graph.live(&variant.roots) {
+                if let Op::Leaf(leaf) = &variant.graph.node(n).op
+                    && let Some(why) = failures.get(leaf)
+                {
+                    return Err(why.clone());
+                }
+            }
+        }
+        Ok((variant, values.mesh))
+    }
+
+    /// The binding of the pixel inputs for the material `values` (WOR-975):
+    /// that of the pixel shader (`prepared.mesh`), except for an input whose
+    /// name assumes a uniform value that the material does not have
+    /// ([`TableBinding::assumption_failures`]). The vertex shaders are probed
+    /// again with the material's own values, and such an input gets what they
+    /// give it then. An input that has no binding then is not in the binding,
+    /// and is in the second map with the reason.
+    fn material_mesh(
+        &self,
+        source: &select::ShaderSource,
+        table: usize,
+        prepared: &Prepared,
+        values: &MaterialValues,
+    ) -> (MeshBinding, BTreeMap<String, String>) {
+        let mut mesh = prepared.mesh.as_ref().clone();
+        let t = &self.tables[table];
+        let binding = TableBinding::new(t, values);
+        let mut failures = binding.assumption_failures(&prepared.assumed);
+        if failures.is_empty() {
+            return (mesh, failures);
+        }
+        let uniform = |kind: Kind, leaf: &str| binding.value(kind, leaf);
+        let (entry, domain) = (t.vertex_entry.as_deref(), t.domain_entry.as_deref());
+        let again = source.pixel_inputs_with(&t.family, entry, domain, &t.vertex_instance, &prepared.compiled, &uniform);
+        let (inputs, sources) = match again {
+            Ok(inputs) => {
+                let sources = t.pixel_sources(&inputs);
+                (inputs, sources)
+            }
+            Err(e) => {
+                for (leaf, why) in failures.iter_mut() {
+                    for key in [leaf.clone(), format!("{leaf}*mesh"), format!("{leaf}*uniforms")] {
+                        mesh.remove(&key);
+                    }
+                    *why = format!("{why}, and with the material's values: {e}");
+                }
+                return (mesh, failures);
+            }
+        };
+        failures.retain(|leaf, why| {
+            // An input is one leaf, or two for a mesh value times uniforms
+            // (`Table::mesh_sources`).
+            let keys = [leaf.clone(), format!("{leaf}*mesh"), format!("{leaf}*uniforms")];
+            let mut found = false;
+            for key in &keys {
+                mesh.remove(key);
+                if let Some(s) = sources.get(key) {
+                    mesh.insert(key.clone(), s.clone());
+                    found = true;
+                }
+            }
+            if !found {
+                let now = inputs.get(leaf).map_or("nothing".to_owned(), |c| format!("{c:?}"));
+                *why = format!("{why}, and with the material's values it is {now}, which has no binding");
+            }
+            !found
+        });
+        (mesh, failures)
     }
 
     /// The refusal `reason` with why the layer has no value, if it is a
@@ -562,18 +643,17 @@ impl Shared {
         record: &serde_json::Value,
         prepared: &Prepared,
     ) -> Result<(serde_json::Value, Vec<String>, Option<NewGraph>), String> {
-        let Prepared { table, compiled, blend, mesh, translated } = prepared;
-        let (table, blend, mesh) = (*table, *blend, mesh.as_ref());
+        let Prepared { table, compiled, blend, translated, .. } = prepared;
+        let (table, blend) = (*table, *blend);
         let mut textures = material_textures(&self.tables[table], record, &mut |source| self.format(p4k, source));
         // The record is for all objects that use the material file. An object
         // with no palette is the add-on's case: it has no value for the
         // palette inputs and uses its hand-made shader.
-        let mut variant = self.specialized(
+        let (mut variant, mesh) = self.specialized(
             source,
             table,
             sub,
-            translated,
-            mesh,
+            prepared,
             true,
             textures.constants.clone(),
             textures.sizes.clone(),
@@ -673,7 +753,7 @@ impl Shared {
             .map_err(|e| e.to_string())?;
         let surface = surface.with_roots(&roots).map_err(|e| e.to_string())?;
         let sources =
-            Sources { live: &variant.live, mesh, view_prefixes: &table.view_prefixes, textures: &textures.inputs };
+            Sources { live: &variant.live, mesh: &mesh, view_prefixes: &table.view_prefixes, textures: &textures.inputs };
         let inputs = bindings(&graph, &roots, &sources).map_err(|e| e.to_string())?;
         let spirv_hash = compiled.hash.as_str();
         let context =
@@ -873,7 +953,11 @@ impl ShaderGraphs {
 
     /// What the inputs of the compiled pixel shader are, from the vertex
     /// shaders. A pixel shader whose vertex shaders do not agree has none.
-    fn mesh_binding(&mut self, table: usize, compiled: &select::Compiled) -> Result<Arc<MeshBinding>, String> {
+    fn mesh_binding(
+        &mut self,
+        table: usize,
+        compiled: &select::Compiled,
+    ) -> Result<(Arc<MeshBinding>, Arc<MeshAssumed>), String> {
         let key = (compiled.hash.clone(), compiled.gl);
         if let Some(known) = self.mesh.get(&key) {
             return known.clone();
@@ -890,7 +974,7 @@ impl ShaderGraphs {
                 &table.vertex_instance,
                 compiled,
             )
-            .map(|inputs| Arc::new(table.pixel_sources(&inputs)));
+            .map(|(inputs, assumed)| (Arc::new(table.pixel_sources(&inputs)), Arc::new(assumed)));
         self.vertex_elapsed += start.elapsed();
         self.mesh.insert(key, binding.clone());
         binding
@@ -901,7 +985,7 @@ impl ShaderGraphs {
     /// be open.
     fn prepare(&mut self, table: usize, sub: &SubMaterial) -> Result<Prepared, String> {
         let (compiled, blend) = self.shared.spirv(self.shared.opened()?, table, sub)?;
-        let mesh = self.mesh_binding(table, &compiled)?;
+        let (mesh, assumed) = self.mesh_binding(table, &compiled)?;
         let flags = self.shared.flags(self.shared.opened()?, table, sub);
         // A family with a G-buffer pass and a transparent pass lights only
         // in the transparent pass (a forward blend).
@@ -911,7 +995,7 @@ impl ShaderGraphs {
             .entry((compiled.hash.clone(), blend, lit.map(|_| (compiled.hash.clone(), compiled.gl))))
             .or_insert_with(|| Arc::new(translate_spirv(&compiled.spirv, blend, lit.map(|rule| (rule, mesh.as_ref())))))
             .clone();
-        Ok(Prepared { table, compiled, blend, mesh, translated })
+        Ok(Prepared { table, compiled, blend, mesh, assumed, translated })
     }
 
     /// The binding of the pixel shader that `sub` selects, with the SHA-256
@@ -919,7 +1003,7 @@ impl ShaderGraphs {
     pub fn material_mesh_binding(&mut self, sub: &SubMaterial) -> Result<(String, Arc<MeshBinding>), String> {
         let table = self.shared.table(&sub.shader)?;
         let (compiled, _) = self.shared.spirv(self.shared.opened()?, table, sub)?;
-        Ok((compiled.hash.clone(), self.mesh_binding(table, &compiled)?))
+        Ok((compiled.hash.clone(), self.mesh_binding(table, &compiled)?.0))
     }
 
     /// The variant of `sub`, or the reason why it has none.
@@ -937,8 +1021,8 @@ impl ShaderGraphs {
         let table = self.shared.table(&sub.shader)?;
         let p = self.prepare(table, sub)?;
         let source = self.shared.opened()?;
-        let variant =
-            self.shared.specialized(source, table, sub, &p.translated, &p.mesh, has_palette, constant_textures, texture_sizes)?;
+        let (variant, _) =
+            self.shared.specialized(source, table, sub, &p, has_palette, constant_textures, texture_sizes)?;
         Ok(MaterialVariant { variant, spirv_hash: p.compiled.hash.clone(), family: sub.shader.clone() })
     }
 
