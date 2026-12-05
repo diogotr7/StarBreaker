@@ -12,11 +12,13 @@
 //! boolean becomes a float (1 or 0): a select becomes `mix`, "and" becomes
 //! `min`, "not" becomes `1 - x` or changes the places of the values of a
 //! `mix`. An operation with no Blender node (integer
-//! logic, a screen derivative, a logarithm) is refused.
+//! bit logic or a screen derivative) is refused. Integer nodes need bounds
+//! from `range` that prove exact float representation before lowering.
 
 use std::collections::{HashMap, HashSet};
 
 use super::ir::{Roots, TOp, TRef, Tidy};
+use super::range::Ranges;
 use super::{Bindings, Surface};
 use crate::graph::{Graph, Kind, NodeId, Op, ScalarOp, TexMode};
 use crate::{Error, InputClass, OpKind, ValueType};
@@ -65,6 +67,7 @@ fn vector_kind(op: &Op) -> Option<OpKind> {
 
 struct Pass<'a> {
     g: &'a Graph,
+    ranges: &'a Ranges,
     b: &'a Bindings,
     types: HashMap<&'a str, (InputClass, Option<ValueType>)>,
     t: Tidy,
@@ -157,6 +160,7 @@ impl<'a> Pass<'a> {
     }
 
     fn constant(&self, n: NodeId) -> Result<u32, Error> {
+        self.ranges.require_exact(self.g, n)?;
         let node = self.g.node(n);
         let Op::Const(bits) = node.op else { return unsupported("not a constant") };
         match node.kind {
@@ -171,6 +175,9 @@ impl<'a> Pass<'a> {
 
     /// The triple as one operand: a vector, or a float that stands for all three.
     fn vector(&mut self, t: Triple) -> Result<TRef, Error> {
+        for n in t.into_iter().flatten() {
+            self.ranges.require_exact(self.g, n)?;
+        }
         if let Some(&r) = self.vectors.get(&t) {
             return Ok(r);
         }
@@ -325,6 +332,7 @@ impl<'a> Pass<'a> {
 
     /// One scalar of the scalar graph as a float operand.
     fn scalar(&mut self, n: NodeId) -> Result<TRef, Error> {
+        self.ranges.require_exact(self.g, n)?;
         if let Some(&r) = self.scalars.get(&n) {
             return Ok(r);
         }
@@ -484,7 +492,8 @@ impl<'a> Pass<'a> {
     /// Signed integer logic on floats of the mesh or the material (an
     /// array index from `floor(uv)`, paletteLib): Blender has no integer
     /// node, so each integer is the float of the same value. That is exact
-    /// for the small integers of an index or a count. An unsigned integer is
+    /// for the small integers of an index or a count, proven by `Ranges`
+    /// before this method is reached. An unsigned integer is
     /// the float of its signed value too. No float form: an unsigned compare
     /// and the bit operations.
     fn integer_op(&mut self, op: ScalarOp, a: &[TRef]) -> Result<TRef, Error> {
@@ -537,6 +546,7 @@ impl<'a> Pass<'a> {
 
 /// The scalar graph below `surface` as contract operations.
 pub fn vectorize(g: &Graph, surface: &Surface, b: &Bindings) -> Result<(Tidy, Roots), Error> {
+    let ranges = Ranges::new(g, &surface.roots());
     let types: HashMap<&str, _> = b.inputs.iter().map(|i| (i.name.as_str(), (i.class, input_type(i)))).collect();
     // A later pass knows which scalars are components of a vector.
     let mut part_of = HashMap::new();
@@ -544,6 +554,7 @@ pub fn vectorize(g: &Graph, surface: &Surface, b: &Bindings) -> Result<(Tidy, Ro
     for _ in 0..4 {
         let mut pass = Pass {
             g,
+            ranges: &ranges,
             b,
             types: types.clone(),
             t: Tidy::default(),

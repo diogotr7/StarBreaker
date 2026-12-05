@@ -470,7 +470,7 @@ today. Code: `crates/starbreaker-shadergraph` (`variant.rs`, `binding.rs`,
 pass in `tidy/`) and `crates/starbreaker-3d/src/shader_graph/`.
 
 The exporter writes each graph with the tidy pass of the next section. It
-has no other writer. `source.translator_version` is `tidy-15`.
+has no other writer. `source.translator_version` is `tidy-16`.
 
 - **Distance from the camera.** A pixel input that the vertex shader makes
   as the length of the position from the camera is the `view` input
@@ -681,10 +681,24 @@ has no other writer. `source.translator_version` is `tidy-15`.
 - **Integer logic on mesh floats.** Such an entry is integer logic on a float
   of the mesh (`int(floor(uv))`, clamped, compared). Blender has no integer
   node, so the tidy pass writes each signed integer as the float of the same
-  value, exact for the small integers of an index (`tidy/vector.rs`,
-  `integer_op`). An unsigned conversion of a negative integer is the float
-  plus 2^32; a float made unsigned is `floor(max(x, 0))`, as the scalar graph
-  and the GPU saturate. Bit operations and unsigned compares stay refused.
+  value (`tidy/vector.rs`, `integer_op`). Before lowering, `tidy/range.rs`
+  propagates conservative bounds from constants, field widths, selects,
+  float clamps and supported arithmetic. Every emitted integer, including
+  constants and operands of comparisons, must be proven in the closed
+  interval [-2^24, 2^24]. Unknown bounds, precision loss and possible wrap
+  are refused with `integer_range`. Mesh UVs and material inputs have no
+  assumed range. An unsigned conversion of a negative integer is the float
+  plus 2^32; a float made unsigned is `floor(max(x, 0))` only when its bound
+  is below 2^31 (`f2u_range` otherwise), and its integer result must also
+  meet the precision bound. Random proof inputs do not establish these
+  bounds. Bit operations and unsigned compares stay refused.
+  The complete LIVE `--families` census of 5 Dec 2026 (12 shards,
+  `tidy-16`) gives 6664 of 7138 MeshDecal submaterials a graph, against
+  6784 before this guard: 120 `integer_range` refusals at `IMul`. The
+  other 16 binding-table families are unchanged. No `f2u_range` refusal
+  occurs in this census; synthetic boundary tests cover that case.
+  These counts measure graph availability. The separate add-on
+  import-decision inventory needs a recount before its totals are updated.
 - **Flags in a word with a value.** The shader tests a flag with a mask
   (`word & 8`). A mask that is one run of bits is a bit field of the word,
   shifted back into place (`Graph::field` in `graph.rs`). Then the flag is

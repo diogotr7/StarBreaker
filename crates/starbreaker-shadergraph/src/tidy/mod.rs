@@ -25,6 +25,8 @@
 //! Blender has no integer node: signed integer logic on floats of the mesh (an
 //! index from `floor(uv)`) becomes float math of the same small integers; a
 //! bit operation or an unsigned compare is refused ([`Error::Unsupported`]).
+//! `range` proves integer bounds before lowering; unknown bounds and values
+//! outside the contiguous exact f32 integer interval are refused too.
 
 use std::collections::HashMap;
 
@@ -38,6 +40,7 @@ pub mod ir;
 pub mod lit;
 pub mod peephole;
 pub mod regions;
+mod range;
 pub mod surface;
 pub mod vector;
 
@@ -45,7 +48,7 @@ pub mod vector;
 /// writes. A change to what [`tidy`] writes for the same variant, or to the
 /// variants that [`check::check`] refuses, gets a new text, so that old graph
 /// files and index entries (refusals too) are not used again.
-pub const TRANSLATOR_VERSION: &str = "tidy-15";
+pub const TRANSLATOR_VERSION: &str = "tidy-16";
 
 /// Which contract input a leaf of the scalar graph is.
 #[derive(Debug, Clone, PartialEq, Eq)]
