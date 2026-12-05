@@ -60,3 +60,15 @@ selection. The add-on reads the shared contract 8 fixtures. Blender numerical
 checks cover the release and LTS versions. Full logs, census rows and ship
 smoke evidence are on the Paperclip task. This evidence does not approve
 hand-port removal or full game parity.
+
+The LOD0/TEX0 Hornet Tracker package imports and refreshes twice in Blender
+5.3.0 and 5.2.2 LTS: 135 translated materials and five hand ports. Its active
+HUD is an RTT `UIPlane`; the legacy `DisplayScreen` HUD has no assigned faces
+in this package. The exported legacy graph passes 28 numerical output checks
+on a probe plane in each version, with a finite complete-material render.
+The package HUD smoke image therefore does not prove legacy-screen visibility.
+The exporter also reports a missing vehicle modification XML in the archive.
+
+The retained screen hand port's fixed emission gain remains an approximation
+tracked by WOR-924. This change neither extends nor licenses that hard-coded
+value. No builder can be removed on this evidence.
