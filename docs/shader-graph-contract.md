@@ -775,6 +775,13 @@ has no other writer. `source.translator_version` is `tidy-16`.
   no value invalidates the vertex probe assumption. A graph that still
   reads that input is refused. A modifier on another slot has no effect on
   this slot's matrix.
+  A pixel shader that clips at the material's current opacity does not by
+  itself make an animated UV exportable: opacity and alpha test remain live,
+  and the complete graph still reads that UV. The Illum clipping fixture
+  checks all 131 pixel shaders separately from static exportability (82
+  static exports, 49 named animated-matrix refusals on LIVE, 5 Dec 2026).
+  See `crates/starbreaker-3d/tests/fixtures/illum_opacity_at_most_alpha_test.notes.md`
+  for the engine evidence and the two test contracts (WOR-1018).
   On the material re-probe, a structural affine proof recognizes sums and
   products of mesh UV/UV2 and explicitly bound matrix cells, including fused
   multiply-adds. It folds material-only conditions before selecting a branch:
