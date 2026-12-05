@@ -349,7 +349,7 @@ fn the_glass_emissive_image_is_read_at_the_mesh_uv() {
     // The texture matrix of the slot: the material value TexCoordMatrix, row by row.
     for (row, c, at) in [(0, "x", 0), (0, "y", 1), (1, "x", 4), (3, "w", 15)] {
         let rule = &glass.material_attributes[&format!("PER_MATERIAL.MatDecalOverlayTCMatrix[{row}].{c}")];
-        assert_eq!((rule.attribute.as_str(), rule.absent.is_none()), (format!("TexCoordMatrix.{at}").as_str(), true));
+        assert_eq!((rule.attribute.as_str(), rule.absent.is_none()), (format!("TexSlot9.TexCoordMatrix.{at}").as_str(), true));
     }
 }
 
@@ -692,9 +692,8 @@ fn a_material_attribute_fills_its_leaf() {
 /// gives the value that the export reads for it (`starbreaker-3d` `mtl.rs`
 /// and the tiling of a slot with no `TexMod`), so such a material keeps its
 /// graph. Before the `absent` field, the binding used 0 for every attribute.
-/// The one exception is the texture matrix (`TexCoordMatrix`): the export
-/// gives it to each material with no `TexMod`, and a material with one has
-/// no value (an oscillator moves the matrix over time).
+/// Slot-specific texture matrices are computed by the exporter. Empty
+/// MaterialValues do not invent them; animated modifiers have no static value.
 #[test]
 fn each_shipped_table_gives_the_export_value_for_an_absent_attribute() {
     let export_value = |attribute: &str| -> f32 {
@@ -713,7 +712,7 @@ fn each_shipped_table_gives_the_export_value_for_an_absent_attribute() {
         let b = TableBinding::new(&table, &empty);
         for (leaf, rule) in &table.material_attributes {
             let got = b.value(Kind::F, leaf).map(f32::from_bits);
-            if rule.attribute.starts_with("TexCoordMatrix.") {
+            if rule.attribute.contains(".TexCoordMatrix.") {
                 assert_eq!(got, None, "{}: {leaf}", table.family);
                 continue;
             }
@@ -1385,4 +1384,55 @@ fn a_binding_that_assumes_a_probe_uniform_holds_only_for_a_material_with_that_va
         "the vertex stage binds the pixel input in.UV.y for MAT.WorldTiling = 0; the material has 2"
     );
     assert!(failures["in.UV.w"].contains("MAT.PosScale = 0; the material has 1"), "{}", failures["in.UV.w"]);
+}
+
+#[test]
+fn texture_matrix_rules_bind_every_cell_and_require_a_value() {
+    let mut json: serde_json::Value = serde_json::from_str(DEMO).unwrap();
+    json["texture_matrices"] = serde_json::json!({"MAT.SyntheticMatrix": "SyntheticSlot"});
+    let table = Table::parse(&json.to_string()).unwrap();
+    let mut values = MaterialValues::default();
+    values.attributes.insert("SyntheticSlot.TexCoordMatrix".into(), (0..16).map(|i| i as f32).collect());
+    let binding = TableBinding::new(&table, &values);
+    for r in 0..4 {
+        for (c, name) in ["x", "y", "z", "w"].into_iter().enumerate() {
+            assert_eq!(binding.value(Kind::F, &format!("MAT.SyntheticMatrix[{r}].{name}")), Some(((r * 4 + c) as f32).to_bits()));
+        }
+    }
+    let assumed = BTreeMap::from([("in.uv.x".into(), vec![starbreaker_shadergraph::vertex::Assumption {
+        leaf: "MAT.SyntheticMatrix[0].x".into(), kind: Kind::F, bits: 1.0f32.to_bits(),
+    }])]);
+    assert_eq!(binding.assumption_failures(&assumed).len(), 1);
+    let missing = MaterialValues::default();
+    assert_eq!(TableBinding::new(&table, &missing).assumption_failures(&assumed).len(), 1);
+}
+
+#[test]
+fn affine_uv_specialization_evaluates_and_keys_each_transform() {
+    use starbreaker_shadergraph::graph::{Inputs, TexRead};
+    struct UV;
+    impl Inputs for UV {
+        fn leaf(&mut self, _: Kind, name: &str) -> u32 {
+            match name { "mesh.uv.x" => 0.25f32, "mesh.uv.y" => 0.75, _ => panic!("{name}") }.to_bits()
+        }
+        fn texture(&mut self, _: &TexRead, _: &[f32], _: Option<f32>) -> [f32; 4] { panic!("no texture") }
+    }
+    let table = Table::parse(DEMO).unwrap();
+    let mut graph = Graph::new();
+    let root = graph.leaf(Kind::F, "in.uv.x");
+    let mut m = MaterialValues::default();
+    m.mesh.insert("in.uv.x".into(), MeshSource::UvAffine([3.0, -2.0, 0.0, 0.0, 0.125]));
+    let a = specialize(&graph, &[root], &TableBinding::new(&table, &m)).unwrap();
+    assert_eq!(a.graph.evaluate(&a.roots, &mut UV), vec![(-0.625f32).to_bits()]);
+    m.mesh.insert("in.uv.x".into(), MeshSource::UvAffine([5.0, -2.0, 0.0, 0.0, 0.125]));
+    let b = specialize(&graph, &[root], &TableBinding::new(&table, &m)).unwrap();
+    assert_eq!(b.graph.evaluate(&b.roots, &mut UV), vec![(-0.125f32).to_bits()]);
+    assert_ne!(a.key("same shader"), b.key("same shader"));
+}
+
+#[test]
+fn affine_uv_mesh_bindings_roundtrip_through_the_cache_json() {
+    let source = MeshSource::UvAffine([3.0, -2.0, 0.5, -0.25, 0.125]);
+    let decoded: MeshSource = serde_json::from_value(source.to_json()).unwrap();
+    assert_eq!(decoded, source);
 }

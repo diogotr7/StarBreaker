@@ -5,8 +5,7 @@
 //! parameters (the material's value, else the default of the shader,
 //! [`ParamDefaults`]), and for each layer the sources `layer.<attribute>`,
 //! `material.<attribute>` and `param.<public parameter>`; the tiling of each
-//! texture slot and the texture coordinate matrix (`TexCoordMatrix`, only
-//! for a material with no `TexMod`). A value that no
+//! texture slot and the static texture coordinate matrices of individual slots. A value that no
 //! file and no shader default has is left out. Nothing is invented: the
 //! variant is then not translated, and the report names the input;
 //! [`layer_reason`] says why a layer gives no value.
@@ -64,21 +63,14 @@ fn attributes(prefix: &str, attributes: &[AuthoredAttribute], out: &mut BTreeMap
 /// not set it. The engine gives a shader the tiling of a slot as a material
 /// value (`DetailTiling`, `PM_DetailTiling` in the shader include
 /// `FXConstantDefs`, is the tiling of the detail slot).
+// TODO(WOR-987): the legacy DetailTiling path still defaults malformed
+// authored tiling to one. It needs a separate parsing regression and fix.
 fn tiling(texture: &AuthoredTexture) -> [f32; 2] {
     let modifier = texture.child_blocks.iter().find(|b| b.tag == "TexMod");
     ["TileU", "TileV"].map(|name| {
         let value = modifier.and_then(|m| m.attributes.iter().find(|a| a.name == name));
         value.and_then(|a| numbers(&a.value)).and_then(|v| v.first().copied()).unwrap_or(1.0)
     })
-}
-
-/// The texture coordinate matrix of the slots, row by row (the engine gives it
-/// to a shader as `MatDecalOverlayTCMatrix`): the identity when no slot of
-/// the material has a `TexMod`. A `TexMod` can move the coordinates over time
-/// (an oscillator), so a material that has one has no value.
-fn texture_matrix(textures: &[AuthoredTexture]) -> Option<Vec<f32>> {
-    let modified = textures.iter().any(|t| t.child_blocks.iter().any(|b| b.tag == "TexMod"));
-    (!modified).then(|| (0..16).map(|i| if i % 5 == 0 { 1.0 } else { 0.0 }).collect())
 }
 
 /// The values of `sub`. `has_palette`: the object has a tint palette.
@@ -118,8 +110,12 @@ pub(crate) fn material_values_with_flags(
     for texture in &sub.authored_textures {
         attributes.insert(format!("{}.Tiling", texture.slot), tiling(texture).to_vec());
     }
-    if let Some(matrix) = texture_matrix(&sub.authored_textures) {
-        attributes.insert("TexCoordMatrix".to_owned(), matrix);
+    // These are the slots of the engine's three PER_MATERIAL TC matrices.
+    for slot in ["TexSlot1", "TexSlot2", "TexSlot9"] {
+        let texture = sub.authored_textures.iter().find(|t| t.slot == slot);
+        if let Some(matrix) = super::texmod::texture_matrix(texture) {
+            attributes.insert(format!("{slot}.TexCoordMatrix"), matrix);
+        }
     }
     let virtual_inputs =
         sub.texture_slots.iter().filter(|slot| slot.is_virtual).map(|slot| slot.path.to_ascii_lowercase()).collect();
