@@ -2999,6 +2999,7 @@ class BuildersMixin(MaterialBuildMixin):
 
     @staticmethod
     def _set_decal_host_variant_identity(material: bpy.types.Material, *parts: object) -> None:
+        """Hash semantic base/host keys, never Blender's mutable display names."""
         if material is None or not hasattr(material, "__setitem__"):
             return
         encoded = ":".join(str(part) for part in parts if part is not None)
@@ -3965,13 +3966,13 @@ class BuildersMixin(MaterialBuildMixin):
         clone_name = f"{self._decal_host_variant_base_name(material)}__host_rgb_{rgb_key}"
         clone = bpy.data.materials.get(clone_name)
         if clone is not None and clone.get("starbreaker_decal_host_rgb_key") == rgb_key:
-            self._set_decal_host_variant_identity(clone, clone_name, rgb_key, "illum_pom_rgb")
+            self._set_decal_host_variant_identity(clone, self._decal_host_material_key(base_material), rgb_key, "illum_pom_rgb")
             return clone
         if clone is None:
             clone = base_material.copy()
             clone.name = clone_name
         clone["starbreaker_decal_host_rgb_key"] = rgb_key
-        self._set_decal_host_variant_identity(clone, clone_name, rgb_key, "illum_pom_rgb")
+        self._set_decal_host_variant_identity(clone, self._decal_host_material_key(base_material), rgb_key, "illum_pom_rgb")
 
         for node in clone.node_tree.nodes:
             if node.bl_idname != "ShaderNodeGroup":
@@ -4015,7 +4016,7 @@ class BuildersMixin(MaterialBuildMixin):
             and clone.get("starbreaker_decal_host_rgb_key") == rgb_key
             and clone.get("starbreaker_decal_host_composite_mode") == composite_mode
         ):
-            self._set_decal_host_variant_identity(clone, clone_name, rgb_key, composite_mode)
+            self._set_decal_host_variant_identity(clone, self._decal_host_material_key(base_material), rgb_key, composite_mode)
             return clone
         if clone is not None and clone.get("starbreaker_decal_host_composite_mode") != composite_mode:
             if getattr(clone, "users", 0) == 0:
@@ -4029,7 +4030,7 @@ class BuildersMixin(MaterialBuildMixin):
         clone["starbreaker_decal_host_rgb_key"] = rgb_key
         clone["starbreaker_decal_host_composite"] = True
         clone["starbreaker_decal_host_composite_mode"] = composite_mode
-        self._set_decal_host_variant_identity(clone, clone_name, rgb_key, composite_mode)
+        self._set_decal_host_variant_identity(clone, self._decal_host_material_key(base_material), rgb_key, composite_mode)
 
         nodes = clone.node_tree.nodes
         links = clone.node_tree.links
@@ -4178,7 +4179,7 @@ class BuildersMixin(MaterialBuildMixin):
         clone["starbreaker_decal_host_base_key"] = base_key
         if control_only_pom:
             clone["starbreaker_mesh_decal_variant_mode"] = variant_mode
-        self._set_decal_host_variant_identity(clone, clone_name, base_key, channel, variant_mode)
+        self._set_decal_host_variant_identity(clone, base_key, channel, variant_mode)
         self._wire_mesh_decal_host_variant(clone, channel, palette, output_name, control_only_pom)
         # The clone is made after the report on its base material, and it reads the
         # palette finish through links of its own (host specular tint, host roughness).
@@ -4346,7 +4347,7 @@ class BuildersMixin(MaterialBuildMixin):
                 )
             )
         ):
-            self._set_decal_host_variant_identity(clone, clone_name, base_key, host_key, variant_mode)
+            self._set_decal_host_variant_identity(clone, base_key, host_key, variant_mode)
             return clone
         if clone is not None:
             try:
@@ -4367,7 +4368,7 @@ class BuildersMixin(MaterialBuildMixin):
         clone["starbreaker_decal_host_base_key"] = base_key
         clone["starbreaker_decal_host_material_name"] = getattr(host_material, "name", "")
         clone["starbreaker_mesh_decal_variant_mode"] = variant_mode
-        self._set_decal_host_variant_identity(clone, clone_name, base_key, host_key, variant_mode)
+        self._set_decal_host_variant_identity(clone, base_key, host_key, variant_mode)
         if use_host_overlay:
             clone["starbreaker_control_only_pom_overlay_mode"] = "host_material"
 
@@ -5102,7 +5103,7 @@ class BuildersMixin(MaterialBuildMixin):
         clone = bpy.data.materials.get(clone_name)
         relief_pom = self._mesh_decal_pom_is_control_only(base_material)
         if clone is not None and clone.get("starbreaker_decal_host_rgb_key") == rgb_key:
-            self._set_decal_host_variant_identity(clone, clone_name, rgb_key, "mesh_rgb")
+            self._set_decal_host_variant_identity(clone, self._decal_host_material_key(base_material), rgb_key, "mesh_rgb")
             if relief_pom:
                 self._tint_translated_relief_pom(clone, tuple(rgb))
             return clone
@@ -5110,7 +5111,7 @@ class BuildersMixin(MaterialBuildMixin):
             clone = base_material.copy()
             clone.name = clone_name
         clone["starbreaker_decal_host_rgb_key"] = rgb_key
-        self._set_decal_host_variant_identity(clone, clone_name, rgb_key, "mesh_rgb")
+        self._set_decal_host_variant_identity(clone, self._decal_host_material_key(base_material), rgb_key, "mesh_rgb")
         if relief_pom and self._tint_translated_relief_pom(clone, tuple(rgb)):
             return clone
         nodes = clone.node_tree.nodes

@@ -170,6 +170,31 @@ class ReliefPomTintTests(base.TranslatedCase):
         second = importer._ensure_mesh_decal_host_material_variant(material, host)
         self.assertIs(second, first)
 
+    def test_host_variant_identity_survives_a_base_display_name_change(self) -> None:
+        # Refresh can add or remove Blender's numeric name suffix while the
+        # managed base identity stays the same. Names must not enter its clones' identities.
+        for route in ("channel", "host", "mesh_rgb", "illum_rgb", "illum_composite"):
+            with self.subTest(route=route):
+                importer, material = self.relief_material()
+                material["starbreaker_material_identity"] = "synthetic stable decal identity"
+                host = self.copy_of(material)
+                host["starbreaker_material_identity"] = "synthetic stable host identity"
+
+                def variant():
+                    if route == "channel":
+                        return importer._ensure_mesh_decal_host_variant(material, "secondary", self.palette)
+                    if route == "host":
+                        return importer._ensure_mesh_decal_host_material_variant(material, host)
+                    if route == "mesh_rgb":
+                        return importer._ensure_mesh_decal_host_rgb_variant(material, (0.25, 0.5, 0.75))
+                    if route == "illum_rgb":
+                        return importer._ensure_illum_pom_host_rgb_variant(material, (0.25, 0.5, 0.75))
+                    return importer._ensure_illum_decal_host_rgb_variant(material, (0.25, 0.5, 0.75))
+
+                first = variant()["starbreaker_material_identity"]
+                material.name += ".001"
+                self.assertEqual(variant()["starbreaker_material_identity"], first)
+
     def test_a_black_palette_channel_gives_a_white_tint(self) -> None:
         self.palette.secondary = (0.0, 0.0, 0.0)
         importer, material = self.relief_material()
