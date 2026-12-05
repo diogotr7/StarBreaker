@@ -1,4 +1,6 @@
 //! The variant of one material: constants, live inputs and the variant key.
+//! Static affine UV bindings become mesh arithmetic and their coefficients
+//! are recorded in the key.
 //!
 //! [`specialize`] takes the scalar graph of a shader and the values of one
 //! material ([`Binding`]) and returns a [`Variant`]. Each material value is
@@ -109,6 +111,12 @@ pub trait Binding {
     /// times a product of uniforms that the vertex shader makes). The
     /// variant reads the two leaves in place of `leaf`.
     fn product(&self, _leaf: &str) -> Option<[String; 2]> {
+        None
+    }
+
+    /// Static affine UV/UV2 coefficients and offset. Specialization records
+    /// all five values in the variant key and emits ordinary graph arithmetic.
+    fn uv_affine(&self, _leaf: &str) -> Option<[f32; 5]> {
         None
     }
 
@@ -480,6 +488,7 @@ struct Structural<'a> {
     values: &'a BTreeMap<Source, u32>,
     textures: &'a mut BTreeMap<String, [u32; 4]>,
     channels: &'a mut BTreeMap<String, u32>,
+    affine: &'a mut BTreeMap<String, u32>,
 }
 
 impl Rules for Structural<'_> {
@@ -493,6 +502,23 @@ impl Rules for Structural<'_> {
 
     fn leaf(&mut self, out: &mut Graph, kind: Kind, name: &str) -> Result<Option<NodeId>, Error> {
         if kind == Kind::F {
+            if let Some(coefficients) = self.binding.uv_affine(name) {
+                if coefficients.iter().any(|v| !v.is_finite()) {
+                    return Err(unsupported(format!("nonfinite UV transform: {name}")));
+                }
+                for (i, v) in coefficients.iter().enumerate() {
+                    self.affine.insert(format!("uv_affine:{name}:{i}"), v.to_bits());
+                }
+                let mut sum = out.float(coefficients[4]);
+                for (i, weight) in coefficients[..4].iter().enumerate().filter(|(_, v)| **v != 0.0) {
+                    let attribute = if i < 2 { crate::MeshAttribute::Uv } else { crate::MeshAttribute::Uv2 };
+                    let mesh = out.leaf(Kind::F, &crate::bind::mesh_leaf(attribute, (i % 2) as u8));
+                    let factor = out.float(*weight);
+                    let term = out.op(ScalarOp::Mul, &[mesh, factor]);
+                    sum = out.op(ScalarOp::Add, &[sum, term]);
+                }
+                return Ok(Some(sum));
+            }
             if let Some([a, b]) = self.binding.product(name) {
                 let (a, b) = (out.leaf(Kind::F, &a), out.leaf(Kind::F, &b));
                 return Ok(Some(out.op(ScalarOp::Mul, &[a, b])));
@@ -648,8 +674,9 @@ pub fn specialize(graph: &Graph, roots: &[NodeId], binding: &dyn Binding) -> Res
     let mut structural: BTreeMap<Source, u32> = BTreeMap::new();
     let mut constant_textures = BTreeMap::new();
     let mut constant_channels = BTreeMap::new();
+    let mut affine = BTreeMap::new();
     let mut rules =
-        Structural { binding, values: &structural, textures: &mut constant_textures, channels: &mut constant_channels };
+        Structural { binding, values: &structural, textures: &mut constant_textures, channels: &mut constant_channels, affine: &mut affine };
     let (mut g, mut r) = rebuild(graph, roots, &mut rules)?;
     let mut settled = false;
     for _ in 0..8 {
@@ -679,7 +706,7 @@ pub fn specialize(graph: &Graph, roots: &[NodeId], binding: &dyn Binding) -> Res
             structural.insert(source, value);
         }
         let mut rules =
-            Structural { binding, values: &structural, textures: &mut constant_textures, channels: &mut constant_channels };
+            Structural { binding, values: &structural, textures: &mut constant_textures, channels: &mut constant_channels, affine: &mut affine };
         (g, r) = rebuild(graph, roots, &mut rules)?;
     }
     if !settled {
@@ -712,6 +739,7 @@ pub fn specialize(graph: &Graph, roots: &[NodeId], binding: &dyn Binding) -> Res
         used.insert(name.clone());
     }
     live.retain(|leaf, _| used.contains(leaf));
-    let structural = structural.into_iter().map(|(source, v)| (source.label(), v)).collect();
+    let mut structural: BTreeMap<_, _> = structural.into_iter().map(|(source, v)| (source.label(), v)).collect();
+    structural.extend(affine);
     Ok(Variant { graph: g, roots: r, live, structural, folded, constant_textures, constant_channels })
 }

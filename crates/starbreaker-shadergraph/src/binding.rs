@@ -13,6 +13,8 @@
 //!   is ([`MeshSource`], from the vertex stage).
 //! - [`TableBinding`]: a [`Binding`] for [`crate::variant::specialize`], from
 //!   a table and the values of one material.
+//! - Texture-matrix prefixes expand to slot-specific attribute rules. Static
+//!   affine UV sources keep their exact coefficients for specialization.
 //!
 //! A material block can hold its layers as an array (`layer_array`, named
 //! by `layer_names`), words of the material itself (`material_words`, for
@@ -489,6 +491,10 @@ pub struct Table {
     /// Leaf name to the attribute of the material that the game puts there.
     #[serde(default)]
     pub material_attributes: BTreeMap<String, AttributeRule>,
+    /// Matrix uniform prefix to authored texture slot. Parsing expands each
+    /// row/component to a material attribute of that slot.
+    #[serde(default)]
+    pub texture_matrices: BTreeMap<String, String>,
     /// Leaf name to the virtual input that makes it 1. It is 0 for a
     /// material that does not name that virtual input.
     #[serde(default)]
@@ -563,7 +569,22 @@ pub struct Table {
 impl Table {
     /// Read and check a table.
     pub fn parse(json: &str) -> Result<Self, String> {
-        let table: Table = serde_json::from_str(json).map_err(|e| e.to_string())?;
+        let mut table: Table = serde_json::from_str(json).map_err(|e| e.to_string())?;
+        for (prefix, slot) in &table.texture_matrices {
+            for row in 0..4 {
+                for (column, component) in ["x", "y", "z", "w"].into_iter().enumerate() {
+                    let leaf = format!("{prefix}[{row}].{component}");
+                    let rule = AttributeRule {
+                        attribute: format!("{slot}.TexCoordMatrix.{}", row * 4 + column),
+                        encode: AttributeEncode::Plain, divide: None, input: None,
+                        controlled_with: None, absent: None,
+                    };
+                    if table.material_attributes.insert(leaf.clone(), rule).is_some() {
+                        return Err(format!("duplicate texture matrix rule: {leaf}"));
+                    }
+                }
+            }
+        }
         // A G-buffer family can have forward passes that a flag selects (a
         // HairPBR `%HAIR_CAP` material draws only `HairPS`).
         let flagged = table.forward.iter().all(|p| p.flag.is_some());
@@ -797,6 +818,7 @@ impl Table {
                 Some(MeshSource::Attribute { attribute: *attribute, component: *component })
             }
             Component::Constant(v) => Some(MeshSource::Constant(*v)),
+            Component::UvAffine(coefficients) => Some(MeshSource::UvAffine(*coefficients)),
             Component::ViewDistance => Some(MeshSource::ViewDistance),
             Component::ViewDepth => Some(MeshSource::ViewDepth),
             Component::ViewTangent(axis) => Some(MeshSource::ViewTangent(*axis)),
@@ -879,6 +901,7 @@ pub fn tables() -> Result<Vec<Table>, String> {
 /// `{"instance": "<name>"}`, `{"view": "distance"}`, `{"view": "depth"}`,
 /// `{"view_tangent": 0}`, `{"screen": 0}`, `{"camera_right": 0}` or
 /// `{"uniforms": ["<leaf>", ...], "factor": 1.0}` ([`MeshSource::to_json`]).
+/// A static UV transform is `{"uv_affine": [u, v, u2, v2, offset]}`.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(from = "MeshSourceJson")]
 pub enum MeshSource {
@@ -886,6 +909,8 @@ pub enum MeshSource {
     Attribute { attribute: MeshAttribute, component: u8 },
     /// The vertex shader writes this constant.
     Constant(f32),
+    /// Static affine UV/UV2 coefficients followed by the offset.
+    UvAffine([f32; 5]),
     /// The vertex shader makes it from data of the instance. The name is a
     /// key of [`Table::instance_floats`] and the name of the input.
     Instance(String),
@@ -924,6 +949,7 @@ impl MeshSource {
         match self {
             MeshSource::Attribute { attribute, component } => json!({"attribute": attribute, "component": component}),
             MeshSource::Constant(v) => json!({"constant": v}),
+            MeshSource::UvAffine(coefficients) => json!({"uv_affine": coefficients}),
             MeshSource::Instance(name) => json!({"instance": name}),
             MeshSource::ViewDistance => json!({"view": "distance"}),
             MeshSource::ViewDepth => json!({"view": "depth"}),
@@ -940,6 +966,7 @@ impl MeshSource {
 enum MeshSourceJson {
     Attribute { attribute: MeshAttribute, component: u8 },
     Constant { constant: f32 },
+    UvAffine { uv_affine: [f32; 5] },
     Instance { instance: String },
     View { view: ViewValue },
     ViewTangent { view_tangent: u8 },
@@ -961,6 +988,7 @@ impl From<MeshSourceJson> for MeshSource {
         match j {
             MeshSourceJson::Attribute { attribute, component } => MeshSource::Attribute { attribute, component },
             MeshSourceJson::Constant { constant } => MeshSource::Constant(constant),
+            MeshSourceJson::UvAffine { uv_affine } => MeshSource::UvAffine(uv_affine),
             MeshSourceJson::Instance { instance } => MeshSource::Instance(instance),
             MeshSourceJson::View { view: ViewValue::Distance } => MeshSource::ViewDistance,
             MeshSourceJson::View { view: ViewValue::Depth } => MeshSource::ViewDepth,
@@ -1259,6 +1287,9 @@ impl<'a> TableBinding<'a> {
                     Some(bits) if a.kind == Kind::F && f32::from_bits(bits) == f32::from_bits(a.bits) => return None,
                     Some(bits) if a.kind != Kind::F && bits == a.bits => return None,
                     Some(bits) => show(a.kind, bits),
+                    None if self.table.material_attributes.contains_key(&a.leaf) => {
+                        return Some(format!("the vertex stage binds the pixel input {input} for {}, but its material attribute has no value", a.leaf));
+                    }
                     None => return None,
                 };
                 Some(format!(
@@ -1285,6 +1316,13 @@ impl<'a> TableBinding<'a> {
 }
 
 impl Binding for TableBinding<'_> {
+    fn uv_affine(&self, leaf: &str) -> Option<[f32; 5]> {
+        match self.material.mesh.get(leaf) {
+            Some(MeshSource::UvAffine(coefficients)) => Some(*coefficients),
+            _ => None,
+        }
+    }
+
     fn product(&self, leaf: &str) -> Option<[String; 2]> {
         let names = scaled_leaves(leaf);
         names.iter().all(|n| self.material.mesh.contains_key(n)).then_some(names)

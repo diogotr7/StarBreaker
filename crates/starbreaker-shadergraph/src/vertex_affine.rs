@@ -1,0 +1,51 @@
+//! Prove static affine UV expressions from the vertex DAG and bound uniforms.
+//! The five coefficients are UV.x, UV.y, UV2.x, UV2.y and the offset.
+//! Unsupported operations or unbound uniforms give no proof.
+
+use std::collections::BTreeMap;
+use super::{Graph, Kind, NodeId, Op, ScalarOp, Stream, UniformValue, stream_of, matrix_cell};
+
+pub(super) fn uv_affine(graph: &Graph, root: NodeId, streams: &[(String, Stream)], uniform: UniformValue) -> Option<[f32; 5]> {
+    let mut values: BTreeMap<NodeId, Option<[f32; 5]>> = BTreeMap::new();
+    let constant = |v| [0.0, 0.0, 0.0, 0.0, v];
+    for n in graph.live(&[root]) {
+        let node = graph.node(n);
+        let get = |i: usize| values.get(&node.args[i]).copied().flatten();
+        let value = (|| {
+            if node.kind != Kind::F { return None }
+            Some(match &node.op {
+                Op::Const(bits) => constant(f32::from_bits(*bits)),
+                Op::Leaf(name) => match stream_of(streams, name) {
+                    Some((_, stream, axis @ 0..2)) if matches!(stream, Stream::Uv | Stream::Uv2) => {
+                        let mut v = [0.0; 5];
+                        v[axis + if stream == Stream::Uv2 { 2 } else { 0 }] = 1.0;
+                        v
+                    },
+                    Some(_) => return None,
+                    None if matrix_cell(name).is_some() => constant(f32::from_bits(uniform(Kind::F, name)?)),
+                    None => return None,
+                },
+                Op::Scalar(ScalarOp::Add | ScalarOp::Sub) => {
+                    let (a, b) = (get(0)?, get(1)?);
+                    let sign = if node.op == Op::Scalar(ScalarOp::Add) { 1.0 } else { -1.0 };
+                    std::array::from_fn(|i| a[i] + sign * b[i])
+                },
+                Op::Scalar(ScalarOp::Neg) => get(0)?.map(|v| -v),
+                Op::Scalar(ScalarOp::Mul) => {
+                    let (a, b) = (get(0)?, get(1)?);
+                    if a[..4].iter().all(|v| *v == 0.0) { b.map(|v| v * a[4]) }
+                    else if b[..4].iter().all(|v| *v == 0.0) { a.map(|v| v * b[4]) }
+                    else { return None }
+                },
+                Op::Scalar(ScalarOp::Div) => {
+                    let (a, b) = (get(0)?, get(1)?);
+                    if b[..4].iter().any(|v| *v != 0.0) || b[4] == 0.0 { return None }
+                    a.map(|v| v / b[4])
+                },
+                _ => return None,
+            })
+        })().filter(|v| v.iter().all(|c| c.is_finite()));
+        values.insert(n, value);
+    }
+    values.remove(&root).flatten().filter(|v| v[..4].iter().any(|c| *c != 0.0))
+}

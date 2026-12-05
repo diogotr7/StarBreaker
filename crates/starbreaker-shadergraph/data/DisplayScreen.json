@@ -1,4 +1,5 @@
 {
+  "texture_matrices": {"PER_MATERIAL.MatDiffuseTCMatrix": "TexSlot1", "PER_MATERIAL.MatNormalTCMatrix": "TexSlot2", "PER_MATERIAL.MatDecalOverlayTCMatrix": "TexSlot9"},
   "family": "DisplayScreen",
   "gbuffer_entry": "DisplayScreenZPassPS",
   "vertex_entry": "DisplayScreenZPassVS",
@@ -358,54 +359,6 @@
         "value": 0.0,
         "assumed": "assumed: 0, no alpha test. The export reads the same value for a material with no AlphaTest attribute: crates/starbreaker-3d/src/mtl.rs (alpha_test starts at 0)."
       }
-    },
-    "PER_MATERIAL.MatDecalOverlayTCMatrix[0].x": {
-      "attribute": "TexCoordMatrix.0"
-    },
-    "PER_MATERIAL.MatDecalOverlayTCMatrix[0].y": {
-      "attribute": "TexCoordMatrix.1"
-    },
-    "PER_MATERIAL.MatDecalOverlayTCMatrix[0].z": {
-      "attribute": "TexCoordMatrix.2"
-    },
-    "PER_MATERIAL.MatDecalOverlayTCMatrix[0].w": {
-      "attribute": "TexCoordMatrix.3"
-    },
-    "PER_MATERIAL.MatDecalOverlayTCMatrix[1].x": {
-      "attribute": "TexCoordMatrix.4"
-    },
-    "PER_MATERIAL.MatDecalOverlayTCMatrix[1].y": {
-      "attribute": "TexCoordMatrix.5"
-    },
-    "PER_MATERIAL.MatDecalOverlayTCMatrix[1].z": {
-      "attribute": "TexCoordMatrix.6"
-    },
-    "PER_MATERIAL.MatDecalOverlayTCMatrix[1].w": {
-      "attribute": "TexCoordMatrix.7"
-    },
-    "PER_MATERIAL.MatDecalOverlayTCMatrix[2].x": {
-      "attribute": "TexCoordMatrix.8"
-    },
-    "PER_MATERIAL.MatDecalOverlayTCMatrix[2].y": {
-      "attribute": "TexCoordMatrix.9"
-    },
-    "PER_MATERIAL.MatDecalOverlayTCMatrix[2].z": {
-      "attribute": "TexCoordMatrix.10"
-    },
-    "PER_MATERIAL.MatDecalOverlayTCMatrix[2].w": {
-      "attribute": "TexCoordMatrix.11"
-    },
-    "PER_MATERIAL.MatDecalOverlayTCMatrix[3].x": {
-      "attribute": "TexCoordMatrix.12"
-    },
-    "PER_MATERIAL.MatDecalOverlayTCMatrix[3].y": {
-      "attribute": "TexCoordMatrix.13"
-    },
-    "PER_MATERIAL.MatDecalOverlayTCMatrix[3].z": {
-      "attribute": "TexCoordMatrix.14"
-    },
-    "PER_MATERIAL.MatDecalOverlayTCMatrix[3].w": {
-      "attribute": "TexCoordMatrix.15"
     }
   },
   "material_textures": {

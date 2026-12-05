@@ -144,9 +144,8 @@ fn each_texture_slot_gives_its_tiling() {
 }
 
 /// A material with no `TexMod` has the identity as the texture coordinate
-/// matrix of its slots (`MatDecalOverlayTCMatrix`). With a `TexMod` on any
-/// slot the matrix is not known (an oscillator moves it over time), so the
-/// material has no value.
+/// matrix of its slots (`MatDecalOverlayTCMatrix`). An animated `TexMod` on this
+/// slot has no static matrix. Other slots retain their own values.
 #[test]
 fn a_material_with_no_texmod_has_the_identity_texture_matrix() {
     let plain = mtl(r#"<Material Name="glass" Shader="GlassPBR">
@@ -154,13 +153,13 @@ fn a_material_with_no_texmod_has_the_identity_texture_matrix() {
 </Material>"#);
     let v = material_values(&plain.materials[0], &Defaults, false);
     let identity: Vec<f32> = (0..16).map(|i| if i % 5 == 0 { 1.0 } else { 0.0 }).collect();
-    assert_eq!(v.attributes["TexCoordMatrix"], identity);
+    assert_eq!(v.attributes["TexSlot9.TexCoordMatrix"], identity);
 
     let moving = mtl(r#"<Material Name="glass" Shader="GlassPBR">
   <Textures><Texture Map="TexSlot9" File="a_diff.tif"><TexMod TexMod_UOscillatorType="3" TexMod_UOscillatorRate="2"/></Texture></Textures>
 </Material>"#);
     let v = material_values(&moving.materials[0], &Defaults, false);
-    assert!(!v.attributes.contains_key("TexCoordMatrix"));
+    assert!(!v.attributes.contains_key("TexSlot9.TexCoordMatrix"));
 }
 
 fn perm(entry: &str, gl: u64, rt: Option<u64>, mdv: Option<u64>) -> Permutation {

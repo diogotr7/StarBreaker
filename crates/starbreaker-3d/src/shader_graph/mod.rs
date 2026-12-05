@@ -31,9 +31,13 @@ pub(crate) mod record;
 pub(crate) mod select;
 pub(crate) mod textures;
 pub(crate) mod values;
+mod texmod;
+pub use texmod::texture_matrix;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod texmod_tests;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -479,15 +483,18 @@ impl Shared {
             // An input is one leaf, or two for a mesh value times uniforms
             // (`Table::mesh_sources`).
             let keys = [leaf.clone(), format!("{leaf}*mesh"), format!("{leaf}*uniforms")];
+            let unavailable = prepared.assumed.get(leaf).is_some_and(|assumptions| assumptions.iter().any(|a| {
+                t.material_attributes.contains_key(&a.leaf) && binding.value(a.kind, &a.leaf).is_none()
+            }));
             let mut found = false;
             for key in &keys {
                 mesh.remove(key);
-                if let Some(s) = sources.get(key) {
+                if !unavailable && let Some(s) = sources.get(key) {
                     mesh.insert(key.clone(), s.clone());
                     found = true;
                 }
             }
-            if !found {
+            if !found && !unavailable {
                 let now = inputs.get(leaf).map_or("nothing".to_owned(), |c| format!("{c:?}"));
                 *why = format!("{why}, and with the material's values it is {now}, which has no binding");
             }

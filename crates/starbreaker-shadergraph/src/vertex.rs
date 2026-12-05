@@ -18,7 +18,8 @@
 //! that the shader writes), or a constant. Three names come from the form of
 //! the value, not from its numbers: the clip-space `w` that the shader writes
 //! again (the depth of the point), a product of uniforms and constants, and
-//! such a product times one mesh value.
+//! such a product times one mesh value. Explicit material matrix cells also
+//! permit a structural affine UV/UV2 proof (vertex_affine.rs).
 //! [`bind`] puts the results of all vertex shaders that link to one pixel
 //! shader together, and gives no binding if they do not agree.
 //!
@@ -81,6 +82,9 @@
 
 use std::collections::BTreeMap;
 
+#[path = "vertex_affine.rs"]
+mod affine;
+
 use rspirv::spirv::{BuiltIn, StorageClass};
 
 use crate::contract::MeshAttribute;
@@ -127,6 +131,9 @@ pub enum Component {
     /// Not one of the above. The names say what the shader makes it from:
     /// vertex streams by variable name, other inputs by leaf name. Sorted.
     Derived(Vec<String>),
+    /// A structurally proven affine combination of UV.x/y and UV2.x/y,
+    /// followed by an offset. Every uniform in it has a material value.
+    UvAffine([f32; 5]),
 }
 
 /// The outputs of one vertex shader of a static mesh: link location to the
@@ -701,7 +708,13 @@ pub(crate) fn layout(
             };
             // Only a name from the probe values assumes the probe's uniforms.
             assumed.push(if named.is_some() { assumptions(graph, root, streams) } else { Vec::new() });
-            components.push(named.or(scaled).unwrap_or_else(|| {
+            // An exact affine proof takes precedence over tolerant numeric
+            // names: a small authored scale must not become identity UV.
+            let affine = affine::uv_affine(graph, root, streams, uniform).filter(|c| {
+                !(c[4] == 0.0 && c[..4].iter().filter(|v| **v == 1.0).count() == 1
+                    && c[..4].iter().all(|v| *v == 0.0 || *v == 1.0))
+            }).map(Component::UvAffine);
+            components.push(affine.or(named).or(scaled).unwrap_or_else(|| {
                 let mut from: Vec<String> = leaves
                     .iter()
                     .map(|leaf| stream_of(streams, leaf).map_or(*leaf, |(name, ..)| name).to_owned())
@@ -923,3 +936,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "vertex_affine_tests.rs"]
+mod affine_tests;

@@ -752,14 +752,47 @@ has no other writer. `source.translator_version` is `tidy-16`.
     (`VolFog_Texture`, read only with the runtime flag `%_RT_FOG`) is
     (0, 0, 0, 1): `VolFog_Apply` then gives the inscatter 0 and the
     outscatter 1, the values of the shader with no fog.
-- **Texture matrix.** The engine gives a shader the texture coordinate
-  matrix of a slot (`GlassPBR`: `MatDecalOverlayTCMatrix`, for its emissive
-  image). The export gives each material with no `TexMod` the identity, as
-  the material value `TexCoordMatrix` (16 numbers, row by row), as it gives
-  the tiling 1 to a slot with no `TexMod`. A `TexMod` can move the
-  coordinates over time (an oscillator), and the game data does not say
-  which slot the matrix is of. So a material with a `TexMod` on any slot has
-  no value, and no graph if the shader reads the matrix.
+- **Texture matrix (WOR-987).** The binding table's `texture_matrices`
+  maps each material uniform prefix to its texture slot. Parsing expands
+  the mapping into 16 ordinary `material_attributes` rules. The engine's
+  shared `FXConstantDefs` registers are `MatDiffuseTCMatrix` (TexSlot1),
+  `MatNormalTCMatrix` (TexSlot2), and `MatDecalOverlayTCMatrix` (TexSlot9).
+  The computed attributes are `<slot>.TexCoordMatrix`, in engine row order.
+  A missing slot or modifier has identity. Static modifiers use fixed
+  rotation about the authored center, fixed movement, authored U/V/W
+  rotation, then tiling and offset. Angles quantize through the engine's
+  unsigned 16-bit turn representation. Authored zero tiling becomes one,
+  matching the engine's `fsel` rule; no positive floor is imposed.
+  The modifier update follows `SEfResTexture::UpdateWithModifier` in
+  [Lumberyard ShaderCore.cpp](https://github.com/aws/lumberyard/blob/master/dev/Code/CryEngine/RenderDll/Common/Shaders/ShaderCore.cpp#L2692)
+  and the XML fields follow
+  [MaterialHelpers::SetTexModFromXml](https://github.com/aws/lumberyard/blob/master/dev/Code/CryEngine/Cry3DEngine/MaterialHelpers.cpp#L225).
+  LIVE's `vertexLib` confirms row-vector multiplication of UV by the diffuse
+  matrix. Slot names and matrix layout are format rules, not copied game
+  values.
+  Animated modes, generated/projected coordinates, unknown fields, and
+  malformed values have no static matrix. An explicitly bound matrix with
+  no value invalidates the vertex probe assumption. A graph that still
+  reads that input is refused. A modifier on another slot has no effect on
+  this slot's matrix.
+  On the material re-probe, a structural affine proof recognizes sums and
+  products of mesh UV/UV2 and explicitly bound matrix cells. It rejects
+  nonlinear expressions and unbound uniforms. Exact affine coefficients
+  take precedence over tolerant numeric names, so a small scale survives.
+  Specialization emits ordinary mesh inputs and float arithmetic, and hashes
+  all five coefficients into the variant key. The graph file schema is
+  unchanged. `SELECT_VERSION` is 9 to invalidate cached vertex bindings.
+  `shader_texmods <Data.p4k>` reports all table-family modifiers and counts
+  identity, static nonidentity, and unavailable static matrices separately.
+  LIVE survey, 5 Dec 2026 (170,591 submaterials in the 17 table families):
+  19,423 have a TexMod, and 17,485 have a static nonidentity modifier on at
+  least one slot. Static diffuse modifiers affect 5,015 submaterials,
+  including 4,612 Illum submaterials. Another 1,601 submaterials have a
+  modifier with no static value on at least one slot. The two categories
+  can overlap across slots. No material file was unreadable. These count
+  material-file definitions, not placed instances or shader permutations.
+  TODO: the older `DetailTiling` path still defaults malformed authored
+  tiling to one; it needs its own parsing regression and correction.
 - **Edge of a stencil shape.** The `HardSurface` shader makes the edge of a
   stencil shape one pixel wide with a screen derivative, or with no width
   when the view value `g_SubpixelInfo.z` is above 1. A graph has no node for
@@ -926,9 +959,9 @@ has no other writer. `source.translator_version` is `tidy-16`.
   value is made from the position and the view), a graph that reads it is
   refused, with the uniform and its value in the reason. A uniform that the
   binding table gives no value keeps the probe's value: the view and the
-  object are not moved, the time is 0, and the engine's texture matrix
-  (`MatDiffuseTCMatrix`) and vertex deform (`_Wave*`) of a material are the
-  identity and none.
+  object are not moved and the time is 0. Texture matrices now have explicit
+  slot rules (WOR-987, above), so they no longer inherit the probe's identity.
+  Vertex deform (`_Wave*`) still uses the probe's default where no rule exists.
   Recounted on LIVE, 5 Dec 2026, against target `981e95a25`: `Illum`
   has 63,585 graphs (before: 63,845); the other 16 families are unchanged.
   This is the graph-availability census, not the add-on import-decision
@@ -1133,7 +1166,7 @@ has no other writer. `source.translator_version` is `tidy-16`.
     empty slot `PixelGridMap` (`$TexSlot17`, the pixel grid of the screen;
     no material sets it), the interference of the screen
     (`InterferenceAmount`), and
-    the exposure of the scene (`ExposureState`). A material with a `TexMod`
+    the exposure of the scene (`ExposureState`). Historically, a material with a `TexMod`
     has no texture matrix (see above). WOR-953 gave `PixelGridMap` and
     `ExposureState` the rules of `DisplayScreen` (see "Run-time inputs"
     below).
@@ -1187,7 +1220,8 @@ has no other writer. `source.translator_version` is `tidy-16`.
     input at the value of the material (16 pseudo-random seeds for the
     other inputs and the textures), and refuses the graph if it is 0 for
     each seed. The add-on then keeps its hand-made shader.
-  - A `TexMod` on a texture (55): no texture matrix, as for `GlassPBR`.
+  - Historical `TexMod` matrix refusals (55): WOR-987 replaces the global
+    matrix with per-slot static matrices; animated matrices remain unavailable.
   - No compiled shader for the flags of the material (24).
   - A texture file that is not in the game data (5).
 - **Families with no table.** The add-on's hand-made shader stays:

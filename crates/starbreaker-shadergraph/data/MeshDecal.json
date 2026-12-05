@@ -1,4 +1,5 @@
 {
+  "texture_matrices": {"PER_MATERIAL.MatDiffuseTCMatrix": "TexSlot1", "PER_MATERIAL.MatNormalTCMatrix": "TexSlot2", "PER_MATERIAL.MatDecalOverlayTCMatrix": "TexSlot9"},
   "family": "MeshDecal",
   "gbuffer_entry": "MeshDecalZPassPS",
   "vertex_entry": "MeshDecalZPassVS",
