@@ -27,6 +27,8 @@ struct Table {
     arrays: BTreeMap<(&'static str, u32), &'static str>,
     /// Float members that hold a packed word.
     packed: Vec<&'static str>,
+    /// Float leaves that are a packed word the shader reads by its bits.
+    packed_words: Vec<&'static str>,
     /// Mesh or view leaves with a constant of the table (`view_constants`).
     view: BTreeMap<&'static str, f32>,
 }
@@ -98,6 +100,10 @@ impl Binding for Table {
 
     fn packed_float(&self, leaf: &str) -> bool {
         self.packed.contains(&leaf)
+    }
+
+    fn packed_word(&self, leaf: &str) -> bool {
+        self.packed_words.contains(&leaf)
     }
 
     fn array_image(&self, image: &str, index: u32) -> Option<String> {
@@ -499,6 +505,61 @@ fn a_float_member_that_holds_a_packed_word_is_that_word() {
     t.floats.insert("mat.pair", 2.0);
     let other = specialize(&g, &[high], &t).unwrap();
     assert_eq!(leaves(&other), ["live:mat.pair"]);
+}
+
+/// `U2F((asuint(info.x) >> 8) & 0xFF) * (1/255)`: a float member that the
+/// shader reads by its bits is the integer word with the same name, and its
+/// field takes the word rules.
+#[test]
+fn a_float_leaf_that_is_a_packed_word_read_by_its_bits_is_that_word() {
+    let mut g = Graph::new();
+    let info = g.leaf(Kind::F, "cb.Massive[*].matInfo.x");
+    let word = g.op(ScalarOp::F2Bits, &[info]);
+    let (shift, mask) = (g.int(8), g.int(0xFF));
+    let hi = g.op(ScalarOp::Shr, &[word, shift]);
+    let byte = g.op(ScalarOp::BAnd, &[hi, mask]);
+    let as_float = g.op(ScalarOp::U2F, &[byte]);
+    let scale = g.float(1.0 / 255.0);
+    let unorm = g.op(ScalarOp::Mul, &[as_float, scale]);
+    let mut t = Table::default();
+    t.packed_words.push("cb.Massive[*].matInfo.x");
+    // The word is zero: the field is a constant and the root folds.
+    t.words.insert("cb.Massive[*].matInfo.x", 0);
+    let v = specialize(&g, &[unorm], &t).unwrap();
+    assert!(leaves(&v).is_empty());
+    assert_eq!(v.folded.keys().collect::<Vec<_>>(), ["live:cb.Massive[*].matInfo[8:8].x"]);
+    assert_eq!(run(&v), [0.0]);
+    // The field of a word with a value is a live float named by the field.
+    t.words.insert("cb.Massive[*].matInfo.x", 0x8000);
+    let live = specialize(&g, &[unorm], &t).unwrap();
+    assert_eq!(leaves(&live), ["live:cb.Massive[*].matInfo[8:8].x"]);
+    assert_eq!(run(&live), [128.0 / 255.0]);
+    // Not a packed word: the float leaf has no value of the table and is refused.
+    t.packed_words.clear();
+    let refused = specialize(&g, &[unorm], &t).unwrap_err();
+    assert_eq!(refused, Error::Unsupported("input without a value: cb.Massive[*].matInfo.x".into()));
+}
+
+/// `asuint(index) != 0 ? a : b`: a packed word that the shader reads by its
+/// bits in integer logic (the palette index `vtData.y` of a massive
+/// instance) is a structural value, as an integer word is.
+#[test]
+fn a_packed_word_read_by_its_bits_in_integer_logic_is_a_constant() {
+    let mut g = Graph::new();
+    let index = g.leaf(Kind::F, "cb.Massive[*].vtData.y");
+    let word = g.op(ScalarOp::F2Bits, &[index]);
+    let zero = g.int(0);
+    let set = g.op(ScalarOp::INe, &[word, zero]);
+    let (a, b) = (g.leaf(Kind::F, "mat.a"), g.leaf(Kind::F, "mat.b"));
+    let out = g.select(set, a, b);
+    let mut t = Table::default();
+    t.floats.extend([("mat.a", 0.25), ("mat.b", 0.5)]);
+    t.packed_words.push("cb.Massive[*].vtData.y");
+    t.words.insert("cb.Massive[*].vtData.y", 1);
+    let v = specialize(&g, &[out], &t).unwrap();
+    assert_eq!(v.structural, BTreeMap::from([("cb.Massive[*].vtData.y".to_owned(), 1)]));
+    assert_eq!(leaves(&v), ["live:mat.a"]);
+    assert_eq!(run(&v), [0.25]);
 }
 
 /// `(word & 8) != 0 ? a : b` with a half float in the high bits: only the

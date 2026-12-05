@@ -83,6 +83,23 @@
         {"name": "Instance Tint Strength", "shift": 24, "width": 8}
       ]
     },
+    "cbMassiveInstancing.MassiveInstancing[*].vtData.y": {"word": "has_palette"},
+    "cbMassiveInstancing.MassiveInstancing[*].matInfo.x": {
+      "word": 0,
+      "fields": [
+        {"name": "Instance Tint", "component": 0, "shift": 0, "width": 8},
+        {"name": "Instance Tint", "component": 1, "shift": 8, "width": 8},
+        {"name": "Instance Tint", "component": 2, "shift": 16, "width": 8},
+        {"name": "Instance Tint Strength", "shift": 24, "width": 8}
+      ]
+    },
+    "cbMassiveInstancing.MassiveInstancing[*].matInfo.w": {
+      "word": 0,
+      "fields": [
+        {"name": "Instance Dissolve Bias", "shift": 16, "width": 16},
+        {"name": "Instance Random Phase", "shift": 0, "width": 16}
+      ]
+    },
     "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.glowRG": {
       "word": 0,
       "fields": [

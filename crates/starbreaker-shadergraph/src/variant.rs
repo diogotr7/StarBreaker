@@ -112,6 +112,15 @@ pub trait Binding {
         None
     }
 
+    /// True: `leaf` is a packed word of the game that the shader declares
+    /// as a float and reads by its bits (`asuint`), for example the object
+    /// tint `matInfo.x` of a massive instance. The variant reads those bits
+    /// as the integer word with the same name, so its fields take the word
+    /// rules ([`Binding::value`] gives the same 32 bits for each kind).
+    fn packed_word(&self, _leaf: &str) -> bool {
+        false
+    }
+
     /// The 32 bits of the material's value for `leaf` (a float by its bits, a
     /// whole integer word, a boolean as 0 or 1). `None`: the material has no
     /// value for it.
@@ -521,17 +530,21 @@ impl Rules for Structural<'_> {
     }
 
     fn scalar(&mut self, out: &mut Graph, op: ScalarOp, args: &[NodeId]) -> Result<Option<NodeId>, Error> {
-        // A float member that holds a packed word, converted to an integer:
-        // the word. Its fields are then the same as in a build that declares
-        // the member as an integer.
-        if op != ScalarOp::F2U {
-            return Ok(None);
-        }
+        // A float member that holds a packed word, converted to an integer
+        // (`packed_float`) or read by its bits (`packed_word`): the word. Its
+        // fields are then the same as in a build that declares the member as
+        // an integer.
+        let packed = match op {
+            ScalarOp::F2U => |b: &dyn Binding, name: &str| b.packed_float(name),
+            ScalarOp::F2Bits => |b: &dyn Binding, name: &str| b.packed_word(name),
+            _ => return Ok(None),
+        };
         let node = out.node(args[0]);
         Ok(match &node.op {
-            Op::Leaf(name) if node.kind == Kind::F && self.binding.packed_float(name) => {
+            // The word folds as an integer leaf of the shader does.
+            Op::Leaf(name) if node.kind == Kind::F && packed(self.binding, name) => {
                 let name = name.clone();
-                Some(out.leaf(Kind::I, &name))
+                Some(self.leaf(out, Kind::I, &name)?.unwrap_or_else(|| out.leaf(Kind::I, &name)))
             }
             _ => None,
         })

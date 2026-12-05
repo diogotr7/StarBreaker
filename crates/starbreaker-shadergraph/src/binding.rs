@@ -1254,6 +1254,10 @@ impl Binding for TableBinding<'_> {
         names.iter().all(|n| self.material.mesh.contains_key(n)).then_some(names)
     }
 
+    fn packed_word(&self, leaf: &str) -> bool {
+        self.table.instance_words.contains_key(leaf)
+    }
+
     fn external(&self, leaf: &str) -> bool {
         match self.material.mesh.get(leaf) {
             Some(

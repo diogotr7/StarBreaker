@@ -347,6 +347,34 @@ fn a_value_that_reads_a_uniform_is_not_a_constant_also_when_the_probe_gives_one_
     assert_eq!(layout.outputs[&1], [Component::Constant(1.0)]);
 }
 
+/// A massive instance: `posWorld.w * POSITION + posWorld.xyz`, with the
+/// instance in a uniform member named as the game names it. (A plain float4
+/// uniform named `...[0].posWorld`, not a struct array.) Output 0 is the
+/// position placed by the instance, output 1 its `w`-scaled position alone.
+fn massive_instance_shader() -> Module {
+    let mut s = Frag::new();
+    let position = s.located("in.var.POSITION", s.vec3, StorageClass::Input, 0);
+    let pos_world = s.variable("cbMassiveInstancing.MassiveInstancing[0].posWorld", s.vec4, StorageClass::Uniform);
+    let placed = s.located("out.var.OUT0", s.vec3, StorageClass::Output, 0);
+    s.begin();
+    let p = s.load(s.vec3, position);
+    let w = s.load(s.vec4, pos_world);
+    let scale = s.b.composite_extract(s.float, None, w, [3]).unwrap();
+    let xyz = s.b.vector_shuffle(s.vec3, None, w, w, [0, 1, 2]).unwrap();
+    let scaled = s.b.vector_times_scalar(s.vec3, None, p, scale).unwrap();
+    let moved = s.b.f_add(s.vec3, None, scaled, xyz).unwrap();
+    s.store(placed, moved);
+    s.b.ret().unwrap();
+    s.vertex_module()
+}
+
+#[test]
+fn a_massive_instance_that_is_not_moved_passes_the_position_through() {
+    let layout = classify(&massive_instance_shader()).unwrap().expect("a static mesh");
+    // The scale `posWorld.w` is 1 and `posWorld.xyz` is 0 in the probe.
+    assert_eq!(layout.outputs[&0], all(Position, 3));
+}
+
 /// A vertex shader of an unlit forward pass. Clip-space position
 /// `(x, y, z, z * View.DepthScale)`. Outputs by location:
 /// 0 the vector from the point to the camera in the tangent frame (rows:

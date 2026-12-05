@@ -1,13 +1,13 @@
 {
  "counts": {
-  "non-planet / graph": 162240,
-  "non-planet / hand port": 12512,
+  "non-planet / graph": 162255,
+  "non-planet / hand port": 12497,
   "non-planet / nodraw": 25726,
   "planet / hand port": 3478
  },
  "graph_only_with_palette": {
   "GlassPBR": 674,
-  "MeshDecal": 1635,
+  "MeshDecal": 1636,
   "HardSurface": 9848,
   "LayerBlend_V2": 5985
  },
@@ -125,7 +125,6 @@
    "texture without a file: Primary_Blend (textures/vehicles/manufacturer/anvl/f7x/anvl_tiling_metal_b_damage_diff.dds is not in the game data)": 5,
    "not supported: input without a value: PER_MATERIAL.Wear.Gloss_SSS_Falloff_ShadingModel (the layer material Materials/vehicles/manufacturer/MISC/panels/misc_ship_lf_paint_a_wear_derelict_surface.mtl has no value for it)": 5,
    "not supported: input without a value: PER_MATERIAL.Primary.Padding_TintIdx (the layer material materials/testflat.mtl has no value for it)": 4,
-   "not supported: input without a rule: cbMassiveInstancing.MassiveInstancing[*].matInfo.x": 4,
    "the shader cache has no HardSurfaceZPassPS with the flags of the material (the nearest lacks %INTERIOR_USE_TIME_OF_DAY; it adds nothing)": 4,
    "not supported: input without a value: PER_MATERIAL.Primary.Padding_TintIdx (the layer file materials/squadron42/hardsurface/trims/archon_stn_trim_b_primary.mtl is not in the game data)": 4,
    "not supported: input without a value: PER_MATERIAL.Wear.Padding_TintIdx (the layer file materials/vehicles/manufacturer/anvl/f7x/tiling/anvl_tiling_metal_c_damaged.mtl is not in the game data)": 3,
@@ -644,10 +643,9 @@
    "no binding table for the family MeshDataDebug": 10
   },
   "non-planet MeshDecal": {
-   "texture without a file: StencilMap (the slot is empty)": 260,
+   "texture without a file: StencilMap (the slot is empty)": 261,
    "texture without a file: TintModeTexture (the slot is empty)": 59,
    "texture without a file: HeightTexture (the slot is empty)": 16,
-   "not supported: input without a rule: cbMassiveInstancing.MassiveInstancing[*].matInfo.x": 12,
    "texture without a file: DiffuseTexture (textures/squadron42/pom/gen_pom_dents_01_diff.tif is not in the game data)": 3,
    "texture without a file: DiffuseTexture (textures/squadron42/text_decals/eurostile_font_a_diff.tif is not in the game data)": 2,
    "texture without a file: StencilMap (objects/buildingsets/human/hightech/delta/int/textures/decal/decal_graphic_a_stencil.tif is not in the game data)": 2,
