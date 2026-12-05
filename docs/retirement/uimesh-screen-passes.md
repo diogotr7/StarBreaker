@@ -62,7 +62,9 @@ smoke evidence are on the Paperclip task. This evidence does not approve
 hand-port removal or full game parity.
 
 The LOD0/TEX0 Hornet Tracker package imports and refreshes twice in Blender
-5.3.0 and 5.2.2 LTS: 135 translated materials and five hand ports. Its active
+5.3.0 and 5.2.2 LTS: the distinct used material data-blocks are 140 translated
+and six hand ports on import, then 143 translated and six hand ports after
+each refresh. These inventory counts differ from the builder log. Its active
 HUD is an RTT `UIPlane`; the legacy `DisplayScreen` HUD has no assigned faces
 in this package. The exported legacy graph passes 28 numerical output checks
 on a probe plane in each version, with a finite complete-material render.
