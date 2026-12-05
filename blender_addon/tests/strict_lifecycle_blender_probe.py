@@ -7,7 +7,6 @@ not visual parity with the game. Live package renders are a separate gate.
 from __future__ import annotations
 
 import json
-import math
 import os
 from pathlib import Path
 import sys
@@ -81,6 +80,11 @@ def fixture(root):
             probe.write_png(root / image)
             instance['ui_bindings'] = [{'generated_image_path': image}]
         instances.append(instance)
+    alternate = dict(next(i for i in instances if i['entity_name'] == 'screen'))
+    alternate['entity_name'] = 'screen alternate'
+    alternate['ui_bindings'] = [{'generated_image_path': 'Data/synthetic-screen-alternate.png'}]
+    probe.write_png(root / 'Data/synthetic-screen-alternate.png')
+    instances.append(alternate)
     paint_sidecar = 'Data/paint.materials.json'
     write_json(root / paint_sidecar, json.loads((root / 'Data/ship.materials.json').read_text()))
     scene = root / 'Packages/synthetic/scene.json'
@@ -104,6 +108,9 @@ def main(out):
     out.mkdir(parents=True, exist_ok=True)
     scene_path = fixture(out / 'fixture')
     bpy.ops.wm.read_homefile(app_template='')
+    cube = bpy.data.objects.get('Cube')
+    if cube is not None:
+        bpy.data.objects.remove(cube, do_unlink=True)
     register()
     os.environ['STARBREAKER_STRICT_TRANSLATED'] = '1'
     package = PackageBundle.load(scene_path)
@@ -113,20 +120,28 @@ def main(out):
 
     def check(action):
         mats = materials(root)
-        assert len(mats) == 5, (action, len(mats))
+        assert len(mats) == 6, (action, len(mats))
         assert all(m.get(PROP_MATERIAL_SOURCE) == MATERIAL_BUILT_TRANSLATED for m in mats), action
-        rows.append({'action': action, 'translated_slots': len(mats)})
+        screens = [m for m in mats if m[PROP_SHADER_FAMILY] == 'DisplayScreen']
+        image_paths = {Path(n.image.filepath).name for m in screens
+                       for n in m.node_tree.nodes if n.bl_idname == 'ShaderNodeTexImage'}
+        assert image_paths == {'synthetic-screen.png', 'synthetic-screen-alternate.png'}, image_paths
+        rows.append({'action': action, 'translated_slots': len(mats), 'screen_images': sorted(image_paths)})
 
     check('import')
     for repeat in range(2):
         count = package_ops.refresh_materials_for_package_root(bpy.context, root)
-        assert count == 5, count
+        assert count == 6, count
         check(f'refresh {repeat + 1}')
     package_ops.apply_palette_to_package_root(bpy.context, root, 'synthetic-b')
     check('palette')
     setattr(bpy.context.scene, SCENE_WEAR_STRENGTH_PROP, 0.63)
     package_ops.refresh_materials_for_package_root(bpy.context, root)
     check('wear rebuild')
+    for material in materials(root):
+        values = [n.inputs['Instance Wear'].default_value for n in material.node_tree.nodes
+                  if n.bl_idname == 'ShaderNodeGroup' and n.inputs.get('Instance Wear') is not None]
+        assert values and all(abs(v - 0.63) < 1e-5 for v in values), values
     count = package_ops.apply_paint_to_package_root(bpy.context, root, 'synthetic-b')
     assert count > 0, count
     assert any(obj.get(PROP_MATERIAL_SIDECAR) == 'Data/paint.materials.json'
@@ -150,12 +165,13 @@ def main(out):
     scene.camera = camera
     meshes = [o for o in root.children_recursive if o.type == 'MESH']
     renders = []
-    for obj in meshes:
+    for index, obj in enumerate(meshes):
         for other in meshes:
             other.hide_render = other != obj
         obj.matrix_world.identity()
         family = obj.material_slots[0].material[PROP_SHADER_FAMILY]
-        scene.render.filepath = str(out / (family + '.png'))
+        scene.render.filepath = str(out / (family + f'-{index}.png'))
+        bpy.context.view_layer.update()
         bpy.ops.render.render(write_still=True)
         renders.append({'family': family, 'image': Path(scene.render.filepath).name})
     write_json(out / 'result.json', {'blender': bpy.app.version_string,
