@@ -225,6 +225,9 @@ def main(result_path: str) -> None:
     full["inputs"][2]["entry"] = 1
     del full["outputs"]["emission"]
     cases = [(samples.one_op(op), samples.OP_VALUES, True, ("albedo",), EXACT) for op in samples.OPERANDS]
+    # Compare minimum epsilon is FLT_EPSILON, not an arbitrary tolerance.
+    cases += [(samples.one_op("compare"), {"A": 0.0, "B": b, "C": 0.0}, True, ("albedo",), EXACT)
+              for b in (2.0 ** -23, 2.0 ** -22)]
     cases += [
         (samples.constants(), {}, True, None, EXACT),
         (samples.attributes(), {}, True, None, NEAR),

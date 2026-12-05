@@ -1144,3 +1144,6 @@ fn integer_logic_on_a_mesh_float_is_float_math() {
     let gated = g.select(not_equal, sum, amount);
     run(&g, &Surface { smoothness: Some(gated), ..Surface::default() });
 }
+
+#[path = "tidy/proof.rs"]
+mod proof;

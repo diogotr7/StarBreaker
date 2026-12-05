@@ -92,7 +92,8 @@ fn scalar(kind: OpKind, args: &[f32]) -> Option<f32> {
             let d = base.ln();
             if a > 0.0 && base > 0.0 && d != 0.0 { a.ln() / d } else { 0.0 }
         }
-        (Compare, &[a, b, e]) => flag((a - b).abs() <= e.max(1e-5)),
+        // Cycles svm_math (NODE_MATH_COMPARE) uses FLT_EPSILON.
+        (Compare, &[a, b, e]) => flag(a == b || (a - b).abs() <= e.max(f32::EPSILON)),
         (Madd, &[a, b, c]) => a * b + c,
         (Clamp, &[x, low, high]) => x.max(low).min(high),
         (Mix, &[a, b, t]) => a * (1.0 - t) + b * t,
@@ -449,6 +450,9 @@ mod tests {
             ("log", &[2.0, -1.0], 0.0),
             ("log", &[2.0, 1.0], 0.0),
             ("compare", &[1.0, 1.0, 0.0], 1.0),
+            // Synthetic values: Compare uses FLT_EPSILON, not 1e-5.
+            ("compare", &[0.0, f32::EPSILON as f64, 0.0], 1.0),
+            ("compare", &[0.0, (f32::EPSILON * 2.0) as f64, 0.0], 0.0),
             ("compare", &[1.0, 1.5, 0.1], 0.0),
             ("compare", &[1.0, 1.5, 0.5], 1.0),
             ("madd", &[2.0, 3.0, 4.0], 10.0),

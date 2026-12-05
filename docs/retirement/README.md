@@ -11,6 +11,12 @@ WOR-956 (on `feature/shader-graph` with WOR-951 to WOR-964): non-planet graph
 Recounted after WOR-973 (massive-instance words and the probe of a massive
 instance): non-planet graph 162,255, hand port 12,497 (15 more graphs, none
 lost).
+
+Recounted after WOR-980 (proof of `SmoothStep` trials) against
+`feature/shader-graph` `241921d9c`: non-planet graph 160,474 against
+160,473, hand port 14,278 against 14,279. The one new graph is
+`Nasty_water_2` (GlassPBR); no material lost its graph. The lower total
+against WOR-973 was already on the base.
 WOR-951 gave each texture and layer refusal its reason in brackets (empty
 slot, file not in the game data, no layer, and more; see "Missing data and
 missing rules" in `docs/shader-graph-contract.md`). The counts did not change. `fixtures.tsv` is
