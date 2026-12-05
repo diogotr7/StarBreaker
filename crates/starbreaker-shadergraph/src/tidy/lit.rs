@@ -44,6 +44,10 @@
 //! ([`RoleConstants`]), and the class of a term comes from its coefficient
 //! ([`Roles::diffuse`]).
 //!
+//! A terminal `max(colour, 0)` is an outgoing-radiance range conversion:
+//! the cut takes the material weights before it. Blender's light evaluation
+//! supplies nonnegative radiance. Clamps inside the lighting remain terms.
+//!
 //! No rule here names a game value: the names are in the table.
 
 use std::collections::BTreeMap;
@@ -349,6 +353,20 @@ pub fn cut(
     roles: &Roles,
     colour: [NodeId; 3],
 ) -> Result<LitCut, String> {
+    // A terminal max(radiance, 0) is the output range conversion of the
+    // forward shader (DisplayScreenPS after Reflectance_SingleColourBlend).
+    // Blender's lighting produces nonnegative radiance itself. Extract the
+    // material weights before this conversion, just as split goes through
+    // the terminal half-float upper limit. Internal clamps stay in the model.
+    let colour = colour.map(|n| match &g.node(n).op {
+        Op::Scalar(ScalarOp::Max) => {
+            let args = &g.node(n).args;
+            if g.const_bits(args[0]) == Some(0.0f32.to_bits()) { args[1] }
+            else if g.const_bits(args[1]) == Some(0.0f32.to_bits()) { args[0] }
+            else { n }
+        }
+        _ => n,
+    });
     let lit = cut::lit_mask(g, light);
     let boundary = cut::boundary(g, &lit, witness, &colour);
     let normal = role(g, witness, mesh, &boundary, &roles.normal, &[]).ok_or("no boundary value fits the normal rule")?;

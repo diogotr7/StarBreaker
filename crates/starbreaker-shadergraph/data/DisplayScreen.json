@@ -1,6 +1,92 @@
 {
   "texture_matrices": {"PER_MATERIAL.MatDiffuseTCMatrix": "TexSlot1", "PER_MATERIAL.MatNormalTCMatrix": "TexSlot2", "PER_MATERIAL.MatDecalOverlayTCMatrix": "TexSlot9"},
   "family": "DisplayScreen",
+  "view_textures": {
+    "VolFog_Texture": {
+      "channels": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "assumed": "assumed: no scene fog, as in GlassPBR and UIMesh. VolFog_Apply (VolumetricFog) reads the frame-generated volume as inscatter xyz and outscatter w. The identity is (0, 0, 0, 1); no fog volume exists in the archive. DisplayScreenPS calls the same helper through frag_basic with %_RT_FOG."
+    }
+  },
+  "fallback": {
+    "entry": "DisplayScreenPS",
+    "vertex_entry": "DisplayScreenVS",
+    "blend": "opaque",
+    "runtime_flags": [
+      "%_RT_TILED_SHADING",
+      "%_RT_FOG"
+    ]
+  },
+  "lit": {
+    "light": [
+      "TiledLightsLightBoxesCB",
+      "TiledLightsProjectorMatricesCB",
+      "TiledLightsShadeInfoCB",
+      "TiledLightsShadowDataCB",
+      "TileLightIndices",
+      "ForwardShadowsDataCB",
+      "ShadowPool",
+      "shadowPoolTexture",
+      "shadowRotTexture",
+      "FourierShadowPool",
+      "PlanetTerrainShadowsShadowMap",
+      "SpotTexArray",
+      "DiffuseCubeArray",
+      "SpecCubeArray",
+      "EnvProbeDefault",
+      "GITransparency_DiffuseVolume",
+      "CB_PER_VIEW_COMMON.g_SunLightDir",
+      "CB_PER_VIEW_COMMON.g_SunModeBulbRadius",
+      "CB_PER_VIEW_COMMON.g_AmbientColor",
+      "CB_PER_VIEW_COMMON.g_GITransparencyParams",
+      "ScatteringQueryResults.0[*].attenuatedSunAtP",
+      "ScatteringQueryResults.0[*].irradianceAtP",
+      "RandomRotations"
+    ],
+    "roles": {
+      "normal": [
+        {
+          "with": [
+            "tex:normalTexture"
+          ],
+          "without": [
+            "PER_MATERIAL.MatSpecColor",
+            "PER_MATERIAL.MatDifColor"
+          ]
+        },
+        {
+          "with": [
+            "mesh:normal"
+          ],
+          "without": [
+            "PER_MATERIAL.MatSpecColor",
+            "PER_MATERIAL.MatDifColor"
+          ]
+        }
+      ],
+      "smoothness": [
+        {
+          "with": [
+            "PER_MATERIAL.MatSpecColor.w"
+          ],
+          "without": [
+            "PER_MATERIAL.MatSpecColor.x"
+          ]
+        }
+      ],
+      "reflectance": [
+        {
+          "with": [
+            "PER_MATERIAL.MatSpecColor.x"
+          ]
+        }
+      ]
+    }
+  },
   "gbuffer_entry": "DisplayScreenZPassPS",
   "vertex_entry": "DisplayScreenZPassVS",
   "runtime_flags": [
@@ -524,6 +610,30 @@
     "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.dirtAmountSH": "Instance Dirt"
   },
   "view_constants": {
+  "ScatteringQueryResults.0[*].outscatterPtoV.x": {
+    "value": 1.0,
+    "assumed": "assumed: 1, no attenuation by fog. DisplayScreenPS uses frag_basic and the same scattering query as GlassPBR. The export does not replay the scene atmosphere; this is the existing no-fog view assumption of GlassPBR and UIMesh, not a material parameter."
+  },
+  "ScatteringQueryResults.0[*].inscatterPtoV.x": {
+    "value": 0.0,
+    "assumed": "assumed: 0, no light added by fog. DisplayScreenPS uses frag_basic and the same scattering query as GlassPBR. The export does not replay the scene atmosphere; this is the existing no-fog view assumption of GlassPBR and UIMesh, not a material parameter."
+  },
+  "ScatteringQueryResults.0[*].outscatterPtoV.y": {
+    "value": 1.0,
+    "assumed": "assumed: 1, no attenuation by fog. DisplayScreenPS uses frag_basic and the same scattering query as GlassPBR. The export does not replay the scene atmosphere; this is the existing no-fog view assumption of GlassPBR and UIMesh, not a material parameter."
+  },
+  "ScatteringQueryResults.0[*].inscatterPtoV.y": {
+    "value": 0.0,
+    "assumed": "assumed: 0, no light added by fog. DisplayScreenPS uses frag_basic and the same scattering query as GlassPBR. The export does not replay the scene atmosphere; this is the existing no-fog view assumption of GlassPBR and UIMesh, not a material parameter."
+  },
+  "ScatteringQueryResults.0[*].outscatterPtoV.z": {
+    "value": 1.0,
+    "assumed": "assumed: 1, no attenuation by fog. DisplayScreenPS uses frag_basic and the same scattering query as GlassPBR. The export does not replay the scene atmosphere; this is the existing no-fog view assumption of GlassPBR and UIMesh, not a material parameter."
+  },
+  "ScatteringQueryResults.0[*].inscatterPtoV.z": {
+    "value": 0.0,
+    "assumed": "assumed: 0, no light added by fog. DisplayScreenPS uses frag_basic and the same scattering query as GlassPBR. The export does not replay the scene atmosphere; this is the existing no-fog view assumption of GlassPBR and UIMesh, not a material parameter."
+  },
     "CB_PER_VIEW_COMMON.g_Time.x": {
       "value": 0.25,
       "assumed": "assumed: 0.25, one still frame. DisplayScreenPS steps the interference noise with the time: k = floor(4 * g_Time.x), x = 2 * fract(k / 8) - 1, s = x - x * abs(x), and it divides by a value made from s. At k = 0 and k = 4 (mod 8) s is 0 and the shader divides 0 by 0; the GPU then handles a NaN, which a graph cannot do. 0.25 is the first time with k = 1, where the value is defined. A still render has no time, so the noise stays at this step. Monitor and UIMesh use 0, the first frame; their time terms have no such division."

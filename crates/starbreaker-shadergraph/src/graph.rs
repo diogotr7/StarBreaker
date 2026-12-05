@@ -9,6 +9,9 @@
 //! The size of a texture is an integer [`Op::Leaf`] with the name
 //! `size(<image>).x` (`crate::module::size_name`).
 //! [`Graph::evaluate`] computes roots for concrete [`Inputs`].
+//! [`Graph::import`] composes live nodes from another compiled pass.
+
+mod import;
 
 use std::collections::HashMap;
 

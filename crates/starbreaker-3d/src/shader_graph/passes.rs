@@ -1,0 +1,347 @@
+//! Select and translate a main-view technique, including an alpha-only pass
+//! followed by additive colour. Each module keeps its own vertex bindings,
+//! material probe assumptions and cache identity.
+
+use sha2::{Digest, Sha256};
+use starbreaker_shadergraph::binding::Pass;
+use starbreaker_shadergraph::graph::ScalarOp;
+
+use super::*;
+
+/// The shader modules and combined blend of a selected technique.
+pub(super) struct Selected {
+    pub colour: Arc<select::Compiled>,
+    pub alpha: Option<Arc<select::Compiled>>,
+    pub blend: Option<Blend>,
+    pub vertex_entry: Option<String>,
+    pub hash: String,
+}
+
+/// Pixel inputs and material assumptions for one compiled entry.
+pub(super) struct Pixel {
+    pub compiled: Arc<select::Compiled>,
+    pub mesh: Arc<MeshBinding>,
+    pub assumed: Arc<MeshAssumed>,
+    pub vertex_entry: Option<String>,
+}
+
+/// Keep module-local interpolators apart while preserving the prefix used
+/// by TableBinding to recognise unbound external inputs. Uniforms and image
+/// resources are shared by both modules.
+pub(super) fn alpha_leaf(prefix: &str, leaf: &str) -> String {
+    for prefix in [prefix] {
+        if let Some(rest) = leaf.strip_prefix(prefix) {
+            return format!("{prefix}alpha_pass.{rest}");
+        }
+    }
+    leaf.to_owned()
+}
+
+/// The ordered pair identity includes the composition operation. The one
+/// module path keeps its historical hash. A change to either module changes
+/// the pair identity and the translation and variant cache keys.
+fn identity(colour: &str, alpha: Option<&str>) -> String {
+    match alpha {
+        None => colour.to_owned(),
+        Some(alpha) => {
+            let digest = Sha256::digest(format!("alpha-then-additive-v1\n{alpha}\n{colour}\n"));
+            digest.iter().map(|b| format!("{b:02x}")).collect()
+        }
+    }
+}
+
+impl Shared {
+    fn selected(&self, source: &select::ShaderSource, table: usize, sub: &SubMaterial) -> Result<Selected, String> {
+        let flags = self.flags(source, table, sub);
+        let table = &self.tables[table];
+        let pass = table
+            .pass(&flags, sub.is_additive(), sub.opacity)
+            .ok_or_else(|| format!("the family {} has no pass for the flags of the material", table.family))?;
+        let read = |pass: Pass| {
+            let mut runtime = pass.runtime_flags;
+            runtime.extend(table.alpha_test_flag.iter().filter(|_| sub.alpha_test > 0.0).cloned());
+            let colour = source.spirv(&table.family, &pass.entry, &flags, &runtime)?;
+            let alpha = pass
+                .alpha_entry
+                .as_ref()
+                .map(|entry| source.spirv(&table.family, entry, &flags, &runtime))
+                .transpose()?;
+            let hash = identity(&colour.hash, alpha.as_ref().map(|c| c.hash.as_str()));
+            Ok(Selected {
+                colour,
+                alpha,
+                hash,
+                blend: pass.blend,
+                vertex_entry: pass.vertex_entry.or_else(|| table.vertex_entry.clone()),
+            })
+        };
+        let can_fallback = pass.blend.is_none() || table.gbuffer_entry.is_none();
+        let selected = read(pass);
+        // An absent preferred entry can select its documented main-view
+        // representation. fallback_pass excludes flag-selected techniques;
+        // their failure cannot silently select the default technique.
+        // ShaderSource's missing-entry diagnostic is distinct from read,
+        // flag and table errors; those errors must remain visible.
+        let missing_entry = selected
+            .as_ref()
+            .err()
+            .is_some_and(|why: &String| why.starts_with("the shader cache has no "));
+        if missing_entry
+            && can_fallback
+            && let Some(pass) = table.fallback_pass(&flags, sub.is_additive(), sub.opacity)
+            && let Ok(selected) = read(pass)
+        {
+            return Ok(selected);
+        }
+        selected
+    }
+}
+
+/// Combine the alpha-only pass then the additive colour pass as
+/// C + (1-A)*behind. A discard affects its own pass; the combined fragment
+/// is discarded only if both passes discard it. Lit cut roots keep their
+/// roles and scale only the colour coefficients and emission.
+fn compose(mut colour: Translated, alpha: Translated, prefix: &str) -> Result<Translated, String> {
+    if alpha.lit.is_some() || alpha.roots.len() != 5 {
+        return Err("an alpha-only pass needs four unlit target values and discard".into());
+    }
+    if alpha.roots[..3]
+        .iter()
+        .any(|&n| alpha.graph.const_bits(n) != Some(0.0f32.to_bits()))
+    {
+        return Err("the alpha-only pass writes nonzero colour".into());
+    }
+    let roots = colour
+        .graph
+        .import(&alpha.graph, &alpha.roots, |leaf| alpha_leaf(prefix, leaf));
+    let zero = colour.graph.float(0.0);
+    let alpha = colour.graph.select(roots[4], zero, roots[3]);
+    let discard = *colour.roots.last().ok_or("a colour pass needs a discard root")?;
+    let both = colour.graph.op(ScalarOp::LAnd, &[discard, roots[4]]);
+    let n = colour.roots.len();
+    let opacity = n - 2;
+    let colour_start = if colour.lit.is_some() { 7 } else { 0 };
+    let colour_end = if colour.lit.is_some() { opacity } else { 3 };
+    for root in &mut colour.roots[colour_start..colour_end] {
+        *root = colour.graph.select(discard, zero, *root);
+    }
+    colour.roots[opacity] = alpha;
+    colour.roots[n - 1] = both;
+    Ok(colour)
+}
+
+impl ShaderGraphs {
+    fn pixel(
+        &mut self,
+        table: usize,
+        compiled: Arc<select::Compiled>,
+        vertex_entry: Option<String>,
+    ) -> Result<Pixel, String> {
+        let key = (compiled.hash.clone(), compiled.gl, vertex_entry.clone());
+        let binding = if let Some(known) = self.mesh.get(&key) {
+            known.clone()
+        } else {
+            let start = std::time::Instant::now();
+            let t = &self.shared.tables[table];
+            let binding = self
+                .shared
+                .opened()?
+                .pixel_inputs(
+                    &t.family,
+                    vertex_entry.as_deref(),
+                    t.domain_entry.as_deref(),
+                    &t.vertex_instance,
+                    &compiled,
+                )
+                .map(|(inputs, assumed)| (Arc::new(t.pixel_sources(&inputs)), Arc::new(assumed)));
+            self.vertex_elapsed += start.elapsed();
+            self.mesh.insert(key, binding.clone());
+            binding
+        }?;
+        Ok(Pixel {
+            compiled,
+            mesh: binding.0,
+            assumed: binding.1,
+            vertex_entry,
+        })
+    }
+
+    pub(super) fn prepare(&mut self, table: usize, sub: &SubMaterial) -> Result<Prepared, String> {
+        let selected = self.shared.selected(self.shared.opened()?, table, sub)?;
+        let pixel = self.pixel(table, selected.colour.clone(), selected.vertex_entry.clone())?;
+        let alpha = selected
+            .alpha
+            .as_ref()
+            .map(|c| self.pixel(table, c.clone(), selected.vertex_entry.clone()))
+            .transpose()?;
+        let flags = self.shared.flags(self.shared.opened()?, table, sub);
+        let lit = self.shared.tables[table]
+            .lit
+            .as_ref()
+            .filter(|r| selected.blend.is_some() && r.lights(&flags));
+        let roles = lit.map(|_| format!("{:?} {:?}", pixel.mesh, alpha.as_ref().map(|a| &a.mesh)));
+        let key = (selected.hash.clone(), selected.blend, roles);
+        let translated = self
+            .translated
+            .entry(key)
+            .or_insert_with(|| {
+                Arc::new((|| {
+                    let colour = translate_spirv(
+                        &selected.colour.spirv,
+                        selected.blend,
+                        lit.map(|r| (r, pixel.mesh.as_ref())),
+                    )?;
+                    match &selected.alpha {
+                        Some(alpha) => compose(
+                            colour,
+                            translate_spirv(&alpha.spirv, Some(Blend::Premultiplied), None)?,
+                            &self.shared.tables[table].stage_input_prefix,
+                        ),
+                        None => Ok(colour),
+                    }
+                })())
+            })
+            .clone();
+        Ok(Prepared {
+            table,
+            selected,
+            pixel,
+            alpha,
+            translated,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn both_modules_and_their_order_define_the_identity() {
+        assert_eq!(identity("colour", None), "colour");
+        assert_ne!(identity("colour", Some("alpha")), identity("colour2", Some("alpha")));
+        assert_ne!(identity("colour", Some("alpha")), identity("colour", Some("alpha2")));
+        assert_ne!(identity("colour", Some("alpha")), identity("alpha", Some("colour")));
+    }
+
+    #[test]
+    fn system_builtins_keep_the_view_binding_shared_by_both_passes() {
+        assert_eq!(alpha_leaf("in.var.", "builtin.15.x"), "builtin.15.x");
+        assert_eq!(
+            alpha_leaf("in.var.", "in.var.TEXCOORD0.x"),
+            "in.var.alpha_pass.TEXCOORD0.x"
+        );
+    }
+
+    #[test]
+    fn each_pass_keeps_its_own_discard() {
+        for colour_discard in [false, true] {
+            for alpha_discard in [false, true] {
+                let mut c = Graph::new();
+                let rgb = c.float(0.375); // Synthetic premultiplied test colour.
+                let z = c.float(0.0);
+                let d = c.boolean(colour_discard);
+                let mut a = Graph::new();
+                let az = a.float(0.0);
+                let opacity = a.float(0.625); // Synthetic test opacity.
+                let ad = a.boolean(alpha_discard);
+                let t = compose(
+                    Translated {
+                        graph: c,
+                        roots: vec![rgb, rgb, rgb, z, d],
+                        lit: None,
+                    },
+                    Translated {
+                        graph: a,
+                        roots: vec![az, az, az, opacity, ad],
+                        lit: None,
+                    },
+                    "in.",
+                )
+                .unwrap();
+                assert_eq!(
+                    t.graph.const_bits(t.roots[0]),
+                    Some(if colour_discard { 0.0f32 } else { 0.375 }.to_bits())
+                );
+                assert_eq!(
+                    t.graph.const_bits(t.roots[3]),
+                    Some(if alpha_discard { 0.0f32 } else { 0.625 }.to_bits())
+                );
+                assert_eq!(
+                    t.graph.const_bits(t.roots[4]),
+                    Some(u32::from(colour_discard && alpha_discard))
+                );
+            }
+        }
+    }
+
+    /// A LIVE two-pass shader is checked against two independent interpreter
+    /// executions and the engine blend equations, before material binding.
+    #[test]
+    fn the_compiled_pair_matches_the_two_spirv_passes() {
+        use starbreaker_shadergraph::difftest::RandomInputs;
+        use starbreaker_shadergraph::graph::{Inputs, TexRead};
+        use starbreaker_shadergraph::interp::interpret;
+        let path = std::env::var_os("STARBREAKER_TEST_P4K")
+            .map(std::path::PathBuf::from)
+            .or_else(|| starbreaker_common::discover::find_p4k().ok().map(|p| p.path));
+        let Some(path) = path else { return };
+        let p4k = MappedP4k::open(path).unwrap();
+        let file = load_material_file(&p4k, "Materials/UI/Starmap/Asteroids/ui_sm_asteroids_1.mtl").unwrap();
+        let sub = file.materials.iter().find(|s| s.shader == "UIMesh").unwrap();
+        let mut graphs = ShaderGraphs::open(&p4k, None).unwrap();
+        let table = graphs.shared.table(&sub.shader).unwrap();
+        let p = graphs.prepare(table, sub).unwrap();
+        let alpha = p.selected.alpha.as_ref().expect("General needs an alpha pass");
+        assert_ne!(alpha.hash, p.selected.colour.hash);
+        let alpha = Module::parse(&alpha.spirv).unwrap();
+        let colour = Module::parse(&p.selected.colour.spirv).unwrap();
+        let composed = p.translated.as_ref().as_ref().unwrap();
+        struct Probe(u64);
+        impl Inputs for Probe {
+            fn leaf(&mut self, kind: Kind, name: &str) -> u32 {
+                // Only zero indices/packed words, and synthetic finite float
+                // probes. The alpha module has its own interpolator namespace.
+                if kind != Kind::F {
+                    return 0;
+                }
+                let name = name.replace("in.var.alpha_pass.", "in.var.");
+                let bits = RandomInputs { seed: self.0 }.leaf(kind, &name);
+                (0.25 + 0.5 * f32::from_bits(bits).abs().fract()).to_bits()
+            }
+            fn texture(&mut self, read: &TexRead, coords: &[f32], extra: Option<f32>) -> [f32; 4] {
+                RandomInputs { seed: self.0 }.texture(read, coords, extra)
+            }
+        }
+        let mut compared = 0;
+        for seed in 0..64 {
+            let a = interpret(&alpha, &mut Probe(seed)).unwrap();
+            let c = interpret(&colour, &mut Probe(seed)).unwrap();
+            if a.out_of_range != 0 || c.out_of_range != 0 {
+                continue;
+            }
+            let mut av = Vec::new();
+            let mut cv = Vec::new();
+            a.outputs.values().for_each(|v| v.flatten(&mut av));
+            c.outputs.values().for_each(|v| v.flatten(&mut cv));
+            let got = composed.graph.evaluate(&composed.roots, &mut Probe(seed));
+            let alpha = if a.discarded { 0.0 } else { f32::from_bits(av[3]) };
+            for channel in 0..3 {
+                let colour = if c.discarded { 0.0 } else { f32::from_bits(cv[channel]) };
+                // Synthetic background; no game data value.
+                let behind = 0.3125;
+                let want = colour + (1.0 - alpha) * behind;
+                let actual = f32::from_bits(got[channel]) + (1.0 - f32::from_bits(got[3])) * behind;
+                assert!(
+                    want == actual
+                        || want.is_nan() && actual.is_nan()
+                        || (want - actual).abs() <= 1e-3 * want.abs().max(1.0),
+                    "seed {seed}, channel {channel}: {want} != {actual}"
+                );
+                compared += usize::from(want.is_finite() && actual.is_finite());
+            }
+            assert_eq!(got[4] != 0, a.discarded && c.discarded);
+        }
+        assert!(compared >= 32, "only {compared} finite channels compared");
+    }
+}

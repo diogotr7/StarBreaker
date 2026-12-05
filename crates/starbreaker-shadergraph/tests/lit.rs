@@ -494,3 +494,16 @@ fn the_glass_surface_of_a_one_src_alpha_blend() {
     let v = values(&g, &[s.transmission.unwrap()[0], a], 17);
     assert!((v[0] - v[1]).abs() < 1e-6, "{v:?}");
 }
+
+/// DisplayScreen clamps outgoing radiance to zero after frag_basic. The
+/// storage clamp must not turn diffuse + specular + emission into one
+/// specular term with coefficient one.
+#[test]
+fn a_terminal_zero_radiance_clamp_keeps_the_light_coefficients_and_emission() {
+    let mut x = glass(|_, _, r| r);
+    let plain = cut(&mut x.g, &light(), &x.witness, &BTreeMap::new(), &roles(), [x.colour; 3]).unwrap();
+    let zero = x.g.float(0.0);
+    let clamped = x.g.op(ScalarOp::Max, &[x.colour, zero]);
+    let after = cut(&mut x.g, &light(), &x.witness, &BTreeMap::new(), &roles(), [clamped; 3]).unwrap();
+    assert_eq!(after, plain);
+}

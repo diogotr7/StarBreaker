@@ -61,6 +61,9 @@ prefer a one-liner or a compact code block over prose.
   in both the importer cache and the saved material reuse path. A matching variant key
   alone does not make a material current (WOR-1005).
 
+- LIVE smoke targets must match shader family and material identity as well as name.
+  A HUD name substring can select an RTT UIPlane while a legacy DisplayScreen record has no faces.
+
 ## Target Blender
 
 - **Latest LTS** and **latest release**. Record the versions used for each release check.

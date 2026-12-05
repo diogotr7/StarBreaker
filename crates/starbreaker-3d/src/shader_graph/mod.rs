@@ -22,7 +22,8 @@
 //!
 //! Parts: `select` (the shader cache: which compiled shader a material
 //! selects, what its inputs are from the vertex shaders, and the parameter
-//! defaults), `values` (the values of a
+//! defaults), `passes` (selected techniques, per-module vertex bindings and
+//! composition of alpha and colour), `values` (the values of a
 //! material), `textures` (which image each texture reads), `record` (the
 //! values in the sidecar, the index, the report). The translation itself is
 //! in the crate `starbreaker-shadergraph`.
@@ -31,6 +32,7 @@ pub(crate) mod record;
 pub(crate) mod select;
 pub(crate) mod textures;
 pub(crate) mod values;
+mod passes;
 mod texmod;
 pub use texmod::texture_matrix;
 
@@ -67,6 +69,7 @@ use crate::decomposed::OutputFiles;
 use crate::mtl::{MtlFile, ShaderFamily, SubMaterial, TextureSlotBinding};
 use crate::pipeline::{P4kSiblingReader, datacore_path_to_p4k};
 use record::{GraphStats, Index, IndexEntry, Report, WITHOUT_PARALLAX, graph_files, input_values, request_hash};
+use passes::{Pixel, Selected};
 use values::with_parameter;
 use textures::{DdsInfo, MaterialTextures, material_textures, volume_atlas};
 
@@ -116,7 +119,7 @@ struct Translated {
 /// The variant of one material, and what it was made from.
 pub struct MaterialVariant {
     pub variant: Variant,
-    /// SHA-256 of the SPIR-V, in hex.
+    /// SHA-256 of one SPIR-V module, or the ordered pair identity in hex.
     pub spirv_hash: String,
     pub family: String,
 }
@@ -155,10 +158,9 @@ struct Shared {
 /// What the work on one material that is not in the index starts from.
 struct Prepared {
     table: usize,
-    compiled: Arc<select::Compiled>,
-    blend: Option<Blend>,
-    mesh: Arc<MeshBinding>,
-    assumed: Arc<MeshAssumed>,
+    selected: Selected,
+    pixel: Pixel,
+    alpha: Option<Pixel>,
     translated: Arc<Result<Translated, String>>,
 }
 
@@ -172,15 +174,15 @@ pub struct ShaderGraphs {
     /// for all its materials (versions, table, shader cache files).
     contexts: Vec<String>,
     /// The binding of each compiled pixel shader, by the hash of its SPIR-V
-    /// and the generation flags of the material. One pixel shader can have
+    /// and the generation flags and vertex entry of the material. One pixel shader can have
     /// more than one vertex shader: a flag that only the vertex shader uses
     /// is not in the key of the pixel shader.
-    mesh: HashMap<(String, u64), Result<(Arc<MeshBinding>, Arc<MeshAssumed>), String>>,
+    mesh: HashMap<(String, u64, Option<String>), Result<(Arc<MeshBinding>, Arc<MeshAssumed>), String>>,
     /// Each compiled shader translated, by the hash of its SPIR-V, the blend
     /// of its pass (the blend decides which targets are roots) and, for a lit
     /// pass, its pixel inputs (the role rules name mesh attributes): the
-    /// mesh binding's key (shader hash and material generation flags).
-    translated: HashMap<(String, Option<Blend>, Option<(String, u64)>), Arc<Result<Translated, String>>>,
+    /// actual pixel bindings of both modules (for the mesh role signatures).
+    translated: HashMap<(String, Option<Blend>, Option<String>), Arc<Result<Translated, String>>>,
     index: Index,
     report: Report,
     /// The number of worker threads (the export's `threads`: 0 for all
@@ -376,38 +378,6 @@ impl Shared {
         values::material_values_with_flags(sub, &flags, source, has_palette)
     }
 
-    /// The compiled pixel shader of the pass of `sub`, and the blend of that
-    /// pass (`None` for a G-buffer pass).
-    fn spirv(
-        &self,
-        source: &select::ShaderSource,
-        table: usize,
-        sub: &SubMaterial,
-    ) -> Result<(Arc<select::Compiled>, Option<Blend>), String> {
-        let flags = self.flags(source, table, sub);
-        let table = &self.tables[table];
-        let pass = table
-            .pass(&flags, sub.is_additive(), sub.opacity)
-            .ok_or_else(|| format!("the family {} has no pass for the flags of the material", table.family))?;
-        let alpha_test = table.alpha_test_flag.iter().filter(|_| sub.alpha_test > 0.0).cloned();
-        let mut runtime = pass.runtime_flags;
-        runtime.extend(alpha_test.clone());
-        let compiled = source.spirv(&table.family, &pass.entry, &flags, &runtime);
-        // The cache holds only the shaders that the game used. With no
-        // G-buffer shader for the flags but the transparent pass shader for
-        // them, the game draws the material only in the transparent pass.
-        if let (Err(_), None) = (&compiled, pass.blend)
-            && let Some(forward) = table.transparent_pass(&flags, sub.is_additive(), sub.opacity)
-        {
-            let mut runtime = forward.runtime_flags;
-            runtime.extend(alpha_test);
-            if let Ok(compiled) = source.spirv(&table.family, &forward.entry, &flags, &runtime) {
-                return Ok((compiled, forward.blend));
-            }
-        }
-        Ok((compiled?, pass.blend))
-    }
-
     /// The variant of `sub`, and the binding of its pixel inputs
     /// ([`Shared::material_mesh`]).
     fn specialized(
@@ -424,7 +394,12 @@ impl Shared {
         let mut values = self.values(source, table, sub, has_palette);
         values.constant_textures = constant_textures;
         values.texture_sizes = texture_sizes;
-        let (mesh, failures) = self.material_mesh(source, table, prepared, &values);
+        let (mut mesh, mut failures) = self.material_mesh(source, table, &prepared.pixel, &values);
+        if let Some(alpha) = &prepared.alpha {
+            let (extra_mesh, extra_failures) = self.material_mesh(source, table, alpha, &values);
+            mesh.extend(extra_mesh.into_iter().map(|(k, v)| (passes::alpha_leaf(&self.tables[table].stage_input_prefix, &k), v)));
+            failures.extend(extra_failures.into_iter().map(|(k, v)| (passes::alpha_leaf(&self.tables[table].stage_input_prefix, &k), v)));
+        }
         values.mesh = mesh;
         let binding = TableBinding::new(&self.tables[table], &values);
         let variant = specialize(&translated.graph, &translated.roots, &binding).map_err(|e| e.to_string())?;
@@ -443,7 +418,7 @@ impl Shared {
     }
 
     /// The binding of the pixel inputs for the material `values` (WOR-975):
-    /// that of the pixel shader (`prepared.mesh`), except for an input whose
+    /// that of the pixel shader (`pixel.mesh`), except for an input whose
     /// name assumes a uniform value that the material does not have
     /// ([`TableBinding::assumption_failures`]). The vertex shaders are probed
     /// again with the material's own values, and such an input gets what they
@@ -453,19 +428,19 @@ impl Shared {
         &self,
         source: &select::ShaderSource,
         table: usize,
-        prepared: &Prepared,
+        pixel: &Pixel,
         values: &MaterialValues,
     ) -> (MeshBinding, BTreeMap<String, String>) {
-        let mut mesh = prepared.mesh.as_ref().clone();
+        let mut mesh = pixel.mesh.as_ref().clone();
         let t = &self.tables[table];
         let binding = TableBinding::new(t, values);
-        let mut failures = binding.assumption_failures(&prepared.assumed);
+        let mut failures = binding.assumption_failures(&pixel.assumed);
         if failures.is_empty() {
             return (mesh, failures);
         }
         let uniform = |kind: Kind, leaf: &str| binding.value(kind, leaf);
-        let (entry, domain) = (t.vertex_entry.as_deref(), t.domain_entry.as_deref());
-        let again = source.pixel_inputs_with(&t.family, entry, domain, &t.vertex_instance, &prepared.compiled, &uniform);
+        let (entry, domain) = (pixel.vertex_entry.as_deref(), t.domain_entry.as_deref());
+        let again = source.pixel_inputs_with(&t.family, entry, domain, &t.vertex_instance, &pixel.compiled, &uniform);
         let (inputs, sources) = match again {
             Ok(inputs) => {
                 let sources = t.pixel_sources(&inputs);
@@ -485,7 +460,7 @@ impl Shared {
             // An input is one leaf, or two for a mesh value times uniforms
             // (`Table::mesh_sources`).
             let keys = [leaf.clone(), format!("{leaf}*mesh"), format!("{leaf}*uniforms")];
-            let unavailable = prepared.assumed.get(leaf).is_some_and(|assumptions| assumptions.iter().any(|a| {
+            let unavailable = pixel.assumed.get(leaf).is_some_and(|assumptions| assumptions.iter().any(|a| {
                 t.material_attributes.contains_key(&a.leaf) && binding.value(a.kind, &a.leaf).is_none()
             }));
             let mut found = false;
@@ -636,7 +611,12 @@ impl Shared {
                 Err(reason) => no_flat = Some(reason),
             }
         }
-        let missing_runtime = prepared.compiled.missing_runtime.clone();
+        let mut missing_runtime = prepared.selected.colour.missing_runtime.clone();
+        if let Some(alpha) = &prepared.selected.alpha {
+            missing_runtime.extend(alpha.missing_runtime.iter().cloned());
+            missing_runtime.sort();
+            missing_runtime.dedup();
+        }
         Ok((IndexEntry::Graph { graph, assumed, no_flat, missing_runtime }, new))
     }
 
@@ -652,8 +632,9 @@ impl Shared {
         record: &serde_json::Value,
         prepared: &Prepared,
     ) -> Result<(serde_json::Value, Vec<String>, Option<NewGraph>), String> {
-        let Prepared { table, compiled, blend, translated, .. } = prepared;
-        let (table, blend) = (*table, *blend);
+        let Prepared { table, selected, translated, .. } = prepared;
+        let (table, blend) = (*table, selected.blend);
+        let compiled = &selected.colour;
         let mut textures = material_textures(&self.tables[table], record, &mut |source| self.format(p4k, source));
         // The record is for all objects that use the material file. An object
         // with no palette is the add-on's case: it has no value for the
@@ -764,7 +745,7 @@ impl Shared {
         let sources =
             Sources { live: &variant.live, mesh: &mesh, view_prefixes: &table.view_prefixes, textures: &textures.inputs };
         let inputs = bindings(&graph, &roots, &sources).map_err(|e| e.to_string())?;
-        let spirv_hash = compiled.hash.as_str();
+        let spirv_hash = selected.hash.as_str();
         let context =
             format!("{spirv_hash} {TRANSLATOR_VERSION} {lighting_type:?} {blend:?} {mesh:?} {:?} {table:?}", textures.inputs);
         let variant_key = variant.key(&context);
@@ -960,59 +941,16 @@ impl ShaderGraphs {
         })
     }
 
-    /// What the inputs of the compiled pixel shader are, from the vertex
-    /// shaders. A pixel shader whose vertex shaders do not agree has none.
-    fn mesh_binding(
-        &mut self,
-        table: usize,
-        compiled: &select::Compiled,
-    ) -> Result<(Arc<MeshBinding>, Arc<MeshAssumed>), String> {
-        let key = (compiled.hash.clone(), compiled.gl);
-        if let Some(known) = self.mesh.get(&key) {
-            return known.clone();
-        }
-        let start = std::time::Instant::now();
-        let table = &self.shared.tables[table];
-        let binding = self
-            .shared
-            .opened()?
-            .pixel_inputs(
-                &table.family,
-                table.vertex_entry.as_deref(),
-                table.domain_entry.as_deref(),
-                &table.vertex_instance,
-                compiled,
-            )
-            .map(|(inputs, assumed)| (Arc::new(table.pixel_sources(&inputs)), Arc::new(assumed)));
-        self.vertex_elapsed += start.elapsed();
-        self.mesh.insert(key, binding.clone());
-        binding
-    }
-
-    /// The compiled shader of `sub`, its binding and its translation: all
-    /// that the work on the material needs from the shader cache, which must
-    /// be open.
-    fn prepare(&mut self, table: usize, sub: &SubMaterial) -> Result<Prepared, String> {
-        let (compiled, blend) = self.shared.spirv(self.shared.opened()?, table, sub)?;
-        let (mesh, assumed) = self.mesh_binding(table, &compiled)?;
-        let flags = self.shared.flags(self.shared.opened()?, table, sub);
-        // A family with a G-buffer pass and a transparent pass lights only
-        // in the transparent pass (a forward blend).
-        let lit = self.shared.tables[table].lit.as_ref().filter(|rule| blend.is_some() && rule.lights(&flags));
-        let translated = self
-            .translated
-            .entry((compiled.hash.clone(), blend, lit.map(|_| (compiled.hash.clone(), compiled.gl))))
-            .or_insert_with(|| Arc::new(translate_spirv(&compiled.spirv, blend, lit.map(|rule| (rule, mesh.as_ref())))))
-            .clone();
-        Ok(Prepared { table, compiled, blend, mesh, assumed, translated })
-    }
-
-    /// The binding of the pixel shader that `sub` selects, with the SHA-256
-    /// of that shader's SPIR-V in hex (for the survey example).
+    /// The binding of the selected technique, keyed by both compiled hashes
+    /// for a two-pass technique (for the survey example).
     pub fn material_mesh_binding(&mut self, sub: &SubMaterial) -> Result<(String, Arc<MeshBinding>), String> {
         let table = self.shared.table(&sub.shader)?;
-        let (compiled, _) = self.shared.spirv(self.shared.opened()?, table, sub)?;
-        Ok((compiled.hash.clone(), self.mesh_binding(table, &compiled)?.0))
+        let p = self.prepare(table, sub)?;
+        let mut mesh = p.pixel.mesh.as_ref().clone();
+        if let Some(alpha) = &p.alpha {
+            mesh.extend(alpha.mesh.iter().map(|(k, v)| (passes::alpha_leaf(&self.shared.tables[table].stage_input_prefix, k), v.clone())));
+        }
+        Ok((p.selected.hash.clone(), Arc::new(mesh)))
     }
 
     /// The variant of `sub`, or the reason why it has none.
@@ -1032,7 +970,7 @@ impl ShaderGraphs {
         let source = self.shared.opened()?;
         let (variant, _) =
             self.shared.specialized(source, table, sub, &p, has_palette, constant_textures, texture_sizes)?;
-        Ok(MaterialVariant { variant, spirv_hash: p.compiled.hash.clone(), family: sub.shader.clone() })
+        Ok(MaterialVariant { variant, spirv_hash: p.selected.hash.clone(), family: sub.shader.clone() })
     }
 
     /// The size of level 0 of the file of each texture of the material
