@@ -138,7 +138,7 @@ impl Walker<'_> {
                 }
                 "#define" if active(&stack) => {
                     self.scan(&std::mem::take(&mut code), stem);
-                    let (name, value) = rest.split_once(char::is_whitespace).unwrap_or((rest, "1"));
+                    let (name, value) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
                     self.defines.insert(name.to_owned(), value.trim().to_owned());
                     if let Some(flag) = name.strip_prefix('%') {
                         self.flags.insert(flag.to_owned());

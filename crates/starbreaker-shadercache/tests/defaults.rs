@@ -112,6 +112,12 @@ fn defaults_expand_object_macros_at_the_declaration() {
     assert!(!d.contains_key("Cycle"));
 }
 
+#[test]
+fn an_empty_object_macro_does_not_invent_a_numeric_default() {
+    let src = sources(&[("Fam", "#define EMPTY\nint NoValue <string UIName = \" synthetic \";>= EMPTY;\n")]);
+    assert!(!param_defaults("Fam", &src, &flags(&[])).unwrap().contains_key("NoValue"));
+}
+
 /// Real data (ignored; needs Data.p4k): with the Gladius `primary_hardsurface`
 /// flags, every reflected PER_MATERIAL member of its G-buffer permutation
 /// has a default, except the engine-filled and layer-definition members.
