@@ -6,8 +6,9 @@
 //! [`ParamDefaults`]), and for each layer the sources `layer.<attribute>`,
 //! `material.<attribute>` and `param.<public parameter>`; the tiling of each
 //! texture slot and the static texture coordinate matrices of individual slots. A value that no
-//! file and no shader default has is left out. Nothing is invented: the
-//! variant is then not translated, and the report names the input;
+//! file and no shader default has is left out. Malformed authored tiling
+//! keeps an empty attribute vector so it cannot use an absent-slot default.
+//! Nothing is invented: the variant is then not translated, and the report names the input;
 //! [`layer_reason`] says why a layer gives no value.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -51,6 +52,8 @@ fn with_defaults(
 }
 
 fn attributes(prefix: &str, attributes: &[AuthoredAttribute], out: &mut BTreeMap<String, Vec<f32>>) {
+    // TODO(WOR-1035): preserve malformed numeric attributes as unavailable,
+    // so material-attribute defaults cannot mistake them for absence.
     for a in attributes {
         if let Some(v) = numbers(&a.value) {
             out.insert(format!("{prefix}.{}", a.name), v);
@@ -63,14 +66,18 @@ fn attributes(prefix: &str, attributes: &[AuthoredAttribute], out: &mut BTreeMap
 /// not set it. The engine gives a shader the tiling of a slot as a material
 /// value (`DetailTiling`, `PM_DetailTiling` in the shader include
 /// `FXConstantDefs`, is the tiling of the detail slot).
-// TODO(WOR-987): the legacy DetailTiling path still defaults malformed
-// authored tiling to one. It needs a separate parsing regression and fix.
-fn tiling(texture: &AuthoredTexture) -> [f32; 2] {
+/// Authored tiling must be a finite scalar. An invalid axis leaves the
+/// slot's tiling unavailable, rather than substituting the engine default.
+fn tiling(texture: &AuthoredTexture) -> Option<[f32; 2]> {
     let modifier = texture.child_blocks.iter().find(|b| b.tag == "TexMod");
-    ["TileU", "TileV"].map(|name| {
+    let axis = |name| {
         let value = modifier.and_then(|m| m.attributes.iter().find(|a| a.name == name));
-        value.and_then(|a| numbers(&a.value)).and_then(|v| v.first().copied()).unwrap_or(1.0)
-    })
+        match value {
+            None => Some(1.0),
+            Some(a) => a.value.trim().parse::<f32>().ok().filter(|v| v.is_finite()),
+        }
+    };
+    Some([axis("TileU")?, axis("TileV")?])
 }
 
 /// The values of `sub`. `has_palette`: the object has a tint palette.
@@ -108,7 +115,11 @@ pub(crate) fn material_values_with_flags(
     let mut attributes: BTreeMap<String, Vec<f32>> =
         own.into_iter().map(|(name, v)| (name.trim_start_matches('.').to_owned(), v)).collect();
     for texture in &sub.authored_textures {
-        attributes.insert(format!("{}.Tiling", texture.slot), tiling(texture).to_vec());
+        let value = match tiling(texture) {
+            Some(value) => value.to_vec(),
+            None => Vec::new(),
+        };
+        attributes.insert(format!("{}.Tiling", texture.slot), value);
     }
     // These are the slots of the engine's three PER_MATERIAL TC matrices.
     for slot in ["TexSlot1", "TexSlot2", "TexSlot9"] {

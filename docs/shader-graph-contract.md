@@ -823,8 +823,17 @@ has no other writer. `source.translator_version` is `tidy-18`.
   modifier with no static value on at least one slot. The two categories
   can overlap across slots. No material file was unreadable. These count
   material-file definitions, not placed instances or shader permutations.
-  TODO: the older `DetailTiling` path still defaults malformed authored
-  tiling to one; it needs its own parsing regression and correction.
+  Authored `TileU`/`TileV` must be finite scalars. Invalid detail tiling
+  keeps an empty attribute vector, distinct from a missing texture slot;
+  an absent-attribute binding default cannot replace an empty or short
+  authored vector. Consumers of `DetailTiling` (declared with semantic
+  `PM_DetailTiling` in `FXConstantDefs`) then refuse translation with `input without a value`
+  and the leaf name. A missing `TexMod` or missing tiling axis retains the
+  engine's default of one. `VARIANT_VERSION` is 6 to invalidate old results.
+  `shader_detail_tiling <Data.p4k>` audits every material file and reports
+  malformed authored rows and parse gaps (WOR-1033).
+  LIVE audit on 5 Dec 2026: 26,335 material files, 203,956 submaterials,
+  and 53,472 authored tiling scalars; no malformed rows or parse errors.
 - **Edge of a stencil shape.** The `HardSurface` shader makes the edge of a
   stencil shape one pixel wide with a screen derivative, or with no width
   when the view value `g_SubpixelInfo.z` is above 1. A graph has no node for

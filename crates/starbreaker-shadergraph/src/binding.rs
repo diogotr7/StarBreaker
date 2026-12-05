@@ -292,6 +292,8 @@ pub struct AttributeRule {
     pub controlled_with: Option<String>,
     /// The value for a material file that does not have the attribute. No
     /// value: such a material has no graph, and the report names the leaf.
+    /// A present attribute without the requested component is invalid and
+    /// cannot use this absent default.
     #[serde(default)]
     pub absent: Option<AbsentAttribute>,
 }
@@ -1053,7 +1055,8 @@ pub struct MaterialValues {
     pub params: BTreeMap<String, Vec<f32>>,
     /// Layer name (as in the shader's material block) to its sources.
     pub layers: BTreeMap<String, LayerValues>,
-    /// Attributes of the material itself that are numbers.
+    /// Attributes of the material itself that are numbers. An empty vector
+    /// marks an authored value that is unavailable, rather than absent.
     pub attributes: BTreeMap<String, Vec<f32>>,
     /// True if the object has a tint palette.
     pub has_palette: bool,
@@ -1275,6 +1278,8 @@ impl<'a> TableBinding<'a> {
             return source(&self.material.params, param);
         }
         if let Some(attribute) = name.strip_prefix("material.") {
+            // TODO(WOR-1035): distinguish absent from invalid authored values
+            // for packed material words, as material_attributes does below.
             return Some(source(&self.material.attributes, attribute).unwrap_or(0.0));
         }
         let virtual_input = name.strip_prefix("virtual.")?;
@@ -1438,7 +1443,14 @@ impl Binding for TableBinding<'_> {
             });
         }
         if let Some(rule) = self.table.material_attributes.get(leaf) {
-            let v = source(&self.material.attributes, &rule.attribute).or(rule.absent.as_ref().map(|a| a.value))?;
+            let attributes = &self.material.attributes;
+            let authored = attributes.contains_key(&rule.attribute)
+                || rule.attribute.rsplit_once('.').is_some_and(|(base, _)| attributes.contains_key(base));
+            let v = if authored {
+                source(attributes, &rule.attribute)?
+            } else {
+                rule.absent.as_ref()?.value
+            };
             let v = match rule.encode {
                 AttributeEncode::Plain => v,
                 AttributeEncode::LinearGlow => 400.0 * v * v,
