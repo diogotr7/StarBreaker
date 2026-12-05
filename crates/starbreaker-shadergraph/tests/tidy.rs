@@ -1101,6 +1101,10 @@ fn a_base_2_logarithm_is_a_logarithm_node() {
 fn integer_logic_on_a_mesh_float_is_float_math() {
     let mut g = Graph::new();
     let [u, v, amount] = floats(&mut g, ["uv.x", "uv.y", "amount"]);
+    // Synthetic shader bounds: a mesh UV alone has no guaranteed interval.
+    let (lo, hi) = (g.float(0.0), g.float(1.0));
+    let u = g.op(S::Clamp, &[u, lo, hi]);
+    let v = g.op(S::Clamp, &[v, lo, hi]);
     let [eight, four] = [g.float(8.0), g.float(4.0)];
     let wide = g.op(S::Mul, &[u, eight]);
     let wide = g.op(S::Sub, &[wide, four]);
@@ -1124,10 +1128,13 @@ fn integer_logic_on_a_mesh_float_is_float_math() {
     let slope = g.op(S::Sub, &[slope, four]);
     let truncated = g.op(S::F2S, &[slope]);
     let not_equal = g.op(S::INe, &[truncated, zero]);
-    let back = g.op(S::S2F, &[entry]);
     // An unsigned index times a float, back to an unsigned integer.
     let index = g.op(S::U2F, &[entry]);
     let scaled = g.op(S::Mul, &[index, v]);
+    // Synthetic shader bound for the unsigned path. Bounds deliberately
+    // do not infer correlations between the preceding signed selectors.
+    let limit = g.float(16.0);
+    let scaled = g.op(S::Clamp, &[scaled, lo, limit]);
     let unsigned = g.op(S::F2U, &[scaled]);
     let back = g.op(S::IAdd, &[unsigned, entry]);
     let back = g.op(S::S2F, &[back]);
