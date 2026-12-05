@@ -233,7 +233,7 @@ class MaterialsMixin:
                 identity_cache[identity_key] = cache_key
         cached = self.material_cache.get(cache_key)
         if cached is not None:
-            if _material_datablock_is_valid(cached):
+            if _material_datablock_is_valid(cached) and not self._material_source_is_stale(cached, submaterial, palette):
                 return cached
             self.material_cache.pop(cache_key, None)
             self.material_identity_index.pop(cache_key, None)

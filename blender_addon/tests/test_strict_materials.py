@@ -48,7 +48,7 @@ from starbreaker_addon.runtime.importer.strict_materials import LegacyBuilderErr
 
 class StrictLifecycleTests(base.TranslatedCase):
     def importer(self):
-        class Importer(base.Importer, BuildersMixin):
+        class Importer(base.Importer, BuildersMixin, base.MaterialsMixin):
             def _palette_scope(self, palette=None):
                 return 'synthetic scope'
 
@@ -96,6 +96,24 @@ class StrictLifecycleTests(base.TranslatedCase):
         self.assertEqual(material[PROP_MATERIAL_IDENTITY], 'synthetic identity')
         self.assertEqual(material[PROP_MATERIAL_SOURCE], MATERIAL_BUILT_TRANSLATED)
         self.assertFalse(material.use_backface_culling)
+
+    def test_strict_mode_does_not_reuse_an_importer_cached_hand_port(self):
+        from starbreaker_addon.manifest import MaterialSidecar, SubmaterialRecord
+        from starbreaker_addon.runtime.constants import PROP_MATERIAL_SOURCE, MATERIAL_BUILT_HAND_PORT
+        importer = self.importer()
+        record = SubmaterialRecord.from_value({'index': 0, 'submaterial_name': 'surface',
+            'shader_family': 'Synthetic', 'activation_state': 'active'})
+        sidecar = MaterialSidecar.from_value({'source_material_path': 'Data/synthetic.mtl'})
+        material = fake_nodes.Material('synthetic cached hand port')
+        material[PROP_MATERIAL_SOURCE] = MATERIAL_BUILT_HAND_PORT
+        importer.material_identity_cache = {('', 0, 'synthetic scope', ''): 'synthetic identity'}
+        importer.material_cache = {'synthetic identity': material}
+        importer.material_identity_index = {}
+        importer._reusable_material = lambda *args: material
+        importer._local_editable_material = lambda *args: (material, False)
+        with mock.patch.dict(os.environ, STARBREAKER_STRICT_TRANSLATED='1'):
+            with self.assertRaises(LegacyBuilderError):
+                importer.material_for_submaterial('', sidecar, record, None)
 
     def test_normal_mode_keeps_the_original_builder_result(self):
         @legacy_builder
