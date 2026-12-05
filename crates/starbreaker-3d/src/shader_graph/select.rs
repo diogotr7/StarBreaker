@@ -24,7 +24,7 @@ use starbreaker_shadercache::{
 use starbreaker_p4k::MappedP4k;
 use starbreaker_shadergraph::Module;
 use starbreaker_shadergraph::domain::classify_tessellated;
-use starbreaker_shadergraph::vertex::{Component, VertexLayout, bind, classify};
+use starbreaker_shadergraph::vertex::{Component, NO_VERTEX_SHADER, VertexLayout, bind, classify};
 
 use super::values::ParamDefaults;
 
@@ -41,7 +41,7 @@ use super::values::ParamDefaults;
 /// (`starbreaker_shadercache::defaults`, and the decoder `hlsl::render`
 /// that gives it the source text) gets a new number, so that old index
 /// entries are not used again.
-pub(crate) const SELECT_VERSION: u32 = 5;
+pub(crate) const SELECT_VERSION: u32 = 6;
 
 /// The pixel shader of `entry` whose generation flags are nearest to `want`:
 /// fewest wanted flags missing, then fewest flags that are not wanted. Then
@@ -295,6 +295,41 @@ pub(crate) fn same_runtime_flags(vertex: u64, vertex_known: u64, pixel: u64, pix
     (vertex ^ pixel) & vertex_known & pixel_known == 0
 }
 
+/// [`ShaderSource::twin_runtime_flags`] on the pixel shaders of one entry
+/// point by (generation flags, runtime flags). `own`: the pixel shader with
+/// the generation flags `key` and the runtime flags `rt`; `is_own` compares
+/// a shader with it, `same` two shaders.
+pub(crate) fn twin_flags<T>(
+    programs: &BTreeMap<(u64, u64), T>,
+    key: u64,
+    rt: u64,
+    mut is_own: impl FnMut(&T) -> Result<bool, String>,
+    mut same: impl FnMut(&T, &T) -> Result<bool, String>,
+) -> Result<Vec<u64>, String> {
+    let others: BTreeSet<u64> = programs.keys().map(|&(_, r)| r).filter(|&r| r != rt).collect();
+    let mut twins = Vec::new();
+    'other: for other in others {
+        if let Some(shader) = programs.get(&(key, other)) {
+            if is_own(shader)? {
+                twins.push(other);
+            }
+            continue;
+        }
+        let mut witnesses = 0;
+        for (&(gl, r), shader) in programs {
+            let Some(own) = programs.get(&(gl, rt)).filter(|_| r == other) else { continue };
+            if !same(shader, own)? {
+                continue 'other;
+            }
+            witnesses += 1;
+        }
+        if witnesses > 0 {
+            twins.push(other);
+        }
+    }
+    Ok(twins)
+}
+
 /// One compiled shader.
 pub(crate) struct Compiled {
     pub spirv: Vec<u8>,
@@ -307,6 +342,10 @@ pub(crate) struct Compiled {
     pub gl: u64,
     /// The runtime flags of the cache entry.
     pub rt: u64,
+    /// The cache entry: its entry point and generation flags (the cache key,
+    /// [`cache_key_flags`]). [`ShaderSource::pixel_inputs`] finds its twins.
+    pub entry: String,
+    pub key: u64,
     /// The wanted runtime flags that the cache entry does not have. Its
     /// graph then lacks what the flag gives (for example the emission).
     pub missing_runtime: Vec<String>,
@@ -425,7 +464,15 @@ impl ShaderSource {
             let spirv = self.pak.read_spirv(perm).map_err(|e| format!("{}: {e}", perm.path))?;
             let hash = Sha256::digest(&spirv).iter().map(|b| format!("{b:02x}")).collect();
             let rt = perm.masks.rt.unwrap_or(0);
-            Ok(Arc::new(Compiled { spirv, hash, gl: want, rt, missing_runtime: missing_flags(runtime_flags, runtime, rt) }))
+            Ok(Arc::new(Compiled {
+                spirv,
+                hash,
+                gl: want,
+                rt,
+                entry: entry.to_owned(),
+                key,
+                missing_runtime: missing_flags(runtime_flags, runtime, rt),
+            }))
         };
         let result = read();
         self.compiled.lock().unwrap().insert(key, result.clone());
@@ -509,6 +556,15 @@ impl ShaderSource {
     /// ([`classify_tessellated`]). The runtime flag of the tessellation keeps
     /// the two passes apart: each domain shader has it, so a pixel shader
     /// without it has no domain shader.
+    ///
+    /// The runtime flags of the vertex shaders are those of the pixel shader,
+    /// or, when no vertex shader has them, those of a twin
+    /// ([`ShaderSource::twin_runtime_flags`]). The cache names a pixel shader
+    /// with each runtime flag of the draw, also one that its code does not
+    /// test: `HumanSkin_V2` has one pixel program for `%_RT_SKELETON_SSD` and
+    /// for `%_RT_SKINNING_COMPUTE`. The vertex shader of the first reads the
+    /// bones, which the probe cannot; that of the second reads the
+    /// compute-skinned vertex (`vertex.rs`).
     pub(crate) fn pixel_inputs(
         &self,
         family: &str,
@@ -517,9 +573,52 @@ impl ShaderSource {
         vertex_instance: &BTreeMap<String, String>,
         pixel: &Compiled,
     ) -> Result<BTreeMap<String, Component>, String> {
+        let first = self.pixel_inputs_for(family, vertex_entry, domain_entry, pixel, vertex_instance, pixel.rt);
+        if first.as_ref().is_err_and(|e| e == NO_VERTEX_SHADER) {
+            for rt in self.twin_runtime_flags(family, pixel)? {
+                let twin = self.pixel_inputs_for(family, vertex_entry, domain_entry, pixel, vertex_instance, rt);
+                if !twin.as_ref().is_err_and(|e| e == NO_VERTEX_SHADER) {
+                    return twin;
+                }
+            }
+        }
+        first
+    }
+
+    /// The runtime flags `r` (other than those of `pixel`, lowest first) for
+    /// which the pixel program of the entry point and the generation flags of
+    /// `pixel` is the same as for the flags of `pixel`:
+    ///
+    /// - the cache has the pixel shader of `r` with those generation flags,
+    ///   and its SPIR-V is that of `pixel`; or
+    /// - the cache does not have it, and for each other set of generation
+    ///   flags with a pixel shader of both runtime flags, the two have the
+    ///   same SPIR-V (at least one such set). The game compiles one source
+    ///   for all of them, so a runtime flag that changes no compiled pixel
+    ///   shader is not tested by the pixel code.
+    fn twin_runtime_flags(&self, family: &str, pixel: &Compiled) -> Result<Vec<u64>, String> {
+        let mut programs: BTreeMap<(u64, u64), &Permutation> = BTreeMap::new();
+        for perm in self.pak.family(family).filter(|p| p.stage == Stage::Pixel && p.entry == pixel.entry) {
+            programs.entry((perm.masks.gl.unwrap_or(0), perm.masks.rt.unwrap_or(0))).or_insert(perm);
+        }
+        let read = |perm: &Permutation| self.pak.read_spirv(perm).map_err(|e| format!("{}: {e}", perm.path));
+        twin_flags(&programs, pixel.key, pixel.rt, |perm| Ok(read(perm)? == pixel.spirv), |a, b| Ok(read(a)? == read(b)?))
+    }
+
+    /// [`ShaderSource::pixel_inputs`] with the vertex shaders of the runtime
+    /// flags `rt`.
+    fn pixel_inputs_for(
+        &self,
+        family: &str,
+        vertex_entry: Option<&str>,
+        domain_entry: Option<&str>,
+        pixel: &Compiled,
+        vertex_instance: &BTreeMap<String, String>,
+        rt: u64,
+    ) -> Result<BTreeMap<String, Component>, String> {
         let vertex = self.vertex_shaders(family)?;
         let consumer = reflect(&pixel.spirv).map_err(|e| e.to_string())?;
-        let same_flags = |perm: &Permutation| vertex.flags.feeds(perm, pixel.gl, pixel.rt, vertex.pixel_rt);
+        let same_flags = |perm: &Permutation| vertex.flags.feeds(perm, pixel.gl, rt, vertex.pixel_rt);
         let domains: Vec<&Permutation> = vertex
             .shaders
             .iter()

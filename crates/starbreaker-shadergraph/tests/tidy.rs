@@ -150,9 +150,26 @@ fn a_chain_of_constant_multiply_and_add_is_one_madd() {
     let c = g.op(S::Mul, &[b, three]);
     let d = g.op(S::Sub, &[c, half]);
     let (out, _) = run(&g, &Surface { smoothness: Some(d), ..Surface::default() });
-    assert_eq!(census(&out), HashMap::from([(OpKind::Madd, 1), (OpKind::Call, 1)]));
-    // (x * 2 + 1) * 3 - 0.5 is x * 6 + 2.5.
-    assert_eq!(out.regions[0].ops[0].args[1..], [Ref::Float(6.0), Ref::Float(2.5)]);
+    // An add rounds in f32: (x * 2 + 1) * 3 - 0.5 is two madds, x * 2 + 1
+    // and then * 3 - 0.5, not x * 6 + 2.5.
+    assert_eq!(census(&out), HashMap::from([(OpKind::Madd, 2), (OpKind::Call, 1)]));
+    let ops = &out.regions[0].ops;
+    assert_eq!(ops[0].args[1..], [Ref::Float(2.0), Ref::Float(1.0)]);
+    assert_eq!(ops[1].args[1..], [Ref::Float(3.0), Ref::Float(-0.5)]);
+}
+
+#[test]
+fn one_minus_one_minus_x_is_not_x() {
+    // In f32, 1 - (1 - x) is 0 for 0 < x <= 2^-25: the inner add drops x. A
+    // shader that compares it with 0 takes the other side when it is x.
+    let mut g = Graph::new();
+    let [amount] = floats(&mut g, ["amount"]);
+    let one = g.float(1.0);
+    let inner = g.op(S::Sub, &[one, amount]);
+    let outer = g.op(S::Sub, &[one, inner]);
+    let (out, _) = run(&g, &Surface { smoothness: Some(outer), ..Surface::default() });
+    let ops: usize = census(&out).iter().filter(|(k, _)| **k != OpKind::Call).map(|(_, n)| n).sum();
+    assert_eq!(ops, 2, "{out:#?}");
 }
 
 #[test]

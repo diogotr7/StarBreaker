@@ -470,7 +470,7 @@ today. Code: `crates/starbreaker-shadergraph` (`variant.rs`, `binding.rs`,
 pass in `tidy/`) and `crates/starbreaker-3d/src/shader_graph/`.
 
 The exporter writes each graph with the tidy pass of the next section. It
-has no other writer. `source.translator_version` is `tidy-14`.
+has no other writer. `source.translator_version` is `tidy-15`.
 
 - **Distance from the camera.** A pixel input that the vertex shader makes
   as the length of the position from the camera is the `view` input
@@ -850,6 +850,28 @@ has no other writer. `source.translator_version` is `tidy-14`.
   `Organic` vertex shader tests `HEIGHT_BLEND` only with
   `DISPLACEMENT_MAPPING`), so its flags are a largest set of the material's
   flags that a vertex shader of the entry point has.
+  `MeshDecal` names `MeshDecalZPassVS` (`technique DecalZPass`); before, the
+  forward `MeshDecalVS` fed its G-buffer pixel shader too, and the two
+  disagreed on `TEXCOORD0.w` (WOR-956).
+- **Twin pixel shaders.** The cache names a pixel shader with each runtime
+  flag of the draw, also a flag that its code does not test. When no vertex
+  shader of the pixel shader's runtime flags gives its inputs, those of a
+  twin do: a pixel shader of the same entry point and generation flags with
+  the same SPIR-V, or, if the cache does not have that one, runtime flags
+  whose pixel shader is the same SPIR-V for each other set of generation
+  flags that has both (at least one). `HumanSkin_V2` has one pixel program
+  for `_RT_SKELETON_SSD` and for `_RT_SKINNING_COMPUTE`; the vertex shader
+  of the first reads the bones (`BLENDWEIGHT`, `BLENDINDICES`), which the
+  probe cannot, and for some flags the cache has only the first pixel
+  shader (WOR-956).
+- **Compute-skinned vertex.** A vertex shader with `_RT_SKINNING_COMPUTE`
+  reads the vertex that compute skinning wrote: `ComputeSkinningInputBuffer`
+  with `pos` and `packedQTangent` (`PackHalf4` of the tangent-frame
+  quaternion, `x << 16 | y`; the sign of `w` is the handedness; decoded by
+  `QTangentToTangentFrame` in `CIGMathLib`). The probe of the vertex stage
+  fills it with the probe vertex in its bind pose: Blender deforms the mesh
+  with the armature, as the game does before this stage
+  (`starbreaker_shadergraph::vertex`, WOR-956).
 - **Domain entry point.** A technique with tessellation (`Organic`) has a
   hull and a domain shader between the vertex and the pixel shader. The
   game uses it for a pixel shader with the runtime flag
@@ -991,11 +1013,11 @@ has no other writer. `source.translator_version` is `tidy-14`.
   | `HardSurface` | 23532 of 24584 | 95.7 % | See below. Recounted after the clear coat (WOR-934) |
   | `Hologram` | 327 of 328 | 99.7 % | A texture file that is not in the game data (1) |
   | `HologramCIG` | 281 of 294 | 95.6 % | A texture file that is not in the game data (12) |
-  | `HumanSkin_V2` | 549 of 649 | 84.6 % | No vertex shader of a static mesh links (81); texture files (19) |
+  | `HumanSkin_V2` | 630 of 649 | 97.1 % | Texture files (19). The 81 body materials with no linked vertex shader have one since WOR-956 ([twin pixel shaders](#the-exporters-writer), compute-skinned vertex) |
   | `Illum` | 63831 of 67117 | 95.1 % | No vertex shader of a static mesh links (1180); texture slots with no file (`BlendMapTexture` 659, `DetailMap2Texture` 418, `HeightMap2Texture` 184, `diffuseMap` 171, `screenNoiseMap` 48); size of a height texture with no file (507); no compiled shader for the flags (32). Recounted after the [engine flags](#engine-flags) (WOR-952): 1056 more; before it no compiled G-buffer shader refused 1163. LIVE, 4 Dec 2026 |
   | `Layer` | 2138 of 2241 | 95.4 % | See below. Recounted after the clear coat (WOR-934) |
   | `LayerBlend_V2` | 46821 of 47440 | 98.7 % | See below. Recounted after the [engine flags](#engine-flags) (WOR-952) |
-  | `MeshDecal` | 6646 of 7138 | 93.1 % | The reflectance of a blended decal has no known form (200); a palette decal word with no value (172); texture slots with no file (106); the vertex shaders of a static mesh do not agree on `TEXCOORD0.w` (12). Recounted after the rule for `RenderToTextureSizeParams[0]` (WOR-894) |
+  | `MeshDecal` | 6646 of 7138 | 93.1 % | The reflectance of a blended decal has no known form (200); a palette decal word with no value (172); texture slots with no file (106); the massive-instance word `matInfo.x` of the pixel shader with `_RT_MASSIVE_INSTANCING_ATTR` (12; before WOR-956 the vertex shaders disagreed on `TEXCOORD0.w`). Recounted after the rule for `RenderToTextureSizeParams[0]` (WOR-894) |
   | `Monitor` | 1474 of 1484 | 99.3 % | See below |
   | `Organic` | 510 of 2434 | 21.0 % | See below |
   | `UIMesh` | 238 of 600 | 39.7 % | `InterferenceAmount` with no value (158); no interference image (80); exposure (40); instance values (55) |
@@ -1197,7 +1219,7 @@ has no other writer. `source.translator_version` is `tidy-14`.
 
   | Cause | Materials | Reason not fixed |
   |---|---|---|
-  | No vertex shader of a static mesh links to the pixel shader | 3452 | `Organic` `PLANET_DRIVEN_SHADING` (1721) and `HardSurface` `TERRAIN_BLENDING` (454): the vertex shader reads planet images that an export does not have. `Illum` (1172): also flag `TERRAIN_BLENDING` (73 of 78 in a 1/16 sample; WOR-938). Each of its 726 `IlluminationVS` shaders with the flag reads 8 planet images (`PlanetTerrainSplat`, `PlanetClimate`, `AlbedoEcoSystem` and more), so it is not the shader of a static mesh. Not a link error: an export has no planet. `HumanSkin_V2` (81): body materials with only `%CUSTOMISATION_ADVANCED`, no planet flag, so another cause; not investigated (WOR-938 rule). Others (24): not investigated |
+  | No vertex shader of a static mesh links to the pixel shader | 3452 | `Organic` `PLANET_DRIVEN_SHADING` (1721) and `HardSurface` `TERRAIN_BLENDING` (454): the vertex shader reads planet images that an export does not have. `Illum` (1172): also flag `TERRAIN_BLENDING` (73 of 78 in a 1/16 sample; WOR-938). Each of its 726 `IlluminationVS` shaders with the flag reads 8 planet images (`PlanetTerrainSplat`, `PlanetClimate`, `AlbedoEcoSystem` and more), so it is not the shader of a static mesh. Not a link error: an export has no planet. `HumanSkin_V2` (81): fixed in WOR-956 (twin pixel shaders, compute-skinned vertex). Others (24): not investigated |
   | A texture with no file (split on WOR-951, see below) | 2738 | Empty slot with no `absent` value 1722; file not in the game data 626; a texture that the table has no slot for 390 (engine and run-time images) |
   | Forward-only pass: the cache has only `HairPS` or `EyePS` for the flags | 1677 | Done in WOR-944 (1674 have a graph now; see [Flag-selected forward passes](#flag-selected-forward-passes)). Before: `HairPBR`: 104 of 105 in a 1/16 sample have `%HAIR_CAP`; the script declares that material a `Decal`, not `SupportsDeferredShading`, so it is a lit scalp decal over the skin. `Eye`: `%EYE_AO_OVERLAY` and `%EYE_SPECULAR_OVERLAY`; the specular overlay is `Refractive` and reads the picture behind (`BackBufferTex`). Each needs (1) a pass selected by a flag beside the G-buffer pass, (2) the blend state of the pass, which the decoded source does not give (the technique is not decoded), (3) lit roles for a hair cap and an eye cornea, (4) a decal or refraction contract in the add-on |
   | No compiled shader for the flags | 145 (159 before WOR-964, about 1330 before WOR-952) | WOR-952 applied the [engine flags](#engine-flags): 1211 materials have a graph now (`Illum` 1056, `HairPBR` 78, `LayerBlend_V2` 75, `HardSurface` 2). WOR-964: 14 `Illum` materials with `%TRANSMITTANCE_LIGHTING` and only `IlluminationPS` in the cache draw in the [transparent pass](#the-transparent-pass-of-a-g-buffer-family) now. Left: another pass draws the material (27, from the techniques decoded with `reconstruct` and the runtime flags of the cached shaders, LIVE 4 Dec 2026): `Illum` 9 not in the main view: 8 plant pots with `%BLENDLAYER %PN_TESSELLATION` have only `CustomRenderPassPS` and `ShadowGenPS`, and the Hornet F7C-S `glow` (`%BLENDLAYER %PAINT_MASK`) has only `ShadowGenPS` (its `IlluminationZPassVS` is there, no pixel shader); `UIMesh` 9 with neither `%DEPTHPASS` nor `%SINGLE_PASS_ADDITIVE_BLENDING`: the technique draws two passes, `UIMeshAlphaPS` (`ONE, INV_SRC_ALPHA`, colour 0 and the alpha `a`) then `UIMeshAdditivePS` (`ONE, ONE`, `rgb * a`), so together an alpha blend of `ComputeColourAndAlpha`; a graph needs the colour of one shader and the alpha of the other; `DisplayScreen` 4 drawn in the main view only by the lit forward pass `DisplayScreenPS` (`%_RT_TILED_SHADING`; no blend, `IgnoreMaterialState`), which needs a `lit` rule for the family; `HardSurface` 2 with only `HardSurfacePS` without tiled lights (`%_RT_GLOBAL_ILLUMINATION` or none), not in the main view; `UIPlane` 3 lens composites with `%RTT_COMPOSITE`: that branch of the source has only the technique `FullScreenPass` (`UIPlaneCompPS` over the whole screen), so no mesh draws it. No compiled variant in the cache (118: `GlassPBR` 65, of which `%MONITOREFFECTS_VIDEO` 27; `DisplayScreen` 20, most with a render target that sets `%EMISSIVE_MAP` at run time; `HardSurface` 21; others). The cache holds the variants that the game drew when it was made. A variant that is not there needs another source: see [WOR-924](/WOR/issues/WOR-924) |
@@ -1312,6 +1334,12 @@ Code: `crates/starbreaker-shadergraph/src/tidy`.
   `<region> <output>`. An output is the name of its surface value, or
   `Value <n>` (float) or `Vector <n>`.
 - **Inputs.** The file lists only the inputs that the graph reads.
+- **Constant chains.** A chain of "multiply by a constant" and "add a
+  constant" is one `madd`, but a step that adds a constant ends the chain:
+  in f32 the add rounds, and the next step works on the rounded value.
+  `1 - (1 - x)` is 0 for `0 < x <= 2^-25`, not `x`; `HardSurface` with
+  `%WEAR_LAYER` compares it with 0 (`wearAlpha > 0`), and the fused chain
+  took the other side (WOR-956, `tidy-15`).
 - **Surface values.** They are the values before the G-buffer encode where
   the translator finds a known encode and proves it on numbers. If not, the
   graph holds the encode and the decode: it is larger, not wrong.

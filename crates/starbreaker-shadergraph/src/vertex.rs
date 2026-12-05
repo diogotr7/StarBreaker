@@ -50,6 +50,18 @@
 //! deformed mesh has more streams, or reads its shape from a texture or a
 //! buffer. A vertex shader with no position draws no mesh (a full-screen
 //! pass).
+//!
+//! One buffer is probed too: the vertex that compute skinning wrote
+//! ([`SKINNED_BUFFER`]). For some material flags a family has only vertex
+//! shaders that read it (for example `HumanSkin_V2` with
+//! `%CUSTOMISATION_ADVANCED`). The compute shader `Deformer_BShapes_DQSkinning`
+//! writes each vertex as its position (`pos`) and its tangent frame as a
+//! quaternion of four halves (`packedQTangent = PackHalf4(q)`, the sign of `w`
+//! the handedness). The probe fills it with the probe vertex in its bind
+//! pose: Blender deforms the mesh with the armature, as the game does before
+//! this stage. The buffer is indexed by the vertex number, so the translator
+//! reads this vertex's element (`[*]`). Its other members (`packedVelocity`)
+//! are 0, as all uniforms: the vertex does not move.
 
 use std::collections::BTreeMap;
 
@@ -126,7 +138,15 @@ pub(crate) enum Stream {
     Uv2,
     Tangent,
     Bitangent,
+    /// The tangent frame as a quaternion of four halves in two words (the
+    /// compute-skinned vertex, [`SKINNED_BUFFER`]).
+    QTangent,
 }
+
+/// The storage buffer of the compute-skinned vertex, and the names of its
+/// members that the probe fills (see the module text).
+const SKINNED_BUFFER: (&str, [(&str, Stream); 2]) =
+    ("ComputeSkinningInputBuffer", [("pos", Stream::Position), ("packedQTangent", Stream::QTangent)]);
 
 impl Stream {
     fn of(semantic: &str) -> Option<Self> {
@@ -218,6 +238,60 @@ fn pack(v: [f32; 3], top: bool) -> u32 {
     part(v[0]) | part(v[1]) << 15 | u32::from(v[2] < 0.0) << 30 | u32::from(top) << 31
 }
 
+/// A float as a half (`f32tof16`): round to nearest even, with subnormals.
+fn half(x: f32) -> u32 {
+    let bits = x.to_bits();
+    let sign = (bits >> 16) & 0x8000;
+    let magnitude = x.abs();
+    if magnitude >= 65520.0 {
+        return sign | 0x7C00;
+    }
+    // Below 2^-14 the half is subnormal: steps of 2^-24.
+    if magnitude < 6.103_515_6e-5 {
+        return sign | (magnitude * 16_777_216.0).round_ties_even() as u32;
+    }
+    let exponent = ((bits >> 23) & 0xFF) as i32 - 127 + 15;
+    let mantissa = bits & 0x7F_FFFF;
+    let mut out = ((exponent as u32) << 10) | (mantissa >> 13);
+    let rest = mantissa & 0x1FFF;
+    if rest > 0x1000 || (rest == 0x1000 && out & 1 == 1) {
+        out += 1;
+    }
+    sign | out
+}
+
+/// The tangent frame of a probe as the compute-skinned vertex stores it: the
+/// rotation whose columns are the tangent, the bitangent and their cross
+/// product, as a unit quaternion `(x, y, z, w)`, with `w` negative for the
+/// handedness -1, packed as `PackHalf4` (`CIGMathLib`): `x << 16 | y`,
+/// `z << 16 | w`. The vertex shader decodes it with `QTangentToTangentFrame`:
+/// the tangent and the bitangent are the first two columns of the rotation,
+/// the handedness the sign of `w`.
+fn pack_qtangent(p: &Probe) -> [u32; 2] {
+    let (t, b) = (p.tangent, p.bitangent);
+    let n = cross(t, b);
+    // The column-major rotation m[row][column].
+    let m = [[t[0], b[0], n[0]], [t[1], b[1], n[1]], [t[2], b[2], n[2]]];
+    let trace = m[0][0] + m[1][1] + m[2][2];
+    let q = if trace > 0.0 {
+        let s = 0.5 / (trace + 1.0).sqrt();
+        [(m[2][1] - m[1][2]) * s, (m[0][2] - m[2][0]) * s, (m[1][0] - m[0][1]) * s, 0.25 / s]
+    } else if m[0][0] > m[1][1] && m[0][0] > m[2][2] {
+        let s = 2.0 * (1.0 + m[0][0] - m[1][1] - m[2][2]).sqrt();
+        [0.25 * s, (m[0][1] + m[1][0]) / s, (m[0][2] + m[2][0]) / s, (m[2][1] - m[1][2]) / s]
+    } else if m[1][1] > m[2][2] {
+        let s = 2.0 * (1.0 + m[1][1] - m[0][0] - m[2][2]).sqrt();
+        [(m[0][1] + m[1][0]) / s, 0.25 * s, (m[1][2] + m[2][1]) / s, (m[0][2] - m[2][0]) / s]
+    } else {
+        let s = 2.0 * (1.0 + m[2][2] - m[0][0] - m[1][1]).sqrt();
+        [(m[0][2] + m[2][0]) / s, (m[1][2] + m[2][1]) / s, 0.25 * s, (m[1][0] - m[0][1]) / s]
+    };
+    // q and -q are one rotation: the sign of w is free for the handedness.
+    let flip = if (q[3] < 0.0) != (p.sign < 0.0) { -1.0 } else { 1.0 };
+    let q = q.map(|x| half(x * flip));
+    [q[0] << 16 | q[1], q[2] << 16 | q[3]]
+}
+
 /// The inputs of one probe run.
 struct ProbeInputs<'a> {
     probe: &'a Probe,
@@ -253,6 +327,7 @@ impl Inputs for ProbeInputs<'_> {
             let values: &[f32] = match stream {
                 Stream::Tangent => return pack(p.tangent, p.sign < 0.0),
                 Stream::Bitangent => return pack(p.bitangent, false),
+                Stream::QTangent => return pack_qtangent(p).get(i).copied().unwrap_or(0),
                 Stream::Position => &p.position,
                 Stream::Color => &p.color,
                 Stream::Uv => &p.uv,
@@ -398,7 +473,10 @@ pub(crate) fn static_streams(module: &Module) -> Result<Option<Vec<(String, Stre
                 streams.push((name, stream));
             }
             (StorageClass::Output, Some(_)) => {}
-            (StorageClass::StorageBuffer, _) => return Ok(None),
+            (StorageClass::StorageBuffer, _) => match skinned_streams(module, &name, var.pointee)? {
+                Some(skinned) => streams.extend(skinned),
+                None => return Ok(None),
+            },
             _ if is_texture(module, var.pointee)? => return Ok(None),
             _ => {}
         }
@@ -409,6 +487,29 @@ pub(crate) fn static_streams(module: &Module) -> Result<Option<Vec<(String, Stre
         return Ok(None);
     }
     Ok(Some(streams))
+}
+
+/// The streams of the compute-skinned vertex buffer ([`SKINNED_BUFFER`]):
+/// leaf prefix (`<buffer>.<member>[*].<field>`) to the stream. Nothing for
+/// another buffer, or one whose element has not both fields.
+fn skinned_streams(module: &Module, name: &str, ty: u32) -> Result<Option<Vec<(String, Stream)>>, Error> {
+    let (buffer, fields) = SKINNED_BUFFER;
+    if name != buffer {
+        return Ok(None);
+    }
+    // A block with one member: the runtime array of the vertices.
+    let Type::Struct { members } = module.ty(ty)? else { return Ok(None) };
+    let [array] = members.as_slice() else { return Ok(None) };
+    let Type::RuntimeArray { elem } = module.ty(*array)? else { return Ok(None) };
+    let Type::Struct { members: vertex } = module.ty(*elem)? else { return Ok(None) };
+    let labels: Vec<String> = (0..vertex.len() as u32).map(|i| module.member_label(*elem, i)).collect();
+    let prefix = format!("{name}.{}[*]", module.member_label(ty, 0));
+    let streams: Vec<(String, Stream)> = fields
+        .iter()
+        .filter(|(field, _)| labels.iter().any(|l| l == field))
+        .map(|(field, stream)| (format!("{prefix}.{field}"), *stream))
+        .collect();
+    Ok((streams.len() == fields.len()).then_some(streams))
 }
 
 /// True for a texture, a sampler, or an array of them (bindless).
@@ -537,6 +638,9 @@ pub fn pixel_inputs(module: &Module) -> Result<Vec<(u32, String, usize)>, Error>
     Ok(inputs)
 }
 
+/// The error of [`bind`] when no vertex shader links to the pixel shader.
+pub const NO_VERTEX_SHADER: &str = "no vertex shader of a static mesh links to the pixel shader";
+
 /// What each input scalar of `pixel` is: leaf name (`<input>.<component>`,
 /// or `<input>` for a scalar input) to the component. `layouts` are the
 /// vertex shaders of a static mesh that link to the pixel shader.
@@ -557,7 +661,7 @@ pub fn bind(
 ) -> Result<BTreeMap<String, Component>, String> {
     let inputs = pixel_inputs(pixel).map_err(|e| e.to_string())?;
     if layouts.is_empty() {
-        return Err("no vertex shader of a static mesh links to the pixel shader".to_owned());
+        return Err(NO_VERTEX_SHADER.to_owned());
     }
     let mut groups: Vec<(Vec<&Component>, usize)> = Vec::new();
     for layout in layouts {
@@ -631,5 +735,45 @@ mod tests {
         }
         // Only one probe value is equal to the distances on all probes.
         assert_eq!(name(&lengths, &probes, None), Some(Component::ViewDistance));
+    }
+
+    fn unhalf(h: u32) -> f32 {
+        let sign = if h & 0x8000 != 0 { -1.0 } else { 1.0 };
+        let (exponent, mantissa) = ((h >> 10) & 0x1F, (h & 0x3FF) as f32);
+        sign * match exponent {
+            0 => mantissa * 2f32.powi(-24),
+            e => (1.0 + mantissa / 1024.0) * 2f32.powi(e as i32 - 15),
+        }
+    }
+
+    #[test]
+    fn half_rounds_to_nearest_even() {
+        assert_eq!(half(1.0), 0x3C00);
+        assert_eq!(half(-0.5), 0xB800);
+        assert_eq!(half(0.0), 0);
+        // 1 + 2^-11 is half-way between two halves: to the even one.
+        assert_eq!(half(1.0 + 2f32.powi(-11)), 0x3C00);
+        assert_eq!(half(1.0 + 3.0 * 2f32.powi(-11)), 0x3C02);
+        // Subnormal: 2^-20 is 16 steps of 2^-24.
+        assert_eq!(half(2f32.powi(-20)), 16);
+    }
+
+    /// `UnpackHalf4` and `QTangentToTangentFrame` of `CIGMathLib`, as the
+    /// vertex shader decodes the compute-skinned tangent frame.
+    #[test]
+    fn the_packed_qtangent_decodes_to_the_probe_frame() {
+        for p in probes() {
+            let [a, b] = pack_qtangent(&p);
+            let q = [unhalf(a >> 16), unhalf(a & 0xFFFF), unhalf(b >> 16), unhalf(b & 0xFFFF)];
+            let [x, y, z, w] = q;
+            let reflection = if w < 0.0 { -1.0 } else { 1.0 };
+            let tangent = [1.0 - 2.0 * (y * y + z * z), 2.0 * (x * y + w * z), 2.0 * (x * z - w * y)];
+            let bitangent = [2.0 * (x * y - w * z), 1.0 - 2.0 * (x * x + z * z), 2.0 * (y * z + w * x)];
+            assert_eq!(reflection, p.sign);
+            for i in 0..3 {
+                assert!((tangent[i] - p.tangent[i]).abs() < TOLERANCE, "{tangent:?} {:?}", p.tangent);
+                assert!((bitangent[i] - p.bitangent[i]).abs() < TOLERANCE, "{bitangent:?} {:?}", p.bitangent);
+            }
+        }
     }
 }
