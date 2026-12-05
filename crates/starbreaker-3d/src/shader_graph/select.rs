@@ -3,9 +3,11 @@
 //!
 //! [`ShaderSource`] opens the cache one time for an export, and reads each
 //! compiled shader one time.
-//! [`ShaderSource::spirv`] gives the G-buffer pixel shader that a material
+//! [`ShaderSource::spirv`] gives the compiled pixel shader that a material
 //! selects: the entry point that the binding table names, the generation
-//! flags of the material ([`best_permutation`]), and no runtime flag.
+//! flags of the material ([`best_permutation`]), and the pass's runtime flags.
+//! [`EntryError`] distinguishes an absent entry from a read or flag error,
+//! preserving the diagnostic when a main-view fallback is considered.
 //! [`ShaderSource::pixel_inputs`] says what the inputs of that pixel shader
 //! are, from the vertex shaders of the family that link to it, or in a pass
 //! with tessellation from the domain shaders that they feed. Both probe paths
@@ -45,7 +47,23 @@ use super::values::ParamDefaults;
 /// (`starbreaker_shadercache::defaults`, and the decoder `hlsl::render`
 /// that gives it the source text) gets a new number, so that old index
 /// entries are not used again.
-pub(crate) const SELECT_VERSION: u32 = 12;
+pub(crate) const SELECT_VERSION: u32 = 13;
+
+/// No compiled entry has the requested material flags, or selection/read
+/// failed. Only absence permits the table's documented main-view fallback.
+#[derive(Debug, Clone, thiserror::Error)]
+pub(crate) enum EntryError {
+    #[error("{0}")]
+    MissingEntry(String),
+    #[error("{0}")]
+    Invalid(String),
+}
+
+impl From<String> for EntryError {
+    fn from(why: String) -> Self {
+        Self::Invalid(why)
+    }
+}
 
 /// The pixel shader of `entry` whose generation flags are nearest to `want`:
 /// fewest wanted flags missing, then fewest flags that are not wanted. Then
@@ -222,7 +240,7 @@ pub(crate) struct ShaderSource {
     tested: Mutex<HashMap<String, u64>>,
     /// The compiled shader by family, entry point and flag mask. Many
     /// materials select the same one.
-    compiled: Mutex<HashMap<(String, String, u64, u64), Result<Arc<Compiled>, String>>>,
+    compiled: Mutex<HashMap<(String, String, u64, u64), Result<Arc<Compiled>, EntryError>>>,
     /// The vertex and domain shaders of each family.
     vertex: Mutex<HashMap<String, Result<Arc<VertexShaders>, String>>>,
     /// The outputs of each vertex shader by its cache entry name, and of each
@@ -442,7 +460,7 @@ impl ShaderSource {
         entry: &str,
         flags: &[String],
         runtime: &[String],
-    ) -> Result<Arc<Compiled>, String> {
+    ) -> Result<Arc<Compiled>, EntryError> {
         let (want, dropped) = material_mask(self.masks.family(family), self.tested(family), flags, family)?;
         // The runtime flags below come from the binding table, so an unknown
         // one there is an error of the table.
@@ -450,7 +468,7 @@ impl ShaderSource {
             self.masks.family(RUNTIME_FLAGS).ok_or_else(|| format!("no flag file {RUNTIME_FLAGS}"))?;
         let (want_rt, unknown) = runtime_flags.mask_for(runtime);
         if !unknown.is_empty() {
-            return Err(format!("runtime flags that the game does not have: {}", unknown.join(", ")));
+            return Err(EntryError::Invalid(format!("runtime flags that the game does not have: {}", unknown.join(", "))));
         }
         let key = (family.to_owned(), entry.to_owned(), want, want_rt);
         if let Some(known) = self.compiled.lock().unwrap().get(&key) {
@@ -465,10 +483,10 @@ impl ShaderSource {
             let perms = self.pak.permutations();
             let key = cache_key_flags(perms.iter(), family, want);
             let perm = best_permutation(perms.iter(), family, entry, key, want_rt)
-                .ok_or_else(|| format!("the shader cache has no {entry}"))?;
+                .ok_or_else(|| EntryError::MissingEntry(format!("the shader cache has no {entry}")))?;
             if perm.masks.gl.unwrap_or(0) != key {
                 let names = |mask| self.masks.family(family).map(|f| f.names(mask)).unwrap_or_default();
-                return Err(no_entry_reason(self.pak.permutations().iter(), family, entry, want, names));
+                return Err(EntryError::MissingEntry(no_entry_reason(self.pak.permutations().iter(), family, entry, want, names)));
             }
             let spirv = self.pak.read_spirv(perm).map_err(|e| format!("{}: {e}", perm.path))?;
             let hash = Sha256::digest(&spirv).iter().map(|b| format!("{b:02x}")).collect();

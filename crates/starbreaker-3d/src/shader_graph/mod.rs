@@ -42,6 +42,8 @@ mod tests;
 mod texmod_tests;
 #[cfg(test)]
 mod illum_transparent_tests;
+#[cfg(test)]
+mod passes_fixture;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -173,16 +175,19 @@ pub struct ShaderGraphs {
     /// For each binding table: the part of the index key that is the same
     /// for all its materials (versions, table, shader cache files).
     contexts: Vec<String>,
-    /// The binding of each compiled pixel shader, by the hash of its SPIR-V
-    /// and the generation flags and vertex entry of the material. One pixel shader can have
+    /// The binding of each compiled pixel shader, by its binding table, SPIR-V
+    /// hash, generation flags and vertex entry. The table index covers the
+    /// family, domain entry, vertex instance rules and pixel sources: tables
+    /// stay fixed for the lifetime of these in-memory caches. One pixel shader can have
     /// more than one vertex shader: a flag that only the vertex shader uses
     /// is not in the key of the pixel shader.
-    mesh: HashMap<(String, u64, Option<String>), Result<(Arc<MeshBinding>, Arc<MeshAssumed>), String>>,
-    /// Each compiled shader translated, by the hash of its SPIR-V, the blend
+    mesh: HashMap<(usize, String, u64, Option<String>), Result<(Arc<MeshBinding>, Arc<MeshAssumed>), String>>,
+    /// Each compiled shader translated, by its binding table (including lit
+    /// rules and alpha input namespace), the hash of its SPIR-V, the blend
     /// of its pass (the blend decides which targets are roots) and, for a lit
     /// pass, its pixel inputs (the role rules name mesh attributes): the
     /// actual pixel bindings of both modules (for the mesh role signatures).
-    translated: HashMap<(String, Option<Blend>, Option<String>), Arc<Result<Translated, String>>>,
+    translated: HashMap<(usize, String, Option<Blend>, Option<String>), Arc<Result<Translated, String>>>,
     index: Index,
     report: Report,
     /// The number of worker threads (the export's `threads`: 0 for all
