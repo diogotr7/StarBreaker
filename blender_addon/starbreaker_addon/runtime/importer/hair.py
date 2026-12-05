@@ -25,6 +25,7 @@ from __future__ import annotations
 from typing import Any
 
 import bpy
+from .strict_materials import legacy_builder
 
 from ..constants import HAIR_DIFFUSE_SCALE
 from ..hair_utils import HairParams, hair_cap_params, hair_lobes, hair_params, melanin_coefficients
@@ -38,6 +39,7 @@ from .node_math import NodeMath, Operand, Socket
 class HairMixin:
     """Builds ``HairPBR`` caps and fibres (see module docs)."""
 
+    @legacy_builder
     def _build_hair_cap_material(
         self,
         material: bpy.types.Material,
@@ -98,6 +100,7 @@ class HairMixin:
         node.inputs[1].default_value = b
         return node.outputs[0]
 
+    @legacy_builder
     def _build_hair_fibre_material(
         self,
         material: bpy.types.Material,

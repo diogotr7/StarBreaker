@@ -28,6 +28,7 @@ from __future__ import annotations
 from typing import Any
 
 import bpy
+from .strict_materials import legacy_builder
 
 from ..constants import (
     SKIN_SUBSURFACE_METHOD,
@@ -58,6 +59,7 @@ class SkinMixin:
         character = getattr(root, "raw", {}).get("character") if root is not None else None
         return character if isinstance(character, dict) else None
 
+    @legacy_builder
     def _build_human_skin_material(
         self,
         material: bpy.types.Material,

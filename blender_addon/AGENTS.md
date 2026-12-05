@@ -57,6 +57,10 @@ prefer a one-liner or a compact code block over prose.
 - Exported normal images are in the game's channel order: a hand-port Normal Map node needs
   `importer/game_normal.py`'s conversion (red = green, green = 1 − red) on the base colour.
 
+- Translated material reuse must compare the stored scene wear with the current slider,
+  in both the importer cache and the saved material reuse path. A matching variant key
+  alone does not make a material current (WOR-1005).
+
 ## Target Blender
 
 - **Latest LTS** and **latest release**. Record the versions used for each release check.
