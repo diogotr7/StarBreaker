@@ -17,6 +17,9 @@ Recounted after WOR-980 (proof of `SmoothStep` trials) against
 160,473, hand port 14,278 against 14,279. The one new graph is
 `Nasty_water_2` (GlassPBR); no material lost its graph. The lower total
 against WOR-973 was already on the base.
+WOR-1028 kept the source gaps left after WOR-980 (about 67 materials) on
+the hand port; see "Kept on the hand port after WOR-980" in
+`docs/shader-graph-contract.md`. No code changed, so the counts are the same.
 WOR-951 gave each texture and layer refusal its reason in brackets (empty
 slot, file not in the game data, no layer, and more; see "Missing data and
 missing rules" in `docs/shader-graph-contract.md`). The counts did not change. `fixtures.tsv` is
