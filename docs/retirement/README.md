@@ -20,6 +20,9 @@ Generated character materials are a separate check from the archived `.mtl`
 inventory. See [CHF head inputs and retained skin provenance](chf-head-inputs.md)
 for WOR-1008 and the existing Eye caruncle refusal.
 
+See [paired UI passes and forward screens](uimesh-screen-passes.md) for
+WOR-1006, its two-family census and the nine retained UI source refusals.
+
 - `result-LIVE-2026-12-04.json`: counts (planet or not; graph, hand port or
   no draw), the causes of each shader, and the materials that have a graph only
   when the object has a palette.

@@ -65,7 +65,8 @@ a vector. A condition is a float: 1 is true, 0 is false.
 
 For an alpha-only pass followed by additive colour, `source.spirv_hash` is
 SHA-256 of the UTF-8 text `alpha-then-additive-v1\n<alpha hash>\n<colour hash>\n`.
-Each module hash is its lower-case SHA-256 in hex. Single-module hashes keep
+Here `\n` is one line-feed byte. Each module hash is its lower-case SHA-256
+in hex. Single-module hashes keep
 their existing meaning. Both module hashes therefore enter translation and
 variant identities; each module also has its own vertex binding and material
 probe assumptions. This changes provenance semantics, not surface sockets.
