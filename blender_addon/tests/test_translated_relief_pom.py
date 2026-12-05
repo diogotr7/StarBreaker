@@ -195,6 +195,17 @@ class ReliefPomTintTests(base.TranslatedCase):
                 material.name += ".001"
                 self.assertEqual(variant()["starbreaker_material_identity"], first)
 
+    def test_reused_channel_clone_updates_an_older_display_name_identity(self) -> None:
+        importer, material = self.relief_material()
+        material["starbreaker_material_identity"] = "synthetic stable decal identity"
+        variant = importer._ensure_mesh_decal_host_variant(material, "secondary", self.palette)
+        expected = variant["starbreaker_material_identity"]
+        variant["starbreaker_material_identity"] = "synthetic older identity"
+        self.materials[variant.name] = variant
+        reused = importer._ensure_mesh_decal_host_variant(material, "secondary", self.palette)
+        self.assertIs(reused, variant)
+        self.assertEqual(reused["starbreaker_material_identity"], expected)
+
     def test_a_black_palette_channel_gives_a_white_tint(self) -> None:
         self.palette.secondary = (0.0, 0.0, 0.0)
         importer, material = self.relief_material()

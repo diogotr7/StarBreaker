@@ -4141,6 +4141,7 @@ class BuildersMixin(MaterialBuildMixin):
                 )
             )
         ):
+            self._set_decal_host_variant_identity(clone, base_key, channel, variant_mode)
             self._report_missing_palette_finish(clone, palette)
             return clone
         if (
