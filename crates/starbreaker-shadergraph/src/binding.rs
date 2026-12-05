@@ -810,9 +810,7 @@ impl Table {
             // Two leaves: see `mesh_sources`.
             Component::Handedness | Component::ScaledMesh { .. } => None,
             Component::Derived(from) => {
-                let mut names = from.iter().filter_map(|leaf| self.vertex_instance.get(leaf));
-                let name = names.next()?;
-                names.all(|other| other == name).then(|| MeshSource::Instance(name.clone()))
+                crate::vertex::instance_value(from, &self.vertex_instance).map(|name| MeshSource::Instance(name.clone()))
             }
         }
     }
@@ -1309,11 +1307,15 @@ impl Binding for TableBinding<'_> {
             });
         }
         if let Some(word) = self.member(leaf).and_then(|member| self.block_word(member)) {
-            // A member that a build declares as a float holds the word as a
-            // float number: the shader converts it back to an integer.
+            // A member that a build declares as a float holds the word, and
+            // the shader converts it to an integer: the variant reads the
+            // word itself there (`packed_float`). A float read of it is
+            // exact only up to 2^24; above, no source says which float the
+            // game holds, so it has no value (WOR-648 review).
             // Block words are scalars; Kind::Tex is only kept exhaustive for
             // the Binding trait and uses its float representation here.
             return Some(match kind {
+                Kind::F | Kind::Tex if word > 1 << 24 => return None,
                 Kind::F | Kind::Tex => (word as f32).to_bits(),
                 Kind::I => word,
                 Kind::B => (word != 0) as u32,

@@ -972,7 +972,8 @@ shaders (`crates/starbreaker-shadergraph/src/vertex.rs`):
    that writes white does not.
 2. Only the vertex shaders of a static mesh are used: the streams
    `POSITION`, `TANGENT`, `BINORMAL`, `TEXCOORD0`, `SECOND_UV` and `COLOR`
-   with a position, no texture and no storage buffer. A vertex shader with
+   with a position, no texture (also no array of textures or samplers) and
+   no storage buffer. A vertex shader with
    no position (the triangle of a full-screen pass) draws no mesh.
 3. The exporter runs each one on four probe vertices with known streams (the
    tangent frame packed as the mesh stores it). The object matrix and the
@@ -995,7 +996,12 @@ shaders (`crates/starbreaker-shadergraph/src/vertex.rs`):
    multiplies constants and uniforms is one number for each material, from
    the values that the binding table gives the uniforms.
 4. All candidates must agree. If they do not, or if there is none, the
-   material has no graph, and the report gives the reason.
+   material has no graph, and the report gives the reason. Two derived
+   values agree if they are the same instance value (`vertex_instance`,
+   below) or both no instance value. A derived value that is an instance
+   value in one candidate and not in another does not agree, also if more
+   candidates have one of the two (WOR-961). An integer output is named by
+   its signed value.
 
 An input with no name has no binding: the handedness sign of the tangent
 frame, and a value that the vertex shader derives (for example the position

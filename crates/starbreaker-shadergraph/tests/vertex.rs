@@ -16,6 +16,11 @@ use starbreaker_shadergraph::MeshAttribute::{self, *};
 use starbreaker_shadergraph::Module;
 use starbreaker_shadergraph::vertex::{Component, VertexLayout, bind, classify};
 
+/// No member of the instance: no derived value is an instance value.
+fn none() -> BTreeMap<String, String> {
+    BTreeMap::new()
+}
+
 fn mesh(attribute: MeshAttribute, component: u8) -> Component {
     Component::Mesh { attribute, component }
 }
@@ -186,7 +191,7 @@ fn the_distance_from_the_camera_is_named_by_the_probe() {
     // Another value made from the position is not the distance.
     assert!(matches!(layout.outputs[&1][..], [Component::Derived(_)]), "{:?}", layout.outputs[&1]);
     let pixel = pixel_shader(&[("in.var.TEXCOORD9", 0, 1)]);
-    assert_eq!(bind(&pixel, &[&layout]).unwrap()["in.var.TEXCOORD9"], Component::ViewDistance);
+    assert_eq!(bind(&pixel, &[&layout], &none()).unwrap()["in.var.TEXCOORD9"], Component::ViewDistance);
 }
 
 #[test]
@@ -211,7 +216,7 @@ fn the_binding_names_each_scalar_of_the_pixel_inputs() {
     let layout = classify(&vertex_shader(false, false)).unwrap().unwrap();
     // The pixel shader reads three of the four components at location 2.
     let pixel = pixel_shader(&[("in.var.TEXCOORD0", 0, 4), ("in.var.TEXCOORD3", 2, 3), ("in.var.DIRT", 6, 1)]);
-    let binding = bind(&pixel, &[&layout]).unwrap();
+    let binding = bind(&pixel, &[&layout], &none()).unwrap();
     let want: BTreeMap<String, Component> = [
         ("in.var.TEXCOORD0.x", mesh(Uv, 0)),
         ("in.var.TEXCOORD0.y", mesh(Uv, 1)),
@@ -237,7 +242,7 @@ fn layout(location: u32, components: Vec<Component>) -> VertexLayout {
 fn vertex_shaders_that_name_an_input_differently_give_no_binding() {
     let pixel = pixel_shader(&[("in.var.TEXCOORD0", 0, 2)]);
     let (a, b) = (layout(0, all(Uv, 2)), layout(0, all(Uv2, 2)));
-    let why = bind(&pixel, &[&a, &a, &b]).unwrap_err();
+    let why = bind(&pixel, &[&a, &a, &b], &none()).unwrap_err();
     assert!(why.contains("do not agree"), "{why}");
 }
 
@@ -248,16 +253,16 @@ fn vertex_shaders_that_differ_only_in_how_a_derived_value_is_made_agree() {
     let a = layout(0, vec![mesh(Uv, 0), derived(&["in.var.TANGENT"])]);
     let b = layout(0, vec![mesh(Uv, 0), derived(&["Wave.level", "in.var.TANGENT"])]);
     // The result is that of the larger group.
-    let binding = bind(&pixel, &[&b, &a, &a]).unwrap();
+    let binding = bind(&pixel, &[&b, &a, &a], &none()).unwrap();
     assert_eq!(binding["in.var.TEXCOORD0.y"], derived(&["in.var.TANGENT"]));
 }
 
 #[test]
 fn no_vertex_shader_or_a_missing_output_gives_no_binding() {
     let pixel = pixel_shader(&[("in.var.TEXCOORD0", 3, 2)]);
-    assert!(bind(&pixel, &[]).unwrap_err().contains("no vertex shader"));
+    assert!(bind(&pixel, &[], &none()).unwrap_err().contains("no vertex shader"));
     let other = layout(0, all(Uv, 2));
-    assert!(bind(&pixel, &[&other]).unwrap_err().contains("location 3"));
+    assert!(bind(&pixel, &[&other], &none()).unwrap_err().contains("location 3"));
 }
 
 /// A vertex shader that writes a clip-space position `(x, y, z, 1)` from the
@@ -435,7 +440,7 @@ fn the_clip_w_that_the_shader_writes_again_is_the_view_depth() {
     // The same number as the clip w on the probe, but another value.
     assert_eq!(layout.outputs[&4], [mesh(Position, 2)]);
     let pixel = pixel_shader(&[("in.var.TEXCOORD1", 1, 4)]);
-    assert_eq!(bind(&pixel, &[&layout]).unwrap()["in.var.TEXCOORD1.w"], Component::ViewDepth);
+    assert_eq!(bind(&pixel, &[&layout], &none()).unwrap()["in.var.TEXCOORD1.w"], Component::ViewDepth);
 }
 
 #[test]
@@ -508,8 +513,8 @@ fn a_product_of_uniforms_and_constants_is_named_with_its_factor_and_leaves() {
     // Two vertex shaders agree on a product only if it is the same.
     let pixel = pixel_shader(&[("in.var.TEXCOORD2", 2, 1)]);
     let other = VertexLayout { outputs: [(2, vec![uniforms(4.0, &["Material.SpeedScale", "View.Time.x"])])].into() };
-    assert_eq!(bind(&pixel, &[&layout, &layout]).unwrap()["in.var.TEXCOORD2"], time);
-    assert!(bind(&pixel, &[&layout, &other]).unwrap_err().contains("do not agree"));
+    assert_eq!(bind(&pixel, &[&layout, &layout], &none()).unwrap()["in.var.TEXCOORD2"], time);
+    assert!(bind(&pixel, &[&layout, &other], &none()).unwrap_err().contains("do not agree"));
 }
 
 #[test]
@@ -580,4 +585,60 @@ fn a_mesh_value_times_uniforms_is_named_with_the_mesh_value_and_the_product() {
     // value times uniforms stays a constant (Illum and LayerBlend_V2 vertex
     // shaders write such values).
     assert_eq!(layout.outputs[&2], [Component::Constant(1.0)]);
+}
+
+/// WOR-640 review: a derived value that reads one member of the instance is
+/// that instance value (`Table::mesh_source`). A vertex shader that makes the
+/// input from something else gives it another source, so the vertex shaders
+/// do not agree, whatever the larger group is.
+#[test]
+fn a_derived_value_that_is_an_instance_value_agrees_only_with_the_same_instance_value() {
+    let pixel = pixel_shader(&[("in.var.DIRT", 0, 1)]);
+    let derived = |from: &[&str]| Component::Derived(from.iter().map(|s| (*s).to_owned()).collect());
+    let dirt = layout(0, vec![derived(&["Instance.dirt", "in.var.TANGENT"])]);
+    let other = layout(0, vec![derived(&["in.var.TANGENT"])]);
+    let instance: BTreeMap<String, String> = [("Instance.dirt".to_owned(), "Dirt".to_owned())].into();
+    let why = bind(&pixel, &[&dirt, &dirt, &other], &instance).unwrap_err();
+    assert!(why.contains("do not agree"), "{why}");
+    // Two ways to make the same instance value agree.
+    let also = layout(0, vec![derived(&["Instance.dirt", "in.var.BINORMAL"])]);
+    assert_eq!(bind(&pixel, &[&dirt, &also], &instance).unwrap()["in.var.DIRT"], derived(&["Instance.dirt", "in.var.TANGENT"]));
+    // With no instance member, neither is an instance value: they agree.
+    assert!(bind(&pixel, &[&dirt, &dirt, &other], &none()).is_ok());
+}
+
+/// WOR-640 review: an array of textures or samplers (bindless) is a texture
+/// read too.
+#[test]
+fn a_shader_with_an_array_of_textures_or_samplers_is_not_probed() {
+    use rspirv::spirv::{Dim, ImageFormat};
+    let images = vertex_shader_with(false, false, |s| {
+        let image = s.b.type_image(s.float, Dim::Dim2D, 0, 0, 0, 1, ImageFormat::Unknown, None);
+        let four = s.u(4);
+        let array = s.b.type_array(image, four);
+        s.variable("Deform", array, StorageClass::UniformConstant);
+    });
+    assert_eq!(classify(&images).unwrap(), None);
+    let samplers = vertex_shader_with(false, false, |s| {
+        let sampler = s.b.type_sampler();
+        let array = s.b.type_runtime_array(sampler);
+        s.variable("DeformSamplers", array, StorageClass::UniformConstant);
+    });
+    assert_eq!(classify(&samplers).unwrap(), None);
+}
+
+/// WOR-640 review: an integer output is named by its signed value, as the
+/// tidy pass reads an integer (`integer_op`).
+#[test]
+fn a_signed_integer_output_is_named_by_its_signed_value() {
+    let mut s = Frag::new();
+    let position = s.located("in.var.POSITION", s.vec3, StorageClass::Input, 0);
+    let out = s.located("out.var.INDEX", s.sint, StorageClass::Output, 0);
+    let minus = s.i(-1);
+    s.begin();
+    s.load(s.vec3, position);
+    s.store(out, minus);
+    s.b.ret().unwrap();
+    let layout = classify(&s.vertex_module()).unwrap().expect("a static mesh");
+    assert_eq!(layout.outputs[&0], [Component::Constant(-1.0)]);
 }

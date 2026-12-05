@@ -262,9 +262,14 @@ class LayersMixin:
         )
         self._set_socket_default(_input_socket(group_node, "Normal Color"), (0.5, 0.5, 1.0, 1.0))
         self._set_socket_default(_input_socket(group_node, "Roughness Source"), 0.45)
+        # No palette gloss in the package: weight 0, the group does not apply it.
         self._set_socket_default(
             _input_socket(group_node, "Palette Glossiness"),
-            palette_glossiness if palette_glossiness is not None else 0.0,
+            palette_glossiness if palette_glossiness is not None else 1.0,
+        )
+        self._set_socket_default(
+            _input_socket(group_node, "Palette Gloss Weight"),
+            0.0 if palette_glossiness is None else 1.0,
         )
         self._set_socket_default(_input_socket(group_node, "Specular Value"), specular_value)
         self._set_socket_default(

@@ -470,7 +470,7 @@ today. Code: `crates/starbreaker-shadergraph` (`variant.rs`, `binding.rs`,
 pass in `tidy/`) and `crates/starbreaker-3d/src/shader_graph/`.
 
 The exporter writes each graph with the tidy pass of the next section. It
-has no other writer. `source.translator_version` is `tidy-13`.
+has no other writer. `source.translator_version` is `tidy-15`.
 
 - **Distance from the camera.** A pixel input that the vertex shader makes
   as the length of the position from the camera is the `view` input
@@ -836,7 +836,9 @@ has no other writer. `source.translator_version` is `tidy-13`.
   (`reads.rs`). The integer position becomes a float: a selection of two
   integers is a selection of the floats, and a material float made an
   integer (`F2U`) is `floor(max(x, 0))`. A position outside the image
-  repeats; the engine's fetch gives no defined value there.
+  repeats; the engine's fetch gives no defined value there. The tidy pass
+  refuses each other fetch, and the proof (`tidy::check`) refuses a graph
+  with a fetch.
 - **Vertex entry point.** The game pairs the pixel entry point of the
   G-buffer pass with one vertex entry point in a technique of the shader
   file (`technique ZPass`: `ZPassVS` with `ZPassPS`). The cache names do not
@@ -976,7 +978,10 @@ has no other writer. `source.translator_version` is `tidy-13`.
   are declared as floats, and the shader converts them to an integer word
   (`uint(x)`, not a bit cast). The exporter takes such a member as its word
   (`Binding::packed_float`): it assumes that the game stores the word as a
-  float number. In 5.0.0 the same members are integers.
+  float number. In 5.0.0 the same members are integers. A float read of
+  such a member that is not converted to an integer has a value only if
+  the word is at most 2^24 (a float is exact up to there); above, it has no
+  value and the material no graph (WOR-961).
 - **Refused.** The exporter writes no graph when the shader needs something
   that has no node: an integer operation on an input, a base 2 logarithm, a
   screen derivative that is not for a texture read (when the table has no
@@ -1334,7 +1339,7 @@ Code: `crates/starbreaker-shadergraph/src/tidy`.
   in f32 the add rounds, and the next step works on the rounded value.
   `1 - (1 - x)` is 0 for `0 < x <= 2^-25`, not `x`; `HardSurface` with
   `%WEAR_LAYER` compares it with 0 (`wearAlpha > 0`), and the fused chain
-  took the other side (WOR-956, `tidy-14`).
+  took the other side (WOR-956, `tidy-15`).
 - **Surface values.** They are the values before the G-buffer encode where
   the translator finds a known encode and proves it on numbers. If not, the
   graph holds the encode and the decode: it is larger, not wrong.

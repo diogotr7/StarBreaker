@@ -41,7 +41,7 @@ use super::values::ParamDefaults;
 /// (`starbreaker_shadercache::defaults`, and the decoder `hlsl::render`
 /// that gives it the source text) gets a new number, so that old index
 /// entries are not used again.
-pub(crate) const SELECT_VERSION: u32 = 5;
+pub(crate) const SELECT_VERSION: u32 = 6;
 
 /// The pixel shader of `entry` whose generation flags are nearest to `want`:
 /// fewest wanted flags missing, then fewest flags that are not wanted. Then
@@ -570,12 +570,13 @@ impl ShaderSource {
         family: &str,
         vertex_entry: Option<&str>,
         domain_entry: Option<&str>,
+        vertex_instance: &BTreeMap<String, String>,
         pixel: &Compiled,
     ) -> Result<BTreeMap<String, Component>, String> {
-        let first = self.pixel_inputs_for(family, vertex_entry, domain_entry, pixel, pixel.rt);
+        let first = self.pixel_inputs_for(family, vertex_entry, domain_entry, pixel, vertex_instance, pixel.rt);
         if first.as_ref().is_err_and(|e| e == NO_VERTEX_SHADER) {
             for rt in self.twin_runtime_flags(family, pixel)? {
-                let twin = self.pixel_inputs_for(family, vertex_entry, domain_entry, pixel, rt);
+                let twin = self.pixel_inputs_for(family, vertex_entry, domain_entry, pixel, vertex_instance, rt);
                 if !twin.as_ref().is_err_and(|e| e == NO_VERTEX_SHADER) {
                     return twin;
                 }
@@ -612,6 +613,7 @@ impl ShaderSource {
         vertex_entry: Option<&str>,
         domain_entry: Option<&str>,
         pixel: &Compiled,
+        vertex_instance: &BTreeMap<String, String>,
         rt: u64,
     ) -> Result<BTreeMap<String, Component>, String> {
         let vertex = self.vertex_shaders(family)?;
@@ -657,7 +659,7 @@ impl ShaderSource {
             .flatten()
             .collect();
         let module = Module::parse(&pixel.spirv).map_err(|e| e.to_string())?;
-        bind(&module, &layouts.iter().map(Arc::as_ref).collect::<Vec<_>>())
+        bind(&module, &layouts.iter().map(Arc::as_ref).collect::<Vec<_>>(), vertex_instance)
     }
 
     fn source(&self, stem: &str) -> Option<String> {

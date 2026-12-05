@@ -1186,8 +1186,11 @@ fn a_word_of_the_material_is_packed_from_its_parameters_and_attributes() {
     m.virtual_inputs.insert("$decal".to_owned());
     let b = TableBinding::new(&table, &m);
     assert_eq!(b.value(Kind::I, "MAT.pair_flags"), Some(0x3800_000E));
-    // A float member that holds the word: the word as a float number.
-    assert_eq!(b.value(Kind::F, "MAT.pair_flags"), Some((0x3800_000E_u32 as f32).to_bits()));
+    // A float member that holds the word, read as a float and not converted
+    // to an integer (that conversion reads the word, `packed_float`): a float
+    // is exact only up to 2^24, and this word is above it. No source says
+    // which float the game holds, so it has no value (WOR-648 review).
+    assert_eq!(b.value(Kind::F, "MAT.pair_flags"), None);
     assert!(b.packed_float("MAT.pair_flags"));
     assert!(!b.packed_float("MAT.strength"));
     let pair = b.live("MAT.pair_flags", Some((16, 16)), Unpack::Half).unwrap();
@@ -1215,6 +1218,9 @@ fn the_index_of_an_image_array_selects_the_image_of_a_layer() {
     // Each byte of the word is the index of the layer in `layer_names`.
     assert_eq!(b.value(Kind::I, "MAT.ids.x"), Some(0));
     assert_eq!(b.value(Kind::I, "MAT.ids.y"), Some(0x0101_0101));
+    // As a float: exact for 0; 0x0101_0101 is above 2^24 and is no float.
+    assert_eq!(b.value(Kind::F, "MAT.ids.x"), Some(0.0f32.to_bits()));
+    assert_eq!(b.value(Kind::F, "MAT.ids.y"), None);
     assert!(b.structural("MAT.ids.y"));
     assert!(!b.structural("MAT.pair_flags"));
     assert_eq!(b.array_image("diffArray", 1).as_deref(), Some("Wear_Diffuse"));

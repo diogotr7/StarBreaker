@@ -108,8 +108,9 @@ class PaletteMixin:
 
         The palette group has no value node for such a part. Its output then gives
         the default of the interface socket: 0.0 for a gloss, black for a specular.
-        ``StarBreaker Runtime LayerSurface`` reads that as no palette finish. The
-        mesh-decal host clone does not: it gets roughness 1.0 and a black specular
+        ``StarBreaker Runtime LayerSurface`` does not apply a missing gloss (its
+        ``Palette Gloss Weight`` is 0) and adds a black specular, which is no
+        change. The mesh-decal host clone gets roughness 1.0 and a black specular
         tint. Only a new export of the package gives the value."""
         node_tree = material.node_tree
         read = [
@@ -137,7 +138,7 @@ class PaletteMixin:
         if missing:
             print(
                 f"StarBreaker: material {material.name} reads the {', '.join(missing)} of palette {palette.id}. "
-                "The package has no value for it, so the material gets gloss 0 or a black specular. Export the package again."
+                "The package has no value for it, so the add-on does not apply it, or applies gloss 0 or a black specular. Export the package again."
             )
 
     def _rewire_layer_palette_channels(
@@ -216,9 +217,15 @@ class PaletteMixin:
         if channel_name is None:
             return
 
+        glossiness = palette_finish_glossiness_factor(palette, channel_name)
+        # No palette gloss in the package: weight 0, the group does not apply it.
         self._set_socket_default(
             _input_socket(group_node, "Palette Glossiness"),
-            palette_finish_glossiness_factor(palette, channel_name) or 0.0,
+            glossiness if glossiness is not None else 1.0,
+        )
+        self._set_socket_default(
+            _input_socket(group_node, "Palette Gloss Weight"),
+            0.0 if glossiness is None else 1.0,
         )
         self._set_socket_default(
             _input_socket(group_node, "Palette Specular"),
