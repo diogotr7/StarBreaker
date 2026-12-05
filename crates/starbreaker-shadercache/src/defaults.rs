@@ -19,7 +19,11 @@
 //!
 //! The last definition on the active path wins. An expression it cannot
 //! evaluate is an error naming the file and line, never a guess; a value it
-//! cannot parse (a macro, an expression) leaves that parameter out.
+//! cannot parse leaves that parameter out. Object-like macros in an
+//! initializer are expanded using the definitions active at its declaration;
+//! expressions outside the supported literal forms are still left out.
+
+mod macros;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -133,6 +137,7 @@ impl Walker<'_> {
                     tail = rest;
                 }
                 "#define" if active(&stack) => {
+                    self.scan(&std::mem::take(&mut code), stem);
                     let (name, value) = rest.split_once(char::is_whitespace).unwrap_or((rest, "1"));
                     self.defines.insert(name.to_owned(), value.trim().to_owned());
                     if let Some(flag) = name.strip_prefix('%') {
@@ -140,6 +145,7 @@ impl Walker<'_> {
                     }
                 }
                 "#undef" if active(&stack) => {
+                    self.scan(&std::mem::take(&mut code), stem);
                     self.defines.remove(first_word(rest));
                 }
                 // The source's own flag rules: `IllumValidations` has
@@ -147,6 +153,7 @@ impl Walker<'_> {
                 // for the rest of the source, and the compiled shader does not
                 // have it.
                 "#undefine" if active(&stack) => {
+                    self.scan(&std::mem::take(&mut code), stem);
                     let name = first_word(rest);
                     self.defines.remove(name);
                     if let Some(flag) = name.strip_prefix('%') {
@@ -229,8 +236,12 @@ impl Walker<'_> {
             let after = code[gt + 1..].trim_start();
             let Some(rest) = after.strip_prefix('=') else { continue };
             let Some(end) = rest.find(';') else { continue };
-            if let Some(values) = parse_value(&rest[..end]) {
+            if let Some(values) = macros::expand(&rest[..end], &self.defines).and_then(|v| parse_value(&v)) {
                 self.out.insert(name.to_owned(), ParamDefault { ty: ty.to_owned(), values, file: file.to_owned() });
+            } else {
+                // A later unsupported initializer must not retain an older
+                // declaration's value.
+                self.out.remove(name);
             }
             i = gt + 1;
         }
