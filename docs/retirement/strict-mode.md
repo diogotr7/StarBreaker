@@ -29,3 +29,24 @@ paint with another sidecar, change the palette and wear, and check each
 object render-target image. A passing subset or a numerical graph proof
 is not proof that every material of a family can retire. The owner decides
 family removal on WOR-924. This step does not remove family builders.
+
+## Proof status from WOR-1005
+
+The synthetic Blender 5.3 probe `tests/strict_lifecycle_blender_probe.py`
+checks the public import, two refreshes, palette change, wear rebuild,
+paint sidecar switch and paint restore paths. Two screens share a graph
+and use distinct render-target images. It checks the updated wear value
+and renders the skin, ship surface, screen, glass and decal test planes.
+These synthetic renders establish lifecycle behaviour. LIVE visual parity
+and the full-family removal decision remain open.
+
+The fresh shipped masculine-default CHF export exposes a generated head
+refusal for `PER_MATERIAL.TattooNumTilesU`. WOR-1008 tracks the investigation.
+TODO (WOR-1008): audit the retained skin builder's literal melanin endpoints
+and blemish luminance constants against extracted, live-validated fixtures.
+The retained screen builder's glow value is already on the WOR-924 card.
+
+WOR-1007 tracks write quota errors that interrupted workspace tests, the
+full LIVE census and the Aurora export. No completed fresh denominator or
+LIVE ship render is claimed. All family builders remain. Resume those
+checks before proposing a family for removal.
