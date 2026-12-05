@@ -45,7 +45,7 @@ use super::values::ParamDefaults;
 /// (`starbreaker_shadercache::defaults`, and the decoder `hlsl::render`
 /// that gives it the source text) gets a new number, so that old index
 /// entries are not used again.
-pub(crate) const SELECT_VERSION: u32 = 9;
+pub(crate) const SELECT_VERSION: u32 = 10;
 
 /// The pixel shader of `entry` whose generation flags are nearest to `want`:
 /// fewest wanted flags missing, then fewest flags that are not wanted. Then

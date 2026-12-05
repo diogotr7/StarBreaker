@@ -776,12 +776,15 @@ has no other writer. `source.translator_version` is `tidy-16`.
   reads that input is refused. A modifier on another slot has no effect on
   this slot's matrix.
   On the material re-probe, a structural affine proof recognizes sums and
-  products of mesh UV/UV2 and explicitly bound matrix cells. It rejects
+  products of mesh UV/UV2 and explicitly bound matrix cells, including fused
+  multiply-adds. It folds material-only conditions before selecting a branch:
+  LIVE's `ModificatorTC` guards the diffuse matrix multiply with its last
+  diagonal cell. Unknown guards remain unproven. It rejects
   nonlinear expressions and unbound uniforms. Exact affine coefficients
   take precedence over tolerant numeric names, so a small scale survives.
   Specialization emits ordinary mesh inputs and float arithmetic, and hashes
   all five coefficients into the variant key. The graph file schema is
-  unchanged. `SELECT_VERSION` is 9 to invalidate cached vertex bindings.
+  unchanged. `SELECT_VERSION` is 10 to invalidate cached vertex bindings.
   `shader_texmods <Data.p4k>` reports all table-family modifiers and counts
   identity, static nonidentity, and unavailable static matrices separately.
   LIVE survey, 5 Dec 2026 (170,591 submaterials in the 17 table families):

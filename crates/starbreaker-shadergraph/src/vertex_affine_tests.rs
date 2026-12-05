@@ -61,3 +61,45 @@ fn affine_uv_proof_keeps_uv2_and_refuses_nonlinear_or_unbound_inputs() {
     let live = g.op(ScalarOp::Mul, &[u, parameter]);
     assert_eq!(affine::uv_affine(&g, live, &streams, &|_, _| Some(3.0f32.to_bits())), None);
 }
+
+#[test]
+fn fused_matrix_dot_and_constant_projective_divisor_bind_affine_uv() {
+    let mut g = Graph::new();
+    let u = g.leaf(Kind::F, "in.TEXCOORD0.x");
+    let v = g.leaf(Kind::F, "in.TEXCOORD0.y");
+    let x = g.leaf(Kind::F, "MAT.Matrix[0].x");
+    let y = g.leaf(Kind::F, "MAT.Matrix[1].x");
+    let offset = g.leaf(Kind::F, "MAT.Matrix[3].x");
+    let w = g.leaf(Kind::F, "MAT.Matrix[3].w");
+    let inner = g.op(ScalarOp::Fma, &[v, y, offset]);
+    let numerator = g.op(ScalarOp::Fma, &[u, x, inner]);
+    let root = g.op(ScalarOp::Div, &[numerator, w]);
+    let streams = vec![("in.TEXCOORD0".into(), Stream::Uv)];
+    let uniform = |_: Kind, name: &str| Some(match name {
+        "MAT.Matrix[0].x" => 3.0f32, "MAT.Matrix[1].x" => -2.0,
+        "MAT.Matrix[3].x" => 0.125, "MAT.Matrix[3].w" => 2.0,
+        _ => return None,
+    }.to_bits());
+    assert_eq!(affine::uv_affine(&g, root, &streams, &uniform), Some([1.5, -1.0, 0.0, 0.0, 0.0625]));
+}
+
+#[test]
+fn material_only_matrix_guard_selects_the_proven_uv_branch() {
+    let mut g = Graph::new();
+    let u = g.leaf(Kind::F, "in.TEXCOORD0.x");
+    let scale = g.leaf(Kind::F, "MAT.Matrix[0].x");
+    let w = g.leaf(Kind::F, "MAT.Matrix[3].w");
+    let zero = g.float(0.0);
+    let enabled = g.op(ScalarOp::FNe, &[w, zero]);
+    let transformed = g.op(ScalarOp::Mul, &[u, scale]);
+    let root = g.select(enabled, transformed, u);
+    let streams = vec![("in.TEXCOORD0".into(), Stream::Uv)];
+    let on = |_: Kind, name: &str| Some(match name {
+        "MAT.Matrix[0].x" => 5.0f32, "MAT.Matrix[3].w" => 1.0, _ => return None,
+    }.to_bits());
+    assert_eq!(affine::uv_affine(&g, root, &streams, &on), Some([5.0, 0.0, 0.0, 0.0, 0.0]));
+    // Unused matrix cells may stay unknown when a known guard disables them.
+    let off = |_: Kind, name: &str| (name=="MAT.Matrix[3].w").then_some(0.0f32.to_bits());
+    assert_eq!(affine::uv_affine(&g, root, &streams, &off), Some([1.0, 0.0, 0.0, 0.0, 0.0]));
+    assert_eq!(affine::uv_affine(&g, root, &streams, &|_,_| None), None);
+}
