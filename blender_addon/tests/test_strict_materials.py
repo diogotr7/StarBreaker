@@ -1,0 +1,109 @@
+"""Strict retirement verification must stop before any hand-made shading work."""
+
+import inspect
+import os
+import types
+import unittest
+from unittest import mock
+
+import fake_nodes
+
+fake_nodes.install()
+from starbreaker_addon.runtime.importer.builders import BuildersMixin
+from starbreaker_addon.runtime.importer.skin import SkinMixin
+from starbreaker_addon.runtime.importer.hair import HairMixin
+
+
+class StrictMaterialsTests(unittest.TestCase):
+    def test_every_family_builder_refuses_before_touching_the_material(self):
+        # An empty host/material deliberately cannot execute any shader work.
+        for mixin in (BuildersMixin, SkinMixin, HairMixin):
+            for name, method in inspect.getmembers(mixin, inspect.isfunction):
+                if not (name.startswith('_build_') and name.endswith('_material')):
+                    continue
+                if name in ('_build_managed_material', '_build_nodraw_material'):
+                    continue  # shared lifecycle / visibility, not family shading
+                with self.subTest(builder=name), mock.patch.dict(os.environ, STARBREAKER_STRICT_TRANSLATED='1'):
+                    args = [types.SimpleNamespace(name='synthetic material')]
+                    args += [None] * (len(inspect.signature(method).parameters) - 2)
+                    with self.assertRaisesRegex(RuntimeError, 'strict translated.*' + name):
+                        method(types.SimpleNamespace(), *args)
+
+    def test_strict_mode_checks_cached_hand_port_materials(self):
+        from starbreaker_addon.runtime.importer.translated import TranslatedMixin
+        from starbreaker_addon.runtime.constants import MATERIAL_BUILT_HAND_PORT, PROP_MATERIAL_SOURCE
+        importer = TranslatedMixin()
+        importer._translation_for = lambda *args: None
+        material = {PROP_MATERIAL_SOURCE: MATERIAL_BUILT_HAND_PORT}
+        material = type('Material', (dict,), {'name': 'synthetic cached material'})(material)
+        with mock.patch.dict(os.environ, STARBREAKER_STRICT_TRANSLATED='1'):
+            self.assertTrue(importer._material_source_is_stale(material, None, None))
+
+
+import test_translated as base
+import shader_graph_samples as samples
+from starbreaker_addon.runtime import shader_graph_plan as planning
+from starbreaker_addon.runtime.importer.strict_materials import LegacyBuilderError, legacy_builder
+
+
+class StrictLifecycleTests(base.TranslatedCase):
+    def importer(self):
+        class Importer(base.Importer, BuildersMixin):
+            def _palette_scope(self, palette=None):
+                return 'synthetic scope'
+
+            def _group_contract_for_submaterial(self, submaterial):
+                return None
+
+            def _sweep_unreachable_nodes(self, material):
+                pass
+
+            def _report_missing_palette_finish(self, material, palette):
+                pass
+        return Importer(self.root)
+
+    def managed(self, importer, record, ui_image=None):
+        material = fake_nodes.Material('synthetic lifecycle')
+        from starbreaker_addon.manifest import SubmaterialRecord
+        record = SubmaterialRecord.from_value({**record.raw, 'shader_family': record.shader_family,
+            'submaterial_name': record.submaterial_name, 'activation_state': 'active'})
+        sidecar = types.SimpleNamespace(normalized_export_relative_path='Data/synthetic.materials.json')
+        importer._build_managed_material(material, '', sidecar, record, None, 'synthetic identity', ui_image)
+        return material
+
+    def test_missing_graph_stops_at_the_family_builder_with_the_reason(self):
+        record = self.record(samples.constants())
+        record.raw.clear()
+        with mock.patch.dict(os.environ, STARBREAKER_STRICT_TRANSLATED='1'):
+            with self.assertRaisesRegex(LegacyBuilderError, 'no graph for this material'):
+                self.managed(self.importer(), record)
+
+    def test_missing_object_render_target_cannot_fall_back(self):
+        document = samples.document('strict-screen', [samples.UV, samples.texture('Map', 'srgb')],
+            [{'id': 'read', 'op': 'sample', 'args': [{'input': 'UV'}], 'texture': 'Map'}],
+            {'emission': {'op': 'read', 'output': 'color'}})
+        record = self.record(document)
+        record.raw[planning.SIDECAR_FIELD]['textures']['Map'] = planning.RENDER_TO_TEXTURE
+        with mock.patch.dict(os.environ, STARBREAKER_STRICT_TRANSLATED='1'):
+            with self.assertRaisesRegex(LegacyBuilderError, 'no UI image'):
+                self.managed(self.importer(), record)
+
+    def test_translated_builds_still_apply_shared_identity_and_settings(self):
+        record = self.record(samples.constants())
+        with mock.patch.dict(os.environ, STARBREAKER_STRICT_TRANSLATED='1'):
+            material = self.managed(self.importer(), record)
+        from starbreaker_addon.runtime.constants import PROP_MATERIAL_IDENTITY, PROP_MATERIAL_SOURCE, MATERIAL_BUILT_TRANSLATED
+        self.assertEqual(material[PROP_MATERIAL_IDENTITY], 'synthetic identity')
+        self.assertEqual(material[PROP_MATERIAL_SOURCE], MATERIAL_BUILT_TRANSLATED)
+        self.assertFalse(material.use_backface_culling)
+
+    def test_normal_mode_keeps_the_original_builder_result(self):
+        @legacy_builder
+        def builder(self, material, value):
+            return value
+        with mock.patch.dict(os.environ, STARBREAKER_STRICT_TRANSLATED='0'):
+            self.assertEqual(builder(None, None, 7), 7)
+
+
+if __name__ == '__main__':
+    unittest.main()

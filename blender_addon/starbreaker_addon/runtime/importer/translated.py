@@ -24,6 +24,7 @@ from collections import Counter
 from typing import Any
 
 import bpy
+from .strict_materials import strict_translated
 
 from ...manifest import PaletteRecord, SubmaterialRecord
 from ...palette import palette_decal_color, palette_decal_texture, palette_finish_glossiness_factor, palette_finish_specular
@@ -189,6 +190,8 @@ class TranslatedMixin:
         """True when the material was built from the other source than the scene setting now selects."""
         translation = self._translation_for(material.name, submaterial, palette)
         wanted = MATERIAL_BUILT_HAND_PORT if translation is None else MATERIAL_BUILT_TRANSLATED
+        if strict_translated() and translation is None:
+            return True  # Rebuild cached hand ports so the builder guard verifies them too.
         if (material.get(PROP_MATERIAL_SOURCE) or MATERIAL_BUILT_HAND_PORT) != wanted:
             return True
         # Same source: a translated material is also stale when another graph (with or
