@@ -8,7 +8,9 @@
 //! flags of the material ([`best_permutation`]), and no runtime flag.
 //! [`ShaderSource::pixel_inputs`] says what the inputs of that pixel shader
 //! are, from the vertex shaders of the family that link to it, or in a pass
-//! with tessellation from the domain shaders that they feed.
+//! with tessellation from the domain shaders that they feed. Both probe paths
+//! share twin selection; [`ShaderSource::pixel_inputs_with`] repeats the probe
+//! with material uniform values.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
@@ -23,8 +25,10 @@ use starbreaker_shadercache::{
 };
 use starbreaker_p4k::MappedP4k;
 use starbreaker_shadergraph::Module;
-use starbreaker_shadergraph::domain::classify_tessellated;
-use starbreaker_shadergraph::vertex::{Component, NO_VERTEX_SHADER, VertexLayout, bind, classify};
+use starbreaker_shadergraph::domain::{classify_tessellated, probe_tessellated};
+use starbreaker_shadergraph::vertex::{
+    Assumption, Component, NO_VERTEX_SHADER, Probed, UniformValue, VertexLayout, assumed, bind, classify,
+};
 
 use super::values::ParamDefaults;
 
@@ -35,13 +39,13 @@ use super::values::ParamDefaults;
 /// compiled shader a material selects (this module: [`best_permutation`],
 /// the generation and runtime flags, [`ShaderSource::spirv`]) or to its pixel
 /// input binding ([`ShaderSource::pixel_inputs`],
-/// `starbreaker_shadergraph::vertex::{classify, bind}`,
+/// `starbreaker_shadergraph::vertex::{classify, bind, assumed}`,
 /// `starbreaker_shadergraph::domain`, the pixel sources of the binding table)
 /// or to the parameter defaults that the shader source gives
 /// (`starbreaker_shadercache::defaults`, and the decoder `hlsl::render`
 /// that gives it the source text) gets a new number, so that old index
 /// entries are not used again.
-pub(crate) const SELECT_VERSION: u32 = 7;
+pub(crate) const SELECT_VERSION: u32 = 8;
 
 /// The pixel shader of `entry` whose generation flags are nearest to `want`:
 /// fewest wanted flags missing, then fewest flags that are not wanted. Then
@@ -225,6 +229,10 @@ pub(crate) struct ShaderSource {
     /// domain shader by the names of the vertex and the domain shader. No
     /// value: the vertex shader is not the shader of a static mesh.
     layouts: Mutex<HashMap<String, Result<Option<Arc<VertexLayout>>, String>>>,
+    /// The translated vertex (and domain) shaders that a material probed
+    /// again with its own uniform values ([`ShaderSource::pixel_inputs_with`]),
+    /// by the key of `layouts`. Only those: the graphs are large.
+    probed: Mutex<HashMap<String, Result<Option<Arc<Probed>>, String>>>,
 }
 
 /// The vertex and the domain shaders of one family.
@@ -369,6 +377,7 @@ impl ShaderSource {
             compiled: Mutex::default(),
             vertex: Mutex::default(),
             layouts: Mutex::default(),
+            probed: Mutex::default(),
         })
     }
 
@@ -514,10 +523,7 @@ impl ShaderSource {
     /// The outputs of the vertex shader `perm`, or with `domain` those of
     /// that domain shader when `perm` feeds it.
     fn layout(&self, perm: &Permutation, domain: Option<&Permutation>) -> Result<Option<Arc<VertexLayout>>, String> {
-        let key = match domain {
-            Some(domain) => format!("{} -> {}", perm.path, domain.path),
-            None => perm.path.clone(),
-        };
+        let key = layout_key(perm, domain);
         if let Some(known) = self.layouts.lock().unwrap().get(&key) {
             return known.clone();
         }
@@ -542,6 +548,60 @@ impl ShaderSource {
         });
         self.layouts.lock().unwrap().insert(key, result.clone());
         result
+    }
+
+    /// The vertex shader `perm` (with `domain`, that domain shader when
+    /// `perm` feeds it) translated and ready to probe; cached as
+    /// [`ShaderSource::layout`].
+    fn probed(&self, perm: &Permutation, domain: Option<&Permutation>) -> Result<Option<Arc<Probed>>, String> {
+        let key = layout_key(perm, domain);
+        if let Some(known) = self.probed.lock().unwrap().get(&key) {
+            return known.clone();
+        }
+        let read = || {
+            let spirv = self.pak.read_spirv(perm).map_err(|e| e.to_string())?;
+            let domain_spirv = domain.map(|d| self.pak.read_spirv(d)).transpose().map_err(|e| e.to_string())?;
+            let probed = super::on_translator_stack(|| {
+                let module = Module::parse(&spirv).map_err(|e| e.to_string())?;
+                match &domain_spirv {
+                    Some(d) => {
+                        let domain = Module::parse(d).map_err(|e| e.to_string())?;
+                        probe_tessellated(&module, &domain).map_err(|e| e.to_string())
+                    }
+                    None => Probed::new(&module).map_err(|e| e.to_string()),
+                }
+            })?;
+            Ok(probed.map(Arc::new))
+        };
+        let result = read().map_err(|e: String| format!("vertex shader {key}: {e}"));
+        self.probed.lock().unwrap().insert(key, result.clone());
+        result
+    }
+
+    /// As [`ShaderSource::pixel_inputs`], with the value `uniform` gives
+    /// each uniform of the vertex shaders that it has one for: the material's
+    /// own values in place of the probe's (WOR-975). Both probe paths use
+    /// [`with_vertex_twins`] to select the same feeding vertex shaders.
+    pub(crate) fn pixel_inputs_with(
+        &self,
+        family: &str,
+        vertex_entry: Option<&str>,
+        domain_entry: Option<&str>,
+        vertex_instance: &BTreeMap<String, String>,
+        pixel: &Compiled,
+        uniform: UniformValue,
+    ) -> Result<BTreeMap<String, Component>, String> {
+        with_vertex_twins(pixel.rt, || self.twin_runtime_flags(family, pixel), |rt| {
+            let vertex = self.vertex_shaders(family)?;
+            let mut layouts = Vec::new();
+            for (perm, domain) in feeding(&vertex, vertex_entry, domain_entry, pixel, rt)? {
+                if let Some(probed) = self.probed(perm, domain)? {
+                    layouts.push(probed.layout_with(uniform));
+                }
+            }
+            let module = Module::parse(&pixel.spirv).map_err(|e| e.to_string())?;
+            bind(&module, &layouts.iter().collect::<Vec<_>>(), vertex_instance)
+        })
     }
 
     /// What each input scalar of the pixel shader `pixel` of `family` is, by
@@ -572,17 +632,10 @@ impl ShaderSource {
         domain_entry: Option<&str>,
         vertex_instance: &BTreeMap<String, String>,
         pixel: &Compiled,
-    ) -> Result<BTreeMap<String, Component>, String> {
-        let first = self.pixel_inputs_for(family, vertex_entry, domain_entry, pixel, vertex_instance, pixel.rt);
-        if first.as_ref().is_err_and(|e| e == NO_VERTEX_SHADER) {
-            for rt in self.twin_runtime_flags(family, pixel)? {
-                let twin = self.pixel_inputs_for(family, vertex_entry, domain_entry, pixel, vertex_instance, rt);
-                if !twin.as_ref().is_err_and(|e| e == NO_VERTEX_SHADER) {
-                    return twin;
-                }
-            }
-        }
-        first
+    ) -> Result<(BTreeMap<String, Component>, BTreeMap<String, Vec<Assumption>>), String> {
+        with_vertex_twins(pixel.rt, || self.twin_runtime_flags(family, pixel), |rt| {
+            self.pixel_inputs_for(family, vertex_entry, domain_entry, pixel, vertex_instance, rt)
+        })
     }
 
     /// The runtime flags `r` (other than those of `pixel`, lowest first) for
@@ -615,39 +668,9 @@ impl ShaderSource {
         pixel: &Compiled,
         vertex_instance: &BTreeMap<String, String>,
         rt: u64,
-    ) -> Result<BTreeMap<String, Component>, String> {
+    ) -> Result<(BTreeMap<String, Component>, BTreeMap<String, Vec<Assumption>>), String> {
         let vertex = self.vertex_shaders(family)?;
-        let consumer = reflect(&pixel.spirv).map_err(|e| e.to_string())?;
-        let same_flags = |perm: &Permutation| vertex.flags.feeds(perm, pixel.gl, rt, vertex.pixel_rt);
-        let domains: Vec<&Permutation> = vertex
-            .shaders
-            .iter()
-            .filter(|(perm, reflection)| {
-                perm.stage == Stage::Domain
-                    && domain_entry.is_some_and(|entry| perm.entry == entry)
-                    && same_flags(perm)
-                    && reflection.feeds(&consumer)
-            })
-            .map(|(perm, _)| perm)
-            .collect();
-        // With a domain stage the vertex shader links to the hull shader,
-        // not to the pixel shader.
-        let feeding: Vec<&Permutation> = vertex
-            .shaders
-            .iter()
-            .filter(|(perm, reflection)| {
-                perm.stage == Stage::Vertex
-                    && of_pass(perm, vertex_entry)
-                    && same_flags(perm)
-                    && (!domains.is_empty() || reflection.feeds(&consumer))
-            })
-            .map(|(perm, _)| perm)
-            .collect();
-        let pairs: Vec<(&Permutation, Option<&Permutation>)> = if domains.is_empty() {
-            feeding.iter().map(|&v| (v, None)).collect()
-        } else {
-            domains.iter().flat_map(|&d| feeding.iter().map(move |&v| (v, Some(d)))).collect()
-        };
+        let pairs = feeding(&vertex, vertex_entry, domain_entry, pixel, rt)?;
         // The layout of each, on all threads, in the order of the shaders.
         let layouts: Vec<Arc<VertexLayout>> = pairs
             .par_iter()
@@ -659,7 +682,8 @@ impl ShaderSource {
             .flatten()
             .collect();
         let module = Module::parse(&pixel.spirv).map_err(|e| e.to_string())?;
-        bind(&module, &layouts.iter().map(Arc::as_ref).collect::<Vec<_>>(), vertex_instance)
+        let layouts: Vec<&VertexLayout> = layouts.iter().map(Arc::as_ref).collect();
+        Ok((bind(&module, &layouts, vertex_instance)?, assumed(&module, &layouts)?))
     }
 
     fn source(&self, stem: &str) -> Option<String> {
@@ -677,6 +701,57 @@ impl ShaderSource {
     }
 }
 
+/// The key of a vertex shader, or of a domain shader fed by one, in the
+/// caches of [`ShaderSource`].
+fn layout_key(perm: &Permutation, domain: Option<&Permutation>) -> String {
+    match domain {
+        Some(domain) => format!("{} -> {}", perm.path, domain.path),
+        None => perm.path.clone(),
+    }
+}
+
+/// The vertex shaders, each with its domain shader if the pass has one, that
+/// can feed the pixel shader `pixel` (see [`ShaderSource::pixel_inputs`]).
+fn feeding<'v>(
+    vertex: &'v VertexShaders,
+    vertex_entry: Option<&str>,
+    domain_entry: Option<&str>,
+    pixel: &Compiled,
+    rt: u64,
+) -> Result<Vec<(&'v Permutation, Option<&'v Permutation>)>, String> {
+    let consumer = reflect(&pixel.spirv).map_err(|e| e.to_string())?;
+    let same_flags = |perm: &Permutation| vertex.flags.feeds(perm, pixel.gl, rt, vertex.pixel_rt);
+    let domains: Vec<&Permutation> = vertex
+        .shaders
+        .iter()
+        .filter(|(perm, reflection)| {
+            perm.stage == Stage::Domain
+                && domain_entry.is_some_and(|entry| perm.entry == entry)
+                && same_flags(perm)
+                && reflection.feeds(&consumer)
+        })
+        .map(|(perm, _)| perm)
+        .collect();
+    // With a domain stage the vertex shader links to the hull shader,
+    // not to the pixel shader.
+    let feeding: Vec<&Permutation> = vertex
+        .shaders
+        .iter()
+        .filter(|(perm, reflection)| {
+            perm.stage == Stage::Vertex
+                && of_pass(perm, vertex_entry)
+                && same_flags(perm)
+                && (!domains.is_empty() || reflection.feeds(&consumer))
+        })
+        .map(|(perm, _)| perm)
+        .collect();
+    Ok(if domains.is_empty() {
+        feeding.iter().map(|&v| (v, None)).collect()
+    } else {
+        domains.iter().flat_map(|&d| feeding.iter().map(move |&v| (v, Some(d)))).collect()
+    })
+}
+
 impl ParamDefaults for ShaderSource {
     fn defaults(&self, family: &str, flags: &BTreeSet<String>) -> BTreeMap<String, Vec<f32>> {
         let key = (family.to_owned(), flags.clone());
@@ -690,5 +765,57 @@ impl ParamDefaults for ShaderSource {
             .unwrap_or_default();
         self.defaults.lock().unwrap().insert(key, d.clone());
         d
+    }
+}
+
+/// Retry only a missing static vertex binding with pixel programs proved to be
+/// twins. A different binding error must remain visible.
+fn with_vertex_twins<T>(
+    rt: u64,
+    twins: impl FnOnce() -> Result<Vec<u64>, String>,
+    mut inputs: impl FnMut(u64) -> Result<T, String>,
+) -> Result<T, String> {
+    let first = inputs(rt);
+    if first.as_ref().is_err_and(|e| e == NO_VERTEX_SHADER) {
+        for rt in twins()? {
+            let twin = inputs(rt);
+            if !twin.as_ref().is_err_and(|e| e == NO_VERTEX_SHADER) {
+                return twin;
+            }
+        }
+    }
+    first
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn vertex_twins_retry_missing_static_bindings_with_material_values() {
+        // Synthetic flags and bindings: the first stage reads bones and has
+        // no static layout; its twin has a compute-skinned static layout.
+        for material_value in [None, Some(0.75_f32)] {
+            let mut tried = Vec::new();
+            let result = with_vertex_twins(1, || Ok(vec![2, 4]), |rt| {
+                tried.push(rt);
+                match rt {
+                    4 => Ok(Component::Constant(material_value.unwrap_or(0.0))),
+                    _ => Err(NO_VERTEX_SHADER.to_owned()),
+                }
+            });
+            assert_eq!(tried, [1, 2, 4]);
+            assert_eq!(result, Ok(Component::Constant(material_value.unwrap_or(0.0))));
+        }
+    }
+
+    #[test]
+    fn vertex_twins_preserve_success_and_other_errors() {
+        for first in [Ok(3), Err("invalid vertex shader".to_owned())] {
+            let result = with_vertex_twins(1, || panic!("must not look for twins"), |_| first.clone());
+            assert_eq!(result, first);
+        }
+        let result: Result<(), _> = with_vertex_twins(1, || Ok(vec![2]), |_| Err(NO_VERTEX_SHADER.to_owned()));
+        assert_eq!(result, Err(NO_VERTEX_SHADER.to_owned()));
     }
 }

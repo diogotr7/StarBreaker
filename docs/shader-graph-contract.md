@@ -894,6 +894,32 @@ has no other writer. `source.translator_version` is `tidy-15`.
   shader writes the screen position where the vertex shader of the hull
   link writes the position, so the vertex shader alone gives wrong inputs
   there.
+- **Uniforms of the vertex probe.** The probe of the vertex stage gives a
+  uniform whose name ends in `Scale` and a diagonal cell of a matrix the
+  value 1. The rotation and scale members of a massive instance described
+  above are 1 too; each other uniform is 0
+  (`starbreaker_shadergraph::vertex`). Selection version 8 keeps these
+  identity values and the material assumptions in the same cache entry. A
+  name that the probe values give a pixel input (a mesh value, a view
+  value, a screen axis, a constant) holds only for those values. So the
+  layout keeps, for each such input, the uniforms that it reads and their
+  probe values. For each material, the binding compares them with the
+  value that the binding table gives each uniform. Where one differs, the
+  export probes the vertex shaders again with the material's own values
+  and binds the input as they then give it (WOR-975): the alpha reference
+  or a wind value of a material that the vertex shader passes on is then
+  the material's constant, not 0. If the input then has no binding (its
+  value is made from the position and the view), a graph that reads it is
+  refused, with the uniform and its value in the reason. A uniform that the
+  binding table gives no value keeps the probe's value: the view and the
+  object are not moved, the time is 0, and the engine's texture matrix
+  (`MatDiffuseTCMatrix`) and vertex deform (`_Wave*`) of a material are the
+  identity and none.
+  Recounted on LIVE, 5 Dec 2026, against target `981e95a25`: `Illum`
+  has 63,585 graphs (before: 63,845); the other 16 families are unchanged.
+  This is the graph-availability census, not the add-on import-decision
+  inventory in `docs/retirement/`. That dated inventory still needs its
+  separate `--inventory` recount before its aggregate totals are updated.
 - **Families with no flag file.** `Layer` has no flag file, and its cached
   shaders have no generation flag. Each `Layer` material then has the
   shader with no flag.
@@ -1022,7 +1048,7 @@ has no other writer. `source.translator_version` is `tidy-15`.
   | `Hologram` | 327 of 328 | 99.7 % | A texture file that is not in the game data (1) |
   | `HologramCIG` | 281 of 294 | 95.6 % | A texture file that is not in the game data (12) |
   | `HumanSkin_V2` | 630 of 649 | 97.1 % | Texture files (19). The 81 body materials with no linked vertex shader have one since WOR-956 ([twin pixel shaders](#the-exporters-writer), compute-skinned vertex) |
-  | `Illum` | 63831 of 67117 | 95.1 % | No vertex shader of a static mesh links (1180); texture slots with no file (`BlendMapTexture` 659, `DetailMap2Texture` 418, `HeightMap2Texture` 184, `diffuseMap` 171, `screenNoiseMap` 48); size of a height texture with no file (507); no compiled shader for the flags (32). Recounted after the [engine flags](#engine-flags) (WOR-952): 1056 more; before it no compiled G-buffer shader refused 1163. LIVE, 4 Dec 2026 |
+  | `Illum` | 63585 of 67117 | 94.7 % | The material's uniform values refuse 260 graphs that the default vertex probe kept; see "Uniforms of the vertex probe" above. Recounted on LIVE, 5 Dec 2026 (WOR-988), against `981e95a25` (63845 before these uniform checks). The other 16 families are unchanged |
   | `Layer` | 2138 of 2241 | 95.4 % | See below. Recounted after the clear coat (WOR-934) |
   | `LayerBlend_V2` | 46821 of 47440 | 98.7 % | See below. Recounted after the [engine flags](#engine-flags) (WOR-952) |
   | `MeshDecal` | 6646 of 7138 | 93.1 % | The reflectance of a blended decal has no known form (200); a palette decal word with no value (172); texture slots with no file (106); the massive-instance word `matInfo.x` of the pixel shader with `_RT_MASSIVE_INSTANCING_ATTR` (12; before WOR-956 the vertex shaders disagreed on `TEXCOORD0.w`; since WOR-973 11 have a graph, see "Run-time inputs"). Recounted after the rule for `RenderToTextureSizeParams[0]` (WOR-894) |

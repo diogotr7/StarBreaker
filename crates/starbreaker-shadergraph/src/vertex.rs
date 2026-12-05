@@ -40,8 +40,20 @@
 //! - The view and the projection are not moved either: the clip-space
 //!   position that the shader writes is the position. So a value that is
 //!   `0.5 * x + 0.5` of the position is named a screen axis.
-//! - A value that reads a uniform is never a constant, also when it has one
-//!   value on all probes: the probe's uniform is not the material's.
+//! - A product of uniforms, including one multiplied by a mesh value,
+//!   keeps its uniform inputs even when the probe makes it constant.
+//!   A different constant that reads uniforms records their probe values
+//!   as assumptions, so the material can be probed with its own values.
+//! - A name that the probe values give (a mesh value, a view value, a
+//!   screen axis, a constant) holds only for a material whose uniforms have
+//!   the probe's values. The layout keeps, for each such scalar, the uniform
+//!   leaves that it reads and the value that the probe gave each
+//!   ([`VertexLayout::assumed`], WOR-975). The binding of a material
+//!   compares them with the material's own values; where one differs, the
+//!   shader decides: [`Probed::layout_with`] probes it again with the
+//!   material's values. A name that comes from the form of the value (a
+//!   product of uniforms, a mesh value times one, a derived value) keeps
+//!   none: its value is the material's.
 //! - The camera is at the origin (its position is a uniform, so it is 0). So
 //!   the distance from the camera to the point is the length of the probe
 //!   position. The probe positions have different lengths, and no other
@@ -119,9 +131,44 @@ pub enum Component {
 
 /// The outputs of one vertex shader of a static mesh: link location to the
 /// scalars of the output.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct VertexLayout {
     pub outputs: BTreeMap<u32, Vec<Component>>,
+    /// For each scalar of `outputs`: the uniforms whose probe value its name
+    /// assumes (see the module text). Empty for a name that comes from the
+    /// form of the value. A location that is not here assumes nothing.
+    pub assumed: BTreeMap<u32, Vec<Vec<Assumption>>>,
+}
+
+/// A uniform leaf that a scalar reads, and the value that the probe gave it.
+/// The name of the scalar holds for a material that gives the leaf this
+/// value.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Assumption {
+    /// The leaf name, as the binding names a uniform.
+    pub leaf: String,
+    /// How the shader reads it: a packed field of a word is read as `Kind::I`.
+    pub kind: Kind,
+    /// The probe value, as the bits of a value of `kind`.
+    pub bits: u32,
+}
+
+/// The value that the probe gives a uniform (see the module text): a cell
+/// of the diagonal of a matrix and a uniform whose name ends in `Scale` are
+/// 1. The rotation and scale members in [`INSTANCE_ONES`] are 1 too; all
+/// other uniforms are 0.
+fn probe_uniform(kind: Kind, name: &str) -> u32 {
+    if kind != Kind::F {
+        return 0;
+    }
+    let one = match matrix_cell(name) {
+        Some((row, column)) => row == column,
+        None => {
+            name.rsplit_once('.').is_some_and(|(rest, _)| rest.ends_with("Scale"))
+                || INSTANCE_ONES.iter().any(|member| name.ends_with(member))
+        }
+    };
+    if one { 1.0f32.to_bits() } else { 0.0f32.to_bits() }
 }
 
 /// A value is equal to a probe value inside this difference. The packed
@@ -296,11 +343,16 @@ fn pack_qtangent(p: &Probe) -> [u32; 2] {
     [q[0] << 16 | q[1], q[2] << 16 | q[3]]
 }
 
+/// The value of a uniform leaf for a probe run, as the bits of a value of
+/// the kind, or nothing for the probe's value.
+pub type UniformValue<'a> = &'a dyn Fn(Kind, &str) -> Option<u32>;
+
 /// The inputs of one probe run.
 struct ProbeInputs<'a> {
     probe: &'a Probe,
     /// Variable name of each vertex stream.
     streams: &'a [(String, Stream)],
+    uniform: UniformValue<'a>,
 }
 
 /// The stream of a leaf: its variable name, the stream, and the component
@@ -346,17 +398,7 @@ impl Inputs for ProbeInputs<'_> {
             // with four components has 1 in the fourth.
             return values.get(i).copied().unwrap_or(1.0).to_bits();
         }
-        if kind != Kind::F {
-            return 0;
-        }
-        let one = match matrix_cell(name) {
-            Some((row, column)) => row == column,
-            None => {
-                name.rsplit_once('.').is_some_and(|(rest, _)| rest.ends_with("Scale"))
-                    || INSTANCE_ONES.iter().any(|member| name.ends_with(member))
-            }
-        };
-        if one { 1.0f32.to_bits() } else { 0.0f32.to_bits() }
+        (self.uniform)(kind, name).unwrap_or_else(|| probe_uniform(kind, name))
     }
 
     fn texture(&mut self, _: &TexRead, _: &[f32], _: Option<f32>) -> [f32; 4] {
@@ -468,9 +510,49 @@ fn mesh_value(stream: Stream, i: usize) -> Option<(MeshAttribute, u8)> {
 /// The outputs of a vertex shader, or nothing if it is not the shader of a
 /// static mesh (see the module text).
 pub fn classify(module: &Module) -> Result<Option<VertexLayout>, Error> {
-    let Some(streams) = static_streams(module)? else { return Ok(None) };
-    let t = translate(module)?;
-    Ok(Some(layout(&t.graph, &t.outputs, &output_locations(module), &streams)))
+    Ok(Probed::new(module)?.map(|p| p.layout()))
+}
+
+/// The vertex stage of a static mesh, translated, ready to probe.
+pub struct Probed {
+    graph: Graph,
+    /// The scalars of each output variable in `graph`.
+    outputs: BTreeMap<String, Vec<NodeId>>,
+    /// The link location of each located output.
+    locations: BTreeMap<String, u32>,
+    /// The vertex streams that the probe fills.
+    streams: Vec<(String, Stream)>,
+}
+
+impl Probed {
+    /// The vertex shader `module`, or nothing if it is not the shader of a
+    /// static mesh (see the module text).
+    pub fn new(module: &Module) -> Result<Option<Self>, Error> {
+        let Some(streams) = static_streams(module)? else { return Ok(None) };
+        let t = translate(module)?;
+        Ok(Some(Probed { graph: t.graph, outputs: t.outputs, locations: output_locations(module), streams }))
+    }
+
+    pub(crate) fn from_parts(
+        graph: Graph,
+        outputs: BTreeMap<String, Vec<NodeId>>,
+        locations: BTreeMap<String, u32>,
+        streams: Vec<(String, Stream)>,
+    ) -> Self {
+        Probed { graph, outputs, locations, streams }
+    }
+
+    /// The outputs, with the probe's uniform values.
+    pub fn layout(&self) -> VertexLayout {
+        self.layout_with(&|_, _| None)
+    }
+
+    /// The outputs, with the value `uniform` gives each uniform leaf that it
+    /// has one for, and the probe's value for the others. The assumptions
+    /// ([`VertexLayout::assumed`]) stay those of the probe.
+    pub fn layout_with(&self, uniform: UniformValue) -> VertexLayout {
+        layout(&self.graph, &self.outputs, &self.locations, &self.streams, uniform)
+    }
 }
 
 /// The vertex streams of a vertex shader by variable name, or nothing if it
@@ -553,6 +635,7 @@ pub(crate) fn layout(
     outputs: &BTreeMap<String, Vec<NodeId>>,
     locations: &BTreeMap<String, u32>,
     streams: &[(String, Stream)],
+    uniform: UniformValue,
 ) -> VertexLayout {
     let located: Vec<(u32, &Vec<NodeId>)> =
         outputs.iter().filter_map(|(name, scalars)| Some((*locations.get(name)?, scalars))).collect();
@@ -567,14 +650,15 @@ pub(crate) fn layout(
     // writes again is the same node. A constant w is no depth (no perspective).
     let clip_w = clip.map(|c| c[3]).filter(|&w| !matches!(graph.node(w).op, Op::Const(_)));
     let probes = probes();
-    let runs: Vec<Vec<u32>> = probes.iter().map(|probe| graph.evaluate(&roots, &mut ProbeInputs { probe, streams })).collect();
+    let runs: Vec<Vec<u32>> = probes.iter().map(|probe| graph.evaluate(&roots, &mut ProbeInputs { probe, streams, uniform })).collect();
     // The clip-space position on each probe, if the shader writes one.
     let clips: Option<Vec<[f32; 4]>> = (roots.len() == count + 4)
         .then(|| runs.iter().map(|run| [0, 1, 2, 3].map(|i| f32::from_bits(run[count + i]))).collect());
-    let mut layout = VertexLayout { outputs: BTreeMap::new() };
+    let mut layout = VertexLayout::default();
     let mut k = 0;
     for (location, scalars) in located {
         let mut components = Vec::new();
+        let mut assumed = Vec::new();
         for &root in scalars {
             let values: Vec<f32> = runs
                 .iter()
@@ -588,11 +672,13 @@ pub(crate) fn layout(
             k += 1;
             if Some(root) == clip_w {
                 components.push(Component::ViewDepth);
+                assumed.push(assumptions(graph, root, streams));
                 continue;
             }
             let product = uniform_product(graph, root, streams);
             if let Some((factor, leaves, None)) = &product {
                 components.push(Component::Uniforms { factor: *factor, leaves: leaves.clone() });
+                assumed.push(Vec::new());
                 continue;
             }
             let leaves: Vec<&str> = graph.live(&[root]).into_iter().filter_map(|n| leaf_name(graph, n)).collect();
@@ -613,6 +699,8 @@ pub(crate) fn layout(
                 Some(Component::Constant(_)) if reads_uniform && scaled.is_some() => None,
                 other => other,
             };
+            // Only a name from the probe values assumes the probe's uniforms.
+            assumed.push(if named.is_some() { assumptions(graph, root, streams) } else { Vec::new() });
             components.push(named.or(scaled).unwrap_or_else(|| {
                 let mut from: Vec<String> = leaves
                     .iter()
@@ -624,8 +712,59 @@ pub(crate) fn layout(
             }));
         }
         layout.outputs.insert(location, components);
+        layout.assumed.insert(location, assumed);
     }
     layout
+}
+
+/// The uniforms that the value at `root` reads, each with the value that
+/// the probe gives it, in the order of the graph.
+fn assumptions(graph: &Graph, root: NodeId, streams: &[(String, Stream)]) -> Vec<Assumption> {
+    let mut out: Vec<Assumption> = Vec::new();
+    for n in graph.live(&[root]) {
+        let (leaf, kind) = match &graph.node(n).op {
+            Op::Leaf(name) => (name, graph.node(n).kind),
+            // The probe reads the word of a packed field as an integer.
+            Op::Field { leaf, .. } => (leaf, Kind::I),
+            _ => continue,
+        };
+        if stream_of(streams, leaf).is_some() || kind == Kind::Tex {
+            continue;
+        }
+        let assumption = Assumption { leaf: leaf.clone(), kind, bits: probe_uniform(kind, leaf) };
+        if !out.contains(&assumption) {
+            out.push(assumption);
+        }
+    }
+    out
+}
+
+/// The leaf name of scalar `i` of a pixel input with `count` scalars.
+fn input_leaf(name: &str, count: usize, i: usize) -> String {
+    if count == 1 { name.to_owned() } else { format!("{name}.{}", ["x", "y", "z", "w"][i]) }
+}
+
+/// What the binding of each input scalar of `pixel` assumes (leaf name as
+/// in [`bind`]): the assumptions of that scalar in all `layouts`. All of
+/// them, not only those of the layout that [`bind`] takes: each of these
+/// vertex shaders can draw the material. A scalar that assumes nothing is
+/// not in the map.
+pub fn assumed(pixel: &Module, layouts: &[&VertexLayout]) -> Result<BTreeMap<String, Vec<Assumption>>, String> {
+    let mut out: BTreeMap<String, Vec<Assumption>> = BTreeMap::new();
+    for (location, name, count) in pixel_inputs(pixel).map_err(|e| e.to_string())? {
+        for layout in layouts {
+            let Some(scalars) = layout.assumed.get(&location) else { continue };
+            for (i, assumptions) in scalars.iter().take(count).enumerate() {
+                for a in assumptions {
+                    let known = out.entry(input_leaf(&name, count, i)).or_default();
+                    if !known.contains(a) {
+                        known.push(a.clone());
+                    }
+                }
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// The instance value that a derived value made `from` these leaves is: the
@@ -696,12 +835,8 @@ pub fn bind(
         }
         _ => a == b,
     };
-    let leaves: Vec<String> = inputs
-        .iter()
-        .flat_map(|(_, name, count)| {
-            (0..*count).map(move |i| if *count == 1 { name.clone() } else { format!("{name}.{}", ["x", "y", "z", "w"][i]) })
-        })
-        .collect();
+    let leaves: Vec<String> =
+        inputs.iter().flat_map(|(_, name, count)| (0..*count).map(move |i| input_leaf(name, *count, i))).collect();
     let (first, _) = &groups[0];
     for (other, _) in &groups[1..] {
         if let Some(i) = first.iter().zip(other).position(|(a, b)| !same(a, b)) {
@@ -725,8 +860,7 @@ pub fn bind(
     let mut binding = BTreeMap::new();
     for (_, name, count) in &inputs {
         for (i, component) in scalars.by_ref().take(*count).enumerate() {
-            let leaf = if *count == 1 { name.clone() } else { format!("{name}.{}", ["x", "y", "z", "w"][i]) };
-            binding.insert(leaf, (*component).clone());
+            binding.insert(input_leaf(name, *count, i), (*component).clone());
         }
     }
     Ok(binding)

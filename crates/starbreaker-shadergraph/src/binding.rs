@@ -31,7 +31,7 @@ use serde::Deserialize;
 use crate::contract::{LightingType, MeshAttribute, PalettePart};
 use crate::graph::{Deriv, Kind};
 use crate::variant::{Binding, Live, LiveClass, Unpack};
-use crate::vertex::Component;
+use crate::vertex::{Assumption, Component};
 
 /// How a number becomes the bits of a field.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -1236,6 +1236,42 @@ impl<'a> TableBinding<'a> {
             None => self.table.vertex_instance.get(leaf).map_or(leaf, String::as_str),
         };
         self.table.instance_floats.get(key).copied()
+    }
+
+    /// The pixel inputs whose binding does not hold for this material, each
+    /// with the reason (WOR-975). `assumed`: for each pixel input scalar, the
+    /// uniforms whose probe value its name assumes ([`crate::vertex::assumed`]).
+    /// The binding does not hold if the binding gives one of them another
+    /// value than the probe. A uniform that the binding gives no value keeps
+    /// the probe's value, as before: the view and the object are not moved,
+    /// and a uniform that the engine sets and the table has no rule for (the
+    /// texture matrix of a material, its vertex deform) is the probe's. The
+    /// WOR-975 census lists those leaves.
+    pub fn assumption_failures(&self, assumed: &BTreeMap<String, Vec<Assumption>>) -> BTreeMap<String, String> {
+        let mut failures = BTreeMap::new();
+        for (input, assumptions) in assumed {
+            let show = |kind: Kind, bits: u32| match kind {
+                Kind::F | Kind::Tex => f32::from_bits(bits).to_string(),
+                Kind::I | Kind::B => (bits as i32).to_string(),
+            };
+            let failure = assumptions.iter().find_map(|a| {
+                let material = match self.value(a.kind, &a.leaf) {
+                    Some(bits) if a.kind == Kind::F && f32::from_bits(bits) == f32::from_bits(a.bits) => return None,
+                    Some(bits) if a.kind != Kind::F && bits == a.bits => return None,
+                    Some(bits) => show(a.kind, bits),
+                    None => return None,
+                };
+                Some(format!(
+                    "the vertex stage binds the pixel input {input} for {} = {}; the material has {material}",
+                    a.leaf,
+                    show(a.kind, a.bits)
+                ))
+            });
+            if let Some(failure) = failure {
+                failures.insert(input.clone(), failure);
+            }
+        }
+        failures
     }
 
     /// The value of a [`MeshSource::Uniforms`] product (see there).

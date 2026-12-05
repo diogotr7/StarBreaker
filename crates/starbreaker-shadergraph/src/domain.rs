@@ -37,17 +37,23 @@ use crate::Error;
 use crate::graph::{Graph, NodeId, Op};
 use crate::module::Module;
 use crate::translate::translate;
-use crate::vertex::{VertexLayout, layout, output_locations, static_streams};
+use crate::vertex::{Probed, VertexLayout, output_locations, static_streams};
 
 /// The outputs of the domain shader `domain` that the vertex shader `vertex`
 /// feeds, or nothing if `vertex` is not the shader of a static mesh.
 pub fn classify_tessellated(vertex: &Module, domain: &Module) -> Result<Option<VertexLayout>, Error> {
+    Ok(probe_tessellated(vertex, domain)?.map(|p| p.layout()))
+}
+
+/// The domain shader `domain` that the vertex shader `vertex` feeds, ready
+/// to probe, or nothing if `vertex` is not the shader of a static mesh.
+pub fn probe_tessellated(vertex: &Module, domain: &Module) -> Result<Option<Probed>, Error> {
     let Some(streams) = static_streams(vertex)? else { return Ok(None) };
     let v = translate(vertex)?;
     let d = translate(domain)?;
     let mut graph = v.graph;
     let outputs = compose(&mut graph, &v.outputs, &d.graph, &d.outputs).map_err(Error::Malformed)?;
-    Ok(Some(layout(&graph, &outputs, &output_locations(domain), &streams)))
+    Ok(Some(Probed::from_parts(graph, outputs, output_locations(domain), streams)))
 }
 
 /// The value of an input leaf of the domain shader at corner 0 of a patch
