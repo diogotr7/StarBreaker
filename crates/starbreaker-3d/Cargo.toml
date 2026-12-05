@@ -38,5 +38,6 @@ sha2 = "0.11"
 sha2 = "0.11"
 
 [dev-dependencies]
+rspirv = "0.13"
 env_logger = { workspace = true }
 memmap2 = "0.9"

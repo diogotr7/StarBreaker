@@ -723,7 +723,7 @@ fn the_request_of_a_material_changes_with_what_the_graph_depends_on() {
 
 /// A ZIP file that stores `files` with no compression (and a CRC of 0: the
 /// archive reader does not check it).
-fn stored_zip(files: &[(&str, &[u8])]) -> Vec<u8> {
+pub(super) fn stored_zip(files: &[(&str, &[u8])]) -> Vec<u8> {
     let (mut out, mut central) = (Vec::new(), Vec::new());
     for (name, data) in files {
         let (crc, offset, size) = (0u32, out.len() as u32, data.len() as u32);

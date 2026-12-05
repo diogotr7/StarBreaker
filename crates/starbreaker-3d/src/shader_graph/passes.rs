@@ -8,6 +8,10 @@ use starbreaker_shadergraph::graph::ScalarOp;
 
 use super::*;
 
+#[cfg(test)]
+#[path = "passes_tests.rs"]
+mod regression_tests;
+
 /// The shader modules and combined blend of a selected technique.
 pub(super) struct Selected {
     pub colour: Arc<select::Compiled>,
@@ -57,7 +61,7 @@ impl Shared {
         let pass = table
             .pass(&flags, sub.is_additive(), sub.opacity)
             .ok_or_else(|| format!("the family {} has no pass for the flags of the material", table.family))?;
-        let read = |pass: Pass| {
+        let read = |pass: Pass| -> Result<Selected, select::EntryError> {
             let mut runtime = pass.runtime_flags;
             runtime.extend(table.alpha_test_flag.iter().filter(|_| sub.alpha_test > 0.0).cloned());
             let colour = source.spirv(&table.family, &pass.entry, &flags, &runtime)?;
@@ -80,12 +84,9 @@ impl Shared {
         // An absent preferred entry can select its documented main-view
         // representation. fallback_pass excludes flag-selected techniques;
         // their failure cannot silently select the default technique.
-        // ShaderSource's missing-entry diagnostic is distinct from read,
-        // flag and table errors; those errors must remain visible.
-        let missing_entry = selected
-            .as_ref()
-            .err()
-            .is_some_and(|why: &String| why.starts_with("the shader cache has no "));
+        // Read, flag and table errors keep their diagnostics and cannot
+        // silently select a different technique.
+        let missing_entry = matches!(selected, Err(select::EntryError::MissingEntry(_)));
         if missing_entry
             && can_fallback
             && let Some(pass) = table.fallback_pass(&flags, sub.is_additive(), sub.opacity)
@@ -93,7 +94,7 @@ impl Shared {
         {
             return Ok(selected);
         }
-        selected
+        selected.map_err(|e| e.to_string())
     }
 }
 
@@ -137,7 +138,7 @@ impl ShaderGraphs {
         compiled: Arc<select::Compiled>,
         vertex_entry: Option<String>,
     ) -> Result<Pixel, String> {
-        let key = (compiled.hash.clone(), compiled.gl, vertex_entry.clone());
+        let key = (table, compiled.hash.clone(), compiled.gl, vertex_entry.clone());
         let binding = if let Some(known) = self.mesh.get(&key) {
             known.clone()
         } else {
@@ -180,7 +181,7 @@ impl ShaderGraphs {
             .as_ref()
             .filter(|r| selected.blend.is_some() && r.lights(&flags));
         let roles = lit.map(|_| format!("{:?} {:?}", pixel.mesh, alpha.as_ref().map(|a| &a.mesh)));
-        let key = (selected.hash.clone(), selected.blend, roles);
+        let key = (table, selected.hash.clone(), selected.blend, roles);
         let translated = self
             .translated
             .entry(key)
