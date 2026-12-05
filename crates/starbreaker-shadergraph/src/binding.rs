@@ -175,6 +175,13 @@ impl LitRule {
 pub struct ForwardPass {
     /// The entry point of the pixel shader.
     pub entry: String,
+    /// Alpha-only pass drawn before the additive colour pass. Together they
+    /// form a premultiplied blend. Both entries must exist in the cache.
+    #[serde(default)]
+    pub alpha_entry: Option<String>,
+    /// Vertex entry of this pass, when different from the G-buffer entry.
+    #[serde(default)]
+    pub vertex_entry: Option<String>,
     /// The generation flag that selects this pass (`#if %FLAG` around the
     /// pass in the technique). No flag: the pass of all other materials.
     #[serde(default)]
@@ -421,6 +428,11 @@ pub struct Table {
     /// `%_RT_DISSOLVE`, never with `%_RT_MOTION_VECTORS` or `%_RT_EMISSIVE`.
     #[serde(default)]
     pub transparent: Option<ForwardPass>,
+    /// Main-view representation used if the preferred cache entry is absent:
+    /// DisplayScreen's General pass, or the alpha/additive representation of
+    /// UIMesh's default forward technique. Flag-selected entries stay separate.
+    #[serde(default)]
+    pub fallback: Option<ForwardPass>,
     /// For a family whose forward passes light the surface: the light and
     /// the role rules. None: the forward passes have no lighting.
     #[serde(default)]
@@ -626,10 +638,20 @@ impl Table {
                 ));
             }
         }
-        if table.forward.iter().any(|p| !p.runtime_flags.is_empty()) {
-            return Err(format!("{}: only a transparent pass has its own runtime flags", table.family));
+        if table.fallback.is_some() && table.gbuffer_entry.is_none() && table.forward.iter().all(|p| p.flag.is_some()) {
+            return Err(format!("{}: a fallback needs a G-buffer or an unflagged default forward entry", table.family));
         }
-        if table.lit.is_some() && table.forward.is_empty() && table.transparent.is_none() {
+        for pass in table.forward.iter().chain(&table.transparent).chain(&table.fallback) {
+            if pass.alpha_entry.as_ref().is_some_and(|e| e.is_empty() || *e == pass.entry)
+                || pass.alpha_entry.is_some() && (pass.blend != Blend::Premultiplied || pass.material_state || pass.alpha_blend_flag.is_some())
+            {
+                return Err(format!("{}: an alpha entry needs a distinct entry and a fixed premultiplied blend", table.family));
+            }
+        }
+        if table.forward.iter().chain(table.fallback.iter().filter(|_| table.gbuffer_entry.is_none())).any(|p| !p.runtime_flags.is_empty()) {
+            return Err(format!("{}: only a G-buffer family's forward pass has its own runtime flags", table.family));
+        }
+        if table.lit.is_some() && table.forward.is_empty() && table.transparent.is_none() && table.fallback.is_none() {
             return Err(format!("{}: a lit rule is for forward passes", table.family));
         }
         if table.layer_array.is_some() == table.layer_names.is_empty() {
@@ -745,7 +767,7 @@ fn forward_pass(pass: &ForwardPass, mut runtime_flags: Vec<String>, additive: bo
         }
         _ => pass.blend,
     };
-    Pass { entry: pass.entry.clone(), runtime_flags, blend: Some(blend) }
+    Pass { entry: pass.entry.clone(), alpha_entry: pass.alpha_entry.clone(), vertex_entry: pass.vertex_entry.clone(), runtime_flags, blend: Some(blend) }
 }
 
 fn check_fields(word: &str, fields: impl Iterator<Item = (u32, u32)>) -> Result<(), String> {
@@ -769,6 +791,8 @@ fn check_fields(word: &str, fields: impl Iterator<Item = (u32, u32)>) -> Result<
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pass {
     pub entry: String,
+    pub alpha_entry: Option<String>,
+    pub vertex_entry: Option<String>,
     pub runtime_flags: Vec<String>,
     pub blend: Option<Blend>,
 }
@@ -790,7 +814,7 @@ impl Table {
                 Some(pass) if (additive || opacity < 1.0) && pass.draws(flags) => {
                     forward_pass(pass, pass.runtime_flags.clone(), additive, opacity)
                 }
-                _ => Pass { entry: entry.clone(), runtime_flags: self.runtime_flags.clone(), blend: None },
+                _ => Pass { entry: entry.clone(), alpha_entry: None, vertex_entry: self.vertex_entry.clone(), runtime_flags: self.runtime_flags.clone(), blend: None },
             });
         }
         let pass = self.forward.iter().find(|p| p.draws(flags))?;
@@ -805,6 +829,20 @@ impl Table {
     pub fn transparent_pass(&self, flags: &[String], additive: bool, opacity: f32) -> Option<Pass> {
         let pass = self.transparent.as_ref().filter(|p| self.gbuffer_entry.is_some() && p.draws(flags))?;
         Some(forward_pass(pass, pass.runtime_flags.clone(), additive, opacity))
+    }
+
+    /// A main-view representation that can replace an absent preferred
+    /// cache entry. A flagged forward pass has its own technique and cannot
+    /// borrow the fallback of the unflagged default pass.
+    pub fn fallback_pass(&self, flags: &[String], additive: bool, opacity: f32) -> Option<Pass> {
+        self.transparent_pass(flags, additive, opacity).or_else(|| {
+            if self.gbuffer_entry.is_none() && self.forward.iter().find(|p| p.draws(flags)).is_some_and(|p| p.flag.is_some()) {
+                return None;
+            }
+            let pass = self.fallback.as_ref().filter(|p| p.draws(flags))?;
+            let runtime = if self.gbuffer_entry.is_some() { pass.runtime_flags.clone() } else { self.runtime_flags.clone() };
+            Some(forward_pass(pass, runtime, additive, opacity))
+        })
     }
 
     /// The source of a pixel input scalar that the vertex stage found, or

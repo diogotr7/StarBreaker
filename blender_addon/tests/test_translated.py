@@ -57,7 +57,7 @@ from starbreaker_addon.runtime.importer.to_principled import ensure_to_principle
 from starbreaker_addon.runtime.importer.to_principled import TO_PRINCIPLED_INPUTS, to_principled_name  # noqa: E402
 from starbreaker_addon.runtime.importer.translated import NO_GRAPH_REASON, TranslatedMixin  # noqa: E402
 
-FIXTURES = Path(__file__).resolve().parents[2] / "crates" / "starbreaker-shadergraph" / "tests" / "fixtures" / "contract_v7"
+FIXTURES = Path(__file__).resolve().parents[2] / "crates" / "starbreaker-shadergraph" / "tests" / "fixtures" / "contract_v8"
 PALETTE = {
     "Primary": (0.8, 0.2, 0.1),
     "Primary SpecColor": (0.3, 0.4, 0.5),

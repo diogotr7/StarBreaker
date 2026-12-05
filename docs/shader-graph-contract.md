@@ -5,13 +5,13 @@ the Blender add-on. The exporter translates a compiled pixel shader to a graph
 of simple operations. The add-on makes shared node groups from each graph: all
 materials of the variant use them.
 
-This document is the format. Version: **7**.
+This document is the format. Version: **8**.
 
 | Side | Code |
 |---|---|
 | Rust types, reader, validator | `crates/starbreaker-shadergraph` |
 | Add-on reader, validator (no `bpy`) | `blender_addon/starbreaker_addon/runtime/shader_graph.py` |
-| Fixtures that both sides run | `crates/starbreaker-shadergraph/tests/fixtures/contract_v7` |
+| Fixtures that both sides run | `crates/starbreaker-shadergraph/tests/fixtures/contract_v8` |
 
 Version 1 was the file format and its validation. Version 2 adds the
 operations `frem`, `exp` and `log`. Version 3 adds the palette part `decal`
@@ -19,9 +19,10 @@ operations `frem`, `exp` and `log`. Version 3 adds the palette part `decal`
 `cloth` (see [Surface outputs](#surface-outputs)). Version 5 adds the lighting
 type `glass` and the surface outputs `specular_weight` and `transmission`.
 Version 6 adds the surface output `transmittance`. Version 7 adds the
-lighting type `clear_coat` and the surface output `coat`; nothing else is
-different. A reader of version 7 refuses a file of an earlier version
-(`unknown_version`). So an export made with version 6 or earlier needs
+lighting type `clear_coat` and the surface output `coat`. Version 8 defines
+`source.spirv_hash` for a composed pair of compiled pixel modules as well as
+for one module (see below). A reader of version 8 refuses an earlier version
+(`unknown_version`). So an export made with version 7 or earlier needs
 a new export:
 until then the add-on uses its hand-made shader for each material. The exporter writes graphs with its shader graph option: the path of
 the files in an export, and the fields that connect a material to its graph,
@@ -50,8 +51,8 @@ One JSON object. All fields are necessary.
 
 | Field | Type | Content |
 |---|---|---|
-| `contract_version` | integer | `5` |
-| `source` | object | `spirv_hash`: hash of the compiled shader. `translator_version`: version of the translator. Both are text, not empty. |
+| `contract_version` | integer | `8` |
+| `source` | object | `spirv_hash`: SHA-256 of one compiled module, or the ordered pair identity described below. `translator_version`: version of the translator. Both are text, not empty. |
 | `family` | text | The shader family. Not empty. |
 | `variant_key` | text | The key of this variant. Materials with the same key share the graph. Not empty. |
 | `inputs` | list | [Inputs](#inputs) |
@@ -61,6 +62,13 @@ One JSON object. All fields are necessary.
 
 A value has one of two types: `float`, or `vector` (three floats). A colour is
 a vector. A condition is a float: 1 is true, 0 is false.
+
+For an alpha-only pass followed by additive colour, `source.spirv_hash` is
+SHA-256 of the UTF-8 text `alpha-then-additive-v1\n<alpha hash>\n<colour hash>\n`.
+Each module hash is its lower-case SHA-256 in hex. Single-module hashes keep
+their existing meaning. Both module hashes therefore enter translation and
+variant identities; each module also has its own vertex binding and material
+probe assumptions. This changes provenance semantics, not surface sockets.
 
 ## Inputs
 
@@ -470,7 +478,7 @@ today. Code: `crates/starbreaker-shadergraph` (`variant.rs`, `binding.rs`,
 pass in `tidy/`) and `crates/starbreaker-3d/src/shader_graph/`.
 
 The exporter writes each graph with the tidy pass of the next section. It
-has no other writer. `source.translator_version` is `tidy-16`.
+has no other writer. `source.translator_version` is `tidy-17`.
 
 - **Distance from the camera.** A pixel input that the vertex shader makes
   as the length of the position from the camera is the `view` input
@@ -530,12 +538,19 @@ has no other writer. `source.translator_version` is `tidy-16`.
   (`alpha` from the second render target, which must be the same for each
   colour channel). A pass with an alpha-blend runtime flag uses it and the
   alpha blend for a material that does not have the additive flag of the
-  material file. A technique of two passes that add to one blend has the
-  pass that gives that blend: `UIMesh` draws `UIMeshAlphaPS` (`ONE,
-  InvSrcAlpha`, colour 0) and then `UIMeshAdditivePS` (`ONE, ONE`, colour
-  `rgb * a`), which is `a * rgb + (1 - a) * behind`, the alpha blend of
-  `UIMeshPS` (`rgb, a` of the same function). A material with
-  `SINGLE_PASS_ADDITIVE_BLENDING` draws only the additive pass.
+  material file. A technique of two passes can name an `alpha_entry` in
+  addition to its colour `entry`, with a fixed `premultiplied` blend.
+  `UIMesh` without `DEPTHPASS` or `SINGLE_PASS_ADDITIVE_BLENDING` draws
+  `UIMeshAlphaPS` (`ONE, InvSrcAlpha`, colour 0), then `UIMeshAdditivePS`
+  (`ONE, ONE`, colour `rgb * a`). The exporter translates both actual
+  modules and imports the alpha cone into the colour graph when the cache
+  lacks the equivalent `UIMeshPS` entry. If that entry exists, the existing
+  single-module alpha blend stays: it returns `(rgb, a)` from the same
+  `ComputeColourAndAlpha` function. Flag-selected additive and depth passes
+  keep their existing entry selection. Discard
+  affects each pass separately; only a fragment discarded by both passes
+  is discarded by the combined graph. `DEPTHPASS` keeps the alpha blend
+  of `UIMeshPS`; `SINGLE_PASS_ADDITIVE_BLENDING` keeps the additive pass.
 - **Forward passes with the material's blend.** A pass with no blend state
   and no `IgnoreMaterialState` blends as the material says
   (`material_state` in the table): additive for a material with the
@@ -574,6 +589,12 @@ has no other writer. `source.translator_version` is `tidy-16`.
   others `k = 1` with `o` 1 (opaque), 0 (additive), the alpha
   (premultiplied) or the second render target (dual source). The
   `transmission` adds `1 - o`.
+  A terminal `max(colour, 0)` is an outgoing-radiance range conversion,
+  as in `DisplayScreenPS` after `Reflectance_SingleColourBlend`. The cut
+  extracts material weights before it: Blender evaluates nonnegative
+  radiance itself. Internal clamps and other floors stay in the light model.
+  This has the same renderer-domain limit as the half-float upper clamp;
+  it does not preserve negative light or negative emission experiments.
   `UIMesh` lights only a material with the flag `SCENE_LIGHTING` (the `flag`
   of its `lit` rule; the others are `unlit`). In the LIVE data of 4 Dec 2026
   these are the planets and moons of the star map
@@ -1211,6 +1232,15 @@ has no other writer. `source.translator_version` is `tidy-16`.
   bias and the exposure fit come from the same engine helpers
   (`renderToTextureLib`). Materials with no graph (430 of 2686 in the LIVE
   data of 4 Dec 2026):
+  The four materials cached only as `DisplayScreenPS` now select the
+  `General` fallback if the G-buffer cache entry is absent. Its own vertex
+  entry is `DisplayScreenVS`, its requested runtime flags are
+  `%_RT_TILED_SHADING %_RT_FOG`, and its blend is opaque regardless of
+  material opacity or additive state (`IgnoreMaterialState`). It uses
+  `GlassShared` and `frag_basic`, with the same normal, smoothness and
+  reflectance roles as `GlassPBR`, no background image, and forced layer
+  opacity 1. The graph keeps the diffuse weights and screen emission; it
+  does not manufacture a glow. Counts above predate this change.
   - No emission with the values of the material (346; 93 of them name
     `$RenderToTexture`). The shader multiplies the screen image by
     `MatEmissiveColor.a` (from `Glow`) plus the glow of the instance. The
@@ -1314,7 +1344,7 @@ has no other writer. `source.translator_version` is `tidy-16`.
   | No vertex shader of a static mesh links to the pixel shader | 3452 | `Organic` `PLANET_DRIVEN_SHADING` (1721) and `HardSurface` `TERRAIN_BLENDING` (454): the vertex shader reads planet images that an export does not have. `Illum` (1172): also flag `TERRAIN_BLENDING` (73 of 78 in a 1/16 sample; WOR-938). Each of its 726 `IlluminationVS` shaders with the flag reads 8 planet images (`PlanetTerrainSplat`, `PlanetClimate`, `AlbedoEcoSystem` and more), so it is not the shader of a static mesh. Not a link error: an export has no planet. `HumanSkin_V2` (81): fixed in WOR-956 (twin pixel shaders, compute-skinned vertex). Others (24): not investigated |
   | A texture with no file (split on WOR-951, see below) | 2738 | Empty slot with no `absent` value 1722; file not in the game data 626; a texture that the table has no slot for 390 (engine and run-time images) |
   | Forward-only pass: the cache has only `HairPS` or `EyePS` for the flags | 1677 | Done in WOR-944 (1674 have a graph now; see [Flag-selected forward passes](#flag-selected-forward-passes)). Before: `HairPBR`: 104 of 105 in a 1/16 sample have `%HAIR_CAP`; the script declares that material a `Decal`, not `SupportsDeferredShading`, so it is a lit scalp decal over the skin. `Eye`: `%EYE_AO_OVERLAY` and `%EYE_SPECULAR_OVERLAY`; the specular overlay is `Refractive` and reads the picture behind (`BackBufferTex`). Each needs (1) a pass selected by a flag beside the G-buffer pass, (2) the blend state of the pass, which the decoded source does not give (the technique is not decoded), (3) lit roles for a hair cap and an eye cornea, (4) a decal or refraction contract in the add-on |
-  | No compiled shader for the flags | 145 (159 before WOR-964, about 1330 before WOR-952) | WOR-952 applied the [engine flags](#engine-flags): 1211 materials have a graph now (`Illum` 1056, `HairPBR` 78, `LayerBlend_V2` 75, `HardSurface` 2). WOR-964: 14 `Illum` materials with `%TRANSMITTANCE_LIGHTING` and only `IlluminationPS` in the cache draw in the [transparent pass](#the-transparent-pass-of-a-g-buffer-family) now. Left: another pass draws the material (27, from the techniques decoded with `reconstruct` and the runtime flags of the cached shaders, LIVE 4 Dec 2026): `Illum` 9 not in the main view: 8 plant pots with `%BLENDLAYER %PN_TESSELLATION` have only `CustomRenderPassPS` and `ShadowGenPS`, and the Hornet F7C-S `glow` (`%BLENDLAYER %PAINT_MASK`) has only `ShadowGenPS` (its `IlluminationZPassVS` is there, no pixel shader); `UIMesh` 9 with neither `%DEPTHPASS` nor `%SINGLE_PASS_ADDITIVE_BLENDING`: the technique draws two passes, `UIMeshAlphaPS` (`ONE, INV_SRC_ALPHA`, colour 0 and the alpha `a`) then `UIMeshAdditivePS` (`ONE, ONE`, `rgb * a`), so together an alpha blend of `ComputeColourAndAlpha`; a graph needs the colour of one shader and the alpha of the other; `DisplayScreen` 4 drawn in the main view only by the lit forward pass `DisplayScreenPS` (`%_RT_TILED_SHADING`; no blend, `IgnoreMaterialState`), which needs a `lit` rule for the family; `HardSurface` 2 with only `HardSurfacePS` without tiled lights (`%_RT_GLOBAL_ILLUMINATION` or none), not in the main view; `UIPlane` 3 lens composites with `%RTT_COMPOSITE`: that branch of the source has only the technique `FullScreenPass` (`UIPlaneCompPS` over the whole screen), so no mesh draws it. No compiled variant in the cache (118: `GlassPBR` 65, of which `%MONITOREFFECTS_VIDEO` 27; `DisplayScreen` 20, most with a render target that sets `%EMISSIVE_MAP` at run time; `HardSurface` 21; others). The cache holds the variants that the game drew when it was made. A variant that is not there needs another source: see [WOR-924](/WOR/issues/WOR-924) |
+  | No compiled shader for the flags | 145 before WOR-1006 (159 before WOR-964, about 1330 before WOR-952) | WOR-952 applied the [engine flags](#engine-flags): 1211 materials have a graph now (`Illum` 1056, `HairPBR` 78, `LayerBlend_V2` 75, `HardSurface` 2). WOR-964: 14 `Illum` materials with `%TRANSMITTANCE_LIGHTING` and only `IlluminationPS` in the cache draw in the [transparent pass](#the-transparent-pass-of-a-g-buffer-family) now. Left: another pass draws the material (27, from the techniques decoded with `reconstruct` and the runtime flags of the cached shaders, LIVE 4 Dec 2026): `Illum` 9 not in the main view: 8 plant pots with `%BLENDLAYER %PN_TESSELLATION` have only `CustomRenderPassPS` and `ShadowGenPS`, and the Hornet F7C-S `glow` (`%BLENDLAYER %PAINT_MASK`) has only `ShadowGenPS` (its `IlluminationZPassVS` is there, no pixel shader); `UIMesh` 9 with neither `%DEPTHPASS` nor `%SINGLE_PASS_ADDITIVE_BLENDING`: the technique draws two passes, `UIMeshAlphaPS` (`ONE, INV_SRC_ALPHA`, colour 0 and the alpha `a`) then `UIMeshAdditivePS` (`ONE, ONE`, `rgb * a`), so together an alpha blend of `ComputeColourAndAlpha`; the exporter now composes the colour and alpha modules (WOR-1006), with remaining geometry/texture refusals reported separately; `DisplayScreen` 4 drawn in the main view only by the lit forward pass `DisplayScreenPS` (`%_RT_TILED_SHADING`; no blend, `IgnoreMaterialState`), now handled by the family lit fallback (WOR-1006); `HardSurface` 2 with only `HardSurfacePS` without tiled lights (`%_RT_GLOBAL_ILLUMINATION` or none), not in the main view; `UIPlane` 3 lens composites with `%RTT_COMPOSITE`: that branch of the source has only the technique `FullScreenPass` (`UIPlaneCompPS` over the whole screen), so no mesh draws it. No compiled variant in the cache (118: `GlassPBR` 65, of which `%MONITOREFFECTS_VIDEO` 27; `DisplayScreen` 20, most with a render target that sets `%EMISSIVE_MAP` at run time; `HardSurface` 21; others). The cache holds the variants that the game drew when it was made. A variant that is not there needs another source: see [WOR-924](/WOR/issues/WOR-924) |
   | A layer with no value (split on WOR-951, see below) | 1041 | No layer entry 711; layer file not in the game data 258; the layer material has no value 72. A rule for a missing `HardSurface` or `Organic` layer is Tom's decision ([WOR-924](/WOR/issues/WOR-924)) |
   | Size of a height texture with no file | 602 | Empty slot 506 (`Illum` `heightMapTexture` with `PARALLAX_OCCLUSION_MAPPING`, not a missing file); file not in the game data 96 (`Layer` 54, `Illum` 42) |
   | Screen glow set at run time | 346 | `DisplayScreen`: see above (no value in the game data) |
@@ -1468,7 +1498,7 @@ Code: `crates/starbreaker-shadergraph/src/tidy`.
   has the node counts and the result. That report is the survey of the tidy
   pass on the user's own shaders.
 
-## Not in version 7
+## Not in version 8
 
 - The game lights the clear coat only for the light of the environment
   (`MergedTiledShading`); Blender's coat also has the direct lights.

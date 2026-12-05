@@ -40,7 +40,7 @@ from starbreaker_addon.runtime.constants import (  # noqa: E402
 from starbreaker_addon.runtime.importer import PackageImporter  # noqa: E402
 from starbreaker_addon.runtime.importer.to_principled import TO_PRINCIPLED_INPUTS  # noqa: E402
 
-FIXTURES = TESTS.parents[1] / "crates" / "starbreaker-shadergraph" / "tests" / "fixtures" / "contract_v7"
+FIXTURES = TESTS.parents[1] / "crates" / "starbreaker-shadergraph" / "tests" / "fixtures" / "contract_v8"
 SIZE = 4  # texels on each side of a test texture
 POINT = (0.3, -0.2)  # where the camera looks, on a plane from -1 to 1
 CAMERA_DISTANCE = 3.0

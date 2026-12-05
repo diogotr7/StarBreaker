@@ -12,6 +12,12 @@
       "blend": "alpha"
     }
   ],
+  "fallback": {
+    "entry": "UIMeshAdditivePS",
+    "alpha_entry": "UIMeshAlphaPS",
+    "not_flag": "DEPTHPASS",
+    "blend": "premultiplied"
+  },
   "lit": {
     "light": [
       "TiledLightsLightBoxesCB",

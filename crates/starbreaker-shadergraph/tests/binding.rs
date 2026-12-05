@@ -439,24 +439,18 @@ fn a_material_takes_the_first_forward_pass_whose_flag_it_has() {
     assert_eq!((gbuffer.entry.as_str(), gbuffer.blend), ("DemoPS", None));
 }
 
-/// `UIMesh` draws two passes for most materials: `UIMeshAlphaPS` writes
-/// `(0, 0, 0, a)` with `ONE, InvSrcAlpha`, then `UIMeshAdditivePS` writes
-/// `rgb * a` with `ONE, ONE`. Together: `a * rgb + (1 - a) * behind`, the
-/// alpha blend of `UIMeshPS`, which returns `(rgb, a)` of the same function.
-/// With `SINGLE_PASS_ADDITIVE_BLENDING` only the additive pass is drawn.
-/// This test checks only the pass that the table selects; the equality of
-/// the two passes and `UIMeshPS` is the reasoning above, not a test.
+/// DEPTHPASS draws a depth-only pass then the alpha-blended UIMeshPS.
+/// Without it the SINGLE_PASS_ADDITIVE_BLENDING flag selects additive colour.
 #[test]
-fn uimesh_selects_the_alpha_blended_pass_unless_the_material_is_single_pass_additive() {
+fn uimesh_keeps_its_depth_and_single_additive_techniques() {
     let all = tables().expect("the shipped tables parse");
-    let ui = all.iter().find(|t| t.family == "UIMesh").expect("the UIMesh table");
-    let plain = ui.pass(&["PULSEGRADIENT".to_owned()], false, 1.0).unwrap();
-    assert_eq!((plain.entry.as_str(), plain.blend), ("UIMeshPS", Some(Blend::Alpha)));
-    assert!(plain.runtime_flags.is_empty());
-    // The additive flag of the material does not change the technique.
-    assert_eq!(ui.pass(&[], true, 1.0).unwrap(), plain);
-    let single = ui.pass(&["SINGLE_PASS_ADDITIVE_BLENDING".to_owned()], false, 1.0).unwrap();
+    let ui = all.iter().find(|t| t.family == "UIMesh").unwrap();
+    let depth = ui.pass(&["DEPTHPASS".into()], false, 1.0).unwrap();
+    assert_eq!((depth.entry.as_str(), depth.blend), ("UIMeshPS", Some(Blend::Alpha)));
+    assert_eq!(depth.alpha_entry, None);
+    let single = ui.pass(&["SINGLE_PASS_ADDITIVE_BLENDING".into()], false, 1.0).unwrap();
     assert_eq!((single.entry.as_str(), single.blend), ("UIMeshAdditivePS", Some(Blend::Additive)));
+    assert_eq!(single.alpha_entry, None);
 }
 
 /// The engine draws an `Illum` material with an opacity below 1 or the
@@ -1435,4 +1429,64 @@ fn affine_uv_mesh_bindings_roundtrip_through_the_cache_json() {
     let source = MeshSource::UvAffine([3.0, -2.0, 0.5, -0.25, 0.125]);
     let decoded: MeshSource = serde_json::from_value(source.to_json()).unwrap();
     assert_eq!(decoded, source);
+}
+
+/// General without DEPTHPASS draws both compiled entries; DEPTHPASS keeps
+/// the one-pass shader. The material blend does not change the technique.
+#[test]
+fn uimesh_general_uses_the_compiled_colour_and_alpha_passes() {
+    let all = tables().unwrap();
+    let ui = all.iter().find(|t| t.family == "UIMesh").unwrap();
+    let general = ui.fallback_pass(&[], false, 1.0).unwrap();
+    assert_eq!((general.entry.as_str(), general.blend), ("UIMeshAdditivePS", Some(Blend::Premultiplied)));
+    let depth = ui.pass(&["DEPTHPASS".into()], false, 1.0).unwrap();
+    assert_eq!((depth.entry.as_str(), depth.blend), ("UIMeshPS", Some(Blend::Alpha)));
+}
+
+/// A composed forward pass names its alpha entry explicitly; it does not
+/// pretend that the colour shader returned the alpha of the other pass.
+#[test]
+fn a_forward_pass_can_name_the_compiled_alpha_entry() {
+    let pair = r#""forward": [{"entry":"ColourPS", "alpha_entry":"AlphaPS", "blend":"premultiplied"}],"#;
+    let json = DEMO.replace(r#""gbuffer_entry": "DemoPS","#, pair);
+    assert!(Table::parse(&json).is_ok(), "a paired premultiplied pass must parse");
+}
+
+#[test]
+fn an_alpha_entry_cannot_silently_change_the_blend() {
+    for state in [r#""blend":"additive""#, r#""blend":"premultiplied", "material_state":true"#] {
+        let pair = format!(r#""forward": [{{"entry":"ColourPS", "alpha_entry":"AlphaPS", {state}}}],"#);
+        let json = DEMO.replace(r#""gbuffer_entry": "DemoPS","#, &pair);
+        assert!(Table::parse(&json).unwrap_err().contains("fixed premultiplied"));
+    }
+}
+
+#[test]
+fn the_screen_main_view_fallback_ignores_material_blend_state() {
+    let all = tables().unwrap();
+    let screen = all.iter().find(|t| t.family == "DisplayScreen").unwrap();
+    for (additive, opacity) in [(false, 1.0), (true, 1.0), (false, 0.25)] {
+        assert_eq!(screen.pass(&[], additive, opacity).unwrap().blend, None);
+        let pass = screen.fallback_pass(&[], additive, opacity).unwrap();
+        assert_eq!((pass.entry.as_str(), pass.blend), ("DisplayScreenPS", Some(Blend::Opaque)));
+        assert_eq!(pass.vertex_entry.as_deref(), Some("DisplayScreenVS"));
+        assert_eq!(pass.runtime_flags, ["%_RT_TILED_SHADING", "%_RT_FOG"]);
+    }
+    assert!(screen.lit.as_ref().is_some_and(|r| r.lights(&[])));
+}
+
+/// Use the existing equivalent single-module shader when it is cached;
+/// only its absence needs the alpha-plus-additive representation.
+#[test]
+fn uimesh_keeps_the_preferred_equivalent_and_offers_the_compiled_pair_as_fallback() {
+    let all = tables().unwrap();
+    let ui = all.iter().find(|t| t.family == "UIMesh").unwrap();
+    assert_eq!(ui.pass(&[], false, 1.0).unwrap().entry, "UIMeshPS");
+    let fallback = ui.fallback_pass(&[], false, 1.0).unwrap();
+    assert_eq!(fallback.entry, "UIMeshAdditivePS");
+    assert_eq!(fallback.alpha_entry.as_deref(), Some("UIMeshAlphaPS"));
+    let both = vec!["DEPTHPASS".into(), "SINGLE_PASS_ADDITIVE_BLENDING".into()];
+    let additive = ui.pass(&both, false, 1.0).unwrap();
+    assert_eq!((additive.entry.as_str(), additive.blend), ("UIMeshAdditivePS", Some(Blend::Additive)));
+    assert!(ui.fallback_pass(&both, false, 1.0).is_none());
 }
