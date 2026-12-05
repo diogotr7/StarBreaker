@@ -7,6 +7,9 @@ The material inventory for the retirement of the hand-made material builders
 reflectance): non-planet graph 159,993, hand port 14,759. Recounted after
 WOR-956 (on `feature/shader-graph` with WOR-951 to WOR-964): non-planet graph
 162,240, hand port 12,512; no material that had a graph lost it.
+Recounted after WOR-973 (massive-instance words and the probe of a massive
+instance): non-planet graph 162,255, hand port 12,497 (15 more graphs, none
+lost).
 WOR-951 gave each texture and layer refusal its reason in brackets (empty
 slot, file not in the game data, no layer, and more; see "Missing data and
 missing rules" in `docs/shader-graph-contract.md`). The counts did not change. `fixtures.tsv` is

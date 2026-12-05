@@ -864,6 +864,14 @@ has no other writer. `source.translator_version` is `tidy-15`.
   of the first reads the bones (`BLENDWEIGHT`, `BLENDINDICES`), which the
   probe cannot, and for some flags the cache has only the first pixel
   shader (WOR-956).
+- **Massive instances.** For some flags the cache has only the pixel shader
+  of a massive instance (`%_RT_MASSIVE_INSTANCING_ATTR`). Its vertex shader
+  places the vertex with a rotation and a position-scale, not a matrix
+  (`transform_quatts_pos` in the shader include `QuatCommon`: rotate by
+  `quatWorld`, scale by `posWorld.w`, add `posWorld.xyz`). The probe takes
+  the instance as not moved: the `w` of `quatWorld`, `quatWorldPrev` and
+  `posWorld` is 1, as a matrix row is the identity row. Before, the scale
+  was 0 and the probe found no position (WOR-973, `SELECT_VERSION` 7).
 - **Compute-skinned vertex.** A vertex shader with `_RT_SKINNING_COMPUTE`
   reads the vertex that compute skinning wrote: `ComputeSkinningInputBuffer`
   with `pos` and `packedQTangent` (`PackHalf4` of the tangent-frame
@@ -1017,7 +1025,7 @@ has no other writer. `source.translator_version` is `tidy-15`.
   | `Illum` | 63831 of 67117 | 95.1 % | No vertex shader of a static mesh links (1180); texture slots with no file (`BlendMapTexture` 659, `DetailMap2Texture` 418, `HeightMap2Texture` 184, `diffuseMap` 171, `screenNoiseMap` 48); size of a height texture with no file (507); no compiled shader for the flags (32). Recounted after the [engine flags](#engine-flags) (WOR-952): 1056 more; before it no compiled G-buffer shader refused 1163. LIVE, 4 Dec 2026 |
   | `Layer` | 2138 of 2241 | 95.4 % | See below. Recounted after the clear coat (WOR-934) |
   | `LayerBlend_V2` | 46821 of 47440 | 98.7 % | See below. Recounted after the [engine flags](#engine-flags) (WOR-952) |
-  | `MeshDecal` | 6646 of 7138 | 93.1 % | The reflectance of a blended decal has no known form (200); a palette decal word with no value (172); texture slots with no file (106); the massive-instance word `matInfo.x` of the pixel shader with `_RT_MASSIVE_INSTANCING_ATTR` (12; before WOR-956 the vertex shaders disagreed on `TEXCOORD0.w`). Recounted after the rule for `RenderToTextureSizeParams[0]` (WOR-894) |
+  | `MeshDecal` | 6646 of 7138 | 93.1 % | The reflectance of a blended decal has no known form (200); a palette decal word with no value (172); texture slots with no file (106); the massive-instance word `matInfo.x` of the pixel shader with `_RT_MASSIVE_INSTANCING_ATTR` (12; before WOR-956 the vertex shaders disagreed on `TEXCOORD0.w`; since WOR-973 11 have a graph, see "Run-time inputs"). Recounted after the rule for `RenderToTextureSizeParams[0]` (WOR-894) |
   | `Monitor` | 1474 of 1484 | 99.3 % | See below |
   | `Organic` | 510 of 2434 | 21.0 % | See below |
   | `UIMesh` | 238 of 600 | 39.7 % | `InterferenceAmount` with no value (158); no interference image (80); exposure (40); instance values (55) |
@@ -1049,7 +1057,7 @@ has no other writer. `source.translator_version` is `tidy-15`.
   - The proof (14): one surface value differs on one seed. All 14 are the
     `emission` of `trim_greeble` (lowtech alpha exteriors).
   - A value of massive instancing (`MassiveInstancing.matInfo`) with no
-    rule (4).
+    rule (4). Since WOR-973 all 4 have a graph (see "Run-time inputs").
 - **`Cloth` texture slots.** The shader reads three textures: `diffuseMap`
   (`$Diffuse`, `TexSlot1`), `normalMap` (`$Normal`, `TexSlot2`, flag
   `NORMAL_MAP`) and `detailMap` (`$Detail`, `TexSlot6`, flag
@@ -1089,10 +1097,17 @@ has no other writer. `source.translator_version` is `tidy-15`.
     has no texture matrix (see above). WOR-953 gave `PixelGridMap` and
     `ExposureState` the rules of `DisplayScreen` (see "Run-time inputs"
     below).
-  - Flag `SCREENSPACE_LIGHTING` ("no boundary value fits the normal rule").
-    The forward pass has no lighting (`LightingResult lighting = 0`): the
-    engine lights the glass in another pass, so the cut finds no lit
-    colour.
+  - Flag `SCREENSPACE_LIGHTING` ("no boundary value fits the normal rule",
+    40). The forward pass has no lighting (`LightingResult lighting = 0`).
+    No other shader of the cache reads the flag (all 376 shader files,
+    WOR-973): the flag only makes the material `Refractive`. So the pass
+    is the whole picture of the glass: the lit picture behind it (the
+    refraction read of `backBufferTex`) times the glass opacity, plus the
+    emission (the helmet's visor display). The cut finds no light term, so
+    no role. The `glass` surface needs a normal and a smoothness for
+    Blender's Refraction BSDF; this pass does not read them in that form
+    (it refracts in tangent space from the view and the curvature, and
+    blurs by `layer.Scattering`). Tom's decision, [WOR-924](/WOR/issues/WOR-924).
   - No compiled shader for the flags of the material ("the shader cache has
     no GlassPBR_PS with the flags of the material"). No pass of `GlassPBR`
     in the cache has these flags. The nearest compiled shader differs by a
@@ -1302,11 +1317,34 @@ has no other writer. `source.translator_version` is `tidy-15`.
     `UIPlane` 69). No other family changed. The `GlassPBR` rules came
     after that count: the export now has a graph for 8215 of 8391
     `GlassPBR` submaterials (before: 8057), 158 more.
+  - Massive instances (WOR-973). With `%_RT_MASSIVE_INSTANCING_ATTR` the
+    instance data is `SMassiveInstanceData` (shader include
+    `FXConstantDefs`), float members that the shader reads by their bits
+    (`asuint`): `matInfo.x` is the object tint (`unpackColour`, the same
+    packing as `nonMassInstData.objectTint`), `matInfo.w` the dissolve
+    bias (high half, `UnpackHalf2(..).x`) and a random phase of the vertex
+    modifiers (low half), `vtData.y` the palette index
+    (`GetTintPaletteIndex_MassiveInstancing`, as
+    `nonMassInstData.tintPaletteIndex`). The `MeshDecal` and `HardSurface`
+    tables give them the rules of the words that they match: word 0 (no
+    tint, no dissolve, as the non-massive word 32768 gives bias 0 and scale
+    1) and `has_palette`. The variant reads a float member with a word rule
+    as that integer word (`Binding::packed_word`, beside `packed_float`).
+    Result: 15 more graphs (`MeshDecal` 11, `HardSurface` 4); no material
+    lost its graph. One `MeshDecal` then stops at an empty `StencilMap`.
   - Left: screen glow (346, Tom's decision, [WOR-924](/WOR/issues/WOR-924)
     item 3); `ScopePBR` (105, no table); `GlassPBR` `SCREENSPACE_LIGHTING`
-    (40); `UIMesh`: empty `NoiseTexture` slot (22), the object matrix
-    `matWorld` for the wireframe thickness (20), and the scene depth and
-    pixel position for the intersection glow (13).
+    (40, see "`GlassPBR` materials with no graph"); `UIMesh`: empty
+    `NoiseTexture` slot (22), and the scene depth for the intersection glow
+    of `%BOUNDARY_AREA` (13; the slot is `$DeferredGBufferLinearDepth`, the
+    depth of the scene behind the boundary). `UIMesh` with
+    `%OPAQUE_WIREFRAME` or `%VERT_DOTS` (27, "input without a rule:
+    `generalInstData.matWorld`"): the wireframe and the dots are drawn in
+    screen space from the three corners of the triangle (a geometry shader
+    gives them, `UIMeshGS`), with `g_ViewProjMatrix` and the render size.
+    An object matrix alone does not help: with one, all 27 stop at the
+    view matrix (24) or need it too. A compatibility graph (Blender's
+    Wireframe node) is the way, [WOR-924](/WOR/issues/WOR-924).
   - Missing rules, layers (711 with no layer entry): `LayerBlend_V2`
     `BaseLayer1` 346 (no layer at all), `BaseLayer4` 41; `HardSurface`
     `Primary` 133, `Wear` 119, `Secondary` 15; `Organic` 57. No flag file

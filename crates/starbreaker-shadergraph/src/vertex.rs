@@ -29,7 +29,11 @@
 //!   vector are those of the mesh format.
 //! - The object is not moved and the material does not move its UV: a
 //!   uniform that is a matrix row (`...[row].xyzw`) is that row of the
-//!   identity matrix.
+//!   identity matrix. A massive instance (`%_RT_MASSIVE_INSTANCING_ATTR`)
+//!   is moved by a rotation and a position-scale instead
+//!   (`transform_quatts_pos` in the shader include `QuatCommon`: rotate by
+//!   `quatWorld`, scale by `posWorld.w`, add `posWorld.xyz`): the `w` of
+//!   `quatWorld`, `quatWorldPrev` and `posWorld` is 1 ([`INSTANCE_ONES`]).
 //! - A uniform whose name ends in `Scale` is 1, and all other uniforms and
 //!   built-in inputs are 0. So the position passes through, and the probe is
 //!   one instance in its first state.
@@ -313,6 +317,11 @@ fn stream_of<'a>(streams: &'a [(String, Stream)], leaf: &str) -> Option<(&'a str
     })
 }
 
+/// The members of a massive instance (`SMassiveInstanceData` in the shader
+/// include `FXConstantDefs`) that are 1 for an instance that is not moved:
+/// the `w` of the rotation quaternions, and the scale in `posWorld.w`.
+const INSTANCE_ONES: [&str; 3] = ["].quatWorld.w", "].quatWorldPrev.w", "].posWorld.w"];
+
 /// True for `...[<row>].<component>`, with the row and the component.
 fn matrix_cell(leaf: &str) -> Option<(usize, usize)> {
     let (rest, component) = leaf.rsplit_once('.')?;
@@ -342,7 +351,10 @@ impl Inputs for ProbeInputs<'_> {
         }
         let one = match matrix_cell(name) {
             Some((row, column)) => row == column,
-            None => name.rsplit_once('.').is_some_and(|(rest, _)| rest.ends_with("Scale")),
+            None => {
+                name.rsplit_once('.').is_some_and(|(rest, _)| rest.ends_with("Scale"))
+                    || INSTANCE_ONES.iter().any(|member| name.ends_with(member))
+            }
         };
         if one { 1.0f32.to_bits() } else { 0.0f32.to_bits() }
     }
