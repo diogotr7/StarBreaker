@@ -898,6 +898,18 @@ class WearSliderTests(TranslatedCase):
         node = next(n for n in material.node_tree.nodes if n.bl_idname == "ShaderNodeGroup" and not n.node_tree.name.startswith("SB To"))
         return node.inputs[name].default_value
 
+    def test_refresh_rebuilds_a_translated_material_when_instance_wear_changes(self) -> None:
+        importer, record = Importer(self.root, wear=0.2), self.wear_record()
+        material, built = self.build(importer, record)
+        self.assertTrue(built)
+        material["starbreaker_material_source"] = "translated"
+        self.assertFalse(importer._material_source_is_stale(material, record, None))
+        setattr(importer.context.scene, SCENE_WEAR_STRENGTH_PROP, 0.6)
+        self.assertTrue(importer._material_source_is_stale(material, record, None))
+        importer._build_translated_material(material, record, None, plan_for())
+        self.assertAlmostEqual(self.group_input(material, "Instance Wear"), 0.6)
+        self.assertFalse(importer._material_source_is_stale(material, record, None))
+
     def test_the_instance_wear_input_is_the_scene_wear_slider(self) -> None:
         for input_class in ("parameter", "packed_field"):
             with self.subTest(input_class=input_class):

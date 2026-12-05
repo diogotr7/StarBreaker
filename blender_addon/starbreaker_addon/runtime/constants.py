@@ -157,6 +157,7 @@ MATERIAL_BUILT_TRANSLATED = "translated"
 MATERIAL_BUILT_HAND_PORT = "hand_port"
 # On a translated material: the variant key of the graph that built it.
 PROP_TRANSLATED_VARIANT = "starbreaker_translated_variant"
+PROP_TRANSLATED_WEAR = "starbreaker_translated_wear"
 # On an image: it belongs to the translated shaders, which read the stored values
 # (alpha mode ``CHANNEL_PACKED``). The hand-made builders never use such an image.
 PROP_IMAGE_STORED_VALUES = "starbreaker_stored_values"

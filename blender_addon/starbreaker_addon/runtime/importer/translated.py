@@ -7,7 +7,7 @@ values of the material in its own tree, the palette group, then
 ``SB To Principled <type>`` (``to_principled.py``) and the Material Output.
 The scene's wear slider gives the ``Instance Wear`` input. The blend mode, the
 shadow mode, the backface setting and the shadowless wrapper come from the
-template plan, through the code of the hand-made builders.
+template plan, through shared material settings and decal wiring.
 
 ``_build_translated_material`` is the entry: ``_build_managed_material`` calls
 it before the hand-made builders, so the import, the material refresh and the
@@ -35,6 +35,7 @@ from ..constants import (
     MATERIAL_SOURCE_HAND_PORT,
     PROP_MATERIAL_SOURCE,
     PROP_TRANSLATED_VARIANT,
+    PROP_TRANSLATED_WEAR,
     PROP_TRANSLATION_REPORT,
     SCENE_MATERIAL_SOURCE_PROP,
     SCENE_TRANSLATED_PARALLAX_DEFAULT,
@@ -96,6 +97,11 @@ class _Translation:
 
     def __init__(self, plan: GraphPlan, binding: MaterialBinding, files: dict[str, str]) -> None:
         self.plan, self.binding, self.files = plan, binding, files
+
+
+def _uses_instance_wear(plan: GraphPlan) -> bool:
+    return any(item.name == INSTANCE_WEAR_INPUT and item.input_class in ("parameter", "packed_field")
+               for item in plan.graph.inputs)
 
 
 class TranslatedMixin:
@@ -196,7 +202,11 @@ class TranslatedMixin:
             return True
         # Same source: a translated material is also stale when another graph (with or
         # without parallax) is selected now.
-        return translation is not None and material.get(PROP_TRANSLATED_VARIANT) != translation.binding.variant_key
+        if translation is None:
+            return False
+        if material.get(PROP_TRANSLATED_VARIANT) != translation.binding.variant_key:
+            return True
+        return _uses_instance_wear(translation.plan) and material.get(PROP_TRANSLATED_WEAR) != self._wear_strength()
 
     # -- build -----------------------------------------------------------------
 
@@ -297,6 +307,10 @@ class TranslatedMixin:
         arrange(tree)
         self._configure_material(material, blend_method=plan.blend_method, shadow_method=plan.shadow_method)
         material[PROP_TRANSLATED_VARIANT] = graph.variant_key
+        if _uses_instance_wear(graph_plan):
+            material[PROP_TRANSLATED_WEAR] = self._wear_strength()
+        else:
+            material.pop(PROP_TRANSLATED_WEAR, None)
         return True
 
     # -- report ----------------------------------------------------------------

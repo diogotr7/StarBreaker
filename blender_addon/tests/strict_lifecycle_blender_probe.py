@@ -93,7 +93,9 @@ def fixture(root):
     write_json(scene.with_name('palettes.json'), {'palettes': [
         {'id': 'synthetic-a', 'primary': [0.2, 0.4, 0.6]},
         {'id': 'synthetic-b', 'primary': [0.7, 0.3, 0.1]}]})
-    write_json(scene.with_name('liveries.json'), {'liveries': []})
+    write_json(scene.with_name('liveries.json'), {'liveries': [
+        {'id': 'synthetic-exterior', 'palette_id': 'synthetic-a',
+         'material_sidecars': ['Data/ship.materials.json']}]})
     write_json(scene.with_name('paints.json'), {'paint_variants': [
         {'palette_id': 'synthetic-b', 'exterior_material_sidecar': paint_sidecar}]})
     return scene
@@ -139,8 +141,8 @@ def main(out):
     package_ops.refresh_materials_for_package_root(bpy.context, root)
     check('wear rebuild')
     for material in materials(root):
-        values = [n.inputs['Instance Wear'].default_value for n in material.node_tree.nodes
-                  if n.bl_idname == 'ShaderNodeGroup' and n.inputs.get('Instance Wear') is not None]
+        values = [n.inputs['Smoothness'].default_value for n in material.node_tree.nodes
+                  if n.bl_idname == 'ShaderNodeGroup' and n.node_tree.name.startswith('SB To Principled')]
         assert values and all(abs(v - 0.63) < 1e-5 for v in values), values
     count = package_ops.apply_paint_to_package_root(bpy.context, root, 'synthetic-b')
     assert count > 0, count
