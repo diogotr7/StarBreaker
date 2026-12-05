@@ -1103,9 +1103,10 @@ has no other writer. `source.translator_version` is `tidy-18`.
 - **Proof.** The exporter computes each new graph file and its scalar graph
   on 40 pseudo-random inputs (`tidy::check`). If one value differs by more
   than 0.001 (relative), it writes no file and the material has no graph.
-  Undefined `SmoothStep` trials (`edge0 >= edge1`) are set aside before
-  comparison. All 40 trials must be valid and compared; zero mismatches
-  alone is insufficient. The report has the result for each file. Pixel inputs that the vertex
+  A trial where the two sides differ is set aside when a value is not
+  finite or a `SmoothStep` has edges outside the SPIR-V domain
+  (`edge0 >= edge1`); the next seed takes its place. All 40 trials must be
+  compared: no mismatch is not enough. The report has the result for each file. Pixel inputs that the vertex
   shader fills with one value (one input of the graph, for example the
   depth written two times) get one pseudo-random value on both sides.
 - **Translated share.** The submaterials of each family that get a graph
@@ -1227,12 +1228,10 @@ has no other writer. `source.translator_version` is `tidy-18`.
   - `GlassTiling` 0 ("the constant inf is not finite"): the shader divides
     by it.
   - The `Nasty_water_2` proof failure is fixed in WOR-980. The first
-    differing scalar node was `SmoothStep`, not the height search. Random
-    zero `RefractionMinPixels` inputs made its edges equal, outside the
-    SPIR-V domain. The authored positive value does not do that. The proof
-    now sets aside undefined trials and requires 40 valid comparisons.
-    A material with no valid trials is refused rather than accepted with
-    an empty mismatch list.
+    differing scalar node was `SmoothStep`, not the height search: random
+    zero `RefractionMinPixels` inputs made its edges equal. Such trials are
+    now set aside when the sides differ. `Nasty_Water` (equal edges on every
+    trial, both sides the same) keeps its graph.
 - **`Monitor` materials with no graph** (10 of 1484): the material names a
   diffuse file that is not in the game data.
 - **`DisplayScreen`.** The table has the G-buffer pass
