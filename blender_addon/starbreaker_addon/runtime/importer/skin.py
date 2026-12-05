@@ -40,15 +40,16 @@ from ..constants import (
 from ..node_utils import _input_socket, _output_socket
 from ..record_utils import _submaterial_texture_reference
 from ..skin_utils import LUMINANCE, HumanSkinParams, human_skin_params, tone_constants
+from ..skin_data import (
+    PALE_MELANIN as _PALE_MELANIN,
+    DARK_MELANIN as _DARK_MELANIN,
+    BLEMISH_MIN_LUMINANCE as _BLEMISH_MIN_LUMINANCE,
+    BLEMISH_MAX_LUMINANCE as _BLEMISH_MAX_LUMINANCE,
+)
 from .node_math import NodeMath, Operand, Socket
 from .reflectance import link_reflectance
 from ...manifest import MaterialSidecar, SubmaterialRecord
 
-# CalculateSkinBlemishes melanin endpoints and luminance range.
-_PALE_MELANIN = (0.53947961, 0.15896086, 0.068478175)
-_DARK_MELANIN = (0.0043914425, 0.0030352699, 0.0018211621)
-_BLEMISH_MIN_LUMINANCE = 0.004
-_BLEMISH_MAX_LUMINANCE = 0.4
 
 class SkinMixin:
     """Builds ``HumanSkin_V2`` submaterials (see module docs)."""

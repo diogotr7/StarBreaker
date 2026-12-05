@@ -1,0 +1,28 @@
+{
+  "provenance": {
+    "classification": "EXTRACTED",
+    "archive": "LIVE Data.p4k, 2026-12-05",
+    "shader_cache": "Engine/ShaderCache_Vulkan.pak",
+    "shader": "HumanSkin_V2",
+    "cache_version": "0x00b222be",
+    "function": "CalculateSkinBlemishes"
+  },
+  "constants": {
+    "vPaleMelanin": [
+      0.53947961,
+      0.15896086,
+      0.068478175
+    ],
+    "vDarkMelanin": [
+      0.0043914425,
+      0.0030352699,
+      0.0018211621
+    ],
+    "fMinLuminance": [
+      0.004
+    ],
+    "fMaxLuminance": [
+      0.4
+    ]
+  }
+}

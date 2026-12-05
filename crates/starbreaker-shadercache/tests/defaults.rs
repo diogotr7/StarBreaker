@@ -91,6 +91,33 @@ fn missing_family_is_an_error() {
     assert!(param_defaults("Nope", &sources(&[]), &flags(&[])).is_err());
 }
 
+/// Synthetic analogue of HumanSkinMakeup's macro-valued tile defaults.
+/// Definitions must be read at the declaration, including across includes.
+#[test]
+fn defaults_expand_object_macros_at_the_declaration() {
+    let fam = "#define GRID 13\n#define ALIAS GRID\n\
+               int Tiles <string UIName = \" synthetic \";>= ALIAS;\n\
+               #define GRID 17\n#include Part\n\
+               int Missing <string UIName = \" synthetic \";>= 5;\n\
+               #undef GRID\nint Missing <string UIName = \" synthetic \";>= ALIAS;\n\
+               #define LOOP LOOP\nint Cycle <string UIName = \" synthetic \";>= LOOP;\n";
+    let part = "int Other <string UIName = \" synthetic \";>= ALIAS;\n\
+                #define TINT float3 (0.125, 0.375, 0.625)\n\
+                float3 Colour <string UIName = \" synthetic \";>= TINT;\n";
+    let d = param_defaults("Fam", &sources(&[("Fam", fam), ("Part", part)]), &flags(&[])).unwrap();
+    assert_eq!(d["Tiles"].values, vec![13.0]);
+    assert_eq!(d["Other"].values, vec![17.0]);
+    assert_eq!(d["Colour"].values, vec![0.125, 0.375, 0.625]);
+    assert!(!d.contains_key("Missing"));
+    assert!(!d.contains_key("Cycle"));
+}
+
+#[test]
+fn an_empty_object_macro_does_not_invent_a_numeric_default() {
+    let src = sources(&[("Fam", "#define EMPTY\nint NoValue <string UIName = \" synthetic \";>= EMPTY;\n")]);
+    assert!(!param_defaults("Fam", &src, &flags(&[])).unwrap().contains_key("NoValue"));
+}
+
 /// Real data (ignored; needs Data.p4k): with the Gladius `primary_hardsurface`
 /// flags, every reflected PER_MATERIAL member of its G-buffer permutation
 /// has a default, except the engine-filled and layer-definition members.
