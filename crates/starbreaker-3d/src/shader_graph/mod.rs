@@ -38,6 +38,8 @@ pub use texmod::texture_matrix;
 mod tests;
 #[cfg(test)]
 mod texmod_tests;
+#[cfg(test)]
+mod illum_transparent_tests;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
