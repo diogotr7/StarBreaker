@@ -75,6 +75,8 @@ prefer a one-liner or a compact code block over prose.
 - Translated material reuse must compare the stored scene wear with the current slider,
   in both the importer cache and the saved material reuse path. A matching variant key
   alone does not make a material current (WOR-1005).
+- Returning to the authored paint must restore per-instance palettes and sidecars,
+  including after palette-only paint; exterior components can have distinct palettes.
 
 - LIVE smoke targets must match shader family and material identity as well as name.
   A HUD name substring can select an RTT UIPlane while a legacy DisplayScreen record has no faces.

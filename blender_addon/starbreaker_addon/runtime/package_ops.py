@@ -867,10 +867,11 @@ def apply_paint_to_package_root(context: bpy.types.Context, package_root: bpy.ty
 
     package = _load_package_from_root(package_root)
     variant = package.paints.get(palette_id)
-    target_sidecar = variant.exterior_material_sidecar if variant is not None else None
+    restoring_authored = palette_id == package.scene.root_entity.palette_id
+    target_sidecar = variant.exterior_material_sidecar if variant is not None and not restoring_authored else None
 
     active_paint_sidecar = _string_prop(package_root, PROP_PAINT_VARIANT_SIDECAR)
-    if target_sidecar is None and active_paint_sidecar is None:
+    if target_sidecar is None and active_paint_sidecar is None and not restoring_authored:
         # No paint-variant sidecar is active or requested: fast palette-only path.
         return apply_palette_to_package_root(context, package_root, palette_id)
 
@@ -897,7 +898,10 @@ def apply_paint_to_package_root(context: bpy.types.Context, package_root: bpy.ty
             # Point the object at the target sidecar (or restore its original
             # per-instance sidecar when leaving a variant paint), then rebuild.
             obj[PROP_MATERIAL_SIDECAR] = restored_sidecar
-            applied += importer.rebuild_object_materials(obj, palette_id)
+            # The unpainted package can have distinct authored palettes on
+            # exterior components. Reset the override as well as the sidecar.
+            restored_palette = (instance.palette_id or palette_id) if restoring_authored and instance is not None else palette_id
+            applied += importer.rebuild_object_materials(obj, restored_palette)
 
     # Record the active paint variant sidecar so palette-only changes still work.
     if target_sidecar is not None:

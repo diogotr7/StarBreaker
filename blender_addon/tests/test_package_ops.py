@@ -1515,7 +1515,7 @@ class PackageOpsTests(unittest.TestCase):
         fake_package = types.SimpleNamespace(
             paints={},
             liveries={"default": types.SimpleNamespace(material_sidecars=["base.materials.json"])},
-            scene=types.SimpleNamespace(root_entity=types.SimpleNamespace(material_sidecar="base.materials.json")),
+            scene=types.SimpleNamespace(root_entity=types.SimpleNamespace(material_sidecar="base.materials.json", palette_id=None)),
         )
 
         rebuild_calls: list[tuple[str, str | None, str | None]] = []
