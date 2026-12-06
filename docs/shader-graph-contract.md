@@ -834,6 +834,25 @@ has no other writer. `source.translator_version` is `tidy-18`.
   malformed authored rows and parse gaps (WOR-1033).
   LIVE audit on 5 Dec 2026: 26,335 material files, 203,956 submaterials,
   and 53,472 authored tiling scalars; no malformed rows or parse errors.
+- **Invalid authored numeric sources (WOR-1035).** Material attributes,
+  layer attributes, resolved layer-material attributes and public parameters
+  retain an empty vector when authored text is malformed or nonfinite.
+  This preserves presence without inventing a number. Direct attribute rules
+  refuse invalid vectors and missing components, including colour vectors.
+  Packed material and layer words distinguish absent factors from invalid
+  factors: neither the absent-material zero nor `if_missing` may replace an
+  invalid authored value. All factors are checked even when an earlier one
+  is absent. An invalid `controlled_with` attribute refuses the input instead
+  of making it foldable. Valid numbers and absent-source defaults keep their
+  existing rules. Consumed invalid values report `input without a value`
+  with the leaf name. `VARIANT_VERSION` is 7; the graph file schema is unchanged.
+  `shader_material_attributes <Data.p4k>` derives the numeric consumers from
+  the shipped tables and audits authored sources, reporting malformed rows,
+  parse errors, and unresolved layer files separately.
+  LIVE audit, 6 Dec 2026: 26,335 material files, 203,956 submaterials,
+  11,136,537 authored source reads, no invalid source reads and no parse
+  errors. There were 900 unresolved layer-file references (occurrences,
+  not unique files); their resolved material values could not be checked.
 - **Edge of a stencil shape.** The `HardSurface` shader makes the edge of a
   stencil shape one pixel wide with a screen derivative, or with no width
   when the view value `g_SubpixelInfo.z` is above 1. A graph has no node for

@@ -1,0 +1,75 @@
+//! Numeric source lookup and packed-field encoding for table bindings.
+//! `Source` preserves absence separately from invalid authored vectors so only
+//! missing data can use an absent or `if_missing` rule.
+
+use std::collections::BTreeMap;
+
+use super::{Encode, FieldRule, f32_to_half};
+
+pub(super) enum Source {
+    Missing,
+    Invalid,
+    Value(f32),
+}
+
+impl Source {
+    pub(super) fn value(self) -> Option<f32> {
+        match self {
+            Self::Value(value) => Some(value),
+            Self::Missing | Self::Invalid => None,
+        }
+    }
+}
+
+/// `name` or `name.<index>` to a finite number, absence, or invalid data.
+pub(super) fn source(sources: &BTreeMap<String, Vec<f32>>, name: &str) -> Source {
+    let (values, index) = if let Some(values) = sources.get(name) {
+        (values, 0)
+    } else {
+        let Some((base, index)) = name.rsplit_once('.') else { return Source::Missing };
+        let Some(values) = sources.get(base) else { return Source::Missing };
+        let Ok(index) = index.parse::<usize>() else { return Source::Invalid };
+        (values, index)
+    };
+    if !values.iter().all(|v| v.is_finite()) { return Source::Invalid }
+    match values.get(index) {
+        Some(value) => Source::Value(*value),
+        None => Source::Invalid,
+    }
+}
+
+/// Encode fields only when their sources are valid. `if_missing` applies
+/// solely to absent factors and cannot hide an invalid later factor.
+pub(super) fn pack(fields: &[FieldRule], source: &dyn Fn(&str) -> Source) -> Option<u32> {
+    let mut out = 0;
+    for f in fields {
+        let mut v = 1.0;
+        let mut missing = false;
+        for factor in &f.factors {
+            match source(factor) {
+                Source::Value(x) => v *= x,
+                Source::Missing => missing = true,
+                Source::Invalid => return None,
+            }
+        }
+        if missing { v = f.if_missing.as_ref()?.value; }
+        if let Some(constant) = &f.constant { v = constant.value; }
+        for (name, off) in &f.zero_when {
+            if source(name).value()? == *off { v = 0.0; }
+        }
+        out |= encode(f.encode, f.width, v / f.divide.unwrap_or(1.0)) << f.shift;
+    }
+    Some(out)
+}
+
+fn encode(rule: Encode, width: u32, v: f32) -> u32 {
+    let max = if width >= 32 { u32::MAX } else { (1 << width) - 1 };
+    let unorm = |x: f32| ((x.clamp(0.0, 1.0) * max as f32).round() as u32).min(max);
+    match rule {
+        Encode::Unorm => unorm(v),
+        Encode::UnormSqrt => unorm(v.max(0.0).sqrt()),
+        Encode::Half => f32_to_half(v),
+        Encode::Uint => (v.max(0.0).round() as u32).min(max),
+        Encode::Nonzero => (v != 0.0) as u32,
+    }
+}

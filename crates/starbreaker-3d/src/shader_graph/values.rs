@@ -6,8 +6,8 @@
 //! [`ParamDefaults`]), and for each layer the sources `layer.<attribute>`,
 //! `material.<attribute>` and `param.<public parameter>`; the tiling of each
 //! texture slot and the static texture coordinate matrices of individual slots. A value that no
-//! file and no shader default has is left out. Malformed authored tiling
-//! keeps an empty attribute vector so it cannot use an absent-slot default.
+//! file and no shader default has is left out. Malformed authored attributes,
+//! parameters and tiling keep empty vectors so they cannot use absent defaults.
 //! Nothing is invented: the variant is then not translated, and the report names the input;
 //! [`layer_reason`] says why a layer gives no value.
 
@@ -41,23 +41,16 @@ fn with_defaults(
 ) -> BTreeMap<String, Vec<f32>> {
     let mut out = defaults.defaults(family, flags);
     for p in authored {
-        match numbers(&p.value) {
-            Some(v) => drop(out.insert(p.name.clone(), v)),
-            // The material has the parameter, with a value that is not a
-            // number: the default of the shader is not its value.
-            None => drop(out.remove(&p.name)),
-        }
+        // Keep authored presence even when there is no numeric value. Neither
+        // the shader default nor a packed field's if_missing can replace it.
+        out.insert(p.name.clone(), numbers(&p.value).unwrap_or_default());
     }
     out
 }
 
 fn attributes(prefix: &str, attributes: &[AuthoredAttribute], out: &mut BTreeMap<String, Vec<f32>>) {
-    // TODO(WOR-1035): preserve malformed numeric attributes as unavailable,
-    // so material-attribute defaults cannot mistake them for absence.
     for a in attributes {
-        if let Some(v) = numbers(&a.value) {
-            out.insert(format!("{prefix}.{}", a.name), v);
-        }
+        out.insert(format!("{prefix}.{}", a.name), numbers(&a.value).unwrap_or_default());
     }
 }
 
