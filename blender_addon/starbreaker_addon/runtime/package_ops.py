@@ -900,7 +900,9 @@ def apply_paint_to_package_root(context: bpy.types.Context, package_root: bpy.ty
             obj[PROP_MATERIAL_SIDECAR] = restored_sidecar
             # The unpainted package can have distinct authored palettes on
             # exterior components. Reset the override as well as the sidecar.
-            restored_palette = (instance.palette_id or palette_id) if restoring_authored and instance is not None else palette_id
+            restored_palette = palette_id
+            if restoring_authored and instance is not None:
+                restored_palette = instance.palette_id or _sidecar_default_palette_id(package, restored_sidecar) or palette_id
             applied += importer.rebuild_object_materials(obj, restored_palette)
 
     # Record the active paint variant sidecar so palette-only changes still work.

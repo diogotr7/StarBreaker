@@ -230,7 +230,8 @@ def main(root: Path, result_path: str, only: list[str]) -> None:
         built = importer._build_translated_material(material, record, palette, template_plan_for_submaterial(record))
         summary.update(material=record.submaterial_name, family=graph.family, ops=len(graph.ops), regions=len(graph.regions))
         if not built:
-            summary["error"] = "not built from the graph: " + json.dumps(importer.translation_report()["fallbacks"][-1:])
+            decision = importer._translated_state()["report"][material.name]
+            summary["error"] = "not built from the graph: " + json.dumps([decision])
             bpy.data.materials.remove(material)
             continue
         images: set = set()

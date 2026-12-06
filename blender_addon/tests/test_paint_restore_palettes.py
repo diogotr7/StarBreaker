@@ -9,7 +9,7 @@ from test_package_ops import FakeObject, _load_package_ops
 
 
 class PaintRestorePaletteTests(unittest.TestCase):
-    def check_restore(self, active_sidecar):
+    def check_restore(self, active_sidecar, explicit_palette=True):
         ops, _ = _load_package_ops()
         root = FakeObject('synthetic root', starbreaker_palette_id='synthetic/paint')
         if active_sidecar:
@@ -18,8 +18,12 @@ class PaintRestorePaletteTests(unittest.TestCase):
             'variant.materials.json' if active_sidecar else 'base.materials.json'))
         child.type = 'MESH'
         root.children.append(child)
-        instance = types.SimpleNamespace(material_sidecar='base.materials.json', palette_id='synthetic/component')
+        instance = types.SimpleNamespace(material_sidecar='base.materials.json',
+            palette_id='synthetic/component' if explicit_palette else None)
+        expected_palette = 'synthetic/component' if explicit_palette else 'palette/synthetic-default'
         package = types.SimpleNamespace(paints={},
+            load_material_sidecar=lambda _: types.SimpleNamespace(raw={'authored_material_set': {'attributes': [
+                {'name': 'DefaultPalette', 'value': 'synthetic-default'}]}}),
             liveries={'default': types.SimpleNamespace(material_sidecars=['base.materials.json'])},
             scene=types.SimpleNamespace(root_entity=types.SimpleNamespace(
                 material_sidecar='base.materials.json', palette_id='synthetic/base')))
@@ -45,7 +49,7 @@ class PaintRestorePaletteTests(unittest.TestCase):
             patch.object(ops, 'apply_palette_to_package_root', return_value=0) as fast,
         ):
             self.assertEqual(ops.apply_paint_to_package_root(types.SimpleNamespace(), root, 'synthetic/base'), 1)
-        self.assertEqual(rebuilt, [('base.materials.json', 'synthetic/component')])
+        self.assertEqual(rebuilt, [('base.materials.json', expected_palette)])
         fast.assert_not_called()
         self.assertEqual(root[ops.PROP_PALETTE_ID], 'synthetic/base')
         self.assertNotIn(ops.PROP_PAINT_VARIANT_SIDECAR, root)
@@ -55,3 +59,6 @@ class PaintRestorePaletteTests(unittest.TestCase):
 
     def test_restore_after_a_palette_only_paint_rebuilds_the_authored_component_palette(self):
         self.check_restore(False)
+
+    def test_restore_uses_the_sidecar_default_when_the_instance_has_no_palette(self):
+        self.check_restore(True, explicit_palette=False)

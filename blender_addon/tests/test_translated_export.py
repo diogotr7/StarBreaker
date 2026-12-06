@@ -88,13 +88,16 @@ class ExportProbeRefusalTests(unittest.TestCase):
             missing = samples.document("synthetic-missing-image", [samples.UV, samples.texture("Map", "srgb")],
                 [{"id": "read", "op": "sample", "args": [{"input": "UV"}], "texture": "Map"}],
                 {"emission": {"op": "read", "output": "color"}, "lighting_type": "unlit"})
-            for graph in (valid, missing):
+            glass = samples.document("synthetic-a-glass", [
+                {"name": "Glass", "class": "palette_entry", "type": "vector", "entry": 1, "part": "glass"}], [],
+                {"emission": {"input": "Glass"}, "lighting_type": "unlit"})
+            for graph in (valid, missing, glass):
                 graph["family"] = "DisplayScreen"
                 (graphs / (graph["variant_key"] + ".json")).write_text(json.dumps(graph))
             records = [{"index": i, "submaterial_name": graph["variant_key"], "shader_family": "DisplayScreen",
                         "shader_graph": {"variant_key": graph["variant_key"], "values": {},
-                                         "textures": {"Map": "$RenderToTexture"} if i else {}}}
-                       for i, graph in enumerate((valid, missing))]
+                                         "textures": {"Map": "$RenderToTexture"} if graph is missing else {}}}
+                       for i, graph in enumerate((valid, missing, glass))]
             (root / "Data/synthetic.materials.json").write_text(json.dumps({"submaterials": records}))
             result = root / "result.json"
             run = subprocess.run([BLENDER, "-b", "--factory-startup", "--python-exit-code", "1", "--python", str(PROBE),
