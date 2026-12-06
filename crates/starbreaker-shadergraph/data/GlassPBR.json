@@ -609,6 +609,7 @@
     }
   },
   "material_textures": {
+    "frostMaskTexture": {"slot": "TexSlot14"},
     "blendTexture": {
       "slot": "TexSlot16"
     },

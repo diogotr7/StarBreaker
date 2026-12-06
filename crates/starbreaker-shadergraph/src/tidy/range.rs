@@ -4,9 +4,11 @@
 //! expressions. `require_exact` refuses an emitted integer without a proof
 //! that its operands and result fit the contiguous exact f32 integer range.
 //! Unknown inputs have no assumed range; random proof trials are not bounds.
+//! Texture channels are bounded only with a caller-supplied source-format proof.
 
 use crate::graph::{Graph, Kind, NodeId, Op, ScalarOp as S};
 use crate::Error;
+use super::Bindings;
 
 // IEEE binary32 represents every integer in this closed interval exactly.
 const EXACT: f64 = (1u32 << f32::MANTISSA_DIGITS) as f64;
@@ -48,10 +50,10 @@ impl Range {
 pub(super) struct Ranges(Vec<Option<Range>>);
 
 impl Ranges {
-    pub(super) fn new(g: &Graph, roots: &[NodeId]) -> Self {
+    pub(super) fn new(g: &Graph, roots: &[NodeId], bindings: &Bindings) -> Self {
         let mut out = Self(vec![None; g.len()]);
         for n in g.live(roots) {
-            out.0[n as usize] = out.node(g, n);
+            out.0[n as usize] = out.node(g, n, bindings);
         }
         out
     }
@@ -78,7 +80,7 @@ impl Ranges {
         )))
     }
 
-    fn node(&self, g: &Graph, n: NodeId) -> Option<Range> {
+    fn node(&self, g: &Graph, n: NodeId, bindings: &Bindings) -> Option<Range> {
         let node = g.node(n);
         if node.kind == Kind::B {
             return Range::new(0.0, 1.0);
@@ -93,6 +95,11 @@ impl Ranges {
                 Range::new(x, x)
             }
             Op::Field { width, .. } if width < 32 => Range::new(0.0, ((1u32 << width) - 1) as f64),
+            Op::TexChannel(_) => {
+                let Op::Tex(read) = &g.node(node.args[0]).op else { return None };
+                bindings.textures.get(&read.image).filter(|t| t.unorm)?;
+                Range::new(0.0, 1.0)
+            }
             Op::Select => Some(self.get(node.args[1])?.union(self.get(node.args[2])?)),
             Op::Scalar(op) => self.scalar(op, &node.args),
             _ => None,

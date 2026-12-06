@@ -39,6 +39,10 @@ pub use texmod::texture_matrix;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod texture_missing_tests;
+#[cfg(test)]
+mod input_provenance_audit;
+#[cfg(test)]
 mod texmod_tests;
 #[cfg(test)]
 mod tiling_tests;
@@ -569,7 +573,10 @@ impl Shared {
             let header = DdsFile::headers_only(&bytes).map_err(|e| format!("{source}: {e}"))?;
             let format = resolve_format(&header.header.pixel_format, header.dxt10_header.as_ref()).ok();
             let size = (header.header.width, header.header.height);
-            Ok(DdsInfo { srgb: header.is_srgb(), signed: format == Some(DxgiFormat::BC5Snorm), size })
+            let unorm = matches!(format, Some(DxgiFormat::BC1Unorm | DxgiFormat::BC1UnormSrgb
+                | DxgiFormat::BC3Unorm | DxgiFormat::BC3UnormSrgb | DxgiFormat::BC4Unorm
+                | DxgiFormat::BC5Unorm | DxgiFormat::BC7Unorm | DxgiFormat::BC7UnormSrgb));
+            Ok(DdsInfo { unorm, srgb: header.is_srgb(), signed: format == Some(DxgiFormat::BC5Snorm), size })
         };
         let info = read();
         self.formats.lock().unwrap().insert(source.to_owned(), info.clone());
@@ -751,6 +758,7 @@ impl Shared {
         for (image, path) in engine {
             let t = self.engine_texture(files, p4k, &path)?;
             let input = TextureInput {
+                unorm: false,
                 name: image.clone(),
                 class: InputClass::EngineTexture,
                 encoding: t.encoding,

@@ -37,7 +37,7 @@ def _ensure_argo_mole_exported() -> None:
     if not _STARBREAKER_BIN.is_file():
         return  # binary not present; tests will skip naturally
     subprocess.run(
-        [str(_STARBREAKER_BIN), "entity", "export", "ARGO MOLE", str(REPO_ROOT / "ships"), "--kind", "decomposed", "--lod", "0"],
+        [str(_STARBREAKER_BIN), "entity", "export", "ARGO_MOLE", str(REPO_ROOT / "ships"), "--kind", "decomposed", "--lod", "0"],
         check=False,
         capture_output=True,
     )

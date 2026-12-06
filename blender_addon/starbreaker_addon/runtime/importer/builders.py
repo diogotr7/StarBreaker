@@ -2462,6 +2462,8 @@ class BuildersMixin(MaterialBuildMixin):
         )
 
     @legacy_builder
+    # TODO(WOR-1049, Radagast): prove the retained fallback constants from
+    # source or retire this route. See docs/retirement/retained-input-provenance.json.
     def _build_principled_material(
         self,
         material: bpy.types.Material,

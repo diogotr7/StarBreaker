@@ -261,6 +261,7 @@ fn a_texture_is_an_input_with_its_class_its_encoding_and_its_layer() {
     let roots = [g.tex_channel(normal, 0), g.tex_channel(normal, 3), g.tex_channel(table, 1)];
     let mut case = Case::new(&g, &roots);
     let texture = |name: &str, class, encoding, layer: Option<&str>| TextureInput {
+        unorm: false,
         name: name.to_owned(),
         class,
         encoding,
@@ -279,8 +280,8 @@ fn a_texture_is_an_input_with_its_class_its_encoding_and_its_layer() {
     let normal = input(&b, "Base_Normal");
     assert_eq!((normal.class, normal.encoding, normal.value_type), (InputClass::Texture, Some(Encoding::Signed), None));
     assert_eq!(input(&b, "Table").class, InputClass::EngineTexture);
-    assert_eq!(b.textures["Base_Normal"], TextureBinding { input: "Base_Normal".into(), layer: Some("Base".into()) });
-    assert_eq!(b.textures["Table"], TextureBinding { input: "Table".into(), layer: None });
+    assert_eq!(b.textures["Base_Normal"], TextureBinding { unorm: false, input: "Base_Normal".into(), layer: Some("Base".into()) });
+    assert_eq!(b.textures["Table"], TextureBinding { unorm: false, input: "Table".into(), layer: None });
     assert!(b.inputs.iter().all(|i| i.name != "Other"));
     case.assert_tidy(&b);
 }

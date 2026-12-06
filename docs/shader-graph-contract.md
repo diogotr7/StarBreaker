@@ -730,6 +730,13 @@ has no other writer. `source.translator_version` is `tidy-18`.
   occurs in this census; synthetic boundary tests cover that case.
   These counts measure graph availability. The separate add-on
   import-decision inventory needs a recount before its totals are updated.
+  WOR-1049 (`tidy-19`) adds source-format bounds for unsigned normalized
+  texture channels. Known BC1/3/4/5/7 UNORM formats supply [0, 1]; signed,
+  floating-point, unknown, normal/gloss repacks and runtime images supply no
+  new bounds. Proof metadata stays internal; contract v8 is unchanged.
+  The replay of the 120 indexed integer refusals recovers eight exporter
+  graphs and retains 112 UV-dependent integer refusals. This is a targeted
+  replay, not a new full census or a builder-removal claim.
 - **Flags in a word with a value.** The shader tests a flag with a mask
   (`word & 8`). A mask that is one run of bits is a bit field of the word,
   shifted back into place (`Graph::field` in `graph.rs`). Then the flag is
@@ -1039,11 +1046,11 @@ has no other writer. `source.translator_version` is `tidy-18`.
 - **Families with no flag file.** `Layer` has no flag file, and its cached
   shaders have no generation flag. Each `Layer` material then has the
   shader with no flag.
-- **Size of a texture with no file.** A texture with no file that has the
-  table's channels (`absent`) is an image of one texel: its size is 1 x 1.
-  Each read of a constant image gives the same value at any size; a shader
-  that uses the size as a number (the aspect of a parallax step) then gets
-  1, as for any square texture.
+- **Size of a texture with no file.** An `absent` rule supplies channels,
+  not dimensions. A shader dimension query keeps its refusal until the
+  actual engine-bound image is proved. A constant sample does not prove
+  the image's aspect ratio. A named missing file or unsupported virtual
+  input also cannot use an absent-slot value (WOR-1049).
 - **Blended decals.** A compiled shader with the runtime flag of the table's
   `alpha_blend_flag` blends the surface onto the surface below
   (`SetGBufferBlending` in `common`). The fourth channel of each target is

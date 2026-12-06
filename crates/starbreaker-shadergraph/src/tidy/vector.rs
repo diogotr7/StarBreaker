@@ -560,7 +560,7 @@ impl<'a> Pass<'a> {
 
 /// The scalar graph below `surface` as contract operations.
 pub fn vectorize(g: &Graph, surface: &Surface, b: &Bindings) -> Result<(Tidy, Roots), Error> {
-    let ranges = Ranges::new(g, &surface.roots());
+    let ranges = Ranges::new(g, &surface.roots(), b);
     let types: HashMap<&str, _> = b.inputs.iter().map(|i| (i.name.as_str(), (i.class, input_type(i)))).collect();
     // A later pass knows which scalars are components of a vector.
     let mut part_of = HashMap::new();
