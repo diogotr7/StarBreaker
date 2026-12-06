@@ -735,7 +735,7 @@ has no other writer. `source.translator_version` is `tidy-18`.
   floating-point, unknown, normal/gloss repacks and runtime images supply no
   new bounds. Proof metadata stays internal; contract v8 is unchanged.
   The replay of the 120 indexed integer refusals recovers eight exporter
-  graphs and retains 112 UV-dependent integer refusals. This is a targeted
+  graphs and retains 86 UV-dependent and 26 vertex-colour integer refusals. This is a targeted
   replay, not a new full census or a builder-removal claim.
 - **Flags in a word with a value.** The shader tests a flag with a mask
   (`word & 8`). A mask that is one run of bits is a bit field of the word,

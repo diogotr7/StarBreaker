@@ -135,8 +135,10 @@ legacy absent-texture assumptions: GlossTexture and both wear textures on all
 eight; BlendTexture on six; SpecularTexture on two. They are eight unaccepted
 compatibility candidates and zero assumption-free compiled additions. WOR-924
 records the exact rules; this issue does not accept them. The remaining 112 refuse:
-their indices come from a float-to-integer UV path before bounded tint selection.
-An unbounded mesh UV does not prove the intermediate conversion exact. Source
+86 indices come from float-to-integer UV paths before bounded tint selection;
+26 come from a vertex-colour input with no supplied format-bound proof. An
+unbounded UV or unproved vertex-colour interval does not prove the intermediate
+conversion exact. SPIR-V float inputs alone do not establish a vertex format. Source
 UI ranges and finite proof trials are not runtime bounds. Further recovery needs
 an exact conditional lowering or a genuine mesh-input bound, not a weaker guard.
 The issue report separates exporter success from legacy compatibility assumptions.
