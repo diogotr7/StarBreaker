@@ -620,6 +620,15 @@ has no other writer. `source.translator_version` is `tidy-18`.
   example of `starbreaker-shadercache`). A pixel shader that always
   discards writes no render target; its graph has colour 0 and `discard` 1.
   A render target name has no case (`EyePS` writes `SV_Target0`).
+  The internal pass binding also supports `source1_alpha` (`SRC1_ALPHA`,
+  `ONE_MINUS_SRC1_ALPHA`): colour is scaled by the second target's alpha,
+  and the background by its complement. The first alpha can be depth metadata
+  (old `Hair`) and must not supply opacity. Unlit lowering gives the existing
+  emission/alpha outputs; lit lowering scales each light weight and emission
+  and gives complementary transmission. This adds no graph-file fields or
+  contract version. It does not enable old Hair: its two-lobe lighting and
+  ordered passes still need a separate adapter. See
+  [Hair and projected Decal feasibility](retirement/hair-decal-feasibility.md).
   - `HairPBR` with `%HAIR_CAP` (the scalp cap; its script declares it a
     `Decal`): `HairPS`, `SrcBlend = SRC_ALPHA, DestBlend =
     ONE_MINUS_SRC_ALPHA` (alpha), no Z pass and no shadow pass. Lighting type

@@ -48,6 +48,8 @@ mod attribute_tests;
 mod illum_transparent_tests;
 #[cfg(test)]
 mod passes_fixture;
+#[cfg(test)]
+mod source1_alpha_tests;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -114,7 +116,7 @@ pub fn load_material_file(p4k: &MappedP4k, path: &str) -> Option<MtlFile> {
 /// target, of the second for a dual-source blend, then the discard condition.
 /// The roots of a lit forward pass (a table with a [`LitRule`]): the values
 /// of its cut ([`LitCut::roots`]), the first three scalars of the second
-/// target, then the discard condition.
+/// target (or its alpha for SRC1_ALPHA), then the discard condition.
 struct Translated {
     graph: Graph,
     roots: Vec<NodeId>,
@@ -255,6 +257,40 @@ fn target(t: &starbreaker_shadergraph::Translation, target: usize) -> Result<&[N
         .ok_or_else(|| format!("the shader does not write four values to {name}"))
 }
 
+/// Opacity roots for a lit pass. SRC1_ALPHA uses the second alpha even
+/// when the first alpha is a valid float containing depth metadata.
+fn forward_opacity(t: &starbreaker_shadergraph::Translation, blend: Blend) -> Result<Vec<NodeId>, String> {
+    match blend {
+        Blend::DualSource => Ok(target(t, 1)?[..3].to_vec()),
+        Blend::Source1Alpha => Ok(vec![target(t, 1)?[3]]),
+        _ => Ok(vec![target(t, 0)?[3]]),
+    }
+}
+
+/// Forward output roots before material binding, followed by the discard.
+fn forward_roots(t: &mut starbreaker_shadergraph::Translation, blend: Blend) -> Result<Vec<NodeId>, String> {
+    let targets = if matches!(blend, Blend::DualSource | Blend::Source1Alpha) { 2 } else { 1 };
+    let mut roots = Vec::new();
+    // A shader that always discards writes no target: the game draws nothing.
+    if t.graph.const_bits(t.discard) == Some(1) {
+        let zero = t.graph.float(0.0);
+        roots.extend(std::iter::repeat_n(zero, 4 * targets));
+    } else if blend == Blend::Source1Alpha {
+        let zero = t.graph.float(0.0);
+        roots.extend(&target(t, 0)?[..3]);
+        // These channels never enter this blend equation. Keep their root
+        // slots, but do not bind depth metadata or undefined second RGB.
+        roots.extend([zero; 4]);
+        roots.push(target(t, 1)?[3]);
+    } else {
+        for n in 0..targets {
+            roots.extend(target(t, n)?);
+        }
+    }
+    roots.push(t.discard);
+    Ok(roots)
+}
+
 /// Translate a compiled pixel shader. `blend`: the blend of a forward pass,
 /// `None` for a G-buffer shader. `lit`: the rule of a forward pass with
 /// lighting, and the pixel inputs of the shader (its role rules name mesh
@@ -274,10 +310,7 @@ fn translate_spirv(spirv: &[u8], blend: Option<Blend>, lit: Option<(&LitRule, &M
             let mut t = translate_lit(&module, &light).map_err(|e| e.to_string())?;
             let first = target(&t, 0)?.to_vec();
             let colour = [first[0], first[1], first[2]];
-            let opacity = match lit::opacity_roots(blend) {
-                1 => vec![first[3]],
-                _ => target(&t, 1)?[..3].to_vec(),
-            };
+            let opacity = forward_opacity(&t, blend)?;
             let mask = cut::lit_mask(&t.graph, &light);
             if opacity.iter().chain([&t.discard]).any(|&n| mask[n as usize]) {
                 return Err("the opacity or the discard of a lit forward pass reads light".into());
@@ -293,19 +326,7 @@ fn translate_spirv(spirv: &[u8], blend: Option<Blend>, lit: Option<(&LitRule, &M
         let mut t = translate(&module).map_err(|e| e.to_string())?;
         let mut roots = Vec::new();
         if let Some(blend) = blend {
-            let targets = if blend == Blend::DualSource { 2 } else { 1 };
-            // A shader that always discards (`Eye` with `%EYE_AO_OVERLAY`)
-            // writes no target: the game draws nothing, so the colour is 0.
-            if t.graph.const_bits(t.discard) == Some(1) {
-                let zero = t.graph.float(0.0);
-                roots.extend(std::iter::repeat_n(zero, 4 * targets));
-                roots.push(t.discard);
-                return Ok(Translated { graph: t.graph, roots, lit: None });
-            }
-            for n in 0..targets {
-                roots.extend(target(&t, n)?);
-            }
-            roots.push(t.discard);
+            let roots = forward_roots(&mut t, blend)?;
             return Ok(Translated { graph: t.graph, roots, lit: None });
         }
         for n in 0..3 {
