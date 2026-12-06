@@ -3,6 +3,9 @@
 //! The shader reads its own textures. The export gives Blender images, and
 //! an image is not always the shader's texture ([`TextureInput`]):
 //!
+//! Source-format range proofs travel with the internal image metadata; they
+//! are not inferred from colour-space labels or written as contract defaults.
+//!
 //! - **Channels.** A channel of the shader's sampler can be another channel
 //!   of the image (the gloss that is attached to a normal map is the alpha of
 //!   the normal map's image), or the image does not have it.
@@ -42,6 +45,9 @@ pub enum Channel {
 /// One texture of the shader and the image that the export gives it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TextureInput {
+    /// Source format proves every sampled channel is finite and in [0, 1].
+    /// False for unknown, floating-point, signed and runtime image sources.
+    pub unorm: bool,
     /// Name of the graph input.
     pub name: String,
     /// `Texture` or `EngineTexture`.

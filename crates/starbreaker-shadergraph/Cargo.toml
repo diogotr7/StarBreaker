@@ -14,3 +14,8 @@ thiserror = { workspace = true }
 starbreaker-3d = { workspace = true }
 starbreaker-p4k = { workspace = true }
 starbreaker-shadercache = { workspace = true }
+
+# Keep the probe semantic and missing-target regressions in workspace testing.
+[[example]]
+name = "litcut"
+test = true

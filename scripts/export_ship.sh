@@ -7,7 +7,7 @@
 # the newest commit touching `cli/` or `crates/`.
 #
 # Usage:
-#   bash scripts/export_ship.sh <entity> [outdir] [--lod N] [--mip N]
+#   bash scripts/export_ship.sh <entity> [outdir] [--lod N] [--mip N] [--p4k PATH]
 #
 #   outdir defaults to "$PWD/../ships" when that directory exists; otherwise it
 #   is required (no workspace-specific path is baked in — AGENTS.md).
@@ -23,11 +23,13 @@ ENTITY=""
 OUTDIR=""
 LOD="${LOD:-0}"
 MIP="${MIP:-0}"
+P4K_ARGS=()
 
 while [ $# -gt 0 ]; do
     case "$1" in
         --lod) LOD="$2"; shift 2 ;;
         --mip) MIP="$2"; shift 2 ;;
+        --p4k) P4K_ARGS=(--p4k "$2"); shift 2 ;;
         -h|--help) sed -n '2,18p' "${BASH_SOURCE[0]}"; exit 0 ;;
         -*) echo "unknown option: $1" >&2; exit 2 ;;
         *)
@@ -67,7 +69,7 @@ mkdir -p "$OUTDIR"
 echo "entity=$ENTITY outdir=$OUTDIR lod=$LOD mip=$MIP binary_mtime=$BIN_MTIME"
 
 if "$BIN" entity export "$ENTITY" "$OUTDIR" \
-        --kind decomposed --lod "$LOD" --mip "$MIP" --materials all; then
+        --kind decomposed --lod "$LOD" --mip "$MIP" --materials all "${P4K_ARGS[@]}"; then
     echo "EXPORT: OK $OUTDIR"
 else
     echo "EXPORT: FAILED"

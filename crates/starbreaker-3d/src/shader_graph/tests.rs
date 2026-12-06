@@ -495,7 +495,7 @@ fn record_with(normal: serde_json::Value) -> serde_json::Value {
 }
 
 fn info(path: &str) -> Result<DdsInfo, String> {
-    Ok(DdsInfo { srgb: path.contains("diff"), signed: path.contains("ddna"), size: (path.len() as u32, 4) })
+    Ok(DdsInfo { unorm: false, srgb: path.contains("diff"), signed: path.contains("ddna"), size: (path.len() as u32, 4) })
 }
 
 #[test]
@@ -614,17 +614,16 @@ fn the_palette_decal_texture_is_an_input_that_the_palette_gives() {
 }
 
 #[test]
-fn a_texture_with_no_file_is_one_texel_of_the_assumed_value() {
-    // The mask slot has no file: the table's channels. A shader that reads
-    // the size of the texture (the aspect of a parallax step) gets 1 x 1:
-    // one texel of a constant image gives the same reads at any size.
+fn absent_channels_do_not_supply_engine_image_dimensions() {
+    // The table proves channels only; source-backed dimensions remain absent.
     let table = Table::parse(TEXTURE_TABLE).unwrap();
     let t = material_textures(&table, &record(), &mut info);
     assert_eq!(t.constants["Base_Mask"], [1.0; 4]);
-    assert_eq!(t.sizes["Base_Mask"], (1, 1));
+    assert!(!t.sizes.contains_key("Base_Mask"));
     // An attached image with no file: the same.
     let t = material_textures(&table, &record_with(normal_slot(false)), &mut info);
-    assert_eq!((t.constants["Base_Sheen"], t.sizes["Base_Sheen"]), ([0.5; 4], (1, 1)));
+    assert_eq!(t.constants["Base_Sheen"], [0.5; 4]);
+    assert!(!t.sizes.contains_key("Base_Sheen"));
 }
 
 #[test]

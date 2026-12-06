@@ -146,6 +146,10 @@ pub enum Blend {
     Alpha,
     /// `SrcBlend = ONE, DestBlend = INV_SRC1_COLOR`: `c.rgb + (1 - o.rgb) * behind`.
     DualSource,
+    /// `SrcBlend = SRC1_ALPHA, DestBlend = ONE_MINUS_SRC1_ALPHA`:
+    /// `o.a * c.rgb + (1 - o.a) * behind`. The first target's alpha can
+    /// carry depth metadata and is not the opacity (old Hair).
+    Source1Alpha,
     /// `SrcBlend = ONE, DestBlend = SRC_ALPHA`: `c.rgb + c.a * behind` (the
     /// wet layer of `Eye`, `%EYE_SPECULAR_OVERLAY`).
     OneSrcAlpha,

@@ -15,6 +15,11 @@ prefer a one-liner or a compact code block over prose.
 - Worktree fixture tests: set `STARBREAKER_TEST_WORKSPACE` to a scratch directory
   containing `ships/`. The manifest/template suites otherwise look beside the
   worktree and can auto-export there when the debug CLI is present.
+- Fixture auto-export helpers use the DataCore name `ARGO_MOLE`; the exported
+  package uses the display name `ARGO MOLE`. Keep lookup and output names distinct.
+- The legacy manifest resolver fixture also expects a cargo-pod GLB. A fresh
+  export supplies `.blend`; generate a geometry-only GLB for that fixture with
+  `export_materials='NONE'` because its placeholder materials have no node trees.
 - Headless validation (`blender -b --factory-startup --python x.py`): the load-post
   material refresh is timer-driven and never runs. `sys.path.insert(0, blender_addon)`,
   `bpy.ops.wm.open_mainfile(<package>/scene.blend)`, *then* `starbreaker_addon.register()`
@@ -40,6 +45,9 @@ prefer a one-liner or a compact code block over prose.
   real export. It runs only when `STARBREAKER_SHADER_GRAPH_EXPORT` names the root of an export made
   with `--shader-graphs` (game data: never in the repository). `translated_export_probe.py` takes
   variant keys after the result path, to run a part of the graphs.
+- The numerical export probe uses a partial importer: call the translated builder
+  directly and record refusals. Entering a legacy builder crashes before its report.
+  View inputs have distinct meanings; sample pixel dither rather than supplying camera distance.
 - Node tree build cost (Blender 5.3, measured in WOR-828): each `interface.new_socket`, `node_groups.new`
   and `ID.copy` updates the whole file (about 1 ms in a ship). Each `links.new`, `nodes.new` and node
   property set updates the whole tree (cost grows with its node count). `verify_limits=False` does not
@@ -67,6 +75,8 @@ prefer a one-liner or a compact code block over prose.
 - Translated material reuse must compare the stored scene wear with the current slider,
   in both the importer cache and the saved material reuse path. A matching variant key
   alone does not make a material current (WOR-1005).
+- Returning to the authored paint must restore per-instance palettes and sidecars,
+  including after palette-only paint; exterior components can have distinct palettes.
 
 - LIVE smoke targets must match shader family and material identity as well as name.
   A HUD name substring can select an RTT UIPlane while a legacy DisplayScreen record has no faces.

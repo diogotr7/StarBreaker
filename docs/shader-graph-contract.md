@@ -620,6 +620,15 @@ has no other writer. `source.translator_version` is `tidy-18`.
   example of `starbreaker-shadercache`). A pixel shader that always
   discards writes no render target; its graph has colour 0 and `discard` 1.
   A render target name has no case (`EyePS` writes `SV_Target0`).
+  The internal pass binding also supports `source1_alpha` (`SRC1_ALPHA`,
+  `ONE_MINUS_SRC1_ALPHA`): colour is scaled by the second target's alpha,
+  and the background by its complement. The first alpha can be depth metadata
+  (old `Hair`) and must not supply opacity. Unlit lowering gives the existing
+  emission/alpha outputs; lit lowering scales each light weight and emission
+  and gives complementary transmission. This adds no graph-file fields or
+  contract version. It does not enable old Hair: its two-lobe lighting and
+  ordered passes still need a separate adapter. See
+  [Hair and projected Decal feasibility](retirement/hair-decal-feasibility.md).
   - `HairPBR` with `%HAIR_CAP` (the scalp cap; its script declares it a
     `Decal`): `HairPS`, `SrcBlend = SRC_ALPHA, DestBlend =
     ONE_MINUS_SRC_ALPHA` (alpha), no Z pass and no shadow pass. Lighting type
@@ -721,6 +730,13 @@ has no other writer. `source.translator_version` is `tidy-18`.
   occurs in this census; synthetic boundary tests cover that case.
   These counts measure graph availability. The separate add-on
   import-decision inventory needs a recount before its totals are updated.
+  WOR-1049 (`tidy-19`) adds source-format bounds for unsigned normalized
+  texture channels. Known BC1/3/4/5/7 UNORM formats supply [0, 1]; signed,
+  floating-point, unknown, normal/gloss repacks and runtime images supply no
+  new bounds. Proof metadata stays internal; contract v8 is unchanged.
+  The replay of the 120 indexed integer refusals recovers eight exporter
+  graphs and retains 86 UV-dependent and 26 vertex-colour integer refusals. This is a targeted
+  replay, not a new full census or a builder-removal claim.
 - **Flags in a word with a value.** The shader tests a flag with a mask
   (`word & 8`). A mask that is one run of bits is a bit field of the word,
   shifted back into place (`Graph::field` in `graph.rs`). Then the flag is
@@ -1030,11 +1046,11 @@ has no other writer. `source.translator_version` is `tidy-18`.
 - **Families with no flag file.** `Layer` has no flag file, and its cached
   shaders have no generation flag. Each `Layer` material then has the
   shader with no flag.
-- **Size of a texture with no file.** A texture with no file that has the
-  table's channels (`absent`) is an image of one texel: its size is 1 x 1.
-  Each read of a constant image gives the same value at any size; a shader
-  that uses the size as a number (the aspect of a parallax step) then gets
-  1, as for any square texture.
+- **Size of a texture with no file.** An `absent` rule supplies channels,
+  not dimensions. A shader dimension query keeps its refusal until the
+  actual engine-bound image is proved. A constant sample does not prove
+  the image's aspect ratio. A named missing file or unsupported virtual
+  input also cannot use an absent-slot value (WOR-1049).
 - **Blended decals.** A compiled shader with the runtime flag of the table's
   `alpha_blend_flag` blends the surface onto the surface below
   (`SetGBufferBlending` in `common`). The fourth channel of each target is
@@ -1394,7 +1410,8 @@ has no other writer. `source.translator_version` is `tidy-18`.
   | Small causes, each under 100 | about 600 | Fewer than 50 materials each, or not investigated (option A): `TexMod` matrix, `ExposureState`, instance values, screen derivative, proof failures and others |
 
 - **Kept on the hand port after WOR-980** (WOR-1028; counts from
-  `docs/retirement/refusals-LIVE-2026-12-04.tsv.gz`, non-planet). Each cause
+  the historical 4 December refusal snapshot, non-planet; the current dated
+  snapshot and exact counts are indexed in `docs/retirement/README.md`). Each cause
   needs a new mechanism (a contract version, a pattern or a mesh stream) for
   at most 34 materials, about 67 of some 175000 in total (0.04 %). WOR-980
   added one graph. By the rule of option A (WOR-931) none is worth the

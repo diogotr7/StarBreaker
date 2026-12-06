@@ -183,6 +183,14 @@
     "Blend": {"slot": "TexSlot8", "absent": {"channels": [1.0, 1.0, 1.0, 1.0], "assumed": "assumed: 1, the layer blend then gives no wear. The hand-made shader makes no wear for a primary layer with no blend image: blender_addon/starbreaker_addon/runtime/wear_utils.py:102."}}
   },
   "material_textures": {
+    "RoomMap1": {"slot": "TexSlot7"},
+    "RoomMap2": {"slot": "TexSlot8"},
+    "RoomMap3": {"slot": "TexSlot9"},
+    "RoomMap4": {"slot": "TexSlot10"},
+    "RoomLayoutMap": {"slot": "TexSlot11"},
+    "InteriorTintMap": {"slot": "TexSlot12"},
+    "InteriorCustomMaskMap": {"slot": "TexSlot14"},
+    "InteriorLightTintMap": {"slot": "TexSlot13"},
     "MacroAOMap": {"slot": "TexSlot1"},
     "MacroNormalMap": {"slot": "TexSlot3"},
     "MacroGlossMap": {"slot": "TexSlot3", "attached": true, "absent": {"channels": [1.0, 1.0, 1.0, 1.0], "assumed": "assumed: 1, the large scale normal map then changes no gloss. The hand-made shader reads only the normal of that map: blender_addon/starbreaker_addon/runtime/importer/builders.py:1885."}},

@@ -1,5 +1,8 @@
+//! Select an explicit root geometry and material variant using DataCore's
+//! canonical subgeometry tag rules. Missing selectors remain errors.
+
 use crate::error::Error;
-use starbreaker_datacore::loadout::{EntityIndex, SubGeometryVariant};
+use starbreaker_datacore::loadout::{EntityIndex, SubGeometryVariant, sub_geometry_tag_key};
 use starbreaker_datacore::{database::Database, types::Record};
 
 fn select_paths(
@@ -7,9 +10,10 @@ fn select_paths(
     tag: &str,
     material: String,
 ) -> Result<(String, String), Error> {
+    let selector = sub_geometry_tag_key(tag);
     let variant = variants
         .iter()
-        .find(|variant| variant.tag.eq_ignore_ascii_case(tag))
+        .find(|variant| sub_geometry_tag_key(&variant.tag) == selector)
         .ok_or_else(|| Error::Other(format!("No root geometry variant tagged '{tag}'")))?;
     Ok((
         variant.geometry_path.clone(),
@@ -38,6 +42,20 @@ pub(super) fn resolve(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn authored_tag_spelling_matches_the_normalized_variant_selector() {
+        let variants = vec![SubGeometryVariant {
+            tag: "synthetic paint teal".into(),
+            geometry_path: "synthetic.cga".into(),
+            material_path: "synthetic.mtl".into(),
+            deformer_type: String::new(),
+        }];
+        assert_eq!(
+            select_paths(&variants, "Synthetic_Paint_Teal", "base.mtl".into()).unwrap(),
+            ("synthetic.cga".into(), "synthetic.mtl".into())
+        );
+    }
 
     #[test]
     fn body_selection_preserves_inherited_material_and_ignores_nested_view_tags() {

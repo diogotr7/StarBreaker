@@ -18,6 +18,48 @@ fn bindings() -> Bindings {
     }
 }
 
+#[test]
+fn source_format_bounds_prove_texture_driven_integer_arithmetic() {
+    use starbreaker_shadergraph::tidy::TextureBinding;
+    use starbreaker_shadergraph::graph::TexMode;
+    let mut g = Graph::new();
+    let uv = g.float(0.0);
+    let tex = g.tex(TexRead { image: "synthetic_unorm".into(), sampler: "linear".into(), mode: TexMode::Auto, coords: 2 }, &[uv, uv], None);
+    let alpha = g.tex_channel(tex, 3);
+    let floor = g.op(S::Floor, &[alpha]);
+    let one = g.float(1.0);
+    let wear = g.op(S::Sub, &[one, floor]);
+    let wear = g.op(S::F2U, &[wear]);
+    let index = g.int(3);
+    let product = g.op(S::IMul, &[index, wear]);
+    let surface = Surface { smoothness: Some(product), ..Surface::default() };
+    let mut b = bindings();
+    b.inputs.push(GraphInput { name: "image".into(), class: InputClass::Texture,
+        value_type: None, encoding: Some(starbreaker_shadergraph::Encoding::Linear),
+        attribute: None, entry: None, part: None });
+    b.textures.insert("synthetic_unorm".into(), TextureBinding { input: "image".into(), layer: None, unorm: false });
+    assert!(vectorize(&g, &surface, &b).is_err(), "unknown image bounds must refuse");
+    b.textures.get_mut("synthetic_unorm").unwrap().unorm = true;
+    assert!(vectorize(&g, &surface, &b).is_ok(), "UNORM proves wear in [0, 1], product in [0, 3]");
+    let meta = Meta { source: Source { spirv_hash: "synthetic".into(), translator_version: "synthetic".into() },
+        family: "Synthetic".into(), variant_key: "synthetic".into(), lighting_type: LightingType::Standard };
+    let file = tidy(&g, &surface, &b, &meta).unwrap();
+    struct Image(f32);
+    impl Inputs for Image {
+        fn leaf(&mut self, _: Kind, _: &str) -> u32 { panic!("no leaf") }
+        fn texture(&mut self, _: &TexRead, _: &[f32], _: Option<f32>) -> [f32; 4] { [self.0; 4] }
+    }
+    impl GraphInputs for Image {
+        fn value(&mut self, _: &str, _: ValueType) -> Val { panic!("no value") }
+        fn sample(&mut self, _: &str, _: [f32; 3]) -> [f32; 4] { [self.0; 4] }
+    }
+    for alpha in [0.0, f32::MIN_POSITIVE, 0.25, 0.5, f32::from_bits(1.0f32.to_bits()-1), 1.0] {
+        let want = g.evaluate(&[product], &mut Image(alpha))[0] as i32 as f32;
+        let got = evaluate(&file, &mut Image(alpha)).unwrap()[0].1.float().unwrap();
+        assert_eq!(got, want, "alpha={alpha}");
+    }
+}
+
 fn bounded(g: &mut Graph, low: f32, high: f32) -> NodeId {
     let x = g.leaf(Kind::F, "x");
     let (lo, hi) = (g.float(low), g.float(high));

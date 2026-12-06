@@ -48,7 +48,7 @@ pub mod vector;
 /// writes. A change to what [`tidy`] writes for the same variant, or to the
 /// variants that [`check::check`] refuses, gets a new text, so that old graph
 /// files and index entries (refusals too) are not used again.
-pub const TRANSLATOR_VERSION: &str = "tidy-18";
+pub const TRANSLATOR_VERSION: &str = "tidy-19";
 
 /// Which contract input a leaf of the scalar graph is.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -62,6 +62,8 @@ pub struct LeafBinding {
 /// Which contract texture input an image of the scalar graph is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TextureBinding {
+    /// Source-format proof for normalized unsigned sample channels.
+    pub unorm: bool,
     /// Name of the contract input (class `texture` or `engine_texture`).
     pub input: String,
     /// The material layer that the texture belongs to, for the region names.

@@ -549,7 +549,8 @@ pub fn surface(
 
 /// The number of opacity roots of a lit forward pass with `blend`
 /// ([`glass`]): the three opacities of the second render target for a
-/// dual-source blend, else the alpha of the first.
+/// dual-source colour blend, else one opacity (the second target's alpha
+/// for SRC1_ALPHA; the first target's alpha for the other scalar blends).
 pub fn opacity_roots(blend: Blend) -> usize {
     if blend == Blend::DualSource { 3 } else { 1 }
 }
@@ -561,7 +562,7 @@ pub fn opacity_roots(blend: Blend) -> usize {
 /// in `transmission`.
 ///
 /// Each blend is `k * colour + (1 - o) * behind` ([`Blend`]): an alpha blend
-/// has `k = o = alpha`, so the weights and the emission are multiplied by
+/// has `k = o = alpha`, including SRC1_ALPHA, so the weights and the emission are multiplied by
 /// the alpha; the others have `k = 1`, and `o` is 1 (opaque), 0 (additive),
 /// the alpha (premultiplied), `1 - alpha` (`ONE, SRC_ALPHA`) or the opacity
 /// of each channel (dual source).
@@ -578,11 +579,11 @@ pub fn glass(g: &mut Graph, cut: &LitCut, blend: Blend, roots: &[NodeId], behind
     let opacity = match blend {
         Blend::Opaque => [one; 3],
         Blend::Additive => [zero; 3],
-        Blend::Premultiplied | Blend::Alpha => [alpha; 3],
+        Blend::Premultiplied | Blend::Alpha | Blend::Source1Alpha => [alpha; 3],
         Blend::OneSrcAlpha => [g.op(ScalarOp::Sub, &[one, alpha]); 3],
         Blend::DualSource => [roots[n], roots[n + 1], roots[n + 2]],
     };
-    if blend == Blend::Alpha {
+    if matches!(blend, Blend::Alpha | Blend::Source1Alpha) {
         let mut scale = |x: &mut NodeId| *x = g.op(ScalarOp::Mul, &[*x, alpha]);
         for c in 0..3 {
             values.diffuse[c].iter_mut().for_each(&mut scale);

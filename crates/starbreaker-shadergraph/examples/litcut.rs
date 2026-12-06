@@ -85,9 +85,6 @@ fn main() -> Result<(), Box<dyn Error>> {
         match translate_lit(&module, &rule) {
             Ok(mut t) => {
                 if let Some(roles) = &roles {
-                    let target = |t: &starbreaker_shadergraph::Translation, k: &str| {
-                        t.outputs.iter().find(|(n, _)| n.ends_with(k)).map(|(_, v)| [v[0], v[1], v[2]])
-                    };
                     let outcome = match target(&t, "SV_TARGET0") {
                         Some(colour) => {
                             let opacity = target(&t, "SV_TARGET1");
@@ -146,7 +143,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         println!("  var {name}");
     }
     if let Some((_, t)) = smallest.filter(|_| dump) {
-        print_cut(t, &rule, roles.as_ref(), &neutral);
+        print_cut(t, &rule, roles.as_ref(), &neutral)?;
     }
     Ok(())
 }
@@ -166,8 +163,8 @@ fn short(g: &starbreaker_shadergraph::graph::Graph, n: u32) -> String {
     names.into_iter().collect::<Vec<_>>().join(" ")
 }
 
-fn print_cut(mut t: starbreaker_shadergraph::Translation, rule: &LightRule, roles: Option<&lit::Roles>, neutral: &[(String, f32)]) {
-    let colour: Vec<u32> = t.outputs.iter().find(|(k, _)| k.ends_with("SV_TARGET0")).map(|(_, v)| v[..3].to_vec()).unwrap_or_default();
+fn print_cut(mut t: starbreaker_shadergraph::Translation, rule: &LightRule, roles: Option<&lit::Roles>, neutral: &[(String, f32)]) -> Result<(), Box<dyn Error>> {
+    let colour = target(&t, "SV_TARGET0").ok_or("no RGB colour target for the cut dump")?;
     let lit = cut::lit_mask(&t.graph, rule);
     let parts = cut::split(&mut t.graph, &lit, &colour);
     for (c, part) in parts.iter().enumerate() {
@@ -229,11 +226,52 @@ fn print_cut(mut t: starbreaker_shadergraph::Translation, rule: &LightRule, role
         for (&term, &coef) in &back.terms {
             println!("   term n{term} = {}\n      coef <- {}\n      coef = {}", expr(&g, term, 5), short(&g, coef), expr(&g, coef, 4));
         }
-        return;
+        return Ok(());
     }
     println!("== boundary");
     for b in boundary {
         println!("   n{b} {:?} <- {}", t.graph.node(b).op, short(&t.graph, b));
+    }
+    Ok(())
+}
+
+/// The RGB values of a named render target, shared by role checks and dumps.
+fn target(t: &starbreaker_shadergraph::Translation, semantic: &str) -> Option<[u32; 3]> {
+    t.outputs
+        .iter()
+        .find(|(name, _)| name.rsplit('.').next().is_some_and(|name| name.eq_ignore_ascii_case(semantic)))
+        .and_then(|(_, v)| match v.as_slice() {
+            &[r, g, b, ..] => Some([r, g, b]),
+            _ => None,
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hair_target_case_keeps_the_colour_roots() {
+        let mut graph = starbreaker_shadergraph::graph::Graph::new();
+        // Synthetic roots; this reproduces Hair's authored semantic spelling.
+        let rgb = [graph.float(0.125), graph.float(0.25), graph.float(0.375)];
+        let alpha = graph.float(1.0);
+        let discard = graph.boolean(false);
+        let t = starbreaker_shadergraph::Translation {
+            graph,
+            outputs: BTreeMap::from([("out.var.SV_Target0".into(), vec![rgb[0], rgb[1], rgb[2], alpha])]),
+            discard,
+            stats: Default::default(),
+            witness: BTreeMap::new(),
+        };
+        assert_eq!(target(&t, "SV_TARGET0"), Some(rgb));
+        assert_eq!(target(&t, "SV_TARGET1"), None);
+        let mut t = t;
+        t.outputs = BTreeMap::from([("out.var.NOT_SV_TARGET0".into(), vec![rgb[0]; 4])]);
+        assert_eq!(target(&t, "SV_TARGET0"), None);
+        t.outputs = BTreeMap::from([("out.var.SV_Target0".into(), vec![rgb[0]; 2])]);
+        assert_eq!(target(&t, "SV_TARGET0"), None);
+        assert!(print_cut(t, &LightRule::default(), None, &[]).is_err());
     }
 }
 

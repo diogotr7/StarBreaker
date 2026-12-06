@@ -17,6 +17,8 @@ use starbreaker_shadergraph::{Encoding, InputClass};
 /// What the header of a texture file says about its values.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct DdsInfo {
+    /// A known unsigned normalized block format, including sRGB variants.
+    pub unorm: bool,
     /// The sampler gives the linear value of an sRGB image.
     pub srgb: bool,
     /// A two-channel image with signed values.
@@ -37,8 +39,7 @@ pub(crate) struct MaterialTextures {
     /// is an assumed value ([`starbreaker_shadergraph::binding::Absent`]).
     pub constants: BTreeMap<String, [f32; 4]>,
     /// Shader texture name to the size of level 0 of its file, for each
-    /// texture that has a file. A texture of `constants` is one texel
-    /// ([`constant`]).
+    /// texture that has a file. Constant channels do not prove dimensions.
     pub sizes: BTreeMap<String, (u32, u32)>,
     /// Textures with no input and no assumed value: why. An empty slot (no
     /// rule) is not a file that the game data does not have (no data).
@@ -58,12 +59,10 @@ const IMAGE: [Channel; 4] = [Channel::Color(0), Channel::Color(1), Channel::Colo
 /// the palette's decal texture (`docs/shader-graph-contract.md`).
 pub(crate) const PALETTE_DECAL_TEXTURE: &str = "$TintPaletteDecal";
 
-/// A texture with no file: the table's assumed channels, as an image of one
-/// texel. Each read of a constant image gives the same value at any size, so
-/// the size counts only where the shader uses it as a number: the aspect of a
-/// parallax step (height / width) is then 1, as for any square texture.
+/// A texture with no file: the table's assumed channels. These say nothing
+/// about the dimensions of the engine's absent-slot texture. A dimension
+/// query must retain its refusal until the actual bound image is proved.
 fn constant(out: &mut MaterialTextures, name: String, channels: [f32; 4]) {
-    out.sizes.insert(name.clone(), (1, 1));
     out.constants.insert(name, channels);
 }
 
@@ -83,6 +82,7 @@ fn resolve(
     if render_target {
         // The UI images that the exporter writes are sRGB colour with straight alpha.
         let input = TextureInput {
+            unorm: false,
             name: name.clone(),
             class: InputClass::Texture,
             encoding: Encoding::Srgb,
@@ -105,6 +105,7 @@ fn resolve(
         // linear values (R8_UNORM); the encoding is fixed, as the image
         // differs between objects.
         let input = TextureInput {
+            unorm: false,
             name: name.clone(),
             class: InputClass::Texture,
             encoding: Encoding::Linear,
@@ -123,12 +124,14 @@ fn resolve(
         (named && real).then(|| Some((slot, text(slot, "source_path")?, text(slot, "export_path")?)))?
     });
     let Some((slot, source, path)) = file else {
-        if let Some(absent) = &rule.absent {
-            constant(out, name, absent.channels);
-            return;
-        }
         let named = slots.into_iter().flatten().find(named);
         let source = named.and_then(|slot| text(slot, "source_path")).filter(|s| !s.is_empty());
+        if source.is_none() {
+            if let Some(absent) = &rule.absent {
+                constant(out, name, absent.channels);
+                return;
+            }
+        }
         let virtual_slot = named.and_then(|slot| slot.get("is_virtual")).and_then(|v| v.as_bool()) == Some(true);
         let why = match source {
             Some(source) if virtual_slot => format!("the slot has the virtual input {source}"),
@@ -172,8 +175,10 @@ fn resolve(
     // The images of one texture differ in size between the materials of a
     // variant, so the shared graph has no margin for a clamp sampler.
     let layer = layer.map(str::to_owned);
+    // A repacked normal/gloss image needs channel-level proof: the main
+    // file header does not establish the range of its attached alpha.
     let input =
-        TextureInput { name: name.clone(), class: InputClass::Texture, encoding, channels, margin: [0.0, 0.0], volume: None, layer };
+        TextureInput { unorm: info.unorm && !normal && !rule.attached, name: name.clone(), class: InputClass::Texture, encoding, channels, margin: [0.0, 0.0], volume: None, layer };
     out.inputs.insert(name.clone(), input);
     out.sizes.insert(name.clone(), info.size);
     out.paths.insert(name, path);

@@ -210,7 +210,7 @@ impl Binder<'_> {
     fn texture(&mut self, image: &str) -> Result<TextureBinding, Error> {
         let t = self.s.textures.get(image).ok_or_else(|| unsupported(format!("texture without a file: {image}")))?;
         self.declare(GraphInput { encoding: Some(t.encoding), ..blank(&t.name, t.class) })?;
-        Ok(TextureBinding { input: t.name.clone(), layer: t.layer.clone() })
+        Ok(TextureBinding { unorm: t.unorm, input: t.name.clone(), layer: t.layer.clone() })
     }
 }
 

@@ -36,8 +36,9 @@ pub(crate) mod room_volume;
 #[path = "socpak_light_fields.rs"]
 pub(crate) mod light_fields;
 
-// TODO: retain the compatibility proxy until physical intensity calibration
-// establishes the relationship between authored intensity and bulb size.
+// TODO(WOR-1049, Radagast): prove these proxy factors from source units or
+// retire them after physical calibration. They are not engine defaults.
+// Tracked by docs/retirement/retained-input-provenance.json and its scoped guard.
 const LIGHT_AUTHORED_INTENSITY_SCALE: f32 = 1500.0;
 const AMBIENT_PROXY_DIRECT_FACTOR: f32 = 0.25;
 

@@ -17,6 +17,7 @@ const CLAMP: &str = "clamp";
 
 fn texture(name: &str) -> TextureInput {
     TextureInput {
+        unorm: false,
         name: name.to_owned(),
         class: InputClass::Texture,
         encoding: Encoding::Linear,

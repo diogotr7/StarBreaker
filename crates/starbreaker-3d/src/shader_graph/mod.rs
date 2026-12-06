@@ -16,6 +16,8 @@
 //! - [`ShaderGraphs::finish`] writes the index and the report.
 //! - [`ShaderGraphs::variant`] is the variant of one material alone (for the
 //!   survey example).
+//! - [`ShaderGraphs::material_graph_inventory`] retains exporter provenance
+//!   alongside survey graphs, without treating assumptions as acceptance.
 //!
 //! A material with no graph is not an error of the export: the report gives
 //! the reason, and the add-on uses its hand-made shader for it.
@@ -39,6 +41,10 @@ pub use texmod::texture_matrix;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod texture_missing_tests;
+#[cfg(test)]
+mod input_provenance_audit;
+#[cfg(test)]
 mod texmod_tests;
 #[cfg(test)]
 mod tiling_tests;
@@ -48,6 +54,8 @@ mod attribute_tests;
 mod illum_transparent_tests;
 #[cfg(test)]
 mod passes_fixture;
+#[cfg(test)]
+mod source1_alpha_tests;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -114,7 +122,7 @@ pub fn load_material_file(p4k: &MappedP4k, path: &str) -> Option<MtlFile> {
 /// target, of the second for a dual-source blend, then the discard condition.
 /// The roots of a lit forward pass (a table with a [`LitRule`]): the values
 /// of its cut ([`LitCut::roots`]), the first three scalars of the second
-/// target, then the discard condition.
+/// target (or its alpha for SRC1_ALPHA), then the discard condition.
 struct Translated {
     graph: Graph,
     roots: Vec<NodeId>,
@@ -255,6 +263,40 @@ fn target(t: &starbreaker_shadergraph::Translation, target: usize) -> Result<&[N
         .ok_or_else(|| format!("the shader does not write four values to {name}"))
 }
 
+/// Opacity roots for a lit pass. SRC1_ALPHA uses the second alpha even
+/// when the first alpha is a valid float containing depth metadata.
+fn forward_opacity(t: &starbreaker_shadergraph::Translation, blend: Blend) -> Result<Vec<NodeId>, String> {
+    match blend {
+        Blend::DualSource => Ok(target(t, 1)?[..3].to_vec()),
+        Blend::Source1Alpha => Ok(vec![target(t, 1)?[3]]),
+        _ => Ok(vec![target(t, 0)?[3]]),
+    }
+}
+
+/// Forward output roots before material binding, followed by the discard.
+fn forward_roots(t: &mut starbreaker_shadergraph::Translation, blend: Blend) -> Result<Vec<NodeId>, String> {
+    let targets = if matches!(blend, Blend::DualSource | Blend::Source1Alpha) { 2 } else { 1 };
+    let mut roots = Vec::new();
+    // A shader that always discards writes no target: the game draws nothing.
+    if t.graph.const_bits(t.discard) == Some(1) {
+        let zero = t.graph.float(0.0);
+        roots.extend(std::iter::repeat_n(zero, 4 * targets));
+    } else if blend == Blend::Source1Alpha {
+        let zero = t.graph.float(0.0);
+        roots.extend(&target(t, 0)?[..3]);
+        // These channels never enter this blend equation. Keep their root
+        // slots, but do not bind depth metadata or undefined second RGB.
+        roots.extend([zero; 4]);
+        roots.push(target(t, 1)?[3]);
+    } else {
+        for n in 0..targets {
+            roots.extend(target(t, n)?);
+        }
+    }
+    roots.push(t.discard);
+    Ok(roots)
+}
+
 /// Translate a compiled pixel shader. `blend`: the blend of a forward pass,
 /// `None` for a G-buffer shader. `lit`: the rule of a forward pass with
 /// lighting, and the pixel inputs of the shader (its role rules name mesh
@@ -274,10 +316,7 @@ fn translate_spirv(spirv: &[u8], blend: Option<Blend>, lit: Option<(&LitRule, &M
             let mut t = translate_lit(&module, &light).map_err(|e| e.to_string())?;
             let first = target(&t, 0)?.to_vec();
             let colour = [first[0], first[1], first[2]];
-            let opacity = match lit::opacity_roots(blend) {
-                1 => vec![first[3]],
-                _ => target(&t, 1)?[..3].to_vec(),
-            };
+            let opacity = forward_opacity(&t, blend)?;
             let mask = cut::lit_mask(&t.graph, &light);
             if opacity.iter().chain([&t.discard]).any(|&n| mask[n as usize]) {
                 return Err("the opacity or the discard of a lit forward pass reads light".into());
@@ -293,19 +332,7 @@ fn translate_spirv(spirv: &[u8], blend: Option<Blend>, lit: Option<(&LitRule, &M
         let mut t = translate(&module).map_err(|e| e.to_string())?;
         let mut roots = Vec::new();
         if let Some(blend) = blend {
-            let targets = if blend == Blend::DualSource { 2 } else { 1 };
-            // A shader that always discards (`Eye` with `%EYE_AO_OVERLAY`)
-            // writes no target: the game draws nothing, so the colour is 0.
-            if t.graph.const_bits(t.discard) == Some(1) {
-                let zero = t.graph.float(0.0);
-                roots.extend(std::iter::repeat_n(zero, 4 * targets));
-                roots.push(t.discard);
-                return Ok(Translated { graph: t.graph, roots, lit: None });
-            }
-            for n in 0..targets {
-                roots.extend(target(&t, n)?);
-            }
-            roots.push(t.discard);
+            let roots = forward_roots(&mut t, blend)?;
             return Ok(Translated { graph: t.graph, roots, lit: None });
         }
         for n in 0..3 {
@@ -548,7 +575,10 @@ impl Shared {
             let header = DdsFile::headers_only(&bytes).map_err(|e| format!("{source}: {e}"))?;
             let format = resolve_format(&header.header.pixel_format, header.dxt10_header.as_ref()).ok();
             let size = (header.header.width, header.header.height);
-            Ok(DdsInfo { srgb: header.is_srgb(), signed: format == Some(DxgiFormat::BC5Snorm), size })
+            let unorm = matches!(format, Some(DxgiFormat::BC1Unorm | DxgiFormat::BC1UnormSrgb
+                | DxgiFormat::BC3Unorm | DxgiFormat::BC3UnormSrgb | DxgiFormat::BC4Unorm
+                | DxgiFormat::BC5Unorm | DxgiFormat::BC7Unorm | DxgiFormat::BC7UnormSrgb));
+            Ok(DdsInfo { unorm, srgb: header.is_srgb(), signed: format == Some(DxgiFormat::BC5Snorm), size })
         };
         let info = read();
         self.formats.lock().unwrap().insert(source.to_owned(), info.clone());
@@ -730,6 +760,7 @@ impl Shared {
         for (image, path) in engine {
             let t = self.engine_texture(files, p4k, &path)?;
             let input = TextureInput {
+                unorm: false,
                 name: image.clone(),
                 class: InputClass::EngineTexture,
                 encoding: t.encoding,
@@ -1018,6 +1049,16 @@ impl ShaderGraphs {
         p4k: &MappedP4k,
         sub: &SubMaterial,
     ) -> Result<(serde_json::Value, Vec<(String, Vec<u8>)>), String> {
+        self.material_graph_inventory(p4k, sub).map(|(graph, files, _)| (graph, files))
+    }
+
+    /// Survey files plus the internal assumption, missing-runtime and flat-graph
+    /// evidence. This metadata records exporter behaviour, not policy approval.
+    pub fn material_graph_inventory(
+        &mut self,
+        p4k: &MappedP4k,
+        sub: &SubMaterial,
+    ) -> Result<(serde_json::Value, Vec<(String, Vec<u8>)>, serde_json::Value), String> {
         let table = self.shared.table(&sub.shader)?;
         let prepared = self.prepare(table, sub)?;
         let record = survey_record_of(p4k, sub);
@@ -1026,9 +1067,12 @@ impl ShaderGraphs {
         let entry = self.shared.material(&files, p4k, self.shared.opened()?, sub, &record, &prepared)?.0;
         drop(files);
         match entry {
-            IndexEntry::Graph { graph, .. } => {
+            IndexEntry::Graph { graph, assumed, no_flat, missing_runtime } => {
+                let provenance = serde_json::json!({
+                    "assumed": assumed, "no_flat": no_flat, "missing_runtime": missing_runtime,
+                });
                 let written = out.keys().cloned().collect::<Vec<_>>();
-                Ok((graph, written.into_iter().filter_map(|k| Some((k.clone(), out.get(&k)?))).collect()))
+                Ok((graph, written.into_iter().filter_map(|k| Some((k.clone(), out.get(&k)?))).collect(), provenance))
             }
             IndexEntry::Refused { reason } => Err(reason),
         }

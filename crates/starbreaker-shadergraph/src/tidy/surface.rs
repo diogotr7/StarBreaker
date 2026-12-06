@@ -438,7 +438,7 @@ fn select(g: &Graph, decoded: &mut Option<[NodeId; 3]>, forms: Vec<[NodeId; 3]>)
 
 /// The surface values of a forward pass with no lighting (lighting type
 /// `unlit`), from its roots: the four scalars of the first render target,
-/// for [`Blend::DualSource`] the four of the second, then the discard
+/// for [`Blend::DualSource`] or [`Blend::Source1Alpha`] the four of the second, then the discard
 /// condition. The values have one form for all blends: the light that the
 /// surface adds (`emission`) and how much it hides of what is behind it
 /// (`alpha`), so that the picture is `emission + (1 - alpha) * behind`.
@@ -446,7 +446,7 @@ fn select(g: &Graph, decoded: &mut Option<[NodeId; 3]>, forms: Vec<[NodeId; 3]>)
 /// A dual-source blend has an opacity for each colour channel. The contract
 /// has one alpha, so the three must be equal on pseudo-random inputs.
 pub fn unlit(g: &mut Graph, blend: Blend, roots: &[NodeId]) -> Result<Surface, crate::Error> {
-    let want = if blend == Blend::DualSource { 9 } else { 5 };
+    let want = if matches!(blend, Blend::DualSource | Blend::Source1Alpha) { 9 } else { 5 };
     if roots.len() != want {
         return Err(crate::Error::Malformed(format!("a {blend:?} forward shader has {want} roots, not {}", roots.len())));
     }
@@ -460,6 +460,7 @@ pub fn unlit(g: &mut Graph, blend: Blend, roots: &[NodeId]) -> Result<Surface, c
             (c, g.op(ScalarOp::Sub, &[one, roots[3]]))
         }
         Blend::Alpha => (c.map(|x| g.op(ScalarOp::Mul, &[x, roots[3]])), roots[3]),
+        Blend::Source1Alpha => (c.map(|x| g.op(ScalarOp::Mul, &[x, roots[7]])), roots[7]),
         Blend::DualSource => {
             let o = [roots[4], roots[5], roots[6]];
             if !equal(g, &[o[0]; 3], &o) {

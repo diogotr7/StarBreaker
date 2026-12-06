@@ -38,7 +38,7 @@ fn bindings() -> Bindings {
     value("Test Wear", PackedField, ValueType::Float, None, &["wear"]);
     let mut texture = |image: &str, name: &str, class, layer: Option<&str>| {
         b.inputs.push(GraphInput { encoding: Some(Encoding::Linear), ..input(name, class) });
-        b.textures.insert(image.into(), TextureBinding { input: name.into(), layer: layer.map(Into::into) });
+        b.textures.insert(image.into(), TextureBinding { unorm: false, input: name.into(), layer: layer.map(Into::into) });
     };
     texture("base_map", "Test Base Map", InputClass::Texture, Some("Base"));
     texture("height_map", "Test Height Map", InputClass::Texture, Some("Base"));

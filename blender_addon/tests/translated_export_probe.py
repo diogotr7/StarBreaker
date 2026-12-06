@@ -11,6 +11,8 @@ must stay out of it also.
 For each graph file the probe takes the first material record of that
 variant, builds the material with the add-on on a plane, and renders each
 surface value at ``POINTS`` (see ``translated_blender_probe.surface_values``).
+It calls the translated builder directly. Refused records stay errors in the
+result; the partial probe importer must never enter a legacy builder.
 The reference is ``shader_graph_eval`` with the stored texels of the export's
 images. Texture reads are "nearest texel" on both sides.
 
@@ -41,10 +43,10 @@ sys.path[:0] = [str(TESTS.parent), str(TESTS)]
 
 import translated_blender_probe as probe  # noqa: E402
 from shader_graph_eval import evaluate, vec  # noqa: E402
-from starbreaker_addon.manifest import MaterialSidecar, PaletteRecord, SubmaterialRecord  # noqa: E402
+from starbreaker_addon.manifest import PaletteRecord, SubmaterialRecord  # noqa: E402
 from starbreaker_addon.runtime import shader_graph  # noqa: E402
 from starbreaker_addon.runtime import shader_graph_plan as planning  # noqa: E402
-from starbreaker_addon.runtime.constants import MATERIAL_BUILT_TRANSLATED, PROP_MATERIAL_SOURCE  # noqa: E402
+from starbreaker_addon.templates import template_plan_for_submaterial  # noqa: E402
 
 #: (point on the plane, front face). The plane goes from -1 to 1.
 POINTS = (((0.3, -0.2), True), ((-0.61, 0.47), True), ((0.113, 0.829), True), ((-0.37, -0.74), False))
@@ -135,7 +137,37 @@ def texture_reads(tree, images: set) -> int:
     return count
 
 
-def reference(graph, values: dict, attributes: dict, sample) -> dict | None:
+def view_values(scene, material, camera, graph, front: bool) -> dict:
+    """View inputs of this one-pixel camera; sample Blender's random input.
+
+    Sampling its White Noise input checks graph arithmetic, not engine dither
+    parity. No runtime value is written into a production graph or binding.
+    """
+    distance = probe.CAMERA_DISTANCE
+    values = {planning.VIEW_DISTANCE: distance, planning.VIEW_DEPTH: distance,
+              planning.VIEW_TANGENT: (0.0, 0.0, distance if front else -distance),
+              planning.CAMERA_RIGHT: tuple(camera.rotation_euler.to_matrix().col[0]),
+              planning.SCREEN_POSITION: (distance * 0.5, distance * 0.5, 0.0)}
+    if not any(i.name == planning.VIEW_DITHER for i in graph.inputs):
+        return values
+    tree = material.node_tree
+    output = next(n for n in tree.nodes if n.bl_idname == "ShaderNodeOutputMaterial")
+    previous = output.inputs["Surface"].links[0].from_socket
+    geometry = tree.nodes.new("ShaderNodeNewGeometry")
+    noise = tree.nodes.new("ShaderNodeTexWhiteNoise")
+    noise.noise_dimensions = "3D"
+    emission = tree.nodes.new("ShaderNodeEmission")
+    tree.links.new(geometry.outputs["Position"], noise.inputs["Vector"])
+    tree.links.new(noise.outputs["Value"], emission.inputs["Color"])
+    tree.links.new(emission.outputs[0], output.inputs["Surface"])
+    values[planning.VIEW_DITHER] = probe.render_pixel(scene)[0]
+    tree.links.new(previous, output.inputs["Surface"])
+    for node in (emission, noise, geometry):
+        tree.nodes.remove(node)
+    return values
+
+
+def reference(graph, values: dict, attributes: dict, sample, views: dict) -> dict | None:
     """The surface values of the graph, or ``None`` if they are not stable at this point."""
 
     def at(du: float, dv: float) -> dict:
@@ -146,8 +178,8 @@ def reference(graph, values: dict, attributes: dict, sample) -> dict | None:
                 if item.attribute in planning.UV_ATTRIBUTES:
                     value = (value[0] + du, value[1] + dv, value[2])
                 inputs[item.name] = value
-            if item.input_class == "view":  # the camera looks straight at the point
-                inputs[item.name] = probe.CAMERA_DISTANCE
+            if item.input_class == "view":
+                inputs[item.name] = views[item.name]
         return evaluate(graph, inputs, sample)
 
     try:
@@ -189,15 +221,18 @@ def main(root: Path, result_path: str, only: list[str]) -> None:
         if key not in records:
             summary["error"] = "no material record has this variant"
             continue
-        sidecar_path, sidecar_value, record_value = records[key]
+        _, _, record_value = records[key]
         graph = shader_graph.load_graph(graph_path)
         binding = planning.material_binding(record_value)
         record = SubmaterialRecord.from_value(record_value)
         material = bpy.data.materials.new(key)
-        importer._build_managed_material(material, sidecar_path, MaterialSidecar.from_value(sidecar_value), record, palette, key)
+        material.use_nodes = True
+        built = importer._build_translated_material(material, record, palette, template_plan_for_submaterial(record))
         summary.update(material=record.submaterial_name, family=graph.family, ops=len(graph.ops), regions=len(graph.regions))
-        if material.get(PROP_MATERIAL_SOURCE) != MATERIAL_BUILT_TRANSLATED:
-            summary["error"] = "not built from the graph: " + json.dumps(importer.translation_report()["fallbacks"][-1:])
+        if not built:
+            decision = importer._translated_state()["report"][material.name]
+            summary["error"] = "not built from the graph: " + json.dumps([decision])
+            bpy.data.materials.remove(material)
             continue
         images: set = set()
         summary["texture_reads"] = texture_reads(material.node_tree, images)
@@ -216,12 +251,13 @@ def main(root: Path, result_path: str, only: list[str]) -> None:
         sample = texels.sampler(files, {i.name: i.encoding for i in graph.inputs})
         for point, front in POINTS:
             probe.POINT = point
-            want = reference(graph, values, probe.mesh_attributes(front), sample)
+            probe.look(camera, front)
+            views = view_values(scene, material, camera, graph, front)
+            want = reference(graph, values, probe.mesh_attributes(front), sample, views)
             if want is None:
                 summary["set_aside"] += 1
                 continue
             summary["points"] += 1
-            probe.look(camera, front)
             got = probe.surface_values(scene, material)
             for name, value in want.items():
                 is_vector = shader_graph.SURFACE_OUTPUTS[name] == "vector"

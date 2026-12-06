@@ -1,0 +1,22 @@
+{
+  "issue": "WOR-1049",
+  "owner": "Radagast",
+  "status": "unproved retained legacy behaviour; no approval for new routes",
+  "sunset": "source-backed material bindings and calibrated light units before fallback retirement",
+  "addon_function": "_build_principled_material",
+  "addon_assignments": [
+    "alpha_socket.default_value = 0.2",
+    "alpha_socket.default_value = 0.85",
+    "anisotropic.default_value = 0.4",
+    "bump_input.default_value = 0.02",
+    "emission_strength.default_value = 2.0",
+    "ior_socket.default_value = 1.45",
+    "roughness_default = 0.45 if submaterial.shader_family != 'GlassPBR' else 0.08",
+    "subsurface.default_value = 0.15",
+    "transmission.default_value = 1.0"
+  ],
+  "rust_constants": {
+    "LIGHT_AUTHORED_INTENSITY_SCALE": "1500.0",
+    "AMBIENT_PROXY_DIRECT_FACTOR": "0.25"
+  }
+}
