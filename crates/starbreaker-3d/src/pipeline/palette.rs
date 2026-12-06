@@ -612,7 +612,10 @@ pub(crate) fn query_geometry_variant_palette(
         let node = get_value_field(component, "Geometry")?;
         let variants = get_value_array(node, "SubGeometry")?;
         let variant = variants.iter().find(|variant| {
-            get_value_string(variant, "Tags").is_some_and(|value| value.eq_ignore_ascii_case(tag))
+            get_value_string(variant, "Tags").is_some_and(|value| {
+                starbreaker_datacore::loadout::sub_geometry_tag_key(value)
+                    == starbreaker_datacore::loadout::sub_geometry_tag_key(tag)
+            })
         })?;
         extract_subgeometry_palette(get_value_field(variant, "Geometry")?, Some(source_name.clone()))
     })

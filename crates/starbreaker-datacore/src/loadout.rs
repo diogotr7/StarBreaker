@@ -2,6 +2,8 @@
 //! [`LoadoutTree`] of [`LoadoutNode`]s with item-port helper placement
 //! (`resolve_loadout_indexed`), and resolves manual loadouts authored outside
 //! DataCore against a parent's item ports (`resolve_manual_loadout_indexed`).
+//! Subgeometry selectors share [`sub_geometry_tag_key`] with explicit root
+//! geometry and palette selection.
 use crate::database::Database;
 use crate::query::compile::CompiledPath;
 use crate::query::value::Value;
@@ -595,6 +597,14 @@ fn selector_tokens(raw: &str) -> Vec<String> {
         .filter(|token| !token.is_empty())
         .map(|token| token.to_ascii_lowercase())
         .collect()
+}
+
+/// The selector spelling used by collected subgeometry variants. Preserve the
+/// parser's case, separator and duplicate-token rules for authored tag lookups.
+pub fn sub_geometry_tag_key(raw: &str) -> String {
+    let mut tokens = Vec::new();
+    append_selector_tokens(&mut tokens, raw);
+    tokens.join(" ")
 }
 
 fn best_sub_geometry_variant_match<'a>(

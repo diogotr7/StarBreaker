@@ -47,6 +47,7 @@ prefer a one-liner or a compact code block over prose.
   variant keys after the result path, to run a part of the graphs.
 - The numerical export probe uses a partial importer: call the translated builder
   directly and record refusals. Entering a legacy builder crashes before its report.
+  View inputs have distinct meanings; sample pixel dither rather than supplying camera distance.
 - Node tree build cost (Blender 5.3, measured in WOR-828): each `interface.new_socket`, `node_groups.new`
   and `ID.copy` updates the whole file (about 1 ms in a ship). Each `links.new`, `nodes.new` and node
   property set updates the whole tree (cost grows with its node count). `verify_limits=False` does not

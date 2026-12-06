@@ -58,6 +58,26 @@ class TranslatedExportTests(unittest.TestCase):
 
 @unittest.skipUnless(BLENDER and Path(BLENDER).is_file(), "requires Blender (set BLENDER_BIN)")
 class ExportProbeRefusalTests(unittest.TestCase):
+    def test_random_view_input_is_compared_with_the_sampled_dither(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            graphs = root / "Data/ShaderGraphs"
+            graphs.mkdir(parents=True)
+            graph = samples.view_dither()
+            (graphs / (graph["variant_key"] + ".json")).write_text(json.dumps(graph))
+            # Arbitrary synthetic control, not a copied game default.
+            record = {"index": 0, "submaterial_name": "synthetic-dither", "shader_family": graph["family"],
+                      "shader_graph": {"variant_key": graph["variant_key"], "values": {"Cut": 0.9}, "textures": {}}}
+            (root / "Data/synthetic.materials.json").write_text(json.dumps({"submaterials": [record]}))
+            result = root / "result.json"
+            run = subprocess.run([BLENDER, "-b", "--factory-startup", "--python-exit-code", "1", "--python", str(PROBE),
+                                  "--", str(root), str(result)], capture_output=True, text=True, timeout=120)
+            self.assertEqual(run.returncode, 0, run.stdout[-4000:] + run.stderr[-4000:])
+            report = json.loads(result.read_text())
+        self.assertNotIn("error", report["variants"][0])
+        self.assertGreater(report["variants"][0]["points"], 0)
+        self.assertEqual(wrong_rows(report), [])
+
     def test_missing_object_image_is_reported_without_aborting_other_variants(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
