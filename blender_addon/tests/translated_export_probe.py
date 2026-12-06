@@ -11,6 +11,8 @@ must stay out of it also.
 For each graph file the probe takes the first material record of that
 variant, builds the material with the add-on on a plane, and renders each
 surface value at ``POINTS`` (see ``translated_blender_probe.surface_values``).
+It calls the translated builder directly. Refused records stay errors in the
+result; the partial probe importer must never enter a legacy builder.
 The reference is ``shader_graph_eval`` with the stored texels of the export's
 images. Texture reads are "nearest texel" on both sides.
 
@@ -41,10 +43,10 @@ sys.path[:0] = [str(TESTS.parent), str(TESTS)]
 
 import translated_blender_probe as probe  # noqa: E402
 from shader_graph_eval import evaluate, vec  # noqa: E402
-from starbreaker_addon.manifest import MaterialSidecar, PaletteRecord, SubmaterialRecord  # noqa: E402
+from starbreaker_addon.manifest import PaletteRecord, SubmaterialRecord  # noqa: E402
 from starbreaker_addon.runtime import shader_graph  # noqa: E402
 from starbreaker_addon.runtime import shader_graph_plan as planning  # noqa: E402
-from starbreaker_addon.runtime.constants import MATERIAL_BUILT_TRANSLATED, PROP_MATERIAL_SOURCE  # noqa: E402
+from starbreaker_addon.templates import template_plan_for_submaterial  # noqa: E402
 
 #: (point on the plane, front face). The plane goes from -1 to 1.
 POINTS = (((0.3, -0.2), True), ((-0.61, 0.47), True), ((0.113, 0.829), True), ((-0.37, -0.74), False))
@@ -189,15 +191,17 @@ def main(root: Path, result_path: str, only: list[str]) -> None:
         if key not in records:
             summary["error"] = "no material record has this variant"
             continue
-        sidecar_path, sidecar_value, record_value = records[key]
+        _, _, record_value = records[key]
         graph = shader_graph.load_graph(graph_path)
         binding = planning.material_binding(record_value)
         record = SubmaterialRecord.from_value(record_value)
         material = bpy.data.materials.new(key)
-        importer._build_managed_material(material, sidecar_path, MaterialSidecar.from_value(sidecar_value), record, palette, key)
+        material.use_nodes = True
+        built = importer._build_translated_material(material, record, palette, template_plan_for_submaterial(record))
         summary.update(material=record.submaterial_name, family=graph.family, ops=len(graph.ops), regions=len(graph.regions))
-        if material.get(PROP_MATERIAL_SOURCE) != MATERIAL_BUILT_TRANSLATED:
+        if not built:
             summary["error"] = "not built from the graph: " + json.dumps(importer.translation_report()["fallbacks"][-1:])
+            bpy.data.materials.remove(material)
             continue
         images: set = set()
         summary["texture_reads"] = texture_reads(material.node_tree, images)

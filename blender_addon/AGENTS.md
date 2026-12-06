@@ -45,6 +45,8 @@ prefer a one-liner or a compact code block over prose.
   real export. It runs only when `STARBREAKER_SHADER_GRAPH_EXPORT` names the root of an export made
   with `--shader-graphs` (game data: never in the repository). `translated_export_probe.py` takes
   variant keys after the result path, to run a part of the graphs.
+- The numerical export probe uses a partial importer: call the translated builder
+  directly and record refusals. Entering a legacy builder crashes before its report.
 - Node tree build cost (Blender 5.3, measured in WOR-828): each `interface.new_socket`, `node_groups.new`
   and `ID.copy` updates the whole file (about 1 ms in a ship). Each `links.new`, `nodes.new` and node
   property set updates the whole tree (cost grows with its node count). `verify_limits=False` does not
