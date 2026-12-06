@@ -19,6 +19,10 @@ prefer a one-liner or a compact code block over prose.
   material refresh is timer-driven and never runs. `sys.path.insert(0, blender_addon)`,
   `bpy.ops.wm.open_mainfile(<package>/scene.blend)`, *then* `starbreaker_addon.register()`
   (opening a file drops it), then `package_ops.refresh_materials_for_package_root`.
+- Select refresh roots with `starbreaker_package_root` (`PROP_PACKAGE_ROOT`),
+  not `starbreaker_scene_path`, which is also present on mesh/instance objects.
+- Headless probes: use `--python-exit-code 1` to fail on Python assertions;
+  inspect `obj.material_slots` to include object-linked material overrides.
 - Run the stub suite with `PYTHONUTF8=1` on Windows (fixtures are UTF-8).
 - `tests/test_translated_blender.py`, `test_palette_group_blender.py` and `test_wear_input_group.py` run headless Blender when
   `BLENDER_BIN` names it (the first also finds `blender` on `PATH`). Clear `__pycache__` after

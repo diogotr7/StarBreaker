@@ -72,7 +72,7 @@ fn public_parameters_take_the_material_value_then_the_shader_default() {
     assert_eq!(v.params["MacroTiling"], [1.0]);
     assert_eq!(v.params["WearScale"], [2.0]);
     assert_eq!(v.params["Offset"], [1.0, 2.0, 3.0, 4.0]);
-    assert!(!v.params.contains_key("Label"));
+    assert!(v.params["Label"].is_empty());
     assert!(v.has_palette);
 }
 

@@ -25,6 +25,12 @@
 //! A field that the shader reads and the table does not describe is refused
 //! by name, so a table that does not fit a new game build cannot give a
 //! wrong value without a message.
+//! Numeric lookup and packing in `values` distinguish invalid authored values
+//! from absent sources before applying any binding defaults.
+
+mod values;
+
+use values::{Source, pack, source};
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -73,7 +79,8 @@ pub struct FieldRule {
     /// the factors.
     #[serde(default)]
     pub constant: Option<ViewConstant>,
-    /// The value when a factor has no number. For a field that the shader
+    /// The value when a factor is absent. Invalid authored factors refuse.
+    /// For a field that the shader
     /// reads only with a generation flag that also gives the factor its
     /// parameter, in a word with other fields that are always read.
     #[serde(default)]
@@ -1044,6 +1051,7 @@ impl From<MeshSourceJson> for MeshSource {
 /// `param.<public parameter>` to the numbers.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LayerValues {
+    /// Empty vectors preserve invalid authored values, distinct from absence.
     pub sources: BTreeMap<String, Vec<f32>>,
 }
 
@@ -1051,7 +1059,8 @@ pub struct LayerValues {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MaterialValues {
     /// Public parameters of the material, with the defaults of the shader
-    /// for those that the material file does not have.
+    /// for those that the material file does not have. Empty vectors mark
+    /// invalid authored values and must not select an absent default.
     pub params: BTreeMap<String, Vec<f32>>,
     /// Layer name (as in the shader's material block) to its sources.
     pub layers: BTreeMap<String, LayerValues>,
@@ -1102,56 +1111,6 @@ pub fn f32_to_half(v: f32) -> u32 {
         half += 1; // a carry into the exponent is the correct next value
     }
     sign | (if e <= 0 { half } else { ((e as u32) << 10) + half })
-}
-
-/// The word of `fields`, with the numbers of `source`. `None` if a source has
-/// no number.
-fn pack(fields: &[FieldRule], source: &dyn Fn(&str) -> Option<f32>) -> Option<u32> {
-    let mut out = 0;
-    for f in fields {
-        let mut v = 1.0;
-        for factor in &f.factors {
-            match (source(factor), &f.if_missing) {
-                (Some(x), _) => v *= x,
-                (None, Some(missing)) => {
-                    v = missing.value;
-                    break;
-                }
-                (None, None) => return None,
-            }
-        }
-        if let Some(constant) = &f.constant {
-            v = constant.value;
-        }
-        for (name, off) in &f.zero_when {
-            if source(name)? == *off {
-                v = 0.0;
-            }
-        }
-        out |= encode(f.encode, f.width, v / f.divide.unwrap_or(1.0)) << f.shift;
-    }
-    Some(out)
-}
-
-fn encode(rule: Encode, width: u32, v: f32) -> u32 {
-    let max = if width >= 32 { u32::MAX } else { (1 << width) - 1 };
-    let unorm = |x: f32| ((x.clamp(0.0, 1.0) * max as f32).round() as u32).min(max);
-    match rule {
-        Encode::Unorm => unorm(v),
-        Encode::UnormSqrt => unorm(v.max(0.0).sqrt()),
-        Encode::Half => f32_to_half(v),
-        Encode::Uint => (v.max(0.0).round() as u32).min(max),
-        Encode::Nonzero => (v != 0.0) as u32,
-    }
-}
-
-/// `name` or `name.<index>` to the number.
-fn source(sources: &BTreeMap<String, Vec<f32>>, name: &str) -> Option<f32> {
-    if let Some(v) = sources.get(name) {
-        return v.first().copied();
-    }
-    let (base, index) = name.rsplit_once('.')?;
-    sources.get(base)?.get(index.parse::<usize>().ok()?).copied()
 }
 
 fn component(letter: &str) -> Option<u8> {
@@ -1272,18 +1231,20 @@ impl<'a> TableBinding<'a> {
     }
 
     /// A source of a word of the material itself. An attribute that the
-    /// material file does not have is 0, as for [`AttributeRule`].
-    fn material_source(&self, name: &str) -> Option<f32> {
+    /// material file does not have is 0. A present invalid attribute
+    /// cannot select that default or a packed field's `if_missing` rule.
+    fn material_source(&self, name: &str) -> Source {
         if let Some(param) = name.strip_prefix("param.") {
             return source(&self.material.params, param);
         }
         if let Some(attribute) = name.strip_prefix("material.") {
-            // TODO(WOR-1035): distinguish absent from invalid authored values
-            // for packed material words, as material_attributes does below.
-            return Some(source(&self.material.attributes, attribute).unwrap_or(0.0));
+            return match source(&self.material.attributes, attribute) {
+                Source::Missing => Source::Value(0.0),
+                value => value,
+            };
         }
-        let virtual_input = name.strip_prefix("virtual.")?;
-        Some(self.material.virtual_inputs.contains(&virtual_input.to_ascii_lowercase()) as u32 as f32)
+        let Some(virtual_input) = name.strip_prefix("virtual.") else { return Source::Missing };
+        Source::Value(self.material.virtual_inputs.contains(&virtual_input.to_ascii_lowercase()) as u32 as f32)
     }
 
     /// The word of a member of the material block that has rules of its own.
@@ -1444,12 +1405,9 @@ impl Binding for TableBinding<'_> {
         }
         if let Some(rule) = self.table.material_attributes.get(leaf) {
             let attributes = &self.material.attributes;
-            let authored = attributes.contains_key(&rule.attribute)
-                || rule.attribute.rsplit_once('.').is_some_and(|(base, _)| attributes.contains_key(base));
-            let v = if authored {
-                source(attributes, &rule.attribute)?
-            } else {
-                rule.absent.as_ref()?.value
+            let v = match source(attributes, &rule.attribute) {
+                Source::Missing => rule.absent.as_ref()?.value,
+                value => value.value()?,
             };
             let v = match rule.encode {
                 AttributeEncode::Plain => v,
@@ -1499,8 +1457,13 @@ impl Binding for TableBinding<'_> {
         };
         if let (Some(rule), None) = (self.table.material_attributes.get(leaf), field) {
             if let Some(name) = &rule.input {
-                let nonzero = |a: &String| self.material.attributes.get(a).is_some_and(|v| v.iter().any(|x| *x != 0.0));
-                let controlled = rule.controlled_with.as_ref().is_some_and(nonzero);
+                let controlled = match rule.controlled_with.as_ref().and_then(|a| self.material.attributes.get(a)) {
+                    Some(v) if v.is_empty() || !v.iter().all(|x| x.is_finite()) => {
+                        return Err(format!("input without a value: {leaf} (invalid controlling attribute)"));
+                    }
+                    Some(v) => v.iter().any(|x| *x != 0.0),
+                    None => false,
+                };
                 return Ok(Live { name: name.clone(), component: None, class: LiveClass::Parameter, foldable: !controlled, sqrt: false });
             }
         }

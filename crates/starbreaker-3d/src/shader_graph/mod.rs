@@ -43,6 +43,8 @@ mod texmod_tests;
 #[cfg(test)]
 mod tiling_tests;
 #[cfg(test)]
+mod attribute_tests;
+#[cfg(test)]
 mod illum_transparent_tests;
 #[cfg(test)]
 mod passes_fixture;

@@ -42,7 +42,7 @@ use crate::graph::{Deriv, Graph, Inputs, Kind, NodeId, Op, ScalarOp, TexRead};
 /// Version of the rules in this module. A change that can give another graph
 /// for the same shader and material gets a new number, so old graph files are
 /// not reused.
-pub const VARIANT_VERSION: u32 = 6;
+pub const VARIANT_VERSION: u32 = 7;
 
 /// Prefix of the leaf name of a live input in [`Variant::graph`].
 pub const LIVE_PREFIX: &str = "live:";
