@@ -1,62 +1,66 @@
-# Retirement inventory (WOR-949)
+# Retirement inventory (WOR-1057)
 
-The material inventory for the retirement of the hand-made material builders
-(plan: WOR-924, section 1). LIVE data of 4 Dec 2026, `feature/shader-graph`
-`85a848862` plus the inventory tool of WOR-949. Recounted after WOR-950
-(MeshDecal: the palette entry chosen at run time and the constant grey
-reflectance): non-planet graph 159,993, hand port 14,759. Recounted after
-WOR-956 (on `feature/shader-graph` with WOR-951 to WOR-964): non-planet graph
-162,240, hand port 12,512; no material that had a graph lost it.
+Current derived snapshot: 6 December 2026, from reviewed WOR-1054 source
+head `d34b6ca3857b324d363a1209a8cd09b567153b89`. **Removal list: NONE.**
+This refresh reuses step 5 evidence; it is not a new game-data run.
+See [owner handoff](owner-handoff.md) for refs, validation and open gates.
 
-Recounted after WOR-973 (massive-instance words and the probe of a massive
-instance): non-planet graph 162,255, hand port 12,497 (15 more graphs, none
-lost).
+| Non-planet shading rows | Count |
+| --- | ---: |
+| Denominator | 174,752 |
+| Exporter-translated | 159,278 (91.145%) |
+| Hand port | 15,474 |
+| Emitted with recorded unaccepted assumptions/runtime gaps | 155,106 |
+| Remaining emitted output: UNPROVED | 4,172 |
 
-Recounted after WOR-980 (proof of `SmoothStep` trials) against
-`feature/shader-graph` `241921d9c`: non-planet graph 160,474 against
-160,473, hand port 14,278 against 14,279. The one new graph is
-`Nasty_water_2` (GlassPBR); no material lost its graph. The lower total
-against WOR-973 was already on the base.
-WOR-1028 kept the source gaps left after WOR-980 (about 67 materials) on
-the hand port; see "Kept on the hand port after WOR-980" in
-`docs/shader-graph-contract.md`. No code changed, so the counts are the same.
-WOR-951 gave each texture and layer refusal its reason in brackets (empty
-slot, file not in the game data, no layer, and more; see "Missing data and
-missing rules" in `docs/shader-graph-contract.md`). The counts did not change. `fixtures.tsv` is
-still the list of WOR-949.
+The two emitted classes are disjoint and sum to 159,278. The global proved
+compiled-only total remains unmeasured. There are zero newly proved
+assumption-free additions and zero accepted new compatibility rows. Eight
+unaccepted MeshDecal candidate rows use four main variants. The 19,042 distinct
+main keys and 2,262 no-parallax keys are variant units, not material rows.
 
-Generated character materials are a separate check from the archived `.mtl`
-inventory. See [CHF head inputs and retained skin provenance](chf-head-inputs.md)
-for WOR-1008 and the existing Eye caruncle refusal.
+NoDraw (25,726) and planet refusals (3,478) stay separate. These are archived
+material-file/submaterial records, not used ship or character material counts.
+Inventory decisions assume exported textures and a complete palette. They
+cannot prove object RTT images or generated CHF material coverage.
 
-See [paired UI passes and forward screens](uimesh-screen-passes.md) for
-WOR-1006, its two-family census and the nine retained UI source refusals.
+The audited historical baseline was 160,474 translated / 14,278 hand ports.
+Transitions: 159,270 translated unchanged, 1,204 losses, eight gains, 14,169
+refusals with the same first cause and 101 with a changed first cause.
+Of the losses, 1,202 Layer rows now refuse missing `size(LayerHeightSampler).x`
+table slots. Two GlassPBR rows refuse unsupported `$OceanNormalMap`.
+Preserve these guards.
 
-- `result-LIVE-2026-12-04.json`: counts (planet or not; graph, hand port or
-  no draw), the causes of each shader, and the materials that have a graph only
-  when the object has a palette.
-- `refusals-LIVE-2026-12-04.tsv.gz`: one line for each material that a
-  hand-made builder builds: planet input, shader, builder, material file,
-  index, submaterial, flags, cause.
-- `fixtures.tsv`: up to 3 materials (different files) for each non-planet
-  shader and cause. `fixture-files.txt`: their material files.
+- [result-LIVE-2026-12-06.json](result-LIVE-2026-12-06.json): counts, every
+  first refusal cause, family counts, transitions and assumption classes.
+  Palette-only graph counts were not measured by the compact step 5 artifacts;
+  old palette-only values are not carried forward.
+- [refusals-LIVE-2026-12-06.tsv.gz](refusals-LIVE-2026-12-06.tsv.gz): exact
+  step 5 compressed refusals, including planets (18,952 total).
+- [family-readiness-LIVE-2026-12-06.json](family-readiness-LIVE-2026-12-06.json)
+  and [TSV](family-readiness-LIVE-2026-12-06.tsv): final validation bundle's
+  64 exact non-planet family dispositions. JSON is byte-identical; TSV uses
+  LF line endings with unchanged records. All removals
+  remain refused. `first_refusal_causes` lists up to three largest causes per
+  family; the result file contains all causes.
+- [gains-LIVE-2026-12-06.json](gains-LIVE-2026-12-06.json): exact eight
+  unaccepted candidate keys and their four main variants from step 5.
+- [snapshot-LIVE-2026-12-06.json](snapshot-LIVE-2026-12-06.json): archive
+  identity, source applicability, attachment IDs, input/output SHA-256 values
+  and the canonical digest of all 203,956 keys.
+- `fixtures.tsv` and `fixture-files.txt`: historical WOR-949 sampling inputs,
+  not the current complete refusal list.
 
-## Run again
+The obsolete 4 December result/refusal pair is replaced by this dated pair.
+Earlier inventory totals (159,993, 162,240, 162,255) and the later 160,474
+baseline describe earlier source. Git retains those historical snapshots.
+[CHF head inputs](chf-head-inputs.md) and [paired UI passes](uimesh-screen-passes.md)
+retain their own dated evidence.
 
-```text
-cargo build --release -p starbreaker-3d --example shader_variants
-# 28 shards (k = 0 to 27), 14 at a time: about 2 minutes for each batch of 14
-CENSUS_SHARD=k/28 shader_variants <Data.p4k> --inventory <dir>
-python3 blender_addon/tests/translation_inventory.py <dir> <dir>/result.json <dir>/refusals.tsv
-```
-
-For one fix, check only its fixtures (a few seconds):
-
-```text
-shader_variants <Data.p4k> --families <Family> docs/retirement/fixture-files.txt
-```
-
-The import decision is the add-on's own code (`template_plan_for_submaterial`,
-`TranslatedMixin._translation_for`), run with the test suite's stub `bpy`.
-Texture files of a graph count as exported. The palette has every part, and a
-second run with no palette gives the palette-only count.
+Exact reproduction commands are in the
+[step 5 census bundle](/api/attachments/fd4d4cb3-8160-4c1f-9401-d7e0b01f975a/content)
+and [final validation bundle](/api/attachments/090f1f7e-33a5-4e25-b09a-72008cb97f79/content).
+Read `source-applicability.json` and `REPRODUCE.md` first. The census ran at
+`56f85fb3e`; Rust validation ran at `d802b3e28`. Source equivalence makes
+those receipts applicable to the reviewed head. This documentation refresh
+changes no runtime source and requires no release build or re-export.

@@ -30,7 +30,24 @@ object render-target image. A passing subset or a numerical graph proof
 is not proof that every material of a family can retire. The owner decides
 family removal on WOR-924. This step does not remove family builders.
 
-## Proof status from WOR-1005 (5 December 2026)
+## Current proof status (WOR-1054 / WOR-1057, 6 December 2026)
+
+**Removal list: NONE.** The [current inventory](README.md) records 159,278
+exporter-translated / 15,474 hand-port rows. The [owner handoff](owner-handoff.md)
+links exact receipts, all 64 family dispositions and open gates. Strict whole
+ship still refuses the missing object UI image on `Serial_Number`. Generated
+skin now exports, but strict character still refuses the Eye caruncle:
+`lighting model 0 has no lighting type`.
+
+Synthetic lifecycle, normal LIVE identity/paint restoration and the numerical
+subset pass. GPU glass and whole-ship LIVE EEVEE are NOT PASSED. These passes
+do not prove full family lighting parity or permit builder removal. WOR-937's
+readiness choice and final whole-branch review remain.
+
+## Historical proof from WOR-1005 (5 December 2026)
+
+The following is the earlier WOR-1005 receipt, not current coverage or current
+blockers. The generated TattooNumTilesU blocker described here was later fixed.
 
 The synthetic probe `tests/strict_lifecycle_blender_probe.py` passes in
 Blender 5.3.0 and 4.5.17 LTS using Cycles. It checks public import, two
@@ -87,8 +104,7 @@ Import-decision inventory counts assume a complete palette and exported
 texture files; they cannot prove object RTT bindings or generated CHF
 material coverage. The separate character proof records the latter.
 
-**Removal list: none.** All family builders remain. The strict checks
-expose real import gaps, and no removal approval has been inferred. Review
-this implementation through Elrond; the repo owner owns any later merge
-into `feature/shader-graph`. Strict mode can be disabled by unsetting its
-environment variable. Normal version control retains the prior behaviour.
+At WOR-1005 the removal list was also none. All family builders remain.
+Strict mode can be disabled by unsetting its environment variable. Normal
+version control retains the prior behaviour. Current integration authority
+and source readiness are recorded in the owner handoff above.

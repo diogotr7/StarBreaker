@@ -1410,7 +1410,8 @@ has no other writer. `source.translator_version` is `tidy-18`.
   | Small causes, each under 100 | about 600 | Fewer than 50 materials each, or not investigated (option A): `TexMod` matrix, `ExposureState`, instance values, screen derivative, proof failures and others |
 
 - **Kept on the hand port after WOR-980** (WOR-1028; counts from
-  `docs/retirement/refusals-LIVE-2026-12-04.tsv.gz`, non-planet). Each cause
+  the historical 4 December refusal snapshot, non-planet; the current dated
+  snapshot and exact counts are indexed in `docs/retirement/README.md`). Each cause
   needs a new mechanism (a contract version, a pattern or a mesh stream) for
   at most 34 materials, about 67 of some 175000 in total (0.04 %). WOR-980
   added one graph. By the rule of option A (WOR-931) none is worth the
