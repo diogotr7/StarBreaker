@@ -18,6 +18,9 @@ prefer a one-liner or a compact code block over prose.
 - Fixture export lookups use DataCore name substrings: `ARGO_MOLE` matches,
   while the display name `ARGO MOLE` may not. The test auto-export helpers
   still use the display name; prepare their fixtures explicitly until fixed.
+- The legacy manifest resolver fixture also expects a cargo-pod GLB. A fresh
+  export supplies `.blend`; generate a geometry-only GLB for that fixture with
+  `export_materials='NONE'` because its placeholder materials have no node trees.
 - Headless validation (`blender -b --factory-startup --python x.py`): the load-post
   material refresh is timer-driven and never runs. `sys.path.insert(0, blender_addon)`,
   `bpy.ops.wm.open_mainfile(<package>/scene.blend)`, *then* `starbreaker_addon.register()`
