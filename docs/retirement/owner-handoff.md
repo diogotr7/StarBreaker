@@ -75,8 +75,10 @@ their affected gates rerun. These are reused receipts, not new runs at
 
 Lifecycle restoration and scalar/node agreement do not prove full family
 lighting parity. Synthetic, CPU and character smoke cannot replace GPU proof.
-[WOR-1055](/WOR/issues/WOR-1055) remains todo, assigned to the owner for the
-capability path.
+[WOR-1055](/WOR/issues/WOR-1055) is now in progress with Glorfindel on the
+GPU-capable runner, per its live 6 December update. No pass is posted yet.
+Step 5's missing-device receipt describes that run's sandbox only, not the
+whole host. The capability path remains open; no owner action is inferred.
 
 ## Retained dispositions
 
