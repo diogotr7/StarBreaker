@@ -15,6 +15,9 @@ prefer a one-liner or a compact code block over prose.
 - Worktree fixture tests: set `STARBREAKER_TEST_WORKSPACE` to a scratch directory
   containing `ships/`. The manifest/template suites otherwise look beside the
   worktree and can auto-export there when the debug CLI is present.
+- Fixture export lookups use DataCore name substrings: `ARGO_MOLE` matches,
+  while the display name `ARGO MOLE` may not. The test auto-export helpers
+  still use the display name; prepare their fixtures explicitly until fixed.
 - Headless validation (`blender -b --factory-startup --python x.py`): the load-post
   material refresh is timer-driven and never runs. `sys.path.insert(0, blender_addon)`,
   `bpy.ops.wm.open_mainfile(<package>/scene.blend)`, *then* `starbreaker_addon.register()`
