@@ -30,6 +30,11 @@ fn texmod_static_scale_and_offset_are_material_values() {
 
 #[test]
 fn texmod_on_another_slot_does_not_remove_the_diffuse_matrix() {
+    use starbreaker_shadergraph::binding::{TableBinding, tables};
+    use starbreaker_shadergraph::graph::Kind;
+    use starbreaker_shadergraph::variant::Binding;
+    use starbreaker_shadergraph::vertex::Assumption;
+
     let xml = r#"<Material Name="synthetic" Shader="Illum"><Textures>
       <Texture Map="TexSlot9" File="synthetic.dds">
         <TexMod TexMod_UOscillatorType="3" TexMod_UOscillatorRate="2"/>
@@ -40,6 +45,29 @@ fn texmod_on_another_slot_does_not_remove_the_diffuse_matrix() {
     let identity: Vec<_> = (0..16).map(|i| if i % 5 == 0 {1.0} else {0.0}).collect();
     assert_eq!(values.attributes.get("TexSlot1.TexCoordMatrix"), Some(&identity));
     assert!(!values.attributes.contains_key("TexSlot9.TexCoordMatrix"));
+    for table in tables().unwrap() {
+        let binding = TableBinding::new(&table, &values);
+        let mut assumed = BTreeMap::new();
+        for (prefix, slot) in &table.texture_matrices {
+            let mut leaves = Vec::new();
+            for (i, value) in identity.iter().enumerate() {
+                let leaf = format!("{prefix}[{}].{}", i / 4, ["x", "y", "z", "w"][i % 4]);
+                let actual = binding.value(Kind::F, &leaf).map(f32::from_bits);
+                if slot == "TexSlot9" {
+                    assert_eq!(actual, None, "{} {leaf}", table.family);
+                } else {
+                    assert_eq!(actual, Some(*value), "{} {leaf}", table.family);
+                }
+                leaves.push(Assumption { leaf, kind: Kind::F, bits: value.to_bits() });
+            }
+            assumed.insert(format!("in.synthetic.{slot}"), leaves);
+        }
+        let failures = binding.assumption_failures(&assumed);
+        assert_eq!(failures.len(), 1, "{} {failures:?}", table.family);
+        let decal = &failures["in.synthetic.TexSlot9"];
+        assert!(decal.contains("MatDecalOverlayTCMatrix[0].x"), "{decal}");
+        assert!(!decal.contains("MatDiffuseTCMatrix"), "{decal}");
+    }
 }
 
 fn matrix(modifier: &str) -> Option<Vec<f32>> {

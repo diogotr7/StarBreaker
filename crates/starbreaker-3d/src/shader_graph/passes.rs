@@ -11,6 +11,9 @@ use super::*;
 #[cfg(test)]
 #[path = "passes_tests.rs"]
 mod regression_tests;
+#[cfg(test)]
+#[path = "probe_audit.rs"]
+mod probe_audit;
 
 /// The shader modules and combined blend of a selected technique.
 pub(super) struct Selected {
