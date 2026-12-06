@@ -41,6 +41,8 @@
 //! add-on's import decision can read them
 //! (`blender_addon/tests/translation_inventory.py`). `CENSUS_SHARD=k/n` as
 //! for `--families`.
+//! Inventory rows also retain the exporter's assumption and missing-runtime
+//! metadata under `provenance`; neither is an acceptance or parity claim.
 //!
 //! `--bindings` prints only what the vertex shaders say the pixel inputs of
 //! each compiled pixel shader are, as JSON: the SHA-256 of the SPIR-V (hex)
@@ -214,9 +216,10 @@ fn inventory(p4k_path: &str, out: &std::path::Path, list: Option<&str>) -> Resul
                 "flags": sub.string_gen_mask,
                 "record": ShaderGraphs::survey_submaterial_record(sub, &path, index),
             });
-            match graphs.material_graph_files(&p4k, sub) {
-                Ok((record, files)) => {
+            match graphs.material_graph_inventory(&p4k, sub) {
+                Ok((record, files, provenance)) => {
                     row["shader_graph"] = record;
+                    row["provenance"] = provenance;
                     for (name, bytes) in files.into_iter().filter(|(name, _)| name.ends_with(".json")) {
                         let target = export.join(&name);
                         if !target.exists() {

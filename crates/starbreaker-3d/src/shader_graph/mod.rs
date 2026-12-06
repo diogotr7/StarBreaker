@@ -16,6 +16,8 @@
 //! - [`ShaderGraphs::finish`] writes the index and the report.
 //! - [`ShaderGraphs::variant`] is the variant of one material alone (for the
 //!   survey example).
+//! - [`ShaderGraphs::material_graph_inventory`] retains exporter provenance
+//!   alongside survey graphs, without treating assumptions as acceptance.
 //!
 //! A material with no graph is not an error of the export: the report gives
 //! the reason, and the add-on uses its hand-made shader for it.
@@ -1047,6 +1049,16 @@ impl ShaderGraphs {
         p4k: &MappedP4k,
         sub: &SubMaterial,
     ) -> Result<(serde_json::Value, Vec<(String, Vec<u8>)>), String> {
+        self.material_graph_inventory(p4k, sub).map(|(graph, files, _)| (graph, files))
+    }
+
+    /// Survey files plus the internal assumption, missing-runtime and flat-graph
+    /// evidence. This metadata records exporter behaviour, not policy approval.
+    pub fn material_graph_inventory(
+        &mut self,
+        p4k: &MappedP4k,
+        sub: &SubMaterial,
+    ) -> Result<(serde_json::Value, Vec<(String, Vec<u8>)>, serde_json::Value), String> {
         let table = self.shared.table(&sub.shader)?;
         let prepared = self.prepare(table, sub)?;
         let record = survey_record_of(p4k, sub);
@@ -1055,9 +1067,12 @@ impl ShaderGraphs {
         let entry = self.shared.material(&files, p4k, self.shared.opened()?, sub, &record, &prepared)?.0;
         drop(files);
         match entry {
-            IndexEntry::Graph { graph, .. } => {
+            IndexEntry::Graph { graph, assumed, no_flat, missing_runtime } => {
+                let provenance = serde_json::json!({
+                    "assumed": assumed, "no_flat": no_flat, "missing_runtime": missing_runtime,
+                });
                 let written = out.keys().cloned().collect::<Vec<_>>();
-                Ok((graph, written.into_iter().filter_map(|k| Some((k.clone(), out.get(&k)?))).collect()))
+                Ok((graph, written.into_iter().filter_map(|k| Some((k.clone(), out.get(&k)?))).collect(), provenance))
             }
             IndexEntry::Refused { reason } => Err(reason),
         }

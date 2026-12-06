@@ -36,6 +36,15 @@ fn indexed_input_provenance() {
                 &prepared,
             )
             .unwrap();
+        let (graph, _, provenance) = graphs.material_graph_inventory(&p4k, sub).unwrap();
+        let serialized = serde_json::to_value(&entry).unwrap();
+        assert_eq!(graph, serialized["graph"]);
+        for field in ["assumed", "no_flat", "missing_runtime"] {
+            let expected = serialized.get(field).cloned().unwrap_or_else(|| {
+                if field == "missing_runtime" { serde_json::json!([]) } else { serde_json::Value::Null }
+            });
+            assert_eq!(provenance[field], expected, "{path}:{index} {field}");
+        }
         writeln!(
             out,
             "{}",
