@@ -162,7 +162,7 @@ fn decode_bc5(data: &[u8], width: u32, height: u32, is_snorm: bool) -> Vec<u8> {
                     let nz_sq = 1.0 - nr * nr - ng * ng;
                     let nz = if nz_sq > 0.0 { nz_sq.sqrt() } else { 0.0 };
 
-                    // Convert to unsigned [0..255] where 128 = zero (glTF normal map format)
+                    // Convert to unsigned [0..255] where 128 = zero (game order, not glTF order)
                     let dst = (y * w + x) * 4;
                     out[dst] = ((nr * 0.5 + 0.5) * 255.0).clamp(0.0, 255.0) as u8;
                     out[dst + 1] = ((ng * 0.5 + 0.5) * 255.0).clamp(0.0, 255.0) as u8;

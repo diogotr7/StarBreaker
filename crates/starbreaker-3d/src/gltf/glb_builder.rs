@@ -202,6 +202,17 @@ pub(crate) fn flatten_4x4(m: &[[f32; 4]; 4]) -> [f32; 16] {
     ]
 }
 
+/// A game tangent as a glTF `TANGENT`, with `w` negated.
+///
+/// The decoders in `dequant` give `cross(N, T) * w` = the game's bitangent,
+/// which points down the image. The GLB normal map is in glTF order (see
+/// `load_gltf_normal_texture`, WOR-714), and glTF wants `cross(N, T) * w` to
+/// point up the image, so the sign flips here. Only the GLB uses this;
+/// `Mesh.tangents` keeps the game's sign.
+pub(crate) fn gltf_tangent(t: &[f32; 4]) -> [f32; 4] {
+    [t[0], t[1], t[2], -t[3]]
+}
+
 /// Build a glTF 4x4 column-major matrix from an item port offset (position + Euler degrees).
 pub(crate) fn offset_to_gltf_matrix(
     position: [f32; 3],
@@ -323,6 +334,7 @@ impl GlbBuilder {
         if include_tangents {
             if let Some(tangents) = &mesh.tangents {
                 for t in tangents {
+                    let t = gltf_tangent(t);
                     self.bin.extend_from_slice(&t[0].to_le_bytes());
                     self.bin.extend_from_slice(&t[1].to_le_bytes());
                     self.bin.extend_from_slice(&t[2].to_le_bytes());

@@ -331,3 +331,49 @@ fn posed_skeleton_skins_from_the_bind_pose() {
     let moved = mesh_world.inverse() * joint_world * ibm * glam::Vec4::new(0.0, 0.0, 0.0, 1.0);
     assert!((moved.truncate() - glam::Vec3::new(0.0, 2.0, 0.0)).length() < 1e-5, "pose offset applied: {moved:?}");
 }
+
+/// The GLB's TANGENT `w` is the game's sign negated (WOR-714), so glTF
+/// viewers build a bitangent that points up the image, matching the
+/// glTF-order normal map. `Mesh.tangents` itself keeps the game's sign.
+#[test]
+fn glb_tangent_w_is_game_sign_negated() {
+    let mut mesh = quad_mesh();
+    mesh.tangents = Some(vec![[1.0, 0.0, 0.0, 1.0], [1.0, 0.0, 0.0, -1.0], [1.0, 0.0, 0.0, 1.0], [1.0, 0.0, 0.0, 1.0], [1.0, 0.0, 0.0, -1.0], [1.0, 0.0, 0.0, 1.0]]);
+    let glb = export(mesh, None, Vec::new(), crate::pipeline::MaterialMode::Textures);
+    let (doc, buffers, _) = gltf::import_slice(&glb).expect("glb");
+    let primitive = doc.meshes().next().unwrap().primitives().next().unwrap();
+    let reader = primitive.reader(|b| Some(&buffers[b.index()]));
+    let w: Vec<f32> = reader.read_tangents().expect("TANGENT").map(|t| t[3]).collect();
+    assert_eq!(w, vec![-1.0, 1.0, -1.0, -1.0, 1.0, -1.0]);
+}
+
+/// For both tangent decoders and both handedness signs, the glTF bitangent
+/// `cross(N, T) * w` built from the GLB tangent is the game's bitangent
+/// negated (the game's points down the image, glTF's must point up).
+#[test]
+fn gltf_bitangent_is_game_bitangent_negated() {
+    let cross = |a: [f32; 3], b: [f32; 3]| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    let check = |nt: crate::dequant::NormalTangent, game_b: [f32; 3]| {
+        let t = super::glb_builder::gltf_tangent(&nt.tangent);
+        let b = cross(nt.normal, [t[0], t[1], t[2]]);
+        for i in 0..3 {
+            assert!((b[i] * t[3] + game_b[i]).abs() < 1e-3, "{b:?} * {} vs game {game_b:?}", t[3]);
+        }
+    };
+    // SPipQTangents, a unit quaternion with qw of both signs: the game's bitangent is column 1.
+    for raw in [[3277u16, 6553, 1638, 31895], [3277, 6553, 1638, (-31895i16) as u16]] {
+        let q: Vec<f32> = raw.iter().map(|&v| v as i16 as f32 / 32767.0).collect();
+        let len = q.iter().map(|v| v * v).sum::<f32>().sqrt();
+        let (x, y, z, w) = (q[0] / len, q[1] / len, q[2] / len, q[3] / len);
+        let col1 = [2.0 * (x * y - w * z), 1.0 - 2.0 * (x * x + z * z), 2.0 * (y * z + w * x)];
+        check(crate::dequant::decode_qtangent_snorm(raw), col1);
+    }
+    // Compressed tangents: T = +X, stored B = +Y, both bitangent signs.
+    let pack = |x: i32, y: i32, flags: u32| ((x + 0x3FFF) as u32) | (((y + 0x3FFF) as u32) << 15) | flags;
+    for sign_bit in [0u32, 0x8000_0000] {
+        let t = pack(16383, 0, sign_bit);
+        let b = pack(0, 16383, 0);
+        let raw = [t as u16, (t >> 16) as u16, b as u16, (b >> 16) as u16];
+        check(crate::dequant::decode_compressed_tangent(raw), [0.0, 1.0, 0.0]);
+    }
+}

@@ -886,13 +886,34 @@ pub(super) fn load_material_textures(
                         );
                         None
                     } else {
-                        cached_load_keyed(p4k, path, mip, "@n", png_cache, load_normal_texture)
+                        cached_load_keyed(
+                            p4k,
+                            path,
+                            mip,
+                            "@ng",
+                            png_cache,
+                            load_gltf_normal_texture,
+                        )
                     }
                 } else {
-                    cached_load_keyed(p4k, path, mip, "@n", png_cache, load_normal_texture)
+                    cached_load_keyed(
+                        p4k,
+                        path,
+                        mip,
+                        "@ng",
+                        png_cache,
+                        load_gltf_normal_texture,
+                    )
                 }
             } else {
-                cached_load_keyed(p4k, path, mip, "@n", png_cache, load_normal_texture)
+                cached_load_keyed(
+                    p4k,
+                    path,
+                    mip,
+                    "@ng",
+                    png_cache,
+                    load_gltf_normal_texture,
+                )
             }
         } else {
             None
@@ -1203,11 +1224,51 @@ pub(crate) fn load_diffuse_texture(
 /// The RGB channels come from the decoded normal texture. When sibling alpha mips
 /// are present, their smoothness values are copied into the PNG alpha channel so
 /// downstream consumers can derive roughness without Rust-side reinterpretation.
+///
+/// The channels stay in the game's order (the decomposed export and the add-on
+/// read that order). The GLB path uses [`load_gltf_normal_texture`] instead.
 pub(crate) fn load_normal_texture(
     p4k: &MappedP4k,
     tif_path: &str,
     mip_level: u32,
 ) -> Option<Vec<u8>> {
+    let (w, h, rgba) = decode_normal_rgba(p4k, tif_path, mip_level)?;
+    encode_png_rgba(w, h, rgba)
+}
+
+/// [`load_normal_texture`] with the channels in glTF order, for the GLB export.
+///
+/// glTF wants red = slope along +U and green = slope along +V (V up). The game
+/// stores them the other way: its shader unpacks with
+/// `ReconstructNormalZ(c.yx)` and a bitangent that points down V. So
+/// red = old green, green = 255 - old red. The game reads every normal map
+/// this way, whatever the DDS format, so the swap applies to all of them.
+/// Blue and alpha (smoothness) are unchanged.
+pub(crate) fn load_gltf_normal_texture(
+    p4k: &MappedP4k,
+    tif_path: &str,
+    mip_level: u32,
+) -> Option<Vec<u8>> {
+    let (w, h, mut rgba) = decode_normal_rgba(p4k, tif_path, mip_level)?;
+    game_normal_to_gltf_order(&mut rgba);
+    encode_png_rgba(w, h, rgba)
+}
+
+/// Swap RGBA8 normal pixels from the game's channel order to glTF order:
+/// red = old green, green = 255 - old red.
+fn game_normal_to_gltf_order(rgba: &mut [u8]) {
+    for px in rgba.chunks_exact_mut(4) {
+        let (r, g) = (px[0], px[1]);
+        px[0] = g;
+        px[1] = 255 - r;
+    }
+}
+
+fn decode_normal_rgba(
+    p4k: &MappedP4k,
+    tif_path: &str,
+    mip_level: u32,
+) -> Option<(u32, u32, Vec<u8>)> {
     if tif_path.starts_with('$') {
         return None;
     }
@@ -1256,7 +1317,7 @@ pub(crate) fn load_normal_texture(
         }
     }
 
-    encode_png_rgba(w, h, rgba)
+    Some((w, h, rgba))
 }
 
 /// Extract per-pixel roughness from the alpha mips of a _ddna normal map DDS.
@@ -1527,6 +1588,14 @@ fn texture_path_looks_normal_gloss(path: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn game_normal_to_gltf_order_swaps_red_and_inverted_green() {
+        // Two pixels: a flat normal and a tilted one with smoothness in alpha.
+        let mut rgba = vec![128, 128, 255, 255, 10, 200, 90, 77];
+        game_normal_to_gltf_order(&mut rgba);
+        assert_eq!(rgba, vec![128, 127, 255, 255, 200, 245, 90, 77]);
+    }
 
     /// Chunk types of a PNG in file order.
     fn png_chunks(png: &[u8]) -> Vec<(String, Vec<u8>)> {
