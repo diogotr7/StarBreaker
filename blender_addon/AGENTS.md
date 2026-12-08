@@ -12,30 +12,97 @@ Blender API pitfall — **document the fix here before committing**. Keep
 entries short and factual. This file must stay concise to limit token use;
 prefer a one-liner or a compact code block over prose.
 
+- Worktree fixture tests: set `STARBREAKER_TEST_WORKSPACE` to a scratch directory
+  containing `ships/`. The manifest/template suites otherwise look beside the
+  worktree and can auto-export there when the debug CLI is present.
+- Fixture auto-export helpers use the DataCore name `ARGO_MOLE`; the exported
+  package uses the display name `ARGO MOLE`. Keep lookup and output names distinct.
+- Socpak CLI export labels also replace underscores with spaces. Find the written
+  `Packages/*/scene.json` before constructing a headless probe path.
+- The legacy manifest resolver fixture also expects a cargo-pod GLB. A fresh
+  export supplies `.blend`; generate a geometry-only GLB for that fixture with
+  `export_materials='NONE'` because its placeholder materials have no node trees.
 - Headless validation (`blender -b --factory-startup --python x.py`): the load-post
   material refresh is timer-driven and never runs. `sys.path.insert(0, blender_addon)`,
   `bpy.ops.wm.open_mainfile(<package>/scene.blend)`, *then* `starbreaker_addon.register()`
   (opening a file drops it), then `package_ops.refresh_materials_for_package_root`.
+- Select refresh roots with `starbreaker_package_root` (`PROP_PACKAGE_ROOT`),
+  not `starbreaker_scene_path`, which is also present on mesh/instance objects.
+- Headless probes: use `--python-exit-code 1` to fail on Python assertions;
+  inspect `obj.material_slots` to include object-linked material overrides.
 - Run the stub suite with `PYTHONUTF8=1` on Windows (fixtures are UTF-8).
+- `tests/test_translated_blender.py`, `test_palette_group_blender.py` and `test_wear_input_group.py` run headless Blender when
+  `BLENDER_BIN` names it (the first also finds `blender` on `PATH`). Clear `__pycache__` after
+  an edit made in the same second as a test run: Python keeps the old bytecode.
+  `test_translated_glass.py` also runs one (`translated_glass_blender_probe.py`). A snap Blender has
+  its own `/tmp`: set `TMPDIR` to a folder under your home, or the probe finds no file.
+- A probe that renders from `--factory-startup` must delete the default cube first: it hides the object.
+- A probe that registered the add-on and then reopens a file must `unregister()` first: `open_mainfile`
+  in a running script keeps the classes, so a second `register()` fails (`translated_hair_lobes_blender_probe.py`).
+- Blender keeps 63 characters of a node label and cuts the rest silently; put long text in a custom property.
+- `Object.matrix_local` reads back from `matrix_world`: on a new object (no depsgraph update yet)
+  the value just set is not returned. Keep the matrix you set; do not read it back.
+- `tests/test_projected_decal_blender.py` (`projected_decal_blender_probe.py`) runs headless Blender when
+  `BLENDER_BIN` names it; aim a 1-pixel probe at a face centre of a flat-shaded mesh, or it straddles faces.
+- If Cycles drops images or the linker fails with a very large file-descriptor limit,
+  lower `ulimit -n` in the probe shell (WOR-683); check image-load errors before trusting a render.
+- Hair and skin packed-alpha images need a separate datablock from shared decal images;
+  request `alpha_mode="CHANNEL_PACKED"` from `_image_node`, never mutate a shared image's alpha mode.
+- A test that reads a node value from a tiny Cycles render must set `scene.cycles.use_denoising = False`
+  and fill the view with the plane: the denoiser changes the values of a flat 4x4 image.
+- `tests/test_translated_export.py` does the check of `test_translated_blender.py` with the graphs of a
+  real export. It runs only when `STARBREAKER_SHADER_GRAPH_EXPORT` names the root of an export made
+  with `--shader-graphs` (game data: never in the repository). `translated_export_probe.py` takes
+  variant keys after the result path, to run a part of the graphs.
+- The numerical export probe uses a partial importer: call the translated builder
+  directly and record refusals. Entering a legacy builder crashes before its report.
+  View inputs have distinct meanings; sample pixel dither rather than supplying camera distance.
+- Node tree build cost (Blender 5.3, measured in WOR-828): each `interface.new_socket`, `node_groups.new`
+  and `ID.copy` updates the whole file (about 1 ms in a ship). Each `links.new`, `nodes.new` and node
+  property set updates the whole tree (cost grows with its node count). `verify_limits=False` does not
+  help, and a link to the empty socket of a Group Input does not make an interface socket from Python.
+  `graph_emit` copies a group with the same interface instead of making its sockets again. A node group
+  with 0 users is not saved.
+- Never key a cache by `id(record)` unless the cache keeps the record: a freed record gives its
+  id to a new one (a translated material was built from another material's graph).
+- `Mesh.materials.clear()` also deletes the face attribute `material_index` (all faces fall to
+  slot 0). To strip materials, remove them from `bpy.data.materials` and keep the slots.
+- With a .blend open, `bpy.data.images.load(abs_path)` stays absolute when saved. Files for
+  another user (the owner cannot read the agent's home folder, `~`) need relative image paths and a relative
+  `starbreaker_scene_path`: see `make_paths_relative` in `tests/shader_graph_bench.py`.
 - Load-post material auto-refresh must treat local placeholder materials with no
   node tree as "needs refresh"; saved refreshed materials are local too, so
   checking only for linked materials is insufficient.
 - VIEW_3D `Region.active_panel_category` may revert during load-post; reapply
   the `StarBreaker` tab from a short deferred timer after the first load callback.
+- A colour texture is stored sRGB or linear, for each texture and not for each slot. The exporter
+  marks the PNG (`sRGB` chunk, or `gAMA` 1.0 for linear) and Blender does not read the mark:
+  a hand-port colour image gets its colour space from `runtime/image_encoding.py`.
+- Exported normal images are in the game's channel order: a hand-port Normal Map node needs
+  `importer/game_normal.py`'s conversion (red = green, green = 1 − red) on the base colour.
+
+- Translated material reuse must compare the stored scene wear with the current slider,
+  in both the importer cache and the saved material reuse path. A matching variant key
+  alone does not make a material current (WOR-1005).
+- Returning to the authored paint must restore per-instance palettes and sidecars,
+  including after palette-only paint; exterior components can have distinct palettes.
+
+- LIVE smoke targets must match shader family and material identity as well as name.
+  A HUD name substring can select an RTT UIPlane while a legacy DisplayScreen record has no faces.
 
 ## Target Blender
 
-- **Latest LTS** and **latest release** — currently Blender 5.1.x.
+- **Latest LTS** and **latest release**. Record the versions used for each release check.
   Cycles is the priority renderer; EEVEE parity should be considered
   where it's cheap, but do not compromise Cycles output for it.
-- Python 3.13 (bundled with Blender 5.1).
+- Use the Python bundled with the Blender version under test.
 - The addon is a legacy `bl_info` addon (not a Blender extension — there
   is no `blender_manifest.toml`). It installs into the user addons folder:
   - Windows: `%APPDATA%\Blender Foundation\Blender\5.1\scripts\addons\starbreaker_addon\`
   - Linux: `~/.config/blender/5.1/scripts/addons/starbreaker_addon/`
   - macOS: `~/Library/Application Support/Blender/5.1/scripts/addons/starbreaker_addon/`
 
-  Point-version bumps (5.2, 5.3, …) change the path; update the deploy
+  The 5.1 paths above are examples. Point-version bumps change the path; update the deploy
   commands below if the user moves to a newer Blender.
 
 ## Repository Layout
@@ -59,6 +126,8 @@ blender_addon/
 │       ├── record_utils.py
 │       ├── skin_utils.py / hair_utils.py   # bpy-free character material params
 │       ├── validators.py
+│       ├── image_encoding.py   # bpy-free: the colour encoding mark of an exported PNG
+│       ├── shader_graph.py     # bpy-free reader/validator of docs/shader-graph-contract.md
 │       └── importer/           # package import pipeline (mixins)
 ├── tests/                      # unittest suite (stubs bpy)
 └── scripts/                    # material-template library tooling
@@ -68,10 +137,33 @@ blender_addon/
 
 `PackageImporter` is composed from mixins in this order:
 `(PaletteMixin, DecalsMixin, LayersMixin, MaterialsMixin,
-BuildersMixin, SkinMixin, HairMixin, GroupsMixin, OrchestrationMixin)`.
+BuildersMixin, SkinMixin, HairMixin, TranslatedMixin, GroupsMixin,
+ProjectedDecalsMixin, OrchestrationMixin)`.
+`TranslatedMixin` (`importer/translated.py`) builds a material from the shader
+graph of its variant (`docs/shader-graph-contract.md`): plan in the bpy-free
+`runtime/shader_graph_plan.py`, shared groups in `importer/graph_emit.py`,
+`SB To Principled <type>` in `importer/to_principled.py`. The scene setting
+`starbreaker_material_source` (`Auto`, `Translated`, `Hand port`) selects it.
+The scene setting `starbreaker_translated_parallax` (default on) selects the
+graph of a material with parallax: off uses its `without_parallax` record,
+a smaller graph. A material records its graph (`starbreaker_translated_variant`);
+a material refresh builds it again when the setting selects the other graph.
+The engine glow control writes the graph input `Emission Strength` (linear
+glow). The shared glow control writes `Glow + strength` into a hand-port
+group and `400 * (Glow + strength)^2` (linear glow) into a translated one.
+A glow copy of a material follows the build of that material.
 `HairMixin` (`importer/hair.py`) builds `HairPBR` caps and fibres (params,
 incl. CHF dye bound via `applies_to`, in `runtime/hair_utils.py`). Shared node
 math for both builders lives in `importer/node_math.py` (`NodeMath`).
+`ProjectedDecalsMixin` (`importer/projected_decals.py`) runs after an import and each
+material refresh: an Empty (CUBE = the box) per `interiors[].projectors[]` record under
+its container anchor, and, with the scene setting `starbreaker_projected_decals` (default
+on: the owner's compatibility rule, WOR-1078 Option A), `SB Projected Decal`
+(`importer/projected_decal_nodes.py`) between the links into `SB To Principled` of each
+receiver material. Composed decals carry named assumptions; their count is the package root's
+`starbreaker_projector_report`, apart from the translation report. Math, refusals and the
+reference composition: bpy-free `runtime/projected_decal_utils.py` / `_blend.py`
+(rules: `../docs/retirement/projector-composition.md`).
 `SkinMixin` (`importer/skin.py`) builds `HumanSkin_V2`; its parameters
 (incl. CHF overrides from `root_entity.character`) resolve in the bpy-free
 `runtime/skin_utils.py`. Tests that stub mixin modules by name

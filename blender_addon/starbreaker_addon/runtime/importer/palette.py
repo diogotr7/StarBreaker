@@ -10,6 +10,8 @@ Extracted from ``runtime/_legacy.py``. Owns:
   (``_apply_palette_to_material``, ``_rewire_layer_palette_channels``,
   layer/hard-surface/virtual-tint palette default updaters,
   ``_apply_material_palette_tint``).
+* The report of a palette finish that a material reads and the package
+  does not have (``_report_missing_palette_finish``).
 
 All cross-mixin calls (``self._image_node``,
 ``self._virtual_tint_palette_decal_defaults``, ``self._palette_scope``,
@@ -35,11 +37,13 @@ import bpy
 from ...manifest import PaletteRecord, SubmaterialRecord
 from ...palette import (
     palette_color,
+    palette_decal_color,
     palette_decal_texture,
     palette_finish_glossiness_factor,
+    palette_finish_missing,
     palette_finish_specular,
 )
-from ..constants import PROP_PALETTE_ID, PROP_SUBMATERIAL_JSON
+from ..constants import PROP_PALETTE_FINISH_REPORT, PROP_PALETTE_ID, PROP_SUBMATERIAL_JSON
 from ..node_utils import _input_socket, _output_socket, _refresh_group_node_sockets
 from ..palette_utils import (
     _palette_channel_has_iridescence,
@@ -49,6 +53,11 @@ from ..palette_utils import (
 )
 from .types import LayerSurfaceSockets
 from .utils import _palette_group_name, _safe_identifier
+
+
+#: Palette group output -> the stencil channel of its decal colour. The names
+#: are ``shader_graph_plan.palette_output`` of the part ``decal``.
+_DECAL_COLOR_OUTPUTS = {"Decal Red": "red", "Decal Green": "green", "Decal Blue": "blue"}
 
 
 class PaletteMixin:
@@ -87,6 +96,50 @@ class PaletteMixin:
 
         self._update_virtual_tint_palette_decal_nodes(material, palette)
         material[PROP_PALETTE_ID] = palette.id
+        self._report_missing_palette_finish(material, palette)
+
+    def _report_missing_palette_finish(
+        self,
+        material: bpy.types.Material,
+        palette: PaletteRecord | None,
+    ) -> None:
+        """Record on the package root the finish parts that this material reads from
+        the palette group and that the package has no value for, and print them.
+
+        The palette group has no value node for such a part. Its output then gives
+        the default of the interface socket: 0.0 for a gloss, black for a specular.
+        ``StarBreaker Runtime LayerSurface`` does not apply a missing gloss (its
+        ``Palette Gloss Weight`` is 0) and adds a black specular, which is no
+        change. The mesh-decal host clone gets roughness 1.0 and a black specular
+        tint. Only a new export of the package gives the value."""
+        node_tree = material.node_tree
+        read = [
+            socket.name
+            for node in (node_tree.nodes if node_tree is not None else ())
+            if node.bl_idname == "ShaderNodeGroup"
+            and getattr(getattr(node, "node_tree", None), "name", "").startswith("StarBreaker Palette ")
+            for socket in node.outputs
+            if socket.is_linked
+        ]
+        missing = palette_finish_missing(palette, read) if palette is not None else []
+        package_root = getattr(self, "package_root", None)
+        if package_root is not None and (missing or package_root.get(PROP_PALETTE_FINISH_REPORT)):
+            try:
+                report = dict(json.loads(package_root.get(PROP_PALETTE_FINISH_REPORT) or "{}"))
+            except (ValueError, TypeError):
+                report = {}
+            report.pop(material.name, None)
+            if missing:
+                report[material.name] = {"palette": palette.id, "missing": missing}
+            if report:
+                package_root[PROP_PALETTE_FINISH_REPORT] = json.dumps(report, sort_keys=True)
+            else:
+                del package_root[PROP_PALETTE_FINISH_REPORT]
+        if missing:
+            print(
+                f"StarBreaker: material {material.name} reads the {', '.join(missing)} of palette {palette.id}. "
+                "The package has no value for it, so the add-on does not apply it, or applies gloss 0 or a black specular. Export the package again."
+            )
 
     def _rewire_layer_palette_channels(
         self,
@@ -164,9 +217,15 @@ class PaletteMixin:
         if channel_name is None:
             return
 
+        glossiness = palette_finish_glossiness_factor(palette, channel_name)
+        # No palette gloss in the package: weight 0, the group does not apply it.
         self._set_socket_default(
             _input_socket(group_node, "Palette Glossiness"),
-            palette_finish_glossiness_factor(palette, channel_name) or 0.0,
+            glossiness if glossiness is not None else 1.0,
+        )
+        self._set_socket_default(
+            _input_socket(group_node, "Palette Gloss Weight"),
+            0.0 if glossiness is None else 1.0,
         )
         self._set_socket_default(
             _input_socket(group_node, "Palette Specular"),
@@ -410,6 +469,7 @@ class PaletteMixin:
             "Glass Color",
             "Glass SpecColor",
             "Glass Glossiness",
+            *_DECAL_COLOR_OUTPUTS,
         }
         _stale_outputs = {
             "Palette Decal Color",
@@ -443,6 +503,7 @@ class PaletteMixin:
         for socket_name in (
             "Decal Color",
             "Decal Alpha",
+            *_DECAL_COLOR_OUTPUTS,
         ):
             if socket_name not in existing_outputs:
                 group.interface.new_socket(
@@ -506,19 +567,27 @@ class PaletteMixin:
 
         for socket_name, channel_name, y in channel_specs:
             if socket_name.endswith("SpecColor"):
+                # The package has no value: the group makes no value node. The output
+                # stays (a palette change keeps the links of the materials). It gives
+                # the default of the interface socket (0.0, black) to a material that
+                # links it, so ``_report_missing_palette_finish`` names each such material.
+                spec = palette_finish_specular(palette, channel_name)
+                if spec is None:
+                    continue
                 rgb = group.nodes.new("ShaderNodeRGB")
                 rgb.location = (120, y)
                 rgb.label = socket_name
-                spec = palette_finish_specular(palette, channel_name) or (0.0, 0.0, 0.0)
                 rgb.outputs[0].default_value = (*spec, 1.0)
                 group.links.new(rgb.outputs[0], output.inputs[socket_name])
             elif socket_name.endswith("Glossiness"):
+                # As for the specular: no value in the package, no value node.
+                gloss = palette_finish_glossiness_factor(palette, channel_name)
+                if gloss is None:
+                    continue
                 value = group.nodes.new("ShaderNodeValue")
                 value.location = (120, y)
                 value.label = socket_name
-                value.outputs[0].default_value = (
-                    palette_finish_glossiness_factor(palette, channel_name) or 0.0
-                )
+                value.outputs[0].default_value = gloss
                 group.links.new(value.outputs[0], output.inputs[socket_name])
             else:
                 rgb = group.nodes.new("ShaderNodeRGB")
@@ -530,6 +599,18 @@ class PaletteMixin:
                 )
                 rgb.outputs[0].default_value = (*color_rgb, 1.0)
                 group.links.new(rgb.outputs[0], output.inputs[socket_name])
+
+        for index, (socket_name, decal_channel) in enumerate(_DECAL_COLOR_OUTPUTS.items()):
+            # The decal colour of one stencil channel, for a translated shader. As for the
+            # finish: no value in the package, no value node (the material is refused).
+            decal = palette_decal_color(palette, decal_channel)
+            if decal is None:
+                continue
+            rgb = group.nodes.new("ShaderNodeRGB")
+            rgb.location = (120, -1280 - 120 * index)
+            rgb.label = socket_name
+            rgb.outputs[0].default_value = (*decal, 1.0)
+            group.links.new(rgb.outputs[0], output.inputs[socket_name])
 
         group["starbreaker_palette_signature"] = group_signature
         return group

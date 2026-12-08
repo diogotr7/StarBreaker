@@ -5004,6 +5004,7 @@ dependencies = [
  "memmap2",
  "quick-xml",
  "rayon",
+ "rspirv",
  "serde",
  "serde_json",
  "sha2 0.11.1",
@@ -5017,6 +5018,8 @@ dependencies = [
  "starbreaker-dna",
  "starbreaker-gfx",
  "starbreaker-p4k",
+ "starbreaker-shadercache",
+ "starbreaker-shadergraph",
  "starbreaker-ui",
  "thiserror 2.0.21",
  "zerocopy",
@@ -5216,6 +5219,20 @@ dependencies = [
  "serde_json",
  "starbreaker-3d",
  "starbreaker-p4k",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "starbreaker-shadergraph"
+version = "0.3.2"
+dependencies = [
+ "rspirv",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "starbreaker-3d",
+ "starbreaker-p4k",
+ "starbreaker-shadercache",
  "thiserror 2.0.21",
 ]
 

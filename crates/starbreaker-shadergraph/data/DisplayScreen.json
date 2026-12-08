@@ -1,0 +1,699 @@
+{
+  "texture_matrices": {"PER_MATERIAL.MatDiffuseTCMatrix": "TexSlot1", "PER_MATERIAL.MatNormalTCMatrix": "TexSlot2", "PER_MATERIAL.MatDecalOverlayTCMatrix": "TexSlot9"},
+  "family": "DisplayScreen",
+  "view_textures": {
+    "VolFog_Texture": {
+      "channels": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "assumed": "assumed: no scene fog, as in GlassPBR and UIMesh. VolFog_Apply (VolumetricFog) reads the frame-generated volume as inscatter xyz and outscatter w. The identity is (0, 0, 0, 1); no fog volume exists in the archive. DisplayScreenPS calls the same helper through frag_basic with %_RT_FOG."
+    }
+  },
+  "fallback": {
+    "entry": "DisplayScreenPS",
+    "vertex_entry": "DisplayScreenVS",
+    "blend": "opaque",
+    "runtime_flags": [
+      "%_RT_TILED_SHADING",
+      "%_RT_FOG"
+    ]
+  },
+  "lit": {
+    "light": [
+      "TiledLightsLightBoxesCB",
+      "TiledLightsProjectorMatricesCB",
+      "TiledLightsShadeInfoCB",
+      "TiledLightsShadowDataCB",
+      "TileLightIndices",
+      "ForwardShadowsDataCB",
+      "ShadowPool",
+      "shadowPoolTexture",
+      "shadowRotTexture",
+      "FourierShadowPool",
+      "PlanetTerrainShadowsShadowMap",
+      "SpotTexArray",
+      "DiffuseCubeArray",
+      "SpecCubeArray",
+      "EnvProbeDefault",
+      "GITransparency_DiffuseVolume",
+      "CB_PER_VIEW_COMMON.g_SunLightDir",
+      "CB_PER_VIEW_COMMON.g_SunModeBulbRadius",
+      "CB_PER_VIEW_COMMON.g_AmbientColor",
+      "CB_PER_VIEW_COMMON.g_GITransparencyParams",
+      "ScatteringQueryResults.0[*].attenuatedSunAtP",
+      "ScatteringQueryResults.0[*].irradianceAtP",
+      "RandomRotations"
+    ],
+    "roles": {
+      "normal": [
+        {
+          "with": [
+            "tex:normalTexture"
+          ],
+          "without": [
+            "PER_MATERIAL.MatSpecColor",
+            "PER_MATERIAL.MatDifColor"
+          ]
+        },
+        {
+          "with": [
+            "mesh:normal"
+          ],
+          "without": [
+            "PER_MATERIAL.MatSpecColor",
+            "PER_MATERIAL.MatDifColor"
+          ]
+        }
+      ],
+      "smoothness": [
+        {
+          "with": [
+            "PER_MATERIAL.MatSpecColor.w"
+          ],
+          "without": [
+            "PER_MATERIAL.MatSpecColor.x"
+          ]
+        }
+      ],
+      "reflectance": [
+        {
+          "with": [
+            "PER_MATERIAL.MatSpecColor.x"
+          ]
+        }
+      ]
+    }
+  },
+  "gbuffer_entry": "DisplayScreenZPassPS",
+  "vertex_entry": "DisplayScreenZPassVS",
+  "runtime_flags": [
+    "%_RT_MOTION_VECTORS",
+    "%_RT_OBJECT_TINT",
+    "%_RT_DISSOLVE",
+    "%_RT_EMISSIVE"
+  ],
+  "material_block": "PER_MATERIAL.",
+  "stage_input_prefix": "in.var.",
+  "view_prefixes": [
+    "CB_PER_VIEW_COMMON."
+  ],
+  "layer_words": {},
+  "palette": {
+    "entries_prefix": "PackedTintPaletteBuffer.0[*].Entries[",
+    "words": {},
+    "palette_words": {
+      "PackedTintPaletteBuffer.0[*].DecalR": {
+        "entry": 1,
+        "fields": [
+          {
+            "part": "decal",
+            "component": 0,
+            "shift": 24,
+            "width": 8,
+            "sqrt": true
+          },
+          {
+            "part": "decal",
+            "component": 1,
+            "shift": 16,
+            "width": 8,
+            "sqrt": true
+          },
+          {
+            "part": "decal",
+            "component": 2,
+            "shift": 8,
+            "width": 8,
+            "sqrt": true
+          }
+        ]
+      },
+      "PackedTintPaletteBuffer.0[*].DecalG": {
+        "entry": 2,
+        "fields": [
+          {
+            "part": "decal",
+            "component": 0,
+            "shift": 24,
+            "width": 8,
+            "sqrt": true
+          },
+          {
+            "part": "decal",
+            "component": 1,
+            "shift": 16,
+            "width": 8,
+            "sqrt": true
+          },
+          {
+            "part": "decal",
+            "component": 2,
+            "shift": 8,
+            "width": 8,
+            "sqrt": true
+          }
+        ]
+      },
+      "PackedTintPaletteBuffer.0[*].DecalB": {
+        "entry": 3,
+        "fields": [
+          {
+            "part": "decal",
+            "component": 0,
+            "shift": 24,
+            "width": 8,
+            "sqrt": true
+          },
+          {
+            "part": "decal",
+            "component": 1,
+            "shift": 16,
+            "width": 8,
+            "sqrt": true
+          },
+          {
+            "part": "decal",
+            "component": 2,
+            "shift": 8,
+            "width": 8,
+            "sqrt": true
+          }
+        ]
+      }
+    }
+  },
+  "instance_words": {
+    "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.wearFrostDamageInterference": {
+      "word": 0,
+      "fields": [
+        {
+          "name": "Instance Wear",
+          "shift": 0,
+          "width": 8,
+          "fold": false
+        },
+        {
+          "name": "Instance Frost",
+          "shift": 8,
+          "width": 8
+        },
+        {
+          "name": "Instance Damage",
+          "shift": 16,
+          "width": 8
+        },
+        {
+          "name": "Instance Interference",
+          "shift": 24,
+          "width": 8
+        }
+      ]
+    },
+    "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.dirtColor": {
+      "word": 0,
+      "fields": [
+        {
+          "name": "Instance Dirt Colour",
+          "component": 0,
+          "shift": 24,
+          "width": 8
+        },
+        {
+          "name": "Instance Dirt Colour",
+          "component": 1,
+          "shift": 16,
+          "width": 8
+        },
+        {
+          "name": "Instance Dirt Colour",
+          "component": 2,
+          "shift": 8,
+          "width": 8
+        },
+        {
+          "name": "Instance Dirt Colour Alpha",
+          "shift": 0,
+          "width": 8
+        }
+      ]
+    },
+    "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.tintPaletteIndex": {
+      "word": "has_palette"
+    },
+    "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.objectTint": {
+      "word": 0,
+      "fields": [
+        {
+          "name": "Instance Tint",
+          "component": 0,
+          "shift": 0,
+          "width": 8
+        },
+        {
+          "name": "Instance Tint",
+          "component": 1,
+          "shift": 8,
+          "width": 8
+        },
+        {
+          "name": "Instance Tint",
+          "component": 2,
+          "shift": 16,
+          "width": 8
+        },
+        {
+          "name": "Instance Tint Strength",
+          "shift": 24,
+          "width": 8
+        }
+      ]
+    },
+    "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.glowRG": {
+      "word": 0,
+      "fields": [
+        {
+          "name": "Instance Glow",
+          "component": 0,
+          "shift": 16,
+          "width": 16
+        },
+        {
+          "name": "Instance Glow",
+          "component": 1,
+          "shift": 0,
+          "width": 16
+        }
+      ]
+    },
+    "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.glowB_dissolveBiasScale_skinningExtraWeights_projEffects_unused": {
+      "word": 32768,
+      "fields": [
+        {
+          "name": "Instance Glow Blue",
+          "shift": 16,
+          "width": 16
+        },
+        {
+          "name": "Instance Dissolve Scale",
+          "shift": 15,
+          "width": 1
+        },
+        {
+          "name": "Instance Dissolve Bias",
+          "shift": 8,
+          "width": 7
+        }
+      ]
+    }
+  },
+  "instance_floats": {
+    "Instance Dirt": 0.0,
+    "cbInstanceBuffer.InstanceBuffer[*].forwardInstData.opacity": 1.0
+  },
+  "instance_textures": {
+    "DamageMapTex": [
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ]
+  },
+  "layer_textures": {},
+  "material_attributes": {
+    "PER_MATERIAL.MatDifColor.x": {
+      "attribute": "Diffuse.0",
+      "absent": {
+        "value": 1.0,
+        "assumed": "assumed: 1, a white diffuse colour. The export reads the same value for a material with no Diffuse attribute: crates/starbreaker-3d/src/mtl.rs (diffuse starts at 1)."
+      }
+    },
+    "PER_MATERIAL.MatDifColor.y": {
+      "attribute": "Diffuse.1",
+      "absent": {
+        "value": 1.0,
+        "assumed": "assumed: 1, a white diffuse colour. The export reads the same value for a material with no Diffuse attribute: crates/starbreaker-3d/src/mtl.rs (diffuse starts at 1)."
+      }
+    },
+    "PER_MATERIAL.MatDifColor.z": {
+      "attribute": "Diffuse.2",
+      "absent": {
+        "value": 1.0,
+        "assumed": "assumed: 1, a white diffuse colour. The export reads the same value for a material with no Diffuse attribute: crates/starbreaker-3d/src/mtl.rs (diffuse starts at 1)."
+      }
+    },
+    "PER_MATERIAL.MatDifColor.w": {
+      "attribute": "Opacity",
+      "absent": {
+        "value": 1.0,
+        "assumed": "assumed: 1, an opaque material. The export reads the same value for a material with no Opacity attribute: crates/starbreaker-3d/src/mtl.rs (opacity starts at 1)."
+      }
+    },
+    "PER_MATERIAL.MatSpecColor.x": {
+      "attribute": "Specular.0",
+      "absent": {
+        "value": 0.04,
+        "assumed": "assumed: 0.04, the reflectance of a dielectric. The export reads the same value for a material with no Specular attribute: crates/starbreaker-3d/src/mtl.rs (specular starts at 0.04), and the hand-made shader uses it: blender_addon/starbreaker_addon/runtime/importer/layers.py:276."
+      }
+    },
+    "PER_MATERIAL.MatSpecColor.y": {
+      "attribute": "Specular.1",
+      "absent": {
+        "value": 0.04,
+        "assumed": "assumed: 0.04, the reflectance of a dielectric. The export reads the same value for a material with no Specular attribute: crates/starbreaker-3d/src/mtl.rs (specular starts at 0.04), and the hand-made shader uses it: blender_addon/starbreaker_addon/runtime/importer/layers.py:276."
+      }
+    },
+    "PER_MATERIAL.MatSpecColor.z": {
+      "attribute": "Specular.2",
+      "absent": {
+        "value": 0.04,
+        "assumed": "assumed: 0.04, the reflectance of a dielectric. The export reads the same value for a material with no Specular attribute: crates/starbreaker-3d/src/mtl.rs (specular starts at 0.04), and the hand-made shader uses it: blender_addon/starbreaker_addon/runtime/importer/layers.py:276."
+      }
+    },
+    "PER_MATERIAL.MatSpecColor.w": {
+      "attribute": "Shininess",
+      "divide": 255.0,
+      "absent": {
+        "value": 128.0,
+        "assumed": "assumed: 128 (0.502 after the division by 255). The export reads the same value for a material with no Shininess attribute: crates/starbreaker-3d/src/mtl.rs (shininess starts at 128)."
+      }
+    },
+    "PER_MATERIAL.DetailTiling.x": {
+      "attribute": "TexSlot6.Tiling.0",
+      "absent": {
+        "value": 1.0,
+        "assumed": "assumed: 1, no tiling, for a slot with no texture (a texture with no modifier has tiling 1 from the export). The engine fills this constant from the tiling of the texture modifier of TexSlot6 (no material of the family has a DetailTiling parameter, and each material with a detail map and a value has the modifier). The hand-made shader samples the detail map with tiling 1: blender_addon/starbreaker_addon/runtime/importer/layers.py:380."
+      }
+    },
+    "PER_MATERIAL.DetailTiling.y": {
+      "attribute": "TexSlot6.Tiling.1",
+      "absent": {
+        "value": 1.0,
+        "assumed": "assumed: 1, no tiling, for a slot with no texture (a texture with no modifier has tiling 1 from the export). The engine fills this constant from the tiling of the texture modifier of TexSlot6 (no material of the family has a DetailTiling parameter, and each material with a detail map and a value has the modifier). The hand-made shader samples the detail map with tiling 1: blender_addon/starbreaker_addon/runtime/importer/layers.py:380."
+      }
+    },
+    "PER_MATERIAL.DetailTiling.z": {
+      "attribute": "TexSlot13.Tiling.0",
+      "absent": {
+        "value": 1.0,
+        "assumed": "assumed: 1, no tiling, for a slot with no texture (a texture with no modifier has tiling 1 from the export). The engine fills this constant from the tiling of the texture modifier of TexSlot13 (no material of the family has a DetailTiling parameter, and each material with a detail map and a value has the modifier). The hand-made shader samples the detail map with tiling 1: blender_addon/starbreaker_addon/runtime/importer/layers.py:380."
+      }
+    },
+    "PER_MATERIAL.DetailTiling.w": {
+      "attribute": "TexSlot13.Tiling.1",
+      "absent": {
+        "value": 1.0,
+        "assumed": "assumed: 1, no tiling, for a slot with no texture (a texture with no modifier has tiling 1 from the export). The engine fills this constant from the tiling of the texture modifier of TexSlot13 (no material of the family has a DetailTiling parameter, and each material with a detail map and a value has the modifier). The hand-made shader samples the detail map with tiling 1: blender_addon/starbreaker_addon/runtime/importer/layers.py:380."
+      }
+    },
+    "PER_MATERIAL.MatEmissiveColor.x": {
+      "attribute": "Emissive.0",
+      "absent": {
+        "value": 0.0,
+        "assumed": "assumed: 0, no emissive colour. The export reads the same value for a material with no Emissive attribute: crates/starbreaker-3d/src/mtl.rs (emissive starts at 0), and the hand-made shader then makes no emission: blender_addon/starbreaker_addon/runtime/importer/builders.py:1916."
+      }
+    },
+    "PER_MATERIAL.MatEmissiveColor.y": {
+      "attribute": "Emissive.1",
+      "absent": {
+        "value": 0.0,
+        "assumed": "assumed: 0, no emissive colour. The export reads the same value for a material with no Emissive attribute: crates/starbreaker-3d/src/mtl.rs (emissive starts at 0), and the hand-made shader then makes no emission: blender_addon/starbreaker_addon/runtime/importer/builders.py:1916."
+      }
+    },
+    "PER_MATERIAL.MatEmissiveColor.z": {
+      "attribute": "Emissive.2",
+      "absent": {
+        "value": 0.0,
+        "assumed": "assumed: 0, no emissive colour. The export reads the same value for a material with no Emissive attribute: crates/starbreaker-3d/src/mtl.rs (emissive starts at 0), and the hand-made shader then makes no emission: blender_addon/starbreaker_addon/runtime/importer/builders.py:1916."
+      }
+    },
+    "PER_MATERIAL.MatEmissiveColor.w": {
+      "attribute": "Glow",
+      "encode": "linear_glow",
+      "input": "Emission Strength",
+      "controlled_with": "Emissive",
+      "absent": {
+        "value": 0.0,
+        "assumed": "assumed: 0, no glow. The export reads the same value for a material with no Glow attribute: crates/starbreaker-3d/src/mtl.rs (glow starts at 0)."
+      }
+    },
+    "PER_MATERIAL._TintOverWrite_Opacity_fAlphaRef_GlowFactor.z": {
+      "attribute": "AlphaTest",
+      "absent": {
+        "value": 0.0,
+        "assumed": "assumed: 0, no alpha test. The export reads the same value for a material with no AlphaTest attribute: crates/starbreaker-3d/src/mtl.rs (alpha_test starts at 0)."
+      }
+    }
+  },
+  "material_textures": {
+    "blendTexture": {
+      "slot": "TexSlot16"
+    },
+    "normalTexture": {
+      "slot": "TexSlot2",
+      "absent": {
+        "channels": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "assumed": "assumed: 0 for the two channels, a flat glass. The engine default normal map Engine/EngineAssets/Textures/White_ddn.dds is a signed two-channel image with the value 0."
+      }
+    },
+    "smoothnessTexture": {
+      "slot": "TexSlot2",
+      "attached": true,
+      "absent": {
+        "channels": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "assumed": "assumed: 1, the smoothness is then the gloss of the material (MatSpecColor.w) only. The engine loads a white default texture for empty slots (Engine/EngineAssets/Textures/White.dds, 1, 1, 1, 1), but which default it binds for each slot is engine code, not game data."
+      }
+    },
+    "heightTexture": {
+      "slot": "TexSlot8"
+    },
+    "tintTexture": {
+      "slot": "TexSlot4",
+      "absent": {
+        "channels": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "assumed": "assumed: white, the glass colour is then that of the material and the palette only. The engine loads a white default texture for empty slots (Engine/EngineAssets/Textures/White.dds, 1, 1, 1, 1), but which default it binds for each slot is engine code, not game data."
+      }
+    },
+    "wearSmoothnessTexture": {
+      "slot": "TexSlot6",
+      "absent": {
+        "channels": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "assumed": "assumed: 1, the wear then does not change the smoothness. The engine loads a white default texture for empty slots (Engine/EngineAssets/Textures/White.dds, 1, 1, 1, 1), but which default it binds for each slot is engine code, not game data."
+      }
+    },
+    "decalTexture": {
+      "slot": "TexSlot13"
+    },
+    "crackNormalTexture": {
+      "slot": "TexSlot3",
+      "absent": {
+        "channels": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "assumed": "assumed: 0 for the two channels, a flat crack layer. The engine default normal map Engine/EngineAssets/Textures/White_ddn.dds is a signed two-channel image with the value 0."
+      }
+    },
+    "crackSmoothnessTexture": {
+      "slot": "TexSlot3",
+      "attached": true,
+      "absent": {
+        "channels": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "assumed": "assumed: 1, the cracks then do not change the smoothness. The engine loads a white default texture for empty slots (Engine/EngineAssets/Textures/White.dds, 1, 1, 1, 1), but which default it binds for each slot is engine code, not game data."
+      }
+    },
+    "crackMask": {
+      "slot": "TexSlot10",
+      "absent": {
+        "channels": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "assumed": "assumed: 0, no crack shape. The shader blends the crack layer by the green channel and refracts at the edges of the red channel of this mask (glassLib, %CRACKS); 0 in each channel gives a pane with no crack edges. The engine's texture for an empty slot is engine code, not game data."
+      }
+    },
+    "condensationNormalTexture": {
+      "slot": "TexSlot15",
+      "absent": {
+        "channels": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "assumed": "assumed: 0 for the two channels, a flat condensation layer. The engine default normal map Engine/EngineAssets/Textures/White_ddn.dds is a signed two-channel image with the value 0."
+      }
+    },
+    "emissiveTexture": {
+      "slot": "TexSlot9"
+    },
+    "dirtTexture": {
+      "slot": "TexSlot11",
+      "absent": {
+        "channels": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "assumed": "assumed: 0, no dirt. The shader makes the dirt opacity from the alpha of this texture (saturate(dirtDiffuse.a * dirtAmt * 2), glassLib), so 0 adds no dirt layer. The engine's texture for an empty slot is engine code, not game data. The hand-made shader adds dirt only from a dirt texture."
+      }
+    },
+    "frostTexture": {
+      "slot": "TexSlot11"
+    },
+    "PixelGridMap": {
+      "slot": "TexSlot17",
+      "absent": {
+        "channels": [
+          0.5,
+          0.5,
+          0.5,
+          0.5
+        ],
+        "assumed": "assumed: 0.5, the mean of the pixel grid. The shader multiplies the UI colour by 2 times the grid, so the mean colour does not change, as from a distance. The engine makes the grid at run time (CDirectRTTStage::UpdatePixelGridTexture), and the game data has no file for it. The hand-made shader has no pixel grid by default: builders.py:2242 (pixelate off). The slot is not proven: DisplayScreen materials put their pixel layout image in TexSlot17."
+      }
+    }
+  },
+  "engine_textures": {
+    "HueLUT": "Engine/EngineAssets/Textures/layerblendHueLUT.dds",
+    "g_NormalsCompressionTex": "Engine/EngineAssets/ScreenSpace/NormalsFitting.dds",
+    "thinFilmTex": "Engine/EngineAssets/Textures/thinfilm.dds",
+    "ScanlinesMap": "Engine/EngineAssets/Textures/ScreenInterference/scanlines_01.dds",
+    "BlocksMap": "Engine/EngineAssets/Textures/ScreenInterference/blocks_01.dds",
+    "NoiseMap": "Engine/EngineAssets/Textures/ScreenInterference/noise_01.dds",
+    "VhsNoiseMap": "Engine/EngineAssets/Textures/ScreenInterference/vhs_noise_01.dds",
+    "InterferenceTexture": "Engine/EngineAssets/Textures/interference.dds"
+  },
+  "clamp_samplers": [
+    "LinearClampSampler",
+    "PointClampSampler"
+  ],
+  "lighting_models": {
+    "0": "standard",
+    "1": "standard",
+    "2": "standard",
+    "3": "standard"
+  },
+  "vertex_instance": {
+    "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.dirtAmountSH": "Instance Dirt"
+  },
+  "view_constants": {
+  "ScatteringQueryResults.0[*].outscatterPtoV.x": {
+    "value": 1.0,
+    "assumed": "assumed: 1, no attenuation by fog. DisplayScreenPS uses frag_basic and the same scattering query as GlassPBR. The export does not replay the scene atmosphere; this is the existing no-fog view assumption of GlassPBR and UIMesh, not a material parameter."
+  },
+  "ScatteringQueryResults.0[*].inscatterPtoV.x": {
+    "value": 0.0,
+    "assumed": "assumed: 0, no light added by fog. DisplayScreenPS uses frag_basic and the same scattering query as GlassPBR. The export does not replay the scene atmosphere; this is the existing no-fog view assumption of GlassPBR and UIMesh, not a material parameter."
+  },
+  "ScatteringQueryResults.0[*].outscatterPtoV.y": {
+    "value": 1.0,
+    "assumed": "assumed: 1, no attenuation by fog. DisplayScreenPS uses frag_basic and the same scattering query as GlassPBR. The export does not replay the scene atmosphere; this is the existing no-fog view assumption of GlassPBR and UIMesh, not a material parameter."
+  },
+  "ScatteringQueryResults.0[*].inscatterPtoV.y": {
+    "value": 0.0,
+    "assumed": "assumed: 0, no light added by fog. DisplayScreenPS uses frag_basic and the same scattering query as GlassPBR. The export does not replay the scene atmosphere; this is the existing no-fog view assumption of GlassPBR and UIMesh, not a material parameter."
+  },
+  "ScatteringQueryResults.0[*].outscatterPtoV.z": {
+    "value": 1.0,
+    "assumed": "assumed: 1, no attenuation by fog. DisplayScreenPS uses frag_basic and the same scattering query as GlassPBR. The export does not replay the scene atmosphere; this is the existing no-fog view assumption of GlassPBR and UIMesh, not a material parameter."
+  },
+  "ScatteringQueryResults.0[*].inscatterPtoV.z": {
+    "value": 0.0,
+    "assumed": "assumed: 0, no light added by fog. DisplayScreenPS uses frag_basic and the same scattering query as GlassPBR. The export does not replay the scene atmosphere; this is the existing no-fog view assumption of GlassPBR and UIMesh, not a material parameter."
+  },
+    "CB_PER_VIEW_COMMON.g_Time.x": {
+      "value": 0.25,
+      "assumed": "assumed: 0.25, one still frame. DisplayScreenPS steps the interference noise with the time: k = floor(4 * g_Time.x), x = 2 * fract(k / 8) - 1, s = x - x * abs(x), and it divides by a value made from s. At k = 0 and k = 4 (mod 8) s is 0 and the shader divides 0 by 0; the GPU then handles a NaN, which a graph cannot do. 0.25 is the first time with k = 1, where the value is defined. A still render has no time, so the noise stays at this step. Monitor and UIMesh use 0, the first frame; their time terms have no such division."
+    },
+    "PER_INSTANCE.RenderToTextureSizeParams[0].x": {
+      "value": 0.0,
+      "assumed": "assumed: the rectangle of the object's render target in the shared render-to-texture atlas is all of the image: offset 0, 0 and size 1, 1. The shader reads the UI image at offset + size * UV. The exporter writes one UI image for each object (the UI render replay), and the hand-made shader also reads it at the mesh UV with no change: blender_addon/starbreaker_addon/runtime/importer/builders.py:2225."
+    },
+    "PER_INSTANCE.RenderToTextureSizeParams[0].y": {
+      "value": 0.0,
+      "assumed": "assumed: see RenderToTextureSizeParams[0].x."
+    },
+    "PER_INSTANCE.RenderToTextureSizeParams[0].z": {
+      "value": 1.0,
+      "assumed": "assumed: see RenderToTextureSizeParams[0].x."
+    },
+    "PER_INSTANCE.RenderToTextureSizeParams[0].w": {
+      "value": 1.0,
+      "assumed": "assumed: see RenderToTextureSizeParams[0].x."
+    },
+    "PER_INSTANCE.RenderToTextureSizeParams[1].x": {
+      "value": 0.0,
+      "assumed": "assumed: 0. Two half floats: the place of the mean texel of the render target, for the exposure fit. With RenderToTextureSizeParams[1].y below 0 the shader does no exposure fit and does not read this value."
+    },
+    "PER_INSTANCE.RenderToTextureSizeParams[1].y": {
+      "value": -1.0,
+      "assumed": "assumed: -1, no exposure fit. When this value is 0 or more, the shader reads the mean of the render target at this mip level and scales the UI colour to the exposure of the scene. The exported UI image is already the picture of the screen, and the hand-made shader shows it with no scale (builders.py:2225). With a value below 0 the shader uses the colour of the image as it is."
+    },
+    "PER_INSTANCE.RenderToTextureSizeParams[1].z": {
+      "value": 0.0,
+      "assumed": "assumed: 0, no mip bias on the reads of the UI image. The engine sets a bias for the size of the render target; the exported image has its own size, and Blender selects its own detail."
+    },
+    "PER_INSTANCE.RenderToTextureSizeParams[1].w": {
+      "value": 0.0,
+      "assumed": "assumed: 0, no flag bits. Bit 512 divides the UI colour by its alpha (a premultiplied render target); the exported UI image has straight alpha (crates/starbreaker-ui/src/pipeline/mod.rs: straight RGBA8), so it must not be divided. Bit 256 selects the fixed exposure, only with an exposure fit, see RenderToTextureSizeParams[1].y."
+    },
+    "PER_INSTANCE.RandomValue.x": {
+      "value": 0.5,
+      "assumed": "assumed: 0.5, the mean of a random value from 0 to 1 for each object (PI_RandomParams). Only the shader include MonitorEffects reads it (flags MONITOREFFECTS_LOWTECH or MONITOREFFECTS_HIGHTECH): with MONITOREFFECTS_VIDEO it moves the luma noise image, and with interference more than 0 it places the glitch blocks and the green lines."
+    },
+    "PER_INSTANCE.RandomValue.y": {
+      "value": 0.5,
+      "assumed": "assumed: see PER_INSTANCE.RandomValue.x."
+    },
+    "PER_INSTANCE.RandomValue.z": {
+      "value": 0.5,
+      "assumed": "assumed: see PER_INSTANCE.RandomValue.x."
+    },
+    "ExposureState.0[*].adaptedLuminance": {
+      "value": 0.18,
+      "assumed": "assumed: 0.18, the middle grey of the game's exposure. With the flag DBA_GLOBAL the shader multiplies the screen colour by GetGlobalDBAMultiplier_HDR: the adapted scene luminance divided by 0.18 (clamp(luminance, 0.00025, 2.048) * 5.5556), so that the game's automatic exposure does not change the screen. Blender has no automatic exposure, so the multiplier is 1. The same rule as UIPlane and HologramCIG. The exposure fit of the render target (RTT_CalcExposure) does not read it: RenderToTextureSizeParams[1].y is below 0."
+    },
+    "ExposureState.0[*].logLumAvg": {
+      "value": -2.4739312,
+      "assumed": "assumed: log2(0.18), the mean scene luminance at the middle grey, the same scene as the adapted luminance 0.18."
+    }
+  },
+  "needs_emission": "the surface is a screen. The shader writes the screen image as emission times the glow of the material (MatEmissiveColor.w, from Glow) plus the glow of the instance. The game sets the glow of the instance at run time (nonMassInstData.glowRG and glowB, from the state of the entity); the game data has no value for it, so the record has 0. With Glow 0 the graph shows no screen image, but the hand-made shader shows it at Emission Strength 3 for each screen: blender_addon/starbreaker_addon/runtime/importer/builders.py:2224.",
+  "screen_derivative": {
+    "value": 1.0,
+    "assumed": "assumed: each screen derivative is 1, the screen seen from a normal distance, where one pixel covers one cell of the pixel grid (PixelGridMap) or more. The shader uses the derivatives only there: it fades the grid out by saturate(1.5 * the largest change of the grid coordinates for each pixel), so with 1 it shows no grid, as the hand-made shader does by default (blender_addon/starbreaker_addon/runtime/importer/builders.py:2242, pixelate off). Blender has no screen derivative."
+  }
+}

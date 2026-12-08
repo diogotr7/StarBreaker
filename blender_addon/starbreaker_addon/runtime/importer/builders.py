@@ -1,9 +1,8 @@
 """Material-builder mixin for :class:`PackageImporter`.
 
-Extracted in Phase 7.5 from ``runtime/_legacy.py``. Contains the
-``_build_*_material`` dispatchers plus the small set of helpers they
-rely on to resolve the template contract and per-submaterial group
-contract (``_palette_scope``, ``_template_contract``,
+Shared lifecycle and identity are in ``material_build.py``. Contains the
+``_build_*_material`` family builders plus helpers they use to resolve the
+template contract and per-submaterial group contract (``_template_contract``,
 ``_group_contract_for_submaterial``, ``_ensure_contract_group``).
 
 Each ``_build_*_material`` method owns the node-tree layout for one
@@ -21,18 +20,25 @@ import uuid
 from typing import Any
 
 import bpy
+from .strict_materials import legacy_builder
+from .material_build import MaterialBuildMixin, _canonical_material_sidecar_path, _safe_identifier
 from .layer_blend_gloss import build_layer_blend_roughness
 from .layer_blend_color import apply_layer_blend_color
 from .layer_blend_decals import apply_layer_blend_decals
+from .game_normal import game_normal_color, patch_template_normal_maps
 
 try:
     from mathutils import kdtree as _mathutils_kdtree
 except ImportError:  # pragma: no cover - Blender provides this at runtime.
     _mathutils_kdtree = None
 
+from ..image_encoding import color_space_for_color_image
 from ..constants import (
     CONTROL_ONLY_POM_DEFAULT_ROUGHNESS,
+    MATERIAL_BUILT_HAND_PORT,
+    MATERIAL_BUILT_TRANSLATED,
     MATERIAL_IDENTITY_SCHEMA,
+    PROP_MATERIAL_SOURCE,
     POM_SCALE_MAX,
     POM_SCALE_MIN,
     POM_SCALE_MULTIPLIER,
@@ -49,6 +55,7 @@ from ..constants import (
     PROP_PALETTE_SCOPE,
     PROP_PALETTE_SCOPE_MAP,
     PROP_SHADER_FAMILY,
+    PROP_TRANSLATED_VARIANT,
     SCENE_POM_DETAIL_PROP,
     PROP_SUBMATERIAL_JSON,
     PROP_SURFACE_SHADER_MODE,
@@ -104,15 +111,7 @@ from ..palette_utils import _hard_surface_palette_iridescence_channel
 from ..hair_utils import is_hair_cap, is_hair_fibre
 from ..skin_utils import HUMAN_SKIN_FAMILY
 from .types import LayerSurfaceSockets
-
-
-def _canonical_material_sidecar_path(sidecar_path: str, sidecar: MaterialSidecar) -> str:
-    return sidecar.normalized_export_relative_path or sidecar_path or sidecar.source_material_path or "material"
-
-
-def _safe_identifier(value: str) -> str:
-    safe = "".join(character if character.isalnum() else "_" for character in value)
-    return safe.strip("_") or "value"
+from .to_principled import TO_PRINCIPLED_PREFIX, to_principled_name
 
 
 def _authored_emissive_triplet(submaterial: SubmaterialRecord) -> tuple[float, float, float] | None:
@@ -417,7 +416,7 @@ def _illum_submaterial_is_local_opacity_decal(submaterial: SubmaterialRecord) ->
     return _illum_payload_is_local_opacity_decal(payload)
 
 
-class BuildersMixin:
+class BuildersMixin(MaterialBuildMixin):
     def _apply_uv_tiling(
         self,
         nodes: bpy.types.Nodes,
@@ -690,104 +689,7 @@ class BuildersMixin:
                 except Exception:
                     pass
 
-    def _build_managed_material(
-        self,
-        material: bpy.types.Material,
-        sidecar_path: str,
-        sidecar: MaterialSidecar,
-        submaterial: SubmaterialRecord,
-        palette: PaletteRecord | None,
-        material_identity: str,
-        ui_image_path: str | None = None,
-    ) -> None:
-        palette_key = palette.id if palette is not None else "none"
-        material.use_nodes = True
-        plan = template_plan_for_submaterial(submaterial)
-        surface_mode = SURFACE_SHADER_MODE_PRINCIPLED
-        if plan.template_key == "nodraw":
-            self._build_nodraw_material(material)
-        elif submaterial.shader_family == "HardSurface":
-            self._build_hard_surface_material(material, submaterial, palette, plan)
-        elif submaterial.shader_family == "Illum":
-            self._build_illum_material(material, submaterial, palette, plan)
-        elif submaterial.shader_family == HUMAN_SKIN_FAMILY:
-            self._build_human_skin_material(material, sidecar, submaterial, plan)
-        elif is_hair_cap(submaterial):
-            self._build_hair_cap_material(material, submaterial, plan)
-        elif is_hair_fibre(submaterial):
-            self._build_hair_fibre_material(material, sidecar, submaterial, plan)
-        else:
-            group_contract = None if plan.template_key == "layered_wear" else self._group_contract_for_submaterial(submaterial)
-            if plan.template_key == "screen_hud":
-                self._build_screen_material(material, submaterial, palette, plan, ui_image_path)
-            elif group_contract is not None and self._build_contract_group_material(material, submaterial, palette, plan, group_contract):
-                if submaterial.shader_family == "GlassPBR":
-                    surface_mode = SURFACE_SHADER_MODE_GLASS
-            elif submaterial.shader_family == "GlassPBR":
-                self._build_glass_material(material, submaterial, palette, plan)
-                surface_mode = SURFACE_SHADER_MODE_GLASS
-            elif plan.template_key == "effects":
-                self._build_effect_material(material, submaterial, palette, plan)
-            else:
-                self._build_principled_material(material, submaterial, palette, plan)
 
-        self._apply_material_node_layout(material)
-        self._sweep_unreachable_nodes(material)
-
-        material[PROP_SHADER_FAMILY] = submaterial.shader_family
-        material[PROP_TEMPLATE_KEY] = plan.template_key
-        material[PROP_PALETTE_ID] = palette_key
-        material[PROP_PALETTE_SCOPE] = self._palette_scope(palette)
-        material[PROP_MATERIAL_SIDECAR] = _canonical_material_sidecar_path(sidecar_path, sidecar)
-        material[PROP_MATERIAL_IDENTITY] = material_identity
-        material[PROP_SUBMATERIAL_JSON] = json.dumps(submaterial.raw, sort_keys=True)
-        material[PROP_SURFACE_SHADER_MODE] = surface_mode
-        material[PROP_HAS_POM] = bool(
-            submaterial.decoded_feature_flags.has_parallax_occlusion_mapping
-        )
-
-    def _palette_scope(self, palette: PaletteRecord | None = None) -> str:
-        """Return a stable per-``palette.id`` scope UUID for this package.
-
-        Each distinct ``palette_id`` within a package gets its own UUID,
-        persisted on the package root as a JSON map under
-        ``PROP_PALETTE_SCOPE_MAP``. This is what lets the importer emit
-        one ``StarBreaker Palette`` node group per palette scope (for
-        example one for the exterior `palette/rsi_aurora_mk2` and one
-        for the interior `palette/rsi_interior_default`).
-
-        ``palette=None`` falls back to the legacy per-package scope
-        stored under ``PROP_PALETTE_SCOPE``; callers that operate
-        without a palette (glass, nodraw, etc.) keep working
-        unchanged.
-        """
-        package_root = self.package_root
-        if package_root is None:
-            return _safe_identifier(self.package.package_name)
-
-        palette_id = palette.id if palette is not None else None
-        if palette_id:
-            scope_map_json = _string_prop(package_root, PROP_PALETTE_SCOPE_MAP) or "{}"
-            try:
-                scope_map: dict[str, str] = json.loads(scope_map_json)
-                if not isinstance(scope_map, dict):
-                    scope_map = {}
-            except (ValueError, TypeError):
-                scope_map = {}
-            scope = scope_map.get(palette_id)
-            if not scope:
-                scope = uuid.uuid4().hex
-                scope_map[palette_id] = scope
-                package_root[PROP_PALETTE_SCOPE_MAP] = json.dumps(scope_map, sort_keys=True)
-            return scope
-
-        # Fallback: single legacy scope for palette-less materials.
-        palette_scope = _string_prop(package_root, PROP_PALETTE_SCOPE)
-        if palette_scope:
-            return palette_scope
-        palette_scope = uuid.uuid4().hex
-        package_root[PROP_PALETTE_SCOPE] = palette_scope
-        return palette_scope
 
     def _template_contract(self) -> TemplateContract:
         if self.bundled_template_contract is None:
@@ -812,11 +714,13 @@ class BuildersMixin:
             self._patch_glass_template_lightpath(group)
         if group is not None and group_contract.name == "SB_MeshDecal_v1":
             self._patch_mesh_decal_template_emission(group)
+        if group is not None:
+            patch_template_normal_maps(group)
         return group
 
     def _patch_glass_template_lightpath(self, group: bpy.types.ShaderNodeTree) -> None:
         """Patch the bundled GlassPBR template to the live validated graph."""
-        if group.get("starbreaker_glass_lightpath_patch_version") == 4:
+        if group.get("starbreaker_glass_lightpath_patch_version") == 5:
             return
         ddna_group = self._ensure_runtime_ddna_roughness_group()
         nodes = group.nodes
@@ -903,7 +807,10 @@ class BuildersMixin:
 
         links.new(tint_color_socket, mix_legacy.inputs[1])
         links.new(palette_glass_socket, mix_legacy.inputs[2])
-        links.new(normal_socket, normal_map.inputs["Color"])
+        links.new(
+            game_normal_color(nodes, links, normal_socket, location=(normal_map.location[0] - 60, normal_map.location[1])),
+            normal_map.inputs["Color"],
+        )
         links.new(_output_socket(mix_legacy, "Color") or mix_legacy.outputs[0], hue_saturation.inputs["Color"])
         links.new(_output_socket(map_range, "Result") or map_range.outputs[0], _input_socket(principled, "Roughness"))
         links.new(shader_output_socket, shader_input)
@@ -914,7 +821,7 @@ class BuildersMixin:
         links.new(_output_socket(hue_saturation, "Color") or hue_saturation.outputs[0], _input_socket(principled, "Base Color"))
         links.new(_output_socket(normal_map, "Normal") or normal_map.outputs[0], _input_socket(principled, "Normal"))
         group["starbreaker_glass_lightpath_patched"] = 1
-        group["starbreaker_glass_lightpath_patch_version"] = 4
+        group["starbreaker_glass_lightpath_patch_version"] = 5
 
     @staticmethod
     def _patch_mesh_decal_template_emission(group: bpy.types.ShaderNodeTree) -> None:
@@ -1125,6 +1032,7 @@ class BuildersMixin:
 
         group["starbreaker_mesh_decal_emission_patch_version"] = 7
 
+    @legacy_builder
     def _build_contract_group_material(
         self,
         material: bpy.types.Material,
@@ -1406,6 +1314,7 @@ class BuildersMixin:
         self._configure_material(material, blend_method=plan.blend_method, shadow_method=plan.shadow_method)
         return True
 
+    @legacy_builder
     def _build_control_only_mesh_decal_pom_material(
         self,
         material: bpy.types.Material,
@@ -1536,6 +1445,7 @@ class BuildersMixin:
         self._configure_material(material, blend_method=blend_method, shadow_method=shadow_method)
         return True
 
+    @legacy_builder
     def _build_hard_surface_material(
         self,
         material: bpy.types.Material,
@@ -1915,6 +1825,7 @@ class BuildersMixin:
         self._wire_surface_shader_to_output(nodes, links, surface_shader, output, plan, submaterial)
         self._configure_material(material, blend_method=plan.blend_method, shadow_method=plan.shadow_method)
 
+    @legacy_builder
     def _build_illum_material(
         self,
         material: bpy.types.Material,
@@ -2164,22 +2075,8 @@ class BuildersMixin:
                     )
 
 
-    def _build_nodraw_material(self, material: bpy.types.Material) -> None:
-        nodes = material.node_tree.nodes
-        links = material.node_tree.links
-        nodes.clear()
-        output = nodes.new("ShaderNodeOutputMaterial")
-        output.location = (250, 0)
-        shader_group = nodes.new("ShaderNodeGroup")
-        shader_group.node_tree = self._ensure_runtime_nodraw_group()
-        _refresh_group_node_sockets(shader_group)
-        shader_group.location = (0, 0)
-        shader_group.label = "StarBreaker NoDraw"
-        surface = _output_socket(shader_group, "Shader")
-        if surface is not None:
-            links.new(surface, output.inputs[0])
-        self._configure_material(material, blend_method="CLIP", shadow_method="NONE")
 
+    @legacy_builder
     def _build_screen_material(
         self,
         material: bpy.types.Material,
@@ -2240,6 +2137,7 @@ class BuildersMixin:
         self._wire_surface_shader_to_output(nodes, links, surface, output, plan, submaterial)
         self._configure_material(material, blend_method=plan.blend_method, shadow_method=plan.shadow_method)
 
+    @legacy_builder
     def _build_effect_material(
         self,
         material: bpy.types.Material,
@@ -2271,6 +2169,7 @@ class BuildersMixin:
         self._wire_surface_shader_to_output(nodes, links, surface, output, plan, submaterial)
         self._configure_material(material, blend_method=plan.blend_method, shadow_method=plan.shadow_method)
 
+    @legacy_builder
     def _build_layered_wear_principled_material(
         self,
         material: bpy.types.Material,
@@ -2562,6 +2461,9 @@ class BuildersMixin:
             material, blend_method=plan.blend_method, shadow_method=plan.shadow_method
         )
 
+    @legacy_builder
+    # TODO(WOR-1049, Radagast): prove the retained fallback constants from
+    # source or retire this route. See docs/retirement/retained-input-provenance.json.
     def _build_principled_material(
         self,
         material: bpy.types.Material,
@@ -2629,7 +2531,8 @@ class BuildersMixin:
         if normal_node is not None:
             normal_map = nodes.new("ShaderNodeNormalMap")
             normal_map.location = (240, -220)
-            links.new(normal_node.outputs[0], _input_socket(normal_map, "Color"))
+            normal_color = game_normal_color(nodes, links, normal_node.outputs[0], location=(180, -220))
+            links.new(normal_color, _input_socket(normal_map, "Color"))
             if bump_node is not None:
                 links.new(_output_socket(normal_map, "Normal"), _input_socket(bump_node, "Normal"))
             elif normal_input is not None:
@@ -2674,6 +2577,7 @@ class BuildersMixin:
 
         self._configure_material(material, blend_method=plan.blend_method, shadow_method=plan.shadow_method)
 
+    @legacy_builder
     def _build_glass_material(
         self,
         material: bpy.types.Material,
@@ -3097,6 +3001,7 @@ class BuildersMixin:
 
     @staticmethod
     def _set_decal_host_variant_identity(material: bpy.types.Material, *parts: object) -> None:
+        """Hash semantic base/host keys, never Blender's mutable display names."""
         if material is None or not hasattr(material, "__setitem__"):
             return
         encoded = ":".join(str(part) for part in parts if part is not None)
@@ -3106,10 +3011,22 @@ class BuildersMixin:
     def _decal_host_material_key(cls, material: bpy.types.Material) -> str:
         identity = material.get(PROP_MATERIAL_IDENTITY) if hasattr(material, "get") else None
         if isinstance(identity, str) and identity:
-            source = identity
+            # The identity does not change when Refresh Materials builds the material from
+            # the other source or another translated variant: the key must.
+            source = f"{identity}:{material.get(PROP_MATERIAL_SOURCE) or MATERIAL_BUILT_HAND_PORT}"
+            variant = material.get(PROP_TRANSLATED_VARIANT)
+            if variant:
+                source = f"{source}:{variant}"
         else:
             source = f"{getattr(material, 'name', 'material')}:{cls._id_pointer(material)}"
         return uuid.uuid5(uuid.NAMESPACE_URL, source).hex[:8]
+
+    @staticmethod
+    def _translated_host_color_input(group_name: str) -> str | None:
+        """The input of an ``SB To Principled`` group that is the host colour of a decal:
+        ``Albedo``. Glass has none, as the hand port's glass (its group ``SB_GlassPBR_v1``
+        has no host colour here)."""
+        return None if group_name == to_principled_name("glass") else "Albedo"
 
     @staticmethod
     def _host_material_color_socket(material: bpy.types.Material | None) -> Any:
@@ -3130,6 +3047,9 @@ class BuildersMixin:
                 target = node.inputs.get("Primary Color")
             elif tree.name.startswith("StarBreaker Runtime Glass"):
                 target = node.inputs.get("Base Color")
+            elif tree.name.startswith(TO_PRINCIPLED_PREFIX):
+                name = BuildersMixin._translated_host_color_input(tree.name)
+                target = node.inputs.get(name) if name else None
             else:
                 target = None
             source = BuildersMixin._socket_link_source(target)
@@ -3384,6 +3304,9 @@ class BuildersMixin:
                 target = node.inputs.get("Primary Color")
             elif tree.name.startswith("StarBreaker Runtime Glass"):
                 target = node.inputs.get("Base Color")
+            elif tree.name.startswith(TO_PRINCIPLED_PREFIX):
+                name = BuildersMixin._translated_host_color_input(tree.name)
+                target = node.inputs.get(name) if name else None
             else:
                 target = None
             if target is not None:
@@ -4045,13 +3968,13 @@ class BuildersMixin:
         clone_name = f"{self._decal_host_variant_base_name(material)}__host_rgb_{rgb_key}"
         clone = bpy.data.materials.get(clone_name)
         if clone is not None and clone.get("starbreaker_decal_host_rgb_key") == rgb_key:
-            self._set_decal_host_variant_identity(clone, clone_name, rgb_key, "illum_pom_rgb")
+            self._set_decal_host_variant_identity(clone, self._decal_host_material_key(base_material), rgb_key, "illum_pom_rgb")
             return clone
         if clone is None:
             clone = base_material.copy()
             clone.name = clone_name
         clone["starbreaker_decal_host_rgb_key"] = rgb_key
-        self._set_decal_host_variant_identity(clone, clone_name, rgb_key, "illum_pom_rgb")
+        self._set_decal_host_variant_identity(clone, self._decal_host_material_key(base_material), rgb_key, "illum_pom_rgb")
 
         for node in clone.node_tree.nodes:
             if node.bl_idname != "ShaderNodeGroup":
@@ -4095,7 +4018,7 @@ class BuildersMixin:
             and clone.get("starbreaker_decal_host_rgb_key") == rgb_key
             and clone.get("starbreaker_decal_host_composite_mode") == composite_mode
         ):
-            self._set_decal_host_variant_identity(clone, clone_name, rgb_key, composite_mode)
+            self._set_decal_host_variant_identity(clone, self._decal_host_material_key(base_material), rgb_key, composite_mode)
             return clone
         if clone is not None and clone.get("starbreaker_decal_host_composite_mode") != composite_mode:
             if getattr(clone, "users", 0) == 0:
@@ -4109,7 +4032,7 @@ class BuildersMixin:
         clone["starbreaker_decal_host_rgb_key"] = rgb_key
         clone["starbreaker_decal_host_composite"] = True
         clone["starbreaker_decal_host_composite_mode"] = composite_mode
-        self._set_decal_host_variant_identity(clone, clone_name, rgb_key, composite_mode)
+        self._set_decal_host_variant_identity(clone, self._decal_host_material_key(base_material), rgb_key, composite_mode)
 
         nodes = clone.node_tree.nodes
         links = clone.node_tree.links
@@ -4193,9 +4116,14 @@ class BuildersMixin:
         base_key = self._decal_host_material_key(base_material)
         clone_name = f"{self._decal_host_variant_base_name(material)}__host_{channel}"
         control_only_pom = self._mesh_decal_pom_is_control_only(base_material)
-        variant_mode = "control_only_pom_host_tinted_v8" if control_only_pom else ""
+        # The relief inputs below belong to the hand-port decal group. A translated tree
+        # never has them, so they cannot tell whether its variant is current.
+        hand_port_pom = control_only_pom and base_material.get(PROP_MATERIAL_SOURCE) != MATERIAL_BUILT_TRANSLATED
+        variant_mode = ""
+        if control_only_pom:
+            variant_mode = "control_only_pom_host_tinted_v8" if hand_port_pom else "translated_relief_pom_host_tint_v1"
         needs_decal_source = (
-            control_only_pom
+            hand_port_pom
             and self._mesh_decal_pom_material_requires_decal_source_texture(base_material)
         )
         clone = bpy.data.materials.get(clone_name)
@@ -4211,10 +4139,12 @@ class BuildersMixin:
                         not needs_decal_source
                         or self._mesh_decal_group_input_is_linked(clone, "TexSlot1_DecalSource")
                     )
-                    and self._mesh_decal_pom_required_texture_inputs_are_linked(clone)
+                    and (not hand_port_pom or self._mesh_decal_pom_required_texture_inputs_are_linked(clone))
                 )
             )
         ):
+            self._set_decal_host_variant_identity(clone, base_key, channel, variant_mode)
+            self._report_missing_palette_finish(clone, palette)
             return clone
         if (
             clone is not None
@@ -4252,8 +4182,23 @@ class BuildersMixin:
         clone["starbreaker_decal_host_base_key"] = base_key
         if control_only_pom:
             clone["starbreaker_mesh_decal_variant_mode"] = variant_mode
-        self._set_decal_host_variant_identity(clone, clone_name, base_key, channel, variant_mode)
+        self._set_decal_host_variant_identity(clone, base_key, channel, variant_mode)
+        self._wire_mesh_decal_host_variant(clone, channel, palette, output_name, control_only_pom)
+        # The clone is made after the report on its base material, and it reads the
+        # palette finish through links of its own (host specular tint, host roughness).
+        self._report_missing_palette_finish(clone, palette)
+        return clone
 
+    def _wire_mesh_decal_host_variant(
+        self,
+        clone: bpy.types.Material,
+        channel: str,
+        palette: PaletteRecord,
+        output_name: str,
+        control_only_pom: bool,
+    ) -> None:
+        """Link the host inputs of the decal group in ``clone`` to the palette
+        outputs of ``channel``: tint, specular tint, and roughness (1 - gloss)."""
         nodes = clone.node_tree.nodes
         links = clone.node_tree.links
         decal_group_node = next(
@@ -4266,13 +4211,16 @@ class BuildersMixin:
             ),
             None,
         )
-        if decal_group_node is None:
-            return clone
-        if control_only_pom:
-            self._configure_control_only_mesh_decal_host_variant(decal_group_node)
-        host_tint = decal_group_node.inputs.get("Host Tint")
-        if host_tint is None:
-            return clone
+        translated_pom = control_only_pom and clone.get(PROP_MATERIAL_SOURCE) == MATERIAL_BUILT_TRANSLATED
+        if decal_group_node is None and not translated_pom:
+            return
+        host_tint = None
+        if decal_group_node is not None:
+            if control_only_pom:
+                self._configure_control_only_mesh_decal_host_variant(decal_group_node)
+            host_tint = decal_group_node.inputs.get("Host Tint")
+            if host_tint is None:
+                return
         palette_group_node = next(
             (
                 n
@@ -4293,7 +4241,17 @@ class BuildersMixin:
             except Exception:
                 palette_group_node = None
         if palette_group_node is None:
-            return clone
+            return
+        if host_tint is None:
+            # A translated relief-only POM: the same host colour as the hand port's
+            # Host Tint below, on the translated albedo.
+            if self._palette_channel_is_black(palette, channel):
+                self._tint_translated_relief_pom(clone, (1.0, 1.0, 1.0))
+            else:
+                new_source = _output_socket(palette_group_node, output_name)
+                if new_source is not None:
+                    self._tint_translated_relief_pom(clone, new_source)
+            return
         # Drop any existing link into Host Tint, then rewire.
         for link in list(host_tint.links):
             links.remove(link)
@@ -4303,7 +4261,7 @@ class BuildersMixin:
         else:
             new_source = _output_socket(palette_group_node, output_name)
             if new_source is None:
-                return clone
+                return
             links.new(new_source, host_tint)
 
         # Option E2-Lite metallic+roughness: also rewire Host Specular
@@ -4341,7 +4299,6 @@ class BuildersMixin:
                     links.remove(link)
                 links.new(gloss_source, inv.inputs[1])
                 links.new(inv.outputs[0], rough_input)
-        return clone
 
     def _ensure_mesh_decal_host_material_variant(
         self,
@@ -4386,11 +4343,14 @@ class BuildersMixin:
                 or (
                     not use_host_overlay
                     and self._control_only_pom_host_color_is_linked(clone)
-                    and self._mesh_decal_pom_required_texture_inputs_are_linked(clone)
+                    and (
+                        base_material.get(PROP_MATERIAL_SOURCE) == MATERIAL_BUILT_TRANSLATED
+                        or self._mesh_decal_pom_required_texture_inputs_are_linked(clone)
+                    )
                 )
             )
         ):
-            self._set_decal_host_variant_identity(clone, clone_name, base_key, host_key, variant_mode)
+            self._set_decal_host_variant_identity(clone, base_key, host_key, variant_mode)
             return clone
         if clone is not None:
             try:
@@ -4411,7 +4371,7 @@ class BuildersMixin:
         clone["starbreaker_decal_host_base_key"] = base_key
         clone["starbreaker_decal_host_material_name"] = getattr(host_material, "name", "")
         clone["starbreaker_mesh_decal_variant_mode"] = variant_mode
-        self._set_decal_host_variant_identity(clone, clone_name, base_key, host_key, variant_mode)
+        self._set_decal_host_variant_identity(clone, base_key, host_key, variant_mode)
         if use_host_overlay:
             clone["starbreaker_control_only_pom_overlay_mode"] = "host_material"
 
@@ -4432,6 +4392,11 @@ class BuildersMixin:
             None,
         )
         if decal_group_node is None:
+            if clone.get(PROP_MATERIAL_SOURCE) != MATERIAL_BUILT_TRANSLATED:
+                return clone
+            copied_color = self._copy_host_material_color_source_into_tree(nodes, clone.node_tree, host_material)
+            if copied_color is not None:
+                self._tint_translated_relief_pom(clone, copied_color)
             return clone
         self._configure_control_only_mesh_decal_host_variant(decal_group_node)
         host_tint = decal_group_node.inputs.get("Host Tint")
@@ -4489,7 +4454,12 @@ class BuildersMixin:
             settings = getattr(getattr(tex, "image", None), "colorspace_settings", None)
             if settings is not None:
                 try:
-                    settings.name = "sRGB" if is_color else "Non-Color"
+                    if is_color:
+                        # The colour space that the exporter wrote in the file.
+                        path = bpy.path.abspath(tex.image.filepath, library=tex.image.library)
+                        settings.name = color_space_for_color_image(path)
+                    else:
+                        settings.name = "Non-Color"
                 except Exception:
                     pass
             return tex
@@ -4663,6 +4633,12 @@ class BuildersMixin:
 
     @classmethod
     def _control_only_pom_host_color_is_linked(cls, material: bpy.types.Material) -> bool:
+        if material.get(PROP_MATERIAL_SOURCE) == MATERIAL_BUILT_TRANSLATED:
+            tree = material.node_tree
+            tint = tree.nodes.get(cls.TRANSLATED_RELIEF_POM_TINT)
+            if tint is None or not tint.inputs[2].links:
+                return False
+            return any(link.from_socket == tint.outputs[0] for link in tree.links)
         relief_group = cls._control_only_pom_relief_group_node(material)
         if relief_group is not None:
             base_color = relief_group.inputs.get("Base Color")
@@ -4790,6 +4766,61 @@ class BuildersMixin:
             socket = decal_group_node.inputs.get(name)
             if socket is not None and hasattr(socket, "default_value"):
                 socket.default_value = 1.0
+
+    #: The node that tints the albedo of a translated relief-only POM decal.
+    TRANSLATED_RELIEF_POM_TINT = "SB_ReliefPOMHostTint"
+
+    @staticmethod
+    def _tint_translated_relief_pom(clone: bpy.types.Material, host_color: Any) -> bool:
+        """Multiply the albedo of a translated relief-only MeshDecal POM by the host colour.
+
+        Add-on rule, not in the shader (WOR-854): the game's decal writes its own
+        diffuse (light grey) into the colour target. The hand port tints that diffuse
+        with the colour of the host (its ``Host Tint``), and the translated decal does
+        the same. ``host_color`` is a socket or an RGB tuple. The node is reused, so a
+        second call only changes the host colour. False if ``clone`` is not translated.
+        """
+
+        if clone is None or clone.get(PROP_MATERIAL_SOURCE) != MATERIAL_BUILT_TRANSLATED:
+            return False
+        node_tree = getattr(clone, "node_tree", None)
+        if node_tree is None:
+            return False
+        nodes, links = node_tree.nodes, node_tree.links
+        surface = next(
+            (
+                n
+                for n in nodes
+                if n.bl_idname == "ShaderNodeGroup"
+                and getattr(n, "node_tree", None) is not None
+                and n.node_tree.name.startswith(TO_PRINCIPLED_PREFIX)
+            ),
+            None,
+        )
+        name = BuildersMixin._translated_host_color_input(surface.node_tree.name) if surface is not None else None
+        albedo = surface.inputs.get(name) if name else None
+        if albedo is None:
+            return False
+        tint = nodes.get(BuildersMixin.TRANSLATED_RELIEF_POM_TINT)
+        if tint is None:
+            source = BuildersMixin._socket_link_source(albedo)
+            if source is None:
+                return False
+            tint = nodes.new("ShaderNodeMixRGB")
+            tint.name = BuildersMixin.TRANSLATED_RELIEF_POM_TINT
+            tint.label = "Host tint (add-on rule, WOR-854)"
+            tint.blend_type = "MULTIPLY"
+            tint.inputs[0].default_value = 1.0
+            tint.location = (surface.location.x - 220.0, surface.location.y + 260.0)
+            links.new(source, tint.inputs[1])
+            links.new(tint.outputs[0], albedo)
+        for link in list(tint.inputs[2].links):
+            links.remove(link)
+        if isinstance(host_color, tuple):
+            tint.inputs[2].default_value = (*host_color[:3], 1.0)
+        else:
+            links.new(host_color, tint.inputs[2])
+        return True
 
     @staticmethod
     def _mesh_decal_group_input_is_linked(material: bpy.types.Material, input_name: str) -> bool:
@@ -5073,14 +5104,19 @@ class BuildersMixin:
         base_material = self._decal_host_variant_base_material(material)
         clone_name = f"{self._decal_host_variant_base_name(material)}__host_rgb_{rgb_key}"
         clone = bpy.data.materials.get(clone_name)
+        relief_pom = self._mesh_decal_pom_is_control_only(base_material)
         if clone is not None and clone.get("starbreaker_decal_host_rgb_key") == rgb_key:
-            self._set_decal_host_variant_identity(clone, clone_name, rgb_key, "mesh_rgb")
+            self._set_decal_host_variant_identity(clone, self._decal_host_material_key(base_material), rgb_key, "mesh_rgb")
+            if relief_pom:
+                self._tint_translated_relief_pom(clone, tuple(rgb))
             return clone
         if clone is None:
             clone = base_material.copy()
             clone.name = clone_name
         clone["starbreaker_decal_host_rgb_key"] = rgb_key
-        self._set_decal_host_variant_identity(clone, clone_name, rgb_key, "mesh_rgb")
+        self._set_decal_host_variant_identity(clone, self._decal_host_material_key(base_material), rgb_key, "mesh_rgb")
+        if relief_pom and self._tint_translated_relief_pom(clone, tuple(rgb)):
+            return clone
         nodes = clone.node_tree.nodes
         links = clone.node_tree.links
         decal_group_node = next(

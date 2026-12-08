@@ -117,12 +117,26 @@ def _batch_remove(ids: list) -> int:
     return len(ids)
 
 
+#: Name prefix and marker of the groups that ``importer/graph_emit.py`` and
+#: ``importer/to_principled.py`` make (``GROUP_PREFIX``, ``PROP_EMITTER_VERSION``).
+_TRANSLATED_GROUP_PREFIX = "SB "
+_TRANSLATED_GROUP_PROP = "starbreaker_graph_emitter_version"
+
+
+def _is_runtime_group(group) -> bool:
+    name = group.name
+    if any(name.startswith(prefix) for prefix in _RUNTIME_GROUP_PREFIXES):
+        return True
+    # A translated-shader group (`SB <Family> <key>`, `SB To Principled <type>`) has
+    # no fixed name prefix: the family comes from the game. The emitter marks each one.
+    return name.startswith(_TRANSLATED_GROUP_PREFIX) and group.get(_TRANSLATED_GROUP_PROP) is not None
+
+
 def _purge_orphaned_runtime_groups() -> int:
     return _batch_remove([
         group
         for group in bpy.data.node_groups
-        if group.users == 0
-        and any(group.name.startswith(prefix) for prefix in _RUNTIME_GROUP_PREFIXES)
+        if group.users == 0 and _is_runtime_group(group)
     ])
 
 

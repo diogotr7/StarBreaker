@@ -35,6 +35,7 @@ from typing import Any
 
 import bpy
 
+from ..image_encoding import COLOR_SPACE_SRGB, color_space_for_color_image
 from ...manifest import (
     MaterialSidecar,
     PaletteRecord,
@@ -51,10 +52,13 @@ from ...templates import (
 from ..constants import (
     NON_COLOR_INPUT_KEYWORDS,
     PROP_ASSEMBLY_KIND,
+    PROP_IMAGE_PACKED_ALPHA,
+    PROP_IMAGE_STORED_VALUES,
     PROP_IMPORTED_SLOT_MAP,
     PROP_IMPORTED_SLOT_NAMES,
     PROP_MATERIAL_IDENTITY,
     PROP_TEMPLATE_KEY,
+    STORED_VALUES_IMAGE_SUFFIX,
 )
 from ..node_utils import _input_socket, _output_socket, _refresh_group_node_sockets
 from ..record_utils import (
@@ -71,6 +75,7 @@ from ..record_utils import (
     _submaterial_texture_reference,
     _suppresses_virtual_tint_palette_stencil_input,
 )
+from .game_normal import GAME_NORMAL_PATCH_PROP, GAME_NORMAL_PATCH_VERSION
 from .types import MATERIAL_NODE_LAYOUT, LayerSurfaceSockets
 from .utils import (
     _contract_input_uses_color,
@@ -228,7 +233,7 @@ class MaterialsMixin:
                 identity_cache[identity_key] = cache_key
         cached = self.material_cache.get(cache_key)
         if cached is not None:
-            if _material_datablock_is_valid(cached):
+            if _material_datablock_is_valid(cached) and not self._material_source_is_stale(cached, submaterial, palette):
                 return cached
             self.material_cache.pop(cache_key, None)
             self.material_identity_index.pop(cache_key, None)
@@ -280,6 +285,8 @@ class MaterialsMixin:
                 isinstance(existing_identity, str)
                 and existing_identity == cache_key
                 and existing_template_key == expected_template_key
+                and not self._material_source_is_stale(reusable, submaterial, palette)
+                and not self._character_images_need_alpha_refresh(reusable, submaterial)
             ):
                 self.material_cache[cache_key] = reusable
                 self.material_identity_index[cache_key] = reusable
@@ -402,6 +409,8 @@ class MaterialsMixin:
             if group_tree is None or group_tree.name != "SB_MeshDecal_v1":
                 continue
             if group_tree.get("starbreaker_mesh_decal_emission_patch_version") != 7:
+                return True
+            if group_tree.get(GAME_NORMAL_PATCH_PROP) != GAME_NORMAL_PATCH_VERSION:
                 return True
             for input_name in required_texture_inputs:
                 texture_socket = _input_socket(node, input_name)
@@ -883,28 +892,6 @@ class MaterialsMixin:
         links.new(socket_a, add.inputs[0])
         links.new(socket_b, add.inputs[1])
         return add.outputs[0]
-
-
-
-    def _normal_from_color_socket(
-        self,
-        nodes: bpy.types.Nodes,
-        links: bpy.types.NodeLinks,
-        color_socket: Any,
-        *,
-        x: int,
-        y: int,
-        strength: float,
-    ) -> Any:
-        if color_socket is None:
-            return None
-        normal_map = nodes.new("ShaderNodeNormalMap")
-        normal_map.location = (x, y)
-        strength_input = _input_socket(normal_map, "Strength")
-        if strength_input is not None:
-            strength_input.default_value = strength
-        links.new(color_socket, _input_socket(normal_map, "Color"))
-        return _output_socket(normal_map, "Normal")
 
 
 
@@ -1463,12 +1450,20 @@ class MaterialsMixin:
         if resolved is None or not resolved.is_file():
             return None
         resolved_str = str(resolved)
+        if alpha_mode == "CHANNEL_PACKED":
+            # Character data images must not change a decal's shared PREMUL image.
+            node = nodes.new("ShaderNodeTexImage")
+            node.location = (x, y)
+            node.image = self._load_image_for_color_space(resolved_str, is_color=is_color, channel_packed=True)
+            return node
         if not self._package_uses_fps_weapon_pom_material_logic():
             for existing in nodes:
                 if existing.bl_idname != "ShaderNodeTexImage":
                     continue
                 image = getattr(existing, "image", None)
                 if image is None:
+                    continue
+                if self._image_has_packed_alpha(image) or self._image_has_stored_values(image):
                     continue
                 if bpy.path.abspath(image.filepath, library=image.library) != resolved_str:
                     continue
@@ -1477,6 +1472,7 @@ class MaterialsMixin:
                     return existing
                 color_space = getattr(getattr(image, "colorspace_settings", None), "name", "")
                 if is_color and color_space != "Non-Color":
+                    self._apply_color_image_space(image, resolved_str)
                     existing.location = (x, y)
                     return existing
                 if not is_color and color_space == "Non-Color":
@@ -1484,7 +1480,7 @@ class MaterialsMixin:
                     return existing
             node = nodes.new("ShaderNodeTexImage")
             node.location = (x, y)
-            node.image = bpy.data.images.load(resolved_str, check_existing=True)
+            node.image = self._load_shared_image(resolved_str, is_color=is_color)
             self._refresh_image_source(node.image, resolved_str)
             if not is_color and node.image is not None and hasattr(node.image, "colorspace_settings"):
                 node.image.colorspace_settings.name = "Non-Color"
@@ -1495,6 +1491,8 @@ class MaterialsMixin:
                 continue
             image = getattr(existing, "image", None)
             if image is None:
+                continue
+            if self._image_has_packed_alpha(image) or self._image_has_stored_values(image):
                 continue
             if bpy.path.abspath(image.filepath, library=image.library) != resolved_str:
                 continue
@@ -1550,13 +1548,33 @@ class MaterialsMixin:
             pass
 
 
+    @staticmethod
+    def _image_has_stored_values(image: Any) -> bool:
+        getter = getattr(image, "get", None)
+        return bool(getter(PROP_IMAGE_STORED_VALUES, False)) if callable(getter) else False
+
     @classmethod
-    def _load_image_for_color_space(cls, resolved_path: str, *, is_color: bool) -> Any:
+    def _load_image_for_color_space(
+        cls, resolved_path: str, *, is_color: bool, stored_values: bool = False, channel_packed: bool = False
+    ) -> Any:
+        """The image datablock of a file, for one colour space.
+
+        ``stored_values``: the image of the translated shaders (``importer/translated.py``),
+        with the alpha mode ``CHANNEL_PACKED``. The hand-made builders set other alpha
+        modes on their images, so the two kinds never share a datablock.
+        ``channel_packed`` keeps character alpha independent too, while retaining
+        the colour encoding marked in the exported image."""
         for image in getattr(bpy.data, "images", []) or []:
             if cls._image_file_path(image) != resolved_path:
                 continue
+            if cls._image_has_stored_values(image) != stored_values:
+                continue
+            if cls._image_has_packed_alpha(image) != channel_packed:
+                continue
             if cls._image_matches_color_space(image, is_color=is_color):
                 cls._refresh_image_source(image, resolved_path)
+                if is_color and not stored_values:
+                    cls._apply_color_image_space(image, resolved_path)
                 return image
 
         image = bpy.data.images.load(resolved_path, check_existing=False)
@@ -1564,14 +1582,71 @@ class MaterialsMixin:
         color_settings = getattr(image, "colorspace_settings", None)
         if color_settings is not None:
             try:
-                color_settings.name = "sRGB" if is_color else "Non-Color"
+                # A translated material: `is_color` is the `srgb` encoding of its graph input.
+                color_space = COLOR_SPACE_SRGB if stored_values else color_space_for_color_image(resolved_path)
+                color_settings.name = color_space if is_color else "Non-Color"
             except Exception:
                 if not is_color:
                     try:
                         color_settings.name = "Non-Color"
                     except Exception:
                         pass
+        if stored_values:
+            image[PROP_IMAGE_STORED_VALUES] = True
+            image.name = f"{image.name}{STORED_VALUES_IMAGE_SUFFIX}"
+            image.alpha_mode = "CHANNEL_PACKED"
+        if channel_packed:
+            image[PROP_IMAGE_PACKED_ALPHA] = True
+            image.name = f"{image.name} [packed alpha]"
+            image.alpha_mode = "CHANNEL_PACKED"
         return image
+
+    @staticmethod
+    def _image_has_packed_alpha(image: Any) -> bool:
+        getter = getattr(image, "get", None)
+        return bool(getter(PROP_IMAGE_PACKED_ALPHA, False)) if callable(getter) else False
+
+    @classmethod
+    def _character_images_need_alpha_refresh(cls, material: Any, submaterial: SubmaterialRecord) -> bool:
+        """Rebuild older character trees that still mutate a shared image's alpha."""
+        if submaterial.shader_family not in {"HairPBR", "HumanSkin_V2"}:
+            return False
+        tree = getattr(material, "node_tree", None)
+        return any(
+            getattr(image, "alpha_mode", None) == "CHANNEL_PACKED"
+            and not cls._image_has_packed_alpha(image) and not cls._image_has_stored_values(image)
+            for node in getattr(tree, "nodes", ())
+            if (image := getattr(node, "image", None)) is not None
+        )
+
+    @classmethod
+    def _load_shared_image(cls, resolved_path: str, *, is_color: bool) -> Any:
+        """``bpy.data.images.load(check_existing=True)``, but never a stored-value image.
+
+        Blender gives the first image of that file, whatever its settings."""
+        image = bpy.data.images.load(resolved_path, check_existing=True)
+        if cls._image_has_stored_values(image) or cls._image_has_packed_alpha(image):
+            image = cls._load_image_for_color_space(resolved_path, is_color=is_color)
+        elif is_color:
+            cls._apply_color_image_space(image, resolved_path)
+        return image
+
+    @staticmethod
+    def _apply_color_image_space(image: Any, resolved_path: str) -> None:
+        """Give a colour image of the hand-made builders the colour space that the exporter
+        wrote in its file (``runtime/image_encoding.py``): a colour texture is stored sRGB
+        or linear. Also corrects an image that a saved scene has with the other colour space.
+
+        A ``Non-Color`` image stays: a data use shares it."""
+        settings = getattr(image, "colorspace_settings", None)
+        if settings is None or settings.name == "Non-Color":
+            return
+        wanted = color_space_for_color_image(resolved_path)
+        if settings.name != wanted:
+            try:
+                settings.name = wanted
+            except Exception:
+                pass
 
 
     @staticmethod

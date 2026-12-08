@@ -28,19 +28,28 @@ from __future__ import annotations
 from typing import Any
 
 import bpy
+from .strict_materials import legacy_builder
 
-from ..constants import SKIN_SUBSURFACE_RADIUS, SKIN_SUBSURFACE_SCALE, SKIN_TRANSMITTANCE_SCALE_GAIN
+from ..constants import (
+    SKIN_SUBSURFACE_METHOD,
+    SKIN_SUBSURFACE_RADIUS,
+    SKIN_SUBSURFACE_SCALE,
+    SKIN_SUBSURFACE_WEIGHT,
+    SKIN_TRANSMITTANCE_SCALE_GAIN,
+)
 from ..node_utils import _input_socket, _output_socket
 from ..record_utils import _submaterial_texture_reference
 from ..skin_utils import LUMINANCE, HumanSkinParams, human_skin_params, tone_constants
+from ..skin_data import (
+    PALE_MELANIN as _PALE_MELANIN,
+    DARK_MELANIN as _DARK_MELANIN,
+    BLEMISH_MIN_LUMINANCE as _BLEMISH_MIN_LUMINANCE,
+    BLEMISH_MAX_LUMINANCE as _BLEMISH_MAX_LUMINANCE,
+)
 from .node_math import NodeMath, Operand, Socket
+from .reflectance import link_reflectance
 from ...manifest import MaterialSidecar, SubmaterialRecord
 
-# CalculateSkinBlemishes melanin endpoints and luminance range.
-_PALE_MELANIN = (0.53947961, 0.15896086, 0.068478175)
-_DARK_MELANIN = (0.0043914425, 0.0030352699, 0.0018211621)
-_BLEMISH_MIN_LUMINANCE = 0.004
-_BLEMISH_MAX_LUMINANCE = 0.4
 
 class SkinMixin:
     """Builds ``HumanSkin_V2`` submaterials (see module docs)."""
@@ -51,6 +60,7 @@ class SkinMixin:
         character = getattr(root, "raw", {}).get("character") if root is not None else None
         return character if isinstance(character, dict) else None
 
+    @legacy_builder
     def _build_human_skin_material(
         self,
         material: bpy.types.Material,
@@ -79,13 +89,11 @@ class SkinMixin:
             interpolation: str = "Linear",
             extension: str = "REPEAT",
         ) -> Any:
-            node = self._image_node(nodes, path, x=-1200, y=0, is_color=color)
+            node = self._image_node(nodes, path, x=-1200, y=0, is_color=color, alpha_mode=None if color else "CHANNEL_PACKED")
             if node is None:
                 return None
             node.interpolation = interpolation
             node.extension = extension
-            if node.image is not None and not color:
-                node.image.alpha_mode = "CHANNEL_PACKED"
             links.new(vector if vector is not None else uv_node.outputs[0], node.inputs[0])
             return node
 
@@ -147,7 +155,11 @@ class SkinMixin:
         smoothness = g.math("MULTIPLY", gloss, params.smoothness_scale * 0.8)
 
         # 5. micro detail
-        enc_x, enc_y, _ = g.split(normal_enc)
+        # normal_enc is a game normal colour (image + wrinkle deltas; the
+        # conversion is affine, so it holds on the sum). Blender's channel
+        # order, as game_normal.game_normal_color: red = green, green = 1 - red.
+        enc_r, enc_g, _ = g.split(normal_enc)
+        enc_x, enc_y = enc_g, g.math("SUBTRACT", 1.0, enc_r)
         nx = g.math("SUBTRACT", g.math("MULTIPLY", enc_x, 2.0), 1.0)
         ny = g.math("SUBTRACT", g.math("MULTIPLY", enc_y, 2.0), 1.0)
         micro_path = slot_path("TexSlot6")
@@ -157,6 +169,8 @@ class SkinMixin:
             micro = tex(micro_path, color=False, vector=micro_uv)
             if micro is not None:
                 # CryEngine detail-map layout: normal X in alpha, Y in green.
+                # Added in Blender's frame unchanged; the frame of this micro
+                # detail has not been verified against the engine.
                 dx = g.math("SUBTRACT", g.math("MULTIPLY", alpha_of(micro), 2.0), 1.0)
                 dy = g.math("SUBTRACT", g.math("MULTIPLY", g.split(color_of(micro))[1], 2.0), 1.0)
                 nx = g.math("ADD", nx, g.math("MULTIPLY", dx, micro_scale))
@@ -177,9 +191,8 @@ class SkinMixin:
         else:
             links.new(albedo, base_color)
         links.new(g.math("SUBTRACT", 1.0, smoothness, clamp=True), _input_socket(principled, "Roughness"))
-        _input_socket(principled, "IOR").default_value = 1.5
         f0 = g.vec("DOT_PRODUCT", reflectance, LUMINANCE)
-        links.new(g.math("DIVIDE", f0, 0.08), _input_socket(principled, "Specular IOR Level", "Specular"))
+        link_reflectance(nodes, links, principled, f0)
 
         nz = g.math(
             "SQRT",
@@ -190,7 +203,8 @@ class SkinMixin:
         links.new(encoded, _input_socket(normal_map, "Color"))
         links.new(_output_socket(normal_map, "Normal"), _input_socket(principled, "Normal"))
 
-        _input_socket(principled, "Subsurface Weight", "Subsurface").default_value = 1.0
+        _input_socket(principled, "Subsurface Weight", "Subsurface").default_value = SKIN_SUBSURFACE_WEIGHT
+        principled.subsurface_method = SKIN_SUBSURFACE_METHOD
         radius = _input_socket(principled, "Subsurface Radius")
         if radius is not None:
             radius.default_value = SKIN_SUBSURFACE_RADIUS

@@ -71,6 +71,10 @@ if "numpy" not in sys.modules:
 
 
 from starbreaker_addon.runtime.constants import (
+    MATERIAL_BUILT_HAND_PORT,
+    MATERIAL_BUILT_TRANSLATED,
+    PROP_MATERIAL_SOURCE,
+    PROP_TRANSLATED_VARIANT,
     PROP_ASSEMBLY_KIND,
     PROP_DECAL_HOST_CHANNEL,
     PROP_DECAL_HOST_RGB,
@@ -97,6 +101,7 @@ from starbreaker_addon.runtime.importer.materials import (
     _mesh_decal_pom_payload_is_control_only as _materials_mesh_decal_pom_payload_is_control_only,
 )
 from starbreaker_addon.runtime.importer.orchestration import OrchestrationMixin
+from starbreaker_addon.runtime.importer.translated import TranslatedMixin
 from starbreaker_addon.material_contract import ContractInput, ShaderGroupContract
 from starbreaker_addon.runtime.importer.utils import (
     _canonical_material_sidecar_path,
@@ -428,6 +433,9 @@ class ImporterUnderTest(BuildersMixin):
         self.illum_decal_material_calls: list[tuple[str, str]] = []
         self.illum_host_decal_calls: list[tuple[str, str]] = []
 
+    def _report_missing_palette_finish(self, material, palette) -> None:
+        self.finish_checked = [*getattr(self, "finish_checked", []), material.name]
+
     def _mesh_decal_host_channel_for_object(self, obj):
         return self.channel
 
@@ -506,6 +514,9 @@ class MeshDecalVariantImporterUnderTest(BuildersMixin):
         nodes.append(node)
         return node
 
+    def _report_missing_palette_finish(self, material, palette) -> None:
+        self.finish_checked = [*getattr(self, "finish_checked", []), material.name]
+
 
 class HostRoutingImporterUnderTest(BuildersMixin):
     def __init__(self):
@@ -528,7 +539,7 @@ class DecalDefaultsImporterUnderTest(DecalsMixin):
         self.package = FakePackage(has_decal_texture)
 
 
-class MaterialReuseImporterUnderTest(MaterialsMixin):
+class MaterialReuseImporterUnderTest(MaterialsMixin, TranslatedMixin):
     def __init__(self, *, assembly_kind: str | None = "fps_weapon"):
         self.material_cache = {}
         self.material_identity_index = {}
@@ -621,7 +632,7 @@ class ControlOnlyPomReliefBuilderUnderTest(MaterialsMixin, BuildersMixin):
         material.shadow_method = shadow_method
 
 
-class ManagedMaterialBuildImporterUnderTest(BuildersMixin):
+class ManagedMaterialBuildImporterUnderTest(BuildersMixin, TranslatedMixin):
     def __init__(self):
         self.build_calls: list[str] = []
 
@@ -642,6 +653,9 @@ class ManagedMaterialBuildImporterUnderTest(BuildersMixin):
 
     def _build_hair_fibre_material(self, material, sidecar, submaterial, plan) -> None:
         self.build_calls.append("hair_fibre")
+
+    def _report_missing_palette_finish(self, material, palette) -> None:
+        self.finish_checked = getattr(self, "finish_checked", 0) + 1
 
     def _group_contract_for_submaterial(self, submaterial):
         return None
@@ -2068,12 +2082,15 @@ class DecalOffsetTests(unittest.TestCase):
                 glass=(0.9, 0.9, 0.95),
             )
 
-            variant = MeshDecalVariantImporterUnderTest()._ensure_mesh_decal_host_variant(
+            importer = MeshDecalVariantImporterUnderTest()
+            variant = importer._ensure_mesh_decal_host_variant(
                 pom_control,
                 "secondary",
                 palette,
             )
 
+            # The clone goes to the palette finish report (it has links of its own to the palette).
+            self.assertEqual(importer.finish_checked, [variant.name])
             variant_group = next(
                 node
                 for node in variant.node_tree.nodes
@@ -2197,6 +2214,99 @@ class DecalOffsetTests(unittest.TestCase):
             tex_source = variant_group.inputs.get("TexSlot1_DecalSource")
             self.assertEqual(len(tex_source.links), 1)
             self.assertEqual(tex_source.links[0].from_socket.node.name, "POM Diffuse")
+        finally:
+            if original_materials is None:
+                delattr(bpy.data, "materials")
+            else:
+                bpy.data.materials = original_materials
+
+    @staticmethod
+    def _control_only_pom_decal(name: str, source: str) -> FakeNodeMaterial:
+        """A control-only POM MeshDecal material with its decal source texture, built from ``source``."""
+        payload = {
+            "shader_family": "MeshDecal",
+            "decoded_feature_flags": {
+                "tokens": ["DIFFUSE_MAP", "PARALLAX_OCCLUSION_MAPPING"],
+                "has_decal": False,
+                "has_stencil_map": False,
+                "has_parallax_occlusion_mapping": True,
+            },
+            "texture_slots": [
+                {"slot": "TexSlot1", "role": "base_color", "export_path": "Data/synthetic/pom_diff.png"},
+                {"slot": "TexSlot3", "role": "normal_gloss"},
+                {"slot": "TexSlot4", "role": "height"},
+            ],
+        }
+        material = FakeNodeMaterial(
+            name,
+            starbreaker_shader_family="MeshDecal",
+            **{
+                PROP_HAS_POM: True,
+                PROP_SUBMATERIAL_JSON: json.dumps(payload),
+                PROP_MATERIAL_IDENTITY: "synthetic-identity",
+                PROP_MATERIAL_SOURCE: source,
+            },
+        )
+        if source == MATERIAL_BUILT_TRANSLATED:
+            material[PROP_TRANSLATED_VARIANT] = "synthetic-variant"
+            return material  # a translated tree has no hand-port decal group
+        group = FakeNode(
+            "ShaderNodeGroup",
+            name="Mesh Decal",
+            node_tree=FakeNodeGroupTree("SB_MeshDecal_v1"),
+            inputs=["TexSlot1_DecalSource", "Host Tint"],
+            outputs=["Shader"],
+        )
+        texture = FakeNode("ShaderNodeTexImage", name="POM Diffuse", outputs=["Color", "Alpha"])
+        material.node_tree.nodes.extend([texture, group])
+        material.node_tree.links.new(texture.outputs.get("Color"), group.inputs.get("TexSlot1_DecalSource"))
+        return material
+
+    def test_translated_control_only_mesh_decal_host_variant_is_reused(self) -> None:
+        # The hand-port relief inputs never exist in a translated tree: they must not make
+        # each refresh delete and copy the variant again.
+        import bpy
+
+        original_materials = getattr(bpy.data, "materials", None)
+        bpy.data.materials = FakeMaterialsCollection()
+        try:
+            base = self._control_only_pom_decal("synthetic:poms", MATERIAL_BUILT_TRANSLATED)
+            bpy.data.materials[base.name] = base
+            palette = types.SimpleNamespace(primary=(0.2, 0.3, 0.4), secondary=(0.5, 0.6, 0.7))
+            importer = MeshDecalVariantImporterUnderTest()
+
+            first = importer._ensure_mesh_decal_host_variant(base, "secondary", palette)
+            bpy.data.materials[first.name] = first
+            second = importer._ensure_mesh_decal_host_variant(base, "secondary", palette)
+
+            self.assertIsNot(first, base)
+            self.assertIs(second, first)
+        finally:
+            if original_materials is None:
+                delattr(bpy.data, "materials")
+            else:
+                bpy.data.materials = original_materials
+
+    def test_mesh_decal_host_variant_is_copied_again_when_the_base_changes_source(self) -> None:
+        import bpy
+
+        original_materials = getattr(bpy.data, "materials", None)
+        bpy.data.materials = FakeMaterialsCollection()
+        try:
+            hand_port = self._control_only_pom_decal("synthetic:poms", MATERIAL_BUILT_HAND_PORT)
+            bpy.data.materials[hand_port.name] = hand_port
+            palette = types.SimpleNamespace(primary=(0.2, 0.3, 0.4), secondary=(0.5, 0.6, 0.7))
+            importer = MeshDecalVariantImporterUnderTest()
+            old = importer._ensure_mesh_decal_host_variant(hand_port, "secondary", palette)
+            bpy.data.materials[old.name] = old
+
+            # Refresh Materials with the other source: same material, same identity, new tree.
+            translated = self._control_only_pom_decal("synthetic:poms", MATERIAL_BUILT_TRANSLATED)
+            bpy.data.materials[translated.name] = translated
+            new = importer._ensure_mesh_decal_host_variant(translated, "secondary", palette)
+
+            self.assertIsNot(new, old)
+            self.assertEqual(new.get(PROP_MATERIAL_SOURCE), MATERIAL_BUILT_TRANSLATED)
         finally:
             if original_materials is None:
                 delattr(bpy.data, "materials")
@@ -3928,6 +4038,7 @@ class MaterialReuseTests(unittest.TestCase):
             node_tree=FakeNodeGroupTree(
                 "SB_MeshDecal_v1",
                 starbreaker_mesh_decal_emission_patch_version=7,
+                starbreaker_game_normal_patch_version=1,
             ),
             inputs=["Emission Strength", "Use Vert Col"],
         )
@@ -3955,6 +4066,33 @@ class MaterialReuseTests(unittest.TestCase):
             node_tree=FakeNodeGroupTree(
                 "SB_MeshDecal_v1",
                 starbreaker_mesh_decal_emission_patch_version=6,
+            ),
+            inputs=["Emission Strength", "Use Vert Col"],
+        )
+        group.inputs.get("Emission Strength").default_value = 0.0
+        group.inputs.get("Use Vert Col").default_value = False
+        material.node_tree.nodes.append(group)
+
+        importer = MaterialReuseImporterUnderTest()
+
+        self.assertTrue(importer._material_needs_mesh_decal_emission_refresh(material, submaterial))
+
+    def test_mesh_decal_without_game_normal_patch_forces_refresh(self) -> None:
+        submaterial = SubmaterialRecord.from_value(
+            {
+                "shader_family": "MeshDecal",
+                "decoded_feature_flags": {
+                    "tokens": ["DIFFUSE_MAP", "PARALLAX_OCCLUSION_MAPPING"],
+                    "has_parallax_occlusion_mapping": True,
+                },
+            }
+        )
+        material = FakeNodeMaterial("bsnp_fps_behr_p6lr_mat:poms")
+        group = FakeNode(
+            "ShaderNodeGroup",
+            node_tree=FakeNodeGroupTree(
+                "SB_MeshDecal_v1",
+                starbreaker_mesh_decal_emission_patch_version=7,
             ),
             inputs=["Emission Strength", "Use Vert Col"],
         )
@@ -3994,6 +4132,7 @@ class MaterialReuseTests(unittest.TestCase):
             node_tree=FakeNodeGroupTree(
                 "SB_MeshDecal_v1",
                 starbreaker_mesh_decal_emission_patch_version=7,
+                starbreaker_game_normal_patch_version=1,
             ),
             inputs=["TexSlot1_DecalSource", "Emission Strength", "Use Vert Col"],
         )
@@ -4041,6 +4180,7 @@ class MaterialReuseTests(unittest.TestCase):
             node_tree=FakeNodeGroupTree(
                 "SB_MeshDecal_v1",
                 starbreaker_mesh_decal_emission_patch_version=7,
+                starbreaker_game_normal_patch_version=1,
             ),
             inputs=[
                 "TexSlot1_DecalSource",
@@ -4082,6 +4222,7 @@ class MaterialReuseTests(unittest.TestCase):
             node_tree=FakeNodeGroupTree(
                 "SB_MeshDecal_v1",
                 starbreaker_mesh_decal_emission_patch_version=7,
+                starbreaker_game_normal_patch_version=1,
             ),
             inputs=["TexSlot1_DecalSource", "Emission Strength", "Use Vert Col"],
         )
@@ -4130,6 +4271,7 @@ class MaterialReuseTests(unittest.TestCase):
             node_tree=FakeNodeGroupTree(
                 "SB_MeshDecal_v1",
                 starbreaker_mesh_decal_emission_patch_version=7,
+                starbreaker_game_normal_patch_version=1,
             ),
             inputs=[
                 "TexSlot1_DecalSource",
@@ -4295,6 +4437,26 @@ class MaterialReuseTests(unittest.TestCase):
         self.assertEqual(material[PROP_TEMPLATE_KEY], "nodraw")
 
 
+class TranslatedPlanTests(unittest.TestCase):
+    def test_the_managed_build_gives_the_translated_builder_its_template_plan(self) -> None:
+        from test_templates import synthetic_submaterial
+
+        class Importer(ManagedMaterialBuildImporterUnderTest):
+            def _build_translated_material(self, material, submaterial, palette, plan, ui_image_path=None) -> bool:
+                self.plans.append(plan)
+                return True
+
+        submaterial = synthetic_submaterial("HardSurface")
+        sidecar = MaterialSidecar.from_value({"source_material_path": "Data/x/a.mtl", "submaterials": []})
+        importer = Importer()
+        importer.plans = []
+
+        importer._build_managed_material(FakeMaterial("a:b"), "", sidecar, submaterial, None, "identity")
+
+        self.assertEqual(importer.plans, [template_plan_for_submaterial(submaterial)])
+        self.assertEqual(importer.build_calls, [])
+
+
 class HumanSkinDispatchTests(unittest.TestCase):
     def test_human_skin_submaterial_uses_skin_builder(self) -> None:
         from test_templates import synthetic_submaterial
@@ -4435,6 +4597,169 @@ class TestReusableMaterialIdentityCollision(unittest.TestCase):
         base = _material_identity(self.SIDECAR_PATH, self._sidecar(), self._submaterial(), None, self.PALETTE_SCOPE)
         with self._materials() as (sidecar, submaterial, existing):
             self.assertIs(self._reuse(sidecar, submaterial, base), existing)
+
+    def _reused_or_rebuilt(self, **props) -> list[str]:
+        base = _material_identity(self.SIDECAR_PATH, self._sidecar(), self._submaterial(), None, self.PALETTE_SCOPE)
+        template_key = template_plan_for_submaterial(self._submaterial()).template_key
+        with self._materials(**{PROP_MATERIAL_IDENTITY: base, PROP_TEMPLATE_KEY: template_key, **props}) as (
+            sidecar,
+            submaterial,
+            existing,
+        ):
+            importer = MaterialReuseImporterUnderTest()
+            importer._palette_scope = lambda palette=None: self.PALETTE_SCOPE
+            self.assertIs(importer.material_for_submaterial(self.SIDECAR_PATH, sidecar, submaterial, None), existing)
+            return importer.rebuild_calls
+
+    def test_reuse_keeps_a_material_of_the_selected_source(self) -> None:
+        self.assertEqual(self._reused_or_rebuilt(), [])
+
+    def test_reuse_rebuilds_a_material_of_the_other_source(self) -> None:
+        # The scene setting is `Hand port` and the material came from a graph.
+        self.assertEqual(self._reused_or_rebuilt(starbreaker_material_source="translated"), ["SCREEN_MAT"])
+
+
+class _FakeImage(dict):
+    def __init__(self, filepath: str, color_space: str = "sRGB") -> None:
+        super().__init__()
+        self.filepath = filepath
+        self.name = Path(filepath).name
+        self.library = None
+        self.alpha_mode = "STRAIGHT"
+        self.colorspace_settings = types.SimpleNamespace(name=color_space)
+
+
+class _FakeImages(list):
+    def load(self, filepath: str, check_existing: bool = False):
+        # Blender: `check_existing` gives the first image of that file, whatever its settings.
+        image = next((i for i in self if i.filepath == filepath), None) if check_existing else None
+        if image is None:
+            image = _FakeImage(filepath)
+            self.append(image)
+        return image
+
+
+class StoredValueImageTests(unittest.TestCase):
+    """A translated material reads the stored values of a texture (`CHANNEL_PACKED`).
+    The hand-made builders must not get that image, and it must not get theirs."""
+
+    PATH = "C:/exports/Data/Textures/decals_diff_TEX0.png"
+
+    def setUp(self) -> None:
+        bpy = sys.modules["bpy"]
+        original = getattr(bpy.data, "images", None)
+        self.addCleanup(setattr, bpy.data, "images", original)
+        self.images = bpy.data.images = _FakeImages()
+        self.importer = MaterialReuseImporterUnderTest()
+
+    def test_the_stored_value_image_is_not_the_image_of_the_hand_made_builders(self) -> None:
+        load = self.importer._load_image_for_color_space
+        hand = load(self.PATH, is_color=True)
+        self.importer._set_image_alpha_mode(hand, "PREMUL")  # the illum decal builder
+        stored = load(self.PATH, is_color=True, stored_values=True)
+        self.assertIsNot(stored, hand)
+        self.assertEqual((hand.alpha_mode, stored.alpha_mode), ("PREMUL", "CHANNEL_PACKED"))
+        self.assertIs(load(self.PATH, is_color=True, stored_values=True), stored)
+        self.assertIs(load(self.PATH, is_color=True), hand)
+        self.assertEqual(len(self.images), 2)
+
+    def test_packed_alpha_character_images_do_not_change_other_consumers(self) -> None:
+        load = self.importer._load_image_for_color_space
+        hand = load(self.PATH, is_color=True)
+        hand.alpha_mode = "PREMUL"
+        packed = load(self.PATH, is_color=True, channel_packed=True)
+        stored = load(self.PATH, is_color=True, stored_values=True)
+        self.assertIsNot(packed, hand)
+        self.assertIsNot(packed, stored)
+        self.assertEqual((hand.alpha_mode, packed.alpha_mode), ("PREMUL", "CHANNEL_PACKED"))
+        self.assertIs(load(self.PATH, is_color=True, channel_packed=True), packed)
+        self.images.remove(hand)
+        shared = self.importer._load_shared_image(self.PATH, is_color=True)
+        self.assertIsNot(shared, packed)
+        self.assertIsNot(shared, stored)
+        self.assertEqual(shared.alpha_mode, "STRAIGHT")
+
+    def test_an_older_character_tree_with_shared_packed_alpha_needs_a_rebuild(self) -> None:
+        image = self.images.load(self.PATH)
+        image.alpha_mode = "CHANNEL_PACKED"
+        material = types.SimpleNamespace(node_tree=types.SimpleNamespace(nodes=[types.SimpleNamespace(image=image)]))
+        skin = types.SimpleNamespace(shader_family="HumanSkin_V2")
+        check = self.importer._character_images_need_alpha_refresh
+        self.assertTrue(check(material, skin))
+        packed = self.importer._load_image_for_color_space(self.PATH, is_color=True, channel_packed=True)
+        material.node_tree.nodes[0].image = packed
+        self.assertFalse(check(material, skin))
+        material.node_tree.nodes[0].image = self.importer._load_image_for_color_space(self.PATH, is_color=True, stored_values=True)
+        self.assertFalse(check(material, skin))
+
+    def test_hand_made_builders_do_not_take_a_stored_value_image(self) -> None:
+        stored = self.importer._load_image_for_color_space(self.PATH, is_color=True, stored_values=True)
+        hand = self.importer._load_image_for_color_space(self.PATH, is_color=True)
+        self.assertIsNot(hand, stored)
+        self.assertEqual(hand.alpha_mode, "STRAIGHT")
+        # The builders of a ship load with `check_existing`. Blender then gives the first
+        # image of that file, and here the first one is the stored-value image.
+        self.images.remove(hand)
+        shared = self.importer._load_shared_image(self.PATH, is_color=True)
+        self.assertIsNot(shared, stored)
+        self.assertEqual((shared.alpha_mode, stored.alpha_mode), ("STRAIGHT", "CHANNEL_PACKED"))
+        self.assertIs(self.importer._load_shared_image(self.PATH, is_color=True), shared)
+
+
+class ColorImageSpaceTests(unittest.TestCase):
+    """The hand-made builders read a colour image with the colour space that the exporter
+    wrote in the file: a `_diff` texture is stored sRGB or linear."""
+
+    def setUp(self) -> None:
+        import tempfile
+
+        from test_image_encoding import LINEAR_CHUNK, SRGB_CHUNK, png_bytes
+
+        bpy = sys.modules["bpy"]
+        self.addCleanup(setattr, bpy.data, "images", getattr(bpy.data, "images", None))
+        self.images = bpy.data.images = _FakeImages()
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.linear = str(Path(directory.name) / "paint_diff_TEX0.png")
+        self.srgb = str(Path(directory.name) / "glow_diff_TEX0.png")
+        Path(self.linear).write_bytes(png_bytes(LINEAR_CHUNK))
+        Path(self.srgb).write_bytes(png_bytes(SRGB_CHUNK))
+        self.importer = MaterialReuseImporterUnderTest()
+
+    def _space(self, image) -> str:
+        return image.colorspace_settings.name
+
+    def test_a_new_colour_image_gets_the_colour_space_of_its_file(self) -> None:
+        load = self.importer._load_image_for_color_space
+        self.assertEqual(self._space(load(self.linear, is_color=True)), "Linear Rec.709")
+        self.assertEqual(self._space(load(self.srgb, is_color=True)), "sRGB")
+
+    def test_a_data_image_stays_non_color(self) -> None:
+        load = self.importer._load_image_for_color_space
+        self.assertEqual(self._space(load(self.linear, is_color=False)), "Non-Color")
+        self.assertEqual(self._space(load(self.srgb, is_color=False)), "Non-Color")
+
+    def test_a_colour_image_from_an_earlier_build_is_corrected(self) -> None:
+        # A saved scene has the image with the sRGB reading of an earlier add-on.
+        old = self.images.load(self.linear)
+        self.assertEqual(self._space(old), "sRGB")
+        self.assertIs(self.importer._load_image_for_color_space(self.linear, is_color=True), old)
+        self.assertEqual(self._space(old), "Linear Rec.709")
+        old.colorspace_settings.name = "sRGB"
+        self.assertIs(self.importer._load_shared_image(self.linear, is_color=True), old)
+        self.assertEqual(self._space(old), "Linear Rec.709")
+
+    def test_a_colour_use_does_not_change_a_shared_data_image(self) -> None:
+        # The ship builders share one image for each file. A data use makes it Non-Color.
+        shared = self.images.load(self.linear)
+        shared.colorspace_settings.name = "Non-Color"
+        self.assertIs(self.importer._load_shared_image(self.linear, is_color=True), shared)
+        self.assertEqual(self._space(shared), "Non-Color")
+
+    def test_the_image_of_a_translated_material_follows_its_graph(self) -> None:
+        # The graph input says `srgb`: the file's mark is not asked.
+        stored = self.importer._load_image_for_color_space(self.linear, is_color=True, stored_values=True)
+        self.assertEqual(self._space(stored), "sRGB")
 
 
 if __name__ == "__main__":

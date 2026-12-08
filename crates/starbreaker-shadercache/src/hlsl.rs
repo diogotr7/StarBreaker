@@ -104,7 +104,9 @@ pub fn render(tokens: &[u32], grammar: &Grammar, table: &HashMap<u32, String>) -
             let breaks = if dir == "#else" || dir == "#endif" {
                 is_word(&text)
             } else {
-                (is_word(&text) && prev_word) || TYPES.contains(&text.as_str())
+                // A word after a word is code joined onto the line, except
+                // the operand of `defined` (`#if defined %DEPTH_AS_COLOR`).
+                (is_word(&text) && prev_word && prev.as_deref() != Some("defined")) || TYPES.contains(&text.as_str())
             };
             if breaks {
                 out.push("\n".to_owned());

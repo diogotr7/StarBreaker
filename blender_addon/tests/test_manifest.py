@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import os
 import subprocess
 import sys
 import unittest
@@ -8,7 +9,7 @@ import unittest
 
 ADDON_ROOT = Path(__file__).resolve().parents[1]
 STARBREAKER_ROOT = ADDON_ROOT.parent
-REPO_ROOT = STARBREAKER_ROOT.parent
+REPO_ROOT = Path(os.environ.get("STARBREAKER_TEST_WORKSPACE", STARBREAKER_ROOT.parent))
 
 sys.path.insert(0, str(ADDON_ROOT))
 
@@ -33,7 +34,7 @@ def _ensure_argo_mole_exported() -> None:
     if not _STARBREAKER_BIN.is_file():
         return
     subprocess.run(
-        [str(_STARBREAKER_BIN), "entity", "export", "ARGO MOLE", str(REPO_ROOT / "ships"), "--kind", "decomposed", "--lod", "0"],
+        [str(_STARBREAKER_BIN), "entity", "export", "ARGO_MOLE", str(REPO_ROOT / "ships"), "--kind", "decomposed", "--lod", "0"],
         check=False,
         capture_output=True,
     )
@@ -221,6 +222,24 @@ class ManifestTests(unittest.TestCase):
         self.assertIsNotNone(instance.local_transform_sc)
         self.assertEqual(instance.local_transform_sc[3], (1.0, 2.0, 3.0, 1.0))
         self.assertTrue(instance.resolved_no_rotation)
+
+    def test_interior_container_accepts_source_projectors_without_meshes(self) -> None:
+        # Synthetic source metadata is intentionally ignored by the renderer.
+        container = InteriorContainerRecord.from_value({
+            "name": "synthetic", "placements": [], "lights": [],
+            "projectors": [{
+                "source_soc": "synthetic.soc", "source_chunk_id": 71,
+                "authored": {"position": [3.25, -7.5, 2.125], "source_size": 2.5},
+                "refusals": ["projector_unknown_fields", "projector_receiver_composition_unavailable"],
+            }],
+            "projector_refusals": [{
+                "source_soc": "synthetic.soc", "source_chunk_id": 71,
+                "refusal": {"record_offset": 77, "reason": "synthetic_refusal"},
+            }],
+        })
+        self.assertEqual(container.name, "synthetic")
+        self.assertEqual(container.placements, [])
+        self.assertEqual(container.lights, [])
 
     def test_interior_container_parses_child_parent_fields(self) -> None:
         interior = InteriorContainerRecord.from_value(
@@ -488,6 +507,51 @@ class ManifestTests(unittest.TestCase):
 
 
 
+
+
+class SidecarFileCheckTests(unittest.TestCase):
+    """A refresh loads the sidecar of each object: thousands of calls for about a hundred
+    files. On a network or FUSE disk each ``stat`` costs about 1 ms."""
+
+    def setUp(self) -> None:
+        import tempfile
+
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        package = self.root / "Packages" / "Test"
+        package.mkdir(parents=True)
+        for name in ("scene.json", "palettes.json", "liveries.json"):
+            (package / name).write_text("{}", encoding="utf-8")
+        self.scene_path = package / "scene.json"
+        self.sidecar = self.root / "Data" / "test.materials.json"
+        self.sidecar.parent.mkdir(parents=True)
+        self.write_sidecar("first")
+
+    def write_sidecar(self, name: str) -> None:
+        self.sidecar.write_text('{"submaterials": [{"index": 0, "submaterial_name": "%s"}]}' % name, encoding="utf-8")
+
+    def test_one_refresh_checks_a_sidecar_file_one_time(self) -> None:
+        import os
+        from unittest import mock
+
+        package = PackageBundle.load(self.scene_path)
+        first = package.load_material_sidecar("Data/test.materials.json")
+        with mock.patch.object(os, "stat", wraps=os.stat) as stat:
+            for _ in range(5):
+                self.assertIs(package.load_material_sidecar("Data/test.materials.json"), first)
+        self.assertEqual(stat.call_count, 0)
+
+    def test_the_next_refresh_reads_a_changed_sidecar(self) -> None:
+        package = PackageBundle.load(self.scene_path)
+        self.assertEqual(package.load_material_sidecar("Data/test.materials.json").submaterials[0].submaterial_name, "first")
+        self.write_sidecar("second")
+        os_stat = self.sidecar.stat()
+        import os
+
+        os.utime(self.sidecar, ns=(os_stat.st_atime_ns, os_stat.st_mtime_ns + 1_000_000))
+        self.assertIs(PackageBundle.load(self.scene_path), package)  # a refresh loads the package
+        self.assertEqual(package.load_material_sidecar("Data/test.materials.json").submaterials[0].submaterial_name, "second")
 
 
 class EntityLightsTests(unittest.TestCase):

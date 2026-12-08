@@ -1,0 +1,343 @@
+"""Run in Blender: authored projected decals composed into a translated receiver material.
+
+``blender -b --factory-startup --python projected_decal_blender_probe.py -- <result.json>``
+
+A synthetic package (written here: scene.json, two decal sidecars, uniform PNG
+textures with visibly synthetic values) has one interior with five projectors: two
+that overlap on the top of a UV sphere (Over, and InverseOverlay / AddDetail /
+Overlay), two on its side with a tilted box (Overlay, Multiply), and one without a
+proved box. Receivers: the sphere and a far plane that share one material built
+around ``SB To Principled Standard``, a small hand-port cube inside a box, and an
+unrelated object. The probe runs ``apply_projected_decals`` and renders, in Cycles,
+what goes into the To Principled inputs at points of the sphere and the plane, next
+to ``projected_decal_utils.compose`` applied in scene.json order. It also checks the
+projector frames, the refusals and notes, and that repeated runs add no node.
+``test_projected_decal_blender.py`` runs this file.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import struct
+import sys
+import tempfile
+import zlib
+from pathlib import Path
+
+import bpy
+from mathutils import Matrix, Vector
+
+TESTS = Path(__file__).resolve().parent
+sys.path[:0] = [str(TESTS.parent), str(TESTS)]
+
+import starbreaker_addon  # noqa: E402
+from starbreaker_addon.manifest import PackageBundle  # noqa: E402
+from starbreaker_addon.runtime import projected_decal_utils as pdu  # noqa: E402
+from starbreaker_addon.runtime.constants import (  # noqa: E402
+    PROP_PACKAGE_ROOT, PROP_PROJECTOR_ASSUMPTIONS, PROP_PROJECTOR_ID, PROP_PROJECTOR_RECEIVER_NOTES,
+    PROP_PROJECTOR_REFUSALS, PROP_PROJECTOR_REPORT, PROP_SCENE_PATH, SCENE_PROJECTED_DECALS_PROP,
+)
+from starbreaker_addon.runtime.importer import PackageImporter  # noqa: E402
+from starbreaker_addon.runtime.importer.to_principled import ensure_to_principled_group  # noqa: E402
+from starbreaker_addon.runtime.importer.utils import _scene_container_matrix_to_blender  # noqa: E402
+
+# Synthetic values (arbitrary, not game data).
+RECEIVER = {"albedo": (0.6, 0.3, 0.2), "smoothness": 0.4, "reflectance": (0.04, 0.05, 0.06)}
+CONTAINER = Matrix.Translation((2.0, -1.0, 0.5)) @ Matrix.Rotation(math.radians(30), 4, "Z")
+TEXELS = {"a_diff": (51, 204, 102, 200), "a_ddna": (150, 110, 230, 153), "b_diff": (230, 77, 26, 180), "b_ddna": (100, 160, 240, 60)}
+SCALE, OFFSET, TOLERANCE = 0.25, 0.5, 3e-3
+
+
+def rows(matrix: Matrix) -> list[list[float]]:
+    return [list(column) for column in matrix.transposed()]  # scene.json stores the columns as rows
+
+
+def quat_xyzw(axis: str, degrees: float) -> list[float]:
+    q = Matrix.Rotation(math.radians(degrees), 4, axis).to_quaternion()
+    return [q.x, q.y, q.z, q.w]
+
+
+def write_png(path: Path, rgba: tuple[int, int, int, int], size: int = 4) -> None:
+    def chunk(tag: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+
+    body = zlib.compress(b"".join(b"\x00" + bytes(rgba) * size for _ in range(size)))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0))
+                     + chunk(b"IDAT", body) + chunk(b"IEND", b""))
+
+
+def sidecar(diff: str, ddna: str, gen_mask: str, modes: tuple[int, int, int]) -> dict:
+    params = {"AlphaFalloff": 3, "AngleFadeThreshold": 0.2, "ColorBlendFactor": 0.8, "NormalBlendFactor": 0.7,
+              "GlossySpecularBlendFactor": 1.4, "AlbedoBlendMode": modes[0], "NormalBlendMode": modes[1], "SpecGlossBlendMode": modes[2],
+              "ObjectTypeCullMask": 0, "IndoorCull": 0}
+    attributes = {"Shader": "Decal", "StringGenMask": gen_mask, "Diffuse": "0.9,0.8,0.7", "Specular": "0.3,0.2,0.1",
+                  "Opacity": "0.85", "Shininess": "191"}
+    return {"submaterials": [{
+        "shader": "Decal",
+        "authored_attributes": [{"name": k, "value": str(v)} for k, v in attributes.items()],
+        "authored_public_params": [{"name": k, "value": str(v)} for k, v in params.items()],
+        "public_params": {},
+        "texture_slots": [{"role": "base_color", "slot": "TexSlot1", "export_path": f"Data/Textures/{diff}.png"},
+                          {"role": "normal_gloss", "slot": "TexSlot2", "export_path": f"Data/Textures/{ddna}.png", "alpha_semantic": "smoothness"}],
+    }]}
+
+
+def projector(offset: int, position, rotation, half, material: str | None, transform=Matrix.Identity(4)) -> dict:
+    return {"source_soc": "synthetic_room.soc", "source_chunk_id": 2, "source_to_container_transform": rows(transform),
+            "authored": {"record_offset": offset, "position": list(position), "rotation_xyzw": rotation, "source_size": half or 1.0,
+                         "material_path": f"materials/synthetic/{material}"},
+            "projection_box": {"half_extent": half, "evidence": "direct"} if half else None,
+            "material_sidecar": f"Data/Materials/{material}_TEX0.materials.json" if material else None,
+            "refusals": ["projector_unknown_fields"]}
+
+
+def write_package(root: Path) -> Path:
+    for name, rgba in TEXELS.items():
+        write_png(root / "Data" / "Textures" / f"{name}.png", rgba)
+    for name, payload in (("a", sidecar("a_diff", "a_ddna", "%NORMAL_MAP", (0, 0, 0))),
+                          ("b", sidecar("b_diff", "b_ddna", "%NORMAL_MAP", (3, 1, 1))),
+                          ("c", sidecar("a_diff", "b_ddna", "%NORMAL_MAP", (1, 0, 0))),
+                          ("d", sidecar("b_diff", "a_ddna", "", (2, 0, 1)))):
+        path = root / "Data" / "Materials" / f"{name}_TEX0.materials.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(payload), encoding="utf-8")
+    top = (0.4, 0.3, 1.2)
+    # On the sphere under the top (radius 1), 40 degrees above its equator; the box Z turns
+    # 50 degrees about Y onto the normal there.
+    side = (top[0] + math.cos(math.radians(40)), top[1], top[2] - 1.0 + math.sin(math.radians(40)))
+    projectors = [
+        projector(136, top, quat_xyzw("Z", 20), 0.5, "a"),
+        projector(272, (top[0] + 0.2, top[1], top[2]), [0.0, 0.0, 0.0, 1.0], 0.45, "b", Matrix.Translation((0.1, 0.0, 0.0))),
+        projector(408, side, quat_xyzw("Y", 50), 0.35, "c"),
+        projector(544, side, quat_xyzw("Y", 50), 0.3, "d"),
+        projector(680, top, [0.0, 0.0, 0.0, 1.0], None, "a"),
+    ]
+    scene = {"version": 2, "package_rule": {"package_dir": "Packages/synthetic"},
+             "root_entity": {"entity_name": "synthetic"},
+             "interiors": [{"name": "room", "container_transform": rows(CONTAINER), "placements": [], "lights": [], "projectors": projectors}]}
+    path = root / "Packages" / "synthetic" / "scene.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(scene), encoding="utf-8")
+    for name in ("palettes", "liveries"):
+        (path.parent / f"{name}.json").write_text(json.dumps({name: []}), encoding="utf-8")
+    return path
+
+
+def receiver_material(name: str):
+    material = bpy.data.materials.new(name)
+    material.use_nodes = True
+    nodes, links = material.node_tree.nodes, material.node_tree.links
+    nodes.clear()
+    group = nodes.new("ShaderNodeGroup")
+    group.node_tree = ensure_to_principled_group("standard")
+    albedo, reflectance = nodes.new("ShaderNodeCombineXYZ"), nodes.new("ShaderNodeCombineXYZ")
+    for node, value in ((albedo, RECEIVER["albedo"]), (reflectance, RECEIVER["reflectance"])):
+        for index, component in enumerate(value):
+            node.inputs[index].default_value = component
+    links.new(albedo.outputs[0], group.inputs["Albedo"])
+    links.new(reflectance.outputs[0], group.inputs["Reflectance"])
+    links.new(nodes.new("ShaderNodeNewGeometry").outputs["Normal"], group.inputs["Normal"])
+    group.inputs["Smoothness"].default_value = RECEIVER["smoothness"]
+    output = nodes.new("ShaderNodeOutputMaterial")
+    links.new(group.outputs[0], output.inputs["Surface"])
+    return material
+
+
+def add_mesh(kind: str, name: str, location, material, parent, **kwargs):
+    getattr(bpy.ops.mesh, f"primitive_{kind}_add")(location=location, **kwargs)
+    obj = bpy.context.object
+    obj.name = name
+    obj.data.materials.append(material)
+    obj.parent = parent
+    if kind == "uv_sphere":
+        bpy.ops.object.shade_flat()
+    return obj
+
+
+def render_value(scene, material, socket_name: str, hit: Vector, normal: Vector) -> list[float]:
+    camera = scene.camera
+    camera.location = hit + normal * 3.0
+    camera.rotation_euler = normal.to_track_quat("Z", "Y").to_euler()
+    tree = material.node_tree
+    nodes, links = tree.nodes, tree.links
+    lighting = next(n for n in nodes if n.bl_idname == "ShaderNodeGroup" and n.node_tree.name.startswith("SB To Principled"))
+    output = next(n for n in nodes if n.bl_idname == "ShaderNodeOutputMaterial")
+    remap, emission = nodes.new("ShaderNodeVectorMath"), nodes.new("ShaderNodeEmission")
+    remap.operation = "MULTIPLY_ADD"
+    remap.inputs[1].default_value, remap.inputs[2].default_value = (SCALE,) * 3, (OFFSET,) * 3
+    socket = lighting.inputs[socket_name]
+    if socket.is_linked:
+        links.new(socket.links[0].from_socket, remap.inputs[0])
+    else:
+        value = socket.default_value
+        remap.inputs[0].default_value = (value,) * 3 if isinstance(value, float) else tuple(value)[:3]
+    links.new(remap.outputs[0], emission.inputs["Color"])
+    links.new(emission.outputs[0], output.inputs["Surface"])
+    path = str(Path(bpy.app.tempdir) / "projected_probe.exr")
+    scene.render.filepath = path
+    bpy.ops.render.render(write_still=True)
+    image = bpy.data.images.load(path, check_existing=False)
+    pixel = [(c - OFFSET) / SCALE for c in image.pixels[:3]]
+    bpy.data.images.remove(image)
+    nodes.remove(remap)
+    nodes.remove(emission)
+    links.new(lighting.outputs[0], output.inputs["Surface"])
+    return pixel
+
+
+def node_count(material) -> int:
+    return len(material.node_tree.nodes)
+
+
+def main(result_path: str) -> None:
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    starbreaker_addon.register()
+    scene = bpy.context.scene
+    scene.render.engine = "CYCLES"
+    scene.cycles.device, scene.cycles.samples, scene.cycles.use_denoising = "CPU", 1, False
+    scene.render.resolution_x = scene.render.resolution_y = 1
+    scene.render.image_settings.file_format, scene.render.image_settings.color_depth = "OPEN_EXR", "32"
+    camera = bpy.data.objects.new("camera", bpy.data.cameras.new("camera"))
+    camera.data.lens = 20000.0
+    scene.collection.objects.link(camera)
+    scene.camera = camera
+    default_on = getattr(scene, SCENE_PROJECTED_DECALS_PROP)  # not set: the registered default (WOR-1100)
+
+    directory = tempfile.TemporaryDirectory(dir=bpy.app.tempdir or None)
+    scene_path = write_package(Path(directory.name))
+    package = PackageBundle.load(scene_path)
+    records = package.scene.interiors[0].projectors
+
+    package_root = bpy.data.objects.new("StarBreaker synthetic", None)
+    package_root[PROP_PACKAGE_ROOT] = True
+    package_root[PROP_SCENE_PATH] = str(scene_path)
+    scene.collection.objects.link(package_root)
+    anchor = bpy.data.objects.new("interior_room_000", None)  # the Rust .blend writer's anchor name
+    anchor.parent = package_root
+    anchor.matrix_local = _scene_container_matrix_to_blender(rows(CONTAINER))
+    scene.collection.objects.link(anchor)
+
+    def world_frame(index: int) -> Matrix:
+        return Matrix(pdu.mat_mul(tuple(map(tuple, CONTAINER)), pdu.projector_container_matrix(records[index])))
+
+    top_centre = world_frame(0).translation
+    sphere_centre = top_centre - Vector((0.0, 0.0, 1.0))
+    shared = receiver_material("Receiver Translated")
+    sphere = add_mesh("uv_sphere", "Sphere", sphere_centre, shared, package_root, radius=1.0, segments=64, ring_count=32)
+    plane = add_mesh("plane", "Far Plane", sphere_centre + Vector((8.0, 0.0, 0.0)), shared, package_root, size=2.0)
+    hand = bpy.data.materials.new("Hand Port")
+    hand.use_nodes = True
+    add_mesh("cube", "Hand Port Cube", top_centre - Vector((0.0, 0.0, 0.1)), hand, package_root, size=0.1)
+    unrelated_material = receiver_material("Unrelated Translated")
+    add_mesh("cube", "Unrelated", sphere_centre + Vector((0.0, 9.0, 0.0)), unrelated_material, package_root, size=1.0)
+    bpy.context.view_layer.update()
+    base_nodes, hand_nodes = node_count(shared), node_count(hand)
+
+    importer = PackageImporter(bpy.context, package, package_root=package_root, create_template_collection=False)
+    report = importer.apply_projected_decals(package_root)
+    bpy.context.view_layer.update()
+    checks, rows_out = [], []
+
+    def check(name: str, ok: bool, detail: object = "") -> None:
+        checks.append({"name": name, "ok": bool(ok), "detail": str(detail)})
+
+    check("projected decals are on by default", default_on is True, default_on)
+    counts = json.loads(package_root[PROP_PROJECTOR_REPORT])
+    check("report counts the compatibility rule apart from proved routes",
+          (counts["proved"], counts["compatibility_rule"], counts["refused"]) == (0, 4, 1), counts)
+    check("report names both assumptions",
+          counts["assumed"] == {pdu.INSTANCE_OPACITY_ASSUMED: 4, pdu.DRAW_ORDER_ASSUMED: 4}, counts["assumed"])
+
+    empties = {obj.get(PROP_PROJECTOR_ID): obj for obj in package_root.children_recursive if obj.get(PROP_PROJECTOR_ID)}
+    check("five projector empties", len(empties) == 5, sorted(empties))
+    ordered = [next(e for e in empties.values() if json.loads(e["starbreaker_projector_source"])["record_offset"] == r.record_offset) for r in records]
+    for index in range(4):
+        got = ordered[index].matrix_world
+        want = world_frame(index)
+        error = max(abs(got[r][c] - want[r][c]) for r in range(4) for c in range(4))
+        check(f"frame of projector {index} is container @ S2C @ T @ R @ S", error < 1e-5, error)
+    check("null box refused", json.loads(ordered[4][PROP_PROJECTOR_REFUSALS]) == ["projector_box_unproved"], ordered[4][PROP_PROJECTOR_REFUSALS])
+    check("null box shows axes only", ordered[4].empty_display_type == "PLAIN_AXES")
+    for index in range(4):
+        assumptions = json.loads(ordered[index][PROP_PROJECTOR_ASSUMPTIONS])
+        check(f"projector {index} draw order assumed", pdu.DRAW_ORDER_ASSUMED in assumptions, assumptions)
+        check(f"projector {index} instance opacity assumed", pdu.INSTANCE_OPACITY_ASSUMED in assumptions, assumptions)
+    notes = json.loads(ordered[0][PROP_PROJECTOR_RECEIVER_NOTES])
+    check("hand-port receiver noted", {"reason": "projector_receiver_hand_port", "material": "Hand Port"} in notes, notes)
+    check("hand-port material unchanged", node_count(hand) == hand_nodes)
+    check("unrelated material has no projector nodes", not any(n.get("starbreaker_projector") for n in unrelated_material.node_tree.nodes))
+    composed = node_count(shared)
+    compose_nodes = [n for n in shared.node_tree.nodes if n.get("starbreaker_projector_role") == "compose"]
+    check("one compose node per projector", len(compose_nodes) == 4, len(compose_nodes))
+
+    # The reference: compose in scene.json order with the frames of the Empties.
+    materials = [pdu.decal_material(package.load_material_sidecar(r.material_sidecar).submaterials[0].raw)[0] for r in records[:4]]
+    linear = lambda byte: pdu.srgb_to_linear(byte / 255.0)  # noqa: E731 (colour PNG with no mark: sRGB)
+
+    def decal_values(index: int, frame) -> dict:
+        material = materials[index]
+        diff = TEXELS[Path(material.base_color).stem]
+        ddna = TEXELS[Path(material.normal_gloss).stem]
+        axes = [pdu.normalized(pdu.transform_vector(frame, a)) for a in ((1, 0, 0), (0, 1, 0), (0, 0, 1))]
+        return pdu.decal_layer(material, (*map(linear, diff[:3]), diff[3] / 255.0), normal_texel=(ddna[0] / 255.0, ddna[1] / 255.0),
+                               smoothness_texel=ddna[3] / 255.0, axes=tuple(axes))
+
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    points = {"sphere top (two boxes)": (sphere, Vector((0.12, -0.08, 1.0))), "sphere top edge": (sphere, Vector((-0.3, 0.25, 1.0))),
+              "sphere side (tilted boxes)": (sphere, CONTAINER.to_3x3() @ Vector((math.cos(math.radians(40)), 0.05, math.sin(math.radians(40))))),
+              "sphere outside": (sphere, Vector((-1.0, -0.4, 0.1))), "far plane": (plane, Vector((0.0, 0.0, 1.0)))}
+    for label, (obj, direction) in points.items():
+        direction.normalize()
+        target = obj.matrix_world.translation + (direction if obj is sphere else Vector())
+        origin = target + direction * 3.0
+        hit, location, face_normal, face, hit_obj, _ = scene.ray_cast(depsgraph, origin, -direction)
+        if hit:  # aim at the centre of the face: the pixel must not straddle two flat faces
+            location = hit_obj.matrix_world @ hit_obj.data.polygons[face].center
+            hit, location, face_normal, face, hit_obj, _ = scene.ray_cast(depsgraph, location + face_normal * 3.0, -face_normal)
+        if not hit or hit_obj.name != obj.name:
+            check(f"{label}: ray hits", False, hit_obj.name if hit_obj else None)
+            continue
+        value = {**RECEIVER, "normal": tuple(face_normal)}
+        inside_any = False
+        for index in range(4):
+            frame = tuple(map(tuple, ordered[index].matrix_world))
+            local = pdu.transform_point(pdu.invert_affine(frame), tuple(location))
+            inside_any |= pdu.inside_box(local)
+            z_axis = pdu.normalized(pdu.transform_vector(frame, (0, 0, 1)))
+            value = pdu.compose(value, decal_values(index, frame), materials[index], local=local, z_axis=z_axis)
+        check(f"{label}: inside a box as planned", inside_any == (label.startswith("sphere") and "outside" not in label), inside_any)
+        for name, key in (("Albedo", "albedo"), ("Normal", "normal"), ("Smoothness", "smoothness"), ("Reflectance", "reflectance")):
+            got = render_value(scene, shared, name, location, face_normal)
+            want = list(value[key]) if isinstance(value[key], tuple) else [value[key]] * 3
+            rows_out.append({"case": label, "output": name, "got": got, "want": want, "tolerance": TOLERANCE})
+        if not inside_any:
+            changed = max(abs(a - b) for a, b in zip(value["albedo"], RECEIVER["albedo"]))
+            check(f"{label}: reference albedo unchanged", changed < 1e-9, changed)
+
+    for run in range(2):
+        importer.apply_projected_decals(package_root)
+        check(f"repeat run {run + 1} adds no node", node_count(shared) == composed, (node_count(shared), composed))
+    setattr(scene, SCENE_PROJECTED_DECALS_PROP, False)
+    importer.apply_projected_decals(package_root)
+    restored = shared.node_tree.nodes
+    to_principled = next(n for n in restored if n.bl_idname == "ShaderNodeGroup" and n.node_tree.name.startswith("SB To Principled"))
+    check("setting off removes the composition", node_count(shared) == base_nodes, (node_count(shared), base_nodes))
+    check("setting off restores the receiver links", to_principled.inputs["Albedo"].links[0].from_node.bl_idname == "ShaderNodeCombineXYZ"
+          and not to_principled.inputs["Smoothness"].is_linked)
+    check("empties stay with the setting off", len([o for o in package_root.children_recursive if o.get(PROP_PROJECTOR_ID)]) == 5)
+    check("setting off: no decal carries an assumption", all(json.loads(e[PROP_PROJECTOR_ASSUMPTIONS]) == [] for e in ordered),
+          [e[PROP_PROJECTOR_ASSUMPTIONS] for e in ordered])
+    off = json.loads(package_root[PROP_PROJECTOR_REPORT])
+    check("setting off: report composes nothing", (off["enabled"], off["compatibility_rule"]) == (False, 0), off)
+    setattr(scene, SCENE_PROJECTED_DECALS_PROP, True)
+    importer.apply_projected_decals(package_root)
+    check("setting on again composes the same nodes", node_count(shared) == composed, (node_count(shared), composed))
+    Path(result_path).write_text(json.dumps({"blender": bpy.app.version_string, "rows": rows_out, "checks": checks,
+                                             "report": report}, default=str), encoding="utf-8")
+    directory.cleanup()
+
+
+if __name__ == "__main__":
+    main(sys.argv[sys.argv.index("--") + 1])

@@ -2523,7 +2523,7 @@ impl StarBreakerMcp {
                             .chunks()
                             .iter()
                             .filter(|chunk| chunk.chunk_type == starbreaker_chunks::known_types::crch::INCLUDED_OBJECTS)
-                            .map(|chunk| inspect_included_objects_chunk(crch.chunk_data(chunk)))
+                            .map(|chunk| inspect_included_objects_chunk(crch.chunk_data(chunk), chunk.version, chunk.big_endian))
                             .collect();
 
                         serde_json::json!({
@@ -4633,7 +4633,12 @@ fn format_size(bytes: u64) -> String {
     format!("{:.2} GB", bytes as f64 / (1024.0 * 1024.0 * 1024.0))
 }
 
-fn inspect_included_objects_chunk(data: &[u8]) -> serde_json::Value {
+fn inspect_included_objects_chunk(data: &[u8], version: u16, big_endian: bool) -> serde_json::Value {
+    if version != 1 || big_endian {
+        return serde_json::json!({
+            "error": format!("Unsupported IncludedObjects version/endian {version} / {big_endian}"),
+        });
+    }
     match starbreaker_3d::IncludedObjects::from_bytes(data) {
         Ok(io) => {
             let raw_counts = match raw_included_object_type_counts(data) {
@@ -4658,6 +4663,8 @@ fn inspect_included_objects_chunk(data: &[u8]) -> serde_json::Value {
                 "material_count": io.material_paths.len(),
                 "palette_count": io.tint_palette_paths.len(),
                 "parsed_type1_object_count": io.objects.len(),
+                "parsed_type16_projector_count": io.projectors.len(),
+                "projector_refusals": io.projector_refusals,
                 "raw_object_type_counts": raw_counts,
                 "cgf_sample": io.cgf_paths.iter().take(20).cloned().collect::<Vec<_>>(),
                 "palette_paths": io.tint_palette_paths,
@@ -4809,9 +4816,13 @@ mod tests {
         path.resize(256, 0);
         buf.extend_from_slice(&path);
 
-        buf.extend_from_slice(&0u16.to_le_bytes()); // materials
+        buf.extend_from_slice(&1u16.to_le_bytes()); // one synthetic material
         buf.extend_from_slice(&0u16.to_le_bytes()); // palettes
-        buf.extend_from_slice(&[0u8; 28]); // unknown bytes
+        let mut material = b"synthetic/projector".to_vec();
+        material.resize(256, 0);
+        buf.extend(material);
+        buf.extend_from_slice(&15u32.to_le_bytes()); // render-node serialization version
+        buf.extend_from_slice(&[0u8; 24]); // synthetic bounds
 
         let objects: Vec<u8> = object_payloads.iter().flat_map(|payload| payload.clone()).collect();
         buf.extend_from_slice(&(objects.len() as u32).to_le_bytes());
@@ -4834,9 +4845,7 @@ mod tests {
             obj.extend_from_slice(&val.to_le_bytes());
         }
         obj.extend_from_slice(&unknown3.to_le_bytes());
-        if unknown3 == 0 {
-            obj.extend_from_slice(&[0u8; 16]);
-        }
+        obj.resize(208, 0); // version-15 geometry trailer
         obj
     }
 
@@ -4847,12 +4856,23 @@ mod tests {
         obj
     }
 
+    fn type16_projector() -> Vec<u8> {
+        // Arbitrary synthetic unit box and identity rotation, not game values.
+        let mut record = fixed_type_object(16, 136);
+        for (i, value) in [-1f64, -1., -1., 1., 1., 1.].into_iter().enumerate() {
+            record[4+i*8..12+i*8].copy_from_slice(&value.to_le_bytes());
+        }
+        record[88..96].copy_from_slice(&1f64.to_le_bytes());
+        record[120..128].copy_from_slice(&1f64.to_le_bytes());
+        record
+    }
+
     #[test]
     fn raw_included_object_type_counts_reports_mixed_types() {
         let data = build_included_objects_chunk(&[
             type1_object(42),
             fixed_type_object(0x0000_0007, 152),
-            fixed_type_object(0x0000_0010, 136),
+            type16_projector(),
         ]);
 
         let counts = raw_included_object_type_counts(&data).expect("raw scan should succeed");
@@ -4862,18 +4882,29 @@ mod tests {
     }
 
     #[test]
-    fn inspect_included_objects_chunk_exposes_skipped_types() {
+    fn inspect_included_objects_refuses_unverified_layouts() {
+        let data = build_included_objects_chunk(&[type16_projector()]);
+        for (version, big_endian) in [(2, false), (1, true)] {
+            let result = inspect_included_objects_chunk(&data, version, big_endian);
+            assert!(result.get("error").is_some(), "unverified layout must refuse: {result}");
+            assert!(result.get("parsed_type16_projector_count").is_none());
+        }
+    }
+
+    #[test]
+    fn inspect_included_objects_chunk_exposes_parsed_projectors_and_skipped_types() {
         let data = build_included_objects_chunk(&[
             type1_object(0),
             fixed_type_object(0x0000_0007, 152),
-            fixed_type_object(0x0000_0010, 136),
+            type16_projector(),
         ]);
 
-        let value = inspect_included_objects_chunk(&data);
+        let value = inspect_included_objects_chunk(&data, 1, false);
         let parsed_count = value
             .get("parsed_type1_object_count")
             .and_then(|v| v.as_u64());
         assert_eq!(parsed_count, Some(1));
+        assert_eq!(value["parsed_type16_projector_count"].as_u64(), Some(1));
 
         let raw_counts = value
             .get("raw_object_type_counts")

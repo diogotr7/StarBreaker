@@ -1,0 +1,319 @@
+"""``SB To Principled <type>``: the surface values of a translated shader to a Blender shader.
+
+One small hand-made group for each lighting type of the shader graph contract
+(``docs/shader-graph-contract.md``, "Surface outputs"). Blender lights the
+surface: this group is the add-on's choice of how the game's surface values
+go into the Principled BSDF or are added to the picture. Types: ``standard``,
+``hair`` (the standard content), ``skin`` and ``eye`` (the standard content plus
+random-walk subsurface; the game lights the eye with its skin lighting model),
+``cloth`` (the standard content plus sheen: its weight is the graph's cloth amount),
+``clear_coat`` (the standard content), ``glass`` (a lit forward pass: see ``_glass``),
+``hair_lobes`` (the opt-in compatibility prototype of the old ``Hair`` cap pass, not a
+compiled translation: a diffuse lobe and two hair reflection lobes, see ``_hair_lobes``), and
+``unlit`` (an Emission shader and a Transparent BSDF, no lighting; the picture is
+``emission + (1 - alpha) * behind``, and a discarded pixel adds and hides nothing).
+Each type has its builder in ``_BUILDERS``.
+
+Inputs: the surface values, by name (``TO_PRINCIPLED_INPUTS``). A value that a
+graph does not give keeps its neutral default: no emission, opaque, drawn, no cloth, no coat.
+The standard content has the coat: its weight is the graph's ``coat`` (0 if none), so
+``cloth`` and ``clear_coat`` take a graph whose shader selects cloth or clear coat for each
+pixel (contract, "Lighting type").
+"""
+
+from __future__ import annotations
+
+from typing import Any, Callable
+
+import bpy
+
+from ..constants import (
+    SKIN_SUBSURFACE_METHOD,
+    SKIN_SUBSURFACE_RADIUS,
+    SKIN_SUBSURFACE_SCALE,
+    SKIN_SUBSURFACE_WEIGHT,
+    SKIN_TRANSMITTANCE_SCALE_GAIN,
+    TO_PRINCIPLED_COAT_IOR,
+    TO_PRINCIPLED_COAT_ROUGHNESS,
+    TO_PRINCIPLED_F0_MAX,
+    TO_PRINCIPLED_F0_MIN,
+    TO_PRINCIPLED_GLASS_IOR,
+)
+from ..node_utils import _input_socket
+from ..shader_graph import SURFACE_OUTPUTS
+from .graph_emit import PROP_EMITTER_VERSION, SOCKET_TYPES
+from .graph_layout import arrange
+
+#: Bumped when the content of a group that exists changes. Adding a type needs no bump (it has no
+#: tree yet). Version 2: the ``Cloth`` input of each group (contract version 4). Version 3: the
+#: ``Specular Weight`` and ``Transmission`` inputs of each group (contract version 5). Version 4: the
+#: ``Transmittance`` input of each group, which widens the skin and eye subsurface (contract version 6).
+#: Version 5: the ``Coat`` input of each group, the coat of the standard content (contract version 7).
+TO_PRINCIPLED_VERSION = 5
+TO_PRINCIPLED_UNLIT_VERSION = 5
+TO_PRINCIPLED_GLASS_VERSION = 3
+TO_PRINCIPLED_HAIR_LOBES_VERSION = 1
+_VERSIONS = {
+    "standard": TO_PRINCIPLED_VERSION,
+    "hair": TO_PRINCIPLED_VERSION,
+    "skin": TO_PRINCIPLED_VERSION,
+    "eye": TO_PRINCIPLED_VERSION,
+    "cloth": TO_PRINCIPLED_VERSION,
+    "clear_coat": TO_PRINCIPLED_VERSION,
+    "glass": TO_PRINCIPLED_GLASS_VERSION,
+    "unlit": TO_PRINCIPLED_UNLIT_VERSION,
+    "hair_lobes": TO_PRINCIPLED_HAIR_LOBES_VERSION,
+}
+#: Surface output -> input socket of the group, in socket order.
+TO_PRINCIPLED_INPUTS = {name: name.replace("_", " ").title() for name in SURFACE_OUTPUTS}
+_NEUTRAL = {"alpha": 1.0, "discard": 0.0, "cloth": 0.0, "transmittance": 0.0, "coat": 0.0}
+
+
+def _standard(nodes: Any, links: Any, value: dict[str, Any], math: Callable[..., Any]) -> Any:
+    # The engine's GGX alpha is (1 - smoothness)^2. Cycles squares its roughness input also.
+    roughness = math("SUBTRACT", 1.0, value["smoothness"], label="Roughness")
+    # Reflectance colour (F0): index of refraction from the largest channel, tint from the ratio.
+    separate = nodes.new("ShaderNodeSeparateXYZ")
+    links.new(value["reflectance"], separate.inputs[0])
+    largest = math("MAXIMUM", math("MAXIMUM", separate.outputs[0], separate.outputs[1]), separate.outputs[2])
+    clamp = nodes.new("ShaderNodeClamp")
+    links.new(largest, clamp.inputs[0])
+    clamp.inputs[1].default_value, clamp.inputs[2].default_value = TO_PRINCIPLED_F0_MIN, TO_PRINCIPLED_F0_MAX
+    root = math("SQRT", clamp.outputs[0])
+    ior = math("DIVIDE", math("ADD", 1.0, root), math("SUBTRACT", 1.0, root), label="IOR")
+    tint = nodes.new("ShaderNodeVectorMath")
+    tint.operation, tint.label = "DIVIDE", "Specular Tint"
+    links.new(value["reflectance"], tint.inputs[0])
+    links.new(clamp.outputs[0], tint.inputs[1])
+    opacity = math("MULTIPLY", value["alpha"], math("SUBTRACT", 1.0, value["discard"]), label="Opacity")
+
+    principled = nodes.new("ShaderNodeBsdfPrincipled")
+    for socket_name, source in (
+        ("Base Color", value["albedo"]),
+        ("Roughness", roughness),
+        ("IOR", ior),
+        ("Specular Tint", tint.outputs[0]),
+        ("Normal", value["normal"]),
+        ("Emission Color", value["emission"]),
+        ("Alpha", opacity),
+        # The game's clear coat: a mirror reflection of the same normal (``TO_PRINCIPLED_COAT_IOR``).
+        ("Coat Weight", value["coat"]),
+        ("Coat Normal", value["normal"]),
+    ):
+        links.new(source, _input_socket(principled, socket_name))
+    _input_socket(principled, "Emission Strength").default_value = 1.0
+    _input_socket(principled, "Coat Roughness").default_value = TO_PRINCIPLED_COAT_ROUGHNESS
+    _input_socket(principled, "Coat IOR").default_value = TO_PRINCIPLED_COAT_IOR
+    return principled.outputs[0]
+
+
+def _unlit(nodes: Any, links: Any, value: dict[str, Any], math: Callable[..., Any]) -> Any:
+    keep = math("SUBTRACT", 1.0, value["discard"], label="Keep")
+    emission = nodes.new("ShaderNodeVectorMath")
+    emission.operation, emission.label = "SCALE", "Emission Kept"
+    links.new(value["emission"], emission.inputs[0])
+    links.new(keep, emission.inputs[3])
+    adds = nodes.new("ShaderNodeEmission")
+    links.new(emission.outputs[0], adds.inputs[0])
+    adds.inputs[1].default_value = 1.0
+    # Transparent BSDF: the colour is the share of what is behind that stays, 1 - alpha.
+    behind = nodes.new("ShaderNodeBsdfTransparent")
+    links.new(math("SUBTRACT", 1.0, math("MULTIPLY", value["alpha"], keep)), behind.inputs[0])
+    both = nodes.new("ShaderNodeAddShader")
+    links.new(adds.outputs[0], both.inputs[0])
+    links.new(behind.outputs[0], both.inputs[1])
+    return both.outputs[0]
+
+
+def _subsurface(nodes: Any, links: Any, value: dict[str, Any], math: Callable[..., Any]) -> Any:
+    """Skin and eye: the standard content plus random-walk subsurface, with the settings of the
+    hand-made skin shader. As there, the transmittance widens the subsurface distance:
+    ``scale * (1 + transmittance * gain)`` (``importer/skin.py``)."""
+    shader = _standard(nodes, links, value, math)
+    principled = shader.node
+    _input_socket(principled, "Subsurface Weight", "Subsurface").default_value = SKIN_SUBSURFACE_WEIGHT
+    principled.subsurface_method = SKIN_SUBSURFACE_METHOD
+    _input_socket(principled, "Subsurface Radius").default_value = SKIN_SUBSURFACE_RADIUS
+    widen = math("ADD", 1.0, math("MULTIPLY", value["transmittance"], SKIN_TRANSMITTANCE_SCALE_GAIN))
+    links.new(math("MULTIPLY", widen, SKIN_SUBSURFACE_SCALE, label="Subsurface Scale"), _input_socket(principled, "Subsurface Scale"))
+    return shader
+
+
+def _sheen(nodes: Any, links: Any, value: dict[str, Any], math: Callable[..., Any]) -> Any:
+    """Cloth: the standard content plus sheen with the cloth amount as its weight.
+
+    The game's cloth lighting model has its own specular term (an inverted Gaussian
+    distribution of the fibres, ``SpecularCloth`` in the shader include ``clothLib``).
+    Blender's sheen is the nearest closure. Its tint and roughness keep Blender's defaults.
+    """
+    shader = _standard(nodes, links, value, math)
+    links.new(value["cloth"], _input_socket(shader.node, "Sheen Weight"))
+    return shader
+
+
+def _glass(nodes: Any, links: Any, value: dict[str, Any], math: Callable[..., Any]) -> Any:
+    """Glass: the picture of the game's lit forward pass, ``albedo * diffuse light +
+    specular_weight * specular light + emission + transmission * behind``.
+
+    The specular light has the Fresnel of the reflectance (Schlick: the game's lighting has
+    it, and the graph leaves out the probe's own Fresnel). ``transmission`` already holds the
+    share that the front reflects away and the opacity, so the refraction has no Fresnel.
+    As in the hand-made glass shader, only a camera ray sees this: another ray (a refracted
+    view, a shadow, a bounce) passes through clear, so stacked panes do not darken the view.
+    Emission is on every ray.
+    """
+    roughness = math("SUBTRACT", 1.0, value["smoothness"], label="Roughness")
+    diffuse = nodes.new("ShaderNodeBsdfDiffuse")
+    links.new(value["albedo"], diffuse.inputs["Color"])
+    links.new(value["normal"], diffuse.inputs["Normal"])
+
+    geometry = nodes.new("ShaderNodeNewGeometry")
+    facing = nodes.new("ShaderNodeVectorMath")
+    facing.operation, facing.label = "DOT_PRODUCT", "N.V"
+    links.new(value["normal"], facing.inputs[0])
+    links.new(geometry.outputs["Incoming"], facing.inputs[1])
+    # |N.V|: a pane is seen from both sides.
+    cosine = math("MINIMUM", math("ABSOLUTE", facing.outputs["Value"]), 1.0)
+    grazing = math("POWER", math("SUBTRACT", 1.0, cosine), 5.0, label="Fresnel Weight")
+    fresnel = nodes.new("ShaderNodeMix")
+    fresnel.data_type, fresnel.factor_mode, fresnel.clamp_factor, fresnel.label = "VECTOR", "NON_UNIFORM", False, "Fresnel"
+    links.new(grazing, fresnel.inputs[1])
+    links.new(value["reflectance"], fresnel.inputs[4])
+    fresnel.inputs[5].default_value = (1.0, 1.0, 1.0)
+    weight = nodes.new("ShaderNodeVectorMath")
+    weight.operation, weight.label = "MULTIPLY", "Specular Colour"
+    links.new(fresnel.outputs[1], weight.inputs[0])
+    links.new(value["specular_weight"], weight.inputs[1])
+    glossy = nodes.new("ShaderNodeBsdfAnisotropic")  # the Glossy BSDF
+    links.new(weight.outputs[0], glossy.inputs["Color"])
+    links.new(roughness, glossy.inputs["Roughness"])
+    links.new(value["normal"], glossy.inputs["Normal"])
+
+    refraction = nodes.new("ShaderNodeBsdfRefraction")
+    links.new(value["transmission"], refraction.inputs["Color"])
+    links.new(roughness, refraction.inputs["Roughness"])
+    refraction.inputs["IOR"].default_value = TO_PRINCIPLED_GLASS_IOR
+    links.new(value["normal"], refraction.inputs["Normal"])
+
+    emission = nodes.new("ShaderNodeEmission")
+    links.new(value["emission"], emission.inputs[0])
+    emission.inputs[1].default_value = 1.0
+
+    def add(first: Any, second: Any) -> Any:
+        node = nodes.new("ShaderNodeAddShader")
+        links.new(first, node.inputs[0])
+        links.new(second, node.inputs[1])
+        return node.outputs[0]
+
+    seen = add(add(diffuse.outputs[0], glossy.outputs[0]), refraction.outputs[0])
+    clear = nodes.new("ShaderNodeBsdfTransparent")
+    clear.inputs[0].default_value = (1.0, 1.0, 1.0, 1.0)
+    clear.label = "Non-Camera Passthrough"
+    light_path = nodes.new("ShaderNodeLightPath")
+    camera = nodes.new("ShaderNodeMixShader")
+    links.new(light_path.outputs["Is Camera Ray"], camera.inputs[0])
+    links.new(clear.outputs[0], camera.inputs[1])
+    links.new(seen, camera.inputs[2])
+    return add(camera.outputs[0], emission.outputs[0])
+
+
+def _hair_lobes(nodes: Any, links: Any, value: dict[str, Any], math: Callable[..., Any]) -> Any:
+    """Old ``Hair`` cap, compatibility prototype: ``diffuse(albedo) + hair lobe 1 + hair lobe 2 +
+    emission + transmission * behind``.
+
+    The approved recipe, not the game's lighting. A Diffuse BSDF stands for the game's wrapped
+    diffuse. Each lobe is a Hair BSDF, component Reflection, offset 0, azimuthal roughness 1, with
+    longitudinal roughness ``sqrt(2 / (exponent + 2))`` for the game's Kajiya-Kay exponent. Its
+    tangent is the graph's, in the space of the normal (linked as the glass group links the normal).
+    The exporter already multiplied the albedo, the lobe colours and the emission by the alpha;
+    ``transmission`` (``1 - alpha``) colours a Transparent BSDF. A discarded pixel adds and hides nothing.
+    """
+
+    def add(first: Any, second: Any) -> Any:
+        node = nodes.new("ShaderNodeAddShader")
+        links.new(first, node.inputs[0])
+        links.new(second, node.inputs[1])
+        return node.outputs[0]
+
+    diffuse = nodes.new("ShaderNodeBsdfDiffuse")
+    links.new(value["albedo"], diffuse.inputs["Color"])
+    links.new(value["normal"], diffuse.inputs["Normal"])
+    picture = diffuse.outputs[0]
+    for suffix in ("", "_secondary"):
+        lobe = nodes.new("ShaderNodeBsdfHair")
+        lobe.component, lobe.label = "Reflection", "Hair Lobe" + suffix.replace("_", " ").title()
+        links.new(value["hair_colour" + suffix], lobe.inputs["Color"])
+        lobe.inputs["Offset"].default_value = 0.0
+        exponent = math("ADD", value["hair_exponent" + suffix], 2.0)
+        links.new(math("SQRT", math("DIVIDE", 2.0, exponent), label="Longitudinal Roughness"), lobe.inputs["RoughnessU"])
+        lobe.inputs["RoughnessV"].default_value = 1.0
+        links.new(value["hair_tangent" + suffix], lobe.inputs["Tangent"])
+        picture = add(picture, lobe.outputs[0])
+    emission = nodes.new("ShaderNodeEmission")
+    links.new(value["emission"], emission.inputs[0])
+    emission.inputs[1].default_value = 1.0
+    behind = nodes.new("ShaderNodeBsdfTransparent")
+    links.new(value["transmission"], behind.inputs[0])
+    picture = add(add(picture, emission.outputs[0]), behind.outputs[0])
+    clear = nodes.new("ShaderNodeBsdfTransparent")
+    clear.inputs[0].default_value = (1.0, 1.0, 1.0, 1.0)
+    clear.label = "Discarded"
+    kept = nodes.new("ShaderNodeMixShader")
+    links.new(value["discard"], kept.inputs[0])
+    links.new(picture, kept.inputs[1])
+    links.new(clear.outputs[0], kept.inputs[2])
+    return kept.outputs[0]
+
+
+#: Lighting type -> the builder of its group content; it returns the shader output.
+_BUILDERS = {
+    "standard": _standard, "hair": _standard, "skin": _subsurface, "eye": _subsurface, "cloth": _sheen,
+    "clear_coat": _standard, "glass": _glass, "unlit": _unlit, "hair_lobes": _hair_lobes,
+}
+
+
+#: The name of each ``SB To Principled`` group starts with this.
+TO_PRINCIPLED_PREFIX = "SB To Principled "
+
+
+def to_principled_name(lighting_type: str) -> str:
+    return f"{TO_PRINCIPLED_PREFIX}{lighting_type.title()}"
+
+
+def ensure_to_principled_group(lighting_type: str) -> Any:
+    if lighting_type not in _BUILDERS:
+        raise KeyError(f"lighting type {lighting_type!r} has no SB To Principled group")
+    name = to_principled_name(lighting_type)
+    tree = bpy.data.node_groups.get(name)
+    version = _VERSIONS[lighting_type]
+    if tree is not None and tree.get(PROP_EMITTER_VERSION) == version:
+        return tree
+    if tree is None:
+        tree = bpy.data.node_groups.new(name, "ShaderNodeTree")
+    else:
+        tree.nodes.clear()
+        tree.interface.clear()
+    for output, socket_name in TO_PRINCIPLED_INPUTS.items():
+        item = tree.interface.new_socket(name=socket_name, in_out="INPUT", socket_type=SOCKET_TYPES[SURFACE_OUTPUTS[output]])
+        if output in _NEUTRAL:
+            item.default_value = _NEUTRAL[output]
+    tree.interface.new_socket(name="Shader", in_out="OUTPUT", socket_type="NodeSocketShader")
+    nodes, links = tree.nodes, tree.links
+    group_input, group_output = nodes.new("NodeGroupInput"), nodes.new("NodeGroupOutput")
+    value = {output: group_input.outputs[index] for index, output in enumerate(TO_PRINCIPLED_INPUTS)}
+
+    def math(operation: str, *operands: Any, label: str = "") -> Any:
+        node = nodes.new("ShaderNodeMath")
+        node.operation, node.use_clamp, node.label = operation, False, label
+        for index, operand in enumerate(operands):
+            if isinstance(operand, float):
+                node.inputs[index].default_value = operand
+            else:
+                links.new(operand, node.inputs[index])
+        return node.outputs[0]
+
+    links.new(_BUILDERS[lighting_type](nodes, links, value, math), group_output.inputs[0])
+    arrange(tree)
+    tree[PROP_EMITTER_VERSION] = version
+    return tree
+

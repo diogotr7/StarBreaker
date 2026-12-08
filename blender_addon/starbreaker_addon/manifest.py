@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import json
+import stat
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -571,6 +572,65 @@ class InteriorPlacementRecord:
 
 
 @dataclass(frozen=True)
+class ProjectionBox:
+    """The proved projection cube of a projector: ``[-half_extent, +half_extent]`` on each local axis."""
+
+    half_extent: float
+    evidence: str
+
+    @classmethod
+    def from_value(cls, value: Any) -> ProjectionBox | None:
+        data = _as_dict(value)
+        if data.get("half_extent") is None:
+            return None
+        return cls(half_extent=float(data["half_extent"]), evidence=str(data.get("evidence", "")))
+
+
+@dataclass(frozen=True)
+class ProjectorRecord:
+    """One authored type-16 projector of an interior (``interiors[].projectors[]``).
+
+    ``position``/``rotation_xyzw`` are in the SOC's CryEngine basis; the
+    ``source_to_container_transform`` follows them (``None`` when absent: never a
+    zero matrix). ``projection_box`` and ``material_sidecar`` are ``None`` when the
+    exporter refused them or wrote an older scene (WOR-1064).
+    """
+
+    source_soc: str
+    source_chunk_id: int
+    record_offset: int
+    position: Vec3
+    rotation_xyzw: Vec4
+    source_size: float
+    material_path: str | None
+    source_to_container_transform: Matrix4 | None
+    projection_box: ProjectionBox | None
+    material_sidecar: str | None
+    refusals: tuple[str, ...]
+    raw: JsonDict
+
+    @classmethod
+    def from_value(cls, value: Any) -> ProjectorRecord:
+        data = _as_dict(value)
+        authored = _as_dict(data.get("authored"))
+        transform = data.get("source_to_container_transform")
+        return cls(
+            source_soc=str(data.get("source_soc", "")),
+            source_chunk_id=int(data.get("source_chunk_id", 0)),
+            record_offset=int(authored.get("record_offset", 0)),
+            position=_float_tuple(authored.get("position"), 3),  # type: ignore[arg-type]
+            rotation_xyzw=_float_tuple(authored.get("rotation_xyzw"), 4),  # type: ignore[arg-type]
+            source_size=_as_float(authored.get("source_size")),
+            material_path=_as_str(authored.get("material_path")),
+            source_to_container_transform=_matrix4(transform) if transform is not None else None,
+            projection_box=ProjectionBox.from_value(data.get("projection_box")),
+            material_sidecar=_normalize_relative_path(_as_str(data.get("material_sidecar"))),
+            refusals=tuple(str(item) for item in data.get("refusals", []) or []),
+            raw=data,
+        )
+
+
+@dataclass(frozen=True)
 class InteriorContainerRecord:
     name: str
     parent_entity_name: str | None
@@ -580,6 +640,7 @@ class InteriorContainerRecord:
     placements: list[InteriorPlacementRecord]
     lights: list[LightRecord]
     raw: JsonDict
+    projectors: list[ProjectorRecord] = field(default_factory=list)
 
     @classmethod
     def from_value(cls, value: Any) -> InteriorContainerRecord:
@@ -592,6 +653,7 @@ class InteriorContainerRecord:
             container_transform=_matrix4(data.get("container_transform")),
             placements=[InteriorPlacementRecord.from_value(item) for item in data.get("placements", [])],
             lights=[LightRecord.from_value(item) for item in data.get("lights", [])],
+            projectors=[ProjectorRecord.from_value(item) for item in data.get("projectors", []) or []],
             raw=data,
         )
 
@@ -807,7 +869,10 @@ class PackageBundle:
     palettes: dict[str, PaletteRecord]
     liveries: dict[str, LiveryRecord]
     paints: dict[str, PaintVariantRecord]
-    _material_cache: dict[str, tuple[int, MaterialSidecar]] = field(default_factory=dict, repr=False)
+    #: Sidecar path -> (file mtime, sidecar, check round of the last mtime check).
+    _material_cache: dict[str, tuple[int, MaterialSidecar, int]] = field(default_factory=dict, repr=False)
+    #: ``load`` starts a new round: a refresh checks each sidecar file one time.
+    _check_round: int = field(default=0, repr=False)
     _path_index: dict[str, Path] | None = field(default=None, repr=False)
     _resolve_cache: dict[str, Path | None] = field(default_factory=dict, repr=False)
 
@@ -818,6 +883,7 @@ class PackageBundle:
         manifest_signature = _package_bundle_manifest_signature(scene_path)
         cached = _PACKAGE_BUNDLE_CACHE.get(cache_key)
         if cached is not None and cached[0] == manifest_signature:
+            cached[1]._check_round += 1
             return cached[1]
         if not scene_path.is_file():
             raise FileNotFoundError(f"Scene manifest not found: {scene_path}")
@@ -894,15 +960,25 @@ class PackageBundle:
         normalized = _normalize_relative_path(relative_path)
         if normalized is None:
             return None
-        resolved = self.resolve_path(normalized)
-        if resolved is None or not resolved.is_file():
-            return None
-        sidecar_mtime_ns = resolved.stat().st_mtime_ns
+        # A refresh asks for the sidecar of each object: thousands of calls for about a
+        # hundred files. Each file is checked one time in a round (``load``), because a
+        # ``stat`` costs about 1 ms on a network or FUSE disk.
         cached = self._material_cache.get(normalized)
-        if cached is not None and cached[0] == sidecar_mtime_ns:
+        if cached is not None and cached[2] == self._check_round:
+            return cached[1]
+        resolved = self.resolve_path(normalized)
+        try:
+            status = resolved.stat() if resolved is not None else None
+        except OSError:
+            status = None
+        if status is None or not stat.S_ISREG(status.st_mode):
+            self._material_cache.pop(normalized, None)
+            return None
+        if cached is not None and cached[0] == status.st_mtime_ns:
+            self._material_cache[normalized] = (cached[0], cached[1], self._check_round)
             return cached[1]
         sidecar = MaterialSidecar.from_file(resolved)
-        self._material_cache[normalized] = (sidecar_mtime_ns, sidecar)
+        self._material_cache[normalized] = (status.st_mtime_ns, sidecar, self._check_round)
         return sidecar
 
     def _build_path_index(self) -> dict[str, Path]:

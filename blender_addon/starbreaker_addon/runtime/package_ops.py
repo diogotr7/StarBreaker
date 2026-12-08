@@ -36,8 +36,11 @@ from .constants import (
     PROP_LIGHT_ACTIVE_STATE,
     PROP_LIGHT_SEMANTIC_KIND,
     PROP_LIGHT_STATES_JSON,
+    MATERIAL_BUILT_HAND_PORT,
+    MATERIAL_BUILT_TRANSLATED,
     PROP_MATERIAL_IDENTITY,
     PROP_MATERIAL_SIDECAR,
+    PROP_MATERIAL_SOURCE,
     PROP_MESH_ASSET,
     PROP_PACKAGE_ROOT,
     PROP_PAINT_VARIANT_SIDECAR,
@@ -48,6 +51,7 @@ from .constants import (
     PROP_SOURCE_NODE_NAME,
     PROP_SUBMATERIAL_JSON,
     PROP_TEMPLATE_PATH,
+    PROP_TRANSLATED_VARIANT,
 )
 from .animation_fps import (
     FPS_POLICY_ADAPT_SCENE,
@@ -78,6 +82,7 @@ def import_package(
     importer = PackageImporter(context, package, progress_callback=progress_callback)
     with _suspend_heavy_viewports(context):
         root = importer.import_scene(prefer_cycles=prefer_cycles, palette_id=palette_id)
+    importer.publish_translation_report()
     _purge_orphaned_runtime_groups()
     _purge_orphaned_file_backed_images()
     return root
@@ -359,6 +364,8 @@ def refresh_materials_for_package_root(
         apply_engine_glow_to_package_root(package_root, engine_glow_strength(package_root))
     if shared_glow_control_enabled(package_root):
         apply_shared_glow_to_package_root(package_root, shared_glow_strength(package_root))
+    # A rebuilt material lost its projector composition: put it back (idempotent).
+    importer.apply_projected_decals(package_root)
     # Rebuilt POM materials carry the deferred background-bias tag; without this
     # pass (import_scene runs it, this path previously did not) Bias stays at
     # the 0.5 fallback on every file-open refresh. Idempotent: handled nodes
@@ -376,6 +383,7 @@ def refresh_materials_for_package_root(
     if progress_callback is not None:
         progress_callback(0.95, "Cleaning up...")
     _purge_orphaned_managed_materials()
+    importer.publish_translation_report()
     _purge_orphaned_runtime_groups()
     _purge_orphaned_runtime_actions()
     _purge_orphaned_file_backed_images()
@@ -530,6 +538,7 @@ class MaterialRefreshSession:
                 apply_engine_glow_to_package_root(self.package_root, engine_glow_strength(self.package_root))
             if shared_glow_control_enabled(self.package_root):
                 apply_shared_glow_to_package_root(self.package_root, shared_glow_strength(self.package_root))
+            self.importer.apply_projected_decals(self.package_root)
             if self.needs_view_layer_update:
                 view_layer = getattr(self.context, "view_layer", None)
                 update = getattr(view_layer, "update", None) if view_layer is not None else None
@@ -861,10 +870,11 @@ def apply_paint_to_package_root(context: bpy.types.Context, package_root: bpy.ty
 
     package = _load_package_from_root(package_root)
     variant = package.paints.get(palette_id)
-    target_sidecar = variant.exterior_material_sidecar if variant is not None else None
+    restoring_authored = palette_id == package.scene.root_entity.palette_id
+    target_sidecar = variant.exterior_material_sidecar if variant is not None and not restoring_authored else None
 
     active_paint_sidecar = _string_prop(package_root, PROP_PAINT_VARIANT_SIDECAR)
-    if target_sidecar is None and active_paint_sidecar is None:
+    if target_sidecar is None and active_paint_sidecar is None and not restoring_authored:
         # No paint-variant sidecar is active or requested: fast palette-only path.
         return apply_palette_to_package_root(context, package_root, palette_id)
 
@@ -891,7 +901,12 @@ def apply_paint_to_package_root(context: bpy.types.Context, package_root: bpy.ty
             # Point the object at the target sidecar (or restore its original
             # per-instance sidecar when leaving a variant paint), then rebuild.
             obj[PROP_MATERIAL_SIDECAR] = restored_sidecar
-            applied += importer.rebuild_object_materials(obj, palette_id)
+            # The unpainted package can have distinct authored palettes on
+            # exterior components. Reset the override as well as the sidecar.
+            restored_palette = palette_id
+            if restoring_authored and instance is not None:
+                restored_palette = instance.palette_id or _sidecar_default_palette_id(package, restored_sidecar) or palette_id
+            applied += importer.rebuild_object_materials(obj, restored_palette)
 
     # Record the active paint variant sidecar so palette-only changes still work.
     if target_sidecar is not None:
@@ -899,6 +914,7 @@ def apply_paint_to_package_root(context: bpy.types.Context, package_root: bpy.ty
     else:
         package_root.pop(PROP_PAINT_VARIANT_SIDECAR, None)
     package_root[PROP_PALETTE_ID] = palette_id
+    importer.publish_translation_report()
     _purge_orphaned_runtime_groups()
     _purge_orphaned_file_backed_images()
     return applied
@@ -940,6 +956,7 @@ def apply_livery_to_package_root(context: bpy.types.Context, package_root: bpy.t
             package.scene.root_entity.palette_id,
         ) or ""
         package_root.pop(PROP_PAINT_VARIANT_SIDECAR, None)
+    importer.publish_translation_report()
     _purge_orphaned_runtime_groups()
     _purge_orphaned_file_backed_images()
     return applied
@@ -1471,6 +1488,21 @@ def _find_shared_glow_override_material(key: tuple[str, int], base_name: str) ->
     return material
 
 
+def _same_material_build(copy: bpy.types.Material, material: bpy.types.Material) -> bool:
+    """True when ``copy`` is a copy of this build of ``material``.
+
+    A material refresh can build the material again from the other shader
+    source, or from its other graph. A glow copy of the earlier build then
+    has the nodes of that build."""
+    if copy is material:
+        return True
+
+    def build(item: bpy.types.Material) -> tuple[Any, Any]:
+        return (item.get(PROP_MATERIAL_SOURCE) or MATERIAL_BUILT_HAND_PORT, item.get(PROP_TRANSLATED_VARIANT))
+
+    return build(copy) == build(material)
+
+
 def _material_for_shared_glow_slot(
     material: bpy.types.Material,
     sidecar_key: str,
@@ -1483,9 +1515,12 @@ def _material_for_shared_glow_slot(
         return existing
     base_name = material.name.split("__shared_glow", 1)[0]
     existing = _find_shared_glow_override_material(key, base_name)
-    if existing is not None:
+    if existing is not None and _same_material_build(existing, material):
         override_cache[key] = existing
         return existing
+    if existing is not None:
+        # A copy of an earlier build: a new copy takes its name. The purge removes it.
+        existing.name = f"{existing.name}__earlier"
     if bool(material.get(_SHARED_GLOW_OVERRIDE_PROP)):
         material[_SHARED_GLOW_OVERRIDE_SIDECAR_PROP] = sidecar_key
         material[_SHARED_GLOW_OVERRIDE_INDEX_PROP] = int(source_index)
@@ -1589,7 +1624,10 @@ def apply_shared_glow_to_package_root(package_root: bpy.types.Object, strength: 
             node_tree = getattr(material, "node_tree", None)
             if node_tree is None:
                 continue
-            base_strength = _submaterial_authored_glow(submaterial)
+            glow = _submaterial_authored_glow(submaterial) + strength
+            # A translated graph's input is the shader's linear glow (docs/decomposed-export-contract.md).
+            if material.get(PROP_MATERIAL_SOURCE) == MATERIAL_BUILT_TRANSLATED:
+                glow = 400.0 * glow * glow
             material_changed = False
             for node in getattr(node_tree, "nodes", []):
                 if getattr(node, "bl_idname", "") != "ShaderNodeGroup":
@@ -1597,7 +1635,7 @@ def apply_shared_glow_to_package_root(package_root: bpy.types.Object, strength: 
                 strength_input = getattr(node, "inputs", {}).get("Emission Strength")
                 if strength_input is None:
                     continue
-                strength_input.default_value = base_strength + strength
+                strength_input.default_value = glow
                 material_changed = True
             if material_changed:
                 updated += 1
@@ -1618,9 +1656,12 @@ def _material_for_engine_glow_slot(
         return existing
     base_name = material.name.split("__engine_glow", 1)[0]
     existing = _find_engine_glow_override_material(key, base_name)
-    if existing is not None:
+    if existing is not None and _same_material_build(existing, material):
         override_cache[key] = existing
         return existing
+    if existing is not None:
+        # A copy of an earlier build: a new copy takes its name. The purge removes it.
+        existing.name = f"{existing.name}__earlier"
     if bool(material.get(_ENGINE_GLOW_OVERRIDE_PROP)):
         material[_ENGINE_GLOW_OVERRIDE_SIDECAR_PROP] = sidecar_key
         material[_ENGINE_GLOW_OVERRIDE_INDEX_PROP] = int(source_index)

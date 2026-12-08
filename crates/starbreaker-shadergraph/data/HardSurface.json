@@ -1,0 +1,218 @@
+{
+  "texture_matrices": {"PER_MATERIAL.MatDiffuseTCMatrix": "TexSlot1", "PER_MATERIAL.MatNormalTCMatrix": "TexSlot2", "PER_MATERIAL.MatDecalOverlayTCMatrix": "TexSlot9"},
+  "family": "HardSurface",
+  "gbuffer_entry": "HardSurfaceZPassPS",
+  "runtime_flags": ["%_RT_MOTION_VECTORS", "%_RT_OBJECT_TINT", "%_RT_DISSOLVE", "%_RT_EMISSIVE"],
+  "alpha_test_flag": "%_RT_ALPHATEST",
+  "parallax_scale": "PomDisplacement",
+  "material_block": "PER_MATERIAL.",
+  "stage_input_prefix": "in.var.",
+  "view_prefixes": ["CB_PER_VIEW_COMMON."],
+  "view_constants": {
+    "CB_PER_VIEW_COMMON.g_SubpixelInfo.z": {"value": 2.0, "assumed": "assumed: 2, a value above 1. The shader then makes the edge of a stencil shape with no width, and reads no screen derivative (CalcStencilParams in the shader include stencilLib). A graph has no node for a screen derivative. Blender takes many samples for each pixel, so the edge is smooth in the render."}
+  },
+  "layer_words": {
+    "DiffRGB_DetailDiff": [
+      {"name": "Diff", "component": 0, "shift": 24, "width": 8, "encode": "unorm_sqrt", "factors": ["material.Diffuse.0", "layer.TintColor.0"]},
+      {"name": "Diff", "component": 1, "shift": 16, "width": 8, "encode": "unorm_sqrt", "factors": ["material.Diffuse.1", "layer.TintColor.1"]},
+      {"name": "Diff", "component": 2, "shift": 8, "width": 8, "encode": "unorm_sqrt", "factors": ["material.Diffuse.2", "layer.TintColor.2"]},
+      {"name": "DetailDiff", "shift": 0, "width": 8, "encode": "unorm", "factors": ["param.DetailDiffuse"]}
+    ],
+    "SpecRGB_DetailBump": [
+      {"name": "Spec", "component": 0, "shift": 24, "width": 8, "encode": "unorm_sqrt", "factors": ["material.Specular.0"]},
+      {"name": "Spec", "component": 1, "shift": 16, "width": 8, "encode": "unorm_sqrt", "factors": ["material.Specular.1"]},
+      {"name": "Spec", "component": 2, "shift": 8, "width": 8, "encode": "unorm_sqrt", "factors": ["material.Specular.2"]},
+      {"name": "DetailBump", "shift": 0, "width": 8, "encode": "unorm", "factors": ["param.DetailBump"]}
+    ],
+    "Tiling_DetailTiling": [
+      {"name": "Tiling", "shift": 16, "width": 16, "encode": "half", "factors": ["param.LayerTiling", "layer.UVTiling"]},
+      {"name": "DetailTiling", "shift": 0, "width": 16, "encode": "half", "factors": ["param.DetailTiling"]}
+    ],
+    "Gloss_SSS_Falloff_ShadingModel": [
+      {"name": "Gloss", "shift": 24, "width": 8, "encode": "unorm", "factors": ["material.Shininess", "layer.GlossMult"], "divide": 255},
+      {"name": "SSS", "shift": 16, "width": 8, "encode": "unorm", "factors": ["param.SubsurfaceScattering"]},
+      {"name": "Falloff", "shift": 8, "width": 8, "encode": "unorm", "factors": ["param.WearDirtBlendFalloff"]},
+      {"name": "ShadingModel", "shift": 0, "width": 8, "encode": "uint", "factors": ["param.ShadingModel"]}
+    ],
+    "WearDiffRGB_DetailGloss": [
+      {"name": "WearDiff", "component": 0, "shift": 24, "width": 8, "encode": "unorm_sqrt", "factors": ["param.WearDiffuseColor.0", "layer.WearTint.0"]},
+      {"name": "WearDiff", "component": 1, "shift": 16, "width": 8, "encode": "unorm_sqrt", "factors": ["param.WearDiffuseColor.1", "layer.WearTint.1"]},
+      {"name": "WearDiff", "component": 2, "shift": 8, "width": 8, "encode": "unorm_sqrt", "factors": ["param.WearDiffuseColor.2", "layer.WearTint.2"]},
+      {"name": "DetailGloss", "shift": 0, "width": 8, "encode": "unorm", "factors": ["param.DetailGloss"]}
+    ],
+    "WearSpecRGB_WearGloss": [
+      {"name": "WearSpec", "component": 0, "shift": 24, "width": 8, "encode": "unorm_sqrt", "factors": ["param.WearSpecularColor.0"]},
+      {"name": "WearSpec", "component": 1, "shift": 16, "width": 8, "encode": "unorm_sqrt", "factors": ["param.WearSpecularColor.1"]},
+      {"name": "WearSpec", "component": 2, "shift": 8, "width": 8, "encode": "unorm_sqrt", "factors": ["param.WearSpecularColor.2"]},
+      {"name": "WearGloss", "shift": 0, "width": 8, "encode": "unorm", "factors": ["param.WearGlossiness", "layer.WearGloss"]}
+    ],
+    "HeightScaleBias": [
+      {"name": "HeightScale", "shift": 16, "width": 16, "encode": "half", "factors": ["layer.HeightScale"]},
+      {"name": "HeightBias", "shift": 0, "width": 16, "encode": "half", "factors": ["layer.HeightBias"]}
+    ],
+    "Padding_TintIdx": [
+      {"name": "TintIdx", "shift": 0, "width": 2, "encode": "uint", "factors": ["layer.PaletteTint"]},
+      {"name": "TintDiffuse", "shift": 2, "width": 1, "encode": "nonzero", "factors": ["layer.PaletteTint"], "zero_when": {"param.TintMode": 2}},
+      {"name": "TintSpecular", "shift": 3, "width": 1, "encode": "nonzero", "factors": ["layer.PaletteTint"], "zero_when": {"param.TintMode": 1}}
+    ]
+  },
+  "palette": {
+    "entries_prefix": "PackedTintPaletteBuffer.0[*].Entries[",
+    "words": {
+      "DiffR_DiffG": [
+        {"part": "diffuse", "component": 0, "shift": 16, "width": 16},
+        {"part": "diffuse", "component": 1, "shift": 0, "width": 16}
+      ],
+      "DiffB_padding": [
+        {"part": "diffuse", "component": 2, "shift": 16, "width": 16}
+      ],
+      "SpecR_SpecG": [
+        {"part": "specular", "component": 0, "shift": 16, "width": 16},
+        {"part": "specular", "component": 1, "shift": 0, "width": 16}
+      ],
+      "SpecB_Gloss": [
+        {"part": "specular", "component": 2, "shift": 16, "width": 16},
+        {"part": "gloss", "shift": 0, "width": 16}
+      ]
+    },
+    "palette_words": {
+      "PackedTintPaletteBuffer.0[*].DecalR": {"entry": 1, "fields": [
+        {"part": "decal", "component": 0, "shift": 24, "width": 8, "sqrt": true},
+        {"part": "decal", "component": 1, "shift": 16, "width": 8, "sqrt": true},
+        {"part": "decal", "component": 2, "shift": 8, "width": 8, "sqrt": true}
+      ]},
+      "PackedTintPaletteBuffer.0[*].DecalG": {"entry": 2, "fields": [
+        {"part": "decal", "component": 0, "shift": 24, "width": 8, "sqrt": true},
+        {"part": "decal", "component": 1, "shift": 16, "width": 8, "sqrt": true},
+        {"part": "decal", "component": 2, "shift": 8, "width": 8, "sqrt": true}
+      ]},
+      "PackedTintPaletteBuffer.0[*].DecalB": {"entry": 3, "fields": [
+        {"part": "decal", "component": 0, "shift": 24, "width": 8, "sqrt": true},
+        {"part": "decal", "component": 1, "shift": 16, "width": 8, "sqrt": true},
+        {"part": "decal", "component": 2, "shift": 8, "width": 8, "sqrt": true}
+      ]}
+    }
+  },
+  "instance_words": {
+    "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.wearFrostDamageInterference": {
+      "word": 0,
+      "fields": [
+        {"name": "Instance Wear", "shift": 0, "width": 8, "fold": false},
+        {"name": "Instance Frost", "shift": 8, "width": 8},
+        {"name": "Instance Damage", "shift": 16, "width": 8},
+        {"name": "Instance Interference", "shift": 24, "width": 8}
+      ]
+    },
+    "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.dirtColor": {
+      "word": 0,
+      "fields": [
+        {"name": "Instance Dirt Colour", "component": 0, "shift": 24, "width": 8},
+        {"name": "Instance Dirt Colour", "component": 1, "shift": 16, "width": 8},
+        {"name": "Instance Dirt Colour", "component": 2, "shift": 8, "width": 8},
+        {"name": "Instance Dirt Colour Alpha", "shift": 0, "width": 8}
+      ]
+    },
+    "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.tintPaletteIndex": {"word": "has_palette"},
+    "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.objectTint": {
+      "word": 0,
+      "fields": [
+        {"name": "Instance Tint", "component": 0, "shift": 0, "width": 8},
+        {"name": "Instance Tint", "component": 1, "shift": 8, "width": 8},
+        {"name": "Instance Tint", "component": 2, "shift": 16, "width": 8},
+        {"name": "Instance Tint Strength", "shift": 24, "width": 8}
+      ]
+    },
+    "cbMassiveInstancing.MassiveInstancing[*].vtData.y": {"word": "has_palette"},
+    "cbMassiveInstancing.MassiveInstancing[*].matInfo.x": {
+      "word": 0,
+      "fields": [
+        {"name": "Instance Tint", "component": 0, "shift": 0, "width": 8},
+        {"name": "Instance Tint", "component": 1, "shift": 8, "width": 8},
+        {"name": "Instance Tint", "component": 2, "shift": 16, "width": 8},
+        {"name": "Instance Tint Strength", "shift": 24, "width": 8}
+      ]
+    },
+    "cbMassiveInstancing.MassiveInstancing[*].matInfo.w": {
+      "word": 0,
+      "fields": [
+        {"name": "Instance Dissolve Bias", "shift": 16, "width": 16},
+        {"name": "Instance Random Phase", "shift": 0, "width": 16}
+      ]
+    },
+    "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.glowRG": {
+      "word": 0,
+      "fields": [
+        {"name": "Instance Glow", "component": 0, "shift": 16, "width": 16},
+        {"name": "Instance Glow", "component": 1, "shift": 0, "width": 16}
+      ]
+    },
+    "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.glowB_dissolveBiasScale_skinningExtraWeights_projEffects_unused": {"word": 32768,
+      "fields": [
+        {"name": "Instance Glow Blue", "shift": 16, "width": 16},
+        {"name": "Instance Dissolve Scale", "shift": 15, "width": 1},
+        {"name": "Instance Dissolve Bias", "shift": 8, "width": 7}
+      ]
+    }
+  },
+  "material_attributes": {
+    "PER_MATERIAL.MatEmissiveColor.x": {"attribute": "Emissive.0", "absent": {"value": 0.0, "assumed": "assumed: 0, no emissive colour. The export reads the same value for a material with no Emissive attribute: crates/starbreaker-3d/src/mtl.rs (emissive starts at 0), and the hand-made shader then makes no emission: blender_addon/starbreaker_addon/runtime/importer/builders.py:1916."}},
+    "PER_MATERIAL.MatEmissiveColor.y": {"attribute": "Emissive.1", "absent": {"value": 0.0, "assumed": "assumed: 0, no emissive colour. The export reads the same value for a material with no Emissive attribute: crates/starbreaker-3d/src/mtl.rs (emissive starts at 0), and the hand-made shader then makes no emission: blender_addon/starbreaker_addon/runtime/importer/builders.py:1916."}},
+    "PER_MATERIAL.MatEmissiveColor.z": {"attribute": "Emissive.2", "absent": {"value": 0.0, "assumed": "assumed: 0, no emissive colour. The export reads the same value for a material with no Emissive attribute: crates/starbreaker-3d/src/mtl.rs (emissive starts at 0), and the hand-made shader then makes no emission: blender_addon/starbreaker_addon/runtime/importer/builders.py:1916."}},
+    "PER_MATERIAL.MatEmissiveColor.w": {"attribute": "Glow", "encode": "linear_glow", "input": "Emission Strength", "controlled_with": "Emissive", "absent": {"value": 0.0, "assumed": "assumed: 0, no glow. The export reads the same value for a material with no Glow attribute: crates/starbreaker-3d/src/mtl.rs (glow starts at 0)."}},
+    "PER_MATERIAL._TintOverWrite_Opacity_fAlphaRef_GlowFactor.z": {"attribute": "AlphaTest", "absent": {"value": 0.0, "assumed": "assumed: 0, no alpha test. The export reads the same value for a material with no AlphaTest attribute: crates/starbreaker-3d/src/mtl.rs (alpha_test starts at 0)."}}
+  },
+  "virtual_inputs": {
+    "PER_MATERIAL._TintOverWrite_Opacity_fAlphaRef_GlowFactor.x": {"virtual_input": "$TintPaletteDecal", "input": "Tint Palette Decal", "assumed": "assumed: the game sets this value above 0 for a material whose stencil slot names the decal texture of the palette. The shader only tests it (HasTintPaletteDecal in the shader include FXConstantDefs) and then reads the decal colours of the palette. The hand-made shader does the same: blender_addon/starbreaker_addon/runtime/importer/layers.py:469 (the palette mode for a virtual stencil)."}
+  },
+  "instance_floats": {
+    "Instance Dirt": 0.0
+  },
+  "vertex_instance": {
+    "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.dirtAmountSH": "Instance Dirt"
+  },
+  "instance_textures": {
+    "DamageMapTex": [0.0, 0.0, 0.0, 0.0]
+  },
+  "layer_textures": {
+    "Diffuse": {"slot": "TexSlot1", "absent": {"channels": [1.0, 1.0, 1.0, 1.0], "assumed": "assumed: white, the colour is then the tint and the palette only. The hand-made shader does the same: blender_addon/starbreaker_addon/runtime/importer/layers.py:244 (Base Color stays 1, 1, 1 when the layer has no image)."}},
+    "Normal": {"slot": "TexSlot2", "absent": {"channels": [0.0, 0.0, 0.0, 0.0], "assumed": "assumed: 0 for the two channels, a flat surface (the shader reads signed values and makes the third component). The hand-made shader uses the flat normal colour for a layer with no normal image: blender_addon/starbreaker_addon/runtime/importer/layers.py:263."}},
+    "Gloss": {"slot": "TexSlot2", "attached": true, "absent": {"channels": [0.7975, 0.7975, 0.7975, 0.7975], "assumed": "assumed: the smoothness that the hand-made shader uses when the normal map has no gloss: blender_addon/starbreaker_addon/runtime/importer/layers.py:264 (Roughness Source 0.45), and roughness is sqrt(1 - smoothness) in blender_addon/starbreaker_addon/runtime/importer/groups.py:1825, so smoothness is 1 - 0.45 * 0.45. This is the value of the hand-made shader, not the neutral value 1."}},
+    "Height": {"slot": "TexSlot3", "absent": {"channels": [0.5, 0.5, 0.5, 0.5], "assumed": "assumed: the middle height, a flat surface. The hand-made shader makes no parallax for a layer with no height image: blender_addon/starbreaker_addon/runtime/importer/builders.py:1781."}},
+    "Specular": {"slot": "TexSlot6", "absent": {"channels": [1.0, 1.0, 1.0, 1.0], "assumed": "assumed: white, the reflectance is then the specular colour of the layer only. The hand-made shader reads no specular image for a layer and uses that colour: blender_addon/starbreaker_addon/runtime/importer/layers.py:158."}},
+    "Detail": {"slot": "TexSlot7", "absent": {"channels": [0.5, 0.5019608, 0.5, 0.5019608], "assumed": "assumed: the neutral value of each channel, the detail then changes no colour, no gloss and no normal. The shader reads the detail texel as .garb (GetDetailMapGrad in common.cfib): red is the colour and blue the gloss (UnpackDetailMap: 2v - 1, 0 at 0.5), green and alpha are the normal x and y (2v - 256/255, 0 at 128/255). The hand-made shader sets each detail strength to 0 for a layer with no detail image: blender_addon/starbreaker_addon/runtime/importer/layers.py:50; the engine formulas are in blender_addon/starbreaker_addon/runtime/detail_utils.py."}},
+    "Blend": {"slot": "TexSlot8", "absent": {"channels": [1.0, 1.0, 1.0, 1.0], "assumed": "assumed: 1, the layer blend then gives no wear. The hand-made shader makes no wear for a primary layer with no blend image: blender_addon/starbreaker_addon/runtime/wear_utils.py:102."}}
+  },
+  "material_textures": {
+    "RoomMap1": {"slot": "TexSlot7"},
+    "RoomMap2": {"slot": "TexSlot8"},
+    "RoomMap3": {"slot": "TexSlot9"},
+    "RoomMap4": {"slot": "TexSlot10"},
+    "RoomLayoutMap": {"slot": "TexSlot11"},
+    "InteriorTintMap": {"slot": "TexSlot12"},
+    "InteriorCustomMaskMap": {"slot": "TexSlot14"},
+    "InteriorLightTintMap": {"slot": "TexSlot13"},
+    "MacroAOMap": {"slot": "TexSlot1"},
+    "MacroNormalMap": {"slot": "TexSlot3"},
+    "MacroGlossMap": {"slot": "TexSlot3", "attached": true, "absent": {"channels": [1.0, 1.0, 1.0, 1.0], "assumed": "assumed: 1, the large scale normal map then changes no gloss. The hand-made shader reads only the normal of that map: blender_addon/starbreaker_addon/runtime/importer/builders.py:1885."}},
+    "MacroHeightMap": {"slot": "TexSlot6"},
+    "StencilMap": {"slot": "TexSlot7", "absent": {"channels": [0.0, 0.0, 0.0, 0.0], "assumed": "assumed: 0, the distance of a point that is not in a stencil shape, so the stencil changes nothing. The hand-made shader makes no stencil for a material with no stencil image: blender_addon/starbreaker_addon/runtime/importer/layers.py:421."}},
+    "StencilBreakup": {"slot": "TexSlot8", "absent": {"channels": [0.5, 0.5, 1.0, 1.0], "assumed": "assumed: the middle value for the colour and the gloss, and 1 for the wear alpha, so the breakup changes nothing. The hand-made shader reads no breakup image for the stencil of this family: blender_addon/starbreaker_addon/runtime/importer/layers.py:404."}},
+    "StencilEdgeWear": {"slot": "TexSlot9", "absent": {"channels": [1.0, 1.0, 1.0, 1.0], "assumed": "assumed: 1, the edge of the stencil then has no wear. The hand-made shader reads no edge wear image: blender_addon/starbreaker_addon/runtime/importer/layers.py:404."}},
+    "IridescenceTex": {"slot": "TexSlot10", "absent": {"channels": [0.25, 0.25, 0.25, 1.0], "assumed": "assumed: 0.25, the value for which the shader's iridescence tint is 1, so the reflectance does not change. The hand-made shader makes no ramp for a material with no gradient image: blender_addon/starbreaker_addon/runtime/importer/layers.py:517 (no ramp colour), and the ramp weight then stays 0: blender_addon/starbreaker_addon/runtime/importer/builders.py:1709."}},
+    "EmissiveMap": {"slot": "TexSlot14", "absent": {"channels": [0.0, 0.0, 0.0, 0.0], "assumed": "assumed: black, the material then gives no light. The hand-made shader sets an emission strength only for a material with an emissive image: blender_addon/starbreaker_addon/runtime/importer/builders.py:1916."}},
+    "EmissiveArrayMap": {"slot": "TexSlot15", "absent": {"channels": [1.0, 1.0, 1.0, 1.0], "assumed": "assumed: white, the glow colour is then the emissive map and the emissive colour only. The hand-made shader reads the emissive map alone and no array: blender_addon/starbreaker_addon/runtime/importer/builders.py:1649."}}
+  },
+  "engine_textures": {
+    "HueLUT": "Engine/EngineAssets/Textures/layerblendHueLUT.dds",
+    "g_NormalsCompressionTex": "Engine/EngineAssets/ScreenSpace/NormalsFitting.dds"
+  },
+  "clamp_samplers": ["LinearClampSampler", "PointClampSampler"],
+  "lighting_models": {
+    "0": "standard",
+    "1": "standard",
+    "2": "standard",
+    "3": "standard",
+    "4": "cloth",
+    "5": "clear_coat"
+  }
+}

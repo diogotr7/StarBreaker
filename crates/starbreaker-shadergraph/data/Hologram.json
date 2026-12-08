@@ -1,0 +1,184 @@
+{
+  "texture_matrices": {"PER_MATERIAL.MatDiffuseTCMatrix": "TexSlot1", "PER_MATERIAL.MatNormalTCMatrix": "TexSlot2", "PER_MATERIAL.MatDecalOverlayTCMatrix": "TexSlot9"},
+  "family": "Hologram",
+  "forward": [
+    {
+      "entry": "HologramPS",
+      "blend": "additive"
+    }
+  ],
+  "material_block": "PER_MATERIAL.",
+  "stage_input_prefix": "in.var.",
+  "view_prefixes": [
+    "CB_PER_VIEW_COMMON."
+  ],
+  "material_attributes": {
+    "PER_MATERIAL.MatDifColor.x": {
+      "attribute": "Diffuse.0",
+      "absent": {
+        "value": 1.0,
+        "assumed": "assumed: 1, a white diffuse colour. The export reads the same value for a material with no Diffuse attribute: crates/starbreaker-3d/src/mtl.rs (diffuse starts at 1)."
+      }
+    },
+    "PER_MATERIAL.MatDifColor.y": {
+      "attribute": "Diffuse.1",
+      "absent": {
+        "value": 1.0,
+        "assumed": "assumed: 1, a white diffuse colour. The export reads the same value for a material with no Diffuse attribute: crates/starbreaker-3d/src/mtl.rs (diffuse starts at 1)."
+      }
+    },
+    "PER_MATERIAL.MatDifColor.z": {
+      "attribute": "Diffuse.2",
+      "absent": {
+        "value": 1.0,
+        "assumed": "assumed: 1, a white diffuse colour. The export reads the same value for a material with no Diffuse attribute: crates/starbreaker-3d/src/mtl.rs (diffuse starts at 1)."
+      }
+    },
+    "PER_MATERIAL.MatDifColor.w": {
+      "attribute": "Opacity",
+      "absent": {
+        "value": 1.0,
+        "assumed": "assumed: 1, an opaque material. The export reads the same value for a material with no Opacity attribute: crates/starbreaker-3d/src/mtl.rs (opacity starts at 1)."
+      }
+    },
+    "PER_MATERIAL.MatSpecColor.x": {
+      "attribute": "Specular.0",
+      "absent": {
+        "value": 0.04,
+        "assumed": "assumed: 0.04, the reflectance of a dielectric. The export reads the same value for a material with no Specular attribute: crates/starbreaker-3d/src/mtl.rs (specular starts at 0.04), and the hand-made shader uses it: blender_addon/starbreaker_addon/runtime/importer/layers.py:276."
+      }
+    },
+    "PER_MATERIAL.MatSpecColor.y": {
+      "attribute": "Specular.1",
+      "absent": {
+        "value": 0.04,
+        "assumed": "assumed: 0.04, the reflectance of a dielectric. The export reads the same value for a material with no Specular attribute: crates/starbreaker-3d/src/mtl.rs (specular starts at 0.04), and the hand-made shader uses it: blender_addon/starbreaker_addon/runtime/importer/layers.py:276."
+      }
+    },
+    "PER_MATERIAL.MatSpecColor.z": {
+      "attribute": "Specular.2",
+      "absent": {
+        "value": 0.04,
+        "assumed": "assumed: 0.04, the reflectance of a dielectric. The export reads the same value for a material with no Specular attribute: crates/starbreaker-3d/src/mtl.rs (specular starts at 0.04), and the hand-made shader uses it: blender_addon/starbreaker_addon/runtime/importer/layers.py:276."
+      }
+    },
+    "PER_MATERIAL.MatSpecColor.w": {
+      "attribute": "Shininess",
+      "divide": 255,
+      "absent": {
+        "value": 128.0,
+        "assumed": "assumed: 128 (0.502 after the division by 255). The export reads the same value for a material with no Shininess attribute: crates/starbreaker-3d/src/mtl.rs (shininess starts at 128)."
+      }
+    },
+    "PER_MATERIAL.MatEmissiveColor.x": {
+      "attribute": "Emissive.0",
+      "absent": {
+        "value": 0.0,
+        "assumed": "assumed: 0, no emissive colour. The export reads the same value for a material with no Emissive attribute: crates/starbreaker-3d/src/mtl.rs (emissive starts at 0), and the hand-made shader then makes no emission: blender_addon/starbreaker_addon/runtime/importer/builders.py:1916."
+      }
+    },
+    "PER_MATERIAL.MatEmissiveColor.y": {
+      "attribute": "Emissive.1",
+      "absent": {
+        "value": 0.0,
+        "assumed": "assumed: 0, no emissive colour. The export reads the same value for a material with no Emissive attribute: crates/starbreaker-3d/src/mtl.rs (emissive starts at 0), and the hand-made shader then makes no emission: blender_addon/starbreaker_addon/runtime/importer/builders.py:1916."
+      }
+    },
+    "PER_MATERIAL.MatEmissiveColor.z": {
+      "attribute": "Emissive.2",
+      "absent": {
+        "value": 0.0,
+        "assumed": "assumed: 0, no emissive colour. The export reads the same value for a material with no Emissive attribute: crates/starbreaker-3d/src/mtl.rs (emissive starts at 0), and the hand-made shader then makes no emission: blender_addon/starbreaker_addon/runtime/importer/builders.py:1916."
+      }
+    },
+    "PER_MATERIAL.MatEmissiveColor.w": {
+      "attribute": "Glow",
+      "encode": "linear_glow",
+      "input": "Emission Strength",
+      "controlled_with": "Glow",
+      "absent": {
+        "value": 0.0,
+        "assumed": "assumed: 0, no glow. The export reads the same value for a material with no Glow attribute: crates/starbreaker-3d/src/mtl.rs (glow starts at 0)."
+      }
+    }
+  },
+  "clamp_samplers": [
+    "LinearClampSampler",
+    "PointClampSampler",
+    "glowMapSampler"
+  ],
+  "view_constants": {
+    "CB_PER_VIEW_COMMON.g_RenderResolution.x": {
+      "value": 1920.0,
+      "assumed": "assumed: 1920 by 1080 pixels. The shader repeats the interference noise each 64 pixels of the game's render (HologramPS: g_RenderResolution.xy * (1 / 64)). A render in Blender has its own size, so the noise has the size that it has in a 1920 by 1080 game render."
+    },
+    "CB_PER_VIEW_COMMON.g_RenderResolution.y": {
+      "value": 1080.0,
+      "assumed": "assumed: 1920 by 1080 pixels, see the width."
+    },
+    "CB_PER_VIEW_COMMON.g_NearFarClipDist.x": {
+      "value": 0.0,
+      "assumed": "assumed: 0. The shader fades the hologram out in the first 0.1 m in front of the near plane of the camera (HologramPS: saturate(10 * (depth - near))). Blender's camera has its own near plane, so the fade is in the first 0.1 m in front of the camera."
+    },
+    "CB_PER_VIEW_COMMON.g_Time.x": {
+      "value": 0.0,
+      "assumed": "assumed: 0, the first frame. The game moves the interference noise with the time (HologramVS: g_Time.x * 2 * InterferenceSpeedScale). A still render has no time, so the noise stays at its start place."
+    }
+  },
+  "instance_floats": {
+    "cbInstanceBuffer.InstanceBuffer[*].forwardInstData.opacity": 1.0
+  },
+  "material_textures": {
+    "diffuseMap": {
+      "slot": "TexSlot1",
+      "absent": {
+        "channels": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "assumed": "assumed: white, the colour is then the edge colour and the glow only. The hand-made shader does the same: blender_addon/starbreaker_addon/runtime/importer/builders.py:2278 (Base Color 1, 1, 1 when the material has no image)."
+      }
+    },
+    "normalMapTexture": {
+      "slot": "TexSlot2",
+      "absent": {
+        "channels": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "assumed": "assumed: 0 for the two channels, a flat surface (the shader reads signed values and makes the third component). The hand-made shader has no normal: blender_addon/starbreaker_addon/runtime/importer/builders.py:2259."
+      }
+    },
+    "decalMap": {
+      "slot": "TexSlot9",
+      "absent": {
+        "channels": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "assumed": "assumed: white, the decal then changes nothing (HologramPS multiplies the colour by the decal colour and alpha). The hand-made shader has no decal: blender_addon/starbreaker_addon/runtime/importer/builders.py:2259."
+      }
+    },
+    "glowMap": {
+      "slot": "TexSlot10",
+      "absent": {
+        "channels": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "assumed": "assumed: white, the edge then has no colour gradient. The hand-made shader has no gradient: blender_addon/starbreaker_addon/runtime/importer/builders.py:2259. The slot is not proven: the shader names the texture $CustomMap, TexSlot10 is the custom slot of the engine's texture list, and no material of this family in the game data has a file there."
+      }
+    }
+  },
+  "engine_textures": {
+    "screenNoiseMap": "Engine/EngineAssets/Textures/interference.dds"
+  }
+}

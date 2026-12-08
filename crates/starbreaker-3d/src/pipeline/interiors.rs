@@ -7,7 +7,8 @@
 //! `tint_palette_hash` (hash for texture cache keys) and
 //! `expand_loadout_into_placements` (loadout→interior placement expansion).
 //! Placements carry their container entity identity and links, and containers
-//! their proximity sensors (resolved in `interior_entities.rs`).
+//! their proximity sensors (resolved in `interior_entities.rs`) and lossless
+//! authored projector metadata, separate from renderable placements.
 //! Public types: `LoadedInteriors`, `InteriorCgfEntry`, `InteriorContainerData`.
 
 use crate::socpak::light_component::LightResolver;
@@ -65,6 +66,10 @@ pub(crate) struct InteriorContainerData {
     pub lights: Vec<crate::types::LightInfo>,
     /// Room extents in container-local space (see `socpak::room_volume`).
     pub room_volumes: Vec<crate::socpak::room_volume::RoomVolume>,
+    /// Lossless source records, never converted into mesh placements.
+    pub projectors: Vec<crate::SceneProjector>,
+    /// Explicit source refusals; these never discard unrelated geometry.
+    pub projector_refusals: Vec<crate::SceneProjectorRefusal>,
     /// Tint palette resolved from the socpak's IncludedObjects tint_palette_paths.
     pub palette: Option<mtl::TintPalette>,
     /// Proximity sensors (walk-up triggers) of this container.
@@ -407,7 +412,9 @@ fn normalize_root_light_only_container_transform(
     has_parent_helper: bool,
     payload: &crate::types::InteriorPayload,
 ) -> [[f32; 4]; 4] {
-    if has_parent_helper && payload.meshes.is_empty() && !payload.lights.is_empty() {
+    if has_parent_helper && payload.meshes.is_empty() && payload.projectors.is_empty()
+        && !payload.lights.is_empty()
+    {
         glam::Mat4::IDENTITY.to_cols_array_2d()
     } else {
         container_transform
@@ -815,6 +822,8 @@ pub(crate) fn build_interiors_from_payloads(
             parent_node_name: payload.parent_node_name.clone(),
             container_transform: payload.container_transform,
             room_volumes: payload.room_volumes.clone(),
+            projectors: payload.projectors.clone(),
+            projector_refusals: payload.projector_refusals.clone(),
             placements,
             lights: if include_lights {
                 payload
@@ -1958,6 +1967,8 @@ mod tests {
                     parent_node_name: None,
                     container_transform: identity,
                     room_volumes: Vec::new(),
+                    projectors: Vec::new(),
+                    projector_refusals: Vec::new(),
                     placements: vec![root_placement(0), root_placement(1)],
                     lights: Vec::new(),
                     palette: None,
@@ -1972,6 +1983,8 @@ mod tests {
                     parent_node_name: Some("hardpoint_interior_oc".to_string()),
                     container_transform: identity,
                     room_volumes: Vec::new(),
+                    projectors: Vec::new(),
+                    projector_refusals: Vec::new(),
                     placements: vec![root_placement(0), root_placement(1)],
                     lights: Vec::new(),
                     palette: None,
@@ -1985,6 +1998,8 @@ mod tests {
                     parent_node_name: Some("helper".to_string()),
                     container_transform: identity,
                     room_volumes: Vec::new(),
+                    projectors: Vec::new(),
+                    projector_refusals: Vec::new(),
                     placements: vec![root_placement(0)],
                     lights: Vec::new(),
                     palette: None,
@@ -2102,6 +2117,8 @@ mod tests {
             parent_node_name: None,
             meshes: Vec::new(),
             room_volumes: Vec::new(),
+            projectors: Vec::new(),
+            projector_refusals: Vec::new(),
             lights: vec![crate::types::LightInfo {
                 source_component: None,
                 // Synthetic fixture dimensions and flags.
@@ -2166,6 +2183,8 @@ mod tests {
             parent_node_name: None,
             meshes: Vec::new(),
             room_volumes: Vec::new(),
+            projectors: Vec::new(),
+            projector_refusals: Vec::new(),
             lights: vec![crate::types::LightInfo {
                 source_component: None,
                 // Synthetic fixture dimensions and flags.
@@ -2210,6 +2229,22 @@ mod tests {
             container_transform: crate::socpak::build_container_transform(pos, [0.0, 0.0, 0.0]),
             tint_palette_names: Vec::new(),
         }
+    }
+
+    #[test]
+    fn projector_container_is_not_a_light_only_container() {
+        let mut payload = light_only_payload("synthetic", [12., 23., 34.]);
+        payload.projectors.push(crate::SceneProjector {
+             source_to_container_transform: glam::Mat4::IDENTITY.to_cols_array_2d(),
+             ..crate::SceneProjector::new("synthetic.soc".into(), 71, crate::IncludedObjects::from_bytes(
+                &crate::included_objects::projector_tests::chunk(
+                    &crate::included_objects::projector_tests::record(), 136
+                )
+            ).unwrap().projectors.remove(0), None)
+        });
+        assert_eq!(normalize_root_light_only_container_transform(
+            payload.container_transform, true, &payload
+        ), payload.container_transform);
     }
 
     #[test]

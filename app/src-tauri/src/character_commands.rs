@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
-use starbreaker_3d::character::{identity, HeadIdentityContext};
+use starbreaker_3d::character::{self, identity, HeadIdentityContext};
 use starbreaker_chf::{Dna, DnaBlend, FacePart};
 use starbreaker_common::NameHash;
 use tauri::State;
@@ -199,6 +199,14 @@ impl DnaInput {
     }
 }
 
+/// P4k path of `gender`'s stock default CHF.
+fn default_chf_path(gender: Gender) -> &'static str {
+    match gender {
+        Gender::Male => r"Data\Libs\CharacterCustomizer\masculinedefault.chf",
+        Gender::Female => r"Data\Libs\CharacterCustomizer\femininedefault.chf",
+    }
+}
+
 /// Get (or lazily build + cache) the `HeadIdentityContext` for `gender`.
 fn context_for(
     state: &State<'_, AppState>,
@@ -214,7 +222,23 @@ fn context_for(
         .as_ref()
         .ok_or_else(|| AppError::Internal("P4K not loaded".into()))?
         .clone();
-    let ctx = Arc::new(HeadIdentityContext::load(&p4k, gender_hash)?);
+    let dcb_bytes = state
+        .dcb_bytes
+        .lock()
+        .as_ref()
+        .ok_or_else(|| AppError::Internal("DataCore not loaded".into()))?
+        .clone();
+    let db = starbreaker_datacore::Database::from_bytes(&dcb_bytes)?;
+    let mut ctx = HeadIdentityContext::load(&p4k, gender_hash)?;
+    // The eye details' material comes from the head item's default loadout,
+    // read from the gender's default CHF items.
+    let chf = starbreaker_chf::ChfFile::from_chf(&p4k.read_file(default_chf_path(gender))?)
+        .map_err(|e| AppError::Internal(format!("parse default chf: {e}")))?
+        .parse()
+        .map_err(|e| AppError::Internal(format!("parse default chf data: {e}")))?;
+    let parts = character::items::default_loadout_parts(&p4k, &db, &chf.itemport, character::gender_tag(gender_hash));
+    ctx.bind_part_materials(&p4k, &parts)?;
+    let ctx = Arc::new(ctx);
     state
         .head_contexts
         .lock()
@@ -299,11 +323,7 @@ fn build_chf_bytes(state: &State<'_, AppState>, dna: &DnaInput) -> Result<Vec<u8
         .as_ref()
         .ok_or_else(|| AppError::Internal("P4K not loaded".into()))?
         .clone();
-    let base_path = match dna.gender {
-        Gender::Male => r"Data\Libs\CharacterCustomizer\masculinedefault.chf",
-        Gender::Female => r"Data\Libs\CharacterCustomizer\femininedefault.chf",
-    };
-    let base_bytes = p4k.read_file(base_path)?;
+    let base_bytes = p4k.read_file(default_chf_path(dna.gender))?;
     let base = starbreaker_chf::ChfFile::from_chf(&base_bytes)
         .map_err(|e| AppError::Internal(format!("parse base chf: {e}")))?;
     let mut data = base

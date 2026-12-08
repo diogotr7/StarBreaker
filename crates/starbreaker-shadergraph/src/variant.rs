@@ -1,0 +1,745 @@
+//! The variant of one material: constants, live inputs and the variant key.
+//! Static affine UV bindings become mesh arithmetic and their coefficients
+//! are recorded in the key.
+//!
+//! [`specialize`] takes the scalar graph of a shader and the values of one
+//! material ([`Binding`]) and returns a [`Variant`]. Each material value is
+//! one of:
+//!
+//! - **structural**: an integer that goes into integer logic (a compare, an
+//!   index, a shift that is not a plain unpack). Blender has no integer
+//!   nodes, so it becomes a constant and is part of the key.
+//! - **live**: a float, or a bit field whose only use is the unpack to a
+//!   float (`byte / 255`, half float, or the integer as a float). It stays an
+//!   input: a leaf with the name `live:<input>` or `live:<input>.<x|y|z>`.
+//!   [`Variant::live`] has its [`Live`] description and its value.
+//! - **folded**: a live value that is exactly 0 in this material becomes a
+//!   constant, and the graph folds. The key records it. A value that the
+//!   add-on controls after import ([`Live::foldable`] is false) is never
+//!   folded.
+//!
+//! Which of the first two a value is comes from how the graph uses it, not
+//! from a table. The rule runs to a fixed point, because a constant index
+//! turns `select(index, word 0, word 1) >> 16` into a plain field of one word.
+//! Two exceptions come from the binding: a field that is the index of an
+//! element of an image array is structural ([`Binding::structural`]), and the
+//! read of that element becomes a 2-D read of its own image
+//! ([`Binding::array_image`]); Blender has no image array. A float member
+//! that holds a packed word and that the shader converts to an integer is
+//! that word ([`Binding::packed_float`]).
+//!
+//! [`Variant::key`] is the hash that materials with the same graph share.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+use sha2::{Digest, Sha256};
+
+use crate::Error;
+use crate::contract::PalettePart;
+use crate::difftest::RandomInputs;
+use crate::graph::{Deriv, Graph, Inputs, Kind, NodeId, Op, ScalarOp, TexRead};
+
+/// Version of the rules in this module. A change that can give another graph
+/// for the same shader and material gets a new number, so old graph files are
+/// not reused.
+pub const VARIANT_VERSION: u32 = 7;
+
+/// Prefix of the leaf name of a live input in [`Variant::graph`].
+pub const LIVE_PREFIX: &str = "live:";
+
+/// How the shader makes a float from a material value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unpack {
+    /// The value is a float already.
+    Float,
+    /// A bit field times 1/255.
+    Unorm,
+    /// A 16-bit field as a half float.
+    Half,
+    /// A bit field converted to a float, not scaled.
+    Integer,
+}
+
+/// The contract class of a live input.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LiveClass {
+    Parameter,
+    PackedField,
+    Palette { entry: u32, part: PalettePart },
+}
+
+/// The graph input that a live value is, or is one component of.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Live {
+    /// Name of the graph input.
+    pub name: String,
+    /// The component (0 to 2) of a vector input; `None` for a float input.
+    pub component: Option<u8>,
+    pub class: LiveClass,
+    /// False for a value that the add-on controls after import: it stays an
+    /// input also when it is 0.
+    pub foldable: bool,
+    /// True: the shader reads the square root of the input (a field that
+    /// stores a square root, which the shader squares).
+    pub sqrt: bool,
+}
+
+impl Live {
+    /// The name of the leaf in [`Variant::graph`].
+    pub fn leaf(&self) -> String {
+        match self.component {
+            Some(c) => format!("{LIVE_PREFIX}{}.{}", self.name, ['x', 'y', 'z'][c as usize % 3]),
+            None => format!("{LIVE_PREFIX}{}", self.name),
+        }
+    }
+}
+
+/// The values of one material, by the leaf names of the shader.
+pub trait Binding {
+    /// True for a leaf that is not material data (a mesh or a view value).
+    /// It stays a leaf of the graph with its name.
+    fn external(&self, leaf: &str) -> bool;
+
+    /// A float leaf that is the same constant for all materials of the
+    /// shader (a pixel input that the vertex shader sets to a constant). The
+    /// caller must hash these into the key, see [`Variant::key`].
+    fn constant(&self, _leaf: &str) -> Option<f32> {
+        None
+    }
+
+    /// The two float leaves whose product a float leaf is (a mesh value
+    /// times a product of uniforms that the vertex shader makes). The
+    /// variant reads the two leaves in place of `leaf`.
+    fn product(&self, _leaf: &str) -> Option<[String; 2]> {
+        None
+    }
+
+    /// Static affine UV/UV2 coefficients and offset. Specialization records
+    /// all five values in the variant key and emits ordinary graph arithmetic.
+    fn uv_affine(&self, _leaf: &str) -> Option<[f32; 5]> {
+        None
+    }
+
+    /// True: `leaf` is a packed word of the game that the shader declares
+    /// as a float and reads by its bits (`asuint`), for example the object
+    /// tint `matInfo.x` of a massive instance. The variant reads those bits
+    /// as the integer word with the same name, so its fields take the word
+    /// rules ([`Binding::value`] gives the same 32 bits for each kind).
+    fn packed_word(&self, _leaf: &str) -> bool {
+        false
+    }
+
+    /// The 32 bits of the material's value for `leaf` (a float by its bits, a
+    /// whole integer word, a boolean as 0 or 1). `None`: the material has no
+    /// value for it.
+    fn value(&self, kind: Kind, leaf: &str) -> Option<u32>;
+
+    /// The graph input of a live value: the float leaf `leaf`, or bits
+    /// `shift .. shift + width` (`field`) of the integer leaf `leaf`.
+    /// `Err` says why it has no input.
+    fn live(&self, leaf: &str, field: Option<(u32, u32)>, unpack: Unpack) -> Result<Live, String>;
+
+    /// The four channels of a texture that is the same at each point for
+    /// this material (for example a damage map that is empty). `None`: the
+    /// texture stays a read in the graph.
+    fn constant_texture(&self, image: &str) -> Option<[f32; 4]>;
+
+    /// The value of one channel of a texture that the game fills at run
+    /// time, where that channel is the same at each point (the alpha of the
+    /// picture behind a glass). `None`: the channel stays a read.
+    fn constant_channel(&self, _image: &str, _channel: u8) -> Option<f32> {
+        None
+    }
+
+    /// The value of each screen derivative, if the family assumes one.
+    /// Blender has no screen derivative. `None`: the derivative stays in the
+    /// graph. A derivative that sets the detail level of a texture read is
+    /// dropped later in any case (Blender selects the level).
+    fn derivative(&self) -> Option<f32> {
+        None
+    }
+
+    /// The pixel input that is the screen derivative `which` of the pixel
+    /// input `leaf`, if the family assumes one (for a position: the tangent
+    /// frame of the surface). The graph has that input times
+    /// [`Binding::derivative`]. `None`: the derivative is that constant.
+    fn derivative_input(&self, _which: Deriv, _leaf: &str) -> Option<String> {
+        None
+    }
+
+    /// True for an integer leaf whose fields are the index of an element of
+    /// an image array. Such a field is a constant also when the shader only
+    /// converts it to a float.
+    fn structural(&self, _leaf: &str) -> bool {
+        false
+    }
+
+    /// True for a float leaf that holds a packed integer word: the shader
+    /// converts it to an integer and reads its fields. The conversion is then
+    /// the integer leaf of the same name.
+    fn packed_float(&self, _leaf: &str) -> bool {
+        false
+    }
+
+    /// The image of element `index` of the image array `image`. `None`: the
+    /// read stays a read of the array.
+    fn array_image(&self, _image: &str, _index: u32) -> Option<String> {
+        None
+    }
+}
+
+/// One live input component and its value.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LiveValue {
+    pub live: Live,
+    /// `None` only for a value that the material does not have and that is
+    /// never folded (a palette entry: the add-on connects it).
+    pub value: Option<f32>,
+}
+
+/// The graph of one material with its constants in place.
+#[derive(Debug)]
+pub struct Variant {
+    pub graph: Graph,
+    /// The roots that [`specialize`] got, in the same order.
+    pub roots: Vec<NodeId>,
+    /// Leaf name in `graph` to the live input. Only inputs that `roots` read.
+    pub live: BTreeMap<String, LiveValue>,
+    /// Structural values: `leaf` or `leaf[shift:width]` to the integer.
+    pub structural: BTreeMap<String, u32>,
+    /// Live values that the zero rule made constants: leaf name to the bits.
+    pub folded: BTreeMap<String, u32>,
+    /// Textures that are constants: image name to the bits of the channels.
+    pub constant_textures: BTreeMap<String, [u32; 4]>,
+    /// Texture channels that are constants (`<image>.<channel>`) to the
+    /// bits: a rule of the table, or the blend channel of a missing layer.
+    pub constant_channels: BTreeMap<String, u32>,
+}
+
+impl Variant {
+    /// The variant key: materials with the same key have the same graph.
+    /// `spirv_hash` names the shader. A caller that adds more to the graph
+    /// than this module knows (texture layouts, mesh bindings) must hash that
+    /// into `spirv_hash` too.
+    pub fn key(&self, spirv_hash: &str) -> String {
+        let mut h = Sha256::new();
+        h.update(format!("variant {VARIANT_VERSION}\n{spirv_hash}\n"));
+        for (name, v) in &self.structural {
+            h.update(format!("s {name} {v}\n"));
+        }
+        for (name, v) in &self.folded {
+            h.update(format!("f {name} {v}\n"));
+        }
+        for (name, v) in &self.constant_textures {
+            h.update(format!("t {name} {v:?}\n"));
+        }
+        for (name, v) in &self.constant_channels {
+            h.update(format!("c {name} {v}\n"));
+        }
+        h.finalize()[..8].iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    /// True if one of `roots` (nodes of [`Variant::graph`]) is a finite
+    /// number that is not 0 for one of `trials` seeds. Each live input has
+    /// the value of the material (also an input that the add-on controls);
+    /// the other inputs and the textures have the values of
+    /// [`RandomInputs`]. False: with its own values the material gives 0
+    /// (for example a screen with no glow emits nothing).
+    pub fn emits(&self, roots: &[NodeId], trials: u64) -> bool {
+        struct Material<'a> {
+            live: &'a BTreeMap<String, LiveValue>,
+            random: RandomInputs,
+        }
+        impl Inputs for Material<'_> {
+            fn leaf(&mut self, kind: Kind, name: &str) -> u32 {
+                match self.live.get(name).and_then(|l| l.value) {
+                    Some(v) => v.to_bits(),
+                    None => self.random.leaf(kind, name),
+                }
+            }
+            fn texture(&mut self, read: &TexRead, coords: &[f32], extra: Option<f32>) -> [f32; 4] {
+                self.random.texture(read, coords, extra)
+            }
+        }
+        (0..trials).any(|seed| {
+            let mut inputs = Material { live: &self.live, random: RandomInputs { seed } };
+            self.graph.evaluate(roots, &mut inputs).into_iter().map(f32::from_bits).any(|v| v.is_finite() && v != 0.0)
+        })
+    }
+}
+
+fn unsupported(why: impl Into<String>) -> Error {
+    Error::Unsupported(why.into())
+}
+
+/// A node of the old graph in the new one.
+#[derive(Clone, Copy)]
+enum Mapped {
+    Node(NodeId),
+    /// A texture read that is a constant.
+    Texel([f32; 4]),
+}
+
+/// What [`rebuild`] asks for each kind of node. `None` keeps the node.
+trait Rules {
+    fn leaf(&mut self, _out: &mut Graph, _kind: Kind, _name: &str) -> Result<Option<NodeId>, Error> {
+        Ok(None)
+    }
+    fn field(&mut self, _out: &mut Graph, _leaf: &str, _shift: u32, _width: u32) -> Result<Option<NodeId>, Error> {
+        Ok(None)
+    }
+    fn texture(&mut self, _image: &str) -> Option<[f32; 4]> {
+        None
+    }
+    fn channel(&mut self, _image: &str, _channel: u8) -> Option<f32> {
+        None
+    }
+    /// A read of an image array at an element that `coords` (nodes of `out`)
+    /// make a constant, as a read of that element's image. `None` keeps it.
+    fn array(&mut self, _out: &Graph, _read: &TexRead, _coords: &[NodeId]) -> Option<TexRead> {
+        None
+    }
+    /// `args` are nodes of `out`.
+    fn scalar(&mut self, _out: &mut Graph, _op: ScalarOp, _args: &[NodeId]) -> Result<Option<NodeId>, Error> {
+        Ok(None)
+    }
+    /// The constant for each screen derivative ([`Binding::derivative`]).
+    fn derivative(&mut self) -> Option<f32> {
+        None
+    }
+    /// The input that is a screen derivative of `leaf` ([`Binding::derivative_input`]).
+    fn derivative_input(&mut self, _which: Deriv, _leaf: &str) -> Option<String> {
+        None
+    }
+}
+
+/// Copy the part of `g` that `roots` read into a new graph. The new graph
+/// folds again, so a constant from `rules` removes what depended on it.
+fn rebuild(g: &Graph, roots: &[NodeId], rules: &mut dyn Rules) -> Result<(Graph, Vec<NodeId>), Error> {
+    let mut out = Graph::new();
+    let mut map: HashMap<NodeId, Mapped> = HashMap::new();
+    for n in g.live(roots) {
+        let node = g.node(n);
+        let node_of = |map: &HashMap<NodeId, Mapped>, x: &NodeId| match map[x] {
+            Mapped::Node(id) => Ok(id),
+            Mapped::Texel(_) => Err(Error::Malformed("a texture read is used as a value".into())),
+        };
+        let args: Result<Vec<NodeId>, Error> = match node.op {
+            Op::TexChannel(_) => Ok(Vec::new()),
+            _ => node.args.iter().map(|x| node_of(&map, x)).collect(),
+        };
+        let args = args?;
+        let new = match &node.op {
+            Op::Const(bits) => Mapped::Node(out.constant(node.kind, *bits)),
+            Op::Leaf(name) => Mapped::Node(match rules.leaf(&mut out, node.kind, name)? {
+                Some(id) => id,
+                None => out.leaf(node.kind, name),
+            }),
+            Op::Field { leaf, shift, width } => Mapped::Node(match rules.field(&mut out, leaf, *shift, *width)? {
+                Some(id) => id,
+                None => out.bit_field(leaf, *shift, *width),
+            }),
+            Op::Tex(read) => {
+                let (coords, extra) = args.split_at(read.coords as usize);
+                let (read, coords) = match rules.array(&out, read, coords) {
+                    Some(element) => (element, &coords[..2]),
+                    None => (read.clone(), coords),
+                };
+                match rules.texture(&read.image) {
+                    Some(texel) => Mapped::Texel(texel),
+                    None => Mapped::Node(out.tex(read, coords, extra.first().copied())),
+                }
+            }
+            Op::TexChannel(c) => Mapped::Node(match map[&node.args[0]] {
+                Mapped::Texel(texel) => out.float(texel[*c as usize]),
+                Mapped::Node(tex) => {
+                    let image = match &out.node(tex).op {
+                        Op::Tex(read) => Some(read.image.clone()),
+                        _ => None,
+                    };
+                    match image.and_then(|image| rules.channel(&image, *c)) {
+                        Some(v) => out.float(v),
+                        None => out.tex_channel(tex, *c),
+                    }
+                }
+            }),
+            Op::Select => Mapped::Node(out.select(args[0], args[1], args[2])),
+            Op::Deriv(which) => Mapped::Node(match rules.derivative() {
+                Some(v) => {
+                    let input = match &out.node(args[0]).op {
+                        Op::Leaf(name) => rules.derivative_input(*which, &name.clone()),
+                        _ => None,
+                    };
+                    let scale = out.float(v);
+                    match input {
+                        Some(input) => {
+                            let input = match rules.leaf(&mut out, Kind::F, &input)? {
+                                Some(id) => id,
+                                None => out.leaf(Kind::F, &input),
+                            };
+                            out.op(ScalarOp::Mul, &[input, scale])
+                        }
+                        None => scale,
+                    }
+                }
+                None => out.deriv(*which, args[0]),
+            }),
+            Op::Scalar(op) => Mapped::Node(match rules.scalar(&mut out, *op, &args)? {
+                Some(id) => id,
+                None => out.op(*op, &args),
+            }),
+        };
+        map.insert(n, new);
+    }
+    let roots = roots
+        .iter()
+        .map(|r| match map[r] {
+            Mapped::Node(id) => Ok(id),
+            Mapped::Texel(_) => Err(Error::Malformed("a root is a texture read".into())),
+        })
+        .collect::<Result<_, _>>()?;
+    Ok((out, roots))
+}
+
+/// An integer source: a whole leaf, or a bit field of one.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+enum Source {
+    Leaf(String, Kind2),
+    Field(String, u32, u32),
+}
+
+/// [`Kind`] without the float and texture kinds (it must be `Ord`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+enum Kind2 {
+    Int,
+    Bool,
+}
+
+impl Source {
+    fn leaf(&self) -> &str {
+        match self {
+            Source::Leaf(name, _) | Source::Field(name, ..) => name,
+        }
+    }
+
+    fn label(&self) -> String {
+        match self {
+            Source::Leaf(name, _) => name.clone(),
+            Source::Field(name, shift, width) => format!("{name}[{shift}:{width}]"),
+        }
+    }
+}
+
+/// The integer inputs that reach integer logic: these must be constants.
+///
+/// A word that a `select` only chooses is not judged while `strict` is off:
+/// when the condition becomes a constant, the choice goes away and the word
+/// shows its real use.
+fn integer_sources(g: &Graph, roots: &[NodeId], binding: &dyn Binding, strict: bool) -> BTreeSet<Source> {
+    let live = g.live(roots);
+    let mut users: HashMap<NodeId, Vec<NodeId>> = HashMap::new();
+    for &n in &live {
+        for &a in &g.node(n).args {
+            users.entry(a).or_default().push(n);
+        }
+    }
+    let chosen_by_select = |n: NodeId, user: NodeId| {
+        let u = g.node(user);
+        u.op == Op::Select && u.args[0] != n
+    };
+    let mut bad = Vec::new();
+    for &n in &live {
+        let node = g.node(n);
+        let none = Vec::new();
+        let us = users.get(&n).unwrap_or(&none);
+        match (&node.op, node.kind) {
+            (Op::Leaf(name), Kind::B) if !binding.external(name) => bad.push(n),
+            (Op::Const(_), _) | (_, Kind::F | Kind::B | Kind::Tex) => {}
+            (Op::Field { leaf, .. }, _)
+                if !binding.structural(leaf)
+                    && us.iter().all(|&u| matches!(g.node(u).op, Op::Scalar(ScalarOp::U2F | ScalarOp::Half))) => {}
+            (Op::Leaf(_) | Op::Select, _) if !strict && us.iter().all(|&u| chosen_by_select(n, u)) => {}
+            _ => bad.push(n),
+        }
+    }
+    let mut out = BTreeSet::new();
+    let mut seen = BTreeSet::new();
+    while let Some(n) = bad.pop() {
+        if !seen.insert(n) {
+            continue;
+        }
+        let node = g.node(n);
+        match (&node.op, node.kind) {
+            (Op::Leaf(name), Kind::I) => drop(out.insert(Source::Leaf(name.clone(), Kind2::Int))),
+            (Op::Leaf(name), Kind::B) => drop(out.insert(Source::Leaf(name.clone(), Kind2::Bool))),
+            (Op::Field { leaf, shift, width }, _) => drop(out.insert(Source::Field(leaf.clone(), *shift, *width))),
+            (Op::Select, _) if !strict => {} // the integers of its condition are judged on their own
+            // Only through integers: a float that becomes an integer is not an input word.
+            _ => bad.extend(node.args.iter().copied().filter(|&a| {
+                matches!(g.node(a).kind, Kind::I | Kind::B) && !matches!(g.node(a).op, Op::Const(_))
+            })),
+        }
+    }
+    out
+}
+
+struct Structural<'a> {
+    binding: &'a dyn Binding,
+    values: &'a BTreeMap<Source, u32>,
+    textures: &'a mut BTreeMap<String, [u32; 4]>,
+    channels: &'a mut BTreeMap<String, u32>,
+    affine: &'a mut BTreeMap<String, u32>,
+}
+
+impl Rules for Structural<'_> {
+    fn derivative(&mut self) -> Option<f32> {
+        self.binding.derivative()
+    }
+
+    fn derivative_input(&mut self, which: Deriv, leaf: &str) -> Option<String> {
+        self.binding.derivative_input(which, leaf)
+    }
+
+    fn leaf(&mut self, out: &mut Graph, kind: Kind, name: &str) -> Result<Option<NodeId>, Error> {
+        if kind == Kind::F {
+            if let Some(coefficients) = self.binding.uv_affine(name) {
+                if coefficients.iter().any(|v| !v.is_finite()) {
+                    return Err(unsupported(format!("nonfinite UV transform: {name}")));
+                }
+                for (i, v) in coefficients.iter().enumerate() {
+                    self.affine.insert(format!("uv_affine:{name}:{i}"), v.to_bits());
+                }
+                let mut sum = out.float(coefficients[4]);
+                for (i, weight) in coefficients[..4].iter().enumerate().filter(|(_, v)| **v != 0.0) {
+                    let attribute = if i < 2 { crate::MeshAttribute::Uv } else { crate::MeshAttribute::Uv2 };
+                    let mesh = out.leaf(Kind::F, &crate::bind::mesh_leaf(attribute, (i % 2) as u8));
+                    let factor = out.float(*weight);
+                    let term = out.op(ScalarOp::Mul, &[mesh, factor]);
+                    sum = out.op(ScalarOp::Add, &[sum, term]);
+                }
+                return Ok(Some(sum));
+            }
+            if let Some([a, b]) = self.binding.product(name) {
+                let (a, b) = (out.leaf(Kind::F, &a), out.leaf(Kind::F, &b));
+                return Ok(Some(out.op(ScalarOp::Mul, &[a, b])));
+            }
+            return Ok(self.binding.constant(name).map(|v| out.float(v)));
+        }
+        let key = Source::Leaf(name.to_owned(), if kind == Kind::B { Kind2::Bool } else { Kind2::Int });
+        Ok(self.values.get(&key).map(|&v| out.constant(kind, v)))
+    }
+
+    fn field(&mut self, out: &mut Graph, leaf: &str, shift: u32, width: u32) -> Result<Option<NodeId>, Error> {
+        Ok(self.values.get(&Source::Field(leaf.to_owned(), shift, width)).map(|&v| out.int(v)))
+    }
+
+    fn channel(&mut self, image: &str, channel: u8) -> Option<f32> {
+        let v = self.binding.constant_channel(image, channel)?;
+        self.channels.insert(format!("{image}.{channel}"), v.to_bits());
+        Some(v)
+    }
+
+    fn texture(&mut self, image: &str) -> Option<[f32; 4]> {
+        let texel = self.binding.constant_texture(image)?;
+        self.textures.insert(image.to_owned(), texel.map(f32::to_bits));
+        Some(texel)
+    }
+
+    fn array(&mut self, out: &Graph, read: &TexRead, coords: &[NodeId]) -> Option<TexRead> {
+        let [_, _, index] = coords else { return None };
+        let index = f32::from_bits(out.const_bits(*index)?);
+        if !(index >= 0.0 && index.fract() == 0.0) {
+            return None;
+        }
+        let image = self.binding.array_image(&read.image, index as u32)?;
+        Some(TexRead { image, coords: 2, ..read.clone() })
+    }
+
+    fn scalar(&mut self, out: &mut Graph, op: ScalarOp, args: &[NodeId]) -> Result<Option<NodeId>, Error> {
+        // A float member that holds a packed word, converted to an integer
+        // (`packed_float`) or read by its bits (`packed_word`): the word. Its
+        // fields are then the same as in a build that declares the member as
+        // an integer.
+        let packed = match op {
+            ScalarOp::F2U => |b: &dyn Binding, name: &str| b.packed_float(name),
+            ScalarOp::F2Bits => |b: &dyn Binding, name: &str| b.packed_word(name),
+            _ => return Ok(None),
+        };
+        let node = out.node(args[0]);
+        Ok(match &node.op {
+            // The word folds as an integer leaf of the shader does.
+            Op::Leaf(name) if node.kind == Kind::F && packed(self.binding, name) => {
+                let name = name.clone();
+                Some(self.leaf(out, Kind::I, &name)?.unwrap_or_else(|| out.leaf(Kind::I, &name)))
+            }
+            _ => None,
+        })
+    }
+}
+
+/// The live floats: float leaves, and fields with an unpack.
+struct LiveRules<'a> {
+    binding: &'a dyn Binding,
+    /// Only the fields that are converted with no scale are left.
+    integers: bool,
+    live: &'a mut BTreeMap<String, LiveValue>,
+    folded: &'a mut BTreeMap<String, u32>,
+    /// Inputs that have no value or no rule, by the name of the leaf, with
+    /// the reason. Each stays in the graph as it is. It is an error only if
+    /// the graph still reads it when all constants are in place.
+    refused: &'a mut BTreeMap<String, String>,
+}
+
+fn field_value(word: u32, shift: u32, width: u32) -> u32 {
+    let mask = if width >= 32 { u32::MAX } else { (1 << width) - 1 };
+    word.checked_shr(shift).unwrap_or(0) & mask
+}
+
+impl LiveRules<'_> {
+    /// The node of a live value: its leaf, or a constant by the zero rule.
+    /// `None` (and a note in `refused`) if it has no rule or no value.
+    fn keep(&mut self, out: &mut Graph, live: Result<Live, String>, value: Option<f32>, source: &str) -> Option<NodeId> {
+        let live = match live {
+            Ok(live) if value.is_some() || !live.foldable => live,
+            Ok(_) => {
+                self.refused.insert(source.to_owned(), format!("input without a value: {source}"));
+                return None;
+            }
+            Err(why) => {
+                self.refused.insert(source.to_owned(), why);
+                return None;
+            }
+        };
+        let leaf = live.leaf();
+        if let Some(v) = value.filter(|v| *v == 0.0 && live.foldable) {
+            self.folded.insert(leaf, v.to_bits());
+            return Some(out.float(v));
+        }
+        let id = out.leaf(Kind::F, &leaf);
+        let id = if live.sqrt { out.op(ScalarOp::Sqrt, &[id]) } else { id };
+        self.live.insert(leaf, LiveValue { live, value });
+        Some(id)
+    }
+
+    fn unpacked(&mut self, out: &mut Graph, field: NodeId, unpack: Unpack) -> Option<NodeId> {
+        let Op::Field { leaf, shift, width } = out.node(field).op.clone() else { return None };
+        let live = self.binding.live(&leaf, Some((shift, width)), unpack);
+        let value = self.binding.value(Kind::I, &leaf).map(|word| {
+            let bits = field_value(word, shift, width);
+            match unpack {
+                Unpack::Half => crate::fold::half_to_f32(bits),
+                Unpack::Unorm => bits as f32 * (1.0 / 255.0),
+                Unpack::Integer | Unpack::Float => bits as f32,
+            }
+        });
+        self.keep(out, live, value, &leaf)
+    }
+}
+
+impl Rules for LiveRules<'_> {
+    fn leaf(&mut self, out: &mut Graph, kind: Kind, name: &str) -> Result<Option<NodeId>, Error> {
+        if self.integers || kind != Kind::F || self.binding.external(name) || name.starts_with(LIVE_PREFIX) {
+            return Ok(None);
+        }
+        let live = self.binding.live(name, None, Unpack::Float);
+        let value = self.binding.value(Kind::F, name).map(f32::from_bits);
+        Ok(self.keep(out, live, value, name))
+    }
+
+    fn scalar(&mut self, out: &mut Graph, op: ScalarOp, args: &[NodeId]) -> Result<Option<NodeId>, Error> {
+        let is_field = |g: &Graph, n: NodeId| matches!(g.node(n).op, Op::Field { .. });
+        Ok(match op {
+            ScalarOp::U2F if self.integers && is_field(out, args[0]) => self.unpacked(out, args[0], Unpack::Integer),
+            ScalarOp::Half if !self.integers && is_field(out, args[0]) => self.unpacked(out, args[0], Unpack::Half),
+            ScalarOp::Mul if !self.integers => {
+                let mut unorm = None;
+                for (scale, value) in [(args[0], args[1]), (args[1], args[0])] {
+                    let byte = out.const_bits(scale).is_some_and(|b| (f32::from_bits(b) - 1.0 / 255.0).abs() < 1e-9);
+                    let node = out.node(value);
+                    if byte && node.op == Op::Scalar(ScalarOp::U2F) && is_field(out, node.args[0]) {
+                        unorm = self.unpacked(out, node.args[0], Unpack::Unorm);
+                    }
+                }
+                unorm
+            }
+            _ => None,
+        })
+    }
+}
+
+/// The variant of the material with the values of `binding`, for the part of
+/// `graph` that `roots` read.
+pub fn specialize(graph: &Graph, roots: &[NodeId], binding: &dyn Binding) -> Result<Variant, Error> {
+    // 1. Structural values, to a fixed point.
+    let mut structural: BTreeMap<Source, u32> = BTreeMap::new();
+    let mut constant_textures = BTreeMap::new();
+    let mut constant_channels = BTreeMap::new();
+    let mut affine = BTreeMap::new();
+    let mut rules =
+        Structural { binding, values: &structural, textures: &mut constant_textures, channels: &mut constant_channels, affine: &mut affine };
+    let (mut g, mut r) = rebuild(graph, roots, &mut rules)?;
+    let mut settled = false;
+    for _ in 0..8 {
+        let mut new: Vec<Source> =
+            integer_sources(&g, &r, binding, false).into_iter().filter(|s| !structural.contains_key(s)).collect();
+        if new.is_empty() {
+            new = integer_sources(&g, &r, binding, true).into_iter().filter(|s| !structural.contains_key(s)).collect();
+        }
+        if new.is_empty() {
+            settled = true;
+            break;
+        }
+        for source in new {
+            // A view value with a constant of the table (`Eye`:
+            // `g_RenderFeatureFlags`) folds as a material value does.
+            if binding.external(source.leaf()) && binding.constant(source.leaf()).is_none() {
+                return Err(unsupported(format!("mesh or view input in integer logic: {}", source.leaf())));
+            }
+            let kind = if matches!(source, Source::Leaf(_, Kind2::Bool)) { Kind::B } else { Kind::I };
+            let word = binding
+                .value(kind, source.leaf())
+                .ok_or_else(|| unsupported(format!("input without a value: {}", source.leaf())))?;
+            let value = match source {
+                Source::Field(_, shift, width) => field_value(word, shift, width),
+                Source::Leaf(..) => word,
+            };
+            structural.insert(source, value);
+        }
+        let mut rules =
+            Structural { binding, values: &structural, textures: &mut constant_textures, channels: &mut constant_channels, affine: &mut affine };
+        (g, r) = rebuild(graph, roots, &mut rules)?;
+    }
+    if !settled {
+        return Err(unsupported("structural values did not settle"));
+    }
+
+    // 2. Live floats and the zero rule. Scaled fields first: a field that is
+    //    left with a plain conversion is then the integer as a float.
+    let (mut live, mut folded, mut refused) = (BTreeMap::new(), BTreeMap::new(), BTreeMap::new());
+    for integers in [false, true] {
+        let mut rules = LiveRules { binding, integers, live: &mut live, folded: &mut folded, refused: &mut refused };
+        (g, r) = rebuild(&g, &r, &mut rules)?;
+    }
+    // Folding can remove the last use of an input: only what the graph still
+    // reads is an input, and only that needs a value.
+    let mut used = BTreeSet::new();
+    for n in g.live(&r) {
+        let node = g.node(n);
+        let name = match &node.op {
+            Op::Leaf(name) => name,
+            Op::Field { leaf, .. } => leaf,
+            _ => continue,
+        };
+        if let Some(why) = refused.get(name) {
+            return Err(unsupported(why.clone()));
+        }
+        if node.kind == Kind::I {
+            return Err(unsupported(format!("integer input that is not a constant: {name}")));
+        }
+        used.insert(name.clone());
+    }
+    live.retain(|leaf, _| used.contains(leaf));
+    let mut structural: BTreeMap<_, _> = structural.into_iter().map(|(source, v)| (source.label(), v)).collect();
+    structural.extend(affine);
+    Ok(Variant { graph: g, roots: r, live, structural, folded, constant_textures, constant_channels })
+}

@@ -1,0 +1,81 @@
+{
+  "texture_matrices": {"PER_MATERIAL.MatDiffuseTCMatrix": "TexSlot1", "PER_MATERIAL.MatNormalTCMatrix": "TexSlot2", "PER_MATERIAL.MatDecalOverlayTCMatrix": "TexSlot9"},
+  "family": "HumanSkin_V2",
+  "gbuffer_entry": "SkinZPassPS_V2",
+  "runtime_flags": [],
+  "material_block": "PER_MATERIAL.",
+  "stage_input_prefix": "in.var.",
+  "view_prefixes": ["CB_PER_VIEW_COMMON."],
+  "screen_derivative": {"value": 1.0, "assumed": "assumed: each screen derivative has the same size, a pixel footprint that is a square in texture space (the surface seen face on). The shader uses the derivatives of the texture coordinates only as the ratio of their lengths, which fades the micro detail normal at grazing angles; the ratio is then 1, the full micro detail. Blender has no screen derivative."},
+  "layer_words": {},
+  "palette": {"entries_prefix": "PackedTintPaletteBuffer.0[*].Entries[", "words": {}},
+  "instance_words": {},
+  "instance_floats": {
+    "PER_INSTANCE.GameSweatAmount": 0.0,
+    "PER_INSTANCE.PI_WrinklesMask[0].x": 0.0, "PER_INSTANCE.PI_WrinklesMask[0].y": 0.0, "PER_INSTANCE.PI_WrinklesMask[0].z": 0.0, "PER_INSTANCE.PI_WrinklesMask[0].w": 0.0,
+    "PER_INSTANCE.PI_WrinklesMask[1].x": 0.0, "PER_INSTANCE.PI_WrinklesMask[1].y": 0.0, "PER_INSTANCE.PI_WrinklesMask[1].z": 0.0, "PER_INSTANCE.PI_WrinklesMask[1].w": 0.0,
+    "PER_INSTANCE.PI_WrinklesMask[2].x": 0.0, "PER_INSTANCE.PI_WrinklesMask[2].y": 0.0, "PER_INSTANCE.PI_WrinklesMask[2].z": 0.0, "PER_INSTANCE.PI_WrinklesMask[2].w": 0.0,
+    "PER_INSTANCE.PI_WrinklesMask[3].x": 0.0, "PER_INSTANCE.PI_WrinklesMask[3].y": 0.0, "PER_INSTANCE.PI_WrinklesMask[3].z": 0.0, "PER_INSTANCE.PI_WrinklesMask[3].w": 0.0,
+    "PER_INSTANCE.PI_WrinklesMask[4].x": 0.0, "PER_INSTANCE.PI_WrinklesMask[4].y": 0.0, "PER_INSTANCE.PI_WrinklesMask[4].z": 0.0, "PER_INSTANCE.PI_WrinklesMask[4].w": 0.0,
+    "PER_INSTANCE.PI_WrinklesMask[5].x": 0.0, "PER_INSTANCE.PI_WrinklesMask[5].y": 0.0, "PER_INSTANCE.PI_WrinklesMask[5].z": 0.0, "PER_INSTANCE.PI_WrinklesMask[5].w": 0.0,
+    "PER_INSTANCE.PI_WrinklesMask[6].x": 0.0, "PER_INSTANCE.PI_WrinklesMask[6].y": 0.0, "PER_INSTANCE.PI_WrinklesMask[6].z": 0.0, "PER_INSTANCE.PI_WrinklesMask[6].w": 0.0,
+    "PER_INSTANCE.PI_WrinklesMask[7].x": 0.0, "PER_INSTANCE.PI_WrinklesMask[7].y": 0.0, "PER_INSTANCE.PI_WrinklesMask[7].z": 0.0, "PER_INSTANCE.PI_WrinklesMask[7].w": 0.0,
+    "PER_INSTANCE.PI_WrinklesMask[8].x": 0.0, "PER_INSTANCE.PI_WrinklesMask[8].y": 0.0, "PER_INSTANCE.PI_WrinklesMask[8].z": 0.0, "PER_INSTANCE.PI_WrinklesMask[8].w": 0.0,
+    "PER_INSTANCE.PI_WrinklesMask[9].x": 0.0, "PER_INSTANCE.PI_WrinklesMask[9].y": 0.0, "PER_INSTANCE.PI_WrinklesMask[9].z": 0.0, "PER_INSTANCE.PI_WrinklesMask[9].w": 0.0,
+    "PER_INSTANCE.PI_WrinklesMask[10].x": 0.0, "PER_INSTANCE.PI_WrinklesMask[10].y": 0.0, "PER_INSTANCE.PI_WrinklesMask[10].z": 0.0, "PER_INSTANCE.PI_WrinklesMask[10].w": 0.0
+  },
+  "instance_inputs": {
+    "PER_INSTANCE.GameSweatAmount": "Sweat Amount",
+    "PER_INSTANCE.PI_WrinklesMask[0].x": "wrinkle_00", "PER_INSTANCE.PI_WrinklesMask[0].y": "wrinkle_01", "PER_INSTANCE.PI_WrinklesMask[0].z": "wrinkle_02", "PER_INSTANCE.PI_WrinklesMask[0].w": "wrinkle_03",
+    "PER_INSTANCE.PI_WrinklesMask[1].x": "wrinkle_04", "PER_INSTANCE.PI_WrinklesMask[1].y": "wrinkle_05", "PER_INSTANCE.PI_WrinklesMask[1].z": "wrinkle_06", "PER_INSTANCE.PI_WrinklesMask[1].w": "wrinkle_07",
+    "PER_INSTANCE.PI_WrinklesMask[2].x": "wrinkle_08", "PER_INSTANCE.PI_WrinklesMask[2].y": "wrinkle_09", "PER_INSTANCE.PI_WrinklesMask[2].z": "wrinkle_10", "PER_INSTANCE.PI_WrinklesMask[2].w": "wrinkle_11",
+    "PER_INSTANCE.PI_WrinklesMask[3].x": "wrinkle_12", "PER_INSTANCE.PI_WrinklesMask[3].y": "wrinkle_13", "PER_INSTANCE.PI_WrinklesMask[3].z": "wrinkle_14", "PER_INSTANCE.PI_WrinklesMask[3].w": "wrinkle_15",
+    "PER_INSTANCE.PI_WrinklesMask[4].x": "wrinkle_16", "PER_INSTANCE.PI_WrinklesMask[4].y": "wrinkle_17", "PER_INSTANCE.PI_WrinklesMask[4].z": "wrinkle_18", "PER_INSTANCE.PI_WrinklesMask[4].w": "wrinkle_19",
+    "PER_INSTANCE.PI_WrinklesMask[5].x": "wrinkle_20", "PER_INSTANCE.PI_WrinklesMask[5].y": "wrinkle_21", "PER_INSTANCE.PI_WrinklesMask[5].z": "wrinkle_22", "PER_INSTANCE.PI_WrinklesMask[5].w": "wrinkle_23"
+  },
+  "instance_textures": {
+    "trickleMap": [0.0, 0.0, 0.0, 0.0]
+  },
+  "layer_textures": {},
+  "material_attributes": {
+    "PER_MATERIAL.MatDifColor.x": {"attribute": "Diffuse.0", "absent": {"value": 1.0, "assumed": "assumed: 1, a white diffuse colour. The export reads the same value for a material with no Diffuse attribute: crates/starbreaker-3d/src/mtl.rs (diffuse starts at 1)."}},
+    "PER_MATERIAL.MatDifColor.y": {"attribute": "Diffuse.1", "absent": {"value": 1.0, "assumed": "assumed: 1, a white diffuse colour. The export reads the same value for a material with no Diffuse attribute: crates/starbreaker-3d/src/mtl.rs (diffuse starts at 1)."}},
+    "PER_MATERIAL.MatDifColor.z": {"attribute": "Diffuse.2", "absent": {"value": 1.0, "assumed": "assumed: 1, a white diffuse colour. The export reads the same value for a material with no Diffuse attribute: crates/starbreaker-3d/src/mtl.rs (diffuse starts at 1)."}},
+    "PER_MATERIAL.MatDifColor.w": {"attribute": "Opacity", "absent": {"value": 1.0, "assumed": "assumed: 1, an opaque material. The export reads the same value for a material with no Opacity attribute: crates/starbreaker-3d/src/mtl.rs (opacity starts at 1)."}},
+    "PER_MATERIAL.MatSpecColor.x": {"attribute": "Specular.0", "absent": {"value": 0.04, "assumed": "assumed: 0.04, the reflectance of a dielectric. The export reads the same value for a material with no Specular attribute: crates/starbreaker-3d/src/mtl.rs (specular starts at 0.04)."}},
+    "PER_MATERIAL.MatSpecColor.y": {"attribute": "Specular.1", "absent": {"value": 0.04, "assumed": "assumed: 0.04, the reflectance of a dielectric. The export reads the same value for a material with no Specular attribute: crates/starbreaker-3d/src/mtl.rs (specular starts at 0.04)."}},
+    "PER_MATERIAL.MatSpecColor.z": {"attribute": "Specular.2", "absent": {"value": 0.04, "assumed": "assumed: 0.04, the reflectance of a dielectric. The export reads the same value for a material with no Specular attribute: crates/starbreaker-3d/src/mtl.rs (specular starts at 0.04)."}},
+    "PER_MATERIAL.MatSpecColor.w": {"attribute": "Shininess", "divide": 255, "absent": {"value": 128.0, "assumed": "assumed: 128 (0.502 after the division by 255). The export reads the same value for a material with no Shininess attribute: crates/starbreaker-3d/src/mtl.rs (shininess starts at 128)."}},
+    "PER_MATERIAL.DetailTiling.x": {"attribute": "TexSlot6.Tiling.0", "absent": {"value": 1.0, "assumed": "assumed: 1, no tiling, for a material with no TexSlot6 texture. The engine fills this constant from the tiling of the texture modifier of TexSlot6, and a slot with no modifier has tiling 1 (crates/starbreaker-3d/src/shader_graph/values.rs, fn tiling)."}},
+    "PER_MATERIAL.DetailTiling.y": {"attribute": "TexSlot6.Tiling.1", "absent": {"value": 1.0, "assumed": "assumed: 1, no tiling, for a material with no TexSlot6 texture. The engine fills this constant from the tiling of the texture modifier of TexSlot6, and a slot with no modifier has tiling 1 (crates/starbreaker-3d/src/shader_graph/values.rs, fn tiling)."}},
+    "PER_MATERIAL._TintOverWrite_Opacity_fAlphaRef_GlowFactor.z": {"attribute": "AlphaTest", "absent": {"value": 0.0, "assumed": "assumed: 0, no alpha test. The export reads the same value for a material with no AlphaTest attribute: crates/starbreaker-3d/src/mtl.rs (alpha_test starts at 0)."}}
+  },
+  "material_textures": {
+    "diffuseMap": {"slot": "TexSlot1", "absent": {"channels": [1.0, 1.0, 1.0, 1.0], "assumed": "assumed: white, the albedo is then the diffuse colour of the material only. The hand-made skin shader does the same: blender_addon/starbreaker_addon/runtime/importer/skin.py:100 (albedo 1, 1, 1 when the material has no TexSlot1 image)."}},
+    "normalMapTexture": {"slot": "TexSlot2", "absent": {"channels": [0.0, 0.0, 0.0, 0.0], "assumed": "assumed: 0 for the two channels, a flat surface (the shader reads signed values, as in the HardSurface table). The hand-made skin shader uses the flat normal colour when the material has no TexSlot2 image: blender_addon/starbreaker_addon/runtime/importer/skin.py:102."}},
+    "smoothnessMap": {"slot": "TexSlot2", "attached": true, "absent": {"channels": [1.0, 1.0, 1.0, 1.0], "assumed": "assumed: 1, the smoothness is then the material value only. The hand-made skin shader uses the gloss 1 when the material has no TexSlot2 image: blender_addon/starbreaker_addon/runtime/importer/skin.py:103."}},
+    "wrinkleDiffuseAtlas": {"slot": "TexSlot3"},
+    "specularMap": {"slot": "TexSlot4", "absent": {"channels": [1.0, 1.0, 1.0, 1.0], "assumed": "assumed: white, the reflectance is then the specular colour of the material only. The hand-made skin shader does the same: blender_addon/starbreaker_addon/runtime/importer/skin.py:145."}},
+    "BlemishMaskMap": {"slot": "TexSlot5", "absent": {"channels": [0.0, 0.0, 0.0, 0.0], "assumed": "assumed: 0, no freckles and no sun spots. A body skin has %CUSTOMISATION_ADVANCED but neither its material nor the CHF gives it a blemish mask (the CHF BodyMaterial has only BodyColor). The hand-made skin shader draws no blemishes when the material has no TexSlot5 image: blender_addon/starbreaker_addon/runtime/skin_utils.py:95."}},
+    "detailMap": {"slot": "TexSlot6"},
+    "toneAdjustmentMaskTex": {"slot": "TexSlot7"},
+    "wrinkleNormalAtlas": {"slot": "TexSlot8"},
+    "decalMap": {"slot": "TexSlot9"},
+    "TattooMap": {"slot": "TexSlot9", "absent": {"channels": [1.0, 1.0, 1.0, 0.0], "assumed": "assumed: white with no hue rotation mask, no tattoo: the ink colour multiplies the albedo (HumanSkin_V2 GetTattooInkColor), and white ink with these values leaves it as it is. A body skin has %CUSTOMISATION_ADVANCED but neither its material nor the CHF gives it a tattoo. The hand-made skin shader has no tattoo: blender_addon/starbreaker_addon/runtime/importer/skin.py:22."}},
+    "BlemishIDMap": {"slot": "TexSlot10"},
+    "wrinkleMask": {"slot": "TexSlot11"},
+    "opacityMap": {"slot": "TexSlot12", "absent": {"channels": [0.0, 0.0, 0.0, 0.0], "assumed": "assumed: 0, the skin then has no translucency. The hand-made skin shader adds no transmittance when the material has no TexSlot12 image: blender_addon/starbreaker_addon/runtime/importer/skin.py:206 (the subsurface scale stays the base value)."}},
+    "MakeupLayer1MaskMap": {"slot": "TexSlot13", "absent": {"channels": [0.0, 0.0, 0.0, 0.0], "assumed": "assumed: 0, no makeup in this layer: the mask times the opacity is the alpha of each makeup colour (HumanSkinMakeup CalculateMakeupLayer). A body skin has %CUSTOMISATION_ADVANCED but neither its material nor the CHF gives it a makeup mask. The hand-made skin shader has no makeup: blender_addon/starbreaker_addon/runtime/importer/skin.py:22."}},
+    "MakeupLayer2MaskMap": {"slot": "TexSlot14", "absent": {"channels": [0.0, 0.0, 0.0, 0.0], "assumed": "assumed: 0, no makeup in this layer: the mask times the opacity is the alpha of each makeup colour (HumanSkinMakeup CalculateMakeupLayer). A body skin has %CUSTOMISATION_ADVANCED but neither its material nor the CHF gives it a makeup mask. The hand-made skin shader has no makeup: blender_addon/starbreaker_addon/runtime/importer/skin.py:22."}},
+    "MakeupLayer3MaskMap": {"slot": "TexSlot15", "absent": {"channels": [0.0, 0.0, 0.0, 0.0], "assumed": "assumed: 0, no makeup in this layer: the mask times the opacity is the alpha of each makeup colour (HumanSkinMakeup CalculateMakeupLayer). A body skin has %CUSTOMISATION_ADVANCED but neither its material nor the CHF gives it a makeup mask. The hand-made skin shader has no makeup: blender_addon/starbreaker_addon/runtime/importer/skin.py:22."}},
+    "AlphaMask": {"slot": "TexSlot16"}
+  },
+  "engine_textures": {
+    "MicroDetailMap": "Engine/EngineAssets/Textures/skin_micro_detail.dds",
+    "sweatMap": "Engine/EngineAssets/Textures/sweat_droplets_mask.dds",
+    "TrickleFlowNoiseMap": "Engine/EngineAssets/Textures/perlinnoise_tiling_1.dds",
+    "g_NormalsCompressionTex": "Engine/EngineAssets/ScreenSpace/NormalsFitting.dds"
+  },
+  "clamp_samplers": ["LinearClampSampler", "PointClampSampler"],
+  "lighting_models": {"0": "skin", "3": "skin", "9": "skin", "10": "skin"}
+}

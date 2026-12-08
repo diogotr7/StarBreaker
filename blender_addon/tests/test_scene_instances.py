@@ -115,6 +115,8 @@ def _load_orchestration() -> types.ModuleType:
         "palette": "PaletteMixin",
         "skin": "SkinMixin",
         "hair": "HairMixin",
+        "translated": "TranslatedMixin",
+        "projected_decals": "ProjectedDecalsMixin",
     }.items():
         stub = types.ModuleType(f"sb_scene_test_runtime.importer.{submodule}")
         setattr(stub, class_name, type(class_name, (), {}))
@@ -134,6 +136,7 @@ def _load_orchestration() -> types.ModuleType:
     utils_stub._scene_attachment_offset_to_blender = lambda *args, **kwargs: None
     utils_stub._scene_light_quaternion_to_blender = lambda *args, **kwargs: None
     utils_stub._scene_matrix_to_blender = lambda matrix: ("converted", matrix)
+    utils_stub._scene_container_matrix_to_blender = lambda matrix: ("container", matrix)
     utils_stub._scene_position_to_blender = lambda *args, **kwargs: None
     utils_stub._slot_mapping_from_slot_names = lambda *args, **kwargs: None
     utils_stub._slot_mapping_for_object = lambda *args, **kwargs: None
@@ -296,11 +299,31 @@ class EntityLightImportTests(unittest.TestCase):
             instantiate_scene_instance=lambda *a, **k: (_FakeObject("anchor", None), []),
             _index_nodes=lambda _: {}, _scene_root_parent=lambda _: None,
             create_light=lambda light, parent: calls.append(light.name),
-            import_interior_container=lambda interior, _: calls.extend(l.name for l in interior.lights),
+            import_interior_container=lambda interior, _: (calls.extend(l.name for l in interior.lights), _FakeObject("anchor", None))[1],
+            apply_projected_decals=lambda root: calls.append(f"projectors:{root.name}"),
             _bake_pom_mesh_bitangent_signs=noop, _apply_deferred_pom_background_bias=noop,
             _flush_pending_view_layer_update=noop, _flush_pending_orphan_materials=noop, _emit_progress=noop)
         module.OrchestrationMixin.import_scene(importer, prefer_cycles=False)
-        self.assertEqual(calls, ["root-light", "child-light", "interior-light"])
+        self.assertEqual(calls, ["root-light", "child-light", "interior-light", "projectors:package"])
+
+
+    def test_interior_container_anchor_undoes_axis_conversion(self):
+        # WOR-847: the container anchor must use the container conversion,
+        # not the plain scene conversion, or the interior turns +90 deg on X.
+        module = _load_orchestration()
+        linked = []
+        collection = SimpleNamespace(objects=SimpleNamespace(link=linked.append))
+        importer = SimpleNamespace(node_index_by_entity_name={},
+            _ensure_interior_collection=lambda: collection,
+            _flush_pending_view_layer_update=lambda: None)
+        matrix = ((1.0, 0.0, 0.0, 0.0), (0.0, 1.0, 0.0, 0.0), (0.0, 0.0, 1.0, 0.0), (0.0, 5.0, 0.0, 1.0))
+        interior = SimpleNamespace(name="cabin", parent_entity_name=None, parent_node_name=None,
+            container_transform=matrix, placements=[], lights=[])
+        package_root = _FakeObject("package", None)
+        anchor = module.OrchestrationMixin.import_interior_container(importer, interior, package_root)
+        self.assertEqual(anchor.name, "interior_cabin")
+        self.assertIs(anchor.parent, package_root)
+        self.assertEqual(anchor.matrix_local, ("container", matrix))
 
 
 if __name__ == "__main__":  # pragma: no cover

@@ -90,7 +90,7 @@ def _hard_surface_palette_iridescence_channel(
 
 def _palette_group_signature(palette: PaletteRecord) -> str:
     payload = {
-        'schema': 'palette_group_v5',
+        'schema': 'palette_group_v7',
         'id': palette.id,
         'primary': palette_color(palette, 'primary'),
         'secondary': palette_color(palette, 'secondary'),

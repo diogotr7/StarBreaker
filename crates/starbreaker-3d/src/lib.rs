@@ -8,6 +8,8 @@ pub mod error;
 mod export_stamp;
 pub(crate) mod gltf;
 pub(crate) mod included_objects;
+mod included_projector;
+mod included_projector_box;
 pub mod ivo;
 pub mod clip;
 pub mod mesh_rig;
@@ -17,6 +19,7 @@ pub mod material_slots;
 mod material_semantics;
 pub mod nmc;
 pub(crate) mod pipeline;
+pub mod shader_graph;
 pub mod skeleton;
 pub(crate) mod socpak;
 pub mod types;
@@ -33,6 +36,8 @@ pub(crate) mod test_xml;
 
 pub use error::Error;
 pub use included_objects::{IncludedObject, IncludedObjects};
+pub use included_projector::{IncludedProjector, ProjectorRefusal, SceneProjector, SceneProjectorRefusal};
+pub use included_projector_box::{ProjectorBox, ProjectorBoxEvidence, prove_boxes};
 pub use pipeline::{
     DecomposedExport, ExportFormat, ExportKind, ExportOptions, TextureContainer, ExportResult, ExportedFile,
     ExportedFileKind, MaterialMode,

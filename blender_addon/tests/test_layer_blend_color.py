@@ -21,11 +21,32 @@ class LayerBlendColorTests(unittest.TestCase):
         importer = SimpleNamespace(_image_node=lambda *args, **kwargs: image, _apply_uv_tiling=lambda *args, **kwargs: None)
         record = SimpleNamespace(shader_family="LayerBlend_V2", layer_manifest=layers,
             texture_slots=[SimpleNamespace(role="blend_mask", export_path="mask")], public_params={})
-        surface = SimpleNamespace(id_data=image.id_data, inputs={key: object() for key in ("Base Color", "Specular Tint", "Metallic")})
+        surface = SimpleNamespace(id_data=image.id_data,
+            inputs={key: SimpleNamespace(default_value=None) for key in ("Base Color", "Specular Tint", "Metallic")})
         with patch.object(module, "_blend_layers", return_value=((.1,) * 3, (.2,) * 3, 0)) as blend:
             self.assertTrue(module.apply_layer_blend_color(importer, nodes, record, None, .5, surface))
             self.assertEqual(blend.call_args_list[0].args[2], [None, *layers[:3]])
             self.assertEqual(blend.call_args_list[1].args[2], [None, *layers[3:]])
+
+    def test_a_single_layer_sets_constant_outputs_as_values_not_links(self):
+        # Only BaseLayer4: nothing is mixed, so metallic is a plain number and
+        # links.new(float, socket) raised TypeError (one failure stopped the
+        # whole package refresh).
+        def new_link(source, target):
+            if isinstance(source, (int, float, tuple)):
+                raise TypeError("NodeLinks.new() takes a socket")
+        links = SimpleNamespace(new=new_link)
+        image = SimpleNamespace(outputs=[object()], id_data=SimpleNamespace(links=links))
+        separate = SimpleNamespace(inputs=[object()], outputs=[object()] * 3, id_data=image.id_data)
+        nodes = SimpleNamespace(new=lambda kind: separate)
+        importer = SimpleNamespace(_image_node=lambda *args, **kwargs: image, _apply_uv_tiling=lambda *args, **kwargs: None)
+        record = SimpleNamespace(shader_family="LayerBlend_V2", layer_manifest=[SimpleNamespace(name="BaseLayer4")],
+            texture_slots=[SimpleNamespace(role="blend_mask", export_path="mask")], public_params={})
+        inputs = {key: SimpleNamespace(default_value=None) for key in ("Base Color", "Specular Tint", "Metallic")}
+        surface = SimpleNamespace(id_data=image.id_data, inputs=inputs)
+        with patch.object(module, "_blend_layers", return_value=(object(), object(), 1.0)):
+            self.assertTrue(module.apply_layer_blend_color(importer, nodes, record, None, None, surface))
+        self.assertEqual(inputs["Metallic"].default_value, 1.0)
 
     def test_omitted_layer_preserves_remaining_mask_positions(self):
         importer = SimpleNamespace(_image_node=lambda *args, **kwargs: None)

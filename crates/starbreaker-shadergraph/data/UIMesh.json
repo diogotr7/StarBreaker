@@ -1,0 +1,410 @@
+{
+  "texture_matrices": {"PER_MATERIAL.MatDiffuseTCMatrix": "TexSlot1", "PER_MATERIAL.MatNormalTCMatrix": "TexSlot2", "PER_MATERIAL.MatDecalOverlayTCMatrix": "TexSlot9"},
+  "family": "UIMesh",
+  "forward": [
+    {
+      "entry": "UIMeshAdditivePS",
+      "flag": "SINGLE_PASS_ADDITIVE_BLENDING",
+      "blend": "additive"
+    },
+    {
+      "entry": "UIMeshPS",
+      "blend": "alpha"
+    }
+  ],
+  "fallback": {
+    "entry": "UIMeshAdditivePS",
+    "alpha_entry": "UIMeshAlphaPS",
+    "not_flag": "DEPTHPASS",
+    "blend": "premultiplied"
+  },
+  "lit": {
+    "light": [
+      "TiledLightsLightBoxesCB",
+      "TiledLightsProjectorMatricesCB",
+      "TiledLightsShadeInfoCB",
+      "TiledLightsShadowDataCB",
+      "TileLightIndices",
+      "ForwardShadowsDataCB",
+      "ShadowPool",
+      "shadowPoolTexture",
+      "shadowRotTexture",
+      "RandomRotations",
+      "FourierShadowPool",
+      "PlanetTerrainShadowsShadowMap",
+      "SpotTexArray",
+      "DiffuseCubeArray",
+      "SpecCubeArray",
+      "EnvProbeDefault",
+      "CB_PER_VIEW_COMMON.g_SunLightDir",
+      "CB_PER_VIEW_COMMON.g_SunModeBulbRadius",
+      "CB_PER_VIEW_COMMON.g_AmbientColor",
+      "ScatteringQueryResults.0[*].attenuatedSunAtP",
+      "ScatteringQueryResults.0[*].irradianceAtP"
+    ],
+    "flag": "SCENE_LIGHTING",
+    "roles": {
+      "normal": [
+        {
+          "with": [
+            "mesh:normal"
+          ],
+          "without": [
+            "PER_MATERIAL",
+            "CB_PER_VIEW_COMMON"
+          ]
+        }
+      ],
+      "constants": {
+        "smoothness": {
+          "value": 0.8748,
+          "assumed": "assumed: 0.8748, the smoothness of the engine's default surface layer. AddLighting in UIMesh lights the albedo texture with LayerAttribs_Default (the include that defines it is not in the game data). The value folds into the light code, so no boundary value has it. In the LIVE data of 4 Dec 2026, each of the 708 distinct lit UIMeshPS and UIMeshAdditivePS shaders with a GGX light loop has the square of the GGX alpha as the folded constant 0.00024605918; the only other folded constant near it is 0.75 times it. The engine's GGX alpha is (1 - smoothness)^2, so 1 - smoothness = 0.00024605918^(1/4) = 0.1252. tests/live_uimesh.rs re-checks this value against Data.p4k (set SC_DATA_P4K)."
+        },
+        "reflectance": {
+          "value": 0.0,
+          "assumed": "assumed: 0, as the shader sets it: AddLighting in UIMesh has layer.Reflectance = float3(0, 0, 0). The value folds into the light code, so no boundary value has it."
+        }
+      },
+      "diffuse": [
+        {
+          "with": [
+            "tex:AlbedoTexture"
+          ]
+        }
+      ]
+    }
+  },
+  "material_block": "PER_MATERIAL.",
+  "stage_input_prefix": "in.var.",
+  "view_prefixes": [
+    "CB_PER_VIEW_COMMON.",
+    "ScatteringQueryResults."
+  ],
+  "clamp_samplers": [
+    "LinearClampSampler",
+    "PointClampSampler"
+  ],
+  "material_attributes": {
+    "PER_MATERIAL.MatDifColor.x": {
+      "attribute": "Diffuse.0",
+      "absent": {
+        "value": 1.0,
+        "assumed": "assumed: 1, a white diffuse colour. The export reads the same value for a material with no Diffuse attribute: crates/starbreaker-3d/src/mtl.rs (diffuse starts at 1)."
+      }
+    },
+    "PER_MATERIAL.MatDifColor.y": {
+      "attribute": "Diffuse.1",
+      "absent": {
+        "value": 1.0,
+        "assumed": "assumed: 1, a white diffuse colour. The export reads the same value for a material with no Diffuse attribute: crates/starbreaker-3d/src/mtl.rs (diffuse starts at 1)."
+      }
+    },
+    "PER_MATERIAL.MatDifColor.z": {
+      "attribute": "Diffuse.2",
+      "absent": {
+        "value": 1.0,
+        "assumed": "assumed: 1, a white diffuse colour. The export reads the same value for a material with no Diffuse attribute: crates/starbreaker-3d/src/mtl.rs (diffuse starts at 1)."
+      }
+    },
+    "PER_MATERIAL.MatDifColor.w": {
+      "attribute": "Opacity",
+      "absent": {
+        "value": 1.0,
+        "assumed": "assumed: 1, an opaque material. The export reads the same value for a material with no Opacity attribute: crates/starbreaker-3d/src/mtl.rs (opacity starts at 1)."
+      }
+    },
+    "PER_MATERIAL.MatSpecColor.x": {
+      "attribute": "Specular.0",
+      "absent": {
+        "value": 0.04,
+        "assumed": "assumed: 0.04, the reflectance of a dielectric. The export reads the same value for a material with no Specular attribute: crates/starbreaker-3d/src/mtl.rs (specular starts at 0.04), and the hand-made shader uses it: blender_addon/starbreaker_addon/runtime/importer/layers.py:276."
+      }
+    },
+    "PER_MATERIAL.MatSpecColor.y": {
+      "attribute": "Specular.1",
+      "absent": {
+        "value": 0.04,
+        "assumed": "assumed: 0.04, the reflectance of a dielectric. The export reads the same value for a material with no Specular attribute: crates/starbreaker-3d/src/mtl.rs (specular starts at 0.04), and the hand-made shader uses it: blender_addon/starbreaker_addon/runtime/importer/layers.py:276."
+      }
+    },
+    "PER_MATERIAL.MatSpecColor.z": {
+      "attribute": "Specular.2",
+      "absent": {
+        "value": 0.04,
+        "assumed": "assumed: 0.04, the reflectance of a dielectric. The export reads the same value for a material with no Specular attribute: crates/starbreaker-3d/src/mtl.rs (specular starts at 0.04), and the hand-made shader uses it: blender_addon/starbreaker_addon/runtime/importer/layers.py:276."
+      }
+    },
+    "PER_MATERIAL.MatSpecColor.w": {
+      "attribute": "Shininess",
+      "divide": 255,
+      "absent": {
+        "value": 128.0,
+        "assumed": "assumed: 128 (0.502 after the division by 255). The export reads the same value for a material with no Shininess attribute: crates/starbreaker-3d/src/mtl.rs (shininess starts at 128)."
+      }
+    },
+    "PER_MATERIAL.MatEmissiveColor.x": {
+      "attribute": "Emissive.0",
+      "absent": {
+        "value": 0.0,
+        "assumed": "assumed: 0, no emissive colour. The export reads the same value for a material with no Emissive attribute: crates/starbreaker-3d/src/mtl.rs (emissive starts at 0), and the hand-made shader then makes no emission: blender_addon/starbreaker_addon/runtime/importer/builders.py:1916."
+      }
+    },
+    "PER_MATERIAL.MatEmissiveColor.y": {
+      "attribute": "Emissive.1",
+      "absent": {
+        "value": 0.0,
+        "assumed": "assumed: 0, no emissive colour. The export reads the same value for a material with no Emissive attribute: crates/starbreaker-3d/src/mtl.rs (emissive starts at 0), and the hand-made shader then makes no emission: blender_addon/starbreaker_addon/runtime/importer/builders.py:1916."
+      }
+    },
+    "PER_MATERIAL.MatEmissiveColor.z": {
+      "attribute": "Emissive.2",
+      "absent": {
+        "value": 0.0,
+        "assumed": "assumed: 0, no emissive colour. The export reads the same value for a material with no Emissive attribute: crates/starbreaker-3d/src/mtl.rs (emissive starts at 0), and the hand-made shader then makes no emission: blender_addon/starbreaker_addon/runtime/importer/builders.py:1916."
+      }
+    },
+    "PER_MATERIAL.MatEmissiveColor.w": {
+      "attribute": "Glow",
+      "encode": "linear_glow",
+      "input": "Emission Strength",
+      "controlled_with": "Glow",
+      "absent": {
+        "value": 0.0,
+        "assumed": "assumed: 0, no glow. The export reads the same value for a material with no Glow attribute: crates/starbreaker-3d/src/mtl.rs (glow starts at 0)."
+      }
+    }
+  },
+  "view_constants": {
+    "builtin.15.x": {
+      "value": 0.0,
+      "assumed": "assumed: 0. The shader makes the direction from the camera to the pixel as g_PixelToWorldData[2] + x * g_PixelToWorldData[0] + y * g_PixelToWorldData[1], with the pixel position x, y. The graph reads this direction at pixel 0, 0, where it is g_PixelToWorldData[2], and g_PixelToWorldData[2] is the direction to the shaded point (see uniform_sources)."
+    },
+    "builtin.15.y": {
+      "value": 0.0,
+      "assumed": "assumed: 0. The shader makes the direction from the camera to the pixel as g_PixelToWorldData[2] + x * g_PixelToWorldData[0] + y * g_PixelToWorldData[1], with the pixel position x, y. The graph reads this direction at pixel 0, 0, where it is g_PixelToWorldData[2], and g_PixelToWorldData[2] is the direction to the shaded point (see uniform_sources)."
+    },
+    "CB_PER_VIEW_COMMON.g_PixelToWorldData[0].x": {
+      "value": 0.0,
+      "assumed": "assumed: 0, at pixel 0, 0 the shader multiplies this row by 0 (see builtin.15.x)."
+    },
+    "CB_PER_VIEW_COMMON.g_PixelToWorldData[0].y": {
+      "value": 0.0,
+      "assumed": "assumed: 0, at pixel 0, 0 the shader multiplies this row by 0 (see builtin.15.x)."
+    },
+    "CB_PER_VIEW_COMMON.g_PixelToWorldData[0].z": {
+      "value": 0.0,
+      "assumed": "assumed: 0, at pixel 0, 0 the shader multiplies this row by 0 (see builtin.15.x)."
+    },
+    "CB_PER_VIEW_COMMON.g_PixelToWorldData[1].x": {
+      "value": 0.0,
+      "assumed": "assumed: 0, at pixel 0, 0 the shader multiplies this row by 0 (see builtin.15.x)."
+    },
+    "CB_PER_VIEW_COMMON.g_PixelToWorldData[1].y": {
+      "value": 0.0,
+      "assumed": "assumed: 0, at pixel 0, 0 the shader multiplies this row by 0 (see builtin.15.x)."
+    },
+    "CB_PER_VIEW_COMMON.g_PixelToWorldData[1].z": {
+      "value": 0.0,
+      "assumed": "assumed: 0, at pixel 0, 0 the shader multiplies this row by 0 (see builtin.15.x)."
+    },
+    "CB_PER_VIEW_COMMON.g_RTTViewParams.HolographicSourceVolumeScaleAndInvFadeDist.z": {
+      "value": 0.0,
+      "assumed": "assumed: 0, the screen is not in a holographic volume. The shader fades the UI at the edge of a box (z more than 0) or a sphere (z = -1) round the holographic source, by HoloVolumeFadeGradient. With 0 it does no fade. A ship screen is not in a holographic volume."
+    },
+    "CB_PER_VIEW_COMMON.g_Time.x": {
+      "value": 0.0,
+      "assumed": "assumed: 0, the first frame. A still picture has no time. The shader uses the time for the pulse (frac(time * PulseSpeed + axis / PulseDistance)) and as the seed of the random offset of the outer alpha noise (pcg_hash(asuint(time) + 1))."
+    },
+    "CB_PER_VIEW_COMMON.g_RTTViewParams.PingSizeWS.x": {
+      "value": 0.0,
+      "assumed": "assumed: 0, no radar ping. The shader adds the ping only when PingSizeWS.x is more than 0 (AddPing). The game starts a ping at run time; the first state of the object has none. The hand-made shader has no ping: blender_addon/scripts/material_template_library.py:1475."
+    },
+    "CB_PER_VIEW_COMMON.g_NearFarClipDist.y": {
+      "value": 100000.0,
+      "assumed": "assumed: 100 km, a far plane that is far from every object of a ship. The shader tints the colour to FarPlaneTint by saturate(distance / far plane), for objects near the far plane. Objects in a ship are some metres from the camera, so the tint is less than 0.1 %. The game's far plane is not in the game data. The hand-made shader has no far-plane tint: blender_addon/scripts/material_template_library.py:1475."
+    },
+    "ScatteringQueryResults.0[*].outscatterPtoV.x": {
+      "value": 1.0,
+      "assumed": "assumed: 1, no fog between the camera and the star map. The engine multiplies the lit colour by the light that the air takes out on the way to the camera (AddLighting in UIMesh, through Reflectance_SingleColourBlend). The star map is a hologram some metres from the camera, so the fog is near 0. GlassPBR has the same value."
+    },
+    "ScatteringQueryResults.0[*].inscatterPtoV.x": {
+      "value": 0.0,
+      "assumed": "assumed: 0, no fog between the camera and the star map: the light that the air adds on the way to the camera. See outscatterPtoV."
+    },
+    "ScatteringQueryResults.0[*].outscatterPtoV.y": {
+      "value": 1.0,
+      "assumed": "assumed: 1, no fog between the camera and the star map. The engine multiplies the lit colour by the light that the air takes out on the way to the camera (AddLighting in UIMesh, through Reflectance_SingleColourBlend). The star map is a hologram some metres from the camera, so the fog is near 0. GlassPBR has the same value."
+    },
+    "ScatteringQueryResults.0[*].inscatterPtoV.y": {
+      "value": 0.0,
+      "assumed": "assumed: 0, no fog between the camera and the star map: the light that the air adds on the way to the camera. See outscatterPtoV."
+    },
+    "ScatteringQueryResults.0[*].outscatterPtoV.z": {
+      "value": 1.0,
+      "assumed": "assumed: 1, no fog between the camera and the star map. The engine multiplies the lit colour by the light that the air takes out on the way to the camera (AddLighting in UIMesh, through Reflectance_SingleColourBlend). The star map is a hologram some metres from the camera, so the fog is near 0. GlassPBR has the same value."
+    },
+    "ScatteringQueryResults.0[*].inscatterPtoV.z": {
+      "value": 0.0,
+      "assumed": "assumed: 0, no fog between the camera and the star map: the light that the air adds on the way to the camera. See outscatterPtoV."
+    },
+    "ExposureState.0[*].adaptedLuminance": {
+      "value": 0.18,
+      "assumed": "assumed: 0.18, the middle grey of the game's exposure. With the flag DBA_GLOBAL the shader multiplies the colour by GetGlobalDBAMultiplier_HDR (OpticsExposure): the adapted scene luminance divided by 0.18 (clamp(luminance, 0.00025, 2.048) * 5.5556), so that the game's automatic exposure does not change the surface. Blender has no automatic exposure, so the multiplier is 1. The same rule as DisplayScreen, UIPlane and HologramCIG."
+    }
+  },
+  "instance_floats": {
+    "cbInstanceBuffer.InstanceBuffer[*].forwardInstData.opacity": 1.0,
+    "Instance Glow": 0.0
+  },
+  "vertex_instance": {
+    "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.glowRG": "Instance Glow",
+    "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.glowB_dissolveBiasScale_skinningExtraWeights_projEffects_unused": "Instance Glow"
+  },
+  "uniform_sources": {
+    "CB_PER_VIEW_COMMON.g_PixelToWorldData[2].x": {
+      "source": {
+        "attribute": "position",
+        "component": 0
+      },
+      "assumed": "assumed: the vector from the camera to the shaded point (the mesh attribute position). The shader normalises g_PixelToWorldData[2] + x * g_PixelToWorldData[0] + y * g_PixelToWorldData[1], the direction from the camera through the pixel, and uses it only for the view angle cut (ViewingAngle). The vector to the shaded point has the same direction."
+    },
+    "CB_PER_VIEW_COMMON.g_PixelToWorldData[2].y": {
+      "source": {
+        "attribute": "position",
+        "component": 1
+      },
+      "assumed": "assumed: the vector from the camera to the shaded point (the mesh attribute position). The shader normalises g_PixelToWorldData[2] + x * g_PixelToWorldData[0] + y * g_PixelToWorldData[1], the direction from the camera through the pixel, and uses it only for the view angle cut (ViewingAngle). The vector to the shaded point has the same direction."
+    },
+    "CB_PER_VIEW_COMMON.g_PixelToWorldData[2].z": {
+      "source": {
+        "attribute": "position",
+        "component": 2
+      },
+      "assumed": "assumed: the vector from the camera to the shaded point (the mesh attribute position). The shader normalises g_PixelToWorldData[2] + x * g_PixelToWorldData[0] + y * g_PixelToWorldData[1], the direction from the camera through the pixel, and uses it only for the view angle cut (ViewingAngle). The vector to the shaded point has the same direction."
+    }
+  },
+  "material_textures": {
+    "EmissiveTexture": {
+      "slot": "TexSlot1",
+      "absent": {
+        "channels": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "assumed": "assumed: white, so the colour is the diffuse colour of the material and the alpha is the alpha of the material (the shader multiplies MatDifColor.rgb by the texture colour, and the opacity by the texture alpha). The engine's texture for an empty $TexSlot1 is not in the game data. This value is also used when the named file is not in the export: in the game data some UIMesh materials name a .tif that is not there. The hand-made shader has no texture: blender_addon/scripts/material_template_library.py:1475 (a fixed emission colour and a fixed mix with transparent)."
+      }
+    },
+    "PixelGridMap": {
+      "slot": "TexSlot17",
+      "absent": {
+        "channels": [
+          0.5,
+          0.5,
+          0.5,
+          0.5
+        ],
+        "assumed": "assumed: 0.5, the mean of the pixel grid. The shader multiplies the UI colour by 2 times the grid, so the mean colour does not change, as from a distance. The engine makes the grid at run time (CDirectRTTStage::UpdatePixelGridTexture), and the game data has no file for it. The hand-made shader has no pixel grid by default: builders.py:2242 (pixelate off). The slot is not proven: DisplayScreen materials put their pixel layout image in TexSlot17."
+      }
+    },
+    "PulseTexture": {
+      "slot": "TexSlot9",
+      "absent": {
+        "channels": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "assumed": "assumed: black, no pulse. The shader names the texture $DecalOverlay (TexSlot9; a UIMesh material with the pulse flag has its pulse gradient file there). It mixes the alpha to PulseAlpha and adds PulseColor by the red channel of this texture, so black changes nothing. Most materials with the pulse flag have no file in the slot, and the engine's texture for an empty slot is not in the game data. The hand-made shader has no pulse: blender_addon/scripts/material_template_library.py:1475 (a fixed emission colour and a fixed mix with transparent)."
+      }
+    },
+    "AlbedoTexture": {
+      "slot": "TexSlot4"
+    },
+    "NoiseTexture": {
+      "slot": "TexSlot2"
+    }
+  },
+  "instance_words": {
+    "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.glowRG": {
+      "word": 0,
+      "fields": [
+        {
+          "name": "Instance Glow",
+          "component": 0,
+          "shift": 16,
+          "width": 16
+        },
+        {
+          "name": "Instance Glow",
+          "component": 1,
+          "shift": 0,
+          "width": 16
+        }
+      ]
+    },
+    "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.glowB_dissolveBiasScale_skinningExtraWeights_projEffects_unused": {
+      "word": 32768,
+      "fields": [
+        {
+          "name": "Instance Glow Blue",
+          "shift": 16,
+          "width": 16
+        },
+        {
+          "name": "Instance Dissolve Scale",
+          "shift": 15,
+          "width": 1
+        },
+        {
+          "name": "Instance Dissolve Bias",
+          "shift": 8,
+          "width": 7
+        }
+      ]
+    },
+    "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.wearFrostDamageInterference": {
+      "word": 0,
+      "fields": [
+        {
+          "name": "Instance Wear",
+          "shift": 0,
+          "width": 8,
+          "fold": false
+        },
+        {
+          "name": "Instance Frost",
+          "shift": 8,
+          "width": 8
+        },
+        {
+          "name": "Instance Damage",
+          "shift": 16,
+          "width": 8
+        },
+        {
+          "name": "Instance Interference",
+          "shift": 24,
+          "width": 8
+        }
+      ]
+    }
+  },
+  "engine_textures": {
+    "outerAlphaNoiseMap": "Engine/EngineAssets/ScreenSpace/grain_bayer_mul.dds",
+    "InterferenceTexture": "Engine/EngineAssets/Textures/interference.dds"
+  },
+  "view_textures": {
+    "VolFog_Texture": {
+      "channels": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "assumed": "assumed: no fog. The engine renders the fog volume of the scene for each frame (SRV_VolumetricFog), so the game data has no file for it. The shader reads it only with the runtime flag %_RT_FOG, and some materials have a compiled GlassPBR_PS with that flag only. VolFog_Apply (shader include VolumetricFog) makes the inscatter vf.xyz and the outscatter vf.w, so (0, 0, 0, 1) gives 0 and 1: the values of the shader with no fog (GlassPBR_PS: fogFrontInscatter = 0, fogFrontOutscatter = 1). The hand-made glass has no fog either."
+    }
+  }
+}

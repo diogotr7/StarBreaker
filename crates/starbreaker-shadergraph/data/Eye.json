@@ -1,0 +1,61 @@
+{
+  "texture_matrices": {"PER_MATERIAL.MatDiffuseTCMatrix": "TexSlot1", "PER_MATERIAL.MatNormalTCMatrix": "TexSlot2", "PER_MATERIAL.MatDecalOverlayTCMatrix": "TexSlot9"},
+  "family": "Eye",
+  "gbuffer_entry": "EyeZPassPS",
+  "forward": [
+    {"entry": "EyePS", "flag": "EYE_SPECULAR_OVERLAY", "blend": "one_src_alpha"},
+    {"entry": "EyePS", "flag": "EYE_AO_OVERLAY", "blend": "opaque"}
+  ],
+  "lit": {
+    "light": ["TiledLightsLightBoxesCB", "TiledLightsProjectorMatricesCB", "TiledLightsShadeInfoCB", "TiledLightsShadowDataCB", "TileLightIndices", "ForwardShadowsDataCB", "ShadowPool", "shadowPoolTexture", "shadowRotTexture", "FourierShadowPool", "PlanetTerrainShadowsShadowMap", "SpotTexArray", "DiffuseCubeArray", "SpecCubeArray", "EnvProbeDefault", "GITransparency_DiffuseVolume", "CB_PER_VIEW_COMMON.g_SunLightDir", "CB_PER_VIEW_COMMON.g_SunModeBulbRadius", "CB_PER_VIEW_COMMON.g_AmbientColor", "CB_PER_VIEW_COMMON.g_GITransparencyParams", "ScatteringQueryResults.0[*].attenuatedSunAtP", "ScatteringQueryResults.0[*].irradianceAtP"],
+    "flag": "EYE_SPECULAR_OVERLAY",
+    "roles": {
+      "normal": [{"with": ["tex:NormalTex"]}],
+      "smoothness": [{"with": ["tex:SmoothnessTex"]}],
+      "smoothness_scale": {"value": 0.85, "assumed": "assumed: 0.85. frag_material_callback of Eye sets pPass.Pixel.Gloss = SmoothnessTex.Sample(..) * 0.85 for %EYE_SPECULAR_OVERLAY, a constant of the shader source. The compiler folds it into each form that the lighting reads (6 - 5.1 t for the probe mip), so no node of the graph is the gloss."},
+      "constants": {
+        "reflectance": {"value": 0.055, "assumed": "assumed: 0.055. frag_material_callback of Eye sets pPass.Pixel.Reflectance = 0.055 for each pixel, a constant of the shader source that folds into the light code."}
+      },
+      "behind": ["BackBufferTex"]
+    }
+  },
+  "runtime_flags": [],
+  "material_block": "PER_MATERIAL.",
+  "stage_input_prefix": "in.var.",
+  "view_prefixes": ["CB_PER_VIEW_COMMON."],
+  "layer_words": {},
+  "palette": {"entries_prefix": "PackedTintPaletteBuffer.0[*].Entries[", "words": {}},
+  "instance_words": {},
+  "instance_floats": {},
+  "instance_textures": {},
+  "layer_textures": {},
+  "view_constants": {
+    "CB_PER_VIEW_COMMON.g_RenderFeatureFlags": {"value": 0.0, "assumed": "assumed: 0, no render feature flag. Only EyePS of %EYE_SPECULAR_OVERLAY reads it here, for RENDER_FEATURE_FLAG_REFRACTION. With the flag, the pass writes the picture behind at four offsets of less than a millimetre (a small blur) and alpha 0; without it, colour 0 and alpha 1. The blend ONE, SRC_ALPHA gives the same picture behind in both cases, less the blur. Blender has no screen offset."}
+  },
+  "material_attributes": {
+    "PER_MATERIAL.MatDifColor.x": {"attribute": "Diffuse.0", "absent": {"value": 1.0, "assumed": "assumed: 1, a white diffuse colour. The export reads the same value for a material with no Diffuse attribute: crates/starbreaker-3d/src/mtl.rs (diffuse starts at 1)."}},
+    "PER_MATERIAL.MatDifColor.y": {"attribute": "Diffuse.1", "absent": {"value": 1.0, "assumed": "assumed: 1, a white diffuse colour. The export reads the same value for a material with no Diffuse attribute: crates/starbreaker-3d/src/mtl.rs (diffuse starts at 1)."}},
+    "PER_MATERIAL.MatDifColor.z": {"attribute": "Diffuse.2", "absent": {"value": 1.0, "assumed": "assumed: 1, a white diffuse colour. The export reads the same value for a material with no Diffuse attribute: crates/starbreaker-3d/src/mtl.rs (diffuse starts at 1)."}},
+    "PER_MATERIAL.MatDifColor.w": {"attribute": "Opacity", "absent": {"value": 1.0, "assumed": "assumed: 1, an opaque material. The export reads the same value for a material with no Opacity attribute: crates/starbreaker-3d/src/mtl.rs (opacity starts at 1)."}},
+    "PER_MATERIAL.MatSpecColor.x": {"attribute": "Specular.0", "absent": {"value": 0.04, "assumed": "assumed: 0.04, the reflectance of a dielectric. The export reads the same value for a material with no Specular attribute: crates/starbreaker-3d/src/mtl.rs (specular starts at 0.04)."}},
+    "PER_MATERIAL.MatSpecColor.y": {"attribute": "Specular.1", "absent": {"value": 0.04, "assumed": "assumed: 0.04, the reflectance of a dielectric. The export reads the same value for a material with no Specular attribute: crates/starbreaker-3d/src/mtl.rs (specular starts at 0.04)."}},
+    "PER_MATERIAL.MatSpecColor.z": {"attribute": "Specular.2", "absent": {"value": 0.04, "assumed": "assumed: 0.04, the reflectance of a dielectric. The export reads the same value for a material with no Specular attribute: crates/starbreaker-3d/src/mtl.rs (specular starts at 0.04)."}},
+    "PER_MATERIAL._TintOverWrite_Opacity_fAlphaRef_GlowFactor.z": {"attribute": "AlphaTest", "absent": {"value": 0.0, "assumed": "assumed: 0, no alpha test. The export reads the same value for a material with no AlphaTest attribute: crates/starbreaker-3d/src/mtl.rs (alpha_test starts at 0)."}}
+  },
+  "material_textures": {
+    "DiffuseTex": {"slot": "TexSlot1", "absent": {"channels": [1.0, 1.0, 1.0, 1.0], "assumed": "assumed: white. The engine loads a white default texture for empty slots (Engine/EngineAssets/Textures/White.dds, 1, 1, 1, 1), as in the Illum table; which default it binds for each slot is engine code, not game data. Most wet layers of the eyes (%EYE_SPECULAR_OVERLAY) have no texture: their specular weight is red times alpha (EyePS), so white makes the whole layer wet."}},
+    "DiffuseNormalTex": {"slot": "TexSlot2"},
+    "NormalTex": {"slot": "TexSlot2", "absent": {"channels": [0.0, 0.0, 0.0, 0.0], "assumed": "assumed: 0 for the two channels, a flat surface (the shader reads signed values and makes the third component). The engine default normal map Engine/EngineAssets/Textures/White_ddn.dds is a signed two-channel image with the value 0, as in the HardSurface table. Only the wet layer of the eyes (%EYE_SPECULAR_OVERLAY) reads this slot as NormalTex."}},
+    "SmoothnessTex": {"slot": "TexSlot2", "attached": true, "absent": {"channels": [1.0, 1.0, 1.0, 1.0], "assumed": "assumed: 1, the white default texture of an empty slot (Engine/EngineAssets/Textures/White.dds), as smoothnessMap in the Illum table. The wet layer of the eyes then has the smoothness 0.85 (EyePS multiplies the read by 0.85): a smooth wet film."}},
+    "SpecularNormalTex": {"slot": "TexSlot3"},
+    "SpecularSmoothnessTex": {"slot": "TexSlot3", "attached": true},
+    "IrisFiberTex": {"slot": "TexSlot4"},
+    "IrisMelaninTex": {"slot": "TexSlot5"},
+    "IrisNormalTex": {"slot": "TexSlot6"}
+  },
+  "engine_textures": {
+    "g_NormalsCompressionTex": "Engine/EngineAssets/ScreenSpace/NormalsFitting.dds"
+  },
+  "clamp_samplers": ["LinearClampSampler", "PointClampSampler"],
+  "lighting_models": {"9": "eye"}
+}

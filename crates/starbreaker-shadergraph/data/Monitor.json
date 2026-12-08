@@ -1,0 +1,174 @@
+{
+  "texture_matrices": {"PER_MATERIAL.MatDiffuseTCMatrix": "TexSlot1", "PER_MATERIAL.MatNormalTCMatrix": "TexSlot2", "PER_MATERIAL.MatDecalOverlayTCMatrix": "TexSlot9"},
+  "family": "Monitor",
+  "vertex_entry": "MonitorVS",
+  "forward": [
+    {
+      "entry": "MonitorPS",
+      "blend": "opaque",
+      "material_state": true
+    }
+  ],
+  "material_block": "PER_MATERIAL.",
+  "stage_input_prefix": "in.var.",
+  "view_prefixes": [
+    "CB_PER_VIEW_COMMON."
+  ],
+  "material_attributes": {
+    "PER_MATERIAL.MatDifColor.x": {
+      "attribute": "Diffuse.0",
+      "absent": {
+        "value": 1.0,
+        "assumed": "assumed: 1, a white diffuse colour. The export reads the same value for a material with no Diffuse attribute: crates/starbreaker-3d/src/mtl.rs (diffuse starts at 1)."
+      }
+    },
+    "PER_MATERIAL.MatDifColor.y": {
+      "attribute": "Diffuse.1",
+      "absent": {
+        "value": 1.0,
+        "assumed": "assumed: 1, a white diffuse colour. The export reads the same value for a material with no Diffuse attribute: crates/starbreaker-3d/src/mtl.rs (diffuse starts at 1)."
+      }
+    },
+    "PER_MATERIAL.MatDifColor.z": {
+      "attribute": "Diffuse.2",
+      "absent": {
+        "value": 1.0,
+        "assumed": "assumed: 1, a white diffuse colour. The export reads the same value for a material with no Diffuse attribute: crates/starbreaker-3d/src/mtl.rs (diffuse starts at 1)."
+      }
+    },
+    "PER_MATERIAL.MatDifColor.w": {
+      "attribute": "Opacity",
+      "absent": {
+        "value": 1.0,
+        "assumed": "assumed: 1, an opaque material. The export reads the same value for a material with no Opacity attribute: crates/starbreaker-3d/src/mtl.rs (opacity starts at 1)."
+      }
+    },
+    "PER_MATERIAL.MatSpecColor.x": {
+      "attribute": "Specular.0",
+      "absent": {
+        "value": 0.04,
+        "assumed": "assumed: 0.04, the reflectance of a dielectric. The export reads the same value for a material with no Specular attribute: crates/starbreaker-3d/src/mtl.rs (specular starts at 0.04), and the hand-made shader uses it: blender_addon/starbreaker_addon/runtime/importer/layers.py:276."
+      }
+    },
+    "PER_MATERIAL.MatSpecColor.y": {
+      "attribute": "Specular.1",
+      "absent": {
+        "value": 0.04,
+        "assumed": "assumed: 0.04, the reflectance of a dielectric. The export reads the same value for a material with no Specular attribute: crates/starbreaker-3d/src/mtl.rs (specular starts at 0.04), and the hand-made shader uses it: blender_addon/starbreaker_addon/runtime/importer/layers.py:276."
+      }
+    },
+    "PER_MATERIAL.MatSpecColor.z": {
+      "attribute": "Specular.2",
+      "absent": {
+        "value": 0.04,
+        "assumed": "assumed: 0.04, the reflectance of a dielectric. The export reads the same value for a material with no Specular attribute: crates/starbreaker-3d/src/mtl.rs (specular starts at 0.04), and the hand-made shader uses it: blender_addon/starbreaker_addon/runtime/importer/layers.py:276."
+      }
+    },
+    "PER_MATERIAL.MatSpecColor.w": {
+      "attribute": "Shininess",
+      "divide": 255,
+      "absent": {
+        "value": 128.0,
+        "assumed": "assumed: 128 (0.502 after the division by 255). The export reads the same value for a material with no Shininess attribute: crates/starbreaker-3d/src/mtl.rs (shininess starts at 128)."
+      }
+    },
+    "PER_MATERIAL.MatEmissiveColor.x": {
+      "attribute": "Emissive.0",
+      "absent": {
+        "value": 0.0,
+        "assumed": "assumed: 0, no emissive colour. The export reads the same value for a material with no Emissive attribute: crates/starbreaker-3d/src/mtl.rs (emissive starts at 0), and the hand-made shader then makes no emission: blender_addon/starbreaker_addon/runtime/importer/builders.py:1916."
+      }
+    },
+    "PER_MATERIAL.MatEmissiveColor.y": {
+      "attribute": "Emissive.1",
+      "absent": {
+        "value": 0.0,
+        "assumed": "assumed: 0, no emissive colour. The export reads the same value for a material with no Emissive attribute: crates/starbreaker-3d/src/mtl.rs (emissive starts at 0), and the hand-made shader then makes no emission: blender_addon/starbreaker_addon/runtime/importer/builders.py:1916."
+      }
+    },
+    "PER_MATERIAL.MatEmissiveColor.z": {
+      "attribute": "Emissive.2",
+      "absent": {
+        "value": 0.0,
+        "assumed": "assumed: 0, no emissive colour. The export reads the same value for a material with no Emissive attribute: crates/starbreaker-3d/src/mtl.rs (emissive starts at 0), and the hand-made shader then makes no emission: blender_addon/starbreaker_addon/runtime/importer/builders.py:1916."
+      }
+    },
+    "PER_MATERIAL.MatEmissiveColor.w": {
+      "attribute": "Glow",
+      "encode": "linear_glow",
+      "input": "Emission Strength",
+      "controlled_with": "Glow",
+      "absent": {
+        "value": 0.0,
+        "assumed": "assumed: 0, no glow. The export reads the same value for a material with no Glow attribute: crates/starbreaker-3d/src/mtl.rs (glow starts at 0)."
+      }
+    }
+  },
+  "view_constants": {
+    "CB_PER_VIEW_COMMON.g_Time.x": {
+      "value": 0.0,
+      "assumed": "assumed: 0, the first frame. MonitorPS moves the deform noise (DeformFreq * g_Time.x) and the interlace lines (VSyncFreq * g_Time.x) with the time. A still render has no time, so both stay at their start place."
+    },
+    "PER_INSTANCE.RandGenParams.x": {
+      "value": 0.0,
+      "assumed": "assumed: 0, no offset. The engine gives each object a random value for each frame (PI_RandomParams); MonitorPS adds it to the place where it reads the grain image (noiseMap), so the grain moves each frame. A still render reads the grain at its start place. The mean colour does not change."
+    },
+    "PER_INSTANCE.RandGenParams.y": {
+      "value": 0.0,
+      "assumed": "assumed: see PER_INSTANCE.RandGenParams.x."
+    }
+  },
+  "instance_floats": {
+    "cbInstanceBuffer.InstanceBuffer[*].forwardInstData.opacity": 1.0,
+    "Instance Wear Frost Damage Interference": 0.0,
+    "Instance Glow": 0.0
+  },
+  "vertex_instance": {
+    "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.wearFrostDamageInterference": "Instance Wear Frost Damage Interference",
+    "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.glowRG": "Instance Glow",
+    "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.glowB_dissolveBiasScale_skinningExtraWeights_projEffects_unused": "Instance Glow"
+  },
+  "material_textures": {
+    "diffuseMap": {
+      "slot": "TexSlot1",
+      "absent": {
+        "channels": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "assumed": "assumed: white, the screen colour is then the diffuse colour and the glow of the material only. The engine loads a white default texture for empty slots (Engine/EngineAssets/Textures/White.dds, 1, 1, 1, 1), but which default it binds for each slot is engine code, not game data."
+      }
+    },
+    "specularMap": {
+      "slot": "TexSlot4",
+      "absent": {
+        "channels": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "assumed": "assumed: white. MonitorPS multiplies it by the specular light of the pass, which is 0 (cSpecularAccRT = 0), so the value does not change the colour. The engine loads a white default texture for empty slots (Engine/EngineAssets/Textures/White.dds, 1, 1, 1, 1), but which default it binds for each slot is engine code, not game data."
+      }
+    },
+    "glowDecalMap": {
+      "slot": "TexSlot9",
+      "absent": {
+        "channels": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "assumed": "assumed: white, the overlay mask then changes nothing (MonitorPS multiplies the colour and the alpha by it). The engine loads a white default texture for empty slots (Engine/EngineAssets/Textures/White.dds, 1, 1, 1, 1), but which default it binds for each slot is engine code, not game data. The shader names the texture $DecalOverlay; Monitor materials put their screen overlay masks (Textures/PU/screen/screen_decal_16x9.tif) in TexSlot9."
+      }
+    }
+  },
+  "engine_textures": {
+    "deformMap": "Engine/EngineAssets/Textures/perlinNoiseNormal_ddn.dds",
+    "noiseMap": "Engine/EngineAssets/ScreenSpace/grain_bayer_mul.dds",
+    "pixelMap": "Engine/EngineAssets/Textures/pixeltex.dds"
+  }
+}

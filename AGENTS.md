@@ -14,9 +14,21 @@ server, export pipeline). Blender-addon-specific guidance lives in
   decomposed export.
 - `crates/starbreaker-ui/` — SWF atom extractor and BuildingBlocks canvas
   composer for ship screens (its own `AGENTS.md` and `docs/`).
+- `crates/starbreaker-shadergraph/` — shader graph contract: serde
+  types, reader and validator (`docs/shader-graph-contract.md`). Also
+  the translator: SPIR-V to a scalar expression graph, with a reference
+  interpreter and a difference test
+  (`cargo run -p starbreaker-shadergraph --example difftest -- <Data.p4k>`),
+  the variant of one material (constants, live inputs, variant key), the
+  binding tables (`data/<family>.json`) and the writer of the graph file.
+  The decomposed export calls it from `crates/starbreaker-3d/src/shader_graph/`
+  (`--shader-graphs`; survey:
+  `cargo run -p starbreaker-3d --example shader_variants -- <Data.p4k> <material file>`).
 - `crates/starbreaker-p4k/`, `-chunks/`, `-cryxml/`, `-datacore/`,
   `-dds/`, `-wem/`, `-wwise/`, `-chf/`, `-dna/`, `-gfx/`, `-common/` —
   format decoders.
+- `crates/starbreaker-shadercache/` — the game's Vulkan shader cache
+  (permutations, SPIR-V, reflection, decoded source).
 - `cli/` — package name is `starbreaker` (binary `starbreaker`), NOT
   `starbreaker-cli`.
 - `mcp/` — MCP server (see §MCP).
@@ -422,6 +434,9 @@ graphify-mcp --transport http --port 8080        # or Streamable HTTP
 - `docs/decomposed-export-contract.md` — scene.json / palettes.json /
   liveries.json / material-sidecar contract. Update when adding new
   fields to the exporter.
+- `docs/shader-graph-contract.md` — the versioned graph file for one
+  translated shader variant (exporter to add-on), its refusal codes and
+  the fixtures that both sides run. A change to it needs a new version.
 - `docs/blender-material-contract-naming-rules.md` — how shader
   families and slots are named and reconstructed.
 - `docs/blender-material-slot-evidence.md` — evidence dumps used to

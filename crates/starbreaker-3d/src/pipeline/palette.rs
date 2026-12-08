@@ -3,7 +3,8 @@
 //! `resolve_material` resolves an MTL path from a DataCore entity record.
 //! `query_tint_palette` / `query_related_tint_palettes` extract tint colour data.
 //! `resolve_paint_override` / `enumerate_paint_variants_for_entity` drive the paint
-//! variant system. `try_load_mtl` reads and parses a raw MTL file from the P4k.
+//! variant system. `try_load_mtl` reads a raw MTL file; `load_mtl_with_reason`
+//! also retains the read or parse error for survey diagnostics.
 //! `query_animation_controller_source` reads the animation controller path.
 //! `load_localization_map`, `build_paint_display_name_map`, `populate_palette_display_name`
 //! localise paint/palette display names.
@@ -611,7 +612,10 @@ pub(crate) fn query_geometry_variant_palette(
         let node = get_value_field(component, "Geometry")?;
         let variants = get_value_array(node, "SubGeometry")?;
         let variant = variants.iter().find(|variant| {
-            get_value_string(variant, "Tags").is_some_and(|value| value.eq_ignore_ascii_case(tag))
+            get_value_string(variant, "Tags").is_some_and(|value| {
+                starbreaker_datacore::loadout::sub_geometry_tag_key(value)
+                    == starbreaker_datacore::loadout::sub_geometry_tag_key(tag)
+            })
         })?;
         extract_subgeometry_palette(get_value_field(variant, "Geometry")?, Some(source_name.clone()))
     })
@@ -962,12 +966,17 @@ pub(crate) fn query_tint_from_record(
 }
 
 pub(crate) fn try_load_mtl(p4k: &MappedP4k, p4k_path: &str) -> Option<mtl::MtlFile> {
-    let entry = p4k.entry_case_insensitive(p4k_path)?;
-    let data = p4k.read(entry).ok()?;
-    let mut mtl = mtl::parse_mtl(&data).ok()?;
+    load_mtl_with_reason(p4k, p4k_path).ok()
+}
+
+/// The same material load as [`try_load_mtl`], with the source failure retained.
+pub(crate) fn load_mtl_with_reason(p4k: &MappedP4k, p4k_path: &str) -> Result<mtl::MtlFile, String> {
+    let entry = p4k.entry_case_insensitive(p4k_path).ok_or_else(|| format!("{p4k_path} is not in the game data"))?;
+    let data = p4k.read(entry).map_err(|e| format!("{p4k_path}: {e}"))?;
+    let mut mtl = mtl::parse_mtl(&data).map_err(|e| format!("{p4k_path}: {e}"))?;
     mtl.source_path = Some(p4k_path.to_string());
     populate_layer_snapshots(p4k, &mut mtl);
-    Some(mtl)
+    Ok(mtl)
 }
 
 fn populate_layer_snapshots(p4k: &MappedP4k, mtl: &mut mtl::MtlFile) {

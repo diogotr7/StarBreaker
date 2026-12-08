@@ -1,9 +1,15 @@
 //! Parser for IncludedObjects chunks (type 0x0010) found in .soc files.
 //!
 //! These chunks contain pre-baked geometry references (CGF file paths) with
-//! 3×4 f64 transform matrices, used for ship interior static meshes.
+//! 3×4 f64 transform matrices, plus lossless type-16 projector records.
+//! Geometry keeps the legacy recovery scan. Projectors use a separate versioned
+//! section walk; uncertain sections carry explicit refusals.
 
 use starbreaker_common::ParseError;
+use crate::included_projector::{IncludedProjector, ProjectorRefusal};
+
+#[path = "included_projector_section.rs"]
+mod projector_section;
 
 /// A single geometry placement from an IncludedObjects chunk.
 #[derive(Debug, Clone)]
@@ -38,17 +44,25 @@ pub struct IncludedObjects {
     pub tint_palette_paths: Vec<String>,
     /// Placed geometry objects with transforms.
     pub objects: Vec<IncludedObject>,
+    /// Authored projected decals, in source record order.
+    pub projectors: Vec<IncludedProjector>,
+    /// Refused records or sections, independent of geometry recovery.
+    pub projector_refusals: Vec<ProjectorRefusal>,
 }
 
 const CHUNK_STR_LEN: usize = 256;
 
 impl IncludedObjects {
-    /// Parse an IncludedObjects chunk from raw chunk data.
+    /// Parse the observed little-endian version-1 IncludedObjects chunk layout.
+    /// Callers with chunk headers must check version and byte order first.
     pub fn from_bytes(data: &[u8]) -> Result<Self, ParseError> {
         let mut off = 4; // skip 4-byte padding
 
         // CGF paths
         let num_cgfs = read_u32(data, &mut off)? as usize;
+        if num_cgfs > data.len().saturating_sub(off) / CHUNK_STR_LEN {
+            return Err(truncated(off, num_cgfs.saturating_mul(CHUNK_STR_LEN), data.len()));
+        }
         let mut cgf_paths = Vec::with_capacity(num_cgfs);
         for _ in 0..num_cgfs {
             cgf_paths.push(read_fixed_string(data, &mut off)?);
@@ -68,18 +82,27 @@ impl IncludedObjects {
             tint_palette_paths.push(read_fixed_string(data, &mut off)?);
         }
 
-        // Skip 28 unknown bytes
+        // Internal render-node serialization version, then a float AABB.
         if off + 28 > data.len() {
             return Err(truncated(off, 28, data.len()));
         }
-        off += 28;
+        let serialization_version = read_u32(data, &mut off)?;
+        off += 24;
 
         // Objects section: byte count, not object count
         let len_objects_bytes = read_u32(data, &mut off)? as usize;
-        let objects_end = off + len_objects_bytes;
+        let objects_end = off.checked_add(len_objects_bytes)
+            .filter(|&end| end <= data.len())
+            .ok_or_else(|| truncated(off, len_objects_bytes, data.len()))?;
+        // Every read below is bounded by the declared section, not the file.
+        let data = &data[..objects_end];
         let mut objects = Vec::new();
+        let section_start = off;
 
-        while off + 4 <= objects_end {
+        while off < objects_end {
+            if objects_end - off < 4 {
+                break; // legacy cursor ignores an incomplete trailing word
+            }
             let obj_type = u32::from_le_bytes(
                 data[off..off + 4]
                     .try_into()
@@ -88,10 +111,11 @@ impl IncludedObjects {
 
             match obj_type {
                 0x0000_0001 => {
-                    // Type1: variable size, determined by trailing unknown3 field
+                    // Legacy minimum-stride extraction; the independent walk uses
+                    // complete versioned record sizes.
                     let base_size = 168;
                     if off + base_size > data.len() {
-                        break;
+                        break; // a partial recovered tag must not discard prior meshes
                     }
 
                     // vector1 at +4, vector2 at +28 (each 3×f64 = 24 bytes)
@@ -118,18 +142,19 @@ impl IncludedObjects {
                     }
 
                     let unknown3 = read_u64_at(data, off + 160)?;
-                    // Scan forward for the next valid object type marker to determine actual size
+                    // Legacy geometry cursor, retained for export compatibility.
+                    // This minimum stride plus recovery is NOT projector framing.
                     let actual_size = if unknown3 == 0 {
                         base_size + 16
                     } else {
                         base_size
                     };
 
-                    // Skip any trailing zero padding until we hit a valid type or end
+                    // Preserve the legacy geometry scan through trailing zero words.
                     let mut end = off + actual_size;
                     while end + 4 <= objects_end {
                         let next_type =
-                            u32::from_le_bytes(data[end..end + 4].try_into().unwrap_or([0; 4]));
+                            u32::from_le_bytes(data[end..end + 4].try_into().expect("bounded geometry scan word"));
                         if next_type == 0 {
                             end += 4;
                         } else {
@@ -181,29 +206,27 @@ impl IncludedObjects {
                     off += 152;
                 }
                 0x0000_0010 => {
-                    // Type10: 136 bytes total
-                    log::debug!("IncludedObjects: skipping Type10 object at offset {off}");
-                    off += 136;
+                    let end = off + IncludedProjector::BYTE_LEN;
+                    // Match the legacy geometry cursor, without decoding at a
+                    // recovered boundary. The independent walk below owns that.
+                    off = end;
                 }
-                _ => {
-                    // Unknown type: skip 4 bytes (brute force, matching scdatatools)
-                    log::debug!(
-                        "IncludedObjects: unknown type {obj_type:#010x} at offset {off}, skipping 4 bytes"
-                    );
-                    off += 4;
-                }
+                _ => off += 4, // legacy geometry recovery only
             }
 
-            if off > objects_end {
-                break;
-            }
         }
+
+        let (projectors, projector_refusals) = projector_section::decode(
+            data, section_start, serialization_version, &material_paths,
+        );
 
         Ok(IncludedObjects {
             cgf_paths,
             material_paths,
             tint_palette_paths,
             objects,
+            projectors,
+            projector_refusals,
         })
     }
 }
@@ -226,7 +249,7 @@ fn read_u16(data: &[u8], off: &mut usize) -> Result<u16, ParseError> {
     Ok(u16::from_le_bytes(bytes))
 }
 
-fn read_f64_at(data: &[u8], idx: usize) -> Result<f64, ParseError> {
+pub(crate) fn read_f64_at(data: &[u8], idx: usize) -> Result<f64, ParseError> {
     let bytes: [u8; 8] = data
         .get(idx..idx + 8)
         .and_then(|s| s.try_into().ok())
@@ -242,7 +265,7 @@ fn read_u64_at(data: &[u8], idx: usize) -> Result<u64, ParseError> {
     Ok(u64::from_le_bytes(bytes))
 }
 
-fn read_u16_at(data: &[u8], idx: usize) -> Result<u16, ParseError> {
+pub(crate) fn read_u16_at(data: &[u8], idx: usize) -> Result<u16, ParseError> {
     let bytes: [u8; 2] = data
         .get(idx..idx + 2)
         .and_then(|s| s.try_into().ok())
@@ -418,3 +441,7 @@ mod tests {
         assert!(io.objects.is_empty());
     }
 }
+
+#[cfg(test)]
+#[path = "included_projector_tests.rs"]
+pub(crate) mod projector_tests;

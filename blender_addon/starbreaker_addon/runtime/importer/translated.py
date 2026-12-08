@@ -1,0 +1,355 @@
+"""Translated-shader mixin for :class:`PackageImporter`.
+
+The exporter translates a compiled shader to a shader graph
+(``docs/shader-graph-contract.md``). This mixin builds a material from the
+graph of its variant: shared node groups (``graph_emit.py``), the textures and
+values of the material in its own tree, the palette group, then
+``SB To Principled <type>`` (``to_principled.py``) and the Material Output.
+The scene's wear slider gives the ``Instance Wear`` input. A graph that is not a
+compiled translation (``PROTOTYPE_LIGHTING_TYPES``, lighting type ``hair_lobes``)
+labels its ``SB To Principled`` node and the material (``PROP_TRANSLATED_CLASS``).
+The blend mode, the shadow mode, the backface setting and the shadowless wrapper
+come from the template plan, through shared material settings and decal wiring.
+
+``_build_translated_material`` is the entry: ``_build_managed_material`` calls
+it before the hand-made builders, so the import, the material refresh and the
+paint rebuild all use it. It returns ``False`` when the hand port must build
+the material: the scene setting says so, or the material cannot use a graph.
+That fallback is a complete second implementation, selected for a reason that
+``translation_report`` shows. It is not a default that hides wrong data.
+"""
+
+from __future__ import annotations
+
+import json
+from collections import Counter
+from typing import Any
+
+import bpy
+from .strict_materials import strict_translated
+
+from ...manifest import PaletteRecord, SubmaterialRecord
+from ...palette import palette_decal_color, palette_decal_texture, palette_finish_glossiness_factor, palette_finish_specular
+from ..constants import (
+    MATERIAL_BUILT_HAND_PORT,
+    MATERIAL_BUILT_TRANSLATED,
+    MATERIAL_SOURCE_DEFAULT,
+    MATERIAL_SOURCE_HAND_PORT,
+    PROP_MATERIAL_SOURCE,
+    PROP_TRANSLATED_CLASS,
+    PROP_TRANSLATED_VARIANT,
+    PROP_TRANSLATED_WEAR,
+    PROP_TRANSLATION_REPORT,
+    SCENE_MATERIAL_SOURCE_PROP,
+    SCENE_TRANSLATED_PARALLAX_DEFAULT,
+    SCENE_TRANSLATED_PARALLAX_PROP,
+)
+from ..shader_graph import SURFACE_OUTPUTS, VECTOR, GraphError, GraphInput, load_graph
+from ..shader_graph_plan import (
+    PALETTE_ENTRY_CHANNELS,
+    PALETTE_ENTRY_DECALS,
+    PALETTE_WHOLE,
+    PROTOTYPE_LIGHTING_TYPES,
+    PROTOTYPE_NODE_LABEL,
+    RENDER_TO_TEXTURE,
+    GraphPlan,
+    MaterialBinding,
+    Source,
+    TranslationRefused,
+    check_binding,
+    data_input,
+    graph_relative_path,
+    material_binding,
+    palette_output,
+    plan_graph,
+)
+from .graph_emit import UV_LAYERS, ensure_graph_groups, set_socket_value
+from .graph_layout import arrange
+from .to_principled import TO_PRINCIPLED_INPUTS, ensure_to_principled_group
+
+#: The exporter's binding table gives the instance wear this name, the hand-made wear group
+#: uses the same name, and the add-on controls it after import with the scene's wear slider.
+INSTANCE_WEAR_INPUT = "Instance Wear"
+NO_GRAPH_REASON = "the package has no graph for this material"
+#: The path of a texture whose image is the decal texture of the object's palette
+#: (``docs/shader-graph-contract.md``, the material record).
+PALETTE_DECAL_TEXTURE = "$TintPaletteDecal"
+
+
+def _palette_parts(palette: PaletteRecord | None) -> dict[str, set[str]] | None:
+    """For each palette channel: the parts that the package has a value for."""
+    if palette is None:
+        return None
+    parts = {}
+    for entry, channel in PALETTE_ENTRY_CHANNELS.items():
+        parts[channel] = {"diffuse"}
+        if palette_finish_specular(palette, channel) is not None:
+            parts[channel].add("specular")
+        if palette_finish_glossiness_factor(palette, channel) is not None:
+            parts[channel].add("gloss")
+        if palette_decal_color(palette, PALETTE_ENTRY_DECALS[entry]) is not None:
+            parts[channel].add("decal")
+    # The palette record always has a `glass` field in the dataclass (zeros when
+    # the export has none), so the record's raw value tells if it was exported.
+    raw = getattr(palette, "raw", None)
+    if isinstance(raw, dict) and isinstance(raw.get("glass"), (list, tuple)):
+        parts[PALETTE_WHOLE] = {"glass"}
+    return parts
+
+
+class _Translation:
+    """What ``_build_translated_material`` needs for one material."""
+
+    def __init__(self, plan: GraphPlan, binding: MaterialBinding, files: dict[str, str]) -> None:
+        self.plan, self.binding, self.files = plan, binding, files
+
+
+def _uses_instance_wear(plan: GraphPlan) -> bool:
+    return any(item.name == INSTANCE_WEAR_INPUT and item.input_class in ("parameter", "packed_field")
+               for item in plan.graph.inputs)
+
+
+class TranslatedMixin:
+    """Builds a material from the shader graph of its variant."""
+
+    def _translated_state(self) -> dict[str, Any]:
+        state = getattr(self, "_translated_state_store", None)
+        if state is None:
+            state = {"plans": {}, "groups": {}, "decisions": {}, "report": {}, "images": {}, "files": {}}
+            self._translated_state_store = state
+        return state
+
+    def _material_source_mode(self) -> str:
+        scene = getattr(getattr(self, "context", None), "scene", None)
+        return str(getattr(scene, SCENE_MATERIAL_SOURCE_PROP, MATERIAL_SOURCE_DEFAULT) or MATERIAL_SOURCE_DEFAULT)
+
+    def _translated_parallax(self) -> bool:
+        scene = getattr(getattr(self, "context", None), "scene", None)
+        return bool(getattr(scene, SCENE_TRANSLATED_PARALLAX_PROP, SCENE_TRANSLATED_PARALLAX_DEFAULT))
+
+    # -- decision --------------------------------------------------------------
+
+    def _graph_plan(self, variant_key: str) -> GraphPlan:
+        plans = self._translated_state()["plans"]
+        if variant_key not in plans:
+            relative = graph_relative_path(variant_key)
+            path = self.package.export_root / relative
+            try:
+                if not path.is_file():
+                    raise TranslationRefused(f"graph file `{relative}` is not in the export")
+                try:
+                    plans[variant_key] = plan_graph(load_graph(path))
+                except GraphError as error:
+                    raise TranslationRefused(f"graph file `{relative}` is refused ({error.code})") from error
+            except TranslationRefused as refused:
+                plans[variant_key] = refused
+        if isinstance(plans[variant_key], TranslationRefused):
+            raise plans[variant_key]
+        return plans[variant_key]
+
+    def _translation_for(
+        self, material_name: str, submaterial: SubmaterialRecord, palette: PaletteRecord | None
+    ) -> _Translation | None:
+        """The translation of this material, or ``None``: the hand port builds it. Goes into the report."""
+        if self._material_source_mode() == MATERIAL_SOURCE_HAND_PORT:
+            return None
+        state = self._translated_state()
+        # The record is kept with its decision: `id` is unique only while the object lives.
+        parallax = self._translated_parallax()
+        decision_key = (id(submaterial), palette.id if palette is not None else None, parallax)
+        if decision_key not in state["decisions"]:
+            try:
+                binding = material_binding(submaterial.raw, parallax)
+                if binding is None:
+                    raise TranslationRefused(NO_GRAPH_REASON)
+                plan = self._graph_plan(binding.variant_key)
+                check_binding(plan.graph, binding, _palette_parts(palette))
+                files = {}
+                for name, relative in binding.textures.items():
+                    if relative == RENDER_TO_TEXTURE:
+                        files[name] = RENDER_TO_TEXTURE  # the object's UI image, at build time
+                        continue
+                    if relative == PALETTE_DECAL_TEXTURE:
+                        # The image is the decal texture of the object's palette.
+                        relative = palette_decal_texture(palette)
+                        if not relative:
+                            raise TranslationRefused("the palette has no decal texture")
+                    # Many materials name the same file: one look at the disk for each.
+                    if relative not in state["files"]:
+                        resolved = self.package.resolve_path(relative)
+                        state["files"][relative] = str(resolved) if resolved is not None and resolved.is_file() else None
+                    if state["files"][relative] is None:
+                        raise TranslationRefused(f"texture file `{relative}` is not in the export")
+                    files[name] = state["files"][relative]
+                state["decisions"][decision_key] = (submaterial, _Translation(plan, binding, files))
+            except TranslationRefused as refused:
+                state["decisions"][decision_key] = (submaterial, refused)
+        decision = state["decisions"][decision_key][1]
+        refused = isinstance(decision, TranslationRefused)
+        state["report"][material_name] = {
+            "material": material_name,
+            "submaterial": submaterial.submaterial_name,
+            "family": submaterial.shader_family,
+            "source": MATERIAL_BUILT_HAND_PORT if refused else MATERIAL_BUILT_TRANSLATED,
+            "reason": decision.reason if refused else None,
+        }
+        return None if refused else decision
+
+    def _material_source_is_stale(
+        self, material: bpy.types.Material, submaterial: SubmaterialRecord, palette: PaletteRecord | None
+    ) -> bool:
+        """True when the material was built from the other source than the scene setting now selects."""
+        translation = self._translation_for(material.name, submaterial, palette)
+        wanted = MATERIAL_BUILT_HAND_PORT if translation is None else MATERIAL_BUILT_TRANSLATED
+        if strict_translated() and translation is None:
+            return True  # Rebuild cached hand ports so the builder guard verifies them too.
+        if (material.get(PROP_MATERIAL_SOURCE) or MATERIAL_BUILT_HAND_PORT) != wanted:
+            return True
+        # Same source: a translated material is also stale when another graph (with or
+        # without parallax) is selected now.
+        if translation is None:
+            return False
+        if material.get(PROP_TRANSLATED_VARIANT) != translation.binding.variant_key:
+            return True
+        return _uses_instance_wear(translation.plan) and material.get(PROP_TRANSLATED_WEAR) != self._wear_strength()
+
+    # -- build -----------------------------------------------------------------
+
+    def _translated_image(self, path: str, source: GraphInput) -> Any:
+        # The contract: alpha is the stored value, and so is the colour. With another alpha
+        # mode Blender multiplies the colour by the alpha when it loads an 8-bit file, and
+        # a texel with alpha 0 has no colour. The hand-made builders use other alpha modes
+        # on their images, so a translated material has its own image of the file.
+        # One search of the images of the file for each image of this run.
+        images = self._translated_state()["images"]
+        key = (path, source.encoding == "srgb")
+        if key not in images:
+            images[key] = self._load_image_for_color_space(path, is_color=key[1], stored_values=True)
+        return images[key]
+
+    def _build_translated_material(
+        self,
+        material: bpy.types.Material,
+        submaterial: SubmaterialRecord,
+        palette: PaletteRecord | None,
+        plan: Any,
+        ui_image_path: str | None = None,
+    ) -> bool:
+        translation = self._translation_for(material.name, submaterial, palette)
+        if translation is None:
+            return False
+        graph_plan, binding, files = translation.plan, translation.binding, translation.files
+        if RENDER_TO_TEXTURE in files.values():
+            # A screen: its render target is the UI image of this object (one material per image).
+            resolved = self.package.resolve_path(ui_image_path) if ui_image_path else None
+            if resolved is None or not resolved.is_file():
+                entry = self._translated_state()["report"][material.name]
+                entry.update(source=MATERIAL_BUILT_HAND_PORT, reason="the object has no UI image for its render target")
+                return False
+            files = {name: str(resolved) if path == RENDER_TO_TEXTURE else path for name, path in files.items()}
+        graph = graph_plan.graph
+        groups = self._translated_state()["groups"]
+        if graph.variant_key not in groups:
+            groups[graph.variant_key] = ensure_graph_groups(
+                graph_plan, lambda source: self._translated_image(files[source.name], source)
+            )
+
+        tree = material.node_tree
+        nodes, links = tree.nodes, tree.links
+        nodes.clear()
+        stage_nodes = []
+        for group in groups[graph.variant_key]:
+            node = nodes.new("ShaderNodeGroup")
+            node.node_tree = group
+            stage_nodes.append(node)
+        sample_nodes = {}
+        for sample in graph_plan.samples:
+            node = nodes.new("ShaderNodeTexImage")
+            node.extension = "REPEAT"
+            node.image = self._translated_image(files[sample.op.texture], data_input(graph, sample.op.texture))
+            node.label = sample.op.label or sample.op.texture
+            sample_nodes[sample.op.id] = node
+        uv_nodes: dict[str, Any] = {}
+        palette_node: list[Any] = []
+
+        def palette_socket(source: GraphInput) -> Any:
+            if not palette_node:
+                palette_node.append(self._palette_group_node(nodes, links, palette, x=0, y=0))
+            return palette_node[0].outputs[palette_output(source.entry, source.part)]
+
+        def connect(source: Source, socket: Any, value_type: str) -> None:
+            if source.kind == "const":
+                set_socket_value(socket, source.value, value_type)
+            elif source.kind == "data":
+                item = data_input(graph, source.value)
+                if item.input_class == "palette_entry":
+                    links.new(palette_socket(item), socket)
+                elif item.name == INSTANCE_WEAR_INPUT and item.input_class in ("parameter", "packed_field"):
+                    set_socket_value(socket, self._wear_strength(), value_type)
+                else:
+                    set_socket_value(socket, binding.values[item.name], value_type)
+            elif source.kind == "sample":
+                links.new(sample_nodes[source.value].outputs[source.index], socket)
+            elif source.kind == "stage":
+                links.new(stage_nodes[source.value].outputs[source.index], socket)
+            else:  # a UV layer, in Blender's convention
+                if source.value not in uv_nodes:
+                    uv_nodes[source.value] = nodes.new("ShaderNodeUVMap")
+                    uv_nodes[source.value].uv_map = UV_LAYERS[source.value]
+                links.new(uv_nodes[source.value].outputs[0], socket)
+
+        for node, stage in zip(stage_nodes, graph_plan.stages):
+            for index, socket in enumerate(stage.inputs):
+                connect(socket.source, node.inputs[index], socket.value_type)
+        for sample in graph_plan.samples:
+            connect(sample.uv, sample_nodes[sample.op.id].inputs[0], VECTOR)
+        lighting = nodes.new("ShaderNodeGroup")
+        lighting.node_tree = ensure_to_principled_group(graph.lighting_type)
+        prototype = PROTOTYPE_LIGHTING_TYPES.get(graph.lighting_type)
+        if prototype is not None:
+            lighting.label = PROTOTYPE_NODE_LABEL
+        for name, source in graph_plan.outputs.items():
+            connect(source, lighting.inputs[TO_PRINCIPLED_INPUTS[name]], SURFACE_OUTPUTS[name])
+        output = nodes.new("ShaderNodeOutputMaterial")
+        self._wire_surface_shader_to_output(nodes, links, lighting.outputs[0], output, plan, submaterial)
+        arrange(tree)
+        self._configure_material(material, blend_method=plan.blend_method, shadow_method=plan.shadow_method)
+        material[PROP_TRANSLATED_VARIANT] = graph.variant_key
+        if prototype is not None:
+            material[PROP_TRANSLATED_CLASS] = prototype
+        else:
+            material.pop(PROP_TRANSLATED_CLASS, None)
+        if _uses_instance_wear(graph_plan):
+            material[PROP_TRANSLATED_WEAR] = self._wear_strength()
+        else:
+            material.pop(PROP_TRANSLATED_WEAR, None)
+        return True
+
+    # -- report ----------------------------------------------------------------
+
+    def translation_report(self) -> dict[str, Any]:
+        """The materials of this run: how many are translated, and each fallback with its reason."""
+        entries = list(self._translated_state()["report"].values())
+        fallbacks = [entry for entry in entries if entry["source"] == MATERIAL_BUILT_HAND_PORT]
+        return {
+            "mode": self._material_source_mode(),
+            "translated": len(entries) - len(fallbacks),
+            "fallbacks": sorted(fallbacks, key=lambda entry: (entry["reason"], entry["material"])),
+        }
+
+    def publish_translation_report(self) -> dict[str, Any]:
+        """Store the report on the package root and print its counts. With ``Hand port``
+        there is no report, and the report of an earlier run is removed."""
+        report = self.translation_report()
+        package_root = getattr(self, "package_root", None)
+        if package_root is None:
+            return report
+        if report["mode"] == MATERIAL_SOURCE_HAND_PORT:
+            package_root.pop(PROP_TRANSLATION_REPORT, None)
+            return report
+        package_root[PROP_TRANSLATION_REPORT] = json.dumps(report, sort_keys=True)
+        by_reason = Counter(entry["reason"] for entry in report["fallbacks"])
+        print(f"StarBreaker translated shaders ({report['mode']}): {report['translated']} translated, {len(report['fallbacks'])} hand port")
+        for reason, count in by_reason.items():
+            print(f"  hand port, {reason}: {count}")
+        return report

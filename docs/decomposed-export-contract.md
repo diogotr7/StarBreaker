@@ -13,7 +13,8 @@ Within that export root:
 - `Packages/<package name>/paints.json` (only when the entity has paint variants) lists each variant's `subgeometry_tag`, `palette_id`, `display_name`, and `exterior_material_sidecar`. The addon treats it as optional.
 - `Packages/<package name>/animations/<clip>.json` holds per-clip animation bodies (see [Animation Records](#animation-records)).
 - `Packages/<package name>/weapon_assembly_diagnostics.json` is written only for FPS weapon assemblies that produced diagnostics.
-- `Data/...` contains reusable mesh assets, material sidecars, and exported textures using canonical P4k-style paths rooted at `Data/`. Mesh assets are `.glb` with the Glb format and `.blend` with the Blend format (`mesh_asset_extension`); the Blend format also writes `Packages/<package name>/scene.blend`, which links the mesh `.blend` files.
+- `Packages/<package name>/shader_graphs.json` and `Data/ShaderGraphs/...` are written only with the shader graph option (see [Shader Graphs](#shader-graphs)).
+- `Data/...` contains reusable mesh assets, material sidecars, and exported textures using canonical P4k-style paths rooted at `Data/`. An engine asset that a material names (`engineassets/...`) is in the game data at `Engine/EngineAssets/...`; it is exported, and named in `source_path`, at `Data/Engine/EngineAssets/...`. Mesh assets are `.glb` with the Glb format and `.blend` with the Blend format (`mesh_asset_extension`); the Blend format also writes `Packages/<package name>/scene.blend`, which links the mesh `.blend` files.
 - exporting another ship to the same root reuses matching `Data/...` assets instead of duplicating category-specific copies.
 
 ## Scene Manifest
@@ -104,6 +105,17 @@ assets (`decomposed_physics.rs`):
   socpak scene root, or a character whose head a full helmet hides); the
   `.blend` then has no root mesh object and the package armature sits at the
   entity root.
+  In a character package the head material is the `.mtl` that the CHF
+  selects with the CHF overrides merged in (textures, parameters, colours
+  and the customizer's generation flags), as the game draws it. It is this
+  character's own material, so its sidecar and `material_path` are at
+  `Characters/<name>/<file>.mtl`, not at the game path. The head's entry in
+  `character.customization[]` names the same path in `mtl_path`. A consumer
+  finds the CHF overrides of a material by this path, so the two are
+  always equal. The body is the same: its material gets the overrides of
+  the CHF slot of its port (`BodyMaterial`: the skin tone) and the
+  customizer's flags, at `Characters/<name>/<file>.mtl`, and that entry's
+  `mtl_path` and `applies_to.mtl_path` name this path.
 - `export_options`: `kind`, `format`, `material_mode`, `lod_level`,
   `texture_mip`, `include_attachments`, `include_interior`, `include_lights`
 - `children[]`: one scene instance per attached child entity (below)
@@ -461,7 +473,11 @@ Every child scene instance carries an exporter-resolved local transform
 
 A world-space `world_transform_sc` was proposed but is **not emitted**.
 Interior containers and placements carry plain `container_transform` /
-`transform` matrices and no basis label.
+`transform` matrices and no basis label. They are in the CryEngine Z-up
+basis, relative to the parent helper (`parent_node_name`) or the package
+root. An importer that converts the placements to a Y-up frame must undo
+that conversion on the container (the Blender add-on and the `.blend`
+writer both do; WOR-847).
 
 The exporter owns Star Citizen-specific transform composition, helper
 resolution, and duplicate-offset suppression. Importers own only the final
@@ -525,6 +541,19 @@ Each `*.materials.json` sidecar preserves:
 - material-set identity and palette-routing metadata
 - resolved paint-override selectors when equipped paints choose a palette or material through `SubGeometry` tag matching
 - variant-membership hints for palette-routed and layered materials
+- `declared_param_defaults` (optional, per submaterial): an object
+  `{ "<ParamName>": [lane, ...] }` (one to four floats) holding the defaults
+  that the game shader declares for this submaterial's shader family and
+  `StringGenMask` flags. The game uses these for a parameter the `.mtl` leaves
+  out. It is written only with `--shader-graphs` (it needs the shader cache),
+  only on the material sidecars of authored projectors
+  (`interiors[].projectors[].material_sidecar`, see
+  [Projector composition fields](#projector-composition-fields-wor-1065)), and
+  only when the family source decodes and declares at least one default.
+  Consumers read an authored `public_params` value first and this field
+  second. When the field is absent, the default is unknown: a consumer must
+  refuse or name the gap, not invent a value. The Blender add-on reads it for
+  the projected Decal blend modes (`AlbedoBlendMode` and the others).
 
 ### Curated emission and decal semantics (material schema v2)
 
@@ -707,8 +736,404 @@ The exporter-side contract gaps are now mostly closed. The remaining work is pri
 ## Palette And Livery Rules
 
 - Shared palettes are emitted once in `Packages/<package name>/palettes.json` and referenced everywhere else by `palette_id`.
+- A palette's `finish.<channel>` has `specular` (linear RGB) and `glossiness` (the `TintEntry.glossiness` byte as a 0 to 1 fraction; 1 changes nothing). `null` means that the game data has no value: `glass` has no finish. An older exporter wrote `null` or the 0 to 255 byte for `glossiness`; the add-on reads neither as a value and reports each material that reads it (`starbreaker_palette_finish_report` on the package root).
 - Material sidecars describe palette routing, but scene instances choose the concrete shared palette.
 - `Packages/<package name>/liveries.json` groups entity and material usage by shared palette identity so Blender-side tooling can switch palettes centrally.
+
+## Shader Graphs
+
+Optional. With `ExportOptions::shader_graphs` (CLI: `--shader-graphs`) the
+exporter translates the compiled G-buffer pixel shader of each material to a
+shader graph. The add-on makes shared node groups from the graphs. The graph
+file format is `docs/shader-graph-contract.md`. The code is
+`crates/starbreaker-3d/src/shader_graph/` and the crate
+`starbreaker-shadergraph`.
+
+The compiled shaders come from the user's own game data at export time. The
+repository has no shader and no game value.
+
+`ShaderGraphOptions::hair_prototype` (CLI: `--shader-graph-hair-prototype`,
+only with `--shader-graphs`) is an opt-in compatibility prototype for the old
+`Hair` family: a `%HAIR_CAP` material's single cap pass (`HairPS`, SRC1_ALPHA)
+gets a `hair_lobes` graph. It adds the table `Hair.prototype.json` with a
+supplied lab state (in-scatter 0, out-scatter 1, instance opacity 1; owner
+decisions WOR-1069, WOR-1105: not game data, not an engine rule). The
+checked-in table holds none of these values. A sorted or unsorted old `Hair`
+material has no pass in that table and no graph. Without the option there is
+no `Hair` table and nothing changes.
+
+### Files
+
+| File | Content |
+|---|---|
+| `Data/ShaderGraphs/<variant_key>.json` | One graph. All materials with this variant key use it, in all packages of the export root. |
+| `Data/ShaderGraphs/index.json` | The exporter's own record of earlier results. Consumers do not read it. |
+| `Data/Engine/...png` | An engine texture that a graph reads. It is at the texture's path in the game data, below `Data/`. A 3-D texture is `..._atlas.png`: its slices side by side along U. |
+| `Packages/<package name>/shader_graphs.json` | The report of this export. |
+
+### The material record
+
+A submaterial record of a `*.materials.json` sidecar that has a graph gets
+the field `shader_graph`. This is the same for the sidecar of a paint's own
+material file.
+
+```json
+"shader_graph": {
+  "variant_key": "<key>",
+  "values": {"WearBlendBase": 0.5, "Primary Diff": [1.0, 0.5, 0.0]},
+  "textures": {"Primary_Diffuse": "Data/Textures/.../paint_diff_TEX0.png"}
+}
+```
+
+- `variant_key`: the graph is `Data/ShaderGraphs/<variant_key>.json`.
+- `values`: one entry for each `parameter` and `packed_field` input of the
+  graph, by the name of the input. A float input has a number. A vector
+  input has three numbers; a component that the graph does not read is 0.
+- `textures`: one entry for each `texture` and `engine_texture` input of the
+  graph, by the name of the input: the path of the image from the export
+  root. The value `$RenderToTexture` is not a path: the material's slot is
+  the render target of a screen, which the game draws at run time. The
+  consumer uses the UI image of each object (its UI binding,
+  `generated_image_path`), sRGB with straight alpha. An object with no UI
+  image has no graph for that material.
+- A `palette_entry` input has no value in the record. Entry `1`, `2`, `3` is
+  the primary, secondary and tertiary entry of the palette of the scene
+  instance (`palette_id`). The shader reads the palette buffer at the layer's
+  palette index minus 1, so entry 1 is the first buffer entry. The part
+  `decal` (contract version 3) is a decal colour of that palette: entry `1`,
+  `2`, `3` is the colour for the red, green and blue channel of a stencil
+  texture (`decal.red`, `decal.green`, `decal.blue` of the palette record in
+  `palettes.json`).
+- A `mesh_attribute` input has no value in the record: it comes from the mesh.
+- A record with no `shader_graph` field has no graph. The consumer uses its
+  other fields, as before.
+- `without_parallax`: only for a material with parallax. It is a second
+  record with the same three fields (`variant_key`, `values`, `textures`):
+  the graph of the same material with a parallax depth of 0. That graph has
+  no parallax search, so it is much smaller. A consumer selects one of the
+  two graphs.
+
+```json
+"shader_graph": {
+  "variant_key": "<key>", "values": {}, "textures": {},
+  "without_parallax": {"variant_key": "<other key>", "values": {}, "textures": {}}
+}
+```
+
+Values of the instance: the record has the values of an object in its first
+state. Wear (`Instance Wear`) is 0 and is always an input, so a consumer can
+change it. Dirt and damage are 0 and are constants of the graph. The object
+tint and the glow of the instance are 0, and the object is not in a fade.
+
+Glow: a material with an emissive colour that is not 0 has the input
+`Emission Strength`. Its value is the linear glow of the shader, `400 *
+Glow * Glow` for the material attribute `Glow`. It is always an input (also
+with the value 0), so a consumer can change it. The `emission` output of the
+graph is the colour times this strength.
+
+A packed field value is the number that the shader gets after its unpack: a
+byte field as `byte / 255`, a half float as its value. A colour field that
+the game stores as a square root has the square root as its value.
+
+### The variant key
+
+Materials with the same key have the same graph. The key is a hash of: the
+compiled shader, the values that are constants in the graph (integers that
+the shader uses in integer logic, and inputs that are 0 in the material), the
+textures that are constants, how each texture image is read, what each pixel
+input is, and the versions of the translator.
+
+### Textures
+
+- A texture input names its `encoding`. It comes from the format of the
+  source texture file, not from the slot name: `srgb` for an sRGB format,
+  `signed` for a signed two-channel normal map, else `linear`.
+- A normal map image has the two channels of the game's texture in red and
+  green, each as `value * 0.5 + 0.5`. In the game's normal maps the first
+  channel is the slope along V and the second is the slope along U. The
+  shader's own code exchanges them. The graph has that code, so the consumer
+  does not exchange the channels.
+- The gloss of a normal map is in the alpha of the normal map image. The
+  graph has a second input for it (for example `Primary_Gloss`) with the path
+  of the same image.
+
+### When a material has no graph
+
+The export does not stop. The record has no `shader_graph` field, and the
+report gives the reason. Reasons are, for example: no binding table for the
+shader family, an instruction that the translator does not have, an input
+with no value in the material, a texture with no file and no value in the
+binding table, a pixel input with no binding.
+
+### A layer texture with no file (assumed values)
+
+A layer of a material can have no file in a texture slot that the shader
+reads. The game then binds a default texture, and the game data does not say
+which one. The binding table can give the four channels for such a slot
+(`absent`: `channels`, and the note `assumed`). The graph of the material then
+has that value as a constant, and the texture is not an input of the graph.
+
+These values are **assumed**. They are not read from the game. Each note
+names the place in the add-on's hand-made shader that does the same thing.
+The report counts each material that uses one (`assumed_values`). With no
+`absent` value for a slot, a material that reads the slot with no file has no
+graph.
+
+### The report
+
+`Packages/<package name>/shader_graphs.json`:
+
+```json
+{
+  "version": 7,
+  "graphs_translated": 21,
+  "families": {
+    "HardSurface": {
+      "materials": 47,
+      "translated": 45,
+      "variants": 21,
+      "from_cache": 0,
+      "assumed_values": {"materials": 12, "textures": {"Wear_Detail": 12}},
+      "not_translated": {"<reason>": ["<material file>: <submaterial>"]},
+      "without_parallax": {"materials": 30, "variants": 12, "not_translated": {}},
+      "runtime_flags_missing": {"<runtime flag>": ["<material file>: <submaterial>"]},
+      "graphs": {
+        "<variant_key>": {
+          "class": "compiled_translation",
+          "scalar_nodes": 390, "tidy_nodes": 264, "regions": 9,
+          "texture_reads": 7, "volume_textures": 1, "inputs": 26,
+          "before_encode": [true, true, true],
+          "compared": 40, "set_aside": 0, "worst_error": 0.0002
+        }
+      }
+    }
+  }
+}
+```
+
+- `graphs_translated`: the graph files that this export translated and
+  wrote. It is 0 when all results came from the index.
+- For each shader family: the number of material records, how many have a
+  graph, the number of different variant keys, how many results came from
+  the index, and each reason with the materials that have it.
+- `assumed_values`: how many of the materials with a graph have an assumed
+  value for a layer texture with no file, and for each such texture
+  (`<layer>_<texture>`) how many materials. Version 2 of the report added
+  this field.
+- `graphs` (version 3): each graph file that this export translated and
+  wrote. A file from an earlier export is not here. `scalar_nodes` is the
+  size of the shader's scalar graph for the variant, `tidy_nodes` the number
+  of nodes that the renderer gets from the file. `volume_textures`: 3-D
+  textures that the graph reads from an atlas. `before_encode`: for albedo,
+  normal and reflectance, true if the graph has the value before the G-buffer
+  encode; `null` for a forward pass (version 6), which has no encode.
+  `compared`: the pseudo-random inputs on which the file gives the
+  numbers of the scalar graph, `worst_error` the largest relative error on
+  them. `set_aside`: inputs that do not count, because the shader itself
+  gives a value that is not finite there. A file that differs on one input
+  is not written: its materials are in `not_translated` with the reason "the
+  tidy graph is not equal to the scalar graph".
+  `class` (version 7): `compiled_translation`, or `compatibility_prototype`
+  for a `hair_lobes` graph of the opt-in old `Hair` prototype. Such a graph's
+  proof covers its cut values only: Blender lights them with its own lobes,
+  so it is not a translation of the game's picture. The log names how many
+  new graphs of a family are compatibility prototypes.
+
+- `without_parallax` (version 4): how many materials with a graph also have
+  a graph without parallax, the number of different variant keys of those
+  graphs, and each reason with the materials that have parallax and no such
+  graph. `variants` of the family does not count these graphs. `graphs` has
+  them.
+- `runtime_flags_missing` (version 5): for each runtime flag, the materials
+  with a graph whose compiled shader does not have the flag, although the
+  material wants it (see "Which compiled shader"). Such a graph lacks what
+  the flag gives: no `emission` output, or no `discard` output. The table is
+  empty when each material got a shader with all its flags.
+
+The same lines go to the log at the information level.
+
+### The index
+
+`Data/ShaderGraphs/index.json` has the result for each material by a hash of
+what the result depends on: the material record (texture paths), the
+material as its material file gives it (family, flags, values, layers), the
+binding table, the versions, and the identity of the shader cache files in
+`Data.p4k` (`Engine\ShaderCache_Vulkan.pak` and `Engine\ShaderCache_EXT.pak`:
+offset, sizes, CRC and time of each entry). The compiled shader and the pixel
+input binding come from those files, so the hash needs no read of the shader
+cache. A later export to the same root takes the result from the index if
+the graph file and the texture files are still there. It then translates
+nothing, and it does not open the shader cache. The exporter opens the
+shader cache at the first material that is not in the index. A change to one
+of these things gives a new hash, and only that material is translated
+again. A new game build with other shader cache files gives each material a
+new hash. The hash does not see the code that selects the compiled shader
+of a material or binds its pixel inputs. A change to that code gets a new
+`SELECT_VERSION` (`crates/starbreaker-3d/src/shader_graph/select.rs`), which
+is one of the versions in the hash.
+
+Index format 4 invalidates older stored results once. Engine texture paths
+now keep one `Data/` root, including source paths that already start there,
+and image-size refusals distinguish an existing input from a missing slot.
+
+The exporter makes the graphs of the materials of one sidecar that are not
+in the index on all cores (the `--threads` setting). The files and the
+records are the same as on one thread.
+
+An export with `--skip-existing-assets` does not write a sidecar that is
+already in the export root. So the first export with the shader graph option
+to a root that has sidecars must be without `--skip-existing-assets`.
+
+### Pixel input bindings
+
+A pixel shader does not say what its inputs are (texture coordinate, tangent,
+vertex colour). A name such as `TEXCOORD2` is only the label of a link
+location. The vertex shader decides it. So the exporter reads the vertex
+shaders (`crates/starbreaker-shadergraph/src/vertex.rs`):
+
+1. The candidates are all vertex shaders of the family that give each input
+   of the pixel shader (same location and type), with the same value of each
+   runtime flag that the two entry points both have. The pair is not unique.
+   The generation flags of a candidate are a part of the material's flags
+   (the cache keeps for a vertex shader only the flags that it uses), and of
+   those candidates only the ones with the most flags count: with the flag
+   for vertex colours, the shader that passes the colour counts, and the one
+   that writes white does not.
+2. Only the vertex shaders of a static mesh are used: the streams
+   `POSITION`, `TANGENT`, `BINORMAL`, `TEXCOORD0`, `SECOND_UV` and `COLOR`
+   with a position, no texture (also no array of textures or samplers) and
+   no storage buffer. A vertex shader with
+   no position (the triangle of a full-screen pass) draws no mesh.
+3. The exporter runs each one on four probe vertices with known streams (the
+   tangent frame packed as the mesh stores it). The object matrix and the
+   texture matrix of the material are the identity. Each output scalar that
+   is equal to a probe value on all probes gets its name: a component of
+   `uv`, `uv2`, `tangent`, `bitangent`, `normal`, `position`, `color` or
+   `color_alpha`. A scalar that is the same on all probes is a constant,
+   except a mesh value times a product of uniforms: the probe gives each
+   uniform 0, which is not the material's value, so that scalar is the mesh
+   value times the product for the material. A
+   scalar that is the length of the position is the distance from the
+   camera: the `view` input `view_distance` of the graph. A scalar that is
+   `0.5 * x + 0.5 * w` or `-0.5 * y + 0.5 * w` of the clip-space position
+   that the shader writes is an axis of the position on the screen: the
+   `view` input `screen_position`. A scalar that is the clip-space `w` that
+   the shader writes (the same value, not a constant) is the depth: the
+   `view` input `view_depth`. A scalar that is the dot product of the
+   tangent, the bitangent or the normal with the vector from the point to
+   the camera is the `view` input `view_tangent`. A scalar that only
+   multiplies constants and uniforms is one number for each material, from
+   the values that the binding table gives the uniforms.
+4. All candidates must agree. If they do not, or if there is none, the
+   material has no graph, and the report gives the reason. Two derived
+   values agree if they are the same instance value (`vertex_instance`,
+   below) or both no instance value. A derived value that is an instance
+   value in one candidate and not in another does not agree, also if more
+   candidates have one of the two (WOR-961). An integer output is named by
+   its signed value.
+
+An input with no name has no binding: the handedness sign of the tangent
+frame, and a value that the vertex shader derives (for example the position
+on the screen). A material whose graph reads such an input has no graph. One
+exception is in the binding table: `vertex_instance` names a member of the
+instance data in the vertex shader. A derived value that is made from that
+member is the instance value of that name (`instance_floats`).
+`uniform_sources` gives a uniform of the pixel shader a source of this list
+(for example a mesh attribute), with a note that starts with "assumed".
+
+The binding is part of the variant key. The index hash has the shader cache
+files that give it.
+
+Limit: the probe does not move the UV. A material with a texture matrix that
+is not the identity gets the UV of the mesh in the graph.
+
+### Which compiled shader
+
+The game has many compiled shaders for one entry point. The exporter selects
+one with the flags of the material:
+
+- The generation flags (`StringGenMask` of the material) must be equal, for
+  the flags that are in the cache key of a pixel shader. The engine keeps in
+  a key only the flags that the code of the shader uses: a flag that selects
+  only the passes of the technique (UIMesh `%DEPTHPASS`, in no cache entry),
+  or that only the vertex shader uses (HologramCIG `%EQUALIZER`), is not in
+  the key of the pixel shader. The exporter leaves out the flags that no
+  cached pixel shader of the family has. A flag of another pixel entry point
+  stays, so the material is refused (see the forward pass below). The vertex
+  shader is selected with all the flags of the material.
+- The runtime flags are the flags of an object in the surface pass. The
+  binding table names them (`runtime_flags`). A material with an alpha test
+  also has the flag `alpha_test_flag`: that shader discards the pixels below
+  the limit, and the graph has a `discard` output. The exporter takes the
+  shader with the nearest runtime flags. The shader cache has only the
+  combinations that the game used, so the nearest shader can lack a wanted
+  flag. The report names each such material (`runtime_flags_missing`).
+- Some generation flags take the surface pass out of the technique of the
+  shader. Examples: `HairPBR` with `%HAIR_CAP` (the scalp) and `Eye` with
+  `%EYE_SPECULAR_OVERLAY` or `%EYE_AO_OVERLAY` (the wet and shadow layers
+  of the eye). The game draws such a material only in its forward pass,
+  blended over the surface behind it. The binding table names that pass for
+  the flag (`forward` with a `flag` in a G-buffer family), and the graph is
+  the one of the forward pass (see the shader graph contract, "Flag-selected
+  forward passes"). A flag with no such pass in the table has no graph: the
+  reason in the report names the pixel shaders that the cache has with its
+  flags (for example `HairPS`, `EyePS`).
+
+### The binding table
+
+The compiled shader gives the bit layout of its packed parameter words. It
+does not say which material attribute the game puts into each field. That
+rule is a data file for each shader family:
+`crates/starbreaker-shadergraph/data/<family>.json`. It has format rules
+only (which attribute, which bits, which encoding, which texture slot). It
+has no value of a material. A field that the shader reads and the table does
+not have is refused by name, so a table that does not fit a new game build
+gives a reason in the report and not a wrong value.
+
+Other fields of the table:
+
+- `runtime_flags`, `alpha_test_flag`: see "Which compiled shader".
+- `material_attributes`: a leaf of the shader that is an attribute of the
+  material itself (for example the emissive colour, the glow, the alpha test
+  limit), with its encoding and, for a value that a consumer controls, the
+  name of the graph input.
+- `parallax_scale`: the public parameter that is the depth of the parallax.
+  See `without_parallax` in "The material record".
+- `material_textures` and `layer_textures`: the texture slot of each texture,
+  and the assumed value for a slot with no file (`absent`).
+- `layer_array` and `layer_names`: a material block that holds its layers as
+  an array (`LayerBlend_V2`: `layerDefinition[8]`). Element `k` is the layer
+  `layer_names[k]` of the material file.
+- `material_words`: the fields of a word of the material itself (not of a
+  layer), with the same field rules as `layer_words`. The sources are
+  `param.<public parameter>`, `material.<attribute>` (0 if the material file
+  does not have it) and `virtual.<virtual input>` (1 if a texture slot of
+  the material names it). A field can have a `constant` in place of its
+  sources, or a value for a source that the material does not have
+  (`if_missing`); each has a note that starts with "assumed".
+- `parameter_names`: a member of the material block that a public parameter
+  with another name fills.
+- `texture_ids` and `texture_arrays`: a shader that reads its layer images
+  from image arrays that the game makes at run time. `texture_ids` names
+  the layer of each word of array indices; `texture_arrays` names the layer
+  texture of each array. See "Image arrays" in
+  `docs/shader-graph-contract.md`.
+- `divide` on a `material_attributes` rule or a word field: the value is
+  divided by this number after the encode (the `.mtl` stores `Shininess`
+  from 0 to 255, the shader reads 0 to 1).
+- A leaf `size(<image>).x` or `.y`: the width or height of level 0 of the
+  exported file of that texture. It has a value only when the material has
+  the file.
+- `screen_derivative`: one assumed value for each screen derivative of the
+  shader (Blender has none), with a note that starts with "assumed". With no
+  rule, a derivative that is not for a texture read is refused.
+- `needs_emission`: a G-buffer family whose surface must emit (a screen),
+  with why. A material whose emission is 0 with its own values has no
+  graph, and the add-on keeps its hand-made shader. See `DisplayScreen` in
+  `docs/shader-graph-contract.md`.
+- `dither_textures`: a texture that the shader reads with a texel fetch for
+  each pixel as a noise value. The read is the `view` input `view_dither`.
+  Each has a note that starts with "assumed".
 
 ## Path Rules
 
@@ -1277,3 +1702,92 @@ the shared player motion ADB supplies the locomotion association. The schema is
 unchanged. Consumers should select `move_speed_tag` alongside stance and view mode.
 The verifier requires every armed standing state to have looping movement queried
 with the same base as its idle and validates all clip/blend-space references.
+
+### Preserved authored projectors (WOR-1064)
+
+Scene version 2 has an additive `interiors[].projectors[]` field. This is source
+metadata. Existing consumers can ignore it. It creates no mesh. The shader graph
+contract is unchanged.
+
+Each entry contains `source_soc`, `source_chunk_id`,
+`source_to_container_transform`, `authored`, and `refusals`. The source SOC and
+chunk ID plus `authored.record_offset` identify a record within one container
+instance. Array order retains source record order, **not a proven render order**.
+Repeated container instances retain their own projector arrays and transforms.
+
+`authored` decodes the 136-byte IncludedObjects type-16 layout:
+
+| Byte range | Field | Representation |
+| --- | --- | --- |
+| 0..4 | record tag | little-endian u32, 16 |
+| 4..52 | `authoring_bounds` | min/max, each XYZ f64 |
+| 52..64 | `unknown_header` | 12 unchanged bytes |
+| 64..96 | `rotation_xyzw` | four f64 values, no normalization |
+| 96..120 | `position` | three f64 values |
+| 120..128 | `source_size` | positive f64; the projection cube half extent where `projection_box` is set |
+| 128..130 | `material_index` | u16 index into this chunk's material table |
+| 130..136 | `unknown_tail` | six unchanged bytes |
+
+`material_path` retains the exact referenced table string, including the absence
+of an extension. It is a source reference, not a shared exported material asset.
+An out-of-range or empty reference is an error, not a default material.
+
+The position and quaternion use the SOC's local CryEngine basis. The container's
+`container_transform` positions that frame in the assembly. The separately
+retained `source_to_container_transform` carries the existing non-item-port
+delta: apply it after the authored local placement and before the container
+transform. The original f64 fields remain unchanged. The AABB is in the original
+authoring frame and can have a different origin; do not use its centre as the
+local projector position. No Blender axis conversion is baked into these fields.
+
+`unknown_header` and `unknown_tail` are deliberately uninterpreted.
+
+### Projector composition fields (WOR-1065)
+
+Additive fields on each `interiors[].projectors[]` entry (scene version unchanged;
+older readers ignore them):
+
+- `projection_box`: `{ "half_extent": f64, "evidence": "direct" | "authoring_frame" }`
+  or `null`. The game's Decal pass projects inside the local cube
+  `[-half_extent, +half_extent]^3` placed by `position` and `rotation_xyzw`.
+  It is set only when the record's stored AABB is exactly that rotated cube of
+  `source_size`, in the record frame (`direct`) or in the chunk's fitted authoring
+  frame (`authoring_frame`); 409,902 of 409,940 LIVE records. Projection rules
+  (UV axes, depth falloff, angle fade, blend targets):
+  `docs/retirement/projector-composition.md`.
+- `material_sidecar`: export-root-relative path of the material sidecar written
+  for `authored.material_path` (the same sidecar format as mesh materials), or
+  `null`. With `--shader-graphs` its submaterials also carry
+  `declared_param_defaults` (see [Material Sidecars](#material-sidecars)); the
+  add-on refuses a decal parameter that is neither authored nor declared
+  (`projector_param_missing:<name>`).
+- `refusals`: the inputs this record cannot supply. Always
+  `projector_unknown_fields`, `projector_instance_opacity_unavailable` (the pass
+  multiplies by a per-instance opacity no field carries) and
+  `projector_draw_order_unproved` (overlaps blend in submission order; the array
+  keeps source order, not a proved render order). Also `projector_box_unproved`
+  when `projection_box` is `null`, and `projector_material_unavailable` when
+  `material_sidecar` is `null`. The former `projector_receiver_composition_unavailable`
+  code is no longer written.
+
+Receivers are not listed: the pass affects any opaque surface inside the box,
+so a consumer evaluates the box per surface point. The Blender add-on composes
+before lighting into translated receiver materials when the scene setting
+`starbreaker_projected_decals` is on (the default). It supplies the two runtime
+inputs above by the owner's compatibility rule (WOR-1078 Option A: instance
+opacity 1, source order for overlaps), names them on each composed decal and
+counts those decals apart from proved routes
+(`docs/retirement/projector-composition.md`). The scene.json fields and their
+refusals do not change. Bundled GLB does not render these records.
+
+`interiors[].projector_refusals[]` records rejected source records or chunks.
+Each entry has `source_soc`, `source_chunk_id`, and `refusal` with
+`record_offset` (chunk-relative, or `null` for an unsupported whole chunk) and
+`reason`. A `projector_record_invalid` reason rejects only that fixed-size
+record. `projector_section_boundary_unknown` refuses all projectors from that
+section. `projector_serialization_version_unsupported` and
+`projector_chunk_layout_unsupported` refuse the corresponding source layout.
+Geometry recovery and unrelated SOC chunks continue. Consumers must not
+interpret a refusal offset as a decoded projector or draw-order value.
+
+See `docs/retirement/projector-record-layout.md` for the scoped LIVE validation.

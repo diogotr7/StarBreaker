@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import os
 import sys
 import unittest
 import subprocess
@@ -8,7 +9,7 @@ import subprocess
 
 ADDON_ROOT = Path(__file__).resolve().parents[1]
 STARBREAKER_ROOT = ADDON_ROOT.parent
-REPO_ROOT = STARBREAKER_ROOT.parent
+REPO_ROOT = Path(os.environ.get("STARBREAKER_TEST_WORKSPACE", STARBREAKER_ROOT.parent))
 
 sys.path.insert(0, str(ADDON_ROOT))
 
@@ -36,7 +37,7 @@ def _ensure_argo_mole_exported() -> None:
     if not _STARBREAKER_BIN.is_file():
         return  # binary not present; tests will skip naturally
     subprocess.run(
-        [str(_STARBREAKER_BIN), "entity", "export", "ARGO MOLE", str(REPO_ROOT / "ships"), "--kind", "decomposed", "--lod", "0"],
+        [str(_STARBREAKER_BIN), "entity", "export", "ARGO_MOLE", str(REPO_ROOT / "ships"), "--kind", "decomposed", "--lod", "0"],
         check=False,
         capture_output=True,
     )

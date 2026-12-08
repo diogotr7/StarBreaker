@@ -262,6 +262,9 @@ def _load_package_ops() -> tuple[types.ModuleType, types.ModuleType]:
             importer_stub.events.append(("import", str(self.package.scene_path), prefer_cycles, palette_id))
             return "imported-root"
 
+        def publish_translation_report(self):
+            return {}
+
         def rebuild_object_materials(self, obj, palette_id):
             importer_stub.events.append(("rebuild", obj.name, palette_id))
             return 1
@@ -273,9 +276,14 @@ def _load_package_ops() -> tuple[types.ModuleType, types.ModuleType]:
         def _apply_deferred_pom_background_bias(self):
             importer_stub.pom_bias_calls += 1
 
+        def apply_projected_decals(self, package_root):
+            importer_stub.projector_calls.append(package_root.name)
+            return []
+
     importer_stub.PackageImporter = PackageImporter
     importer_stub.flush_calls = 0
     importer_stub.pom_bias_calls = 0
+    importer_stub.projector_calls = []
     sys.modules["sb_pkg_test_runtime.importer"] = importer_stub
 
     source = (ADDON_ROOT / "runtime" / "package_ops.py").read_text()
@@ -757,6 +765,7 @@ class PackageOpsTests(unittest.TestCase):
         importer_stub.events = []
         importer_stub.flush_calls = 0
         importer_stub.pom_bias_calls = 0
+        importer_stub.projector_calls = []
         original_suspend = self.package_ops._suspend_heavy_viewports
         original_mode = self.package_ops._temporary_object_mode
         try:
@@ -771,6 +780,8 @@ class PackageOpsTests(unittest.TestCase):
 
         self.assertEqual(importer_stub.pom_bias_calls, 1)
         self.assertEqual(importer_stub.flush_calls, 1)
+        # A rebuilt material lost its projector composition: the refresh puts it back.
+        self.assertEqual(importer_stub.projector_calls, ["StarBreaker RSI Aurora"])
 
     def test_session_finish_reapplies_pom_bias(self) -> None:
         @contextmanager
@@ -789,6 +800,7 @@ class PackageOpsTests(unittest.TestCase):
 
         importer_stub = sys.modules["sb_pkg_test_runtime.importer"]
         importer_stub.pom_bias_calls = 0
+        importer_stub.projector_calls = []
         original_suspend = self.package_ops._suspend_heavy_viewports
         original_mode = self.package_ops._temporary_object_mode
         try:
@@ -806,6 +818,7 @@ class PackageOpsTests(unittest.TestCase):
             self.package_ops._temporary_object_mode = original_mode
 
         self.assertEqual(importer_stub.pom_bias_calls, 1)
+        self.assertEqual(importer_stub.projector_calls, ["StarBreaker RSI Aurora"])
 
     def test_refresh_materials_uses_sidecar_default_palette_when_object_palette_missing(self) -> None:
         @contextmanager
@@ -1172,6 +1185,44 @@ class PackageOpsTests(unittest.TestCase):
             (0.25, 0.5, 0.75, 1.0),
         )
 
+    def test_an_engine_glow_copy_of_another_build_of_the_material_is_made_again(self) -> None:
+        ops = self.package_ops
+        base = FakeMaterial("ship:Glow", starbreaker_material_source="translated", starbreaker_translated_variant="abc")
+        stale = FakeMaterial("ship:Glow__engine_glow", starbreaker_material_source="hand_port")
+        stale[ops._ENGINE_GLOW_OVERRIDE_PROP] = True
+        original = ops._find_engine_glow_override_material
+        self.addCleanup(setattr, ops, "_find_engine_glow_override_material", original)
+        # The copy is of the hand-made build. The material is now the translated build.
+        ops._find_engine_glow_override_material = lambda key, base_name: stale
+        cache: dict = {}
+        copy = ops._material_for_engine_glow_slot(base, "side", 4, cache)
+        self.assertIsNot(copy, stale)
+        self.assertIsNot(copy, base)
+        self.assertEqual(copy.get("starbreaker_material_source"), "translated")
+        self.assertEqual(copy.name, "ship:Glow__engine_glow")
+        self.assertNotEqual(stale.name, copy.name)
+        self.assertIs(cache[("side", 4)], copy)
+        # A copy of the same build is used again.
+        ops._find_engine_glow_override_material = lambda key, base_name: copy
+        self.assertIs(ops._material_for_engine_glow_slot(base, "side", 4, {}), copy)
+        # The other graph of the material (with or without parallax) is another build.
+        base["starbreaker_translated_variant"] = "def"
+        self.assertIsNot(ops._material_for_engine_glow_slot(base, "side", 4, {}), copy)
+
+    def test_a_shared_glow_copy_of_another_build_of_the_material_is_made_again(self) -> None:
+        ops = self.package_ops
+        base = FakeMaterial("ship:Glow", starbreaker_material_source="translated", starbreaker_translated_variant="abc")
+        stale = FakeMaterial("ship:Glow__shared_glow")
+        stale[ops._SHARED_GLOW_OVERRIDE_PROP] = True
+        original = ops._find_shared_glow_override_material
+        self.addCleanup(setattr, ops, "_find_shared_glow_override_material", original)
+        ops._find_shared_glow_override_material = lambda key, base_name: stale
+        copy = ops._material_for_shared_glow_slot(base, "side", 4, {})
+        self.assertIsNot(copy, stale)
+        self.assertEqual(copy.name, "ship:Glow__shared_glow")
+        ops._find_shared_glow_override_material = lambda key, base_name: copy
+        self.assertIs(ops._material_for_shared_glow_slot(base, "side", 4, {}), copy)
+
     def test_shared_glow_control_enabled_discovers_mesh_decal_glow_targets(self) -> None:
         package_root = FakeObject("Root", starbreaker_package_root=True)
         mesh = FakeObject(
@@ -1323,6 +1374,49 @@ class PackageOpsTests(unittest.TestCase):
         )
         self.assertAlmostEqual(float(package_root.get("starbreaker_shared_glow_strength")), 2.0)
 
+    def test_shared_glow_writes_the_linear_glow_into_a_translated_decal(self) -> None:
+        # A translated graph's `Emission Strength` is the shader's linear glow, 400 * Glow * Glow
+        # (docs/decomposed-export-contract.md); the hand port's input is the Glow attribute.
+        package_root = FakeObject("Root", starbreaker_package_root=True)
+        material = FakeMaterial("test:Decal_Glow#translated", starbreaker_material_source="translated")
+        material.node_tree = FakeNodeTree(400.0 * 0.16 * 0.16)
+        mesh = FakeObject("mesh", starbreaker_material_sidecar="Data/Objects/Ships/Test/root.materials.json")
+        mesh.type = "MESH"
+        mesh.parent = package_root
+        mesh.material_slots = [FakeSlot(material)]
+        package_root.children.append(mesh)
+        sidecar = types.SimpleNamespace(
+            submaterials=[
+                types.SimpleNamespace(
+                    index=32,
+                    submaterial_name="Decal_Glow",
+                    blender_material_name="test:Decal_Glow",
+                    shader_family="MeshDecal",
+                    decoded_feature_flags=types.SimpleNamespace(
+                        has_parallax_occlusion_mapping=False, has_stencil_map=False
+                    ),
+                    texture_slots=[
+                        types.SimpleNamespace(slot="TexSlot1", export_path="Data/Textures/Ships/Test/Glows/glow_diff.png")
+                    ],
+                    raw={"authored_attributes": [{"name": "Glow", "value": "0.16"}]},
+                ),
+            ]
+        )
+        package = types.SimpleNamespace(load_material_sidecar=lambda _path: sidecar)
+        original_load = self.package_ops._load_package_from_root
+        try:
+            self.package_ops._load_package_from_root = lambda _root: package
+            updated = self.package_ops.apply_shared_glow_to_package_root(package_root, 2.0)
+        finally:
+            self.package_ops._load_package_from_root = original_load
+
+        self.assertEqual(updated, 1)
+        self.assertAlmostEqual(
+            mesh.material_slots[0].material.node_tree.nodes[0].inputs["Emission Strength"].default_value,
+            400.0 * 2.16 * 2.16,
+            places=3,
+        )
+
     def test_refresh_materials_for_package_root_reapplies_shared_glow(self) -> None:
         @contextmanager
         def _no_suspend(_context):
@@ -1431,7 +1525,7 @@ class PackageOpsTests(unittest.TestCase):
         fake_package = types.SimpleNamespace(
             paints={},
             liveries={"default": types.SimpleNamespace(material_sidecars=["base.materials.json"])},
-            scene=types.SimpleNamespace(root_entity=types.SimpleNamespace(material_sidecar="base.materials.json")),
+            scene=types.SimpleNamespace(root_entity=types.SimpleNamespace(material_sidecar="base.materials.json", palette_id=None)),
         )
 
         rebuild_calls: list[tuple[str, str | None, str | None]] = []
@@ -1445,6 +1539,12 @@ class PackageOpsTests(unittest.TestCase):
             def rebuild_object_materials(self, obj, palette_id):
                 rebuild_calls.append((obj.name, obj.get("starbreaker_material_sidecar"), palette_id))
                 return 1
+
+            def publish_translation_report(self):
+                return {}
+
+            def apply_projected_decals(self, package_root):
+                return []
 
         importer_stub = sys.modules["sb_pkg_test_runtime.importer"]
         original_importer = importer_stub.PackageImporter
@@ -1525,6 +1625,12 @@ class PackageOpsTests(unittest.TestCase):
             def rebuild_object_materials(self, obj, palette_id):
                 rebuild_calls.append((obj.name, obj.get("starbreaker_material_sidecar"), palette_id))
                 return 1
+
+            def publish_translation_report(self):
+                return {}
+
+            def apply_projected_decals(self, package_root):
+                return []
 
         importer_stub = sys.modules["sb_pkg_test_runtime.importer"]
         original_importer = importer_stub.PackageImporter

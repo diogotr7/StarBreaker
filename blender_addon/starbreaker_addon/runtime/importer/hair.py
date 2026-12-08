@@ -25,6 +25,7 @@ from __future__ import annotations
 from typing import Any
 
 import bpy
+from .strict_materials import legacy_builder
 
 from ..constants import HAIR_DIFFUSE_SCALE
 from ..hair_utils import HairParams, hair_cap_params, hair_lobes, hair_params, melanin_coefficients
@@ -38,6 +39,7 @@ from .node_math import NodeMath, Operand, Socket
 class HairMixin:
     """Builds ``HairPBR`` caps and fibres (see module docs)."""
 
+    @legacy_builder
     def _build_hair_cap_material(
         self,
         material: bpy.types.Material,
@@ -55,15 +57,13 @@ class HairMixin:
         alpha = _input_socket(principled, "Alpha")
 
         ref = _submaterial_texture_reference(submaterial, slots=("TexSlot1",))
-        color_map = self._image_node(nodes, ref.export_path if ref else None, x=-700, y=0, is_color=True)
+        color_map = self._image_node(nodes, ref.export_path if ref else None, x=-700, y=0, is_color=True, alpha_mode="CHANNEL_PACKED")
         if color_map is None:
             base_color.default_value = (
                 *(min(max(c, params.color_min), params.color_max) * HAIR_DIFFUSE_SCALE for c in params.color_scale),
                 1.0,
             )
         else:
-            if color_map.image is not None:
-                color_map.image.alpha_mode = "CHANNEL_PACKED"
             color = self._hair_vector_math(nodes, links, "MULTIPLY", _output_socket(color_map, "Color"), params.color_scale)
             color = self._hair_vector_math(nodes, links, "MAXIMUM", color, (params.color_min,) * 3)
             color = self._hair_vector_math(nodes, links, "MINIMUM", color, (params.color_max,) * 3)
@@ -100,6 +100,7 @@ class HairMixin:
         node.inputs[1].default_value = b
         return node.outputs[0]
 
+    @legacy_builder
     def _build_hair_fibre_material(
         self,
         material: bpy.types.Material,
@@ -115,10 +116,7 @@ class HairMixin:
 
         def tex(slot: str) -> Any:
             ref = _submaterial_texture_reference(submaterial, slots=(slot,))
-            node = self._image_node(nodes, ref.export_path if ref else None, x=-1200, y=0, is_color=False)
-            if node is not None and node.image is not None:
-                node.image.alpha_mode = "CHANNEL_PACKED"
-            return node
+            return self._image_node(nodes, ref.export_path if ref else None, x=-1200, y=0, is_color=False, alpha_mode="CHANNEL_PACKED")
 
         # strand ID: TexSlot4 .x with %CARD_ID_MAP; coat: 0
         hair_id: Operand = 0.0

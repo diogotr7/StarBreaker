@@ -13,7 +13,7 @@ use clap::Subcommand;
 use starbreaker_3d::character::Gender;
 
 use crate::chf::{CharacterArgs, character_animation, load_animation, load_loadout};
-use crate::common::load_dcb_bytes;
+use crate::common::{ShaderGraphArgs, load_dcb_bytes};
 use crate::error::{CliError, Result};
 
 #[derive(Subcommand)]
@@ -41,6 +41,8 @@ pub enum ArmourCommand {
         #[arg(long, default_value = "0")]
         texture_mip: u32,
         #[command(flatten)]
+        shader_graphs: ShaderGraphArgs,
+        #[command(flatten)]
         character: CharacterArgs,
     },
 }
@@ -51,7 +53,7 @@ fn parse_gender(s: &str) -> std::result::Result<Gender, String> {
 
 impl ArmourCommand {
     pub fn run(self) -> Result<()> {
-        let Self::Export { output, wear, gender, chf, kind, p4k, texture_mip, character } = self;
+        let Self::Export { output, wear, gender, chf, kind, p4k, texture_mip, shader_graphs, character } = self;
         let (p4k, dcb_bytes) = load_dcb_bytes(p4k.as_deref(), None)?;
         let p4k = p4k.ok_or_else(|| CliError::InvalidInput("Data.p4k is required".into()))?;
         let db = starbreaker_datacore::Database::from_bytes(&dcb_bytes)?;
@@ -95,6 +97,7 @@ impl ArmourCommand {
             kind: starbreaker_3d::ExportKind::Decomposed,
             format: starbreaker_3d::ExportFormat::Blend,
             texture_mip,
+            shader_graphs: shader_graphs.options(),
             ..starbreaker_3d::ExportOptions::default()
         };
         let export = starbreaker_3d::character::package::export_character_package(&p4k, &db, &chf_bytes, &name, &opts, &clips, &entries)
@@ -129,6 +132,16 @@ mod tests {
         assert_eq!(wear, ["a", "b"]);
         assert_eq!(gender, starbreaker_3d::character::Gender::Female);
         assert_eq!(kind, "glb");
+    }
+
+    #[test]
+    fn shader_graphs_is_an_option_of_the_export() {
+        let ArmourCommand::Export { shader_graphs, .. } =
+            Cli::try_parse_from(["t", "export", "o", "--wear", "a"]).unwrap().command;
+        assert!(shader_graphs.options().is_none());
+        let ArmourCommand::Export { shader_graphs, .. } =
+            Cli::try_parse_from(["t", "export", "o", "--wear", "a", "--shader-graphs"]).unwrap().command;
+        assert!(shader_graphs.options().is_some());
     }
 
     #[test]

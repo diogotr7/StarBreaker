@@ -36,6 +36,7 @@ from ..constants import (
     PROP_ENTITY_NAME,
     PROP_EXPORT_ROOT,
     PROP_INSTANCE_JSON,
+    PROP_INTERIOR_INDEX,
     PROP_LIGHT_ACTIVE_STATE,
     PROP_LIGHT_STATES_JSON,
     PROP_MATERIAL_IDENTITY,
@@ -70,8 +71,10 @@ from .groups import GroupsMixin
 from .layers import LayersMixin
 from .materials import MaterialsMixin
 from .palette import PaletteMixin
+from .projected_decals import ProjectedDecalsMixin
 from .hair import HairMixin
 from .skin import SkinMixin
+from .translated import TranslatedMixin
 from .types import BITANGENT_SIGN_ATTRIBUTE, ImportedTemplate, _bake_bitangent_sign_attribute
 from .utils import (
     _canonical_material_sidecar_path,
@@ -79,6 +82,7 @@ from .utils import (
     _gltf_matrix_to_blender_basis,
     _remapped_submaterial_for_slot,
     _scene_attachment_offset_to_blender,
+    _scene_container_matrix_to_blender,
     _scene_light_quaternion_to_blender,
     _scene_matrix_to_blender,
     _scene_position_to_blender,
@@ -573,9 +577,10 @@ class OrchestrationMixin:
             self.node_index_by_entity_name.setdefault(child.entity_name, {}).update(self._index_nodes(child_nodes))
             import_entity_lights(self, child, anchor, child_nodes)
 
-        for interior in self.package.scene.interiors:
+        for interior_index, interior in enumerate(self.package.scene.interiors):
             self._advance_progress(f"Preparing {interior.name}")
-            self.import_interior_container(interior, scene_root_parent)
+            anchor = self.import_interior_container(interior, scene_root_parent)
+            anchor[PROP_INTERIOR_INDEX] = interior_index
 
         # POM tangent_space reads a per-corner bitangent sign to correct
         # UV-mirrored faces (where parallax otherwise marches the wrong way
@@ -588,6 +593,8 @@ class OrchestrationMixin:
 
         # Final flush in case anything else deferred a depsgraph update.
         self._flush_pending_view_layer_update()
+        # Projector Empties, and their composition when the scene setting is on.
+        self.apply_projected_decals(package_root)
         # Drain the per-template orphan-material queue with a single
         # ``bpy.data.batch_remove`` instead of N per-template ``remove`` calls.
         self._flush_pending_orphan_materials()
@@ -1025,7 +1032,7 @@ class OrchestrationMixin:
                 or package_root
             )
         anchor.parent = parent
-        anchor.matrix_local = _scene_matrix_to_blender(interior.container_transform)
+        anchor.matrix_local = _scene_container_matrix_to_blender(interior.container_transform)
         interior_collection = self._ensure_interior_collection()
         interior_collection.objects.link(anchor)
 
@@ -1252,7 +1259,7 @@ class OrchestrationMixin:
         mapping.location = (-600, 0)
         tex_image = nodes.new("ShaderNodeTexImage")
         tex_image.location = (-400, 0)
-        tex_image.image = bpy.data.images.load(str(resolved), check_existing=True)
+        tex_image.image = self._load_shared_image(str(resolved), is_color=True)
         gobo = nodes.new("ShaderNodeGroup")
         gobo.node_tree = gobo_group
         gobo.location = (-100, 0)
@@ -1580,7 +1587,9 @@ class PackageImporter(
     BuildersMixin,
     SkinMixin,
     HairMixin,
+    TranslatedMixin,
     GroupsMixin,
+    ProjectedDecalsMixin,
     OrchestrationMixin,
 ):
     """Final composed importer. All behaviour lives in themed mixins."""

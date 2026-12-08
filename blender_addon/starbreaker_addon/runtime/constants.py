@@ -131,6 +131,82 @@ def pom_detail_settings(mode: str) -> tuple[int, float]:
     scale_multiplier = (layers * layers) / (40.0 * 40.0)
     return int(layers), float(scale_multiplier)
 
+# Translated shaders (shader graphs from the exporter, ``importer/translated.py``).
+# The scene setting selects where a material comes from. ``TRANSLATED`` uses
+# the graph of the material when the package has one and each input has a
+# value; if not, the hand port builds the material and the import report gives
+# the reason. ``AUTO`` is the add-on's choice for each shader family. Today it
+# is the same as ``TRANSLATED``: no family is excluded.
+SCENE_MATERIAL_SOURCE_PROP = "starbreaker_material_source"
+# For translated materials: ``False`` selects the graph without parallax of a
+# material that has parallax (a smaller graph, faster to render).
+SCENE_TRANSLATED_PARALLAX_PROP = "starbreaker_translated_parallax"
+SCENE_TRANSLATED_PARALLAX_DEFAULT = True
+# Authored projected decals (WOR-1065, ``importer/projected_decals.py``): when on, a
+# material refresh composes each projector into the translated materials of its
+# receivers. On by default under the owner's compatibility rule (WOR-1078 Option A:
+# instance opacity 1, scene.json order for overlaps; named on each composed decal).
+# The user can switch it off. The projector Empties are created either way.
+SCENE_PROJECTED_DECALS_PROP = "starbreaker_projected_decals"
+SCENE_PROJECTED_DECALS_DEFAULT = True
+# On a package root: JSON counts of the last projector run (``projected_decal_utils.projector_report``).
+PROP_PROJECTOR_REPORT = "starbreaker_projector_report"
+# On an interior container anchor made by the add-on: its index in ``scene.json``.
+PROP_INTERIOR_INDEX = "starbreaker_interior_index"
+# On a projector Empty (JSON where noted).
+PROP_PROJECTOR_ID = "starbreaker_projector_id"
+PROP_PROJECTOR_SOURCE = "starbreaker_projector_source"  # JSON
+PROP_PROJECTOR_REFUSALS = "starbreaker_projector_refusals"  # JSON: why it is not composed
+PROP_PROJECTOR_SOURCE_REFUSALS = "starbreaker_projector_source_refusals"  # JSON: the exporter's codes
+PROP_PROJECTOR_ASSUMPTIONS = "starbreaker_projector_assumptions"  # JSON
+PROP_PROJECTOR_RECEIVERS = "starbreaker_projector_receivers"  # JSON: composed objects and materials
+PROP_PROJECTOR_RECEIVER_NOTES = "starbreaker_projector_receiver_notes"  # JSON: receivers left alone
+MATERIAL_SOURCE_AUTO = "AUTO"
+MATERIAL_SOURCE_TRANSLATED = "TRANSLATED"
+MATERIAL_SOURCE_HAND_PORT = "HAND_PORT"
+MATERIAL_SOURCE_DEFAULT = MATERIAL_SOURCE_AUTO
+MATERIAL_SOURCE_ITEMS = (
+    (MATERIAL_SOURCE_AUTO, "Auto", "The add-on selects for each shader family. Today: the same as Translated"),
+    (MATERIAL_SOURCE_TRANSLATED, "Translated", "Translated shader for each material that has one. The hand-made shader builds the others, and the report gives the reason"),
+    (MATERIAL_SOURCE_HAND_PORT, "Hand port", "Hand-made shader for all materials"),
+)
+# On a material: "translated" or "hand_port" (how it was built).
+PROP_MATERIAL_SOURCE = "starbreaker_material_source"
+MATERIAL_BUILT_TRANSLATED = "translated"
+MATERIAL_BUILT_HAND_PORT = "hand_port"
+# On a translated material: the variant key of the graph that built it.
+PROP_TRANSLATED_VARIANT = "starbreaker_translated_variant"
+PROP_TRANSLATED_WEAR = "starbreaker_translated_wear"
+# On a translated material whose graph is not a compiled translation: what it is
+# (``PROTOTYPE_LIGHTING_TYPES`` in ``shader_graph_plan.py``). Absent on a compiled translation.
+PROP_TRANSLATED_CLASS = "starbreaker_translated_class"
+# On an image: it belongs to the translated shaders, which read the stored values
+# (alpha mode ``CHANNEL_PACKED``). The hand-made builders never use such an image.
+PROP_IMAGE_STORED_VALUES = "starbreaker_stored_values"
+PROP_IMAGE_PACKED_ALPHA = "starbreaker_image_packed_alpha"
+STORED_VALUES_IMAGE_SUFFIX = " (stored)"
+# On a package root: JSON report of the last material build (see ``translation_report``).
+PROP_TRANSLATION_REPORT = "starbreaker_translation_report"
+# On a package root: JSON, by material name: the palette finish parts that the material
+# reads and the package has no value for (see ``_report_missing_palette_finish``).
+PROP_PALETTE_FINISH_REPORT = "starbreaker_palette_finish_report"
+# ``SB To Principled <type>``: the index of refraction comes from the largest
+# channel of the reflectance colour (F0). These limits keep it finite (F0 = 1
+# has no index of refraction). Add-on choice, not game data.
+TO_PRINCIPLED_F0_MIN = 1e-4
+TO_PRINCIPLED_F0_MAX = 0.99
+# ``SB To Principled Glass``: the index of refraction of the light behind a pane. The game
+# moves its read of the picture behind by a small screen offset; a pane is often one face
+# with no back face. 1.05 is the hand-made glass shader's value. Add-on choice.
+TO_PRINCIPLED_GLASS_IOR = 1.05
+# ``SB To Principled`` coat (lighting type ``clear_coat``). The game's deferred pass
+# (``MergedTiledShading``) mixes in a mirror reflection of the environment (the probe at
+# level 0) with weight ``coat * lerp(0.02, 1, Fresnel)``: a coat with no roughness and a
+# reflectance of 0.02 at normal incidence, so the index of refraction is
+# ``(1 + sqrt(0.02)) / (1 - sqrt(0.02))``, about 1.33. From the engine's shader source.
+TO_PRINCIPLED_COAT_ROUGHNESS = 0.0
+TO_PRINCIPLED_COAT_IOR = (1.0 + 0.02**0.5) / (1.0 - 0.02**0.5)
+
 PACKAGE_ROOT_PREFIX = "StarBreaker"
 TEMPLATE_COLLECTION_NAME = "StarBreaker Template Cache"
 GLTF_PBR_WATTS_TO_LUMENS = 683.0
@@ -168,6 +244,9 @@ MATERIAL_IDENTITY_SCHEMA = "runtime_material_v11"
 # HumanSkin_V2 → Principled BSDF. CryEngine's LIGHTINGMODEL_SKIN (screen-space
 # skin scattering + thin-region transmittance) has no direct Principled
 # equivalent; skin is rendered as random-walk subsurface with these knobs.
+# Shared by the hand-made skin shader and the ``SB To Principled`` skin and eye groups.
+SKIN_SUBSURFACE_WEIGHT = 1.0
+SKIN_SUBSURFACE_METHOD = "RANDOM_WALK"
 SKIN_SUBSURFACE_RADIUS = (1.0, 0.35, 0.2)  # per-channel scatter ratio; red travels furthest
 SKIN_SUBSURFACE_SCALE = 0.004  # metres (packages are metre-scale)
 # HumanSkin_V2 transmittance = TexSlot12.r * TranslucencyMultiplier * 0.25;

@@ -1,4 +1,4 @@
-//! Socpak reader: opens ship interior containers from P4k, extracts geometry and lights.
+//! Socpak reader: extracts geometry, lights and authored projector records from P4k.
 //!
 //! Flow: P4k → socpak (ZIP) → main .soc (CrCh) → IncludedObjects + CryXMLB → InteriorPayload
 //!
@@ -36,8 +36,9 @@ pub(crate) mod room_volume;
 #[path = "socpak_light_fields.rs"]
 pub(crate) mod light_fields;
 
-// TODO: retain the compatibility proxy until physical intensity calibration
-// establishes the relationship between authored intensity and bulb size.
+// TODO(WOR-1049, Radagast): prove these proxy factors from source units or
+// retire them after physical calibration. They are not engine defaults.
+// Tracked by docs/retirement/retained-input-provenance.json and its scoped guard.
 const LIGHT_AUTHORED_INTENSITY_SCALE: f32 = 1500.0;
 const AMBIENT_PROXY_DIRECT_FACTOR: f32 = 0.25;
 
@@ -253,6 +254,8 @@ pub fn load_interior_from_socpak(
     let mut meshes = Vec::new();
     let mut lights = Vec::new();
     let mut room_volumes = Vec::new();
+    let mut projectors = Vec::new();
+    let mut projector_refusals = Vec::new();
     let mut tint_palette_names = Vec::new();
 
     for soc_entry in &soc_entries {
@@ -285,6 +288,11 @@ pub fn load_interior_from_socpak(
                         .into_iter()
                         .map(|light| transform_non_item_port_light(light, non_item_port_transform_delta)),
                 );
+                projector_refusals.extend(payload.projector_refusals);
+                projectors.extend(payload.projectors.into_iter().map(|mut projector| {
+                    projector.source_to_container_transform = non_item_port_transform_delta;
+                    projector
+                }));
                 room_volumes.extend(
                     payload
                         .room_volumes
@@ -321,6 +329,8 @@ pub fn load_interior_from_socpak(
         meshes,
         lights,
         room_volumes,
+        projectors,
+        projector_refusals,
         container_transform,
         tint_palette_names,
     })
@@ -730,6 +740,23 @@ pub(crate) fn read_geometry_file(p4k: &MappedP4k, p4k_path: &str) -> Option<Vec<
     read_socpak_internal_geometry(p4k, p4k_path)
 }
 
+/// Scene projectors of one IncludedObjects chunk, each with its box proof.
+/// The proof fits the chunk's authoring frame, so it takes the whole chunk.
+pub(crate) fn scene_projectors(
+    soc_name: &str,
+    chunk_id: i32,
+    projectors: Vec<crate::IncludedProjector>,
+) -> Vec<crate::SceneProjector> {
+    let boxes = crate::prove_boxes(&projectors);
+    projectors
+        .into_iter()
+        .zip(boxes)
+        .map(|(authored, projection_box)| {
+            crate::SceneProjector::new(soc_name.to_string(), chunk_id, authored, projection_box)
+        })
+        .collect()
+}
+
 /// Parse a .soc file's CrCh chunks. Returns meshes/lights + tint palette names.
 fn parse_soc(
     data: &[u8],
@@ -749,15 +776,30 @@ fn parse_soc(
     let mut meshes = Vec::new();
     let mut lights = Vec::new();
     let mut room_volumes = Vec::new();
+    let mut projectors = Vec::new();
+    let mut projector_refusals = Vec::new();
     let mut palette_names = Vec::new();
 
     for chunk in crch_file.chunks() {
         let chunk_data = crch_file.chunk_data(chunk);
 
         match chunk.chunk_type {
+            crch::INCLUDED_OBJECTS if chunk.version != 1 || chunk.big_endian => {
+                let reason = format!("projector_chunk_layout_unsupported: version {} / big_endian {}", chunk.version, chunk.big_endian);
+                log::warn!("{name}: chunk {}: {reason}", chunk.id);
+                projector_refusals.push(crate::SceneProjectorRefusal {
+                    source_soc: name.to_string(), source_chunk_id: chunk.id,
+                    refusal: crate::ProjectorRefusal { record_offset: None, reason },
+                });
+            }
             crch::INCLUDED_OBJECTS => match IncludedObjects::from_bytes(chunk_data) {
                 Ok(io) => {
                     meshes.extend(included_objects_to_meshes(&io));
+                    projector_refusals.extend(io.projector_refusals.into_iter().map(|refusal| {
+                        log::warn!("{name}: chunk {}: {}", chunk.id, refusal.reason);
+                        crate::SceneProjectorRefusal { source_soc: name.to_string(), source_chunk_id: chunk.id, refusal }
+                    }));
+                    projectors.extend(scene_projectors(name, chunk.id, io.projectors));
                     if palette_names.is_empty() {
                         palette_names = io.tint_palette_paths.clone();
                     }
@@ -784,6 +826,8 @@ fn parse_soc(
         meshes,
         lights,
         room_volumes,
+        projectors,
+        projector_refusals,
         container_transform,
         tint_palette_names: Vec::new(), // Set by caller from palette_names
     }, palette_names))
@@ -2462,6 +2506,8 @@ mod tests {
             cgf_paths: vec!["objects/props/toolbox.cgf".to_string()],
             material_paths: vec!["materials/container_default".to_string()],
             tint_palette_paths: Vec::new(),
+            projectors: Vec::new(),
+            projector_refusals: Vec::new(),
             objects: vec![IncludedObject {
                 cgf_index: 0,
                 unknown2: 0,

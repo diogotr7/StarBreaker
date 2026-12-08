@@ -1,4 +1,4 @@
-//! Mesh, entity, interior and authored light payloads shared by export pipelines.
+//! Mesh, entity, interior, authored light and projector payloads for export pipelines.
 use crate::dequant;
 use crate::ivo::material::MaterialName;
 use crate::ivo::skin::{NormalData, PositionData, SkinMesh, TangentData};
@@ -1137,7 +1137,7 @@ pub struct PlacementIdentity {
     pub item_port_name: Option<String>,
 }
 
-/// All geometry and lights from a single socpak interior container.
+/// Geometry, lights and preserved authored projectors from one interior container.
 #[derive(Debug)]
 pub struct InteriorPayload {
     pub name: String,
@@ -1154,6 +1154,10 @@ pub struct InteriorPayload {
     /// Room extents (area shapes linked to the container's registered rooms),
     /// in the same container-local space as `lights`.
     pub room_volumes: Vec<crate::socpak::room_volume::RoomVolume>,
+    /// Source projectors; receiver composition remains explicitly refused.
+    pub projectors: Vec<crate::SceneProjector>,
+    /// Explicit source refusals; these never discard unrelated geometry.
+    pub projector_refusals: Vec<crate::SceneProjectorRefusal>,
     /// 4×4 column-major transform for this container relative to hull.
     pub container_transform: [[f32; 4]; 4],
     /// Tint palette record names from IncludedObjects (e.g. "rsi_interior_zeus_base").

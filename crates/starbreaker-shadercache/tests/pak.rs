@@ -286,3 +286,23 @@ fn linked_selection_returns_none_when_nothing_links() {
     assert!(pak.select_linked("Fam", Stage::Vertex, 0, pixel).unwrap().is_none());
     std::fs::remove_file(&path).ok();
 }
+
+/// A shader source names an include with another case than the file has
+/// (`#include shadeLib` for `ShadeLib.cfib`). The game's file system does not
+/// see the case. An exact name still wins: `Common` and `common` are two files.
+#[test]
+fn a_shader_bin_is_found_with_another_case_when_only_one_name_fits() {
+    let (pak, path) = open_pak("case", &[
+        ("Shaders/CFXIB/Vulkan/ShadeLib.cfib", b"shade"),
+        ("Shaders/CFXIB/Vulkan/Common.cfxb", b"effect"),
+        ("Shaders/CFXIB/Vulkan/common.cfib", b"include"),
+        ("Shaders/CFXIB/Vulkan/TwoA.cfib", b"a"),
+        ("Shaders/CFXIB/Vulkan/twoa.cfxb", b"b"),
+    ]);
+    assert_eq!(pak.read_shader_bin("shadeLib").unwrap(), b"shade");
+    assert_eq!(pak.read_shader_bin("Common").unwrap(), b"effect");
+    assert_eq!(pak.read_shader_bin("common").unwrap(), b"include");
+    // Two names fit and neither is exact: no guess.
+    assert!(pak.read_shader_bin("TWOA").is_err());
+    std::fs::remove_file(&path).ok();
+}
