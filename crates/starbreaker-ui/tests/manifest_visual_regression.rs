@@ -10,6 +10,8 @@ use starbreaker_ui::{
 };
 use std::collections::HashMap;
 
+mod live_records;
+
 #[derive(Clone, Debug, serde::Deserialize)]
 struct UiFreezeArtifact {
     id: String,
@@ -38,9 +40,11 @@ fn artifact_paths(target_id: &str) -> (PathBuf, PathBuf) {
         .join("../..")
         .canonicalize()
         .expect("repo root should resolve from CARGO_MANIFEST_DIR");
-    let workspace_root = repo_root
-        .parent()
-        .expect("repo root should have workspace parent");
+    // Shared with the live-record guards so ONE override (`UI_WORKSPACE_ROOT`)
+    // relocates every out-of-repo input: a `ships/`-prefixed source PNG
+    // resolved here while the live records resolved elsewhere is the
+    // half-provisioned environment that reports artifacts as drift.
+    let workspace_root = live_records::workspace_root();
     let manifest_json: serde_json::Value = serde_json::from_str(include_str!(
         "fixtures/ui_ir/ui_snapshot_manifest.json"
     ))

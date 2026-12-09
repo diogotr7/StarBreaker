@@ -12,7 +12,9 @@
 //! - [`load_live_target_cases`] — enumerates the frozen targets from
 //!   `fixtures/ui_ir/ui_snapshot_freeze.json`, compiles each target's current IR
 //!   from the canvas records export dir, and returns `None` (skip) when the
-//!   records root is absent. Carries the T5 non-vacuous-target precondition.
+//!   records root is absent — the shared `live_records` verdict, which every
+//!   including target must declare as `mod live_records;`. Carries the T5
+//!   non-vacuous-target precondition.
 //! - [`LiveTargetCase`] — one frozen target's id, freshly compiled current IR,
 //!   and frozen baseline snapshot.
 //! - [`FsCanvasFetcher`] / [`load_canvas_index`] — the canvas-record loader.
@@ -242,20 +244,15 @@ fn manufacturer_from_source_path(source_generated_png: &str) -> String {
 
 /// Enumerate the frozen targets and compile each one's current IR.
 ///
-/// Returns `None` (skip) when the canvas records root is absent — identical
-/// skip behaviour to the live-IR guards it backs. When it returns `Some`, the
+/// Returns `None` (skip) when the canvas records root is absent — via the
+/// shared `live_records` verdict, so the skip is noted on stderr (hidden by
+/// `cargo test`'s capture unless `--nocapture`) and is fatal under
+/// `UI_REQUIRE_LIVE_RECORDS=1`. When it returns `Some`, the
 /// case list is guaranteed non-empty (the T5 non-vacuous precondition below).
 pub fn load_live_target_cases() -> Option<Vec<LiveTargetCase>> {
-    let workspace_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../..")
-        .canonicalize()
-        .expect("workspace root should resolve from CARGO_MANIFEST_DIR");
-    let canvas_root = workspace_root.join("ships/dcb_canvas/libs/foundry/records");
-    if !canvas_root.is_dir() {
-        eprintln!(
-            "skipping live manifest IR guard (missing records root: {})",
-            canvas_root.display()
-        );
+    let workspace_root = crate::live_records::workspace_root();
+    let canvas_root = crate::live_records::records_root();
+    if !crate::live_records::present_or_report("live manifest IR guard", &canvas_root) {
         return None;
     }
     let fetcher = load_canvas_index(&canvas_root).expect("canvas index should load");

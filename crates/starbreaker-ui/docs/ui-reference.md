@@ -28,7 +28,10 @@ bash scripts/ui_check.sh         # TDD tier: examples compile + the WHOLE ui sui
 bash scripts/ui_check.sh --full  # boundary tier: + those export-coupled visual
                                  #   guards, freeze+artifact validators, 3d lib,
                                  #   font harness
-cargo test --workspace           # everything (slow)
+UI_SKIP_VISUAL_GUARD=1 \
+  cargo test --workspace         # everything (slow). Without the env var this
+                                 #   is red by construction after a rebuild —
+                                 #   same staleness guard as --full, below.
 ```
 **`--full` does NOT re-export.** The export-coupled visual guards compare
 `ships/Data/UI/Generated/*.png`, which only refresh on a full export — run one
@@ -366,7 +369,7 @@ colour/size claim; ledger 68 still applies). If the graph looks stale mid-arc,
 
 | What | Where |
 |---|---|
-| Decompiled record mirror (grep-able authored canvases/styles/tags — the workhorse) | `~/projects/scorg_tools/ships/dcb_canvas/libs/foundry/records/` (ws); UI under `ui/buildingblocks/...` |
+| Decompiled record mirror (grep-able authored canvases/styles/tags — the workhorse) | `~/projects/scorg_tools/ships/dcb_canvas/libs/foundry/records/` (ws); UI under `ui/buildingblocks/...`. The guards that read it resolve it via `crates/starbreaker-ui/tests/live_records/mod.rs` and SKIP when it is absent — `UI_WORKSPACE_ROOT` relocates the whole out-of-repo input set (needed from a git worktree; override the workspace, not one input, or the live-IR guards report phantom drift from the unresolved localization INI), `UI_REQUIRE_LIVE_RECORDS=1` makes an absent mirror fail instead of skip (set by `scripts/ui_check.sh --full` on a machine that has the workspace tree) |
 | Decomposed export | `~/projects/scorg_tools/ships/Packages/<Ship>_LODn_TEXm/scene.json` (ws) |
 | Generated screen PNGs | `ships/Data/UI/Generated/ship/<mfr>/<Ship>/buildingblocks_canvas_*.png` (ws, refreshed by full export only) |
 | Reference screenshots | `~/projects/scorg_tools/reference/in-game/Clipper/` (ws) |

@@ -3,7 +3,9 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
-WORKSPACE_ROOT="$(cd "${REPO_ROOT}/.." && pwd)"
+# UI_WORKSPACE_ROOT relocates the whole out-of-repo input set (see AGENTS.md
+# §Testing); honour it here too so `ships/*` sources resolve from a worktree.
+WORKSPACE_ROOT="${UI_WORKSPACE_ROOT:-$(cd "${REPO_ROOT}/.." && pwd)}"
 ARTIFACT_DIR="${REPO_ROOT}/test-artifacts/ui"
 FREEZE_FILE="${UI_REGRESSION_FREEZE_PATH:-${REPO_ROOT}/crates/starbreaker-ui/tests/fixtures/ui_regression_freeze.json}"
 SNAPSHOT_FREEZE_FILE="${UI_SNAPSHOT_FREEZE_PATH:-${REPO_ROOT}/crates/starbreaker-ui/tests/fixtures/ui_ir/ui_snapshot_freeze.json}"

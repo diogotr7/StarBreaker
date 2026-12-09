@@ -12,6 +12,9 @@
 #
 # --full (workstream-boundary tier) — adds:
 #   the export-coupled visual guards run AUTHORITATIVELY (no skip env),
+#   the live-record guards made MANDATORY on a machine that has the workspace
+#   tree (UI_REQUIRE_LIVE_RECORDS=1 — they skip-if-missing by default and would
+#   otherwise report green on a deleted or mis-sited record mirror),
 #   freeze + artifact validators, starbreaker-3d lib tests, and the
 #   font-size harness (crates/starbreaker-ui/docs/ui-font-size-harness.md) against UI_CHECK_SCENE.
 #
@@ -20,6 +23,14 @@
 #                    Default: the Clipper LOD1 interior scene (it carries the
 #                    medical/door/annunciator bindings the font baseline
 #                    covers; the LOD0 cockpit scene does NOT).
+#   UI_WORKSPACE_ROOT
+#                    workspace dir holding the live-record guards' OUT-OF-REPO
+#                    inputs (the `ships/` record mirror, the extracted
+#                    localization INI). Their own relative walk misses it from
+#                    a git worktree — --full defaults this to $EXPORT_ROOT's
+#                    parent. Override the workspace, never one input: a
+#                    half-resolved input set makes the guards report drift that
+#                    is an artifact of the environment.
 set -euo pipefail
 # Emit a DISTINCT final marker on every exit AND persist it to a marker file the
 # pre-commit UI gate reads. Two problems it solves:
@@ -66,7 +77,10 @@ for arg in "$@"; do
   case "$arg" in
     --full) FULL=1 ;;
     -h|--help)
-      sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'
+      # Print the whole leading comment block (every `#` line after the
+      # shebang, up to the first non-comment line). A hard-coded line range
+      # silently truncates --help the moment the header grows.
+      awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "$0"
       # --help runs ZERO checks: exiting 0 through the trap would mint a fresh
       # "ALL GREEN" marker the pre-commit gate honours — a false-green vector.
       trap - EXIT
@@ -127,7 +141,26 @@ if [[ "$FULL" == 1 ]]; then
     echo "SKIP ui_export_smoke: no export at $EXPORT_ROOT/Data/UI/Generated (re-export first)." >&2
   fi
 
-  step "starbreaker-ui FULL test suite (export-coupled visual guards authoritative)"
+  # The live-record guards (brand-palette fixture, live-IR, element presence)
+  # read the decompiled mirror in the OUT-OF-REPO `ships/` tree and skip when it
+  # is absent — green while checking nothing. On a machine that HAS the
+  # workspace tree, that skip can only mean the mirror was deleted or the
+  # guards' relative walk missed it (it assumes the repo sits directly inside
+  # the workspace — false in a git worktree), so make it fatal here and name the
+  # workspace explicitly (the workspace, not the mirror: these guards read more
+  # than one out-of-repo input and a half-resolved set reports phantom drift).
+  # A machine with no workspace tree at all keeps the old skip tolerance: this
+  # tier is already a no-op there (no export, no stamp).
+  export UI_WORKSPACE_ROOT="${UI_WORKSPACE_ROOT:-$(dirname "$EXPORT_ROOT")}"
+  if [[ -d "$EXPORT_ROOT" ]]; then
+    export UI_REQUIRE_LIVE_RECORDS=1
+    LIVE_RECORDS_NOTE="live records required"
+  else
+    echo "SKIP live-record requirement: no workspace tree at $EXPORT_ROOT (the guards will skip and say so)." >&2
+    LIVE_RECORDS_NOTE="live records absent — guards skip"
+  fi
+
+  step "starbreaker-ui FULL test suite (export-coupled visual guards authoritative, $LIVE_RECORDS_NOTE)"
   cargo test -p starbreaker-ui
 
   step "validate_ui_snapshot_freeze"

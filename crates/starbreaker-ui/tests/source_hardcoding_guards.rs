@@ -1,6 +1,8 @@
 use std::fs;
 use std::path::Path;
 
+mod live_records;
+
 fn load_engine_module_source(module_dir: &str) -> String {
     // The stage engines are real submodules since review F1 (formerly
     // `engine.inc` + `engine_parts/*.part` include-splices): merge every
@@ -285,20 +287,13 @@ fn scan_colour_array_literals(path: &Path, source: &str, violations: &mut Vec<St
 /// skip-if-missing pattern as `manifest_live_ir_guard`), every fixture slot
 /// is compared against the record's authored `colorStyles`. Refresh
 /// `brand_palettes_v1.json` (+ its `.notes.md`) when an upstream patch
-/// changes a palette.
+/// changes a palette. The mirror is out of repo, so an absent mirror skips with
+/// a stderr note (which `cargo test` hides unless `--nocapture`) and fails
+/// outright under `UI_REQUIRE_LIVE_RECORDS=1` — see `live_records`.
 #[test]
 fn brand_palette_fixture_matches_live_records() {
-    let workspace_root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../..")
-        .canonicalize()
-        .expect("workspace root should resolve");
-    let styles_root =
-        workspace_root.join("ships/dcb_canvas/libs/foundry/records/ui/buildingblocks/styles");
-    if !styles_root.is_dir() {
-        eprintln!(
-            "skipping brand palette fixture validation (missing records root: {})",
-            styles_root.display()
-        );
+    let styles_root = live_records::records_root().join("ui/buildingblocks/styles");
+    if !live_records::present_or_report("brand palette fixture validation", &styles_root) {
         return;
     }
     let fixture: serde_json::Value =

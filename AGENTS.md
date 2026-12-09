@@ -67,9 +67,12 @@ are the time-travel-bisect ladder — see `docs/optimisation-ledger.md` item 4):
   `graph.json` (plus `cache/`, `cost.json`, `manifest.json`) and the 3
   newest dated snapshot dirs; delete older ones:
   `ls -d 20*/ | sort | head -n -3 | xargs -r rm -rf`.
-- **`ships/dcb_canvas`:** do NOT delete — the starbreaker-ui live-IR harness
-  reads it (`crates/starbreaker-ui/tests/live_ir_harness/mod.rs`), skipping
-  gracefully only if it is absent (deleting silently disables that guard).
+- **`ships/dcb_canvas`:** do NOT delete — several starbreaker-ui guards read it
+  (`crates/starbreaker-ui/tests/live_records/mod.rs` resolves it for the
+  live-IR harness, the element-presence guard, and the brand-palette fixture
+  guard). It sits in the workspace `ships/` tree, a SIBLING of this repo, not
+  inside it. Deleting it does not red-line the default suite — the guards skip
+  when it is missing, which is why `--full` requires it (§Testing).
 
 ## Coding Practices
 
@@ -165,8 +168,17 @@ written to match an already-known fix.
 How to run tests:
 
 ```bash
-# Rust — all workspace tests
-cargo test --workspace
+# Rust — all workspace tests. Two starbreaker-ui guards are coupled to an
+# export: on a machine that HAS the workspace export tree, they fail with
+# "STALE EXPORT" after any rebuild until a ship is re-exported (~50s). So
+# re-export first, or skip them the way ui_check.sh does — plain
+# `cargo test --workspace` is red by construction there:
+UI_SKIP_VISUAL_GUARD=1 cargo test --workspace
+
+# Rust — UI / renderer work: THE entrypoint for that (ui-workflow.md). Not a
+# substitute for the workspace sweep — its default tier runs the starbreaker-ui
+# suite only, not starbreaker-3d / p4k / datacore.
+scripts/ui_check.sh                        # --full at workstream boundaries
 
 # Rust — targeted (faster during iteration)
 cargo test -p starbreaker-3d --lib
@@ -174,6 +186,26 @@ cargo test -p starbreaker-3d --lib
 # Blender addon (stubs bpy — runs on system Python)
 cd blender_addon && python3 -m unittest discover -s tests -q
 ```
+
+Two traps that cost a run each if you meet them cold:
+
+- **Never pipe a test run into `tail` / `grep`.** The pipeline reports the
+  FILTER's exit status, so a failing run reads as exit 0 — including in
+  background-task notifications (ledger 89). Trust `ui_check.sh`'s
+  `ALL GREEN` marker, check `PIPESTATUS`, or do not pipe.
+- **Some fixtures live OUTSIDE this repo.** The decompiled record mirror
+  several starbreaker-ui guards read (`ships/dcb_canvas/...`) and the export
+  tree `--full` reads are both in the workspace `ships/` tree — a *sibling* of
+  this repo (`scorg_tools/ships/`), not part of it. The guards resolve it
+  relative to their crate (`../../..`), so in a StarBreaker-only clone, or in a
+  git worktree, it is absent and they skip. `scripts/ui_check.sh --full` sets
+  `UI_REQUIRE_LIVE_RECORDS=1` whenever the workspace tree exists, so a deleted
+  or mis-sited mirror FAILS there rather than passing vacuously, and
+  `UI_WORKSPACE_ROOT` relocates the whole out-of-repo input set when the
+  relative walk cannot reach it. Override the workspace, never one input: these
+  guards read several workspace-relative paths (the mirror, the extracted
+  localization INI), and a half-resolved set makes them report drift that is an
+  artifact of the environment, not a regression.
 
 ## Sub-Agent Delegation
 
@@ -188,8 +220,12 @@ When splitting work across sub-agents:
   against the conventions in this file (root-cause fixes, no
   hard-coding, `//!` headers, matched neighbours) before claiming
   completion.
-- **Completion check:** `cargo build` (debug) + `cargo test --workspace`
-  both green — NOT `--release`.
+- **Completion check:** `cargo build` (debug) + `UI_SKIP_VISUAL_GUARD=1 cargo
+  test --workspace` both green — NOT `--release`. The env var (or a fresh
+  re-export) is what makes the sweep passable at all; plain `cargo test
+  --workspace` is red by construction on a machine with an export tree — see
+  §Testing. For UI / renderer changes, `scripts/ui_check.sh` green too (and
+  `--full` at a workstream boundary).
 - **No `Co-Authored-By` trailers** on any commit (see §Git).
 
 ## Troubleshooting
