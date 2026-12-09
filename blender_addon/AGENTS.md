@@ -148,7 +148,7 @@ graph of its variant (`docs/shader-graph-contract.md`): plan in the bpy-free
 `SB To Principled <type>` in `importer/to_principled.py`. The scene setting
 `starbreaker_material_source` (`Auto`, `Translated`) selects it. A material with no
 graph gets `SB_MissingData` (`importer/missing_data.py`); only a family in
-`EXCLUDED_FAMILIES` (sky, water, beams, particles, clouds, Ping, debug/tool shaders)
+`EXCLUDED_FAMILIES` (sky, water, planet, beams, particles, clouds, Ping, debug/tool shaders)
 still gets the hand-made `_build_principled_material` (`importer/builders.py`).
 The scene setting `starbreaker_translated_parallax` (default on) selects the
 graph of a material with parallax: off uses its `without_parallax` record,

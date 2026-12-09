@@ -30,11 +30,13 @@ MISSING_DATA_SIGNATURE = "missing_data_v1"
 # The cause of a material outside EXCLUDED_FAMILIES whose translation failed.
 MISSING_DATA_REFUSED = "refused"
 # The families the owner excluded from the retirement (WOR-1042 plan, revisions 6-7):
-# sky, water, beams, particles, clouds, Ping and the debug/tool shaders. They keep
-# the principled builder; "" is a material with no family name.
+# sky, water, beams, particles, clouds, Ping and the debug/tool shaders; and the
+# planet families, whose shaders read planet data an export does not have (WOR-1308).
+# They keep the principled builder; "" is a material with no family name.
 EXCLUDED_FAMILIES: frozenset[str] = frozenset({
     "Sky", "SkyHDR", "Starfield", "CubemapBackdrop.General",
     "Water", "WaterDecal", "WaterVolume", "Waterfall", "RaindropOccluder",
+    "PlanetTerrain", "PlanetTerrainV5", "PlanetOcean", "FrozenOcean",
     "GeometryBeam", "LightBeam.LightBeam", "TemplBeamProc", "Laser_projectile",
     "Particles", "Particleimposter", "VFX_Transparent", "SpaceDust",
     "Common.Cloud", "DistanceClouds", "DistanceNebula", "VolumeObject",

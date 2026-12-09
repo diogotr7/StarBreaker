@@ -127,10 +127,12 @@ class MissingDataTests(base.TranslatedCase):
             self.assertNotIn(family, missing_data.EXCLUDED_FAMILIES)
 
     def test_the_excluded_families_are_the_owner_list(self):
-        # The WOR-1042 plan, "Excluded" (revision 7): they keep the principled builder.
+        # The WOR-1042 plan, "Excluded" (revision 7), and the planet families (WOR-1308):
+        # they keep the principled builder.
         self.assertEqual(missing_data.EXCLUDED_FAMILIES, frozenset({
             "Sky", "SkyHDR", "Starfield", "CubemapBackdrop.General", "Water", "WaterDecal", "WaterVolume",
-            "Waterfall", "RaindropOccluder", "GeometryBeam", "LightBeam.LightBeam", "TemplBeamProc",
+            "Waterfall", "RaindropOccluder", "PlanetTerrain", "PlanetTerrainV5", "PlanetOcean", "FrozenOcean",
+            "GeometryBeam", "LightBeam.LightBeam", "TemplBeamProc",
             "Laser_projectile", "Particles", "Particleimposter", "VFX_Transparent", "SpaceDust", "Common.Cloud",
             "DistanceClouds", "DistanceNebula", "VolumeObject", "Ping", "PingCIG", "MeshDataDebug",
             "SdfDebugDraw", "ReferenceImage", "UpscaleHalfRes", "",
@@ -147,7 +149,8 @@ class MissingDataTests(base.TranslatedCase):
     def test_only_an_excluded_family_keeps_the_principled_builder(self):
         # The engine names shaders without case; a family with no table keeps the case of its .mtl.
         for family, hand in (("Sky", ["synthetic Sky"]), ("sky", ["synthetic sky"]), ("PARTICLEIMPOSTER", ["synthetic PARTICLEIMPOSTER"]),
-                             ("", ["synthetic "]), ("ScopePBR", []), ("Synthetic", [])):
+                             ("PlanetTerrain", ["synthetic PlanetTerrain"]), ("", ["synthetic "]), ("ScopePBR", []),
+                             ("Synthetic", [])):
             with self.subTest(family=family):
                 importer = self.importer()
                 material = self.managed(importer, {}, family=family)
