@@ -310,6 +310,7 @@ fn resolve_child_instance_transforms(input: &DecomposedInput) -> Vec<ResolvedChi
     let mut builder = GlbBuilder::new();
     let dummy_packed = PackedMeshInfo {
         mesh_idx: 0,
+        newly_added_flat_mesh: false,
         vertex: crate::gltf::VertexAccessors::default(),
         submesh_mat_indices: Vec::new(),
         submesh_idx_accessors: Vec::new(),
@@ -8241,6 +8242,7 @@ mod tests {
         let mut builder = GlbBuilder::new();
         let dummy_packed = PackedMeshInfo {
             mesh_idx: 0,
+            newly_added_flat_mesh: false,
             vertex: crate::gltf::VertexAccessors::default(),
             submesh_mat_indices: Vec::new(),
             submesh_idx_accessors: Vec::new(),
