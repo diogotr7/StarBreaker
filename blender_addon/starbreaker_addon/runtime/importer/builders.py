@@ -903,12 +903,35 @@ class BuildersMixin(MaterialBuildMixin):
         return assembly_kind == "fps_weapon"
 
     @staticmethod
-    def _set_decal_host_variant_identity(material: bpy.types.Material, *parts: object) -> None:
+    def _decal_host_variant_identity(*parts: object) -> str:
         """Hash semantic base/host keys, never Blender's mutable display names."""
+        encoded = ":".join(str(part) for part in parts if part is not None)
+        return f"decal_host_variant:{uuid.uuid5(uuid.NAMESPACE_URL, encoded).hex}"
+
+    @classmethod
+    def _set_decal_host_variant_identity(cls, material: bpy.types.Material, *parts: object) -> None:
         if material is None or not hasattr(material, "__setitem__"):
             return
-        encoded = ":".join(str(part) for part in parts if part is not None)
-        material[PROP_MATERIAL_IDENTITY] = f"decal_host_variant:{uuid.uuid5(uuid.NAMESPACE_URL, encoded).hex}"
+        material[PROP_MATERIAL_IDENTITY] = cls._decal_host_variant_identity(*parts)
+
+    def _issue_decal_host_variant(self, clone: bpy.types.Material) -> None:
+        """Record that this import handed ``clone`` out: objects and the slot-layout
+        cache now hold it, so this import must not remove it (WOR-1323)."""
+        issued = getattr(self, "_issued_decal_host_variants", None)
+        if issued is None:
+            issued = self._issued_decal_host_variants = set()
+        issued.add((self._id_pointer(clone), clone.get(PROP_MATERIAL_IDENTITY)))
+
+    def _decal_host_variant_was_issued(self, clone: bpy.types.Material | None, *parts: object) -> bool:
+        """True when this import already handed out ``clone`` for these identity parts.
+        It is current by construction: a rebuild from the same base gives the same
+        result, and removing it would free a material that earlier objects still use."""
+        if clone is None:
+            return False
+        identity = self._decal_host_variant_identity(*parts)
+        if clone.get(PROP_MATERIAL_IDENTITY) != identity:
+            return False
+        return (self._id_pointer(clone), identity) in (getattr(self, "_issued_decal_host_variants", None) or ())
 
     @classmethod
     def _decal_host_material_key(cls, material: bpy.types.Material) -> str:
@@ -2038,7 +2061,7 @@ class BuildersMixin(MaterialBuildMixin):
             and self._mesh_decal_pom_material_requires_decal_source_texture(base_material)
         )
         clone = bpy.data.materials.get(clone_name)
-        if (
+        if self._decal_host_variant_was_issued(clone, base_key, channel, variant_mode) or (
             clone is not None
             and clone.get("starbreaker_decal_host_channel") == channel
             and clone.get("starbreaker_decal_host_base_key") == base_key
@@ -2055,6 +2078,7 @@ class BuildersMixin(MaterialBuildMixin):
             )
         ):
             self._set_decal_host_variant_identity(clone, base_key, channel, variant_mode)
+            self._issue_decal_host_variant(clone)
             self._report_missing_palette_finish(clone, palette)
             return clone
         if (
@@ -2094,6 +2118,7 @@ class BuildersMixin(MaterialBuildMixin):
         if control_only_pom:
             clone["starbreaker_mesh_decal_variant_mode"] = variant_mode
         self._set_decal_host_variant_identity(clone, base_key, channel, variant_mode)
+        self._issue_decal_host_variant(clone)
         self._wire_mesh_decal_host_variant(clone, channel, palette, output_name, control_only_pom)
         # The clone is made after the report on its base material, and it reads the
         # palette finish through links of its own (host specular tint, host roughness).
@@ -2238,7 +2263,7 @@ class BuildersMixin(MaterialBuildMixin):
         clone_name = f"{self._decal_host_variant_base_name(material)}__host_{host_key}"
         clone = bpy.data.materials.get(clone_name)
         use_host_overlay = bool(self._control_only_pom_relief_sources(base_material))
-        if (
+        if self._decal_host_variant_was_issued(clone, base_key, host_key, variant_mode) or (
             clone is not None
             and clone.get("starbreaker_decal_host_material_key") == host_key
             and clone.get("starbreaker_decal_host_base_key") == base_key
@@ -2260,6 +2285,7 @@ class BuildersMixin(MaterialBuildMixin):
             )
         ):
             self._set_decal_host_variant_identity(clone, base_key, host_key, variant_mode)
+            self._issue_decal_host_variant(clone)
             return clone
         if clone is not None:
             try:
@@ -2281,6 +2307,7 @@ class BuildersMixin(MaterialBuildMixin):
         clone["starbreaker_decal_host_material_name"] = getattr(host_material, "name", "")
         clone["starbreaker_mesh_decal_variant_mode"] = variant_mode
         self._set_decal_host_variant_identity(clone, base_key, host_key, variant_mode)
+        self._issue_decal_host_variant(clone)
         if use_host_overlay:
             clone["starbreaker_control_only_pom_overlay_mode"] = "host_material"
 

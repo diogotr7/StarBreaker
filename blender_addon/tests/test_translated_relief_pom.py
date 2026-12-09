@@ -286,6 +286,28 @@ class ReliefPomTintTests(base.TranslatedCase):
         self.assertEqual(removed, [])
         self.assertEqual([obj.material_slots[0].material for obj in objects], [material, material])
 
+    def test_a_shared_host_clone_is_not_freed_by_the_next_object(self) -> None:
+        # WOR-1323: a hand-port decal whose host clone keeps a required input unlinked
+        # (here TexSlot1_DecalSource, which a rebuild cannot link either) failed the reuse
+        # check on every call, so each next object removed the clone the objects before it
+        # still used: a freed material in the slot-layout cache (ReferenceError).
+        importer, material = self.relief_material(translated=False)
+        material[PROP_SUBMATERIAL_JSON] = CONTROL_WITH_SOURCE_JSON
+        made, removed = [material], []
+        base.bpy.data.materials = types.SimpleNamespace(  # Blender's registry: by current name
+            get=lambda name: next((m for m in made if m.name == name and m not in removed), None),
+            remove=lambda m, do_unlink=True: removed.append(m),
+        )
+        copy_of = self.copy_of
+        self.copy_of = lambda m: made.append(copy_of(m)) or made[-1]
+        objects = [types.SimpleNamespace(material_slots=[types.SimpleNamespace(material=material)]) for _ in range(2)]
+        for obj in objects:
+            importer._rebind_mesh_decal_for_host(obj, self.palette, host_channel="secondary")
+        first, second = (obj.material_slots[0].material for obj in objects)
+        self.assertIsNot(first, material)
+        self.assertNotIn(first, removed)
+        self.assertIs(second, first)
+
     def test_a_translated_decal_that_is_not_relief_only_gets_no_tint(self) -> None:
         importer, material = self.relief_material(payload=VISIBLE_JSON)
         self.assertFalse(importer._mesh_decal_pom_is_control_only(material))
