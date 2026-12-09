@@ -204,6 +204,8 @@ pub fn cut(
         }
     }
     let parts = cut::split(g, &lit, &colour);
+    // Again: `split` adds nodes to the graph, which the first mask (one
+    // entry for each node) does not cover.
     let lit = cut::lit_mask(g, light);
     let mut albedo = [0; 3];
     let mut lobe_colour = [[0; 3]; 2];

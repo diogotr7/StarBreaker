@@ -44,6 +44,7 @@ _SPECS: dict[str, tuple[list[tuple[str, str]], list[tuple[str, str]]]] = {
     "ShaderNodeVertexColor": ([], [("Color", C), ("Alpha", F)]),
     "ShaderNodeNormalMap": ([("Strength", F), ("Color", C)], [("Normal", V)]),
     "ShaderNodeValue": ([], [("Value", F)]),
+    "ShaderNodeAttribute": ([], [("Color", C), ("Vector", V), ("Fac", F), ("Alpha", F)]),
     "ShaderNodeBsdfPrincipled": (
         [("Base Color", C), ("Metallic", F), ("Roughness", F), ("IOR", F), ("Alpha", F), ("Normal", V),
          ("Specular IOR Level", F), ("Specular Tint", C), ("Emission Color", C), ("Emission Strength", F),
@@ -83,6 +84,53 @@ class Socket:
     @property
     def is_linked(self) -> bool:
         return bool(self.links)
+
+    def driver_add(self, data_path: str) -> "FCurve":
+        """As ``bpy_struct.driver_add``: the F-curve goes into the drivers of the tree."""
+        tree = self.node.tree
+        if tree.animation_data is None:
+            tree.animation_data = AnimData()
+        fcurve = FCurve(self, data_path)
+        tree.animation_data.drivers.append(fcurve)
+        return fcurve
+
+
+@dataclass
+class DriverTarget:
+    id_type: str = "OBJECT"
+    id: Any = None
+    data_path: str = ""
+    context_property: str = "ACTIVE_SCENE"
+
+
+@dataclass
+class DriverVariable:
+    name: str = "var"
+    type: str = "SINGLE_PROP"
+    targets: list = field(default_factory=lambda: [DriverTarget()])
+
+
+class DriverVariables(list):
+    def new(self) -> DriverVariable:
+        self.append(DriverVariable())
+        return self[-1]
+
+
+@dataclass
+class Driver:
+    type: str = "SCRIPTED"
+    expression: str = ""
+    variables: DriverVariables = field(default_factory=DriverVariables)
+
+
+class FCurve:
+    def __init__(self, socket: Socket, data_path: str) -> None:
+        self.socket, self.data_path, self.driver = socket, data_path, Driver()
+
+
+class AnimData:
+    def __init__(self) -> None:
+        self.drivers: list[FCurve] = []
 
 
 class Sockets(list):
@@ -239,6 +287,7 @@ class Tree(dict):
     def __init__(self, name: str) -> None:
         super().__init__()
         self.name, self.users, self.created = name, 0, 0
+        self.animation_data: AnimData | None = None
         self.interface = Interface()
         self.links = Links()
         self.nodes = Nodes(self)
@@ -330,6 +379,8 @@ def install(test: Any = None) -> Any:
         sys.modules["bpy"] = bpy
     if not hasattr(bpy, "data"):
         bpy.data = types.SimpleNamespace()
+    if not hasattr(bpy, "context"):
+        bpy.context = types.SimpleNamespace(scene=SCENE)
     if test is not None:
         missing = object()
         before = getattr(bpy.data, "node_groups", missing)
@@ -339,6 +390,9 @@ def install(test: Any = None) -> Any:
 
 
 # -- evaluator -------------------------------------------------------------------
+
+#: The scene that ``bpy.context.scene`` gives; the evaluator reads its values from a ``FakeContext``.
+SCENE = types.SimpleNamespace(name="Scene")
 
 
 @dataclass
@@ -361,12 +415,35 @@ class FakeContext:
     camera_right: tuple = (0.6, 0.0, -0.8)
     #: The random number from 0 to 1 that a White Noise node gives for the shaded point.
     dither: float = 0.25
+    #: Scene properties that an Attribute node of type View Layer reads, by name.
+    scene: dict[str, float] = field(default_factory=dict)
     backfacing: float = 0.0
     #: Linear RGB (Blender converts the stored byte colour) and the stored alpha.
     vertex_color: tuple = (0.2, 0.05, 0.001)
     vertex_alpha: float = 0.4
     #: (image, (u, v, w) in Blender's convention) -> ((r, g, b), alpha), the stored values.
     image: Callable[[Any, tuple], tuple] = lambda image, uv: ((0.0, 0.0, 0.0), 1.0)
+    #: The scene's current frame (with a subframe), first frame and frame rate (``fps / fps_base``).
+    frame: float = 37.5
+    frame_start: int = 11
+    fps: int = 30
+    fps_base: float = 1.001
+
+
+def drive(socket: Socket, context: FakeContext) -> float:
+    """The value of a driven socket: its scripted expression with the scene values of ``context``."""
+    fcurve = next(f for f in socket.node.tree.animation_data.drivers if f.socket is socket)
+    driver = fcurve.driver
+    assert fcurve.data_path == "default_value" and driver.type == "SCRIPTED"
+    scene = {"frame_start": context.frame_start, "render.fps": context.fps, "render.fps_base": context.fps_base}
+    names = {"frame": context.frame}
+    for variable in driver.variables:
+        target = variable.targets[0]
+        # The scene that renders, not the scene the group was built in: a cached group
+        # reused in another scene must read that scene's time (WOR-1182 review).
+        assert variable.type == "CONTEXT_PROP" and target.context_property == "ACTIVE_SCENE" and target.id is None
+        names[variable.name] = scene[target.data_path]
+    return float(eval(driver.expression, {"__builtins__": {}}, names))
 
 
 _MATH = {
@@ -441,6 +518,9 @@ def evaluate(socket: Socket, context: FakeContext, frame: Any = None) -> Any:
     if kind in ("ShaderNodeSeparateXYZ", "ShaderNodeSeparateColor"):
         return read(0)[index]
     if kind == "ShaderNodeValue":
+        animation = node.tree.animation_data
+        if animation is not None and any(f.socket is socket for f in animation.drivers):
+            return drive(socket, context)
         return socket.default_value
     if kind == "ShaderNodeTexImage":
         assert node.extension == "REPEAT"
@@ -470,6 +550,9 @@ def evaluate(socket: Socket, context: FakeContext, frame: Any = None) -> Any:
         assert node.inputs[0].links and node.inputs[0].links[0].from_socket.name == "Position"
         assert node.inputs[0].links[0].from_socket.node.bl_idname == "ShaderNodeNewGeometry"
         return (context.dither, (context.dither,) * 3)[index]
+    if kind == "ShaderNodeAttribute":
+        assert node.attribute_type == "VIEW_LAYER" and socket.name == "Fac"
+        return context.scene[node.attribute_name]
     if kind == "ShaderNodeNewGeometry":
         return {"Position": (0.0, 0.0, 0.0), "Normal": context.normal, "Incoming": context.incoming, "Backfacing": context.backfacing}[socket.name]
     raise KeyError(kind)

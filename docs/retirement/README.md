@@ -28,7 +28,9 @@ The audited historical baseline was 160,474 translated / 14,278 hand ports.
 Transitions: 159,270 translated unchanged, 1,204 losses, eight gains, 14,169
 refusals with the same first cause and 101 with a changed first cause.
 Of the losses, 1,202 Layer rows now refuse missing `size(LayerHeightSampler).x`
-table slots. Two GlassPBR rows refuse unsupported `$OceanNormalMap`.
+table slots (since WOR-1218 they translate again: `$TexSlot3` is `TexUsage = Height` and takes
+the `$Height` default). Two GlassPBR rows refuse unsupported `$OceanNormalMap` (since WOR-1115 they get the
+shared missing-data graph, cause `runtime_value`; still no translation).
 Preserve these guards.
 
 - [result-LIVE-2026-12-06.json](result-LIVE-2026-12-06.json): counts, every
@@ -64,3 +66,26 @@ Read `source-applicability.json` and `REPRODUCE.md` first. The census ran at
 `56f85fb3e`; Rust validation ran at `d802b3e28`. Source equivalence makes
 those receipts applicable to the reviewed head. This documentation refresh
 changes no runtime source and requires no release build or re-export.
+
+## Tools for a family retirement task
+
+Use these instead of hand-written shard loops and probe scripts (WOR-1209).
+
+| Need | Command | Time |
+| --- | --- | --- |
+| Census of one or more families, with the rows that changed against the base | `uv run python scripts/shader_census.py <Family> --base feature/shader-graph` | 1–6 min; a cached tree is instant |
+| Census of every family (does my change touch other families?) | `uv run python scripts/shader_census.py --base feature/shader-graph` | about 5 min |
+| Ship import proof: export with `--shader-graphs`, headless Blender, count per family | `scripts/build-release-cli.sh`, then `bash scripts/shader_import_probe.sh aurora_mk2 "$PAPERCLIP_RUN_SCRATCH_DIR/ships" <Family>` | 3–5 min |
+
+- The census caches each result in `target/shader-census/`, keyed by the git tree
+  of `crates/` (uncommitted changes included), `Cargo.lock`, the family list and the
+  p4k. A squash merge keeps the tree, so the base census of the next task is the
+  head census of the last one. Run the same family list on head and base.
+- The census builds the base itself in a temporary worktree when it has no cached
+  result. Do not revert your files to measure the base.
+- `shader_import_probe.sh` prints `PROBE {json}` (translated / missing_data /
+  hand_port for each family, hand-port names, the translation report) and
+  `HAND_PORT: <n>`. A retired family is done when its `hand_port` count is 0.
+- Blender: `$BLENDER_BIN`, else `blender` on `PATH`, else `/snap/bin/blender`.
+- `Data.p4k`: both tools take `--p4k`. Without it they use `SC_DATA_P4K`, then the
+  standard Linux install root under the account's home folder.

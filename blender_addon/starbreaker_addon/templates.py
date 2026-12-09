@@ -19,6 +19,9 @@ class MaterialTemplatePlan:
     uses_alpha: bool
 
 
+#: The sidecar field of a material that draws nothing seen (in place of ``shader_graph``).
+STENCIL_ONLY_FIELD = "stencil_only"
+
 BASE_COLOR_ROLES = ("base_color", "alternate_base_color", "diffuse", "decal_sheet")
 NORMAL_ROLES = ("normal_gloss",)
 ROUGHNESS_ROLES = ("roughness",)
@@ -57,7 +60,8 @@ def template_plan_for_submaterial(submaterial: SubmaterialRecord) -> MaterialTem
     family = submaterial.shader_family
     flags = submaterial.decoded_feature_flags
 
-    if family == "NoDraw":
+    # `stencil_only` (docs/decomposed-export-contract.md): the pass only marks the stencil buffer.
+    if family == "NoDraw" or STENCIL_ONLY_FIELD in submaterial.raw:
         return MaterialTemplatePlan("nodraw", "NoDraw", "CLIP", "NONE", False, False, False, False, False, True)
     if _is_empty_livery_decal(submaterial):
         return MaterialTemplatePlan("nodraw", "NoDraw", "CLIP", "NONE", False, False, False, False, False, True)
@@ -157,5 +161,3 @@ def has_virtual_input(submaterial: SubmaterialRecord, input_name: str) -> bool:
     return input_name in submaterial.virtual_inputs
 
 
-def screen_effects_apply_crt(submaterial: SubmaterialRecord) -> bool:
-    return bool(submaterial.screen_effects.get("apply_crt"))

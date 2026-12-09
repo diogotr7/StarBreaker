@@ -20,23 +20,32 @@
 //!   alongside survey graphs, without treating assumptions as acceptance.
 //!
 //! A material with no graph is not an error of the export: the report gives
-//! the reason, and the add-on uses its hand-made shader for it.
+//! the reason, and the add-on uses its hand-made shader for it. A material
+//! whose graph needs data that the game does not have (`missing_data`) gets
+//! the sidecar field `missing_data` with its cause instead, and the add-on
+//! gives it the shared missing-data group. A material whose pass only marks
+//! the stencil buffer gets the sidecar field `stencil_only` (`stencil`): the
+//! add-on makes it invisible, as NoDraw.
 //!
 //! Parts: `select` (the shader cache: which compiled shader a material
 //! selects, what its inputs are from the vertex shaders, and the parameter
 //! defaults), `passes` (selected techniques, per-module vertex bindings and
 //! composition of alpha and colour), `values` (the values of a
 //! material), `textures` (which image each texture reads), `record` (the
-//! values in the sidecar, the index, the report), `hair_prototype` (the opt-in
-//! two-lobe old `Hair` prototype: its table and its cut). The translation
+//! values in the sidecar, the index, the report), `hair_lobes` (the two-lobe cut of the
+//! old `Hair` family), `stencil` (the
+//! stencil-only rule). The translation
 //! itself is in the crate `starbreaker-shadergraph`.
 
+pub mod missing_data;
 pub(crate) mod record;
 pub(crate) mod select;
 pub(crate) mod textures;
 pub(crate) mod values;
-mod hair_prototype;
+mod hair_lobes;
 mod passes;
+mod per_triangle;
+pub mod stencil;
 mod texmod;
 pub use texmod::texture_matrix;
 
@@ -44,6 +53,10 @@ pub use texmod::texture_matrix;
 mod tests;
 #[cfg(test)]
 mod texture_missing_tests;
+#[cfg(test)]
+mod missing_data_tests;
+#[cfg(test)]
+mod empty_slot_tests;
 #[cfg(test)]
 mod input_provenance_audit;
 #[cfg(test)]
@@ -59,7 +72,9 @@ mod passes_fixture;
 #[cfg(test)]
 mod source1_alpha_tests;
 #[cfg(test)]
-mod hair_prototype_tests;
+mod hair_tests;
+#[cfg(test)]
+mod stencil_tests;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -71,7 +86,7 @@ use starbreaker_dds::{DdsFile, DxgiFormat, resolve_format};
 use starbreaker_p4k::MappedP4k;
 use starbreaker_shadercache::{EXT_PAK, VULKAN_PAK, pak_entry};
 use starbreaker_shadergraph::bind::{Sources, bindings};
-use starbreaker_shadergraph::binding::{Blend, LitRule, MaterialValues, MeshSource, Table, TableBinding};
+use starbreaker_shadergraph::binding::{Blend, LitRule, MaterialValues, MeshSource, Table, TableBinding, declaration_default};
 use starbreaker_shadergraph::graph::{Graph, Kind, NodeId, Op};
 use starbreaker_shadergraph::light::LightRule;
 use starbreaker_shadergraph::reads::{Channel, TextureInput, plain_reads};
@@ -86,12 +101,13 @@ use starbreaker_shadergraph::{CONTRACT_VERSION, Encoding, InputClass, LightingTy
 
 use crate::decomposed::OutputFiles;
 use crate::mtl::{MtlFile, ShaderFamily, SubMaterial, TextureSlotBinding};
-use crate::pipeline::{P4kSiblingReader, datacore_path_to_p4k};
+use crate::pipeline::{P4kSiblingReader, datacore_path_to_p4k, texture_p4k_path};
+use missing_data::MissingCause;
 use record::{GraphClass, GraphStats, Index, IndexEntry, Report, WITHOUT_PARALLAX, graph_files, input_values, request_hash};
-use hair_prototype::{export_tables, hair_cut};
+use hair_lobes::hair_cut;
 use passes::{Pixel, Selected};
 use values::with_parameter;
-use textures::{DdsInfo, MaterialTextures, material_textures, volume_atlas};
+use textures::{DdsInfo, DefaultTexel, EmptySlot, NotOneValue, MaterialTextures, material_textures, uniform_texel, volume_atlas};
 
 /// The directory of the graph files and of the index, from the export root.
 pub const GRAPH_DIR: &str = "Data/ShaderGraphs";
@@ -110,16 +126,6 @@ pub type MeshBinding = BTreeMap<String, MeshSource>;
 /// uniforms whose probe value it holds for
 /// (`starbreaker_shadergraph::vertex::assumed`, WOR-975).
 pub type MeshAssumed = BTreeMap<String, Vec<Assumption>>;
-
-/// The shader graph options of an export.
-#[derive(Debug, Clone, Default, serde::Serialize)]
-pub struct ShaderGraphOptions {
-    /// Opt-in two-lobe compatibility prototype for the old `Hair` family's
-    /// single-pass cap (lighting type `hair_lobes`), with the supplied lab
-    /// state of its table (`starbreaker_shadergraph::binding::lab_state`: not
-    /// game data, not an engine rule). Off: no `Hair` table, as before.
-    pub hair_prototype: bool,
-}
 
 /// A material file of the game data, with the material of each layer, as
 /// the export reads it. `path` is the path that a mesh or a paint names.
@@ -179,6 +185,8 @@ struct Shared {
     root: Option<PathBuf>,
     formats: Mutex<HashMap<String, Result<DdsInfo, String>>>,
     engine: Mutex<HashMap<String, Result<EngineTexture, String>>>,
+    /// The engine's default texture of an empty slot, by file, as a constant.
+    defaults: Mutex<HashMap<String, Result<DefaultTexel, NotOneValue>>>,
     /// The names of the files of each directory of the export root that was
     /// looked in. One read of a directory is faster than a check of each of
     /// its files.
@@ -208,8 +216,13 @@ pub struct ShaderGraphs {
     /// family, domain entry, vertex instance rules and pixel sources: tables
     /// stay fixed for the lifetime of these in-memory caches. One pixel shader can have
     /// more than one vertex shader: a flag that only the vertex shader uses
-    /// is not in the key of the pixel shader.
-    mesh: HashMap<(usize, String, u64, Option<String>), Result<(Arc<MeshBinding>, Arc<MeshAssumed>), String>>,
+    /// is not in the key of the pixel shader. The third part: the inputs that
+    /// a geometry shader makes for each triangle (`Pixel::per_triangle`).
+    #[allow(clippy::type_complexity)]
+    mesh: HashMap<
+        (usize, String, u64, Option<String>),
+        Result<(Arc<MeshBinding>, Arc<MeshAssumed>, Arc<BTreeSet<String>>), String>,
+    >,
     /// Each compiled shader translated, by its binding table (including lit
     /// rules and alpha input namespace), the hash of its SPIR-V, the blend
     /// of its pass (the blend decides which targets are roots) and, for a lit
@@ -382,7 +395,8 @@ const EMISSION_TRIALS: u64 = 16;
 
 /// A family that must emit ([`Table::needs_emission`]): an error if the
 /// emission of the G-buffer variant is 0 with the values of the material.
-/// The add-on then keeps its hand-made shader for the material.
+/// The material then gets the shared missing-data graph (cause
+/// `runtime_value`, `missing_data.rs`) in place of a graph.
 fn screen_emission(table: &Table, variant: &Variant) -> Result<(), String> {
     let Some(why) = &table.needs_emission else { return Ok(()) };
     let emission = Targets::from_roots(&variant.roots).map_err(|e| e.to_string())?.emission;
@@ -397,6 +411,38 @@ fn png(width: u32, height: u32, rgba: Vec<u8>) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
     image.write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png).map_err(|e| e.to_string())?;
     Ok(out)
+}
+
+/// The shader family that the game draws only as a projector. Its shader's
+/// `technique General` pairs `ProjectedDecalVS` with `ProjectedDecalPS` on a
+/// decal proxy box, and the shader cache has no other pass but its debug
+/// pass: the game draws no Decal material on a mesh. The add-on composes the
+/// projector records of the family (`projected_decal_utils.decal_material`;
+/// the owner's rule on WOR-1078, the route chosen on WOR-1119).
+pub(crate) const PROJECTOR_FAMILY: &str = "Decal";
+
+/// The refusal of a material whose family has no binding table. A material of
+/// the [`PROJECTOR_FAMILY`] on a mesh has no compiled shader of a mesh pass,
+/// and a family of which the shader cache has no shader at all
+/// (`in_cache: false`; WOR-1133: `Shield_FromConcept2`, `Shield_UVWVolume`)
+/// is not in the game data, so each gets the shared missing-data graph
+/// (cause `shader_variant`); any other such family stays a refusal.
+fn no_table_reason(family: &str, in_cache: bool) -> String {
+    if family == PROJECTOR_FAMILY {
+        return format!(
+            "{}mesh pass of {family}{} (the family draws only as a projector: technique General has only ProjectedDecalPS)",
+            select::NO_ENTRY,
+            select::FOR_THE_FLAGS
+        );
+    }
+    if !in_cache {
+        return format!(
+            "{}shader of the family {family}{} (the cache has no shader of the family for any flags)",
+            select::NO_ENTRY,
+            select::FOR_THE_FLAGS
+        );
+    }
+    format!("no binding table for the family {family}")
 }
 
 fn graph_path(variant_key: &str) -> String {
@@ -414,11 +460,23 @@ impl Shared {
         self.source.get().ok_or("the shader cache is not open")?.as_ref().map_err(String::clone)
     }
 
+    /// The binding table of `family`. The engine looks up a shader by name
+    /// without case (a material file may name `HologramCIG` `Hologramcig`).
     fn table(&self, family: &str) -> Result<usize, String> {
         self.tables
             .iter()
-            .position(|t| t.family == family)
-            .ok_or_else(|| format!("no binding table for the family {family}"))
+            .position(|t| t.family.eq_ignore_ascii_case(family))
+            .ok_or_else(|| no_table_reason(family, true))
+    }
+
+    /// As [`Shared::table`], and a family with no table that the shader cache
+    /// does not have either gets that reason ([`no_table_reason`]). Opens the
+    /// cache only for a family with no table.
+    fn table_in_cache(&self, p4k: &MappedP4k, family: &str) -> Result<usize, String> {
+        self.table(family).map_err(|reason| match self.source(p4k) {
+            Ok(source) if !source.has_family(family) => no_table_reason(family, false),
+            _ => reason,
+        })
     }
 
     /// The generation flags of `sub` as the engine has them: those of the
@@ -450,7 +508,9 @@ impl Shared {
         constant_textures: BTreeMap<String, [f32; 4]>,
         texture_sizes: BTreeMap<String, (u32, u32)>,
     ) -> Result<(Variant, MeshBinding), String> {
-        let translated = prepared.translated.as_ref().as_ref().map_err(String::clone)?;
+        let translated = prepared.translated.as_ref().as_ref().map_err(|e| {
+            missing_data::runtime_loop(e, &self.tables[table].runtime_values).unwrap_or_else(|| e.clone())
+        })?;
         let mut values = self.values(source, table, sub, has_palette);
         values.constant_textures = constant_textures;
         values.texture_sizes = texture_sizes;
@@ -462,15 +522,46 @@ impl Shared {
         }
         values.mesh = mesh;
         let binding = TableBinding::new(&self.tables[table], &values);
+        // A value of each triangle that the graph still reads (WOR-1122).
+        let prefix = &self.tables[table].stage_input_prefix;
+        let mut triangle: BTreeSet<String> = prepared.pixel.per_triangle.as_ref().clone();
+        if let Some(alpha) = &prepared.alpha {
+            triangle.extend(alpha.per_triangle.iter().map(|leaf| passes::alpha_leaf(prefix, leaf)));
+        }
+        if let Some(leaf) = per_triangle::reads(&translated.graph, &translated.roots, &binding, &triangle) {
+            return Err(per_triangle::reason(&leaf));
+        }
+        // A value that the engine sets at run time (`Table::runtime_values`).
+        let runtime = &self.tables[table].runtime_values;
+        let runtime_leaves: BTreeSet<String> = runtime.keys().cloned().collect();
+        if let Some(leaf) = per_triangle::reads(&translated.graph, &translated.roots, &binding, &runtime_leaves) {
+            return Err(format!("{}{leaf} ({})", missing_data::RUNTIME_VALUE, runtime[&leaf]));
+        }
         let variant = specialize(&translated.graph, &translated.roots, &binding).map_err(|e| e.to_string())?;
+        // The exporter writes the mesh steps only for a material that the
+        // table's rule names (`Table::mesh_steps`): any other graph that
+        // reads them would read nothing.
+        let steps_written = self.tables[table].mesh_steps.as_ref().is_some_and(|rule| rule.applies(&sub.string_gen_mask));
+        if !steps_written {
+            let reads_step = variant.graph.live(&variant.roots).into_iter().any(|n| match &variant.graph.node(n).op {
+                Op::Leaf(leaf) => starbreaker_shadergraph::bind::parse_mesh_leaf(leaf).is_some_and(|(a, _)| a.is_step()),
+                _ => false,
+            });
+            if reads_step {
+                return Err("not supported: a screen derivative of the mesh in a variant that the table's mesh_steps rule does not name (the exporter writes no mesh steps for it)".to_owned());
+            }
+        }
         // The material has no graph only if its graph still reads an input
         // with no binding.
-        if !failures.is_empty() {
+        if !failures.is_empty() || !triangle.is_empty() {
             for n in variant.graph.live(&variant.roots) {
-                if let Op::Leaf(leaf) = &variant.graph.node(n).op
-                    && let Some(why) = failures.get(leaf)
-                {
-                    return Err(why.clone());
+                if let Op::Leaf(leaf) = &variant.graph.node(n).op {
+                    if let Some(why) = failures.get(leaf) {
+                        return Err(why.clone());
+                    }
+                    if triangle.contains(leaf) {
+                        return Err(per_triangle::reason(leaf));
+                    }
                 }
             }
         }
@@ -499,8 +590,11 @@ impl Shared {
             return (mesh, failures);
         }
         let uniform = |kind: Kind, leaf: &str| binding.value(kind, leaf);
+        // A texture matrix cell that the material moves with time stays a
+        // symbol of the affine UV proof (WOR-1111).
+        let moving = |leaf: &str| binding.moving(leaf).is_some();
         let (entry, domain) = (pixel.vertex_entry.as_deref(), t.domain_entry.as_deref());
-        let again = source.pixel_inputs_with(&t.family, entry, domain, &t.vertex_instance, &pixel.compiled, &uniform);
+        let again = source.pixel_inputs_with(&t.family, entry, domain, &t.vertex_instance, &pixel.compiled, &uniform, &moving);
         let (inputs, sources) = match again {
             Ok(inputs) => {
                 let sources = t.pixel_sources(&inputs);
@@ -521,7 +615,7 @@ impl Shared {
             // (`Table::mesh_sources`).
             let keys = [leaf.clone(), format!("{leaf}*mesh"), format!("{leaf}*uniforms")];
             let unavailable = pixel.assumed.get(leaf).is_some_and(|assumptions| assumptions.iter().any(|a| {
-                t.material_attributes.contains_key(&a.leaf) && binding.value(a.kind, &a.leaf).is_none()
+                t.material_attributes.contains_key(&a.leaf) && binding.value(a.kind, &a.leaf).is_none() && !moving(&a.leaf)
             }));
             let mut found = false;
             for key in &keys {
@@ -551,10 +645,30 @@ impl Shared {
         sub: &SubMaterial,
     ) -> String {
         let Some((_, leaf)) = reason.split_once("input without a value: ") else { return reason };
+        // A reason after the leaf (`Binding::no_value_reason`) already says
+        // why; a leaf name has no ": ".
+        if leaf.contains(": ") {
+            return reason;
+        }
         let values = self.values(source, table, sub, true);
         let Some(layer) = TableBinding::new(&self.tables[table], &values).leaf_layer(leaf.trim()) else { return reason };
         let in_game_data = |path: &str| p4k.entry_case_insensitive(&datacore_path_to_p4k(path)).is_some();
-        let why = values::layer_reason(sub, &layer, &in_game_data);
+        // The parameters that the word reads and that the layer's shader
+        // (with its defaults) does not have.
+        let word = leaf.trim().rsplit('.').next().unwrap_or_default();
+        let sources = values.layers.get(&layer).map(|l| &l.sources);
+        let no_param: BTreeSet<String> = self.tables[table]
+            .layer_words
+            .get(word)
+            .into_iter()
+            .flatten()
+            .flat_map(|f| f.factors.iter().chain(f.zero_when.keys()))
+            .filter_map(|name| name.strip_prefix("param."))
+            .filter(|name| sources.is_some_and(|s| !s.contains_key(&format!("param.{name}"))))
+            .map(str::to_owned)
+            .collect();
+        let no_param: Vec<String> = no_param.into_iter().collect();
+        let why = values::layer_reason(sub, &layer, &in_game_data, &no_param);
         format!("{reason} ({why})")
     }
 
@@ -591,9 +705,8 @@ impl Shared {
             return known.clone();
         }
         let read = || {
-            let dds = source.strip_suffix(".tif").map_or_else(|| source.to_owned(), |base| format!("{base}.dds"));
             let entry = p4k
-                .entry_case_insensitive(&datacore_path_to_p4k(&dds))
+                .entry_case_insensitive(&texture_p4k_path(source))
                 .ok_or_else(|| format!("{source} is not in the game data"))?;
             let bytes = p4k.read(entry).map_err(|e| format!("{source}: {e}"))?;
             let header = DdsFile::headers_only(&bytes).map_err(|e| format!("{source}: {e}"))?;
@@ -607,6 +720,91 @@ impl Shared {
         let info = read();
         self.formats.lock().unwrap().insert(source.to_owned(), info.clone());
         info
+    }
+
+    /// The engine's default texture `file` (from the root of the game data)
+    /// as one constant ([`uniform_texel`]), or why it is not one.
+    fn default_texel(&self, p4k: &MappedP4k, file: &str) -> Result<DefaultTexel, NotOneValue> {
+        if let Some(known) = self.defaults.lock().unwrap().get(file) {
+            return known.clone();
+        }
+        let read = || -> Result<DefaultTexel, NotOneValue> {
+            let refused = |e: String| NotOneValue::Refused(format!("{file}: {e}"));
+            let p4k_path = file.replace('/', "\\");
+            let entry = p4k
+                .entry_case_insensitive(&p4k_path)
+                .ok_or_else(|| refused("the file is not in the game data".to_owned()))?;
+            let bytes = p4k.read(entry).map_err(|e| refused(e.to_string()))?;
+            let dds = DdsFile::from_split(&bytes, &P4kSiblingReader { p4k, base_path: p4k_path.clone() })
+                .map_err(|e| refused(e.to_string()))?;
+            let cube = dds.is_cubemap();
+            // A cube map that is not one value has no 2-D image to bind.
+            let image = |why: String| if cube { NotOneValue::CubeMap } else { NotOneValue::Image(why) };
+            let pf = &dds.header.pixel_format;
+            let uncompressed = { pf.four_cc } == [0; 4] && dds.dxt10_header.is_none();
+            // The channels that the format has; a channel with no mask in an
+            // uncompressed image has no defined read.
+            let (channels, signed) = if uncompressed {
+                let masks = [{ pf.r_bit_mask }, { pf.g_bit_mask }, { pf.b_bit_mask }];
+                if masks.contains(&0) {
+                    return Err(refused("an uncompressed format with no red, green and blue masks".to_owned()));
+                }
+                (4, false)
+            } else {
+                match resolve_format(pf, dds.dxt10_header.as_ref()).map_err(|e| refused(e.to_string()))? {
+                    DxgiFormat::BC4Unorm => (1, false),
+                    DxgiFormat::BC4Snorm => (1, true),
+                    DxgiFormat::BC5Unorm => (2, false),
+                    DxgiFormat::BC5Snorm => (2, true),
+                    DxgiFormat::BC1Unorm | DxgiFormat::BC1UnormSrgb | DxgiFormat::BC3Unorm
+                    | DxgiFormat::BC3UnormSrgb | DxgiFormat::BC7Unorm | DxgiFormat::BC7UnormSrgb => (4, false),
+                    other => return Err(image(format!("the format {other:?} has no constant read"))),
+                }
+            };
+            let rgba = dds.decode_rgba(0).map_err(|e| refused(e.to_string()))?;
+            let channels = uniform_texel(&rgba, channels, dds.is_srgb(), signed).map_err(image)?;
+            Ok(DefaultTexel { file: file.to_owned(), channels, size: dds.dimensions(0) })
+        };
+        let texel = read();
+        self.defaults.lock().unwrap().insert(file.to_owned(), texel.clone());
+        texel
+    }
+
+    /// What the engine binds to the empty slot of each texture of `sub`, by
+    /// shader texture name: the default texture of the engine slot that the
+    /// texture's declaration names (or that its `TexUsage` gives,
+    /// [`declaration_default`]), with the material's flags: its one value, or
+    /// its image when it is not one value. With no shader cache, no texture
+    /// has an engine slot.
+    fn empty_slots<'a>(
+        &'a self,
+        p4k: &'a MappedP4k,
+        source: Option<&select::ShaderSource>,
+        table: usize,
+        sub: &SubMaterial,
+    ) -> impl FnMut(&str) -> EmptySlot + 'a {
+        let slots = source.map(|source| source.texture_slots(&self.tables[table].family, &self.flags(source, table, sub)));
+        move |name: &str| {
+            let Some((slot, usage)) =
+                slots.as_ref().and_then(|d| Some((d.slots.get(name)?, d.usages.get(name).map(String::as_str))))
+            else {
+                return EmptySlot::Unknown("the shader declares no engine slot for it".to_owned());
+            };
+            let Some(default) = declaration_default(slot, usage) else {
+                return EmptySlot::Unknown(format!("the public engine rule has no default for the engine slot ${slot}"));
+            };
+            match self.default_texel(p4k, default.file) {
+                Ok(texel) => EmptySlot::Default(texel),
+                Err(NotOneValue::Image(_)) => EmptySlot::Image(default.file.to_owned()),
+                Err(NotOneValue::CubeMap) => EmptySlot::Unknown(format!(
+                    "the engine default {} of ${slot} is a cube map, and the graph samples 2-D images",
+                    default.file
+                )),
+                Err(NotOneValue::Refused(why)) => {
+                    EmptySlot::Unknown(format!("the engine default of ${slot} does not read: {why}"))
+                }
+            }
+        }
     }
 
     /// Export the engine texture at `path` (from the root of the game data).
@@ -659,6 +857,14 @@ impl Shared {
         record: &serde_json::Value,
         prepared: &Prepared,
     ) -> Result<(IndexEntry, Vec<NewGraph>), String> {
+        // A pass that only marks the stencil buffer has no graph (`stencil`).
+        if let Ok(translated) = prepared.translated.as_ref() {
+            let family = &self.tables[prepared.table].family;
+            let tags = || source.effect_script(family, &self.flags(source, prepared.table, sub));
+            if let Some(reason) = stencil::stencil_only(translated, tags) {
+                return Err(reason);
+            }
+        }
         let (mut graph, assumed, written) = self.graph_record(files, p4k, source, sub, record, prepared)?;
         let mut new: Vec<NewGraph> = written.into_iter().collect();
         let mut no_flat = None;
@@ -698,7 +904,8 @@ impl Shared {
         let Prepared { table, selected, translated, .. } = prepared;
         let (table, blend) = (*table, selected.blend);
         let compiled = &selected.colour;
-        let mut textures = material_textures(&self.tables[table], record, &mut |source| self.format(p4k, source));
+        let mut empty = self.empty_slots(p4k, Some(source), table, sub);
+        let mut textures = material_textures(&self.tables[table], record, &mut |source| self.format(p4k, source), &mut empty);
         // The record is for all objects that use the material file. An object
         // with no palette is the add-on's case: it has no value for the
         // palette inputs and uses its hand-made shader.
@@ -717,15 +924,21 @@ impl Shared {
             screen_emission(&self.tables[table], &variant)?;
         }
         // The textures with no file that the shader reads: the graph has the
-        // assumed value of the binding table for each.
-        let mut assumed: Vec<String> =
-            textures.constants.keys().filter(|image| variant.constant_textures.contains_key(*image)).cloned().collect();
+        // assumed value of the binding table for each. The engine's default
+        // texture of an empty slot is not an assumed value.
+        let mut assumed: Vec<String> = textures
+            .constants
+            .keys()
+            .filter(|image| variant.constant_textures.contains_key(*image) && !textures.defaults.contains_key(*image))
+            .cloned()
+            .collect();
         // The layers that the material does not have and that the graph reads:
         // the graph has the copy of the binding table for each.
         assumed.extend(missing_layers_read(&self.tables[table], &self.values(source, table, sub, true), &variant));
         // The cut of a lit forward pass: the translation made it.
         let made = translated.as_ref().as_ref().ok();
         let (cut, lobes) = (made.and_then(|t| t.lit.clone()), made.and_then(|t| t.hair.clone()));
+        let flags = self.flags(source, table, sub);
         let table = &self.tables[table];
         let (lighting_type, surface, forms) = match (blend, cut, lobes, &table.lit) {
             // The opt-in two-lobe hair prototype: the opacity root is the
@@ -746,8 +959,10 @@ impl Shared {
                 let targets = Targets::from_roots(&variant.roots).map_err(|e| e.to_string())?;
                 // A decal that the game blends onto the surface below writes no
                 // lighting model: it is lit as the surface of lighting model 0.
-                let decal_blend =
-                    table.alpha_blend_flag.as_deref().is_some_and(|flag| source.has_runtime_flag(compiled, flag));
+                // The blend comes from a runtime flag of the object, or from a
+                // generation flag of the material (`decal_flag`).
+                let decal_blend = table.alpha_blend_flag.as_deref().is_some_and(|flag| source.has_runtime_flag(compiled, flag))
+                    || table.decal_flag.as_ref().is_some_and(|flag| flags.contains(flag));
                 let lighting_type = if decal_blend {
                     *table.lighting_models.get("0").ok_or("lighting model 0 has no lighting type")?
                 } else {
@@ -783,10 +998,15 @@ impl Shared {
                 }
             }
         }
+        // The engine textures of the table, and the engine default of an
+        // empty slot that is an image (WOR-1287).
         let engine: Vec<(String, String)> = read
             .iter()
             .filter(|image| !textures.inputs.contains_key(*image))
-            .filter_map(|image| Some((image.clone(), table.engine_textures.get(image)?.clone())))
+            .filter_map(|image| {
+                let path = table.engine_textures.get(image).or_else(|| textures.images.get(image))?;
+                Some((image.clone(), path.clone()))
+            })
             .collect();
         for (image, path) in engine {
             let t = self.engine_texture(files, p4k, &path)?;
@@ -806,6 +1026,9 @@ impl Shared {
         }
         textures.inputs.retain(|image, _| read.contains(image));
         if let Some(image) = read.iter().find(|image| !textures.inputs.contains_key(*image)) {
+            if let Some(why) = table.runtime_textures.get(image) {
+                return Err(format!("texture without a file: {image} {}{why})", missing_data::RUNTIME_TEXTURE));
+            }
             return Err(format!("texture without a file: {image} ({})", no_file_reason(&textures, image)));
         }
         // Each read as plain 2-D reads of the exported image, then the inputs.
@@ -829,15 +1052,21 @@ impl Shared {
                 variant_key: variant_key.clone(),
                 lighting_type,
             };
-            let tidy_graph = tidy(&graph, &surface, &inputs, &meta).map_err(|e| e.to_string())?;
+            // A graph that does not give the shader's numbers because its math
+            // is undefined with the material's values is missing data (WOR-1199).
+            let undefined = |why: String| missing_data::with_undefined_math(&graph, &surface.roots(), why);
+            let tidy_graph = tidy(&graph, &surface, &inputs, &meta).map_err(|e| undefined(e.to_string()))?;
             // No file for a graph that does not give the numbers of the shader.
-            let proof =
-                check(&graph, &surface, &inputs, &tidy_graph, CHECK_TRIALS, CHECK_TOLERANCE).map_err(|e| e.to_string())?;
+            let proof = check(&graph, &surface, &inputs, &tidy_graph, CHECK_TRIALS, CHECK_TOLERANCE)
+                .map_err(|e| undefined(e.to_string()))?;
             if let Some(difference) = proof.mismatches.first() {
-                return Err(format!("the tidy graph is not equal to the scalar graph: {difference}"));
+                return Err(undefined(format!("the tidy graph is not equal to the scalar graph: {difference}")));
             }
             if !proof.equal() {
-                return Err(format!("the tidy graph has only {} valid proof trials of {} ({} set aside)", proof.compared, proof.trials, proof.set_aside));
+                return Err(undefined(format!(
+                    "the tidy graph has only {} valid proof trials of {} ({} set aside)",
+                    proof.compared, proof.trials, proof.set_aside
+                )));
             }
             let stats = GraphStats {
                 class: GraphClass::of(lighting_type),
@@ -880,13 +1109,18 @@ impl Shared {
 
 /// Why the texture `image` has no input: the reason of the slot, or no slot
 /// rule in the binding table.
-fn no_file_reason<'a>(textures: &'a MaterialTextures, image: &str) -> &'a str {
+fn no_file_reason(textures: &MaterialTextures, image: &str) -> String {
     if let Some(reason) = textures.missing.get(image) {
-        reason
+        reason.clone()
     } else if textures.inputs.contains_key(image) {
-        "the texture has an input but no image size"
+        "the texture has an input but no image size".to_owned()
+    } else if textures.constants.contains_key(image) {
+        match textures.no_default.get(image) {
+            Some(why) => format!("the slot is empty, the binding table's assumed value has no image size, and {why}"),
+            None => "the slot is empty, and the binding table's assumed value has no image size".to_owned(),
+        }
     } else {
-        "the binding table has no slot for it"
+        "the binding table has no slot for it".to_owned()
     }
 }
 
@@ -963,24 +1197,18 @@ impl ShaderGraphs {
     /// root on disk, if the export writes to one: its index and its graph
     /// files are used again.
     pub fn open(p4k: &MappedP4k, root: Option<&Path>) -> Result<Self, String> {
-        Self::open_with(p4k, &ShaderGraphOptions::default(), root)
-    }
-
-    /// [`ShaderGraphs::open`] with these options.
-    pub fn open_with(p4k: &MappedP4k, options: &ShaderGraphOptions, root: Option<&Path>) -> Result<Self, String> {
-        let mut graphs = Self::for_export(p4k, options, root, 0)?;
+        let mut graphs = Self::for_export(p4k, root, 0)?;
         let start = std::time::Instant::now();
         graphs.shared.source(p4k)?;
         graphs.open_elapsed += start.elapsed();
         Ok(graphs)
     }
 
-    /// The state for an export with these options and `threads` worker
+    /// The state for an export with `threads` worker
     /// threads (0: all cores). The shader cache is not opened here: an export
     /// whose materials are all in the index does not need it.
     pub(crate) fn for_export(
         p4k: &MappedP4k,
-        options: &ShaderGraphOptions,
         root: Option<&Path>,
         threads: usize,
     ) -> Result<Self, String> {
@@ -989,7 +1217,7 @@ impl ShaderGraphs {
             .and_then(|root| std::fs::read(root.join(GRAPH_DIR).join("index.json")).ok())
             .map(|bytes| Index::parse(&bytes))
             .unwrap_or_default();
-        let tables = export_tables(options)?;
+        let tables = starbreaker_shadergraph::binding::tables()?;
         let archive = archive_identity(p4k)?;
         let contexts = tables
             .iter()
@@ -1005,6 +1233,7 @@ impl ShaderGraphs {
                 root: root.map(Path::to_path_buf),
                 formats: Mutex::default(),
                 engine: Mutex::default(),
+                defaults: Mutex::default(),
                 on_disk: Mutex::default(),
             },
             contexts,
@@ -1059,7 +1288,12 @@ impl ShaderGraphs {
     pub fn material_texture_sizes(&mut self, p4k: &MappedP4k, sub: &SubMaterial) -> BTreeMap<String, (u32, u32)> {
         let Ok(table) = self.shared.table(&sub.shader) else { return BTreeMap::new() };
         let record = slots_record(sub);
-        material_textures(&self.shared.tables[table], &record, &mut |source| self.shared.format(p4k, source)).sizes
+        // Open the shader cache if no call has yet: an empty slot's size is
+        // that of its engine default, which the cache's declarations name.
+        let source = self.shared.source(p4k).ok();
+        let mut empty = self.shared.empty_slots(p4k, source, table, sub);
+        material_textures(&self.shared.tables[table], &record, &mut |source| self.shared.format(p4k, source), &mut empty)
+            .sizes
     }
 
     /// The export's submaterial record of `sub` with no image written (the
@@ -1104,7 +1338,7 @@ impl ShaderGraphs {
         p4k: &MappedP4k,
         sub: &SubMaterial,
     ) -> Result<(serde_json::Value, Vec<(String, Vec<u8>)>, serde_json::Value), String> {
-        let table = self.shared.table(&sub.shader)?;
+        let table = self.shared.table_in_cache(p4k, &sub.shader)?;
         let prepared = self.prepare(table, sub)?;
         let record = survey_record_of(p4k, sub);
         let mut out = OutputFiles::new();
@@ -1189,7 +1423,7 @@ impl ShaderGraphs {
                 steps.push(None);
                 continue;
             }
-            let table = match self.shared.table(&sub.shader) {
+            let table = match self.shared.table_in_cache(p4k, &sub.shader) {
                 Ok(table) => table,
                 Err(reason) => {
                     let entry = IndexEntry::Refused { reason };
@@ -1283,7 +1517,21 @@ impl ShaderGraphs {
                         object.insert(SIDECAR_FIELD.to_owned(), graph.clone());
                     }
                 }
-                IndexEntry::Refused { reason } => self.report.refused(&family, &name, reason, cached),
+                IndexEntry::Refused { reason } if let Some(field) = stencil::record(reason) => {
+                    self.report.stencil_only(&family, &name, cached);
+                    if let Some(object) = record.as_object_mut() {
+                        object.insert(stencil::SIDECAR_FIELD.to_owned(), field);
+                    }
+                }
+                IndexEntry::Refused { reason } => match MissingCause::of(reason) {
+                    Some(cause) => {
+                        self.report.missing_data(&family, &name, cause, cached);
+                        if let Some(object) = record.as_object_mut() {
+                            object.insert(missing_data::SIDECAR_FIELD.to_owned(), cause.record(reason));
+                        }
+                    }
+                    None => self.report.refused(&family, &name, reason, cached),
+                },
             }
             if indexed {
                 self.index.entries.insert(request, entry);

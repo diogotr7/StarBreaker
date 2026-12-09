@@ -243,30 +243,8 @@
     "emissiveTextureMat": {
       "slot": "TexSlot9"
     },
-    "opacityTextureMat": {
-      "slot": "TexSlot12",
-      "absent": {
-        "channels": [
-          1,
-          1,
-          1,
-          1
-        ],
-        "assumed": "assumed: white, the screen is not cut (the shader multiplies the colour and the alpha by the red channel). The hand-made shader has no opacity mask: blender_addon/starbreaker_addon/runtime/importer/builders.py:2207. The slot is not proven: the shader names the texture $Opacity, TexSlot12 is its place in the engine's texture list (after $CustomMap, TexSlot10, and $CustomSecondaryMap), and no material of this family in the game data has a file there."
-      }
-    },
-    "PixelGridMap": {
-      "slot": "TexSlot17",
-      "absent": {
-        "channels": [
-          0.5,
-          0.5,
-          0.5,
-          0.5
-        ],
-        "assumed": "assumed: 0.5, the mean of the pixel grid. The shader multiplies the UI colour by 2 times the grid, so the mean colour does not change, as from a distance. The engine makes the grid at run time (CDirectRTTStage::UpdatePixelGridTexture), and the game data has no file for it. The hand-made shader has no pixel grid by default: builders.py:2242 (pixelate off). The slot is not proven: DisplayScreen materials put their pixel layout image in TexSlot17."
-      }
-    }
+    "opacityTextureMat": {"slot": "TexSlot12"},
+    "PixelGridMap": {"slot": "TexSlot17"}
   },
   "engine_textures": {
     "InterferenceTexture": "Engine/EngineAssets/Textures/interference.dds",
@@ -280,7 +258,7 @@
         0.0,
         1.0
       ],
-      "assumed": "assumed: no fog. The engine renders the fog volume of the scene for each frame (SRV_VolumetricFog), so the game data has no file for it. The shader reads it only with the runtime flag %_RT_FOG, and some materials have a compiled GlassPBR_PS with that flag only. VolFog_Apply (shader include VolumetricFog) makes the inscatter vf.xyz and the outscatter vf.w, so (0, 0, 0, 1) gives 0 and 1: the values of the shader with no fog (GlassPBR_PS: fogFrontInscatter = 0, fogFrontOutscatter = 1). The hand-made glass has no fog either."
+      "assumed": "assumed: no fog. The engine renders the fog volume of the scene for each frame (SRV_VolumetricFog), so the game data has no file for it. The shader reads it only with the runtime flag %_RT_FOG (UIPlane: `#if %_RT_FOG` ... `VolFog_Apply (vf, OUT.Color.rgb)`, or `VolFog_ApplyTransmittance` when additive). VolFog_Apply (shader include VolumetricFog) multiplies the colour by the outscatter vf.w and adds the inscatter vf.xyz, so (0, 0, 0, 1) leaves the colour as it is: the shader with no fog."
     }
   }
 }

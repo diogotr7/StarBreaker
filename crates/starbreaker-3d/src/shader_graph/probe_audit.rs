@@ -103,7 +103,7 @@ fn lit_rows() {
                 let new_key = format!("{key} {values:?}");
                 let new = repeats.entry(new_key).or_insert_with(|| source.pixel_inputs_with(&t.family,
                     selected.vertex_entry.as_deref(),t.domain_entry.as_deref(),&t.vertex_instance,pixel,
-                    &|kind, leaf| binding.value(kind, leaf)));
+                    &|kind, leaf| binding.value(kind, leaf), &|leaf| binding.moving(leaf).is_some()));
                 let mut row = serde_json::json!({"path":path,"index":index,"family":sub.shader,"hash":pixel.hash,"pass":pass});
                 match (old, new) {
                     (Ok((old, _)), Ok(new)) => {

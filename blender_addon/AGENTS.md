@@ -31,7 +31,7 @@ prefer a one-liner or a compact code block over prose.
 - Headless probes: use `--python-exit-code 1` to fail on Python assertions;
   inspect `obj.material_slots` to include object-linked material overrides.
 - Run the stub suite with `PYTHONUTF8=1` on Windows (fixtures are UTF-8).
-- `tests/test_translated_blender.py`, `test_palette_group_blender.py` and `test_wear_input_group.py` run headless Blender when
+- `tests/test_translated_blender.py` and `test_palette_group_blender.py` run headless Blender when
   `BLENDER_BIN` names it (the first also finds `blender` on `PATH`). Clear `__pycache__` after
   an edit made in the same second as a test run: Python keeps the old bytecode.
   `test_translated_glass.py` also runs one (`translated_glass_blender_probe.py`). A snap Blender has
@@ -87,6 +87,11 @@ prefer a one-liner or a compact code block over prose.
 - Returning to the authored paint must restore per-instance palettes and sidecars,
   including after palette-only paint; exterior components can have distinct palettes.
 
+- A driver in a shared node group reads scene values with a `CONTEXT_PROP` variable
+  (`ACTIVE_SCENE`), not a `SINGLE_PROP` bound to one scene (WOR-1301). A headless probe of a
+  node-tree driver needs an object using the material in the scene; read the value through
+  `tree.evaluated_get(depsgraph)`.
+
 - LIVE smoke targets must match shader family and material identity as well as name.
   A HUD name substring can select an RTT UIPlane while a legacy DisplayScreen record has no faces.
 
@@ -112,8 +117,7 @@ blender_addon/
 ├── starbreaker_addon/          # the addon itself (what gets deployed)
 │   ├── __init__.py             # bl_info, register/unregister
 │   ├── manifest.py             # scene.json → dataclass parsers
-│   ├── material_contract.py    # shader family / slot reconstruction
-│   ├── templates.py            # reusable node-group templates
+│   ├── templates.py            # template plan of a submaterial (blend mode, nodraw)
 │   ├── palette.py              # palette / livery record handling
 │   ├── shader_inventory.py     # CLI: shader-family usage summary of an export root
 │   ├── ui.py                   # N-panel + operators
@@ -124,37 +128,38 @@ blender_addon/
 │       ├── node_utils.py       # shared node-graph helpers
 │       ├── palette_utils.py
 │       ├── record_utils.py
-│       ├── skin_utils.py / hair_utils.py   # bpy-free character material params
 │       ├── validators.py
 │       ├── image_encoding.py   # bpy-free: the colour encoding mark of an exported PNG
 │       ├── shader_graph.py     # bpy-free reader/validator of docs/shader-graph-contract.md
 │       └── importer/           # package import pipeline (mixins)
 ├── tests/                      # unittest suite (stubs bpy)
-└── scripts/                    # material-template library tooling
+└── scripts/                    # headless verification scripts
 ```
 
 ### PackageImporter composition (runtime/importer/)
 
 `PackageImporter` is composed from mixins in this order:
 `(PaletteMixin, DecalsMixin, LayersMixin, MaterialsMixin,
-BuildersMixin, SkinMixin, HairMixin, TranslatedMixin, GroupsMixin,
+BuildersMixin, TranslatedMixin, GroupsMixin,
 ProjectedDecalsMixin, OrchestrationMixin)`.
 `TranslatedMixin` (`importer/translated.py`) builds a material from the shader
 graph of its variant (`docs/shader-graph-contract.md`): plan in the bpy-free
 `runtime/shader_graph_plan.py`, shared groups in `importer/graph_emit.py`,
 `SB To Principled <type>` in `importer/to_principled.py`. The scene setting
-`starbreaker_material_source` (`Auto`, `Translated`, `Hand port`) selects it.
+`starbreaker_material_source` (`Auto`, `Translated`) selects it. A material with no
+graph gets `SB_MissingData` (`importer/missing_data.py`); only a family in
+`EXCLUDED_FAMILIES` (sky, water, beams, particles, clouds, Ping, debug/tool shaders)
+still gets the hand-made `_build_principled_material` (`importer/builders.py`).
 The scene setting `starbreaker_translated_parallax` (default on) selects the
 graph of a material with parallax: off uses its `without_parallax` record,
 a smaller graph. A material records its graph (`starbreaker_translated_variant`);
 a material refresh builds it again when the setting selects the other graph.
+The scene setting `starbreaker_season` (0..1, user-set) is the `view` input `season`:
+an Attribute node of type View Layer reads it at render time, so no refresh is needed.
 The engine glow control writes the graph input `Emission Strength` (linear
 glow). The shared glow control writes `Glow + strength` into a hand-port
 group and `400 * (Glow + strength)^2` (linear glow) into a translated one.
 A glow copy of a material follows the build of that material.
-`HairMixin` (`importer/hair.py`) builds `HairPBR` caps and fibres (params,
-incl. CHF dye bound via `applies_to`, in `runtime/hair_utils.py`). Shared node
-math for both builders lives in `importer/node_math.py` (`NodeMath`).
 `ProjectedDecalsMixin` (`importer/projected_decals.py`) runs after an import and each
 material refresh: an Empty (CUBE = the box) per `interiors[].projectors[]` record under
 its container anchor, and, with the scene setting `starbreaker_projected_decals` (default
@@ -164,9 +169,7 @@ receiver material. Composed decals carry named assumptions; their count is the p
 `starbreaker_projector_report`, apart from the translation report. Math, refusals and the
 reference composition: bpy-free `runtime/projected_decal_utils.py` / `_blend.py`
 (rules: `../docs/retirement/projector-composition.md`).
-`SkinMixin` (`importer/skin.py`) builds `HumanSkin_V2`; its parameters
-(incl. CHF overrides from `root_entity.character`) resolve in the bpy-free
-`runtime/skin_utils.py`. Tests that stub mixin modules by name
+Tests that stub mixin modules by name
 (`test_scene_instances.py`) must list every mixin module.
 
 Orchestration owns `create_light`, interior placement, and the
@@ -427,6 +430,5 @@ Records); engine research is in `../docs/star-citizen-lighting-research.md`.
   (both would override or misdecode them).
 
 See `../docs/blender-material-contract-naming-rules.md` for the
-in-repo material contract, `../docs/blender-material-template-authoring.md`
-for node templates, and `../docs/blender-pom-parallax-occlusion.md`
+in-repo material contract and `../docs/blender-pom-parallax-occlusion.md`
 for the POM runbook.

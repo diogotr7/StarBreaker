@@ -393,7 +393,13 @@ impl<'a> Pass<'a> {
                         }
                     }
                 }
-                Op::Deriv(_) => return unsupported("a screen derivative that is not the detail level of a texture read"),
+                Op::Deriv(_) => {
+                    let of = match &g.node(node.args[0]).op {
+                        Op::Leaf(leaf) => format!(" (of {leaf})"),
+                        _ => String::new(),
+                    };
+                    return unsupported(format!("a screen derivative that is not the detail level of a texture read{of}"));
+                }
                 Op::Field { leaf, .. } => return unsupported(format!("a bit field of {leaf} is not a constant and not an input")),
                 other => return unsupported(format!("{other:?} has no node")),
             }

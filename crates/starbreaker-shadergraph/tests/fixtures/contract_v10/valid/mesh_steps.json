@@ -1,0 +1,116 @@
+{
+ "contract_version": 10,
+ "source": {
+  "spirv_hash": "synthetic-0000",
+  "translator_version": "synthetic"
+ },
+ "family": "Synthetic",
+ "variant_key": "mesh_steps",
+ "inputs": [
+  {
+   "name": "Test position_step_x",
+   "class": "mesh_attribute",
+   "type": "vector",
+   "attribute": "position_step_x"
+  },
+  {
+   "name": "Test position_step_y",
+   "class": "mesh_attribute",
+   "type": "vector",
+   "attribute": "position_step_y"
+  },
+  {
+   "name": "Test uv_step_x",
+   "class": "mesh_attribute",
+   "type": "vector",
+   "attribute": "uv_step_x"
+  },
+  {
+   "name": "Test uv_step_y",
+   "class": "mesh_attribute",
+   "type": "vector",
+   "attribute": "uv_step_y"
+  },
+  {
+   "name": "Test uv2_step_x",
+   "class": "mesh_attribute",
+   "type": "vector",
+   "attribute": "uv2_step_x"
+  },
+  {
+   "name": "Test uv2_step_y",
+   "class": "mesh_attribute",
+   "type": "vector",
+   "attribute": "uv2_step_y"
+  }
+ ],
+ "regions": [],
+ "ops": [
+  {
+   "id": "steps",
+   "op": "vadd",
+   "args": [
+    {
+     "input": "Test position_step_x"
+    },
+    {
+     "input": "Test position_step_y"
+    }
+   ]
+  },
+  {
+   "id": "uv",
+   "op": "vadd",
+   "args": [
+    {
+     "input": "Test uv_step_x"
+    },
+    {
+     "input": "Test uv_step_y"
+    }
+   ]
+  },
+  {
+   "id": "uv2",
+   "op": "vadd",
+   "args": [
+    {
+     "input": "Test uv2_step_x"
+    },
+    {
+     "input": "Test uv2_step_y"
+    }
+   ]
+  },
+  {
+   "id": "uvs",
+   "op": "vadd",
+   "args": [
+    {
+     "op": "uv"
+    },
+    {
+     "op": "uv2"
+    }
+   ]
+  },
+  {
+   "id": "all",
+   "op": "vadd",
+   "args": [
+    {
+     "op": "steps"
+    },
+    {
+     "op": "uvs"
+    }
+   ]
+  }
+ ],
+ "outputs": {
+  "lighting_type": "unlit",
+  "emission": {
+   "op": "all"
+  }
+ }
+}

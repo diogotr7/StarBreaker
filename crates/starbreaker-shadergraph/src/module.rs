@@ -398,6 +398,11 @@ impl Module {
         self.member_names.get(&(struct_ty, index)).cloned().unwrap_or_else(|| index.to_string())
     }
 
+    /// True for a texture, a sampler or a texture with its sampler.
+    pub fn is_resource(&self, id: u32) -> Result<bool, Error> {
+        Ok(matches!(self.ty(id)?, Type::Image { .. } | Type::Sampler | Type::SampledImage))
+    }
+
     /// The scalar kind of a 32-bit scalar type, or of a vector's components.
     pub fn scalar_kind(&self, id: u32) -> Result<Kind, Error> {
         match self.ty(id)? {

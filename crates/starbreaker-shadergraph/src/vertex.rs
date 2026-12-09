@@ -26,7 +26,8 @@
 //! What the probe assumes, and does not read from the shader:
 //!
 //! - The names of the vertex streams (`POSITION`, `TANGENT`, `BINORMAL`,
-//!   `TEXCOORD0`, `SECOND_UV`, `COLOR`) and the packing of a tangent frame
+//!   `TEXCOORD0`, `SECOND_UV`, `COLOR`, and the unpacked `NORMAL`, which the
+//!   probe fills with the normal of its tangent frame) and the packing of a tangent frame
 //!   vector are those of the mesh format.
 //! - The object is not moved and the material does not move its UV: a
 //!   uniform that is a matrix row (`...[row].xyzw`) is that row of the
@@ -61,9 +62,9 @@
 //!   probe value is equal to them on all probes. The vector from the point to
 //!   the camera is minus the position.
 //!
-//! Only the vertex shaders of a static mesh are probed: the six streams
+//! Only the vertex shaders of a static mesh are probed: the streams
 //! above with a position, no texture (also no array of textures or
-//! samplers) and no storage buffer. A skinned or
+//! samplers) and no storage buffer ([`buffers`] names those). A skinned or
 //! deformed mesh has more streams, or reads its shape from a texture or a
 //! buffer. A vertex shader with no position draws no mesh (a full-screen
 //! pass).
@@ -79,6 +80,24 @@
 //! this stage. The buffer is indexed by the vertex number, so the translator
 //! reads this vertex's element (`[*]`). Its other members (`packedVelocity`)
 //! are 0, as all uniforms: the vertex does not move.
+//!
+//! When no vertex shader of a static mesh links to a pixel shader, the
+//! caller can probe those that read a stream no mesh file has
+//! ([`Probed::with_absent_streams`], [`classify_with_absent_streams`];
+//! WOR-1239). Such an input is 0 in every component. This is the engine's
+//! rule, not a choice: the renderer binds no buffer to a stream that the
+//! shader declares and the mesh does not have
+//! (`CRenderMesh::BindStreamsToRenderPipeline` in the public CryEngine
+//! source: `FX_SetVStream(i, NULL, 0, 0)`), and the input assembler reads 0
+//! from a stream with no buffer. UIPlane `%ANTI_ALIASED_BORDERS` reads
+//! `AACOORDS`, four distances to the edges (all components are data, so
+//! none is filled with 1); its only cached vertex shaders are rigid-skinned
+//! (`%_RT_SKINNING_RIGID`), which read the bone index `RIGIDSKIN`: 0, so
+//! bone 0, whose rotation and translation (`g_RigidSkinQuat_Cur[0]`, a dual
+//! quaternion) are those of a bone that is not moved, as the object of the
+//! probe ([`RIGID_SKIN_QUATS`]). Only a fallback: a family whose pixel
+//! shader has a static vertex shader is probed as before, so a rigid-skin
+//! or other-format vertex shader never joins its probe.
 
 use std::collections::BTreeMap;
 
@@ -134,6 +153,19 @@ pub enum Component {
     /// A structurally proven affine combination of UV.x/y and UV2.x/y,
     /// followed by an offset. Every uniform in it has a material value.
     UvAffine([f32; 5]),
+    /// An affine combination of UV.x/y and UV2.x/y whose coefficients read
+    /// texture matrix cells that the material moves with time
+    /// ([`AffineCells`]). Only a re-probe that names such cells gives it.
+    UvAffineCells(AffineCells),
+}
+
+/// Affine UV/UV2 coefficients and offset (as [`Component::UvAffine`]) that
+/// are `base` plus, for each matrix cell leaf in `cells`, the cell's value
+/// times its five coefficients.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AffineCells {
+    pub base: [f32; 5],
+    pub cells: BTreeMap<String, [f32; 5]>,
 }
 
 /// The outputs of one vertex shader of a static mesh: link location to the
@@ -162,11 +194,17 @@ pub struct Assumption {
 
 /// The value that the probe gives a uniform (see the module text): a cell
 /// of the diagonal of a matrix and a uniform whose name ends in `Scale` are
-/// 1. The rotation and scale members in [`INSTANCE_ONES`] are 1 too; all
-/// other uniforms are 0.
+/// 1. The rotation and scale members in [`INSTANCE_ONES`] are 1 too, and a
+/// bone of [`RIGID_SKIN_QUATS`] is the identity; all other uniforms are 0.
 fn probe_uniform(kind: Kind, name: &str) -> u32 {
     if kind != Kind::F {
         return 0;
+    }
+    if RIGID_SKIN_QUATS.iter().any(|q| name.contains(*q)) {
+        // The rotation (`[0]`) of each bone (`[*]` or a constant index,
+        // AuxMesh reads bone `[0]`, WOR-1135) is the identity quaternion, the
+        // translation (`[1]`) is 0: a bone that is not moved.
+        return if name.ends_with("][0].w") { 1.0f32.to_bits() } else { 0 };
     }
     let one = match matrix_cell(name) {
         Some((row, column)) => row == column,
@@ -196,9 +234,16 @@ pub(crate) enum Stream {
     Uv2,
     Tangent,
     Bitangent,
+    /// The normal stream of the mesh file (`IVONORMALS`), unpacked: AuxMesh
+    /// `AuxMeshVS` reads it (WOR-1135).
+    Normal,
     /// The tangent frame as a quaternion of four halves in two words (the
     /// compute-skinned vertex, [`SKINNED_BUFFER`]).
     QTangent,
+    /// A stream that no mesh file has ([`MESH_FILE_STREAMS`]): 0 in every
+    /// component. Only with [`Probed::with_absent_streams`] (see the module
+    /// text).
+    Absent,
 }
 
 /// The storage buffer of the compute-skinned vertex, and the names of its
@@ -207,16 +252,13 @@ const SKINNED_BUFFER: (&str, [(&str, Stream); 2]) =
     ("ComputeSkinningInputBuffer", [("pos", Stream::Position), ("packedQTangent", Stream::QTangent)]);
 
 impl Stream {
-    fn of(semantic: &str) -> Option<Self> {
-        Some(match semantic {
-            "POSITION" => Stream::Position,
-            "COLOR" => Stream::Color,
-            "TEXCOORD0" => Stream::Uv,
-            "SECOND_UV" => Stream::Uv2,
-            "TANGENT" => Stream::Tangent,
-            "BINORMAL" => Stream::Bitangent,
-            _ => return None,
-        })
+    /// The stream of a vertex input semantic; with `absent`, a semantic that
+    /// no mesh file has is [`Stream::Absent`].
+    fn of(semantic: &str, absent: bool) -> Option<Self> {
+        match MESH_FILE_STREAMS.iter().find(|(name, _)| *name == semantic) {
+            Some((_, stream)) => *stream,
+            None => absent.then_some(Stream::Absent),
+        }
     }
 }
 
@@ -381,6 +423,13 @@ fn stream_of<'a>(streams: &'a [(String, Stream)], leaf: &str) -> Option<(&'a str
 /// the `w` of the rotation quaternions, and the scale in `posWorld.w`.
 const INSTANCE_ONES: [&str; 3] = ["].quatWorld.w", "].quatWorldPrev.w", "].posWorld.w"];
 
+/// The bone dual quaternions of rigid skinning (`float2x4
+/// g_RigidSkinQuat_Cur[MAX_BONES]` in the shader include `FXConstantDefs`,
+/// read by `RigidSkinPosition` of `ModificatorVT`: row 0 the rotation, row 1
+/// the translation). The probe gives each bone the identity: the object is
+/// not moved (see the module text).
+const RIGID_SKIN_QUATS: [&str; 2] = ["g_RigidSkinQuat_Cur", "g_RigidSkinQuat_Prev"];
+
 /// True for `...[<row>].<component>`, with the row and the component.
 fn matrix_cell(leaf: &str) -> Option<(usize, usize)> {
     let (rest, component) = leaf.rsplit_once('.')?;
@@ -396,10 +445,12 @@ impl Inputs for ProbeInputs<'_> {
                 Stream::Tangent => return pack(p.tangent, p.sign < 0.0),
                 Stream::Bitangent => return pack(p.bitangent, false),
                 Stream::QTangent => return pack_qtangent(p).get(i).copied().unwrap_or(0),
+                Stream::Absent => return 0,
                 Stream::Position => &p.position,
                 Stream::Color => &p.color,
                 Stream::Uv => &p.uv,
                 Stream::Uv2 => &p.uv2,
+                Stream::Normal => &p.normal,
             };
             // A stream with more components than the mesh value: a position
             // with four components has 1 in the fourth.
@@ -509,6 +560,7 @@ fn mesh_value(stream: Stream, i: usize) -> Option<(MeshAttribute, u8)> {
         (Stream::Color, 3) => return Some((ColorAlpha, 0)),
         (Stream::Uv, 0..2) => Uv,
         (Stream::Uv2, 0..2) => Uv2,
+        (Stream::Normal, 0..3) => Normal,
         _ => return None,
     };
     Some((attribute, i as u8))
@@ -518,6 +570,11 @@ fn mesh_value(stream: Stream, i: usize) -> Option<(MeshAttribute, u8)> {
 /// static mesh (see the module text).
 pub fn classify(module: &Module) -> Result<Option<VertexLayout>, Error> {
     Ok(Probed::new(module)?.map(|p| p.layout()))
+}
+
+/// [`classify`] with [`Probed::with_absent_streams`].
+pub fn classify_with_absent_streams(module: &Module) -> Result<Option<VertexLayout>, Error> {
+    Ok(Probed::with_absent_streams(module)?.map(|p| p.layout()))
 }
 
 /// The vertex stage of a static mesh, translated, ready to probe.
@@ -535,7 +592,18 @@ impl Probed {
     /// The vertex shader `module`, or nothing if it is not the shader of a
     /// static mesh (see the module text).
     pub fn new(module: &Module) -> Result<Option<Self>, Error> {
-        let Some(streams) = static_streams(module)? else { return Ok(None) };
+        Self::probe(module, false)
+    }
+
+    /// [`Probed::new`], where a vertex input whose stream no mesh file has
+    /// reads 0 (see the module text): for a pixel shader that no vertex
+    /// shader of a static mesh feeds.
+    pub fn with_absent_streams(module: &Module) -> Result<Option<Self>, Error> {
+        Self::probe(module, true)
+    }
+
+    fn probe(module: &Module, absent: bool) -> Result<Option<Self>, Error> {
+        let Some(streams) = streams_of(module, absent)? else { return Ok(None) };
         let t = translate(module)?;
         Ok(Some(Probed { graph: t.graph, outputs: t.outputs, locations: output_locations(module), streams }))
     }
@@ -558,19 +626,33 @@ impl Probed {
     /// has one for, and the probe's value for the others. The assumptions
     /// ([`VertexLayout::assumed`]) stay those of the probe.
     pub fn layout_with(&self, uniform: UniformValue) -> VertexLayout {
-        layout(&self.graph, &self.outputs, &self.locations, &self.streams, uniform)
+        self.layout_with_cells(uniform, &|_| false)
+    }
+
+    /// [`Probed::layout_with`], where each matrix cell leaf that `cell`
+    /// names stays a symbol of an affine UV proof
+    /// ([`Component::UvAffineCells`]): a cell that the material moves with
+    /// time.
+    pub fn layout_with_cells(&self, uniform: UniformValue, cell: &dyn Fn(&str) -> bool) -> VertexLayout {
+        layout(&self.graph, &self.outputs, &self.locations, &self.streams, uniform, cell)
     }
 }
 
 /// The vertex streams of a vertex shader by variable name, or nothing if it
 /// is not the shader of a static mesh (see the module text).
 pub(crate) fn static_streams(module: &Module) -> Result<Option<Vec<(String, Stream)>>, Error> {
+    streams_of(module, false)
+}
+
+/// [`static_streams`]; with `absent`, a stream that no mesh file has is
+/// [`Stream::Absent`].
+fn streams_of(module: &Module, absent: bool) -> Result<Option<Vec<(String, Stream)>>, Error> {
     let mut streams = Vec::new();
     for (&id, var) in &module.vars {
         let name = module.var_name(id);
         match (var.class, module.location(id)) {
             (StorageClass::Input, Some(_)) => {
-                let Some(stream) = Stream::of(name.rsplit('.').next().unwrap_or(&name)) else { return Ok(None) };
+                let Some(stream) = Stream::of(name.rsplit('.').next().unwrap_or(&name), absent) else { return Ok(None) };
                 streams.push((name, stream));
             }
             (StorageClass::Output, Some(_)) => {}
@@ -613,6 +695,81 @@ fn skinned_streams(module: &Module, name: &str, ty: u32) -> Result<Option<Vec<(S
     Ok((streams.len() == fields.len()).then_some(streams))
 }
 
+/// The variables of a shader that are textures or samplers (also arrays of
+/// them), by name, in order. A vertex shader with one reads a value for each
+/// vertex from a texture, so it is not the shader of a static mesh
+/// ([`static_streams`]).
+pub fn textures(module: &Module) -> Result<Vec<String>, Error> {
+    let mut names = Vec::new();
+    for (&id, var) in &module.vars {
+        if is_texture(module, var.pointee)? {
+            names.push(module.var_name(id));
+        }
+    }
+    names.sort();
+    Ok(names)
+}
+
+/// The storage buffers of a shader other than the compute-skinned vertex
+/// ([`SKINNED_BUFFER`]), by name, sorted. The engine fills them at run time,
+/// so a vertex shader that reads one is not the shader of a static mesh
+/// ([`static_streams`]): Lightning `LightningVS` reads the atmosphere's
+/// out-scattering for each vertex from `ScatteringQueryResults` (WOR-1135).
+pub fn buffers(module: &Module) -> Result<Vec<String>, Error> {
+    let mut names = Vec::new();
+    for (&id, var) in &module.vars {
+        let name = module.var_name(id);
+        if var.class == StorageClass::StorageBuffer && skinned_streams(module, &name, var.pointee)?.is_none() {
+            names.push(name);
+        }
+    }
+    names.sort();
+    Ok(names)
+}
+
+/// The vertex input semantics that a stream of a mesh file gives: the
+/// position and UV (`IVOVERTSUVS`), the colour, the second UV set
+/// (`IVONORMALS2` of 4 bytes), the normal, the tangent frame
+/// (`IVOTANGENTS`, `IVOQTANGENTS`) and the bones (`IVOBONEMAP`,
+/// `IVOBONEMAP32`). The stream census of LIVE (`starbreaker skin
+/// scan-streams`, 351,881 mesh files, WOR-1123) finds no other stream type
+/// in more than one file except `0x9D51C5EE` (2 bytes, 20 files), which
+/// cannot be a vector. Each other semantic has no stream in any mesh file.
+/// With the stream that the probe fills for each; the bones have none here
+/// (a skinned vertex is read through [`SKINNED_BUFFER`]). One list, so that
+/// [`Stream::of`] and [`absent_streams`] cannot drift apart (WOR-1293).
+const MESH_FILE_STREAMS: [(&str, Option<Stream>); 9] = [
+    ("POSITION", Some(Stream::Position)),
+    ("COLOR", Some(Stream::Color)),
+    ("TEXCOORD0", Some(Stream::Uv)),
+    ("SECOND_UV", Some(Stream::Uv2)),
+    ("NORMAL", Some(Stream::Normal)),
+    ("TANGENT", Some(Stream::Tangent)),
+    ("BINORMAL", Some(Stream::Bitangent)),
+    ("BLENDWEIGHT", None),
+    ("BLENDINDICES", None),
+];
+
+/// The vertex inputs of a shader (semantic, the last part of the variable
+/// name) that no mesh file has a stream for ([`MESH_FILE_STREAMS`]), in
+/// order. The engine fills such a stream at run time or not at all, so a
+/// vertex shader that reads one is not the shader of a static mesh
+/// ([`static_streams`]): UIPlane `%ANTI_ALIASED_BORDERS` reads `AACOORDS`
+/// (`ModificatorVT`), the distances to the edges of the plane by which the
+/// pixel shader fades the alpha (WOR-1123).
+pub fn absent_streams(module: &Module) -> Vec<String> {
+    let mut names: Vec<String> = module
+        .vars
+        .iter()
+        .filter(|&(&id, var)| var.class == StorageClass::Input && module.location(id).is_some())
+        .map(|(&id, _)| module.var_name(id).rsplit('.').next().unwrap_or_default().to_owned())
+        .filter(|semantic| !MESH_FILE_STREAMS.iter().any(|(name, _)| name == semantic))
+        .collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
 /// True for a texture, a sampler, or an array of them (bindless).
 fn is_texture(module: &Module, mut ty: u32) -> Result<bool, Error> {
     loop {
@@ -643,6 +800,7 @@ pub(crate) fn layout(
     locations: &BTreeMap<String, u32>,
     streams: &[(String, Stream)],
     uniform: UniformValue,
+    cell: &dyn Fn(&str) -> bool,
 ) -> VertexLayout {
     let located: Vec<(u32, &Vec<NodeId>)> =
         outputs.iter().filter_map(|(name, scalars)| Some((*locations.get(name)?, scalars))).collect();
@@ -710,10 +868,13 @@ pub(crate) fn layout(
             assumed.push(if named.is_some() { assumptions(graph, root, streams) } else { Vec::new() });
             // An exact affine proof takes precedence over tolerant numeric
             // names: a small authored scale must not become identity UV.
-            let affine = affine::uv_affine(graph, root, streams, uniform).filter(|c| {
-                !(c[4] == 0.0 && c[..4].iter().filter(|v| **v == 1.0).count() == 1
-                    && c[..4].iter().all(|v| *v == 0.0 || *v == 1.0))
-            }).map(Component::UvAffine);
+            let affine = affine::uv_affine(graph, root, streams, uniform, cell).and_then(|a| {
+                if !a.cells.is_empty() { return Some(Component::UvAffineCells(a)) }
+                let c = a.base;
+                let identity = c[4] == 0.0 && c[..4].iter().filter(|v| **v == 1.0).count() == 1
+                    && c[..4].iter().all(|v| *v == 0.0 || *v == 1.0);
+                (!identity).then_some(Component::UvAffine(c))
+            });
             components.push(affine.or(named).or(scaled).unwrap_or_else(|| {
                 let mut from: Vec<String> = leaves
                     .iter()
@@ -753,7 +914,7 @@ fn assumptions(graph: &Graph, root: NodeId, streams: &[(String, Stream)]) -> Vec
 }
 
 /// The leaf name of scalar `i` of a pixel input with `count` scalars.
-fn input_leaf(name: &str, count: usize, i: usize) -> String {
+pub fn input_leaf(name: &str, count: usize, i: usize) -> String {
     if count == 1 { name.to_owned() } else { format!("{name}.{}", ["x", "y", "z", "w"][i]) }
 }
 
@@ -894,6 +1055,40 @@ mod tests {
         }
         // Only one probe value is equal to the distances on all probes.
         assert_eq!(name(&lengths, &probes, None), Some(Component::ViewDistance));
+    }
+
+    /// A vertex input whose stream no mesh file has (UIPlane `AACOORDS`, the
+    /// rigid-skin bone `RIGIDSKIN`) reads 0 in every component, as the
+    /// engine's unbound stream, but only in the fallback probe (WOR-1239). A
+    /// normal or skinning stream that a mesh file has is never one.
+    #[test]
+    fn a_stream_that_no_mesh_file_has_reads_zero_only_in_the_fallback() {
+        assert!(Stream::of("AACOORDS", false).is_none());
+        assert!(Stream::of("RIGIDSKIN", false).is_none());
+        assert!(Stream::of("AACOORDS", true) == Some(Stream::Absent));
+        assert!(Stream::of("RIGIDSKIN", true) == Some(Stream::Absent));
+        for semantic in ["BLENDWEIGHT", "BLENDINDICES"] {
+            assert!(Stream::of(semantic, true).is_none(), "{semantic}");
+        }
+        // The normal stream is the mesh normal (WOR-1135), never absent.
+        assert!(Stream::of("NORMAL", true) == Some(Stream::Normal));
+        let probes = probes();
+        let streams = vec![("in.var.AACOORDS".to_owned(), Stream::Absent)];
+        let mut inputs = ProbeInputs { probe: &probes[0], streams: &streams, uniform: &|_, _| None };
+        for c in ["x", "y", "z", "w"] {
+            assert_eq!(inputs.leaf(Kind::F, &format!("in.var.AACOORDS.{c}")), 0.0f32.to_bits(), "{c}");
+        }
+    }
+
+    /// Bone 0 of rigid skinning is not moved: rotation (0, 0, 0, 1),
+    /// translation 0. The matrix-diagonal rule must not make `[0].x` 1.
+    #[test]
+    fn the_rigid_skin_bone_of_the_probe_is_the_identity() {
+        let leaf = |row: usize, c: &str| format!("CB_RigidSkinQuat_Cur.g_RigidSkinQuat_Cur[*][{row}].{c}");
+        for (row, c, want) in [(0, "x", 0.0f32), (0, "y", 0.0), (0, "z", 0.0), (0, "w", 1.0), (1, "x", 0.0), (1, "y", 0.0), (1, "w", 0.0)] {
+            assert_eq!(probe_uniform(Kind::F, &leaf(row, c)), want.to_bits(), "[{row}].{c}");
+        }
+        assert_eq!(probe_uniform(Kind::F, "CB_RigidSkinQuat_Prev.g_RigidSkinQuat_Prev[*][0].w"), 1.0f32.to_bits());
     }
 
     fn unhalf(h: u32) -> f32 {

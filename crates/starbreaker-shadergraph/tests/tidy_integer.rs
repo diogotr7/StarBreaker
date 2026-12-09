@@ -5,7 +5,7 @@ use starbreaker_shadergraph::graph::{Graph, Kind, NodeId, ScalarOp as S};
 use starbreaker_shadergraph::tidy::{Bindings, LeafBinding, Surface, vector::vectorize};
 use starbreaker_shadergraph::tidy::{Meta, tidy, eval::{GraphInputs, Val, evaluate}};
 use starbreaker_shadergraph::graph::{Inputs, TexRead};
-use starbreaker_shadergraph::{Error, GraphInput, InputClass, LightingType, Source, ValueType};
+use starbreaker_shadergraph::{Error, GraphInput, InputClass, LightingType, MeshAttribute, Source, ValueType};
 
 fn bindings() -> Bindings {
     Bindings {
@@ -245,4 +245,120 @@ fn bounds_use_float_rounding_before_integer_conversion() {
     let sum = g.op(S::Add, &[x, one]);
     let integer = g.op(S::F2U, &[sum]);
     accepted(&g, integer);
+}
+
+/// `clamp(int(floor(x)), -4, 3)` written as two compare-and-selects, as a
+/// shader's tile index is: the conversion is unbounded, the index is not.
+fn select_clamped_index(g: &mut Graph) -> (NodeId, NodeId) {
+    let x = g.leaf(Kind::F, "x");
+    let floor = g.op(S::Floor, &[x]);
+    let index = g.op(S::F2S, &[floor]);
+    let (low, high) = (g.int(-4i32 as u32), g.int(3));
+    let below = g.op(S::SLt, &[index, low]);
+    let raised = g.select(below, low, index);
+    let above = g.op(S::SLt, &[high, raised]);
+    let clamped = g.select(above, high, raised);
+    (index, clamped)
+}
+
+#[test]
+fn a_select_clamp_proves_the_index_of_an_unbounded_conversion() {
+    let mut g = Graph::new();
+    let (index, clamped) = select_clamped_index(&mut g);
+    let zero = g.int(0);
+    let positive = g.op(S::SGe, &[index, zero]);
+    // Below 0 the index is mirrored: `4 - |clamped|`, so it is never
+    // negative, which the unsigned conversion needs. The condition tests the
+    // unclamped index, so the bound of each side comes from that test.
+    let negative = g.op(S::SLt, &[clamped, zero]);
+    let flipped = g.op(S::INeg, &[clamped]);
+    let magnitude = g.select(negative, flipped, clamped);
+    let four = g.int(4);
+    let mirrored = g.op(S::ISub, &[four, magnitude]);
+    let chosen = g.select(positive, clamped, mirrored);
+    let unsigned = g.op(S::U2F, &[chosen]);
+    let back = g.op(S::F2U, &[unsigned]);
+    let one = g.int(1);
+    let product = g.op(S::IMul, &[one, back]);
+    let meta = Meta {
+        source: Source { spirv_hash: "synthetic".into(), translator_version: "synthetic".into() },
+        family: "Synthetic".into(), variant_key: "synthetic".into(), lighting_type: LightingType::Standard,
+    };
+    let out = tidy(&g, &Surface { smoothness: Some(product), ..Surface::default() }, &bindings(), &meta)
+        .expect("the clamped index is exact");
+    // No NaN or infinity: Vulkan gives their conversion to an integer no
+    // defined value, so the scalar graph's result is not the shader's.
+    // Finite values past the integer limits still agree (saturation).
+    for x in [-f32::MAX, -3e9, -16_777_217.0, -5.5, -4.0, -3.5, -0.5, 0.0, 0.5, 2.5, 3.0, 3.5, 7.0,
+              16_777_217.0, 3e9, f32::MAX] {
+        let want = g.evaluate(&[product], &mut Sample(x))[0] as i32 as f32;
+        let got = evaluate(&out, &mut Sample(x)).expect("evaluate")[0].1.float().expect("scalar");
+        assert_eq!(got, want, "input {x}");
+    }
+}
+
+#[test]
+fn an_unbounded_conversion_that_reaches_arithmetic_is_still_refused() {
+    // Only the lower side is clamped: the value can still be 2^31 - 1.
+    let mut g = Graph::new();
+    let x = g.leaf(Kind::F, "x");
+    let index = g.op(S::F2S, &[x]);
+    let low = g.int(-4i32 as u32);
+    let below = g.op(S::SLt, &[index, low]);
+    let raised = g.select(below, low, index);
+    let two = g.int(2);
+    let product = g.op(S::IMul, &[raised, two]);
+    refused(&g, product, "integer_range");
+    // The conversion read by arithmetic directly.
+    let mut g = Graph::new();
+    let (index, clamped) = select_clamped_index(&mut g);
+    let sum = g.op(S::IAdd, &[index, clamped]);
+    refused(&g, sum, "integer_range");
+    // A comparison with an operand that is not exact proves nothing.
+    let mut g = Graph::new();
+    let (index, _) = select_clamped_index(&mut g);
+    let y = g.leaf(Kind::F, "x");
+    let other = g.op(S::F2S, &[y]);
+    let less = g.op(S::SLt, &[index, other]);
+    let picked = g.select(less, index, other);
+    refused(&g, picked, "integer_range");
+}
+
+/// One input `c`: the mesh attribute `attribute`, or a parameter.
+fn colour_bindings(attribute: Option<MeshAttribute>) -> Bindings {
+    let vector = attribute != Some(MeshAttribute::ColorAlpha);
+    Bindings {
+        inputs: vec![GraphInput {
+            name: "c".into(),
+            class: if attribute.is_some() { InputClass::MeshAttribute } else { InputClass::Parameter },
+            value_type: Some(if vector { ValueType::Vector } else { ValueType::Float }),
+            encoding: None, attribute, entry: None, part: None,
+        }],
+        leaves: [("c.z".into(), LeafBinding { input: "c".into(), component: vector.then_some(2) })].into(),
+        ..Bindings::default()
+    }
+}
+
+#[test]
+fn the_vertex_colour_is_a_unorm_value() {
+    // `int(min(colour.z * 4 + 0.5, 3))`: a colour channel chooses one of four.
+    let mut g = Graph::new();
+    let c = g.leaf(Kind::F, "c.z");
+    let four = g.float(4.0);
+    let scaled = g.op(S::Mul, &[c, four]);
+    let half = g.float(0.5);
+    let rounded = g.op(S::Add, &[scaled, half]);
+    let three = g.float(3.0);
+    let capped = g.op(S::Min, &[rounded, three]);
+    let index = g.op(S::F2S, &[capped]);
+    let one = g.int(1);
+    let product = g.op(S::IMul, &[one, index]);
+    let surface = Surface { smoothness: Some(product), ..Surface::default() };
+    let colour = colour_bindings(Some(MeshAttribute::Color));
+    assert!(vectorize(&g, &surface, &colour).is_ok(), "the exported vertex colour is u8 per channel");
+    let alpha = colour_bindings(Some(MeshAttribute::ColorAlpha));
+    assert!(vectorize(&g, &surface, &alpha).is_ok(), "the vertex colour alpha too");
+    let uv = colour_bindings(Some(MeshAttribute::Uv));
+    assert!(vectorize(&g, &surface, &uv).is_err(), "a texture coordinate has no bound");
+    assert!(vectorize(&g, &surface, &colour_bindings(None)).is_err(), "a parameter has no bound");
 }

@@ -6,7 +6,9 @@
 //!
 //! - A selection becomes `select(condition, a, b)` at its merge block.
 //! - A loop is unrolled while its back-edge condition folds to a constant. A
-//!   loop that does not end in [`MAX_UNROLL`] iterations is refused.
+//!   loop that does not end in [`MAX_UNROLL`] iterations is refused; the
+//!   refusal names the inputs of a back-edge condition that does not fold
+//!   ([`LOOP_TRIP_INPUTS`]).
 //! - `OpKill` becomes the discard condition.
 //! - Function variables and outputs are memory (`memory.rs`). Each path has
 //!   its own memory, and the memories are joined where the paths meet. An
@@ -30,6 +32,24 @@ use crate::module::{Block, Merge, Module, Type};
 
 /// The largest number of iterations that a loop is unrolled to.
 pub const MAX_UNROLL: usize = 64;
+
+/// The words of the refusal of a loop whose back-edge condition does not fold
+/// to a constant: its trip count depends on the inputs that follow (the leaf
+/// names that the condition reads, sorted, then `)`). A loop whose condition
+/// folds but runs past [`MAX_UNROLL`] has the plain refusal.
+pub const LOOP_TRIP_INPUTS: &str = "loop whose trip count depends on the inputs (";
+
+/// The refusal words of a loop over `leaves` ([`LOOP_TRIP_INPUTS`]).
+pub fn loop_trip_refusal(leaves: &[&str]) -> String {
+    format!("{LOOP_TRIP_INPUTS}{})", leaves.join(", "))
+}
+
+/// The leaves of a [`loop_trip_refusal`] in `reason` (which may have words
+/// before it), in order. `None` for another refusal.
+pub fn loop_trip_leaves(reason: &str) -> Option<Vec<&str>> {
+    let (_, leaves) = reason.split_once(LOOP_TRIP_INPUTS)?;
+    Some(leaves.strip_suffix(')').unwrap_or(leaves).split(", ").collect())
+}
 
 /// Counters of one translation.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -395,6 +415,17 @@ impl<'m> Translator<'m> {
         let cont_stops: Vec<u32> = stops.iter().copied().chain([merge, header.label]).collect();
         for iteration in 0.. {
             if iteration == MAX_UNROLL {
+                if self.g.const_bits(entry.cond).is_none() {
+                    let mut leaves: Vec<&str> = (self.g.live(&[entry.cond]).into_iter())
+                        .filter_map(|n| match &self.g.node(n).op {
+                            Op::Leaf(name) => Some(name.as_str()),
+                            _ => None,
+                        })
+                        .collect();
+                    leaves.sort_unstable();
+                    leaves.dedup();
+                    return Err(Error::Unsupported(loop_trip_refusal(&leaves)));
+                }
                 return Err(Error::Unsupported("loop does not fold to a constant trip count".into()));
             }
             let e = snapshot(&entry.env);

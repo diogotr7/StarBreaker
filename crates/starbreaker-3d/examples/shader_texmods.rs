@@ -34,9 +34,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         *attributes.entry(attr.name.clone()).or_default().entry(attr.value.clone()).or_default() += 1;
                     }
                     let class = match texture_matrix(Some(tex)) {
-                        Some(matrix) if matrix == identity => "identity",
-                        Some(_) => "static_nonidentity",
-                        None => "no_static_value",
+                        Ok(matrix) if matrix == identity => "identity",
+                        Ok(_) => "static_nonidentity",
+                        Err(_) => "no_static_value",
                     };
                     let counts = classified.entry(family.clone()).or_default();
                     counts.entry(class.into()).or_default().insert((path.clone(), index));

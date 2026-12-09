@@ -12,7 +12,7 @@
 //! `contract`) and the reader and validator ([`parse_graph`],
 //! [`parse_graph_value`], [`validate`], [`ContractError`], in `validate`).
 //! The add-on side is `blender_addon/starbreaker_addon/runtime/shader_graph.py`.
-//! Both sides run the fixtures in `tests/fixtures/contract_v9`.
+//! Both sides run the fixtures in `tests/fixtures/contract_v10`.
 //!
 //! The contract is the public face of the crate, so its names are at the
 //! crate root. The translator's types stay in their modules: [`graph::Op`] is
@@ -76,6 +76,7 @@ mod memory;
 pub mod module;
 pub mod reads;
 pub mod tidy;
+pub mod time;
 pub mod translate;
 mod validate;
 pub mod value;

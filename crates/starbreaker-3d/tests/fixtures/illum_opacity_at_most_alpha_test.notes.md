@@ -65,3 +65,15 @@ can expose a texture read. Both contracts run in the full LIVE workspace suite.
 No production shader rule, binding table, cache version, or graph schema
 changes in this correction. The selection-version change for WOR-1008 stays separate; this correction
 does not compete for its version 11.
+
+## Moving UVs read the time (WOR-1111)
+
+The animated `TexSlot1` matrices are now expressions of the game time, as
+`SEfResTexture::UpdateWithModifier` computes them each frame: the graph
+reads them from its `view` input `time` (`docs/shader-graph-contract.md`).
+So 45 of the 49 rows above export, and each of their graphs reads `time`.
+The four jitter rows still refuse: the engine picks a random offset
+(`cry_random`) each period, which no expression of the time gives; the
+refusal names that cause ("moves by a random offset"). The partition is
+now 127/4. Rechecked against LIVE on 8 Dec 2026. The three console layers
+scroll or rotate, so they export and read `time` too.

@@ -13,7 +13,9 @@
 //!   vector to the camera in the tangent frame the vector `view` input
 //!   [`VIEW_TANGENT`], the position on the screen the vector `view`
 //!   input [`SCREEN_POSITION`], and the camera's right direction (a uniform
-//!   with a table rule) the vector `view` input [`CAMERA_RIGHT`].
+//!   with a table rule) the vector `view` input [`CAMERA_RIGHT`]. A
+//!   half-float field of a view word with a table rule is its float `view`
+//!   input ([`FIELD_VIEW_INPUTS`], the season at the camera [`SEASON`]).
 //!   The value of a dither texture is the float `view` input
 //!   [`crate::reads::VIEW_DITHER`]. A leaf [`mesh_leaf`] is a component of a
 //!   mesh attribute that no pixel input carries.
@@ -64,6 +66,12 @@ pub fn attribute_name(attribute: MeshAttribute) -> &'static str {
         MeshAttribute::Color => "color",
         MeshAttribute::ColorAlpha => "color_alpha",
         MeshAttribute::FrontFacing => "front_facing",
+        MeshAttribute::PositionStepX => "position_step_x",
+        MeshAttribute::PositionStepY => "position_step_y",
+        MeshAttribute::UvStepX => "uv_step_x",
+        MeshAttribute::UvStepY => "uv_step_y",
+        MeshAttribute::Uv2StepX => "uv2_step_x",
+        MeshAttribute::Uv2StepY => "uv2_step_y",
     }
 }
 
@@ -78,11 +86,11 @@ pub fn mesh_leaf(attribute: MeshAttribute, component: u8) -> String {
 const MESH_PREFIX: &str = "mesh.";
 
 /// The attribute and the component of a [`mesh_leaf`].
-pub(crate) fn parse_mesh_leaf(name: &str) -> Option<(MeshAttribute, u8)> {
+pub fn parse_mesh_leaf(name: &str) -> Option<(MeshAttribute, u8)> {
     let (attribute, c) = name.strip_prefix(MESH_PREFIX)?.rsplit_once('.')?;
     let component = crate::module::COMPONENTS[..3].iter().position(|x| c.len() == 1 && c.starts_with(*x))? as u8;
     use MeshAttribute::*;
-    [Uv, Uv2, Tangent, Bitangent, Normal, Position, Color]
+    [Uv, Uv2, Tangent, Bitangent, Normal, Position, Color, PositionStepX, PositionStepY, UvStepX, UvStepY, Uv2StepX, Uv2StepY]
         .into_iter()
         .find(|a| attribute_name(*a) == attribute)
         .map(|a| (a, component))
@@ -105,6 +113,14 @@ pub const VIEW_TANGENT: &str = "view_tangent";
 /// The `view` input of the camera's right direction in the world, length 1
 /// (a vector), in the frame of the mesh attribute `position`.
 pub const CAMERA_RIGHT: &str = "camera_right";
+/// The `view` input of the season at the camera (a float, 0 to 1): the
+/// engine's `GetSeasonAtCamera()`, the low 16 bits of `g_PlanetData.y`, which
+/// it sets for each frame from the state of the planet (WOR-1269).
+pub const SEASON: &str = "season";
+/// The `view` inputs that a table's `view_fields` rule can name.
+pub const FIELD_VIEW_INPUTS: &[&str] = &[SEASON];
+
+pub use crate::time::TIME;
 
 const COMPONENTS: [&str; 3] = ["x", "y", "z"];
 
@@ -184,6 +200,8 @@ impl Binder<'_> {
             Some(MeshSource::CameraRight(axis)) => {
                 return self.value(blank(CAMERA_RIGHT, InputClass::View), Some(*axis));
             }
+            None if name == TIME => return self.value(blank(TIME, InputClass::View), None),
+            None if FIELD_VIEW_INPUTS.contains(&name) => return self.value(blank(name, InputClass::View), None),
             None if name == front_facing => Some((MeshAttribute::FrontFacing, 0)),
             None if name == crate::reads::VIEW_DITHER => return self.value(blank(name, InputClass::View), None),
             None => parse_mesh_leaf(name),

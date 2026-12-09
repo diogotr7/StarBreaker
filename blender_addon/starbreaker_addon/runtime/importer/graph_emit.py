@@ -12,8 +12,13 @@ conventions and Blender's: the mesh attributes, the distance from the camera
 (``view_depth``), the vector to the camera in the tangent frame (``view_tangent``),
 the place in the image (``screen_position``: the Window coordinate with the V
 flip, times the depth), the random number of a pixel (``view_dither``), the
-camera's right direction (``camera_right``: camera X to world), the V
-flip of a texture coordinate, and the decode of a ``signed`` texture.
+camera's right direction (``camera_right``: camera X to world), the game
+time (``time``: a Value node driven by the scene frame), the season
+(``season``: the scene setting, read by an Attribute node of type View Layer),
+the mesh steps (``position_step_*`` in world axes, ``uv_step_*`` and
+``uv2_step_*`` as stored, and each ``*_step_y`` negated where the pair does not
+turn as the screen does), the V flip of a texture coordinate, and the decode of
+a ``signed`` texture.
 """
 
 from __future__ import annotations
@@ -23,7 +28,8 @@ from typing import Any, Callable
 import bpy
 
 from ..shader_graph import FLOAT, VECTOR, GraphInput, Op, Ref, Region, ShaderGraph
-from ..shader_graph_plan import CAMERA_RIGHT, SCREEN_POSITION, UV_ATTRIBUTES, VIEW_DEPTH, VIEW_DISTANCE, VIEW_DITHER, VIEW_TANGENT, GraphPlan, Stage
+from ..constants import SCENE_SEASON_PROP
+from ..shader_graph_plan import CAMERA_RIGHT, SCREEN_POSITION, UV_ATTRIBUTES, VIEW_DEPTH, VIEW_DISTANCE, VIEW_DITHER, VIEW_SEASON, VIEW_TANGENT, VIEW_TIME, GraphPlan, Stage
 from .graph_layout import arrange
 
 #: A change to the nodes that this module makes for the same graph gets a new
@@ -36,10 +42,21 @@ SOCKET_TYPES = {FLOAT: "NodeSocketFloat", VECTOR: "NodeSocketVector"}
 #: The exporter writes the mesh colour and the UV layers with these names.
 COLOR_ATTRIBUTE = "Color"
 UV_LAYERS = {"uv": "UVMap", "uv2": "UVMap.001"}
+#: Mesh step input -> the point attribute that the exporter writes for it
+#: (``docs/decomposed-export-contract.md``, "Mesh steps").
+STEP_ATTRIBUTES = {
+    "position_step_x": "starbreaker_step_x", "position_step_y": "starbreaker_step_y",
+    "uv_step_x": "starbreaker_uv_step_x", "uv_step_y": "starbreaker_uv_step_y",
+    "uv2_step_x": "starbreaker_uv2_step_x", "uv2_step_y": "starbreaker_uv2_step_y",
+}
 #: Game coordinate (V down) <-> Blender coordinate (V up): ``v * scale + offset``.
 V_FLIP_SCALE, V_FLIP_OFFSET = (1.0, -1.0, 1.0), (0.0, 1.0, 0.0)
 #: Window (0..1 from the bottom) -> the game's screen position (from the top, z = 0).
 SCREEN_FLIP_SCALE, SCREEN_FLIP_OFFSET = (1.0, -1.0, 0.0), (0.0, 1.0, 0.0)
+#: The driver of the ``time`` input: seconds from the scene's first frame. ``frame``
+#: is the driver's own current frame (with subframes); the rest are scene properties.
+TIME_EXPRESSION = "(frame - start) * base / fps"
+TIME_VARIABLES = (("start", "frame_start"), ("fps", "render.fps"), ("base", "render.fps_base"))
 
 _MATH = {
     "add": "ADD", "sub": "SUBTRACT", "mul": "MULTIPLY", "div": "DIVIDE", "min": "MINIMUM", "max": "MAXIMUM",
@@ -112,6 +129,7 @@ def ensure_graph_groups(plan: GraphPlan, load_image: ImageLoader) -> list[Any]:
             for in_out, socket_name, socket_type in interface:
                 tree.interface.new_socket(name=socket_name, in_out=in_out, socket_type=socket_type)
             _INTERFACE_SOURCES[interface] = tree.name
+        _remove_drivers(tree)  # of a copy or an older build: their nodes are gone
         body = _Body(tree, inputs, region_trees, load_image)
         fill(body)
         for socket in body.group_input.outputs:  # show only the sockets in use
@@ -326,6 +344,15 @@ class _Body:
                 noise = self.once("dither", "ShaderNodeTexWhiteNoise", noise_dimensions="3D")
                 self.link(self.once("geometry", "ShaderNodeNewGeometry").outputs["Position"], noise.inputs["Vector"])
             return self.shared["dither"].outputs["Value"]
+        if source.input_class == "view" and source.name == VIEW_TIME:
+            if "time" not in self.shared:
+                _drive_time(self.once("time", "ShaderNodeValue").outputs[0])
+                self.shared["time"].label = "Time"
+            return self.shared["time"].outputs[0]
+        if source.input_class == "view" and source.name == VIEW_SEASON:
+            # View Layer: the property of the view layer, then of the scene, of that name.
+            # It is read at render time, so a change to the setting needs no new build.
+            return self.once("season", "ShaderNodeAttribute", attribute_type="VIEW_LAYER", attribute_name=SCENE_SEASON_PROP).outputs["Fac"]
         if source.attribute is None:
             raise KeyError(f"input {source.name!r} has no source in a node group")
         return self.mesh_attribute(source.attribute)
@@ -434,6 +461,57 @@ class _Body:
         geometry = self.once("geometry", "ShaderNodeNewGeometry")
         return self.math("SUBTRACT", 1.0, geometry.outputs["Backfacing"], label="Front Facing")
 
+    # The mesh steps stand for the screen derivatives (ddx, ddy). The exporter writes a
+    # pair with N . (a x b) = -1 in the mesh's axes; the screen's pair has a x b pointing
+    # away from the camera. A mirrored object or a back face turns the stored pair the
+    # other way: there the three y steps are negated together.
+
+    def _stored_step(self, attribute: str) -> Any:
+        node = self.node("ShaderNodeAttribute", attribute, attribute_type="GEOMETRY", attribute_name=STEP_ATTRIBUTES[attribute])
+        return node.outputs["Vector"]
+
+    def _world_step(self, attribute: str) -> Any:
+        key = f"world {attribute}"
+        if key not in self.shared:
+            node = self.node("ShaderNodeVectorTransform", f"{attribute}, world", vector_type="VECTOR", convert_from="OBJECT", convert_to="WORLD")
+            self.link(self._stored_step(attribute), node.inputs["Vector"])
+            self.shared[key] = node.outputs["Vector"]
+        return self.shared[key]
+
+    def _step_turn(self, vector: Any, label: str) -> Any:
+        if "step sign" not in self.shared:
+            geometry = self.once("geometry", "ShaderNodeNewGeometry")
+            cross = self.node("ShaderNodeVectorMath", "Step Pair Turn", operation="CROSS_PRODUCT")
+            self.link(self._world_step("position_step_x"), cross.inputs[0])
+            self.link(self._world_step("position_step_y"), cross.inputs[1])
+            dot = self.node("ShaderNodeVectorMath", operation="DOT_PRODUCT")
+            self.link(cross.outputs[0], dot.inputs[0])
+            self.link(geometry.outputs["Incoming"], dot.inputs[1])
+            # 1, or -1 where a x b points to the camera.
+            self.shared["step sign"] = self.math("MULTIPLY_ADD", self.math("GREATER_THAN", dot.outputs[1], 0.0), -2.0, 1.0, label="Step Sign")
+        node = self.node("ShaderNodeVectorMath", label, operation="SCALE")
+        self.link(vector, node.inputs[0])
+        self.link(self.shared["step sign"], node.inputs[3])
+        return node.outputs[0]
+
+    def _attribute_position_step_x(self) -> Any:
+        return self._world_step("position_step_x")
+
+    def _attribute_position_step_y(self) -> Any:
+        return self._step_turn(self._world_step("position_step_y"), "Position Step Y")
+
+    def _attribute_uv_step_x(self) -> Any:
+        return self._stored_step("uv_step_x")
+
+    def _attribute_uv_step_y(self) -> Any:
+        return self._step_turn(self._stored_step("uv_step_y"), "UV Step Y")
+
+    def _attribute_uv2_step_x(self) -> Any:
+        return self._stored_step("uv2_step_x")
+
+    def _attribute_uv2_step_y(self) -> Any:
+        return self._step_turn(self._stored_step("uv2_step_y"), "UV2 Step Y")
+
 
 #: Interface key -> name of a group with that interface. A new group with the same
 #: sockets is a copy of that group with no nodes. In Blender each ``new_socket`` call
@@ -465,3 +543,25 @@ def _interface(tree: Any, in_out: str) -> list[Any]:
         for item in tree.interface.items_tree
         if getattr(item, "item_type", "SOCKET") == "SOCKET" and item.in_out == in_out
     ]
+
+
+def _drive_time(socket: Any) -> None:
+    """A driver on the value of ``socket``: the game time of the current scene frame.
+
+    The variables read the active scene (a Context Property), not the scene the group was
+    built in: a cached group reused in another scene takes that scene's time."""
+    driver = socket.driver_add("default_value").driver
+    driver.type = "SCRIPTED"
+    for name, path in TIME_VARIABLES:
+        variable = driver.variables.new()
+        variable.name, variable.type = name, "CONTEXT_PROP"
+        target = variable.targets[0]
+        target.context_property, target.data_path = "ACTIVE_SCENE", path
+    driver.expression = TIME_EXPRESSION
+
+
+def _remove_drivers(tree: Any) -> None:
+    animation = getattr(tree, "animation_data", None)
+    if animation is not None:
+        for fcurve in list(animation.drivers):
+            animation.drivers.remove(fcurve)

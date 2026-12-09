@@ -211,11 +211,15 @@ def projector_report(rows: Sequence[dict[str, Any]], enabled: bool) -> dict[str,
     compatibility rule, so it counts under ``compatibility_rule``, never under ``proved``."""
     assumed: dict[str, int] = {}
     refusals: dict[str, int] = {}
+    channel_refusals: dict[str, int] = {}
     for row in rows:
         for tag in row["assumptions"] if row["composed"] else ():
             assumed[tag] = assumed.get(tag, 0) + 1
         for reason in row["refusals"]:
             refusals[reason] = refusals.get(reason, 0) + 1
+        # A composed decal with a target refused (weight 0) while the rest composes.
+        for reason in row["channel_refusals"] if row["composed"] else ():
+            channel_refusals[reason] = channel_refusals.get(reason, 0) + 1
     return {
         "enabled": enabled,
         "projectors": len(rows),
@@ -224,6 +228,8 @@ def projector_report(rows: Sequence[dict[str, Any]], enabled: bool) -> dict[str,
         "assumed": assumed,
         "refused": sum(1 for row in rows if row["refusals"]),
         "refusals": refusals,
+        "channel_refused": sum(1 for row in rows if row["composed"] and row["channel_refusals"]),
+        "channel_refusals": channel_refusals,
     }
 
 

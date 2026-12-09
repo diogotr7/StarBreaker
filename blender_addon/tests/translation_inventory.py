@@ -16,9 +16,10 @@ exporter refuses a graph whose texture file is not in the p4k.
 
 Each material gets one result:
 
-- ``nodraw``: the plan is ``nodraw``; no builder runs.
+- ``nodraw``: the plan is ``nodraw``; no builder runs. This includes a material
+  that the exporter refuses as stencil only (``stencil_only`` in the sidecar).
 - ``graph``: built from the graph with a palette that has every part.
-- ``hand port``: a hand-made builder runs. The cause is the exporter's reason,
+- ``hand port``: no graph; the builder column names what is built in its place. The cause is the exporter's reason,
   or the add-on's reason with the prefix ``add-on: ``.
 
 A material is a planet case when the planet input is in its own flags or its
@@ -47,8 +48,12 @@ fake_nodes.install()
 from starbreaker_addon.manifest import SubmaterialRecord  # noqa: E402
 from starbreaker_addon.runtime import shader_graph_plan as planning  # noqa: E402
 from starbreaker_addon.runtime.importer import translated  # noqa: E402
-from starbreaker_addon.runtime.hair_utils import is_hair_cap, is_hair_fibre  # noqa: E402
-from starbreaker_addon.templates import template_plan_for_submaterial  # noqa: E402
+from starbreaker_addon.runtime.importer.missing_data import is_excluded_family  # noqa: E402
+from starbreaker_addon.templates import STENCIL_ONLY_FIELD, template_plan_for_submaterial  # noqa: E402
+
+#: The start of the exporter's reason for a stencil-only material
+#: (``crates/starbreaker-3d/src/shader_graph/stencil.rs``).
+STENCIL_ONLY_REASON = "stencil only: "
 
 #: Flags whose shader reads planet data that an export does not have
 #: (docs/shader-graph-contract.md, "Causes left after the final audit").
@@ -76,22 +81,11 @@ class _Importer(translated.TranslatedMixin):
 
 
 def builder(sub: SubmaterialRecord, template_key: str) -> str:
-    """The hand-made builder that ``_build_managed_material`` (importer/builders.py) calls.
-
-    The last branch is the contract group, glass, effect or Principled builder: which
-    one needs Blender (``_group_contract_for_submaterial``), so it is named by template."""
-    family = sub.shader_family
-    if family in ("HardSurface", "Illum", "HumanSkin_V2"):
-        return family
-    if is_hair_cap(sub):
-        return "hair cap"
-    if is_hair_fibre(sub):
-        return "hair fibre"
-    if template_key == "screen_hud":
-        return "screen"
-    if family == "GlassPBR":
-        return "contract group or glass"
-    return f"contract group or {'effect' if template_key == 'effects' else 'principled'} ({template_key})"
+    """What ``_build_managed_material`` (importer/material_build.py) builds in place of the graph:
+    the principled builder for an excluded family, else the shared missing-data group."""
+    if is_excluded_family(sub.shader_family):
+        return f"principled ({template_key})"
+    return "missing data (refused)"
 
 
 def planet_case(row: dict) -> str | None:
@@ -136,7 +130,11 @@ def main() -> None:
                 if row.get("unreadable"):
                     counts["unreadable material file"] += 1
                     continue
-                sub = SubmaterialRecord.from_value(row["record"])
+                record = row["record"]
+                if row.get("refused", "").startswith(STENCIL_ONLY_REASON):
+                    # The sidecar has `stencil_only` in place of a graph (WOR-1272).
+                    record = {**record, STENCIL_ONLY_FIELD: {"reason": row["refused"]}}
+                sub = SubmaterialRecord.from_value(record)
                 planet = planet_case(row)
                 scope = "planet" if planet else "non-planet"
                 template_key = template_plan_for_submaterial(sub).template_key

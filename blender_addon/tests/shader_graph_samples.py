@@ -15,7 +15,7 @@ UV = {"name": "UV", "class": "mesh_attribute", "type": "vector", "attribute": "u
 
 def document(key: str, inputs: list, ops: list, outputs: dict, regions: list | None = None) -> dict[str, Any]:
     return {
-        "contract_version": 9,
+        "contract_version": 10,
         "source": {"spirv_hash": "synthetic-0000", "translator_version": "synthetic"},
         "family": "Synthetic",
         "variant_key": key,
@@ -156,6 +156,17 @@ def unlit(outputs: dict[str, Any] | None = None) -> dict[str, Any]:
     return doc
 
 
+def season() -> dict[str, Any]:
+    """The season at the camera (the ``view`` input ``season``) picks an albedo column."""
+    inputs = [{"name": "season", "class": "view", "type": "float"}]
+    ops = [
+        {"id": "shifted", "op": "add", "args": [{"input": "season"}, 0.25]},
+        {"id": "column", "op": "fract", "args": [{"op": "shifted"}]},
+        {"id": "colour", "op": "combine", "args": [{"op": "column"}, 0.5, 0.0]},
+    ]
+    return document("season", inputs, ops, {"albedo": {"op": "colour"}})
+
+
 def view_dither() -> dict[str, Any]:
     """The random number of each pixel (the ``view`` input ``view_dither``), in a region and at the top level."""
     region = {
@@ -170,6 +181,22 @@ def view_dither() -> dict[str, Any]:
     ]
     inputs = [parameter("Cut"), {"name": "view_dither", "class": "view", "type": "float"}]
     return document("view-dither", inputs, ops, {"smoothness": {"op": "cut", "output": "Keep"}, "alpha": {"op": "noise"}}, [region])
+
+
+def view_time() -> dict[str, Any]:
+    """The game time (the ``view`` input ``time``), in a region and at the top level: a TexMod scroll."""
+    region = {
+        "name": "Scroll",
+        "inputs": [{"name": "Speed", "type": "float"}],
+        "ops": [{"id": "offset", "op": "mul", "args": [{"socket": "Speed"}, {"input": "time"}]}],
+        "outputs": [{"name": "Offset", "type": "float", "value": {"op": "offset"}}],
+    }
+    ops = [
+        {"id": "scroll", "op": "call", "args": [{"input": "Speed"}], "region": "Scroll"},
+        {"id": "wave", "op": "fract", "args": [{"input": "time"}]},
+    ]
+    inputs = [parameter("Speed"), {"name": "time", "class": "view", "type": "float"}]
+    return document("view-time", inputs, ops, {"smoothness": {"op": "scroll", "output": "Offset"}, "alpha": {"op": "wave"}}, [region])
 
 
 def parallax(steps: int = 3) -> dict[str, Any]:

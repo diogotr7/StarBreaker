@@ -55,3 +55,34 @@ fn texture_rules_of_a_flag_are_read() {
         .collect();
     assert_eq!(rules, [("NORMAL_MAP", "Normal", true), ("NORMAL_MAP", "Normal", false), ("POM", "TexSlot3", false)]);
 }
+
+/// The game's `.ext` files do not space their lines alike: Illum has
+/// `Name =  %OCEAN_SWAY` (two spaces; also Organic and Vegetation), and the
+/// template file ends a line with a `//` comment. Each such property has its
+/// bit (WOR-1194: `%OCEAN_SWAY` had none, so no Illum shader matched).
+#[test]
+fn properties_with_other_spacing_or_a_comment_are_read() {
+    let text = "Property\n{\n  Name =  %OCEAN_SWAY\r\n  Mask = 0x8\r\n}\n\
+                Property\n{\n\tName\t=\t%PAINT_MASK\n\tMask\t= 0x80\n}\n\
+                Property\n{\n  Name = %OPTION_A\t\t// name used in shader code\n  Mask = 0x1\t\t// a power of 2\n}\n";
+    let m = GenMasks::from_ext_files([("Shaders/Fam.ext", text)]);
+    let fam = m.family("Fam").unwrap();
+    assert_eq!(fam.bit("OCEAN_SWAY"), Some(0x8));
+    assert_eq!(fam.bit("PAINT_MASK"), Some(0x80));
+    assert_eq!(fam.bit("OPTION_A"), Some(0x1));
+}
+
+/// A property whose `Name` has no `%` is not a generation flag: it has no
+/// bit, and it does not lend its `Mask` to a flag named before it in the same
+/// property (WOR-1194 review). Synthetic names.
+#[test]
+fn a_name_without_a_percent_sign_has_no_bit() {
+    let text = "Property\n{\n  Name = PLAIN\n  Mask = 0x2\n}\n\
+                Property\n{\n  Name = %FIRST\n  Name = PLAIN\n  Mask = 0x4\n}\n\
+                Property\n{\n  Name = %KEPT\n  Mask = 0x1\n}\n";
+    let m = GenMasks::from_ext_files([("Shaders/Fam.ext", text)]);
+    let fam = m.family("Fam").unwrap();
+    assert_eq!(fam.bit("PLAIN"), None);
+    assert_eq!(fam.bit("FIRST"), None);
+    assert_eq!(fam.bit("KEPT"), Some(0x1));
+}

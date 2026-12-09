@@ -70,7 +70,6 @@ SCENE_WEAR_STRENGTH_PROP = "starbreaker_wear_strength"
 SCENE_ENGINE_GLOW_PROP = "starbreaker_engine_glow_strength"
 SCENE_SHARED_GLOW_PROP = "starbreaker_shared_glow_strength"
 SURFACE_SHADER_MODE_PRINCIPLED = "principled_first"
-SURFACE_SHADER_MODE_GLASS = "glass_bsdf"
 DECAL_OFFSET_MODIFIER_NAME = "StarBreaker Decal Offset"
 # Ship-facing decal Displace defaults. These mirror the values the Rust .blend
 # writer bakes per instance (exterior hull 0.005, interior/loadout 0.001 — see
@@ -84,10 +83,6 @@ DECAL_OFFSET_INTERNAL_DEFAULT = 0.001
 DECAL_OFFSET_TEMPLATE_CAP = 0.0005
 
 POM_DETAIL_DEFAULT = "MEDIUM"
-# Neutral roughness applied to control-only MeshDecal POM relief overlays (POM
-# height/normal with no authored decal colour or gloss). Aesthetic neutral knob,
-# not a value derived from game data.
-CONTROL_ONLY_POM_DEFAULT_ROUGHNESS = 0.55
 # Parallax-occlusion calibration. The bundled POM_Vector (original StarFab
 # pipeline) is driven from game data: Scale (parallax depth) from the authored
 # CryEngine PomDisplacement times POM_SCALE_MULTIPLIER, clamped into the
@@ -142,6 +137,11 @@ SCENE_MATERIAL_SOURCE_PROP = "starbreaker_material_source"
 # material that has parallax (a smaller graph, faster to render).
 SCENE_TRANSLATED_PARALLAX_PROP = "starbreaker_translated_parallax"
 SCENE_TRANSLATED_PARALLAX_DEFAULT = True
+# For translated materials: the season at the camera, 0 to 1 (one year), the
+# ``view`` input ``season`` (the engine's ``GetSeasonAtCamera()``, set each frame
+# from the planet; WOR-1269). No game data has it: the user sets it. An
+# Attribute node of type View Layer reads it, so a change shows with no refresh.
+SCENE_SEASON_PROP = "starbreaker_season"
 # Authored projected decals (WOR-1065, ``importer/projected_decals.py``): when on, a
 # material refresh composes each projector into the translated materials of its
 # receivers. On by default under the owner's compatibility rule (WOR-1078 Option A:
@@ -163,22 +163,22 @@ PROP_PROJECTOR_RECEIVERS = "starbreaker_projector_receivers"  # JSON: composed o
 PROP_PROJECTOR_RECEIVER_NOTES = "starbreaker_projector_receiver_notes"  # JSON: receivers left alone
 MATERIAL_SOURCE_AUTO = "AUTO"
 MATERIAL_SOURCE_TRANSLATED = "TRANSLATED"
-MATERIAL_SOURCE_HAND_PORT = "HAND_PORT"
 MATERIAL_SOURCE_DEFAULT = MATERIAL_SOURCE_AUTO
 MATERIAL_SOURCE_ITEMS = (
     (MATERIAL_SOURCE_AUTO, "Auto", "The add-on selects for each shader family. Today: the same as Translated"),
-    (MATERIAL_SOURCE_TRANSLATED, "Translated", "Translated shader for each material that has one. The hand-made shader builds the others, and the report gives the reason"),
-    (MATERIAL_SOURCE_HAND_PORT, "Hand port", "Hand-made shader for all materials"),
+    (MATERIAL_SOURCE_TRANSLATED, "Translated", "Translated shader for each material that has one. The others get the missing-data group (an excluded family: the principled shader), and the report gives the reason"),
 )
-# On a material: "translated" or "hand_port" (how it was built).
+# On a material: "translated", "hand_port" or "missing_data" (how it was built;
+# "missing_data": the shared group SB_MissingData, importer/missing_data.py).
 PROP_MATERIAL_SOURCE = "starbreaker_material_source"
 MATERIAL_BUILT_TRANSLATED = "translated"
 MATERIAL_BUILT_HAND_PORT = "hand_port"
+MATERIAL_BUILT_MISSING_DATA = "missing_data"
 # On a translated material: the variant key of the graph that built it.
 PROP_TRANSLATED_VARIANT = "starbreaker_translated_variant"
 PROP_TRANSLATED_WEAR = "starbreaker_translated_wear"
 # On a translated material whose graph is not a compiled translation: what it is
-# (``PROTOTYPE_LIGHTING_TYPES`` in ``shader_graph_plan.py``). Absent on a compiled translation.
+# (``COMPAT_LIGHTING_TYPES`` in ``shader_graph_plan.py``). Absent on a compiled translation.
 PROP_TRANSLATED_CLASS = "starbreaker_translated_class"
 # On an image: it belongs to the translated shaders, which read the stored values
 # (alpha mode ``CHANNEL_PACKED``). The hand-made builders never use such an image.
@@ -252,8 +252,3 @@ SKIN_SUBSURFACE_SCALE = 0.004  # metres (packages are metre-scale)
 # HumanSkin_V2 transmittance = TexSlot12.r * TranslucencyMultiplier * 0.25;
 # widens the subsurface distance in thin regions (ears, nostrils).
 SKIN_TRANSMITTANCE_SCALE_GAIN = 4.0
-
-# HairPBR -> Principled BSDF. HairPBR diffuse is a wrapped term
-# lerp((N.L + 1)/4, KajiyaKay, k) * hairColor * 0.5 - about half the energy of
-# a Lambertian with albedo hairColor - so fibre/cap colour is scaled by this.
-HAIR_DIFFUSE_SCALE = 0.5

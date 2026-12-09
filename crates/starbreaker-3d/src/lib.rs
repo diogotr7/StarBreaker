@@ -46,7 +46,7 @@ pub use pipeline::{
     resolve_loadout_meshes, socpaks_to_decomposed_blend,
     socpaks_to_decomposed_blend_with_progress, socpaks_to_glb, SocpakExportProgress,
     SocpakHierarchyNode,
-    EntityLight, LightCatalogue, VehicleLightPort, entity_light_catalogue,
+    EntityLight, LightCatalogue, VehicleLightPort, entity_light_catalogue, texture_p4k_path,
 };
 pub use types::Mesh;
 pub use validation::{ValidationReport, validate_decomposed_export};

@@ -870,8 +870,10 @@ def apply_paint_to_package_root(context: bpy.types.Context, package_root: bpy.ty
 
     package = _load_package_from_root(package_root)
     variant = package.paints.get(palette_id)
-    restoring_authored = palette_id == package.scene.root_entity.palette_id
-    target_sidecar = variant.exterior_material_sidecar if variant is not None and not restoring_authored else None
+    target_sidecar = variant.exterior_material_sidecar if variant is not None else None
+    # A paint that shares the root palette id but has its own exterior sidecar is a
+    # paint switch, not a return to the authored state.
+    restoring_authored = palette_id == package.scene.root_entity.palette_id and target_sidecar is None
 
     active_paint_sidecar = _string_prop(package_root, PROP_PAINT_VARIANT_SIDECAR)
     if target_sidecar is None and active_paint_sidecar is None and not restoring_authored:

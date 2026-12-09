@@ -4,7 +4,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use starbreaker_shadercache::defaults::{param_defaults, source_flags, texture_sources};
+use starbreaker_shadercache::defaults::{
+    param_defaults, source_flag_carriers, source_flags, texture_declarations, texture_sources,
+};
 
 fn sources(files: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> + use<> {
     let map: BTreeMap<String, String> = files.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
@@ -221,6 +223,21 @@ fn undefine_turns_a_material_flag_off() {
     assert!(param_defaults("Fam", &src, &flags(&["DECAL"])).unwrap().contains_key("DecalFalloff"));
 }
 
+/// A flag that the source defines carries the flags that the `#if` chains
+/// around its definition test, also through an `#include` (ScopePBR defines
+/// `%MONITOREFFECTS_HIGHTECH` under `#if !%MASK`). Synthetic names.
+#[test]
+fn a_defined_flag_carries_the_flags_of_its_conditions() {
+    let rules = "#if %OTHER\n#elif !%GATE\n#define %INNER 1\n#endif\n#define %BARE 1\n";
+    let fam = "#ifndef %OUTER\n#include Rules\n#endif\n";
+    let src = sources(&[("Fam", fam), ("Rules", rules)]);
+    let carried = source_flag_carriers("Fam", &src, &flags(&[])).unwrap();
+    assert_eq!(carried["INNER"], flags(&["GATE", "OTHER", "OUTER"]));
+    assert_eq!(carried["BARE"], flags(&["OUTER"]));
+    // Not on the path of the flags: not defined.
+    assert!(!source_flag_carriers("Fam", &src, &flags(&["GATE"])).unwrap().contains_key("INNER"));
+}
+
 /// The texture that each texture declaration names (`Texture = $Name`); a
 /// declaration of a file path names none.
 #[test]
@@ -234,4 +251,17 @@ fn texture_declarations_name_their_texture() {
     let names: Vec<(&str, &str)> = t.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
     assert_eq!(names, [("BlendMapTexture", "Opacity"), ("diffuseMap", "Diffuse"), ("normalMapTexture", "Normal")]);
     assert!(!texture_sources("Fam", &src, &flags(&[])).unwrap().contains_key("BlendMapTexture"));
+}
+
+/// The `TexUsage` of each texture declaration, before or after its
+/// `Texture = $Name`; a declaration with none has no usage.
+#[test]
+fn texture_declarations_state_their_usage() {
+    let fam = "Texture2D <float2> LayerHeightSampler { string UIName = \" Height \"; UITexSlot = 2; TexUsage = Height; Texture = $TexSlot3; }\n\
+               Texture2D <float> heightMapTexture { Texture = $Height; TexUsage = Height; UITexSlot = 2; };\n\
+               Texture2D <float4> BlendMapTexture { Texture = $Opacity; };\n";
+    let d = texture_declarations("Fam", &sources(&[("Fam", fam)]), &flags(&[])).unwrap();
+    let usages: Vec<(&str, &str)> = d.usages.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    assert_eq!(usages, [("LayerHeightSampler", "Height"), ("heightMapTexture", "Height")]);
+    assert_eq!(d.slots.get("LayerHeightSampler").map(String::as_str), Some("TexSlot3"));
 }

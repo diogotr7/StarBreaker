@@ -195,3 +195,29 @@ fn reflects_sets_bindings_and_block_members() {
     assert_eq!(tex.storage_class, "UniformConstant");
 }
 
+
+fn stage(inputs: &[(&str, u32, &str)], outputs: &[(&str, u32, &str)]) -> starbreaker_shadercache::Reflection {
+    let vars = |v: &[(&str, u32, &str)]| {
+        v.iter()
+            .map(|&(name, location, ty)| starbreaker_shadercache::StageVar { location, name: name.into(), ty: ty.into() })
+            .collect()
+    };
+    starbreaker_shadercache::Reflection { entry_points: vec![], bindings: vec![], inputs: vars(inputs), outputs: vars(outputs) }
+}
+
+/// A vertex shader feeds a domain shader (through a hull shader that passes
+/// each control point through) only if it outputs each control-point input
+/// of the domain shader, by name and type. Synthetic stages, after Illum
+/// (WOR-1194): the domain shader of `%_RT_OBJECT_TINT` reads a `float4`
+/// `TEXCOORD6` and a `TEXCOORD7`; the vertex shader without the flag writes
+/// a `uint` `TEXCOORD6` and no `TEXCOORD7`.
+#[test]
+fn a_vertex_stage_feeds_a_patch_only_with_each_control_point_input() {
+    let vertex = stage(&[], &[("out.var.TEXCOORD0", 0, "float4"), ("out.var.TEXCOORD6", 7, "uint")]);
+    let plain = stage(&[("in.var.TEXCOORD0", 1, "float4[3]"), ("in.var.TEXCOORD6", 2, "uint[3]")], &[]);
+    let tinted = stage(&[("in.var.TEXCOORD0", 1, "float4[3]"), ("in.var.TEXCOORD6", 7, "float4[3]")], &[]);
+    let more = stage(&[("in.var.TEXCOORD0", 1, "float4[3]"), ("in.var.TEXCOORD7", 8, "uint[3]")], &[]);
+    assert!(vertex.feeds_patch(&plain));
+    assert!(!vertex.feeds_patch(&tinted));
+    assert!(!vertex.feeds_patch(&more));
+}

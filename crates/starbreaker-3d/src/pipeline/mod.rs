@@ -200,8 +200,8 @@ pub struct ExportOptions {
     /// paths listed in `DecomposedExport::streamed_paths`.
     pub stream_output_root: Option<std::path::PathBuf>,
     /// Decomposed exports: translate the compiled shader of each material to
-    /// a shader graph (`docs/shader-graph-contract.md`). `None`: no graphs.
-    pub shader_graphs: Option<crate::shader_graph::ShaderGraphOptions>,
+    /// a shader graph (`docs/shader-graph-contract.md`). `false`: no graphs.
+    pub shader_graphs: bool,
 }
 
 impl Default for ExportOptions {
@@ -228,7 +228,7 @@ impl Default for ExportOptions {
             socpak_path_filter: None,
             geometry_tag: None,
             stream_output_root: None,
-            shader_graphs: None,
+            shader_graphs: false,
         }
     }
 }
@@ -379,6 +379,13 @@ pub(crate) fn datacore_path_to_p4k(path: &str) -> String {
     } else {
         format!("Data\\{clean}")
     }
+}
+
+/// The archive path of the texture file a material names: the game data
+/// holds a `.tif` source as the `.dds` of the same name.
+pub fn texture_p4k_path(source: &str) -> String {
+    let dds = source.strip_suffix(".tif").map_or_else(|| source.to_owned(), |base| format!("{base}.dds"));
+    datacore_path_to_p4k(&dds)
 }
 
 ///

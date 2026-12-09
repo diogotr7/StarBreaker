@@ -1,0 +1,240 @@
+{
+  "family": "HolographicProjection",
+  "texture_matrices": {
+    "PER_MATERIAL.MatDiffuseTCMatrix": "TexSlot1",
+    "PER_MATERIAL.MatNormalTCMatrix": "TexSlot2",
+    "PER_MATERIAL.MatDecalOverlayTCMatrix": "TexSlot9"
+  },
+  "forward": [
+    {
+      "entry": "HolographicProjection2DPS",
+      "vertex_entry": "HolographicProjection2DVS",
+      "flag": "PARTICLE_PROJECTION",
+      "blend": "additive"
+    },
+    {
+      "entry": "HolographicProjection2DPS",
+      "vertex_entry": "HolographicProjection2DVS",
+      "flag": "PLANE_PROJECTION",
+      "blend": "additive"
+    },
+    {
+      "entry": "HolographicProjectionPS",
+      "vertex_entry": "HolographicProjectionVS",
+      "blend": "opaque"
+    }
+  ],
+  "material_block": "PER_MATERIAL.",
+  "stage_input_prefix": "in.var.",
+  "view_prefixes": [
+    "CB_PER_VIEW_COMMON."
+  ],
+  "clamp_samplers": [
+    "LinearClampSampler",
+    "PointClampSampler"
+  ],
+  "material_attributes": {
+    "PER_MATERIAL.MatDifColor.x": {
+      "attribute": "Diffuse.0",
+      "absent": {
+        "value": 1.0,
+        "assumed": "assumed: 1, a white diffuse colour. The export reads the same value for a material with no Diffuse attribute: crates/starbreaker-3d/src/mtl.rs (diffuse starts at 1)."
+      }
+    },
+    "PER_MATERIAL.MatDifColor.y": {
+      "attribute": "Diffuse.1",
+      "absent": {
+        "value": 1.0,
+        "assumed": "assumed: 1, a white diffuse colour. The export reads the same value for a material with no Diffuse attribute: crates/starbreaker-3d/src/mtl.rs (diffuse starts at 1)."
+      }
+    },
+    "PER_MATERIAL.MatDifColor.z": {
+      "attribute": "Diffuse.2",
+      "absent": {
+        "value": 1.0,
+        "assumed": "assumed: 1, a white diffuse colour. The export reads the same value for a material with no Diffuse attribute: crates/starbreaker-3d/src/mtl.rs (diffuse starts at 1)."
+      }
+    },
+    "PER_MATERIAL.MatDifColor.w": {
+      "attribute": "Opacity",
+      "absent": {
+        "value": 1.0,
+        "assumed": "assumed: 1, an opaque material. The export reads the same value for a material with no Opacity attribute: crates/starbreaker-3d/src/mtl.rs (opacity starts at 1)."
+      }
+    },
+    "PER_MATERIAL.MatSpecColor.x": {
+      "attribute": "Specular.0",
+      "absent": {
+        "value": 0.04,
+        "assumed": "assumed: 0.04, the reflectance of a dielectric. The export reads the same value for a material with no Specular attribute: crates/starbreaker-3d/src/mtl.rs (specular starts at 0.04), and the hand-made shader uses it: blender_addon/starbreaker_addon/runtime/importer/layers.py:276."
+      }
+    },
+    "PER_MATERIAL.MatSpecColor.y": {
+      "attribute": "Specular.1",
+      "absent": {
+        "value": 0.04,
+        "assumed": "assumed: 0.04, the reflectance of a dielectric. The export reads the same value for a material with no Specular attribute: crates/starbreaker-3d/src/mtl.rs (specular starts at 0.04), and the hand-made shader uses it: blender_addon/starbreaker_addon/runtime/importer/layers.py:276."
+      }
+    },
+    "PER_MATERIAL.MatSpecColor.z": {
+      "attribute": "Specular.2",
+      "absent": {
+        "value": 0.04,
+        "assumed": "assumed: 0.04, the reflectance of a dielectric. The export reads the same value for a material with no Specular attribute: crates/starbreaker-3d/src/mtl.rs (specular starts at 0.04), and the hand-made shader uses it: blender_addon/starbreaker_addon/runtime/importer/layers.py:276."
+      }
+    },
+    "PER_MATERIAL.MatSpecColor.w": {
+      "attribute": "Shininess",
+      "divide": 255,
+      "absent": {
+        "value": 128.0,
+        "assumed": "assumed: 128 (0.502 after the division by 255). The export reads the same value for a material with no Shininess attribute: crates/starbreaker-3d/src/mtl.rs (shininess starts at 128)."
+      }
+    },
+    "PER_MATERIAL.MatEmissiveColor.x": {
+      "attribute": "Emissive.0",
+      "absent": {
+        "value": 0.0,
+        "assumed": "assumed: 0, no emissive colour. The export reads the same value for a material with no Emissive attribute: crates/starbreaker-3d/src/mtl.rs (emissive starts at 0), and the hand-made shader then makes no emission: blender_addon/starbreaker_addon/runtime/importer/builders.py:1916."
+      }
+    },
+    "PER_MATERIAL.MatEmissiveColor.y": {
+      "attribute": "Emissive.1",
+      "absent": {
+        "value": 0.0,
+        "assumed": "assumed: 0, no emissive colour. The export reads the same value for a material with no Emissive attribute: crates/starbreaker-3d/src/mtl.rs (emissive starts at 0), and the hand-made shader then makes no emission: blender_addon/starbreaker_addon/runtime/importer/builders.py:1916."
+      }
+    },
+    "PER_MATERIAL.MatEmissiveColor.z": {
+      "attribute": "Emissive.2",
+      "absent": {
+        "value": 0.0,
+        "assumed": "assumed: 0, no emissive colour. The export reads the same value for a material with no Emissive attribute: crates/starbreaker-3d/src/mtl.rs (emissive starts at 0), and the hand-made shader then makes no emission: blender_addon/starbreaker_addon/runtime/importer/builders.py:1916."
+      }
+    },
+    "PER_MATERIAL.MatEmissiveColor.w": {
+      "attribute": "Glow",
+      "encode": "linear_glow",
+      "input": "Emission Strength",
+      "controlled_with": "Glow",
+      "absent": {
+        "value": 0.0,
+        "assumed": "assumed: 0, no glow. The export reads the same value for a material with no Glow attribute: crates/starbreaker-3d/src/mtl.rs (glow starts at 0)."
+      }
+    }
+  },
+  "material_textures": {
+    "EmissiveMap": {
+      "slot": "TexSlot1"
+    },
+    "VignetteMap": {
+      "slot": "TexSlot6"
+    },
+    "PixelGridMap": {"slot": "TexSlot17"}
+  },
+  "runtime_textures": {
+    "RTTTexture": "the render target of the holographic volume ($RenderToTexture, register OBJ_RESOURCE_SET in HolographicProjection): the engine renders the volume's holographic scene into it for each frame, and the shader reads its colour (HolographicProjectionPS) or the particle positions and alpha (CalculateParticlePosition); the material has no slot for it, and Data.p4k has no file for it",
+    "SceneTexture": "the picture of the scene behind the projection ($RefractionTex, register SRV_RefractionTex in HolographicProjection: the refraction of HolographicProjectionPS reads it and blends the projection over it), which the engine renders for each frame; Data.p4k has no file for it",
+    "SceneDepthTexture": "the linear depth of the scene behind the projection ($DeferredGBufferLinearDepth, register SRV_LinearDepthMap in HolographicProjection: the refraction compares it with the depth of the pixel), which the engine renders for each frame; Data.p4k has no file for it"
+  },
+  "view_constants": {
+    "PER_INSTANCE.RenderToTextureSizeParams[0].x": {
+      "value": 0.0,
+      "assumed": "assumed: the rectangle of the object's render target in the shared render-to-texture atlas is all of the image: offset 0, 0 and size 1, 1 (RTT_GetUVOffsetScale in renderToTextureLib). The shader reads the render target RTTTexture at offset + size * UV, and that image is a run-time texture (runtime_textures), so the rectangle does not change what the graph shows."
+    },
+    "PER_INSTANCE.RenderToTextureSizeParams[0].y": {
+      "value": 0.0,
+      "assumed": "assumed: see RenderToTextureSizeParams[0].x."
+    },
+    "PER_INSTANCE.RenderToTextureSizeParams[0].z": {
+      "value": 1.0,
+      "assumed": "assumed: see RenderToTextureSizeParams[0].x."
+    },
+    "PER_INSTANCE.RenderToTextureSizeParams[0].w": {
+      "value": 1.0,
+      "assumed": "assumed: see RenderToTextureSizeParams[0].x."
+    },
+    "ExposureState.0[*].adaptedLuminance": {
+      "value": 0.18,
+      "assumed": "assumed: 0.18, the middle grey of the game's exposure. With %DBA_GLOBAL the shader multiplies the emissive colour by the adapted scene luminance divided by 0.18 (GetGlobalDBAMultiplier_HDR in the shader include OpticsExposure), so that the game's automatic exposure does not change the projection. Blender has no automatic exposure, so the multiplier is 1. The same rule as HologramCIG and UIPlane."
+    }
+  },
+  "instance_floats": {
+    "cbInstanceBuffer.InstanceBuffer[*].forwardInstData.opacity": 1.0,
+    "Instance Glow": 0.0
+  },
+  "vertex_instance": {
+    "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.glowRG": "Instance Glow",
+    "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.glowB_dissolveBiasScale_skinningExtraWeights_projEffects_unused": "Instance Glow"
+  },
+  "instance_words": {
+    "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.glowRG": {
+      "word": 0,
+      "fields": [
+        {
+          "name": "Instance Glow",
+          "component": 0,
+          "shift": 16,
+          "width": 16
+        },
+        {
+          "name": "Instance Glow",
+          "component": 1,
+          "shift": 0,
+          "width": 16
+        }
+      ]
+    },
+    "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.glowB_dissolveBiasScale_skinningExtraWeights_projEffects_unused": {
+      "word": 32768,
+      "fields": [
+        {
+          "name": "Instance Glow Blue",
+          "shift": 16,
+          "width": 16
+        },
+        {
+          "name": "Instance Dissolve Scale",
+          "shift": 15,
+          "width": 1
+        },
+        {
+          "name": "Instance Dissolve Bias",
+          "shift": 8,
+          "width": 7
+        }
+      ]
+    },
+    "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.wearFrostDamageInterference": {
+      "word": 0,
+      "fields": [
+        {
+          "name": "Instance Wear",
+          "shift": 0,
+          "width": 8,
+          "fold": false
+        },
+        {
+          "name": "Instance Frost",
+          "shift": 8,
+          "width": 8
+        },
+        {
+          "name": "Instance Damage",
+          "shift": 16,
+          "width": 8
+        },
+        {
+          "name": "Instance Interference",
+          "shift": 24,
+          "width": 8
+        }
+      ]
+    }
+  },
+  "engine_textures": {
+    "InterferenceTexture": "Engine/EngineAssets/Textures/interference.dds",
+    "ScanlinesMap": "Engine/EngineAssets/Textures/ScreenInterference/scanlines_01.dds",
+    "WaterTexture": "Engine/EngineAssets/Textures/Rain/Ripple/ripple_ddn.dds"
+  }
+}

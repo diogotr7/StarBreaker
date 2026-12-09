@@ -173,7 +173,7 @@ fn to_package(
         format: starbreaker_3d::ExportFormat::Blend,
         texture_mip,
         decomposed_package_subdir: None,
-        shader_graphs: shader_graphs.options(),
+        shader_graphs: shader_graphs.enabled,
         ..starbreaker_3d::ExportOptions::default()
     };
     let (caf, body) = load_animation(&p4k, &animation)?;
@@ -240,7 +240,7 @@ mod tests {
             let mut args = vec!["t", "to-package", "in.chf", "out"];
             args.extend_from_slice(extra);
             match Cli::try_parse_from(args).unwrap().command {
-                ChfCommand::ToPackage { shader_graphs, .. } => shader_graphs.options().is_some(),
+                ChfCommand::ToPackage { shader_graphs, .. } => shader_graphs.enabled,
                 _ => unreachable!(),
             }
         };

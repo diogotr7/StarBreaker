@@ -1,0 +1,23 @@
+{
+  "family": "Shield",
+  "texture_matrices": {"PER_MATERIAL.MatDiffuseTCMatrix": "TexSlot1", "PER_MATERIAL.MatNormalTCMatrix": "TexSlot2", "PER_MATERIAL.MatDecalOverlayTCMatrix": "TexSlot9"},
+  "domain_entry": "ShieldDS",
+  "forward": [
+    {
+      "entry": "ShieldPS",
+      "vertex_entry": "ShieldVS",
+      "blend": "alpha"
+    }
+  ],
+  "material_block": "PER_MATERIAL.",
+  "stage_input_prefix": "in.var.",
+  "view_prefixes": [
+    "CB_PER_VIEW_COMMON."
+  ],
+  "clamp_samplers": [
+    "PointClampSampler"
+  ],
+  "runtime_textures": {
+    "envMapRefr": "the picture of the scene behind the shield ($SceneTarget, register SRV_SceneTarget in Shield): ShieldPS refracts it and blends the impact wave over it, so the colour of every pixel is the scene's; the engine draws it for each frame, the material has no slot for it, and Data.p4k has no file for it"
+  }
+}

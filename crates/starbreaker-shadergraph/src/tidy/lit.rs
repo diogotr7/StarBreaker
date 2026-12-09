@@ -13,7 +13,9 @@
 //!    smoothness`). For a scalar role that the lighting reads only in other
 //!    forms, it is the latest value that fits and that each of them reads
 //!    ([`scalar_role`]). No fit, or a wrong count: the shader is refused,
-//!    and the material keeps the hand port.
+//!    and the material keeps the hand port. A colour that reads no light
+//!    (the flags turn the lighting off) has no boundary: its normal is the
+//!    mesh pixel input that fits the normal rule, the other roles are 0.
 //! 2. **Classes.** A light term whose [`cut::cone`] reads the smoothness (by
 //!    a path past the reflectance, which can read it too) is *specular*
 //!    light, another light term is *diffuse* light. One exception: a diffuse
@@ -59,7 +61,7 @@ use super::surface::equal_values;
 use crate::bind::attribute_name;
 use crate::binding::{Blend, MeshSource};
 use crate::cut;
-use crate::graph::{Graph, NodeId, Op, ScalarOp};
+use crate::graph::{Graph, Kind, NodeId, Op, ScalarOp};
 use crate::light::LightRule;
 
 /// A rule that names a light-free value by the sources in its cone
@@ -378,6 +380,10 @@ pub fn cut(
     // the terminal half-float upper limit. Internal clamps stay in the model.
     let colour = without_range_conversion(g, colour);
     let lit = cut::lit_mask(g, light);
+    let parts = cut::split(g, &lit, &colour);
+    if parts.iter().all(|p| p.terms.is_empty()) {
+        return unlit(g, mesh, roles, &parts);
+    }
     let boundary = cut::boundary(g, &lit, witness, &colour);
     let normal = role(g, witness, mesh, &boundary, &roles.normal, &[]).ok_or("no boundary value fits the normal rule")?;
     let normal: [NodeId; 3] =
@@ -408,7 +414,6 @@ pub fn cut(
         }
         (None, None) => return Err("no boundary value fits the reflectance rule".into()),
     };
-    let parts = cut::split(g, &lit, &colour);
     let (mut diffuse, mut specular) = (<[Vec<NodeId>; 3]>::default(), <[Vec<NodeId>; 3]>::default());
     for (c, part) in parts.iter().enumerate() {
         if !roles.albedo.is_empty() {
@@ -478,6 +483,35 @@ pub fn cut(
         None => smoothness,
     };
     Ok(LitCut { normal, smoothness, reflectance, diffuse, specular, rest })
+}
+
+/// The cut of a colour that reads no light: the flags of the material turn
+/// the lighting of the pass off (`GlassPBR` `%SCREENSPACE_LIGHTING`:
+/// `LightingResult lighting = 0`). The colour is the rest; it has no light
+/// terms, and the smoothness and the reflectance are 0, as nothing reads
+/// them. The normal is the pixel input of the mesh that fits the normal
+/// rule, for the refraction of the add-on. No such input: refused.
+fn unlit(g: &mut Graph, mesh: &BTreeMap<String, MeshSource>, roles: &Roles, parts: &[cut::Linear]) -> Result<LitCut, String> {
+    let inputs: Vec<NodeId> = mesh
+        .iter()
+        .filter(|(_, source)| matches!(source, MeshSource::Attribute { .. }))
+        .map(|(name, _)| g.leaf(Kind::F, name))
+        .collect();
+    let normal = role(g, &BTreeMap::new(), mesh, &inputs, &roles.normal, &[])
+        .ok_or("the colour reads no light, and no pixel input of the mesh fits the normal rule")?;
+    let normal: [NodeId; 3] = normal
+        .as_slice()
+        .try_into()
+        .map_err(|_| format!("the colour reads no light, and the normal rule fits {} pixel inputs, not 3", normal.len()))?;
+    let zero = g.float(0.0);
+    Ok(LitCut {
+        normal,
+        smoothness: zero,
+        reflectance: [zero; 3],
+        diffuse: Default::default(),
+        specular: Default::default(),
+        rest: [parts[0].rest, parts[1].rest, parts[2].rest],
+    })
 }
 
 /// The surface of a lit forward pass from its cut (after the values of the

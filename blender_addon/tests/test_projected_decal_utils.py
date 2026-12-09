@@ -12,6 +12,7 @@ import math
 import sys
 import types
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 ADDON_ROOT = Path(__file__).resolve().parents[1]
@@ -194,16 +195,21 @@ class CompatibilityRuleTests(unittest.TestCase):
     by default under two named assumptions, counted apart from proved routes."""
 
     def test_projected_decals_are_on_by_default(self) -> None:
-        if "mathutils" not in sys.modules:  # constants.py builds its axis matrices with mathutils
-            class _Matrix(tuple):
-                def inverted(self):
-                    return self
+        class _Matrix(tuple):
+            def inverted(self):
+                return self
 
-            stub = types.ModuleType("mathutils")
-            stub.Matrix = stub.Quaternion = _Matrix
-            sys.modules["mathutils"] = stub
-        constants = importlib.import_module("sb_pdu_runtime.constants")
+        stub = types.ModuleType("mathutils")  # constants.py builds its axis matrices with mathutils
+        stub.Matrix = stub.Quaternion = _Matrix
+        # patch.dict puts sys.modules back: the stub must not leak into later test modules.
+        with patch.dict(sys.modules, {} if "mathutils" in sys.modules else {"mathutils": stub}):
+            constants = importlib.import_module("sb_pdu_runtime.constants")
         self.assertIs(constants.SCENE_PROJECTED_DECALS_DEFAULT, True)
+
+    def test_the_constants_check_leaves_no_mathutils_stub(self) -> None:
+        had = "mathutils" in sys.modules
+        self.test_projected_decals_are_on_by_default()
+        self.assertEqual("mathutils" in sys.modules, had)
 
     def test_every_composed_decal_assumes_instance_opacity_and_only_overlaps_assume_order(self) -> None:
         frames = [
@@ -225,10 +231,11 @@ class CompatibilityRuleTests(unittest.TestCase):
 
     def test_report_counts_compatibility_rule_decals_apart_from_proved_routes(self) -> None:
         rows = [
-            {"composed": True, "refusals": [], "assumptions": [pdu.INSTANCE_OPACITY_ASSUMED, pdu.DRAW_ORDER_ASSUMED]},
-            {"composed": True, "refusals": [], "assumptions": [pdu.INSTANCE_OPACITY_ASSUMED]},
-            {"composed": False, "refusals": ["projector_box_unproved"], "assumptions": []},
-            {"composed": False, "refusals": ["projector_box_unproved"], "assumptions": []},
+            {"composed": True, "refusals": [], "channel_refusals": [pdu.GLOSS_SLOT_EMPTY],
+             "assumptions": [pdu.INSTANCE_OPACITY_ASSUMED, pdu.DRAW_ORDER_ASSUMED]},
+            {"composed": True, "refusals": [], "channel_refusals": [], "assumptions": [pdu.INSTANCE_OPACITY_ASSUMED]},
+            {"composed": False, "refusals": ["projector_box_unproved"], "channel_refusals": [], "assumptions": []},
+            {"composed": False, "refusals": ["projector_box_unproved"], "channel_refusals": [], "assumptions": []},
         ]
         self.assertEqual(pdu.projector_report(rows, enabled=True), {
             "enabled": True,
@@ -238,10 +245,13 @@ class CompatibilityRuleTests(unittest.TestCase):
             "assumed": {pdu.INSTANCE_OPACITY_ASSUMED: 2, pdu.DRAW_ORDER_ASSUMED: 1},
             "refused": 2,
             "refusals": {"projector_box_unproved": 2},
+            # A composed decal with a target at weight 0 (WOR-1100 review).
+            "channel_refused": 1,
+            "channel_refusals": {pdu.GLOSS_SLOT_EMPTY: 1},
         })
 
     def test_report_with_the_setting_off_composes_nothing(self) -> None:
-        rows = [{"composed": False, "refusals": [], "assumptions": []}]
+        rows = [{"composed": False, "refusals": [], "channel_refusals": [], "assumptions": []}]
         report = pdu.projector_report(rows, enabled=False)
         self.assertEqual((report["enabled"], report["compatibility_rule"], report["refused"]), (False, 0, 0))
 

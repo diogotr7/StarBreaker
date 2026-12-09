@@ -12,7 +12,7 @@ use super::select::{
 use super::values::{ParamDefaults, material_values, numbers, with_parameter};
 use crate::mtl::{MtlFile, parse_mtl};
 
-fn mtl(xml: &str) -> MtlFile {
+pub(super) fn mtl(xml: &str) -> MtlFile {
     parse_mtl(&crate::test_xml::encode(xml)).expect("the synthetic material file parses")
 }
 
@@ -20,7 +20,7 @@ const LAYER: &str = r#"<Material Name="paint_a" Shader="Layer" StringGenMask="%D
   <PublicParams LayerTiling="4" DetailBump="0.5"/>
 </Material>"#;
 
-const HULL: &str = r#"<Material Name="hull" Shader="HardSurface" StringGenMask="%WEAR_LAYER%VERTCOLORS">
+pub(super) const HULL: &str = r#"<Material Name="hull" Shader="HardSurface" StringGenMask="%WEAR_LAYER%VERTCOLORS">
   <PublicParams WearBlendBase="0.25" Offset="1,2,3,4" Label="not a number"/>
   <MatLayers>
     <Layer Name="Primary" Path="layers/paint_a.mtl" TintColor="1,0.5,0.25" PaletteTint="2" GlossMult="0.5" UVTiling="2"/>
@@ -48,7 +48,7 @@ impl ParamDefaults for Defaults {
     }
 }
 
-fn hull() -> crate::mtl::SubMaterial {
+pub(super) fn hull() -> crate::mtl::SubMaterial {
     let layer = mtl(LAYER);
     let mut hull = mtl(HULL);
     let mut sub = hull.materials.remove(0);
@@ -113,13 +113,19 @@ fn a_layer_with_no_value_has_the_reason() {
     use super::values::layer_reason;
     let mut sub = hull();
     let all = |_: &str| true;
-    assert_eq!(layer_reason(&sub, "Wear", &all), "the material has no layer Wear");
-    assert_eq!(layer_reason(&sub, "Primary", &all), "the layer material layers/paint_a.mtl has no value for it");
+    assert_eq!(layer_reason(&sub, "Wear", &all, &[]), "the material has no layer Wear");
+    assert_eq!(layer_reason(&sub, "Primary", &all, &[]), "the layer material layers/paint_a.mtl has no value for it");
+    // WOR-1114: the layer file's shader does not have the parameters that the
+    // word of the layer reads (a layer file of another shader family).
+    assert_eq!(
+        layer_reason(&sub, "Primary", &all, &["TintMode".to_owned(), "ShadingModel".to_owned()]),
+        "the shader Layer of the layer material layers/paint_a.mtl has no parameter TintMode, ShadingModel"
+    );
     sub.layers[0].resolved_material = None;
-    assert_eq!(layer_reason(&sub, "Primary", &|_| false), "the layer file layers/paint_a.mtl is not in the game data");
-    assert_eq!(layer_reason(&sub, "Primary", &all), "the layer file layers/paint_a.mtl is not read");
+    assert_eq!(layer_reason(&sub, "Primary", &|_| false, &[]), "the layer file layers/paint_a.mtl is not in the game data");
+    assert_eq!(layer_reason(&sub, "Primary", &all, &[]), "the layer file layers/paint_a.mtl is not read");
     sub.layers[0].path.clear();
-    assert_eq!(layer_reason(&sub, "Primary", &all), "the layer Primary has no file");
+    assert_eq!(layer_reason(&sub, "Primary", &all, &[]), "the layer Primary has no file");
 }
 
 /// The tiling of a texture slot is a value of the material: the engine puts
@@ -156,10 +162,11 @@ fn a_material_with_no_texmod_has_the_identity_texture_matrix() {
     assert_eq!(v.attributes["TexSlot9.TexCoordMatrix"], identity);
 
     let moving = mtl(r#"<Material Name="glass" Shader="GlassPBR">
-  <Textures><Texture Map="TexSlot9" File="a_diff.tif"><TexMod TexMod_UOscillatorType="3" TexMod_UOscillatorRate="2"/></Texture></Textures>
+  <Textures><Texture Map="TexSlot9" File="a_diff.tif"><TexMod TexMod_UOscillatorType="3" TexMod_UOscillatorRate="2" TexMod_UOscillatorAmplitude="0.5"/></Texture></Textures>
 </Material>"#);
     let v = material_values(&moving.materials[0], &Defaults, false);
     assert!(!v.attributes.contains_key("TexSlot9.TexCoordMatrix"));
+    assert!(v.unavailable["TexSlot9.TexCoordMatrix"].contains("moves by a random offset"), "{:?}", v.unavailable);
 }
 
 fn perm(entry: &str, gl: u64, rt: Option<u64>, mdv: Option<u64>) -> Permutation {
@@ -207,14 +214,22 @@ fn the_pixel_shader_key_has_only_the_flags_that_a_pixel_shader_of_the_family_has
         perm("DemoZPassPS", 0b10000, Some(0), None),
         vertex,
     ];
-    assert_eq!(cache_key_flags(perms.iter(), "Demo", 0b0100), 0);
-    assert_eq!(cache_key_flags(perms.iter(), "Demo", 0b0101), 0b0001);
+    assert_eq!(cache_key_flags(perms.iter(), "Demo", None, 0b0100), 0);
+    assert_eq!(cache_key_flags(perms.iter(), "Demo", None, 0b0101), 0b0001);
     // A flag that a key has stays, also with no exact key.
-    assert_eq!(cache_key_flags(perms.iter(), "Demo", 0b0011), 0b0011);
+    assert_eq!(cache_key_flags(perms.iter(), "Demo", None, 0b0011), 0b0011);
     // A flag of another pixel entry stays, so the material is refused with
     // the passes that have its flags (`no_entry_reason`).
-    assert_eq!(cache_key_flags(perms.iter(), "Demo", 0b10001), 0b10001);
-    assert_eq!(cache_key_flags(perms.iter(), "Other", 0b0101), 0);
+    assert_eq!(cache_key_flags(perms.iter(), "Demo", None, 0b10001), 0b10001);
+    assert_eq!(cache_key_flags(perms.iter(), "Other", None, 0b0101), 0);
+    // The flag by which the table picks the pass of an entry that no cached
+    // shader of the entry has: the technique uses it, so the key does not
+    // (ScopePBR `%MASK` picks `ScopePBRMaskPS`, which tests no flag).
+    assert_eq!(cache_key_flags(perms.iter(), "Demo", Some(("DemoForwardPS", 0b10000)), 0b10001), 0b0001);
+    // Each other flag of another entry stays (UIPlane `%RTT_COMPOSITE`).
+    assert_eq!(cache_key_flags(perms.iter(), "Demo", Some(("DemoForwardPS", 0)), 0b10001), 0b10001);
+    // A selecting flag that the entry has stays (HairPBR `%HAIR_CAP`).
+    assert_eq!(cache_key_flags(perms.iter(), "Demo", Some(("DemoZPassPS", 0b10000)), 0b10001), 0b10001);
 }
 
 #[test]
@@ -266,14 +281,14 @@ fn a_material_with_no_surface_pass_shader_names_the_passes_that_have_its_flags()
     ];
     let names = |mask: u64| (0..4).filter(|b| mask & (1 << b) != 0).map(|b| format!("%F{b}")).collect();
     assert_eq!(
-        no_entry_reason(perms.iter(), "Demo", "DemoZPassPS", 0b0101, names),
+        no_entry_reason(perms.iter(), "Demo", "DemoZPassPS", 0b0101, 0, names),
         "the shader cache has no DemoZPassPS with the flags of the material \
          (with these flags the cache has only: DemoPS)"
     );
     // No pixel shader has the flags: the reason names how the nearest
     // DemoZPassPS differs. Flag 3 is not in the cache key of the family.
     assert_eq!(
-        no_entry_reason(perms.iter(), "Demo", "DemoZPassPS", 0b1010, names),
+        no_entry_reason(perms.iter(), "Demo", "DemoZPassPS", 0b1010, 0, names),
         "the shader cache has no DemoZPassPS with the flags of the material \
          (the nearest lacks %F1; it adds %F0)"
     );
@@ -366,6 +381,21 @@ fn a_vertex_shader_feeds_a_pixel_shader_compiled_from_the_same_material_flags() 
 }
 
 #[test]
+fn a_runtime_flag_that_no_pixel_shader_of_the_entry_names_does_not_stop_the_only_vertex_shader() {
+    // WOR-1112. Runtime flag 0x40 (an alpha blend) is named by a pixel shader
+    // of another entry point of the family, and by no pixel shader of this
+    // one. The cache has the vertex shader of these flags only with it set.
+    let mut vertex = perm("DemoVS", 0b1, Some(0x40), None);
+    vertex.stage = Stage::Vertex;
+    let flags = VertexFlags::new(std::iter::once(&vertex));
+    let (family_known, entry_known) = (0x40 | 0x01, 0x01);
+    // Against the flags of the family the pixel shader (0x40 not set) has no vertex shader.
+    assert!(!flags.feeds(&vertex, 0b1, 0, family_known));
+    // `feeding` retries with the flags of the entry point: the one the game drew.
+    assert!(flags.feeds(&vertex, 0b1, 0, entry_known));
+}
+
+#[test]
 fn a_vertex_shader_feeds_a_material_with_a_flag_that_it_tests_only_under_another_flag() {
     // The vertex source tests flag 2 only inside `#if` of flag 1 (as the
     // Organic vertex shader tests its height blend only for displacement).
@@ -411,13 +441,52 @@ fn a_family_with_no_flag_file_and_no_flag_in_its_cache_has_the_empty_mask() {
     let flags = ["%DETAIL_MAPPING".to_owned(), "%VERTCOLORS".to_owned()];
     // No shader of the family has a generation flag: the source tests none,
     // so the flags of the material change nothing.
-    assert_eq!(material_mask(None, 0, &flags, "Demo"), Ok((0, Vec::new())));
+    assert_eq!(material_mask(None, 0, &flags, &BTreeMap::new(), "Demo"), Ok((0, Vec::new(), None)));
     // The cache has flags but the game has no flag file: the bits are not known.
-    assert_eq!(material_mask(None, 0b10, &flags, "Demo"), Err("no flag file for the family Demo".to_owned()));
+    assert_eq!(material_mask(None, 0b10, &flags, &BTreeMap::new(), "Demo"), Err("no flag file for the family Demo".to_owned()));
     let file = starbreaker_shadercache::GenMask::parse("Property\n{\n  Name = %VERTCOLORS\n  Mask = 0x2\n}\n");
-    assert_eq!(material_mask(Some(&file), 0b10, &flags, "Demo"), Ok((0b10, vec!["%DETAIL_MAPPING".to_owned()])));
+    assert_eq!(material_mask(Some(&file), 0b10, &flags, &BTreeMap::new(), "Demo"), Ok((0b10, vec!["%DETAIL_MAPPING".to_owned()], None)));
     // A flag that no cached shader has is not tested.
-    assert_eq!(material_mask(Some(&file), 0b01, &flags, "Demo"), Ok((0, vec!["%DETAIL_MAPPING".to_owned()])));
+    assert_eq!(material_mask(Some(&file), 0b01, &flags, &BTreeMap::new(), "Demo"), Ok((0, vec!["%DETAIL_MAPPING".to_owned()], None)));
+}
+
+#[test]
+fn a_flag_that_the_source_defines_with_no_bit_takes_the_bits_of_its_conditions() {
+    // Synthetic flags, as ScopePBR: the source defines %DEFINED under
+    // `#if !%GATE`, and the flag file has a bit for %GATE only.
+    let file = starbreaker_shadercache::GenMask::parse(
+        "Property\n{\n  Name = %GATE\n  Mask = 0x1\n}\nProperty\n{\n  Name = %OWN\n  Mask = 0x4\n}\n",
+    );
+    let carried = BTreeMap::from([
+        ("DEFINED".to_owned(), BTreeSet::from(["GATE".to_owned()])),
+        ("BARE".to_owned(), BTreeSet::new()),
+        ("OWN".to_owned(), BTreeSet::from(["GATE".to_owned()])),
+    ]);
+    let flags = ["DEFINED".to_owned()];
+    assert_eq!(material_mask(Some(&file), 0b101, &flags, &carried, "Demo"), Ok((0b1, Vec::new(), None)));
+    // A definition outside any `#if` carries no bit (HardSurface).
+    let flags = ["BARE".to_owned()];
+    assert_eq!(material_mask(Some(&file), 0b101, &flags, &carried, "Demo"), Ok((0, flags.to_vec(), None)));
+    // A defined flag with its own bit keeps it (HairPBR %CARD_ID_MAP).
+    let flags = ["OWN".to_owned()];
+    assert_eq!(material_mask(Some(&file), 0b101, &flags, &carried, "Demo"), Ok((0b100, Vec::new(), None)));
+}
+
+#[test]
+fn the_one_always_defined_flag_with_no_bit_takes_the_one_bit_that_the_file_does_not_name() {
+    // Synthetic, as JumpPointTunnel (WOR-1135): the source defines %BARE
+    // outside any `#if`, the flag file has no bit for it, and the cached
+    // shaders test one bit (0b10) that no flag of the file has.
+    let file = starbreaker_shadercache::GenMask::parse("Property\n{\n  Name = %GATE\n  Mask = 0x1\n}\n");
+    let carried = BTreeMap::from([("BARE".to_owned(), BTreeSet::new())]);
+    let flags = ["BARE".to_owned()];
+    assert_eq!(material_mask(Some(&file), 0b11, &flags, &carried, "Demo"), Ok((0b10, Vec::new(), Some(("BARE".to_owned(), 0b10)))));
+    // Two bits that the file does not name: which one is not known.
+    assert_eq!(material_mask(Some(&file), 0b111, &flags, &carried, "Demo"), Ok((0, flags.to_vec(), None)));
+    // Two such flags for one bit: not known either.
+    let carried = BTreeMap::from([("BARE".to_owned(), BTreeSet::new()), ("ALSO".to_owned(), BTreeSet::new())]);
+    let flags = ["BARE".to_owned(), "ALSO".to_owned()];
+    assert_eq!(material_mask(Some(&file), 0b11, &flags, &carried, "Demo"), Ok((0, flags.to_vec(), None)));
 }
 
 #[test]
@@ -442,7 +511,7 @@ use starbreaker_shadergraph::binding::Table;
 use starbreaker_shadergraph::reads::Channel;
 use starbreaker_shadergraph::{Encoding, InputClass};
 
-use super::textures::{DdsInfo, PALETTE_DECAL_TEXTURE, material_textures, volume_atlas};
+use super::textures::{DdsInfo, PALETTE_DECAL_TEXTURE, textures_no_slot, volume_atlas};
 
 const TEXTURE_TABLE: &str = r#"{
   "family": "Demo", "gbuffer_entry": "DemoPS", "material_block": "MAT.", "stage_input_prefix": "in.",
@@ -501,7 +570,7 @@ fn info(path: &str) -> Result<DdsInfo, String> {
 #[test]
 fn the_textures_of_a_material_come_from_the_slots_of_its_record() {
     let table = Table::parse(TEXTURE_TABLE).unwrap();
-    let t = material_textures(&table, &record(), &mut info);
+    let t = textures_no_slot(&table, &record(), &mut info);
 
     let colour = &t.inputs["Base_Colour"];
     assert_eq!((colour.class, colour.encoding), (InputClass::Texture, Encoding::Srgb));
@@ -542,23 +611,23 @@ fn a_slot_with_the_render_target_is_the_ui_image_of_the_object() {
     let table = Table::parse(TEXTURE_TABLE).unwrap();
     let screen = serde_json::json!({"texture_slots": [slot("TexSlot1", "render_to_texture", "$RenderToTexture", None)]});
     // No format to read: the image is made at import, from the object's UI.
-    let t = material_textures(&table, &screen, &mut |_| Err(String::new()));
+    let t = textures_no_slot(&table, &screen, &mut |_| Err(String::new()));
     let ui = &t.inputs["MacroMap"];
     assert_eq!((ui.class, ui.encoding), (InputClass::Texture, Encoding::Srgb));
     assert_eq!(ui.channels, [Channel::Color(0), Channel::Color(1), Channel::Color(2), Channel::Alpha]);
     assert_eq!(t.paths["MacroMap"], RENDER_TO_TEXTURE);
     // A virtual slot with another source is still a slot with no file.
     let other = serde_json::json!({"texture_slots": [slot("TexSlot1", "base_color", "$Other", None)]});
-    assert!(material_textures(&table, &other, &mut info).inputs.is_empty());
+    assert!(textures_no_slot(&table, &other, &mut info).inputs.is_empty());
 }
 
 #[test]
 fn a_texture_whose_format_is_not_known_has_no_input() {
     let table = Table::parse(TEXTURE_TABLE).unwrap();
-    let t = material_textures(&table, &record(), &mut |_| Err(String::new()));
+    let t = textures_no_slot(&table, &record(), &mut |_| Err(String::new()));
     assert!(t.inputs.is_empty() && t.paths.is_empty());
     // An attached image that the exported file does not have.
-    let t = material_textures(&table, &record_with(normal_slot(false)), &mut info);
+    let t = textures_no_slot(&table, &record_with(normal_slot(false)), &mut info);
     assert!(t.inputs.contains_key("Base_Normal") && !t.inputs.contains_key("Base_Gloss"));
     // It is as a slot with no file: the rule's value if it has one, else nothing.
     assert_eq!(t.constants.get("Base_Sheen"), Some(&[0.5; 4]));
@@ -573,17 +642,17 @@ fn a_texture_with_no_input_has_the_reason() {
     let table = Table::parse(TEXTURE_TABLE).unwrap();
     let mut empty = record();
     empty["layer_manifest"][0]["texture_slots"].as_array_mut().unwrap().retain(|s| s["slot"] != "TexSlot3");
-    let t = material_textures(&table, &empty, &mut info);
-    assert_eq!(t.missing["Base_Height"], "the slot is empty");
-    let t = material_textures(&table, &record(), &mut info);
+    let t = textures_no_slot(&table, &empty, &mut info);
+    assert_eq!(t.missing["Base_Height"], "the slot is empty, and a layer texture has no engine slot");
+    let t = textures_no_slot(&table, &record(), &mut info);
     assert_eq!(t.missing["Base_Height"], "the slot has the virtual input $Virtual");
-    let t = material_textures(&table, &record(), &mut |path| Err(format!("{path} is not in the game data")));
+    let t = textures_no_slot(&table, &record(), &mut |path| Err(format!("{path} is not in the game data")));
     assert_eq!(t.missing["Base_Colour"], "tex/paint_diff.tif is not in the game data");
-    let t = material_textures(&table, &record_with(normal_slot(false)), &mut info);
+    let t = textures_no_slot(&table, &record_with(normal_slot(false)), &mut info);
     assert_eq!(t.missing["Base_Gloss"], "tex/paint_ddna.tif has no attached gloss image");
     let mut unexported = record();
     unexported["texture_slots"][0]["export_path"] = serde_json::Value::Null;
-    let t = material_textures(&table, &unexported, &mut info);
+    let t = textures_no_slot(&table, &unexported, &mut info);
     assert_eq!(t.missing["MacroMap"], "the export has no image of tex/macro.tif");
     // A texture with an input or an assumed value has no reason.
     assert!(!t.missing.contains_key("Base_Colour") && !t.missing.contains_key("Base_Mask"));
@@ -599,7 +668,7 @@ fn the_palette_decal_texture_is_an_input_that_the_palette_gives() {
     let mut r = record();
     r["texture_slots"].as_array_mut().unwrap().push(slot("TexSlot7", "tint_palette_decal", "$TintPaletteDecal", None));
     let mut asked = Vec::new();
-    let t = material_textures(&table, &r, &mut |path| {
+    let t = textures_no_slot(&table, &r, &mut |path| {
         asked.push(path.to_owned());
         info(path)
     });
@@ -617,11 +686,11 @@ fn the_palette_decal_texture_is_an_input_that_the_palette_gives() {
 fn absent_channels_do_not_supply_engine_image_dimensions() {
     // The table proves channels only; source-backed dimensions remain absent.
     let table = Table::parse(TEXTURE_TABLE).unwrap();
-    let t = material_textures(&table, &record(), &mut info);
+    let t = textures_no_slot(&table, &record(), &mut info);
     assert_eq!(t.constants["Base_Mask"], [1.0; 4]);
     assert!(!t.sizes.contains_key("Base_Mask"));
     // An attached image with no file: the same.
-    let t = material_textures(&table, &record_with(normal_slot(false)), &mut info);
+    let t = textures_no_slot(&table, &record_with(normal_slot(false)), &mut info);
     assert_eq!(t.constants["Base_Sheen"], [0.5; 4]);
     assert!(!t.sizes.contains_key("Base_Sheen"));
 }
@@ -759,7 +828,7 @@ pub(super) fn stored_zip(files: &[(&str, &[u8])]) -> Vec<u8> {
 
 /// A game archive whose shader cache files hold `pak` (not a shader cache:
 /// an open of it fails), and an empty export root. Both in a new directory.
-fn game_and_root(tag: &str, pak: &[u8]) -> (starbreaker_p4k::MappedP4k, std::path::PathBuf) {
+pub(super) fn game_and_root(tag: &str, pak: &[u8]) -> (starbreaker_p4k::MappedP4k, std::path::PathBuf) {
     let dir = std::env::temp_dir().join(format!("sb-shader-graph-{tag}-{}", std::process::id()));
     std::fs::remove_dir_all(&dir).ok();
     std::fs::create_dir_all(dir.join("root").join(super::GRAPH_DIR)).unwrap();
@@ -773,10 +842,9 @@ fn game_and_root(tag: &str, pak: &[u8]) -> (starbreaker_p4k::MappedP4k, std::pat
 fn the_index_key_changes_with_the_shader_cache_files_of_the_game() {
     let (old, old_dir) = game_and_root("key-old", b"one build");
     let (new, new_dir) = game_and_root("key-new", b"another build");
-    let opts = super::ShaderGraphOptions::default();
-    let old_graphs = super::ShaderGraphs::for_export(&old, &opts, None, 0).unwrap();
-    let again = super::ShaderGraphs::for_export(&old, &opts, None, 0).unwrap();
-    let new_graphs = super::ShaderGraphs::for_export(&new, &opts, None, 0).unwrap();
+    let old_graphs = super::ShaderGraphs::for_export(&old, None, 0).unwrap();
+    let again = super::ShaderGraphs::for_export(&old, None, 0).unwrap();
+    let new_graphs = super::ShaderGraphs::for_export(&new, None, 0).unwrap();
     assert_eq!(old_graphs.contexts, again.contexts);
     for (old, new) in old_graphs.contexts.iter().zip(&new_graphs.contexts) {
         assert_ne!(old, new);
@@ -786,11 +854,21 @@ fn the_index_key_changes_with_the_shader_cache_files_of_the_game() {
 }
 
 #[test]
+fn the_binding_table_of_a_family_is_found_without_case() {
+    // The engine looks up a material's shader by name without case: a
+    // material file names `HologramCIG` as `Hologramcig` (WOR-1124).
+    let (p4k, dir) = game_and_root("table-case", b"not a shader cache");
+    let graphs = super::ShaderGraphs::for_export(&p4k, None, 0).unwrap();
+    let table = graphs.shared.table("Hologramcig").unwrap();
+    assert_eq!(graphs.shared.tables[table].family, "HologramCIG");
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
 fn an_export_whose_materials_are_all_in_the_index_does_not_open_the_shader_cache() {
     let (p4k, dir) = game_and_root("index", b"not a shader cache");
     let root = dir.join("root");
-    let opts = super::ShaderGraphOptions::default();
-    let mut graphs = super::ShaderGraphs::for_export(&p4k, &opts, Some(&root), 0).unwrap();
+    let mut graphs = super::ShaderGraphs::for_export(&p4k, Some(&root), 0).unwrap();
     let known = hull();
     let mut unknown = hull();
     unknown.public_params[0].value = "0.5".into();
@@ -815,7 +893,7 @@ fn an_export_whose_materials_are_all_in_the_index_does_not_open_the_shader_cache
     assert!(graphs.shared.source.get().is_none(), "the shader cache was opened");
 
     // An index entry whose graph file is not in the root is not used.
-    let mut later = super::ShaderGraphs::for_export(&p4k, &opts, Some(&root), 0).unwrap();
+    let mut later = super::ShaderGraphs::for_export(&p4k, Some(&root), 0).unwrap();
     later.index = super::record::Index { entries: graphs.index.entries.clone() };
     std::fs::remove_file(root.join(super::GRAPH_DIR).join("abc.json")).unwrap();
     let mut later_files = crate::decomposed::OutputFiles::new();
@@ -882,8 +960,13 @@ fn the_report_counts_each_family_and_lists_each_reason() {
     };
     report.graph("HardSurface", "key 1", stats(120, [true, true, false]));
     report.graph("HardSurface", "key 2", stats(180, [true, false, false]));
+    report.stencil_only("ScopePBR", "scope.mtl: Mask", false);
     let json = report.to_json();
-    assert_eq!(json["version"], 7);
+    assert_eq!(json["version"], 9);
+    // A material that only marks the stencil buffer is counted, not refused.
+    let scope = &json["families"]["ScopePBR"];
+    assert_eq!(scope["stencil_only"], serde_json::json!(["scope.mtl: Mask"]));
+    assert_eq!((scope["materials"].as_u64(), scope["not_translated"].as_object().map(|o| o.len())), (Some(1), Some(0)));
     assert_eq!(json["graphs_translated"], 2);
     // Each graph file that this export wrote, with its size and its proof.
     let graph = &json["families"]["HardSurface"]["graphs"]["key 2"];
@@ -1025,8 +1108,10 @@ fn screen_variant(glow: f32) -> Variant {
 fn a_screen_with_glow_zero_keeps_the_hand_made_shader_and_its_image() {
     let tables = starbreaker_shadergraph::binding::tables().unwrap();
     let screen = tables.iter().find(|t| t.family == "DisplayScreen").unwrap();
-    // Glow 0: the graph would show no UI image. The export refuses it, so the
-    // add-on's screen shader shows the image.
+    // Glow 0: the graph would show no UI image. The export refuses it; the
+    // glow that lights it is runtime state, so the refusal is missing data.
+    assert_eq!(super::missing_data::MissingCause::of(&super::screen_emission(screen, &screen_variant(0.0)).unwrap_err()),
+        Some(super::missing_data::MissingCause::RuntimeValue));
     let refused = super::screen_emission(screen, &screen_variant(0.0)).unwrap_err();
     assert!(refused.contains("no emission"), "{refused}");
     assert!(refused.contains("builders.py"), "{refused}");
@@ -1048,7 +1133,7 @@ fn a_survey_record_has_the_texture_slots_of_each_layer() {
     let record = super::survey_record(&own, &[("Base", &layer[..])]);
 
     let table = Table::parse(TEXTURE_TABLE).unwrap();
-    let t = material_textures(&table, &record, &mut info);
+    let t = textures_no_slot(&table, &record, &mut info);
     assert_eq!(t.paths["MacroMap"], "tex/macro.tif");
     assert_eq!(t.paths["Base_Colour"], "tex/paint_diff.tif");
     assert_eq!(t.paths["Base_Height"], "tex/paint_displ.tif");
@@ -1082,7 +1167,7 @@ fn layer_blend_values(names: &[&str]) -> starbreaker_shadergraph::binding::Mater
                 ("param.DetailDiffuse".to_owned(), vec![0.5]),
                 ("param.TintMode".to_owned(), vec![0.0]),
             ]);
-            (name.to_string(), starbreaker_shadergraph::binding::LayerValues { sources })
+            (name.to_string(), starbreaker_shadergraph::binding::LayerValues { sources, has_material: false })
         })
         .collect();
     starbreaker_shadergraph::binding::MaterialValues { layers, ..Default::default() }
@@ -1278,7 +1363,7 @@ fn an_image_with_an_input_but_no_size_is_not_an_absent_slot() {
     let table = Table::parse(include_str!("../../../starbreaker-shadergraph/data/Cloth.json")).unwrap();
     // A virtual input is bound but has no static image size.
     let record = serde_json::json!({"texture_slots": [{"slot": "TexSlot1", "source_path": "$RenderToTexture"}]});
-    let textures = super::textures::material_textures(&table, &record, &mut |_| unreachable!());
+    let textures = super::textures::textures_no_slot(&table, &record, &mut |_| unreachable!());
     assert!(textures.inputs.contains_key("diffuseMap"));
     let reason = super::with_size_reason("input without a value: size(diffuseMap).x".into(), &textures);
     assert!(reason.contains("has an input but no image size"), "{reason}");

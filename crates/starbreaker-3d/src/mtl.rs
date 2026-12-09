@@ -436,27 +436,28 @@ impl SubMaterial {
         layer.tint_color
     }
 
+    /// The family of the material's shader. The engine looks up a shader by
+    /// name without case (a material file may name `HologramCIG` `Hologramcig`).
     pub fn shader_family(&self) -> ShaderFamily {
-        match self.shader.as_str() {
-            "HardSurface" => ShaderFamily::HardSurface,
-            "Layer" => ShaderFamily::Layer,
-            "LayerBlend_V2" => ShaderFamily::LayerBlendV2,
-            "Illum" => ShaderFamily::Illum,
-            "MeshDecal" => ShaderFamily::MeshDecal,
-            "GlassPBR" | "ScopePBR" => ShaderFamily::GlassPbr,
-            "DisplayScreen" => ShaderFamily::DisplayScreen,
-            "Monitor" => ShaderFamily::Monitor,
-            "UIPlane" => ShaderFamily::UiPlane,
-            "HumanSkin_V2" => ShaderFamily::HumanSkinV2,
-            "Eye" => ShaderFamily::Eye,
-            "HairPBR" => ShaderFamily::HairPbr,
-            "Organic" => ShaderFamily::Organic,
-            "Hologram" => ShaderFamily::Hologram,
-            "HologramCIG" => ShaderFamily::HologramCig,
-            "Shield_Holo" => ShaderFamily::ShieldHolo,
-            "UIMesh" => ShaderFamily::UiMesh,
-            "NoDraw" if self.is_nodraw => ShaderFamily::NoDraw,
-            "NoDraw" => ShaderFamily::NoDraw,
+        match self.shader.to_ascii_lowercase().as_str() {
+            "hardsurface" => ShaderFamily::HardSurface,
+            "layer" => ShaderFamily::Layer,
+            "layerblend_v2" => ShaderFamily::LayerBlendV2,
+            "illum" => ShaderFamily::Illum,
+            "meshdecal" => ShaderFamily::MeshDecal,
+            "glasspbr" | "scopepbr" => ShaderFamily::GlassPbr,
+            "displayscreen" => ShaderFamily::DisplayScreen,
+            "monitor" => ShaderFamily::Monitor,
+            "uiplane" => ShaderFamily::UiPlane,
+            "humanskin_v2" => ShaderFamily::HumanSkinV2,
+            "eye" => ShaderFamily::Eye,
+            "hairpbr" => ShaderFamily::HairPbr,
+            "organic" => ShaderFamily::Organic,
+            "hologram" => ShaderFamily::Hologram,
+            "hologramcig" => ShaderFamily::HologramCig,
+            "shield_holo" => ShaderFamily::ShieldHolo,
+            "uimesh" => ShaderFamily::UiMesh,
+            "nodraw" => ShaderFamily::NoDraw,
             _ if self.is_nodraw => ShaderFamily::NoDraw,
             _ => ShaderFamily::Unknown,
         }
@@ -1350,6 +1351,14 @@ mod tests {
             dummy_submaterial("SomethingElse", "").shader_family(),
             ShaderFamily::Unknown
         );
+    }
+
+    #[test]
+    fn shader_family_ignores_the_case_of_the_shader_name() {
+        // The engine looks up a material's shader by name without case: a
+        // material file may name `HologramCIG` as `Hologramcig` (WOR-1124).
+        assert_eq!(dummy_submaterial("Hologramcig", "").shader_family(), ShaderFamily::HologramCig);
+        assert_eq!(dummy_submaterial("hardsurface", "").shader_family(), ShaderFamily::HardSurface);
     }
 
     #[test]

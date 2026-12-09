@@ -90,7 +90,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "variant_key":result.as_ref().ok().and_then(|r|r.get("variant_key")),
                 "record":ShaderGraphs::survey_submaterial_record(sub,&path,index)});
             let modifiers: Vec<_> = sub.authored_textures.iter().map(|tex| serde_json::json!({
-                "slot":tex.slot,"blocks":format!("{:?}",tex.child_blocks),"matrix":texture_matrix(Some(tex))
+                "slot":tex.slot,"blocks":format!("{:?}",tex.child_blocks),"matrix":texture_matrix(Some(tex)).ok()
             })).collect();
             out["modifiers"] = serde_json::json!(modifiers);
             if row["cause"]
@@ -99,14 +99,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             {
                 let mut formats = BTreeMap::new();
                 for tex in sub.texture_slots.iter().filter(|t| !t.is_virtual) {
-                    let dds = tex
-                        .path
-                        .strip_suffix(".tif")
-                        .map_or_else(|| tex.path.clone(), |p| format!("{p}.dds"));
-                    let key = format!(
-                        "Data\\{}",
-                        dds.trim_start_matches("Data/").replace('/', "\\")
-                    );
+                    let key = starbreaker_3d::texture_p4k_path(&tex.path);
                     let entry = p4k
                         .entry_case_insensitive(&key)
                         .ok_or_else(|| format!("no file: {key}"))?;

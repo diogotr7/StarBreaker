@@ -55,13 +55,13 @@ REQUIRED_OUTPUTS = {
     ),
 }
 #: Lighting types that are not a compiled translation of the game's shader: the
-#: material says so (``PROP_TRANSLATED_CLASS``). ``hair_lobes``: the opt-in prototype
-#: of the old ``Hair`` cap pass, with the lab state of owner decisions WOR-1069, WOR-1105.
-PROTOTYPE_LIGHTING_TYPES = {
-    "hair_lobes": "compatibility prototype: old Hair two-lobe, lab state WOR-1069/WOR-1105",
+#: material says so (``PROP_TRANSLATED_CLASS``). ``hair_lobes``: the two-lobe graph
+#: of the old ``Hair`` family (Reflection Hair BSDF lobes in place of Kajiya-Kay).
+COMPAT_LIGHTING_TYPES = {
+    "hair_lobes": "compatibility: old Hair two-lobe, Blender hair lobes for Kajiya-Kay",
 }
 #: The label of the ``SB To Principled`` node of such a material (Blender keeps 63 characters of a label).
-PROTOTYPE_NODE_LABEL = "Compatibility prototype, not a translation"
+COMPAT_NODE_LABEL = "Compatibility graph, not a translation"
 #: Palette buffer entry -> channel of the add-on's palette group.
 PALETTE_ENTRY_CHANNELS = {1: "primary", 2: "secondary", 3: "tertiary"}
 #: Palette buffer entry -> the stencil channel of its decal colour (part ``decal``).
@@ -80,17 +80,28 @@ UV_ATTRIBUTES = ("uv", "uv2")
 #: the normal), the place in the image before the divide by the depth (a
 #: vector: after the divide 0..1 from the left edge, 0..1 from the top edge; 0),
 #: a random number from 0 to 1 for each render sample (a float: the value of
-#: a dither texture of the game), and the camera's right direction in the world
-#: (a vector of length 1, in the frame of the mesh attribute ``position``).
+#: a dither texture of the game), the camera's right direction in the world
+#: (a vector of length 1, in the frame of the mesh attribute ``position``),
+#: the game's ``g_Time.x`` (a float, seconds from the scene's first frame), and
+#: the season at the camera (a float, 0..1: a setting of the scene).
 VIEW_DISTANCE = "view_distance"
 VIEW_DEPTH = "view_depth"
 VIEW_TANGENT = "view_tangent"
 SCREEN_POSITION = "screen_position"
 VIEW_DITHER = "view_dither"
 CAMERA_RIGHT = "camera_right"
+VIEW_TIME = "time"
+VIEW_SEASON = "season"
 VIEW_INPUTS = {
-    VIEW_DISTANCE: FLOAT, VIEW_DEPTH: FLOAT, VIEW_TANGENT: VECTOR, SCREEN_POSITION: VECTOR, VIEW_DITHER: FLOAT, CAMERA_RIGHT: VECTOR,
+    VIEW_DISTANCE: FLOAT, VIEW_DEPTH: FLOAT, VIEW_TANGENT: VECTOR, SCREEN_POSITION: VECTOR, VIEW_DITHER: FLOAT, CAMERA_RIGHT: VECTOR, VIEW_TIME: FLOAT,
+    VIEW_SEASON: FLOAT,
 }
+
+#: The ``mesh_attribute`` inputs that ``graph_emit`` makes (``_attribute_<name>``).
+MESH_ATTRIBUTE_SOURCES = frozenset((
+    "uv", "uv2", "tangent", "bitangent", "normal", "position", "color", "color_alpha", "front_facing",
+    "position_step_x", "position_step_y", "uv_step_x", "uv_step_y", "uv2_step_x", "uv2_step_y",
+))
 
 
 class TranslationRefused(Exception):
@@ -168,6 +179,8 @@ def check_binding(graph: ShaderGraph, binding: MaterialBinding, palette_parts: d
     for item in graph.inputs:
         if item.input_class == "view" and VIEW_INPUTS.get(item.name) != item.value_type:
             raise TranslationRefused(f"view input `{item.name}` has no source in the add-on")
+        if item.input_class == "mesh_attribute" and item.attribute not in MESH_ATTRIBUTE_SOURCES:
+            raise TranslationRefused(f"mesh attribute `{item.attribute}` has no source in the add-on")
         if item.input_class in ("parameter", "packed_field"):
             value = binding.values.get(item.name)
             if item.value_type == FLOAT and _is_number(value):

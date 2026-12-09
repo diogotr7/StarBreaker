@@ -1,0 +1,32 @@
+{
+  "family": "Shield_Holo",
+  "texture_matrices": {"PER_MATERIAL.MatDiffuseTCMatrix": "TexSlot1", "PER_MATERIAL.MatNormalTCMatrix": "TexSlot2", "PER_MATERIAL.MatDecalOverlayTCMatrix": "TexSlot9"},
+  "domain_entry": "ShieldDS",
+  "forward": [
+    {
+      "entry": "ShieldPS",
+      "vertex_entry": "ShieldVS",
+      "blend": "additive"
+    }
+  ],
+  "material_block": "PER_MATERIAL.",
+  "stage_input_prefix": "in.var.",
+  "view_prefixes": [
+    "CB_PER_VIEW_COMMON."
+  ],
+  "clamp_samplers": [
+    "LinearNoMipClampSampler"
+  ],
+  "material_textures": {
+    "diffuseMap": {
+      "slot": "TexSlot1"
+    },
+    "normalMapTexture": {
+      "slot": "TexSlot2"
+    }
+  },
+  "runtime_textures": {
+    "envMapRefr": "the picture of the scene behind the shield ($SceneTarget, register SRV_SceneTarget in Shield_Holo): ShieldPS adds its refraction, the scene seen through the wobble minus the scene straight behind, to the colour; the engine draws it for each frame, the material has no slot for it, and Data.p4k has no file for it",
+    "sceneDepthMap": "the frame's linear depth ($DeferredGBufferLinearDepth, register SRV_LinearDepthMap in Shield_Holo), by which the shield fades near opaque geometry (SoftFadeDistance); the engine draws it for each frame and Data.p4k has no file for it"
+  }
+}

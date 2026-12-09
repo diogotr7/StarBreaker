@@ -8,12 +8,11 @@ import bpy
 import blf
 import gpu
 from bpy.app.handlers import persistent
-from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty, StringProperty
+from bpy.props import BoolProperty, EnumProperty, FloatProperty, StringProperty
 from bpy.types import Operator, Panel
 from gpu_extras.batch import batch_for_shader
 
 from .manifest import PackageBundle
-from .palette import resolved_palette_id
 from .palette import paint_list_canonical_id
 from .runtime import (
     DECAL_OFFSET_EXTERNAL_DEFAULT,
@@ -30,6 +29,7 @@ from .runtime import (
     SCENE_PROJECTED_DECALS_PROP,
     SCENE_TRANSLATED_PARALLAX_DEFAULT,
     SCENE_TRANSLATED_PARALLAX_PROP,
+    SCENE_SEASON_PROP,
     PROP_DECAL_OFFSET_EXTERNAL,
     PROP_DECAL_OFFSET_INTERNAL,
     PROP_ENTITY_NAME,
@@ -1398,6 +1398,7 @@ class STARBREAKER_PT_tools(Panel):
         for line in _palette_finish_report_lines(package_root):
             tuning.label(text=line, icon="ERROR")
         tuning.prop(context.scene, SCENE_TRANSLATED_PARALLAX_PROP, text="Parallax")
+        tuning.prop(context.scene, SCENE_SEASON_PROP, text="Season")
         tuning.prop(context.scene, SCENE_PROJECTED_DECALS_PROP, text="Projected Decals")
         for line in _projector_report_lines(package_root):
             tuning.label(text=line)
@@ -1762,8 +1763,7 @@ def register() -> None:
             name="Shaders",
             description=(
                 "Where StarBreaker materials come from: the shaders that the exporter "
-                "translated from the game, or the add-on's hand-made shaders. "
-                "Use Refresh Materials after a change"
+                "translated from the game. Use Refresh Materials after a change"
             ),
             items=MATERIAL_SOURCE_ITEMS,
             default=MATERIAL_SOURCE_DEFAULT,
@@ -1794,6 +1794,21 @@ def register() -> None:
                 "Use Refresh Materials after a change"
             ),
             default=SCENE_TRANSLATED_PARALLAX_DEFAULT,
+        ),
+    )
+    setattr(
+        bpy.types.Scene,
+        SCENE_SEASON_PROP,
+        FloatProperty(
+            name="Season",
+            description=(
+                "For translated materials: the season at the camera, 0 to 1 over one year. "
+                "In the game the planet sets it; no game data has it, so set it here. "
+                "Vegetation picks its albedo colour from it. Changes show with no refresh"
+            ),
+            default=0.0,
+            min=0.0,
+            max=1.0,
         ),
     )
     setattr(
@@ -1919,6 +1934,8 @@ def unregister() -> None:
         delattr(bpy.types.Scene, SCENE_MATERIAL_SOURCE_PROP)
     if hasattr(bpy.types.Scene, SCENE_TRANSLATED_PARALLAX_PROP):
         delattr(bpy.types.Scene, SCENE_TRANSLATED_PARALLAX_PROP)
+    if hasattr(bpy.types.Scene, SCENE_SEASON_PROP):
+        delattr(bpy.types.Scene, SCENE_SEASON_PROP)
     if hasattr(bpy.types.Scene, SCENE_PROJECTED_DECALS_PROP):
         delattr(bpy.types.Scene, SCENE_PROJECTED_DECALS_PROP)
     if hasattr(bpy.types.Scene, SCENE_ENGINE_GLOW_PROP):

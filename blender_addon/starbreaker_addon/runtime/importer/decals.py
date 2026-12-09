@@ -2,9 +2,7 @@
 
 Extracted from ``runtime/_legacy.py``. Owns:
 
-* Virtual-tint palette decal sources for stencil/decal shaders
-  (``_virtual_tint_palette_decal_sockets``,
-  ``_virtual_tint_palette_decal_defaults``).
+* Virtual-tint palette decal defaults (``_virtual_tint_palette_decal_defaults``).
 * Surface→Output shadow wrapper wiring
   (``_plan_casts_no_shadows``, ``_wire_surface_shader_to_output``,
   ``_shadowless_surface_output``).
@@ -30,7 +28,6 @@ from ..record_utils import (
     _public_param_triplet,
     _resolved_submaterial_palette_color,
 )
-from .types import LayerSurfaceSockets
 
 
 class DecalsMixin:
@@ -45,102 +42,6 @@ class DecalsMixin:
     # ------------------------------------------------------------------
     # Virtual-tint palette decal sources
     # ------------------------------------------------------------------
-    def _virtual_tint_palette_decal_sockets(
-        self,
-        nodes: bpy.types.Nodes,
-        submaterial: SubmaterialRecord,
-        palette: PaletteRecord | None,
-        *,
-        x: int,
-        y: int,
-    ) -> Any:
-        has_decal_texture = self._has_palette_decal_texture(palette)
-        fallback_color, alpha = self._virtual_tint_palette_decal_defaults(
-            submaterial,
-            palette,
-            has_decal_texture=has_decal_texture,
-        )
-        if has_decal_texture:
-            group_node = self._palette_group_node(nodes, nodes.id_data.links, palette, x=x, y=y)
-            color_socket = _output_socket(group_node, "Decal Color")
-            alpha_socket = _output_socket(group_node, "Decal Alpha")
-            if color_socket is not None and alpha_socket is not None:
-                if abs(alpha - 1.0) < 1e-6:
-                    return LayerSurfaceSockets(color=color_socket, alpha=alpha_socket)
-                alpha_multiply = next(
-                    (
-                        node
-                        for node in nodes
-                        if node.bl_idname == "ShaderNodeMath"
-                        and getattr(node, "name", "")
-                        == "STARBREAKER_VIRTUAL_TINT_PALETTE_DECAL_ALPHA_MULTIPLY"
-                    ),
-                    None,
-                )
-                if alpha_multiply is None:
-                    alpha_multiply = nodes.new("ShaderNodeMath")
-                    alpha_multiply.name = (
-                        "STARBREAKER_VIRTUAL_TINT_PALETTE_DECAL_ALPHA_MULTIPLY"
-                    )
-                    alpha_multiply.label = "StarBreaker Virtual Tint Palette Decal Alpha"
-                    alpha_multiply.operation = "MULTIPLY"
-                alpha_multiply.location = (x + 220, y - 140)
-                alpha_multiply.inputs[1].default_value = alpha
-                nodes.id_data.links.new(alpha_socket, alpha_multiply.inputs[0])
-                return LayerSurfaceSockets(color=color_socket, alpha=alpha_multiply.outputs[0])
-
-        palette_color_socket = None
-        if palette is not None:
-            palette_channel = submaterial.palette_routing.material_channel
-            channel_name = (
-                palette_channel.name
-                if palette_channel is not None
-                else ("glass" if submaterial.shader_family == "GlassPBR" else None)
-            )
-            if channel_name is not None:
-                palette_color_socket = self._palette_color_socket(
-                    nodes, palette, channel_name, x=x, y=y
-                )
-
-        color_node = next(
-            (
-                node
-                for node in nodes
-                if node.bl_idname == "ShaderNodeRGB"
-                and getattr(node, "name", "") == "STARBREAKER_VIRTUAL_TINT_PALETTE_DECAL_COLOR"
-            ),
-            None,
-        )
-        alpha_node = next(
-            (
-                node
-                for node in nodes
-                if node.bl_idname == "ShaderNodeValue"
-                and getattr(node, "name", "") == "STARBREAKER_VIRTUAL_TINT_PALETTE_DECAL_ALPHA"
-            ),
-            None,
-        )
-
-        if color_node is None:
-            color_node = nodes.new("ShaderNodeRGB")
-            color_node.name = "STARBREAKER_VIRTUAL_TINT_PALETTE_DECAL_COLOR"
-            color_node.label = "StarBreaker Virtual Tint Palette Decal"
-        color_node.location = (x, y)
-
-        if alpha_node is None:
-            alpha_node = nodes.new("ShaderNodeValue")
-            alpha_node.name = "STARBREAKER_VIRTUAL_TINT_PALETTE_DECAL_ALPHA"
-            alpha_node.label = "StarBreaker Virtual Tint Palette Decal Alpha"
-        alpha_node.location = (x, y - 140)
-
-        if palette_color_socket is not None:
-            alpha_node.outputs[0].default_value = alpha
-            return LayerSurfaceSockets(color=palette_color_socket, alpha=alpha_node.outputs[0])
-
-        color_node.outputs[0].default_value = (*fallback_color, 1.0)
-        alpha_node.outputs[0].default_value = alpha
-        return LayerSurfaceSockets(color=color_node.outputs[0], alpha=alpha_node.outputs[0])
-
     def _virtual_tint_palette_decal_defaults(
         self,
         submaterial: SubmaterialRecord,

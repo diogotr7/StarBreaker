@@ -120,6 +120,19 @@ pub trait Binding {
         None
     }
 
+    /// Affine UV coefficients that read texture matrix cells that move with
+    /// time (WOR-1111). Specialization writes each cell as [`Binding::moving`]
+    /// and records the coefficients and the expressions in the variant key.
+    fn uv_affine_cells(&self, _leaf: &str) -> Option<crate::vertex::AffineCells> {
+        None
+    }
+
+    /// The expression of the time of a uniform leaf that the material moves
+    /// with time (a texture matrix cell that a TexMod animates).
+    fn moving(&self, _leaf: &str) -> Option<crate::time::TimeExpr> {
+        None
+    }
+
     /// True: `leaf` is a packed word of the game that the shader declares
     /// as a float and reads by its bits (`asuint`), for example the object
     /// tint `matInfo.x` of a massive instance. The variant reads those bits
@@ -129,10 +142,25 @@ pub trait Binding {
         false
     }
 
+    /// The float `view` input that bits `shift .. shift + width` of the view
+    /// word `leaf` are, read as a half float (the season at the camera,
+    /// WOR-1269). The word must be a [`Binding::packed_word`] too. The
+    /// variant reads that input in place of the unpack.
+    fn view_field(&self, _leaf: &str, _shift: u32, _width: u32) -> Option<String> {
+        None
+    }
+
     /// The 32 bits of the material's value for `leaf` (a float by its bits, a
     /// whole integer word, a boolean as 0 or 1). `None`: the material has no
     /// value for it.
     fn value(&self, kind: Kind, leaf: &str) -> Option<u32>;
+
+    /// Why the material has no value for `leaf`, when it knows (a texture
+    /// matrix that a TexMod moves by a random offset). A refusal for the
+    /// missing value gives it after the leaf name.
+    fn no_value_reason(&self, _leaf: &str) -> Option<String> {
+        None
+    }
 
     /// The graph input of a live value: the float leaf `leaf`, or bits
     /// `shift .. shift + width` (`field`) of the integer leaf `leaf`.
@@ -160,9 +188,11 @@ pub trait Binding {
     }
 
     /// The pixel input that is the screen derivative `which` of the pixel
-    /// input `leaf`, if the family assumes one (for a position: the tangent
-    /// frame of the surface). The graph has that input times
-    /// [`Binding::derivative`]. `None`: the derivative is that constant.
+    /// input `leaf`: for a position, the tangent frame of the surface (with
+    /// [`Binding::derivative`]) or a mesh step. The graph has that input
+    /// times [`Binding::derivative`], or the input itself when there is no
+    /// such constant. `None`: the derivative is that constant, else it stays
+    /// in the graph.
     fn derivative_input(&self, _which: Deriv, _leaf: &str) -> Option<String> {
         None
     }
@@ -364,26 +394,29 @@ fn rebuild(g: &Graph, roots: &[NodeId], rules: &mut dyn Rules) -> Result<(Graph,
                 }
             }),
             Op::Select => Mapped::Node(out.select(args[0], args[1], args[2])),
-            Op::Deriv(which) => Mapped::Node(match rules.derivative() {
-                Some(v) => {
-                    let input = match &out.node(args[0]).op {
-                        Op::Leaf(name) => rules.derivative_input(*which, &name.clone()),
-                        _ => None,
-                    };
-                    let scale = out.float(v);
-                    match input {
-                        Some(input) => {
-                            let input = match rules.leaf(&mut out, Kind::F, &input)? {
-                                Some(id) => id,
-                                None => out.leaf(Kind::F, &input),
-                            };
-                            out.op(ScalarOp::Mul, &[input, scale])
+            Op::Deriv(which) => {
+                let input = match &out.node(args[0]).op {
+                    Op::Leaf(name) => rules.derivative_input(*which, &name.clone()),
+                    _ => None,
+                };
+                Mapped::Node(match (input, rules.derivative()) {
+                    (Some(input), scale) => {
+                        let input = match rules.leaf(&mut out, Kind::F, &input)? {
+                            Some(id) => id,
+                            None => out.leaf(Kind::F, &input),
+                        };
+                        match scale {
+                            Some(v) => {
+                                let scale = out.float(v);
+                                out.op(ScalarOp::Mul, &[input, scale])
+                            }
+                            None => input,
                         }
-                        None => scale,
                     }
-                }
-                None => out.deriv(*which, args[0]),
-            }),
+                    (None, Some(v)) => out.float(v),
+                    (None, None) => out.deriv(*which, args[0]),
+                })
+            }
             Op::Scalar(op) => Mapped::Node(match rules.scalar(&mut out, *op, &args)? {
                 Some(id) => id,
                 None => out.op(*op, &args),
@@ -491,6 +524,43 @@ struct Structural<'a> {
     affine: &'a mut BTreeMap<String, u32>,
 }
 
+impl Structural<'_> {
+    /// The UV of `name` as graph arithmetic: each coefficient is its base
+    /// plus each moving cell's expression of the time times its weight.
+    fn moving_affine(&mut self, out: &mut Graph, name: &str, a: &crate::vertex::AffineCells) -> Result<NodeId, Error> {
+        let mut coefficients: Vec<NodeId> = a.base.iter().map(|v| out.float(*v)).collect();
+        for (i, v) in a.base.iter().enumerate() {
+            self.affine.insert(format!("uv_affine:{name}:{i}"), v.to_bits());
+        }
+        for (cell, weights) in &a.cells {
+            let expr = self.binding.moving(cell).ok_or_else(|| unsupported(format!("moving texture matrix cell without a value: {cell}")))?;
+            // The expression is part of the key: its text holds each
+            // constant exactly.
+            self.affine.insert(format!("uv_affine:{name}:{cell}:{weights:?}:{expr:?}"), 0);
+            let value = expr.emit(out);
+            for (i, w) in weights.iter().enumerate().filter(|(_, w)| **w != 0.0) {
+                let weight = out.float(*w);
+                let term = out.op(ScalarOp::Mul, &[value, weight]);
+                coefficients[i] = out.op(ScalarOp::Add, &[coefficients[i], term]);
+            }
+        }
+        if a.base.iter().chain(a.cells.values().flatten()).any(|v| !v.is_finite()) {
+            return Err(unsupported(format!("nonfinite UV transform: {name}")));
+        }
+        let mut sum = coefficients[4];
+        for (i, &c) in coefficients[..4].iter().enumerate() {
+            if out.const_bits(c) == Some(0.0f32.to_bits()) {
+                continue;
+            }
+            let attribute = if i < 2 { crate::MeshAttribute::Uv } else { crate::MeshAttribute::Uv2 };
+            let mesh = out.leaf(Kind::F, &crate::bind::mesh_leaf(attribute, (i % 2) as u8));
+            let term = out.op(ScalarOp::Mul, &[mesh, c]);
+            sum = out.op(ScalarOp::Add, &[sum, term]);
+        }
+        Ok(sum)
+    }
+}
+
 impl Rules for Structural<'_> {
     fn derivative(&mut self) -> Option<f32> {
         self.binding.derivative()
@@ -502,6 +572,15 @@ impl Rules for Structural<'_> {
 
     fn leaf(&mut self, out: &mut Graph, kind: Kind, name: &str) -> Result<Option<NodeId>, Error> {
         if kind == Kind::F {
+            if let Some(a) = self.binding.uv_affine_cells(name) {
+                return self.moving_affine(out, name, &a).map(Some);
+            }
+            // A uniform that the material moves with time, read by the pixel
+            // shader itself: its expression of the time.
+            if let Some(expr) = self.binding.moving(name) {
+                self.affine.insert(format!("moving:{name}:{expr:?}"), 0);
+                return Ok(Some(expr.emit(out)));
+            }
             if let Some(coefficients) = self.binding.uv_affine(name) {
                 if coefficients.iter().any(|v| !v.is_finite()) {
                     return Err(unsupported(format!("nonfinite UV transform: {name}")));
@@ -556,6 +635,20 @@ impl Rules for Structural<'_> {
     }
 
     fn scalar(&mut self, out: &mut Graph, op: ScalarOp, args: &[NodeId]) -> Result<Option<NodeId>, Error> {
+        // A half-float field of a view word that is a `view` input. The
+        // unpack of the whole word reads its low 16 bits.
+        if op == ScalarOp::Half {
+            let node = out.node(args[0]);
+            let field = match &node.op {
+                Op::Field { leaf, shift, width } => Some((leaf.as_str(), *shift, *width)),
+                Op::Leaf(leaf) if node.kind == Kind::I => Some((leaf.as_str(), 0, 16)),
+                _ => None,
+            };
+            return Ok(match field.and_then(|(leaf, shift, width)| self.binding.view_field(leaf, shift, width)) {
+                Some(input) => Some(out.leaf(Kind::F, &input)),
+                None => None,
+            });
+        }
         // A float member that holds a packed word, converted to an integer
         // (`packed_float`) or read by its bits (`packed_word`): the word. Its
         // fields are then the same as in a build that declares the member as
@@ -590,6 +683,15 @@ struct LiveRules<'a> {
     refused: &'a mut BTreeMap<String, String>,
 }
 
+/// The refusal of a leaf that the material has no value for, with the
+/// reason when the binding knows it ([`Binding::no_value_reason`]).
+fn no_value(binding: &dyn Binding, leaf: &str) -> String {
+    match binding.no_value_reason(leaf) {
+        Some(why) => format!("input without a value: {leaf}: {why}"),
+        None => format!("input without a value: {leaf}"),
+    }
+}
+
 fn field_value(word: u32, shift: u32, width: u32) -> u32 {
     let mask = if width >= 32 { u32::MAX } else { (1 << width) - 1 };
     word.checked_shr(shift).unwrap_or(0) & mask
@@ -602,7 +704,7 @@ impl LiveRules<'_> {
         let live = match live {
             Ok(live) if value.is_some() || !live.foldable => live,
             Ok(_) => {
-                self.refused.insert(source.to_owned(), format!("input without a value: {source}"));
+                self.refused.insert(source.to_owned(), no_value(self.binding, source));
                 return None;
             }
             Err(why) => {
@@ -698,7 +800,7 @@ pub fn specialize(graph: &Graph, roots: &[NodeId], binding: &dyn Binding) -> Res
             let kind = if matches!(source, Source::Leaf(_, Kind2::Bool)) { Kind::B } else { Kind::I };
             let word = binding
                 .value(kind, source.leaf())
-                .ok_or_else(|| unsupported(format!("input without a value: {}", source.leaf())))?;
+                .ok_or_else(|| unsupported(no_value(binding, source.leaf())))?;
             let value = match source {
                 Source::Field(_, shift, width) => field_value(word, shift, width),
                 Source::Leaf(..) => word,

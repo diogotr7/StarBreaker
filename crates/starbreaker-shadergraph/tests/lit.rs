@@ -210,6 +210,36 @@ fn a_mesh_pattern_follows_the_binding_of_the_pixel_inputs() {
     assert!(e.contains("normal"), "{e}");
 }
 
+/// A colour that reads no light (flags of the material turn the lighting of
+/// the pass off, `LightingResult lighting = 0`) is the rest alone: no light
+/// term, smoothness and reflectance 0 (nothing reads them). The normal is the
+/// pixel input that fits the normal rule, which the refraction of the add-on
+/// reads. With no input that fits, the shader is refused.
+#[test]
+fn a_colour_that_reads_no_light_has_the_normal_of_the_mesh_inputs() {
+    use starbreaker_shadergraph::MeshAttribute;
+    use starbreaker_shadergraph::binding::MeshSource;
+    let mesh = |attribute: MeshAttribute| -> BTreeMap<String, MeshSource> {
+        (0..3u8).map(|c| (format!("in.n.{}", ["x", "y", "z"][c as usize]), MeshSource::Attribute { attribute, component: c })).collect()
+    };
+    let mut r = roles();
+    r.normal = vec![sig(&["mesh:normal"], &["mat"])];
+    let mut g = Graph::new();
+    let (tint, emit) = (g.leaf(Kind::F, "mat.tint"), g.leaf(Kind::F, "mat.emit"));
+    let b = back(&mut g, 0.0, 0);
+    let through = g.op(ScalarOp::Mul, &[tint, b]);
+    let colour = g.op(ScalarOp::Add, &[through, emit]);
+    let c = cut(&mut g, &light(), &BTreeMap::new(), &mesh(MeshAttribute::Normal), &r, [colour; 3]).unwrap();
+    let n = ["in.n.x", "in.n.y", "in.n.z"].map(|name| g.leaf(Kind::F, name));
+    assert_eq!(c.normal, n);
+    assert_eq!(g.const_bits(c.smoothness), Some(0.0f32.to_bits()));
+    assert_eq!(c.reflectance.map(|r| g.const_bits(r)), [Some(0.0f32.to_bits()); 3]);
+    assert!(c.diffuse.iter().chain(&c.specular).all(Vec::is_empty));
+    assert_eq!(c.rest, [colour; 3]);
+    let e = cut(&mut g, &light(), &BTreeMap::new(), &mesh(MeshAttribute::Position), &r, [colour; 3]).unwrap_err();
+    assert!(e.contains("normal"), "{e}");
+}
+
 /// A cut with no light terms: its rest is `rest`.
 fn rest_only(g: &mut Graph, rest: [NodeId; 3]) -> LitCut {
     let z = g.float(0.0);

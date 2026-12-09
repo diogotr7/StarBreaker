@@ -266,6 +266,12 @@ impl Translator<'_> {
                 x.iter().map(|&x| if self.g.node(x).kind == to { x } else { self.g.op(cast, &[x]) }).collect()
             }
             SpvOp::Load => match self.val(env, a[0])? {
+                // An element of an array of textures or samplers (WOR-1135:
+                // `Field3DTexture[i]` of `RParticleCommon`) is a resource named
+                // by its path. A dynamic index has no one name.
+                Val::Ptr(p) if p.dynamic.is_empty() && self.m.is_resource(p.ty)? => {
+                    return self.set(env, ins.id, Val::Resource(p.path.as_str().into()));
+                }
                 Val::Ptr(p) => self.load(p.ty, &p.path, &p.dynamic)?,
                 Val::Mem(p) => self.mem_load(mem, &p)?,
                 Val::Resource(name) => return self.set(env, ins.id, Val::Resource(name)),

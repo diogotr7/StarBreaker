@@ -111,7 +111,12 @@ fn a_loop_over_the_lights_becomes_light_leaves() {
 fn a_loop_that_is_not_lit_is_still_refused() {
     let m = loop_module();
     for result in [translate(&m), translate_lit(&m, &rule(&["other"]))] {
-        assert!(matches!(result, Err(Error::Unsupported(why)) if why.contains("constant trip count")));
+        // WOR-1133: the refusal names the inputs of the loop's condition.
+        let why = match result {
+            Err(Error::Unsupported(why)) => why,
+            other => panic!("{:?}", other.err()),
+        };
+        assert!(why.starts_with(starbreaker_shadergraph::translate::LOOP_TRIP_INPUTS) && why.contains("count"), "{why}");
     }
 }
 

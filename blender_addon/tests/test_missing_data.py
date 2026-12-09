@@ -1,0 +1,172 @@
+"""The shared missing-data group: a material with the exporter's ``missing_data``
+field, or of any family but an excluded one whose translation fails, gets
+``SB_MissingData``, never a hand-made shader, and the translation report counts it apart.
+Records are synthetic."""
+
+import os
+import types
+import unittest
+from unittest import mock
+
+import fake_nodes
+
+fake_nodes.install()
+
+import test_translated as base  # noqa: E402
+from starbreaker_addon.manifest import SubmaterialRecord  # noqa: E402
+from starbreaker_addon.runtime.constants import (  # noqa: E402
+    MATERIAL_BUILT_MISSING_DATA,
+    PROP_MATERIAL_SOURCE,
+)
+from starbreaker_addon.runtime.importer import missing_data  # noqa: E402
+from starbreaker_addon.runtime.importer.builders import BuildersMixin  # noqa: E402
+
+
+class MissingDataTests(base.TranslatedCase):
+    def importer(self, mode=base.MATERIAL_SOURCE_TRANSLATED):
+        hand = []
+
+        class Importer(base.Importer, BuildersMixin, base.MaterialsMixin):
+            def _palette_scope(self, palette=None):
+                return "synthetic scope"
+
+            def _sweep_unreachable_nodes(self, material):
+                pass
+
+            def _report_missing_palette_finish(self, material, palette):
+                pass
+
+            def _build_principled_material(self, material, *args):
+                hand.append(material.name)
+
+        importer = Importer(self.root, mode=mode)
+        importer.hand = hand
+        return importer
+
+    def managed(self, importer, raw, family="Synthetic"):
+        record = SubmaterialRecord.from_value(
+            {**raw, "shader_family": family, "submaterial_name": "surface", "activation_state": "active"}
+        )
+        material = fake_nodes.Material(f"synthetic {family}")
+        sidecar = types.SimpleNamespace(normalized_export_relative_path="Data/synthetic.materials.json")
+        importer._build_managed_material(material, "", sidecar, record, None, "synthetic identity")
+        return material
+
+    def group_of(self, material):
+        groups = [n for n in material.node_tree.nodes if n.bl_idname == "ShaderNodeGroup"]
+        self.assertEqual(len(groups), 1)
+        return groups[0]
+
+    def test_a_material_with_missing_data_gets_the_shared_group(self):
+        importer = self.importer()
+        raw = {"missing_data": {"cause": "texture_file", "reason": "synthetic reason"}}
+        material = self.managed(importer, raw)
+        group = self.group_of(material)
+        self.assertEqual(group.node_tree.name, missing_data.MISSING_DATA_GROUP)
+        self.assertEqual(material[PROP_MATERIAL_SOURCE], MATERIAL_BUILT_MISSING_DATA)
+        self.assertEqual(importer.hand, [])
+        report = importer.translation_report()
+        self.assertEqual(report["missing_data"], {"texture_file": 1})
+        self.assertEqual((report["translated"], report["fallbacks"]), (0, []))
+        # One group for all such materials.
+        other = self.managed(importer, raw, family="Other")
+        self.assertIs(self.group_of(other).node_tree, group.node_tree)
+
+    def test_a_refused_material_of_a_family_that_is_not_excluded_gets_the_shared_group_and_is_counted(self):
+        # WOR-1138: also a family the add-on has never seen (a later game patch).
+        importer = self.importer()
+        material = self.managed(importer, {})
+        self.assertEqual(self.group_of(material).node_tree.name, missing_data.MISSING_DATA_GROUP)
+        self.assertEqual(importer.hand, [])
+        self.assertEqual(importer.translation_report()["missing_data"], {missing_data.MISSING_DATA_REFUSED: 1})
+
+    def test_a_reused_missing_data_material_is_counted_as_missing_data(self):
+        # WOR-1116: a refresh that keeps a current missing-data material must not report it as a hand port.
+        raw = {"missing_data": {"cause": "engine_slot", "reason": "synthetic reason"}}
+        material = self.managed(self.importer(), raw)
+        importer = self.importer()  # a new run: its report is empty
+        record = SubmaterialRecord.from_value(
+            {**raw, "shader_family": "Synthetic", "submaterial_name": "surface", "activation_state": "active"}
+        )
+        self.assertFalse(importer._material_source_is_stale(material, record, None))
+        report = importer.translation_report()
+        self.assertEqual((report["missing_data"], report["fallbacks"]), ({"engine_slot": 1}, []))
+
+    def test_a_stencil_only_material_is_built_as_nodraw(self):
+        # WOR-1277: `stencil_only` (in place of a graph) is invisible, as NoDraw: not missing data, not a hand port.
+        importer = self.importer()
+        importer._build_nodraw_material = mock.Mock()
+        material = self.managed(importer, {"stencil_only": {"reason": "stencil only: synthetic reason"}})
+        importer._build_nodraw_material.assert_called_once_with(material)
+        self.assertEqual(importer.hand, [])
+        self.assertEqual(importer.translation_report()["missing_data"], {})
+
+    def test_a_reused_stencil_only_material_is_current_and_not_reported(self):
+        # WOR-1277: the build of a nodraw material has no report entry and no graph; a refresh keeps it the same.
+        raw = {"stencil_only": {"reason": "stencil only: synthetic reason"}}
+        importer = self.importer()
+        importer._build_nodraw_material = mock.Mock()
+        material = self.managed(importer, raw)
+        importer = self.importer()  # a new run: its report is empty
+        record = SubmaterialRecord.from_value(
+            {**raw, "shader_family": "Synthetic", "submaterial_name": "surface", "activation_state": "active"}
+        )
+        self.assertFalse(importer._material_source_is_stale(material, record, None))
+        report = importer.translation_report()
+        self.assertEqual((report["missing_data"], report["fallbacks"]), ({}, []))
+
+    def test_no_retired_family_is_excluded(self):
+        # The family tasks WOR-1112..1137: none of these may reach a hand-made shader again.
+        retired = ("Illum", "HardSurface", "GlassPBR", "MeshDecal", "HairPBR", "Hair", "Layer", "LayerBlend_V2",
+                   "DisplayScreen", "Monitor", "Decal", "UIMesh", "UIPlane", "Hologram", "HologramCIG",
+                   "HolographicProjection", "Eye", "HumanSkin_V2", "Organic", "Vegetation", "Cloth",
+                   "ScopePBR", "Scopes", "Shield", "Shield_FromConcept2", "Shield_Holo", "Shield_UVWVolume",
+                   "AuxMesh", "CharCustomizerHighlighting", "JumpPointTunnel", "Lensoptics.Enable", "Lightning",
+                   "QuantumDriveInternal", "SDFImpactGlow")
+        for family in retired:
+            self.assertNotIn(family, missing_data.EXCLUDED_FAMILIES)
+
+    def test_the_excluded_families_are_the_owner_list(self):
+        # The WOR-1042 plan, "Excluded" (revision 7): they keep the principled builder.
+        self.assertEqual(missing_data.EXCLUDED_FAMILIES, frozenset({
+            "Sky", "SkyHDR", "Starfield", "CubemapBackdrop.General", "Water", "WaterDecal", "WaterVolume",
+            "Waterfall", "RaindropOccluder", "GeometryBeam", "LightBeam.LightBeam", "TemplBeamProc",
+            "Laser_projectile", "Particles", "Particleimposter", "VFX_Transparent", "SpaceDust", "Common.Cloud",
+            "DistanceClouds", "DistanceNebula", "VolumeObject", "Ping", "PingCIG", "MeshDataDebug",
+            "SdfDebugDraw", "ReferenceImage", "UpscaleHalfRes", "",
+        }))
+
+    def test_a_refused_layer_blend_v2_material_gets_the_shared_group(self):
+        # WOR-1113: LayerBlend_V2 is retired; with no graph it never reaches the hand-made layered shader.
+        importer = self.importer()
+        material = self.managed(importer, {}, family="LayerBlend_V2")
+        self.assertEqual(self.group_of(material).node_tree.name, missing_data.MISSING_DATA_GROUP)
+        self.assertEqual(importer.hand, [])
+        self.assertEqual(importer.translation_report()["missing_data"], {missing_data.MISSING_DATA_REFUSED: 1})
+
+    def test_only_an_excluded_family_keeps_the_principled_builder(self):
+        # The engine names shaders without case; a family with no table keeps the case of its .mtl.
+        for family, hand in (("Sky", ["synthetic Sky"]), ("sky", ["synthetic sky"]), ("PARTICLEIMPOSTER", ["synthetic PARTICLEIMPOSTER"]),
+                             ("", ["synthetic "]), ("ScopePBR", []), ("Synthetic", [])):
+            with self.subTest(family=family):
+                importer = self.importer()
+                material = self.managed(importer, {}, family=family)
+                self.assertEqual(importer.hand, hand)
+                if not hand:
+                    self.assertEqual(self.group_of(material).node_tree.name, missing_data.MISSING_DATA_GROUP)
+
+    def test_an_excluded_family_with_missing_data_gets_the_shared_group(self):
+        importer = self.importer()
+        material = self.managed(importer, {"missing_data": {"cause": "layer", "reason": "synthetic reason"}}, family="Sky")
+        self.assertEqual(self.group_of(material).node_tree.name, missing_data.MISSING_DATA_GROUP)
+        self.assertEqual(importer.hand, [])
+
+    def test_strict_mode_accepts_the_shared_group(self):
+        importer = self.importer()
+        with mock.patch.dict(os.environ, STARBREAKER_STRICT_TRANSLATED="1"):
+            material = self.managed(importer, {"missing_data": {"cause": "layer", "reason": "synthetic reason"}})
+        self.assertEqual(material[PROP_MATERIAL_SOURCE], MATERIAL_BUILT_MISSING_DATA)
+
+
+if __name__ == "__main__":
+    unittest.main()

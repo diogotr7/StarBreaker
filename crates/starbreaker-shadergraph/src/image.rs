@@ -2,7 +2,8 @@
 //!
 //! - `Translator::sample`: a filtered texture read. It keeps the coordinates
 //!   and the level or the bias, and drops explicit gradients. A constant
-//!   texel offset at an explicit constant level moves the coordinates.
+//!   texel offset at an explicit constant level, or at the implicit level
+//!   (taken as level 0, owner's decision WOR-1239), moves the coordinates.
 //! - `Translator::fetch`: one texel by its integer position (`OpImageFetch`).
 //!   A texture read gives numbers; for a texture of integers, each channel
 //!   is converted to an integer.
@@ -25,6 +26,7 @@ impl Translator<'_> {
         };
         let mut coords = self.scalars(env, a[1])?.to_vec();
         let mut operands = ImageOperands::from_bits_retain(a.get(2).copied().unwrap_or(0));
+        let implicit = operands & !ImageOperands::CONST_OFFSET == ImageOperands::empty();
         // A constant texel offset is the last operand (operands are in the
         // order of their bits; a gradient has two).
         let offset = operands.contains(ImageOperands::CONST_OFFSET).then(|| {
@@ -45,7 +47,8 @@ impl Translator<'_> {
         };
         if let Some(offset) = offset {
             let offset = self.scalars(env, offset.ok_or_else(|| Error::Malformed("image operand with no value".into()))?)?;
-            self.offset(&image, &mut coords, &offset, mode, extra)?;
+            let level = if implicit { Some(self.g.float(0.0)) } else { extra.filter(|_| mode == TexMode::Lod) };
+            self.offset(&image, &mut coords, &offset, level)?;
         }
         let read = TexRead { image: image.to_string(), sampler: sampler.to_string(), mode, coords: coords.len() as u8 };
         let t = self.g.tex(read, &coords, extra);
@@ -55,9 +58,13 @@ impl Translator<'_> {
     /// A constant texel offset, added to the coordinates: `offset * 2^level /
     /// size` for each axis that it has. The size is the input
     /// `size(<image>)` (as for `OpImageQuerySizeLod`), and the level must be
-    /// an explicit constant: with an implicit level the texel is not known.
-    fn offset(&mut self, image: &str, coords: &mut [NodeId], offset: &[NodeId], mode: TexMode, level: Option<NodeId>) -> Result<(), Error> {
-        let level = level.filter(|_| mode == TexMode::Lod).and_then(|l| self.g.const_bits(l)).map(f32::from_bits);
+    /// a constant. At the implicit level the GPU picks the level from the
+    /// screen derivatives of the coordinates, which the graph has no input
+    /// for; the caller passes level 0 there (owner's decision WOR-1239: exact
+    /// up close, a thinner step at a distance). With a bias or gradients the
+    /// level is not known (`None`).
+    fn offset(&mut self, image: &str, coords: &mut [NodeId], offset: &[NodeId], level: Option<NodeId>) -> Result<(), Error> {
+        let level = level.and_then(|l| self.g.const_bits(l)).map(f32::from_bits);
         let Some(level) = level.filter(|l| l.fract() == 0.0) else {
             return unsupported("a texel offset with a detail level that is not an explicit constant");
         };

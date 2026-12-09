@@ -1,7 +1,7 @@
 //! Missing texture causes stay distinct from a table's absent-slot channels.
 //! Synthetic records exercise missing exports, virtual inputs and size queries.
 
-use super::textures::{DdsInfo, material_textures};
+use super::textures::{DdsInfo, textures_no_slot};
 use starbreaker_shadergraph::binding::{Table, tables};
 
 fn table() -> Table {
@@ -33,7 +33,7 @@ fn absent_slot_channels_do_not_replace_a_named_missing_image_or_virtual_input() 
         let record = serde_json::json!({"texture_slots": [{
             "slot": "TexSlot1", "source_path": source, "is_virtual": virtual_slot, "export_path": null
         }]});
-        let out = material_textures(&table(), &record, &mut |_| -> Result<DdsInfo, String> {
+        let out = textures_no_slot(&table(), &record, &mut |_| -> Result<DdsInfo, String> {
             panic!("no file")
         });
         assert!(!out.constants.contains_key("Synthetic"), "{source}");
@@ -43,7 +43,7 @@ fn absent_slot_channels_do_not_replace_a_named_missing_image_or_virtual_input() 
 
 #[test]
 fn constant_channels_do_not_prove_the_dimensions_of_an_absent_engine_image() {
-    let out = material_textures(&table(), &serde_json::json!({}), &mut |_| panic!("no file"));
+    let out = textures_no_slot(&table(), &serde_json::json!({}), &mut |_| panic!("no file"));
     assert_eq!(out.constants["Synthetic"], [0.125, 0.25, 0.375, 0.5]);
     assert!(!out.sizes.contains_key("Synthetic"));
 }

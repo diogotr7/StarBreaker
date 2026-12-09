@@ -95,7 +95,6 @@ def _load_orchestration() -> types.ModuleType:
 
     for submodule, names in {
         "manifest": ("MaterialSidecar", "PackageBundle", "SceneInstanceRecord", "SubmaterialRecord"),
-        "material_contract": ("TemplateContract",),
         "palette": ("palette_for_id", "resolved_palette_id"),
     }.items():
         stub = types.ModuleType(f"sb_scene_test_addon.{submodule}")
@@ -113,8 +112,6 @@ def _load_orchestration() -> types.ModuleType:
         "layers": "LayersMixin",
         "materials": "MaterialsMixin",
         "palette": "PaletteMixin",
-        "skin": "SkinMixin",
-        "hair": "HairMixin",
         "translated": "TranslatedMixin",
         "projected_decals": "ProjectedDecalsMixin",
     }.items():

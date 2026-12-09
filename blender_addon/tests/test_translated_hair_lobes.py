@@ -1,6 +1,6 @@
 """Translated shaders: lighting type ``hair_lobes`` (contract version 9).
 
-An opt-in compatibility prototype for the old ``Hair`` family's cap pass, not a
+An opt-in compatibility graph for the old ``Hair`` family's cap pass, not a
 compiled translation. ``SB To Principled Hair_Lobes``: a Diffuse BSDF, two Hair
 BSDF reflection lobes, an Emission shader and a Transparent BSDF for the light
 from behind. Stub suite (no Blender), with the helpers of ``test_translated.py``;
@@ -29,7 +29,7 @@ HAIR_OUTPUTS = (
     "hair_tangent", "hair_exponent", "hair_colour",
     "hair_tangent_secondary", "hair_exponent_secondary", "hair_colour_secondary",
 )
-PROTOTYPE = "compatibility prototype: old Hair two-lobe, lab state WOR-1069/WOR-1105"
+COMPAT_CLASS = "compatibility: old Hair two-lobe, Blender hair lobes for Kajiya-Kay"
 
 
 def fixture() -> dict:
@@ -139,19 +139,19 @@ class HairLobesGroupTests(unittest.TestCase):
 
 
 class HairLobesMaterialTests(base.TranslatedCase):
-    def test_the_material_is_labelled_a_compatibility_prototype(self) -> None:
+    def test_the_material_is_labelled_a_compatibility_graph(self) -> None:
         material, built = self.build(base.Importer(self.root), self.record(fixture()))
         self.assertTrue(built)
-        self.assertEqual(material[base.translated.PROP_TRANSLATED_CLASS], PROTOTYPE)
+        self.assertEqual(material[base.translated.PROP_TRANSLATED_CLASS], COMPAT_CLASS)
         output = next(n for n in material.node_tree.nodes if n.bl_idname == "ShaderNodeOutputMaterial")
         lighting = output.inputs[0].links[0].from_socket.node
         self.assertEqual(lighting.node_tree.name, "SB To Principled Hair_Lobes")
-        self.assertEqual(lighting.label, planning.PROTOTYPE_NODE_LABEL)
+        self.assertEqual(lighting.label, planning.COMPAT_NODE_LABEL)
         self.assertLessEqual(len(lighting.label), 63)  # Blender cuts a longer label
 
-    def test_a_compiled_translation_has_no_prototype_label(self) -> None:
+    def test_a_compiled_translation_has_no_compatibility_label(self) -> None:
         material = base.fake_nodes.Material("material")
-        material[base.translated.PROP_TRANSLATED_CLASS] = PROTOTYPE  # an earlier build of the same material
+        material[base.translated.PROP_TRANSLATED_CLASS] = COMPAT_CLASS  # an earlier build of the same material
         importer = base.Importer(self.root)
         self.assertTrue(importer._build_translated_material(material, self.record(base.samples.constants()), None, base.plan_for()))
         self.assertNotIn(base.translated.PROP_TRANSLATED_CLASS, material)
@@ -189,10 +189,10 @@ class HairLobesBlenderTests(unittest.TestCase):
             with self.subTest(stage=stage["stage"]):
                 self.assertEqual(stage["structure"], stages[0]["structure"])
                 self.assertEqual(stage["material_nodes"], stages[0]["material_nodes"])
-                self.assertEqual(stage["label"], planning.PROTOTYPE_NODE_LABEL)
+                self.assertEqual(stage["label"], planning.COMPAT_NODE_LABEL)
                 self.assertEqual(stage["materials"], 1)
                 self.assertEqual(stage["lighting_groups"], 1)
-                self.assertEqual(stage["provenance"], PROTOTYPE)
+                self.assertEqual(stage["provenance"], COMPAT_CLASS)
         structure = stages[0]["structure"]
         lobes = sorted(structure["lobes"], key=lambda lobe: lobe["tangent"])
         self.assertEqual([lobe["tangent"] for lobe in lobes], ["Hair Tangent", "Hair Tangent Secondary"])

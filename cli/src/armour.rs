@@ -97,7 +97,7 @@ impl ArmourCommand {
             kind: starbreaker_3d::ExportKind::Decomposed,
             format: starbreaker_3d::ExportFormat::Blend,
             texture_mip,
-            shader_graphs: shader_graphs.options(),
+            shader_graphs: shader_graphs.enabled,
             ..starbreaker_3d::ExportOptions::default()
         };
         let export = starbreaker_3d::character::package::export_character_package(&p4k, &db, &chf_bytes, &name, &opts, &clips, &entries)
@@ -138,10 +138,10 @@ mod tests {
     fn shader_graphs_is_an_option_of_the_export() {
         let ArmourCommand::Export { shader_graphs, .. } =
             Cli::try_parse_from(["t", "export", "o", "--wear", "a"]).unwrap().command;
-        assert!(shader_graphs.options().is_none());
+        assert!(!shader_graphs.enabled);
         let ArmourCommand::Export { shader_graphs, .. } =
             Cli::try_parse_from(["t", "export", "o", "--wear", "a", "--shader-graphs"]).unwrap().command;
-        assert!(shader_graphs.options().is_some());
+        assert!(shader_graphs.enabled);
     }
 
     #[test]

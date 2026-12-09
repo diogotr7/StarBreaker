@@ -363,28 +363,10 @@
   },
   "material_textures": {
     "diffuseMap": {
-      "slot": "TexSlot1",
-      "absent": {
-        "channels": [
-          1.0,
-          1.0,
-          1.0,
-          1.0
-        ],
-        "assumed": "assumed: white, the colour is then MatDifColor and the opacity 1. The engine loads a white default texture for empty slots (Engine/EngineAssets/Textures/White.dds, 1, 1, 1, 1), but which default it binds for each slot is engine code, not game data. The add-on has no Cloth shader; its generic hand-made shader links no base colour image when the slot has no file: blender_addon/starbreaker_addon/runtime/importer/builders.py:2606."
-      }
+      "slot": "TexSlot1"
     },
     "normalMap": {
-      "slot": "TexSlot2",
-      "absent": {
-        "channels": [
-          0.0,
-          0.0,
-          0.0,
-          0.0
-        ],
-        "assumed": "assumed: 0 for the two channels, a flat surface (the shader reads signed values and makes the third component). The engine default normal map Engine/EngineAssets/Textures/White_ddn.dds is a signed two-channel image with the value 0. The add-on has no Cloth shader; its generic hand-made shader makes no normal when the slot has no file: blender_addon/starbreaker_addon/runtime/importer/builders.py:2639."
-      }
+      "slot": "TexSlot2"
     },
     "detailMap": {
       "slot": "TexSlot6"

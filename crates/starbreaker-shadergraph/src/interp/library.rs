@@ -22,21 +22,23 @@ impl Interp<'_> {
         };
         // Image operands mask: Bias 1, Lod 2, Grad 4. Gradients select a detail
         // level only, and one pixel has none: they are not passed on.
-        // ConstOffset 8, at an explicit level: `offset * 2^level / size` in
+        // ConstOffset 8, at an explicit level or at the implicit level (taken
+        // as level 0, owner's decision WOR-1239): `offset * 2^level / size` in
         // each axis that it has, with the size from the input `size(<image>)`.
-        let (mode, extra) = match a.get(2).copied().unwrap_or(0) {
-            0 | 4 => (TexMode::Auto, None),
+        let mask = a.get(2).copied().unwrap_or(0);
+        let (mode, extra) = match mask {
+            0 | 4 | 8 => (TexMode::Auto, None),
             1 => (TexMode::Bias, Some(float(&self.value(a[3])?)?)),
             2 | 10 => (TexMode::Lod, Some(float(&self.value(a[3])?)?)),
             mask => return unsupported(format!("image operands {mask:#x}")),
         };
         let mut coords = coords;
-        if a.get(2) == Some(&10) {
+        if mask & 8 != 0 {
             let level = extra.unwrap_or(0.0);
             if level.fract() != 0.0 {
                 return unsupported("a texel offset at a level that is not whole");
             }
-            let offset: Vec<u32> = match self.value(a[4])? {
+            let offset: Vec<u32> = match self.value(a[3 + usize::from(extra.is_some())])? {
                 Value::U(x) => vec![x],
                 Value::Agg(v) => v.iter().map(uint).collect::<Result<_, _>>()?,
                 _ => return bad("a texel offset that is not an integer"),

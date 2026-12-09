@@ -19,8 +19,13 @@
 //! reasons of the others (with three examples each). A third argument, a
 //! text file with one material file path on each line, reads only those
 //! files. Each file that has a named family is printed to stderr as
-//! `file <family> <path>`, and each submaterial with no surface as
-//! `fail <family> <path> <submaterial>\t<reason>`. Each submaterial goes the
+//! `file <family> <path>`, each submaterial with no surface as
+//! `fail <family> <path> <submaterial>\t<reason>`, and each submaterial that
+//! gets the shared missing-data graph as
+//! `shared <family> <path> <submaterial>\t<cause>\t<reason>`, and each
+//! submaterial that only marks the stencil buffer (exported invisible,
+//! `stencil_only`) as `stencil <family> <path> <submaterial>\t<reason>`
+//! (both counted apart from refusals). Each submaterial goes the
 //! whole export path (the graph file is made and checked, not written), and
 //! only its result counts. `CENSUS_SHARD=k/n` (environment) reads only every
 //! n-th file from the k-th, so that n processes can run one census.
@@ -55,6 +60,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 
+use starbreaker_3d::shader_graph::missing_data::MissingCause;
+use starbreaker_3d::shader_graph::stencil::is_stencil_only;
 use starbreaker_3d::shader_graph::{ShaderGraphs, load_material_file};
 use starbreaker_p4k::MappedP4k;
 use starbreaker_shadergraph::graph::Op;
@@ -241,8 +248,9 @@ fn family_census(p4k_path: &str, families: &[String], list: Option<&str>) -> Res
     let p4k = MappedP4k::open(p4k_path)?;
     let mut graphs = ShaderGraphs::open(&p4k, None)?;
     let paths = census_paths(&p4k, list)?;
-    // family -> (submaterials, translated, reason -> examples)
-    let mut out: BTreeMap<&str, (usize, usize, BTreeMap<String, Vec<String>>)> = BTreeMap::new();
+    // family -> (submaterials, translated, reason -> examples, missing-data cause -> count, stencil only)
+    type Counts = (usize, usize, BTreeMap<String, Vec<String>>, BTreeMap<&'static str, usize>, usize);
+    let mut out: BTreeMap<&str, Counts> = BTreeMap::new();
     for path in &paths {
         let Some(mtl) = load_material_file(&p4k, path) else { continue };
         let mut found = BTreeSet::new();
@@ -257,9 +265,24 @@ fn family_census(p4k_path: &str, families: &[String], list: Option<&str>) -> Res
             // the surface and proves the tidy graph. A census check of its own
             // would refuse what the export keeps (blended decals write no
             // lighting model) or keep what it refuses.
-            match graphs.material_graph(&p4k, sub) {
-                Ok(_) => entry.1 += 1,
-                Err(why) => {
+            let why = match graphs.material_graph(&p4k, sub) {
+                Ok(_) => {
+                    entry.1 += 1;
+                    continue;
+                }
+                Err(why) => why,
+            };
+            if is_stencil_only(&why) {
+                eprintln!("stencil {family} {path} {}\t{why}", sub.name);
+                entry.4 += 1;
+                continue;
+            }
+            match MissingCause::of(&why) {
+                Some(cause) => {
+                    eprintln!("shared {family} {path} {}\t{}\t{why}", sub.name, cause.id());
+                    *entry.3.entry(cause.id()).or_default() += 1;
+                }
+                None => {
                     eprintln!("fail {family} {path} {}\t{why}", sub.name);
                     entry.2.entry(why).or_default().push(format!("{path} {}", sub.name))
                 }
@@ -267,11 +290,19 @@ fn family_census(p4k_path: &str, families: &[String], list: Option<&str>) -> Res
         }
     }
     for family in families {
-        let Some((total, translated, reasons)) = out.get(family.as_str()) else {
+        let Some((total, translated, reasons, shared, stencil)) = out.get(family.as_str()) else {
             println!("{family}: no submaterial");
             continue;
         };
-        println!("{family}: {translated} of {total} submaterials have a graph");
+        let refused: usize = reasons.values().map(Vec::len).sum();
+        let shared_rows: usize = shared.values().sum();
+        println!(
+            "{family}: {translated} of {total} submaterials have a graph, {shared_rows} use the shared missing-data graph, \
+             {stencil} only mark the stencil buffer, {refused} refused"
+        );
+        for (cause, n) in shared {
+            println!("  {n:5} shared missing-data graph: {cause}");
+        }
         let mut reasons: Vec<_> = reasons.iter().collect();
         reasons.sort_by_key(|(_, names)| std::cmp::Reverse(names.len()));
         for (why, names) in reasons {

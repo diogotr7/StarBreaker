@@ -6,7 +6,7 @@ graph of its variant: shared node groups (``graph_emit.py``), the textures and
 values of the material in its own tree, the palette group, then
 ``SB To Principled <type>`` (``to_principled.py``) and the Material Output.
 The scene's wear slider gives the ``Instance Wear`` input. A graph that is not a
-compiled translation (``PROTOTYPE_LIGHTING_TYPES``, lighting type ``hair_lobes``)
+compiled translation (``COMPAT_LIGHTING_TYPES``, lighting type ``hair_lobes``)
 labels its ``SB To Principled`` node and the material (``PROP_TRANSLATED_CLASS``).
 The blend mode, the shadow mode, the backface setting and the shadowless wrapper
 come from the template plan, through shared material settings and decal wiring.
@@ -27,15 +27,17 @@ from typing import Any
 
 import bpy
 from .strict_materials import strict_translated
+from .missing_data import MissingDataMixin
 
 from ...manifest import PaletteRecord, SubmaterialRecord
 from ...palette import palette_decal_color, palette_decal_texture, palette_finish_glossiness_factor, palette_finish_specular
 from ..constants import (
     MATERIAL_BUILT_HAND_PORT,
+    MATERIAL_BUILT_MISSING_DATA,
     MATERIAL_BUILT_TRANSLATED,
     MATERIAL_SOURCE_DEFAULT,
-    MATERIAL_SOURCE_HAND_PORT,
     PROP_MATERIAL_SOURCE,
+    PROP_TEMPLATE_KEY,
     PROP_TRANSLATED_CLASS,
     PROP_TRANSLATED_VARIANT,
     PROP_TRANSLATED_WEAR,
@@ -49,8 +51,8 @@ from ..shader_graph_plan import (
     PALETTE_ENTRY_CHANNELS,
     PALETTE_ENTRY_DECALS,
     PALETTE_WHOLE,
-    PROTOTYPE_LIGHTING_TYPES,
-    PROTOTYPE_NODE_LABEL,
+    COMPAT_LIGHTING_TYPES,
+    COMPAT_NODE_LABEL,
     RENDER_TO_TEXTURE,
     GraphPlan,
     MaterialBinding,
@@ -109,7 +111,7 @@ def _uses_instance_wear(plan: GraphPlan) -> bool:
                for item in plan.graph.inputs)
 
 
-class TranslatedMixin:
+class TranslatedMixin(MissingDataMixin):
     """Builds a material from the shader graph of its variant."""
 
     def _translated_state(self) -> dict[str, Any]:
@@ -151,8 +153,6 @@ class TranslatedMixin:
         self, material_name: str, submaterial: SubmaterialRecord, palette: PaletteRecord | None
     ) -> _Translation | None:
         """The translation of this material, or ``None``: the hand port builds it. Goes into the report."""
-        if self._material_source_mode() == MATERIAL_SOURCE_HAND_PORT:
-            return None
         state = self._translated_state()
         # The record is kept with its decision: `id` is unique only while the object lives.
         parallax = self._translated_parallax()
@@ -199,9 +199,18 @@ class TranslatedMixin:
         self, material: bpy.types.Material, submaterial: SubmaterialRecord, palette: PaletteRecord | None
     ) -> bool:
         """True when the material was built from the other source than the scene setting now selects."""
+        if material.get(PROP_TEMPLATE_KEY) == "nodraw":
+            # As its build (importer/material_build.py): no graph, no report entry. A
+            # material whose plan is no longer nodraw is rebuilt by its template key.
+            return False
         translation = self._translation_for(material.name, submaterial, palette)
         wanted = MATERIAL_BUILT_HAND_PORT if translation is None else MATERIAL_BUILT_TRANSLATED
-        if strict_translated() and translation is None:
+        cause = self._missing_data_cause(submaterial, False) if translation is None else None
+        if cause is not None:
+            wanted = MATERIAL_BUILT_MISSING_DATA
+            # A reused material is not built again: its report entry is the shared group's.
+            self._translated_state()["report"][material.name].update(source=MATERIAL_BUILT_MISSING_DATA, reason=cause)
+        if strict_translated() and translation is None and wanted == MATERIAL_BUILT_HAND_PORT:
             return True  # Rebuild cached hand ports so the builder guard verifies them too.
         if (material.get(PROP_MATERIAL_SOURCE) or MATERIAL_BUILT_HAND_PORT) != wanted:
             return True
@@ -305,9 +314,9 @@ class TranslatedMixin:
             connect(sample.uv, sample_nodes[sample.op.id].inputs[0], VECTOR)
         lighting = nodes.new("ShaderNodeGroup")
         lighting.node_tree = ensure_to_principled_group(graph.lighting_type)
-        prototype = PROTOTYPE_LIGHTING_TYPES.get(graph.lighting_type)
-        if prototype is not None:
-            lighting.label = PROTOTYPE_NODE_LABEL
+        compat_class = COMPAT_LIGHTING_TYPES.get(graph.lighting_type)
+        if compat_class is not None:
+            lighting.label = COMPAT_NODE_LABEL
         for name, source in graph_plan.outputs.items():
             connect(source, lighting.inputs[TO_PRINCIPLED_INPUTS[name]], SURFACE_OUTPUTS[name])
         output = nodes.new("ShaderNodeOutputMaterial")
@@ -315,8 +324,8 @@ class TranslatedMixin:
         arrange(tree)
         self._configure_material(material, blend_method=plan.blend_method, shadow_method=plan.shadow_method)
         material[PROP_TRANSLATED_VARIANT] = graph.variant_key
-        if prototype is not None:
-            material[PROP_TRANSLATED_CLASS] = prototype
+        if compat_class is not None:
+            material[PROP_TRANSLATED_CLASS] = compat_class
         else:
             material.pop(PROP_TRANSLATED_CLASS, None)
         if _uses_instance_wear(graph_plan):
@@ -331,25 +340,27 @@ class TranslatedMixin:
         """The materials of this run: how many are translated, and each fallback with its reason."""
         entries = list(self._translated_state()["report"].values())
         fallbacks = [entry for entry in entries if entry["source"] == MATERIAL_BUILT_HAND_PORT]
+        missing = [entry for entry in entries if entry["source"] == MATERIAL_BUILT_MISSING_DATA]
         return {
             "mode": self._material_source_mode(),
-            "translated": len(entries) - len(fallbacks),
+            "translated": len(entries) - len(fallbacks) - len(missing),
             "fallbacks": sorted(fallbacks, key=lambda entry: (entry["reason"], entry["material"])),
+            # The shared missing-data group, by cause (importer/missing_data.py). Not fallbacks.
+            "missing_data": dict(sorted(Counter(entry["reason"] for entry in missing).items())),
         }
 
     def publish_translation_report(self) -> dict[str, Any]:
-        """Store the report on the package root and print its counts. With ``Hand port``
-        there is no report, and the report of an earlier run is removed."""
+        """Store the report on the package root and print its counts."""
         report = self.translation_report()
         package_root = getattr(self, "package_root", None)
         if package_root is None:
             return report
-        if report["mode"] == MATERIAL_SOURCE_HAND_PORT:
-            package_root.pop(PROP_TRANSLATION_REPORT, None)
-            return report
         package_root[PROP_TRANSLATION_REPORT] = json.dumps(report, sort_keys=True)
         by_reason = Counter(entry["reason"] for entry in report["fallbacks"])
-        print(f"StarBreaker translated shaders ({report['mode']}): {report['translated']} translated, {len(report['fallbacks'])} hand port")
+        missing = sum(report["missing_data"].values())
+        print(f"StarBreaker translated shaders ({report['mode']}): {report['translated']} translated, {len(report['fallbacks'])} hand port, {missing} missing data")
+        for cause, count in report["missing_data"].items():
+            print(f"  missing data, {cause}: {count}")
         for reason, count in by_reason.items():
             print(f"  hand port, {reason}: {count}")
         return report

@@ -24,6 +24,8 @@ server, export pipeline). Blender-addon-specific guidance lives in
   The decomposed export calls it from `crates/starbreaker-3d/src/shader_graph/`
   (`--shader-graphs`; survey:
   `cargo run -p starbreaker-3d --example shader_variants -- <Data.p4k> <material file>`).
+  Family census with a base diff: `scripts/shader_census.py`; ship import
+  proof: `scripts/shader_import_probe.sh` (see `docs/retirement/README.md`, "Tools").
 - `crates/starbreaker-p4k/`, `-chunks/`, `-cryxml/`, `-datacore/`,
   `-dds/`, `-wem/`, `-wwise/`, `-chf/`, `-dna/`, `-gfx/`, `-common/` —
   format decoders.
@@ -441,8 +443,6 @@ graphify-mcp --transport http --port 8080        # or Streamable HTTP
   families and slots are named and reconstructed.
 - `docs/blender-material-slot-evidence.md` — evidence dumps used to
   derive the naming rules.
-- `docs/blender-material-template-authoring.md` — how to author
-  reusable Blender material node templates.
 - `docs/blender-pom-parallax-occlusion.md` — POM (parallax-occlusion)
   relief runbook: the `POM_Vector` ray-march pipeline, its
   `Scale`/`Bias`/`Layers` parameters, and the failure modes (REPEAT vs

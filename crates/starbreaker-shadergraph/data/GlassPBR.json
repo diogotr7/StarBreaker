@@ -606,6 +606,10 @@
     "ExposureState.0[*].adaptedLuminance": {
       "value": 0.18,
       "assumed": "assumed: 0.18, the middle grey of the game's exposure. With the flag DBA_GLOBAL the shader multiplies the colour by GetGlobalDBAMultiplier_HDR (OpticsExposure): the adapted scene luminance divided by 0.18 (clamp(luminance, 0.00025, 2.048) * 5.5556), so that the game's automatic exposure does not change the surface. Blender has no automatic exposure, so the multiplier is 1. The same rule as DisplayScreen, UIPlane and HologramCIG."
+    },
+    "ExposureState.0[*].logLumAvg": {
+      "value": -2.4739312,
+      "assumed": "assumed: log2(0.18), the mean scene luminance at the middle grey, the same scene as the adapted luminance 0.18. With the flag DBA_GLOBAL the shader reads it in GetGlobalDBAMultiplier_LDR (OpticsExposure): saturate(LogLumToEV(logLumAvg) / 8). The same rule as DisplayScreen."
     }
   },
   "material_textures": {
@@ -614,16 +618,7 @@
       "slot": "TexSlot16"
     },
     "normalTexture": {
-      "slot": "TexSlot2",
-      "absent": {
-        "channels": [
-          0,
-          0,
-          0,
-          0
-        ],
-        "assumed": "assumed: 0 for the two channels, a flat glass. The engine default normal map Engine/EngineAssets/Textures/White_ddn.dds is a signed two-channel image with the value 0."
-      }
+      "slot": "TexSlot2"
     },
     "smoothnessTexture": {
       "slot": "TexSlot2",
@@ -642,43 +637,14 @@
       "slot": "TexSlot8"
     },
     "tintTexture": {
-      "slot": "TexSlot4",
-      "absent": {
-        "channels": [
-          1,
-          1,
-          1,
-          1
-        ],
-        "assumed": "assumed: white, the glass colour is then that of the material and the palette only. The engine loads a white default texture for empty slots (Engine/EngineAssets/Textures/White.dds, 1, 1, 1, 1), but which default it binds for each slot is engine code, not game data."
-      }
+      "slot": "TexSlot4"
     },
-    "wearSmoothnessTexture": {
-      "slot": "TexSlot6",
-      "absent": {
-        "channels": [
-          1,
-          1,
-          1,
-          1
-        ],
-        "assumed": "assumed: 1, the wear then does not change the smoothness. The engine loads a white default texture for empty slots (Engine/EngineAssets/Textures/White.dds, 1, 1, 1, 1), but which default it binds for each slot is engine code, not game data."
-      }
-    },
+    "wearSmoothnessTexture": {"slot": "TexSlot6"},
     "decalTexture": {
       "slot": "TexSlot13"
     },
     "crackNormalTexture": {
-      "slot": "TexSlot3",
-      "absent": {
-        "channels": [
-          0,
-          0,
-          0,
-          0
-        ],
-        "assumed": "assumed: 0 for the two channels, a flat crack layer. The engine default normal map Engine/EngineAssets/Textures/White_ddn.dds is a signed two-channel image with the value 0."
-      }
+      "slot": "TexSlot3"
     },
     "crackSmoothnessTexture": {
       "slot": "TexSlot3",
@@ -706,31 +672,13 @@
       }
     },
     "condensationNormalTexture": {
-      "slot": "TexSlot15",
-      "absent": {
-        "channels": [
-          0,
-          0,
-          0,
-          0
-        ],
-        "assumed": "assumed: 0 for the two channels, a flat condensation layer. The engine default normal map Engine/EngineAssets/Textures/White_ddn.dds is a signed two-channel image with the value 0."
-      }
+      "slot": "TexSlot15"
     },
     "emissiveTexture": {
       "slot": "TexSlot9"
     },
     "dirtTexture": {
-      "slot": "TexSlot11",
-      "absent": {
-        "channels": [
-          0,
-          0,
-          0,
-          0
-        ],
-        "assumed": "assumed: 0, no dirt. The shader makes the dirt opacity from the alpha of this texture (saturate(dirtDiffuse.a * dirtAmt * 2), glassLib), so 0 adds no dirt layer. The engine's texture for an empty slot is engine code, not game data. The hand-made shader adds dirt only from a dirt texture."
-      }
+      "slot": "TexSlot11"
     },
     "frostTexture": {
       "slot": "TexSlot11"
@@ -777,5 +725,9 @@
       },
       "assumed": "assumed: the camera's right direction in the world (the view input camera_right), in the frame of the mesh attribute position. The shader uses it with the position to measure the refraction offset on the screen in pixels (CalculateRefraction in transparentLib): a refraction under RefractionMinPixels is not drawn."
     }
+  },
+  "screen_derivative": {
+    "value": 1.0,
+    "assumed": "assumed: each screen derivative is 1, the surface seen from a normal distance, where one pixel covers one cell of the pixel grid (PixelGridMap) or more. The shader uses the derivatives only there (glassLib, emissive back face): it fades the grid out by saturate(1.5 * the largest change of the grid coordinates for each pixel), so with 1 it shows no grid. Blender has no screen derivative. The same rule as DisplayScreen."
   }
 }

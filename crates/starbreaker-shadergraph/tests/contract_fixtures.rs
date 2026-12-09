@@ -17,7 +17,7 @@ use starbreaker_shadergraph::{
 };
 
 fn fixtures() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/contract_v9")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/contract_v10")
 }
 
 fn read_json(path: &Path) -> Value {
@@ -78,7 +78,7 @@ fn valid_fixtures_are_read_and_written_back_unchanged() {
         assert_eq!(serde_json::to_value(&graph).unwrap(), source, "{}", path.display());
         count += 1;
     }
-    assert_eq!(count, 7);
+    assert_eq!(count, 9);
 }
 
 #[test]

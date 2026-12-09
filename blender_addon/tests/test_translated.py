@@ -33,10 +33,10 @@ from starbreaker_addon.runtime import shader_graph_plan as planning  # noqa: E40
 from starbreaker_addon.runtime import validators  # noqa: E402
 from starbreaker_addon.runtime.constants import (  # noqa: E402
     MATERIAL_SOURCE_AUTO,
-    MATERIAL_SOURCE_HAND_PORT,
     MATERIAL_SOURCE_TRANSLATED,
     PROP_TRANSLATION_REPORT,
     SCENE_MATERIAL_SOURCE_PROP,
+    SCENE_SEASON_PROP,
     SCENE_TRANSLATED_PARALLAX_PROP,
     SCENE_WEAR_STRENGTH_PROP,
 )
@@ -57,7 +57,7 @@ from starbreaker_addon.runtime.importer.to_principled import ensure_to_principle
 from starbreaker_addon.runtime.importer.to_principled import TO_PRINCIPLED_INPUTS, to_principled_name  # noqa: E402
 from starbreaker_addon.runtime.importer.translated import NO_GRAPH_REASON, TranslatedMixin  # noqa: E402
 
-FIXTURES = Path(__file__).resolve().parents[2] / "crates" / "starbreaker-shadergraph" / "tests" / "fixtures" / "contract_v9"
+FIXTURES = Path(__file__).resolve().parents[2] / "crates" / "starbreaker-shadergraph" / "tests" / "fixtures" / "contract_v10"
 PALETTE = {
     "Primary": (0.8, 0.2, 0.1),
     "Primary SpecColor": (0.3, 0.4, 0.5),
@@ -115,6 +115,10 @@ def view_input(name: str, context: fake_nodes.FakeContext) -> object:
         return context.dither
     if name == "camera_right":
         return context.camera_right
+    if name == "time":  # seconds from the first frame
+        return (context.frame - context.frame_start) * context.fps_base / context.fps
+    if name == "season":  # the scene setting, as the user set it
+        return context.scene[SCENE_SEASON_PROP]
     if name == "view_tangent":  # camera - point, in the frame of the mesh attributes
         attributes = game_attributes(context)
         to_camera = tuple(context.view_distance * c for c in context.incoming)
@@ -318,8 +322,31 @@ class SameValuesTests(TranslatedCase):
         """The node types in the stage group of a graph."""
         return [n.bl_idname for n in self.group_nodes(document)]
 
+    def test_the_season_is_the_scene_setting_read_by_one_view_layer_attribute(self) -> None:
+        for season in (0.0, 0.6, 0.9):
+            with self.subTest(season=season):
+                fake_nodes.install(self)
+                self.assert_same_as_graph(samples.season(), {}, fake_nodes.FakeContext(scene={SCENE_SEASON_PROP: season}))
+        nodes = [n for n in self.group_nodes(samples.season()) if n.bl_idname == "ShaderNodeAttribute"]
+        self.assertEqual([(n.attribute_type, n.attribute_name) for n in nodes], [("VIEW_LAYER", SCENE_SEASON_PROP)])
+
     def test_the_random_number_of_a_pixel_is_the_white_noise_of_the_position(self) -> None:
         self.assert_same_as_graph(samples.view_dither(), {"Cut": 0.9}, fake_nodes.FakeContext(dither=0.35))
+
+    def test_the_time_is_seconds_from_the_first_frame_of_the_scene(self) -> None:
+        self.assert_same_as_graph(samples.view_time(), {"Speed": 0.4}, fake_nodes.FakeContext(frame=37.5, frame_start=11))
+        self.assert_same_as_graph(samples.view_time(), {"Speed": 0.4}, fake_nodes.FakeContext(frame=11.0, frame_start=11))
+
+    def test_the_time_is_one_driven_value_in_each_group_that_reads_it(self) -> None:
+        self.build(Importer(self.root), self.record(samples.view_time(), {"Speed": 0.4}))
+        trees = [t for t in bpy.data.node_groups if t.name.startswith("SB Synthetic view-tim")]
+        self.assertEqual(len(trees), 2)  # the stage and the region
+        for tree in trees:
+            values = [n for n in tree.nodes if n.bl_idname == "ShaderNodeValue"]
+            drivers = tree.animation_data.drivers if tree.animation_data else []
+            with self.subTest(tree=tree.name):
+                self.assertEqual(len(values), 1)
+                self.assertEqual([f.socket for f in drivers], [values[0].outputs[0]])
 
     def test_chained_texture_reads(self) -> None:
         for steps in (1, 3):
@@ -414,7 +441,7 @@ class BindingTests(unittest.TestCase):
                 self.assertIn(text, self.refusal(document, binding, parts))
 
     def test_the_view_inputs_with_a_source_have_their_type(self) -> None:
-        for name, value_type in (("view_distance", "float"), ("view_depth", "float"), ("view_tangent", "vector"), ("view_dither", "float"), ("camera_right", "vector")):
+        for name, value_type in (("view_distance", "float"), ("view_depth", "float"), ("view_tangent", "vector"), ("view_dither", "float"), ("camera_right", "vector"), ("time", "float"), ("season", "float")):
             with self.subTest(name=name):
                 view = {"name": name, "class": "view", "type": value_type}
                 planning.check_binding(shader_graph.parse_graph(samples.document(name, [view], [], {})),
@@ -638,6 +665,16 @@ class MaterialTreeTests(TranslatedCase):
         self.assertIs(bpy.data.node_groups.get("SB Synthetic op-add"), tree)
         self.assertEqual((len(tree.nodes), tree[graph_emit.PROP_EMITTER_VERSION]), (count, graph_emit.EMITTER_VERSION))
 
+    def test_a_group_built_again_keeps_only_the_drivers_of_its_new_nodes(self) -> None:
+        record = self.record(samples.view_time(), {"Speed": 0.4})
+        self.build(Importer(self.root), record)
+        tree = bpy.data.node_groups.get("SB Synthetic view-tim")
+        tree[graph_emit.PROP_EMITTER_VERSION] = graph_emit.EMITTER_VERSION - 1
+        self.build(Importer(self.root), record, "again")
+        nodes = list(tree.nodes)
+        self.assertEqual(len(tree.animation_data.drivers), 1)
+        self.assertIn(tree.animation_data.drivers[0].socket.node, nodes)
+
     @staticmethod
     def group_parts(prefix: str) -> dict[str, tuple[list, list[str]]]:
         """Group name after the prefix -> (interface, sorted node types)."""
@@ -735,15 +772,6 @@ class RenderTargetTests(TranslatedCase):
 
 
 class SourceSettingTests(TranslatedCase):
-    def test_hand_port_builds_nothing_and_reports_nothing(self) -> None:
-        importer = Importer(self.root, MATERIAL_SOURCE_HAND_PORT)
-        material, built = self.build(importer, self.record(samples.one_op("add"), samples.OP_VALUES))
-        self.assertFalse(built)
-        self.assertEqual(len(material.node_tree.nodes), 0)
-        importer.package_root[PROP_TRANSLATION_REPORT] = "the report of an earlier run"
-        importer.publish_translation_report()
-        self.assertEqual(importer.package_root, {})
-
     def test_the_default_is_auto(self) -> None:
         importer = Importer(self.root)
         importer.context = types.SimpleNamespace(scene=types.SimpleNamespace())
@@ -800,14 +828,13 @@ class SourceSettingTests(TranslatedCase):
 
     def test_a_material_of_the_other_source_is_stale(self) -> None:
         record = self.record(samples.one_op("add"), samples.OP_VALUES)
-        no_graph = types.SimpleNamespace(raw={}, submaterial_name="glass", shader_family="GlassPBR")
+        # An excluded family (importer/missing_data.py): with no graph it is still a hand port.
+        no_graph = types.SimpleNamespace(raw={}, submaterial_name="synthetic", shader_family="Sky")
         hand = fake_nodes.Material("hand")  # built before the setting existed: no property
         translated = fake_nodes.Material("translated")
         translated["starbreaker_material_source"] = "translated"
         translated["starbreaker_translated_variant"] = record.raw[planning.SIDECAR_FIELD]["variant_key"]
         for mode, record_, material, stale in (
-            (MATERIAL_SOURCE_HAND_PORT, record, hand, False),
-            (MATERIAL_SOURCE_HAND_PORT, record, translated, True),
             (MATERIAL_SOURCE_AUTO, record, hand, True),
             (MATERIAL_SOURCE_AUTO, record, translated, False),
             (MATERIAL_SOURCE_AUTO, no_graph, hand, False),

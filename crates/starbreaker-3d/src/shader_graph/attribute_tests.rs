@@ -27,8 +27,11 @@ fn malformed_authored_numeric_attributes_cannot_use_absent_defaults() {
     let mut consumers = 0;
     for table in tables().unwrap() {
         for (leaf, rule) in &table.material_attributes {
-            let attribute = rule.attribute.split('.').next().unwrap();
-            if rule.absent.is_none() || rule.attribute.contains("Tiling") || rule.attribute.contains("Matrix") { continue }
+            // `<name>` or `<name>.<index>`; a key `<slot>.<field>` is filled
+            // from a texture slot, not from an attribute of the Material element.
+            let key = rule.attribute.rsplit_once('.').filter(|(_, i)| i.parse::<usize>().is_ok()).map_or(rule.attribute.as_str(), |(k, _)| k);
+            if rule.absent.is_none() || key.contains('.') { continue }
+            let attribute = key;
             consumers += 1;
             for bad in ["broken", "", " ", "NaN", "inf", "1e999", "1,,2", "1,NaN,3"] {
                 let values = values(&format!(r#"{attribute}="{bad}""#), "");
@@ -71,4 +74,17 @@ fn invalid_layer_and_resolved_material_attributes_keep_presence() {
     let sources = &values.layers["Primary"].sources;
     assert_eq!(sources.get("layer.GlossMult"), Some(&Vec::new()));
     assert_eq!(sources.get("material.Shininess"), Some(&Vec::new()));
+}
+
+/// `%RTT_STAINING`: the shader reads `stainParams` with `UnpackUnorm4` (x in
+/// bits 24..32, as `Gloss_SSS_Falloff_ShadingModel`), StainColor in rgb and
+/// StainGloss in a, with no square (unlike `UnpackRGB8_U8`). Synthetic values.
+#[test]
+fn layer_blend_stain_word_packs_stain_color_and_gloss() {
+    let all = tables().unwrap();
+    let table = all.iter().find(|t| t.family == "LayerBlend_V2").unwrap();
+    let leaf = format!("{}stainParams", table.material_block);
+    let values = values("", r#"<PublicParams StainColor="0.2,0.4,0.6" StainGloss="0.8"/>"#);
+    let word = (51 << 24) | (102 << 16) | (153 << 8) | 204;
+    assert_eq!(TableBinding::new(table, &values).value(Kind::I, &leaf), Some(word));
 }

@@ -96,6 +96,12 @@
       {"name": "Tint Palette Decal", "shift": 2, "width": 1, "encode": "nonzero", "factors": ["virtual.$TintPaletteDecal"]},
       {"name": "Emissive Map", "shift": 3, "width": 1, "encode": "nonzero", "factors": ["param.EmissiveMode"]}
     ],
+    "stainParams": [
+      {"name": "Stain Color", "component": 0, "shift": 24, "width": 8, "encode": "unorm", "factors": ["param.StainColor.0"]},
+      {"name": "Stain Color", "component": 1, "shift": 16, "width": 8, "encode": "unorm", "factors": ["param.StainColor.1"]},
+      {"name": "Stain Color", "component": 2, "shift": 8, "width": 8, "encode": "unorm", "factors": ["param.StainColor.2"]},
+      {"name": "Stain Gloss", "shift": 0, "width": 8, "encode": "unorm", "factors": ["param.StainGloss"]}
+    ],
     "iridescenceThickness": [
       {"name": "Iridescence Thickness U", "shift": 16, "width": 16, "encode": "half", "factors": ["param.IridescenceThicknessU"]},
       {"name": "Iridescence Thickness V", "shift": 0, "width": 16, "encode": "half", "factors": ["param.IridescenceThicknessV"]}
@@ -195,10 +201,18 @@
       ]
     }
   },
-  "instance_floats": {"Instance Dirt": 0.0},
+  "instance_floats": {
+    "Instance Dirt": 0.0,
+    "PER_INSTANCE.RenderToTextureSizeSurfaceWaterParams[0].x": 0.0,
+    "PER_INSTANCE.RenderToTextureSizeSurfaceWaterParams[0].y": 0.0,
+    "PER_INSTANCE.RenderToTextureSizeSurfaceWaterParams[0].z": 1.0,
+    "PER_INSTANCE.RenderToTextureSizeSurfaceWaterParams[0].w": 1.0,
+    "PER_INSTANCE.RenderToTextureSizeSurfaceWaterParams[1].z": 0.0
+  },
   "vertex_instance": {"cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.dirtAmountSH": "Instance Dirt"},
   "instance_textures": {
-    "DamageMapTex": [0.0, 0.0, 0.0, 0.0]
+    "DamageMapTex": [0.0, 0.0, 0.0, 0.0],
+    "stainMap": [0.0, 0.0, 0.0, 0.0]
   },
   "layer_textures": {
     "Diffuse": {
@@ -226,13 +240,7 @@
   },
   "material_textures": {
     "BlendMap": {"slot": "TexSlot12"},
-    "WearMap": {
-      "slot": "TexSlot11",
-      "absent": {
-        "channels": [1.0, 1.0, 1.0, 1.0],
-        "assumed": "assumed: 1, the wear blend of each layer is then 0 at each wear amount (CalcBlendAlpha in the shader include layerLib), so the layers show no wear. The hand-made shader of this family reads no wear map and makes no wear for it: blender_addon/starbreaker_addon/runtime/wear_utils.py:102."
-      }
-    },
+    "WearMap": {"slot": "TexSlot11"},
     "MacroNormalMap": {"slot": "TexSlot3"},
     "SharedGlossMap": {
       "slot": "TexSlot3",
@@ -242,13 +250,7 @@
         "assumed": "assumed: 1, the large scale normal map then changes no gloss (LayerAttribs_AddMacroSurface in the shader include layerLib multiplies the smoothness by it). The hand-made shader reads only the normal of that map: blender_addon/starbreaker_addon/runtime/importer/builders.py:1885."
       }
     },
-    "HueAoLumMap": {
-      "slot": "TexSlot13",
-      "absent": {
-        "channels": [0.5, 1.0, 0.5, 1.0],
-        "assumed": "assumed: the neutral values of the shader's decode: red 0.5 is no hue shift ((r - 0.5) * 2), green 1 is no occlusion, blue 0.5 is a luminance factor of 1 (Layer_ApplyComplementWearAndHAL in the shader include layerLib). The hand-made shader of this family reads no HAL map: blender_addon/starbreaker_addon/runtime/importer/layer_blend_color.py."
-      }
-    },
+    "HueAoLumMap": {"slot": "TexSlot13"},
     "heightMapTexture": {"slot": "TexSlot8"},
     "OpacityMap": {"slot": "TexSlot14"},
     "EmissiveMap": {"slot": "TexSlot15"},

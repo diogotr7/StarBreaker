@@ -130,40 +130,13 @@
   },
   "material_textures": {
     "diffuseMap": {
-      "slot": "TexSlot1",
-      "absent": {
-        "channels": [
-          1,
-          1,
-          1,
-          1
-        ],
-        "assumed": "assumed: white, the screen colour is then the diffuse colour and the glow of the material only. The engine loads a white default texture for empty slots (Engine/EngineAssets/Textures/White.dds, 1, 1, 1, 1), but which default it binds for each slot is engine code, not game data."
-      }
+      "slot": "TexSlot1"
     },
     "specularMap": {
-      "slot": "TexSlot4",
-      "absent": {
-        "channels": [
-          1,
-          1,
-          1,
-          1
-        ],
-        "assumed": "assumed: white. MonitorPS multiplies it by the specular light of the pass, which is 0 (cSpecularAccRT = 0), so the value does not change the colour. The engine loads a white default texture for empty slots (Engine/EngineAssets/Textures/White.dds, 1, 1, 1, 1), but which default it binds for each slot is engine code, not game data."
-      }
+      "slot": "TexSlot4"
     },
     "glowDecalMap": {
-      "slot": "TexSlot9",
-      "absent": {
-        "channels": [
-          1,
-          1,
-          1,
-          1
-        ],
-        "assumed": "assumed: white, the overlay mask then changes nothing (MonitorPS multiplies the colour and the alpha by it). The engine loads a white default texture for empty slots (Engine/EngineAssets/Textures/White.dds, 1, 1, 1, 1), but which default it binds for each slot is engine code, not game data. The shader names the texture $DecalOverlay; Monitor materials put their screen overlay masks (Textures/PU/screen/screen_decal_16x9.tif) in TexSlot9."
-      }
+      "slot": "TexSlot9"
     }
   },
   "engine_textures": {

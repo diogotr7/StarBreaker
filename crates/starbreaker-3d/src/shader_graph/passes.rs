@@ -30,6 +30,10 @@ pub(super) struct Pixel {
     pub mesh: Arc<MeshBinding>,
     pub assumed: Arc<MeshAssumed>,
     pub vertex_entry: Option<String>,
+    /// The pixel input leaves that a geometry shader makes for each triangle
+    /// (`select::ShaderSource::per_triangle_leaves`). They are not in `mesh`:
+    /// the graph has no input for them (WOR-1122).
+    pub per_triangle: Arc<BTreeSet<String>>,
 }
 
 /// Keep module-local interpolators apart while preserving the prefix used
@@ -64,14 +68,19 @@ impl Shared {
         let pass = table
             .pass(&flags, sub.is_additive(), sub.opacity)
             .ok_or_else(|| format!("the family {} has no pass for the flags of the material", table.family))?;
-        let read = |pass: Pass| -> Result<Selected, select::EntryError> {
+        // `selected`: the pass of the technique for the flags, which the
+        // table can pick by a flag; a fallback pass is not
+        // (`select::cache_key_flags`).
+        let read = |pass: Pass, selected: bool| -> Result<Selected, select::EntryError> {
             let mut runtime = pass.runtime_flags;
             runtime.extend(table.alpha_test_flag.iter().filter(|_| sub.alpha_test > 0.0).cloned());
-            let colour = source.spirv(&table.family, &pass.entry, &flags, &runtime)?;
+            let selector = pass.selector.as_deref().filter(|_| selected);
+            let spirv = |entry: &str| source.spirv_selected(&table.family, entry, &flags, &runtime, selector);
+            let colour = spirv(&pass.entry)?;
             let alpha = pass
                 .alpha_entry
                 .as_ref()
-                .map(|entry| source.spirv(&table.family, entry, &flags, &runtime))
+                .map(|entry| spirv(entry))
                 .transpose()?;
             let hash = identity(&colour.hash, alpha.as_ref().map(|c| c.hash.as_str()));
             Ok(Selected {
@@ -83,7 +92,7 @@ impl Shared {
             })
         };
         let can_fallback = pass.blend.is_none() || table.gbuffer_entry.is_none();
-        let selected = read(pass);
+        let selected = read(pass, true);
         // An absent preferred entry can select its documented main-view
         // representation. fallback_pass excludes flag-selected techniques;
         // their failure cannot silently select the default technique.
@@ -93,7 +102,7 @@ impl Shared {
         if missing_entry
             && can_fallback
             && let Some(pass) = table.fallback_pass(&flags, sub.is_additive(), sub.opacity)
-            && let Ok(selected) = read(pass)
+            && let Ok(selected) = read(pass, false)
         {
             return Ok(selected);
         }
@@ -150,9 +159,8 @@ impl ShaderGraphs {
         } else {
             let start = std::time::Instant::now();
             let t = &self.shared.tables[table];
-            let binding = self
-                .shared
-                .opened()?
+            let source = self.shared.opened()?;
+            let binding = source
                 .pixel_inputs(
                     &t.family,
                     vertex_entry.as_deref(),
@@ -160,7 +168,22 @@ impl ShaderGraphs {
                     &t.vertex_instance,
                     &compiled,
                 )
-                .map(|(inputs, assumed)| (Arc::new(t.pixel_sources(&inputs)), Arc::new(assumed)));
+                // A storage buffer that the engine fills at run time
+                // (`runtime_buffers` of the table): a per-vertex value.
+                .map_err(|e| super::missing_data::runtime_buffer(&e, &t.runtime_buffers).unwrap_or(e))
+                .and_then(|(inputs, mut assumed)| {
+                    let per_triangle = source.per_triangle_leaves(&t.family, &compiled)?;
+                    let mut sources = t.pixel_sources(&inputs);
+                    // What the vertex shader writes there is not what the
+                    // pixel shader reads: the geometry shader replaces it.
+                    for leaf in per_triangle.iter() {
+                        assumed.remove(leaf);
+                        for key in [leaf.clone(), format!("{leaf}*mesh"), format!("{leaf}*uniforms")] {
+                            sources.remove(&key);
+                        }
+                    }
+                    Ok((Arc::new(sources), Arc::new(assumed), Arc::new(per_triangle)))
+                });
             self.vertex_elapsed += start.elapsed();
             self.mesh.insert(key, binding.clone());
             binding
@@ -170,6 +193,7 @@ impl ShaderGraphs {
             mesh: binding.0,
             assumed: binding.1,
             vertex_entry,
+            per_triangle: binding.2,
         })
     }
 

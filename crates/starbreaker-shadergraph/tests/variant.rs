@@ -31,11 +31,17 @@ struct Table {
     packed_words: Vec<&'static str>,
     /// Mesh or view leaves with a constant of the table (`view_constants`).
     view: BTreeMap<&'static str, f32>,
+    /// Leaves with no value, to why the material has none.
+    no_value: BTreeMap<&'static str, &'static str>,
 }
 
 impl Binding for Table {
     fn external(&self, leaf: &str) -> bool {
         leaf.starts_with("mesh.")
+    }
+
+    fn no_value_reason(&self, leaf: &str) -> Option<String> {
+        self.no_value.get(leaf).map(|why| why.to_string())
     }
 
     fn value(&self, kind: Kind, leaf: &str) -> Option<u32> {
@@ -289,6 +295,23 @@ fn a_material_value_that_is_missing_is_refused_by_name() {
     assert_eq!(no_float, Error::Unsupported("input without a value: mat.a".into()));
 }
 
+/// A material that knows why it has no value for a leaf (a texture matrix
+/// that moves by a random offset) gives that reason in the refusal, for a
+/// float and for an integer word, so the export can name its cause.
+#[test]
+fn a_missing_value_with_a_known_reason_is_refused_with_the_reason() {
+    let (g, roots) = switch_graph();
+    let mut t = Table::default();
+    t.floats.extend([("mat.a", 0.25), ("mat.b", 0.5)]);
+    t.no_value.extend([("mat.word", "invented reason w"), ("mat.a", "invented reason a")]);
+    let no_word = specialize(&g, &roots, &t).unwrap_err();
+    assert_eq!(no_word, Error::Unsupported("input without a value: mat.word: invented reason w".into()));
+    t.words.insert("mat.word", 2);
+    t.floats.remove("mat.a");
+    let no_float = specialize(&g, &roots, &t).unwrap_err();
+    assert_eq!(no_float, Error::Unsupported("input without a value: mat.a: invented reason a".into()));
+}
+
 #[test]
 fn a_mesh_value_stays_an_input_and_cannot_go_into_integer_logic() {
     let mut g = Graph::new();
@@ -436,6 +459,28 @@ fn a_screen_derivative_of_an_input_with_a_frame_is_that_input_times_the_assumed_
     assert!(!v.graph.live(&v.roots).iter().any(|&n| matches!(v.graph.node(n).op, Op::Deriv(_))));
     // Each mesh leaf is 0.5: 0.5 * 2 + 0.5 * 2 + 2.
     assert_eq!(run(&v), [4.0]);
+}
+
+/// With no assumed value, a screen derivative that has an input (a mesh
+/// step, WOR-1219) is that input itself, and one with no input stays in the
+/// graph: it is never a constant.
+#[test]
+fn a_screen_derivative_with_an_input_and_no_assumed_value_is_the_input() {
+    use starbreaker_shadergraph::graph::Deriv;
+    let mut g = Graph::new();
+    let (p, q) = (g.leaf(Kind::F, "mesh.p"), g.leaf(Kind::F, "mesh.q"));
+    let (dx, dy) = (g.deriv(Deriv::Dx, p), g.deriv(Deriv::Dy, p));
+    let mapped = g.op(ScalarOp::Add, &[dx, dy]);
+    let mut t = Table::default();
+    t.derivative_inputs.insert(("mesh.p", true), "mesh.step_x");
+    t.derivative_inputs.insert(("mesh.p", false), "mesh.step_y");
+    let v = specialize(&g, &[mapped], &t).unwrap();
+    assert_eq!(leaves(&v), ["mesh.step_x", "mesh.step_y"]);
+    // Each mesh leaf is 0.5, with no factor.
+    assert_eq!(run(&v), [1.0]);
+    let unmapped = g.deriv(Deriv::Dx, q);
+    let kept = specialize(&g, &[unmapped], &t).unwrap();
+    assert!(kept.graph.live(&kept.roots).iter().any(|&n| matches!(kept.graph.node(n).op, Op::Deriv(_))));
 }
 
 /// `arr[u, v, (ids >> 8) & 0xFF].r * a`: the index of the image array is a

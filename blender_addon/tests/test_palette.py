@@ -74,11 +74,7 @@ from starbreaker_addon.palette import (
 from starbreaker_addon.runtime.constants import PROP_PALETTE_ID
 from starbreaker_addon.runtime.importer.palette import _palette_output_color
 from starbreaker_addon.runtime.importer.orchestration import OrchestrationMixin
-from starbreaker_addon.runtime.palette_utils import (
-    _hard_surface_palette_iridescence_channel,
-    _palette_channel_has_iridescence,
-    _palette_has_iridescence,
-)
+from starbreaker_addon.runtime.palette_utils import (_palette_channel_has_iridescence, _palette_has_iridescence)
 
 
 def _existing_scene(*relative_paths: str) -> Path:
@@ -305,37 +301,6 @@ class VulturePaletteTests(unittest.TestCase):
     AURORA_SCENE.is_file(),
     f"RSI Aurora Mk2 fixture not present at {AURORA_SCENE}; skipping Aurora palette tests",
 )
-class AuroraPaletteTests(unittest.TestCase):
-    def test_hard_surface_iridescence_stays_off_for_primary_paint_when_only_tertiary_is_chromatic(self) -> None:
-        package = PackageBundle.load(AURORA_SCENE)
-        palette = palette_for_id(package, "palette/rsi_aurora_mk2")
-
-        self.assertIsNotNone(palette)
-        self.assertFalse(_palette_channel_has_iridescence(palette, "primary"))
-        self.assertTrue(_palette_channel_has_iridescence(palette, "tertiary"))
-        self.assertIsNone(
-            _hard_surface_palette_iridescence_channel(
-                palette,
-                "primary",
-                authored_angle_shift=False,
-            )
-        )
-
-    def test_hard_surface_authored_angle_shift_can_fall_back_to_tertiary_palette_channel(self) -> None:
-        package = PackageBundle.load(AURORA_SCENE)
-        palette = palette_for_id(package, "palette/rsi_aurora_mk2")
-
-        self.assertIsNotNone(palette)
-        self.assertEqual(
-            _hard_surface_palette_iridescence_channel(
-                palette,
-                "primary",
-                authored_angle_shift=True,
-            ),
-            "tertiary",
-        )
-
-
 @unittest.skipUnless(
     PITBULL_SCENE.is_file(),
     f"DRAK Pitbull fixture not present at {PITBULL_SCENE}; skipping Pitbull palette tests",

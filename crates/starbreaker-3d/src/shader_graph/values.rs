@@ -101,7 +101,7 @@ pub(crate) fn material_values_with_flags(
                 sources.insert(format!("param.{name}"), v);
             }
         }
-        layers.insert(layer.name.clone(), LayerValues { sources });
+        layers.insert(layer.name.clone(), LayerValues { sources, has_material: layer.resolved_material.is_some() });
     }
     let mut own = BTreeMap::new();
     attributes("", &sub.authored_attributes, &mut own);
@@ -115,27 +115,55 @@ pub(crate) fn material_values_with_flags(
         attributes.insert(format!("{}.Tiling", texture.slot), value);
     }
     // These are the slots of the engine's three PER_MATERIAL TC matrices.
+    // A matrix that moves with time keeps each cell that does not under its
+    // own name, and each that does as an expression of the time (`moving`);
+    // the reason stays for a graph that cannot read the moving cells.
+    let mut unavailable = BTreeMap::new();
+    let mut moving = BTreeMap::new();
     for slot in ["TexSlot1", "TexSlot2", "TexSlot9"] {
         let texture = sub.authored_textures.iter().find(|t| t.slot == slot);
-        if let Some(matrix) = super::texmod::texture_matrix(texture) {
-            attributes.insert(format!("{slot}.TexCoordMatrix"), matrix);
-        }
+        let name = format!("{slot}.TexCoordMatrix");
+        match super::texmod::texture_matrix_in_time(texture) {
+            Ok((matrix, None)) => {
+                attributes.insert(name, matrix.iter().map(|c| c.constant().expect("static")).collect());
+            }
+            Ok((matrix, Some(why))) => {
+                for (i, cell) in matrix.into_iter().enumerate() {
+                    match cell.constant() {
+                        Some(v) => { attributes.insert(format!("{name}.{i}"), vec![v]); }
+                        None => { moving.insert(format!("{name}.{i}"), cell); }
+                    }
+                }
+                unavailable.insert(name, why);
+            }
+            Err(why) => { unavailable.insert(name, why); }
+        };
     }
     let virtual_inputs =
         sub.texture_slots.iter().filter(|slot| slot.is_virtual).map(|slot| slot.path.to_ascii_lowercase()).collect();
-    MaterialValues { params, layers, attributes, has_palette, virtual_inputs, ..MaterialValues::default() }
+    MaterialValues { params, layers, attributes, has_palette, virtual_inputs, unavailable, moving, ..MaterialValues::default() }
 }
 
 /// Why the layer `layer` of `sub` gives no value: missing data (a file that
-/// the game data does not have, `in_game_data`) or a missing rule (no layer,
-/// a layer with no file). For the report of a refused material.
-pub(crate) fn layer_reason(sub: &SubMaterial, layer: &str, in_game_data: &dyn Fn(&str) -> bool) -> String {
+/// the game data does not have, `in_game_data`; a layer file whose shader
+/// does not have the parameters `no_param`, which the word reads, one or
+/// more) or a missing
+/// rule (no layer, a layer with no file). For the report of a refused material.
+pub(crate) fn layer_reason(
+    sub: &SubMaterial,
+    layer: &str,
+    in_game_data: &dyn Fn(&str) -> bool,
+    no_param: &[String],
+) -> String {
     let Some(entry) = sub.layers.iter().find(|l| l.name.eq_ignore_ascii_case(layer)) else {
         return format!("the material has no layer {layer}");
     };
     let path = &entry.path;
     match &entry.resolved_material {
         _ if path.is_empty() => format!("the layer {layer} has no file"),
+        Some(material) if !no_param.is_empty() => {
+            format!("the shader {} of the layer material {path} has no parameter {}", material.shader, no_param.join(", "))
+        }
         Some(_) => format!("the layer material {path} has no value for it"),
         None if in_game_data(path) => format!("the layer file {path} is not read"),
         None => format!("the layer file {path} is not in the game data"),

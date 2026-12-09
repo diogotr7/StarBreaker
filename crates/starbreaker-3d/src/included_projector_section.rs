@@ -79,6 +79,10 @@ pub(super) fn decode(
     (projectors, refusals)
 }
 
+/// Refuse the whole section at `off`: every projector read so far is
+/// dropped, and one `projector_section_boundary_unknown` refusal is added.
+/// The section refusal supersedes the record refusals before it: they stay
+/// in `refusals`, but no record of the section is exported either way.
 fn refuse_section(
     projectors: &mut Vec<IncludedProjector>,
     refusals: &mut Vec<ProjectorRefusal>,

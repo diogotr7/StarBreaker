@@ -226,7 +226,8 @@ class ProjectedDecalsMixin:
         report = pdu.projector_report(rows, enabled)
         package_root[PROP_PROJECTOR_REPORT] = json.dumps(report, sort_keys=True)
         print(f"StarBreaker projected decals: {report['compatibility_rule']} composed under the compatibility rule "
-              f"(not proved), {report['refused']} refused, of {report['projectors']}")
+              f"(not proved, {report['channel_refused']} with a channel refused), {report['refused']} refused, "
+              f"of {report['projectors']}")
         return rows
 
     def _collect_receiver(self, projector: _Projector, obj: Any, wanted: dict[Any, list[_Projector]]) -> None:

@@ -146,7 +146,9 @@ fn a_loop_with_a_constant_count_is_unrolled() {
 #[test]
 fn a_loop_with_an_input_count_is_refused() {
     let m = loop_module(false);
-    assert!(matches!(translate(&m), Err(Error::Unsupported(why)) if why.contains("constant trip count")));
+    // WOR-1133: the refusal names the inputs of the loop's condition.
+    let loop_inputs = starbreaker_shadergraph::translate::LOOP_TRIP_INPUTS;
+    assert!(matches!(translate(&m), Err(Error::Unsupported(why)) if why.starts_with(loop_inputs)));
     // The interpreter has no such limit: 3 iterations of `acc += x`, with x = 3.
     let run = interpret(&m, &mut Fixed(3.0, 3)).unwrap();
     assert_eq!(run.outputs["color"], Value::F(9.0));
@@ -468,4 +470,80 @@ fn a_constant_texel_offset_moves_the_coordinates() {
     let leaves: Vec<Op> = ops(&t).into_iter().filter(|o| matches!(o, Op::Leaf(n) if n.starts_with("size(map)"))).collect();
     assert_eq!(leaves.len(), 2, "{leaves:?}");
     assert_equal(&m);
+}
+
+/// `color = textureOffset(map, uv, ivec2(1, -1)).r`: at the implicit level
+/// the texel is set by the screen derivatives, which the graph has no input
+/// for. The owner's decision (WOR-1239, UIPlane `%EDGE_HIGHLIGHT` Sobel):
+/// the offset is taken at level 0, `offset / size`.
+#[test]
+fn a_texel_offset_at_the_implicit_level_is_taken_at_level_0() {
+    let mut s = Frag::new();
+    let uv_in = s.input("uv", s.vec2);
+    let out = s.output("color", s.float);
+    let tex = s.texture("map");
+    let ivec2 = s.b.type_vector(s.sint, 2);
+    let (one, minus_one) = (s.i(1), s.i(-1));
+    let offset = s.b.constant_composite(ivec2, [one, minus_one]);
+    s.begin();
+    let uv = s.load(s.vec2, uv_in);
+    let sampled = s.sampled(&tex);
+    let texel = s
+        .b
+        .image_sample_implicit_lod(s.vec4, None, sampled, uv, Some(ImageOperands::CONST_OFFSET), [Operand::IdRef(offset)])
+        .unwrap();
+    let r = s.b.composite_extract(s.float, None, texel, [0]).unwrap();
+    s.store(out, r);
+    s.b.ret().unwrap();
+    let m = s.module();
+    let t = translate(&m).unwrap();
+    let leaves: Vec<Op> = ops(&t).into_iter().filter(|o| matches!(o, Op::Leaf(n) if n.starts_with("size(map)"))).collect();
+    assert_eq!(leaves.len(), 2, "{leaves:?}");
+    assert_equal(&m);
+}
+
+/// WOR-1135: an element of an array of textures (`Field3DTexture[i]` of the
+/// include `RParticleCommon`, in an unrolled loop) is a texture named by its
+/// path, as a single texture is by its variable name.
+#[test]
+fn an_element_of_a_texture_array_is_a_texture_named_by_its_path() {
+    use rspirv::spirv::{Dim, ImageFormat};
+    let mut s = Frag::new();
+    let uv_in = s.input("uv", s.vec2);
+    let out = s.output("color", s.float);
+    let image_ty = s.b.type_image(s.float, Dim::Dim2D, 0, 0, 0, 1, ImageFormat::Unknown, None);
+    let two = s.u(2);
+    let array_ty = s.b.type_array(image_ty, two);
+    let images = s.variable("Fields", array_ty, StorageClass::UniformConstant);
+    let sampler_ty = s.b.type_sampler();
+    let sampler = s.variable("FieldSampler", sampler_ty, StorageClass::UniformConstant);
+    let sampled_ty = s.b.type_sampled_image(image_ty);
+    let image_ptr = s.pointer(image_ty, StorageClass::UniformConstant);
+    let (one, level) = (s.u(1), s.f(0.0));
+    s.begin();
+    let uv = s.load(s.vec2, uv_in);
+    let element = s.b.access_chain(image_ptr, None, images, [one]).unwrap();
+    let image = s.load(image_ty, element);
+    let sampler = s.load(sampler_ty, sampler);
+    let sampled = s.b.sampled_image(sampled_ty, None, image, sampler).unwrap();
+    let texel = s.b.image_sample_explicit_lod(s.vec4, None, sampled, uv, ImageOperands::LOD, [Operand::IdRef(level)]).unwrap();
+    let r = s.b.composite_extract(s.float, None, texel, [0]).unwrap();
+    s.store(out, r);
+    s.b.ret().unwrap();
+    let t = translate(&s.module()).unwrap();
+    let images: Vec<String> = ops(&t).into_iter().filter_map(|o| match o {
+        Op::Tex(read) => Some(read.image),
+        _ => None,
+    }).collect();
+    assert_eq!(images, ["Fields[1]"]);
+}
+
+/// WOR-1293: the readers of a loop refusal (`missing_data` in the exporter)
+/// get its leaves back through the parser that sits next to the format.
+#[test]
+fn a_loop_refusal_gives_back_its_leaves() {
+    use starbreaker_shadergraph::translate::{loop_trip_leaves, loop_trip_refusal};
+    let reason = format!("not supported: {}", loop_trip_refusal(&["CB.count", "in.var.TEXCOORD0.x"]));
+    assert_eq!(loop_trip_leaves(&reason), Some(vec!["CB.count", "in.var.TEXCOORD0.x"]));
+    assert_eq!(loop_trip_leaves("loop does not fold to a constant trip count"), None);
 }

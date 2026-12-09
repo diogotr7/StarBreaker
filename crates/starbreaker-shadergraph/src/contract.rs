@@ -1,4 +1,4 @@
-//! Serde types of the shader graph contract, version 3.
+//! Serde types of the shader graph contract, version [`CONTRACT_VERSION`].
 //!
 //! [`ShaderGraph`] is one file: `inputs` ([`GraphInput`]), `regions`
 //! ([`Region`]), the top-level `ops` ([`Op`], operands are [`Ref`]) and the
@@ -10,7 +10,7 @@
 use serde::{Deserialize, Serialize};
 
 /// The contract version that this build reads and writes.
-pub const CONTRACT_VERSION: u32 = 9;
+pub const CONTRACT_VERSION: u32 = 10;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -64,9 +64,32 @@ pub enum MeshAttribute {
     Color,
     ColorAlpha,
     FrontFacing,
+    /// A step on the surface along the screen x axis (object space): the
+    /// screen derivative `ddx` of the position. Any pair of steps on the
+    /// tangent plane gives the same frame (`docs/shader-graph-contract.md`,
+    /// mesh steps); the add-on turns the pair so that it follows the screen.
+    /// Since version 10.
+    PositionStepX,
+    /// The step along the screen y axis ([`MeshAttribute::PositionStepX`]).
+    PositionStepY,
+    /// The change of the UV set along [`MeshAttribute::PositionStepX`]
+    /// (`(du, dv, 0)`, the game's UV convention).
+    UvStepX,
+    /// The change of the UV set along [`MeshAttribute::PositionStepY`].
+    UvStepY,
+    /// The change of the second UV set along [`MeshAttribute::PositionStepX`].
+    Uv2StepX,
+    /// The change of the second UV set along [`MeshAttribute::PositionStepY`].
+    Uv2StepY,
 }
 
 impl MeshAttribute {
+    /// True for a mesh step ([`MeshAttribute::PositionStepX`] and the five
+    /// after it): the exporter writes these only for some meshes.
+    pub fn is_step(self) -> bool {
+        matches!(self, Self::PositionStepX | Self::PositionStepY | Self::UvStepX | Self::UvStepY | Self::Uv2StepX | Self::Uv2StepY)
+    }
+
     pub fn value_type(self) -> ValueType {
         match self {
             Self::ColorAlpha | Self::FrontFacing => ValueType::Float,
@@ -110,7 +133,7 @@ pub enum LightingType {
     ClearCoat,
     Glass,
     Unlit,
-    /// An opt-in two-lobe hair compatibility prototype: a lit forward pass
+    /// A two-lobe hair compatibility graph (the old `Hair` table): a lit forward pass
     /// whose surface Blender lights itself with a diffuse lobe and two hair
     /// reflection lobes. Since version 9.
     HairLobes,

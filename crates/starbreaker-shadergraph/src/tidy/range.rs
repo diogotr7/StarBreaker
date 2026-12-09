@@ -5,14 +5,25 @@
 //! that its operands and result fit the contiguous exact f32 integer range.
 //! Unknown inputs have no assumed range; random proof trials are not bounds.
 //! Texture channels are bounded only with a caller-supplied source-format proof.
+//! The vertex colour is bounded by the export's own vertex format (u8 per channel).
+//!
+//! A select whose condition compares one of its values bounds that value on
+//! its side (`x < -4 ? -4 : x` is at least -4). An unbounded float-to-integer
+//! conversion keeps the order of its float form, so it may stay outside the
+//! exact interval when every reader only compares it with an exact operand
+//! or passes it through a select whose result is proven exact.
+
+use std::collections::HashMap;
 
 use crate::graph::{Graph, Kind, NodeId, Op, ScalarOp as S};
-use crate::Error;
+use crate::{Error, MeshAttribute};
 use super::Bindings;
 
 // IEEE binary32 represents every integer in this closed interval exactly.
 const EXACT: f64 = (1u32 << f32::MANTISSA_DIGITS) as f64;
 const SIGN_BIT: f64 = (1u32 << 31) as f64;
+/// Every signed integer value.
+const I32: Range = Range { low: i32::MIN as f64, high: i32::MAX as f64 };
 
 /// Closed bounds. `Some` excludes NaN, but may include infinities.
 /// f64 stores signed i32 bounds exactly, including i32::MAX.
@@ -46,20 +57,154 @@ impl Range {
     }
 }
 
+/// The range of each operand, as the caller knows it.
+type Get<'a> = &'a dyn Fn(NodeId) -> Option<Range>;
+
+/// One value of a select where its condition says something.
+enum Side {
+    /// The condition cannot hold there.
+    Never,
+    May(Option<Range>),
+}
+
 /// All live nodes, computed once in operand order and shared by vector passes.
-pub(super) struct Ranges(Vec<Option<Range>>);
+pub(super) struct Ranges {
+    ranges: Vec<Option<Range>>,
+    /// Integers that are exact, or whose only inexact readers keep the
+    /// order of the float form (see [`Ranges::ordered_only`]).
+    accepted: Vec<bool>,
+}
 
 impl Ranges {
     pub(super) fn new(g: &Graph, roots: &[NodeId], bindings: &Bindings) -> Self {
-        let mut out = Self(vec![None; g.len()]);
-        for n in g.live(roots) {
-            out.0[n as usize] = out.node(g, n, bindings);
+        let live = g.live(roots);
+        let mut out = Self { ranges: vec![None; g.len()], accepted: vec![false; g.len()] };
+        for &n in &live {
+            out.ranges[n as usize] = out.node(g, n, bindings);
         }
+        out.accept(g, &live, roots);
         out
     }
 
     fn get(&self, n: NodeId) -> Option<Range> {
-        self.0[n as usize]
+        self.ranges[n as usize]
+    }
+
+    fn exact(&self, n: NodeId) -> bool {
+        self.get(n).is_some_and(|r| r.low >= -EXACT && r.high <= EXACT)
+    }
+
+    /// The lowering keeps the order of the integer: its float is the
+    /// integer, or (a conversion past the signed limits) a float that the
+    /// conversion would saturate. A comparison with an exact operand then
+    /// has the same result. Vulkan gives a float-to-integer conversion of
+    /// NaN, an infinity or a value past the integer limits no defined
+    /// value, so those inputs are not covered (a select lowers to a mix,
+    /// and an infinity times 0 is NaN).
+    fn ordered(&self, g: &Graph, n: NodeId, ordered: &[bool]) -> bool {
+        let node = g.node(n);
+        node.kind == Kind::I
+            && (self.exact(n)
+                || node.op == Op::Scalar(S::F2S)
+                || node.op == Op::Select && node.args[1..].iter().all(|&a| ordered[a as usize]))
+    }
+
+    /// Mark the integers that `require_exact` lets through: exact ones, and
+    /// ordered ones whose readers only compare them with an exact operand
+    /// or select them into an accepted result (readers come later in
+    /// operand order, so they are decided first). A root is read by the
+    /// surface, so it must be exact.
+    fn accept(&mut self, g: &Graph, live: &[NodeId], roots: &[NodeId]) {
+        let mut ordered = vec![false; g.len()];
+        let mut readers: Vec<Vec<NodeId>> = vec![Vec::new(); g.len()];
+        for &n in live {
+            ordered[n as usize] = self.ordered(g, n, &ordered);
+            for &a in &g.node(n).args {
+                readers[a as usize].push(n);
+            }
+        }
+        for &n in live.iter().rev() {
+            self.accepted[n as usize] = self.exact(n)
+                || ordered[n as usize]
+                    && !roots.contains(&n)
+                    && readers[n as usize].iter().all(|&r| self.ordered_only(g, n, r));
+        }
+    }
+
+    /// `reader` reads `n` only through its order.
+    fn ordered_only(&self, g: &Graph, n: NodeId, reader: NodeId) -> bool {
+        let node = g.node(reader);
+        match node.op {
+            Op::Scalar(S::SLt | S::SLe | S::SGt | S::SGe | S::IEq | S::INe) => {
+                let mut others = node.args.iter().filter(|&&a| a != n).peekable();
+                others.peek().is_some() && others.all(|&a| self.exact(a))
+            }
+            Op::Select => node.args[0] != n && self.accepted[reader as usize],
+            _ => false,
+        }
+    }
+
+    /// What the select condition `c` says where it is `taken`: the integer
+    /// it compares and its range there (`None`: the condition cannot hold).
+    /// The compared integer is the operand that is not a constant.
+    fn assume(&self, g: &Graph, c: NodeId, taken: bool, get: Get) -> Option<(NodeId, Option<Range>)> {
+        let cond = g.node(c);
+        if let Op::Scalar(S::LNot) = cond.op {
+            return self.assume(g, cond.args[0], !taken, get);
+        }
+        let Op::Scalar(op @ (S::SLt | S::SLe | S::SGt | S::SGe)) = cond.op else { return None };
+        let (p, q) = (cond.args[0], cond.args[1]);
+        let first = !matches!(g.node(p).op, Op::Const(_));
+        let (x, other) = if first { (p, q) } else { (q, p) };
+        let o = get(other)?;
+        let range = get(x).unwrap_or(I32);
+        // As "x is less (or equal)" or "x is greater (or equal)" than `o`;
+        // not taken, `!(x < o)` is `x >= o`.
+        let less = matches!(op, S::SLt | S::SLe) == first;
+        let or_equal = matches!(op, S::SLe | S::SGe);
+        let (less, or_equal) = if taken { (less, or_equal) } else { (!less, !or_equal) };
+        let bounded = match (less, or_equal) {
+            (true, true) => Range::new(range.low, range.high.min(o.high)),
+            (true, false) => Range::new(range.low, range.high.min(o.high - 1.0)),
+            (false, true) => Range::new(range.low.max(o.low), range.high),
+            (false, false) => Range::new(range.low.max(o.low + 1.0), range.high),
+        };
+        Some((x, bounded))
+    }
+
+    /// The range of the select value `v` where condition `c` is `taken`.
+    /// `deep` also bounds a value made from the compared integer (a clamp
+    /// of it), not only the integer itself.
+    fn side(&self, g: &Graph, b: &Bindings, c: NodeId, v: NodeId, taken: bool, get: Get, deep: bool) -> Side {
+        let plain = || get(v).or((g.node(v).kind == Kind::I).then_some(I32));
+        match self.assume(g, c, taken, get) {
+            None => Side::May(plain()),
+            Some((_, None)) => Side::Never,
+            Some((x, Some(r))) if x == v => Side::May(Some(r)),
+            Some((x, Some(r))) if deep => Side::May(self.under(g, b, v, x, r)),
+            Some(_) => Side::May(plain()),
+        }
+    }
+
+    /// The range of `v` when the integer `x` is in `r`. A node made before
+    /// `x` (a lower id: operands come first) does not read it.
+    fn under(&self, g: &Graph, b: &Bindings, v: NodeId, x: NodeId, r: Range) -> Option<Range> {
+        let mut known: HashMap<NodeId, Option<Range>> = HashMap::from([(x, Some(r))]);
+        let mut stack = vec![(v, false)];
+        while let Some((n, ready)) = stack.pop() {
+            if n < x || known.contains_key(&n) {
+                continue;
+            }
+            if !ready {
+                stack.push((n, true));
+                stack.extend(g.node(n).args.iter().map(|&a| (a, false)));
+                continue;
+            }
+            let get = |a: NodeId| if a < x { self.get(a) } else { known[&a] };
+            let range = self.eval(g, n, b, &get, false);
+            known.insert(n, range);
+        }
+        if v < x { self.get(v) } else { known[&v] }
     }
 
     pub(super) fn require_exact(&self, g: &Graph, n: NodeId) -> Result<(), Error> {
@@ -72,7 +217,7 @@ impl Ranges {
         if node.op == Op::Scalar(S::F2U) && self.get(node.args[0]).is_none_or(|r| r.high >= SIGN_BIT) {
             return Err(Error::Unsupported("f2u_range: input is not proven below 2^31".into()));
         }
-        if self.get(n).is_some_and(|r| r.low >= -EXACT && r.high <= EXACT) {
+        if self.accepted[n as usize] {
             return Ok(());
         }
         Err(Error::Unsupported(format!(
@@ -81,6 +226,11 @@ impl Ranges {
     }
 
     fn node(&self, g: &Graph, n: NodeId, bindings: &Bindings) -> Option<Range> {
+        self.eval(g, n, bindings, &|a| self.get(a), true)
+    }
+
+    /// The range of `n` from the ranges of its operands (`get`).
+    fn eval(&self, g: &Graph, n: NodeId, bindings: &Bindings, get: Get, deep: bool) -> Option<Range> {
         let node = g.node(n);
         if node.kind == Kind::B {
             return Range::new(0.0, 1.0);
@@ -100,8 +250,21 @@ impl Ranges {
                 bindings.textures.get(&read.image).filter(|t| t.unorm)?;
                 Range::new(0.0, 1.0)
             }
-            Op::Select => Some(self.get(node.args[1])?.union(self.get(node.args[2])?)),
-            Op::Scalar(op) => self.scalar(op, &node.args),
+            Op::Select => {
+                let c = node.args[0];
+                match [true, false].map(|taken| self.side(g, bindings, c, node.args[2 - taken as usize], taken, get, deep)) {
+                    [Side::May(r), Side::Never] | [Side::Never, Side::May(r)] => r,
+                    [Side::May(a), Side::May(b)] => Some(a?.union(b?)),
+                    [Side::Never, Side::Never] => None,
+                }
+            }
+            Op::Leaf(ref name) if node.kind == Kind::F => {
+                let input = &bindings.leaves.get(name)?.input;
+                let attribute = bindings.inputs.iter().find(|i| &i.name == input)?.attribute;
+                matches!(attribute, Some(MeshAttribute::Color | MeshAttribute::ColorAlpha)).then_some(())?;
+                Range::new(0.0, 1.0)
+            }
+            Op::Scalar(op) => self.scalar(op, &node.args, get),
             _ => None,
         }
     }
@@ -119,8 +282,8 @@ impl Ranges {
         }
     }
 
-    fn scalar(&self, op: S, args: &[NodeId]) -> Option<Range> {
-        let at = |i: usize| self.get(args[i]);
+    fn scalar(&self, op: S, args: &[NodeId], get: Get) -> Option<Range> {
+        let at = |i: usize| get(args[i]);
         match op {
             S::Min | S::Max => return Self::minmax(at(0), at(1), op == S::Max),
             S::Clamp => return Self::minmax(Self::minmax(at(0), at(1), true), at(2), false),

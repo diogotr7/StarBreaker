@@ -88,8 +88,8 @@ pub(super) struct Fixture {
 
 impl Fixture {
     pub fn new(tag: &str, files: &[(&str, &[u8])], ext: &[(&str, &[u8])], tables: Vec<Table>) -> Self {
-        let root = std::env::var_os("PAPERCLIP_RUN_SCRATCH_DIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-        let path = root.join(format!("sb-passes-{tag}-{}", std::process::id()));
+        // `temp_dir` follows `TMPDIR`, so a runner picks the place.
+        let path = std::env::temp_dir().join(format!("sb-passes-{tag}-{}", std::process::id()));
         std::fs::create_dir_all(&path).unwrap();
         let vertex = vertex_shader();
         let mut files = files.to_vec();
@@ -114,6 +114,14 @@ impl Fixture {
 
 impl Drop for Fixture {
     fn drop(&mut self) {
-        std::fs::remove_dir_all(&self.path).unwrap();
+        // A second panic while a failed assertion unwinds would abort the
+        // test run and hide the assertion: report the cleanup error then.
+        if let Err(e) = std::fs::remove_dir_all(&self.path) {
+            if std::thread::panicking() {
+                eprintln!("could not remove {}: {e}", self.path.display());
+            } else {
+                panic!("could not remove {}: {e}", self.path.display());
+            }
+        }
     }
 }

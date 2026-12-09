@@ -106,6 +106,21 @@ impl Reflection {
         })
     }
 
+    /// Whether this vertex stage feeds the domain stage `domain` of a
+    /// tessellated pass: it outputs each control-point input of `domain`
+    /// (`in.var.<name>` of type `<ty>[<n>]`) as `out.var.<name>` of type
+    /// `<ty>`. The hull stage between them passes each control point through
+    /// and can number the locations differently, so they match by name.
+    pub fn feeds_patch(&self, domain: &Reflection) -> bool {
+        domain.inputs.iter().all(|input| {
+            let name = input.name.strip_prefix("in.var.").unwrap_or(&input.name);
+            let ty = input.ty.rsplit_once('[').map_or(input.ty.as_str(), |(ty, _)| ty);
+            self.outputs
+                .iter()
+                .any(|out| out.name.strip_prefix("out.var.") == Some(name) && out.ty == ty)
+        })
+    }
+
     /// Descriptor sets referenced by this module, ascending.
     pub fn sets(&self) -> Vec<u32> {
         let mut v: Vec<u32> = self.bindings.iter().filter_map(|b| b.set).collect();

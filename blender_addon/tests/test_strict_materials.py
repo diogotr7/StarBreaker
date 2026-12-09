@@ -10,14 +10,12 @@ import fake_nodes
 
 fake_nodes.install()
 from starbreaker_addon.runtime.importer.builders import BuildersMixin
-from starbreaker_addon.runtime.importer.skin import SkinMixin
-from starbreaker_addon.runtime.importer.hair import HairMixin
 
 
 class StrictMaterialsTests(unittest.TestCase):
     def test_every_family_builder_refuses_before_touching_the_material(self):
         # An empty host/material deliberately cannot execute any shader work.
-        for mixin in (BuildersMixin, SkinMixin, HairMixin):
+        for mixin in (BuildersMixin,):
             for name, method in inspect.getmembers(mixin, inspect.isfunction):
                 if not (name.startswith('_build_') and name.endswith('_material')):
                     continue
@@ -37,7 +35,8 @@ class StrictMaterialsTests(unittest.TestCase):
         material = {PROP_MATERIAL_SOURCE: MATERIAL_BUILT_HAND_PORT}
         material = type('Material', (dict,), {'name': 'synthetic cached material'})(material)
         with mock.patch.dict(os.environ, STARBREAKER_STRICT_TRANSLATED='1'):
-            self.assertTrue(importer._material_source_is_stale(material, None, None))
+            record = types.SimpleNamespace(raw={}, shader_family='Sky')  # excluded: still a hand port
+            self.assertTrue(importer._material_source_is_stale(material, record, None))
 
 
 import test_translated as base
@@ -52,9 +51,6 @@ class StrictLifecycleTests(base.TranslatedCase):
             def _palette_scope(self, palette=None):
                 return 'synthetic scope'
 
-            def _group_contract_for_submaterial(self, submaterial):
-                return None
-
             def _sweep_unreachable_nodes(self, material):
                 pass
 
@@ -65,7 +61,8 @@ class StrictLifecycleTests(base.TranslatedCase):
     def managed(self, importer, record, ui_image=None):
         material = fake_nodes.Material('synthetic lifecycle')
         from starbreaker_addon.manifest import SubmaterialRecord
-        record = SubmaterialRecord.from_value({**record.raw, 'shader_family': record.shader_family,
+        # 'Sky': an excluded family, the only one that still reaches a hand-made builder.
+        record = SubmaterialRecord.from_value({**record.raw, 'shader_family': 'Sky',
             'submaterial_name': record.submaterial_name, 'activation_state': 'active'})
         sidecar = types.SimpleNamespace(normalized_export_relative_path='Data/synthetic.materials.json')
         importer._build_managed_material(material, '', sidecar, record, None, 'synthetic identity', ui_image)
@@ -102,7 +99,7 @@ class StrictLifecycleTests(base.TranslatedCase):
         from starbreaker_addon.runtime.constants import PROP_MATERIAL_SOURCE, MATERIAL_BUILT_HAND_PORT
         importer = self.importer()
         record = SubmaterialRecord.from_value({'index': 0, 'submaterial_name': 'surface',
-            'shader_family': 'Synthetic', 'activation_state': 'active'})
+            'shader_family': 'Sky', 'activation_state': 'active'})
         sidecar = MaterialSidecar.from_value({'source_material_path': 'Data/synthetic.mtl'})
         material = fake_nodes.Material('synthetic cached hand port')
         material[PROP_MATERIAL_SOURCE] = MATERIAL_BUILT_HAND_PORT

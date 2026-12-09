@@ -8,7 +8,7 @@ go into the Principled BSDF or are added to the picture. Types: ``standard``,
 random-walk subsurface; the game lights the eye with its skin lighting model),
 ``cloth`` (the standard content plus sheen: its weight is the graph's cloth amount),
 ``clear_coat`` (the standard content), ``glass`` (a lit forward pass: see ``_glass``),
-``hair_lobes`` (the opt-in compatibility prototype of the old ``Hair`` cap pass, not a
+``hair_lobes`` (the opt-in compatibility graph of the old ``Hair`` cap pass, not a
 compiled translation: a diffuse lobe and two hair reflection lobes, see ``_hair_lobes``), and
 ``unlit`` (an Emission shader and a Transparent BSDF, no lighting; the picture is
 ``emission + (1 - alpha) * behind``, and a discarded pixel adds and hides nothing).
@@ -218,7 +218,7 @@ def _glass(nodes: Any, links: Any, value: dict[str, Any], math: Callable[..., An
 
 
 def _hair_lobes(nodes: Any, links: Any, value: dict[str, Any], math: Callable[..., Any]) -> Any:
-    """Old ``Hair`` cap, compatibility prototype: ``diffuse(albedo) + hair lobe 1 + hair lobe 2 +
+    """Old ``Hair`` cap, compatibility graph: ``diffuse(albedo) + hair lobe 1 + hair lobe 2 +
     emission + transmission * behind``.
 
     The approved recipe, not the game's lighting. A Diffuse BSDF stands for the game's wrapped

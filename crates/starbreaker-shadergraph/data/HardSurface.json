@@ -5,6 +5,7 @@
   "runtime_flags": ["%_RT_MOTION_VECTORS", "%_RT_OBJECT_TINT", "%_RT_DISSOLVE", "%_RT_EMISSIVE"],
   "alpha_test_flag": "%_RT_ALPHATEST",
   "parallax_scale": "PomDisplacement",
+  "mesh_steps": {"flags": ["%PARALLAX_OCCLUSION_MAPPING", "%USE_UV2_FOR_MACRO_MAPS", "%MACRO_HEIGHT_MAP"], "why": "ApplyPOM_MacroUV2 (shader include HardSurfaceParallax, called by HardSurface under these three flags) builds the tangent frame of the second UV set in CalcUV2Context from ddx_fine/ddy_fine of the position and of both UV sets. Only ratios of these lengths and the handedness of the pair are used, so any pair of steps on the surface with the matching UV changes gives the same frame (docs/retirement/hardsurface-uv2-frame.md)."},
   "material_block": "PER_MATERIAL.",
   "stage_input_prefix": "in.var.",
   "view_prefixes": ["CB_PER_VIEW_COMMON."],
@@ -205,6 +206,9 @@
   "engine_textures": {
     "HueLUT": "Engine/EngineAssets/Textures/layerblendHueLUT.dds",
     "g_NormalsCompressionTex": "Engine/EngineAssets/ScreenSpace/NormalsFitting.dds"
+  },
+  "runtime_textures": {
+    "envMapCUBE": "the environment probe of the planet (register SRV_PlanetProbe in the shader include Interior, the ambient light of %INTERIOR_MAPPING), which the engine renders for the scene; Data.p4k has no file for it"
   },
   "clamp_samplers": ["LinearClampSampler", "PointClampSampler"],
   "lighting_models": {

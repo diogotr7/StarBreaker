@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 import os
 import sys
@@ -191,6 +192,12 @@ class TemplateTests(unittest.TestCase):
 
         self.assertEqual(ext_livery.activation_state, "inactive")
         self.assertEqual(template_plan_for_submaterial(ext_livery).template_key, "decal_stencil")
+
+    def test_stencil_only_material_is_nodraw(self) -> None:
+        # WOR-1277: the exporter's `stencil_only` (a pass that only marks the stencil buffer) is invisible.
+        submaterial = synthetic_submaterial("Synthetic", tokens=["DECAL"])
+        submaterial = replace(submaterial, raw={"stencil_only": {"reason": "stencil only: synthetic reason"}})
+        self.assertEqual(template_plan_for_submaterial(submaterial).template_key, "nodraw")
 
     def test_inactive_non_decal_material_stays_nodraw(self) -> None:
         self.assertEqual(template_plan_for_submaterial(synthetic_submaterial("Illum", active=False)).template_key, "nodraw")

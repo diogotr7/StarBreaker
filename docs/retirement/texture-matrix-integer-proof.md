@@ -143,6 +143,9 @@ UI ranges and finite proof trials are not runtime bounds. Further recovery needs
 an exact conditional lowering or a genuine mesh-input bound, not a weaker guard.
 The issue report separates exporter success from legacy compatibility assumptions.
 `tidy-19` invalidates old graph/refusal caches. Contract v8 has no new fields.
+WOR-1116 (`tidy-21`) recovers the 112 with a conditional bound and the export's
+u8 vertex colour, not a weaker guard: see the shader graph contract, "Integer
+logic on mesh floats". The LIVE MeshDecal census then has 0 `integer_range` rows.
 
 ## Step 2 carry-forward and provenance triage
 

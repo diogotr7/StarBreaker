@@ -51,7 +51,6 @@ from ..palette_utils import (
     _palette_group_signature,
     _palette_has_iridescence,
 )
-from .types import LayerSurfaceSockets
 from .utils import _palette_group_name, _safe_identifier
 
 
@@ -682,57 +681,6 @@ class PaletteMixin:
         }.get(channel_name, "Primary")
         return _output_socket(group_node, socket_name)
 
-    def _palette_specular_socket(
-        self,
-        nodes: bpy.types.Nodes,
-        palette: PaletteRecord,
-        channel_name: str,
-        *,
-        x: int,
-        y: int,
-    ) -> Any:
-        group_node = self._palette_group_node(nodes, nodes.id_data.links, palette, x=x, y=y)
-        socket_name = {
-            "primary": "Primary SpecColor",
-            "secondary": "Secondary SpecColor",
-            "tertiary": "Tertiary SpecColor",
-        }.get(channel_name)
-        return _output_socket(group_node, socket_name) if socket_name is not None else None
-
-    def _palette_glossiness_socket(
-        self,
-        nodes: bpy.types.Nodes,
-        palette: PaletteRecord,
-        channel_name: str,
-        *,
-        x: int,
-        y: int,
-    ) -> Any:
-        group_node = self._palette_group_node(nodes, nodes.id_data.links, palette, x=x, y=y)
-        socket_name = {
-            "primary": "Primary Glossiness",
-            "secondary": "Secondary Glossiness",
-            "tertiary": "Tertiary Glossiness",
-        }.get(channel_name)
-        return _output_socket(group_node, socket_name) if socket_name is not None else None
-
-    def _palette_decal_sockets(
-        self,
-        nodes: bpy.types.Nodes,
-        links: bpy.types.NodeLinks,
-        palette: PaletteRecord | None,
-        channel_name: str | None,
-        *,
-        x: int,
-        y: int,
-    ) -> Any:
-        if palette is None:
-            return LayerSurfaceSockets()
-        group_node = self._palette_group_node(nodes, links, palette, x=x, y=y)
-        return LayerSurfaceSockets(
-            color=_output_socket(group_node, "Decal Color"),
-            alpha=_output_socket(group_node, "Decal Alpha"),
-        )
 def _palette_output_color(
     channel_name: str,
     color_rgb: tuple[float, float, float],

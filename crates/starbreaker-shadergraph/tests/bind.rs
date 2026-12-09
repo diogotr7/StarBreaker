@@ -251,6 +251,23 @@ fn the_dither_value_is_the_view_input_view_dither() {
     case.assert_tidy(&b);
 }
 
+/// The variant reads the season at the camera as the leaf `season`
+/// (`Table::view_fields`, WOR-1269): a float `view` input.
+#[test]
+fn the_season_at_the_camera_is_the_view_input_season() {
+    let mut g = Graph::new();
+    let season = g.leaf(Kind::F, "season");
+    let a = g.leaf(Kind::F, "p.a");
+    let shifted = g.op(ScalarOp::Add, &[season, a]);
+    let root = g.op(ScalarOp::Fract, &[shifted]);
+    let case = Case::new(&g, &[root]);
+    let b = case.bindings().unwrap();
+    let input = input(&b, "season");
+    assert_eq!((input.class, input.value_type, input.attribute), (InputClass::View, Some(ValueType::Float), None));
+    assert_eq!(b.leaves["season"], leaf("season", None));
+    case.assert_tidy(&b);
+}
+
 #[test]
 fn a_texture_is_an_input_with_its_class_its_encoding_and_its_layer() {
     let mut g = Graph::new();

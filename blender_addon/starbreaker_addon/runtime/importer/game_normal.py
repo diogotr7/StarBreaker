@@ -20,7 +20,6 @@ normal colours (the skin wrinkle deltas).
 or group takes a base normal colour for a Normal Map node. It goes inside the
 consumer, not at the image node: image nodes are shared, and the POM code walks
 from a group's normal colour input straight back to the image node.
-:func:`patch_template_normal_maps` applies it to bundled template groups.
 """
 
 from __future__ import annotations
@@ -29,9 +28,6 @@ from typing import Any
 
 #: Label of the Combine Color node that ends a conversion.
 GAME_NORMAL_LABEL = "Game normal -> Blender"
-#: Version stamped on a template group by :func:`patch_template_normal_maps`.
-GAME_NORMAL_PATCH_PROP = "starbreaker_game_normal_patch_version"
-GAME_NORMAL_PATCH_VERSION = 1
 
 
 def game_normal_color(nodes: Any, links: Any, color_socket: Any, *, location: tuple[float, float] = (0.0, 0.0)) -> Any:
@@ -56,30 +52,3 @@ def game_normal_color(nodes: Any, links: Any, color_socket: Any, *, location: tu
     return combine.outputs[0]
 
 
-def patch_template_normal_maps(group: Any) -> int:
-    """Convert every tangent Normal Map colour a template group takes straight from its input.
-
-    Only a link from the Group Input node to a tangent-space Normal Map's
-    ``Color`` is rewired, so a link that already goes through the conversion
-    (or any other node) is left alone. Idempotent; returns the links converted.
-    """
-    if group.get(GAME_NORMAL_PATCH_PROP) == GAME_NORMAL_PATCH_VERSION:
-        return 0
-    nodes, links = group.nodes, group.links
-    converted = 0
-    for node in list(nodes):
-        if node.bl_idname != "ShaderNodeNormalMap" or getattr(node, "space", "TANGENT") != "TANGENT":
-            continue
-        color_input = node.inputs.get("Color")
-        if color_input is None:
-            continue
-        for link in list(color_input.links):
-            if link.from_node.bl_idname != "NodeGroupInput":
-                continue
-            source = link.from_socket
-            links.remove(link)
-            location = (node.location[0] - 60, node.location[1])
-            links.new(game_normal_color(nodes, links, source, location=location), color_input)
-            converted += 1
-    group[GAME_NORMAL_PATCH_PROP] = GAME_NORMAL_PATCH_VERSION
-    return converted

@@ -80,6 +80,9 @@
     "CB_PER_VIEW_COMMON.",
     "ScatteringQueryResults."
   ],
+  "runtime_textures": {
+    "sceneDepthMap": "the linear depth of the scene behind the surface ($DeferredGBufferLinearDepth, register SRV_LinearDepthMap in UIMesh: the intersection glow of %BOUNDARY_AREA compares it with the distance of the surface), which the engine renders for each frame; Data.p4k has no file for it"
+  },
   "clamp_samplers": [
     "LinearClampSampler",
     "PointClampSampler"
@@ -285,29 +288,9 @@
   },
   "material_textures": {
     "EmissiveTexture": {
-      "slot": "TexSlot1",
-      "absent": {
-        "channels": [
-          1,
-          1,
-          1,
-          1
-        ],
-        "assumed": "assumed: white, so the colour is the diffuse colour of the material and the alpha is the alpha of the material (the shader multiplies MatDifColor.rgb by the texture colour, and the opacity by the texture alpha). The engine's texture for an empty $TexSlot1 is not in the game data. This value is also used when the named file is not in the export: in the game data some UIMesh materials name a .tif that is not there. The hand-made shader has no texture: blender_addon/scripts/material_template_library.py:1475 (a fixed emission colour and a fixed mix with transparent)."
-      }
+      "slot": "TexSlot1"
     },
-    "PixelGridMap": {
-      "slot": "TexSlot17",
-      "absent": {
-        "channels": [
-          0.5,
-          0.5,
-          0.5,
-          0.5
-        ],
-        "assumed": "assumed: 0.5, the mean of the pixel grid. The shader multiplies the UI colour by 2 times the grid, so the mean colour does not change, as from a distance. The engine makes the grid at run time (CDirectRTTStage::UpdatePixelGridTexture), and the game data has no file for it. The hand-made shader has no pixel grid by default: builders.py:2242 (pixelate off). The slot is not proven: DisplayScreen materials put their pixel layout image in TexSlot17."
-      }
-    },
+    "PixelGridMap": {"slot": "TexSlot17"},
     "PulseTexture": {
       "slot": "TexSlot9",
       "absent": {
@@ -404,7 +387,7 @@
         0.0,
         1.0
       ],
-      "assumed": "assumed: no fog. The engine renders the fog volume of the scene for each frame (SRV_VolumetricFog), so the game data has no file for it. The shader reads it only with the runtime flag %_RT_FOG, and some materials have a compiled GlassPBR_PS with that flag only. VolFog_Apply (shader include VolumetricFog) makes the inscatter vf.xyz and the outscatter vf.w, so (0, 0, 0, 1) gives 0 and 1: the values of the shader with no fog (GlassPBR_PS: fogFrontInscatter = 0, fogFrontOutscatter = 1). The hand-made glass has no fog either."
+      "assumed": "assumed: no fog. The engine renders the fog volume of the scene for each frame (SRV_VolumetricFog), so the game data has no file for it. The shader reads it only with the runtime flag %_RT_FOG (UIMesh: `#if %_RT_FOG` ... `VolFog_Apply (vf, result.rgb)`). VolFog_Apply (shader include VolumetricFog) multiplies the colour by the outscatter vf.w and adds the inscatter vf.xyz, so (0, 0, 0, 1) leaves the colour as it is: the shader with no fog."
     }
   }
 }

@@ -1,0 +1,153 @@
+{
+ "contract_version": 10,
+ "source": {
+  "spirv_hash": "synthetic-0000",
+  "translator_version": "synthetic"
+ },
+ "family": "Synthetic",
+ "variant_key": "full",
+ "inputs": [
+  {
+   "name": "Test Amount",
+   "class": "parameter",
+   "type": "float"
+  },
+  {
+   "name": "Test Field",
+   "class": "packed_field",
+   "type": "vector"
+  },
+  {
+   "name": "Test Entry Colour",
+   "class": "palette_entry",
+   "type": "vector",
+   "entry": 0,
+   "part": "diffuse"
+  },
+  {
+   "name": "Test Entry Gloss",
+   "class": "palette_entry",
+   "type": "float",
+   "entry": 1,
+   "part": "gloss"
+  },
+  {
+   "name": "Test Map",
+   "class": "texture",
+   "encoding": "srgb"
+  },
+  {
+   "name": "Test Signed Map",
+   "class": "texture",
+   "encoding": "signed"
+  },
+  {
+   "name": "Test Table",
+   "class": "engine_texture",
+   "encoding": "linear"
+  },
+  {
+   "name": "Test UV",
+   "class": "mesh_attribute",
+   "type": "vector",
+   "attribute": "uv"
+  },
+  {
+   "name": "Test Mask",
+   "class": "mesh_attribute",
+   "type": "float",
+   "attribute": "color_alpha"
+  },
+  {
+   "name": "Test View Value",
+   "class": "view",
+   "type": "vector"
+  },
+  {
+   "name": "Test Entry Decal",
+   "class": "palette_entry",
+   "type": "vector",
+   "entry": 3,
+   "part": "decal"
+  }
+ ],
+ "regions": [
+  {
+   "name": "Test Tint",
+   "inputs": [{"name": "Colour", "type": "vector"}, {"name": "Amount", "type": "float"}],
+   "ops": [{"id": "scaled", "op": "scale", "args": [{"socket": "Colour"}, {"socket": "Amount"}]}, {"id": "masked", "op": "scale", "args": [{"op": "scaled"}, {"input": "Test Mask"}], "label": "Mask"}],
+   "outputs": [{"name": "Colour", "type": "vector", "value": {"op": "masked"}}]
+  },
+  {
+   "name": "Test Layer",
+   "inputs": [{"name": "Base", "type": "vector"}, {"name": "Tint", "type": "vector"}, {"name": "Amount", "type": "float"}],
+   "ops": [{"id": "tint", "op": "call", "args": [{"socket": "Tint"}, {"socket": "Amount"}], "region": "Test Tint"}, {"id": "table", "op": "sample", "args": [{"input": "Test UV"}], "texture": "Test Table"}, {"id": "mixed", "op": "vmix", "args": [{"socket": "Base"}, {"op": "tint", "output": "Colour"}, {"op": "table", "output": "color"}]}],
+   "outputs": [{"name": "Colour", "type": "vector", "value": {"op": "mixed"}}, {"name": "Weight", "type": "float", "value": {"op": "table", "output": "alpha"}}]
+  }
+ ],
+ "ops": [
+  {
+   "id": "map",
+   "op": "sample",
+   "args": [{"input": "Test UV"}],
+   "texture": "Test Map"
+  },
+  {
+   "id": "signed",
+   "op": "sample",
+   "args": [{"input": "Test UV"}],
+   "texture": "Test Signed Map"
+  },
+  {
+   "id": "first",
+   "op": "call",
+   "args": [{"op": "map", "output": "color"}, {"input": "Test Entry Colour"}, {"input": "Test Amount"}],
+   "region": "Test Layer"
+  },
+  {
+   "id": "second",
+   "op": "call",
+   "args": [{"op": "first", "output": "Colour"}, {"input": "Test Field"}, 0.25],
+   "region": "Test Layer"
+  },
+  {
+   "id": "normal",
+   "op": "normalize",
+   "args": [{"op": "signed", "output": "color"}]
+  },
+  {
+   "id": "gloss",
+   "op": "mul",
+   "args": [{"input": "Test Entry Gloss"}, {"op": "second", "output": "Weight"}]
+  },
+  {
+   "id": "cut",
+   "op": "lt",
+   "args": [{"op": "map", "output": "alpha"}, 0.5]
+  }
+ ],
+ "outputs": {
+  "lighting_type": "standard",
+  "albedo": {
+   "op": "second",
+   "output": "Colour"
+  },
+  "normal": {
+   "op": "normal"
+  },
+  "smoothness": {
+   "op": "gloss"
+  },
+  "reflectance": 0.125,
+  "emission": {
+   "input": "Test View Value"
+  },
+  "alpha": {
+   "op": "map",
+   "output": "alpha"
+  },
+  "discard": {
+   "op": "cut"
+  }
+ }
+}

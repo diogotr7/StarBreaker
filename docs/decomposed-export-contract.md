@@ -752,15 +752,16 @@ file format is `docs/shader-graph-contract.md`. The code is
 The compiled shaders come from the user's own game data at export time. The
 repository has no shader and no game value.
 
-`ShaderGraphOptions::hair_prototype` (CLI: `--shader-graph-hair-prototype`,
-only with `--shader-graphs`) is an opt-in compatibility prototype for the old
-`Hair` family: a `%HAIR_CAP` material's single cap pass (`HairPS`, SRC1_ALPHA)
-gets a `hair_lobes` graph. It adds the table `Hair.prototype.json` with a
-supplied lab state (in-scatter 0, out-scatter 1, instance opacity 1; owner
-decisions WOR-1069, WOR-1105: not game data, not an engine rule). The
-checked-in table holds none of these values. A sorted or unsorted old `Hair`
-material has no pass in that table and no graph. Without the option there is
-no `Hair` table and nothing changes.
+The old `Hair` family gets `hair_lobes` graphs (WOR-1137; the WOR-1068
+prototype is now the shipped table `Hair.json`). A `%HAIR_CAP` material uses
+the cap pass (`HairPS`), every other material the transparent strand pass
+(`HairTransparentPS`); both blend SRC1_ALPHA. The sorted technique's opaque
+alpha-tested pass draws the same colour where the alpha reaches the alpha
+reference, which the transparent pass's alpha (`saturate(a / alphaRef)`) also
+gives 1, so the transparent pass stands for the three passes. Fog, scattering
+and instance opacity take the values of every other forward table (no fog,
+opacity 1). A material with `SoftIntersection` above 0 reads the frame's depth
+and gets the shared missing-data group (`runtime_value`).
 
 ### Files
 
@@ -865,6 +866,110 @@ shader family, an instruction that the translator does not have, an input
 with no value in the material, a texture with no file and no value in the
 binding table, a pixel input with no binding.
 
+### Missing data (`missing_data`)
+
+When the reason is data that the game does not have, the record has the field
+`missing_data` in place of `shader_graph`, and the consumer gives the material
+one shared group (`SB_MissingData`, fixed and visibly synthetic values, not a
+family shader). The `cause` is one of:
+
+| `cause` | Meaning |
+| --- | --- |
+| `texture_file` | A texture file that the material, or the engine default of its slot, names is not in the game data. |
+| `layer_file` | A layer file that the material names is not in the game data. |
+| `layer` | The shader reads a layer that the material does not have, a layer entry with no file, or a layer whose file has a shader with none of the layer parameters that the shader reads. |
+| `per_vertex_value` | The vertex stage computes a value of the material for each vertex and the graph has no per-vertex input for it (also wind bending, which reads the time and the world's wind). |
+| `random_value` | The engine gives the value a random number at run time (a TexMod jitter: a new random UV offset each period). |
+| `runtime_value` | The engine sets the value at run time from the state of the entity: a screen (DisplayScreen) whose emission is 0 with the material's values, lit by the glow of the instance; or a texture that the engine binds from the scene (the planet's environment probe; a slot whose source is a virtual input such as `$OceanNormalMap`). |
+| `engine_slot` | An empty texture slot names an engine slot that only Star Engine has, and no source gives its default texture. |
+| `shader_variant` | The shader cache has no compiled pixel shader of the pass for the material's flags. |
+| `undefined_value` | With the material's values the shader's math is undefined (it divides by 0, for example Illum `AnimGlowNumFrames = 0`). |
+
+```json
+"missing_data": {"cause": "texture_file", "reason": "<the refusal reason>"}
+```
+
+The causes, their row counts and owners are in
+`docs/retirement/missing-data-register.md`. The report counts these materials
+apart (`missing_data`), not as `not_translated`.
+
+### Stencil only (`stencil_only`)
+
+A material whose pass only marks the stencil buffer draws nothing that is
+seen (the owner's rule, WOR-1268; WOR-1272). Its record has the field
+`stencil_only` in place of `shader_graph`, and the consumer makes it fully
+transparent, the same as a `NoDraw` material. The literal graph would be an
+opaque black surface.
+
+```json
+"stencil_only": {"reason": "<the refusal reason>"}
+```
+
+The rule is generic (not one family or material). Both must be true:
+
+- The global script of the shader family (`float Script: STANDARDSGLOBAL
+  <string Script = "...">` in the decoded effect source), with the
+  material's flags, has the tag `WriteStencilMask`.
+- The selected pass is unlit, writes 0 to each value of its render targets,
+  and never discards (each root of the translated pass is a constant).
+
+The first case is `ScopePBR` with the flag `%MASK` (`ScopePBRMaskPS`; 42
+submaterials in the LIVE data of Dec 2026, census WOR-1132, shader evidence
+WOR-1264).
+
+Caveat: the colour write mask of a pass is pipeline state, and the shader
+cache does not contain it. That the game writes no colour is the reading of
+the `WriteStencilMask` tag and of the zero output, not a proof from the
+shader cache.
+
+The report lists these materials apart (`stencil_only`), not as
+`not_translated` or `missing_data`.
+
+### Mesh steps (shader-graph contract version 10)
+
+A graph can read the mesh attributes `position_step_x`, `position_step_y`,
+`uv_step_x`, `uv_step_y`, `uv2_step_x` and `uv2_step_y` (the screen
+derivatives of a frame, `docs/shader-graph-contract.md`, "Mesh steps"). A
+`.blend` mesh asset carries them as six point-domain `FLOAT_VECTOR`
+attributes (agreed with the add-on in WOR-1221):
+
+| Attribute | Value |
+| --- | --- |
+| `starbreaker_step_x` | `a`: a unit vector on the tangent plane of the vertex, in the mesh's own axes (object space). |
+| `starbreaker_step_y` | `b = a x N` (so `N . (a x b) = -1`, `N` the vertex normal). |
+| `starbreaker_uv_step_x`, `starbreaker_uv_step_y` | The change of the first UV set along `a` and along `b`: `(du, dv, 0)`, the game's UV convention (V down, as the graph's `uv`). |
+| `starbreaker_uv2_step_x`, `starbreaker_uv2_step_y` | The same for the second UV set. |
+
+- **Which meshes.** Each mesh asset with both UV sets that has a submesh
+  whose submaterial a binding table's `mesh_steps` rule names (today:
+  `HardSurface` with `%PARALLAX_OCCLUSION_MAPPING`, `%USE_UV2_FOR_MACRO_MAPS`
+  and `%MACRO_HEIGHT_MAP`). The writer computes the set from the material
+  file of the mesh; a graph that reads a step for a material that the rule
+  does not name is refused, so a graph never reads steps that were not
+  written. A mesh asset that is reused from an earlier export to the same
+  root and lacks the steps is written again.
+- **Values.** Each UV set is affine on a triangle, so its gradient there is
+  exact; a vertex takes the area-weighted mean of the gradients of its
+  triangles, on the plane of its normal (the authored normal, else the
+  area-weighted face normal). `a` is the direction of the gradient of the
+  first UV set's `u` (any direction on the plane gives the same frame).
+- **Handedness is the add-on's job.** The add-on transforms the steps object
+  to world (vector), and where `dot(a' x b', Incoming) > 0` negates the three
+  `*_step_y` inputs together (mirrored objects, back faces). The exporter
+  writes the fixed pair above and does no orientation of its own.
+- **No weld.** The values are per vertex (point domain). They are right
+  because a game vertex buffer is already split at each UV seam and the
+  writer keeps one Blender vertex per game vertex. A tool that welds these
+  meshes (merge by distance) averages the gradients across a seam and makes
+  them wrong there.
+- **A mesh with no second UV set** gets no steps (no value is made up). Its
+  graph also reads `uv2`, which such a mesh does not have either, so the
+  add-on reads zeros for both, as for any graph that reads `uv2` there. A
+  material is shared by all its meshes, so this cannot be a per-material
+  `missing_data` cause. Whether a game mesh has such a material and no
+  second UV set has not been checked. The `.glb` format does not carry the
+  steps.
+
 ### A layer texture with no file (assumed values)
 
 A layer of a material can have no file in a texture slot that the shader
@@ -885,7 +990,7 @@ graph.
 
 ```json
 {
-  "version": 7,
+  "version": 9,
   "graphs_translated": 21,
   "families": {
     "HardSurface": {
@@ -895,6 +1000,8 @@ graph.
       "from_cache": 0,
       "assumed_values": {"materials": 12, "textures": {"Wear_Detail": 12}},
       "not_translated": {"<reason>": ["<material file>: <submaterial>"]},
+      "missing_data": {"<cause>": ["<material file>: <submaterial>"]},
+      "stencil_only": ["<material file>: <submaterial>"],
       "without_parallax": {"materials": 30, "variants": 12, "not_translated": {}},
       "runtime_flags_missing": {"<runtime flag>": ["<material file>: <submaterial>"]},
       "graphs": {
@@ -949,6 +1056,9 @@ graph.
   material wants it (see "Which compiled shader"). Such a graph lacks what
   the flag gives: no `emission` output, or no `discard` output. The table is
   empty when each material got a shader with all its flags.
+- `stencil_only` (version 9): the materials whose pass only marks the
+  stencil buffer (see "Stencil only"). They count in `materials`, not in
+  `translated`.
 
 The same lines go to the log at the information level.
 

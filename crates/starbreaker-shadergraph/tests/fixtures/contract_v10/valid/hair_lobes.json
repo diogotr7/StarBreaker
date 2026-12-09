@@ -1,0 +1,57 @@
+{
+ "contract_version": 10,
+ "source": {
+  "spirv_hash": "synthetic-0000",
+  "translator_version": "synthetic"
+ },
+ "family": "Synthetic",
+ "variant_key": "hair_lobes",
+ "inputs": [],
+ "regions": [],
+ "ops": [],
+ "outputs": {
+  "lighting_type": "hair_lobes",
+  "albedo": [
+   0.5,
+   0.25,
+   0.125
+  ],
+  "normal": [
+   0.0,
+   0.0,
+   1.0
+  ],
+  "emission": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "transmission": [
+   0.75,
+   0.5,
+   0.25
+  ],
+  "hair_tangent": [
+   1.0,
+   0.0,
+   0.0
+  ],
+  "hair_exponent": 64.0,
+  "hair_colour": [
+   1.0,
+   0.75,
+   0.5
+  ],
+  "hair_tangent_secondary": [
+   0.0,
+   1.0,
+   0.0
+  ],
+  "hair_exponent_secondary": 16.0,
+  "hair_colour_secondary": [
+   0.5,
+   0.25,
+   0.125
+  ]
+ }
+}

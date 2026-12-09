@@ -1719,6 +1719,8 @@ fn mesh_to_blend_flat(
     };
     // Optional: authored normals
     let custom_normals = custom_normals::CustomNormalLayer::allocate(&mut ptrs, mesh)?;
+    // Optional: mesh steps (a submaterial's graph reads them)
+    let mesh_steps = mesh_steps::MeshStepLayers::allocate(&mut ptrs, mesh, materials);
 
     // Vertex groups: decal masks + one group per skin joint.
     let deform = deform_groups::deform_groups(vertex_groups, mesh.skin.as_ref(), totvert);
@@ -1858,6 +1860,10 @@ fn mesh_to_blend_flat(
     if let Some(layer) = &custom_normals {
         attr_blob.extend_from_slice(&layer.attribute());
         num_attrs += 1;
+    }
+    if let Some(steps) = &mesh_steps {
+        attr_blob.extend_from_slice(&steps.attributes());
+        num_attrs += steps.len();
     }
 
     // ── Datablocks ────────────────────────────────────────────────────────────
@@ -2007,6 +2013,9 @@ fn mesh_to_blend_flat(
     if let Some(layer) = &custom_normals {
         layer.write(&mut out);
     }
+    if let Some(steps) = &mesh_steps {
+        steps.write(&mut out);
+    }
 
     // Polygon offset array
     write_block(&mut out, b"DATA", 0, poly_offs_ptr, 1, &raw_poly_offsets);
@@ -2102,6 +2111,8 @@ struct MeshBlockData {
     deform: Option<(deform_groups::DeformGroups, deform_groups::DeformGroupPtrs)>,
     modifiers: mesh_modifiers::MeshModifiers,
     custom_normals: Option<custom_normals::CustomNormalLayer>,
+    /// The mesh steps, when a submaterial's graph reads them (mesh_steps).
+    mesh_steps: Option<mesh_steps::MeshStepLayers>,
     totvert: usize,
     totedge: usize,
     totpoly: usize,
@@ -2435,6 +2446,7 @@ fn source_empty_nodes_from_blend_bytes(blend_bytes: &[u8]) -> Vec<LinkedSourceNo
 
 fn reusable_native_blend_asset(
     job: &BlendAssetJob,
+    needs_mesh_steps: bool,
     existing_asset_loader: Option<&(dyn Fn(&str) -> Option<Vec<u8>> + Sync)>,
 ) -> Result<Option<BuiltBlendAsset>, Error> {
     let Some(loader) = existing_asset_loader else {
@@ -2450,6 +2462,11 @@ fn reusable_native_blend_asset(
                 job.blend_path
             ))
         })?;
+    // A mesh asset written before the mesh steps (or by an export whose
+    // materials did not read them) lacks them: write it again.
+    if needs_mesh_steps && !mesh_steps::has_mesh_steps(&blend_bytes) {
+        return Ok(None);
+    }
     let (mut linked_mesh_refs, source_nodes) = blend_link_data_from_bytes(&blend_bytes);
     if linked_mesh_refs.is_empty() {
         linked_mesh_refs.push(LinkedMeshRef {
@@ -2480,11 +2497,14 @@ fn build_native_blend_asset(
     clips: &[crate::clip::Clip],
     existing_asset_loader: Option<&(dyn Fn(&str) -> Option<Vec<u8>> + Sync)>,
 ) -> Result<BuiltBlendAsset, Error> {
-    if let Some(existing) = reusable_native_blend_asset(job, existing_asset_loader)? {
+    let mesh_entry = mesh_data_map.get(&job.blend_key);
+    let needs_mesh_steps =
+        mesh_entry.is_some_and(|entry| mesh_steps::reads_mesh_steps(&entry.mesh, &entry.materials));
+    if let Some(existing) = reusable_native_blend_asset(job, needs_mesh_steps, existing_asset_loader)? {
         return Ok(existing);
     }
 
-    let Some(mesh_entry) = mesh_data_map.get(&job.blend_key) else {
+    let Some(mesh_entry) = mesh_entry else {
         return Err(Error::Other(format!(
             "native Blend export has no mesh payload for generated asset '{}'",
             job.blend_path
@@ -2781,6 +2801,7 @@ fn allocate_mesh_block(
     vertex_groups: Option<&Vec<VertexGroup>>,
     submesh_slot_by_material_id: &HashMap<u32, usize>,
     material_slot_indices: Vec<usize>,
+    materials: &Option<crate::mtl::MtlFile>,
 ) -> Result<MeshBlockData, Error> {
     // Parity guard (docs/superpowers/plans/2026-10-14-glb-blend-parity.md): no `..` — a new Mesh field must be written
     // here or named as a gap.
@@ -2849,6 +2870,7 @@ fn allocate_mesh_block(
         (0, 0, 0)
     };
     let custom_normals = custom_normals::CustomNormalLayer::allocate(ptrs, mesh)?;
+    let mesh_steps = mesh_steps::MeshStepLayers::allocate(ptrs, mesh, materials);
     let deform = deform_groups::deform_groups(vertex_groups, mesh.skin.as_ref(), totvert).map(|groups| {
         let block_ptrs = deform_groups::DeformGroupPtrs::allocate(ptrs, &groups);
         (groups, block_ptrs)
@@ -2919,6 +2941,10 @@ fn allocate_mesh_block(
         attr_blob.extend_from_slice(&layer.attribute());
         num_attrs += 1;
     }
+    if let Some(steps) = &mesh_steps {
+        attr_blob.extend_from_slice(&steps.attributes());
+        num_attrs += steps.len();
+    }
 
     let modifiers = mesh_modifiers::MeshModifiers::allocate(
         ptrs,
@@ -2967,6 +2993,7 @@ fn allocate_mesh_block(
         deform,
         modifiers,
         custom_normals,
+        mesh_steps,
         totvert,
         totedge,
         totpoly,
@@ -3074,6 +3101,9 @@ fn write_mesh_block(
     if let Some(layer) = &block.custom_normals {
         layer.write(out);
     }
+    if let Some(steps) = &block.mesh_steps {
+        steps.write(out);
+    }
     write_block(out, b"DATA", 0, block.poly_offs_ptr, 1, &block.raw_poly_offsets);
     if let Some((groups, ptrs)) = block.deform.as_ref() {
         deform_groups::write_deform_groups(out, groups, ptrs);
@@ -3155,6 +3185,7 @@ fn mesh_to_blend_hierarchy(
                         object.vertex_groups.as_ref(),
                         &local_slot_by_material_id,
                         material_slot_indices,
+                        materials,
                     )
                 })
                 .transpose()
@@ -3174,6 +3205,7 @@ fn mesh_to_blend_hierarchy(
             None,
             &local_slot_by_material_id,
             material_slot_indices,
+            materials,
         )?;
         Some((fallback_object, fallback_block))
     } else {
@@ -3347,6 +3379,7 @@ fn mesh_to_blend_hierarchy(
                     deform: block.deform.clone(),
                     modifiers: block.modifiers,
                     custom_normals: block.custom_normals.clone(),
+                    mesh_steps: block.mesh_steps.clone(),
                     totvert: block.totvert,
                     totedge: block.totedge,
                     totpoly: block.totpoly,
@@ -4567,9 +4600,12 @@ mod tests_package_paths {
 mod deform_groups;
 mod rig;
 mod custom_normals;
+mod mesh_steps;
 mod mesh_modifiers;
 #[cfg(test)]
 mod tests_custom_normals;
+#[cfg(test)]
+mod tests_mesh_steps;
 #[cfg(test)]
 mod tests_rig;
 

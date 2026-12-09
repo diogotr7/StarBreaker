@@ -17,6 +17,11 @@
 //! in Illum), so tables are never merged. [`GenMasks`] holds one [`GenMask`] per
 //! `.ext` file, looked up by family name.
 //!
+//! A property can also carry a texture rule ([`Dependency`]):
+//! `DependencySet = $TEX_<texture>` turns the flag on when the material has
+//! that texture, `DependencyReset = $TEX_<texture>` turns it off when it does
+//! not. [`GenMask`] keeps them in the order of the file.
+//!
 //! `.ext` files live in `Engine\ShaderCache_EXT.pak` inside `Data.p4k`, so the
 //! flag→bit tables are data the user already owns; nothing is baked in.
 
@@ -63,16 +68,19 @@ impl GenMask {
         let mut mask: Option<u64> = None;
         let mut rules: Vec<(String, bool)> = Vec::new();
         for line in text.lines() {
-            let line = line.trim();
-            if let Some(rest) = line.strip_prefix("Name = %") {
-                name = Some(rest.trim().to_owned());
-            } else if let Some(rest) = line.strip_prefix("Mask = ") {
-                mask = parse_hex(rest);
-            } else if let Some((key, value)) = line.split_once('=')
-                && let set @ ("DependencySet" | "DependencyReset") = key.trim()
-            {
-                for texture in value.split(['|', ' ', '\t']).filter_map(|t| t.strip_prefix("$TEX_")) {
-                    rules.push((texture.to_owned(), set == "DependencySet"));
+            // The files do not space alike (Illum `Name =  %OCEAN_SWAY`,
+            // tabs) and can end a line with a `//` comment.
+            let line = line.split_once("//").map_or(line, |(code, _)| code).trim();
+            if let Some((key, value)) = line.split_once('=').map(|(k, v)| (k.trim(), v.trim())) {
+                match key {
+                    "Name" => name = value.strip_prefix('%').map(str::to_owned),
+                    "Mask" => mask = parse_hex(value),
+                    "DependencySet" | "DependencyReset" => {
+                        for texture in value.split(['|', ' ', '\t']).filter_map(|t| t.strip_prefix("$TEX_")) {
+                            rules.push((texture.to_owned(), key == "DependencySet"));
+                        }
+                    }
+                    _ => {}
                 }
             } else if line == "}" {
                 if let (Some(n), Some(m)) = (name.take(), mask.take()) {

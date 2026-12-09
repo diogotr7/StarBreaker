@@ -67,10 +67,7 @@ for _pkg in ("starbreaker_addon", "starbreaker_addon.runtime", "starbreaker_addo
         sys.modules[_pkg] = _mod
 
 from starbreaker_addon.manifest import MaterialSidecar, SubmaterialRecord
-from starbreaker_addon.material_contract import ContractInput, ShaderGroupContract
 from starbreaker_addon.runtime.importer.materials import MaterialsMixin
-from starbreaker_addon.runtime.record_utils import _mesh_decal_authored_emission_strength
-from starbreaker_addon.templates import screen_effects_apply_crt
 from starbreaker_addon.runtime.importer.utils import (
     _canonical_source_name,
     _material_identity,
@@ -447,75 +444,6 @@ class TestRemappedSubmaterialForSlot(unittest.TestCase):
 # Tests for MeshDecal emission gating
 # ---------------------------------------------------------------------------
 
-class TestMeshDecalEmissionStrength(unittest.TestCase):
-    def test_linked_mesh_decal_requires_explicit_glow_signal(self) -> None:
-        linked = SubmaterialRecord.from_value(
-            {
-                "shader_family": "MeshDecal",
-                "authored_attributes": [
-                    {"name": "Emissive", "value": "1,1,1"},
-                ],
-                "texture_slots": [
-                    {
-                        "slot": "TexSlot1",
-                        "role": "base_color",
-                        "source_path": "Data/Textures/vehicles/manufacturer/CRUS/Glows/crus_glows_diff.tif",
-                        "export_path": "Data/Textures/vehicles/manufacturer/CRUS/Glows/crus_glows_diff_TEX0.png",
-                    }
-                ],
-            }
-        )
-        self.assertEqual(_mesh_decal_authored_emission_strength(linked), 0.0)
-
-    def test_unlinked_mesh_decal_keeps_authored_glow(self) -> None:
-        unlinked = SubmaterialRecord.from_value(
-            {
-                "shader_family": "MeshDecal",
-                "authored_attributes": [
-                    {"name": "Emissive", "value": "1,1,1"},
-                    {"name": "Glow", "value": "0.25"},
-                ],
-                "texture_slots": [
-                    {
-                        "slot": "TexSlot1",
-                        "role": "base_color",
-                        "source_path": "Data/Textures/vehicles/manufacturer/CRUS/Glows/crus_glows_diff.tif",
-                        "export_path": "Data/Textures/vehicles/manufacturer/CRUS/Glows/crus_glows_diff_TEX0.png",
-                    }
-                ],
-            }
-        )
-        self.assertAlmostEqual(_mesh_decal_authored_emission_strength(unlinked), 0.25)
-
-
-    def test_mesh_decal_emissive_texture_still_emits(self) -> None:
-        decal = SubmaterialRecord.from_value({"shader_family": "MeshDecal"})
-        self.assertEqual(
-            _mesh_decal_authored_emission_strength(
-                decal,
-                emissive_texture_path="Data/Textures/test_emissive.png",
-            ),
-            1.0,
-        )
-
-
-class TestScreenEffects(unittest.TestCase):
-    def test_screen_effects_apply_crt_reads_sidecar_flag(self) -> None:
-        submaterial = SubmaterialRecord.from_value(
-            {
-                "shader_family": "UIPlane",
-                "screen_effects": {"apply_crt": True},
-            }
-        )
-
-        self.assertTrue(screen_effects_apply_crt(submaterial))
-
-    def test_screen_effects_apply_crt_defaults_false(self) -> None:
-        submaterial = SubmaterialRecord.from_value({"shader_family": "UIPlane"})
-
-        self.assertFalse(screen_effects_apply_crt(submaterial))
-
-
 class TestMaterialAlphaSources(unittest.TestCase):
     def test_stencil_decal_alpha_prefers_texslot7_stencil_texture(self) -> None:
         submaterial = SubmaterialRecord.from_value(
@@ -575,70 +503,6 @@ class TestMaterialAlphaSources(unittest.TestCase):
 
         self.assertEqual(alpha, "Data/Textures/test/opacity.png:Color")
         self.assertEqual(probe.image_paths, [("Data/Textures/test/opacity.png", False)])
-
-    def test_stencil_decal_contract_does_not_fallback_without_adaptor(self) -> None:
-        submaterial = SubmaterialRecord.from_value(
-            {
-                "shader_family": "MeshDecal",
-                "decoded_feature_flags": {"has_stencil_map": True, "tokens": ["STENCIL_MAP"]},
-                "texture_slots": [
-                    {
-                        "slot": "TexSlot7",
-                        "role": "stencil",
-                        "export_path": "Data/Textures/test/stencil.png",
-                    },
-                ],
-            }
-        )
-        probe = _MaterialSocketProbe()
-        group_contract = ShaderGroupContract(
-            name="SB_MeshDecal_v1",
-            shader_families=["MeshDecal"],
-            version=1,
-            shader_output="Shader",
-            inputs=[],
-            metadata={},
-            raw={},
-        )
-
-        color = probe._contract_input_source_socket(
-            object(),
-            submaterial,
-            None,
-            group_contract,
-            ContractInput(
-                name="TexSlot1_DecalSource",
-                socket_type="NodeSocketColor",
-                semantic="decal_source",
-                source_slot="TexSlot1",
-                required=False,
-                default_value=None,
-                raw={},
-            ),
-            x=0,
-            y=0,
-        )
-        alpha = probe._contract_input_source_socket(
-            object(),
-            submaterial,
-            None,
-            group_contract,
-            ContractInput(
-                name="TexSlot1_DecalSource_alpha",
-                socket_type="NodeSocketFloat",
-                semantic="decal_source_alpha",
-                source_slot="TexSlot1",
-                required=False,
-                default_value=0.0,
-                raw={},
-            ),
-            x=0,
-            y=0,
-        )
-
-        self.assertIsNone(color)
-        self.assertIsNone(alpha)
-
 
 # ---------------------------------------------------------------------------
 # Tests for _material_identity  (Phase 57 cache-key dedup)

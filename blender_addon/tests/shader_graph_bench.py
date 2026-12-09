@@ -5,7 +5,7 @@ Two modes, each in its own Blender session:
     blender -b --factory-startup --python blender_addon/tests/shader_graph_bench.py -- \
         prepare <scene.json> <base.blend>
     blender -b --factory-startup --python blender_addon/tests/shader_graph_bench.py -- \
-        bench <base.blend> <result.json> [--source translated|hand_port] [--parallax on|off] \
+        bench <base.blend> <result.json> [--parallax on|off] \
         [--family <shader family>] [--save <out.blend>] [--samples 32,288] [--no-render] [--device gpu|cpu]
 
 ``prepare`` imports the package one time and saves it with no materials and no node
@@ -48,7 +48,7 @@ def parse_args() -> dict:
     argv = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else []
     if len(argv) < 3 or argv[0] not in ("prepare", "bench"):
         raise SystemExit(__doc__)
-    opts = {"mode": argv[0], "input": argv[1], "output": argv[2], "source": "translated", "parallax": "on",
+    opts = {"mode": argv[0], "input": argv[1], "output": argv[2], "parallax": "on",
             "family": None, "save": None, "samples": "32,288", "render": True, "device": "gpu"}
     rest = iter(argv[3:])
     for flag in rest:
@@ -199,7 +199,6 @@ def prepare(opts: dict) -> dict:
 def bench(opts: dict) -> dict:
     from starbreaker_addon.runtime import package_ops
     from starbreaker_addon.runtime.constants import (
-        MATERIAL_SOURCE_HAND_PORT,
         MATERIAL_SOURCE_TRANSLATED,
         SCENE_MATERIAL_SOURCE_PROP,
         SCENE_TRANSLATED_PARALLAX_PROP,
@@ -207,8 +206,7 @@ def bench(opts: dict) -> dict:
     from starbreaker_addon.runtime.importer import PackageImporter
 
     scene = bpy.context.scene
-    source = MATERIAL_SOURCE_HAND_PORT if opts["source"] == "hand_port" else MATERIAL_SOURCE_TRANSLATED
-    setattr(scene, SCENE_MATERIAL_SOURCE_PROP, source)
+    setattr(scene, SCENE_MATERIAL_SOURCE_PROP, MATERIAL_SOURCE_TRANSLATED)
     setattr(scene, SCENE_TRANSLATED_PARALLAX_PROP, opts["parallax"] == "on")
     if opts["family"]:
         family = opts["family"]

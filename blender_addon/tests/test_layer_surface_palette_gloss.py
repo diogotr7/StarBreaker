@@ -4,8 +4,7 @@ In the game the palette gloss multiplies the layer smoothness (HardSurface
 graph: ``Primary Gloss * Palette Entry 1 Gloss``), so a gloss of 0 is a fully
 rough surface. An older package has no palette gloss. The add-on does not
 invent one: ``Palette Gloss Weight`` is 0 and the group does not apply the
-palette gloss. ``test_layer_surface_detail_overlay.py`` checks the group maths
-in Blender.
+palette gloss.
 
 Stub suite (no Blender): ``fake_nodes`` stands in for the node API.
 """

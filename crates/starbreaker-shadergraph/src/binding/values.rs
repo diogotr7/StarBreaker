@@ -54,8 +54,11 @@ pub(super) fn pack(fields: &[FieldRule], source: &dyn Fn(&str) -> Source) -> Opt
         }
         if missing { v = f.if_missing.as_ref()?.value; }
         if let Some(constant) = &f.constant { v = constant.value; }
-        for (name, off) in &f.zero_when {
-            if source(name).value()? == *off { v = 0.0; }
+        // A rule can only make the field 0: a field that is 0 reads no mode.
+        if v != 0.0 {
+            for (name, off) in &f.zero_when {
+                if source(name).value()? == *off { v = 0.0; }
+            }
         }
         out |= encode(f.encode, f.width, v / f.divide.unwrap_or(1.0)) << f.shift;
     }

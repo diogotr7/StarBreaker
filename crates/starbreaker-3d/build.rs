@@ -2,7 +2,10 @@
 #[path = "build_support/identity.rs"]
 mod identity;
 fn main() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    // The run-time value, not `env!`: worktrees share one `target/`, and a
+    // build script compiled in one worktree runs for another (WOR-1118).
+    let manifest_dir = std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR");
+    let root = std::path::Path::new(&manifest_dir).join("../..");
     // Watch only the exporter's inputs (identity::watched_paths): directory
     // watching also detects added/deleted source files, while other crates
     // and every crate's tests and fixtures do not rerun this script.

@@ -64,7 +64,7 @@ def _load_utils() -> tuple[types.ModuleType, types.ModuleType]:
     addon_pkg = types.ModuleType("sb_lights_test_addon")
     addon_pkg.__path__ = [str(ADDON_ROOT)]
     sys.modules["sb_lights_test_addon"] = addon_pkg
-    for sub in ("manifest", "palette", "templates", "material_contract"):
+    for sub in ("manifest", "palette", "templates"):
         stub = types.ModuleType(f"sb_lights_test_addon.{sub}")
         # Populate placeholder names used in utils.py import lists.
         for name in (
@@ -74,8 +74,6 @@ def _load_utils() -> tuple[types.ModuleType, types.ModuleType]:
             "SubmaterialRecord",
             "resolved_palette_id",
             "managed_material_runtime_graph_is_sane",
-            "ShaderGroupContract",
-            "ContractInput",
         ):
             setattr(stub, name, type(name, (), {}))
         sys.modules[f"sb_lights_test_addon.{sub}"] = stub

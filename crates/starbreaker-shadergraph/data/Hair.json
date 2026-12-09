@@ -1,0 +1,278 @@
+{
+  "family": "Hair",
+  "forward": [
+    {
+      "entry": "HairPS",
+      "flag": "HAIR_CAP",
+      "blend": "source1_alpha"
+    },
+    {
+      "entry": "HairTransparentPS",
+      "blend": "source1_alpha"
+    }
+  ],
+  "lit": {
+    "light": [
+      "TiledLightsLightBoxesCB",
+      "TiledLightsProjectorMatricesCB",
+      "TiledLightsShadeInfoCB",
+      "TiledLightsShadowDataCB",
+      "TileLightIndices",
+      "ForwardShadowsDataCB",
+      "ShadowPool",
+      "shadowPoolTexture",
+      "shadowRotTexture",
+      "FourierShadowPool",
+      "PlanetTerrainShadowsShadowMap",
+      "SpotTexArray",
+      "DiffuseCubeArray",
+      "SpecCubeArray",
+      "EnvProbeDefault",
+      "GITransparency_DiffuseVolume",
+      "CB_PER_VIEW_COMMON.g_SunLightDir",
+      "CB_PER_VIEW_COMMON.g_SunModeBulbRadius",
+      "CB_PER_VIEW_COMMON.g_AmbientColor",
+      "CB_PER_VIEW_COMMON.g_GITransparencyParams",
+      "ScatteringQueryResults.0[*].attenuatedSunAtP",
+      "ScatteringQueryResults.0[*].irradianceAtP"
+    ],
+    "roles": {
+      "normal": [],
+      "hair": {
+        "normal": [
+          {
+            "with": [
+              "tex:normalMap"
+            ],
+            "without": [
+              "PER_MATERIAL.ShiftVariation"
+            ]
+          }
+        ],
+        "lobes": [
+          {
+            "tangent": [
+              {
+                "with": [
+                  "PER_MATERIAL.ShiftVariation"
+                ],
+                "without": [
+                  "PER_MATERIAL.SecondaryHighlightShiftAmount"
+                ]
+              },
+              {
+                "with": [
+                  "mesh:bitangent"
+                ],
+                "without": [
+                  "tex:normalMap",
+                  "PER_MATERIAL.ShiftVariation",
+                  "PER_MATERIAL.SecondaryHighlightShiftAmount"
+                ]
+              }
+            ],
+            "exponent": [
+              {
+                "with": [
+                  "PER_MATERIAL.MatSpecColor.w"
+                ],
+                "without": [
+                  "PER_MATERIAL.SecondaryHighlightWidth"
+                ]
+              }
+            ],
+            "colour": [
+              {
+                "with": [
+                  "tex:specularMap"
+                ],
+                "without": [
+                  "PER_MATERIAL.SecondaryHighlightColor"
+                ]
+              }
+            ]
+          },
+          {
+            "tangent": [
+              {
+                "with": [
+                  "PER_MATERIAL.SecondaryHighlightShiftAmount"
+                ]
+              }
+            ],
+            "exponent": [
+              {
+                "with": [
+                  "PER_MATERIAL.SecondaryHighlightWidth"
+                ]
+              }
+            ],
+            "colour": [
+              {
+                "with": [
+                  "PER_MATERIAL.SecondaryHighlightColor",
+                  "tex:diffuseMap"
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "runtime_flags": [
+    "%_RT_SAMPLE0",
+    "%_RT_TILED_SHADING",
+    "%_RT_ALPHABLEND"
+  ],
+  "material_block": "PER_MATERIAL.",
+  "stage_input_prefix": "in.var.",
+  "view_prefixes": [
+    "CB_PER_VIEW_COMMON."
+  ],
+  "material_attributes": {
+    "PER_MATERIAL.MatDifColor.x": {
+      "attribute": "Diffuse.0",
+      "absent": {
+        "value": 1.0,
+        "assumed": "assumed: 1, a white diffuse colour. The export reads the same value for a material with no Diffuse attribute: crates/starbreaker-3d/src/mtl.rs (diffuse starts at 1)."
+      }
+    },
+    "PER_MATERIAL.MatDifColor.y": {
+      "attribute": "Diffuse.1",
+      "absent": {
+        "value": 1.0,
+        "assumed": "assumed: 1, a white diffuse colour. The export reads the same value for a material with no Diffuse attribute: crates/starbreaker-3d/src/mtl.rs (diffuse starts at 1)."
+      }
+    },
+    "PER_MATERIAL.MatDifColor.z": {
+      "attribute": "Diffuse.2",
+      "absent": {
+        "value": 1.0,
+        "assumed": "assumed: 1, a white diffuse colour. The export reads the same value for a material with no Diffuse attribute: crates/starbreaker-3d/src/mtl.rs (diffuse starts at 1)."
+      }
+    },
+    "PER_MATERIAL.MatDifColor.w": {
+      "attribute": "Opacity",
+      "absent": {
+        "value": 1.0,
+        "assumed": "assumed: 1, an opaque material. The export reads the same value for a material with no Opacity attribute: crates/starbreaker-3d/src/mtl.rs (opacity starts at 1)."
+      }
+    },
+    "PER_MATERIAL.MatSpecColor.x": {
+      "attribute": "Specular.0",
+      "absent": {
+        "value": 0.04,
+        "assumed": "assumed: 0.04, the reflectance of a dielectric. The export reads the same value for a material with no Specular attribute: crates/starbreaker-3d/src/mtl.rs (specular starts at 0.04), and the hand-made shader uses it: blender_addon/starbreaker_addon/runtime/importer/layers.py:276."
+      }
+    },
+    "PER_MATERIAL.MatSpecColor.y": {
+      "attribute": "Specular.1",
+      "absent": {
+        "value": 0.04,
+        "assumed": "assumed: 0.04, the reflectance of a dielectric. The export reads the same value for a material with no Specular attribute: crates/starbreaker-3d/src/mtl.rs (specular starts at 0.04), and the hand-made shader uses it: blender_addon/starbreaker_addon/runtime/importer/layers.py:276."
+      }
+    },
+    "PER_MATERIAL.MatSpecColor.z": {
+      "attribute": "Specular.2",
+      "absent": {
+        "value": 0.04,
+        "assumed": "assumed: 0.04, the reflectance of a dielectric. The export reads the same value for a material with no Specular attribute: crates/starbreaker-3d/src/mtl.rs (specular starts at 0.04), and the hand-made shader uses it: blender_addon/starbreaker_addon/runtime/importer/layers.py:276."
+      }
+    },
+    "PER_MATERIAL.MatSpecColor.w": {
+      "attribute": "Shininess",
+      "divide": 255,
+      "absent": {
+        "value": 128.0,
+        "assumed": "assumed: 128 (0.502 after the division by 255). The export reads the same value for a material with no Shininess attribute: crates/starbreaker-3d/src/mtl.rs (shininess starts at 128)."
+      }
+    },
+    "PER_MATERIAL._TintOverWrite_Opacity_fAlphaRef_GlowFactor.z": {
+      "attribute": "AlphaTest",
+      "absent": {
+        "value": 0.0,
+        "assumed": "assumed: 0, no alpha test. The export reads the same value for a material with no AlphaTest attribute: crates/starbreaker-3d/src/mtl.rs (alpha_test starts at 0)."
+      }
+    }
+  },
+  "material_textures": {
+    "diffuseMap": {
+      "slot": "TexSlot1"
+    },
+    "normalMap": {
+      "slot": "TexSlot2"
+    },
+    "specularMap": {
+      "slot": "TexSlot4"
+    },
+    "DirectionMap": {
+      "slot": "TexSlot6"
+    }
+  },
+  "view_constants": {
+    "ScatteringQueryResults.0[*].outscatterPtoV.x": {
+      "value": 1.0,
+      "assumed": "assumed: 1, no fog between the camera and the surface. Both hair passes (HairPS, HairTransparentPS: HairSharedPS) multiply the lit colour by the light that the air takes out on the way to the camera (frag_fog_and_scattering). The heads of characters are some metres from the camera, so the fog is near 0. HairPBR, GlassPBR and UIMesh have the same value."
+    },
+    "ScatteringQueryResults.0[*].inscatterPtoV.x": {
+      "value": 0.0,
+      "assumed": "assumed: 0, no fog between the camera and the surface: the light that the air adds on the way to the camera. See outscatterPtoV."
+    },
+    "ScatteringQueryResults.0[*].outscatterPtoV.y": {
+      "value": 1.0,
+      "assumed": "assumed: 1, no fog between the camera and the surface. Both hair passes (HairPS, HairTransparentPS: HairSharedPS) multiply the lit colour by the light that the air takes out on the way to the camera (frag_fog_and_scattering). The heads of characters are some metres from the camera, so the fog is near 0. HairPBR, GlassPBR and UIMesh have the same value."
+    },
+    "ScatteringQueryResults.0[*].inscatterPtoV.y": {
+      "value": 0.0,
+      "assumed": "assumed: 0, no fog between the camera and the surface: the light that the air adds on the way to the camera. See outscatterPtoV."
+    },
+    "ScatteringQueryResults.0[*].outscatterPtoV.z": {
+      "value": 1.0,
+      "assumed": "assumed: 1, no fog between the camera and the surface. Both hair passes (HairPS, HairTransparentPS: HairSharedPS) multiply the lit colour by the light that the air takes out on the way to the camera (frag_fog_and_scattering). The heads of characters are some metres from the camera, so the fog is near 0. HairPBR, GlassPBR and UIMesh have the same value."
+    },
+    "ScatteringQueryResults.0[*].inscatterPtoV.z": {
+      "value": 0.0,
+      "assumed": "assumed: 0, no fog between the camera and the surface: the light that the air adds on the way to the camera. See outscatterPtoV."
+    }
+  },
+  "instance_floats": {
+    "cbInstanceBuffer.InstanceBuffer[*].forwardInstData.opacity": 1.0
+  },
+  "instance_words": {
+    "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.glowB_dissolveBiasScale_skinningExtraWeights_projEffects_unused": {
+      "word": 32768,
+      "fields": [
+        {
+          "name": "Instance Glow Blue",
+          "shift": 16,
+          "width": 16
+        },
+        {
+          "name": "Instance Dissolve Scale",
+          "shift": 15,
+          "width": 1
+        },
+        {
+          "name": "Instance Dissolve Bias",
+          "shift": 8,
+          "width": 7
+        }
+      ]
+    }
+  },
+  "view_textures": {
+    "VolFog_Texture": {
+      "channels": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "assumed": "assumed: no fog. The engine renders the fog volume of the scene for each frame (SRV_VolumetricFog), so the game data has no file for it. Both hair passes (HairSharedPS) read it in frag_fog_and_scattering with the runtime flag %_RT_FOG, and some strand materials have a compiled HairTransparentPS with that flag only. VolFog_Apply (shader include VolumetricFog) makes the inscatter vf.xyz and the outscatter vf.w, so (0, 0, 0, 1) gives 0 and 1, the values with no fog. HairPBR and GlassPBR have the same value."
+    }
+  },
+  "runtime_textures": {
+    "sceneDepthMap": "the linear depth of the scene behind the surface ($DeferredGBufferLinearDepth, register SRV_LinearDepthMap: with SoftIntersection above 0 the transparent hair pass fades its alpha where the hair is near other geometry, CalculateAlpha in HairSharedPS), which the engine renders for each frame; Data.p4k has no file for it"
+  }
+}

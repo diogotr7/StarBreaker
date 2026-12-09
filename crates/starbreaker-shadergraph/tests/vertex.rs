@@ -15,7 +15,7 @@ use rspirv::spirv::{BuiltIn, Decoration, GlslStd450Op, StorageClass, Word};
 use starbreaker_shadergraph::MeshAttribute::{self, *};
 use starbreaker_shadergraph::Module;
 use starbreaker_shadergraph::graph::Kind;
-use starbreaker_shadergraph::vertex::{Assumption, Component, Probed, VertexLayout, assumed, bind, classify};
+use starbreaker_shadergraph::vertex::{Assumption, Component, Probed, VertexLayout, assumed, bind, buffers, classify};
 
 /// No member of the instance: no derived value is an instance value.
 fn none() -> BTreeMap<String, String> {
@@ -210,6 +210,55 @@ fn a_shader_with_a_texture_or_a_storage_buffer_is_not_probed() {
         s.variable("Bones", s.vec4, StorageClass::StorageBuffer);
     });
     assert_eq!(classify(&buffered).unwrap(), None);
+    // WOR-1135: the buffer is named, so the refusal says what the engine
+    // fills at run time (Lightning `ScatteringQueryResults`).
+    assert_eq!(buffers(&buffered).unwrap(), ["Bones"]);
+    assert!(buffers(&vertex_shader(false, false)).unwrap().is_empty());
+}
+
+/// WOR-1135: a vertex shader that reads the normal stream of the mesh file
+/// (AuxMesh `AuxMeshVS`, `NORMAL`) passes the mesh normal through.
+#[test]
+fn the_normal_stream_is_the_mesh_normal() {
+    let mut s = Frag::new();
+    let position = s.located("in.var.POSITION", s.vec3, StorageClass::Input, 0);
+    let normal = s.located("in.var.NORMAL", s.vec3, StorageClass::Input, 1);
+    let out_p = s.located("out.var.P", s.vec3, StorageClass::Output, 0);
+    let out_n = s.located("out.var.N", s.vec3, StorageClass::Output, 1);
+    s.begin();
+    let p = s.load(s.vec3, position);
+    let n = s.load(s.vec3, normal);
+    s.store(out_p, p);
+    s.store(out_n, n);
+    s.b.ret().unwrap();
+    let layout = classify(&s.vertex_module()).unwrap().expect("a static mesh");
+    assert_eq!(layout.outputs[&1], all(Normal, 3));
+}
+
+/// WOR-1135: the bone of a rigid-skinned vertex shader (`%_RT_SKINNING_RIGID`,
+/// `g_RigidSkinQuat_Cur` of `FXConstantDefs`, a dual quaternion: row 0 the
+/// rotation, row 1 the translation) is in its bind pose: the identity, so the
+/// position passes through. Here `p * rotation.w + translation.y`; the
+/// diagonal rule of a matrix would give the translation `[0][1].y` 1.
+#[test]
+fn a_rigid_skin_bone_is_the_identity_in_the_probe() {
+    let mut s = Frag::new();
+    let position = s.located("in.var.POSITION", s.vec3, StorageClass::Input, 0);
+    let bone = "CB_RigidSkinQuat_Cur.g_RigidSkinQuat_Cur[0]";
+    let w = s.variable(&format!("{bone}[0].w"), s.float, StorageClass::Uniform);
+    let ty = s.variable(&format!("{bone}[1].y"), s.float, StorageClass::Uniform);
+    let out = s.located("out.var.P", s.vec3, StorageClass::Output, 0);
+    s.begin();
+    let p = s.load(s.vec3, position);
+    let w = s.load(s.float, w);
+    let ty = s.load(s.float, ty);
+    let scaled = s.b.vector_times_scalar(s.vec3, None, p, w).unwrap();
+    let moved = s.b.composite_construct(s.vec3, None, [ty, ty, ty]).unwrap();
+    let p = s.b.f_add(s.vec3, None, scaled, moved).unwrap();
+    s.store(out, p);
+    s.b.ret().unwrap();
+    let layout = classify(&s.vertex_module()).unwrap().expect("a static mesh");
+    assert_eq!(layout.outputs[&0], all(Position, 3));
 }
 
 #[test]

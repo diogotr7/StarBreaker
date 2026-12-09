@@ -109,7 +109,9 @@ This is **composition under a named compatibility rule, not proved parity**.
 The package root's `starbreaker_projector_report` counts these decals apart
 from the translated (proved) routes: `proved` is always 0,
 `compatibility_rule` is the composed count, `assumed` counts each tag,
-`refused` and `refusals` count the projectors that are not composed. The scene
+`refused` and `refusals` count the projectors that are not composed, and
+`channel_refused` and `channel_refusals` count the composed ones with a target
+refused (weight 0) while the rest composes. The scene
 setting `starbreaker_projected_decals` (N-panel "Projected Decals") switches
 the composition off.
 

@@ -10,7 +10,7 @@ use starbreaker_shadergraph::binding::{Blend, LayerValues, MaterialValues, MeshS
 use starbreaker_shadergraph::graph::{Deriv, Graph, Kind, Op, ScalarOp};
 use starbreaker_shadergraph::module::size_name;
 use starbreaker_shadergraph::variant::{Binding, LiveClass, Unpack, specialize};
-use starbreaker_shadergraph::{MeshAttribute, PalettePart};
+use starbreaker_shadergraph::{LightingType, MeshAttribute, PalettePart};
 
 #[test]
 fn the_cloth_table_binds_all_three_texture_parameters() {
@@ -95,6 +95,7 @@ fn material() -> MaterialValues {
             ("param.Model".to_owned(), vec![3.0]),
             ("layer.Index".to_owned(), vec![2.0]),
         ]),
+        has_material: true,
     };
     MaterialValues {
         params: BTreeMap::from([
@@ -135,6 +136,21 @@ fn a_word_with_a_source_that_the_material_does_not_have_has_no_value() {
     // A layer that the material does not have, and a word with no rule.
     assert_eq!(b.value(Kind::I, "MAT.Other.Flags"), None);
     assert_eq!(b.value(Kind::I, "MAT.Base.NoSuchWord"), None);
+}
+
+/// The engine loads a layer's material file like any material: a lighting
+/// attribute that the file does not have is the loader's default, 0. A layer
+/// with no material file has no such default.
+#[test]
+fn a_material_attribute_that_the_layer_material_does_not_have_is_0() {
+    let (table, mut m) = (demo(), material());
+    m.layers.get_mut("Base").unwrap().sources.remove("material.Shine");
+    let b = TableBinding::new(&table, &m);
+    // half(1.5) = 0x3E00; shine 0; model 3.
+    assert_eq!(b.value(Kind::I, "MAT.Base.Scale_Shine"), Some(0x3E00_0003));
+    m.layers.get_mut("Base").unwrap().has_material = false;
+    let b = TableBinding::new(&table, &m);
+    assert_eq!(b.value(Kind::I, "MAT.Base.Scale_Shine"), None);
 }
 
 #[test]
@@ -309,6 +325,51 @@ fn the_position_derivative_is_the_tangent_frame_also_with_no_tangent_input() {
     assert_eq!(leaves(&m), inputs);
 }
 
+/// HardSurface (`mesh_steps`, WOR-1219): each screen derivative of the
+/// position and of both UV sets is the mesh step of its axis and component,
+/// with no factor; a derivative of any other input stays in the graph. The
+/// rule names the variants by their flags.
+#[test]
+fn hard_surface_derivatives_of_the_position_and_the_uv_sets_are_mesh_steps() {
+    let all = tables().unwrap();
+    let hard = all.iter().find(|t| t.family == "HardSurface").unwrap();
+    let rule = hard.mesh_steps.as_ref().unwrap();
+    assert!(rule.applies("%PARALLAX_OCCLUSION_MAPPING%MACRO_HEIGHT_MAP%USE_UV2_FOR_MACRO_MAPS%WEAR_BLEND"));
+    assert!(!rule.applies("%PARALLAX_OCCLUSION_MAPPING%USE_UV2_FOR_MACRO_MAPS"));
+
+    let attribute = |attribute, component| MeshSource::Attribute { attribute, component };
+    let mut m = MaterialValues::default();
+    m.mesh.insert("in.P.y".into(), attribute(MeshAttribute::Position, 1));
+    m.mesh.insert("in.UV.x".into(), attribute(MeshAttribute::Uv, 0));
+    m.mesh.insert("in.UV2.y".into(), attribute(MeshAttribute::Uv2, 1));
+    m.mesh.insert("in.N.x".into(), attribute(MeshAttribute::Normal, 0));
+    let mut g = Graph::new();
+    let mut roots = Vec::new();
+    for leaf in ["in.P.y", "in.UV.x", "in.UV2.y"] {
+        let x = g.leaf(Kind::F, leaf);
+        roots.push(g.deriv(Deriv::Dx, x));
+        roots.push(g.deriv(Deriv::Dy, x));
+    }
+    let v = specialize(&g, &roots, &TableBinding::new(hard, &m)).unwrap();
+    let names: Vec<String> = v
+        .roots
+        .iter()
+        .map(|&r| match &v.graph.node(r).op {
+            Op::Leaf(name) => name.clone(),
+            other => panic!("not a leaf: {other:?}"),
+        })
+        .collect();
+    let want = [
+        "mesh.position_step_x.y", "mesh.position_step_y.y", "mesh.uv_step_x.x", "mesh.uv_step_y.x", "mesh.uv2_step_x.y", "mesh.uv2_step_y.y",
+    ];
+    assert_eq!(names, want);
+    // The normal has no step: its derivative stays.
+    let n = g.leaf(Kind::F, "in.N.x");
+    let dn = g.deriv(Deriv::Dx, n);
+    let kept = specialize(&g, &[dn], &TableBinding::new(hard, &m)).unwrap();
+    assert!(matches!(kept.graph.node(kept.roots[0]).op, Op::Deriv(_)));
+}
+
 #[test]
 fn a_table_with_a_defect_is_refused() {
     let overlap = DEMO.replace(r#""name": "Model", "shift": 0, "width": 8"#, r#""name": "Model", "shift": 4, "width": 8"#);
@@ -395,6 +456,18 @@ fn the_shipped_tables_parse() {
     }
     // Only a family with layers has layer words (the character families have none).
     assert!(!hard_surface.layer_words.is_empty());
+}
+
+/// The non-massive instance word `glowB_dissolveBiasScale…` is one struct of
+/// the shader include `FXConstantDefs` for every family: `HairPBR` with
+/// `%HAIR_STRANDS` reads it too (WOR-1117), with the rule of `HardSurface`.
+#[test]
+fn hair_pbr_has_the_instance_glow_dissolve_word() {
+    let all = tables().unwrap();
+    let leaf = "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.glowB_dissolveBiasScale_skinningExtraWeights_projEffects_unused";
+    let rule = |family: &str| all.iter().find(|t| t.family == family).unwrap().instance_words.get(leaf).cloned();
+    assert!(rule("HardSurface").is_some());
+    assert_eq!(rule("HairPBR"), rule("HardSurface"));
 }
 
 /// A pass with no blend state and no `IgnoreMaterialState` (`Monitor`) takes
@@ -881,6 +954,10 @@ fn a_field_is_zero_when_a_source_has_the_number_of_its_rule() {
     assert_eq!(word(Some(0.0), 0.0), Some(0));
     // The mode is a source as the factors are: without it the word has no value.
     assert_eq!(word(None, 2.0), None);
+    // A rule can only make a field 0. A field that is already 0 does not
+    // read the mode, so the mode needs no value (WOR-1114: a layer whose
+    // material file has a shader with no such parameter).
+    assert_eq!(word(None, 0.0), Some(0));
 }
 
 /// The palette word of a `HardSurface` layer: the entry, the bit that lets
@@ -895,7 +972,7 @@ fn the_tint_mode_of_a_hard_surface_layer_selects_the_palette_bits() {
             ("layer.PaletteTint".to_owned(), vec![palette_tint]),
             ("param.TintMode".to_owned(), vec![tint_mode]),
         ]);
-        let layers = BTreeMap::from([("Primary".to_owned(), LayerValues { sources })]);
+        let layers = BTreeMap::from([("Primary".to_owned(), LayerValues { sources, has_material: false })]);
         let m = MaterialValues { layers, has_palette: true, ..MaterialValues::default() };
         TableBinding::new(table, &m).value(Kind::I, "PER_MATERIAL.Primary.Padding_TintIdx")
     };
@@ -1149,7 +1226,7 @@ const BLOCK: &str = r#"{
 }"#;
 
 fn block_material() -> MaterialValues {
-    let layer = |index: f32| LayerValues { sources: BTreeMap::from([("layer.Index".to_owned(), vec![index])]) };
+    let layer = |index: f32| LayerValues { sources: BTreeMap::from([("layer.Index".to_owned(), vec![index])]), has_material: false };
     MaterialValues {
         params: BTreeMap::from([("Blend".to_owned(), vec![0.5]), ("UseMask".to_owned(), vec![1.0])]),
         layers: BTreeMap::from([("Base".to_owned(), layer(1.0)), ("Wear".to_owned(), layer(3.0))]),
@@ -1424,6 +1501,52 @@ fn affine_uv_specialization_evaluates_and_keys_each_transform() {
     assert_ne!(a.key("same shader"), b.key("same shader"));
 }
 
+/// WOR-1111: a texture matrix cell that the material moves with time is
+/// written as its expression of the `time` input; the expression is in the
+/// key. All values are synthetic.
+#[test]
+fn a_moving_matrix_cell_reads_the_time_input() {
+    use starbreaker_shadergraph::fold::ScalarOp;
+    use starbreaker_shadergraph::graph::{Inputs, TexRead};
+    use starbreaker_shadergraph::time::{TIME, TimeExpr};
+    use starbreaker_shadergraph::vertex::AffineCells;
+    struct At(f32);
+    impl Inputs for At {
+        fn leaf(&mut self, _: Kind, name: &str) -> u32 {
+            match name { "mesh.uv.x" => 0.25f32, "mesh.uv.y" => 0.75, TIME => self.0, _ => panic!("{name}") }.to_bits()
+        }
+        fn texture(&mut self, _: &TexRead, _: &[f32], _: Option<f32>) -> [f32; 4] { panic!("no texture") }
+    }
+    let mut json: serde_json::Value = serde_json::from_str(DEMO).unwrap();
+    json["texture_matrices"] = serde_json::json!({"MAT.SyntheticMatrix": "SyntheticSlot"});
+    let table = Table::parse(&json.to_string()).unwrap();
+    let mut graph = Graph::new();
+    let root = graph.leaf(Kind::F, "in.uv.x");
+    // u' = 2 u + offset(t), offset(t) = 0.5 t (the cell [3].x, element 12).
+    let cell = "MAT.SyntheticMatrix[3].x";
+    let affine = AffineCells { base: [2.0, 0.0, 0.0, 0.0, 0.0], cells: BTreeMap::from([(cell.to_owned(), [0.0, 0.0, 0.0, 0.0, 1.0])]) };
+    let mut m = MaterialValues::default();
+    m.mesh.insert("in.uv.x".into(), MeshSource::UvAffineCells(affine));
+    m.moving.insert("SyntheticSlot.TexCoordMatrix.12".into(), TimeExpr::Time * TimeExpr::from(0.5));
+    let a = specialize(&graph, &[root], &TableBinding::new(&table, &m)).unwrap();
+    assert_eq!(a.graph.evaluate(&a.roots, &mut At(0.0)), vec![0.5f32.to_bits()]);
+    assert_eq!(a.graph.evaluate(&a.roots, &mut At(3.0)), vec![2.0f32.to_bits()]);
+    m.moving.insert("SyntheticSlot.TexCoordMatrix.12".into(), TimeExpr::op(ScalarOp::Sin, vec![TimeExpr::Time]));
+    let b = specialize(&graph, &[root], &TableBinding::new(&table, &m)).unwrap();
+    assert_ne!(a.key("same shader"), b.key("same shader"));
+    // The pixel shader reads the moving cell itself.
+    let mut direct = Graph::new();
+    let read = direct.leaf(Kind::F, cell);
+    let c = specialize(&direct, &[read], &TableBinding::new(&table, &m)).unwrap();
+    assert_eq!(c.graph.evaluate(&c.roots, &mut At(0.5)), vec![0.5f32.sin().to_bits()]);
+    // With no expression for the cell, no graph.
+    m.moving.clear();
+    assert!(specialize(&graph, &[root], &TableBinding::new(&table, &m)).is_err());
+    let source = m.mesh["in.uv.x"].clone();
+    let decoded: MeshSource = serde_json::from_value(source.to_json()).unwrap();
+    assert_eq!(decoded, source);
+}
+
 #[test]
 fn affine_uv_mesh_bindings_roundtrip_through_the_cache_json() {
     let source = MeshSource::UvAffine([3.0, -2.0, 0.5, -0.25, 0.125]);
@@ -1489,4 +1612,100 @@ fn uimesh_keeps_the_preferred_equivalent_and_offers_the_compiled_pair_as_fallbac
     let additive = ui.pass(&both, false, 1.0).unwrap();
     assert_eq!((additive.entry.as_str(), additive.blend), ("UIMeshAdditivePS", Some(Blend::Additive)));
     assert!(ui.fallback_pass(&both, false, 1.0).is_none());
+}
+
+/// WOR-1125: the volume pixel shader of HolographicProjection reads the
+/// render target of the holographic volume, which the engine draws at run
+/// time (the particle pass reads it before the pixel stage, in
+/// `CalculateParticlePosition`), so the table names it (and the scene
+/// behind) as run-time textures.
+#[test]
+fn the_holographic_projection_table_names_its_run_time_textures() {
+    let all = tables().expect("the shipped tables parse");
+    let holo = all.iter().find(|t| t.family == "HolographicProjection").expect("a table for HolographicProjection");
+    for image in ["RTTTexture", "SceneTexture", "SceneDepthTexture"] {
+        assert!(holo.runtime_textures.contains_key(image), "{image}");
+    }
+    let volume = holo.pass(&[], false, 1.0).unwrap();
+    assert_eq!((volume.entry.as_str(), volume.blend), ("HolographicProjectionPS", Some(Blend::Opaque)));
+    let particles = holo.pass(&["PARTICLE_PROJECTION".into()], false, 1.0).unwrap();
+    assert_eq!((particles.entry.as_str(), particles.blend), ("HolographicProjection2DPS", Some(Blend::Additive)));
+}
+
+/// WOR-1130 / WOR-1269: Vegetation reads the season at the camera, a value
+/// of the world that the engine sets for each frame: the table names it as
+/// the `view` input `season`, not as a run-time value. It writes lighting
+/// models 0, 3, 6 and 11, each with the lighting type `standard`.
+#[test]
+fn the_vegetation_table_names_the_season_as_a_view_input() {
+    let all = tables().expect("the shipped tables parse");
+    let veg = all.iter().find(|t| t.family == "Vegetation").expect("a table for Vegetation");
+    assert!(veg.runtime_values.is_empty());
+    let fields = &veg.view_fields["CB_PER_VIEW_COMMON.g_PlanetData.y"];
+    assert_eq!(fields.iter().map(|f| (f.shift, f.width, f.input.as_str())).collect::<Vec<_>>(), [(0, 16, "season")]);
+    for model in ["0", "3", "6", "11"] {
+        assert_eq!(veg.lighting_models.get(model), Some(&LightingType::Standard), "{model}");
+    }
+}
+
+#[test]
+fn a_view_field_says_why_and_names_a_known_input() {
+    let json = include_str!("../data/Vegetation.json");
+    let veg = Table::parse(json).unwrap();
+    let why = &veg.view_fields["CB_PER_VIEW_COMMON.g_PlanetData.y"][0].why;
+    let blank = json.replace(why.as_str(), " ");
+    assert!(Table::parse(&blank).unwrap_err().contains("view field"));
+    let unknown = json.replace("\"input\": \"season\"", "\"input\": \"weather\"");
+    assert!(Table::parse(&unknown).unwrap_err().contains("view field"));
+}
+
+/// `GetSeasonAtCamera()` is `UnpackHalf2(asuint(g_PlanetData.y)).y`, and
+/// CIGMathLib's `UnpackHalf2` is `float2(f16tof32(p >> 16), f16tof32(p))`:
+/// the season is the low half, `f16tof32` of the whole word, as the compiled
+/// shader reads it. The variant reads the `view` input `season` in its place
+/// (WOR-1269). The high half (`GetBedrockMaxAngle`) has no rule: refused.
+#[test]
+fn the_low_half_of_the_planet_word_is_the_season() {
+    let veg = Table::parse(include_str!("../data/Vegetation.json")).unwrap();
+    let m = MaterialValues::default();
+    let mut g = Graph::new();
+    let word = g.leaf(Kind::F, "CB_PER_VIEW_COMMON.g_PlanetData.y");
+    let bits = g.op(ScalarOp::F2Bits, &[word]);
+    let season = g.op(ScalarOp::Half, &[bits]);
+    let offset = g.float(0.25);
+    let shifted = g.op(ScalarOp::Add, &[season, offset]);
+    let out = g.op(ScalarOp::Fract, &[shifted]);
+    let v = specialize(&g, &[out], &TableBinding::new(&veg, &m)).unwrap();
+    let leaves: Vec<String> = v
+        .graph
+        .live(&v.roots)
+        .into_iter()
+        .filter_map(|n| match &v.graph.node(n).op {
+            Op::Leaf(name) | Op::Field { leaf: name, .. } => Some(name.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(leaves, [starbreaker_shadergraph::bind::SEASON]);
+    assert!(v.live.is_empty() && v.structural.is_empty());
+
+    let sixteen = g.int(16);
+    let high = g.op(ScalarOp::Shr, &[bits, sixteen]);
+    let bedrock = g.op(ScalarOp::Half, &[high]);
+    let err = specialize(&g, &[bedrock], &TableBinding::new(&veg, &m)).unwrap_err().to_string();
+    assert!(err.contains("g_PlanetData.y[16:16]"), "{err}");
+}
+
+/// WOR-1133: both Shield pixel shaders read the scene behind the shield
+/// (`$SceneTarget`), which the engine draws at run time; each is one forward
+/// pass with tessellation, blended as its technique says.
+#[test]
+fn the_shield_tables_name_the_scene_behind_as_a_run_time_texture() {
+    let all = tables().expect("the shipped tables parse");
+    for (family, blend) in [("Shield", Blend::Alpha), ("Shield_Holo", Blend::Additive)] {
+        let table = all.iter().find(|t| t.family == family).expect(family);
+        assert!(table.runtime_textures.contains_key("envMapRefr"), "{family}");
+        assert_eq!(table.domain_entry.as_deref(), Some("ShieldDS"), "{family}");
+        let pass = table.pass(&[], false, 1.0).unwrap();
+        assert_eq!((pass.entry.as_str(), pass.blend), ("ShieldPS", Some(blend)), "{family}");
+    }
 }

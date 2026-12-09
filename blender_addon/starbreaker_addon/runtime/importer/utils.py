@@ -22,7 +22,6 @@ from ..constants import (
     LIGHT_VISUAL_GAIN,
     LUMENS_PER_WATT_WHITE,
     MATERIAL_IDENTITY_SCHEMA,
-    NON_COLOR_INPUT_KEYWORDS,
     PROP_IMPORTED_SLOT_MAP,
     PROP_IMPORTED_SLOT_NAMES,
     PROP_MATERIAL_IDENTITY,
@@ -37,7 +36,6 @@ from ..constants import (
 )
 from ..package_ops import _scene_instance_from_object, _string_prop
 from ...manifest import MaterialSidecar, PackageBundle, PaletteRecord, SubmaterialRecord
-from ...material_contract import ContractInput
 
 
 def _material_identity(
@@ -632,6 +630,3 @@ def _imported_submaterial_index(material: bpy.types.Material | None) -> int | No
         return None
 
 
-def _contract_input_uses_color(contract_input: ContractInput) -> bool:
-    semantic = (contract_input.semantic or contract_input.name).lower()
-    return not any(keyword in semantic for keyword in NON_COLOR_INPUT_KEYWORDS)

@@ -9,7 +9,7 @@
 //!   with parallax, and the files that a record needs.
 //! - [`Report`]: for each family, how many materials have a graph, and the
 //!   reason for each one that has none. Each new graph file has its
-//!   [`GraphClass`]: a compiled translation, or a compatibility prototype.
+//!   [`GraphClass`]: a compiled translation, or a compatibility graph.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -125,7 +125,8 @@ impl Index {
 
 /// What a graph file is. A compiled translation gives the picture of the
 /// game's shader as the contract's lighting type has it. A compatibility
-/// prototype (lighting type `hair_lobes`, an opt-in option) is not: Blender
+/// graph (lighting type `hair_lobes`, the old `Hair` table; the report value
+/// keeps its version-7 name `compatibility_prototype`) is not: Blender
 /// lights its cut values with its own lobes, so its proof covers the cut
 /// values only, not the light.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
@@ -183,6 +184,12 @@ struct FamilyReport {
     assumed_materials: usize,
     assumed_textures: BTreeMap<String, usize>,
     not_translated: BTreeMap<String, Vec<String>>,
+    /// Materials that get the shared missing-data group, by cause id
+    /// (`missing_data::MissingCause`). Not refusals.
+    missing_data: BTreeMap<String, Vec<String>>,
+    /// Materials whose pass only marks the stencil buffer (`super::stencil`):
+    /// invisible, not refusals.
+    stencil_only: Vec<String>,
     /// Materials with parallax that also have a graph without it, the
     /// variants of those graphs, and the reason for each material with
     /// parallax that has no such graph.
@@ -257,6 +264,22 @@ impl Report {
         f.not_translated.entry(reason.to_owned()).or_default().push(material.to_owned());
     }
 
+    /// A material that gets the shared missing-data group, with its cause.
+    pub(crate) fn missing_data(&mut self, family: &str, material: &str, cause: super::MissingCause, cached: bool) {
+        let f = self.families.entry(family.to_owned()).or_default();
+        f.materials += 1;
+        f.from_cache += cached as usize;
+        f.missing_data.entry(cause.id().to_owned()).or_default().push(material.to_owned());
+    }
+
+    /// A material whose pass only marks the stencil buffer (`super::stencil`).
+    pub(crate) fn stencil_only(&mut self, family: &str, material: &str, cached: bool) {
+        let f = self.families.entry(family.to_owned()).or_default();
+        f.materials += 1;
+        f.from_cache += cached as usize;
+        f.stencil_only.push(material.to_owned());
+    }
+
     pub(crate) fn to_json(&self) -> serde_json::Value {
         let families: serde_json::Map<String, serde_json::Value> = self
             .families
@@ -269,6 +292,8 @@ impl Report {
                     "from_cache": f.from_cache,
                     "assumed_values": {"materials": f.assumed_materials, "textures": f.assumed_textures},
                     "not_translated": f.not_translated,
+                    "missing_data": f.missing_data,
+                    "stencil_only": f.stencil_only,
                     "without_parallax": {
                         "materials": f.flat_materials,
                         "variants": f.flat_variants.len(),
@@ -280,7 +305,7 @@ impl Report {
                 (name.clone(), family)
             })
             .collect();
-        serde_json::json!({"version": 7, "graphs_translated": self.graphs_translated, "families": families})
+        serde_json::json!({"version": 9, "graphs_translated": self.graphs_translated, "families": families})
     }
 
     /// The report as lines for the log.
@@ -294,6 +319,18 @@ impl Report {
                 f.variants.len(),
                 f.from_cache
             ));
+            for (cause, materials) in &f.missing_data {
+                lines.push(format!(
+                    "shader graphs: {name}: {} materials use the shared missing-data group ({cause})",
+                    materials.len()
+                ));
+            }
+            if !f.stencil_only.is_empty() {
+                lines.push(format!(
+                    "shader graphs: {name}: {} materials only mark the stencil buffer (stencil_only: invisible)",
+                    f.stencil_only.len()
+                ));
+            }
             if f.assumed_materials > 0 {
                 let textures: Vec<String> = f.assumed_textures.iter().map(|(t, n)| format!("{t} {n}")).collect();
                 lines.push(format!(

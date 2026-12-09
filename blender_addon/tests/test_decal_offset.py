@@ -70,30 +70,9 @@ if "numpy" not in sys.modules:
     sys.modules["numpy"] = numpy
 
 
-from starbreaker_addon.runtime.constants import (
-    MATERIAL_BUILT_HAND_PORT,
-    MATERIAL_BUILT_TRANSLATED,
-    PROP_MATERIAL_SOURCE,
-    PROP_TRANSLATED_VARIANT,
-    PROP_ASSEMBLY_KIND,
-    PROP_DECAL_HOST_CHANNEL,
-    PROP_DECAL_HOST_RGB,
-    PROP_HAS_POM,
-    PROP_MATERIAL_IDENTITY,
-    PROP_MATERIAL_SIDECAR,
-    PROP_PALETTE_SCOPE,
-    PROP_SHADER_FAMILY,
-    PROP_SUBMATERIAL_JSON,
-    PROP_TEMPLATE_KEY,
-)
+from starbreaker_addon.runtime.constants import (MATERIAL_BUILT_HAND_PORT, MATERIAL_BUILT_TRANSLATED, PROP_MATERIAL_SOURCE, PROP_TRANSLATED_VARIANT, PROP_ASSEMBLY_KIND, PROP_DECAL_HOST_CHANNEL, PROP_DECAL_HOST_RGB, PROP_HAS_POM, PROP_MATERIAL_IDENTITY, PROP_MATERIAL_SIDECAR, PROP_PALETTE_SCOPE, PROP_SHADER_FAMILY, PROP_SUBMATERIAL_JSON, PROP_TEMPLATE_KEY)
 from starbreaker_addon.manifest import MaterialSidecar, SceneInstanceRecord, SubmaterialRecord
-from starbreaker_addon.runtime.importer.builders import (
-    BuildersMixin,
-    _illum_payload_is_local_opacity_decal,
-    _mesh_decal_pom_payload_is_control_only as _builder_mesh_decal_pom_payload_is_control_only,
-    _mesh_decal_neutral_breakup_default,
-    _parallax_height_sampler_extension,
-)
+from starbreaker_addon.runtime.importer.builders import (BuildersMixin, _illum_payload_is_local_opacity_decal, _mesh_decal_pom_payload_is_control_only as _builder_mesh_decal_pom_payload_is_control_only, _parallax_height_sampler_extension)
 from starbreaker_addon.runtime.importer.decals import DecalsMixin
 from starbreaker_addon.runtime.importer.materials import MaterialsMixin
 from starbreaker_addon.runtime.importer.materials import (
@@ -102,7 +81,6 @@ from starbreaker_addon.runtime.importer.materials import (
 )
 from starbreaker_addon.runtime.importer.orchestration import OrchestrationMixin
 from starbreaker_addon.runtime.importer.translated import TranslatedMixin
-from starbreaker_addon.material_contract import ContractInput, ShaderGroupContract
 from starbreaker_addon.runtime.importer.utils import (
     _canonical_material_sidecar_path,
     _material_identity,
@@ -557,19 +535,6 @@ class MaterialReuseImporterUnderTest(MaterialsMixin, TranslatedMixin):
     def _ensure_material_identity_index(self) -> None:
         self.material_identity_index_ready = True
 
-    def _group_contract_for_submaterial(self, submaterial):
-        if getattr(submaterial, "shader_family", None) != "MeshDecal":
-            return None
-        return ShaderGroupContract(
-            name="SB_MeshDecal_v1",
-            shader_families=["MeshDecal"],
-            version=1,
-            shader_output="Shader",
-            inputs=[],
-            metadata={},
-            raw={},
-        )
-
     def _build_managed_material(
         self,
         material,
@@ -599,12 +564,6 @@ class ControlOnlyPomReliefBuilderUnderTest(MaterialsMixin, BuildersMixin):
             scene_raw["assembly_kind"] = assembly_kind
         self.package = types.SimpleNamespace(scene=types.SimpleNamespace(raw=scene_raw))
 
-    def _ensure_contract_group(self, group_contract):
-        return FakeNodeGroupTree(group_contract.name)
-
-    def _ensure_runtime_principled_group(self):
-        return FakeNodeGroupTree("StarBreaker Runtime Principled")
-
     def _set_socket_default(self, socket, value) -> None:
         if socket is not None:
             socket.default_value = value
@@ -617,11 +576,6 @@ class ControlOnlyPomReliefBuilderUnderTest(MaterialsMixin, BuildersMixin):
         node.is_color = is_color
         nodes.append(node)
         return node
-
-    def _link_group_input(self, links, source_socket, group_node, input_name: str) -> None:
-        target = group_node.inputs.get(input_name)
-        if source_socket is not None and target is not None:
-            links.new(source_socket, target)
 
     def _wire_surface_shader_to_output(self, nodes, links, surface_shader, output, plan, submaterial) -> None:
         if surface_shader is not None:
@@ -639,38 +593,8 @@ class ManagedMaterialBuildImporterUnderTest(BuildersMixin, TranslatedMixin):
     def _build_nodraw_material(self, material) -> None:
         self.build_calls.append("nodraw")
 
-    def _build_illum_material(self, material, submaterial, palette, plan) -> None:
-        self.build_calls.append("illum")
-
-    def _build_hard_surface_material(self, material, submaterial, palette, plan) -> None:
-        self.build_calls.append("hard_surface")
-
-    def _build_human_skin_material(self, material, sidecar, submaterial, plan) -> None:
-        self.build_calls.append("human_skin")
-
-    def _build_hair_cap_material(self, material, submaterial, plan) -> None:
-        self.build_calls.append("hair_cap")
-
-    def _build_hair_fibre_material(self, material, sidecar, submaterial, plan) -> None:
-        self.build_calls.append("hair_fibre")
-
     def _report_missing_palette_finish(self, material, palette) -> None:
         self.finish_checked = getattr(self, "finish_checked", 0) + 1
-
-    def _group_contract_for_submaterial(self, submaterial):
-        return None
-
-    def _build_contract_group_material(self, material, submaterial, palette, plan, group_contract) -> bool:
-        return False
-
-    def _build_glass_material(self, material, submaterial, palette, plan) -> None:
-        self.build_calls.append("glass")
-
-    def _build_screen_material(self, material, submaterial, palette, plan) -> None:
-        self.build_calls.append("screen")
-
-    def _build_effect_material(self, material, submaterial, palette, plan) -> None:
-        self.build_calls.append("effects")
 
     def _build_principled_material(self, material, submaterial, palette, plan) -> None:
         self.build_calls.append("principled")
@@ -695,156 +619,6 @@ class FakeSubmaterial:
         self.index = index
         self.submaterial_name = name
         self.shader_family = "MeshDecal"
-
-
-class TestMeshDecalNeutralBreakupDefault(unittest.TestCase):
-    def test_mesh_decal_template_normal_strength_does_not_use_decal_source_alpha(self) -> None:
-        group = FakeMaterialNodeTree()
-        group_input = FakeNode(
-            "NodeGroupInput",
-            outputs=[
-                "Emission Strength",
-                "Use Vert Col",
-                "TexSlot1_DecalSource",
-                "TexSlot1_DecalSource_alpha",
-            ],
-        )
-        principled = FakeNode(
-            "ShaderNodeBsdfPrincipled",
-            name="Principled BSDF",
-            inputs=["Emission Color", "Emission Strength", "Alpha"],
-            outputs=["BSDF"],
-        )
-        base_alpha = FakeNode("ShaderNodeMath", name="Maths.008", outputs=["Value"])
-        normal_map = FakeNode(
-            "ShaderNodeNormalMap",
-            name="Normal Map",
-            inputs=["Strength", "Color"],
-            outputs=["Normal"],
-        )
-        normal_map.inputs.get("Strength").default_value = 1.0
-        group.nodes.extend([group_input, principled, base_alpha, normal_map])
-
-        BuildersMixin._patch_mesh_decal_template_emission(group)
-
-        alpha_mask = group.nodes.get("SB MeshDecal Normal Alpha Mask")
-        self.assertIsNotNone(alpha_mask)
-        self.assertEqual(len(alpha_mask.inputs[1].links), 1)
-        self.assertIs(alpha_mask.inputs[1].links[0].from_socket, base_alpha.outputs.get("Value"))
-        self.assertIsNot(
-            alpha_mask.inputs[1].links[0].from_socket,
-            group_input.outputs.get("TexSlot1_DecalSource_alpha"),
-        )
-
-    def test_returns_white_for_stencil_mesh_decal_without_breakup_texture(self) -> None:
-        submaterial = SubmaterialRecord.from_value(
-            {
-                "shader_family": "MeshDecal",
-                "decoded_feature_flags": {"has_stencil_map": True, "tokens": ["STENCIL_MAP"]},
-            }
-        )
-        group_contract = ShaderGroupContract(
-            name="SB_MeshDecal_v1",
-            shader_families=["MeshDecal"],
-            version=1,
-            shader_output="Shader",
-            inputs=[],
-            metadata={},
-            raw={},
-        )
-        contract_input = ContractInput(
-            name="TexSlot8_GrimeBreakup",
-            socket_type="NodeSocketColor",
-            semantic="grime_breakup",
-            source_slot="TexSlot8",
-            required=False,
-            default_value=None,
-            raw={},
-        )
-
-        self.assertEqual(
-            _mesh_decal_neutral_breakup_default(
-                group_contract,
-                submaterial,
-                contract_input,
-                source_socket=None,
-            ),
-            (1.0, 1.0, 1.0, 1.0),
-        )
-
-    def test_returns_white_for_pom_mesh_decal_without_breakup_texture(self) -> None:
-        submaterial = SubmaterialRecord.from_value(
-            {
-                "shader_family": "MeshDecal",
-                "decoded_feature_flags": {
-                    "has_parallax_occlusion_mapping": True,
-                    "tokens": ["PARALLAX_OCCLUSION_MAPPING"],
-                },
-            }
-        )
-        group_contract = ShaderGroupContract(
-            name="SB_MeshDecal_v1",
-            shader_families=["MeshDecal"],
-            version=1,
-            shader_output="Shader",
-            inputs=[],
-            metadata={},
-            raw={},
-        )
-        contract_input = ContractInput(
-            name="TexSlot8_GrimeBreakup",
-            socket_type="NodeSocketColor",
-            semantic="grime_breakup",
-            source_slot="TexSlot8",
-            required=False,
-            default_value=None,
-            raw={},
-        )
-
-        self.assertEqual(
-            _mesh_decal_neutral_breakup_default(
-                group_contract,
-                submaterial,
-                contract_input,
-                source_socket=None,
-            ),
-            (1.0, 1.0, 1.0, 1.0),
-        )
-
-    def test_returns_none_when_breakup_texture_is_present(self) -> None:
-        submaterial = SubmaterialRecord.from_value(
-            {
-                "shader_family": "MeshDecal",
-                "decoded_feature_flags": {"has_stencil_map": True, "tokens": ["STENCIL_MAP"]},
-            }
-        )
-        group_contract = ShaderGroupContract(
-            name="SB_MeshDecal_v1",
-            shader_families=["MeshDecal"],
-            version=1,
-            shader_output="Shader",
-            inputs=[],
-            metadata={},
-            raw={},
-        )
-        contract_input = ContractInput(
-            name="TexSlot8_GrimeBreakup",
-            socket_type="NodeSocketColor",
-            semantic="grime_breakup",
-            source_slot="TexSlot8",
-            required=False,
-            default_value=None,
-            raw={},
-        )
-
-        self.assertIsNone(
-            _mesh_decal_neutral_breakup_default(
-                group_contract,
-                submaterial,
-                contract_input,
-                source_socket=object(),
-            )
-        )
 
 
 class FakePackageWithSidecars:
@@ -2313,160 +2087,6 @@ class DecalOffsetTests(unittest.TestCase):
             else:
                 bpy.data.materials = original_materials
 
-    def test_control_only_mesh_decal_pom_builds_relief_material_with_diffuse_alpha_mask(self) -> None:
-        submaterial = SubmaterialRecord.from_value(
-            {
-                "shader_family": "MeshDecal",
-                "decoded_feature_flags": {
-                    "tokens": ["DIFFUSE_MAP", "PARALLAX_OCCLUSION_MAPPING"],
-                    "has_decal": False,
-                    "has_stencil_map": False,
-                    "has_parallax_occlusion_mapping": True,
-                },
-                "public_params": {"PomDisplacement": 0.001481},
-                "texture_slots": [
-                    {
-                        "slot": "TexSlot1",
-                        "role": "base_color",
-                        "export_path": "Data/Objects/fps_weapons/weapons_v7/behr/textures/behr_pom_diff_TEX0.png",
-                    },
-                    {
-                        "slot": "TexSlot3",
-                        "role": "normal_gloss",
-                        "export_path": "Data/Objects/fps_weapons/weapons_v7/behr/textures/behr_pom_ddna_TEX0.png",
-                    },
-                    {
-                        "slot": "TexSlot4",
-                        "role": "height",
-                        "export_path": "Data/Objects/fps_weapons/weapons_v7/behr/textures/behr_pom_height_TEX0.png",
-                    },
-                ],
-            }
-        )
-        material = FakeNodeMaterial("bsnp_fps_behr_p6lr_mat_rrs_arctic_ops:poms")
-
-        ok = ControlOnlyPomReliefBuilderUnderTest()._build_control_only_mesh_decal_pom_material(
-            material,
-            submaterial,
-            types.SimpleNamespace(shadow_method="OPAQUE"),
-        )
-
-        self.assertTrue(ok)
-        image_names = {node.name for node in material.node_tree.nodes if node.bl_idname == "ShaderNodeTexImage"}
-        self.assertIn("behr_pom_diff_TEX0.png", image_names)
-        self.assertIn("behr_pom_ddna_TEX0.png", image_names)
-        self.assertIn("behr_pom_height_TEX0.png", image_names)
-        relief_group = next(node for node in material.node_tree.nodes if node.bl_idname == "ShaderNodeGroup")
-        self.assertEqual(relief_group.label, "StarBreaker POM Relief")
-        self.assertEqual(len(relief_group.inputs.get("Base Color").links), 0)
-        self.assertEqual(len(relief_group.inputs.get("Alpha").links), 1)
-        self.assertEqual(relief_group.inputs.get("Alpha").links[0].from_socket.node.name, "behr_pom_diff_TEX0.png")
-        self.assertEqual(relief_group.inputs.get("Alpha").links[0].from_socket.name, "Alpha")
-        self.assertEqual(len(relief_group.inputs.get("Normal Color").links), 1)
-        self.assertEqual(relief_group.inputs.get("Normal Color").links[0].from_socket.node.name, "behr_pom_ddna_TEX0.png")
-        self.assertEqual(len(relief_group.inputs.get("Height").links), 1)
-        self.assertEqual(material.get("starbreaker_mesh_decal_material_mode"), "control_only_pom_relief_v1")
-        self.assertEqual(material.blend_method, "HASHED")
-
-    def test_control_only_mesh_decal_pom_contract_relief_is_fps_weapon_only(self) -> None:
-        submaterial = SubmaterialRecord.from_value(
-            {
-                "shader_family": "MeshDecal",
-                "decoded_feature_flags": {
-                    "tokens": ["DIFFUSE_MAP", "PARALLAX_OCCLUSION_MAPPING"],
-                    "has_decal": False,
-                    "has_stencil_map": False,
-                    "has_parallax_occlusion_mapping": True,
-                },
-                "texture_slots": [
-                    {
-                        "slot": "TexSlot1",
-                        "role": "base_color",
-                        "path": "ship_pom_diff.dds",
-                        "export_path": "textures/ship_pom_diff_TEX0.png",
-                    }
-                ],
-                "public_params": {
-                    "DecalDiffuseOpacity": 0.65,
-                    "DecalAlphaMultiplier": 0.75,
-                },
-            }
-        )
-        group_contract = ShaderGroupContract(
-            name="SB_MeshDecal_v1",
-            shader_families=["MeshDecal"],
-            version=1,
-            shader_output="Shader",
-            inputs=[
-                ContractInput(
-                    name="TexSlot1_DecalSource",
-                    socket_type="NodeSocketColor",
-                    semantic="decal_source",
-                    source_slot="TexSlot1",
-                    required=False,
-                    default_value=None,
-                    raw={},
-                ),
-                ContractInput(
-                    name="Param_DecalDiffuseOpacity",
-                    socket_type="NodeSocketFloat",
-                    semantic="public_param_decaldiffuseopacity",
-                    source_slot=None,
-                    required=False,
-                    default_value=None,
-                    raw={},
-                ),
-                ContractInput(
-                    name="Param_DecalAlphaMultiplier",
-                    socket_type="NodeSocketFloat",
-                    semantic="public_param_decalalphamultiplier",
-                    source_slot=None,
-                    required=False,
-                    default_value=None,
-                    raw={},
-                ),
-            ],
-            metadata={},
-            raw={},
-        )
-        plan = types.SimpleNamespace(uses_alpha=False, blend_method="BLEND", shadow_method="HASHED")
-
-        ship_material = FakeNodeMaterial("ship_mat:poms")
-        ship_ok = ControlOnlyPomReliefBuilderUnderTest(assembly_kind="ship")._build_contract_group_material(
-            ship_material,
-            submaterial,
-            None,
-            plan,
-            group_contract,
-        )
-
-        self.assertTrue(ship_ok)
-        self.assertIsNone(ship_material.get("starbreaker_mesh_decal_material_mode"))
-        ship_group = next(node for node in ship_material.node_tree.nodes if node.bl_idname == "ShaderNodeGroup")
-        self.assertEqual(ship_group.node_tree.name, "SB_MeshDecal_v1")
-        self.assertNotEqual(ship_group.label, "StarBreaker POM Relief")
-        self.assertEqual(len(ship_group.inputs.get("TexSlot1_DecalSource").links), 1)
-        self.assertEqual(
-            ship_group.inputs.get("TexSlot1_DecalSource").links[0].from_socket.node.name,
-            "ship_pom_diff_TEX0.png",
-        )
-        self.assertEqual(ship_group.inputs.get("Param_DecalDiffuseOpacity").default_value, 0.65)
-        self.assertEqual(ship_group.inputs.get("Param_DecalAlphaMultiplier").default_value, 0.75)
-
-        weapon_material = FakeNodeMaterial("bsnp_fps_behr_p6lr_mat:poms")
-        weapon_ok = ControlOnlyPomReliefBuilderUnderTest(assembly_kind="fps_weapon")._build_contract_group_material(
-            weapon_material,
-            submaterial,
-            None,
-            plan,
-            group_contract,
-        )
-
-        self.assertTrue(weapon_ok)
-        self.assertEqual(weapon_material.get("starbreaker_mesh_decal_material_mode"), "control_only_pom_relief_v1")
-        weapon_group = next(node for node in weapon_material.node_tree.nodes if node.bl_idname == "ShaderNodeGroup")
-        self.assertEqual(weapon_group.label, "StarBreaker POM Relief")
-
     def test_control_only_mesh_decal_relief_host_variant_uses_host_material_with_pom_overlay(self) -> None:
         import bpy
 
@@ -3734,19 +3354,6 @@ class DecalOffsetTests(unittest.TestCase):
         self.assertIsNone(channel)
         self.assertEqual(rgb, (0.2, 0.4, 0.6))
 
-    def test_parallax_bias_value_prefers_authored_height_bias(self) -> None:
-        importer = ImporterUnderTest()
-        submaterial = SubmaterialRecord.from_value(
-            {
-                "public_params": {
-                    "HeightBias": 0.75,
-                    "PomDisplacement": 0.04,
-                }
-            }
-        )
-
-        self.assertAlmostEqual(importer._parallax_bias_value(submaterial), 0.75)
-
     def test_parallax_height_sampler_extension_always_repeats(self) -> None:
         # The POM ray-march walks the UV across the height field, so the height
         # sampler must REPEAT regardless of authored tiling. CLIP returns black
@@ -3756,15 +3363,6 @@ class DecalOffsetTests(unittest.TestCase):
         self.assertEqual(_parallax_height_sampler_extension(1.0), "REPEAT")
         self.assertEqual(_parallax_height_sampler_extension(0.75), "REPEAT")
         self.assertEqual(_parallax_height_sampler_extension(3.0), "REPEAT")
-
-    def test_parallax_bias_value_none_without_authored_height_bias(self) -> None:
-        # No HeightBias -> None so the caller falls back to the height-map
-        # background (decal atlases ship no HeightBias).
-        importer = ImporterUnderTest()
-        submaterial = SubmaterialRecord.from_value(
-            {"public_params": {"PomDisplacement": 0.04}}
-        )
-        self.assertIsNone(importer._parallax_bias_value(submaterial))
 
     def test_missing_mesh_decal_texture_defaults_alpha_to_zero(self) -> None:
         submaterial = SubmaterialRecord.from_value({"shader_family": "MeshDecal"})
@@ -3922,373 +3520,12 @@ class MaterialReuseTests(unittest.TestCase):
             else:
                 bpy.path = original_path
 
-    def test_illum_opacity_decal_straight_alpha_image_forces_refresh(self) -> None:
-        submaterial = SubmaterialRecord.from_value(
-            {
-                "shader_family": "Illum",
-                "decoded_feature_flags": {
-                    "tokens": ["NORMAL_MAP", "DECAL", "DECAL_OPACITY_MAP"],
-                    "has_decal": True,
-                    "has_parallax_occlusion_mapping": False,
-                },
-                "texture_slots": [
-                    {
-                        "slot": "TexSlot1",
-                        "role": "base_color",
-                        "export_path": "Data/Objects/fps_weapons/weapons_v7/behr/textures/behr_decals_diff_TEX0.png",
-                    },
-                ],
-            }
-        )
-        material = FakeNodeMaterial("optc_s03_behr_02_mat:decals")
-        image = types.SimpleNamespace(
-            filepath="C:/exports/Data/Objects/fps_weapons/weapons_v7/behr/textures/behr_decals_diff_TEX0.png",
-            alpha_mode="STRAIGHT",
-        )
-        node = FakeNode("ShaderNodeTexImage", name="Decal Image", outputs=["Color", "Alpha"])
-        node.image = image
-        material.node_tree.nodes.append(node)
-
-        importer = MaterialReuseImporterUnderTest()
-
-        self.assertTrue(importer._material_needs_illum_decal_alpha_mode_refresh(material, submaterial))
-
-    def test_illum_opacity_decal_alpha_mode_refresh_is_fps_weapon_only(self) -> None:
-        submaterial = SubmaterialRecord.from_value(
-            {
-                "shader_family": "Illum",
-                "decoded_feature_flags": {
-                    "tokens": ["NORMAL_MAP", "DECAL", "DECAL_OPACITY_MAP"],
-                    "has_decal": True,
-                    "has_parallax_occlusion_mapping": False,
-                },
-                "texture_slots": [
-                    {
-                        "slot": "TexSlot1",
-                        "role": "base_color",
-                        "export_path": "Data/Objects/Spaceships/Ships/ORIG/textures/orig_decals_diff_TEX0.png",
-                    },
-                ],
-            }
-        )
-        material = FakeNodeMaterial("orig_ship:decals")
-        image = types.SimpleNamespace(
-            filepath="C:/exports/Data/Objects/Spaceships/Ships/ORIG/textures/orig_decals_diff_TEX0.png",
-            alpha_mode="STRAIGHT",
-        )
-        node = FakeNode("ShaderNodeTexImage", name="Decal Image", outputs=["Color", "Alpha"])
-        node.image = image
-        material.node_tree.nodes.append(node)
-
-        importer = MaterialReuseImporterUnderTest(assembly_kind="ship")
-
-        self.assertFalse(importer._material_needs_illum_decal_alpha_mode_refresh(material, submaterial))
-
-    def test_illum_opacity_decal_premul_alpha_image_does_not_force_refresh(self) -> None:
-        submaterial = SubmaterialRecord.from_value(
-            {
-                "shader_family": "Illum",
-                "decoded_feature_flags": {
-                    "tokens": ["NORMAL_MAP", "DECAL", "DECAL_OPACITY_MAP"],
-                    "has_decal": True,
-                    "has_parallax_occlusion_mapping": False,
-                },
-                "texture_slots": [
-                    {
-                        "slot": "TexSlot1",
-                        "role": "base_color",
-                        "export_path": "Data/Objects/fps_weapons/weapons_v7/behr/textures/behr_decals_diff_TEX0.png",
-                    },
-                ],
-            }
-        )
-        material = FakeNodeMaterial("optc_s03_behr_02_mat:decals")
-        image = types.SimpleNamespace(
-            filepath="C:/exports/Data/Objects/fps_weapons/weapons_v7/behr/textures/behr_decals_diff_TEX0.png",
-            alpha_mode="PREMUL",
-        )
-        node = FakeNode("ShaderNodeTexImage", name="Decal Image", outputs=["Color", "Alpha"])
-        node.image = image
-        material.node_tree.nodes.append(node)
-
-        importer = MaterialReuseImporterUnderTest()
-
-        self.assertFalse(importer._material_needs_illum_decal_alpha_mode_refresh(material, submaterial))
-
     def test_image_node_alpha_mode_setter_marks_premultiplied_decals(self) -> None:
         image = types.SimpleNamespace(alpha_mode="STRAIGHT")
 
         MaterialsMixin._set_image_alpha_mode(image, "PREMUL")
 
         self.assertEqual(image.alpha_mode, "PREMUL")
-
-    def test_mesh_decal_patch_v7_material_does_not_force_refresh(self) -> None:
-        submaterial = SubmaterialRecord.from_value(
-            {
-                "shader_family": "MeshDecal",
-                "decoded_feature_flags": {
-                    "tokens": ["DIFFUSE_MAP", "PARALLAX_OCCLUSION_MAPPING"],
-                    "has_parallax_occlusion_mapping": True,
-                },
-            }
-        )
-        material = FakeNodeMaterial("bsnp_fps_behr_p6lr_mat:poms")
-        group = FakeNode(
-            "ShaderNodeGroup",
-            node_tree=FakeNodeGroupTree(
-                "SB_MeshDecal_v1",
-                starbreaker_mesh_decal_emission_patch_version=7,
-                starbreaker_game_normal_patch_version=1,
-            ),
-            inputs=["Emission Strength", "Use Vert Col"],
-        )
-        group.inputs.get("Emission Strength").default_value = 0.0
-        group.inputs.get("Use Vert Col").default_value = False
-        material.node_tree.nodes.append(group)
-
-        importer = MaterialReuseImporterUnderTest()
-
-        self.assertFalse(importer._material_needs_mesh_decal_emission_refresh(material, submaterial))
-
-    def test_mesh_decal_old_patch_version_forces_refresh(self) -> None:
-        submaterial = SubmaterialRecord.from_value(
-            {
-                "shader_family": "MeshDecal",
-                "decoded_feature_flags": {
-                    "tokens": ["DIFFUSE_MAP", "PARALLAX_OCCLUSION_MAPPING"],
-                    "has_parallax_occlusion_mapping": True,
-                },
-            }
-        )
-        material = FakeNodeMaterial("bsnp_fps_behr_p6lr_mat:poms")
-        group = FakeNode(
-            "ShaderNodeGroup",
-            node_tree=FakeNodeGroupTree(
-                "SB_MeshDecal_v1",
-                starbreaker_mesh_decal_emission_patch_version=6,
-            ),
-            inputs=["Emission Strength", "Use Vert Col"],
-        )
-        group.inputs.get("Emission Strength").default_value = 0.0
-        group.inputs.get("Use Vert Col").default_value = False
-        material.node_tree.nodes.append(group)
-
-        importer = MaterialReuseImporterUnderTest()
-
-        self.assertTrue(importer._material_needs_mesh_decal_emission_refresh(material, submaterial))
-
-    def test_mesh_decal_without_game_normal_patch_forces_refresh(self) -> None:
-        submaterial = SubmaterialRecord.from_value(
-            {
-                "shader_family": "MeshDecal",
-                "decoded_feature_flags": {
-                    "tokens": ["DIFFUSE_MAP", "PARALLAX_OCCLUSION_MAPPING"],
-                    "has_parallax_occlusion_mapping": True,
-                },
-            }
-        )
-        material = FakeNodeMaterial("bsnp_fps_behr_p6lr_mat:poms")
-        group = FakeNode(
-            "ShaderNodeGroup",
-            node_tree=FakeNodeGroupTree(
-                "SB_MeshDecal_v1",
-                starbreaker_mesh_decal_emission_patch_version=7,
-            ),
-            inputs=["Emission Strength", "Use Vert Col"],
-        )
-        group.inputs.get("Emission Strength").default_value = 0.0
-        group.inputs.get("Use Vert Col").default_value = False
-        material.node_tree.nodes.append(group)
-
-        importer = MaterialReuseImporterUnderTest()
-
-        self.assertTrue(importer._material_needs_mesh_decal_emission_refresh(material, submaterial))
-
-    def test_mesh_decal_pom_with_unlinked_decal_source_forces_refresh(self) -> None:
-        submaterial = SubmaterialRecord.from_value(
-            {
-                "shader_family": "MeshDecal",
-                "decoded_feature_flags": {
-                    "tokens": ["DIFFUSE_MAP", "PARALLAX_OCCLUSION_MAPPING"],
-                    "has_parallax_occlusion_mapping": True,
-                },
-                "texture_slots": [
-                    {
-                        "slot": "TexSlot1",
-                        "role": "base_color",
-                        "export_path": "Data/Objects/fps_weapons/weapons_v7/behr/textures/behr_pom_diff_TEX0.png",
-                    },
-                    {
-                        "slot": "TexSlot3",
-                        "role": "normal_gloss",
-                        "export_path": "Data/Objects/fps_weapons/weapons_v7/behr/textures/behr_pom_ddna_TEX0.png",
-                    },
-                ],
-            }
-        )
-        material = FakeNodeMaterial("bsnp_fps_behr_p6lr_mat:poms")
-        group = FakeNode(
-            "ShaderNodeGroup",
-            node_tree=FakeNodeGroupTree(
-                "SB_MeshDecal_v1",
-                starbreaker_mesh_decal_emission_patch_version=7,
-                starbreaker_game_normal_patch_version=1,
-            ),
-            inputs=["TexSlot1_DecalSource", "Emission Strength", "Use Vert Col"],
-        )
-        group.inputs.get("TexSlot1_DecalSource").default_value = (1.0, 1.0, 1.0, 1.0)
-        group.inputs.get("Emission Strength").default_value = 0.0
-        group.inputs.get("Use Vert Col").default_value = False
-        material.node_tree.nodes.append(group)
-
-        importer = MaterialReuseImporterUnderTest()
-
-        self.assertTrue(importer._material_needs_mesh_decal_emission_refresh(material, submaterial))
-
-    def test_mesh_decal_pom_missing_control_links_does_not_force_ship_refresh(self) -> None:
-        submaterial = SubmaterialRecord.from_value(
-            {
-                "shader_family": "MeshDecal",
-                "decoded_feature_flags": {
-                    "tokens": ["DIFFUSE_MAP", "PARALLAX_OCCLUSION_MAPPING"],
-                    "has_decal": False,
-                    "has_stencil_map": False,
-                    "has_parallax_occlusion_mapping": True,
-                },
-                "texture_slots": [
-                    {
-                        "slot": "TexSlot1",
-                        "role": "base_color",
-                        "export_path": "Data/textures/vehicles/manufacturer/orig/decals/orig_pom_decals_diff_TEX0.png",
-                    },
-                    {
-                        "slot": "TexSlot3",
-                        "role": "normal_gloss",
-                        "export_path": "Data/textures/vehicles/manufacturer/orig/decals/orig_pom_decals_ddna_TEX0.png",
-                    },
-                    {
-                        "slot": "TexSlot4",
-                        "role": "height",
-                        "export_path": "Data/textures/vehicles/manufacturer/orig/decals/orig_pom_decals_displ_TEX0.png",
-                    },
-                ],
-            }
-        )
-        material = FakeNodeMaterial("orig_m80:poms")
-        group = FakeNode(
-            "ShaderNodeGroup",
-            node_tree=FakeNodeGroupTree(
-                "SB_MeshDecal_v1",
-                starbreaker_mesh_decal_emission_patch_version=7,
-                starbreaker_game_normal_patch_version=1,
-            ),
-            inputs=[
-                "TexSlot1_DecalSource",
-                "TexSlot3_NormalGloss",
-                "TexSlot4_Height",
-                "Emission Strength",
-                "Use Vert Col",
-            ],
-        )
-        group.inputs.get("Emission Strength").default_value = 0.0
-        group.inputs.get("Use Vert Col").default_value = False
-        material.node_tree.nodes.append(group)
-
-        importer = MaterialReuseImporterUnderTest(assembly_kind="ship")
-
-        self.assertFalse(importer._material_needs_mesh_decal_emission_refresh(material, submaterial))
-
-    def test_mesh_decal_pom_with_only_linked_decal_source_forces_relief_refresh(self) -> None:
-        submaterial = SubmaterialRecord.from_value(
-            {
-                "shader_family": "MeshDecal",
-                "decoded_feature_flags": {
-                    "tokens": ["DIFFUSE_MAP", "PARALLAX_OCCLUSION_MAPPING"],
-                    "has_parallax_occlusion_mapping": True,
-                },
-                "texture_slots": [
-                    {
-                        "slot": "TexSlot1",
-                        "role": "base_color",
-                        "export_path": "Data/Objects/fps_weapons/weapons_v7/behr/textures/behr_pom_diff_TEX0.png",
-                    },
-                ],
-            }
-        )
-        material = FakeNodeMaterial("bsnp_fps_behr_p6lr_mat:poms")
-        image = FakeNode("ShaderNodeTexImage", name="POM Diffuse", outputs=["Color"])
-        group = FakeNode(
-            "ShaderNodeGroup",
-            node_tree=FakeNodeGroupTree(
-                "SB_MeshDecal_v1",
-                starbreaker_mesh_decal_emission_patch_version=7,
-                starbreaker_game_normal_patch_version=1,
-            ),
-            inputs=["TexSlot1_DecalSource", "Emission Strength", "Use Vert Col"],
-        )
-        group.inputs.get("Emission Strength").default_value = 0.0
-        group.inputs.get("Use Vert Col").default_value = False
-        material.node_tree.nodes.extend([image, group])
-        material.node_tree.links.new(image.outputs.get("Color"), group.inputs.get("TexSlot1_DecalSource"))
-
-        importer = MaterialReuseImporterUnderTest()
-
-        self.assertTrue(importer._material_needs_mesh_decal_emission_refresh(material, submaterial))
-
-    def test_mesh_decal_pom_missing_relief_links_forces_refresh(self) -> None:
-        submaterial = SubmaterialRecord.from_value(
-            {
-                "shader_family": "MeshDecal",
-                "decoded_feature_flags": {
-                    "tokens": ["DIFFUSE_MAP", "PARALLAX_OCCLUSION_MAPPING"],
-                    "has_decal": False,
-                    "has_stencil_map": False,
-                    "has_parallax_occlusion_mapping": True,
-                },
-                "texture_slots": [
-                    {
-                        "slot": "TexSlot1",
-                        "role": "base_color",
-                        "export_path": "Data/Objects/fps_weapons/weapons_v7/behr/textures/behr_pom_diff_TEX0.png",
-                    },
-                    {
-                        "slot": "TexSlot3",
-                        "role": "normal_gloss",
-                        "export_path": "Data/Objects/fps_weapons/weapons_v7/behr/textures/behr_pom_ddna_TEX0.png",
-                    },
-                    {
-                        "slot": "TexSlot4",
-                        "role": "height",
-                        "export_path": "Data/Objects/fps_weapons/weapons_v7/behr/textures/behr_pom_height_TEX0.png",
-                    },
-                ],
-            }
-        )
-        material = FakeNodeMaterial("bsnp_fps_behr_p6lr_mat:poms")
-        image = FakeNode("ShaderNodeTexImage", name="POM Diffuse", outputs=["Color"])
-        group = FakeNode(
-            "ShaderNodeGroup",
-            node_tree=FakeNodeGroupTree(
-                "SB_MeshDecal_v1",
-                starbreaker_mesh_decal_emission_patch_version=7,
-                starbreaker_game_normal_patch_version=1,
-            ),
-            inputs=[
-                "TexSlot1_DecalSource",
-                "TexSlot3_NormalGloss",
-                "TexSlot4_Height",
-                "Emission Strength",
-                "Use Vert Col",
-            ],
-        )
-        group.inputs.get("Emission Strength").default_value = 0.0
-        group.inputs.get("Use Vert Col").default_value = False
-        material.node_tree.nodes.extend([image, group])
-        material.node_tree.links.new(image.outputs.get("Color"), group.inputs.get("TexSlot1_DecalSource"))
-
-        importer = MaterialReuseImporterUnderTest()
-
-        self.assertTrue(importer._material_needs_mesh_decal_emission_refresh(material, submaterial))
 
     def test_mesh_decal_host_clone_relief_check_uses_material_payload_under_package_mro(self) -> None:
         payload = {
@@ -4455,42 +3692,6 @@ class TranslatedPlanTests(unittest.TestCase):
 
         self.assertEqual(importer.plans, [template_plan_for_submaterial(submaterial)])
         self.assertEqual(importer.build_calls, [])
-
-
-class HumanSkinDispatchTests(unittest.TestCase):
-    def test_human_skin_submaterial_uses_skin_builder(self) -> None:
-        from test_templates import synthetic_submaterial
-
-        submaterial = synthetic_submaterial("HumanSkin_V2", tokens=["TONE_ADJUSTMENT"])
-        sidecar = MaterialSidecar.from_value({"source_material_path": "Data/x/head.mtl", "submaterials": []})
-        importer = ManagedMaterialBuildImporterUnderTest()
-        material = FakeMaterial("head:shader_head")
-
-        importer._build_managed_material(material, "", sidecar, submaterial, None, "identity")
-
-        self.assertEqual(importer.build_calls, ["human_skin"])
-        self.assertEqual(material[PROP_SHADER_FAMILY], "HumanSkin_V2")
-
-    def test_hair_cap_submaterial_uses_hair_cap_builder(self) -> None:
-        from test_templates import synthetic_submaterial
-
-        submaterial = synthetic_submaterial("HairPBR", tokens=["HAIR_CAP"])
-        sidecar = MaterialSidecar.from_value({"source_material_path": "Data/x/hair.mtl", "submaterials": []})
-        importer = ManagedMaterialBuildImporterUnderTest()
-
-        importer._build_managed_material(FakeMaterial("hair:scalp"), "", sidecar, submaterial, None, "identity")
-
-        self.assertEqual(importer.build_calls, ["hair_cap"])
-
-    def test_hair_cards_and_coat_use_hair_fibre_builder(self) -> None:
-        from test_templates import synthetic_submaterial
-
-        sidecar = MaterialSidecar.from_value({"source_material_path": "Data/x/hair.mtl", "submaterials": []})
-        for tokens in (["HAIR_CARDS", "CARD_ID_MAP"], ["HAIR_COAT"]):
-            importer = ManagedMaterialBuildImporterUnderTest()
-            submaterial = synthetic_submaterial("HairPBR", tokens=tokens)
-            importer._build_managed_material(FakeMaterial("hair:strands"), "", sidecar, submaterial, None, "identity")
-            self.assertEqual(importer.build_calls, ["hair_fibre"], tokens)
 
 
 class SceneAttachmentOffsetTests(unittest.TestCase):

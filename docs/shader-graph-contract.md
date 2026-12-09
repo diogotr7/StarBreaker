@@ -5,13 +5,13 @@ the Blender add-on. The exporter translates a compiled pixel shader to a graph
 of simple operations. The add-on makes shared node groups from each graph: all
 materials of the variant use them.
 
-This document is the format. Version: **9**.
+This document is the format. Version: **10**.
 
 | Side | Code |
 |---|---|
 | Rust types, reader, validator | `crates/starbreaker-shadergraph` |
 | Add-on reader, validator (no `bpy`) | `blender_addon/starbreaker_addon/runtime/shader_graph.py` |
-| Fixtures that both sides run | `crates/starbreaker-shadergraph/tests/fixtures/contract_v9` |
+| Fixtures that both sides run | `crates/starbreaker-shadergraph/tests/fixtures/contract_v10` |
 
 Version 1 was the file format and its validation. Version 2 adds the
 operations `frem`, `exp` and `log`. Version 3 adds the palette part `decal`
@@ -24,8 +24,11 @@ lighting type `clear_coat` and the surface output `coat`. Version 8 defines
 for one module (see below). Version 9 adds the lighting type `hair_lobes` and
 the surface outputs `hair_tangent`, `hair_exponent`, `hair_colour`,
 `hair_tangent_secondary`, `hair_exponent_secondary` and
-`hair_colour_secondary`. A reader of version 9 refuses an earlier version
-(`unknown_version`). So an export made with version 8 or earlier needs
+`hair_colour_secondary`. Version 10 adds the mesh attributes
+`position_step_x`, `position_step_y`, `uv_step_x`, `uv_step_y`, `uv2_step_x`
+and `uv2_step_y` (see [Mesh steps](#mesh-steps)). A reader of version 10
+refuses an earlier version (`unknown_version`). So an export made with
+version 9 or earlier needs
 a new export:
 until then the add-on uses its hand-made shader for each material. The exporter writes graphs with its shader graph option: the path of
 the files in an export, and the fields that connect a material to its graph,
@@ -87,7 +90,7 @@ class sets the other fields. A field that is not in the row must be absent.
 | `texture` | `encoding` | A texture of the material. |
 | `engine_texture` | `encoding` | A texture that is the same for all materials. |
 | `mesh_attribute` | `type`, `attribute` | A value from the mesh, at the shaded point. |
-| `view` | `type` | A value from the view. The input `view_distance` (type `float`) is the distance from the camera to the shaded point, in metres. The input `view_depth` (type `float`) is the depth of the shaded point along the camera axis, in metres (the clip-space `w` of a perspective camera). The input `view_tangent` (type `vector`) is the vector from the shaded point to the camera, not normalised, in metres, in the tangent frame: its dot products with the `tangent`, the `bitangent` and the `normal` mesh attributes. The input `screen_position` (type `vector`) is the position of the shaded point in the rendered image before the divide by `view_depth`: after that divide, 0 to 1 from the left edge, 0 to 1 from the top edge; the third component is 0. The input `view_dither` (type `float`) is a random number from 0 to 1 for each pixel (for each render sample), with a uniform distribution. It is the value of a dither texture of the game. The input `camera_right` (type `vector`) is the camera's right direction in the world, length 1, in the frame of the mesh attribute `position`. Any other `view` input has no defined source: an add-on uses its hand-made shader for its material. |
+| `view` | `type` | A value from the view. The input `view_distance` (type `float`) is the distance from the camera to the shaded point, in metres. The input `view_depth` (type `float`) is the depth of the shaded point along the camera axis, in metres (the clip-space `w` of a perspective camera). The input `view_tangent` (type `vector`) is the vector from the shaded point to the camera, not normalised, in metres, in the tangent frame: its dot products with the `tangent`, the `bitangent` and the `normal` mesh attributes. The input `screen_position` (type `vector`) is the position of the shaded point in the rendered image before the divide by `view_depth`: after that divide, 0 to 1 from the left edge, 0 to 1 from the top edge; the third component is 0. The input `view_dither` (type `float`) is a random number from 0 to 1 for each pixel (for each render sample), with a uniform distribution. It is the value of a dither texture of the game. The input `camera_right` (type `vector`) is the camera's right direction in the world, length 1, in the frame of the mesh attribute `position`. The input `time` (type `float`) is the game time `g_Time.x` in seconds: in Blender, `(frame - frame_start) / fps`, so 0 at the first frame of the scene. The input `season` (type `float`) is the season at the camera, 0 to 1 (one year): the engine's `GetSeasonAtCamera()`, which it sets for each frame from the state of the planet; no material and no game data has it, so the add-on takes it from a setting of the scene (WOR-1269). Any other `view` input has no defined source: an add-on uses its hand-made shader for its material. |
 
 `type` is `float` or `vector`. For `palette_entry` and `mesh_attribute` the
 type is fixed, and `type` must be equal to it.
@@ -115,6 +118,27 @@ makes it from Blender's data.
 | `color` | vector | The first three channels of the vertex colour, as stored (no colour space conversion). |
 | `color_alpha` | float | The fourth channel of the vertex colour. |
 | `front_facing` | float | 1 on a front face, 0 on a back face. |
+| `position_step_x`, `position_step_y` | vector | A step on the surface for the screen x and y axis: the screen derivative of the position, up to a common factor (see [Mesh steps](#mesh-steps)). In world axes, as `position`. Since version 10. |
+| `uv_step_x`, `uv_step_y` | vector | The change of `uv` along `position_step_x` and `position_step_y`: `(du, dv, 0)`, V down. Since version 10. |
+| `uv2_step_x`, `uv2_step_y` | vector | The same for `uv2`. Since version 10. |
+
+#### Mesh steps
+
+A pixel shader can build a tangent frame from the screen derivatives of the
+position and of a UV set (`HardSurface`'s `CalcUV2Context`, for the frame of
+the second UV set). Blender has no screen derivative. Such a frame uses only
+ratios of `cross(ddx P, N) * ddy(f) + cross(N, ddy P) * ddx(f)` (which is
+`-D * grad(f)`, `D = N . (ddx P x ddy P)`), so ANY pair of steps on the
+tangent plane, with the change of each UV set along them, gives the same
+frame, up to the sign of `D` (`docs/retirement/hardsurface-uv2-frame.md`).
+The translator makes each such derivative the step input of its axis (table
+rule `mesh_steps`); the exporter writes one pair for each vertex as mesh
+attributes (`docs/decomposed-export-contract.md`, "Mesh steps"). The pair
+must turn as the screen does: real screen derivatives have `ddx P x ddy P`
+pointing away from the camera. The add-on makes `position_step_*` from the
+stored pair in world axes, and where `dot(a x b, Incoming) > 0` it negates
+`position_step_y`, `uv_step_y` and `uv2_step_y` together (mirrored objects
+and back faces). The exporter does not do that.
 
 ### Texture encodings
 
@@ -304,8 +328,8 @@ Lighting type `glass`: a lit forward pass whose surface Blender lights itself.
 Its outputs are `albedo`, `normal`, `smoothness`, `reflectance`,
 `specular_weight`, `transmission` and `emission`.
 
-Lighting type `hair_lobes`: an opt-in compatibility prototype. It is not a
-compiled translation of a shader, and not a production default. It is a lit
+Lighting type `hair_lobes`: a compatibility graph (the shipped `Hair` table,
+WOR-1137). It is not a compiled translation of a shader. It is a lit
 forward pass whose surface Blender lights itself with a diffuse lobe and two
 hair reflection lobes. Its outputs are `albedo`, `normal`, `emission`,
 `transmission`, `discard` (optional) and the six hair outputs. The picture is
@@ -366,11 +390,13 @@ valid graph. Code: `blender_addon/starbreaker_addon/runtime/shader_graph_plan.py
 (no `bpy`), and `graph_emit.py`, `to_principled.py` and `translated.py` in
 `runtime/importer/`.
 
-- **Setting.** The scene setting `Shaders` is `Auto` (the default),
-  `Translated` or `Hand port`. With `Hand port` the add-on reads no graph.
-  `Auto` is the add-on's choice for each shader family; today it is the same
-  as `Translated`. A material with no usable graph uses the hand port, and the
-  import report gives the reason.
+- **Setting.** The scene setting `Shaders` is `Auto` (the default) or
+  `Translated`. `Auto` is the add-on's choice for each shader family; today it
+  is the same as `Translated`. A material with no usable graph gets the shared
+  `SB_MissingData` group (cause `refused`); only a family that the owner
+  excluded from the retirement (`EXCLUDED_FAMILIES` in
+  `runtime/importer/missing_data.py`) gets the hand-made principled shader.
+  The import report gives the reason.
 - **Stages.** The Image Texture node of a `texture` input is in the tree of
   the material. So the add-on cuts the top-level operations at each such
   `sample` into stages. Each stage is one shared node group. A graph with no
@@ -391,7 +417,7 @@ valid graph. Code: `blender_addon/starbreaker_addon/runtime/shader_graph_plan.py
   `screen_position` (output `Window` of a Texture Coordinate node, in the
   group, with `1 - y`, times `View Z Depth`), for `view_dither` (output `Value` of a
   White Noise Texture node of the `Position` of a Geometry node, in the group), for `camera_right` (a Vector Transform node,
-  vector from camera to world, of (1, 0, 0)), for the V direction of a texture coordinate, and for
+  vector from camera to world, of (1, 0, 0)), for `season` (a float setting of the scene, when the add-on knows it), for the V direction of a texture coordinate, and for
   the decode of a `signed` texture. An image is loaded with the alpha mode
   "channel packed", so its colour is the stored colour. That image datablock
   (name suffix ` (stored)`, property `starbreaker_stored_values`) belongs to
@@ -431,10 +457,10 @@ valid graph. Code: `blender_addon/starbreaker_addon/runtime/shader_graph_plan.py
   sees a clear Transparent BSDF (as the hand-made glass shader), so a view
   through stacked panes is not darkened. Emission is on every ray.
   `hair_lobes` needs `albedo`, `normal`, `transmission` and the six hair
-  outputs. It is a compatibility prototype, not a compiled translation: the
-  material has the property `starbreaker_translated_class` ("compatibility
-  prototype: old Hair two-lobe, lab state WOR-1069/WOR-1105"), and its
-  `SB To Principled Hair_Lobes` node has the label "Compatibility prototype,
+  outputs. It is a compatibility graph, not a compiled translation: the
+  material has the property `starbreaker_translated_class` ("compatibility:
+  old Hair two-lobe, Blender hair lobes for Kajiya-Kay"), and its
+  `SB To Principled Hair_Lobes` node has the label "Compatibility graph,
   not a translation". A compiled translation has no such property. The group
   adds a Diffuse BSDF (colour `albedo`, normal `normal`), two Hair BSDF
   nodes, an Emission shader (colour `emission`, strength 1) and a Transparent
@@ -521,7 +547,7 @@ today. Code: `crates/starbreaker-shadergraph` (`variant.rs`, `binding.rs`,
 pass in `tidy/`) and `crates/starbreaker-3d/src/shader_graph/`.
 
 The exporter writes each graph with the tidy pass of the next section. It
-has no other writer. `source.translator_version` is `tidy-20` (WOR-1068: contract v9 and the opt-in `hair_lobes` cut; for other families only `contract_version` changes against `tidy-19`).
+has no other writer. `source.translator_version` is `tidy-23` (WOR-1239: a texel offset at the implicit level is taken at level 0, owner's decision. `tidy-22`, WOR-1219: contract v10 and the `HardSurface` mesh steps. `tidy-21`, WOR-1116: integer bounds from selects and the vertex colour; WOR-1115's unlit cut. `tidy-20`, WOR-1068: contract v9 and the opt-in `hair_lobes` cut; for other families only `contract_version` changes against `tidy-19`).
 
 - **Distance from the camera.** A pixel input that the vertex shader makes
   as the length of the position from the camera is the `view` input
@@ -572,7 +598,7 @@ has no other writer. `source.translator_version` is `tidy-20` (WOR-1068: contrac
   1211 more graphs and no new refusal. The exact match of the flags in the
   cache key is not changed.
 - **Forward passes.** A family with no G-buffer pass (`Hologram`, `UIMesh`,
-  `HologramCIG`, `UIPlane`) has forward passes in its binding table in place
+  `HologramCIG`, `UIPlane`, `HolographicProjection`) has forward passes in its binding table in place
   of the G-buffer entry: the entry point, the generation flag that selects
   the pass, and the blend of the pass from the technique of the shader. The
   graph has lighting type `unlit`, and `emission` and `alpha` in the form of
@@ -615,7 +641,12 @@ has no other writer. `source.translator_version` is `tidy-20` (WOR-1068: contrac
   specular light, `transmission` is the light of the reads of the picture
   behind plus `1 - opacity` of the dual-source blend, and `emission` is the
   rest. The graph has lighting type `glass`. A shader that does not fit the
-  rules has no graph, with the reason. The cut comes before the material
+  rules has no graph, with the reason. A colour that reads no light (the
+  flags turn the pass's lighting off: `GlassPBR` `%SCREENSPACE_LIGHTING` sets
+  `LightingResult lighting = 0`) has no light terms: `albedo` and
+  `specular_weight` are 0, `smoothness` and `reflectance` are 0 (nothing
+  reads them), and `normal` is the mesh pixel input that fits the normal
+  rule (WOR-1115). The cut comes before the material
   values because the shadow code of the sun reads view data that the
   values do not fold. A channel of a texture that the game fills at run
   time can be a constant (`constant_channels`): the alpha of the picture
@@ -779,6 +810,17 @@ has no other writer. `source.translator_version` is `tidy-20` (WOR-1068: contrac
   The replay of the 120 indexed integer refusals recovers eight exporter
   graphs and retains 86 UV-dependent and 26 vertex-colour integer refusals. This is a targeted
   replay, not a new full census or a builder-removal claim.
+  WOR-1116 (`tidy-21`) recovers those 112. A select bounds a value that its
+  own condition compares (`x < -4 ? -4 : x` is at least -4), so the tile
+  index `clamp(int(floor(uv)), -4, 3)` written as two compare-and-selects is
+  proven in [-4, 3]. The conversion `int(floor(uv))` itself has no bound,
+  but its float keeps the integer's order, so it may stay outside the
+  interval when it is only compared with a proven operand or selected into
+  a proven result; arithmetic on it is still refused. Vulkan gives no value
+  to a float-to-integer conversion of NaN, an infinity or a float past the
+  integer limits, so those inputs are outside the proof. The mesh
+  attributes `color` and `color_alpha` are in [0, 1]: the export stores the
+  vertex colour as one u8 per channel (`Mesh::colors`).
 - **Flags in a word with a value.** The shader tests a flag with a mask
   (`word & 8`). A mask that is one run of bits is a bit field of the word,
   shifted back into place (`Graph::field` in `graph.rs`). Then the flag is
@@ -810,6 +852,17 @@ has no other writer. `source.translator_version` is `tidy-20` (WOR-1068: contrac
     camera's right direction `g_CameraRight` is the `view` input
     `camera_right` (`{"camera_right": axis}`): the shader measures the
     refraction offset on the screen with it;
+  - a half-float field of a view word that the shader reads by its bits,
+    that is a float `view` input (`view_fields`: the word's leaf to
+    `shift`, `width`, `input` and `why`; `bind::FIELD_VIEW_INPUTS`). The
+    word is read as an integer word (`Binding::packed_word`), and the unpack
+    of that field (`f16tof32` of it) becomes the input (`Binding::view_field`);
+    a field of the word with no rule has no input. For `Vegetation`, the
+    season at the camera `GetSeasonAtCamera()` is
+    `UnpackHalf2(asuint(g_PlanetData.y)).y`, and CIGMathLib's `UnpackHalf2`
+    is `float2(f16tof32(p >> 16), f16tof32(p))`: the season is bits 0 to 16,
+    the `view` input `season` (WOR-1269). The high half (`.x`,
+    `GetBedrockMaxAngle`) has no rule;
   - one value for each screen derivative (`screen_derivative`): Blender has
     no screen derivative. `HumanSkin_V2` uses the derivatives of the texture
     coordinates only as a ratio, and 1 gives the full micro detail.
@@ -824,6 +877,16 @@ has no other writer. `source.translator_version` is `tidy-20` (WOR-1068: contrac
     `bind::mesh_leaf`; it binds to the `mesh_attribute` input.) With a
     constant there, the normal was `normalize(0)`, 0 / 0, and 1059 `HairPBR`
     submaterials had no graph (WOR-893);
+  - the variants whose screen derivatives of the position and of the UV sets
+    are the mesh steps (`mesh_steps`: `flags`, each of which the material
+    has, and `why`). Each such derivative is then the step input of its
+    axis and component (`mesh.position_step_x.y` and so on), with no factor;
+    a derivative of any other input stays, and the material has no graph.
+    `HardSurface` names `%PARALLAX_OCCLUSION_MAPPING`, `%USE_UV2_FOR_MACRO_MAPS`
+    and `%MACRO_HEIGHT_MAP` (`ApplyPOM_MacroUV2`, WOR-1219). The exporter
+    writes the steps into each mesh with both UV sets that has such a
+    submaterial; a graph that reads a step for a material that the rule does
+    not name is refused;
   - a texture that the shader reads with a texel fetch as a noise value for
     each pixel (`dither_textures`): the read is the `view` input
     `view_dither`, a random number from 0 to 1;
@@ -850,16 +913,29 @@ has no other writer. `source.translator_version` is `tidy-20` (WOR-1068: contrac
   LIVE's `vertexLib` confirms row-vector multiplication of UV by the diffuse
   matrix. Slot names and matrix layout are format rules, not copied game
   values.
-  Animated modes, generated/projected coordinates, unknown fields, and
-  malformed values have no static matrix. An explicitly bound matrix with
+  Before the matrix, the modes are normalized as
+  `CShaderResources::CreateModifiers` does (WOR-1110): a rotate, move or
+  texgen type at or past its `Max` is the default, and a move whose time
+  term is 0 (fixed with no rate; constant, pan, stretch, stretch repeat
+  with no rate or no amplitude) is "no change". A kept mode whose value
+  does not change with time is static too: jitter with no amplitude (0),
+  constant rotation with no amplitude (the phase, taken as radians, with
+  the transposed rotation) and oscillated rotation with no amplitude or no
+  rate. Modes that move with the real time, generated/projected
+  coordinates, unknown fields, and malformed values have no static matrix;
+  the material values carry the cause (`MaterialValues::unavailable`), for
+  example "the texture matrix of TexSlot1 animates with time:
+  TexMod_UOscillatorType 2 (constant) ...". An explicitly bound matrix with
   no value invalidates the vertex probe assumption. A graph that still
-  reads that input is refused. A modifier on another slot has no effect on
+  reads that input is refused with that cause. A modifier on another slot has no effect on
   this slot's matrix.
   A pixel shader that clips at the material's current opacity does not by
   itself make an animated UV exportable: opacity and alpha test remain live,
   and the complete graph still reads that UV. The Illum clipping fixture
-  checks all 131 pixel shaders separately from static exportability (82
-  static exports, 49 named animated-matrix refusals on LIVE, 5 Dec 2026).
+  checks all 131 pixel shaders separately from exportability (82
+  static exports, 49 named animated-matrix refusals on LIVE, 5 Dec 2026;
+  since WOR-1111, 127 exports, the 45 moving ones read `time`, and 4 jitter
+  refusals).
   See `crates/starbreaker-3d/tests/fixtures/illum_opacity_at_most_alpha_test.notes.md`
   for the engine evidence and the two test contracts (WOR-1018).
   On the material re-probe, a structural affine proof recognizes sums and
@@ -872,6 +948,24 @@ has no other writer. `source.translator_version` is `tidy-20` (WOR-1068: contrac
   Specialization emits ordinary mesh inputs and float arithmetic, and hashes
   all five coefficients into the variant key. The graph file schema is
   unchanged. `SELECT_VERSION` is 10 to invalidate cached vertex bindings.
+  Modes that move with the real time (WOR-1111): the matrix is built as
+  `UpdateWithModifier` builds it each frame, each cell an expression of the
+  time (`texture_matrix_in_time`): constant rotation (`fTime *= 1000`, the
+  amplitude in degrees per millisecond, the transposed rotation),
+  oscillated rotation (`amp * sin(2 PI (frac(t * rate) + phase))`, used as
+  radians), constant movement (`amp * t * rate`), pan
+  (`amp * sin(2 PI frac(t * rate) + 2 PI phase)`), stretch and stretch
+  repeat (`1 + amp * sin(k PI frac(t * rate) + 2 PI phase)` on the scale of
+  the axis, `k` 2 and 0.5). The cells that do not move stay material
+  values; the others are `MaterialValues::moving`. On the re-probe such a
+  cell stays a symbol of the affine proof: each coefficient is a constant
+  plus a sum of moving cells times constants (a product of two moving
+  cells gives no proof). Specialization writes each moving cell with the
+  `view` input `time`, and the coefficients and the expressions go into the
+  variant key (`SELECT_VERSION` 16). A jitter with an amplitude has no
+  matrix: the engine picks a random offset each period (`cry_random`); its
+  refusal ("moves by a random offset") is the missing-data cause
+  `random_value` (`decomposed-export-contract.md`).
   `shader_texmods <Data.p4k>` reports all table-family modifiers and counts
   identity, static nonidentity, and unavailable static matrices separately.
   LIVE survey, 5 Dec 2026 (170,591 submaterials in the 17 table families):
@@ -892,6 +986,16 @@ has no other writer. `source.translator_version` is `tidy-20` (WOR-1068: contrac
   malformed authored rows and parse gaps (WOR-1033).
   LIVE audit on 5 Dec 2026: 26,335 material files, 203,956 submaterials,
   and 53,472 authored tiling scalars; no malformed rows or parse errors.
+- **No compiled shader, undefined math (WOR-1199).** Two refusals of the
+  writer are missing-data causes (`decomposed-export-contract.md`, "Missing
+  data"); no graph file is written for them. `shader_variant`: the shader
+  cache has no compiled pixel shader of the pass for the material's flags
+  (`select::no_entry_reason`); no nearest shader takes its place.
+  `undefined_value`: the proof of the tidy graph fails and the scalar graph,
+  with the material's values, divides by a constant 0 or has a float
+  constant that is not finite (`missing_data::undefined_math`; Illum
+  `AnimGlowNumFrames = 0` in `GetAnimGlowColour`); no clamp. A proof that
+  fails with defined math stays a refusal. `SELECT_VERSION` 20.
 - **Invalid authored numeric sources (WOR-1035).** Material attributes,
   layer attributes, resolved layer-material attributes and public parameters
   retain an empty vector when authored text is malformed or nonfinite.
@@ -972,7 +1076,17 @@ has no other writer. `source.translator_version` is `tidy-20` (WOR-1068: contrac
   `bufferC.w`; `EncodeGBuffer` in `common`). The binding table gives model
   11 the lighting type `standard`: the add-on's hand-made shader builds
   these materials as plain `Illum`, with no transmittance, and the graph
-  does the same. The transmittance colour is not an output. Where a shader
+  does the same. `Organic` with `%TRANSMITTANCE_LIGHTING` writes model 11,
+  or model 8 (`LIGHTINGMODEL_TERRAIN`, subsurface scattering 1) where
+  `UseSSS`; the G-buffer of both holds a grey reflectance, and its table
+  gives both `standard` (WOR-1128), so the graph does not draw what the
+  lighting pass does for model 8 either (its subsurface scattering). `Vegetation` writes model 11, model 0
+  where the iridescence mask is above its threshold, model 6
+  (`LIGHTINGMODEL_GRASS`, `%USE_KAJIYA_KAY`) and, as every G-buffer pass,
+  metal (3) where the reflectance is above 0.25
+  (`MaterialAttribs_WriteGBuffer` in `fragLib`); model 6 holds the
+  transmittance and a grey reflectance as model 11, and its table gives all
+  four `standard` (WOR-1130). The transmittance colour is not an output. Where a shader
   selects the model for each pixel, the decode of each model sees only its
   own branch of the selection (`Graph::assume`), so the reflectance of
   metal does not read `sssMap`.
@@ -1093,8 +1207,38 @@ has no other writer. `source.translator_version` is `tidy-20` (WOR-1068: contrac
   actual engine-bound image is proved. A constant sample does not prove
   the image's aspect ratio. A named missing file or unsupported virtual
   input also cannot use an absent-slot value (WOR-1049).
+- **Empty slots read the engine default (WOR-1109).** The texture
+  declaration names its engine slot (`Texture = $Opacity`). For an empty
+  slot the exporter reads the slot's default texture, by the public
+  CryEngine rule (`binding::slot_default`; Lumberyard
+  `mfCheckTextureSlotName`, `LoadMaterialTexturesSemantics`, `def` column),
+  from `Data.p4k`: its one texel value as the shader samples it, and its
+  real size for `size()`. This replaces a table's `absent` value; it is
+  not reported as assumed. Slots that only Star Engine has (`$TexSlotN`,
+  `$Custom5`) have no public rule. For these slots the declaration's `TexUsage` picks the
+  default (`binding::declaration_default`), by Star Engine's own switch,
+  read from the game executable and held whole in `binding::USAGE_DEFAULTS`
+  (WOR-1240, WOR-1287): `Normal` takes `White_ddn`, `Height`
+  `flatHeight_displ` (WOR-1242; it was the `$Height` default `White` under
+  WOR-1216), `Blend` `Grey`, `Stencil` `BlackAlpha`, `EdgeWear`
+  `Stencil/EdgeWear_mask`, `Iridescence` `thinfilm`, `Detail` `GreyAlpha`,
+  `Overlay` `Grey_SRGB`, `HAL` `hal`, `Env` `gray_cm`, `3D` `white_3D`, and
+  every other use (`Albedo`, `Specular`, `Gloss`, `Mask`, `Other`, or a name
+  the engine does not know) `White`. A default that is a 2-D image, not one
+  value (`EdgeWear_mask`, `thinfilm`), is bound as that engine texture. A
+  cube map (`gray_cm`) has no 2-D image to bind: the slot keeps the table's
+  `absent` value, or refuses with "the engine default … of `$…` is a cube
+  map". A default file that does not read refuses the same way. `$BlendDetail`
+  (Illum, declared `TexUsage = Detail`) takes `GreyAlpha` by the same switch
+  (WOR-1290, WOR-1295; it took the `$Detail` default `Grey` under WOR-1191). A declaration with no `TexUsage`
+  keeps use 0, the switch's default case, and takes `White`
+  (`binding::NO_USAGE_DEFAULT`, WOR-1239, owner's decision). Any other slot
+  keeps the table's `absent` value, or refuses with "the public engine rule
+  has no default for the engine slot `$…`".
 - **Blended decals.** A compiled shader with the runtime flag of the table's
-  `alpha_blend_flag` blends the surface onto the surface below
+  `alpha_blend_flag`, or a material with the generation flag of the table's
+  `decal_flag` (a technique that always blends: Eye
+  `%EYE_CARUNCLE_BLEND_OVERLAY`), blends the surface onto the surface below
   (`SetGBufferBlending` in `common`). The fourth channel of each target is
   then an opacity, not the lighting model, the self shadow or the red chroma
   of the reflectance. The graph has:
@@ -1184,7 +1328,7 @@ has no other writer. `source.translator_version` is `tidy-20` (WOR-1068: contrac
 - **Refused.** The exporter writes no graph when the shader needs something
   that has no node: an integer operation on an input, a base 2 logarithm, a
   screen derivative that is not for a texture read (when the table has no
-  `screen_derivative`), a texel fetch that is not of a `dither_textures`
+  `screen_derivative` and no `mesh_steps` for it), a texel fetch that is not of a `dither_textures`
   texture or of an image of known size at level 0.
 - **Proof.** The exporter computes each new graph file and its scalar graph
   on 40 pseudo-random inputs (`tidy::check`). If one value differs by more
@@ -1215,15 +1359,28 @@ has no other writer. `source.translator_version` is `tidy-20` (WOR-1068: contrac
   | `HardSurface` | 23532 of 24584 | 95.7 % | See below. Recounted after the clear coat (WOR-934) |
   | `Hologram` | 327 of 328 | 99.7 % | A texture file that is not in the game data (1) |
   | `HologramCIG` | 281 of 294 | 95.6 % | A texture file that is not in the game data (12) |
+  | `HolographicProjection` | 0 of 39 | 0 % | The volume pixel shader `HolographicProjectionPS` reads `RTTTexture`, the render target of the holographic volume that the engine draws at run time; the particle pass reads it before the pixel stage, to place each particle (`CalculateParticlePosition`), and `HolographicProjection2DPS` does not (34, shared missing-data graph, cause `runtime_value`); `%PARTICLE_PROJECTION` has a geometry shader (5, cause `per_vertex_value`). LIVE, 9 Dec 2026 (WOR-1125) |
+  | `Shield` | 0 of 3 | 0 % | `ShieldDS` displaces each vertex in a loop whose trip count depends on the vertex and the time (3, shared missing-data graph, cause `per_vertex_value`). LIVE, 9 Dec 2026 (WOR-1133) |
+  | `Shield_FromConcept2` | 0 of 3 | 0 % | The shader cache has no shader of the family (3, cause `shader_variant`). LIVE, 9 Dec 2026 (WOR-1133) |
+  | `Shield_Holo` | 0 of 5 | 0 % | The vertex shaders read `TEXCOORD1..3`, which no mesh file has (5, cause `per_vertex_value`). LIVE, 9 Dec 2026 (WOR-1133) |
+  | `Shield_UVWVolume` | 0 of 2 | 0 % | The shader cache has no shader of the family (2, cause `shader_variant`). LIVE, 9 Dec 2026 (WOR-1133) |
+  | `AuxMesh` | 0 of 1 | 0 % | `AuxMeshPS` multiplies by the frame's eye adaptation, `ExposureState` (1, shared missing-data graph, cause `runtime_value`). LIVE, 9 Dec 2026 (WOR-1135) |
+  | `CharCustomizerHighlighting` | 1 of 2 | 50 % | The rim light scales the UV by `UVTiling`/`UVOffset` before the texture matrix; the affine UV proof takes only matrix cells (1, cause `per_vertex_value`). LIVE, 9 Dec 2026 (WOR-1135) |
+  | `JumpPointTunnel` | 0 of 3 | 0 % | `JumpPointTunnelPS` reads the atmosphere's scattering at the point, `ScatteringQueryResults` (3, cause `runtime_value`). The vertex shaders have the bit of `%PN_TESSELLATION`, which the source defines and the empty flag file has no bit for. LIVE, 9 Dec 2026 (WOR-1135) |
+  | `Lensoptics.Enable` | 0 of 1 | 0 % | The shader cache has no shader of the family (1, cause `shader_variant`). LIVE, 9 Dec 2026 (WOR-1135) |
+  | `Lightning` | 0 of 5 | 0 % | `LightningVS` reads the out-scattering from the run-time buffer `ScatteringQueryResults` (5, cause `per_vertex_value`). LIVE, 9 Dec 2026 (WOR-1135) |
+  | `QuantumDriveInternal` | 0 of 1 | 0 % | `MainPS` blurs a picture of the frame along the streak direction that the engine sets each frame, `PER_BATCH.vBlurDirectionCS` (1, cause `runtime_value`). LIVE, 9 Dec 2026 (WOR-1135) |
+  | `SDFImpactGlow` | 0 of 8 | 0 % | `SDFImpactGlowPS` loops over the particle emitter's SDF fields, `PerEmitterConstBuffer.g_sdfNodeCount` (8, cause `runtime_value`). LIVE, 9 Dec 2026 (WOR-1135) |
   | `HumanSkin_V2` | 630 of 649 | 97.1 % | Texture files (19). The 81 body materials with no linked vertex shader have one since WOR-956 ([twin pixel shaders](#the-exporters-writer), compute-skinned vertex) |
   | `Illum` | 63585 of 67117 | 94.7 % | The material's uniform values refuse 260 graphs that the default vertex probe kept; see "Uniforms of the vertex probe" above. Recounted on LIVE, 5 Dec 2026 (WOR-988), against `981e95a25` (63845 before these uniform checks). The other 16 families are unchanged |
   | `Layer` | 2138 of 2241 | 95.4 % | See below. Recounted after the clear coat (WOR-934) |
   | `LayerBlend_V2` | 46821 of 47440 | 98.7 % | See below. Recounted after the [engine flags](#engine-flags) (WOR-952) |
   | `MeshDecal` | 6646 of 7138 | 93.1 % | The reflectance of a blended decal has no known form (200); a palette decal word with no value (172); texture slots with no file (106); the massive-instance word `matInfo.x` of the pixel shader with `_RT_MASSIVE_INSTANCING_ATTR` (12; before WOR-956 the vertex shaders disagreed on `TEXCOORD0.w`; since WOR-973 11 have a graph, see "Run-time inputs"). Recounted after the rule for `RenderToTextureSizeParams[0]` (WOR-894) |
   | `Monitor` | 1474 of 1484 | 99.3 % | See below |
-  | `Organic` | 510 of 2434 | 21.0 % | See below |
+  | `Organic` | 520 of 2434 | 21.4 % | See below. LIVE, 9 Dec 2026 (WOR-1128) |
+  | `Vegetation` | 172 of 319 | 53.9 % | All others get the shared missing-data graph: wind bending and `%TERRAIN_BLENDING` (102, `per_vertex_value`); an empty engine slot, `$TexSlot1` `AlbedoLUT` or `$TexSlot3` ColourIndex (43, `engine_slot`; since WOR-1239 they take `White`, the default of a declaration with no `TexUsage`, and 40 translate, 3 stop on an empty `$TexSlot5` DetailMap); texture files (2). The season at the camera, `g_PlanetData.y`, that the albedo reads without `%DISABLE_SEASON`, is the `view` input `season` (`view_fields` of the table): its 89 rows were `runtime_value` (WOR-1130) and are now 41 graph, 43 `engine_slot`, 5 `per_vertex_value`. LIVE, 9 Dec 2026 (WOR-1269) |
   | `UIMesh` | 238 of 600 | 39.7 % | `InterferenceAmount` with no value (158); no interference image (80); exposure (40); instance values (55) |
-  | `UIPlane` | 893 of 1015 | 88.0 % | Texture slots with no file (106); no vertex shader of a static mesh links (10) |
+  | `UIPlane` | 1010 of 1015 | 99.5 % | `%RTT_COMPOSITE` lens composites with no pixel shader of the pass (3, `shader_variant`); a texture file (1); `rtt_area_map_material` refused, its `$RenderToTexture` size is set at run time (1). LIVE, 9 Dec 2026 (WOR-1239) |
 
 - **`HardSurface` materials with no graph** (1052 of 24584 in the LIVE data
   of 4 Dec 2026, after the clear coat of WOR-934; before it 1685). The
@@ -1362,8 +1519,11 @@ has no other writer. `source.translator_version` is `tidy-20` (WOR-1068: contrac
     - Flag `%MASK` (42): `ScopePBRMaskPS` returns 0 for each channel, with
       no blend state and the script `WriteStencilMask`. The pass marks the
       stencil for the lens. The technique does not say if the game writes
-      its colour, so the export cannot say if the surface is black or not
-      seen.
+      its colour (the colour write mask is pipeline state, not in the
+      shader cache). Since WOR-1272 (the owner's rule on WOR-1268) such a
+      material has no graph: its record has `stencil_only` and the add-on
+      makes it invisible, as NoDraw (`docs/decomposed-export-contract.md`,
+      "Stencil only"). The graph file format does not change.
     - No flag (63): `ScopePBRPS` is opaque (no blend), lit, with a second
       specular lobe. Its colour is the picture through the scope
       (`envMapRefr`, zoomed) and the reticle (`diffuseMap`; 62 of 63 name
@@ -1376,9 +1536,12 @@ has no other writer. `source.translator_version` is `tidy-20` (WOR-1068: contrac
       `VignetteOffAxisDarkening` 0.65, at more than about 1.6 degrees), so
       the game shows a black lens with reflections. The pass
       `ScopePBRPS_UI` (dual source) adds only the glow of the reticle.
-- **`Organic` materials with no graph.** The add-on's hand-made shader
-  stays for these (LIVE data of 4 Dec 2026, on the export path: 1924 of
-  2434 submaterials):
+- **`Organic` materials with no graph.** Since WOR-1128 `Organic` is
+  retired: these get the shared missing-data graph, not the hand-made
+  shader (LIVE census of 9 Dec 2026: 520 graph, 1914 shared of 2434;
+  per_vertex_value 1733, layer_file 106, layer 57, texture_file 16,
+  engine_slot 1, shader_variant 1, refused 0). The causes as counted on
+  4 Dec 2026 (1924 of 2434 submaterials):
   - Flag `PLANET_DRIVEN_SHADING` (1721, "no vertex shader of a static mesh
     links to the pixel shader"). The vertex shader reads the planet's
     terrain, climate and ecosystem images (`PlanetTerrainSplat`,
@@ -1455,29 +1618,43 @@ has no other writer. `source.translator_version` is `tidy-20` (WOR-1068: contrac
   the historical 4 December refusal snapshot, non-planet; the current dated
   snapshot and exact counts are indexed in `docs/retirement/README.md`). Each cause
   needs a new mechanism (a contract version, a pattern or a mesh stream) for
-  at most 34 materials, about 67 of some 175000 in total (0.04 %). WOR-980
+  at most 34 materials, 69 of some 175000 in total (0.04 %). WOR-980
   added one graph. By the rule of option A (WOR-931) none is worth the
   mechanism. The add-on's hand-made shader draws each of them. Do them only
   if a material of this list shows a visible fault.
   - `HardSurface` (34) and `GlassPBR` (4): a screen derivative that is not
     the detail level of a texture read. In `HardSurface` with
     `USE_UV2_FOR_MACRO_MAPS` and POM, `cross(ddx_fine(PosCR), N)` and
-    `ddx_fine(secondUV)` make the tangent frame of the second UV set. A graph
-    needs the pattern, a mesh input "tangent of UV map 2" (new contract
-    version) and the add-on side.
+    `ddx_fine(secondUV)` make the tangent frame of the second UV set. Done
+    for `HardSurface` in WOR-1219 (Tom's option A of WOR-1204 D1): the mesh
+    steps of contract version 10 ([Mesh steps](#mesh-steps)).
   - `UIPlane` (10): no vertex shader of a static mesh links to the pixel
     shader. All 10 have `%ANTI_ALIASED_BORDERS`; its vertex shaders read an
-    extra stream `AACOORDS` that the probe does not know. What the mesh
-    stores there was not looked up.
+    extra stream `AACOORDS` that the probe does not know. WOR-1123: no mesh
+    file has that stream (LIVE stream census). Done in WOR-1239: the engine
+    binds no buffer to a stream the mesh does not have, so it reads 0
+    (`CRenderMesh::BindStreamsToRenderPipeline`); the cached vertex shaders
+    are rigid-skinned and their bone `RIGIDSKIN` reads 0 too (bone 0, not
+    moved). When no vertex shader of a static mesh links, the exporter
+    probes them so (`vertex::Probed::with_absent_streams`): 8 translate
+    with no edge fade; the other 2 read an empty `$TexSlot9` and translate
+    with its `White` default (no `TexUsage`, WOR-1239).
   - `Illum` (10): no vertex shader of a static mesh links to the pixel
     shader (6 with `%BLENDLAYER %VERTCOLORS %DECAL %PAINT_MASK`, 4 with
     `%TRANSMITTANCE_LIGHTING`, tessellation or wind bending). Not
     investigated.
   - `Organic` (4): the material can write lighting model 8, and the table
-    has no lighting type for it. All 4 are crafting icons
-    (`Objects/UI/Crafting/icons/`).
+    had no lighting type for it. All 4 are crafting icons
+    (`Objects/UI/Crafting/icons/`). Done in WOR-1128: models 8 and 11 are
+    `standard` (see "Transmittance lighting"); 3 translate, 1 gets the
+    shared missing-data graph (`texture_file`).
   - `UIPlane` (3, `%EDGE_HIGHLIGHT`): a texel offset with a detail level
-    that is not an explicit constant.
+    that is not an explicit constant. The texel size at the implicit level
+    comes from the screen derivatives of the UV. Done in WOR-1239 (owner's
+    decision): the offset is taken at level 0, `offset / size`; 1
+    translates, 1 is `texture_file`, and 1 still refuses: its image is
+    `$RenderToTexture`, whose size is set per object at run time (accepted
+    by the owner).
   - `Eye` (2): the caruncle overlay (`EYE_CARUNCLE_BLEND_OVERLAY`) blends
     only the colour (`SetGBufferBlending(…, 0, fDiffuseBlend, 0)`); a
     material flag turns the blend on, not `%_RT_ALPHABLEND`. A graph needs
@@ -1519,6 +1696,9 @@ has no other writer. `source.translator_version` is `tidy-20` (WOR-1068: contrac
     not Star Engine's: Star Engine has a flat height image that Lumberyard
     does not have. So no default is verified, and these slots have no
     `absent` value. The decision is with the owner ([WOR-924](/WOR/issues/WOR-924)).
+    Superseded by WOR-1107/WOR-1109 (8 Dec 2026): slots with a CryEngine
+    slot name now read its default (see "Empty slots read the engine
+    default"); the `$TexSlotN` and `$BlendDetail` slots still refuse.
   - Missing rules, no slot in the table (390): `PixelGridMap` 161,
     `InterferenceTexture` 118, `screenNoiseMap` 48, `ScanlinesMap` 30,
     `AnimGlowPulseTexture` 14, `InteriorLightTintMap` 10, `frostMaskTexture`
@@ -1583,7 +1763,12 @@ has no other writer. `source.translator_version` is `tidy-20` (WOR-1068: contrac
     gives them, `UIMeshGS`), with `g_ViewProjMatrix` and the render size.
     An object matrix alone does not help: with one, all 27 stop at the
     view matrix (24) or need it too. A compatibility graph (Blender's
-    Wireframe node) is the way, [WOR-924](/WOR/issues/WOR-924).
+    Wireframe node) is the way, [WOR-924](/WOR/issues/WOR-924). Since
+    WOR-1122 the export names the inputs that the geometry shader makes
+    (its outputs at a location it has no input for); a graph that still
+    reads one with the material's values gets the shared missing-data
+    graph (cause `per_vertex_value`). The scene depth rows get it too
+    (`runtime_value`, `runtime_textures` of the table).
   - Missing rules, layers (711 with no layer entry): `LayerBlend_V2`
     `BaseLayer1` 346 (no layer at all), `BaseLayer4` 41; `HardSurface`
     `Primary` 133, `Wear` 119, `Secondary` 15; `Organic` 57. No flag file
@@ -1630,7 +1815,7 @@ Code: `crates/starbreaker-shadergraph/src/tidy`.
   has the node counts and the result. That report is the survey of the tidy
   pass on the user's own shaders.
 
-## Not in version 9
+## Not in version 10
 
 - The game lights the clear coat only for the light of the environment
   (`MergedTiledShading`); Blender's coat also has the direct lights.
@@ -1641,5 +1826,5 @@ Code: `crates/starbreaker-shadergraph/src/tidy`.
 - Three-dimensional textures, and a texture that does not repeat. The exporter
   writes operations that give the same result (see "The exporter's writer").
 - The source of a `view` input other than `view_distance`, `view_depth`,
-  `view_tangent`, `screen_position`, `view_dither` and `camera_right`.
+  `view_tangent`, `screen_position`, `view_dither`, `camera_right` and `time`.
 - The fourth component of a tangent (the handedness sign).

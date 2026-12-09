@@ -37,7 +37,7 @@ from starbreaker_addon.runtime.constants import (  # noqa: E402
 from starbreaker_addon.runtime.importer import PackageImporter  # noqa: E402
 from starbreaker_addon.runtime.importer.to_principled import to_principled_name  # noqa: E402
 
-FIXTURE = TESTS.parents[1] / "crates" / "starbreaker-shadergraph" / "tests" / "fixtures" / "contract_v9" / "valid" / "hair_lobes.json"
+FIXTURE = TESTS.parents[1] / "crates" / "starbreaker-shadergraph" / "tests" / "fixtures" / "contract_v10" / "valid" / "hair_lobes.json"
 GROUP = to_principled_name("hair_lobes")
 
 

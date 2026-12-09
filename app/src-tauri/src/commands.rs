@@ -1694,7 +1694,7 @@ pub async fn export_socpaks(
             texture_container: starbreaker_3d::TextureContainer::Png,
             include_physics: false,
             stream_output_root: None,
-            shader_graphs: None,
+            shader_graphs: false,
         };
         let output_root = PathBuf::from(&request.output_dir);
         let mut file_count = 0usize;
@@ -1981,7 +1981,7 @@ pub async fn start_export(
         texture_container: starbreaker_3d::TextureContainer::Png,
         include_physics: false,
         stream_output_root: None,
-        shader_graphs: None,
+        shader_graphs: false,
     };
 
     log::info!(

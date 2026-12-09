@@ -62,7 +62,6 @@ from ..package_ops import (
     _string_prop,
 )
 from ...manifest import MaterialSidecar, PackageBundle, SceneInstanceRecord, SubmaterialRecord
-from ...material_contract import TemplateContract
 from ...palette import palette_for_id, resolved_palette_id
 
 from .builders import BuildersMixin
@@ -72,8 +71,6 @@ from .layers import LayersMixin
 from .materials import MaterialsMixin
 from .palette import PaletteMixin
 from .projected_decals import ProjectedDecalsMixin
-from .hair import HairMixin
-from .skin import SkinMixin
 from .translated import TranslatedMixin
 from .types import BITANGENT_SIGN_ATTRIBUTE, ImportedTemplate, _bake_bitangent_sign_attribute
 from .utils import (
@@ -113,7 +110,6 @@ class OrchestrationMixin:
         self.template_cache: dict[str, ImportedTemplate] = {}
         self.material_cache: dict[str, bpy.types.Material] = {}
         self.node_index_by_entity_name: dict[str, dict[str, bpy.types.Object]] = {}
-        self.bundled_template_contract: TemplateContract | None = None
         self.import_palette_override: str | None = None
         self.import_paint_variant_sidecar: str | None = None
         self.runtime_shared_groups_ready = False
@@ -185,21 +181,7 @@ class OrchestrationMixin:
     def _ensure_runtime_shared_groups(self) -> None:
         if self.runtime_shared_groups_ready:
             return
-        self._ensure_runtime_layer_surface_group()
-        self._ensure_runtime_hard_surface_group()
-        self._ensure_runtime_illum_group()
-        self._ensure_runtime_wear_input_group()
-        self._ensure_runtime_iridescence_input_group()
         self._ensure_runtime_nodraw_group()
-        self._ensure_runtime_glass_group()
-        self._ensure_runtime_screen_group()
-        self._ensure_runtime_effect_group()
-        self._ensure_runtime_layered_inputs_group()
-        self._ensure_runtime_principled_group()
-        self._ensure_runtime_hardsurface_stencil_group()
-        self._ensure_runtime_channel_split_group()
-        self._ensure_runtime_smoothness_roughness_group()
-        self._ensure_runtime_color_to_luma_group()
         self._ensure_runtime_shadowless_wrapper_group()
         self.runtime_shared_groups_ready = True
 
@@ -1585,8 +1567,6 @@ class PackageImporter(
     LayersMixin,
     MaterialsMixin,
     BuildersMixin,
-    SkinMixin,
-    HairMixin,
     TranslatedMixin,
     GroupsMixin,
     ProjectedDecalsMixin,

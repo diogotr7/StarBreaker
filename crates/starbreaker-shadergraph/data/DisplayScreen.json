@@ -452,16 +452,7 @@
       "slot": "TexSlot16"
     },
     "normalTexture": {
-      "slot": "TexSlot2",
-      "absent": {
-        "channels": [
-          0,
-          0,
-          0,
-          0
-        ],
-        "assumed": "assumed: 0 for the two channels, a flat glass. The engine default normal map Engine/EngineAssets/Textures/White_ddn.dds is a signed two-channel image with the value 0."
-      }
+      "slot": "TexSlot2"
     },
     "smoothnessTexture": {
       "slot": "TexSlot2",
@@ -480,43 +471,14 @@
       "slot": "TexSlot8"
     },
     "tintTexture": {
-      "slot": "TexSlot4",
-      "absent": {
-        "channels": [
-          1,
-          1,
-          1,
-          1
-        ],
-        "assumed": "assumed: white, the glass colour is then that of the material and the palette only. The engine loads a white default texture for empty slots (Engine/EngineAssets/Textures/White.dds, 1, 1, 1, 1), but which default it binds for each slot is engine code, not game data."
-      }
+      "slot": "TexSlot4"
     },
-    "wearSmoothnessTexture": {
-      "slot": "TexSlot6",
-      "absent": {
-        "channels": [
-          1,
-          1,
-          1,
-          1
-        ],
-        "assumed": "assumed: 1, the wear then does not change the smoothness. The engine loads a white default texture for empty slots (Engine/EngineAssets/Textures/White.dds, 1, 1, 1, 1), but which default it binds for each slot is engine code, not game data."
-      }
-    },
+    "wearSmoothnessTexture": {"slot": "TexSlot6"},
     "decalTexture": {
       "slot": "TexSlot13"
     },
     "crackNormalTexture": {
-      "slot": "TexSlot3",
-      "absent": {
-        "channels": [
-          0,
-          0,
-          0,
-          0
-        ],
-        "assumed": "assumed: 0 for the two channels, a flat crack layer. The engine default normal map Engine/EngineAssets/Textures/White_ddn.dds is a signed two-channel image with the value 0."
-      }
+      "slot": "TexSlot3"
     },
     "crackSmoothnessTexture": {
       "slot": "TexSlot3",
@@ -544,31 +506,13 @@
       }
     },
     "condensationNormalTexture": {
-      "slot": "TexSlot15",
-      "absent": {
-        "channels": [
-          0,
-          0,
-          0,
-          0
-        ],
-        "assumed": "assumed: 0 for the two channels, a flat condensation layer. The engine default normal map Engine/EngineAssets/Textures/White_ddn.dds is a signed two-channel image with the value 0."
-      }
+      "slot": "TexSlot15"
     },
     "emissiveTexture": {
       "slot": "TexSlot9"
     },
     "dirtTexture": {
-      "slot": "TexSlot11",
-      "absent": {
-        "channels": [
-          0,
-          0,
-          0,
-          0
-        ],
-        "assumed": "assumed: 0, no dirt. The shader makes the dirt opacity from the alpha of this texture (saturate(dirtDiffuse.a * dirtAmt * 2), glassLib), so 0 adds no dirt layer. The engine's texture for an empty slot is engine code, not game data. The hand-made shader adds dirt only from a dirt texture."
-      }
+      "slot": "TexSlot11"
     },
     "frostTexture": {
       "slot": "TexSlot11"

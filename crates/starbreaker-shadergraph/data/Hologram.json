@@ -130,52 +130,16 @@
   },
   "material_textures": {
     "diffuseMap": {
-      "slot": "TexSlot1",
-      "absent": {
-        "channels": [
-          1,
-          1,
-          1,
-          1
-        ],
-        "assumed": "assumed: white, the colour is then the edge colour and the glow only. The hand-made shader does the same: blender_addon/starbreaker_addon/runtime/importer/builders.py:2278 (Base Color 1, 1, 1 when the material has no image)."
-      }
+      "slot": "TexSlot1"
     },
     "normalMapTexture": {
-      "slot": "TexSlot2",
-      "absent": {
-        "channels": [
-          0,
-          0,
-          0,
-          0
-        ],
-        "assumed": "assumed: 0 for the two channels, a flat surface (the shader reads signed values and makes the third component). The hand-made shader has no normal: blender_addon/starbreaker_addon/runtime/importer/builders.py:2259."
-      }
+      "slot": "TexSlot2"
     },
     "decalMap": {
-      "slot": "TexSlot9",
-      "absent": {
-        "channels": [
-          1,
-          1,
-          1,
-          1
-        ],
-        "assumed": "assumed: white, the decal then changes nothing (HologramPS multiplies the colour by the decal colour and alpha). The hand-made shader has no decal: blender_addon/starbreaker_addon/runtime/importer/builders.py:2259."
-      }
+      "slot": "TexSlot9"
     },
     "glowMap": {
-      "slot": "TexSlot10",
-      "absent": {
-        "channels": [
-          1,
-          1,
-          1,
-          1
-        ],
-        "assumed": "assumed: white, the edge then has no colour gradient. The hand-made shader has no gradient: blender_addon/starbreaker_addon/runtime/importer/builders.py:2259. The slot is not proven: the shader names the texture $CustomMap, TexSlot10 is the custom slot of the engine's texture list, and no material of this family in the game data has a file there."
-      }
+      "slot": "TexSlot10"
     }
   },
   "engine_textures": {

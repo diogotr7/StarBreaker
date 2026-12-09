@@ -107,19 +107,6 @@ pub struct ShaderGraphArgs {
     /// the report shader_graphs.json.
     #[arg(long = "shader-graphs")]
     pub enabled: bool,
-    /// With --shader-graphs: the opt-in two-lobe compatibility prototype for old Hair cap
-    /// materials (lighting type hair_lobes), with a supplied lab state (not game data, not an
-    /// engine rule). Without it, old Hair materials have no graph.
-    #[arg(long = "shader-graph-hair-prototype", requires = "enabled")]
-    pub hair_prototype: bool,
-}
-
-impl ShaderGraphArgs {
-    /// The export option: the translation, with its defaults, when asked for.
-    pub fn options(self) -> Option<starbreaker_3d::shader_graph::ShaderGraphOptions> {
-        let hair_prototype = self.hair_prototype;
-        self.enabled.then(|| starbreaker_3d::shader_graph::ShaderGraphOptions { hair_prototype })
-    }
 }
 
 #[derive(clap::ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
@@ -170,7 +157,7 @@ impl From<&ExportOpts> for starbreaker_3d::ExportOptions {
             texture_container: if opts.dds { starbreaker_3d::TextureContainer::Dds } else { starbreaker_3d::TextureContainer::Png },
             include_physics: false,
             stream_output_root: None,
-            shader_graphs: opts.shader_graphs.options(),
+            shader_graphs: opts.shader_graphs.enabled,
         }
     }
 }
@@ -211,31 +198,9 @@ mod tests {
         assert_eq!(starbreaker_3d::ExportOptions::from(&glb.opts).format,
             starbreaker_3d::ExportFormat::Glb);
         assert!(Args::try_parse_from(["test", "--format", "invalid"]).is_err());
-        assert!(starbreaker_3d::ExportOptions::from(&default.opts).shader_graphs.is_none());
+        assert!(!starbreaker_3d::ExportOptions::from(&default.opts).shader_graphs);
         let graphs = Args::try_parse_from(["test", "--shader-graphs"]).unwrap();
-        assert!(starbreaker_3d::ExportOptions::from(&graphs.opts).shader_graphs.is_some());
-    }
-
-    #[test]
-    fn the_old_hair_prototype_is_opt_in_and_needs_shader_graphs() {
-        use clap::Parser;
-        #[derive(Parser)]
-        struct Args {
-            #[command(flatten)]
-            opts: ExportOpts,
-        }
-        let prototype = |args: &[&str]| {
-            let parsed = Args::try_parse_from(args).map_err(|e| e.kind())?;
-            Ok::<_, clap::error::ErrorKind>(
-                starbreaker_3d::ExportOptions::from(&parsed.opts).shader_graphs.map(|o| o.hair_prototype),
-            )
-        };
-        assert_eq!(prototype(&["test", "--shader-graphs"]), Ok(Some(false)));
-        assert_eq!(prototype(&["test", "--shader-graphs", "--shader-graph-hair-prototype"]), Ok(Some(true)));
-        assert_eq!(
-            prototype(&["test", "--shader-graph-hair-prototype"]),
-            Err(clap::error::ErrorKind::MissingRequiredArgument)
-        );
+        assert!(starbreaker_3d::ExportOptions::from(&graphs.opts).shader_graphs);
     }
 
     // Typical P4k entry paths (backslash-separated, rooted at Data\).

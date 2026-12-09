@@ -36,14 +36,16 @@ from starbreaker_addon.runtime.constants import (  # noqa: E402
     MATERIAL_SOURCE_TRANSLATED,
     PROP_MATERIAL_SOURCE,
     SCENE_MATERIAL_SOURCE_PROP,
+    SCENE_SEASON_PROP,
 )
 from starbreaker_addon.runtime.importer import PackageImporter  # noqa: E402
 from starbreaker_addon.runtime.importer.to_principled import TO_PRINCIPLED_INPUTS  # noqa: E402
 
-FIXTURES = TESTS.parents[1] / "crates" / "starbreaker-shadergraph" / "tests" / "fixtures" / "contract_v9"
+FIXTURES = TESTS.parents[1] / "crates" / "starbreaker-shadergraph" / "tests" / "fixtures" / "contract_v10"
 SIZE = 4  # texels on each side of a test texture
 POINT = (0.3, -0.2)  # where the camera looks, on a plane from -1 to 1
 CAMERA_DISTANCE = 3.0
+SEASON = 0.6  # synthetic: the scene setting that the ``season`` view input reads
 VERTEX_COLOR = (128 / 255, 64 / 255, 191 / 255, 102 / 255)  # stored bytes
 PALETTE = {
     "Primary": (0.8, 0.2, 0.1), "Primary SpecColor": (0.3, 0.4, 0.5), "Primary Glossiness": 0.6,
@@ -218,6 +220,7 @@ def surface_values(scene, material) -> dict[str, list[float]]:
 
 def main(result_path: str) -> None:
     scene, plane, camera = setup_scene()
+    scene[SCENE_SEASON_PROP] = SEASON
     directory = tempfile.TemporaryDirectory()
     root = Path(directory.name)
     full = json.loads((FIXTURES / "valid" / "full.json").read_text(encoding="utf-8"))
@@ -234,6 +237,7 @@ def main(result_path: str) -> None:
         (samples.attributes(), {}, False, None, NEAR),
         (samples.parallax(2), {"Tiling": 2.0, "Depth": 0.3}, True, None, EXACT),
         (samples.view_distance(), {"Fade": 0.1}, True, None, NEAR),
+        (samples.season(), {}, True, None, NEAR),
         (full, {"Test Amount": 0.4, "Test Field": [0.2, 0.5, 0.9]}, True, None, NEAR),
     ]
     rows = []
@@ -273,7 +277,7 @@ def main(result_path: str) -> None:
             if item.attribute:
                 inputs[item.name] = attributes[item.attribute]
             if item.input_class == "view":  # the camera looks straight at the point
-                inputs[item.name] = CAMERA_DISTANCE
+                inputs[item.name] = SEASON if item.name == planning.VIEW_SEASON else CAMERA_DISTANCE
             if item.input_class == "palette_entry":
                 inputs[item.name] = PALETTE[planning.palette_output(item.entry, item.part)]
         want = evaluate(graph, inputs, sampler(textures, {i.name: i.encoding for i in graph.inputs}))
