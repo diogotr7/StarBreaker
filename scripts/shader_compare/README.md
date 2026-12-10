@@ -1,0 +1,90 @@
+# Shader compare tools (WOR-1321)
+
+Tools for plan WOR-1317 (compare translated shaders to the game): find the
+game camera of a screenshot, then compare the game's colours with a Blender
+render from that camera.
+
+| Need | Command |
+| --- | --- |
+| Camera of a screenshot (shots 1-3) | `blender -b <scene.blend> --python-exit-code 1 --python scripts/shader_compare/blender_solve.py -- --image shot.png --out camera.json [--init rough.json] [--overlay overlay.png]` |
+| Colour compare, aligned (shots 1-3) | `uv run python scripts/shader_compare/compare.py game.png blender.png --out DIR --patches patches.json [--mask-game M.png]` |
+| Colour compare, close-up (shot 4) | `uv run python scripts/shader_compare/compare.py game.png blender.png --out DIR --mode patches --patches patches.json` |
+| Side by side (shot 5, POM) | `uv run python scripts/shader_compare/compare.py game.png blender.png --out DIR --mode side` |
+| Proof on Blender renders | `bash scripts/shader_compare/proof.sh "<export>/Packages/<ship>/scene.blend" <out_dir>` (about 10 min for 9 cases) |
+| Unit tests | `uv run python -m unittest discover -s scripts/shader_compare/tests -t .` |
+
+Blender: use `$BLENDER_BIN`, `blender` on `PATH` or `/snap/bin/blender`. A snap
+Blender has its own `/tmp`, so keep image and output paths under `$HOME`.
+
+## Camera solve
+
+The ship's geometry gives the known points; no hand-picked points.
+
+1. Blender renders the ship's world position and face normal per pixel (Cycles,
+   1 sample) from the current camera. The visible outline and creases become
+   world-space edge points. The render handles visibility, so the hidden
+   interior never counts.
+2. A camera's score is the mean distance (capped) from each projected point to
+   the nearest edge of the screenshot (Canny-style edges).
+3. First step: a sampled search around the rough start (cross-entropy
+   method), because a ship has many edges and plain descent stops in a local
+   minimum. Then Levenberg-Marquardt with smaller caps.
+4. Render again from the new camera and repeat.
+
+Fitted: location, rotation, horizontal FOV. `--fix-fov` keeps the start FOV.
+
+**The rough start.** `--init rough.json` (format below), else the .blend's
+scene camera (place it by hand near the screenshot's view, with the game's
+FOV). It must be within about 5 % of the distance, 3 degrees and 10 degrees
+of FOV (the search spreads in `solve.search_camera`).
+
+**Camera JSON** (`camera.py`): Blender conventions. `location` (m),
+`rotation_euler` (XYZ, radians), `fov_deg` (horizontal; sensor fit
+horizontal), `width`, `height`. `vertical_fov_deg` is written for reading
+only. Set the render camera from it with `blender_scene.use_camera`.
+
+The overlay PNG shows the screenshot with the solved edge points in red: check
+it by eye before trusting a solve on a game screenshot.
+
+## Colour compare
+
+- Colours are compared in linear light (sRGB decoded). A patch colour is the
+  median of its kept pixels.
+- **Ratios** (paint A / paint B, paint / grey wall, per channel and for
+  luminance) are the main check: a light-level difference between the game
+  and Blender cancels in a ratio. `ratio_error_pct` = Blender ratio / game
+  ratio - 1.
+- **Masks**: a PNG the size of its image, white = leave out (bike rider,
+  HUD left-overs, reflections). `--exclude-bright 0.98` also leaves out
+  clipped highlights.
+- Output in `--out`: `side_by_side.png` (game left), `difference.png`
+  (aligned mode; grey = left out), `report.json`, `report.md` (the table:
+  patch, game colour, Blender colour, difference).
+
+Patches file:
+
+```json
+{"patches": [{"name": "paint_a", "game": [x, y, w, h], "blender": [x, y, w, h]},
+             {"name": "wall", "game": [x, y, w, h]}],
+ "ratios": [["paint_a", "wall"]]}
+```
+
+In aligned mode `blender` may be left out (same rectangle).
+
+## Proof (Blender renders, no game)
+
+`proof.sh` renders the Clipper (or any export) from a known camera per shot
+view (front 3/4, rear 3/4, side) and true FOV 60, 70, 80, with a floor, a back
+wall and a sun so the image has shadow and wall edges that are not ship. The
+solve starts 3 % of the distance away, turned 2 degrees, at FOV 70. Pass: mean
+pixel shift of 2000 ship vertices at most 1.5 px at 1280x720, FOV within 1.5
+degrees (the measured noise floor of the edge fit is 0.6-1.2 px; see `proof.py`). Then the compare tool must report zero difference between two renders
+of the same scene. `report.json` keeps the numbers per case.
+
+## Limits
+
+- The proof's screenshots are Cycles renders of the same geometry. A game
+  screenshot has different shading and more clutter; check the overlay.
+- Workbench renders of an export .blend came out empty in headless Blender
+  5.3 (cause not found), so the proof and the passes use Cycles.
+- Close-ups (shots 4-5) are not solved (plan revision 6).
