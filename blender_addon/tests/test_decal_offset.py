@@ -2228,9 +2228,9 @@ class DecalOffsetTests(unittest.TestCase):
         material.node_tree.links.new(texture.outputs.get("Color"), group.inputs.get("TexSlot1_DecalSource"))
         return material
 
-    def test_translated_control_only_mesh_decal_host_variant_is_reused(self) -> None:
-        # The hand-port relief inputs never exist in a translated tree: they must not make
-        # each refresh delete and copy the variant again.
+    def test_translated_control_only_mesh_decal_keeps_its_own_material(self) -> None:
+        # A translated relief-only POM multiplies the surface below it (WOR-1378): no
+        # host clone, so no refresh deletes or copies one.
         import bpy
 
         original_materials = getattr(bpy.data, "materials", None)
@@ -2242,11 +2242,10 @@ class DecalOffsetTests(unittest.TestCase):
             importer = MeshDecalVariantImporterUnderTest()
 
             first = importer._ensure_mesh_decal_host_variant(base, "secondary", palette)
-            bpy.data.materials[first.name] = first
             second = importer._ensure_mesh_decal_host_variant(base, "secondary", palette)
 
-            self.assertIsNot(first, base)
-            self.assertIs(second, first)
+            self.assertIs(first, base)
+            self.assertIs(second, base)
         finally:
             if original_materials is None:
                 delattr(bpy.data, "materials")

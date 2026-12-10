@@ -19,6 +19,7 @@ from ..constants import (
 )
 from ..package_ops import _string_prop
 from ..node_utils import _refresh_group_node_sockets, _output_socket
+from .relief_pom_overlay import relief_pom_multiply_overlay
 
 
 def _canonical_material_sidecar_path(sidecar_path: str, sidecar: MaterialSidecar) -> str:
@@ -83,6 +84,10 @@ class MaterialBuildMixin:
         material[PROP_HAS_POM] = bool(
             submaterial.decoded_feature_flags.has_parallax_occlusion_mapping
         )
+        # A relief-only POM decal multiplies the surface below it (WOR-1378). Its test reads
+        # the properties above, so it runs after them.
+        if translated and self._relief_pom_multiplies_host(material) and relief_pom_multiply_overlay(material):
+            self._sweep_unreachable_nodes(material)
 
     def _build_nodraw_material(self, material: bpy.types.Material) -> None:
         nodes = material.node_tree.nodes

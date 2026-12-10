@@ -496,17 +496,23 @@ valid graph. Code: `blender_addon/starbreaker_addon/runtime/shader_graph_plan.py
 - **Material settings.** The blend mode, the shadow mode, the backface
   setting and the shadowless wrapper come from the same template plan and the
   same code as in the hand-made builders.
-- **Host tint of a relief-only POM decal (add-on rule, not in the shader).**
+- **A relief-only POM decal multiplies the surface below (add-on rule, WOR-1378).**
   A `MeshDecal` with parallax and no colour signal (`relief_only` in
-  `material_semantics.rs`) writes its own diffuse into the colour target in
-  the game: light grey for `rsi_pom_diff`. The hand port multiplies that
-  diffuse by the colour of the host (`Host Tint`), and so does the translated
-  decal: the host variant (`__host_<channel>`, `__host_rgb_<hex>`,
-  `__host_<key>`) puts the node `SB_ReliefPOMHostTint` (multiply) between the
-  albedo and the `Albedo` input of the `SB To Principled` group. The host
-  colour is the palette channel output, the fixed RGB, or the copied host
-  colour chain. The alpha stays the shader's. Code:
-  `_tint_translated_relief_pom` in `builders.py` (WOR-854).
+  `material_semantics.rs`) has a light-grey relief map as its diffuse. The
+  decoded `MeshDecalZPassPS` writes that diffuse, its reflectance and its
+  smoothness with `SetGBufferBlending`, but in the game the decal shows the
+  surface under it: the host's colour times the decal's diffuse, with the
+  host's texture, gloss and reflection (Clipper shot 4: the white frames of the
+  vent slats are the dark plate under them, white rivet dots the yellow panel
+  under them). The blend state of `technique DecalZPass` that makes this is not
+  in the decoded source. The add-on follows the render: the translated decal's
+  surface is, for camera rays, a Transparent BSDF of colour
+  `lerp(1, albedo, alpha * (1 - discard))` (clear for other rays), so the host
+  face under the decal renders through it. No host value enters the decal and it
+  has no per-host clone; its own normal is not drawn. Code:
+  `relief_pom_overlay.py`, called from `material_build.py`. It replaces the host
+  tint of WOR-854 (`SB_ReliefPOMHostTint`), which multiplied the decal's diffuse
+  by one flat host colour and took a black channel as white.
 - **Fallback.** The add-on's hand-made shader builds the material when the
   material has no graph, the graph file is refused, an input has no value or
   no file, the graph has a `view` input other than a `float` `view_distance`, `view_depth` or `view_dither`, or a `vector` `view_tangent`, `screen_position` or `camera_right`, the lighting type has no group, or

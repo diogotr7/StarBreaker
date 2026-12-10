@@ -1,9 +1,11 @@
-"""Translated relief-only MeshDecal POM: the host tint (WOR-854, add-on rule).
+"""Translated relief-only MeshDecal POM: a multiply over the surface below (WOR-1378).
 
-The add-on multiplies the albedo of a translated relief-only POM decal by the colour of
-its host (``BuildersMixin._tint_translated_relief_pom``). Stub suite (no Blender): the
-translated material is built by the real translated builder, the host variants by the
-real ``BuildersMixin`` methods.
+In the game a relief-only POM decal shows the host's colour times its own diffuse, with the
+host's texture, gloss and reflection. The translated decal is a camera-ray Transparent BSDF
+tinted by its diffuse (``relief_pom_multiply_overlay``), so the host face under it renders
+through it, and no host input is copied into the decal (no per-host clone). Stub suite (no
+Blender): the translated material is built by the real translated builder, the host routes
+by the real ``BuildersMixin`` methods. The Cycles result: ``test_relief_pom_overlay_blender.py``.
 """
 
 from __future__ import annotations
@@ -33,8 +35,12 @@ from starbreaker_addon.runtime.constants import (  # noqa: E402
     PROP_SUBMATERIAL_JSON,
 )
 from starbreaker_addon.runtime.importer.builders import BuildersMixin  # noqa: E402
+from starbreaker_addon.runtime.importer.relief_pom_overlay import (  # noqa: E402
+    RELIEF_POM_MULTIPLY_MODE,
+    relief_pom_multiply_overlay,
+)
 
-TINT = "SB_ReliefPOMHostTint"
+TINT = "SB_ReliefPOMHostTint"  # the node of the retired host-tint rule (WOR-854)
 CONTROL_JSON = json.dumps(
     {
         "shader_family": "MeshDecal",
@@ -144,41 +150,81 @@ class ReliefPomTintTests(base.TranslatedCase):
     def tints(material):
         return [n for n in material.node_tree.nodes if n.name == TINT]
 
-    def test_the_channel_variant_tints_the_albedo_with_the_palette_channel(self) -> None:
-        importer, material = self.relief_material()
-        old_source = self.surface(material).inputs["Albedo"].links[0].from_socket
-        variant = importer._ensure_mesh_decal_host_variant(material, "secondary", self.palette)
-        self.assertEqual(variant["starbreaker_mesh_decal_variant_mode"], "translated_relief_pom_host_tint_v1")
-        (tint,) = self.tints(variant)
-        self.assertEqual(tint.bl_idname, "ShaderNodeMixRGB")
-        self.assertEqual(tint.blend_type, "MULTIPLY")
-        self.assertEqual(tint.inputs[0].default_value, 1.0)
-        albedo = self.surface(variant).inputs["Albedo"]
-        self.assertEqual([l.from_socket for l in albedo.links], [tint.outputs[0]])
-        self.assertIs(tint.inputs[1].links[0].from_socket, old_source)
-        host = tint.inputs[2].links[0].from_socket
-        self.assertEqual((host.node.node_tree.name, host.name), ("StarBreaker Palette test", "Secondary"))
+    def test_a_relief_only_pom_multiplies_the_surface_below(self) -> None:
+        _, material = self.relief_material()
+        albedo = self.surface(material).inputs["Albedo"].links[0].from_socket
+        self.assertTrue(relief_pom_multiply_overlay(material))
+        self.assertEqual(material["starbreaker_mesh_decal_material_mode"], RELIEF_POM_MULTIPLY_MODE)
+        nodes = material.node_tree.nodes
+        output = next(n for n in nodes if n.bl_idname == "ShaderNodeOutputMaterial")
+        camera_only = output.inputs[0].links[0].from_node
+        self.assertEqual(camera_only.bl_idname, "ShaderNodeMixShader")
+        factor = camera_only.inputs[0].links[0].from_socket
+        self.assertEqual((factor.node.bl_idname, factor.name), ("ShaderNodeLightPath", "Is Camera Ray"))
+        clear = camera_only.inputs[1].links[0].from_node
+        self.assertEqual(clear.bl_idname, "ShaderNodeBsdfTransparent")
+        self.assertFalse(clear.inputs[0].links)
+        self.assertEqual(tuple(clear.inputs[0].default_value)[:3], (1.0, 1.0, 1.0))
+        multiply = camera_only.inputs[2].links[0].from_node
+        self.assertEqual(multiply.bl_idname, "ShaderNodeBsdfTransparent")
+        tint = multiply.inputs[0].links[0].from_node
+        self.assertEqual(tint.bl_idname, "ShaderNodeMix")
+        self.assertEqual(tuple(tint.inputs[4].default_value), (1.0, 1.0, 1.0))  # outside the decal
+        self.assertIs(tint.inputs[5].links[0].from_socket, albedo)  # the decal's own diffuse
+        coverage = tint.inputs[0].links[0].from_node
+        self.assertEqual(coverage.operation, "MULTIPLY")
+
+    def test_the_overlay_reads_a_constant_alpha_and_discard(self) -> None:
+        _, material = self.relief_material()
+        surface = self.surface(material)
+        surface.inputs["Alpha"].default_value = 0.25
+        surface.inputs["Discard"].default_value = 0.0
+        relief_pom_multiply_overlay(material)
+        output = next(n for n in material.node_tree.nodes if n.bl_idname == "ShaderNodeOutputMaterial")
+        tint = output.inputs[0].links[0].from_node.inputs[2].links[0].from_node.inputs[0].links[0].from_node
+        coverage = tint.inputs[0].links[0].from_node
+        keep = coverage.inputs[1].links[0].from_node
+        self.assertEqual(coverage.inputs[0].default_value, 0.25)
+        self.assertEqual(keep.inputs[1].default_value, 0.0)
+
+    def test_no_host_input_reaches_a_translated_relief_pom(self) -> None:
+        # The host renders through the decal: no palette channel, fixed colour or copy of
+        # the host's colour chain goes into the decal, and no per-host clone is made. A
+        # black channel no longer turns into a white tint (WOR-1378: too-light decals).
+        for black in (False, True):
+            with self.subTest(black_channel=black):
+                if black:
+                    self.palette.secondary = (0.0, 0.0, 0.0)
+                importer, material = self.relief_material()
+                host = self.copy_of(material)
+                host.name = "synthetic host"
+                host["starbreaker_material_identity"] = "synthetic host identity"
+                count = len(material.node_tree.nodes)
+                routes = (
+                    importer._ensure_mesh_decal_host_variant(material, "secondary", self.palette),
+                    importer._ensure_mesh_decal_host_rgb_variant(material, (0.25, 0.5, 0.75)),
+                    importer._ensure_mesh_decal_host_material_variant(material, host),
+                )
+                for variant in routes:
+                    self.assertIs(variant, material)
+                self.assertEqual(len(material.node_tree.nodes), count)
+                self.assertEqual(self.tints(material), [])
+                self.assertFalse(
+                    any(
+                        n.bl_idname == "ShaderNodeGroup" and n.node_tree.name.startswith("StarBreaker Palette")
+                        for n in material.node_tree.nodes
+                    )
+                )
+                self.assertEqual(set(self.materials), {material.name})
 
     def test_a_reused_channel_clone_is_reported_for_the_new_import(self) -> None:
-        importer, material = self.relief_material()
+        importer, material = self.relief_material(translated=False)
         variant = importer._ensure_mesh_decal_host_variant(material, "secondary", self.palette)
         self.materials[variant.name] = variant
         reported = []
         importer._report_missing_palette_finish = lambda clone, palette: reported.append(clone)
         self.assertIs(importer._ensure_mesh_decal_host_variant(material, "secondary", self.palette), variant)
         self.assertEqual(reported, [variant])
-
-    def test_the_material_host_variant_tints_and_reuses_a_translated_decal(self) -> None:
-        importer, material = self.relief_material()
-        host = self.copy_of(material)
-        host.name = "synthetic host"
-        host["starbreaker_material_identity"] = "synthetic host identity"
-        first = importer._ensure_mesh_decal_host_material_variant(material, host)
-        self.materials[first.name] = first
-        self.assertEqual(len(self.tints(first)), 1)
-        self.assertTrue(self.tints(first)[0].inputs[2].links)
-        second = importer._ensure_mesh_decal_host_material_variant(material, host)
-        self.assertIs(second, first)
 
     def test_host_variant_identity_survives_a_base_display_name_change(self) -> None:
         # Refresh can add or remove Blender's numeric name suffix while the
@@ -206,7 +252,7 @@ class ReliefPomTintTests(base.TranslatedCase):
                 self.assertEqual(variant()["starbreaker_material_identity"], first)
 
     def test_reused_channel_clone_updates_an_older_display_name_identity(self) -> None:
-        importer, material = self.relief_material()
+        importer, material = self.relief_material(translated=False)
         material["starbreaker_material_identity"] = "synthetic stable decal identity"
         variant = importer._ensure_mesh_decal_host_variant(material, "secondary", self.palette)
         expected = variant["starbreaker_material_identity"]
@@ -216,59 +262,11 @@ class ReliefPomTintTests(base.TranslatedCase):
         self.assertIs(reused, variant)
         self.assertEqual(reused["starbreaker_material_identity"], expected)
 
-    def test_a_black_palette_channel_gives_a_white_tint(self) -> None:
-        self.palette.secondary = (0.0, 0.0, 0.0)
-        importer, material = self.relief_material()
-        variant = importer._ensure_mesh_decal_host_variant(material, "secondary", self.palette)
-        (tint,) = self.tints(variant)
-        self.assertEqual(tuple(tint.inputs[2].default_value), (1.0, 1.0, 1.0, 1.0))
-        self.assertFalse(tint.inputs[2].links)
-
     def test_the_hand_port_variant_keeps_its_own_mode_and_gets_no_tint_node(self) -> None:
         importer, material = self.relief_material(translated=False)
         variant = importer._ensure_mesh_decal_host_variant(material, "secondary", self.palette)
         self.assertEqual(variant["starbreaker_mesh_decal_variant_mode"], "control_only_pom_host_tinted_v8")
         self.assertEqual(self.tints(variant), [])
-
-    def test_a_second_tint_reuses_the_node_and_changes_only_the_host_colour(self) -> None:
-        _, material = self.relief_material()
-        self.assertTrue(BuildersMixin._tint_translated_relief_pom(material, (0.1, 0.2, 0.3)))
-        (first,) = self.tints(material)
-        old_source = first.inputs[1].links[0].from_socket
-        self.assertTrue(BuildersMixin._tint_translated_relief_pom(material, (0.4, 0.5, 0.6)))
-        (second,) = self.tints(material)
-        self.assertIs(first, second)
-        self.assertEqual(len([n for n in material.node_tree.nodes if n.bl_idname == "ShaderNodeMixRGB"]), 1)
-        self.assertIs(second.inputs[1].links[0].from_socket, old_source)
-        self.assertEqual(tuple(second.inputs[2].default_value), (0.4, 0.5, 0.6, 1.0))
-        self.assertEqual([l.from_socket for l in self.surface(material).inputs["Albedo"].links], [second.outputs[0]])
-
-    def test_a_second_tint_with_a_socket_replaces_the_colour_link(self) -> None:
-        importer, material = self.relief_material()
-        BuildersMixin._tint_translated_relief_pom(material, (0.1, 0.2, 0.3))
-        group = importer._palette_group_node(material.node_tree.nodes, material.node_tree.links, self.palette, x=0, y=0)
-        BuildersMixin._tint_translated_relief_pom(material, group.outputs["Tertiary"])
-        (tint,) = self.tints(material)
-        self.assertEqual(tint.inputs[2].links[0].from_socket.name, "Tertiary")
-        BuildersMixin._tint_translated_relief_pom(material, (0.7, 0.7, 0.7))
-        self.assertFalse(tint.inputs[2].links)
-
-    def test_a_hand_port_material_is_not_tinted(self) -> None:
-        _, material = self.relief_material(translated=False)
-        count = len(material.node_tree.nodes)
-        self.assertFalse(BuildersMixin._tint_translated_relief_pom(material, (0.1, 0.2, 0.3)))
-        self.assertEqual(self.tints(material), [])
-        self.assertEqual(len(material.node_tree.nodes), count)
-
-    def test_the_rgb_variant_of_a_relief_only_pom_tints_with_the_fixed_colour(self) -> None:
-        importer, material = self.relief_material()
-        old_source = self.surface(material).inputs["Albedo"].links[0].from_socket
-        variant = importer._ensure_mesh_decal_host_rgb_variant(material, (0.25, 0.5, 0.75))
-        (tint,) = self.tints(variant)
-        self.assertEqual(tuple(tint.inputs[2].default_value), (0.25, 0.5, 0.75, 1.0))
-        self.assertFalse(tint.inputs[2].links)
-        self.assertIs(tint.inputs[1].links[0].from_socket, old_source)
-        self.assertEqual([l.from_socket for l in self.surface(variant).inputs["Albedo"].links], [tint.outputs[0]])
 
     def test_a_missing_data_decal_keeps_its_material_on_every_object(self) -> None:
         # WOR-1320: an export with no graph for a relief-only POM decal gives it
@@ -313,7 +311,6 @@ class ReliefPomTintTests(base.TranslatedCase):
         self.assertFalse(importer._mesh_decal_pom_is_control_only(material))
         variant = importer._ensure_mesh_decal_host_variant(material, "secondary", self.palette)
         self.assertEqual(self.tints(variant), [])
-        self.assertNotEqual(variant.get("starbreaker_mesh_decal_variant_mode"), "translated_relief_pom_host_tint_v1")
         rgb = importer._ensure_mesh_decal_host_rgb_variant(material, (0.25, 0.5, 0.75))
         self.assertEqual(self.tints(rgb), [])
 

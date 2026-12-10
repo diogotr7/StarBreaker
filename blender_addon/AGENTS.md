@@ -422,7 +422,9 @@ Records); engine research is in `../docs/star-citizen-lighting-research.md`.
 - **Glass** is rendered double-sided and uses a Light Path trick to
   stay visible through stacked interior+exterior panes.
 - **POM decals** gate host-material tinting: decals with POM height
-  inherit the host palette; flat MeshDecals do not.
+  inherit the host palette; flat MeshDecals do not. A translated relief-only
+  POM takes no host input: it is a camera-ray Transparent BSDF tinted by its
+  diffuse, so the host face under it renders through (`importer/relief_pom_overlay.py`, WOR-1378).
 - **Shimmerscale paint** green channel is documented as engine-authored
   teal. Primary channel handling uses palette tint as the dominant colour.
 - **Interior palette** routes through the exterior palette for
