@@ -2064,7 +2064,7 @@ fn build_light_info_from_fields(
     let intensity_raw = active.and_then(|s| s.intensity_raw);
     let temperature = active.and_then(|s| s.temperature);
     let color = match (use_temperature, temperature) {
-        (Some(true), Some(temperature)) => Some(kelvin_to_rgb(temperature.clamp(1000.0, 40000.0))),
+        (Some(true), Some(temperature)) => Some(temperature_rgb(temperature)),
         _ => active.and_then(|s| s.color),
     };
     let radius = source.float("sizeParams.lightRadius");
@@ -2154,6 +2154,12 @@ fn semantic_light_kind_for_light(
         _ if inner_angle.unwrap_or(0.0) > 0.0 || outer_angle.unwrap_or(0.0) > 0.0 => "spot",
         _ => "point",
     }
+}
+
+/// The colour of a light state with `useTemperature`: its temperature in
+/// Kelvin, clamped to 1000..40000, as linear RGB ([`kelvin_to_rgb`]).
+pub(crate) fn temperature_rgb(kelvin: f32) -> [f32; 3] {
+    kelvin_to_rgb(kelvin.clamp(1000.0, 40000.0))
 }
 
 /// Convert color temperature in Kelvin to linear sRGB [r, g, b] (0-1).

@@ -25,7 +25,7 @@
   "instance_words": {
     "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.glowB_dissolveBiasScale_skinningExtraWeights_projEffects_unused": {"word": 32768,
       "fields": [
-        {"name": "Instance Glow Blue", "shift": 16, "width": 16},
+        {"name": "Instance Glow", "component": 2, "shift": 16, "width": 16, "fold": false},
         {"name": "Instance Dissolve Scale", "shift": 15, "width": 1},
         {"name": "Instance Dissolve Bias", "shift": 8, "width": 7}
       ]

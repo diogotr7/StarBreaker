@@ -11,6 +11,7 @@
   "stage_input_prefix": "in.var.",
   "view_prefixes": ["CB_PER_VIEW_COMMON."],
   "view_constants": {
+    "PER_MATERIAL._TintOverWrite_Opacity_fAlphaRef_GlowFactor.w": {"value": 1.0, "assumed": "assumed: 1, the instance glow at its full strength. The shader multiplies the glow of the instance by this factor (GetPerInstanceGlowFactor in the shader include FXConstantDefs, then CalculateEmissive in ShadeLib); the CPU sets it, and no material attribute, public parameter or shader cache value gives it. The glow of the instance is the graph input Instance Glow, which the add-on drives from the lights that link to the object (scene.json lights[].geom_link_brush_key, WOR-1381); with 0 there it adds nothing."},
     "CB_PER_VIEW_COMMON.g_SubpixelInfo.z": {"value": 2.0, "assumed": "assumed: 2, a value above 1. The shader then makes the edge of a stencil shape with no width, and reads no screen derivative (CalcStencilParams in the shader include stencilLib, as for HardSurface). A graph has no node for a screen derivative. Blender takes many samples for each pixel, so the edge is smooth in the render."},
     "PER_INSTANCE.RenderToTextureSizeParams[0].x": {"value": 0.0, "assumed": "assumed: the diffuse image of a decal with the flag USE_RTT_UV_FOR_DIFFUSE (the object's UI image for $RenderToTexture, for example a ship's name plate) is read at the mesh UV: offset 0, 0 and size 1, 1. The shader reads it at uv * size + offset (RTT_GetUVOffsetScale in renderToTextureLib returns RenderToTextureSizeParams[0]). The exporter writes one UI image for each object, as for UIPlane and GlassPBR (the same values and reasons), and the hand-made shader reads the image at the mesh UV with no change."},
     "PER_INSTANCE.RenderToTextureSizeParams[0].y": {"value": 0.0, "assumed": "assumed: see RenderToTextureSizeParams[0].x."},
@@ -104,13 +105,13 @@
     "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.glowRG": {
       "word": 0,
       "fields": [
-        {"name": "Instance Glow", "component": 0, "shift": 16, "width": 16},
-        {"name": "Instance Glow", "component": 1, "shift": 0, "width": 16}
+        {"name": "Instance Glow", "component": 0, "shift": 16, "width": 16, "fold": false},
+        {"name": "Instance Glow", "component": 1, "shift": 0, "width": 16, "fold": false}
       ]
     },
     "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.glowB_dissolveBiasScale_skinningExtraWeights_projEffects_unused": {"word": 32768,
       "fields": [
-        {"name": "Instance Glow Blue", "shift": 16, "width": 16},
+        {"name": "Instance Glow", "component": 2, "shift": 16, "width": 16, "fold": false},
         {"name": "Instance Dissolve Scale", "shift": 15, "width": 1},
         {"name": "Instance Dissolve Bias", "shift": 8, "width": 7}
       ]

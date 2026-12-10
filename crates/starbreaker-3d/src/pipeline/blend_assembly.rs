@@ -230,6 +230,9 @@ fn scene_instance_properties(entity_name: &str, instance: &LinkedMeshInstance) -
             IdPropValue::String(palette_id.clone()),
         ));
     }
+    if let Some(glow) = &instance.instance_glow {
+        props.push(("starbreaker_instance_glow".to_string(), IdPropValue::String(glow.clone())));
+    }
     props
 }
 
@@ -430,6 +433,8 @@ struct SceneManifestInstance {
     quat: [f32; 4],
     scale: [f32; 3],
     hidden: bool,
+    /// `starbreaker_instance_glow` JSON of a GeomLink-linked brush (WOR-1381).
+    instance_glow: Option<String>,
 }
 
 fn manifest_vec3(value: &serde_json::Value, key: &str) -> Option<[f32; 3]> {
@@ -580,6 +585,7 @@ fn scene_manifest_instances(manifest_files: &[ExportedFile]) -> Vec<SceneManifes
         return Vec::new();
     };
     let default_palette_by_sidecar = material_sidecar_default_palettes(manifest_files);
+    let instance_glows = instance_glow::linked_instance_glows(&root);
     let mut out = Vec::new();
     let mut push_record = |value: &serde_json::Value| {
         let Some(mesh_asset) = value.get("mesh_asset").and_then(|v| v.as_str()) else {
@@ -640,6 +646,7 @@ fn scene_manifest_instances(manifest_files: &[ExportedFile]) -> Vec<SceneManifes
             quat,
             scale,
             hidden,
+            instance_glow: None,
         });
     };
     if let Some(root_entity) = root.get("root_entity") {
@@ -732,6 +739,11 @@ fn scene_manifest_instances(manifest_files: &[ExportedFile]) -> Vec<SceneManifes
                         quat,
                         scale,
                         hidden: false,
+                        instance_glow: placement
+                            .get("brush_key")
+                            .and_then(|v| v.as_str())
+                            .and_then(|key| instance_glows.get(&(interior_index, key.to_string())))
+                            .cloned(),
                     });
                 }
             }
@@ -1405,6 +1417,7 @@ pub fn write_decomposed_export_blend(
                         rotation: [1.0, 0.0, 0.0, 0.0],
                         scale: [1.0, 1.0, 1.0],
                         hidden: false,
+                        instance_glow: None,
                     });
                 }
             }
@@ -1456,6 +1469,7 @@ pub fn write_decomposed_export_blend(
                         rotation: manifest_instance.quat,
                         scale: manifest_instance.scale,
                         hidden: manifest_instance.hidden,
+                        instance_glow: manifest_instance.instance_glow.clone(),
                     });
                 }
             }
@@ -3469,6 +3483,8 @@ pub struct LinkedMeshInstance {
     pub scale: [f32; 3],
     /// Whether this scene instance should be hidden in viewport and render by default.
     pub hidden: bool,
+    /// `starbreaker_instance_glow` JSON of a GeomLink-linked brush (WOR-1381).
+    pub instance_glow: Option<String>,
 }
 
 fn hide_object_viewport_and_render(object_data: &mut [u8]) {
@@ -3549,6 +3565,7 @@ pub fn create_scene_blend(
                 rotation: [1.0, 0.0, 0.0, 0.0],
                 scale: [1.0, 1.0, 1.0],
                 hidden: false,
+                instance_glow: None,
             }
         })
         .collect();
@@ -4633,6 +4650,9 @@ mod tests_5b;
 mod light_power;
 #[cfg(test)]
 mod tests_light_power;
+mod instance_glow;
+#[cfg(test)]
+mod tests_instance_glow;
 
 // ════════════════════════════════════════════════════════════════════════════════
 // Phase 3A: Extract Light Data from Manifest

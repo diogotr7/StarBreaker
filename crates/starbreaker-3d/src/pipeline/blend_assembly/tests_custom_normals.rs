@@ -189,6 +189,7 @@ fn scene_instance() -> LinkedMeshInstance {
         rotation: [1.0, 0.0, 0.0, 0.0],
         scale: [1.0, 1.0, 1.0],
         hidden: false,
+        instance_glow: None,
     }
 }
 

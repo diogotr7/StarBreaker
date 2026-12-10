@@ -57,7 +57,7 @@ One JSON object. All fields are necessary.
 
 | Field | Type | Content |
 |---|---|---|
-| `contract_version` | integer | `9` |
+| `contract_version` | integer | `10` |
 | `source` | object | `spirv_hash`: SHA-256 of one compiled module, or the ordered pair identity described below. `translator_version`: version of the translator. Both are text, not empty. |
 | `family` | text | The shader family. Not empty. |
 | `variant_key` | text | The key of this variant. Materials with the same key share the graph. Not empty. |
@@ -783,7 +783,16 @@ has no other writer. `source.translator_version` is `tidy-23` (WOR-1239: a texel
   (a lighting type, a palette index, a flag) is a constant of the graph. A
   float, and a packed field that the shader only unpacks to a float, is an
   input. An input that is 0 in the material is a constant, and the graph
-  folds. Palette entries and `Instance Wear` are never constants. Nor is an
+  folds. Palette entries, `Instance Wear` and `Instance Glow` are never
+  constants. `Instance Glow` (`parameter`, `vector`, WOR-1381) is the glow
+  of the instance, `instData.glow`, that `MeshDecal`, `Illum` and
+  `HardSurface` add to the emission as `glow * GetPerInstanceGlowFactor()`
+  (`ShadeLib.CalculateEmissive`); the factor is an assumed 1 (the CPU sets
+  it). Its value in the graph is 0. The add-on sets it from the object
+  property `starbreaker_instance_glow` (`docs/decomposed-export-contract.md`,
+  Light Records), and keeps 0 without it. This is a meaning for an input name
+  that is already valid, so it keeps the version (see the
+  [version rule](#version-rule)). Nor is an
   instance value that the add-on drives after import (`instance_inputs` of
   the binding table): the 24 wrinkle weights of `HumanSkin_V2`
   (`wrinkle_00` to `wrinkle_23`, `PI_WrinklesMask` in flat order, as the

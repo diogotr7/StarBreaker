@@ -470,6 +470,33 @@ fn hair_pbr_has_the_instance_glow_dissolve_word() {
     assert_eq!(rule("HairPBR"), rule("HardSurface"));
 }
 
+/// The instance glow (`instData.glow`, three half floats in two instance
+/// words) is the only glow of a `*_Linked` material: the shader adds it as
+/// `glow * GetPerInstanceGlowFactor()` (`CalculateEmissive`, WOR-1381). In
+/// the families that read it this way, it is one live vector input
+/// `Instance Glow` that never folds (the add-on drives it from the linked
+/// lights), and the factor (`_TintOverWrite_Opacity_fAlphaRef_GlowFactor.w`,
+/// set by the CPU) is an assumed 1.
+#[test]
+fn the_instance_glow_is_a_live_vector_input_with_an_assumed_factor_of_1() {
+    let all = tables().unwrap();
+    let rg = "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.glowRG";
+    let b = "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.glowB_dissolveBiasScale_skinningExtraWeights_projEffects_unused";
+    let factor = "PER_MATERIAL._TintOverWrite_Opacity_fAlphaRef_GlowFactor.w";
+    let m = MaterialValues::default();
+    for family in ["MeshDecal", "Illum", "HardSurface"] {
+        let table = all.iter().find(|t| t.family == family).unwrap();
+        let binding = TableBinding::new(table, &m);
+        for (leaf, field, component) in [(rg, (16, 16), 0), (rg, (0, 16), 1), (b, (16, 16), 2)] {
+            let live = binding.live(leaf, Some(field), Unpack::Half).unwrap();
+            assert_eq!((live.name.as_str(), live.component, live.foldable), ("Instance Glow", Some(component), false), "{family} {leaf}");
+        }
+        let rule = &table.view_constants[factor];
+        assert_eq!(rule.value, 1.0, "{family}");
+        assert_eq!(binding.value(Kind::F, factor), Some(1.0f32.to_bits()), "{family}");
+    }
+}
+
 /// A pass with no blend state and no `IgnoreMaterialState` (`Monitor`) takes
 /// its blend from the material: additive with the additive flag, an alpha
 /// blend with an opacity below 1, else none.

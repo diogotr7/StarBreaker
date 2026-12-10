@@ -143,6 +143,7 @@ fn scene_instance(id: usize, name: &str, parent: Option<&str>, asset: &str) -> L
         rotation: [1.0, 0.0, 0.0, 0.0],
         scale: [1.0; 3],
         hidden: false,
+        instance_glow: None,
     }
 }
 

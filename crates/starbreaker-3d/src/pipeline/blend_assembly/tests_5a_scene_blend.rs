@@ -1090,6 +1090,7 @@ fn test_create_scene_blend_links_object_ids_instead_of_empty_mesh_stubs() {
         rotation: [1.0, 0.0, 0.0, 0.0],
         scale: [1.0, 1.0, 1.0],
         hidden: false,
+        instance_glow: None,
     };
     let blend_bytes = create_scene_blend_with_instances("SceneLinkTest", &[instance], &[]).unwrap();
     let blocks = parse_blend_blocks(&blend_bytes);
@@ -1152,6 +1153,7 @@ fn test_create_scene_blend_disambiguates_duplicate_library_basenames() {
         rotation: [1.0, 0.0, 0.0, 0.0],
         scale: [1.0, 1.0, 1.0],
         hidden: false,
+        instance_glow: None,
     };
     let second = LinkedMeshInstance {
         scene_instance_id: 1,
@@ -1185,6 +1187,7 @@ fn test_create_scene_blend_disambiguates_duplicate_library_basenames() {
         rotation: [1.0, 0.0, 0.0, 0.0],
         scale: [1.0, 1.0, 1.0],
         hidden: false,
+        instance_glow: None,
     };
 
     let blend_bytes =
@@ -1266,6 +1269,7 @@ fn test_create_scene_blend_writes_addon_style_scene_anchors() {
         rotation: [1.0, 0.0, 0.0, 0.0],
         scale: [1.0, 1.0, 1.0],
         hidden: false,
+        instance_glow: None,
     };
     let blend_bytes = create_scene_blend_with_instances("AnchorEntity", &[instance], &[]).unwrap();
     let blocks = parse_blend_blocks(&blend_bytes);
@@ -1416,6 +1420,7 @@ fn test_interior_meshes_do_not_parent_to_global_coordinate_nodes() {
         rotation: [1.0, 0.0, 0.0, 0.0],
         scale: [1.0, 1.0, 1.0],
         hidden: false,
+        instance_glow: None,
     };
     let interior = LinkedMeshInstance {
         scene_instance_id: 1,
@@ -1454,6 +1459,7 @@ fn test_interior_meshes_do_not_parent_to_global_coordinate_nodes() {
         rotation: [1.0, 0.0, 0.0, 0.0],
         scale: [1.0, 1.0, 1.0],
         hidden: false,
+        instance_glow: None,
     };
     let blend_bytes =
         create_scene_blend_with_instances("InteriorParentEntity", &[exterior, interior], &[])
@@ -1530,6 +1536,7 @@ fn test_create_scene_blend_uses_full_source_empty_tree_for_parent_nodes() {
         rotation: [1.0, 0.0, 0.0, 0.0],
         scale: [1.0, 1.0, 1.0],
         hidden: false,
+        instance_glow: None,
     };
     let child = LinkedMeshInstance {
         scene_instance_id: 1,
@@ -1562,6 +1569,7 @@ fn test_create_scene_blend_uses_full_source_empty_tree_for_parent_nodes() {
         rotation: [1.0, 0.0, 0.0, 0.0],
         scale: [1.0, 1.0, 1.0],
         hidden: false,
+        instance_glow: None,
     };
     let blend_bytes =
         create_scene_blend_with_instances("ParentNodeEntity", &[root, child], &[]).unwrap();
@@ -1634,6 +1642,7 @@ fn test_create_scene_blend_parents_source_empty_to_local_mesh_object() {
         rotation: [1.0, 0.0, 0.0, 0.0],
         scale: [1.0, 1.0, 1.0],
         hidden: false,
+        instance_glow: None,
     };
     let blend_bytes =
         create_scene_blend_with_instances("MeshParentEntity", &[instance], &[]).unwrap();
@@ -1687,6 +1696,7 @@ fn test_create_scene_blend_uses_instance_local_source_parent_before_global_name(
         rotation: [1.0, 0.0, 0.0, 0.0],
         scale: [1.0, 1.0, 1.0],
         hidden: false,
+        instance_glow: None,
     };
     let second = LinkedMeshInstance {
         scene_instance_id: 1,
@@ -1725,6 +1735,7 @@ fn test_create_scene_blend_uses_instance_local_source_parent_before_global_name(
         rotation: [1.0, 0.0, 0.0, 0.0],
         scale: [1.0, 1.0, 1.0],
         hidden: false,
+        instance_glow: None,
     };
     let blend_bytes =
         create_scene_blend_with_instances("LocalSourceParentEntity", &[first, second], &[])
@@ -1792,6 +1803,7 @@ fn test_create_scene_blend_reuses_source_tree_for_same_scene_instance_mesh_refs(
         rotation: [1.0, 0.0, 0.0, 0.0],
         scale: [1.0, 1.0, 1.0],
         hidden: false,
+        instance_glow: None,
     };
     let instance_source_tree_holder = LinkedMeshInstance {
         scene_instance_id: 1,
@@ -1830,6 +1842,7 @@ fn test_create_scene_blend_reuses_source_tree_for_same_scene_instance_mesh_refs(
         rotation: [1.0, 0.0, 0.0, 0.0],
         scale: [1.0, 1.0, 1.0],
         hidden: false,
+        instance_glow: None,
     };
     let second_mesh_ref_same_scene_instance = LinkedMeshInstance {
         scene_instance_id: 1,
@@ -1862,6 +1875,7 @@ fn test_create_scene_blend_reuses_source_tree_for_same_scene_instance_mesh_refs(
         rotation: [1.0, 0.0, 0.0, 0.0],
         scale: [1.0, 1.0, 1.0],
         hidden: false,
+        instance_glow: None,
     };
 
     let blend_bytes = create_scene_blend_with_instances(
@@ -1926,6 +1940,7 @@ fn test_create_scene_blend_resolves_parent_node_against_matching_parent_entity_i
         rotation: [1.0, 0.0, 0.0, 0.0],
         scale: [1.0, 1.0, 1.0],
         hidden: false,
+        instance_glow: None,
     };
     let first_weapon = LinkedMeshInstance {
         scene_instance_id: 1,
@@ -1958,6 +1973,7 @@ fn test_create_scene_blend_resolves_parent_node_against_matching_parent_entity_i
         rotation: [1.0, 0.0, 0.0, 0.0],
         scale: [1.0, 1.0, 1.0],
         hidden: false,
+        instance_glow: None,
     };
     let second_parent = LinkedMeshInstance {
         scene_instance_id: 2,
@@ -1996,6 +2012,7 @@ fn test_create_scene_blend_resolves_parent_node_against_matching_parent_entity_i
         rotation: [1.0, 0.0, 0.0, 0.0],
         scale: [1.0, 1.0, 1.0],
         hidden: false,
+        instance_glow: None,
     };
     let second_weapon = LinkedMeshInstance {
         scene_instance_id: 3,
@@ -2028,6 +2045,7 @@ fn test_create_scene_blend_resolves_parent_node_against_matching_parent_entity_i
         rotation: [1.0, 0.0, 0.0, 0.0],
         scale: [1.0, 1.0, 1.0],
         hidden: false,
+        instance_glow: None,
     };
 
     let blend_bytes = create_scene_blend_with_instances(
@@ -2091,6 +2109,7 @@ fn test_create_scene_blend_resolves_parent_node_case_insensitively() {
         rotation: [1.0, 0.0, 0.0, 0.0],
         scale: [1.0, 1.0, 1.0],
         hidden: false,
+        instance_glow: None,
     };
     let child = LinkedMeshInstance {
         scene_instance_id: 1,
@@ -2123,6 +2142,7 @@ fn test_create_scene_blend_resolves_parent_node_case_insensitively() {
         rotation: [1.0, 0.0, 0.0, 0.0],
         scale: [1.0, 1.0, 1.0],
         hidden: false,
+        instance_glow: None,
     };
 
     let blend_bytes =
@@ -2348,6 +2368,7 @@ fn test_create_scene_blend_hides_invisible_linked_instance_objects() {
         rotation: [1.0, 0.0, 0.0, 0.0],
         scale: [1.0, 1.0, 1.0],
         hidden: true,
+        instance_glow: None,
     };
 
     let blend_bytes = create_scene_blend_package_with_instances(
@@ -2408,6 +2429,7 @@ fn test_create_scene_blend_writes_decal_offset_modifier_for_decal_mesh_asset() {
         rotation: [1.0, 0.0, 0.0, 0.0],
         scale: [1.0, 1.0, 1.0],
         hidden: false,
+        instance_glow: None,
     };
     let decal_mesh_refs = HashSet::from([(
         "data/objects/hull_component.blend".to_string(),

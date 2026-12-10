@@ -419,6 +419,20 @@ show it. The working reading is the light's state colour × intensity ×
 that names no brush of the light's `.soc` is dropped with a warning. A `.soc`
 with a second IncludedObjects list gives the brushes of that list no key.
 
+`scene.blend` writes that reading onto the object of each linked placement
+(WOR-1381, additive): the custom property `starbreaker_instance_glow`, JSON
+text `{"active": [r, g, b], "states": {"<state>": [r, g, b], ...}}`. Each
+value is the sum over the lights in any light list whose
+`geom_link_brush_key` and `source_container_index` name the placement, of
+the state colour × `intensity_raw` × `glow_multiplier`. `active` sums each
+light's `active_state`; `states` sums by state name, so a state switcher can
+set the value for the state it applies. A state with `use_temperature` has
+the colour of its `temperature`, as the light does. A light without
+`glow_multiplier` adds nothing (warning), and a state without colour or
+intensity is left out. A placement that no light names has no property. The
+add-on feeds the value into the shader graph input `Instance Glow`
+(`docs/shader-graph-contract.md`).
+
 LIVE authors `importance` as a named enum. `importance_name` preserves that name,
 while `importance` is the zero-based option index read from DataCore's
 `LightComponentParams.importance` property enum at run time; no ordinal table is
