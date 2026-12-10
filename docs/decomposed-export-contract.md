@@ -99,7 +99,8 @@ assets (`decomposed_physics.rs`):
   `mesh_asset`, `material_sidecar`, `palette_id`, and optionally `animations`
   (only the root entity carries animations) and, in character packages,
   `character` (the resolved CHF material customization and HumanSkin_V2
-  wrinkle-slot layout; written by `character/package.rs`), and with
+  wrinkle-slot layout; written by `character/package.rs`; a package made by
+  `character build` adds `character.build`, see Character build), and with
   `include_physics` `physics_grid` (vehicles; see Game physics). `mesh_asset` is
   `null` when the root has no geometry (no vertices, no NMC nodes — e.g. a
   socpak scene root, or a character whose head a full helmet hides); the
@@ -1801,6 +1802,69 @@ does not consume this auxiliary file. UI visual regression accepts v2 by checkin
 exporter source identity and compared PNG content hashes; it retains the legacy
 timestamp guard for v1 exports. No timestamp exceptions are needed in package
 byte comparisons. This provenance file is not a signature for untrusted input.
+
+## Character build
+
+`starbreaker character build <export root> --package <name> [--chf <file> | --gender male|female] [--texture-mip N] [--p4k <path>] [--json]`
+makes a character package (no armour, no items yet) in an export root that
+other programs share (`character/build.rs`, `cli/src/character.rs`).
+
+**Export.** Always a Blender package at LOD0 with shader graphs
+(`character::build::build_options`); there are no options to turn these
+off, so later steps (face and body controls) find each material translated
+and the head at the level its shape data has. The source is the `.chf`, or
+with `--gender` the game's default file of that gender
+(`Data\Libs\CharacterCustomizer\masculinedefault.chf` / `femininedefault.chf`).
+The package is `Packages/<name>_LOD0_TEX<mip>/`; its own meshes and
+materials are in `Data/Characters/<id>/`, where `<id>` is the name in lower
+case with each character outside `[a-z0-9_-]` as `_`. A package name may use
+ASCII letters, digits, `_` and `-` only.
+
+**Files.**
+- One lock for each export root: the file `.starbreaker-export.lock` at the
+  root, held with an OS file lock for the whole call. A second call waits.
+- A file that exists is never written again. A missing file is written to a
+  temporary name (`.<name>.<pid>.<n>.tmp`) in its folder and then renamed.
+- Package manifests are written after the assets, `scene.json` last. A
+  package with a `scene.json` is complete.
+
+**Build record.** `root_entity.character.build` in `scene.json`, and the
+same object in `Data/Characters/<id>/character_build.json`:
+
+| Field | Meaning |
+|---|---|
+| `version` | Record version (1). A step that changes what a build exports raises it. |
+| `source.kind` | `chf` (a user's file) or `default` (the game's default file of a gender) |
+| `source.file` | The file as given: a path on disk, or the path inside `Data.p4k` |
+| `source.sha256` | SHA-256 of the file bytes. This, not `file`, identifies the character. |
+| `gender` | `Male` or `Female`, from the file |
+| `shader_graphs`, `lod_level`, `texture_mip` | The export options |
+| `archive_build_id` | The game build of `Data.p4k` (`build_manifest.id`, or a hash of the archive directory) |
+
+A call for a package whose `scene.json` exists compares the records. Equal
+(the source path may differ): the call exports nothing and writes nothing.
+Not equal, or a `scene.json` with no record: the error `package_conflict`.
+Packages whose names give one `<id>` (another texture mip, other letter
+case) share the character folder, so the folder's record must be equal
+too, `texture_mip` aside (mesh files carry no mip; texture files do).
+
+**Result (`--json`).** One object on stdout, also for an error. The exit
+code is 0 when `ok` is true, else 1. Logs go to stderr. Errors of the
+argument parser itself (an unknown option, no `--package`) are not JSON:
+they are usage errors with exit code 2.
+
+| Field | Meaning |
+|---|---|
+| `schema` | `starbreaker.character_build` |
+| `version` | Result form version (1) |
+| `ok` | No error |
+| `export_root`, `package` | As given |
+| `scene` | Export-root-relative path of `scene.json` (`null` on error) |
+| `created` | This call made the package (false: it existed) |
+| `build` | The build record (`null` on error) |
+| `files.written`, `files.kept` | Export-root-relative paths written by this call, and those that existed |
+| `worn`, `attached`, `not_worn` | Empty. Armour (`--wear`) and items (`--attach`) fill them in later steps. |
+| `errors[]` | `{code, message}`. Codes: `invalid_input`, `game_data`, `package_conflict`, `export_failed`, `io` |
 
 ## Player kits (WP-P2a)
 

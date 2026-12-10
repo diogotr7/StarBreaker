@@ -498,6 +498,18 @@ fn package_directory_name(entity_name: &str, lod: u32, mip: u32) -> String {
     )
 }
 
+/// Export-root-relative path of the `scene.json` that a decomposed export of
+/// `entity_name` with `opts` writes (the package directory carries the LOD
+/// and texture mip).
+pub fn package_scene_path(entity_name: &str, opts: &crate::pipeline::ExportOptions) -> String {
+    let leaf = package_directory_name(entity_name, opts.lod_level, opts.texture_mip);
+    let name = match opts.decomposed_package_subdir.as_deref().and_then(normalize_package_subdir) {
+        Some(subdir) => format!("{subdir}/{leaf}"),
+        None => leaf,
+    };
+    package_relative_path(&name, "scene.json")
+}
+
 fn package_relative_path(package_name: &str, file_name: &str) -> String {
     format!("Packages/{package_name}/{file_name}")
 }

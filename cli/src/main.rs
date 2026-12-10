@@ -1,5 +1,6 @@
 mod animation;
 mod armour;
+mod character;
 mod chf;
 mod common;
 mod cryxml;
@@ -100,6 +101,11 @@ enum Command {
         #[command(subcommand)]
         command: chf::ChfCommand,
     },
+    /// Character builder: make a character package in a shared export root
+    Character {
+        #[command(subcommand)]
+        command: character::CharacterCommand,
+    },
     /// Armour and clothing export (single pieces: `entity export`)
     Armour {
         #[command(subcommand)]
@@ -172,6 +178,7 @@ fn main() {
         Command::Dds { command } => command.run(),
         Command::Glb { command } => command.run(),
         Command::Chf { command } => command.run(),
+        Command::Character { command } => command.run(),
         Command::Armour { command } => command.run(),
         Command::Wwise { command } => command.run(),
         Command::Nmc { command } => command.run(),

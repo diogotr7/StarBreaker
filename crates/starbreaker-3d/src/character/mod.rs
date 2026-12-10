@@ -6,7 +6,8 @@
 //! ([`dna_matrix`], [`morphing`]) → [`HeadAssets::character_rig`] (head items,
 //! body and garments from [`outfit`], face / body clips from [`clips`]) →
 //! the shared glTF writer. [`package::export_character_package`] writes the
-//! same rig as a decomposed `.blend` package. See `docs/riglogic/PIPELINE.md`.
+//! same rig as a decomposed `.blend` package; [`build`] makes it once in a
+//! shared export root (lock, missing-only atomic writes, recorded options). See `docs/riglogic/PIPELINE.md`.
 
 use starbreaker_common::NameHash;
 use starbreaker_p4k::MappedP4k;
@@ -38,6 +39,7 @@ mod identity_context;
 pub(crate) mod part_source;
 pub mod morphing;
 pub mod package;
+pub mod build;
 pub mod player;
 pub(crate) mod shared;
 pub mod normals;
@@ -176,11 +178,18 @@ impl std::str::FromStr for Gender {
 /// The game's default character of `gender` (the character customizer's
 /// `masculinedefault` / `femininedefault` CHF), to wear exported armour.
 pub fn default_wearer_chf(p4k: &MappedP4k, gender: Gender) -> Result<Vec<u8>, CharacterError> {
+    default_wearer_chf_file(p4k, gender).map(|(_, bytes)| bytes)
+}
+
+/// [`default_wearer_chf`] with its path inside `Data.p4k`.
+pub fn default_wearer_chf_file(p4k: &MappedP4k, gender: Gender) -> Result<(String, Vec<u8>), CharacterError> {
     let name = match gender {
         Gender::Male => "masculinedefault",
         Gender::Female => "femininedefault",
     };
-    p4k_read(p4k, &format!(r"Data\Libs\CharacterCustomizer\{name}.chf"))
+    let path = format!(r"Data\Libs\CharacterCustomizer\{name}.chf");
+    let bytes = p4k_read(p4k, &path)?;
+    Ok((path, bytes))
 }
 
 /// DataCore sub-geometry gender tag (`"Male"` / `"Female"`) for a rig.

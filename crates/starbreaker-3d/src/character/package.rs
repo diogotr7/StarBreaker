@@ -67,7 +67,13 @@ use crate::pipeline::{DecomposedExport, ExportOptions, ExportedFile, ExportedFil
 fn character_geometry_path(character: &str, p4k_path: &str) -> String {
     let path = geometry_path(p4k_path);
     let file = path.rsplit('/').next().unwrap_or(&path);
-    format!("Characters/{}/{file}", crate::decomposed::sanitize_identifier(character))
+    format!("{}/{file}", character_dir(character))
+}
+
+/// The folder of `character`'s own assets, relative to the shared asset
+/// root `Data/`. Names that sanitize alike share it.
+pub fn character_dir(character: &str) -> String {
+    format!("Characters/{}", crate::decomposed::sanitize_identifier(character))
 }
 
 /// Merge the CHF overrides of the material slots `slots` into `mtl` (the

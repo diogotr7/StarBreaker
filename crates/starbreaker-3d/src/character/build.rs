@@ -1,0 +1,383 @@
+//! `character build`: make a character package in an export root that other
+//! programs (the Blender add-on) share, safely and only once.
+//!
+//! - [`ExportRootLock`]: one lock for each export root (`.starbreaker-export.lock`,
+//!   an OS file lock). A second request waits until the first one ends.
+//! - [`write_missing`]: writes only the files that are missing, each to a
+//!   temporary name that is then renamed, so a reader never sees half a file.
+//!   Package manifests go last, `scene.json` the very last: a package with a
+//!   `scene.json` is complete.
+//! - [`BuildRecord`]: the options a package was made with (source `.chf` and
+//!   its hash, gender, shader graphs, LOD, texture mip, game build), stored at
+//!   `root_entity.character.build` in `scene.json`. A later request for the
+//!   same package with other options is a conflict, not a silent overwrite.
+//! - [`PackagePaths`]: the package's `scene.json` and the record file of its
+//!   character folder (`Data/Characters/<id>/character_build.json`).
+//! - [`build_package`]: the three together, with the export as a closure.
+//! - [`build_character`]: a [`CharacterRequest`] (a `.chf`, no armour, no
+//!   items) through [`build_package`] with [`build_options`].
+
+use std::fs::{self, File, OpenOptions};
+use std::io::Write;
+use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+use starbreaker_datacore::Database;
+use starbreaker_p4k::MappedP4k;
+
+use crate::pipeline::{DecomposedExport, ExportOptions, ExportedFile, ExportedFileKind};
+
+/// File name of the export root lock.
+pub const LOCK_FILE: &str = ".starbreaker-export.lock";
+
+/// An exclusive lock on one export root, released on drop.
+pub struct ExportRootLock {
+    _file: File,
+}
+
+impl ExportRootLock {
+    /// Take the lock of `root` (made if missing). Blocks while another
+    /// process (or another handle in this process) holds it.
+    pub fn acquire(root: &Path) -> std::io::Result<Self> {
+        fs::create_dir_all(root)?;
+        let file = OpenOptions::new().create(true).truncate(false).write(true).open(root.join(LOCK_FILE))?;
+        file.lock()?;
+        Ok(Self { _file: file })
+    }
+}
+
+/// Where the character came from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BuildSource {
+    /// `chf` (a user's file) or `default` (the game's default file of a gender).
+    pub kind: String,
+    /// The file as given: a path on disk, or the path inside `Data.p4k`.
+    pub file: String,
+    /// SHA-256 of the file bytes (hex). Identifies the character, not `file`.
+    pub sha256: String,
+}
+
+impl BuildSource {
+    pub fn new(kind: &str, file: &str, bytes: &[u8]) -> Self {
+        let sha256 = Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect();
+        Self { kind: kind.into(), file: file.into(), sha256 }
+    }
+}
+
+/// The options a character package was made with.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BuildRecord {
+    pub version: u32,
+    pub source: BuildSource,
+    /// `Male` or `Female` (from the `.chf`).
+    pub gender: String,
+    pub shader_graphs: bool,
+    pub lod_level: u32,
+    pub texture_mip: u32,
+    /// The game build of `Data.p4k` (its `build_manifest.id`, or a hash of the archive directory).
+    pub archive_build_id: String,
+}
+
+/// Current [`BuildRecord::version`].
+pub const BUILD_RECORD_VERSION: u32 = 1;
+
+impl BuildRecord {
+    /// The fields in which `self` and `other` make a different package
+    /// (empty: the same package). The file name of the source is not one:
+    /// the same bytes from another path are the same character.
+    pub fn differences(&self, other: &BuildRecord) -> Vec<&'static str> {
+        let mut out = Vec::new();
+        let mut check = |same: bool, field| {
+            if !same {
+                out.push(field);
+            }
+        };
+        check(self.version == other.version, "version");
+        check(self.source.kind == other.source.kind, "source.kind");
+        check(self.source.sha256 == other.source.sha256, "source.sha256");
+        check(self.gender == other.gender, "gender");
+        check(self.shader_graphs == other.shader_graphs, "shader_graphs");
+        check(self.lod_level == other.lod_level, "lod_level");
+        check(self.texture_mip == other.texture_mip, "texture_mip");
+        check(self.archive_build_id == other.archive_build_id, "archive_build_id");
+        out
+    }
+}
+
+/// The files of one [`write_missing`] call (export-root-relative paths).
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize)]
+pub struct WriteReport {
+    pub written: Vec<String>,
+    pub kept: Vec<String>,
+}
+
+static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// Write each file of `files` that does not exist under `root`: to a
+/// temporary name in its directory, then renamed. A file that exists is kept
+/// as it is. Call it under the [`ExportRootLock`] of `root`.
+pub fn write_missing(root: &Path, files: &[ExportedFile]) -> std::io::Result<WriteReport> {
+    let mut order: Vec<&ExportedFile> = files.iter().collect();
+    // Assets first, manifests after them, scene.json last.
+    order.sort_by_key(|f| {
+        (f.kind == ExportedFileKind::PackageManifest, f.relative_path.ends_with("/scene.json"))
+    });
+    let mut report = WriteReport::default();
+    for file in order {
+        let path = root.join(&file.relative_path);
+        if path.try_exists()? {
+            report.kept.push(file.relative_path.clone());
+            continue;
+        }
+        write_atomic(&path, &file.bytes)?;
+        report.written.push(file.relative_path.clone());
+    }
+    Ok(report)
+}
+
+fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let parent = path.parent().unwrap_or(Path::new("."));
+    fs::create_dir_all(parent)?;
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let temp = parent.join(format!(
+        ".{name}.{}.{}.tmp",
+        std::process::id(),
+        TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
+    let result = (|| {
+        let mut out = File::create(&temp)?;
+        out.write_all(bytes)?;
+        out.sync_all()?;
+        drop(out);
+        fs::rename(&temp, path)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temp);
+    }
+    result
+}
+
+/// Why a [`build_package`] call failed. `code` is stable for programs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct BuildError {
+    pub code: &'static str,
+    pub message: String,
+}
+
+impl BuildError {
+    pub fn new(code: &'static str, message: impl Into<String>) -> Self {
+        Self { code, message: message.into() }
+    }
+}
+
+impl std::fmt::Display for BuildError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", self.code, self.message)
+    }
+}
+
+/// What one [`build_package`] call did.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct BuildOutcome {
+    /// Export-root-relative path of the package's `scene.json`.
+    pub scene: String,
+    /// True when this call made the package (false: it existed already).
+    pub created: bool,
+    /// The options of the package (the stored record, equal to the request's).
+    pub record: BuildRecord,
+    pub files: WriteReport,
+}
+
+/// Where a character package keeps its two build records
+/// (export-root-relative paths).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PackagePaths {
+    /// The package's `scene.json` (the record is `root_entity.character.build`).
+    pub scene: String,
+    /// A record file in the character's own mesh folder. Packages whose names
+    /// sanitize to one folder (other texture mip, other letter case) share
+    /// that folder's meshes, so they must be the same character.
+    pub character_record: String,
+}
+
+impl PackagePaths {
+    /// The paths of package `package` exported with `opts`.
+    pub fn of(package: &str, opts: &ExportOptions) -> Self {
+        Self {
+            scene: crate::decomposed::package_scene_path(package, opts),
+            character_record: format!("Data/{}/character_build.json", super::package::character_dir(package)),
+        }
+    }
+}
+
+/// The [`BuildRecord`] stored in an existing `scene.json`: `Ok(None)` when
+/// there is no `scene.json`, an error when it exists without a record.
+pub fn existing_record(scene_path: &Path) -> Result<Option<BuildRecord>, BuildError> {
+    let Some(scene) = read_json(scene_path)? else { return Ok(None) };
+    let record = &scene["root_entity"]["character"]["build"];
+    if record.is_null() {
+        return Err(BuildError::new(
+            "package_conflict",
+            format!("{} exists and was not made by `character build`; use another --package name", scene_path.display()),
+        ));
+    }
+    parse_record(scene_path, record.clone()).map(Some)
+}
+
+fn read_json(path: &Path) -> Result<Option<serde_json::Value>, BuildError> {
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(BuildError::new("io", format!("{}: {e}", path.display()))),
+    };
+    serde_json::from_slice(&bytes)
+        .map(Some)
+        .map_err(|e| BuildError::new("package_conflict", format!("{}: not JSON: {e}", path.display())))
+}
+
+fn parse_record(path: &Path, value: serde_json::Value) -> Result<BuildRecord, BuildError> {
+    serde_json::from_value(value)
+        .map_err(|e| BuildError::new("package_conflict", format!("{}: build record: {e}", path.display())))
+}
+
+fn conflict(what: &str, diff: &[&str]) -> BuildError {
+    BuildError::new(
+        "package_conflict",
+        format!("{what} was made with other options ({}); use another --package name", diff.join(", ")),
+    )
+}
+
+/// Make the package at `paths` under `root`, as `record` describes, if it is
+/// not there yet.
+///
+/// Under the export root lock: an existing package with the same record is
+/// the result (no export, no file written); one with another record is a
+/// `package_conflict`, and so is a character folder that another character
+/// made. Else `export` runs, `record` is stored in its `scene.json` and in
+/// the character folder, and the files that are missing are written.
+pub fn build_package(
+    root: &Path,
+    paths: &PackagePaths,
+    record: &BuildRecord,
+    export: impl FnOnce() -> Result<DecomposedExport, BuildError>,
+) -> Result<BuildOutcome, BuildError> {
+    let io = |e: std::io::Error| BuildError::new("io", format!("{}: {e}", root.display()));
+    let scene = paths.scene.as_str();
+    let _lock = ExportRootLock::acquire(root).map_err(io)?;
+    if let Some(existing) = existing_record(&root.join(scene))? {
+        let diff = existing.differences(record);
+        if !diff.is_empty() {
+            return Err(conflict(scene, &diff));
+        }
+        return Ok(BuildOutcome { scene: scene.into(), created: false, record: existing, files: WriteReport::default() });
+    }
+    let character_path = root.join(&paths.character_record);
+    if let Some(value) = read_json(&character_path)? {
+        // Another package of this folder: the meshes only, not the texture mip.
+        let diff: Vec<_> = parse_record(&character_path, value)?
+            .differences(record)
+            .into_iter()
+            .filter(|field| *field != "texture_mip")
+            .collect();
+        if !diff.is_empty() {
+            return Err(conflict(&paths.character_record, &diff));
+        }
+    }
+    let mut export = export()?;
+    if !export.streamed_paths.is_empty() {
+        // Streamed files are on disk already, past the missing-only rule.
+        return Err(BuildError::new("export_failed", "the export streamed files; build exports must not stream"));
+    }
+    let manifest = export
+        .files
+        .iter_mut()
+        .find(|f| f.relative_path == scene)
+        .ok_or_else(|| BuildError::new("export_failed", format!("the export has no {scene}")))?;
+    let mut value: serde_json::Value = serde_json::from_slice(&manifest.bytes)
+        .map_err(|e| BuildError::new("export_failed", format!("{scene}: {e}")))?;
+    let character = &mut value["root_entity"]["character"];
+    if !character.is_object() {
+        return Err(BuildError::new("export_failed", format!("{scene} has no root_entity.character")));
+    }
+    let record_json = serde_json::to_value(record).expect("serialize build record");
+    character["build"] = record_json.clone();
+    manifest.bytes = serde_json::to_vec_pretty(&value).expect("serialize scene.json");
+    export.files.push(ExportedFile {
+        relative_path: paths.character_record.clone(),
+        bytes: serde_json::to_vec_pretty(&record_json).expect("serialize build record"),
+        kind: ExportedFileKind::PackageManifest,
+    });
+    let files = write_missing(root, &export.files).map_err(io)?;
+    Ok(BuildOutcome { scene: scene.into(), created: true, record: record.clone(), files })
+}
+
+/// One `character build` request with no armour and no items.
+pub struct CharacterRequest<'a> {
+    /// Package (root instance) name.
+    pub package: &'a str,
+    /// `chf` or `default` (see [`BuildSource::kind`]).
+    pub source_kind: &'a str,
+    /// The `.chf` as given (path on disk, or path inside `Data.p4k`).
+    pub source_file: &'a str,
+    pub chf_bytes: &'a [u8],
+    pub texture_mip: u32,
+}
+
+/// The export options of every `character build`: a Blender package at
+/// LOD0 (the only level the head shape data has) with shader graphs, so the
+/// face controls of later steps find each material translated.
+pub fn build_options(texture_mip: u32) -> ExportOptions {
+    ExportOptions {
+        kind: crate::pipeline::ExportKind::Decomposed,
+        format: crate::pipeline::ExportFormat::Blend,
+        lod_level: 0,
+        texture_mip,
+        shader_graphs: true,
+        ..ExportOptions::default()
+    }
+}
+
+/// Make the character package of `request` in the export root `root`, if
+/// it is not there yet ([`build_package`]).
+pub fn build_character(
+    p4k: &MappedP4k,
+    db: &Database,
+    root: &Path,
+    request: &CharacterRequest<'_>,
+) -> Result<BuildOutcome, BuildError> {
+    let bad_chf = |e: String| BuildError::new("invalid_input", format!("{}: {e}", request.source_file));
+    let chf = starbreaker_chf::ChfFile::from_chf(request.chf_bytes)
+        .map_err(|e| bad_chf(e.to_string()))?
+        .parse()
+        .map_err(|e| bad_chf(e.to_string()))?;
+    let opts = build_options(request.texture_mip);
+    let record = BuildRecord {
+        version: BUILD_RECORD_VERSION,
+        source: BuildSource::new(request.source_kind, request.source_file, request.chf_bytes),
+        gender: super::gender_tag(chf.dna.gender_hash).into(),
+        shader_graphs: opts.shader_graphs,
+        lod_level: opts.lod_level,
+        texture_mip: opts.texture_mip,
+        archive_build_id: crate::export_stamp::archive_build_id(p4k)
+            .map_err(|e| BuildError::new("game_data", format!("game build: {e}")))?,
+    };
+    build_package(root, &PackagePaths::of(request.package, &opts), &record, || {
+        super::package::export_character_package(
+            p4k,
+            db,
+            request.chf_bytes,
+            request.package,
+            &opts,
+            &super::clips::CharacterAnimation::default(),
+            &[],
+        )
+        .map_err(|e| BuildError::new("export_failed", e.to_string()))
+    })
+}
+
+#[cfg(test)]
+#[path = "build_tests.rs"]
+mod tests;
