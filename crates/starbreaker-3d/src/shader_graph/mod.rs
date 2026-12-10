@@ -58,6 +58,8 @@ mod missing_data_tests;
 #[cfg(test)]
 mod empty_slot_tests;
 #[cfg(test)]
+mod cull_back_tests;
+#[cfg(test)]
 mod input_provenance_audit;
 #[cfg(test)]
 mod texmod_tests;
@@ -1405,6 +1407,25 @@ impl ShaderGraphs {
         use values::ParamDefaults as _;
         let defaults = self.shared.source(p4k).ok()?.defaults(family, flags);
         (!defaults.is_empty()).then_some(defaults)
+    }
+
+    /// True when the engine culls the back faces of `sub`
+    /// ([`crate::material_semantics::cull_back`]): the techniques of its
+    /// family with its flags as the engine has them (those of the shader
+    /// graph when the family has a binding table, else the material file's).
+    /// False when the shader cache or the family source does not decode.
+    pub(crate) fn cull_back(&self, p4k: &MappedP4k, sub: &SubMaterial) -> bool {
+        let Ok(source) = self.shared.source(p4k) else { return false };
+        let (family, flags) = match self.shared.table(&sub.shader) {
+            Ok(table) => (self.shared.tables[table].family.as_str(), self.shared.flags(source, table, sub)),
+            Err(_) => (
+                sub.shader.as_str(),
+                source.engine_flags(&sub.shader, sub.decoded_string_gen_mask().tokens, |_| None, |_| false),
+            ),
+        };
+        source
+            .techniques(family, &flags)
+            .is_some_and(|t| crate::material_semantics::cull_back(&t, sub.authored_two_sided()))
     }
 
     /// Add [`SIDECAR_FIELD`] to each submaterial record of the sidecar

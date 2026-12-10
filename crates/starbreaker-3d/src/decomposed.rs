@@ -2775,9 +2775,26 @@ fn write_material_sidecar_with(
         if declared_defaults {
             add_declared_param_defaults(&mut value, p4k, shader_graphs, &sidecar_materials);
         }
+        add_cull_back(&mut value, p4k, shader_graphs, &sidecar_materials);
         shader_graphs.annotate_sidecar(files, p4k, &source_material_path, &mut value, &sidecar_materials);
     }
     insert_json_file(files, relative_path, value)
+}
+
+/// Adds `alpha_config.cull_back` to each submaterial record: the engine culls
+/// its back faces ([`crate::shader_graph::ShaderGraphs::cull_back`]).
+fn add_cull_back(
+    value: &mut serde_json::Value,
+    p4k: &MappedP4k,
+    shader_graphs: &crate::shader_graph::ShaderGraphs,
+    materials: &MtlFile,
+) {
+    let Some(records) = value.get_mut("submaterials").and_then(|v| v.as_array_mut()) else { return };
+    for (record, sub) in records.iter_mut().zip(&materials.materials) {
+        if let Some(alpha) = record.get_mut("alpha_config").and_then(|v| v.as_object_mut()) {
+            alpha.insert("cull_back".into(), shader_graphs.cull_back(p4k, sub).into());
+        }
+    }
 }
 
 /// Adds `declared_param_defaults` (name -> lanes) to each submaterial record.

@@ -25,7 +25,8 @@ use rayon::prelude::*;
 use sha2::{Digest, Sha256};
 
 use starbreaker_shadercache::defaults::{
-    TextureDeclarations, effect_script, param_defaults, source_flag_carriers, source_flags, texture_declarations,
+    Technique, TextureDeclarations, effect_script, param_defaults, source_flag_carriers, source_flags, techniques,
+    texture_declarations,
 };
 use starbreaker_shadercache::{
     Dependency, EXT_PAK, GenMask, GenMasks, Permutation, Reflection, ShaderPak, Stage, cfxb, hlsl, read_pak_entries_in,
@@ -622,6 +623,14 @@ impl ShaderSource {
     pub(crate) fn effect_script(&self, family: &str, flags: &[String]) -> Vec<String> {
         let flags: BTreeSet<String> = flags.iter().cloned().collect();
         effect_script(family, &|stem| self.source(stem), &flags).unwrap_or_default()
+    }
+
+    /// The techniques of `family` with the material's flags
+    /// (`starbreaker_shadercache::defaults::techniques`). `None`: the source
+    /// does not decode or walk.
+    pub(crate) fn techniques(&self, family: &str, flags: &[String]) -> Option<BTreeMap<String, Technique>> {
+        let flags: BTreeSet<String> = flags.iter().cloned().collect();
+        techniques(family, &|stem| self.source(stem), &flags).ok()
     }
 
     /// True if the compiled shader has the runtime flag `name`.

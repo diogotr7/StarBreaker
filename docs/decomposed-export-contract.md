@@ -625,6 +625,19 @@ Every submaterial also carries `alpha_config`:
 
 - `forward_rendering`: authored `MTL_FLAG_REQUIRE_FORWARD_RENDERING` (0x8000).
 - `two_sided`: authored `MTL_FLAG_2SIDED` (0x2), independent of shader inference.
+- `cull_back` (optional, WOR-1387): `true` when the engine culls this
+  submaterial's back faces in the main view. That means every pass of the
+  effect's `General` technique, and of the technique its script names
+  `TechniqueZ` (the G-buffer pass), draws with `CullMode = Back`, with the
+  `#if` branches resolved on the submaterial's generation flags. It also needs
+  `two_sided` false, unless the pass sets `IgnoreMaterialState = true` (then
+  the pass's own cull mode wins). So it can be `false` with `two_sided: false`:
+  HairPBR cards without `%HAIR_CAP`, legacy Hair, and Illum with
+  `%TRANSMITTANCE_LIGHTING` all draw both sides. Anything the exporter cannot
+  resolve (no shader cache, an undecodable family, a pass with no `CullMode`)
+  gives `false`. The field is written only with `--shader-graphs`, because it
+  needs the shader cache. When it is absent, consumers keep both sides. The
+  Blender add-on reads it for its backface-cull group (WOR-1379).
 - `alpha_test` and `opacity`: parsed authored `AlphaTest` and `Opacity`, with the
   existing parser defaults 0 and 1 respectively when absent. Raw attribute
   presence remains available in `authored_attributes`.

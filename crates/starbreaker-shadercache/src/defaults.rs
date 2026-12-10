@@ -1,6 +1,7 @@
 //! Shader parameter defaults from decoded shader source ([`param_defaults`]),
 //! the texture declarations of a family ([`texture_declarations`]), and the
-//! tags of its global script ([`effect_script`]).
+//! tags of its global script ([`effect_script`]), and its techniques with the
+//! render states of their passes ([`techniques`]).
 //!
 //! The decoded effect source (`hlsl::decode` of a family's `.cfxb` and its
 //! `.cfib` includes) declares every public parameter as
@@ -30,6 +31,9 @@
 
 mod macros;
 mod script;
+mod technique;
+
+pub use technique::{Technique, TechniquePass};
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -74,6 +78,8 @@ struct Walker<'a> {
     /// For each flag that the source defines (`#define %FLAG`), the flags that
     /// the `#if` chains around the definition test ([`source_flag_carriers`]).
     carried: BTreeMap<String, BTreeSet<String>>,
+    /// The active code of each walked file, in order ([`techniques`]).
+    code: BTreeMap<String, String>,
 }
 
 /// `#if` stack frame.
@@ -261,6 +267,7 @@ impl Walker<'_> {
 
     /// Record every annotated declaration in `code`.
     fn scan(&mut self, code: &str, file: &str) {
+        self.code.entry(file.to_owned()).or_default().push_str(code);
         self.scan_textures(code);
         if let Some(tags) = script::tags(code) {
             self.scripts.insert(file.to_owned(), tags);
@@ -651,6 +658,26 @@ pub fn effect_script(
     Ok(w.scripts.remove(family).unwrap_or_default())
 }
 
+/// The techniques of `family` with the material's `flags`, by name, with the
+/// render states of their passes ([`Technique`]). A state under `#if` follows
+/// the flags: Illum's `#if %TRANSMITTANCE_LIGHTING CullMode = None; #else
+/// CullMode = Back;`. A technique in an include counts; one of the same name
+/// in the family's own file wins.
+pub fn techniques(
+    family: &str,
+    sources: &dyn Fn(&str) -> Option<String>,
+    flags: &BTreeSet<String>,
+) -> Result<BTreeMap<String, Technique>, ShaderCacheError> {
+    let mut w = walker(sources, flags);
+    w.walk(family)?;
+    let own = w.code.remove(family).unwrap_or_default();
+    let mut out = BTreeMap::new();
+    for code in w.code.values().chain([&own]) {
+        out.extend(technique::parse(code));
+    }
+    Ok(out)
+}
+
 fn walker<'a>(sources: &'a dyn Fn(&str) -> Option<String>, flags: &BTreeSet<String>) -> Walker<'a> {
     Walker {
         sources,
@@ -663,5 +690,6 @@ fn walker<'a>(sources: &'a dyn Fn(&str) -> Option<String>, flags: &BTreeSet<Stri
         scripts: BTreeMap::new(),
         enclosing: BTreeSet::new(),
         carried: BTreeMap::new(),
+        code: BTreeMap::new(),
     }
 }
