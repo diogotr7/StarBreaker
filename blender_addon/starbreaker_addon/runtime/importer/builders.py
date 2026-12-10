@@ -2047,6 +2047,10 @@ class BuildersMixin(MaterialBuildMixin):
         if output_name is None:
             return material
         base_material = self._decal_host_variant_base_material(material)
+        if base_material.get(PROP_MATERIAL_SOURCE) == MATERIAL_BUILT_MISSING_DATA:
+            # The missing-data group has no host inputs: a clone would be the same material,
+            # and no check below could find it current (WOR-1342).
+            return base_material
         base_key = self._decal_host_material_key(base_material)
         clone_name = f"{self._decal_host_variant_base_name(material)}__host_{channel}"
         control_only_pom = self._mesh_decal_pom_is_control_only(base_material)
@@ -2256,6 +2260,8 @@ class BuildersMixin(MaterialBuildMixin):
         base_material = self._decal_host_variant_base_material(material)
         if not self._mesh_decal_pom_is_control_only(base_material):
             return material
+        if base_material.get(PROP_MATERIAL_SOURCE) == MATERIAL_BUILT_MISSING_DATA:
+            return base_material  # no host inputs to wire (see _ensure_mesh_decal_host_variant)
 
         host_key = self._decal_host_material_key(host_material)
         base_key = self._decal_host_material_key(base_material)

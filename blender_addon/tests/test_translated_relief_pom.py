@@ -317,6 +317,32 @@ class ReliefPomTintTests(base.TranslatedCase):
         rgb = importer._ensure_mesh_decal_host_rgb_variant(material, (0.25, 0.5, 0.75))
         self.assertEqual(self.tints(rgb), [])
 
+    def test_a_missing_data_relief_pom_keeps_its_material_and_removes_none(self) -> None:
+        # WOR-1342: the SB_MissingData tree has no host inputs, so a clone of it could
+        # never pass the variant check. Each object removed the clone (unlinking it from
+        # the objects already refreshed, and freeing it in the slot-layout cache) and made it again.
+        removed = []
+        remove = base.bpy.data.materials.remove
+        base.bpy.data.materials.remove = lambda material, do_unlink=True: removed.append(material) or remove(material)
+        for route in ("channel", "host"):
+            with self.subTest(route=route):
+                importer, material = self.relief_material()
+                material[PROP_MATERIAL_SOURCE] = MATERIAL_BUILT_MISSING_DATA
+                host = self.copy_of(material)
+                host["starbreaker_material_identity"] = "synthetic host identity"
+
+                def variant():
+                    if route == "channel":
+                        result = importer._ensure_mesh_decal_host_variant(material, "secondary", self.palette)
+                    else:
+                        result = importer._ensure_mesh_decal_host_material_variant(material, host)
+                    self.materials[result.name] = result
+                    return result
+
+                self.assertIs(variant(), material)
+                self.assertIs(variant(), material)
+                self.assertEqual(removed, [])
+
 
 if __name__ == "__main__":
     unittest.main()
