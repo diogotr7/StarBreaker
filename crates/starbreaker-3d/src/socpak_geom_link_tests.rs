@@ -103,3 +103,29 @@ fn a_brush_key_reaches_the_placement_identity() {
     let identity = crate::pipeline::interior_entities::placement_identity(&mesh);
     assert_eq!(identity.brush_key.as_deref(), Some("synthetic.soc#3"));
 }
+
+/// LIVE data (skips without a Data.p4k): the Clipper corridor's two linked
+/// ceiling strips (`Decal_Glow_Linked` on `drak_mod_com_wall_component_150_01`)
+/// are named by a light's GeomLink.
+#[test]
+fn clipper_strips_are_named_by_a_light_geom_link() {
+    let Some(p4k) = crate::test_p4k::p4k() else { return };
+    let identity = glam::Mat4::IDENTITY.to_cols_array_2d();
+    let payload = load_interior_from_socpak(
+        p4k,
+        r"Data\ObjectContainers\Ships\DRAK\Clipper\base_int_body_main.socpak",
+        identity,
+        identity,
+        &[],
+    )
+    .unwrap();
+    let linked: HashSet<&str> =
+        payload.lights.iter().filter_map(|l| l.geom_link_brush_key.as_deref()).collect();
+    let strips = payload
+        .meshes
+        .iter()
+        .filter(|m| m.cgf_path.ends_with("drak_mod_com_wall_component_150_01.cgf"))
+        .filter(|m| m.brush_key.as_deref().is_some_and(|key| linked.contains(key)))
+        .count();
+    assert_eq!(strips, 2);
+}
