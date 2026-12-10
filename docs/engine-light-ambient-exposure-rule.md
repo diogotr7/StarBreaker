@@ -43,6 +43,11 @@ Consequences:
   (a 1 m disc of ~16 000 cd/m²), hangar wall omnis `I = 0.1, rb = 0.05`,
   Clipper cabin projectors `I = 0.2, rb = 0.2`, Clipper indicator omnis
   `I = 0.01, rb = 0.001` (a 2 mm LED that lights nothing).
+- Whether the CPU multiplies `intensity * colour` by a further constant `K`
+  before upload is **not in the shader cache**. `K = 1` is the CryEngine
+  convention and gives the coherent units above. `K` only matters for the
+  ratio between lights and emissive surfaces (section 4); with auto exposure
+  it does not change the ratio between two lit surfaces.
 
 ### The fade fraction `f` (WOR-1360)
 
@@ -65,11 +70,6 @@ hull nearly black; `f -> 0` (a hard cut at `R`) takes the shot-1 crop
 bg/hull ratio from 2.31 to 0.82. `f = 0.2` is close to the hard cut and has
 not been rendered yet. If a per-light `f` is ever found, only this constant
 changes.
-- Whether the CPU multiplies `intensity * colour` by a further constant `K`
-  before upload is **not in the shader cache**. `K = 1` is the CryEngine
-  convention and gives the coherent units above. `K` only matters for the
-  ratio between lights and emissive surfaces (section 4); with auto exposure
-  it does not change the ratio between two lit surfaces.
 
 ### Planar lights
 
@@ -119,9 +119,10 @@ strength = phys(d) * fade(d) * (t * d / rb)^2      # f = 0.2, section 1
 ```
 
 The last factor cancels the `rb² / t²` in the power, so the product is the
-engine's `phys(d) * fade(d)` at every distance, including `t != 1` and inside
-the bulb. The power stays as in the table, so EEVEE (which ignores light node
-trees and uses `cutoff_distance = R`) is unchanged. With a projector gobo the
+engine's `phys(d) * fade(d)` for `d > rb`, including `t != 1`. (Inside the
+bulb Cycles' sphere light does not follow `1/d²`, so it is not exact there.)
+The power stays as in the table, so EEVEE (which ignores light node trees and
+uses `cutoff_distance = R`) is unchanged. With a projector gobo the
 strength goes into the same Emission node the gobo colour drives.
 
 Where it lives: the exporter, next to the gobo tree it already writes into the
