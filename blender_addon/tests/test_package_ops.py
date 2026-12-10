@@ -1515,6 +1515,96 @@ class PackageOpsTests(unittest.TestCase):
             self.assertEqual(resolved, scene_path)
         self.bpy.data.filepath = ""
 
+    def _two_exports_with_same_package(self, root: Path) -> tuple[Path, Path, str]:
+        # `old` is an earlier export of the same package; `own` is the export
+        # the .blend came from. The saved copy sits in a sibling of both.
+        relative = "Packages/DRAK Clipper_LOD0_TEX0/scene.json"
+        old_scene = root / relative
+        own_scene = root / "own_export" / relative
+        for scene in (old_scene, own_scene):
+            scene.parent.mkdir(parents=True)
+            scene.write_text("{}", encoding="utf-8")
+        return old_scene, own_scene, relative
+
+    def test_resolve_refuses_a_saved_copy_without_an_anchor(self) -> None:
+        # WOR-1338: a package .blend saved outside its export used to bind to
+        # whatever export of the same name sat in a parent folder.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _old, _own, relative = self._two_exports_with_same_package(root)
+            self.bpy.data.filepath = str(root / "compare" / "clipper_compare.blend")
+            package_root = FakeObject(
+                "StarBreaker DRAK Clipper",
+                starbreaker_package_root=True,
+                starbreaker_scene_path=relative,
+                starbreaker_export_root="",
+            )
+            try:
+                with self.assertRaisesRegex(RuntimeError, "export"):
+                    self.package_ops.resolve_package_scene_path(package_root)
+            finally:
+                self.bpy.data.filepath = ""
+
+    def test_resolve_uses_the_recorded_export_root(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _old, own_scene, relative = self._two_exports_with_same_package(root)
+            self.bpy.data.filepath = str(root / "compare" / "clipper_compare.blend")
+            package_root = FakeObject(
+                "StarBreaker DRAK Clipper",
+                starbreaker_package_root=True,
+                starbreaker_scene_path=relative,
+                starbreaker_export_root=str(root / "own_export"),
+            )
+            try:
+                resolved = self.package_ops.resolve_package_scene_path(package_root)
+            finally:
+                self.bpy.data.filepath = ""
+            self.assertEqual(resolved, own_scene)
+
+    def test_resolve_refuses_a_recorded_export_root_without_the_scene(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _old, _own, relative = self._two_exports_with_same_package(root)
+            self.bpy.data.filepath = str(root / "compare" / "clipper_compare.blend")
+            package_root = FakeObject(
+                "StarBreaker DRAK Clipper",
+                starbreaker_package_root=True,
+                starbreaker_scene_path=relative,
+                starbreaker_export_root=str(root / "moved_away"),
+            )
+            try:
+                with self.assertRaisesRegex(RuntimeError, "moved_away"):
+                    self.package_ops.resolve_package_scene_path(package_root)
+            finally:
+                self.bpy.data.filepath = ""
+
+    def test_anchor_on_save_records_the_export_root_of_a_saved_copy(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _old, own_scene, relative = self._two_exports_with_same_package(root)
+            # Opened from its own package folder, then saved elsewhere.
+            self.bpy.data.filepath = str(own_scene.with_suffix(".blend"))
+            package_root = FakeObject(
+                "StarBreaker DRAK Clipper",
+                starbreaker_package_root=True,
+                starbreaker_scene_path=relative,
+                starbreaker_export_root="",
+            )
+            self.bpy.data.objects = FakeObjects([package_root])
+            try:
+                anchored = self.package_ops.anchor_package_roots_for_save(
+                    str(root / "compare" / "clipper_compare.blend")
+                )
+                self.assertEqual(anchored, 1)
+                self.assertEqual(package_root["starbreaker_export_root"], str(root / "own_export"))
+                self.bpy.data.filepath = str(root / "compare" / "clipper_compare.blend")
+                self.assertEqual(
+                    self.package_ops.resolve_package_scene_path(package_root), own_scene
+                )
+            finally:
+                self.bpy.data.filepath = ""
+
     def test_apply_paint_to_package_root_restores_base_sidecar_when_leaving_variant(self) -> None:
         @contextmanager
         def _no_suspend(_context):

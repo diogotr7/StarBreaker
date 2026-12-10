@@ -70,6 +70,9 @@ prefer a one-liner or a compact code block over prose.
 - With a .blend open, `bpy.data.images.load(abs_path)` stays absolute when saved. Files for
   another user (the owner cannot read the agent's home folder, `~`) need relative image paths and a relative
   `starbreaker_scene_path`: see `make_paths_relative` in `tests/shader_graph_bench.py`.
+- `save_pre` handlers get the target path as first argument; `bpy.data.filepath` is still the
+  old path. A package `.blend` saved out of its package folder records `starbreaker_export_root`
+  there; an unanchored relative scene path outside its package folder is refused (WOR-1338).
 - Load-post material auto-refresh must treat local placeholder materials with no
   node tree as "needs refresh"; saved refreshed materials are local too, so
   checking only for linked materials is insufficient.

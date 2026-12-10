@@ -75,6 +75,7 @@ from .constants import (
 from .importer import PackageImporter
 from .importer.groups import apply_pom_detail_mode
 from .package_ops import (
+    anchor_package_roots_for_save,
     apply_decal_offsets_to_package_root,
     animation_overlap_warnings,
     apply_animation_mode_to_package_root,

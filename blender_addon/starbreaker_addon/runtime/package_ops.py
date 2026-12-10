@@ -31,6 +31,7 @@ from .constants import (
     PROP_DECAL_OFFSET_INTERNAL,
     PROP_ENGINE_GLOW_CONTROL_JSON,
     PROP_ENGINE_GLOW_STRENGTH,
+    PROP_EXPORT_ROOT,
     PROP_INSTANCE_JSON,
     PROP_IMPORTED_SLOT_MAP,
     PROP_LIGHT_ACTIVE_STATE,
@@ -1060,21 +1061,67 @@ def resolve_package_scene_path(package_root: bpy.types.Object) -> Path:
     if raw_path.is_absolute():
         return raw_path
 
-    blend_file = Path(bpy.data.filepath) if getattr(bpy.data, "filepath", "") else None
-    search_roots: list[Path] = []
-    if blend_file is not None:
-        blend_parent = blend_file.parent
-        search_roots.append(blend_parent)
-        search_roots.extend(blend_parent.parents)
-    search_roots.append(Path.cwd())
-
-    for root in search_roots:
-        candidate = (root / raw_path).resolve()
+    # A relative scene path is relative to the export root (the exporter's
+    # scene.blend). Only two things tie it to one export: the .blend sitting
+    # in its own package folder, or a recorded export root. A parent-folder
+    # walk can find another export of the same package name, so it is not
+    # used (WOR-1338).
+    blend_path = getattr(bpy.data, "filepath", "")
+    own = _scene_path_in_own_package(raw_path, Path(blend_path)) if blend_path else None
+    if own is not None:
+        return own
+    export_root = _string_prop(package_root, PROP_EXPORT_ROOT)
+    if export_root is not None:
+        candidate = (Path(export_root) / raw_path).resolve()
         if candidate.is_file():
             return candidate
-    if blend_file is not None:
-        return (blend_file.parent / raw_path).resolve()
-    return raw_path.resolve()
+        raise RuntimeError(
+            f"StarBreaker package scene {candidate} is missing: the recorded export root "
+            f"{export_root} no longer holds {raw_path}"
+        )
+    raise RuntimeError(
+        f"Cannot tell which export {raw_path} belongs to: this .blend is not in its "
+        f"package folder and records no export root. Set '{PROP_EXPORT_ROOT}' on the "
+        "package root, or save the file again from the export's own scene.blend"
+    )
+
+
+def _scene_path_in_own_package(raw_path: Path, blend_file: Path) -> Path | None:
+    """The scene file when ``blend_file`` lies inside that scene's package folder."""
+    blend_dir = blend_file.resolve().parent
+    for root in (blend_dir, *blend_dir.parents):
+        candidate = (root / raw_path).resolve()
+        if candidate.is_file() and blend_dir.is_relative_to(candidate.parent):
+            return candidate
+    return None
+
+
+def anchor_package_roots_for_save(target_filepath: str) -> int:
+    """Record the export root of each package whose .blend moves out of its package folder.
+
+    Runs before a save: ``bpy.data.filepath`` is still the file's current place,
+    ``target_filepath`` the place it is saved to. Returns the number of roots anchored.
+    """
+    current = getattr(bpy.data, "filepath", "")
+    if not current or not target_filepath:
+        return 0
+    anchored = 0
+    for obj in bpy.data.objects:
+        if not bool(obj.get(PROP_PACKAGE_ROOT)) or _string_prop(obj, PROP_EXPORT_ROOT):
+            continue
+        scene_path = _string_prop(obj, PROP_SCENE_PATH)
+        if scene_path is None or Path(scene_path).is_absolute():
+            continue
+        raw_path = Path(scene_path)
+        own = _scene_path_in_own_package(raw_path, Path(current))
+        if own is None or _scene_path_in_own_package(raw_path, Path(target_filepath)) == own:
+            continue
+        root = own
+        for _part in raw_path.parts:
+            root = root.parent
+        obj[PROP_EXPORT_ROOT] = str(root)
+        anchored += 1
+    return anchored
 
 
 def _scene_instance_from_object(obj: bpy.types.Object) -> SceneInstanceRecord | None:

@@ -73,6 +73,7 @@ from .runtime import (
     package_animation_mode_map,
     refresh_materials_for_package_root,
     resolve_package_scene_path,
+    anchor_package_roots_for_save,
     update_animation_instance_start_frame,
 )
 
@@ -1691,6 +1692,13 @@ def _starbreaker_load_post(_dummy: object) -> None:
     )
 
 
+
+@persistent
+def _starbreaker_save_pre(filepath: object = "", *_args: object) -> None:
+    # A package .blend saved outside its export keeps its export (WOR-1338).
+    anchor_package_roots_for_save(filepath if isinstance(filepath, str) else "")
+
+
 CLASSES = [
     STARBREAKER_AP_preferences,
     STARBREAKER_OT_refresh_materials,
@@ -1916,11 +1924,17 @@ def register() -> None:
             bpy.app.handlers.load_post.remove(handler)
     if _starbreaker_load_post not in bpy.app.handlers.load_post:
         bpy.app.handlers.load_post.append(_starbreaker_load_post)
+    for handler in list(bpy.app.handlers.save_pre):
+        if getattr(handler, "__name__", "") == _starbreaker_save_pre.__name__:
+            bpy.app.handlers.save_pre.remove(handler)
+    bpy.app.handlers.save_pre.append(_starbreaker_save_pre)
 
 
 def unregister() -> None:
     if _starbreaker_load_post in bpy.app.handlers.load_post:
         bpy.app.handlers.load_post.remove(_starbreaker_load_post)
+    if _starbreaker_save_pre in bpy.app.handlers.save_pre:
+        bpy.app.handlers.save_pre.remove(_starbreaker_save_pre)
     for cls in reversed(CLASSES):
         try:
             bpy.utils.unregister_class(cls)
