@@ -10,6 +10,7 @@ down, wings flat). ``--pose <animation>[:<mode>]`` applies a pose before the shi
 
 from __future__ import annotations
 
+import math
 import sys
 import types
 import unittest
@@ -22,7 +23,7 @@ SCRIPTS = Path(__file__).resolve().parents[1] / "scripts" / "shader_compare"
 def _import_build_ship_scene():
     """Import the script with stand-ins for the Blender-only modules it imports."""
     fakes = {name: types.ModuleType(name) for name in ("bpy", "mathutils", "build_hangar_rig")}
-    fakes["mathutils"].Matrix = fakes["mathutils"].Vector = object
+    fakes["mathutils"].Euler = fakes["mathutils"].Matrix = fakes["mathutils"].Vector = object
     fakes["build_hangar_rig"].RIG_COLLECTION = "rig"
     with mock.patch.dict(sys.modules, fakes), mock.patch.object(sys, "path", [str(SCRIPTS), *sys.path]):
         sys.modules.pop("build_ship_scene", None)
@@ -59,6 +60,28 @@ class ParseArgsTests(unittest.TestCase):
         # A palette override repaints the interior too; the compare must not offer it.
         with self.assertRaises(SystemExit):
             self._parse("--palette", "drak_clipper_apis")
+
+
+class AttitudeTests(unittest.TestCase):
+    """WOR-1385: a ship that lands pitched (the Hyun: DataCore ``landingRotationOffset``
+    x = 73.2) cannot stand right when the build can only turn it about Z."""
+
+    def _parse(self, *args: str) -> dict:
+        with mock.patch.object(sys, "argv", ["blender", "--", "rig.blend", "out.blend", *args]):
+            return build_ship_scene.parse_args()
+
+    def test_pitch_and_roll_default_to_level(self) -> None:
+        opts = self._parse()
+        self.assertEqual((opts["pitch-deg"], opts["roll-deg"]), ("0", "0"))
+
+    def test_pitch_and_roll_are_read(self) -> None:
+        opts = self._parse("--pitch-deg", "73.2", "--roll-deg", "-2", "--yaw-deg", "90")
+        self.assertEqual((opts["pitch-deg"], opts["roll-deg"], opts["yaw-deg"]), ("73.2", "-2", "90"))
+
+    def test_attitude_is_the_engine_ang3_order_with_the_yaw_as_its_z(self) -> None:
+        # Ang3 is R = Rz Ry Rx (Blender Euler XYZ); a yaw about world +Z after it adds to z.
+        self.assertEqual(build_ship_scene.attitude_euler(73.2, 0.0, 90.0),
+                         (math.radians(73.2), 0.0, math.radians(90.0)))
 
 
 class FakeAnimationTools:

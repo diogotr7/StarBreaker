@@ -31,8 +31,8 @@ snap Blender, set `TMPDIR` to a folder under your home.
    ```bash
    blender -b --factory-startup "<root>/Packages/<ship>_LOD0_TEX0/scene.blend" \
      --python blender_addon/scripts/shader_compare/build_ship_scene.py -- \
-     newbab_rig.blend <ship>_compare.blend [--yaw-deg 0] [--paint <palette id>] \
-     [--pose <animation>[:snap_first|snap_last]]
+     newbab_rig.blend <ship>_compare.blend [--yaw-deg 0] [--pitch-deg 0] [--roll-deg 0] \
+     [--paint <palette id>] [--pose <animation>[:snap_first|snap_last]]
    ```
 
    `--paint` applies one of the package's paints (`paints.json`) after the authored
@@ -45,14 +45,19 @@ snap Blender, set `TMPDIR` to a folder under your home.
    shots need `--pose landing_gear_deploy` (gear down, wings up; the ship stands 0.37 m
    higher than in bind); flight shots, `--pose landing_gear_retract`. The report and
    `sc_ship_placement` record the pose.
-   `--yaw-deg` turns the ship about +Z; then its lowest vertex stands on the floor
-   (z = 0). The saved `.blend` is the one space of the compare: the cameras are
-   in its world space.
+   `--pitch-deg` / `--roll-deg` give the ship its landed attitude (Euler XYZ in the
+   ship's frame), `--yaw-deg` turns it about +Z; then its lowest vertex stands on the
+   floor (z = 0). The landed attitude is game data, `landingRotationOffset` x / y of the
+   vehicle's `VehicleComponentParams` (MCP `datacore_query <ship>
+   Components[VehicleComponentParams].landingRotationOffset`). Most ships land at 0; the
+   GAMA Hyun lands at x = 73.2 and stands on both ends of its hull (WOR-1385). The export
+   does not carry it yet, so give it here. The saved `.blend` is the one space of the
+   compare: the cameras are in its world space.
 
 3. **Cameras**: run the camera solve (WOR-1321, `scripts/shader_compare/blender_solve.py`)
    on `<ship>_compare.blend`, one screenshot at a time. It writes one camera file per
    shot (format: `camera_spec.py`). Name each file after the shot (`1.json`, ...).
-   If you rebuild the scene, use the same `--yaw-deg`, or solve again
+   If you rebuild the scene, use the same `--pitch-deg`/`--roll-deg`/`--yaw-deg`, or solve again
    (the scene keeps it in `sc_ship_placement`).
 
 4. **Render** (each shot: linear `<name>.exr`, `<name>.png` with the game's tone

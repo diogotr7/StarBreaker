@@ -2,20 +2,25 @@
 
     blender -b --factory-startup <ship package>/scene.blend \
         --python blender_addon/scripts/shader_compare/build_ship_scene.py -- \
-        <rig.blend> <out.blend> [--yaw-deg 0] [--paint <palette id>]
-        [--pose <animation>[:snap_first|snap_last]]
+        <rig.blend> <out.blend> [--yaw-deg 0] [--pitch-deg 0] [--roll-deg 0]
+        [--paint <palette id>] [--pose <animation>[:snap_first|snap_last]]
 
 Steps: build the ship's materials with the add-on (Refresh Materials, the way a user
 opens a package: every object keeps its authored palette), apply ``--paint`` the way the
 add-on's paint switch does (the exterior only, with the paint's own material sidecar from
 ``paints.json``; WOR-1337), apply ``--pose`` (one animation's first or last frame, by
-default the last, with the add-on's animation tools; WOR-1369), append the rig of ``build_hangar_rig.py``, turn the ship by
-``--yaw-deg`` about +Z, stand its lowest vertex on the floor (z = 0), and save. The world
-gives no light: all light comes from the hangar's lights.
+default the last, with the add-on's animation tools; WOR-1369), append the rig of ``build_hangar_rig.py``, give
+the ship its landed attitude (``--pitch-deg``/``--roll-deg``, Euler XYZ in the ship's
+frame) and turn it by ``--yaw-deg`` about +Z, stand its lowest vertex on the floor
+(z = 0), and save. The world gives no light: all light comes from the hangar's lights.
+
+The landed attitude is game data: ``landingRotationOffset`` x (pitch) and y (roll) of the
+vehicle's ``VehicleComponentParams`` (the Hyun lands on its gear at x = 73.2; most ships
+at 0; WOR-1385). The export does not carry it yet, so it is given here.
 
 The saved .blend is the one space of the compare: run the camera solve on it, and give
 the solved camera files to ``render_shots.py``. The placement is kept on the scene
-(``sc_ship_placement``), so a later rebuild can use the same yaw and pose.
+(``sc_ship_placement``), so a later rebuild can use the same attitude and pose.
 
 Without ``--pose`` the ship keeps the bind pose of its skeleton, which can mix states
 that the game never shows together (the Clipper: gear down, wings flat). A shot of the
@@ -31,7 +36,7 @@ from pathlib import Path
 
 import bpy
 import numpy as np
-from mathutils import Matrix, Vector
+from mathutils import Euler, Matrix, Vector
 
 HERE = Path(__file__).resolve().parent
 ADDON_PARENT = HERE.parents[1]
@@ -46,7 +51,8 @@ def parse_args() -> dict:
     argv = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else []
     if len(argv) < 2:
         raise SystemExit(__doc__)
-    opts = {"rig": Path(argv[0]), "output": Path(argv[1]), "yaw-deg": "0", "paint": None, "pose": None}
+    opts = {"rig": Path(argv[0]), "output": Path(argv[1]), "yaw-deg": "0", "pitch-deg": "0",
+            "roll-deg": "0", "paint": None, "pose": None}
     rest = iter(argv[2:])
     for flag in rest:
         if flag.startswith("--") and flag[2:] in opts:
@@ -145,15 +151,25 @@ def lowest_z(objects: list[bpy.types.Object], depsgraph) -> float:
     return low
 
 
-def place_ship(root: bpy.types.Object, yaw_deg: float) -> dict:
-    """Turn the ship about +Z and stand its lowest vertex on z = 0."""
-    root.matrix_world = Matrix.Rotation(math.radians(yaw_deg), 4, "Z") @ root.matrix_world
+def attitude_euler(pitch_deg: float, roll_deg: float, yaw_deg: float) -> tuple[float, float, float]:
+    """The ship's attitude as Euler XYZ radians.
+
+    ``pitch``/``roll`` are the engine's landed attitude, ``landingRotationOffset`` x/y of
+    the vehicle's ``VehicleComponentParams`` (an Ang3: R = Rz Ry Rx, which is Blender's
+    Euler XYZ). A yaw about world +Z after it only adds to the z angle."""
+    return math.radians(pitch_deg), math.radians(roll_deg), math.radians(yaw_deg)
+
+
+def place_ship(root: bpy.types.Object, pitch_deg: float, roll_deg: float, yaw_deg: float) -> dict:
+    """Give the ship its attitude and stand its lowest vertex on z = 0."""
+    turn = Euler(attitude_euler(pitch_deg, roll_deg, yaw_deg), "XYZ").to_matrix().to_4x4()
+    root.matrix_world = turn @ root.matrix_world
     bpy.context.view_layer.update()
     low = lowest_z(subtree(root), bpy.context.evaluated_depsgraph_get())
     if low == math.inf:
         raise SystemExit("the ship has no rendered mesh")
     root.matrix_world = Matrix.Translation((0.0, 0.0, -low)) @ root.matrix_world
-    return {"ship_yaw_deg": yaw_deg, "lifted_m": -low}
+    return {"ship_pitch_deg": pitch_deg, "ship_roll_deg": roll_deg, "ship_yaw_deg": yaw_deg, "lifted_m": -low}
 
 
 def no_world_light(scene: bpy.types.Scene) -> None:
@@ -173,7 +189,7 @@ def main() -> None:
 
         apply_pose(bpy.context, root.name, opts["pose"], animation_tools)
     append_rig(opts["rig"])
-    placed = place_ship(root, float(opts["yaw-deg"]))
+    placed = place_ship(root, float(opts["pitch-deg"]), float(opts["roll-deg"]), float(opts["yaw-deg"]))
     placed["pose"] = ":".join(opts["pose"]) if opts["pose"] else "bind"
     scene = bpy.context.scene
     scene[PLACEMENT_PROP] = json.dumps(placed)
