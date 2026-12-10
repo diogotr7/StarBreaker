@@ -78,7 +78,8 @@ pub struct FieldRule {
     /// Sources to multiply: `layer.<attribute>`, `material.<attribute>` or
     /// `param.<public parameter>`, with `.<index>` for one component. In a
     /// word of the material itself also `virtual.<virtual input>`: 1 if a
-    /// texture slot of the material names it.
+    /// texture slot of the material names it; and `mtl_flags.<hex mask>`: 1
+    /// if the material's `MtlFlags` has a bit of the mask.
     #[serde(default)]
     pub factors: Vec<String>,
     /// The value of a field that the game data does not give, in place of
@@ -707,7 +708,11 @@ impl Table {
         }
         for (word, fields) in table.layer_words.iter().chain(&table.material_words) {
             check_fields(word, fields.iter().map(|f| (f.shift, f.width)))?;
+            let layer_word = table.layer_words.contains_key(word);
             for f in fields {
+                if let Some(bad) = f.factors.iter().find(|n| layer_word && (n.starts_with("mtl_flags.") || n.starts_with("virtual."))) {
+                    return Err(format!("{word}: the factor {bad} of {} is for a word of the material itself, not of a layer", f.name));
+                }
                 if f.encode == Encode::Half && f.width != 16 {
                     return Err(format!("{word}: a half float field has 16 bits"));
                 }
@@ -720,6 +725,9 @@ impl Table {
                     }
                     None if f.factors.is_empty() => return Err(format!("{word}: the field {} has no factors", f.name)),
                     _ => {}
+                }
+                if let Some(bad) = f.factors.iter().find(|n| n.strip_prefix("mtl_flags.").is_some_and(|m| mtl_flags_mask(m).is_none())) {
+                    return Err(format!("{word}: the factor {bad} of {} is mtl_flags.0x<mask>, a mask that is not 0", f.name));
                 }
                 if f.if_missing.as_ref().is_some_and(|c| !c.assumed.starts_with("assumed") || !c.value.is_finite()) {
                     return Err(format!("{word}: the value of {} for a missing source has a note that starts with \"assumed\"", f.name));
@@ -896,6 +904,11 @@ fn forward_pass(pass: &ForwardPass, mut runtime_flags: Vec<String>, additive: bo
         _ => pass.blend,
     };
     Pass { entry: pass.entry.clone(), alpha_entry: pass.alpha_entry.clone(), vertex_entry: pass.vertex_entry.clone(), runtime_flags, blend: Some(blend), selector: pass.flag.clone() }
+}
+
+/// The mask of a `mtl_flags.0x<mask>` factor; `None` if it is not hex or 0.
+fn mtl_flags_mask(mask: &str) -> Option<u64> {
+    u64::from_str_radix(mask.strip_prefix("0x")?, 16).ok().filter(|m| *m != 0)
 }
 
 fn check_fields(word: &str, fields: impl Iterator<Item = (u32, u32)>) -> Result<(), String> {
@@ -1226,6 +1239,9 @@ pub struct MaterialValues {
     /// The virtual inputs that the texture slots of the material name, in
     /// lower case.
     pub virtual_inputs: BTreeSet<String>,
+    /// The material's authored `MtlFlags` bits (0 if it has none), for the
+    /// `mtl_flags.<mask>` factors of its own words.
+    pub mtl_flags: u64,
     /// Image name (as in the shader) to the width and height in texels of
     /// level 0 of the file that the material has for it. An image with no
     /// file has no entry: its size is not invented.
@@ -1409,6 +1425,12 @@ impl<'a> TableBinding<'a> {
             return match source(&self.material.attributes, attribute) {
                 Source::Missing => Source::Value(0.0),
                 value => value,
+            };
+        }
+        if let Some(mask) = name.strip_prefix("mtl_flags.") {
+            return match mtl_flags_mask(mask) {
+                Some(mask) => Source::Value((self.material.mtl_flags & mask != 0) as u32 as f32),
+                None => Source::Missing,
             };
         }
         let Some(virtual_input) = name.strip_prefix("virtual.") else { return Source::Missing };

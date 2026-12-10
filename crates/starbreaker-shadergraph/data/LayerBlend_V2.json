@@ -72,7 +72,7 @@
     ],
     "mtlGlow_glowFactor": [
       {"name": "Material Glow", "shift": 16, "width": 16, "encode": "half", "factors": ["material.Glow", "material.Glow"], "divide": 0.0025},
-      {"name": "Glow Factor", "shift": 0, "width": 16, "encode": "half", "constant": {"value": 0.0, "assumed": "assumed: 0. No attribute or public parameter of this family names it. The shader multiplies the glow of the object by it only when the flag Linked Glow is set, and that flag is 0."}}
+      {"name": "Glow Factor", "shift": 0, "width": 16, "encode": "half", "factors": ["material.$GlowFactor"]}
     ],
     "pomBias_pomSelfShadow": [
       {"name": "Height Bias", "shift": 16, "width": 16, "encode": "half", "factors": ["param.PomHeightBias"]},
@@ -80,7 +80,7 @@
     ],
     "pomDispl_miscFlags": [
       {"name": "Displacement", "shift": 16, "width": 16, "encode": "half", "factors": ["param.PomDisplacement"]},
-      {"name": "Linked Glow", "shift": 0, "width": 1, "encode": "nonzero", "constant": {"value": 0.0, "assumed": "assumed: 0. No attribute or public parameter of this family names a link between the glow of the material and the glow of the object. With 0 the glow of the object adds no light (CalculateEmissive in the shader LayerBlend_V2 gets 0 for it). The hand-made shader of this family has no glow of the object either: blender_addon/starbreaker_addon/runtime/importer/layer_blend_color.py."}},
+      {"name": "Linked Glow", "shift": 0, "width": 1, "encode": "nonzero", "factors": ["mtl_flags.0x8000"]},
       {"name": "Rotate Layers", "shift": 1, "width": 1, "encode": "nonzero", "factors": ["param.RotateLayerUVs"]},
       {"name": "Tint Palette Decal", "shift": 2, "width": 1, "encode": "nonzero", "factors": ["virtual.$TintPaletteDecal"]},
       {"name": "Emissive Map", "shift": 3, "width": 1, "encode": "nonzero", "factors": ["param.EmissiveMode"]}
@@ -91,7 +91,7 @@
     ],
     "iridStrength_miscFlags": [
       {"name": "Iridescence Strength", "shift": 16, "width": 16, "encode": "half", "factors": ["param.IridescenceStrength"], "if_missing": {"value": 0.0, "assumed": "assumed: 0 for a material with no iridescence parameters. Its shader (no generation flag IRIDESCENCE) does not read this half; the word is still read for its flags."}},
-      {"name": "Linked Glow", "shift": 0, "width": 1, "encode": "nonzero", "constant": {"value": 0.0, "assumed": "assumed: 0. No attribute or public parameter of this family names a link between the glow of the material and the glow of the object. With 0 the glow of the object adds no light (CalculateEmissive in the shader LayerBlend_V2 gets 0 for it). The hand-made shader of this family has no glow of the object either: blender_addon/starbreaker_addon/runtime/importer/layer_blend_color.py."}},
+      {"name": "Linked Glow", "shift": 0, "width": 1, "encode": "nonzero", "factors": ["mtl_flags.0x8000"]},
       {"name": "Rotate Layers", "shift": 1, "width": 1, "encode": "nonzero", "factors": ["param.RotateLayerUVs"]},
       {"name": "Tint Palette Decal", "shift": 2, "width": 1, "encode": "nonzero", "factors": ["virtual.$TintPaletteDecal"]},
       {"name": "Emissive Map", "shift": 3, "width": 1, "encode": "nonzero", "factors": ["param.EmissiveMode"]}
@@ -188,14 +188,14 @@
     "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.glowRG": {
       "word": 0,
       "fields": [
-        {"name": "Instance Glow", "component": 0, "shift": 16, "width": 16},
-        {"name": "Instance Glow", "component": 1, "shift": 0, "width": 16}
+        {"name": "Instance Glow", "component": 0, "shift": 16, "width": 16, "fold": false},
+        {"name": "Instance Glow", "component": 1, "shift": 0, "width": 16, "fold": false}
       ]
     },
     "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.glowB_dissolveBiasScale_skinningExtraWeights_projEffects_unused": {
       "word": 32768,
       "fields": [
-        {"name": "Instance Glow Blue", "shift": 16, "width": 16},
+        {"name": "Instance Glow", "component": 2, "shift": 16, "width": 16, "fold": false},
         {"name": "Instance Dissolve Scale", "shift": 15, "width": 1},
         {"name": "Instance Dissolve Bias", "shift": 8, "width": 7}
       ]

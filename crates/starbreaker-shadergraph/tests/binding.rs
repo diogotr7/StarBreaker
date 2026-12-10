@@ -1739,3 +1739,58 @@ fn the_shield_tables_name_the_scene_behind_as_a_run_time_texture() {
         assert_eq!((pass.entry.as_str(), pass.blend), ("ShieldPS", Some(blend)), "{family}");
     }
 }
+
+/// LayerBlend_V2 adds the instance glow only when the material word has
+/// `MISC_FLAG_LINKED_GLOW` (bit 0 of `pomDispl_miscFlags`), times its own
+/// glow factor (the low half of `mtlGlow_glowFactor`), not
+/// `GetPerInstanceGlowFactor()` (WOR-1397). The flag is the material's
+/// MtlFlags bit 0x8000 (a `mtl_flags.` factor), the factor the engine's
+/// per-instance glow factor `$GlowFactor` (WOR-1463/1466), and the instance
+/// glow is the same live vector input as in WOR-1381.
+#[test]
+fn layer_blend_links_the_instance_glow_by_the_mtl_flags() {
+    let all = tables().unwrap();
+    let table = all.iter().find(|t| t.family == "LayerBlend_V2").unwrap();
+    let block = "CustomMaterialData.g_layerBlendData[*].";
+    let misc = format!("{block}pomDispl_miscFlags");
+    let glow = format!("{block}mtlGlow_glowFactor");
+    let mut m = MaterialValues::default();
+    m.params.insert("PomDisplacement".to_owned(), vec![0.0]);
+    m.params.insert("RotateLayerUVs".to_owned(), vec![0.0]);
+    m.params.insert("EmissiveMode".to_owned(), vec![0.0]);
+    let word = |m: &MaterialValues, leaf: &str| TableBinding::new(table, m).value(Kind::I, leaf);
+    assert_eq!(word(&m, &misc), Some(0), "no MtlFlags: not linked");
+    m.mtl_flags = 0x0300_00A0;
+    assert_eq!(word(&m, &misc), Some(0), "an unlinked material");
+    m.mtl_flags = 0x0300_80A0;
+    assert_eq!(word(&m, &misc), Some(1), "a linked material");
+    // Material Glow 0 in the high half; the low half is half($GlowFactor).
+    m.attributes.insert("$GlowFactor".to_owned(), vec![1.0]);
+    assert_eq!(word(&m, &glow), Some(0x3C00), "linked: factor 1");
+    m.attributes.insert("$GlowFactor".to_owned(), vec![2.0]);
+    assert_eq!(word(&m, &glow), Some(0x4000), "linked with a TexSlot1 texture: factor 2");
+    let binding = TableBinding::new(table, &m);
+    let rg = "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.glowRG";
+    let b = "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.glowB_dissolveBiasScale_skinningExtraWeights_projEffects_unused";
+    for (leaf, field, component) in [(rg, (16, 16), 0), (rg, (0, 16), 1), (b, (16, 16), 2)] {
+        let live = binding.live(leaf, Some(field), Unpack::Half).unwrap();
+        assert_eq!((live.name.as_str(), live.component, live.foldable), ("Instance Glow", Some(component), false), "{leaf}");
+    }
+}
+
+/// A `mtl_flags.<mask>` factor needs a mask: a table with a bad one is refused.
+#[test]
+fn a_mtl_flags_factor_has_a_mask() {
+    let bad = include_str!("../data/LayerBlend_V2.json").replace("mtl_flags.0x8000", "mtl_flags.linked");
+    assert!(Table::parse(&bad).unwrap_err().contains("mtl_flags"));
+}
+
+/// `mtl_flags.` and `virtual.` factors read the material itself: a layer word
+/// with one is refused when the table loads, not left to resolve to nothing.
+#[test]
+fn a_layer_word_has_no_material_only_factor() {
+    for factor in ["mtl_flags.0x8000", "virtual.$TintPaletteDecal"] {
+        let bad = include_str!("../data/LayerBlend_V2.json").replacen("\"layer.HeightScale\"", &format!("\"{factor}\""), 1);
+        assert!(Table::parse(&bad).unwrap_err().contains("not of a layer"), "{factor}");
+    }
+}

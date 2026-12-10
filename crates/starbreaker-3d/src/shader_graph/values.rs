@@ -5,8 +5,9 @@
 //! parameters (the material's value, else the default of the shader,
 //! [`ParamDefaults`]), and for each layer the sources `layer.<attribute>`,
 //! `material.<attribute>` and `param.<public parameter>`; the tiling of each
-//! texture slot and the static texture coordinate matrices of individual slots,
-//! and the engine-derived per-instance glow factor `$GlowFactor`. A value that no
+//! texture slot and the static texture coordinate matrices of individual slots;
+//! the engine-derived per-instance glow factor `$GlowFactor`; and the authored
+//! `MtlFlags` bits (`MaterialValues::mtl_flags`). A value that no
 //! file and no shader default has is left out. Malformed authored attributes,
 //! parameters and tiling keep empty vectors so they cannot use absent defaults.
 //! Nothing is invented: the variant is then not translated, and the report names the input;
@@ -161,7 +162,8 @@ pub(crate) fn material_values_with_flags(
     }
     let virtual_inputs =
         sub.texture_slots.iter().filter(|slot| slot.is_virtual).map(|slot| slot.path.to_ascii_lowercase()).collect();
-    MaterialValues { params, layers, attributes, has_palette, virtual_inputs, unavailable, moving, ..MaterialValues::default() }
+    let mtl_flags = sub.material_flags();
+    MaterialValues { params, layers, attributes, has_palette, virtual_inputs, mtl_flags, unavailable, moving, ..MaterialValues::default() }
 }
 
 /// Why the layer `layer` of `sub` gives no value: missing data (a file that

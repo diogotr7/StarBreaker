@@ -1332,6 +1332,26 @@ has no other writer. `source.translator_version` is `tidy-23` (WOR-1239: a texel
   `HardSurface` and `Organic` have no such rule: the hand-made shader gives
   no value for a missing layer, and the decision is with the owner
   ([WOR-924](/WOR/issues/WOR-924)).
+- **Linked glow (WOR-1397).** `LayerBlend_V2` adds the instance glow
+  (`Instance Glow`, the live vector input of WOR-1381) only when bit 0
+  (`MISC_FLAG_LINKED_GLOW`) of `pomDispl_miscFlags` / `iridStrength_miscFlags`
+  is set, and multiplies it by the low half of `mtlGlow_glowFactor`, not by
+  `GetPerInstanceGlowFactor()`. A field factor `mtl_flags.0x<mask>` is 1 when
+  the material's authored `MtlFlags` has a bit of the mask; the flag is
+  `mtl_flags.0x8000`. That bit is the game editor's
+  `MATERIAL_PROPERTY_LINKED_GLOW` (WOR-1471; every `*_Linked` /
+  `*_Unlinked` submaterial pair differs only by it), and the engine's CPU
+  tests the same bit in `SRenderShaderResources::MT_UpdateConstants`
+  (WOR-1466). The glow factor is the material value `$GlowFactor`
+  (`material.$GlowFactor`): the engine's LayerBlend_V2 packer stores there the
+  value that `GetPerInstanceGlowFactor()` reads in the other families (WOR-1466;
+  `docs/engine-light-ambient-exposure-rule.md`): 0 without the flag, 1 with
+  it, 2 with it and a `TexSlot1` texture. A `mtl_flags.` or `virtual.`
+  factor is for a word of the material itself; a layer word with one is
+  refused when the table loads. The
+  flag is a constant of the graph, so a linked and an unlinked material have
+  different variants; `Instance Glow` is a name that is already valid, so the
+  version stays.
 - **Members with two values.** A member of the `LayerBlend_V2` material
   block with two names holds two values, for example
   `pomBias_pomDispl` (5.0.0) and `pomDispl_miscFlags` (4.10). The first
