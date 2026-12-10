@@ -26,7 +26,7 @@ from ...manifest import SubmaterialRecord
 
 MISSING_DATA_FIELD = "missing_data"
 MISSING_DATA_GROUP = "SB_MissingData"
-MISSING_DATA_SIGNATURE = "missing_data_v1"
+MISSING_DATA_SIGNATURE = "missing_data_v2"
 # The cause of a material outside EXCLUDED_FAMILIES whose translation failed.
 MISSING_DATA_REFUSED = "refused"
 # The families the owner excluded from the retirement (WOR-1042 plan, revisions 6-7):
@@ -105,11 +105,20 @@ def _ensure_missing_data_group() -> Any:
         tree = bpy.data.node_groups.new(MISSING_DATA_GROUP, "ShaderNodeTree")
         tree.interface.new_socket(name="Shader", in_out="OUTPUT", socket_type="NodeSocketShader")
     tree.nodes.clear()
+    # Only a camera ray sees the colour. Any other ray gets no closure (black,
+    # opaque): an emission seen by diffuse rays lights the scene in Cycles, and a
+    # missing screen turned a whole interior magenta (WOR-1415).
+    light_path = tree.nodes.new("ShaderNodeLightPath")
+    light_path.location = (-250, 150)
     emission = tree.nodes.new("ShaderNodeEmission")
     emission.inputs["Color"].default_value = MISSING_DATA_COLOR
     emission.inputs["Strength"].default_value = MISSING_DATA_STRENGTH
+    mix = tree.nodes.new("ShaderNodeMixShader")
+    mix.location = (0, 0)
+    tree.links.new(light_path.outputs["Is Camera Ray"], mix.inputs[0])
+    tree.links.new(emission.outputs[0], mix.inputs[2])
     output = tree.nodes.new("NodeGroupOutput")
     output.location = (250, 0)
-    tree.links.new(emission.outputs[0], output.inputs[0])
+    tree.links.new(mix.outputs[0], output.inputs[0])
     tree["starbreaker_runtime_built_signature"] = MISSING_DATA_SIGNATURE
     return tree

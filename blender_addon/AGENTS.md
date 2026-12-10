@@ -445,6 +445,8 @@ Records); engine research is in `../docs/star-citizen-lighting-research.md`.
 - An inactive decal (`activation_state`, base colour only at run time: a render target,
   the palette's decal texture) that does not translate is NoDraw, not `SB_MissingData`
   (`missing_data.hidden_when_untranslated`, WOR-1395).
+- `SB_MissingData` emits only for camera rays (Light Path `Is Camera Ray`); other rays get no
+  closure, so the marker lights nothing (WOR-1415). Probe: `tests/test_missing_data_blender.py`.
 - **Shimmerscale paint** green channel is documented as engine-authored
   teal. Primary channel handling uses palette tint as the dominant colour.
 - **Interior palette** routes through the exterior palette for
