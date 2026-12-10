@@ -541,7 +541,15 @@ draws it is applied (WOR-1332).
 Each `*.materials.json` sidecar preserves:
 
 - source material path and geometry path
-- per-submaterial name, raw shader string, shader family classification if known, and activation state
+- per-submaterial name, raw shader string (`shader`), shader family
+  (`shader_family`), and activation state. `shader_family` is the exporter's
+  canonical name for a family it classifies (`HologramCIG` for a `.mtl`
+  `Hologramcig`, `GlassPBR` for `ScopePBR`, `NoDraw`); for any other shader it
+  is the `.mtl` shader name as written (`Ping`, `Particleimposter`, `Sky`), and
+  `""` when the `.mtl` names no shader. It is never the placeholder `Unknown`
+  (WOR-1420): the add-on reads it to tell an excluded family from a refused one.
+  The same rule applies to `shader_family` in resolved layer records and in the
+  GLB `extras`.
 - decoded feature flags from `StringGenMask`
 - direct texture-slot inventory with semantic roles, virtual-input flags, source paths, and exported texture paths
 - screen-family `screen_effects` metadata; `apply_crt = true` is emitted when

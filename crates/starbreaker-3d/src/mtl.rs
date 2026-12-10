@@ -359,7 +359,7 @@ impl SubMaterial {
         ResolvedLayerMaterial {
             name: self.name.clone(),
             shader: self.shader.clone(),
-            shader_family: self.shader_family().as_str().to_string(),
+            shader_family: self.shader_family_name(),
             authored_attributes: self.authored_attributes.clone(),
             public_params: self.public_params.clone(),
             authored_child_blocks: self.authored_child_blocks.clone(),
@@ -460,6 +460,16 @@ impl SubMaterial {
             "nodraw" => ShaderFamily::NoDraw,
             _ if self.is_nodraw => ShaderFamily::NoDraw,
             _ => ShaderFamily::Unknown,
+        }
+    }
+
+    /// The family name the export writes: the enum's name, or for a shader
+    /// with no enum entry (`Ping`, `Sky`, `Particles`) its `.mtl` shader name,
+    /// so the family survives into the sidecar (WOR-1420).
+    pub fn shader_family_name(&self) -> String {
+        match self.shader_family() {
+            ShaderFamily::Unknown => self.shader.clone(),
+            family => family.as_str().to_string(),
         }
     }
 
@@ -1351,6 +1361,18 @@ mod tests {
             dummy_submaterial("SomethingElse", "").shader_family(),
             ShaderFamily::Unknown
         );
+    }
+
+    #[test]
+    fn shader_family_name_keeps_the_mtl_name_of_a_shader_outside_the_enum() {
+        // WOR-1420: the sidecar's `shader_family` must name a shader with no
+        // enum entry (`Ping`) as its .mtl does, not `Unknown`, so the add-on
+        // can tell an excluded family from a refused one.
+        assert_eq!(dummy_submaterial("Ping", "").shader_family_name(), "Ping");
+        assert_eq!(dummy_submaterial("Particleimposter", "").shader_family_name(), "Particleimposter");
+        assert_eq!(dummy_submaterial("hologramcig", "").shader_family_name(), "HologramCIG");
+        assert_eq!(dummy_submaterial("ScopePBR", "").shader_family_name(), "GlassPBR");
+        assert_eq!(dummy_submaterial("Ping", "").resolved_layer_material().shader_family, "Ping");
     }
 
     #[test]

@@ -3062,7 +3062,7 @@ fn build_material(
             };
             semantic.insert(
                 "shader_family".into(),
-                serde_json::json!(m.shader_family().as_str()),
+                serde_json::json!(m.shader_family_name()),
             );
             semantic.insert("is_hidden".into(), serde_json::json!(m.should_hide()));
             semantic.insert("is_decal".into(), serde_json::json!(m.is_decal()));

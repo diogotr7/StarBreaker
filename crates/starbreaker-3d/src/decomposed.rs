@@ -3272,7 +3272,7 @@ fn build_submaterial_json(
         "submaterial_name": material.name,
         "blender_material_name": blender_material_name,
         "shader": material.shader,
-        "shader_family": material.shader_family().as_str(),
+        "shader_family": material.shader_family_name(),
         "authored_attributes": authored_attributes_json(&material.authored_attributes),
         "authored_public_params": raw_public_params_json(&material.public_params),
         "authored_child_blocks": authored_blocks_json(&material.authored_child_blocks),
