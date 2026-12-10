@@ -97,6 +97,8 @@ prefer a one-liner or a compact code block over prose.
 
 - A package `scene.blend` links its meshes by `//../../Data/...` paths. Save a copy elsewhere with
   `save_as_mainfile(relative_remap=True)`, or the copy opens with no ship meshes (WOR-1320).
+- Translated graphs read the mesh colour attribute `Color` (RGB and alpha): a new mesh given a
+  translated material without it renders near black (WOR-1348). Copy it from the source mesh.
 - Pillow cannot open Blender 5.3's PNG (its `cICP` chunk); read the EXR or open the PNG in Blender.
 
 - LIVE smoke targets must match shader family and material identity as well as name.

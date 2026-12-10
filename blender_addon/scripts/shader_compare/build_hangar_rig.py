@@ -153,8 +153,29 @@ def build_materials(package_ops, root, hits: list[Hit]) -> dict[tuple[str, int],
     return out
 
 
-def plane(name: str, corners: list[Vector], material, uv_scale: float, collection) -> bpy.types.Object:
-    """A quad through four corners (counter-clockwise seen from the front), UVs in metres * scale."""
+def face_colours(hit: Hit) -> dict[str, tuple[float, ...]]:
+    """Each colour attribute of the hit mesh, averaged over the hit face.
+
+    The translated graphs read the mesh's vertex colour (RGB and alpha feed the
+    layer blend); a plane without it reads black and the material has no albedo.
+    """
+    mesh = hit.obj.data
+    poly = mesh.polygons[hit.polygon]
+    out = {}
+    for attr in mesh.color_attributes:
+        if attr.domain == "CORNER":
+            values = [attr.data[i].color for i in poly.loop_indices]
+        elif attr.domain == "POINT":
+            values = [attr.data[mesh.loops[i].vertex_index].color for i in poly.loop_indices]
+        else:
+            raise SystemExit(f"{hit.obj.name}: colour attribute {attr.name} on domain {attr.domain}")
+        out[attr.name] = tuple(sum(v[c] for v in values) / len(values) for c in range(4))
+    return out
+
+
+def plane(name: str, corners: list[Vector], material, uv_scale: float, colours: dict, collection) -> bpy.types.Object:
+    """A quad through four corners (counter-clockwise seen from the front), UVs in metres * scale,
+    one flat value per colour attribute."""
     mesh = bpy.data.meshes.new(name)
     mesh.from_pydata([tuple(c) for c in corners], [], [(0, 1, 2, 3)])
     uv = mesh.uv_layers.new(name="UVMap")
@@ -163,6 +184,10 @@ def plane(name: str, corners: list[Vector], material, uv_scale: float, collectio
     for loop in mesh.loops:
         offset = corners[loop.vertex_index] - corners[0]
         uv.data[loop.index].uv = (offset.dot(u_axis) * uv_scale, offset.dot(v_axis) * uv_scale)
+    for attr_name, colour in colours.items():
+        attr = mesh.color_attributes.new(attr_name, "FLOAT_COLOR", "CORNER")
+        for item in attr.data:
+            item.color = colour
     mesh.materials.append(material)
     obj = bpy.data.objects.new(name, mesh)
     collection.objects.link(obj)
@@ -199,11 +224,13 @@ def build_rig(opts: dict) -> dict:
               "floor_votes": found["floor_votes"], "surfaces": {}}
     for name, hit in surfaces.items():
         scale = uv_per_metre(hit)
-        plane(f"SC {name}", corners[name], materials[hit.key], scale, rig)
+        colours = face_colours(hit)
+        plane(f"SC {name}", corners[name], materials[hit.key], scale, colours, rig)
         report["surfaces"][name] = {
             "source_object": hit.obj.name, "material": materials[hit.key].name,
             "material_source": materials[hit.key].get("starbreaker_material_source"),
             "uv_per_metre": scale, "hit": list(shift @ hit.location),
+            "colours": {k: list(v) for k, v in colours.items()},
         }
 
     lights = [o for o in bpy.data.objects if o.type == "LIGHT"]
