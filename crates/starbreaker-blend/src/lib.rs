@@ -20,9 +20,11 @@ pub mod custom_normals;
 pub mod reader;
 pub mod shape_keys;
 mod idprop;
+mod light_tree;
 mod ui_prefix;
 
 pub use idprop::{allocate_idprop_blocks, write_idprop_blocks, IdPropBlocks};
+pub use light_tree::{write_light_node_tree, LightGobo, LightWindow};
 pub use ui_prefix::{startup_ui_prefix_bytes, STARTUP_UI_SCREEN_PTR};
 
 pub const DNA1_BYTES: &[u8] = include_bytes!("dna1_blender501.bin");
@@ -1808,127 +1810,12 @@ pub fn write_light_gobo_node_tree(
     write_image_block: bool,
     ptrs: &mut PtrAlloc,
 ) {
-    // Node pointers: Image Texture → Emission → Light Output
-    let image_tile_ptr = ptrs.alloc();
-    let image_tex_ptr = ptrs.alloc();
-    let emission_ptr = ptrs.alloc();
-    let output_ptr = ptrs.alloc();
+    let gobo = LightGobo { image_ptr, image_name, image_filepath, write_image_block };
+    write_light_node_tree(out, lamp_ptr, node_tree_ptr, Some(&gobo), None, ptrs);
+}
 
-    // Image Texture sockets
-    let image_vector_in_ptr = ptrs.alloc();
-    let image_color_out_ptr = ptrs.alloc();
-    let image_alpha_out_ptr = ptrs.alloc();
-
-    // Emission sockets
-    let emission_color_in_ptr = ptrs.alloc();
-    let emission_strength_in_ptr = ptrs.alloc();
-    let emission_out_ptr = ptrs.alloc();
-
-    // Output socket
-    let output_surface_in_ptr = ptrs.alloc();
-
-    // Default values
-    let emission_color_def_ptr = ptrs.alloc();
-    let emission_strength_def_ptr = ptrs.alloc();
-    let image_vector_def_ptr = ptrs.alloc();
-
-    // Image Texture storage
-    let image_storage_ptr = ptrs.alloc();
-
-    // Links: ImageTex.Color → Emission.Color, Emission → LightOutput
-    let link_image_emission_ptr = ptrs.alloc();
-    let link_emission_output_ptr = ptrs.alloc();
-
-    {
-        let mut d = vec![0u8; BNODE_TREE_SIZE];
-        write_id_name(&mut d, "NT", "Shader Nodetree");
-        write_i16(&mut d, 298, 0x0400); // ID_FLAG_EMBEDDED_DATA
-        write_ptr(&mut d, 416, lamp_ptr); // owner_id
-        write_cstr_fixed(&mut d, 432, 64, "ShaderNodeTree");
-        write_ptr(&mut d, 520, image_tex_ptr);          // nodes.first
-        write_ptr(&mut d, 528, output_ptr);             // nodes.last
-        write_ptr(&mut d, 536, link_image_emission_ptr); // links.first
-        write_ptr(&mut d, 544, link_emission_output_ptr); // links.last
-        write_i32(&mut d, 552, 0); // NTREE_SHADER
-        write_block(out, b"DATA", SDNA_IDX_BNODE_TREE, node_tree_ptr, 1, &d);
-    }
-
-    // Image Texture node (SH_NODE_TEX_IMAGE = 143): 1 input (Vector), 2 outputs (Color, Alpha)
-    write_shader_node(
-        out,
-        image_tex_ptr,
-        0,             // prev (first node)
-        emission_ptr,  // next
-        image_vector_in_ptr,
-        image_vector_in_ptr,
-        image_color_out_ptr,
-        image_alpha_out_ptr,
-        "Image Texture",
-        "ShaderNodeTexImage",
-        143,
-        0x0001_0002,
-        image_ptr,
-        image_storage_ptr,
-        -300.0,
-        0.0,
-    );
-    // Emission node (SH_NODE_EMISSION = 140)
-    write_shader_node(
-        out,
-        emission_ptr,
-        image_tex_ptr,
-        output_ptr,
-        emission_color_in_ptr,
-        emission_strength_in_ptr,
-        emission_out_ptr,
-        emission_out_ptr,
-        "Emission",
-        "ShaderNodeEmission",
-        140,
-        0x0001_0002,
-        0,
-        0,
-        -100.0,
-        0.0,
-    );
-    // Light Output node (SH_NODE_OUTPUT_LIGHT = 126, NODE_DO_OUTPUT = 0x40)
-    write_shader_node(
-        out,
-        output_ptr,
-        emission_ptr,
-        0,
-        output_surface_in_ptr,
-        output_surface_in_ptr,
-        0,
-        0,
-        "Light Output",
-        "ShaderNodeOutputLight",
-        126,
-        0x0001_0042,
-        0,
-        0,
-        100.0,
-        0.0,
-    );
-
-    // Image Texture sockets (Vector input is unlinked, matches reference)
-    write_vector_socket(out, image_vector_in_ptr, 0, 0, "Vector", 4095, 1, image_vector_def_ptr, 0);
-    write_color_socket(out, image_color_out_ptr, image_alpha_out_ptr, 0, "Color", 4095, 2, 0, link_image_emission_ptr);
-    write_float_socket(out, image_alpha_out_ptr, 0, image_color_out_ptr, "Alpha", 4095, 2, 0, 0);
-
-    // Emission sockets
-    write_color_socket(out, emission_color_in_ptr, emission_strength_in_ptr, 0, "Color", 1, 1, emission_color_def_ptr, link_image_emission_ptr);
-    write_float_socket(out, emission_strength_in_ptr, 0, emission_color_in_ptr, "Strength", 1, 1, emission_strength_def_ptr, 0);
-    write_shader_socket(out, emission_out_ptr, 0, 0, "Emission", 4095, 2, 0, link_emission_output_ptr);
-
-    // Light Output socket
-    write_shader_socket(out, output_surface_in_ptr, 0, 0, "Surface", 1, 1, 0, link_emission_output_ptr);
-
-    // Default values
-    write_color_default(out, emission_color_def_ptr, [1.0, 1.0, 1.0, 1.0]);
-    write_float_default(out, emission_strength_def_ptr, 1.0);
-    write_vector_default(out, image_vector_def_ptr, [0.0, 0.0, 0.0]);
-
+/// `NodeTexImage` storage of a gobo Image Texture node.
+fn gobo_image_storage() -> Vec<u8> {
     // Image Texture storage (1024 bytes).
     // NodeTexImage.iuser (ImageUser) starts at offset 960.
     // BKE_imageuser_default sets frames=100 (offset 972) and sfra=1 (offset 980).
@@ -1974,87 +1861,31 @@ pub fn write_light_gobo_node_tree(
     image_storage[972..976].copy_from_slice(&100u32.to_le_bytes());
     // iuser.sfra = 1 at offset 980
     image_storage[980..984].copy_from_slice(&1u32.to_le_bytes());
-    write_block(out, b"DATA", SDNA_IDX_NODE_TEX_IMAGE, image_storage_ptr, 1, &image_storage);
-
-    // Node links: ImageTex.Color → Emission.Color, Emission → LightOutput
-    write_node_link(out, link_image_emission_ptr, 0, link_emission_output_ptr, image_tex_ptr, emission_ptr, image_color_out_ptr, emission_color_in_ptr);
-    write_node_link(out, link_emission_output_ptr, link_image_emission_ptr, 0, emission_ptr, output_ptr, emission_out_ptr, output_surface_in_ptr);
-
-    if write_image_block {
-        // Image block — gobo projector textures are data/mask textures (Non-Color),
-        // and require an ImageTile (UDIM 1001) so Blender 5.x can load the file from disk.
-        write_block(
-            out,
-            b"IM\0\0",
-            SDNA_IDX_IMAGE,
-            image_ptr,
-            1,
-            &build_image_with_tile(image_name, image_filepath, image_tile_ptr, "Linear Rec.709"),
-        );
-        // ImageTile block — UDIM tile 1001 required for IMA_SRC_FILE images in Blender 5.x.
-        // Without this tile, Image.tiles ListBase is null and Blender cannot load the file,
-        // resulting in has_data=false and a magenta fallback colour on the gobo light.
-        write_block(out, b"DATA", SDNA_IDX_IMAGE_TILE, image_tile_ptr, 1, &build_image_tile());
-    }
+    image_storage
 }
 
-fn write_shader_node(
-    out: &mut Vec<u8>,
-    ptr: u64,
-    prev_ptr: u64,
-    next_ptr: u64,
-    inputs_first: u64,
-    inputs_last: u64,
-    outputs_first: u64,
-    outputs_last: u64,
-    name: &str,
-    idname: &str,
-    node_type: i16,
-    flags: u32,
-    id_ptr: u64,
-    storage_ptr: u64,
-    x: f32,
-    y: f32,
-) {
-    let mut d = vec![0u8; BNODE_SIZE];
-    write_ptr(&mut d, 0x000, next_ptr);
-    write_ptr(&mut d, 0x008, prev_ptr);
-    write_ptr(&mut d, 0x010, inputs_first);
-    write_ptr(&mut d, 0x018, inputs_last);
-    write_ptr(&mut d, 0x020, outputs_first);
-    write_ptr(&mut d, 0x028, outputs_last);
-    write_cstr_fixed(&mut d, 0x030, 64, name);
-    write_i32(&mut d, 0x074, flags as i32);
-    write_cstr_fixed(&mut d, 0x078, 64, idname);
-    write_i16(&mut d, 0x0c0, node_type);
-    write_ptr(&mut d, 0x0d8, id_ptr);
-    write_ptr(&mut d, 0x0e0, storage_ptr);
-    write_f32(&mut d, 0x100, x);
-    write_f32(&mut d, 0x104, y);
-    write_f32(&mut d, 0x108, 140.0);
-    write_f32(&mut d, 0x10c, 100.0);
-    write_block(out, b"DATA", SDNA_IDX_BNODE, ptr, 1, &d);
+/// Image datablock (with its UDIM tile 1001) of a gobo projector texture.
+fn write_gobo_image(out: &mut Vec<u8>, image_ptr: u64, image_name: &str, image_filepath: &str, image_tile_ptr: u64) {
+    // Image block — gobo projector textures are data/mask textures (Non-Color),
+    // and require an ImageTile (UDIM 1001) so Blender 5.x can load the file from disk.
+    write_block(
+        out,
+        b"IM\0\0",
+        SDNA_IDX_IMAGE,
+        image_ptr,
+        1,
+        &build_image_with_tile(image_name, image_filepath, image_tile_ptr, "Linear Rec.709"),
+    );
+    // ImageTile block — UDIM tile 1001 required for IMA_SRC_FILE images in Blender 5.x.
+    // Without this tile, Image.tiles ListBase is null and Blender cannot load the file,
+    // resulting in has_data=false and a magenta fallback colour on the gobo light.
+    write_block(out, b"DATA", SDNA_IDX_IMAGE_TILE, image_tile_ptr, 1, &build_image_tile());
 }
 
-fn write_vector_socket(out: &mut Vec<u8>, ptr: u64, next: u64, prev: u64, name: &str, limit: i16, in_out: i16, default_ptr: u64, link_ptr: u64) {
-    write_block(out, b"DATA", SDNA_IDX_BNODE_SOCKET, ptr, 1,
-        &build_bnode_socket(next, prev, name, name, 1, 0x0044, limit, in_out, "NodeSocketVector", default_ptr, link_ptr));
-}
 
-fn write_color_socket(out: &mut Vec<u8>, ptr: u64, next: u64, prev: u64, name: &str, limit: i16, in_out: i16, default_ptr: u64, link_ptr: u64) {
-    write_block(out, b"DATA", SDNA_IDX_BNODE_SOCKET, ptr, 1,
-        &build_bnode_socket(next, prev, name, name, 2, 0x0044, limit, in_out, "NodeSocketColor", default_ptr, link_ptr));
-}
 
-fn write_float_socket(out: &mut Vec<u8>, ptr: u64, next: u64, prev: u64, name: &str, limit: i16, in_out: i16, default_ptr: u64, link_ptr: u64) {
-    write_block(out, b"DATA", SDNA_IDX_BNODE_SOCKET, ptr, 1,
-        &build_bnode_socket(next, prev, name, name, 0, 0x0040, limit, in_out, "NodeSocketFloat", default_ptr, link_ptr));
-}
 
-fn write_shader_socket(out: &mut Vec<u8>, ptr: u64, next: u64, prev: u64, name: &str, limit: i16, in_out: i16, default_ptr: u64, link_ptr: u64) {
-    write_block(out, b"DATA", SDNA_IDX_BNODE_SOCKET, ptr, 1,
-        &build_bnode_socket(next, prev, name, name, 3, 0x0044, limit, in_out, "NodeSocketShader", default_ptr, link_ptr));
-}
+
 
 fn write_vector_default(out: &mut Vec<u8>, ptr: u64, value: [f32; 3]) {
     let mut d = vec![0u8; BNSV_VECTOR_SIZE];
@@ -2075,12 +1906,6 @@ fn write_color_default(out: &mut Vec<u8>, ptr: u64, value: [f32; 4]) {
     write_block(out, b"DATA", SDNA_IDX_BNSV_RGBA, ptr, 1, &d);
 }
 
-fn write_float_default(out: &mut Vec<u8>, ptr: u64, value: f32) {
-    let mut d = vec![0u8; BNSV_FLOAT_SIZE];
-    write_f32(&mut d, 4, value);
-    write_f32(&mut d, 12, 1_000_000.0);
-    write_block(out, b"DATA", SDNA_IDX_BNSV_FLOAT, ptr, 1, &d);
-}
 
 fn write_node_link(
     out: &mut Vec<u8>,

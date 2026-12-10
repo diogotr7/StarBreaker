@@ -1058,7 +1058,7 @@ class OrchestrationMixin:
         )
         light_intensity_candela_proxy = getattr(light, "intensity_candela_proxy", None)
         semantic_light_kind = str(getattr(light, "semantic_light_kind", "") or "").strip().lower()
-        from .light_power import affects_surfaces, power_per_intensity
+        from .light_power import affects_surfaces, cycles_window, power_per_intensity, wire_light_window
 
         raw = getattr(light, "raw", None) or {}
         if not affects_surfaces(raw):
@@ -1111,6 +1111,11 @@ class OrchestrationMixin:
         apply_authored_light_fields(light_data, light)
 
         self._wire_light_gobo(light_data, light)
+        window = cycles_window(blender_light_type, raw)
+        if window is not None:
+            # Cycles has no light cut-off: the engine's distance terms go into the
+            # light's node tree (rule section 2, "Cycles window"). EEVEE ignores it.
+            wire_light_window(light_data, window)
 
         # Phase 28: stash the full state map + active state name on the Light
         # datablock so the runtime state switcher can swap between

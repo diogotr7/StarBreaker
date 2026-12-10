@@ -67,9 +67,13 @@ Where the engine computes the same fade without the uploaded value, it uses
 1/R, 1/0.2)`. **Stand-in: `f = 0.2`** (full light out to `0.8 R`, 0 at `R`).
 WOR-1355 rendered the two ends in Cycles: `f = 1` (`(1 - d/R)^2`) turns the
 hull nearly black; `f -> 0` (a hard cut at `R`) takes the shot-1 crop
-bg/hull ratio from 2.31 to 0.82. `f = 0.2` is close to the hard cut and has
-not been rendered yet. If a per-light `f` is ever found, only this constant
-changes.
+bg/hull ratio from 2.31 to 0.82. `f = 0.2` (WOR-1361, same rig and camera)
+gives 0.83, with the hull at 0.0252 against 0.0286 for the hard cut, so the
+stand-in is the hard cut to within 12% here; the remaining gap to the game
+(0.017) is not the window (WOR-1355: hangar albedo, WOR-1359). If a per-light
+`f` is ever found, only this constant changes (`FORCED_FADE_FRACTION` in the
+exporter's `blend_assembly/light_power.rs` and the add-on's
+`importer/light_power.py`).
 
 ### Planar lights
 
@@ -125,12 +129,20 @@ The power stays as in the table, so EEVEE (which ignores light node trees and
 uses `cutoff_distance = R`) is unchanged. With a projector gobo the
 strength goes into the same Emission node the gobo colour drives.
 
-Where it lives: the exporter, next to the gobo tree it already writes into the
-`scene.blend` lamp (`blend_assembly`), because the add-on does not rebuild
-lamps when the file is opened. The add-on's `create_light` (the
-`import_package` path) builds the same tree from the record's `bulb_radius_m`,
-`attenuation_tweak` and `radius_m`. The state switch does not touch it: it
-holds no intensity.
+Where it lives (built in WOR-1361): the exporter writes it into the
+`scene.blend` lamp (`starbreaker-blend` `light_tree.rs`, called from
+`blend_assembly`), because the add-on does not rebuild lamps when the file is
+opened. The add-on's `create_light` (the `import_package` path) builds the same
+tree from the record's `bulb_radius_m`, `attenuation_tweak` and `radius_m`
+(`importer/light_power.py`); with the add-on's gobo group the window multiplies
+the gobo strength. A lamp with a bulb radius, tweak or light radius not above 0
+gets no window (its power is 0 or undefined). The state switch does not touch
+it: it holds no intensity. The graph, with `d` = Ray Length:
+`g = (t d/rb) / (1 + t max(d/rb - 1, 0))`, `h = saturate((1 - d/R) / f)` (one
+clamped Multiply Add), strength `(g h)^2`. Cycles 5.3.1, white plane, `rb = 0.2`,
+`R = 8` (`blender_addon/tests/test_light_window_blender.py`): rendered over the
+far field 0.998 at `0.5 R`, 0.249 at `0.9 R` (rule 0.25), 0.000 at `1.05 R`, the
+same for the exporter's and the add-on's tree.
 
 What the export and add-on do today (`socpak.rs`
 `authored_light_intensity_to_candela`, add-on `_light_energy_to_blender`):
@@ -210,6 +222,6 @@ P4k. Each screenshot has its own exposure.
 | `affects_objects` / `affects_fog` in the export | exporter | done (WOR-1327) |
 | power from `I · rb²` / `I · area`, soft size = `rb`, skip `affects_objects = false`, EEVEE cut-off = `lightRadius` | exporter `scene.blend` lamps (`blend_assembly/light_power.rs`) + add-on (`importer/light_power.py`, state switch) | done (WOR-1331) |
 | retire `LIGHT_AUTHORED_INTENSITY_SCALE`, `AMBIENT_PROXY_DIRECT_FACTOR`, `LIGHT_VISUAL_GAIN` | exporter + add-on | after the add-on uses the rule (WOR-1049) |
-| Cycles window `phys * fade * (t d / rb)^2`, `f = 0.2` stand-in | exporter lamp node tree + add-on `create_light` | rule decided (WOR-1360); build: follow-up |
+| Cycles window `phys * fade * (t d / rb)^2`, `f = 0.2` stand-in | exporter lamp node tree + add-on `create_light` | done (WOR-1360 rule, WOR-1361 build) |
 | `K`, planar size, shot-8 exposure | Tom | WOR-1318 |
-| render comparison against shot 1 | add-on | after the add-on change; needs a render, not run here |
+| render comparison against shot 1 | add-on | window only: bg/hull 2.31 -> 0.83 with `f = 0.2` (WOR-1361); albedo still open (WOR-1359) |

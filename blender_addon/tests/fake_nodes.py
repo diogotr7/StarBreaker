@@ -61,11 +61,12 @@ _SPECS: dict[str, tuple[list[tuple[str, str]], list[tuple[str, str]]]] = {
     ),
     "ShaderNodeBsdfRefraction": ([("Color", C), ("Roughness", F), ("IOR", F), ("Normal", V)], [("BSDF", S)]),
     "ShaderNodeBsdfHair": ([("Color", C), ("Offset", F), ("RoughnessU", F), ("RoughnessV", F), ("Tangent", V)], [("BSDF", S)]),
-    "ShaderNodeLightPath": ([], [("Is Camera Ray", F), ("Is Shadow Ray", F)]),
+    "ShaderNodeLightPath": ([], [("Is Camera Ray", F), ("Is Shadow Ray", F), ("Ray Length", F)]),
     "ShaderNodeMixShader": ([("Fac", F), ("Shader", S), ("Shader", S)], [("Shader", S)]),
     "ShaderNodeBsdfTransparent": ([("Color", C)], [("BSDF", S)]),
     "ShaderNodeAddShader": ([("Shader", S), ("Shader", S)], [("Shader", S)]),
     "ShaderNodeOutputMaterial": ([("Surface", S), ("Volume", S), ("Displacement", V)], []),
+    "ShaderNodeOutputLight": ([("Surface", S)], []),
     "ShaderNodeGroup": ([], []),
     "NodeGroupInput": ([], []),
     "NodeGroupOutput": ([], []),
@@ -428,6 +429,8 @@ class FakeContext:
     frame_start: int = 11
     fps: int = 30
     fps_base: float = 1.001
+    #: Light Path "Ray Length": in a light's tree, the distance from the shaded point to the light.
+    ray_length: float = 5.0
 
 
 def drive(socket: Socket, context: FakeContext) -> float:
@@ -487,9 +490,9 @@ def evaluate(socket: Socket, context: FakeContext, frame: Any = None) -> Any:
         output = next(n for n in node.node_tree.nodes if n.bl_idname == "NodeGroupOutput")
         return read(index, output, (node, frame))
     if kind == "ShaderNodeMath":
-        assert node.use_clamp is False
         name = _MATH[node.operation]
-        return apply(name, [read(i) for i in range(_ARITY.get(name, 2))])
+        value = apply(name, [read(i) for i in range(_ARITY.get(name, 2))])
+        return min(max(value, 0.0), 1.0) if node.use_clamp else value
     if kind == "ShaderNodeVectorMath":
         if node.operation == "SCALE":
             return apply("scale", [read(0), read(3)])
@@ -537,6 +540,8 @@ def evaluate(socket: Socket, context: FakeContext, frame: Any = None) -> Any:
     if kind == "ShaderNodeVertexColor":
         assert node.layer_name == "Color"
         return (context.vertex_color, context.vertex_alpha)[index]
+    if kind == "ShaderNodeLightPath":
+        return {"Ray Length": context.ray_length}[socket.name]
     if kind == "ShaderNodeCameraData":
         return {"View Distance": context.view_distance, "View Z Depth": context.view_z_depth}[socket.name]
     if kind == "ShaderNodeTexCoord":

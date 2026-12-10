@@ -29,3 +29,33 @@ pub(super) fn power_per_intensity(
         _ => Some(4.0 * PI * PI * bulb_radius_m * bulb_radius_m / (attenuation_tweak * attenuation_tweak)),
     }
 }
+
+/// Forced distance-fade fraction `f` of `lightRadius`: full light out to
+/// `(1 - f) R`, 0 at `R`. The engine uploads it per light from the CPU; the
+/// value is not in the data, so this is the stand-in the engine itself uses
+/// where it computes the fade without the upload (`LightBeam`, `GasCloudGen`).
+/// Rule: `docs/engine-light-ambient-exposure-rule.md` section 1, "The fade
+/// fraction f" (WOR-1360).
+pub(super) const FORCED_FADE_FRACTION: f32 = 0.2;
+
+/// Cycles light window of an Omni / SoftOmni / Projector lamp (rule section 2,
+/// "Cycles window"), or `None` for the lamps the rule does not cover: a sun, an
+/// area (Planar) light, an Ambient light, and a light whose power is zero or
+/// undefined because its bulb radius, tweak or light radius is not positive.
+pub(super) fn cycles_window(
+    lamp_type: i16,
+    is_ambient: bool,
+    bulb_radius_m: f32,
+    attenuation_tweak: f32,
+    radius_m: f32,
+) -> Option<starbreaker_blend::LightWindow> {
+    let covered = matches!(lamp_type, 0 | 2) && !is_ambient;
+    (covered && bulb_radius_m > 0.0 && attenuation_tweak > 0.0 && radius_m > 0.0).then_some(
+        starbreaker_blend::LightWindow {
+            bulb_radius_m,
+            attenuation_tweak,
+            radius_m,
+            fade_fraction: FORCED_FADE_FRACTION,
+        },
+    )
+}

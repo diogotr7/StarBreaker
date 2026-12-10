@@ -402,6 +402,10 @@ printing.
   - The factor is stored on the light as `starbreaker_light_power_per_intensity`;
     the state switcher multiplies each state's `intensity_raw` by it.
   - `affects_objects = false` lights are not created (flare / fog only).
+  - Point / Spot also get the Cycles window in their node tree (Light Path >
+    Ray Length; `light_power.wire_light_window`, exporter `light_tree.rs`):
+    bulb falloff and a cut-off at `radius_m` with `FORCED_FADE_FRACTION`.
+    Probe: `tests/test_light_window_blender.py`.
   - Ambient lights, suns and old packages without the fields keep the legacy
     conversion (`intensity_cd * 4π/683`, `× LIGHT_VISUAL_GAIN` for point/spot;
     retirement: WOR-1049).

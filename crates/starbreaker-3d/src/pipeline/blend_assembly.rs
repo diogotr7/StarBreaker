@@ -45,7 +45,7 @@ use starbreaker_blend::{
     SDNA_IDX_LAMP,
     set_object_modifiers_listbase, SDNA_IDX_DISPLACE_MODIFIER,
     ints2_data, triangle_edge_topology, write_f32, write_i16, write_identity_matrix4x4, write_ptr,
-    write_idprop_blocks, write_light_gobo_node_tree, ATTR_TYPE_INT32_2D, IdPropValue, STARTUP_UI_SCREEN_PTR,
+    write_idprop_blocks, write_light_node_tree, LightGobo, LightWindow, ATTR_TYPE_INT32_2D, IdPropValue, STARTUP_UI_SCREEN_PTR,
 };
 
 use crate::error::Error;
@@ -4306,7 +4306,6 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
         // Point lights (Omni, SoftOmni) should NEVER have projector textures.
         let gobo_blocks = if light.lamp_type == 2 {
             effective_gobo_path.map(|gobo_path| {
-                let node_tree_ptr = ptrs.alloc();
                 let normalized_path = gobo_image_blend_filepath(package_name, gobo_path);
                 let image_filename = gobo_path
                     .replace('\\', "/")
@@ -4325,15 +4324,13 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
                     write_image_block = true;
                     (image_ptr, image_name)
                 };
-                (node_tree_ptr, image_ptr, image_name, normalized_path, write_image_block)
+                (image_ptr, image_name, normalized_path, write_image_block)
             })
         } else {
             None
         };
-        let node_tree_ptr = gobo_blocks
-            .as_ref()
-            .map(|(node_tree_ptr, _, _, _, _)| *node_tree_ptr)
-            .unwrap_or(0);
+        // A lamp gets a node tree for its gobo and/or its Cycles window.
+        let node_tree_ptr = if gobo_blocks.is_some() || light.window.is_some() { ptrs.alloc() } else { 0 };
 
         let light_data_props = allocate_idprop_blocks(
             &mut ptrs,
@@ -4364,7 +4361,7 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
         if light.lamp_type == 4 {
             set_lamp_area_rectangle(&mut lamp_bytes, light.radius, light.area_size_y);
         }
-        light_data.push((*lamp_ptr, lamp_bytes, gobo_blocks));
+        light_data.push((*lamp_ptr, lamp_bytes, node_tree_ptr, gobo_blocks, light.window));
         light_data_idprops.push(light_data_props);
         let light_props = allocate_idprop_blocks(
             &mut ptrs,
@@ -4494,22 +4491,19 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
     // Write light blocks (Phase 5B)
     for (idx, (_, object_ptr, mat_ptr, matbits_ptr, _)) in light_instances.iter().enumerate() {
         // Write LAMP datablock
-        let (lamp_block_ptr, lamp_bytes, gobo_blocks) = light_data[idx].clone();
+        let (lamp_block_ptr, lamp_bytes, node_tree_ptr, gobo_blocks, window) = light_data[idx].clone();
         write_block(&mut out, b"LA\0\0", SDNA_IDX_LAMP, lamp_block_ptr, 1, &lamp_bytes);
         if let Some(props) = &light_data_idprops[idx] {
             write_idprop_blocks(&mut out, props);
         }
-        if let Some((node_tree_ptr, image_ptr, image_name, image_filepath, write_image_block)) = gobo_blocks {
-            write_light_gobo_node_tree(
-                &mut out,
-                lamp_block_ptr,
-                node_tree_ptr,
-                image_ptr,
-                &image_name,
-                &image_filepath,
-                write_image_block,
-                &mut ptrs,
-            );
+        if node_tree_ptr != 0 {
+            let gobo = gobo_blocks.as_ref().map(|(image_ptr, image_name, image_filepath, write_image_block)| LightGobo {
+                image_ptr: *image_ptr,
+                image_name,
+                image_filepath,
+                write_image_block: *write_image_block,
+            });
+            write_light_node_tree(&mut out, lamp_block_ptr, node_tree_ptr, gobo.as_ref(), window.as_ref(), &mut ptrs);
         }
         
         // Write light object
@@ -4674,6 +4668,9 @@ pub struct ExtractedLight {
     pub power_per_intensity: Option<f32>,
     /// Blender attenuation cutoff distance in meters.
     pub cutoff_distance: f32,
+    /// Cycles distance window written into the lamp node tree (engine light
+    /// rule section 2); None for the lamps the rule does not cover.
+    pub window: Option<LightWindow>,
     /// Authored source radius before Blender-side adjustments.
     pub radius_source: f32,
     /// Spot cone full aperture in radians (0 for POINT)
@@ -4935,10 +4932,11 @@ pub fn extract_lights_from_interiors(
             let rotation_blend = convert_quaternion_sc_to_blender(light_info.rotation, is_spotlight);
 
             let plane_size = light_info.plane_width_m.zip(light_info.plane_height_m);
+            let is_ambient = light_type == "Ambient"
+                || light_info.semantic_light_kind.eq_ignore_ascii_case("ambient_proxy");
             let power_per_intensity = light_power::power_per_intensity(
                 lamp_type,
-                light_type == "Ambient"
-                    || light_info.semantic_light_kind.eq_ignore_ascii_case("ambient_proxy"),
+                is_ambient,
                 light_info.bulb_radius_m,
                 light_info.attenuation_tweak,
                 plane_size,
@@ -5007,6 +5005,13 @@ pub fn extract_lights_from_interiors(
                 _ => (radius, 0.0),
             };
             let cutoff_distance = if lamp_type == 1 { 0.0 } else { radius };
+            let window = light_power::cycles_window(
+                lamp_type,
+                is_ambient,
+                light_info.bulb_radius_m,
+                light_info.attenuation_tweak,
+                radius,
+            );
             lights.push(ExtractedLight {
                 name: light_info.name.clone(),
                 parent_empty_name: Some(interior_parent_empty_name(
@@ -5028,6 +5033,7 @@ pub fn extract_lights_from_interiors(
                 area_size_y,
                 power_per_intensity,
                 cutoff_distance,
+                window,
                 radius_source: radius,
                 spot_size,
                 spot_blend,

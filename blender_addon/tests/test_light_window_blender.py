@@ -1,0 +1,53 @@
+"""The Cycles light window (WOR-1361), rendered in Blender.
+
+Runs ``light_window_blender_probe.py`` (skipped when Blender is not installed;
+``BLENDER_BIN`` names the program) on the add-on's window and, when
+``SB_LIGHT_WINDOW_PROBE_BLEND`` names a ``scene.blend`` written by the Rust test
+``scene_blend_lamp_writes_the_window_into_the_emission_strength``, on the
+exporter's. Rule: ``docs/engine-light-ambient-exposure-rule.md`` section 2.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+PROBE = Path(__file__).resolve().parent / "light_window_blender_probe.py"
+BLENDER = os.environ.get("BLENDER_BIN") or shutil.which("blender")
+#: Blender 5.3.1 reads 0.998 / 0.249 / 0.000 for both trees. The fade band is
+#: steep and the sphere light (radius 0.2 m) spreads Ray Length over +-rb.
+TOLERANCE = 0.02
+
+
+@unittest.skipUnless(BLENDER and Path(BLENDER).is_file(), "requires Blender (set BLENDER_BIN)")
+class LightWindowBlenderTests(unittest.TestCase):
+    def _run(self, *extra: str) -> dict:
+        with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR")) as directory:
+            result = Path(directory) / "result.json"
+            run = subprocess.run(
+                [BLENDER, "-b", "--factory-startup", "--python-exit-code", "1", "--python", str(PROBE),
+                 "--", str(result), *extra],
+                capture_output=True, text=True, timeout=600,
+            )
+            self.assertTrue(result.is_file(), run.stdout[-3000:] + run.stderr[-3000:])
+            return json.loads(result.read_text(encoding="utf-8"))
+
+    def _check(self, report: dict) -> None:
+        wrong = [row for row in report["rows"] if abs(row["got"] - row["want"]) > TOLERANCE]
+        self.assertEqual(wrong, [], f"Blender {report['blender']}, {report['source']}")
+
+    def test_addon_window_is_full_then_fades_then_cuts_off(self) -> None:
+        self._check(self._run())
+
+    @unittest.skipUnless(os.environ.get("SB_LIGHT_WINDOW_PROBE_BLEND"), "set SB_LIGHT_WINDOW_PROBE_BLEND")
+    def test_exporter_window_is_full_then_fades_then_cuts_off(self) -> None:
+        self._check(self._run(os.environ["SB_LIGHT_WINDOW_PROBE_BLEND"]))
+
+
+if __name__ == "__main__":
+    unittest.main()

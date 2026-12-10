@@ -441,7 +441,10 @@ dark because its standard light object requires a number; its extras retain
 null, an unknown/nonpositive range is omitted, and an unknown colour uses neutral
 white only in the renderer (with a diagnostic). Native Blender lamp assembly
 skips lights whose intensity, radius, colour or type cannot be resolved, with a diagnostic;
-scene metadata retains them. A missing temperature does not enable blackbody
+scene metadata retains them. Its Omni / SoftOmni / Projector lamps carry the
+engine's distance window (bulb falloff and the `lightRadius` cut-off) in their
+light node tree, for Cycles; EEVEE uses the lamp's cut-off distance
+(`docs/engine-light-ambient-exposure-rule.md` section 2). A missing temperature does not enable blackbody
 colour conversion. The addon preserves null state values during manifest parsing
 and state serialization; switching to a state without a temperature keeps authored
 RGB and clears any stale temperature property. Package caches must include the exporter revision/format

@@ -93,3 +93,100 @@ fn area_lamp_block_is_a_rectangle_of_the_plane_size() {
     assert_eq!((f(464), f(468)), (1.5, 0.25));
     assert!((f(476) - PI).abs() < 1e-6, "spread 180 degrees");
 }
+
+#[test]
+fn omni_and_projector_get_the_cycles_window_other_lamps_do_not() {
+    let out = extract(vec![
+        light(serde_json::json!({"name": "omni", "attenuation_tweak": 0.5})),
+        light(serde_json::json!({"name": "spot", "light_type": "Projector", "semantic_light_kind": "spot"})),
+        light(serde_json::json!({"name": "sun", "light_type": "Sun", "semantic_light_kind": "sun"})),
+        light(serde_json::json!({"name": "panel", "light_type": "Planar", "semantic_light_kind": "area",
+            "plane_width_m": 1.0, "plane_height_m": 1.0})),
+        light(serde_json::json!({"name": "fill", "light_type": "Ambient", "semantic_light_kind": "ambient_proxy"})),
+    ]);
+    let window = |name: &str| out.iter().find(|l| l.name == name).unwrap().window;
+    assert_eq!(
+        window("omni"),
+        Some(LightWindow { bulb_radius_m: 0.2, attenuation_tweak: 0.5, radius_m: 8.0, fade_fraction: 0.2 })
+    );
+    assert!(window("spot").is_some());
+    assert_eq!((window("sun"), window("panel"), window("fill")), (None, None, None));
+}
+
+#[test]
+fn window_strength_is_the_engine_distance_terms_over_the_far_field_power() {
+    let w = LightWindow { bulb_radius_m: 0.2, attenuation_tweak: 1.0, radius_m: 8.0, fade_fraction: 0.2 };
+    // t = 1, rb < d < 0.8 R: phys * (d / rb)^2 = 1 and fade = 1.
+    assert!((w.strength(4.0) - 1.0).abs() < 1e-5);
+    // 0.8 R < d < R: the fade alone, ((1 - d/R) / f)^2 = 0.25 at d = 0.9 R.
+    assert!((w.strength(7.2) - 0.25).abs() < 1e-4);
+    assert_eq!(w.strength(8.5), 0.0);
+    // t != 1 is exact for d > rb: phys = (1 + t (d/rb - 1))^-2.
+    let t = LightWindow { attenuation_tweak: 0.5, ..w };
+    let d = 2.0_f32;
+    let engine = 1.0 / (1.0 + 0.5 * (d / 0.2 - 1.0)).powi(2);
+    assert!((t.strength(d) * 0.2 * 0.2 / (0.25 * d * d) - engine).abs() < 1e-6);
+}
+
+/// Node idnames, Math operations and the identifier of the Emission input the
+/// last Math node feeds, read back from a written `scene.blend`.
+fn lamp_tree(bytes: &[u8]) -> (Vec<(String, i16, i16)>, Vec<(String, String, String, String)>) {
+    use super::tests_5a_scene_blend::{cstr_at, parse_blend_blocks};
+    let blocks = parse_blend_blocks(bytes);
+    let mut node_names = HashMap::new();
+    let mut nodes = Vec::new();
+    for b in blocks.iter().filter(|b| b.sdna == starbreaker_blend::SDNA_IDX_BNODE) {
+        let idname = cstr_at(b.data, 0x78, 64).to_string();
+        let c = |o: usize| i16::from_le_bytes([b.data[o], b.data[o + 1]]);
+        node_names.insert(b.old_ptr, idname.clone());
+        nodes.push((idname, c(0xc4), c(0xc6)));
+    }
+    let sockets: HashMap<u64, String> = blocks
+        .iter()
+        .filter(|b| b.sdna == starbreaker_blend::SDNA_IDX_BNODE_SOCKET)
+        .map(|b| (b.old_ptr, cstr_at(b.data, 0x18, 64).to_string()))
+        .collect();
+    let p = |data: &[u8], o: usize| u64::from_le_bytes(data[o..o + 8].try_into().unwrap());
+    let links = blocks
+        .iter()
+        .filter(|b| b.sdna == starbreaker_blend::SDNA_IDX_BNODE_LINK)
+        .map(|b| {
+            (
+                node_names[&p(b.data, 16)].clone(),
+                sockets[&p(b.data, 32)].clone(),
+                node_names[&p(b.data, 24)].clone(),
+                sockets[&p(b.data, 40)].clone(),
+            )
+        })
+        .collect();
+    (nodes, links)
+}
+
+#[test]
+fn scene_blend_lamp_writes_the_window_into_the_emission_strength() {
+    let mut spot = extract(vec![light(serde_json::json!({
+        "name": "spot", "light_type": "Projector", "semantic_light_kind": "spot",
+        "inner_angle": 20.0, "outer_angle": 30.0}))])
+    .remove(0);
+    spot.gobo_path = Some("Data/Textures/lights/synthetic.dds".to_string());
+    let projector_paths = HashMap::from([("spot".to_string(), "Data/Textures/lights/synthetic_TEX0.png".to_string())]);
+    let bytes =
+        create_scene_blend_package_with_instances("Synthetic", "Synthetic", &[], &[spot], &projector_paths).unwrap();
+    let (nodes, links) = lamp_tree(&bytes);
+
+    let count = |idname: &str| nodes.iter().filter(|n| n.0 == idname).count();
+    assert_eq!(count("ShaderNodeLightPath"), 1);
+    assert_eq!(count("ShaderNodeMath"), 8);
+    assert_eq!((count("ShaderNodeEmission"), count("ShaderNodeTexImage")), (1, 1));
+    // One clamped MULTIPLY_ADD (36): the fade window.
+    assert_eq!(nodes.iter().filter(|n| n.0 == "ShaderNodeMath" && n.2 == 1).map(|n| n.1).collect::<Vec<_>>(), [36]);
+
+    let into_emission: Vec<_> = links.iter().filter(|l| l.2 == "ShaderNodeEmission").collect();
+    assert!(into_emission.iter().any(|l| l.0 == "ShaderNodeMath" && l.3 == "Strength"), "{links:?}");
+    assert!(into_emission.iter().any(|l| l.0 == "ShaderNodeTexImage" && l.3 == "Color"), "{links:?}");
+    let ray_length_uses = links.iter().filter(|l| l.0 == "ShaderNodeLightPath" && l.1 == "Ray Length").count();
+    assert_eq!(ray_length_uses, 3);
+    if let Ok(path) = std::env::var("SB_LIGHT_WINDOW_PROBE_BLEND") {
+        std::fs::write(path, &bytes).unwrap();
+    }
+}
