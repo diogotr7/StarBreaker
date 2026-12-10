@@ -1218,6 +1218,15 @@ pub fn build_lamp_with_node_tree_and_properties(
     data
 }
 
+/// Make a built `Lamp` an area RECTANGLE of `width` x `height` metres that
+/// emits over the full hemisphere (spread 180 degrees, Blender's default).
+pub fn set_lamp_area_rectangle(data: &mut [u8], width: f32, height: f32) {
+    write_i16(data, 460, 1); // area_shape = LA_AREA_RECT
+    write_f32(data, 464, width); // area_size
+    write_f32(data, 468, height); // area_sizey
+    write_f32(data, 476, std::f32::consts::PI); // area_spread
+}
+
 /// Build an Image datablock for a file-backed texture.
 pub fn build_image(image_name: &str, filepath: &str) -> Vec<u8> {
     build_image_with_tile(image_name, filepath, 0, "Linear Rec.709")

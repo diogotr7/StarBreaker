@@ -73,6 +73,8 @@ fn test_organize_lights_creates_type_collections() {
             active_state: "defaultState".to_string(),
             states_json: None,
             semantic_light_kind: "point".to_string(),
+            area_size_y: 0.0,
+            power_per_intensity: None,
         },
         ExtractedLight {
             name: "Projector1".to_string(),
@@ -99,6 +101,8 @@ fn test_organize_lights_creates_type_collections() {
             active_state: "defaultState".to_string(),
             states_json: None,
             semantic_light_kind: "point".to_string(),
+            area_size_y: 0.0,
+            power_per_intensity: None,
         },
     ];
 

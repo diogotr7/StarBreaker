@@ -29,6 +29,8 @@ fn test_create_scene_blend_with_single_light() {
         active_state: "default".to_string(),
             states_json: None,
             semantic_light_kind: "point".to_string(),
+            area_size_y: 0.0,
+            power_per_intensity: None,
     };
     let result = create_scene_blend("TestWithLight", 1, "Data/Objects", &[light]);
     assert!(result.is_ok(), "Should create scene with light");
@@ -62,6 +64,8 @@ fn test_create_scene_blend_with_multiple_lights() {
             active_state: "default".to_string(),
             states_json: None,
             semantic_light_kind: "point".to_string(),
+            area_size_y: 0.0,
+            power_per_intensity: None,
         },
         ExtractedLight {
             name: "Sun".to_string(),
@@ -88,6 +92,8 @@ fn test_create_scene_blend_with_multiple_lights() {
             active_state: "default".to_string(),
             states_json: None,
             semantic_light_kind: "point".to_string(),
+            area_size_y: 0.0,
+            power_per_intensity: None,
         },
     ];
     let result = create_scene_blend("MultiLight", 1, "Data/Objects", &lights);
@@ -121,6 +127,8 @@ fn test_create_scene_blend_lights_in_file() {
         active_state: "default".to_string(),
             states_json: None,
             semantic_light_kind: "point".to_string(),
+            area_size_y: 0.0,
+            power_per_intensity: None,
     };
     let result = create_scene_blend("FileTest", 1, "Data/Objects", &[light]);
     assert!(result.is_ok());

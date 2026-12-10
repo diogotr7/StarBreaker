@@ -40,6 +40,8 @@ fn test_validate_lights_extraction_single_ambient() {
             active_state: "defaultState".to_string(),
             states_json: None,
             semantic_light_kind: "point".to_string(),
+            area_size_y: 0.0,
+            power_per_intensity: None,
         },
     ];
     
@@ -77,6 +79,8 @@ fn test_validate_lights_extraction_categorization() {
             active_state: "defaultState".to_string(),
             states_json: None,
             semantic_light_kind: "point".to_string(),
+            area_size_y: 0.0,
+            power_per_intensity: None,
         },
         ExtractedLight {
             name: "Projector".to_string(),
@@ -103,6 +107,8 @@ fn test_validate_lights_extraction_categorization() {
             active_state: "defaultState".to_string(),
             states_json: None,
             semantic_light_kind: "point".to_string(),
+            area_size_y: 0.0,
+            power_per_intensity: None,
         },
     ];
     
@@ -191,6 +197,8 @@ fn test_validate_complete_phase_3_4_export_full() {
             active_state: "defaultState".to_string(),
             states_json: None,
             semantic_light_kind: "point".to_string(),
+            area_size_y: 0.0,
+            power_per_intensity: None,
         },
     ];
     
@@ -257,6 +265,8 @@ fn test_extracted_light_has_use_temperature_field() {
         active_state: "defaultState".to_string(),
             states_json: None,
             semantic_light_kind: "point".to_string(),
+            area_size_y: 0.0,
+            power_per_intensity: None,
     };
     
     assert_eq!(light.temperature_k, 6500.0);
@@ -291,6 +301,8 @@ fn test_extracted_light_temperature_false() {
         active_state: "defaultState".to_string(),
             states_json: None,
             semantic_light_kind: "point".to_string(),
+            area_size_y: 0.0,
+            power_per_intensity: None,
     };
     
     assert_eq!(light.temperature_k, 3000.0);
@@ -335,6 +347,8 @@ fn test_temperature_values_range() {
             active_state: "defaultState".to_string(),
             states_json: None,
             semantic_light_kind: "point".to_string(),
+            area_size_y: 0.0,
+            power_per_intensity: None,
         };
         
         assert_eq!(light.temperature_k, temp, "Failed for {}: {}", temp, desc);

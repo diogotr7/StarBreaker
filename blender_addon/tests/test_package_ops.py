@@ -316,6 +316,23 @@ class PackageOpsTests(unittest.TestCase):
         self.assertEqual(light.color, (0.25, 0.5, 0.75))
         self.assertNotIn("starbreaker_light_temperature", light)
 
+    def test_state_switch_uses_the_stored_engine_power_factor(self) -> None:
+        # WOR-1331: every state uses the same engine rule as the import.
+        from unittest.mock import patch
+        light = FakeObject("synthetic")
+        light.type = "POINT"
+        light[self.package_ops.PROP_LIGHT_POWER_PER_INTENSITY] = 2.5
+        light[self.package_ops.PROP_LIGHT_STATES_JSON] = json.dumps({"auxiliaryState": {
+            "intensity_raw": 0.4, "intensity_cd": 600.0, "color": [1.0, 1.0, 1.0]}})
+        calls = []
+        utils = types.ModuleType("sb_pkg_test_runtime.importer.utils")
+        utils._light_energy_to_blender = lambda *args, **kwargs: calls.append(kwargs) or 7.0
+        with patch.dict(sys.modules, {utils.__name__: utils}):
+            self.assertTrue(self.package_ops._apply_state_to_light(light, "auxiliaryState"))
+        self.assertEqual(calls[0]["power_per_intensity"], 2.5)
+        self.assertEqual(calls[0]["intensity_raw"], 0.4)
+        self.assertEqual(light.energy, 7.0)
+
     @classmethod
     def setUpClass(cls) -> None:
         cls.package_ops, cls.bpy = _load_package_ops()

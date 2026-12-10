@@ -38,6 +38,7 @@ from ..constants import (
     PROP_INSTANCE_JSON,
     PROP_INTERIOR_INDEX,
     PROP_LIGHT_ACTIVE_STATE,
+    PROP_LIGHT_POWER_PER_INTENSITY,
     PROP_LIGHT_STATES_JSON,
     PROP_MATERIAL_IDENTITY,
     PROP_MATERIAL_SIDECAR,
@@ -1029,7 +1030,7 @@ class OrchestrationMixin:
         self._flush_pending_view_layer_update()
         return anchor
 
-    def create_light(self, light: Any, parent: bpy.types.Object) -> bpy.types.Object:
+    def create_light(self, light: Any, parent: bpy.types.Object) -> bpy.types.Object | None:
         from .utils import _blender_light_type, _light_energy_to_blender
 
         blender_light_type = _blender_light_type(light)
@@ -1044,7 +1045,17 @@ class OrchestrationMixin:
         )
         light_intensity_candela_proxy = getattr(light, "intensity_candela_proxy", None)
         semantic_light_kind = str(getattr(light, "semantic_light_kind", "") or "").strip().lower()
+        from .light_power import affects_surfaces, power_per_intensity
+
+        raw = getattr(light, "raw", None) or {}
+        if not affects_surfaces(raw):
+            # The engine does not light surfaces with it (flare / fog only);
+            # the exporter leaves it out of scene.blend too.
+            return None
+        engine_power = power_per_intensity(blender_light_type, raw)
         light_data = bpy.data.lights.new(name=light.name or "StarBreaker Light", type=blender_light_type)
+        if engine_power is not None:
+            light_data[PROP_LIGHT_POWER_PER_INTENSITY] = engine_power
         light_data.energy = _light_energy_to_blender(
             active_intensity_candela_proxy
             if active_intensity_candela_proxy is not None
@@ -1054,6 +1065,7 @@ class OrchestrationMixin:
             blender_light_type,
             intensity_raw=active_intensity_raw,
             semantic_light_kind=semantic_light_kind,
+            power_per_intensity=engine_power,
         )
         if light.color is not None:
             light_data.color = light.color

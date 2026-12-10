@@ -382,13 +382,19 @@ printing.
 - Addon stashes the full state map as JSON on the `bpy.types.Light`
   datablock: `starbreaker_light_states`,
   `starbreaker_light_active_state`.
-- Energy conversion (`runtime/importer/utils.py`, constants in
-  `runtime/constants.py`):
-  - Point / Spot: `energy_W = intensity_cd * (4π/683) * LIGHT_VISUAL_GAIN`
-    with `LIGHT_VISUAL_GAIN = 20.0` (ambient proxies skip the gain).
-  - Area: `energy_W = lumens / LUMENS_PER_WATT_WHITE`.
-  - Sun: `energy_W_per_m2 = intensity / 683`.
-  - Tune `LIGHT_VISUAL_GAIN` in `constants.py` if scenes are dim/bright.
+- `scene.blend` lamps are written by the exporter (`blend_assembly.rs`), not by
+  `create_light` (that runs only for the `import_package` API). Change both.
+- Energy: the engine rule (WOR-1331, `../docs/engine-light-ambient-exposure-rule.md`),
+  exporter `blend_assembly/light_power.rs`, add-on `importer/light_power.py`:
+  - Point / Spot: `P = 4π² · intensity_raw · bulb_radius² / attenuation_tweak²`,
+    `shadow_soft_size = bulb_radius_m`.
+  - Area: RECTANGLE `plane_width × plane_height`, `P = π² · intensity_raw · w · h`.
+  - The factor is stored on the light as `starbreaker_light_power_per_intensity`;
+    the state switcher multiplies each state's `intensity_raw` by it.
+  - `affects_objects = false` lights are not created (flare / fog only).
+  - Ambient lights, suns and old packages without the fields keep the legacy
+    conversion (`intensity_cd * 4π/683`, `× LIGHT_VISUAL_GAIN` for point/spot;
+    retirement: WOR-1049).
 - Runtime state switcher: `STARBREAKER_OT_switch_light_state` (N-panel
   buttons) calls `runtime.package_ops.apply_light_state(name)` which
   reapplies colour, temperature, and energy per light from the

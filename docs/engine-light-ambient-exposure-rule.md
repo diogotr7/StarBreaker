@@ -161,7 +161,7 @@ P4k. Each screenshot has its own exposure.
 | Item | Owner | State |
 |---|---|---|
 | `affects_objects` / `affects_fog` in the export | exporter | done (WOR-1327) |
-| power from `I · rb²` / `I · area`, soft size = `rb`, skip `affects_objects = false`, EEVEE cut-off = `lightRadius` | add-on | filed for Narvi |
+| power from `I · rb²` / `I · area`, soft size = `rb`, skip `affects_objects = false`, EEVEE cut-off = `lightRadius` | exporter `scene.blend` lamps (`blend_assembly/light_power.rs`) + add-on (`importer/light_power.py`, state switch) | done (WOR-1331) |
 | retire `LIGHT_AUTHORED_INTENSITY_SCALE`, `AMBIENT_PROXY_DIRECT_FACTOR`, `LIGHT_VISUAL_GAIN` | exporter + add-on | after the add-on uses the rule (WOR-1049) |
 | `K`, planar size, shot-8 exposure | Tom | WOR-1318 |
 | render comparison against shot 1 | add-on | after the add-on change; needs a render, not run here |

@@ -194,6 +194,22 @@ class LightMappingTests(unittest.TestCase):
             places=6,
         )
 
+    def test_engine_power_per_intensity_replaces_legacy_gain(self):
+        # WOR-1331: with the engine factor, energy = intensity_raw * factor,
+        # whatever the candela proxy and light type.
+        for light_type in ("POINT", "SPOT", "AREA"):
+            self.assertAlmostEqual(
+                self.utils._light_energy_to_blender(
+                    1500.0, light_type, intensity_raw=0.5, power_per_intensity=3.0),
+                1.5,
+                places=6,
+            )
+        self.assertEqual(
+            self.utils._light_energy_to_blender(
+                0.0, "POINT", intensity_raw=-1.0, power_per_intensity=3.0),
+            0.0,
+        )
+
     def test_negative_intensity_clamps_to_zero(self):
         self.assertEqual(self.utils._light_energy_to_blender(-42.0, "POINT"), 0.0)
 

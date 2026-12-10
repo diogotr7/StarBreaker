@@ -34,6 +34,7 @@ from .constants import (
     PROP_INSTANCE_JSON,
     PROP_IMPORTED_SLOT_MAP,
     PROP_LIGHT_ACTIVE_STATE,
+    PROP_LIGHT_POWER_PER_INTENSITY,
     PROP_LIGHT_SEMANTIC_KIND,
     PROP_LIGHT_STATES_JSON,
     MATERIAL_BUILT_HAND_PORT,
@@ -1929,6 +1930,7 @@ def _apply_state_to_light(
         light.type,
         intensity_raw=float(intensity_raw) if intensity_raw is not None else None,
         semantic_light_kind=_string_prop(light, PROP_LIGHT_SEMANTIC_KIND),
+        power_per_intensity=light.get(PROP_LIGHT_POWER_PER_INTENSITY),
     )
 
     if use_temperature and temperature is not None:

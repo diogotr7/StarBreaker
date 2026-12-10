@@ -407,8 +407,13 @@ def _light_energy_to_blender(
     *,
     intensity_raw: float | None = None,
     semantic_light_kind: str | None = None,
+    power_per_intensity: float | None = None,
 ) -> float:
     """Convert a Star Citizen light intensity to Blender light energy.
+
+    With ``power_per_intensity`` (``runtime/importer/light_power.py``, the engine
+    rule) the energy is ``intensity_raw * power_per_intensity``. The legacy
+    conversion below remains for old packages, ambient lights and suns.
 
     Blender Point/Spot/Area lights take Watts of radiant flux; Sun lights take
     W/m^2 (irradiance). SC intensities are treated as KHR_lights_punctual-style
@@ -419,6 +424,8 @@ def _light_energy_to_blender(
 
     See ``docs/star-citizen-lighting-research.md``.
     """
+    if power_per_intensity is not None and intensity_raw is not None:
+        return max(float(intensity_raw), 0.0) * float(power_per_intensity)
     intensity_candela_proxy = max(float(intensity_candela_proxy), 0.0)
     semantic = str(semantic_light_kind or "").strip().lower()
     if blender_light_type == "SUN":

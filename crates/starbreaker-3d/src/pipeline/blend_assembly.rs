@@ -39,7 +39,7 @@ use starbreaker_blend::{
     SDNA_IDX_COLLECTION_OBJECT, SDNA_IDX_DNA1, SDNA_IDX_FILE_GLOBAL, SDNA_IDX_LAYER_COLLECTION,
     SDNA_IDX_IDPROPERTY, SDNA_IDX_MATERIAL, SDNA_IDX_MESH, SDNA_IDX_OBJECT, SDNA_IDX_SCENE, SDNA_IDX_TOOL_SETTINGS,
     SDNA_IDX_VIEW_LAYER, SDNA_IDX_LIBRARY, SDNA_IDX_ID,
-    build_lamp, build_lamp_with_node_tree_and_properties, build_lamp_object,
+    build_lamp, build_lamp_with_node_tree_and_properties, build_lamp_object, set_lamp_area_rectangle,
     build_lamp_object_with_properties_and_visibility, build_empty_object, build_empty_object_with_properties,
     build_library_block, build_id_stub, LAMP_SIZE, OBJECT_SIZE,
     SDNA_IDX_LAMP,
@@ -761,8 +761,15 @@ fn light_data_properties(
     active_state: &str,
     states_json: Option<&str>,
     semantic_light_kind: &str,
+    power_per_intensity: Option<f32>,
 ) -> Vec<(String, IdPropValue)> {
     let mut props = Vec::new();
+    if let Some(factor) = power_per_intensity {
+        props.push((
+            "starbreaker_light_power_per_intensity".to_string(),
+            IdPropValue::Double(factor as f64),
+        ));
+    }
     if let Some(states_json) = states_json.filter(|value| !value.is_empty()) {
         props.push((
             "starbreaker_light_states".to_string(),
@@ -4356,12 +4363,13 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
                 &light.active_state,
                 light.states_json.as_deref(),
                 &light.semantic_light_kind,
+                light.power_per_intensity,
             ),
         );
         let light_data_props_ptr = light_data_props.as_ref().map(|props| props.root_ptr).unwrap_or(0);
 
         // Build lamp datablock
-        let lamp_bytes = build_lamp_with_node_tree_and_properties(
+        let mut lamp_bytes = build_lamp_with_node_tree_and_properties(
             &light.name,
             light.lamp_type,
             light.color,
@@ -4375,6 +4383,9 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
             node_tree_ptr,
             light_data_props_ptr,
         );
+        if light.lamp_type == 4 {
+            set_lamp_area_rectangle(&mut lamp_bytes, light.radius, light.area_size_y);
+        }
         light_data.push((*lamp_ptr, lamp_bytes, gobo_blocks));
         light_data_idprops.push(light_data_props);
         let light_props = allocate_idprop_blocks(
@@ -4627,6 +4638,9 @@ mod tests_5a_scene_blend;
 
 #[cfg(test)]
 mod tests_5b;
+mod light_power;
+#[cfg(test)]
+mod tests_light_power;
 
 // ════════════════════════════════════════════════════════════════════════════════
 // Phase 3A: Extract Light Data from Manifest
@@ -4653,8 +4667,13 @@ pub struct ExtractedLight {
     pub lamp_type: i16,
     /// Energy in Watts (radiant flux)
     pub energy_watts: f32,
-    /// Blender point/spot soft-shadow size, or area-light size.
+    /// Blender point/spot soft-shadow size (the bulb radius), or area-light width.
     pub radius: f32,
+    /// Area-light height (plane height); 0 for other lamps.
+    pub area_size_y: f32,
+    /// Blender power per unit of authored intensity (engine light rule,
+    /// `blend_assembly/light_power.rs`); None where the legacy conversion applies.
+    pub power_per_intensity: Option<f32>,
     /// Blender attenuation cutoff distance in meters.
     pub cutoff_distance: f32,
     /// Authored source radius before Blender-side adjustments.
@@ -4727,10 +4746,6 @@ fn light_energy_to_blender(
             }
         }
     }
-}
-
-fn soft_shadow_radius_from_source(light_radius: f32) -> f32 {
-    (light_radius * 0.05).clamp(0.01, 0.5)
 }
 
 fn gobo_image_blend_filepath(package_name: &str, gobo_path: &str) -> String {
@@ -4880,18 +4895,38 @@ pub fn extract_lights_from_interiors(
                 apply_reference_root_conversion(parent_empty_loc, parent_empty_quat, parent_empty_scale);
             let position_blend = convert_position_sc_to_blender(light_info.position);
             
+            if light_info.affects_objects == Some(false) {
+                // The engine does not light surfaces with it (flare / fog only).
+                log::debug!(
+                    "Skipping Blender lamp {:?}: affects_objects is false; source remains in scene metadata",
+                    light_info.name
+                );
+                continue;
+            }
             let lamp_type = lamp_type_for_light(light_type, &light_info.semantic_light_kind);
-            
+
             // Convert quaternion rotation with basis correction for spotlights
             let is_spotlight = lamp_type == 2;  // SPOT type
             let rotation_blend = convert_quaternion_sc_to_blender(light_info.rotation, is_spotlight);
-            
-            let energy_watts = light_energy_to_blender(
+
+            let plane_size = light_info.plane_width_m.zip(light_info.plane_height_m);
+            let power_per_intensity = light_power::power_per_intensity(
                 lamp_type,
-                &light_info.semantic_light_kind,
-                intensity_proxy,
-                intensity_raw,
+                light_type == "Ambient"
+                    || light_info.semantic_light_kind.eq_ignore_ascii_case("ambient_proxy"),
+                light_info.bulb_radius_m,
+                light_info.attenuation_tweak,
+                plane_size,
             );
+            let energy_watts = match power_per_intensity {
+                Some(factor) => intensity_raw.max(0.0) * factor,
+                None => light_energy_to_blender(
+                    lamp_type,
+                    &light_info.semantic_light_kind,
+                    intensity_proxy,
+                    intensity_raw,
+                ),
+            };
             
             // Spot angles (if present)
             let (spot_size, spot_blend) = if let (Some(inner), Some(outer)) = (
@@ -4941,10 +4976,10 @@ pub fn extract_lights_from_interiors(
                 Some(serde_json::Value::Object(payload).to_string())
             };
             
-            let blender_radius = if matches!(lamp_type, 0 | 2) {
-                soft_shadow_radius_from_source(radius)
-            } else {
-                radius
+            let (blender_radius, area_size_y) = match (lamp_type, plane_size) {
+                (0 | 2, _) => (light_info.bulb_radius_m, 0.0),
+                (4, Some((width, height))) => (width, height),
+                _ => (radius, 0.0),
             };
             let cutoff_distance = if lamp_type == 1 { 0.0 } else { radius };
             lights.push(ExtractedLight {
@@ -4965,6 +5000,8 @@ pub fn extract_lights_from_interiors(
                 lamp_type,
                 energy_watts,
                 radius: blender_radius,
+                area_size_y,
+                power_per_intensity,
                 cutoff_distance,
                 radius_source: radius,
                 spot_size,

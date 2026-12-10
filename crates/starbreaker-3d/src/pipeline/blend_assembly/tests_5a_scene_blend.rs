@@ -109,6 +109,8 @@ fn test_light(name: &str) -> ExtractedLight {
         active_state: "default".to_string(),
         states_json: None,
         semantic_light_kind: "point".to_string(),
+        area_size_y: 0.0,
+        power_per_intensity: None,
     }
 }
 
@@ -2602,6 +2604,8 @@ fn test_create_scene_blend_objects_do_not_parent_to_collections() {
         active_state: "default".to_string(),
         states_json: None,
         semantic_light_kind: "point".to_string(),
+        area_size_y: 0.0,
+        power_per_intensity: None,
     };
     let blend_bytes = create_scene_blend("ParentCheck", 2, "Data/Objects", &[light]).unwrap();
     let blocks = parse_blend_blocks(&blend_bytes);
