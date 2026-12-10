@@ -3,13 +3,15 @@
     blender -b --factory-startup <scene.blend from build_ship_scene.py> \
         --python blender_addon/scripts/shader_compare/render_shots.py -- \
         <out dir> --camera <name>.json [--camera ...] [--samples 256] [--device gpu|cpu] \
-        [--no-denoise] [--exposure 1.0] [--toe 0.0] [--resolution WxH]
+        [--no-denoise] [--exposure auto|1.0] [--toe 0.0] [--resolution WxH]
 
 Each ``--camera`` is a camera file of the camera solve (``camera_spec.py``), solved on
 this same .blend, so it is in this scene's world space. For each one: ``<name>.exr`` (linear scene light, for the compare
 tool), ``<name>.png`` (the game's SDR display map of the EXR, ``game_tonemap.py``, with
-the linear ``--exposure`` and ``--toe``), then ``render_report.json`` with the time and
-memory of each shot.
+``--exposure`` and ``--toe``), then ``render_report.json`` with the time and
+memory of each shot. ``--exposure auto`` (the default) meters each shot the way the engine
+does (``auto_exposure.py``, WOR-1389) and records the metering in the report; a number is a
+fixed linear exposure for every shot.
 
 Memory: ``nvidia-smi`` samples the GPU's used memory every 100 ms during the render
 (``gpu_peak_mib``) and once before it (``gpu_idle_mib``). The first shot's idle value
@@ -32,6 +34,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from camera_spec import ShotCamera, load_camera  # noqa: E402
+from auto_exposure import auto_exposure  # noqa: E402
 from game_tonemap import display_map  # noqa: E402
 
 CAMERA_PREFIX = "SC shot "
@@ -43,7 +46,7 @@ def parse_args() -> dict:
     if not argv:
         raise SystemExit(__doc__)
     opts = {"out": Path(argv[0]), "camera": [], "samples": "256", "device": "gpu", "denoise": True,
-            "exposure": "1.0", "toe": "0.0", "resolution": None}
+            "exposure": "auto", "toe": "0.0", "resolution": None}
     rest = iter(argv[1:])
     for flag in rest:
         if flag == "--no-denoise":
@@ -132,14 +135,21 @@ def setup(scene: bpy.types.Scene, opts: dict) -> str:
     return device
 
 
-def write_game_png(exr: Path, png: Path, exposure: float, toe: float) -> None:
-    """The game's SDR output of a linear EXR, saved as an 8-bit PNG (no Blender view transform)."""
+def write_game_png(exr: Path, png: Path, exposure: str, toe: float, fov_deg: float) -> dict:
+    """The game's SDR output of a linear EXR, saved as an 8-bit PNG (no Blender view transform).
+
+    Returns the exposure used, with the metering when ``exposure`` is ``auto``."""
     src = bpy.data.images.load(str(exr))
     width, height = src.size
     rgba = np.empty(width * height * 4, dtype=np.float32)
     src.pixels.foreach_get(rgba)
     rgba = rgba.reshape(-1, 4)
-    rgba[:, :3] = display_map(rgba[:, :3], exposure, toe)
+    if exposure == "auto":
+        metering = auto_exposure(rgba[:, :3].reshape(height, width, 3), fov_deg)
+        used = {"exposure": metering.exposure, "metering": metering.as_dict()}
+    else:
+        used = {"exposure": float(exposure)}
+    rgba[:, :3] = display_map(rgba[:, :3], used["exposure"], toe)
     rgba[:, 3] = 1.0
     dst = bpy.data.images.new(png.stem + "_game", width, height, float_buffer=False)
     dst.colorspace_settings.name = "Non-Color"  # values are display-encoded already
@@ -148,6 +158,7 @@ def write_game_png(exr: Path, png: Path, exposure: float, toe: float) -> None:
     dst.save()
     bpy.data.images.remove(dst)
     bpy.data.images.remove(src)
+    return used
 
 
 def render_shot(scene: bpy.types.Scene, shot: ShotCamera, out: Path, opts: dict) -> dict:
@@ -168,8 +179,9 @@ def render_shot(scene: bpy.types.Scene, shot: ShotCamera, out: Path, opts: dict)
     settings = scene.render.image_settings
     settings.file_format, settings.color_mode, settings.color_depth = "OPEN_EXR", "RGBA", "32"
     bpy.data.images["Render Result"].save_render(str(out / f"{name}.exr"), scene=scene)
-    write_game_png(out / f"{name}.exr", out / f"{name}.png", float(opts["exposure"]), float(opts["toe"]))
-    return {"shot": name, "resolution": [width, height], "render_s": round(seconds, 2),
+    used = write_game_png(out / f"{name}.exr", out / f"{name}.png", opts["exposure"], float(opts["toe"]),
+                          shot.fov_deg)
+    return {"shot": name, "resolution": [width, height], "render_s": round(seconds, 2), **used,
             "gpu_idle_mib": idle, "gpu_peak_mib": gpu.peak(),
             "png": f"{name}.png", "exr": f"{name}.exr"}
 
@@ -186,7 +198,7 @@ def main() -> None:
         raise SystemExit(f"camera file names repeat: {names}")
     shots = [render_shot(scene, cam, out, opts) for cam in cameras]
     report = {"scene": bpy.data.filepath, "device": device, "samples": scene.cycles.samples,
-              "tonemap": "game_tonemap.display_map", "exposure": float(opts["exposure"]),
+              "tonemap": "game_tonemap.display_map", "exposure": opts["exposure"],
               "toe": float(opts["toe"]),
               "shots": shots}
     (out / "render_report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
