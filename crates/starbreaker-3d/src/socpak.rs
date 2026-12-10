@@ -1558,6 +1558,10 @@ fn process_entity_children(
             .get("EntityClassGUID")
             .filter(|guid| is_nonzero_guid(guid))
             .map(|guid| guid.to_string());
+        // The instance's tint palette override is authored on the entity's
+        // `<RenderProxy Palette="...">`, the same record-path form as a brush's
+        // `tint_palette_paths` entry, so it resolves through the same path.
+        let tint_palette_name = extract_entity_render_proxy_palette(xml, entity);
         if let Some(geom_path) = extract_entity_geometry(xml, entity) {
             meshes.push(InteriorMesh {
                 cgf_path: geom_path,
@@ -1565,7 +1569,7 @@ fn process_entity_children(
                 transform,
                 entity_class_guid,
                 entity_class_name: None,
-                tint_palette_name: None,
+                tint_palette_name,
                 ui_canvas_guid,
                 ui_location_loc_key: None,
                 entity: entity_links::entity_ref(xml, entity),
@@ -1578,13 +1582,26 @@ fn process_entity_children(
                 transform,
                 entity_class_guid,
                 entity_class_name: None,
-                tint_palette_name: None,
+                tint_palette_name,
                 ui_canvas_guid,
                 ui_location_loc_key: None,
                 entity: entity_links::entity_ref(xml, entity),
             });
         }
     }
+}
+
+/// The per-instance tint palette record path on an entity's direct
+/// `<RenderProxy Palette="...">` child. An empty value is no override.
+fn extract_entity_render_proxy_palette(
+    xml: &CryXml,
+    entity: &starbreaker_cryxml::CryXmlNode,
+) -> Option<String> {
+    xml.node_children(entity)
+        .filter(|node| xml.node_tag(node) == "RenderProxy")
+        .flat_map(|node| xml.node_attributes(node))
+        .find(|(key, value)| *key == "Palette" && !value.is_empty())
+        .map(|(_, value)| value.to_owned())
 }
 
 fn extract_entity_geometry(
@@ -1904,6 +1921,25 @@ mod light_regressions {
         assert_eq!(lights[0].color, Some([0.5, 0.25, 0.75]));
         assert_eq!(lights[0].radius_m, Some(7.0));
         assert_eq!(lights[0].states["defaultState"].light_style, Some(3));
+    }
+}
+
+#[cfg(test)]
+mod entity_palette_regressions {
+    /// A `.soc` CryXML entity sets its tint palette on `<RenderProxy Palette=..>`
+    /// (e.g. a hangar ship-elevator `LoadingPlatform`). It must reach the mesh
+    /// like a brush's per-object palette does (WOR-1359).
+    #[test]
+    fn entity_render_proxy_palette_is_the_mesh_tint_palette() {
+        let bytes = crate::test_xml::encode(r#"<Entities><Entity EntityClass="SyntheticPlatform" Name="pad"><PropertiesDataCore><EntityGeometryResource><Geometry><Geometry><Geometry path="objects/synthetic_pad.cga"/></Geometry></Geometry></EntityGeometryResource></PropertiesDataCore><RenderProxy AllowBakedRendering="1" Palette="Libs/Foundry/Records/TintPalettes/Synthetic/synthetic_palette"/></Entity><Entity EntityClass="SyntheticProp" Name="plain"><PropertiesDataCore><EntityGeometryResource><Geometry><Geometry><Geometry path="objects/synthetic_prop.cgf"/></Geometry></Geometry></EntityGeometryResource></PropertiesDataCore><RenderProxy AllowBakedRendering="1" Palette=""/></Entity></Entities>"#);
+        let xml = starbreaker_cryxml::from_bytes(&bytes).unwrap();
+        let (meshes, _) = super::extract_cryxml_entities(&xml);
+        assert_eq!(meshes.len(), 2);
+        assert_eq!(
+            meshes[0].tint_palette_name.as_deref(),
+            Some("Libs/Foundry/Records/TintPalettes/Synthetic/synthetic_palette")
+        );
+        assert_eq!(meshes[1].tint_palette_name, None, "an empty Palette is no override");
     }
 }
 
