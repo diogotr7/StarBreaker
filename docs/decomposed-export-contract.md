@@ -1815,18 +1815,22 @@ off, so later steps (face and body controls) find each material translated
 and the head at the level its shape data has. The source is the `.chf`, or
 with `--gender` the game's default file of that gender
 (`Data\Libs\CharacterCustomizer\masculinedefault.chf` / `femininedefault.chf`).
-The package is `Packages/<name>_LOD0_TEX<mip>/`; its own meshes and
-materials are in `Data/Characters/<id>/`, where `<id>` is the name in lower
-case with each character outside `[a-z0-9_-]` as `_`. A package name may use
-ASCII letters, digits, `_` and `-` only.
+The package is `Packages/<name>_LOD0_TEX<mip>/`, with each `_` of `<name>`
+as a space (the rule of every decomposed package: `--package=default_female`
+gives `Packages/default female_LOD0_TEX0/`); its own meshes and materials
+are in `Data/Characters/<id>/`, where `<id>` is the name in lower case with
+each character outside `[a-z0-9_-]` as `_`. A package name may use ASCII
+letters, digits, `_` and `-` only.
 
 **Files.**
 - One lock for each export root: the file `.starbreaker-export.lock` at the
   root, held with an OS file lock for the whole call. A second call waits.
 - A file that exists is never written again. A missing file is written to a
   temporary name (`.<name>.<pid>.<n>.tmp`) in its folder and then renamed.
-- Package manifests are written after the assets, `scene.json` last. A
-  package with a `scene.json` is complete.
+- The character folder's `character_build.json` is written first: it claims
+  the folder before its meshes. Then the assets, then the package manifests,
+  `scene.json` last. A package with a `scene.json` is complete; a call for a
+  package without one writes the files that are missing.
 
 **Build record.** `root_entity.character.build` in `scene.json`, and the
 same object in `Data/Characters/<id>/character_build.json`:
@@ -1847,6 +1851,11 @@ Not equal, or a `scene.json` with no record: the error `package_conflict`.
 Packages whose names give one `<id>` (another texture mip, other letter
 case) share the character folder, so the folder's record must be equal
 too, `texture_mip` aside (mesh files carry no mip; texture files do).
+A character folder that exists with no `character_build.json` (an older
+`chf` export made it) is a `package_conflict` too; a folder that a stopped
+build left has its record, so the next call finishes it. The record covers the
+package and the character folder only: shared `Data/` files that an export
+from an older game build wrote are kept as they are.
 
 **Result (`--json`).** One object on stdout, also for an error. The exit
 code is 0 when `ok` is true, else 1. Logs go to stderr. Errors of the

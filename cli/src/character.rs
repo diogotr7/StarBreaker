@@ -220,6 +220,8 @@ mod tests {
         // Valid arguments reach the game data.
         let err = build(Path::new("r"), "Me", None, Some("female"), Some(missing), 0).unwrap_err();
         assert_eq!(err.code, "game_data");
+        // Only the CLI knows the path, so the message names it.
+        assert!(err.message.contains("no-such.p4k"), "{}", err.message);
     }
 
     #[test]

@@ -5,10 +5,12 @@ use starbreaker_p4k::MappedP4k;
 
 use crate::error::Result;
 
-/// Open P4k from explicit path or auto-discover.
+/// Open P4k from explicit path or auto-discover. Either error names the file.
 pub fn load_p4k(p4k_path: Option<&Path>) -> Result<MappedP4k> {
     match p4k_path {
-        Some(path) => Ok(MappedP4k::open(path)?),
+        Some(path) => MappedP4k::open(path).map_err(|source| {
+            starbreaker_p4k::discover::OpenError::Open { path: path.to_path_buf(), source }.into()
+        }),
         None => Ok(starbreaker_p4k::open_p4k()?),
     }
 }

@@ -256,8 +256,9 @@ fn conflict(what: &str, diff: &[&str]) -> BuildError {
 /// Under the export root lock: an existing package with the same record is
 /// the result (no export, no file written); one with another record is a
 /// `package_conflict`, and so is a character folder that another character
-/// made. Else `export` runs, `record` is stored in its `scene.json` and in
-/// the character folder, and the files that are missing are written.
+/// made or that has no record. Else `export` runs, `record` is stored in its
+/// `scene.json` and in the character folder, and the files that are missing
+/// are written: the character folder's record first, `scene.json` last.
 pub fn build_package(
     root: &Path,
     paths: &PackagePaths,
@@ -275,15 +276,33 @@ pub fn build_package(
         return Ok(BuildOutcome { scene: scene.into(), created: false, record: existing, files: WriteReport::default() });
     }
     let character_path = root.join(&paths.character_record);
-    if let Some(value) = read_json(&character_path)? {
-        // Another package of this folder: the meshes only, not the texture mip.
-        let diff: Vec<_> = parse_record(&character_path, value)?
-            .differences(record)
-            .into_iter()
-            .filter(|field| *field != "texture_mip")
-            .collect();
-        if !diff.is_empty() {
-            return Err(conflict(&paths.character_record, &diff));
+    match read_json(&character_path)? {
+        Some(value) => {
+            // Another package of this folder: the meshes only, not the texture mip.
+            let diff: Vec<_> = parse_record(&character_path, value)?
+                .differences(record)
+                .into_iter()
+                .filter(|field| *field != "texture_mip")
+                .collect();
+            if !diff.is_empty() {
+                return Err(conflict(&paths.character_record, &diff));
+            }
+        }
+        None => {
+            // A folder with no record holds meshes of unknown origin (an
+            // older `chf` export); the missing-only rule would keep them.
+            let folder = Path::new(&paths.character_record)
+                .parent()
+                .expect("the character record is in a folder");
+            if root.join(folder).exists() {
+                return Err(BuildError::new(
+                    "package_conflict",
+                    format!(
+                        "{} exists and was not made by `character build`; use another --package name",
+                        folder.display()
+                    ),
+                ));
+            }
         }
     }
     let mut export = export()?;
@@ -305,12 +324,17 @@ pub fn build_package(
     let record_json = serde_json::to_value(record).expect("serialize build record");
     character["build"] = record_json.clone();
     manifest.bytes = serde_json::to_vec_pretty(&value).expect("serialize scene.json");
-    export.files.push(ExportedFile {
+    // The character folder's record first: it claims the folder, so a build
+    // that stops before scene.json is finished by the next one.
+    let character_record = ExportedFile {
         relative_path: paths.character_record.clone(),
         bytes: serde_json::to_vec_pretty(&record_json).expect("serialize build record"),
         kind: ExportedFileKind::PackageManifest,
-    });
-    let files = write_missing(root, &export.files).map_err(io)?;
+    };
+    let mut files = write_missing(root, std::slice::from_ref(&character_record)).map_err(io)?;
+    let rest = write_missing(root, &export.files).map_err(io)?;
+    files.written.extend(rest.written);
+    files.kept.extend(rest.kept);
     Ok(BuildOutcome { scene: scene.into(), created: true, record: record.clone(), files })
 }
 

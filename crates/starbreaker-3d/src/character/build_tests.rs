@@ -128,6 +128,52 @@ fn a_scene_without_a_record_is_a_conflict() {
 }
 
 #[test]
+fn a_character_folder_without_a_record_is_a_conflict() {
+    // An older `chf` export made the folder; its meshes have no build record.
+    let root = scratch("nofolderrecord");
+    let folder = root.join(CHARACTER_RECORD);
+    let folder = folder.parent().unwrap();
+    fs::create_dir_all(folder).unwrap();
+    fs::write(folder.join("body.blend"), b"older").unwrap();
+    let before = mtimes(folder);
+    let err = build_package(&root, &paths(SCENE), &record("aa"), || panic!("no export")).unwrap_err();
+    assert_eq!(err.code, "package_conflict");
+    assert!(err.message.contains("Data/Characters/synthetic"), "{}", err.message);
+    assert_eq!(mtimes(folder), before);
+    assert!(!root.join(SCENE).exists());
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn an_interrupted_build_is_finished_by_the_next_one() {
+    // The first build stops after the character folder's first mesh: a
+    // file where a later asset needs a folder makes that asset's write fail.
+    let root = scratch("interrupted");
+    let export = || {
+        let mut e = synthetic_export();
+        let body = "Data/Characters/synthetic/body.blend";
+        e.files.insert(1, file(body, b"body", ExportedFileKind::MeshAsset));
+        e.files.push(file("Data/Blocked/mesh.blend", b"blocked", ExportedFileKind::MeshAsset));
+        Ok(e)
+    };
+    fs::create_dir_all(root.join("Data")).unwrap();
+    fs::write(root.join("Data/Blocked"), b"not a folder").unwrap();
+    let err = build_package(&root, &paths(SCENE), &record("aa"), export).unwrap_err();
+    assert_eq!(err.code, "io");
+    assert!(root.join("Data/Characters/synthetic/body.blend").exists());
+    assert!(!root.join(SCENE).exists());
+
+    // The folder is claimed by its record, so the next build finishes it.
+    fs::remove_file(root.join("Data/Blocked")).unwrap();
+    let next = build_package(&root, &paths(SCENE), &record("aa"), export).unwrap();
+    assert!(next.created);
+    assert!(next.files.kept.iter().any(|p| p == "Data/Characters/synthetic/body.blend"), "{:?}", next.files);
+    assert!(next.files.written.iter().any(|p| p == "Data/Blocked/mesh.blend"), "{:?}", next.files);
+    assert_eq!(next.files.written.last().map(String::as_str), Some(SCENE));
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
 fn a_failed_export_writes_nothing() {
     let root = scratch("failed");
     let err = build_package(&root, &paths(SCENE), &record("aa"), || Err(BuildError::new("export_failed", "synthetic"))).unwrap_err();
