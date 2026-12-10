@@ -1,0 +1,167 @@
+# Engine light, ambient and exposure rule (WOR-1327)
+
+How Star Engine turns an authored light into surface brightness, where the
+ambient light in a hangar or ship interior comes from, and what that means for
+the Blender scene. Read from the LIVE shader cache (grammar cache `0x00b222be`)
+with the StarBreaker MCP `shader_source` / `shader_search` tools, from the
+`.soc` CryXML of the hangar and the Clipper, and from one Blender measurement.
+Formulas are paraphrased; decoded shader source is game content and is not
+committed. Companion note for the final image: `docs/game-tone-map-and-exposure.md`
+(WOR-1319 branch).
+
+## 1. Punctual lights (Omni, SoftOmni, Projector)
+
+Sources: `ShadeLib` (`GetPhysicalLightAttenuation`, `GetLightForcedDistanceFade`,
+`GetSpotAttenuation`, `DiffuseLambert`), `MergedTiledShading`
+(`TiledLight_ProcessLight`), `TiledShadingFragLib` (`frag_default_light_callback`).
+
+For a surface at distance `d` from the light, the engine adds to the diffuse
+accumulator, per colour channel:
+
+```
+diffuse += C * NdotL * phys(d) * fade(d) * cone * projTex
+C        = light colour (state colour * state intensity, set on the CPU)
+phys(d)  = 1 / (1 + t * max(d / rb - 1, 0))^2      # rb = bulb radius, t = attenuationTweak
+         = (rb / d)^2 for t = 1 and d > rb; 1 inside the bulb
+fade(d)  = saturate((1 - d / R) / f)^2            # R = lightRadius, f = forced-falloff fraction (CPU)
+cone     = 1 - saturate((cosInner - PdotL) / width)^2   # projectors; then the projector texture
+DiffuseLambert(NdotL) = NdotL                     # no 1/pi
+```
+
+The pixel is `albedo * diffuse` (plus specular, which uses the same `C`,
+`phys` and `fade` and `light.color.a` as the specular multiplier).
+
+Consequences:
+
+- **Brightness at distance scales with `intensity * bulbRadius^2`**, not with
+  intensity alone. `sizeParams.bulbRadius` is part of the light's strength.
+  `lightRadius` is only a cut-off window (0 at `R`), not the falloff.
+- The engine convention has no `1/pi` in the diffuse term, so `C` is π times
+  the radiance of the bulb surface. Read with `HDR_LUMINANCE_SCALE = 1000`
+  (`common`): `C = 1` is a bulb of about 1000/π cd/m². With that reading the
+  authored data is physically coherent: hangar key floods `I = 50, rb = 0.5 m`
+  (a 1 m disc of ~16 000 cd/m²), hangar wall omnis `I = 0.1, rb = 0.05`,
+  Clipper cabin projectors `I = 0.2, rb = 0.2`, Clipper indicator omnis
+  `I = 0.01, rb = 0.001` (a 2 mm LED that lights nothing).
+- Whether the CPU multiplies `intensity * colour` by a further constant `K`
+  before upload is **not in the shader cache**. `K = 1` is the CryEngine
+  convention and gives the coherent units above. `K` only matters for the
+  ratio between lights and emissive surfaces (section 4); with auto exposure
+  it does not change the ratio between two lit surfaces.
+
+### Planar lights
+
+Source: `AreaLightDiffuse` (`PlanarLightDiffuse`, `PlanarLightSolidAngle`).
+The diffuse term is `C * Ω * mean(NdotL)` over the light's rectangle (5-point
+or form-factor integration), with `Ω` the solid angle of the
+`planeWidth x planeHeight` rectangle. So `C` is again π times the panel's
+radiance, and brightness scales with `intensity * area`, not with the bulb
+radius. The rectangle comes from the projector matrix; that its full size is
+`planeWidth x planeHeight` (not twice that) is an assumption to check.
+
+### Ambient lights (`lightType = Ambient`)
+
+Same file, `isAmbient` branch: no inverse-square term; the weight is
+`saturate(1 - (d/R)^2)^2` and NdotL culling is off when the colour is below 1.
+They are fill lights over a radius. Neither the hangar nor the Clipper has
+any; Aurora Mk2 does (`docs/star-citizen-lighting-research.md`).
+
+## 2. Converting to Blender (measured)
+
+Measured in Blender 5.3.1 Cycles (white Lambert plane, no bounces, Standard view):
+a point light of power `P` W at distance `d` gives a pixel value of
+`P / (4π² d²)` (1000 W at 2 m: 6.38 measured, 6.33 predicted); a spot light
+gives the same value inside its cone (Blender does not concentrate spot power);
+a sun of strength `S` gives `S / π`. So, to keep the Blender render in engine
+scene units (1.0 = 1000 cd/m² before exposure):
+
+| Engine light | Blender light | Power |
+|---|---|---|
+| Omni / SoftOmni | POINT, `shadow_soft_size = rb` | `P = 4π² · K · I · rb² / t²` per channel colour |
+| Projector | SPOT, same radius, cone from FOV, projector texture as gobo | same `P` |
+| Planar | AREA RECTANGLE `planeWidth x planeHeight` | `P = π² · K · I · w · h` |
+| any | cut-off at `lightRadius` | EEVEE `cutoff_distance = R`; Cycles has no cut-off |
+
+(`t² ` is the far-field form of `attenuationTweak`; it is exact for `t = 1`,
+which is 92% of exported hangar lights and 96% of Clipper lights.)
+
+What the export and add-on do today (`socpak.rs`
+`authored_light_intensity_to_candela`, add-on `_light_energy_to_blender`):
+`P = I · 1500 · 4π/683 · 20 ≈ 552 · I` for point/spot, and
+`P = I / 120` for area. Bulb radius and plane size do not enter the power, and
+`shadow_soft_size` is derived from the attenuation radius. Compared with the
+rule, a hangar flood (`rb = 0.5`) and a wall omni (`rb = 0.05`) of equal
+intensity are 100x apart in the engine and equal in Blender. Both factors
+(1500, 20) are on the WOR-1049 retirement list; this rule replaces them.
+
+## 3. Lights that do not light surfaces
+
+`LightComponentParams` has separate `affectsObjects` and `affectsFog` flags
+(DataCore struct). The tiled surface loop has no fog-only light type; a light
+with `affectsObjects = 0` is a flare / fog light. Counts in the LIVE data:
+
+| Container | Lights | `affectsObjects = 0` |
+|---|---:|---:|
+| `hangar_xltop_001.soc` | 1501 | 568 (482 of them the `*_glow_omni` wall glows) |
+| Clipper (all socpaks) | 345 (soc) | 0 |
+
+Until WOR-1327 the export did not carry the flag, so the add-on lit the hangar
+with 568 extra lights. The export now writes `affects_objects` and
+`affects_fog` (contract: Light records).
+
+## 4. Emissive surfaces
+
+`ShadeLib.CalculateEmissive`: `emissive = glowColour * (materialGlow + instanceGlow)`,
+with the material glow as `400 * glow²` (`common.MaterialGlowToLinearGlow`),
+in the same scene units as the lights. The shader-graph export already encodes
+glow this way (`starbreaker-shadergraph` `AttributeEncode::LinearGlow`).
+Emissive surfaces also feed the engine's GI (`GlobalIllumination_Shared_Tracing`
+calls `CalculateEmissive`), so in game a light panel does add bounce light;
+Cycles does the same with emission shaders. With `K = 1`, lights and emission
+share units and the ratio of a screen to a lit wall is fixed by the data.
+
+## 5. Ambient and reflections
+
+- Hangar (`hangar_xltop_001.soc`): `EnvironmentProbe` entities
+  (`EntityComponentEnvironmentLight`) with `runtimeGBuffer = 1`,
+  `numDiffuseBounce = 0`, `cubemapTexture = ""`, box projection, default state
+  `intensity = 1`. Four more `EnvironmentLight` entities are `active = 0`.
+- Clipper (`base_int_body_main.soc`): 11 runtime probes, default intensity
+  1 (6), 2 (3), 2.5 (1) and 4 (1).
+- There is **no baked cubemap** to export: the engine renders the probes at
+  run time from the lit scene. Indirect light in the game is that capture
+  (one bounce of the same lights and emissives) plus the GI system. In Blender
+  the match is Cycles path tracing with diffuse bounces, not an HDRI or a
+  world colour. The Blender world should be black inside a hangar or ship.
+- Gap: a probe with `intensity > 1` scales indirect light inside its box
+  (up to x4 in one Clipper volume). Cycles has no per-volume indirect gain;
+  not exported, flagged here.
+
+## 6. Exposure
+
+Auto exposure, histogram metered to middle grey with an EV-dependent
+compensation (`docs/game-tone-map-and-exposure.md`). There is no fixed hangar
+exposure in the data: the four `OpticsExposure` CPU constants are not in the
+P4k. Each screenshot has its own exposure.
+
+## 7. How to test with the reference shots
+
+- Compare ratios **within one frame**. Shot `clipper_apis_1.png` has floor,
+  wall and paint in one frame; that is a valid test. `newbab_xltop_8_floor.png`
+  and `newbab_xltop_8_wall.png` are two frames with two auto exposures, so the
+  floor/wall ratio across them is not defined unless exposure was locked when
+  they were taken (question on WOR-1318).
+- Undo `ToSRGB` and keep both patches below display 0.5 (linear part of the
+  tone curve), then compare linear ratios. Exposure cancels in the ratio.
+- In Blender: world black, the light rule of section 2, `affects_objects =
+  false` lights off, Cycles with bounces, Standard view; read linear EXR values.
+
+## Status
+
+| Item | Owner | State |
+|---|---|---|
+| `affects_objects` / `affects_fog` in the export | exporter | done (WOR-1327) |
+| power from `I · rb²` / `I · area`, soft size = `rb`, skip `affects_objects = false`, EEVEE cut-off = `lightRadius` | add-on | filed for Narvi |
+| retire `LIGHT_AUTHORED_INTENSITY_SCALE`, `AMBIENT_PROXY_DIRECT_FACTOR`, `LIGHT_VISUAL_GAIN` | exporter + add-on | after the add-on uses the rule (WOR-1049) |
+| `K`, planar size, shot-8 exposure | Tom | WOR-1318 |
+| render comparison against shot 1 | add-on | after the add-on change; needs a render, not run here |

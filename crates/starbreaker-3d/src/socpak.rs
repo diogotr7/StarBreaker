@@ -2031,7 +2031,9 @@ fn build_light_info_from_fields(
         shadow_casting: source.boolean("shadowParams.shadowCasting"),
         max_shadow_cast_distance_m: source.float("shadowParams.maxShadowCastDist"),
         affects_this_area_only: source.boolean("affectsThisAreaOnly"),
-        affect_gi: light_fields::affect_gi(
+        affects_objects: source.boolean("affectsObjects"),
+        affects_fog: source.boolean("affectsFog"),
+        affect_gi:light_fields::affect_gi(
             source.attr("affectGI"),
             source.boolean("affectsObjects"),
         ),

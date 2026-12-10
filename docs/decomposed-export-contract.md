@@ -390,6 +390,7 @@ attribute.
 | `shadow_casting` | `shadowParams.shadowCasting` | null |
 | `max_shadow_cast_distance_m` | `shadowParams.maxShadowCastDist` | null |
 | `affects_this_area_only`, `affect_gi` | component `affectsThisAreaOnly`, resolved `affectGI` | null |
+| `affects_objects`, `affects_fog` | component `affectsObjects`, `affectsFog` | null |
 | `attenuation_tweak` | `miscParams.attenuationTweak` | 1.0 |
 | `plane_softness` | `miscParams.planeSoftness` | null |
 | `fade_min_distance_m`, `fade_max_distance_m` | `fadeParams.minDistance`, `maxDistance` | null |
@@ -408,6 +409,11 @@ catalogue and bundled exports.
 `On` / `Off` or boolean spellings directly, and `InheritAffectsObjects` from the
 merged component's `affectsObjects` flag. `affect_gi` is nullable: unknown modes
 or a missing inherited objects flag remain null, preserving the raw mode.
+`affects_objects = false` means the engine does not apply the light to
+surfaces (it only drives a flare and/or fog); a renderer should leave such a
+light out of surface lighting. `affects_fog` is kept for volumetric consumers.
+Both are additive, nullable fields (WOR-1327); see
+`docs/engine-light-ambient-exposure-rule.md` for the light rule they feed.
 Unresolved GI warns once per export. Missing importance enum metadata also
 warns once per export; ordinals remain null and source names are preserved.
 

@@ -955,6 +955,13 @@ pub struct LightInfo {
     pub max_shadow_cast_distance_m: Option<f32>,
     #[serde(default)]
     pub affects_this_area_only: Option<bool>,
+    /// Raw `affectsObjects`: false means the engine does not apply the light
+    /// to surfaces (flare / fog only). Missing flag stays None.
+    #[serde(default)]
+    pub affects_objects: Option<bool>,
+    /// Raw `affectsFog`: whether the light lights volumetric fog.
+    #[serde(default)]
+    pub affects_fog: Option<bool>,
     #[serde(default)]
     pub affect_gi: Option<bool>,
     /// Original boolean/enum spelling; affect_gi resolves InheritAffectsObjects.

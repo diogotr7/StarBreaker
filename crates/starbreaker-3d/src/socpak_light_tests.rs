@@ -193,6 +193,22 @@ fn default_state_wins_even_when_off() {
 }
 
 #[test]
+fn surface_and_fog_flags_are_exported() {
+    // WOR-1327: affectsObjects="0" lights do not light surfaces in the engine;
+    // consumers need the flag to leave them out of surface lighting.
+    for (objects, fog) in [(false, false), (false, true), (true, false), (true, true)] {
+        let light = parse(&format!(
+            r#"<EntityComponentLight affectsObjects="{objects}" affectsFog="{fog}"/>"#
+        ));
+        assert_eq!(light["affects_objects"], objects);
+        assert_eq!(light["affects_fog"], fog);
+    }
+    let light = parse(r#"<EntityComponentLight/>"#);
+    assert!(light["affects_objects"].is_null(), "missing flag stays null");
+    assert!(light["affects_fog"].is_null(), "missing flag stays null");
+}
+
+#[test]
 fn enum_attributes_preserve_names_and_resolve_inherited_gi() {
     // Enum discriminators are component schema, not asset-specific data values.
     for affects_objects in [false, true] {
