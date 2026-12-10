@@ -5,7 +5,11 @@ Command (the ship's ``scene.blend`` is the open file):
     blender -b "<export>/Packages/<ship>/scene.blend" --python-exit-code 1 \\
         --python scripts/shader_compare/blender_solve.py -- \\
         --image shot.png [--init rough_camera.json] --out solved_camera.json \\
-        [--overlay overlay.png] [--fix-fov] [--scratch DIR]
+        [--overlay overlay.png] [--fix-fov] [--scratch DIR] [--hide-collection NAME ...]
+
+``--hide-collection``: objects of this collection are not ship (for example the
+compare scene's hangar rig): they are left out of the position/normal passes,
+so their outlines and creases never become edge points.
 
 The rough start: ``--init`` (``camera.py`` JSON), else the .blend's scene
 camera (place it by hand near the screenshot's view; set its FOV to the game's
@@ -107,6 +111,8 @@ def main(argv) -> None:
     ap.add_argument("--overlay")
     ap.add_argument("--fix-fov", action="store_true", help="keep the init FOV (when the game FOV is known exactly)")
     ap.add_argument("--scratch")
+    ap.add_argument("--hide-collection", action="append", default=[],
+                    help="leave this collection's objects out of the edge passes (not ship); repeatable")
     args = ap.parse_args(argv)
     scratch = Path(args.scratch or tempfile.mkdtemp(prefix="shader_compare_"))
     scratch.mkdir(parents=True, exist_ok=True)
@@ -118,7 +124,13 @@ def main(argv) -> None:
         init = camera_from_object(bpy.context.scene.camera, w, h)
     else:
         raise SystemExit("no --init and the .blend has no scene camera")
-    cam, points = solve(rgb, init, scratch, fix_fov=args.fix_fov)
+    hidden = []
+    for name in args.hide_collection:
+        coll = bpy.data.collections.get(name)
+        if coll is None:
+            raise SystemExit(f"--hide-collection: no collection {name!r} in the .blend")
+        hidden.extend(coll.all_objects)
+    cam, points = solve(rgb, init, scratch, hidden=hidden, fix_fov=args.fix_fov)
     cam.save(args.out)
     if args.overlay:
         write_overlay(rgb, cam, points, args.overlay)

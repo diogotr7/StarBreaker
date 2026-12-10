@@ -25,7 +25,8 @@ Colours are compared in LINEAR light (sRGB decoded). A patch colour is the
 per-channel median of its kept pixels. A ratio (patch A / patch B, per channel
 and for luminance) cancels most of a light-level difference between the game
 and Blender, so it is the main colour check; ``ratio_error_pct`` is
-Blender's ratio over the game's ratio, minus one.
+Blender's ratio over the game's ratio, minus one. A ratio over a black patch
+(no light reached it) has no value: ``null`` in the JSON, ``n/a`` in the table.
 
 Masks: a PNG the size of its image, white = leave the pixel out (the bike
 rider, HUD left-overs, reflections). ``--exclude-bright V`` also leaves out
@@ -118,6 +119,15 @@ def patch_colour(srgb: np.ndarray, keep: np.ndarray, rect) -> tuple[np.ndarray, 
     return np.median(srgb_to_linear(region), axis=0), int(len(region))
 
 
+def _ratio(a, b) -> list:
+    """Per-element a / b; None where b is not positive (no signal: a black patch has no ratio)."""
+    return [x / y if y > 0 else None for x, y in zip(a, b)]
+
+
+def _rgbl(c: list) -> list:
+    return c + [float(np.dot(c, LUMA))]
+
+
 def patch_tables(game, blender, keep_g, keep_b, spec: dict, aligned: bool) -> dict:
     patches = {}
     for p in spec.get("patches", []):
@@ -130,22 +140,21 @@ def patch_tables(game, blender, keep_g, keep_b, spec: dict, aligned: bool) -> di
             "game_linear": g.tolist(), "blender_linear": b.tolist(),
             "game_pixels": ng, "blender_pixels": nb,
             "delta_e76": float(np.linalg.norm(linear_to_lab(b) - linear_to_lab(g))),
-            "blender_over_game": (b / np.maximum(g, 1e-6)).tolist(),
+            "blender_over_game": _ratio(b.tolist(), g.tolist()),
         }
     ratios = []
     for a, b in spec.get("ratios", []):
         pa, pb = patches[a], patches[b]
-        rg = np.array(pa["game_linear"] + [float(np.dot(pa["game_linear"], LUMA))]) / \
-            np.maximum(np.array(pb["game_linear"] + [float(np.dot(pb["game_linear"], LUMA))]), 1e-6)
-        rb = np.array(pa["blender_linear"] + [float(np.dot(pa["blender_linear"], LUMA))]) / \
-            np.maximum(np.array(pb["blender_linear"] + [float(np.dot(pb["blender_linear"], LUMA))]), 1e-6)
-        ratios.append({"a": a, "b": b, "game_ratio_rgbl": rg.tolist(), "blender_ratio_rgbl": rb.tolist(),
-                       "ratio_error_pct_rgbl": (100.0 * (rb / np.maximum(rg, 1e-6) - 1.0)).tolist()})
+        rg = _ratio(_rgbl(pa["game_linear"]), _rgbl(pb["game_linear"]))
+        rb = _ratio(_rgbl(pa["blender_linear"]), _rgbl(pb["blender_linear"]))
+        err = [None if x is None or y is None or y <= 0 else 100.0 * (x / y - 1.0) for x, y in zip(rb, rg)]
+        ratios.append({"a": a, "b": b, "game_ratio_rgbl": rg, "blender_ratio_rgbl": rb,
+                       "ratio_error_pct_rgbl": err})
     return {"patches": patches, "ratios": ratios}
 
 
 def _fmt(v) -> str:
-    return " ".join(f"{x:.4f}" for x in v)
+    return " ".join("n/a" if x is None else f"{x:.4f}" for x in v)
 
 
 def markdown(report: dict) -> str:
@@ -168,7 +177,7 @@ def markdown(report: dict) -> str:
         lines += ["## Ratios (A / B: R G B luminance)", "",
                   "| A / B | game | Blender | error % |", "| --- | --- | --- | --- |"]
         for r in report["ratios"]:
-            err = " ".join(f"{x:+.1f}" for x in r["ratio_error_pct_rgbl"])
+            err = " ".join("n/a" if x is None else f"{x:+.1f}" for x in r["ratio_error_pct_rgbl"])
             lines.append(f"| {r['a']} / {r['b']} | {_fmt(r['game_ratio_rgbl'])} | "
                          f"{_fmt(r['blender_ratio_rgbl'])} | {err} |")
         lines.append("")

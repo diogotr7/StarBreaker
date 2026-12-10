@@ -75,6 +75,21 @@ class CompareTests(unittest.TestCase):
         self.assertGreater(a_b["ratio_error_pct_rgbl"][1], 100)  # green
         self.assertAlmostEqual(a_b["ratio_error_pct_rgbl"][0], 0.0, places=6)  # red unchanged
 
+    def test_ratio_over_a_black_patch_is_undefined(self):
+        # A patch that renders black (a rig plane no light reaches) has no ratio:
+        # report n/a, not a division by a tiny floor (WOR-1325 printed +73198 %).
+        g = scene()
+        b = scene()
+        b[:, 60:] = 0
+        r = compare(self.write("g.png", g), self.write("b.png", b), self.dir / "out",
+                    patches=self.dir / "patches.json")
+        a_wall = r["ratios"][1]
+        self.assertEqual(a_wall["blender_ratio_rgbl"], [None] * 4)
+        self.assertEqual(a_wall["ratio_error_pct_rgbl"], [None] * 4)
+        md = (self.dir / "out" / "report.md").read_text()
+        self.assertIn("| a / wall |", md)
+        self.assertIn("n/a", md)
+
     def test_mask_leaves_out_pixels(self):
         g = scene()
         b = scene()

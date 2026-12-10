@@ -6,7 +6,7 @@ render from that camera.
 
 | Need | Command |
 | --- | --- |
-| Camera of a screenshot (shots 1-3) | `blender -b <scene.blend> --python-exit-code 1 --python scripts/shader_compare/blender_solve.py -- --image shot.png --out camera.json [--init rough.json] [--overlay overlay.png]` |
+| Camera of a screenshot (shots 1-3) | `blender -b <scene.blend> --python-exit-code 1 --python scripts/shader_compare/blender_solve.py -- --image shot.png --out camera.json [--init rough.json] [--overlay overlay.png] [--hide-collection "ShaderCompare Hangar"]` |
 | Colour compare, aligned (shots 1-3) | `uv run python scripts/shader_compare/compare.py game.png blender.png --out DIR --patches patches.json [--mask-game M.png]` |
 | Colour compare, close-up (shot 4) | `uv run python scripts/shader_compare/compare.py game.png blender.png --out DIR --mode patches --patches patches.json` |
 | Side by side (shot 5, POM) | `uv run python scripts/shader_compare/compare.py game.png blender.png --out DIR --mode side` |
