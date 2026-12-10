@@ -43,6 +43,28 @@ Consequences:
   (a 1 m disc of ~16 000 cd/m²), hangar wall omnis `I = 0.1, rb = 0.05`,
   Clipper cabin projectors `I = 0.2, rb = 0.2`, Clipper indicator omnis
   `I = 0.01, rb = 0.001` (a 2 mm LED that lights nothing).
+
+### The fade fraction `f` (WOR-1360)
+
+`MergedTiledShading` reads `1/f` per light from `light.attenuationParams.z`
+(GI: `forcedFalloffRcp`, a half float in the packed light). The CPU fills it;
+it is not in the data:
+
+- shader cache: only the per-light upload above;
+- DataCore: `LightComponentParams` has no such field (`sizeParams` holds
+  `lightRadius`, `bulbRadius`, `planeWidth`, `planeHeight`; `fadeParams` is the
+  camera-distance fade `minDistance`/`maxDistance`, a different thing;
+  `miscParams.attenuationTweak` is `t`);
+- `Engine/Config/*.cfg` and `CVarGroups/*.cfg`: no light falloff CVar.
+
+Where the engine computes the same fade without the uploaded value, it uses
+`f = 0.2`: `LightBeam` and `GasCloudGen` call `GetLightForcedDistanceFade(d,
+1/R, 1/0.2)`. **Stand-in: `f = 0.2`** (full light out to `0.8 R`, 0 at `R`).
+WOR-1355 rendered the two ends in Cycles: `f = 1` (`(1 - d/R)^2`) turns the
+hull nearly black; `f -> 0` (a hard cut at `R`) takes the shot-1 crop
+bg/hull ratio from 2.31 to 0.82. `f = 0.2` is close to the hard cut and has
+not been rendered yet. If a per-light `f` is ever found, only this constant
+changes.
 - Whether the CPU multiplies `intensity * colour` by a further constant `K`
   before upload is **not in the shader cache**. `K = 1` is the CryEngine
   convention and gives the coherent units above. `K` only matters for the
@@ -80,10 +102,34 @@ scene units (1.0 = 1000 cd/m² before exposure):
 | Omni / SoftOmni | POINT, `shadow_soft_size = rb` | `P = 4π² · K · I · rb² / t²` per channel colour |
 | Projector | SPOT, same radius, cone from FOV, projector texture as gobo | same `P` |
 | Planar | AREA RECTANGLE `planeWidth x planeHeight` | `P = π² · K · I · w · h` |
-| any | cut-off at `lightRadius` | EEVEE `cutoff_distance = R`; Cycles has no cut-off |
+| any | cut-off at `lightRadius` | EEVEE `cutoff_distance = R`; Cycles: light node window below |
 
 (`t² ` is the far-field form of `attenuationTweak`; it is exact for `t = 1`,
 which is 92% of exported hangar lights and 96% of Clipper lights.)
+
+### Cycles window (WOR-1360)
+
+Cycles has no light cut-off, and the power above is the far field. Both are
+fixed by a light node tree on each Omni / SoftOmni / Projector lamp, measured
+to work in Cycles on WOR-1355:
+
+```
+d        = Light Path > Ray Length
+strength = phys(d) * fade(d) * (t * d / rb)^2      # f = 0.2, section 1
+```
+
+The last factor cancels the `rb² / t²` in the power, so the product is the
+engine's `phys(d) * fade(d)` at every distance, including `t != 1` and inside
+the bulb. The power stays as in the table, so EEVEE (which ignores light node
+trees and uses `cutoff_distance = R`) is unchanged. With a projector gobo the
+strength goes into the same Emission node the gobo colour drives.
+
+Where it lives: the exporter, next to the gobo tree it already writes into the
+`scene.blend` lamp (`blend_assembly`), because the add-on does not rebuild
+lamps when the file is opened. The add-on's `create_light` (the
+`import_package` path) builds the same tree from the record's `bulb_radius_m`,
+`attenuation_tweak` and `radius_m`. The state switch does not touch it: it
+holds no intensity.
 
 What the export and add-on do today (`socpak.rs`
 `authored_light_intensity_to_candela`, add-on `_light_energy_to_blender`):
@@ -163,5 +209,6 @@ P4k. Each screenshot has its own exposure.
 | `affects_objects` / `affects_fog` in the export | exporter | done (WOR-1327) |
 | power from `I · rb²` / `I · area`, soft size = `rb`, skip `affects_objects = false`, EEVEE cut-off = `lightRadius` | exporter `scene.blend` lamps (`blend_assembly/light_power.rs`) + add-on (`importer/light_power.py`, state switch) | done (WOR-1331) |
 | retire `LIGHT_AUTHORED_INTENSITY_SCALE`, `AMBIENT_PROXY_DIRECT_FACTOR`, `LIGHT_VISUAL_GAIN` | exporter + add-on | after the add-on uses the rule (WOR-1049) |
+| Cycles window `phys * fade * (t d / rb)^2`, `f = 0.2` stand-in | exporter lamp node tree + add-on `create_light` | rule decided (WOR-1360); build: follow-up |
 | `K`, planar size, shot-8 exposure | Tom | WOR-1318 |
 | render comparison against shot 1 | add-on | after the add-on change; needs a render, not run here |
