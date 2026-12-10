@@ -73,3 +73,13 @@ palette change; never re-tune on a stale scene.
 
 **Action:** workflow §5 step 5 makes the fresh re-import mandatory before
 verification.
+
+## 6. Entities carry their own palette on RenderProxy
+
+_2026-12-10_
+
+**Observed:** (WOR-1359) the New Babbage XL hangar floor rendered white. The lead was ledger item 2 ("4134 objects on `palette/default`"), but parsing showed two separate things. (a) 4097 of those are brushes whose per-object index points at the socpak's own `Libs/Foundry/Records/TintPalettes/default` entry: an explicit assignment, not a missing override. The parent `ObjectContainerModifier` (`SEntityComponentProceduralOCModifierParams.OverrideTintPalette`) and the `Hangar_XLTop_NewBabbage` entity set no palette, so this is faithful to the data. (b) The floor the ship stands on is not a brush. It is the `LoadingPlatform` entity's CGA, and an entity sets its palette on `<RenderProxy Palette="...">` in the `.soc` CryXML. The exporter dropped that attribute, so the entity exported with `palette_id: null`.
+
+**Improvement:** a socpak object can get its palette from two places: the brush index (`tint_palette_paths`) and the entity's `RenderProxy@Palette`. Before blaming the scene default, check which kind of object the wrong surface is.
+
+**Action:** `socpak.rs` reads `RenderProxy@Palette` into `InteriorMesh.tint_palette_name` (test `entity_render_proxy_palette_is_the_mesh_tint_palette`); workflow §3 lists both sources. Still open: palette paths with a `<N>` suffix or a `|Child` part do not resolve by exact short name.

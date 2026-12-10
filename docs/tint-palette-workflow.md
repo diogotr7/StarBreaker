@@ -50,6 +50,15 @@ every scene instance / object references one by **`palette_id`**.
   `tint_palette_paths` list. `0xFFFF` / out-of-range / `unknown3 != 0` ⇒ no
   override ⇒ the **default** palette. The index is decoded at chunk offset
   **+172 (word2)**, NOT +170 (word1, which is flags) — see ledger item 1.
+  An index pointing at the socpak's own `TintPalettes/default` entry is an
+  explicit assignment, not "no override".
+- **Socpak entities** (the `.soc` CryXML `<Entity>`s, e.g. a hangar's ship
+  elevator `LoadingPlatform`) are not brushes: their palette is the
+  `<RenderProxy Palette="...">` attribute (same record-path form), decoded
+  into `InteriorMesh.tint_palette_name` — see ledger item 6. A parent
+  `ObjectContainerModifier` can also set
+  `SEntityComponentProceduralOCModifierParams.OverrideTintPalette`; the
+  exporter does not read it yet (no New Babbage hangar instance sets it).
 - Resolution into a real palette happens in `pipeline/interiors.rs`
   (`resolve_interior_palette`, EXACT short-name match) and the per-object path
   flows `tint_palette_index → tint_palette_paths[i] → tint_palette_name →
