@@ -1417,7 +1417,17 @@ Each animation clip object (`animation/serialise.rs`, `clip_to_json`) contains:
   samples). The addon uses it as the anchor for
   `result = bind ⋅ (start⁻¹ ⋅ sample)`; CAF clips omit both and the addon
   anchors on the first sample.
-- `fragments` — optional Mannequin ADB fragment metadata for clips reached from the owning entity's `SAnimationControllerParams` (`animation/mannequin.rs`): `fragment`, `guid`, `tags`, `frag_tags`, `blend_out_duration`, `option_weight`, `scopes`, `animations` (each with `name`, `blend` timings, and optional `flags` / `speed`), and optional `procedurals`
+- `fragments` — optional Mannequin ADB fragment metadata for clips reached from the owning entity's `SAnimationControllerParams` (`animation/mannequin.rs`): `fragment`, `guid`, `tags`, `frag_tags`, `blend_out_duration`, `option_weight`, `scopes`, `scope_defs`, `animations` (each with `name`, `blend` timings, and optional `flags` / `speed`), and optional `procedurals`
+  - `scope_defs` — optional, present whenever `scopes` is: one record per
+    name in `scopes`, in the same order, from the ControllerDef `ScopeDefs`
+    entry of that scope: `name`, `tags` (the ScopeDef `Tags` split on `+`;
+    `[]` when absent), and, when authored, `context` (string) and `layer`
+    (integer). Mannequin picks the fragment option for each scope by that
+    scope's own tags and stacks scopes by layer; a scope with tags
+    `["Landing_Gear_A"]` plays the option tagged `Landing_Gear_A`, an
+    untagged scope the untagged option. A scope with no `ScopeDefs` entry
+    carries only `name` and `tags: []`. Packages without the field keep the
+    name-only `scopes` behaviour.
 
 **Bone Channel Structure:**
 
@@ -1477,6 +1487,12 @@ Blender addon filters by context.
       "frag_tags": ["Deploy"],
       "tags": ["Landing_Gear"],
       "scopes": ["LandingGear", "LandingGearFront", "LandingGearLeft", "LandingGearRight"],
+      "scope_defs": [
+        {"name": "LandingGear", "context": "Ship", "layer": 1, "tags": []},
+        {"name": "LandingGearFront", "context": "LandingGearFront", "layer": 0, "tags": ["Landing_Gear"]},
+        {"name": "LandingGearLeft", "context": "LandingGearLeft", "layer": 0, "tags": ["Landing_Gear"]},
+        {"name": "LandingGearRight", "context": "LandingGearRight", "layer": 0, "tags": ["Landing_Gear"]}
+      ],
       "animations": [{"name": "landing_gear_extend", "flags": "ForceSkelUpdate"}]
     }
   ]
@@ -1512,6 +1528,12 @@ Blender addon filters by context.
       "frag_tags": ["Deploy"],
       "tags": ["Landing_Gear"],
       "scopes": ["LandingGear", "LandingGearFront", "LandingGearLeft", "LandingGearRight"],
+      "scope_defs": [
+        {"name": "LandingGear", "context": "Ship", "layer": 1, "tags": []},
+        {"name": "LandingGearFront", "context": "LandingGearFront", "layer": 0, "tags": ["Landing_Gear"]},
+        {"name": "LandingGearLeft", "context": "LandingGearLeft", "layer": 0, "tags": ["Landing_Gear"]},
+        {"name": "LandingGearRight", "context": "LandingGearRight", "layer": 0, "tags": ["Landing_Gear"]}
+      ],
       "animations": [{"name": "landing_gear_extend", "flags": "ForceSkelUpdate"}]
     }
   ]

@@ -1,0 +1,56 @@
+//! Mannequin fragment records carry their scopes' ScopeDefs (context, layer,
+//! tags), one per name in `scopes` and in the same order.
+use super::*;
+
+/// Synthetic ControllerDef in the shape of a ship landing-gear controller:
+/// a shared scope, a tagged body scope and a tagged per-gear scope.
+const CONTROLLER: &str = r#"<ControllerDef>
+  <Tags filename="tags.xml" />
+  <FragmentDefs>
+    <Gear scopes="Gear+LegA+LegA_Body+Undefined" />
+  </FragmentDefs>
+  <ScopeContextDefs>
+    <Gear />
+    <LegA />
+  </ScopeContextDefs>
+  <ScopeDefs>
+    <Gear layer="1" numLayers="1" dynamic="0" context="Body" />
+    <LegA_Body layer="2" numLayers="1" dynamic="0" context="Body" Tags="Tag_A+Tag_B" />
+    <LegA layer="0" numLayers="1" dynamic="0" context="LegA" Tags="Tag_Leg" />
+  </ScopeDefs>
+</ControllerDef>"#;
+
+const ADB: &str = r#"<AnimDB>
+  <FragmentList>
+    <Gear>
+      <Fragment BlendOutDuration="0.2" Tags="" FragTags="Deploy">
+        <AnimLayer><Animation name="gear_deploy" /></AnimLayer>
+      </Fragment>
+    </Gear>
+  </FragmentList>
+</AnimDB>"#;
+
+#[test]
+fn fragment_carries_scope_defs_in_scope_order() {
+    let controller_bytes = crate::test_xml::encode(CONTROLLER);
+    let controller = controller_def_from_xml(&starbreaker_cryxml::from_bytes(&controller_bytes).unwrap());
+    let adb_bytes = crate::test_xml::encode(ADB);
+    let adb = starbreaker_cryxml::from_bytes(&adb_bytes).unwrap();
+    let mut fragments = Vec::new();
+    collect_mannequin_fragments(&adb, adb.root(), None, false, &controller, &mut fragments);
+
+    assert_eq!(fragments.len(), 1);
+    assert_eq!(
+        fragments[0]["scopes"],
+        serde_json::json!(["Gear", "LegA", "LegA_Body", "Undefined"])
+    );
+    assert_eq!(
+        fragments[0]["scope_defs"],
+        serde_json::json!([
+            {"name": "Gear", "context": "Body", "layer": 1, "tags": []},
+            {"name": "LegA", "context": "LegA", "layer": 0, "tags": ["Tag_Leg"]},
+            {"name": "LegA_Body", "context": "Body", "layer": 2, "tags": ["Tag_A", "Tag_B"]},
+            {"name": "Undefined", "tags": []},
+        ])
+    );
+}

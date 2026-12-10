@@ -1,4 +1,6 @@
 //! Mannequin ADB (Animation Database) fragment reading and JSON serialization.
+//! Each fragment carries its ControllerDef `scopes` and their `ScopeDefs`
+//! (`scope_defs`: context, layer, tags), read by `read_controller_def`.
 
 use std::collections::HashMap;
 
@@ -11,8 +13,8 @@ pub fn annotate_animation_fragments_json(
     clips: &mut [serde_json::Value],
     source: &AnimationControllerSource,
 ) -> Result<(), Error> {
-    let scopes = read_controller_fragment_scopes(p4k, &source.animation_controller);
-    let fragments_by_clip = read_mannequin_fragments_by_clip(p4k, &source.animation_database, &scopes)?;
+    let controller = read_controller_def(p4k, &source.animation_controller);
+    let fragments_by_clip = read_mannequin_fragments_by_clip(p4k, &source.animation_database, &controller)?;
 
     for clip in clips.iter_mut() {
         if clip.get("owner_entity").is_some() { continue; } // already annotated in the child controller namespace
@@ -41,7 +43,7 @@ pub fn annotate_animation_fragments_json(
 fn read_mannequin_fragments_by_clip(
     p4k: &starbreaker_p4k::MappedP4k,
     animation_database: &str,
-    scopes: &HashMap<String, Vec<String>>,
+    controller: &ControllerDef,
 ) -> Result<HashMap<String, Vec<serde_json::Value>>, Error> {
     let path = mannequin_adb_p4k_path(animation_database);
     let data = p4k
@@ -53,7 +55,7 @@ fn read_mannequin_fragments_by_clip(
         .map_err(|error| Error::Other(format!("Mannequin ADB CryXml parse: {error:?}")))?;
 
     let mut fragments = Vec::new();
-    collect_mannequin_fragments(&xml, xml.root(), None, false, scopes, &mut fragments);
+    collect_mannequin_fragments(&xml, xml.root(), None, false, controller, &mut fragments);
 
     let mut by_clip: HashMap<String, Vec<serde_json::Value>> = HashMap::new();
     for fragment in fragments {
@@ -73,25 +75,74 @@ fn read_mannequin_fragments_by_clip(
     Ok(by_clip)
 }
 
-fn read_controller_fragment_scopes(
+/// What a ControllerDef says about fragments and scopes: the `scopes` of each
+/// `FragmentDefs` entry, and each scope's `ScopeDefs` entry (the `context`, the
+/// `layer` the scope stacks on, and the `Tags` Mannequin adds when it picks the
+/// fragment option for that scope).
+#[derive(Debug, Default)]
+struct ControllerDef {
+    fragment_scopes: HashMap<String, Vec<String>>,
+    scope_defs: HashMap<String, serde_json::Value>,
+}
+
+impl ControllerDef {
+    /// One `scope_defs` record per name in the fragment's `scopes`, same order.
+    /// A scope the ControllerDef does not define carries only its name.
+    fn scope_defs_for(&self, scopes: &[String]) -> Vec<serde_json::Value> {
+        scopes
+            .iter()
+            .map(|name| {
+                self.scope_defs
+                    .get(name)
+                    .cloned()
+                    .unwrap_or_else(|| serde_json::json!({ "name": name, "tags": [] }))
+            })
+            .collect()
+    }
+}
+
+fn read_controller_def(
     p4k: &starbreaker_p4k::MappedP4k,
     animation_controller: &str,
-) -> HashMap<String, Vec<String>> {
+) -> ControllerDef {
     let path = mannequin_adb_p4k_path(animation_controller);
     let Some(data) = p4k
         .entry_case_insensitive(&path)
         .and_then(|entry| p4k.read(entry).ok())
         .map(|bytes| bytes.to_vec())
     else {
-        return HashMap::new();
+        return ControllerDef::default();
     };
     let Ok(xml) = starbreaker_cryxml::from_bytes(&data) else {
-        return HashMap::new();
+        return ControllerDef::default();
     };
+    controller_def_from_xml(&xml)
+}
 
-    let mut scopes = HashMap::new();
-    collect_controller_fragment_scopes(&xml, xml.root(), &mut scopes);
-    scopes
+fn controller_def_from_xml(xml: &starbreaker_cryxml::CryXml) -> ControllerDef {
+    let mut def = ControllerDef::default();
+    collect_controller_fragment_scopes(xml, xml.root(), &mut def.fragment_scopes);
+    for section in xml.node_children(xml.root()) {
+        if xml.node_tag(section) != "ScopeDefs" {
+            continue;
+        }
+        for scope in xml.node_children(section) {
+            let name = xml.node_tag(scope);
+            let attrs = xml.node_attributes(scope).collect::<HashMap<_, _>>();
+            let mut record = serde_json::json!({
+                "name": name,
+                "tags": split_tag_list(attrs.get("Tags").copied().unwrap_or_default()),
+            });
+            if let Some(context) = attrs.get("context") {
+                record["context"] = serde_json::json!(context);
+            }
+            if let Some(layer) = attrs.get("layer").and_then(|raw| raw.parse::<i64>().ok()) {
+                record["layer"] = serde_json::json!(layer);
+            }
+            def.scope_defs.insert(name.to_string(), record);
+        }
+    }
+    def
 }
 
 fn collect_controller_fragment_scopes(
@@ -116,7 +167,7 @@ fn collect_mannequin_fragments(
     node: &starbreaker_cryxml::CryXmlNode,
     current_fragment_group: Option<String>,
     in_fragment_list: bool,
-    scopes: &HashMap<String, Vec<String>>,
+    controller: &ControllerDef,
     out: &mut Vec<serde_json::Value>,
 ) {
     let tag = xml.node_tag(node);
@@ -128,13 +179,13 @@ fn collect_mannequin_fragments(
     };
 
     if tag == "Fragment" {
-        if let Some(fragment) = mannequin_fragment_json(xml, node, group.as_deref(), scopes) {
+        if let Some(fragment) = mannequin_fragment_json(xml, node, group.as_deref(), controller) {
             out.push(fragment);
         }
     }
 
     for child in xml.node_children(node) {
-        collect_mannequin_fragments(xml, child, group.clone(), now_in_fragment_list, scopes, out);
+        collect_mannequin_fragments(xml, child, group.clone(), now_in_fragment_list, controller, out);
     }
 }
 
@@ -142,7 +193,7 @@ fn mannequin_fragment_json(
     xml: &starbreaker_cryxml::CryXml,
     node: &starbreaker_cryxml::CryXmlNode,
     group: Option<&str>,
-    scopes: &HashMap<String, Vec<String>>,
+    controller: &ControllerDef,
 ) -> Option<serde_json::Value> {
     let group = group.unwrap_or("");
     let attrs = xml.node_attributes(node).collect::<HashMap<_, _>>();
@@ -161,8 +212,9 @@ fn mannequin_fragment_json(
         "option_weight": parse_f32_attr(attrs.get("OptionWeight").copied()),
         "animations": animations,
     });
-    if let Some(scope_list) = scopes.get(group) {
+    if let Some(scope_list) = controller.fragment_scopes.get(group) {
         fragment["scopes"] = serde_json::json!(scope_list);
+        fragment["scope_defs"] = serde_json::json!(controller.scope_defs_for(scope_list));
     }
     if !procedurals.is_empty() {
         fragment["procedurals"] = serde_json::Value::Array(procedurals);
@@ -253,7 +305,7 @@ fn mannequin_adb_p4k_path(path: &str) -> String {
 /// XML for diagnostic / debug tooling. Returns a JSON value with one
 /// entry per Mannequin Fragment containing `fragment` (group name),
 /// `guid`, `tags`, `frag_tags`, `blend_out_duration`, `option_weight`,
-/// `animations`, `scopes` (resolved from the ControllerDef), and any
+/// `animations`, `scopes` and `scope_defs` (resolved from the ControllerDef), and any
 /// `procedurals`. Used by the StarBreaker MCP `mannequin_dump` tool.
 ///
 /// Phase 37 conclusion: ADB fragment metadata is captured at
@@ -269,7 +321,7 @@ pub fn dump_mannequin_adb_to_json(
     source: &AnimationControllerSource,
     filter: Option<&str>,
 ) -> Result<serde_json::Value, Error> {
-    let scopes = read_controller_fragment_scopes(p4k, &source.animation_controller);
+    let controller = read_controller_def(p4k, &source.animation_controller);
     let adb_path = mannequin_adb_p4k_path(&source.animation_database);
     let data = p4k
         .entry_case_insensitive(&adb_path)
@@ -279,7 +331,7 @@ pub fn dump_mannequin_adb_to_json(
     let xml = starbreaker_cryxml::from_bytes(&data)
         .map_err(|error| Error::Other(format!("Mannequin ADB CryXml parse: {error:?}")))?;
     let mut fragments = Vec::new();
-    collect_mannequin_fragments(&xml, xml.root(), None, false, &scopes, &mut fragments);
+    collect_mannequin_fragments(&xml, xml.root(), None, false, &controller, &mut fragments);
 
     let filter_lc = filter.map(|f| f.to_ascii_lowercase());
     let filtered: Vec<serde_json::Value> = fragments
@@ -321,3 +373,7 @@ pub fn dump_mannequin_adb_to_json(
     }))
 }
 
+
+#[cfg(test)]
+#[path = "mannequin_tests.rs"]
+mod tests;
