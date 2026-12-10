@@ -68,12 +68,12 @@ for _pkg in ("starbreaker_addon", "starbreaker_addon.runtime", "starbreaker_addo
 
 from starbreaker_addon.manifest import MaterialSidecar, SubmaterialRecord
 from starbreaker_addon.runtime.importer.materials import MaterialsMixin
+from starbreaker_addon.runtime.importer.slot_ids import slot_mtl_ids
 from starbreaker_addon.runtime.importer.utils import (
     _canonical_source_name,
     _material_identity,
     _managed_material_runtime_graph_is_sane,
     _remapped_submaterial_for_slot,
-    _slot_mapping_from_slot_names,
     _submaterials_by_name,
     _unique_submaterials_by_name,
 )
@@ -303,7 +303,9 @@ class TestSubmaterialsByName(unittest.TestCase):
             (3, "glow_mat"),
             (17, "stencil_decal"),
         )
-        mapping = _slot_mapping_from_slot_names(
+        mapping = slot_mtl_ids(
+            [None, None, None, None],
+            None,
             [
                 "bsnp_fps_behr_p6lr_mat_mtl_poms_00",
                 "bsnp_fps_behr_p6lr_mat_mtl_decals_01",

@@ -125,6 +125,11 @@ def _load_orchestration() -> types.ModuleType:
     types_stub.BITANGENT_SIGN_ATTRIBUTE = "starbreaker_bitangent_sign"
     sys.modules["sb_scene_test_runtime.importer.types"] = types_stub
 
+    slot_ids_stub = types.ModuleType("sb_scene_test_runtime.importer.slot_ids")
+    slot_ids_stub.hidden_submaterial = lambda *args, **kwargs: None
+    slot_ids_stub.slot_mtl_ids = lambda *args, **kwargs: None
+    sys.modules["sb_scene_test_runtime.importer.slot_ids"] = slot_ids_stub
+
     utils_stub = types.ModuleType("sb_scene_test_runtime.importer.utils")
     utils_stub._canonical_material_sidecar_path = lambda *args, **kwargs: None
     utils_stub._canonical_source_name = lambda *args, **kwargs: None
@@ -135,7 +140,6 @@ def _load_orchestration() -> types.ModuleType:
     utils_stub._scene_matrix_to_blender = lambda matrix: ("converted", matrix)
     utils_stub._scene_container_matrix_to_blender = lambda matrix: ("container", matrix)
     utils_stub._scene_position_to_blender = lambda *args, **kwargs: None
-    utils_stub._slot_mapping_from_slot_names = lambda *args, **kwargs: None
     utils_stub._slot_mapping_for_object = lambda *args, **kwargs: None
     utils_stub._slot_mapping_source_sidecar_path = lambda *args, **kwargs: None
     utils_stub._slot_names_for_object = lambda *args, **kwargs: None

@@ -71,6 +71,7 @@ from .layers import LayersMixin
 from .materials import MaterialsMixin
 from .palette import PaletteMixin
 from .projected_decals import ProjectedDecalsMixin
+from .slot_ids import hidden_submaterial, slot_mtl_ids
 from .translated import TranslatedMixin
 from .types import BITANGENT_SIGN_ATTRIBUTE, ImportedTemplate, _bake_bitangent_sign_attribute
 from .utils import (
@@ -83,7 +84,6 @@ from .utils import (
     _scene_light_quaternion_to_blender,
     _scene_matrix_to_blender,
     _scene_position_to_blender,
-    _slot_mapping_from_slot_names,
     _slot_mapping_for_object,
     _slot_mapping_source_sidecar_path,
     _slot_names_for_object,
@@ -658,68 +658,19 @@ class OrchestrationMixin:
             self.slot_mapping_cache[data_pointer] = slot_mapping
         target_submaterials_by_name = self._submaterials_by_unique_name(sidecar_path, sidecar)
         target_submaterials_by_name_all = self._submaterials_by_name_all(sidecar_path, sidecar)
+        source_sidecar_path = _slot_mapping_source_sidecar_path(obj, sidecar_path)
+        source_sidecar = self.package.load_material_sidecar(source_sidecar_path)
+        if source_sidecar is None:
+            source_sidecar = sidecar
         if slot_mapping is None:
-            slot_names = _slot_names_for_object(obj)
-            if slot_names is not None:
-                slot_mapping = _slot_mapping_from_slot_names(
-                    slot_names,
-                    target_submaterials_by_name,
-                    target_submaterials_by_name_all,
-                )
-        if slot_mapping is None:
-            inferred_slot_mapping: list[int | None] = []
-            inferred_matches = 0
-            if mesh_materials is not None:
-                for slot_material in mesh_materials:
-                    if slot_material is None:
-                        inferred_slot_mapping.append(None)
-                        continue
-                    canonical_slot_name = _canonical_source_name(slot_material.name)
-                    if canonical_slot_name is None:
-                        inferred_slot_mapping.append(None)
-                        continue
-                    matched_submaterial = target_submaterials_by_name.get(canonical_slot_name)
-                    if matched_submaterial is None:
-                        candidates = target_submaterials_by_name_all.get(canonical_slot_name)
-                        if candidates:
-                            matched_submaterial = min(
-                                candidates,
-                                key=lambda item: abs(item.index - len(inferred_slot_mapping)),
-                            )
-                    if matched_submaterial is None:
-                        inferred_slot_mapping.append(None)
-                        continue
-                    inferred_slot_mapping.append(matched_submaterial.index)
-                    inferred_matches += 1
-            if inferred_matches > 0:
-                slot_mapping = inferred_slot_mapping
-        if slot_mapping is None:
-            inferred_slot_mapping: list[int | None] = []
-            inferred_matches = 0
-            for slot_index, slot in enumerate(obj.material_slots):
-                slot_material = slot.material
-                if slot_material is None:
-                    inferred_slot_mapping.append(None)
-                    continue
-                canonical_slot_name = _canonical_source_name(slot_material.name)
-                if canonical_slot_name is None:
-                    inferred_slot_mapping.append(None)
-                    continue
-                matched_submaterial = target_submaterials_by_name.get(canonical_slot_name)
-                if matched_submaterial is None:
-                    candidates = target_submaterials_by_name_all.get(canonical_slot_name)
-                    if candidates:
-                        matched_submaterial = min(
-                            candidates,
-                            key=lambda item: abs(item.index - slot_index),
-                        )
-                if matched_submaterial is None:
-                    inferred_slot_mapping.append(None)
-                    continue
-                inferred_slot_mapping.append(matched_submaterial.index)
-                inferred_matches += 1
-            if inferred_matches > 0:
-                slot_mapping = inferred_slot_mapping
+            # Each slot's .mtl ID, resolved through the source sidecar (slot_ids.py).
+            slot_mapping = slot_mtl_ids(
+                [slot.material for slot in obj.material_slots],
+                list(mesh_materials) if mesh_materials is not None else None,
+                _slot_names_for_object(obj),
+                self._submaterials_by_unique_name(source_sidecar_path, source_sidecar),
+                self._submaterials_by_name_all(source_sidecar_path, source_sidecar),
+            )
         precomputed_host_channel, precomputed_host_rgb = self._precomputed_decal_host_route(
             obj,
             sidecar_path,
@@ -740,7 +691,6 @@ class OrchestrationMixin:
             if mesh_materials is not None:
                 while len(mesh_materials) < len(slot_mapping):
                     mesh_materials.append(None)
-            source_sidecar_path = _slot_mapping_source_sidecar_path(obj, sidecar_path)
             layout_key = (
                 data_pointer,
                 sidecar_path,
@@ -772,37 +722,25 @@ class OrchestrationMixin:
                     if effective_palette_id is not None:
                         obj[PROP_PALETTE_ID] = effective_palette_id
                     return cached_applied
-            source_sidecar = self.package.load_material_sidecar(source_sidecar_path)
-            if source_sidecar is None:
-                source_sidecar = sidecar
             source_submaterials_by_index = self._submaterials_by_index(source_sidecar_path, source_sidecar)
             target_submaterials_by_index = self._submaterials_by_index(sidecar_path, sidecar)
             for slot_index, mapped_index in enumerate(slot_mapping):
-                fallback_index = mapped_index if mapped_index is not None else slot_index
-                source_submaterial = source_submaterials_by_index.get(fallback_index)
-                slot_material = (
-                    obj.material_slots[slot_index].material
-                    if slot_index < len(obj.material_slots)
-                    else None
-                )
+                if mapped_index is None:
+                    # No .mtl ID for this slot: never guess one from its position.
+                    if slot_index < len(obj.material_slots) and obj.material_slots[slot_index].material is not None:
+                        print(f"StarBreaker: no .mtl ID for slot {slot_index} of {obj.name}")
+                    continue
+                source_submaterial = source_submaterials_by_index.get(mapped_index)
                 submaterial = _remapped_submaterial_for_slot(
                     source_submaterial,
-                    fallback_index,
+                    mapped_index,
                     target_submaterials_by_index,
                     target_submaterials_by_name,
                     target_submaterials_by_name_all,
                 )
-                if submaterial is None and slot_material is not None:
-                    canonical_slot_name = _canonical_source_name(slot_material.name)
-                    if canonical_slot_name is not None:
-                        submaterial = target_submaterials_by_name.get(canonical_slot_name)
                 if submaterial is None:
-                    if mapped_index is None and slot_material is None:
-                        continue
-                    print(
-                        f"StarBreaker: missing sidecar submaterial index {fallback_index} for {obj.name}"
-                    )
-                    continue
+                    # The target hides this ID (NoDraw): the game draws nothing there.
+                    submaterial = hidden_submaterial(mapped_index, source_submaterial)
                 if slot_index >= len(obj.material_slots):
                     print(
                         f"StarBreaker: slot index {slot_index} exceeds material slot count for {obj.name}"

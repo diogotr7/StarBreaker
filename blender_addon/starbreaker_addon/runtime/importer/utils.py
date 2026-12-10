@@ -518,34 +518,6 @@ def _slot_names_for_object(obj: bpy.types.Object) -> list[str | None] | None:
     return names
 
 
-def _slot_mapping_from_slot_names(
-    slot_names: list[str | None],
-    target_submaterials_by_name: dict[str, SubmaterialRecord],
-    target_submaterials_by_name_all: dict[str, list[SubmaterialRecord]],
-) -> list[int | None] | None:
-    mapping: list[int | None] = []
-    matches = 0
-    for slot_index, slot_name in enumerate(slot_names):
-        if not slot_name:
-            mapping.append(None)
-            continue
-        canonical_slot_name = _canonical_source_name(slot_name)
-        matched_submaterial = target_submaterials_by_name.get(canonical_slot_name)
-        if matched_submaterial is None:
-            candidates = target_submaterials_by_name_all.get(canonical_slot_name)
-            if candidates:
-                matched_submaterial = min(
-                    candidates,
-                    key=lambda item: abs(item.index - slot_index),
-                )
-        if matched_submaterial is None:
-            mapping.append(None)
-            continue
-        mapping.append(matched_submaterial.index)
-        matches += 1
-    return mapping if matches else None
-
-
 def _slot_mapping_source_sidecar_path(obj: bpy.types.Object, current_sidecar_path: str) -> str:
     instance = _scene_instance_from_object(obj)
     if instance is not None and instance.material_sidecar:
