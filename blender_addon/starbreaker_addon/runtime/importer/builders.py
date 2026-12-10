@@ -5,7 +5,9 @@ hand-made builder left, ``_build_principled_material``: only the families
 excluded from the shader retirement reach it (``missing_data.EXCLUDED_FAMILIES``).
 The rest of the mixin is the POM wiring (``_wire_runtime_parallax``), the
 unreachable-node sweep, and the decal host variants: a decal material copied per
-host material so it takes the host's colour (``_rebind_*_by_nearest_host``).
+host material so it takes the host's colour (``_rebind_*_by_nearest_host``); a
+translated relief-only POM face draws a clone of its host's material instead
+(``relief_pom_host_binding.py``, WOR-1388).
 It depends on the group mixin (:class:`GroupsMixin`) for the shared
 ``_ensure_runtime_*_group`` node trees.
 """
@@ -61,6 +63,7 @@ from ...templates import (
     representative_textures,
     template_plan_for_submaterial,
 )
+from .relief_pom_host_binding import bind_relief_pom_host_clones, restore_decal_faces
 from .to_principled import TO_PRINCIPLED_PREFIX, to_principled_name
 
 
@@ -2712,8 +2715,10 @@ class BuildersMixin(MaterialBuildMixin):
     #: The node that tints the albedo of a translated relief-only POM decal.
     def _relief_pom_multiplies_host(self, material: bpy.types.Material | None) -> bool:
         """True for a translated relief-only POM decal: a multiply over the surface below
-        (``relief_pom_overlay.py``, WOR-1378). The host face renders through it, so it takes
-        no host input and needs no per-host clone. It replaces the host-tint rule (WOR-854)."""
+        (``relief_pom_overlay.py``, WOR-1378), and on a host with a translated material a
+        clone of that material with the decal in it (``relief_pom_host_binding.py``,
+        WOR-1388). The decal material itself takes no host input. It replaces the host-tint
+        rule (WOR-854)."""
         return bool(
             material is not None
             and material.get(PROP_MATERIAL_SOURCE) == MATERIAL_BUILT_TRANSLATED
@@ -2896,12 +2901,21 @@ class BuildersMixin(MaterialBuildMixin):
             decal_slots.append((slot, mat, kind))
 
         if mesh_pom_slots:
-            rebound += self._rebind_mesh_pom_decals_by_nearest_host(
-                obj,
-                palette,
-                mesh_pom_slots,
-                host_material_overlay=fps_weapon_pom_logic,
-            )
+            # A translated relief-only POM draws each face as a clone of its host's
+            # material with the decal in it (WOR-1388); the other POM islands take a host
+            # colour. Faces that drew a clone in an earlier build get their own values back.
+            relief_slots = {index: mat for index, mat in mesh_pom_slots if self._relief_pom_multiplies_host(mat)}
+            other_slots = [(index, mat) for index, mat in mesh_pom_slots if index not in relief_slots]
+            if relief_slots:
+                rebound += bind_relief_pom_host_clones(self, obj, relief_slots)
+            if other_slots:
+                restore_decal_faces(self, obj, other_slots)
+                rebound += self._rebind_mesh_pom_decals_by_nearest_host(
+                    obj,
+                    palette,
+                    other_slots,
+                    host_material_overlay=fps_weapon_pom_logic,
+                )
         if rebound > 0 and fps_weapon_pom_logic:
             mesh_pom_slot_indices = {slot_index for slot_index, _mat in mesh_pom_slots}
             slots = list(getattr(obj, "material_slots", []) or [])

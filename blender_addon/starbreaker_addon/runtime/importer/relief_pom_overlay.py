@@ -14,8 +14,10 @@ turns that into the game's result is not in the decoded source (shader-graph con
 Transparent BSDF whose colour is ``lerp(1, albedo, alpha * (1 - discard))``, so Cycles shows
 the host face under the decal multiplied by the decal's diffuse; every other ray passes through
 clear (no shadow, no second darkening of light that reaches the host through the decal). The
-decal's own normal is not drawn. No host data enters the decal material, so the decal needs no
-per-host clone.
+decal's own normal is not drawn here. The decal's own surface stays on an inactive Material
+Output: a decal face over a host with a translated material draws a host clone instead
+(``relief_pom_host_material.py``, WOR-1388), which copies the decal values from it. This
+overlay is the face's material when there is no such host.
 """
 
 from __future__ import annotations
@@ -30,6 +32,8 @@ from .to_principled import TO_PRINCIPLED_PREFIX
 #: Value of ``PROP_MESH_DECAL_MATERIAL_MODE`` on a material built by this module.
 RELIEF_POM_MULTIPLY_MODE = "relief_pom_multiply_v1"
 PROP_MESH_DECAL_MATERIAL_MODE = "starbreaker_mesh_decal_material_mode"
+#: Label of the inactive Material Output that keeps the decal's own surface.
+DECAL_SURFACE_OUTPUT_LABEL = "Decal surface (for host clones)"
 
 
 def _source(socket: Any) -> Any:
@@ -101,6 +105,12 @@ def relief_pom_multiply_overlay(material: bpy.types.Material) -> bool:
     links.new(_output_socket(light_path, "Is Camera Ray"), camera_only.inputs[0])
     links.new(clear.outputs[0], camera_only.inputs[1])
     links.new(multiply.outputs[0], camera_only.inputs[2])
-    links.new(camera_only.outputs[0], output.inputs[0])
+    # The decal's own surface stays on the old output, made inactive: Cycles draws the
+    # active one, and a host clone (``relief_pom_host_material.py``) copies from the old one.
+    overlay_output = nodes.new("ShaderNodeOutputMaterial")
+    links.new(camera_only.outputs[0], overlay_output.inputs[0])
+    output.label = DECAL_SURFACE_OUTPUT_LABEL
+    output.is_active_output = False
+    overlay_output.is_active_output = True
     material[PROP_MESH_DECAL_MATERIAL_MODE] = RELIEF_POM_MULTIPLY_MODE
     return True

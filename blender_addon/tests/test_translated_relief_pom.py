@@ -156,7 +156,11 @@ class ReliefPomTintTests(base.TranslatedCase):
         self.assertTrue(relief_pom_multiply_overlay(material))
         self.assertEqual(material["starbreaker_mesh_decal_material_mode"], RELIEF_POM_MULTIPLY_MODE)
         nodes = material.node_tree.nodes
-        output = next(n for n in nodes if n.bl_idname == "ShaderNodeOutputMaterial")
+        outputs = [n for n in nodes if n.bl_idname == "ShaderNodeOutputMaterial"]
+        output = next(n for n in outputs if n.is_active_output)
+        # The decal's own surface stays on the inactive output, for host clones (WOR-1388).
+        (kept,) = [n for n in outputs if not n.is_active_output]
+        self.assertIs(kept.inputs[0].links[0].from_node, self.surface(material))
         camera_only = output.inputs[0].links[0].from_node
         self.assertEqual(camera_only.bl_idname, "ShaderNodeMixShader")
         factor = camera_only.inputs[0].links[0].from_socket
@@ -180,7 +184,9 @@ class ReliefPomTintTests(base.TranslatedCase):
         surface.inputs["Alpha"].default_value = 0.25
         surface.inputs["Discard"].default_value = 0.0
         relief_pom_multiply_overlay(material)
-        output = next(n for n in material.node_tree.nodes if n.bl_idname == "ShaderNodeOutputMaterial")
+        output = next(
+            n for n in material.node_tree.nodes if n.bl_idname == "ShaderNodeOutputMaterial" and n.is_active_output
+        )
         tint = output.inputs[0].links[0].from_node.inputs[2].links[0].from_node.inputs[0].links[0].from_node
         coverage = tint.inputs[0].links[0].from_node
         keep = coverage.inputs[1].links[0].from_node

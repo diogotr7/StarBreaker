@@ -427,8 +427,10 @@ Records); engine research is in `../docs/star-citizen-lighting-research.md`.
   stay visible through stacked interior+exterior panes.
 - **POM decals** gate host-material tinting: decals with POM height
   inherit the host palette; flat MeshDecals do not. A translated relief-only
-  POM takes no host input: it is a camera-ray Transparent BSDF tinted by its
-  diffuse, so the host face under it renders through (`importer/relief_pom_overlay.py`, WOR-1378).
+  POM face draws a clone of its host face's material with the decal's diffuse and
+  normal in it (`importer/relief_pom_host_binding.py`, WOR-1388); the decal faces
+  hold the host's UVs/colour, their own in `starbreaker_decal_*`. With no translated
+  host the face keeps the camera-ray multiply overlay (`importer/relief_pom_overlay.py`, WOR-1378).
 - An inactive decal (`activation_state`, base colour only at run time: a render target,
   the palette's decal texture) that does not translate is NoDraw, not `SB_MissingData`
   (`missing_data.hidden_when_untranslated`, WOR-1395).

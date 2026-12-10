@@ -135,9 +135,11 @@ Control-only POM note:
   `SetGBufferBlending`), so one channel for the whole object is wrong (WOR-1334).
   `decal_host_channel` / `decal_host_rgb` only tint islands with no such host
   (for example `dec_*` children with no host faces of their own).
-- a translated (shader-graph) relief-only POM takes none of these host routes: it
-  is a multiply over the surface below, so the host face renders through it with
-  its own texture and gloss (`relief_pom_overlay.py`, WOR-1378).
+- a translated (shader-graph) relief-only POM takes none of these host routes: each
+  face draws `<decal>__host_relief_<host key>`, a clone of the host face's material
+  with the decal's diffuse and normal in it (`relief_pom_host_binding.py`, WOR-1388);
+  with no translated host it is a multiply over the surface below
+  (`relief_pom_overlay.py`, WOR-1378).
 
 ## UIPlane
 
