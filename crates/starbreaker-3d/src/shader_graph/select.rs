@@ -142,9 +142,11 @@ use super::values::ParamDefaults;
 /// shader reads is named apart from its textures, [`VERTEX_BUFFER`],
 /// WOR-1293; 35: the last probe, of the vertex shaders that read a texture,
 /// [`Fallback::Textured`], WOR-1335; 36: only that probe names a texture
-/// read `VertexTexture`, not the domain-shader probe, WOR-1335) gets a new
-/// number, so that old index entries are not used again.
-pub(crate) const SELECT_VERSION: u32 = 36;
+/// read `VertexTexture`, not the domain-shader probe, WOR-1335; 37: a
+/// dynamic index into a vector or a matrix, so that probe takes more vertex
+/// shaders, WOR-1354) gets a new number, so that old index entries are not
+/// used again.
+pub(crate) const SELECT_VERSION: u32 = 37;
 
 /// No compiled entry has the requested material flags, or selection/read
 /// failed. Only absence permits the table's documented main-view fallback.
