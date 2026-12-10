@@ -998,6 +998,13 @@ pub struct LightInfo {
     /// downstream tools (Blender addon) switch live between authored
     /// states without re-reading the source `.socpak`.
     pub states: std::collections::BTreeMap<String, LightStateInfo>,
+    /// Authored `<GeomLink BrushID>`: the brush whose instance glow this light
+    /// drives, as the [`InteriorMesh::brush_key`] of that brush.
+    #[serde(default)]
+    pub geom_link_brush_key: Option<String>,
+    /// Raw `GeomLink BrushID`, resolved to the key once the `.soc` is known.
+    #[serde(skip)]
+    pub(crate) geom_link_brush_id: Option<u32>,
 }
 
 /// One authored CryEngine light state.
@@ -1087,6 +1094,10 @@ pub struct InteriorMesh {
     /// The `.soc` entity's id, authored links and inline loadout (default for
     /// `IncludedObjects` geometry, which is not an entity).
     pub entity: SocEntityRef,
+    /// `<soc entry>#<index>` of an `IncludedObjects` brush: its index in its
+    /// `.soc`'s object list, the id a light's `GeomLink BrushID` names. `None`
+    /// for entities.
+    pub brush_key: Option<String>,
 }
 
 /// Identity, authored links and inline loadout of one `.soc` entity.
@@ -1142,6 +1153,8 @@ pub struct PlacementIdentity {
     pub loadout_owner_entity_id: Option<String>,
     /// For a loadout-attached item: the item port it occupies on its parent.
     pub item_port_name: Option<String>,
+    /// For `IncludedObjects` geometry: [`InteriorMesh::brush_key`].
+    pub brush_key: Option<String>,
 }
 
 /// Geometry, lights and preserved authored projectors from one interior container.

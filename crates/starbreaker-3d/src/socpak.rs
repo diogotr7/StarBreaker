@@ -5,6 +5,7 @@
 //! Also resolves CryEngine pak-mounted geometry (`read_geometry_file` /
 //! `read_socpak_internal_geometry`): designer "brush" meshes baked inside a
 //! `.socpak` are absent from the main P4k tree and must be read from the archive.
+//! Brushes and baked lights get matching `GeomLink` keys (`socpak/geom_link.rs`).
 
 use std::collections::{HashMap, HashSet};
 
@@ -31,6 +32,10 @@ pub(crate) mod entity_links;
 #[cfg(test)]
 #[path = "socpak_entity_tests.rs"]
 mod entity_tests;
+#[cfg(test)]
+#[path = "socpak_geom_link_tests.rs"]
+mod geom_link_tests;
+mod geom_link;
 mod room_containment;
 pub(crate) mod room_volume;
 #[path = "socpak_light_fields.rs"]
@@ -779,6 +784,7 @@ fn parse_soc(
     let mut projectors = Vec::new();
     let mut projector_refusals = Vec::new();
     let mut palette_names = Vec::new();
+    let mut included_chunks = 0usize;
 
     for chunk in crch_file.chunks() {
         let chunk_data = crch_file.chunk_data(chunk);
@@ -794,7 +800,14 @@ fn parse_soc(
             }
             crch::INCLUDED_OBJECTS => match IncludedObjects::from_bytes(chunk_data) {
                 Ok(io) => {
-                    meshes.extend(included_objects_to_meshes(&io));
+                    // A GeomLink BrushID indexes the .soc's object list. With a
+                    // second list in one .soc the id would be ambiguous: no keys.
+                    let keyed = included_chunks == 0;
+                    if !keyed {
+                        log::warn!("{name}: chunk {}: second IncludedObjects list, its brushes get no GeomLink key", chunk.id);
+                    }
+                    included_chunks += 1;
+                    meshes.extend(included_objects_to_meshes(&io, keyed.then_some(name)));
                     projector_refusals.extend(io.projector_refusals.into_iter().map(|refusal| {
                         log::warn!("{name}: chunk {}: {}", chunk.id, refusal.reason);
                         crate::SceneProjectorRefusal { source_soc: name.to_string(), source_chunk_id: chunk.id, refusal }
@@ -818,6 +831,7 @@ fn parse_soc(
             _ => {}
         }
     }
+    geom_link::resolve(name, &meshes, &mut lights);
 
     Ok((InteriorPayload {
         name: name.to_string(),
@@ -1171,6 +1185,7 @@ fn push_item_port_mesh(
         ui_canvas_guid: None,
         ui_location_loc_key: None,
         entity: Default::default(),
+        brush_key: None,
     });
 }
 
@@ -1348,7 +1363,9 @@ fn score_reference_transform_bounds(
 
 // ── IncludedObjects → InteriorMesh ──────────────────────────────────────────
 
-fn included_objects_to_meshes(io: &IncludedObjects) -> Vec<InteriorMesh> {
+/// `brush_key_prefix` is the `.soc` name when this chunk's object indices are
+/// the ids a `GeomLink` names, `None` when they are not.
+fn included_objects_to_meshes(io: &IncludedObjects, brush_key_prefix: Option<&str>) -> Vec<InteriorMesh> {
     log::debug!(
         "  IncludedObjects: {} CGFs, {} objects, {} materials, {} palettes",
         io.cgf_paths.len(),
@@ -1385,7 +1402,8 @@ fn included_objects_to_meshes(io: &IncludedObjects) -> Vec<InteriorMesh> {
 
     io.objects
         .iter()
-        .filter_map(|obj| {
+        .enumerate()
+        .filter_map(|(index, obj)| {
             let cgf_path = io.cgf_paths.get(obj.cgf_index as usize)?.clone();
             let transform = f64_3x4_to_f32_4x4(&obj.transform);
             Some(InteriorMesh {
@@ -1400,6 +1418,7 @@ fn included_objects_to_meshes(io: &IncludedObjects) -> Vec<InteriorMesh> {
                 ui_canvas_guid: None,
                 ui_location_loc_key: None,
                 entity: Default::default(),
+                brush_key: brush_key_prefix.map(|soc| geom_link::brush_key(soc, index)),
             })
         })
         .collect()
@@ -1573,6 +1592,7 @@ fn process_entity_children(
                 ui_canvas_guid,
                 ui_location_loc_key: None,
                 entity: entity_links::entity_ref(xml, entity),
+                brush_key: None,
             });
         } else if entity_class_guid.is_some() {
             // No inline geometry — resolve via DataCore using EntityClassGUID
@@ -1586,6 +1606,7 @@ fn process_entity_children(
                 ui_canvas_guid,
                 ui_location_loc_key: None,
                 entity: entity_links::entity_ref(xml, entity),
+                brush_key: None,
             });
         }
     }
@@ -1847,13 +1868,14 @@ fn parse_light_group(
                 // Each Light node has its own EntityComponentLight child
                 for lc_child in xml.node_children(light_node) {
                     if xml.node_tag(lc_child) == "EntityComponentLight" {
-                        if let Some(light) = build_light_info_from_component(
+                        if let Some(mut light) = build_light_info_from_component(
                             xml,
                             lc_child,
                             &light_name,
                             &light_pos,
                             &light_rot,
                         ) {
+                            light.geom_link_brush_id = geom_link::brush_id(xml, light_node);
                             lights.push(light);
                         }
                         break;
@@ -2113,6 +2135,8 @@ fn build_light_info_from_fields(
         projector_texture,
         active_state: active_state_name.to_owned(),
         states,
+        geom_link_brush_key: None,
+        geom_link_brush_id: None,
     }
 }
 
@@ -2363,6 +2387,7 @@ mod tests {
             ui_canvas_guid: canvas.map(str::to_string),
             ui_location_loc_key: None,
             entity: Default::default(),
+            brush_key: None,
         };
         let destinations = vec![
             super::TransitDestination {
@@ -2556,7 +2581,7 @@ mod tests {
             }],
         };
 
-        let meshes = super::included_objects_to_meshes(&io);
+        let meshes = super::included_objects_to_meshes(&io, None);
 
         assert_eq!(meshes.len(), 1);
         assert_eq!(meshes[0].cgf_path, "objects/props/toolbox.cgf");
@@ -2734,6 +2759,7 @@ mod tests {
             ui_canvas_guid: None,
             ui_location_loc_key: None,
             entity: Default::default(),
+            brush_key: None,
         };
         let outside = InteriorMesh {
             cgf_path: String::new(),
@@ -2746,6 +2772,7 @@ mod tests {
             ui_canvas_guid: None,
             ui_location_loc_key: None,
             entity: Default::default(),
+            brush_key: None,
         };
 
         let filtered = filter_item_port_meshes_to_editor_bounds(

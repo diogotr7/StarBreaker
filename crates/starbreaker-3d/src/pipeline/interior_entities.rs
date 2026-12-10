@@ -216,6 +216,7 @@ pub(crate) fn placement_identity(mesh: &InteriorMesh) -> PlacementIdentity {
         links: mesh.entity.links.clone(),
         loadout_owner_entity_id: None,
         item_port_name: None,
+        brush_key: mesh.brush_key.clone(),
     }
 }
 

@@ -172,6 +172,11 @@ Placements also carry the container entity they are
   nested items) attached it, and the port it occupies on its parent. An
   entity's inline `EntityComponentDefaultLoadout` replaces its class loadout
   (e.g. a door's control panels at `control_panel_a` / `control_panel_b`).
+- `brush_key` — for `IncludedObjects` geometry: `<soc entry>#<index>`, the
+  brush's index in its `.soc`'s object list. That index is the id a light's
+  `GeomLink BrushID` names (see `geom_link_brush_key` in
+  [Light Records](#light-records)). `null` for entities and loadout-attached
+  items. Unique within one `interiors[]` entry only (WOR-1372).
 
 Animated placements (an `.cga` whose class has `SAnimationControllerParams`)
 take their clips and Mannequin fragments from that class (see
@@ -396,6 +401,19 @@ attribute.
 | `fade_min_distance_m`, `fade_max_distance_m` | `fadeParams.minDistance`, `maxDistance` | null |
 | `importance` | component `importance` (integer or DataCore enum option index) | null |
 | `glow_multiplier` | `miscParams.glowMultiplier` | null |
+| `geom_link_brush_key` | baked light's `<GeomLink BrushID="N"/>` | null |
+
+`geom_link_brush_key` (WOR-1372, additive) is the `brush_key` of the placement
+the light drives: the placement in `interiors[source_container_index]` whose
+`brush_key` is equal. The engine sets that brush's instance glow from the
+light: `Emissive = glowColour * (materialGlow + instanceGlow * GlowFactor)`
+(`ShadeLib.CalculateEmissive`). That is the only glow of a material with
+MtlFlags bit `0x8000` and no `Glow` (for example `Glow_Linked` and
+`Decal_Glow_Linked`). The CPU sets the value, and the shader cache does not
+show it. The working reading is the light's state colour × intensity ×
+`glow_multiplier`, in the light's own units, with `GlowFactor = 1`. A link
+that names no brush of the light's `.soc` is dropped with a warning. A `.soc`
+with a second IncludedObjects list gives the brushes of that list no key.
 
 LIVE authors `importance` as a named enum. `importance_name` preserves that name,
 while `importance` is the zero-based option index read from DataCore's
