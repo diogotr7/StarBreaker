@@ -531,7 +531,28 @@ fn extract_subgeometry_palette(
     let palette_ref = get_value_field(geometry, "Palette")?;
     let root_record = get_value_field(palette_ref, "RootRecord")?;
     let root = get_value_field(root_record, "root")?;
+    Some(tint_palette_from_node(root, source_name))
+}
 
+/// Read the `TintPaletteRef.ChildPath` node `child` of a `TintPaletteTree`
+/// record's `root.children` (e.g. `Hangar_default|Accent_a`).
+pub(crate) fn query_tint_child_from_record(
+    db: &Database,
+    record: &Record,
+    child: &str,
+    source_name: Option<String>,
+) -> Option<mtl::TintPalette> {
+    let compiled = db.compile_path::<Value>(record.struct_id(), "root").ok()?;
+    let root = db.query_single::<Value>(&compiled, record).ok().flatten()?;
+    let node = super::tint_palette_path::select_child_node(&root, child)?;
+    Some(tint_palette_from_node(node, source_name))
+}
+
+/// Decode one `TintPalette` node (a tree's root or one of its children).
+fn tint_palette_from_node(
+    root: &starbreaker_datacore::query::value::Value,
+    source_name: Option<String>,
+) -> mtl::TintPalette {
     let read_entry = |entry_name: &str| -> [f32; 3] {
         read_palette_rgb_entry(get_value_field(root, entry_name))
     };
@@ -543,7 +564,7 @@ fn extract_subgeometry_palette(
         }
     };
 
-    Some(mtl::TintPalette {
+    mtl::TintPalette {
         source_name,
         display_name: None,
         primary: read_entry("entryA"),
@@ -560,7 +581,7 @@ fn extract_subgeometry_palette(
             tertiary: read_finish("entryC"),
             glass: read_finish("glassColor"),
         },
-    })
+    }
 }
 
 fn read_palette_rgb_entry(entry: Option<&starbreaker_datacore::query::value::Value>) -> [f32; 3] {

@@ -627,18 +627,34 @@ pub(crate) fn merge_interiors(target: &mut LoadedInteriors, source: LoadedInteri
 /// `Libs/Foundry/Records/TintPalettes/brand/microtech/microtech_default`) to its
 /// colours. Matches the `TintPaletteTree` record by EXACT short name — the
 /// previous `ends_with` match could resolve `default` to any `*_default` record.
+/// A `|<child>` suffix selects a `root.children` node and a `<PST>` suffix
+/// swizzles the entries (`tint_palette_path`).
 fn resolve_interior_palette(db: &Database, palette_path: &str) -> Option<mtl::TintPalette> {
-    let short = palette_path
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or(palette_path)
-        .to_lowercase();
+    let Some(parsed) = super::tint_palette_path::parse_tint_palette_path(palette_path) else {
+        log::warn!("tint palette path {palette_path:?} has an unrecognised suffix");
+        return None;
+    };
+    let short = parsed.record.to_lowercase();
+    let source_name = Some(parsed.source_name());
     let tpt_si = db.struct_id("TintPaletteTree")?;
     let record = db.records_of_type(tpt_si).find(|r| {
         let name = db.resolve_string2(r.name_offset).to_lowercase();
         name.rsplit('.').next().unwrap_or(&name) == short
     })?;
-    query_tint_from_record(db, record, Some(short))
+    let mut palette = match parsed.child {
+        Some(child) => {
+            let palette = query_tint_child_from_record(db, record, child, source_name);
+            if palette.is_none() {
+                log::warn!("tint palette path {palette_path:?}: no child {child:?} in {short}");
+            }
+            palette?
+        }
+        None => query_tint_from_record(db, record, source_name)?,
+    };
+    if let Some(swizzle) = parsed.swizzle {
+        super::tint_palette_path::apply_swizzle(&mut palette, swizzle);
+    }
+    Some(palette)
 }
 
 /// Shared interior building: dedup CGFs, resolve GUIDs, collect placements and lights.
