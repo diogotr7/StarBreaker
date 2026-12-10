@@ -5,7 +5,8 @@ The exporter translates a compiled shader to a shader graph
 graph of its variant: shared node groups (``graph_emit.py``), the textures and
 values of the material in its own tree, the palette group, then
 ``SB To Principled <type>`` (``to_principled.py``) and the Material Output.
-The scene's wear slider gives the ``Instance Wear`` input. A graph that is not a
+The scene's wear slider gives the ``Instance Wear`` input; an Attribute node
+(Object) gives ``Instance Glow`` from the object (``runtime/instance_glow.py``). A graph that is not a
 compiled translation (``COMPAT_LIGHTING_TYPES``, lighting type ``hair_lobes``)
 labels its ``SB To Principled`` node and the material (``PROP_TRANSLATED_CLASS``).
 The blend mode, the shadow mode, the backface setting and the shadowless wrapper
@@ -36,6 +37,7 @@ from ..constants import (
     MATERIAL_BUILT_MISSING_DATA,
     MATERIAL_BUILT_TRANSLATED,
     MATERIAL_SOURCE_DEFAULT,
+    PROP_INSTANCE_GLOW_RGB,
     PROP_MATERIAL_SOURCE,
     PROP_TEMPLATE_KEY,
     PROP_TRANSLATED_CLASS,
@@ -72,6 +74,9 @@ from .to_principled import TO_PRINCIPLED_INPUTS, ensure_to_principled_group
 #: The exporter's binding table gives the instance wear this name, the hand-made wear group
 #: uses the same name, and the add-on controls it after import with the scene's wear slider.
 INSTANCE_WEAR_INPUT = "Instance Wear"
+#: The glow of the instance (WOR-1381): each object has its own, from the lights that
+#: link to it, so a shared material reads it from the object at render time.
+INSTANCE_GLOW_INPUT = "Instance Glow"
 NO_GRAPH_REASON = "the package has no graph for this material"
 #: The path of a texture whose image is the decal texture of the object's palette
 #: (``docs/shader-graph-contract.md``, the material record).
@@ -284,6 +289,7 @@ class TranslatedMixin(MissingDataMixin):
             sample_nodes[sample.op.id] = node
         uv_nodes: dict[str, Any] = {}
         palette_node: list[Any] = []
+        glow_node: list[Any] = []
 
         def palette_socket(source: GraphInput) -> Any:
             if not palette_node:
@@ -299,6 +305,13 @@ class TranslatedMixin(MissingDataMixin):
                     links.new(palette_socket(item), socket)
                 elif item.name == INSTANCE_WEAR_INPUT and item.input_class in ("parameter", "packed_field"):
                     set_socket_value(socket, self._wear_strength(), value_type)
+                elif item.name == INSTANCE_GLOW_INPUT and item.input_class == "parameter" and value_type == VECTOR:
+                    if not glow_node:
+                        glow_node.append(nodes.new("ShaderNodeAttribute"))
+                        glow_node[0].attribute_type = "OBJECT"
+                        glow_node[0].attribute_name = PROP_INSTANCE_GLOW_RGB
+                        glow_node[0].label = INSTANCE_GLOW_INPUT
+                    links.new(glow_node[0].outputs["Vector"], socket)
                 else:
                     set_socket_value(socket, binding.values[item.name], value_type)
             elif source.kind == "sample":

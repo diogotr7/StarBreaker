@@ -423,6 +423,11 @@ printing.
   buttons) calls `runtime.package_ops.apply_light_state(name)` which
   reapplies colour, temperature, and energy per light from the
   chosen state. Lights that lack that state keep their current values.
+- Instance glow of a GeomLink-linked brush (`*_Linked` materials, WOR-1382,
+  `runtime/instance_glow.py`): the graph input `Instance Glow` is an Attribute node
+  (Object) reading `starbreaker_instance_glow_rgb`, set from the exporter's JSON
+  `starbreaker_instance_glow` at import / refresh (a saved value stays) and by
+  `apply_light_state`. An Attribute node cannot read inside a JSON string.
 
 The light schema is in `../docs/decomposed-export-contract.md` (Light
 Records); engine research is in `../docs/star-citizen-lighting-research.md`.

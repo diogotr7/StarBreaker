@@ -980,6 +980,29 @@ class WearSliderTests(TranslatedCase):
         self.assertEqual(self.group_input(self.build(importer, record)[0], "Instance Wear"), 0.8)
 
 
+class InstanceGlowTests(TranslatedCase):
+    """``Instance Glow`` is the object's own glow, read at render time (WOR-1382)."""
+
+    def glow_record(self):
+        document = samples.one_op("vadd")
+        document["inputs"][0] = {**document["inputs"][0], "name": "Instance Glow"}
+        document["ops"][0]["args"][0] = {"input": "Instance Glow"}
+        return self.record(document, {"Instance Glow": [0.0, 0.0, 0.0], "VB": [0.1, 0.2, 0.3]})
+
+    def test_the_input_is_the_rgb_property_of_the_object(self) -> None:
+        material, built = self.build(Importer(self.root), self.glow_record())
+        self.assertTrue(built)
+        attributes = [n for n in material.node_tree.nodes if n.bl_idname == "ShaderNodeAttribute"]
+        self.assertEqual([(n.attribute_type, n.attribute_name) for n in attributes], [("OBJECT", "starbreaker_instance_glow_rgb")])
+        for glow, want in (((2.0, 1.0, 0.5), (2.1, 1.2, 0.8)), (None, (0.1, 0.2, 0.3))):
+            with self.subTest(glow=glow):
+                context = fake_nodes.FakeContext()
+                if glow is not None:
+                    context.object_properties["starbreaker_instance_glow_rgb"] = glow
+                for a, b in zip(vec(self.surface_values(material, context)["albedo"]), want):
+                    self.assertAlmostEqual(a, b, places=6)
+
+
 class MaterialSettingsTests(TranslatedCase):
     def built(self, plan):
         record = self.record(samples.one_op("add"), samples.OP_VALUES)

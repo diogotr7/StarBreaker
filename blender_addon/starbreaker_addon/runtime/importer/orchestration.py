@@ -23,6 +23,7 @@ import bpy
 import mathutils
 import numpy as np
 from .layer_blend_decals import prepare_decal_coordinates
+from ..instance_glow import linked_instance_glows, sync_instance_glow
 
 from ..constants import (
     DECAL_OFFSET_MODIFIER_NAME,
@@ -36,6 +37,7 @@ from ..constants import (
     PROP_ENTITY_NAME,
     PROP_EXPORT_ROOT,
     PROP_INSTANCE_JSON,
+    PROP_INSTANCE_GLOW_JSON,
     PROP_INTERIOR_INDEX,
     PROP_LIGHT_ACTIVE_STATE,
     PROP_LIGHT_POWER_PER_INTENSITY,
@@ -562,7 +564,7 @@ class OrchestrationMixin:
 
         for interior_index, interior in enumerate(self.package.scene.interiors):
             self._advance_progress(f"Preparing {interior.name}")
-            anchor = self.import_interior_container(interior, scene_root_parent)
+            anchor = self.import_interior_container(interior, scene_root_parent, interior_index)
             anchor[PROP_INTERIOR_INDEX] = interior_index
 
         # POM tangent_space reads a per-corner bitangent sign to correct
@@ -635,6 +637,14 @@ class OrchestrationMixin:
                 ):
                     return True
         return False
+
+    def _linked_instance_glows(self) -> dict[tuple[int, str], str]:
+        """``starbreaker_instance_glow`` by (interior index, brush key), from scene.json."""
+        glows = getattr(self, "_linked_instance_glows_cache", None)
+        if glows is None:
+            glows = linked_instance_glows(self.package.scene.raw)
+            self._linked_instance_glows_cache = glows
+        return glows
 
     def rebuild_object_materials(self, obj: bpy.types.Object, palette_id: str | None) -> int:
         self._ensure_runtime_shared_groups()
@@ -953,7 +963,9 @@ class OrchestrationMixin:
             self.rebuild_object_materials(clone, effective_palette_id)
         return anchor, clones
 
-    def import_interior_container(self, interior: Any, package_root: bpy.types.Object) -> bpy.types.Object:
+    def import_interior_container(
+        self, interior: Any, package_root: bpy.types.Object, interior_index: int | None = None
+    ) -> bpy.types.Object:
         anchor_name = interior.name if interior.name.startswith("interior_") else f"interior_{interior.name}"
         anchor = bpy.data.objects.new(anchor_name, None)
         anchor.empty_display_type = "CUBE"
@@ -1032,7 +1044,14 @@ class OrchestrationMixin:
                 target_collection=interior_collection,
             )
             self._apply_instance_metadata([placement_anchor, *clones], instance, effective_palette_id)
+            # The glow of a GeomLink-linked brush, as scene.blend carries it (WOR-1382).
+            glow = self._linked_instance_glows().get((interior_index, placement.raw.get("brush_key"))) if (
+                interior_index is not None and isinstance(placement.raw, dict)
+            ) else None
             for clone in clones:
+                if glow is not None:
+                    clone[PROP_INSTANCE_GLOW_JSON] = glow
+                    sync_instance_glow(clone)
                 self.rebuild_object_materials(clone, effective_palette_id)
 
         for light in interior.lights:

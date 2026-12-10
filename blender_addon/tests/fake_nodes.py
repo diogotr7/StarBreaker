@@ -418,6 +418,8 @@ class FakeContext:
     dither: float = 0.25
     #: Scene properties that an Attribute node of type View Layer reads, by name.
     scene: dict[str, float] = field(default_factory=dict)
+    #: Object properties that an Attribute node of type Object reads, by name (absent: 0).
+    object_properties: dict[str, tuple] = field(default_factory=dict)
     backfacing: float = 0.0
     #: The kind of the ray that hit the point: ``camera``, ``shadow`` or another (a bounce).
     ray: str = "camera"
@@ -559,6 +561,9 @@ def evaluate(socket: Socket, context: FakeContext, frame: Any = None) -> Any:
         assert node.inputs[0].links and node.inputs[0].links[0].from_socket.name == "Position"
         assert node.inputs[0].links[0].from_socket.node.bl_idname == "ShaderNodeNewGeometry"
         return (context.dither, (context.dither,) * 3)[index]
+    if kind == "ShaderNodeAttribute" and node.attribute_type == "OBJECT":
+        assert socket.name == "Vector"
+        return tuple(context.object_properties.get(node.attribute_name, (0.0, 0.0, 0.0)))
     if kind == "ShaderNodeAttribute":
         assert node.attribute_type == "VIEW_LAYER" and socket.name == "Fac"
         return context.scene[node.attribute_name]

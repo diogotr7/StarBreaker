@@ -24,6 +24,7 @@ import bpy
 from ..manifest import PackageBundle, SceneInstanceRecord
 from ..palette import palette_id_for_livery_instance, resolved_palette_id
 from .constants import (
+    PROP_INSTANCE_GLOW_JSON,
     DECAL_OFFSET_EXTERNAL_DEFAULT,
     DECAL_OFFSET_INTERNAL_DEFAULT,
     DECAL_OFFSET_MODIFIER_NAME,
@@ -61,6 +62,7 @@ from .animation_fps import (
     extend_frame_end,
     reconcile_animation_fps,
 )
+from .instance_glow import kelvin_to_linear_rgb, sync_instance_glow
 from .validators import (
     _purge_orphaned_file_backed_images,
     _purge_orphaned_managed_materials,
@@ -335,6 +337,7 @@ def refresh_materials_for_package_root(
     last_progress_update = time.monotonic()
     if progress_callback is not None:
         progress_callback(0.0, f"Refreshing 0/{total_work_items} objects")
+    _sync_instance_glows(objects)
     with _suspend_heavy_viewports(context), _temporary_object_mode(context):
         for index, (obj, _sidecar_path, _sidecar) in enumerate(work_items, start=1):
             object_palette_id = _material_refresh_palette_id(
@@ -394,6 +397,14 @@ def refresh_materials_for_package_root(
     return applied
 
 
+def _sync_instance_glows(objects: list[bpy.types.Object]) -> None:
+    """The RGB that the ``Instance Glow`` Attribute node reads, from the exporter's
+    JSON (scene.blend). A light state chosen before the file was saved stays."""
+    for obj in objects:
+        if PROP_INSTANCE_GLOW_JSON in obj:
+            sync_instance_glow(obj, keep_existing=True)
+
+
 class MaterialRefreshSession:
     """Incremental material refresh for post-file-open timer execution."""
 
@@ -425,6 +436,7 @@ class MaterialRefreshSession:
                 and _string_prop(obj, PROP_MATERIAL_SIDECAR) is not None
             )
         ]
+        _sync_instance_glows(self.objects)
         self.index = 0
         self.applied = 0
         self.needs_view_layer_update = False
@@ -1874,39 +1886,6 @@ def _iter_starbreaker_lights() -> list[bpy.types.Light]:
     return result
 
 
-def _kelvin_to_linear_rgb(kelvin: float) -> tuple[float, float, float]:
-    """Convert a colour temperature in Kelvin to a linear sRGB triple.
-
-    Mirrors the Tanner Helland approximation used by the Rust exporter
-    (``starbreaker_3d::socpak::kelvin_to_rgb``) so per-state colours in the
-    addon match the exporter's top-level ``LightInfo.color`` and the
-    in-game blackbody appearance when ``useTemperature`` is set. Values
-    outside 1000-40000 K are clamped.
-    """
-    import math as _math
-
-    kelvin = max(1000.0, min(40000.0, float(kelvin)))
-    temp = kelvin / 100.0
-    if temp <= 66.0:
-        r = 1.0
-    else:
-        x = temp - 60.0
-        r = max(0.0, min(1.0, 329.698727446 * (x ** -0.1332047592) / 255.0))
-    if temp <= 66.0:
-        g = max(0.0, min(255.0, 99.4708025861 * _math.log(temp) - 161.1195681661)) / 255.0
-    else:
-        x = temp - 60.0
-        g = max(0.0, min(1.0, 288.1221695283 * (x ** -0.0755148492) / 255.0))
-    if temp >= 66.0:
-        b = 1.0
-    elif temp <= 19.0:
-        b = 0.0
-    else:
-        x = temp - 10.0
-        b = max(0.0, min(255.0, 138.5177312231 * _math.log(x) - 305.0447927307)) / 255.0
-    return (r, g, b)
-
-
 def available_light_state_names() -> list[str]:
     """Return the union of all state names authored across every
     StarBreaker light in the current .blend, ordered with the canonical
@@ -1988,7 +1967,7 @@ def _apply_state_to_light(
         # this, Blender was keeping the authored fallback colour (often
         # warm-orange or saturated blue) while the engine renders the
         # temperature-derived colour.
-        color = _kelvin_to_linear_rgb(temperature)
+        color = kelvin_to_linear_rgb(temperature)
     light.color = (float(color[0]), float(color[1]), float(color[2]))
     light[PROP_LIGHT_ACTIVE_STATE] = state_name
     # Preserve temperature as a custom prop for round-tripping.
@@ -2002,11 +1981,16 @@ def _apply_state_to_light(
 def apply_light_state(state_name: str, *, include_strobe: bool = True) -> int:
     """Switch every StarBreaker light in the current .blend to the named
     state. Lights that lack the requested state keep their current values.
-    Returns the number of lights that were updated."""
+    The instance glow of each GeomLink-linked brush takes the same state
+    (``runtime/instance_glow.py``). Returns the number of lights that were updated."""
     updated = 0
     for light in _iter_starbreaker_lights():
         if _apply_state_to_light(light, state_name, include_strobe=include_strobe):
             updated += 1
+    # The instance glow of a GeomLink-linked brush follows its lights (WOR-1382).
+    for obj in bpy.data.objects:
+        if PROP_INSTANCE_GLOW_JSON in obj and sync_instance_glow(obj, state_name):
+            obj.update_tag()  # the Attribute node reads it: redraw the viewport
     return updated
 
 

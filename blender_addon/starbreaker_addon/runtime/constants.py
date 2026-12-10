@@ -58,6 +58,11 @@ PROP_LIGHT_SEMANTIC_KIND = "starbreaker_light_semantic_kind"
 # Blender power per unit of authored intensity from the engine light rule
 # (``runtime/importer/light_power.py``); absent when the legacy conversion applies.
 PROP_LIGHT_POWER_PER_INTENSITY = "starbreaker_light_power_per_intensity"
+# Instance glow of a GeomLink-linked brush (WOR-1381/1382, ``runtime/instance_glow.py``):
+# the exporter's JSON ``{"active", "states"}`` on the object, and the RGB the
+# shader graph input ``Instance Glow`` reads through an Attribute node (Object).
+PROP_INSTANCE_GLOW_JSON = "starbreaker_instance_glow"
+PROP_INSTANCE_GLOW_RGB = "starbreaker_instance_glow_rgb"
 # True when the entity's authored default state is "off" (e.g. an
 # `SCItemDisplayScreen` whose `defaultView` resolved to a view with no
 # concrete canvas content). The exporter still renders a "switched on" image
