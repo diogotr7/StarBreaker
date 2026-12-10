@@ -3,6 +3,9 @@
 WOR-1337: ``--palette <id>`` overrode the palette of every object (the interior too) and
 never applied the paint's own exterior material sidecar. ``--paint <id>`` keeps the
 authored palettes and then applies the paint the way the add-on's paint switch does.
+
+WOR-1369: the ship opens in its bind pose, which no game state shows (the Clipper: gear
+down, wings flat). ``--pose <animation>[:<mode>]`` applies a pose before the ship is grounded.
 """
 
 from __future__ import annotations
@@ -56,6 +59,43 @@ class ParseArgsTests(unittest.TestCase):
         # A palette override repaints the interior too; the compare must not offer it.
         with self.assertRaises(SystemExit):
             self._parse("--palette", "drak_clipper_apis")
+
+
+class FakeAnimationTools:
+    def __init__(self, status: str = "ok") -> None:
+        self.status = status
+        self.calls: list[tuple] = []
+
+    def apply_animation_mode(self, context, root_name, animation, mode):
+        self.calls.append((root_name, animation, mode))
+        return {"status": self.status, "updated_count": 4, "message": "m"}
+
+
+class PoseTests(unittest.TestCase):
+    def _parse(self, *args: str) -> dict:
+        with mock.patch.object(sys, "argv", ["blender", "--", "rig.blend", "out.blend", *args]):
+            return build_ship_scene.parse_args()
+
+    def test_no_pose_keeps_the_bind_pose(self) -> None:
+        self.assertIsNone(self._parse()["pose"])
+
+    def test_pose_defaults_to_the_end_of_the_animation(self) -> None:
+        self.assertEqual(build_ship_scene.parse_pose("landing_gear_deploy"), ("landing_gear_deploy", "snap_last"))
+        self.assertEqual(build_ship_scene.parse_pose("Canopy:snap_first"), ("Canopy", "snap_first"))
+
+    def test_a_mode_that_is_not_a_snap_is_refused(self) -> None:
+        for bad in ("Canopy:action", "Canopy:none", "Canopy:", ":snap_last"):
+            with self.assertRaises(SystemExit):
+                build_ship_scene.parse_pose(bad)
+
+    def test_pose_is_applied_with_the_animation_tools(self) -> None:
+        tools = FakeAnimationTools()
+        build_ship_scene.apply_pose(None, "root", ("landing_gear_deploy", "snap_last"), tools)
+        self.assertEqual(tools.calls, [("root", "landing_gear_deploy", "snap_last")])
+
+    def test_a_pose_the_package_cannot_apply_is_refused(self) -> None:
+        with self.assertRaises(SystemExit):
+            build_ship_scene.apply_pose(None, "root", ("nope", "snap_last"), FakeAnimationTools("error"))
 
 
 class BuildMaterialsTests(unittest.TestCase):

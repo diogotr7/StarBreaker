@@ -3,17 +3,23 @@
     blender -b --factory-startup <ship package>/scene.blend \
         --python blender_addon/scripts/shader_compare/build_ship_scene.py -- \
         <rig.blend> <out.blend> [--yaw-deg 0] [--paint <palette id>]
+        [--pose <animation>[:snap_first|snap_last]]
 
 Steps: build the ship's materials with the add-on (Refresh Materials, the way a user
 opens a package: every object keeps its authored palette), apply ``--paint`` the way the
 add-on's paint switch does (the exterior only, with the paint's own material sidecar from
-``paints.json``; WOR-1337), append the rig of ``build_hangar_rig.py``, turn the ship by
+``paints.json``; WOR-1337), apply ``--pose`` (one animation's first or last frame, by
+default the last, with the add-on's animation tools; WOR-1369), append the rig of ``build_hangar_rig.py``, turn the ship by
 ``--yaw-deg`` about +Z, stand its lowest vertex on the floor (z = 0), and save. The world
 gives no light: all light comes from the hangar's lights.
 
 The saved .blend is the one space of the compare: run the camera solve on it, and give
 the solved camera files to ``render_shots.py``. The placement is kept on the scene
-(``sc_ship_placement``), so a later rebuild can use the same yaw.
+(``sc_ship_placement``), so a later rebuild can use the same yaw and pose.
+
+Without ``--pose`` the ship keeps the bind pose of its skeleton, which can mix states
+that the game never shows together (the Clipper: gear down, wings flat). A shot of the
+ship landed needs ``--pose landing_gear_deploy``; a shot in flight, its retract clip.
 """
 
 from __future__ import annotations
@@ -33,20 +39,41 @@ sys.path.insert(0, str(HERE))
 from build_hangar_rig import RIG_COLLECTION  # noqa: E402
 
 PLACEMENT_PROP = "sc_ship_placement"
+POSE_MODES = ("snap_first", "snap_last")
 
 
 def parse_args() -> dict:
     argv = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else []
     if len(argv) < 2:
         raise SystemExit(__doc__)
-    opts = {"rig": Path(argv[0]), "output": Path(argv[1]), "yaw-deg": "0", "paint": None}
+    opts = {"rig": Path(argv[0]), "output": Path(argv[1]), "yaw-deg": "0", "paint": None, "pose": None}
     rest = iter(argv[2:])
     for flag in rest:
         if flag.startswith("--") and flag[2:] in opts:
             opts[flag[2:]] = next(rest)
         else:
             raise SystemExit(f"unknown argument {flag}")
+    if opts["pose"] is not None:
+        opts["pose"] = parse_pose(opts["pose"])
     return opts
+
+
+def parse_pose(text: str) -> tuple[str, str]:
+    """``<animation>[:<mode>]``: an animation (clip or fragment name) and a snap mode,
+    by default the last frame. A playing action has no single pose, so it is refused."""
+    animation, sep, mode = text.partition(":")
+    mode = mode if sep else "snap_last"
+    if not animation or mode not in POSE_MODES:
+        raise SystemExit(f"--pose wants <animation>[:{'|'.join(POSE_MODES)}], got {text!r}")
+    return animation, mode
+
+
+def apply_pose(context, root_name: str, pose: tuple[str, str], animation_tools) -> None:
+    """Snap the ship to one frame of one animation, before it is grounded."""
+    animation, mode = pose
+    result = animation_tools.apply_animation_mode(context, root_name, animation, mode)
+    if result.get("status") != "ok":
+        raise SystemExit(f"--pose {animation}:{mode}: {result.get('message')}")
 
 
 def apply_materials(context, root, package_ops, paints: dict, paint_id: str | None) -> int:
@@ -141,8 +168,13 @@ def no_world_light(scene: bpy.types.Scene) -> None:
 def main() -> None:
     opts = parse_args()
     root, applied = build_materials(opts["paint"])
+    if opts["pose"] is not None:
+        from starbreaker_addon.runtime import animation_tools
+
+        apply_pose(bpy.context, root.name, opts["pose"], animation_tools)
     append_rig(opts["rig"])
     placed = place_ship(root, float(opts["yaw-deg"]))
+    placed["pose"] = ":".join(opts["pose"]) if opts["pose"] else "bind"
     scene = bpy.context.scene
     scene[PLACEMENT_PROP] = json.dumps(placed)
     no_world_light(scene)

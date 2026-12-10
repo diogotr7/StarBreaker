@@ -31,12 +31,20 @@ snap Blender, set `TMPDIR` to a folder under your home.
    ```bash
    blender -b --factory-startup "<root>/Packages/<ship>_LOD0_TEX0/scene.blend" \
      --python blender_addon/scripts/shader_compare/build_ship_scene.py -- \
-     newbab_rig.blend <ship>_compare.blend [--yaw-deg 0] [--paint <palette id>]
+     newbab_rig.blend <ship>_compare.blend [--yaw-deg 0] [--paint <palette id>] \
+     [--pose <animation>[:snap_first|snap_last]]
    ```
 
    `--paint` applies one of the package's paints (`paints.json`) after the authored
    materials, the way the add-on's paint switch does: the exterior only, with the
    paint's own material sidecar. The interior keeps its authored palette (WOR-1337).
+   `--pose` snaps the ship to the first or last frame (default: last) of one animation,
+   a clip or fragment name from the add-on's animation list, before the ship is grounded
+   (WOR-1369). Without it the ship keeps its skeleton's bind pose, which can mix states the
+   game never shows: the Clipper's bind pose has the gear down and the wings flat. Landed
+   shots need `--pose landing_gear_deploy` (gear down, wings up; the ship stands 0.37 m
+   higher than in bind); flight shots, `--pose landing_gear_retract`. The report and
+   `sc_ship_placement` record the pose.
    `--yaw-deg` turns the ship about +Z; then its lowest vertex stands on the floor
    (z = 0). The saved `.blend` is the one space of the compare: the cameras are
    in its world space.
@@ -71,5 +79,11 @@ snap Blender, set `TMPDIR` to a folder under your home.
   panels) are not in the rig, and there is no bounce light from hangar geometry
   other than the six planes.
 - Bloom (on in the game) is not applied.
-- The ship stands on its lowest vertex: the landing gear as exported. A collection
+- The ship stands on its lowest vertex in the chosen pose (`--pose`, else the bind pose). A collection
   instance (an Empty) under the ship root is not counted.
+- Opening a package `scene.blend` keeps the bind pose; the add-on does not choose a
+  start state (WOR-1369). The export does not say which animation end is the
+  ship's resting state: the landing gear's start state is the vehicle's runtime state in
+  the game, not a field in `scene.json`, and choosing it by a clip name such as `deploy`
+  would be a name-matched rule. Choose the pose with `--pose`, or with the add-on's
+  animation panel.
