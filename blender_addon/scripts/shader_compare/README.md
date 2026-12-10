@@ -45,6 +45,10 @@ snap Blender, set `TMPDIR` to a folder under your home.
    shots need `--pose landing_gear_deploy` (gear down, wings up; the ship stands 0.37 m
    higher than in bind); flight shots, `--pose landing_gear_retract`. The report and
    `sc_ship_placement` record the pose.
+   `--pose <fragment>/<frag tag>` (`Landing_Gear/Deploy`) plays a Mannequin fragment the
+   way the engine does: in each scope the option of that scope's tags, stacked by layer
+   (WOR-1407). A ship with a body-side clip per gear (the Hyun) needs it, or those gears
+   stay folded. It needs a package exported with the fragments' `scope_defs` (WOR-1409).
    `--pitch-deg` / `--roll-deg` give the ship its landed attitude (Euler XYZ in the
    ship's frame), `--yaw-deg` turns it about +Z; then its lowest vertex stands on the
    floor (z = 0). The landed attitude is game data, `landingRotationOffset` x / y of the

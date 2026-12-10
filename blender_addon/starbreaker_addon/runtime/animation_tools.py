@@ -21,6 +21,7 @@ from starbreaker_addon.runtime.package_ops import (
     _find_animation_selection,
     _clip_bone_hashes,
     _fragment_reverse_playback,
+    _effective_fragment_reverse_playback,
     apply_animation_mode_to_package_root,
     _restore_bind_pose,
     _apply_animation_mode_for_clip,
@@ -239,6 +240,44 @@ def apply_animation_mode(
             "updated_count": 0,
             "message": str(exc),
         }
+
+
+def apply_fragment_pose(
+    context: bpy.types.Context,
+    package_root_name: str,
+    fragment: str,
+    frag_tag: str,
+    mode: str,
+) -> dict[str, Any]:
+    """Snap a Mannequin fragment the way the engine plays it: in each of its scopes the
+    option of that scope's tags (``mannequin_scopes``), stacked from the lowest layer up
+    so a higher layer wins a shared bone (WOR-1407). ``mode``: snap_first or snap_last."""
+    from starbreaker_addon.runtime.mannequin_scopes import fragment_scope_options
+
+    obj = bpy.data.objects.get(package_root_name)
+    if obj is None:
+        return {"status": "error", "updated_count": 0, "message": f"Object '{package_root_name}' not found"}
+    if mode not in {"snap_first", "snap_last"}:
+        return {"status": "error", "updated_count": 0, "message": f"a fragment pose is a snap, not {mode!r}"}
+    package = _load_package_from_root(obj)
+    try:
+        options = fragment_scope_options(_animation_clips(package), fragment, frag_tag)
+    except ValueError as exc:
+        return {"status": "error", "updated_count": 0, "message": str(exc)}
+    _restore_bind_pose(obj)
+    mode_map: dict[str, str] = {}
+    count = 0
+    for clip_name, index in options:
+        key = f"{_FRAGMENT_ANIMATION_PREFIX}{index}:{clip_name}"
+        clip, record = _find_animation_selection(package, key)
+        count += _apply_animation_mode_for_clip(
+            context, obj, package, clip, mode, animation_name=key, fragment=record,
+            reverse_playback=_effective_fragment_reverse_playback(record),
+        )
+        mode_map[key] = mode
+    obj[_ANIMATION_MODES_PROP] = json.dumps(mode_map, separators=(",", ":"), sort_keys=True)
+    played = ", ".join(name for name, _ in options)
+    return {"status": "ok", "updated_count": count, "message": f"{fragment}/{frag_tag} {mode}: {played}"}
 
 
 def clear_animation_mode(

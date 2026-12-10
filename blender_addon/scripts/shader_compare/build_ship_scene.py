@@ -24,7 +24,8 @@ the solved camera files to ``render_shots.py``. The placement is kept on the sce
 
 Without ``--pose`` the ship keeps the bind pose of its skeleton, which can mix states
 that the game never shows together (the Clipper: gear down, wings flat). A shot of the
-ship landed needs ``--pose landing_gear_deploy``; a shot in flight, its retract clip.
+ship landed needs ``--pose Landing_Gear/Deploy`` (the fragment in every scope: a gear
+with a body-side clip needs it too; WOR-1407); a shot in flight, ``Landing_Gear/Retract``.
 """
 
 from __future__ import annotations
@@ -75,9 +76,16 @@ def parse_pose(text: str) -> tuple[str, str]:
 
 
 def apply_pose(context, root_name: str, pose: tuple[str, str], animation_tools) -> None:
-    """Snap the ship to one frame of one animation, before it is grounded."""
+    """Snap the ship to one frame of one animation, before it is grounded.
+
+    ``<fragment>/<frag tag>`` (``Landing_Gear/Deploy``) plays the fragment in each of
+    its scopes, with each scope's own option (each gear's body clip too; WOR-1407)."""
     animation, mode = pose
-    result = animation_tools.apply_animation_mode(context, root_name, animation, mode)
+    fragment, sep, frag_tag = animation.partition("/")
+    if sep:
+        result = animation_tools.apply_fragment_pose(context, root_name, fragment, frag_tag, mode)
+    else:
+        result = animation_tools.apply_animation_mode(context, root_name, animation, mode)
     if result.get("status") != "ok":
         raise SystemExit(f"--pose {animation}:{mode}: {result.get('message')}")
 

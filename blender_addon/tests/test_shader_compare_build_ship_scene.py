@@ -93,6 +93,10 @@ class FakeAnimationTools:
         self.calls.append((root_name, animation, mode))
         return {"status": self.status, "updated_count": 4, "message": "m"}
 
+    def apply_fragment_pose(self, context, root_name, fragment, frag_tag, mode):
+        self.calls.append(("fragment", root_name, fragment, frag_tag, mode))
+        return {"status": self.status, "updated_count": 4, "message": "m"}
+
 
 class PoseTests(unittest.TestCase):
     def _parse(self, *args: str) -> dict:
@@ -119,6 +123,18 @@ class PoseTests(unittest.TestCase):
     def test_a_pose_the_package_cannot_apply_is_refused(self) -> None:
         with self.assertRaises(SystemExit):
             build_ship_scene.apply_pose(None, "root", ("nope", "snap_last"), FakeAnimationTools("error"))
+
+    def test_a_fragment_pose_plays_every_scope_of_the_fragment(self) -> None:
+        # WOR-1407: ``<fragment>/<frag tag>`` plays the option of each scope (the body
+        # clip of each gear too), not one option of the fragment.
+        self.assertEqual(build_ship_scene.parse_pose("Landing_Gear/Deploy"), ("Landing_Gear/Deploy", "snap_last"))
+        tools = FakeAnimationTools()
+        build_ship_scene.apply_pose(None, "root", ("Landing_Gear/Deploy", "snap_last"), tools)
+        self.assertEqual(tools.calls, [("fragment", "root", "Landing_Gear", "Deploy", "snap_last")])
+
+    def test_a_fragment_pose_the_package_cannot_apply_is_refused(self) -> None:
+        with self.assertRaises(SystemExit):
+            build_ship_scene.apply_pose(None, "root", ("Landing_Gear/Deploy", "snap_last"), FakeAnimationTools("error"))
 
 
 class BuildMaterialsTests(unittest.TestCase):

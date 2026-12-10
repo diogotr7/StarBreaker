@@ -370,6 +370,11 @@ animation_tools.apply_animation_mode(bpy.context, root, "landing_gear_extend", "
 helper; returns the raw `fragment:<idx>:<clip>` key for use with
 `apply_animation_mode_to_package_root` directly.
 
+**`apply_fragment_pose(context, root, fragment, frag_tag, mode)`** — snaps a
+Mannequin fragment in every scope (each scope's option by its `scope_defs` tags,
+by layer; `runtime/mannequin_scopes.py`, WOR-1407). One-option `apply_animation_mode`
+leaves gears with a per-scope body clip folded.
+
 **`clear_animation_mode(context, root, animation_name)`** — shorthand
 for `apply_animation_mode(..., mode="none")`.
 
