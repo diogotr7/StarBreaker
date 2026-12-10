@@ -101,7 +101,8 @@ assets (`decomposed_physics.rs`):
   `character` (the resolved CHF material customization and HumanSkin_V2
   wrinkle-slot layout; written by `character/package.rs`; a package made by
   `character build` adds `character.build`, see Character build), and with
-  `include_physics` `physics_grid` (vehicles; see Game physics). `mesh_asset` is
+  `include_physics` `physics_grid` (vehicles; see Game physics), and `landing`
+  (vehicles; see below). `mesh_asset` is
   `null` when the root has no geometry (no vertices, no NMC nodes — e.g. a
   socpak scene root, or a character whose head a full helmet hides); the
   `.blend` then has no root mesh object and the package armature sits at the
@@ -125,6 +126,27 @@ assets (`decomposed_physics.rs`):
   selects the `.mtl` (the head, the body) names it in `mtl_path` too. A CHF
   value whose shader parameter no serialization preset of the slot (or of
   the slot that links it) exports is not applied.
+- `root_entity.landing` (`landing.rs`): written whenever the root record has
+  `VehicleComponentParams`, so it is absent for non-vehicles. The values are
+  copied from DataCore without conversion:
+  - `rotation_offset_deg`: `[x, y, z]` from `landingRotationOffset`, a
+    CryEngine Ang3 in degrees (x = pitch, y = roll, z = yaw). This is the
+    ship's attitude when it stands on its gear. It is 0 for most ships;
+    the GAMA Hyun's is `[73.2, 0, 0]`.
+  - `offset`: `[x, y, z]` from `landingOffset`, in metres in the entity
+    frame. It is the ground contact below the origin (Hyun z -18.37,
+    Aurora Mk2 z -2.82). Not every ship authors it: the Clipper's is
+    `[0, 0, 0]`.
+  - `gears[]`: one entry per `landingSystem.gears[]`, in DataCore order.
+    `bone` is the gear's hardpoint. `spring` is `null` when the gear has
+    none, otherwise `{ bone, follow_bone_animation, length_target,
+    length_min, length_max, offset, rotational_offset_deg }`.
+    `spring.bone` is `springBone` (`null` when unset). `length_*` are in
+    metres along the spring. `rotational_offset_deg` is a Vec3 in degrees
+    and usually cancels `rotation_offset_deg` (Hyun -73.2), so the spring
+    points straight down when the ship has its landing rotation.
+    `gears` is `[]` when the vehicle has no landing system.
+  `null` stands for an absent struct or field.
 - `export_options`: `kind`, `format`, `material_mode`, `lod_level`,
   `texture_mip`, `include_attachments`, `include_interior`, `include_lights`
 - `children[]`: one scene instance per attached child entity (below)

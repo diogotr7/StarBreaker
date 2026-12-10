@@ -49,6 +49,8 @@ pub(crate) struct DecomposedInput {
     pub animations: Vec<crate::clip::Clip>,
     /// `root_entity.physics_grid` (see [`crate::physics_grid`]); only with `include_physics`.
     pub physics_grid: Option<serde_json::Value>,
+    /// `root_entity.landing` (see [`crate::landing`]); vehicles only.
+    pub landing: Option<serde_json::Value>,
 }
 
 pub(crate) type ExistingInteriorAssetMap = HashMap<String, (String, Option<String>)>;
@@ -2224,6 +2226,9 @@ pub(crate) fn write_decomposed_export(
     scene_manifest["root_entity"]["vehicle_light_ports"] = serde_json::json!(light_ports.remove(&input.entity_name).unwrap_or_default());
     if let Some(grid) = &input.physics_grid {
         scene_manifest["root_entity"]["physics_grid"] = grid.clone();
+    }
+    if let Some(landing) = &input.landing {
+        scene_manifest["root_entity"]["landing"] = landing.clone();
     }
     for child in scene_manifest["children"].as_array_mut().expect("children array") {
         let name = child["entity_name"].as_str().expect("child name").to_owned();

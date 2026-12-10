@@ -500,6 +500,7 @@ pub fn assemble_glb_with_loadout_with_progress(
             paint_variants,
             animations: Vec::new(),
             physics_grid,
+            landing: crate::landing::query_landing(db, record),
         };
 
         let phase_start = Instant::now();

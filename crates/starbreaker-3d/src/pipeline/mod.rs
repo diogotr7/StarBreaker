@@ -657,6 +657,7 @@ where
         paint_variants: Vec::new(),
         animations: Vec::new(),
         physics_grid: None,
+        landing: None,
     };
 
     write_decomposed_export_blend(db, p4k, input, opts, None, None, None, None)

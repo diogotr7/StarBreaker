@@ -49,6 +49,7 @@ fn final_decomposed_export_classifies_dds_as_reusable_textures() {
         paint_variants: vec![],
         animations: vec![],
         physics_grid: None,
+        landing: None,
     };
     let opts = ExportOptions {
         kind: crate::ExportKind::Decomposed,
