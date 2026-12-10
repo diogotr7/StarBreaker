@@ -829,7 +829,7 @@ class SourceSettingTests(TranslatedCase):
     def test_a_material_of_the_other_source_is_stale(self) -> None:
         record = self.record(samples.one_op("add"), samples.OP_VALUES)
         # An excluded family (importer/missing_data.py): with no graph it is still a hand port.
-        no_graph = types.SimpleNamespace(raw={}, submaterial_name="synthetic", shader_family="Sky")
+        no_graph = types.SimpleNamespace(raw={}, submaterial_name="synthetic", shader_family="Sky", activation_state="active")
         hand = fake_nodes.Material("hand")  # built before the setting existed: no property
         translated = fake_nodes.Material("translated")
         translated["starbreaker_material_source"] = "translated"

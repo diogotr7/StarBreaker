@@ -1,7 +1,8 @@
 """Shared material lifecycle, metadata and NoDraw visibility handling.
 
 Routes each material: the translated shader, else the missing-data group, else
-NoDraw, else (only an excluded family) the principled builder.
+NoDraw (also an inactive decal that does not translate), else (only an excluded
+family) the principled builder.
 """
 from __future__ import annotations
 
@@ -18,6 +19,7 @@ from ..constants import (
     PROP_HAS_POM, SURFACE_SHADER_MODE_PRINCIPLED,
 )
 from ..package_ops import _string_prop
+from .missing_data import hidden_when_untranslated
 from ..node_utils import _refresh_group_node_sockets, _output_socket
 from .relief_pom_overlay import relief_pom_multiply_overlay
 
@@ -56,7 +58,9 @@ class MaterialBuildMixin:
         elif missing_cause is not None:
             # Data the game does not have, or a retired family: the shared group (importer/missing_data.py).
             self._build_missing_data_material(material, submaterial, missing_cause)
-        elif plan.template_key == "nodraw":
+        elif plan.template_key == "nodraw" or hidden_when_untranslated(submaterial, translated):
+            # An untranslated inactive decal is NoDraw too: no report entry (importer/missing_data.py).
+            self._translated_state()["report"].pop(material.name, None)
             self._build_nodraw_material(material)
         else:
             # Only an excluded family (importer/missing_data.py) gets here: the others

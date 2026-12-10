@@ -115,6 +115,44 @@ class MissingDataTests(base.TranslatedCase):
         report = importer.translation_report()
         self.assertEqual((report["missing_data"], report["fallbacks"]), ({}, []))
 
+    def inactive_decal(self):
+        # The exporter's rule: a decal with no base colour file is inactive (`activation_state`).
+        return SubmaterialRecord.from_value({
+            "shader_family": "MeshDecal", "submaterial_name": "surface",
+            "activation_state": {"state": "inactive", "reason": "missing_base_color_texture"},
+        })
+
+    def test_an_inactive_decal_that_is_refused_is_built_as_nodraw(self):
+        # WOR-1395: the exporter marks it inactive; with no translation it draws nothing, not the marker.
+        importer = self.importer()
+        importer._build_nodraw_material = mock.Mock()
+        material = fake_nodes.Material("synthetic inactive decal")
+        sidecar = types.SimpleNamespace(normalized_export_relative_path="Data/synthetic.materials.json")
+        importer._build_managed_material(material, "", sidecar, self.inactive_decal(), None, "synthetic identity")
+        importer._build_nodraw_material.assert_called_once_with(material)
+        self.assertNotEqual(material[PROP_MATERIAL_SOURCE], MATERIAL_BUILT_MISSING_DATA)
+        self.assertEqual(importer.hand, [])
+        report = importer.translation_report()
+        self.assertEqual((report["missing_data"], report["fallbacks"]), ({}, []))
+
+    def test_a_reused_inactive_decal_is_current_and_not_reported(self):
+        # WOR-1395: a refresh keeps the NoDraw build of an inactive decal; it is neither missing data nor a fallback.
+        importer = self.importer()
+        importer._build_nodraw_material = mock.Mock()
+        material = fake_nodes.Material("synthetic inactive decal")
+        sidecar = types.SimpleNamespace(normalized_export_relative_path="Data/synthetic.materials.json")
+        importer._build_managed_material(material, "", sidecar, self.inactive_decal(), None, "synthetic identity")
+        importer = self.importer()  # a new run: its report is empty
+        self.assertFalse(importer._material_source_is_stale(material, self.inactive_decal(), None))
+        report = importer.translation_report()
+        self.assertEqual((report["missing_data"], report["fallbacks"]), ({}, []))
+
+    def test_a_missing_data_material_built_before_is_stale_once_it_is_inactive(self):
+        # WOR-1395: scenes built before the rule carry the marker; a refresh rebuilds them as NoDraw.
+        material = self.managed(self.importer(), {})
+        self.assertEqual(material[PROP_MATERIAL_SOURCE], MATERIAL_BUILT_MISSING_DATA)
+        self.assertTrue(self.importer()._material_source_is_stale(material, self.inactive_decal(), None))
+
     def test_no_retired_family_is_excluded(self):
         # The family tasks WOR-1112..1137: none of these may reach a hand-made shader again.
         retired = ("Illum", "HardSurface", "GlassPBR", "MeshDecal", "HairPBR", "Hair", "Layer", "LayerBlend_V2",

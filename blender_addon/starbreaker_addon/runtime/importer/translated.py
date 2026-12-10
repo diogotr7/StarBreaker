@@ -27,7 +27,7 @@ from typing import Any
 
 import bpy
 from .strict_materials import strict_translated
-from .missing_data import MissingDataMixin
+from .missing_data import MissingDataMixin, hidden_when_untranslated
 
 from ...manifest import PaletteRecord, SubmaterialRecord
 from ...palette import palette_decal_color, palette_decal_texture, palette_finish_glossiness_factor, palette_finish_specular
@@ -204,6 +204,10 @@ class TranslatedMixin(MissingDataMixin):
             # material whose plan is no longer nodraw is rebuilt by its template key.
             return False
         translation = self._translation_for(material.name, submaterial, palette)
+        if hidden_when_untranslated(submaterial, translation is not None):
+            # Built as NoDraw, with no report entry (importer/material_build.py).
+            self._translated_state()["report"].pop(material.name, None)
+            return material.get(PROP_MATERIAL_SOURCE) != MATERIAL_BUILT_HAND_PORT
         wanted = MATERIAL_BUILT_HAND_PORT if translation is None else MATERIAL_BUILT_TRANSLATED
         cause = self._missing_data_cause(submaterial, False) if translation is None else None
         if cause is not None:

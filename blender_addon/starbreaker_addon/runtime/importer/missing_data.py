@@ -50,6 +50,14 @@ def is_excluded_family(family: str) -> bool:
     the case of its .mtl in the sidecar (``Particleimposter``)."""
     return family.casefold() in _EXCLUDED_CASEFOLD
 
+def hidden_when_untranslated(submaterial: SubmaterialRecord, translated: bool) -> bool:
+    """An inactive material (the exporter's ``activation_state``) that does not translate is
+    NoDraw, not missing data (WOR-1395). Only a decal reaches a build inactive
+    (``templates.py``): its base colour has no file and comes at run time (a render
+    target, the palette's decal texture). Without that source the decal draws nothing."""
+    return not translated and submaterial.activation_state != "active"
+
+
 # The values of the group: visibly synthetic on purpose, not game data.
 MISSING_DATA_COLOR = (1.0, 0.0, 1.0, 1.0)  # magenta: marks the material as missing data
 MISSING_DATA_STRENGTH = 1.0  # unlit, so the colour shows under any light
@@ -60,7 +68,7 @@ class MissingDataMixin:
 
     def _missing_data_cause(self, submaterial: SubmaterialRecord, translated: bool) -> str | None:
         """The cause if the material gets the shared group, else ``None``."""
-        if translated:
+        if translated or hidden_when_untranslated(submaterial, translated):
             return None
         record = submaterial.raw.get(MISSING_DATA_FIELD)
         if isinstance(record, dict) and isinstance(record.get("cause"), str):

@@ -425,6 +425,9 @@ Records); engine research is in `../docs/star-citizen-lighting-research.md`.
   inherit the host palette; flat MeshDecals do not. A translated relief-only
   POM takes no host input: it is a camera-ray Transparent BSDF tinted by its
   diffuse, so the host face under it renders through (`importer/relief_pom_overlay.py`, WOR-1378).
+- An inactive decal (`activation_state`, base colour only at run time: a render target,
+  the palette's decal texture) that does not translate is NoDraw, not `SB_MissingData`
+  (`missing_data.hidden_when_untranslated`, WOR-1395).
 - **Shimmerscale paint** green channel is documented as engine-authored
   teal. Primary channel handling uses palette tint as the dominant colour.
 - **Interior palette** routes through the exterior palette for

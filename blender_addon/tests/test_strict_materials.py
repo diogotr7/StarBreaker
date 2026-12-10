@@ -35,7 +35,7 @@ class StrictMaterialsTests(unittest.TestCase):
         material = {PROP_MATERIAL_SOURCE: MATERIAL_BUILT_HAND_PORT}
         material = type('Material', (dict,), {'name': 'synthetic cached material'})(material)
         with mock.patch.dict(os.environ, STARBREAKER_STRICT_TRANSLATED='1'):
-            record = types.SimpleNamespace(raw={}, shader_family='Sky')  # excluded: still a hand port
+            record = types.SimpleNamespace(raw={}, shader_family='Sky', activation_state='active')  # excluded: still a hand port
             self.assertTrue(importer._material_source_is_stale(material, record, None))
 
 
