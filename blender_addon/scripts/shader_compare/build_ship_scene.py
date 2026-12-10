@@ -2,10 +2,12 @@
 
     blender -b --factory-startup <ship package>/scene.blend \
         --python blender_addon/scripts/shader_compare/build_ship_scene.py -- \
-        <rig.blend> <out.blend> [--yaw-deg 0] [--palette <palette id>]
+        <rig.blend> <out.blend> [--yaw-deg 0] [--paint <palette id>]
 
 Steps: build the ship's materials with the add-on (Refresh Materials, the way a user
-opens a package), append the rig of ``build_hangar_rig.py``, turn the ship by
+opens a package: every object keeps its authored palette), apply ``--paint`` the way the
+add-on's paint switch does (the exterior only, with the paint's own material sidecar from
+``paints.json``; WOR-1337), append the rig of ``build_hangar_rig.py``, turn the ship by
 ``--yaw-deg`` about +Z, stand its lowest vertex on the floor (z = 0), and save. The world
 gives no light: all light comes from the hangar's lights.
 
@@ -37,7 +39,7 @@ def parse_args() -> dict:
     argv = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else []
     if len(argv) < 2:
         raise SystemExit(__doc__)
-    opts = {"rig": Path(argv[0]), "output": Path(argv[1]), "yaw-deg": "0", "palette": None}
+    opts = {"rig": Path(argv[0]), "output": Path(argv[1]), "yaw-deg": "0", "paint": None}
     rest = iter(argv[2:])
     for flag in rest:
         if flag.startswith("--") and flag[2:] in opts:
@@ -47,18 +49,33 @@ def parse_args() -> dict:
     return opts
 
 
-def build_materials(palette_id: str | None):
+def apply_materials(context, root, package_ops, paints: dict, paint_id: str | None) -> int:
+    """Authored palettes on every object, then the paint on the exterior only.
+
+    A palette id given to the refresh would override every object's palette, the interior
+    too, and would not use the paint's exterior material sidecar (WOR-1337)."""
+    if paint_id is not None and paint_id not in paints:
+        raise SystemExit(f"the package has no paint {paint_id!r}; its paints: {sorted(paints)}")
+    applied = package_ops.refresh_materials_for_package_root(context, root, None)
+    if paint_id is not None:
+        applied += package_ops.apply_paint_to_package_root(context, root, paint_id)
+    return applied
+
+
+def build_materials(paint_id: str | None):
     sys.path.insert(0, str(ADDON_PARENT))
     import starbreaker_addon
 
     starbreaker_addon.register()
+    from starbreaker_addon.manifest import PackageBundle
     from starbreaker_addon.runtime import package_ops
     from starbreaker_addon.runtime.constants import PROP_PACKAGE_ROOT
 
     roots = [o for o in bpy.data.objects if o.get(PROP_PACKAGE_ROOT)]
     if len(roots) != 1:
         raise SystemExit(f"expected one package root in the ship file, found {len(roots)}")
-    applied = package_ops.refresh_materials_for_package_root(bpy.context, roots[0], palette_id)
+    paints = PackageBundle.load(package_ops.resolve_package_scene_path(roots[0])).paints
+    applied = apply_materials(bpy.context, roots[0], package_ops, paints, paint_id)
     return roots[0], applied
 
 
@@ -123,7 +140,7 @@ def no_world_light(scene: bpy.types.Scene) -> None:
 
 def main() -> None:
     opts = parse_args()
-    root, applied = build_materials(opts["palette"])
+    root, applied = build_materials(opts["paint"])
     append_rig(opts["rig"])
     placed = place_ship(root, float(opts["yaw-deg"]))
     scene = bpy.context.scene
@@ -133,7 +150,7 @@ def main() -> None:
     out = opts["output"].resolve()
     out.parent.mkdir(parents=True, exist_ok=True)
     bpy.ops.wm.save_as_mainfile(filepath=str(out), relative_remap=True)  # keeps the linked libraries found
-    print("SC_SCENE_REPORT " + json.dumps({"materials_applied": applied, **placed,
+    print("SC_SCENE_REPORT " + json.dumps({"materials_applied": applied, "paint": opts["paint"], **placed,
                                           "output": str(out)}))
 
 
