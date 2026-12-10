@@ -1521,6 +1521,78 @@ class DecalOffsetTests(unittest.TestCase):
         self.assertEqual(materials[mesh.polygons[0].material_index], "ship_mat:poms__host_primary")
         self.assertEqual(materials[mesh.polygons[2].material_index], "ship_mat:poms__host_rgb")
 
+    def test_ship_mesh_decal_pom_island_split_on_a_linked_mesh_goes_to_a_local_copy(self) -> None:
+        # WOR-1367: a package scene.blend links its meshes from a library. A split
+        # written into the linked mesh lives only in memory, so the saved scene (the
+        # paint switch of the shader compare) read the mesh again with every POM
+        # face on the one object-wide host slot.
+        pom_control = FakeMaterial(
+            "ship_mat:poms",
+            starbreaker_shader_family="MeshDecal",
+            **{
+                PROP_HAS_POM: True,
+                PROP_SUBMATERIAL_JSON: json.dumps(
+                    {"shader_family": "MeshDecal", "decoded_feature_flags": {"has_decal": False}}
+                ),
+            },
+        )
+        primary_host = FakeMaterial(
+            "ship_mat:paint_primary",
+            starbreaker_shader_family="HardSurface",
+            **{PROP_SUBMATERIAL_JSON: json.dumps({"palette_routing": {"material_channel": {"name": "Primary"}}})},
+        )
+        dark_host = FakeMaterial(
+            "ship_mat:paint_dark",
+            starbreaker_shader_family="HardSurface",
+            **{PROP_SUBMATERIAL_JSON: json.dumps({"palette_routing": {}})},
+        )
+
+        class LinkedFakeMesh(FakeMesh):
+            library = "drak_clipper_LOD0.blend"
+
+            def copy(self):
+                local = FakeMesh(
+                    polygons=[FakePolygon(p.material_index, list(p.vertices)) for p in self.polygons],
+                    vertex_count=0,
+                    vertices=[(v.co.x, v.co.y, v.co.z) for v in self.vertices],
+                )
+                local.materials = list(self.materials)
+                local.library = None
+                return local
+
+        linked = LinkedFakeMesh(
+            polygons=[
+                FakePolygon(0, [0, 1, 2]),
+                FakePolygon(1, [3, 4, 5]),
+                FakePolygon(0, [6, 7, 8]),
+                FakePolygon(2, [9, 10, 11]),
+            ],
+            vertex_count=12,
+            vertices=[
+                (0.0, 0.0, 0.0), (0.2, 0.0, 0.0), (0.0, 0.2, 0.0),
+                (0.05, 0.05, 0.05), (0.15, 0.05, 0.05), (0.05, 0.15, 0.05),
+                (10.0, 0.0, 0.0), (10.2, 0.0, 0.0), (10.0, 0.2, 0.0),
+                (10.05, 0.05, 0.05), (10.15, 0.05, 0.05), (10.05, 0.15, 0.05),
+            ],
+        )
+        slots = [FakeSlot(pom_control), FakeSlot(primary_host), FakeSlot(dark_host)]
+        obj = FakeObject(material_slots=slots, mesh=linked)
+        palette = types.SimpleNamespace(
+            primary=(0.9, 0.7, 0.1), secondary=(0.5, 0.6, 0.7), tertiary=(0.8, 0.1, 0.2), glass=(0.9, 0.9, 0.95)
+        )
+        importer = MeshDecalRebindImporterUnderTest(
+            channel="primary", authored_rgb=(0.022, 0.022, 0.022), assembly_kind="ship"
+        )
+
+        importer._rebind_mesh_decal_for_host(obj, palette, host_channel="primary")
+
+        self.assertIsNot(obj.data, linked)
+        self.assertIsNone(obj.data.library)
+        self.assertEqual([p.material_index for p in linked.polygons], [0, 1, 0, 2])
+        materials = [material.name for material in obj.data.materials]
+        self.assertEqual(materials[obj.data.polygons[0].material_index], "ship_mat:poms__host_primary")
+        self.assertEqual(materials[obj.data.polygons[2].material_index], "ship_mat:poms__host_rgb")
+
     def test_ship_mesh_decal_pom_falls_back_to_object_channel_without_host_colour(self) -> None:
         pom_control = FakeMaterial(
             "ship_mat:poms",

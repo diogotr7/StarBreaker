@@ -97,6 +97,9 @@ prefer a one-liner or a compact code block over prose.
 
 - A package `scene.blend` links its meshes by `//../../Data/...` paths. Save a copy elsewhere with
   `save_as_mainfile(relative_remap=True)`, or the copy opens with no ship meshes (WOR-1320).
+- Python can edit a mesh linked from a library (face `material_index`, `data.materials`), but the
+  edit is not saved: the file reads the mesh from its library again. Make it local first
+  (`BuildersMixin._local_mesh_for_edit`); a headless check must reopen the saved file (WOR-1367).
 - Translated graphs read the mesh colour attribute `Color` (RGB and alpha): a new mesh given a
   translated material without it renders near black (WOR-1348). Copy it from the source mesh.
 - A ray cast at a hangar wall often hits a decal (`starbreaker_template_key` `decal_stencil`,

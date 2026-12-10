@@ -650,6 +650,12 @@ class OrchestrationMixin:
         effective_palette_id = self._effective_palette_id(palette_id)
         palette = palette_for_id(self.package, effective_palette_id)
         applied = 0
+        # Another object of this import made the shared linked mesh local (POM island
+        # split, WOR-1367): use that copy, which holds the split.
+        linked_data = getattr(obj, "data", None)
+        local_data = (getattr(self, "localized_meshes", None) or {}).get(self._id_pointer(linked_data))
+        if local_data is not None and getattr(linked_data, "library", None) is not None:
+            obj.data = local_data
         mesh_materials = getattr(obj.data, "materials", None)
         data = getattr(obj, "data", None)
         data_pointer = data.as_pointer() if data is not None else 0

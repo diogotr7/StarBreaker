@@ -790,6 +790,29 @@ class BuildersMixin(MaterialBuildMixin):
         except Exception:
             return None
 
+    def _local_mesh_for_edit(self, obj: bpy.types.Object) -> Any:
+        """Return ``obj``'s mesh, made local first when it is linked from a library.
+
+        A package ``scene.blend`` links its meshes from the ``Data/`` libraries. Edits
+        to a linked mesh (face slots, appended materials) live only in memory: a saved
+        file reads the mesh from its library again and loses them (WOR-1367). Objects
+        that share one linked mesh share its local copy.
+        """
+        mesh = getattr(obj, "data", None)
+        if mesh is None or getattr(mesh, "library", None) is None:
+            return mesh
+        localized = getattr(self, "localized_meshes", None)
+        if localized is None:
+            localized = {}
+            self.localized_meshes = localized
+        pointer = self._id_pointer(mesh)
+        local_mesh = localized.get(pointer)
+        if local_mesh is None:
+            local_mesh = mesh.copy()
+            localized[pointer] = local_mesh
+        obj.data = local_mesh
+        return local_mesh
+
     def _restore_generated_decal_host_variant_polygons(
         self,
         obj: bpy.types.Object,
@@ -1424,6 +1447,10 @@ class BuildersMixin(MaterialBuildMixin):
                         visited.add(neighbor_index)
                         stack.append(neighbor_index)
             components.append(component)
+
+        if components:
+            # Same face order in the copy: the indices above still hold.
+            polygons = list(getattr(self._local_mesh_for_edit(obj), "polygons", []) or [])
 
         variants_by_key: dict[tuple[str, str, int], int] = {}
         changed = 0
