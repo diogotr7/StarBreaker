@@ -3,7 +3,9 @@
 //! A baked light can carry `<GeomLink BrushID="N"/>`. N is the index of a brush
 //! in its `.soc`'s IncludedObjects list (checked on the Clipper's
 //! `base_int_body_main.soc`: 169 of 213 links land within 1 m of their brush,
-//! nearly all light fixtures). The engine drives the instance glow of that brush
+//! nearly all light fixtures; the other 44 show no common index shift, and most
+//! of them share a few far brushes). The index counts type-1 records only; that
+//! soc has no type-7 / type-16 records, so their effect is unverified. The engine drives the instance glow of that brush
 //! from the light (`instData.glow` in `ShadeLib.CalculateEmissive`), which is
 //! the only glow a `*_Linked` material has. Both ends get the key
 //! `<soc>#<N>` ([`brush_key`]); [`resolve`] turns a light's raw id into it.

@@ -149,6 +149,8 @@ impl<'db, 'data> LightResolver<'db, 'data> {
                 .and_then(|class| self.class_component(class))
                 .map_or_else(|| source.clone(), |base| source.inherit(base));
             let attachment = light.attachment.take();
+            let geom_link_brush_key = light.geom_link_brush_key.take();
+            let geom_link_brush_id = light.geom_link_brush_id.take();
             light = super::build_light_info_from_fields(
                 &merged,
                 &light.name,
@@ -156,6 +158,8 @@ impl<'db, 'data> LightResolver<'db, 'data> {
                 &light.rotation,
             );
             light.attachment = attachment;
+            light.geom_link_brush_key = geom_link_brush_key;
+            light.geom_link_brush_id = geom_link_brush_id;
             light.source_component = None;
         }
         let options = self

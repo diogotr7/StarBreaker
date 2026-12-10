@@ -84,6 +84,16 @@ fn a_geom_link_names_the_brush_it_drives() {
     assert_eq!(keys, [Some("synthetic.soc#0"), Some("synthetic.soc#1")]);
     let links: Vec<_> = payload.lights.iter().map(|l| l.geom_link_brush_key.as_deref()).collect();
     assert_eq!(links, [Some("synthetic.soc#1"), None]);
+
+    // The export rebuilds every component light in `LightResolver::resolve`;
+    // the link must survive that rebuild to reach scene.json.
+    let mut bytes = [0_u8; 120]; // synthetic empty v8 database
+    bytes[4..8].copy_from_slice(&8_u32.to_le_bytes());
+    let db = starbreaker_datacore::database::Database::from_bytes(&bytes).unwrap();
+    let mut resolver = light_component::LightResolver::new(&db);
+    let resolved: Vec<_> = payload.lights.into_iter().map(|l| resolver.resolve(l)).collect();
+    let links: Vec<_> = resolved.iter().map(|l| l.geom_link_brush_key.as_deref()).collect();
+    assert_eq!(links, [Some("synthetic.soc#1"), None]);
 }
 
 #[test]

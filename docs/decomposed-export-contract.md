@@ -177,6 +177,10 @@ Placements also carry the container entity they are
   `GeomLink BrushID` names (see `geom_link_brush_key` in
   [Light Records](#light-records)). `null` for entities and loadout-attached
   items. Unique within one `interiors[]` entry only (WOR-1372).
+  The index counts type-1 (brush) records only. This is verified only on an
+  all-type-1 list (the Clipper's `base_int_body_main.soc`). Whether the
+  engine's `BrushID` also counts type-7 / type-16 records placed between
+  brushes is not yet known.
 
 Animated placements (an `.cga` whose class has `SAnimationControllerParams`)
 take their clips and Mannequin fragments from that class (see
