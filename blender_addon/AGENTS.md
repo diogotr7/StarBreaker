@@ -114,6 +114,14 @@ prefer a one-liner or a compact code block over prose.
   timer function itself (`tests/character_cli_blender_probe.py`, `character.operators._tick`).
   The character builder never adds to `ui.py` / `package_ops.py` (plan WOR-1431): new code
   goes in `character/`.
+- A character package goes into an open scene by appending the collection that holds the
+  package root from its `scene.blend` (`character/scene_import.py`): `package_ops.import_package`
+  builds no armature for a character (WOR-1440).
+- UI screenshots on a machine with no free display: a private Xvfb from the `xvfb` .deb
+  (`apt-get download xvfb && dpkg-deb -x`, no root) on its own display number; never another
+  user's display. Open a saved `.blend` (no splash). `Region.active_panel_category` is read-only
+  in 5.3: pick a sidebar tab with `--enable-event-simulate` and `LEFTMOUSE` clicks down the tab
+  strip. The snap Blender writes `/tmp` paths into its own `/tmp`: save shots under your home.
 
 - LIVE smoke targets must match shader family and material identity as well as name.
   A HUD name substring can select an RTT UIPlane while a legacy DisplayScreen record has no faces.
@@ -146,7 +154,8 @@ blender_addon/
 │   ├── ui.py                   # N-panel + operators
 │   ├── preferences.py          # add-on preferences (incl. starbreaker program, Data.p4k)
 │   ├── character/              # character builder: link to `starbreaker character build`
-│   │                           #   (cli_command / cli_job / cli_result bpy-free; operators)
+│   │                           #   (cli_command / cli_job / cli_result / source bpy-free;
+│   │                           #   operators, state, scene_import, panel)
 │   └── runtime/
 │       ├── constants.py        # tuning knobs (light gain, cd→W, …)
 │       ├── package_ops.py      # apply_paint / apply_palette / apply_light_state

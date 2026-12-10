@@ -5,20 +5,24 @@ child process (`cli_job.CliJob`) and returns at once; `_tick`, a
 `bpy.app.timers` function, polls it so Blender does not freeze.
 `STARBREAKER_OT_character_build_cancel` ends it. The state is on the window
 manager (`PROP_*` below, not saved in the `.blend`); `draw_job_status` draws it
-for the builder panel (step X2b). A finished call leaves its JSON result in
-`PROP_RESULT` (empty on a fault) and a plain message in `PROP_STATUS`.
-At most one call runs at a time.
+for the builder panel (`panel.py`). A finished call leaves its JSON result in
+`PROP_RESULT` (empty on a fault) and a plain message in `PROP_STATUS`; a
+successful call then runs the `on_success` function given to `start_build`
+(the panel's import into the scene). At most one call runs at a time.
 """
 
 from __future__ import annotations
 
 import json
+import traceback
+from typing import Callable
 
 import bpy
 from bpy.props import IntProperty, StringProperty
 
 from .cli_command import InvalidRequest, ProgramNotFound, build_arguments, find_program
 from .cli_job import CliJob
+from .cli_result import BuildResult
 
 PROP_RUNNING = "starbreaker_character_job_running"
 PROP_STATUS = "starbreaker_character_job_status"
@@ -26,6 +30,7 @@ PROP_RESULT = "starbreaker_character_job_result"
 POLL_SECONDS = 0.25
 
 _job: CliJob | None = None
+_on_success: Callable[[BuildResult], str] | None = None
 
 
 def _prefs():
@@ -59,7 +64,7 @@ def job_running() -> bool:
 
 def _tick() -> float | None:
     """Timer: update the status line; record the result when the call ends."""
-    global _job
+    global _job, _on_success
     job = _job
     if job is None:
         return None
@@ -71,16 +76,37 @@ def _tick() -> float | None:
         _set_state(True, status)
         return POLL_SECONDS
     _job = None
+    on_success, _on_success = _on_success, None
     if not result.ok and not result.cancelled:
         # The program's log, for the user who opens the system console.
         print(f"StarBreaker character build failed: {result.message}\n{job.log}")
-    _set_state(False, result.message, json.dumps(result.data) if result.ok else "")
+    message = result.message
+    if result.ok and on_success is not None:
+        try:
+            message = on_success(result) or message
+        except Exception as exc:  # noqa: BLE001 - shown as one plain line, logged in full
+            traceback.print_exc()
+            _set_state(False, f"The character was exported but could not be added to the scene: {exc}", "")
+            return None
+    _set_state(False, message, json.dumps(result.data) if result.ok else "")
     return None
 
 
-def start_build(export_root: str, package: str, *, chf: str = "", gender: str = "", texture_mip: int = 0) -> str:
-    """Start one call; return "" or a plain message why it did not start."""
-    global _job
+def start_build(
+    export_root: str,
+    package: str,
+    *,
+    chf: str = "",
+    gender: str = "",
+    texture_mip: int = 0,
+    on_success: Callable[[BuildResult], str] | None = None,
+) -> str:
+    """Start one call; return "" or a plain message why it did not start.
+
+    `on_success(result)` runs in the timer when the call succeeds; it returns
+    the status message ("" keeps the result's), or raises with a plain message.
+    """
+    global _job, _on_success
     if job_running():
         return "A character export is running already."
     prefs = _prefs()
@@ -96,6 +122,7 @@ def start_build(export_root: str, package: str, *, chf: str = "", gender: str = 
             data_p4k=_abspath(getattr(prefs, "data_p4k", "")),
         )
         _job = CliJob.start(args)
+        _on_success = on_success
     except (ProgramNotFound, InvalidRequest) as exc:
         _set_state(False, str(exc), "")
         return str(exc)
@@ -161,9 +188,9 @@ def draw_job_status(layout: bpy.types.UILayout, context: bpy.types.Context) -> N
     wm = context.window_manager
     status = getattr(wm, PROP_STATUS, "")
     if getattr(wm, PROP_RUNNING, False):
-        row = layout.row()
-        row.label(text=status, icon="SORTTIME")
-        row.operator(STARBREAKER_OT_character_build_cancel.bl_idname, text="Cancel", icon="X")
+        column = layout.column(align=True)
+        column.label(text=status, icon="SORTTIME")
+        column.operator(STARBREAKER_OT_character_build_cancel.bl_idname, text="Cancel", icon="X")
     elif status:
         icon = "CHECKMARK" if getattr(wm, PROP_RESULT, "") else "ERROR"
         layout.label(text=status, icon=icon)
@@ -182,7 +209,8 @@ def register() -> None:
 
 
 def unregister() -> None:
-    global _job
+    global _job, _on_success
+    _on_success = None
     if _job is not None:
         _job.cancel()
         _job = None

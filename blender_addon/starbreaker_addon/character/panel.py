@@ -1,0 +1,192 @@
+"""The "Character Builder" panel and its section 1 (plan WOR-1431, section 4).
+
+`STARBREAKER_PT_character_builder` (3D view, StarBreaker tab) draws five
+sections as in-layout panels (`layout.panel_prop`) whose open state is stored
+in `state.StarBreakerCharacterState`, so it is saved in the `.blend`. With no
+character in the scene only section 1 opens; the others are grey, under one
+line that says why.
+Section 1: "New male" / "New female" (`STARBREAKER_OT_character_new`, the
+game's default file), "Load .chf" (`STARBREAKER_OT_character_load_chf`), the
+export folder, the source line and the progress line (`operators.draw_job_status`).
+`apply_result` puts a finished build into the scene that started it and makes
+one undo step.
+"""
+
+from __future__ import annotations
+
+import json
+
+import bpy
+from bpy.props import EnumProperty, StringProperty
+
+from . import operators, scene_import, source, state
+from .cli_command import GENDERS
+from .cli_result import BuildResult
+
+NEED_CHARACTER = "Make or load a character first"
+
+
+def _window_override(context: bpy.types.Context, scene: bpy.types.Scene) -> dict:
+    """Context for work done in a timer: a window that shows `scene`, if any."""
+    windows = list(getattr(context.window_manager, "windows", []))
+    window = next((w for w in windows if w.scene == scene), windows[0] if windows else None)
+    override = {"scene": scene}
+    if window is not None:
+        override["window"] = window
+        override["view_layer"] = window.view_layer if window.scene == scene else scene.view_layers[0]
+    else:
+        override["view_layer"] = scene.view_layers[0]
+    return override
+
+
+def apply_result(scene_name: str, result: BuildResult) -> str:
+    """Put the character of `result` into its scene, as one undo step."""
+    context = bpy.context
+    scene = bpy.data.scenes.get(scene_name)
+    if scene is None:
+        raise scene_import.CharacterImportError(f"The scene {scene_name} no longer exists.")
+    data = result.data
+    character = state.get(scene)
+    with context.temp_override(**_window_override(context, scene)):
+        root = scene_import.import_character(
+            bpy.context, scene, data["export_root"], result.scene, replace=character.package_root
+        )
+        character.package_root = root
+        character.build_json = json.dumps(data.get("build"))
+        # A timer makes no undo step of its own (plan 4.2).
+        bpy.ops.ed.undo_push(message="StarBreaker: add character")
+    return f"Added {data.get('package', '')} to the scene."
+
+
+def _start(context: bpy.types.Context, *, chf: str = "", gender: str = "") -> str:
+    character = state.get(context.scene)
+    scene_name = context.scene.name
+    return operators.start_build(
+        character.export_root,
+        source.package_name(chf=chf, gender=gender),
+        chf=chf,
+        gender=gender,
+        on_success=lambda result: apply_result(scene_name, result),
+    )
+
+
+class STARBREAKER_OT_character_new(bpy.types.Operator):
+    """Make a character from the game's default file of this gender"""
+
+    bl_idname = "starbreaker.character_new"
+    bl_label = "New Character"
+    bl_options = {"INTERNAL"}
+
+    gender: EnumProperty(  # type: ignore[assignment]
+        name="Gender", items=[(g, g.title(), "") for g in GENDERS]
+    )
+
+    @classmethod
+    def poll(cls, context: bpy.types.Context) -> bool:
+        return not operators.job_running()
+
+    def execute(self, context: bpy.types.Context) -> set[str]:
+        message = _start(context, gender=self.gender)
+        if message:
+            self.report({"ERROR"}, message)
+            return {"CANCELLED"}
+        return {"FINISHED"}
+
+
+class STARBREAKER_OT_character_load_chf(bpy.types.Operator):
+    """Make a character from a saved character file (.chf)"""
+
+    bl_idname = "starbreaker.character_load_chf"
+    bl_label = "Load .chf"
+    bl_options = {"INTERNAL"}
+
+    filepath: StringProperty(subtype="FILE_PATH")  # type: ignore[assignment]
+    filter_glob: StringProperty(default="*.chf", options={"HIDDEN"})  # type: ignore[assignment]
+
+    @classmethod
+    def poll(cls, context: bpy.types.Context) -> bool:
+        return not operators.job_running()
+
+    def invoke(self, context: bpy.types.Context, event: bpy.types.Event) -> set[str]:
+        context.window_manager.fileselect_add(self)
+        return {"RUNNING_MODAL"}
+
+    def execute(self, context: bpy.types.Context) -> set[str]:
+        message = _start(context, chf=bpy.path.abspath(self.filepath))
+        if message:
+            self.report({"ERROR"}, message)
+            return {"CANCELLED"}
+        return {"FINISHED"}
+
+
+def _draw_character(layout: bpy.types.UILayout, context: bpy.types.Context, character) -> None:
+    buttons = layout.column(align=True)
+    buttons.scale_y = 1.0 if character.package_root else 1.6
+    new = buttons.row(align=True)
+    new.operator(STARBREAKER_OT_character_new.bl_idname, text="New male", icon="USER").gender = "male"
+    new.operator(STARBREAKER_OT_character_new.bl_idname, text="New female", icon="USER").gender = "female"
+    buttons.operator(STARBREAKER_OT_character_load_chf.bl_idname, text="Load .chf ...", icon="FILEBROWSER")
+    folder = layout.column(align=True)
+    folder.label(text="Export folder:")
+    folder.prop(character, "export_root", text="")
+    line = source.source_line(character.build) if character.package_root else ""
+    if line:
+        layout.label(text=line, icon="FILE")
+    operators.draw_job_status(layout, context)
+
+
+def _draw_later(text: str):
+    def draw(layout: bpy.types.UILayout, context: bpy.types.Context, character) -> None:
+        column = layout.column()
+        column.enabled = False
+        column.label(text=text)
+        column.label(text="Not built yet.", icon="INFO")
+
+    return draw
+
+
+# (stored open-state property, title, icon, body)
+SECTIONS = (
+    ("show_character", "1  Character", "ARMATURE_DATA", _draw_character),
+    ("show_face", "2  Face", "USER", _draw_later("Shape, skin, eyes, hair and beard, makeup, tattoo")),
+    ("show_body", "3  Body", "OUTLINER_OB_ARMATURE", _draw_later("Our own sliders: the game has no body shape data")),
+    ("show_armour", "4  Armour", "MOD_CLOTH", _draw_later("One menu for each slot of the game data")),
+    ("show_gear", "5  Weapons and gear", "TOOL_SETTINGS", _draw_later("One row for each port of the outfit")),
+)
+
+
+class STARBREAKER_PT_character_builder(bpy.types.Panel):
+    bl_label = "Character Builder"
+    bl_idname = "STARBREAKER_PT_character_builder"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = "StarBreaker"
+
+    def draw(self, context: bpy.types.Context) -> None:
+        character = state.get(context.scene)
+        has_character = character.package_root is not None
+        for index, (prop, title, icon, body_draw) in enumerate(SECTIONS):
+            if index and not has_character:
+                if index == 1:
+                    self.layout.label(text=NEED_CHARACTER, icon="INFO")
+                row = self.layout.row()
+                row.enabled = False
+                row.label(text=title, icon=icon)
+                continue
+            header, body = self.layout.panel_prop(character, prop)
+            header.label(text=title, icon=icon)
+            if body is not None:
+                body_draw(body, context, character)
+
+
+CLASSES = (STARBREAKER_OT_character_new, STARBREAKER_OT_character_load_chf, STARBREAKER_PT_character_builder)
+
+
+def register() -> None:
+    for cls in CLASSES:
+        bpy.utils.register_class(cls)
+
+
+def unregister() -> None:
+    for cls in reversed(CLASSES):
+        bpy.utils.unregister_class(cls)
