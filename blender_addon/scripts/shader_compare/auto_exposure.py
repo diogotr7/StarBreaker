@@ -59,6 +59,9 @@ class Metering:
     ev_compensation: float
     unclamped_exposure: float
     exposure: float
+    # Weight fraction in bucket 0 (log2 luminance below -13.88, black included), before any
+    # discard: a black backdrop counts at full weight and raises the exposure (WOR-1389).
+    bucket0_fraction: float
 
     def as_dict(self) -> dict:
         return {k: round(v, 6) for k, v in self.__dict__.items()}
@@ -108,6 +111,7 @@ def auto_exposure(linear_rgb: np.ndarray, fov_deg: float, params: ExposureParams
     weights = pixel_solid_angle(width, height, fov_deg)
     counts = np.bincount(buckets.ravel(), weights=weights.ravel(), minlength=BUCKETS)
     total = counts.sum()
+    bucket0 = float(counts[0] / total)
     counts = _discard(counts, params.discard_dark * total, params.discard_bright * total)
     centres = np.array([bucket_log_lum(b) for b in range(BUCKETS)])
     log_lum = float((counts * centres).sum() / counts.sum())
@@ -115,4 +119,4 @@ def auto_exposure(linear_rgb: np.ndarray, fov_deg: float, params: ExposureParams
     comp = ev_compensation(ev, params)
     unclamped = MIDDLE_GREY / 2.0 ** (log_lum - comp)
     exposure = min(max(unclamped, params.min_exposure), params.max_exposure)
-    return Metering(log_lum, ev, comp, unclamped, exposure)
+    return Metering(log_lum, ev, comp, unclamped, exposure, bucket0)

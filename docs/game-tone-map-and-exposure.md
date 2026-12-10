@@ -121,6 +121,11 @@ shader cache, not in DataCore (no exposure types) and not as files in the P4k:
   scene, so where the scene's light distribution differs from the game's (a
   missing light term, a too-bright rig floor), the exposure differs with it: that
   is a finding about the scene, not a reason to pick an exposure by eye.
+  Colour **ratios** (the plan's Step 3) depend on exposure only through the weak
+  desaturation term while both patches stay below the shoulder; compare ratios
+  in linear space (undo `ToSRGB` first).
+- Bloom, vignette, grain and chromatic aberration: the plan's capture settings
+  turn the optional ones off; bloom stays on in the game.
 
 ## Registered assumptions for the compare (WOR-1389)
 
@@ -141,8 +146,8 @@ takes the neutral value of each, which leaves the shader's own rule unchanged:
 
 Replace a row when evidence turns up (for example, an implied EV compensation that
 is the same function of EV across many shots of a correctly lit scene).
-  Colour **ratios** (the plan's Step 3) depend on exposure only through the weak
-  desaturation term while both patches stay below the shoulder; compare ratios
-  in linear space (undo `ToSRGB` first).
-- Bloom, vignette, grain and chromatic aberration: the plan's capture settings
-  turn the optional ones off; bloom stays on in the game.
+
+`render_report.json` records `bucket0_fraction` for each shot: the share of the
+frame's weight in the darkest bucket (black included). With no dark discard, a
+black backdrop counts at full weight and raises the exposure; read that number
+before reading a shot's exposure as a finding about its lighting.

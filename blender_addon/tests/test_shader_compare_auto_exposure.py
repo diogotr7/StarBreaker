@@ -82,6 +82,9 @@ class AutoExposureTests(unittest.TestCase):
             discard_dark=float(weights[0].sum() / weights.sum())))
         centre = self.ae.bucket_log_lum(int(self.ae.log_lum_to_bucket(np.array([-4.0]))[0]))
         self.assertLess(kept.log_lum_metered, centre - 0.5)
+        # The report says how much of the frame sits in bucket 0, so a black backdrop shows.
+        self.assertAlmostEqual(kept.bucket0_fraction, float(weights[0].sum() / weights.sum()))
+        self.assertEqual(self.ae.auto_exposure(rgb[1:], fov_deg=60.0).bucket0_fraction, 0.0)
         self.assertAlmostEqual(dropped.log_lum_metered, centre, places=6)
 
     def test_exposure_is_clamped(self) -> None:
