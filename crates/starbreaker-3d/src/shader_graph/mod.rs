@@ -217,11 +217,13 @@ pub struct ShaderGraphs {
     /// stay fixed for the lifetime of these in-memory caches. One pixel shader can have
     /// more than one vertex shader: a flag that only the vertex shader uses
     /// is not in the key of the pixel shader. The third part: the inputs that
-    /// a geometry shader makes for each triangle (`Pixel::per_triangle`).
+    /// a geometry shader makes for each triangle (`Pixel::per_triangle`); the
+    /// fourth: those that a vertex shader reads from a texture
+    /// (`Pixel::vertex_textures`).
     #[allow(clippy::type_complexity)]
     mesh: HashMap<
         (usize, String, u64, Option<String>),
-        Result<(Arc<MeshBinding>, Arc<MeshAssumed>, Arc<BTreeSet<String>>), String>,
+        Result<(Arc<MeshBinding>, Arc<MeshAssumed>, Arc<BTreeSet<String>>, Arc<BTreeMap<String, Vec<String>>>), String>,
     >,
     /// Each compiled shader translated, by its binding table (including lit
     /// rules and alpha input namespace), the hash of its SPIR-V, the blend
@@ -530,6 +532,19 @@ impl Shared {
         }
         if let Some(leaf) = per_triangle::reads(&translated.graph, &translated.roots, &binding, &triangle) {
             return Err(per_triangle::reason(&leaf));
+        }
+        // A value that a vertex shader reads from a texture that the engine
+        // binds at run time, which the graph still reads (WOR-1335).
+        let alpha_textures = prepared.alpha.as_ref().map(|alpha| alpha.vertex_textures.as_ref());
+        if let Some(reason) = per_triangle::vertex_texture_refusal(
+            &translated.graph,
+            &translated.roots,
+            &binding,
+            &prepared.pixel.vertex_textures,
+            alpha_textures,
+            prefix,
+        ) {
+            return Err(reason);
         }
         // A value that the engine sets at run time (`Table::runtime_values`).
         let runtime = &self.tables[table].runtime_values;

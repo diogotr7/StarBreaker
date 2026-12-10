@@ -398,6 +398,7 @@ impl Translator<'_> {
             SpvOp::ImageSampleImplicitLod | SpvOp::ImageSampleExplicitLod => self.sample(env, a)?,
             SpvOp::ImageFetch => self.fetch(env, ins)?,
             SpvOp::ImageQuerySizeLod => self.size(env, ins)?,
+            SpvOp::ImageGather if self.gather_inputs => self.gather(env, ins)?,
             SpvOp::ExtInst => {
                 if !self.m.is_glsl_set(a[0]) {
                     return unsupported("extended instruction set that is not GLSL.std.450");

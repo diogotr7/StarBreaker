@@ -1378,7 +1378,7 @@ has no other writer. `source.translator_version` is `tidy-23` (WOR-1239: a texel
   | `MeshDecal` | 6646 of 7138 | 93.1 % | The reflectance of a blended decal has no known form (200); a palette decal word with no value (172); texture slots with no file (106); the massive-instance word `matInfo.x` of the pixel shader with `_RT_MASSIVE_INSTANCING_ATTR` (12; before WOR-956 the vertex shaders disagreed on `TEXCOORD0.w`; since WOR-973 11 have a graph, see "Run-time inputs"). Recounted after the rule for `RenderToTextureSizeParams[0]` (WOR-894) |
   | `Monitor` | 1474 of 1484 | 99.3 % | See below |
   | `Organic` | 520 of 2434 | 21.4 % | See below. LIVE, 9 Dec 2026 (WOR-1128) |
-  | `Vegetation` | 172 of 319 | 53.9 % | All others get the shared missing-data graph: wind bending and `%TERRAIN_BLENDING` (102, `per_vertex_value`); an empty engine slot, `$TexSlot1` `AlbedoLUT` or `$TexSlot3` ColourIndex (43, `engine_slot`; since WOR-1239 they take `White`, the default of a declaration with no `TexUsage`, and 40 translate, 3 stop on an empty `$TexSlot5` DetailMap); texture files (2). The season at the camera, `g_PlanetData.y`, that the albedo reads without `%DISABLE_SEASON`, is the `view` input `season` (`view_fields` of the table): its 89 rows were `runtime_value` (WOR-1130) and are now 41 graph, 43 `engine_slot`, 5 `per_vertex_value`. LIVE, 9 Dec 2026 (WOR-1269) |
+  | `Vegetation` | 172 of 319 | 53.9 % | All others get the shared missing-data graph: wind bending and `%TERRAIN_BLENDING` (102 before WOR-1335, `per_vertex_value`; its last vertex probe `Fallback::Textured` lets a material translate when its graph does not read the planet value, and 21 do: 236 graph, 81 `per_vertex_value`, 0 refused, LIVE, 10 Dec 2026. A vertex shader that the translator does not support yet, `VegetationZPassVS` with a dynamic index, is not taken by that probe and keeps `per_vertex_value`); an empty engine slot, `$TexSlot1` `AlbedoLUT` or `$TexSlot3` ColourIndex (43, `engine_slot`; since WOR-1239 they take `White`, the default of a declaration with no `TexUsage`, and 40 translate, 3 stop on an empty `$TexSlot5` DetailMap); texture files (2). The season at the camera, `g_PlanetData.y`, that the albedo reads without `%DISABLE_SEASON`, is the `view` input `season` (`view_fields` of the table): its 89 rows were `runtime_value` (WOR-1130) and are now 41 graph, 43 `engine_slot`, 5 `per_vertex_value`. LIVE, 9 Dec 2026 (WOR-1269) |
   | `UIMesh` | 238 of 600 | 39.7 % | `InterferenceAmount` with no value (158); no interference image (80); exposure (40); instance values (55) |
   | `UIPlane` | 1010 of 1015 | 99.5 % | `%RTT_COMPOSITE` lens composites with no pixel shader of the pass (3, `shader_variant`); a texture file (1); `rtt_area_map_material` refused, its `$RenderToTexture` size is set at run time (1). LIVE, 9 Dec 2026 (WOR-1239) |
 
@@ -1395,11 +1395,23 @@ has no other writer. `source.translator_version` is `tidy-23` (WOR-1239: a texel
     shader takes its layers by position and gives no value for a missing
     layer, so a rule as for `LayerBlend_V2` is the owner's decision
     ([WOR-924](/WOR/issues/WOR-924)).
-  - Flag `TERRAIN_BLENDING` (454, "no vertex shader of a static mesh links
-    to the pixel shader"). The vertex shader reads the ground colour of the
-    planet from a texture, with a gather instruction that the translator
-    does not have. An export has no planet, so it has no value for that
-    colour.
+  - Flag `TERRAIN_BLENDING` (454 before WOR-1335, "no vertex shader of a
+    static mesh links to the pixel shader"). The vertex shader reads the
+    ground colour of the planet from planet textures (some with a gather
+    instruction). An export has no planet, so it has no value for that
+    colour. Since WOR-1335 a last vertex probe (`Fallback::Textured`)
+    takes such a vertex shader: each output it reads from a texture
+    (sample or gather) becomes a `Component::VertexTexture` input, which
+    no binding gives a value. The material's own values then decide. The
+    engine blends `lerp(albedo, Planet_ApplyGroundColor(..),
+    BlendEcoSystemColor)`, so with `BlendEcoSystemColor` 0 the graph does
+    not read the planet value and the material translates. Only a
+    material whose graph still reads it stays `per_vertex_value`. Census
+    after WOR-1335 (LIVE, 10 Dec 2026): 377 rows move from
+    `per_vertex_value` to a graph and 30 to `layer` (their layer has the
+    same flag); HardSurface is 24020 graph, 564 shared (45
+    `per_vertex_value`), 0 refused. On the Clipper every
+    `Panel_Tile_Grip_Ramp` translates.
   - A texture file that is not in the game data, or an empty slot with no
     `absent` value (57).
   - A screen derivative that is not the detail level of a texture read
@@ -1547,7 +1559,19 @@ has no other writer. `source.translator_version` is `tidy-23` (WOR-1239: a texel
     terrain, climate and ecosystem images (`PlanetTerrainSplat`,
     `PlanetClimate`, `AlbedoEcoSystem` and more), that the game binds for
     each planet at run time. An export has no planet, as for the
-    `HardSurface` flag `TERRAIN_BLENDING`.
+    `HardSurface` flag `TERRAIN_BLENDING`. Since WOR-1335 the same last
+    vertex probe (`Fallback::Textured`) applies: a material translates
+    when its graph does not read a `Component::VertexTexture` value, and
+    stays `per_vertex_value` only when it does. 1721 is the count before
+    WOR-1335. Census after it (LIVE, 10 Dec 2026): no Organic row gets a
+    graph from it. 258 rows that link now stop at the planet's
+    surface-group parameters, `SurfaceParamsBuffer` `isZUp`
+    (`SRV_PlanetSurfaceGroups`), which the engine fills from the planet:
+    a `runtime_values` entry of the table, cause `runtime_value`. The rest
+    stay `per_vertex_value` (1475). Organic is 521 graph, 1913 shared,
+    0 refused. The domain-shader probe (`OrganicDS`) still reads a texture
+    as 0; only the last vertex probe names a texture read
+    `VertexTexture`.
   - A material that does not have a layer that its shader reads (165, "input
     without a value" for a word of `Layer1` to `Layer4`): most name a layer
     file that the p4k does not have (about 120), and about 41 do not have
@@ -1602,7 +1626,7 @@ has no other writer. `source.translator_version` is `tidy-23` (WOR-1239: a texel
 
   | Cause | Materials | Reason not fixed |
   |---|---|---|
-  | No vertex shader of a static mesh links to the pixel shader | 3452 | `Organic` `PLANET_DRIVEN_SHADING` (1721) and `HardSurface` `TERRAIN_BLENDING` (454): the vertex shader reads planet images that an export does not have. `Illum` (1172): also flag `TERRAIN_BLENDING` (73 of 78 in a 1/16 sample; WOR-938). Each of its 726 `IlluminationVS` shaders with the flag reads 8 planet images (`PlanetTerrainSplat`, `PlanetClimate`, `AlbedoEcoSystem` and more), so it is not the shader of a static mesh. Not a link error: an export has no planet. `HumanSkin_V2` (81): fixed in WOR-956 (twin pixel shaders, compute-skinned vertex). Others (24): not investigated |
+  | No vertex shader of a static mesh links to the pixel shader | 3452 | `Organic` `PLANET_DRIVEN_SHADING` (1721) and `HardSurface` `TERRAIN_BLENDING` (454): the vertex shader reads planet images that an export does not have. `Illum` (1172): also flag `TERRAIN_BLENDING` (73 of 78 in a 1/16 sample; WOR-938). Each of its 726 `IlluminationVS` shaders with the flag reads 8 planet images (`PlanetTerrainSplat`, `PlanetClimate`, `AlbedoEcoSystem` and more), so it is not the shader of a static mesh. Not a link error: an export has no planet. Since WOR-1335 the last vertex probe (`Fallback::Textured`) links these vertex shaders, with each value read from a planet texture as a `Component::VertexTexture` input that has no binding; only a material whose graph still reads such a value stays here (counts in this row are from before WOR-1335; after it, LIVE 10 Dec 2026: HardSurface 45, Organic 1475, and 258 Organic rows are `runtime_value` for `SurfaceParamsBuffer` `isZUp`; Illum not re-counted). `HumanSkin_V2` (81): fixed in WOR-956 (twin pixel shaders, compute-skinned vertex). Others (24): not investigated |
   | A texture with no file (split on WOR-951, see below) | 2738 | Empty slot with no `absent` value 1722; file not in the game data 626; a texture that the table has no slot for 390 (engine and run-time images) |
   | Forward-only pass: the cache has only `HairPS` or `EyePS` for the flags | 1677 | Done in WOR-944 (1674 have a graph now; see [Flag-selected forward passes](#flag-selected-forward-passes)). Before: `HairPBR`: 104 of 105 in a 1/16 sample have `%HAIR_CAP`; the script declares that material a `Decal`, not `SupportsDeferredShading`, so it is a lit scalp decal over the skin. `Eye`: `%EYE_AO_OVERLAY` and `%EYE_SPECULAR_OVERLAY`; the specular overlay is `Refractive` and reads the picture behind (`BackBufferTex`). Each needs (1) a pass selected by a flag beside the G-buffer pass, (2) the blend state of the pass, which the decoded source does not give (the technique is not decoded), (3) lit roles for a hair cap and an eye cornea, (4) a decal or refraction contract in the add-on |
   | No compiled shader for the flags | 145 before WOR-1006 (159 before WOR-964, about 1330 before WOR-952) | WOR-952 applied the [engine flags](#engine-flags): 1211 materials have a graph now (`Illum` 1056, `HairPBR` 78, `LayerBlend_V2` 75, `HardSurface` 2). WOR-964: 14 `Illum` materials with `%TRANSMITTANCE_LIGHTING` and only `IlluminationPS` in the cache draw in the [transparent pass](#the-transparent-pass-of-a-g-buffer-family) now. Left: another pass draws the material (27, from the techniques decoded with `reconstruct` and the runtime flags of the cached shaders, LIVE 4 Dec 2026): `Illum` 9 not in the main view: 8 plant pots with `%BLENDLAYER %PN_TESSELLATION` have only `CustomRenderPassPS` and `ShadowGenPS`, and the Hornet F7C-S `glow` (`%BLENDLAYER %PAINT_MASK`) has only `ShadowGenPS` (its `IlluminationZPassVS` is there, no pixel shader); `UIMesh` 9 with neither `%DEPTHPASS` nor `%SINGLE_PASS_ADDITIVE_BLENDING`: the technique draws two passes, `UIMeshAlphaPS` (`ONE, INV_SRC_ALPHA`, colour 0 and the alpha `a`) then `UIMeshAdditivePS` (`ONE, ONE`, `rgb * a`), so together an alpha blend of `ComputeColourAndAlpha`; the exporter now composes the colour and alpha modules (WOR-1006), with remaining geometry/texture refusals reported separately; `DisplayScreen` 4 drawn in the main view only by the lit forward pass `DisplayScreenPS` (`%_RT_TILED_SHADING`; no blend, `IgnoreMaterialState`), now handled by the family lit fallback (WOR-1006); `HardSurface` 2 with only `HardSurfacePS` without tiled lights (`%_RT_GLOBAL_ILLUMINATION` or none), not in the main view; `UIPlane` 3 lens composites with `%RTT_COMPOSITE`: that branch of the source has only the technique `FullScreenPass` (`UIPlaneCompPS` over the whole screen), so no mesh draws it. No compiled variant in the cache (118: `GlassPBR` 65, of which `%MONITOREFFECTS_VIDEO` 27; `DisplayScreen` 20, most with a render target that sets `%EMISSIVE_MAP` at run time; `HardSurface` 21; others). The cache holds the variants that the game drew when it was made. A variant that is not there needs another source: see [WOR-924](/WOR/issues/WOR-924) |

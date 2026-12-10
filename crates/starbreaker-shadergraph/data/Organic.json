@@ -15,6 +15,9 @@
   "view_prefixes": [
     "CB_PER_VIEW_COMMON."
   ],
+  "runtime_values": {
+    "SurfaceParamsBuffer.0[*].isZUp": "the planet's surface-group parameters (SSurfaceParams of the include OrganicPlanetIntegration, StructuredBuffer SurfaceParamsBuffer at SRV_PlanetSurfaceGroups): %PLANET_DRIVEN_SHADING reads isZUp for the slope blend of the planet's accumulation layer; the engine fills the buffer from the planet the object stands on, and no material data has it"
+  },
   "layer_words": {
     "DiffRGB_DetailDiff": [
       {

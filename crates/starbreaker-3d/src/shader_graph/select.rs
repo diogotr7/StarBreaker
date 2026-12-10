@@ -36,8 +36,27 @@ use starbreaker_shadergraph::Module;
 use starbreaker_shadergraph::domain::{classify_tessellated, probe_tessellated};
 use starbreaker_shadergraph::vertex::{
     Assumption, Component, NO_VERTEX_SHADER, Probed, UniformValue, VertexLayout, absent_streams, assumed, bind, buffers,
-    classify, classify_with_absent_streams, textures,
+    classify, classify_with_absent_streams, classify_with_vertex_textures, textures,
 };
+
+/// Which vertex shaders a probe takes, in the order that they are tried: a
+/// later one only when no vertex shader of the one before links.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Fallback {
+    /// Those of a static mesh.
+    Static,
+    /// Also those that read a vertex stream that no mesh file has, which
+    /// reads 0 ([`classify_with_absent_streams`], WOR-1239).
+    Absent,
+    /// Those that read a texture: a value read from one is
+    /// [`Component::VertexTexture`] ([`classify_with_vertex_textures`],
+    /// WOR-1335).
+    Textured,
+}
+
+impl Fallback {
+    const ALL: [Self; 3] = [Self::Static, Self::Absent, Self::Textured];
+}
 
 /// The words of a [`NO_VERTEX_SHADER`] refusal whose vertex shaders read a
 /// texture, or a storage buffer that the engine fills at run time
@@ -121,8 +140,11 @@ use super::values::ParamDefaults;
 /// `TexUsage` switch, WOR-1287; 33: `$BlendDetail` takes the switch's
 /// `Detail` case, `GreyAlpha`, WOR-1295; 34: a storage buffer that a vertex
 /// shader reads is named apart from its textures, [`VERTEX_BUFFER`],
-/// WOR-1293) gets a new number, so that old index entries are not used again.
-pub(crate) const SELECT_VERSION: u32 = 34;
+/// WOR-1293; 35: the last probe, of the vertex shaders that read a texture,
+/// [`Fallback::Textured`], WOR-1335; 36: only that probe names a texture
+/// read `VertexTexture`, not the domain-shader probe, WOR-1335) gets a new
+/// number, so that old index entries are not used again.
+pub(crate) const SELECT_VERSION: u32 = 36;
 
 /// No compiled entry has the requested material flags, or selection/read
 /// failed. Only absence permits the table's documented main-view fallback.
@@ -753,16 +775,16 @@ impl ShaderSource {
 
     /// The outputs of the vertex shader `perm`, or with `domain` those of
     /// that domain shader when `perm` feeds it.
-    /// With `absent`, a vertex input whose stream no mesh file has reads 0
-    /// ([`classify_with_absent_streams`]; only for a pixel shader that no
-    /// vertex shader of a static mesh feeds, [`ShaderSource::pixel_inputs`]).
+    /// `fallback` says which vertex shaders are probed ([`Fallback`]; a
+    /// later one only for a pixel shader that no vertex shader of the one
+    /// before feeds, [`ShaderSource::pixel_inputs`]).
     fn layout(
         &self,
         perm: &Permutation,
         domain: Option<&Permutation>,
-        absent: bool,
+        fallback: Fallback,
     ) -> Result<Option<Arc<VertexLayout>>, String> {
-        let key = absent_key(layout_key(perm, domain), absent);
+        let key = fallback_key(layout_key(perm, domain), fallback);
         if let Some(known) = self.layouts.lock().unwrap().get(&key) {
             return known.clone();
         }
@@ -776,8 +798,12 @@ impl ShaderSource {
                         let domain = Module::parse(d).map_err(|e| e.to_string())?;
                         classify_tessellated(&module, &domain).map_err(|e| e.to_string())
                     }
-                    None if absent => classify_with_absent_streams(&module).map_err(|e| e.to_string()),
-                    None => classify(&module).map_err(|e| e.to_string()),
+                    None => match fallback {
+                        Fallback::Static => classify(&module),
+                        Fallback::Absent => classify_with_absent_streams(&module),
+                        Fallback::Textured => classify_with_vertex_textures(&module),
+                    }
+                    .map_err(|e| e.to_string()),
                 }
             })?;
             Ok(layout.map(Arc::new))
@@ -792,9 +818,9 @@ impl ShaderSource {
 
     /// The vertex shader `perm` (with `domain`, that domain shader when
     /// `perm` feeds it) translated and ready to probe; cached as
-    /// [`ShaderSource::layout`] (also `absent`).
-    fn probed(&self, perm: &Permutation, domain: Option<&Permutation>, absent: bool) -> Result<Option<Arc<Probed>>, String> {
-        let key = absent_key(layout_key(perm, domain), absent);
+    /// [`ShaderSource::layout`] (also `fallback`).
+    fn probed(&self, perm: &Permutation, domain: Option<&Permutation>, fallback: Fallback) -> Result<Option<Arc<Probed>>, String> {
+        let key = fallback_key(layout_key(perm, domain), fallback);
         if let Some(known) = self.probed.lock().unwrap().get(&key) {
             return known.clone();
         }
@@ -808,8 +834,12 @@ impl ShaderSource {
                         let domain = Module::parse(d).map_err(|e| e.to_string())?;
                         probe_tessellated(&module, &domain).map_err(|e| e.to_string())
                     }
-                    None if absent => Probed::with_absent_streams(&module).map_err(|e| e.to_string()),
-                    None => Probed::new(&module).map_err(|e| e.to_string()),
+                    None => match fallback {
+                        Fallback::Static => Probed::new(&module),
+                        Fallback::Absent => Probed::with_absent_streams(&module),
+                        Fallback::Textured => Probed::with_vertex_textures(&module),
+                    }
+                    .map_err(|e| e.to_string()),
                 }
             })?;
             Ok(probed.map(Arc::new))
@@ -837,11 +867,11 @@ impl ShaderSource {
             let vertex = self.vertex_shaders(family)?;
             let pairs = feeding(&vertex, vertex_entry, domain_entry, pixel, rt)?;
             let mut layouts = Vec::new();
-            // As `pixel_inputs_for`: the fallback with absent streams only
-            // when no vertex shader of a static mesh links.
-            for absent in [false, true] {
+            // As `pixel_inputs_for`: each fallback only when no vertex
+            // shader of the one before links.
+            for fallback in Fallback::ALL {
                 for (perm, domain) in &pairs {
-                    if let Some(probed) = self.probed(perm, *domain, absent)? {
+                    if let Some(probed) = self.probed(perm, *domain, fallback)? {
                         layouts.push(probed.layout_with_cells(uniform, moving));
                     }
                 }
@@ -943,10 +973,10 @@ impl ShaderSource {
         let vertex = self.vertex_shaders(family)?;
         let pairs = feeding(&vertex, vertex_entry, domain_entry, pixel, rt)?;
         // The layout of each, on all threads, in the order of the shaders.
-        let layouts_of = |absent: bool| -> Result<Vec<Arc<VertexLayout>>, String> {
+        let layouts_of = |fallback: Fallback| -> Result<Vec<Arc<VertexLayout>>, String> {
             Ok(pairs
                 .par_iter()
-                .map(|(perm, domain)| self.layout(perm, *domain, absent))
+                .map(|(perm, domain)| self.layout(perm, *domain, fallback))
                 .collect::<Vec<_>>()
                 .into_iter()
                 .collect::<Result<Vec<_>, String>>()?
@@ -954,12 +984,17 @@ impl ShaderSource {
                 .flatten()
                 .collect())
         };
-        let mut layouts = layouts_of(false)?;
         // No vertex shader of a static mesh links: those that read a stream
         // that no mesh file has, which reads 0 (`starbreaker_shadergraph::vertex`,
-        // WOR-1239). A pixel shader with a static vertex shader never gets here.
-        if layouts.is_empty() && !pairs.is_empty() {
-            layouts = layouts_of(true)?;
+        // WOR-1239); if none links either, those that read a texture, whose
+        // values from it have no binding (WOR-1335). A pixel shader with a
+        // static vertex shader never gets here.
+        let mut layouts = Vec::new();
+        for fallback in Fallback::ALL {
+            layouts = layouts_of(fallback)?;
+            if !layouts.is_empty() || pairs.is_empty() {
+                break;
+            }
         }
         if layouts.is_empty() && !pairs.is_empty() {
             return Err(self.no_static_vertex_shader(&pairs)?);
@@ -1025,9 +1060,22 @@ pub(crate) fn no_static_reason(
     }
 }
 
-/// The cache key of the fallback probe with absent streams.
-fn absent_key(key: String, absent: bool) -> String {
-    if absent { format!("{key} [absent streams read 0]") } else { key }
+/// The refusal of a graph that, with the material's values, still reads a
+/// value that a vertex shader reads from the textures `read`
+/// ([`Component::VertexTexture`], WOR-1335): the words of
+/// [`ShaderSource::no_static_vertex_shader`] for those textures, so it has
+/// the same cause (`per_vertex_value`).
+pub(crate) fn vertex_texture_reason(read: &[String]) -> String {
+    no_static_reason(&read.iter().cloned().collect(), &BTreeSet::new(), None)
+}
+
+/// The cache key of a probe of `fallback`.
+fn fallback_key(key: String, fallback: Fallback) -> String {
+    match fallback {
+        Fallback::Static => key,
+        Fallback::Absent => format!("{key} [absent streams read 0]"),
+        Fallback::Textured => format!("{key} [vertex textures]"),
+    }
 }
 
 /// The key of a vertex shader, or of a domain shader fed by one, in the

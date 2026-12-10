@@ -999,8 +999,9 @@ impl Table {
                 }
                 _ => Some(MeshSource::Uniforms { factor: *factor, leaves: leaves.clone() }),
             },
-            // Two leaves: see `mesh_sources`.
-            Component::Handedness | Component::ScaledMesh { .. } => None,
+            // Two leaves: see `mesh_sources`. A texture that the vertex
+            // shader reads is bound by the engine at run time (WOR-1335).
+            Component::Handedness | Component::ScaledMesh { .. } | Component::VertexTexture(_) => None,
             Component::Derived(from) => {
                 crate::vertex::instance_value(from, &self.vertex_instance).map(|name| MeshSource::Instance(name.clone()))
             }

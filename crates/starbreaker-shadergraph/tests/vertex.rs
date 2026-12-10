@@ -819,3 +819,67 @@ fn the_shader_probed_with_the_material_values_gives_the_names_for_that_material(
     assert_eq!(other.outputs[&0], [Component::Constant(0.75)]);
     assert_eq!(other.outputs[&1], [Component::Derived(vec!["Material.Ref".into(), "in.var.POSITION".into(), "in.var.TEXCOORD0".into()])]);
 }
+
+/// A vertex shader of a static mesh that also samples the texture `Ground`
+/// at the UV: location 0 is the UV, location 1 the texel (HardSurface
+/// `%TERRAIN_BLENDING`: the planet's ground colour under the vertex). With
+/// `gather`, the texel is an `OpImageGather` of channel 0, as the game's
+/// HardSurface vertex shader reads its planet textures.
+fn ground_shader(gather: bool) -> Module {
+    let mut s = Frag::new();
+    let ground = s.texture("Ground");
+    let position = s.located("in.var.POSITION", s.vec3, StorageClass::Input, 0);
+    let uv = s.located("in.var.TEXCOORD0", s.vec2, StorageClass::Input, 1);
+    let out_uv = s.located("out.var.UV", s.vec2, StorageClass::Output, 0);
+    let out_ground = s.located("out.var.GROUND", s.vec4, StorageClass::Output, 1);
+    let clip = s.output("gl_Position", s.vec4);
+    s.b.decorate(clip, Decoration::BuiltIn, [Operand::BuiltIn(BuiltIn::Position)]);
+    let (zero, one) = (s.f(0.0), s.f(1.0));
+    s.begin();
+    let p = s.load(s.vec3, position);
+    let [x, y, z] = [0, 1, 2].map(|i| s.b.composite_extract(s.float, None, p, [i]).unwrap());
+    let c = s.b.composite_construct(s.vec4, None, [x, y, z, one]).unwrap();
+    s.store(clip, c);
+    let t = s.load(s.vec2, uv);
+    s.store(out_uv, t);
+    let si = s.sampled(&ground);
+    let texel = if gather {
+        let channel = s.i(0);
+        s.b.image_gather(s.vec4, None, si, t, channel, None, []).unwrap()
+    } else {
+        s.b.image_sample_explicit_lod(s.vec4, None, si, t, rspirv::spirv::ImageOperands::LOD, [Operand::IdRef(zero)]).unwrap()
+    };
+    s.store(out_ground, texel);
+    s.b.ret().unwrap();
+    s.vertex_module()
+}
+
+/// WOR-1335: when no vertex shader of a static mesh links, the last probe
+/// takes those that read a texture. An output made from the texture is
+/// named as such, never as the constant that the probe's texture gives;
+/// every other output keeps its name. The binding has no source for it, so
+/// the material's values decide whether its graph still reads it.
+#[test]
+fn a_value_that_a_vertex_shader_reads_from_a_texture_is_named_in_the_last_probe() {
+    let shader = ground_shader(false);
+    assert_eq!(classify(&shader).unwrap(), None);
+    let layout = starbreaker_shadergraph::vertex::classify_with_vertex_textures(&shader).unwrap().expect("probed");
+    assert_eq!(layout.outputs[&0], all(Uv, 2));
+    assert_eq!(layout.outputs[&1], vec![Component::VertexTexture(vec!["Ground".into()]); 4]);
+    let pixel = pixel_shader(&[("in.var.TEXCOORD0", 0, 2), ("in.var.TEXCOORD1", 1, 4)]);
+    let binding = bind(&pixel, &[&layout], &none()).unwrap();
+    assert_eq!(binding["in.var.TEXCOORD1.x"], Component::VertexTexture(vec!["Ground".into()]));
+}
+
+/// WOR-1335: the game's HardSurface terrain-blend vertex shader reads its
+/// planet textures with `OpImageGather`, which no graph has. In the last
+/// probe a gather is a value read from that texture, as a sample is; every
+/// other translation still refuses it.
+#[test]
+fn a_texture_gather_in_the_last_probe_is_a_value_read_from_that_texture() {
+    let shader = ground_shader(true);
+    assert!(starbreaker_shadergraph::translate(&shader).is_err());
+    let layout = starbreaker_shadergraph::vertex::classify_with_vertex_textures(&shader).unwrap().expect("probed");
+    assert_eq!(layout.outputs[&0], all(Uv, 2));
+    assert_eq!(layout.outputs[&1], vec![Component::VertexTexture(vec!["Ground".into()]); 4]);
+}

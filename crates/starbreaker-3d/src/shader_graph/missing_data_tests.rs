@@ -310,3 +310,15 @@ fn a_material_with_missing_data_gets_the_sidecar_field_and_is_counted_apart() {
     assert_eq!(family["not_translated"], serde_json::json!({}));
     std::fs::remove_dir_all(dir).ok();
 }
+
+/// WOR-1335: a graph that, with the material's values, still reads a value
+/// that a vertex shader reads from a texture (HardSurface `%TERRAIN_BLENDING`
+/// with `BlendEcoSystemColor` above 0: the planet's ground colour) gets the
+/// same words and cause as a pixel shader with no vertex shader that links.
+#[test]
+fn a_graph_that_reads_a_value_of_a_vertex_texture_is_a_per_vertex_value() {
+    let reason = super::select::vertex_texture_reason(&["PlanetNearColorGlossLUT".to_owned(), "PlanetRandomOffset".to_owned()]);
+    assert!(reason.contains(super::select::VERTEX_TEXTURE), "{reason}");
+    assert!(reason.contains("(PlanetNearColorGlossLUT, PlanetRandomOffset)"), "{reason}");
+    assert_eq!(MissingCause::of(&reason), Some(MissingCause::PerVertexValue), "{reason}");
+}

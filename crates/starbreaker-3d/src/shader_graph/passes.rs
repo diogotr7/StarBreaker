@@ -5,6 +5,7 @@
 use sha2::{Digest, Sha256};
 use starbreaker_shadergraph::binding::Pass;
 use starbreaker_shadergraph::graph::ScalarOp;
+use starbreaker_shadergraph::vertex::Component;
 
 use super::*;
 
@@ -34,6 +35,10 @@ pub(super) struct Pixel {
     /// (`select::ShaderSource::per_triangle_leaves`). They are not in `mesh`:
     /// the graph has no input for them (WOR-1122).
     pub per_triangle: Arc<BTreeSet<String>>,
+    /// The pixel input leaves that a vertex shader reads from textures, with
+    /// those textures (`Component::VertexTexture`, WOR-1335). They are not in
+    /// `mesh`: the engine binds the textures at run time.
+    pub vertex_textures: Arc<BTreeMap<String, Vec<String>>>,
 }
 
 /// Keep module-local interpolators apart while preserving the prefix used
@@ -182,7 +187,14 @@ impl ShaderGraphs {
                             sources.remove(&key);
                         }
                     }
-                    Ok((Arc::new(sources), Arc::new(assumed), Arc::new(per_triangle)))
+                    let vertex_textures: BTreeMap<String, Vec<String>> = inputs
+                        .iter()
+                        .filter_map(|(leaf, c)| match c {
+                            Component::VertexTexture(read) => Some((leaf.clone(), read.clone())),
+                            _ => None,
+                        })
+                        .collect();
+                    Ok((Arc::new(sources), Arc::new(assumed), Arc::new(per_triangle), Arc::new(vertex_textures)))
                 });
             self.vertex_elapsed += start.elapsed();
             self.mesh.insert(key, binding.clone());
@@ -194,6 +206,7 @@ impl ShaderGraphs {
             assumed: binding.1,
             vertex_entry,
             per_triangle: binding.2,
+            vertex_textures: binding.3,
         })
     }
 

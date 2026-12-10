@@ -668,11 +668,9 @@ Blender importer note:
   material remains the owner of base colour, roughness, metallic, and specular
   response.
 - For non-FPS packages, the importer keeps the authored `SB_MeshDecal_v1`
-  material and applies the `Host Tint` channel/RGB rebind for each connected
-  POM decal island, from the host face nearest it (the engine blends a
-  MeshDecal over the surface under each pixel). The object-wide
-  `decal_host_channel` / `decal_host_rgb` route covers only islands without
-  such a host.
+  material and applies the existing `Host Tint` channel/RGB rebind. This
+  preserves ship-style POM decals that intentionally render as coloured
+  MeshDecal overlays rather than FPS weapon relief-only host clones.
 
 The current sidecar contract is now substantially closer to the raw `.mtl` XML surface, but it is still intentionally split into two layers:
 

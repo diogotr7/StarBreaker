@@ -98,6 +98,16 @@
 //! probe ([`RIGID_SKIN_QUATS`]). Only a fallback: a family whose pixel
 //! shader has a static vertex shader is probed as before, so a rigid-skin
 //! or other-format vertex shader never joins its probe.
+//!
+//! The last fallback, when neither probe above links: the vertex shaders
+//! that also read a texture ([`Probed::with_vertex_textures`],
+//! [`classify_with_vertex_textures`]; WOR-1335). Each output scalar that
+//! reads a texture is [`Component::VertexTexture`], whatever its probe
+//! values; every other output is named as before. A texture gather
+//! (`OpImageGather`, which no graph has) is read there as such a value. The binding has no source
+//! for such a value, so the material's own values decide whether its graph
+//! still reads it: HardSurface `%TERRAIN_BLENDING` with `BlendEcoSystemColor`
+//! 0 mixes in none of the planet's ground colour.
 
 use std::collections::BTreeMap;
 
@@ -109,7 +119,7 @@ use rspirv::spirv::{BuiltIn, StorageClass};
 use crate::contract::MeshAttribute;
 use crate::graph::{Graph, Inputs, Kind, NodeId, Op, ScalarOp, TexRead};
 use crate::module::{Module, Type};
-use crate::translate::translate;
+use crate::translate::{translate, translate_vertex_textures};
 use crate::Error;
 
 /// What one scalar of a vertex shader output is.
@@ -157,6 +167,12 @@ pub enum Component {
     /// texture matrix cells that the material moves with time
     /// ([`AffineCells`]). Only a re-probe that names such cells gives it.
     UvAffineCells(AffineCells),
+    /// A value that the vertex shader reads from these textures (variable
+    /// names, sorted) for each vertex, in the last probe
+    /// ([`Probed::with_vertex_textures`]): HardSurface `%TERRAIN_BLENDING`,
+    /// the planet's ground colour under the vertex. The engine binds the
+    /// textures at run time, so the graph has no input for it.
+    VertexTexture(Vec<String>),
 }
 
 /// Affine UV/UV2 coefficients and offset (as [`Component::UvAffine`]) that
@@ -577,6 +593,11 @@ pub fn classify_with_absent_streams(module: &Module) -> Result<Option<VertexLayo
     Ok(Probed::with_absent_streams(module)?.map(|p| p.layout()))
 }
 
+/// [`classify`] with [`Probed::with_vertex_textures`].
+pub fn classify_with_vertex_textures(module: &Module) -> Result<Option<VertexLayout>, Error> {
+    Ok(Probed::with_vertex_textures(module)?.map(|p| p.layout()))
+}
+
 /// The vertex stage of a static mesh, translated, ready to probe.
 pub struct Probed {
     graph: Graph,
@@ -586,6 +607,10 @@ pub struct Probed {
     locations: BTreeMap<String, u32>,
     /// The vertex streams that the probe fills.
     streams: Vec<(String, Stream)>,
+    /// The last probe ([`Probed::with_vertex_textures`]): an output that
+    /// reads a texture is [`Component::VertexTexture`]. In any other probe a
+    /// texture reads 0 (the domain shader of `crate::domain`).
+    textured: bool,
 }
 
 impl Probed {
@@ -602,10 +627,28 @@ impl Probed {
         Self::probe(module, true)
     }
 
+    /// [`Probed::new`], where the shader can also read textures: each output
+    /// scalar that reads one is [`Component::VertexTexture`] (see the module
+    /// text). For a pixel shader that neither probe above feeds. A shader
+    /// that the translator does not support yet ([`Error::Unsupported`]) is
+    /// not one that this probe takes, as for a texture in the probes above:
+    /// the pixel shader keeps the refusal that names the shaders' textures
+    /// (`per_vertex_value`), not the translator's gap in a shader that it
+    /// cannot use anyway.
+    pub fn with_vertex_textures(module: &Module) -> Result<Option<Self>, Error> {
+        let Some(streams) = streams_with(module, false, true)? else { return Ok(None) };
+        let t = match translate_vertex_textures(module) {
+            Ok(t) => t,
+            Err(Error::Unsupported(_)) => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        Ok(Some(Probed { graph: t.graph, outputs: t.outputs, locations: output_locations(module), streams, textured: true }))
+    }
+
     fn probe(module: &Module, absent: bool) -> Result<Option<Self>, Error> {
         let Some(streams) = streams_of(module, absent)? else { return Ok(None) };
         let t = translate(module)?;
-        Ok(Some(Probed { graph: t.graph, outputs: t.outputs, locations: output_locations(module), streams }))
+        Ok(Some(Probed { graph: t.graph, outputs: t.outputs, locations: output_locations(module), streams, textured: false }))
     }
 
     pub(crate) fn from_parts(
@@ -614,7 +657,7 @@ impl Probed {
         locations: BTreeMap<String, u32>,
         streams: Vec<(String, Stream)>,
     ) -> Self {
-        Probed { graph, outputs, locations, streams }
+        Probed { graph, outputs, locations, streams, textured: false }
     }
 
     /// The outputs, with the probe's uniform values.
@@ -634,7 +677,7 @@ impl Probed {
     /// ([`Component::UvAffineCells`]): a cell that the material moves with
     /// time.
     pub fn layout_with_cells(&self, uniform: UniformValue, cell: &dyn Fn(&str) -> bool) -> VertexLayout {
-        layout(&self.graph, &self.outputs, &self.locations, &self.streams, uniform, cell)
+        layout(&self.graph, &self.outputs, &self.locations, &self.streams, uniform, cell, self.textured)
     }
 }
 
@@ -647,6 +690,12 @@ pub(crate) fn static_streams(module: &Module) -> Result<Option<Vec<(String, Stre
 /// [`static_streams`]; with `absent`, a stream that no mesh file has is
 /// [`Stream::Absent`].
 fn streams_of(module: &Module, absent: bool) -> Result<Option<Vec<(String, Stream)>>, Error> {
+    streams_with(module, absent, false)
+}
+
+/// [`streams_of`]; with `textured`, a texture does not stop the probe
+/// ([`Probed::with_vertex_textures`]).
+fn streams_with(module: &Module, absent: bool, textured: bool) -> Result<Option<Vec<(String, Stream)>>, Error> {
     let mut streams = Vec::new();
     for (&id, var) in &module.vars {
         let name = module.var_name(id);
@@ -660,7 +709,7 @@ fn streams_of(module: &Module, absent: bool) -> Result<Option<Vec<(String, Strea
                 Some(skinned) => streams.extend(skinned),
                 None => return Ok(None),
             },
-            _ if is_texture(module, var.pointee)? => return Ok(None),
+            _ if !textured && is_texture(module, var.pointee)? => return Ok(None),
             _ => {}
         }
     }
@@ -793,7 +842,9 @@ pub(crate) fn output_locations(module: &Module) -> BTreeMap<String, u32> {
 
 /// The names of the located outputs of a stage: `outputs` are the scalars of
 /// each output variable in `graph`, `locations` their link locations, and
-/// `streams` the vertex streams that the probe fills.
+/// `streams` the vertex streams that the probe fills. With `textured` (the
+/// last probe), an output that reads a texture is [`Component::VertexTexture`].
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn layout(
     graph: &Graph,
     outputs: &BTreeMap<String, Vec<NodeId>>,
@@ -801,6 +852,7 @@ pub(crate) fn layout(
     streams: &[(String, Stream)],
     uniform: UniformValue,
     cell: &dyn Fn(&str) -> bool,
+    textured: bool,
 ) -> VertexLayout {
     let located: Vec<(u32, &Vec<NodeId>)> =
         outputs.iter().filter_map(|(name, scalars)| Some((*locations.get(name)?, scalars))).collect();
@@ -838,6 +890,14 @@ pub(crate) fn layout(
             if Some(root) == clip_w {
                 components.push(Component::ViewDepth);
                 assumed.push(assumptions(graph, root, streams));
+                continue;
+            }
+            // A value read from a texture (the last probe): the probe's
+            // texture gives no name of it.
+            let read = if textured { vertex_textures(graph, root) } else { Vec::new() };
+            if !read.is_empty() {
+                components.push(Component::VertexTexture(read));
+                assumed.push(Vec::new());
                 continue;
             }
             let product = uniform_product(graph, root, streams);
@@ -889,6 +949,24 @@ pub(crate) fn layout(
         layout.assumed.insert(location, assumed);
     }
     layout
+}
+
+/// The textures (variable names, sorted) that the value at `root` reads: a
+/// sample or fetch, a size query (`size(<image>).<c>`), or a gather
+/// (`gather(<image>).<c>`, [`translate_vertex_textures`]).
+fn vertex_textures(graph: &Graph, root: NodeId) -> Vec<String> {
+    let mut names: Vec<String> = graph
+        .live(&[root])
+        .into_iter()
+        .filter_map(|n| match &graph.node(n).op {
+            Op::Tex(read) => Some(read.image.clone()),
+            Op::Leaf(name) => crate::module::image_of_name(name).map(str::to_owned),
+            _ => None,
+        })
+        .collect();
+    names.sort();
+    names.dedup();
+    names
 }
 
 /// The uniforms that the value at `root` reads, each with the value that

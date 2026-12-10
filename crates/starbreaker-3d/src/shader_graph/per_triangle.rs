@@ -8,14 +8,17 @@
 //! `%VERT_DOTS` with every dot radius 0). The check runs before the normal
 //! specialization so that another leaf of the same dead code (the instance
 //! matrix of the wireframe) cannot hide it. The same probe finds a value that
-//! the engine sets at run time (`Table::runtime_values`, WOR-1130).
+//! the engine sets at run time (`Table::runtime_values`, WOR-1130), and
+//! [`vertex_texture_refusal`] uses it for a value that a vertex shader reads
+//! from a texture (WOR-1335).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use starbreaker_shadergraph::graph::{Deriv, Graph, Kind, NodeId};
 use starbreaker_shadergraph::variant::{Binding, Live, LiveClass, Unpack, specialize};
 
-use super::select::GEOMETRY_STAGE;
+use super::passes::alpha_leaf;
+use super::select::{GEOMETRY_STAGE, vertex_texture_reason};
 
 /// The refusal of a graph that reads `leaf`.
 pub(crate) fn reason(leaf: &str) -> String {
@@ -32,6 +35,27 @@ pub(crate) fn reads(graph: &Graph, roots: &[NodeId], binding: &dyn Binding, leav
     let probe = Probe { inner: binding, leaves };
     let err = specialize(graph, roots, &probe).err()?.to_string();
     leaves.iter().find(|leaf| err.contains(&reason(leaf))).cloned()
+}
+
+/// The refusal of a graph that, with the values of `binding`, still reads a
+/// pixel input that a vertex shader reads from a texture (WOR-1335): `pixel`
+/// and `alpha` map each such leaf of the main and alpha pass to its textures,
+/// and the alpha leaves get the alpha-pass `prefix` ([`alpha_leaf`]).
+pub(crate) fn vertex_texture_refusal(
+    graph: &Graph,
+    roots: &[NodeId],
+    binding: &dyn Binding,
+    pixel: &BTreeMap<String, Vec<String>>,
+    alpha: Option<&BTreeMap<String, Vec<String>>>,
+    prefix: &str,
+) -> Option<String> {
+    let mut textured = pixel.clone();
+    if let Some(alpha) = alpha {
+        textured.extend(alpha.iter().map(|(leaf, t)| (alpha_leaf(prefix, leaf), t.clone())));
+    }
+    let leaves: BTreeSet<String> = textured.keys().cloned().collect();
+    let leaf = reads(graph, roots, binding, &leaves)?;
+    Some(vertex_texture_reason(&textured[&leaf]))
 }
 
 /// `inner`, except that each of `leaves` has no value and no input.
@@ -72,6 +96,11 @@ impl Binding for Probe<'_> {
         self.inner.value(kind, leaf)
     }
     fn no_value_reason(&self, leaf: &str) -> Option<String> {
+        // A leaf that the graph reads as an integer is asked for its value,
+        // not its input: its refusal names it too (WOR-1335).
+        if self.leaves.contains(leaf) {
+            return Some(reason(leaf));
+        }
         self.inner.no_value_reason(leaf)
     }
     fn live(&self, leaf: &str, field: Option<(u32, u32)>, unpack: Unpack) -> Result<Live, String> {
@@ -168,5 +197,53 @@ mod tests {
         let leaves = BTreeSet::from(["in.tri".to_owned()]);
         assert_eq!(reads(&g, &roots, &Demo { radius: 0.0 }, &leaves), None);
         assert_eq!(reads(&g, &roots, &Demo { radius: 1.0 }, &BTreeSet::new()), None);
+    }
+
+    /// WOR-1335: a leaf that the graph reads as an integer (a `uint` of a
+    /// run-time buffer, Organic `SurfaceParamsBuffer` `isZUp`) is found too:
+    /// the specialization asks for its value, not for an input.
+    #[test]
+    fn a_leaf_read_as_an_integer_is_found() {
+        let mut g = Graph::new();
+        let (flag, zero) = (g.leaf(Kind::I, "rt.flag"), g.constant(Kind::I, 0));
+        let on = g.op(ScalarOp::IEq, &[flag, zero]);
+        let (uv, one, fzero) = (g.leaf(Kind::F, "in.uv"), g.float(1.0), g.float(0.0));
+        let chosen = g.select(on, one, fzero);
+        let out = g.op(ScalarOp::Add, &[uv, chosen]);
+        let leaves = BTreeSet::from(["rt.flag".to_owned()]);
+        assert_eq!(reads(&g, &[out], &Demo { radius: 1.0 }, &leaves).as_deref(), Some("rt.flag"));
+    }
+
+    /// `uv + (blend > 0 ? ground : 0)`, with `blend` the material value
+    /// `mat.radius` of [`Demo`]: a terrain blend whose ground value a vertex
+    /// shader reads from a texture (WOR-1335). Synthetic names.
+    fn blend_graph(ground: &str) -> (Graph, Vec<NodeId>) {
+        let mut g = Graph::new();
+        let (ground, blend) = (g.leaf(Kind::F, ground), g.leaf(Kind::F, "mat.radius"));
+        let (uv, zero) = (g.leaf(Kind::F, "in.uv"), g.float(0.0));
+        let on = g.op(ScalarOp::FGt, &[blend, zero]);
+        let mixed = g.select(on, ground, zero);
+        let out = g.op(ScalarOp::Add, &[uv, mixed]);
+        (g, vec![out])
+    }
+
+    #[test]
+    fn a_vertex_texture_value_is_refused_only_when_the_material_reads_it() {
+        let textured = BTreeMap::from([("in.ground".to_owned(), vec!["TexB".to_owned(), "TexA".to_owned()])]);
+        let (g, roots) = blend_graph("in.ground");
+        let reason = vertex_texture_refusal(&g, &roots, &Demo { radius: 1.0 }, &textured, None, "in.").unwrap();
+        assert_eq!(reason, vertex_texture_reason(&textured["in.ground"]));
+        assert_eq!(vertex_texture_refusal(&g, &roots, &Demo { radius: 0.0 }, &textured, None, "in."), None);
+    }
+
+    #[test]
+    fn a_vertex_texture_value_of_the_alpha_pass_is_found_under_its_prefixed_leaf() {
+        let textured = BTreeMap::from([("in.ground".to_owned(), vec!["TexA".to_owned()])]);
+        let (g, roots) = blend_graph("in.alpha_pass.ground");
+        let none = BTreeMap::new();
+        let reason = vertex_texture_refusal(&g, &roots, &Demo { radius: 1.0 }, &none, Some(&textured), "in.");
+        assert_eq!(reason, Some(vertex_texture_reason(&textured["in.ground"])));
+        // Without the alpha map, the prefixed leaf is an ordinary mesh input.
+        assert_eq!(vertex_texture_refusal(&g, &roots, &Demo { radius: 1.0 }, &none, None, "in."), None);
     }
 }

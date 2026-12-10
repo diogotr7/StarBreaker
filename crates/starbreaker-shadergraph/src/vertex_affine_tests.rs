@@ -30,10 +30,10 @@ fn material_matrix_reprobe_retains_an_affine_uv() {
         "MAT.Matrix[3].x" => 0.125,
         _ => return None,
     }.to_bits());
-    let actual = layout(&g, &outputs, &locations, &streams, &uniform, &|_| false);
+    let actual = layout(&g, &outputs, &locations, &streams, &uniform, &|_| false, false);
     assert_eq!(actual.outputs[&0][0], Component::UvAffine([3.0, -2.0, 0.0, 0.0, 0.125]));
     // The proof does not guess a value for an absent matrix cell.
-    let missing = layout(&g, &outputs, &locations, &streams, &|_, _| None, &|_| false);
+    let missing = layout(&g, &outputs, &locations, &streams, &|_, _| None, &|_| false, false);
     assert!(!matches!(missing.outputs[&0][0], Component::UvAffine(_)));
 }
 
@@ -47,7 +47,7 @@ fn a_small_material_uv_scale_is_not_rounded_back_to_mesh_uv() {
     let locations = BTreeMap::from([("out.uv".into(), 0)]);
     let streams = vec![("in.TEXCOORD0".into(), Stream::Uv)];
     let uniform = |_: Kind, _: &str| Some(1.0001f32.to_bits());
-    let actual = layout(&g, &outputs, &locations, &streams, &uniform, &|_| false);
+    let actual = layout(&g, &outputs, &locations, &streams, &uniform, &|_| false, false);
     assert_eq!(actual.outputs[&0][0], Component::UvAffine([1.0001, 0.0, 0.0, 0.0, 0.0]));
 }
 
@@ -147,6 +147,6 @@ fn a_matrix_cell_that_moves_with_time_stays_a_symbol_of_the_proof() {
     // The re-probe layout names it.
     let outputs = BTreeMap::from([("out.uv".into(), vec![root])]);
     let locations = BTreeMap::from([("out.uv".into(), 0)]);
-    let layout = layout(&g, &outputs, &locations, &streams, &uniform, &cell);
+    let layout = layout(&g, &outputs, &locations, &streams, &uniform, &cell, false);
     assert!(matches!(&layout.outputs[&0][0], Component::UvAffineCells(a) if a.cells.len() == 1));
 }

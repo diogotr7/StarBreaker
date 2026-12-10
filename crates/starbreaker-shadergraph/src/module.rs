@@ -5,7 +5,8 @@
 //! built-in decorations, global variables ([`Var`]) and the basic blocks
 //! ([`Block`], [`Inst`]) of the entry function. The leaf-name helpers
 //! ([`Module::var_name`], [`Module::member_label`], [`COMPONENTS`],
-//! [`size_name`]) are here so that both readers give an input the same name.
+//! [`size_name`], [`gather_name`], and their inverse [`image_of_name`]) are
+//! here so that both readers give an input the same name.
 //! [`Module::stored_outputs`] says which output variables the function writes.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -23,6 +24,20 @@ pub const COMPONENTS: [char; 4] = ['x', 'y', 'z', 'w'];
 /// detail level 0. The last component of a texture array is its layer count.
 pub fn size_name(image: &str, component: usize) -> String {
     format!("size({image}).{}", COMPONENTS[component])
+}
+
+/// Leaf name of one component of a texture gather of `image`
+/// (`OpImageGather`), which only the last vertex probe reads
+/// (`translate::translate_vertex_textures`, WOR-1335).
+pub fn gather_name(image: &str, component: usize) -> String {
+    format!("gather({image}).{}", COMPONENTS[component])
+}
+
+/// The texture that a [`size_name`] or [`gather_name`] leaf reads, or `None`
+/// for any other leaf name.
+pub fn image_of_name(name: &str) -> Option<&str> {
+    let rest = name.strip_prefix("size(").or_else(|| name.strip_prefix("gather("))?;
+    Some(rest.rsplit_once(").")?.0)
 }
 
 /// One instruction. `args` holds the id and 32-bit literal operands in order,

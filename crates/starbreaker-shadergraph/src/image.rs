@@ -10,13 +10,16 @@
 //! - `Translator::size`: the size of a texture (`OpImageQuerySizeLod`), as
 //!   integer inputs with the names `size(<image>).x`, `.y`, `.z`. The level
 //!   must be the constant 0: no shader in scope asks for another.
+//! - `Translator::gather`: only in the last vertex probe
+//!   (`translate::translate_vertex_textures`, WOR-1335), a texture gather
+//!   (`OpImageGather`) as the inputs `gather(<image>).x` .. `.w`.
 
 use rspirv::spirv::ImageOperands;
 
 use crate::Error;
 use crate::exec::unsupported;
 use crate::graph::{Kind, NodeId, ScalarOp, TexMode, TexRead};
-use crate::module::{Inst, Type, size_name};
+use crate::module::{Inst, Type, gather_name, size_name};
 use crate::translate::{Env, Translator, Val};
 
 impl Translator<'_> {
@@ -127,5 +130,18 @@ impl Translator<'_> {
             return unsupported("texture size at a detail level that is not the constant 0");
         }
         Ok((0..self.m.flat_len(ins.ty)?).map(|c| self.g.leaf(Kind::I, &size_name(&image, c))).collect())
+    }
+
+    /// `OpImageGather` (sampled image, coordinates, channel): four inputs
+    /// that name the image. Only the last vertex probe asks for it, which
+    /// needs to know that a value is read from the texture, not the value.
+    pub(crate) fn gather(&mut self, env: &Env, ins: &Inst) -> Result<Vec<NodeId>, Error> {
+        let Val::Sampled(image, _) = self.val(env, ins.args[0])? else {
+            return Err(Error::Malformed("gather of a value that is not a sampled image".into()));
+        };
+        if !matches!(self.m.ty(self.m.vector_elem(ins.ty)?)?, Type::Float { .. }) {
+            return unsupported("texture gather of a texture that is not of numbers");
+        }
+        Ok((0..4).map(|c| self.g.leaf(Kind::F, &gather_name(&image, c))).collect())
     }
 }

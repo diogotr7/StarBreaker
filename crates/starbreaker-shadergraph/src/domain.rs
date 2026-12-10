@@ -176,4 +176,25 @@ mod tests {
         let err = compose(&mut g, &vertex, &domain, &domain_outputs).unwrap_err();
         assert!(err.contains("in.var.SHADE[0]"), "{err}");
     }
+
+    /// WOR-1335: a texture that the domain shader reads (a height map that
+    /// moves the UV) reads 0 in this probe, as before. Only the last vertex
+    /// probe names such an output `Component::VertexTexture`.
+    #[test]
+    fn a_texture_of_the_domain_stage_is_not_a_vertex_texture_value() {
+        use crate::graph::{TexMode, TexRead};
+        use crate::vertex::{Component, Stream};
+        let mut g = Graph::new();
+        let u = g.leaf(Kind::F, "in.var.TEXCOORD0.x");
+        let read = TexRead { image: "HeightMap".into(), sampler: "S".into(), mode: TexMode::Lod, coords: 2 };
+        let lod = g.float(0.0);
+        let tex = g.tex(read, &[u, u], Some(lod));
+        let height = g.tex_channel(tex, 0);
+        let out = g.op(ScalarOp::Add, &[u, height]);
+        let outputs = BTreeMap::from([("out.var.UV".to_owned(), vec![out])]);
+        let locations = BTreeMap::from([("out.var.UV".to_owned(), 0)]);
+        let streams = vec![("in.var.TEXCOORD0".to_owned(), Stream::Uv)];
+        let layout = Probed::from_parts(g, outputs, locations, streams).layout();
+        assert!(!matches!(layout.outputs[&0][0], Component::VertexTexture(_)), "{:?}", layout.outputs[&0][0]);
+    }
 }

@@ -1311,15 +1311,7 @@ class BuildersMixin(MaterialBuildMixin):
         obj: bpy.types.Object,
         palette: PaletteRecord | None,
         decal_slots: list[tuple[int, bpy.types.Material]],
-        *,
-        host_material_overlay: bool = True,
     ) -> int:
-        """Bind each connected POM decal island to the host material nearest it.
-
-        ``host_material_overlay`` (FPS weapons) clones the host material under a
-        relief-only POM; otherwise the island takes the host's palette channel, or
-        the host's authored tint when it has no channel.
-        """
         data = getattr(obj, "data", None)
         polygons = list(getattr(data, "polygons", []) or [])
         if not polygons or not decal_slots:
@@ -1441,7 +1433,7 @@ class BuildersMixin(MaterialBuildMixin):
 
             variant: bpy.types.Material | None = None
             variant_key: tuple[str, str, int] | None = None
-            if host_material_overlay and self._mesh_decal_pom_is_control_only(source_material):
+            if self._mesh_decal_pom_is_control_only(source_material):
                 host_key = self._decal_host_material_key(host_material)
                 variant_key = ("host_material", host_key, id(source_material))
                 target_index = variants_by_key.get(variant_key)
@@ -1455,7 +1447,7 @@ class BuildersMixin(MaterialBuildMixin):
                     if target_index is None:
                         variant = self._ensure_mesh_decal_host_variant(source_material, channel, palette)
                 else:
-                    if host_material_overlay and not self._mesh_decal_allows_rgb_host_variant(source_material):
+                    if not self._mesh_decal_allows_rgb_host_variant(source_material):
                         continue
                     rgb = self._read_paint_tint_rgb(host_material)
                     if rgb is None:
@@ -2899,11 +2891,8 @@ class BuildersMixin(MaterialBuildMixin):
             if not has_pom:
                 continue
             kind = "mesh"
-            # A MeshDecal blends over the G-buffer of the surface under each pixel
-            # (MeshDecalZPassPS -> SetGBufferBlending), so each POM island takes the
-            # host nearest it. On ships, islands whose host has no colour keep the
-            # base slot, which the object-wide route below still tints (WOR-1334).
-            mesh_pom_slots.append((real_slot_index, mat))
+            if kind == "mesh" and has_pom and fps_weapon_pom_logic:
+                mesh_pom_slots.append((real_slot_index, mat))
             decal_slots.append((slot, mat, kind))
 
         if mesh_pom_slots:
@@ -2911,33 +2900,14 @@ class BuildersMixin(MaterialBuildMixin):
                 obj,
                 palette,
                 mesh_pom_slots,
-                host_material_overlay=fps_weapon_pom_logic,
             )
-        if rebound > 0 and fps_weapon_pom_logic:
+        if rebound > 0:
             mesh_pom_slot_indices = {slot_index for slot_index, _mat in mesh_pom_slots}
             slots = list(getattr(obj, "material_slots", []) or [])
             decal_slots = [
                 (slot, mat, kind)
                 for slot, mat, kind in decal_slots
                 if not (kind == "mesh" and any(index < len(slots) and slots[index] is slot for index in mesh_pom_slot_indices))
-            ]
-        elif rebound > 0:
-            # Only POM slots that still own faces (islands with no host colour)
-            # take the object-wide route.
-            used_slot_indices = {
-                int(getattr(polygon, "material_index", 0))
-                for polygon in getattr(getattr(obj, "data", None), "polygons", []) or []
-            }
-            slots = list(getattr(obj, "material_slots", []) or [])
-            emptied = {
-                index
-                for index, _mat in mesh_pom_slots
-                if index not in used_slot_indices and index < len(slots)
-            }
-            decal_slots = [
-                (slot, mat, kind)
-                for slot, mat, kind in decal_slots
-                if not any(slots[index] is slot for index in emptied)
             ]
 
         if not decal_slots:

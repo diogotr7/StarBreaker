@@ -155,21 +155,33 @@ pub(crate) struct Translator<'m> {
     pub lit: Vec<bool>,
     /// See [`Translation::witness`].
     pub witness: BTreeMap<NodeId, NodeId>,
+    /// A texture gather is a value read from that texture
+    /// ([`translate_vertex_textures`]).
+    pub gather_inputs: bool,
 }
 
 /// Translate the entry function of `module`.
 pub fn translate(module: &Module) -> Result<Translation, Error> {
-    translate_with(module, None)
+    translate_with(module, None, false)
+}
+
+/// [`translate`] for the last vertex probe
+/// (`vertex::Probed::with_vertex_textures`, WOR-1335): an `OpImageGather`,
+/// which no graph has, gives the inputs [`gather_name`]. The probe needs only
+/// to know that a value is read from a texture, never the value; no binding
+/// gives these inputs a value.
+pub(crate) fn translate_vertex_textures(module: &Module) -> Result<Translation, Error> {
+    translate_with(module, None, true)
 }
 
 /// Translate the entry function of a forward shader with lighting. The
 /// values that depend on the light sources of `light` can be light leaves
 /// (`light.rs`); the other values are exact, as with [`translate`].
 pub fn translate_lit(module: &Module, light: &LightRule) -> Result<Translation, Error> {
-    translate_with(module, Some(light.clone()))
+    translate_with(module, Some(light.clone()), false)
 }
 
-fn translate_with(module: &Module, light: Option<LightRule>) -> Result<Translation, Error> {
+fn translate_with(module: &Module, light: Option<LightRule>, gather_inputs: bool) -> Result<Translation, Error> {
     let mut t = Translator {
         m: module,
         g: Graph::new(),
@@ -183,6 +195,7 @@ fn translate_with(module: &Module, light: Option<LightRule>) -> Result<Translati
         light,
         lit: Vec::new(),
         witness: BTreeMap::new(),
+        gather_inputs,
     };
     let env: Env = Rc::new(RefCell::new(vec![None; module.bound as usize]));
     let mut start = HashMap::new();
