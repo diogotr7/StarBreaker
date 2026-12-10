@@ -1058,12 +1058,13 @@ class OrchestrationMixin:
         )
         light_intensity_candela_proxy = getattr(light, "intensity_candela_proxy", None)
         semantic_light_kind = str(getattr(light, "semantic_light_kind", "") or "").strip().lower()
-        from .light_power import affects_surfaces, cycles_window, power_per_intensity, wire_light_window
+        from .light_power import cycles_window, makes_lamp, power_per_intensity, wire_light_window
 
         raw = getattr(light, "raw", None) or {}
-        if not affects_surfaces(raw):
-            # The engine does not light surfaces with it (flare / fog only);
-            # the exporter leaves it out of scene.blend too.
+        if not makes_lamp(raw):
+            # A flare / fog light, or an Ambient light (it scales the engine's
+            # ambient term and adds no light); the exporter leaves it out of
+            # scene.blend too.
             return None
         engine_power = power_per_intensity(blender_light_type, raw)
         light_data = bpy.data.lights.new(name=light.name or "StarBreaker Light", type=blender_light_type)

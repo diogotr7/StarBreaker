@@ -153,6 +153,28 @@ takes the neutral value of each, which leaves the shader's own rule unchanged:
 Replace a row when evidence turns up (for example, an implied EV compensation that
 is the same function of EV across many shots of a correctly lit scene).
 
+### Evidence against the neutral constants (WOR-1448)
+
+With the neutral constants, every game screenshot would meter to middle grey:
+the solid-angle-weighted geometric mean of its display-linear luminance (sRGB
+undone, shoulder inverted, horizontal FOV 70°) would be about 0.18. None does:
+
+| Frames (`reference/in-game/`) | Geometric mean | EV below the neutral rule |
+|---|---|---|
+| Clipper 4, 5 (close views of the hull) | 0.11, 0.07 | 0.7, 1.3 |
+| Hangar, Clipper 1, 2, 3, 9, 10, Hyun 1, 2, 3, 4, 9_front | 0.022 to 0.047 | 1.9 to 3.0 |
+| Clipper 7 (corridor), Hyun 6 (cockpit) | 0.0074, 0.0099 | 4.6, 4.2 |
+| Clipper 6 (corridor to the cockpit) | 0.0044 | 5.4 |
+
+Darker scenes are kept darker. This fits an EV compensation that falls with EV,
+or a `maxExposure` clamp. It does not fit a dark discard: the discard needed for
+0.18 varies from 18% to 97% between frames. Fitting the curve needs scene EVs
+from renders whose lighting is right, so the hangar rig (WOR-1425) must be
+fixed first. Until then, a dark interior with `--exposure auto` comes out
+4 to 5 EV too bright. With the exposure set so that the render's frame mean
+equals the game frame's, the Clipper shot 6 interior is 0.62x and 0.83x of the
+game (median, left and right walls), against 19x and 27x with the neutral rule.
+
 `render_report.json` records `bucket0_fraction` for each shot: the share of the
 frame's weight in the darkest bucket (black included). With no dark discard, a
 black backdrop counts at full weight and raises the exposure; read that number

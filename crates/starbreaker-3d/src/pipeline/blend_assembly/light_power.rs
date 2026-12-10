@@ -8,23 +8,21 @@
 //! that keeps the render in engine scene units. Rule and measurement:
 //! `docs/engine-light-ambient-exposure-rule.md` sections 1-2. The Blender
 //! add-on reads the same factor from the lamp (`starbreaker_light_power_per_intensity`)
-//! when it switches light states.
+//! when it switches light states. Ambient lights get no lamp at all (the caller
+//! skips them, WOR-1448): they scale the engine's ambient term and add no light.
 
 use std::f32::consts::PI;
 
 /// Blender power per unit of authored intensity, or `None` where the rule does
-/// not apply: a sun, an Ambient light (its own engine rule, no inverse square;
-/// TODO: port it when a package needs it), or a Planar light without a plane size.
+/// not apply: a sun, or a Planar light without a plane size.
 pub(super) fn power_per_intensity(
     lamp_type: i16,
-    is_ambient: bool,
     bulb_radius_m: f32,
     attenuation_tweak: f32,
     plane_size_m: Option<(f32, f32)>,
 ) -> Option<f32> {
     match lamp_type {
         1 => None,
-        _ if is_ambient => None,
         4 => plane_size_m.map(|(width, height)| PI * PI * width * height),
         _ => Some(4.0 * PI * PI * bulb_radius_m * bulb_radius_m / (attenuation_tweak * attenuation_tweak)),
     }
@@ -40,16 +38,15 @@ pub(super) const FORCED_FADE_FRACTION: f32 = 0.2;
 
 /// Cycles light window of an Omni / SoftOmni / Projector lamp (rule section 2,
 /// "Cycles window"), or `None` for the lamps the rule does not cover: a sun, an
-/// area (Planar) light, an Ambient light, and a light whose power is zero or
-/// undefined because its bulb radius, tweak or light radius is not positive.
+/// area (Planar) light, and a light whose power is zero or undefined because its
+/// bulb radius, tweak or light radius is not positive.
 pub(super) fn cycles_window(
     lamp_type: i16,
-    is_ambient: bool,
     bulb_radius_m: f32,
     attenuation_tweak: f32,
     radius_m: f32,
 ) -> Option<starbreaker_blend::LightWindow> {
-    let covered = matches!(lamp_type, 0 | 2) && !is_ambient;
+    let covered = matches!(lamp_type, 0 | 2);
     (covered && bulb_radius_m > 0.0 && attenuation_tweak > 0.0 && radius_m > 0.0).then_some(
         starbreaker_blend::LightWindow {
             bulb_radius_m,

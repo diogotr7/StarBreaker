@@ -412,7 +412,11 @@ or a missing inherited objects flag remain null, preserving the raw mode.
 `affects_objects = false` means the engine does not apply the light to
 surfaces (it only drives a flare and/or fog); a renderer should leave such a
 light out of surface lighting. `affects_fog` is kept for volumetric consumers.
-Both are additive, nullable fields (WOR-1327); see
+A light with `light_type = Ambient` (`semantic_light_kind = ambient_proxy`)
+adds no light in the engine: it scales the ambient (probe) term inside its
+radius. `scene.blend` has no lamp for it, and a renderer without a per-volume
+indirect gain should leave it out too (WOR-1448).
+Both flags are additive, nullable fields (WOR-1327); see
 `docs/engine-light-ambient-exposure-rule.md` for the light rule they feed.
 Unresolved GI warns once per export. Missing importance enum metadata also
 warns once per export; ordinals remain null and source names are preserved.

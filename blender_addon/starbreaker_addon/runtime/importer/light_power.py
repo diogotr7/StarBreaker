@@ -16,13 +16,10 @@ import math
 def power_per_intensity(blender_type: str, raw: dict) -> float | None:
     """Blender power for intensity 1, or None when the engine rule does not apply.
 
-    None for a Sun, for an Ambient light (its own engine rule:
-    ``saturate(1 - (d/R)^2)^2``, no inverse square; TODO: port it when a
-    package needs it), and for an old package without the authored fields.
+    None for a Sun, for an Ambient light (no lamp: ``makes_lamp``), and for an
+    old package without the authored fields.
     """
-    semantic = str(raw.get("semantic_light_kind") or "").strip().lower()
-    light_type = str(raw.get("light_type") or "").strip().lower()
-    if blender_type == "SUN" or semantic == "ambient_proxy" or light_type == "ambient":
+    if blender_type == "SUN" or is_ambient(raw):
         return None
     if blender_type == "AREA":
         width, height = raw.get("plane_width_m"), raw.get("plane_height_m")
@@ -38,6 +35,25 @@ def power_per_intensity(blender_type: str, raw: dict) -> float | None:
 def affects_surfaces(raw: dict) -> bool:
     """False only for ``affects_objects = false`` (flare / fog light); null keeps the light."""
     return raw.get("affects_objects") is not False
+
+
+def is_ambient(raw: dict) -> bool:
+    """An engine Ambient light (``light_type`` Ambient, or the export's ``ambient_proxy`` kind)."""
+    semantic = str(raw.get("semantic_light_kind") or "").strip().lower()
+    light_type = str(raw.get("light_type") or "").strip().lower()
+    return semantic == "ambient_proxy" or light_type == "ambient"
+
+
+def makes_lamp(raw: dict) -> bool:
+    """Whether the light becomes a Blender lamp (WOR-1448).
+
+    Not for a flare / fog light (``affects_surfaces``), and not for an Ambient light:
+    the engine adds no light for it, it scales the ambient (probe) term inside its
+    radius (``ambientAcc *= lerp(1, colour, attenuation)``). A lamp would add light
+    where the game adds none; Cycles has no per-volume indirect gain to stand in.
+    Rule: ``docs/engine-light-ambient-exposure-rule.md`` section 1, "Ambient lights".
+    """
+    return affects_surfaces(raw) and not is_ambient(raw)
 
 
 #: Forced distance-fade fraction ``f`` of ``lightRadius``: full light out to

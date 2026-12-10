@@ -87,10 +87,31 @@ radius. The rectangle comes from the projector matrix; that its full size is
 
 ### Ambient lights (`lightType = Ambient`)
 
-Same file, `isAmbient` branch: no inverse-square term; the weight is
-`saturate(1 - (d/R)^2)^2` and NdotL culling is off when the colour is below 1.
-They are fill lights over a radius. Neither the hangar nor the Clipper has
-any; Aurora Mk2 does (`docs/star-citizen-lighting-research.md`).
+Same file, `isAmbient` branch, then `TiledShadingFragLib`
+(`TiledLight_LightCallback_Forward`). The weight is
+`w = saturate(1 - (d/R)^2)^2` (no bulb term, no inverse square), times
+`NdotL` only when every colour channel is above 1. The light then does **not
+add** to the diffuse accumulator. It scales the ambient (probe / GI) term and
+the specular accumulator in place:
+
+```
+ambientAcc  *= lerp(1, C, w * dirFactor)     # C = state colour * intensity
+specularAcc *= lerp(1, C, w * dirFactor)
+```
+
+So an Ambient light is a local gain on indirect light: `C > 1` brightens the
+probe light inside its radius, `C < 1` darkens it, and with no probe light under
+it, it lights nothing. Neither the hangar nor the Clipper has any. The Hyun
+cockpit has 11 (`LightGroup_bridge-*`, intensity 10 to 25, purple), and so does
+Aurora Mk2 (`docs/star-citizen-lighting-research.md`).
+
+Blender has no per-volume gain on indirect light, so an Ambient light gets **no
+lamp** (exporter `scene.blend` and add-on, WOR-1448), the same as an
+`affects_objects = false` light. Until then they were POINT lamps with the legacy
+power (`intensity_cd * 4π/683`): 1015 W in the Hyun cockpit, 78% of all light in
+Hyun shot 6 and 74 to 99% on the cockpit surfaces, with an inverse-square
+falloff the engine does not have. The gain they put on the cockpit's indirect
+light is not reproduced (section 5).
 
 ## 2. Converting to Blender (measured)
 
@@ -193,8 +214,9 @@ share units and the ratio of a screen to a lit wall is fixed by the data.
   the match is Cycles path tracing with diffuse bounces, not an HDRI or a
   world colour. The Blender world should be black inside a hangar or ship.
 - Gap: a probe with `intensity > 1` scales indirect light inside its box
-  (up to x4 in one Clipper volume). Cycles has no per-volume indirect gain;
-  not exported, flagged here.
+  (up to x4 in one Clipper volume), and an Ambient light scales it inside its
+  radius (section 1). Cycles has no per-volume indirect gain; neither is
+  rendered, flagged here.
 
 ## 6. Exposure
 
@@ -223,6 +245,7 @@ registered in `docs/game-tone-map-and-exposure.md`).
 | Item | Owner | State |
 |---|---|---|
 | `affects_objects` / `affects_fog` in the export | exporter | done (WOR-1327) |
+| Ambient lights get no lamp (they scale the ambient term, add no light) | exporter `scene.blend` + add-on `light_power.makes_lamp` | done (WOR-1448) |
 | power from `I · rb²` / `I · area`, soft size = `rb`, skip `affects_objects = false`, EEVEE cut-off = `lightRadius` | exporter `scene.blend` lamps (`blend_assembly/light_power.rs`) + add-on (`importer/light_power.py`, state switch) | done (WOR-1331) |
 | retire `LIGHT_AUTHORED_INTENSITY_SCALE`, `AMBIENT_PROXY_DIRECT_FACTOR`, `LIGHT_VISUAL_GAIN` | exporter + add-on | after the add-on uses the rule (WOR-1049) |
 | Cycles window `phys * fade * (t d / rb)^2`, `f = 0.2` stand-in | exporter lamp node tree + add-on `create_light` | done (WOR-1360 rule, WOR-1361 build) |

@@ -126,5 +126,18 @@ class AffectsSurfacesTests(unittest.TestCase):
         self.assertTrue(MODULE.affects_surfaces({}))
 
 
+class MakesLampTests(unittest.TestCase):
+    def test_ambient_light_makes_no_lamp(self):
+        # An engine Ambient light scales the ambient (probe) term; it adds no light (WOR-1448).
+        self.assertFalse(MODULE.makes_lamp({"light_type": "Ambient", "semantic_light_kind": "ambient_proxy"}))
+        self.assertFalse(MODULE.makes_lamp({"semantic_light_kind": "ambient_proxy"}))
+        self.assertFalse(MODULE.makes_lamp({"light_type": "Ambient"}))
+
+    def test_flare_light_makes_no_lamp_and_other_lights_do(self):
+        self.assertFalse(MODULE.makes_lamp({"light_type": "Omni", "affects_objects": False}))
+        self.assertTrue(MODULE.makes_lamp({"light_type": "Omni", "semantic_light_kind": "point"}))
+        self.assertTrue(MODULE.makes_lamp({}))
+
+
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()

@@ -1,6 +1,6 @@
 //! Tests for the engine light rule in `scene.blend` lamps (WOR-1331):
 //! power from `intensity x bulbRadius^2` / plane area, soft size = bulb radius,
-//! area rectangle = plane size, `affects_objects = false` lights left out.
+//! area rectangle = plane size, `affects_objects = false` and Ambient lights left out.
 
 use super::*;
 use std::f32::consts::PI;
@@ -66,11 +66,18 @@ fn area_power_is_pi_squared_intensity_plane_area_and_size_is_the_plane() {
 }
 
 #[test]
-fn ambient_light_keeps_its_legacy_power() {
-    let out = extract(vec![light(serde_json::json!({
-        "light_type": "Ambient", "semantic_light_kind": "ambient_proxy"}))]);
-    assert_eq!(out[0].power_per_intensity, None);
-    assert!((out[0].energy_watts - 750.0 * 4.0 * PI / 683.0).abs() < 1e-3);
+fn ambient_light_is_left_out() {
+    // An engine Ambient light adds no light of its own: it scales the ambient
+    // (probe) term inside its radius (`TiledLight_LightCallback_Forward`,
+    // `ambientAcc *= lerp(1, colour, attenuation)`). A Blender lamp would add light
+    // (rule section 1, "Ambient lights"; WOR-1448).
+    let out = extract(vec![
+        light(serde_json::json!({"name": "fill", "light_type": "Ambient", "semantic_light_kind": "ambient_proxy"})),
+        light(serde_json::json!({"name": "proxy_only", "semantic_light_kind": "ambient_proxy"})),
+        light(serde_json::json!({"name": "lit"})),
+    ]);
+    let names: Vec<_> = out.iter().map(|l| l.name.as_str()).collect();
+    assert_eq!(names, ["lit"]);
 }
 
 #[test]
@@ -102,7 +109,6 @@ fn omni_and_projector_get_the_cycles_window_other_lamps_do_not() {
         light(serde_json::json!({"name": "sun", "light_type": "Sun", "semantic_light_kind": "sun"})),
         light(serde_json::json!({"name": "panel", "light_type": "Planar", "semantic_light_kind": "area",
             "plane_width_m": 1.0, "plane_height_m": 1.0})),
-        light(serde_json::json!({"name": "fill", "light_type": "Ambient", "semantic_light_kind": "ambient_proxy"})),
     ]);
     let window = |name: &str| out.iter().find(|l| l.name == name).unwrap().window;
     assert_eq!(
@@ -110,7 +116,7 @@ fn omni_and_projector_get_the_cycles_window_other_lamps_do_not() {
         Some(LightWindow { bulb_radius_m: 0.2, attenuation_tweak: 0.5, radius_m: 8.0, fade_fraction: 0.2 })
     );
     assert!(window("spot").is_some());
-    assert_eq!((window("sun"), window("panel"), window("fill")), (None, None, None));
+    assert_eq!((window("sun"), window("panel")), (None, None));
 }
 
 #[test]

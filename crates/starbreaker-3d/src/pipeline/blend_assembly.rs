@@ -4925,6 +4925,16 @@ pub fn extract_lights_from_interiors(
                 );
                 continue;
             }
+            if light_type == "Ambient" || light_info.semantic_light_kind.eq_ignore_ascii_case("ambient_proxy") {
+                // The engine adds no light for it: it scales the ambient (probe)
+                // term inside its radius (rule section 1, "Ambient lights"). A
+                // lamp would add light the game does not have (WOR-1448).
+                log::debug!(
+                    "Skipping Blender lamp {:?}: Ambient light; source remains in scene metadata",
+                    light_info.name
+                );
+                continue;
+            }
             let lamp_type = lamp_type_for_light(light_type, &light_info.semantic_light_kind);
 
             // Convert quaternion rotation with basis correction for spotlights
@@ -4932,11 +4942,8 @@ pub fn extract_lights_from_interiors(
             let rotation_blend = convert_quaternion_sc_to_blender(light_info.rotation, is_spotlight);
 
             let plane_size = light_info.plane_width_m.zip(light_info.plane_height_m);
-            let is_ambient = light_type == "Ambient"
-                || light_info.semantic_light_kind.eq_ignore_ascii_case("ambient_proxy");
             let power_per_intensity = light_power::power_per_intensity(
                 lamp_type,
-                is_ambient,
                 light_info.bulb_radius_m,
                 light_info.attenuation_tweak,
                 plane_size,
@@ -5007,7 +5014,6 @@ pub fn extract_lights_from_interiors(
             let cutoff_distance = if lamp_type == 1 { 0.0 } else { radius };
             let window = light_power::cycles_window(
                 lamp_type,
-                is_ambient,
                 light_info.bulb_radius_m,
                 light_info.attenuation_tweak,
                 radius,
