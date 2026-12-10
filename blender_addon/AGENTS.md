@@ -92,6 +92,10 @@ prefer a one-liner or a compact code block over prose.
   node-tree driver needs an object using the material in the scene; read the value through
   `tree.evaluated_get(depsgraph)`.
 
+- A package `scene.blend` links its meshes by `//../../Data/...` paths. Save a copy elsewhere with
+  `save_as_mainfile(relative_remap=True)`, or the copy opens with no ship meshes (WOR-1320).
+- Pillow cannot open Blender 5.3's PNG (its `cICP` chunk); read the EXR or open the PNG in Blender.
+
 - LIVE smoke targets must match shader family and material identity as well as name.
   A HUD name substring can select an RTT UIPlane while a legacy DisplayScreen record has no faces.
 

@@ -29,6 +29,7 @@ except ImportError:  # pragma: no cover - Blender provides this at runtime.
 from ..image_encoding import color_space_for_color_image
 from ..constants import (
     MATERIAL_BUILT_HAND_PORT,
+    MATERIAL_BUILT_MISSING_DATA,
     MATERIAL_BUILT_TRANSLATED,
     PROP_MATERIAL_SOURCE,
     POM_SCALE_MAX,
@@ -2848,6 +2849,10 @@ class BuildersMixin(MaterialBuildMixin):
         for real_slot_index, slot in enumerate(getattr(obj, "material_slots", []) or []):
             mat = slot.material if slot is not None else None
             if mat is None:
+                continue
+            # SB_MissingData marks a material with no shader to build: it has no decal
+            # inputs to wire to a host, so it gets no host variant (WOR-1320).
+            if mat.get(PROP_MATERIAL_SOURCE) == MATERIAL_BUILT_MISSING_DATA:
                 continue
             if fps_weapon_pom_logic and self._material_is_decal_host_variant(mat):
                 base_material = self._decal_host_variant_base_material(mat)

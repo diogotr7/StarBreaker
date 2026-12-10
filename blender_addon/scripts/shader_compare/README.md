@@ -1,0 +1,70 @@
+# Shader compare: the light-only hangar scene
+
+Tools for comparing a ship's Blender render with in-game screenshots taken in the
+New Babbage hangar (plan: WOR-1317). The full hangar does not fit in 12 GB of VRAM,
+so the scene keeps only the hangar's lights and a floor, four walls and a ceiling
+with the hangar's own materials.
+
+Needs `docs/game-tone-map-and-exposure.md` from WOR-1319 (merge WOR-1319 first) and
+the camera solve of WOR-1321 (`scripts/shader_compare/`).
+
+Run each step in its own headless Blender (`blender -b --factory-startup`). With a
+snap Blender, set `TMPDIR` to a folder under your home.
+
+1. **Rig** (once per hangar export):
+
+   ```bash
+   blender -b --factory-startup "<root>/Packages/hangar xltop 001 newbab_LOD0_TEX0/scene.blend" \
+     --python blender_addon/scripts/shader_compare/build_hangar_rig.py -- \
+     newbab_rig.blend --probe 0,0,-60 --report newbab_rig.json
+   ```
+
+   `--probe` is one point inside the hangar, in the hangar's own space. For New
+   Babbage `0,0,-60` is mid-air above the pad (the roof is at z = 0, the floor at
+   about z = -112). The floor, walls, ceiling and texture scale come from rays cast
+   from it; the report lists what was found.
+
+2. **Ship scene** (once per ship and paint):
+
+   ```bash
+   blender -b --factory-startup "<root>/Packages/<ship>_LOD0_TEX0/scene.blend" \
+     --python blender_addon/scripts/shader_compare/build_ship_scene.py -- \
+     newbab_rig.blend <ship>_compare.blend [--yaw-deg 0] [--palette <id>]
+   ```
+
+   `--yaw-deg` turns the ship about +Z; then its lowest vertex stands on the floor
+   (z = 0). The saved `.blend` is the one space of the compare: the cameras are
+   in its world space.
+
+3. **Cameras**: run the camera solve (WOR-1321, `scripts/shader_compare/blender_solve.py`)
+   on `<ship>_compare.blend`, one screenshot at a time. It writes one camera file per
+   shot (format: `camera_spec.py`). Name each file after the shot (`1.json`, ...).
+   If you rebuild the scene, use the same `--yaw-deg`, or solve again
+   (the scene keeps it in `sc_ship_placement`).
+
+4. **Render** (each shot: linear `<name>.exr`, `<name>.png` with the game's tone
+   map, and the GPU memory):
+
+   ```bash
+   blender -b --factory-startup <ship>_compare.blend \
+     --python blender_addon/scripts/shader_compare/render_shots.py -- \
+     renders/ --camera 1.json [--camera 2.json ...] [--samples 256] [--device cpu] [--exposure 1.0] [--toe 0.0]
+   ```
+
+   The PNG is the game's SDR output of the EXR (`game_tonemap.py`, from
+   `docs/game-tone-map-and-exposure.md`): `ToSRGB(HuePreservingShoulder(c * exposure))`.
+   The game's exposure and toe are engine constants, not in its data: solve the
+   exposure per shot from a grey patch below the shoulder (shot 8 wall).
+
+   `render_report.json` has `gpu_idle_mib` (other programs, before the render)
+   and `gpu_peak_mib` for each shot. The scene's own use is the peak minus the
+   first shot's idle value.
+
+## Known limits
+
+- Only light objects light the scene. Glowing surfaces of the hangar (light
+  panels) are not in the rig, and there is no bounce light from hangar geometry
+  other than the six planes.
+- Bloom (on in the game) is not applied.
+- The ship stands on its lowest vertex: the landing gear as exported. A collection
+  instance (an Empty) under the ship root is not counted.

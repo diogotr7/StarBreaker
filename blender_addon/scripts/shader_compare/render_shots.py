@@ -1,0 +1,197 @@
+"""Run in Blender: render each shot camera of a ship scene, and measure GPU memory (WOR-1320).
+
+    blender -b --factory-startup <scene.blend from build_ship_scene.py> \
+        --python blender_addon/scripts/shader_compare/render_shots.py -- \
+        <out dir> --camera <name>.json [--camera ...] [--samples 256] [--device gpu|cpu] \
+        [--no-denoise] [--exposure 1.0] [--toe 0.0] [--resolution WxH]
+
+Each ``--camera`` is a camera file of the camera solve (``camera_spec.py``), solved on
+this same .blend, so it is in this scene's world space. For each one: ``<name>.exr`` (linear scene light, for the compare
+tool), ``<name>.png`` (the game's SDR display map of the EXR, ``game_tonemap.py``, with
+the linear ``--exposure`` and ``--toe``), then ``render_report.json`` with the time and
+memory of each shot.
+
+Memory: ``nvidia-smi`` samples the GPU's used memory every 100 ms during the render
+(``gpu_peak_mib``) and once before it (``gpu_idle_mib``). The first shot's idle value
+is the memory of other programs; the scene's own use is the peak minus that. The
+budget is the 12 GB of the owner's RTX 3080 Ti.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import bpy
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from camera_spec import ShotCamera, load_camera  # noqa: E402
+from game_tonemap import display_map  # noqa: E402
+
+CAMERA_PREFIX = "SC shot "
+SMI_QUERY = ["--query-gpu=memory.used", "--format=csv,noheader,nounits"]
+
+
+def parse_args() -> dict:
+    argv = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else []
+    if not argv:
+        raise SystemExit(__doc__)
+    opts = {"out": Path(argv[0]), "camera": [], "samples": "256", "device": "gpu", "denoise": True,
+            "exposure": "1.0", "toe": "0.0", "resolution": None}
+    rest = iter(argv[1:])
+    for flag in rest:
+        if flag == "--no-denoise":
+            opts["denoise"] = False
+        elif flag == "--camera":
+            opts["camera"].append(Path(next(rest)))
+        elif flag.startswith("--") and flag[2:] in opts:
+            opts[flag[2:]] = next(rest)
+        else:
+            raise SystemExit(f"unknown argument {flag}")
+    if not opts["camera"]:
+        raise SystemExit("give at least one --camera <camera.json>")
+    return opts
+
+
+def make_camera(scene: bpy.types.Scene, shot: ShotCamera) -> bpy.types.Object:
+    """A Blender camera for a solved shot (the solve's ``blender_scene.use_camera``)."""
+    data = bpy.data.cameras.new(CAMERA_PREFIX + shot.name)
+    data.sensor_fit, data.lens_unit = "HORIZONTAL", "FOV"
+    data.angle = math.radians(shot.fov_deg)
+    data.shift_x = data.shift_y = 0.0
+    data.clip_start, data.clip_end = 0.05, 100000.0
+    obj = bpy.data.objects.new(CAMERA_PREFIX + shot.name, data)
+    obj.location, obj.rotation_mode, obj.rotation_euler = shot.location, "XYZ", shot.rotation_euler
+    scene.collection.objects.link(obj)
+    return obj
+
+
+def enable_gpu() -> str:
+    prefs = bpy.context.preferences.addons["cycles"].preferences
+    for kind in ("OPTIX", "CUDA"):
+        try:
+            prefs.compute_device_type = kind
+        except TypeError:
+            continue
+        prefs.get_devices()
+        if any(d.type == kind for d in prefs.devices):
+            for d in prefs.devices:
+                d.use = d.type == kind
+            return kind
+    return "CPU"
+
+
+class GpuMemory:
+    """``nvidia-smi`` in a child process: the render holds Python, a thread would not run."""
+
+    def __init__(self, log: Path) -> None:
+        self.log, self.proc = log, None
+        self.smi = shutil.which("nvidia-smi")
+
+    def idle(self) -> int | None:
+        if self.smi is None:
+            return None
+        out = subprocess.run([self.smi, *SMI_QUERY], capture_output=True, text=True, check=False).stdout
+        return max((int(v) for v in out.split()), default=None)
+
+    def __enter__(self) -> "GpuMemory":
+        if self.smi is not None:
+            self.handle = self.log.open("w")
+            self.proc = subprocess.Popen([self.smi, *SMI_QUERY, "-lms", "100"], stdout=self.handle)
+        return self
+
+    def __exit__(self, *exc) -> None:
+        if self.proc is not None:
+            self.proc.terminate()
+            self.proc.wait()
+            self.handle.close()
+
+    def peak(self) -> int | None:
+        if self.proc is None:
+            return None
+        values = [int(v) for v in self.log.read_text().split() if v.isdigit()]
+        return max(values, default=None)
+
+
+def setup(scene: bpy.types.Scene, opts: dict) -> str:
+    device = enable_gpu() if opts["device"] == "gpu" else "CPU"
+    scene.render.engine = "CYCLES"
+    scene.cycles.device = "GPU" if device != "CPU" else "CPU"
+    scene.cycles.samples = int(opts["samples"])
+    scene.cycles.use_denoising = opts["denoise"]
+    scene.render.use_persistent_data = True
+    scene.view_settings.view_transform = "Standard"  # the EXR stays linear; the PNG is mapped below
+    scene.view_settings.look = "None"
+    scene.view_settings.exposure = 0.0
+    return device
+
+
+def write_game_png(exr: Path, png: Path, exposure: float, toe: float) -> None:
+    """The game's SDR output of a linear EXR, saved as an 8-bit PNG (no Blender view transform)."""
+    src = bpy.data.images.load(str(exr))
+    width, height = src.size
+    rgba = np.empty(width * height * 4, dtype=np.float32)
+    src.pixels.foreach_get(rgba)
+    rgba = rgba.reshape(-1, 4)
+    rgba[:, :3] = display_map(rgba[:, :3], exposure, toe)
+    rgba[:, 3] = 1.0
+    dst = bpy.data.images.new(png.stem + "_game", width, height, float_buffer=False)
+    dst.colorspace_settings.name = "Non-Color"  # values are display-encoded already
+    dst.pixels.foreach_set(rgba.ravel())
+    dst.filepath_raw, dst.file_format = str(png), "PNG"
+    dst.save()
+    bpy.data.images.remove(dst)
+    bpy.data.images.remove(src)
+
+
+def render_shot(scene: bpy.types.Scene, shot: ShotCamera, out: Path, opts: dict) -> dict:
+    cam = make_camera(scene, shot)
+    name, width, height = shot.name, shot.width, shot.height
+    if opts["resolution"]:
+        width, height = (int(v) for v in opts["resolution"].lower().split("x"))
+    scene.camera = cam
+    scene.render.resolution_x, scene.render.resolution_y = width, height
+    scene.render.resolution_percentage = 100
+    scene.render.pixel_aspect_x = scene.render.pixel_aspect_y = 1.0
+    gpu = GpuMemory(out / f"{name}.gpu_mib.log")
+    idle = gpu.idle()
+    start = time.perf_counter()
+    with gpu:
+        bpy.ops.render.render()
+    seconds = time.perf_counter() - start
+    settings = scene.render.image_settings
+    settings.file_format, settings.color_mode, settings.color_depth = "OPEN_EXR", "RGBA", "32"
+    bpy.data.images["Render Result"].save_render(str(out / f"{name}.exr"), scene=scene)
+    write_game_png(out / f"{name}.exr", out / f"{name}.png", float(opts["exposure"]), float(opts["toe"]))
+    return {"shot": name, "resolution": [width, height], "render_s": round(seconds, 2),
+            "gpu_idle_mib": idle, "gpu_peak_mib": gpu.peak(),
+            "png": f"{name}.png", "exr": f"{name}.exr"}
+
+
+def main() -> None:
+    opts = parse_args()
+    scene = bpy.context.scene
+    out = opts["out"].resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    device = setup(scene, opts)
+    cameras = [load_camera(path) for path in opts["camera"]]
+    names = [c.name for c in cameras]
+    if len(set(names)) != len(names):
+        raise SystemExit(f"camera file names repeat: {names}")
+    shots = [render_shot(scene, cam, out, opts) for cam in cameras]
+    report = {"scene": bpy.data.filepath, "device": device, "samples": scene.cycles.samples,
+              "tonemap": "game_tonemap.display_map", "exposure": float(opts["exposure"]),
+              "toe": float(opts["toe"]),
+              "shots": shots}
+    (out / "render_report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+    print("SC_RENDER_REPORT " + json.dumps(report))
+
+
+if __name__ == "__main__":
+    main()

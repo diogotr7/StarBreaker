@@ -25,6 +25,7 @@ fake_nodes._SPECS.setdefault(
 
 from starbreaker_addon.runtime.constants import (  # noqa: E402
     MATERIAL_BUILT_HAND_PORT,
+    MATERIAL_BUILT_MISSING_DATA,
     MATERIAL_BUILT_TRANSLATED,
     PROP_HAS_POM,
     PROP_MATERIAL_SOURCE,
@@ -45,6 +46,15 @@ CONTROL_JSON = json.dumps(
         },
         "texture_slots": [{"slot": "TexSlot1", "role": "base_color"}, {"slot": "TexSlot4", "role": "height"}],
     }
+)
+CONTROL_WITH_SOURCE_JSON = json.dumps(
+    dict(
+        json.loads(CONTROL_JSON),
+        texture_slots=[
+            {"slot": "TexSlot1", "role": "base_color", "export_path": "Data/synthetic/decal_source.png"},
+            {"slot": "TexSlot4", "role": "height"},
+        ],
+    )
 )
 VISIBLE_JSON = json.dumps(
     {
@@ -259,6 +269,22 @@ class ReliefPomTintTests(base.TranslatedCase):
         self.assertFalse(tint.inputs[2].links)
         self.assertIs(tint.inputs[1].links[0].from_socket, old_source)
         self.assertEqual([l.from_socket for l in self.surface(variant).inputs["Albedo"].links], [tint.outputs[0]])
+
+    def test_a_missing_data_decal_keeps_its_material_on_every_object(self) -> None:
+        # WOR-1320: an export with no graph for a relief-only POM decal gives it
+        # SB_MissingData. The host pass treated it as a hand port, found the hand-port
+        # inputs unlinked on its own clone and removed that clone (still in use) for each
+        # next object: a freed material in the slot cache (ReferenceError in a refresh).
+        importer, material = self.relief_material()
+        material[PROP_MATERIAL_SOURCE] = MATERIAL_BUILT_MISSING_DATA
+        material[PROP_SUBMATERIAL_JSON] = CONTROL_WITH_SOURCE_JSON
+        removed = []
+        base.bpy.data.materials.remove = lambda m, do_unlink=True: removed.append(m)
+        objects = [types.SimpleNamespace(material_slots=[types.SimpleNamespace(material=material)]) for _ in range(2)]
+        for obj in objects:
+            importer._rebind_mesh_decal_for_host(obj, self.palette, host_channel="secondary")
+        self.assertEqual(removed, [])
+        self.assertEqual([obj.material_slots[0].material for obj in objects], [material, material])
 
     def test_a_translated_decal_that_is_not_relief_only_gets_no_tint(self) -> None:
         importer, material = self.relief_material(payload=VISIBLE_JSON)
