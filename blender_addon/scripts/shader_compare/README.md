@@ -22,7 +22,9 @@ snap Blender, set `TMPDIR` to a folder under your home.
    `--probe` is one point inside the hangar, in the hangar's own space. For New
    Babbage `0,0,-60` is mid-air above the pad (the roof is at z = 0, the floor at
    about z = -112). The floor, walls, ceiling and texture scale come from rays cast
-   from it; the report lists what was found.
+   from it; the report lists what was found. Each wall is 16 horizontal bands, one ray
+   each, so it keeps its setbacks and overhangs (with step faces between bands). A ray
+   that hits a decal is cast again past it (WOR-1355).
 
 2. **Ship scene** (once per ship and paint):
 

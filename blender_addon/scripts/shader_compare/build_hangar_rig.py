@@ -7,15 +7,21 @@
 The full hangar does not fit in 12 GB of VRAM. The rig keeps only:
 
 - every light of the hangar export (position, colour, energy as the export wrote them);
-- a flat floor, four flat walls and a flat ceiling, each with the hangar's own material
+- a flat floor, four walls and a flat ceiling, each with the hangar's own material
   at that place.
 
 ``--probe`` is one point inside the hangar, in hangar space (the package root's
 frame). Everything else comes from rays cast from it: the floor (the most common
-surface under a grid of downward rays), the four walls (rays along +-X and +-Y),
-the ceiling (a ray up; each one must hit), and the texture scale of each surface (UV area per
-world area of the face the ray hit). The rig is moved so the floor point under the
-probe is the origin: the ship stands there.
+surface under a grid of downward rays), the ceiling (a ray up; it must hit), the
+four walls, and the texture scale of each surface (UV area per world area of the
+face the ray hit). The rig is moved so the floor point under the probe is the
+origin: the ship stands there.
+
+A wall is not flat: it steps out and hangs over (WOR-1355: the New Babbage wall leans
+over a dark band near the floor). Each wall is ``BANDS`` horizontal bands, floor to
+ceiling, each at the depth of a ray cast along +-X or +-Y at the band's middle height,
+with that ray's material. Where two bands have different depths a step face joins
+them: an overhang's underside looks down, a ledge's top looks up.
 
 The rig is written with ``bpy.data.libraries.write``: one collection
 (``ShaderCompare Hangar``) and what it uses. ``build_ship_scene.py`` appends it.
@@ -35,6 +41,10 @@ from mathutils import Matrix, Vector
 ADDON_PARENT = Path(__file__).resolve().parents[2]
 RIG_COLLECTION = "ShaderCompare Hangar"
 GRID = 9  # downward rays per side over the floor between the walls
+BANDS = 16  # horizontal wall bands, floor to ceiling (about 7 m each in New Babbage)
+STEP_MIN_M = 0.01  # two bands closer than this are one flat face (float noise of the ray hits)
+OVERLAY_TEMPLATE = "decal_stencil"  # the add-on's template of a thin overlay (templates.py): not a wall
+WALLS = (("+X", "x", 1), ("-X", "x", -1), ("+Y", "y", 1), ("-Y", "y", -1))
 
 
 def parse_args() -> dict:
@@ -136,9 +146,98 @@ def find_surfaces(probe: Vector) -> dict:
             "floor_votes": dict(by_material.most_common(5))}
 
 
+def band_heights(top: float, count: int) -> list[tuple[float, float]]:
+    """``count`` equal bands from the floor (0) to ``top``."""
+    return [(top * i / count, top * (i + 1) / count) for i in range(count)]
+
+
+def _point(axis: str, depth: float, t: float, z: float) -> tuple[float, float, float]:
+    return (depth, t, z) if axis == "x" else (t, depth, z)
+
+
+def _facing(corners: list[tuple], normal: tuple) -> list[tuple]:
+    """The quad wound counter-clockwise seen from ``normal``'s side."""
+    a, b, c = corners[0], corners[1], corners[2]
+    u = [b[i] - a[i] for i in range(3)]
+    v = [c[i] - a[i] for i in range(3)]
+    n = (u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0])
+    return corners if sum(n[i] * normal[i] for i in range(3)) > 0 else corners[::-1]
+
+
+def wall_quads(axis: str, side: int, span: tuple[float, float],
+               bands: list[tuple[float, float, float]]) -> list[tuple[str, int, list[tuple]]]:
+    """The quads of one wall: ``("band", i, corners)`` for each band ``(z0, z1, depth)``
+    and ``("step", i, corners)`` between two bands at different depths, where ``i`` is the
+    band whose material the face takes (the nearer of the two: the hanging band of an
+    overhang, the lower band of a ledge). ``axis``/``side``: the wall is on the
+    ``side`` end of ``axis``; ``span``: its extent along the other horizontal axis.
+    Every face looks into the hangar."""
+    t0, t1 = span
+    inward = _point(axis, -side, 0.0, 0.0)
+    out = []
+    for i, (z0, z1, depth) in enumerate(bands):
+        quad = [_point(axis, depth, t0, z0), _point(axis, depth, t1, z0),
+                _point(axis, depth, t1, z1), _point(axis, depth, t0, z1)]
+        out.append(("band", i, _facing(quad, inward)))
+    for i in range(len(bands) - 1):
+        _z0, z, lower = bands[i]
+        upper = bands[i + 1][2]
+        if abs(lower - upper) < STEP_MIN_M:
+            continue
+        overhang = side * (lower - upper) > 0  # the lower band is further out
+        quad = [_point(axis, lower, t0, z), _point(axis, lower, t1, z),
+                _point(axis, upper, t1, z), _point(axis, upper, t0, z)]
+        out.append(("step", i + 1 if overhang else i, _facing(quad, (0.0, 0.0, -1.0 if overhang else 1.0))))
+    return out
+
+
 def _material_name(hit: Hit) -> str:
     slot = hit.obj.material_slots[hit.slot] if hit.slot < len(hit.obj.material_slots) else None
     return slot.material.name if slot is not None and slot.material is not None else ""
+
+
+def wall_profiles(probe: Vector, floor_z: float, top: float) -> dict[str, list[tuple[Hit, tuple[float, float]]]]:
+    """For each wall, one ray per band from the probe's vertical line at the band's middle
+    height: ``[(hit, (z0, z1)), ...]`` from the floor up, heights in rig space."""
+    scene, depsgraph = bpy.context.scene, bpy.context.evaluated_depsgraph_get()
+    out = {}
+    for name, axis, side in WALLS:
+        direction = Vector(_point(axis, side, 0.0, 0.0))
+        bands = []
+        for z0, z1 in band_heights(top, BANDS):
+            origin = Vector((probe.x, probe.y, floor_z + (z0 + z1) / 2))
+            hit = cast(scene, depsgraph, origin, direction)
+            if hit is None:
+                raise SystemExit(f"no wall along {name} at {(z0 + z1) / 2:.1f} m above the floor: "
+                                 "move the probe inside the hangar")
+            bands.append((hit, (z0, z1)))
+        out[name] = bands
+    return out
+
+
+def skip_overlays(package_ops, root, profiles: dict) -> None:
+    """A band ray that hit a decal (a thin overlay on the wall) is cast again past it.
+
+    The material template is known only after the refresh, so refresh, recast the bands
+    that hit an overlay, and repeat until none does."""
+    from starbreaker_addon.runtime.constants import PROP_TEMPLATE_KEY
+
+    scene, depsgraph = bpy.context.scene, bpy.context.evaluated_depsgraph_get()
+    while True:
+        materials = build_materials(package_ops, root, [hit for bands in profiles.values() for hit, _ in bands])
+        recast = 0
+        for name, axis, side in WALLS:
+            direction = Vector(_point(axis, side, 0.0, 0.0))
+            for i, (hit, heights) in enumerate(profiles[name]):
+                if materials[hit.key].get(PROP_TEMPLATE_KEY) != OVERLAY_TEMPLATE:
+                    continue
+                behind = cast(scene, depsgraph, hit.location + direction * 1e-3, direction)
+                if behind is None:
+                    raise SystemExit(f"wall {name}: nothing behind the decal {hit.obj.name}")
+                profiles[name][i] = (behind, heights)
+                recast += 1
+        if not recast:
+            return
 
 
 def build_materials(package_ops, root, hits: list[Hit]) -> dict[tuple[str, int], bpy.types.Material]:
@@ -199,33 +298,42 @@ def build_rig(opts: dict) -> dict:
     to_hangar = root.matrix_world.copy()
     probe = to_hangar @ opts["probe"]
     found = find_surfaces(probe)
-    walls, floor_z = found["walls"], found["floor_z"]
-    ceiling_z = found["ceiling"].location.z
-    surfaces = {"floor": found["floor"], **{f"wall {k}": h for k, h in walls.items()}, "ceiling": found["ceiling"]}
-    materials = build_materials(package_ops, root, list(surfaces.values()))
-
+    floor_z = found["floor_z"]
+    top = found["ceiling"].location.z - floor_z
     # The origin of the rig: the floor point under the probe.
     shift = Matrix.Translation(-Vector((probe.x, probe.y, floor_z)))
-    x0, x1 = walls["-X"].location.x - probe.x, walls["+X"].location.x - probe.x
-    y0, y1 = walls["-Y"].location.y - probe.y, walls["+Y"].location.y - probe.y
-    top = ceiling_z - floor_z
+    profiles = wall_profiles(probe, floor_z, top)
+    skip_overlays(package_ops, root, profiles)
+    # Each wall spans the deepest band of the two walls beside it, so the corners overlap.
+    deepest = {}
+    for name, axis, side in WALLS:
+        coords = [hit.location[0 if axis == "x" else 1] for hit, _ in profiles[name]]
+        deepest[name] = max(coords) if side > 0 else min(coords)
+    x0, x1 = deepest["-X"] - probe.x, deepest["+X"] - probe.x
+    y0, y1 = deepest["-Y"] - probe.y, deepest["+Y"] - probe.y
+
+    shapes = {
+        "floor": (found["floor"], [Vector((x0, y0, 0)), Vector((x1, y0, 0)), Vector((x1, y1, 0)), Vector((x0, y1, 0))]),
+        "ceiling": (found["ceiling"], [Vector((x0, y0, top)), Vector((x0, y1, top)),
+                                       Vector((x1, y1, top)), Vector((x1, y0, top))]),
+    }
+    for name, axis, side in WALLS:
+        bands = profiles[name]
+        centre = probe.x if axis == "x" else probe.y
+        span = (y0, y1) if axis == "x" else (x0, x1)
+        rows = [(z0, z1, hit.location[0 if axis == "x" else 1] - centre) for hit, (z0, z1) in bands]
+        for n, (kind, index, quad) in enumerate(wall_quads(axis, side, span, rows)):
+            shapes[f"wall {name} {n:02d} {kind}"] = (bands[index][0], [Vector(c) for c in quad])
+
+    materials = build_materials(package_ops, root, [hit for hit, _ in shapes.values()])
     rig = bpy.data.collections.new(RIG_COLLECTION)
     bpy.context.scene.collection.children.link(rig)
-    corners = {
-        "floor": [Vector((x0, y0, 0)), Vector((x1, y0, 0)), Vector((x1, y1, 0)), Vector((x0, y1, 0))],
-        "ceiling": [Vector((x0, y0, top)), Vector((x0, y1, top)), Vector((x1, y1, top)), Vector((x1, y0, top))],
-        # Walls face into the hangar.
-        "wall +X": [Vector((x1, y1, 0)), Vector((x1, y0, 0)), Vector((x1, y0, top)), Vector((x1, y1, top))],
-        "wall -X": [Vector((x0, y0, 0)), Vector((x0, y1, 0)), Vector((x0, y1, top)), Vector((x0, y0, top))],
-        "wall +Y": [Vector((x0, y1, 0)), Vector((x1, y1, 0)), Vector((x1, y1, top)), Vector((x0, y1, top))],
-        "wall -Y": [Vector((x1, y0, 0)), Vector((x0, y0, 0)), Vector((x0, y0, top)), Vector((x1, y0, top))],
-    }
     report = {"probe_hangar_space": list(opts["probe"]), "floor_z": floor_z, "ceiling_height_m": top,
-              "floor_votes": found["floor_votes"], "surfaces": {}}
-    for name, hit in surfaces.items():
+              "floor_votes": found["floor_votes"], "wall_bands": BANDS, "surfaces": {}}
+    for name, (hit, corners) in shapes.items():
         scale = uv_per_metre(hit)
         colours = face_colours(hit)
-        plane(f"SC {name}", corners[name], materials[hit.key], scale, colours, rig)
+        plane(f"SC {name}", corners, materials[hit.key], scale, colours, rig)
         report["surfaces"][name] = {
             "source_object": hit.obj.name, "material": materials[hit.key].name,
             "material_source": materials[hit.key].get("starbreaker_material_source"),
