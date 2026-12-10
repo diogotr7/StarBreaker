@@ -1091,43 +1091,16 @@ pub fn write_decomposed_export_blend(
     let streamed_paths = base_export.streamed_paths.clone();
     phase_start = Instant::now();
 
-    // Extract updated projector_texture paths from the generated scene.json
-    // This ensures scene.blend uses the PNG paths that decomposed export created
-    let mut light_projector_texture_map: HashMap<String, String> = HashMap::new();
-    if let Some(scene_json_file) = base_export.files.iter().find(|f| f.relative_path.ends_with("scene.json")) {
-        if let Ok(scene_data) = serde_json::from_slice::<serde_json::Value>(&scene_json_file.bytes) {
-            if let Some(interiors) = scene_data.get("interiors").and_then(|v| v.as_array()) {
-                for interior in interiors {
-                    if let Some(lights) = interior.get("lights").and_then(|v| v.as_array()) {
-                        for light in lights {
-                            if let (Some(name), Some(texture)) = (
-                                light.get("name").and_then(|v| v.as_str()),
-                                light.get("projector_texture").and_then(|v| v.as_str()),
-                            ) {
-                                if !texture.is_empty() {
-                                    // Store the normalized PNG path
-                                    light_projector_texture_map.insert(name.to_string(), texture.to_string());
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            // Also check root-level lights for exterior lights
-            if let Some(lights) = scene_data.get("lights").and_then(|v| v.as_array()) {
-                for light in lights {
-                    if let (Some(name), Some(texture)) = (
-                        light.get("name").and_then(|v| v.as_str()),
-                        light.get("projector_texture").and_then(|v| v.as_str()),
-                    ) {
-                        if !texture.is_empty() {
-                            light_projector_texture_map.insert(name.to_string(), texture.to_string());
-                        }
-                    }
-                }
-            }
-        }
-    }
+    // Extract the exported projector_texture paths (EXR/PNG under the export
+    // root) from the generated scene.json, so scene.blend points at the files
+    // the decomposed export actually wrote.
+    let light_projector_texture_map = base_export
+        .files
+        .iter()
+        .find(|f| f.relative_path.ends_with("scene.json"))
+        .and_then(|f| serde_json::from_slice::<serde_json::Value>(&f.bytes).ok())
+        .map(|scene| exported_projector_texture_paths(&scene))
+        .unwrap_or_default();
     log::info!("[blend-debug] Extracted {} light projector texture paths", light_projector_texture_map.len());
 
     // Phase 4: Collect vertex groups for all meshes BEFORE creating .blend files
@@ -4314,15 +4287,20 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
     for (lamp_ptr, _, _, _, idx) in &light_instances {
         let light = &lights[*idx];
         
-        // Check if there's an updated PNG path in the map, otherwise use original gobo_path
+        // Only the exported gobo (EXR/PNG under the export root) can resolve
+        // from scene.blend; the raw P4k source `light.gobo_path` never does.
         let source_light_name = light_source_names
             .get(&light.name)
             .map(String::as_str)
             .unwrap_or(light.name.as_str());
         let effective_gobo_path = light_projector_texture_map.get(&light.name)
             .or_else(|| light_projector_texture_map.get(source_light_name))
-            .map(|s| s.as_str())
-            .or(light.gobo_path.as_deref());
+            .map(|s| s.as_str());
+        if light.lamp_type == 2 && effective_gobo_path.is_none() {
+            if let Some(source) = &light.gobo_path {
+                log::warn!("spot light '{}' has gobo '{}' but no exported texture in scene.json", light.name, source);
+            }
+        }
         
         // ONLY create gobo nodes for SPOT lights (lamp_type == 2).
         // Point lights (Omni, SoftOmni) should NEVER have projector textures.
@@ -4583,7 +4561,27 @@ fn linked_collection_object_data(entries: &[(u64, u64)]) -> Vec<(u64, Vec<u8>)> 
 
 #[cfg(test)]
 mod tests_package_paths {
-    use super::{gobo_image_blend_filepath, scene_library_blend_path};
+    use super::{exported_projector_texture_paths, gobo_image_blend_filepath, scene_library_blend_path};
+
+    /// Entity-owned lights live in `root_entity.lights` / `children[].lights`;
+    /// their gobo must resolve to the exported EXR, not the P4k source.
+    #[test]
+    fn projector_paths_cover_every_scene_light_list() {
+        let scene = serde_json::json!({
+            "interiors": [{"lights": [{"name": "i", "projector_texture": "Data/Textures/lights/i.exr"}]}],
+            "lights": [{"name": "t", "projector_texture": "Data/Textures/lights/t.exr"}],
+            "root_entity": {"lights": [{"name": "r", "projector_texture": "Data/Textures/lights/r.exr"}]},
+            "children": [{"lights": [
+                {"name": "c", "projector_texture": "Data/Textures/lights/c.exr"},
+                {"name": "none", "projector_texture": null}
+            ]}]
+        });
+        let map = exported_projector_texture_paths(&scene);
+        for name in ["i", "t", "r", "c"] {
+            assert_eq!(map.get(name).map(String::as_str), Some(format!("Data/Textures/lights/{name}.exr").as_str()));
+        }
+        assert_eq!(map.len(), 4);
+    }
 
     #[test]
     fn scene_library_path_for_top_level_package() {
@@ -4746,6 +4744,33 @@ fn light_energy_to_blender(
             }
         }
     }
+}
+
+/// Light name -> exported projector (gobo) texture path, read from every light
+/// list scene.json carries: `interiors[].lights`, top-level `lights`,
+/// `root_entity.lights` and `children[].lights` (entity-owned lights, see
+/// `decomposed.rs`). Missing a list sends its spot lights to the raw P4k
+/// `.dds`/`.tif` source, which the export never writes (magenta in Cycles).
+fn exported_projector_texture_paths(scene: &serde_json::Value) -> HashMap<String, String> {
+    let interiors = scene.get("interiors").and_then(|v| v.as_array()).into_iter().flatten();
+    let children = scene.get("children").and_then(|v| v.as_array()).into_iter().flatten();
+    let light_lists = interiors
+        .chain(children)
+        .chain(scene.get("root_entity"))
+        .chain(std::iter::once(scene))
+        .filter_map(|owner| owner.get("lights").and_then(|v| v.as_array()));
+    let mut map = HashMap::new();
+    for light in light_lists.flatten() {
+        if let (Some(name), Some(texture)) = (
+            light.get("name").and_then(|v| v.as_str()),
+            light.get("projector_texture").and_then(|v| v.as_str()),
+        ) {
+            if !texture.is_empty() {
+                map.insert(name.to_string(), texture.to_string());
+            }
+        }
+    }
+    map
 }
 
 fn gobo_image_blend_filepath(package_name: &str, gobo_path: &str) -> String {

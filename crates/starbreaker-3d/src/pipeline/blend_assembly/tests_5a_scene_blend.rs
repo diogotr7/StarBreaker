@@ -222,17 +222,23 @@ fn mesh_to_blend_exports_secondary_uv_map() {
 fn scene_blend_reuses_gobo_image_datablocks_by_path() {
     let mut first = test_light("LightA");
     first.lamp_type = 2;
-    first.gobo_path = Some("Data/Textures/lights/shared_gobo_TEX0.png".to_string());
+    first.gobo_path = Some("Data/Textures/lights/shared_gobo.dds".to_string());
     let mut second = test_light("LightB");
     second.lamp_type = 2;
-    second.gobo_path = Some("Data/Textures/lights/shared_gobo_TEX0.png".to_string());
+    second.gobo_path = Some("Data/Textures/lights/shared_gobo.dds".to_string());
+    // Exported paths come from scene.json; the raw P4k gobo_path is never used.
+    let exported = "Data/Textures/lights/shared_gobo_TEX0.png".to_string();
+    let projector_paths = HashMap::from([
+        ("LightA".to_string(), exported.clone()),
+        ("LightB".to_string(), exported),
+    ]);
 
     let bytes = create_scene_blend_package_with_instances(
         "DRAK Test_LOD0_TEX0",
         "DRAK Test",
         &[],
         &[first, second],
-        &HashMap::new(),
+        &projector_paths,
     )
     .unwrap();
     let blocks = parse_blend_blocks(&bytes);
