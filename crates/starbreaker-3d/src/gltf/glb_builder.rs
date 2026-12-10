@@ -2179,6 +2179,7 @@ fn hash_mesh_for_reuse(mesh: &Mesh, include_tangents: bool) -> u64 {
         // Parity guard: no `..` — every SubMesh field that reaches the glTF
         // must be part of the reuse key.
         let SubMesh {
+            zone,
             material_name,
             material_id,
             source_material_id,
@@ -2196,6 +2197,7 @@ fn hash_mesh_for_reuse(mesh: &Mesh, include_tangents: bool) -> u64 {
         first_vertex.hash(&mut hasher);
         num_vertices.hash(&mut hasher);
         node_parent_index.hash(&mut hasher);
+        zone.hash(&mut hasher);
     }
 
     hasher.finish()
@@ -2643,7 +2645,7 @@ fn build_materials(
             // Seed through the highest referenced sidecar slot, including gaps.
             // These synthetic descriptors allocate materials, never geometry.
             let slot_count = submeshes.iter().map(|s| s.material_id as usize + 1).max().unwrap_or(0);
-            let slots: Vec<_> = materials.materials.iter().take(slot_count).enumerate().map(|(i, material)| SubMesh {
+            let slots: Vec<_> = materials.materials.iter().take(slot_count).enumerate().map(|(i, material)| SubMesh { zone: None,
                 material_id: i as u32,
                 source_material_id: Some(i as u32),
                 material_name: Some(material.name.clone()),

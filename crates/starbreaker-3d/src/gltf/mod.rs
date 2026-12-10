@@ -368,7 +368,7 @@ mod tests {
             normals: None,
             tangents: None,
             colors: None,
-            submeshes: vec![SubMesh {
+            submeshes: vec![SubMesh { zone: None,
                 material_name: Some("test".into()),
                 material_id: 0,
                 source_material_id: None,
@@ -2523,7 +2523,7 @@ mod tests {
             skin: None,
             morph_targets: Vec::new(),
             submeshes: vec![
-                SubMesh {
+                SubMesh { zone: None,
                     material_name: Some("mat_a".into()),
                     material_id: 0,
                     source_material_id: None,
@@ -2533,7 +2533,7 @@ mod tests {
                     num_vertices: 3,
                     node_parent_index: 0, // belongs to root node
                 },
-                SubMesh {
+                SubMesh { zone: None,
                     material_name: Some("mat_b".into()),
                     material_id: 0,
                     source_material_id: None,
@@ -2651,7 +2651,7 @@ mod tests {
             scaling_max: [1.0; 3],
             skin: None,
             morph_targets: Vec::new(),
-            submeshes: vec![SubMesh {
+            submeshes: vec![SubMesh { zone: None,
                 material_name: None,
                 material_id: 0,
                 source_material_id: None,

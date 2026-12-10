@@ -124,7 +124,7 @@ fn materials(shader: &str, flags: &str) -> Option<crate::mtl::MtlFile> {
 }
 
 fn submesh() -> SubMesh {
-    SubMesh {
+    SubMesh { zone: None,
         material_name: None,
         material_id: 0,
         source_material_id: None,

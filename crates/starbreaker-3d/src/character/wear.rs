@@ -3,8 +3,10 @@
 //! its `AttachDef.Type` and subtype, and the tags the port requires),
 //! searched over the body's ports and those of the items already worn
 //! (`Char_Armor_Arms` → an undersuit's `Armor_Arms`, `Char_Clothing_Torso_0`
-//! → the body's `Clothing_Torso_0`). Only ports that skin their item to the
-//! character are worn on; hands and pockets accept armour too, to carry it.
+//! → the body's `Clothing_Torso_0`). Items are worn on ports that skin their
+//! item to the character and on bone ports flagged `body_attach` (a rigid
+//! item: the core's backpack port); hands and pockets accept armour too, to
+//! carry it, and are not worn on.
 //! The result is the [`LoadoutEntry`] tree
 //! a loadout XML would give ([`super::loadout`]), so `HiddenParts` and the
 //! clothing layers apply to picked items too.
@@ -31,6 +33,8 @@ pub struct PortDef {
     pub name: String,
     pub types: Vec<PortType>,
     pub required_tags: Vec<String>,
+    /// A bone port: it takes rigid items only; a skin port, skinned ones.
+    pub bone: bool,
 }
 
 /// An item type a port accepts; `sub_types` empty accepts any subtype.
@@ -49,10 +53,13 @@ pub struct Wearable {
     pub sub_type: String,
     pub tags: Vec<String>,
     pub ports: Vec<PortDef>,
+    /// No `.skin`: hangs on a bone ([`super::rigid`]).
+    pub rigid: bool,
 }
 
 impl PortDef {
-    /// Whether `item` fits this port: one of its types (any case) with a
+    /// Whether `item` fits this port: a rigid item on a bone port, a
+    /// skinned one on a skin port; one of its types (any case) with a
     /// matching subtype when it lists any, and every tag the port requires
     /// on the item.
     ///
@@ -62,10 +69,19 @@ impl PortDef {
     /// tags from up the hierarchy, not just the port's (`ctl_hat_01_01_01`
     /// requires `Protos`, which neither the head's hat port nor the head has).
     pub fn accepts(&self, item: &Wearable) -> bool {
-        self.types.iter().any(|t| {
-            t.name.eq_ignore_ascii_case(&item.item_type)
-                && (t.sub_types.is_empty() || t.sub_types.iter().any(|s| s.eq_ignore_ascii_case(&item.sub_type)))
-        }) && self.required_tags.iter().all(|tag| item.tags.iter().any(|t| t.eq_ignore_ascii_case(tag)))
+        self.bone == item.rigid
+            && self.types.iter().any(|t| {
+                t.name.eq_ignore_ascii_case(&item.item_type)
+                    && (t.sub_types.is_empty() || t.sub_types.iter().any(|s| s.eq_ignore_ascii_case(&item.sub_type)))
+            })
+            && self.required_tags.iter().all(|tag| {
+                // A `$` before a required tag is a marker: the core's
+                // backpack port requires `$backpack`, and the game's own
+                // loadouts (`MicroTech_Boss_01.xml`) put a backpack tagged
+                // `backpack` on it.
+                let tag = tag.trim_start_matches('$');
+                item.tags.iter().any(|t| t.eq_ignore_ascii_case(tag))
+            })
     }
 }
 
@@ -163,14 +179,14 @@ pub fn wearable(db: &Database, index: &EntityIndex, name: &str) -> Result<Option
         sub_type: attach("SubType").unwrap_or_default(),
         tags: words(attach("Tags").as_deref()),
         ports: ports(db, record)?,
+        rigid: false,
     }))
 }
 
 /// The ports of `record` that items are worn on
-/// (`SItemPortContainerComponentParams.Ports` whose attachment is a skin:
-/// the item is skinned to the character). Carry ports (hands attach to a
-/// bone, pockets hold an entity) accept armour too, but nothing is worn
-/// there. A record type without item ports has none.
+/// (`SItemPortContainerComponentParams.Ports`, [`worn_on`]). Carry ports
+/// (hands, pockets) accept armour too, but nothing is worn there. A record
+/// type without item ports has none.
 fn ports(db: &Database, record: &Record) -> Result<Vec<PortDef>, CharacterError> {
     let Ok(path) = db.compile_path::<Value>(record.struct_id(), "Components[SItemPortContainerComponentParams].Ports") else {
         return Ok(Vec::new());
@@ -184,9 +200,7 @@ fn ports(db: &Database, record: &Record) -> Result<Vec<PortDef>, CharacterError>
             Value::Array(items) => items.iter().collect::<Vec<_>>(),
             other => vec![other],
         })
-        .filter(|port| {
-            matches!(field(port, "AttachmentImplementation"), Some(Value::Object { type_name, .. }) if *type_name == SKIN_ATTACHMENT)
-        })
+        .filter(|port| worn_on(port))
         .filter_map(|port| {
             let name = text(field(port, "Name")?)?;
             let types = match field(port, "Types") {
@@ -203,9 +217,25 @@ fn ports(db: &Database, record: &Record) -> Result<Vec<PortDef>, CharacterError>
                 _ => Vec::new(),
             };
             let required_tags = words(field(port, "RequiredPortTags").and_then(text).as_deref());
-            Some(PortDef { name, types, required_tags })
+            let bone = matches!(field(port, "AttachmentImplementation"), Some(Value::Object { type_name, .. }) if *type_name == BONE_ATTACHMENT);
+            Some(PortDef { name, types, required_tags, bone })
         })
         .collect())
+}
+
+/// Whether items are worn on `port` (an `SItemPortDef`): a skin port (the
+/// item is skinned to the character), or a bone port flagged `body_attach`
+/// (a rigid item on a bone of the piece: the core's backpack and back
+/// ports, [`super::rigid`]). The hands are bone ports without the flag
+/// (`selfphys select usegripdata`): items are held there, not worn.
+fn worn_on(port: &Value) -> bool {
+    match field(port, "AttachmentImplementation") {
+        Some(Value::Object { type_name, .. }) if *type_name == SKIN_ATTACHMENT => true,
+        Some(Value::Object { type_name, .. }) if *type_name == BONE_ATTACHMENT => {
+            words(field(port, "Flags").and_then(text).as_deref()).iter().any(|f| f.eq_ignore_ascii_case(BODY_ATTACH))
+        }
+        _ => false,
+    }
 }
 
 /// A DataCore tag string's tags (space-separated).
@@ -215,6 +245,10 @@ fn words(s: Option<&str>) -> Vec<String> {
 
 /// The port attachment that skins the attached item to the character.
 const SKIN_ATTACHMENT: &str = "SItemPortDefAttachmentImplementationSkin";
+/// The port attachment that hangs the item on a bone.
+const BONE_ATTACHMENT: &str = "SItemPortDefAttachmentImplementationBone";
+/// The port flag of a bone port that carries a worn item.
+const BODY_ATTACH: &str = "body_attach";
 
 fn first_text(db: &Database, record: &Record, path: &str) -> Option<String> {
     let compiled = db.compile_path::<Value>(record.struct_id(), path).ok()?;
@@ -262,10 +296,16 @@ pub fn dress_entries(db: &Database, chf: &ChfData, loadout: &[LoadoutEntry], ite
     for name in items {
         match wearable(db, &index, name)? {
             None => unwearable.push(format!("{name}: no such wearable item")),
-            Some(w) => {
+            Some(mut w) => {
                 let record = index.find_record(name).expect("wearable found it");
+                // A skinned piece needs the wearer's gender; a rigid item
+                // (no `.skin` at all: most backpacks) fits both.
                 match worn_geometry(db, record, gender, &[gender.to_owned()]) {
                     Some(g) if !g.other_gender => wearables.push(w),
+                    None if super::rigid::rigid_geometry(db, record, gender).is_some() => {
+                        w.rigid = true;
+                        wearables.push(w)
+                    }
                     _ => unwearable.push(format!("{name}: no {gender} mesh")),
                 }
             }
@@ -410,6 +450,15 @@ mod tests {
         assert!(p.unplaced[0].starts_with("helmet_sock:"), "{:?}", p.unplaced);
     }
 
+    /// A required `$tag` is matched as `tag` (the backpack port's `$backpack`).
+    #[test]
+    fn a_dollar_marked_required_tag_matches_the_plain_tag() {
+        let pack_port = PortDef { required_tags: vec!["$backpack".into()], ..port("pack", "Char_Armor_Backpack") };
+        let pack = |name: &str, tags: &[&str]| Wearable { tags: tags.iter().map(|t| t.to_string()).collect(), ..item(name, "Char_Armor_Backpack", vec![]) };
+        let p = place_items(&body("body", vec![pack_port]), &[pack("untagged", &["Set_01"]), pack("tagged", &["Set_01", "backpack"])]);
+        assert_eq!(p.entries[0].children.iter().map(|c| c.item.as_str()).collect::<Vec<_>>(), ["tagged"]);
+    }
+
     /// A port listing subtypes takes only items of one of them; one listing
     /// none takes any.
     #[test]
@@ -421,6 +470,40 @@ mod tests {
         assert_eq!(p.unplaced.len(), 1);
         let p = place_items(&body("body", vec![port("flair", "Char_Flair")]), &[of("Patch")]);
         assert!(p.unplaced.is_empty());
+    }
+
+    /// Worn on: skin ports, and bone ports flagged `body_attach` (the
+    /// backpack port); not the hands (bone, no flag) or pockets (entity).
+    #[test]
+    fn items_are_worn_on_skin_ports_and_body_attached_bone_ports() {
+        let port = |attachment: &'static str, flags: &'static str| Value::Object {
+            type_name: "SItemPortDef",
+            fields: vec![
+                ("Flags", Value::String(flags)),
+                ("AttachmentImplementation", Value::Object { type_name: attachment, fields: vec![], record_id: None }),
+            ],
+            record_id: None,
+        };
+        assert!(worn_on(&port(SKIN_ATTACHMENT, "nontransferable inventory")));
+        assert!(worn_on(&port(BONE_ATTACHMENT, "body_attach inventory")));
+        assert!(!worn_on(&port(BONE_ATTACHMENT, "selfphys select uneditable usegripdata")));
+        assert!(!worn_on(&port("SItemPortDefAttachmentImplementationEntity", "body_attach nophys invisible")));
+    }
+
+    /// A rigid item goes only on a bone port, a skinned piece only on a
+    /// skin port, whatever the types say.
+    #[test]
+    fn rigid_items_go_on_bone_ports_and_skinned_ones_on_skin_ports() {
+        let bone = PortDef { bone: true, ..port("pack_bone", "Char_Armor_Backpack") };
+        let skin = port("pack_skin", "Char_Armor_Backpack");
+        let rigid = Wearable { rigid: true, ..item("rigid_pack", "Char_Armor_Backpack", vec![]) };
+        let skinned = item("skinned_pack", "Char_Armor_Backpack", vec![]);
+        let p = place_items(&body("body", vec![skin.clone(), bone.clone()]), &[rigid.clone(), skinned.clone()]);
+        let on = |name: &str| p.entries[0].children.iter().find(|c| c.item == name).map(|c| c.port.clone());
+        assert_eq!(on("rigid_pack").as_deref(), Some("pack_bone"));
+        assert_eq!(on("skinned_pack").as_deref(), Some("pack_skin"));
+        let p = place_items(&body("body", vec![skin]), &[rigid]);
+        assert_eq!(p.unplaced.len(), 1, "no bone port: {:?}", p.unplaced);
     }
 
     #[test]

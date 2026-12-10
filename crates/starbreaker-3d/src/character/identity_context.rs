@@ -510,7 +510,7 @@ impl HeadIdentityContext {
         outfit: &Outfit,
         animation: &CharacterAnimation<'_>,
     ) -> Result<Vec<u8>, CharacterError> {
-        self.assets.character_rig(dna, items, outfit, animation)?.to_glb()
+        self.assets.character_rig(dna, items, outfit, animation, shared::Covered::Removed)?.to_glb()
     }
 
     /// Build a looping facial-expression animation GLB for `dna`, driven by the

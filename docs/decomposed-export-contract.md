@@ -100,11 +100,12 @@ assets (`decomposed_physics.rs`):
   (only the root entity carries animations) and, in character packages,
   `character` (the resolved CHF material customization and HumanSkin_V2
   wrinkle-slot layout; written by `character/package.rs`; a package made by
-  `character build` adds `character.build`, see Character build), and with
+  `character build` adds `character.build`, see Character build; a Blender
+  character package adds `character.outfit`, see Character pieces), and with
   `include_physics` `physics_grid` (vehicles; see Game physics), and `landing`
   (vehicles; see below). `mesh_asset` is
   `null` when the root has no geometry (no vertices, no NMC nodes — e.g. a
-  socpak scene root, or a character whose head a full helmet hides); the
+  socpak scene root, or a character GLB whose head a full helmet hides); the
   `.blend` then has no root mesh object and the package armature sits at the
   entity root.
   In a character package the head material is the `.mtl` that the CHF
@@ -1896,6 +1897,92 @@ they are usage errors with exit code 2.
 | `files.written`, `files.kept` | Export-root-relative paths written by this call, and those that existed |
 | `worn`, `attached`, `not_worn` | Empty. Armour (`--wear`) and items (`--attach`) fill them in later steps. |
 | `errors[]` | `{code, message}`. Codes: `invalid_input`, `game_data`, `package_conflict`, `export_failed`, `io` |
+
+## Character pieces
+
+A character package (`character/package.rs`; `armour export --kind package`,
+`chf to-package` and `character build`) has `assembly_kind: "character"` (both
+the `.blend` and the GLB form). Its Blender form is made so that the add-on can
+change the outfit in an open scene without a new export (plan C.2, step C1):
+
+- **The body and each garment are shared pieces.** Their mesh keeps the shape
+  of its file for every character, so it is written once, at
+  `Data/Characters/Pieces/<folder>/<file>_LOD0.blend` (`<folder>` is the last
+  folder of the source `.skin`; folder and file name are unique over the
+  character `.skin` files of the game). A later export to the same root reuses
+  it. The material stays per record (the `.mtl` the item names; the body's is
+  the character's own, as above). The head, the eyes, the teeth and the CHF
+  head items (hair, brows, ...) are this character's own and stay at
+  `Data/Characters/<name>/`.
+- **All zones are written.** A piece keeps the submeshes that other worn
+  items cover. Each face of a piece has the face-domain `INT` attribute
+  `starbreaker_zone`: the clothing zone hash of its submesh (FNV-1a-32 of the
+  upper-case `EMeshChunks` name with its NUL, `character::clothing::zone_hash`;
+  the `u32` stored as the same bits), or 0 when the file names no zone. A mesh
+  with no zone has no attribute.
+- **The head is always written.** Also below a helmet that hides
+  `Head_ItemPort`: the head mesh, its blendshapes, the eyes, the teeth and the
+  head items. `character.outfit` says what is covered.
+
+`root_entity.character.outfit`:
+
+| Field | Meaning |
+|---|---|
+| `body` | `{object, record, port, material, source_geometry, geometry, covered_zones}` or `null` |
+| `pieces[]` | One worn garment: `{object, class, record, port, port_path, type, material, source_geometry, geometry, covered_zones}` |
+| `rigid[]` | One rigid item on a bone port (a backpack): `{object, class, record, port, port_path, type, owner, bone, item_helper, source_geometry, bone_to_item}` |
+| `covered_ports` | CHF ports (lower case) that a garment hides (`HiddenParts`), with each port below them |
+| `head_covered` | The head's port is covered |
+| `covered_objects` | Object names (the root, its parts) that the covered ports hide |
+
+- `object` is the name of the part's object in the package (`children[].entity_name`).
+- `class` and `record`: the entity class name and record GUID. `port`: the port it
+  is worn on; `port_path`: the ports from the body down to it (the loadout tree,
+  `["body_itemport", "Armor_Undersuit", "Armor_Torso"]`). `type`: `AttachDef.Type`.
+- `material`: the `.mtl` the record names. `source_geometry`: the `.skin`
+  (DataCore path); `geometry`: the package geometry path.
+- `covered_zones`: the zone hashes of this piece that other worn items cover
+  (`character::clothing::hidden_zones`, the engine's layer rule), sorted. The
+  add-on hides the faces whose `starbreaker_zone` is in the list.
+
+A rigid item (`character::rigid`, plan section 3.3 point 7: the backpack now,
+the piercings and the items on ports later) is not skinned to the character. It
+has no `.skin` for any sex, so its geometry (`source_geometry`: its gender node's
+if it has one, else its root's, a `.cdf` or a `.cga`) fits both sexes. It goes
+only on a bone port: a port of `SItemPortDefAttachmentImplementationBone` with the
+flag `body_attach` (the hands have no such flag and are not worn on). A required
+port tag `$tag` matches the item tag `tag`.
+
+- `owner`: the class of the piece that owns the port (empty: the body). `bone`:
+  the port's bone (`Helper.Name`, the helper for the wearer's sex); it is a bone
+  of the owner piece's skin.
+- `item_helper`: the item's own helper that the engine puts on the port place
+  (`ItemOffsetHelperName`: a bone of the `.cdf`'s `.chr`, or a node of the
+  `.cga`); empty when the item root goes there.
+- `bone_to_item`: the item root in the bone's space, 16 floats column-major, in
+  the game's joint space (metres, Z up): the port `Offset` times the inverse of
+  the item helper. The add-on makes the item a child of the bone and converts
+  this to Blender's bone axes.
+
+The rigid item is a package child (`children[]`, `entity_name` = `object`):
+its own mesh (and the skeleton of a `.cdf`) at its source path, shared like any
+item mesh. Its `parent_node_name` is the port bone, and its `offset_position` /
+`offset_rotation` are `bone_to_item` (translation, then an XYZ Euler rotation in
+degrees, as for a ship port offset). In `scene.blend` the writer parents the
+child's anchor to that bone of the package armature (`PARBONE`, with
+`parentinv` taking it from the bone's tail back to its head), when no node of
+that name exists. So the item follows the pose with no add-on step.
+
+Hiding the zones in Blender: one Geometry Nodes modifier on each piece deletes
+the faces of a boolean face attribute that the add-on sets from
+`covered_zones` (`blender_addon/scripts/character_zone_modifier_probe.py`, measured in step C1 on the male body, 30 zones, and the CDS
+undersuit, 3 zones: the visible face count equals the count from the
+attribute; a swap takes about 4 ms. One object for each zone was correct too,
+but its split costs 0.2 to 0.5 s for each piece at import and makes 30 objects
+of the body).
+
+The GLB form (`armour export --kind glb`) and `chf to-glb` leave out what is
+covered, as before: no zone attribute and no `outfit` block.
 
 ## Player kits (WP-P2a)
 

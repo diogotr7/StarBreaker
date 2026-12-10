@@ -36,6 +36,10 @@ pub struct SubMesh {
     pub first_vertex: u32,
     pub num_vertices: u32,
     pub node_parent_index: u16,
+    /// The clothing zone hash of a character piece's submesh
+    /// (`character::clothing::zone_hash`), when the file names one. The
+    /// `.blend` writers store it on each face (`starbreaker_zone`).
+    pub zone: Option<u32>,
 }
 
 impl Mesh {
@@ -183,6 +187,7 @@ impl Mesh {
             }
             // Parity guard: no `..` — a new SubMesh field must be handled here.
             let SubMesh {
+                zone,
                 material_name,
                 material_id,
                 source_material_id,
@@ -196,6 +201,7 @@ impl Mesh {
                 .iter()
                 .fold((u32::MAX, 0), |(lo, hi), &i| (lo.min(i), hi.max(i)));
             new_submeshes.push(SubMesh {
+                zone: *zone,
                 material_name: material_name.clone(),
                 material_id: *material_id,
                 source_material_id: *source_material_id,
@@ -561,7 +567,7 @@ pub fn build_mesh_with_rig(
     let submeshes = skin
         .submeshes
         .iter()
-        .map(|s| SubMesh {
+        .map(|s| SubMesh { zone: None,
             material_name: materials.get(s.mat_id as usize).map(|m| m.name.clone()),
             material_id: s.mat_id as u32,
             // Preserve the authored submesh material index so downstream
@@ -1198,7 +1204,7 @@ mod tests {
             normals: normals.then(|| vec![[0.0, 0.0, 1.0]; 3]),
             tangents: tangents.then(|| vec![[1.0, 0.0, 0.0, 1.0]; 3]),
             colors: None,
-            submeshes: vec![SubMesh {
+            submeshes: vec![SubMesh { zone: None,
                 material_name: None,
                 material_id: 0,
                 source_material_id: None,

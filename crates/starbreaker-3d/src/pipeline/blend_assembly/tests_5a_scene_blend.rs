@@ -135,7 +135,7 @@ fn test_mesh_with_submeshes(submeshes: Vec<SubMesh>) -> Mesh {
 }
 
 fn test_submesh(material_id: u32, material_name: &str, first_index: u32) -> SubMesh {
-    SubMesh {
+    SubMesh { zone: None,
         material_name: Some(material_name.to_string()),
         material_id,
         source_material_id: None,
@@ -707,7 +707,7 @@ fn test_mesh_blend_with_nmc_writes_hierarchy_objects() {
         tangents: None,
         colors: Some(vec![[255, 255, 255, 255]; 6]),
         submeshes: vec![
-            SubMesh {
+            SubMesh { zone: None,
                 material_name: Some("Hull".to_string()),
                 material_id: 0,
                 source_material_id: None,
@@ -717,7 +717,7 @@ fn test_mesh_blend_with_nmc_writes_hierarchy_objects() {
                 num_vertices: 3,
                 node_parent_index: 1,
             },
-            SubMesh {
+            SubMesh { zone: None,
                 material_name: Some("Decal".to_string()),
                 material_id: 1,
                 source_material_id: None,
@@ -891,7 +891,7 @@ fn collapsed_wrapper_node_preserves_non_identity_root_transform() {
         normals: None,
         tangents: None,
         colors: None,
-        submeshes: vec![SubMesh {
+        submeshes: vec![SubMesh { zone: None,
             material_name: Some("Hull".to_string()),
             material_id: 0,
             source_material_id: None,
@@ -981,7 +981,7 @@ fn linked_scene_object_names_use_geometry_nodes_for_nmc_assets() {
         tangents: None,
         colors: None,
         submeshes: vec![
-            SubMesh {
+            SubMesh { zone: None,
                 material_name: Some("Left".to_string()),
                 material_id: 0,
                 source_material_id: None,
@@ -991,7 +991,7 @@ fn linked_scene_object_names_use_geometry_nodes_for_nmc_assets() {
                 num_vertices: 3,
                 node_parent_index: 1,
             },
-            SubMesh {
+            SubMesh { zone: None,
                 material_name: Some("Right".to_string()),
                 material_id: 1,
                 source_material_id: None,

@@ -112,7 +112,7 @@ mod tests {
         let mut mesh = Mesh::empty();
         mesh.submeshes = slots
             .iter()
-            .map(|&material_id| SubMesh {
+            .map(|&material_id| SubMesh { zone: None,
                 material_name: Some(format!("slot{material_id}")),
                 material_id,
                 source_material_id: None,

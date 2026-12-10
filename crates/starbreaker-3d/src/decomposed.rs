@@ -7945,7 +7945,7 @@ mod tests {
             material_set: Default::default(),
         };
         let mesh = sample_mesh(vec![
-            crate::types::SubMesh {
+            crate::types::SubMesh { zone: None,
                 material_name: Some("proxy".into()),
                 material_id: 0,
                 source_material_id: None,
@@ -7955,7 +7955,7 @@ mod tests {
                 num_vertices: 3,
                 node_parent_index: 0,
             },
-            crate::types::SubMesh {
+            crate::types::SubMesh { zone: None,
                 material_name: Some("glass".into()),
                 material_id: 2,
                 source_material_id: None,
@@ -7965,7 +7965,7 @@ mod tests {
                 num_vertices: 3,
                 node_parent_index: 0,
             },
-            crate::types::SubMesh {
+            crate::types::SubMesh { zone: None,
                 material_name: Some("hull".into()),
                 material_id: 1,
                 source_material_id: None,
@@ -8022,7 +8022,7 @@ mod tests {
             material_set: Default::default(),
         };
         let mesh = sample_mesh(vec![
-            crate::types::SubMesh {
+            crate::types::SubMesh { zone: None,
                 material_name: Some("proxy".into()),
                 material_id: 0,
                 source_material_id: None,
@@ -8032,7 +8032,7 @@ mod tests {
                 num_vertices: 3,
                 node_parent_index: 1,
             },
-            crate::types::SubMesh {
+            crate::types::SubMesh { zone: None,
                 material_name: Some("hull".into()),
                 material_id: 1,
                 source_material_id: None,
@@ -8042,7 +8042,7 @@ mod tests {
                 num_vertices: 3,
                 node_parent_index: 0,
             },
-            crate::types::SubMesh {
+            crate::types::SubMesh { zone: None,
                 material_name: Some("decal".into()),
                 material_id: 2,
                 source_material_id: None,
@@ -8107,7 +8107,7 @@ mod tests {
             material_set: Default::default(),
         };
         let mesh = sample_mesh(vec![
-            crate::types::SubMesh {
+            crate::types::SubMesh { zone: None,
                 material_name: Some("hull".into()),
                 material_id: 0,
                 source_material_id: None,
@@ -8117,7 +8117,7 @@ mod tests {
                 num_vertices: 3,
                 node_parent_index: 0,
             },
-            crate::types::SubMesh {
+            crate::types::SubMesh { zone: None,
                 material_name: Some("trim".into()),
                 material_id: 1,
                 source_material_id: None,
@@ -8165,7 +8165,7 @@ mod tests {
             material_set: Default::default(),
         };
         let mesh = sample_mesh(vec![
-            crate::types::SubMesh {
+            crate::types::SubMesh { zone: None,
                 material_name: Some("proxy_shield".into()),
                 material_id: 0,
                 source_material_id: None,
@@ -8175,7 +8175,7 @@ mod tests {
                 num_vertices: 3,
                 node_parent_index: 0,
             },
-            crate::types::SubMesh {
+            crate::types::SubMesh { zone: None,
                 material_name: Some("broken".into()),
                 material_id: 9,
                 source_material_id: None,
@@ -8185,7 +8185,7 @@ mod tests {
                 num_vertices: 3,
                 node_parent_index: 0,
             },
-            crate::types::SubMesh {
+            crate::types::SubMesh { zone: None,
                 material_name: Some("hull".into()),
                 material_id: 1,
                 source_material_id: None,
@@ -8224,7 +8224,7 @@ mod tests {
             material_set: Default::default(),
         };
         let mesh = sample_mesh(vec![
-            crate::types::SubMesh {
+            crate::types::SubMesh { zone: None,
                 material_name: Some("hull".into()),
                 material_id: 0,
                 source_material_id: None,
@@ -8234,7 +8234,7 @@ mod tests {
                 num_vertices: 3,
                 node_parent_index: 0,
             },
-            crate::types::SubMesh {
+            crate::types::SubMesh { zone: None,
                 material_name: Some("hull".into()),
                 material_id: 0,
                 source_material_id: None,
@@ -8268,7 +8268,7 @@ mod tests {
             material_set: Default::default(),
         };
         let mesh = sample_mesh(vec![
-            crate::types::SubMesh {
+            crate::types::SubMesh { zone: None,
                 material_name: Some("hull".into()),
                 material_id: 0,
                 source_material_id: None,
@@ -8278,7 +8278,7 @@ mod tests {
                 num_vertices: 3,
                 node_parent_index: 0,
             },
-            crate::types::SubMesh {
+            crate::types::SubMesh { zone: None,
                 material_name: Some("hull".into()),
                 material_id: 0,
                 source_material_id: None,
@@ -8311,7 +8311,7 @@ mod tests {
             paint_override: None,
             material_set: Default::default(),
         };
-        let mesh = sample_mesh(vec![crate::types::SubMesh {
+        let mesh = sample_mesh(vec![crate::types::SubMesh { zone: None,
             material_name: Some("hull".into()),
             material_id: 0,
             source_material_id: None,
@@ -8722,7 +8722,7 @@ mod tests {
             paint_override: None,
             material_set: Default::default(),
         };
-        let mesh = sample_mesh(vec![crate::types::SubMesh {
+        let mesh = sample_mesh(vec![crate::types::SubMesh { zone: None,
             material_name: Some("Glow_Thrusters".into()),
             material_id: 0,
             source_material_id: Some(5),
@@ -8760,7 +8760,7 @@ mod tests {
             paint_override: None,
             material_set: Default::default(),
         };
-        let mesh = sample_mesh(vec![crate::types::SubMesh {
+        let mesh = sample_mesh(vec![crate::types::SubMesh { zone: None,
             material_name: None,
             material_id: 0,
             source_material_id: Some(7),
@@ -9008,7 +9008,7 @@ mod tests {
         };
 
         let mesh = sample_mesh(vec![
-            crate::types::SubMesh {
+            crate::types::SubMesh { zone: None,
                 material_name: Some("hull".into()),
                 material_id: 1,
                 source_material_id: None,
@@ -9018,7 +9018,7 @@ mod tests {
                 num_vertices: 3,
                 node_parent_index: 0,
             },
-            crate::types::SubMesh {
+            crate::types::SubMesh { zone: None,
                 material_name: Some("decal".into()),
                 material_id: 2,
                 source_material_id: None,
@@ -9077,7 +9077,7 @@ mod tests {
         };
 
         // Only hull (0) is referenced by the mesh.
-        let mesh = sample_mesh(vec![crate::types::SubMesh {
+        let mesh = sample_mesh(vec![crate::types::SubMesh { zone: None,
             material_name: Some("hull".into()),
             material_id: 0,
             source_material_id: None,
@@ -9118,7 +9118,7 @@ mod tests {
             material_set: Default::default(),
         };
 
-        let mesh_a = sample_mesh(vec![crate::types::SubMesh {
+        let mesh_a = sample_mesh(vec![crate::types::SubMesh { zone: None,
             material_name: Some("exterior".into()),
             material_id: 0,
             source_material_id: None,
@@ -9128,7 +9128,7 @@ mod tests {
             num_vertices: 3,
             node_parent_index: 0,
         }]);
-        let mesh_b = sample_mesh(vec![crate::types::SubMesh {
+        let mesh_b = sample_mesh(vec![crate::types::SubMesh { zone: None,
             material_name: Some("interior".into()),
             material_id: 1,
             source_material_id: None,
@@ -9187,7 +9187,7 @@ mod tests {
             material_set: Default::default(),
         };
         // Mesh referencing only material 0 → hide-filter AND compaction fire.
-        let mesh = sample_mesh(vec![crate::types::SubMesh {
+        let mesh = sample_mesh(vec![crate::types::SubMesh { zone: None,
             material_name: Some("hull".into()),
             material_id: 0,
             source_material_id: None,

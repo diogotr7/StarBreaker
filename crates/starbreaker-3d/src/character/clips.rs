@@ -10,8 +10,8 @@
 //!   clip of a `.dba` picked by name.
 //! - `HeadAssets::character_rig`: the rest rig (or, with a face clip, the
 //!   expression rig) + the outfit (body on its actor skeleton, garments;
-//!   CHF items on hidden ports left off, the head too when its port is
-//!   hidden) + the body clip. The package and
+//!   with `Covered::Removed`, CHF items on hidden ports left off, the head
+//!   too when its port is hidden) + the body clip. The package and
 //!   the character GLB both build from it.
 
 use starbreaker_chf::Dna;
@@ -19,7 +19,7 @@ use starbreaker_chf::Dna;
 use super::outfit::Outfit;
 use super::identity_context::HeadAssets;
 use super::items::HeadItemMesh;
-use super::shared::CharacterRig;
+use super::shared::{CharacterRig, Covered};
 use super::{CharacterError, face_anim};
 use crate::animation::{AnimationClip, AnimationDatabase};
 
@@ -78,15 +78,18 @@ impl HeadAssets {
     /// The character at rest — or playing `animation.face` — with the CHF
     /// `items` the `outfit` leaves on, dressed in the `outfit` (the rig is
     /// then built on its body's actor skeleton) and `animation.body` playing
-    /// over it.
+    /// over it. With `Covered::Kept` the CHF items on hidden ports and the
+    /// head stay: the package names them as covered instead.
     pub(crate) fn character_rig(
         &self,
         dna: &Dna,
         items: &[HeadItemMesh],
         outfit: &Outfit,
         animation: &CharacterAnimation<'_>,
+        covered: Covered,
     ) -> Result<CharacterRig, CharacterError> {
-        let items: Vec<HeadItemMesh> = items.iter().filter(|i| outfit.wears(i)).cloned().collect();
+        let keep = covered == Covered::Kept;
+        let items: Vec<HeadItemMesh> = items.iter().filter(|i| keep || outfit.wears(i)).cloned().collect();
         let items = items.as_slice();
         let mut rig = match animation.face {
             Some(face) => {
@@ -96,7 +99,7 @@ impl HeadAssets {
             }
             None => self.rig_state(dna, true, true, items)?,
         };
-        if outfit.hides_geometry(self.head_skin_path()) {
+        if !keep && outfit.hides_geometry(self.head_skin_path()) {
             rig.hide_head(|part| self.is_head_submesh(part));
         }
         rig.dress(outfit);

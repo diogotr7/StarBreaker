@@ -23,12 +23,20 @@
 //! `applies_to` (and in `mtl_path` when the CHF selects the `.mtl`).
 //!
 //! Reshaped parts are the character's own geometry, so their mesh assets
-//! live in `Characters/<name>/` ([`character_geometry_path`]). With a
+//! live in `Characters/<name>/` ([`character_geometry_path`]). The body and
+//! the garments keep the shape of their file, so a Blender package writes
+//! them once for every character, at a short shared path
+//! ([`super::outfit::piece_geometry_path`]), with all their zones (each face
+//! names its zone); the head and its parts are written also when a garment
+//! covers them. The `outfit` block says what is covered
+//! ([`super::outfit::Outfit::scene_block`]); the add-on hides it. The GLB
+//! leaves what is covered out. With a
 //! [`CharacterAnimation`] the package carries its clip as Blender actions
 //! (armature in scene.blend; a face clip's blendshapes as the head's shape
 //! keys, animated with the head asset).
 //!
-//! The root scene instance gains a `character` object: the resolved CHF
+//! Both forms are marked `assembly_kind: "character"`. The root scene
+//! instance gains a `character` object: the resolved CHF
 //! material customization (skin tone, blemishes, makeup, eye and hair
 //! colours — see [`super::customization`]) and the HumanSkin_V2 wrinkle
 //! slot layout, for the importer's skin material. The CHF's override
@@ -53,7 +61,8 @@ use super::part_source::{PartSource, geometry_path};
 use super::wrinkles::SLOT_LAYOUT;
 use super::clips::CharacterAnimation;
 use super::loadout::LoadoutEntry;
-use super::outfit::Outfit;
+use super::outfit::{Outfit, piece_geometry_path};
+use super::shared::Covered;
 use super::{CharacterError, gender_tag};
 use crate::decomposed::{DecomposedInput, texture_png};
 use crate::mtl::MtlFile;
@@ -134,9 +143,24 @@ pub fn export_character_package(
     let mut assets = HeadAssets::load(p4k, chf.dna.gender_hash, chf.dna.variant_hash)?;
     assets.bind_part_materials(p4k, &super::items::default_loadout_parts(p4k, db, &chf.itemport, gender))?;
     let outfit = Outfit::load(p4k, db, &chf, loadout);
+    let glb = opts.format == crate::pipeline::ExportFormat::Glb;
+    let covered = if glb { Covered::Removed } else { Covered::Kept };
     // Neutral identity, every part, the head's blendshapes (a face clip's
     // expression blendshapes), the outfit and the clip.
-    let mut rig = assets.character_rig(&chf.dna, &items, &outfit, animation)?;
+    let mut rig = assets.character_rig(&chf.dna, &items, &outfit, animation, covered)?;
+    // What a covered CHF port hides, for the `outfit` block (Kept only).
+    let head_covered = outfit.hides_geometry(assets.head_skin_path());
+    let covered_items: BTreeSet<String> =
+        items.iter().filter(|i| !outfit.wears(i)).map(|i| i.source.skin_path.to_lowercase()).collect();
+    let mut covered_objects: BTreeSet<String> = rig
+        .parts
+        .iter()
+        .filter(|p| covered_items.contains(&p.source.skin_path.to_lowercase()) || (head_covered && assets.is_head_submesh(p)))
+        .map(|p| p.name.clone())
+        .collect();
+    if head_covered {
+        covered_objects.insert(name.to_owned());
+    }
 
     // The rig's parts are LOD0 pipeline meshes; the writer takes the same LOD.
     let lod0 = ExportOptions { lod_level: 0, ..opts.clone() };
@@ -195,12 +219,17 @@ pub fn export_character_package(
             rig.parts[i].source = Arc::new(source);
         }
     }
-    let mut children = rig.part_payloads(name, |source| character_geometry_path(name, &source.skin_path))?;
+    let mut children = rig.part_payloads(name, covered, |source| {
+        if covered == Covered::Kept && outfit.is_piece(&source.skin_path) {
+            piece_geometry_path(&source.skin_path)
+        } else {
+            character_geometry_path(name, &source.skin_path)
+        }
+    })?;
 
     // GLB parts carry their own complete bind rig and follow the package leader.
     // Promote a visible skinned part when clothing hides the head: a skeleton-only
     // root is otherwise omitted by the decomposed writer.
-    let glb = opts.format == crate::pipeline::ExportFormat::Glb;
     let mut root_geometry = character_geometry_path(name, assets.head_skin_path());
     if glb {
         for child in &mut children { child.bones = rig.bones(); child.nmc = None; }
@@ -212,11 +241,13 @@ pub fn export_character_package(
             root_mesh = part.mesh; root_mtl = part.materials; root_geometry = part.geometry_path;
         }
     }
+    // Rigid items keep their own mesh and skeleton, on their port bone.
+    children.extend(outfit.rigid_payloads(p4k, name, opts));
 
     let input = DecomposedInput {
         entity_name: name.to_owned(),
         geometry_path: root_geometry,
-        assembly_kind: glb.then(|| "character".into()),
+        assembly_kind: Some("character".into()),
         weapon_assembly: None,
         weapon_assembly_diagnostics: None,
         material_path: root_mtl.as_ref().and_then(|m| m.source_path.clone()).unwrap_or_default(),
@@ -270,7 +301,7 @@ pub fn export_character_package(
     }
 
     // Character metadata on the root scene instance.
-    let character = json!({
+    let mut character = json!({
         "source": "chf",
         "gender": gender,
         "customization": customization_json,
@@ -279,6 +310,9 @@ pub fn export_character_package(
             "slots": SLOT_LAYOUT.iter().map(|s| json!({"panel": s.panel, "channel": s.channel, "band": s.band, "tile": s.tile})).collect::<Vec<_>>(),
         },
     });
+    if covered == Covered::Kept {
+        character["outfit"] = outfit.scene_block(head_covered, &covered_objects);
+    }
     let scene = export
         .files
         .iter_mut()

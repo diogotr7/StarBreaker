@@ -43,6 +43,16 @@ use crate::mesh_rig::{MorphTarget, Skin, MAX_INFLUENCES};
 use crate::skeleton::Bone;
 use crate::types::{EntityPayload, Mesh};
 
+/// What the writers do with the zones and parts the outfit covers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Covered {
+    /// Not written (the GLB: nothing can show them again).
+    Removed,
+    /// Written: a piece keeps all its zones (each face names its zone) and
+    /// the head and its parts stay, so the add-on can change the outfit.
+    Kept,
+}
+
 /// A character part (CDF sub-mesh or CHF item) at the character's rest pose,
 /// skinned to the joints of its own `skeleton` (bound by name). Bones the
 /// character skeleton lacks (an item's hair braids) join it ([`CharacterRig::bones`]).
@@ -167,18 +177,21 @@ impl CharacterRig {
     }
 
     /// Each part as a child payload of the root `root`: its source reshaped
-    /// to the part's shape, without the submeshes in its `hidden_zones`
-    /// (a part with none left is not written), with the source's `.mtl` and
-    /// NMC; `geometry_path` names the payload's geometry from the source.
+    /// to the part's shape, with the source's `.mtl` and NMC;
+    /// `geometry_path` names the payload's geometry from the source. With
+    /// [`Covered::Removed`] the submeshes in its `hidden_zones` are left out
+    /// (a part with none left is not written); with [`Covered::Kept`] all
+    /// stay.
     pub(crate) fn part_payloads(
         &self,
         root: &str,
+        covered: Covered,
         geometry_path: impl Fn(&PartSource) -> String,
     ) -> Result<Vec<EntityPayload>, CharacterError> {
         let mut payloads = Vec::with_capacity(self.parts.len());
         for p in &self.parts {
             let mut mesh = p.source.reshaped(&p.mesh, &p.joint_names())?;
-            if !p.hidden_zones.is_empty() {
+            if covered == Covered::Removed && !p.hidden_zones.is_empty() {
                 let visible = p.source.visible_submeshes(&p.hidden_zones);
                 if visible.is_empty() {
                     continue;
@@ -203,7 +216,7 @@ impl CharacterRig {
         if self.rest.bones.is_empty() {
             return Err(CharacterError::GlbEmit("skeleton has zero bones".into()));
         }
-        let mut children = self.part_payloads(&self.name, |_| String::new())?;
+        let mut children = self.part_payloads(&self.name, Covered::Removed, |_| String::new())?;
         for child in &mut children {
             child.nmc = None;
         }
@@ -347,7 +360,7 @@ pub(crate) fn mesh_from_head(mesh: &HeadMesh, joint_names: &[String]) -> Mesh {
     out.indices = mesh.indices.clone();
     out.normals = (mesh.normals.len() == count).then(|| mesh.normals.clone());
     out.uvs = (mesh.uvs.len() == count).then(|| mesh.uvs.clone());
-    out.submeshes = vec![crate::types::SubMesh {
+    out.submeshes = vec![crate::types::SubMesh { zone: None,
         material_name: None,
         material_id: 0,
         source_material_id: None,

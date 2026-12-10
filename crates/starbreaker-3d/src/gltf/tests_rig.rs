@@ -8,7 +8,7 @@ use crate::nmc::{NmcNode, NodeMeshCombo};
 use crate::types::{Mesh, SubMesh};
 
 fn submesh(first_index: u32, node: u16) -> SubMesh {
-    SubMesh {
+    SubMesh { zone: None,
         material_name: Some("m".into()),
         material_id: 0,
         source_material_id: None,

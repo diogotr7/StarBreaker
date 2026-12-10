@@ -36,7 +36,7 @@ fn triangle(skinned: bool, morphs: bool) -> Mesh {
     let mut mesh = Mesh::empty();
     mesh.positions = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
     mesh.indices = vec![0, 1, 2];
-    mesh.submeshes = vec![SubMesh {
+    mesh.submeshes = vec![SubMesh { zone: None,
         material_name: Some("mat".into()),
         material_id: 0,
         source_material_id: None,

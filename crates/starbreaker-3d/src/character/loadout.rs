@@ -9,8 +9,10 @@
 //!   item that has a `.skin` for the gender is a [`Garment`]: geometry from
 //!   its gender sub-geometry node, material from its `materialVariants`
 //!   resolved against the gender and the loadout's published tags (as head
-//!   items), else the node's own. Items without a `.skin` for the gender
-//!   (bone-attached props) are skipped. Ports an item lists in
+//!   items), else the node's own. An item with no `.skin` at all but a
+//!   geometry ([`super::rigid::rigid_geometry`]: a backpack's `.cdf`, a
+//!   `.cga`) is a rigid item ([`Garments::rigid`]), placed on a bone by
+//!   [`super::rigid`]; one with only the other gender's `.skin` is skipped. Ports an item lists in
 //!   `HiddenParts` ([`super::clothing`]) drop everything worn under them;
 //!   [`Garments::hidden_ports`] reports them for the CHF's own items.
 //! - [`worn_geometry`] / [`pick_worn_variant`]: the shared rule for what a
@@ -68,6 +70,10 @@ pub struct Garment {
     pub item: String,
     /// The port it is worn on.
     pub port: String,
+    /// The ports from the body down to `port` (the loadout's tree).
+    pub port_path: Vec<String>,
+    /// `AttachDef.Type` (`Char_Armor_Arms`); empty when the item has none.
+    pub item_type: String,
     /// `.skin` path of the gender's sub-geometry.
     pub geometry: String,
     /// `.mtl` path.
@@ -79,6 +85,9 @@ pub struct Garment {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Garments {
     pub garments: Vec<Garment>,
+    /// Rigid items: `geometry` is the item's own (any type), `material`
+    /// empty (the geometry's own), `clothing` as for a garment.
+    pub rigid: Vec<Garment>,
     /// Every port a worn item hides (`HiddenParts`).
     pub hidden_ports: Vec<String>,
 }
@@ -114,38 +123,63 @@ pub fn resolve_garments(db: &Database, entries: &[LoadoutEntry], gender: &str, r
         context.extend(published_tags(&item_tags(db, record)));
     }
 
-    let mut all: Vec<(&Vec<String>, Garment)> = Vec::new();
+    let mut all: Vec<(&Vec<String>, Garment, bool)> = Vec::new();
     for (path, entry, record) in records {
         // A garment must fit the wearer: the other gender's mesh does not.
-        let Some(worn) = worn_geometry(db, record, gender, &context).filter(|w| !w.other_gender) else {
-            eprintln!("loadout item {}: no {gender} .skin, skipped", entry.item);
-            continue;
-        };
-        all.push((
-            path,
-            Garment {
-                record: record.id,
-                item: entry.item.clone(),
-                port: entry.port.clone(),
-                geometry: worn.geometry,
-                material: worn.material,
-                clothing: clothing_params(db, record),
+        let (geometry, material, rigid) = match worn_geometry(db, record, gender, &context) {
+            Some(w) if !w.other_gender => (w.geometry, w.material, false),
+            Some(_) => {
+                eprintln!("loadout item {}: no {gender} .skin, skipped", entry.item);
+                continue;
+            }
+            None => match super::rigid::rigid_geometry(db, record, gender) {
+                Some(g) => (g, String::new(), true),
+                None => {
+                    eprintln!("loadout item {}: no geometry, skipped", entry.item);
+                    continue;
+                }
             },
-        ));
+        };
+        let garment = Garment {
+            record: record.id,
+            item: entry.item.clone(),
+            port: entry.port.clone(),
+            port_path: path.clone(),
+            item_type: attach_type(db, record),
+            geometry,
+            material,
+            clothing: clothing_params(db, record),
+        };
+        all.push((path, garment, rigid));
     }
-    let hidden_ports: Vec<String> = all.iter().flat_map(|(_, g)| g.clothing.hidden_ports.iter().cloned()).collect();
-    let garments = all
+    let hidden_ports: Vec<String> = all.iter().flat_map(|(_, g, _)| g.clothing.hidden_ports.iter().cloned()).collect();
+    let (rigid, garments): (Vec<_>, Vec<_>) = all
         .into_iter()
-        .filter(|(path, g)| {
+        .filter(|(path, g, _)| {
             let hidden = path.iter().any(|p| hidden_ports.iter().any(|h| h.eq_ignore_ascii_case(p)));
             if hidden {
                 eprintln!("loadout item {}: on a hidden port, skipped", g.item);
             }
             !hidden
         })
-        .map(|(_, g)| g)
-        .collect();
-    Garments { garments, hidden_ports }
+        .partition(|(_, _, rigid)| *rigid);
+    let take = |v: Vec<(&Vec<String>, Garment, bool)>| v.into_iter().map(|(_, g, _)| g).collect();
+    Garments { garments: take(garments), rigid: take(rigid), hidden_ports }
+}
+
+/// The item's `AttachDef.Type`, or empty.
+fn attach_type(db: &Database, record: &Record) -> String {
+    use starbreaker_datacore::query::value::Value;
+    db.compile_path::<Value>(record.struct_id(), "Components[SAttachableComponentParams].AttachDef.Type")
+        .ok()
+        .and_then(|path| db.query::<Value>(&path, record).ok())
+        .into_iter()
+        .flatten()
+        .find_map(|v| match v {
+            Value::String(s) | Value::Enum(s) => Some(s.to_owned()),
+            _ => None,
+        })
+        .unwrap_or_default()
 }
 
 /// A wearable item's worn mesh: the gendered `.skin` and its `.mtl` (empty:

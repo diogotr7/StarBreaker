@@ -8,7 +8,8 @@
 //! - Return decomposed export with .blend mesh files instead of GLB
 //!
 //! Phase 2 (scene.blend linking) — infrastructure complete
-//! Phase 3 (lights and empties) — extraction and creation
+//! Phase 3 (lights and empties) — extraction and creation; an anchor whose `parent_node_name`
+//! names a bone of the package armature (and no node) is parented to that bone (`PARBONE`)
 //! Phase 4 (decal vertex groups) — material identification
 //! Phase 5D (decal material assignment) — vertex group material assignment
 #![allow(dead_code)]
@@ -1725,6 +1726,8 @@ fn mesh_to_blend_flat(
     let custom_normals = custom_normals::CustomNormalLayer::allocate(&mut ptrs, mesh)?;
     // Optional: mesh steps (a submaterial's graph reads them)
     let mesh_steps = mesh_steps::MeshStepLayers::allocate(&mut ptrs, mesh, materials);
+    // Optional: the clothing zone of each face (a character piece)
+    let face_zones = face_zones::FaceZoneLayer::allocate(&mut ptrs, mesh);
 
     // Vertex groups: decal masks + one group per skin joint.
     let deform = deform_groups::deform_groups(vertex_groups, mesh.skin.as_ref(), totvert);
@@ -1868,6 +1871,10 @@ fn mesh_to_blend_flat(
     if let Some(steps) = &mesh_steps {
         attr_blob.extend_from_slice(&steps.attributes());
         num_attrs += steps.len();
+    }
+    if let Some(layer) = &face_zones {
+        attr_blob.extend_from_slice(&layer.attribute());
+        num_attrs += 1;
     }
 
     // ── Datablocks ────────────────────────────────────────────────────────────
@@ -2020,6 +2027,9 @@ fn mesh_to_blend_flat(
     if let Some(steps) = &mesh_steps {
         steps.write(&mut out);
     }
+    if let Some(layer) = &face_zones {
+        layer.write(&mut out);
+    }
 
     // Polygon offset array
     write_block(&mut out, b"DATA", 0, poly_offs_ptr, 1, &raw_poly_offsets);
@@ -2117,6 +2127,8 @@ struct MeshBlockData {
     custom_normals: Option<custom_normals::CustomNormalLayer>,
     /// The mesh steps, when a submaterial's graph reads them (mesh_steps).
     mesh_steps: Option<mesh_steps::MeshStepLayers>,
+    /// The clothing zone of each face, for a character piece (face_zones).
+    face_zones: Option<face_zones::FaceZoneLayer>,
     totvert: usize,
     totedge: usize,
     totpoly: usize,
@@ -2875,6 +2887,7 @@ fn allocate_mesh_block(
     };
     let custom_normals = custom_normals::CustomNormalLayer::allocate(ptrs, mesh)?;
     let mesh_steps = mesh_steps::MeshStepLayers::allocate(ptrs, mesh, materials);
+    let face_zones = face_zones::FaceZoneLayer::allocate(ptrs, mesh);
     let deform = deform_groups::deform_groups(vertex_groups, mesh.skin.as_ref(), totvert).map(|groups| {
         let block_ptrs = deform_groups::DeformGroupPtrs::allocate(ptrs, &groups);
         (groups, block_ptrs)
@@ -2949,6 +2962,10 @@ fn allocate_mesh_block(
         attr_blob.extend_from_slice(&steps.attributes());
         num_attrs += steps.len();
     }
+    if let Some(layer) = &face_zones {
+        attr_blob.extend_from_slice(&layer.attribute());
+        num_attrs += 1;
+    }
 
     let modifiers = mesh_modifiers::MeshModifiers::allocate(
         ptrs,
@@ -2998,6 +3015,7 @@ fn allocate_mesh_block(
         modifiers,
         custom_normals,
         mesh_steps,
+        face_zones,
         totvert,
         totedge,
         totpoly,
@@ -3107,6 +3125,9 @@ fn write_mesh_block(
     }
     if let Some(steps) = &block.mesh_steps {
         steps.write(out);
+    }
+    if let Some(layer) = &block.face_zones {
+        layer.write(out);
     }
     write_block(out, b"DATA", 0, block.poly_offs_ptr, 1, &block.raw_poly_offsets);
     if let Some((groups, ptrs)) = block.deform.as_ref() {
@@ -3384,6 +3405,7 @@ fn mesh_to_blend_hierarchy(
                     modifiers: block.modifiers,
                     custom_normals: block.custom_normals.clone(),
                     mesh_steps: block.mesh_steps.clone(),
+                    face_zones: block.face_zones.clone(),
                     totvert: block.totvert,
                     totedge: block.totedge,
                     totpoly: block.totpoly,
@@ -4195,6 +4217,16 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
             *anchor_parent_ptr,
             anchor_idprops.as_ref().map(|props| props.root_ptr).unwrap_or(0),
         );
+        // A child on a bone of the package skeleton (a rigid item on its
+        // port bone) that no node of that name took: parent it to the bone,
+        // so it follows the pose.
+        if *anchor_parent_ptr == entity_root_ptr {
+            if let Some((rig, (bone, length))) = rig_object.as_ref().and_then(|rig| {
+                instance.parent_node_name.as_deref().and_then(|name| rig.bone(name)).map(|b| (rig, b))
+            }) {
+                starbreaker_blend::parent_to_bone(&mut object_data, rig.object_ptr, bone, length);
+            }
+        }
         if instance.hidden {
             hide_object_viewport_and_render(&mut object_data);
         }
@@ -4631,6 +4663,7 @@ mod deform_groups;
 mod rig;
 mod custom_normals;
 mod mesh_steps;
+mod face_zones;
 mod mesh_modifiers;
 #[cfg(test)]
 mod tests_custom_normals;

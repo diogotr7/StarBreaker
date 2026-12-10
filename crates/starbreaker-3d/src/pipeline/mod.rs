@@ -34,7 +34,7 @@ pub(crate) use self::textures::{
 mod interiors;
 pub(crate) use self::interiors::*;
 pub use crate::socpak::SocpakHierarchyNode;
-mod nmc_bridge;
+pub(crate) mod nmc_bridge;
 pub(crate) use self::nmc_bridge::*;
 mod child_payload;
 pub(crate) use self::child_payload::*;
@@ -983,7 +983,7 @@ mod tests {
         let submeshes = node_parent_indices
             .iter()
             .enumerate()
-            .map(|(index, node_parent_index)| crate::types::SubMesh {
+            .map(|(index, node_parent_index)| crate::types::SubMesh { zone: None,
                 material_name: None,
                 material_id: index as u32,
                 source_material_id: None,
@@ -1078,7 +1078,7 @@ mod tests {
             tangents: None,
             colors: None,
             submeshes: vec![
-                crate::types::SubMesh {
+                crate::types::SubMesh { zone: None,
                     material_name: None,
                     material_id: 0,
                     source_material_id: None,
@@ -1088,7 +1088,7 @@ mod tests {
                     num_vertices: 3,
                     node_parent_index: 0,
                 },
-                crate::types::SubMesh {
+                crate::types::SubMesh { zone: None,
                     material_name: None,
                     material_id: 1,
                     source_material_id: None,

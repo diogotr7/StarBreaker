@@ -725,7 +725,7 @@ mod tests {
         mesh.normals = Some(vec![[0.0, 0.0, 1.0]; 3]);
         mesh.tangents = Some(vec![[1.0, 0.0, 0.0, -1.0]; 3]);
         mesh.colors = Some(vec![[1, 2, 3, 4]; 3]);
-        mesh.submeshes = vec![SubMesh {
+        mesh.submeshes = vec![SubMesh { zone: None,
             material_name: None,
             material_id: 0,
             source_material_id: None,
@@ -778,7 +778,7 @@ mod tests {
             tangents: None,
             colors: None,
             submeshes: vec![
-                SubMesh {
+                SubMesh { zone: None,
                     material_name: None,
                     material_id: 0,
                     source_material_id: None,
@@ -788,7 +788,7 @@ mod tests {
                     num_vertices: 3,
                     node_parent_index: 0,
                 },
-                SubMesh {
+                SubMesh { zone: None,
                     material_name: None,
                     material_id: 2,
                     source_material_id: None,
@@ -822,7 +822,7 @@ mod tests {
             tangents: None,
             colors: None,
             submeshes: vec![
-                SubMesh {
+                SubMesh { zone: None,
                     material_name: None,
                     material_id: 0,
                     source_material_id: None,
@@ -832,7 +832,7 @@ mod tests {
                     num_vertices: 3,
                     node_parent_index: 0,
                 },
-                SubMesh {
+                SubMesh { zone: None,
                     material_name: None,
                     material_id: 1,
                     source_material_id: None,

@@ -1,7 +1,7 @@
 //! `starbreaker-blend` — write Blender 5.x `.blend` library files.
 //!
 //! Encodes mesh geometry, UV layers, vertex colors, custom normals, vertex groups,
-//! empties, lights, parent hierarchies, and IDProperties (custom object properties)
+//! empties, lights, parent hierarchies (object and bone parents: `parent_to_bone`), and IDProperties (custom object properties)
 //! into the binary `.blend` format understood by Blender 5.1.x.
 //!
 //! All layout constants (SDNA indices, struct sizes, field offsets) were extracted
@@ -954,6 +954,23 @@ pub fn build_object(
     write_f32(&mut data, 1052, 1.0); // instance_faces_scale
     for i in 0..4 { write_f32(&mut data, 1064 + i * 4, 1.0); } // Object.color
     data
+}
+
+/// Parent the `Object` block `data` to the bone `bone` of the armature object
+/// `armature_ptr` (`PARBONE`). Blender places a bone child at the bone's
+/// tail, so `parentinv` moves it back by `bone_length` along the bone's Y
+/// axis: the object's local transform is then relative to the bone's head
+/// and orientation, as a joint attachment is in the game.
+pub fn parent_to_bone(data: &mut [u8], armature_ptr: u64, bone: &str, bone_length: f32) {
+    const PARBONE: i16 = 7;
+    write_i16(data, 418, PARBONE); // partype
+    let name = bone.as_bytes();
+    let n = name.len().min(63);
+    data[432..496].fill(0);
+    data[432..432 + n].copy_from_slice(&name[..n]); // parsubstr[64]
+    write_ptr(data, 496, armature_ptr); // parent
+    write_identity_matrix4x4(data, 884); // parentinv
+    write_f32(data, 884 + 13 * 4, -bone_length); // parentinv[3][1]
 }
 
 /// Build an `OB_EMPTY` Object (type=0, no mesh data).
@@ -2134,6 +2151,19 @@ pub fn set_object_modifiers_listbase(data: &mut Vec<u8>, first_ptr: u64, last_pt
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bone_child_names_its_bone_and_starts_at_the_bone_head() {
+        let mut data = build_empty_object("item", [1.0, 2.0, 3.0], [1.0, 0.0, 0.0, 0.0], [1.0; 3], 0);
+        parent_to_bone(&mut data, 0x42, "backpack_attach_1_override", 0.25);
+        assert_eq!(i16::from_le_bytes([data[418], data[419]]), 7);
+        assert_eq!(&data[432..432 + 26], b"backpack_attach_1_override");
+        assert_eq!(data[432 + 26], 0);
+        assert_eq!(u64::from_le_bytes(data[496..504].try_into().unwrap()), 0x42);
+        let f = |i: usize| f32::from_le_bytes(data[884 + i * 4..888 + i * 4].try_into().unwrap());
+        assert_eq!((f(12), f(13), f(14), f(15)), (0.0, -0.25, 0.0, 1.0));
+        assert_eq!(f32::from_le_bytes(data[740..744].try_into().unwrap()), 2.0, "the local transform is kept");
+    }
 
     /// Object locks land on `protectflag` (1022, Blender's default
     /// `OB_LOCK_ROT4D`), not on `boundtype` (1042, `OB_BOUND_BOX` = 0).

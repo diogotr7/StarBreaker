@@ -56,7 +56,7 @@ fn family() -> (MtlFile, crate::mtl::PaintVariant) {
 }
 
 fn submesh(material_id: u32, first_index: u32) -> crate::types::SubMesh {
-    crate::types::SubMesh {
+    crate::types::SubMesh { zone: None,
         material_name: None,
         material_id,
         source_material_id: None,

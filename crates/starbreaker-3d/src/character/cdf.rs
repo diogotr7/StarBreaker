@@ -7,7 +7,8 @@
 //! sub-meshes (eyes/teeth/eye-details) from those by directory co-location
 //! with the head `.skin` (see `character::mod::load_head_submeshes`).
 //!
-//! Entry point: [`parse_cdf`].
+//! Entry points: [`parse_cdf`]; [`model_path`] for any `.cdf`'s skeleton
+//! model (a rigid item's, which has no head).
 //! Key types: [`CharacterDefinition`], [`Attachment`], [`DeformerKind`].
 
 use starbreaker_cryxml::CryXmlNode;
@@ -59,6 +60,21 @@ impl DeformerKind {
             other => Self::Other(other.to_owned()),
         }
     }
+}
+
+/// The skeleton model (`<Model File=...>`) of any `.cdf` (a backpack's has
+/// no head). Errors as [`parse_cdf`] for malformed CryXmlB or no model.
+pub fn model_path(bytes: &[u8]) -> Result<String, CharacterError> {
+    let xml = starbreaker_cryxml::from_bytes(bytes).map_err(|e| CharacterError::CdfParse {
+        context: "CryXmlB decode".into(),
+        message: format!("{e:?}"),
+    })?;
+    let (mut skeleton_path, mut head, mut attachments) = (None, None, Vec::new());
+    walk(&xml, xml.root(), &mut skeleton_path, &mut head, &mut attachments);
+    skeleton_path.ok_or_else(|| CharacterError::CdfParse {
+        context: "<CharacterDefinition>".into(),
+        message: "no <Model File=...> element found".into(),
+    })
 }
 
 /// Parse a CryXmlB `.cdf` byte buffer into a [`CharacterDefinition`].

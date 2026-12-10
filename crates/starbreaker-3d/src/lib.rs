@@ -456,7 +456,7 @@ mod nmc_flatten_tests {
     }
 
     fn submesh(node_idx: u16, first_index: u32, num_indices: u32) -> SubMesh {
-        SubMesh {
+        SubMesh { zone: None,
             material_name: None,
             material_id: 0,
             source_material_id: None,

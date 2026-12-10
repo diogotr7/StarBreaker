@@ -12,7 +12,7 @@
 //!   and skin of the character's shaped copy of the same part (a
 //!   [`HeadMesh`] from the rig). The two share the `.skinm` vertex stream, so
 //!   the other streams carry over as they are.
-//! - [`PartSource::zones`]: each submesh's clothing zone (see
+//! - Each submesh's clothing zone (`SubMesh::zone`, see
 //!   [`super::clothing`]), read from the `.skinm`'s descriptors and
 //!   extra-word table ([`submesh_zones`]); [`PartSource::visible_submeshes`]
 //!   drops the zones other worn items cover.
@@ -47,9 +47,6 @@ pub(crate) struct PartSource {
     pub mesh: Mesh,
     pub materials: Option<crate::mtl::MtlFile>,
     pub nmc: Option<crate::nmc::NodeMeshCombo>,
-    /// Per `mesh.submeshes` entry: its clothing zone hash, when the file
-    /// names one.
-    pub zones: Vec<Option<u32>>,
 }
 
 impl PartSource {
@@ -60,19 +57,21 @@ impl PartSource {
         // The character shapes are LOD0 meshes.
         let opts = ExportOptions { lod_level: 0, material_mode: MaterialMode::None, ..ExportOptions::default() };
         let geom = geometry_path(skin_path);
-        let (mesh, materials, _, nmc) = load_single_mesh(p4k, &geom, material_path, &opts, &mut PngCache::new(), false)
+        let (mut mesh, materials, _, nmc) = load_single_mesh(p4k, &geom, material_path, &opts, &mut PngCache::new(), false)
             .map_err(|e| CharacterError::Customization(format!("{geom}: {e}")))?;
-        let zones = match p4k.read_file(&format!("{skin_path}m")).ok().as_deref().and_then(read_skin_mesh) {
-            Some(skin) => submesh_zones(&mesh.submeshes, &skin.submeshes, &skin.extra_words),
-            None => vec![None; mesh.submeshes.len()],
-        };
-        Ok(Self { skin_path: skin_path.to_owned(), mesh, materials, nmc, zones })
+        if let Some(skin) = p4k.read_file(&format!("{skin_path}m")).ok().as_deref().and_then(read_skin_mesh) {
+            let zones = submesh_zones(&mesh.submeshes, &skin.submeshes, &skin.extra_words);
+            for (submesh, zone) in mesh.submeshes.iter_mut().zip(zones) {
+                submesh.zone = zone;
+            }
+        }
+        Ok(Self { skin_path: skin_path.to_owned(), mesh, materials, nmc })
     }
 
     /// Indices of the submeshes whose zone is not in `hidden`.
     pub(crate) fn visible_submeshes(&self, hidden: &HashSet<u32>) -> Vec<usize> {
         (0..self.mesh.submeshes.len())
-            .filter(|&i| !self.zones.get(i).copied().flatten().is_some_and(|z| hidden.contains(&z)))
+            .filter(|&i| !self.mesh.submeshes[i].zone.is_some_and(|z| hidden.contains(&z)))
             .collect()
     }
 
@@ -106,8 +105,7 @@ impl PartSource {
     #[cfg(test)]
     pub(crate) fn from_head_mesh(name: &str, mesh: &HeadMesh) -> Self {
         let mesh = shared::mesh_from_head(mesh, &[]);
-        let zones = vec![None; mesh.submeshes.len()];
-        Self { skin_path: name.to_owned(), mesh, materials: None, nmc: None, zones }
+        Self { skin_path: name.to_owned(), mesh, materials: None, nmc: None }
     }
 }
 
@@ -158,7 +156,7 @@ mod tests {
     }
 
     fn submesh(material_id: u32) -> SubMesh {
-        SubMesh {
+        SubMesh { zone: None,
             material_name: None,
             material_id,
             source_material_id: None,
@@ -181,7 +179,7 @@ mod tests {
         mesh.secondary_uvs = Some(vec![[0.75, 0.5]; 2]);
         mesh.colors = Some(vec![[255, 0, 0, 255]; 2]);
         mesh.submeshes = vec![submesh(0), submesh(1)];
-        PartSource { skin_path: "eyes.skin".into(), mesh, materials: None, nmc: None, zones: vec![None, None] }
+        PartSource { skin_path: "eyes.skin".into(), mesh, materials: None, nmc: None }
     }
 
     fn descriptor(node: u16, first_index: u32, num_indices: u32) -> SubMeshDescriptor {
@@ -215,7 +213,7 @@ mod tests {
     #[test]
     fn hidden_zones_drop_their_submeshes() {
         let mut part = source();
-        part.zones = vec![Some(7), None];
+        part.mesh.submeshes[0].zone = Some(7);
         assert_eq!(part.visible_submeshes(&HashSet::new()), [0, 1]);
         assert_eq!(part.visible_submeshes(&[7].into()), [1], "a zone-less submesh always shows");
     }

@@ -412,7 +412,7 @@ mod tests {
     }
 
     fn submesh(material: &str, node_index: u16, num_indices: u32) -> SubMesh {
-        SubMesh {
+        SubMesh { zone: None,
             material_name: Some(material.to_string()),
             material_id: 0,
             source_material_id: None,

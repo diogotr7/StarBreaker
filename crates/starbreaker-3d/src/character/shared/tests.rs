@@ -267,10 +267,9 @@ fn zoned_rig() -> CharacterRig {
     let mut source = PartSource::from_head_mesh("teeth.skin", &part.mesh);
     let first = source.mesh.submeshes[0].clone();
     source.mesh.submeshes = vec![
-        crate::types::SubMesh { num_indices: 3, num_vertices: 3, ..first.clone() },
-        crate::types::SubMesh { first_index: 3, num_indices: 3, first_vertex: 3, num_vertices: 3, ..first },
+        crate::types::SubMesh { num_indices: 3, num_vertices: 3, zone: Some(7), ..first.clone() },
+        crate::types::SubMesh { first_index: 3, num_indices: 3, first_vertex: 3, num_vertices: 3, zone: Some(8), ..first },
     ];
-    source.zones = vec![Some(7), Some(8)];
     part.source = Arc::new(source);
     rig
 }
@@ -281,7 +280,7 @@ fn zoned_rig() -> CharacterRig {
 fn covered_zones_are_not_written() {
     let mut rig = zoned_rig();
     rig.parts[0].hidden_zones = [7].into();
-    let payloads = rig.part_payloads("root", |_| String::new()).unwrap();
+    let payloads = rig.part_payloads("root", Covered::Removed, |_| String::new()).unwrap();
     assert_eq!(payloads.len(), 1);
     let mesh = &payloads[0].mesh;
     assert_eq!(mesh.submeshes.len(), 1);
@@ -290,13 +289,26 @@ fn covered_zones_are_not_written() {
     assert_eq!(mesh.skin.as_ref().map(|s| s.joints.len()), Some(3));
 }
 
+/// A package that keeps what is covered writes every zone, each submesh
+/// with its zone, also a part that is fully covered.
+#[test]
+fn kept_covered_zones_are_written_with_their_zone() {
+    let mut rig = zoned_rig();
+    rig.parts[0].hidden_zones = [7, 8].into();
+    let payloads = rig.part_payloads("root", Covered::Kept, |_| String::new()).unwrap();
+    assert_eq!(payloads.len(), 1);
+    let zones: Vec<_> = payloads[0].mesh.submeshes.iter().map(|s| s.zone).collect();
+    assert_eq!(zones, [Some(7), Some(8)]);
+    assert_eq!(payloads[0].mesh.positions.len(), 6);
+}
+
 /// A part with every submesh covered (a body under an undersuit) is not
 /// written at all; its bones stay in the skeleton.
 #[test]
 fn fully_covered_parts_are_not_written() {
     let mut rig = zoned_rig();
     rig.parts[0].hidden_zones = [7, 8].into();
-    assert!(rig.part_payloads("root", |_| String::new()).unwrap().is_empty());
+    assert!(rig.part_payloads("root", Covered::Removed, |_| String::new()).unwrap().is_empty());
     assert_eq!(rig.bones().len(), 2);
 }
 
@@ -452,7 +464,7 @@ fn rig_glb_rejects_a_mismatched_part_source() {
 #[test]
 fn part_payloads_carry_materials_and_geometry_paths() {
     let rig = pipeline_rig();
-    let payloads = rig.part_payloads("character", |s| format!("Characters/x/{}", s.skin_path)).unwrap();
+    let payloads = rig.part_payloads("character", Covered::Removed, |s| format!("Characters/x/{}", s.skin_path)).unwrap();
     assert_eq!(payloads.len(), 1);
     let p = &payloads[0];
     assert_eq!(p.entity_name, "teeth");

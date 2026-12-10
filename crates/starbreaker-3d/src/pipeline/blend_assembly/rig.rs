@@ -6,7 +6,8 @@
 //!   deforms exactly like the glTF skin (`inverse(bind) · pose`). Bones with
 //!   no name are skipped (their children hang under the nearest named
 //!   ancestor), as the glTF writer skips them.
-//! - [`RigObject`]: an armature `Object` + `bArmature` + bones, ready to write.
+//! - [`RigObject`]: an armature `Object` + `bArmature` + bones, ready to write;
+//!   `RigObject::bone` gives a bone's length, for an object parented to it.
 //! - [`shape_key_targets`]: morph targets as absolute shape-key positions.
 //! - [`bone_curves`] / [`shape_key_curves`]: animation clips as pose-bone and
 //!   shape-key F-Curves; [`RigObject`] and [`animate_shape_keys`] attach them
@@ -201,6 +202,9 @@ pub(super) struct RigObject {
     data: ArmatureData,
     anim: Option<(u64, Vec<u8>)>,
     actions: Vec<ActionData>,
+    /// Each bone's name and display length (Blender parents an object to a
+    /// bone at its tail).
+    bone_lengths: Vec<(String, f32)>,
 }
 
 /// Actions for `clips` on one ID: the first assigned through a new
@@ -280,13 +284,19 @@ impl RigObject {
             return Ok(None);
         }
         let object_ptr = ptrs.alloc();
+        let bone_lengths = rests.iter().map(|r| (r.name.clone(), r.length)).collect();
         let data = ArmatureData::new(name, &rests, ptrs).map_err(crate::error::Error::Other)?;
         let mut object = build_armature_object(name, data.armature_ptr, loc, quat, scale, parent_ptr);
         let (anim, actions) = id_actions(clips, |c| bone_curves(c, bones), str::to_owned, (ID_OB, name), ptrs)?;
         if let Some((ptr, _)) = &anim {
             write_ptr(&mut object, ID_ADT_OFFSET, *ptr);
         }
-        Ok(Some(Self { object_ptr, object, data, anim, actions }))
+        Ok(Some(Self { object_ptr, object, data, anim, actions, bone_lengths }))
+    }
+
+    /// The bone `name` (any case) and its display length, if the armature has it.
+    pub fn bone(&self, name: &str) -> Option<(&str, f32)> {
+        self.bone_lengths.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(n, l)| (n.as_str(), *l))
     }
 
     /// Write the `OB` block and its `AnimData`, the armature and its bones,

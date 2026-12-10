@@ -12,7 +12,7 @@ fn final_decomposed_export_classifies_dds_as_reusable_textures() {
     sub.texture_slots.clear();
     sub.diffuse_tex = Some("Data/Test/synthetic_ddna.tif".into());
     sub.normal_tex = sub.diffuse_tex.clone();
-    let mut mesh = super::super::tests::sample_mesh(vec![crate::types::SubMesh {
+    let mut mesh = super::super::tests::sample_mesh(vec![crate::types::SubMesh { zone: None,
         material_name: Some(sub.name.clone()),
         material_id: 0,
         source_material_id: None,

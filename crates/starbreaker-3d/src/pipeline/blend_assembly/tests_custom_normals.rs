@@ -15,7 +15,7 @@ fn bent_quad(normals: Option<Vec<[f32; 3]>>) -> Mesh {
     mesh.positions = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.3], [0.0, 1.0, 0.0]];
     mesh.indices = vec![0, 1, 2, 0, 2, 3];
     mesh.normals = normals;
-    mesh.submeshes = vec![SubMesh {
+    mesh.submeshes = vec![SubMesh { zone: None,
         material_name: Some("mat".to_string()),
         material_id: 0,
         source_material_id: None,

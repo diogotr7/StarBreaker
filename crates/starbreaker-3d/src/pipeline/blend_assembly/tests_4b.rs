@@ -223,7 +223,7 @@ fn test_decal_face_indices_use_source_material_id() {
         normals: None,
         tangents: None,
         colors: None,
-        submeshes: vec![SubMesh {
+        submeshes: vec![SubMesh { zone: None,
             material_name: None,
             material_id: 0,
             source_material_id: Some(2),
@@ -266,7 +266,7 @@ fn test_decal_face_indices_fall_back_to_submesh_material_name() {
         normals: None,
         tangents: None,
         colors: None,
-        submeshes: vec![SubMesh {
+        submeshes: vec![SubMesh { zone: None,
             material_name: Some("Decal_POM".to_string()),
             material_id: 7,
             source_material_id: None,
@@ -310,7 +310,7 @@ fn test_decal_face_indices_prefers_material_name_over_mismatched_source_material
         tangents: None,
         colors: None,
         submeshes: vec![
-            SubMesh {
+            SubMesh { zone: None,
                 material_name: Some("Damage_Internal_Structure".to_string()),
                 material_id: 0,
                 source_material_id: Some(2),
@@ -320,7 +320,7 @@ fn test_decal_face_indices_prefers_material_name_over_mismatched_source_material
                 num_vertices: 3,
                 node_parent_index: 0,
             },
-            SubMesh {
+            SubMesh { zone: None,
                 material_name: Some("Decal_POM_A".to_string()),
                 material_id: 1,
                 source_material_id: Some(7),

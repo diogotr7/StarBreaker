@@ -14,8 +14,20 @@
 //!   sits on a hidden port (the DNA head is the item on `Head_ItemPort`);
 //!   `Outfit::parts`: the body and garments as rig parts with their covered
 //!   zones (`CharacterRig::dress`).
+//! - `Outfit::rigid_payloads`: the rigid items as package children on their port bone.
+//! - [`Outfit::scene_block`]: the `root_entity.character.outfit` block of a
+//!   package that keeps what is covered (`docs/decomposed-export-contract.md`,
+//!   "Character pieces"): each piece with its record, port, type, material,
+//!   object and covered zones, and the covered CHF ports and objects.
+//! - `Outfit::rigid`: the loadout's rigid items ([`RigidPiece`]: a backpack on
+//!   the core's bone port), each with the piece that owns its port, the
+//!   [`super::rigid::Mount`] and the bone-to-item-root transform; recorded in
+//!   the `outfit` block as `rigid[]`.
+//! - [`piece_geometry_path`]: the short shared path of a piece's mesh.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
+
+use serde_json::{Value, json};
 use std::sync::Arc;
 
 use starbreaker_chf::{ChfData, ItemPort};
@@ -28,6 +40,7 @@ use super::head_skin::{BindPoseSkeleton, HeadMesh};
 use super::items::{HeadItemMesh, load_skin_part};
 use super::loadout::{Garment, LoadoutEntry, pick_worn_variant, resolve_garments};
 use super::part_source::{PartSource, geometry_path};
+use super::rigid::{Mount, helper_transform, item_root, port_mount};
 use super::shared::{CharacterPart, stem};
 use super::gender_tag;
 
@@ -42,6 +55,18 @@ pub struct GarmentMesh {
     pub hidden_zones: HashSet<u32>,
 }
 
+/// A rigid item of the outfit, placed on a bone ([`super::rigid`]).
+#[derive(Clone)]
+pub struct RigidPiece {
+    /// The item; `geometry` is its own (a `.cdf`, `.cga`).
+    pub garment: Garment,
+    /// Class of the piece that owns the port; empty: the body.
+    pub owner: String,
+    pub mount: Mount,
+    /// Bone → item root, in the game's joint space.
+    pub item_root: glam::Mat4,
+}
+
 /// A character's body and garments (see the module docs).
 #[derive(Clone, Default)]
 pub struct Outfit {
@@ -49,6 +74,7 @@ pub struct Outfit {
     /// Zone hashes of the body the garments cover.
     pub body_hidden_zones: HashSet<u32>,
     pub garments: Vec<GarmentMesh>,
+    pub rigid: Vec<RigidPiece>,
     /// CHF ports (lowercase) hidden by a garment, with every port under them.
     hidden_chf_ports: HashSet<String>,
     /// The worn `.skin`s (DataCore paths, lowercase) of the CHF items on
@@ -71,6 +97,14 @@ impl Outfit {
         }
         let root_port = chf.itemport.name.to_string();
         let worn = resolve_garments(db, loadout, gender_tag(chf.dna.gender_hash), &root_port);
+        let gender = gender_tag(chf.dna.gender_hash);
+        let rigid = worn.rigid.iter().filter_map(|g| match rigid_piece(p4k, db, chf, &worn.garments, &worn.rigid, g, gender) {
+            Ok(r) => Some(r),
+            Err(e) => {
+                eprintln!("rigid item {}: skipped ({e})", g.item);
+                None
+            }
+        }).collect();
         let garments: Vec<(Garment, HeadMesh, BindPoseSkeleton, PartSource)> = worn
             .garments
             .into_iter()
@@ -105,7 +139,6 @@ impl Outfit {
             .collect();
         let hidden = hidden_ports_under(&chf.itemport, &worn.hidden_ports);
         let hidden_chf_ports = hidden.iter().map(|p| p.name.to_string().to_lowercase()).collect();
-        let gender = gender_tag(chf.dna.gender_hash);
         let hidden_chf_geometry = hidden
             .iter()
             .filter(|p| !p.id.is_empty())
@@ -115,7 +148,7 @@ impl Outfit {
                 pick_worn_variant(&variants, gender).map(|v| geometry_path(&v.geometry_path).to_lowercase())
             })
             .collect();
-        Self { body, body_hidden_zones, garments, hidden_chf_ports, hidden_chf_geometry }
+        Self { body, body_hidden_zones, garments, rigid, hidden_chf_ports, hidden_chf_geometry }
     }
 
     /// Whether the CHF item `item` is worn (its port is not hidden).
@@ -127,6 +160,135 @@ impl Outfit {
     /// path) is on a hidden port.
     pub fn hides_geometry(&self, path: &str) -> bool {
         self.hidden_chf_geometry.contains(&geometry_path(path).to_lowercase())
+    }
+
+    /// The CHF ports (lowercase) a garment covers, with every port under
+    /// them (a full helmet covers `Head_ItemPort`).
+    pub fn covered_ports(&self) -> BTreeSet<String> {
+        self.hidden_chf_ports.iter().cloned().collect()
+    }
+
+    /// Whether `skin_path` (P4k path) is the mesh of the body or a garment.
+    pub(crate) fn is_piece(&self, skin_path: &str) -> bool {
+        self.body.iter().map(|b| &b.source.skin_path).chain(self.garments.iter().map(|g| &g.source.skin_path))
+            .any(|p| p.eq_ignore_ascii_case(skin_path))
+    }
+
+    /// The `root_entity.character.outfit` block (see the module docs):
+    /// `covered_objects` names the rig parts (and the head) that a covered
+    /// CHF port hides; `head_covered` whether the head is one of them.
+    pub(crate) fn scene_block(&self, head_covered: bool, covered_objects: &BTreeSet<String>) -> Value {
+        let zones = |z: &HashSet<u32>| z.iter().copied().collect::<BTreeSet<u32>>().into_iter().collect::<Vec<_>>();
+        let body = self.body.as_ref().map(|b| {
+            json!({
+                "object": stem(&b.item.geometry),
+                "record": b.item.record.to_string(),
+                "port": b.item.port,
+                "material": b.item.material,
+                "source_geometry": b.item.geometry,
+                "geometry": piece_geometry_path(&b.source.skin_path),
+                "covered_zones": zones(&self.body_hidden_zones),
+            })
+        });
+        let pieces: Vec<Value> = self
+            .garments
+            .iter()
+            .map(|g| {
+                json!({
+                    "object": stem(&g.garment.geometry),
+                    "class": g.garment.item,
+                    "record": g.garment.record.to_string(),
+                    "port": g.garment.port,
+                    "port_path": g.garment.port_path,
+                    "type": g.garment.item_type,
+                    "material": g.garment.material,
+                    "source_geometry": g.garment.geometry,
+                    "geometry": piece_geometry_path(&g.source.skin_path),
+                    "covered_zones": zones(&g.hidden_zones),
+                })
+            })
+            .collect();
+        let rigid: Vec<Value> = self
+            .rigid
+            .iter()
+            .map(|r| {
+                json!({
+                    "object": r.garment.item,
+                    "class": r.garment.item,
+                    "record": r.garment.record.to_string(),
+                    "port": r.garment.port,
+                    "port_path": r.garment.port_path,
+                    "type": r.garment.item_type,
+                    "owner": r.owner,
+                    "bone": r.mount.bone,
+                    "item_helper": r.mount.item_helper,
+                    "source_geometry": r.garment.geometry,
+                    "bone_to_item": r.item_root.to_cols_array(),
+                })
+            })
+            .collect();
+        json!({
+            "body": body,
+            "pieces": pieces,
+            "rigid": rigid,
+            "covered_ports": self.covered_ports(),
+            "head_covered": head_covered,
+            "covered_objects": covered_objects,
+        })
+    }
+
+    /// The rigid items as package children of `root`: each one's own mesh
+    /// (and skeleton, for a `.cdf`) at its source path, shared like any item
+    /// mesh, under its port bone with the bone-to-item-root transform as the
+    /// child offset. Items that fail to load are reported and skipped.
+    pub(crate) fn rigid_payloads(
+        &self,
+        p4k: &MappedP4k,
+        root: &str,
+        opts: &crate::pipeline::ExportOptions,
+    ) -> Vec<crate::types::EntityPayload> {
+        self.rigid
+            .iter()
+            .filter_map(|r| {
+                let loaded = crate::pipeline::entity_export::export_entity_from_paths(
+                    p4k,
+                    &r.garment.geometry,
+                    &r.garment.material,
+                    opts,
+                );
+                let (mesh, materials, textures, nmc, palette, geometry_path, material_path, bones, skeleton_source_path) =
+                    match loaded {
+                        Ok(l) => l,
+                        Err(e) => {
+                            eprintln!("rigid item {}: mesh skipped ({e})", r.garment.item);
+                            return None;
+                        }
+                    };
+                let (offset_position, offset_rotation) = offset_parts(r.item_root);
+                Some(crate::types::EntityPayload {
+                    mesh,
+                    materials,
+                    textures,
+                    nmc,
+                    palette,
+                    geometry_path,
+                    material_path,
+                    bones,
+                    skeleton_source_path,
+                    entity_name: r.garment.item.clone(),
+                    entity_category: None,
+                    attach_def_type: Some(r.garment.item_type.clone()),
+                    parent_node_name: r.mount.bone.clone(),
+                    parent_entity_name: root.to_owned(),
+                    no_rotation: false,
+                    offset_position,
+                    offset_rotation,
+                    detach_direction: [0.0; 3],
+                    port_flags: String::new(),
+                    ui_bindings: Vec::new(),
+                })
+            })
+            .collect()
     }
 
     /// The body and the garments as rig parts, each with its covered zones.
@@ -149,6 +311,67 @@ impl Outfit {
     }
 }
 
+/// The [`RigidPiece`] of the rigid item `item`: the owner of its port is the
+/// item whose port path is its own less the last port (the body when that
+/// is the root), from `garments` or the other rigid items.
+fn rigid_piece(
+    p4k: &MappedP4k,
+    db: &Database,
+    chf: &ChfData,
+    garments: &[Garment],
+    rigid: &[Garment],
+    item: &Garment,
+    gender: &str,
+) -> Result<RigidPiece, super::CharacterError> {
+    let err = |m: String| super::CharacterError::Loadout(m);
+    let parent = &item.port_path[..item.port_path.len().saturating_sub(1)];
+    let owner = garments.iter().chain(rigid).find(|g| g.port_path.as_slice() == parent);
+    let record = match owner {
+        Some(o) => db.record_by_id(&o.record),
+        None if parent.len() == 1 => db.record_by_id(&chf.itemport.id),
+        None => return Err(err(format!("no worn item owns port {}", item.port_path.join("/")))),
+    }
+    .ok_or_else(|| err("the port owner's record is not in DataCore".into()))?;
+    let mount = port_mount(db, record, &item.port, &[gender.to_owned()])?
+        .ok_or_else(|| err(format!("port {} is not a bone port", item.port)))?;
+    let helper = match mount.item_helper.as_str() {
+        "" => None,
+        name => Some(helper_transform(p4k, &item.geometry, name)?),
+    };
+    Ok(RigidPiece {
+        garment: item.clone(),
+        owner: owner.map(|o| o.item.clone()).unwrap_or_default(),
+        item_root: item_root(mount.offset, helper),
+        mount,
+    })
+}
+
+/// The package geometry path of a piece (the body or a garment, P4k or
+/// DataCore path `skin_path`): one shared copy for every character, at
+/// `Characters/Pieces/<folder>/<file>` (the source's last folder and file
+/// name). The source directories are deep, and Windows cannot open library
+/// paths past 260 characters; the folder and file name are unique over the
+/// character `.skin` files of the game (checked on the LIVE build of
+/// 10 Dec 2026: 18,534 files).
+pub fn piece_geometry_path(skin_path: &str) -> String {
+    let path = geometry_path(skin_path);
+    let mut parts = path.rsplit('/');
+    let file = parts.next().unwrap_or(&path);
+    match parts.next() {
+        Some(folder) => format!("Characters/Pieces/{folder}/{file}"),
+        None => format!("Characters/Pieces/{file}"),
+    }
+}
+
+/// A child offset (`offset_position`, `offset_rotation` in degrees) equal to
+/// `m`: the inverse of [`super::rigid::offset_matrix`] (translation, then an
+/// XYZ Euler rotation), the convention the package writers apply.
+fn offset_parts(m: glam::Mat4) -> ([f32; 3], [f32; 3]) {
+    let (_, rotation, translation) = m.to_scale_rotation_translation();
+    let (x, y, z) = rotation.to_euler(glam::EulerRot::XYZ);
+    (translation.to_array(), [x.to_degrees(), y.to_degrees(), z.to_degrees()])
+}
+
 /// The ports of the CHF tree under `root` that are in `hidden` or below
 /// one that is.
 fn hidden_ports_under<'p>(root: &'p ItemPort, hidden: &[String]) -> Vec<&'p ItemPort> {
@@ -163,4 +386,27 @@ fn hidden_ports_under<'p>(root: &'p ItemPort, hidden: &[String]) -> Vec<&'p Item
         stack.extend(port.children.iter().map(|c| (c, is_hidden)));
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pieces_share_a_short_path_of_their_folder_and_file() {
+        assert_eq!(
+            piece_geometry_path(r"Data\Objects\Characters\Human\male_v7\armor\cds\m_cds_medium_armor_01_core.skin"),
+            "Characters/Pieces/cds/m_cds_medium_armor_01_core.skin"
+        );
+        assert_eq!(piece_geometry_path("Objects/Characters/a/b.skin"), "Characters/Pieces/a/b.skin");
+    }
+
+    #[test]
+    fn a_rigid_item_offset_rebuilds_its_bone_to_item_transform() {
+        let m = super::super::rigid::offset_matrix(glam::Vec3::new(0.1, -0.2, 0.3), glam::Vec3::new(10.0, 20.0, 30.0))
+            * glam::Mat4::from_translation(glam::Vec3::new(0.0, 0.05, -0.4)).inverse();
+        let (position, rotation) = offset_parts(m);
+        let back = super::super::rigid::offset_matrix(position.into(), rotation.into());
+        assert!(back.abs_diff_eq(m, 1e-5), "{back:?} != {m:?}");
+    }
 }

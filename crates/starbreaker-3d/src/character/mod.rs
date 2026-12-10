@@ -20,6 +20,7 @@ pub mod clothing;
 pub mod loadout;
 pub mod outfit;
 pub mod wear;
+pub mod rigid;
 pub mod apply;
 pub mod blendshapes;
 pub mod cdf;
@@ -137,7 +138,7 @@ pub fn chf_to_character_glb(
     let mut assets = identity_context::HeadAssets::load(p4k, chf.dna.gender_hash, chf.dna.variant_hash)?;
     assets.bind_part_materials(p4k, &items::default_loadout_parts(p4k, db, &chf.itemport, gender_tag(chf.dna.gender_hash)))?;
     let outfit = outfit::Outfit::load(p4k, db, &chf, loadout);
-    assets.character_rig(&chf.dna, &items, &outfit, animation)?.to_glb()
+    assets.character_rig(&chf.dna, &items, &outfit, animation, shared::Covered::Removed)?.to_glb()
 }
 
 /// A character's gender: picks gendered meshes (DataCore sub-geometry tags
