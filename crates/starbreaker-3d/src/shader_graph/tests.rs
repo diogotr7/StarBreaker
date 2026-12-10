@@ -149,6 +149,18 @@ fn each_texture_slot_gives_its_tiling() {
     assert!(!v.attributes.contains_key("TexSlot2.Tiling"));
 }
 
+/// The engine's per-instance glow factor (`GetPerInstanceGlowFactor`,
+/// WOR-1463): 0 without the linked-glow flag `MtlFlags` 0x8000, 1 with it
+/// and no `TexSlot1` texture, 2 with both.
+#[test]
+fn the_glow_factor_is_0_1_or_2_from_the_linked_glow_flag_and_texslot1() {
+    let factor = |xml: &str| material_values(&mtl(xml).materials[0], &Defaults, false).attributes["$GlowFactor"].clone();
+    assert_eq!(factor(r#"<Material Name="a" Shader="Illum" MtlFlags="524416"><Textures><Texture Map="TexSlot1" File="d.tif"/></Textures></Material>"#), [0.0]);
+    assert_eq!(factor(r#"<Material Name="b" Shader="Illum" MtlFlags="557184"/>"#), [1.0]);
+    assert_eq!(factor(r#"<Material Name="c" Shader="Illum" MtlFlags="0x8000"><Textures><Texture Map="TexSlot2" File="n.tif"/></Textures></Material>"#), [1.0]);
+    assert_eq!(factor(r#"<Material Name="d" Shader="Illum" MtlFlags="557184"><Textures><Texture Map="TexSlot1" File="d.tif"/></Textures></Material>"#), [2.0]);
+}
+
 /// A material with no `TexMod` has the identity as the texture coordinate
 /// matrix of its slots (`MatDecalOverlayTCMatrix`). An animated `TexMod` on this
 /// slot has no static matrix. Other slots retain their own values.

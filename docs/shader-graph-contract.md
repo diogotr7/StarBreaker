@@ -787,8 +787,10 @@ has no other writer. `source.translator_version` is `tidy-23` (WOR-1239: a texel
   constants. `Instance Glow` (`parameter`, `vector`, WOR-1381) is the glow
   of the instance, `instData.glow`, that `MeshDecal`, `Illum` and
   `HardSurface` add to the emission as `glow * GetPerInstanceGlowFactor()`
-  (`ShadeLib.CalculateEmissive`); the factor is an assumed 1 (the CPU sets
-  it). Its value in the graph is 0. The add-on sets it from the object
+  (`ShadeLib.CalculateEmissive`). The factor is the material constant
+  `$GlowFactor`, derived as the engine's CPU does (WOR-1463): 0 without the
+  linked-glow flag `MtlFlags` 0x8000 (the term then folds away), 1 with it,
+  2 with it and a `TexSlot1` texture. Its value in the graph is 0. The add-on sets it from the object
   property `starbreaker_instance_glow` (`docs/decomposed-export-contract.md`,
   Light Records), and keeps 0 without it. This is a meaning for an input name
   that is already valid, so it keeps the version (see the

@@ -475,15 +475,17 @@ fn hair_pbr_has_the_instance_glow_dissolve_word() {
 /// `glow * GetPerInstanceGlowFactor()` (`CalculateEmissive`, WOR-1381). In
 /// the families that read it this way, it is one live vector input
 /// `Instance Glow` that never folds (the add-on drives it from the linked
-/// lights), and the factor (`_TintOverWrite_Opacity_fAlphaRef_GlowFactor.w`,
-/// set by the CPU) is an assumed 1.
+/// lights), and the factor (`_TintOverWrite_Opacity_fAlphaRef_GlowFactor.w`)
+/// is the material's `$GlowFactor`, which the export derives as the engine's
+/// CPU does (0, 1 or 2, WOR-1463). A material without it has no value.
 #[test]
-fn the_instance_glow_is_a_live_vector_input_with_an_assumed_factor_of_1() {
+fn the_instance_glow_is_a_live_vector_input_scaled_by_the_material_glow_factor() {
     let all = tables().unwrap();
     let rg = "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.glowRG";
     let b = "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.glowB_dissolveBiasScale_skinningExtraWeights_projEffects_unused";
     let factor = "PER_MATERIAL._TintOverWrite_Opacity_fAlphaRef_GlowFactor.w";
-    let m = MaterialValues::default();
+    let m = MaterialValues { attributes: [("$GlowFactor".to_owned(), vec![2.0])].into(), ..MaterialValues::default() };
+    let none = MaterialValues::default();
     for family in ["MeshDecal", "Illum", "HardSurface"] {
         let table = all.iter().find(|t| t.family == family).unwrap();
         let binding = TableBinding::new(table, &m);
@@ -491,9 +493,9 @@ fn the_instance_glow_is_a_live_vector_input_with_an_assumed_factor_of_1() {
             let live = binding.live(leaf, Some(field), Unpack::Half).unwrap();
             assert_eq!((live.name.as_str(), live.component, live.foldable), ("Instance Glow", Some(component), false), "{family} {leaf}");
         }
-        let rule = &table.view_constants[factor];
-        assert_eq!(rule.value, 1.0, "{family}");
-        assert_eq!(binding.value(Kind::F, factor), Some(1.0f32.to_bits()), "{family}");
+        assert!(!table.view_constants.contains_key(factor), "{family}");
+        assert_eq!(binding.value(Kind::F, factor), Some(2.0f32.to_bits()), "{family}");
+        assert_eq!(TableBinding::new(table, &none).value(Kind::F, factor), None, "{family}");
     }
 }
 
@@ -786,8 +788,9 @@ fn a_material_attribute_fills_its_leaf() {
 /// gives the value that the export reads for it (`starbreaker-3d` `mtl.rs`
 /// and the tiling of a slot with no `TexMod`), so such a material keeps its
 /// graph. Before the `absent` field, the binding used 0 for every attribute.
-/// Slot-specific texture matrices are computed by the exporter. Empty
-/// MaterialValues do not invent them; animated modifiers have no static value.
+/// Slot-specific texture matrices and `$GlowFactor` are computed by the
+/// exporter. Empty MaterialValues do not invent them; animated modifiers have
+/// no static value.
 #[test]
 fn each_shipped_table_gives_the_export_value_for_an_absent_attribute() {
     let export_value = |attribute: &str| -> f32 {
@@ -806,7 +809,7 @@ fn each_shipped_table_gives_the_export_value_for_an_absent_attribute() {
         let b = TableBinding::new(&table, &empty);
         for (leaf, rule) in &table.material_attributes {
             let got = b.value(Kind::F, leaf).map(f32::from_bits);
-            if rule.attribute.contains(".TexCoordMatrix.") {
+            if rule.attribute.contains(".TexCoordMatrix.") || rule.attribute == "$GlowFactor" {
                 assert_eq!(got, None, "{}: {leaf}", table.family);
                 continue;
             }

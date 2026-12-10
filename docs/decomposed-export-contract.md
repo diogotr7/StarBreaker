@@ -423,7 +423,9 @@ light: `Emissive = glowColour * (materialGlow + instanceGlow * GlowFactor)`
 MtlFlags bit `0x8000` and no `Glow` (for example `Glow_Linked` and
 `Decal_Glow_Linked`). The CPU sets the value, and the shader cache does not
 show it. The working reading is the light's state colour × intensity ×
-`glow_multiplier`, in the light's own units, with `GlowFactor = 1`. A link
+`glow_multiplier`, in the light's own units. `GlowFactor` is per material
+and lives in the shader graph, not here: 0 without MtlFlags `0x8000`, 1 with
+it, 2 with it and a `TexSlot1` texture (WOR-1463). A link
 that names no brush of the light's `.soc` is dropped with a warning. A `.soc`
 with a second IncludedObjects list gives the brushes of that list no key.
 

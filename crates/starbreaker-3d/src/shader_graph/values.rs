@@ -5,7 +5,8 @@
 //! parameters (the material's value, else the default of the shader,
 //! [`ParamDefaults`]), and for each layer the sources `layer.<attribute>`,
 //! `material.<attribute>` and `param.<public parameter>`; the tiling of each
-//! texture slot and the static texture coordinate matrices of individual slots. A value that no
+//! texture slot and the static texture coordinate matrices of individual slots,
+//! and the engine-derived per-instance glow factor `$GlowFactor`. A value that no
 //! file and no shader default has is left out. Malformed authored attributes,
 //! parameters and tiling keep empty vectors so they cannot use absent defaults.
 //! Nothing is invented: the variant is then not translated, and the report names the input;
@@ -73,6 +74,24 @@ fn tiling(texture: &AuthoredTexture) -> Option<[f32; 2]> {
     Some([axis("TileU")?, axis("TileV")?])
 }
 
+/// The engine's per-instance glow factor of a material
+/// (`PM_TintOverWrite_Opacity_fAlphaRef_GlowFactor.w`, read by
+/// `GetPerInstanceGlowFactor`). The game sets it on the CPU (LIVE
+/// `StarCitizen.exe`, `SRenderShaderResources::MT_UpdateConstants`, WOR-1466):
+/// 0 without the linked-glow flag `MtlFlags` 0x8000, else 1, or 2 when
+/// `TexSlot1` names a texture. Confidence: medium on the `TexSlot1` part —
+/// WOR-1466 did not confirm that the engine's slot 0 is `TexSlot1`, nor that it
+/// leaves an empty slot empty (a default texture there would make it always 2).
+fn glow_factor(sub: &SubMaterial) -> f32 {
+    if sub.material_flags() & 0x8000 == 0 {
+        0.0
+    } else if sub.texture_slots.iter().any(|t| t.slot == "TexSlot1" && !t.path.is_empty()) {
+        2.0
+    } else {
+        1.0
+    }
+}
+
 /// The values of `sub`. `has_palette`: the object has a tint palette.
 #[cfg(test)]
 pub(crate) fn material_values(sub: &SubMaterial, defaults: &dyn ParamDefaults, has_palette: bool) -> MaterialValues {
@@ -114,6 +133,7 @@ pub(crate) fn material_values_with_flags(
         };
         attributes.insert(format!("{}.Tiling", texture.slot), value);
     }
+    attributes.insert("$GlowFactor".to_owned(), vec![glow_factor(sub)]);
     // These are the slots of the engine's three PER_MATERIAL TC matrices.
     // A matrix that moves with time keeps each cell that does not under its
     // own name, and each that does as an expression of the time (`moving`);

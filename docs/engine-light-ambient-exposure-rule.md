@@ -200,6 +200,63 @@ calls `CalculateEmissive`), so in game a light panel does add bounce light;
 Cycles does the same with emission shaders. With `K = 1`, lights and emission
 share units and the ratio of a screen to a lit wall is fixed by the data.
 
+### Instance glow of a GeomLink-linked brush (WOR-1463)
+
+The shader adds `instData.glow * GlowFactor` to the material glow, in the same
+linear units (`CalculateEmissive`; `instData.glow` is three raw half floats,
+`FXConstantDefs.unpackGlow`). So a linked strip is as bright as an unlinked one
+when its instance glow equals `400 * Glow²` of its `*_Unlinked` sibling: 25 for
+`Decal_Glow_Unlinked` (`Glow` 0.25) and 36 for `Glow_Unlinked` (0.3) in
+`drak_int_master_01`. The WOR-1381 working rule (state colour × `intensity` ×
+`glowMultiplier`, factor 1) gives 0.01 to 0.5 for the Clipper's linked lights.
+
+The CPU side is not in the shader cache. It was read from the LIVE game
+executable (`CGeomLinkManager::AddGlow`, `CRenderProxy::AddGlowForSlot` and the
+light render node's glow update; formulas paraphrased, nothing copied). The
+light node computes an amount and hands it to the linked brush:
+
+```
+amount = colour * colour2 * glowMult * (1 + 1/r)^2 * S
+colour   = state colour * intensity (the light colour); its Rec. 709 luminance
+           in all three channels when the light has the flag that matches
+           miscParams.linkIgnoresColor
+colour2  = a second per-light RGB the node keeps (setter slot next to the
+           light-style setters); assumed white at rest, not traced to data
+glowMult = node field set from the third of three consecutive multipliers
+           (specular, fog, glow), so miscParams.glowMultiplier
+r        = bulb radius (setter clamps to >= 0.002 m); for a planar light
+           r = (planeWidth + planeHeight) / 4
+S        = omni:      4π r²
+           projector: Ω r², Ω = 4 asin(sin²(a)), a = half FOV (clamped to
+                      87.5°), the solid angle of the square frustum; or 4 r²
+                      when a node flag (not yet mapped) is set; x 0.5 when the
+                      projector has a texture
+           planar:    planeWidth * planeHeight (setter clamps each to >= 0.004)
+```
+
+For omni and projector lights `(1 + 1/r)² r² = (1 + r)²`, so the amount is the
+light colour × `glowMultiplier` × solid angle × `(1 + r)²`. The brush side tags
+the amount with a unit byte (the light sends 2, which passes unchanged; 1 and 3
+are divided by π, 5 is multiplied by 0.001, 0 is no glow), clamps it, rounds it
+to steps of 1/512 and stores it per render object. Only then does the shader
+multiply by the per-material `GlowFactor`
+(`PM_TintOverWrite_Opacity_fAlphaRef_GlowFactor.w`, material constant id
+`0x1f`). It is not a material attribute; the CPU picks it from a flag
+(WOR-1466, LIVE `StarCitizen.exe`, `SRenderShaderResources::MT_UpdateConstants`):
+0 without the linked-glow flag `MtlFlags` 0x8000, 1 with it, 2 with it and a
+`TexSlot1` texture. The shader graph export derives it the same way
+(`$GlowFactor`, WOR-1463). `Glow_Linked` has both, so its factor is 2; the
+LayerBlend_V2 packer stores the same value as its `glowFactor`.
+
+For the Clipper strips (projectors, bulb 0.2 m, FOV 90°, textured), `S (1 +
+1/r)² ≈ 0.5 × 2.09 × 1.44 ≈ 1.5`: the amount is only about 1.5× the WOR-1381
+value, and `GlowFactor` 2 doubles it (about 0.6 for a 0.2 light): still far
+below the unlinked siblings' 25 to 36. The WOR-1382 probe measured at exposure 0
+against the image mean, which a thin strip barely moves: the strip at glow
+0.05 is about 16× that image's mean (0.003). Metered to middle grey by the
+engine's auto exposure (section 6), such a strip may already clip white. So the comparison has to be made with `--exposure auto` before any
+further factor is looked for.
+
 ## 5. Ambient and reflections
 
 - Hangar (`hangar_xltop_001.soc`): `EnvironmentProbe` entities
@@ -250,4 +307,5 @@ registered in `docs/game-tone-map-and-exposure.md`).
 | retire `LIGHT_AUTHORED_INTENSITY_SCALE`, `AMBIENT_PROXY_DIRECT_FACTOR`, `LIGHT_VISUAL_GAIN` | exporter + add-on | after the add-on uses the rule (WOR-1049) |
 | Cycles window `phys * fade * (t d / rb)^2`, `f = 0.2` stand-in | exporter lamp node tree + add-on `create_light` | done (WOR-1360 rule, WOR-1361 build) |
 | `K`, planar size, shot-8 exposure | Tom | WOR-1318 |
+| instance glow of a linked brush: light-side geometry term (section 4) | exporter `blend_assembly/instance_glow.rs` | found (WOR-1463), not built; `colour2` and one projector flag still unknown. `GlowFactor` built in the shader graph (WOR-1463) |
 | render comparison against shot 1 | add-on | window only: bg/hull 2.31 -> 0.83 with `f = 0.2` (WOR-1361); albedo still open (WOR-1359) |
