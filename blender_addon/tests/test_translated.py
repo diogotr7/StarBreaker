@@ -147,9 +147,16 @@ class Importer(TranslatedMixin, DecalsMixin):
 
     def _ensure_runtime_shadowless_wrapper_group(self):
         """A group with the sockets of the real wrapper (its nodes are not under test)."""
-        tree = bpy.data.node_groups.get("StarBreaker Runtime Shadowless Wrapper")
+        return self._wrapper_stub("StarBreaker Runtime Shadowless Wrapper")
+
+    def _ensure_runtime_backface_cull_group(self):
+        return self._wrapper_stub("StarBreaker Runtime Backface Cull")
+
+    @staticmethod
+    def _wrapper_stub(name: str):
+        tree = bpy.data.node_groups.get(name)
         if tree is None:
-            tree = bpy.data.node_groups.new("StarBreaker Runtime Shadowless Wrapper", "ShaderNodeTree")
+            tree = bpy.data.node_groups.new(name, "ShaderNodeTree")
             tree.interface.new_socket(name="Shader", in_out="INPUT", socket_type="NodeSocketShader")
             tree.interface.new_socket(name="Shader", in_out="OUTPUT", socket_type="NodeSocketShader")
         return tree
@@ -1001,6 +1008,61 @@ class MaterialSettingsTests(TranslatedCase):
         wrapper = self.surface_link(material)
         self.assertEqual(wrapper.node_tree.name, "StarBreaker Runtime Shadowless Wrapper")
         self.assertEqual(wrapper.inputs["Shader"].links[0].from_socket.node.node_tree.name, "SB To Principled Standard")
+
+    def test_a_material_the_engine_culls_loses_its_back_face_for_the_camera(self) -> None:
+        # The engine culls back faces only when the MTL lacks 2SIDED and the variant's technique
+        # draws with CullMode = Back; the exporter writes that as ``alpha_config.cull_back``
+        # (WOR-1379). ``two_sided`` alone is not the rule: a HairPBR card without HAIR_CAP has
+        # two_sided false and CullMode = None, so it keeps both sides.
+        for alpha_config, culled in (
+            ({"two_sided": False, "cull_back": True}, True),
+            ({"two_sided": False, "cull_back": False}, False),  # HairPBR card, no HAIR_CAP
+            ({"two_sided": True, "cull_back": False}, False),
+            ({"two_sided": False}, False),  # export older than cull_back
+            (None, False),
+        ):
+            with self.subTest(alpha_config=alpha_config):
+                record = self.record(samples.one_op("add"), samples.OP_VALUES)
+                if alpha_config is not None:
+                    record.raw["alpha_config"] = alpha_config
+                material, built = self.build(Importer(self.root), record)
+                self.assertTrue(built)
+                names = []
+                node = self.surface_link(material)
+                while node.bl_idname == "ShaderNodeGroup" and not node.node_tree.name.startswith("SB To Principled"):
+                    names.append(node.node_tree.name)
+                    node = node.inputs["Shader"].links[0].from_socket.node
+                self.assertEqual(names, ["StarBreaker Runtime Backface Cull"] if culled else [])
+
+    def test_the_backface_cull_group_drops_the_faces_that_the_engine_culls(self) -> None:
+        # The engine culls back faces in the camera pass and in the shadow pass (CullMode = Back
+        # in both techniques). A shadow ray runs from the point to the light, so the face that
+        # the light sees from behind is the face that the shadow ray sees from the front.
+        from starbreaker_addon.runtime.importer.groups import GroupsMixin
+
+        tree = GroupsMixin()._ensure_runtime_backface_cull_group()
+        mix = next(n for n in tree.nodes if n.bl_idname == "ShaderNodeMixShader")
+        self.assertEqual(mix.inputs[2].links[0].from_socket.node.bl_idname, "ShaderNodeBsdfTransparent")
+        self.assertEqual(mix.inputs[1].links[0].from_socket.node.bl_idname, "NodeGroupInput")
+        for ray, backfacing, culled in (
+            ("camera", 1.0, 1.0),
+            ("camera", 0.0, 0.0),
+            ("shadow", 0.0, 1.0),
+            ("shadow", 1.0, 0.0),
+            ("diffuse", 1.0, 0.0),
+            ("diffuse", 0.0, 0.0),
+        ):
+            with self.subTest(ray=ray, backfacing=backfacing):
+                context = fake_nodes.FakeContext(ray=ray, backfacing=backfacing)
+                self.assertEqual(fake_nodes.evaluate(mix.inputs[0].links[0].from_socket, context), culled)
+
+    def test_a_single_sided_decal_has_the_cull_after_the_shadowless_wrapper(self) -> None:
+        record = self.record(samples.one_op("add"), samples.OP_VALUES)
+        record.raw["alpha_config"] = {"two_sided": False, "cull_back": True}
+        material, _ = self.build(Importer(self.root), record, plan=plan_for("decal_stencil"))
+        cull = self.surface_link(material)
+        self.assertEqual(cull.node_tree.name, "StarBreaker Runtime Backface Cull")
+        self.assertEqual(cull.inputs["Shader"].links[0].from_socket.node.node_tree.name, "StarBreaker Runtime Shadowless Wrapper")
 
     def test_the_lighting_group_of_a_character_type_is_in_the_material(self) -> None:
         for lighting_type in ("skin", "eye", "hair"):

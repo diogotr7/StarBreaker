@@ -3,9 +3,9 @@
 Extracted from ``runtime/_legacy.py``. Owns:
 
 * Virtual-tint palette decal defaults (``_virtual_tint_palette_decal_defaults``).
-* Surface→Output shadow wrapper wiring
-  (``_plan_casts_no_shadows``, ``_wire_surface_shader_to_output``,
-  ``_shadowless_surface_output``).
+* Surface→Output shadow and back-face wrapper wiring
+  (``_plan_casts_no_shadows``, ``_engine_culls_back_faces``,
+  ``_wire_surface_shader_to_output``, ``_shadowless_surface_output``).
 * Primary-surface-node introspection used by the export pipeline
   (``_primary_surface_node``, ``_is_shadow_wrapper_mix``).
 
@@ -28,6 +28,19 @@ from ..record_utils import (
     _public_param_triplet,
     _resolved_submaterial_palette_color,
 )
+
+
+def _engine_culls_back_faces(submaterial: SubmaterialRecord | None) -> bool:
+    """True when the sidecar says the engine culls this material's back faces.
+
+    ``alpha_config.cull_back`` is the exporter's verdict: the MTL lacks 2SIDED and the
+    variant's technique draws with ``CullMode = Back``. ``two_sided`` alone is not the
+    rule (a HairPBR card has two_sided false and CullMode = None). An export without
+    ``cull_back`` keeps both sides.
+    """
+    raw = getattr(submaterial, "raw", None) or {}
+    alpha_config = raw.get("alpha_config")
+    return isinstance(alpha_config, dict) and alpha_config.get("cull_back") is True
 
 
 class DecalsMixin:
@@ -175,20 +188,26 @@ class DecalsMixin:
         If ``_plan_casts_no_shadows(plan, submaterial)`` is True, insert the
         shared ``StarBreaker Runtime Shadowless Wrapper`` group so the
         surface becomes invisible to shadow rays while preserving top-level
-        graph hygiene. Otherwise link directly.
+        graph hygiene. A material whose sidecar has ``alpha_config.cull_back``
+        then goes through ``StarBreaker Runtime Backface Cull``: the engine
+        draws it with ``CullMode = Back`` (WOR-1379). Otherwise link directly.
         """
         if surface_shader is None:
             return
+        wrappers = []
         if self._plan_casts_no_shadows(plan, submaterial):
+            wrappers.append((self._ensure_runtime_shadowless_wrapper_group(), "StarBreaker Shadowless"))
+        if _engine_culls_back_faces(submaterial):
+            wrappers.append((self._ensure_runtime_backface_cull_group(), "StarBreaker Backface Cull"))
+        for step, (group, label) in enumerate(wrappers):
             wrapper = nodes.new("ShaderNodeGroup")
-            wrapper.node_tree = self._ensure_runtime_shadowless_wrapper_group()
+            wrapper.node_tree = group
             _refresh_group_node_sockets(wrapper)
-            wrapper.location = (output_node.location.x - 180, output_node.location.y - 140)
-            wrapper.label = "StarBreaker Shadowless"
+            wrapper.location = (output_node.location.x - 180 * (len(wrappers) - step), output_node.location.y - 140)
+            wrapper.label = label
             links.new(surface_shader, wrapper.inputs["Shader"])
-            links.new(wrapper.outputs["Shader"], output_node.inputs[0])
-        else:
-            links.new(surface_shader, output_node.inputs[0])
+            surface_shader = wrapper.outputs["Shader"]
+        links.new(surface_shader, output_node.inputs[0])
 
     def _shadowless_surface_output(
         self,

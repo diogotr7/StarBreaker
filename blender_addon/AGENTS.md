@@ -423,8 +423,14 @@ Records); engine research is in `../docs/star-citizen-lighting-research.md`.
 
 ## Material Pipeline Notes
 
-- **Glass** is rendered double-sided and uses a Light Path trick to
-  stay visible through stacked interior+exterior panes.
+- **Glass** uses a Light Path trick to stay visible through stacked
+  interior+exterior panes.
+- **Sidedness** follows the engine (`CullMode = Back` in the camera and shadow passes): a
+  material whose sidecar has `alpha_config.cull_back = true` goes through
+  `StarBreaker Runtime Backface Cull` (camera rays pass its back face; shadow rays pass the
+  face the light sees from behind). Do not read `two_sided` for this: some techniques draw
+  with `CullMode = None` whatever the MTL says (HairPBR cards). Exports without `cull_back`
+  keep both sides (WOR-1379).
 - **POM decals** gate host-material tinting: decals with POM height
   inherit the host palette; flat MeshDecals do not. A translated relief-only
   POM face draws a clone of its host face's material with the decal's diffuse and

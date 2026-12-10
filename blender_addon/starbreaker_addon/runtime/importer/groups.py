@@ -261,6 +261,69 @@ class GroupsMixin:
         group_tree["starbreaker_runtime_built_signature"] = "shadowless_wrapper_v1"
         return group_tree
 
+    def _ensure_runtime_backface_cull_group(self) -> bpy.types.ShaderNodeTree:
+        """Wrap a shader so the rays that the engine's culling drops pass through.
+
+        The engine draws a material with ``CullMode = Back`` in the camera pass and
+        in the shadow pass unless the MTL sets 2SIDED (WOR-1379). A camera ray
+        passes a back face. A shadow ray runs from the point to the light, so it
+        passes a face that it sees from the FRONT: the light sees that face from
+        behind. Bounce rays keep both sides (the engine has no such rays).
+        Factor: ``backfacing * (camera - shadow) + shadow``.
+        """
+        signature = "backface_cull_v1"
+        name = "StarBreaker Runtime Backface Cull"
+        self._invalidate_runtime_group_if_unexpected(
+            name,
+            signature,
+            {
+                "NodeGroupInput": 1,
+                "NodeGroupOutput": 1,
+                "ShaderNodeLightPath": 1,
+                "ShaderNodeNewGeometry": 1,
+                "ShaderNodeMath": 2,
+                "ShaderNodeBsdfTransparent": 1,
+                "ShaderNodeMixShader": 1,
+            },
+        )
+        group_tree, group_input, group_output = self._begin_runtime_shared_group(
+            name,
+            signature=signature,
+            inputs=[("Shader", "NodeSocketShader")],
+            outputs=[("Shader", "NodeSocketShader")],
+        )
+        if group_tree.get("starbreaker_runtime_built_signature") == signature:
+            return group_tree
+        nodes = group_tree.nodes
+        links = group_tree.links
+        light_path = nodes.new("ShaderNodeLightPath")
+        light_path.location = (-400, -200)
+        geometry = nodes.new("ShaderNodeNewGeometry")
+        geometry.location = (-400, -450)
+        camera_minus_shadow = nodes.new("ShaderNodeMath")
+        camera_minus_shadow.operation = "SUBTRACT"
+        camera_minus_shadow.use_clamp = False
+        camera_minus_shadow.location = (-200, -100)
+        culled = nodes.new("ShaderNodeMath")
+        culled.operation = "MULTIPLY_ADD"
+        culled.use_clamp = False
+        culled.location = (-200, -300)
+        transparent = nodes.new("ShaderNodeBsdfTransparent")
+        transparent.location = (0, -200)
+        mix_shader = nodes.new("ShaderNodeMixShader")
+        mix_shader.location = (200, 0)
+        links.new(_output_socket(light_path, "Is Camera Ray"), camera_minus_shadow.inputs[0])
+        links.new(_output_socket(light_path, "Is Shadow Ray"), camera_minus_shadow.inputs[1])
+        links.new(_output_socket(geometry, "Backfacing"), culled.inputs[0])
+        links.new(camera_minus_shadow.outputs[0], culled.inputs[1])
+        links.new(_output_socket(light_path, "Is Shadow Ray"), culled.inputs[2])
+        links.new(culled.outputs[0], mix_shader.inputs[0])
+        links.new(_output_socket(group_input, "Shader"), mix_shader.inputs[1])
+        links.new(transparent.outputs[0], mix_shader.inputs[2])
+        links.new(mix_shader.outputs[0], group_output.inputs["Shader"])
+        group_tree["starbreaker_runtime_built_signature"] = signature
+        return group_tree
+
     def _ensure_runtime_parallax_group(
         self,
         height_image: bpy.types.Image | None = None,

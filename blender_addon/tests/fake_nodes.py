@@ -419,6 +419,8 @@ class FakeContext:
     #: Scene properties that an Attribute node of type View Layer reads, by name.
     scene: dict[str, float] = field(default_factory=dict)
     backfacing: float = 0.0
+    #: The kind of the ray that hit the point: ``camera``, ``shadow`` or another (a bounce).
+    ray: str = "camera"
     #: Linear RGB (Blender converts the stored byte colour) and the stored alpha.
     vertex_color: tuple = (0.2, 0.05, 0.001)
     vertex_alpha: float = 0.4
@@ -541,7 +543,9 @@ def evaluate(socket: Socket, context: FakeContext, frame: Any = None) -> Any:
         assert node.layer_name == "Color"
         return (context.vertex_color, context.vertex_alpha)[index]
     if kind == "ShaderNodeLightPath":
-        return {"Ray Length": context.ray_length}[socket.name]
+        if socket.name == "Ray Length":
+            return context.ray_length
+        return float({"Is Camera Ray": "camera", "Is Shadow Ray": "shadow"}[socket.name] == context.ray)
     if kind == "ShaderNodeCameraData":
         return {"View Distance": context.view_distance, "View Z Depth": context.view_z_depth}[socket.name]
     if kind == "ShaderNodeTexCoord":
