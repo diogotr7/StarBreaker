@@ -45,6 +45,10 @@ every scene instance / object references one by **`palette_id`**.
 
 - **Ships:** the entity's `TintPaletteRef` selects the base palette; paint
   schemes / liveries swap it. Surfaced in `palettes.json` + `liveries.json`.
+  The ref is decoded whole (`pipeline/palette.rs` `tint_palette_from_ref`):
+  `RootRecord` tree, then the `ChildPath` node, then `SwizzleOverride`
+  (1-based ints, 1 = entryA). The same reader serves SubGeometry paint
+  palettes and the loadout children of socpak entities.
 - **Socpaks:** each `IncludedObject` carries a **`tint_palette_index`**
   (`crates/starbreaker-3d/src/included_objects.rs`) — an index into the socpak's
   `tint_palette_paths` list. `0xFFFF` / out-of-range / `unknown3 != 0` ⇒ no

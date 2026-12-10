@@ -528,10 +528,39 @@ fn extract_subgeometry_palette(
     geometry: &starbreaker_datacore::query::value::Value,
     source_name: Option<String>,
 ) -> Option<mtl::TintPalette> {
-    let palette_ref = get_value_field(geometry, "Palette")?;
-    let root_record = get_value_field(palette_ref, "RootRecord")?;
-    let root = get_value_field(root_record, "root")?;
-    Some(tint_palette_from_node(root, source_name))
+    tint_palette_from_ref(get_value_field(geometry, "Palette")?, source_name)
+}
+
+/// Decode a `TintPaletteRef` value: the `RootRecord` tree's root, or its
+/// `ChildPath` node when one is named, with the entries reordered by
+/// `SwizzleOverride` (1-based: 1 = entryA, 2 = entryB, 3 = entryC). `None` when
+/// the ref has no tree, or names a child or swizzle that does not resolve.
+fn tint_palette_from_ref(palette_ref: &Value, source_name: Option<String>) -> Option<mtl::TintPalette> {
+    let root = get_value_field(get_value_field(palette_ref, "RootRecord")?, "root")?;
+    let node = match get_value_string(palette_ref, "ChildPath").filter(|child| !child.is_empty()) {
+        Some(child) => {
+            let node = super::tint_palette_path::select_child_node(root, child);
+            if node.is_none() {
+                log::warn!("TintPaletteRef.ChildPath {child:?} is not a node of its tree");
+            }
+            node?
+        }
+        None => root,
+    };
+    let mut palette = tint_palette_from_node(node, source_name);
+    if let Some(swizzle) = get_value_field(palette_ref, "SwizzleOverride").filter(|v| !matches!(v, Value::Null)) {
+        let slot = |name: &str| match get_value_field(swizzle, name) {
+            Some(Value::Int32(n @ 1..=3)) => Some(*n as usize - 1),
+            _ => None,
+        };
+        let (Some(primary), Some(secondary), Some(tertiary)) = (slot("primary"), slot("secondary"), slot("tertiary"))
+        else {
+            log::warn!("TintPaletteRef.SwizzleOverride {swizzle:?} is not three entries in 1..=3");
+            return None;
+        };
+        super::tint_palette_path::apply_swizzle(&mut palette, [primary, secondary, tertiary]);
+    }
+    Some(palette)
 }
 
 /// Read the `TintPaletteRef.ChildPath` node `child` of a `TintPaletteTree`
@@ -643,8 +672,8 @@ pub(crate) fn query_geometry_variant_palette(
 }
 
 /// Strategy:
-/// 1. Try querying through the entity's Reference path (follows the Reference to the
-///    correct TintPaletteTree record, works when RootRecord is populated).
+/// 1. The entity's `TintPaletteRef` (`tint_palette_from_ref`: RootRecord tree,
+///    ChildPath node, SwizzleOverride), when RootRecord is populated.
 /// 2. Fallback: search for a TintPaletteTree record matching the entity name.
 pub(crate) fn query_tint_palette(db: &Database, record: &Record) -> Option<mtl::TintPalette> {
     let entity_name = db.resolve_string2(record.name_offset);
@@ -654,11 +683,14 @@ pub(crate) fn query_tint_palette(db: &Database, record: &Record) -> Option<mtl::
         .unwrap_or(entity_name)
         .to_lowercase();
 
-    // Strategy 1: Query through the entity's Reference path.
-    // This follows Components[SGeometryResourceParams].Geometry.Geometry.Palette.RootRecord
-    // through the Reference to the TintPaletteTree and reads colors directly.
-    let base = "Components[SGeometryResourceParams].Geometry.Geometry.Palette.RootRecord.root";
-    if let Some(palette) = query_tint_from_path(db, record, base, Some(short_name.clone())) {
+    // Strategy 1: the entity's own `TintPaletteRef`
+    // (Components[SGeometryResourceParams].Geometry.Geometry.Palette), with its
+    // ChildPath and SwizzleOverride applied.
+    let palette_ref = db
+        .compile_path::<Value>(record.struct_id(), "Components[SGeometryResourceParams].Geometry.Geometry.Palette")
+        .ok()
+        .and_then(|compiled| db.query_single::<Value>(&compiled, record).ok().flatten());
+    if let Some(palette) = palette_ref.and_then(|r| tint_palette_from_ref(&r, Some(short_name.clone()))) {
         return Some(palette);
     }
 
@@ -1208,5 +1240,72 @@ mod tests {
         assert_eq!(palette.finish.primary.glossiness, Some(180.0 / 255.0));
         assert_eq!(palette.finish.secondary.glossiness, Some(250.0 / 255.0));
         assert_eq!(palette.finish.glass.glossiness, None);
+    }
+
+    /// A `TintPaletteRef` value; synthetic grey levels tag each entry.
+    fn tint_palette_ref(child_path: &'static str, swizzle: Value<'static>) -> Value<'static> {
+        let node = |name: &'static str, a: u8, b: u8, c: u8, children: Vec<Value<'static>>| {
+            object(
+                "TintPalette",
+                vec![
+                    ("name", Value::String(name)),
+                    ("children", Value::Array(children)),
+                    ("entryA", tint_entry(a, a, a, 0, 0, 0, 255)),
+                    ("entryB", tint_entry(b, b, b, 0, 0, 0, 255)),
+                    ("entryC", tint_entry(c, c, c, 0, 0, 0, 255)),
+                ],
+            )
+        };
+        let root = node("Tree", 1, 2, 3, vec![node("Accent_a", 10, 20, 30, vec![])]);
+        object(
+            "TintPaletteRef",
+            vec![
+                ("RootRecord", object("TintPaletteTree", vec![("root", root)])),
+                ("ChildPath", Value::String(child_path)),
+                ("SwizzleOverride", swizzle),
+            ],
+        )
+    }
+
+    fn swizzle(primary: i32, secondary: i32, tertiary: i32) -> Value<'static> {
+        object(
+            "TintPaletteSwizzle",
+            vec![
+                ("primary", Value::Int32(primary)),
+                ("secondary", Value::Int32(secondary)),
+                ("tertiary", Value::Int32(tertiary)),
+            ],
+        )
+    }
+
+    fn grey(level: u8) -> [f32; 3] {
+        [srgb_to_linear(level as f32 / 255.0); 3]
+    }
+
+    #[test]
+    fn tint_palette_ref_without_suffix_reads_the_root() {
+        let palette = tint_palette_from_ref(&tint_palette_ref("", Value::Null), None).expect("palette");
+        assert_eq!([palette.primary, palette.secondary, palette.tertiary], [grey(1), grey(2), grey(3)]);
+    }
+
+    #[test]
+    fn tint_palette_ref_child_path_and_swizzle_select_and_permute() {
+        // `SwizzleOverride` is 1-based (1 = entryA): `<311>`.
+        let palette =
+            tint_palette_from_ref(&tint_palette_ref("accent_a", swizzle(3, 1, 1)), None).expect("palette");
+        assert_eq!([palette.primary, palette.secondary, palette.tertiary], [grey(30), grey(10), grey(10)]);
+    }
+
+    #[test]
+    fn tint_palette_ref_with_unresolvable_suffix_is_refused() {
+        assert!(tint_palette_from_ref(&tint_palette_ref("missing", Value::Null), None).is_none());
+        assert!(tint_palette_from_ref(&tint_palette_ref("", swizzle(0, 1, 2)), None).is_none());
+    }
+
+    #[test]
+    fn subgeometry_palette_honours_the_ref_suffixes() {
+        let geometry = object("SGeometryDataParams", vec![("Palette", tint_palette_ref("Accent_a", swizzle(2, 2, 3)))]);
+        let palette = extract_subgeometry_palette(&geometry, None).expect("palette");
+        assert_eq!([palette.primary, palette.secondary, palette.tertiary], [grey(20), grey(20), grey(30)]);
     }
 }
