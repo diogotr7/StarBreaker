@@ -78,7 +78,11 @@ reports nits as `luminance(scene * exposure) * 80`).
 
 `Histogram`: 256 buckets of log2 luminance over `[-14, 16]`; the darkest
 `nDiscardDark` and brightest `nDiscardBright` samples are dropped, the rest give
-the metered log luminance. The exposure rule (spelled out in
+the metered log luminance: the sample-weighted mean of the kept **bucket centres**
+(`ParallelReduce`; `ParallelReduce_Range` also keeps only buckets within
+`dynamicRange` of the brightest). A sample's weight is the solid angle of its pixel
+(`HistogramDebug`: `CalcProjectedPixelArea`, `QuantizeSolidAngle`), so the frame
+centre counts more than its corners. The exposure rule (spelled out in
 `RTT_CalculateLDRExposure`, which uses the same `OpticsExposure` helpers):
 
 ```
@@ -111,9 +115,32 @@ shader cache, not in DataCore (no exposure types) and not as files in the P4k:
   `HuePreservingShoulder(c * exposure, 80, 1, 0)` and `ToSRGB`. Blender's own
   "Standard" view transform is sRGB without a shoulder; "Filmic"/"AgX" are not
   the game curve.
-- `exposure` cannot be copied from the game. Solve it per shot: take a patch the
-  game keeps below the shoulder (display value < 0.5, linear region), such as
-  the grey hangar wall in shot 8, and pick the Blender exposure that matches it.
+- `exposure`: `render_shots.py --exposure auto` (the default, WOR-1389) meters
+  each render as above (`scripts/shader_compare/auto_exposure.py`) with the
+  neutral constants registered below. This is the engine's rule on the Blender
+  scene, so where the scene's light distribution differs from the game's (a
+  missing light term, a too-bright rig floor), the exposure differs with it: that
+  is a finding about the scene, not a reason to pick an exposure by eye.
+
+## Registered assumptions for the compare (WOR-1389)
+
+The metering compute pass (the one that fills `FrameState`) is not in the shader
+cache, and its CPU constants are not in the P4k (searched: `Engine/Config/**/*.cfg`
+has only `r_HDRRendering = 2` and `r_HDREyeAdaptationCache = 0`; no DataCore type,
+no file). No published default exists for this CIG-specific struct, so the compare
+takes the neutral value of each, which leaves the shader's own rule unchanged:
+
+| Constant | Taken | Effect |
+|---|---|---|
+| `autoEVCompSlopes` / `autoEVCompIntercepts` | 0 | no EV compensation: the metered scene goes to 0.18 |
+| `nDiscardDark` / `nDiscardBright` | 0 | every pixel counts |
+| `minExposure` / `maxExposure` | 0 / unbounded | no clamp |
+| `dynamicRange` (`ParallelReduce_Range`) | not used | plain `ParallelReduce` |
+| manual target / blend | off | |
+| adaptation half-lives | not used | a screenshot is a settled frame |
+
+Replace a row when evidence turns up (for example, an implied EV compensation that
+is the same function of EV across many shots of a correctly lit scene).
   Colour **ratios** (the plan's Step 3) depend on exposure only through the weak
   desaturation term while both patches stay below the shoulder; compare ratios
   in linear space (undo `ToSRGB` first).

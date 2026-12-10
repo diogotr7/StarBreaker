@@ -66,13 +66,16 @@ snap Blender, set `TMPDIR` to a folder under your home.
    ```bash
    blender -b --factory-startup <ship>_compare.blend \
      --python blender_addon/scripts/shader_compare/render_shots.py -- \
-     renders/ --camera 1.json [--camera 2.json ...] [--samples 256] [--device cpu] [--exposure 1.0] [--toe 0.0]
+     renders/ --camera 1.json [--camera 2.json ...] [--samples 256] [--device cpu] [--exposure auto] [--toe 0.0]
    ```
 
    The PNG is the game's SDR output of the EXR (`game_tonemap.py`, from
    `docs/game-tone-map-and-exposure.md`): `ToSRGB(HuePreservingShoulder(c * exposure))`.
-   The game's exposure and toe are engine constants, not in its data: solve the
-   exposure per shot from a grey patch below the shoulder (shot 8 wall).
+   `--exposure auto` (the default) meters each shot the way the engine does
+   (`auto_exposure.py`: a solid-angle weighted 256-bucket log-luminance histogram,
+   exposed to middle grey 0.18) and records the metering in the report. The engine's
+   CPU constants for it are not in the data; the neutral values taken are registered
+   in the doc. A number gives a fixed exposure instead.
 
    `render_report.json` has `gpu_idle_mib` (other programs, before the render)
    and `gpu_peak_mib` for each shot. The scene's own use is the peak minus the

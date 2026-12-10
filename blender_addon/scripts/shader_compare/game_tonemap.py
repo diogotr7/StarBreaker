@@ -3,9 +3,9 @@
 The final pass of the game (``docs/game-tone-map-and-exposure.md``, WOR-1319):
 ``out = ToSRGB(saturate(HuePreservingShoulder(c * exposure, maxNits=80, refWhite=1, toe)))``.
 
-``exposure`` and the toe are engine CPU constants, not in the game data: solve the
-exposure per shot from a patch below the shoulder (the compare tool, WOR-1321). The
-toe is 0 (an exactly linear toe) unless a shot shows otherwise.
+``exposure`` comes from ``auto_exposure.py`` (the engine's metering, WOR-1389) or is
+given. The toe is an engine CPU constant, not in the game data: 0 (an exactly linear
+toe) unless a shot shows otherwise.
 """
 
 from __future__ import annotations
