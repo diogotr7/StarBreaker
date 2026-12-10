@@ -116,7 +116,7 @@ shader cache, not in DataCore (no exposure types) and not as files in the P4k:
   "Standard" view transform is sRGB without a shoulder; "Filmic"/"AgX" are not
   the game curve.
 - `exposure`: `render_shots.py --exposure auto` (the default, WOR-1389) meters
-  each render as above (`scripts/shader_compare/auto_exposure.py`) with the
+  each render as above (`blender_addon/starbreaker_addon/runtime/auto_exposure.py`) with the
   neutral constants registered below. This is the engine's rule on the Blender
   scene, so where the scene's light distribution differs from the game's (a
   missing light term, a too-bright rig floor), the exposure differs with it: that
@@ -124,6 +124,12 @@ shader cache, not in DataCore (no exposure types) and not as files in the P4k:
   Colour **ratios** (the plan's Step 3) depend on exposure only through the weak
   desaturation term while both patches stay below the shoulder; compare ratios
   in linear space (undo `ToSRGB` first).
+- Add-on (any imported scene, WOR-1392): the N-panel's **Meter Exposure**
+  (`starbreaker.meter_exposure`, `runtime/view_exposure.py`) renders the scene
+  camera once, meters the linear render with the same `auto_exposure.py`, and
+  sets only Color Management: `exposure = log2(exposure)` stops, view transform
+  Standard, look None. Blender has no per-frame auto exposure, so it is run again
+  when the camera or the lights change. Materials and lights are not touched.
 - Bloom, vignette, grain and chromatic aberration: the plan's capture settings
   turn the optional ones off; bloom stays on in the game.
 

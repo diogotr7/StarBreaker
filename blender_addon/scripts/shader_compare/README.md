@@ -72,7 +72,7 @@ snap Blender, set `TMPDIR` to a folder under your home.
    The PNG is the game's SDR output of the EXR (`game_tonemap.py`, from
    `docs/game-tone-map-and-exposure.md`): `ToSRGB(HuePreservingShoulder(c * exposure))`.
    `--exposure auto` (the default) meters each shot the way the engine does
-   (`auto_exposure.py`: a solid-angle weighted 256-bucket log-luminance histogram,
+   (the add-on's `starbreaker_addon/runtime/auto_exposure.py`: a solid-angle weighted 256-bucket log-luminance histogram,
    exposed to middle grey 0.18) and records the metering in the report. The engine's
    CPU constants for it are not in the data; the neutral values taken are registered
    in the doc. A number gives a fixed exposure instead.

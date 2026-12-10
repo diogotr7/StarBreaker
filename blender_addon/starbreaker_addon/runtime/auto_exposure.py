@@ -1,5 +1,8 @@
 """bpy-free: Star Engine's auto exposure, metered from a linear render (numpy).
 
+Shared by the add-on (``view_exposure.py``, the Meter Exposure operator, WOR-1392) and the
+shader compare renders (``scripts/shader_compare/render_shots.py``, WOR-1389).
+
 The game exposes each frame from a 256-bucket histogram of log2 luminance
 (``docs/game-tone-map-and-exposure.md``, "Auto-exposure"; WOR-1389). From the shader cache:
 

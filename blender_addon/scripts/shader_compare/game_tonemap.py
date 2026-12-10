@@ -3,7 +3,7 @@
 The final pass of the game (``docs/game-tone-map-and-exposure.md``, WOR-1319):
 ``out = ToSRGB(saturate(HuePreservingShoulder(c * exposure, maxNits=80, refWhite=1, toe)))``.
 
-``exposure`` comes from ``auto_exposure.py`` (the engine's metering, WOR-1389) or is
+``exposure`` comes from ``starbreaker_addon/runtime/auto_exposure.py`` (the engine's metering, WOR-1389) or is
 given. The toe is an engine CPU constant, not in the game data: 0 (an exactly linear
 toe) unless a shot shows otherwise.
 """

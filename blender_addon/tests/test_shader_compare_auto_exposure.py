@@ -1,4 +1,4 @@
-"""The engine's auto exposure for a linear render (``scripts/shader_compare/auto_exposure.py``)."""
+"""The engine's auto exposure for a linear render (``starbreaker_addon/runtime/auto_exposure.py``)."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_shader_compare_game_tonemap import np  # noqa: E402  (the real numpy, past the stubs)
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "shader_compare"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "starbreaker_addon" / "runtime"))  # bpy-free module
 
 
 @unittest.skipIf(np is None, "needs numpy")

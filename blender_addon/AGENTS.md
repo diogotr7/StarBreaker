@@ -37,6 +37,10 @@ prefer a one-liner or a compact code block over prose.
   `test_translated_glass.py` also runs one (`translated_glass_blender_probe.py`). A snap Blender has
   its own `/tmp`: set `TMPDIR` to a folder under your home, or the probe finds no file.
 - A probe that renders from `--factory-startup` must delete the default cube first: it hides the object.
+- `tests/test_view_exposure_blender.py` (`view_exposure_blender_probe.py`) runs the Meter Exposure
+  operator headless; `SB_VIEW_EXPOSURE_PROBE_BLEND` + `SB_VIEW_EXPOSURE_PROBE_CAMERAS` (camera files,
+  `os.pathsep`-separated) run it on an imported ship. An EXR from `save_render` is linear: view
+  exposure and view transform do not reach it.
 - A probe that registered the add-on and then reopens a file must `unregister()` first: `open_mainfile`
   in a running script keeps the classes, so a second `register()` fails (`translated_hair_lobes_blender_probe.py`).
 - Blender keeps 63 characters of a node label and cuts the rest silently; put long text in a custom property.

@@ -10,7 +10,7 @@ this same .blend, so it is in this scene's world space. For each one: ``<name>.e
 tool), ``<name>.png`` (the game's SDR display map of the EXR, ``game_tonemap.py``, with
 ``--exposure`` and ``--toe``), then ``render_report.json`` with the time and
 memory of each shot. ``--exposure auto`` (the default) meters each shot the way the engine
-does (``auto_exposure.py``, WOR-1389) and records the metering in the report; a number is a
+does (the add-on's ``runtime/auto_exposure.py``, WOR-1389) and records the metering in the report; a number is a
 fixed linear exposure for every shot.
 
 Memory: ``nvidia-smi`` samples the GPU's used memory every 100 ms during the render
@@ -34,7 +34,9 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from camera_spec import ShotCamera, load_camera  # noqa: E402
-from auto_exposure import auto_exposure  # noqa: E402
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from starbreaker_addon.runtime.auto_exposure import auto_exposure  # noqa: E402
 from game_tonemap import display_map  # noqa: E402
 
 CAMERA_PREFIX = "SC shot "

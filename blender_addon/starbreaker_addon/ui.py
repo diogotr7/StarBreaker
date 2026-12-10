@@ -1014,6 +1014,31 @@ class STARBREAKER_OT_dump_metadata(Operator):
         return {"FINISHED"}
 
 
+class STARBREAKER_OT_meter_exposure(Operator):
+    """Render the scene camera once and set the view exposure by the game's auto exposure"""
+
+    bl_idname = "starbreaker.meter_exposure"
+    bl_label = "Meter Exposure"
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context: bpy.types.Context) -> bool:
+        return context.scene is not None and context.scene.camera is not None
+
+    def execute(self, context: bpy.types.Context) -> set[str]:
+        from .runtime.view_exposure import apply_view_exposure, meter_scene
+
+        try:
+            metering = meter_scene(context.scene)
+        except RuntimeError as exc:
+            self.report({"ERROR"}, str(exc))
+            return {"CANCELLED"}
+        stops = apply_view_exposure(context.scene, metering)
+        self.report({"INFO"}, f"Exposure {stops:+.2f} stops (x{metering.exposure:.3g}), "
+                              f"metered log2 luminance {metering.log_lum_metered:.2f}")
+        return {"FINISHED"}
+
+
 class STARBREAKER_OT_make_instances_real(Operator):
     bl_idname = "starbreaker.make_instances_real"
     bl_label = "Make Instances Real"
@@ -1391,6 +1416,7 @@ class STARBREAKER_PT_tools(Panel):
         actions.operator_menu_enum(STARBREAKER_OT_apply_paint.bl_idname, "paint_id", text="Apply Paint", icon="BRUSH_DATA")
         actions.operator(STARBREAKER_OT_refresh_materials.bl_idname, text="Refresh Materials", icon="MATERIAL")
         layout.operator(STARBREAKER_OT_dump_metadata.bl_idname, icon="TEXT")
+        layout.operator(STARBREAKER_OT_meter_exposure.bl_idname, icon="CAMERA_DATA")
 
         tuning = layout.box()
         tuning.prop(context.scene, SCENE_MATERIAL_SOURCE_PROP, text="Shaders")
@@ -1707,6 +1733,7 @@ CLASSES = [
     STARBREAKER_OT_apply_livery,
     STARBREAKER_OT_switch_light_state,
     STARBREAKER_OT_dump_metadata,
+    STARBREAKER_OT_meter_exposure,
     STARBREAKER_OT_make_instances_real,
     STARBREAKER_OT_apply_animation_mode,
     STARBREAKER_OT_edit_animation_instance,
