@@ -37,19 +37,28 @@ def write_package(name: str) -> None:
     root["starbreaker_scene_path"] = scene_rel
     armature = bpy.data.objects.new(f"{name}_armature", bpy.data.armatures.new(f"{name}_armature"))
     armature.parent = root
-    mesh = bpy.data.meshes.new(f"{name}_body")
-    mesh.from_pydata([(0, 0, 0), (1, 0, 0), (0, 1, 0)], [], [(0, 1, 2)])
+    # The exporter links each mesh from a shared `Data/` library (WOR-1320).
+    library = export_root / "Data" / "Objects" / f"{name}_body.blend"
+    library.parent.mkdir(parents=True, exist_ok=True)
+    source = bpy.data.meshes.new(f"{name}_body")
+    source.from_pydata([(0, 0, 0), (1, 0, 0), (0, 1, 0)], [], [(0, 1, 2)])
+    bpy.data.libraries.write(str(library), {source}, fake_user=True)
+    bpy.data.meshes.remove(source)
+    with bpy.data.libraries.load(str(library), link=True) as (src, dst):
+        dst.meshes = [f"{name}_body"]
+    mesh = dst.meshes[0]
     body = bpy.data.objects.new(f"{name}_body", mesh)
     body.parent = root
     body.modifiers.new("Armature", "ARMATURE").object = armature
     for obj in (root, armature, body):
         collection.objects.link(obj)
     data = {collection, extra, root, armature, body}
-    bpy.data.libraries.write(str(folder / "scene.blend"), data, fake_user=False)
+    bpy.data.libraries.write(str(folder / "scene.blend"), data, fake_user=False, path_remap="RELATIVE_ALL")
     for obj in (body, armature, root):
         bpy.data.objects.remove(obj)
     for c in (collection, extra):
         bpy.data.collections.remove(c)
+    bpy.data.libraries.remove(mesh.library)
 
 
 write_package("default_male_LOD0_TEX0")
@@ -89,6 +98,14 @@ def snapshot() -> dict:
         "scene_collections": sorted(c.name for c in bpy.context.scene.collection.children),
         "collections": sorted(c.name for c in bpy.data.collections),
         "build": character.build,
+        "body_meshes": sorted(
+            # [mesh, vertex count, linked from a library, library missing]
+            [o.data.name, len(o.data.vertices), o.data.library is not None,
+             bool(o.data.library and o.data.library.is_missing)]
+            for o in bpy.data.objects
+            if any(m.type == "ARMATURE" for m in o.modifiers)
+        ),
+        "status": bpy.context.window_manager.starbreaker_character_job_status,
     }
 
 
@@ -115,8 +132,37 @@ assert sorted(bpy.ops.starbreaker.character_new(gender="female")) == ["FINISHED"
 out["female_status"] = run_to_end()
 out["female"] = snapshot()
 
+# A failed import after the append leaves the scene as it was (WOR-1482).
+from starbreaker_addon.runtime import package_ops  # noqa: E402
+
+refresh = package_ops.refresh_materials_for_package_root
+
+
+def failing_refresh(context, root):
+    raise RuntimeError("probe: refresh failed")
+
+
+package_ops.refresh_materials_for_package_root = failing_refresh
+try:
+    assert sorted(bpy.ops.starbreaker.character_new(gender="male")) == ["FINISHED"]
+    out["failed_status"] = run_to_end()
+finally:
+    package_ops.refresh_materials_for_package_root = refresh
+out["after_failure"] = snapshot()
+
+# A result with no export folder gives a plain message.
+from starbreaker_addon.character import cli_result, panel  # noqa: E402
+
+try:
+    panel.apply_result(bpy.context.scene.name, cli_result.BuildResult(ok=True, message="", data={"scene": "x"}))
+    out["no_export_root"] = None
+except Exception as exc:  # noqa: BLE001
+    out["no_export_root"] = str(exc)
+
 state.get(bpy.context.scene).show_face = True
-saved = export_root / "probe.blend"
+# Saved in another folder than the package: the linked meshes must still resolve.
+saved = export_root.parent / "saves" / "deep" / "probe.blend"
+saved.parent.mkdir(parents=True)
 bpy.ops.wm.save_as_mainfile(filepath=str(saved))
 bpy.ops.preferences.addon_disable(module="starbreaker_addon")
 bpy.ops.wm.read_homefile(app_template="")

@@ -84,9 +84,20 @@ class CharacterPanelBlenderTests(unittest.TestCase):
         self.assertNotIn("StarBreaker default_male_LOD0_TEX0", female["collections"])
         self.assertTrue(female["user_object"])
 
+        # A failure after the append (here: the material refresh) changes nothing.
+        failed = out["after_failure"]
+        self.assertIn("could not be added to the scene: probe: refresh failed", out["failed_status"])
+        for key in ("roots", "state_root", "armatures", "collections", "scene_collections", "body_meshes", "build"):
+            self.assertEqual(failed[key], female[key], key)
+        self.assertEqual(
+            out["no_export_root"], "StarBreaker gave a result with no export folder or no scene."
+        )
+
         reopened = out["reopened"]
         self.assertEqual(reopened["state_root"], "StarBreaker default_female_LOD0_TEX0")
         self.assertEqual(reopened["build"]["gender"], "Female")
+        # The body mesh is linked from `Data/`, and resolves from the file saved elsewhere.
+        self.assertEqual(reopened["body_meshes"], [["default_female_LOD0_TEX0_body", 3, True, False]])
         self.assertEqual(out["reopened_sections"], [True, True, False])
 
 

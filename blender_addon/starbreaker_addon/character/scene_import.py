@@ -3,8 +3,9 @@
 `import_character` appends the package collection from the package's
 `scene.blend` (the exporter's rig: one armature, skinned meshes linked from the
 shared `Data/` files), records the export root on the package root, builds the
-materials (`package_ops.refresh_materials_for_package_root`) and removes the
-character that it replaces. The scene.json importer (`package_ops.import_package`)
+materials (`package_ops.refresh_materials_for_package_root`) and then removes the
+character that it replaces. If a step fails, it removes what it appended and the
+scene stays as it was (WOR-1482). The scene.json importer (`package_ops.import_package`)
 is not used: it builds no armature for a character package.
 The caller makes the undo step (plan WOR-1431, section 4.2).
 """
@@ -92,9 +93,14 @@ def import_character(
     if not blend.is_file():
         raise CharacterImportError(f"The character package has no scene.blend: {blend}")
     collection, root = _append_package_collection(blend)
-    scene.collection.children.link(collection)
-    root[PROP_EXPORT_ROOT] = str(root_dir)
+    try:
+        scene.collection.children.link(collection)
+        root[PROP_EXPORT_ROOT] = str(root_dir)
+        refresh_materials_for_package_root(context, root)
+    except BaseException:
+        # Leave the scene as it was: the old character stays (WOR-1482).
+        remove_collection_tree(collection)
+        raise
     if replace is not None and replace != root:
         remove_character(replace)
-    refresh_materials_for_package_root(context, root)
     return root

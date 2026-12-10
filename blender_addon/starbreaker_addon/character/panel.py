@@ -46,6 +46,8 @@ def apply_result(scene_name: str, result: BuildResult) -> str:
     if scene is None:
         raise scene_import.CharacterImportError(f"The scene {scene_name} no longer exists.")
     data = result.data
+    if not data.get("export_root") or not result.scene:
+        raise scene_import.CharacterImportError("StarBreaker gave a result with no export folder or no scene.")
     character = state.get(scene)
     with context.temp_override(**_window_override(context, scene)):
         root = scene_import.import_character(
