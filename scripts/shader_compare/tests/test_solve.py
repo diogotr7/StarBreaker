@@ -11,7 +11,8 @@ import numpy as np
 
 from scripts.shader_compare.camera import Camera, euler_to_matrix, look_at, matrix_to_euler, perturbed
 from scripts.shader_compare.edges import distance_transform, edge_mask, sample
-from scripts.shader_compare.solve import camera_error, edge_points_from_passes, fit_camera, search_camera
+from scripts.shader_compare.solve import (_camera, _dolly, _params, camera_error, edge_points_from_passes,
+                                          edges_near_ship, fit_camera, search_camera)
 
 W, H = 640, 360
 
@@ -35,6 +36,19 @@ SHIP = np.concatenate([
     box_edges((-2, 0, -1), (6, 22, 0.6)),
     box_edges((-8, 0, 3), (3, 0.5, 4)),
 ])
+
+
+def ship_surface(n, seed):
+    """Random points on the faces of the ship's boxes (paint or greebles)."""
+    rng = np.random.default_rng(seed)
+    out = []
+    for centre, size, count in (((0, 0, 0), (20, 6, 4), n), ((-2, 0, -1), (6, 22, 0.6), n),
+                                ((-8, 0, 3), (3, 0.5, 4), n // 4)):
+        p = rng.uniform(-1, 1, (count, 3))
+        axis = rng.integers(0, 3, count)
+        p[np.arange(count), axis] = np.sign(p[np.arange(count), axis])
+        out.append(p * np.asarray(size, float) / 2 + np.asarray(centre, float))
+    return np.concatenate(out)
 
 
 def draw(cam, points):
@@ -156,6 +170,41 @@ class SolveTests(unittest.TestCase):
         for i, (fov, direction) in enumerate([(60, (1, -1, 0.4)), (70, (-1, -1, 0.3)), (80, (0, -1, 0.15))]):
             with self.subTest(fov=fov):
                 self.check(fov, 70.0, direction, seed=i)
+
+    def test_busy_inside_does_not_shrink_the_ship(self):
+        # A real screenshot: the ship's inside is full of edges the model does
+        # not have (paint), and the model has edges the image does not resolve
+        # (greebles). One-way, shrinking the ship onto its busy inside scored
+        # better than the true camera (WOR-1328).
+        for i, (fov, direction) in enumerate([(60, (1, -1, 0.4)), (70, (-1, -1, 0.3))]):
+            with self.subTest(fov=fov):
+                truth = true_camera(fov, direction)
+                target = draw(truth, SHIP) | draw(truth, ship_surface(3000, seed=100 + i))
+                model = np.concatenate([SHIP, ship_surface(3000, seed=200 + i)])
+                init = moved(truth, 70.0, seed=i)
+                cover = draw(init, ship_surface(20000, seed=300 + i))
+                start = search_camera(model, distance_transform(target, 40), 40, init,
+                                      ship_edges=edges_near_ship(target, cover, 40))
+                res = fit_camera(model, [(distance_transform(target, cap), cap) for cap in (12, 4)], start)
+                err = camera_error(res.camera, truth, SHIP)
+                self.assertLess(err["reprojection_mean_px"], 1.0, err)
+
+    def test_fov_parameter_is_a_dolly_zoom(self):
+        # Changing only the FOV parameter keeps the image of points at the
+        # reference depth in place: FOV and distance are separate search
+        # directions, not one shallow coupled valley (WOR-1328, side view).
+        cam = true_camera(60, (1, 0, 0.12))
+        dolly = _dolly(cam, SHIP)
+        p = _params(cam)
+        q = p.copy()
+        q[6] = 50.0
+        a, b = _camera(p, cam, dolly), _camera(q, cam, dolly)
+        np.testing.assert_allclose(a.location, cam.location)
+        forward = -euler_to_matrix(cam.rotation_euler)[:, 2]
+        right = euler_to_matrix(cam.rotation_euler)[:, 0]
+        at_ref = np.asarray(cam.location) + forward * dolly[0] + right * np.array([[-5.0], [0.0], [7.0]])
+        np.testing.assert_allclose(b.project(at_ref)[0], a.project(at_ref)[0], atol=1e-6)
+        self.assertGreater(np.linalg.norm(np.asarray(b.location) - cam.location), 1.0)
 
     def test_two_identical_images_give_zero_distance(self):
         truth = true_camera(70, (1, -1, 0.4))

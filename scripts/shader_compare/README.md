@@ -29,6 +29,12 @@ The ship's geometry gives the known points; no hand-picked points.
 3. First step: a sampled search around the rough start (cross-entropy
    method), because a ship has many edges and plain descent stops in a local
    minimum. Then Levenberg-Marquardt with smaller caps.
+   The search score is two-way: it also adds the mean distance from each
+   screenshot edge near the ship (within the search cap of the start camera's
+   ship pixels) to the nearest projected point. With the one-way score alone, a
+   camera that shrinks the ship onto its own busy inside (paint, panel lines)
+   scored better than the true camera on a game screenshot (WOR-1328). The
+   score alone does not show this; the overlay does.
 4. Render again from the new camera and repeat.
 
 Fitted: location, rotation, horizontal FOV. `--fix-fov` keeps the start FOV.
@@ -78,13 +84,18 @@ view (front 3/4, rear 3/4, side) and true FOV 60, 70, 80, with a floor, a back
 wall and a sun so the image has shadow and wall edges that are not ship. The
 solve starts 3 % of the distance away, turned 2 degrees, at FOV 70. Pass: mean
 pixel shift of 2000 ship vertices at most 1.5 px at 1280x720, FOV within 1.5
-degrees (the measured noise floor of the edge fit is 0.6-1.2 px; see `proof.py`). Then the compare tool must report zero difference between two renders
+degrees or an FOV error that alone moves the vertices at most 0.6 px (the
+side view cannot see the FOV: about 0.12 px per degree) (the measured noise
+floor of the edge fit is 0.6-1.2 px; see `proof.py`). Then the compare tool must report zero difference between two renders
 of the same scene. `report.json` keeps the numbers per case.
 
 ## Limits
 
 - The proof's screenshots are Cycles renders of the same geometry. A game
   screenshot has different shading and more clutter; check the overlay.
+  The real-shot check: Clipper shot 1 (`ships/wor1325_clipper1/shot1_1920.png`,
+  workspace tree) from rough starts at FOV 90 and 114 gives the same camera
+  (0.2 px apart, FOV 88.6-88.7).
 - Workbench renders of an export .blend came out empty in headless Blender
   5.3 (cause not found), so the proof and the passes use Cycles.
 - Close-ups (shots 4-5) are not solved (plan revision 6).

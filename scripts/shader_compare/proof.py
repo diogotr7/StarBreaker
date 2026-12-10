@@ -38,14 +38,20 @@ import numpy as np  # noqa: E402
 from scripts.shader_compare.blender_scene import load_rgb, render_image  # noqa: E402
 from scripts.shader_compare.blender_solve import solve  # noqa: E402
 from scripts.shader_compare.camera import Camera, look_at, perturbed  # noqa: E402
-from scripts.shader_compare.solve import camera_error  # noqa: E402
+from scripts.shader_compare.solve import camera_error, dolly_zoom  # noqa: E402
 
 # Pass limits for one case, at 1280x720. Set from the measured noise floor of
 # the edge fit (a solve started AT the true camera ends 0.6-0.8 px away; the
 # refinement steps scatter 0.8-1.2 px): about 0.1 % of the image width. The
 # colour compare reads patches many pixels wide, so this is enough.
 MAX_MEAN_PX = 1.5
+# The FOV passes within MAX_FOV_ERR_DEG, or when the FOV error alone (a dolly
+# zoom of the true camera to the solved FOV) moves the points no more than the
+# noise floor: a side view with little depth spread cannot see the FOV
+# (shot3: about 0.12 px per degree), and an error that moves no pixels does
+# not hurt the colour compare (WOR-1328).
 MAX_FOV_ERR_DEG = 1.5
+MAX_FOV_ERR_PX = 0.6
 WIDTH, HEIGHT = 1280, 720
 # Directions from the bounding-box centre, camera a little above the ship.
 # Three spread-out views; which end is the nose does not matter to the proof.
@@ -157,19 +163,23 @@ def main(argv):
                 st["error_px"] = camera_error(Camera(c["location"], c["rotation_euler"], c["fov_deg"], WIDTH, HEIGHT),
                                               truth, check_points)["reprojection_mean_px"]
                 print(f"[{name}] step error {st['error_px']:.3f} px, fov {c['fov_deg']:.3f}", flush=True)
-            ok = err["reprojection_mean_px"] <= MAX_MEAN_PX and abs(err["fov_error_deg"]) <= MAX_FOV_ERR_DEG
+            err["fov_error_px"] = camera_error(dolly_zoom(truth, solved.fov_deg, check_points), truth,
+                                               check_points)["reprojection_mean_px"]
+            ok = err["reprojection_mean_px"] <= MAX_MEAN_PX and (
+                abs(err["fov_error_deg"]) <= MAX_FOV_ERR_DEG or err["fov_error_px"] <= MAX_FOV_ERR_PX)
             case = {"case": name, "true_fov": fov, "init_fov": args.init_fov, "start": before, "solved": err,
                     "solve_steps": solved.extra["solve"]["steps"], "seconds": round(time.time() - t0, 1),
                     "pass": ok}
             cases.append(case)
             print(f"[proof] {name}: start {before['reprojection_mean_px']:.1f} px -> "
                   f"{err['reprojection_mean_px']:.3f} px (max {err['reprojection_max_px']:.2f}), "
-                  f"fov err {err['fov_error_deg']:+.3f} deg, angle {err['rotation_error_deg']:.3f} deg, "
+                  f"fov err {err['fov_error_deg']:+.3f} deg ({err['fov_error_px']:.2f} px), angle {err['rotation_error_deg']:.3f} deg, "
                   f"{'PASS' if ok else 'FAIL'}", flush=True)
             for f in case_dir.glob("pass_*.exr"):
                 f.unlink()
 
-    report = {"limits": {"reprojection_mean_px": MAX_MEAN_PX, "fov_error_deg": MAX_FOV_ERR_DEG},
+    report = {"limits": {"reprojection_mean_px": MAX_MEAN_PX, "fov_error_deg": MAX_FOV_ERR_DEG,
+                         "fov_error_px": MAX_FOV_ERR_PX},
               "resolution": [WIDTH, HEIGHT], "blend": bpy.data.filepath, "cases": cases,
               "pass": all(c["pass"] for c in cases)}
     (out / "report.json").write_text(json.dumps(report, indent=2) + "\n")

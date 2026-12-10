@@ -18,8 +18,9 @@ enough (``solve.search_camera`` spreads). Its width/height are replaced by
 the screenshot's.
 
 The loop (``solve()``): render position/normal passes from the current
-camera, take the visible outline and crease points, search (first step) and
-fit the camera to the screenshot's edges, repeat until the camera moves less
+camera, take the visible outline and crease points, search (first step, a
+two-way score over the screenshot edges near the ship) and fit the camera to
+the screenshot's edges, repeat until the camera moves less
 than ``STOP_PX`` (at most 3 renders). See ``solve.py`` for the method.
 Writes the solved camera JSON (``extra.solve`` holds the fit residual and the
 outer steps) and an optional overlay: the screenshot with the solved edge
@@ -41,8 +42,8 @@ import numpy as np  # noqa: E402
 from scripts.shader_compare.blender_scene import camera_from_object, load_rgb, render_passes  # noqa: E402
 from scripts.shader_compare.camera import Camera  # noqa: E402
 from scripts.shader_compare.edges import distance_transform, edge_mask  # noqa: E402
-from scripts.shader_compare.solve import (camera_error, edge_points_from_passes, fit_camera,  # noqa: E402
-                                          search_camera)
+from scripts.shader_compare.solve import (camera_error, edge_points_from_passes, edges_near_ship,  # noqa: E402
+                                          fit_camera, search_camera)
 
 SEARCH_CAP = 48      # px: reach of the first-step search
 FIT_CAPS = (16, 6, 3)   # px: Levenberg-Marquardt levels, coarse to fine
@@ -72,7 +73,11 @@ def solve(rgb: np.ndarray, init: Camera, scratch: Path, hidden=(), fix_fov: bool
             raise SystemExit(f"only {len(points)} ship edge points in view: is the rough camera aimed at the ship?")
         start = cam
         if outer == 0:  # later steps start close
-            start = search_camera(points, search_map, SEARCH_CAP, cam, fix_fov=fix_fov, **spread)
+            ship_edges = edges_near_ship(edges, alpha > 0.5, SEARCH_CAP)
+            if len(ship_edges) == 0:
+                raise SystemExit("no screenshot edges near the ship: is the rough camera aimed at the ship?")
+            start = search_camera(points, search_map, SEARCH_CAP, cam, ship_edges=ship_edges,
+                                  fix_fov=fix_fov, **spread)
         res = fit_camera(points, levels, start, fix_fov=fix_fov)
         moved = camera_error(res.camera, cam, points)["reprojection_mean_px"]
         steps.append({"points": int(len(points)), "mean_edge_distance_px": res.mean_distance_px,
