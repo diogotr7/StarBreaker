@@ -102,7 +102,7 @@ impl Translator<'_> {
         match val {
             Val::Scalars(x) => x.iter().any(|&n| self.is_lit(n)),
             Val::Resource(name) | Val::Sampled(name, _) => matches(self, &name),
-            Val::Ptr(p) => matches(self, &p.path) || p.dynamic.iter().any(|&(i, _)| self.is_lit(i)),
+            Val::Ptr(p) => matches(self, &p.path) || p.dynamic.iter().any(|&(i, ..)| self.is_lit(i)),
             Val::Mem(p) => p.opaque,
         }
     }

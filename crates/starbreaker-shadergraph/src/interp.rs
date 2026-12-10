@@ -239,13 +239,15 @@ impl Interp<'_> {
                     self.out_of_range += (i >= *len) as usize;
                     (path, ty) = (format!("{path}[{i}]"), *elem);
                 }
+                // Past the end the result is undefined: counted, and read as
+                // the last element so that the path names a leaf.
                 Type::Matrix { column, count } => {
-                    in_range(*count)?;
-                    (path, ty) = (format!("{path}[{i}]"), *column);
+                    self.out_of_range += (i >= *count) as usize;
+                    (path, ty) = (format!("{path}[{}]", i.min(count - 1)), *column);
                 }
                 Type::Vector { elem, count } => {
-                    in_range(*count)?;
-                    (path, ty) = (format!("{path}.{}", COMPONENTS[i as usize]), *elem);
+                    self.out_of_range += (i >= *count) as usize;
+                    (path, ty) = (format!("{path}.{}", COMPONENTS[i.min(count - 1) as usize]), *elem);
                 }
                 t => return unsupported(format!("access into {t:?}")),
             }

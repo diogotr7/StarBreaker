@@ -92,13 +92,14 @@ impl Translation {
     }
 }
 
-/// A pointer into input data: the leaf path so far, and the dynamic array
-/// indices in it (index node, array length), marked `[?k]` in the path.
+/// A pointer into input data: the leaf path so far, and the dynamic indices
+/// in it (index node, length, whether it picks a vector component), marked
+/// `[?k]` in the path.
 #[derive(Debug)]
 pub(crate) struct Pointer {
     pub ty: u32,
     pub path: String,
-    pub dynamic: Vec<(NodeId, u32)>,
+    pub dynamic: Vec<(NodeId, u32, bool)>,
 }
 
 /// The value of an id during translation.

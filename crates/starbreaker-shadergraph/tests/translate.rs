@@ -374,6 +374,42 @@ fn a_dynamic_array_index_reads_every_element_and_selects() {
     assert!(report.equal() && report.set_aside == 0, "{report:?}");
 }
 
+/// `color = weights[index]` for a uniform vector `weights`, or
+/// `color = columns[index].y` for a uniform matrix `columns`.
+fn vector_index_module(matrix: bool) -> Module {
+    let mut s = Frag::new();
+    let one = s.u(1);
+    let mat_ty = s.b.type_matrix(s.vec4, 3);
+    let index_in = s.variable("index", s.uint, StorageClass::Uniform);
+    let out = s.output("color", s.float);
+    let float_ptr = s.b.type_pointer(None, StorageClass::Uniform, s.float);
+    let base = if matrix { s.variable("columns", mat_ty, StorageClass::Uniform) } else { s.variable("weights", s.vec4, StorageClass::Uniform) };
+    s.begin();
+    let index = s.load(s.uint, index_in);
+    let chain: Vec<u32> = if matrix { vec![index, one] } else { vec![index] };
+    let p = s.b.access_chain(float_ptr, None, base, chain).unwrap();
+    let entry = s.load(s.float, p);
+    s.store(out, entry);
+    s.b.ret().unwrap();
+    s.module()
+}
+
+#[test]
+fn a_dynamic_vector_or_matrix_index_reads_every_component_and_selects() {
+    for (matrix, names) in [
+        (false, vec!["weights.x", "weights.y", "weights.z", "weights.w"]),
+        (true, vec!["columns[0].y", "columns[1].y", "columns[2].y"]),
+    ] {
+        let m = vector_index_module(matrix);
+        let t = translate(&m).unwrap();
+        let leaves: Vec<Op> = ops(&t).into_iter().filter(|o| matches!(o, Op::Leaf(_))).collect();
+        let want: Vec<Op> = std::iter::once("index").chain(names).map(|n| Op::Leaf(n.into())).collect();
+        assert!(want.iter().all(|n| leaves.contains(n)) && leaves.len() == want.len(), "{leaves:?}");
+        let report = check(&m, 64, 0.0).unwrap();
+        assert!(report.mismatches.is_empty() && report.compared > 0, "{report:?}");
+    }
+}
+
 #[test]
 fn a_result_that_depends_on_an_out_of_range_read_is_set_aside() {
     let report = check(&palette_module(false), 64, 0.0).unwrap();

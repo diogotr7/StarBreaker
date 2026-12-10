@@ -160,7 +160,13 @@ impl Translator<'_> {
         for &i in indices {
             let index = self.scalar(env, i)?;
             let known = self.g.const_bits(index);
-            let fixed = || known.ok_or_else(|| Error::Unsupported("dynamic index into a struct or a vector".into()));
+            // SPIR-V indexes a struct by a constant only.
+            let fixed = || known.ok_or_else(|| Error::Malformed("dynamic index into a struct".into()));
+            // A dynamic index: every element, picked by the index at the load.
+            let mut pick = |len: u32, vector: bool| {
+                dynamic.push((index, len, vector));
+                format!("[?{}]", dynamic.len() - 1)
+            };
             match self.m.ty(ty)?.clone() {
                 Type::Struct { members } => {
                     let c = fixed()?;
@@ -174,28 +180,34 @@ impl Translator<'_> {
                         Some(c) => format!("{path}[{c}]"),
                         // Indexed by a stage input (the instance): this object's element.
                         None if self.m.is_input_load(i) => format!("{path}[*]"),
-                        None => {
-                            dynamic.push((index, len));
-                            format!("{path}[?{}]", dynamic.len() - 1)
-                        }
+                        None => format!("{path}{}", pick(len, false)),
                     };
                     ty = elem;
                 }
-                Type::Vector { elem, .. } => {
-                    let c = *COMPONENTS.get(fixed()? as usize).ok_or_else(|| Error::Malformed("vector index".into()))?;
-                    (path, ty) = (format!("{path}.{c}"), elem);
+                Type::Vector { elem, count } => {
+                    let c = match known {
+                        Some(c) => format!(".{}", COMPONENTS.get(c as usize).ok_or_else(|| Error::Malformed("vector index".into()))?),
+                        None => pick(count, true),
+                    };
+                    (path, ty) = (format!("{path}{c}"), elem);
                 }
-                Type::Matrix { column, .. } => (path, ty) = (format!("{path}[{}]", fixed()?), column),
+                Type::Matrix { column, count } => {
+                    let c = match known {
+                        Some(c) => format!("[{c}]"),
+                        None => pick(count, false),
+                    };
+                    (path, ty) = (format!("{path}{c}"), column);
+                }
                 t => return unsupported(format!("access into {t:?}")),
             }
         }
         Ok(Pointer { ty, path, dynamic })
     }
 
-    /// Load through a pointer. A dynamic index into a fixed array reads every
-    /// element and picks one by the index.
-    fn load(&mut self, ty: u32, path: &str, dynamic: &[(NodeId, u32)]) -> Result<Vec<NodeId>, Error> {
-        let Some((&(index, len), rest)) = dynamic.split_last() else {
+    /// Load through a pointer. A dynamic index into a fixed array, a matrix
+    /// or a vector reads every element and picks one by the index.
+    fn load(&mut self, ty: u32, path: &str, dynamic: &[(NodeId, u32, bool)]) -> Result<Vec<NodeId>, Error> {
+        let Some((&(index, len, vector), rest)) = dynamic.split_last() else {
             let mut out = Vec::new();
             self.leaves(ty, path, &mut out)?;
             return Ok(out);
@@ -203,7 +215,8 @@ impl Translator<'_> {
         let mark = format!("[?{}]", rest.len());
         let mut out: Option<Vec<NodeId>> = None;
         for e in 0..len {
-            let vals = self.load(ty, &path.replace(&mark, &format!("[{e}]")), rest)?;
+            let element = if vector { format!(".{}", COMPONENTS[e as usize]) } else { format!("[{e}]") };
+            let vals = self.load(ty, &path.replace(&mark, &element), rest)?;
             let element = self.g.int(e);
             let hit = self.g.op(ScalarOp::IEq, &[index, element]);
             out = Some(match out {
