@@ -681,6 +681,14 @@ class FakeInvalidMaterial:
         raise ReferenceError("StructRNA of type Material has been removed")
 
 
+class FakeRemovedMaterial(FakeMaterial):
+    """A FakeMaterial after ``bpy.data.materials.remove``: any access raises."""
+
+    @property
+    def name(self):
+        raise ReferenceError("StructRNA of type Material has been removed")
+
+
 class DecalOffsetTests(unittest.TestCase):
     def test_mesh_decal_pom_with_authored_vertex_diffuse_remains_control_only(self) -> None:
         payload = {
@@ -816,6 +824,34 @@ class DecalOffsetTests(unittest.TestCase):
         self.assertIsNotNone(obj.material_slots[1].material)
         self.assertIsNone(obj.material_slots[2].material)
         self.assertIsNone(obj.material_slots[3].material)
+
+    def test_slot_layout_cache_rebuilds_when_a_cached_material_was_removed(self) -> None:
+        # WOR-1353: a material removed (do_unlink) during one refresh session must not be
+        # handed to the next object sharing the mesh from the slot-layout cache.
+        sidecar = FakeSidecar([FakeSubmaterial(0, "decal pom")])
+        importer = OrchestrationImporterUnderTest(sidecar)
+        importer.material_slot_layout_cache = {}
+        mesh = FakeMesh(polygons=[], vertex_count=0)
+        importer.slot_mapping_cache[mesh.as_pointer()] = [0]
+
+        def obj():
+            return FakeObject(
+                material_slots=[FakeSlot(None)],
+                mesh=mesh,
+                starbreaker_material_sidecar="Data/synthetic/test_TEX0.materials.json",
+            )
+
+        importer.rebuild_object_materials(obj(), None)
+        (cached_materials, _applied), = importer.material_slot_layout_cache.values()
+        removed = cached_materials[0]
+        removed.__class__ = FakeRemovedMaterial
+
+        second = obj()
+        importer.rebuild_object_materials(second, None)
+
+        material = second.material_slots[0].material
+        self.assertIsNot(material, removed)
+        self.assertEqual(material.name, "material_0")
 
     def test_ui_binding_for_object_falls_back_to_manifest_bindings_for_native_blend_meshes(self) -> None:
         sidecar_path = "Data/Materials/vehicles/manufacturer/DRAK/drak_int_master_01_TEX0.materials.json"

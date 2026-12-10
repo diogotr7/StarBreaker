@@ -118,6 +118,9 @@ def _load_orchestration() -> types.ModuleType:
         stub = types.ModuleType(f"sb_scene_test_runtime.importer.{submodule}")
         setattr(stub, class_name, type(class_name, (), {}))
         sys.modules[f"sb_scene_test_runtime.importer.{submodule}"] = stub
+    sys.modules["sb_scene_test_runtime.importer.materials"]._material_datablock_is_valid = (
+        lambda material: material is not None
+    )
 
     types_stub = types.ModuleType("sb_scene_test_runtime.importer.types")
     types_stub.ImportedTemplate = type("ImportedTemplate", (), {})

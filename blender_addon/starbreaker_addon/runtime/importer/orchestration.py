@@ -69,7 +69,7 @@ from .builders import BuildersMixin
 from .decals import DecalsMixin
 from .groups import GroupsMixin
 from .layers import LayersMixin
-from .materials import MaterialsMixin
+from .materials import MaterialsMixin, _material_datablock_is_valid
 from .palette import PaletteMixin
 from .projected_decals import ProjectedDecalsMixin
 from .slot_ids import hidden_submaterial, slot_mtl_ids
@@ -710,6 +710,13 @@ class OrchestrationMixin:
                 material_slot_layout_cache = {}
                 self.material_slot_layout_cache = material_slot_layout_cache
             cached_layout = material_slot_layout_cache.get(layout_key)
+            if cached_layout is not None and not all(
+                material is None or _material_datablock_is_valid(material) for material in cached_layout[0]
+            ):
+                # A material of this layout was removed (do_unlink) since it was cached:
+                # build the layout again rather than assign a freed datablock (WOR-1353).
+                del material_slot_layout_cache[layout_key]
+                cached_layout = None
             if cached_layout is not None:
                 cached_materials, cached_applied = cached_layout
                 if len(obj.material_slots) >= len(cached_materials):

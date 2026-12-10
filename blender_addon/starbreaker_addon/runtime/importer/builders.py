@@ -3070,6 +3070,8 @@ class BuildersMixin(MaterialBuildMixin):
             return material
         rgb_key = self._rgb_variant_key(rgb)
         base_material = self._decal_host_variant_base_material(material)
+        if base_material.get(PROP_MATERIAL_SOURCE) == MATERIAL_BUILT_MISSING_DATA:
+            return base_material  # no host inputs to tint (see _ensure_mesh_decal_host_variant)
         clone_name = f"{self._decal_host_variant_base_name(material)}__host_rgb_{rgb_key}"
         clone = bpy.data.materials.get(clone_name)
         relief_pom = self._mesh_decal_pom_is_control_only(base_material)

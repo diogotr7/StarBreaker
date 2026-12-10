@@ -324,7 +324,7 @@ class ReliefPomTintTests(base.TranslatedCase):
         removed = []
         remove = base.bpy.data.materials.remove
         base.bpy.data.materials.remove = lambda material, do_unlink=True: removed.append(material) or remove(material)
-        for route in ("channel", "host"):
+        for route in ("channel", "host", "mesh_rgb"):
             with self.subTest(route=route):
                 importer, material = self.relief_material()
                 material[PROP_MATERIAL_SOURCE] = MATERIAL_BUILT_MISSING_DATA
@@ -334,6 +334,8 @@ class ReliefPomTintTests(base.TranslatedCase):
                 def variant():
                     if route == "channel":
                         result = importer._ensure_mesh_decal_host_variant(material, "secondary", self.palette)
+                    elif route == "mesh_rgb":
+                        result = importer._ensure_mesh_decal_host_rgb_variant(material, (0.25, 0.5, 0.75))
                     else:
                         result = importer._ensure_mesh_decal_host_material_variant(material, host)
                     self.materials[result.name] = result
