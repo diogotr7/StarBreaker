@@ -218,6 +218,38 @@ class TestAutoRefreshPromptTimer(unittest.TestCase):
         self.assertEqual(view3d.regions[0].active_panel_category, "StarBreaker")
         self.assertEqual(view3d.redraws, 1)
 
+    def test_open_view3d_sidebar_leaves_an_undrawn_sidebar_for_the_retry(self) -> None:
+        # Blender 5.3.1: a sidebar that has not drawn yet reports "UNSUPPORTED" and its
+        # active_panel_category is read-only until the first draw (WOR-1480). The caller's
+        # deferred retry selects the tab after the redraw; no write is attempted now.
+        open_view3d_sidebar, _namespace = _load_open_view3d_sidebar()
+        writes: list[str] = []
+
+        class _UndrawnRegion:
+            type = "UI"
+
+            @property
+            def active_panel_category(self) -> str:
+                return "UNSUPPORTED"
+
+            @active_panel_category.setter
+            def active_panel_category(self, value: str) -> None:
+                writes.append(value)
+                raise AttributeError('bpy_struct: attribute "active_panel_category" from "Region" is read-only')
+
+        area = types.SimpleNamespace(
+            type="VIEW_3D",
+            regions=[_UndrawnRegion()],
+            spaces=types.SimpleNamespace(active=types.SimpleNamespace(show_region_ui=False)),
+            tag_redraw=lambda: None,
+        )
+        context = types.SimpleNamespace(window=types.SimpleNamespace(screen=types.SimpleNamespace(areas=[area])))
+
+        open_view3d_sidebar(context)
+
+        self.assertTrue(area.spaces.active.show_region_ui)
+        self.assertEqual(writes, [])
+
     def test_sync_scene_package_controls_defers_root_values(self) -> None:
         sync_controls, namespace = _load_sync_scene_package_controls()
         scene = types.SimpleNamespace(

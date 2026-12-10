@@ -80,8 +80,9 @@ prefer a one-liner or a compact code block over prose.
 - Load-post material auto-refresh must treat local placeholder materials with no
   node tree as "needs refresh"; saved refreshed materials are local too, so
   checking only for linked materials is insufficient.
-- VIEW_3D `Region.active_panel_category` may revert during load-post; reapply
-  the `StarBreaker` tab from a short deferred timer after the first load callback.
+- VIEW_3D `Region.active_panel_category` is read-only (`AttributeError`) while the sidebar has
+  not drawn yet: it reads `UNSUPPORTED` (Blender 5.3.1, WOR-1480). Set it only after the first
+  draw; the load-post path retries from a short deferred timer.
 - A colour texture is stored sRGB or linear, for each texture and not for each slot. The exporter
   marks the PNG (`sRGB` chunk, or `gAMA` 1.0 for linear) and Blender does not read the mark:
   a hand-port colour image gets its colour space from `runtime/image_encoding.py`.
@@ -119,9 +120,8 @@ prefer a one-liner or a compact code block over prose.
   builds no armature for a character (WOR-1440).
 - UI screenshots on a machine with no free display: a private Xvfb from the `xvfb` .deb
   (`apt-get download xvfb && dpkg-deb -x`, no root) on its own display number; never another
-  user's display. Open a saved `.blend` (no splash). `Region.active_panel_category` is read-only
-  in 5.3: pick a sidebar tab with `--enable-event-simulate` and `LEFTMOUSE` clicks down the tab
-  strip. The snap Blender writes `/tmp` paths into its own `/tmp`: save shots under your home.
+  user's display. Open a saved `.blend` (no splash). `Region.active_panel_category` can be set
+  from a timer once the sidebar has drawn (see the note above). The snap Blender writes `/tmp` paths into its own `/tmp`: save shots under your home.
 
 - LIVE smoke targets must match shader family and material identity as well as name.
   A HUD name substring can select an RTT UIPlane while a legacy DisplayScreen record has no faces.

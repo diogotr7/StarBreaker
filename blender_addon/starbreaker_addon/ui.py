@@ -175,11 +175,10 @@ def _open_view3d_sidebar(context: bpy.types.Context) -> None:
         if active_space is not None and hasattr(active_space, "show_region_ui"):
             active_space.show_region_ui = True
         ui_region = next((region for region in area.regions if region.type == "UI"), None)
-        if ui_region is not None and hasattr(ui_region, "active_panel_category"):
-            try:
-                ui_region.active_panel_category = "StarBreaker"
-            except Exception:
-                pass
+        # A sidebar that has not drawn yet has no tabs ("UNSUPPORTED") and its category is
+        # read-only until the first draw. The caller's deferred retry selects the tab after it.
+        if ui_region is not None and ui_region.active_panel_category != "UNSUPPORTED":
+            ui_region.active_panel_category = "StarBreaker"
         area.tag_redraw()
 
 
