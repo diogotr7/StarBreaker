@@ -5,7 +5,7 @@ Command (the ship's ``scene.blend`` is the open file):
     blender -b "<export>/Packages/<ship>/scene.blend" --python-exit-code 1 \\
         --python scripts/shader_compare/blender_solve.py -- \\
         --image shot.png [--init rough_camera.json] --out solved_camera.json \\
-        [--overlay overlay.png] [--fix-fov] [--scratch DIR] [--hide-collection NAME ...]
+        [--overlay overlay.png] [--fix-fov] [--max-steps N] [--scratch DIR] [--hide-collection NAME ...]
 
 ``--hide-collection``: objects of this collection are not ship (for example the
 compare scene's hangar rig): they are left out of the position/normal passes,
@@ -21,10 +21,13 @@ The loop (``solve()``): render position/normal passes from the current
 camera, take the visible outline and crease points, search (first step, a
 two-way score over the screenshot edges near the ship) and fit the camera to
 the screenshot's edges, repeat until the camera moves less
-than ``STOP_PX`` (at most 3 renders). See ``solve.py`` for the method.
-Writes the solved camera JSON (``extra.solve`` holds the fit residual and the
-outer steps) and an optional overlay: the screenshot with the solved edge
-points in red.
+than ``STOP_PX`` (at most ``--max-steps`` renders, default 3). See ``solve.py``
+for the method.
+Writes the solved camera JSON (``extra.solve`` holds the fit residual, the
+outer steps and ``converged``) and an optional overlay: the screenshot with
+the solved edge points in red. A camera that still moved ``STOP_PX`` or more
+in its last step is written with ``converged: false`` and a warning: the
+start was too far off, or more steps are needed (WOR-1426).
 """
 from __future__ import annotations
 
@@ -89,7 +92,12 @@ def solve(rgb: np.ndarray, init: Camera, scratch: Path, hidden=(), fix_fov: bool
         cam = res.camera
         if moved < STOP_PX:
             break
-    cam.extra["solve"] = {"steps": steps}
+    converged = bool(steps) and steps[-1]["moved_px"] < STOP_PX
+    cam.extra["solve"] = {"steps": steps, "converged": converged}
+    if not converged:
+        log(f"[solve] WARNING: not converged after {len(steps)} steps (last step moved "
+            f"{steps[-1]['moved_px']:.1f} px, stop at {STOP_PX} px). Check the rough start "
+            f"(README: within about 5 % of the distance and 3 degrees), or run again from this camera.")
     return cam, points
 
 
@@ -115,6 +123,7 @@ def main(argv) -> None:
     ap.add_argument("--out", required=True)
     ap.add_argument("--overlay")
     ap.add_argument("--fix-fov", action="store_true", help="keep the init FOV (when the game FOV is known exactly)")
+    ap.add_argument("--max-steps", type=int, default=3, help="outer render-and-fit steps (default 3)")
     ap.add_argument("--scratch")
     ap.add_argument("--hide-collection", action="append", default=[],
                     help="leave this collection's objects out of the edge passes (not ship); repeatable")
@@ -135,7 +144,8 @@ def main(argv) -> None:
         if coll is None:
             raise SystemExit(f"--hide-collection: no collection {name!r} in the .blend")
         hidden.extend(coll.all_objects)
-    cam, points = solve(rgb, init, scratch, hidden=hidden, fix_fov=args.fix_fov)
+    cam, points = solve(rgb, init, scratch, hidden=hidden, fix_fov=args.fix_fov,
+                        max_outer=args.max_steps)
     cam.save(args.out)
     if args.overlay:
         write_overlay(rgb, cam, points, args.overlay)

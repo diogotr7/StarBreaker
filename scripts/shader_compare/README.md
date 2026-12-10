@@ -6,7 +6,7 @@ render from that camera.
 
 | Need | Command |
 | --- | --- |
-| Camera of a screenshot (shots 1-3) | `blender -b <scene.blend> --python-exit-code 1 --python scripts/shader_compare/blender_solve.py -- --image shot.png --out camera.json [--init rough.json] [--overlay overlay.png] [--hide-collection "ShaderCompare Hangar"]` |
+| Camera of a screenshot (shots 1-3) | `blender -b <scene.blend> --python-exit-code 1 --python scripts/shader_compare/blender_solve.py -- --image shot.png --out camera.json [--init rough.json] [--overlay overlay.png] [--hide-collection "ShaderCompare Hangar"] [--max-steps 3]` |
 | Colour compare, aligned (shots 1-3) | `uv run python scripts/shader_compare/compare.py game.png blender.png --out DIR --patches patches.json [--mask-game M.png]` |
 | Colour compare, close-up (shot 4) | `uv run python scripts/shader_compare/compare.py game.png blender.png --out DIR --mode patches --patches patches.json` |
 | Side by side (shot 5, POM) | `uv run python scripts/shader_compare/compare.py game.png blender.png --out DIR --mode side` |
@@ -43,6 +43,21 @@ Fitted: location, rotation, horizontal FOV. `--fix-fov` keeps the start FOV.
 scene camera (place it by hand near the screenshot's view, with the game's
 FOV). It must be within about 5 % of the distance, 3 degrees and 10 degrees
 of FOV (the search spreads in `solve.search_camera`).
+Further off, the solve ends in a wrong view, and the edge distance does not
+show it. Shot 1 of WOR-1426 had both errors:
+- Height: a start at eye height (1.7 m, 17° up), for a shot taken from about
+  12 m, ended low and close at 2.25 px.
+- Side: a ship that is close to mirror-symmetric fits from the wrong side
+  too. The start at the right height but on the wrong side ended at 2.18 px,
+  and the right side at 2.00 px. The overlay looked right both times, because
+  the outline is nearly the same. Only a render (or the position pass) from
+  the solved camera shows which way round the ship is.
+Start from a solved shot of the same session where there is one (turn it
+about the ship). Before you trust a solve, compare a pass from the solved
+camera with the screenshot for a part that is not symmetric.
+The solve stops when a step moves the camera less than 1 px. If the steps run
+out first, the JSON has `extra.solve.converged: false` and the log a warning:
+run again from the written camera, or with `--max-steps N`.
 
 **Camera JSON** (`camera.py`): Blender conventions. `location` (m),
 `rotation_euler` (XYZ, radians), `fov_deg` (horizontal; sensor fit
