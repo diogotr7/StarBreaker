@@ -862,12 +862,16 @@ pub fn write_decomposed_export_blend(
         opts.lod_level,
         opts.format,
     );
+    // Submaterial IDs a paint of the entity draws stay in its .mtl family's meshes.
+    let paint_drawn =
+        crate::paint_drawn::PaintDrawnIds::new(input.root_materials.as_ref(), &input.paint_variants);
     let root_material_view = crate::decomposed::build_decomposed_material_view(
         &input.root_mesh,
         input.root_materials.as_ref(),
         input.root_nmc.as_ref(),
         opts.include_nodraw,
         opts.include_shields,
+        paint_drawn.for_materials(input.root_materials.as_ref()),
     );
     mesh_data_map.insert(root_mesh_asset.to_ascii_lowercase(), MeshDataEntry {
         mesh: root_material_view.mesh,
@@ -890,6 +894,7 @@ pub fn write_decomposed_export_blend(
             child.nmc.as_ref(),
             opts.include_nodraw,
             opts.include_shields,
+            paint_drawn.for_materials(child.materials.as_ref()),
         );
         let entry = MeshDataEntry {
             mesh: child_material_view.mesh,
@@ -976,7 +981,11 @@ pub fn write_decomposed_export_blend(
         );
         if let Some(Some((_mesh, materials, _nmc))) = preloaded_interior_mesh_map.get(&lookup_key) {
             let (sidecar_materials, _) =
-                crate::decomposed::sidecar_material_view(materials.as_ref(), opts.include_nodraw);
+                crate::decomposed::sidecar_material_view(
+                    materials.as_ref(),
+                    opts.include_nodraw,
+                    paint_drawn.for_materials(materials.as_ref()),
+                );
             if let Some(sidecar_materials) = sidecar_materials {
                 prewarm_assets.push((
                     sidecar_materials,
@@ -1033,6 +1042,7 @@ pub fn write_decomposed_export_blend(
             loaded.2.as_ref(),
             opts.include_nodraw,
             opts.include_shields,
+            paint_drawn.for_materials(loaded.1.as_ref()),
         );
         let interior_entry = MeshDataEntry {
             mesh: material_view.mesh,

@@ -523,6 +523,18 @@ slot past a multi-material's submaterials (a mesh compiled against an older
 a mesh's sidecar appends that material at the slot's `index`, so its content
 differs and it is written under a hashed variant of the shared path.
 
+A submaterial that its `.mtl` hides (NoDraw, or zero opacity) is left out of
+the mesh and the sidecar, unless another `.mtl` of the same paint family draws
+it. The paint family of an entity is its root `.mtl` and the `.mtl` of each of
+its paint variants (`paints.json`); it covers every mesh bound to one of those
+files (root, and children that share the root `.mtl`). The engine keeps every
+face with its submaterial ID and the `.mtl` bound at run time decides what is
+drawn, so the faces of an ID any family member draws stay in the mesh with a
+slot. Each family sidecar (the root's, each `exterior_material_sidecar`) then
+lists that ID; a member that hides it lists it with activation state
+`inactive` / `nodraw`, so the addon builds it as NoDraw until a paint that
+draws it is applied (WOR-1332).
+
 Each `*.materials.json` sidecar preserves:
 
 - source material path and geometry path

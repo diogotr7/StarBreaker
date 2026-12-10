@@ -636,6 +636,7 @@ fn normalize_package_subdir(subdir: &str) -> Option<String> {
 pub(crate) fn sidecar_material_view(
     materials: Option<&MtlFile>,
     include_nodraw: bool,
+    paint_drawn: &BTreeSet<u32>,
 ) -> (Option<MtlFile>, Vec<u32>) {
     let Some(materials) = materials else {
         return (None, Vec::new());
@@ -647,7 +648,7 @@ pub(crate) fn sidecar_material_view(
     let mut filtered_materials = Vec::with_capacity(materials.materials.len());
     let mut sidecar_original_indices = Vec::with_capacity(materials.materials.len());
     for (orig_idx, material) in materials.materials.iter().enumerate() {
-        if !material.should_hide() {
+        if !crate::paint_drawn::hidden(materials, orig_idx, paint_drawn) {
             sidecar_original_indices.push(orig_idx as u32);
             filtered_materials.push(material.clone());
         }
@@ -670,6 +671,7 @@ fn glb_mesh_view(
     mesh: &Mesh,
     materials: Option<&MtlFile>,
     nmc: Option<&NodeMeshCombo>,
+    paint_drawn: &BTreeSet<u32>,
 ) -> Option<DecomposedMaterialView> {
     (opts.format == ExportFormat::Glb).then(|| {
         build_decomposed_material_view(
@@ -678,6 +680,7 @@ fn glb_mesh_view(
             nmc,
             opts.include_nodraw,
             opts.include_shields,
+            paint_drawn,
         )
     })
 }
@@ -688,6 +691,7 @@ pub(crate) fn build_decomposed_material_view(
     nmc: Option<&NodeMeshCombo>,
     include_nodraw: bool,
     include_shields: bool,
+    paint_drawn: &BTreeSet<u32>,
 ) -> DecomposedMaterialView {
     let Some(materials) = materials else {
         let filtered_mesh = filter_mesh_geometry(mesh, None, nmc, include_nodraw, include_shields);
@@ -720,7 +724,7 @@ pub(crate) fn build_decomposed_material_view(
     let mut material_id_map = Vec::with_capacity(materials.materials.len());
     let mut filtered_materials = Vec::with_capacity(materials.materials.len());
     for (orig_idx, material) in materials.materials.iter().enumerate() {
-        if material.should_hide() {
+        if crate::paint_drawn::hidden(materials, orig_idx, paint_drawn) {
             log::debug!(
                 "[material-map] filtering out mat_id={} ({}), reason={}",
                 orig_idx,
@@ -1224,8 +1228,15 @@ pub(crate) fn write_decomposed_export(
         register_palette(&mut palette_records, palette);
     }
 
-    let (root_sidecar_materials, root_sidecar_original_indices) =
-        sidecar_material_view(input.root_materials.as_ref(), opts.include_nodraw);
+    // Submaterial IDs a paint of this entity draws: kept in the meshes and
+    // sidecars of the entity's .mtl family even where that .mtl hides them.
+    let paint_drawn =
+        crate::paint_drawn::PaintDrawnIds::new(input.root_materials.as_ref(), &input.paint_variants);
+    let (root_sidecar_materials, root_sidecar_original_indices) = sidecar_material_view(
+        input.root_materials.as_ref(),
+        opts.include_nodraw,
+        paint_drawn.for_materials(input.root_materials.as_ref()),
+    );
 
     // A root without geometry (no vertices, no NMC nodes) has no mesh asset.
     let root_has_geometry = !input.root_mesh.positions.is_empty()
@@ -1242,6 +1253,7 @@ pub(crate) fn write_decomposed_export(
                     &input.root_mesh,
                     input.root_materials.as_ref(),
                     input.root_nmc.as_ref(),
+                    paint_drawn.for_materials(input.root_materials.as_ref()),
                 )
                 .as_ref(),
                 &input.root_bones,
@@ -1322,7 +1334,13 @@ pub(crate) fn write_decomposed_export(
                     &mut mtl_cache,
                 )
             } else {
-                let identity: Vec<u32> = (0..materials.materials.len() as u32).collect();
+                // The paint's drawn submaterials, and the ones it hides that
+                // another member of its family draws (marked NoDraw).
+                let keep = paint_drawn.for_materials(Some(materials));
+                let indices: Vec<u32> = (0..materials.materials.len())
+                    .filter(|&index| !crate::paint_drawn::hidden(materials, index, keep))
+                    .map(|index| index as u32)
+                    .collect();
                 write_material_sidecar(
                     &mut files,
                     p4k,
@@ -1335,7 +1353,7 @@ pub(crate) fn write_decomposed_export(
                     &input.geometry_path,
                     variant_material_path,
                     materials,
-                    &identity,
+                    &indices,
                     opts.texture_mip,
                     existing_asset_paths,
                     &mut mtl_cache,
@@ -1439,13 +1457,24 @@ pub(crate) fn write_decomposed_export(
     let t_ui = ui_render_start.elapsed();
     for (index, child) in input.children.iter().enumerate() {
         let (child_sidecar_materials, child_sidecar_original_indices) =
-            sidecar_material_view(child.materials.as_ref(), opts.include_nodraw);
+            sidecar_material_view(
+                child.materials.as_ref(),
+                opts.include_nodraw,
+                paint_drawn.for_materials(child.materials.as_ref()),
+            );
         let mesh_asset = write_mesh_asset(
             &mut files,
             p4k,
             &child.entity_name,
             &child.geometry_path,
-            glb_mesh_view(opts, &child.mesh, child.materials.as_ref(), child.nmc.as_ref()).as_ref(),
+            glb_mesh_view(
+                opts,
+                &child.mesh,
+                child.materials.as_ref(),
+                child.nmc.as_ref(),
+                paint_drawn.for_materials(child.materials.as_ref()),
+            )
+            .as_ref(),
             &child.bones,
             opts.lod_level,
             opts.format,
@@ -1789,7 +1818,11 @@ pub(crate) fn write_decomposed_export(
                         continue;
                     };
                     let (interior_sidecar_materials, interior_sidecar_original_indices) =
-                        sidecar_material_view(materials.as_ref(), opts.include_nodraw);
+                        sidecar_material_view(
+                            materials.as_ref(),
+                            opts.include_nodraw,
+                            paint_drawn.for_materials(materials.as_ref()),
+                        );
                     let requested_mesh_asset = mesh_asset_relative_path(
                         p4k,
                         &entry.cgf_path,
@@ -1865,6 +1898,7 @@ pub(crate) fn write_decomposed_export(
                                 } else {
                                     None
                                 },
+                                paint_drawn.for_materials(materials.as_ref()),
                             )
                             .as_ref(),
                             &[],
@@ -2011,7 +2045,10 @@ pub(crate) fn write_decomposed_export(
             projectors: container.projectors.iter().cloned().map(|projector| {
                 let source = projector.material_file();
                 let sidecar = (!opts.ui_only_files).then(|| load_mtl_cached(p4k, &mut mtl_cache, &source)).flatten().map(|materials| {
-                    let indices: Vec<u32> = (0..materials.materials.len() as u32).collect();
+                    let indices: Vec<u32> = (0..materials.materials.len())
+                        .filter(|&index| !materials.materials[index].should_hide())
+                        .map(|index| index as u32)
+                        .collect();
                     let fallback_name = source.rsplit('/').next().unwrap_or(&source).trim_end_matches(".mtl").to_string();
                     let path = write_material_sidecar_with(
                         &mut files, p4k, &mut png_cache, &mut texture_cache, &mut ddna_status_cache,
@@ -2761,6 +2798,9 @@ fn add_declared_param_defaults(
     }
 }
 
+/// The sidecar content of `source_material_path`, reloaded from the source so
+/// every mesh of one `.mtl` writes the same sidecar. A submaterial the source
+/// hides is left out unless `fallback_indices` lists it.
 fn canonical_sidecar_materials_from_source(
     p4k: &MappedP4k,
     source_material_path: &str,
@@ -2773,7 +2813,10 @@ fn canonical_sidecar_materials_from_source(
         let mut non_hidden = Vec::new();
         let source_count = parsed.materials.len() as u32;
         for (idx, material) in parsed.materials.iter().enumerate() {
-            if material.should_hide() {
+            // A hidden submaterial stays when the caller keeps it: a paint of
+            // the same family draws it, so its faces are in the mesh
+            // (`crate::paint_drawn`). The sidecar marks it NoDraw.
+            if material.should_hide() && !fallback_indices.contains(&(idx as u32)) {
                 continue;
             }
             original_indices.push(idx as u32);
@@ -7899,7 +7942,7 @@ mod tests {
             },
         ]);
 
-        let view = build_decomposed_material_view(&mesh, Some(&materials), None, false, true);
+        let view = build_decomposed_material_view(&mesh, Some(&materials), None, false, true, &BTreeSet::new());
         let filtered_materials = view.sidecar_materials.expect("filtered sidecar materials");
         let glb_materials = view.glb_materials.expect("filtered glb materials");
 
@@ -7977,7 +8020,7 @@ mod tests {
         ]);
         let nmc = sample_nmc(&["body", "proxy_mount"]);
 
-        let view = build_decomposed_material_view(&mesh, Some(&materials), Some(&nmc), false, true);
+        let view = build_decomposed_material_view(&mesh, Some(&materials), Some(&nmc), false, true, &BTreeSet::new());
         let sidecar = view.sidecar_materials.expect("sidecar materials");
         let glb_materials = view.glb_materials.expect("glb materials (used-only)");
 
@@ -8056,7 +8099,7 @@ mod tests {
         };
 
         let view =
-            build_decomposed_material_view(&mesh, Some(&materials), Some(&empty_nmc), false, true);
+            build_decomposed_material_view(&mesh, Some(&materials), Some(&empty_nmc), false, true, &BTreeSet::new());
 
         assert_eq!(view.mesh.submeshes.len(), 2);
         assert_eq!(
@@ -8119,7 +8162,7 @@ mod tests {
             },
         ]);
 
-        let view = build_decomposed_material_view(&mesh, Some(&materials), None, false, true);
+        let view = build_decomposed_material_view(&mesh, Some(&materials), None, false, true, &BTreeSet::new());
         let filtered_materials = view.sidecar_materials.expect("filtered sidecar materials");
         let glb_materials = view.glb_materials.expect("filtered glb materials");
 
@@ -8170,7 +8213,7 @@ mod tests {
         let nmc = sample_nmc(&["body", "shield_geo"]);
 
         let filtered =
-            build_decomposed_material_view(&mesh, Some(&materials), Some(&nmc), false, false);
+            build_decomposed_material_view(&mesh, Some(&materials), Some(&nmc), false, false, &BTreeSet::new());
         assert_eq!(filtered.mesh.submeshes.len(), 2);
         assert_eq!(
             filtered.glb_nmc.as_ref().map(|combo| combo.nodes.len()),
@@ -8214,7 +8257,7 @@ mod tests {
         let nmc = sample_nmc(&["body", "sheild_arm_a_geo"]);
 
         let filtered =
-            build_decomposed_material_view(&mesh, Some(&materials), Some(&nmc), false, false);
+            build_decomposed_material_view(&mesh, Some(&materials), Some(&nmc), false, false, &BTreeSet::new());
         assert_eq!(filtered.mesh.submeshes.len(), 2);
         assert_eq!(
             filtered.glb_nmc.as_ref().map(|combo| combo.nodes.len()),
@@ -8246,7 +8289,7 @@ mod tests {
         let nmc = sample_nmc(&["body", "hardpoint_weapon_mining"]);
 
         let filtered =
-            build_decomposed_material_view(&mesh, Some(&materials), Some(&nmc), false, false);
+            build_decomposed_material_view(&mesh, Some(&materials), Some(&nmc), false, false, &BTreeSet::new());
 
         assert_eq!(filtered.mesh.submeshes.len(), 1);
         assert_eq!(
@@ -8951,7 +8994,7 @@ mod tests {
             },
         ]);
 
-        let view = build_decomposed_material_view(&mesh, Some(&materials), None, false, false);
+        let view = build_decomposed_material_view(&mesh, Some(&materials), None, false, false, &BTreeSet::new());
 
         // GLB submesh 0 → hull (original index 1)
         assert_eq!(
@@ -9009,7 +9052,7 @@ mod tests {
             node_parent_index: 0,
         }]);
 
-        let view = build_decomposed_material_view(&mesh, Some(&materials), None, false, false);
+        let view = build_decomposed_material_view(&mesh, Some(&materials), None, false, false, &BTreeSet::new());
 
         // sidecar should contain the non-hidden set: hull (orig 0) + decal (orig 2)
         let sidecar = view.sidecar_materials.as_ref().expect("sidecar materials");
@@ -9060,8 +9103,8 @@ mod tests {
             node_parent_index: 0,
         }]);
 
-        let view_a = build_decomposed_material_view(&mesh_a, Some(&materials), None, false, false);
-        let view_b = build_decomposed_material_view(&mesh_b, Some(&materials), None, false, false);
+        let view_a = build_decomposed_material_view(&mesh_a, Some(&materials), None, false, false, &BTreeSet::new());
+        let view_b = build_decomposed_material_view(&mesh_b, Some(&materials), None, false, false, &BTreeSet::new());
 
         // Both sidecars must contain the same non-hidden set and same original indices.
         let sidecar_a = view_a.sidecar_materials.as_ref().expect("sidecar A");
@@ -9121,8 +9164,8 @@ mod tests {
 
         for include_nodraw in [false, true] {
             let full =
-                build_decomposed_material_view(&mesh, Some(&materials), None, include_nodraw, false);
-            let (sidecar, indices) = sidecar_material_view(Some(&materials), include_nodraw);
+                build_decomposed_material_view(&mesh, Some(&materials), None, include_nodraw, false, &BTreeSet::new());
+            let (sidecar, indices) = sidecar_material_view(Some(&materials), include_nodraw, &BTreeSet::new());
             assert_eq!(
                 format!("{sidecar:?}"),
                 format!("{:?}", full.sidecar_materials),
@@ -9135,8 +9178,8 @@ mod tests {
         }
 
         // No materials → (None, []) on both paths.
-        let full = build_decomposed_material_view(&mesh, None, None, false, false);
-        let (sidecar, indices) = sidecar_material_view(None, false);
+        let full = build_decomposed_material_view(&mesh, None, None, false, false, &BTreeSet::new());
+        let (sidecar, indices) = sidecar_material_view(None, false, &BTreeSet::new());
         assert_eq!(format!("{sidecar:?}"), format!("{:?}", full.sidecar_materials));
         assert_eq!(indices, full.sidecar_original_indices);
     }
@@ -9151,3 +9194,7 @@ mod tests {
 #[cfg(test)]
 #[path = "decomposed_texture_tests.rs"]
 mod texture_container_tests;
+
+#[cfg(test)]
+#[path = "decomposed_paint_drawn_tests.rs"]
+mod paint_drawn_tests;
