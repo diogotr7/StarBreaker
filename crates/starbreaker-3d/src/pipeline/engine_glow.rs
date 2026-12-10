@@ -42,7 +42,7 @@ fn glow_capable(material: &SubMaterial) -> bool {
     (matches!(
         material.shader_family(),
         ShaderFamily::Illum | ShaderFamily::HardSurface
-    ) && material.is_forward_rendered())
+    ) && material.has_linked_glow())
         || material.has_emittance_map()
 }
 

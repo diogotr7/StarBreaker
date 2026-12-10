@@ -30,17 +30,16 @@ pub(crate) fn emissive(material: &SubMaterial) -> Value {
         .find(|(name, _)| name.eq_ignore_ascii_case("AlphaGlowCutoff"))
         .map(|(_, value)| super::decomposed::string_value_to_json(value));
     json!({"color": color, "strength": material.emissive_strength(),
-        "forward_rendering": material.is_forward_rendered(),
+        "linked_glow": material.has_linked_glow(),
         "uses_base_texture": !material.has_emittance_map(),
         "emittance_texture": emittance.map(|s| &s.slot),
         "alpha_glow_cutoff": cutoff, "glow": material.glow})
 }
 
-/// Raw coverage controls; forward cards need soft alpha in the host renderer.
+/// Raw coverage controls from the authored MtlFlags and alpha attributes.
 /// This does not replace the bundled glTF alpha approximation in SubMaterial.
 pub(crate) fn alpha_config(material: &SubMaterial) -> Value {
     json!({
-        "forward_rendering": material.is_forward_rendered(),
         "two_sided": material.authored_two_sided(),
         "alpha_test": material.alpha_test,
         "opacity": material.opacity,
@@ -221,16 +220,14 @@ mod tests {
             ));
             assert_eq!(
                 alpha_config(&m),
-                json!({"forward_rendering":true,
-                "two_sided":true, "alpha_test":0.125, "opacity":0.625})
+                json!({"two_sided":true, "alpha_test":0.125, "opacity":0.625})
             );
         }
         let m = material(r#"<Material Shader="MeshDecal" MtlFlags="0"/>"#);
         assert!(m.is_double_sided()); // Existing glTF policy is deliberately separate.
         assert_eq!(
             alpha_config(&m),
-            json!({"forward_rendering":false,
-            "two_sided":false, "alpha_test":0.0, "opacity":1.0})
+            json!({"two_sided":false, "alpha_test":0.0, "opacity":1.0})
         );
     }
     #[test]
@@ -241,12 +238,12 @@ mod tests {
         ] {
             let m = material(&format!(r#"<Material Shader="Illum" MtlFlags="{flags}"/>"#));
             assert_eq!(m.material_flags(), bits);
-            assert!(m.is_forward_rendered());
+            assert!(m.has_linked_glow());
             assert!(m.authored_two_sided());
         }
     }
     #[test]
-    fn forward_illum_cards_emit_without_glow_but_other_families_do_not() {
+    fn linked_glow_illum_cards_emit_without_glow_but_other_families_do_not() {
         // Synthetic authored categories; names are deliberately irrelevant.
         for shader in ["Illum", "HardSurface"] {
             check_emission(
@@ -291,7 +288,8 @@ mod tests {
             );
         }
         let m = material(r#"<Material Shader="Illum" MtlFlags="32768" Emissive="1,1,1"/>"#);
-        assert_eq!(emissive(&m)["forward_rendering"], true);
+        assert_eq!(emissive(&m)["linked_glow"], true);
+        assert!(emissive(&m).get("forward_rendering").is_none());
     }
     #[test]
     fn emittance_token_is_a_signal_without_a_named_slot_or_glow() {

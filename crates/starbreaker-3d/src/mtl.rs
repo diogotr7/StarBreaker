@@ -657,8 +657,10 @@ impl SubMaterial {
         })
     }
 
-    /// CryEngine MTL_FLAG_REQUIRE_FORWARD_RENDERING.
-    pub fn is_forward_rendered(&self) -> bool {
+    /// Authored MtlFlags 0x8000: the editor's MATERIAL_PROPERTY_LINKED_GLOW. Every
+    /// `*_Linked` / `*_Unlinked` submaterial pair differs only by this bit, so it
+    /// marks a glow card driven at run time, not forward rendering.
+    pub fn has_linked_glow(&self) -> bool {
         self.material_flags() & 0x8000 != 0
     }
 
@@ -673,12 +675,12 @@ impl SubMaterial {
         self.material_flags() & 0x2 != 0
     }
 
-    /// Glow overrides forward Illum cards, which override emittance-map strength.
+    /// Glow overrides linked-glow Illum cards, which override emittance-map strength.
     pub fn emissive_strength(&self) -> f32 {
         if self.glow > 0.0 {
             self.glow
         } else if matches!(self.shader_family(), ShaderFamily::Illum | ShaderFamily::HardSurface)
-            && self.is_forward_rendered()
+            && self.has_linked_glow()
             && self.emissive.iter().any(|component| *component != 0.0)
         {
             1.0 // Emissive is applied once, as tint, never again as strength.

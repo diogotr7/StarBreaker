@@ -646,11 +646,14 @@ accepted; missing, non-integer and unsupported versions are errors.
   for Illum/HardSurface with `MtlFlags & 0x8000` and non-black Emissive;
   otherwise `1` for an enabled `%EMITTANCE_MAP` or `%MACRO_EMISSIVE_MAP` token;
   otherwise `0`. Both tokens count as emittance maps.
-  The forward flag is CryEngine `MTL_FLAG_REQUIRE_FORWARD_RENDERING`. This rule
-  identifies forward glow cards without using material or texture names.
-  LayerBlend_V2 and non-forward materials never emit from Emissive alone.
-- `forward_rendering`: the authored `MtlFlags & 0x8000` decision, also present
-  in `alpha_config`. The flag alone does not imply emission (runtime-driven
+  Bit 0x8000 is the game editor's `MATERIAL_PROPERTY_LINKED_GLOW` (every
+  `*_Linked` / `*_Unlinked` submaterial pair differs only by it; WOR-1466). It
+  is not a forward-rendering flag. This rule identifies glow cards without using
+  material or texture names. LayerBlend_V2 and materials without the flag never
+  emit from Emissive alone.
+- `linked_glow` (WOR-1471; replaces `forward_rendering`, which named the same
+  bit wrongly; `alpha_config` no longer carries it): the authored
+  `MtlFlags & 0x8000` decision. The flag alone does not imply emission (runtime-driven
   thruster surfaces and glass can also have it). `MtlFlags` is parsed as signed
   64-bit and reinterpreted as bits, preserving negative authored values.
 - `glow`: parsed raw scalar (`Glow`/`GlowAmount`); absent is zero.
@@ -666,7 +669,7 @@ Final emission is `surface × color × strength`, where surface is
 `Diffuse × base-colour texture` when `uses_base_texture` is true, or the emittance
 map otherwise. Black Emissive with positive Glow therefore emits its surface
 colour. Neutral white Emissive with no Glow/map stays off unless it is an
-authored forward Illum/HardSurface card. Colour remains tint only; importers must
+authored linked-glow Illum/HardSurface card. Colour remains tint only; importers must
 not apply strength or Diffuse twice.
 
 `SubMaterial::emissive_factor()` returns `color × strength`. This shared fix also
@@ -681,7 +684,6 @@ v2 packages with the superseded emission semantics.
 
 Every submaterial also carries `alpha_config`:
 
-- `forward_rendering`: authored `MTL_FLAG_REQUIRE_FORWARD_RENDERING` (0x8000).
 - `two_sided`: authored `MTL_FLAG_2SIDED` (0x2), independent of shader inference.
 - `cull_back` (optional, WOR-1387): `true` when the engine culls this
   submaterial's back faces in the main view. That means every pass of the
