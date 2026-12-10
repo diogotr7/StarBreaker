@@ -200,7 +200,7 @@ fn chf_character_exports_a_decomposed_package() {
     let hair = customization.iter().find(|m| m["name"] == "HairDyeMaterial").expect("hair dye");
     let target = hair["applies_to"]["mtl_path"].as_str().expect("hair dye applies_to");
     assert!(target.to_lowercase().ends_with(".mtl") && target.to_lowercase().contains("hair"), "{target}");
-    assert_eq!(hair["applies_to"]["submaterial_index"], 0);
+    assert_eq!(hair["applies_to"]["submaterials"], serde_json::json!([0]));
     assert!(hair["submaterials"][0]["colors"].get("DyeColor").is_some());
     assert!(hair["submaterials"][0]["colors"].get("BaseTintColor").is_some());
     // The skin tone slot binds to the body, which uses the CHF's body .mtl.

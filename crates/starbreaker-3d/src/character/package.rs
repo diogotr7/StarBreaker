@@ -13,11 +13,14 @@
 //! same meshes the character GLB writes; the root carries the rig's
 //! skeleton (the scene.blend armature every skinned part binds to) and the
 //! head its blendshapes as shape keys. The head uses the `.mtl` the CHF
-//! selects (`Head Material`, resolved through DataCore), with the CHF
-//! overrides merged in ([`super::material_overrides`]) under the
-//! character's own path `Characters/<name>/<file>.mtl` (the `mtl_path` of
-//! the head's customization entry). The body's material gets the overrides
-//! of its port's slot (`BodyMaterial`) the same way.
+//! selects (the entry of the head's slot, resolved through DataCore). Each
+//! part (and the head) is bound to the CHF port whose item has its geometry
+//! ([`super::items::port_geometries`]), and so to the CHF material slot of
+//! that port: the slot's overrides are merged into the part's material
+//! ([`super::material_overrides`]: head skin, body skin, hair, brows, beard,
+//! universal scalp, eyes) under the character's own path
+//! `Characters/<name>/<file>.mtl`, which the slot's entry names in
+//! `applies_to` (and in `mtl_path` when the CHF selects the `.mtl`).
 //!
 //! Reshaped parts are the character's own geometry, so their mesh assets
 //! live in `Characters/<name>/` ([`character_geometry_path`]). With a
@@ -37,8 +40,11 @@ use starbreaker_datacore::Database;
 use starbreaker_p4k::MappedP4k;
 use std::sync::Arc;
 
+use std::collections::{BTreeSet, HashMap};
+
 use super::customization::{
-    MaterialLookup, bind_item_materials, customizable_materials, exported_parameters, port_material_slot, resolve_chf_materials,
+    CustomizableMaterial, CustomizedMaterial, MaterialLookup, MaterialTarget, customizable_materials, exported_parameters,
+    port_material_slot, resolve_chf_materials, with_linked_parameters,
 };
 use super::material_overrides::customize_material;
 use super::identity_context::HeadAssets;
@@ -50,6 +56,7 @@ use super::loadout::LoadoutEntry;
 use super::outfit::Outfit;
 use super::{CharacterError, gender_tag};
 use crate::decomposed::{DecomposedInput, texture_png};
+use crate::mtl::MtlFile;
 use crate::pipeline::{DecomposedExport, ExportOptions, ExportedFile, ExportedFileKind, PngCache, write_decomposed_export_blend};
 
 /// Package geometry path of a reshaped part of `character`: the shape is
@@ -63,25 +70,37 @@ fn character_geometry_path(character: &str, p4k_path: &str) -> String {
     format!("Characters/{}/{file}", crate::decomposed::sanitize_identifier(character))
 }
 
-/// Merge the CHF overrides `entry` into `mtl` (the customizer's
-/// `customizable_materials` say what it edits), give the result the
-/// character's own path, and name that path in the entry. The two must stay
-/// equal: the add-on finds the CHF overrides of a material by its path.
-/// Returns the CHF colours whose shader parameter the presets do not export.
+/// Merge the CHF overrides of the material slots `slots` into `mtl` (the
+/// customizer's `editable` data says which submaterials each slot edits),
+/// give the result the character's own path, and name that path in each
+/// slot's entry: `applies_to` (with the edited submaterials), and `mtl_path`
+/// when the CHF selects the `.mtl` (the head, the body). The add-on finds
+/// the CHF overrides of a material by its path, so the two must stay equal.
 fn own_material(
     character: &str,
-    mtl: &mut crate::mtl::MtlFile,
-    entry: &mut super::customization::CustomizedMaterial,
-    editable: Option<&super::customization::CustomizableMaterial>,
-    exported: Option<&std::collections::BTreeSet<String>>,
-) -> Vec<String> {
-    let unknown = customize_material(mtl, entry, editable, exported.unwrap_or(&Default::default()));
-    if let Some(source) = mtl.source_path.as_deref() {
-        let own = character_geometry_path(character, source);
-        mtl.source_path = Some(own.clone());
-        entry.mtl_path = Some(own);
+    mtl: &mut MtlFile,
+    customization: &mut [CustomizedMaterial],
+    slots: &[u32],
+    editable: &HashMap<u32, CustomizableMaterial>,
+    exported: &HashMap<u32, BTreeSet<String>>,
+) {
+    let own = mtl.source_path.as_deref().map(|source| character_geometry_path(character, source));
+    for &slot in slots {
+        let Some(entry) = customization.iter_mut().find(|m| m.slot == slot) else { continue };
+        let merged = customize_material(mtl, entry, editable.get(&slot), exported.get(&slot).unwrap_or(&BTreeSet::new()));
+        if !merged.unknown.is_empty() {
+            log::warn!("CHF {}: values that no serialization preset exports, not applied: {:?}", entry.name, merged.unknown);
+        }
+        if let Some(own) = &own {
+            if entry.mtl_path.is_some() {
+                entry.mtl_path = Some(own.clone());
+            }
+            entry.applies_to = Some(MaterialTarget { mtl_path: own.clone(), submaterials: merged.submaterials });
+        }
     }
-    unknown
+    if own.is_some() {
+        mtl.source_path = own;
+    }
 }
 
 /// Export a CHF character as a decomposed package (in memory; the caller
@@ -117,9 +136,17 @@ pub fn export_character_package(
     let lod0 = ExportOptions { lod_level: 0, ..opts.clone() };
     let opts = &lod0;
     let mut png_cache = PngCache::new();
+    // The CHF material slot of each part: the slot of the port whose item
+    // has the part's geometry.
+    let ports = super::items::port_geometries(db, &chf.itemport);
+    let slot_of = |skin_path: &str| {
+        let geometry = geometry_path(skin_path).to_lowercase();
+        ports.iter().find(|(_, g)| g.contains(&geometry)).map(|(port, _)| port_material_slot(port))
+    };
+    let head_slot = slot_of(assets.head_skin_path());
     let head_mtl = customization
         .iter()
-        .find(|m| m.name == "Head Material")
+        .find(|m| Some(m.slot) == head_slot)
         .and_then(|m| m.mtl_path.clone())
         .unwrap_or_default();
     if !head_mtl.is_empty() {
@@ -127,33 +154,39 @@ pub fn export_character_package(
     }
     let mut root_mesh = rig.head_mesh()?;
     let (mut root_mtl, mut root_nmc) = (rig.head_materials(), rig.head_source.nmc.clone().filter(|_| !rig.head_hidden));
-    // The CHF overrides merged into the head material, as the game draws it.
+    // The CHF overrides merged into each material, as the game draws it.
     // The result is this character's own material: its own source path, so
-    // its sidecar does not replace the sidecar of the shared `.mtl`.
+    // its sidecar does not replace the sidecar of the shared `.mtl`. Parts
+    // that share a `.mtl` (a hair and the universal scalp) share the merged
+    // copy, with the overrides of each part's slot.
     let editable = customizable_materials(db);
-    let exported = exported_parameters(db);
-    let head_slot = port_material_slot("head_itemport");
-    if let (Some(mtl), Some(head)) = (root_mtl.as_mut(), customization.iter_mut().find(|m| m.slot == head_slot)) {
-        let unknown = own_material(name, mtl, head, editable.get(&head_slot), exported.get(&head_slot));
-        if !unknown.is_empty() {
-            log::warn!("CHF head colours that no serialization preset exports, not applied: {unknown:?}");
+    let exported = with_linked_parameters(exported_parameters(db), &editable);
+    let chf_slots: BTreeSet<u32> = customization.iter().map(|m| m.slot).collect();
+    let customized = |slot: &Option<u32>| slot.filter(|s| chf_slots.contains(s));
+    if let (Some(mtl), Some(slot)) = (root_mtl.as_mut(), customized(&head_slot)) {
+        own_material(name, mtl, &mut customization, &[slot], &editable, &exported);
+    }
+    let mut groups: Vec<(String, Vec<usize>, Vec<u32>)> = Vec::new();
+    for (i, part) in rig.parts.iter().enumerate() {
+        let Some(slot) = customized(&slot_of(&part.source.skin_path)) else { continue };
+        let Some(path) = part.source.materials.as_ref().and_then(|m| m.source_path.clone()) else { continue };
+        match groups.iter_mut().find(|(p, ..)| p.eq_ignore_ascii_case(&path)) {
+            Some((_, parts, slots)) => {
+                parts.push(i);
+                if !slots.contains(&slot) {
+                    slots.push(slot);
+                }
+            }
+            None => groups.push((path, vec![i], vec![slot])),
         }
     }
-    // The same for the body: the CHF slot of its port (`BodyMaterial`).
-    let mut body_mtl = None;
-    if let Some(body) = &outfit.body {
-        let slot = port_material_slot(&body.item.port);
-        let part = rig.parts.iter_mut().find(|p| Arc::ptr_eq(&p.source, &body.source));
-        if let (Some(part), Some(entry)) = (part, customization.iter_mut().find(|m| m.slot == slot)) {
-            let mut source = (*part.source).clone();
-            if let Some(mtl) = source.materials.as_mut() {
-                let unknown = own_material(name, mtl, entry, editable.get(&slot), exported.get(&slot));
-                if !unknown.is_empty() {
-                    log::warn!("CHF body colours that no serialization preset exports, not applied: {unknown:?}");
-                }
-                body_mtl = mtl.source_path.clone();
-            }
-            part.source = Arc::new(source);
+    for (_, parts, slots) in groups {
+        let Some(mut mtl) = rig.parts[parts[0]].source.materials.clone() else { continue };
+        own_material(name, &mut mtl, &mut customization, &slots, &editable, &exported);
+        for i in parts {
+            let mut source = (*rig.parts[i].source).clone();
+            source.materials = Some(mtl.clone());
+            rig.parts[i].source = Arc::new(source);
         }
     }
     let mut children = rig.part_payloads(name, |source| character_geometry_path(name, &source.skin_path))?;
@@ -173,20 +206,6 @@ pub fn export_character_package(
             root_mesh = part.mesh; root_mtl = part.materials; root_geometry = part.geometry_path;
         }
     }
-
-    // (port, effective .mtl) per item and the body, for binding the CHF
-    // material slots.
-    let item_materials: Vec<(String, String)> = items
-        .iter()
-        .map(|i| (&i.item.port, &i.source))
-        .filter_map(|(port, source)| Some((port.clone(), source.materials.as_ref()?.source_path.clone()?)))
-        .chain(outfit.body.as_ref().and_then(|b| {
-            let mtl = body_mtl.clone().or_else(|| b.source.materials.as_ref()?.source_path.clone())?;
-            Some((b.item.port.clone(), mtl))
-        }))
-        .collect();
-    let pairs: Vec<(&str, &str)> = item_materials.iter().map(|(p, m)| (p.as_str(), m.as_str())).collect();
-    bind_item_materials(&mut customization, &pairs);
 
     let input = DecomposedInput {
         entity_name: name.to_owned(),
@@ -286,15 +305,17 @@ mod tests {
             paint_override: None,
             material_set: Default::default(),
         };
-        let mut head = super::super::customization::CustomizedMaterial {
+        let head = super::super::customization::CustomizedMaterial {
             name: "Head Material".into(),
             slot: 0,
             mtl_path: Some(r"Data\Objects\Heads\head.mtl".into()),
             applies_to: None,
             submaterials: Vec::new(),
         };
-        own_material("Mascu Line", &mut mtl, &mut head, None, None);
+        let mut customization = [head];
+        own_material("Mascu Line", &mut mtl, &mut customization, &[0], &HashMap::new(), &HashMap::new());
         assert_eq!(mtl.source_path.as_deref(), Some("Characters/mascu_line/head.mtl"));
-        assert_eq!(head.mtl_path, mtl.source_path);
+        assert_eq!(customization[0].mtl_path, mtl.source_path);
+        assert_eq!(customization[0].applies_to.as_ref().map(|t| t.mtl_path.as_str()), mtl.source_path.as_deref());
     }
 }

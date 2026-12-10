@@ -15,6 +15,9 @@
 //! it overrides the sub-geometry's default material (the universal scalp
 //! takes the hairstyle's `f_hair_NN.mtl` this way).
 //!
+//! [`port_geometries`]: the geometry of each CHF port's item, which binds a
+//! character part to the port (and so to the CHF material slot) it fills.
+//!
 //! [`default_loadout_parts`]: what the CHF items' own default loadouts put on
 //! the ports the CHF leaves empty (the PU head's eye details), with their
 //! `.mtl` — the material of the CDF parts whose `.skin` names none.
@@ -93,6 +96,29 @@ pub fn resolve_head_items(db: &Database, root: &ItemPort, gender: &str) -> Vec<H
         }
     }
     out
+}
+
+/// The geometry of each CHF port's item: for each port that names a record,
+/// the port name and every `.skin` / `.cga` of the record (its geometry and
+/// each sub-geometry, all tags), as DataCore paths in lower case. A part of
+/// the character whose geometry is here is the item on that port, wherever
+/// the exporter loaded it from: the eyes come from the head's CDF, and the
+/// eye item (`eyes_itemport`) lists the same `.skin` for each head.
+pub fn port_geometries(db: &Database, root: &ItemPort) -> Vec<(String, Vec<String>)> {
+    let index = EntityIndex::new(db);
+    let (ports, _) = chf_items(db, root, "");
+    ports
+        .into_iter()
+        .map(|(port, record)| {
+            let main = index.query_geometry_paths(record).0;
+            let geometry = main
+                .into_iter()
+                .chain(index.query_sub_geometry(record).into_iter().map(|v| v.geometry_path))
+                .map(|g| super::part_source::geometry_path(&g).to_lowercase())
+                .collect();
+            (port.name.to_string(), geometry)
+        })
+        .collect()
 }
 
 /// The CHF's ports that name a record, with their records, and the tag

@@ -30,7 +30,14 @@ fn customized_default_heads_have_shader_graphs() {
         let materials = resolve_chf_materials(&lookup, &chf.materials);
         let head = materials.iter().find(|m| m.slot == head_slot).unwrap();
         let mut mtl = load_material_file(&p4k, head.mtl_path.as_ref().unwrap()).unwrap();
-        assert!(customize_material(&mut mtl, head, editable.get(&head_slot), &exported[&head_slot]).is_empty());
+        let merged = customize_material(&mut mtl, head, editable.get(&head_slot), &exported[&head_slot]);
+        assert_eq!(merged.submaterials, vec![0], "{name}");
+        // The only values not applied are the default files' one-value
+        // makeup opacities (`Makeup1Opacity`): the presets and the shader
+        // have only the per-channel `Makeup1OpacityR/G/B`.
+        for n in &merged.unknown {
+            assert!(exported[&head_slot].contains(&format!("{n}R")), "{name}: {n} not applied");
+        }
         for &index in &editable[&head_slot].submaterials {
             let sub = &mtl.materials[index as usize];
             let graph = graphs.material_graph(&p4k, sub).unwrap_or_else(|why| panic!("{name} {}: {why}", sub.name));

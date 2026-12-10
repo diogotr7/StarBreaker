@@ -1,0 +1,34 @@
+# CHF name hashes that are not the CRC32C of a known string.
+# Provenance, evidence and the validator: chf_manual_names.notes.md.
+# Columns (tab-separated): kind, hash, label, target.
+# - slot: a material slot. target = the attachment name; hash = CRC32 of it.
+# - colour: a colour key. target = the shader parameter that it sets.
+# - label: a submaterial name whose string is unknown. No target.
+slot	0xa98beb34	Head Material	head_itemport_skinitemport
+slot	0x6c836947	HairDyeMaterial	hair_itemport_skinitemport
+slot	0x078ac8bd	EyebrowDyeMaterial	eyebrow_itemport_skinitemport
+slot	0xa047885e	EyeMaterial	eyes_itemport_skinitemport
+slot	0x9b274d93	BeardDyeMaterial	beard_itemport_skinitemport
+slot	0x27424d58	BodyMaterial	body_itemport_skinitemport
+slot	0xa8770416	DyeMaterial	stubble_itemport_skinitemport
+slot	0x4bf04996	UniversalScalpMaterial	universal_scalp_itemport_skinitemport
+colour	0xbd530797	BodyColor	FinalSkinTone
+colour	0xb29b1d90	EyeMakeupColor1	Makeup1DiffuseR
+colour	0xe3230e2f	EyeMakeupColor2	Makeup1DiffuseG
+colour	0x2ec0e736	EyeMakeupColor3	Makeup1DiffuseB
+colour	0x1a081a93	CheekMakeupColor1	Makeup2DiffuseR
+colour	0x4bb0092c	CheekMakeupColor2	Makeup2DiffuseG
+colour	0x8653e035	CheekMakeupColor3	Makeup2DiffuseB
+colour	0x7d86e792	LipMakeupColor1	Makeup3DiffuseR
+colour	0x2c3ef42d	LipMakeupColor2	Makeup3DiffuseG
+colour	0xe1dd1d34	LipMakeupColor3	Makeup3DiffuseB
+colour	0x442a34ac	EyeColor	IrisColor
+colour	0x15e90814	DyeColor	DyeColor
+colour	0xa2c7c909	BaseTintColor	BaseTintColor
+label	0x4e865b74	EyebrowDye
+label	0x3b73d344	StubbleDye
+label	0x2c6279e6	HairDye
+label	0x75196d10	EyebrowDye2
+label	0x9f37ad63	EyebrowDye3
+label	0x1f1fad17	HairDye2
+label	0x13170b02	HairDye3

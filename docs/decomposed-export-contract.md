@@ -112,10 +112,18 @@ assets (`decomposed_physics.rs`):
   `Characters/<name>/<file>.mtl`, not at the game path. The head's entry in
   `character.customization[]` names the same path in `mtl_path`. A consumer
   finds the CHF overrides of a material by this path, so the two are
-  always equal. The body is the same: its material gets the overrides of
-  the CHF slot of its port (`BodyMaterial`: the skin tone) and the
-  customizer's flags, at `Characters/<name>/<file>.mtl`, and that entry's
-  `mtl_path` and `applies_to.mtl_path` name this path.
+  always equal. Each other part is the same: a part is bound to the CHF
+  port whose item record lists the part's geometry, and gets the overrides
+  of that port's CHF slot (body skin tone, hair, brow and beard dye, the
+  universal scalp's tint, the iris colour) and the customizer's flags, at
+  `Characters/<name>/<file>.mtl`. Parts that share a `.mtl` (a hair and the
+  universal scalp) share one merged copy. The entry's
+  `applies_to.mtl_path` names this path and `applies_to.submaterials` the
+  submaterial indices that got the entry's overrides, in the order of its
+  `submaterials` (the customizer's `submaterialsToEdit`); an entry that
+  selects the `.mtl` (the head, the body) names it in `mtl_path` too. A CHF
+  value whose shader parameter no serialization preset of the slot (or of
+  the slot that links it) exports is not applied.
 - `export_options`: `kind`, `format`, `material_mode`, `lod_level`,
   `texture_mip`, `include_attachments`, `include_interior`, `include_lights`
 - `children[]`: one scene instance per attached child entity (below)

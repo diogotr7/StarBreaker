@@ -11,12 +11,13 @@
 //! `.mtl` files do not have these flags; without them the shader has no
 //! makeup and no tattoo.
 //!
-//! The CHF overrides of a submaterial (matched by name) then set:
+//! The CHF's submaterial entries go, in order, to the submaterials that the
+//! customizer edits (not by name: see [`customize_material`]) and set:
 //! - texture slots (`TexSlotN`): the CHF texture replaces the slot's file,
 //!   or adds the slot;
 //! - shader parameters by name (the CHF stores the names of the shader's
-//!   public parameters, `shaderParamsToExport` of the serialization presets);
-//! - colours ([`shader_colour`]), each only if a serialization preset of
+//!   public parameters, `shaderParamsToExport` of the serialization presets)
+//!   and colours ([`shader_colour`]), each only if a serialization preset of
 //!   the slot exports its shader parameter
 //!   ([`super::customization::exported_parameters`]); another is a warning.
 //!
@@ -33,79 +34,84 @@ use super::customization::{CustomizableMaterial, CustomizedMaterial, CustomizedS
 /// CHF colour `name` with the value `rgba` (0..1, from bytes). The caller
 /// applies it only if a serialization preset exports that parameter.
 ///
-/// The CHF keys most colours by the CRC32C of the shader parameter's name
-/// (`DyeColor`, `BaseTintColor`, the integer parameters): the parameter is
-/// `name`. The skin, eye and makeup colours have other keys. They are not the
-/// hash of any DataCore string (CRC32C and CRC32 of the 463,829 strings of
-/// game build 4.10, as is and lower case; `cli/examples/crack_chf_hashes.rs`),
-/// so DataCore cannot give their parameter. Their names are the labels of
-/// those keys (`starbreaker_common::name_hash`), and their parameter is the
-/// colour that the slot's presets export for them: `BodyColor` is
-/// `FinalSkinTone` (the only colour of the head and body presets),
-/// `EyeColor` is `IrisColor` (the only parameter of the eye preset), and the
-/// makeup colours are the diffuse colours of the three makeup layers. A layer
-/// is one makeup texture (`Makeup_1` eyes in TexSlot13, `Makeup_2` cheeks in
-/// TexSlot14, `Makeup_3` lips in TexSlot15) and its colours 1, 2, 3 are the
-/// colours of the mask's red, green and blue channels (`Makeup1DiffuseR`,
-/// `G`, `B`). A colour is sRGB in the CHF and linear in a material.
+/// The skin, eye, makeup and hair colours have keys that are the hash of no
+/// game string. Their parameter comes from the checked-in table
+/// `starbreaker-common/data/chf_manual_names.tsv`
+/// ([`starbreaker_common::name_hash::colour_parameter`]; its notes give the
+/// evidence and the validator). A colour is sRGB in the CHF and linear in a
+/// material.
 ///
-/// The CHF stores the integer parameters (`*NumTilesU`, `*OffsetV`, …) as
-/// colours: the red byte is the value.
+/// Each other colour key is the CRC32C of its parameter's own name, and the
+/// parameter is an integer that the CHF stores as a colour, in the red byte
+/// (`Makeup1NumTilesU`, `TattooOffsetV`, …: `int` in the shader).
 pub(crate) fn shader_colour(name: &str, rgba: [f32; 4]) -> (String, String) {
-    let linear = || rgba[..3].iter().map(|&c| srgb_to_linear(c).to_string()).collect::<Vec<_>>().join(",");
-    for (region, layer) in [("Eye", 1), ("Cheek", 2), ("Lip", 3)] {
-        if let Some(n) = name.strip_prefix(region).and_then(|rest| rest.strip_prefix("MakeupColor")) {
-            let channel = match n {
-                "1" => 'R',
-                "2" => 'G',
-                "3" => 'B',
-                _ => continue,
-            };
-            return (format!("Makeup{layer}Diffuse{channel}"), linear());
+    match starbreaker_common::name_hash::colour_parameter(name) {
+        Some(parameter) => {
+            let linear = rgba[..3].iter().map(|&c| srgb_to_linear(c).to_string()).collect::<Vec<_>>().join(",");
+            (parameter.to_owned(), linear)
         }
+        None => (name.to_owned(), ((rgba[0] * 255.0).round() as i32).to_string()),
     }
-    let integer = ["NumTilesU", "NumTilesV", "OffsetU", "OffsetV"].iter().any(|s| name.ends_with(s));
-    if integer {
-        return (name.to_owned(), ((rgba[0] * 255.0).round() as i32).to_string());
-    }
-    let parameter = match name {
-        "BodyColor" => "FinalSkinTone",
-        "EyeColor" => "IrisColor",
-        _ => name,
-    };
-    (parameter.to_owned(), linear())
 }
 
 fn srgb_to_linear(c: f32) -> f32 {
     if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
 }
 
+/// What [`customize_material`] did.
+#[derive(Debug, Default, PartialEq)]
+pub struct Merged {
+    /// The submaterials (by index) that got CHF overrides.
+    pub submaterials: Vec<u32>,
+    /// The CHF parameters and colours whose shader parameter no serialization
+    /// preset of the slot exports; they are not applied.
+    pub unknown: Vec<String>,
+}
+
 /// Merge the CHF overrides `customized` into `mtl`. `editable`: what the
 /// game's customizer edits for this item (the submaterials that get its
 /// generation flags). `exported`: the shader parameters that the
-/// serialization presets export for this slot. Returns the CHF colours whose
-/// parameter is not exported; they are not applied.
+/// serialization presets export for this slot.
+///
+/// The CHF's submaterial entries go, in order, to the submaterials that the
+/// customizer edits (`submaterialsToEdit`, those that `mtl` has): the
+/// serialization presets write the entries of their `subMaterials` list in
+/// that order, and the entry's name is the name the submaterial had when the
+/// file was saved (a default character's brow entry names a submaterial that
+/// the brow `.mtl` does not have). With no customizer data for the slot, an
+/// entry goes to the submaterial of its name.
 pub fn customize_material(
     mtl: &mut MtlFile,
     customized: &CustomizedMaterial,
     editable: Option<&CustomizableMaterial>,
     exported: &BTreeSet<String>,
-) -> Vec<String> {
-    let mut unknown = Vec::new();
-    if let Some(editable) = editable {
-        for &index in &editable.submaterials {
-            if let Some(sub) = mtl.materials.get_mut(index as usize) {
-                add_flags(sub, &editable.additional_flags);
+) -> Merged {
+    let mut merged = Merged::default();
+    // (CHF entry, submaterial index) pairs.
+    let pairs: Vec<(&CustomizedSubmaterial, usize)> = match editable {
+        Some(editable) => {
+            let present: Vec<usize> =
+                editable.submaterials.iter().map(|&i| i as usize).filter(|&i| i < mtl.materials.len()).collect();
+            for &index in &present {
+                add_flags(&mut mtl.materials[index], &editable.additional_flags);
             }
+            customized.submaterials.iter().zip(present).collect()
         }
+        None => customized
+            .submaterials
+            .iter()
+            .filter_map(|o| Some((o, mtl.materials.iter().position(|s| s.name.eq_ignore_ascii_case(&o.name))?)))
+            .collect(),
+    };
+    for (overrides, index) in pairs {
+        let sub = &mut mtl.materials[index];
+        if !overrides.name.starts_with("0x") && !overrides.name.eq_ignore_ascii_case(&sub.name) {
+            log::debug!("CHF entry {} applied to submaterial {index} ({})", overrides.name, sub.name);
+        }
+        merged.unknown.extend(customize_submaterial(sub, overrides, exported));
+        merged.submaterials.push(index as u32);
     }
-    for overrides in &customized.submaterials {
-        let Some(sub) = mtl.materials.iter_mut().find(|s| s.name.eq_ignore_ascii_case(&overrides.name)) else {
-            continue;
-        };
-        unknown.extend(customize_submaterial(sub, overrides, exported));
-    }
-    unknown
+    merged
 }
 
 /// Add the generation flags `flags` (`%A%B`) that `sub` does not have.
@@ -133,8 +139,8 @@ fn set_param(sub: &mut SubMaterial, name: &str, value: String) {
     }
 }
 
-/// Apply one submaterial's overrides. Returns the colours whose parameter is
-/// not in `exported`.
+/// Apply one submaterial's overrides. Returns the parameters and colours
+/// whose shader parameter is not in `exported`.
 fn customize_submaterial(sub: &mut SubMaterial, overrides: &CustomizedSubmaterial, exported: &BTreeSet<String>) -> Vec<String> {
     for (slot, path) in &overrides.textures {
         match sub.authored_textures.iter_mut().find(|t| t.slot == *slot) {
@@ -162,10 +168,14 @@ fn customize_submaterial(sub: &mut SubMaterial, overrides: &CustomizedSubmateria
             _ => {}
         }
     }
-    for (name, value) in &overrides.params {
-        set_param(sub, name, value.to_string());
-    }
     let mut unknown = Vec::new();
+    for (name, value) in &overrides.params {
+        if exported.contains(name) {
+            set_param(sub, name, value.to_string());
+        } else {
+            unknown.push(name.clone());
+        }
+    }
     for (name, rgba) in &overrides.colors {
         let (parameter, value) = shader_colour(name, *rgba);
         if exported.contains(&parameter) {
@@ -221,7 +231,7 @@ mod tests {
 
     /// Part of what the head presets export (`head_itemport_skinitemport`).
     fn exported() -> BTreeSet<String> {
-        ["FrecklesAmount", "FinalSkinTone", "Makeup2DiffuseB", "Makeup2NumTilesV"].map(String::from).into()
+        ["FrecklesAmount", "FinalSkinTone", "Makeup2DiffuseB", "Makeup2NumTilesV", "Makeup2OpacityR"].map(String::from).into()
     }
 
     fn param<'a>(sub: &'a SubMaterial, name: &str) -> Option<&'a str> {
@@ -234,6 +244,7 @@ mod tests {
         let editable = CustomizableMaterial {
             submaterials: vec![0],
             additional_flags: "%CUSTOMISATION_ADVANCED%MELANIN_CONTROLS%TONE_ADJUSTMENT".into(),
+            linked: vec![],
         };
         customize_material(&mut mtl, &overrides(), Some(&editable), &exported());
         let sub = &mtl.materials[0];
@@ -263,7 +274,7 @@ mod tests {
     #[test]
     fn chf_params_and_colours_become_shader_parameters() {
         let mut mtl = head();
-        let unknown = customize_material(&mut mtl, &overrides(), None, &exported());
+        let merged = customize_material(&mut mtl, &overrides(), None, &exported());
         let sub = &mtl.materials[0];
         assert_eq!(param(sub, "FrecklesAmount"), Some("0.25"));
         assert_eq!(param(sub, "Makeup2OpacityR"), Some("0.4"));
@@ -274,24 +285,26 @@ mod tests {
         assert_eq!(tone[2], 0.0);
         assert_eq!(param(sub, "Makeup2DiffuseB"), Some("0,0,1"));
         assert_eq!(param(sub, "Makeup2NumTilesV"), Some("4"));
-        assert_eq!(unknown, vec!["Unlabelled".to_owned()]);
+        assert_eq!(merged.unknown, vec!["Unlabelled".to_owned()]);
+        assert_eq!(merged.submaterials, vec![0]);
     }
 
-    /// A colour whose parameter the slot's presets do not export is a
-    /// warning, and the material keeps its own value.
+    /// A parameter or colour whose parameter the slot's presets do not
+    /// export is a warning, and the material keeps its own value.
     #[test]
     fn a_colour_that_the_presets_do_not_export_is_not_applied() {
         let mut mtl = head();
         let skin_only = BTreeSet::from(["FinalSkinTone".to_owned()]);
-        let mut unknown = customize_material(&mut mtl, &overrides(), None, &skin_only);
+        let mut unknown = customize_material(&mut mtl, &overrides(), None, &skin_only).unknown;
         unknown.sort();
-        assert_eq!(unknown, ["CheekMakeupColor3", "Makeup2NumTilesV", "Unlabelled"]);
+        assert_eq!(unknown, ["CheekMakeupColor3", "FrecklesAmount", "Makeup2NumTilesV", "Makeup2OpacityR", "Unlabelled"]);
+        assert_eq!(param(&mtl.materials[0], "FrecklesAmount"), Some("0.5"), "a parameter that no preset exports keeps the material's value");
         let sub = &mtl.materials[0];
         assert_eq!(param(sub, "Makeup2DiffuseB"), None);
         assert!(param(sub, "FinalSkinTone").is_some_and(|t| t.starts_with("1,")));
         // No preset for the slot: nothing is applied.
         let mut mtl = head();
-        assert_eq!(customize_material(&mut mtl, &overrides(), None, &BTreeSet::new()).len(), 4);
+        assert_eq!(customize_material(&mut mtl, &overrides(), None, &BTreeSet::new()).unknown.len(), 6);
         assert_eq!(param(&mtl.materials[0], "FinalSkinTone"), Some("0.1,0.05,0.03"));
     }
 
@@ -304,5 +317,60 @@ mod tests {
         assert_eq!(shader_colour("EyeColor", c).0, "IrisColor");
         assert_eq!(shader_colour("DyeColor", c).0, "DyeColor");
         assert_eq!(shader_colour("TattooOffsetU", [2.0 / 255.0, 0.0, 0.0, 0.0]), ("TattooOffsetU".into(), "2".into()));
+    }
+
+    fn hair() -> MtlFile {
+        let xml = r#"<Material MtlFlags="524544"><SubMaterials>
+            <Material Name="hair_cards" Shader="HairPBR"><PublicParams DyeAmount="0"/></Material>
+            <Material Name="hair_scalp" Shader="HairPBR"><PublicParams DyeAmount="0"/></Material>
+        </SubMaterials></Material>"#;
+        crate::mtl::parse_mtl(&crate::test_xml::encode(xml)).unwrap()
+    }
+
+    fn dye(names: &[&str]) -> CustomizedMaterial {
+        CustomizedMaterial {
+            name: "dye".into(),
+            slot: 1,
+            mtl_path: None,
+            applies_to: None,
+            submaterials: names
+                .iter()
+                .enumerate()
+                .map(|(i, n)| CustomizedSubmaterial {
+                    name: (*n).into(),
+                    textures: BTreeMap::new(),
+                    params: BTreeMap::from([("DyeAmount".to_owned(), 0.25 * (i + 1) as f32)]),
+                    colors: BTreeMap::new(),
+                })
+                .collect(),
+        }
+    }
+
+    /// The CHF entries go, in order, to the submaterials that the customizer
+    /// edits, whatever their names: a saved entry can name a submaterial that
+    /// the item's `.mtl` no longer has. Indices that the `.mtl` lacks are
+    /// skipped (the universal scalp edits 1 and 2 of a two-submaterial hair
+    /// `.mtl`).
+    #[test]
+    fn chf_entries_go_to_the_edited_submaterials_in_order() {
+        let exported = BTreeSet::from(["DyeAmount".to_owned()]);
+        let edit = |submaterials: Vec<u32>| CustomizableMaterial { submaterials, additional_flags: String::new(), linked: vec![] };
+        let mut mtl = hair();
+        let merged = customize_material(&mut mtl, &dye(&["OldName"]), Some(&edit(vec![0])), &exported);
+        assert_eq!(merged, Merged { submaterials: vec![0], unknown: vec![] });
+        assert_eq!(param(&mtl.materials[0], "DyeAmount"), Some("0.25"));
+        assert_eq!(param(&mtl.materials[1], "DyeAmount"), Some("0"), "not edited");
+
+        let mut mtl = hair();
+        let merged = customize_material(&mut mtl, &dye(&["0x4BF04996"]), Some(&edit(vec![1, 2])), &exported);
+        assert_eq!(merged.submaterials, vec![1]);
+        assert_eq!(param(&mtl.materials[1], "DyeAmount"), Some("0.25"));
+        assert_eq!(param(&mtl.materials[0], "DyeAmount"), Some("0"));
+
+        // Two entries, two edited submaterials.
+        let mut mtl = hair();
+        let merged = customize_material(&mut mtl, &dye(&["a", "b"]), Some(&edit(vec![0, 1])), &exported);
+        assert_eq!(merged.submaterials, vec![0, 1]);
+        assert_eq!(param(&mtl.materials[1], "DyeAmount"), Some("0.5"));
     }
 }

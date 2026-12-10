@@ -11,8 +11,9 @@
 //!
 //! Each slot customizes the item on one attachment port: the slot hash is
 //! `crc32(lowercase(port) + "_skinitemport")` ([`port_material_slot`]), and
-//! the game's serialization presets apply it to that item's submaterial 0.
-//! [`bind_item_materials`] records that target as `applies_to`.
+//! it applies to the submaterials of that item that the customizer edits
+//! ([`customizable_materials`]). The package records that target as
+//! `applies_to` ([`MaterialTarget`]).
 //!
 //! GUIDs resolve through the `materialLookupTable` of the DataCore record of
 //! type `SCharacterGenerationParams` (`DefaultCharacterGenerationParams`):
@@ -22,10 +23,12 @@
 //! de-hashed and paths resolved.
 //!
 //! The serialization presets (records of type
-//! `CharacterSerializationSettingsPreset`) also decide which CHF colours are
-//! applied: [`exported_parameters`] gives, for each slot, the shader
-//! parameters the presets export. A CHF colour whose parameter is not in that
-//! set is a warning and is not applied.
+//! `CharacterSerializationSettingsPreset`) also decide which CHF parameters
+//! and colours are applied: [`exported_parameters`] gives, for each slot, the
+//! shader parameters the presets export, and [`with_linked_parameters`] adds
+//! them to the slots that the customizer links (the universal scalp takes
+//! the hair's). A CHF value whose parameter is not in that set is a warning
+//! and is not applied.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -85,11 +88,14 @@ fn entries(table: &Value, field: &str) -> HashMap<CigGuid, String> {
 
 /// What the game's character customizer edits on one item: the
 /// submaterials (by index) and the generation flags that it adds to them
-/// (`SCustomizableMaterialParams`).
+/// (`SCustomizableMaterialParams`), and the slots of its `linkedMaterials`:
+/// the items that an edit of this one edits too (the hair edits the
+/// universal scalp).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct CustomizableMaterial {
     pub submaterials: Vec<u32>,
     pub additional_flags: String,
+    pub linked: Vec<u32>,
 }
 
 /// The `customizableMaterials` of the character customizer
@@ -136,9 +142,19 @@ pub fn customizable_materials(db: &Database) -> HashMap<u32, CustomizableMateria
                 Some(Value::String(flags)) => (*flags).to_owned(),
                 _ => String::new(),
             };
+            let linked = match object_field(item, "linkedMaterials") {
+                Some(Value::Array(links)) => links
+                    .iter()
+                    .filter_map(|l| match object_field(l, "attachmentName") {
+                        Some(Value::String(a)) if !a.is_empty() => Some(crc32fast::hash(a.to_lowercase().as_bytes())),
+                        _ => None,
+                    })
+                    .collect(),
+                _ => Vec::new(),
+            };
             let slot = crc32fast::hash(attachment.to_lowercase().as_bytes());
             let name = db.resolve_string2(record.name_offset).to_owned();
-            by_slot.entry(slot).or_default().push((name, CustomizableMaterial { submaterials, additional_flags }));
+            by_slot.entry(slot).or_default().push((name, CustomizableMaterial { submaterials, additional_flags, linked }));
         }
     }
     for (slot, found) in by_slot {
@@ -191,6 +207,25 @@ pub fn exported_parameters(db: &Database) -> HashMap<u32, BTreeSet<String>> {
     out
 }
 
+/// `exported` with, for each slot that a customizable item links
+/// (`linkedMaterials`), the parameters of the slots that link it: an edit of
+/// the hair dye edits the universal scalp too, and no serialization preset
+/// names the scalp's slot, yet a player CHF stores the scalp's values.
+pub fn with_linked_parameters(
+    mut exported: HashMap<u32, BTreeSet<String>>,
+    editable: &HashMap<u32, CustomizableMaterial>,
+) -> HashMap<u32, BTreeSet<String>> {
+    let inherited: Vec<(u32, BTreeSet<String>)> = editable
+        .iter()
+        .flat_map(|(slot, m)| m.linked.iter().map(move |linked| (*linked, *slot)))
+        .filter_map(|(linked, from)| Some((linked, exported.get(&from)?.clone())))
+        .collect();
+    for (linked, names) in inherited {
+        exported.entry(linked).or_default().extend(names);
+    }
+    exported
+}
+
 /// The one value that all customizers give, if they agree.
 fn agreed(found: &[(String, CustomizableMaterial)]) -> Option<&CustomizableMaterial> {
     let (_, first) = found.first()?;
@@ -216,32 +251,24 @@ pub struct CustomizedMaterial {
     /// package, the head's is the character's own merged material
     /// (`super::package`).
     pub mtl_path: Option<String>,
-    /// The item material these overrides apply to (set by [`bind_item_materials`]).
+    /// The item material these overrides apply to (set by the package
+    /// export, `super::package`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub applies_to: Option<MaterialTarget>,
     pub submaterials: Vec<CustomizedSubmaterial>,
 }
 
-/// A submaterial of an item's `.mtl`.
+/// The submaterials of an item's `.mtl` that got a slot's overrides.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct MaterialTarget {
     pub mtl_path: String,
-    pub submaterial_index: u32,
+    /// Submaterial indices, in the order of the slot's CHF entries.
+    pub submaterials: Vec<u32>,
 }
 
 /// CHF material slot hash of the item on `port`.
 pub fn port_material_slot(port: &str) -> u32 {
     crc32fast::hash(format!("{}_skinitemport", port.to_lowercase()).as_bytes())
-}
-
-/// Bind each slot to the material of the item on its port (`(port, mtl)`
-/// pairs), submaterial 0 as in the game's serialization presets.
-pub fn bind_item_materials(materials: &mut [CustomizedMaterial], items: &[(&str, &str)]) {
-    for material in materials {
-        if let Some((_, mtl)) = items.iter().find(|(port, _)| port_material_slot(port) == material.slot) {
-            material.applies_to = Some(MaterialTarget { mtl_path: (*mtl).to_owned(), submaterial_index: 0 });
-        }
-    }
 }
 
 /// One submaterial's overrides.
@@ -305,7 +332,7 @@ mod tests {
 
     #[test]
     fn customizers_that_disagree_on_a_slot_give_no_value() {
-        let m = |flags: &str| CustomizableMaterial { submaterials: vec![0], additional_flags: flags.into() };
+        let m = |flags: &str| CustomizableMaterial { submaterials: vec![0], additional_flags: flags.into(), linked: vec![] };
         let same = [("a".to_owned(), m("%X")), ("b".to_owned(), m("%X"))];
         assert_eq!(agreed(&same), Some(&m("%X")));
         let differ = [("a".to_owned(), m("%X")), ("b".to_owned(), m("%Y"))];
@@ -353,18 +380,17 @@ mod tests {
         assert_eq!(port_material_slot("head_itemport"), 0xa98beb34); // Head Material
     }
 
+    /// A linked slot (the universal scalp) takes the parameters of the slot
+    /// that links it (the hair); its own presets stay.
     #[test]
-    fn item_materials_bind_to_their_port_slot() {
-        let mut materials = vec![
-            CustomizedMaterial { name: "HairDyeMaterial".into(), slot: 0x6c836947, mtl_path: None, applies_to: None, submaterials: vec![] },
-            CustomizedMaterial { name: "BeardDyeMaterial".into(), slot: 0x9b274d93, mtl_path: None, applies_to: None, submaterials: vec![] },
-        ];
-        bind_item_materials(&mut materials, &[("hair_itemport", "Objects/hair/f_hair_36.mtl")]);
-        assert_eq!(
-            materials[0].applies_to,
-            Some(MaterialTarget { mtl_path: "Objects/hair/f_hair_36.mtl".into(), submaterial_index: 0 })
-        );
-        assert_eq!(materials[1].applies_to, None, "no beard item, no binding");
+    fn linked_slots_take_the_parameters_of_their_parent() {
+        let set = |names: &[&str]| names.iter().map(|n| (*n).to_owned()).collect::<BTreeSet<_>>();
+        let exported = HashMap::from([(1, set(&["DyeColor"])), (3, set(&["IrisColor"]))]);
+        let editable = HashMap::from([(1, CustomizableMaterial { linked: vec![2, 3], ..Default::default() })]);
+        let out = with_linked_parameters(exported, &editable);
+        assert_eq!(out[&2], set(&["DyeColor"]));
+        assert_eq!(out[&3], set(&["DyeColor", "IrisColor"]));
+        assert_eq!(out[&1], set(&["DyeColor"]));
     }
 
     #[test]
