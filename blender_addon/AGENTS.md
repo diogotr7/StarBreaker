@@ -110,6 +110,11 @@ prefer a one-liner or a compact code block over prose.
   a thin overlay), not the wall: cast again past it (WOR-1355). The template is set by the refresh.
 - Pillow cannot open Blender 5.3's PNG (its `cICP` chunk); read the EXR or open the PNG in Blender.
 
+- `bpy.app.timers` never fire in `blender -b`: a probe of a timer-driven operator calls the
+  timer function itself (`tests/character_cli_blender_probe.py`, `character.operators._tick`).
+  The character builder never adds to `ui.py` / `package_ops.py` (plan WOR-1431): new code
+  goes in `character/`.
+
 - LIVE smoke targets must match shader family and material identity as well as name.
   A HUD name substring can select an RTT UIPlane while a legacy DisplayScreen record has no faces.
 
@@ -139,6 +144,9 @@ blender_addon/
 │   ├── palette.py              # palette / livery record handling
 │   ├── shader_inventory.py     # CLI: shader-family usage summary of an export root
 │   ├── ui.py                   # N-panel + operators
+│   ├── preferences.py          # add-on preferences (incl. starbreaker program, Data.p4k)
+│   ├── character/              # character builder: link to `starbreaker character build`
+│   │                           #   (cli_command / cli_job / cli_result bpy-free; operators)
 │   └── runtime/
 │       ├── constants.py        # tuning knobs (light gain, cd→W, …)
 │       ├── package_ops.py      # apply_paint / apply_palette / apply_light_state

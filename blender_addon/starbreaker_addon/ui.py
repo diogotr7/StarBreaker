@@ -13,6 +13,7 @@ from bpy.types import Operator, Panel
 from gpu_extras.batch import batch_for_shader
 
 from .manifest import PackageBundle
+from .preferences import STARBREAKER_AP_preferences
 from .palette import paint_list_canonical_id
 from .runtime import (
     DECAL_OFFSET_EXTERNAL_DEFAULT,
@@ -1593,28 +1594,6 @@ class STARBREAKER_PT_tools(Panel):
                                 del_op.instance_id = instance_id
                 except Exception as exc:
                     animation_box.label(text=f"Animation UI error: {exc}")
-
-
-# ── Addon Preferences ────────────────────────────────────────────────────────
-
-class STARBREAKER_AP_preferences(bpy.types.AddonPreferences):
-    """User-configurable post-open behaviour for the StarBreaker addon."""
-
-    bl_idname = "starbreaker_addon"
-
-    auto_refresh_unloaded_materials_on_load: BoolProperty(  # type: ignore[assignment]
-        name="Refresh unloaded materials after file load",
-        description=(
-            "Automatically rebuild package materials after opening a generated "
-            ".blend file when placeholder or unloaded material slots still need refresh."
-        ),
-        default=True,
-    )
-
-    def draw(self, context: bpy.types.Context) -> None:
-        layout = self.layout
-        layout.label(text="Post-open behaviour:")
-        layout.prop(self, "auto_refresh_unloaded_materials_on_load")
 
 
 def _get_prefs() -> STARBREAKER_AP_preferences | None:

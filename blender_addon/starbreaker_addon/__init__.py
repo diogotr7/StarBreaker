@@ -12,7 +12,16 @@ bl_info = {
 VERSION = "0.2.2+addon.6"
 
 try:
-    from .ui import register, unregister
+    from . import character, ui
+
+    def register() -> None:
+        ui.register()
+        character.register()
+
+    def unregister() -> None:
+        character.unregister()
+        ui.unregister()
+
 except ModuleNotFoundError as exc:
     if exc.name != "bpy":
         raise
