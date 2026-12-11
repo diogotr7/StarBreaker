@@ -40,7 +40,8 @@ snap Blender, set `TMPDIR` to a folder under your home.
    blender -b --factory-startup "<root>/Packages/<ship>_LOD0_TEX0/scene.blend" \
      --python blender_addon/scripts/shader_compare/build_ship_scene.py -- \
      newbab_rig.blend <ship>_compare.blend [--yaw-deg 0] [--pitch-deg 0] [--roll-deg 0] \
-     [--paint <palette id>] [--pose <animation>[:snap_first|snap_last]]
+     [--paint <palette id>] [--pose <animation>[:snap_first|snap_last]] \
+     [--layer <clip>[:snap_first|snap_last]]
    ```
 
    `--paint` applies one of the package's paints (`paints.json`) after the authored
@@ -57,6 +58,15 @@ snap Blender, set `TMPDIR` to a folder under your home.
    way the engine does: in each scope the option of that scope's tags, stacked by layer
    (WOR-1407). A ship with a body-side clip per gear (the Hyun) needs it, or those gears
    stay folded. It needs a package exported with the fragments' `scope_defs` (WOR-1409).
+   `--layer <clip>[:snap_first|snap_last]` snaps one more clip on top of `--pose`: its
+   bones win the ones it shares with the pose, as a higher engine layer does. It is for a
+   clip the game plays outside Mannequin while landed. The Hyun's `Cargobay_State`
+   (interaction states of `EntityClassDefinition.GAMA_Hyun`) goes to
+   `Cargobay_LandingOverride_*` while the gear is deployed and plays `cargo_deploy` to its
+   end (`SEQ_CargoDeploy*`, layer 17): the cargo column with the mining pods stands under
+   the body in every game shot. Build the Hyun with
+   `--pose Landing_Gear/Deploy --layer cargo_deploy` (WOR-1684). The export does not carry
+   that state link yet.
    `--pitch-deg` / `--roll-deg` give the ship its landed attitude (Euler XYZ in the
    ship's frame), `--yaw-deg` turns it about +Z; then its lowest vertex stands on the
    floor (z = 0). The landed attitude is game data, `landingRotationOffset` x / y of the

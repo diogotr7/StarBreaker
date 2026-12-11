@@ -280,6 +280,36 @@ def apply_fragment_pose(
     return {"status": "ok", "updated_count": count, "message": f"{fragment}/{frag_tag} {mode}: {played}"}
 
 
+def apply_animation_layer(
+    context: bpy.types.Context,
+    package_root_name: str,
+    animation_name: str,
+    mode: str,
+) -> dict[str, Any]:
+    """Snap one clip on top of the current pose, the way a higher engine layer plays it:
+    the clip's bones take its value (a bone it shares with an applied clip too), every
+    other bone keeps its pose. ``apply_animation_mode`` instead drops an applied clip that
+    shares a bone. ``mode``: snap_first or snap_last (WOR-1684)."""
+    obj = bpy.data.objects.get(package_root_name)
+    if obj is None:
+        return {"status": "error", "updated_count": 0, "message": f"Object '{package_root_name}' not found"}
+    if mode not in {"snap_first", "snap_last"}:
+        return {"status": "error", "updated_count": 0, "message": f"a layer is a snap, not {mode!r}"}
+    package = _load_package_from_root(obj)
+    selection = _find_animation_selection(package, animation_name)
+    if selection is None:
+        return {"status": "error", "updated_count": 0, "message": f"Animation '{animation_name}' not found"}
+    clip, record = selection
+    count = _apply_animation_mode_for_clip(
+        context, obj, package, clip, mode, animation_name=animation_name, fragment=record,
+        reverse_playback=_effective_fragment_reverse_playback(record),
+    )
+    mode_map = json.loads(obj.get(_ANIMATION_MODES_PROP) or "{}")
+    mode_map[animation_name] = mode
+    obj[_ANIMATION_MODES_PROP] = json.dumps(mode_map, separators=(",", ":"), sort_keys=True)
+    return {"status": "ok", "updated_count": count, "message": f"{animation_name} {mode} (layer): {count} object(s) updated"}
+
+
 def clear_animation_mode(
     context: bpy.types.Context,
     package_root_name: str,

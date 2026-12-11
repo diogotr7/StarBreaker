@@ -97,6 +97,10 @@ class FakeAnimationTools:
         self.calls.append(("fragment", root_name, fragment, frag_tag, mode))
         return {"status": self.status, "updated_count": 4, "message": "m"}
 
+    def apply_animation_layer(self, context, root_name, animation, mode):
+        self.calls.append(("layer", root_name, animation, mode))
+        return {"status": self.status, "updated_count": 4, "message": "m"}
+
 
 class PoseTests(unittest.TestCase):
     def _parse(self, *args: str) -> dict:
@@ -135,6 +139,25 @@ class PoseTests(unittest.TestCase):
     def test_a_fragment_pose_the_package_cannot_apply_is_refused(self) -> None:
         with self.assertRaises(SystemExit):
             build_ship_scene.apply_pose(None, "root", ("Landing_Gear/Deploy", "snap_last"), FakeAnimationTools("error"))
+
+    def test_no_layer_by_default(self) -> None:
+        self.assertIsNone(self._parse()["layer"])
+
+    def test_layer_is_read_as_a_snap(self) -> None:
+        # WOR-1684: a clip the game plays on its own sequencer layer while landed
+        # (the Hyun's cargo_deploy), given on top of the --pose.
+        self.assertEqual(self._parse("--layer", "cargo_deploy")["layer"], ("cargo_deploy", "snap_last"))
+        with self.assertRaises(SystemExit):
+            self._parse("--layer", "cargo_deploy:action")
+
+    def test_layer_is_snapped_on_top_of_the_pose(self) -> None:
+        tools = FakeAnimationTools()
+        build_ship_scene.apply_layer(None, "root", ("cargo_deploy", "snap_last"), tools)
+        self.assertEqual(tools.calls, [("layer", "root", "cargo_deploy", "snap_last")])
+
+    def test_a_layer_the_package_cannot_apply_is_refused(self) -> None:
+        with self.assertRaises(SystemExit):
+            build_ship_scene.apply_layer(None, "root", ("nope", "snap_last"), FakeAnimationTools("error"))
 
 
 class BuildMaterialsTests(unittest.TestCase):

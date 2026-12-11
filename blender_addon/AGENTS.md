@@ -431,6 +431,11 @@ Mannequin fragment in every scope (each scope's option by its `scope_defs` tags,
 by layer; `runtime/mannequin_scopes.py`, WOR-1407). One-option `apply_animation_mode`
 leaves gears with a per-scope body clip folded.
 
+**`apply_animation_layer(context, root, clip, mode)`** — snaps a clip on top of the
+current pose (a higher engine layer: it wins shared bones); `apply_animation_mode` instead
+drops an applied clip that shares a bone. For a clip an interaction state plays while
+landed (the Hyun's `cargo_deploy`, WOR-1684).
+
 **`clear_animation_mode(context, root, animation_name)`** — shorthand
 for `apply_animation_mode(..., mode="none")`.
 

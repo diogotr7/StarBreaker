@@ -4,6 +4,7 @@
         --python blender_addon/scripts/shader_compare/build_ship_scene.py -- \
         <rig.blend> <out.blend> [--yaw-deg 0] [--pitch-deg 0] [--roll-deg 0]
         [--paint <palette id>] [--pose <animation>[:snap_first|snap_last]]
+        [--layer <clip>[:snap_first|snap_last]]
 
 Steps: build the ship's materials with the add-on (Refresh Materials, the way a user
 opens a package: every object keeps its authored palette), apply ``--paint`` the way the
@@ -26,6 +27,15 @@ Without ``--pose`` the ship keeps the bind pose of its skeleton, which can mix s
 that the game never shows together (the Clipper: gear down, wings flat). A shot of the
 ship landed needs ``--pose Landing_Gear/Deploy`` (the fragment in every scope: a gear
 with a body-side clip needs it too; WOR-1407); a shot in flight, ``Landing_Gear/Retract``.
+
+``--layer <clip>[:snap_first|snap_last]`` snaps one more clip on top of the pose: its
+bones take the clip's value and win the bones it shares with the pose, the way a higher
+engine layer does. It is for a clip the game plays outside Mannequin while landed: a
+ship's interaction state can follow the landing gear and play a sequencer task. The
+Hyun's ``Cargobay_State`` goes to ``Cargobay_LandingOverride_*`` while the gear is
+deployed and plays ``cargo_deploy`` to its end on layer 17, which lowers the cargo
+column (WOR-1684). The export does not carry that link yet, so it is given here:
+``--pose Landing_Gear/Deploy --layer cargo_deploy``.
 """
 
 from __future__ import annotations
@@ -53,15 +63,16 @@ def parse_args() -> dict:
     if len(argv) < 2:
         raise SystemExit(__doc__)
     opts = {"rig": Path(argv[0]), "output": Path(argv[1]), "yaw-deg": "0", "pitch-deg": "0",
-            "roll-deg": "0", "paint": None, "pose": None}
+            "roll-deg": "0", "paint": None, "pose": None, "layer": None}
     rest = iter(argv[2:])
     for flag in rest:
         if flag.startswith("--") and flag[2:] in opts:
             opts[flag[2:]] = next(rest)
         else:
             raise SystemExit(f"unknown argument {flag}")
-    if opts["pose"] is not None:
-        opts["pose"] = parse_pose(opts["pose"])
+    for key in ("pose", "layer"):
+        if opts[key] is not None:
+            opts[key] = parse_pose(opts[key])
     return opts
 
 
@@ -88,6 +99,15 @@ def apply_pose(context, root_name: str, pose: tuple[str, str], animation_tools) 
         result = animation_tools.apply_animation_mode(context, root_name, animation, mode)
     if result.get("status") != "ok":
         raise SystemExit(f"--pose {animation}:{mode}: {result.get('message')}")
+
+
+def apply_layer(context, root_name: str, layer: tuple[str, str], animation_tools) -> None:
+    """Snap one clip on top of the ``--pose``: its bones take the clip's value, every
+    other bone keeps the pose (a higher engine layer wins a shared bone; WOR-1684)."""
+    animation, mode = layer
+    result = animation_tools.apply_animation_layer(context, root_name, animation, mode)
+    if result.get("status") != "ok":
+        raise SystemExit(f"--layer {animation}:{mode}: {result.get('message')}")
 
 
 def apply_materials(context, root, package_ops, paints: dict, paint_id: str | None) -> int:
@@ -192,13 +212,18 @@ def no_world_light(scene: bpy.types.Scene) -> None:
 def main() -> None:
     opts = parse_args()
     root, applied = build_materials(opts["paint"])
-    if opts["pose"] is not None:
+    if opts["pose"] is not None or opts["layer"] is not None:
         from starbreaker_addon.runtime import animation_tools
 
-        apply_pose(bpy.context, root.name, opts["pose"], animation_tools)
+        if opts["pose"] is not None:
+            apply_pose(bpy.context, root.name, opts["pose"], animation_tools)
+        if opts["layer"] is not None:
+            apply_layer(bpy.context, root.name, opts["layer"], animation_tools)
     append_rig(opts["rig"])
     placed = place_ship(root, float(opts["pitch-deg"]), float(opts["roll-deg"]), float(opts["yaw-deg"]))
     placed["pose"] = ":".join(opts["pose"]) if opts["pose"] else "bind"
+    if opts["layer"] is not None:
+        placed["layer"] = ":".join(opts["layer"])
     scene = bpy.context.scene
     scene[PLACEMENT_PROP] = json.dumps(placed)
     no_world_light(scene)
