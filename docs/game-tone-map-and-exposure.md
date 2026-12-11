@@ -395,6 +395,48 @@ so the two cannot be compared. The next place to look is the Hyun bridge's absol
 Lamp A/B script (`ab.py`) and the fit outputs are kept with the solve in
 `reference/in-game/Hyun/hyun_6_solve/`.
 
+**Hyun bridge lamps against the light rule (WOR-1604): the scene was older than the rule.**
+The Hyun package `scene.blend` in `ships/shader_compare_wor1317` was written on 10 Dec 2026
+at 15:12, before WOR-1448 was merged at 17:21. So its `scene.blend`, and `ships/wor1548/hyun.blend`
+built from it, still have the 11 Ambient lights as POINT lamps with the legacy power
+(`intensity_cd * 4π/683`, 1015 W in total). The current exporter and add-on give them no
+lamp (`docs/engine-light-ambient-exposure-rule.md`, section 1). `LightGroup_bridge-010` and
+`-022`, the two 172 W lamps 0.9 m from the camera, are two of them (Ambient, `I = 25`,
+purple). The 37 other `LightGroup_bridge` lamps have the rule's power to 3 digits (`4π² I rb²`,
+`π² I w h`) and their window trees. No lamp breaks the rule. The rule is right; the scene
+was out of date, so the exporter is not changed.
+
+The same scene with the Ambient lamps removed (`drop_ambient.py`, which applies the add-on's
+`is_ambient` test to `starbreaker_light_semantic_kind`), rendered the same way (960x540,
+128 samples, `--exposure auto`, `hyun_6.json` camera): scene EV 7.60 -> 4.67. The engine
+exposure is now 1.0 EV too high, down from 3.0.
+
+| Hyun 6, `engine` rule | left | right | all |
+|---|---|---|---|
+| WOR-1555 (with the Ambient lamps) | 8.69 | 12.05 | 11.27 |
+| WOR-1604 (no Ambient lamps) | 1.15 | 3.44 | 1.78 |
+
+Split by rows (display-linear medians of the PNGs, render/game):
+
+| Rows | left | middle | right |
+|---|---|---|---|
+| interior, below the window (280-540) | 0.96 | 0.27 | 1.27 |
+| window, the hangar through the glass (0-230) | 4.95 | 6.44 | 11.93 |
+
+The cockpit interior now meets the done line (left and right within 1.5x). The right
+third fails only through the window. The rig hangar seen through the glass (pale walls and
+lit globes) is 5 to 12x brighter than the dark back of the hangar in the game frame. That is the
+hangar side (WOR-1539, WOR-1517), not the bridge's light level. Still open in the interior:
+the middle (0.27). The game shows the corridor floor behind the seat lit purple, while the
+render's floor is black. The Ambient lights are purple (colour `0.42, 0.22, 1.0`). So this
+may be their gain on indirect light, which section 5 of the light rule leaves open for the
+deferred path. Not built.
+
+Every package in `ships/shader_compare_wor1317` was written between 09:30 and 15:13 that day,
+so they all predate WOR-1448. Re-export them before the next compare round, so that later fixes
+(the clip box, linked glow and gobo lookup of WOR-1517, WOR-1524 and WOR-1570) are measured
+on a scene that has them. Script and outputs: `reference/in-game/Hyun/hyun_6_solve/wor1604/`.
+
 **Not applied, and why:**
 
 - `r_ExposureMultiplierMin` / `Max`. If they were `minExposure` / `maxExposure` in the
