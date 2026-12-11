@@ -436,9 +436,11 @@ printing.
   - `affects_objects = false` lights are not created (flare / fog only), nor are Ambient
     lights (`light_power.makes_lamp`: they scale the engine's ambient term, add no light; WOR-1448).
   - Point / Spot also get the Cycles window in their node tree (Light Path >
-    Ray Length; `light_power.wire_light_window`, exporter `light_tree.rs`):
-    bulb falloff and a cut-off at `radius_m` with `FORCED_FADE_FRACTION`.
-    Probe: `tests/test_light_window_blender.py`.
+    Ray Length; `light_power.wire_light_strength`, exporter `light_tree.rs`):
+    bulb falloff and a cut-off at `radius_m` with `FORCED_FADE_FRACTION`. Area
+    lamps get the cut-off alone (`build_planar_window`); a record's `clip_box`
+    multiplies in the light clip box (`build_clip_box`, WOR-1533), mapped by the
+    lamp's actual rotation. Probes: `tests/test_light_window_blender.py`.
   - Suns and old packages without the fields keep the legacy
     conversion (`intensity_cd * 4π/683`, `× LIGHT_VISUAL_GAIN` for point/spot;
     retirement: WOR-1049).

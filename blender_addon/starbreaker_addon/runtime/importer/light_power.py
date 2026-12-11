@@ -6,8 +6,10 @@ Star Engine lights a surface at distance ``d`` with ``I * rb^2 / d^2``
 its rectangle. Blender's point light of power ``P`` gives ``P / (4 pi^2 d^2)``
 (measured in Blender 5.3.1). So the power per unit intensity below keeps the
 render in engine scene units. The Cycles window (``cycles_window``,
-``build_window``) puts the engine's distance terms into the light's node tree;
-it only uses the node tree it is given, so the module stays bpy-free.
+``build_window``; ``planar_window`` for an area lamp) and the light clip box
+(``lamp_clip_box``, ``build_clip_box``, WOR-1517 / WOR-1533) put the engine's
+distance and box terms into the light's node tree (``wire_light_strength``); it
+only uses the node tree it is given, so the module stays bpy-free.
 Rule: ``docs/engine-light-ambient-exposure-rule.md``.
 """
 import math
@@ -91,6 +93,30 @@ def window_strength(window: tuple[float, float, float], d: float, fade_fraction:
     return phys * fade * (t * d / rb) ** 2
 
 
+def _math(node_tree, operation, a, b=0.0, c=0.0, clamp=False):
+    """A Math node ``operation(a, b, c)``; each argument a number or an output socket."""
+    node = node_tree.nodes.new("ShaderNodeMath")
+    node.operation, node.use_clamp = operation, clamp
+    for index, value in enumerate((a, b, c)):
+        if isinstance(value, (int, float)):
+            node.inputs[index].default_value = float(value)
+        else:
+            node_tree.links.new(value, node.inputs[index])
+    return node.outputs[0]
+
+
+def _vector_math(node_tree, operation, a, b):
+    """A Vector Math node ``operation(a, b)``; ``b`` a socket or a constant vector."""
+    node = node_tree.nodes.new("ShaderNodeVectorMath")
+    node.operation = operation
+    node_tree.links.new(a, node.inputs[0])
+    if isinstance(b, (tuple, list)):
+        node.inputs[1].default_value = tuple(float(v) for v in b)
+    else:
+        node_tree.links.new(b, node.inputs[1])
+    return node
+
+
 def build_window(node_tree, window: tuple[float, float, float]):
     """Add the window nodes to a light's ``node_tree``; return the strength output socket.
 
@@ -100,18 +126,10 @@ def build_window(node_tree, window: tuple[float, float, float]):
     """
     rb, t, radius = window
     f = FORCED_FADE_FRACTION
-    nodes, links = node_tree.nodes, node_tree.links
-    ray_length = nodes.new("ShaderNodeLightPath").outputs["Ray Length"]
+    ray_length = node_tree.nodes.new("ShaderNodeLightPath").outputs["Ray Length"]
 
     def math(operation, a, b=0.0, c=0.0, clamp=False):
-        node = nodes.new("ShaderNodeMath")
-        node.operation, node.use_clamp = operation, clamp
-        for index, value in enumerate((a, b, c)):
-            if isinstance(value, (int, float)):
-                node.inputs[index].default_value = float(value)
-            else:
-                links.new(value, node.inputs[index])
-        return node.outputs[0]
+        return _math(node_tree, operation, a, b, c, clamp)
 
     gain = math("DIVIDE", math("MULTIPLY", ray_length, t / rb),
                 math("MULTIPLY_ADD", math("MAXIMUM", math("MULTIPLY_ADD", ray_length, 1.0 / rb, -1.0), 0.0), t, 1.0))
@@ -120,24 +138,140 @@ def build_window(node_tree, window: tuple[float, float, float]):
     return math("MULTIPLY", product, product)
 
 
-def wire_light_window(light_data, window: tuple[float, float, float]) -> None:
-    """Drive the emission strength of ``light_data`` with the Cycles window.
+def planar_window(blender_type: str, raw: dict) -> float | None:
+    """``radius_m`` of an area (Planar) lamp, which gets the forced fade alone.
 
+    The engine fades every non-ambient light at ``lightRadius``, Planar included
+    (rule section 1, "Planar lights", WOR-1517); there is no bulb term. None for
+    any other lamp, and for a light radius that is missing or not > 0.
+    """
+    radius = raw.get("radius_m")
+    if blender_type != "AREA" or radius is None or float(radius) <= 0.0:
+        return None
+    return float(radius)
+
+
+def build_planar_window(node_tree, radius: float):
+    """Strength ``saturate((1 - d/R) / f)^2`` of a Planar lamp, ``d`` = Ray Length (exporter ``planar_window``)."""
+    f = FORCED_FADE_FRACTION
+    ray_length = node_tree.nodes.new("ShaderNodeLightPath").outputs["Ray Length"]
+    fade = _math(node_tree, "MULTIPLY_ADD", ray_length, -1.0 / (radius * f), 1.0 / f, clamp=True)
+    return _math(node_tree, "MULTIPLY", fade, fade)
+
+
+def _cross(a, b):
+    return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
+
+
+def _dot(a, b):
+    return sum(x * y for x, y in zip(a, b))
+
+
+def lamp_clip_box(clip_box: dict | None, lamp_from_light) -> dict | None:
+    """The light's ``clip_box`` record in the frame of its Blender lamp object.
+
+    ``clip_box`` is in the light's own frame (CryEngine axes, contract Light
+    Records). ``lamp_from_light`` is the 3x3 rotation (rows) from the light's frame
+    in Blender axes to the lamp object's frame: ``Q_lamp^-1 Q_light`` with
+    ``Q_light`` the light's scene rotation in Blender axes. For a lamp turned by
+    ``Q_light C`` that is ``C^-1``, the exporter's ``lamp_clip_box``. Returns
+    ``origin``, ``to_box`` (rows: ``u_k = to_box[k] . (p - origin)``),
+    ``fade_min``, ``fade_max``; None for no box and for a box with no volume.
+    """
+    if not clip_box:
+        return None
+
+    def to_lamp(v):
+        a = (float(v[0]), -float(v[2]), float(v[1]))  # CryEngine -> Blender axes
+        return tuple(_dot(row, a) for row in lamp_from_light)
+
+    e0, e1, e2 = (to_lamp(axis) for axis in clip_box["axes"])
+    volume = _dot(e0, _cross(e1, e2))
+    if abs(volume) <= 1e-12:
+        return None
+    # Rows of the inverse of the matrix with columns e0, e1, e2.
+    to_box = tuple(tuple(c / volume for c in row) for row in (_cross(e1, e2), _cross(e2, e0), _cross(e0, e1)))
+    return {
+        "origin": to_lamp(clip_box["origin"]),
+        "to_box": to_box,
+        "fade_min": tuple(float(v) for v in clip_box["fade_min"]),
+        "fade_max": tuple(float(v) for v in clip_box["fade_max"]),
+    }
+
+
+def _low_face(u: float, fade_min: float) -> float:
+    """``saturate(u / fade_min)``; a zero fade is the hard face ``u > 0``."""
+    return min(max(u / fade_min, 0.0), 1.0) if fade_min > 0.0 else float(u > 0.0)
+
+
+def _high_face(u: float, fade_max: float) -> float:
+    """``saturate((1 - u) / (1 - fade_max))``; a fade of 1 is the hard face ``u < 1``."""
+    return min(max((1.0 - u) / (1.0 - fade_max), 0.0), 1.0) if fade_max < 1.0 else float(u < 1.0)
+
+
+def clip_box_factor(box: dict, p) -> float:
+    """The engine's ``LightBoxFade`` at point ``p`` of the lamp's frame (reference for tests)."""
+    d = tuple(p[i] - box["origin"][i] for i in range(3))
+    product = 1.0
+    for k in range(3):
+        u = _dot(box["to_box"][k], d)
+        product *= _low_face(u, box["fade_min"][k]) * _high_face(u, box["fade_max"][k])
+    return product * product
+
+
+def build_clip_box(node_tree, box: dict):
+    """Add the clip-box nodes to a light's ``node_tree``; return the factor output socket.
+
+    The shaded point in the lamp's frame is
+    ``Texture Coordinate > Object + (World -> Object)(Geometry > Incoming) * Ray Length``
+    (measured in Cycles 5.3.1, parented and turned lamp; exporter ``light_tree_clip.rs``).
+    """
+    nodes, links = node_tree.nodes, node_tree.links
+    transform = nodes.new("ShaderNodeVectorTransform")
+    transform.vector_type, transform.convert_from, transform.convert_to = "VECTOR", "WORLD", "OBJECT"
+    links.new(nodes.new("ShaderNodeNewGeometry").outputs["Incoming"], transform.inputs[0])
+    to_point = _vector_math(node_tree, "SCALE", transform.outputs[0], (0.0, 0.0, 0.0))
+    links.new(nodes.new("ShaderNodeLightPath").outputs["Ray Length"], to_point.inputs["Scale"])
+    point = _vector_math(node_tree, "ADD", nodes.new("ShaderNodeTexCoord").outputs["Object"], to_point.outputs[0])
+    from_corner = _vector_math(node_tree, "SUBTRACT", point.outputs[0], box["origin"]).outputs[0]
+    product = None
+    for k in range(3):
+        u = _vector_math(node_tree, "DOT_PRODUCT", from_corner, box["to_box"][k]).outputs["Value"]
+        fmin, fmax = box["fade_min"][k], box["fade_max"][k]
+        low = _math(node_tree, "MULTIPLY", u, 1.0 / fmin, clamp=True) if fmin > 0.0 else _math(node_tree, "GREATER_THAN", u, 0.0)
+        if fmax < 1.0:
+            high = _math(node_tree, "MULTIPLY_ADD", u, -1.0 / (1.0 - fmax), 1.0 / (1.0 - fmax), clamp=True)
+        else:
+            high = _math(node_tree, "LESS_THAN", u, 1.0)
+        for face in (low, high):
+            product = face if product is None else _math(node_tree, "MULTIPLY", product, face)
+    return _math(node_tree, "MULTIPLY", product, product)
+
+
+def wire_light_strength(light_data, factors) -> None:
+    """Drive the emission strength of ``light_data`` with the product of ``factors``.
+
+    Each factor is a function ``node_tree -> output socket`` (``build_window``,
+    ``build_planar_window``, ``build_clip_box``). No factor leaves the light alone.
     A gobo light (``StarBreaker Runtime Gobo`` group in its tree) keeps its gobo
     strength as a factor; any other light gets Emission -> Light Output.
     """
+    if not factors:
+        return
     light_data.use_nodes = True
     tree = light_data.node_tree
     gobo = next((n for n in tree.nodes if n.bl_idname == "ShaderNodeGroup" and n.inputs.get("Strength")), None)
     if gobo is None:
         tree.nodes.clear()
+    strength = None
+    for factor in factors:
+        socket = factor(tree)
+        strength = socket if strength is None else _math(tree, "MULTIPLY", strength, socket)
+    if gobo is None:
         emission = tree.nodes.new("ShaderNodeEmission")
         output = tree.nodes.new("ShaderNodeOutputLight")
         tree.links.new(emission.outputs["Emission"], output.inputs["Surface"])
-        tree.links.new(build_window(tree, window), emission.inputs["Strength"])
+        tree.links.new(strength, emission.inputs["Strength"])
         return
-    scaled = tree.nodes.new("ShaderNodeMath")
-    scaled.operation, scaled.use_clamp = "MULTIPLY", False
-    scaled.inputs[1].default_value = gobo.inputs["Strength"].default_value
-    tree.links.new(build_window(tree, window), scaled.inputs[0])
-    tree.links.new(scaled.outputs[0], gobo.inputs["Strength"])
+    scaled = _math(tree, "MULTIPLY", strength, gobo.inputs["Strength"].default_value)
+    tree.links.new(scaled, gobo.inputs["Strength"])

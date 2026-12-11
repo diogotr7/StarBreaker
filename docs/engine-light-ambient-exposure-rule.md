@@ -131,6 +131,17 @@ correction of `convert_quaternion_sc_to_blender`). A lamp under a scaled parent
 would need that scale too; containers are not scaled. EEVEE ignores light node
 trees, so it has no box.
 
+The add-on's `create_light` (the `import_package` path, WOR-1533) builds the same
+box and the Planar window (`importer/light_power.py`: `lamp_clip_box`,
+`build_clip_box`, `build_planar_window`). It maps the box with
+`Q_lamp^-1 Q_light A`, the lamp's actual rotation, which is `C^-1 A` for a lamp
+turned by its rotation and stays right for a spot aimed by `direction_sc`.
+Cycles 5.3.1 (`blender_addon/tests/test_light_window_blender.py`, synthetic box
+under a turned parent; rendered over a plain lamp): 1.000 inside, 0.000 outside
+on two faces, 0.250 halfway through a high fade (rule 0.25), 0.064 a quarter into
+a low fade (rule 0.0625, the plane spans the steep band); Planar 1.000 at
+`0.5 R`, 0.250 at `0.9 R`, 0.000 at `1.05 R`.
+
 `hangar_xltop_001.soc` (newbab hangar): 101 of 1501 lights have `useClipBox = 1`
 (none `autoDetectClipBox`); 63 carry `RelativeClipBounds`. The 38 without bounds
 are dim wall-module lights (`I = 0.005`, `R = 8 m`); how the engine treats a box

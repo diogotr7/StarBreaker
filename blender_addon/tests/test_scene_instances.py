@@ -144,6 +144,7 @@ def _load_orchestration() -> types.ModuleType:
     utils_stub._scene_matrix_to_blender = lambda matrix: ("converted", matrix)
     utils_stub._scene_container_matrix_to_blender = lambda matrix: ("container", matrix)
     utils_stub._scene_position_to_blender = lambda *args, **kwargs: None
+    utils_stub._scene_quaternion_to_blender = lambda *args, **kwargs: None
     utils_stub._slot_mapping_for_object = lambda *args, **kwargs: None
     utils_stub._slot_mapping_source_sidecar_path = lambda *args, **kwargs: None
     utils_stub._slot_names_for_object = lambda *args, **kwargs: None

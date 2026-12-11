@@ -87,6 +87,7 @@ from .utils import (
     _scene_light_quaternion_to_blender,
     _scene_matrix_to_blender,
     _scene_position_to_blender,
+    _scene_quaternion_to_blender,
     _slot_mapping_for_object,
     _slot_mapping_source_sidecar_path,
     _slot_names_for_object,
@@ -1077,7 +1078,17 @@ class OrchestrationMixin:
         )
         light_intensity_candela_proxy = getattr(light, "intensity_candela_proxy", None)
         semantic_light_kind = str(getattr(light, "semantic_light_kind", "") or "").strip().lower()
-        from .light_power import cycles_window, makes_lamp, power_per_intensity, wire_light_window
+        from .light_power import (
+            build_clip_box,
+            build_planar_window,
+            build_window,
+            cycles_window,
+            lamp_clip_box,
+            makes_lamp,
+            planar_window,
+            power_per_intensity,
+            wire_light_strength,
+        )
 
         raw = getattr(light, "raw", None) or {}
         if not makes_lamp(raw):
@@ -1131,11 +1142,28 @@ class OrchestrationMixin:
         apply_authored_light_fields(light_data, light)
 
         self._wire_light_gobo(light_data, light)
+        direction_quaternion = None
+        if blender_light_type in {"SPOT", "SUN"}:
+            direction_quaternion = self._scene_light_direction_to_blender(getattr(light, "direction_sc", None))
+        lamp_rotation = direction_quaternion or _scene_light_quaternion_to_blender(light.rotation)
+        # Cycles has no light cut-off or clip box: the engine's distance terms
+        # (rule section 2, "Cycles window"; Planar lights, WOR-1517) and the light
+        # clip box ("Light clip box") go into the light's node tree. EEVEE ignores it.
+        factors = []
         window = cycles_window(blender_light_type, raw)
         if window is not None:
-            # Cycles has no light cut-off: the engine's distance terms go into the
-            # light's node tree (rule section 2, "Cycles window"). EEVEE ignores it.
-            wire_light_window(light_data, window)
+            factors.append(lambda tree: build_window(tree, window))
+        planar_radius = planar_window(blender_light_type, raw)
+        if planar_radius is not None:
+            factors.append(lambda tree: build_planar_window(tree, planar_radius))
+        if blender_light_type != "SUN":
+            # The box is in the light's frame (scene rotation); the lamp may be turned
+            # another way (its basis correction, or a spot aimed by direction_sc).
+            lamp_from_light = lamp_rotation.inverted() @ _scene_quaternion_to_blender(light.rotation)
+            box = lamp_clip_box(raw.get("clip_box"), [tuple(row) for row in lamp_from_light.to_matrix()])
+            if box is not None:
+                factors.append(lambda tree: build_clip_box(tree, box))
+        wire_light_strength(light_data, factors)
 
         # Phase 28: stash the full state map + active state name on the Light
         # datablock so the runtime state switcher can swap between
@@ -1164,10 +1192,7 @@ class OrchestrationMixin:
         light_object.parent = parent
         light_object.location = _scene_position_to_blender(light.position)
         light_object.rotation_mode = "QUATERNION"
-        direction_quaternion = None
-        if blender_light_type in {"SPOT", "SUN"}:
-            direction_quaternion = self._scene_light_direction_to_blender(getattr(light, "direction_sc", None))
-        light_object.rotation_quaternion = direction_quaternion or _scene_light_quaternion_to_blender(light.rotation)
+        light_object.rotation_quaternion = lamp_rotation
         self.collection.objects.link(light_object)
         return light_object
 

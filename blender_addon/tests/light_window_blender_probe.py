@@ -2,7 +2,7 @@
 
 ``blender -b --factory-startup --python light_window_blender_probe.py -- <result.json> [scene.blend]``
 
-Without ``scene.blend`` the add-on builds the window (``light_power.wire_light_window``)
+Without ``scene.blend`` the add-on builds the window (``light_power.wire_light_strength``)
 on a new point light. With it, the probe takes the first lamp of that file that has
 a node tree: the exporter's ``scene.blend`` lamp (write one with the Rust test
 ``scene_blend_lamp_writes_the_window_into_the_emission_strength`` and
@@ -43,7 +43,7 @@ if len(args) > 1:
 else:
     light = bpy.data.lights.new("window", "POINT")
     light.shadow_soft_size, light.cutoff_distance, light.energy = 0.2, 8.0, 1.0
-    light_power.wire_light_window(light, (0.2, 1.0, 8.0))
+    light_power.wire_light_strength(light, [lambda tree: light_power.build_window(tree, (0.2, 1.0, 8.0))])
     source = "add-on"
 
 scene = bpy.context.scene

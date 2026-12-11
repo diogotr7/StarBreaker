@@ -94,7 +94,7 @@ class CyclesWindowTests(unittest.TestCase):
 
     def test_plain_lamp_gets_emission_driven_by_the_window(self):
         fake_nodes, _, light = self._fake_light()
-        MODULE.wire_light_window(light, (0.2, 1.0, 8.0))
+        MODULE.wire_light_strength(light, [lambda tree: MODULE.build_window(tree, (0.2, 1.0, 8.0))])
         self.assertTrue(light.use_nodes)
         output = next(n for n in light.node_tree.nodes if n.bl_idname == "ShaderNodeOutputLight")
         emission = output.inputs["Surface"].links[0].from_node
@@ -111,11 +111,95 @@ class CyclesWindowTests(unittest.TestCase):
         gobo = light.node_tree.nodes.new("ShaderNodeGroup")
         gobo.node_tree = group
         gobo.inputs["Strength"].default_value = 3.0
-        MODULE.wire_light_window(light, (0.2, 1.0, 8.0))
+        MODULE.wire_light_strength(light, [lambda tree: MODULE.build_window(tree, (0.2, 1.0, 8.0))])
         self.assertIn(gobo, light.node_tree.nodes)
         strength = gobo.inputs["Strength"].links[0].from_socket
         value = fake_nodes.evaluate(strength, fake_nodes.FakeContext(ray_length=7.2))
         self.assertAlmostEqual(value, 3.0 * 0.25, places=6)
+
+
+class PlanarWindowTests(unittest.TestCase):
+    """Planar lights fade at lightRadius too (WOR-1517 rule, add-on WOR-1533)."""
+
+    RAW = {"light_type": "Planar", "plane_width_m": 1.0, "plane_height_m": 2.0, "radius_m": 5.0}
+
+    def test_only_an_area_lamp_with_a_radius_gets_the_planar_window(self):
+        self.assertEqual(MODULE.planar_window("AREA", self.RAW), 5.0)
+        self.assertIsNone(MODULE.planar_window("POINT", {**self.RAW, "light_type": "Omni"}))
+        self.assertIsNone(MODULE.planar_window("AREA", {**self.RAW, "radius_m": 0.0}))
+        self.assertIsNone(MODULE.planar_window("AREA", {k: v for k, v in self.RAW.items() if k != "radius_m"}))
+
+    def test_built_tree_is_the_forced_fade_squared(self):
+        import sys
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import fake_nodes
+
+        fake_nodes.install(self)
+        strength = MODULE.build_planar_window(fake_nodes.Tree("light"), 5.0)
+        for d, want in ((1.0, 1.0), (4.0, 1.0), (4.5, 0.25), (5.0, 0.0), (6.0, 0.0)):
+            value = fake_nodes.evaluate(strength, fake_nodes.FakeContext(ray_length=d))
+            self.assertAlmostEqual(value, want, places=6, msg=d)
+
+
+class ClipBoxTests(unittest.TestCase):
+    """The light clip box (contract Light Records ``clip_box``, WOR-1517). Values are synthetic."""
+
+    BOX = {"origin": [-1.0, -2.0, -0.5], "axes": [[2.0, 0.0, 0.0], [0.5, 4.0, 0.0], [0.0, 0.0, 1.0]],
+           "fade_min": [0.1, 0.0, 0.2], "fade_max": [0.9, 1.0, 0.5]}
+
+    @staticmethod
+    def contract_factor(box, p):
+        """The contract formula in the light's own frame (CryEngine axes)."""
+        def det(c0, c1, c2):
+            return (c0[0] * (c1[1] * c2[2] - c1[2] * c2[1]) - c1[0] * (c0[1] * c2[2] - c0[2] * c2[1])
+                    + c2[0] * (c0[1] * c1[2] - c0[2] * c1[1]))
+
+        # Cramer's rule for origin + sum_k u_k axes[k] = p.
+        d = [p[i] - box["origin"][i] for i in range(3)]
+        axes = box["axes"]
+        whole = det(*axes)
+        u = [det(*[d if j == k else axes[j] for j in range(3)]) / whole for k in range(3)]
+        product = 1.0
+        for k in range(3):
+            fmin, fmax = box["fade_min"][k], box["fade_max"][k]
+            low = min(max(u[k] / fmin, 0.0), 1.0) if fmin > 0 else float(u[k] > 0)
+            high = min(max((1 - u[k]) / (1 - fmax), 0.0), 1.0) if fmax < 1 else float(u[k] < 1)
+            product *= low * high
+        return product * product
+
+    #: A lamp turned against the light frame (rows of a rotation matrix, synthetic).
+    TURN = ((0.0, 0.0, -1.0), (0.6, 0.8, 0.0), (0.8, -0.6, 0.0))
+
+    def to_lamp(self, p):
+        a = (p[0], -p[2], p[1])  # CryEngine -> Blender axes
+        return tuple(sum(row[i] * a[i] for i in range(3)) for row in self.TURN)
+
+    def test_factor_in_the_lamp_frame_is_the_contract_factor(self):
+        box = MODULE.lamp_clip_box(self.BOX, self.TURN)
+        for p in ((0.0, 0.0, -0.25), (0.9, 0.0, -0.25), (-0.9, 1.0, -0.25), (0.0, 0.0, 0.2),
+                  (0.0, 0.0, 0.6), (1.5, 0.0, 0.0), (0.0, -2.5, 0.0), (0.0, 1.99, -0.4)):
+            self.assertAlmostEqual(MODULE.clip_box_factor(box, self.to_lamp(p)),
+                                   self.contract_factor(self.BOX, p), places=6, msg=p)
+        self.assertEqual(MODULE.clip_box_factor(box, self.to_lamp((0.0, 0.0, -0.25))), 1.0)
+        self.assertEqual(MODULE.clip_box_factor(box, self.to_lamp((1.5, 0.0, 0.0))), 0.0)
+
+    def test_no_box_or_a_flat_box_gives_none(self):
+        identity = ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))
+        self.assertIsNone(MODULE.lamp_clip_box(None, identity))
+        flat = {**self.BOX, "axes": [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 0.0]]}
+        self.assertIsNone(MODULE.lamp_clip_box(flat, identity))
+
+    def test_no_factor_leaves_the_light_tree_alone(self):
+        from types import SimpleNamespace
+        import sys
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import fake_nodes
+
+        fake_nodes.install(self)
+        light = SimpleNamespace(use_nodes=False, node_tree=fake_nodes.Tree("light"))
+        MODULE.wire_light_strength(light, [])
+        self.assertFalse(light.use_nodes)
+        self.assertEqual(len(light.node_tree.nodes), 0)
 
 
 class AffectsSurfacesTests(unittest.TestCase):
