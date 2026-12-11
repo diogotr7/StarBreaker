@@ -1,7 +1,7 @@
 //! SVG rasterisation helper for BuildingBlocks UI widgets.
 //!
 //! Provides [`rasterize_svg`] and [`rasterize_svg_nine_slice`] for BuildingBlocks
-//! SVG fills. Both paths optionally apply a fill-colour override and return RGBA
+//! SVG fills, plus [`svg_source_size`] (intrinsic size). Both paths optionally apply a fill-colour override and return RGBA
 //! images sized to caller-supplied target dimensions.
 //!
 //! # Fill override
@@ -12,6 +12,13 @@
 
 use image::{imageops, RgbaImage};
 use log::warn;
+
+/// The SVG's intrinsic size in whole pixels (the size nine-slice edges keep).
+pub fn svg_source_size(svg_bytes: &[u8]) -> Option<(u32, u32)> {
+    let tree = usvg::Tree::from_data(svg_bytes, &usvg::Options::default()).ok()?;
+    let size = tree.size();
+    Some((size.width().round() as u32, size.height().round() as u32))
+}
 
 /// Rasterise `svg_bytes` into an RGBA image of `target_w × target_h` pixels.
 ///

@@ -501,6 +501,8 @@ mod tests {
             contain_position_y: None,
             flip_horizontal: Some(true),
             flip_vertical: None,
+            nine_slice_rect: None,
+            nine_slice_scale: None,
         });
 
         let mut img = RgbaImage::new(2, 1);
@@ -921,6 +923,8 @@ mod tests {
             contain_position_y: Some(0.5),
             flip_horizontal: None,
             flip_vertical: None,
+            nine_slice_rect: None,
+            nine_slice_scale: None,
         });
         node.resolved_style_tags = vec![crate::ui_ir::UiIrStyleTag {
             uuid: "f530a994-2947-4fba-bd86-c4046c471ba2".to_string(),
@@ -960,6 +964,8 @@ mod tests {
             contain_position_y: Some(0.5),
             flip_horizontal: None,
             flip_vertical: None,
+            nine_slice_rect: None,
+            nine_slice_scale: None,
         });
 
         let img = rasterize_svg_for_node(&node, svg, 80, 40, None).expect("raster");
@@ -968,7 +974,50 @@ mod tests {
         assert!(left_opaque, "plain custom shape must stretch to the rect");
     }
 
+    /// A display widget's `svgFill` with `enableNineSliceRect` (no custom
+    /// shape) draws nine-sliced: corners keep their source pixel size, only
+    /// the centre bands stretch (in-game frame corners stay small ticks).
+    #[test]
+    fn display_widget_svg_fill_honours_nine_slice() {
+        // 20×20 source: an opaque 4×4 corner square at the top-left only.
+        let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><rect width="4" height="4" fill="#ffffff"/></svg>"##;
+        let mut node = blank_node("display_widget");
+        node.asset_layout = Some(UiIrAssetLayout {
+            scaling_behavior: Some("StretchXY".to_string()),
+            contain_position_x: None,
+            contain_position_y: None,
+            flip_horizontal: None,
+            flip_vertical: None,
+            nine_slice_rect: Some([0.25, 0.25, 0.75, 0.75]),
+            nine_slice_scale: Some(1.0),
+        });
 
+        let img = rasterize_svg_for_node(&node, svg, 200, 100, None).expect("raster");
+        assert_eq!((img.width(), img.height()), (200, 100));
+        assert!(img.get_pixel(2, 2)[3] > 0, "corner square must draw");
+        // Stretched 10×/5× it would cover (20,10); nine-sliced it stays 4×4.
+        assert_eq!(img.get_pixel(20, 10)[3], 0, "corner must keep its source size");
+    }
+
+    /// A nine-slice `svgFill` drawn into a box SMALLER than its source keeps
+    /// the stretch, or a 24px icon in a 20×12 box loses its centre band.
+    #[test]
+    fn display_widget_nine_slice_smaller_box_keeps_stretch() {
+        let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect x="0" y="9" width="24" height="6" fill="#ffffff"/></svg>"##;
+        let mut node = blank_node("display_widget");
+        node.asset_layout = Some(UiIrAssetLayout {
+            scaling_behavior: Some("StretchXY".to_string()),
+            contain_position_x: None,
+            contain_position_y: None,
+            flip_horizontal: None,
+            flip_vertical: None,
+            nine_slice_rect: Some([0.25, 0.25, 0.75, 0.75]),
+            nine_slice_scale: Some(1.0),
+        });
+
+        let img = rasterize_svg_for_node(&node, svg, 20, 12, None).expect("raster");
+        assert!(img.get_pixel(10, 6)[3] > 0, "centre band must survive in a smaller box");
+    }
 }
 
 #[cfg(test)]
@@ -1601,6 +1650,8 @@ mod tests_c {
             contain_position_y: Some(0.0),
             flip_horizontal: None,
             flip_vertical: None,
+            nine_slice_rect: None,
+            nine_slice_scale: None,
         });
 
         let document = UiIrDocument {

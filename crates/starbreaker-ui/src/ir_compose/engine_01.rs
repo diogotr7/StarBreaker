@@ -959,6 +959,25 @@ pub(crate) fn rasterize_custom_shape_svg(
     fill_override: Option<[f32; 4]>,
 ) -> Option<RgbaImage> {
     let Some(shape) = node.custom_shape.as_ref() else {
+        // A plain widget's `svgFill` (e.g. a frame-art DisplayWidget) carries
+        // its nine-slice on the asset layout: corners keep source size. Only
+        // when the box is at least the source size — a 24px icon nine-sliced
+        // into a 20×12 box loses its whole centre band; the engine's
+        // downscale behaviour is unverified, so those keep the stretch.
+        if let Some(layout) = node.asset_layout.as_ref()
+            && let Some(nine_slice_rect) = layout.nine_slice_rect
+            && crate::bb_svg::svg_source_size(svg_bytes)
+                .is_some_and(|(w, h)| target_w >= w && target_h >= h)
+        {
+            return crate::bb_svg::rasterize_svg_nine_slice(
+                svg_bytes,
+                target_w,
+                target_h,
+                fill_override,
+                nine_slice_rect,
+                layout.nine_slice_scale.unwrap_or(1.0),
+            );
+        }
         return crate::bb_svg::rasterize_svg(svg_bytes, target_w, target_h, fill_override);
     };
 

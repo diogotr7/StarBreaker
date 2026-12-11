@@ -244,6 +244,13 @@ pub struct UiIrAssetLayout {
     pub flip_horizontal: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub flip_vertical: Option<bool>,
+    /// `svgFill.nineSliceRect` as `[left, top, right, bottom]` — set only when
+    /// the fill authors `enableNineSliceRect: true`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nine_slice_rect: Option<[f32; 4]>,
+    /// `svgFill.nineSliceScale` (edge scale), alongside `nine_slice_rect`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nine_slice_scale: Option<f32>,
 }
 
 /// Typed representation of authored fixed/relative values.
@@ -407,12 +414,31 @@ fn asset_layout_from_raw(raw: &serde_json::Value) -> Option<UiIrAssetLayout> {
         .get("flipVertical")
         .and_then(|value| value.as_bool())
         .filter(|value| *value);
+    // Nine-slice applies to the fill's SVG, so only an authored svgPath with
+    // `enableNineSliceRect` carries it.
+    let has_svg = svg_fill
+        .get("svgPath")
+        .and_then(|value| value.as_str())
+        .is_some_and(|path| !path.trim().is_empty());
+    let nine_slice_rect = svg_fill
+        .get("enableNineSliceRect")
+        .and_then(|value| value.as_bool())
+        .filter(|enabled| *enabled && has_svg)
+        .and_then(|_| svg_fill.get("nineSliceRect"))
+        .and_then(parse_nine_slice_rect);
+    let nine_slice_scale = nine_slice_rect.and_then(|_| {
+        svg_fill
+            .get("nineSliceScale")
+            .and_then(|value| value.as_f64())
+            .map(|value| value as f32)
+    });
 
     if scaling_behavior.is_none()
         && contain_position_x.is_none()
         && contain_position_y.is_none()
         && flip_horizontal.is_none()
         && flip_vertical.is_none()
+        && nine_slice_rect.is_none()
     {
         return None;
     }
@@ -423,6 +449,8 @@ fn asset_layout_from_raw(raw: &serde_json::Value) -> Option<UiIrAssetLayout> {
         contain_position_y,
         flip_horizontal,
         flip_vertical,
+        nine_slice_rect,
+        nine_slice_scale,
     })
 }
 
@@ -1511,6 +1539,8 @@ fn build_ui_ir_nodes(
                 contain_position_y: Some(0.5),
                 flip_horizontal: None,
                 flip_vertical: None,
+                nine_slice_rect: None,
+                nine_slice_scale: None,
             });
         }
         let alpha_base = separator_style
