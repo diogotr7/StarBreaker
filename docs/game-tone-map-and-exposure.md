@@ -175,6 +175,45 @@ fixed first. Until then, a dark interior with `--exposure auto` comes out
 equals the game frame's, the Clipper shot 6 interior is 0.62x and 0.83x of the
 game (median, left and right walls), against 19x and 27x with the neutral rule.
 
+### Fit against renders (WOR-1452): not settled, the rows above stay
+
+Eight shots with a game frame were rendered on the rig with the WOR-1425 and
+WOR-1448 fixes (`build_ship_scene.py`, `render_shots.py`, 960x540, 64 samples).
+The tool is `blender_addon/scripts/shader_compare/exposure_fit.py`. Cameras:
+Clipper 1, Hyun 3 and 9_front came from the camera solve. The other cameras were
+placed by hand, from the ship's geometry and preview renders: Clipper 6, 7 and
+Hyun 6 are close to the game view, Clipper 4 and 5 are rough. The game exposure
+is `neutral exposure * 2^evComp`, in the render's units.
+
+| Shot | Scene EV | evComp (frame) | Game exposure |
+|---|---|---|---|
+| Clipper 7 (corridor, aft) | 0.04 | -4.61 | 57.3 |
+| Clipper 6 (corridor, forward) | 1.18 | -5.33 | 15.7 |
+| Hyun 6 (cockpit) | 3.96 | -4.24 | 4.9 |
+| Hyun 9_front, 3 (hangar) | 4.95, 5.03 | -3.06, -2.97 | 5.6, 5.6 |
+| Clipper 5 (hull, rough camera) | 5.33 | -1.32 | 14.3 |
+| Clipper 1 (hangar) | 5.59 | -2.79 | 4.4 |
+| Clipper 4 (hull, rough camera) | 7.19 | -0.65 | 6.3 |
+
+- **One exposure.** Five shots (Hyun 3, 6, 9_front; Clipper 1, 4) imply the same
+  exposure within ±0.3 EV (4.4 to 6.3, mean 5.2). That fits `evComp = EV + c`
+  (slope 1) or `minExposure = maxExposure` over EV 4 to 7. At that exposure the
+  Clipper interior renders are 5 to 14x too dark (median), so the Clipper interior
+  scene in Blender is darker against the hangar than in the game.
+- **One line.** All eight fit `evComp = 0.58 * EV - 5.54` with an RMS error of 0.74 EV.
+  Left-one-out errors are up to 2 EV. The Clipper 6 median is 0.86x / 0.91x of the
+  game, but the Hyun 6 median is 2.8x / 5.0x.
+- Neither rule meets the WOR-1448 done line: Clipper 6 and Hyun 6 interior medians
+  within 1.5x of the game.
+- The two rules differ only in how dark the Clipper interior render is. In those
+  renders, 28% (shot 6) and 43% (shot 7) of the frame's weight is below the
+  histogram floor (`bucket0_fraction`). At the game-matched exposure, the 5th
+  percentile is 2.5x darker than the game's, while the 95th percentile matches. That
+  is unlit surface with no fill light. The Ambient lights scale the engine's ambient
+  term (WOR-1448), and the render has no term in their place.
+- So these renders cannot tell the exposure rule apart from the interior lighting.
+  Fix the interior fill first, then run `exposure_fit.py` again.
+
 `render_report.json` records `bucket0_fraction` for each shot: the share of the
 frame's weight in the darkest bucket (black included). With no dark discard, a
 black backdrop counts at full weight and raises the exposure; read that number

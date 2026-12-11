@@ -93,6 +93,13 @@ snap Blender, set `TMPDIR` to a folder under your home.
    and `gpu_peak_mib` for each shot. The scene's own use is the peak minus the
    first shot's idle value.
 
+5. **Exposure fit** (bpy-free, WOR-1452): `game_meter.py shot.png --fov F` gives the EV
+   compensation a game frame implies. `exposure_fit.py shots.json [--exr]` takes the
+   render reports, cameras and game frames of several shots. It fits the engine's
+   `CalculateEVCompensation` (one line) and a constant exposure, checks each fit
+   leave-one-out, and with `--exr` prints the render/game median ratios at each fit's
+   exposure (`uv run --with openexr`). Results: `docs/game-tone-map-and-exposure.md`.
+
 ## Known limits
 
 - Only light objects light the scene. Glowing surfaces of the hangar (light
