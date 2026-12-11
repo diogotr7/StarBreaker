@@ -21,7 +21,6 @@ from typing import Any, Callable
 
 import bpy
 import mathutils
-import numpy as np
 from .layer_blend_decals import prepare_decal_coordinates
 from ..instance_glow import linked_instance_glows, sync_instance_glow
 
@@ -1238,7 +1237,7 @@ class OrchestrationMixin:
         the engine's projector lookup, WOR-1570); another lamp uses Cycles' UV.
         """
         from .light_power import build_gobo_uv
-        from .utils import _light_gobo_strength, _light_gobo_texcoord_output_name
+        from .utils import _light_gobo_texcoord_output_name
 
         projector_texture = getattr(light, "projector_texture", None)
         if not projector_texture:
@@ -1263,25 +1262,10 @@ class OrchestrationMixin:
         gobo = nodes.new("ShaderNodeGroup")
         gobo.node_tree = gobo_group
         gobo.location = (-100, 0)
-        image = tex_image.image
-        mean_luminance = image.get("starbreaker_gobo_mean_luminance") if image is not None else None
-        if image is not None and mean_luminance is None:
-            # Vectorised: ``pixels[:]`` copies the whole RGBA buffer into a
-            # Python list and the per-pixel loop dominated gobo light setup.
-            sample_count = len(image.pixels) // 4
-            if sample_count:
-                buffer = np.empty(sample_count * 4, dtype=np.float32)
-                image.pixels.foreach_get(buffer)
-                mean_luminance = float(buffer.reshape(-1, 4)[:, :3].mean())
-            else:
-                mean_luminance = 0.0
-            image["starbreaker_gobo_mean_luminance"] = mean_luminance
-        # Headlight cookies are sparse masks; normalize them so the cookie
-        # shape does not erase most of the authored projector energy.
-        gobo.inputs["Strength"].default_value = _light_gobo_strength(
-            projector_texture,
-            mean_luminance=float(mean_luminance) if mean_luminance is not None else None,
-        )
+        # The engine multiplies the light by the projector texture sample as is
+        # (MergedTiledShading: attenuation *= SpotTexArray sample), so the gobo
+        # group's Strength stays at its default 1.0 for every gobo (WOR-1577).
+        self._refresh_image_source(tex_image.image, str(resolved))
         output = nodes.new("ShaderNodeOutputLight")
         output.location = (100, 0)
 

@@ -17,7 +17,6 @@ from mathutils import Matrix, Quaternion
 from ..constants import (
     GLTF_LIGHT_BASIS_CORRECTION,
     GLTF_PBR_WATTS_TO_LUMENS,
-    HEADLIGHT_GOBO_THROW_GAIN,
     LIGHT_CANDELA_TO_WATT,
     LIGHT_VISUAL_GAIN,
     LUMENS_PER_WATT_WHITE,
@@ -387,18 +386,6 @@ def _blender_light_type(light: Any) -> str:
 
 def _light_gobo_texcoord_output_name() -> str:
     return "UV"
-
-
-def _light_gobo_strength(projector_texture: str | None, *, mean_luminance: float | None = None) -> float:
-    normalized_path = str(projector_texture or "").replace("\\", "/").lower()
-    if "headlight_" not in normalized_path:
-        return 1.0
-    if mean_luminance is None:
-        return 1.0
-    mean = max(float(mean_luminance), 0.0)
-    if mean <= 0.0:
-        return 1.0
-    return min(HEADLIGHT_GOBO_THROW_GAIN / mean, 640.0)
 
 
 def _light_energy_to_blender(

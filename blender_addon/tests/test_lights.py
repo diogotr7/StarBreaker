@@ -124,34 +124,6 @@ class LightMappingTests(unittest.TestCase):
     def test_gobo_uses_uv_texcoord_output(self):
         self.assertEqual(self.utils._light_gobo_texcoord_output_name(), "UV")
 
-    def test_headlight_gobo_strength_uses_inverse_mean_luminance(self):
-        self.assertAlmostEqual(
-            self.utils._light_gobo_strength(
-                'Data/Textures/lights/headlight_single_1.dds',
-                mean_luminance=0.0495023181392753,
-            ),
-            self.constants.HEADLIGHT_GOBO_THROW_GAIN / 0.0495023181392753,
-            places=6,
-        )
-
-    def test_non_headlight_gobo_strength_stays_unity(self):
-        self.assertEqual(
-            self.utils._light_gobo_strength(
-                'Data/Textures/lights/light_ies_5.dds',
-                mean_luminance=0.16049035499622732,
-            ),
-            1.0,
-        )
-
-    def test_headlight_gobo_strength_handles_zero_luminance(self):
-        self.assertEqual(
-            self.utils._light_gobo_strength(
-                'Data/Textures/lights/headlight_single_1.dds',
-                mean_luminance=0.0,
-            ),
-            1.0,
-        )
-
     def test_energy_lumens_to_watts_point(self):
         self.assertAlmostEqual(
             self.utils._light_energy_to_blender(200.0, "POINT"),
