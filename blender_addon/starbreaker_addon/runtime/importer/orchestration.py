@@ -74,7 +74,7 @@ from .layers import LayersMixin
 from .materials import MaterialsMixin, _material_datablock_is_valid
 from .palette import PaletteMixin
 from .projected_decals import ProjectedDecalsMixin
-from .slot_ids import hidden_submaterial, slot_mtl_ids
+from .slot_ids import hidden_submaterial, release_generated_slot_overrides, slot_mtl_ids
 from .translated import TranslatedMixin
 from .types import BITANGENT_SIGN_ATTRIBUTE, ImportedTemplate, _bake_bitangent_sign_attribute
 from .utils import (
@@ -709,6 +709,8 @@ class OrchestrationMixin:
             if mesh_materials is not None:
                 while len(mesh_materials) < len(slot_mapping):
                     mesh_materials.append(None)
+            # Before the cached-layout return, so a saved file heals on any refresh (WOR-1580).
+            release_generated_slot_overrides(obj)
             layout_key = (
                 data_pointer,
                 sidecar_path,

@@ -36,16 +36,23 @@ def ensure_relief_pom_host_clone(importer: Any, decal: Any, host: Any) -> Any:
     host_key = importer._decal_host_material_key(host)
     base_key = importer._decal_host_material_key(base)
     name = f"{importer._decal_host_variant_base_name(decal)}__host_relief_{host_key}"
-    clone = bpy.data.materials.get(name)
-    if importer._decal_host_variant_was_issued(clone, base_key, host_key, RELIEF_POM_HOST_MODE):
-        return clone
-    if clone is not None:  # from an earlier import: the host or the decal may have changed
-        _remove(clone)
+    stale = bpy.data.materials.get(name)
+    if importer._decal_host_variant_was_issued(stale, base_key, host_key, RELIEF_POM_HOST_MODE):
+        return stale
+    # A clone from an earlier import: the host or the decal may have changed, so build it
+    # again. Other meshes can hold the stale one (the name is per decal and host, not per
+    # mesh): they get the new clone, or their decal faces would point at an empty slot.
+    # When no clone builds, the stale one stays: each mesh's own refresh folds its faces
+    # back to the decal slot (`_restore_generated_decal_host_variant_polygons`), where they
+    # get the overlay.
     clone = host.copy()
-    clone.name = name
     if not build_relief_pom_host_material(clone, base):
         _remove(clone)
         return None
+    if stale is not None:
+        stale.user_remap(clone)
+        _remove(stale)
+    clone.name = name
     clone["starbreaker_decal_host_material_key"] = host_key
     clone["starbreaker_decal_host_base_key"] = base_key
     clone["starbreaker_decal_host_material_name"] = getattr(host, "name", "")

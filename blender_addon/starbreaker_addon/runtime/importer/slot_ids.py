@@ -36,6 +36,23 @@ def is_decal_host_variant(material: Any) -> bool:
     return any(material.get(prop) is not None for prop in _DECAL_HOST_VARIANT_PROPS)
 
 
+def release_generated_slot_overrides(obj: Any) -> int:
+    """Hand each slot whose mesh material is a generated decal-host variant back to the
+    mesh (``link = DATA``); return how many changed. Before WOR-1549 a repaint of a second
+    instance of a shared mesh overrode such a slot on the object with the clone's host,
+    which hid the decal (WOR-1580). The mesh's clone is the binder's result."""
+    mesh_materials = getattr(getattr(obj, "data", None), "materials", None)
+    if mesh_materials is None:
+        return 0
+    changed = 0
+    slots = list(getattr(obj, "material_slots", []) or [])
+    for slot, mesh_material in zip(slots, mesh_materials):
+        if is_decal_host_variant(mesh_material) and slot.link == "OBJECT":
+            slot.link = "DATA"
+            changed += 1
+    return changed
+
+
 def recorded_submaterial_index(material: Any) -> int | None:
     """The .mtl ID a built material recorded in its submaterial JSON."""
     if material is None or not callable(getattr(material, "get", None)):
@@ -77,15 +94,23 @@ def slot_mtl_ids(
     source_by_name: dict[str, SubmaterialRecord],
     source_by_name_all: dict[str, list[SubmaterialRecord]],
 ) -> list[int | None] | None:
-    """The .mtl ID of each slot, or None when no slot has one."""
+    """The .mtl ID of each slot, or None when no slot has one.
+
+    A slot whose mesh material is a generated decal-host variant has no ID (WOR-1549);
+    an authored slot that an earlier build overrode with one resolves from its mesh
+    material and slot name (WOR-1580)."""
     ids: list[int | None] = []
     for slot_index, slot_material in enumerate(slot_materials):
         mesh_material = (
             mesh_materials[slot_index] if mesh_materials is not None and slot_index < len(mesh_materials) else None
         )
-        if is_decal_host_variant(slot_material) or is_decal_host_variant(mesh_material):
+        if is_decal_host_variant(mesh_material):
             ids.append(None)
             continue
+        # A generated variant (an earlier build's output) gives no ID: a relief clone
+        # records its host's. The slot under it may still be authored (WOR-1580).
+        if is_decal_host_variant(slot_material):
+            slot_material = None
         index = recorded_submaterial_index(slot_material)
         if index is None:
             index = recorded_submaterial_index(mesh_material)

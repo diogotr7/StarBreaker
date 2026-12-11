@@ -347,6 +347,36 @@ class TestSubmaterialsByName(unittest.TestCase):
         )
         self.assertEqual(mapping, [1, 2, None])
 
+    def test_authored_slot_overridden_by_a_generated_variant_keeps_its_mesh_id(self) -> None:
+        # WOR-1580: an older build left a channel variant as the OBJECT override of the
+        # authored decal slot; the mesh still holds the exporter's placeholder. The slot
+        # is authored: it resolves from its mesh material and is rebuilt. Unmapped, the
+        # stale variant stayed the decal source, resolved as its own base (the decal is
+        # not in the file) and removed itself mid-refresh (ReferenceError).
+        class _Material(dict):
+            def __init__(self, name: str, **props: Any) -> None:
+                super().__init__(props)
+                self.name = name
+
+        variant = _Material(
+            "test:Decal_POM_A__host_secondary",
+            **{
+                PROP_SUBMATERIAL_JSON: json.dumps({"index": 1}),
+                "starbreaker_decal_host_channel": "secondary",
+            },
+        )
+        placeholder = _Material("test_mtl_Decal_POM_A_00")
+        host = _Material("test:Panel_A", **{PROP_SUBMATERIAL_JSON: json.dumps({"index": 2})})
+        sidecar = _make_sidecar((1, "Decal_POM_A"), (2, "Panel_A"))
+        mapping = slot_mtl_ids(
+            [variant, host, variant],
+            [placeholder, host, variant],
+            None,
+            _unique_submaterials_by_name(sidecar),
+            _submaterials_by_name(sidecar),
+        )
+        self.assertEqual(mapping, [1, 2, None])
+
     def test_clear_template_material_bindings_preserves_native_blend_slot_names(self) -> None:
         obj = _FakeMeshObject(
             [
@@ -614,6 +644,104 @@ class TestMaterialIdentityCacheKey(unittest.TestCase):
         key1 = _material_identity("Data/hull.materials.json", sidecar, submaterial, None, "none")
         key2 = _material_identity("Data/hull.materials.json", sidecar, submaterial, None, "none")
         self.assertEqual(key1, key2)
+
+
+class TestReliefPomHostCloneRebuild(unittest.TestCase):
+    """WOR-1580: a relief clone from an earlier import is rebuilt, and every mesh slot that
+    used it gets the new one. Clone names are shared across meshes, so the first object to
+    reach a clone must not leave another mesh's decal faces on an empty slot."""
+
+    NAME = "m:Decal_POM_A__host_relief_93ce2c70"
+
+    def _ensure(self, builds: bool):
+        from starbreaker_addon.runtime.importer import relief_pom_host_binding as binding
+
+        meshes: list[list[Any]] = []
+        removed: list[Any] = []
+
+        class _Mat(dict):
+            def __init__(self, name: str) -> None:
+                super().__init__()
+                self.name = name
+
+            def copy(self):
+                return _Mat(self.name + ".001")
+
+            def user_remap(self, new) -> None:
+                for mesh_slots in meshes:
+                    for i, material in enumerate(mesh_slots):
+                        if material is self:
+                            mesh_slots[i] = new
+
+        class _Materials(dict):
+            def remove(self, material, do_unlink=True):
+                removed.append(material)
+                for mesh_slots in meshes:
+                    for i, m in enumerate(mesh_slots):
+                        if m is material:
+                            mesh_slots[i] = None
+
+        stale = _Mat(self.NAME)
+        other_mesh = [stale]  # another mesh still drawing the stale clone
+        meshes.append(other_mesh)
+
+        class _Importer:
+            _decal_host_variant_base_material = staticmethod(lambda decal: decal)
+            _decal_host_material_key = staticmethod(lambda material: "93ce2c70")
+            _decal_host_variant_base_name = staticmethod(lambda decal: "m:Decal_POM_A")
+            _decal_host_variant_was_issued = staticmethod(lambda *args: False)
+            _set_decal_host_variant_identity = staticmethod(lambda *args: None)
+            _issue_decal_host_variant = staticmethod(lambda clone: None)
+
+        saved_bpy, saved_build = binding.bpy, binding.build_relief_pom_host_material
+        binding.bpy = types.SimpleNamespace(data=types.SimpleNamespace(materials=_Materials({self.NAME: stale})))
+        binding.build_relief_pom_host_material = lambda clone, decal: builds
+        try:
+            clone = binding.ensure_relief_pom_host_clone(_Importer(), _Mat("m:Decal_POM_A"), _Mat("m:Panel_LF_Metal_A"))
+        finally:
+            binding.bpy, binding.build_relief_pom_host_material = saved_bpy, saved_build
+        return clone, stale, other_mesh, removed
+
+    def test_stale_clone_users_move_to_the_rebuilt_clone(self) -> None:
+        clone, stale, other_mesh, removed = self._ensure(builds=True)
+        self.assertIsNot(clone, stale)
+        self.assertEqual(clone.name, self.NAME)
+        self.assertTrue(any(m is stale for m in removed))
+        self.assertIs(other_mesh[0], clone)
+
+    def test_stale_clone_stays_when_no_clone_builds(self) -> None:
+        # Its users' own refresh folds their faces back to the decal slot; removing it
+        # here would leave those faces on an empty slot.
+        clone, stale, other_mesh, removed = self._ensure(builds=False)
+        self.assertIsNone(clone)
+        self.assertFalse(any(m is stale for m in removed))
+        self.assertIs(other_mesh[0], stale)
+
+
+class TestReleaseGeneratedSlotOverrides(unittest.TestCase):
+    """WOR-1580: before WOR-1549 a repaint overrode a relief clone's slot on the object
+    with the plain host. A refresh hands such a slot back to the mesh's clone."""
+
+    def test_object_override_on_a_generated_mesh_slot_goes_back_to_data(self) -> None:
+        from starbreaker_addon.runtime.importer.slot_ids import release_generated_slot_overrides
+
+        class _Mat(dict):
+            def __init__(self, name: str) -> None:
+                super().__init__()
+                self.name = name
+
+        host = _Mat("m:Panel_LF_Metal_A")
+        clone = _Mat("m:Decal_POM_A__host_relief_93ce2c70")
+        override = types.SimpleNamespace(link="OBJECT", material=host)
+        authored = types.SimpleNamespace(link="OBJECT", material=host)
+        obj = types.SimpleNamespace(
+            material_slots=[authored, override],
+            data=types.SimpleNamespace(materials=[host, clone]),
+        )
+
+        self.assertEqual(release_generated_slot_overrides(obj), 1)
+        self.assertEqual(override.link, "DATA")
+        self.assertEqual(authored.link, "OBJECT")
 
 
 if __name__ == "__main__":

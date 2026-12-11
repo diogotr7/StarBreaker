@@ -483,6 +483,9 @@ Records); engine research is in `../docs/star-citizen-lighting-research.md`.
   host the face keeps the camera-ray multiply overlay (`importer/relief_pom_overlay.py`, WOR-1378).
   A clone is `host.copy()` and carries the host's recorded .mtl ID: its slot must map to no ID
   (`slot_ids.is_decal_host_variant`), or a repaint draws the plain host there (WOR-1549).
+  Clones sit on the SHARED mesh, named per (decal, host): a stale one is rebuilt with `user_remap`,
+  never removed under another mesh's faces; a refresh returns old object overrides of clone slots to
+  `DATA` (`slot_ids.release_generated_slot_overrides`, WOR-1580).
 - An inactive decal (`activation_state`, base colour only at run time: a render target,
   the palette's decal texture) that does not translate is NoDraw, not `SB_MissingData`
   (`missing_data.hidden_when_untranslated`, WOR-1395).

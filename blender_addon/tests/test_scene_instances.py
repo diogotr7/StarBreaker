@@ -132,6 +132,7 @@ def _load_orchestration() -> types.ModuleType:
     slot_ids_stub = types.ModuleType("sb_scene_test_runtime.importer.slot_ids")
     slot_ids_stub.hidden_submaterial = lambda *args, **kwargs: None
     slot_ids_stub.slot_mtl_ids = lambda *args, **kwargs: None
+    slot_ids_stub.release_generated_slot_overrides = lambda *args, **kwargs: 0
     sys.modules["sb_scene_test_runtime.importer.slot_ids"] = slot_ids_stub
 
     utils_stub = types.ModuleType("sb_scene_test_runtime.importer.utils")
