@@ -523,6 +523,9 @@ pub fn build_character(
     };
     outcome.not_worn = not_worn;
     outcome.slots = placed.slots;
+    for slot in &mut outcome.slots {
+        slot.display_name = super::catalogue::localized(&slot.display_key, &localization);
+    }
     outcome.ports = carried.ports;
     outcome.attached = carried.attached;
     outcome.not_attached = carried.not_attached;

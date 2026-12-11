@@ -14,7 +14,8 @@ result; the add-on has no slot or port list. The block is the form that WOR-1511
 proposes for C2 / W1 (`port` and `exported` are required; broken data
 raises); until those steps write it, the layout prototype reads a
 mock block (`tests/fixtures/character_outfit_mock.json`).
-`order_by_height` and `alternate_sides` lay the rows out next to the picture.
+`order_by_height` and `alternate_sides` lay the rows out next to the picture;
+`shared_anchor_steps` spreads the hotspots that share a bone.
 """
 
 from __future__ import annotations
@@ -105,6 +106,22 @@ def order_by_height(rows: list[Row], heights: dict[str, float]) -> list[Row]:
     known = [r for r in rows if r.anchor in heights]
     known.sort(key=lambda r: -heights[r.anchor])  # stable: equal heights keep data order
     return known + [r for r in rows if r.anchor not in heights]
+
+
+def shared_anchor_steps(anchors: list[str]) -> list[float]:
+    """For each hotspot (by its anchor bone, in draw order), its step from the bone.
+
+    Hotspots on one bone sit side by side, centred on it: 0 for a bone of its
+    own, -0.5 and 0.5 for two, -1, 0 and 1 for three. One step is one button width.
+    """
+    count = {a: anchors.count(a) for a in anchors}
+    seen: dict[str, int] = {}
+    steps = []
+    for anchor in anchors:
+        index = seen.get(anchor, 0)
+        seen[anchor] = index + 1
+        steps.append(index - (count[anchor] - 1) / 2)
+    return steps
 
 
 def alternate_sides(rows: list[Row]) -> tuple[list[Row], list[Row]]:

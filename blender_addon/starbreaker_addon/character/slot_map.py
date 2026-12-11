@@ -14,7 +14,9 @@ model (`hotspots.py`).
 
 Section 4 (WOR-1444): the choices of a slot are the catalogue's pieces of its
 types for the character's gender (`armour`); a pick or a clear asks
-StarBreaker for the new outfit (`armour_ops.request_outfit`). Section 5 (item
+StarBreaker for the new outfit (`armour_ops.request_outfit`). A piece whose mesh
+is not in the export root yet has the import icon and says so in its tooltip
+(`armour.not_exported`, WOR-1596): a pick of it starts a longer export. Section 5 (item
 ports) is still the WOR-1511 prototype on the outfit block's mock `choices`
 until W2.
 """
@@ -29,6 +31,7 @@ from . import armour, armour_ops, operators, outfit, picture, state
 # Sidebar width, in UI units, from which the slot map uses three columns.
 THREE_COLUMN_UNITS = 22
 _items_cache: list[tuple] = []  # Blender needs a Python reference to enum items
+NOT_EXPORTED = "Not exported yet: choosing it starts an export"
 
 
 def _outfit(context: bpy.types.Context) -> outfit.Outfit:
@@ -51,10 +54,14 @@ def _choice_items(self, context: bpy.types.Context) -> list[tuple]:
             pieces = armour_ops.catalogue(character).choices(slot.get("types") or [], gender)
         except ValueError:
             pieces = []
-        _items_cache = [(p.key, p.name, p.key, "NONE", index) for index, p in enumerate(pieces)]
+        new = armour.not_exported(pieces, gender, bpy.path.abspath(armour_ops.export_root(character)))
+        _items_cache = [
+            (p.key, p.name, NOT_EXPORTED if p.key in new else p.key, "IMPORT" if p.key in new else "NONE", index)
+            for index, p in enumerate(pieces)
+        ]
         return _items_cache
     _items_cache = [  # an item port: the WOR-1511 prototype until W2
-        (c.key, c.name, "Not exported yet: choosing it starts an export" if not c.exported else "",
+        (c.key, c.name, NOT_EXPORTED if not c.exported else "",
          "IMPORT" if not c.exported else "NONE", index)
         for index, c in enumerate(_outfit(context).choices(self.port))
     ]

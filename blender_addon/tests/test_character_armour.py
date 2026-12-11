@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -22,7 +23,8 @@ SUIT_KEY = "/".join(SUIT)
 
 def _piece(cls, name, ty, set_=None, sexes=("Male", "Female")):
     return {"class": cls, "record": "0", "display_name": name, "type": ty, "sub_type": "",
-            "sexes": list(sexes), "rigid": False, "set": set_}
+            "sexes": list(sexes), "mesh_assets": {s: f"Data/Syn/{s[0]}_{cls}_LOD0.blend" for s in sexes},
+            "rigid": False, "set": set_}
 
 
 CATALOGUE = armour.Catalogue.parse(json.dumps({
@@ -85,6 +87,18 @@ class SlotBlockTests(unittest.TestCase):
         self.assertEqual([r["label"] for r in block["slots"]],
                          ["Undersuit", "Core", "Arms", "Helmet (Armor_Helmet)", "Helmet (syn_hook)"])
 
+    def test_two_ports_of_one_type_take_the_port_name_of_the_data(self) -> None:
+        # The data names the helmet port ("display_name"), not the hook: the hook keeps its port name.
+        slots = [dict(s, display_name="Syn Head Port") if s["port_path"][-1] == "Armor_Helmet" else s
+                 for s in RESULT["slots"]]
+        hook = {"port_path": SUIT + ["syn_hook"], "owner": "syn_suit", "types": ["Char_Armor_Helmet"],
+                "display_name": None}
+        block = armour.slot_block(dict(RESULT, slots=slots + [hook]), CATALOGUE)
+        self.assertEqual([r["label"] for r in block["slots"]],
+                         ["Undersuit", "Core", "Arms", "Syn Head Port", "Helmet (syn_hook)"])
+        # A row whose word is its own keeps the word, even with a name in the data.
+        self.assertEqual(block["slots"][0]["label"], "Undersuit")
+
     def test_choices_are_the_slot_types_for_the_gender(self) -> None:
         arms = self.block["slots"][2]
         self.assertEqual([p.key for p in CATALOGUE.choices(arms["types"], "Female")], ["syn_arms_a"])
@@ -112,6 +126,24 @@ class SlotBlockTests(unittest.TestCase):
 
 def _item(asset, sidecar="s.json", obj=None, zones=()):
     return {"mesh_asset": asset, "material_sidecar": sidecar, "object": obj or asset, "covered_zones": list(zones)}
+
+
+class NotExportedTests(unittest.TestCase):
+    def test_a_piece_is_new_when_its_mesh_for_the_sex_is_missing_in_any_case(self) -> None:
+        arms = CATALOGUE.choices(["Char_Armor_Arms"], "Male")
+        self.assertEqual(arms[0].mesh_asset("Male"), "Data/Syn/M_syn_arms_a_LOD0.blend")
+        with tempfile.TemporaryDirectory() as root:
+            self.assertEqual(armour.not_exported(arms, "Male", root), {"syn_arms_a", "syn_arms_b"})
+            # The writer can store a folder in another case than the catalogue names it.
+            folder = Path(root, "data", "SYN")
+            folder.mkdir(parents=True)
+            (folder / "m_syn_arms_a_lod0.blend").write_bytes(b"")
+            (folder / "F_syn_arms_b_LOD0.blend").write_bytes(b"")  # the other sex's file
+            self.assertEqual(armour.not_exported(arms, "Male", root), {"syn_arms_b"})
+
+    def test_the_old_catalogue_version_is_refused(self) -> None:
+        with self.assertRaises(ValueError):
+            armour.Catalogue.parse(json.dumps({"schema": armour.CATALOGUE_SCHEMA, "version": 1, "pieces": []}))
 
 
 class OutfitChangeTests(unittest.TestCase):

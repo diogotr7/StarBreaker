@@ -11,6 +11,7 @@ fn piece(item_type: &str, display_name: &str) -> CatalogueEntry {
         item_type: item_type.into(),
         sub_type: String::new(),
         sexes: vec!["Male".into()],
+        mesh_assets: BTreeMap::new(),
         rigid: false,
         set: None,
     }

@@ -10,6 +10,9 @@
 //!   `@LOC_PLACEHOLDER`) and a mesh for one sex or more: a `.skin` for the
 //!   sex, or (a piece with no `.skin` at all, most backpacks) a rigid
 //!   geometry, which fits both sexes ([`super::rigid::rigid_geometry`]).
+//!   Each sex's `mesh_assets` entry is the file a build writes for the piece
+//!   ([`super::outfit_assets::piece_mesh_asset`]), so the add-on can mark a
+//!   piece that is not in the export root yet (version 2).
 //! - [`slot_words`]: the slot word of each type ("Arms", "Core"), from the
 //!   display names alone: the word in most names of the type and in the
 //!   fewest names of the other types. No word list is in the code.
@@ -35,12 +38,13 @@ use super::build::{BuildError, ExportRootLock, WriteReport, write_atomic};
 
 use super::Gender;
 use super::loadout::worn_geometry;
+use super::outfit_assets::piece_mesh_asset;
 use super::wear::first_text;
 
 /// File name of the catalogue in the export root.
 pub const CATALOGUE_FILE: &str = "character_catalogue.json";
 /// Version of the catalogue form.
-pub const CATALOGUE_VERSION: u32 = 1;
+pub const CATALOGUE_VERSION: u32 = 2;
 /// The `AttachDef.Type` values of armour share this prefix in the game's
 /// item type enum (`Char_Armor_Undersuit`, `Char_Armor_Torso`, ...). The
 /// clothing types (`Char_Clothing_*`) are not armour.
@@ -66,6 +70,9 @@ pub struct CatalogueEntry {
     pub sub_type: String,
     /// `Male`, `Female`: the sexes the piece has a mesh for.
     pub sexes: Vec<String>,
+    /// Sex (as in `sexes`) to the export-root path of the mesh asset a
+    /// `character build` writes for the piece.
+    pub mesh_assets: BTreeMap<String, String>,
     /// No `.skin`: the piece hangs on a bone ([`super::rigid`]).
     pub rigid: bool,
     /// The set key ([`set_key`]); `None` when no other piece shares it.
@@ -89,11 +96,11 @@ impl Catalogue {
     /// The armour of the game data (see the module docs). `localization`
     /// maps lower-case keys with no `@` to text
     /// (`crate::pipeline::load_localization_map`).
-    pub fn load(db: &Database, localization: &HashMap<String, String>, archive_build_id: &str) -> Self {
+    pub fn load(p4k: &MappedP4k, db: &Database, localization: &HashMap<String, String>, archive_build_id: &str) -> Self {
         let mut pieces: Vec<CatalogueEntry> = db
             .records_by_type_name("EntityClassDefinition")
             .filter(|r| db.is_main_record(r))
-            .filter_map(|r| entry(db, r, localization))
+            .filter_map(|r| entry(p4k, db, r, localization))
             .collect();
         pieces.sort_by(|a, b| (&a.item_type, &a.class).cmp(&(&b.item_type, &b.class)));
         let slot_words = slot_words(&pieces);
@@ -122,29 +129,25 @@ impl Catalogue {
 
 /// The catalogue entry of `record`, or `None` when it is not a wearable
 /// armour piece with a display name.
-fn entry(db: &Database, record: &Record, localization: &HashMap<String, String>) -> Option<CatalogueEntry> {
+fn entry(p4k: &MappedP4k, db: &Database, record: &Record, localization: &HashMap<String, String>) -> Option<CatalogueEntry> {
     let attach = |field: &str| first_text(db, record, &format!("Components[SAttachableComponentParams].AttachDef.{field}"));
     let item_type = attach("Type").filter(|t| t.starts_with(ARMOUR_TYPE_PREFIX))?;
     let display_name = display_name(db, record, localization)?;
-    let genders = [Gender::Male, Gender::Female];
-    let skinned: Vec<String> = genders
-        .iter()
-        .map(|g| g.tag())
-        .filter(|g| worn_geometry(db, record, g, &[(*g).to_owned()]).is_some_and(|w| !w.other_gender))
-        .map(str::to_owned)
-        .collect();
-    let has_skin = genders.iter().any(|g| worn_geometry(db, record, g.tag(), &[]).is_some());
-    let (sexes, rigid) = if has_skin {
-        (skinned, false)
-    } else {
-        let rigid: Vec<String> = genders
-            .iter()
-            .map(|g| g.tag())
-            .filter(|g| super::rigid::rigid_geometry(db, record, g).is_some())
-            .map(str::to_owned)
-            .collect();
-        (rigid, true)
+    let genders = [Gender::Male, Gender::Female].map(|g| g.tag());
+    let rigid = !genders.iter().any(|g| worn_geometry(db, record, g, &[]).is_some());
+    // The geometry each sex wears, as the outfit picks it (`loadout`).
+    let geometry = |g: &str| {
+        if rigid {
+            super::rigid::rigid_geometry(db, record, g)
+        } else {
+            worn_geometry(db, record, g, &[g.to_owned()]).filter(|w| !w.other_gender).map(|w| w.geometry)
+        }
     };
+    let mesh_assets: BTreeMap<String, String> = genders
+        .iter()
+        .filter_map(|g| Some(((*g).to_owned(), piece_mesh_asset(p4k, &geometry(g)?, rigid)?)))
+        .collect();
+    let sexes: Vec<String> = genders.iter().filter(|g| mesh_assets.contains_key(**g)).map(|g| (*g).to_owned()).collect();
     if sexes.is_empty() {
         return None;
     }
@@ -156,6 +159,7 @@ fn entry(db: &Database, record: &Record, localization: &HashMap<String, String>)
         item_type,
         sub_type: attach("SubType").unwrap_or_default(),
         sexes,
+        mesh_assets,
         rigid,
         set: None,
     })
@@ -287,7 +291,7 @@ pub fn ensure_catalogue(
         report.kept.push(CATALOGUE_FILE.into());
         return Ok((catalogue, report));
     }
-    let catalogue = Catalogue::load(db, &localization(p4k), archive_build_id);
+    let catalogue = Catalogue::load(p4k, db, &localization(p4k), archive_build_id);
     let bytes = serde_json::to_vec_pretty(&catalogue).expect("serialize catalogue");
     write_atomic(&path, &bytes).map_err(io)?;
     report.written.push(CATALOGUE_FILE.into());

@@ -8,13 +8,40 @@
 //!   writes no new `scene.blend`, so the add-on adds these bones itself.
 //! - [`link_assets`]: each outfit object's `mesh_asset` and
 //!   `material_sidecar`, from the package's `children[]` entry of that object.
+//! - [`piece_mesh_asset`]: the `mesh_asset` a `character build` gives a worn
+//!   piece, before it is exported (the armour catalogue records it, so the
+//!   add-on can tell which pieces are not in the export root yet).
 
 use std::collections::HashSet;
 
 use serde_json::{Value, json};
+use starbreaker_p4k::MappedP4k;
 
 use crate::pipeline::blend_assembly::rig::bone_rests;
 use crate::skeleton::Bone;
+
+/// The `mesh_asset` (export-root path) that a `character build` writes for
+/// a worn piece of geometry `geometry` (the DataCore path the outfit takes:
+/// [`super::loadout::worn_geometry`] or, `rigid`,
+/// [`super::rigid::rigid_geometry`]). The package names the mesh by the
+/// same steps: a garment at its shared piece path
+/// ([`super::outfit::piece_geometry_path`]), a rigid item at its first
+/// geometry file; then the decomposed writer's name at the build's level and
+/// format ([`super::build::build_options`]). The case of a folder can differ
+/// from the written file: the writer keeps the case of the first file it
+/// stores in a folder (`decomposed::OutputFiles`), so compare paths in any
+/// case. `None`: a rigid geometry that does not resolve (the build skips its
+/// mesh too).
+pub(crate) fn piece_mesh_asset(p4k: &MappedP4k, geometry: &str, rigid: bool) -> Option<String> {
+    let opts = super::build::build_options(0);
+    let path = if rigid {
+        let resolved = crate::pipeline::entity_export::resolve_geometry_files(p4k, geometry).ok()?;
+        resolved.parts.into_iter().next()?.path
+    } else {
+        super::outfit::piece_geometry_path(geometry)
+    };
+    Some(crate::decomposed::mesh_asset_relative_path(p4k, &path, "", opts.lod_level, opts.format))
+}
 
 /// The bones of `all` whose names `base` lacks, in `all`'s order (parents
 /// first): `{name, parent, head, rotation, length}` in armature space

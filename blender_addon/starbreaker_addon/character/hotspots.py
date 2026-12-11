@@ -7,13 +7,16 @@ what is on it (the operator description); a click opens the same search pop-up
 as the panel row (`slot_map.STARBREAKER_OT_character_pick`). A filled row is
 bright, an empty one dim, a row that cannot be used is grey. The two switches
 `show_slot_hotspots` / `show_port_hotspots` (headers of sections 4 and 5) turn
-the two sets on and off.
+the two sets on and off. Hotspots on one bone (the undersuit and the core both
+hang on the chest) sit side by side across the view, one button width apart
+(`outfit.shared_anchor_steps`).
 """
 
 from __future__ import annotations
 
 import bpy
-from mathutils import Matrix
+from bpy_extras import view3d_utils
+from mathutils import Matrix, Vector
 
 from . import outfit, picture, slot_map, state
 
@@ -23,6 +26,7 @@ EMPTY = (0.55, 0.55, 0.55)
 BLOCKED = (0.35, 0.2, 0.2)
 SLOT_ICON = "MOD_CLOTH"
 PORT_ICON = "LINKED"
+SCALE_BASIS = 0.12  # button radius, in units of the Gizmo Size preference
 
 
 def _rows(character) -> list[tuple[outfit.Row, str]]:
@@ -76,22 +80,38 @@ class STARBREAKER_GGT_character_hotspots(bpy.types.GizmoGroup):
             gizmo = self.gizmos.new("GIZMO_GT_button_2d")
             gizmo.icon = icon
             gizmo.draw_options = {"BACKDROP", "OUTLINE"}
-            gizmo.scale_basis = 0.12
+            gizmo.scale_basis = SCALE_BASIS
             gizmo.color = BLOCKED if row.reason else FILLED if row.current else EMPTY
             gizmo.alpha = 0.9 if row.current or row.reason else 0.55
             gizmo.color_highlight = (1.0, 1.0, 1.0)
             gizmo.alpha_highlight = 1.0
             gizmo.target_set_operator(slot_map.STARBREAKER_OT_character_pick.bl_idname).port = row.port
             self.anchors.append((gizmo, bone.name))
+        steps = outfit.shared_anchor_steps([name for _, name in self.anchors])
+        self.anchors = [(gizmo, name, step) for (gizmo, name), step in zip(self.anchors, steps)]
 
     def draw_prepare(self, context: bpy.types.Context) -> None:
         armature = picture.armature_of(state.get(context.scene).package_root)
         if armature is None:  # removed since the last refresh; `poll` drops the group
             return
-        for gizmo, bone_name in self.anchors:
+        # About one button width in pixels (scale times the Gizmo Size preference, times the
+        # UI scale: if the gizmo does not grow with the UI scale, the gap only gets wider).
+        width = 2 * SCALE_BASIS * context.preferences.view.gizmo_size * context.preferences.system.ui_scale
+        for gizmo, bone_name, step in self.anchors:
             bone = armature.pose.bones.get(bone_name)
             if bone is not None:
-                gizmo.matrix_basis = Matrix.Translation(armature.matrix_world @ bone.head)
+                gizmo.matrix_basis = Matrix.Translation(_spread(context, armature.matrix_world @ bone.head, step * width))
+
+
+def _spread(context: bpy.types.Context, point: Vector, pixels: float) -> Vector:
+    """`point` moved `pixels` to the right on the screen, at its own depth."""
+    region, view = context.region, context.region_data
+    if not pixels or region is None or view is None:
+        return point
+    at = view3d_utils.location_3d_to_region_2d(region, view, point)
+    if at is None:  # behind the view
+        return point
+    return view3d_utils.region_2d_to_location_3d(region, view, at + Vector((pixels, 0.0)), point)
 
 
 def register() -> None:

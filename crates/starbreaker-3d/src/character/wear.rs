@@ -36,6 +36,8 @@ pub struct PortDef {
     pub required_tags: Vec<String>,
     /// A bone port: it takes rigid items only; a skin port, skinned ones.
     pub bone: bool,
+    /// `DisplayName`: a localization key (`@itemPort_Armor_Helmet`; empty: none).
+    pub display_key: String,
 }
 
 /// An item type a port accepts; `sub_types` empty accepts any subtype.
@@ -108,6 +110,11 @@ pub struct WearSlot {
     pub owner: String,
     /// The item types the port accepts (`AttachDef.Type`).
     pub types: Vec<String>,
+    /// The port's `DisplayName` key; the build gives its text ([`Self::display_name`]).
+    #[serde(skip)]
+    pub display_key: String,
+    /// The English name of the port (`None`: no name, or a reserved `@LOC_*` key).
+    pub display_name: Option<String>,
 }
 
 /// What a character already wears, as a tree of items with their ports:
@@ -190,6 +197,8 @@ pub fn place_items(worn: &Seed, items: &[Wearable]) -> Placement {
                 port_path: [path(&nodes, s.owner), vec![s.port.name.clone()]].concat(),
                 owner: nodes[s.owner].item.clone(),
                 types: s.port.types.iter().map(|t| t.name.clone()).collect(),
+                display_key: s.port.display_key.clone(),
+                display_name: None,
             })
             .collect(),
     }
@@ -247,7 +256,8 @@ fn ports(db: &Database, record: &Record) -> Result<Vec<PortDef>, CharacterError>
             };
             let required_tags = words(field(port, "RequiredPortTags").and_then(text).as_deref());
             let bone = matches!(field(port, "AttachmentImplementation"), Some(Value::Object { type_name, .. }) if *type_name == BONE_ATTACHMENT);
-            Some(PortDef { name, types, required_tags, bone })
+            let display_key = field(port, "DisplayName").and_then(text).unwrap_or_default();
+            Some(PortDef { name, types, required_tags, bone, display_key })
         })
         .collect())
 }
@@ -286,7 +296,7 @@ pub(crate) fn first_text(db: &Database, record: &Record, path: &str) -> Option<S
 
 fn text(v: &Value) -> Option<String> {
     match v {
-        Value::String(s) | Value::Enum(s) if !s.is_empty() => Some((*s).to_owned()),
+        Value::String(s) | Value::Enum(s) | Value::Locale(s) if !s.is_empty() => Some((*s).to_owned()),
         _ => None,
     }
 }

@@ -14,6 +14,11 @@ MOCK = (Path(__file__).with_name("fixtures") / "character_outfit_mock.json").rea
 
 
 class OutfitTests(unittest.TestCase):
+    def test_hotspots_on_one_bone_are_spread_around_it(self) -> None:
+        steps = outfit.shared_anchor_steps(["syn_chest", "syn_head", "syn_chest", "syn_chest"])
+        self.assertEqual(steps, [-1.0, 0.0, 0.0, 1.0])
+        self.assertEqual(outfit.shared_anchor_steps(["syn_a", "syn_a"]), [-0.5, 0.5])
+
     def test_rows_come_from_the_block(self) -> None:
         data = outfit.Outfit.parse(MOCK)
         slots = data.rows(outfit.SLOTS)

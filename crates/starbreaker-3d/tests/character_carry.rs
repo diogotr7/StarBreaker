@@ -52,7 +52,7 @@ fn the_carry_ports_of_three_outfits_follow_the_records() {
     let dcb = db_bytes(&p4k);
     let db = Database::from_bytes(&dcb).unwrap();
     let localization = localization(&p4k);
-    let catalogue = Catalogue::load(&db, &localization, "test");
+    let catalogue = Catalogue::load(&p4k, &db, &localization, "test");
     let is_slot = catalogue.slot_test();
     let (_, bytes) = default_wearer_chf_file(&p4k, Gender::Male).unwrap();
     let chf = starbreaker_chf::ChfFile::from_chf(&bytes).unwrap().parse().unwrap();
@@ -219,7 +219,7 @@ fn the_item_catalogue_has_the_carry_types_of_the_armour() {
     let dcb = db_bytes(&p4k);
     let db = Database::from_bytes(&dcb).unwrap();
     let localization = localization(&p4k);
-    let armour = Catalogue::load(&db, &localization, "test");
+    let armour = Catalogue::load(&p4k, &db, &localization, "test");
     let items = ItemCatalogue::load(&db, &localization, &armour, "test");
     let types: Vec<String> = items.types.iter().map(|t| format!("{}{:?}", t.item_type, t.sub_types)).collect();
     eprintln!("{} items; types {types:?}", items.items.len());

@@ -5,12 +5,15 @@ bpy-free (WOR-1444). The add-on has no slot list: the rows come from the
 build"):
 
 - `Catalogue.parse` / `load_catalogue`: the export root's `character_catalogue.json` (the armour
-  pieces with display name, type, set and sexes; the slot word of each type).
+  pieces with display name, type, set, sexes and the mesh asset of each sex; the slot word of each type).
+- `not_exported`: the pieces whose mesh asset for a sex is not in the export root yet
+  (a pick of one starts a longer export).
 - `slot_block`: the `outfit` block of `outfit.Outfit` for a result: one row for
   each wear port of the dressed character (`slots[]`) that accepts a catalogue
   type, with the piece on it (the `outfit` piece whose `port_path` is the
-  slot's), its slot word as the label (with the port name when two rows
-  share a word: a helmet port and a helmet hook) and the piece that owns the port.
+  slot's), its slot word as the label and the piece that owns the port. When two
+  rows share a word (a helmet port and a helmet hook), a row takes the port's
+  name from the game data (`display_name`), else the word with the port name.
   A row's key (`port`) is its port path joined with "/". Its `anchor` is the
   bone the worn piece hangs on most (`armour_scene.slot_anchors`); an empty
   slot keeps the anchor of the `previous` rows' same port (none on a new character).
@@ -31,7 +34,7 @@ from typing import Any
 
 CATALOGUE_FILE = "character_catalogue.json"
 CATALOGUE_SCHEMA = "starbreaker.character_catalogue"
-CATALOGUE_VERSION = 1
+CATALOGUE_VERSION = 2
 SEP = "/"
 
 
@@ -42,6 +45,10 @@ class Piece:
     type: str  # AttachDef.Type
     set: str  # the set key ("" = none)
     sexes: tuple[str, ...]
+    mesh_assets: tuple[tuple[str, str], ...] = ()  # (sex, export-root path)
+
+    def mesh_asset(self, sex: str) -> str:
+        return dict(self.mesh_assets).get(sex, "")
 
 
 class Catalogue:
@@ -60,7 +67,7 @@ class Catalogue:
             )
         pieces = [
             Piece(str(p["class"]), str(p["display_name"]), str(p["type"]), str(p.get("set") or ""),
-                  tuple(p.get("sexes") or ()))
+                  tuple(p.get("sexes") or ()), tuple(sorted((p.get("mesh_assets") or {}).items())))
             for p in value["pieces"]
         ]
         return cls(pieces, {str(k): str(v) for k, v in (value.get("slot_words") or {}).items()})
@@ -108,6 +115,37 @@ def load_catalogue(export_root: str) -> Catalogue:
     return cached[1]
 
 
+def _names(folder: Path, listed: dict[Path, dict[str, list[str]]]) -> dict[str, list[str]]:
+    if folder not in listed:
+        names: dict[str, list[str]] = {}
+        for name in os.listdir(folder) if folder.is_dir() else ():
+            names.setdefault(name.lower(), []).append(name)
+        listed[folder] = names
+    return listed[folder]
+
+
+def _exists_any_case(folder: Path, parts: list[str], listed: dict[Path, dict[str, list[str]]]) -> bool:
+    if not parts:
+        return folder.is_file()
+    return any(_exists_any_case(folder / name, parts[1:], listed)
+               for name in _names(folder, listed).get(parts[0].lower(), ()))
+
+
+def not_exported(pieces: list[Piece], sex: str, export_root: str) -> set[str]:
+    """The keys of `pieces` whose mesh asset for `sex` is not in `export_root`.
+
+    The path is compared in any case: the exporter gives a new file the case of
+    the first file it stored in a folder (contract, "Character catalogue").
+    Each folder is listed once.
+    """
+    listed: dict[Path, dict[str, list[str]]] = {}
+    root = Path(export_root)
+    return {
+        p.key for p in pieces
+        if p.mesh_asset(sex) and not _exists_any_case(root, p.mesh_asset(sex).split(SEP), listed)
+    }
+
+
 def _key(port_path: list[str]) -> str:
     return SEP.join(port_path)
 
@@ -149,10 +187,18 @@ def slot_block(
             "current": {"class": piece["class"], "name": catalogue.name(piece["class"]),
                         "object": piece.get("object", "")} if piece else None,
         })
+    names = {_key(s["port_path"]): s.get("display_name") or "" for s in result.get("slots") or []}
+    def with_port(label: str, port: str) -> str:
+        return f"{label} ({port.rsplit(SEP, 1)[-1]})"
+
     words = [row["label"] for row in rows]
     for row in rows:
         if words.count(row["label"]) > 1:
-            row["label"] = f"{row['label']} ({row['port'].rsplit(SEP, 1)[-1]})"
+            row["label"] = names[row["port"]] or with_port(row["label"], row["port"])
+    labels = [row["label"] for row in rows]
+    for row in rows:
+        if labels.count(row["label"]) > 1:  # two ports with one name in the data
+            row["label"] = with_port(row["label"], row["port"])
     build = result.get("build") or {}
     return {"slots": rows, "package": result.get("package", ""), "gender": build.get("gender", "")}
 

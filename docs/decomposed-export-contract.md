@@ -2010,10 +2010,10 @@ the game build and version of the call, else made again from the game data.
 
 | Field | Meaning |
 |---|---|
-| `schema`, `version` | `starbreaker.character_catalogue`, 1 |
+| `schema`, `version` | `starbreaker.character_catalogue`, 2 (2: `mesh_assets`) |
 | `archive_build_id` | The game build (as in the build record) |
 | `slot_words` | Type to its slot word (`Char_Armor_Arms`: `arms`) |
-| `pieces[]` | `{class, record, display_name, type, sub_type, sexes, rigid, set}`, sorted by type and class |
+| `pieces[]` | `{class, record, display_name, type, sub_type, sexes, mesh_assets, rigid, set}`, sorted by type and class |
 
 - A piece is a main `EntityClassDefinition` whose `AttachDef.Type` starts with
   `Char_Armor_` (the armour types of the game's item type enum), with an
@@ -2030,7 +2030,15 @@ the game build and version of the call, else made again from the game data.
   in set "FBL-8a Righteous"), when two pieces or more have that key; else
   `null`. Mostly helmets and undersuits have none: they have names of their
   own. Rule from the C0 spike (WOR-1436, section 3).
-- The catalogue does not say which pieces are in the export root.
+- `mesh_assets`: each sex of `sexes` to the export-root path of the mesh asset
+  a `character build` writes for the piece (the `mesh_asset` of its `outfit`
+  object), named by the same steps as the build: a garment at its shared piece
+  path, a rigid item at its geometry file, the Blender LOD0 name. The case of a
+  folder can differ from the file on disk: the writer gives a new file the case
+  of the first file it stored in that folder. Compare paths in any case.
+- The catalogue does not say which pieces are in the export root: a piece
+  whose `mesh_assets` file for the character's sex is missing is not exported
+  yet (the add-on marks it; wearing it writes the file).
 
 **Result (`--json`).** One object on stdout, also for an error. The exit
 code is 0 when `ok` is true, else 1. Logs go to stderr. Errors of the
@@ -2052,7 +2060,7 @@ they are usage errors with exit code 2.
 | `attached[]` | `{port_path, class, name}`: each `--attach` item on its port (`name`: its display name) |
 | `not_attached[]` | `{port, class, cause}`: each `--attach` request that is not met: no such carry port, a port with a reason or an item, an item that does not fit, or an item that did not load |
 | `not_worn[]` | `{class, cause}` for each `--wear` piece that is not worn: not in the catalogue, no mesh for the sex, no free port that accepts it, or the piece did not load |
-| `slots[]` | Each wear port of the dressed character, filled or empty, in tree order (the body's first): `{port_path, owner, types}`. `port_path` is as an outfit piece's (from the body down); `owner` the class of the item that has the port (empty: an item the `.chf` keeps, the body); `types` the item types it accepts (`AttachDef.Type`). Also with no export (`outfit` `null`). The add-on's slot rows are the slots that accept a type of the catalogue; the piece whose `port_path` equals a slot's is on it. Empty on error. |
+| `slots[]` | Each wear port of the dressed character, filled or empty, in tree order (the body's first): `{port_path, owner, types, display_name}`. `port_path` is as an outfit piece's (from the body down); `owner` the class of the item that has the port (empty: an item the `.chf` keeps, the body); `types` the item types it accepts (`AttachDef.Type`); `display_name` the English text of the port's `DisplayName` (`null`: none, or a reserved `@LOC_*` key such as the helmet hook's `@LOC_EMPTY`). Also with no export (`outfit` `null`). The add-on's slot rows are the slots that accept a type of the catalogue; the piece whose `port_path` equals a slot's is on it. Empty on error. |
 | `ports[]` | Each carry port of the dressed character (with the `--attach` items), in tree order: `{port, port_path, label, owner, owner_name, bone, owner_rigid, hand, types, min_size, max_size, required_tags, item, reason, pendulum}`. `label`: the port's `DisplayName` in `global.ini`, else the port name. `owner` / `owner_name`: the class and display name of the item with the port (empty: the body). `bone`: the port's bone (the hotspot anchor), a node of the owner's mesh when `owner_rigid`. `hand`: flag `usegripdata`. `types`: `{type, sub_types}`. `item`: `{class, name}` or `null`. `reason`: why the port cannot be used, empty when it can. `pendulum`: the port helper's `SimulationParams` (a slung item's swing: mass, damping, cone angle, ...) or `null`. Also with no export. Empty on error. |
 | `errors[]` | `{code, message}`. Codes: `invalid_input`, `game_data`, `package_conflict`, `export_failed`, `io` |
 

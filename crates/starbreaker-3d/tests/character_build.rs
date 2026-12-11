@@ -20,6 +20,8 @@ const ARMS: &str = "cds_armor_medium_arms_01_01_01";
 const BACKPACK: &str = "cds_combat_medium_backpack_01_01_01";
 /// The undersuit that holds the arms port.
 const UNDERSUIT: &str = "cds_undersuit_01_01_01";
+/// A core with the backpack's port (`armour_export.rs`).
+const CORE: &str = "cds_armor_heavy_core_01_01_01";
 
 fn p4k() -> Option<MappedP4k> {
     let Ok(found) = starbreaker_common::discover::find_p4k() else {
@@ -55,7 +57,7 @@ fn the_catalogue_lists_the_armour_with_sexes_and_sets() {
     let Some(p4k) = p4k() else { return };
     let dcb = db_bytes(&p4k);
     let db = Database::from_bytes(&dcb).unwrap();
-    let catalogue = Catalogue::load(&db, &starbreaker_3d::character::catalogue::localization(&p4k), "test");
+    let catalogue = Catalogue::load(&p4k, &db, &starbreaker_3d::character::catalogue::localization(&p4k), "test");
     let by_type = catalogue.pieces.iter().fold(BTreeMap::<&str, usize>::new(), |mut m, p| {
         *m.entry(p.item_type.as_str()).or_default() += 1;
         m
@@ -82,6 +84,13 @@ fn the_catalogue_lists_the_armour_with_sexes_and_sets() {
     let backpack = catalogue.pieces.iter().find(|p| p.class == BACKPACK).expect("backpack");
     assert!(backpack.rigid);
     assert_eq!(backpack.sexes, ["Male", "Female"]);
+    // Each sex the piece has has its mesh asset (a Blender LOD0 file).
+    for p in [arms, backpack] {
+        let sexes: Vec<&String> = p.mesh_assets.keys().collect();
+        assert_eq!(sexes.len(), p.sexes.len(), "{}: {:?}", p.class, p.mesh_assets);
+        assert!(p.mesh_assets.values().all(|a| a.starts_with("Data/") && a.ends_with("_LOD0.blend")), "{:?}", p.mesh_assets);
+    }
+    assert_ne!(arms.mesh_assets["Male"], arms.mesh_assets["Female"]);
     // No class twice.
     let mut classes: Vec<&str> = catalogue.pieces.iter().map(|p| p.class.as_str()).collect();
     classes.sort_unstable();
@@ -113,7 +122,7 @@ fn a_swap_to_a_new_piece_adds_files_only() {
     let before = files(&root);
 
     static WEAR: std::sync::LazyLock<Vec<String>> =
-        std::sync::LazyLock::new(|| vec![UNDERSUIT.into(), ARMS.into(), "no_such_piece".into()]);
+        std::sync::LazyLock::new(|| vec![UNDERSUIT.into(), ARMS.into(), CORE.into(), BACKPACK.into(), "no_such_piece".into()]);
     let swap = build_character(&p4k, &db, &root, &request(&WEAR)).unwrap();
     assert!(!swap.created);
     assert!(swap.files.kept.iter().any(|f| f == CATALOGUE_FILE));
@@ -143,6 +152,19 @@ fn a_swap_to_a_new_piece_adds_files_only() {
             assert!(root.join(path).is_file(), "{path}");
         }
     }
+    // The catalogue names each worn item's mesh asset before it is exported
+    // (the add-on marks the pieces not in the root yet): the build's name.
+    let catalogue: Catalogue = serde_json::from_slice(&std::fs::read(root.join(CATALOGUE_FILE)).unwrap()).unwrap();
+    let rigid = outfit["rigid"].as_array().expect("outfit.rigid");
+    assert!(rigid.iter().any(|r| r["class"] == BACKPACK), "{rigid:?}");
+    let worn = pieces.iter().chain(rigid);
+    for item in worn {
+        let class = item["class"].as_str().unwrap();
+        let entry = catalogue.pieces.iter().find(|p| p.class.eq_ignore_ascii_case(class)).unwrap();
+        // In any case: the writer folds a folder to the case of its first file.
+        let named = entry.mesh_assets.get("Male").map(|a| a.to_ascii_lowercase());
+        assert_eq!(named, item["mesh_asset"].as_str().map(str::to_ascii_lowercase), "{class}");
+    }
     let bones = outfit["bones"].as_array().expect("outfit.bones");
     assert!(!bones.is_empty(), "the undersuit adds bones");
     assert!(bones.iter().all(|b| b["length"].as_f64().unwrap() > 0.0 && b["rotation"].as_array().unwrap().len() == 3));
@@ -153,6 +175,11 @@ fn a_swap_to_a_new_piece_adds_files_only() {
     assert!(slot_paths.contains(&undersuit_port), "{slot_paths:?}");
     let arms_port = pieces.iter().find(|p| p["class"] == ARMS).unwrap()["port_path"].clone();
     assert!(slot_paths.contains(&arms_port), "{slot_paths:?}");
+    // A port with a `DisplayName` has its English name; the helmet hook's
+    // key is the engine's reserved `@LOC_EMPTY`: none.
+    let named = |port: &str| swap.slots.iter().find(|s| s.owner == UNDERSUIT && s.port_path.last().unwrap() == port).unwrap().display_name.clone();
+    assert!(named("Armor_Helmet").is_some_and(|n| !n.is_empty()));
+    assert_eq!(named("helmethook_attach"), None);
     let under_undersuit = swap.slots.iter().filter(|s| s.owner == UNDERSUIT).count();
     assert!(under_undersuit >= 2, "{:?}", swap.slots);
     // Without `outfit` and with nothing to wear, the call exports nothing;
