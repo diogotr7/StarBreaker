@@ -5,10 +5,10 @@
 //!
 //! Gated on `Data.p4k` being accessible; skips gracefully when absent.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 
-use starbreaker_3d::parity::{Allowlist, diff, from_blend, from_glb};
+use starbreaker_3d::parity::{Allowlist, Summary, diff, from_blend, from_glb, normalize_name};
 use starbreaker_p4k::MappedP4k;
 
 const DEFAULT_P4K_PATH: &str = r"C:\Program Files\Roberts Space Industries\StarCitizen\LIVE\Data.p4k";
@@ -97,14 +97,17 @@ fn armoured(p4k: &MappedP4k) -> Vec<String> {
     let export = export_character_package(p4k, &db, &chf, "masculinedefault", &opts, &animation, &loadout).unwrap();
     let files: HashMap<String, Vec<u8>> = export.files.into_iter().map(|f| (f.relative_path, f.bytes)).collect();
     let (scene_path, scene) = files.iter().find(|(p, _)| p.ends_with("/scene.blend")).expect("scene.blend");
-    let blend = from_blend(scene, scene_path, &|p| files.get(p).cloned()).unwrap();
-    // Not vacuous: head + 3 sub-meshes + 5 items + 5 garments (the body is
-    // covered by the undersuit), animated by the body clip.
-    assert_eq!(blend.meshes.len(), 14, "{:?}", blend.meshes.keys());
-    assert!(!blend.meshes.keys().any(|m| m.starts_with("m_body")), "the covered body is not written");
+    let mut blend = from_blend(scene, scene_path, &|p| files.get(p).cloned()).unwrap();
+    // Not vacuous: head + 3 sub-meshes + 5 items + the body + 5 garments
+    // (the package keeps the body the undersuit covers), animated by the
+    // body clip.
+    assert_eq!(blend.meshes.len(), 15, "{:?}", blend.meshes.keys());
     assert!(blend.meshes.keys().any(|m| m.starts_with("m_cds_heavy_armor_01_core")));
     assert!(blend.clips["char_customizer_stand_idle_01"].channels.len() > 100);
-    diff("armoured", &from_glb(&glb).unwrap(), &blend)
+    let mut glb = from_glb(&glb).unwrap();
+    let covered = covered_out(&files, &mut glb, &mut blend);
+    assert!(covered.contains("m_body"), "the undersuit covers the body: {covered:?}");
+    diff("armoured", &glb, &blend)
 }
 
 /// The CHF character in a loadout with a full helmet, playing a face and a
@@ -132,10 +135,10 @@ fn helmeted(p4k: &MappedP4k) -> Vec<String> {
     let export = export_character_package(p4k, &db, &chf, "masculinedefault", &opts, &animation, &loadout).unwrap();
     let files: HashMap<String, Vec<u8>> = export.files.into_iter().map(|f| (f.relative_path, f.bytes)).collect();
     let (scene_path, scene) = files.iter().find(|(p, _)| p.ends_with("/scene.blend")).expect("scene.blend");
-    let blend = from_blend(scene, scene_path, &|p| files.get(p).cloned()).unwrap();
-    // Not vacuous: the 6 garments (helmet included), no head or head items,
-    // the face clip's bones still playing.
-    assert!(!blend.meshes.keys().any(|m| m.starts_with("protos_human_male_face_t1_pu") || m.starts_with("m_hair")), "{:?}", blend.meshes.keys());
+    let mut blend = from_blend(scene, scene_path, &|p| files.get(p).cloned()).unwrap();
+    // Not vacuous: the 6 garments (helmet included); the package keeps the
+    // head and head items the helmet covers, the face clip's bones still
+    // playing.
     assert!(blend.meshes.keys().any(|m| m.starts_with("m_slaver_heavy_armor_helmet_01")), "{:?}", blend.meshes.keys());
     let clip = &blend.clips["char_customizer_stand_idle_01"];
     assert!(clip.channels.keys().any(|c| c.contains("FACIAL_")), "the face clip still moves the facial bones");
@@ -148,7 +151,75 @@ fn helmeted(p4k: &MappedP4k) -> Vec<String> {
     let sidecar: serde_json::Value = serde_json::from_slice(sidecar).unwrap();
     let names: Vec<&str> = sidecar["submaterials"].as_array().unwrap().iter().filter_map(|s| s["submaterial_name"].as_str()).collect();
     assert_eq!(names.last(), Some(&"material_default"), "{names:?}");
-    diff("helmeted", &from_glb(&glb).unwrap(), &blend)
+    let mut glb = from_glb(&glb).unwrap();
+    let covered = covered_out(&files, &mut glb, &mut blend);
+    assert!(
+        covered.iter().any(|m| m.starts_with("protos_human_male_face_t1_pu")) && covered.iter().any(|m| m.starts_with("m_hair")),
+        "the helmet covers the head and its items: {covered:?}"
+    );
+    diff("helmeted", &glb, &blend)
+}
+
+/// The C1 rule for a character package (`Covered::Kept`): the package keeps
+/// what the outfit covers (the add-on hides it), the GLB does not. The
+/// package's `scene.json` (`root_entity.character.outfit`) names it: the
+/// `covered_objects` (whole parts a covered port hides; the GLB has none of
+/// them) and the body and garments with `covered_zones` (the GLB drops the
+/// faces of those zones). Checks the rule, then takes those meshes out of
+/// both summaries, with the bones and morph tracks no mesh left uses, so
+/// `diff` compares what both forms must have. Returns the covered mesh
+/// names.
+fn covered_out(files: &HashMap<String, Vec<u8>>, glb: &mut Summary, blend: &mut Summary) -> BTreeSet<String> {
+    let (_, scene) = files.iter().find(|(p, _)| p.ends_with("/scene.json")).expect("scene.json");
+    let scene: serde_json::Value = serde_json::from_slice(scene).unwrap();
+    let outfit = &scene["root_entity"]["character"]["outfit"];
+    let names = |v: &serde_json::Value| v.as_array().into_iter().flatten().filter_map(|s| s.as_str().map(str::to_owned)).collect::<Vec<_>>();
+    let whole: BTreeSet<String> = names(&outfit["covered_objects"]).into_iter().collect();
+    let zoned: BTreeSet<String> = std::iter::once(&outfit["body"])
+        .chain(outfit["pieces"].as_array().into_iter().flatten())
+        .filter(|p| p["covered_zones"].as_array().is_some_and(|z| !z.is_empty()))
+        .filter_map(|p| p["object"].as_str().map(str::to_owned))
+        .collect();
+    // Entity name -> the summary's mesh name (its mesh asset's stem).
+    let entities = std::iter::once(&scene["root_entity"]).chain(scene["children"].as_array().into_iter().flatten());
+    let mesh_of: HashMap<String, String> = entities
+        .filter_map(|e| {
+            let asset = e["mesh_asset"].as_str()?;
+            let stem = asset.rsplit('/').next()?.split('.').next()?;
+            Some((e["entity_name"].as_str()?.to_owned(), normalize_name(stem)))
+        })
+        .collect();
+    let mesh = |object: &String| mesh_of.get(object).cloned().unwrap_or_else(|| panic!("no scene entity {object}: {:?}", mesh_of.keys()));
+    let mut covered = BTreeSet::new();
+    for object in &whole {
+        let m = mesh(object);
+        assert!(blend.meshes.contains_key(&m), "the package keeps the covered {m}");
+        assert!(!glb.meshes.contains_key(&m), "the GLB drops the covered {m}");
+        covered.insert(m);
+    }
+    for object in zoned.difference(&whole) {
+        let m = mesh(object);
+        let kept = &blend.meshes[&m];
+        assert!(
+            glb.meshes.get(&m).is_none_or(|g| g.triangles < kept.triangles),
+            "the GLB drops the covered zones of {m}, the package keeps them"
+        );
+        covered.insert(m);
+    }
+    // Both sides, the summaries' own rule over the meshes left: bones are the
+    // joints some mesh weights, and morph tracks drive some mesh's targets.
+    for s in [glb, blend] {
+        for m in &covered {
+            s.meshes.remove(m);
+        }
+        let joints: BTreeSet<String> = s.meshes.values().flat_map(|m| m.joints.keys().cloned()).collect();
+        let morphs: BTreeSet<String> = s.meshes.values().flat_map(|m| m.morphs.iter().map(|t| format!("morph:{t}"))).collect();
+        s.bones.retain(|b, _| joints.contains(b));
+        for clip in s.clips.values_mut() {
+            clip.channels.retain(|c, _| !c.starts_with("morph:") || morphs.contains(c));
+        }
+    }
+    covered
 }
 
 /// A single armour piece through the entity pipeline: GLB vs package.
