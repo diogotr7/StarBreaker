@@ -16,7 +16,8 @@
 //! share twin selection; [`ShaderSource::pixel_inputs_with`] repeats the probe
 //! with material uniform values. [`ShaderSource::per_triangle_leaves`] names
 //! the pixel inputs that a geometry shader makes for each triangle
-//! ([`geometry_made`]).
+//! ([`geometry_made`]). [`ShaderSource::source_error`] says why a family's
+//! source gives no defaults (a file that does not decode, [`family_defaults`]).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
@@ -147,8 +148,11 @@ use super::values::ParamDefaults;
 /// dynamic index into a vector or a matrix, so that probe takes more vertex
 /// shaders, WOR-1354; 38: a missing `LayerBlend_V2` base layer is the
 /// engine's default layer, a missing wear layer the base layer of its index,
-/// WOR-1421) gets a new number, so that old index entries are not used again.
-pub(crate) const SELECT_VERSION: u32 = 38;
+/// WOR-1421; 39: a refusal for an input or a texture of a family whose
+/// shader source does not decode names the decode error,
+/// [`ShaderSource::source_error`], WOR-1462) gets a new number, so that old
+/// index entries are not used again.
+pub(crate) const SELECT_VERSION: u32 = 39;
 
 /// No compiled entry has the requested material flags, or selection/read
 /// failed. Only absence permits the table's documented main-view fallback.
@@ -389,9 +393,11 @@ const RUNTIME_FLAGS: &str = "RunTime";
 pub(crate) struct ShaderSource {
     pak: ShaderPak,
     masks: GenMasks,
-    /// Decoded shader source by file stem.
-    decoded: Mutex<HashMap<String, Option<String>>>,
-    defaults: Mutex<HashMap<(String, BTreeSet<String>), BTreeMap<String, Vec<f32>>>>,
+    /// Decoded shader source by file stem, or why it does not decode.
+    decoded: Mutex<HashMap<String, Result<String, String>>>,
+    /// The parameter defaults by family and flags, or why the family's
+    /// source does not give them ([`family_defaults`]).
+    defaults: Mutex<HashMap<(String, BTreeSet<String>), Result<BTreeMap<String, Vec<f32>>, String>>>,
     /// The texture and the use that each texture of the source names, by family and flags.
     textures: Mutex<HashMap<(String, BTreeSet<String>), Arc<TextureDeclarations>>>,
     /// The flags after the source's own rules, by family and flags.
@@ -1040,17 +1046,68 @@ impl ShaderSource {
     }
 
     fn source(&self, stem: &str) -> Option<String> {
+        self.decoded(stem).ok()
+    }
+
+    /// The decoded source of the bin `stem`, or why it does not read or decode.
+    fn decoded(&self, stem: &str) -> Result<String, String> {
         if let Some(text) = self.decoded.lock().unwrap().get(stem) {
             return text.clone();
         }
         let text = self
             .pak
             .read_shader_bin(stem)
-            .ok()
-            .and_then(|bytes| cfxb::parse(&bytes).ok())
-            .and_then(|bin| hlsl::decode(&bin).ok());
+            .map_err(|e| e.to_string())
+            .and_then(|bytes| cfxb::parse(&bytes).map_err(|e| e.to_string()))
+            .and_then(|bin| hlsl::decode(&bin).map_err(|e| e.to_string()));
         self.decoded.lock().unwrap().insert(stem.to_owned(), text.clone());
         text
+    }
+
+    /// The parameter defaults of `family` with `flags`, or why its source
+    /// does not give them ([`family_defaults`]).
+    fn family_defaults(&self, family: &str, flags: &BTreeSet<String>) -> Result<BTreeMap<String, Vec<f32>>, String> {
+        let key = (family.to_owned(), flags.clone());
+        if let Some(d) = self.defaults.lock().unwrap().get(&key) {
+            return d.clone();
+        }
+        let d = family_defaults(family, &|stem| self.decoded(stem), flags);
+        self.defaults.lock().unwrap().insert(key, d.clone());
+        d
+    }
+
+    /// Why the source of `family` with `flags` gives no defaults, texture
+    /// declarations or flag rules: a file that does not decode (a new
+    /// shader cache version, WOR-1455) or that the walk does not read. `None`:
+    /// the source walks.
+    pub(crate) fn source_error(&self, family: &str, flags: &BTreeSet<String>) -> Option<String> {
+        self.family_defaults(family, flags).err()
+    }
+}
+
+/// The parameter defaults of `family` with `flags` ([`param_defaults`]) from
+/// the files that `decode` gives. On failure, the reason names the first
+/// file that does not decode and its error, else the walk's error.
+pub(crate) fn family_defaults(
+    family: &str,
+    decode: &dyn Fn(&str) -> Result<String, String>,
+    flags: &BTreeSet<String>,
+) -> Result<BTreeMap<String, Vec<f32>>, String> {
+    let failed: Mutex<Option<(String, String)>> = Mutex::default();
+    let sources = |stem: &str| {
+        decode(stem)
+            .map_err(|why| {
+                failed.lock().unwrap().get_or_insert((stem.to_owned(), why));
+            })
+            .ok()
+    };
+    match param_defaults(family, &sources, flags) {
+        Ok(d) => Ok(d.into_iter().map(|(name, p)| (name, p.values)).collect()),
+        Err(e) => Err(match failed.into_inner().unwrap() {
+            Some((stem, why)) if stem == family => format!("the {family} shader source does not decode: {why}"),
+            Some((stem, why)) => format!("the {family} shader source does not decode: its include {stem}: {why}"),
+            None => format!("the {family} shader source does not walk: {e}"),
+        }),
     }
 }
 
@@ -1199,17 +1256,11 @@ fn feeding_known<'v>(
 
 impl ParamDefaults for ShaderSource {
     fn defaults(&self, family: &str, flags: &BTreeSet<String>) -> BTreeMap<String, Vec<f32>> {
-        let key = (family.to_owned(), flags.clone());
-        if let Some(d) = self.defaults.lock().unwrap().get(&key) {
-            return d.clone();
-        }
-        // A family whose source does not decode has no defaults: a parameter
-        // that the material file does not have is then an input with no value.
-        let d: BTreeMap<String, Vec<f32>> = param_defaults(family, &|stem| self.source(stem), flags)
-            .map(|d| d.into_iter().map(|(name, p)| (name, p.values)).collect())
-            .unwrap_or_default();
-        self.defaults.lock().unwrap().insert(key, d.clone());
-        d
+        // A family whose source does not walk has no defaults: a parameter
+        // that the material file does not have is then an input with no
+        // value, and its refusal names why ([`ShaderSource::source_error`],
+        // `super::Shared::with_source_reason`).
+        self.family_defaults(family, flags).unwrap_or_default()
     }
 }
 

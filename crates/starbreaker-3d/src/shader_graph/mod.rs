@@ -494,6 +494,13 @@ impl Shared {
         source.engine_flags(&table.family, sub.decoded_string_gen_mask().tokens, slot, has)
     }
 
+    /// The refusal `reason` of `sub` with why its family's shader source
+    /// does not walk ([`with_source_reason`]), with the flags of its defaults.
+    fn with_source_reason(&self, reason: String, source: &select::ShaderSource, table: usize, sub: &SubMaterial) -> String {
+        let flags = self.flags(source, table, sub).into_iter().collect();
+        with_source_reason(reason, source.source_error(&sub.shader, &flags))
+    }
+
     /// The values of `sub` with its flags as the engine has them.
     fn values(&self, source: &select::ShaderSource, table: usize, sub: &SubMaterial, has_palette: bool) -> MaterialValues {
         let flags = self.flags(source, table, sub).into_iter().collect();
@@ -1150,6 +1157,19 @@ fn engine_output_path(path: &str, atlas: bool) -> String {
     format!("Data/{stem}{suffix}.png")
 }
 
+/// The refusal `reason` with why the family's shader source gives no
+/// defaults or texture declarations (`source_error`,
+/// [`select::ShaderSource::source_error`]), if it is an input with no value
+/// or a texture with no file: with no source, each parameter that the
+/// material file does not author has no value (WOR-1462).
+fn with_source_reason(reason: String, source_error: Option<String>) -> String {
+    let no_value = reason.contains("input without a value: ") || reason.starts_with("texture without a file: ");
+    match source_error {
+        Some(why) if no_value => format!("{reason} ({why})"),
+        _ => reason,
+    }
+}
+
 /// The refusal `reason` with the reason of the texture if it is the size of a
 /// texture with no file (`size(<image>)`).
 fn with_size_reason(reason: String, textures: &MaterialTextures) -> String {
@@ -1492,7 +1512,13 @@ impl ShaderGraphs {
                         Err(reason) => Step::Done { entry: IndexEntry::Refused { reason }, cached: false, indexed: false },
                         Ok(()) => match self.prepare(table, sub) {
                             Ok(prepared) => Step::Work(prepared),
-                            Err(reason) => Step::Done { entry: IndexEntry::Refused { reason }, cached: false, indexed: true },
+                            Err(reason) => {
+                                let reason = match self.shared.opened() {
+                                    Ok(source) => self.shared.with_source_reason(reason, source, table, sub),
+                                    Err(_) => reason,
+                                };
+                                Step::Done { entry: IndexEntry::Refused { reason }, cached: false, indexed: true }
+                            }
                         },
                     }
                 }
@@ -1513,7 +1539,10 @@ impl ShaderGraphs {
             .collect();
         let made = |&(i, prepared): &(usize, &Prepared)| {
             let source = shared.opened()?;
-            shared.material(&files, p4k, source, &materials.materials[i], &records_read[i], prepared)
+            let sub = &materials.materials[i];
+            shared
+                .material(&files, p4k, source, sub, &records_read[i], prepared)
+                .map_err(|reason| shared.with_source_reason(reason, source, prepared.table, sub))
         };
         let graphs_start = std::time::Instant::now();
         let pool = self.pool().filter(|_| !work.is_empty());

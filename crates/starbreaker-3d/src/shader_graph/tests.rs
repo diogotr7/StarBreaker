@@ -1469,3 +1469,22 @@ fn an_always_discarding_forward_shader_needs_no_colour_target() {
         assert!(colour.iter().all(|&n| translated.graph.const_bits(n) == Some(0.0f32.to_bits())));
     }
 }
+
+#[test]
+fn a_family_whose_source_does_not_decode_names_the_decode_error() {
+    // WOR-1462: the family bin is of a shader cache version that the decoder
+    // does not know (WOR-1455). The refusal of each parameter that the
+    // material file does not author must name that, not only the input.
+    let why = "shader bin cache version 0x00c84d0c is not supported";
+    let decode = |_: &str| Err(why.to_owned());
+    let error = super::select::family_defaults("HairPBR", &decode, &BTreeSet::new()).unwrap_err();
+    assert_eq!(error, format!("the HairPBR shader source does not decode: {why}"));
+    let input = "not supported: input without a value: PER_MATERIAL.TattooMirror";
+    assert_eq!(super::with_source_reason(input.into(), Some(error.clone())), format!("{input} ({error})"));
+    let texture = "texture without a file: diffuseMap (the slot is empty)";
+    assert_eq!(super::with_source_reason(texture.into(), Some(error.clone())), format!("{texture} ({error})"));
+    // Another refusal, and any refusal of a family whose source walks, keep their reason.
+    let other = "the lighting model is not a constant";
+    assert_eq!(super::with_source_reason(other.into(), Some(error)), other);
+    assert_eq!(super::with_source_reason(input.into(), None), input);
+}
