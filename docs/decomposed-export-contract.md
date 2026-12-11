@@ -218,6 +218,15 @@ Animated placements (an `.cga` whose class has `SAnimationControllerParams`)
 take their clips and Mannequin fragments from that class (see
 [Animation Records](#animation-records)).
 
+The `mesh_asset` of an interior `.cga` placement keeps the asset's NMC node
+hierarchy, in GLB and in native `.blend`: each node with geometry is its own
+object, named as the node (e.g. a door's `Door_Bulkhead`), because a clip's
+bones are those node names (CRC32). In `scene.blend` each node object of the
+placement gets its own anchor, as a loadout child does. An interior `.cgf`
+stays one flat mesh object. In a native `.blend` asset an interior `.cga`
+turns to scene axes at its wrapper object; an interior `.cgf` turns its
+vertices (WOR-1540).
+
 `proximity_sensors[]` lists the container's walk-up triggers: entities whose
 class has `SCItemProximitySensorParams` (recognised by that component, not by
 class name). Each carries `entity_id`, `entity_class`, `entity_class_guid`,

@@ -4,7 +4,9 @@
 //! Phase 1 (mesh decomposition):
 //! - Extract meshes from `DecomposedInput::children`
 //! - Build material slots (empty, names-only)
-//! - Write individual `.blend` files to `Data/Objects/...` paths
+//! - Write individual `.blend` files to `Data/Objects/...` paths; an interior
+//!   asset is one flat mesh in scene axes, or (a CGA, `AssetSpace::InteriorRig`)
+//!   its NMC hierarchy turned to scene axes at its wrapper
 //! - Return decomposed export with .blend mesh files instead of GLB
 //!
 //! Phase 2 (scene.blend linking) — infrastructure complete
@@ -72,7 +74,19 @@ struct MeshDataEntry {
     mesh: Mesh,
     materials: Option<MtlFile>,
     nmc: Option<NodeMeshCombo>,
-    interior_placement_space: bool,
+    space: AssetSpace,
+}
+
+/// The space a mesh asset is written in for its scene placement.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum AssetSpace {
+    /// The root or a child: the NMC hierarchy as the source authored it.
+    Entity,
+    /// An interior CGF: one flat mesh in scene axes.
+    InteriorFlat,
+    /// An interior CGA: its NMC hierarchy (the parts its clips move), turned
+    /// to scene axes at its wrapper, as `InteriorFlat` turns the vertices.
+    InteriorRig,
 }
 
 struct BlendAssetJob {
@@ -897,7 +911,7 @@ pub fn write_decomposed_export_blend(
         mesh: root_material_view.mesh,
         materials: root_material_view.glb_materials.or(root_material_view.sidecar_materials),
         nmc: root_material_view.glb_nmc,
-        interior_placement_space: false,
+        space: AssetSpace::Entity,
     });
     
     for child in &input.children {
@@ -920,7 +934,7 @@ pub fn write_decomposed_export_blend(
             mesh: child_material_view.mesh,
             materials: child_material_view.glb_materials.or(child_material_view.sidecar_materials),
             nmc: child_material_view.glb_nmc,
-            interior_placement_space: false,
+            space: AssetSpace::Entity,
         };
         
         let mesh_key = mesh_asset.to_ascii_lowercase();
@@ -1068,7 +1082,11 @@ pub fn write_decomposed_export_blend(
             mesh: material_view.mesh,
             materials: material_view.glb_materials.or(material_view.sidecar_materials),
             nmc: material_view.glb_nmc,
-            interior_placement_space: true,
+            space: if crate::pipeline::interior_keeps_rig(opts, &entry.cgf_path) {
+                AssetSpace::InteriorRig
+            } else {
+                AssetSpace::InteriorFlat
+            },
         };
         mesh_data_map.insert(mesh_asset.to_ascii_lowercase(), interior_entry);
         Some(loaded)
@@ -1614,7 +1632,7 @@ pub(crate) fn mesh_to_blend(
     if let Some(nmc) = nmc.filter(|nmc| !nmc.nodes.is_empty()) {
         // PARITY GAP (plan D): the NMC hierarchy path writes no armature; its
         // skeletons are NMC nodes (rigid parts), written as empties.
-        return mesh_to_blend_hierarchy(name, mesh, materials, nmc, vertex_groups);
+        return mesh_to_blend_hierarchy(name, mesh, materials, nmc, vertex_groups, glam::Quat::IDENTITY);
     }
     mesh_to_blend_flat(name, mesh, materials, vertex_groups, bones, clips)
 }
@@ -2463,6 +2481,7 @@ fn source_empty_nodes_from_blend_bytes(blend_bytes: &[u8]) -> Vec<LinkedSourceNo
 fn reusable_native_blend_asset(
     job: &BlendAssetJob,
     needs_mesh_steps: bool,
+    needs_rig: bool,
     existing_asset_loader: Option<&(dyn Fn(&str) -> Option<Vec<u8>> + Sync)>,
 ) -> Result<Option<BuiltBlendAsset>, Error> {
     let Some(loader) = existing_asset_loader else {
@@ -2484,6 +2503,11 @@ fn reusable_native_blend_asset(
         return Ok(None);
     }
     let (mut linked_mesh_refs, source_nodes) = blend_link_data_from_bytes(&blend_bytes);
+    // An interior CGA asset written flat (before WOR-1540) has no node for a
+    // clip to move: write it again.
+    if needs_rig && linked_mesh_refs.iter().all(|r| r.ancestors.is_empty() && r.source_parent_name.is_none()) {
+        return Ok(None);
+    }
     if linked_mesh_refs.is_empty() {
         linked_mesh_refs.push(LinkedMeshRef {
             object_name: job.mesh_name.clone(),
@@ -2516,7 +2540,8 @@ fn build_native_blend_asset(
     let mesh_entry = mesh_data_map.get(&job.blend_key);
     let needs_mesh_steps =
         mesh_entry.is_some_and(|entry| mesh_steps::reads_mesh_steps(&entry.mesh, &entry.materials));
-    if let Some(existing) = reusable_native_blend_asset(job, needs_mesh_steps, existing_asset_loader)? {
+    let needs_rig = mesh_entry.is_some_and(|entry| entry.space == AssetSpace::InteriorRig);
+    if let Some(existing) = reusable_native_blend_asset(job, needs_mesh_steps, needs_rig, existing_asset_loader)? {
         return Ok(existing);
     }
 
@@ -2526,29 +2551,44 @@ fn build_native_blend_asset(
             job.blend_path
         )));
     };
-    let mut placement_mesh;
-    let placement_name;
-    let (mesh_name, mesh, nmc) = if mesh_entry.interior_placement_space {
-        placement_name =
-            interior_placement_object_name(&job.mesh_name, &mesh_entry.mesh, mesh_entry.nmc.as_ref());
-        placement_mesh = mesh_entry.mesh.clone();
-        convert_mesh_geometry_to_scene_axes(&mut placement_mesh);
-        (placement_name.as_str(), &placement_mesh, None)
-    } else {
-        (job.mesh_name.as_str(), &mesh_entry.mesh, mesh_entry.nmc.as_ref())
-    };
     let vgroups = mesh_vertex_groups.get(&job.blend_key).cloned();
-    let blend_bytes = mesh_to_blend(
-        mesh_name,
-        mesh,
-        &mesh_entry.materials,
-        nmc,
-        vgroups.as_ref(),
-        // Linked by scene.blend, which owns the armature (create_scene_blend);
-        // the shape keys animate here, with their mesh.
-        &[],
-        clips,
-    )?;
+    let interior_rig = (mesh_entry.space == AssetSpace::InteriorRig)
+        .then_some(mesh_entry.nmc.as_ref())
+        .flatten()
+        .filter(|nmc| !nmc.nodes.is_empty());
+    let blend_bytes = if let Some(nmc) = interior_rig {
+        mesh_to_blend_hierarchy(
+            &job.mesh_name,
+            &mesh_entry.mesh,
+            &mesh_entry.materials,
+            nmc,
+            vgroups.as_ref(),
+            scene_axes_rotation(),
+        )?
+    } else {
+        let mut placement_mesh;
+        let placement_name;
+        let (mesh_name, mesh, nmc) = if mesh_entry.space != AssetSpace::Entity {
+            placement_name =
+                interior_placement_object_name(&job.mesh_name, &mesh_entry.mesh, mesh_entry.nmc.as_ref());
+            placement_mesh = mesh_entry.mesh.clone();
+            convert_mesh_geometry_to_scene_axes(&mut placement_mesh);
+            (placement_name.as_str(), &placement_mesh, None)
+        } else {
+            (job.mesh_name.as_str(), &mesh_entry.mesh, mesh_entry.nmc.as_ref())
+        };
+        mesh_to_blend(
+            mesh_name,
+            mesh,
+            &mesh_entry.materials,
+            nmc,
+            vgroups.as_ref(),
+            // Linked by scene.blend, which owns the armature (create_scene_blend);
+            // the shape keys animate here, with their mesh.
+            &[],
+            clips,
+        )?
+    };
     // Extract link data from uncompressed bytes before compressing for storage
     let (mut linked_mesh_refs, source_nodes) = blend_link_data_from_bytes(&blend_bytes);
     if linked_mesh_refs.is_empty() {
@@ -2562,7 +2602,7 @@ fn build_native_blend_asset(
             object_scale: [1.0, 1.0, 1.0],
             ancestors: Vec::new(),
             has_decal_offset_modifier: has_decal_offset_vertices(vgroups.as_ref()),
-            has_custom_normals: !mesh_modifiers::writes_normal_modifiers(mesh),
+            has_custom_normals: !mesh_modifiers::writes_normal_modifiers(&mesh_entry.mesh),
         });
     }
     // Compress for storage (matching Blender 5.x standard zstd format)
@@ -2667,6 +2707,16 @@ fn nmc_export_object_names(mesh_name: &str, nmc: &NodeMeshCombo) -> Vec<String> 
         .collect()
 }
 
+/// `rotation` applied after a (loc, quat [w, x, y, z], scale) transform.
+fn rotate_transform(
+    rotation: glam::Quat,
+    (loc, quat, scale): ([f32; 3], [f32; 4], [f32; 3]),
+) -> ([f32; 3], [f32; 4], [f32; 3]) {
+    let loc = rotation * glam::Vec3::from(loc);
+    let quat = rotation * glam::Quat::from_xyzw(quat[1], quat[2], quat[3], quat[0]);
+    ([loc.x, loc.y, loc.z], [quat.w, quat.x, quat.y, quat.z], scale)
+}
+
 fn matrix_to_transform(matrix: [f32; 16]) -> ([f32; 3], [f32; 4], [f32; 3]) {
     let mat = glam::Mat4::from_cols_array(&matrix);
     let (scale, rotation, translation) = mat.to_scale_rotation_translation();
@@ -2706,11 +2756,19 @@ fn scene_axis_convert_vec3(value: [f32; 3]) -> [f32; 3] {
     [value[0], -value[2], value[1]]
 }
 
+/// (x, y, z) -> (x, -z, y), as scene_axis_convert_vec3: an interior placement
+/// is in scene axes, its source asset is not.
+fn scene_axes_mat3() -> glam::Mat3 {
+    glam::Mat3::from_cols(glam::Vec3::X, glam::Vec3::Z, -glam::Vec3::Y)
+}
+
+fn scene_axes_rotation() -> glam::Quat {
+    glam::Quat::from_mat3(&scene_axes_mat3())
+}
+
 fn convert_mesh_geometry_to_scene_axes(mesh: &mut Mesh) {
-    // (x, y, z) -> (x, -z, y), as scene_axis_convert_vec3; Mesh::transform
-    // moves every spatial stream (incl. morph deltas).
-    let axes = glam::Mat3::from_cols(glam::Vec3::X, glam::Vec3::Z, -glam::Vec3::Y);
-    mesh.transform(glam::Affine3A::from_mat3(axes));
+    // Mesh::transform moves every spatial stream (incl. morph deltas).
+    mesh.transform(glam::Affine3A::from_mat3(scene_axes_mat3()));
 
     let mut min = [f32::INFINITY; 3];
     let mut max = [f32::NEG_INFINITY; 3];
@@ -3141,6 +3199,8 @@ fn mesh_to_blend_hierarchy(
     materials: &Option<crate::mtl::MtlFile>,
     nmc: &NodeMeshCombo,
     vertex_groups: Option<&Vec<VertexGroup>>,
+    // Turns the whole hierarchy at its wrapper: the scene axes of an interior rig.
+    root_rotation: glam::Quat,
 ) -> Result<Vec<u8>, Error> {
     let (material_names, full_submesh_slots) = blend_material_slots(name, mesh, materials);
     let mut submesh_slot_by_material_id = HashMap::new();
@@ -3324,6 +3384,7 @@ fn mesh_to_blend_hierarchy(
             }
         })
         .unwrap_or(([0.0, 0.0, 0.0], BLENDER_BAKED_ROOT_QUAT, BLENDER_BAKED_ROOT_SCALE));
+    let wrapper_transform = rotate_transform(root_rotation, wrapper_transform);
     let wrapper_data = build_empty_object(
         &wrapper_name,
         wrapper_transform.0,
@@ -4683,6 +4744,8 @@ mod tests_custom_normals;
 mod tests_mesh_steps;
 #[cfg(test)]
 mod tests_rig;
+#[cfg(test)]
+mod tests_interior_rig;
 
 #[cfg(test)]
 mod tests_5a_scene_blend;

@@ -538,7 +538,7 @@ fn interior_placement_assets_flatten_source_hierarchy() {
             mesh,
             materials: None,
             nmc: Some(nmc),
-            interior_placement_space: true,
+            space: AssetSpace::InteriorFlat,
         },
     );
     let job = BlendAssetJob {
@@ -602,7 +602,7 @@ fn existing_native_blend_asset_is_reused_when_present() {
             mesh,
             materials: None,
             nmc: None,
-            interior_placement_space: false,
+            space: AssetSpace::Entity,
         },
     );
 

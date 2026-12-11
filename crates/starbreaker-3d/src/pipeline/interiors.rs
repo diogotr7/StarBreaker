@@ -3,7 +3,8 @@
 //! Discovers interior CGF geometry from DataCore (`load_interiors`), builds
 //! interior containers from socpak payloads (`build_interiors_from_payloads`),
 //! preloads unique CGF meshes in parallel (`preload_interior_meshes`) and their
-//! associated texture sets (`preload_interior_textures`). Also contains
+//! associated texture sets (`preload_interior_textures`); `interior_keeps_rig`
+//! says which interior assets keep their NMC rig (a decomposed CGA). Also contains
 //! `tint_palette_hash` (hash for texture cache keys) and
 //! `expand_loadout_into_placements` (loadout→interior placement expansion).
 //! Placements carry their container entity identity and links, and containers
@@ -1405,6 +1406,14 @@ pub(crate) fn export_cgf_from_path(
     export_entity_from_paths_cached(p4k, geometry_path, mtl_path, opts, png_cache, use_model_bbox)
 }
 
+/// CGA is the authored animated-geometry category: its NMC nodes are the parts
+/// its clips move (an `SCItemDoor` leaf is the node a `door_open` clip turns).
+/// A decomposed export keeps that rig for an interior placement, in GLB and in
+/// native Blend, so a clip finds its nodes by name; a CGF is flattened.
+pub(crate) fn interior_keeps_rig(opts: &ExportOptions, cgf_path: &str) -> bool {
+    opts.kind == ExportKind::Decomposed && cgf_path.to_ascii_lowercase().ends_with(".cga")
+}
+
 pub(crate) fn load_interior_mesh_asset(
     p4k: &MappedP4k,
     entry: &InteriorCgfEntry,
@@ -1420,12 +1429,9 @@ pub(crate) fn load_interior_mesh_asset(
         false,
     ) {
         Ok((mesh, mtl, _tex, nmc, _palette, _, _, _bones, _skeleton_source_path)) => {
-            // CGA is the authored animated-geometry category. Decomposed GLB writes
-            // its NMC rig, so baking it here would apply those transforms twice.
-            let preserve_rig = opts.kind == ExportKind::Decomposed
-                && opts.format == ExportFormat::Glb
-                && entry.cgf_path.to_ascii_lowercase().ends_with(".cga");
-            let needs_bake = !preserve_rig && mesh
+            // A decomposed asset writes the NMC rig of a CGA, so baking it here
+            // would apply those transforms twice.
+            let needs_bake = !interior_keeps_rig(opts, &entry.cgf_path) && mesh
                 .scaling_min
                 .iter()
                 .zip(&mesh.model_min)
