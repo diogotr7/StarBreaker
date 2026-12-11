@@ -7,7 +7,8 @@
 //! - [`ItemCatalogue::load`]: the carry types ([`super::carry::carry_types`]
 //!   over the ports of the armour pieces: no type list in the code), then every
 //!   main `EntityClassDefinition` whose `AttachDef` type and sub-type is one of
-//!   them, with a display name and a geometry.
+//!   them, with a display name and a geometry, and the hands it has a grip for
+//!   ([`super::grip::grip_hands`]: a hand menu offers it only there).
 //! - [`ensure_item_catalogue`]: the file of an export root, made when it is
 //!   missing or of another game build or version.
 
@@ -26,7 +27,7 @@ use super::wear::first_text;
 /// File name of the item catalogue in the export root.
 pub const ITEM_CATALOGUE_FILE: &str = "character_items.json";
 /// Version of the item catalogue form.
-pub const ITEM_CATALOGUE_VERSION: u32 = 2;
+pub const ITEM_CATALOGUE_VERSION: u32 = 3;
 
 /// One item.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -42,6 +43,9 @@ pub struct ItemEntry {
     pub size: i64,
     /// `AttachDef.Tags` (a port's `RequiredPortTags` test them).
     pub tags: Vec<String>,
+    /// The hands (`EHandMode`) the item has a grip for: the hand ports that
+    /// can hold it.
+    pub grips: Vec<String>,
 }
 
 /// The item catalogue of one game build.
@@ -112,6 +116,7 @@ fn entry(db: &Database, record: &Record, localization: &HashMap<String, String>,
         tags: first_text(db, record, "Components[SAttachableComponentParams].AttachDef.Tags")
             .map(|t| t.split_whitespace().map(str::to_owned).collect())
             .unwrap_or_default(),
+        grips: super::grip::grip_hands(db, record),
     })
 }
 

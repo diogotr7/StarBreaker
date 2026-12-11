@@ -15,6 +15,8 @@
 //!
 //! - [`Hand`] / [`Hand::of_bone`]: the hand of a hand port's bone.
 //! - [`Grip`] / [`grip`]: an item's first grip for a hand.
+//! - [`grip_hands`]: the hands an item has a grip for (the hand menus of the
+//!   item catalogue offer an item only to those hands, WOR-1658).
 
 use glam::{Mat4, Vec3};
 use starbreaker_datacore::Database;
@@ -104,6 +106,17 @@ pub fn grip(db: &Database, record: &Record, hand: Hand) -> Result<Option<Grip>, 
                 carry_style: field(g, "carryStyleID").and_then(text).unwrap_or_default(),
             })
         }))
+}
+
+/// The hands (`EHandMode` values, right first) that `record` has a [`grip`]
+/// for: the hand ports that can hold it. A grip that cannot be read counts
+/// as none, as a hand then refuses the item ([`super::carry_build`]).
+pub fn grip_hands(db: &Database, record: &Record) -> Vec<String> {
+    [Hand::Right, Hand::Left]
+        .into_iter()
+        .filter(|h| matches!(grip(db, record, *h), Ok(Some(_))))
+        .map(|h| h.mode().to_owned())
+        .collect()
 }
 
 fn num(v: Option<&Value>, name: &str) -> f32 {

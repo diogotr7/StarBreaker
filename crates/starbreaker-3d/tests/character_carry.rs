@@ -75,6 +75,9 @@ fn the_carry_ports_of_three_outfits_follow_the_records() {
     // The hands are on the body, flagged.
     assert!(a.iter().filter(|r| r.hand).all(|r| r.owner.is_empty()));
     assert_eq!(a.iter().filter(|r| r.hand).count(), 2, "both hands");
+    let mut hands: Vec<&str> = a.iter().filter(|r| r.hand).map(|r| r.hand_mode.as_str()).collect();
+    hands.sort();
+    assert_eq!(hands, ["LeftHand", "RightHand"], "each hand row names its hand");
     assert!(a.iter().all(|r| r.reason.is_empty()), "every port bone is in the outfit");
 
     // (b) A medium core, arms and legs: the core's and the legs' ports win
@@ -231,6 +234,11 @@ fn the_item_catalogue_has_the_carry_types_of_the_armour() {
     let rifle = items.items.iter().find(|i| i.class == RIFLE).expect("the rifle");
     assert_eq!((rifle.item_type.as_str(), rifle.sub_type.as_str()), ("WeaponPersonal", "Medium"));
     assert!(rifle.size >= 2 && !rifle.display_name.is_empty(), "{rifle:?}");
+    // The hand menus offer an item only to a hand it has a grip for (WOR-1658).
+    assert_eq!(rifle.grips, ["RightHand", "LeftHand"], "{rifle:?}");
+    let with = |hand: &str| items.items.iter().filter(|i| i.grips.iter().any(|g| g == hand)).count();
+    eprintln!("hand choices before the grip rule {}, right hand {}, left hand {}", items.items.len(), with("RightHand"), with("LeftHand"));
+    assert!(with("LeftHand") < with("RightHand") && with("RightHand") < items.items.len());
 }
 
 /// The hands hold an item by its grip for that hand (step W1b, C0 spike

@@ -16,9 +16,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from starbreaker_addon.character import gear  # noqa: E402
 
 
-def _item(cls, name, ty, sub, size, tags=()):
+BOTH = ("RightHand", "LeftHand")
+
+
+def _item(cls, name, ty, sub, size, tags=(), grips=BOTH):
     return {"class": cls, "record": "0", "display_name": name, "type": ty, "sub_type": sub, "size": size,
-            "tags": list(tags)}
+            "tags": list(tags), "grips": list(grips)}
 
 
 CATALOGUE = gear.ItemCatalogue.parse(json.dumps({
@@ -26,7 +29,8 @@ CATALOGUE = gear.ItemCatalogue.parse(json.dumps({
     "items": [
         _item("syn_rifle", "Zed Rifle", "WeaponPersonal", "Medium", 2, ["stocked"]),
         _item("syn_cannon", "Big Cannon", "WeaponPersonal", "Large", 6, ["stocked"]),
-        _item("syn_pistol", "Alpha Pistol", "WeaponPersonal", "Small", 1),
+        _item("syn_pistol", "Alpha Pistol", "WeaponPersonal", "Small", 1, grips=["RightHand"]),
+        _item("syn_lamp", "Gamma Lamp", "WeaponPersonal", "Small", 1, grips=[]),
         _item("syn_smg", "Beta SMG", "WeaponPersonal", "Medium", 2, ["stocked"]),
         _item("syn_rifle_mag", "Zed Magazine", "WeaponAttachment", "Magazine", 1, ["syn_rifle"]),
         _item("syn_smg_mag", "Beta Magazine", "WeaponAttachment", "Magazine", 1, ["syn_smg"]),
@@ -38,9 +42,9 @@ PACK = CORE + ["backpack"]
 
 
 def _port(path, label, owner="", owner_name="", bone="b", types=(), size=(1, 4), tags=(), item=None, reason="",
-          owner_rigid=False, hand=False):
+          owner_rigid=False, hand=False, hand_mode=""):
     return {"port": path[-1], "port_path": path, "label": label, "owner": owner, "owner_name": owner_name,
-            "bone": bone, "owner_rigid": owner_rigid, "hand": hand,
+            "bone": bone, "owner_rigid": owner_rigid, "hand": hand, "hand_mode": hand_mode,
             "types": [{"type": t, "sub_types": list(s)} for t, s in types],
             "min_size": size[0], "max_size": size[1], "required_tags": list(tags), "item": item, "reason": reason,
             "pendulum": None}
@@ -54,8 +58,17 @@ class FitTests(unittest.TestCase):
     def test_type_sub_type_size_and_tags(self) -> None:
         back = _port(PACK + ["back_left"], "Back", types=BACK, size=(2, 4), tags=["$stocked"])
         self.assertEqual([i.key for i in CATALOGUE.choices(back)], ["syn_smg", "syn_rifle"])  # by name; cannon too big
-        any_sub = _port(CORE + ["hand"], "Hand", types=[("WeaponPersonal", [])], size=(1, 5))
-        self.assertEqual([i.key for i in CATALOGUE.choices(any_sub)], ["syn_pistol", "syn_smg", "syn_rifle"])
+        any_sub = _port(CORE + ["sling"], "Sling", types=[("WeaponPersonal", [])], size=(1, 5))
+        self.assertEqual([i.key for i in CATALOGUE.choices(any_sub)],
+                         ["syn_pistol", "syn_smg", "syn_lamp", "syn_rifle"])  # no grip needed off the hand
+
+    def test_a_hand_takes_an_item_with_a_grip_for_that_hand(self) -> None:
+        # The exporter refuses a held item with no grip for the port's hand (WOR-1658).
+        def hand(mode):
+            port = _port(CORE + [mode], mode, types=[("WeaponPersonal", [])], size=(1, 5), hand=True, hand_mode=mode)
+            return gear.port_block({"ports": [port]})["ports"][0]
+        self.assertEqual([i.key for i in CATALOGUE.choices(hand("RightHand"))], ["syn_pistol", "syn_smg", "syn_rifle"])
+        self.assertEqual([i.key for i in CATALOGUE.choices(hand("LeftHand"))], ["syn_smg", "syn_rifle"])
 
 
 class PortBlockTests(unittest.TestCase):

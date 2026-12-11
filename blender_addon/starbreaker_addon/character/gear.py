@@ -5,12 +5,15 @@ of the `character build` result (`ports[]`, `docs/decomposed-export-contract.md`
 "Character build"), and the menus read the export root's `character_items.json`.
 
 - `ItemCatalogue.parse` / `load_items`: the item catalogue (class, display
-  name, type, sub-type, size, tags of each item that a carry port accepts).
+  name, type, sub-type, size, tags and grip hands of each item that a carry
+  port accepts).
 - `fits(item, port)`: the exporter's fit rule (`CarryPort::accepts`): a type
   with a sub-type the port lists (an empty list takes any), a size in
-  `min_size`..`max_size`, each required tag (`$tag` matches `tag`). A hand port
-  lists almost every type; the catalogue has only the types of the carry ports,
-  so the hand row offers the items that also fit a carry port (plan 3.2).
+  `min_size`..`max_size`, each required tag (`$tag` matches `tag`), and on a
+  hand port a grip for the port's hand (`hand_mode` in the item's `grips`). A
+  hand port lists almost every type; the catalogue has only the types of the
+  carry ports, so the hand row offers the items that also fit a carry port
+  (plan 3.2) and that the hand can hold (WOR-1658).
 - `port_block`: the `ports` rows of `outfit.Outfit` for a result: key (the port
   path joined with "/"), label, the piece that owns the port, the item on it,
   the reason when it cannot be used, and the anchor bone (the port bone; on a
@@ -35,7 +38,7 @@ from typing import Any
 
 ITEMS_FILE = "character_items.json"
 ITEMS_SCHEMA = "starbreaker.character_items"
-ITEMS_VERSION = 2
+ITEMS_VERSION = 3
 SEP = "/"
 
 
@@ -47,6 +50,7 @@ class Item:
     sub_type: str
     size: int
     tags: tuple[str, ...]
+    grips: tuple[str, ...]  # the hands (`EHandMode`) the item has a grip for
 
 
 class ItemCatalogue:
@@ -64,7 +68,8 @@ class ItemCatalogue:
             )
         return cls([
             Item(str(i["class"]), str(i["display_name"]), str(i["type"]), str(i.get("sub_type") or ""),
-                 int(i["size"]), tuple(str(t) for t in i.get("tags") or ()))
+                 int(i["size"]), tuple(str(t) for t in i.get("tags") or ()),
+                 tuple(str(g) for g in i.get("grips") or ()))
             for i in value["items"]
         ])
 
@@ -106,6 +111,8 @@ def fits(item: Item, port: dict[str, Any]) -> bool:
     )
     if not typed or not int(port.get("min_size", 0)) <= item.size <= int(port.get("max_size", 0)):
         return False
+    if port.get("hand") and str(port.get("hand_mode") or "") not in item.grips:
+        return False
     tags = {t.lower() for t in item.tags}
     return all(str(tag).lstrip("$").lower() in tags for tag in port.get("required_tags") or [])
 
@@ -138,6 +145,7 @@ def port_block(result: dict[str, Any], previous: list[dict[str, Any]] | None = N
             "anchor": anchor,
             "owner": str(port.get("owner_name") or ""),
             "hand": bool(port.get("hand")),
+            "hand_mode": str(port.get("hand_mode") or ""),
             "types": port.get("types") or [],
             "min_size": port.get("min_size", 0),
             "max_size": port.get("max_size", 0),

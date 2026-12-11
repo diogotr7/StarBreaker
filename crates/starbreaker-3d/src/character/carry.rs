@@ -101,6 +101,9 @@ pub struct CarryPort {
     pub owner_rigid: bool,
     /// A hand (`usegripdata`).
     pub hand: bool,
+    /// The hand of a hand port (`EHandMode`: `RightHand` / `LeftHand`, from
+    /// its bone's side; [`super::carry_build`] fills it); empty otherwise.
+    pub hand_mode: String,
     pub types: Vec<PortTypeOut>,
     pub min_size: i64,
     pub max_size: i64,
@@ -278,6 +281,7 @@ pub fn carry_ports(
                 bone: port.bone.clone(),
                 owner_rigid: node.rigid,
                 hand: port.has_flag(HAND_FLAG),
+                hand_mode: String::new(),
                 types: port.types.iter().map(|t| PortTypeOut { item_type: t.name.clone(), sub_types: t.sub_types.clone() }).collect(),
                 min_size: port.min_size,
                 max_size: port.max_size,

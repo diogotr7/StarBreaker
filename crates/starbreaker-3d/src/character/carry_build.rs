@@ -7,7 +7,8 @@
 //!   requests, each request checked against its row (the row's reason, a free
 //!   port, the item's type, size and tags, a geometry; on a hand port a grip
 //!   for that hand with its helper in the mesh) and added to the
-//!   loadout tree under the port's owner, and the port list after. The export
+//!   loadout tree under the port's owner, and the port list after, each
+//!   usable hand row with its hand (`hand_mode`, from its bone). The export
 //!   then places each carried item as a rigid item ([`super::rigid`],
 //!   [`super::outfit`]): the one rule for an item on a bone.
 //! - [`Carried::held_by`]: an attached item that the export did not hold is
@@ -151,6 +152,9 @@ pub fn place_carried(
     }
     let tree = dressed_tree(cx, &index, entries, &carried_paths, &mut bones)?;
     out.ports = carry_ports(&tree, cx.is_slot, label);
+    for row in out.ports.iter_mut().filter(|r| r.hand && r.reason.is_empty()) {
+        row.hand_mode = super::outfit::held_hand(cx.p4k, cx.db, gender, &row.bone)?.mode().to_owned();
+    }
     Ok(out)
 }
 
