@@ -28,7 +28,7 @@ class FixtureExportTests(unittest.TestCase):
                 run.assert_called_once()
                 command = run.call_args.args[0]
                 self.assertEqual(command[1:4], ["entity", "export", "ARGO_MOLE"])
-                self.assertEqual(command[4], "synthetic-workspace/ships")
+                self.assertEqual(command[4], str(Path("synthetic-workspace") / "ships"))
 
 
 if __name__ == "__main__":

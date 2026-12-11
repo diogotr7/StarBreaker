@@ -45,6 +45,12 @@ def _ensure_argo_mole_exported() -> None:
 
 
 _ensure_argo_mole_exported()
+
+_requires_component_master = unittest.skipUnless(
+    COMPONENT_MASTER.is_file(),
+    "component_master_01 fixture not present; skipping fixture-dependent template test",
+)
+
 VULTURE_BASE = REPO_ROOT / "ships/Data/Objects/Spaceships/Ships/DRAK/Vulture/DRAK_Vulture_TEX0.materials.json"
 VULTURE_ALT_A = REPO_ROOT / "ships/Data/Objects/Spaceships/Ships/DRAK/Vulture/drak_vulture_alt_a_TEX0.materials.json"
 VULTURE_PIRATE_SKULL = REPO_ROOT / "ships/Data/Objects/Spaceships/Ships/DRAK/Vulture/DRAK_Vulture_Pirate_Skull_TEX0.materials.json"
@@ -218,6 +224,7 @@ class TemplateTests(unittest.TestCase):
         self.assertEqual(livery_decal.activation_reason, "missing_base_color_texture")
         self.assertEqual(template_plan_for_submaterial(livery_decal).template_key, "nodraw")
 
+    @_requires_component_master
     def test_representative_textures_pick_exportable_maps(self) -> None:
         component = MaterialSidecar.from_file(COMPONENT_MASTER)
         hard_surface = next(submaterial for submaterial in component.submaterials if submaterial.shader_family == "HardSurface")
@@ -243,6 +250,7 @@ class TemplateTests(unittest.TestCase):
         textures = representative_textures(decal)
         self.assertEqual(textures["opacity"], "Data/Textures/test/decal_diff.png")
 
+    @_requires_component_master
     def test_smoothness_texture_reference_falls_back_to_layer_texture_slots(self) -> None:
         component = MaterialSidecar.from_file(COMPONENT_MASTER)
         layered_hard_surface = next(

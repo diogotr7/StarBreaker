@@ -358,6 +358,7 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual(texture.alpha_semantic, "smoothness")
         self.assertEqual(texture.alpha_channel, "a")
 
+    @_requires_argo_fixture
     def test_layer_manifest_preserves_texture_slots(self) -> None:
         component = MaterialSidecar.from_file(COMPONENT_MASTER)
         layered = next(

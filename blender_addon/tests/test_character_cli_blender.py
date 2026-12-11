@@ -1,19 +1,18 @@
 """The character build operators in headless Blender, with a fake `starbreaker` program.
 
-Runs `character_cli_blender_probe.py` when `BLENDER_BIN` names Blender (else
-skipped). A snap Blender has its own `/tmp`: set `TMPDIR` to a folder under
-your home, or Blender cannot see the fake program.
+Runs `character_cli_blender_probe.py` when `BLENDER_BIN` names Blender and
+`rustc` is on `PATH` (else skipped): the test compiles the fake program
+(`fake_starbreaker.rs`). A snap Blender has its own `/tmp`: set `TMPDIR` to a
+folder under your home, or Blender cannot see the fake program.
 """
 
 from __future__ import annotations
 
 import json
 import os
-import stat
+import shutil
 import subprocess
-import sys
 import tempfile
-import textwrap
 import unittest
 from pathlib import Path
 
@@ -21,30 +20,26 @@ ADDON_ROOT = Path(__file__).resolve().parents[1]
 PROBE = Path(__file__).with_name("character_cli_blender_probe.py")
 BLENDER = Path(os.environ.get("BLENDER_BIN", r"C:\Program Files\Blender Foundation\Blender 5.1\blender.exe"))
 
-# Fake `character build`: "--package=Slow" waits for Cancel; any other name
-# answers with a result that echoes the arguments.
-FAKE = textwrap.dedent(
-    """
-    import json, sys, time
-    if "--package=Slow" in sys.argv:
-        print("loading Data.p4k", file=sys.stderr, flush=True)
-        time.sleep(60)
-    print("export done", file=sys.stderr)
-    print(json.dumps({"schema": "starbreaker.character_build", "version": 1, "ok": True,
-                      "package": "Me", "scene": "Packages/Me_LOD0_TEX0/scene.json",
-                      "created": True, "files": {"written": sys.argv[1:], "kept": []},
-                      "errors": []}))
-    """
-)
+# Fake `character build` (`fake_starbreaker.rs`): a native program on every
+# platform, as the real `starbreaker` is. "--package=Slow" waits for Cancel; any
+# other name answers with a result that echoes the arguments.
+FAKE_SOURCE = Path(__file__).with_name("fake_starbreaker.rs")
+RUSTC = shutil.which("rustc")
+
+
+def build_fake(folder: Path) -> Path:
+    """Compile the fake program into `folder`; return its path."""
+    program = folder / ("starbreaker.exe" if os.name == "nt" else "starbreaker")
+    subprocess.run([RUSTC, str(FAKE_SOURCE), "-o", str(program)], check=True, timeout=300)
+    return program
 
 
 @unittest.skipUnless(BLENDER.is_file(), "Blender is not installed")
+@unittest.skipUnless(RUSTC, "rustc is not on PATH: it builds the fake starbreaker program")
 class CharacterCliBlenderTests(unittest.TestCase):
     def test_operators_start_poll_cancel_and_report(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            fake = Path(tmp) / "starbreaker"
-            fake.write_text(f"#!{sys.executable}\n{FAKE}")
-            fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
+            fake = build_fake(Path(tmp))
             done = subprocess.run(
                 [str(BLENDER), "-b", "--factory-startup", "--python-exit-code", "1",
                  "--python", str(PROBE), "--", str(fake), tmp],

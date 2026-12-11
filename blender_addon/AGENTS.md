@@ -278,7 +278,10 @@ Blender — do not try to make them pass headless. Three tests
 `test_representative_textures_pick_exportable_maps`,
 `test_smoothness_texture_reference_falls_back_to_layer_texture_slots`)
 read `component_master_01_TEX0.materials.json` from a decomposed export at
-`../../ships/Data` and error when that export is absent.
+`../../ships/Data` and skip when that export is absent.
+CI (`.github/workflows/ci.yml`, job `addon`) runs this suite on Ubuntu and Windows,
+and on Windows also `test_character_cli_blender.py` in a downloaded Blender. That test
+compiles its fake `starbreaker` from `tests/fake_starbreaker.rs` with `rustc`.
 
 **TDD rule:** When a bug is found, write a failing test that reproduces
 it *before* changing any code. Verify the test fails. Then fix the code.

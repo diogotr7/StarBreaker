@@ -19,6 +19,7 @@ on:
       - "cli/**"
       - "mcp/**"
       - "app/**"
+      - "blender_addon/**"
       - ".github/workflows/ci.yml"
       - "scripts/check_ui_hardcoding.sh"
       - "scripts/lib/**"
@@ -34,6 +35,7 @@ on:
       - "cli/**"
       - "mcp/**"
       - "app/**"
+      - "blender_addon/**"
       - ".github/workflows/ci.yml"
       - "scripts/check_ui_hardcoding.sh"
       - "scripts/lib/**"
@@ -95,3 +97,69 @@ jobs:
 
       - name: Test workspace
         run: cargo test --workspace --locked
+
+  addon:
+    # The Blender add-on tests: the bpy-stub suite on each platform, and on
+    # Windows the headless-Blender test of the link to the `starbreaker`
+    # program (`tests/test_character_cli_blender.py`: no console window,
+    # Cancel ends the process). A job of its own, so a red Rust test does not
+    # hide the add-on result. Same platforms per event as `test`.
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: ${{ fromJSON(
+          (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && '["windows-latest"]')
+          || (github.event_name == 'push' && github.ref != 'refs/heads/main' && '["ubuntu-22.04"]')
+          || '["windows-latest", "ubuntu-22.04"]') }}
+
+    runs-on: ${{ matrix.platform }}
+    env:
+      # The test fixtures are UTF-8; Windows Python reads files as cp1252.
+      PYTHONUTF8: 1
+      BLENDER_VERSION: 5.3.1
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Add-on stub suite
+        working-directory: blender_addon
+        run: python -m unittest discover -s tests -q
+
+      # The test compiles its fake `starbreaker.exe` with rustc.
+      - name: Install Rust stable (Windows)
+        if: matrix.platform == 'windows-latest'
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Blender cache (Windows)
+        if: matrix.platform == 'windows-latest'
+        id: blender-cache
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/blender
+          key: blender-${{ env.BLENDER_VERSION }}-windows-x64
+
+      - name: Download Blender (Windows)
+        if: matrix.platform == 'windows-latest' && steps.blender-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          minor="${BLENDER_VERSION%.*}"
+          zip="$RUNNER_TEMP/blender.zip"
+          curl -fsSL -o "$zip" "https://download.blender.org/release/Blender${minor}/blender-${BLENDER_VERSION}-windows-x64.zip"
+          7z x -y -bd "$zip" -o"$RUNNER_TEMP/blender" > /dev/null
+          rm "$zip"
+
+      - name: Character builder link in headless Blender (Windows)
+        if: matrix.platform == 'windows-latest'
+        working-directory: blender_addon
+        shell: bash
+        run: |
+          set -euo pipefail
+          export BLENDER_BIN="$RUNNER_TEMP/blender/blender-${BLENDER_VERSION}-windows-x64/blender.exe"
+          # The test skips without Blender or rustc; here a skip is a failure.
+          test -f "$BLENDER_BIN"
+          rustc --version
+          python -m unittest tests.test_character_cli tests.test_character_cli_blender -v

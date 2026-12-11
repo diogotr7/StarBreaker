@@ -10,6 +10,9 @@ import unittest
 
 
 ADDON_ROOT = Path(__file__).resolve().parent.parent / "starbreaker_addon"
+# An absolute folder that is never read: `/tmp` on POSIX, `<drive>:\tmp` on
+# Windows (where `/tmp` has no drive and so is not absolute).
+FAKE_ROOT = Path(Path.cwd().anchor) / "tmp"
 
 
 class FakeObject(dict):
@@ -345,8 +348,8 @@ class PackageOpsTests(unittest.TestCase):
         self.package_ops._suspend_heavy_viewports = type(self)._original_suspend_heavy_viewports
 
     def test_remove_existing_package_instances_replaces_matching_scene_path(self) -> None:
-        scene_path = Path("/tmp/vulture/scene.json")
-        other_scene_path = Path("/tmp/aurora/scene.json")
+        scene_path = (FAKE_ROOT / "vulture/scene.json")
+        other_scene_path = (FAKE_ROOT / "aurora/scene.json")
         package_root = FakeObject(
             "StarBreaker DRAK Vulture",
             starbreaker_package_root=True,
@@ -385,13 +388,13 @@ class PackageOpsTests(unittest.TestCase):
         importer_stub.events = []
 
         context = types.SimpleNamespace(scene=types.SimpleNamespace(render=types.SimpleNamespace(engine="BLENDER_EEVEE")))
-        root = self.package_ops.import_package(context, "/tmp/vulture/scene.json", prefer_cycles=False, palette_id="palette/test")
+        root = self.package_ops.import_package(context, str(FAKE_ROOT / "vulture/scene.json"), prefer_cycles=False, palette_id="palette/test")
 
         self.assertEqual(root, "imported-root")
-        self.assertEqual(events, [("cleanup", str(Path("/tmp/vulture/scene.json")))])
+        self.assertEqual(events, [("cleanup", str((FAKE_ROOT / "vulture/scene.json")))])
         self.assertEqual(
             importer_stub.events,
-            [("import", str(Path("/tmp/vulture/scene.json")), False, "palette/test")],
+            [("import", str((FAKE_ROOT / "vulture/scene.json")), False, "palette/test")],
         )
 
     def test_import_package_removes_unmodified_blender_startup_cube(self) -> None:
@@ -411,7 +414,7 @@ class PackageOpsTests(unittest.TestCase):
         importer_stub.events = []
 
         context = types.SimpleNamespace(scene=types.SimpleNamespace(render=types.SimpleNamespace(engine="BLENDER_EEVEE")))
-        self.package_ops.import_package(context, "/tmp/vulture/scene.json", prefer_cycles=False)
+        self.package_ops.import_package(context, str(FAKE_ROOT / "vulture/scene.json"), prefer_cycles=False)
 
         self.assertEqual(self.bpy.data.objects.removed, [("Cube", True)])
         self.assertNotIn(cube, self.bpy.data.objects)
@@ -443,7 +446,7 @@ class PackageOpsTests(unittest.TestCase):
         package_root = FakeObject(
             "StarBreaker RSI Aurora",
             starbreaker_package_root=True,
-            starbreaker_scene_path="/tmp/aurora/scene.json",
+            starbreaker_scene_path=str(FAKE_ROOT / "aurora/scene.json"),
         )
         mesh = FakeObject("hull", starbreaker_material_sidecar="hull.materials.json")
         mesh.type = "MESH"
@@ -486,7 +489,7 @@ class PackageOpsTests(unittest.TestCase):
         package_root = FakeObject(
             "StarBreaker RSI Aurora",
             starbreaker_package_root=True,
-            starbreaker_scene_path="/tmp/aurora/scene.json",
+            starbreaker_scene_path=str(FAKE_ROOT / "aurora/scene.json"),
         )
         mesh_a = FakeObject("hull", starbreaker_material_sidecar="hull.materials.json")
         mesh_b = FakeObject("wing", starbreaker_material_sidecar="wing.materials.json")
@@ -610,7 +613,7 @@ class PackageOpsTests(unittest.TestCase):
         package_root = FakeObject(
             "StarBreaker RSI Aurora",
             starbreaker_package_root=True,
-            starbreaker_scene_path="/tmp/aurora/scene.json",
+            starbreaker_scene_path=str(FAKE_ROOT / "aurora/scene.json"),
         )
         mesh = FakeObject("hull", starbreaker_material_sidecar="hull.materials.json")
         mesh.type = "MESH"
@@ -687,7 +690,7 @@ class PackageOpsTests(unittest.TestCase):
         package_root = FakeObject(
             "StarBreaker RSI Aurora",
             starbreaker_package_root=True,
-            starbreaker_scene_path="/tmp/aurora/scene.json",
+            starbreaker_scene_path=str(FAKE_ROOT / "aurora/scene.json"),
         )
 
         original_suspend = self.package_ops._suspend_heavy_viewports
@@ -723,7 +726,7 @@ class PackageOpsTests(unittest.TestCase):
         package_root = FakeObject(
             "StarBreaker RSI Aurora",
             starbreaker_package_root=True,
-            starbreaker_scene_path="/tmp/aurora/scene.json",
+            starbreaker_scene_path=str(FAKE_ROOT / "aurora/scene.json"),
             starbreaker_palette_id="palette/root",
         )
         mesh = FakeObject(
@@ -768,7 +771,7 @@ class PackageOpsTests(unittest.TestCase):
         package_root = FakeObject(
             "StarBreaker RSI Aurora",
             starbreaker_package_root=True,
-            starbreaker_scene_path="/tmp/aurora/scene.json",
+            starbreaker_scene_path=str(FAKE_ROOT / "aurora/scene.json"),
         )
         mesh = FakeObject(
             "interior_panel",
@@ -812,7 +815,7 @@ class PackageOpsTests(unittest.TestCase):
         package_root = FakeObject(
             "StarBreaker RSI Aurora",
             starbreaker_package_root=True,
-            starbreaker_scene_path="/tmp/aurora/scene.json",
+            starbreaker_scene_path=str(FAKE_ROOT / "aurora/scene.json"),
         )
 
         importer_stub = sys.modules["sb_pkg_test_runtime.importer"]
@@ -849,7 +852,7 @@ class PackageOpsTests(unittest.TestCase):
         package_root = FakeObject(
             "StarBreaker RSI Aurora",
             starbreaker_package_root=True,
-            starbreaker_scene_path="/tmp/aurora/scene.json",
+            starbreaker_scene_path=str(FAKE_ROOT / "aurora/scene.json"),
         )
         mesh = FakeObject(
             "interior_panel",
@@ -871,7 +874,7 @@ class PackageOpsTests(unittest.TestCase):
             }
         )
         fake_package = types.SimpleNamespace(
-            scene_path=Path("/tmp/aurora/scene.json"),
+            scene_path=(FAKE_ROOT / "aurora/scene.json"),
             package_name="Test Package",
             load_material_sidecar=lambda _path: sidecar,
         )
@@ -906,7 +909,7 @@ class PackageOpsTests(unittest.TestCase):
         package_root = FakeObject(
             "StarBreaker RSI Aurora",
             starbreaker_package_root=True,
-            starbreaker_scene_path="/tmp/aurora/scene.json",
+            starbreaker_scene_path=str(FAKE_ROOT / "aurora/scene.json"),
         )
         mesh = FakeObject("wing", starbreaker_material_sidecar="wing.materials.json")
         mesh.type = "MESH"
@@ -1005,7 +1008,7 @@ class PackageOpsTests(unittest.TestCase):
         package_root = FakeObject(
             "StarBreaker Test",
             starbreaker_package_root=True,
-            starbreaker_scene_path="/tmp/test/scene.json",
+            starbreaker_scene_path=str(FAKE_ROOT / "test/scene.json"),
         )
         dirty_mesh = FakeObject("dirty", starbreaker_material_sidecar="mesh.materials.json")
         dirty_mesh.type = "MESH"
@@ -1027,7 +1030,7 @@ class PackageOpsTests(unittest.TestCase):
             submaterials=[types.SimpleNamespace(index=0, submaterial_name="Mat_A")]
         )
         package = types.SimpleNamespace(
-            scene_path=Path("/tmp/test/scene.json"),
+            scene_path=(FAKE_ROOT / "test/scene.json"),
             package_name="Test Package",
             load_material_sidecar=lambda _path: sidecar,
         )
@@ -1065,7 +1068,7 @@ class PackageOpsTests(unittest.TestCase):
         package_root = FakeObject(
             "StarBreaker Test",
             starbreaker_package_root=True,
-            starbreaker_scene_path="/tmp/test/scene.json",
+            starbreaker_scene_path=str(FAKE_ROOT / "test/scene.json"),
         )
         meshes = []
         for name in ("mesh_a", "mesh_b", "mesh_c"):
@@ -1077,7 +1080,7 @@ class PackageOpsTests(unittest.TestCase):
             meshes.append(mesh)
 
         package = types.SimpleNamespace(
-            scene_path=Path("/tmp/test/scene.json"),
+            scene_path=(FAKE_ROOT / "test/scene.json"),
             package_name="Test Package",
             load_material_sidecar=lambda path: types.SimpleNamespace(submaterials=[types.SimpleNamespace(index=0, submaterial_name=path)]),
         )
@@ -1457,7 +1460,7 @@ class PackageOpsTests(unittest.TestCase):
         mesh.material_slots = [FakeSlot(FakeMaterial("mat"))]
         package_root.children.append(mesh)
         package = types.SimpleNamespace(
-            scene_path=Path("/tmp/test_scene.json"),
+            scene_path=(FAKE_ROOT / "test_scene.json"),
             package_name="Test Package",
             load_material_sidecar=lambda path: types.SimpleNamespace(submaterials=[types.SimpleNamespace(index=0, submaterial_name=path)]),
         )
@@ -1499,7 +1502,7 @@ class PackageOpsTests(unittest.TestCase):
 
     def test_resolve_package_relative_scene_path_from_opened_blend_root(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+            root = Path(tmp).resolve()  # the long name of a Windows 8.3 temp path
             scene_path = root / "Packages" / "RSI Aurora Mk2_LOD0_TEX0" / "scene.json"
             scene_path.parent.mkdir(parents=True)
             scene_path.write_text("{}", encoding="utf-8")
@@ -1530,7 +1533,7 @@ class PackageOpsTests(unittest.TestCase):
         # WOR-1338: a package .blend saved outside its export used to bind to
         # whatever export of the same name sat in a parent folder.
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+            root = Path(tmp).resolve()  # the long name of a Windows 8.3 temp path
             _old, _own, relative = self._two_exports_with_same_package(root)
             self.bpy.data.filepath = str(root / "compare" / "clipper_compare.blend")
             package_root = FakeObject(
@@ -1547,7 +1550,7 @@ class PackageOpsTests(unittest.TestCase):
 
     def test_resolve_uses_the_recorded_export_root(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+            root = Path(tmp).resolve()  # the long name of a Windows 8.3 temp path
             _old, own_scene, relative = self._two_exports_with_same_package(root)
             self.bpy.data.filepath = str(root / "compare" / "clipper_compare.blend")
             package_root = FakeObject(
@@ -1564,7 +1567,7 @@ class PackageOpsTests(unittest.TestCase):
 
     def test_resolve_refuses_a_recorded_export_root_without_the_scene(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+            root = Path(tmp).resolve()  # the long name of a Windows 8.3 temp path
             _old, _own, relative = self._two_exports_with_same_package(root)
             self.bpy.data.filepath = str(root / "compare" / "clipper_compare.blend")
             package_root = FakeObject(
@@ -1581,7 +1584,7 @@ class PackageOpsTests(unittest.TestCase):
 
     def test_anchor_on_save_records_the_export_root_of_a_saved_copy(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+            root = Path(tmp).resolve()  # the long name of a Windows 8.3 temp path
             _old, own_scene, relative = self._two_exports_with_same_package(root)
             # Opened from its own package folder, then saved elsewhere.
             self.bpy.data.filepath = str(own_scene.with_suffix(".blend"))

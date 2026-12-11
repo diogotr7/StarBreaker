@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import json
 import os
-import stat
 import subprocess
 import sys
 import tempfile
@@ -44,18 +43,22 @@ def _result(**overrides) -> dict:
 
 
 class FakeProgram:
-    """Write an executable script whose body is `body` (Python)."""
+    """Write a Python script whose body is `body`; `command` runs it.
+
+    The command starts the interpreter itself, not the script: Windows cannot
+    start a `#!` script, and it is still one process, so Cancel ends it.
+    """
 
     def __init__(self, body: str) -> None:
         self.dir = tempfile.TemporaryDirectory()
         _FAKE_DIRS.append(self.dir)
         script = Path(self.dir.name) / "fake_starbreaker.py"
-        script.write_text(f"#!{sys.executable}\nimport json, sys, time\n" + textwrap.dedent(body))
-        script.chmod(script.stat().st_mode | stat.S_IXUSR)
+        script.write_text("import json, sys, time\n" + textwrap.dedent(body))
         self.path = str(script)
+        self.command = [sys.executable, self.path]
 
     def run(self, args: list[str], timeout: float = 20.0) -> cli_result.BuildResult:
-        job = cli_job.CliJob.start([self.path, *args])
+        job = cli_job.CliJob.start([*self.command, *args])
         deadline = time.monotonic() + timeout
         while (result := job.poll()) is None:
             if time.monotonic() > deadline:
@@ -178,7 +181,7 @@ class JobTests(unittest.TestCase):
             """
         )
         args = cli_command.build_arguments(fake.path, "/r o;ot", "Me", chf="$(x) `y`.chf")
-        job = cli_job.CliJob.start(args)
+        job = cli_job.CliJob.start([sys.executable, *args])
         while (result := job.poll()) is None:
             time.sleep(0.02)
         self.assertTrue(result.ok, result.message)
@@ -220,7 +223,7 @@ class JobTests(unittest.TestCase):
 
     def test_cancel_ends_the_process(self) -> None:
         fake = FakeProgram("print('working', file=sys.stderr, flush=True)\ntime.sleep(60)\n")
-        job = cli_job.CliJob.start([fake.path])
+        job = cli_job.CliJob.start(fake.command)
         time.sleep(0.2)
         self.assertIsNone(job.poll())
         started = time.monotonic()
@@ -239,7 +242,7 @@ class JobTests(unittest.TestCase):
             "import signal\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
             "print('ready', file=sys.stderr, flush=True)\ntime.sleep(60)\n"
         )
-        job = cli_job.CliJob.start([fake.path])
+        job = cli_job.CliJob.start(fake.command)
         while job.last_log_line != "ready":
             time.sleep(0.02)
         job.cancel()
