@@ -1849,9 +1849,10 @@ byte comparisons. This provenance file is not a signature for untrusted input.
 
 ## Character build
 
-`starbreaker character build <export root> --package <name> [--chf <file> | --gender male|female] [--texture-mip N] [--p4k <path>] [--json]`
-makes a character package (no armour, no items yet) in an export root that
-other programs share (`character/build.rs`, `cli/src/character.rs`).
+`starbreaker character build <export root> --package <name> [--chf <file> | --gender male|female] [--wear <class>...] [--texture-mip N] [--p4k <path>] [--json]`
+makes a character package, dressed in armour pieces, in an export root that
+other programs share (`character/build.rs`, `character/catalogue.rs`,
+`cli/src/character.rs`). Items on ports (`--attach`) come in a later step.
 
 **Export.** Always a Blender package at LOD0 with shader graphs
 (`character::build::build_options`); there are no options to turn these
@@ -1890,7 +1891,8 @@ same object in `Data/Characters/<id>/character_build.json`:
 | `archive_build_id` | The game build of `Data.p4k` (`build_manifest.id`, or a hash of the archive directory) |
 
 A call for a package whose `scene.json` exists compares the records. Equal
-(the source path may differ): the call exports nothing and writes nothing.
+(the source path may differ) and no `--wear`: the call exports nothing and
+writes nothing.
 Not equal, or a `scene.json` with no record: the error `package_conflict`.
 Packages whose names give one `<id>` (another texture mip, other letter
 case) share the character folder, so the folder's record must be equal
@@ -1901,6 +1903,47 @@ build left has its record, so the next call finishes it. The record covers the
 package and the character folder only: shared `Data/` files that an export
 from an older game build wrote are kept as they are.
 
+**Armour (`--wear`).** Each class must be a piece of the catalogue (below);
+another name is not worn (`not_worn`). The pieces go on the ports that accept
+them, as `armour export --wear` places them (`character::wear`): an arms piece
+needs an undersuit with an arms port, in the same request. The outfit is the
+request's, not stored: the record does not name it.
+- The package does not exist: it is made wearing the outfit.
+- The package exists: the character is exported again in the outfit, and only
+  its missing reusable assets (meshes, material sidecars, textures under
+  `Data/`) are written. The package's own files (`scene.json`, `scene.blend`,
+  ...) are not written again, so `scene.json` keeps the outfit it was made with.
+  The add-on applies the `outfit` of the result. A swap to a piece that is not
+  in the export root adds files only; no file that exists changes.
+
+**Character catalogue.** Each call makes sure that the export root has
+`character_catalogue.json` (under the lock, atomic write): kept when it has
+the game build and version of the call, else made again from the game data.
+
+| Field | Meaning |
+|---|---|
+| `schema`, `version` | `starbreaker.character_catalogue`, 1 |
+| `archive_build_id` | The game build (as in the build record) |
+| `slot_words` | Type to its slot word (`Char_Armor_Arms`: `arms`) |
+| `pieces[]` | `{class, record, display_name, type, sub_type, sexes, rigid, set}`, sorted by type and class |
+
+- A piece is a main `EntityClassDefinition` whose `AttachDef.Type` starts with
+  `Char_Armor_` (the armour types of the game's item type enum), with an
+  English display name (`AttachDef.Localization.Name` in `global.ini`; the
+  engine's reserved `@LOC_*` keys, such as `@LOC_PLACEHOLDER`, are no name) and
+  a mesh for one sex or more.
+- `sexes`: `Male`, `Female`, the sexes with a `.skin` for the piece. A piece
+  with no `.skin` at all (most backpacks) is `rigid` and has the sexes for which
+  it has a geometry (its gender node's or its root's: both, in practice).
+- `slot_words`: for each type, of the words in more than half of the type's
+  display names, the one whose share of the type's names less its share of the
+  other types' names is largest. No word list is in the code.
+- `set`: the display name less its first slot word ("FBL-8a Arms Righteous" is
+  in set "FBL-8a Righteous"), when two pieces or more have that key; else
+  `null`. Mostly helmets and undersuits have none: they have names of their
+  own. Rule from the C0 spike (WOR-1436, section 3).
+- The catalogue does not say which pieces are in the export root.
+
 **Result (`--json`).** One object on stdout, also for an error. The exit
 code is 0 when `ok` is true, else 1. Logs go to stderr. Errors of the
 argument parser itself (an unknown option, no `--package`) are not JSON:
@@ -1909,14 +1952,17 @@ they are usage errors with exit code 2.
 | Field | Meaning |
 |---|---|
 | `schema` | `starbreaker.character_build` |
-| `version` | Result form version (1) |
+| `version` | Result form version (2: `outfit`, `worn` and `not_worn` filled) |
 | `ok` | No error |
 | `export_root`, `package` | As given |
 | `scene` | Export-root-relative path of `scene.json` (`null` on error) |
 | `created` | This call made the package (false: it existed) |
 | `build` | The build record (`null` on error) |
-| `files.written`, `files.kept` | Export-root-relative paths written by this call, and those that existed |
-| `worn`, `attached`, `not_worn` | Empty. Armour (`--wear`) and items (`--attach`) fill them in later steps. |
+| `files.written`, `files.kept` | Export-root-relative paths written by this call, and those that existed (the catalogue included) |
+| `outfit` | The `root_entity.character.outfit` block of this call's export (see Character pieces): each worn piece with its class, record, port, material and `covered_zones` (the zones that other pieces hide), the body's covered zones, the covered CHF ports, `head_covered` and `covered_objects` (the head items that are hidden). `null` when the call exported nothing. |
+| `worn` | The classes of `outfit.pieces` and `outfit.rigid` |
+| `attached` | Empty. Items (`--attach`) fill it in a later step. |
+| `not_worn[]` | `{class, cause}` for each `--wear` piece that is not worn: not in the catalogue, no mesh for the sex, no free port that accepts it, or the piece did not load |
 | `errors[]` | `{code, message}`. Codes: `invalid_input`, `game_data`, `package_conflict`, `export_failed`, `io` |
 
 ## Character pieces

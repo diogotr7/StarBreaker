@@ -250,7 +250,7 @@ const BONE_ATTACHMENT: &str = "SItemPortDefAttachmentImplementationBone";
 /// The port flag of a bone port that carries a worn item.
 const BODY_ATTACH: &str = "body_attach";
 
-fn first_text(db: &Database, record: &Record, path: &str) -> Option<String> {
+pub(crate) fn first_text(db: &Database, record: &Record, path: &str) -> Option<String> {
     let compiled = db.compile_path::<Value>(record.struct_id(), path).ok()?;
     db.query::<Value>(&compiled, record).ok()?.iter().find_map(text)
 }

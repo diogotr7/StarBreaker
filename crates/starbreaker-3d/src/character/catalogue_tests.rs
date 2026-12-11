@@ -1,0 +1,71 @@
+//! Tests of [`super`]: the slot word and set rules on synthetic names (the
+//! names and types are invented; they only have the form of the game's).
+
+use super::*;
+
+fn piece(item_type: &str, display_name: &str) -> CatalogueEntry {
+    CatalogueEntry {
+        class: display_name.to_lowercase().replace(' ', "_"),
+        record: String::new(),
+        display_name: display_name.into(),
+        item_type: item_type.into(),
+        sub_type: String::new(),
+        sexes: vec!["Male".into()],
+        rigid: false,
+        set: None,
+    }
+}
+
+fn synthetic() -> Vec<CatalogueEntry> {
+    vec![
+        piece("T_Limb", "Qa Limb Red"),
+        piece("T_Limb", "Qb Limb"),
+        piece("T_Limb", "Qc Limb Blue"),
+        piece("T_Trunk", "Qa Trunk Red"),
+        piece("T_Trunk", "Qb Trunk"),
+        piece("T_Trunk", "Lone Trunk Piece"),
+        piece("T_Hat", "Qa Hat Red"),
+        piece("T_Hat", "Odd Name"),
+        piece("T_Hat", "Other Hat"),
+    ]
+}
+
+#[test]
+fn the_slot_word_is_in_most_names_of_its_type_and_few_of_the_others() {
+    let words = slot_words(&synthetic());
+    assert_eq!(words["T_Limb"], "limb");
+    assert_eq!(words["T_Trunk"], "trunk");
+    // "Qa" and "Red" are in 1 of 3 hat names too, "Hat" in 2 of 3 and in no
+    // other type's name.
+    assert_eq!(words["T_Hat"], "hat");
+}
+
+#[test]
+fn a_type_with_no_majority_word_has_no_slot_word() {
+    let words = slot_words(&[piece("T_Odd", "Alpha One"), piece("T_Odd", "Beta Two")]);
+    assert!(!words.contains_key("T_Odd"), "{words:?}");
+}
+
+#[test]
+fn the_set_key_is_the_name_less_its_slot_word() {
+    assert_eq!(set_key("Qa Limb Red", "limb").as_deref(), Some("Qa Red"));
+    assert_eq!(set_key("Qb LIMB", "limb").as_deref(), Some("Qb"));
+    assert_eq!(set_key("Odd Name", "hat"), None);
+    assert_eq!(set_key("Limb", "limb"), None);
+}
+
+#[test]
+fn a_set_needs_two_pieces() {
+    let mut pieces = synthetic();
+    let words = slot_words(&pieces);
+    assign_sets(&mut pieces, &words);
+    let set = |name: &str| pieces.iter().find(|p| p.display_name == name).unwrap().set.clone();
+    assert_eq!(set("Qa Limb Red").as_deref(), Some("Qa Red"));
+    assert_eq!(set("Qa Trunk Red").as_deref(), Some("Qa Red"));
+    assert_eq!(set("Qa Hat Red").as_deref(), Some("Qa Red"));
+    assert_eq!(set("Qb Limb").as_deref(), Some("Qb"));
+    // Alone with its key, or no slot word.
+    assert_eq!(set("Qc Limb Blue"), None);
+    assert_eq!(set("Lone Trunk Piece"), None);
+    assert_eq!(set("Odd Name"), None);
+}

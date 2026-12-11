@@ -1,5 +1,6 @@
 //! Tests of [`super`]: missing-only atomic writes, the build record, the
-//! export root lock and two builds at the same time. Synthetic files only.
+//! export root lock, two builds at the same time, and an outfit swap on a
+//! package that exists. Synthetic files only.
 
 use super::*;
 use std::path::PathBuf;
@@ -83,7 +84,7 @@ fn write_missing_keeps_existing_files_and_writes_scene_last() {
 #[test]
 fn build_stores_the_record_and_a_second_call_writes_no_file() {
     let root = scratch("second");
-    let first = build_package(&root, &paths(SCENE), &record("aa"), || Ok(synthetic_export())).unwrap();
+    let first = build_package(&root, &paths(SCENE), &record("aa"), false, || Ok(synthetic_export())).unwrap();
     assert!(first.created);
     assert_eq!(first.files.written.len(), 4);
     assert_eq!(first.files.written.last().map(String::as_str), Some(SCENE));
@@ -96,7 +97,7 @@ fn build_stores_the_record_and_a_second_call_writes_no_file() {
     std::thread::sleep(Duration::from_millis(20));
     let mut moved = record("aa");
     moved.source.file = "elsewhere/synthetic.chf".into();
-    let second = build_package(&root, &paths(SCENE), &moved, || panic!("an existing package must not export again")).unwrap();
+    let second = build_package(&root, &paths(SCENE), &moved, false, || panic!("an existing package must not export again")).unwrap();
     assert!(!second.created);
     assert_eq!(second.files, WriteReport::default());
     assert_eq!(mtimes(&root), before);
@@ -106,11 +107,11 @@ fn build_stores_the_record_and_a_second_call_writes_no_file() {
 #[test]
 fn a_package_with_other_options_is_a_conflict() {
     let root = scratch("conflict");
-    build_package(&root, &paths(SCENE), &record("aa"), || Ok(synthetic_export())).unwrap();
+    build_package(&root, &paths(SCENE), &record("aa"), false, || Ok(synthetic_export())).unwrap();
     let before = mtimes(&root);
     let mut other = record("bb");
     other.texture_mip = 2;
-    let err = build_package(&root, &paths(SCENE), &other, || panic!("no export on a conflict")).unwrap_err();
+    let err = build_package(&root, &paths(SCENE), &other, false, || panic!("no export on a conflict")).unwrap_err();
     assert_eq!(err.code, "package_conflict");
     assert!(err.message.contains("source.sha256") && err.message.contains("texture_mip"), "{}", err.message);
     assert_eq!(mtimes(&root), before);
@@ -122,7 +123,7 @@ fn a_scene_without_a_record_is_a_conflict() {
     let root = scratch("norecord");
     fs::create_dir_all(root.join(SCENE).parent().unwrap()).unwrap();
     fs::write(root.join(SCENE), br#"{"root_entity":{"character":{}}}"#).unwrap();
-    let err = build_package(&root, &paths(SCENE), &record("aa"), || panic!("no export")).unwrap_err();
+    let err = build_package(&root, &paths(SCENE), &record("aa"), false, || panic!("no export")).unwrap_err();
     assert_eq!(err.code, "package_conflict");
     fs::remove_dir_all(&root).unwrap();
 }
@@ -136,7 +137,7 @@ fn a_character_folder_without_a_record_is_a_conflict() {
     fs::create_dir_all(folder).unwrap();
     fs::write(folder.join("body.blend"), b"older").unwrap();
     let before = mtimes(folder);
-    let err = build_package(&root, &paths(SCENE), &record("aa"), || panic!("no export")).unwrap_err();
+    let err = build_package(&root, &paths(SCENE), &record("aa"), false, || panic!("no export")).unwrap_err();
     assert_eq!(err.code, "package_conflict");
     assert!(err.message.contains("Data/Characters/synthetic"), "{}", err.message);
     assert_eq!(mtimes(folder), before);
@@ -158,14 +159,14 @@ fn an_interrupted_build_is_finished_by_the_next_one() {
     };
     fs::create_dir_all(root.join("Data")).unwrap();
     fs::write(root.join("Data/Blocked"), b"not a folder").unwrap();
-    let err = build_package(&root, &paths(SCENE), &record("aa"), export).unwrap_err();
+    let err = build_package(&root, &paths(SCENE), &record("aa"), false, export).unwrap_err();
     assert_eq!(err.code, "io");
     assert!(root.join("Data/Characters/synthetic/body.blend").exists());
     assert!(!root.join(SCENE).exists());
 
     // The folder is claimed by its record, so the next build finishes it.
     fs::remove_file(root.join("Data/Blocked")).unwrap();
-    let next = build_package(&root, &paths(SCENE), &record("aa"), export).unwrap();
+    let next = build_package(&root, &paths(SCENE), &record("aa"), false, export).unwrap();
     assert!(next.created);
     assert!(next.files.kept.iter().any(|p| p == "Data/Characters/synthetic/body.blend"), "{:?}", next.files);
     assert!(next.files.written.iter().any(|p| p == "Data/Blocked/mesh.blend"), "{:?}", next.files);
@@ -176,7 +177,7 @@ fn an_interrupted_build_is_finished_by_the_next_one() {
 #[test]
 fn a_failed_export_writes_nothing() {
     let root = scratch("failed");
-    let err = build_package(&root, &paths(SCENE), &record("aa"), || Err(BuildError::new("export_failed", "synthetic"))).unwrap_err();
+    let err = build_package(&root, &paths(SCENE), &record("aa"), false, || Err(BuildError::new("export_failed", "synthetic"))).unwrap_err();
     assert_eq!(err.code, "export_failed");
     assert!(!root.join(SCENE).exists());
     fs::remove_dir_all(&root).unwrap();
@@ -212,7 +213,7 @@ fn two_builds_at_the_same_time_export_once() {
             let (root, exports, start) = (root.clone(), exports.clone(), start.clone());
             std::thread::spawn(move || {
                 start.wait();
-                build_package(&root, &paths(SCENE), &record("aa"), || {
+                build_package(&root, &paths(SCENE), &record("aa"), false, || {
                     exports.fetch_add(1, Ordering::SeqCst);
                     // Long enough that the other call reaches the lock meanwhile.
                     std::thread::sleep(Duration::from_millis(200));
@@ -235,7 +236,7 @@ fn two_builds_at_the_same_time_export_once() {
 #[test]
 fn another_character_in_the_same_folder_is_a_conflict() {
     let root = scratch("folder");
-    build_package(&root, &paths(SCENE), &record("aa"), || Ok(synthetic_export())).unwrap();
+    build_package(&root, &paths(SCENE), &record("aa"), false, || Ok(synthetic_export())).unwrap();
     // Another package (other texture mip) of the same character may share the folder.
     let mip2 = "Packages/Synthetic_LOD0_TEX2/scene.json";
     let mut same = record("aa");
@@ -245,10 +246,10 @@ fn another_character_in_the_same_folder_is_a_conflict() {
         e.files[0].relative_path = mip2.into();
         Ok(e)
     };
-    assert!(build_package(&root, &paths(mip2), &same, export).unwrap().created);
+    assert!(build_package(&root, &paths(mip2), &same, false, export).unwrap().created);
     // Another character may not: it would keep the first one's meshes.
     let other_scene = "Packages/SYNTHETIC_LOD0_TEX0/scene.json";
-    let err = build_package(&root, &paths(other_scene), &record("bb"), || panic!("no export")).unwrap_err();
+    let err = build_package(&root, &paths(other_scene), &record("bb"), false, || panic!("no export")).unwrap_err();
     assert_eq!(err.code, "package_conflict");
     assert!(err.message.contains(CHARACTER_RECORD), "{}", err.message);
     fs::remove_dir_all(&root).unwrap();
@@ -261,4 +262,87 @@ fn package_paths_follow_the_exporter() {
     assert_eq!(p.scene, "Packages/My Char_LOD0_TEX0/scene.json");
     assert_eq!(p.character_record, "Data/Characters/my_char/character_build.json");
     assert_eq!(PackagePaths::of("MY_CHAR", &opts).character_record, p.character_record);
+}
+
+/// The synthetic export of a swap: the package's manifests (changed: a
+/// swap must not write them), the shared files and one new piece.
+fn swap_export(piece: &str) -> DecomposedExport {
+    let mut e = synthetic_export();
+    e.files[0].bytes = br#"{"root_entity":{"character":{"outfit":{"pieces":[{"class":"synthetic_piece"}]}}}}"#.to_vec();
+    e.files.push(file("Packages/Synthetic_LOD0_TEX0/scene.blend", b"changed", ExportedFileKind::PackageManifest));
+    e.files.push(file(piece, b"piece", ExportedFileKind::MeshAsset));
+    e
+}
+
+#[test]
+fn a_swap_to_a_new_piece_adds_files_only() {
+    let root = scratch("swap");
+    build_package(&root, &paths(SCENE), &record("aa"), false, || Ok(synthetic_export())).unwrap();
+    let before = mtimes(&root);
+    std::thread::sleep(Duration::from_millis(20));
+    let piece = "Data/Characters/Pieces/synthetic/piece_LOD0.blend";
+    let swap = build_package(&root, &paths(SCENE), &record("aa"), true, || Ok(swap_export(piece))).unwrap();
+    assert!(!swap.created);
+    assert_eq!(swap.files.written, [piece]);
+    assert_eq!(swap.files.kept, ["Data/Shared/mesh.blend", "Data/Shared/tex.png"]);
+    assert_eq!(swap.outfit.unwrap()["pieces"][0]["class"], "synthetic_piece");
+    // Each file that existed is as it was; the only new file is the piece.
+    let after = mtimes(&root);
+    let new: Vec<_> = after.iter().filter(|f| !before.contains(f)).map(|(p, ..)| p.clone()).collect();
+    assert_eq!(new, [root.join(piece)]);
+    assert!(!root.join("Packages/Synthetic_LOD0_TEX0/scene.blend").exists(), "a swap writes no manifest");
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn a_swap_with_nothing_missing_writes_nothing() {
+    let root = scratch("swapnone");
+    build_package(&root, &paths(SCENE), &record("aa"), false, || Ok(synthetic_export())).unwrap();
+    let before = mtimes(&root);
+    let swap = build_package(&root, &paths(SCENE), &record("aa"), true, || Ok(synthetic_export())).unwrap();
+    assert!(swap.files.written.is_empty(), "{:?}", swap.files);
+    assert_eq!(mtimes(&root), before);
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn two_swaps_at_the_same_time_give_a_correct_export_root() {
+    let root = scratch("swapparallel");
+    build_package(&root, &paths(SCENE), &record("aa"), false, || Ok(synthetic_export())).unwrap();
+    let scene = fs::read(root.join(SCENE)).unwrap();
+    let start = Arc::new(Barrier::new(2));
+    let inside = Arc::new(AtomicUsize::new(0));
+    let pieces = ["Data/Characters/Pieces/a/a_LOD0.blend", "Data/Characters/Pieces/b/b_LOD0.blend"];
+    let handles: Vec<_> = pieces
+        .iter()
+        .map(|piece| {
+            let (root, start, inside, piece) = (root.clone(), start.clone(), inside.clone(), piece.to_string());
+            std::thread::spawn(move || {
+                start.wait();
+                build_package(&root, &paths(SCENE), &record("aa"), true, || {
+                    // Only one export runs at a time: the lock.
+                    assert_eq!(inside.fetch_add(1, Ordering::SeqCst), 0, "two exports at once");
+                    std::thread::sleep(Duration::from_millis(200));
+                    let mut e = swap_export(&piece);
+                    // Both outfits share a new piece too.
+                    e.files.push(file("Data/Characters/Pieces/shared/s_LOD0.blend", b"shared", ExportedFileKind::MeshAsset));
+                    inside.fetch_sub(1, Ordering::SeqCst);
+                    Ok(e)
+                })
+                .unwrap()
+            })
+        })
+        .collect();
+    let outcomes: Vec<BuildOutcome> = handles.into_iter().map(|h| h.join().unwrap()).collect();
+    let shared_writes = outcomes
+        .iter()
+        .filter(|o| o.files.written.iter().any(|p| p.ends_with("s_LOD0.blend")))
+        .count();
+    assert_eq!(shared_writes, 1, "the shared piece is written once");
+    for piece in pieces {
+        assert_eq!(fs::read(root.join(piece)).unwrap(), b"piece");
+    }
+    assert_eq!(fs::read(root.join(SCENE)).unwrap(), scene);
+    assert!(mtimes(&root).iter().all(|(p, ..)| !p.to_string_lossy().ends_with(".tmp")));
+    fs::remove_dir_all(&root).unwrap();
 }

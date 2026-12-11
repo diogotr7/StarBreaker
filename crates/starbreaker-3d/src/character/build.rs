@@ -14,8 +14,13 @@
 //! - [`PackagePaths`]: the package's `scene.json` and the record file of its
 //!   character folder (`Data/Characters/<id>/character_build.json`).
 //! - [`build_package`]: the three together, with the export as a closure.
-//! - [`build_character`]: a [`CharacterRequest`] (a `.chf`, no armour, no
-//!   items) through [`build_package`] with [`build_options`].
+//! - [`build_character`]: a [`CharacterRequest`] (a `.chf` and the armour
+//!   it wears, `--wear`) through [`build_package`] with [`build_options`].
+//!   It first makes sure the export root has the armour catalogue
+//!   ([`super::catalogue::ensure_catalogue`]) and wears only its pieces. A
+//!   request with armour for a package that exists exports again and writes
+//!   only the missing assets (`swap`); the result has the request's
+//!   `outfit` block and each piece that is not worn ([`NotWorn`]).
 
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
@@ -138,7 +143,7 @@ pub fn write_missing(root: &Path, files: &[ExportedFile]) -> std::io::Result<Wri
     Ok(report)
 }
 
-fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let parent = path.parent().unwrap_or(Path::new("."));
     fs::create_dir_all(parent)?;
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -189,6 +194,18 @@ pub struct BuildOutcome {
     /// The options of the package (the stored record, equal to the request's).
     pub record: BuildRecord,
     pub files: WriteReport,
+    /// `root_entity.character.outfit` of this call's export (the outfit of
+    /// the request); `None` when the call exported nothing.
+    pub outfit: Option<serde_json::Value>,
+    /// The `--wear` pieces that are not worn, with the cause.
+    pub not_worn: Vec<NotWorn>,
+}
+
+/// A requested piece that is not worn.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct NotWorn {
+    pub class: String,
+    pub cause: String,
 }
 
 /// Where a character package keeps its two build records
@@ -254,7 +271,10 @@ fn conflict(what: &str, diff: &[&str]) -> BuildError {
 /// not there yet.
 ///
 /// Under the export root lock: an existing package with the same record is
-/// the result (no export, no file written); one with another record is a
+/// the result, with no export and no file written, unless `swap` (the
+/// request names an outfit): then `export` runs and only its missing
+/// reusable assets are written (`Data/` meshes, materials, textures; never
+/// the package's own manifests). One with another record is a
 /// `package_conflict`, and so is a character folder that another character
 /// made or that has no record. Else `export` runs, `record` is stored in its
 /// `scene.json` and in the character folder, and the files that are missing
@@ -263,6 +283,7 @@ pub fn build_package(
     root: &Path,
     paths: &PackagePaths,
     record: &BuildRecord,
+    swap: bool,
     export: impl FnOnce() -> Result<DecomposedExport, BuildError>,
 ) -> Result<BuildOutcome, BuildError> {
     let io = |e: std::io::Error| BuildError::new("io", format!("{}: {e}", root.display()));
@@ -273,7 +294,21 @@ pub fn build_package(
         if !diff.is_empty() {
             return Err(conflict(scene, &diff));
         }
-        return Ok(BuildOutcome { scene: scene.into(), created: false, record: existing, files: WriteReport::default() });
+        let mut outcome = BuildOutcome {
+            scene: scene.into(),
+            created: false,
+            record: existing,
+            files: WriteReport::default(),
+            outfit: None,
+            not_worn: Vec::new(),
+        };
+        if swap {
+            let export = checked_export(export()?)?;
+            outcome.outfit = Some(scene_outfit(&export, scene)?);
+            let assets: Vec<ExportedFile> = export.files.into_iter().filter(|f| f.kind.is_reusable_asset()).collect();
+            outcome.files = write_missing(root, &assets).map_err(io)?;
+        }
+        return Ok(outcome);
     }
     let character_path = root.join(&paths.character_record);
     match read_json(&character_path)? {
@@ -305,11 +340,8 @@ pub fn build_package(
             }
         }
     }
-    let mut export = export()?;
-    if !export.streamed_paths.is_empty() {
-        // Streamed files are on disk already, past the missing-only rule.
-        return Err(BuildError::new("export_failed", "the export streamed files; build exports must not stream"));
-    }
+    let mut export = checked_export(export()?)?;
+    let outfit = scene_outfit(&export, scene)?;
     let manifest = export
         .files
         .iter_mut()
@@ -335,10 +367,32 @@ pub fn build_package(
     let rest = write_missing(root, &export.files).map_err(io)?;
     files.written.extend(rest.written);
     files.kept.extend(rest.kept);
-    Ok(BuildOutcome { scene: scene.into(), created: true, record: record.clone(), files })
+    Ok(BuildOutcome { scene: scene.into(), created: true, record: record.clone(), files, outfit: Some(outfit), not_worn: Vec::new() })
 }
 
-/// One `character build` request with no armour and no items.
+/// `export`, refused when it streamed files: those are on disk already,
+/// past the missing-only rule.
+fn checked_export(export: DecomposedExport) -> Result<DecomposedExport, BuildError> {
+    if !export.streamed_paths.is_empty() {
+        return Err(BuildError::new("export_failed", "the export streamed files; build exports must not stream"));
+    }
+    Ok(export)
+}
+
+/// `root_entity.character.outfit` of the export's `scene` (`null` when the
+/// export has none: a synthetic export of the tests).
+fn scene_outfit(export: &DecomposedExport, scene: &str) -> Result<serde_json::Value, BuildError> {
+    let manifest = export
+        .files
+        .iter()
+        .find(|f| f.relative_path == scene)
+        .ok_or_else(|| BuildError::new("export_failed", format!("the export has no {scene}")))?;
+    let value: serde_json::Value = serde_json::from_slice(&manifest.bytes)
+        .map_err(|e| BuildError::new("export_failed", format!("{scene}: {e}")))?;
+    Ok(value["root_entity"]["character"]["outfit"].clone())
+}
+
+/// One `character build` request: a character and the armour it wears.
 pub struct CharacterRequest<'a> {
     /// Package (root instance) name.
     pub package: &'a str,
@@ -348,6 +402,9 @@ pub struct CharacterRequest<'a> {
     pub source_file: &'a str,
     pub chf_bytes: &'a [u8],
     pub texture_mip: u32,
+    /// Armour pieces to wear: class names of the catalogue
+    /// ([`super::catalogue`]). Empty: the character's own items only.
+    pub wear: &'a [String],
 }
 
 /// The export options of every `character build`: a Blender package at
@@ -388,7 +445,27 @@ pub fn build_character(
         archive_build_id: crate::export_stamp::archive_build_id(p4k)
             .map_err(|e| BuildError::new("game_data", format!("game build: {e}")))?,
     };
-    build_package(root, &PackagePaths::of(request.package, &opts), &record, || {
+    let (catalogue, catalogue_files) = super::catalogue::ensure_catalogue(p4k, db, root, &record.archive_build_id)?;
+    let mut not_worn: Vec<NotWorn> = request
+        .wear
+        .iter()
+        .filter(|class| !catalogue.contains(class))
+        .map(|class| NotWorn { class: class.clone(), cause: "not an armour piece of the catalogue".into() })
+        .collect();
+    let wear: Vec<String> = request.wear.iter().filter(|class| catalogue.contains(class)).cloned().collect();
+    let loadout = if wear.is_empty() {
+        Vec::new()
+    } else {
+        let placed = super::wear::dress_entries(db, &chf, &[], &wear)
+            .map_err(|e| BuildError::new("game_data", e.to_string()))?;
+        // `dress_entries` reports `<class>: <cause>`.
+        not_worn.extend(placed.unplaced.iter().map(|text| {
+            let (class, cause) = text.split_once(": ").unwrap_or((text.as_str(), ""));
+            NotWorn { class: class.into(), cause: cause.into() }
+        }));
+        placed.entries
+    };
+    let mut outcome = build_package(root, &PackagePaths::of(request.package, &opts), &record, !request.wear.is_empty(), || {
         super::package::export_character_package(
             p4k,
             db,
@@ -396,10 +473,35 @@ pub fn build_character(
             request.package,
             &opts,
             &super::clips::CharacterAnimation::default(),
-            &[],
+            &loadout,
         )
         .map_err(|e| BuildError::new("export_failed", e.to_string()))
-    })
+    })?;
+    // A placed piece that the outfit does not hold failed to load (the log
+    // has the cause).
+    if let Some(outfit) = &outcome.outfit {
+        let worn = worn_classes(outfit);
+        for class in &wear {
+            let placed = !not_worn.iter().any(|n| n.class.eq_ignore_ascii_case(class));
+            if placed && !worn.iter().any(|w| w.eq_ignore_ascii_case(class)) {
+                not_worn.push(NotWorn { class: class.clone(), cause: "the piece did not load (see the log)".into() });
+            }
+        }
+    }
+    outcome.not_worn = not_worn;
+    outcome.files.written.extend(catalogue_files.written);
+    outcome.files.kept.extend(catalogue_files.kept);
+    Ok(outcome)
+}
+
+/// The classes of the pieces and rigid items of an `outfit` block.
+pub fn worn_classes(outfit: &serde_json::Value) -> Vec<String> {
+    ["pieces", "rigid"]
+        .iter()
+        .filter_map(|key| outfit[key].as_array())
+        .flatten()
+        .filter_map(|p| p["class"].as_str().map(str::to_owned))
+        .collect()
 }
 
 #[cfg(test)]

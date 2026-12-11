@@ -41,6 +41,7 @@ pub(crate) mod part_source;
 pub mod morphing;
 pub mod package;
 pub mod build;
+pub mod catalogue;
 pub mod player;
 pub(crate) mod shared;
 pub mod normals;

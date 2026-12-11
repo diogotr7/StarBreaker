@@ -1,0 +1,137 @@
+//! `character build` with the game data (`character::build`,
+//! `character::catalogue`): the armour catalogue, and a swap to a piece that
+//! is not in the export root, which adds files only.
+//!
+//! Gated on `Data.p4k` being found (`starbreaker_common::discover`); skips
+//! when it is absent.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+use starbreaker_3d::character::build::{CharacterRequest, build_character};
+use starbreaker_3d::character::catalogue::{CATALOGUE_FILE, Catalogue};
+use starbreaker_3d::character::{Gender, default_wearer_chf_file};
+use starbreaker_datacore::Database;
+use starbreaker_p4k::MappedP4k;
+
+/// A medium arms piece and a backpack with no `.skin` (C0 spike, WOR-1436).
+const ARMS: &str = "cds_armor_medium_arms_01_01_01";
+const BACKPACK: &str = "cds_combat_medium_backpack_01_01_01";
+/// The undersuit that holds the arms port.
+const UNDERSUIT: &str = "cds_undersuit_01_01_01";
+
+fn p4k() -> Option<MappedP4k> {
+    let Ok(found) = starbreaker_common::discover::find_p4k() else {
+        eprintln!("no Data.p4k found, skipping");
+        return None;
+    };
+    Some(MappedP4k::open(found.path).expect("open p4k"))
+}
+
+fn db_bytes(p4k: &MappedP4k) -> Vec<u8> {
+    p4k.read_file(r"Data\Game2.dcb").or_else(|_| p4k.read_file(r"Data\Game.dcb")).unwrap()
+}
+
+fn files(root: &Path) -> BTreeMap<PathBuf, (SystemTime, u64)> {
+    let mut out = BTreeMap::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let entry = entry.unwrap();
+            let meta = entry.metadata().unwrap();
+            if meta.is_dir() {
+                stack.push(entry.path());
+            } else {
+                out.insert(entry.path(), (meta.modified().unwrap(), meta.len()));
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn the_catalogue_lists_the_armour_with_sexes_and_sets() {
+    let Some(p4k) = p4k() else { return };
+    let dcb = db_bytes(&p4k);
+    let db = Database::from_bytes(&dcb).unwrap();
+    let catalogue = Catalogue::load(&db, &starbreaker_3d::character::catalogue::localization(&p4k), "test");
+    let by_type = catalogue.pieces.iter().fold(BTreeMap::<&str, usize>::new(), |mut m, p| {
+        *m.entry(p.item_type.as_str()).or_default() += 1;
+        m
+    });
+    let sets = catalogue.pieces.iter().filter_map(|p| p.set.as_deref()).collect::<std::collections::BTreeSet<_>>();
+    let no_set = catalogue.pieces.iter().filter(|p| p.set.is_none()).count();
+    eprintln!("{} pieces {by_type:?}; {} sets, {no_set} pieces with no set; slot words {:?}",
+        catalogue.pieces.len(), sets.len(), catalogue.slot_words);
+    // No placeholder names (the engine's reserved `@LOC_PLACEHOLDER` key).
+    assert!(catalogue.pieces.iter().all(|p| !p.display_name.contains("PLACEHOLDER")));
+    // Each armour type of the data is in the catalogue, with its slot word.
+    for t in ["Char_Armor_Undersuit", "Char_Armor_Torso", "Char_Armor_Arms", "Char_Armor_Legs", "Char_Armor_Helmet", "Char_Armor_Backpack"] {
+        assert!(by_type.get(t).copied().unwrap_or(0) > 0, "{t}");
+        assert!(catalogue.slot_words.contains_key(t), "{t}: {:?}", catalogue.slot_words);
+    }
+    let arms = catalogue.pieces.iter().find(|p| p.class == ARMS).expect("arms");
+    assert_eq!(arms.item_type, "Char_Armor_Arms");
+    assert_eq!(arms.sexes, ["Male", "Female"]);
+    assert!(!arms.rigid);
+    let set = arms.set.as_deref().expect("the arms have a set");
+    // The set has the core and the legs of the same name.
+    let members: Vec<&str> = catalogue.pieces.iter().filter(|p| p.set.as_deref() == Some(set)).map(|p| p.item_type.as_str()).collect();
+    assert!(members.contains(&"Char_Armor_Torso") && members.contains(&"Char_Armor_Legs"), "{set}: {members:?}");
+    let backpack = catalogue.pieces.iter().find(|p| p.class == BACKPACK).expect("backpack");
+    assert!(backpack.rigid);
+    assert_eq!(backpack.sexes, ["Male", "Female"]);
+    // No class twice.
+    let mut classes: Vec<&str> = catalogue.pieces.iter().map(|p| p.class.as_str()).collect();
+    classes.sort_unstable();
+    classes.dedup();
+    assert_eq!(classes.len(), catalogue.pieces.len());
+}
+
+#[test]
+fn a_swap_to_a_new_piece_adds_files_only() {
+    let Some(p4k) = p4k() else { return };
+    let dcb = db_bytes(&p4k);
+    let db = Database::from_bytes(&dcb).unwrap();
+    let root = std::env::temp_dir().join(format!("sb-character-build-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let (file, chf) = default_wearer_chf_file(&p4k, Gender::Male).unwrap();
+    let request = |wear: &'static [String]| CharacterRequest {
+        package: "Swap",
+        source_kind: "default",
+        source_file: &file,
+        chf_bytes: &chf,
+        texture_mip: 4,
+        wear,
+    };
+    let first = build_character(&p4k, &db, &root, &request(&[])).unwrap();
+    assert!(first.created);
+    assert!(first.files.written.iter().any(|f| f == CATALOGUE_FILE));
+    let before = files(&root);
+
+    static WEAR: std::sync::LazyLock<Vec<String>> =
+        std::sync::LazyLock::new(|| vec![UNDERSUIT.into(), ARMS.into(), "no_such_piece".into()]);
+    let swap = build_character(&p4k, &db, &root, &request(&WEAR)).unwrap();
+    assert!(!swap.created);
+    assert!(swap.files.kept.iter().any(|f| f == CATALOGUE_FILE));
+    let outfit = swap.outfit.as_ref().expect("a swap returns its outfit");
+    let pieces = outfit["pieces"].as_array().unwrap();
+    let classes: Vec<&str> = pieces.iter().filter_map(|p| p["class"].as_str()).collect();
+    assert!(classes.contains(&ARMS) && classes.contains(&UNDERSUIT), "{classes:?}");
+    assert_eq!(swap.not_worn.len(), 1, "{:?}", swap.not_worn);
+    assert_eq!(swap.not_worn[0].class, "no_such_piece");
+    // The arms piece's mesh is new; each file that existed is as it was.
+    let after = files(&root);
+    for (path, stamp) in &before {
+        assert_eq!(after.get(path), Some(stamp), "{} changed", path.display());
+    }
+    let new: Vec<String> = after.keys().filter(|p| !before.contains_key(*p)).map(|p| p.strip_prefix(&root).unwrap().display().to_string()).collect();
+    assert!(!new.is_empty());
+    let arms_geometry = pieces.iter().find(|p| p["class"] == ARMS).unwrap()["geometry"].as_str().unwrap().to_owned();
+    let stem = Path::new(&arms_geometry).file_stem().unwrap().to_string_lossy().into_owned();
+    assert!(new.iter().any(|p| p.contains(&stem)), "{stem} not in {new:?}");
+    assert!(new.iter().all(|p| p.starts_with("Data/")), "{new:?}");
+    assert_eq!(swap.files.written.len(), new.len());
+    let _ = std::fs::remove_dir_all(&root);
+}
