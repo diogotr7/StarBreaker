@@ -48,11 +48,11 @@ snap Blender, set `TMPDIR` to a folder under your home.
    paint's own material sidecar. The interior keeps its authored palette (WOR-1337).
    `--pose` snaps the ship to the first or last frame (default: last) of one animation,
    a clip or fragment name from the add-on's animation list, before the ship is grounded
-   (WOR-1369). Without it the ship keeps its skeleton's bind pose, which can mix states the
-   game never shows: the Clipper's bind pose has the gear down and the wings flat. Landed
-   shots need `--pose landing_gear_deploy` (gear down, wings up; the ship stands 0.37 m
-   higher than in bind); flight shots, `--pose landing_gear_retract`. The report and
-   `sc_ship_placement` record the pose.
+   (WOR-1369). Without it the ship keeps its skeleton's bind pose. A clip's end state is not
+   always the landed state of the game shots: check the pose against them. The Clipper's
+   game shots (WOR-1505) have the gear down and the wings flat, which is its bind pose, so
+   build it without `--pose`; `--pose landing_gear_deploy` folds the wings up, which no game
+   shot shows. The report and `sc_ship_placement` record the pose.
    `--pose <fragment>/<frag tag>` (`Landing_Gear/Deploy`) plays a Mannequin fragment the
    way the engine does: in each scope the option of that scope's tags, stacked by layer
    (WOR-1407). A ship with a body-side clip per gear (the Hyun) needs it, or those gears
