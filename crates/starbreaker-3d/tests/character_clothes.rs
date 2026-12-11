@@ -119,6 +119,42 @@ fn an_undersuit_hides_the_clothes_slots_but_the_hat_and_a_helmet_hides_the_hat()
     }
 }
 
+/// A hooded jacket that hides the hat port (its `HiddenParts`).
+const HOODED_JACKET: &str = "987_jacket_01_01_01";
+const HAT: &str = OUTFIT[4];
+
+/// WOR-1634: an item on a hidden port is not worn, so its `HiddenParts`
+/// hide nothing. The undersuit hides the hooded jacket; the jacket then does
+/// not hide the hat, in the builder's slots and in the export.
+#[test]
+fn a_hidden_item_hides_no_port() {
+    use starbreaker_3d::character::loadout::resolve_garments;
+    let Some(p4k) = p4k() else { return };
+    let dcb = db_bytes(&p4k);
+    let db = Database::from_bytes(&dcb).unwrap();
+    for gender in [Gender::Male, Gender::Female] {
+        // Without the undersuit the jacket hides the hat (the case this needs).
+        let jacket = slots(&p4k, &db, gender, &[HOODED_JACKET, HAT]);
+        let hat = clothes_slots(&jacket).into_iter().find(|s| is_hat(s)).unwrap();
+        assert_eq!(hat.hidden_by.as_deref(), Some(HOODED_JACKET), "{gender:?}");
+
+        let wear = [UNDERSUIT, HOODED_JACKET, HAT];
+        let worn = slots(&p4k, &db, gender, &wear);
+        let hat = clothes_slots(&worn).into_iter().find(|s| is_hat(s)).unwrap();
+        assert_eq!(hat.hidden_by, None, "{gender:?}");
+
+        let (_, bytes) = default_wearer_chf_file(&p4k, gender).unwrap();
+        let chf = starbreaker_chf::ChfFile::from_chf(&bytes).unwrap().parse().unwrap();
+        let wear: Vec<String> = wear.iter().map(|s| s.to_string()).collect();
+        let placed = dress_entries(&db, &chf, &[], &wear).unwrap();
+        let sex = if gender == Gender::Male { "Male" } else { "Female" };
+        let garments = resolve_garments(&db, &placed.entries, sex, "body_itemport");
+        let items: Vec<&str> = garments.garments.iter().map(|g| g.item.as_str()).collect();
+        assert!(items.contains(&HAT), "{gender:?}: {items:?}");
+        assert!(!items.contains(&HOODED_JACKET), "{gender:?}: {items:?}");
+    }
+}
+
 #[test]
 fn a_clothes_outfit_goes_on_both_sexes() {
     let Some(p4k) = p4k() else { return };

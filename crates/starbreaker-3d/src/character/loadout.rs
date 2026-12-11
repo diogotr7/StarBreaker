@@ -13,7 +13,8 @@
 //!   geometry ([`super::rigid::rigid_geometry`]: a backpack's `.cdf`, a
 //!   `.cga`) is a rigid item ([`Garments::rigid`]), placed on a bone by
 //!   [`super::rigid`]; one with only the other gender's `.skin` is skipped. Ports an item lists in
-//!   `HiddenParts` ([`super::clothing`]) drop everything worn under them;
+//!   `HiddenParts` ([`super::clothing`]) drop everything worn under them,
+//!   when the item is worn itself ([`super::hidden::worn_hiders`]);
 //!   [`Garments::hidden_ports`] reports them for the CHF's own items.
 //! - [`worn_geometry`] / [`pick_worn_variant`]: the shared rule for what a
 //!   wearable item is worn as (its gendered `.skin` and material). Single
@@ -88,7 +89,8 @@ pub struct Garments {
     /// Rigid items: `geometry` is the item's own (any type), `material`
     /// empty (the geometry's own), `clothing` as for a garment.
     pub rigid: Vec<Garment>,
-    /// Every port a worn item hides (`HiddenParts`).
+    /// Every port a worn item hides (`HiddenParts`); an item on a hidden
+    /// port hides none.
     pub hidden_ports: Vec<String>,
 }
 
@@ -152,11 +154,17 @@ pub fn resolve_garments(db: &Database, entries: &[LoadoutEntry], gender: &str, r
         };
         all.push((path, garment, rigid));
     }
-    let hidden_ports: Vec<String> = all.iter().flat_map(|(_, g, _)| g.clothing.hidden_ports.iter().cloned()).collect();
+    // Only the items that are worn hide ports (an item on a hidden port is not).
+    let hiders = super::hidden::worn_hiders(
+        all.iter()
+            .map(|(path, g, _)| ((*path).clone(), super::hidden::Hider { class: g.item.clone(), ports: g.clothing.hidden_ports.clone() }))
+            .collect(),
+    );
+    let hidden_ports: Vec<String> = hiders.iter().flat_map(|h| h.ports.iter().cloned()).collect();
     let (rigid, garments): (Vec<_>, Vec<_>) = all
         .into_iter()
         .filter(|(path, g, _)| {
-            let hidden = path.iter().any(|p| hidden_ports.iter().any(|h| h.eq_ignore_ascii_case(p)));
+            let hidden = super::hidden::hider_of(path, &hiders).is_some();
             if hidden {
                 eprintln!("loadout item {}: on a hidden port, skipped", g.item);
             }
