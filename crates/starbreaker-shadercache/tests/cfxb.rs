@@ -8,8 +8,16 @@ use std::collections::HashMap;
 
 use starbreaker_shadercache::hlsl::{self, DecodeIssue};
 use starbreaker_shadercache::{
-    Grammar, SUPPORTED_CACHE_VERSION, ShaderCacheError, cfxb, grammar,
+    Grammar, SUPPORTED_CACHE_VERSIONS, ShaderCacheError, cfxb, grammar,
 };
+
+/// The newest supported cache version: the synthetic streams use its grammar.
+const NEWEST: u32 = SUPPORTED_CACHE_VERSIONS[SUPPORTED_CACHE_VERSIONS.len() - 1];
+
+/// Id of a keyword in a grammar, found by its text.
+fn id_of(g: &Grammar, text: &str) -> u32 {
+    g.ids().into_iter().find(|&id| g.get(id) == Some(text)).unwrap_or_else(|| panic!("grammar has no {text:?}"))
+}
 
 /// Build a minimal `FXB1` file with explicit tokens and string table.
 fn synthetic_bin(version: u32, tokens: &[u32], table: &[(u32, &str)]) -> Vec<u8> {
@@ -53,13 +61,9 @@ fn toy_grammar() -> Grammar {
     .expect("grammar")
 }
 
-/// Id of a keyword in the shipped grammar, found by its text.
+/// Id of a keyword in the newest shipped grammar, found by its text.
 fn shipped_id(text: &str) -> u32 {
-    let g = grammar::shipped();
-    g.ids()
-        .into_iter()
-        .find(|&id| g.get(id) == Some(text))
-        .unwrap_or_else(|| panic!("shipped grammar has no {text:?}"))
+    id_of(grammar::for_cache_version(NEWEST).expect("supported version"), text)
 }
 
 #[test]
@@ -125,24 +129,43 @@ fn preprocessor_branches_may_leave_braces_unbalanced() {
 }
 
 #[test]
-fn shipped_grammar_is_complete_and_keyed() {
-    let g = grammar::for_cache_version(SUPPORTED_CACHE_VERSION).expect("supported version");
-    assert_eq!(g.get(1), Some("#include"));
-    let ids = g.ids();
-    let max = *ids.last().expect("non-empty");
-    // Dense from 1, except the engine's unregistered technique-range end marker.
-    assert_eq!(max as usize - ids.len(), 1, "exactly one empty slot expected");
+fn shipped_grammars_are_complete_and_keyed() {
+    for version in SUPPORTED_CACHE_VERSIONS {
+        let g = grammar::for_cache_version(version).expect("supported version");
+        assert_eq!(g.get(1), Some("#include"));
+        let ids = g.ids();
+        let max = *ids.last().expect("non-empty");
+        // Dense from 1, except the engine's unregistered technique-range end marker.
+        assert_eq!(max as usize - ids.len(), 1, "{version:#010x}: exactly one empty slot expected");
+    }
+}
+
+#[test]
+fn the_5_0_grammar_is_the_4_10_grammar_with_two_inserted_keywords() {
+    // 5.0 registers two new shader flags; every keyword after each moves up
+    // by one id (grammar/README.md, "Provenance").
+    let old = grammar::for_cache_version(SUPPORTED_CACHE_VERSIONS[0]).expect("4.10");
+    let new = grammar::for_cache_version(SUPPORTED_CACHE_VERSIONS[1]).expect("5.0");
+    let slim = id_of(new, "SupportsSlimInstancing");
+    let high_spec = id_of(new, "ForcePixelMotionVectorsHighSpec");
+    assert_eq!(slim, id_of(old, "SupportsAttrInstancing") + 1);
+    assert_eq!(high_spec, id_of(old, "ForcePixelMotionVectors") + 2);
+    for id in old.ids() {
+        let moved = id + u32::from(id >= slim) + u32::from(id + 1 >= high_spec);
+        assert_eq!(new.get(moved), old.get(id), "4.10 id {id}");
+    }
+    assert_eq!(new.len(), old.len() + 2);
 }
 
 #[test]
 fn other_cache_versions_are_refused() {
-    let other = SUPPORTED_CACHE_VERSION ^ 0x0100_0000;
+    let other = NEWEST ^ 0x0100_0000;
     let err = grammar::for_cache_version(other).expect_err("must refuse");
     assert!(
         matches!(
             err,
             ShaderCacheError::UnsupportedCacheVersion { found, supported }
-                if found == other && supported == SUPPORTED_CACHE_VERSION
+                if found == other && supported == SUPPORTED_CACHE_VERSIONS
         ),
         "got {err:?}"
     );
@@ -166,7 +189,7 @@ fn decode_uses_the_shipped_grammar_for_its_version() {
         shipped_id(";"),
         0,
     ];
-    let bin = cfxb::parse(&synthetic_bin(SUPPORTED_CACHE_VERSION, &tokens, &[(name, "Common")]))
+    let bin = cfxb::parse(&synthetic_bin(NEWEST, &tokens, &[(name, "Common")]))
         .expect("parses");
     let text = hlsl::decode(&bin).expect("decodes");
     assert!(text.contains("#include Common"), "got: {text}");
@@ -177,7 +200,7 @@ fn decode_uses_the_shipped_grammar_for_its_version() {
 fn decode_refuses_an_untrusted_stream() {
     let tokens = [shipped_id("#if"), 0x7000_0001, 0];
     let bin = cfxb::parse(&synthetic_bin(
-        SUPPORTED_CACHE_VERSION,
+        NEWEST,
         &tokens,
         &[(0x7000_0001, "X")],
     ))

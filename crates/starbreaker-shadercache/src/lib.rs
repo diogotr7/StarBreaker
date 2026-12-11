@@ -2,8 +2,8 @@
 //!
 //! The crate ships no game data: no shader names, masks, sources or extracted
 //! blobs. Everything is read from the user's own installation at runtime,
-//! lazily, through [`ShaderPak`]. The one format table it carries is the shader
-//! keyword grammar for the latest known shader cache version ([`grammar`]);
+//! lazily, through [`ShaderPak`]. The only format tables it carries are the shader
+//! keyword grammars of the supported shader cache versions ([`grammar`]);
 //! shader bins of any other version are refused, never guessed at.
 //!
 //! ```no_run
@@ -27,7 +27,7 @@
 //! - [`pak`] — lazy index and reader for `Engine\ShaderCache_Vulkan.pak`, using
 //!   the ZIP reader from `starbreaker-p4k`.
 //! - [`cfxb`] — the `FXB1` shader-bin container (token stream + string table).
-//! - [`grammar`] — the shipped keyword grammar, keyed by cache version.
+//! - [`grammar`] — the shipped keyword grammars, keyed by cache version.
 //! - [`hlsl`] — token stream → HLSL text; [`hlsl::decode`] is the safe entry point.
 //! - [`genmask`] — `.ext` flag → generation-mask bits.
 //! - [`defaults`] — public parameter defaults from decoded shader source.
@@ -46,7 +46,7 @@ pub mod shcb;
 pub use cfxb::ShaderBin;
 pub use error::ShaderCacheError;
 pub use genmask::{Dependency, GenMask, GenMasks};
-pub use grammar::{Grammar, SUPPORTED_CACHE_VERSION};
+pub use grammar::{Grammar, SUPPORTED_CACHE_VERSIONS};
 pub use name::{Masks, Permutation, Stage};
 pub use pak::{EXT_PAK, ShaderPak, VULKAN_PAK, pak_entry, read_pak_entries, read_pak_entries_in};
 pub use reflect::{Binding, EntryPoint, Member, Reflection, ResourceClass, StageVar, reflect};

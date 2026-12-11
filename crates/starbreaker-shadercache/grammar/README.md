@@ -6,16 +6,20 @@ cache version word. It is a format table — keyword spellings and their ids —
 game content. Decoded shader source is game content and is never written into the
 repository.
 
-## Why exactly one, keyed by cache version
+## Why one per cache version
 
 Keyword ids are positions in the engine's parser token list, so one inserted
 keyword shifts every id after it. Across 95 client builds (3.0 to 4.10.2) there
 were six distinct grammars. Every grammar change shifted dozens to hundreds of ids,
 and every one coincided with a change of the cache version word. A stale grammar
 still resolves almost every id, so it decodes into plausible but wrong text, and no
-structural check reliably catches that. The crate therefore ships only the latest
-known grammar and refuses any other cache version
+structural check reliably catches that. The crate therefore hands out a grammar only
+for the exact cache version it was recorded for, and refuses any other version
 (`ShaderCacheError::UnsupportedCacheVersion`).
+
+It ships the grammars of the builds in use: LIVE and PTU
+(`SUPPORTED_CACHE_VERSIONS` in `src/grammar.rs`). A PTU build becomes LIVE later,
+and until then users export from both.
 
 ## Provenance
 
@@ -24,15 +28,34 @@ table the client's shader parser registers at start-up (`CParserBin::Init`), id 
 `#include`. Id 416 is absent on purpose: it is the engine's technique-range end
 marker, which is never registered.
 
-## Replacing it for a new game build
+`cache-00c84d0c.txt`: Star Citizen 5.0 PTU client (`sc-alpha-5.0.0`, P4 change
+13392454). It is the 0x00B222BE table with two shader flags inserted:
+`SupportsSlimInstancing` (id 346, after `SupportsAttrInstancing`) and
+`ForcePixelMotionVectorsHighSpec` (id 372, after `ForcePixelMotionVectors`). Every
+later id moves up by one per insertion, so the end marker is id 418. Two
+independent checks give the same table:
+
+- `cargo run -p starbreaker-shadercache --example grammar_align -- <4.10 Data.p4k> <5.0 Data.p4k>`.
+  The 225 bins whose source CRC is the same in both builds map 277 keyword ids
+  with no conflict, and only at the two insertion points does the offset grow.
+  In the changed bins, each keyword near a cut has the same neighbours as in the
+  4.10 source (`ShadowsDefaultDisabled` in GlassPBR, `InterferenceEnablesGlow;
+  UsesDamageMap;` in Organic, `MassiveInstancing_HeightSamples` in Vegetation).
+- The 5.0 client's string pool lists the parser keywords in table order, and has
+  the two new names exactly between those neighbours. The 4.10 client has neither.
+
+With this table every one of the 401 shader bins of that build decodes.
+
+## Adding a new game build
 
 When a new build's shader bins report a different cache version, the decoder
-refuses them. To move forward, a maintainer recovers that build's table locally,
-outside the repository, from that build's own client. Then they:
+refuses them. To move forward:
 
-1. replace this file with `cache-<newversion>.txt` (same format, same header);
-2. update `SUPPORTED_CACHE_VERSION` and the `include_str!` path in `src/grammar.rs`;
+1. recover that build's table: run `grammar_align` against the newest shipped
+   build, and confirm each insertion against the new client's keyword order;
+2. add `cache-<newversion>.txt` (same format, same header) and its version to
+   `SUPPORTED_CACHE_VERSIONS` and `SHIPPED_TEXT` in `src/grammar.rs`;
 3. run `cargo test -p starbreaker-shadercache`, then decode every bin of the new
    build with `hlsl::decode` and confirm none is refused.
 
-Keep only one grammar. The crate supports the current build, not history.
+When the newer build goes LIVE, remove the grammar that no build in use has.
