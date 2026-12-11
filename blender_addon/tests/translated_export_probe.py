@@ -69,6 +69,10 @@ class Texels:
         self.images: OrderedDict[str, numpy.ndarray] = OrderedDict()
 
     def image(self, path: str) -> numpy.ndarray:
+        if path == planning.RENDER_TO_TEXTURE:
+            # The probe has no object: the render target has no image, all four channels 0
+            # (docs/decomposed-export-contract.md, `shader_graph` textures; WOR-1416).
+            return numpy.zeros((1, 1, 4), dtype=numpy.uint8)
         if path in self.images:
             self.images.move_to_end(path)
             return self.images[path]
@@ -247,7 +251,8 @@ def main(root: Path, result_path: str, only: list[str]) -> None:
         for item in graph.inputs:
             if item.input_class == "palette_entry":
                 values[item.name] = PALETTE[planning.palette_output(item.entry, item.part)]
-        files = {name: str(root / relative) for name, relative in binding.textures.items()}
+        files = {name: relative if relative == planning.RENDER_TO_TEXTURE else str(root / relative)
+                 for name, relative in binding.textures.items()}
         sample = texels.sampler(files, {i.name: i.encoding for i in graph.inputs})
         for point, front in POINTS:
             probe.POINT = point

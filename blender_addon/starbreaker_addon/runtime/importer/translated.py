@@ -37,6 +37,7 @@ from ..constants import (
     MATERIAL_BUILT_MISSING_DATA,
     MATERIAL_BUILT_TRANSLATED,
     MATERIAL_SOURCE_DEFAULT,
+    PROP_IMAGE_NO_IMAGE,
     PROP_INSTANCE_GLOW_RGB,
     PROP_MATERIAL_SOURCE,
     PROP_TEMPLATE_KEY,
@@ -81,6 +82,26 @@ NO_GRAPH_REASON = "the package has no graph for this material"
 #: The path of a texture whose image is the decal texture of the object's palette
 #: (``docs/shader-graph-contract.md``, the material record).
 PALETTE_DECAL_TEXTURE = "$TintPaletteDecal"
+#: The image name of the render target of an object with no UI image.
+NO_IMAGE_NAME = "SB Render Target No Image"
+
+
+def render_target_no_image() -> Any:
+    """The render target of an object with no UI image: one pixel, all four channels 0.
+
+    The engine draws a UI into a render target only for an entity with a UI component
+    (``CRenderToTextureLinks::LinkRTTObject``); another object's target has no image
+    (``docs/decomposed-export-contract.md``, ``shader_graph`` textures; WOR-1416). A
+    generated image keeps its colour in the file, so nothing is packed or written."""
+    for image in bpy.data.images:
+        if image.get(PROP_IMAGE_NO_IMAGE):
+            return image
+    image = bpy.data.images.new(NO_IMAGE_NAME, 1, 1, alpha=True)
+    image.generated_color = (0.0, 0.0, 0.0, 0.0)
+    image.alpha_mode = "CHANNEL_PACKED"  # as the other images of the translated shaders
+    image.colorspace_settings.name = "Non-Color"
+    image[PROP_IMAGE_NO_IMAGE] = True
+    return image
 
 
 def _palette_parts(palette: PaletteRecord | None) -> dict[str, set[str]] | None:
@@ -233,12 +254,14 @@ class TranslatedMixin(MissingDataMixin):
 
     # -- build -----------------------------------------------------------------
 
-    def _translated_image(self, path: str, source: GraphInput) -> Any:
+    def _translated_image(self, path: str | None, source: GraphInput) -> Any:
         # The contract: alpha is the stored value, and so is the colour. With another alpha
         # mode Blender multiplies the colour by the alpha when it loads an 8-bit file, and
         # a texel with alpha 0 has no colour. The hand-made builders use other alpha modes
         # on their images, so a translated material has its own image of the file.
         # One search of the images of the file for each image of this run.
+        if path is None:
+            return render_target_no_image()
         images = self._translated_state()["images"]
         key = (path, source.encoding == "srgb")
         if key not in images:
@@ -259,12 +282,10 @@ class TranslatedMixin(MissingDataMixin):
         graph_plan, binding, files = translation.plan, translation.binding, translation.files
         if RENDER_TO_TEXTURE in files.values():
             # A screen: its render target is the UI image of this object (one material per image).
+            # An object with no UI image reads the image with all channels 0 (`None`, WOR-1416).
             resolved = self.package.resolve_path(ui_image_path) if ui_image_path else None
-            if resolved is None or not resolved.is_file():
-                entry = self._translated_state()["report"][material.name]
-                entry.update(source=MATERIAL_BUILT_HAND_PORT, reason="the object has no UI image for its render target")
-                return False
-            files = {name: str(resolved) if path == RENDER_TO_TEXTURE else path for name, path in files.items()}
+            target = str(resolved) if resolved is not None and resolved.is_file() else None
+            files = {name: target if path == RENDER_TO_TEXTURE else path for name, path in files.items()}
         graph = graph_plan.graph
         groups = self._translated_state()["groups"]
         if graph.variant_key not in groups:

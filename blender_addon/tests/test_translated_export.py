@@ -78,7 +78,7 @@ class ExportProbeRefusalTests(unittest.TestCase):
         self.assertGreater(report["variants"][0]["points"], 0)
         self.assertEqual(wrong_rows(report), [])
 
-    def test_missing_object_image_is_reported_without_aborting_other_variants(self) -> None:
+    def test_an_object_with_no_ui_image_renders_the_no_image_render_target(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             graphs = root / "Data/ShaderGraphs"
@@ -105,9 +105,10 @@ class ExportProbeRefusalTests(unittest.TestCase):
             self.assertEqual(run.returncode, 0, run.stdout[-4000:] + run.stderr[-4000:])
             report = json.loads(result.read_text())
         variants = {v["variant_key"]: v for v in report["variants"]}
-        self.assertIn("the object has no UI image", variants["synthetic-missing-image"]["error"])
-        self.assertNotIn("error", variants["synthetic-valid"])
-        self.assertGreater(variants["synthetic-valid"]["points"], 0)
+        # WOR-1416: the graph is built and its render target is the image with all channels 0.
+        for key in ("synthetic-missing-image", "synthetic-valid"):
+            self.assertNotIn("error", variants[key])
+            self.assertGreater(variants[key]["points"], 0)
         self.assertEqual(wrong_rows(report), [])
 
 

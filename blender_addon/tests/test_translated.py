@@ -769,13 +769,56 @@ class RenderTargetTests(TranslatedCase):
         # Two objects of one material: each shows its own UI image, as sRGB colour.
         self.assertEqual(images, {name: (str(self.root / "Data/UI" / name), True) for name in images})
 
-        # No UI image for the object: the hand port builds it, and the report says why.
-        material = fake_nodes.Material("no ui")
-        self.assertFalse(importer._build_translated_material(material, record, None, plan_for()))
+        # No UI image for the object (WOR-1416): the graph is built, and its render target is
+        # the image with all four channels 0 ("no image"), the same image for each such object.
+        no_image = []
+        with mock.patch.object(bpy.data, "images", FakeImages(), create=True):
+            for name in ("no ui", "no ui either"):
+                material = fake_nodes.Material(name)
+                self.assertTrue(importer._build_translated_material(material, record, None, plan_for()))
+                read = next(n for n in material.node_tree.nodes if n.bl_idname == "ShaderNodeTexImage" and n.label == "Map")
+                no_image.append(read.image)
+        self.assertEqual(tuple(no_image[0].generated_color), (0.0, 0.0, 0.0, 0.0))
+        self.assertIs(no_image[0], no_image[1])
         with contextlib.redirect_stdout(io.StringIO()):
             report = importer.publish_translation_report()
-        reasons = {entry["material"]: entry["reason"] for entry in report["fallbacks"]}
-        self.assertEqual(reasons, {"no ui": "the object has no UI image for its render target"})
+        self.assertEqual(report["fallbacks"], [])
+        self.assertEqual(report["translated"], 4)
+
+    def test_the_no_image_is_one_blank_image_with_all_channels_zero(self) -> None:
+        images = FakeImages()
+        with mock.patch.object(bpy.data, "images", images, create=True):
+            first = translated.render_target_no_image()
+            second = translated.render_target_no_image()
+        self.assertIs(first, second)
+        self.assertEqual(len(images.made), 1)
+        self.assertEqual((first.size, first.alpha, first.generated_type), ((1, 1), True, "BLANK"))
+        self.assertEqual(tuple(first.generated_color), (0.0, 0.0, 0.0, 0.0))
+        self.assertEqual((first.alpha_mode, first.colorspace_settings.name), ("CHANNEL_PACKED", "Non-Color"))
+
+
+class FakeImage(dict):
+    """A generated image of ``bpy.data.images.new``, with the values of a new Blender image."""
+
+    def __init__(self, name: str, width: int, height: int, alpha: bool) -> None:
+        super().__init__()
+        self.name, self.size, self.alpha = name, (width, height), alpha
+        self.generated_type, self.generated_color = "BLANK", (0.0, 0.0, 0.0, 1.0)
+        self.alpha_mode, self.colorspace_settings = "STRAIGHT", types.SimpleNamespace(name="sRGB")
+
+
+class FakeImages(list):
+    """``bpy.data.images``: ``new`` makes a generated image."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.made: list[FakeImage] = []
+
+    def new(self, name: str, width: int, height: int, alpha: bool = False) -> FakeImage:
+        image = FakeImage(name, width, height, alpha)
+        self.append(image)
+        self.made.append(image)
+        return image
 
 
 class SourceSettingTests(TranslatedCase):

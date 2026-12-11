@@ -10,6 +10,7 @@ import fake_nodes
 
 fake_nodes.install()
 from starbreaker_addon.runtime.importer.builders import BuildersMixin
+from starbreaker_addon.runtime.importer import translated
 
 
 class StrictMaterialsTests(unittest.TestCase):
@@ -75,15 +76,18 @@ class StrictLifecycleTests(base.TranslatedCase):
             with self.assertRaisesRegex(LegacyBuilderError, 'no graph for this material'):
                 self.managed(self.importer(), record)
 
-    def test_missing_object_render_target_cannot_fall_back(self):
+    def test_an_object_with_no_ui_image_is_translated_not_refused(self):
         document = samples.document('strict-screen', [samples.UV, samples.texture('Map', 'srgb')],
             [{'id': 'read', 'op': 'sample', 'args': [{'input': 'UV'}], 'texture': 'Map'}],
             {'emission': {'op': 'read', 'output': 'color'}})
         record = self.record(document)
         record.raw[planning.SIDECAR_FIELD]['textures']['Map'] = planning.RENDER_TO_TEXTURE
-        with mock.patch.dict(os.environ, STARBREAKER_STRICT_TRANSLATED='1'):
-            with self.assertRaisesRegex(LegacyBuilderError, 'no UI image'):
-                self.managed(self.importer(), record)
+        # WOR-1416: its render target is the image with all channels 0; no builder is entered.
+        with mock.patch.dict(os.environ, STARBREAKER_STRICT_TRANSLATED='1'), \
+                mock.patch.object(translated, 'render_target_no_image', return_value=None):
+            material = self.managed(self.importer(), record)
+        from starbreaker_addon.runtime.constants import PROP_MATERIAL_SOURCE, MATERIAL_BUILT_TRANSLATED
+        self.assertEqual(material[PROP_MATERIAL_SOURCE], MATERIAL_BUILT_TRANSLATED)
 
     def test_translated_builds_still_apply_shared_identity_and_settings(self):
         record = self.record(samples.constants())
