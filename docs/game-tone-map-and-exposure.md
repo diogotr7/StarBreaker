@@ -246,3 +246,24 @@ only in how dark the Clipper interior is, and that gap is now open in two places
 frame's weight in the darkest bucket (black included). With no dark discard, a
 black backdrop counts at full weight and raises the exposure; read that number
 before reading a shot's exposure as a finding about its lighting.
+
+### Interior light level (WOR-1524): not closed, the rows stay
+
+WOR-1524 checked the Clipper interior's own light against the light rule
+(`docs/engine-light-ambient-exposure-rule.md`, section 5, "Interior light level
+(WOR-1524)"): lamps and unlinked emissives follow it, and the one missing part, the
+light-side term of the linked glow (section 4), is now built. The eight shots were
+rendered again with it (same cameras and settings, `patch_glow.py` gives the WOR-1452
+scenes the new values) and `exposure_fit.py` was run again:
+
+| Rule | Fit | Clipper 6 median (left, right) | Hyun 6 median (left, right) |
+|---|---|---|---|
+| line | `evComp = 0.585 EV - 5.56` (was `0.582 EV - 5.54`) | 0.95, 0.92 (was 0.91, 0.86) | 2.78, 5.03 (was 2.79, 5.04) |
+| constant | 9.22 (was 9.25) | 0.41, 0.39 (was 0.38, 0.36) | 2.62, 4.73 (was 2.63, 4.75) |
+
+The done line (both within 1.5x) is still not met, so the registered rows stay. With
+either rule, Hyun 6 is about 3 to 5x too bright where Clipper 6 is right or too dark:
+the two interiors disagree with each other at one exposure rule, so no exposure rule
+alone can meet the done line. The next places to look are the hangar side
+(WOR-1517) and the exposure meter. Outputs: `ships/wor1452/work/wor1524/`
+(`fit_old.out`, `fit_new.out`, renders in `ships/wor1452/r1524_clipper/`, `r1524_hyun/`).

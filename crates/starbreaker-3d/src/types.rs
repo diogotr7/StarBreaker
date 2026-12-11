@@ -985,6 +985,10 @@ pub struct LightInfo {
     /// Authored miscParams multiplier, retained separately from the legacy proxy.
     #[serde(default)]
     pub glow_multiplier: Option<f32>,
+    /// Authored `miscParams.linkIgnoresColor`: a GeomLink-linked brush glows
+    /// with the luminance of the light colour instead of the colour (WOR-1524).
+    #[serde(default)]
+    pub link_ignores_color: Option<bool>,
     /// For spot lights: inner cone angle in degrees.
     pub inner_angle: Option<f32>,
     /// For spot lights: outer cone angle in degrees.

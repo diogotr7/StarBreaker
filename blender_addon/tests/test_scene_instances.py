@@ -337,8 +337,9 @@ class EntityLightImportTests(unittest.TestCase):
         module = _load_orchestration()
         collection = SimpleNamespace(objects=SimpleNamespace(link=lambda _: None))
         seen = []
+        # A planar light of 1 x 3 m: its geometry term (WOR-1524) is 3 x (1 + 1/1)^2 = 12.
         light = {"geom_link_brush_key": "7", "source_container_index": 0, "glow_multiplier": 2.0,
-                 "active_state": "on", "states": {"on": {"color": [1.0, 0.5, 0.25], "intensity_raw": 3.0}}}
+                 "light_type": "Planar", "plane_width_m": 1.0, "plane_height_m": 3.0, "active_state": "on", "states": {"on": {"color": [1.0, 0.5, 0.25], "intensity_raw": 3.0}}}
         scene_raw = {"interiors": [{"lights": [light]}]}
         placements = [SimpleNamespace(raw={"brush_key": brush}, entity_class_guid="guid", cgf_path=None,
                                       material_path=None, material_sidecar=None, mesh_asset="m", ui_bindings=[],
@@ -355,7 +356,7 @@ class EntityLightImportTests(unittest.TestCase):
             container_transform=None, placements=placements, lights=[])
         module.OrchestrationMixin.import_interior_container(importer, interior, _FakeObject("package", None), 0)
         self.assertEqual(len(seen), 2)
-        self.assertEqual(json.loads(seen[0]), {"active": [6.0, 3.0, 1.5], "states": {"on": [6.0, 3.0, 1.5]}})
+        self.assertEqual(json.loads(seen[0]), {"active": [72.0, 36.0, 18.0], "states": {"on": [72.0, 36.0, 18.0]}})
         self.assertIsNone(seen[1])
 
 

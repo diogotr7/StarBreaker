@@ -257,6 +257,16 @@ against the image mean, which a thin strip barely moves: the strip at glow
 engine's auto exposure (section 6), such a strip may already clip white. So the comparison has to be made with `--exposure auto` before any
 further factor is looked for.
 
+Built in WOR-1524 (exporter `blend_assembly/instance_glow.rs`, add-on
+`runtime/instance_glow.py`; contract: Light Records), with `colour2` taken as
+white and the projector `4 r²` flag as unset; the unit-byte clamp and the 1/512
+rounding are not applied. The export now carries `miscParams.linkIgnoresColor`
+as `link_ignores_color`. On the Clipper the term is 0.25 to 3.5 for projectors,
+12.6 to 33 for omnis and 0.7 to 4.2 for planar lights, so a linked strip now
+glows at about 0.01 to 2.6. That is still far below the unlinked siblings'
+25 to 36, and it hardly changes the interior light level (section 5,
+"Interior light level (WOR-1524)").
+
 ## 5. Ambient and reflections
 
 - Hangar (`hangar_xltop_001.soc`): `EnvironmentProbe` entities
@@ -311,6 +321,35 @@ Sources: `TiledShadingFragLib` (`TiledForwardShading`), `MergedTiledShading`
   the Clipper scene. The dark Clipper interior of WOR-1452 is not a missing ambient
   term (`docs/game-tone-map-and-exposure.md`, "Interior fill light (WOR-1514)").
 
+
+### Interior light level (WOR-1524)
+
+What sets the Clipper interior's own light, checked against the rules above on the
+WOR-1452 scene (`ships/wor1452/clipper.blend`, shots 6 and 7):
+
+- **Ship lamps follow the rule.** Lamp by lamp at points on the shot 6 corridor
+  walls: the scene.blend power is `4π² I rb²` (a cabin projector `I = 1, rb = 0.2`
+  is 1.58 W, `I = 0.5` is 0.79 W), and the strongest projectors that reach the
+  walls are occluded by the bulkheads. The walls get about 3e-4 scene units of
+  direct lamp light, as the render's light groups show. No lamp is missing; most
+  projectors point at the floor.
+- **Unlinked emissives follow the rule** (`400 Glow²`: 25 for
+  `Decal_Glow_Unlinked`, 16 for `Decal_Button_Glow_Unlinked`). They give most of
+  the ship-emissive share of the wall light (26 to 34% at the walls, 62% at the
+  ceiling).
+- **Linked emissives** were the one part not built (section 4). With it built the
+  medians move by 3 to 9% on Clipper 6 and 7 and not at all on Hyun 6
+  (`exposure_fit.py`, below).
+
+Within one frame (exposure cancels), against the hangar seen through the Clipper 6
+canopy, the render's walls and floor are 4.3 to 8.4x too dark and its ceiling is
+right (1.03x). Corridor walls lit by the lamps and the unlinked strips are too
+dark; the ceiling, which the strips light directly, is right. Open causes, none
+found in the ship data: the hangar side of the ratio (WOR-1517: hangar walls 5 to
+21x too bright against the hull), and the CPU light constant `K` (section 1), which
+would scale every lamp against every emissive. Scripts and outputs:
+`ships/wor1452/work/wor1524/`.
+
 ## 6. Exposure
 
 Auto exposure, histogram metered to middle grey with an EV-dependent
@@ -343,5 +382,5 @@ registered in `docs/game-tone-map-and-exposure.md`).
 | retire `LIGHT_AUTHORED_INTENSITY_SCALE`, `AMBIENT_PROXY_DIRECT_FACTOR`, `LIGHT_VISUAL_GAIN` | exporter + add-on | after the add-on uses the rule (WOR-1049) |
 | Cycles window `phys * fade * (t d / rb)^2`, `f = 0.2` stand-in | exporter lamp node tree + add-on `create_light` | done (WOR-1360 rule, WOR-1361 build) |
 | `K`, planar size, shot-8 exposure | Tom | WOR-1318 |
-| instance glow of a linked brush: light-side geometry term (section 4) | exporter `blend_assembly/instance_glow.rs` | found (WOR-1463), not built; `colour2` and one projector flag still unknown. `GlowFactor` built in the shader graph (WOR-1463) |
+| instance glow of a linked brush: light-side geometry term (section 4) | exporter `blend_assembly/instance_glow.rs` + add-on `runtime/instance_glow.py` | built (WOR-1524) with `colour2` = white and the projector `4 r²` flag unset (both still unknown); `link_ignores_color` exported. `GlowFactor` built in the shader graph (WOR-1463) |
 | render comparison against shot 1 | add-on | window only: bg/hull 2.31 -> 0.83 with `f = 0.2` (WOR-1361); albedo still open (WOR-1359) |

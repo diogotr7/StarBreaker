@@ -2108,6 +2108,7 @@ fn build_light_info_from_fields(
             .filter(|s| s.parse::<i32>().is_err())
             .map(str::to_owned),
         glow_multiplier,
+        link_ignores_color: source.boolean("miscParams.linkIgnoresColor"),
         intensity_candela_proxy_model: crate::types::light_proxy_model(),
         attachment: None,
         light_style: active.and_then(|s| s.light_style),

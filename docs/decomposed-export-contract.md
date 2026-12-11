@@ -437,6 +437,7 @@ attribute.
 | `fade_min_distance_m`, `fade_max_distance_m` | `fadeParams.minDistance`, `maxDistance` | null |
 | `importance` | component `importance` (integer or DataCore enum option index) | null |
 | `glow_multiplier` | `miscParams.glowMultiplier` | null |
+| `link_ignores_color` | `miscParams.linkIgnoresColor` (WOR-1524, additive) | null |
 | `geom_link_brush_key` | baked light's `<GeomLink BrushID="N"/>` | null |
 
 `geom_link_brush_key` (WOR-1372, additive) is the `brush_key` of the placement
@@ -446,8 +447,18 @@ light: `Emissive = glowColour * (materialGlow + instanceGlow * GlowFactor)`
 (`ShadeLib.CalculateEmissive`). That is the only glow of a material with
 MtlFlags bit `0x8000` and no `Glow` (for example `Glow_Linked` and
 `Decal_Glow_Linked`). The CPU sets the value, and the shader cache does not
-show it. The working reading is the light's state colour × intensity ×
-`glow_multiplier`, in the light's own units. `GlowFactor` is per material
+show it; it was read from the LIVE executable
+(`docs/engine-light-ambient-exposure-rule.md` section 4). The value is the
+light's state colour × intensity × `glow_multiplier` × a geometry term
+(WOR-1524), in the light's own units. The geometry term is `4π (1 + r)²` for
+`Omni` / `SoftOmni` (`r` = `bulb_radius_m`, at least 0.002);
+`Ω (1 + r)²` for `Projector`, with `Ω = 4 asin(sin² a)` and `a` =
+`outer_angle` (at most 87.5°), halved when `projector_texture` is set; and
+`w h (1 + 1/r)²` for `Planar` (`w`, `h` = `plane_width_m`, `plane_height_m`,
+each at least 0.004; `r = (w + h) / 4`). A light of another type, or one
+without the size its type needs, gives no glow (warning). With
+`link_ignores_color` true, the colour is replaced by its Rec. 709 luminance
+in all three channels. `GlowFactor` is per material
 and lives in the shader graph, not here: 0 without MtlFlags `0x8000`, 1 with
 it, 2 with it and a `TexSlot1` texture (WOR-1463). A link
 that names no brush of the light's `.soc` is dropped with a warning. A `.soc`
@@ -458,7 +469,8 @@ with a second IncludedObjects list gives the brushes of that list no key.
 text `{"active": [r, g, b], "states": {"<state>": [r, g, b], ...}}`. Each
 value is the sum over the lights in any light list whose
 `geom_link_brush_key` and `source_container_index` name the placement, of
-the state colour × `intensity_raw` × `glow_multiplier`. `active` sums each
+the state colour × `intensity_raw` × `glow_multiplier` × the geometry
+term above (before WOR-1524: without it). `active` sums each
 light's `active_state`; `states` sums by state name, so a state switcher can
 set the value for the state it applies. A state with `use_temperature` has
 the colour of its `temperature`, as the light does. A light without

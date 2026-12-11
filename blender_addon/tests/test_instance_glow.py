@@ -1,4 +1,5 @@
-"""The instance glow of a GeomLink-linked brush (`runtime/instance_glow.py`, WOR-1382).
+"""The instance glow of a GeomLink-linked brush (`runtime/instance_glow.py`, WOR-1382;
+light-side geometry term and ``link_ignores_color``, WOR-1524).
 
 The values are synthetic: arbitrary colours, intensities and multipliers that
 show each term of the rule, not game values."""
@@ -6,6 +7,7 @@ show each term of the rule, not game values."""
 from __future__ import annotations
 
 import json
+import math
 import sys
 import types
 import unittest
@@ -44,7 +46,14 @@ from starbreaker_addon.runtime.instance_glow import (  # noqa: E402
 
 def light(brush="7", container=0, multiplier=2.0, active="on", **states):
     return {"geom_link_brush_key": brush, "source_container_index": container, "glow_multiplier": multiplier,
-            "active_state": active, "states": states}
+            "light_type": "Omni", "bulb_radius_m": 1.0, "active_state": active, "states": states}
+
+
+G = 16.0 * math.pi  # geometry term of light(): an omni of bulb radius 1 m, 4π (1 + 1)²
+
+
+def scaled(values, factor=G):
+    return [v * factor for v in values]
 
 
 ON = {"color": [1.0, 0.5, 0.25], "intensity_raw": 3.0}
@@ -55,14 +64,16 @@ class LinkedInstanceGlowTests(unittest.TestCase):
     def test_a_light_gives_colour_times_intensity_times_multiplier(self) -> None:
         glows = linked_instance_glows({"interiors": [{"lights": [light(on=ON, off=OFF)]}]})
         self.assertEqual(json.loads(glows[(0, "7")]),
-                         {"active": [6.0, 3.0, 1.5], "states": {"off": [0.0, 0.0, 0.0], "on": [6.0, 3.0, 1.5]}})
+                         {"active": scaled([6.0, 3.0, 1.5]), "states": {"off": [0.0, 0.0, 0.0], "on": scaled([6.0, 3.0, 1.5])}})
 
     def test_the_lights_of_a_brush_add_up_over_every_light_list(self) -> None:
         scene = {"interiors": [{"lights": [light(on=ON)]}], "children": [{"lights": [light(multiplier=1.0, on=ON)]}],
                  "root_entity": {"lights": [light(active="off", on=ON, off=OFF)]}}
         payload = json.loads(linked_instance_glows(scene)[(0, "7")])
-        self.assertEqual(payload["active"], [9.0, 4.5, 2.25])  # the root light is off
-        self.assertEqual(payload["states"]["on"], [15.0, 7.5, 3.75])
+        for got, want in zip(payload["active"], scaled([9.0, 4.5, 2.25])):  # the root light is off
+            self.assertAlmostEqual(got, want)
+        for got, want in zip(payload["states"]["on"], scaled([15.0, 7.5, 3.75])):
+            self.assertAlmostEqual(got, want)
 
     def test_the_brush_is_named_by_its_container_and_key(self) -> None:
         scene = {"interiors": [{"lights": [light(on=ON), light(container=1, on=ON), light(brush="8", on=ON)]}]}
@@ -80,8 +91,44 @@ class LinkedInstanceGlowTests(unittest.TestCase):
     def test_a_temperature_state_has_the_colour_of_its_temperature(self) -> None:
         warm = {"color": [0.0, 0.0, 1.0], "intensity_raw": 1.0, "use_temperature": True, "temperature": 3000.0}
         payload = json.loads(linked_instance_glows({"interiors": [{"lights": [light(multiplier=1.0, on=warm)]}]})[(0, "7")])
-        for got, want in zip(payload["active"], kelvin_to_linear_rgb(3000.0)):
+        for got, want in zip(payload["active"], scaled(kelvin_to_linear_rgb(3000.0))):
             self.assertAlmostEqual(got, want)
+
+    def _active(self, **fields):
+        glows = linked_instance_glows({"interiors": [{"lights": [{**light(multiplier=1.0, on=ON), **fields}]}]})
+        return json.loads(glows[(0, "7")])["active"] if glows else None
+
+    def assertRgb(self, got, want) -> None:
+        for g, w in zip(got, want):
+            self.assertAlmostEqual(g, w, places=9)
+
+    def test_an_omni_term_is_4pi_one_plus_bulb_radius_squared(self) -> None:
+        self.assertRgb(self._active(bulb_radius_m=0.5), scaled([3.0, 1.5, 0.75], 4 * math.pi * 2.25))
+        # the setter clamps the bulb radius to 2 mm
+        self.assertRgb(self._active(light_type="SoftOmni", bulb_radius_m=0.0), scaled([3.0, 1.5, 0.75], 4 * math.pi * 1.002 ** 2))
+
+    def test_a_projector_term_is_the_frustum_solid_angle_halved_with_a_texture(self) -> None:
+        omega = 4 * math.asin(math.sin(math.radians(45.0)) ** 2)
+        self.assertRgb(self._active(light_type="Projector", bulb_radius_m=0.5, outer_angle=45.0), scaled([3.0, 1.5, 0.75], omega * 2.25))
+        self.assertRgb(self._active(light_type="Projector", bulb_radius_m=0.5, outer_angle=45.0, projector_texture="t.dds"),
+                       scaled([3.0, 1.5, 0.75], 0.5 * omega * 2.25))
+        wide = 4 * math.asin(math.sin(math.radians(87.5)) ** 2)  # half FOV clamped to 87.5 degrees
+        self.assertRgb(self._active(light_type="Projector", bulb_radius_m=0.5, outer_angle=89.0), scaled([3.0, 1.5, 0.75], wide * 2.25))
+
+    def test_a_planar_term_is_its_area_times_one_plus_inverse_radius_squared(self) -> None:
+        self.assertRgb(self._active(light_type="Planar", plane_width_m=1.0, plane_height_m=3.0), scaled([3.0, 1.5, 0.75], 12.0))
+        r = 1.004 / 4  # each side clamped to 4 mm
+        self.assertRgb(self._active(light_type="Planar", plane_width_m=1.0, plane_height_m=0.0),
+                       scaled([3.0, 1.5, 0.75], 0.004 * (1 + 1 / r) ** 2))
+
+    def test_link_ignores_color_glows_with_the_luminance_in_every_channel(self) -> None:
+        luminance = 0.2126 * 3.0 + 0.7152 * 1.5 + 0.0722 * 0.75
+        self.assertRgb(self._active(link_ignores_color=True), [luminance * G] * 3)
+
+    def test_a_light_without_its_geometry_adds_nothing(self) -> None:
+        self.assertIsNone(self._active(light_type="Projector", outer_angle=None))
+        self.assertIsNone(self._active(light_type="Planar", plane_width_m=None, plane_height_m=1.0))
+        self.assertIsNone(self._active(light_type="Ambient"))
 
     def test_kelvin_is_clamped_to_the_range_of_the_exporter(self) -> None:
         self.assertEqual(kelvin_to_linear_rgb(100.0), kelvin_to_linear_rgb(1000.0))
