@@ -337,13 +337,6 @@ fn draw_non_text_node(
         return;
     }
 
-    if node
-        .node_type
-        .eq_ignore_ascii_case("BuildingBlocks_WidgetManufacturerLogo")
-    {
-        draw_manufacturer_logo_ir(node, document, ctx, atlas, pixmap);
-    }
-
     // A `WidgetList` is a pure layout container in the engine: it renders its
     // items, never its own authored background (the power screen's
     // `list_PowerAssignmentList` carries an enabled editor-yellow ColorSolid
@@ -457,7 +450,17 @@ fn draw_non_text_node(
             None
         } else if is_svg {
             effective_svg_bytes
-                .and_then(|bytes| rasterize_svg_for_node(node, bytes, iw, ih, fill_override))
+                .and_then(|bytes| {
+                    let logo_content = node
+                        .parent_id
+                        .and_then(|pid| document.nodes.iter().find(|n| n.id == pid))
+                        .is_some_and(|parent| {
+                            parent
+                                .node_type
+                                .eq_ignore_ascii_case("BuildingBlocks_WidgetManufacturerLogo")
+                        });
+                    rasterize_svg_for_node(node, bytes, iw, ih, fill_override, logo_content)
+                })
         } else {
             atlas.resolve(asset_ref, iw, ih).or_else(|| {
                 (normalised_asset_ref != asset_ref)
@@ -589,147 +592,6 @@ fn inset_fill_rect_for_token_border(node: &UiIrNode, rect: Rect, fallback: TskRe
     }
 
     TskRect::from_xywh(rect.x + inset, rect.y + inset, inset_w, inset_h).unwrap_or(fallback)
-}
-
-fn brand_slug_from_ir(document: &UiIrDocument, ctx: &ComposeContext<'_>) -> String {
-    let source = document.selected_style_source.as_deref().unwrap_or(&ctx.style.name);
-    let token = source
-        .split(':')
-        .next_back()
-        .unwrap_or(source)
-        .trim()
-        .trim_start_matches("s_")
-        .to_ascii_lowercase();
-
-    token
-        .chars()
-        .filter(|ch| ch.is_ascii_alphanumeric() || *ch == '_')
-        .collect::<String>()
-}
-
-fn draw_manufacturer_logo_ir(
-    node: &UiIrNode,
-    document: &UiIrDocument,
-    ctx: &ComposeContext<'_>,
-    atlas: &AtlasLibrary<'_>,
-    pixmap: &mut Pixmap,
-) {
-    let draw_rect = ir_rect_to_layout_rect(node.computed_rect);
-    if draw_rect.w < 0.5 || draw_rect.h < 0.5 {
-        return;
-    }
-
-    let brand = brand_slug_from_ir(document, ctx);
-    let logo_brand = brand_logo_slug(&brand);
-    let brand_title = brand_title(logo_brand);
-    let candidates = [
-        format!("UI/Textures/Signs/Brands/{logo_brand}/{brand_title}_logo.svg"),
-        format!("UI/Textures/Vector/General/BrandLogos/logo_{logo_brand}_a.svg"),
-        format!("UI/Textures/Signs/Brands/{logo_brand}/{brand_title}_logo.dds"),
-    ];
-
-    let iw = draw_rect.w.round().max(1.0) as u32;
-    let ih = draw_rect.h.round().max(1.0) as u32;
-    let tint = manufacturer_logo_tint(node, ctx);
-    let fill_override = Some(tint);
-
-    for raw_path in candidates {
-        let norm = UiAssetResolver::normalise_path(&raw_path);
-        if UiAssetResolver::is_reference_overlay(&norm) {
-            continue;
-        }
-
-        if norm.ends_with(".svg") {
-            // The engine renders the logo SVG per its AUTHORED asset layout —
-            // contain-fit at the authored contain position (the medical
-            // footer's Logo authors Contain/0/0: the square Bioticorp SVG
-            // width-fits its 120×140 box top-anchored, reference rows
-            // 1016–1055). No alpha-balance recentring (a prior recentring
-            // offset drew the glyph ~11px low and the stretch ~15% tall).
-            let contained = node
-                .asset_layout
-                .as_ref()
-                .and_then(|layout| layout.scaling_behavior.as_deref())
-                .is_some_and(|behavior| behavior.eq_ignore_ascii_case("Contain"));
-            let rasterized = atlas.fetch_raw(&norm).and_then(|svg_bytes| {
-                if contained {
-                    let layout = node.asset_layout.as_ref().expect("contain layout");
-                    let (cx, cy) = flip_adjusted_contain_position(layout);
-                    crate::bb_svg::rasterize_svg_contained(
-                        &svg_bytes,
-                        iw,
-                        ih,
-                        fill_override,
-                        cx,
-                        cy,
-                    )
-                } else {
-                    crate::bb_svg::rasterize_svg(&svg_bytes, iw, ih, fill_override)
-                }
-            });
-            if let Some(img) = rasterized {
-                blit_atlas_image_tinted(
-                    pixmap,
-                    &img,
-                    draw_rect.x as i32,
-                    draw_rect.y as i32,
-                    [1.0, 1.0, 1.0, 1.0],
-                    node.alpha,
-                );
-                return;
-            }
-            continue;
-        }
-
-        if let Some(img) = atlas.resolve(&norm, iw, ih) {
-            blit_atlas_image_tinted(
-                pixmap,
-                &img,
-                draw_rect.x as i32,
-                draw_rect.y as i32,
-                tint,
-                node.alpha,
-            );
-            return;
-        }
-    }
-}
-
-pub(crate) fn manufacturer_logo_tint(node: &UiIrNode, ctx: &ComposeContext<'_>) -> [f32; 4] {
-    node.icon_tint_colour
-        .or_else(|| {
-            node.icon_tint_colour_token
-                .as_deref()
-                .and_then(|token| resolve_colour_token(ctx, token))
-        })
-        .or(node.background_fill_colour)
-        .or_else(|| {
-            node.background_fill_colour_token
-                .as_deref()
-                .and_then(|token| resolve_colour_token(ctx, token))
-        })
-        .or(node.stroke_colour)
-        .or_else(|| {
-            node.stroke_colour_token
-                .as_deref()
-                .and_then(|token| resolve_colour_token(ctx, token))
-        })
-        .unwrap_or([1.0, 1.0, 1.0, 1.0])
-}
-
-fn brand_logo_slug(slug: &str) -> &str {
-    match slug {
-        "bioc" => "bioticorp",
-        other => other,
-    }
-}
-
-fn brand_title(slug: &str) -> String {
-    let mut chars = slug.chars();
-    match chars.next() {
-        Some(first) => first.to_ascii_uppercase().to_string() + chars.as_str(),
-        None => String::new(),
-    }
 }
 
 /// FOREGROUND (glyph/icon) token resolution. The enum truth is
@@ -1010,6 +872,7 @@ pub(crate) fn rasterize_svg_for_node(
     target_w: u32,
     target_h: u32,
     fill_override: Option<[f32; 4]>,
+    logo_content: bool,
 ) -> Option<RgbaImage> {
     // `scalingBehavior: Contain` is the universal authored default on
     // `svgFill`, but the engine's rendering differs by widget role:
@@ -1024,6 +887,12 @@ pub(crate) fn rasterize_svg_for_node(
     // card/system glyphs (the battery/output card icons) are squashed to their
     // box in-game — the battery glyph fills its flex-shrunk slot at the box
     // aspect, not the SVG's — so they keep the nine-slice/stretch pipeline.
+    // `logo_content`: the shape is the content a `WidgetManufacturerLogo`
+    // instantiates (its ManufacturerLogoWidgetStandard root). It follows the
+    // same rule: the medical footer's Bioticorp logo contain-fits its 120×140
+    // box top-anchored in-game (reference rows 1016–1055); stretched it draws
+    // rows 1022–1067. (`canvas-proxy-root` alone is too broad: the power
+    // MFD's battery/system icons carry it and stretch in-game.)
     let is_icon_element_instance = node
         .resolved_style_tags
         .iter()
@@ -1032,7 +901,7 @@ pub(crate) fn rasterize_svg_for_node(
                 .as_deref()
                 .is_some_and(|name| name.eq_ignore_ascii_case("icon-element-instance"))
         });
-    if (node.custom_shape.is_none() || is_icon_element_instance)
+    if (node.custom_shape.is_none() || is_icon_element_instance || logo_content)
         && node
             .asset_layout
             .as_ref()
@@ -2788,25 +2657,6 @@ fn fill_rect_ts(pixmap: &mut Pixmap, rect: TskRect, rgba: [f32; 4], alpha: f32) 
 /// Fill a `corner_radius`-rounded rect (the radius is clamped to half the box,
 /// so a large radius on a small square yields a circle — the velocity / g-force
 /// ball centre dot). Falls back to a plain rect fill when the path degenerates.
-
-fn blit_atlas_image_tinted(
-    pixmap: &mut Pixmap,
-    img: &RgbaImage,
-    dx: i32,
-    dy: i32,
-    tint: [f32; 4],
-    alpha: f32,
-) {
-    blit_atlas_image_tinted_with_mode(
-        pixmap,
-        img,
-        dx,
-        dy,
-        tint,
-        alpha,
-        BlendMode::SourceOver,
-    );
-}
 
 /// Per-blit LUT of the tinted-texel encode for one channel: the straight sRGB
 /// result (0..1) of modulating each of the 256 texel bytes by `tint_lin`.

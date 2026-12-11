@@ -738,41 +738,6 @@ mod tests {
     }
 
 
-    #[test]
-    fn manufacturer_logo_tint_prefers_source_icon_tint_over_derived_accent() {
-        let style = stub_style();
-        let defaults = crate::defaults::DefaultValueRegistry::with_well_known_path_defaults();
-        let assets = minimal_swf_assets();
-        let ctx = ComposeContext {
-            style: &style,
-            defaults: &defaults,
-            assets: &assets,
-            hologram_fetcher: None,
-        };
-        let mut node = blank_node("widget_manufacturer_logo");
-        node.icon_tint_colour = Some([0.2, 0.6, 0.9, 1.0]);
-
-        assert_eq!(manufacturer_logo_tint(&node, &ctx), [0.2, 0.6, 0.9, 1.0]);
-    }
-
-
-    #[test]
-    fn manufacturer_logo_tint_falls_back_to_neutral_when_ir_has_no_style() {
-        let style = stub_style();
-        let defaults = crate::defaults::DefaultValueRegistry::with_well_known_path_defaults();
-        let assets = minimal_swf_assets();
-        let ctx = ComposeContext {
-            style: &style,
-            defaults: &defaults,
-            assets: &assets,
-            hologram_fetcher: None,
-        };
-        let node = blank_node("widget_manufacturer_logo");
-
-        assert_eq!(manufacturer_logo_tint(&node, &ctx), [1.0, 1.0, 1.0, 1.0]);
-    }
-
-
     fn uniform_test_border(width: f32, colour: [f32; 4]) -> UiIrBorder {
         let side = crate::ui_ir::UiIrBorderSide {
             width,
@@ -931,7 +896,7 @@ mod tests {
             tag_name: Some("icon-element-instance".to_string()),
         }];
 
-        let img = rasterize_svg_for_node(&node, svg, 80, 40, None).expect("raster");
+        let img = rasterize_svg_for_node(&node, svg, 80, 40, None, false).expect("raster");
         assert_eq!((img.width(), img.height()), (80, 40));
         // Contained 10:20 into 80×40 → drawn width = 20px, centred (x 30..50);
         // the left margin must be fully transparent, the centre opaque.
@@ -939,6 +904,45 @@ mod tests {
         let centre_opaque = (0..40).any(|y| img.get_pixel(40, y)[3] > 0);
         assert!(!left_margin_opaque, "left margin must be transparent under Contain");
         assert!(centre_opaque, "glyph must draw in the centre");
+    }
+
+    /// The shape a `WidgetManufacturerLogo` instantiates (its
+    /// ManufacturerLogoWidgetStandard root) contain-fits at its authored
+    /// position: the square Bioticorp SVG width-fits its 120×140 box
+    /// top-anchored in-game. A square 10×10 glyph in a 40×80 box at
+    /// Contain/0/0 must occupy only the top 40 rows; the same shape that is
+    /// not logo content keeps the stretch.
+    #[test]
+    fn manufacturer_logo_content_svg_contain_fits_at_authored_position() {
+        let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="#ffffff"/></svg>"##;
+        let mut node = blank_node("widget_custom_shape");
+        node.custom_shape = Some(UiIrCustomShape {
+            shape_type: None,
+            shape: None,
+            svg_path: None,
+            render_shape: Some(true),
+            enable_nine_slice_rect: Some(false),
+            nine_slice_rect: Some([0.25, 0.25, 0.75, 0.75]),
+            nine_slice_scale: Some(1.0),
+        });
+        node.asset_layout = Some(UiIrAssetLayout {
+            scaling_behavior: Some("Contain".to_string()),
+            contain_position_x: Some(0.0),
+            contain_position_y: Some(0.0),
+            flip_horizontal: None,
+            flip_vertical: None,
+            nine_slice_rect: None,
+            nine_slice_scale: None,
+        });
+
+        let img = rasterize_svg_for_node(&node, svg, 40, 80, None, true).expect("raster");
+        assert!(img.get_pixel(20, 20)[3] > 0, "glyph fills the top square");
+        assert!(
+            (0..40).all(|x| img.get_pixel(x, 60)[3] == 0),
+            "below the contained square must be empty (a stretch fills it)"
+        );
+        let stretched = rasterize_svg_for_node(&node, svg, 40, 80, None, false).expect("raster");
+        assert!(stretched.get_pixel(20, 60)[3] > 0, "non-logo content keeps the stretch");
     }
 
     /// A plain custom shape (no icon-element-instance tag) keeps the
@@ -968,7 +972,7 @@ mod tests {
             nine_slice_scale: None,
         });
 
-        let img = rasterize_svg_for_node(&node, svg, 80, 40, None).expect("raster");
+        let img = rasterize_svg_for_node(&node, svg, 80, 40, None, false).expect("raster");
         // Stretched: the left edge stays opaque (the rect fills the width).
         let left_opaque = (0..40).any(|y| img.get_pixel(2, y)[3] > 0);
         assert!(left_opaque, "plain custom shape must stretch to the rect");
@@ -992,7 +996,7 @@ mod tests {
             nine_slice_scale: Some(1.0),
         });
 
-        let img = rasterize_svg_for_node(&node, svg, 200, 100, None).expect("raster");
+        let img = rasterize_svg_for_node(&node, svg, 200, 100, None, false).expect("raster");
         assert_eq!((img.width(), img.height()), (200, 100));
         assert!(img.get_pixel(2, 2)[3] > 0, "corner square must draw");
         // Stretched 10×/5× it would cover (20,10); nine-sliced it stays 4×4.
@@ -1015,7 +1019,7 @@ mod tests {
             nine_slice_scale: Some(1.0),
         });
 
-        let img = rasterize_svg_for_node(&node, svg, 20, 12, None).expect("raster");
+        let img = rasterize_svg_for_node(&node, svg, 20, 12, None, false).expect("raster");
         assert!(img.get_pixel(10, 6)[3] > 0, "centre band must survive in a smaller box");
     }
 }
@@ -1610,87 +1614,6 @@ mod tests_c {
         assert!(pixel[1] < 20, "expected low green channel, got {}", pixel[1]);
     }
 
-
-    /// The manufacturer logo SVG renders per its AUTHORED asset layout —
-    /// contain-fit at the authored contain position, with no alpha-balance
-    /// recentring. Measured on the medical bed reference: the square
-    /// 1024-viewBox Bioticorp SVG contain-fits its 120×140 box top-anchored
-    /// (authored Contain/0/0), putting the glyph at rows 1016–1055; the old
-    /// stretch + recentring drew it ~11px lower and ~15% taller.
-    #[test]
-    fn manufacturer_logo_svg_renders_as_authored_without_recentring() {
-        // Square viewBox, bottom-heavy content, in a 40×80 box: contain-fit
-        // (width-bound, top-anchored) puts the glyph at rect-relative rows
-        // 24..32; a stretch puts it at 48..64; stretch+recentring at 42..58.
-        let svg = br#"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10' width='10' height='10'>
-            <rect x='1' y='6' width='8' height='2' fill='#ffffff'/>
-        </svg>"#.to_vec();
-        let mut images = HashMap::new();
-        images.insert(
-            "data/ui/textures/signs/brands/drak/drak_logo.svg".to_string(),
-            svg,
-        );
-        let fetcher = StubFetcher { images };
-        let atlas = AtlasLibrary::new(&fetcher, Some("drak"));
-        let style = stub_style();
-        let defaults = crate::defaults::DefaultValueRegistry::with_well_known_path_defaults();
-        let assets = minimal_swf_assets();
-        let ctx = ComposeContext {
-            style: &style,
-            defaults: &defaults,
-            assets: &assets,
-            hologram_fetcher: None,
-        };
-
-        let mut node = blank_node("BuildingBlocks_WidgetManufacturerLogo");
-        node.computed_rect = UiIrRect { x: 10.0, y: 10.0, w: 40.0, h: 80.0 };
-        node.asset_layout = Some(UiIrAssetLayout {
-            scaling_behavior: Some("Contain".to_string()),
-            contain_position_x: Some(0.0),
-            contain_position_y: Some(0.0),
-            flip_horizontal: None,
-            flip_vertical: None,
-            nine_slice_rect: None,
-            nine_slice_scale: None,
-        });
-
-        let document = UiIrDocument {
-            schema_version: UI_IR_SCHEMA_VERSION,
-            canvas_guid: "logo-test".to_string(),
-            canvas_name: Some("BuildingBlocks_Canvas.LogoPlacement".to_string()),
-            target_width: 100,
-            target_height: 100,
-            selected_style_source: None,
-            selected_swf_source: None,
-            renderer_hint: UiRendererHint::Bb,
-            confidence: 100,
-            warnings: Vec::new(),
-            unresolved_references: Vec::new(),
-            resolved_asset_refs: Vec::new(),
-            missing_asset_refs: Vec::new(),
-            nodes: vec![node],
-        };
-
-        let img = render_ui_ir_document(&document, &ctx, &atlas).expect("render");
-        // Contain in the 40×80 box is width-bound: the 10-unit viewBox maps
-        // to 40px anchored at containY 0.0, so the y=6..8 glyph occupies
-        // rect-relative rows 24..32 → absolute rows 34..42.
-        let bg = [ctx.style.background.r, ctx.style.background.g, ctx.style.background.b, ctx.style.background.a];
-        let glyph_rows: Vec<u32> = (0..img.height())
-            .filter(|&y| {
-                (0..img.width()).any(|x| {
-                    let p = img.get_pixel(x, y).0;
-                    p.iter().zip(bg.iter()).any(|(a, b)| (*a as i32 - *b as i32).abs() > 24)
-                })
-            })
-            .collect();
-        let top = *glyph_rows.first().expect("logo glyph visible");
-        assert!(
-            (top as i32 - 34).abs() <= 1,
-            "logo glyph contain-fits at the authored position (top ≈34), got top {top} \
-             (a stretch puts it at ~58; stretch + alpha-balance recentring at ~52)"
-        );
-    }
 
     #[test]
     fn render_ui_ir_document_renders_text_from_golden_fixture() {

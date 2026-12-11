@@ -1441,6 +1441,15 @@ fn button_general_component_standard_path() -> &'static str {
     "file://./../../../../../../../libs/foundry/records/ui/buildingblocks/modularkit/standard/components/buttongeneralcomponentstandard.json"
 }
 
+/// Framework record path of the standard manufacturer-logo template
+/// (`ManufacturerLogoWidgetStandard`, record `8ae4ab04-…`). The engine's
+/// `WidgetManufacturerLogo` constructor names this record by GUID, so the
+/// widget type → template link is native, not authored (see
+/// `docs/ui-fallback-register.md`, Active Fallbacks).
+fn manufacturer_logo_widget_standard_path() -> &'static str {
+    "file://./../../../../../../../libs/foundry/records/ui/buildingblocks/modularkit/standard/widgets/manufacturerlogowidgetstandard.json"
+}
+
 /// Framework record path of the tag database.
 fn tag_database_path() -> &'static str {
     "file://./../../../../../../../libs/foundry/records/tagdatabase/tagdatabase.tagdatabase.json"
@@ -1454,8 +1463,18 @@ fn implicit_host_tag_name(ty: &BbNodeType) -> Option<&'static str> {
         BbNodeType::WidgetIcon => Some("icon"),
         BbNodeType::ComponentGeneralButton => Some("general-button-primary"),
         BbNodeType::ComponentGeneralButtonSecondary => Some("general-button-secondary"),
+        // The `WidgetManufacturerLogo` constructor adds this tag (by GUID) to
+        // the widget; the logo standard's brand entries gate on it as parent.
+        ty if is_manufacturer_logo(ty) => Some("manufacturer-logo"),
         _ => None,
     }
+}
+
+fn is_manufacturer_logo(ty: &BbNodeType) -> bool {
+    matches!(
+        ty,
+        BbNodeType::Other(kind) if kind.eq_ignore_ascii_case("BuildingBlocks_WidgetManufacturerLogo")
+    )
 }
 
 /// Resolve a tag's `_RecordId_` from the tag database by its `tagName`.
@@ -1761,11 +1780,13 @@ fn expansion_band_for_host_type(ty: &BbNodeType) -> BbNodeId {
 
 /// Phase 1: expand standard templates under their host widgets. Returns the
 /// expanded templates' own `embeddedStyles` entries that participate in the
-/// scene's style application (currently the scrollbar's `RootShow` gate; the
-/// icon/button standards keep their pre-existing entry-less behaviour).
+/// scene's style application (the scrollbar's `RootShow` gate, the button
+/// standards' state entries, and the manufacturer-logo standard's brand entry
+/// for `brand_identifier` — the active canvas style, e.g. `s_aegs_env`).
 pub(crate) fn expand_widget_standards(
     scene: &mut BbScene,
     fetch_by_path: &dyn Fn(&str) -> Result<serde_json::Value, String>,
+    brand_identifier: Option<&str>,
 ) -> Vec<serde_json::Value> {
     let mut collected_embedded_entries: Vec<serde_json::Value> = Vec::new();
     let hosts: Vec<(BbNodeId, BbNodeType)> = scene
@@ -1777,7 +1798,8 @@ pub(crate) fn expand_widget_standards(
                 BbNodeType::WidgetIcon
                     | BbNodeType::ComponentGeneralButton
                     | BbNodeType::ComponentGeneralButtonSecondary
-            ) || is_scrollbar_component(&node.ty))
+            ) || is_scrollbar_component(&node.ty)
+                || is_manufacturer_logo(&node.ty))
                 && node.is_active
         })
         .map(|(id, node)| (*id, node.ty.clone()))
@@ -1807,6 +1829,7 @@ pub(crate) fn expand_widget_standards(
                 button_secondary_component_standard_path()
             }
             ref ty if is_scrollbar_component(ty) => scrollbar_component_standard_path(host),
+            ref ty if is_manufacturer_logo(ty) => manufacturer_logo_widget_standard_path(),
             _ => continue,
         };
         if !proxy_root_tag.is_empty() && has_expanded_instance(scene, host, &proxy_root_tag) {
@@ -1893,6 +1916,8 @@ pub(crate) fn expand_widget_standards(
             // at-rest assumption is corrected by the layout-time scroll
             // model, which hides the bar again when nothing overflows.
             ref ty if is_scrollbar_component(ty) => vec![("_Show", ParamValue::Bool(true))],
+            // The logo standard has no component parameters.
+            ref ty if is_manufacturer_logo(ty) => Vec::new(),
             _ => continue,
         };
         inject_standard_params(&mut child_scene, host_id, &params);
@@ -1910,6 +1935,20 @@ pub(crate) fn expand_widget_standards(
             BbNodeType::ComponentGeneralButton | BbNodeType::ComponentGeneralButtonSecondary
         ) {
             collected_embedded_entries.extend(template_embedded_style_entries(&template_json));
+        }
+        // The logo standard's SvgPath/IsActive live in its brandStyles, keyed
+        // by the canvas style the logo sits under; no brand match leaves the
+        // template root inactive (the engine draws nothing either).
+        if is_manufacturer_logo(&host_ty)
+            && let Some(brand) = crate::bb_brand_style::resolve_brand_identity(
+                &template_json,
+                brand_identifier,
+                None,
+                crate::bb_brand_style::BrandClass::Env,
+                crate::bb_brand_style::BrandPolicy::Default,
+            )
+        {
+            collected_embedded_entries.extend(brand.entries.iter().cloned());
         }
         let band_base = expansion_band_for_host_type(&host_ty);
         merge_child_scene(scene, child_scene, "", Some(host_id), Some(band_base));
@@ -2406,6 +2445,120 @@ mod tests_expansion {
         }
     }
 
+    /// Minimal stand-in for `ManufacturerLogoWidgetStandard`: one inactive
+    /// proxy-root `WidgetCustomShape` whose brand entries (keyed by the
+    /// canvas style, gated on a `manufacturer-logo` parent) set `SvgPath` and
+    /// `IsActive`. The SVG paths are synthetic.
+    fn manufacturer_logo_template_fixture() -> serde_json::Value {
+        let brand = |style: &str, svg: &str| {
+            serde_json::json!({
+                "_Type_": "BuildingBlocks_BrandStyles",
+                "brandIdentifier": format!("file://./../../../../libs/foundry/records/ui/buildingblocks/styles/{style}.json"),
+                "entries": [{
+                    "_Type_": "BuildingBlocks_StyleEntry",
+                    "name": "Root",
+                    "conditionsList": [{
+                        "_Type_": "BuildingBlocks_StyleConditionList",
+                        "conditions": [
+                            {"_Type_": "BuildingBlocks_StyleSelectorConditionTag",
+                             "tag": {"_RecordId_": "21788313-6aff-45b4-a3ad-fdc62b1cf849"}},
+                            {"_Type_": "BuildingBlocks_StyleSelectorConditionParent",
+                             "conditions": [{"_Type_": "BuildingBlocks_StyleSelectorConditionTag",
+                                             "tag": {"_RecordId_": "d852003b-ea8d-4f3c-a916-a3eeed8e81ab"}}]}
+                        ]
+                    }],
+                    "modifiers": [
+                        {"_Type_": "BuildingBlocks_FieldModifierString", "field": "SvgPath", "value": svg},
+                        {"_Type_": "BuildingBlocks_FieldModifierBoolean", "field": "IsActive", "value": true}
+                    ]
+                }]
+            })
+        };
+        serde_json::json!({
+            "_RecordName_": "BuildingBlocks_Canvas.ManufacturerLogoWidgetStandard",
+            "_RecordId_": "8ae4ab04-2d66-4366-980d-d80cc0467d83",
+            "_RecordValue_": {
+                "_Type_": "BuildingBlocks_Canvas",
+                "size": {"_Type_": "Vec3", "x": 1920.0, "y": 1080.0, "z": 0.0},
+                "brandStyles": [
+                    brand("s_test_one", "UI/Test/logo_one.svg"),
+                    brand("s_test_two", "UI/Test/logo_two.svg")
+                ],
+                "scene": [{
+                    "_Pointer_": "ptr:1", "_Type_": "BuildingBlocks_WidgetCustomShape",
+                    "name": "ComponentRoot", "isActive": false,
+                    "styleTags": [{"_RecordId_": "21788313-6aff-45b4-a3ad-fdc62b1cf849"}],
+                    "svgFill": {"_Type_": "BuildingBlocks_SvgFill", "svgPath": "", "renderShape": true,
+                                "scalingBehavior": "Contain", "containPositionX": 0.0, "containPositionY": 0.0}
+                }],
+                "operations": []
+            }
+        })
+    }
+
+    /// The engine's `WidgetManufacturerLogo` constructor instantiates the
+    /// `ManufacturerLogoWidgetStandard` canvas under the widget and tags the
+    /// widget `manufacturer-logo` (StarCitizen.exe, see the register entry);
+    /// the template's brand entry for the active canvas style then picks the
+    /// logo SVG. A logo on an `s_test_two` canvas must resolve to that brand's
+    /// SVG through the template — no path is derived from the style name.
+    #[test]
+    fn manufacturer_logo_expands_standard_and_takes_brand_svg_from_canvas_style() {
+        let style_url = "file://./../../../../libs/foundry/records/ui/buildingblocks/styles/s_test_two.json";
+        let host = serde_json::json!({
+            "_RecordName_": "BuildingBlocks_Canvas.test_logo_host",
+            "_RecordId_": "00000000-0000-0000-0000-00000000c0a1",
+            "_RecordValue_": {
+                "_Type_": "BuildingBlocks_Canvas",
+                "size": {"_Type_": "Vec3", "x": 400.0, "y": 400.0, "z": 0.0},
+                "style": style_url,
+                "scene": [
+                    {"_Pointer_": "ptr:1", "_Type_": "BuildingBlocks_DisplayWidget", "name": "root"},
+                    {"_Pointer_": "ptr:2", "_Type_": "BuildingBlocks_WidgetManufacturerLogo",
+                     "name": "logo_Logo", "parent": "_PointsTo_:ptr:1",
+                     "canvas": null, "overrideColor": false, "colorStyle": null}
+                ],
+                "operations": []
+            }
+        });
+        let fetch = |path: &str| -> Result<serde_json::Value, String> {
+            if path == tag_database_path() {
+                Ok(serde_json::json!({"tags": [
+                    {"tagName": "canvas-proxy-root", "_RecordId_": "21788313-6aff-45b4-a3ad-fdc62b1cf849"},
+                    {"tagName": "manufacturer-logo", "_RecordId_": "d852003b-ea8d-4f3c-a916-a3eeed8e81ab"}
+                ]}))
+            } else if path == manufacturer_logo_widget_standard_path() {
+                Ok(manufacturer_logo_template_fixture())
+            } else if path == style_url {
+                Ok(serde_json::json!({"_RecordName_": "BuildingBlocks_Style.s_test_two",
+                                      "_RecordValue_": {"_Type_": "BuildingBlocks_Style"}}))
+            } else {
+                Err(format!("test fetcher: no record for '{path}'"))
+            }
+        };
+        let scene = crate::bb_resolve::resolve_canvas_graph(&host, None, &fetch)
+            .expect("host canvas resolves");
+
+        let logo_root = scene
+            .nodes
+            .values()
+            .find(|n| n.name == "ComponentRoot" && matches!(n.ty, BbNodeType::WidgetCustomShape))
+            .expect("the logo widget must host the expanded ManufacturerLogoWidgetStandard root");
+        let host_id = scene
+            .nodes
+            .values()
+            .find(|n| n.name == "logo_Logo")
+            .map(|n| n.id)
+            .expect("host survives");
+        assert_eq!(logo_root.parent, Some(host_id), "template root parents to the logo widget");
+        assert!(logo_root.is_active, "the brand entry activates the template root");
+        assert_eq!(
+            logo_root.raw.get("SvgPath").and_then(|v| v.as_str()),
+            Some("UI/Test/logo_two.svg"),
+            "the active canvas style's brand entry supplies the SVG"
+        );
+    }
+
     /// The engine routes a button's authored `iconProperties` through the
     /// template's IconPreset/CustomIcon parameters into its icon instance:
     /// the merged `IconWidgetInstance` must carry the HOST's glyph identity,
@@ -2413,7 +2566,7 @@ mod tests_expansion {
     #[test]
     fn button_expansion_forwards_host_icon_identity_to_icon_instance() {
         let mut scene = button_host_scene();
-        expand_widget_standards(&mut scene, &expansion_fetcher);
+        expand_widget_standards(&mut scene, &expansion_fetcher, None);
 
         let icon_instance = scene
             .nodes
@@ -2453,7 +2606,7 @@ mod tests_expansion {
     #[test]
     fn button_expansion_clears_host_icon_fallback() {
         let mut scene = button_host_scene();
-        expand_widget_standards(&mut scene, &expansion_fetcher);
+        expand_widget_standards(&mut scene, &expansion_fetcher, None);
 
         let host = scene
             .nodes
@@ -2475,7 +2628,7 @@ mod tests_expansion {
     #[test]
     fn button_expansion_injects_host_anchor_to_parent_params() {
         let mut scene = button_host_scene();
-        expand_widget_standards(&mut scene, &expansion_fetcher);
+        expand_widget_standards(&mut scene, &expansion_fetcher, None);
 
         let synth: Vec<_> = scene
             .operations
@@ -2543,7 +2696,7 @@ mod tests_expansion {
     #[test]
     fn primary_button_expansion_forwards_host_icon_identity() {
         let mut scene = primary_button_host_scene();
-        expand_widget_standards(&mut scene, &primary_expansion_fetcher);
+        expand_widget_standards(&mut scene, &primary_expansion_fetcher, None);
 
         let icon_instance = scene
             .nodes
@@ -2671,7 +2824,7 @@ mod tests_expansion {
     #[test]
     fn scrollbar_expansion_pairs_thumb_with_target_view() {
         let mut scene = scrollbar_host_scene();
-        let entries = expand_widget_standards(&mut scene, &scrollbar_fetcher);
+        let entries = expand_widget_standards(&mut scene, &scrollbar_fetcher, None);
 
         let thumb = scene
             .nodes
@@ -2708,7 +2861,7 @@ mod tests_expansion {
     #[test]
     fn scrollbar_show_chain_activates_component_root() {
         let mut scene = scrollbar_host_scene();
-        let entries = expand_widget_standards(&mut scene, &scrollbar_fetcher);
+        let entries = expand_widget_standards(&mut scene, &scrollbar_fetcher, None);
         crate::bb_bindings::resolve_state_tags_into_scene(&mut scene, &Default::default());
         let empty_raw = serde_json::json!({});
         let brand = bb_brand_style::BrandStyle {

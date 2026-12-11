@@ -201,10 +201,10 @@ impl UiIrNode {
     /// `rendererType:"Flash"` primitive node that draws real BB content.
     ///
     // ponytail: this list is the drawable set as of the current UiIrNode —
-    // paint-bearing FIELDS plus the one node_type-only paint (WidgetManufacturerLogo
-    // draws from node_type alone at ir_compose/engine_01.rs:339; every other
-    // node_type draw, e.g. WidgetCircle/WidgetSeparator, gates on a colour field
-    // that IS listed). Ceiling: a NEW paint-bearing field OR a new node_type-only
+    // paint-bearing FIELDS (node_type draws, e.g. WidgetCircle/WidgetSeparator,
+    // gate on a colour field that IS listed; WidgetManufacturerLogo paints
+    // through its expanded standard's CustomShape child). Ceiling: a NEW
+    // paint-bearing field OR a new node_type-only
     // paint path must be added here, or a node that paints via it reads as "paints
     // nothing" and could be blanked by the overlay. Safe direction is
     // over-inclusion (more nodes "paint" → fewer false full-stage hosts).
@@ -225,10 +225,7 @@ impl UiIrNode {
                 || self.meter_progress.is_some()
                 || self.asset_ref.is_some()
                 || self.custom_shape.is_some()
-                || self.primitive_material.is_some()
-                || self
-                    .node_type
-                    .eq_ignore_ascii_case("BuildingBlocks_WidgetManufacturerLogo"))
+                || self.primitive_material.is_some())
     }
 }
 

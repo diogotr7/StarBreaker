@@ -25,7 +25,7 @@ mod text_draw;
 
 use blit::{blit_atlas_image, blit_atlas_image_alpha_mask_tinted, blit_atlas_image_tinted};
 use draw_primitives::{draw_border_ts, fill_rect_ts};
-use raw_assets::{draw_manufacturer_logo, draw_raw_asset};
+use raw_assets::draw_raw_asset;
 use text_draw::draw_text_node;
 use blit::{magenta_placeholder, pixmap_to_rgba_image};
 use draw_node::draw_node;

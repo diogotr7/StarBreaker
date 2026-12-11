@@ -1657,7 +1657,8 @@ fn resolve_canvas_graph_inner(
         )
         .map(|brand| brand.identifier)
     });
-    let standard_embedded_entries = expand_widget_standards(&mut scene, fetch_by_path);
+    let standard_embedded_entries =
+        expand_widget_standards(&mut scene, fetch_by_path, modular_style_id.as_deref());
     let tag_defaults_override;
     let tag_defaults: &crate::defaults::DefaultValueRegistry =
         if std::env::var("SB_TAGS_NO_DEFAULTS").as_deref() == Ok("1") {
