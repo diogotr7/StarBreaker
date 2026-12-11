@@ -22,6 +22,7 @@ pub mod outfit;
 pub(crate) mod outfit_assets;
 pub mod wear;
 pub mod rigid;
+pub mod grip;
 pub mod carry;
 pub mod apply;
 pub mod blendshapes;

@@ -232,3 +232,68 @@ fn the_item_catalogue_has_the_carry_types_of_the_armour() {
     assert_eq!((rifle.item_type.as_str(), rifle.sub_type.as_str()), ("WeaponPersonal", "Medium"));
     assert!(rifle.size >= 2 && !rifle.display_name.is_empty(), "{rifle:?}");
 }
+
+/// The hands hold an item by its grip for that hand (step W1b, C0 spike
+/// section 2.2): the rifle's right-hand grip is its `root` on
+/// `RightWeaponBone`; the medgun vial's left-hand grip is its `grip_left_1`
+/// on `LeftWeaponBone`. Each grip helper lands on its hand bone, and the
+/// package hangs the item on that bone. An item whose mesh lacks the helper
+/// its grip names is refused with the cause.
+#[test]
+fn an_item_in_a_hand_takes_its_grip() {
+    /// A magazine (fits the hand) whose grip names a helper.
+    const VIAL: &str = "crlf_medgun_vial_01";
+    /// A magazine whose mesh has no `grip_right_1` (LIVE, 11 Dec 2026).
+    const NO_HELPER: &str = "utfl_crossbow_ballistic_01_mag";
+    let Some(p4k) = p4k() else { return };
+    let dcb = db_bytes(&p4k);
+    let db = Database::from_bytes(&dcb).unwrap();
+    let root = std::env::temp_dir().join(format!("sb-character-carry-hands-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let (file, chf) = default_wearer_chf_file(&p4k, Gender::Male).unwrap();
+    let wear: Vec<String> = vec![UNDERSUIT.to_owned()];
+    let build = |package: &str, attach: &[String]| {
+        let attach: Vec<AttachRequest> = attach.iter().map(|a| a.parse().unwrap()).collect();
+        let request = CharacterRequest {
+            package,
+            source_kind: "default",
+            source_file: &file,
+            chf_bytes: &chf,
+            texture_mip: 4,
+            wear: &wear,
+            outfit: false,
+            attach: &attach,
+        };
+        build_character(&p4k, &db, &root, &request).unwrap()
+    };
+    let outcome = build("Hands", &[format!("weapon_attach_hand_right={RIFLE}"), format!("weapon_attach_hand_left={VIAL}")]);
+    assert!(outcome.not_attached.is_empty(), "{:?}", outcome.not_attached);
+    let scene: serde_json::Value = serde_json::from_slice(&std::fs::read(root.join(&outcome.scene)).unwrap()).unwrap();
+    let rigid = outcome.outfit.as_ref().unwrap()["rigid"].as_array().unwrap().clone();
+    for (port, class, bone, hand, helper) in [
+        ("weapon_attach_hand_right", RIFLE, "RightWeaponBone", "RightHand", "root"),
+        ("weapon_attach_hand_left", VIAL, "LeftWeaponBone", "LeftHand", "grip_left_1"),
+    ] {
+        let r = rigid.iter().find(|r| r["port"] == port).unwrap_or_else(|| panic!("nothing on {port}"));
+        eprintln!("{port}: {}", serde_json::json!({"hand": r["hand"], "carry_style": r["carry_style"], "item_helper": r["item_helper"], "bone": r["bone"]}));
+        assert_eq!(r["class"], class);
+        assert_eq!(r["bone"], bone, "{port}");
+        assert_eq!(r["hand"], hand, "{port}");
+        assert_eq!(r["item_helper"], helper, "{port}: the grip's helper, not the port's");
+        assert!(r["carry_style"].as_str().is_some_and(|s| !s.is_empty()), "{port}");
+        let m = glam::Mat4::from_cols_slice(&r["bone_to_item"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap() as f32).collect::<Vec<_>>());
+        let grip = starbreaker_3d::character::rigid::helper_transform(&p4k, r["source_geometry"].as_str().unwrap(), helper).unwrap();
+        // The grip offsets are zero for these items: the helper is on the bone.
+        assert!((m * grip).abs_diff_eq(glam::Mat4::IDENTITY, 1e-4), "{port}: grip at {:?}", m * grip);
+        let children = scene["children"].as_array().expect("children");
+        assert!(
+            children.iter().any(|c| c["parent_node_name"] == bone && c["entity_name"] == format!("{class}@{port}").as_str()),
+            "{port}: no child {class} on {bone}"
+        );
+    }
+    // The refusal: the grip names a helper the mesh does not have.
+    let refused = build("NoHelper", &[format!("weapon_attach_hand_right={NO_HELPER}")]);
+    assert!(refused.attached.is_empty(), "{:?}", refused.attached);
+    assert!(refused.not_attached.iter().any(|n| n.cause.contains("no grip helper")), "{:?}", refused.not_attached);
+    let _ = std::fs::remove_dir_all(&root);
+}

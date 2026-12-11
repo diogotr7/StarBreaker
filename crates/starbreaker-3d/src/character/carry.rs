@@ -33,7 +33,7 @@ use super::wear::PortType;
 /// The port attachment that hangs the item on a bone.
 const BONE_ATTACHMENT: &str = "SItemPortDefAttachmentImplementationBone";
 /// A hand: the engine places a held item with its grip data.
-const HAND_FLAG: &str = "usegripdata";
+pub(crate) const HAND_FLAG: &str = "usegripdata";
 /// Ports that are not shown or not changed by the player.
 const HIDDEN_FLAGS: [&str; 2] = ["invisible", "uneditable"];
 /// The port gives way to a port of the same name on an item worn below it.

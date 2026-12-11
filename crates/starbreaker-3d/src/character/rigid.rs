@@ -14,6 +14,8 @@
 //!   pendulum values, with the helper node chosen by the wearer's and the
 //!   item's tags (`SubHelpers` tagged `Female`, `shouldered`; an untagged
 //!   sub-helper is never chosen).
+//!   A hand port (`usegripdata`) takes the item's grip instead of the port's
+//!   item helper ([`super::grip`]).
 //! - [`item_root`]: the bone-to-item-root transform.
 //! - [`helper_transform`] / [`helpers`]: an item helper (or all of them) in the item's
 //!   own space, from the item's geometry file (`.cdf` → its `.chr` bones; `.cga`/`.cgf` → NMC nodes).
@@ -36,8 +38,11 @@ pub struct Mount {
     pub bone: String,
     /// Bone → port place.
     pub offset: Mat4,
-    /// Node or bone of the item; empty: the item root.
+    /// Node or bone of the item; empty: the item root. On a hand port, the
+    /// item's grip helper ([`super::grip`]) once the item is known.
     pub item_helper: String,
+    /// A hand port (flag `usegripdata`): the item's grip data places it.
+    pub hand: bool,
     /// The helper's `SimulationParams` (the pendulum of a slung item: mass,
     /// damping, cone angle, ...), as the game data has them; `null` when none.
     /// Recorded only: the item stays fixed to its bone (plan 3.3 point 9).
@@ -62,6 +67,9 @@ pub fn mount(port: &Value, tags: &[String]) -> Option<Mount> {
         bone: text(field(helper, "Name")?)?,
         offset: offset_matrix(vec("Position"), vec("Rotation")),
         item_helper: field(helper, "ItemOffsetHelperName").and_then(text).unwrap_or_default(),
+        hand: field(port, "Flags")
+            .and_then(text)
+            .is_some_and(|f| f.split_whitespace().any(|w| w.eq_ignore_ascii_case(super::carry::HAND_FLAG))),
         pendulum: field(helper, "SimulationParams").map(value_json).unwrap_or_default(),
     })
 }

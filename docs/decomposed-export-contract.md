@@ -1988,7 +1988,8 @@ lists them). The item goes on the port when the port has no `reason` and no
 item, and the item fits: its `AttachDef.Type` with a sub-type the port lists
 (an empty list takes any), its `AttachDef.Size` in `min_size`..`max_size`,
 each `RequiredPortTags` tag on the item (`$tag` matches `tag`), and a
-geometry. Else the request is in `not_attached[]` with the cause. A carried
+geometry. On a hand port (`hand`) the item also needs a grip for that hand, and
+its mesh needs the grip's helper (see `rigid[]`: `hand`). Else the request is in `not_attached[]` with the cause. A carried
 item is a rigid item of the outfit (`outfit.rigid[]`, see "Character
 pieces"): one shared mesh, placed on the port bone. A request for an existing
 package exports again, as `--wear` does. The item's own default loadout (a
@@ -2096,7 +2097,7 @@ change the outfit in an open scene without a new export (plan C.2, step C1):
 |---|---|
 | `body` | `{object, record, port, material, source_geometry, geometry, covered_zones}` or `null` |
 | `pieces[]` | One worn garment: `{object, class, record, port, port_path, type, material, source_geometry, geometry, covered_zones}` |
-| `rigid[]` | One rigid item on a bone port (a backpack, a carried item): `{object, class, record, port, port_path, type, owner, owner_rigid, bone, item_helper, source_geometry, bone_to_item, pendulum}` |
+| `rigid[]` | One rigid item on a bone port (a backpack, a carried item): `{object, class, record, port, port_path, type, owner, owner_rigid, bone, item_helper, source_geometry, bone_to_item, pendulum, hand, carry_style}` |
 | `covered_ports` | CHF ports (lower case) that a garment hides (`HiddenParts`), with each port below them |
 | `head_covered` | The head's port is covered |
 | `covered_objects` | Object names (the root, its parts) that the covered ports hide |
@@ -2136,10 +2137,21 @@ head item (census test `crates/starbreaker-3d/tests/head_piercings.rs`).
   item stays fixed to its bone.
 - `item_helper`: the item's own helper that the engine puts on the port place
   (`ItemOffsetHelperName`: a bone of the `.cdf`'s `.chr`, or a node of the
-  `.cga`); empty when the item root goes there.
+  `.cga`); empty when the item root goes there. On a hand port it is the
+  helper of the item's grip instead (below).
+- `hand` / `carry_style`: on a hand port (flag `usegripdata`, e.g.
+  `RightWeaponBone`), the hand (`RightHand` / `LeftHand`, the game's
+  `EHandMode`) and the grip's `carryStyleID`; `null` on any other port. The
+  port does not name its hand: its bone does, by its side in the actor
+  skeleton's rest pose (the engine's character axes: +X right, +Y forward,
+  +Z up). The item's first grip for that hand
+  (`SEntityComponentCarryableParams.gripData.grips[]`, `handMode`) places it:
+  the grip's `optionalHelper` (empty: the item root) lands on the bone, moved
+  by the grip's `offset` from that helper. The character stays in its rest
+  pose: no hold pose, no left-hand IK target.
 - `bone_to_item`: the item root in the bone's space, 16 floats column-major, in
   the game's joint space (metres, Z up): the port `Offset` times the inverse of
-  the item helper. The add-on makes the item a child of the bone and converts
+  the item helper (on a hand port: of the grip helper times the grip offset). The add-on makes the item a child of the bone and converts
   this to Blender's bone axes.
 
 The rigid item is a package child (`children[]`, `entity_name` = `object`):

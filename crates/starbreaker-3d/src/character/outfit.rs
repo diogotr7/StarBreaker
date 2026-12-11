@@ -24,7 +24,9 @@
 //!   the core's bone port), each with the piece that owns its port, the
 //!   [`super::rigid::Mount`] (helper chosen by the wearer's and the item's
 //!   tags) and the bone-to-item-root transform; recorded in the `outfit`
-//!   block as `rigid[]`, with the port's pendulum values. The items on carry
+//!   block as `rigid[]`, with the port's pendulum values. On a hand port the
+//!   item's grip for that hand ([`super::grip`]) replaces the port's item
+//!   helper ([`held_hand`]). The items on carry
 //!   ports (`character build --attach`) are rigid items too.
 //! - [`piece_geometry_path`]: the short shared path of a piece's mesh.
 
@@ -73,6 +75,8 @@ pub struct RigidPiece {
     pub mount: Mount,
     /// Bone → item root, in the game's joint space.
     pub item_root: glam::Mat4,
+    /// On a hand port: the hand (`EHandMode`) and the grip's carry style.
+    pub grip: Option<(&'static str, String)>,
 }
 
 /// A character's body and garments (see the module docs).
@@ -234,6 +238,8 @@ impl Outfit {
                     "source_geometry": r.garment.geometry,
                     "bone_to_item": r.item_root.to_cols_array(),
                     "pendulum": r.mount.pendulum,
+                    "hand": r.grip.as_ref().map(|(hand, _)| *hand),
+                    "carry_style": r.grip.as_ref().map(|(_, style)| style.as_str()),
                 })
             })
             .collect();
@@ -344,15 +350,30 @@ fn rigid_piece(
     .ok_or_else(|| err("the port owner's record is not in DataCore".into()))?;
     // The helper is chosen by the wearer's and the item's tags (a
     // `shouldered` rifle takes the `shouldered` helper).
+    let own = db.record_by_id(&item.record);
     let mut tags = vec![gender.to_owned()];
-    if let Some(own) = db.record_by_id(&item.record) {
+    if let Some(own) = own {
         tags.extend(super::wear::first_text(db, own, "Components[SAttachableComponentParams].AttachDef.Tags").iter().flat_map(|t| t.split_whitespace().map(str::to_owned)));
     }
-    let mount = port_mount(db, record, &item.port, &tags)?
+    let mut mount = port_mount(db, record, &item.port, &tags)?
         .ok_or_else(|| err(format!("port {} is not a bone port", item.port)))?;
+    // A hand holds the item by its grip for that hand: the grip's helper,
+    // then the grip's offset from it.
+    let mut grip = None;
+    if mount.hand {
+        let own = own.ok_or_else(|| err(format!("{}: the record is not in DataCore", item.item)))?;
+        let hand = held_hand(p4k, db, gender, &mount.bone)?;
+        let g = super::grip::grip(db, own, hand)?.ok_or_else(|| err(format!("{} has no {} grip", item.item, hand.mode())))?;
+        mount.item_helper = g.helper.clone();
+        grip = Some((hand, g));
+    }
     let helper = match mount.item_helper.as_str() {
         "" => None,
         name => Some(helper_transform(p4k, &item.geometry, name)?),
+    };
+    let helper = match &grip {
+        Some((_, g)) => Some(helper.unwrap_or(glam::Mat4::IDENTITY) * g.offset),
+        None => helper,
     };
     Ok(RigidPiece {
         garment: item.clone(),
@@ -361,7 +382,16 @@ fn rigid_piece(
         owner_object: owner.map(rigid_object).unwrap_or_default(),
         item_root: item_root(mount.offset, helper),
         mount,
+        grip: grip.map(|(hand, g)| (hand.mode(), g.carry_style)),
     })
+}
+
+/// The hand of the hand port bone `bone` ([`super::grip::Hand::of_bone`]) in
+/// the actor skeleton of `gender`.
+pub(crate) fn held_hand(p4k: &MappedP4k, db: &Database, gender: &str, bone: &str) -> Result<super::grip::Hand, super::CharacterError> {
+    let skeleton = super::body::actor_skeleton_path(db, gender)
+        .ok_or_else(|| super::CharacterError::Loadout(format!("no actor skeleton for {gender}")))?;
+    super::grip::Hand::of_bone(p4k, &skeleton, bone)
 }
 
 /// The object name of a rigid item in the package: an armour piece (a

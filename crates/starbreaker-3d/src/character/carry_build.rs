@@ -5,7 +5,8 @@
 //! - [`AttachRequest`]: one `--attach` argument.
 //! - [`place_carried`]: the port list of the dressed character before the
 //!   requests, each request checked against its row (the row's reason, a free
-//!   port, the item's type, size and tags, a geometry) and added to the
+//!   port, the item's type, size and tags, a geometry; on a hand port a grip
+//!   for that hand with its helper in the mesh) and added to the
 //!   loadout tree under the port's owner, and the port list after. The export
 //!   then places each carried item as a rigid item ([`super::rigid`],
 //!   [`super::outfit`]): the one rule for an item on a bone.
@@ -182,8 +183,17 @@ fn check(
     if let Some(cause) = row.accepts(&fit) {
         return Err(cause);
     }
-    if super::rigid::rigid_geometry(cx.db, record, gender).is_none() {
-        return Err("the item has no geometry".into());
+    let geometry = super::rigid::rigid_geometry(cx.db, record, gender).ok_or_else(|| "the item has no geometry".to_owned())?;
+    if row.hand {
+        // A hand holds the item by its grip for that hand (`super::grip`),
+        // at the grip's helper of the item's mesh.
+        let hand = super::outfit::held_hand(cx.p4k, cx.db, gender, &row.bone).map_err(|e| e.to_string())?;
+        let grip = super::grip::grip(cx.db, record, hand)
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| format!("the item has no {} grip", hand.mode()))?;
+        if !grip.helper.is_empty() && super::rigid::helper_transform(cx.p4k, &geometry, &grip.helper).is_err() {
+            return Err(format!("the item's mesh has no grip helper {}", grip.helper));
+        }
     }
     Ok(super::catalogue::display_name(cx.db, record, cx.localization).unwrap_or_default())
 }
