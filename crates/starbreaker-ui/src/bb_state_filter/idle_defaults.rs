@@ -166,6 +166,28 @@ pub(super) fn apply_idle_defaults(
                 .filter(|s| !s.is_empty() && !s.ends_with("_SV"))
                 .map(|s| vec![s.to_owned()])
                 .unwrap_or_default(),
+            // Pattern 3: And(condition…, SingleVariable) → that variable. The
+            // state canvas shows in its state when the other operands (e.g. an
+            // at-rest event switch) allow it, so the state variable is a
+            // scene-order candidate like pattern 2. Only one direct variable
+            // operand qualifies; the group check below still applies.
+            "BuildingBlocks_BindingsBooleanEvaluateAnd" => {
+                let vars: Vec<String> = input_op
+                    .get("inputs")
+                    .and_then(|v| v.as_array())
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|inp| resolve_op_ref(inp, &ptr_to_op))
+                    .filter(|o| {
+                        o.get("_Type_").and_then(|v| v.as_str())
+                            == Some("BuildingBlocks_BindingsBooleanVariable")
+                    })
+                    .filter_map(|o| o.get("binding").and_then(|v| v.as_str()))
+                    .filter(|s| !s.is_empty() && !s.ends_with("_SV"))
+                    .map(str::to_owned)
+                    .collect();
+                if vars.len() == 1 { vars } else { Vec::new() }
+            }
             _ => Vec::new(),
         };
 

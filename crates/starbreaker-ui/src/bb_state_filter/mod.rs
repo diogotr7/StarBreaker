@@ -44,7 +44,7 @@
 //! selection to the C++ runtime), the static export must still pick one
 //! sub-canvas as the visible "switched-on but not interacted-with" state.
 //!
-//! Three structural patterns name the cold-default state variable(s):
+//! Four structural patterns name the cold-default state variable(s):
 //!
 //! 0. **Sole-root pattern**: the canvas's only top-level `WidgetCanvas` is the
 //!    whole screen (its content arrives via a `CanvasReferenceRecord` style
@@ -74,7 +74,13 @@
 //!    sub-canvas has a direct variable and no framing widget uses the
 //!    Invert(Or) pattern.
 //!
-//! In both patterns the candidate must belong to a *mutual-exclusion
+//! 3. **And-gated state pattern**: a sibling canvas gated
+//!    `And(condition…, SingleVariable)` (the engineering terminal's
+//!    `And(Invert(commandTransferSwitch), state.StateMachine.LoggedOut)`)
+//!    names that one state variable as a candidate, in operations order,
+//!    like pattern 2.
+//!
+//! In all patterns the candidate must belong to a *mutual-exclusion
 //! group* — a set of `BindingsBooleanVariable` bindings sharing the same
 //! dotted prefix (e.g. `Bed/state.BaseScreens.*`).  The cold-default is
 //! applied only when no other group member has an explicit static-true
@@ -92,6 +98,8 @@ mod integer;
 mod tests_a;
 #[cfg(test)]
 mod tests_b;
+#[cfg(test)]
+mod tests_c;
 
 mod component_params;
 
