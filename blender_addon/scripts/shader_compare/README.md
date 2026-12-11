@@ -100,6 +100,14 @@ snap Blender, set `TMPDIR` to a folder under your home.
    leave-one-out, and with `--exr` prints the render/game median ratios at each fit's
    exposure (`uv run --with openexr`). Results: `docs/game-tone-map-and-exposure.md`.
 
+6. **Interior shots** (WOR-1586): `open_doors.py -- <out.blend>` on a compare scene snaps every
+   `SCItemDoor` `__door_open` clip to its last frame (`build_hangar_rig.set_open_pose`) and saves
+   the doors-open copy. Render the shots taken inside the ship from that copy.
+
+7. **Relief check** (WOR-1582, WOR-1586): `relief_probe.py -- <out.json>` on a compare scene
+   counts relief POM faces by the material each object slot draws: on its host clone, on the
+   overlay, or on a plain host (relief lost, the face renders flat). The plain-host count must be 0.
+
 ## Known limits
 
 - Only light objects light the scene. Glowing surfaces of the hangar (light
