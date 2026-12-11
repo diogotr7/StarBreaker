@@ -297,3 +297,85 @@ fn an_item_in_a_hand_takes_its_grip() {
     assert!(refused.not_attached.iter().any(|n| n.cause.contains("no grip helper")), "{:?}", refused.not_attached);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// A carried weapon brings its default loadout (step W1c): the sniper rifle
+/// on a back port has its magazine and scope, each a child of the rifle's
+/// object on the rifle's port helper with the port's offset, its mesh at a
+/// shared path, in `scene.json`, in `scene.blend` and in `rigid[].loadout`.
+#[test]
+fn a_carried_weapon_keeps_its_magazine_and_sight() {
+    /// A rifle whose default loadout has a magazine and a scope (LIVE, 11 Dec 2026).
+    const SNIPER: &str = "behr_sniper_ballistic_01";
+    const PORT: &str = "wep_stocked_3";
+    let Some(p4k) = p4k() else { return };
+    let dcb = db_bytes(&p4k);
+    let db = Database::from_bytes(&dcb).unwrap();
+    let root = std::env::temp_dir().join(format!("sb-character-carry-loadout-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let (file, chf) = default_wearer_chf_file(&p4k, Gender::Male).unwrap();
+    let wear: Vec<String> = [UNDERSUIT, CORE, LEGS].into_iter().map(str::to_owned).collect();
+    let attach: Vec<AttachRequest> = vec![format!("{PORT}={SNIPER}").parse().unwrap()];
+    let request = CharacterRequest {
+        package: "Loadout",
+        source_kind: "default",
+        source_file: &file,
+        chf_bytes: &chf,
+        texture_mip: 4,
+        wear: &wear,
+        outfit: false,
+        attach: &attach,
+    };
+    let outcome = build_character(&p4k, &db, &root, &request).unwrap();
+    assert!(outcome.not_attached.is_empty(), "{:?}", outcome.not_attached);
+    let rigid = outcome.outfit.as_ref().unwrap()["rigid"].as_array().unwrap().clone();
+    let rifle = rigid.iter().find(|r| r["port"] == PORT).expect("the rifle");
+    let rifle_object = format!("{SNIPER}@{PORT}");
+    let geometry = rifle["source_geometry"].as_str().unwrap();
+
+    // The expected parts: the rifle's default loadout from DataCore.
+    let index = starbreaker_datacore::loadout::EntityIndex::new(&db);
+    let tree = starbreaker_datacore::loadout::resolve_loadout(&db, index.find_record(SNIPER).unwrap());
+    let roles: Vec<&str> = tree.root.children.iter().map(|n| n.item_port_name.as_str()).collect();
+    assert!(roles.iter().any(|p| p.contains("magazine")) && roles.iter().any(|p| p.contains("optic")), "{roles:?}");
+
+    let loadout = rifle["loadout"].as_array().expect("rigid[].loadout");
+    assert_eq!(loadout.len(), tree.root.children.len(), "{loadout:?}");
+    let scene: serde_json::Value = serde_json::from_slice(&std::fs::read(root.join(&outcome.scene)).unwrap()).unwrap();
+    let blend = starbreaker_blend::decompress_blend_bytes_if_needed(
+        &std::fs::read(root.join(&outcome.scene).with_file_name("scene.blend")).unwrap(),
+    )
+    .unwrap();
+    let children = scene["children"].as_array().expect("children");
+    for node in &tree.root.children {
+        let part = loadout.iter().find(|p| p["class"] == node.entity_name.as_str()).unwrap_or_else(|| panic!("no {}", node.entity_name));
+        let object = format!("{}@{PORT}", node.entity_name);
+        assert_eq!(part["object"], object.as_str());
+        assert_eq!(part["parent"], rifle_object.as_str());
+        assert_eq!(part["port"], node.item_port_name.as_str());
+        let child = children
+            .iter()
+            .find(|c| c["entity_name"] == object.as_str())
+            .unwrap_or_else(|| panic!("{object}: not in scene.json"));
+        assert_eq!(child["parent_entity_name"], rifle_object.as_str(), "{object}");
+        // On the rifle's port helper, with the port's offset: the part's root
+        // is on the port place within 1 mm.
+        let helper_name = node.helper_bone_name.clone().unwrap_or_else(|| node.item_port_name.clone());
+        assert!(child["parent_node_name"].as_str().unwrap().eq_ignore_ascii_case(&helper_name), "{object}: {}", child["parent_node_name"]);
+        let at = |v: &serde_json::Value| glam::Vec3::from_slice(&v.as_array().unwrap().iter().map(|x| x.as_f64().unwrap() as f32).collect::<Vec<_>>());
+        let helper = starbreaker_3d::character::rigid::helper_transform(&p4k, geometry, &helper_name).unwrap();
+        let port = helper * starbreaker_3d::character::rigid::offset_matrix(node.offset_position.into(), node.offset_rotation.into());
+        let placed = helper
+            * starbreaker_3d::character::rigid::offset_matrix(at(&child["offset_position"]), at(&child["offset_rotation"]));
+        let gap = (placed.transform_point3(glam::Vec3::ZERO) - port.transform_point3(glam::Vec3::ZERO)).length();
+        assert!(gap < 0.001, "{object}: {gap} m from its port");
+        // Its mesh is the shared asset of its geometry in `Data/`, and
+        // scene.blend links that library (its objects are named by mesh node).
+        let mesh = child["mesh_asset"].as_str().expect("mesh_asset");
+        let source = node.geometry_path.as_deref().unwrap().to_ascii_lowercase();
+        let stem = source.rsplit('/').next().unwrap().rsplit_once('.').unwrap().0.to_owned();
+        assert!(mesh.starts_with("Data/") && mesh.to_ascii_lowercase().contains(&stem), "{object}: mesh {mesh}");
+        let library = mesh.rsplit('/').next().unwrap();
+        assert!(blend.windows(library.len()).any(|w| w == library.as_bytes()), "{object}: scene.blend does not link {library}");
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}

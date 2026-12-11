@@ -27,7 +27,10 @@
 //!   block as `rigid[]`, with the port's pendulum values. On a hand port the
 //!   item's grip for that hand ([`super::grip`]) replaces the port's item
 //!   helper ([`held_hand`]). The items on carry
-//!   ports (`character build --attach`) are rigid items too.
+//!   ports (`character build --attach`) are rigid items too; a carried item
+//!   (not armour) brings its default loadout ([`super::carried_loadout`]:
+//!   a rifle's magazine and sight), recorded as `rigid[].loadout` and
+//!   exported under the item's object.
 //! - [`piece_geometry_path`]: the short shared path of a piece's mesh.
 
 use std::collections::{BTreeSet, HashSet};
@@ -45,6 +48,7 @@ use super::head_skin::{BindPoseSkeleton, HeadMesh};
 use super::items::{HeadItemMesh, load_skin_part};
 use super::loadout::{Garment, LoadoutEntry, pick_worn_variant, resolve_garments};
 use super::part_source::{PartSource, geometry_path};
+use super::carried_loadout::{LoadoutPart, loadout_parts, loadout_payloads};
 use super::rigid::{Mount, helper_transform, item_root, port_mount};
 use super::shared::{CharacterPart, stem};
 use super::gender_tag;
@@ -77,6 +81,12 @@ pub struct RigidPiece {
     pub item_root: glam::Mat4,
     /// On a hand port: the hand (`EHandMode`) and the grip's carry style.
     pub grip: Option<(&'static str, String)>,
+    /// A carried item's default loadout (its magazine, sight; none for an
+    /// armour piece), less the ports the worn loadout fills
+    /// ([`super::carried_loadout`]).
+    pub loadout: Vec<LoadoutPart>,
+    /// Those filled ports of the item.
+    filled_ports: Vec<String>,
 }
 
 /// A character's body and garments (see the module docs).
@@ -240,6 +250,7 @@ impl Outfit {
                     "pendulum": r.mount.pendulum,
                     "hand": r.grip.as_ref().map(|(hand, _)| *hand),
                     "carry_style": r.grip.as_ref().map(|(_, style)| style.as_str()),
+                    "loadout": r.loadout,
                 })
             })
             .collect();
@@ -260,12 +271,13 @@ impl Outfit {
     pub(crate) fn rigid_payloads(
         &self,
         p4k: &MappedP4k,
+        db: &Database,
         root: &str,
         opts: &crate::pipeline::ExportOptions,
     ) -> Vec<crate::types::EntityPayload> {
         self.rigid
             .iter()
-            .filter_map(|r| {
+            .flat_map(|r| {
                 let loaded = crate::pipeline::entity_export::export_entity_from_paths(
                     p4k,
                     &r.garment.geometry,
@@ -277,11 +289,12 @@ impl Outfit {
                         Ok(l) => l,
                         Err(e) => {
                             eprintln!("rigid item {}: mesh skipped ({e})", r.garment.item);
-                            return None;
+                            return Vec::new();
                         }
                     };
                 let (offset_position, offset_rotation) = offset_parts(r.item_root);
-                Some(crate::types::EntityPayload {
+                let object = rigid_object(&r.garment);
+                let item = crate::types::EntityPayload {
                     mesh,
                     materials,
                     textures,
@@ -291,7 +304,7 @@ impl Outfit {
                     material_path,
                     bones,
                     skeleton_source_path,
-                    entity_name: rigid_object(&r.garment),
+                    entity_name: object.clone(),
                     entity_category: None,
                     attach_def_type: Some(r.garment.item_type.clone()),
                     parent_node_name: r.mount.bone.clone(),
@@ -302,7 +315,12 @@ impl Outfit {
                     detach_direction: [0.0; 3],
                     port_flags: String::new(),
                     ui_bindings: Vec::new(),
-                })
+                };
+                let loadout = match db.record_by_id(&r.garment.record) {
+                    Some(record) => loadout_payloads(db, p4k, record, &object, &r.filled_ports, &r.loadout, &r.garment.geometry, &item, opts),
+                    None => Vec::new(),
+                };
+                std::iter::once(item).chain(loadout).collect::<Vec<_>>()
             })
             .collect()
     }
@@ -375,6 +393,21 @@ fn rigid_piece(
         Some((_, g)) => Some(helper.unwrap_or(glam::Mat4::IDENTITY) * g.offset),
         None => helper,
     };
+    // A carried item brings its default loadout; a port the worn loadout
+    // fills (an item under this one) keeps that item.
+    let object = rigid_object(item);
+    let filled_ports: Vec<String> = garments
+        .iter()
+        .chain(rigid)
+        .filter(|g| g.port_path.len() == item.port_path.len() + 1 && g.port_path.starts_with(&item.port_path))
+        .map(|g| g.port.clone())
+        .collect();
+    let loadout = match own {
+        Some(own) if !item.item_type.starts_with(super::catalogue::ARMOUR_TYPE_PREFIX) => {
+            loadout_parts(db, own, &object, &item.port, &filled_ports)
+        }
+        _ => Vec::new(),
+    };
     Ok(RigidPiece {
         garment: item.clone(),
         owner: owner.map(|o| o.item.clone()).unwrap_or_default(),
@@ -383,6 +416,8 @@ fn rigid_piece(
         item_root: item_root(mount.offset, helper),
         mount,
         grip: grip.map(|(hand, g)| (hand.mode(), g.carry_style)),
+        loadout,
+        filled_ports,
     })
 }
 

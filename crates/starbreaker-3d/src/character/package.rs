@@ -244,7 +244,7 @@ pub fn export_character_package(
         }
     }
     // Rigid items keep their own mesh and skeleton, on their port bone.
-    children.extend(outfit.rigid_payloads(p4k, name, opts));
+    children.extend(outfit.rigid_payloads(p4k, db, name, opts));
 
     let input = DecomposedInput {
         entity_name: name.to_owned(),

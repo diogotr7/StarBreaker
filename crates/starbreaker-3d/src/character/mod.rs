@@ -24,6 +24,7 @@ pub mod wear;
 pub mod rigid;
 pub mod grip;
 pub mod carry;
+pub mod carried_loadout;
 pub mod apply;
 pub mod blendshapes;
 pub mod cdf;
