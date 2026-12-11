@@ -938,6 +938,22 @@ class BuildersMixin(MaterialBuildMixin):
             issued = self._issued_decal_host_variants = set()
         issued.add((self._id_pointer(clone), clone.get(PROP_MATERIAL_IDENTITY)))
 
+    def _retire_stale_decal_host_variant(self, stale: bpy.types.Material, replacement: bpy.types.Material) -> None:
+        """Give the users of a stale decal-host clone to ``replacement`` and free its name
+        for it; remove the stale clone only when the import or refresh ends (WOR-1585).
+
+        The rebind that rebuilds a clone still holds the stale one (other slots of the
+        object, other objects on the shared mesh): removing it there makes their next read
+        raise "Material has been removed", and ``do_unlink`` empties their slots. The new
+        name keeps the ``__host_`` marker, so a holder still finds the base material."""
+        stale.name = f"{self._decal_host_variant_base_name(stale)}__host_stale"
+        stale.user_remap(replacement)
+        pending = getattr(self, "_pending_orphan_materials", None)
+        if pending is None:
+            bpy.data.materials.remove(stale)  # no import session to end: nothing holds it
+        else:
+            pending.add(stale)
+
     def _decal_host_variant_was_issued(self, clone: bpy.types.Material | None, *parts: object) -> bool:
         """True when this import already handed out ``clone`` for these identity parts.
         It is current by construction: a rebuild from the same base gives the same
@@ -2103,6 +2119,7 @@ class BuildersMixin(MaterialBuildMixin):
             self._issue_decal_host_variant(clone)
             self._report_missing_palette_finish(clone, palette)
             return clone
+        stale = None
         if (
             clone is not None
             and (
@@ -2119,21 +2136,11 @@ class BuildersMixin(MaterialBuildMixin):
                 )
             )
         ):
-            try:
-                bpy.data.materials.remove(clone, do_unlink=True)
-                clone = None
-            except TypeError:
-                try:
-                    bpy.data.materials.remove(clone)
-                    clone = None
-                except Exception:
-                    if base_material is not clone:
-                        clone = base_material.copy()
-            except Exception:
-                if base_material is not clone:
-                    clone = base_material.copy()
+            stale, clone = clone, None
         if clone is None:
             clone = base_material.copy()
+        if stale is not None:
+            self._retire_stale_decal_host_variant(stale, clone)
         clone.name = clone_name
         clone["starbreaker_decal_host_channel"] = channel
         clone["starbreaker_decal_host_base_key"] = base_key
@@ -2297,20 +2304,10 @@ class BuildersMixin(MaterialBuildMixin):
             self._set_decal_host_variant_identity(clone, base_key, host_key, variant_mode)
             self._issue_decal_host_variant(clone)
             return clone
-        if clone is not None:
-            try:
-                bpy.data.materials.remove(clone, do_unlink=True)
-                clone = None
-            except TypeError:
-                try:
-                    bpy.data.materials.remove(clone)
-                    clone = None
-                except Exception:
-                    clone = (host_material if use_host_overlay else base_material).copy()
-            except Exception:
-                clone = (host_material if use_host_overlay else base_material).copy()
-        if clone is None:
-            clone = (host_material if use_host_overlay else base_material).copy()
+        stale = clone
+        clone = (host_material if use_host_overlay else base_material).copy()
+        if stale is not None:
+            self._retire_stale_decal_host_variant(stale, clone)
         clone.name = clone_name
         clone["starbreaker_decal_host_material_key"] = host_key
         clone["starbreaker_decal_host_base_key"] = base_key

@@ -113,6 +113,9 @@ class FakeMaterial(dict):
     def copy(self):
         return FakeMaterial(self.name, library=None, **dict(self))
 
+    def user_remap(self, new) -> None:
+        self.remapped_to = new
+
 
 class FakeLink:
     def __init__(self, from_socket, to_socket):
@@ -478,6 +481,12 @@ class MeshDecalRebindImporterUnderTest(BuildersMixin):
 
     def _read_paint_tint_rgb(self, _material):
         return self.authored_rgb
+
+
+class _OrphanQueue(list):
+    """The importer's ``_pending_orphan_materials`` set, for unhashable fake materials."""
+
+    add = list.append
 
 
 class MeshDecalVariantImporterUnderTest(BuildersMixin):
@@ -2087,82 +2096,7 @@ class DecalOffsetTests(unittest.TestCase):
         original_materials = getattr(bpy.data, "materials", None)
         bpy.data.materials = FakeMaterialsCollection()
         try:
-            pom_control = FakeNodeMaterial(
-                "bsnp_fps_behr_p6lr_mat:poms",
-                starbreaker_shader_family="MeshDecal",
-                **{
-                    PROP_HAS_POM: True,
-                    PROP_SUBMATERIAL_JSON: json.dumps(
-                        {
-                            "shader_family": "MeshDecal",
-                            "decoded_feature_flags": {
-                                "tokens": ["DIFFUSE_MAP", "PARALLAX_OCCLUSION_MAPPING"],
-                                "has_decal": False,
-                                "has_stencil_map": False,
-                                "has_parallax_occlusion_mapping": True,
-                            },
-                            "texture_slots": [
-                                {
-                                    "slot": "TexSlot1",
-                                    "role": "base_color",
-                                    "export_path": "Data/Objects/fps_weapons/weapons_v7/behr/textures/behr_pom_diff_TEX0.png",
-                                },
-                                {"slot": "TexSlot3", "role": "normal_gloss"},
-                                {"slot": "TexSlot4", "role": "height"},
-                            ],
-                        }
-                    ),
-                },
-            )
-            base_group = FakeNode(
-                "ShaderNodeGroup",
-                name="Mesh Decal",
-                node_tree=FakeNodeGroupTree("SB_MeshDecal_v1"),
-                inputs=[
-                    "TexSlot1_DecalSource",
-                    "Param_DecalDiffuseOpacity",
-                    "Param_DecalAlphaMultiplier",
-                    "Host Tint",
-                ],
-                outputs=["Shader"],
-            )
-            texture = FakeNode("ShaderNodeTexImage", name="POM Diffuse", outputs=["Color", "Alpha"])
-            pom_control.node_tree.nodes.extend([texture, base_group])
-            pom_control.node_tree.links.new(texture.outputs.get("Color"), base_group.inputs.get("TexSlot1_DecalSource"))
-
-            stale_clone = FakeNodeMaterial(
-                "bsnp_fps_behr_p6lr_mat:poms__host_secondary",
-                starbreaker_shader_family="MeshDecal",
-                **{
-                    PROP_HAS_POM: True,
-                    PROP_SUBMATERIAL_JSON: pom_control.get(PROP_SUBMATERIAL_JSON),
-                    "starbreaker_decal_host_channel": "secondary",
-                    "starbreaker_mesh_decal_variant_mode": "control_only_pom_host_tinted_v6",
-                },
-            )
-            stale_group = FakeNode(
-                "ShaderNodeGroup",
-                name="Mesh Decal",
-                node_tree=FakeNodeGroupTree("SB_MeshDecal_v1"),
-                inputs=[
-                    "TexSlot1_DecalSource",
-                    "Param_DecalDiffuseOpacity",
-                    "Param_DecalAlphaMultiplier",
-                    "Host Tint",
-                ],
-                outputs=["Shader"],
-            )
-            stale_group.inputs.get("TexSlot1_DecalSource").default_value = (1.0, 1.0, 1.0, 1.0)
-            stale_clone.node_tree.nodes.append(stale_group)
-            bpy.data.materials[pom_control.name] = pom_control
-            bpy.data.materials[stale_clone.name] = stale_clone
-
-            palette = types.SimpleNamespace(
-                primary=(0.2, 0.3, 0.4),
-                secondary=(0.5, 0.6, 0.7),
-                tertiary=(0.8, 0.1, 0.2),
-                glass=(0.9, 0.9, 0.95),
-            )
+            pom_control, stale_clone, palette = self._stale_white_clone_case()
 
             variant = MeshDecalVariantImporterUnderTest()._ensure_mesh_decal_host_variant(
                 pom_control,
@@ -2185,6 +2119,115 @@ class DecalOffsetTests(unittest.TestCase):
                 delattr(bpy.data, "materials")
             else:
                 bpy.data.materials = original_materials
+
+    def test_a_rebuilt_stale_host_clone_is_retired_not_removed_mid_refresh(self) -> None:
+        # WOR-1585: the rebind that rebuilds a stale clone still holds it (other slots of
+        # the object, other objects on the shared mesh). Removing it there raised
+        # "StructRNA of type Material has been removed" and left those slots empty.
+        import bpy
+
+        original_materials = getattr(bpy.data, "materials", None)
+        bpy.data.materials = FakeMaterialsCollection()
+        try:
+            pom_control, stale_clone, palette = self._stale_white_clone_case()
+            importer = MeshDecalVariantImporterUnderTest()
+            importer._pending_orphan_materials = _OrphanQueue()
+
+            variant = importer._ensure_mesh_decal_host_variant(pom_control, "secondary", palette)
+
+            self.assertIsNot(variant, stale_clone)
+            self.assertEqual(variant.name, "bsnp_fps_behr_p6lr_mat:poms__host_secondary")
+            self.assertTrue(any(material is stale_clone for material in bpy.data.materials.values()))
+            self.assertIs(stale_clone.remapped_to, variant)
+            self.assertEqual(stale_clone.name, "bsnp_fps_behr_p6lr_mat:poms__host_stale")
+            self.assertEqual(list(importer._pending_orphan_materials), [stale_clone])
+        finally:
+            if original_materials is None:
+                delattr(bpy.data, "materials")
+            else:
+                bpy.data.materials = original_materials
+
+    def _stale_white_clone_case(self):
+        """A control-only POM decal and its ``__host_secondary`` clone from an older build (v6)."""
+        import bpy
+
+        pom_control = FakeNodeMaterial(
+            "bsnp_fps_behr_p6lr_mat:poms",
+            starbreaker_shader_family="MeshDecal",
+            **{
+                PROP_HAS_POM: True,
+                PROP_SUBMATERIAL_JSON: json.dumps(
+                    {
+                        "shader_family": "MeshDecal",
+                        "decoded_feature_flags": {
+                            "tokens": ["DIFFUSE_MAP", "PARALLAX_OCCLUSION_MAPPING"],
+                            "has_decal": False,
+                            "has_stencil_map": False,
+                            "has_parallax_occlusion_mapping": True,
+                        },
+                        "texture_slots": [
+                            {
+                                "slot": "TexSlot1",
+                                "role": "base_color",
+                                "export_path": "Data/Objects/fps_weapons/weapons_v7/behr/textures/behr_pom_diff_TEX0.png",
+                            },
+                            {"slot": "TexSlot3", "role": "normal_gloss"},
+                            {"slot": "TexSlot4", "role": "height"},
+                        ],
+                    }
+                ),
+            },
+        )
+        base_group = FakeNode(
+            "ShaderNodeGroup",
+            name="Mesh Decal",
+            node_tree=FakeNodeGroupTree("SB_MeshDecal_v1"),
+            inputs=[
+                "TexSlot1_DecalSource",
+                "Param_DecalDiffuseOpacity",
+                "Param_DecalAlphaMultiplier",
+                "Host Tint",
+            ],
+            outputs=["Shader"],
+        )
+        texture = FakeNode("ShaderNodeTexImage", name="POM Diffuse", outputs=["Color", "Alpha"])
+        pom_control.node_tree.nodes.extend([texture, base_group])
+        pom_control.node_tree.links.new(texture.outputs.get("Color"), base_group.inputs.get("TexSlot1_DecalSource"))
+
+        stale_clone = FakeNodeMaterial(
+            "bsnp_fps_behr_p6lr_mat:poms__host_secondary",
+            starbreaker_shader_family="MeshDecal",
+            **{
+                PROP_HAS_POM: True,
+                PROP_SUBMATERIAL_JSON: pom_control.get(PROP_SUBMATERIAL_JSON),
+                "starbreaker_decal_host_channel": "secondary",
+                "starbreaker_mesh_decal_variant_mode": "control_only_pom_host_tinted_v6",
+            },
+        )
+        stale_group = FakeNode(
+            "ShaderNodeGroup",
+            name="Mesh Decal",
+            node_tree=FakeNodeGroupTree("SB_MeshDecal_v1"),
+            inputs=[
+                "TexSlot1_DecalSource",
+                "Param_DecalDiffuseOpacity",
+                "Param_DecalAlphaMultiplier",
+                "Host Tint",
+            ],
+            outputs=["Shader"],
+        )
+        stale_group.inputs.get("TexSlot1_DecalSource").default_value = (1.0, 1.0, 1.0, 1.0)
+        stale_clone.node_tree.nodes.append(stale_group)
+        bpy.data.materials[pom_control.name] = pom_control
+        bpy.data.materials[stale_clone.name] = stale_clone
+
+        palette = types.SimpleNamespace(
+            primary=(0.2, 0.3, 0.4),
+            secondary=(0.5, 0.6, 0.7),
+            tertiary=(0.8, 0.1, 0.2),
+            glass=(0.9, 0.9, 0.95),
+        )
+        return pom_control, stale_clone, palette
 
     @staticmethod
     def _control_only_pom_decal(name: str, source: str) -> FakeNodeMaterial:
