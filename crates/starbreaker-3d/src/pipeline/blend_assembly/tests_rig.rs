@@ -297,6 +297,80 @@ fn node_objects_follow_their_same_named_bone() {
     assert_eq!(bone_link(&blocks, "decal"), None, "no bone of that name");
 }
 
+/// An asset whose root NMC node has a mesh and the asset's name is written as
+/// an identity wrapper of that name with the node's object `<name>_mesh` under
+/// it (`nmc_export_object_names`). The node's bone drives the `_mesh` object,
+/// which sits at the node frame, not the wrapper (WOR-1625: a turned root node
+/// left its bone 90° off the wrapper).
+#[test]
+fn renamed_root_node_object_follows_the_root_bone_not_the_wrapper() {
+    let body = scene_instance(0, "body", None, "Data/Objects/ship.blend");
+    let wrapper = LinkedSourceAncestor { name: "life".into(), loc: [0.0; 3], quat: [1.0, 0.0, 0.0, 0.0], scale: [1.0; 3] };
+    let h = std::f32::consts::FRAC_1_SQRT_2;
+    let mut root = scene_instance(1, "life_mesh", Some("body"), "Data/Objects/life.blend");
+    root.source_ancestors = vec![wrapper];
+    root.source_quat = [h, 0.0, 0.0, h];
+    let mut slot = scene_instance(1, "slot", Some("body"), "Data/Objects/life.blend");
+    slot.source_parent_name = Some("life_mesh".into());
+    let mut life_bone = bone("life", None, [0.0; 3]);
+    life_bone.bind_world_rotation = [h, 0.0, 0.0, h];
+    let bytes = scene_rig_bytes(
+        &[body, root, slot],
+        vec![bone("ship", None, [0.0; 3])],
+        &[("Data/Objects/life.blend", vec![life_bone, bone("slot", Some(0), [0.0, 0.0, 1.0])])],
+        &[],
+    );
+    let blocks = parse_blend_blocks(&bytes);
+    let rig = armature_named(&blocks, "life_mesh_armature");
+    assert_eq!(bone_link(&blocks, "life_mesh"), Some(("life".to_string(), rig.old_ptr)), "the node object follows its bone");
+    assert_eq!(bone_link(&blocks, "life_mesh_0_life"), None, "the wrapper is not the node");
+    assert_eq!(bone_link(&blocks, "slot"), Some(("slot".to_string(), rig.old_ptr)));
+}
+
+/// Only the ASSET WRAPPER's name is renamed to `<name>_mesh`: a node `X` with
+/// an ordinary NMC child `X_mesh` deeper in the tree (Clipper nacelles) keeps
+/// both links by their own names.
+#[test]
+fn a_deep_name_mesh_child_is_not_a_renamed_root() {
+    let body = scene_instance(0, "body", None, "Data/Objects/ship.blend");
+    let ancestor = |name: &str| LinkedSourceAncestor { name: name.into(), loc: [0.0; 3], quat: [1.0, 0.0, 0.0, 0.0], scale: [1.0; 3] };
+    let mut nacelle = scene_instance(1, "nacelle_mesh", Some("body"), "Data/Objects/pod.blend");
+    nacelle.source_ancestors = vec![ancestor("pod"), ancestor("nacelle")];
+    nacelle.source_parent_name = Some("nacelle".into());
+    let bytes = scene_rig_bytes(
+        &[body, nacelle],
+        vec![bone("ship", None, [0.0; 3])],
+        &[("Data/Objects/pod.blend", vec![bone("pod", None, [0.0; 3]), bone("nacelle", Some(0), [0.0; 3]), bone("nacelle_mesh", Some(1), [0.0; 3])])],
+        &[],
+    );
+    let blocks = parse_blend_blocks(&bytes);
+    let rig = armature_named(&blocks, "nacelle_mesh_armature");
+    assert_eq!(bone_link(&blocks, "nacelle_mesh"), Some(("nacelle_mesh".to_string(), rig.old_ptr)));
+    assert_eq!(bone_link(&blocks, "nacelle_mesh_1_nacelle"), Some(("nacelle".to_string(), rig.old_ptr)));
+}
+
+/// In an interior rig `<asset>_scene_axes` sits between the wrapper and the
+/// NMC roots, so the renamed root's parent is the axes node, not the wrapper:
+/// it still follows the wrapper-named bone.
+#[test]
+fn renamed_root_under_scene_axes_follows_the_root_bone() {
+    let body = scene_instance(0, "body", None, "Data/Objects/ship.blend");
+    let ancestor = |name: &str| LinkedSourceAncestor { name: name.into(), loc: [0.0; 3], quat: [1.0, 0.0, 0.0, 0.0], scale: [1.0; 3] };
+    let mut root = scene_instance(1, "life_mesh", Some("body"), "Data/Objects/life.blend");
+    root.source_ancestors = vec![ancestor("life"), ancestor("life_scene_axes")];
+    root.source_parent_name = Some("life_scene_axes".into());
+    let bytes = scene_rig_bytes(
+        &[body, root],
+        vec![bone("ship", None, [0.0; 3])],
+        &[("Data/Objects/life.blend", vec![bone("life", None, [0.0; 3])])],
+        &[],
+    );
+    let blocks = parse_blend_blocks(&bytes);
+    let rig = armature_named(&blocks, "life_mesh_armature");
+    assert_eq!(bone_link(&blocks, "life_mesh"), Some(("life".to_string(), rig.old_ptr)));
+    assert_eq!(bone_link(&blocks, "life_mesh_0_life"), None, "the wrapper is not the node");
+}
+
 /// A skinned child entity whose joints are its own skeleton's (not the
 /// ship's) gets its own armature at its own anchor and binds to it; the
 /// child's nodes link only to bones of their own entity.

@@ -2699,6 +2699,12 @@ fn build_native_blend_assets(
     })
 }
 
+/// Object name of an NMC node that has the asset wrapper's name: the wrapper
+/// keeps the name and the node's object (under it) gets this one.
+pub(super) fn wrapper_named_node_object_name(wrapper: &str) -> String {
+    format!("{wrapper}_mesh")
+}
+
 fn nmc_export_object_names(mesh_name: &str, nmc: &NodeMeshCombo) -> Vec<String> {
     let wrapper_name = strip_lod_suffix(mesh_name);
     let mut used = HashSet::new();
@@ -2715,7 +2721,7 @@ fn nmc_export_object_names(mesh_name: &str, nmc: &NodeMeshCombo) -> Vec<String> 
             };
             let mut name = if used.contains(&base_name) {
                 if base_name == wrapper_name {
-                    format!("{base_name}_mesh")
+                    wrapper_named_node_object_name(&base_name)
                 } else {
                     format!("{base_name}_node_{node_index}")
                 }

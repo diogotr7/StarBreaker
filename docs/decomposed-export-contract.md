@@ -197,7 +197,12 @@ armature only when something below binds or links to it:
   node's own frame; with every bone at rest the constraint is the identity,
   so object animation (the add-on's clip playback on node objects) is
   unchanged, and posing a bone moves the part and its children (WOR-1612).
-  Links never cross entities.
+  Links never cross entities. A node named like its mesh asset (the asset's
+  wrapper empty, the asset's outermost object, keeps that name) is written as
+  `<name>_mesh` below the wrapper (directly, or under `<name>_scene_axes` in an
+  interior rig); that object links to the bone `<name>` and the wrapper does
+  not. Any other object named `<X>_mesh` is an ordinary node and links by its
+  own name (WOR-1625).
 
 ### Interior containers
 

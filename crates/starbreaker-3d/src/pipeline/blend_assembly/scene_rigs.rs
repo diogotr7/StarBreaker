@@ -12,10 +12,13 @@
 //!   node has a bone of the same name in its own entity's armature follows it
 //!   with a Copy Transforms constraint (local to local, after the owner's own
 //!   transform): a bone at rest leaves the object where it is, a posed bone
-//!   moves the part and, through the object hierarchy, its children. An
-//!   entity gets an armature only when something binds or links to it.
+//!   moves the part and, through the object hierarchy, its children. A node
+//!   named like its asset wrapper (the outermost object) is written as
+//!   `<name>_mesh` below it, so that object follows the bone and the wrapper
+//!   does not. An entity gets an
+//!   armature only when something binds or links to it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use starbreaker_blend::PtrAlloc;
 use starbreaker_blend::constraint::{CopyTransforms, set_object_constraints};
@@ -141,10 +144,32 @@ impl SceneRigs {
             .filter(|(_, bound)| bound.is_none())
             .map(|(&(ptr, idx), _)| (ptr, idx, instances[idx].source_object_name.as_str()))
             .chain(objects.nodes.iter().copied());
+        // A node named like its asset wrapper (the asset's outermost object)
+        // is written as `<wrapper>_mesh` (`nmc_export_object_names`, exact
+        // name, at any depth): that object is the node, at the node's frame;
+        // the wrapper keeps the name but not the frame. Any other `<X>_mesh`
+        // is an ordinary node and links by its own name.
+        // The renamed node always sits below the wrapper, so an object with no
+        // ancestors has no renamed node to look for.
+        let wrapper = |idx: usize| instances[idx].source_ancestors.first().map(|a| a.name.as_str());
+        let is_renamed = |idx: usize, object: &str| wrapper(idx).is_some_and(|w| object == super::wrapper_named_node_object_name(w));
+        let node_objects: Vec<(u64, usize, &str)> = node_objects.collect();
+        let renamed_roots: HashSet<usize> = node_objects
+            .iter()
+            .filter(|&&(_, idx, object)| is_renamed(idx, object))
+            .map(|&(_, idx, _)| instances[idx].scene_instance_id)
+            .collect();
+        let node_name = |idx: usize, object: &str| -> Option<String> {
+            match wrapper(idx) {
+                Some(w) if is_renamed(idx, object) => Some(w.to_ascii_lowercase()),
+                Some(w) if object == w && renamed_roots.contains(&instances[idx].scene_instance_id) => None,
+                _ => Some(object.to_ascii_lowercase()),
+            }
+        };
         let mut link_bones: Vec<(u64, usize, String)> = Vec::new();
-        for (ptr, idx, node) in node_objects {
+        for (ptr, idx, object) in node_objects {
             let Some(e) = own(idx) else { continue };
-            if let Some(bone) = entities[e].names.get(&node.to_ascii_lowercase()) {
+            if let Some(bone) = node_name(idx, object).and_then(|node| entities[e].names.get(&node)) {
                 link_bones.push((ptr, e, bone.clone()));
             }
         }
