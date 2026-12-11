@@ -39,7 +39,7 @@ snap Blender, set `TMPDIR` to a folder under your home.
    ```bash
    blender -b --factory-startup "<root>/Packages/<ship>_LOD0_TEX0/scene.blend" \
      --python blender_addon/scripts/shader_compare/build_ship_scene.py -- \
-     newbab_rig.blend <ship>_compare.blend [--yaw-deg 0] [--pitch-deg 0] [--roll-deg 0] \
+     newbab_rig.blend <ship>_compare.blend [--yaw-deg 0] [--pitch-deg 0] [--roll-deg 0] [--offset-m X,Y] \
      [--paint <palette id>] [--pose <animation>[:snap_first|snap_last]] \
      [--layer <clip>[:snap_first|snap_last]]
    ```
@@ -73,13 +73,18 @@ snap Blender, set `TMPDIR` to a folder under your home.
    vehicle's `VehicleComponentParams` (MCP `datacore_query <ship>
    Components[VehicleComponentParams].landingRotationOffset`). Most ships land at 0; the
    GAMA Hyun lands at x = 73.2 and stands on both ends of its hull (WOR-1385). The export
-   does not carry it yet, so give it here. The saved `.blend` is the one space of the
-   compare: the cameras are in its world space.
+   does not carry it yet, so give it here. The rig's origin is the ship's data spot, the
+   centre of the hangar's landing area (New Babbage: `LandingArea_ShipElevator_HangarXLTop`,
+   on the lift pad at the probe's x, y). A game shot can show a delivered ship turned and moved
+   off it (Clipper shot 1: 8.37 degrees, `--offset-m -1.45,-0.03`; WOR-1663): give the measured
+   placement with `--yaw-deg` (about the rig origin) and `--offset-m` (metres on the floor, after
+   the turn). Measure it from the hangar in the shot, never guess it. The saved `.blend` is the
+   one space of the compare: the cameras are in its world space.
 
 3. **Cameras**: run the camera solve (WOR-1321, `scripts/shader_compare/blender_solve.py`)
    on `<ship>_compare.blend`, one screenshot at a time. It writes one camera file per
    shot (format: `camera_spec.py`). Name each file after the shot (`1.json`, ...).
-   If you rebuild the scene, use the same `--pitch-deg`/`--roll-deg`/`--yaw-deg`, or solve again
+   If you rebuild the scene, use the same `--pitch-deg`/`--roll-deg`/`--yaw-deg`/`--offset-m`, or solve again
    (the scene keeps it in `sc_ship_placement`).
 
 4. **Render** (each shot: linear `<name>.exr`, `<name>.png` with the game's tone

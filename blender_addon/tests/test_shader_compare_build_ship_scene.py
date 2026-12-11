@@ -84,6 +84,27 @@ class AttitudeTests(unittest.TestCase):
                          (math.radians(73.2), 0.0, math.radians(90.0)))
 
 
+class OffsetTests(unittest.TestCase):
+    """WOR-1663: the data spot of a delivered ship is the landing area's centre, the rig's
+    origin. A game shot can show the ship turned and moved off it (Clipper shot 1: about
+    8.4 degrees, 1.5 m), which a yaw about +Z alone cannot place."""
+
+    def _parse(self, *args: str) -> dict:
+        with mock.patch.object(sys, "argv", ["blender", "--", "rig.blend", "out.blend", *args]):
+            return build_ship_scene.parse_args()
+
+    def test_offset_defaults_to_the_landing_area_centre(self) -> None:
+        self.assertEqual(self._parse()["offset-m"], (0.0, 0.0))
+
+    def test_offset_is_read_as_floor_metres(self) -> None:
+        self.assertEqual(self._parse("--offset-m", "-1.45,-0.03")["offset-m"], (-1.45, -0.03))
+
+    def test_an_offset_that_is_not_two_numbers_is_refused(self) -> None:
+        for bad in ("1", "1,2,3", "a,b", ""):
+            with self.assertRaises(SystemExit):
+                build_ship_scene.parse_offset(bad)
+
+
 class FakeAnimationTools:
     def __init__(self, status: str = "ok") -> None:
         self.status = status
