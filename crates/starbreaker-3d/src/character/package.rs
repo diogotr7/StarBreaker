@@ -58,7 +58,7 @@ use super::customization::{
 };
 use super::material_overrides::customize_material;
 use super::identity_context::HeadAssets;
-use super::items::{load_head_items, resolve_head_items};
+use super::items::{head_item_variants, load_head_items, resolve_head_items};
 use super::part_source::{PartSource, geometry_path};
 use super::wrinkles::SLOT_LAYOUT;
 use super::clips::CharacterAnimation;
@@ -140,7 +140,10 @@ pub fn export_character_package(
         .map_err(|e| CharacterError::Chf(e.into()))?;
     let gender = gender_tag(chf.dna.gender_hash);
     let mut customization = resolve_chf_materials(&MaterialLookup::load(db)?, &chf.materials);
-    let item_defs = resolve_head_items(db, &chf.itemport, gender);
+    // Each mesh a head item can draw: a head wear swap (a hat on the hair)
+    // only changes which is shown ([`Outfit::wears`]).
+    let mut item_defs = resolve_head_items(db, &chf.itemport, gender);
+    item_defs.extend(head_item_variants(&item_defs));
     let items = load_head_items(p4k, &item_defs);
     let mut assets = HeadAssets::load(p4k, chf.dna.gender_hash, chf.dna.variant_hash)?;
     assets.bind_part_materials(p4k, &super::items::default_loadout_parts(p4k, db, &chf.itemport, gender))?;
@@ -198,8 +201,22 @@ pub fn export_character_package(
     if let (Some(mtl), Some(slot)) = (root_mtl.as_mut(), customized(&head_slot)) {
         own_material(name, mtl, &mut customization, &[slot], &editable, &exported);
     }
+    // A head wear variant with a `.mtl` of its own (the hair's cap) is not
+    // the slot's material: the slot names its base item's.
+    let mtl_of = |i: &super::items::HeadItemMesh| i.source.materials.as_ref().and_then(|m| m.source_path.clone()).map(|p| p.to_lowercase());
+    let own_mtl: BTreeSet<String> = items
+        .iter()
+        .filter(|v| !v.item.geometry.eq_ignore_ascii_case(&v.item.base))
+        .filter(|v| {
+            items.iter().find(|b| b.item.port == v.item.port && b.item.geometry.eq_ignore_ascii_case(&v.item.base)).map(mtl_of) != Some(mtl_of(v))
+        })
+        .map(|v| v.source.skin_path.to_lowercase())
+        .collect();
     let mut groups: Vec<(String, Vec<usize>, Vec<u32>)> = Vec::new();
     for (i, part) in rig.parts.iter().enumerate() {
+        if own_mtl.contains(&part.source.skin_path.to_lowercase()) {
+            continue;
+        }
         let Some(slot) = customized(&slot_of(&part.source.skin_path)) else { continue };
         let Some(path) = part.source.materials.as_ref().and_then(|m| m.source_path.clone()) else { continue };
         match groups.iter_mut().find(|(p, ..)| p.eq_ignore_ascii_case(&path)) {

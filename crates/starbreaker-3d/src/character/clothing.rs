@@ -21,13 +21,15 @@
 //! covers the layers below.
 //!
 //! - [`Clothing`] / [`ClothingChunk`] / [`VisibilityCondition`] /
-//!   [`PortVisibility`]: an item's layers, tags and ports, from
+//!   [`PortVisibility`]: an item's layers, tags, ports and the tags it
+//!   publishes to the head items (`head_tags`: head wear's `HairTag`), from
 //!   [`clothing_params`]; [`Worn`]: an item on its port.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use starbreaker_common::CigGuid;
 use starbreaker_datacore::Database;
+use starbreaker_datacore::material_variants::{item_tags, published_tags};
 use starbreaker_datacore::query::value::Value;
 use starbreaker_datacore::types::Record;
 
@@ -82,6 +84,12 @@ pub struct Clothing {
     pub tags: Vec<CigGuid>,
     /// The item ports it defines (`SItemPortContainerComponentParams`).
     pub ports: Vec<String>,
+    /// The tags it publishes into the head items' tag context: head wear's
+    /// `Type` (`ClothingTypeHeadWear`) gives its `HairTag` and, when
+    /// `maskFacialHair` is set, `maskFacialHair`; any item gives its
+    /// `AttachDef.Tags` `$tag+` tokens (a mask's `$hatHair_mask+`). See
+    /// [`super::items::HeadItem::selected`].
+    pub head_tags: Vec<String>,
 }
 
 /// A worn item: its clothing on the port it is attached to.
@@ -217,9 +225,22 @@ pub fn clothing_params(db: &Database, record: &Record) -> Clothing {
             .flat_map(values)
             .filter_map(|v| if let Value::String(s) = v { Some((*s).to_owned()) } else { None })
             .collect(),
+        head_tags: published_tags(&item_tags(db, record)),
         ..Clothing::default()
     };
     for params in query(db, record, "Components[SCItemClothingParams]") {
+        if let Some(kind) = field(&params, "Type") {
+            if let Some(Value::Enum(tag) | Value::String(tag)) = field(kind, "HairTag") {
+                clothing.head_tags.push((*tag).to_owned());
+            }
+            // The hair's child is tagged with the field's name.
+            if let Some(Value::Bool(true)) = field(kind, "maskFacialHair") {
+                clothing.head_tags.push("maskFacialHair".to_owned());
+            }
+        }
+        // A hat can publish its `HairTag` as a `$tag+` too.
+        let mut seen = std::collections::HashSet::new();
+        clothing.head_tags.retain(|t| seen.insert(t.to_ascii_lowercase()));
         if let Some(overlay) = field(&params, "OverlayTags") {
             clothing.tags.extend(array(overlay, "tags").iter().filter_map(tag_id));
         }

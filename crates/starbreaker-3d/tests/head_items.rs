@@ -211,6 +211,14 @@ fn chf_character_exports_a_decomposed_package() {
     let children = scene["children"].as_array().unwrap();
     assert!(children.len() >= 8, "eyes/teeth/eye-details + 5 items + body, got {}", children.len());
     assert!(children.iter().all(|c| c["parent_entity_name"] == "masculinedefault"));
+    // WOR-1601: the hair's head wear meshes are in the package, and with no
+    // head wear worn they are the covered ones.
+    let covered: Vec<&str> = root["character"]["outfit"]["covered_objects"].as_array().unwrap().iter().filter_map(|c| c.as_str()).collect();
+    for variant in ["m_rsi_snoopy_cap_01", "m_hair_31_casual"] {
+        assert!(children.iter().any(|c| c["entity_name"] == variant), "{variant} not exported");
+        assert!(covered.contains(&variant), "{variant} is shown with no head wear: {covered:?}");
+    }
+    assert!(!covered.contains(&"m_hair_31"), "{covered:?}");
     assert!(export.files.iter().any(|f| { let p = f.relative_path.to_lowercase(); p.contains("male17_t1_head_diff") && p.ends_with(".png") }));
     eprintln!("{} files, {} children", export.files.len(), children.len());
 }

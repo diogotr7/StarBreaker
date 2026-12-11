@@ -211,6 +211,17 @@ class OutfitChangeTests(unittest.TestCase):
         outfit_block = dict(self.OLD, covered_objects=["pkg", "hair", "arms", "unknown"])
         self.assertEqual(armour.covered_assets(outfit_block, scene), {"head", "hair_asset", "arms"})
 
+    def test_head_wear_swaps_the_hair_for_its_cap(self) -> None:
+        # WOR-1601: the package has the hair and its cap; the exporter names
+        # the one the worn head wear does not draw in `covered_objects`.
+        scene = {"root_entity": {"entity_name": "pkg", "mesh_asset": "head"},
+                 "children": [{"entity_name": "m_hair_31", "mesh_asset": "hair"},
+                              {"entity_name": "m_rsi_snoopy_cap_01", "mesh_asset": "cap"}]}
+        hat = dict(self.OLD, covered_objects=["m_hair_31"])
+        bare = dict(self.OLD, covered_objects=["m_rsi_snoopy_cap_01"])
+        self.assertEqual(armour.covered_assets(hat, scene), {"hair"})
+        self.assertEqual(armour.covered_assets(bare, scene), {"cap"})
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -9,8 +9,10 @@
 //!   body; visibility conditions test what is worn on other ports) and the CHF ports hidden with everything under them (a full
 //!   helmet hides `Head_ItemPort`: the head itself, its eyes, hair, brows, …).
 //! - [`Outfit::with_body`]: just a body, nothing covered.
-//! - [`Outfit::wears`]: whether a CHF head item is worn (not on a hidden
-//!   port); [`Outfit::hides_geometry`]: whether a CHF item with that `.skin`
+//! - [`Outfit::wears`] / [`Outfit::shows`]: whether a CHF head item is worn
+//!   (not on a hidden port, and the mesh its item draws under the tags the
+//!   worn head wear publishes: a hat swaps the hair for its cap, WOR-1601);
+//!   [`Outfit::hides_geometry`]: whether a CHF item with that `.skin`
 //!   sits on a hidden port (the DNA head is the item on `Head_ItemPort`);
 //!   `Outfit::parts`: the body and garments as rig parts with their covered
 //!   zones (`CharacterRig::dress`).
@@ -45,7 +47,7 @@ use starbreaker_p4k::MappedP4k;
 use super::body::{Body, load_chf_body};
 use super::clothing::{Worn, clothing_params, hidden_zones};
 use super::head_skin::{BindPoseSkeleton, HeadMesh};
-use super::items::{HeadItemMesh, load_skin_part};
+use super::items::{HeadItem, HeadItemMesh, load_skin_part};
 use super::loadout::{Garment, LoadoutEntry, pick_worn_variant, resolve_garments};
 use super::part_source::{PartSource, geometry_path};
 use super::carried_loadout::{LoadoutPart, loadout_parts, loadout_payloads};
@@ -102,6 +104,9 @@ pub struct Outfit {
     /// The worn `.skin`s (DataCore paths, lowercase) of the CHF items on
     /// those ports.
     hidden_chf_geometry: HashSet<String>,
+    /// The tags the worn items publish to the head items
+    /// ([`super::clothing::Clothing::head_tags`]).
+    head_tags: Vec<String>,
 }
 
 impl Outfit {
@@ -120,7 +125,7 @@ impl Outfit {
         let root_port = chf.itemport.name.to_string();
         let worn = resolve_garments(db, loadout, gender_tag(chf.dna.gender_hash), &root_port);
         let gender = gender_tag(chf.dna.gender_hash);
-        let rigid = worn.rigid.iter().filter_map(|g| match rigid_piece(p4k, db, chf, &worn.garments, &worn.rigid, g, gender) {
+        let rigid: Vec<RigidPiece> = worn.rigid.iter().filter_map(|g| match rigid_piece(p4k, db, chf, &worn.garments, &worn.rigid, g, gender) {
             Ok(r) => Some(r),
             Err(e) => {
                 eprintln!("rigid item {}: skipped ({e})", g.item);
@@ -148,7 +153,7 @@ impl Outfit {
         layers.extend(garments.iter().map(|(g, ..)| Worn { port: &g.port, clothing: &g.clothing }));
         let mut hidden = hidden_zones(&layers).into_iter();
         let body_hidden_zones = hidden.next().unwrap_or_default();
-        let garments = garments
+        let garments: Vec<GarmentMesh> = garments
             .into_iter()
             .zip(hidden)
             .map(|((garment, mesh, skeleton, source), hidden_zones)| GarmentMesh {
@@ -170,12 +175,30 @@ impl Outfit {
                 pick_worn_variant(&variants, gender).map(|v| geometry_path(&v.geometry_path).to_lowercase())
             })
             .collect();
-        Self { body, body_hidden_zones, garments, rigid, hidden_chf_ports, hidden_chf_geometry }
+        let head_tags: Vec<String> = garments
+            .iter()
+            .map(|g| &g.garment)
+            .chain(rigid.iter().map(|r| &r.garment))
+            .flat_map(|g| g.clothing.head_tags.iter().cloned())
+            .collect();
+        Self { body, body_hidden_zones, garments, rigid, hidden_chf_ports, hidden_chf_geometry, head_tags }
     }
 
-    /// Whether the CHF item `item` is worn (its port is not hidden).
+    /// Whether the CHF item `item` is worn: its port is not hidden, and it
+    /// is the mesh its item draws under the worn head wear
+    /// ([`HeadItem::shown`]: the hair or its cap, not both).
     pub fn wears(&self, item: &HeadItemMesh) -> bool {
-        !self.hidden_chf_ports.contains(&item.item.port.to_lowercase())
+        self.shows(&item.item)
+    }
+
+    /// [`Self::wears`] for an item not loaded yet.
+    pub fn shows(&self, item: &HeadItem) -> bool {
+        !self.hidden_chf_ports.contains(&item.port.to_lowercase()) && item.shown(&self.head_tags)
+    }
+
+    /// The tags the worn items publish to the head items.
+    pub fn head_tags(&self) -> &[String] {
+        &self.head_tags
     }
 
     /// Whether the CHF item worn as the `.skin` at `path` (P4k or DataCore
@@ -227,6 +250,7 @@ impl Outfit {
                     "source_geometry": g.garment.geometry,
                     "geometry": piece_geometry_path(&g.source.skin_path),
                     "covered_zones": zones(&g.hidden_zones),
+                    "head_tags": g.garment.clothing.head_tags,
                 })
             })
             .collect();
@@ -251,6 +275,7 @@ impl Outfit {
                     "hand": r.grip.as_ref().map(|(hand, _)| *hand),
                     "carry_style": r.grip.as_ref().map(|(_, style)| style.as_str()),
                     "loadout": r.loadout,
+                    "head_tags": r.garment.clothing.head_tags,
                 })
             })
             .collect();

@@ -15,6 +15,13 @@
 //! it overrides the sub-geometry's default material (the universal scalp
 //! takes the hairstyle's `f_hair_NN.mtl` this way).
 //!
+//! Head wear swaps a head item's mesh (WOR-1601): the gender sub-geometry's
+//! tagged children ([`TagChoice`]: `snoopy_cap`, `hatHair`, `maskFacialHair`,
+//! …) are other meshes, and the engine draws the first child whose tags the
+//! worn head wear publishes ([`HeadItem::selected`]).
+//! [`head_item_variants`] makes a head item of each child mesh, so a package
+//! holds every mesh a swap of head wear can show.
+//!
 //! [`port_geometries`]: the geometry of each CHF port's item, which binds a
 //! character part to the port (and so to the CHF material slot) it fills.
 //!
@@ -50,6 +57,53 @@ pub struct HeadItem {
     pub material: String,
     /// `DeformerType` (`WD_Elastic`, `WD_ElasticNUScaling`, …).
     pub deformer: String,
+    /// The `.skin` of the gender's sub-geometry (`geometry` itself, unless
+    /// this is a variant of [`head_item_variants`]).
+    pub base: String,
+    /// The tagged children of the gender's sub-geometry, in data order. The
+    /// engine draws the first child whose tags are all in the tag context,
+    /// else `base` ([`HeadItem::selected`]).
+    pub choices: Vec<TagChoice>,
+}
+
+/// A tagged child of a head item's gender sub-geometry (`Female snoopy_cap`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TagChoice {
+    /// Its own tags (the gender left out).
+    pub tags: Vec<String>,
+    /// Its `.skin`; empty: the parent's.
+    pub geometry: String,
+    pub deformer: String,
+    /// Its `.mtl`: the item's `materialVariants` tree resolved with the
+    /// child's tags added to the context, else the child's own
+    /// `Material.path` (empty: the `.skin`'s own). Never the parent's: the
+    /// hair's cap is not drawn with the hair's material.
+    pub material: String,
+}
+
+impl HeadItem {
+    /// The `.skin` the item draws when `context` (the tags the worn head
+    /// wear publishes) is in effect: the first choice whose tags are all
+    /// in `context` (case-insensitive), with an empty path falling back to
+    /// `base` (as a material variant's does). A choice that is not
+    /// wrap-deformed is not exported ([`head_item_variants`]), so it keeps
+    /// `base` too rather than leaving the port empty (LIVE: `hair_91`'s
+    /// `militaryHair` child is a `Standard` `_prop.skin`; every other
+    /// non-wrap child is a prop or display state, `inventoryStoredEntity`,
+    /// `tableDisplay`, `Hanging`).
+    pub fn selected(&self, context: &[String]) -> &str {
+        self.choices
+            .iter()
+            .find(|c| c.tags.iter().all(|t| context.iter().any(|c| c.eq_ignore_ascii_case(t))))
+            .filter(|c| !c.geometry.is_empty() && is_wrap_deformer(&c.deformer))
+            .map(|c| c.geometry.as_str())
+            .unwrap_or(&self.base)
+    }
+
+    /// Whether this item (the base or a variant) is the one drawn in `context`.
+    pub fn shown(&self, context: &[String]) -> bool {
+        self.selected(context).eq_ignore_ascii_case(&self.geometry)
+    }
 }
 
 /// A [`HeadItem`] with its mesh loaded.
@@ -76,23 +130,105 @@ pub fn resolve_head_items(db: &Database, root: &ItemPort, gender: &str) -> Vec<H
     let (ports, context) = chf_items(db, root, gender);
     let mut out: Vec<HeadItem> = Vec::new();
     for (port, record) in ports {
-        let variant = index
-            .query_sub_geometry(record)
-            .into_iter()
-            .find(|v| v.tag.eq_ignore_ascii_case(gender) && is_wrap_deformer(&v.deformer_type));
+        let variants = index.query_sub_geometry(record);
+        let variant = variants.iter().find(|v| v.tag.eq_ignore_ascii_case(gender) && is_wrap_deformer(&v.deformer_type));
         if let Some(v) = variant
             && !out.iter().any(|i| i.geometry.eq_ignore_ascii_case(&v.geometry_path))
         {
-            let material = material_node(db, record)
+            let node = material_node(db, record);
+            let material = node
+                .as_ref()
                 .and_then(|node| node.resolve(&context).map(str::to_owned))
-                .unwrap_or(v.material_path);
+                .unwrap_or_else(|| v.material_path.clone());
+            let mut choices = tag_choices(db, record, gender);
+            for choice in &mut choices {
+                let tagged: Vec<String> = context.iter().chain(&choice.tags).cloned().collect();
+                if let Some(path) = node.as_ref().and_then(|n| n.resolve(&tagged)) {
+                    choice.material = path.to_owned();
+                }
+            }
             out.push(HeadItem {
                 record: port.id,
                 port: port.name.to_string(),
-                geometry: v.geometry_path,
+                geometry: v.geometry_path.clone(),
                 material,
-                deformer: v.deformer_type,
+                deformer: v.deformer_type.clone(),
+                base: v.geometry_path.clone(),
+                choices,
             });
+        }
+    }
+    out
+}
+
+/// The children of `record`'s `gender` sub-geometry node
+/// (`SGeometryResourceParams.Geometry.SubGeometry[Tags = gender].SubGeometry`):
+/// their own tags as written, their `.skin` and their own `.mtl`, in data order, empty paths
+/// included. (`sub_geometry_variants` folds tags into selector tokens and
+/// drops empty paths; the choice needs both as the data has them.)
+fn tag_choices(db: &Database, record: &Record, gender: &str) -> Vec<TagChoice> {
+    fn field<'v, 'a>(v: &'v Value<'a>, name: &str) -> Option<&'v Value<'a>> {
+        match v {
+            Value::Object { fields, .. } => fields.iter().find(|(k, _)| *k == name).map(|(_, v)| v),
+            _ => None,
+        }
+    }
+    fn text<'a>(v: Option<&Value<'a>>) -> &'a str {
+        match v {
+            Some(Value::String(s) | Value::Enum(s)) => s,
+            _ => "",
+        }
+    }
+    fn children<'v, 'a>(node: &'v Value<'a>) -> &'v [Value<'a>] {
+        match field(node, "SubGeometry") {
+            Some(Value::Array(items)) => items,
+            _ => &[],
+        }
+    }
+    let Ok(path) = db.compile_path::<Value>(record.struct_id(), "Components[SGeometryResourceParams]") else { return Vec::new() };
+    let components = db.query::<Value>(&path, record).unwrap_or_default();
+    let Some(gender_node) = components
+        .iter()
+        .filter_map(|c| field(c, "Geometry"))
+        .flat_map(children)
+        .find(|n| text(field(n, "Tags")).eq_ignore_ascii_case(gender))
+    else {
+        return Vec::new();
+    };
+    children(gender_node)
+        .iter()
+        .map(|child| {
+            let data = field(child, "Geometry");
+            TagChoice {
+                tags: text(field(child, "Tags")).split_whitespace().map(str::to_owned).collect(),
+                // Some records write the path with `\`.
+                geometry: text(data.and_then(|d| field(d, "Geometry")).and_then(|g| field(g, "path"))).replace('\\', "/"),
+                deformer: text(data.and_then(|d| field(d, "DeformerType"))).to_owned(),
+                material: text(data.and_then(|d| field(d, "Material")).and_then(|m| field(m, "path"))).replace('\\', "/"),
+            }
+        })
+        .filter(|c| !c.tags.is_empty())
+        .collect()
+}
+
+/// The other meshes `items` can draw under head wear (the hair's cap and
+/// hat-hair cuts, the beard's mask cut): one [`HeadItem`] for each choice
+/// whose `.skin` is not empty, not its base and not already an item, with
+/// the item's port and record, and the choice's deformer and material. Exported beside the
+/// base, so a swap of the head wear only changes what is shown.
+pub fn head_item_variants(items: &[HeadItem]) -> Vec<HeadItem> {
+    let mut out: Vec<HeadItem> = Vec::new();
+    for item in items {
+        for choice in &item.choices {
+            let known = items.iter().chain(&out).any(|i| i.geometry.eq_ignore_ascii_case(&choice.geometry));
+            if !choice.geometry.is_empty() && !known && is_wrap_deformer(&choice.deformer) {
+                out.push(HeadItem {
+                    geometry: choice.geometry.clone(),
+                    deformer: choice.deformer.clone(),
+                    material: choice.material.clone(),
+                    ..item.clone()
+                });
+            }
         }
     }
     out
@@ -221,6 +357,41 @@ pub(crate) fn load_skin_part(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn item(geometry: &str, choices: &[(&str, &str)]) -> HeadItem {
+        HeadItem {
+            record: CigGuid::EMPTY,
+            port: "hair_itemport".into(),
+            geometry: geometry.into(),
+            material: String::new(),
+            deformer: "WD_Elastic".into(),
+            base: "hair.skin".into(),
+            choices: choices
+                .iter()
+                .map(|(tags, g)| TagChoice { tags: tags.split_whitespace().map(str::to_owned).collect(), geometry: (*g).into(), deformer: "WD_Elastic".into(), material: String::new() })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn head_wear_tags_select_the_first_matching_child() {
+        let choices = [("snoopy_cap", "cap.skin"), ("hatHair", "short.skin"), ("hatHair_mask", ""), ("militaryHair", "mil.skin")];
+        let base = item("hair.skin", &choices);
+        let ctx = |tags: &[&str]| tags.iter().map(|t| t.to_string()).collect::<Vec<_>>();
+        assert_eq!(base.selected(&ctx(&[])), "hair.skin", "no head wear: the hair");
+        assert_eq!(base.selected(&ctx(&["SNOOPY_CAP", "maskFacialHair"])), "cap.skin");
+        assert_eq!(base.selected(&ctx(&["hatHair_mask", "hatHair"])), "short.skin", "data order wins");
+        assert_eq!(base.selected(&ctx(&["hatHair_mask"])), "hair.skin", "an empty child keeps the parent's mesh");
+        let mut prop = item("hair.skin", &[("militaryHair", "prop.skin")]);
+        prop.choices[0].deformer = "Standard".into();
+        assert_eq!(prop.selected(&ctx(&["militaryHair"])), "hair.skin", "a child not exported keeps the parent's mesh");
+        assert!(base.shown(&ctx(&[])) && !base.shown(&ctx(&["snoopy_cap"])));
+        let cap = item("cap.skin", &choices);
+        assert!(cap.shown(&ctx(&["snoopy_cap"])) && !cap.shown(&ctx(&[])));
+        let variants = head_item_variants(&[base]);
+        let names: Vec<&str> = variants.iter().map(|v| v.geometry.as_str()).collect();
+        assert_eq!(names, ["cap.skin", "short.skin", "mil.skin"], "each child mesh once, none for an empty one");
+    }
 
     #[test]
     fn wrap_deformers_are_the_wd_family() {

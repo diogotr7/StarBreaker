@@ -139,10 +139,9 @@ pub fn chf_to_character_glb(
 ) -> Result<Vec<u8>, CharacterError> {
     let chf_file = starbreaker_chf::ChfFile::from_chf(chf_bytes)?;
     let chf = chf_file.parse().map_err(|e| CharacterError::Chf(e.into()))?;
-    let items = items::load_head_items(
-        p4k,
-        &items::resolve_head_items(db, &chf.itemport, gender_tag(chf.dna.gender_hash)),
-    );
+    let mut defs = items::resolve_head_items(db, &chf.itemport, gender_tag(chf.dna.gender_hash));
+    defs.extend(items::head_item_variants(&defs));
+    let items = items::load_head_items(p4k, &defs);
     let mut assets = identity_context::HeadAssets::load(p4k, chf.dna.gender_hash, chf.dna.variant_hash)?;
     assets.bind_part_materials(p4k, &items::default_loadout_parts(p4k, db, &chf.itemport, gender_tag(chf.dna.gender_hash)))?;
     let outfit = outfit::Outfit::load(p4k, db, &chf, loadout);

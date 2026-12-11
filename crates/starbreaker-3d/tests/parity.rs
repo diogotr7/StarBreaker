@@ -64,16 +64,21 @@ fn character(p4k: &MappedP4k) -> Vec<String> {
     let export = export_character_package(p4k, &db, &chf, "masculinedefault", &opts, &animation, &[]).unwrap();
     let files: HashMap<String, Vec<u8>> = export.files.into_iter().map(|f| (f.relative_path, f.bytes)).collect();
     let (scene_path, scene) = files.iter().find(|(p, _)| p.ends_with("/scene.blend")).expect("scene.blend");
-    let blend = from_blend(scene, scene_path, &|p| files.get(p).cloned()).unwrap();
-    // Not vacuous: head + 3 sub-meshes + 5 items + the body, a rig on the
+    let mut blend = from_blend(scene, scene_path, &|p| files.get(p).cloned()).unwrap();
+    // Not vacuous: head + 3 sub-meshes + 5 items + the body, and the hair's
+    // 3 head wear meshes (WOR-1601: cap, hat hair, mask hair), a rig on the
     // actor skeleton (weighted joints: body + face + items) and the one clip
     // playing face (176 facial bones, the morphs) and body (100+ bones).
-    assert_eq!(blend.meshes.len(), 10, "{:?}", blend.meshes.keys());
+    assert_eq!(blend.meshes.len(), 13, "{:?}", blend.meshes.keys());
     assert!(blend.bones.len() > 250 && blend.meshes["protos_human_male_face_t1_pu_head"].morphs.len() > 100, "{} bones", blend.bones.len());
     let clip = &blend.clips["char_customizer_stand_idle_01"];
     assert!(clip.channels.len() > 400, "{}", clip.channels.len());
     assert!(clip.channels.keys().any(|c| c.contains("Hips")) && clip.channels.keys().any(|c| c.contains("FACIAL_")), "{:?}", clip.channels.keys().take(5).collect::<Vec<_>>());
-    diff("character", &from_glb(&glb).unwrap(), &blend)
+    // With no head wear the hair's head wear meshes are the covered ones.
+    let mut glb = from_glb(&glb).unwrap();
+    let covered = covered_out(&files, &mut glb, &mut blend);
+    assert_eq!(covered.len(), 3, "{covered:?}");
+    diff("character", &glb, &blend)
 }
 
 /// The CHF character in the marine heavy armour loadout, playing a body
@@ -99,9 +104,9 @@ fn armoured(p4k: &MappedP4k) -> Vec<String> {
     let (scene_path, scene) = files.iter().find(|(p, _)| p.ends_with("/scene.blend")).expect("scene.blend");
     let mut blend = from_blend(scene, scene_path, &|p| files.get(p).cloned()).unwrap();
     // Not vacuous: head + 3 sub-meshes + 5 items + the body + 5 garments
-    // (the package keeps the body the undersuit covers), animated by the
-    // body clip.
-    assert_eq!(blend.meshes.len(), 15, "{:?}", blend.meshes.keys());
+    // (the package keeps the body the undersuit covers) + the hair's 3 head
+    // wear meshes (WOR-1601), animated by the body clip.
+    assert_eq!(blend.meshes.len(), 18, "{:?}", blend.meshes.keys());
     assert!(blend.meshes.keys().any(|m| m.starts_with("m_cds_heavy_armor_01_core")));
     assert!(blend.clips["char_customizer_stand_idle_01"].channels.len() > 100);
     let mut glb = from_glb(&glb).unwrap();

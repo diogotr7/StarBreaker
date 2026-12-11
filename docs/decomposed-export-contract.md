@@ -2138,11 +2138,11 @@ change the outfit in an open scene without a new export (plan C.2, step C1):
 | Field | Meaning |
 |---|---|
 | `body` | `{object, record, port, material, source_geometry, geometry, covered_zones}` or `null` |
-| `pieces[]` | One worn garment: `{object, class, record, port, port_path, type, material, source_geometry, geometry, covered_zones}` |
-| `rigid[]` | One rigid item on a bone port (a backpack, a carried item): `{object, class, record, port, port_path, type, owner, owner_rigid, bone, item_helper, source_geometry, bone_to_item, pendulum, hand, carry_style, loadout}`, and its package child's placement `{parent_entity_name, parent_node_name, local_transform_sc, source_transform_basis}` (below) |
+| `pieces[]` | One worn garment: `{object, class, record, port, port_path, type, material, source_geometry, geometry, covered_zones, head_tags}` |
+| `rigid[]` | One rigid item on a bone port (a backpack, a carried item): `{object, class, record, port, port_path, type, owner, owner_rigid, bone, item_helper, source_geometry, bone_to_item, pendulum, hand, carry_style, loadout, head_tags}`, and its package child's placement `{parent_entity_name, parent_node_name, local_transform_sc, source_transform_basis}` (below) |
 | `covered_ports` | CHF ports (lower case) that a garment hides (`HiddenParts`), with each port below them |
 | `head_covered` | The head's port is covered |
-| `covered_objects` | Object names (the root, its parts) that the covered ports hide |
+| `covered_objects` | Object names (the root, its parts) that the covered ports hide, and the head item meshes that the worn head wear does not draw (below) |
 | `bones[]` | Each bone the worn parts add to the character's skeleton (cloth, strap and port bones), parents first: `{name, parent, head, rotation, length}`, the rest that `scene.blend`'s armature has for it (bind pose, armature space, metres; `rotation` is three columns in Blender's layout, the bone points along the second; `parent` a bone name or `null`). A swap writes no `scene.blend`, so the add-on adds the bones its armature lacks. |
 
 - `object` is the name of the part's object in the package (`children[].entity_name`).
@@ -2158,6 +2158,35 @@ change the outfit in an open scene without a new export (plan C.2, step C1):
 - `covered_zones`: the zone hashes of this piece that other worn items cover
   (`character::clothing::hidden_zones`, the engine's layer rule), sorted. The
   add-on hides the faces whose `starbreaker_zone` is in the list.
+- `head_tags` (`pieces[]` and `rigid[]`): the tags the item publishes to the head items
+  (`character::clothing::Clothing::head_tags`): for head wear
+  (`SCItemClothingParams.Type` = `ClothingTypeHeadWear`) its `HairTag`
+  (`snoopy_cap`, `hatHair`, `any`) and `maskFacialHair` when that is set; for
+  any item its `AttachDef.Tags` `$tag+` tokens (a mask's `hatHair_mask`).
+  Information only: `covered_objects` already applies them.
+
+**Head wear swaps head items (WOR-1601).** A head item's gender sub-geometry
+(`Female`) has tagged children: the hair's `snoopy_cap` (the cap under a
+helmet), `hatHair` (a short cut under a hat), `hatHair_mask`, the beard's
+`maskFacialHair`. The engine draws the first child, in data order, whose tags
+are all among the `head_tags` of the worn items; a child with an empty path
+keeps the parent's mesh; with none, the parent's mesh
+(`character::items::HeadItem::selected`). A child that is not wrap-deformed
+(LIVE: one `Standard` `_prop.skin`) is not exported and also keeps the parent's mesh. The package has a head item object
+for each child mesh too (`character::items::head_item_variants`: same port
+and record; own `.skin`, wrapped like the base), so a swap of head
+wear needs no new `scene.blend`. Each head item mesh that is not the one drawn
+is in `covered_objects`; the add-on hides it and shows it again when a later
+outfit draws it. Brows and lashes have no tagged children and never change. A
+package made before this rule has no variant objects: under a hat its hair is
+hidden, not swapped. The GLB form writes only the drawn mesh.
+A child's material is the item's `materialVariants` tree resolved with the
+child's tags added (a `hatHair` cut under `hairVar_Red` takes the red hair
+`.mtl`; the tree's `snoopy_cap` branch names none), else the child's own
+`Material.path`, empty meaning the `.skin`'s own `.mtl`. It is never the
+parent's: female hair names its `.mtl` on the gender node, and the RSI cap is
+not hair. A child whose material is not its base item's (the cap) is not part
+of the item's CHF slot, so the hair dye does not apply to it.
 
 A rigid item (`character::rigid`, plan section 3.3 point 7: the backpack now,
 the items on ports later) is not skinned to the character. It
