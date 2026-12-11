@@ -162,7 +162,7 @@ SECTIONS = (
     ("show_character", "1  Character", "ARMATURE_DATA", _draw_character),
     ("show_face", "2  Face", "USER", _draw_later("Shape, skin, eyes, hair and beard, makeup, tattoo")),
     ("show_body", "3  Body", "OUTLINER_OB_ARMATURE", _draw_later("Our own sliders: the game has no body shape data")),
-    ("show_armour", "4  Armour", "MOD_CLOTH", slot_map.draw_slots),
+    ("show_armour", "4  Armour and clothes", "MOD_CLOTH", slot_map.draw_slots),
     ("show_gear", "5  Weapons and gear", "TOOL_SETTINGS", slot_map.draw_ports),
 )
 # Section header switches: the hotspots on the model (`hotspots.py`).

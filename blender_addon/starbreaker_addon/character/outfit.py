@@ -43,6 +43,7 @@ class Row:
     current: str  # display name of the worn piece or item ("" = empty)
     reason: str  # why the row cannot be used ("" = usable)
     owner: str  # display name of the piece that owns the port ("" = the body)
+    category: str = ""  # a slot's catalogue category (`armour.ARMOUR`, `armour.CLOTHES`); "" for a port
 
     @property
     def usable(self) -> bool:
@@ -58,6 +59,7 @@ def _row(value: dict[str, Any]) -> Row:
         current=str(worn.get("name") or ""),
         reason=str(value.get("reason") or ""),
         owner=str(value.get("owner") or ""),
+        category=str(value.get("category") or ""),
     )
 
 
@@ -73,8 +75,10 @@ class Outfit:
             raise ValueError(f"The outfit block is not an object: {type(value).__name__}")
         return cls(value)
 
-    def rows(self, kind: str) -> list[Row]:
-        return [_row(v) for v in self.data.get(kind) or []]
+    def rows(self, kind: str, category: str | None = None) -> list[Row]:
+        """The rows of `kind`; with `category`, only the slots of that category."""
+        rows = [_row(v) for v in self.data.get(kind) or []]
+        return rows if category is None else [r for r in rows if r.category == category]
 
     def row(self, port: str) -> Row | None:
         return next((r for kind in (SLOTS, PORTS) for r in self.rows(kind) if r.port == port), None)

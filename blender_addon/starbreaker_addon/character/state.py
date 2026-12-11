@@ -3,8 +3,9 @@
 `StarBreakerCharacterState`: the character in the scene (its package root
 object), the export folder, the build record of the last import (JSON), and
 the open or closed state of each of the five panel sections (plan WOR-1431,
-section 4.1), the outfit block (`outfit.Outfit`, WOR-1511) and the switches of
-the hotspots on the model (`hotspots.py`).
+section 4.1), the outfit block (`outfit.Outfit`, WOR-1511), the switches of
+the hotspots on the model (`hotspots.py`) and the category that section 4
+shows (`slot_category`: Armour or Clothes, WOR-1509).
 """
 
 from __future__ import annotations
@@ -12,7 +13,9 @@ from __future__ import annotations
 import json
 
 import bpy
-from bpy.props import BoolProperty, PointerProperty, StringProperty
+from bpy.props import BoolProperty, EnumProperty, PointerProperty, StringProperty
+
+from .armour import ARMOUR, CLOTHES
 
 SCENE_PROP = "starbreaker_character"
 
@@ -32,9 +35,18 @@ class StarBreakerCharacterState(bpy.types.PropertyGroup):
     outfit_json: StringProperty(  # type: ignore[assignment]
         name="Outfit", description="The slots and ports of the outfit and what is on them (JSON)",
     )
+    slot_category: EnumProperty(  # type: ignore[assignment]
+        name="Slots",
+        items=[
+            (ARMOUR, "Armour", "Show the armour slots"),
+            (CLOTHES, "Clothes", "Show the clothes slots. An undersuit hides them, but head wear"),
+        ],
+        default=ARMOUR,
+        description="The slots that section 4, the outfit map and the hotspots show",
+    )
     show_slot_hotspots: BoolProperty(  # type: ignore[assignment]
-        name="Armour hotspots", default=False,
-        description="Show a button on the character for each armour slot: click it to choose a piece",
+        name="Outfit hotspots", default=False,
+        description="Show a button on the character for each armour or clothes slot: click it to choose a piece",
     )
     show_port_hotspots: BoolProperty(  # type: ignore[assignment]
         name="Gear hotspots", default=False,

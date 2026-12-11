@@ -43,7 +43,7 @@ pub enum CharacterCommand {
         /// Texture mip to export (0 = full resolution)
         #[arg(long, default_value = "0")]
         texture_mip: u32,
-        /// An armour piece to wear: a class name of the catalogue
+        /// An armour piece or garment to wear: a class name of the catalogue
         /// (`character_catalogue.json`). Repeatable.
         #[arg(long)]
         wear: Vec<String>,
@@ -64,7 +64,7 @@ pub enum CharacterCommand {
 }
 
 /// Version of the [`build_result`] form.
-const RESULT_VERSION: u32 = 4;
+const RESULT_VERSION: u32 = 5;
 
 /// The JSON result of `character build` (contract:
 /// `docs/decomposed-export-contract.md`, "Character build", "Result").

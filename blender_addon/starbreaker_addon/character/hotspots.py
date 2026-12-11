@@ -7,7 +7,8 @@ what is on it (the operator description); a click opens the same search pop-up
 as the panel row (`slot_map.STARBREAKER_OT_character_pick`). A filled row is
 bright, an empty one dim, a row that cannot be used is grey. The two switches
 `show_slot_hotspots` / `show_port_hotspots` (headers of sections 4 and 5) turn
-the two sets on and off. Hotspots on one bone (the undersuit and the core both
+the two sets on and off; the slot hotspots are those of the category that
+section 4 shows (`slot_category`, WOR-1509). Hotspots on one bone (the undersuit and the core both
 hang on the chest) sit side by side across the view, one button width apart
 (`outfit.shared_anchor_steps`).
 """
@@ -33,7 +34,7 @@ def _rows(character) -> list[tuple[outfit.Row, str]]:
     data = outfit.Outfit.parse(character.outfit_json)
     rows = []
     if character.show_slot_hotspots:
-        rows += [(r, SLOT_ICON) for r in data.rows(outfit.SLOTS)]
+        rows += [(r, SLOT_ICON) for r in data.rows(outfit.SLOTS, character.slot_category)]
     if character.show_port_hotspots:
         rows += [(r, PORT_ICON) for r in data.rows(outfit.PORTS)]
     return rows

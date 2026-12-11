@@ -473,7 +473,7 @@ pub fn build_character(
         .wear
         .iter()
         .filter(|class| !catalogue.contains(class))
-        .map(|class| NotWorn { class: class.clone(), cause: "not an armour piece of the catalogue".into() })
+        .map(|class| NotWorn { class: class.clone(), cause: "not an armour piece or garment of the catalogue".into() })
         .collect();
     let wear: Vec<String> = request.wear.iter().filter(|class| catalogue.contains(class)).cloned().collect();
     // Placed also with nothing to wear: the slots are the body's ports then.
@@ -486,6 +486,7 @@ pub fn build_character(
     let localization = super::catalogue::localization(p4k);
     let (_, item_files) =
         super::item_catalogue::ensure_item_catalogue(db, &localization, &catalogue, root, &record.archive_build_id)?;
+    let hiders = super::hidden::hiders(db, &placed.entries);
     let mut entries = placed.entries;
     let is_slot = catalogue.slot_test();
     let cx = super::carry_build::CarryContext { p4k, db, chf: &chf, localization: &localization, is_slot: &is_slot };
@@ -513,7 +514,12 @@ pub fn build_character(
         for class in &wear {
             let placed = !not_worn.iter().any(|n| n.class.eq_ignore_ascii_case(class));
             if placed && !worn.iter().any(|w| w.eq_ignore_ascii_case(class)) {
-                not_worn.push(NotWorn { class: class.clone(), cause: "the piece did not load (see the log)".into() });
+                let hidden = placed_path(&loadout, class).and_then(|path| super::hidden::hider_of(&path, &hiders));
+                let cause = match hidden {
+                    Some(hider) => format!("its port is hidden by {hider}"),
+                    None => "the piece did not load (see the log)".into(),
+                };
+                not_worn.push(NotWorn { class: class.clone(), cause });
             }
         }
     }
@@ -525,6 +531,7 @@ pub fn build_character(
     outcome.slots = placed.slots;
     for slot in &mut outcome.slots {
         slot.display_name = super::catalogue::localized(&slot.display_key, &localization);
+        slot.hidden_by = super::hidden::hider_of(&slot.port_path, &hiders).map(str::to_owned);
     }
     outcome.ports = carried.ports;
     outcome.attached = carried.attached;
@@ -534,6 +541,16 @@ pub fn build_character(
         outcome.files.kept.extend(files.kept);
     }
     Ok(outcome)
+}
+
+/// The port path of the first entry of `entries` (any depth) that wears `class` (any case).
+fn placed_path(entries: &[super::loadout::LoadoutEntry], class: &str) -> Option<Vec<String>> {
+    entries.iter().find_map(|e| {
+        if e.item.eq_ignore_ascii_case(class) {
+            return Some(vec![e.port.clone()]);
+        }
+        placed_path(&e.children, class).map(|rest| [vec![e.port.clone()], rest].concat())
+    })
 }
 
 /// The classes of the pieces and rigid items of an `outfit` block.

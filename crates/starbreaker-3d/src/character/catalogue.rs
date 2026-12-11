@@ -1,26 +1,33 @@
-//! The armour catalogue of the character builder (plan C.2 point 9): each
-//! armour piece of the game build that a character can wear, with the data
+//! The armour and clothes catalogue of the character builder (plan C.2
+//! point 9; clothes: WOR-1509): each armour piece and each garment of the
+//! game build that a character can wear, with the data
 //! the add-on's menus need. `character build` writes it into the export root
 //! ([`CATALOGUE_FILE`], contract `docs/decomposed-export-contract.md`,
 //! "Character catalogue").
 //!
 //! - [`Catalogue::load`]: every main `EntityClassDefinition` whose
-//!   `AttachDef.Type` is an armour type ([`ARMOUR_TYPE_PREFIX`]), with a
+//!   `AttachDef.Type` is an armour type ([`ARMOUR_TYPE_PREFIX`]) or a
+//!   clothing type ([`CLOTHING_TYPE_PREFIX`]): its [`Category`], with a
 //!   localized display name (not a reserved `@LOC_*` key such as
-//!   `@LOC_PLACEHOLDER`) and a mesh for one sex or more: a `.skin` for the
+//!   `@LOC_PLACEHOLDER`, and not a text with the item's own class name in it,
+//!   such as "PLACEHOLDER - dmc_frontier_gloves_01_02_11") and a mesh for one sex or more: a `.skin` for the
 //!   sex, or (a piece with no `.skin` at all, most backpacks) a rigid
 //!   geometry, which fits both sexes ([`super::rigid::rigid_geometry`]).
 //!   Each sex's `mesh_assets` entry is the file a build writes for the piece
 //!   ([`super::outfit_assets::piece_mesh_asset`]), so the add-on can mark a
-//!   piece that is not in the export root yet (version 2).
+//!   piece that is not in the export root yet (version 2; version 3: clothes).
 //! - [`slot_words`]: the slot word of each type ("Arms", "Core"), from the
 //!   display names alone: the word in most names of the type and in the
-//!   fewest names of the other types. No word list is in the code.
-//! - [`set_key`] / [`assign_sets`]: a piece's set is its display name less
+//!   fewest names of the other types of its category. No word list is in the code.
+//!   [`add_type_words`]: a type with none takes its type name less the
+//!   category prefix ("hat"), for the label only.
+//! - [`set_key`] / [`assign_sets`]: an armour piece's set is its display name less
 //!   its slot word ("FBL-8a Arms Righteous" -> "FBL-8a Righteous"), when two
 //!   pieces or more share it (the C0 spike's rule, WOR-1436 section 3).
+//!   Clothes have no sets.
 //! - [`Catalogue::contains`]: a class name is in the catalogue (any case);
-//!   `character build` wears only those. [`Catalogue::slot_test`]: a port takes armour.
+//!   `character build` wears only those. [`Catalogue::slot_test`]: a port takes
+//!   armour or clothes.
 //! - [`display_name`] / [`localized`]: English text of an item or a key.
 //! - [`ensure_catalogue`]: the catalogue file of an export root, made when
 //!   it is missing or of another game build.
@@ -44,17 +51,40 @@ use super::wear::first_text;
 /// File name of the catalogue in the export root.
 pub const CATALOGUE_FILE: &str = "character_catalogue.json";
 /// Version of the catalogue form.
-pub const CATALOGUE_VERSION: u32 = 2;
+pub const CATALOGUE_VERSION: u32 = 3;
 /// The `AttachDef.Type` values of armour share this prefix in the game's
-/// item type enum (`Char_Armor_Undersuit`, `Char_Armor_Torso`, ...). The
-/// clothing types (`Char_Clothing_*`) are not armour.
+/// item type enum (`Char_Armor_Undersuit`, `Char_Armor_Torso`, ...).
 pub const ARMOUR_TYPE_PREFIX: &str = "Char_Armor_";
+/// The `AttachDef.Type` values of clothes share this prefix in the game's
+/// item type enum (`Char_Clothing_Torso_0`, `Char_Clothing_Hat`, ...).
+pub const CLOTHING_TYPE_PREFIX: &str = "Char_Clothing_";
+
+/// The category of a piece: section 4 shows the slots of one at a time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Category {
+    Armour,
+    Clothes,
+}
+
+impl Category {
+    /// The category of an `AttachDef.Type`, or `None` (not worn armour or clothes).
+    pub fn of(item_type: &str) -> Option<Self> {
+        if item_type.starts_with(ARMOUR_TYPE_PREFIX) {
+            Some(Self::Armour)
+        } else if item_type.starts_with(CLOTHING_TYPE_PREFIX) {
+            Some(Self::Clothes)
+        } else {
+            None
+        }
+    }
+}
 
 /// Lower-case prefix of the localization keys that the engine reserves for
 /// "no text" (`@LOC_EMPTY` and others), not item names.
 const RESERVED_LOC_PREFIX: &str = "loc_";
 
-/// One armour piece.
+/// One armour piece or garment.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CatalogueEntry {
     /// Entity class name: the name `--wear` takes.
@@ -66,6 +96,8 @@ pub struct CatalogueEntry {
     /// `AttachDef.Type`.
     #[serde(rename = "type")]
     pub item_type: String,
+    /// Armour or clothes (from `item_type`).
+    pub category: Category,
     /// `AttachDef.SubType` (empty when none).
     pub sub_type: String,
     /// `Male`, `Female`: the sexes the piece has a mesh for.
@@ -93,7 +125,7 @@ pub struct Catalogue {
 }
 
 impl Catalogue {
-    /// The armour of the game data (see the module docs). `localization`
+    /// The armour and clothes of the game data (see the module docs). `localization`
     /// maps lower-case keys with no `@` to text
     /// (`crate::pipeline::load_localization_map`).
     pub fn load(p4k: &MappedP4k, db: &Database, localization: &HashMap<String, String>, archive_build_id: &str) -> Self {
@@ -103,8 +135,9 @@ impl Catalogue {
             .filter_map(|r| entry(p4k, db, r, localization))
             .collect();
         pieces.sort_by(|a, b| (&a.item_type, &a.class).cmp(&(&b.item_type, &b.class)));
-        let slot_words = slot_words(&pieces);
+        let mut slot_words = slot_words(&pieces);
         assign_sets(&mut pieces, &slot_words);
+        add_type_words(&pieces, &mut slot_words);
         Self {
             schema: "starbreaker.character_catalogue".into(),
             version: CATALOGUE_VERSION,
@@ -114,7 +147,7 @@ impl Catalogue {
         }
     }
 
-    /// The test whether a port is an armour slot: it accepts the type of a
+    /// The test whether a port is a wear slot: it accepts the type of a
     /// piece (those are section 4's rows, not carry ports).
     pub fn slot_test(&self) -> impl Fn(&super::carry::PortInfo) -> bool + use<> {
         let types: BTreeSet<String> = self.pieces.iter().map(|p| p.item_type.to_ascii_lowercase()).collect();
@@ -128,11 +161,17 @@ impl Catalogue {
 }
 
 /// The catalogue entry of `record`, or `None` when it is not a wearable
-/// armour piece with a display name.
+/// armour piece or garment with a display name.
 fn entry(p4k: &MappedP4k, db: &Database, record: &Record, localization: &HashMap<String, String>) -> Option<CatalogueEntry> {
     let attach = |field: &str| first_text(db, record, &format!("Components[SAttachableComponentParams].AttachDef.{field}"));
-    let item_type = attach("Type").filter(|t| t.starts_with(ARMOUR_TYPE_PREFIX))?;
+    let item_type = attach("Type")?;
+    let category = Category::of(&item_type)?;
     let display_name = display_name(db, record, localization)?;
+    let name = db.resolve_string2(record.name_offset);
+    let class = name.rsplit('.').next().unwrap_or(name).to_owned();
+    if display_name.to_lowercase().contains(&class.to_lowercase()) {
+        return None; // a stand-in text that names the record, not the item
+    }
     let genders = [Gender::Male, Gender::Female].map(|g| g.tag());
     let rigid = !genders.iter().any(|g| worn_geometry(db, record, g, &[]).is_some());
     // The geometry each sex wears, as the outfit picks it (`loadout`).
@@ -151,12 +190,12 @@ fn entry(p4k: &MappedP4k, db: &Database, record: &Record, localization: &HashMap
     if sexes.is_empty() {
         return None;
     }
-    let name = db.resolve_string2(record.name_offset);
     Some(CatalogueEntry {
-        class: name.rsplit('.').next().unwrap_or(name).to_owned(),
+        class,
         record: record.id.to_string(),
         display_name,
         item_type,
+        category,
         sub_type: attach("SubType").unwrap_or_default(),
         sexes,
         mesh_assets,
@@ -200,17 +239,20 @@ fn name_words(name: &str) -> BTreeSet<String> {
 
 /// The slot word of each type: of the words in more than half of the type's
 /// names, the one whose share of the type's names less its share of the
-/// other types' names is largest (ties: the first in text order). A type
-/// with no such word has none, and its pieces have no set.
+/// names of the other types of its category is largest (ties: the first in
+/// text order). A type with no such word has none, and its pieces have no set.
 pub fn slot_words(pieces: &[CatalogueEntry]) -> BTreeMap<String, String> {
-    let mut names: BTreeMap<&str, Vec<BTreeSet<String>>> = BTreeMap::new();
+    let mut names: BTreeMap<(Category, &str), Vec<BTreeSet<String>>> = BTreeMap::new();
     for p in pieces {
-        names.entry(&p.item_type).or_default().push(name_words(&p.display_name));
+        names.entry((p.category, &p.item_type)).or_default().push(name_words(&p.display_name));
     }
     let mut out = BTreeMap::new();
-    for (item_type, own) in &names {
-        let others: Vec<&BTreeSet<String>> =
-            names.iter().filter(|(t, _)| t != &item_type).flat_map(|(_, n)| n.iter()).collect();
+    for ((category, item_type), own) in &names {
+        let others: Vec<&BTreeSet<String>> = names
+            .iter()
+            .filter(|((c, t), _)| c == category && (c, t) != (category, item_type))
+            .flat_map(|(_, n)| n.iter())
+            .collect();
         let share = |word: &str, set: &[&BTreeSet<String>]| {
             if set.is_empty() { 0.0 } else { set.iter().filter(|w| w.contains(word)).count() as f64 / set.len() as f64 }
         };
@@ -234,6 +276,21 @@ pub fn slot_words(pieces: &[CatalogueEntry]) -> BTreeMap<String, String> {
     out
 }
 
+/// A type with no slot word (its names share none: hats, caps, beanies)
+/// gets the type name less its category prefix, in lower case with spaces
+/// (`Char_Clothing_Hat`: "hat"). Only for the slot label: after
+/// [`assign_sets`], so it makes no set.
+pub fn add_type_words(pieces: &[CatalogueEntry], slot_words: &mut BTreeMap<String, String>) {
+    for p in pieces {
+        let prefix = match p.category {
+            Category::Armour => ARMOUR_TYPE_PREFIX,
+            Category::Clothes => CLOTHING_TYPE_PREFIX,
+        };
+        let word = p.item_type.strip_prefix(prefix).unwrap_or(&p.item_type).replace('_', " ").to_lowercase();
+        slot_words.entry(p.item_type.clone()).or_insert(word);
+    }
+}
+
 /// The set key of a display name: its words before and after the first
 /// `slot_word` (any case), joined by one space. `None` when the name has no
 /// slot word or nothing else.
@@ -244,11 +301,16 @@ pub fn set_key(display_name: &str, slot_word: &str) -> Option<String> {
     (!rest.is_empty()).then(|| rest.join(" "))
 }
 
-/// Give each piece its set: its [`set_key`] when two pieces or more have it.
+/// Give each armour piece its set: its [`set_key`] when two pieces or more
+/// have it. Clothes have none (WOR-1457: the sets are of armour).
 pub fn assign_sets(pieces: &mut [CatalogueEntry], slot_words: &BTreeMap<String, String>) {
     let keys: Vec<Option<String>> = pieces
         .iter()
-        .map(|p| slot_words.get(&p.item_type).and_then(|w| set_key(&p.display_name, w)))
+        .map(|p| {
+            (p.category == Category::Armour)
+                .then(|| slot_words.get(&p.item_type).and_then(|w| set_key(&p.display_name, w)))
+                .flatten()
+        })
         .collect();
     let mut count: HashMap<&str, usize> = HashMap::new();
     for key in keys.iter().flatten() {

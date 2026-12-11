@@ -17,6 +17,7 @@ pub mod animation_export;
 pub mod body;
 pub mod clips;
 pub mod clothing;
+pub mod hidden;
 pub mod loadout;
 pub mod outfit;
 pub(crate) mod outfit_assets;

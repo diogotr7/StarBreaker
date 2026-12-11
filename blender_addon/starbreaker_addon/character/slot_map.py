@@ -1,4 +1,4 @@
-"""Sections 4 (Armour) and 5 (Weapons and gear) of the panel: the slot map (WOR-1511).
+"""Sections 4 (Armour and clothes) and 5 (Weapons and gear) of the panel: the slot map (WOR-1511).
 
 `draw_slots` draws one row for each slot, ordered from the top of the body down
 by the height of the slot's anchor bone. A wide sidebar gets the slot map: three
@@ -12,7 +12,11 @@ A row: its label, one button with the worn piece (click: search pop-up,
 be used is grey with its reason. The same operators serve the hotspots on the
 model (`hotspots.py`).
 
-Section 4 (WOR-1444): the choices of a slot are the catalogue's pieces of its
+Section 4 (WOR-1444) shows the slots of one category, Armour or Clothes, with a
+switch (`slot_category`, WOR-1509); the outfit map and the hotspots follow it.
+The "Set" search is for armour. A clothes slot that a worn item hides (an
+undersuit hides all but head wear; a helmet hides the hat) is grey with
+"Hidden by <item>". The choices of a slot are the catalogue's pieces of its
 types for the character's gender (`armour`); a pick or a clear asks
 StarBreaker for the new outfit (`armour_ops.request_outfit`). A piece whose mesh
 is not in the export root yet has the import icon and says so in its tooltip
@@ -207,17 +211,21 @@ def _draw_map(layout: bpy.types.UILayout, context: bpy.types.Context, rows: list
 
 def _slot_rows(character) -> list[outfit.Row]:
     data = outfit.Outfit.parse(character.outfit_json)
-    return outfit.order_by_height(data.rows(outfit.SLOTS), picture.anchor_heights(character.package_root))
+    rows = data.rows(outfit.SLOTS, character.slot_category)
+    return outfit.order_by_height(rows, picture.anchor_heights(character.package_root))
 
 
 def draw_slots(layout: bpy.types.UILayout, context: bpy.types.Context, character) -> None:
+    layout.row().prop(character, "slot_category", expand=True)
     rows = _slot_rows(character)
     if not rows:
-        layout.label(text="The outfit has no slots.", icon="INFO")
+        name = "armour" if character.slot_category == armour.ARMOUR else "clothes"
+        layout.label(text=f"The outfit has no {name} slots.", icon="INFO")
         return
-    sets = layout.column(align=True)
-    sets.label(text="Set")
-    sets.operator(armour_ops.STARBREAKER_OT_character_set.bl_idname, text="Search a set ...", icon="VIEWZOOM")
+    if character.slot_category == armour.ARMOUR:
+        sets = layout.column(align=True)
+        sets.label(text="Set")
+        sets.operator(armour_ops.STARBREAKER_OT_character_set.bl_idname, text="Search a set ...", icon="VIEWZOOM")
     units = _region_units(context)
     if units >= THREE_COLUMN_UNITS:
         _draw_map(layout, context, rows, units)
@@ -242,6 +250,7 @@ class STARBREAKER_PT_character_outfit_map(bpy.types.Panel):
     def draw(self, context: bpy.types.Context) -> None:
         character = state.get(context.scene)
         self.layout.label(text="Outfit", icon="MOD_CLOTH")
+        self.layout.row().prop(character, "slot_category", expand=True)
         rows = _slot_rows(character)
         if rows:
             _draw_map(self.layout, context, rows, self.bl_ui_units_x)

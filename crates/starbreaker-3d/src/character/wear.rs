@@ -115,6 +115,9 @@ pub struct WearSlot {
     pub display_key: String,
     /// The English name of the port (`None`: no name, or a reserved `@LOC_*` key).
     pub display_name: Option<String>,
+    /// Class of a worn item that hides the port, or one above it
+    /// (`HiddenParts`, [`super::hidden`]): nothing is worn there. `None`: not hidden.
+    pub hidden_by: Option<String>,
 }
 
 /// What a character already wears, as a tree of items with their ports:
@@ -199,6 +202,7 @@ pub fn place_items(worn: &Seed, items: &[Wearable]) -> Placement {
                 types: s.port.types.iter().map(|t| t.name.clone()).collect(),
                 display_key: s.port.display_key.clone(),
                 display_name: None,
+                hidden_by: None,
             })
             .collect(),
     }

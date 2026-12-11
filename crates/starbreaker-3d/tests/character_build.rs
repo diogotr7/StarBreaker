@@ -67,7 +67,8 @@ fn the_catalogue_lists_the_armour_with_sexes_and_sets() {
     eprintln!("{} pieces {by_type:?}; {} sets, {no_set} pieces with no set; slot words {:?}",
         catalogue.pieces.len(), sets.len(), catalogue.slot_words);
     // No placeholder names (the engine's reserved `@LOC_PLACEHOLDER` key).
-    assert!(catalogue.pieces.iter().all(|p| !p.display_name.contains("PLACEHOLDER")));
+    let placeholder: Vec<(&str, &str)> = catalogue.pieces.iter().filter(|p| p.display_name.contains("PLACEHOLDER")).map(|p| (p.class.as_str(), p.display_name.as_str())).collect();
+    assert!(placeholder.is_empty(), "{placeholder:?}");
     // Each armour type of the data is in the catalogue, with its slot word.
     for t in ["Char_Armor_Undersuit", "Char_Armor_Torso", "Char_Armor_Arms", "Char_Armor_Legs", "Char_Armor_Helmet", "Char_Armor_Backpack"] {
         assert!(by_type.get(t).copied().unwrap_or(0) > 0, "{t}");

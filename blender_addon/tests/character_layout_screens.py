@@ -8,7 +8,8 @@ hotspots on the model (armour, then gear), a hover tooltip and a search pop-up.
 When <outfit json> is a `character build` result (WOR-1444) instead of a mock
 outfit block, the outfit goes on the character (`armour_scene`), the rows come
 from its slots and the catalogue, the gear shots are left out (W2) and the
-"Set" pop-up is shot too.
+"Set" pop-up is shot too, then section 4 switched to Clothes (WOR-1509): its
+slot map, its hotspots and the outfit map pop-up.
 Prints `SHOT <path>` for each and quits.
 """
 
@@ -228,9 +229,54 @@ def set_popup_shot():
         shot("7-set-popup")
 
 
+@step
+def close_set_popup():
+    if RESULT:
+        key(bpy.context.window_manager.windows[0], "ESC")
+
+
+@step
+def clothes():
+    character.slot_category = armour.CLOTHES
+    character.show_slot_hotspots = False
+    redraw()
+
+
+@step
+def clothes_map_shot():
+    shot("8-clothes-slot-map")
+
+
+@step
+def clothes_hotspots():
+    character.show_slot_hotspots = True
+    redraw()
+
+
+@step
+def clothes_hotspots_shot():
+    shot("9-clothes-hotspots")
+
+
+@step
+def clothes_outfit_map():
+    character.show_slot_hotspots = False
+    outfit_map()
+
+
+@step
+def clothes_outfit_map_shot():
+    shot("10-clothes-outfit-map-popup")
+
+
+CLOTHES_STEPS = [clothes, clothes_map_shot, clothes_hotspots, clothes_hotspots_shot, clothes_outfit_map,
+                 clothes_outfit_map_shot]
 if RESULT:  # no item ports until W2
     STEPS.remove(gear_hotspots)
     STEPS.remove(gear_shot)
+else:  # the mock block has no clothes slots
+    for fn in [close_set_popup, *CLOTHES_STEPS]:
+        STEPS.remove(fn)
 
 
 def run_steps():

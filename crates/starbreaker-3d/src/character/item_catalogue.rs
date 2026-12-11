@@ -26,7 +26,7 @@ use super::wear::first_text;
 /// File name of the item catalogue in the export root.
 pub const ITEM_CATALOGUE_FILE: &str = "character_items.json";
 /// Version of the item catalogue form.
-pub const ITEM_CATALOGUE_VERSION: u32 = 1;
+pub const ITEM_CATALOGUE_VERSION: u32 = 2;
 
 /// One item.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

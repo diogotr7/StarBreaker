@@ -9,7 +9,8 @@
     "class": "morozov-sh helmet thule",
     "name": "Morozov-SH Helmet Thule"
    },
-   "reason": ""
+   "reason": "",
+   "category": "armour"
   },
   {
    "port": "Armor_Torso",
@@ -19,7 +20,8 @@
     "class": "morozov-sh core thule",
     "name": "Morozov-SH Core Thule"
    },
-   "reason": ""
+   "reason": "",
+   "category": "armour"
   },
   {
    "port": "Armor_Arms",
@@ -29,21 +31,24 @@
     "class": "morozov-sh arms thule",
     "name": "Morozov-SH Arms Thule"
    },
-   "reason": ""
+   "reason": "",
+   "category": "armour"
   },
   {
    "port": "Armor_Legs",
    "label": "Legs",
    "anchor": "LeftLeg",
    "current": null,
-   "reason": ""
+   "reason": "",
+   "category": "armour"
   },
   {
    "port": "backpack",
    "label": "Backpack",
    "anchor": "Spine3",
    "current": null,
-   "reason": ""
+   "reason": "",
+   "category": "armour"
   },
   {
    "port": "Armor_Undersuit",
@@ -53,7 +58,8 @@
     "class": "tcs-4 undersuit woodland",
     "name": "TCS-4 Undersuit Woodland"
    },
-   "reason": ""
+   "reason": "",
+   "category": "armour"
   }
  ],
  "ports": [

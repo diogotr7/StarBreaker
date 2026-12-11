@@ -1,17 +1,22 @@
-"""Section 4 (Armour) from the game data: catalogue, slot rows, the next outfit.
+"""Section 4 (Armour, Clothes) from the game data: catalogue, slot rows, the next outfit.
 
-bpy-free (WOR-1444). The add-on has no slot list: the rows come from the
+bpy-free (WOR-1444; clothes WOR-1509). The add-on has no slot list: the rows come from the
 `character build` result (`docs/decomposed-export-contract.md`, "Character
 build"):
 
 - `Catalogue.parse` / `load_catalogue`: the export root's `character_catalogue.json` (the armour
-  pieces with display name, type, set, sexes and the mesh asset of each sex; the slot word of each type).
+  pieces and garments with display name, type, category, set, sexes and the mesh asset of each
+  sex; the slot word of each type).
 - `not_exported`: the pieces whose mesh asset for a sex is not in the export root yet
   (a pick of one starts a longer export).
 - `slot_block`: the `outfit` block of `outfit.Outfit` for a result: one row for
   each wear port of the dressed character (`slots[]`) that accepts a catalogue
   type, with the piece on it (the `outfit` piece whose `port_path` is the
-  slot's), its slot word as the label and the piece that owns the port. When two
+  slot's), its category (`armour` or `clothes`: section 4 shows one at a time),
+  its slot word as the label (a type with no slot word: the port's name in the
+  data, else the port name) and the piece that owns the port. A slot that a worn
+  item hides (`hidden_by`: its `HiddenParts`, so an undersuit hides the clothes
+  but head wear, a helmet the hat) has that item's name as its `reason`. When two
   rows share a word (a helmet port and a helmet hook), a row takes the port's
   name from the game data (`display_name`), else the word with the port name.
   A row's key (`port`) is its port path joined with "/". Its `anchor` is the
@@ -34,8 +39,10 @@ from typing import Any
 
 CATALOGUE_FILE = "character_catalogue.json"
 CATALOGUE_SCHEMA = "starbreaker.character_catalogue"
-CATALOGUE_VERSION = 2
+CATALOGUE_VERSION = 3
 SEP = "/"
+ARMOUR = "armour"  # the catalogue's `category` values
+CLOTHES = "clothes"
 
 
 @dataclass(frozen=True)
@@ -43,6 +50,7 @@ class Piece:
     key: str  # the class name (the CLI argument)
     name: str  # the display name from the game data
     type: str  # AttachDef.Type
+    category: str  # ARMOUR or CLOTHES
     set: str  # the set key ("" = none)
     sexes: tuple[str, ...]
     mesh_assets: tuple[tuple[str, str], ...] = ()  # (sex, export-root path)
@@ -66,7 +74,7 @@ class Catalogue:
                 f"this add-on reads {CATALOGUE_SCHEMA} version {CATALOGUE_VERSION}."
             )
         pieces = [
-            Piece(str(p["class"]), str(p["display_name"]), str(p["type"]), str(p.get("set") or ""),
+            Piece(str(p["class"]), str(p["display_name"]), str(p["type"]), str(p["category"]), str(p.get("set") or ""),
                   tuple(p.get("sexes") or ()), tuple(sorted((p.get("mesh_assets") or {}).items())))
             for p in value["pieces"]
         ]
@@ -75,6 +83,11 @@ class Catalogue:
     @property
     def types(self) -> set[str]:
         return {p.type for p in self.pieces}
+
+    def category(self, types: list[str]) -> str:
+        """The category of the first of `types` that a piece has ("" = none)."""
+        found = {p.type.lower(): p.category for p in self.pieces}
+        return next((found[t.lower()] for t in types if t.lower() in found), "")
 
     def piece(self, key: str) -> Piece | None:
         return self._by_key.get(key.lower())
@@ -90,10 +103,10 @@ class Catalogue:
         return sorted(found, key=lambda p: p.name.lower())
 
     def sets(self, gender: str) -> dict[str, list[Piece]]:
-        """Set key to its pieces for `gender` (a set has two pieces or more)."""
+        """Set key to its pieces for `gender` (a set has two pieces or more; armour only)."""
         sets: dict[str, list[Piece]] = {}
         for piece in self.pieces:
-            if piece.set and gender in piece.sexes:
+            if piece.set and piece.category == ARMOUR and gender in piece.sexes:
                 sets.setdefault(piece.set, []).append(piece)
         return {k: v for k, v in sorted(sets.items(), key=lambda kv: kv[0].lower()) if len(v) > 1}
 
@@ -107,7 +120,7 @@ def load_catalogue(export_root: str) -> Catalogue:
     try:
         stamp = os.stat(path).st_mtime
     except OSError as exc:
-        raise ValueError(f"The export folder has no armour catalogue ({path}): {exc.strerror}.") from exc
+        raise ValueError(f"The export folder has no armour and clothes catalogue ({path}): {exc.strerror}.") from exc
     cached = _loaded.get(str(path))
     if cached is None or cached[0] != stamp:
         cached = (stamp, Catalogue.parse(path.read_text(encoding="utf-8")))
@@ -177,10 +190,14 @@ def slot_block(
             continue
         port = _key(slot["port_path"])
         piece = worn.get(port)
-        word = catalogue.slot_words.get(slot_types[0]) or slot["port_path"][-1]
+        word = catalogue.slot_words.get(slot_types[0])
+        label = word[:1].upper() + word[1:] if word else slot.get("display_name") or slot["port_path"][-1]
+        hider = slot.get("hidden_by")
         rows.append({
             "port": port,
-            "label": word[:1].upper() + word[1:],
+            "label": label,
+            "category": catalogue.category(slot_types),
+            "reason": f"Hidden by {catalogue.name(hider)}" if hider else "",
             "types": slot_types,
             "anchor": anchors.get(port) or before.get(port, ""),
             "owner": catalogue.name(slot["owner"]) if slot["owner"] else "",

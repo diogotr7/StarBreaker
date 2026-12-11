@@ -4,11 +4,16 @@
 use super::*;
 
 fn piece(item_type: &str, display_name: &str) -> CatalogueEntry {
+    in_category(Category::Armour, item_type, display_name)
+}
+
+fn in_category(category: Category, item_type: &str, display_name: &str) -> CatalogueEntry {
     CatalogueEntry {
         class: display_name.to_lowercase().replace(' ', "_"),
         record: String::new(),
         display_name: display_name.into(),
         item_type: item_type.into(),
+        category,
         sub_type: String::new(),
         sexes: vec!["Male".into()],
         mesh_assets: BTreeMap::new(),
@@ -69,4 +74,53 @@ fn a_set_needs_two_pieces() {
     assert_eq!(set("Qc Limb Blue"), None);
     assert_eq!(set("Lone Trunk Piece"), None);
     assert_eq!(set("Odd Name"), None);
+}
+
+#[test]
+fn the_category_comes_from_the_type_prefix() {
+    assert_eq!(Category::of("Char_Armor_Arms"), Some(Category::Armour));
+    assert_eq!(Category::of("Char_Clothing_Hat"), Some(Category::Clothes));
+    assert_eq!(Category::of("WeaponPersonal"), None);
+}
+
+#[test]
+fn a_slot_word_is_scored_against_its_own_category_only() {
+    // Within armour, "Arm" is in every limb name and in no trunk name: it
+    // wins. Scored against the clothes too (whose names have "Arm"), "Limb"
+    // would win.
+    let mut pieces = vec![piece("T_Limb", "Limb Arm X"), piece("T_Limb", "Limb Arm Y"), piece("T_Trunk", "Limb Trunk")];
+    pieces.push(in_category(Category::Clothes, "C_Sleeve", "Arm Sleeve"));
+    pieces.push(in_category(Category::Clothes, "C_Sleeve", "Arm Cuff"));
+    let words = slot_words(&pieces);
+    assert_eq!(words["T_Limb"], "arm");
+    assert_eq!(words["C_Sleeve"], "arm");
+}
+
+#[test]
+fn clothes_have_no_set() {
+    let mut pieces = vec![
+        in_category(Category::Clothes, "C_Shirt", "Qa Shirt"),
+        in_category(Category::Clothes, "C_Pants", "Qa Pants"),
+    ];
+    let words = slot_words(&pieces);
+    assert_eq!(words["C_Shirt"], "shirt");
+    assign_sets(&mut pieces, &words);
+    assert!(pieces.iter().all(|p| p.set.is_none()), "{pieces:?}");
+}
+
+#[test]
+fn a_type_with_no_slot_word_takes_its_type_name_for_the_label_only() {
+    let mut pieces = vec![
+        in_category(Category::Clothes, "Char_Clothing_Hat", "Qa Cap"),
+        in_category(Category::Clothes, "Char_Clothing_Hat", "Qb Beanie"),
+        in_category(Category::Clothes, "Char_Clothing_Torso_0", "Qc Shirt"),
+        in_category(Category::Clothes, "Char_Clothing_Torso_0", "Qd Shirt"),
+    ];
+    let mut words = slot_words(&pieces);
+    assert!(!words.contains_key("Char_Clothing_Hat"), "{words:?}");
+    assign_sets(&mut pieces, &words);
+    add_type_words(&pieces, &mut words);
+    assert_eq!(words["Char_Clothing_Hat"], "hat");
+    assert_eq!(words["Char_Clothing_Torso_0"], "shirt", "a slot word stays");
+    assert!(pieces.iter().all(|p| p.set.is_none()));
 }

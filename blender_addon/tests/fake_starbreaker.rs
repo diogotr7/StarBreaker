@@ -30,7 +30,7 @@ fn main() {
     eprintln!("export done");
     let written: Vec<String> = args.iter().map(|arg| json_string(arg)).collect();
     println!(
-        "{{\"schema\": \"starbreaker.character_build\", \"version\": 4, \"ok\": true, \
+        "{{\"schema\": \"starbreaker.character_build\", \"version\": 5, \"ok\": true, \
          \"package\": \"Me\", \"scene\": \"Packages/Me_LOD0_TEX0/scene.json\", \
          \"created\": true, \"files\": {{\"written\": [{}], \"kept\": []}}, \"errors\": []}}",
         written.join(", ")
