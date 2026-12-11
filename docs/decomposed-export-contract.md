@@ -916,7 +916,16 @@ material file.
   the render target of a screen, which the game draws at run time. The
   consumer uses the UI image of each object (its UI binding,
   `generated_image_path`), sRGB with straight alpha. An object with no UI
-  image has no graph for that material.
+  image keeps the graph: its render target is the image with all four
+  channels 0 (no image; WOR-1416). The game links a UI to a render target
+  only through an entity with a UI component (`CRenderToTextureLinks`); an
+  object with none gets no image drawn, and the screen shows its glass,
+  back colour and reflections with no emission. Evidence: the Clipper's
+  `drak_mod_com_wall_component_150_*` "SYSTEM ACCESS" screens, which have no
+  UI entity, are dark in `reference/in-game/Clipper/clipper_apis_7.png`.
+  The UI that the game shows on a plain mesh's screen (the Clipper's
+  `drak_clipper_upper_eng_console`) comes from a separate UI entity mounted
+  on it, which has its own binding and image.
 - A `palette_entry` input has no value in the record. Entry `1`, `2`, `3` is
   the primary, secondary and tertiary entry of the palette of the scene
   instance (`palette_id`). The shader reads the palette buffer at the layer's
