@@ -147,6 +147,42 @@ assets (`decomposed_physics.rs`):
     and usually cancels `rotation_offset_deg` (Hyun -73.2), so the spring
     points straight down when the ship has its landing rotation.
     `gears` is `[]` when the vehicle has no landing system.
+  - `state_sequences[]` (`landing_states.rs`): the interaction states that
+    follow the landing gear, and the sequencer clips they play. In DataCore
+    a `LandingGearStateModifier` maps the gear phases onto the states of one
+    `SInteractionStateType`; an `AggregateStateModifier` of a state type
+    sends that machine to `state` when every state of `aggregateStates`
+    holds. One entry per `AggregateStateParams` whose `aggregateStates`
+    name at least one landing-gear state, in DataCore order (state type,
+    modifier, entry); `[]` when there is none:
+    - `state_type`, `state`: the state type that owns the modifier and the
+      state it goes to.
+    - `when[]`: the `aggregateStates`, in DataCore order, each
+      `{ state_type, state }`; a landing-gear state adds `landing_gear`, one
+      of `deploying`, `deployed`, `retracting`, `retracted`.
+    - `sequence`: the name of `state`'s `EnterStatePlaySequence`
+      (`SEntityComponentSequencerParams`), `null` when it plays none.
+    - `animations[]`: the sequence's `SSequencerSkeletonAnimationTaskParams`
+      tasks in task order: `{ task, clip, layer, normalized_start_time,
+      looping, playback_speed, blend_in }` (`taskName`, `animationName`,
+      `layerId`, `normalizedStartTime`, `looping`, `playbackSpeed`,
+      `blendIn`). `clip` names a clip of the entity's own skeleton and joins
+      `root_entity.animations[].name` when that clip was exported. `layer` is
+      the skeleton animation layer; a higher layer wins the bones it shares
+      with a lower one (the Mannequin scope layers of `fragments`). Other task
+      kinds (interaction tasks) are not carried, so `animations` can be `[]`.
+    Example, GAMA Hyun: with the gear `deployed` and `Cargobay_Closed` the
+    bay goes to `Cargobay_LandingOverride_Opening`, which plays
+    `SEQ_CargoDeploy`: `cargo_deploy` on layer 17 from
+    `normalized_start_time` 0; with `Cargobay_Open` it goes to
+    `Cargobay_LandingOverride_Open`, `SEQ_CargoDeploy_Snap`, the same clip
+    from 1.0. Either way a landed Hyun holds the end of `cargo_deploy`, which
+    wins the 8 bones it shares with `landing_deploy`. `retracting` sends the
+    bay to `Cargobay_Closing` (`cargo_retract`). Other ships carry rules
+    with no clips (Fury and Stingray wing locks, Polaris landing lights,
+    L-21 Wolf fins). Not carried: `elseState` (null in every vehicle record of the 4.x build checked), the
+    states' `ExitStatePlaySequence`, and the task entries' `postDelay` /
+    `dependentTasks`. Only the root entity's own states are read.
   `null` stands for an absent struct or field.
 - `export_options`: `kind`, `format`, `material_mode`, `lod_level`,
   `texture_mip`, `include_attachments`, `include_interior`, `include_lights`

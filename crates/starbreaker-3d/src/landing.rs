@@ -1,7 +1,9 @@
 //! The vehicle's landed attitude and landing-gear springs for decomposed exports.
 //! DataCore `VehicleComponentParams` carries `landingRotationOffset` (Ang3, degrees), `landingOffset` (Vec3,
 //! metres) and `landingSystem` -> `VehicleLandingGearSystem.gears[]`. [`query_landing`] reads them and
-//! [`landing_json`] emits `scene.json` `root_entity.landing`. Contract: docs/decomposed-export-contract.md.
+//! [`landing_json`] emits `scene.json` `root_entity.landing`; `landing.state_sequences` (the states that
+//! follow the gear and the clips they play) comes from `landing_states`. Contract:
+//! docs/decomposed-export-contract.md.
 use serde_json::{Value as Json, json};
 use starbreaker_datacore::database::Database;
 use starbreaker_datacore::query::value::Value;
@@ -11,7 +13,9 @@ use starbreaker_datacore::types::Record;
 pub(crate) fn query_landing(db: &Database, record: &Record) -> Option<Json> {
     let compiled = db.compile_path::<Value>(record.struct_id(), "Components[VehicleComponentParams]").ok()?;
     let params = db.query_single::<Value>(&compiled, record).ok().flatten()?;
-    Some(landing_json(&params))
+    let mut landing = landing_json(&params);
+    landing["state_sequences"] = json!(crate::landing_states::query_state_sequences(db, record));
+    Some(landing)
 }
 
 /// The landing fields of one `VehicleComponentParams` value. A vehicle with no `landingSystem` has no gears.
