@@ -1,6 +1,8 @@
 //! Rig parity tests for the `.blend` writers: a skinned mesh with a skeleton
 //! gets an armature object and an Armature modifier bound to it; morph
-//! targets become shape keys.
+//! targets become shape keys. In scene.blend each entity with a skeleton gets
+//! its armature at its anchor, skins bind to the armature holding their joints
+//! and NMC node objects follow their same-named bone (Copy Transforms).
 
 use super::tests_5a_scene_blend::{BlendBlock, cstr_at, mesh_block_by_name, object_block_by_name, parse_blend_blocks};
 use super::*;
@@ -156,19 +158,13 @@ fn scene_blend_binds_skinned_objects_to_one_armature() {
         scene_instance(1, "teeth", Some("head"), "Data/Objects/teeth.blend"),
         scene_instance(2, "prop", Some("head"), "Data/Objects/prop.blend"),
     ];
-    let skinned = HashSet::from(["data/objects/head.blend".to_string(), "data/objects/teeth.blend".to_string()]);
-    let rig = SceneRig { bones: &bones(), skinned_assets: &skinned, clips: &[] };
-    let bytes = create_scene_blend_package_with_instances_and_decal_offsets(
-        "Test",
-        "character",
+    let joints: &[&str] = &["jaw", "root"];
+    let bytes = scene_rig_bytes(
         &instances,
+        bones(),
         &[],
-        &HashMap::new(),
-        &HashSet::new(),
-        &HashSet::new(),
-        Some(&rig),
-    )
-    .unwrap();
+        &[("Data/Objects/head.blend", joints), ("Data/Objects/teeth.blend", joints)],
+    );
     let blocks = parse_blend_blocks(&bytes);
     let rigs = armature_objects(&blocks);
     assert_eq!(rigs.len(), 1);
@@ -225,4 +221,119 @@ fn clips_become_assigned_actions() {
     assert!(!fake_user(actions[0]) && fake_user(actions[1]) && fake_user(actions[3]));
     let scene = blocks.iter().find(|b| b.code == b"SC\0\0").unwrap();
     assert_eq!(i32::from_le_bytes(scene.data[1040..1044].try_into().unwrap()), 49, "2 s at 24 fps from frame 1");
+}
+
+fn scene_rig_bytes(
+    instances: &[LinkedMeshInstance],
+    root_bones: Vec<Bone>,
+    child_bones: &[(&str, Vec<Bone>)],
+    skins: &[(&str, &[&str])],
+) -> Vec<u8> {
+    let bones_by_asset: HashMap<String, Vec<Bone>> = child_bones.iter().map(|(a, b)| (a.to_ascii_lowercase(), b.clone())).collect();
+    let skin_joints: HashMap<String, Vec<String>> =
+        skins.iter().map(|(a, j)| (a.to_ascii_lowercase(), j.iter().map(|s| s.to_string()).collect())).collect();
+    let rig = SceneRig { root_bones: &root_bones, bones_by_asset: &bones_by_asset, skin_joints: &skin_joints, clips: &[] };
+    create_scene_blend_package_with_instances_and_decal_offsets(
+        "Test", "ship", instances, &[], &HashMap::new(), &HashSet::new(), &HashSet::new(), Some(&rig),
+    )
+    .unwrap()
+}
+
+fn armature_named<'a>(blocks: &'a [BlendBlock<'a>], name: &str) -> &'a BlendBlock<'a> {
+    let rig = object_block_by_name(blocks, name);
+    assert_eq!(i16::from_le_bytes(rig.data[416..418].try_into().unwrap()), OB_ARMATURE, "{name} is an armature");
+    rig
+}
+
+/// (subtarget, target) of an object's Copy Transforms constraint, checking
+/// the local-to-local, after-full layout the link rule needs.
+fn bone_link(blocks: &[BlendBlock], object: &str) -> Option<(String, u64)> {
+    use starbreaker_blend::constraint::*;
+    let first = ptr(object_block_by_name(blocks, object).data, OBJECT_CONSTRAINTS_OFFSET);
+    if first == 0 {
+        return None;
+    }
+    let con = blocks.iter().find(|b| b.old_ptr == first).expect("constraint block");
+    assert_eq!(con.sdna, SDNA_IDX_CONSTRAINT);
+    assert_eq!(i16::from_le_bytes(con.data[24..26].try_into().unwrap()), CONSTRAINT_TYPE_TRANSLIKE);
+    assert_eq!((con.data[28], con.data[29]), (CONSTRAINT_SPACE_LOCAL, CONSTRAINT_SPACE_LOCAL));
+    let data = blocks.iter().find(|b| b.old_ptr == ptr(con.data, 16)).expect("constraint data");
+    assert_eq!(data.sdna, SDNA_IDX_TRANS_LIKE_CONSTRAINT);
+    assert_eq!(data.data[12], TRANSLIKE_MIX_AFTER_FULL);
+    Some((cstr_at(data.data, 16, 64).to_string(), ptr(data.data, 0)))
+}
+
+/// The bones are in entity space: the armature sits at the entity's anchor
+/// with an identity local transform, not at the root mesh object (an NMC
+/// node with its own offset).
+#[test]
+fn scene_armature_sits_at_the_entity_anchor() {
+    let mut body = scene_instance(0, "body", None, "Data/Objects/ship.blend");
+    body.source_loc = [0.001, 0.232, -0.443];
+    let bytes = scene_rig_bytes(&[body], vec![bone("ship", None, [0.0; 3]), bone("body", Some(0), [0.001, 0.232, -0.443])], &[], &[]);
+    let blocks = parse_blend_blocks(&bytes);
+    let rig = armature_named(&blocks, "ship_armature");
+    assert_eq!(ptr(rig.data, 496), object_block_by_name(&blocks, "body_anchor").old_ptr, "parented to the entity anchor");
+    let f = |off: usize| f32::from_le_bytes(rig.data[off..off + 4].try_into().unwrap());
+    assert_eq!([f(736), f(740), f(744)], [0.0; 3], "identity location");
+    assert_eq!([f(820), f(824), f(828), f(832)], [1.0, 0.0, 0.0, 0.0], "identity rotation");
+}
+
+/// Each NMC node object whose node has a bone of the same name in its own
+/// entity's armature follows that bone (Copy Transforms); others do not.
+#[test]
+fn node_objects_follow_their_same_named_bone() {
+    let body = scene_instance(0, "body", None, "Data/Objects/ship.blend");
+    let mut canopy = scene_instance(0, "canopy", None, "Data/Objects/ship.blend");
+    canopy.source_parent_name = Some("body".into());
+    let mut decal = scene_instance(0, "decal", None, "Data/Objects/ship.blend");
+    decal.source_parent_name = Some("body".into());
+    let ship_bones = vec![bone("ship", None, [0.0; 3]), bone("body", Some(0), [0.0; 3]), bone("canopy", Some(1), [0.0, 1.0, 0.0])];
+    let bytes = scene_rig_bytes(&[body, canopy, decal], ship_bones, &[], &[]);
+    let blocks = parse_blend_blocks(&bytes);
+    let rig = armature_named(&blocks, "ship_armature");
+    assert_eq!(bone_link(&blocks, "canopy"), Some(("canopy".to_string(), rig.old_ptr)));
+    assert_eq!(bone_link(&blocks, "body"), Some(("body".to_string(), rig.old_ptr)));
+    assert_eq!(bone_link(&blocks, "decal"), None, "no bone of that name");
+}
+
+/// A skinned child entity whose joints are its own skeleton's (not the
+/// ship's) gets its own armature at its own anchor and binds to it; the
+/// child's nodes link only to bones of their own entity.
+#[test]
+fn skinned_child_entity_binds_to_its_own_armature() {
+    let body = scene_instance(0, "body", None, "Data/Objects/ship.blend");
+    let thruster = scene_instance(1, "thruster", Some("body"), "Data/Objects/thruster_skin.blend");
+    let mut nozzle_named = scene_instance(2, "canopy", Some("body"), "Data/Objects/gun.blend");
+    nozzle_named.source_object_name = "canopy".into();
+    let ship_bones = vec![bone("ship", None, [0.0; 3]), bone("canopy", Some(0), [0.0; 3])];
+    let thruster_bones = vec![bone("BONE_root", None, [0.0; 3]), bone("BONE_nozzle", Some(0), [0.0, 0.0, 1.0])];
+    let bytes = scene_rig_bytes(
+        &[body, thruster, nozzle_named],
+        ship_bones,
+        &[("Data/Objects/thruster_skin.blend", thruster_bones)],
+        &[("Data/Objects/thruster_skin.blend", &["BONE_nozzle", "BONE_root"])],
+    );
+    let blocks = parse_blend_blocks(&bytes);
+    let own = armature_named(&blocks, "thruster_armature");
+    assert_eq!(ptr(own.data, 496), object_block_by_name(&blocks, "thruster_anchor").old_ptr);
+    let first = ptr(object_block_by_name(&blocks, "thruster").data, 656);
+    let modifier = blocks.iter().find(|b| b.old_ptr == first).unwrap();
+    assert_eq!((modifier.sdna, ptr(modifier.data, 128)), (SDNA_IDX_ARMATURE_MODIFIER, own.old_ptr));
+    assert_eq!(bone_link(&blocks, "canopy"), None, "the gun's 'canopy' node is not the ship's canopy bone");
+}
+
+/// A root without geometry has no instance: its armature sits at the entity
+/// root object, and the children's skins still bind to it.
+#[test]
+fn rootless_package_armature_sits_at_the_entity_root() {
+    let shirt = scene_instance(1, "shirt", Some("character"), "Data/Objects/shirt.blend");
+    let joints: &[&str] = &["jaw", "root"];
+    let bytes = scene_rig_bytes(&[shirt], bones(), &[], &[("Data/Objects/shirt.blend", joints)]);
+    let blocks = parse_blend_blocks(&bytes);
+    let rig = armature_named(&blocks, "ship_armature");
+    assert_eq!(ptr(rig.data, 496), object_block_by_name(&blocks, "ship").old_ptr, "parented to the entity root");
+    let first = ptr(object_block_by_name(&blocks, "shirt").data, 656);
+    let modifier = blocks.iter().find(|b| b.old_ptr == first).unwrap();
+    assert_eq!((modifier.sdna, ptr(modifier.data, 128)), (SDNA_IDX_ARMATURE_MODIFIER, rig.old_ptr));
 }

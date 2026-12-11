@@ -106,8 +106,8 @@ assets (`decomposed_physics.rs`):
   (vehicles; see below). `mesh_asset` is
   `null` when the root has no geometry (no vertices, no NMC nodes — e.g. a
   socpak scene root, or a character GLB whose head a full helmet hides); the
-  `.blend` then has no root mesh object and the package armature sits at the
-  entity root.
+  `.blend` then has no root mesh object and the root entity's armature sits
+  at its anchor (see [scene.blend armatures](#sceneblend-armatures)).
   In a character package the head material is the `.mtl` that the CHF
   selects with the CHF overrides merged in (textures, parameters, colours
   and the customizer's generation flags), as the game draws it. It is this
@@ -173,6 +173,31 @@ Each `children[]` entry (`scene_instance_json`) carries:
 - `ui_bindings[]` (see [UI Bindings](#ui-bindings))
 
 `port_flags` is the raw source `SItemPortDef.Flags` string for the item port that attached a child. Importers can use this to preserve source visibility semantics; for example, Blender hides attachments by default when the source port includes `invisible` while keeping the objects present for inspection.
+
+### scene.blend armatures
+
+`scene.blend` gives each entity (the root and each child scene instance) that
+has a skeleton its own armature object: the `.cga` NMC rig (one bone per node)
+or the `.chr` / `.skin` skeleton of its mesh asset. Bone rests are the bind
+frames in entity space, so the armature is a child of the entity's anchor
+(`<object>_anchor`) with an identity local transform. The root entity's
+armature is `<root entity>_armature` and carries the root's clips; a child's is
+`<entity_name>_armature` (numbered when an entity repeats). An entity gets an
+armature only when something below binds or links to it:
+
+- A skinned mesh object gets an Armature modifier (`StarBreaker Armature`,
+  first in the stack) to the armature, of the root entity or of its own entity,
+  that holds the most of its joint names; the root wins a tie. A character's
+  clothing binds to the body; a ship's skinned thruster or landing gear binds
+  to its own skeleton.
+- Every other NMC node object (mesh object or node empty) whose node has a
+  bone of the same name (any case) in its own entity's armature has one Copy
+  Transforms constraint: target the armature, subtarget the bone, owner and
+  target space `LOCAL`, mix `AFTER_FULL`. The bone's pose is a delta in the
+  node's own frame; with every bone at rest the constraint is the identity,
+  so object animation (the add-on's clip playback on node objects) is
+  unchanged, and posing a bone moves the part and its children (WOR-1612).
+  Links never cross entities.
 
 ### Interior containers
 

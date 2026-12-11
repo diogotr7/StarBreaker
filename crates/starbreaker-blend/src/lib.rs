@@ -16,6 +16,7 @@ use structured_zstd::encoding::{CompressionLevel, StreamingEncoder};
 
 pub mod action;
 pub mod armature;
+pub mod constraint;
 pub mod custom_normals;
 pub mod reader;
 pub mod shape_keys;

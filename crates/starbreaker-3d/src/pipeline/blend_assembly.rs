@@ -11,7 +11,9 @@
 //!
 //! Phase 2 (scene.blend linking) — infrastructure complete
 //! Phase 3 (lights and empties) — extraction and creation; an anchor whose `parent_node_name`
-//! names a bone of the package armature (and no node) is parented to that bone (`PARBONE`)
+//! names a bone of the root entity's armature (and no node) is parented to that bone (`PARBONE`)
+//! - Armatures: one per entity with a skeleton, at its anchor; skins bind to it and NMC
+//!   node objects follow their same-named bone (`scene_rigs`)
 //! Phase 4 (decal vertex groups) — material identification
 //! Phase 5D (decal material assignment) — vertex group material assignment
 #![allow(dead_code)]
@@ -954,7 +956,21 @@ pub fn write_decomposed_export_blend(
     
     // Extract minimal data needed for scene.blend before passing input to write_decomposed_export
     let scene_entity_name = input.entity_name.clone();
+    // Each entity's skeleton (scene.blend gives each its armature): the
+    // root's, and each child's by its mesh asset.
     let scene_root_bones = input.root_bones.clone();
+    let scene_bones_by_asset: HashMap<String, Vec<crate::skeleton::Bone>> =
+        input.children.iter().filter(|child| !child.bones.is_empty()).map(|child| {
+                let asset = crate::decomposed::mesh_asset_relative_path(
+                    p4k,
+                    &child.geometry_path,
+                    &child.entity_name,
+                    opts.lod_level,
+                    opts.format,
+                );
+                (asset.to_ascii_lowercase(), child.bones.clone())
+            })
+            .collect();
     let scene_clips = input.animations.clone();
     let children_for_scene = input.children.iter().map(|c| c.entity_name.clone()).collect::<Vec<_>>();
     let mut scene_mesh_instances = Vec::new();
@@ -1525,10 +1541,9 @@ pub fn write_decomposed_export_blend(
     // Library paths are relative to scene.blend location, which is in Packages/{package}/
     // So we need ../../Data/Objects to reach the shared assets
     log::info!("[blend-debug] Creating scene.blend with {} children and {} lights", children_for_scene.len(), extracted_lights.len());
-    let skinned_assets: HashSet<String> = mesh_data_map
+    let skin_joints: HashMap<String, Vec<String>> = mesh_data_map
         .iter()
-        .filter(|(_, entry)| entry.mesh.skin.is_some())
-        .map(|(asset, _)| asset.clone())
+        .filter_map(|(asset, entry)| entry.mesh.skin.as_ref().map(|skin| (asset.clone(), skin.joint_names.clone())))
         .collect();
     let scene_blend_bytes = create_scene_blend_package_with_instances_and_decal_offsets(
         &scene_package_name,
@@ -1538,7 +1553,7 @@ pub fn write_decomposed_export_blend(
         &light_projector_texture_map,
         &decal_mesh_refs,
         &custom_normal_mesh_refs,
-        Some(&SceneRig { bones: &scene_root_bones, skinned_assets: &skinned_assets, clips: &scene_clips }),
+        Some(&SceneRig { root_bones: &scene_root_bones, bones_by_asset: &scene_bones_by_asset, skin_joints: &skin_joints, clips: &scene_clips }),
     )?;
     log::info!("[blend-debug] scene.blend created, size: {} bytes", scene_blend_bytes.len());
     log::info!("[blend-debug] First 20 bytes of uncompressed: {:?}", &scene_blend_bytes[..20.min(scene_blend_bytes.len())]);
@@ -3711,17 +3726,6 @@ fn create_scene_blend_package_with_instances(
     )
 }
 
-/// The package skeleton for scene.blend: an armature in the root mesh's space
-/// that every skinned mesh (`skinned_assets`, lowercase mesh asset paths)
-/// binds to by bone name, like the glTF writer binds skins to the one scene
-/// skeleton.
-pub(crate) struct SceneRig<'a> {
-    pub bones: &'a [crate::skeleton::Bone],
-    pub skinned_assets: &'a HashSet<String>,
-    /// Clips whose bone tracks animate the armature.
-    pub clips: &'a [crate::clip::Clip],
-}
-
 fn create_scene_blend_package_with_instances_and_decal_offsets(
     package_name: &str,
     root_entity_name: &str,
@@ -4048,37 +4052,31 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
         }
     }
 
-    // The package skeleton: one armature in the root mesh object's space
-    // (same parent and local transform), bound by every skinned mesh object.
-    // A root without geometry (no mesh asset) has no mesh object: the
-    // armature then sits at the entity root, where that object would.
-    let is_skinned = |entry_idx: usize| {
-        let instance = &mesh_instances_input[local_mesh_object_entries[entry_idx].3];
-        rig.is_some_and(|rig| rig.skinned_assets.contains(&instance.mesh_asset.to_ascii_lowercase()))
-    };
-    let root_entry = local_mesh_object_entries.iter().position(|entry| {
-        let instance = &mesh_instances_input[entry.3];
-        instance.parent_entity_name.is_none() && !instance.is_interior
-    });
-    let rig_space = match root_entry {
-        Some(root) => {
-            let instance = &mesh_instances_input[local_mesh_object_entries[root].3];
-            (local_mesh_object_entries[root].5, instance.source_loc, instance.source_quat, instance.source_scale)
-        }
-        None => (entity_root_ptr, [0.0; 3], [1.0, 0.0, 0.0, 0.0], [1.0; 3]),
-    };
-    let rig_object = match rig {
-        Some(rig) if (0..local_mesh_object_entries.len()).any(is_skinned) => {
-            let (parent, loc, quat, scale) = rig_space;
-            rig::RigObject::new(&format!("{root_entity_name}_armature"), rig.bones, rig.clips, parent, loc, quat, scale, &mut ptrs)?
-        }
-        _ => None,
-    };
-    if let Some(rig_object) = &rig_object {
+    let rigs = scene_rigs::SceneRigs::plan(
+        rig,
+        root_entity_name,
+        mesh_instances_input,
+        &scene_rigs::RigObjects {
+            entity_root: entity_root_ptr,
+            anchors: instance_anchor_entries.iter().map(|entry| entry.0).collect(),
+            meshes: local_mesh_object_entries.iter().map(|entry| (entry.0, entry.3)).collect(),
+            nodes: scene_source_node_entries
+                .iter()
+                .map(|&(ptr, idx, node, _)| (ptr, idx, mesh_instances_input[idx].source_nodes[node].name.as_str()))
+                .chain(
+                    source_empty_entries
+                        .iter()
+                        .map(|&(ptr, idx, node, _)| (ptr, idx, mesh_instances_input[idx].source_ancestors[node].name.as_str())),
+                )
+                .collect(),
+        },
+        &mut ptrs,
+    )?;
+    for rig_object in rigs.objects() {
         package_coll_obj_ptrs.push((ptrs.alloc(), rig_object.object_ptr));
     }
     for (entry_idx, modifiers) in local_mesh_modifier_ptrs.iter_mut().enumerate() {
-        if rig_object.is_some() && is_skinned(entry_idx) {
+        if rigs.bound_armature(entry_idx).is_some() {
             modifiers.armature = ptrs.alloc();
         }
     }
@@ -4310,7 +4308,7 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
         // port bone) that no node of that name took: parent it to the bone,
         // so it follows the pose.
         if *anchor_parent_ptr == entity_root_ptr {
-            if let Some((rig, (bone, length))) = rig_object.as_ref().and_then(|rig| {
+            if let Some((rig, (bone, length))) = rigs.root().and_then(|rig| {
                 instance.parent_node_name.as_deref().and_then(|name| rig.bone(name)).map(|b| (rig, b))
             }) {
                 starbreaker_blend::parent_to_bone(&mut object_data, rig.object_ptr, bone, length);
@@ -4333,6 +4331,7 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
             source_node.scale,
             *parent_ptr,
         );
+        rigs.link_object(&mut object_data, *empty_ptr);
         if instance.hidden {
             hide_object_viewport_and_render(&mut object_data);
         }
@@ -4348,6 +4347,7 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
             ancestor.scale,
             *parent_ptr,
         );
+        rigs.link_object(&mut object_data, *empty_ptr);
         if instance.hidden {
             hide_object_viewport_and_render(&mut object_data);
         }
@@ -4374,6 +4374,7 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
             instance.source_quat,
             instance.source_scale,
         );
+        rigs.link_object(&mut object_data, *object_ptr);
         if instance.hidden {
             hide_object_viewport_and_render(&mut object_data);
         }
@@ -4607,6 +4608,7 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
 
     for (empty_ptr, empty_data) in &source_empty_data {
         write_block(&mut out, b"OB\0\0", SDNA_IDX_OBJECT, *empty_ptr, 1, empty_data);
+        rigs.write_link(&mut out, *empty_ptr);
     }
 
     for (idx, (object_ptr, object_data, mat_array, matbits)) in local_mesh_object_data.iter().enumerate() {
@@ -4621,12 +4623,13 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
         let instance = &mesh_instances_input[local_mesh_object_entries[idx].3];
         modifiers.write(
             &mut out,
-            rig_object.as_ref().map_or(0, |rig| rig.object_ptr),
+            rigs.bound_armature(idx).unwrap_or(0),
             instance_decal_offset_strength(instance) as f32,
         );
+        rigs.write_link(&mut out, *object_ptr);
     }
 
-    if let Some(rig_object) = &rig_object {
+    for rig_object in rigs.objects() {
         rig_object.write(&mut out);
     }
 
@@ -4767,6 +4770,8 @@ mod tests_package_paths {
 
 mod deform_groups;
 pub(crate) mod rig;
+mod scene_rigs;
+pub(crate) use scene_rigs::SceneRig;
 mod custom_normals;
 mod mesh_steps;
 mod face_zones;
