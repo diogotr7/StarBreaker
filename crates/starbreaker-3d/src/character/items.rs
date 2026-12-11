@@ -1,4 +1,4 @@
-//! CHF head items (hair, brows, lashes, beard, scalp) → per-gender meshes.
+//! CHF head items (hair, brows, lashes, beard, scalp, piercings) → per-gender meshes.
 //!
 //! A CHF's item-port tree names DataCore `EntityClassDefinition` records by
 //! GUID. Head items carry per-gender sub-geometry (`Tags` = `Male`/`Female`)

@@ -1946,12 +1946,14 @@ change the outfit in an open scene without a new export (plan C.2, step C1):
   add-on hides the faces whose `starbreaker_zone` is in the list.
 
 A rigid item (`character::rigid`, plan section 3.3 point 7: the backpack now,
-the piercings and the items on ports later) is not skinned to the character. It
+the items on ports later) is not skinned to the character. It
 has no `.skin` for any sex, so its geometry (`source_geometry`: its gender node's
 if it has one, else its root's, a `.cdf` or a `.cga`) fits both sexes. It goes
 only on a bone port: a port of `SItemPortDefAttachmentImplementationBone` with the
 flag `body_attach` (the hands have no such flag and are not worn on). A required
-port tag `$tag` matches the item tag `tag`.
+port tag `$tag` matches the item tag `tag`. Piercings are not rigid items: each
+piercing with a mesh has a wrap-deformed `.skin` for each sex and exports as a
+head item (census test `crates/starbreaker-3d/tests/head_piercings.rs`).
 
 - `owner`: the class of the piece that owns the port (empty: the body). `bone`:
   the port's bone (`Helper.Name`, the helper for the wearer's sex); it is a bone

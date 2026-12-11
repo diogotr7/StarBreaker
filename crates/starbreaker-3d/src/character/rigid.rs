@@ -1,6 +1,7 @@
 //! The one rule for a rigid item on a port (plan section 3.3 point 7): an
-//! item that is not skinned to the character (a backpack, a piercing, a
-//! weapon on the back) hangs on one bone of the piece that owns the port.
+//! item that is not skinned to the character (a backpack, a weapon on the
+//! back) hangs on one bone of the piece that owns the port. Piercings are
+//! wrap-deformed head items ([`super::items`]), not rigid items.
 //!
 //! The engine places it from the port's `SItemPortDefAttachmentImplementationBone`
 //! helper: the bone (`Helper.Name`), an offset from the bone (`Offset`, a
