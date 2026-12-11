@@ -2012,7 +2012,7 @@ mod entity_palette_regressions {
 ///   <defaultState intensity="..." temperature="..."><color r="..." g="..." b="..."/></defaultState>
 ///   <shadowParams shadowCasting="..." maxShadowCastDist="..."/>
 ///   <fadeParams minDistance="..." maxDistance="..."/>
-///   <miscParams glowMultiplier="..." attenuationTweak="..." planeSoftness="..."/>
+///   <miscParams glowMultiplier="..." attenuationTweak="..." planeSoftness="..." specularMultiplier="..."/>
 /// </EntityComponentLight>
 /// ```
 fn build_light_info_from_component(
@@ -2147,6 +2147,7 @@ fn build_light_info_from_fields(
             .map(str::to_owned),
         glow_multiplier,
         link_ignores_color: source.boolean("miscParams.linkIgnoresColor"),
+        specular_multiplier: source.float("miscParams.specularMultiplier"),
         intensity_candela_proxy_model: crate::types::light_proxy_model(),
         attachment: None,
         light_style: active.and_then(|s| s.light_style),

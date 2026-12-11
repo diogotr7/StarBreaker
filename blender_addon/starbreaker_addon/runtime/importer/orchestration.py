@@ -1196,6 +1196,10 @@ class OrchestrationMixin:
         light_object.rotation_mode = "QUATERNION"
         light_object.rotation_quaternion = lamp_rotation
         self.collection.objects.link(light_object)
+        # The engine scales the light's specular by its multiplier, not its diffuse.
+        from ..light_specular import split_by_specular
+
+        split_by_specular(light_object, raw.get("specular_multiplier"))
         return light_object
 
     def _scene_light_direction_to_blender(

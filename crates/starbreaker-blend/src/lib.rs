@@ -1065,6 +1065,39 @@ pub fn build_lamp_object_with_properties_and_visibility(
     properties_ptr: u64,
     hide_camera: bool,
 ) -> Vec<u8> {
+    build_lamp_object_with_ray_visibility(
+        object_name,
+        lamp_ptr,
+        loc,
+        quat,
+        scale,
+        parent_ptr,
+        properties_ptr,
+        if hide_camera { OB_HIDE_CAMERA } else { 0 },
+    )
+}
+
+/// `Object.visibility_flag` ray bits (Blender `DNA_object_types.h`): a set bit
+/// keeps the object out of that ray type in Cycles.
+pub const OB_HIDE_CAMERA: i16 = 1 << 3;
+pub const OB_HIDE_DIFFUSE: i16 = 1 << 4;
+pub const OB_HIDE_GLOSSY: i16 = 1 << 5;
+pub const OB_HIDE_TRANSMISSION: i16 = 1 << 6;
+pub const OB_HIDE_VOLUME_SCATTER: i16 = 1 << 7;
+
+/// Build an `OB_LAMP` Object with optional custom properties and the given
+/// `Object.visibility_flag` ray bits (`OB_HIDE_*`).
+#[allow(clippy::too_many_arguments)]
+pub fn build_lamp_object_with_ray_visibility(
+    object_name: &str,
+    lamp_ptr: u64,
+    loc: [f32; 3],
+    quat: [f32; 4],
+    scale: [f32; 3],
+    parent_ptr: u64,
+    properties_ptr: u64,
+    hidden_rays: i16,
+) -> Vec<u8> {
     let mut data = vec![0u8; OBJECT_SIZE];
     write_id_name(&mut data, "OB", object_name);
     write_i16(&mut data, 416, 10); // OB_LAMP
@@ -1087,9 +1120,7 @@ pub fn build_lamp_object_with_properties_and_visibility(
     write_f32(&mut data, 1048, 1.0);
     write_f32(&mut data, 1052, 1.0);
     for i in 0..4 { write_f32(&mut data, 1064 + i * 4, 1.0); }
-    if hide_camera {
-        write_i16(&mut data, 1082, 0x0008); // OB_HIDE_CAMERA
-    }
+    write_i16(&mut data, 1082, hidden_rays); // visibility_flag
     data
 }
 

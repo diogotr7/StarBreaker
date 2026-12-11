@@ -452,8 +452,19 @@ attribute.
 | `importance` | component `importance` (integer or DataCore enum option index) | null |
 | `glow_multiplier` | `miscParams.glowMultiplier` | null |
 | `link_ignores_color` | `miscParams.linkIgnoresColor` (WOR-1524, additive) | null |
+| `specular_multiplier` | `miscParams.specularMultiplier` (WOR-1576, additive) | null |
 | `geom_link_brush_key` | baked light's `<GeomLink BrushID="N"/>` | null |
 | `clip_box` | `clipBoxParams.useClipBox` with the baked light's `RelativeClipBounds` + `ClipFadeAABB` | null |
+
+`specular_multiplier` (WOR-1576, additive) scales the light's specular term and
+not its diffuse term: `TiledShadingFragLib` `frag_default_light_callback` does
+`specularScalar *= attenuation * light.color.a`, and `light.color.a` is this value.
+Null means not authored: render the light unchanged. Cycles has no per-light
+specular gain, so `scene.blend` (and the add-on's `create_light`) write a light with
+`k != 1` as its lamp with glossy rays hidden (`Object.visibility_flag`
+`OB_HIDE_GLOSSY`) plus, for `k > 0`, a glossy-only copy of the lamp at `k` times
+the energy whose light data carries `starbreaker_light_specular_multiplier = k`
+(the light state switcher multiplies the state energy by it).
 
 `geom_link_brush_key` (WOR-1372, additive) is the `brush_key` of the placement
 the light drives: the placement in `interiors[source_container_index]` whose

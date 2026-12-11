@@ -989,6 +989,11 @@ pub struct LightInfo {
     /// with the luminance of the light colour instead of the colour (WOR-1524).
     #[serde(default)]
     pub link_ignores_color: Option<bool>,
+    /// Authored `miscParams.specularMultiplier`: the engine scales the light's
+    /// specular term by it and not its diffuse (`frag_default_light_callback`,
+    /// `light.color.a`; WOR-1576). Null when not authored.
+    #[serde(default)]
+    pub specular_multiplier: Option<f32>,
     /// For spot lights: inner cone angle in degrees.
     pub inner_angle: Option<f32>,
     /// For spot lights: outer cone angle in degrees.

@@ -62,6 +62,7 @@ from .animation_fps import (
     extend_frame_end,
     reconcile_animation_fps,
 )
+from .light_specular import state_energy
 from .instance_glow import kelvin_to_linear_rgb, sync_instance_glow
 from .validators import (
     _purge_orphaned_file_backed_images,
@@ -1958,6 +1959,7 @@ def _apply_state_to_light(
         semantic_light_kind=_string_prop(light, PROP_LIGHT_SEMANTIC_KIND),
         power_per_intensity=light.get(PROP_LIGHT_POWER_PER_INTENSITY),
     )
+    light.energy = state_energy(light, light.energy)  # a glossy copy keeps k (WOR-1576)
 
     if use_temperature and temperature is not None:
         # CryEngine's ``useTemperature`` flag tells the engine to discard the

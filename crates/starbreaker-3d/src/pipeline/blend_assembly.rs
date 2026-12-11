@@ -43,7 +43,7 @@ use starbreaker_blend::{
     SDNA_IDX_IDPROPERTY, SDNA_IDX_MATERIAL, SDNA_IDX_MESH, SDNA_IDX_OBJECT, SDNA_IDX_SCENE, SDNA_IDX_TOOL_SETTINGS,
     SDNA_IDX_VIEW_LAYER, SDNA_IDX_LIBRARY, SDNA_IDX_ID,
     build_lamp, build_lamp_with_node_tree_and_properties, build_lamp_object, set_lamp_area_rectangle,
-    build_lamp_object_with_properties_and_visibility, build_empty_object, build_empty_object_with_properties,
+    build_lamp_object_with_ray_visibility, build_empty_object, build_empty_object_with_properties,
     build_library_block, build_id_stub, LAMP_SIZE, OBJECT_SIZE,
     SDNA_IDX_LAMP,
     set_object_modifiers_listbase, SDNA_IDX_DISPLACE_MODIFIER,
@@ -790,8 +790,15 @@ fn light_data_properties(
     states_json: Option<&str>,
     semantic_light_kind: &str,
     power_per_intensity: Option<f32>,
+    specular_multiplier: Option<f32>,
 ) -> Vec<(String, IdPropValue)> {
     let mut props = Vec::new();
+    if let Some(multiplier) = specular_multiplier {
+        props.push((
+            "starbreaker_light_specular_multiplier".to_string(),
+            IdPropValue::Double(multiplier as f64),
+        ));
+    }
     if let Some(factor) = power_per_intensity {
         props.push((
             "starbreaker_light_power_per_intensity".to_string(),
@@ -4474,6 +4481,7 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
                 light.states_json.as_deref(),
                 &light.semantic_light_kind,
                 light.power_per_intensity,
+                light.specular_multiplier,
             ),
         );
         let light_data_props_ptr = light_data_props.as_ref().map(|props| props.root_ptr).unwrap_or(0);
@@ -4510,7 +4518,7 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
             .as_ref()
             .and_then(|name| parent_empty_ptr_by_name.get(name).copied())
             .unwrap_or(entity_root_ptr);
-        let object_bytes = build_lamp_object_with_properties_and_visibility(
+        let object_bytes = build_lamp_object_with_ray_visibility(
             &light.name,
             *lamp_ptr,
             light.position_blend,
@@ -4518,7 +4526,7 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
             [1.0, 1.0, 1.0],  // Standard scale
             light_parent_ptr,
             light_props_ptr,
-            true,
+            light.hidden_rays,
         );
         light_object_data.push(object_bytes);
         light_object_idprops.push(light_props);
@@ -4783,6 +4791,7 @@ mod tests_light_power;
 mod instance_glow;
 #[cfg(test)]
 mod tests_instance_glow;
+mod light_specular;
 
 // ════════════════════════════════════════════════════════════════════════════════
 // Phase 3A: Extract Light Data from Manifest
@@ -4844,6 +4853,12 @@ pub struct ExtractedLight {
     pub states_json: Option<String>,
     /// Semantic mapping hint used by addon state switcher.
     pub semantic_light_kind: String,
+    /// Cycles rays the lamp object stays out of: `Object.visibility_flag`
+    /// `OB_HIDE_*` bits (`light_specular.rs`).
+    pub hidden_rays: i16,
+    /// Set on the glossy-only lamp `light_specular.rs` adds: the light's
+    /// specular multiplier, which scales this lamp's energy (state switcher too).
+    pub specular_multiplier: Option<f32>,
 }
 
 /// Convert CryEngine position to Blender coordinates.
@@ -5171,7 +5186,7 @@ pub fn extract_lights_from_interiors(
                 light_info.attenuation_tweak,
                 radius,
             );
-            lights.push(ExtractedLight {
+            let lamp = ExtractedLight {
                 name: light_info.name.clone(),
                 parent_empty_name: Some(interior_parent_empty_name(
                     &container.name,
@@ -5204,7 +5219,10 @@ pub fn extract_lights_from_interiors(
                 active_state: light_info.active_state.clone(),
                 states_json,
                 semantic_light_kind: light_info.semantic_light_kind.clone(),
-            });
+                hidden_rays: starbreaker_blend::OB_HIDE_CAMERA,
+                specular_multiplier: None,
+            };
+            lights.extend(light_specular::split_by_specular(lamp, light_info.specular_multiplier));
         }
     }
     

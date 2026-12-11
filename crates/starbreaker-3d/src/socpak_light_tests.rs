@@ -152,7 +152,7 @@ fn authored_fields_and_zero_default_survive() {
         <sizeParams lightRadius="19" bulbRadius="0" planeWidth="2.25" planeHeight="3.75"/>
         <shadowParams shadowCasting="1" maxShadowCastDist="37"/>
         <fadeParams minDistance="0" maxDistance="83"/>
-        <miscParams glowMultiplier="2.5" attenuationTweak="0.125" planeSoftness="0.375" linkIgnoresColor="1"/>
+        <miscParams glowMultiplier="2.5" attenuationTweak="0.125" planeSoftness="0.375" linkIgnoresColor="1" specularMultiplier="0.0625"/>
         <offState intensity="0"/>
         <defaultState intensity="0" temperature="4567" lightStyle="9"><color r="0.25" g="0.5" b="0.75"/></defaultState>
         <auxiliaryState intensity="3"/>
@@ -166,6 +166,7 @@ fn authored_fields_and_zero_default_survive() {
         "affects_this_area_only":true, "affect_gi":true, "attenuation_tweak":0.125,
         "plane_softness":0.375, "fade_min_distance_m":0.0, "fade_max_distance_m":83.0,
         "importance":-7, "glow_multiplier":2.5, "link_ignores_color":true, "radius_m":19.0,
+        "specular_multiplier":0.0625,
         "active_state":"defaultState", "intensity_raw":0.0, "intensity_candela_proxy":0.0,
         "intensity_candela_proxy_model":"raw_x1500", "color":[0.25,0.5,0.75], "light_style":9
     });
@@ -291,6 +292,7 @@ fn sparse_component_keeps_optional_fields_unknown() {
     assert_eq!(light["attenuation_tweak"], 1.0);
     assert!(light["glow_multiplier"].is_null());
     assert!(light["link_ignores_color"].is_null());
+    assert!(light["specular_multiplier"].is_null(), "missing multiplier stays null");
     for field in [
         "plane_width_m",
         "plane_height_m",

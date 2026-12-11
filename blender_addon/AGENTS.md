@@ -457,6 +457,10 @@ printing.
     engine's lookup from the light centre. Cycles' own spot UV (Texture Coordinate
     > UV, or an unlinked Vector) comes from the sampled bulb point and blurs the gobo
     by the bulb (WOR-1570). Test a gobo with a non-linear pattern: blur keeps a linear ramp.
+  - `specular_multiplier` k (WOR-1576): the engine scales only the light's specular by it.
+    Cycles ignores `Light.specular_factor`, so k != 1 hides the lamp from glossy rays and
+    k > 0 adds a glossy-only copy at k x energy carrying `starbreaker_light_specular_multiplier`
+    (`runtime/light_specular.py`, exporter `blend_assembly/light_specular.rs`).
   - Suns and old packages without the fields keep the legacy
     conversion (`intensity_cd * 4π/683`, `× LIGHT_VISUAL_GAIN` for point/spot;
     retirement: WOR-1049).
