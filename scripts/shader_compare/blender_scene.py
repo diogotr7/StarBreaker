@@ -4,8 +4,8 @@
 - ``camera_from_object(obj, width, height)``: a Blender camera object as a
   ``Camera`` (a rough start placed by hand).
 - ``render_passes(cam, scratch)``: world position, world face normal and
-  coverage of the ship for every pixel, from Cycles with a material override
-  that emits the value (1 sample, no bounces, a tiny pixel filter so values
+  coverage of the ship for every pixel, from Cycles with a per-slot material
+  override that emits the value (1 sample, no bounces, a tiny pixel filter so values
   are not blended across edges). Returns numpy arrays (H,W,3), (H,W,3), (H,W).
 - ``render_image(cam, path, samples)``: a Cycles render to a PNG (fixed seed).
 - ``load_rgb(path)``: an image file as a float (H,W,3) array, row 0 at the
@@ -13,9 +13,21 @@
 
 Objects listed in ``hidden`` are left out of a render (for example the proof's
 floor and wall planes, which are not ship).
+
+The passes see through what the game draws blended (``see_through``: a
+material of a blended shader family, ``SEE_THROUGH_FAMILIES``, or with an
+authored opacity below 1; both read from what the add-on stores on a
+refreshed material): its faces get a transparent material, so
+the ship behind them is what the pass records. The game frame shows what is
+behind a canopy, not the canopy's mesh edges (WOR-1605: on Hyun 6 the glass
+edges pulled the solve 0.9 m off the centre line with 16 degrees of roll).
+The override is per material slot, not the view layer's material override
+(that would also replace the glass), so a mesh with glass and opaque faces
+keeps its opaque faces.
 """
 from __future__ import annotations
 
+import json
 import math
 from pathlib import Path
 
@@ -26,6 +38,33 @@ from .camera import Camera
 
 # Positions are emitted with an offset so every channel is positive.
 POSITION_OFFSET = 10000.0
+# Shader families the game draws blended over what is behind them (the
+# exporter's ``shader_family``, stored on a refreshed material by the add-on).
+# From the game's effects: GlassPBR blends with SrcBlend ONE / DestBlend
+# INV_SRC1_COLOR, Hologram and Shield_Holo ONE / ONE (additive), HologramCIG
+# ONE / InvSrcAlpha. On Hyun 6 the canopy's Hologram hex glow covered the
+# window as much as the glass did.
+SEE_THROUGH_FAMILIES = frozenset({"GlassPBR", "Hologram", "HologramCIG", "Shield_Holo"})
+SHADER_FAMILY_PROP = "starbreaker_shader_family"
+# The material's sidecar entry (JSON); its ``alpha_config.opacity`` is the
+# authored MTL ``Opacity``. The engine draws a material with Opacity < 1 in
+# the alpha-blended list (CryEngine ``IsTransparent``), whatever its family:
+# on Hyun 6 an Illum glow card at 0.99 covered the canopy window.
+SUBMATERIAL_JSON_PROP = "starbreaker_submaterial_json"
+# Transparent surfaces a pass ray may cross (stacked interior and exterior panes).
+TRANSPARENT_BOUNCES = 32
+
+
+def see_through(material) -> bool:
+    if material is None:
+        return False
+    if material.get(SHADER_FAMILY_PROP) in SEE_THROUGH_FAMILIES:
+        return True
+    record = material.get(SUBMATERIAL_JSON_PROP)
+    if not record:
+        return False
+    opacity = (json.loads(record).get("alpha_config") or {}).get("opacity")
+    return opacity is not None and opacity < 1.0
 
 
 def use_camera(cam: Camera) -> bpy.types.Object:
@@ -102,6 +141,11 @@ def _emission_override(kind: str) -> bpy.types.Material:
     nt = mat.node_tree
     nt.nodes.clear()
     out = nt.nodes.new("ShaderNodeOutputMaterial")
+    if kind == "transparent":
+        clear = nt.nodes.new("ShaderNodeBsdfTransparent")
+        clear.inputs["Color"].default_value = (1.0, 1.0, 1.0, 1.0)
+        nt.links.new(clear.outputs[0], out.inputs["Surface"])
+        return mat
     emit = nt.nodes.new("ShaderNodeEmission")
     geo = nt.nodes.new("ShaderNodeNewGeometry")
     emit.inputs["Strength"].default_value = 1.0
@@ -131,18 +175,48 @@ def _hide(objs, state: bool) -> list:
     return changed
 
 
+def _slots_to_override(scene, hidden, slots: list) -> None:
+    """Append (slot, kind, saved link, saved object-level material) for every slot drawn in the
+    passes, switching each to an object-level link (a list the caller restores, even on a raise)."""
+    skip = {o.name for o in hidden}
+    for o in scene.objects:
+        if o.name in skip or o.hide_render or o.type not in {"MESH", "CURVE", "SURFACE", "META", "FONT"}:
+            continue
+        if not o.material_slots:
+            raise SystemExit(f"{o.name}: no material slot, so the passes cannot override its material")
+        for slot in o.material_slots:
+            kind = "transparent" if see_through(slot.material) else None
+            link = slot.link
+            slot.link = "OBJECT"
+            slots.append((slot, kind, link, slot.material))
+
+
+def _override_slots(slots, kind: str) -> None:
+    emit = _emission_override(kind)
+    clear = _emission_override("transparent")
+    for slot, slot_kind, _, _ in slots:
+        slot.material = clear if slot_kind == "transparent" else emit
+
+
+def _restore_slots(slots) -> None:
+    for slot, _, link, material in slots:
+        slot.material = material
+        slot.link = link
+
+
 def render_passes(cam: Camera, scratch: Path, hidden=()) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     scene = bpy.context.scene
     use_camera(cam)
     saved = (scene.render.engine, scene.render.film_transparent, scene.view_settings.view_transform,
              scene.view_settings.look, scene.view_settings.exposure, scene.view_settings.gamma,
-             scene.view_layers[0].material_override)
+             scene.view_layers[0].material_override, scene.cycles.transparent_max_bounces)
     scene.render.engine = "CYCLES"
     cy = scene.cycles
     cy.samples = 1
     cy.use_adaptive_sampling = False
     cy.use_denoising = False
     cy.max_bounces = 0
+    cy.transparent_max_bounces = TRANSPARENT_BOUNCES
     cy.filter_width = 0.01
     cy.seed = 0
     scene.render.use_persistent_data = True
@@ -157,19 +231,23 @@ def render_passes(cam: Camera, scratch: Path, hidden=()) -> tuple[np.ndarray, np
     settings.color_mode = "RGBA"
     lights = [o for o in scene.objects if o.type == "LIGHT"]
     unhidden = _hide(list(hidden) + lights, True)
+    scene.view_layers[0].material_override = None
     out = {}
+    slots = []
     try:
+        _slots_to_override(scene, hidden, slots)
         for kind in ("position", "normal"):
-            scene.view_layers[0].material_override = _emission_override(kind)
+            _override_slots(slots, kind)
             path = Path(scratch) / f"pass_{kind}.exr"
             scene.render.filepath = str(path)
             bpy.ops.render.render(write_still=True)
             out[kind] = _load_rgba(path)
     finally:
+        _restore_slots(slots)
         _hide(unhidden, False)
         (scene.render.engine, scene.render.film_transparent, scene.view_settings.view_transform,
          scene.view_settings.look, scene.view_settings.exposure, scene.view_settings.gamma,
-         scene.view_layers[0].material_override) = saved
+         scene.view_layers[0].material_override, scene.cycles.transparent_max_bounces) = saved
     alpha = out["position"][..., 3]
     position = out["position"][..., :3] - POSITION_OFFSET
     normal = out["normal"][..., :3] * 2.0 - 1.0

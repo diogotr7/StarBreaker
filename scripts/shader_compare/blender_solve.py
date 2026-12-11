@@ -9,7 +9,9 @@ Command (the ship's ``scene.blend`` is the open file):
 
 ``--hide-collection``: objects of this collection are not ship (for example the
 compare scene's hangar rig): they are left out of the position/normal passes,
-so their outlines and creases never become edge points.
+so their outlines and creases never become edge points. Glass and other
+materials the game draws blended are seen through in the passes
+(``blender_scene.see_through``, WOR-1605).
 
 The rough start: ``--init`` (``camera.py`` JSON), else the .blend's scene
 camera (place it by hand near the screenshot's view; set its FOV to the game's

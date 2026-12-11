@@ -11,7 +11,7 @@ render from that camera.
 | Colour compare, close-up (shot 4) | `uv run python scripts/shader_compare/compare.py game.png blender.png --out DIR --mode patches --patches patches.json` |
 | Side by side (shot 5, POM) | `uv run python scripts/shader_compare/compare.py game.png blender.png --out DIR --mode side` |
 | Proof on Blender renders | `bash scripts/shader_compare/proof.sh "<export>/Packages/<ship>/scene.blend" <out_dir>` (about 10 min for 9 cases) |
-| Unit tests | `uv run python -m unittest discover -s scripts/shader_compare/tests -t .` |
+| Unit tests | `uv run python -m unittest discover -s scripts/shader_compare/tests -t .` (`test_glass_passes_blender` runs headless Blender; skips without it) |
 
 Blender: use `$BLENDER_BIN`, `blender` on `PATH` or `/snap/bin/blender`. A snap
 Blender has its own `/tmp`, so keep image and output paths under `$HOME`.
@@ -24,6 +24,15 @@ The ship's geometry gives the known points; no hand-picked points.
    1 sample) from the current camera. The visible outline and creases become
    world-space edge points. The render handles visibility, so the hidden
    interior never counts.
+   The passes see through what the game draws blended: the shader families
+   GlassPBR, Hologram, HologramCIG and Shield_Holo, and any material with an
+   authored `Opacity` below 1 (`blender_scene.see_through`; it reads what the
+   add-on stores on a refreshed material). Their faces become transparent in
+   the passes, so a canopy's mesh edges never become edge points. Before this,
+   on Hyun 6 (through the canopy) the glass pulled the solve 0.9 m off the
+   centre line with 9-16 degrees of roll (WOR-1555, WOR-1605). The scene's
+   materials must be refreshed by the add-on; an unrefreshed material counts
+   as opaque.
 2. A camera's score is the mean distance (capped) from each projected point to
    the nearest edge of the screenshot (Canny-style edges).
 3. First step: a sampled search around the rough start (cross-entropy
