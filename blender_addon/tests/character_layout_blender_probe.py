@@ -47,13 +47,15 @@ order = outfit.order_by_height(outfit.Outfit.parse(character.outfit_json).rows(o
 out["order"] = [r.label for r in order[:2]]
 
 bpy.ops.ed.undo_push(message="start")
-bpy.ops.starbreaker.character_pick(port="Armor_Legs", choice="orc_mkx_legs_woodland")
-out["picked"] = outfit.Outfit.parse(state.get(bpy.context.scene).outfit_json).row("Armor_Legs").current
-bpy.ops.starbreaker.character_clear(port="Armor_Helmet")
-out["cleared"] = outfit.Outfit.parse(state.get(bpy.context.scene).outfit_json).row("Armor_Helmet").current
+# Item ports are still the mock (W2); an armour slot asks StarBreaker (WOR-1444,
+# `character_armour_blender_probe.py`).
+bpy.ops.starbreaker.character_pick(port="weapon_attach_hand_left", choice="s38_pistol")
+out["picked"] = outfit.Outfit.parse(state.get(bpy.context.scene).outfit_json).row("weapon_attach_hand_left").current
+bpy.ops.starbreaker.character_clear(port="weapon_attach_hand_right")
+out["cleared"] = outfit.Outfit.parse(state.get(bpy.context.scene).outfit_json).row("weapon_attach_hand_right").current
 bpy.ops.ed.undo_push(message="probe: after")  # background mode: undo needs two steps
 bpy.ops.ed.undo()
-out["after_undo"] = outfit.Outfit.parse(state.get(bpy.context.scene).outfit_json).row("Armor_Helmet").current
+out["after_undo"] = outfit.Outfit.parse(state.get(bpy.context.scene).outfit_json).row("weapon_attach_hand_right").current
 out["tip"] = slot_map.STARBREAKER_OT_character_pick.description(bpy.context, type("P", (), {"port": "wep_sidearm"})())
 group = hotspots.STARBREAKER_GGT_character_hotspots
 out["gizmo_group"] = "bl_rna" in group.__dict__  # set by register_class

@@ -3,7 +3,7 @@
 bpy-free. `parse_result` turns the program's stdout and exit code into a
 `BuildResult`; a fault is one plain sentence (`BuildResult.message`), never a
 stack trace. The result form is `docs/decomposed-export-contract.md`, section
-"Character build" (`schema` `starbreaker.character_build`, `version` 1).
+"Character build" (`schema` `starbreaker.character_build`, `version` 3).
 """
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 RESULT_SCHEMA = "starbreaker.character_build"
-RESULT_VERSION = 1
+RESULT_VERSION = 3
 # clap's exit code for a usage error (its output is text, not JSON).
 USAGE_EXIT_CODE = 2
 # What failed, for each error code of the contract; the program's message gives the cause.

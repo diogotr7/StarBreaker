@@ -20,14 +20,14 @@ import json
 import bpy
 from bpy.props import EnumProperty, StringProperty
 
-from . import operators, picture, scene_import, slot_map, source, state
+from . import armour, armour_scene, operators, picture, scene_import, slot_map, source, state
 from .cli_command import GENDERS
 from .cli_result import BuildResult
 
 NEED_CHARACTER = "Make or load a character first"
 
 
-def _window_override(context: bpy.types.Context, scene: bpy.types.Scene) -> dict:
+def window_override(context: bpy.types.Context, scene: bpy.types.Scene) -> dict:
     """Context for work done in a timer: a window that shows `scene`, if any."""
     windows = list(getattr(context.window_manager, "windows", []))
     window = next((w for w in windows if w.scene == scene), windows[0] if windows else None)
@@ -50,15 +50,20 @@ def apply_result(scene_name: str, result: BuildResult) -> str:
     if not data.get("export_root") or not result.scene:
         raise scene_import.CharacterImportError("StarBreaker gave a result with no export folder or no scene.")
     character = state.get(scene)
-    with context.temp_override(**_window_override(context, scene)):
+    with context.temp_override(**window_override(context, scene)):
         root = scene_import.import_character(
             bpy.context, scene, data["export_root"], result.scene, replace=character.package_root
         )
         character.package_root = root
+        # Hide the covered zones and objects; a package made before in another
+        # outfit takes the result's outfit (WOR-1444).
+        armour_scene.apply_outfit(bpy.context, root, data.get("outfit"))
         character.build_json = json.dumps(data.get("build"))
-        # C2 / W1 (WOR-1511 proposal); absent from X1 results. A result without the
-        # block must not keep the outfit of the character it replaces.
-        character.outfit_json = json.dumps(data["outfit"]) if "outfit" in data else ""
+        # The slot rows of section 4 (WOR-1444): the result's wear ports and the
+        # export root's catalogue. A new character never keeps the old rows.
+        catalogue = armour.load_catalogue(data["export_root"])
+        anchors = armour_scene.slot_anchors(root, data.get("outfit"))
+        character.outfit_json = json.dumps(armour.slot_block(data, catalogue, anchors))
         picture.render_later(scene.name)
         # A timer makes no undo step of its own (plan 4.2).
         bpy.ops.ed.undo_push(message="StarBreaker: add character")

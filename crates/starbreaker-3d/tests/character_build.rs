@@ -104,6 +104,7 @@ fn a_swap_to_a_new_piece_adds_files_only() {
         chf_bytes: &chf,
         texture_mip: 4,
         wear,
+        outfit: false,
     };
     let first = build_character(&p4k, &db, &root, &request(&[])).unwrap();
     assert!(first.created);
@@ -133,5 +134,33 @@ fn a_swap_to_a_new_piece_adds_files_only() {
     assert!(new.iter().any(|p| p.contains(&stem)), "{stem} not in {new:?}");
     assert!(new.iter().all(|p| p.starts_with("Data/")), "{new:?}");
     assert_eq!(swap.files.written.len(), new.len());
+    // A swap writes no scene.blend: the outfit names each piece's mesh and
+    // material files, and the bones the pieces add to the skeleton.
+    for piece in pieces {
+        for key in ["mesh_asset", "material_sidecar"] {
+            let path = piece[key].as_str().unwrap_or_else(|| panic!("{key} of {piece}"));
+            assert!(root.join(path).is_file(), "{path}");
+        }
+    }
+    let bones = outfit["bones"].as_array().expect("outfit.bones");
+    assert!(!bones.is_empty(), "the undersuit adds bones");
+    assert!(bones.iter().all(|b| b["length"].as_f64().unwrap() > 0.0 && b["rotation"].as_array().unwrap().len() == 3));
+    // The slots: the body's undersuit port, and the worn undersuit's ports,
+    // empty ones too (its helmet port).
+    let undersuit_port = pieces.iter().find(|p| p["class"] == UNDERSUIT).unwrap()["port_path"].clone();
+    let slot_paths: Vec<serde_json::Value> = swap.slots.iter().map(|s| serde_json::json!(s.port_path)).collect();
+    assert!(slot_paths.contains(&undersuit_port), "{slot_paths:?}");
+    let arms_port = pieces.iter().find(|p| p["class"] == ARMS).unwrap()["port_path"].clone();
+    assert!(slot_paths.contains(&arms_port), "{slot_paths:?}");
+    let under_undersuit = swap.slots.iter().filter(|s| s.owner == UNDERSUIT).count();
+    assert!(under_undersuit >= 2, "{:?}", swap.slots);
+    // Without `outfit` and with nothing to wear, the call exports nothing;
+    // with it, all armour comes off and the result has that outfit.
+    let plain = build_character(&p4k, &db, &root, &request(&[])).unwrap();
+    assert!(plain.outfit.is_none());
+    assert!(plain.slots.iter().all(|s| s.owner.is_empty()), "{:?}", plain.slots);
+    let bare = build_character(&p4k, &db, &root, &CharacterRequest { outfit: true, ..request(&[]) }).unwrap();
+    let bare_outfit = bare.outfit.expect("an outfit request returns its outfit");
+    assert!(bare_outfit["pieces"].as_array().is_none_or(|p| p.is_empty()), "{bare_outfit}");
     let _ = std::fs::remove_dir_all(&root);
 }

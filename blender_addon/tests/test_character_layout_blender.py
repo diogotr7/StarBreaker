@@ -29,9 +29,9 @@ class CharacterLayoutBlenderTests(unittest.TestCase):
         self.assertIsNotNone(line, done.stdout[-3000:] + done.stderr[-3000:])
         out = json.loads(line[len("RESULT "):])
         self.assertEqual(out["order"], ["Helmet", "Core"])  # the higher anchor bone first
-        self.assertEqual(out["picked"], "ORC-mkX Legs Woodland")
+        self.assertEqual(out["picked"], "S38 Pistol")
         self.assertEqual(out["cleared"], "")
-        self.assertEqual(out["after_undo"], "Morozov-SH Helmet Thule")
+        self.assertEqual(out["after_undo"], "P4-AR Rifle")
         self.assertEqual(out["tip"], "Sidearm: Needs a legs piece")
         self.assertTrue(out["gizmo_group"])
         self.assertEqual(out["hotspot_poll"], [False, True])  # the switch turns the hotspots on

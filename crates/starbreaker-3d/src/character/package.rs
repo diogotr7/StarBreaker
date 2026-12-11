@@ -29,7 +29,9 @@
 //! ([`super::outfit::piece_geometry_path`]), with all their zones (each face
 //! names its zone); the head and its parts are written also when a garment
 //! covers them. The `outfit` block says what is covered
-//! ([`super::outfit::Outfit::scene_block`]); the add-on hides it. The GLB
+//! ([`super::outfit::Outfit::scene_block`]), with the bones the parts add and
+//! the asset paths of each outfit object ([`super::outfit_assets`]); the
+//! add-on hides what is covered. The GLB
 //! leaves what is covered out. With a
 //! [`CharacterAnimation`] the package carries its clip as Blender actions
 //! (armature in scene.blend; a face clip's blendshapes as the head's shape
@@ -311,7 +313,9 @@ pub fn export_character_package(
         },
     });
     if covered == Covered::Kept {
-        character["outfit"] = outfit.scene_block(head_covered, &covered_objects);
+        let mut block = outfit.scene_block(head_covered, &covered_objects);
+        block["bones"] = super::outfit_assets::added_bones(&rig.bones(), &rig.base_bones());
+        character["outfit"] = block;
     }
     let scene = export
         .files
@@ -321,6 +325,9 @@ pub fn export_character_package(
     let mut value: serde_json::Value = serde_json::from_slice(&scene.bytes)
         .map_err(|e| CharacterError::Customization(format!("scene.json: {e}")))?;
     value["root_entity"]["character"] = character;
+    if covered == Covered::Kept {
+        super::outfit_assets::link_assets(&mut value);
+    }
     scene.bytes = serde_json::to_vec_pretty(&value).expect("serialize scene.json");
     Ok(export)
 }

@@ -20,7 +20,8 @@
 //!   ([`super::catalogue::ensure_catalogue`]) and wears only its pieces. A
 //!   request with armour for a package that exists exports again and writes
 //!   only the missing assets (`swap`); the result has the request's
-//!   `outfit` block and each piece that is not worn ([`NotWorn`]).
+//!   `outfit` block, each piece that is not worn ([`NotWorn`]) and the wear
+//!   ports of the dressed character (`BuildOutcome::slots`).
 
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
@@ -199,6 +200,9 @@ pub struct BuildOutcome {
     pub outfit: Option<serde_json::Value>,
     /// The `--wear` pieces that are not worn, with the cause.
     pub not_worn: Vec<NotWorn>,
+    /// Each wear port of the dressed character, filled or empty
+    /// ([`super::wear::Placement::slots`]).
+    pub slots: Vec<super::wear::WearSlot>,
 }
 
 /// A requested piece that is not worn.
@@ -301,6 +305,7 @@ pub fn build_package(
             files: WriteReport::default(),
             outfit: None,
             not_worn: Vec::new(),
+            slots: Vec::new(),
         };
         if swap {
             let export = checked_export(export()?)?;
@@ -367,7 +372,7 @@ pub fn build_package(
     let rest = write_missing(root, &export.files).map_err(io)?;
     files.written.extend(rest.written);
     files.kept.extend(rest.kept);
-    Ok(BuildOutcome { scene: scene.into(), created: true, record: record.clone(), files, outfit: Some(outfit), not_worn: Vec::new() })
+    Ok(BuildOutcome { scene: scene.into(), created: true, record: record.clone(), files, outfit: Some(outfit), not_worn: Vec::new(), slots: Vec::new() })
 }
 
 /// `export`, refused when it streamed files: those are on disk already,
@@ -405,6 +410,10 @@ pub struct CharacterRequest<'a> {
     /// Armour pieces to wear: class names of the catalogue
     /// ([`super::catalogue`]). Empty: the character's own items only.
     pub wear: &'a [String],
+    /// `wear` is the whole outfit: an existing package is exported again in
+    /// it (also when `wear` is empty: all armour taken off), so the result has
+    /// its `outfit` block.
+    pub outfit: bool,
 }
 
 /// The export options of every `character build`: a Blender package at
@@ -453,19 +462,17 @@ pub fn build_character(
         .map(|class| NotWorn { class: class.clone(), cause: "not an armour piece of the catalogue".into() })
         .collect();
     let wear: Vec<String> = request.wear.iter().filter(|class| catalogue.contains(class)).cloned().collect();
-    let loadout = if wear.is_empty() {
-        Vec::new()
-    } else {
-        let placed = super::wear::dress_entries(db, &chf, &[], &wear)
-            .map_err(|e| BuildError::new("game_data", e.to_string()))?;
-        // `dress_entries` reports `<class>: <cause>`.
-        not_worn.extend(placed.unplaced.iter().map(|text| {
-            let (class, cause) = text.split_once(": ").unwrap_or((text.as_str(), ""));
-            NotWorn { class: class.into(), cause: cause.into() }
-        }));
-        placed.entries
-    };
-    let mut outcome = build_package(root, &PackagePaths::of(request.package, &opts), &record, !request.wear.is_empty(), || {
+    // Placed also with nothing to wear: the slots are the body's ports then.
+    let placed = super::wear::dress_entries(db, &chf, &[], &wear).map_err(|e| BuildError::new("game_data", e.to_string()))?;
+    // `dress_entries` reports `<class>: <cause>`.
+    not_worn.extend(placed.unplaced.iter().map(|text| {
+        let (class, cause) = text.split_once(": ").unwrap_or((text.as_str(), ""));
+        NotWorn { class: class.into(), cause: cause.into() }
+    }));
+    // No piece: the character's own items (an empty loadout), as before.
+    let loadout = if wear.is_empty() { Vec::new() } else { placed.entries };
+    let swap = request.outfit || !request.wear.is_empty();
+    let mut outcome = build_package(root, &PackagePaths::of(request.package, &opts), &record, swap, || {
         super::package::export_character_package(
             p4k,
             db,
@@ -489,6 +496,7 @@ pub fn build_character(
         }
     }
     outcome.not_worn = not_worn;
+    outcome.slots = placed.slots;
     outcome.files.written.extend(catalogue_files.written);
     outcome.files.kept.extend(catalogue_files.kept);
     Ok(outcome)

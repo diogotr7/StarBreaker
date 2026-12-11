@@ -46,6 +46,11 @@ pub enum CharacterCommand {
         /// (`character_catalogue.json`). Repeatable.
         #[arg(long)]
         wear: Vec<String>,
+        /// The `--wear` pieces are the whole outfit: export an existing
+        /// package again in it, also with no `--wear` (all armour off), so the
+        /// result has its `outfit` block.
+        #[arg(long)]
+        outfit: bool,
         /// Print one JSON result object on stdout (errors too)
         #[arg(long)]
         json: bool,
@@ -53,13 +58,13 @@ pub enum CharacterCommand {
 }
 
 /// Version of the [`build_result`] form.
-const RESULT_VERSION: u32 = 2;
+const RESULT_VERSION: u32 = 3;
 
 /// The JSON result of `character build` (contract:
 /// `docs/decomposed-export-contract.md`, "Character build", "Result").
 /// `attached` stays empty until `--attach` exists.
 fn build_result(output: &Path, package: &str, outcome: &std::result::Result<BuildOutcome, BuildError>) -> serde_json::Value {
-    let (scene, created, build, files, outfit, worn, not_worn, errors) = match outcome {
+    let (scene, created, build, files, outfit, worn, not_worn, slots, errors) = match outcome {
         Ok(o) => (
             json!(o.scene),
             o.created,
@@ -68,9 +73,10 @@ fn build_result(output: &Path, package: &str, outcome: &std::result::Result<Buil
             json!(o.outfit),
             json!(o.outfit.as_ref().map(worn_classes).unwrap_or_default()),
             json!(o.not_worn),
+            json!(o.slots),
             json!([]),
         ),
-        Err(e) => (json!(null), false, json!(null), json!(WriteReport::default()), json!(null), json!([]), json!([]), json!([e])),
+        Err(e) => (json!(null), false, json!(null), json!(WriteReport::default()), json!(null), json!([]), json!([]), json!([]), json!([e])),
     };
     json!({
         "schema": "starbreaker.character_build",
@@ -86,6 +92,7 @@ fn build_result(output: &Path, package: &str, outcome: &std::result::Result<Buil
         "worn": worn,
         "attached": [],
         "not_worn": not_worn,
+        "slots": slots,
         "errors": errors,
     })
 }
@@ -127,8 +134,8 @@ fn source_chf(
 
 impl CharacterCommand {
     pub fn run(self) -> Result<()> {
-        let Self::Build { output, package, chf, gender, p4k, texture_mip, wear, json } = self;
-        let outcome = build(&output, &package, chf.as_deref(), gender.as_deref(), p4k.as_deref(), texture_mip, &wear);
+        let Self::Build { output, package, chf, gender, p4k, texture_mip, wear, outfit, json } = self;
+        let outcome = build(&output, &package, chf.as_deref(), gender.as_deref(), p4k.as_deref(), texture_mip, &wear, outfit);
         if json {
             let result = build_result(&output, &package, &outcome);
             println!("{}", serde_json::to_string_pretty(&result).expect("serialize build result"));
@@ -164,6 +171,7 @@ fn build(
     p4k_path: Option<&Path>,
     texture_mip: u32,
     wear: &[String],
+    outfit: bool,
 ) -> std::result::Result<BuildOutcome, BuildError> {
     check_package_name(package)?;
     // Before the game data loads (2 s).
@@ -183,6 +191,7 @@ fn build(
         chf_bytes: &chf_bytes,
         texture_mip,
         wear,
+        outfit,
     };
     build_character(&p4k, &db, output, &request)
 }
@@ -210,11 +219,12 @@ mod tests {
     #[test]
     fn build_parses_the_plan_form() {
         let cli = Cli::try_parse_from([
-            "t", "build", "root", "--package", "Me", "--chf", "me.chf", "--wear", "a", "--wear", "b", "--json",
+            "t", "build", "root", "--package", "Me", "--chf", "me.chf", "--wear", "a", "--wear", "b", "--outfit", "--json",
         ])
         .unwrap();
-        let CharacterCommand::Build { output, package, chf, gender, json, texture_mip, wear, .. } = cli.command;
+        let CharacterCommand::Build { output, package, chf, gender, json, texture_mip, wear, outfit, .. } = cli.command;
         assert_eq!(wear, ["a", "b"]);
+        assert!(outfit);
         assert_eq!(output, PathBuf::from("root"));
         assert_eq!(package, "Me");
         assert_eq!(chf, Some(PathBuf::from("me.chf")));
@@ -229,18 +239,18 @@ mod tests {
     fn argument_errors_are_build_errors_with_no_game_data() {
         // These fail before Data.p4k is opened (the p4k path does not exist).
         let missing = Path::new("no-such.p4k");
-        let err = build(Path::new("r"), "Me", None, None, Some(missing), 0, &[]).unwrap_err();
+        let err = build(Path::new("r"), "Me", None, None, Some(missing), 0, &[], false).unwrap_err();
         assert_eq!(err.code, "invalid_input");
-        let err = build(Path::new("r"), "Me", Some(Path::new("a.chf")), Some("male"), Some(missing), 0, &[]).unwrap_err();
+        let err = build(Path::new("r"), "Me", Some(Path::new("a.chf")), Some("male"), Some(missing), 0, &[], false).unwrap_err();
         assert_eq!(err.code, "invalid_input");
-        let err = build(Path::new("r"), "../x", None, Some("male"), Some(missing), 0, &[]).unwrap_err();
+        let err = build(Path::new("r"), "../x", None, Some("male"), Some(missing), 0, &[], false).unwrap_err();
         assert_eq!(err.code, "invalid_input");
-        let err = build(Path::new("r"), "Me.v2", None, Some("male"), Some(missing), 0, &[]).unwrap_err();
+        let err = build(Path::new("r"), "Me.v2", None, Some("male"), Some(missing), 0, &[], false).unwrap_err();
         assert_eq!(err.code, "invalid_input");
-        let err = build(Path::new("r"), "Me", None, Some("other"), Some(missing), 0, &[]).unwrap_err();
+        let err = build(Path::new("r"), "Me", None, Some("other"), Some(missing), 0, &[], false).unwrap_err();
         assert_eq!(err.code, "invalid_input");
         // Valid arguments reach the game data.
-        let err = build(Path::new("r"), "Me", None, Some("female"), Some(missing), 0, &[]).unwrap_err();
+        let err = build(Path::new("r"), "Me", None, Some("female"), Some(missing), 0, &[], false).unwrap_err();
         assert_eq!(err.code, "game_data");
         // Only the CLI knows the path, so the message names it.
         assert!(err.message.contains("no-such.p4k"), "{}", err.message);
@@ -257,7 +267,7 @@ mod tests {
         for key in ["scene", "build", "outfit"] {
             assert!(value[key].is_null(), "{key}");
         }
-        for key in ["worn", "attached", "not_worn"] {
+        for key in ["worn", "attached", "not_worn", "slots"] {
             assert_eq!(value[key], serde_json::json!([]), "{key}");
         }
         assert_eq!(value["files"], serde_json::json!({"written": [], "kept": []}));

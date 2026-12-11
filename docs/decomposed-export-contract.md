@@ -1890,7 +1890,7 @@ byte comparisons. This provenance file is not a signature for untrusted input.
 
 ## Character build
 
-`starbreaker character build <export root> --package <name> [--chf <file> | --gender male|female] [--wear <class>...] [--texture-mip N] [--p4k <path>] [--json]`
+`starbreaker character build <export root> --package <name> [--chf <file> | --gender male|female] [--wear <class>...] [--outfit] [--texture-mip N] [--p4k <path>] [--json]`
 makes a character package, dressed in armour pieces, in an export root that
 other programs share (`character/build.rs`, `character/catalogue.rs`,
 `cli/src/character.rs`). Items on ports (`--attach`) come in a later step.
@@ -1954,8 +1954,13 @@ request's, not stored: the record does not name it.
   its missing reusable assets (meshes, material sidecars, textures under
   `Data/`) are written. The package's own files (`scene.json`, `scene.blend`,
   ...) are not written again, so `scene.json` keeps the outfit it was made with.
-  The add-on applies the `outfit` of the result. A swap to a piece that is not
+  The add-on applies the `outfit` of the result (`character/armour_scene.py`:
+  items by `mesh_asset`, new bones, zones, covered objects). A swap to a piece that is not
   in the export root adds files only; no file that exists changes.
+- `--outfit`: the `--wear` list is the whole outfit. An existing package is
+  exported again in it (missing assets only, as above) also when there is no
+  `--wear` (all armour taken off), so the result has its `outfit` block. Without
+  it, a call with no `--wear` for an existing package exports nothing.
 
 **Character catalogue.** Each call makes sure that the export root has
 `character_catalogue.json` (under the lock, atomic write): kept when it has
@@ -1993,7 +1998,7 @@ they are usage errors with exit code 2.
 | Field | Meaning |
 |---|---|
 | `schema` | `starbreaker.character_build` |
-| `version` | Result form version (2: `outfit`, `worn` and `not_worn` filled) |
+| `version` | Result form version (2: `outfit`, `worn` and `not_worn` filled; 3: `slots`) |
 | `ok` | No error |
 | `export_root`, `package` | As given |
 | `scene` | Export-root-relative path of `scene.json` (`null` on error) |
@@ -2004,6 +2009,7 @@ they are usage errors with exit code 2.
 | `worn` | The classes of `outfit.pieces` and `outfit.rigid` |
 | `attached` | Empty. Items (`--attach`) fill it in a later step. |
 | `not_worn[]` | `{class, cause}` for each `--wear` piece that is not worn: not in the catalogue, no mesh for the sex, no free port that accepts it, or the piece did not load |
+| `slots[]` | Each wear port of the dressed character, filled or empty, in tree order (the body's first): `{port_path, owner, types}`. `port_path` is as an outfit piece's (from the body down); `owner` the class of the item that has the port (empty: an item the `.chf` keeps, the body); `types` the item types it accepts (`AttachDef.Type`). Also with no export (`outfit` `null`). The add-on's slot rows are the slots that accept a type of the catalogue; the piece whose `port_path` equals a slot's is on it. Empty on error. |
 | `errors[]` | `{code, message}`. Codes: `invalid_input`, `game_data`, `package_conflict`, `export_failed`, `io` |
 
 ## Character pieces
@@ -2042,8 +2048,11 @@ change the outfit in an open scene without a new export (plan C.2, step C1):
 | `covered_ports` | CHF ports (lower case) that a garment hides (`HiddenParts`), with each port below them |
 | `head_covered` | The head's port is covered |
 | `covered_objects` | Object names (the root, its parts) that the covered ports hide |
+| `bones[]` | Each bone the worn parts add to the character's skeleton (cloth, strap and port bones), parents first: `{name, parent, head, rotation, length}`, the rest that `scene.blend`'s armature has for it (bind pose, armature space, metres; `rotation` is three columns in Blender's layout, the bone points along the second; `parent` a bone name or `null`). A swap writes no `scene.blend`, so the add-on adds the bones its armature lacks. |
 
 - `object` is the name of the part's object in the package (`children[].entity_name`).
+  `body`, `pieces[]` and `rigid[]` also carry that child's `mesh_asset` and
+  `material_sidecar`, so the add-on can put a piece of a swap into the scene.
 - `class` and `record`: the entity class name and record GUID. `port`: the port it
   is worn on; `port_path`: the ports from the body down to it (the loadout tree,
   `["body_itemport", "Armor_Undersuit", "Armor_Torso"]`). `type`: `AttachDef.Type`.

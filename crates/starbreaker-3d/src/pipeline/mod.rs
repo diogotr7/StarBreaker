@@ -70,7 +70,7 @@ pub use clip_catalogue::entity_clip_catalogue;
 mod glb_assembly;
 pub(crate) use self::glb_assembly::path_is_shield_related;
 pub use self::glb_assembly::{assemble_glb_with_loadout, assemble_glb_with_loadout_with_progress};
-mod blend_assembly;
+pub(crate) mod blend_assembly;
 pub(crate) use blend_assembly::mesh_to_blend;
 pub use self::blend_assembly::write_decomposed_export_blend;
 

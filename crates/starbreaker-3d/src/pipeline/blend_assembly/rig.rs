@@ -29,7 +29,7 @@ use crate::types::Mesh;
 pub(super) const ARMATURE_MODIFIER_NAME: &str = "StarBreaker Armature";
 
 /// Bind-pose bone rests for the named bones of `bones` (see the module docs).
-pub(super) fn bone_rests(bones: &[Bone]) -> Vec<BoneRest> {
+pub(crate) fn bone_rests(bones: &[Bone]) -> Vec<BoneRest> {
     // Source index → output index, for named bones.
     let mut out_index: Vec<Option<usize>> = vec![None; bones.len()];
     let mut rests: Vec<BoneRest> = Vec::new();

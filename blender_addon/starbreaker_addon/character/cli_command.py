@@ -59,8 +59,14 @@ def build_arguments(
     gender: str = "",
     texture_mip: int = 0,
     data_p4k: str = "",
+    wear: list[str] | None = None,
+    outfit: bool = False,
 ) -> list[str]:
-    """Argument list of one `character build --json` call."""
+    """Argument list of one `character build --json` call.
+
+    `wear`: catalogue class names; `outfit`: they are the whole outfit (also
+    when empty), so the result has its `outfit` block.
+    """
     if not export_root:
         raise InvalidRequest("Choose an export folder first.")
     if not _PACKAGE_NAME.match(package or ""):
@@ -80,5 +86,8 @@ def build_arguments(
     args.append(f"--texture-mip={texture_mip}")
     if data_p4k:
         args.append(f"--p4k={data_p4k}")
+    args += [f"--wear={piece}" for piece in wear or []]
+    if outfit:
+        args.append("--outfit")
     args += ["--json", "--", export_root]
     return args

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -33,7 +34,7 @@ def tearDownModule() -> None:
 
 def _result(**overrides) -> dict:
     value = {
-        "schema": SCHEMA, "version": 1, "ok": True, "export_root": "root", "package": "Me",
+        "schema": SCHEMA, "version": cli_result.RESULT_VERSION, "ok": True, "export_root": "root", "package": "Me",
         "scene": "Packages/Me_LOD0_TEX0/scene.json", "created": True, "build": {},
         "files": {"written": ["a", "b"], "kept": []}, "worn": [], "attached": [],
         "not_worn": [], "errors": [],
@@ -81,6 +82,11 @@ class ArgumentTests(unittest.TestCase):
         args = cli_command.build_arguments("sb", "-root", "Me_2", gender="female", data_p4k="/g/Data.p4k")
         self.assertEqual(args[3:], ["--package=Me_2", "--gender=female", "--texture-mip=0",
                                     "--p4k=/g/Data.p4k", "--json", "--", "-root"])
+
+    def test_outfit_request_lists_each_piece(self) -> None:
+        args = cli_command.build_arguments("sb", "/root", "Me", gender="male", wear=["suit", "-arms"], outfit=True)
+        self.assertEqual(args[3:], ["--package=Me", "--gender=male", "--texture-mip=0",
+                                    "--wear=suit", "--wear=-arms", "--outfit", "--json", "--", "/root"])
 
     def test_refused_requests(self) -> None:
         for kwargs in (
@@ -151,9 +157,17 @@ class ResultTests(unittest.TestCase):
         self.assertEqual(r.message, "Odd.")
 
     def test_other_version_is_refused(self) -> None:
-        r = cli_result.parse_result(json.dumps(_result(version=2)), 0)
+        old = cli_result.RESULT_VERSION - 1
+        r = cli_result.parse_result(json.dumps(_result(version=old)), 0)
         self.assertFalse(r.ok)
-        self.assertIn("version 2", r.message)
+        self.assertIn(f"version {old}", r.message)
+
+    def test_version_is_the_programs(self) -> None:
+        """The add-on reads the result version that the CLI writes (cli/src/character.rs)."""
+        source = (ADDON_ROOT.parent / "cli" / "src" / "character.rs").read_text(encoding="utf-8")
+        match = re.search(r"const RESULT_VERSION: u32 = (\d+);", source)
+        self.assertIsNotNone(match)
+        self.assertEqual(cli_result.RESULT_VERSION, int(match.group(1)))
 
     def test_usage_error_names_the_clap_line(self) -> None:
         stderr = "error: unexpected argument '--wear' found\n\nUsage: starbreaker character build ...\n"
@@ -175,7 +189,7 @@ class JobTests(unittest.TestCase):
         fake = FakeProgram(
             f"""
             print("loading Data.p4k", file=sys.stderr)
-            print(json.dumps({{"schema": {SCHEMA!r}, "version": 1, "ok": True, "package": "Me",
+            print(json.dumps({{"schema": {SCHEMA!r}, "version": {cli_result.RESULT_VERSION}, "ok": True, "package": "Me",
                               "scene": "s", "created": True, "files": {{"written": sys.argv[1:]}},
                               "errors": []}}))
             """
@@ -194,7 +208,7 @@ class JobTests(unittest.TestCase):
             f"""
             for i in range(20000):
                 print("log line", i, file=sys.stderr)
-            print(json.dumps({{"schema": {SCHEMA!r}, "version": 1, "ok": True, "package": "Me",
+            print(json.dumps({{"schema": {SCHEMA!r}, "version": {cli_result.RESULT_VERSION}, "ok": True, "package": "Me",
                               "files": {{"written": ["f" * 100] * 5000}}, "errors": []}}))
             """
         )
@@ -205,7 +219,7 @@ class JobTests(unittest.TestCase):
     def test_error_result_and_exit_code_1(self) -> None:
         fake = FakeProgram(
             f"""
-            print(json.dumps({{"schema": {SCHEMA!r}, "version": 1, "ok": False,
+            print(json.dumps({{"schema": {SCHEMA!r}, "version": {cli_result.RESULT_VERSION}, "ok": False,
                               "errors": [{{"code": "game_data", "message": "Data.p4k was not found."}}]}}))
             sys.exit(1)
             """

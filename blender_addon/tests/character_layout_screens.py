@@ -5,6 +5,10 @@ Run (a private Xvfb, see blender_addon/AGENTS.md):
 Imports the package into the open scene, sets the outfit block, draws the
 picture, then takes the shots from timers: the slot map (sections 4, 5), the
 hotspots on the model (armour, then gear), a hover tooltip and a search pop-up.
+When <outfit json> is a `character build` result (WOR-1444) instead of a mock
+outfit block, the outfit goes on the character (`armour_scene`), the rows come
+from its slots and the catalogue, the gear shots are left out (W2) and the
+"Set" pop-up is shot too.
 Prints `SHOT <path>` for each and quits.
 """
 
@@ -20,7 +24,9 @@ export_root, scene_rel, outfit_path, shot_dir = argv[0], argv[1], Path(argv[2]),
 shot_dir.mkdir(parents=True, exist_ok=True)
 
 bpy.ops.preferences.addon_enable(module="starbreaker_addon")
-from starbreaker_addon.character import picture, scene_import, state  # noqa: E402
+import json  # noqa: E402
+
+from starbreaker_addon.character import armour, armour_scene, picture, scene_import, state  # noqa: E402
 
 for obj in list(bpy.data.objects):
     bpy.data.objects.remove(obj)
@@ -29,8 +35,18 @@ character = state.get(scene)
 character.export_root = export_root
 root = scene_import.import_character(bpy.context, scene, export_root, scene_rel)
 character.package_root = root
-character.build_json = '{"version": 1, "gender": "Female", "source": {"kind": "default"}}'
-character.outfit_json = outfit_path.read_text()
+given = json.loads(outfit_path.read_text())
+RESULT = "slots" in given  # a `character build` result
+if RESULT:
+    character.build_json = json.dumps(given["build"])
+    armour_scene.apply_outfit(bpy.context, root, given["outfit"])
+    anchors = armour_scene.slot_anchors(root, given["outfit"])
+    character.outfit_json = json.dumps(armour.slot_block(given, armour.load_catalogue(export_root), anchors))
+    FIRST = next(s for s in json.loads(character.outfit_json)["slots"] if s["current"] and s["anchor"])
+else:
+    character.build_json = '{"version": 1, "gender": "Female", "source": {"kind": "default"}}'
+    character.outfit_json = outfit_path.read_text()
+    FIRST = {"anchor": "LeftPec_def", "port": "Armor_Helmet"}
 picture.render(scene, root)
 
 
@@ -84,7 +100,7 @@ def setup():
     # Python goes back to the drawn state (Blender 5.3.1, WOR-1511).
     character.show_character = False
     character.show_armour = True
-    character.show_gear = True
+    character.show_gear = not RESULT
     return 1.0
 
 
@@ -150,7 +166,7 @@ def gear_shot():
 @step
 def hover():
     window = bpy.context.window_manager.windows[0]
-    x, y = gizmo_point("LeftPec_def")
+    x, y = gizmo_point(FIRST["anchor"])
     window.event_simulate("MOUSEMOVE", "NOTHING", x=x - 3, y=y)
     window.event_simulate("MOUSEMOVE", "NOTHING", x=x, y=y)
 
@@ -184,12 +200,37 @@ def popup():
     window, area, region = area_3d()
     character.show_port_hotspots = False
     with bpy.context.temp_override(window=window, area=area, region=region):
-        bpy.ops.starbreaker.character_pick("INVOKE_DEFAULT", port="Armor_Helmet")
+        bpy.ops.starbreaker.character_pick("INVOKE_DEFAULT", port=FIRST["port"])
 
 
 @step
 def popup_shot():
     shot("6-search-popup")
+
+
+@step
+def close_popup():
+    key(bpy.context.window_manager.windows[0], "ESC")
+
+
+@step
+def set_popup():
+    if not RESULT:
+        return
+    window, area, region = area_3d()
+    with bpy.context.temp_override(window=window, area=area, region=region):
+        bpy.ops.starbreaker.character_set("INVOKE_DEFAULT")
+
+
+@step
+def set_popup_shot():
+    if RESULT:
+        shot("7-set-popup")
+
+
+if RESULT:  # no item ports until W2
+    STEPS.remove(gear_hotspots)
+    STEPS.remove(gear_shot)
 
 
 def run_steps():

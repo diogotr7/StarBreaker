@@ -63,6 +63,11 @@ def write_package(name: str) -> None:
 
 write_package("default_male_LOD0_TEX0")
 write_package("default_female_LOD0_TEX0")
+# Each `character build` call leaves the armour catalogue in the export root (WOR-1444).
+(export_root / "character_catalogue.json").write_text(json.dumps(
+    {"schema": "starbreaker.character_catalogue", "version": 1, "archive_build_id": "synthetic",
+     "slot_words": {}, "pieces": []}
+))
 
 bpy.ops.preferences.addon_enable(module="starbreaker_addon")
 from starbreaker_addon.character import operators, state  # noqa: E402

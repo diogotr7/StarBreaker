@@ -4763,7 +4763,7 @@ mod tests_package_paths {
 }
 
 mod deform_groups;
-mod rig;
+pub(crate) mod rig;
 mod custom_normals;
 mod mesh_steps;
 mod face_zones;

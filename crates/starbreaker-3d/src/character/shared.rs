@@ -168,12 +168,18 @@ impl CharacterRig {
     /// (an item's own bones, e.g. hair braids): each hangs under its own
     /// parent by name, at its bind pose, and follows that parent's pose.
     pub(crate) fn bones(&self) -> Vec<Bone> {
-        let head = skeleton_bones(&self.rest, &self.posed);
-        let mut bones = if self.actor.is_empty() { head } else { overlay_bones(self.actor.clone(), &head) };
+        let mut bones = self.base_bones();
         for part in &self.parts {
             append_missing_bones(&mut bones, &part.skeleton);
         }
         bones
+    }
+
+    /// [`Self::bones`] without the parts' own bones: the skeleton every
+    /// outfit of this character has.
+    pub(crate) fn base_bones(&self) -> Vec<Bone> {
+        let head = skeleton_bones(&self.rest, &self.posed);
+        if self.actor.is_empty() { head } else { overlay_bones(self.actor.clone(), &head) }
     }
 
     /// Each part as a child payload of the root `root`: its source reshaped

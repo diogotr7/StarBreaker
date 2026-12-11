@@ -12,8 +12,11 @@ A row: its label, one button with the worn piece (click: search pop-up,
 be used is grey with its reason. The same operators serve the hotspots on the
 model (`hotspots.py`).
 
-Prototype (WOR-1511): a choice changes the outfit block only. C3 / W2 replace
-`_apply` with a `character build --wear / --attach` call.
+Section 4 (WOR-1444): the choices of a slot are the catalogue's pieces of its
+types for the character's gender (`armour`); a pick or a clear asks
+StarBreaker for the new outfit (`armour_ops.request_outfit`). Section 5 (item
+ports) is still the WOR-1511 prototype on the outfit block's mock `choices`
+until W2.
 """
 
 from __future__ import annotations
@@ -21,7 +24,7 @@ from __future__ import annotations
 import bpy
 from bpy.props import EnumProperty, StringProperty
 
-from . import operators, outfit, picture, state
+from . import armour, armour_ops, operators, outfit, picture, state
 
 # Sidebar width, in UI units, from which the slot map uses three columns.
 THREE_COLUMN_UNITS = 22
@@ -32,11 +35,25 @@ def _outfit(context: bpy.types.Context) -> outfit.Outfit:
     return outfit.Outfit.parse(state.get(context.scene).outfit_json)
 
 
+def _slot(context: bpy.types.Context, port: str) -> dict | None:
+    return next((s for s in _outfit(context).data.get(outfit.SLOTS) or [] if s["port"] == port), None)
+
+
 def _choice_items(self, context: bpy.types.Context) -> list[tuple]:
     global _items_cache
     if context is None:
         return _items_cache
-    _items_cache = [
+    slot = _slot(context, self.port)
+    if slot is not None:
+        character = state.get(context.scene)
+        gender = str(armour_ops.block(character).get("gender") or "")
+        try:
+            pieces = armour_ops.catalogue(character).choices(slot.get("types") or [], gender)
+        except ValueError:
+            pieces = []
+        _items_cache = [(p.key, p.name, p.key, "NONE", index) for index, p in enumerate(pieces)]
+        return _items_cache
+    _items_cache = [  # an item port: the WOR-1511 prototype until W2
         (c.key, c.name, "Not exported yet: choosing it starts an export" if not c.exported else "",
          "IMPORT" if not c.exported else "NONE", index)
         for index, c in enumerate(_outfit(context).choices(self.port))
@@ -44,9 +61,13 @@ def _choice_items(self, context: bpy.types.Context) -> list[tuple]:
     return _items_cache
 
 
-def _apply(context: bpy.types.Context, port: str, key: str | None) -> None:
+def _apply(context: bpy.types.Context, port: str, key: str | None) -> str:
+    """Put `key` on `port` (`None`: take it off); return "" or a plain fault."""
     character = state.get(context.scene)
+    if _slot(context, port) is not None:
+        return armour_ops.request_outfit(context, armour.wear_after(armour_ops.block(character), port, key))
     character.outfit_json = outfit.Outfit.parse(character.outfit_json).with_current(port, key).dumps()
+    return ""
 
 
 def _tip(context: bpy.types.Context, port: str, action: str) -> str:
@@ -86,7 +107,10 @@ class STARBREAKER_OT_character_pick(bpy.types.Operator):
         return {"RUNNING_MODAL"}
 
     def execute(self, context: bpy.types.Context) -> set[str]:
-        _apply(context, self.port, self.choice)
+        message = _apply(context, self.port, self.choice)
+        if message:
+            self.report({"ERROR"}, message)
+            return {"CANCELLED"}
         return {"FINISHED"}
 
 
@@ -108,7 +132,10 @@ class STARBREAKER_OT_character_clear(bpy.types.Operator):
         return not operators.job_running()
 
     def execute(self, context: bpy.types.Context) -> set[str]:
-        _apply(context, self.port, None)
+        message = _apply(context, self.port, None)
+        if message:
+            self.report({"ERROR"}, message)
+            return {"CANCELLED"}
         return {"FINISHED"}
 
 
@@ -181,6 +208,9 @@ def draw_slots(layout: bpy.types.UILayout, context: bpy.types.Context, character
     if not rows:
         layout.label(text="The outfit has no slots.", icon="INFO")
         return
+    sets = layout.column(align=True)
+    sets.label(text="Set")
+    sets.operator(armour_ops.STARBREAKER_OT_character_set.bl_idname, text="Search a set ...", icon="VIEWZOOM")
     units = _region_units(context)
     if units >= THREE_COLUMN_UNITS:
         _draw_map(layout, context, rows, units)

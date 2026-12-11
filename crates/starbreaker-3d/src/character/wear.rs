@@ -12,7 +12,8 @@
 //! clothing layers apply to picked items too.
 //!
 //! - [`place_items`]: the placement (pure) onto what is already worn
-//!   ([`Seed`]); [`wearable`]: an item's type and ports from DataCore;
+//!   ([`Seed`]), with every wear port of the dressed tree ([`WearSlot`], the
+//!   builder's slot rows); [`wearable`]: an item's type and ports from DataCore;
 //!   [`dress_entries`]: picked item names on a CHF character (its own items —
 //!   body, head — and a loadout's are the worn items); a pick the wearer's
 //!   gender has no mesh for is reported, not worn.
@@ -86,12 +87,27 @@ impl PortDef {
 }
 
 /// Where the items went: one root entry (the body's port, item kept) with
-/// the worn items nested under it, and `"<item>: <reason>"` for each item
-/// that could not be worn.
+/// the worn items nested under it, `"<item>: <reason>"` for each item
+/// that could not be worn, and every wear port of the dressed tree.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Placement {
     pub entries: Vec<LoadoutEntry>,
     pub unplaced: Vec<String>,
+    /// Each wear port of the body and of each worn item, filled or empty, in
+    /// tree order (the body's first): the rows of the builder's slot menus.
+    pub slots: Vec<WearSlot>,
+}
+
+/// One wear port of a dressed character.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+pub struct WearSlot {
+    /// The ports from the body down to this one (`["body_itemport",
+    /// "Armor_Undersuit", "Armor_Arms"]`), as an outfit piece's `port_path`.
+    pub port_path: Vec<String>,
+    /// Class of the item that owns the port; empty: an item the CHF keeps (the body).
+    pub owner: String,
+    /// The item types the port accepts (`AttachDef.Type`).
+    pub types: Vec<String>,
 }
 
 /// What a character already wears, as a tree of items with their ports:
@@ -153,6 +169,11 @@ pub fn place_items(worn: &Seed, items: &[Wearable]) -> Placement {
         let owner = nodes.len() - 1;
         slots.extend(w.ports.iter().map(|port| Slot { owner, port, taken: false }));
     }
+    fn path(nodes: &[Node], id: usize) -> Vec<String> {
+        let mut path = nodes[id].parent.map(|p| path(nodes, p)).unwrap_or_default();
+        path.push(nodes[id].port.clone());
+        path
+    }
     fn build(nodes: &[Node], id: usize) -> LoadoutEntry {
         LoadoutEntry {
             port: nodes[id].port.clone(),
@@ -163,6 +184,14 @@ pub fn place_items(worn: &Seed, items: &[Wearable]) -> Placement {
     Placement {
         entries: vec![build(&nodes, 0)],
         unplaced: pending.iter().map(|w| format!("{}: no free port accepts {}", w.item, w.item_type)).collect(),
+        slots: slots
+            .iter()
+            .map(|s| WearSlot {
+                port_path: [path(&nodes, s.owner), vec![s.port.name.clone()]].concat(),
+                owner: nodes[s.owner].item.clone(),
+                types: s.port.types.iter().map(|t| t.name.clone()).collect(),
+            })
+            .collect(),
     }
 }
 
@@ -417,6 +446,28 @@ mod tests {
         let suit = &root.children[0];
         assert_eq!((suit.port.as_str(), suit.item.as_str()), ("Armor_Undersuit", "suit"));
         assert_eq!((suit.children[0].port.as_str(), suit.children[0].item.as_str()), ("Armor_Arms", "arms"));
+    }
+
+    /// Every wear port of the dressed tree is a slot, also an empty one, with
+    /// its path from the body, the item that owns it and the types it takes:
+    /// the body's ports, then those of each worn item.
+    #[test]
+    fn slots_list_every_wear_port_of_the_dressed_tree() {
+        let p = place_items(&body("body_itemport", body_ports()), &[suit(), item("arms", "Char_Armor_Arms", vec![])]);
+        let slots: Vec<(Vec<&str>, &str, &str)> = p
+            .slots
+            .iter()
+            .map(|s| (s.port_path.iter().map(String::as_str).collect(), s.owner.as_str(), s.types[0].as_str()))
+            .collect();
+        assert_eq!(
+            slots,
+            [
+                (vec!["body_itemport", "Armor_Undersuit"], "", "Char_Armor_Undersuit"),
+                (vec!["body_itemport", "Clothing_Torso_0"], "", "Char_Clothing_Torso_0"),
+                (vec!["body_itemport", "Armor_Undersuit", "Armor_Arms"], "suit", "Char_Armor_Arms"),
+                (vec!["body_itemport", "Armor_Undersuit", "Armor_Helmet"], "suit", "Char_Armor_Helmet"),
+            ]
+        );
     }
 
     /// One item per port: the second helmet is reported, not worn.
