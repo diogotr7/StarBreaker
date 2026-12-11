@@ -460,14 +460,18 @@ fn the_shipped_tables_parse() {
 
 /// The non-massive instance word `glowB_dissolveBiasScale…` is one struct of
 /// the shader include `FXConstantDefs` for every family: `HairPBR` with
-/// `%HAIR_STRANDS` reads it too (WOR-1117), with the rule of `HardSurface`.
+/// `%HAIR_STRANDS` reads it too (WOR-1117), and the `HumanSkin_V2` pixel
+/// shaders with `%_RT_DISSOLVE` (5.0 PTU, WOR-1461) read its dissolve scale
+/// through `frag_get_vert_inputs` (shader include `vertexLib`); both with the
+/// rule of `HardSurface`.
 #[test]
-fn hair_pbr_has_the_instance_glow_dissolve_word() {
+fn hair_and_skin_have_the_instance_glow_dissolve_word() {
     let all = tables().unwrap();
     let leaf = "cbInstanceBuffer.InstanceBuffer[*].nonMassInstData.glowB_dissolveBiasScale_skinningExtraWeights_projEffects_unused";
     let rule = |family: &str| all.iter().find(|t| t.family == family).unwrap().instance_words.get(leaf).cloned();
     assert!(rule("HardSurface").is_some());
     assert_eq!(rule("HairPBR"), rule("HardSurface"));
+    assert_eq!(rule("HumanSkin_V2"), rule("HardSurface"));
 }
 
 /// The instance glow (`instData.glow`, three half floats in two instance

@@ -71,11 +71,11 @@ impl Grammar {
 }
 
 /// Cache version words with a shipped grammar, oldest first: 0x00B222BE
-/// (4.10) and 0x00C84D0C (5.0). The bins of one build all carry one word.
-pub const SUPPORTED_CACHE_VERSIONS: [u32; 2] = [0x00B2_22BE, 0x00C8_4D0C];
+/// (4.10) and 0x00CC58EA (5.0). The bins of one build all carry one word.
+pub const SUPPORTED_CACHE_VERSIONS: [u32; 2] = [0x00B2_22BE, 0x00CC_58EA];
 
 const SHIPPED_TEXT: [&str; 2] =
-    [include_str!("../grammar/cache-00b222be.txt"), include_str!("../grammar/cache-00c84d0c.txt")];
+    [include_str!("../grammar/cache-00b222be.txt"), include_str!("../grammar/cache-00cc58ea.txt")];
 
 /// The grammar for a shader bin's cache version, or an error naming the
 /// version and those this build supports.

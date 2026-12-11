@@ -1823,6 +1823,22 @@ has no other writer. `source.translator_version` is `tidy-23` (WOR-1239: a texel
     as that integer word (`Binding::packed_word`, beside `packed_float`).
     Result: 15 more graphs (`MeshDecal` 11, `HardSurface` 4); no material
     lost its graph. One `MeshDecal` then stops at an empty `StencilMap`.
+  - The non-massive word `glowB_dissolveBiasScale_skinningExtraWeights_projEffects_unused`
+    (WOR-1461). Its bits, as `FXConstantDefs` unpacks them: 16 to 31 the
+    blue glow (`unpackGlow`, a half float), 15 the dissolve scale
+    (`unpackDissolveBiasScale`: set +1, clear -1), 8 to 14 the dissolve bias
+    (`/ 127`), 7 the extra skin weights (`unpackSkinningExtraWeights`), 6
+    the projected effects (`unpackProjEffects`). Bits 7 and 6 are read only
+    by vertex code (`ModificatorVT`: the second set of bone weights, the
+    decal UVs of the projected effects), never by a translated pixel shader.
+    The rule is word 32768: scale +1 and bias 0, so `Dissolve`
+    (`common`: `clip(scale * (dither - bias))`) clips nothing, the state of
+    an object that does not fade in or out. The blue glow is the live
+    input `Instance Glow` (component 2, WOR-1381). The 5.0 PTU cache gives the
+    `HumanSkin_V2` G-buffer pixel shader with `%_RT_DISSOLVE`, which calls
+    `Dissolve` in `frag_get_vert_inputs` (`vertexLib`); the table now has
+    the rule of `HardSurface` and `HairPBR`. PTU 5.0.204: the 58 refused
+    body materials have a graph.
   - Left: screen glow (346, the owner's decision, [WOR-924](/WOR/issues/WOR-924)
     item 3); `ScopePBR` (105, no table); `GlassPBR` `SCREENSPACE_LIGHTING`
     (40, see "`GlassPBR` materials with no graph"); `UIMesh`: empty

@@ -141,20 +141,22 @@ fn shipped_grammars_are_complete_and_keyed() {
 }
 
 #[test]
-fn the_5_0_grammar_is_the_4_10_grammar_with_two_inserted_keywords() {
-    // 5.0 registers two new shader flags; every keyword after each moves up
-    // by one id (grammar/README.md, "Provenance").
+fn the_5_0_grammar_is_the_4_10_grammar_with_three_inserted_keywords() {
+    // 5.0 registers two new shader flags and one new technique; every keyword
+    // after each moves up by one id (grammar/README.md, "Provenance").
     let old = grammar::for_cache_version(SUPPORTED_CACHE_VERSIONS[0]).expect("4.10");
     let new = grammar::for_cache_version(SUPPORTED_CACHE_VERSIONS[1]).expect("5.0");
     let slim = id_of(new, "SupportsSlimInstancing");
     let high_spec = id_of(new, "ForcePixelMotionVectorsHighSpec");
+    let ssr_mask = id_of(new, "TechniqueSSRMask");
     assert_eq!(slim, id_of(old, "SupportsAttrInstancing") + 1);
     assert_eq!(high_spec, id_of(old, "ForcePixelMotionVectors") + 2);
+    assert_eq!(ssr_mask, id_of(old, "TechniqueVisibilityBuffer") + 3);
     for id in old.ids() {
-        let moved = id + u32::from(id >= slim) + u32::from(id + 1 >= high_spec);
+        let moved = id + u32::from(id >= slim) + u32::from(id + 1 >= high_spec) + u32::from(id + 2 >= ssr_mask);
         assert_eq!(new.get(moved), old.get(id), "4.10 id {id}");
     }
-    assert_eq!(new.len(), old.len() + 2);
+    assert_eq!(new.len(), old.len() + 3);
 }
 
 #[test]

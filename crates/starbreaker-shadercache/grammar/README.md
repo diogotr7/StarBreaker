@@ -28,23 +28,29 @@ table the client's shader parser registers at start-up (`CParserBin::Init`), id 
 `#include`. Id 416 is absent on purpose: it is the engine's technique-range end
 marker, which is never registered.
 
-`cache-00c84d0c.txt`: Star Citizen 5.0 PTU client (`sc-alpha-5.0.0`, P4 change
-13392454). It is the 0x00B222BE table with two shader flags inserted:
-`SupportsSlimInstancing` (id 346, after `SupportsAttrInstancing`) and
-`ForcePixelMotionVectorsHighSpec` (id 372, after `ForcePixelMotionVectors`). Every
-later id moves up by one per insertion, so the end marker is id 418. Two
-independent checks give the same table:
+`cache-00cc58ea.txt`: Star Citizen 5.0 PTU client (`sc-alpha-5.0.0`, version
+5.0.204, P4 change 13405004). It is the 0x00B222BE table with three keywords
+inserted: the shader flags `SupportsSlimInstancing` (id 346, after
+`SupportsAttrInstancing`) and `ForcePixelMotionVectorsHighSpec` (id 372, after
+`ForcePixelMotionVectors`), and the technique `TechniqueSSRMask` (id 418, after
+`TechniqueVisibilityBuffer`). Every later id moves up by one per insertion, so the
+end marker is id 419. Two independent checks give the same table:
 
 - `cargo run -p starbreaker-shadercache --example grammar_align -- <4.10 Data.p4k> <5.0 Data.p4k>`.
-  The 225 bins whose source CRC is the same in both builds map 277 keyword ids
-  with no conflict, and only at the two insertion points does the offset grow.
+  The 223 bins whose source CRC is the same in both builds map 273 keyword ids
+  with no conflict, and only at the three insertion points does the offset grow.
   In the changed bins, each keyword near a cut has the same neighbours as in the
   4.10 source (`ShadowsDefaultDisabled` in GlassPBR, `InterferenceEnablesGlow;
-  UsesDamageMap;` in Organic, `MassiveInstancing_HeightSamples` in Vegetation).
+  UsesDamageMap;` in Organic, `MassiveInstancing_HeightSamples` in Vegetation);
+  the new id 418 is used once, as `TechniqueSSRMask = SSRMaskPass` in ScopePBR.
 - The 5.0 client's string pool lists the parser keywords in table order, and has
-  the two new names exactly between those neighbours. The 4.10 client has neither.
+  the three new names exactly between those neighbours. The 4.10 client has none.
 
 With this table every one of the 401 shader bins of that build decodes.
+
+An earlier 5.0 PTU build (P4 change 13392454, cache version 0x00C84D0C) had the
+first two insertions only. It was shipped for one day and replaced when that PTU
+build was patched; no build in use has it.
 
 ## Adding a new game build
 
