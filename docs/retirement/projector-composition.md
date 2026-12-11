@@ -115,6 +115,24 @@ refused (weight 0) while the rest composes. The scene
 setting `starbreaker_projected_decals` (N-panel "Projected Decals") switches
 the composition off.
 
+## Compose limit (Blender host limit, WOR-1623)
+
+Each projector chained into one material holds values on the Cycles SVM stack
+(255 slots) while the other targets of the chain compile: the albedo, normal and
+gloss chains share each projector's opacity, and the opacity reads the normal the
+previous projector wrote. Past the stack, Cycles refuses the shader ("out of SVM
+stack space") and the material renders black. A material shared by a whole hangar
+collects every projector whose box reaches any of its objects (172 on the New
+Babbage hangar walls; 33 on the busiest single wall object).
+
+So a material composes at most `PROJECTOR_COMPOSE_LIMIT` projectors
+(`runtime/constants.py`, 16: the hangar walls compile with 22 and overflow with 30
+on Blender 5.3.1), the first in scene.json order. Each projector past it gets the
+receiver note `projector_receiver_compose_limit` with the material on its Empty,
+does not list the material among its receivers, and the package report counts it
+under `receiver_notes`. This is a host limit, not a rule of the game, which blends
+every decal into the G-buffer per pixel.
+
 ## Limits that stay refused
 
 - Vis-area / clip-volume membership of receivers: runtime data, not exported.

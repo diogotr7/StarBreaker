@@ -16,7 +16,10 @@ refresh (``package_ops``). For each ``interiors[].projectors[]`` record it:
    ``SB To Principled <type>``, in scene.json order. Each inserted node is tagged
    with its projector; a material whose chain is already the wanted one is left
    alone, so a second run adds nothing. A hand-port receiver is not changed (noted
-   on the Empty). Off: the composition is removed from the package's materials.
+   on the Empty). A material composes at most ``PROJECTOR_COMPOSE_LIMIT`` projectors (a
+   longer chain overflows the Cycles shader stack and renders black, WOR-1623); the others
+   get the receiver note ``projector_receiver_compose_limit``. Off: the composition is
+   removed from the package's materials.
 
 The composition is only in the receiver material: no plane, no offset. It rests on the
 owner's compatibility rule (WOR-1078 Option A): each composed decal names its assumptions
@@ -45,6 +48,7 @@ from ..constants import (
     PROP_PROJECTOR_REPORT,
     PROP_PROJECTOR_SOURCE,
     PROP_PROJECTOR_SOURCE_REFUSALS,
+    PROJECTOR_COMPOSE_LIMIT,
     SCENE_AXIS_CONVERSION,
     SCENE_PROJECTED_DECALS_DEFAULT,
     SCENE_PROJECTED_DECALS_PROP,
@@ -57,6 +61,8 @@ from .utils import _scene_matrix_to_blender
 PROP_NODE_PROJECTOR = "starbreaker_projector"
 PROP_NODE_ROLE = "starbreaker_projector_role"
 ROLE_COMPOSE = "compose"
+#: Receiver note of a projector past ``PROJECTOR_COMPOSE_LIMIT`` in one material.
+NOTE_COMPOSE_LIMIT = "projector_receiver_compose_limit"
 #: ``SB To Principled`` types the game lights in a forward pass: no G-buffer, no decal.
 FORWARD_LIGHTING = {to_principled_name("glass"), to_principled_name("unlit")}
 _BLENDER_SUFFIX = re.compile(r"\.\d{3,}$")
@@ -202,6 +208,8 @@ class ProjectedDecalsMixin:
                 for obj in meshes:
                     if pdu.obb_intersects_aabb(projector.world, *boxes[id(obj)]):
                         self._collect_receiver(projector, obj, wanted)
+            for material, chain in wanted.items():
+                _limit_chain(material, chain)
         materials = {m for m in wanted}
         for obj in objects:
             for slot in getattr(obj, "material_slots", ()):
@@ -326,6 +334,19 @@ class ProjectedDecalsMixin:
             else:
                 compose.inputs[name].default_value = socket.default_value
             links.new(compose.outputs[name], socket)
+
+
+def _limit_chain(material: Any, chain: list[_Projector]) -> None:
+    """Keep the first ``PROJECTOR_COMPOSE_LIMIT`` projectors of a material (scene.json order):
+    a longer chain overflows the Cycles shader stack and the material renders black (WOR-1623).
+    The others note the material and stop listing it as received."""
+    for projector in chain[PROJECTOR_COMPOSE_LIMIT:]:
+        projector.notes.append({"reason": NOTE_COMPOSE_LIMIT, "material": material.name})
+        for name in [name for name, mats in projector.receivers.items() if material.name in mats]:
+            projector.receivers[name] = [m for m in projector.receivers[name] if m != material.name]
+            if not projector.receivers[name]:
+                del projector.receivers[name]
+    del chain[PROJECTOR_COMPOSE_LIMIT:]
 
 
 def _to_principled_node(node: Any) -> bool:

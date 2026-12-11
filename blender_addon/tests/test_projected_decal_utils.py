@@ -233,7 +233,9 @@ class CompatibilityRuleTests(unittest.TestCase):
         rows = [
             {"composed": True, "refusals": [], "channel_refusals": [pdu.GLOSS_SLOT_EMPTY],
              "assumptions": [pdu.INSTANCE_OPACITY_ASSUMED, pdu.DRAW_ORDER_ASSUMED]},
-            {"composed": True, "refusals": [], "channel_refusals": [], "assumptions": [pdu.INSTANCE_OPACITY_ASSUMED]},
+            {"composed": True, "refusals": [], "channel_refusals": [], "assumptions": [pdu.INSTANCE_OPACITY_ASSUMED],
+             "notes": [{"reason": "projector_receiver_compose_limit", "material": "a"},
+                       {"reason": "projector_receiver_compose_limit", "material": "b"}]},
             {"composed": False, "refusals": ["projector_box_unproved"], "channel_refusals": [], "assumptions": []},
             {"composed": False, "refusals": ["projector_box_unproved"], "channel_refusals": [], "assumptions": []},
         ]
@@ -248,6 +250,8 @@ class CompatibilityRuleTests(unittest.TestCase):
             # A composed decal with a target at weight 0 (WOR-1100 review).
             "channel_refused": 1,
             "channel_refusals": {pdu.GLOSS_SLOT_EMPTY: 1},
+            # Projectors with receivers left alone, once per reason (WOR-1623).
+            "receiver_notes": {"projector_receiver_compose_limit": 1},
         })
 
     def test_report_with_the_setting_off_composes_nothing(self) -> None:

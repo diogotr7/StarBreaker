@@ -212,7 +212,11 @@ def projector_report(rows: Sequence[dict[str, Any]], enabled: bool) -> dict[str,
     assumed: dict[str, int] = {}
     refusals: dict[str, int] = {}
     channel_refusals: dict[str, int] = {}
+    receiver_notes: dict[str, int] = {}
     for row in rows:
+        # Receivers left alone; a projector counts once per reason.
+        for reason in sorted({note["reason"] for note in row.get("notes", ())}):
+            receiver_notes[reason] = receiver_notes.get(reason, 0) + 1
         for tag in row["assumptions"] if row["composed"] else ():
             assumed[tag] = assumed.get(tag, 0) + 1
         for reason in row["refusals"]:
@@ -230,6 +234,7 @@ def projector_report(rows: Sequence[dict[str, Any]], enabled: bool) -> dict[str,
         "refusals": refusals,
         "channel_refused": sum(1 for row in rows if row["composed"] and row["channel_refusals"]),
         "channel_refusals": channel_refusals,
+        "receiver_notes": receiver_notes,
     }
 
 

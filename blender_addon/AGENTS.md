@@ -48,6 +48,10 @@ prefer a one-liner or a compact code block over prose.
   the value just set is not returned. Keep the matrix you set; do not read it back.
 - `tests/test_projected_decal_blender.py` (`projected_decal_blender_probe.py`) runs headless Blender when
   `BLENDER_BIN` names it; aim a 1-pixel probe at a face centre of a flat-shaded mesh, or it straddles faces.
+- Cycles refuses a shader past its SVM stack (255 slots): the log says `out of SVM stack space,
+  shader "<name>" too big` and the material renders black. Values shared by several chains into
+  one closure stay on the stack, so a chain of N projectors costs O(N) (WOR-1623,
+  `PROJECTOR_COMPOSE_LIMIT`). Grep a render log for it before you trust a black surface.
 - If Cycles drops images or the linker fails with a very large file-descriptor limit,
   lower `ulimit -n` in the probe shell (WOR-683); check image-load errors before trusting a render.
 - Hair and skin packed-alpha images need a separate datablock from shared decal images;

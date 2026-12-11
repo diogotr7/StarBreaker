@@ -20,6 +20,7 @@ import unittest
 from pathlib import Path
 
 PROBE = Path(__file__).resolve().parent / "projected_decal_blender_probe.py"
+LIMIT_PROBE = Path(__file__).resolve().parent / "projected_decal_limit_blender_probe.py"
 BLENDER = os.environ.get("BLENDER_BIN") or shutil.which("blender")
 
 
@@ -43,6 +44,21 @@ class ProjectedDecalBlenderTests(unittest.TestCase):
             if any(abs(got - want) > row["tolerance"] for got, want in zip(row["got"], row["want"]))
         ]
         self.assertEqual(wrong, [], f"Blender {report['blender']}")
+
+    def test_many_projectors_stay_within_the_shader_stack(self) -> None:
+        """WOR-1623: a long chain on one material overflows the Cycles SVM stack and renders black."""
+        with tempfile.TemporaryDirectory() as directory:
+            result = Path(directory) / "result.json"
+            run = subprocess.run(
+                [BLENDER, "-b", "--factory-startup", "--python-exit-code", "1", "--python", str(LIMIT_PROBE), "--", str(result)],
+                capture_output=True, text=True, timeout=900,
+            )
+            output = run.stdout + run.stderr
+            self.assertTrue(result.is_file(), output[-3000:])
+            report = json.loads(result.read_text(encoding="utf-8"))
+        self.assertNotIn("out of SVM stack space", output)
+        failed = [f"{check['name']}: {check['detail']}" for check in report["checks"] if not check["ok"]]
+        self.assertEqual(failed, [], f"Blender {report['blender']}")
 
 
 if __name__ == "__main__":

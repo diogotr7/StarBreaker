@@ -168,6 +168,13 @@ SCENE_ADAPTED_LUMINANCE_DEFAULT = 0.18  # OpticsExposure ``middleGray`` (= auto_
 # The user can switch it off. The projector Empties are created either way.
 SCENE_PROJECTED_DECALS_PROP = "starbreaker_projected_decals"
 SCENE_PROJECTED_DECALS_DEFAULT = True
+# The most projectors composed into one material (WOR-1623). A Blender host limit, not game
+# data: each projector in a material's chain holds values on the Cycles SVM stack (255 slots)
+# while the other targets of the chain are compiled, and past the stack the material renders
+# black. Measured on Blender 5.3.1: the New Babbage hangar wall materials compile with 22
+# and overflow with 30; a small receiver overflows between 40 and 60. The projectors past
+# it, in scene.json order, get the receiver note ``projector_receiver_compose_limit``.
+PROJECTOR_COMPOSE_LIMIT = 16
 # On a package root: JSON counts of the last projector run (``projected_decal_utils.projector_report``).
 PROP_PROJECTOR_REPORT = "starbreaker_projector_report"
 # On an interior container anchor made by the add-on: its index in ``scene.json``.
