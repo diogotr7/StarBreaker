@@ -312,15 +312,39 @@ fn root_container_owner_transform(
     helper_transform.unwrap_or(glam::Mat4::IDENTITY) * mat4_from_array(&container_transform)
 }
 
+/// The objectContainer Offset as it applies under `helper_transform`.
+///
+/// A helper-bound container takes its orientation from the helper. Across
+/// every `SVehicleObjectContainerParams` row (WOR-1652 scan, 4,833 rows) a
+/// helper-bound offset rotation is identity or the helper's own rotation
+/// restated in the ship frame (handled by `helper_transform_duplicates_offset`).
+/// So any other offset rotation is dropped. It is never composed on top of
+/// the helper, because the socpak content is authored in that frame already.
+/// The offset position is kept. Without a helper the offset is the whole
+/// placement.
+fn container_offset_transform(
+    offset_position: [f32; 3],
+    offset_rotation: [f32; 3],
+    helper_transform: Option<glam::Mat4>,
+) -> glam::Mat4 {
+    let offset = mat4_from_array(&crate::socpak::build_container_transform(
+        offset_position,
+        offset_rotation,
+    ));
+    match helper_transform {
+        Some(helper) if !helper_transform_duplicates_offset(helper, offset) => mat4_from_array(
+            &crate::socpak::build_container_transform(offset_position, [0.0, 0.0, 0.0]),
+        ),
+        _ => offset,
+    }
+}
+
 fn compose_root_container_transform(
     offset_position: [f32; 3],
     offset_rotation: [f32; 3],
     helper_transform: Option<glam::Mat4>,
 ) -> [[f32; 4]; 4] {
-    let offset = mat4_from_array(&crate::socpak::build_container_transform(
-        offset_position,
-        offset_rotation,
-    ));
+    let offset = container_offset_transform(offset_position, offset_rotation, helper_transform);
     let base = match helper_transform {
         Some(helper_transform) if helper_transform_duplicates_offset(helper_transform, offset) => offset,
         Some(helper_transform) => helper_transform * offset,
@@ -334,10 +358,7 @@ fn compose_helper_relative_container_transform(
     offset_rotation: [f32; 3],
     helper_transform: Option<glam::Mat4>,
 ) -> [[f32; 4]; 4] {
-    let offset = mat4_from_array(&crate::socpak::build_container_transform(
-        offset_position,
-        offset_rotation,
-    ));
+    let offset = container_offset_transform(offset_position, offset_rotation, helper_transform);
     let local = match helper_transform {
         Some(helper_transform) if helper_transform_duplicates_offset(helper_transform, offset) => {
             glam::Mat4::IDENTITY
@@ -1773,6 +1794,29 @@ mod tests {
         for (actual, expected) in actual.iter().zip(expected.iter()) {
             assert!((actual - expected).abs() < 1e-5);
         }
+    }
+
+    /// A helper-bound container takes its orientation from the helper; an
+    /// offset rotation that matches neither the helper nor identity (an
+    /// `Ang3(180,180,0)` on an unrotated helper) must not flip the content.
+    #[test]
+    fn helper_bound_container_ignores_offset_rotation_that_disagrees_with_helper() {
+        let helper = glam::Mat4::from_translation(glam::Vec3::new(0.0, 0.0, 2.0));
+        let relative = mat4_from_array(&compose_helper_relative_container_transform(
+            [0.0, 0.0, 0.0],
+            [180.0, 180.0, 0.0],
+            Some(helper),
+        ));
+        let (_, rotation, translation) = relative.to_scale_rotation_translation();
+        assert!(rotation.angle_between(glam::Quat::IDENTITY) < 1e-4, "{rotation:?}");
+        assert!(translation.abs_diff_eq(glam::Vec3::ZERO, 1e-5));
+
+        let root = mat4_from_array(&compose_root_container_transform(
+            [0.0, 0.0, 0.0],
+            [180.0, 180.0, 0.0],
+            Some(helper),
+        ));
+        assert!(root.abs_diff_eq(helper, 1e-5), "{root:?}");
     }
 
     #[test]
