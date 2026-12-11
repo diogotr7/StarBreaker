@@ -84,7 +84,7 @@ proved to carry draw order, instance opacity or receiver filters.
   `n / max(|n|)` (best-fit scale only when smoothness >= 0.95, a runtime lookup
   texture), so a blended normal is `normalize(lerp(Nr / max|Nr|, Nd / max|Nd|, a))`.
 
-## The compatibility rule (owner decision, WOR-1078 Option A)
+## The compatibility rule (owner decision, WOR-1078)
 
 Two inputs of the pass are not in the exported data:
 
@@ -115,23 +115,62 @@ refused (weight 0) while the rest composes. The scene
 setting `starbreaker_projected_decals` (N-panel "Projected Decals") switches
 the composition off.
 
-## Compose limit (Blender host limit, WOR-1623)
+## Decal geometry (Blender host, WOR-1630)
 
-Each projector chained into one material holds values on the Cycles SVM stack
-(255 slots) while the other targets of the chain compile: the albedo, normal and
-gloss chains share each projector's opacity, and the opacity reads the normal the
-previous projector wrote. Past the stack, Cycles refuses the shader ("out of SVM
-stack space") and the material renders black. A material shared by a whole hangar
-collects every projector whose box reaches any of its objects (172 on the New
-Babbage hangar walls; 33 on the busiest single wall object).
+WOR-1100 composed every projector into the receiver material itself (no plane, no
+offset). A material shared by a whole hangar collects every projector whose box
+reaches any of its objects (172 on the New Babbage hangar walls), and each
+projector in one material's chain holds values on the Cycles SVM stack (255
+slots): past it Cycles refuses the shader ("out of SVM stack space") and the
+material renders black. WOR-1623 capped the chain at 16, so the other decals did
+not show. The owner chose decal geometry instead (option B on WOR-1627).
 
-So a material composes at most `PROJECTOR_COMPOSE_LIMIT` projectors
-(`runtime/constants.py`, 16: the hangar walls compile with 22 and overflow with 30
-on Blender 5.3.1), the first in scene.json order. Each projector past it gets the
-receiver note `projector_receiver_compose_limit` with the material on its Empty,
-does not list the material among its receivers, and the package report counts it
-under `receiver_notes`. This is a host limit, not a rule of the game, which blends
-every decal into the G-buffer per pixel.
+Each projector now draws on decal meshes (`importer/projected_decal_meshes.py`,
+`runtime/projected_decal_geometry.py`):
+
+- For each receiver object, the faces of its translated, G-buffer-lit materials
+  that reach the box are cut to the box. The cut keeps UVs, colour and other
+  attributes (interpolated) and the receiver's corner normals (custom normals),
+  taken from the evaluated receiver. The mesh object is parented to the receiver
+  and carries its instance glow (`starbreaker_instance_glow` and its RGB), the
+  one material input read from the object, so a light state switches both.
+- Its material is a copy of the receiver material with `SB Projected Decal` in
+  front of `SB To Principled`. The receiver material is not changed.
+- Overlapping decals: the game blends them into the G-buffer in submission order
+  (scene.json order under the compatibility rule). A projector's mesh draws above
+  the meshes of every earlier projector whose box overlaps its box, and its
+  material composes those earlier projectors under its own. So the top mesh at a
+  point holds every decal that covers that point, in order: the same value as the
+  game's G-buffer, not an alpha blend of separate surfaces.
+- Draw order without depth fight: each mesh is lifted `depth x
+  PROJECTOR_DECAL_LIFT` (1 mm) along its face normals, where `depth` is one more
+  than the deepest earlier overlapping layer. A coplanar copy of the receiver
+  fights it (EEVEE depth, Cycles hit). A ray-visibility trick cannot hide the
+  receiver only inside the box, so the lift is the general choice. The decal
+  mesh casts no shadow (`visible_shadow` off): the receiver under it casts it.
+- The lift grows with depth, and depth has no fixed bound: it is the longest run
+  of boxes that each overlap the one before (the compose limit cuts a chain, not
+  a depth). The New Babbage hangar reaches depth 8 (8 mm; 190 of its 469
+  composed projectors are at depth 1). The step shows only at the edge of a box,
+  at grazing view, and then as a few millimetres; a smaller step risks the depth
+  fight the lift is there to stop (EEVEE depth precision at hangar distances).
+- A hidden receiver (`hide_render` or `hide_viewport` at build time, as a
+  `damage_` / `debris_` / `helper_` node or an `invisible` port) gets no decal
+  mesh: Blender does not hide a child with its parent. A visibility change made
+  after the build is not followed (a host limit); rebuild with a refresh.
+- The cut is Sutherland-Hodgman, exact on a convex face. On a concave ngon it can
+  add zero-area bridge edges inside the face (nothing visible; exported meshes
+  are triangles).
+- A decal material composes at most `PROJECTOR_COMPOSE_LIMIT` (16) projectors:
+  the projector and the latest earlier ones overlapping it. Only a stack of more
+  than 16 boxes over one spot reaches it (the New Babbage hangar needs 13); the
+  projector then gets the note `projector_overlap_compose_limit` and the package
+  report counts it under `receiver_notes`. There is no limit on the number of
+  projectors on one receiver or one material.
+
+The package report's `decal_meshes` counts the mesh objects. Each run (import,
+material refresh) removes the decal meshes and materials of the last run and
+builds them again; with the setting off, none is built.
 
 ## Limits that stay refused
 

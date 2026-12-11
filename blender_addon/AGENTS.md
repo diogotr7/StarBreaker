@@ -50,8 +50,8 @@ prefer a one-liner or a compact code block over prose.
   `BLENDER_BIN` names it; aim a 1-pixel probe at a face centre of a flat-shaded mesh, or it straddles faces.
 - Cycles refuses a shader past its SVM stack (255 slots): the log says `out of SVM stack space,
   shader "<name>" too big` and the material renders black. Values shared by several chains into
-  one closure stay on the stack, so a chain of N projectors costs O(N) (WOR-1623,
-  `PROJECTOR_COMPOSE_LIMIT`). Grep a render log for it before you trust a black surface.
+  one closure stay on the stack, so a chain of N projectors costs O(N) (WOR-1623; why
+  projected decals draw on decal meshes, WOR-1630). Grep a render log for it before you trust a black surface.
 - If Cycles drops images or the linker fails with a very large file-descriptor limit,
   lower `ulimit -n` in the probe shell (WOR-683); check image-load errors before trusting a render.
 - Hair and skin packed-alpha images need a separate datablock from shared decal images;
@@ -70,7 +70,9 @@ prefer a one-liner or a compact code block over prose.
   property set updates the whole tree (cost grows with its node count). `verify_limits=False` does not
   help, and a link to the empty socket of a Group Input does not make an interface socket from Python.
   `graph_emit` copies a group with the same interface instead of making its sockets again. A node group
-  with 0 users is not saved.
+  with 0 users is not saved. A node or link change also costs time in proportion to the node trees in
+  the file (0.07 ms at 2,000 materials, 1.2 ms at 7,000; `ID.copy` stays ~0.7 ms): when a run makes
+  thousands of materials, do the node edits first and copy last (`projected_decals._retarget`, WOR-1630).
 - Never key a cache by `id(record)` unless the cache keeps the record: a freed record gives its
   id to a new one (a translated material was built from another material's graph).
 - `Mesh.materials.clear()` also deletes the face attribute `material_index` (all faces fall to
@@ -225,9 +227,11 @@ A glow copy of a material follows the build of that material.
 `ProjectedDecalsMixin` (`importer/projected_decals.py`) runs after an import and each
 material refresh: an Empty (CUBE = the box) per `interiors[].projectors[]` record under
 its container anchor, and, with the scene setting `starbreaker_projected_decals` (default
-on: the owner's compatibility rule, WOR-1078 Option A), `SB Projected Decal`
-(`importer/projected_decal_nodes.py`) between the links into `SB To Principled` of each
-receiver material. Composed decals carry named assumptions; their count is the package root's
+on: the owner's compatibility rule, WOR-1078), decal meshes (WOR-1630): the receiver faces
+cut to the box (`importer/projected_decal_meshes.py`, bpy-free cut and draw layers in
+`runtime/projected_decal_geometry.py`), parented to the receiver and lifted by draw layer, with a
+copy of the receiver material that has `SB Projected Decal` (`importer/projected_decal_nodes.py`)
+in front of `SB To Principled`. Receiver materials are not changed. Composed decals carry named assumptions; their count is the package root's
 `starbreaker_projector_report`, apart from the translation report. Math, refusals and the
 reference composition: bpy-free `runtime/projected_decal_utils.py` / `_blend.py`
 (rules: `../docs/retirement/projector-composition.md`).

@@ -234,8 +234,8 @@ class CompatibilityRuleTests(unittest.TestCase):
             {"composed": True, "refusals": [], "channel_refusals": [pdu.GLOSS_SLOT_EMPTY],
              "assumptions": [pdu.INSTANCE_OPACITY_ASSUMED, pdu.DRAW_ORDER_ASSUMED]},
             {"composed": True, "refusals": [], "channel_refusals": [], "assumptions": [pdu.INSTANCE_OPACITY_ASSUMED],
-             "notes": [{"reason": "projector_receiver_compose_limit", "material": "a"},
-                       {"reason": "projector_receiver_compose_limit", "material": "b"}]},
+             "meshes": 3, "notes": [{"reason": "projector_receiver_hand_port", "material": "a"},
+                                    {"reason": "projector_receiver_hand_port", "material": "b"}]},
             {"composed": False, "refusals": ["projector_box_unproved"], "channel_refusals": [], "assumptions": []},
             {"composed": False, "refusals": ["projector_box_unproved"], "channel_refusals": [], "assumptions": []},
         ]
@@ -244,6 +244,7 @@ class CompatibilityRuleTests(unittest.TestCase):
             "projectors": 4,
             "proved": 0,
             "compatibility_rule": 2,
+            "decal_meshes": 3,
             "assumed": {pdu.INSTANCE_OPACITY_ASSUMED: 2, pdu.DRAW_ORDER_ASSUMED: 1},
             "refused": 2,
             "refusals": {"projector_box_unproved": 2},
@@ -251,7 +252,7 @@ class CompatibilityRuleTests(unittest.TestCase):
             "channel_refused": 1,
             "channel_refusals": {pdu.GLOSS_SLOT_EMPTY: 1},
             # Projectors with receivers left alone, once per reason (WOR-1623).
-            "receiver_notes": {"projector_receiver_compose_limit": 1},
+            "receiver_notes": {"projector_receiver_hand_port": 1},
         })
 
     def test_report_with_the_setting_off_composes_nothing(self) -> None:

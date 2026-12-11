@@ -86,8 +86,10 @@ All 64 exact non-planet family dispositions remain. Keep every builder,
 shared translated RTT/glow and decal helpers, dispatch, identity, palettes
 and NoDraw. Old Hair lacks a multi-lobe, lighting and ordered-pass route;
 Source1Alpha remains inactive. Projected Decal composes by default under the
-owner's named compatibility rule (WOR-1078 Option A, built in WOR-1100):
-instance opacity 1 and source order for overlapping boxes. These decals are
+owner's named compatibility rule (WOR-1078, built in WOR-1100):
+instance opacity 1 and source order for overlapping boxes. Each decal draws on
+its own decal mesh, the receiver faces inside its box (WOR-1630, the owner's
+option B on WOR-1627), not in the shared receiver material. These decals are
 counted apart from proved routes (`proved` 0), and the scene setting
 `starbreaker_projected_decals` switches them off; see
 [projector-composition.md](projector-composition.md). ScopePBR, effect, sky,

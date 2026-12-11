@@ -1,13 +1,13 @@
-"""Run in Blender: many projectors on one receiver material stay within the Cycles shader stack.
+"""Run in Blender: many projectors on one receiver material all draw (WOR-1630).
 
 ``blender -b --factory-startup --python projected_decal_limit_blender_probe.py -- <result.json>``
 
 A synthetic package (the helpers of ``projected_decal_blender_probe.py``) has one interior
-with ``COUNT`` projectors, all of whose boxes cross one plane. Every projector chained into
-one material holds values on the Cycles SVM stack (255 slots), so past a count the shader
-does not compile and renders black (WOR-1623: the hangar walls). The probe composes them,
-checks that the material holds at most ``PROJECTOR_COMPOSE_LIMIT`` and that the others are
-noted on their Empties and counted in the report, and renders the lit plane: it must not be
+with ``GRID`` projectors in separate boxes and ``STACK`` projectors in one box, all on one
+plane with one shared material. Chained into that material they overflowed the Cycles shader
+stack and rendered black (WOR-1623). Each projector now draws on its own decal mesh, so all of
+them draw; only a decal material whose overlapping chain passes ``PROJECTOR_COMPOSE_LIMIT``
+leaves the earliest ones out (noted). The probe renders the top of the stack: it must not be
 black. ``test_projected_decal_blender.py`` runs this file and also fails on a Cycles
 "out of SVM stack space" line in Blender's output.
 """
@@ -30,14 +30,14 @@ import starbreaker_addon  # noqa: E402
 from starbreaker_addon.manifest import PackageBundle  # noqa: E402
 from starbreaker_addon.runtime import constants  # noqa: E402
 from starbreaker_addon.runtime.constants import (  # noqa: E402
-    PROP_PACKAGE_ROOT, PROP_PROJECTOR_ID, PROP_PROJECTOR_RECEIVER_NOTES, PROP_PROJECTOR_RECEIVERS,
+    PROP_DECAL_PROJECTOR, PROP_PACKAGE_ROOT, PROP_PROJECTOR_ID, PROP_PROJECTOR_RECEIVER_NOTES, PROP_PROJECTOR_RECEIVERS,
     PROP_PROJECTOR_REPORT, PROP_SCENE_PATH,
 )
 from starbreaker_addon.runtime.importer import PackageImporter  # noqa: E402
 
-#: Well past the count that overflows the stack with this receiver (about 40-60 composes).
-COUNT = 80
-NOTE = "projector_receiver_compose_limit"
+#: Separate boxes on the plane, and boxes stacked at its centre (well past the chain limit).
+GRID, STACK = 60, 20
+NOTE = "projector_overlap_compose_limit"
 
 
 def write_package(root: Path) -> Path:
@@ -48,9 +48,12 @@ def write_package(root: Path) -> Path:
         path = root / "Data" / "Materials" / f"{name}_TEX0.materials.json"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(payload), encoding="utf-8")
-    # Boxes of half size 0.3 centred on the plane (scene origin), spread a little in X.
-    projectors = [probe.projector(136 * (i + 1), (0.01 * i - 0.4, 0.0, 0.0), [0.0, 0.0, 0.0, 1.0], 0.3, "ab"[i % 2])
-                  for i in range(COUNT)]
+    # Half size 0.12, 0.35 and 0.3 apart (a 10 x 6 grid) on the 4 m plane, clear of the stack (half 0.3).
+    # scene.json is Y up: the plane (Blender XY) is scene XZ.
+    grid = [(0.35 * (i % 10) - 1.6, 0.0, 0.3 * (i // 10) + 0.3) for i in range(GRID)]
+    places = grid + [(0.0, 0.0, -0.8)] * STACK
+    projectors = [probe.projector(136 * (i + 1), place, [0.0, 0.0, 0.0, 1.0], 0.12 if i < GRID else 0.3, "ab"[i % 2])
+                  for i, place in enumerate(places)]
     scene = {"version": 2, "package_rule": {"package_dir": "Packages/limit"}, "root_entity": {"entity_name": "limit"},
              "interiors": [{"name": "room", "container_transform": probe.rows(Matrix.Identity(4)), "placements": [],
                             "lights": [], "projectors": projectors}]}
@@ -71,7 +74,7 @@ def main(result_path: str) -> None:
     scene.render.resolution_x = scene.render.resolution_y = 4
     scene.render.image_settings.file_format, scene.render.image_settings.color_depth = "OPEN_EXR", "32"
     camera = bpy.data.objects.new("camera", bpy.data.cameras.new("camera"))
-    camera.location, camera.data.lens = (0.0, 0.0, 3.0), 200.0  # looks down at the plane centre
+    camera.data.lens = 200.0  # looks down at the top of the stack (placed below)
     scene.collection.objects.link(camera)
     scene.camera = camera
     sun = bpy.data.objects.new("sun", bpy.data.lights.new("sun", "SUN"))
@@ -98,34 +101,43 @@ def main(result_path: str) -> None:
     def check(name: str, ok: bool, detail: object = "") -> None:
         checks.append({"name": name, "ok": bool(ok), "detail": str(detail)})
 
-    limit = getattr(constants, "PROJECTOR_COMPOSE_LIMIT", None)
-    composes = [n for n in shared.node_tree.nodes if n.get("starbreaker_projector_role") == "compose"]
-    check("a compose limit is defined", isinstance(limit, int) and 0 < limit < COUNT, limit)
-    check("the material holds the limit", limit is not None and len(composes) == limit, len(composes))
+    limit = constants.PROJECTOR_COMPOSE_LIMIT
+    count = GRID + STACK
+
+    def decals() -> list:
+        return [o for o in package_root.children_recursive if o.get(PROP_DECAL_PROJECTOR)]
+
+    check("the shared material composes nothing", not any(n.get("starbreaker_projector") for n in shared.node_tree.nodes))
     empties = sorted((o for o in package_root.children_recursive if o.get(PROP_PROJECTOR_ID)),
                      key=lambda e: json.loads(e["starbreaker_projector_source"])["record_offset"])
-    check("one empty per projector", len(empties) == COUNT, len(empties))
-    noted = [e for e in empties if {"reason": NOTE, "material": shared.name} in json.loads(e[PROP_PROJECTOR_RECEIVER_NOTES])]
-    received = [e for e in empties if json.loads(e[PROP_PROJECTOR_RECEIVERS])]
-    check("projectors past the limit are noted", limit is not None and len(noted) == COUNT - limit, len(noted))
-    check("the first ones in scene.json order compose", limit is not None and received == empties[:limit],
-          [e.name for e in received[:3]])
-    check("noted projectors are not receivers of the material", not set(e.name for e in noted) & set(e.name for e in received))
+    check("one empty per projector", len(empties) == count, len(empties))
+    drawn = sorted(o[PROP_DECAL_PROJECTOR] for o in decals())
+    check("every projector draws on one decal mesh", drawn == sorted(e[PROP_PROJECTOR_ID] for e in empties), len(drawn))
+    received = [e for e in empties if [r["object"] for r in json.loads(e[PROP_PROJECTOR_RECEIVERS])] == ["Plane"]]
+    check("every projector lists the plane as its receiver", len(received) == count, len(received))
+    noted = [e for e in empties if any(n["reason"] == NOTE for n in json.loads(e[PROP_PROJECTOR_RECEIVER_NOTES]))]
+    check("only stacked projectors past the limit are noted", noted == empties[GRID + limit:], [e.name for e in noted])
+    chains = {o[PROP_DECAL_PROJECTOR]: len(probe.chain_keys(o.data.materials[0])) for o in decals()}
+    check("a separate box composes itself only", all(chains[e[PROP_PROJECTOR_ID]] == 1 for e in empties[:GRID]))
+    check("a stacked box composes the boxes under it, up to the limit",
+          [chains[e[PROP_PROJECTOR_ID]] for e in empties[GRID:]] == [min(i + 1, limit) for i in range(STACK)],
+          [chains[e[PROP_PROJECTOR_ID]] for e in empties[GRID:]])
     report = json.loads(package_root[PROP_PROJECTOR_REPORT])
-    check("report counts the projectors past the limit", report.get("receiver_notes", {}).get(NOTE) == COUNT - (limit or 0),
-          report.get("receiver_notes"))
-
+    check("report counts every decal mesh and the cut chains", (report.get("decal_meshes"), report["receiver_notes"].get(NOTE))
+          == (count, STACK - limit), report)
+    before = (len(decals()), len(bpy.data.materials), len(bpy.data.meshes), len(bpy.data.node_groups))
     importer.apply_projected_decals(package_root)
-    again = [n for n in shared.node_tree.nodes if n.get("starbreaker_projector_role") == "compose"]
-    check("a repeat run keeps the same chain", len(again) == len(composes), len(again))
+    after = (len(decals()), len(bpy.data.materials), len(bpy.data.meshes), len(bpy.data.node_groups))
+    check("a repeat run builds the same and leaks nothing", after == before, (after, before))
 
+    camera.location = empties[-1].matrix_world.translation + Vector((0.0, 0.0, 3.0))
     path = str(Path(bpy.app.tempdir) / "projected_limit.exr")
     scene.render.filepath = path
     bpy.ops.render.render(write_still=True)
     image = bpy.data.images.load(path, check_existing=False)
     pixels = list(image.pixels)
     brightest = max(max(pixels[i:i + 3]) for i in range(0, len(pixels), 4))
-    check("the lit receiver is not black", brightest > 0.01, brightest)
+    check("the top of the stack is not black", brightest > 0.01, brightest)
     Path(result_path).write_text(json.dumps({"blender": bpy.app.version_string, "checks": checks}), encoding="utf-8")
     directory.cleanup()
 

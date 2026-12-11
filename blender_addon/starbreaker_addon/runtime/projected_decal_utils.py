@@ -184,15 +184,38 @@ def obb_intersects_aabb(box: Mat4, lo: Sequence[float], hi: Sequence[float]) -> 
     return obb_intersects_obb(box, aabb_matrix(lo, hi))
 
 
+def box_bounds(matrix: Mat4) -> tuple[Vec3, Vec3]:
+    """World AABB of the unit cube under ``matrix``."""
+    centre, axes = _box_axes(matrix)
+    reach = [sum(abs(axis[i]) for axis in axes) for i in range(3)]
+    return (tuple(c - r for c, r in zip(centre, reach)), tuple(c + r for c, r in zip(centre, reach)))  # type: ignore[return-value]
+
+
+def lower_overlaps(frames: Sequence[Mat4 | None]) -> list[list[int]]:
+    """For each projector, the earlier ones (scene.json order) whose box overlaps its box."""
+    bounds = [None if frame is None else box_bounds(frame) for frame in frames]
+    found: list[list[int]] = []
+    for i, first in enumerate(frames):
+        found.append([])
+        if first is None:
+            continue
+        lo, hi = bounds[i]  # type: ignore[misc]
+        for j in range(i):
+            second, other = frames[j], bounds[j]
+            if second is None or any(other[1][k] < lo[k] or other[0][k] > hi[k] for k in range(3)):  # type: ignore[index]
+                continue
+            if obb_intersects_obb(first, second):
+                found[i].append(j)
+    return found
+
+
 def overlapping_projectors(frames: Sequence[Mat4 | None]) -> set[int]:
     """Indices of the projectors whose box overlaps another's: their blend order is the
     scene.json order, which is not a proved render order."""
     found: set[int] = set()
-    for i, first in enumerate(frames):
-        for j in range(i + 1, len(frames)):
-            second = frames[j]
-            if first is not None and second is not None and obb_intersects_obb(first, second):
-                found.update((i, j))
+    for index, lower in enumerate(lower_overlaps(frames)):
+        if lower:
+            found.update((index, *lower))
     return found
 
 
@@ -214,7 +237,7 @@ def projector_report(rows: Sequence[dict[str, Any]], enabled: bool) -> dict[str,
     channel_refusals: dict[str, int] = {}
     receiver_notes: dict[str, int] = {}
     for row in rows:
-        # Receivers left alone; a projector counts once per reason.
+        # Receivers left alone and cut chains; a projector counts once per reason.
         for reason in sorted({note["reason"] for note in row.get("notes", ())}):
             receiver_notes[reason] = receiver_notes.get(reason, 0) + 1
         for tag in row["assumptions"] if row["composed"] else ():
@@ -229,6 +252,8 @@ def projector_report(rows: Sequence[dict[str, Any]], enabled: bool) -> dict[str,
         "projectors": len(rows),
         "proved": 0,
         "compatibility_rule": sum(1 for row in rows if row["composed"]),
+        # Decal mesh objects drawn (WOR-1630): one per projector and receiver it reaches.
+        "decal_meshes": sum(row.get("meshes", 0) for row in rows),
         "assumed": assumed,
         "refused": sum(1 for row in rows if row["refusals"]),
         "refusals": refusals,

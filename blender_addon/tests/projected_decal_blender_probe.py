@@ -35,7 +35,7 @@ import starbreaker_addon  # noqa: E402
 from starbreaker_addon.manifest import PackageBundle  # noqa: E402
 from starbreaker_addon.runtime import projected_decal_utils as pdu  # noqa: E402
 from starbreaker_addon.runtime.constants import (  # noqa: E402
-    PROP_PACKAGE_ROOT, PROP_PROJECTOR_ASSUMPTIONS, PROP_PROJECTOR_ID, PROP_PROJECTOR_RECEIVER_NOTES,
+    PROJECTOR_DECAL_LIFT, PROP_DECAL_PROJECTOR, PROP_INSTANCE_GLOW_JSON, PROP_INSTANCE_GLOW_RGB, PROP_PACKAGE_ROOT, PROP_PROJECTOR_ASSUMPTIONS, PROP_PROJECTOR_ID, PROP_PROJECTOR_RECEIVER_NOTES,
     PROP_PROJECTOR_REFUSALS, PROP_PROJECTOR_REPORT, PROP_SCENE_PATH, SCENE_PROJECTED_DECALS_PROP,
 )
 from starbreaker_addon.runtime.importer import PackageImporter  # noqa: E402
@@ -187,6 +187,21 @@ def render_value(scene, material, socket_name: str, hit: Vector, normal: Vector)
     return pixel
 
 
+def chain_keys(material) -> list:
+    """The projectors a decal material composes, upstream first (its chain group, WOR-1630)."""
+    group = next(n for n in material.node_tree.nodes if n.get("starbreaker_projector_role") == "chain")
+    socket = next(n for n in group.node_tree.nodes if n.bl_idname == "NodeGroupOutput").inputs["Albedo"]
+    keys = []
+    while socket.is_linked and socket.links[0].from_node.get("starbreaker_projector_role") == "compose":
+        keys.append(socket.links[0].from_node["starbreaker_projector"])
+        socket = socket.links[0].from_node.inputs["Albedo"]
+    return keys[::-1]
+
+
+def decal_objects(package_root) -> list:
+    return [obj for obj in package_root.children_recursive if obj.get(PROP_DECAL_PROJECTOR)]
+
+
 def node_count(material) -> int:
     return len(material.node_tree.nodes)
 
@@ -230,6 +245,15 @@ def main(result_path: str) -> None:
     hand = bpy.data.materials.new("Hand Port")
     hand.use_nodes = True
     add_mesh("cube", "Hand Port Cube", top_centre - Vector((0.0, 0.0, 0.1)), hand, package_root, size=0.1)
+    # A GeomLink-linked brush: its material reads the instance glow from the object (WOR-1382).
+    sphere[PROP_INSTANCE_GLOW_JSON], sphere[PROP_INSTANCE_GLOW_RGB] = '{"synthetic": true}', [0.25, 0.5, 0.75]
+    # Hidden receivers in the box (a damage_ copy, an "invisible" port): Blender does not hide
+    # children with their parent, so a decal mesh on them would draw. Inside the sphere, out of the rays.
+    hidden = []
+    for flag in ("hide_render", "hide_viewport"):
+        obj = add_mesh("cube", f"Hidden {flag}", top_centre - Vector((0.0, 0.0, 0.15)), shared, package_root, size=0.1)
+        setattr(obj, flag, True)
+        hidden.append(obj)
     unrelated_material = receiver_material("Unrelated Translated")
     add_mesh("cube", "Unrelated", sphere_centre + Vector((0.0, 9.0, 0.0)), unrelated_material, package_root, size=1.0)
     bpy.context.view_layer.update()
@@ -268,9 +292,28 @@ def main(result_path: str) -> None:
     check("hand-port receiver noted", {"reason": "projector_receiver_hand_port", "material": "Hand Port"} in notes, notes)
     check("hand-port material unchanged", node_count(hand) == hand_nodes)
     check("unrelated material has no projector nodes", not any(n.get("starbreaker_projector") for n in unrelated_material.node_tree.nodes))
-    composed = node_count(shared)
-    compose_nodes = [n for n in shared.node_tree.nodes if n.get("starbreaker_projector_role") == "compose"]
-    check("one compose node per projector", len(compose_nodes) == 4, len(compose_nodes))
+    # WOR-1630: the decal is drawn on decal meshes; the shared receiver material stays as it is.
+    check("shared receiver material unchanged", node_count(shared) == base_nodes, (node_count(shared), base_nodes))
+    decals = decal_objects(package_root)
+    check("one decal mesh per projector on the sphere", sorted(o[PROP_DECAL_PROJECTOR] for o in decals)
+          == sorted(ordered[i][PROP_PROJECTOR_ID] for i in range(4)), [(o.name, o.parent.name) for o in decals])
+    check("no decal mesh on the hand-port cube, far plane or unrelated cube", all(o.parent == sphere for o in decals))
+    check("no decal mesh on a hidden receiver", not any(o.parent in hidden for o in decals),
+          [(o.name, o.parent.name) for o in decals if o.parent in hidden])
+    for obj in decals:
+        projector_key = obj[PROP_DECAL_PROJECTOR]
+        empty = next(e for e in ordered if e[PROP_PROJECTOR_ID] == projector_key)
+        local = empty.matrix_world.inverted() @ obj.matrix_world
+        # Lifted off the receiver by its layer: at most a few lifts, in box units.
+        reach = max(max(abs(c) for c in local @ v.co) for v in obj.data.vertices)
+        slack = 8 * PROJECTOR_DECAL_LIFT / min(empty.matrix_world.to_scale())
+        check(f"{obj.name}: cut to its box", reach <= 1.0 + slack and len(obj.data.polygons) > 0, (reach, len(obj.data.polygons)))
+        check(f"{obj.name}: keeps the receiver's attributes", "UVMap" in obj.data.uv_layers, list(obj.data.attributes.keys()))
+        check(f"{obj.name}: carries the receiver's instance glow", obj.get(PROP_INSTANCE_GLOW_JSON) == sphere[PROP_INSTANCE_GLOW_JSON]
+              and list(obj.get(PROP_INSTANCE_GLOW_RGB, [])) == [0.25, 0.5, 0.75], obj.get(PROP_INSTANCE_GLOW_RGB))
+        keys = chain_keys(obj.data.materials[0])
+        check(f"{obj.name}: its material composes its projector last", keys and keys[-1] == projector_key, keys)
+    composed = (len(decals), len(bpy.data.materials), len(bpy.data.meshes), len(bpy.data.node_groups))
 
     # The reference: compose in scene.json order with the frames of the Empties.
     materials = [pdu.decal_material(package.load_material_sidecar(r.material_sidecar).submaterials[0].raw)[0] for r in records[:4]]
@@ -296,6 +339,9 @@ def main(result_path: str) -> None:
         if hit:  # aim at the centre of the face: the pixel must not straddle two flat faces
             location = hit_obj.matrix_world @ hit_obj.data.polygons[face].center
             hit, location, face_normal, face, hit_obj, _ = scene.ray_cast(depsgraph, location + face_normal * 3.0, -face_normal)
+        drawn = hit_obj if hit else None
+        if hit and hit_obj.get(PROP_DECAL_PROJECTOR):  # the top decal layer over the receiver
+            hit_obj = hit_obj.parent
         if not hit or hit_obj.name != obj.name:
             check(f"{label}: ray hits", False, hit_obj.name if hit_obj else None)
             continue
@@ -309,22 +355,28 @@ def main(result_path: str) -> None:
             value = pdu.compose(value, decal_values(index, frame), materials[index], local=local, z_axis=z_axis)
         check(f"{label}: inside a box as planned", inside_any == (label.startswith("sphere") and "outside" not in label), inside_any)
         for name, key in (("Albedo", "albedo"), ("Normal", "normal"), ("Smoothness", "smoothness"), ("Reflectance", "reflectance")):
-            got = render_value(scene, shared, name, location, face_normal)
+            got = render_value(scene, drawn.data.materials[drawn.data.polygons[face].material_index] if drawn.get(PROP_DECAL_PROJECTOR)
+                               else shared, name, location, face_normal)
             want = list(value[key]) if isinstance(value[key], tuple) else [value[key]] * 3
             rows_out.append({"case": label, "output": name, "got": got, "want": want, "tolerance": TOLERANCE})
         if not inside_any:
             changed = max(abs(a - b) for a, b in zip(value["albedo"], RECEIVER["albedo"]))
             check(f"{label}: reference albedo unchanged", changed < 1e-9, changed)
 
+    def counts() -> tuple:
+        return (len(decal_objects(package_root)), len(bpy.data.materials), len(bpy.data.meshes), len(bpy.data.node_groups))
+
     for run in range(2):
         importer.apply_projected_decals(package_root)
-        check(f"repeat run {run + 1} adds no node", node_count(shared) == composed, (node_count(shared), composed))
+        check(f"repeat run {run + 1} builds the same decals and leaks nothing", counts() == composed, (counts(), composed))
     setattr(scene, SCENE_PROJECTED_DECALS_PROP, False)
     importer.apply_projected_decals(package_root)
-    restored = shared.node_tree.nodes
-    to_principled = next(n for n in restored if n.bl_idname == "ShaderNodeGroup" and n.node_tree.name.startswith("SB To Principled"))
-    check("setting off removes the composition", node_count(shared) == base_nodes, (node_count(shared), base_nodes))
-    check("setting off restores the receiver links", to_principled.inputs["Albedo"].links[0].from_node.bl_idname == "ShaderNodeCombineXYZ"
+    to_principled = next(n for n in shared.node_tree.nodes if n.bl_idname == "ShaderNodeGroup" and n.node_tree.name.startswith("SB To Principled"))
+    check("setting off removes the decal meshes", not decal_objects(package_root))
+    check("setting off removes the decal materials and groups", not [m for m in [*bpy.data.materials, *bpy.data.node_groups]
+                                                                     if m.get(PROP_DECAL_PROJECTOR)])
+    check("setting off leaves the receiver as it was", node_count(shared) == base_nodes
+          and to_principled.inputs["Albedo"].links[0].from_node.bl_idname == "ShaderNodeCombineXYZ"
           and not to_principled.inputs["Smoothness"].is_linked)
     check("empties stay with the setting off", len([o for o in package_root.children_recursive if o.get(PROP_PROJECTOR_ID)]) == 5)
     check("setting off: no decal carries an assumption", all(json.loads(e[PROP_PROJECTOR_ASSUMPTIONS]) == [] for e in ordered),
@@ -333,7 +385,7 @@ def main(result_path: str) -> None:
     check("setting off: report composes nothing", (off["enabled"], off["compatibility_rule"]) == (False, 0), off)
     setattr(scene, SCENE_PROJECTED_DECALS_PROP, True)
     importer.apply_projected_decals(package_root)
-    check("setting on again composes the same nodes", node_count(shared) == composed, (node_count(shared), composed))
+    check("setting on again builds the same decals", counts() == composed, (counts(), composed))
     Path(result_path).write_text(json.dumps({"blender": bpy.app.version_string, "rows": rows_out, "checks": checks,
                                              "report": report}, default=str), encoding="utf-8")
     directory.cleanup()

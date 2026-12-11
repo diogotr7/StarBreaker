@@ -1,4 +1,4 @@
-"""Authored projected decals for :class:`PackageImporter` (WOR-1065).
+"""Authored projected decals for :class:`PackageImporter` (WOR-1065, WOR-1630).
 
 ``apply_projected_decals`` runs at the end of an import and of each material
 refresh (``package_ops``). For each ``interiors[].projectors[]`` record it:
@@ -9,22 +9,29 @@ refresh (``package_ops``). For each ``interiors[].projectors[]`` record it:
    mesh placement and its template mesh (``_scene_matrix_to_blender(...) @
    SCENE_AXIS_CONVERSION``), so the Empty's local unit cube is the projector box.
    The Empty records its source, the refusals, the assumptions and the receivers.
-2. when the scene setting ``starbreaker_projected_decals`` is on (the default), finds the receiver
-   objects (world AABB against the box, separating axes) and composes the projector
-   into each translated material of theirs: ``SB Projected Decal`` goes between the
-   existing links and the Albedo, Normal, Smoothness and Reflectance inputs of
-   ``SB To Principled <type>``, in scene.json order. Each inserted node is tagged
-   with its projector; a material whose chain is already the wanted one is left
-   alone, so a second run adds nothing. A hand-port receiver is not changed (noted
-   on the Empty). A material composes at most ``PROJECTOR_COMPOSE_LIMIT`` projectors (a
-   longer chain overflows the Cycles shader stack and renders black, WOR-1623); the others
-   get the receiver note ``projector_receiver_compose_limit``. Off: the composition is
-   removed from the package's materials.
+2. when the scene setting ``starbreaker_projected_decals`` is on (the default), draws
+   the projector on decal geometry (WOR-1630, the owner's option B on WOR-1627): for
+   each receiver object (world AABB against the box, separating axes), the faces of
+   its translated materials inside the box become a decal mesh object, parented to
+   the receiver (``projected_decal_meshes``). Its material is a copy of the receiver
+   material with the projector's chain group (``SB Decal <empty>``, a copy of
+   ``SB Projected Decal Chain``) between the existing links and the Albedo, Normal,
+   Smoothness and Reflectance inputs of ``SB To Principled <type>``. The group holds
+   one ``SB Projected Decal`` for the projector and, under it, for each earlier
+   projector whose box overlaps its box (scene.json order, at most
+   ``PROJECTOR_COMPOSE_LIMIT``; past it the note ``projector_overlap_compose_limit``).
+   It is built once per projector: each node change in a large material tree updates
+   the whole tree, so the material copy gets one node. The mesh is lifted
+   ``depth * PROJECTOR_DECAL_LIFT`` along the face normals, above those earlier
+   decals (``projected_decal_geometry.decal_layers``). The receiver materials stay
+   as they are, so no shared material grows with the projector count.
+   A hand-port, forward-lit or linked receiver material is not drawn on (noted on
+   the Empty). Each run removes the decal geometry of the last and builds it again;
+   off: none is built.
 
-The composition is only in the receiver material: no plane, no offset. It rests on the
-owner's compatibility rule (WOR-1078 Option A): each composed decal names its assumptions
-(``projected_decal_utils.projector_assumptions``), and the package root holds the run's
-counts (``starbreaker_projector_report``) apart from the translated routes.
+The decal rests on the owner's compatibility rule (WOR-1078): each composed decal names
+its assumptions (``projected_decal_utils.projector_assumptions``), and the package root
+holds the run's counts (``starbreaker_projector_report``) apart from the translated routes.
 """
 
 from __future__ import annotations
@@ -37,8 +44,10 @@ from typing import Any
 
 import bpy
 
+from .. import projected_decal_geometry as pdg
 from .. import projected_decal_utils as pdu
 from ..constants import (
+    PROP_DECAL_PROJECTOR,
     PROP_INTERIOR_INDEX,
     PROP_PROJECTOR_ASSUMPTIONS,
     PROP_PROJECTOR_ID,
@@ -49,11 +58,18 @@ from ..constants import (
     PROP_PROJECTOR_SOURCE,
     PROP_PROJECTOR_SOURCE_REFUSALS,
     PROJECTOR_COMPOSE_LIMIT,
+    PROJECTOR_DECAL_LIFT,
     SCENE_AXIS_CONVERSION,
     SCENE_PROJECTED_DECALS_DEFAULT,
     SCENE_PROJECTED_DECALS_PROP,
 )
-from .projected_decal_nodes import ensure_projected_decal_group, ensure_projected_decal_layer_group
+from .projected_decal_meshes import ReceiverSource, decal_object, remove_decal_geometry
+from .projected_decal_nodes import (
+    RECEIVER_SOCKETS,
+    ensure_projected_decal_chain_group,
+    ensure_projected_decal_group,
+    ensure_projected_decal_layer_group,
+)
 from .to_principled import TO_PRINCIPLED_PREFIX, to_principled_name
 from .utils import _scene_matrix_to_blender
 
@@ -61,8 +77,11 @@ from .utils import _scene_matrix_to_blender
 PROP_NODE_PROJECTOR = "starbreaker_projector"
 PROP_NODE_ROLE = "starbreaker_projector_role"
 ROLE_COMPOSE = "compose"
-#: Receiver note of a projector past ``PROJECTOR_COMPOSE_LIMIT`` in one material.
-NOTE_COMPOSE_LIMIT = "projector_receiver_compose_limit"
+#: The node of a decal material that holds its projector's chain group.
+ROLE_CHAIN = "chain"
+#: Note of a projector whose chain (it and the earlier overlapping projectors) passes
+#: ``PROJECTOR_COMPOSE_LIMIT``: the earliest ones are not composed under it.
+NOTE_OVERLAP_LIMIT = "projector_overlap_compose_limit"
 #: ``SB To Principled`` types the game lights in a forward pass: no G-buffer, no decal.
 FORWARD_LIGHTING = {to_principled_name("glass"), to_principled_name("unlit")}
 _BLENDER_SUFFIX = re.compile(r"\.\d{3,}$")
@@ -94,6 +113,9 @@ class _Projector:
         self.assumptions: list[str] = list(material.assumptions) if material is not None else []
         self.receivers: dict[str, list[str]] = {}
         self.notes: list[dict[str, str]] = []
+        self.meshes: list[Any] = []  # its decal mesh objects
+        self.layer: pdg.DecalLayer | None = None
+        self.chain: list[_Projector] = []  # composed in its decal material, scene.json order
         self.axes = tuple(pdu.normalized(pdu.transform_vector(world, axis)) for axis in ((1, 0, 0), (0, 1, 0), (0, 0, 1))) if world else None
 
 
@@ -181,14 +203,15 @@ class ProjectedDecalsMixin:
                     refusals.append(f"projector_texture_file_missing:{role}")
         return _Projector(key, record, empty, world, refusals, None if refusals else material)
 
-    # -- composition ----------------------------------------------------------
+    # -- decal geometry --------------------------------------------------------
 
     def apply_projected_decals(self, package_root: Any = None) -> list[dict[str, Any]]:
-        """Create the projector Empties and (setting on) compose them. Returns a report row
-        for each projector."""
+        """Create the projector Empties and (setting on) their decal meshes. Returns a report
+        row for each projector."""
         package_root = package_root or self.package_root
         if package_root is None:
             return []
+        remove_decal_geometry(package_root)
         if not any(interior.projectors for interior in self.package.scene.interiors):
             package_root.pop(PROP_PROJECTOR_REPORT, None)
             return []
@@ -198,26 +221,15 @@ class ProjectedDecalsMixin:
         objects = [package_root, *package_root.children_recursive]
         projectors = self._projectors(package_root, objects)
         enabled = self._projected_decals_enabled()
-        wanted: dict[Any, list[_Projector]] = {}
+        # A file composed before WOR-1630 chained the projectors into the receiver materials.
+        for material in {slot.material for obj in objects for slot in getattr(obj, "material_slots", ())}:
+            if material is not None and material.node_tree is not None and _has_projector_nodes(material.node_tree):
+                _strip(material.node_tree)
         if enabled:
-            meshes = [obj for obj in objects if obj.type == "MESH"]
-            boxes = {id(obj): pdu.world_aabb(_rows(obj.matrix_world), [tuple(c) for c in obj.bound_box]) for obj in meshes}
-            for projector in projectors:
-                if projector.refusals:
-                    continue
-                for obj in meshes:
-                    if pdu.obb_intersects_aabb(projector.world, *boxes[id(obj)]):
-                        self._collect_receiver(projector, obj, wanted)
-            for material, chain in wanted.items():
-                _limit_chain(material, chain)
-        materials = {m for m in wanted}
-        for obj in objects:
-            for slot in getattr(obj, "material_slots", ()):
-                material = slot.material
-                if material is not None and material.node_tree is not None and _has_projector_nodes(material.node_tree):
-                    materials.add(material)
-        for material in materials:
-            self._sync_material(material, wanted.get(material, []))
+            # Not a hidden receiver (a damage_ copy, an "invisible" port): Blender does not hide a
+            # child with its parent, so its decal mesh would draw on geometry that does not.
+            self._build_decal_geometry(projectors, [obj for obj in objects if obj.type == "MESH"
+                                                    and not (obj.hide_render or obj.hide_viewport)])
         for projector in projectors:
             # Channel refusals (a target composed with weight 0) are listed with the refusals.
             channel = list(projector.material.channel_refusals) if projector.material is not None else []
@@ -227,19 +239,72 @@ class ProjectedDecalsMixin:
                 [{"object": name, "materials": sorted(set(mats))} for name, mats in sorted(projector.receivers.items())])
             projector.empty[PROP_PROJECTOR_RECEIVER_NOTES] = json.dumps(projector.notes)
         rows = [{"key": p.key, "empty": p.empty.name, "refusals": p.refusals,
-                 "channel_refusals": list(p.material.channel_refusals) if p.material is not None else [], "assumptions": sorted(set(p.assumptions)),
-                 "receivers": p.receivers, "notes": p.notes, "composed": enabled and not p.refusals} for p in projectors]
+                 "channel_refusals": list(p.material.channel_refusals) if p.material is not None else [],
+                 "assumptions": sorted(set(p.assumptions)), "receivers": p.receivers, "notes": p.notes,
+                 "meshes": len(p.meshes), "composed": enabled and not p.refusals} for p in projectors]
         # Counted apart from the translated (proved) routes: every composed decal rests on the
-        # owner's compatibility rule (WOR-1078 Option A).
+        # owner's compatibility rule (WOR-1078).
         report = pdu.projector_report(rows, enabled)
         package_root[PROP_PROJECTOR_REPORT] = json.dumps(report, sort_keys=True)
         print(f"StarBreaker projected decals: {report['compatibility_rule']} composed under the compatibility rule "
-              f"(not proved, {report['channel_refused']} with a channel refused), {report['refused']} refused, "
-              f"of {report['projectors']}")
+              f"(not proved, {report['channel_refused']} with a channel refused) on {report['decal_meshes']} decal meshes, "
+              f"{report['refused']} refused, of {report['projectors']}")
         return rows
 
-    def _collect_receiver(self, projector: _Projector, obj: Any, wanted: dict[Any, list[_Projector]]) -> None:
-        for slot in obj.material_slots:
+    def _build_decal_geometry(self, projectors: list[_Projector], meshes: list[Any]) -> None:
+        """A decal mesh for each projector and receiver whose faces reach its box. Receivers
+        outer: each is read once."""
+        composable = [p for p in projectors if not p.refusals]
+        layers = pdg.decal_layers([p.world for p in composable], PROJECTOR_COMPOSE_LIMIT)
+        for projector, layer in zip(composable, layers):
+            projector.layer = layer
+            projector.chain = [composable[i] for i in layer.chain]
+            if layer.dropped:
+                projector.notes.append({"reason": NOTE_OVERLAP_LIMIT, "dropped": str(layer.dropped)})
+        depsgraph = self.context.evaluated_depsgraph_get()
+        self._projector_images: dict[tuple[str, bool], Any] = {}  # this run's textures (``_insert``)
+        # Each node change costs time in proportion to the node trees in the file, and this
+        # adds thousands of materials: cut first, build the node groups while the file is
+        # small, then copy a material per receiver material and change one pointer in it.
+        pieces: list[tuple[Any, _Projector, Any, list[int]]] = []
+        bounds = [pdu.box_bounds(p.world) for p in composable]
+        for obj in meshes:
+            lo, hi = pdu.world_aabb(_rows(obj.matrix_world), [tuple(c) for c in obj.bound_box])
+            reaching = [p for p, (box_lo, box_hi) in zip(composable, bounds)
+                        if all(box_lo[k] <= hi[k] and box_hi[k] >= lo[k] for k in range(3))
+                        and pdu.obb_intersects_aabb(p.world, lo, hi)]
+            if not reaching:
+                continue
+            slots = self._receiver_slots(obj, reaching)
+            if not slots:
+                continue
+            source = ReceiverSource(obj, depsgraph)
+            for projector in reaching:
+                built = source.cut(f"decal {projector.empty.name} {obj.name}", projector.world, slots,
+                                   projector.layer.depth * PROJECTOR_DECAL_LIFT)
+                if built is not None:
+                    pieces.append((obj, projector, *built))
+        groups = {p.key: self._chain_group(p) for p in dict.fromkeys(piece[1] for piece in pieces)}
+        materials: dict[tuple[int, str], Any] = {}
+        templates: dict[int, Any] = {}  # receiver material -> its first decal material
+        for obj, projector, mesh, used in pieces:
+            for index in used:
+                receiver = obj.material_slots[index].material
+                key = (receiver.as_pointer(), projector.key)
+                if key not in materials:
+                    template = templates.get(key[0])
+                    if template is None:
+                        materials[key] = templates[key[0]] = _decal_material(receiver, projector, groups[projector.key])
+                    else:
+                        materials[key] = _retarget(template, receiver, projector, groups[projector.key])
+                mesh.materials.append(materials[key])
+                projector.receivers.setdefault(obj.name, []).append(receiver.name)
+            projector.meshes.append(decal_object(mesh, obj, projector.key))
+
+    def _receiver_slots(self, obj: Any, reaching: list[_Projector]) -> list[int]:
+        """The material slots of ``obj`` a projected decal draws on; the others are noted."""
+        slots = []
+        for index, slot in enumerate(obj.material_slots):
             material = slot.material
             if material is None or material.node_tree is None:
                 continue
@@ -251,26 +316,26 @@ class ProjectedDecalsMixin:
                 note = "projector_receiver_hand_port"
             elif all(n.node_tree.name in FORWARD_LIGHTING for n in groups):
                 note = "projector_receiver_forward"
-            if note is not None:
-                entry = {"reason": note, "material": material.name}
+            if note is None:
+                slots.append(index)
+                continue
+            entry = {"reason": note, "material": material.name}
+            for projector in reaching:
                 if entry not in projector.notes:
                     projector.notes.append(entry)
-                continue
-            projector.receivers.setdefault(obj.name, []).append(material.name)
-            chain = wanted.setdefault(material, [])
-            if projector not in chain:
-                chain.append(projector)
+        return slots
 
-    def _sync_material(self, material: Any, chain: list[_Projector]) -> None:
-        tree = material.node_tree
-        targets = [n for n in tree.nodes if _to_principled_node(n) and n.node_tree.name not in FORWARD_LIGHTING]
-        want = [p.key for p in chain]
-        if targets and all(_present_chain(node) == want for node in targets):
-            return
-        _strip(tree)
-        for node in targets:
-            for projector in chain:
-                self._insert(tree, node, projector)
+    def _chain_group(self, projector: _Projector) -> Any:
+        """The projector composed above the earlier projectors whose box overlaps its box
+        (``projector.chain``, scene.json order), as a node group of the receiver values.
+        Built once per projector: a node change in a large material tree is slow."""
+        tree = ensure_projected_decal_chain_group().copy()
+        tree.name = f"SB Decal {projector.empty.name}"
+        tree[PROP_DECAL_PROJECTOR] = projector.key
+        output = next(n for n in tree.nodes if n.bl_idname == "NodeGroupOutput")
+        for composed in projector.chain:
+            self._insert(tree, output, composed)
+        return tree
 
     def _insert(self, tree: Any, target: Any, projector: _Projector) -> None:
         nodes, links = tree.nodes, tree.links
@@ -305,7 +370,15 @@ class ProjectedDecalsMixin:
         ):
             if path is None:
                 continue
-            image = tag(self._image_node(nodes, path, x=0, y=0, is_color=is_color, alpha_mode="CHANNEL_PACKED"), "texture")
+            # A chain group holds the earlier overlapping projectors too: load each texture once
+            # a run (resolving and checking a file is slow on a large export).
+            cache = self._projector_images
+            if (path, is_color) in cache:
+                image = tag(nodes.new("ShaderNodeTexImage"), "texture")
+                image.image = cache[path, is_color]
+            else:
+                image = tag(self._image_node(nodes, path, x=0, y=0, is_color=is_color, alpha_mode="CHANNEL_PACKED"), "texture")
+                cache[path, is_color] = image.image
             image.extension = "REPEAT"
             links.new(uv.outputs[0], image.inputs[0])
             for socket, output in sockets:
@@ -336,17 +409,44 @@ class ProjectedDecalsMixin:
             links.new(compose.outputs[name], socket)
 
 
-def _limit_chain(material: Any, chain: list[_Projector]) -> None:
-    """Keep the first ``PROJECTOR_COMPOSE_LIMIT`` projectors of a material (scene.json order):
-    a longer chain overflows the Cycles shader stack and the material renders black (WOR-1623).
-    The others note the material and stop listing it as received."""
-    for projector in chain[PROJECTOR_COMPOSE_LIMIT:]:
-        projector.notes.append({"reason": NOTE_COMPOSE_LIMIT, "material": material.name})
-        for name in [name for name, mats in projector.receivers.items() if material.name in mats]:
-            projector.receivers[name] = [m for m in projector.receivers[name] if m != material.name]
-            if not projector.receivers[name]:
-                del projector.receivers[name]
-    del chain[PROJECTOR_COMPOSE_LIMIT:]
+def _decal_material(receiver: Any, projector: _Projector, chain: Any) -> Any:
+    """A copy of the receiver material with the projector's chain group in front of each
+    ``SB To Principled`` it lights in the G-buffer."""
+    material = receiver.copy()
+    material.name = f"{receiver.name} + {projector.empty.name}"
+    material[PROP_DECAL_PROJECTOR] = projector.key
+    nodes, links = material.node_tree.nodes, material.node_tree.links
+    for target in [n for n in nodes if _to_principled_node(n) and n.node_tree.name not in FORWARD_LIGHTING]:
+        group = nodes.new("ShaderNodeGroup")
+        group.node_tree = chain
+        group[PROP_NODE_PROJECTOR], group[PROP_NODE_ROLE] = projector.key, ROLE_CHAIN
+        group.label = "Projected decals"  # the group's name names the projector
+        group.location = (target.location.x - 300.0, target.location.y + 300.0)
+        for name, _ in RECEIVER_SOCKETS:
+            socket = target.inputs[name]
+            if socket.is_linked:
+                links.new(socket.links[0].from_socket, group.inputs[name])
+            elif name == "Normal":  # an unlinked normal is the shading normal
+                geometry = nodes.new("ShaderNodeNewGeometry")
+                geometry.location = (group.location.x - 200.0, group.location.y)
+                links.new(geometry.outputs["Normal"], group.inputs[name])
+            else:
+                group.inputs[name].default_value = socket.default_value
+            links.new(group.outputs[name], socket)
+    return material
+
+
+def _retarget(template: Any, receiver: Any, projector: _Projector, chain: Any) -> Any:
+    """The decal material of another projector on the same receiver material: a copy of
+    ``template`` with its chain group nodes pointed at ``chain`` (one change per node)."""
+    material = template.copy()
+    material.name = f"{receiver.name} + {projector.empty.name}"
+    material[PROP_DECAL_PROJECTOR] = projector.key
+    for node in material.node_tree.nodes:
+        if node.get(PROP_NODE_ROLE) == ROLE_CHAIN:
+            node[PROP_NODE_PROJECTOR] = projector.key
+            node.node_tree = chain
+    return material
 
 
 def _to_principled_node(node: Any) -> bool:
@@ -356,19 +456,6 @@ def _to_principled_node(node: Any) -> bool:
 
 def _has_projector_nodes(tree: Any) -> bool:
     return any(node.get(PROP_NODE_PROJECTOR) for node in tree.nodes)
-
-
-def _present_chain(target: Any) -> list[str]:
-    """The projector keys composed into ``target`` (upstream first)."""
-    keys: list[str] = []
-    socket = target.inputs["Albedo"]
-    while socket.is_linked:
-        node = socket.links[0].from_node
-        if node.get(PROP_NODE_ROLE) != ROLE_COMPOSE:
-            break
-        keys.append(str(node.get(PROP_NODE_PROJECTOR)))
-        socket = node.inputs["Albedo"]
-    return keys[::-1]
 
 
 def _strip(tree: Any) -> None:

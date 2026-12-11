@@ -27,9 +27,13 @@ from .graph_layout import arrange
 
 PROJECTED_DECAL_GROUP = "SB Projected Decal"
 PROJECTED_DECAL_LAYER_GROUP = "SB Projected Decal Layer"
+#: The receiver values in and out, passed through: each projector's chain group is a copy
+#: of it (WOR-1630; a copy keeps the interface, which is slow to make again).
+PROJECTED_DECAL_CHAIN_GROUP = "SB Projected Decal Chain"
 #: Bumped when the content of a group changes.
 PROJECTED_DECAL_VERSION = 1
 PROJECTED_DECAL_LAYER_VERSION = 1
+PROJECTED_DECAL_CHAIN_VERSION = 1
 
 #: The receiver values, as the inputs of ``SB To Principled``: (socket, type).
 RECEIVER_SOCKETS = (("Albedo", "NodeSocketVector"), ("Normal", "NodeSocketVector"),
@@ -241,3 +245,8 @@ def ensure_projected_decal_group() -> Any:
 def ensure_projected_decal_layer_group() -> Any:
     return _group(PROJECTED_DECAL_LAYER_GROUP, PROJECTED_DECAL_LAYER_VERSION, _LAYER_INPUTS, _LAYER_OUTPUTS,
                   _LAYER_DEFAULTS, _layer)
+
+
+def ensure_projected_decal_chain_group() -> Any:
+    return _group(PROJECTED_DECAL_CHAIN_GROUP, PROJECTED_DECAL_CHAIN_VERSION, RECEIVER_SOCKETS, RECEIVER_SOCKETS,
+                  {}, lambda b, v: {name: v[name] for name, _ in RECEIVER_SOCKETS})

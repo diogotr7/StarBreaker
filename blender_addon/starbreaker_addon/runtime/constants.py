@@ -162,19 +162,30 @@ SCENE_ADAPTED_LUMINANCE_PROP = "starbreaker_adapted_luminance"
 SCENE_MEAN_LOG_LUMINANCE_PROP = "starbreaker_mean_log_luminance"
 SCENE_ADAPTED_LUMINANCE_DEFAULT = 0.18  # OpticsExposure ``middleGray`` (= auto_exposure.MIDDLE_GREY)
 # Authored projected decals (WOR-1065, ``importer/projected_decals.py``): when on, a
-# material refresh composes each projector into the translated materials of its
-# receivers. On by default under the owner's compatibility rule (WOR-1078 Option A:
-# instance opacity 1, scene.json order for overlaps; named on each composed decal).
+# material refresh draws each projector on decal meshes, the receiver faces inside its box
+# (WOR-1630). On by default under the owner's compatibility rule (WOR-1078: instance
+# opacity 1, scene.json order for overlaps; named on each composed decal).
 # The user can switch it off. The projector Empties are created either way.
 SCENE_PROJECTED_DECALS_PROP = "starbreaker_projected_decals"
 SCENE_PROJECTED_DECALS_DEFAULT = True
-# The most projectors composed into one material (WOR-1623). A Blender host limit, not game
-# data: each projector in a material's chain holds values on the Cycles SVM stack (255 slots)
-# while the other targets of the chain are compiled, and past the stack the material renders
-# black. Measured on Blender 5.3.1: the New Babbage hangar wall materials compile with 22
-# and overflow with 30; a small receiver overflows between 40 and 60. The projectors past
-# it, in scene.json order, get the receiver note ``projector_receiver_compose_limit``.
+# The most projectors one decal material composes: the projector and the earlier ones whose
+# box overlaps its box (WOR-1630). A Blender host limit, not game data: each projector in a
+# chain holds values on the Cycles SVM stack (255 slots) while the other targets of the chain
+# are compiled, and past the stack the material renders black (WOR-1623). Measured on Blender
+# 5.3.1: the New Babbage hangar wall materials compile with 22 and overflow with 30; a small
+# receiver overflows between 40 and 60. The New Babbage hangar needs 13 at most. A projector
+# whose chain is cut gets the note ``projector_overlap_compose_limit``.
 PROJECTOR_COMPOSE_LIMIT = 16
+# How far (metres, world) a decal mesh is lifted along the face normal for each draw layer
+# (WOR-1630). A Blender host value, not game data (the game blends decals in the G-buffer,
+# with no geometry). A coplanar copy of the receiver fights it for depth in EEVEE and for
+# the hit in Cycles; 1 mm is far above float precision at hangar distances (32-bit floats
+# at 1 km resolve 0.06 mm) and small next to relief. The lift is depth x this, and depth is
+# not bounded by PROJECTOR_COMPOSE_LIMIT: New Babbage reaches 8 (8 mm, seen only at a box
+# edge at grazing view; docs/retirement/projector-composition.md).
+PROJECTOR_DECAL_LIFT = 0.001
+# On a decal mesh object and on a decal material: the key of its projector.
+PROP_DECAL_PROJECTOR = "starbreaker_decal_projector"
 # On a package root: JSON counts of the last projector run (``projected_decal_utils.projector_report``).
 PROP_PROJECTOR_REPORT = "starbreaker_projector_report"
 # On an interior container anchor made by the add-on: its index in ``scene.json``.

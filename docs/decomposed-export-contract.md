@@ -2428,11 +2428,13 @@ older readers ignore them):
   code is no longer written.
 
 Receivers are not listed: the pass affects any opaque surface inside the box,
-so a consumer evaluates the box per surface point. The Blender add-on composes
-before lighting into translated receiver materials when the scene setting
-`starbreaker_projected_decals` is on (the default). It supplies the two runtime
-inputs above by the owner's compatibility rule (WOR-1078 Option A: instance
-opacity 1, source order for overlaps), names them on each composed decal and
+so a consumer evaluates the box per surface point. The Blender add-on draws each
+projector on decal meshes when the scene setting `starbreaker_projected_decals`
+is on (the default): the receiver faces inside the box, with a copy of the
+receiver material that composes the decal before lighting (WOR-1630; it no
+longer chains every projector into the shared receiver material). It supplies
+the two runtime inputs above by the owner's compatibility rule (WOR-1078:
+instance opacity 1, source order for overlaps), names them on each composed decal and
 counts those decals apart from proved routes
 (`docs/retirement/projector-composition.md`). The scene.json fields and their
 refusals do not change. Bundled GLB does not render these records.

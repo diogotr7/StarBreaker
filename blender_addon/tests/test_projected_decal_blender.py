@@ -1,11 +1,11 @@
 """Authored projected decals in Blender: the composed receiver values match the reference.
 
 Runs ``projected_decal_blender_probe.py`` in headless Blender (skipped when Blender
-is not installed; ``BLENDER_BIN`` names the program). The probe composes synthetic
-projectors into a translated receiver material on a curved and a flat receiver,
-renders the values that go into ``SB To Principled`` and compares them with
+is not installed; ``BLENDER_BIN`` names the program). The probe draws synthetic
+projectors on decal meshes cut from a curved receiver (WOR-1630), renders the values
+that go into ``SB To Principled`` of the top decal layer and compares them with
 ``projected_decal_utils.compose``; it also checks the projector frames, refusals,
-notes and that repeated runs add no node. A snap Blender has its own ``/tmp``: set
+notes and that repeated runs leak nothing. A snap Blender has its own ``/tmp``: set
 ``TMPDIR`` to a folder under your home.
 """
 
@@ -46,7 +46,8 @@ class ProjectedDecalBlenderTests(unittest.TestCase):
         self.assertEqual(wrong, [], f"Blender {report['blender']}")
 
     def test_many_projectors_stay_within_the_shader_stack(self) -> None:
-        """WOR-1623: a long chain on one material overflows the Cycles SVM stack and renders black."""
+        """WOR-1623: a long chain on one material overflowed the Cycles SVM stack and rendered black.
+        WOR-1630: each projector draws on its own decal mesh; every one of them draws."""
         with tempfile.TemporaryDirectory() as directory:
             result = Path(directory) / "result.json"
             run = subprocess.run(
