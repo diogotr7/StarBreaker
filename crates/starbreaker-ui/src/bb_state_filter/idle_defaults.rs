@@ -1,3 +1,7 @@
+//! Cold-default selection for mutual-exclusion state groups
+//! (`apply_idle_defaults`): picks one state variable per group to be true at
+//! rest, by operations order, skipping frame-excluding states (see the
+//! module docs in `mod.rs`). Also holds test helpers over the scene tree.
 use std::collections::{HashMap, HashSet};
 use crate::bb_scene::BbNodeId;
 use super::eval::{
@@ -9,6 +13,7 @@ use super::eval::{
 #[cfg(test)]
 use super::eval::parse_points_to_ptr;
 pub(super) fn apply_idle_defaults(
+    record_value: &serde_json::Value,
     ops: &[serde_json::Value],
     static_vals: &mut HashMap<String, bool>,
 ) {
@@ -111,7 +116,50 @@ pub(super) fn apply_idle_defaults(
     #[derive(Clone)]
     struct Candidate {
         cold_defaults: Vec<String>,
+        /// Widget gated by the candidate's field op.
+        widget: Option<BbNodeId>,
     }
+
+    // Scene parent of each widget (`None` = top level), and the widgets that
+    // each variable HIDES through a direct `Invert(Variable)` visibility gate.
+    // Together they detect a frame-excluding state (see the selection below).
+    let widget_parent: HashMap<BbNodeId, Option<BbNodeId>> = record_value
+        .get("scene")
+        .and_then(|v| v.as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|node| {
+            let ptr = node.get("_Pointer_").and_then(|v| v.as_str()).and_then(parse_ptr_id)?;
+            Some((ptr, parse_points_to_ptr_value(node.get("parent"))))
+        })
+        .collect();
+    let mut hidden_by_invert: HashMap<&str, Vec<BbNodeId>> = HashMap::new();
+    for op in ops {
+        if op.get("_Type_").and_then(|v| v.as_str()) != Some("BuildingBlocks_BindingsBooleanField")
+            || !matches!(op.get("field").and_then(|v| v.as_str()), Some("Instantiated" | "IsActive"))
+        {
+            continue;
+        }
+        let Some(widget) = parse_points_to_ptr_value(op.get("widget")) else {
+            continue;
+        };
+        let Some(invert) = op.get("input").and_then(|v| resolve_op_ref(v, &ptr_to_op)) else {
+            continue;
+        };
+        if invert.get("_Type_").and_then(|v| v.as_str()) != Some("BuildingBlocks_BindingsBooleanInvert") {
+            continue;
+        }
+        let Some(var) = invert.get("input").and_then(|v| resolve_op_ref(v, &ptr_to_op)) else {
+            continue;
+        };
+        if var.get("_Type_").and_then(|v| v.as_str()) != Some("BuildingBlocks_BindingsBooleanVariable") {
+            continue;
+        }
+        if let Some(binding) = var.get("binding").and_then(|v| v.as_str()) {
+            hidden_by_invert.entry(binding).or_default().push(widget);
+        }
+    }
+    let parent_of = |w: Option<BbNodeId>| w.and_then(|w| widget_parent.get(&w).copied().flatten());
 
     let mut candidates: Vec<Candidate> = Vec::new();
 
@@ -203,6 +251,7 @@ pub(super) fn apply_idle_defaults(
         };
         candidates.push(Candidate {
             cold_defaults,
+            widget: parse_points_to_ptr_value(op.get("widget")),
         });
     }
 
@@ -234,17 +283,32 @@ pub(super) fn apply_idle_defaults(
             continue;
         };
 
-        let bed_mainmenu = if prefix == "Bed/state.BaseScreens" {
-            candidates.iter().find(|candidate| {
-                candidate
-                    .cold_defaults
-                    .iter()
-                    .any(|binding| binding.ends_with(".MainMenu"))
-            })
-        } else {
-            None
+        // A frame-excluding state is not the rest state: its canvas sits
+        // outside the container that holds the group's other state canvases,
+        // and the inverse of its variable hides widgets in that container (the
+        // medical bed's Attract hides the Header/Footer frame that MainMenu,
+        // Heal, … live in). At rest all variables are false, so the frame is
+        // up; choosing that state would switch it off. Skip it in favour of
+        // the first in-frame candidate.
+        let excludes_frame = |c: &Candidate| {
+            let [var] = c.cold_defaults.as_slice() else {
+                return false;
+            };
+            let Some(hidden) = hidden_by_invert.get(var.as_str()) else {
+                return false;
+            };
+            let other_parents: HashSet<Option<BbNodeId>> = candidates
+                .iter()
+                .filter(|o| !o.cold_defaults.iter().eq(std::iter::once(var)))
+                .map(|o| parent_of(o.widget))
+                .collect();
+            !other_parents.contains(&parent_of(c.widget))
+                && hidden.iter().any(|&w| other_parents.contains(&parent_of(Some(w))))
         };
-        let selected = bed_mainmenu.or_else(|| candidates.first());
+        let selected = candidates
+            .iter()
+            .find(|c| !excludes_frame(c))
+            .or_else(|| candidates.first());
 
         let Some(selected) = selected else {
             continue;

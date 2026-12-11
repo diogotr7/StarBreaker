@@ -187,7 +187,7 @@
     }
 
     #[test]
-    fn bed_mainmenu_default_applies_with_inline_boolean_variable_inputs() {
+    fn group_cold_default_applies_with_inline_boolean_variable_inputs() {
         let rv = make_record_value(
             vec![],
             vec![
@@ -195,19 +195,19 @@
                     "_Type_":"BuildingBlocks_BindingsBooleanField",
                     "field":"Instantiated",
                     "widget":{"_Type_":"BuildingBlocks_WidgetCanvas","_Pointer_":"ptr:5"},
-                    "input":{"_Type_":"BuildingBlocks_BindingsBooleanVariable","binding":"Bed/state.BaseScreens.Attract"}
+                    "input":{"_Type_":"BuildingBlocks_BindingsBooleanVariable","binding":"state.Screens.Alpha"}
                 }),
                 json!({
                     "_Type_":"BuildingBlocks_BindingsBooleanField",
                     "field":"Instantiated",
                     "widget":{"_Type_":"BuildingBlocks_WidgetCanvas","_Pointer_":"ptr:6"},
-                    "input":{"_Type_":"BuildingBlocks_BindingsBooleanVariable","binding":"Bed/state.BaseScreens.MainMenu"}
+                    "input":{"_Type_":"BuildingBlocks_BindingsBooleanVariable","binding":"state.Screens.Beta"}
                 }),
             ],
         );
         let result = instantiated_false_widgets(&rv);
-        assert!(result.contains(&5), "Attract should be hidden for bed cold-default");
-        assert!(!result.contains(&6), "MainMenu should be shown for bed cold-default");
+        assert!(!result.contains(&5), "first inline group member is the cold default");
+        assert!(result.contains(&6), "other inline group member stays hidden");
     }
 
     // ── test 4 ──────────────────────────────────────────────────────────────

@@ -59,28 +59,44 @@
         assert!(result.contains(&8), "HealCanvas (ptr:8) hidden — not the cold-default");
     }
 
-    /// Bed base-screen canvases should prefer MainMenu as cold-default when no
-    /// explicit static override exists.
+    /// A frame-excluding state is not the rest state. Shape of the medical
+    /// bed (`I_Med_MedicalBed_A`): the first state canvas sits OUTSIDE the
+    /// frame container that holds the other state canvases, and the inverse
+    /// of its variable hides that frame (Header). Selecting it would switch
+    /// the frame off, so the cold default is the first in-frame state instead.
+    /// Names are neutral on purpose: the choice is structural, not by name.
     #[test]
-    fn bed_base_screens_prefers_mainmenu() {
-        let rv = make_record_value(
+    fn frame_excluding_state_is_skipped_as_cold_default() {
+        let mut rv = make_record_value(
             vec![],
             vec![
-                variable_op(3, "Bed/state.BaseScreens.Attract"),
-                variable_op(4, "Bed/state.BaseScreens.MainMenu"),
-                variable_op(7, "Bed/state.BaseScreens.Heal"),
-                boolean_field_op(5, 3), // AttractCanvas
-                boolean_field_op(6, 4), // MainMenuCanvas
-                boolean_field_op(8, 7), // HealCanvas
+                variable_op(3, "state.Screens.Alpha"),
+                variable_op(4, "state.Screens.Beta"),
+                variable_op(7, "state.Screens.Gamma"),
+                boolean_field_op(5, 3), // out-of-frame canvas
+                json!({ "_Pointer_": "ptr:9", "_Type_": "BuildingBlocks_BindingsBooleanInvert",
+                        "input": "_PointsTo_:ptr:3" }),
+                boolean_field_op(10, 9), // Header, in the frame
+                boolean_field_op(6, 4),  // in-frame state canvas
+                boolean_field_op(8, 7),  // in-frame state canvas
             ],
         );
+        let canvas = |ptr: u32, parent: Option<u32>| {
+            json!({ "_Pointer_": format!("ptr:{ptr}"), "_Type_": "BuildingBlocks_WidgetCanvas",
+                    "parent": parent.map(|p| format!("_PointsTo_:ptr:{p}")) })
+        };
+        rv["scene"] = json!([
+            canvas(1, None),
+            canvas(5, None),
+            canvas(10, Some(1)),
+            canvas(6, Some(1)),
+            canvas(8, Some(1)),
+        ]);
         let result = instantiated_false_widgets(&rv);
-        assert!(result.contains(&5), "AttractCanvas (ptr:5) hidden for Bed default");
-        assert!(
-            !result.contains(&6),
-            "MainMenuCanvas (ptr:6) shown as Bed cold-default"
-        );
-        assert!(result.contains(&8), "HealCanvas (ptr:8) hidden");
+        assert!(result.contains(&5), "out-of-frame canvas (ptr:5) hidden");
+        assert!(!result.contains(&6), "first in-frame state (ptr:6) is the cold default");
+        assert!(!result.contains(&10), "frame Header (ptr:10) stays visible");
+        assert!(result.contains(&8), "other in-frame state (ptr:8) hidden");
     }
 
     /// Direct-variable rule requires a group of ≥2 same-prefix variables.
@@ -775,11 +791,15 @@
             boolean_field_op(4, 11), // Header          = NOT Attract
             boolean_field_op(6, 5),  // MainMenuCanvas  = MainMenu
         ];
-        let subcanvas = |ptr: u32| {
+        // As in the bed record: AttractCanvas is top level next to the frame
+        // root ptr:1 and a pointer-less audio canvas; Header and MainMenuCanvas
+        // sit in the frame.
+        let subcanvas = |ptr: u32, parent: Option<u32>| {
             json!({
                 "_Pointer_": format!("ptr:{ptr}"),
                 "_Type_": "BuildingBlocks_WidgetCanvas",
                 "name": format!("C{ptr}"),
+                "parent": parent.map(|p| format!("_PointsTo_:ptr:{p}")),
                 "canvas": format!("file://./c{ptr}.json")
             })
         };
@@ -787,7 +807,11 @@
             "_Type_": "BuildingBlocks_Canvas",
             "staticVariables": [],
             "operations": ops,
-            "scene": [subcanvas(2), subcanvas(4), subcanvas(6)]
+            "scene": [
+                { "_Pointer_": "ptr:1", "_Type_": "BuildingBlocks_DisplayWidget", "parent": null },
+                { "_Type_": "BuildingBlocks_WidgetCanvas", "name": "Audio", "parent": null },
+                subcanvas(2, None), subcanvas(4, Some(1)), subcanvas(6, Some(1))
+            ]
         });
         let result = instantiated_false_widgets(&rv);
         // Cold-default picks MainMenu → MainMenuCanvas (ptr:6) shown; AttractCanvas
