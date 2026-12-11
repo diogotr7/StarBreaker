@@ -342,6 +342,59 @@ incident meter was not built for this. The next step is a solved Hyun 6 camera.
 canopy (+0.03 EV), the two shots with a bright opening. These shots cannot tell which value
 the meter uses.
 
+**Hyun 6 with a solved camera (WOR-1555): the view is fixed, the done line still fails.** The
+WOR-1505 rig was deleted after WOR-1534, so this uses the WOR-1548 Hyun scene
+(`ships/wor1548/hyun.blend`). The `engine` rule fits nothing, so Hyun 6 needs only its own
+render and game frame. `exposure_fit.py` needs a second row; a Hyun 4 render (from the
+unconverged WOR-1548 camera, not the best known one) was only that filler, so its numbers are
+left out and the line and constant fits mean nothing.
+
+- Camera. `blender_solve.py` drifts on this shot: 0.9 m off the centre line and 16° of roll,
+  on a level, centred game frame (WOR-1505 saw the same drift). The cause: the cockpit glass
+  is in the position pass, so its mesh edges become ship edges where the game frame shows the
+  hangar through the glass. A level fit (roll 0, the 14 glass objects left out of the passes,
+  the solver's two-way edge score, 4 render-and-fit steps) puts the window
+  frame, the lip under it and both side panels on the game's edges: location
+  (-0.24, -2.33, 30.32), 31° down, yaw 0.6°, FOV 100.7. Fit error: `score_cap4` 6.07 (forward
+  plus reverse mean edge distance, each capped at 4 px, at 960x540; compare a new solve on this
+  score). Not converged: the last step still moved 2.0 px. Camera:
+  `reference/in-game/Hyun/cams/hyun_6.json` (`extra.solve` has every step); script, glass list and
+  passes: `reference/in-game/Hyun/hyun_6_solve/`.
+  The seat sits about 40 px (of 960) left of the game's seat, while the frame around it
+  matches. That points to the seat's pose, not the camera.
+- Render: `render_shots.py`, 960x540, 128 samples, `--exposure auto`. Scene EV 7.60.
+
+| Rule | Hyun 6 (left, right, all) |
+|---|---|
+| engine (no fit) | 8.69, 12.05, 11.27 |
+| engine, `logLumReflected` (10 stops) | 8.69, 12.05, 11.27 |
+
+The left and right thirds now agree: 12.05 / 8.69 = 1.39x, inside the 2.25x the done line
+allows. But the whole frame is 9 to 12x too bright, so the done line (both within 1.5x) is
+not met. The frame implies evComp -4.27; the engine curve gives -1.27 at EV 7.60, so the
+engine exposure is 3.0 EV too high. `logLumReflected` equals `logLumScene` here: the
+frame spans less than 10 stops.
+
+The incident meter was not built, because it cannot close a gap of this size with the exe's
+defaults. With `evComp` the engine curve, `log2(exposure)` moves by `-(1 - slope)` per EV of
+metered log luminance: -0.325 below EV 8, -0.625 above. So a 3.0 EV darker exposure from EV
+7.60 needs the metered value to rise by about 5.0 EV. Mode 2 blends the two meters at 0.5 (in
+log2, most likely), so the incident meter would have to read about 10 EV above the reflected
+one: a mean albedo near 0.001. The render's interior walls are pale, not black. An incident-only
+meter would still need about 5 EV (albedo near 0.03). The mode-3 clamp is CPU code (not in
+the cache), so it is not counted here.
+
+Where the brightness comes from: with the ship's own lamps off, the frame's mean log luminance
+drops 3.55 EV. The interior lamps carry all of it (exterior lamps off: no change). Every ship lamp
+is in `defaultState` (teal; `auxiliaryState` and `emergencyState` are red and orange, which the
+game frame does not show). The two nearest, `LightGroup_bridge-010` / `-022` (point, 172 W),
+are about 0.9 m from the camera. WOR-1452's hand-placed Hyun 6 read scene EV 3.96 for a view
+"close to the game view", 3.6 EV darker than this render, but that scene and camera are deleted,
+so the two cannot be compared. The next place to look is the Hyun bridge's absolute light level
+(its interior lamps against the light rule, as WOR-1524 did for the Clipper), not the meter.
+Lamp A/B script (`ab.py`) and the fit outputs are kept with the solve in
+`reference/in-game/Hyun/hyun_6_solve/`.
+
 **Not applied, and why:**
 
 - `r_ExposureMultiplierMin` / `Max`. If they were `minExposure` / `maxExposure` in the
