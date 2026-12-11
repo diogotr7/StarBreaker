@@ -2,7 +2,8 @@
 //!
 //! [`write_light_node_tree`] writes the embedded `ShaderNodeTree` of one lamp:
 //! an Emission node into the Light Output, with the gobo image driving the
-//! Emission colour ([`LightGobo`]) and the engine's distance window
+//! Emission colour ([`LightGobo`], looked up from the light's centre by
+//! `light_tree_point.rs`, as the engine does) and the engine's distance window
 //! ([`LightDistance`]: [`LightWindow`] for punctual lights, [`PlanarWindow`] for
 //! area lights) times the clip box ([`crate::LampClipBox`], built in
 //! `light_tree_clip.rs`) driving the Emission strength. Rule:
@@ -20,6 +21,9 @@ pub struct LightGobo<'a> {
     pub image_filepath: &'a str,
     /// False when another lamp already wrote this Image datablock.
     pub write_image_block: bool,
+    /// The lamp's full cone angle (radians, Blender `spot_size`): the projector
+    /// frustum the gobo spans.
+    pub spot_size: f32,
 }
 
 /// Star Engine distance terms for one Omni / SoftOmni / Projector light.
@@ -333,6 +337,8 @@ pub fn write_light_node_tree(
     g.nodes[output].flag |= NODE_DO_OUTPUT;
     g.link(ptrs, (emission, 0), (output, 0));
 
+    // The shaded point in the lamp's frame, shared by the gobo and the clip box.
+    let mut point: Option<(usize, usize)> = None;
     let mut image_tile_ptr = 0;
     if let Some(gobo) = gobo {
         let tex = g.node(
@@ -350,6 +356,9 @@ pub fn write_light_node_tree(
         g.nodes[tex].storage_ptr = storage_ptr;
         write_block(out, b"DATA", SDNA_IDX_NODE_TEX_IMAGE, storage_ptr, 1, &gobo_image_storage());
         g.link(ptrs, (tex, 0), (emission, 0));
+        let point = *point.get_or_insert_with(|| crate::light_tree_point::shaded_point_in_lamp(&mut g, out, ptrs));
+        let uv = crate::light_tree_point::gobo_uv(&mut g, ptrs, point, gobo.spot_size);
+        g.link(ptrs, uv, (tex, 0));
     }
 
     // Each factor of the Emission strength, as (node, output socket).
@@ -360,7 +369,8 @@ pub fn write_light_node_tree(
         None => {}
     }
     if let Some(clip_box) = clip_box {
-        factors.push(crate::light_tree_clip::clip_box_factor(&mut g, out, ptrs, clip_box));
+        let point = *point.get_or_insert_with(|| crate::light_tree_point::shaded_point_in_lamp(&mut g, out, ptrs));
+        factors.push(crate::light_tree_clip::clip_box_factor(&mut g, ptrs, point, clip_box));
     }
     let strength = factors.into_iter().reduce(|acc, next| {
         let product = g.math(ptrs, "window box", MATH_MULTIPLY, false, -100.0, [0.0; 3]);

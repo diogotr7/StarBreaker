@@ -118,6 +118,45 @@ class CyclesWindowTests(unittest.TestCase):
         self.assertAlmostEqual(value, 3.0 * 0.25, places=6)
 
 
+class GoboProjectionTests(unittest.TestCase):
+    """The projector gobo is looked up from the light's centre (WOR-1570). Values are synthetic."""
+
+    SPOT = math.radians(95.0)
+
+    def test_uv_is_the_centre_projection_over_the_cone(self):
+        self.assertEqual(MODULE.gobo_uv((0.0, 0.0, -2.0), self.SPOT), (0.5, 0.5))
+        edge = math.tan(self.SPOT / 2)
+        u, v = MODULE.gobo_uv((edge * 3.0, 0.0, -3.0), self.SPOT)
+        self.assertAlmostEqual(u, 1.0, places=6)
+        self.assertAlmostEqual(v, 0.5, places=6)
+        u, v = MODULE.gobo_uv((0.0, -edge, -1.0), self.SPOT)
+        self.assertAlmostEqual(v, 0.0, places=6)
+
+    def test_built_uv_follows_the_shaded_point_not_the_bulb_sample(self):
+        from types import SimpleNamespace
+        import sys
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import fake_nodes
+
+        fake_nodes.install(self)
+        tree = fake_nodes.Tree("light")
+        uv = MODULE.build_gobo_uv(tree, self.SPOT)
+        shaded = (0.3, 0.64, -0.9)  # the lit point, lamp frame
+        turn = lambda v: (v[1], -v[0], v[2])  # a turned lamp: world -> object
+        unturn = lambda v: (-v[1], v[0], v[2])
+        # Two samples on a 0.2 m bulb see the same point: the UV must not move.
+        for sample in ((0.0, 0.0, 0.0), (0.2, 0.0, 0.0), (0.0, -0.14, 0.14)):
+            to_point = [shaded[i] - sample[i] for i in range(3)]
+            d = math.sqrt(sum(c * c for c in to_point))
+            context = fake_nodes.FakeContext(
+                ray_length=d, object_coordinate=sample, world_to_object=turn,
+                incoming=unturn(tuple(c / d for c in to_point)))
+            got = fake_nodes.evaluate(uv, context)
+            want = MODULE.gobo_uv(shaded, self.SPOT)
+            self.assertAlmostEqual(got[0], want[0], places=6, msg=sample)
+            self.assertAlmostEqual(got[1], want[1], places=6, msg=sample)
+
+
 class PlanarWindowTests(unittest.TestCase):
     """Planar lights fade at lightRadius too (WOR-1517 rule, add-on WOR-1533)."""
 

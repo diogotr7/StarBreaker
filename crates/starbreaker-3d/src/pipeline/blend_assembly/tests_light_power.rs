@@ -272,8 +272,10 @@ fn scene_blend_lamp_writes_the_window_into_the_emission_strength() {
     let (nodes, links) = lamp_tree(&bytes);
 
     let count = |idname: &str| nodes.iter().filter(|n| n.0 == idname).count();
-    assert_eq!(count("ShaderNodeLightPath"), 1);
-    assert_eq!(count("ShaderNodeMath"), 8);
+    // One Light Path for the window, one for the shaded point of the gobo lookup.
+    assert_eq!(count("ShaderNodeLightPath"), 2);
+    // 8 window nodes and 5 of the gobo projection (depth, 2 x (divide, + 0.5)).
+    assert_eq!(count("ShaderNodeMath"), 13);
     assert_eq!((count("ShaderNodeEmission"), count("ShaderNodeTexImage")), (1, 1));
     // One clamped MULTIPLY_ADD (36): the fade window.
     assert_eq!(nodes.iter().filter(|n| n.0 == "ShaderNodeMath" && n.2 == 1).map(|n| n.1).collect::<Vec<_>>(), [36]);
@@ -282,7 +284,13 @@ fn scene_blend_lamp_writes_the_window_into_the_emission_strength() {
     assert!(into_emission.iter().any(|l| l.0 == "ShaderNodeMath" && l.3 == "Strength"), "{links:?}");
     assert!(into_emission.iter().any(|l| l.0 == "ShaderNodeTexImage" && l.3 == "Color"), "{links:?}");
     let ray_length_uses = links.iter().filter(|l| l.0 == "ShaderNodeLightPath" && l.1 == "Ray Length").count();
-    assert_eq!(ray_length_uses, 3);
+    assert_eq!(ray_length_uses, 4);
+    // The gobo is looked up from the light's centre (WOR-1570), not Cycles' bulb-sample UV.
+    assert!(
+        links.iter().any(|l| l.0 == "ShaderNodeCombineXYZ" && l.2 == "ShaderNodeTexImage" && l.3 == "Vector"),
+        "{links:?}"
+    );
+    assert!(links.iter().any(|l| l.0 == "ShaderNodeTexCoord" && l.1 == "Object"), "{links:?}");
     if let Ok(path) = std::env::var("SB_LIGHT_WINDOW_PROBE_BLEND") {
         std::fs::write(path, &bytes).unwrap();
     }

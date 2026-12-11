@@ -4455,7 +4455,7 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
                     write_image_block = true;
                     (image_ptr, image_name)
                 };
-                (image_ptr, image_name, normalized_path, write_image_block)
+                (image_ptr, image_name, normalized_path, write_image_block, light.spot_size)
             })
         } else {
             None
@@ -4632,11 +4632,12 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
             write_idprop_blocks(&mut out, props);
         }
         if node_tree_ptr != 0 {
-            let gobo = gobo_blocks.as_ref().map(|(image_ptr, image_name, image_filepath, write_image_block)| LightGobo {
+            let gobo = gobo_blocks.as_ref().map(|(image_ptr, image_name, image_filepath, write_image_block, spot_size)| LightGobo {
                 image_ptr: *image_ptr,
                 image_name,
                 image_filepath,
                 write_image_block: *write_image_block,
+                spot_size: *spot_size,
             });
             write_light_node_tree(
                 &mut out,

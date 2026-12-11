@@ -445,6 +445,10 @@ printing.
     lamps get the cut-off alone (`build_planar_window`); a record's `clip_box`
     multiplies in the light clip box (`build_clip_box`, WOR-1533), mapped by the
     lamp's actual rotation. Probes: `tests/test_light_window_blender.py`.
+  - A spot's gobo image reads `build_gobo_uv` (exporter `light_tree_point.rs`): the
+    engine's lookup from the light centre. Cycles' own spot UV (Texture Coordinate
+    > UV, or an unlinked Vector) comes from the sampled bulb point and blurs the gobo
+    by the bulb (WOR-1570). Test a gobo with a non-linear pattern: blur keeps a linear ramp.
   - Suns and old packages without the fields keep the legacy
     conversion (`intensity_cd * 4π/683`, `× LIGHT_VISUAL_GAIN` for point/spot;
     retirement: WOR-1049).

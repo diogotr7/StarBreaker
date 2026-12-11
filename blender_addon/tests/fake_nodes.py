@@ -435,6 +435,10 @@ class FakeContext:
     fps_base: float = 1.001
     #: Light Path "Ray Length": in a light's tree, the distance from the shaded point to the light.
     ray_length: float = 5.0
+    #: Texture Coordinate "Object": in a light's tree, the sampled point of the light in its frame.
+    object_coordinate: tuple = (0.0, 0.0, 0.0)
+    #: A Vector Transform of a direction from world to object (default: the object is not turned).
+    world_to_object: Callable[[tuple], tuple] = lambda v: tuple(v)
 
 
 def drive(socket: Socket, context: FakeContext) -> float:
@@ -551,7 +555,10 @@ def evaluate(socket: Socket, context: FakeContext, frame: Any = None) -> Any:
     if kind == "ShaderNodeCameraData":
         return {"View Distance": context.view_distance, "View Z Depth": context.view_z_depth}[socket.name]
     if kind == "ShaderNodeTexCoord":
-        return {"Window": context.window}[socket.name]
+        return {"Window": context.window, "Object": context.object_coordinate}[socket.name]
+    if kind == "ShaderNodeVectorTransform" and node.convert_from == "WORLD":
+        assert (node.vector_type, node.convert_to) == ("VECTOR", "OBJECT")
+        return tuple(context.world_to_object(read(0)))
     if kind == "ShaderNodeVectorTransform":
         assert (node.vector_type, node.convert_from, node.convert_to) == ("VECTOR", "CAMERA", "WORLD")
         assert not node.inputs[0].links and tuple(read(0)) == (1.0, 0.0, 0.0)

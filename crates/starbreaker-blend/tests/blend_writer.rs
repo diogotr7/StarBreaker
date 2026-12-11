@@ -696,6 +696,9 @@ fn lamp_object_can_hide_camera_visibility() {
     assert_eq!(i16::from_le_bytes(ob[1082..1084].try_into().unwrap()), 0x0008);
 }
 
+/// A projector FOV of 95 degrees (full cone, radians), as Blender `spot_size`.
+const GOBO_SPOT_SIZE: f32 = 95.0 * std::f32::consts::PI / 180.0;
+
 #[test]
 fn light_gobo_node_tree_writes_embedded_data_before_image_id() {
     let mut out = Vec::new();
@@ -708,6 +711,7 @@ fn light_gobo_node_tree_writes_embedded_data_before_image_id() {
         "spot_075.dds",
         "//../../Data/Textures/lights/generic/spot_075.dds",
         true,
+        GOBO_SPOT_SIZE,
         &mut ptrs,
     );
     assert_eq!(&out[0..4], b"DATA");
@@ -733,6 +737,7 @@ fn light_gobo_node_tree_image_tex_node_type_is_143() {
         "spot.dds",
         "//spot.dds",
         true,
+        GOBO_SPOT_SIZE,
         &mut ptrs,
     );
     let idname = b"ShaderNodeTexImage";
@@ -760,6 +765,7 @@ fn light_gobo_node_tree_output_node_has_do_output_flag() {
         "spot.dds",
         "//spot.dds",
         true,
+        GOBO_SPOT_SIZE,
         &mut ptrs,
     );
     let idname = b"ShaderNodeOutputLight";
@@ -774,28 +780,38 @@ fn light_gobo_node_tree_output_node_has_do_output_flag() {
 }
 
 #[test]
-fn light_gobo_node_tree_has_no_texcoord_or_mapping_nodes() {
-    // Reference gobo.blend uses only 3 nodes: Image Texture → Emission → Light Output.
-    // No Texture Coordinate or Mapping nodes should be present.
+fn light_gobo_node_tree_projects_the_gobo_from_the_light_centre() {
+    // WOR-1570: the engine looks the projector texture up from the light's centre
+    // (`projectorMatrix * surfacePos`); Cycles' own spot UV comes from the sampled
+    // point on the bulb and blurs the gobo by the bulb size. The tree computes the
+    // shaded point in the lamp's frame and links its projection into the image.
     let mut out = Vec::new();
     let mut ptrs = PtrAlloc::new(0x2000);
-    write_light_gobo_node_tree(&mut out, 0x1000, 0x1010, 0x1020, "spot.dds", "//spot.dds", true, &mut ptrs);
-    assert!(
-        !out.windows(b"ShaderNodeTexCoord".len()).any(|w| w == b"ShaderNodeTexCoord"),
-        "ShaderNodeTexCoord must NOT be present in gobo node tree"
-    );
-    assert!(
-        !out.windows(b"ShaderNodeMapping".len()).any(|w| w == b"ShaderNodeMapping"),
-        "ShaderNodeMapping must NOT be present in gobo node tree"
-    );
+    write_light_gobo_node_tree(&mut out, 0x1000, 0x1010, 0x1020, "spot.dds", "//spot.dds", true, GOBO_SPOT_SIZE, &mut ptrs);
+    let has = |idname: &[u8]| out.windows(idname.len()).any(|w| w == idname);
+    for idname in [
+        &b"ShaderNodeTexCoord"[..],
+        b"ShaderNodeNewGeometry",
+        b"ShaderNodeVectorTransform",
+        b"ShaderNodeSeparateXYZ",
+        b"ShaderNodeCombineXYZ",
+    ] {
+        assert!(has(idname), "{} missing from the gobo tree", String::from_utf8_lossy(idname));
+    }
+    assert!(!has(b"ShaderNodeMapping"), "the gobo tree needs no Mapping node");
+    // The projection's depth factor carries -2 tan(spot_size / 2).
+    let scale = (-2.0 * (GOBO_SPOT_SIZE * 0.5).tan()).to_le_bytes();
+    assert!(out.windows(4).any(|w| w == scale), "no -2 tan(spot_size / 2) constant in the tree");
 }
 
 #[test]
-fn light_gobo_node_tree_has_two_links() {
-    // Simple 3-node chain has 2 links: ImageTex.Color→Emission.Color, Emission→LightOutput
+fn light_gobo_node_tree_links_the_image_vector() {
+    // Image -> Emission -> Output (2 links), the shaded point (5: Incoming ->
+    // transform -> scale, Ray Length -> scale, Object -> add, scale -> add) and the
+    // projection (point -> separate, z -> depth, 4 per axis, uv -> image: 11) = 18 links.
     let mut out = Vec::new();
     let mut ptrs = PtrAlloc::new(0x2000);
-    write_light_gobo_node_tree(&mut out, 0x1000, 0x1010, 0x1020, "spot.dds", "//spot.dds", true, &mut ptrs);
+    write_light_gobo_node_tree(&mut out, 0x1000, 0x1010, 0x1020, "spot.dds", "//spot.dds", true, GOBO_SPOT_SIZE, &mut ptrs);
     // Block header layout: [code:4][sdna_idx:4][old_ptr:8][data_len:4][pad:4][count:4][pad:4] = 32 bytes
     // SDNA index is at bytes 4-7 as u32 le; SDNA_IDX_BNODE_LINK = 470
     const HDR: usize = 32;
@@ -806,7 +822,7 @@ fn light_gobo_node_tree_has_two_links() {
             && u32::from_le_bytes([h[4], h[5], h[6], h[7]]) == 470
         })
         .count();
-    assert_eq!(link_count, 2, "Expected 2 node links (SDNA 470), got {link_count}");
+    assert_eq!(link_count, 18, "Expected 18 node links (SDNA 470), got {link_count}");
 }
 
 #[test]
@@ -817,7 +833,7 @@ fn light_gobo_node_tree_image_tex_texmapping_scale_is_one() {
     // Zeroed storage → size=(0,0,0) → all UV lookups collapse to edge pixel → black gobo.
     let mut out = Vec::new();
     let mut ptrs = PtrAlloc::new(0x2000);
-    write_light_gobo_node_tree(&mut out, 0x1000, 0x1010, 0x1020, "spot.png", "//spot.png", true, &mut ptrs);
+    write_light_gobo_node_tree(&mut out, 0x1000, 0x1010, 0x1020, "spot.png", "//spot.png", true, GOBO_SPOT_SIZE, &mut ptrs);
 
     const HDR: usize = 32;
     let storage_pos = out
@@ -870,7 +886,7 @@ fn light_gobo_node_tree_image_tex_iuser_frames_and_sfra() {
     // iuser.frames at offset 960+12=972; iuser.sfra at offset 960+20=980.
     let mut out = Vec::new();
     let mut ptrs = PtrAlloc::new(0x2000);
-    write_light_gobo_node_tree(&mut out, 0x1000, 0x1010, 0x1020, "spot.dds", "//spot.dds", true, &mut ptrs);
+    write_light_gobo_node_tree(&mut out, 0x1000, 0x1010, 0x1020, "spot.dds", "//spot.dds", true, GOBO_SPOT_SIZE, &mut ptrs);
 
     // Find the NodeTexImage storage DATA block (SDNA_IDX_NODE_TEX_IMAGE = 531)
     const HDR: usize = 32;
@@ -898,7 +914,7 @@ fn light_gobo_node_tree_image_has_tile_block() {
     const HDR: usize = 32;
     let mut out = Vec::new();
     let mut ptrs = PtrAlloc::new(0x2000);
-    write_light_gobo_node_tree(&mut out, 0x1000, 0x1010, 0x1020, "gobo.png", "//gobo.png", true, &mut ptrs);
+    write_light_gobo_node_tree(&mut out, 0x1000, 0x1010, 0x1020, "gobo.png", "//gobo.png", true, GOBO_SPOT_SIZE, &mut ptrs);
 
     let tile_block_pos = out.windows(HDR).position(|h| {
         &h[0..4] == b"DATA"
@@ -920,7 +936,7 @@ fn light_gobo_node_tree_image_tile_ptr_in_image_block() {
     const HDR: usize = 32;
     let mut out = Vec::new();
     let mut ptrs = PtrAlloc::new(0x2000);
-    write_light_gobo_node_tree(&mut out, 0x1000, 0x1010, 0x1020, "gobo.png", "//gobo.png", true, &mut ptrs);
+    write_light_gobo_node_tree(&mut out, 0x1000, 0x1010, 0x1020, "gobo.png", "//gobo.png", true, GOBO_SPOT_SIZE, &mut ptrs);
 
     let image_pos = out.windows(HDR).position(|h| {
         &h[0..4] == b"IM\0\0"

@@ -7,6 +7,9 @@ Runs ``light_window_blender_probe.py`` (skipped when Blender is not installed;
 exporter's. Rule: ``docs/engine-light-ambient-exposure-rule.md`` section 2.
 ``light_clip_box_blender_probe.py`` renders the add-on's light clip box and Planar
 window (WOR-1533; rule "Light clip box", section 1 "Planar lights").
+``light_gobo_blender_probe.py`` renders the projector gobo looked up from the
+light's centre (WOR-1570), the add-on's and, with ``SB_LIGHT_WINDOW_PROBE_BLEND``,
+the exporter's.
 """
 
 from __future__ import annotations
@@ -21,6 +24,7 @@ from pathlib import Path
 
 PROBE = Path(__file__).resolve().parent / "light_window_blender_probe.py"
 CLIP_BOX_PROBE = Path(__file__).resolve().parent / "light_clip_box_blender_probe.py"
+GOBO_PROBE = Path(__file__).resolve().parent / "light_gobo_blender_probe.py"
 BLENDER = os.environ.get("BLENDER_BIN") or shutil.which("blender")
 #: Blender 5.3.1 reads 0.998 / 0.249 / 0.000 for both trees. The fade band is
 #: steep and the sphere light (radius 0.2 m) spreads Ray Length over +-rb.
@@ -54,6 +58,15 @@ class LightWindowBlenderTests(unittest.TestCase):
     @unittest.skipUnless(os.environ.get("SB_LIGHT_WINDOW_PROBE_BLEND"), "set SB_LIGHT_WINDOW_PROBE_BLEND")
     def test_exporter_window_is_full_then_fades_then_cuts_off(self) -> None:
         self._check(self._run(os.environ["SB_LIGHT_WINDOW_PROBE_BLEND"]))
+
+    def test_addon_gobo_is_looked_up_from_the_light_centre(self) -> None:
+        # Blender 5.3.1: max error 0.0004; Cycles' own spot UV (bulb sample) is 0.51 off.
+        self._check(self._run(probe=GOBO_PROBE))
+
+    @unittest.skipUnless(os.environ.get("SB_LIGHT_WINDOW_PROBE_BLEND"), "set SB_LIGHT_WINDOW_PROBE_BLEND")
+    def test_exporter_gobo_is_looked_up_from_the_light_centre(self) -> None:
+        # Blender 5.3.1: max error 0.0008.
+        self._check(self._run(os.environ["SB_LIGHT_WINDOW_PROBE_BLEND"], probe=GOBO_PROBE))
 
 
 if __name__ == "__main__":

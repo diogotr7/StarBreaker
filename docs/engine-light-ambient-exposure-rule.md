@@ -255,6 +255,26 @@ clamped Multiply Add), strength `(g h)^2`. Cycles 5.3.1, white plane, `rb = 0.2`
 far field 0.998 at `0.5 R`, 0.249 at `0.9 R` (rule 0.25), 0.000 at `1.05 R`, the
 same for the exporter's and the add-on's tree.
 
+### Projector gobo lookup (WOR-1570)
+
+The engine samples a projector's texture at the shaded point projected from the
+light's centre (`MergedTiledShading`: `vProjTC = projectorMatrix * surfacePos`,
+`SpotTexArray.SampleLevel(..., 0)` with a border sampler), so a gobo's edges stay
+sharp whatever the bulb radius. Cycles' own spot UV comes from the sampled point
+on the bulb: with `shadow_soft_size = rb` the gobo is averaged over the bulb as
+seen from the point (`rb = 0.2` at 1.1 m spreads it by about ±0.1 in UV; the
+Clipper's square soft-edge gobo read 0.18 instead of 0.014 at the engine-room
+console glass, 35.5° off the axis of a 95° projector). Both writers therefore drive
+the gobo Image Texture's Vector with the centre projection of the shaded point in
+the lamp's frame (the point of "Light clip box"), keeping Cycles' orientation:
+`u, v = 0.5 + 0.5 (x, y) / (-z tan(spot_size / 2))`, `u` along the lamp's +X.
+Exporter `light_tree_point.rs`, add-on `light_power.build_gobo_uv`. Cycles 5.3.1
+(`light_gobo_blender_probe.py`, 0.2 m bulb, turned lamp under a turned parent, a
+sine pattern of period 1/6 so a blur shows): 0.0004 / 0.0008 off for the add-on /
+exporter tree, 0.51 off with Cycles' own UV. On the Clipper shot 7 frame this moves
+the console glass by 1% only: the gobo's bright square edge still crosses the top
+of the glass, so the rest of that gap is not the lookup.
+
 What the export and add-on do today (`socpak.rs`
 `authored_light_intensity_to_candela`, add-on `_light_energy_to_blender`):
 `P = I · 1500 · 4π/683 · 20 ≈ 552 · I` for point/spot, and

@@ -1227,8 +1227,11 @@ class OrchestrationMixin:
         No-op when ``light.projector_texture`` is empty or the texture cannot
         be resolved under the current package. Uses the shared
         ``StarBreaker Runtime Gobo`` group so the light's top-level graph
-        stays minimal (TexCoord -> Mapping -> Image -> Gobo -> Output).
+        stays minimal (coordinate -> Image -> Gobo -> Output). A spot lamp looks
+        the image up from its centre over its cone (``light_power.build_gobo_uv``,
+        the engine's projector lookup, WOR-1570); another lamp uses Cycles' UV.
         """
+        from .light_power import build_gobo_uv
         from .utils import _light_gobo_strength, _light_gobo_texcoord_output_name
 
         projector_texture = getattr(light, "projector_texture", None)
@@ -1248,10 +1251,6 @@ class OrchestrationMixin:
         links = node_tree.links
         nodes.clear()
 
-        tex_coord = nodes.new("ShaderNodeTexCoord")
-        tex_coord.location = (-800, 0)
-        mapping = nodes.new("ShaderNodeMapping")
-        mapping.location = (-600, 0)
         tex_image = nodes.new("ShaderNodeTexImage")
         tex_image.location = (-400, 0)
         tex_image.image = self._load_shared_image(str(resolved), is_color=True)
@@ -1280,8 +1279,11 @@ class OrchestrationMixin:
         output = nodes.new("ShaderNodeOutputLight")
         output.location = (100, 0)
 
-        links.new(tex_coord.outputs[_light_gobo_texcoord_output_name()], mapping.inputs["Vector"])
-        links.new(mapping.outputs["Vector"], tex_image.inputs["Vector"])
+        if light_data.type == "SPOT":
+            coordinate = build_gobo_uv(node_tree, light_data.spot_size)
+        else:
+            coordinate = nodes.new("ShaderNodeTexCoord").outputs[_light_gobo_texcoord_output_name()]
+        links.new(coordinate, tex_image.inputs["Vector"])
         links.new(tex_image.outputs["Color"], gobo.inputs["Gobo Image"])
         links.new(gobo.outputs["Shader"], output.inputs["Surface"])
 

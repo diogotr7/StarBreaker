@@ -22,6 +22,7 @@ pub mod shape_keys;
 mod idprop;
 mod light_tree;
 mod light_tree_clip;
+mod light_tree_point;
 mod ui_prefix;
 
 pub use idprop::{allocate_idprop_blocks, write_idprop_blocks, IdPropBlocks};
@@ -1816,8 +1817,9 @@ pub fn write_world_with_sky_shader(
 
 /// Write a file-backed projector/gobo shader graph for a Lamp.
 ///
-/// Simple 3-node graph matching the reference: `Image Texture -> Emission -> Light Output`.
-/// The Image Texture node's `iuser` is initialized with Blender's defaults
+/// `Image Texture -> Emission -> Light Output`, the image looked up from the
+/// light's centre over the cone `spot_size` (full angle, radians; see
+/// `light_tree_point.rs`). The Image Texture node's `iuser` is initialized with Blender's defaults
 /// (`frames=100`, `sfra=1`) so the image is properly associated during GPU evaluation.
 pub fn write_light_gobo_node_tree(
     out: &mut Vec<u8>,
@@ -1827,9 +1829,10 @@ pub fn write_light_gobo_node_tree(
     image_name: &str,
     image_filepath: &str,
     write_image_block: bool,
+    spot_size: f32,
     ptrs: &mut PtrAlloc,
 ) {
-    let gobo = LightGobo { image_ptr, image_name, image_filepath, write_image_block };
+    let gobo = LightGobo { image_ptr, image_name, image_filepath, write_image_block, spot_size };
     write_light_node_tree(out, lamp_ptr, node_tree_ptr, Some(&gobo), None, None, ptrs);
 }
 

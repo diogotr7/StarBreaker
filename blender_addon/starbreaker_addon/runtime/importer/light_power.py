@@ -8,8 +8,10 @@ its rectangle. Blender's point light of power ``P`` gives ``P / (4 pi^2 d^2)``
 render in engine scene units. The Cycles window (``cycles_window``,
 ``build_window``; ``planar_window`` for an area lamp) and the light clip box
 (``lamp_clip_box``, ``build_clip_box``, WOR-1517 / WOR-1533) put the engine's
-distance and box terms into the light's node tree (``wire_light_strength``); it
-only uses the node tree it is given, so the module stays bpy-free.
+distance and box terms into the light's node tree (``wire_light_strength``).
+``build_gobo_uv`` looks a projector gobo up from the light's centre, as the
+engine does (``gobo_uv``, WOR-1570). It only uses the node tree it is given,
+so the module stays bpy-free.
 Rule: ``docs/engine-light-ambient-exposure-rule.md``.
 """
 import math
@@ -219,12 +221,11 @@ def clip_box_factor(box: dict, p) -> float:
     return product * product
 
 
-def build_clip_box(node_tree, box: dict):
-    """Add the clip-box nodes to a light's ``node_tree``; return the factor output socket.
+def shaded_point(node_tree):
+    """Add the nodes of the lit point in the lamp's frame; return its output socket.
 
-    The shaded point in the lamp's frame is
     ``Texture Coordinate > Object + (World -> Object)(Geometry > Incoming) * Ray Length``
-    (measured in Cycles 5.3.1, parented and turned lamp; exporter ``light_tree_clip.rs``).
+    (measured in Cycles 5.3.1, parented and turned lamp; exporter ``light_tree_point.rs``).
     """
     nodes, links = node_tree.nodes, node_tree.links
     transform = nodes.new("ShaderNodeVectorTransform")
@@ -232,8 +233,44 @@ def build_clip_box(node_tree, box: dict):
     links.new(nodes.new("ShaderNodeNewGeometry").outputs["Incoming"], transform.inputs[0])
     to_point = _vector_math(node_tree, "SCALE", transform.outputs[0], (0.0, 0.0, 0.0))
     links.new(nodes.new("ShaderNodeLightPath").outputs["Ray Length"], to_point.inputs["Scale"])
-    point = _vector_math(node_tree, "ADD", nodes.new("ShaderNodeTexCoord").outputs["Object"], to_point.outputs[0])
-    from_corner = _vector_math(node_tree, "SUBTRACT", point.outputs[0], box["origin"]).outputs[0]
+    return _vector_math(node_tree, "ADD", nodes.new("ShaderNodeTexCoord").outputs["Object"], to_point.outputs[0]).outputs[0]
+
+
+def gobo_uv(p, spot_size: float) -> tuple[float, float]:
+    """The gobo texture coordinate of point ``p`` of the lamp's frame.
+
+    The engine samples the projector texture at ``projectorMatrix * surfacePos``
+    (``MergedTiledShading``): from the light's centre over the projector FOV.
+    Cycles' own spot UV comes from the sampled point on the bulb, which blurs the
+    gobo by the bulb size. Cycles' orientation is kept: ``u`` along the lamp's +X,
+    ``v`` along +Y, ``0.5 + 0.5 (x, y) / (-z tan(spot_size / 2))``.
+    """
+    scale = -2.0 * math.tan(spot_size * 0.5) * p[2]
+    return (p[0] / scale + 0.5, p[1] / scale + 0.5)
+
+
+def build_gobo_uv(node_tree, spot_size: float):
+    """Add the ``gobo_uv`` nodes of the shaded point; return the vector socket for the gobo image.
+
+    The same graph as the exporter's ``scene.blend`` lamps (``light_tree_point.rs``).
+    """
+    nodes, links = node_tree.nodes, node_tree.links
+    separate = nodes.new("ShaderNodeSeparateXYZ")
+    links.new(shaded_point(node_tree), separate.inputs[0])
+    depth = _math(node_tree, "MULTIPLY", separate.outputs["Z"], -2.0 * math.tan(spot_size * 0.5))
+    combine = nodes.new("ShaderNodeCombineXYZ")
+    for axis in ("X", "Y"):
+        ratio = _math(node_tree, "DIVIDE", separate.outputs[axis], depth)
+        links.new(_math(node_tree, "ADD", ratio, 0.5), combine.inputs[axis])
+    return combine.outputs["Vector"]
+
+
+def build_clip_box(node_tree, box: dict):
+    """Add the clip-box nodes to a light's ``node_tree``; return the factor output socket.
+
+    The box is tested at ``shaded_point`` (exporter ``light_tree_clip.rs``).
+    """
+    from_corner = _vector_math(node_tree, "SUBTRACT", shaded_point(node_tree), box["origin"]).outputs[0]
     product = None
     for k in range(3):
         u = _vector_math(node_tree, "DOT_PRODUCT", from_corner, box["to_box"][k]).outputs["Value"]
