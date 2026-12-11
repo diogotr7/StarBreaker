@@ -273,7 +273,43 @@ further factor is looked for.
 - Gap: a probe with `intensity > 1` scales indirect light inside its box
   (up to x4 in one Clipper volume), and an Ambient light scales it inside its
   radius (section 1). Cycles has no per-volume indirect gain; neither is
-  rendered, flagged here.
+  rendered, flagged here. With GI on, both gains mostly drop out (next section).
+
+### With GI on (WOR-1514)
+
+Sources: `TiledShadingFragLib` (`TiledForwardShading`), `MergedTiledShading`
+(`TiledLight_MainLoop`, `TiledLight_ProcessEnvProbe`), `MergedTiledShadingUtility`,
+`GlobalIllumination_EnvProbeCache`, `GlobalIllumination_Shared_Tracing`,
+`GlobalIllumination_Shared_ScreenLighting`.
+
+- The engine has **no constant ambient or fill term** for an indoor surface.
+  `ambientAcc` gets only: diffuse probes (`DiffuseCubeArray` irradiance x probe
+  colour, that is the probe `intensity`), and sky irradiance for pixels outside
+  every clip volume (`IsOutsidePixel`), weighted by `1 - probeWeightSum`.
+- With GI on, a surface closer than the GI far distance (`bDeferredGI`) skips
+  diffuse and specular probes and sets `noAmbient`. Its indirect diffuse is the GI
+  result (`GIOpaqueForward_Diffuse`), added after the light loop.
+- The GI is multi-bounce. The env-probe radiance cache shades each texel with
+  direct light plus bounce rays into the same cache (`ShadeEPRC_BounceLighting`:
+  `directRadiance + indirectRadiance`), and the screen tracer reuses last frame's
+  lit image (`GetScreenLighting`). The probe colour scale (`GetColorScale`) is used
+  only when a GI ray hits nothing (`GILight_SampleLightCacheOrCubemap` fallback).
+  So in an enclosed interior the probe `intensity` does not scale GI light.
+- In the forward path, Ambient lights multiply `ambientAcc`, which is 0 under GI
+  (`noAmbient`), so they do nothing there. The opaque deferred composite is not in
+  the shader cache. Whether Ambient lights scale opaque GI light is still unknown.
+- So the Blender match for an interior with GI on is Cycles path tracing with a black
+  world, as built. Measured on Clipper shot 6 (Cycles, 64 samples, no denoise, light
+  groups; the corridor walls are the pixels with a world normal near horizontal):
+  diffuse bounces 4 and 32 give the same wall median to 4 digits (5.06e-5). Diffuse
+  indirect light is 16% of it (4.24e-5 without it). Of the light on the walls (summed
+  over the pixels), 51% is hangar light through the open door, 43% ship emissive
+  meshes, 3% ship point lights, 2% ship spots and 1% ship area lights. The ship point
+  lights reach most of the wall (mean share per pixel 40%), but at a low level.
+  Scripts and outputs: `ships/wor1452/work/wor1514/` (`render_passes.py`, `analyse.py`).
+- The Clipper has no Ambient lights (section 1), so WOR-1448 removed no light from
+  the Clipper scene. The dark Clipper interior of WOR-1452 is not a missing ambient
+  term (`docs/game-tone-map-and-exposure.md`, "Interior fill light (WOR-1514)").
 
 ## 6. Exposure
 

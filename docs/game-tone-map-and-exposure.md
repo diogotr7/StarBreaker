@@ -214,6 +214,34 @@ is `neutral exposure * 2^evComp`, in the render's units.
 - So these renders cannot tell the exposure rule apart from the interior lighting.
   Fix the interior fill first, then run `exposure_fit.py` again.
 
+### Interior fill light (WOR-1514): no engine term is missing
+
+WOR-1514 looked for the engine's ambient term in the shader cache
+(`docs/engine-light-ambient-exposure-rule.md`, section 5, "With GI on"). There is no
+constant fill term. With GI on, indirect light is multi-bounce GI, which Cycles
+already renders: on Clipper shot 6, 32 diffuse bounces give the same result as 4.
+The Clipper has no Ambient lights, so WOR-1448 removed nothing from it. The
+`bucket0_fraction` of shots 6 and 7 is not black pixels: the corridor median is
+1.4e-4 scene units, and the 27% under the histogram floor `2^-14` lies between
+`2^-16` and `2^-14` (1st percentile 1.5e-5): dim, not unlit.
+
+So the renders stay as they are, and the rows above stay. The two rules still differ
+only in how dark the Clipper interior is, and that gap is now open in two places:
+
+- the light level of the Clipper interior (its interior lights and emissive strips,
+  for example the linked-glow amount in section 4 of the light rule, which is not
+  built), against the hangar seen through the door;
+- the exposure rule. `FrameState` also has `logLumScene`, `logLumIncident` and
+  `incidentSmooth`, and the `ExposureIncident` pass meters lighting without albedo
+  (the diffuse accumulator at sample points, with probes and Ambient lights, `ndotl`
+  culling, no specular). How `logLumMetered` is made from the scene and incident
+  meters is CPU code and is not in the cache. A pure incident meter does not fit:
+  `log2(game exposure) + metered` has a spread (sample standard deviation) of 3.1 EV
+  over the 8 shots when the meter reads the render's diffuse light passes
+  (`Diffuse Direct + Diffuse Indirect`, the surface normal as the meter normal),
+  against 1.7 EV when it reads the same renders' scene light. Scripts and outputs:
+  `ships/wor1452/work/wor1514/`.
+
 `render_report.json` records `bucket0_fraction` for each shot: the share of the
 frame's weight in the darkest bucket (black included). With no dark discard, a
 black backdrop counts at full weight and raises the exposure; read that number
