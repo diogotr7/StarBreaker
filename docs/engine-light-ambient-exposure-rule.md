@@ -170,10 +170,83 @@ to the rig lamps by script:
 | hull, floor | 1.0, 1.1 | unchanged | unchanged |
 
 After both, 75 to 91% of the wall light is the wall fills, which still light the
-walls inside their boxes under the engine's rule. Open for the rest: the tone
-curve's toe (`curveParams.z`, unknown CPU constant, `docs/game-tone-map-and-exposure.md`)
-darkens only the dark wall patches of the game frame, and the probe compares the
-game's display values with the rig's linear values as if the toe were 0.
+walls inside their boxes under the engine's rule.
+
+What is ruled out for the rest (WOR-1539):
+
+- **Tone curve toe.** It is off at the default settings (`r_ColorGrading = 2` disables it),
+  so measuring as if the toe were 0 is right. At its default of 1.0 it would still be only
+  about 1.5x on the darkest wall patches (`docs/game-tone-map-and-exposure.md`, tone curve).
+- **Key gobo values.** `spot_100.dds` (the six keys) is 8-bit with peak 1.0, and the export
+  keeps it. The engine applies no cone to a projector apart from the texture
+  (`GetSpotAttenuation` runs only for Planar lights in `TiledLight_ProcessLight`).
+- **A smaller diffuse bulb radius for SoftOmni lights.** The diffuse reads its bulb radius
+  from `attenuationParams.y` and the area specular reads it from `.x`, but the GI light
+  packing sets an Omni's specular bulb radius to `1 / attenuationBulbRadiusRcp`. So the two
+  radii are the same value.
+- **Rig wall fills too strong per light.** In Cycles before WOR-1611, a fill-sized bulb
+  (`rb = 10 m`, `t = 0.3`) was 0.69 / 0.85 / 0.92x of the rule at 12 / 20 / 30 m (section 2,
+  "Large bulbs"; now 1.000). That made the rig walls darker, not brighter.
+
+Floor/hull matches the game and both are key-lit, so the gap is between the fills and the
+keys.
+
+On the rebuilt rig (WOR-1607 export: clip box and Planar window in the lamps; camera
+`reference/in-game/Clipper/cams/clipper_1.json`, 1.28 px), with light-group passes, the
+rig/game wall-to-hull ratio is 3.20 / 2.44 / 2.67 / 2.64 (wall_ul, wall_ul_lo, wall_r,
+wall_r_lo). The fills (`rb = 10 m`, `t = 0.3`, `I = 0.2`) give 82 to 97% of the wall light.
+The six ceiling keys (`I = 5000`, `rb = 1 m`, 3 to 9 degrees off axis for the two that
+dominate) give 98% of the hull and floor light. That rig predates the WOR-1611 fix, so its
+fills are about 0.85x of the rule at the walls, and the gap at the rule is about 3x. Also
+ruled out (WOR-1539, scripts `ships/wor1539/c1/`):
+
+- **The rig's box walls.** The full hangar export from the same camera, with a white
+  Lambert override and direct light only, gets 0.95 to 1.36x the rig's fill light at the
+  wall patches. The real panels and overhangs do not shade the fills.
+- **Rig wall materials.** The full hangar with its real materials (projected decals off,
+  see below) has the same wall albedo as the rig (0.90 to 1.05x). Its walls are brighter
+  than the rig's, not darker. The mesh `Color` attribute at the patches is 0.9 to 1.0, as
+  the rig records it.
+- **Palette.** The wall chroma matches the game (rgb/g 0.54/1/1.66 against 0.59/1/1.54).
+  The Aeroview palette's primary (0.64) is brighter than the rig's grey (0.40).
+- **Camera-distance fade.** The fills have `fade_max_distance_m = 600`.
+- **Clip box placement.** The lamp trees put each fill's box on its own wall, lit from
+  z 14 to 58 m.
+
+So the rig follows the rule, and the game lights its walls with the fills about 3x weaker
+than the rule, relative to the keys. The engine term is not found yet.
+
+A full hangar import with `starbreaker_projected_decals` on (the default) renders every
+wall black (WOR-1623). The rig avoids this only because its walls sit 112 m above the
+projector boxes.
+
+Third reference on shot 1 (WOR-1539, after the WOR-1624 second opinion, which doubted the
+single hull patch as the key anchor; same render, `ships/wor1539/c1/meas2.py` to `keyrule.py`):
+
+- **The key anchor holds.** Five key-lit diffuse ship points at different places and beam
+  angles (hull top, nacelle, both wings) give rig/game 0.86 to 1.03 against the hull patch.
+  Two oblique, dark patches give 1.6 and 1.9. The keys do not light the ship
+  unevenly in a way the rig misses.
+- **The game has a non-key term the rig lacks.** In the game, the floor in the ship's
+  shadow is 0.126 of the lit floor; in the rig it is 0.018. The floor is dark metal, so
+  this is probably probe or GI reflection. It also falls on the game's walls, so the fills
+  alone light those walls even less than the measured ratio suggests: the gap is at least 3x.
+- **Ship placement in the hangar is off, but only by about 1.2x in light.** The camera was
+  solved on the ship with the hangar hidden, so nothing pins the hangar. Hangar features
+  (doors, alcoves, the far corner) reproject 125 to 210 px left of the game. A PnP on six of
+  them puts the game ship about 13 m along +x and turned 5 degrees against the scene's
+  placement. The keys are 130 to 165 m from the ship, so under the rule the key light on the
+  visible hull faces changes by 1.15 to 1.26x (0.49x on the -x faces, which the camera does
+  not see). That is in the right direction, but it is not the 3x.
+- **The clip-box formula.** The exporter and the add-on use the shader's own
+  `LightBoxFade`: `saturate(u / fadeMin) * saturate((1 - u) / (1 - fadeMax))` per axis,
+  product squared, in the light's frame. The fills' boxes have `fade_max.z = 0.5`, so half
+  of each box is a ramp, and the rig includes it.
+
+So the gap is still about 3x, between the SoftOmni wall fills and the Projector keys, and
+the GPU path matches the rule for both. What is left is the CPU light upload in the
+executable (a per-type or per-importance factor on the colour, or a per-light forced-fade
+fraction `f` other than 0.2). Neither is in the shader cache or in the data.
 
 ### Ambient lights (`lightType = Ambient`)
 
@@ -532,3 +605,4 @@ the constants are registered in `docs/game-tone-map-and-exposure.md`).
 | Planar lights: distance window `fade(d)` in Cycles | exporter lamp node tree (`light_tree.rs` `PlanarWindow`) + add-on `create_light` | exporter built (WOR-1517); add-on open |
 | light clip box (`RelativeClipBounds`, `ClipFadeAABB`) in the export and the Cycles lamp tree | exporter: `clip_box` light field (`socpak/light_clip_box.rs`), lamp node tree (`starbreaker-blend` `light_tree_clip.rs`); add-on `create_light` | exporter built (WOR-1517); add-on open |
 | render comparison against shot 1 | add-on | window only: bg/hull 2.31 -> 0.83 with `f = 0.2` (WOR-1361); albedo still open (WOR-1359) |
+| shot 1 wall fills ~3x over the game against the keys | open engine unknown | parked (WOR-1539): the GPU path matches the rule; the remaining candidate is the CPU light upload in the executable (per-type factor or forced-fade `f`). No hand scale. Reopen when a disassembler is available |

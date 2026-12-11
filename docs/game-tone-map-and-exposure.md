@@ -58,8 +58,17 @@ out    = m' * ratio * refWhite
 - It approaches 1.0 asymptotically: white point is display 1.0 = 80 nits.
 - It is hue-preserving (works on the max channel) but blends bright colours to
   white with per-hue exponents `e`.
-- `toeScale` (`curveParams.z`) is set by the engine on the CPU and is **not
-  known** from the shader cache. With `toeScale = 0` the toe is exactly linear.
+- `toeScale` (`curveParams.z`) is set by the engine on the CPU from the CVar
+  `r_HDRTonemappingCurveToe` (WOR-1539, LIVE 4.10.201 `StarCitizen.exe`). Its default is
+  1.0 and its help text says "Adjusts the image contrast by darkening shadow tones
+  (disabled when color grading is active)". `r_ColorGrading` defaults to 2 ("hdr color
+  grading"), so with the default settings the toe is off: `toeScale = 0`, and the toe is
+  exactly linear. Even at 1.0 it is small: `m^1.1` darkens a patch at `m = 0.02` by
+  about 1.5x. `r_HDRTonemappingCurve` defaults to 1 ("hue-preserving display mapping"). Both
+  registrations load the CVar's global into `r8` and call the console through `r9`/`r10`
+  (`mov r9, [rax + 0x48]; call r9`), with the float default in `xmm3`, and the global
+  is in `.bss`, so `exe_cvar_defaults.py` cannot read them. They were read by hand from
+  the disassembly at the name's `lea rdx`.
 
 ## sRGB output (`common.ToSRGB`)
 
@@ -107,7 +116,8 @@ exposure ones are CVar defaults in `StarCitizen.exe` ("Engine CVar defaults (WOR
 
 - the EV-compensation slopes / intercepts, `minExposure` / `maxExposure` (exe);
 - the histogram discard counts (exe);
-- `curveParams.z` (toe), bloom amount `optics.x`, grain strength `dither.x`;
+- `curveParams.z` (toe; now read from the exe, see the tone curve above), bloom amount
+  `optics.x`, grain strength `dither.x`;
 - the actual exposure of a given frame (it depends on what the camera sees).
 
 ## How to use it for the compare
