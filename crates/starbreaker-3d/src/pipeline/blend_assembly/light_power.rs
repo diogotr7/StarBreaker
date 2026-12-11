@@ -10,8 +10,15 @@
 //! add-on reads the same factor from the lamp (`starbreaker_light_power_per_intensity`)
 //! when it switches light states. Ambient lights get no lamp at all (the caller
 //! skips them, WOR-1448): they scale the engine's ambient term and add no light.
+//! [`cycles_window`] is the lamp's Cycles distance window (punctual and, since
+//! WOR-1517, Planar lights); [`lamp_clip_box`] turns the light's clip box into
+//! the lamp object's frame for the lamp node tree (rule "Light clip box").
 
 use std::f32::consts::PI;
+
+use starbreaker_blend::{LampClipBox, LightDistance, LightWindow, PlanarWindow};
+
+use crate::types::LightClipBox;
 
 /// Blender power per unit of authored intensity, or `None` where the rule does
 /// not apply: a sun, or a Planar light without a plane size.
@@ -36,23 +43,49 @@ pub(super) fn power_per_intensity(
 /// fraction f" (WOR-1360).
 pub(super) const FORCED_FADE_FRACTION: f32 = 0.2;
 
-/// Cycles light window of an Omni / SoftOmni / Projector lamp (rule section 2,
-/// "Cycles window"), or `None` for the lamps the rule does not cover: a sun, an
-/// area (Planar) light, and a light whose power is zero or undefined because its
-/// bulb radius, tweak or light radius is not positive.
+/// Cycles light window (rule section 2, "Cycles window"): the full window of an
+/// Omni / SoftOmni / Projector lamp, the forced fade alone for an area (Planar)
+/// lamp (rule section 1, "Planar lights"), or `None` for a sun and for a light
+/// whose window is undefined because its light radius, or a punctual light's
+/// bulb radius or tweak, is not positive.
 pub(super) fn cycles_window(
     lamp_type: i16,
     bulb_radius_m: f32,
     attenuation_tweak: f32,
     radius_m: f32,
-) -> Option<starbreaker_blend::LightWindow> {
-    let covered = matches!(lamp_type, 0 | 2);
-    (covered && bulb_radius_m > 0.0 && attenuation_tweak > 0.0 && radius_m > 0.0).then_some(
-        starbreaker_blend::LightWindow {
+) -> Option<LightDistance> {
+    if radius_m <= 0.0 {
+        return None;
+    }
+    match lamp_type {
+        0 | 2 if bulb_radius_m > 0.0 && attenuation_tweak > 0.0 => Some(LightDistance::Punctual(LightWindow {
             bulb_radius_m,
             attenuation_tweak,
             radius_m,
             fade_fraction: FORCED_FADE_FRACTION,
-        },
-    )
+        })),
+        4 => Some(LightDistance::Planar(PlanarWindow { radius_m, fade_fraction: FORCED_FADE_FRACTION })),
+        _ => None,
+    }
+}
+
+/// The light's clip box (light frame, CryEngine axes) in the frame of its
+/// Blender lamp object. The lamp's rotation is `A R A^-1 C`
+/// (`convert_quaternion_sc_to_blender`: `A` the scene axis change, `C` the lamp
+/// basis correction), so a point `p` of the light's frame is `C^-1 A p` in the
+/// lamp's frame. None when the box has no volume.
+pub(super) fn lamp_clip_box(clip_box: &LightClipBox) -> Option<LampClipBox> {
+    let c = glam::Quat::from_xyzw(0.0, -std::f32::consts::FRAC_1_SQRT_2, 0.0, std::f32::consts::FRAC_1_SQRT_2);
+    let to_lamp = |v: [f64; 3]| c.inverse() * glam::Vec3::new(v[0] as f32, -(v[2] as f32), v[1] as f32);
+    let edges = glam::Mat3::from_cols(to_lamp(clip_box.axes[0]), to_lamp(clip_box.axes[1]), to_lamp(clip_box.axes[2]));
+    if edges.determinant().abs() <= f32::EPSILON {
+        return None;
+    }
+    let to_box = edges.inverse();
+    Some(LampClipBox {
+        origin: to_lamp(clip_box.origin).to_array(),
+        to_box: [0, 1, 2].map(|k| to_box.row(k).to_array()),
+        fade_min: clip_box.fade_min,
+        fade_max: clip_box.fade_max,
+    })
 }

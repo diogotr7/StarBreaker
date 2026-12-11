@@ -27,6 +27,7 @@ use crate::types::{InteriorMesh, InteriorPayload, LightInfo, LightStateInfo};
 mod light_field_tests;
 
 pub(crate) mod light_component;
+mod light_clip_box;
 pub(crate) mod light_anchor;
 pub(crate) mod entity_links;
 #[cfg(test)]
@@ -1876,6 +1877,17 @@ fn parse_light_group(
                             &light_rot,
                         ) {
                             light.geom_link_brush_id = geom_link::brush_id(xml, light_node);
+                            // Kept unless the instance switches the box off; the
+                            // resolver decides on the class-merged flag.
+                            let group = light_clip_box::GroupFrame {
+                                position: base_pos,
+                                rotation: base_rot,
+                                scale: base_scale,
+                            };
+                            light.clip_box = light_clip_box::parse(xml, light_node, &group, &light_pos, &light_rot)
+                                .filter(|_| {
+                                    light.source_component.as_ref().and_then(light_clip_box::use_clip_box) != Some(false)
+                                });
                             lights.push(light);
                         }
                         break;
@@ -1943,6 +1955,32 @@ mod light_regressions {
         assert_eq!(lights[0].color, Some([0.5, 0.25, 0.75]));
         assert_eq!(lights[0].radius_m, Some(7.0));
         assert_eq!(lights[0].states["defaultState"].light_style, Some(3));
+    }
+
+    /// Baked lights with a clip box: on, switched off, and not authored (left to
+    /// the class-merged flag in the resolver). Synthetic values.
+    #[test]
+    fn baked_light_keeps_its_clip_box_unless_the_instance_switches_it_off() {
+        let light = |flag: &str| {
+            format!(
+                r#"<Light><EntityComponentLight lightType="SoftOmni"><defaultState intensity="0.2"/><sizeParams lightRadius="9" bulbRadius="1"/>{flag}</EntityComponentLight><RelativeXForm translation="1,2,3"/><RelativeClipBounds col0="5,0,0" col1="0,6,0" col2="0,0,7" col3="-1,-1,-1"/><ClipFadeAABB min="0.1,0.1,0.2" max="0.9,0.9,0.5"/></Light>"#
+            )
+        };
+        let bytes = crate::test_xml::encode(&format!(
+            r#"<Entities><Entity EntityClass="LightGroup" Name="g" Pos="10,0,0"><EntityComponentLightGroup><BakedInLights>{}{}{}</BakedInLights></EntityComponentLightGroup></Entity></Entities>"#,
+            light(r#"<clipBoxParams useClipBox="1" autoDetectClipBox="0"/>"#),
+            light(r#"<clipBoxParams useClipBox="0" autoDetectClipBox="0"/>"#),
+            light(""),
+        ));
+        let xml = starbreaker_cryxml::from_bytes(&bytes).unwrap();
+        let lights = super::extract_cryxml_entities(&xml).1;
+        assert_eq!(lights.len(), 3);
+        let on = lights[0].clip_box.expect("useClipBox = 1 keeps the box");
+        // Corner (-1, -1, -1) in the group frame, light at (1, 2, 3) in it.
+        assert_eq!(on.origin, [-2.0, -3.0, -4.0]);
+        assert_eq!(on.fade_max, [0.9, 0.9, 0.5]);
+        assert_eq!(lights[1].clip_box, None, "useClipBox = 0");
+        assert!(lights[2].clip_box.is_some(), "not authored: the resolver decides");
     }
 }
 
@@ -2138,6 +2176,7 @@ fn build_light_info_from_fields(
         states,
         geom_link_brush_key: None,
         geom_link_brush_id: None,
+        clip_box: None,
     }
 }
 

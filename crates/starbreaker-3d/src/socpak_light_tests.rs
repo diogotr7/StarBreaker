@@ -478,3 +478,29 @@ fn live_class_fixture_and_projector_exports_match_datacore() {
         );
     }
 }
+
+#[test]
+fn resolver_keeps_a_clip_box_only_when_the_merged_flag_is_on() {
+    // Synthetic empty v8 database: no entity class supplies the flag.
+    let mut bytes = [0_u8; 120];
+    bytes[4..8].copy_from_slice(&8_u32.to_le_bytes());
+    let db = Database::from_bytes(&bytes).unwrap();
+    let mut resolver = light_component::LightResolver::new(&db);
+    for (flag, kept) in [
+        (r#"<clipBoxParams useClipBox="1"/>"#, true),
+        (r#"<clipBoxParams useClipBox="0"/>"#, false),
+        ("", false),
+    ] {
+        let bytes = crate::test_xml::encode(&format!(r#"<EntityComponentLight lightType="Omni">{flag}</EntityComponentLight>"#));
+        let xml = starbreaker_cryxml::from_bytes(&bytes).unwrap();
+        let mut light =
+            build_light_info_from_component(&xml, xml.root(), "synthetic", &[0.0; 3], &[1.0, 0.0, 0.0, 0.0]).unwrap();
+        light.clip_box = Some(crate::types::LightClipBox {
+            origin: [0.0; 3],
+            axes: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+            fade_min: [0.1; 3],
+            fade_max: [0.9; 3],
+        });
+        assert_eq!(resolver.resolve(light).clip_box.is_some(), kept, "{flag:?}");
+    }
+}

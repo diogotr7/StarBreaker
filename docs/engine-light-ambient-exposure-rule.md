@@ -85,6 +85,85 @@ radiance, and brightness scales with `intensity * area`, not with the bulb
 radius. The rectangle comes from the projector matrix; that its full size is
 `planeWidth x planeHeight` (not twice that) is an assumption to check.
 
+The distance window applies to Planar lights too (WOR-1517): `TiledLight_ProcessLight`
+multiplies every non-ambient light, Planar included, by
+`GetLightForcedDistanceFade(d, 1/R, 1/f)`, with `d` the distance to the closest
+point of the rectangle (`PlanarLightClosestPointToPos`). The Cycles window of
+section 2 is built for Omni / SoftOmni / Projector only, so an AREA lamp lights
+past `lightRadius`. The hangar's large wall panels have `R = 13 m` and lit back-wall
+patches about 50 m away on shot 1 (7 to 28% of those patches' light).
+`scene.blend` AREA lamps now carry that window (`PlanarWindow`: the clamped
+`saturate((1 - d/R) / f)` squared, `d` = Ray Length). In Cycles, Ray Length is the
+distance to the sampled point of the rectangle, not to its closest point, so a
+large panel fades a little later than in the engine.
+
+### Light clip box (WOR-1517)
+
+Source: `MergedTiledShading` (`TiledLight_ProcessLight`), `TiledShading`
+(`LightBoxFade`), `ShadeLib` (`STiledLightLightBox`); GI has the same term
+(`GlobalIllumination_Lighting`, `GILight_LightBoxFade`). After the distance fade,
+a light with an active box is multiplied by
+
+```
+u     = mCRtoBoxSpace * P              # surface point in box space, the box is [0,1]^3
+a_min = saturate(u / fadeMin)          # per axis
+a_max = saturate((1 - u) / (1 - fadeMax))
+box   = (a_min.x a_min.y a_min.z a_max.x a_max.y a_max.z)^2
+```
+
+So the light is 0 outside the box and fades in over `fadeMin` from the low faces
+and over `1 - fadeMax` toward the high faces.
+
+Data (`.soc` CryXML, per `Light` node of a LightGroup): `clipBoxParams useClipBox`
+(and `autoDetectClipBox`) in `LightComponentParams`, and on the `Light` node
+`RelativeClipBounds` (`col0..col2` the box edges with their length, `col3` the
+corner at `u = 0`, in the LightGroup entity's frame, the same frame as
+`RelativeXForm`) and `ClipFadeAABB` (`min`, `max` = `fadeMin`, `fadeMax`).
+
+Export (WOR-1517): the light record's `clip_box` (contract: Light Records) holds
+the box in the light's own frame, so it moves with the light through every
+container and port transform. `scene.blend` multiplies the box factor into the
+lamp's Cycles node tree, in the lamp object's frame: the shaded point is
+`Texture Coordinate > Object + (World -> Object)(Geometry > Incoming) * Ray Length`
+(measured in Cycles 5.3.1 with a parented, turned lamp), and a light-frame point
+`p` is `C^-1 A p` in the lamp frame (`A` the scene axis change, `C` the lamp basis
+correction of `convert_quaternion_sc_to_blender`). A lamp under a scaled parent
+would need that scale too; containers are not scaled. EEVEE ignores light node
+trees, so it has no box.
+
+`hangar_xltop_001.soc` (newbab hangar): 101 of 1501 lights have `useClipBox = 1`
+(none `autoDetectClipBox`); 63 carry `RelativeClipBounds`. The 38 without bounds
+are dim wall-module lights (`I = 0.005`, `R = 8 m`); how the engine treats a box
+with no bounds is not known. The boxed lights include all 20
+`l_hngr_xltop_ht_low_wall_fill_omni` (SoftOmni, `rb = 10 m`, `t = 0.3`, `R = 70` to
+`90 m`, `I = 0.2`), the hangar's wall fills: four bands, one per wall, each
+50 m deep, 90 m high, fading in over the bottom 18 m and out above 45 m. The 6
+`l_hngr_xltop_ht_high_wall_key_proj` keys (197 kW lamps, 93% of the hull's light
+on shot 1) also have a box: the hangar interior, ending at the side walls.
+
+`affectsThisAreaOnly` and `enabledWithGI` do not explain the hangar walls:
+`enabledWithGI = Always` on all 1501 lights, and every hangar light and wall is in
+the hangar's own area.
+
+Measured on shot 1 (WOR-1452 rig `ships/wor1452/clipper.blend`, probe patches of
+WOR-1417, probe scripts `ships/wor1517/`), with the box and the Planar window added
+to the rig lamps by script:
+
+| Patch | rig/game wall-to-hull, as exported | + clip box | + Planar window |
+|---|---:|---:|---:|
+| wall_ul | 15.1 | 9.1 | 7.3 |
+| wall_ul_lo | 15.8 | 10.1 | 9.1 |
+| wall_mid | 3.7 | 2.2 | 2.0 |
+| wall_r | 11.3 | 9.9 | 9.4 |
+| wall_r_lo | 7.5 | 6.7 | 6.7 |
+| hull, floor | 1.0, 1.1 | unchanged | unchanged |
+
+After both, 75 to 91% of the wall light is the wall fills, which still light the
+walls inside their boxes under the engine's rule. Open for the rest: the tone
+curve's toe (`curveParams.z`, unknown CPU constant, `docs/game-tone-map-and-exposure.md`)
+darkens only the dark wall patches of the game frame, and the probe compares the
+game's display values with the rig's linear values as if the toe were 0.
+
 ### Ambient lights (`lightType = Ambient`)
 
 Same file, `isAmbient` branch, then `TiledShadingFragLib`
@@ -383,4 +462,6 @@ the constants are registered in `docs/game-tone-map-and-exposure.md`).
 | Cycles window `phys * fade * (t d / rb)^2`, `f = 0.2` stand-in | exporter lamp node tree + add-on `create_light` | done (WOR-1360 rule, WOR-1361 build) |
 | `K`, planar size, shot-8 exposure | Tom | WOR-1318 |
 | instance glow of a linked brush: light-side geometry term (section 4) | exporter `blend_assembly/instance_glow.rs` + add-on `runtime/instance_glow.py` | built (WOR-1524) with `colour2` = white and the projector `4 r²` flag unset (both still unknown); `link_ignores_color` exported. `GlowFactor` built in the shader graph (WOR-1463) |
+| Planar lights: distance window `fade(d)` in Cycles | exporter lamp node tree (`light_tree.rs` `PlanarWindow`) + add-on `create_light` | exporter built (WOR-1517); add-on open |
+| light clip box (`RelativeClipBounds`, `ClipFadeAABB`) in the export and the Cycles lamp tree | exporter: `clip_box` light field (`socpak/light_clip_box.rs`), lamp node tree (`starbreaker-blend` `light_tree_clip.rs`); add-on `create_light` | exporter built (WOR-1517); add-on open |
 | render comparison against shot 1 | add-on | window only: bg/hull 2.31 -> 0.83 with `f = 0.2` (WOR-1361); albedo still open (WOR-1359) |

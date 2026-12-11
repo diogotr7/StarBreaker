@@ -1,9 +1,11 @@
 //! Tests for the engine light rule in `scene.blend` lamps (WOR-1331):
 //! power from `intensity x bulbRadius^2` / plane area, soft size = bulb radius,
-//! area rectangle = plane size, `affects_objects = false` and Ambient lights left out.
+//! area rectangle = plane size, `affects_objects = false` and Ambient lights left out;
+//! the Cycles window (punctual and Planar) and the light clip box (WOR-1517).
 
 use super::*;
 use std::f32::consts::PI;
+use starbreaker_blend::{LightWindow, PlanarWindow};
 
 /// Synthetic light; `extra` overrides fields (values are not game data).
 fn light(extra: serde_json::Value) -> crate::types::LightInfo {
@@ -102,7 +104,7 @@ fn area_lamp_block_is_a_rectangle_of_the_plane_size() {
 }
 
 #[test]
-fn omni_and_projector_get_the_cycles_window_other_lamps_do_not() {
+fn punctual_and_planar_lamps_get_the_cycles_window_a_sun_does_not() {
     let out = extract(vec![
         light(serde_json::json!({"name": "omni", "attenuation_tweak": 0.5})),
         light(serde_json::json!({"name": "spot", "light_type": "Projector", "semantic_light_kind": "spot"})),
@@ -113,10 +115,99 @@ fn omni_and_projector_get_the_cycles_window_other_lamps_do_not() {
     let window = |name: &str| out.iter().find(|l| l.name == name).unwrap().window;
     assert_eq!(
         window("omni"),
-        Some(LightWindow { bulb_radius_m: 0.2, attenuation_tweak: 0.5, radius_m: 8.0, fade_fraction: 0.2 })
+        Some(LightDistance::Punctual(LightWindow {
+            bulb_radius_m: 0.2,
+            attenuation_tweak: 0.5,
+            radius_m: 8.0,
+            fade_fraction: 0.2
+        }))
     );
-    assert!(window("spot").is_some());
-    assert_eq!((window("sun"), window("panel")), (None, None));
+    assert!(matches!(window("spot"), Some(LightDistance::Punctual(_))));
+    // The engine fades Planar lights at lightRadius too (WOR-1517).
+    assert_eq!(window("panel"), Some(LightDistance::Planar(PlanarWindow { radius_m: 8.0, fade_fraction: 0.2 })));
+    assert_eq!(window("sun"), None);
+}
+
+#[test]
+fn planar_window_is_the_forced_fade_alone() {
+    let w = PlanarWindow { radius_m: 10.0, fade_fraction: 0.2 };
+    assert_eq!(w.strength(5.0), 1.0);
+    assert!((w.strength(9.0) - 0.25).abs() < 1e-5);
+    assert_eq!(w.strength(10.5), 0.0);
+}
+
+/// The engine's box factor of a point `q` in the light's frame (SC axes).
+fn engine_box_factor(b: &crate::types::LightClipBox, q: glam::DVec3) -> f64 {
+    let edges = glam::DMat3::from_cols_array_2d(&b.axes);
+    let u = edges.inverse() * (q - glam::DVec3::from_array(b.origin));
+    let mut product = 1.0;
+    for k in 0..3 {
+        let low = (u[k] / f64::from(b.fade_min[k])).clamp(0.0, 1.0);
+        let high = ((1.0 - u[k]) / (1.0 - f64::from(b.fade_max[k]))).clamp(0.0, 1.0);
+        product *= low * high;
+    }
+    product * product
+}
+
+#[test]
+fn clip_box_in_the_lamp_frame_matches_the_engine_box_through_the_lamp_transform() {
+    // Synthetic box and turned light (not game data).
+    let clip_box = crate::types::LightClipBox {
+        origin: [-2.0, -10.0, -1.0],
+        axes: [[4.0, 0.0, 0.0], [0.0, 20.0, 0.0], [0.0, 1.0, 6.0]],
+        fade_min: [0.1, 0.2, 0.25],
+        fade_max: [0.9, 0.8, 0.5],
+    };
+    let rotation = glam::DQuat::from_euler(glam::EulerRot::ZYX, 0.7, -0.3, 1.1);
+    let rotation_sc = [rotation.w, rotation.x, rotation.y, rotation.z];
+    let position_sc = [3.0, -4.0, 5.0];
+    let mut info = light(serde_json::json!({"name": "boxed", "position": position_sc, "rotation": rotation_sc}));
+    info.clip_box = Some(clip_box);
+    let lamp = extract(vec![info]).remove(0);
+    let lamp_box = lamp.clip_box.expect("an active box gives the lamp a box");
+
+    // World point of a light-frame point, then the lamp frame from the lamp's own
+    // Blender transform.
+    let lamp_rotation = glam::Quat::from_xyzw(
+        lamp.rotation_blend[1], lamp.rotation_blend[2], lamp.rotation_blend[3], lamp.rotation_blend[0],
+    );
+    let lamp_position = glam::Vec3::from_array(lamp.position_blend);
+    for q in [[0.0, 0.0, 0.0], [0.5, -1.0, 1.0], [-1.85, 9.0, 3.0], [1.9, 0.0, 4.5], [0.0, 0.0, 5.5], [3.0, 0.0, 0.0]] {
+        let q = glam::DVec3::from_array(q);
+        let world_sc = glam::DVec3::from_array(position_sc) + rotation * q;
+        let world = glam::Vec3::from_array(convert_position_sc_to_blender(world_sc.to_array()));
+        let p_lamp = lamp_rotation.inverse() * (world - lamp_position);
+        let (got, want) = (lamp_box.factor(p_lamp.to_array()), engine_box_factor(&clip_box, q));
+        assert!((f64::from(got) - want).abs() < 1e-4, "q {q:?}: lamp {got}, engine {want}");
+    }
+}
+
+#[test]
+fn scene_blend_lamp_with_a_clip_box_multiplies_the_box_into_the_strength() {
+    let mut info = light(serde_json::json!({"name": "boxed"}));
+    info.clip_box = Some(crate::types::LightClipBox {
+        origin: [-1.0, -1.0, -1.0],
+        axes: [[2.0, 0.0, 0.0], [0.0, 2.0, 0.0], [0.0, 0.0, 2.0]],
+        fade_min: [0.1; 3],
+        fade_max: [0.9; 3],
+    });
+    let lamp = extract(vec![info]).remove(0);
+    let bytes = create_scene_blend_package_with_instances("Synthetic", "Synthetic", &[], &[lamp], &HashMap::new()).unwrap();
+    let (nodes, links) = lamp_tree(&bytes);
+    let count = |idname: &str| nodes.iter().filter(|n| n.0 == idname).count();
+    assert_eq!(
+        [count("ShaderNodeTexCoord"), count("ShaderNodeNewGeometry"), count("ShaderNodeVectorTransform")],
+        [1, 1, 1]
+    );
+    // Scale, add, subtract and three dot products.
+    assert_eq!(count("ShaderNodeVectorMath"), 6);
+    assert!(links.iter().any(|l| l.0 == "ShaderNodeTexCoord" && l.1 == "Object"), "{links:?}");
+    assert!(links.iter().any(|l| l.0 == "ShaderNodeNewGeometry" && l.1 == "Incoming"), "{links:?}");
+    let into_strength: Vec<_> = links.iter().filter(|l| l.2 == "ShaderNodeEmission" && l.3 == "Strength").collect();
+    assert_eq!(into_strength.len(), 1, "{links:?}");
+    if let Ok(path) = std::env::var("SB_LIGHT_CLIP_BOX_PROBE_BLEND") {
+        std::fs::write(path, &bytes).unwrap();
+    }
 }
 
 #[test]

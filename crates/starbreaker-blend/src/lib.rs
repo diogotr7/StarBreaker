@@ -21,10 +21,12 @@ pub mod reader;
 pub mod shape_keys;
 mod idprop;
 mod light_tree;
+mod light_tree_clip;
 mod ui_prefix;
 
 pub use idprop::{allocate_idprop_blocks, write_idprop_blocks, IdPropBlocks};
-pub use light_tree::{write_light_node_tree, LightGobo, LightWindow};
+pub use light_tree::{write_light_node_tree, LightDistance, LightGobo, LightWindow, PlanarWindow};
+pub use light_tree_clip::LampClipBox;
 pub use ui_prefix::{startup_ui_prefix_bytes, STARTUP_UI_SCREEN_PTR};
 
 pub const DNA1_BYTES: &[u8] = include_bytes!("dna1_blender501.bin");
@@ -1828,7 +1830,7 @@ pub fn write_light_gobo_node_tree(
     ptrs: &mut PtrAlloc,
 ) {
     let gobo = LightGobo { image_ptr, image_name, image_filepath, write_image_block };
-    write_light_node_tree(out, lamp_ptr, node_tree_ptr, Some(&gobo), None, ptrs);
+    write_light_node_tree(out, lamp_ptr, node_tree_ptr, Some(&gobo), None, None, ptrs);
 }
 
 /// `NodeTexImage` storage of a gobo Image Texture node.

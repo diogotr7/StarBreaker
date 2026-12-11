@@ -2,11 +2,14 @@
 //!
 //! [`write_light_node_tree`] writes the embedded `ShaderNodeTree` of one lamp:
 //! an Emission node into the Light Output, with the gobo image driving the
-//! Emission colour ([`LightGobo`]) and/or the engine's distance window driving
-//! the Emission strength ([`LightWindow`], rule:
-//! `docs/engine-light-ambient-exposure-rule.md` section 2 "Cycles window").
-//! A small private graph builder (`Graph`) lays out nodes, sockets and links.
-//! Node type numbers and Math operations were read from a Blender 5.3.1 save.
+//! Emission colour ([`LightGobo`]) and the engine's distance window
+//! ([`LightDistance`]: [`LightWindow`] for punctual lights, [`PlanarWindow`] for
+//! area lights) times the clip box ([`crate::LampClipBox`], built in
+//! `light_tree_clip.rs`) driving the Emission strength. Rule:
+//! `docs/engine-light-ambient-exposure-rule.md` section 2 "Cycles window" and
+//! "Light clip box". A small crate-private graph builder (`Graph`) lays out
+//! nodes, sockets and links. Node type numbers and Math / Vector Math operations
+//! were read from a Blender 5.3.1 save.
 
 use super::*;
 
@@ -47,19 +50,43 @@ impl LightWindow {
     }
 }
 
+/// Star Engine distance window of a Planar (area) light: the forced fade alone,
+/// `fade(d) = saturate((1 - d/R) / f)^2`; its power has no bulb term to cancel.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PlanarWindow {
+    /// `R`, `sizeParams.lightRadius` in metres.
+    pub radius_m: f32,
+    /// `f`, the forced-fade fraction of `R` (rule section 1).
+    pub fade_fraction: f32,
+}
+
+impl PlanarWindow {
+    /// The strength the node tree computes at distance `d` (reference for tests).
+    pub fn strength(&self, d: f32) -> f32 {
+        ((1.0 - d / self.radius_m) / self.fade_fraction).clamp(0.0, 1.0).powi(2)
+    }
+}
+
+/// The distance window of one lamp.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum LightDistance {
+    Punctual(LightWindow),
+    Planar(PlanarWindow),
+}
+
 const SH_NODE_OUTPUT_LIGHT: i16 = 126;
 const SH_NODE_EMISSION: i16 = 140;
 const SH_NODE_TEX_IMAGE: i16 = 143;
 const SH_NODE_LIGHT_PATH: i16 = 142;
-const SH_NODE_MATH: i16 = 115;
-const MATH_MULTIPLY: i16 = 2;
+pub(crate) const SH_NODE_MATH: i16 = 115;
+pub(crate) const MATH_MULTIPLY: i16 = 2;
 const MATH_DIVIDE: i16 = 3;
 const MATH_MAXIMUM: i16 = 13;
-const MATH_MULTIPLY_ADD: i16 = 36;
+pub(crate) const MATH_MULTIPLY_ADD: i16 = 36;
 const MATH_USE_CLAMP: i16 = 1;
 const NODE_DO_OUTPUT: u32 = 0x40;
 
-enum Kind {
+pub(crate) enum Kind {
     Float(f32),
     Color([f32; 4]),
     Vector([f32; 3]),
@@ -96,14 +123,14 @@ struct Link {
 }
 
 #[derive(Default)]
-struct Graph {
+pub(crate) struct Graph {
     nodes: Vec<Node>,
     links: Vec<Link>,
 }
 
 impl Graph {
     #[allow(clippy::too_many_arguments)]
-    fn node(
+    pub(crate) fn node(
         &mut self,
         ptrs: &mut PtrAlloc,
         name: &str,
@@ -146,7 +173,7 @@ impl Graph {
     }
 
     /// A Math node `op(a, b, c)`; the inputs are constants until linked.
-    fn math(&mut self, ptrs: &mut PtrAlloc, label: &str, op: i16, clamp: bool, x: f32, values: [f32; 3]) -> usize {
+    pub(crate) fn math(&mut self, ptrs: &mut PtrAlloc, label: &str, op: i16, clamp: bool, x: f32, values: [f32; 3]) -> usize {
         let idx = self.node(
             ptrs,
             label,
@@ -165,7 +192,16 @@ impl Graph {
         idx
     }
 
-    fn link(&mut self, ptrs: &mut PtrAlloc, from: (usize, usize), to: (usize, usize)) {
+    /// Set the storage pointer of node `idx` (its storage block is written by the caller).
+    pub(crate) fn set_storage(&mut self, idx: usize, storage_ptr: u64) {
+        self.nodes[idx].storage_ptr = storage_ptr;
+    }
+
+    pub(crate) fn set_custom1(&mut self, idx: usize, custom1: i16) {
+        self.nodes[idx].custom1 = custom1;
+    }
+
+    pub(crate) fn link(&mut self, ptrs: &mut PtrAlloc, from: (usize, usize), to: (usize, usize)) {
         self.links.push(Link { ptr: ptrs.alloc(), from, to });
     }
 
@@ -260,14 +296,16 @@ impl Graph {
 }
 
 /// Write the embedded node tree of lamp `lamp_ptr`: Emission into Light Output,
-/// the gobo image into the Emission colour and the light window into its
-/// strength. Either may be absent; with neither the tree is a plain emission.
+/// the gobo image into the Emission colour, and the distance window times the
+/// clip box into its strength. Each may be absent; with none the tree is a plain
+/// emission.
 pub fn write_light_node_tree(
     out: &mut Vec<u8>,
     lamp_ptr: u64,
     node_tree_ptr: u64,
     gobo: Option<&LightGobo<'_>>,
-    window: Option<&LightWindow>,
+    distance: Option<&LightDistance>,
+    clip_box: Option<&crate::LampClipBox>,
     ptrs: &mut PtrAlloc,
 ) {
     let mut g = Graph::default();
@@ -314,42 +352,80 @@ pub fn write_light_node_tree(
         g.link(ptrs, (tex, 0), (emission, 0));
     }
 
-    if let Some(w) = window {
-        let (rb, t, r, f) = (w.bulb_radius_m, w.attenuation_tweak, w.radius_m, w.fade_fraction);
-        let path = g.node(
-            ptrs,
-            "Light Path",
-            "ShaderNodeLightPath",
-            SH_NODE_LIGHT_PATH,
-            [-1500.0, -250.0],
-            vec![],
-            vec![("Ray Length", "Ray Length", Kind::Float(0.0))],
-        );
-        // g = t d/rb / (1 + t max(d/rb - 1, 0)); h = saturate((1 - d/R) / f); strength = (g h)^2
-        let td = g.math(ptrs, "t d / rb", MATH_MULTIPLY, false, -1300.0, [0.0, t / rb, 0.0]);
-        let x1 = g.math(ptrs, "d / rb - 1", MATH_MULTIPLY_ADD, false, -1300.0, [0.0, 1.0 / rb, -1.0]);
-        let x1p = g.math(ptrs, "max(d / rb - 1, 0)", MATH_MAXIMUM, false, -1100.0, [0.0, 0.0, 0.0]);
-        let den = g.math(ptrs, "1 + t max(..)", MATH_MULTIPLY_ADD, false, -900.0, [0.0, t, 1.0]);
-        let gain = g.math(ptrs, "phys gain", MATH_DIVIDE, false, -700.0, [0.0, 1.0, 0.0]);
-        let fade = g.math(ptrs, "fade window", MATH_MULTIPLY_ADD, true, -1100.0, [0.0, -1.0 / (r * f), 1.0 / f]);
-        let prod = g.math(ptrs, "gain fade", MATH_MULTIPLY, false, -500.0, [0.0, 0.0, 0.0]);
-        let sq = g.math(ptrs, "squared", MATH_MULTIPLY, false, -300.0, [0.0, 0.0, 0.0]);
-        g.link(ptrs, (path, 0), (td, 0));
-        g.link(ptrs, (path, 0), (x1, 0));
-        g.link(ptrs, (x1, 0), (x1p, 0));
-        g.link(ptrs, (x1p, 0), (den, 0));
-        g.link(ptrs, (td, 0), (gain, 0));
-        g.link(ptrs, (den, 0), (gain, 1));
-        g.link(ptrs, (path, 0), (fade, 0));
-        g.link(ptrs, (gain, 0), (prod, 0));
-        g.link(ptrs, (fade, 0), (prod, 1));
-        g.link(ptrs, (prod, 0), (sq, 0));
-        g.link(ptrs, (prod, 0), (sq, 1));
-        g.link(ptrs, (sq, 0), (emission, 1));
+    // Each factor of the Emission strength, as (node, output socket).
+    let mut factors: Vec<(usize, usize)> = Vec::new();
+    match distance {
+        Some(LightDistance::Punctual(w)) => factors.push(punctual_window(&mut g, ptrs, w)),
+        Some(LightDistance::Planar(w)) => factors.push(planar_window(&mut g, ptrs, w)),
+        None => {}
+    }
+    if let Some(clip_box) = clip_box {
+        factors.push(crate::light_tree_clip::clip_box_factor(&mut g, out, ptrs, clip_box));
+    }
+    let strength = factors.into_iter().reduce(|acc, next| {
+        let product = g.math(ptrs, "window box", MATH_MULTIPLY, false, -100.0, [0.0; 3]);
+        g.link(ptrs, acc, (product, 0));
+        g.link(ptrs, next, (product, 1));
+        (product, 0)
+    });
+    if let Some(strength) = strength {
+        g.link(ptrs, strength, (emission, 1));
     }
 
     g.write(out, lamp_ptr, node_tree_ptr);
     if let Some(gobo) = gobo.filter(|gobo| gobo.write_image_block) {
         write_gobo_image(out, gobo.image_ptr, gobo.image_name, gobo.image_filepath, image_tile_ptr);
     }
+}
+
+/// `phys(d) fade(d) (t d / rb)^2` of a punctual light, `d` = Ray Length.
+fn punctual_window(g: &mut Graph, ptrs: &mut PtrAlloc, w: &LightWindow) -> (usize, usize) {
+    let (rb, t, r, f) = (w.bulb_radius_m, w.attenuation_tweak, w.radius_m, w.fade_fraction);
+    let path = light_path(g, ptrs);
+    // g = t d/rb / (1 + t max(d/rb - 1, 0)); h = saturate((1 - d/R) / f); strength = (g h)^2
+    let td = g.math(ptrs, "t d / rb", MATH_MULTIPLY, false, -1300.0, [0.0, t / rb, 0.0]);
+    let x1 = g.math(ptrs, "d / rb - 1", MATH_MULTIPLY_ADD, false, -1300.0, [0.0, 1.0 / rb, -1.0]);
+    let x1p = g.math(ptrs, "max(d / rb - 1, 0)", MATH_MAXIMUM, false, -1100.0, [0.0, 0.0, 0.0]);
+    let den = g.math(ptrs, "1 + t max(..)", MATH_MULTIPLY_ADD, false, -900.0, [0.0, t, 1.0]);
+    let gain = g.math(ptrs, "phys gain", MATH_DIVIDE, false, -700.0, [0.0, 1.0, 0.0]);
+    let fade = g.math(ptrs, "fade window", MATH_MULTIPLY_ADD, true, -1100.0, [0.0, -1.0 / (r * f), 1.0 / f]);
+    let prod = g.math(ptrs, "gain fade", MATH_MULTIPLY, false, -500.0, [0.0, 0.0, 0.0]);
+    let sq = g.math(ptrs, "squared", MATH_MULTIPLY, false, -300.0, [0.0, 0.0, 0.0]);
+    g.link(ptrs, (path, 0), (td, 0));
+    g.link(ptrs, (path, 0), (x1, 0));
+    g.link(ptrs, (x1, 0), (x1p, 0));
+    g.link(ptrs, (x1p, 0), (den, 0));
+    g.link(ptrs, (td, 0), (gain, 0));
+    g.link(ptrs, (den, 0), (gain, 1));
+    g.link(ptrs, (path, 0), (fade, 0));
+    g.link(ptrs, (gain, 0), (prod, 0));
+    g.link(ptrs, (fade, 0), (prod, 1));
+    g.link(ptrs, (prod, 0), (sq, 0));
+    g.link(ptrs, (prod, 0), (sq, 1));
+    (sq, 0)
+}
+
+/// `saturate((1 - d/R) / f)^2` of a Planar light, `d` = Ray Length.
+fn planar_window(g: &mut Graph, ptrs: &mut PtrAlloc, w: &PlanarWindow) -> (usize, usize) {
+    let (r, f) = (w.radius_m, w.fade_fraction);
+    let path = light_path(g, ptrs);
+    let fade = g.math(ptrs, "fade window", MATH_MULTIPLY_ADD, true, -1100.0, [0.0, -1.0 / (r * f), 1.0 / f]);
+    let sq = g.math(ptrs, "squared", MATH_MULTIPLY, false, -900.0, [0.0, 0.0, 0.0]);
+    g.link(ptrs, (path, 0), (fade, 0));
+    g.link(ptrs, (fade, 0), (sq, 0));
+    g.link(ptrs, (fade, 0), (sq, 1));
+    (sq, 0)
+}
+
+/// A Light Path node with its Ray Length output only (socket 0).
+pub(crate) fn light_path(g: &mut Graph, ptrs: &mut PtrAlloc) -> usize {
+    g.node(
+        ptrs,
+        "Light Path",
+        "ShaderNodeLightPath",
+        SH_NODE_LIGHT_PATH,
+        [-1500.0, -250.0],
+        vec![],
+        vec![("Ray Length", "Ray Length", Kind::Float(0.0))],
+    )
 }

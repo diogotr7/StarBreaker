@@ -46,7 +46,7 @@ use starbreaker_blend::{
     SDNA_IDX_LAMP,
     set_object_modifiers_listbase, SDNA_IDX_DISPLACE_MODIFIER,
     ints2_data, triangle_edge_topology, write_f32, write_i16, write_identity_matrix4x4, write_ptr,
-    write_idprop_blocks, write_light_node_tree, LightGobo, LightWindow, ATTR_TYPE_INT32_2D, IdPropValue, STARTUP_UI_SCREEN_PTR,
+    write_idprop_blocks, write_light_node_tree, LampClipBox, LightDistance, LightGobo, ATTR_TYPE_INT32_2D, IdPropValue, STARTUP_UI_SCREEN_PTR,
 };
 
 use crate::error::Error;
@@ -4379,7 +4379,11 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
             None
         };
         // A lamp gets a node tree for its gobo and/or its Cycles window.
-        let node_tree_ptr = if gobo_blocks.is_some() || light.window.is_some() { ptrs.alloc() } else { 0 };
+        let node_tree_ptr = if gobo_blocks.is_some() || light.window.is_some() || light.clip_box.is_some() {
+            ptrs.alloc()
+        } else {
+            0
+        };
 
         let light_data_props = allocate_idprop_blocks(
             &mut ptrs,
@@ -4410,7 +4414,7 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
         if light.lamp_type == 4 {
             set_lamp_area_rectangle(&mut lamp_bytes, light.radius, light.area_size_y);
         }
-        light_data.push((*lamp_ptr, lamp_bytes, node_tree_ptr, gobo_blocks, light.window));
+        light_data.push((*lamp_ptr, lamp_bytes, node_tree_ptr, gobo_blocks, light.window, light.clip_box));
         light_data_idprops.push(light_data_props);
         let light_props = allocate_idprop_blocks(
             &mut ptrs,
@@ -4540,7 +4544,7 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
     // Write light blocks (Phase 5B)
     for (idx, (_, object_ptr, mat_ptr, matbits_ptr, _)) in light_instances.iter().enumerate() {
         // Write LAMP datablock
-        let (lamp_block_ptr, lamp_bytes, node_tree_ptr, gobo_blocks, window) = light_data[idx].clone();
+        let (lamp_block_ptr, lamp_bytes, node_tree_ptr, gobo_blocks, window, clip_box) = light_data[idx].clone();
         write_block(&mut out, b"LA\0\0", SDNA_IDX_LAMP, lamp_block_ptr, 1, &lamp_bytes);
         if let Some(props) = &light_data_idprops[idx] {
             write_idprop_blocks(&mut out, props);
@@ -4552,7 +4556,15 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
                 image_filepath,
                 write_image_block: *write_image_block,
             });
-            write_light_node_tree(&mut out, lamp_block_ptr, node_tree_ptr, gobo.as_ref(), window.as_ref(), &mut ptrs);
+            write_light_node_tree(
+                &mut out,
+                lamp_block_ptr,
+                node_tree_ptr,
+                gobo.as_ref(),
+                window.as_ref(),
+                clip_box.as_ref(),
+                &mut ptrs,
+            );
         }
         
         // Write light object
@@ -4723,7 +4735,10 @@ pub struct ExtractedLight {
     pub cutoff_distance: f32,
     /// Cycles distance window written into the lamp node tree (engine light
     /// rule section 2); None for the lamps the rule does not cover.
-    pub window: Option<LightWindow>,
+    pub window: Option<LightDistance>,
+    /// The light's clip box in the lamp object's frame (rule "Light clip box"),
+    /// written into the lamp node tree; None when the light has no active box.
+    pub clip_box: Option<LampClipBox>,
     /// Authored source radius before Blender-side adjustments.
     pub radius_source: f32,
     /// Spot cone full aperture in radians (0 for POINT)
@@ -5093,6 +5108,7 @@ pub fn extract_lights_from_interiors(
                 power_per_intensity,
                 cutoff_distance,
                 window,
+                clip_box: light_info.clip_box.as_ref().and_then(light_power::lamp_clip_box),
                 radius_source: radius,
                 spot_size,
                 spot_blend,

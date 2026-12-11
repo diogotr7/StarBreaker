@@ -1015,6 +1015,29 @@ pub struct LightInfo {
     /// Raw `GeomLink BrushID`, resolved to the key once the `.soc` is known.
     #[serde(skip)]
     pub(crate) geom_link_brush_id: Option<u32>,
+    /// The engine's light clip box (`clipBoxParams.useClipBox`): the light is 0
+    /// outside it and fades in at its faces. None when the light has no active box.
+    #[serde(default)]
+    pub clip_box: Option<LightClipBox>,
+}
+
+/// An authored light clip box (`RelativeClipBounds` + `ClipFadeAABB` of a
+/// baked-in `Light`), in the light's own frame: metres, CryEngine axes, relative
+/// to `position` and rotated by `rotation`, so it moves with the light. A point
+/// `p = origin + u.x axes[0] + u.y axes[1] + u.z axes[2]` is inside for `u` in
+/// `[0, 1]^3`; the engine factor is `(prod saturate(u / fade_min) *
+/// saturate((1 - u) / (1 - fade_max)))^2` (`docs/engine-light-ambient-exposure-rule.md`,
+/// "Light clip box").
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct LightClipBox {
+    /// Box corner at `u = 0`.
+    pub origin: [f64; 3],
+    /// The three box edges, each with its length.
+    pub axes: [[f64; 3]; 3],
+    /// `ClipFadeAABB min`, per axis, as a fraction of the edge.
+    pub fade_min: [f32; 3],
+    /// `ClipFadeAABB max`, per axis, as a fraction of the edge.
+    pub fade_max: [f32; 3],
 }
 
 /// One authored CryEngine light state.

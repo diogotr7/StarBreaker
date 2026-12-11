@@ -439,6 +439,7 @@ attribute.
 | `glow_multiplier` | `miscParams.glowMultiplier` | null |
 | `link_ignores_color` | `miscParams.linkIgnoresColor` (WOR-1524, additive) | null |
 | `geom_link_brush_key` | baked light's `<GeomLink BrushID="N"/>` | null |
+| `clip_box` | `clipBoxParams.useClipBox` with the baked light's `RelativeClipBounds` + `ClipFadeAABB` | null |
 
 `geom_link_brush_key` (WOR-1372, additive) is the `brush_key` of the placement
 the light drives: the placement in `interiors[source_container_index]` whose
@@ -487,6 +488,20 @@ parsing without a database (or an unknown enum name) preserves the name and
 leaves the index null; the shared interior-building path resolves it for scene,
 catalogue and bundled exports.
 
+`clip_box` (WOR-1517, additive) is the engine's light clip box: the light is 0
+outside it and fades in at its faces (`TiledShading.LightBoxFade`). It is an
+object `{"origin": [x, y, z], "axes": [[...], [...], [...]], "fade_min": [x, y, z],
+"fade_max": [x, y, z]}` in the light's own frame: source metres and axes,
+relative to `position` and rotated by `rotation`, so it moves with the light. A
+point `origin + u.x axes[0] + u.y axes[1] + u.z axes[2]` is inside for `u` in
+`[0, 1]^3`, and the light there is multiplied by
+`(prod_k saturate(u_k / fade_min_k) * saturate((1 - u_k) / (1 - fade_max_k)))^2`.
+It is null when `useClipBox` (after class inheritance) is not true, or when the
+light has no `RelativeClipBounds` or `ClipFadeAABB`. Only baked-in LightGroup
+lights carry the bounds. `scene.blend` multiplies the factor into the lamp's
+Cycles light node tree (`docs/engine-light-ambient-exposure-rule.md`, "Light clip
+box"); EEVEE ignores light node trees.
+
 `affect_gi_mode` preserves the original `affectGI` spelling. `affect_gi` resolves
 `On` / `Off` or boolean spellings directly, and `InheritAffectsObjects` from the
 merged component's `affectsObjects` flag. `affect_gi` is nullable: unknown modes
@@ -529,7 +544,8 @@ white only in the renderer (with a diagnostic). Native Blender lamp assembly
 skips lights whose intensity, radius, colour or type cannot be resolved, with a diagnostic;
 scene metadata retains them. Its Omni / SoftOmni / Projector lamps carry the
 engine's distance window (bulb falloff and the `lightRadius` cut-off) in their
-light node tree, for Cycles; EEVEE uses the lamp's cut-off distance
+light node tree, for Cycles, and its Planar (AREA) lamps the `lightRadius`
+cut-off alone (WOR-1517); EEVEE uses the lamp's cut-off distance
 (`docs/engine-light-ambient-exposure-rule.md` section 2). A missing temperature does not enable blackbody
 colour conversion. The addon preserves null state values during manifest parsing
 and state serialization; switching to a state without a temperature keeps authored
