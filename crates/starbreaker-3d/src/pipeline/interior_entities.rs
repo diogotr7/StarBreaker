@@ -10,6 +10,8 @@
 //!   class an interior entity was spawned from.
 //! - [`inline_loadout_nodes`]: an entity's own manual loadout, resolved against
 //!   its class's item ports (it replaces the class loadout).
+//! - [`class_tint_palette_path`]: the entity class's own `TintPaletteRef`, as a
+//!   socpak palette path (used when the instance authors no palette).
 //! - [`placement_identity`]: the id/class/links an interior placement carries.
 
 use std::collections::HashMap;
@@ -208,6 +210,58 @@ pub(crate) fn manual_entries(entries: &[InlineLoadoutEntry]) -> Vec<ManualLoadou
         .collect()
 }
 
+/// The tint palette of the class `mesh` was spawned from, as a socpak palette
+/// path (`tint_palette_path` form): the class's own `TintPaletteRef`. Applies
+/// when the `.soc` instance authors no `RenderProxy@Palette`.
+pub(crate) fn class_tint_palette_path(db: &Database, mesh: &InteriorMesh) -> Option<String> {
+    let record = class_record(db, mesh)?;
+    let compiled = db
+        .compile_path::<Value>(
+            record.struct_id(),
+            "Components[SGeometryResourceParams].Geometry.Geometry.Palette",
+        )
+        .ok()?;
+    let palette_ref = db.query_single::<Value>(&compiled, record).ok().flatten()?;
+    tint_palette_ref_path(&palette_ref, |guid| {
+        db.record_by_id(guid).map(|tree| db.resolve_string2(tree.name_offset).to_string())
+    })
+}
+
+/// Write a `TintPaletteRef` value as `<record>[|<ChildPath>][<PST>]`;
+/// `record_name` names the `RootRecord`. `None` when the ref has no root.
+fn tint_palette_ref_path(palette_ref: &Value, record_name: impl Fn(&CigGuid) -> Option<String>) -> Option<String> {
+    fn field<'a>(value: &Value<'a>, key: &str) -> Option<Value<'a>> {
+        match value {
+            Value::Object { fields, .. } => fields.iter().find(|(k, _)| *k == key).map(|(_, v)| v.clone()),
+            _ => None,
+        }
+    }
+    let root_guid = match field(palette_ref, "RootRecord")? {
+        Value::Guid(guid) => guid,
+        Value::Object { record_id: Some(guid), .. } => guid,
+        _ => return None,
+    };
+    let name = record_name(&root_guid)?;
+    let mut path = name.rsplit('.').next().unwrap_or(&name).to_string();
+    if let Some(Value::String(child)) = field(palette_ref, "ChildPath")
+        && !child.is_empty()
+    {
+        path.push('|');
+        path.push_str(child);
+    }
+    if let Some(swizzle) = field(palette_ref, "SwizzleOverride").filter(|v| !matches!(v, Value::Null)) {
+        path.push('<');
+        for slot in ["primary", "secondary", "tertiary"] {
+            let Some(Value::Int32(index)) = field(&swizzle, slot) else {
+                return None;
+            };
+            path.push_str(&index.to_string());
+        }
+        path.push('>');
+    }
+    Some(path)
+}
+
 /// Identity of the placement of `.soc` entity `mesh`.
 pub(crate) fn placement_identity(mesh: &InteriorMesh) -> PlacementIdentity {
     PlacementIdentity {
@@ -281,6 +335,42 @@ mod tests {
         assert_eq!(json["links"], serde_json::json!(["door-id"]));
         assert_eq!(json["transform"][3], serde_json::json!([1.0, 2.0, 3.0, 1.0]));
         assert_eq!(json["entity_id"], "sensor-id");
+    }
+
+    fn tint_palette_ref(root: Value<'static>, child: &'static str, swizzle: Value<'static>) -> Value<'static> {
+        object(
+            "TintPaletteRef",
+            vec![("RootRecord", root), ("ChildPath", Value::String(child)), ("SwizzleOverride", swizzle)],
+        )
+    }
+
+    fn synthetic_tree_name(guid: &CigGuid) -> Option<String> {
+        (*guid == CigGuid::from_str("eeee0000-0000-0000-0000-000000000001").unwrap())
+            .then(|| "TintPaletteTree.synthetic_tree".to_string())
+    }
+
+    #[test]
+    fn class_tint_palette_ref_is_a_socpak_palette_path() {
+        let guid = CigGuid::from_str("eeee0000-0000-0000-0000-000000000001").unwrap();
+        let plain = tint_palette_ref(Value::Guid(guid), "", Value::Null);
+        assert_eq!(tint_palette_ref_path(&plain, synthetic_tree_name).as_deref(), Some("synthetic_tree"));
+
+        let materialised = Value::Object { type_name: "TintPaletteTree", fields: vec![], record_id: Some(guid) };
+        let swizzle = object(
+            "TintPaletteSwizzle",
+            vec![("primary", Value::Int32(2)), ("secondary", Value::Int32(1)), ("tertiary", Value::Int32(3))],
+        );
+        let full = tint_palette_ref(materialised, "Accent_a", swizzle);
+        assert_eq!(
+            tint_palette_ref_path(&full, synthetic_tree_name).as_deref(),
+            Some("synthetic_tree|Accent_a<213>")
+        );
+    }
+
+    #[test]
+    fn empty_tint_palette_ref_is_no_palette() {
+        let empty = tint_palette_ref(Value::Null, "", Value::Null);
+        assert_eq!(tint_palette_ref_path(&empty, synthetic_tree_name), None);
     }
 
     #[test]

@@ -59,7 +59,14 @@ every scene instance / object references one by **`palette_id`**.
 - **Socpak entities** (the `.soc` CryXML `<Entity>`s, e.g. a hangar's ship
   elevator `LoadingPlatform`) are not brushes: their palette is the
   `<RenderProxy Palette="...">` attribute (same record-path form), decoded
-  into `InteriorMesh.tint_palette_name` — see ledger item 6. A parent
+  into `InteriorMesh.tint_palette_name` — see ledger item 6. When the
+  instance authors no `Palette`, the entity CLASS's own `TintPaletteRef`
+  (`Components[SGeometryResourceParams].Geometry.Geometry.Palette`) applies:
+  `interior_entities::class_tint_palette_path` writes it in the same
+  `<record>[|<ChildPath>][<SwizzleOverride>]` path form and it resolves through
+  `resolve_interior_palette`, so it gets the same palette id an instance
+  palette would (WOR-1497: util_a's `Door_SpawnCloset_001_Hitech_001` →
+  `gen_midgrey_darkgrey_yellow`). A parent
   `ObjectContainerModifier` can also set
   `SEntityComponentProceduralOCModifierParams.OverrideTintPalette`; the
   exporter does not read it yet (no New Babbage hangar instance sets it).

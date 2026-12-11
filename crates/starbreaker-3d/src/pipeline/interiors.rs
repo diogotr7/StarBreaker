@@ -700,6 +700,7 @@ pub(crate) fn build_interiors_from_payloads(
         let mut placement_keys: HashSet<(String, [u32; 16])> = HashSet::new();
         // Resolve each distinct per-object tint palette once per payload.
         let mut palette_cache: HashMap<String, Option<mtl::TintPalette>> = HashMap::new();
+        let mut class_palette_paths: HashMap<String, Option<String>> = HashMap::new();
 
         for im in &payload.meshes {
             // A walk-up trigger (e.g. a door's proximity sensor) is known by its
@@ -787,7 +788,15 @@ pub(crate) fn build_interiors_from_payloads(
                     continue;
                 }
                 let ui_bindings = interior_ui_bindings_for_mesh(db, im);
-                let palette = im.tint_palette_name.as_ref().and_then(|name| {
+                // The instance's `RenderProxy@Palette`, else its class's own TintPaletteRef.
+                let palette_name = im.tint_palette_name.clone().or_else(|| {
+                    let class_guid = im.entity_class_guid.as_ref()?;
+                    class_palette_paths
+                        .entry(class_guid.to_ascii_lowercase())
+                        .or_insert_with(|| super::interior_entities::class_tint_palette_path(db, im))
+                        .clone()
+                });
+                let palette = palette_name.as_ref().and_then(|name| {
                     palette_cache
                         .entry(name.clone())
                         .or_insert_with(|| resolve_interior_palette(db, name))
