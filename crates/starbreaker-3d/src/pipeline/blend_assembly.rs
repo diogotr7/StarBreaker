@@ -6,7 +6,7 @@
 //! - Build material slots (empty, names-only)
 //! - Write individual `.blend` files to `Data/Objects/...` paths; an interior
 //!   asset is one flat mesh in scene axes, or (a CGA, `AssetSpace::InteriorRig`)
-//!   its NMC hierarchy turned to scene axes at its wrapper
+//!   its NMC hierarchy under an `<asset>_scene_axes` node that turns it to scene axes
 //! - Return decomposed export with .blend mesh files instead of GLB
 //!
 //! Phase 2 (scene.blend linking) — infrastructure complete
@@ -85,7 +85,8 @@ enum AssetSpace {
     /// An interior CGF: one flat mesh in scene axes.
     InteriorFlat,
     /// An interior CGA: its NMC hierarchy (the parts its clips move), turned
-    /// to scene axes at its wrapper, as `InteriorFlat` turns the vertices.
+    /// to scene axes by an `<asset>_scene_axes` node below the wrapper
+    /// (`nmc_under_scene_axes`), as `InteriorFlat` turns the vertices.
     InteriorRig,
 }
 
@@ -1632,7 +1633,7 @@ pub(crate) fn mesh_to_blend(
     if let Some(nmc) = nmc.filter(|nmc| !nmc.nodes.is_empty()) {
         // PARITY GAP (plan D): the NMC hierarchy path writes no armature; its
         // skeletons are NMC nodes (rigid parts), written as empties.
-        return mesh_to_blend_hierarchy(name, mesh, materials, nmc, vertex_groups, glam::Quat::IDENTITY);
+        return mesh_to_blend_hierarchy(name, mesh, materials, nmc, vertex_groups);
     }
     mesh_to_blend_flat(name, mesh, materials, vertex_groups, bones, clips)
 }
@@ -2504,8 +2505,10 @@ fn reusable_native_blend_asset(
     }
     let (mut linked_mesh_refs, source_nodes) = blend_link_data_from_bytes(&blend_bytes);
     // An interior CGA asset written flat (before WOR-1540) has no node for a
-    // clip to move: write it again.
-    if needs_rig && linked_mesh_refs.iter().all(|r| r.ancestors.is_empty() && r.source_parent_name.is_none()) {
+    // clip to move, and one written before WOR-1569 turns to scene axes at
+    // its wrapper, which the add-on resets: write either again.
+    let axes_name = scene_axes_node_name(&job.mesh_name);
+    if needs_rig && !linked_mesh_refs.iter().any(|r| r.ancestors.iter().any(|a| a.name == axes_name)) {
         return Ok(None);
     }
     if linked_mesh_refs.is_empty() {
@@ -2561,9 +2564,8 @@ fn build_native_blend_asset(
             &job.mesh_name,
             &mesh_entry.mesh,
             &mesh_entry.materials,
-            nmc,
+            &nmc_under_scene_axes(nmc, &job.mesh_name),
             vgroups.as_ref(),
-            scene_axes_rotation(),
         )?
     } else {
         let mut placement_mesh;
@@ -2707,14 +2709,40 @@ fn nmc_export_object_names(mesh_name: &str, nmc: &NodeMeshCombo) -> Vec<String> 
         .collect()
 }
 
-/// `rotation` applied after a (loc, quat [w, x, y, z], scale) transform.
-fn rotate_transform(
-    rotation: glam::Quat,
-    (loc, quat, scale): ([f32; 3], [f32; 4], [f32; 3]),
-) -> ([f32; 3], [f32; 4], [f32; 3]) {
-    let loc = rotation * glam::Vec3::from(loc);
-    let quat = rotation * glam::Quat::from_xyzw(quat[1], quat[2], quat[3], quat[0]);
-    ([loc.x, loc.y, loc.z], [quat.w, quat.x, quat.y, quat.z], scale)
+fn scene_axes_node_name(asset_name: &str) -> String {
+    format!("{}_scene_axes", strip_lod_suffix(asset_name))
+}
+
+/// `nmc` under one more root node, `<asset>_scene_axes`, holding the
+/// scene-axis turn of an interior placement (`scene_axes_mat3`). It sits below
+/// the asset wrapper, which stays identity because an importer may reset it
+/// (the add-on's `import_package` neutralizes an interior template's root),
+/// and above every source node, whose transforms (what clips animate) and
+/// geometry stay in the source frame. Appended last, so submesh node indices
+/// are unchanged.
+fn nmc_under_scene_axes(nmc: &NodeMeshCombo, asset_name: &str) -> NodeMeshCombo {
+    let axes_index = nmc.nodes.len() as u16;
+    let axis = glam::Mat4::from_mat3(scene_axes_mat3());
+    let rows = |m: glam::Mat4| {
+        let r = |i: usize| [m.col(0)[i], m.col(1)[i], m.col(2)[i], m.col(3)[i]];
+        [r(0), r(1), r(2)]
+    };
+    let mut nodes = nmc.nodes.clone();
+    for node in &mut nodes {
+        node.parent_index.get_or_insert(axes_index);
+    }
+    nodes.push(crate::nmc::NmcNode {
+        name: scene_axes_node_name(asset_name),
+        parent_index: None,
+        world_to_bone: rows(axis.inverse()),
+        bone_to_world: rows(axis),
+        scale: [1.0, 1.0, 1.0],
+        geometry_type: 2,
+        properties: HashMap::new(),
+    });
+    let mut material_indices = nmc.material_indices.clone();
+    material_indices.resize(nodes.len(), 0);
+    NodeMeshCombo { nodes, material_indices }
 }
 
 fn matrix_to_transform(matrix: [f32; 16]) -> ([f32; 3], [f32; 4], [f32; 3]) {
@@ -2760,10 +2788,6 @@ fn scene_axis_convert_vec3(value: [f32; 3]) -> [f32; 3] {
 /// is in scene axes, its source asset is not.
 fn scene_axes_mat3() -> glam::Mat3 {
     glam::Mat3::from_cols(glam::Vec3::X, glam::Vec3::Z, -glam::Vec3::Y)
-}
-
-fn scene_axes_rotation() -> glam::Quat {
-    glam::Quat::from_mat3(&scene_axes_mat3())
 }
 
 fn convert_mesh_geometry_to_scene_axes(mesh: &mut Mesh) {
@@ -3199,8 +3223,6 @@ fn mesh_to_blend_hierarchy(
     materials: &Option<crate::mtl::MtlFile>,
     nmc: &NodeMeshCombo,
     vertex_groups: Option<&Vec<VertexGroup>>,
-    // Turns the whole hierarchy at its wrapper: the scene axes of an interior rig.
-    root_rotation: glam::Quat,
 ) -> Result<Vec<u8>, Error> {
     let (material_names, full_submesh_slots) = blend_material_slots(name, mesh, materials);
     let mut submesh_slot_by_material_id = HashMap::new();
@@ -3384,7 +3406,6 @@ fn mesh_to_blend_hierarchy(
             }
         })
         .unwrap_or(([0.0, 0.0, 0.0], BLENDER_BAKED_ROOT_QUAT, BLENDER_BAKED_ROOT_SCALE));
-    let wrapper_transform = rotate_transform(root_rotation, wrapper_transform);
     let wrapper_data = build_empty_object(
         &wrapper_name,
         wrapper_transform.0,

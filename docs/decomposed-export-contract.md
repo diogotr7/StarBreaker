@@ -224,8 +224,13 @@ object, named as the node (e.g. a door's `Door_Bulkhead`), because a clip's
 bones are those node names (CRC32). In `scene.blend` each node object of the
 placement gets its own anchor, as a loadout child does. An interior `.cgf`
 stays one flat mesh object. In a native `.blend` asset an interior `.cga`
-turns to scene axes at its wrapper object; an interior `.cgf` turns its
-vertices (WOR-1540).
+turns to scene axes at an empty `<asset>_scene_axes`, a child of the
+asset's wrapper object and the parent of every source node; the wrapper stays
+identity, so an importer that resets an interior template's root (the add-on's
+`import_package`) keeps the turn, and the source node transforms (what clips
+animate) stay in the source frame. A source root node named as the asset is
+then written as `<asset>_mesh`. An interior `.cgf` turns its vertices
+(WOR-1540, WOR-1569).
 
 `proximity_sensors[]` lists the container's walk-up triggers: entities whose
 class has `SCItemProximitySensorParams` (recognised by that component, not by

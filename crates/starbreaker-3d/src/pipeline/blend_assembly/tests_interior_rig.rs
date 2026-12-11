@@ -1,8 +1,10 @@
 //! Interior CGA rig tests (WOR-1540): an interior `.cga` placement (an
 //! `SCItemDoor` leaf) keeps its NMC nodes in its native `.blend` asset, so a
 //! door clip finds the node it moves by name; the hierarchy is turned to scene
-//! axes at its wrapper, where an interior CGF turns its vertices. A flat
-//! interior CGA asset left on disk by an older export is written again.
+//! axes (where an interior CGF turns its vertices) by an `<asset>_scene_axes`
+//! node below the wrapper, which stays identity because the add-on resets an
+//! interior template's root (WOR-1569). An interior CGA asset left on disk by
+//! an older export (flat, or with no scene-axes node) is written again.
 
 use super::*;
 use crate::pipeline::{ExportFormat, ExportKind};
@@ -78,11 +80,19 @@ fn interior_cga_asset_keeps_the_node_a_clip_moves() {
         .expect("the clip target node is an object of the asset");
     assert_eq!(leaf.object_loc, [1.0, 2.0, 3.0], "the node keeps its local transform (its bind pose)");
 
-    // The wrapper turns the hierarchy to scene axes, as the flat path turns
-    // its vertices: (x, y, z) -> (x, -z, y).
-    let wrapper = leaf.ancestors.last().expect("the leaf hangs under the asset wrapper");
-    let quat = glam::Quat::from_xyzw(wrapper.quat[1], wrapper.quat[2], wrapper.quat[3], wrapper.quat[0]);
-    let world = glam::Vec3::from(wrapper.loc) + quat * glam::Vec3::from(leaf.object_loc);
+    // The add-on's import_package resets the root of an interior template, so
+    // the wrapper stays identity and a node below it turns the hierarchy to
+    // scene axes, as the flat path turns its vertices: (x, y, z) -> (x, -z, y).
+    let names = leaf.ancestors.iter().map(|a| a.name.as_str()).collect::<Vec<_>>();
+    assert_eq!(names, ["door_asset", "door_asset_scene_axes", "door_asset_mesh"]);
+    let quat = |q: [f32; 4]| glam::Quat::from_xyzw(q[1], q[2], q[3], q[0]);
+    let wrapper = &leaf.ancestors[0];
+    assert_eq!(wrapper.loc, [0.0; 3]);
+    assert!(quat(wrapper.quat).abs_diff_eq(glam::Quat::IDENTITY, 1e-6), "wrapper: {:?}", wrapper.quat);
+    // World position below the (reset) wrapper.
+    let world = leaf.ancestors[1..].iter().rev().fold(glam::Vec3::from(leaf.object_loc), |p, a| {
+        glam::Vec3::from(a.loc) + quat(a.quat) * (glam::Vec3::from(a.scale) * p)
+    });
     assert!(world.abs_diff_eq(glam::Vec3::new(1.0, -3.0, 2.0), 1e-5), "leaf in scene axes: {world}");
 }
 
@@ -106,18 +116,32 @@ fn decomposed_export_keeps_the_rig_of_an_interior_cga_in_every_mesh_format() {
 }
 
 #[test]
-fn a_flat_interior_cga_asset_on_disk_is_written_again_with_its_rig() {
+fn an_interior_cga_asset_on_disk_without_its_scene_axes_node_is_written_again() {
     let job = BlendAssetJob {
         blend_path: "Data/door_asset_LOD0.blend".to_string(),
         mesh_name: "door_asset_LOD0".to_string(),
         blend_key: "data/door_asset_lod0.blend".to_string(),
     };
     let stored = |space| build(space).file.expect("a new asset").bytes;
-    let map = HashMap::from([(job.blend_key.clone(), door_entry(AssetSpace::InteriorRig))]);
-    for (on_disk, reused) in [(AssetSpace::InteriorFlat, false), (AssetSpace::InteriorRig, true)] {
-        let bytes = stored(on_disk);
+    // A rig asset written before WOR-1569: the hierarchy with no scene-axes
+    // node (WOR-1540 turned it at the wrapper, which the add-on resets).
+    let entry = door_entry(AssetSpace::InteriorRig);
+    let wrapper_turned = mesh_to_blend_hierarchy(
+        &job.mesh_name,
+        &entry.mesh,
+        &entry.materials,
+        entry.nmc.as_ref().unwrap(),
+        None,
+    )
+    .unwrap();
+    let map = HashMap::from([(job.blend_key.clone(), entry)]);
+    for (label, bytes, reused) in [
+        ("flat", stored(AssetSpace::InteriorFlat), false),
+        ("rig, no scene-axes node", wrapper_turned, false),
+        ("rig", stored(AssetSpace::InteriorRig), true),
+    ] {
         let loader = |path: &str| (path == job.blend_path).then(|| bytes.clone());
         let built = build_native_blend_asset(&job, &map, &HashMap::new(), &[], Some(&loader)).unwrap();
-        assert_eq!(built.file.is_none(), reused, "{on_disk:?} on disk");
+        assert_eq!(built.file.is_none(), reused, "{label} on disk");
     }
 }
