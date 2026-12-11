@@ -2496,6 +2496,117 @@ mod tests {
         assert!(!is_identity_or_zero(&m));
     }
 
+    #[test]
+    fn cached_mesh_survives_later_nmc_children() {
+        let identity = [
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+        ];
+        let nmc_child = |entity_name: &str, part_name: &str| {
+            let mut child = child_entity(entity_name, shared_material_file());
+            child.nmc = Some(NodeMeshCombo {
+                nodes: vec![NmcNode {
+                    name: part_name.into(),
+                    parent_index: None,
+                    world_to_bone: identity,
+                    bone_to_world: identity,
+                    scale: [1.0; 3],
+                    geometry_type: 0,
+                    properties: Default::default(),
+                }],
+                material_indices: vec![0],
+            });
+            child
+        };
+        let glb = write_glb(
+            GlbInput {
+                root_mesh: Some(triangle_mesh()),
+                root_materials: None,
+                root_textures: None,
+                root_nmc: None,
+                root_palette: None,
+                skeleton_bones: Vec::new(),
+                children: vec![
+                    child_entity("flat_before", shared_material_file()),
+                    nmc_child("nmc_first", "nmc_first_part"),
+                    nmc_child("nmc_second", "nmc_second_part"),
+                    child_entity("flat_after", shared_material_file()),
+                ],
+                interiors: crate::pipeline::LoadedInteriors::default(),
+                animations: Vec::new(),
+            },
+            &mut GlbLoaders {
+                load_textures: &mut |_, _| None,
+                load_interior_mesh: &mut |_| None,
+            },
+            &default_opts(),
+        )
+        .expect("cached children should export");
+        let root = glb_json(&glb);
+        let nodes = root["nodes"].as_array().unwrap();
+        let meshes = root["meshes"].as_array().unwrap();
+        let mesh_name = |node_name: &str| {
+            let node = nodes.iter().find(|node| node["name"] == node_name).unwrap();
+            let mesh_idx = node["mesh"].as_u64().unwrap() as usize;
+            meshes[mesh_idx]["name"].as_str().unwrap()
+        };
+
+        assert_eq!(meshes.len(), 4);
+        assert_eq!(mesh_name("flat_before"), "flat_before");
+        assert_eq!(mesh_name("nmc_first_part"), "nmc_first_part");
+        assert_eq!(mesh_name("nmc_second_part"), "nmc_second_part");
+        assert_eq!(mesh_name("flat_after"), "flat_before");
+    }
+
+    #[test]
+    fn nmc_root_does_not_cache_a_removed_flat_mesh() {
+        let identity = [
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+        ];
+        let root_nmc = NodeMeshCombo {
+            nodes: vec![NmcNode {
+                name: "root_part".into(),
+                parent_index: None,
+                world_to_bone: identity,
+                bone_to_world: identity,
+                scale: [1.0; 3],
+                geometry_type: 0,
+                properties: Default::default(),
+            }],
+            material_indices: vec![0],
+        };
+        let glb = write_glb(
+            GlbInput {
+                root_mesh: Some(triangle_mesh()),
+                root_materials: Some(shared_material_file()),
+                root_textures: None,
+                root_nmc: Some(root_nmc),
+                root_palette: None,
+                skeleton_bones: Vec::new(),
+                children: vec![child_entity("flat_child", shared_material_file())],
+                interiors: crate::pipeline::LoadedInteriors::default(),
+                animations: Vec::new(),
+            },
+            &mut GlbLoaders {
+                load_textures: &mut |_, _| None,
+                load_interior_mesh: &mut |_| None,
+            },
+            &default_opts(),
+        )
+        .expect("root and child should export");
+        let root = glb_json(&glb);
+        let meshes = root["meshes"].as_array().unwrap();
+        let nodes = root["nodes"].as_array().unwrap();
+        let child = nodes.iter().find(|node| node["name"] == "flat_child").unwrap();
+
+        assert_eq!(meshes.len(), 2);
+        assert_eq!(meshes[0]["name"], "root_part");
+        assert_eq!(meshes[child["mesh"].as_u64().unwrap() as usize]["name"], "flat_child");
+    }
+
     /// Build a mesh with two submeshes assigned to different NMC nodes,
     /// and verify the scene graph path produces hierarchical nodes.
     #[test]

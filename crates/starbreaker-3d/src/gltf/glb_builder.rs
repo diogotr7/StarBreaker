@@ -187,6 +187,9 @@ type TexCache = HashMap<PackedTextureKey, TextureRegion>;
 #[derive(Clone)]
 pub(crate) struct PackedMeshInfo {
     pub mesh_idx: u32,
+    /// True only for the pack call that appended the flat mesh. Cache hits reuse
+    /// an existing mesh and must not remove it when building an NMC hierarchy.
+    pub newly_added_flat_mesh: bool,
     pub vertex: VertexAccessors,
     /// Per-submesh: the deduplicated glTF material index.
     pub submesh_mat_indices: Vec<u32>,
@@ -957,6 +960,7 @@ impl GlbBuilder {
                 let child_root_nodes = self.build_nmc_hierarchy(
                     child_packed.as_ref().unwrap_or(&PackedMeshInfo {
                         mesh_idx: 0,
+                        newly_added_flat_mesh: false,
                         vertex: VertexAccessors::default(),
                         submesh_mat_indices: Vec::new(),
                         submesh_idx_accessors: Vec::new(),
@@ -1516,17 +1520,21 @@ impl GlbBuilder {
 
         let packed = PackedMeshInfo {
             mesh_idx,
+            newly_added_flat_mesh: false,
             vertex: geometry.vertex.clone(),
             submesh_mat_indices,
             submesh_idx_accessors,
         };
 
         self.scene_mesh_cache.insert(reuse_key, packed.clone());
-        packed
+        PackedMeshInfo {
+            newly_added_flat_mesh: true,
+            ..packed
+        }
     }
 
     /// Build an NMC node hierarchy from a packed mesh.
-    /// Pops the flat mesh, creates per-NMC-node meshes and glTF nodes.
+    /// Removes a newly packed flat mesh, creates per-NMC-node meshes and glTF nodes.
     /// Returns the root node indices for this entity.
     /// Registers node names in `node_name_to_idx`.
     pub fn build_nmc_hierarchy(
@@ -1536,9 +1544,16 @@ impl GlbBuilder {
         submeshes: &[crate::types::SubMesh],
         has_mesh: bool,
     ) -> Vec<u32> {
-        // Remove the flat mesh — we'll replace with per-NMC-node meshes.
-        if has_mesh {
+        // A cache hit did not append a flat mesh. Its existing index may be in
+        // use by an earlier node, so only remove the mesh from this pack call.
+        if has_mesh && packed.newly_added_flat_mesh {
+            assert_eq!(packed.mesh_idx as usize + 1, self.meshes_json.len());
             self.meshes_json.pop();
+            self.morph_names.remove(&packed.mesh_idx);
+            // The cached mesh index is no longer valid after the pop. Geometry
+            // and material dedup caches remain available for the next pack.
+            self.scene_mesh_cache
+                .retain(|_, cached| cached.mesh_idx != packed.mesh_idx);
         }
 
         // Group submeshes by NMC node.
