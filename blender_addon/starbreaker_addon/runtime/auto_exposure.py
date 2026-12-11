@@ -17,10 +17,13 @@ The game exposes each frame from a 256-bucket histogram of log2 luminance
   out, ``exposure = clamp(0.18 / 2^(logTarget - evComp), minExposure, maxExposure)``.
 
 The compute pass that fills ``FrameState`` is not in the shader cache, and its CPU
-constants (``SExposureParams``, ``SHistogramParams``) are not in the P4k. ``ExposureParams``
-defaults to the neutral values registered in the doc: no EV compensation, no discard, no
-clamp. The pass's time adaptation (``PigmentAdaptation`` / ``PupilAdaptation``) is left
-out: a screenshot is a settled frame.
+constants (``SExposureParams``, ``SHistogramParams``) are not in the P4k. They are the
+defaults of the engine's ``r_Exposure*`` console variables, read from ``StarCitizen.exe``
+(WOR-1525; ``scripts/shader_compare/exe_cvar_defaults.py`` reads them again).
+``ExposureParams`` defaults to the EV compensation curve and the discard ratios. The
+exposure clamp, the threshold range and the incident meter mix are not applied (the doc,
+"Engine CVar defaults (WOR-1525)"). The pass's time adaptation (``PigmentAdaptation`` /
+``PupilAdaptation``) is left out: a screenshot is a settled frame.
 """
 
 from __future__ import annotations
@@ -38,21 +41,43 @@ LOG2_LUMINANCE_TO_EV = 3.0
 LOG2_HDR_LUMINANCE_SCALE = math.log2(1000.0)
 REC709 = (0.2126, 0.7152, 0.0722)  # common.GetLuminance
 
+# Engine CVar defaults (StarCitizen.exe 4.10.201, WOR-1525): (EV, evComp) of
+# r_ExposureCompensationEV0/4/8/12/16, and r_ExposureDiscardRatioDark / Bright.
+EV_COMPENSATION_POINTS = ((0.0, -4.5), (4.0, -3.7), (8.0, -1.0), (12.0, 0.5), (16.0, 2.0))
+DISCARD_RATIO = 0.01
+
+
+def _segments(points) -> tuple[tuple[float, ...], tuple[float, ...]]:
+    """Slopes and intercepts of the four segments joining the five CVar points."""
+    slopes = tuple((y1 - y0) / (x1 - x0) for (x0, y0), (x1, y1) in zip(points, points[1:]))
+    intercepts = tuple(y0 - s * x0 for s, (x0, y0) in zip(slopes, points))
+    return slopes, intercepts
+
+
+_SLOPES, _INTERCEPTS = _segments(EV_COMPENSATION_POINTS)
+
 
 @dataclass(frozen=True)
 class ExposureParams:
-    """``SExposureParams`` and the histogram discard; engine CPU constants, not in the P4k.
+    """``SExposureParams`` and the histogram discard; engine CVar defaults.
 
     ``discard_dark`` / ``discard_bright`` are fractions of the frame's total weight
     (the engine's counts are in quantized solid angle, whose scale is unknown).
+    ``min_exposure`` / ``max_exposure`` stay unbounded: the engine's
+    ``r_ExposureMultiplierMin`` / ``Max`` (1e-4 / 20) do not fit the game frames in
+    the render's units (the doc, "Engine CVar defaults (WOR-1525)").
     """
 
-    slopes: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0)
-    intercepts: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0)
-    discard_dark: float = 0.0
-    discard_bright: float = 0.0
+    slopes: tuple[float, float, float, float] = _SLOPES
+    intercepts: tuple[float, float, float, float] = _INTERCEPTS
+    discard_dark: float = DISCARD_RATIO
+    discard_bright: float = DISCARD_RATIO
     min_exposure: float = 0.0
     max_exposure: float = math.inf
+
+
+# No EV compensation, no discard, no clamp: the shader's rule alone (meters to 0.18).
+NEUTRAL_PARAMS = ExposureParams((0.0,) * 4, (0.0,) * 4, 0.0, 0.0)
 
 
 @dataclass(frozen=True)

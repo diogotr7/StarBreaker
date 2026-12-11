@@ -33,14 +33,30 @@ class AutoExposureTests(unittest.TestCase):
         self.assertEqual(self.ae.log_lum_to_bucket(np.array([-40.0, 16.0, 0.0])).tolist(), [0, 255, 119])
 
     def test_uniform_grey_meters_to_middle_grey(self) -> None:
-        # A flat field: the metered log luminance is its bucket centre, and the exposure
-        # brings that centre to 0.18 (no EV compensation by default).
+        # A flat field: the metered log luminance is its bucket centre, and with no EV
+        # compensation the exposure brings that centre to 0.18.
         rgb = np.full((9, 16, 3), 0.02)
-        result = self.ae.auto_exposure(rgb, fov_deg=60.0)
+        result = self.ae.auto_exposure(rgb, fov_deg=60.0, params=self.ae.NEUTRAL_PARAMS)
         centre = self.ae.bucket_log_lum(int(self.ae.log_lum_to_bucket(np.array([math.log2(0.02)]))[0]))
         self.assertAlmostEqual(result.log_lum_metered, centre)
         self.assertAlmostEqual(result.exposure, 0.18 / 2.0**centre)
         self.assertAlmostEqual(result.ev, centre + 3 + math.log2(1000.0))
+
+    def test_default_params_are_the_engine_cvar_defaults(self) -> None:
+        # r_ExposureCompensationEV0/4/8/12/16 = -4.5, -3.7, -1, 0.5, 2 and
+        # r_ExposureDiscardRatioDark/Bright = 0.01 (StarCitizen.exe, WOR-1525). The four
+        # segments of CalculateEVCompensation join those points.
+        params = self.ae.ExposureParams()
+        for ev, comp in ((0.0, -4.5), (4.0, -3.7), (8.0, -1.0), (12.0, 0.5), (16.0, 2.0)):
+            self.assertAlmostEqual(self.ae.ev_compensation(ev, params), comp)
+        self.assertAlmostEqual(self.ae.ev_compensation(2.0, params), -4.1)
+        self.assertAlmostEqual(self.ae.ev_compensation(6.0, params), -2.35)
+        self.assertEqual((params.discard_dark, params.discard_bright), (0.01, 0.01))
+        # A flat field at EV 6 is exposed 2.35 stops under middle grey.
+        rgb = np.full((9, 16, 3), 2.0 ** (6.0 - 3.0 - math.log2(1000.0)))
+        result = self.ae.auto_exposure(rgb, fov_deg=60.0)
+        self.assertAlmostEqual(result.ev_compensation, self.ae.ev_compensation(result.ev, params))
+        self.assertAlmostEqual(result.exposure, 0.18 / 2.0 ** (result.log_lum_metered - result.ev_compensation))
 
     def test_metering_is_a_solid_angle_weighted_log_mean(self) -> None:
         # Half the frame 4 stops brighter than the other half: the metered value is the
@@ -69,7 +85,7 @@ class AutoExposureTests(unittest.TestCase):
         self.assertEqual(self.ae.ev_compensation(12.0, params), 1.0)
         # A positive compensation raises the exposure by that many stops.
         rgb = np.full((4, 4, 3), 2.0**-4)
-        plain = self.ae.auto_exposure(rgb, fov_deg=60.0)
+        plain = self.ae.auto_exposure(rgb, fov_deg=60.0, params=self.ae.NEUTRAL_PARAMS)
         comp = self.ae.auto_exposure(rgb, fov_deg=60.0, params=self.ae.ExposureParams(intercepts=(1.0,) * 4, slopes=(0.0,) * 4))
         self.assertAlmostEqual(comp.exposure / plain.exposure, 2.0)
 
@@ -77,8 +93,9 @@ class AutoExposureTests(unittest.TestCase):
         rgb = np.full((10, 10, 3), 2.0**-4)
         rgb[0, :] = 0.0  # a black row (bucket 0) drags the mean down unless discarded
         weights = self.ae.pixel_solid_angle(10, 10, 60.0)
-        kept = self.ae.auto_exposure(rgb, fov_deg=60.0)
+        kept = self.ae.auto_exposure(rgb, fov_deg=60.0, params=self.ae.NEUTRAL_PARAMS)
         dropped = self.ae.auto_exposure(rgb, fov_deg=60.0, params=self.ae.ExposureParams(
+            slopes=(0.0,) * 4, intercepts=(0.0,) * 4, discard_bright=0.0,
             discard_dark=float(weights[0].sum() / weights.sum())))
         centre = self.ae.bucket_log_lum(int(self.ae.log_lum_to_bucket(np.array([-4.0]))[0]))
         self.assertLess(kept.log_lum_metered, centre - 0.5)

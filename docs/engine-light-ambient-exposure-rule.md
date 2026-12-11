@@ -354,11 +354,11 @@ would scale every lamp against every emissive. Scripts and outputs:
 
 Auto exposure, histogram metered to middle grey with an EV-dependent
 compensation (`docs/game-tone-map-and-exposure.md`). There is no fixed hangar
-exposure in the data: the four `OpticsExposure` CPU constants are not in the
-P4k. Each screenshot has its own exposure.
-The compare renders meter each shot with the engine's rule and neutral
-constants (`render_shots.py --exposure auto`, WOR-1389; the constants are
-registered in `docs/game-tone-map-and-exposure.md`).
+exposure in the data. The `OpticsExposure` CPU constants are not in the P4k. They are
+`r_Exposure*` CVar defaults in `StarCitizen.exe` (WOR-1525). Each screenshot has its own
+exposure. The compare renders meter each shot with the engine's rule, the exe's
+EV-compensation curve and discard (`render_shots.py --exposure auto`, WOR-1389 and WOR-1525;
+the constants are registered in `docs/game-tone-map-and-exposure.md`).
 
 ## 7. How to test with the reference shots
 

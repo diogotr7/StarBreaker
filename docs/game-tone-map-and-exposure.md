@@ -102,10 +102,11 @@ range-limited), stored in `FrameState`.
 ## What the shader cache does NOT give
 
 These are engine CPU constants (`SExposureParams`, `CB_ToneMapping`), not in the
-shader cache, not in DataCore (no exposure types) and not as files in the P4k:
+shader cache, not in DataCore (no exposure types) and not as files in the P4k. The
+exposure ones are CVar defaults in `StarCitizen.exe` ("Engine CVar defaults (WOR-1525)"):
 
-- the EV-compensation slopes / intercepts, `minExposure` / `maxExposure`;
-- the histogram discard counts;
+- the EV-compensation slopes / intercepts, `minExposure` / `maxExposure` (exe);
+- the histogram discard counts (exe);
 - `curveParams.z` (toe), bloom amount `optics.x`, grain strength `dither.x`;
 - the actual exposure of a given frame (it depends on what the camera sees).
 
@@ -143,15 +144,16 @@ takes the neutral value of each, which leaves the shader's own rule unchanged:
 
 | Constant | Taken | Effect |
 |---|---|---|
-| `autoEVCompSlopes` / `autoEVCompIntercepts` | 0 | no EV compensation: the metered scene goes to 0.18 |
-| `nDiscardDark` / `nDiscardBright` | 0 | every pixel counts |
-| `minExposure` / `maxExposure` | 0 / unbounded | no clamp |
-| `dynamicRange` (`ParallelReduce_Range`) | not used | plain `ParallelReduce` |
+| `autoEVCompSlopes` / `autoEVCompIntercepts` | **exe (WOR-1525):** the curve through `r_ExposureCompensationEV0..16` | darker scenes are exposed further below 0.18 |
+| `nDiscardDark` / `nDiscardBright` | **exe (WOR-1525):** 1% / 1% of the frame's weight | |
+| `minExposure` / `maxExposure` | 0 / unbounded | no clamp; the exe's 1e-4 / 20 do not fit the render's units (below) |
+| `dynamicRange` (`ParallelReduce_Range`) | not used | plain `ParallelReduce`; the exe's 10 stops are not applied (below) |
+| meter (`logLumMetered`) | reflected only (`logLumScene`) | the exe's mode 3 with the incident meter is not built (below) |
 | manual target / blend | off | |
 | adaptation half-lives | not used | a screenshot is a settled frame |
 
-Replace a row when evidence turns up (for example, an implied EV compensation that
-is the same function of EV across many shots of a correctly lit scene).
+The neutral rule (no compensation, no discard) is still there as
+`auto_exposure.NEUTRAL_PARAMS`. Sections WOR-1448 to WOR-1524 below were measured with it.
 
 ### Evidence against the neutral constants (WOR-1448)
 
@@ -267,3 +269,74 @@ the two interiors disagree with each other at one exposure rule, so no exposure 
 alone can meet the done line. The next places to look are the hangar side
 (WOR-1517) and the exposure meter. Outputs: `ships/wor1452/work/wor1524/`
 (`fit_old.out`, `fit_new.out`, renders in `ships/wor1452/r1524_clipper/`, `r1524_hyun/`).
+
+## Engine CVar defaults (WOR-1525)
+
+The constants of the metering pass are the defaults of the engine's `r_Exposure*`
+console variables. They are compiled into `StarCitizen.exe`, not in the P4k. Read from
+LIVE 4.10.201 (`sc-alpha-4.10.0`, change 13220821) with
+`uv run blender_addon/scripts/shader_compare/exe_cvar_defaults.py <StarCitizen.exe>`. The
+script finds each CVar's registration (the name and the address of its global), and reads
+the global's initial value. That value is the same as the default passed to the register call.
+`--check` compares the values `auto_exposure.py` uses with the executable. Run it after a game update.
+
+| CVar | Default | Help text (paraphrased) | Used |
+|---|---|---|---|
+| `r_ExposureCompensationEV0/4/8/12/16` | -4.5, -3.7, -1, 0.5, 2 | compensation at EV 0 (moonlit night), 4 (dark interior), 8 (bright interior), 12 (overcast), 16 (snow in sun) | yes |
+| `r_ExposureDiscardRatioDark` / `Bright` | 0.01 / 0.01 | fraction of the darkest / brightest pixels to discard | yes |
+| `r_ExposureThresholdRange` | 10 | dynamic range (from the max luminance) kept after the bright discard | no |
+| `r_ExposureMultiplierMin` / `Max` | 1e-4 / 20 | min / max multiplier for exposure | no |
+| `r_exposureMeterMode` | 3 | 0 reflected only, 1 incident only, 2 blend of the two, 3 = 2 plus a clamp on the EV compensation "based on reflectance of snow and charcoal" | no |
+| `r_exposureIncidentBlendAmt` | 0.5 | share of the incident meter in modes 2 and 3 (0 reflected, 0.5 average, 1 incident) | no |
+| `r_exposureIncidentMode` | 1 | 0 at the camera, 1 at surfaces in the scene | no |
+| `r_exposureIncidentNumScenePos` / `NumVectors` | 128 / 64 | measurement positions in the scene / samples at each | no |
+| `r_exposureIncidentSmoothingTime` | 0.5 s | half-life of the incident meter | no (settled frame) |
+
+The five compensation points match the shader's four segments (breaks at EV 4, 8 and 12):
+slopes 0.2, 0.675, 0.375, 0.375 and intercepts -4.5, -6.4, -4, -4. The CPU packs these CVars
+into the pass's constant buffer. The blend amount is clamped to [0, 1], and the discard
+counts are `round(numSamples * ratio)`, capped at half the samples.
+
+**Check against the WOR-1452 renders (no fit).** These are the EV compensations the game
+frames imply (WOR-1452 table above, neutral reflected meter), next to the exe's curve at the
+same scene EV:
+
+| Shot | Camera | Scene EV | Implied | Exe curve | Difference |
+|---|---|---|---|---|---|
+| Clipper 7 | by hand | 0.04 | -4.61 | -4.49 | -0.12 |
+| Clipper 6 | by hand | 1.18 | -5.33 | -4.26 | -1.07 |
+| Hyun 6 | by hand | 3.96 | -4.24 | -3.71 | -0.53 |
+| Hyun 9_front | solved | 4.95 | -3.06 | -3.06 | 0.00 |
+| Hyun 3 | solved | 5.03 | -2.97 | -3.00 | +0.03 |
+| Clipper 5 | rough | 5.33 | -1.32 | -2.80 | +1.48 |
+| Clipper 1 | solved | 5.59 | -2.79 | -2.63 | -0.16 |
+| Clipper 4 | rough | 7.19 | -0.65 | -1.55 | +0.90 |
+
+The three solved cameras and Clipper 7 are within 0.16 EV. The free fit
+(`0.585 EV - 5.56`) agrees with the curve over EV 4 to 8. So `--exposure auto` now uses the
+exe's curve and discard (`auto_exposure.ExposureParams()` defaults), and
+`exposure_fit.py` prints it as a third rule, `engine`, with no fitted parameter.
+The Clipper 6 and Hyun 6 interiors are still 1 and 0.5 EV off. The done line (both medians
+within 1.5x of the game) is not checked: the WOR-1452 renders and cameras
+(`ships/wor1452/`) were deleted on 11 Dec 2026, before this could be rerun.
+
+**Not applied, and why:**
+
+- `r_ExposureMultiplierMin` / `Max`. If they were `minExposure` / `maxExposure` in the
+  render's units, Clipper 7 (game exposure 57 in those units) would be clamped to 20, that is
+  1.5 EV darker than the game frame. It is not. So either the multiplier is relative to
+  something else, or the render's units differ from the engine's at that end. Unknown.
+- `r_ExposureThresholdRange`: `ParallelReduce_Range` gives two values. `logLumScene` is the
+  mean after the discard. `logLumReflected` keeps only the buckets within 10 stops of the
+  brightest. Which one the meter uses as "reflected" is in the CPU or the compute pass (not in
+  the cache). On a dark interior with a bright door the two differ a lot.
+- Meter mode 3. The incident meter is in the cache (`ExposureIncident`):
+  `IncidentMeter_SceneCS` places a light meter 0.15 m in front of the depth at each of 128
+  screen positions (`IncidentPositions`, CPU-made). It sums the diffuse light luminance
+  (diffuse probes, sky irradiance, Ambient lights, the sun with its shadow; reflectance 0,
+  `ndotl` culling) over 64 weighted directions (`IncidentVectors`, CPU-made, turned by the
+  camera matrix). Which of these is not in the cache: the positions, the vectors, how the
+  128 sums become `logLumIncident` (log of mean or mean of logs), whether the blend with the
+  reflected meter is in log2 (most likely: `FrameState` keeps both as log2), and the mode-3
+  clamp. A Blender equivalent needs an irradiance probe render at those points. That waits for
+  a rebuilt rig.

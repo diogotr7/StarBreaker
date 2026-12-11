@@ -1,15 +1,16 @@
 """bpy-free: fit the game's exposure rule from renders and their game frames (WOR-1452).
 
-For each shot: the scene EV and the neutral exposure from ``render_report.json``
+For each shot: the scene EV and the metered log luminance from ``render_report.json``
 (``render_shots.py --exposure auto``), and the EV compensation the game frame implies
-(``game_meter.py``). The game's exposure of the shot, in the render's units, is then
-``neutral_exposure * 2^evComp``. Two engine forms are fitted
-(``docs/game-tone-map-and-exposure.md``):
+(``game_meter.py``). The neutral exposure (no compensation) is ``0.18 / 2^logMetered``;
+the game's exposure of the shot, in the render's units, is ``neutral_exposure * 2^evComp``.
+Two engine forms are fitted (``docs/game-tone-map-and-exposure.md``):
 
 - ``line``: ``CalculateEVCompensation`` with one segment, ``evComp = slope * EV + intercept``;
 - ``constant``: one exposure for every shot (``minExposure = maxExposure``, or slope 1).
 
-Each is checked leave-one-out. With ``--exr``, it also prints the median display-linear
+Each is checked leave-one-out. A third rule, ``engine``, fits nothing: it is the
+compensation curve of the engine's CVar defaults (``auto_exposure.ExposureParams``, WOR-1525). With ``--exr``, it also prints the median display-linear
 luminance of the render over the game frame (left third, right third, whole frame; rows
 1/4 to 3/4) at each rule's exposure: the WOR-1448 done line. That needs OpenEXR
 (``uv run --with openexr``).
@@ -33,6 +34,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from game_meter import display_linear, implied_ev_compensation, load_png  # noqa: E402
+from auto_exposure import MIDDLE_GREY, ExposureParams, ev_compensation  # noqa: E402  (game_meter's path)
 
 REC709 = np.array([0.2126, 0.7152, 0.0722])
 
@@ -45,7 +47,7 @@ def load_rows(spec: dict) -> list[dict]:
         fov = json.loads(Path(files["camera"]).read_text())["fov_deg"]
         game = implied_ev_compensation(load_png(Path(files["game"])), fov)
         rows.append({"shot": shot, "ev": rendered["metering"]["ev"], "comp": game["ev_compensation"],
-                     "neutral": rendered["exposure"],
+                     "neutral": MIDDLE_GREY / 2.0 ** rendered["metering"]["log_lum_metered"],
                      "exr": Path(files["report"]).parent / rendered["exr"], "game": Path(files["game"])})
     rows.sort(key=lambda r: r["ev"])
     for r in rows:
@@ -63,7 +65,12 @@ def fit(rows: list[dict], skip: int | None = None) -> dict:
 def exposure(rule: str, params: dict, row: dict) -> float:
     if rule == "line":
         return row["neutral"] * 2.0 ** (params["slope"] * row["ev"] + params["intercept"])
+    if rule == "engine":
+        return row["neutral"] * 2.0 ** ev_compensation(row["ev"], ExposureParams())
     return params["constant"]
+
+
+RULES = ("line", "constant", "engine")
 
 
 def read_exr_luminance(path: Path) -> np.ndarray:
@@ -92,12 +99,12 @@ def main() -> None:
     rows = load_rows(json.loads(args.shots.read_text()))
     full = fit(rows)
     print(f"line: evComp = {full['slope']:.3f} * EV + {full['intercept']:.3f};  constant: {full['constant']:.2f}")
-    print(f"{'shot':14} {'EV':>6} {'evComp':>7} {'neutral':>8} {'game':>7}  LOO error (EV): line, constant")
+    print(f"{'shot':14} {'EV':>6} {'evComp':>7} {'neutral':>8} {'game':>7}  LOO error (EV): line, constant, engine")
     for i, r in enumerate(rows):
         loo = fit(rows, skip=i)
-        errors = [math.log2(exposure(rule, loo, r) / r["game_exposure"]) for rule in ("line", "constant")]
+        errors = [math.log2(exposure(rule, loo, r) / r["game_exposure"]) for rule in RULES]
         print(f"{r['shot']:14} {r['ev']:6.2f} {r['comp']:7.2f} {r['neutral']:8.1f} {r['game_exposure']:7.2f}"
-              f"  {errors[0]:+.2f}, {errors[1]:+.2f}")
+              "  " + ", ".join(f"{e:+.2f}" for e in errors))
     if not args.exr:
         return
     print("render / game median (left, right, all) at each rule's exposure, full fit:")
@@ -105,7 +112,7 @@ def main() -> None:
         render = read_exr_luminance(r["exr"])
         game = region_medians(display_linear(load_png(r["game"])) @ REC709)
         cells = []
-        for rule in ("line", "constant"):
+        for rule in RULES:
             ratio = region_medians(render * exposure(rule, full, r)) / game
             cells.append(f"{rule} " + "/".join(f"{v:.2f}" for v in ratio))
         print(f"  {r['shot']:14} " + " | ".join(cells))
