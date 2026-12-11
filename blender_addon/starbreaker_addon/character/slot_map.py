@@ -1,0 +1,244 @@
+"""Sections 4 (Armour) and 5 (Weapons and gear) of the panel: the slot map (WOR-1511).
+
+`draw_slots` draws one row for each slot, ordered from the top of the body down
+by the height of the slot's anchor bone. A wide sidebar gets the slot map: three
+columns, rows left and right of the picture of the character (`picture.py`), so
+each row sits near its body part. A narrow sidebar (the default width) gets
+full-width rows, so no name is cut, and an "Outfit map" button that opens the
+same map in a wide pop-up (`STARBREAKER_PT_character_outfit_map`). `draw_ports` draws the item ports grouped by the piece that owns them.
+A row: its label, one button with the worn piece (click: search pop-up,
+`STARBREAKER_OT_character_pick`) and a clear button
+(`STARBREAKER_OT_character_clear`). An empty row is dimmed; a row that cannot
+be used is grey with its reason. The same operators serve the hotspots on the
+model (`hotspots.py`).
+
+Prototype (WOR-1511): a choice changes the outfit block only. C3 / W2 replace
+`_apply` with a `character build --wear / --attach` call.
+"""
+
+from __future__ import annotations
+
+import bpy
+from bpy.props import EnumProperty, StringProperty
+
+from . import operators, outfit, picture, state
+
+# Sidebar width, in UI units, from which the slot map uses three columns.
+THREE_COLUMN_UNITS = 22
+_items_cache: list[tuple] = []  # Blender needs a Python reference to enum items
+
+
+def _outfit(context: bpy.types.Context) -> outfit.Outfit:
+    return outfit.Outfit.parse(state.get(context.scene).outfit_json)
+
+
+def _choice_items(self, context: bpy.types.Context) -> list[tuple]:
+    global _items_cache
+    if context is None:
+        return _items_cache
+    _items_cache = [
+        (c.key, c.name, "Not exported yet: choosing it starts an export" if not c.exported else "",
+         "IMPORT" if not c.exported else "NONE", index)
+        for index, c in enumerate(_outfit(context).choices(self.port))
+    ]
+    return _items_cache
+
+
+def _apply(context: bpy.types.Context, port: str, key: str | None) -> None:
+    character = state.get(context.scene)
+    character.outfit_json = outfit.Outfit.parse(character.outfit_json).with_current(port, key).dumps()
+
+
+def _tip(context: bpy.types.Context, port: str, action: str) -> str:
+    row = _outfit(context).row(port) if context else None
+    if row is None:
+        return action
+    if row.reason:
+        return f"{row.label}: {row.reason}"
+    return f"{row.label}: {row.current or 'empty'}.\n{action}"
+
+
+class STARBREAKER_OT_character_pick(bpy.types.Operator):
+    """Choose what goes on this slot or port"""
+
+    bl_idname = "starbreaker.character_pick"
+    bl_label = "Choose"
+    bl_options = {"REGISTER", "UNDO", "INTERNAL"}
+    bl_property = "choice"
+
+    port: StringProperty(options={"HIDDEN"})  # type: ignore[assignment]
+    choice: EnumProperty(name="Choice", items=_choice_items)  # type: ignore[assignment]
+
+    @classmethod
+    def description(cls, context: bpy.types.Context, properties) -> str:
+        return _tip(context, properties.port, "Click to choose, with a search field.")
+
+    @classmethod
+    def poll(cls, context: bpy.types.Context) -> bool:
+        return not operators.job_running()
+
+    def invoke(self, context: bpy.types.Context, event: bpy.types.Event) -> set[str]:
+        row = _outfit(context).row(self.port)
+        if row is None or row.reason:
+            self.report({"INFO"}, row.reason if row else "This slot is not in the outfit.")
+            return {"CANCELLED"}
+        context.window_manager.invoke_search_popup(self)
+        return {"RUNNING_MODAL"}
+
+    def execute(self, context: bpy.types.Context) -> set[str]:
+        _apply(context, self.port, self.choice)
+        return {"FINISHED"}
+
+
+class STARBREAKER_OT_character_clear(bpy.types.Operator):
+    """Take the piece or item off this slot or port"""
+
+    bl_idname = "starbreaker.character_clear"
+    bl_label = "Clear"
+    bl_options = {"REGISTER", "UNDO", "INTERNAL"}
+
+    port: StringProperty(options={"HIDDEN"})  # type: ignore[assignment]
+
+    @classmethod
+    def description(cls, context: bpy.types.Context, properties) -> str:
+        return _tip(context, properties.port, "Click to take it off.")
+
+    @classmethod
+    def poll(cls, context: bpy.types.Context) -> bool:
+        return not operators.job_running()
+
+    def execute(self, context: bpy.types.Context) -> set[str]:
+        _apply(context, self.port, None)
+        return {"FINISHED"}
+
+
+def _draw_row(layout: bpy.types.UILayout, row: outfit.Row, *, show_label: bool = True) -> None:
+    column = layout.column(align=True)
+    if show_label:
+        column.label(text=row.label)
+    line = column.row(align=True)
+    if row.reason:
+        line.enabled = False
+        line.label(text=row.reason, icon="LOCKED")
+        return
+    line.active = bool(row.current)  # dimmed when empty, still clickable
+    pick = line.operator(
+        STARBREAKER_OT_character_pick.bl_idname,
+        text=row.current or "Empty",
+        icon="CHECKMARK" if row.current else "ADD",
+    )
+    pick.port = row.port
+    if row.current:
+        line.operator(STARBREAKER_OT_character_clear.bl_idname, text="", icon="X").port = row.port
+
+
+def _draw_picture(layout: bpy.types.UILayout, context: bpy.types.Context, units: float) -> None:
+    icon = picture.icon_id(context.scene)
+    if icon:
+        layout.template_icon(icon_value=icon, scale=units)
+    else:
+        layout.operator(picture.STARBREAKER_OT_character_picture.bl_idname, icon="IMAGE_DATA")
+
+
+def _region_units(context: bpy.types.Context) -> float:
+    region = context.region
+    if region is None:
+        return 0.0
+    return region.width / (20 * context.preferences.system.ui_scale)
+
+
+def _draw_column(layout: bpy.types.UILayout, rows: list[outfit.Row], height: float) -> None:
+    """Rows spread over `height` UI units, so they run beside the whole picture."""
+    column = layout.column()
+    gap = max(0.0, height - 2.2 * len(rows)) / max(1, len(rows))
+    for row in rows:
+        if gap:
+            space = column.column()
+            space.scale_y = gap
+            space.label(text="")
+        _draw_row(column, row)
+
+
+def _draw_map(layout: bpy.types.UILayout, context: bpy.types.Context, rows: list[outfit.Row], units: float) -> None:
+    """Three columns: rows left, the picture in the middle, rows right."""
+    left, right = outfit.alternate_sides(rows)
+    side, middle = 0.34, 0.32  # shares of the width
+    picture_units = units * middle
+    split = layout.split(factor=side)
+    _draw_column(split.column(), left, picture_units)
+    rest = split.split(factor=middle / (1 - side))
+    _draw_picture(rest.column(), context, picture_units)
+    _draw_column(rest.column(), right, picture_units)
+
+
+def _slot_rows(character) -> list[outfit.Row]:
+    data = outfit.Outfit.parse(character.outfit_json)
+    return outfit.order_by_height(data.rows(outfit.SLOTS), picture.anchor_heights(character.package_root))
+
+
+def draw_slots(layout: bpy.types.UILayout, context: bpy.types.Context, character) -> None:
+    rows = _slot_rows(character)
+    if not rows:
+        layout.label(text="The outfit has no slots.", icon="INFO")
+        return
+    units = _region_units(context)
+    if units >= THREE_COLUMN_UNITS:
+        _draw_map(layout, context, rows, units)
+        return
+    # A narrow sidebar: full-width rows (no cut names); the map opens in a wide pop-up.
+    call = layout.operator("wm.call_panel", text="Outfit map", icon="OUTLINER_OB_ARMATURE")
+    call.name = STARBREAKER_PT_character_outfit_map.bl_idname
+    call.keep_open = True
+    for row in rows:
+        _draw_row(layout, row)
+
+
+class STARBREAKER_PT_character_outfit_map(bpy.types.Panel):
+    """The slot map in a wide pop-up (`wm.call_panel`), for a narrow sidebar"""
+
+    bl_label = "Outfit"
+    bl_idname = "STARBREAKER_PT_character_outfit_map"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "WINDOW"
+    bl_ui_units_x = 40
+
+    def draw(self, context: bpy.types.Context) -> None:
+        character = state.get(context.scene)
+        self.layout.label(text="Outfit", icon="MOD_CLOTH")
+        rows = _slot_rows(character)
+        if rows:
+            _draw_map(self.layout, context, rows, self.bl_ui_units_x)
+
+
+def draw_ports(layout: bpy.types.UILayout, context: bpy.types.Context, character) -> None:
+    data = outfit.Outfit.parse(character.outfit_json)
+    rows = outfit.order_by_height(data.rows(outfit.PORTS), picture.anchor_heights(character.package_root))
+    if not rows:
+        layout.label(text="The outfit has no item ports.", icon="INFO")
+        return
+    owners: dict[str, list[outfit.Row]] = {}
+    for row in rows:
+        owners.setdefault(row.owner, []).append(row)
+    for owner, group in owners.items():
+        box = layout.box()
+        box.label(text=f"On the {owner}" if owner else "On the body", icon="LINKED")
+        grid = box.grid_flow(row_major=True, columns=0, even_columns=True, align=False)
+        for row in group:
+            _draw_row(grid, row)
+
+
+def draw_hotspot_switch(layout: bpy.types.UILayout, character, prop: str) -> None:
+    layout.prop(character, prop, text="", icon="RESTRICT_SELECT_OFF", emboss=False)
+
+
+CLASSES = (STARBREAKER_OT_character_pick, STARBREAKER_OT_character_clear, STARBREAKER_PT_character_outfit_map)
+
+
+def register() -> None:
+    for cls in CLASSES:
+        bpy.utils.register_class(cls)
+
+
+def unregister() -> None:
+    for cls in reversed(CLASSES):
+        bpy.utils.unregister_class(cls)

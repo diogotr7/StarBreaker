@@ -1,0 +1,345 @@
+{
+ "_notes": "MOCK outfit block for the WOR-1511 layout prototype. Hand-written; not game data and not the C2/W1 output. The form (slots, ports, choices) is the WOR-1511 proposal. Anchor bones are stand-ins from the base female skeleton (the real anchors come from the exporter: port bones, and for skin slots the body bone the slot's zone is weighted to).",
+ "slots": [
+  {
+   "port": "Armor_Helmet",
+   "label": "Helmet",
+   "anchor": "Head",
+   "current": {
+    "class": "morozov-sh helmet thule",
+    "name": "Morozov-SH Helmet Thule"
+   },
+   "reason": ""
+  },
+  {
+   "port": "Armor_Torso",
+   "label": "Core",
+   "anchor": "Spine2",
+   "current": {
+    "class": "morozov-sh core thule",
+    "name": "Morozov-SH Core Thule"
+   },
+   "reason": ""
+  },
+  {
+   "port": "Armor_Arms",
+   "label": "Arms",
+   "anchor": "LeftArm",
+   "current": {
+    "class": "morozov-sh arms thule",
+    "name": "Morozov-SH Arms Thule"
+   },
+   "reason": ""
+  },
+  {
+   "port": "Armor_Legs",
+   "label": "Legs",
+   "anchor": "LeftLeg",
+   "current": null,
+   "reason": ""
+  },
+  {
+   "port": "backpack",
+   "label": "Backpack",
+   "anchor": "Spine3",
+   "current": null,
+   "reason": ""
+  },
+  {
+   "port": "Armor_Undersuit",
+   "label": "Undersuit",
+   "anchor": "Spine",
+   "current": {
+    "class": "tcs-4 undersuit woodland",
+    "name": "TCS-4 Undersuit Woodland"
+   },
+   "reason": ""
+  }
+ ],
+ "ports": [
+  {
+   "port": "weapon_attach_hand_right",
+   "label": "Right hand",
+   "anchor": "RightWeaponBone",
+   "owner": "",
+   "current": {
+    "class": "p4-ar rifle",
+    "name": "P4-AR Rifle"
+   },
+   "reason": ""
+  },
+  {
+   "port": "weapon_attach_hand_left",
+   "label": "Left hand",
+   "anchor": "LeftWeaponBone",
+   "owner": "",
+   "current": null,
+   "reason": ""
+  },
+  {
+   "port": "wep_stocked_2",
+   "label": "Back right",
+   "anchor": "RightTrapezius_def",
+   "owner": "Morozov-SH Core Thule",
+   "current": null,
+   "reason": ""
+  },
+  {
+   "port": "wep_stocked_3",
+   "label": "Back left",
+   "anchor": "LeftTrapezius_def",
+   "owner": "Morozov-SH Core Thule",
+   "current": {
+    "class": "arrowhead sniper rifle",
+    "name": "Arrowhead Sniper Rifle"
+   },
+   "reason": ""
+  },
+  {
+   "port": "magazine_attach_1",
+   "label": "Magazine 1",
+   "anchor": "LeftPec_def",
+   "owner": "Morozov-SH Core Thule",
+   "current": {
+    "class": "p4-ar magazine",
+    "name": "P4-AR Magazine"
+   },
+   "reason": ""
+  },
+  {
+   "port": "magazine_attach_2",
+   "label": "Magazine 2",
+   "anchor": "RightPec_def",
+   "owner": "Morozov-SH Core Thule",
+   "current": null,
+   "reason": ""
+  },
+  {
+   "port": "grenade_attach_1",
+   "label": "Grenade 1",
+   "anchor": "LeftLat_def",
+   "owner": "Morozov-SH Core Thule",
+   "current": null,
+   "reason": ""
+  },
+  {
+   "port": "wep_sidearm",
+   "label": "Sidearm",
+   "anchor": "RightThighceps_def",
+   "owner": "",
+   "current": null,
+   "reason": "Needs a legs piece"
+  },
+  {
+   "port": "utility_attach_1",
+   "label": "Multi-tool",
+   "anchor": "LeftThighceps_def",
+   "owner": "",
+   "current": null,
+   "reason": "Needs a legs piece"
+  },
+  {
+   "port": "medPen_attach_1",
+   "label": "Med pen",
+   "anchor": "LeftGlut_def",
+   "owner": "TCS-4 Undersuit Woodland",
+   "current": {
+    "class": "medpen (hemozal)",
+    "name": "MedPen (Hemozal)"
+   },
+   "reason": ""
+  }
+ ],
+ "choices": {
+  "Armor_Helmet": [
+   {
+    "class": "morozov_sh_helmet_thule",
+    "name": "Morozov-SH Helmet Thule",
+    "exported": true
+   },
+   {
+    "class": "morozov_sh_helmet_aftershock",
+    "name": "Morozov-SH Helmet Aftershock",
+    "exported": true
+   },
+   {
+    "class": "orc_mkx_helmet_woodland",
+    "name": "ORC-mkX Helmet Woodland",
+    "exported": false
+   },
+   {
+    "class": "g_2_helmet_desert",
+    "name": "G-2 Helmet Desert",
+    "exported": false
+   },
+   {
+    "class": "pembroke_helmet_rsi_edition",
+    "name": "Pembroke Helmet RSI Edition",
+    "exported": true
+   }
+  ],
+  "Armor_Torso": [
+   {
+    "class": "morozov_sh_core_thule",
+    "name": "Morozov-SH Core Thule",
+    "exported": true
+   },
+   {
+    "class": "orc_mkx_core_woodland",
+    "name": "ORC-mkX Core Woodland",
+    "exported": true
+   },
+   {
+    "class": "antium_core_imperator",
+    "name": "Antium Core Imperator",
+    "exported": true
+   }
+  ],
+  "Armor_Arms": [
+   {
+    "class": "morozov_sh_arms_thule",
+    "name": "Morozov-SH Arms Thule",
+    "exported": true
+   },
+   {
+    "class": "orc_mkx_arms_woodland",
+    "name": "ORC-mkX Arms Woodland",
+    "exported": true
+   }
+  ],
+  "Armor_Legs": [
+   {
+    "class": "morozov_sh_legs_thule",
+    "name": "Morozov-SH Legs Thule",
+    "exported": true
+   },
+   {
+    "class": "orc_mkx_legs_woodland",
+    "name": "ORC-mkX Legs Woodland",
+    "exported": false
+   }
+  ],
+  "backpack": [
+   {
+    "class": "morozov_sh_backpack_thule",
+    "name": "Morozov-SH Backpack Thule",
+    "exported": true
+   },
+   {
+    "class": "venture_backpack_rust_society",
+    "name": "Venture Backpack Rust Society",
+    "exported": true
+   }
+  ],
+  "Armor_Undersuit": [
+   {
+    "class": "tcs_4_undersuit_woodland",
+    "name": "TCS-4 Undersuit Woodland",
+    "exported": true
+   },
+   {
+    "class": "novikov_undersuit_arctic",
+    "name": "Novikov Undersuit Arctic",
+    "exported": true
+   }
+  ],
+  "weapon_attach_hand_right": [
+   {
+    "class": "p4_ar_rifle",
+    "name": "P4-AR Rifle",
+    "exported": true
+   },
+   {
+    "class": "arrowhead_sniper_rifle",
+    "name": "Arrowhead Sniper Rifle",
+    "exported": true
+   },
+   {
+    "class": "s38_pistol",
+    "name": "S38 Pistol",
+    "exported": true
+   },
+   {
+    "class": "pyro_ryt_multi_tool",
+    "name": "Pyro RYT Multi-Tool",
+    "exported": true
+   }
+  ],
+  "weapon_attach_hand_left": [
+   {
+    "class": "s38_pistol",
+    "name": "S38 Pistol",
+    "exported": true
+   },
+   {
+    "class": "medgun",
+    "name": "MedGun",
+    "exported": true
+   }
+  ],
+  "wep_stocked_2": [
+   {
+    "class": "p4_ar_rifle",
+    "name": "P4-AR Rifle",
+    "exported": true
+   },
+   {
+    "class": "arrowhead_sniper_rifle",
+    "name": "Arrowhead Sniper Rifle",
+    "exported": true
+   }
+  ],
+  "wep_stocked_3": [
+   {
+    "class": "p4_ar_rifle",
+    "name": "P4-AR Rifle",
+    "exported": true
+   },
+   {
+    "class": "arrowhead_sniper_rifle",
+    "name": "Arrowhead Sniper Rifle",
+    "exported": true
+   }
+  ],
+  "magazine_attach_1": [
+   {
+    "class": "p4_ar_magazine",
+    "name": "P4-AR Magazine",
+    "exported": true
+   },
+   {
+    "class": "arrowhead_magazine",
+    "name": "Arrowhead Magazine",
+    "exported": true
+   }
+  ],
+  "magazine_attach_2": [
+   {
+    "class": "p4_ar_magazine",
+    "name": "P4-AR Magazine",
+    "exported": true
+   },
+   {
+    "class": "arrowhead_magazine",
+    "name": "Arrowhead Magazine",
+    "exported": true
+   }
+  ],
+  "grenade_attach_1": [
+   {
+    "class": "mk_4_frag_grenade",
+    "name": "MK-4 Frag Grenade",
+    "exported": true
+   }
+  ],
+  "wep_sidearm": [],
+  "utility_attach_1": [],
+  "medPen_attach_1": [
+   {
+    "class": "medpen_(hemozal)",
+    "name": "MedPen (Hemozal)",
+    "exported": true
+   }
+  ]
+ }
+}

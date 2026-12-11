@@ -3,7 +3,8 @@
 `StarBreakerCharacterState`: the character in the scene (its package root
 object), the export folder, the build record of the last import (JSON), and
 the open or closed state of each of the five panel sections (plan WOR-1431,
-section 4.1).
+section 4.1), the outfit block (`outfit.Outfit`, WOR-1511) and the switches of
+the hotspots on the model (`hotspots.py`).
 """
 
 from __future__ import annotations
@@ -27,6 +28,17 @@ class StarBreakerCharacterState(bpy.types.PropertyGroup):
     )
     build_json: StringProperty(  # type: ignore[assignment]
         name="Build record", description="The build record of the character (JSON)",
+    )
+    outfit_json: StringProperty(  # type: ignore[assignment]
+        name="Outfit", description="The slots and ports of the outfit and what is on them (JSON)",
+    )
+    show_slot_hotspots: BoolProperty(  # type: ignore[assignment]
+        name="Armour hotspots", default=False,
+        description="Show a button on the character for each armour slot: click it to choose a piece",
+    )
+    show_port_hotspots: BoolProperty(  # type: ignore[assignment]
+        name="Gear hotspots", default=False,
+        description="Show a button on the character for each item port: click it to choose an item",
     )
     show_character: BoolProperty(name="Character", default=True)  # type: ignore[assignment]
     show_face: BoolProperty(name="Face", default=False)  # type: ignore[assignment]

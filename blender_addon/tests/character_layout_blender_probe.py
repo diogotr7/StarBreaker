@@ -1,0 +1,99 @@
+"""Blender probe of the layout prototype (WOR-1511): pick / clear, the picture, the hotspots.
+
+Run: blender -b --factory-startup --python-exit-code 1 --python <this>
+A synthetic character (package root, armature with one bone, one skinned mesh)
+and the mock outfit block. Prints `RESULT <json>`.
+"""
+
+import json
+import os
+import sys
+from pathlib import Path
+
+import bpy
+
+ADDON_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ADDON_ROOT))
+bpy.ops.preferences.addon_enable(module="starbreaker_addon")
+from starbreaker_addon.character import hotspots, outfit, picture, slot_map, state  # noqa: E402
+
+for obj in list(bpy.data.objects):
+    bpy.data.objects.remove(obj)
+scene = bpy.context.scene
+root = bpy.data.objects.new("root", None)
+scene.collection.objects.link(root)
+arm_data = bpy.data.armatures.new("rig")
+armature = bpy.data.objects.new("rig", arm_data)
+armature.parent = root
+scene.collection.objects.link(armature)
+bpy.context.view_layer.objects.active = armature
+bpy.ops.object.mode_set(mode="EDIT")
+for name, z in (("Head", 1.6), ("Spine2", 1.2)):
+    bone = arm_data.edit_bones.new(name)
+    bone.head, bone.tail = (0, 0, z), (0, 0, z + 0.1)
+bpy.ops.object.mode_set(mode="OBJECT")
+mesh = bpy.data.meshes.new("body")
+mesh.from_pydata([(-0.3, 0, 0), (0.3, 0, 0), (0, 0, 1.7)], [], [(0, 1, 2)])
+body = bpy.data.objects.new("body", mesh)
+body.parent = root
+scene.collection.objects.link(body)
+
+character = state.get(scene)
+character.package_root = root
+character.outfit_json = (ADDON_ROOT / "tests" / "fixtures" / "character_outfit_mock.json").read_text()
+out = {}
+
+order = outfit.order_by_height(outfit.Outfit.parse(character.outfit_json).rows(outfit.SLOTS), picture.anchor_heights(root))
+out["order"] = [r.label for r in order[:2]]
+
+bpy.ops.ed.undo_push(message="start")
+bpy.ops.starbreaker.character_pick(port="Armor_Legs", choice="orc_mkx_legs_woodland")
+out["picked"] = outfit.Outfit.parse(state.get(bpy.context.scene).outfit_json).row("Armor_Legs").current
+bpy.ops.starbreaker.character_clear(port="Armor_Helmet")
+out["cleared"] = outfit.Outfit.parse(state.get(bpy.context.scene).outfit_json).row("Armor_Helmet").current
+bpy.ops.ed.undo_push(message="probe: after")  # background mode: undo needs two steps
+bpy.ops.ed.undo()
+out["after_undo"] = outfit.Outfit.parse(state.get(bpy.context.scene).outfit_json).row("Armor_Helmet").current
+out["tip"] = slot_map.STARBREAKER_OT_character_pick.description(bpy.context, type("P", (), {"port": "wep_sidearm"})())
+group = hotspots.STARBREAKER_GGT_character_hotspots
+out["gizmo_group"] = "bl_rna" in group.__dict__  # set by register_class
+out["hotspot_poll"] = [group.poll(bpy.context)]
+state.get(bpy.context.scene).show_slot_hotspots = True
+out["hotspot_poll"].append(group.poll(bpy.context))
+
+# The hotspots keep no Python reference to the armature: a removed armature
+# (replace, memfile undo) must not raise on redraw (WOR-1511 review). Headless
+# Blender draws no gizmos, so the group methods run on a stand-in `self`.
+from types import SimpleNamespace  # noqa: E402
+
+
+class _Gizmos(list):
+    def new(self, _kind):
+        gizmo = SimpleNamespace(target_set_operator=lambda _op: SimpleNamespace())
+        self.append(gizmo)
+        return gizmo
+
+
+fake = SimpleNamespace(gizmos=_Gizmos(), key=None)
+group._build(fake, bpy.context)
+out["hotspots_built"] = len(fake.gizmos)
+group.draw_prepare(fake, bpy.context)
+rig = picture.armature_of(state.get(bpy.context.scene).package_root)
+bpy.data.objects.remove(rig)
+try:
+    group.draw_prepare(fake, bpy.context)
+    out["draw_after_remove"] = "ok"
+except ReferenceError as error:
+    out["draw_after_remove"] = f"ReferenceError: {error}"
+group._build(fake, bpy.context)
+out["hotspots_after_remove"] = len(fake.gizmos)
+
+scene = bpy.context.scene
+root = state.get(scene).package_root
+try:
+    path = picture.render(scene, root)
+    out["picture"] = os.path.isfile(path)
+    out["scenes_after_picture"] = len(bpy.data.scenes)
+except RuntimeError as error:  # no GPU for Workbench in this background session
+    out["picture"] = f"skipped: {error}"
+print("RESULT " + json.dumps(out))

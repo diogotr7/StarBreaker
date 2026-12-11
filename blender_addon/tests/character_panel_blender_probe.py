@@ -172,5 +172,16 @@ reopened = state.get(bpy.context.scene)
 out["reopened"] = snapshot()
 out["reopened_sections"] = [reopened.show_character, reopened.show_face, reopened.show_body]
 
+# A replace whose result has no outfit block drops the old outfit (WOR-1511 review).
+from starbreaker_addon.character import operators, outfit, state  # noqa: E402
+
+bpy.context.preferences.addons["starbreaker_addon"].preferences.starbreaker_program = program
+
+state.get(bpy.context.scene).outfit_json = (ADDON_ROOT / "tests" / "fixtures" / "character_outfit_mock.json").read_text()
+assert sorted(bpy.ops.starbreaker.character_new(gender="female")) == ["FINISHED"]
+run_to_end()
+replaced = outfit.Outfit.parse(state.get(bpy.context.scene).outfit_json)
+out["outfit_after_replace"] = [r.port for k in (outfit.SLOTS, outfit.PORTS) for r in replaced.rows(k)]
+
 bpy.ops.preferences.addon_disable(module="starbreaker_addon")
 print("RESULT " + json.dumps(out))

@@ -84,6 +84,8 @@ class CharacterPanelBlenderTests(unittest.TestCase):
         self.assertNotIn("StarBreaker default_male_LOD0_TEX0", female["collections"])
         self.assertTrue(female["user_object"])
 
+        self.assertEqual(out["outfit_after_replace"], [])
+
         # A failure after the append (here: the material refresh) changes nothing.
         failed = out["after_failure"]
         self.assertIn("could not be added to the scene: probe: refresh failed", out["failed_status"])

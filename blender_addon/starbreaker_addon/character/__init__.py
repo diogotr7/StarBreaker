@@ -6,6 +6,9 @@ result) are bpy-free; `operators` holds the Blender operators, the timer and
 the job status. The panel (step X2b): `source` (bpy-free: package name, source
 line), `state` (saved in the `.blend`), `scene_import` (the package into the
 open scene), `panel` (the five sections and section 1).
+The layout prototype (WOR-1511): `outfit` (bpy-free: the slot and port rows),
+`picture` (the front picture of the character), `slot_map` (sections 4 and 5,
+the pick and clear operators), `hotspots` (buttons on the model).
 `register()` imports the bpy part only inside Blender.
 """
 
@@ -13,16 +16,22 @@ from __future__ import annotations
 
 
 def register() -> None:
-    from . import operators, panel, state
+    from . import hotspots, operators, panel, picture, slot_map, state
 
     state.register()
     operators.register()
+    picture.register()
+    slot_map.register()
+    hotspots.register()
     panel.register()
 
 
 def unregister() -> None:
-    from . import operators, panel, state
+    from . import hotspots, operators, panel, picture, slot_map, state
 
     panel.unregister()
+    hotspots.unregister()
+    slot_map.unregister()
+    picture.unregister()
     operators.unregister()
     state.unregister()

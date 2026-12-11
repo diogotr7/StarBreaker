@@ -5,7 +5,8 @@ sections as in-layout panels (`layout.panel_prop`) whose open state is stored
 in `state.StarBreakerCharacterState`, so it is saved in the `.blend`. With no
 character in the scene only section 1 opens; the others are grey, under one
 line that says why.
-Section 1: "New male" / "New female" (`STARBREAKER_OT_character_new`, the
+Sections 4 and 5: the slot map (`slot_map.py`), with a header switch for the
+hotspots on the model (`hotspots.py`). Section 1: "New male" / "New female" (`STARBREAKER_OT_character_new`, the
 game's default file), "Load .chf" (`STARBREAKER_OT_character_load_chf`), the
 export folder, the source line and the progress line (`operators.draw_job_status`).
 `apply_result` puts a finished build into the scene that started it and makes
@@ -19,7 +20,7 @@ import json
 import bpy
 from bpy.props import EnumProperty, StringProperty
 
-from . import operators, scene_import, source, state
+from . import operators, picture, scene_import, slot_map, source, state
 from .cli_command import GENDERS
 from .cli_result import BuildResult
 
@@ -55,6 +56,10 @@ def apply_result(scene_name: str, result: BuildResult) -> str:
         )
         character.package_root = root
         character.build_json = json.dumps(data.get("build"))
+        # C2 / W1 (WOR-1511 proposal); absent from X1 results. A result without the
+        # block must not keep the outfit of the character it replaces.
+        character.outfit_json = json.dumps(data["outfit"]) if "outfit" in data else ""
+        picture.render_later(scene.name)
         # A timer makes no undo step of its own (plan 4.2).
         bpy.ops.ed.undo_push(message="StarBreaker: add character")
     return f"Added {data.get('package', '')} to the scene."
@@ -152,9 +157,11 @@ SECTIONS = (
     ("show_character", "1  Character", "ARMATURE_DATA", _draw_character),
     ("show_face", "2  Face", "USER", _draw_later("Shape, skin, eyes, hair and beard, makeup, tattoo")),
     ("show_body", "3  Body", "OUTLINER_OB_ARMATURE", _draw_later("Our own sliders: the game has no body shape data")),
-    ("show_armour", "4  Armour", "MOD_CLOTH", _draw_later("One menu for each slot of the game data")),
-    ("show_gear", "5  Weapons and gear", "TOOL_SETTINGS", _draw_later("One row for each port of the outfit")),
+    ("show_armour", "4  Armour", "MOD_CLOTH", slot_map.draw_slots),
+    ("show_gear", "5  Weapons and gear", "TOOL_SETTINGS", slot_map.draw_ports),
 )
+# Section header switches: the hotspots on the model (`hotspots.py`).
+HEADER_SWITCHES = {"show_armour": "show_slot_hotspots", "show_gear": "show_port_hotspots"}
 
 
 class STARBREAKER_PT_character_builder(bpy.types.Panel):
@@ -177,6 +184,8 @@ class STARBREAKER_PT_character_builder(bpy.types.Panel):
                 continue
             header, body = self.layout.panel_prop(character, prop)
             header.label(text=title, icon=icon)
+            if prop in HEADER_SWITCHES:
+                slot_map.draw_hotspot_switch(header, character, HEADER_SWITCHES[prop])
             if body is not None:
                 body_draw(body, context, character)
 

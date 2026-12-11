@@ -125,6 +125,14 @@ prefer a one-liner or a compact code block over prose.
   (`apt-get download xvfb && dpkg-deb -x`, no root) on its own display number; never another
   user's display. Open a saved `.blend` (no splash). `Region.active_panel_category` can be set
   from a timer once the sidebar has drawn (see the note above). The snap Blender writes `/tmp` paths into its own `/tmp`: save shots under your home.
+  A fresh `HOME` shows the first-run "Quick Setup" splash even with a `.blend`: start with
+  `--enable-event-simulate` and send ESC (`window.event_simulate`); `MOUSEMOVE` gives real hover
+  tooltips. Call `wm.redraw_timer(type="DRAW_WIN_SWAP")` before `screen.screenshot`
+  (`tests/character_layout_screens.py`, WOR-1511).
+- A `layout.panel_prop` open state set from Python AFTER the panel has drawn goes back to the drawn
+  state on the next draw (Blender 5.3.1, WOR-1511); before the first draw it holds.
+- `blender -b`: `ed.undo` polls False until the stack has two steps; push one after the change.
+  A registered `GizmoGroup` is not an attribute of `bpy.types`.
 
 - LIVE smoke targets must match shader family and material identity as well as name.
   A HUD name substring can select an RTT UIPlane while a legacy DisplayScreen record has no faces.
