@@ -101,6 +101,7 @@ def start_build(
     texture_mip: int = 0,
     wear: list[str] | None = None,
     outfit: bool = False,
+    attach: list[str] | None = None,
     on_success: Callable[[BuildResult], str] | None = None,
 ) -> str:
     """Start one call; return "" or a plain message why it did not start.
@@ -124,6 +125,7 @@ def start_build(
             data_p4k=_abspath(getattr(prefs, "data_p4k", "")),
             wear=wear,
             outfit=outfit,
+            attach=attach,
         )
         _job = CliJob.start(args)
         _on_success = on_success

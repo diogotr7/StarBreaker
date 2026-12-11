@@ -61,11 +61,13 @@ def build_arguments(
     data_p4k: str = "",
     wear: list[str] | None = None,
     outfit: bool = False,
+    attach: list[str] | None = None,
 ) -> list[str]:
     """Argument list of one `character build --json` call.
 
     `wear`: catalogue class names; `outfit`: they are the whole outfit (also
-    when empty), so the result has its `outfit` block.
+    when empty), so the result has its `outfit` block. `attach`: `<port>=<class>`
+    items for the carry ports.
     """
     if not export_root:
         raise InvalidRequest("Choose an export folder first.")
@@ -87,6 +89,10 @@ def build_arguments(
     if data_p4k:
         args.append(f"--p4k={data_p4k}")
     args += [f"--wear={piece}" for piece in wear or []]
+    for item in attach or []:
+        if "=" not in item:
+            raise InvalidRequest(f"The item request {item!r} has no port.")
+        args.append(f"--attach={item}")
     if outfit:
         args.append("--outfit")
     args += ["--json", "--", export_root]

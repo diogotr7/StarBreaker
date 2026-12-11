@@ -20,7 +20,7 @@ import json
 import bpy
 from bpy.props import EnumProperty, StringProperty
 
-from . import armour, armour_scene, operators, picture, scene_import, slot_map, source, state
+from . import armour, armour_ops, armour_scene, operators, picture, scene_import, slot_map, source, state
 from .cli_command import GENDERS
 from .cli_result import BuildResult
 
@@ -59,11 +59,12 @@ def apply_result(scene_name: str, result: BuildResult) -> str:
         # outfit takes the result's outfit (WOR-1444).
         armour_scene.apply_outfit(bpy.context, root, data.get("outfit"))
         character.build_json = json.dumps(data.get("build"))
-        # The slot rows of section 4 (WOR-1444): the result's wear ports and the
-        # export root's catalogue. A new character never keeps the old rows.
+        # The slot rows of section 4 (WOR-1444) and the port rows of section 5
+        # (WOR-1447): the result's wear and carry ports and the export root's
+        # catalogue. A new character never keeps the old rows.
         catalogue = armour.load_catalogue(data["export_root"])
         anchors = armour_scene.slot_anchors(root, data.get("outfit"))
-        character.outfit_json = json.dumps(armour.slot_block(data, catalogue, anchors))
+        character.outfit_json = json.dumps(armour_ops.outfit_block(data, catalogue, anchors))
         picture.render_later(scene.name)
         # A timer makes no undo step of its own (plan 4.2).
         bpy.ops.ed.undo_push(message="StarBreaker: add character")

@@ -7,7 +7,9 @@
 //!   writer makes them (`pipeline::blend_assembly::rig::bone_rests`): a swap
 //!   writes no new `scene.blend`, so the add-on adds these bones itself.
 //! - [`link_assets`]: each outfit object's `mesh_asset` and
-//!   `material_sidecar`, from the package's `children[]` entry of that object.
+//!   `material_sidecar`, from the package's `children[]` entry of that object;
+//!   for a rigid item and each part of its `loadout`, also its scene placement
+//!   (parent object, helper node, local transform).
 //! - [`piece_mesh_asset`]: the `mesh_asset` a `character build` gives a worn
 //!   piece, before it is exported (the armour catalogue records it, so the
 //!   add-on can tell which pieces are not in the export root yet).
@@ -67,23 +69,38 @@ pub(crate) fn added_bones(all: &[Bone], base: &[Bone]) -> Value {
     Value::Array(added)
 }
 
+/// The fields of a `children[]` entry that place it in the scene: the object
+/// it hangs on, the helper node of that object, and its transform there.
+const PLACEMENT: [&str; 4] = ["parent_entity_name", "parent_node_name", "local_transform_sc", "source_transform_basis"];
+
 /// Copy `mesh_asset` and `material_sidecar` of each `children[]` entry of
 /// `scene` (a package `scene.json`) onto the outfit object of the same name
-/// (`body`, `pieces[]`, `rigid[]`).
+/// (`body`, `pieces[]`, `rigid[]`, and each part of a rigid item's
+/// `loadout`). A rigid item and a loadout part also get the child's
+/// placement ([`PLACEMENT`]): a swap writes no `scene.json`, so the add-on
+/// places them from the result. The scene parent can differ from a loadout
+/// part's `parent` (the child loader moves the parts of a node with no
+/// geometry onto its parent). A part with no child (a node the loader skips)
+/// gets nothing.
 pub(crate) fn link_assets(scene: &mut Value) {
     let children = scene["children"].as_array().cloned().unwrap_or_default();
-    let link = |object: &mut Value| {
+    let link = |object: &mut Value, placed: bool| {
         let Some(child) = children.iter().find(|c| c["entity_name"] == object["object"]) else { return };
         for key in ["mesh_asset", "material_sidecar"] {
             object[key] = child[key].clone();
         }
+        for key in PLACEMENT.iter().filter(|_| placed) {
+            object[*key] = child[*key].clone();
+        }
     };
     let outfit = &mut scene["root_entity"]["character"]["outfit"];
     if let Some(body) = outfit.get_mut("body").filter(|b| b.is_object()) {
-        link(body);
+        link(body, false);
     }
-    for kind in ["pieces", "rigid"] {
-        outfit.get_mut(kind).and_then(Value::as_array_mut).into_iter().flatten().for_each(link);
+    outfit.get_mut("pieces").and_then(Value::as_array_mut).into_iter().flatten().for_each(|p| link(p, false));
+    for rigid in outfit.get_mut("rigid").and_then(Value::as_array_mut).into_iter().flatten() {
+        link(rigid, true);
+        rigid.get_mut("loadout").and_then(Value::as_array_mut).into_iter().flatten().for_each(|p| link(p, true));
     }
 }
 
@@ -132,5 +149,42 @@ mod tests {
         let piece = &scene["root_entity"]["character"]["outfit"]["pieces"][0];
         assert_eq!(piece["mesh_asset"], "Data/a.blend");
         assert_eq!(piece["material_sidecar"], "Data/a.materials.json");
+    }
+
+    #[test]
+    fn a_carried_item_and_its_loadout_parts_get_their_scene_placement() {
+        let m = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.1, 0.2, 0.3, 1.0]];
+        let mut scene = json!({
+            "children": [
+                {"entity_name": "rifle@back", "mesh_asset": "Data/r.blend", "material_sidecar": "Data/r.materials.json",
+                 "parent_entity_name": "pack", "parent_node_name": "wep_attach", "local_transform_sc": m,
+                 "source_transform_basis": "gltf_y_up"},
+                // The sight's parent node has no geometry: the scene puts it on the grandparent.
+                {"entity_name": "sight@back", "mesh_asset": "Data/s.blend", "material_sidecar": "Data/s.materials.json",
+                 "parent_entity_name": "rifle@back", "parent_node_name": "optics_attach", "local_transform_sc": m,
+                 "source_transform_basis": "gltf_y_up"},
+            ],
+            "root_entity": {"character": {"outfit": {"body": null, "pieces": [], "rigid": [
+                {"object": "rifle@back", "loadout": [
+                    {"object": "rail@back", "parent": "rifle@back"},
+                    {"object": "sight@back", "parent": "rail@back"},
+                    {"object": "shield@back", "parent": "rifle@back"},
+                ]},
+            ]}}},
+        });
+        link_assets(&mut scene);
+        let rifle = &scene["root_entity"]["character"]["outfit"]["rigid"][0];
+        assert_eq!(rifle["parent_entity_name"], "pack");
+        assert_eq!(rifle["parent_node_name"], "wep_attach");
+        assert_eq!(rifle["local_transform_sc"], json!(m));
+        let parts = rifle["loadout"].as_array().unwrap();
+        // No package child (no geometry, or a skipped node): no asset and no placement.
+        assert!(parts[0].get("mesh_asset").is_none());
+        assert!(parts[0].get("parent_entity_name").is_none());
+        assert_eq!(parts[1]["mesh_asset"], "Data/s.blend");
+        assert_eq!(parts[1]["parent"], "rail@back", "the loadout parent stays");
+        assert_eq!(parts[1]["parent_entity_name"], "rifle@back", "the scene parent is added");
+        assert_eq!(parts[1]["parent_node_name"], "optics_attach");
+        assert!(parts[2].get("mesh_asset").is_none());
     }
 }

@@ -3,7 +3,7 @@
 `character_armour_blender_probe.py` (synthetic package, runs when `BLENDER_BIN`
 names Blender): new bones at their rest, a garment bound by an Armature
 modifier with its mesh still linked, a rigid item on its port bone at
-`bone_to_item`, a covered body zone hidden, and all of it gone again when the
+`local_transform_sc` (`gear_scene`), a covered body zone hidden, and all of it gone again when the
 outfit comes off.
 
 `character_armour_swap_probe.py` (game data, runs when also
@@ -51,7 +51,7 @@ class CharacterArmourBlenderTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             out = _run("character_armour_blender_probe.py", folder)
         self.assertEqual(out["faces_before"], 2)
-        self.assertEqual(out["added"], ["Data/suit.blend", "Data/pack.blend"])
+        self.assertEqual(out["added"], ["Data/suit.blend"])  # garments; the rigid pack is `gear_scene`'s
         self.assertEqual(out["strap"], [[0.0, 0.0, 1.2], [0.0, 0.0, 1.4], "Hips"])  # along the 2nd column
         self.assertEqual(out["suit"], {"modifiers": [["ARMATURE", "syn_armature"]], "mesh_linked": True,
                                        "sidecar": "Data/suit.json"})

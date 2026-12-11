@@ -144,6 +144,11 @@ prefer a one-liner or a compact code block over prose.
   one item's objects stop at an armature and at another `starbreaker_mesh_asset` (`armour_scene._tree`),
   or hiding a covered head hides the armature too. `tests/character_armour_outfits_probe.py` checks
   outfits against `armour export` GLBs (the GLB has no rigid items and names the head by its geometry).
+- Rigid items (backpack, carried items, their loadout parts) are `character/gear_scene.py`'s, known by
+  package object name (`starbreaker_entity_name`), not by mesh asset: one rifle can be on two ports. In
+  `scene.blend` a package child has one anchor per mesh object of its asset (`<mesh object>_anchor`), its
+  node objects are `<mesh object>_<i>_<node>`, and an item's own armature sits below its anchor.
+  Probes: `tests/character_gear_blender_probe.py` (synthetic), `character_gear_export_probe.py` (game data).
 - Blender 5.3 `FunctionNodeCompare` has only the inputs of its data type: INT `A`/`B` are `inputs[0]`/`[1]`.
 - `blender -b`: `ed.undo` polls False until the stack has two steps; push one after the change.
   A registered `GizmoGroup` is not an attribute of `bpy.types`.

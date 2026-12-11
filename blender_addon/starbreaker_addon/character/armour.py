@@ -24,8 +24,9 @@ build"):
   slot keeps the anchor of the `previous` rows' same port (none on a new character).
 - `wear_after` / `wear_with_set`: the `--wear` list after a pick, a clear or a
   set. A piece that comes off takes the pieces worn on its ports with it.
-- `plan_change`: from the outfit in the scene to the result's outfit, the items
-  (by mesh asset) to remove, to add and to give another material file;
+- `plan_change`: from the outfit in the scene to the result's outfit, the
+  garments (`garments`, by mesh asset) to remove, to add and to give another
+  material file (rigid items: `gear_scene`);
   `zone_values` and `covered_assets` for the hiding (`armour_scene`).
 """
 
@@ -250,6 +251,14 @@ def items(outfit: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
     return {str(item["mesh_asset"]): item for item in found if item and item.get("mesh_asset")}
 
 
+def garments(outfit: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
+    """The body and the garments of an `outfit` block, by mesh asset (no rigid item:
+    the same rigid item can be on two ports, `gear_scene` knows them by object)."""
+    outfit = outfit or {}
+    found = [outfit.get("body"), *(outfit.get("pieces") or [])]
+    return {str(item["mesh_asset"]): item for item in found if item and item.get("mesh_asset")}
+
+
 @dataclass(frozen=True)
 class OutfitChange:
     """What the scene must do to go from one outfit to the next (all by mesh asset)."""
@@ -260,8 +269,9 @@ class OutfitChange:
 
 
 def plan_change(previous: dict[str, Any] | None, outfit: dict[str, Any], present: dict[str, str]) -> OutfitChange:
-    """The change from `previous` to `outfit`; `present` maps the mesh assets in the scene to their material file."""
-    old, new = items(previous), items(outfit)
+    """The change of the garments from `previous` to `outfit`; `present` maps the mesh
+    assets in the scene to their material file. Rigid items are `gear_scene`'s."""
+    old, new = garments(previous), garments(outfit)
     remove = [asset for asset in old if asset not in new and asset in present]
     add = [asset for asset in new if asset not in present]
     restyle = [

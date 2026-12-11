@@ -20,17 +20,25 @@ undersuit hides all but head wear; a helmet hides the hat) is grey with
 types for the character's gender (`armour`); a pick or a clear asks
 StarBreaker for the new outfit (`armour_ops.request_outfit`). A piece whose mesh
 is not in the export root yet has the import icon and says so in its tooltip
-(`armour.not_exported`, WOR-1596): a pick of it starts a longer export. Section 5 (item
-ports) is still the WOR-1511 prototype on the outfit block's mock `choices`
-until W2.
+(`armour.not_exported`, WOR-1596): a pick of it starts a longer export.
+
+Section 5 (WOR-1447) shows the carry ports of the outfit (`gear.port_block`),
+grouped by the piece that owns them. The choices of a port are the items of the
+item catalogue that fit it (`gear.fits`); a pick or a clear asks StarBreaker
+for the outfit with the new `--attach` list. "Fill magazines for my weapons"
+(`STARBREAKER_OT_character_fill_magazines`) puts the default loadout parts of
+the carried items on the free ports that take them. The items that the last
+outfit change could not keep are listed under the rows, with the cause.
 """
 
 from __future__ import annotations
 
+import json
+
 import bpy
 from bpy.props import EnumProperty, StringProperty
 
-from . import armour, armour_ops, operators, outfit, picture, state
+from . import armour, armour_ops, gear, operators, outfit, picture, state
 
 # Sidebar width, in UI units, from which the slot map uses three columns.
 THREE_COLUMN_UNITS = 22
@@ -44,6 +52,10 @@ def _outfit(context: bpy.types.Context) -> outfit.Outfit:
 
 def _slot(context: bpy.types.Context, port: str) -> dict | None:
     return next((s for s in _outfit(context).data.get(outfit.SLOTS) or [] if s["port"] == port), None)
+
+
+def _port(context: bpy.types.Context, port: str) -> dict | None:
+    return next((p for p in _outfit(context).data.get(outfit.PORTS) or [] if p["port"] == port), None)
 
 
 def _choice_items(self, context: bpy.types.Context) -> list[tuple]:
@@ -64,21 +76,24 @@ def _choice_items(self, context: bpy.types.Context) -> list[tuple]:
             for index, p in enumerate(pieces)
         ]
         return _items_cache
-    _items_cache = [  # an item port: the WOR-1511 prototype until W2
-        (c.key, c.name, NOT_EXPORTED if not c.exported else "",
-         "IMPORT" if not c.exported else "NONE", index)
-        for index, c in enumerate(_outfit(context).choices(self.port))
-    ]
+    port = _port(context, self.port)
+    try:
+        items = gear.load_items(bpy.path.abspath(armour_ops.export_root(state.get(context.scene)))).choices(port or {})
+    except ValueError:
+        items = []
+    _items_cache = [(i.key, i.name, i.key, "NONE", index) for index, i in enumerate(items)]
     return _items_cache
 
 
 def _apply(context: bpy.types.Context, port: str, key: str | None) -> str:
     """Put `key` on `port` (`None`: take it off); return "" or a plain fault."""
-    character = state.get(context.scene)
+    current = armour_ops.block(state.get(context.scene))
     if _slot(context, port) is not None:
-        return armour_ops.request_outfit(context, armour.wear_after(armour_ops.block(character), port, key))
-    character.outfit_json = outfit.Outfit.parse(character.outfit_json).with_current(port, key).dumps()
-    return ""
+        return armour_ops.request_outfit(context, armour.wear_after(current, port, key))
+    if _port(context, port) is None:
+        return "This port is not in the outfit."
+    attach = gear.attach_after(current.get(outfit.PORTS) or [], port, key)
+    return armour_ops.request_outfit(context, armour.worn_classes(current), attach)
 
 
 def _tip(context: bpy.types.Context, port: str, action: str) -> str:
@@ -256,12 +271,50 @@ class STARBREAKER_PT_character_outfit_map(bpy.types.Panel):
             _draw_map(self.layout, context, rows, self.bl_ui_units_x)
 
 
+class STARBREAKER_OT_character_fill_magazines(bpy.types.Operator):
+    """Put the default magazines of the carried weapons on the free ports that take them"""
+
+    bl_idname = "starbreaker.character_fill_magazines"
+    bl_label = "Fill magazines for my weapons"
+    bl_options = {"REGISTER", "INTERNAL"}
+
+    @classmethod
+    def poll(cls, context: bpy.types.Context) -> bool:
+        return not operators.job_running() and state.get(context.scene).package_root is not None
+
+    def execute(self, context: bpy.types.Context) -> set[str]:
+        from . import armour_scene  # bpy work, kept out of the import of the panel
+
+        character = state.get(context.scene)
+        current = armour_ops.block(character)
+        rows = current.get(outfit.PORTS) or []
+        root = character.package_root
+        worn = json.loads(root.get(armour_scene.PROP_OUTFIT) or "{}") if root is not None else {}
+        try:
+            catalogue = gear.load_items(bpy.path.abspath(armour_ops.export_root(character)))
+        except ValueError as exc:
+            self.report({"ERROR"}, str(exc))
+            return {"CANCELLED"}
+        attach = gear.fill_magazines(rows, worn, catalogue)
+        if attach == gear.attach_list(rows):
+            self.report({"INFO"}, "No free port takes a magazine of the carried items.")
+            return {"CANCELLED"}
+        message = armour_ops.request_outfit(context, armour.worn_classes(current), attach)
+        if message:
+            self.report({"ERROR"}, message)
+            return {"CANCELLED"}
+        return {"FINISHED"}
+
+
 def draw_ports(layout: bpy.types.UILayout, context: bpy.types.Context, character) -> None:
     data = outfit.Outfit.parse(character.outfit_json)
     rows = outfit.order_by_height(data.rows(outfit.PORTS), picture.anchor_heights(character.package_root))
+    for line in data.data.get("removed") or []:
+        layout.label(text=f"Removed: {line}", icon="ERROR")
     if not rows:
         layout.label(text="The outfit has no item ports.", icon="INFO")
         return
+    layout.operator(STARBREAKER_OT_character_fill_magazines.bl_idname, icon="ADD")
     owners: dict[str, list[outfit.Row]] = {}
     for row in rows:
         owners.setdefault(row.owner, []).append(row)
@@ -277,7 +330,12 @@ def draw_hotspot_switch(layout: bpy.types.UILayout, character, prop: str) -> Non
     layout.prop(character, prop, text="", icon="RESTRICT_SELECT_OFF", emboss=False)
 
 
-CLASSES = (STARBREAKER_OT_character_pick, STARBREAKER_OT_character_clear, STARBREAKER_PT_character_outfit_map)
+CLASSES = (
+    STARBREAKER_OT_character_pick,
+    STARBREAKER_OT_character_clear,
+    STARBREAKER_OT_character_fill_magazines,
+    STARBREAKER_PT_character_outfit_map,
+)
 
 
 def register() -> None:

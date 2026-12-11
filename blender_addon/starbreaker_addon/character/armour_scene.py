@@ -9,12 +9,13 @@ writer did for a fresh package:
 
 - New bones: each bone of `outfit.bones` that the armature lacks, at its rest.
 - An item that came off: its objects go (the anchor and all below it).
-- A new item: the objects of its mesh asset are linked from the shared `Data/`
-  file and made local (the mesh stays linked, as in `scene.blend`), under a new
-  anchor. A garment is bound to the armature by bone name (an Armature
-  modifier: its vertex groups are bone names). A rigid item's anchor is a child
-  of its port bone, `bone_to_item` from the bone's head (`parent_to_bone` in
-  `starbreaker-blend`). Its materials are built (`refresh_materials_for_package_root`).
+- A new garment: the objects of its mesh asset are linked from the shared
+  `Data/` file and made local (the mesh stays linked, as in `scene.blend`),
+  under a new anchor (`link_item`), and bound to the armature by bone name (an
+  Armature modifier: its vertex groups are bone names).
+- Rigid items (a backpack, carried items and their loadout parts): by object
+  name, placed on their port as the writer places them (`gear_scene.apply_rigid`).
+- The materials of each new object are built (`refresh_materials_for_package_root`).
 - Zones: each piece with the `starbreaker_zone` face attribute gets the Geometry
   Nodes modifier `StarBreaker Zones`, which deletes the faces of its
   `covered_zones` (step C1's measured choice); none when nothing is covered.
@@ -46,7 +47,7 @@ from ..runtime.constants import (
     PROP_PACKAGE_NAME,
     PROP_SCENE_PATH,
 )
-from . import armour, picture
+from . import armour, gear_scene, picture
 
 PROP_OUTFIT = "starbreaker_character_outfit"
 PROP_HIDDEN_BY_OUTFIT = "starbreaker_hidden_by_outfit"
@@ -190,14 +191,10 @@ def _stamp(obj: bpy.types.Object, root: bpy.types.Object, item: dict) -> None:
     }, sort_keys=True)
 
 
-def _add_item(
-    root: bpy.types.Object,
-    entity_root: bpy.types.Object,
-    armature: bpy.types.Object,
-    item: dict,
-    rigid: bool,
-) -> list[bpy.types.Object]:
-    """Put one item into the scene; return its mesh objects."""
+def link_item(
+    root: bpy.types.Object, entity_root: bpy.types.Object, item: dict
+) -> tuple[bpy.types.Object, list[bpy.types.Object]]:
+    """Put the objects of one item into the scene below a new anchor on `entity_root`; return the anchor and its meshes."""
     objects = _link_asset_objects(_export_root(root) / str(item["mesh_asset"]))
     anchor = bpy.data.objects.new(f"{item.get('object') or 'piece'}_anchor", None)
     anchor.empty_display_type = "PLAIN_AXES"
@@ -205,31 +202,25 @@ def _add_item(
     for obj in [anchor, *objects]:
         for collection in collections:
             collection.objects.link(obj)
-    if rigid:
-        bone = armature.data.bones.get(str(item.get("bone") or ""))
-        if bone is None:
-            for obj in [anchor, *objects]:
-                bpy.data.objects.remove(obj, do_unlink=True)
-            raise OutfitError(f"The character has no bone {item.get('bone')} for {item.get('class')}.")
-        anchor.parent = armature
-        anchor.parent_type = "BONE"
-        anchor.parent_bone = bone.name
-        # A bone child sits at the bone's tail: go back to its head (`parent_to_bone`).
-        anchor.matrix_parent_inverse = Matrix.Translation((0.0, -bone.length, 0.0))
-        anchor.matrix_basis = Matrix([item["bone_to_item"][c::4] for c in range(4)])
-    else:
-        anchor.parent = entity_root
+    anchor.parent = entity_root
     for obj in objects:
         if obj.parent is None:
             obj.parent = anchor
     meshes = [o for o in objects if o.type == "MESH"]
     for obj in [anchor, *meshes]:
         _stamp(obj, root, item)
-    if not rigid:
-        for obj in meshes:
-            modifier = obj.modifiers.new(ARMATURE_MODIFIER, "ARMATURE")
-            modifier.object = armature
-            obj.modifiers.move(len(obj.modifiers) - 1, 0)
+    return anchor, meshes
+
+
+def _add_garment(
+    root: bpy.types.Object, entity_root: bpy.types.Object, armature: bpy.types.Object, item: dict
+) -> list[bpy.types.Object]:
+    """Put one garment into the scene, bound to the armature; return its mesh objects."""
+    _, meshes = link_item(root, entity_root, item)
+    for obj in meshes:
+        modifier = obj.modifiers.new(ARMATURE_MODIFIER, "ARMATURE")
+        modifier.object = armature
+        obj.modifiers.move(len(obj.modifiers) - 1, 0)
     return meshes
 
 
@@ -324,15 +315,18 @@ def apply_outfit(context: bpy.types.Context, root: bpy.types.Object, outfit: dic
     entity_root = anchors[body].parent
     present = {asset: str(a.get(PROP_MATERIAL_SIDECAR) or "") for asset, a in anchors.items()}
     change = armour.plan_change(previous, outfit, present)
-    new_items = armour.items(outfit)
-    rigid = {str(r.get("mesh_asset")) for r in outfit.get("rigid") or []}
+    new_items = armour.garments(outfit)
 
     for asset in change.remove:
         _remove(anchors.pop(asset))
     _add_bones(context, armature, outfit.get("bones") or [])
     refresh: list[bpy.types.Object] = []
     for asset in change.add:
-        refresh += _add_item(root, entity_root, armature, new_items[asset], asset in rigid)
+        refresh += _add_garment(root, entity_root, armature, new_items[asset])
+    try:
+        refresh += gear_scene.apply_rigid(root, entity_root, armature, previous, outfit)
+    except ValueError as exc:
+        raise OutfitError(str(exc)) from exc
     anchors = _anchors(root)
     for asset in change.restyle:
         for obj in [anchors[asset], *_meshes(anchors[asset])]:
@@ -340,8 +334,6 @@ def apply_outfit(context: bpy.types.Context, root: bpy.types.Object, outfit: dic
         refresh += _meshes(anchors[asset])
 
     for asset, item in new_items.items():
-        if asset in rigid:
-            continue
         for obj in _meshes(anchors[asset]):
             _set_zones(obj, list(item.get("covered_zones") or []))
     covered = armour.covered_assets(outfit, scene)

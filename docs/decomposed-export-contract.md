@@ -2031,7 +2031,7 @@ its mesh needs the grip's helper (see `rigid[]`: `hand`). Else the request is in
 item is a rigid item of the outfit (`outfit.rigid[]`, see "Character
 pieces"): one shared mesh, placed on the port bone. A request for an existing
 package exports again, as `--wear` does. The item's own default loadout (a
-rifle's magazine and sight) is not exported yet.
+rifle's magazine and sight) comes with it (`rigid[]`: `loadout`).
 
 **Item catalogue.** Each call also makes sure that the export root has
 `character_items.json` (same rules as the armour and clothes catalogue):
@@ -2139,7 +2139,7 @@ change the outfit in an open scene without a new export (plan C.2, step C1):
 |---|---|
 | `body` | `{object, record, port, material, source_geometry, geometry, covered_zones}` or `null` |
 | `pieces[]` | One worn garment: `{object, class, record, port, port_path, type, material, source_geometry, geometry, covered_zones}` |
-| `rigid[]` | One rigid item on a bone port (a backpack, a carried item): `{object, class, record, port, port_path, type, owner, owner_rigid, bone, item_helper, source_geometry, bone_to_item, pendulum, hand, carry_style, loadout}` |
+| `rigid[]` | One rigid item on a bone port (a backpack, a carried item): `{object, class, record, port, port_path, type, owner, owner_rigid, bone, item_helper, source_geometry, bone_to_item, pendulum, hand, carry_style, loadout}`, and its package child's placement `{parent_entity_name, parent_node_name, local_transform_sc, source_transform_basis}` (below) |
 | `covered_ports` | CHF ports (lower case) that a garment hides (`HiddenParts`), with each port below them |
 | `head_covered` | The head's port is covered |
 | `covered_objects` | Object names (the root, its parts) that the covered ports hide |
@@ -2193,22 +2193,42 @@ head item (census test `crates/starbreaker-3d/tests/head_piercings.rs`).
   pose: no hold pose, no left-hand IK target.
 - `bone_to_item`: the item root in the bone's space, 16 floats column-major, in
   the game's joint space (metres, Z up): the port `Offset` times the inverse of
-  the item helper (on a hand port: of the grip helper times the grip offset). The add-on makes the item a child of the bone and converts
-  this to Blender's bone axes.
+  the item helper (on a hand port: of the grip helper times the grip offset). The
+  package child's `offset_position` / `offset_rotation` and `local_transform_sc`
+  carry it; the add-on places the item from `local_transform_sc` (below).
 - `loadout`: a carried item's default loadout
   (`SEntityComponentDefaultLoadoutParams`, every level, depth first), as
   `entity export <item>` gives it: a rifle's magazine and sight. Each entry is
   `{object, class, record, port, parent}`: `object` is `<class>@<carry port>`
   (`<class>@<carry port>/<port>` for a class twice in one item), `port` the
-  port on the parent, `parent` the object it hangs on (the carried item's, or
-  another entry's). A port that the worn loadout already fills keeps that item.
-  Empty for an armour piece (a backpack). Each entry is a package child
-  (`entity_name` = `object`, `parent_entity_name` = `parent`) with its mesh at
-  its shared path in `Data/`, on its port helper of the parent
-  (`parent_node_name`, with the port's offset); on an FPS weapon the helper
-  takes the weapon's anchor rule, as in the weapon export. The add-on moves
-  these children with the item (`crates/starbreaker-3d/tests/character_carry.rs`,
-  `a_carried_weapon_keeps_its_magazine_and_sight`).
+  port on the parent, `parent` the item it hangs on in the loadout (the carried
+  item, or another entry). A port that the worn loadout already fills keeps that item.
+  Empty for an armour piece (a backpack). An entry with geometry is a package
+  child (`entity_name` = `object`) with its mesh at its shared path in `Data/`,
+  on its port helper of the parent (`parent_node_name`, with the port's
+  offset); on an FPS weapon the helper takes the weapon's anchor rule, as in
+  the weapon export (`crates/starbreaker-3d/tests/character_carry.rs`,
+  `a_carried_weapon_keeps_its_magazine_and_sight`). Its scene parent
+  (`parent_entity_name`) is not always `parent`: the child loader moves the
+  parts of a node with no geometry and no NMC onto that node's parent and its
+  attachment helper. A node that the loader skips (a shield) and a node with no
+  geometry have no package child: their entry has only the fields above.
+  An entry with a child also has the child's `mesh_asset`, `material_sidecar`
+  and placement (`parent_entity_name`, `parent_node_name`, `local_transform_sc`,
+  `source_transform_basis`), as a rigid item has.
+- Placement of a rigid item and a loadout part: a swap writes no `scene.json`,
+  so these copy the package child's fields of the same name, and the add-on
+  places them as the `scene.blend` writer does (`character/gear_scene.py`): the
+  anchor on the node object `parent_node_name` of the object
+  `parent_entity_name` (a backpack's port node, a rifle's magazine helper),
+  else on the bone of that name of the package armature from its head, else on
+  the entity root; its local matrix is `local_transform_sc` (four columns;
+  `source_transform_basis` `gltf_y_up`, Blender's axes). A rigid item on a body
+  or garment bone has the root entity as `parent_entity_name`. In `scene.blend`
+  each object of a package child has the child's `entity_name` as
+  `starbreaker_entity_name` (as the add-on's own import stamps it), so the
+  add-on finds a carried item by its `object` name: the same rifle can be on
+  two ports, so its mesh asset does not name it.
 
 The rigid item is a package child (`children[]`, `entity_name` = `object`):
 its own mesh (and the skeleton of a `.cdf`) at its source path, shared like any

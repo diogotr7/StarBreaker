@@ -1,12 +1,13 @@
-"""Section 4 actions: a pick, a clear or a set asks StarBreaker for the new outfit (WOR-1444).
+"""Sections 4 and 5 actions: a pick, a clear or a set asks StarBreaker for the new outfit (WOR-1444, WOR-1447).
 
-`request_outfit` starts one `character build --wear <class>... --outfit` call
-(`operators.start_build`) for the character in the scene, with the source,
-package and options of its build record, so the export goes to the same export
-root and only missing files are written. `apply_outfit` (in the timer, when the
-call ends) stores the new slot rows (`armour.slot_block`), puts the outfit on
-the character in the scene (`armour_scene.apply_outfit`), draws the picture
-again and makes one undo step. `STARBREAKER_OT_character_set` is the "Set"
+`request_outfit` starts one `character build --wear <class>... --attach
+<port>=<class>... --outfit` call (`operators.start_build`) for the character in
+the scene, with the source, package and options of its build record, so the
+export goes to the same export root and only missing files are written. The
+carried items go with each request (`gear.attach_list`): the outfit is the
+request's. `apply_outfit` (in the timer, when the call ends) stores the new slot
+and port rows (`outfit_block`), puts the outfit on the character in the scene
+(`armour_scene.apply_outfit`), draws the picture again and makes one undo step. `STARBREAKER_OT_character_set` is the "Set"
 search pop-up: each set of the catalogue for the character's gender, with the
 slots it fills in its tooltip.
 """
@@ -19,7 +20,7 @@ import bpy
 from bpy.props import EnumProperty
 
 from ..runtime.constants import PROP_EXPORT_ROOT
-from . import armour, operators, outfit, picture, state
+from . import armour, gear, operators, outfit, picture, state
 
 
 def export_root(character) -> str:
@@ -37,9 +38,20 @@ def block(character) -> dict:
     return outfit.Outfit.parse(character.outfit_json).data
 
 
-def request_outfit(context: bpy.types.Context, wear: list[str]) -> str:
-    """Start the call for the outfit `wear`; return "" or why it did not start."""
+def outfit_block(data: dict, catalogue: armour.Catalogue, anchors: dict[str, str], previous: dict | None = None) -> dict:
+    """The rows of sections 4 and 5 for the result `data` (`previous`: the block it replaces)."""
+    previous = previous or {}
+    block = armour.slot_block(data, catalogue, anchors, previous)
+    block.update(gear.port_block(data, previous.get("ports")))
+    return block
+
+
+def request_outfit(context: bpy.types.Context, wear: list[str], attach: list[str] | None = None) -> str:
+    """Start the call for the outfit `wear` with the items `attach` (`None`: the
+    items on the port rows now); return "" or why it did not start."""
     character = state.get(context.scene)
+    if attach is None:
+        attach = gear.attach_list(block(character).get("ports") or [])
     record = character.build or {}
     source = record.get("source") or {}
     chf = str(source.get("file") or "") if source.get("kind") == "chf" else ""
@@ -53,13 +65,17 @@ def request_outfit(context: bpy.types.Context, wear: list[str]) -> str:
         texture_mip=int(record.get("texture_mip") or 0),
         wear=wear,
         outfit=True,
+        attach=attach,
         on_success=lambda result: apply_outfit(scene_name, result),
     )
 
 
 def _not_worn_line(data: dict) -> str:
     missing = [f"{n.get('class')} ({n.get('cause')})" for n in data.get("not_worn") or []]
-    return ("Not worn: " + "; ".join(missing) + ".") if missing else ""
+    removed = [f"{n.get('class')} ({n.get('cause')})" for n in data.get("not_attached") or []]
+    lines = (["Not worn: " + "; ".join(missing) + "."] if missing else []) + (
+        ["Not carried: " + "; ".join(removed) + "."] if removed else [])
+    return " ".join(lines)
 
 
 def apply_outfit(scene_name: str, result) -> str:
@@ -82,7 +98,7 @@ def apply_outfit(scene_name: str, result) -> str:
         root = character.package_root
         armour_scene.apply_outfit(bpy.context, root, data["outfit"])
         anchors = armour_scene.slot_anchors(root, data["outfit"])
-        character.outfit_json = json.dumps(armour.slot_block(data, found, anchors, block(character)))
+        character.outfit_json = json.dumps(outfit_block(data, found, anchors, block(character)))
         picture.render_later(scene.name)
         bpy.ops.ed.undo_push(message="StarBreaker: change the outfit")
     return _not_worn_line(data) or "The outfit is on the character."

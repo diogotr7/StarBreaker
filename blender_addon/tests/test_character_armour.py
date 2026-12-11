@@ -192,7 +192,8 @@ class OutfitChangeTests(unittest.TestCase):
         new = {"body": _item("body"), "pieces": [_item("suit", "red.json"), _item("legs")], "rigid": []}
         present = {"body": "s.json", "suit": "s.json", "arms": "s.json", "pack": "s.json", "head": "h.json"}
         change = armour.plan_change(self.OLD, new, present)
-        self.assertEqual(change.remove, ["arms", "pack"])  # the head is not an outfit item: it stays
+        # The head is not an outfit item: it stays. The rigid pack is `gear_scene`'s (by object name).
+        self.assertEqual(change.remove, ["arms"])
         self.assertEqual(change.add, ["legs"])
         self.assertEqual(change.restyle, ["suit"])
 

@@ -2724,3 +2724,46 @@ fn test_create_scene_blend_output_not_compressed() {
         "Output should NOT be gzip compressed (Phase 2 handles compression)"
     );
 }
+
+#[test]
+fn test_scene_instance_stamps_the_package_entity_name_not_the_mesh_object_name() {
+    // A carried rifle: the package child `rifle@back` whose mesh object is `root`.
+    // The add-on finds a package child in the scene by this name (WOR-1447), as
+    // the Python importer stamps it (`record.entity_name`).
+    let instance = LinkedMeshInstance {
+        scene_instance_id: 0,
+        entity_name: "rifle@back".to_string(),
+        parent_entity_name: Some("pack".to_string()),
+        parent_empty_name: None,
+        parent_empty_parent_entity_name: None,
+        parent_empty_parent_node_name: None,
+        parent_empty_loc: [0.0, 0.0, 0.0],
+        parent_empty_quat: [1.0, 0.0, 0.0, 0.0],
+        parent_empty_scale: [1.0, 1.0, 1.0],
+        is_interior: false,
+        source_object_name: "root".to_string(),
+        name: "root".to_string(),
+        mesh_name: "root".to_string(),
+        material_names: Vec::new(),
+        material_sidecar: None,
+        palette_id: None,
+        ui_bindings: Vec::new(),
+        source_nodes: Vec::new(),
+        source_ancestors: Vec::new(),
+        source_loc: [0.0, 0.0, 0.0],
+        source_quat: [1.0, 0.0, 0.0, 0.0],
+        source_scale: [1.0, 1.0, 1.0],
+        source_parent_name: None,
+        parent_node_name: Some("wep_attach".to_string()),
+        blend_path: "//../../Data/r.blend".to_string(),
+        mesh_asset: "Data/r.blend".to_string(),
+        position: [0.0, 0.0, 0.0],
+        rotation: [1.0, 0.0, 0.0, 0.0],
+        scale: [1.0, 1.0, 1.0],
+        hidden: false,
+        instance_glow: None,
+    };
+    let props = scene_instance_properties("pkg", &instance);
+    let entity = props.iter().find(|(key, _)| key == "starbreaker_entity_name").map(|(_, value)| value);
+    assert!(matches!(entity, Some(IdPropValue::String(name)) if name == "rifle@back"), "{entity:?}");
+}

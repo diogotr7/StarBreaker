@@ -88,6 +88,14 @@ class ArgumentTests(unittest.TestCase):
         self.assertEqual(args[3:], ["--package=Me", "--gender=male", "--texture-mip=0",
                                     "--wear=suit", "--wear=-arms", "--outfit", "--json", "--", "/root"])
 
+    def test_items_go_on_ports_with_attach(self) -> None:
+        args = cli_command.build_arguments("sb", "/root", "Me", gender="male", wear=["suit"], outfit=True,
+                                           attach=["back=rifle", "a/b/mag=-mag"])
+        self.assertEqual(args[3:], ["--package=Me", "--gender=male", "--texture-mip=0", "--wear=suit",
+                                    "--attach=back=rifle", "--attach=a/b/mag=-mag", "--outfit", "--json", "--", "/root"])
+        with self.assertRaises(cli_command.InvalidRequest):
+            cli_command.build_arguments("sb", "/root", "Me", gender="male", attach=["rifle"])
+
     def test_refused_requests(self) -> None:
         for kwargs in (
             dict(package="Me Two", gender="male"),
