@@ -3291,6 +3291,38 @@ class DecalOffsetTests(unittest.TestCase):
         self.assertEqual(changed, 2)
         self.assertEqual([polygon.material_index for polygon in mesh.polygons], [0, 1, 0])
 
+    def test_paint_rebuild_restores_relief_clone_slot_inside_the_mapped_slot_range(self) -> None:
+        # WOR-1549: the saved slot map of a mesh built once covers the clone slots
+        # appended by that build (as unmapped slots). They are still generated: their
+        # faces go back to the decal slot so the rebind can build clones for the new paint.
+        current_poms = FakeMaterial(
+            "drak_clipper_ext_c:Decal_POM_A",
+            starbreaker_shader_family="MeshDecal",
+            **{PROP_HAS_POM: True},
+        )
+        current_paint = FakeMaterial("drak_clipper_ext_c:Panel_A", starbreaker_shader_family="HardSurface")
+        stale_relief_clone = FakeMaterial(
+            "drak_clipper_ext:Decal_POM_A#ba1edecc__host_relief_27def86b",
+            starbreaker_shader_family="HardSurface",
+            starbreaker_decal_host_material_name="drak_clipper_ext:Panel_A",
+            starbreaker_decal_host_material_key="27def86b",
+            starbreaker_mesh_decal_variant_mode="relief_pom_host_v1",
+        )
+        mesh = FakeMesh(
+            polygons=[FakePolygon(2, [0, 1, 2]), FakePolygon(1, [3, 4, 5])],
+            vertex_count=6,
+        )
+        obj = FakeObject(
+            material_slots=[FakeSlot(current_poms), FakeSlot(current_paint), FakeSlot(stale_relief_clone)],
+            mesh=mesh,
+        )
+        importer = MeshDecalRebindImporterUnderTest(channel=None)
+
+        changed = importer._restore_generated_decal_host_variant_polygons(obj, protected_slot_count=3)
+
+        self.assertEqual(changed, 1)
+        self.assertEqual([polygon.material_index for polygon in mesh.polygons], [0, 1])
+
     def test_control_only_mesh_pom_spatial_rebind_does_not_create_rgb_variant(self) -> None:
         poms = FakeMaterial(
             "bsnp_fps_behr_p6lr_mat:poms",

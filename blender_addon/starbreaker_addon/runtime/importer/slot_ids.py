@@ -17,6 +17,25 @@ from ..constants import PROP_SUBMATERIAL_JSON
 from ..package_ops import _canonical_source_name
 
 
+DECAL_HOST_VARIANT_MARKERS = ("__decal_", "__host_mat_", "__host_rgb_", "__host_")
+_DECAL_HOST_VARIANT_PROPS = (
+    "starbreaker_decal_host_material_key",
+    "starbreaker_decal_host_channel",
+    "starbreaker_decal_host_rgb_key",
+    "starbreaker_decal_host_composite_mode",
+)
+
+
+def is_decal_host_variant(material: Any) -> bool:
+    """Whether ``material`` is a decal-host variant the import generated."""
+    if material is None or not callable(getattr(material, "get", None)):
+        return False
+    name = getattr(material, "name", "") or ""
+    if any(marker in name for marker in DECAL_HOST_VARIANT_MARKERS):
+        return True
+    return any(material.get(prop) is not None for prop in _DECAL_HOST_VARIANT_PROPS)
+
+
 def recorded_submaterial_index(material: Any) -> int | None:
     """The .mtl ID a built material recorded in its submaterial JSON."""
     if material is None or not callable(getattr(material, "get", None)):
@@ -64,6 +83,9 @@ def slot_mtl_ids(
         mesh_material = (
             mesh_materials[slot_index] if mesh_materials is not None and slot_index < len(mesh_materials) else None
         )
+        if is_decal_host_variant(slot_material) or is_decal_host_variant(mesh_material):
+            ids.append(None)
+            continue
         index = recorded_submaterial_index(slot_material)
         if index is None:
             index = recorded_submaterial_index(mesh_material)

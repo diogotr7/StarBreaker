@@ -473,6 +473,8 @@ Records); engine research is in `../docs/star-citizen-lighting-research.md`.
   normal in it (`importer/relief_pom_host_binding.py`, WOR-1388); the decal faces
   hold the host's UVs/colour, their own in `starbreaker_decal_*`. With no translated
   host the face keeps the camera-ray multiply overlay (`importer/relief_pom_overlay.py`, WOR-1378).
+  A clone is `host.copy()` and carries the host's recorded .mtl ID: its slot must map to no ID
+  (`slot_ids.is_decal_host_variant`), or a repaint draws the plain host there (WOR-1549).
 - An inactive decal (`activation_state`, base colour only at run time: a render target,
   the palette's decal texture) that does not translate is NoDraw, not `SB_MissingData`
   (`missing_data.hidden_when_untranslated`, WOR-1395).

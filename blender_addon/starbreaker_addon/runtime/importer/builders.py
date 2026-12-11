@@ -54,6 +54,7 @@ from ..node_utils import _input_socket, _output_socket, _refresh_group_node_sock
 from ..record_utils import (
     _optional_float_public_param,
 )
+from .slot_ids import DECAL_HOST_VARIANT_MARKERS, is_decal_host_variant
 from .utils import _canonical_source_name
 from ...manifest import PaletteRecord, SubmaterialRecord
 from ...palette import (
@@ -566,7 +567,7 @@ class BuildersMixin(MaterialBuildMixin):
         "tertiary": "Tertiary Glossiness",
         "glass": "Glass Glossiness",
     }
-    _DECAL_HOST_VARIANT_MARKERS = ("__decal_", "__host_mat_", "__host_rgb_", "__host_")
+    _DECAL_HOST_VARIANT_MARKERS = DECAL_HOST_VARIANT_MARKERS
 
     @classmethod
     def _decal_host_variant_base_name(cls, material: bpy.types.Material) -> str:
@@ -839,7 +840,7 @@ class BuildersMixin(MaterialBuildMixin):
         base_slot_by_source: dict[str, int] = {}
         for slot_index, slot in enumerate(slots[:protected_slot_count]):
             material = slot.material if slot is not None else None
-            if material is None:
+            if material is None or self._material_is_decal_host_variant(material):
                 continue
             source_name = _canonical_source_name(material.name)
             if source_name:
@@ -848,8 +849,10 @@ class BuildersMixin(MaterialBuildMixin):
         if not base_slot_by_source:
             return 0
 
+        # Every generated slot, also one inside the mapped range: a mesh built once
+        # keeps its clone slots, and its slot map lists them as unmapped (WOR-1549).
         restore_slot_by_stale_slot: dict[int, int] = {}
-        for slot_index, slot in enumerate(slots[protected_slot_count:], start=protected_slot_count):
+        for slot_index, slot in enumerate(slots):
             material = slot.material if slot is not None else None
             if material is None or not self._material_is_decal_host_variant(material):
                 continue
@@ -875,20 +878,7 @@ class BuildersMixin(MaterialBuildMixin):
 
     @classmethod
     def _material_is_decal_host_variant(cls, material: bpy.types.Material) -> bool:
-        if material is None or not hasattr(material, "get"):
-            return False
-        name = getattr(material, "name", "")
-        if any(marker in name for marker in cls._DECAL_HOST_VARIANT_MARKERS):
-            return True
-        return any(
-            material.get(prop) is not None
-            for prop in (
-                "starbreaker_decal_host_material_key",
-                "starbreaker_decal_host_channel",
-                "starbreaker_decal_host_rgb_key",
-                "starbreaker_decal_host_composite_mode",
-            )
-        )
+        return is_decal_host_variant(material)
 
     def _material_is_mesh_decal_host_candidate(self, material: bpy.types.Material | None) -> bool:
         """Return whether ``material`` is a real receiver for MeshDecal POM."""

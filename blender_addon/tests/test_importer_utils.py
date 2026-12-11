@@ -9,8 +9,10 @@ These tests run without a live Blender process (``bpy`` is stubbed out).
 
 from __future__ import annotations
 
+import json
 import sys
 import types
+from typing import Any
 import unittest
 from pathlib import Path
 
@@ -68,6 +70,7 @@ for _pkg in ("starbreaker_addon", "starbreaker_addon.runtime", "starbreaker_addo
 
 from starbreaker_addon.manifest import MaterialSidecar, SubmaterialRecord
 from starbreaker_addon.runtime.importer.materials import MaterialsMixin
+from starbreaker_addon.runtime.constants import PROP_SUBMATERIAL_JSON
 from starbreaker_addon.runtime.importer.slot_ids import slot_mtl_ids
 from starbreaker_addon.runtime.importer.utils import (
     _canonical_source_name,
@@ -316,6 +319,33 @@ class TestSubmaterialsByName(unittest.TestCase):
             _submaterials_by_name(sidecar),
         )
         self.assertEqual(mapping, [1, 2, 3, 17])
+
+    def test_generated_decal_host_clone_slot_has_no_mtl_id(self) -> None:
+        # WOR-1549: a relief clone is a copy of its host material, so it carries the
+        # host's recorded .mtl ID. Its slot is generated, not authored: mapping it to
+        # the host ID makes a repaint draw the host there and strands the decal faces.
+        class _Material(dict):
+            def __init__(self, name: str, **props: Any) -> None:
+                super().__init__(props)
+                self.name = name
+
+        host = _Material("test:Panel_A", **{PROP_SUBMATERIAL_JSON: json.dumps({"index": 2})})
+        clone = _Material(
+            "test:Decal_POM_A__host_relief_0a1b2c3d",
+            **{
+                PROP_SUBMATERIAL_JSON: json.dumps({"index": 2}),
+                "starbreaker_decal_host_material_key": "0a1b2c3d",
+            },
+        )
+        sidecar = _make_sidecar((1, "Decal_POM_A"), (2, "Panel_A"))
+        mapping = slot_mtl_ids(
+            [None, host, clone],
+            None,
+            ["test_mtl_Decal_POM_A_01", "test_mtl_Panel_A_02", None],
+            _unique_submaterials_by_name(sidecar),
+            _submaterials_by_name(sidecar),
+        )
+        self.assertEqual(mapping, [1, 2, None])
 
     def test_clear_template_material_bindings_preserves_native_blend_slot_names(self) -> None:
         obj = _FakeMeshObject(
