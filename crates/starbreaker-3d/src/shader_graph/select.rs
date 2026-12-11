@@ -145,9 +145,10 @@ use super::values::ParamDefaults;
 /// [`Fallback::Textured`], WOR-1335; 36: only that probe names a texture
 /// read `VertexTexture`, not the domain-shader probe, WOR-1335; 37: a
 /// dynamic index into a vector or a matrix, so that probe takes more vertex
-/// shaders, WOR-1354) gets a new number, so that old index entries are not
-/// used again.
-pub(crate) const SELECT_VERSION: u32 = 37;
+/// shaders, WOR-1354; 38: a missing `LayerBlend_V2` base layer is the
+/// engine's default layer, a missing wear layer the base layer of its index,
+/// WOR-1421) gets a new number, so that old index entries are not used again.
+pub(crate) const SELECT_VERSION: u32 = 38;
 
 /// No compiled entry has the requested material flags, or selection/read
 /// failed. Only absence permits the table's documented main-view fallback.

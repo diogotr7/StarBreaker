@@ -376,19 +376,34 @@ pub struct ConstantChannel {
     pub assumed: String,
 }
 
-/// A layer that the shader reads and the material does not have. The graph
-/// uses the words and the images of the first layer of `copy` that the
-/// material has. `channel`: the channel of a texture that weights the layer in
-/// the blend, with its value for a missing layer (0: the layer has no effect,
-/// so its copied values do not change the result).
+/// A layer that the shader reads and the material does not have. With an
+/// empty `copy`, the graph uses the table's [`DefaultLayer`] for its words and
+/// its own images (each the `absent` value of its slot). Else it uses the
+/// words and the images of the first layer of `copy` that the material has or
+/// that is a default layer. `channel`: the channel of a texture that weights
+/// the layer in the blend, with its value for a missing layer (0: the layer
+/// has no effect, so its copied values do not change the result).
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MissingLayer {
+    #[serde(default)]
     pub copy: Vec<String>,
     #[serde(default)]
     pub channel: Option<LayerChannel>,
-    /// Why. The note starts with the word "assumed".
-    pub assumed: String,
+    /// Why. The note starts with "assumed", or with "engine" when it states
+    /// what the game executable does.
+    pub why: String,
+}
+
+/// The sources (`layer.`, `material.`, `param.` as in [`LayerValues`]) of a
+/// layer that the material does not have: the values that the engine packs
+/// for it.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DefaultLayer {
+    pub sources: BTreeMap<String, Vec<f32>>,
+    /// Where the engine gives these values. The note starts with "engine".
+    pub engine: String,
 }
 
 /// One channel of a texture, at a value, for a missing layer.
@@ -623,6 +638,9 @@ pub struct Table {
     /// that layer ([`MissingLayer`]).
     #[serde(default)]
     pub missing_layers: BTreeMap<String, MissingLayer>,
+    /// The words of a missing layer whose rule copies nothing.
+    #[serde(default)]
+    pub default_layer: Option<DefaultLayer>,
     /// Texture name to the slot of the material.
     #[serde(default)]
     pub material_textures: BTreeMap<String, TextureSlot>,
@@ -795,13 +813,20 @@ impl Table {
         }
         for (layer, rule) in &table.missing_layers {
             let bad_channel = rule.channel.as_ref().is_some_and(|c| c.channel > 3 || !c.value.is_finite());
-            if !rule.assumed.starts_with("assumed") || rule.copy.is_empty() || bad_channel {
+            let noted = rule.why.starts_with("assumed") || rule.why.starts_with("engine");
+            let filled = !rule.copy.is_empty() || table.default_layer.is_some();
+            if !noted || !filled || bad_channel {
                 return Err(format!(
-                    "{layer}: a missing layer copies a layer, has a channel 0 to 3 at a finite value, and a note that starts with \"assumed\""
+                    "{layer}: a missing layer copies a layer or has the default layer, has a channel 0 to 3 at a finite value, and a note that starts with \"assumed\" or \"engine\""
                 ));
             }
             if !table.layer_names.is_empty() && rule.copy.iter().chain([layer]).any(|l| !table.layer_names.contains(l)) {
                 return Err(format!("{layer}: a missing layer and its copies are in layer_names"));
+            }
+        }
+        if let Some(default) = &table.default_layer {
+            if !default.engine.starts_with("engine") || default.sources.values().flatten().any(|v| !v.is_finite()) {
+                return Err("default_layer: finite sources with a note that starts with \"engine\"".to_owned());
             }
         }
         for (image, rule) in &table.view_textures {
@@ -1371,19 +1396,27 @@ impl<'a> TableBinding<'a> {
         Leaf::Other
     }
 
-    /// The layer whose values the graph uses for `layer`: itself, or for a
-    /// layer that the material does not have, the first layer of its
-    /// `missing_layers` copy list that the material has.
+    /// A layer that the material does not have and whose words are the
+    /// table's [`DefaultLayer`].
+    fn is_default(&self, layer: &str) -> bool {
+        !self.material.layers.contains_key(layer)
+            && self.table.default_layer.is_some()
+            && self.table.missing_layers.get(layer).is_some_and(|rule| rule.copy.is_empty())
+    }
+
+    /// The layer whose values the graph uses for `layer`: itself (a layer of
+    /// the material, or a default layer), or the first layer of its
+    /// `missing_layers` copy list that is one of those.
     fn present<'s>(&'s self, layer: &'s str) -> Option<&'s str> {
-        if self.material.layers.contains_key(layer) {
+        if self.material.layers.contains_key(layer) || self.is_default(layer) {
             return Some(layer);
         }
         let rule = self.table.missing_layers.get(layer)?;
-        rule.copy.iter().map(String::as_str).find(|l| self.material.layers.contains_key(*l))
+        rule.copy.iter().map(String::as_str).find(|l| self.material.layers.contains_key(*l) || self.is_default(l))
     }
 
     /// Each layer that the material does not have and that the table fills,
-    /// to the layer that it copies.
+    /// to the layer that it copies (itself for a default layer).
     pub fn copied_layers(&self) -> BTreeMap<String, String> {
         let missing = self.table.missing_layers.keys().filter(|l| !self.material.layers.contains_key(*l));
         missing.filter_map(|l| Some((l.clone(), self.present(l)?.to_owned()))).collect()
@@ -1403,9 +1436,12 @@ impl<'a> TableBinding<'a> {
     }
 
     fn layer_word(&self, layer: &str, word: &str) -> Option<u32> {
-        let values = self.material.layers.get(self.present(layer)?)?;
-        pack(self.table.layer_words.get(word)?, &|name| match source(&values.sources, name) {
-            Source::Missing if values.has_material && name.starts_with("material.") => Source::Value(0.0),
+        let (sources, has_material) = match self.material.layers.get(self.present(layer)?) {
+            Some(values) => (&values.sources, values.has_material),
+            None => (&self.table.default_layer.as_ref()?.sources, false),
+        };
+        pack(self.table.layer_words.get(word)?, &|name| match source(sources, name) {
+            Source::Missing if has_material && name.starts_with("material.") => Source::Value(0.0),
             value => value,
         })
     }

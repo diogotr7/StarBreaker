@@ -278,11 +278,24 @@ pub(crate) fn material_textures(
         resolve(&mut out, name.clone(), None, rule, slots(record), info, slot_default);
     }
     let mut layer_slot = |_: &str| EmptySlot::Unknown("a layer texture has no engine slot".to_owned());
-    for layer in record.get("layer_manifest").and_then(|v| v.as_array()).into_iter().flatten() {
+    let manifest: Vec<&serde_json::Value> =
+        record.get("layer_manifest").and_then(|v| v.as_array()).into_iter().flatten().collect();
+    for layer in &manifest {
         let Some(layer_name) = layer.get("name").and_then(|v| v.as_str()) else { continue };
         for (suffix, rule) in &table.layer_textures {
             let name = format!("{layer_name}_{suffix}");
             resolve(&mut out, name, Some(layer_name), rule, slots(layer), info, &mut layer_slot);
+        }
+    }
+    // A layer that the material does not have and that takes the default
+    // layer: the engine finds no texture of it and reads the image index 0,
+    // as for an empty slot of a layer (WOR-1421). Each slot is then empty.
+    let has = |name: &str| manifest.iter().any(|l| l.get("name").and_then(|v| v.as_str()) == Some(name));
+    let defaults = table.missing_layers.iter().filter(|(name, rule)| table.default_layer.is_some() && rule.copy.is_empty() && !has(name));
+    for (layer_name, _) in defaults {
+        for (suffix, rule) in &table.layer_textures {
+            let name = format!("{layer_name}_{suffix}");
+            resolve(&mut out, name, Some(layer_name), rule, None, info, &mut layer_slot);
         }
     }
     out

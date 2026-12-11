@@ -1206,74 +1206,121 @@ fn a_layer_with_an_empty_path_is_not_a_layer_of_the_material() {
     assert_eq!(names, ["BaseLayer4"]);
 }
 
-/// A missing `BaseLayer1` to `BaseLayer3`: its channel of the blend map is
-/// 0, so it has no weight, as the hand-made shader skips it. Its words and
-/// images are those of the nearest layer that the material has (WOR-923).
+/// The 8 words of a `LayerBlend_V2` layer, in the order of the shader's
+/// `LayerDefinition`.
+const LAYER_WORDS: [&str; 8] = [
+    "DiffRGB_DetailDiff",
+    "SpecRGB_DetailBump",
+    "Tiling_DetailTiling",
+    "Gloss_SSS_Falloff_ShadingModel",
+    "WearDiffRGB_DetailGloss",
+    "WearSpecRGB_WearGloss",
+    "HeightScaleBias",
+    "Padding_TintIdx",
+];
+
+/// A missing base layer is the engine's default layer (WOR-1421, read from
+/// the game executable): white diffuse, no specular, no gloss, palette tint
+/// 0. It keeps the weight that the blend map gives it and its own images (the
+/// empty-slot images). The words are those the engine's packer gives.
 #[test]
-fn a_missing_base_layer_has_no_blend_weight_and_copies_a_present_layer() {
+fn a_missing_base_layer_is_the_engines_default_layer() {
     use starbreaker_shadergraph::graph::Kind;
     use starbreaker_shadergraph::variant::Binding;
     let table = layer_blend_table();
     let values = layer_blend_values(&["BaseLayer3", "BaseLayer4", "WearLayer3", "WearLayer4"]);
     let b = TableBinding::new(&table, &values);
-    let word = |k: usize| b.value(Kind::I, &format!("{BLOCK}layerDefinition[{k}].DiffRGB_DetailDiff"));
-    // BaseLayer1 and BaseLayer2 copy BaseLayer3; their blend channels are 0.
-    assert_eq!(word(0), word(2));
-    assert_eq!(word(1), word(2));
-    assert_ne!(word(2), word(3));
-    assert_eq!(b.constant_channel("BlendMap", 0), Some(0.0));
-    assert_eq!(b.constant_channel("BlendMap", 1), Some(0.0));
-    // BaseLayer3 is there: its channel stays a read of the blend map.
-    assert_eq!(b.constant_channel("BlendMap", 2), None);
-    // The image indices of a missing layer are those of the copied layer.
-    assert_eq!(b.value(Kind::I, &format!("{BLOCK}baseTexIDs.x")), Some(2 * 0x0101_0101));
+    let word = |k: usize, w: &str| b.value(Kind::I, &format!("{BLOCK}layerDefinition[{k}].{w}"));
+    // The words of 0x14060cca0 for the empty entry over the default parameters.
+    let expected: [u32; 8] = [
+        0xFFFF_FF80,                                   // diffuse 1 (sqrt 1), detail diffuse 0.5
+        0x0000_0080,                                   // specular 0, detail bump 0.5
+        (0x3C00 << 16) | 0x3C00,                       // tiling 1, detail tiling 1 (halves)
+        0x0000_FF00,                                   // gloss 0, SSS 0, falloff 1, shading model 0
+        0xFFFF_FF80,                                   // wear diffuse 1, detail gloss 0.5
+        0,                                             // wear specular 0, wear gloss 0
+        0x3C00 << 16,                                  // height scale 1, height bias 0
+        0,                                             // palette tint 0
+    ];
+    for k in [0, 1] {
+        for (w, e) in LAYER_WORDS.iter().zip(expected) {
+            assert_eq!(word(k, w), Some(e), "layer {k} {w}");
+        }
+    }
+    assert_ne!(word(2, "DiffRGB_DetailDiff"), word(0, "DiffRGB_DetailDiff"));
+    // The engine does not change the blend map for a missing layer.
+    for c in 0..3 {
+        assert_eq!(b.constant_channel("BlendMap", c), None);
+    }
+    // A default layer reads its own images.
+    assert_eq!(b.value(Kind::I, &format!("{BLOCK}baseTexIDs.x")), Some(0));
+    assert_eq!(b.value(Kind::I, &format!("{BLOCK}baseTexIDs.y")), Some(0x0101_0101));
     assert_eq!(b.value(Kind::I, &format!("{BLOCK}baseTexIDs.z")), Some(2 * 0x0101_0101));
-    assert_eq!(b.value(Kind::I, &format!("{BLOCK}baseTexIDs.w")), Some(3 * 0x0101_0101));
-    // A missing wear layer is the base layer of the same weight.
-    assert_eq!(b.value(Kind::I, &format!("{BLOCK}wearTexIDs.x")), Some(2 * 0x0101_0101));
+    // A missing wear layer is the packed base layer of its index.
+    assert_eq!(b.value(Kind::I, &format!("{BLOCK}wearTexIDs.x")), Some(0));
+    assert_eq!(word(4, "Padding_TintIdx"), word(0, "Padding_TintIdx"));
     let copied = b.copied_layers();
-    assert_eq!(copied["BaseLayer1"], "BaseLayer3");
-    assert_eq!(copied["WearLayer2"], "BaseLayer3");
+    assert_eq!(copied["BaseLayer1"], "BaseLayer1");
+    assert_eq!(copied["WearLayer2"], "BaseLayer2");
     assert!(!copied.contains_key("BaseLayer4"));
 }
 
-/// With only `BaseLayer1`, each other layer is a copy of it, so the whole
-/// surface is `BaseLayer1`, as the hand-made shader shows it. A material with
-/// no layer at all keeps the refusal (WOR-923).
+/// A material with no layer (the Hyun quantum drive `SubMtl19`, WOR-1403) or
+/// only a wear layer has a value for every word: the default layers and the
+/// wear layers that copy them (WOR-1421).
 #[test]
-fn a_missing_base_layer_4_copies_the_layer_below_and_no_layer_has_no_value() {
+fn a_material_without_base_layers_has_every_layer_word() {
     use starbreaker_shadergraph::graph::Kind;
     use starbreaker_shadergraph::variant::Binding;
     let table = layer_blend_table();
-    let values = layer_blend_values(&["BaseLayer1"]);
-    let b = TableBinding::new(&table, &values);
-    let word = |k: usize| b.value(Kind::I, &format!("{BLOCK}layerDefinition[{k}].Padding_TintIdx"));
-    for k in 1..8 {
-        assert_eq!(word(k), word(0), "layer {k}");
+    for names in [&[][..], &["WearLayer1"][..]] {
+        let values = layer_blend_values(names);
+        let b = TableBinding::new(&table, &values);
+        // The test values of a layer that is there have only some sources.
+        for k in (0..8).filter(|&k| !names.contains(&table.layer_names[k].as_str())) {
+            for w in LAYER_WORDS {
+                assert!(b.value(Kind::I, &format!("{BLOCK}layerDefinition[{k}].{w}")).is_some(), "{names:?} layer {k} {w}");
+            }
+        }
+        // The wear layer that the material has keeps its own words.
+        if !names.is_empty() {
+            let word = |k: usize| b.value(Kind::I, &format!("{BLOCK}layerDefinition[{k}].DiffRGB_DetailDiff"));
+            assert_ne!(word(4), word(0));
+        }
     }
-    // BaseLayer4 has no blend channel: it takes the rest of the weight.
-    assert_eq!(b.constant_channel("BlendMap", 0), None);
-    assert_eq!(b.constant_channel("BlendMap", 1), Some(0.0));
-
-    let none = layer_blend_values(&[]);
-    let b = TableBinding::new(&table, &none);
-    assert_eq!(b.value(Kind::I, &format!("{BLOCK}layerDefinition[3].Padding_TintIdx")), None);
-    assert!(b.copied_layers().is_empty());
 }
 
-/// The report names each missing layer that the graph reads: by a word, by
-/// its image indices or by its blend channel. A missing layer that the graph
-/// does not read is not named (WOR-923).
+/// A default layer has the images of a layer with empty slots: the engine
+/// finds no texture and reads index 0, as for an empty slot (WOR-1421). A
+/// missing wear layer reads the images of its base layer, so it gets none.
 #[test]
-fn the_report_names_the_missing_layers_that_the_graph_reads() {
+fn a_default_layer_has_the_images_of_empty_slots() {
+    use super::textures::{EmptySlot, material_textures};
+    let table = layer_blend_table();
+    let record = serde_json::json!({"layer_manifest": [{"name": "WearLayer1", "texture_slots": []}]});
+    let mut slot = |_: &str| EmptySlot::Unknown("no engine slot".to_owned());
+    let t = material_textures(&table, &record, &mut |_| unreachable!("no slot has a file"), &mut slot);
+    for (suffix, rule) in &table.layer_textures {
+        let absent = rule.absent.as_ref().unwrap().channels;
+        for layer in ["BaseLayer1", "BaseLayer2", "BaseLayer3", "BaseLayer4", "WearLayer1"] {
+            assert_eq!(t.constants[&format!("{layer}_{suffix}")], absent, "{layer}_{suffix}");
+        }
+        assert!(!t.constants.contains_key(&format!("WearLayer2_{suffix}")));
+    }
+}
+
+/// The report names each missing layer that the graph reads by an assumed
+/// rule. The engine's rule for a missing layer is not an assumption, so the
+/// `LayerBlend_V2` table names none (WOR-1421; before, WOR-923).
+#[test]
+fn the_report_names_no_missing_layer_that_the_engine_fills() {
     let table = layer_blend_table();
     let values = layer_blend_values(&["BaseLayer3", "BaseLayer4"]);
     let mut variant = screen_variant(1.0);
     variant.structural.insert(format!("{BLOCK}baseTexIDs.x"), 0);
     variant.structural.insert(format!("{BLOCK}layerDefinition[6].Padding_TintIdx[0:2]"), 0);
-    variant.constant_channels.insert("BlendMap.1".to_owned(), 0);
     let read = super::missing_layers_read(&table, &values, &variant);
-    assert_eq!(read, ["layer BaseLayer1", "layer BaseLayer2", "layer WearLayer3"]);
+    assert!(read.is_empty(), "{read:?}");
 }
 
 /// A material whose missing layer makes a texture channel a constant has
@@ -1287,19 +1334,25 @@ fn a_constant_channel_changes_the_variant_key() {
 }
 
 /// The `missing_layers` rule of a table names layers of the table and has
-/// a note that starts with "assumed".
+/// a note that starts with "assumed" or "engine". A rule that copies no
+/// layer needs the table's `default_layer`, whose note starts with "engine".
 #[test]
 fn a_missing_layer_rule_is_checked() {
-    let rule = |layer: &str, copy: &str, note: &str| {
+    let rule = |layer: &str, copy: &str, note: &str, default: &str| {
         format!(
             r#"{{"family": "F", "gbuffer_entry": "PS", "material_block": "M.", "stage_input_prefix": "in.", "view_prefixes": [],
-            "layer_array": "layers", "layer_names": ["A", "B"],
-            "missing_layers": {{"{layer}": {{"copy": ["{copy}"], "assumed": "{note}"}}}}}}"#
+            "layer_array": "layers", "layer_names": ["A", "B"], {default}
+            "missing_layers": {{"{layer}": {{"copy": [{copy}], "why": "{note}"}}}}}}"#
         )
     };
-    Table::parse(&rule("A", "B", "assumed: B")).unwrap();
-    assert!(Table::parse(&rule("A", "C", "assumed: C")).is_err());
-    assert!(Table::parse(&rule("A", "B", "B")).is_err());
+    let default = |note: &str| format!(r#""default_layer": {{"sources": {{"layer.TintColor": [1.0]}}, "engine": "{note}"}},"#);
+    Table::parse(&rule("A", r#""B""#, "assumed: B", "")).unwrap();
+    Table::parse(&rule("A", r#""B""#, "engine: B", "")).unwrap();
+    assert!(Table::parse(&rule("A", r#""C""#, "assumed: C", "")).is_err());
+    assert!(Table::parse(&rule("A", r#""B""#, "B", "")).is_err());
+    Table::parse(&rule("A", "", "engine: default", &default("engine: here"))).unwrap();
+    assert!(Table::parse(&rule("A", "", "engine: default", "")).is_err());
+    assert!(Table::parse(&rule("A", "", "engine: default", &default("here"))).is_err());
 }
 
 /// Standard, clear coat and cloth models mix as the largest of them; any

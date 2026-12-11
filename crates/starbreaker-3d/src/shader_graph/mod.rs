@@ -1179,8 +1179,9 @@ fn mixed_lighting_type(types: &[LightingType]) -> Option<LightingType> {
     }
 }
 
-/// The layers that `values` does not have and that `variant` reads (a word,
-/// the image indices or the blend channel of the layer), as `layer <name>`.
+/// The layers that `values` does not have, whose rule is assumed (not the
+/// engine's), and that `variant` reads (a word, the image indices or the
+/// blend channel of the layer), as `layer <name>`.
 fn missing_layers_read(table: &Table, values: &MaterialValues, variant: &Variant) -> Vec<String> {
     let binding = TableBinding::new(table, values);
     let copied = binding.copied_layers();
@@ -1192,7 +1193,8 @@ fn missing_layers_read(table: &Table, values: &MaterialValues, variant: &Variant
             read.insert(layer.clone());
         }
     }
-    copied.keys().filter(|layer| read.contains(*layer)).map(|layer| format!("layer {layer}")).collect()
+    let assumed = |layer: &String| table.missing_layers.get(layer).is_some_and(|rule| rule.why.starts_with("assumed"));
+    copied.keys().filter(|layer| read.contains(*layer) && assumed(layer)).map(|layer| format!("layer {layer}")).collect()
 }
 
 /// The identity of the shader cache files of the game archive: a new game

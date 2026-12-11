@@ -1303,32 +1303,38 @@ has no other writer. `source.translator_version` is `tidy-23` (WOR-1239: a texel
   `BaseLayer1_Diffuse`), and that image has the same slot rules as a layer
   texture of `HardSurface`.
 - **Missing layers.** A `LayerBlend_V2` material can have fewer layers than
-  the shader reads (for example only `BaseLayer1`, or four base layers and no
-  wear layer). A layer entry with `Path=""` has no layer material, and the
-  export reads it as no layer. The table field `missing_layers` gives each
-  layer a copy list: a missing layer has the words and the images (the
-  indices in `baseTexIDs`, `wearTexIDs`) of the first layer of its list that
-  the material has. All values are assumed, as the hand-made shader renders
-  them, and the report names each one (`layer <name>`). The shader weights
-  the layers front to back by the blend map: `BaseLayer1` to `BaseLayer3` by
-  its channels x, y, z, and `BaseLayer4` by the rest. The hand-made shader
-  mixes the same chain and skips a missing layer
-  (`layer_blend_color.py`, `layer_blend_gloss.py`).
-  - A missing `BaseLayer1` to `BaseLayer3`: its channel of `BlendMap` is 0
-    (table field `channel`), so it has no weight. Exact: the result is the
-    hand-made shader's, and the graph reads no value of that layer.
-  - A missing `BaseLayer4`: a copy of the nearest base layer below it. With
-    one base layer this is exact (that layer on the whole surface, as the
-    hand-made shader shows it). With more base layers the graph keeps their
-    blend; the hand-made shader has no blend then and shows its first layer.
-  - A missing `WearLayerN`: a copy of `BaseLayerN`. Exact at the instance
-    wear 0 (the wear weight is then 0, `CalcBlendAlpha`). At a higher wear the
-    worn part shows the base layer without the paint wear and hue effects
-    of the base branch. If `WearLayer4` is missing, the hand-made shader
-    shows no wear. If only `WearLayer1`–`WearLayer3` is missing, it keeps
-    the wear blend but gives that missing layer weight 0.
-  - No layer at all, or a layer whose file is not in the game data: no
-    value, no graph.
+  the shader reads (for example only `BaseLayer1`, only a wear layer, or no
+  layer). A layer entry with `Path=""` has no layer material, and the
+  export reads it as no layer. The rule is the engine's, read statically
+  from the LIVE `StarCitizen.exe` of 2026-11-25 (WOR-1421; it replaced the
+  assumed copy rules of WOR-923):
+  - The layer packer finds `BaseLayer1` to `BaseLayer4` by the CRC of the
+    name in the material's layers. A base layer that is not there is packed
+    from an empty layer entry (`TintColor`, `WearTint`, `GlossMult`,
+    `UVTiling`, `WearGloss`, `HeightScale` 1, `HeightBias` 0, `PaletteTint`
+    0) over the engine's default layer parameters (diffuse 1, specular 0,
+    wear diffuse 1, wear specular 0, gloss 0, wear gloss 0, falloff 1, SSS
+    0, detail diffuse, bump and gloss 0.5, tilings 1, shading model 0, tint
+    mode 0, no texture). The table holds these as `default_layer` (sources
+    with the names of the `layer_words` factors); a `missing_layers` rule
+    with no `copy` uses it. The layer keeps the weight that `BlendMap`
+    gives it: the engine does not change the blend map.
+  - A layer with no texture gets the image index 0 (`CTextureLibrary` finds
+    no texture), as an empty slot of a layer that is there. The graph gives
+    a default layer its own images, each the `absent` value of its
+    `layer_textures` slot.
+  - A wear layer whose entry has no `Path` and no `Submtl` (or no entry) is
+    a copy of the packed base layer of its index, words and image indices
+    (`copy` of `WearLayerN` is `BaseLayerN`).
+  - The report names a missing layer only when its rule is assumed (note
+    `assumed`); the `LayerBlend_V2` rules are the engine's (note `engine`).
+  - Not modelled: a base entry with `Path=""` but authored attributes (the
+    engine applies its `TintColor`, `GlossMult` and so on over the default
+    parameters; the export drops the entry, so the graph uses the empty
+    entry's values), and a layer whose file is not in the game data (the
+    packer takes the default parameters whenever the entry has no loaded
+    material, so this is probably the same; not checked: the graph keeps
+    the cause `layer_file`).
   `HardSurface` and `Organic` have no such rule: the hand-made shader gives
   no value for a missing layer, and the decision is with the owner
   ([WOR-924](/WOR/issues/WOR-924)).
