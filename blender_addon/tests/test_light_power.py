@@ -83,6 +83,35 @@ class CyclesWindowTests(unittest.TestCase):
                 value = fake_nodes.evaluate(strength, fake_nodes.FakeContext(ray_length=d))
                 self.assertAlmostEqual(value, MODULE.window_strength(window, d), places=6, msg=(window, d))
 
+    def test_built_tree_reads_the_centre_distance_not_ray_length(self):
+        # A large bulb (WOR-1611, synthetic values): Cycles samples a point on the bulb,
+        # so Ray Length is shorter than the engine's centre distance length(surfaceToLightCenterCR).
+        import sys
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import fake_nodes
+
+        fake_nodes.install(self)
+        window = (10.0, 0.3, 80.0)
+        strength = MODULE.build_window(fake_nodes.Tree("light"), window)
+        shaded = (0.0, 0.0, -12.0)  # the lit point, lamp frame: 12 m from the centre
+        turn = lambda v: (v[1], -v[0], v[2])  # a turned lamp: world -> object
+        unturn = lambda v: (-v[1], v[0], v[2])
+        for sample in ((0.0, 0.0, -10.0), (6.0, 0.0, -8.0), (0.0, 0.0, 0.0)):
+            to_point = [shaded[i] - sample[i] for i in range(3)]
+            d = math.sqrt(sum(c * c for c in to_point))
+            context = fake_nodes.FakeContext(
+                ray_length=d, object_coordinate=sample, world_to_object=turn,
+                incoming=unturn(tuple(c / d for c in to_point)))
+            got = fake_nodes.evaluate(strength, context)
+            self.assertAlmostEqual(got, MODULE.window_strength(window, 12.0), places=6, msg=sample)
+
+    def test_window_factor_turns_soft_falloff_off(self):
+        # Blender's soft falloff dims a point light near its radius; the engine has none.
+        fake_nodes, _, light = self._fake_light()
+        light.use_soft_falloff = True
+        MODULE.wire_light_strength(light, [MODULE.window_factor(light, (10.0, 0.3, 80.0))])
+        self.assertFalse(light.use_soft_falloff)
+
     def _fake_light(self):
         import sys
         from types import SimpleNamespace

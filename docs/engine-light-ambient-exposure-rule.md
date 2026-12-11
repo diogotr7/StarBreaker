@@ -229,13 +229,15 @@ fixed by a light node tree on each Omni / SoftOmni / Projector lamp, measured
 to work in Cycles on WOR-1355:
 
 ```
-d        = Light Path > Ray Length
+d        = length(shaded point in the lamp frame)   # the lamp centre, not Ray Length
 strength = phys(d) * fade(d) * (t * d / rb)^2      # f = 0.2, section 1
+use_soft_falloff = off
 ```
 
 The last factor cancels the `rb² / t²` in the power, so the product is the
 engine's `phys(d) * fade(d)` for `d > rb`, including `t != 1`. (Inside the
-bulb Cycles' sphere light does not follow `1/d²`, so it is not exact there.)
+bulb Cycles' sphere light does not follow `1/d²`, so it is not exact there;
+see "Large bulbs".)
 The power stays as in the table, so EEVEE (which ignores light node trees and
 uses `cutoff_distance = R`) is unchanged. With a projector gobo the
 strength goes into the same Emission node the gobo colour drives.
@@ -248,12 +250,46 @@ tree from the record's `bulb_radius_m`, `attenuation_tweak` and `radius_m`
 (`importer/light_power.py`); with the add-on's gobo group the window multiplies
 the gobo strength. A lamp with a bulb radius, tweak or light radius not above 0
 gets no window (its power is 0 or undefined). The state switch does not touch
-it: it holds no intensity. The graph, with `d` = Ray Length:
+it: it holds no intensity. The graph, with `d` = `length` of the shaded point (the
+point of "Light clip box"; see "Large bulbs" for why not Ray Length):
 `g = (t d/rb) / (1 + t max(d/rb - 1, 0))`, `h = saturate((1 - d/R) / f)` (one
 clamped Multiply Add), strength `(g h)^2`. Cycles 5.3.1, white plane, `rb = 0.2`,
 `R = 8` (`blender_addon/tests/test_light_window_blender.py`): rendered over the
-far field 0.998 at `0.5 R`, 0.249 at `0.9 R` (rule 0.25), 0.000 at `1.05 R`, the
-same for the exporter's and the add-on's tree.
+far field 1.000 at `0.5 R`, 0.250 at `0.9 R` (rule 0.25), 0.000 at `1.05 R`, the
+same for the exporter's and the add-on's tree (0.998 / 0.249 with Ray Length and soft
+falloff on, before WOR-1611).
+
+### Large bulbs (WOR-1539, WOR-1611)
+
+The window was first built with `d` = Light Path > Ray Length and Blender's soft falloff
+on, and checked only with a 0.2 m bulb. With the hangar wall fills' bulb (`rb = 10 m`,
+`t = 0.3`, `R = 80 m`, `I = 0.2`; white plane facing the light, no bounces, Cycles
+5.3.1; the hangar has 45 lights with `rb >= 5 m`), over the rule `I phys(d) fade(d)`:
+
+| d (m) | 12 | 15 | 20 | 30 | 45 | 60 |
+|---|---|---|---|---|---|---|
+| old: Ray Length, `use_soft_falloff` on (WOR-1539) | 0.69 | 0.77 | 0.85 | 0.92 | 0.96 | 0.98 |
+| add-on tree now (WOR-1611) | 1.000 | 0.999 | 1.000 | 1.000 | 1.000 | 1.000 |
+| exporter `scene.blend` lamp now (WOR-1611) | 1.000 | 0.999 | 1.000 | 1.000 | 1.000 | 1.000 |
+
+Two causes, both fixed in both writers (WOR-1611):
+
+1. Ray Length is the distance to the sampled point on the sphere, not to its centre,
+   which is what the engine uses (`length(surfaceToLightCenterCR)`, `MergedTiledShading`).
+   The window now reads `length` of the shaded point in the lamp frame (exporter
+   `light_tree_point.rs` `centre_distance`, add-on `light_power.build_window`).
+2. Blender's soft falloff dims a point light near its radius; the engine has no such
+   term. Every lamp with the window has `use_soft_falloff` off (exporter
+   `set_lamp_hard_falloff` on `LA_USE_SOFT_FALLOFF`, add-on `light_power.window_factor`).
+   Neither change alone is enough: the centre distance with soft falloff on reads 0.59 at
+   12 m, soft falloff off with Ray Length 0.07.
+
+Not fixed: inside the bulb (`d < rb`) Cycles stays below the rule's `I NdotL` (0.04 /
+0.25 / 0.81 at 2 / 5 / 9 m, WOR-1539): a sphere light does not light a point inside it
+the way the engine's bulb term does, and no window factor is put in to hide that. Both
+fixes make lamps brighter near large bulbs. Test:
+`blender_addon/tests/test_light_window_blender.py` (`--big-bulb` probe, 1.2 to 6 `rb`,
+within 1%, the add-on's and with `SB_LIGHT_WINDOW_BIG_BULB_PROBE_BLEND` the exporter's).
 
 ### Projector gobo lookup (WOR-1570)
 

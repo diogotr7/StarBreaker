@@ -199,8 +199,8 @@ fn scene_blend_lamp_with_a_clip_box_multiplies_the_box_into_the_strength() {
         [count("ShaderNodeTexCoord"), count("ShaderNodeNewGeometry"), count("ShaderNodeVectorTransform")],
         [1, 1, 1]
     );
-    // Scale, add, subtract and three dot products.
-    assert_eq!(count("ShaderNodeVectorMath"), 6);
+    // Scale, add, the window's centre distance, subtract and three dot products.
+    assert_eq!(count("ShaderNodeVectorMath"), 7);
     assert!(links.iter().any(|l| l.0 == "ShaderNodeTexCoord" && l.1 == "Object"), "{links:?}");
     assert!(links.iter().any(|l| l.0 == "ShaderNodeNewGeometry" && l.1 == "Incoming"), "{links:?}");
     let into_strength: Vec<_> = links.iter().filter(|l| l.2 == "ShaderNodeEmission" && l.3 == "Strength").collect();
@@ -272,8 +272,8 @@ fn scene_blend_lamp_writes_the_window_into_the_emission_strength() {
     let (nodes, links) = lamp_tree(&bytes);
 
     let count = |idname: &str| nodes.iter().filter(|n| n.0 == idname).count();
-    // One Light Path for the window, one for the shaded point of the gobo lookup.
-    assert_eq!(count("ShaderNodeLightPath"), 2);
+    // One Light Path, for the shaded point the gobo lookup and the window share.
+    assert_eq!(count("ShaderNodeLightPath"), 1);
     // 8 window nodes and 5 of the gobo projection (depth, 2 x (divide, + 0.5)).
     assert_eq!(count("ShaderNodeMath"), 13);
     assert_eq!((count("ShaderNodeEmission"), count("ShaderNodeTexImage")), (1, 1));
@@ -283,8 +283,14 @@ fn scene_blend_lamp_writes_the_window_into_the_emission_strength() {
     let into_emission: Vec<_> = links.iter().filter(|l| l.2 == "ShaderNodeEmission").collect();
     assert!(into_emission.iter().any(|l| l.0 == "ShaderNodeMath" && l.3 == "Strength"), "{links:?}");
     assert!(into_emission.iter().any(|l| l.0 == "ShaderNodeTexImage" && l.3 == "Color"), "{links:?}");
+    // Ray Length only scales the incoming vector to the shaded point; the window reads
+    // the centre distance, length(point) (Vector Math LENGTH = 9), at its 3 inputs (WOR-1611).
     let ray_length_uses = links.iter().filter(|l| l.0 == "ShaderNodeLightPath" && l.1 == "Ray Length").count();
-    assert_eq!(ray_length_uses, 4);
+    assert_eq!(ray_length_uses, 1);
+    assert_eq!(nodes.iter().filter(|n| n.0 == "ShaderNodeVectorMath" && n.1 == 9).count(), 1);
+    let from_length = links.iter().filter(|l| l.0 == "ShaderNodeVectorMath" && l.1 == "Value" && l.2 == "ShaderNodeMath");
+    assert_eq!(from_length.count(), 3, "{links:?}");
+    assert!(lamp_modes(&bytes).iter().all(|mode| mode & starbreaker_blend::LA_USE_SOFT_FALLOFF == 0));
     // The gobo is looked up from the light's centre (WOR-1570), not Cycles' bulb-sample UV.
     assert!(
         links.iter().any(|l| l.0 == "ShaderNodeCombineXYZ" && l.2 == "ShaderNodeTexImage" && l.3 == "Vector"),
@@ -292,6 +298,48 @@ fn scene_blend_lamp_writes_the_window_into_the_emission_strength() {
     );
     assert!(links.iter().any(|l| l.0 == "ShaderNodeTexCoord" && l.1 == "Object"), "{links:?}");
     if let Ok(path) = std::env::var("SB_LIGHT_WINDOW_PROBE_BLEND") {
+        std::fs::write(path, &bytes).unwrap();
+    }
+}
+
+/// `Lamp.mode` of every lamp in a written `scene.blend`.
+fn lamp_modes(bytes: &[u8]) -> Vec<u32> {
+    use super::tests_5a_scene_blend::parse_blend_blocks;
+    let lamps: Vec<u32> = parse_blend_blocks(bytes)
+        .iter()
+        .filter(|b| b.code == b"LA\0\0")
+        .map(|b| u32::from_le_bytes(b.data[420..424].try_into().unwrap()))
+        .collect();
+    assert!(!lamps.is_empty());
+    lamps
+}
+
+#[test]
+fn windowed_lamps_have_soft_falloff_off_and_the_rest_keep_it() {
+    // Blender's soft falloff dims a point light near its radius; the engine has no such
+    // term (rule section 2, "Large bulbs", WOR-1611). An area lamp has no window to match.
+    let modes = |extra: serde_json::Value| {
+        let lamp = extract(vec![light(extra)]).remove(0);
+        lamp_modes(&create_scene_blend_package_with_instances("Synthetic", "Synthetic", &[], &[lamp], &HashMap::new()).unwrap())
+    };
+    let soft = starbreaker_blend::LA_USE_SOFT_FALLOFF;
+    assert_eq!(modes(serde_json::json!({}))[0] & soft, 0);
+    let no_window = modes(serde_json::json!({"bulb_radius_m": 0.0}));
+    assert_eq!(no_window[0] & soft, soft);
+}
+
+#[test]
+fn scene_blend_big_bulb_lamp_for_the_cycles_probe() {
+    // The hangar wall-fill shape of WOR-1539 (synthetic values): rb 10 m, t 0.3, R 80 m.
+    // `light_window_blender_probe.py --big-bulb` renders it (rule section 2, "Large bulbs").
+    let lamp = extract(vec![light(serde_json::json!({
+        "name": "big", "light_type": "SoftOmni", "bulb_radius_m": 10.0, "attenuation_tweak": 0.3,
+        "radius": 80.0, "radius_m": 80.0}))])
+    .remove(0);
+    assert!(matches!(lamp.window, Some(LightDistance::Punctual(_))));
+    let bytes = create_scene_blend_package_with_instances("Synthetic", "Synthetic", &[], &[lamp], &HashMap::new()).unwrap();
+    assert_eq!(lamp_modes(&bytes)[0] & starbreaker_blend::LA_USE_SOFT_FALLOFF, 0);
+    if let Ok(path) = std::env::var("SB_LIGHT_WINDOW_BIG_BULB_PROBE_BLEND") {
         std::fs::write(path, &bytes).unwrap();
     }
 }

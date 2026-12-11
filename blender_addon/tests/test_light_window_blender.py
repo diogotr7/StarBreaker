@@ -4,7 +4,10 @@ Runs ``light_window_blender_probe.py`` (skipped when Blender is not installed;
 ``BLENDER_BIN`` names the program) on the add-on's window and, when
 ``SB_LIGHT_WINDOW_PROBE_BLEND`` names a ``scene.blend`` written by the Rust test
 ``scene_blend_lamp_writes_the_window_into_the_emission_strength``, on the
-exporter's. Rule: ``docs/engine-light-ambient-exposure-rule.md`` section 2.
+exporter's. ``--big-bulb`` renders a 10 m bulb, the add-on's and, with
+``SB_LIGHT_WINDOW_BIG_BULB_PROBE_BLEND`` (Rust test
+``scene_blend_big_bulb_lamp_for_the_cycles_probe``), the exporter's (WOR-1611).
+Rule: ``docs/engine-light-ambient-exposure-rule.md`` section 2.
 ``light_clip_box_blender_probe.py`` renders the add-on's light clip box and Planar
 window (WOR-1533; rule "Light clip box", section 1 "Planar lights").
 ``light_gobo_blender_probe.py`` renders the projector gobo looked up from the
@@ -26,8 +29,8 @@ PROBE = Path(__file__).resolve().parent / "light_window_blender_probe.py"
 CLIP_BOX_PROBE = Path(__file__).resolve().parent / "light_clip_box_blender_probe.py"
 GOBO_PROBE = Path(__file__).resolve().parent / "light_gobo_blender_probe.py"
 BLENDER = os.environ.get("BLENDER_BIN") or shutil.which("blender")
-#: Blender 5.3.1 reads 0.998 / 0.249 / 0.000 for both trees. The fade band is
-#: steep and the sphere light (radius 0.2 m) spreads Ray Length over +-rb.
+#: Blender 5.3.1 reads 1.000 / 0.250 / 0.000 for both trees (centre distance,
+#: soft falloff off, WOR-1611). The fade band is steep, so there is room for noise.
 TOLERANCE = 0.02
 
 
@@ -45,11 +48,25 @@ class LightWindowBlenderTests(unittest.TestCase):
             return json.loads(result.read_text(encoding="utf-8"))
 
     def _check(self, report: dict) -> None:
-        wrong = [row for row in report["rows"] if abs(row["got"] - row["want"]) > TOLERANCE]
+        wrong = [row for row in report["rows"] if abs(row["got"] - row["want"]) > row.get("tolerance", TOLERANCE)]
         self.assertEqual(wrong, [], f"Blender {report['blender']}, {report.get('source', 'add-on')}")
 
     def test_addon_window_is_full_then_fades_then_cuts_off(self) -> None:
         self._check(self._run())
+
+    def test_addon_big_bulb_follows_the_rule_outside_the_bulb(self) -> None:
+        # Within 1% at d = 1.2 to 6 rb: the centre distance, soft falloff off (WOR-1611).
+        # Ray Length with soft falloff on read 0.69 at 1.2 rb (WOR-1539).
+        report = self._run("--big-bulb")
+        self.assertFalse(report["soft_falloff"])
+        self._check(report)
+
+    @unittest.skipUnless(os.environ.get("SB_LIGHT_WINDOW_BIG_BULB_PROBE_BLEND"),
+                         "set SB_LIGHT_WINDOW_BIG_BULB_PROBE_BLEND")
+    def test_exporter_big_bulb_follows_the_rule_outside_the_bulb(self) -> None:
+        report = self._run(os.environ["SB_LIGHT_WINDOW_BIG_BULB_PROBE_BLEND"], "--big-bulb")
+        self.assertFalse(report["soft_falloff"])
+        self._check(report)
 
     def test_addon_clip_box_and_planar_window(self) -> None:
         # Blender 5.3.1: box 1 / 0 / 0 / 0.250 / 0.064 (fade band, want 0.0625), Planar 1 / 0.250 / 0.

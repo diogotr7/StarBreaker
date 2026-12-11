@@ -1271,6 +1271,18 @@ pub fn build_lamp_with_node_tree_and_properties(
     data
 }
 
+/// `LA_USE_SOFT_FALLOFF` in `Lamp.mode`.
+pub const LA_USE_SOFT_FALLOFF: u32 = 0x0020_0000;
+
+/// Turn off the soft falloff of a built `Lamp`. Blender's soft falloff dims a
+/// point / spot light near its radius; the engine has no such term, so a lamp
+/// with the Cycles window (`LightWindow`) needs it off to follow the engine near
+/// a large bulb (rule section 2, "Large bulbs", WOR-1611).
+pub fn set_lamp_hard_falloff(data: &mut [u8]) {
+    let mode = u32::from_le_bytes(data[420..424].try_into().unwrap()) & !LA_USE_SOFT_FALLOFF;
+    write_u32(data, 420, mode);
+}
+
 /// Make a built `Lamp` an area RECTANGLE of `width` x `height` metres that
 /// emits over the full hemisphere (spread 180 degrees, Blender's default).
 pub fn set_lamp_area_rectangle(data: &mut [u8], width: f32, height: f32) {

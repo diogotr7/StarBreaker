@@ -507,6 +507,10 @@ def evaluate(socket: Socket, context: FakeContext, frame: Any = None) -> Any:
         if node.operation == "DOT_PRODUCT":
             assert index == 1, "Dot Product gives its result on the Value output"
             return apply("dot", [read(0), read(1)])
+        if node.operation == "LENGTH":
+            assert index == 1, "Length gives its result on the Value output"
+            vector = read(0)
+            return apply("sqrt", [apply("dot", [vector, vector])])
         assert index == 0
         name = _VECTOR_MATH[node.operation]
         return apply(name, [read(i) for i in range(_ARITY.get(name, 2))])

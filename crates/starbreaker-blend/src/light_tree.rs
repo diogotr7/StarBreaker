@@ -28,10 +28,13 @@ pub struct LightGobo<'a> {
 
 /// Star Engine distance terms for one Omni / SoftOmni / Projector light.
 ///
-/// With `d` = Light Path > Ray Length the Emission strength is
+/// With `d` the distance from the lamp's centre (`light_tree_point.rs`
+/// `centre_distance`, as the engine's `length(surfaceToLightCenterCR)`; not Ray
+/// Length, which runs to the sampled bulb point, WOR-1611) the Emission strength is
 /// `phys(d) * fade(d) * (t d / rb)^2`, `phys(d) = 1 / (1 + t max(d/rb - 1, 0))^2`,
 /// `fade(d) = saturate((1 - d/R) / f)^2`. The last factor cancels the
-/// `rb^2 / t^2` in the lamp power, so Cycles follows the engine for `d > rb`.
+/// `rb^2 / t^2` in the lamp power, so Cycles follows the engine for `d > rb`
+/// when the lamp's soft falloff is off (`set_lamp_hard_falloff`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LightWindow {
     /// `rb`, `sizeParams.bulbRadius` in metres.
@@ -364,7 +367,11 @@ pub fn write_light_node_tree(
     // Each factor of the Emission strength, as (node, output socket).
     let mut factors: Vec<(usize, usize)> = Vec::new();
     match distance {
-        Some(LightDistance::Punctual(w)) => factors.push(punctual_window(&mut g, ptrs, w)),
+        Some(LightDistance::Punctual(w)) => {
+            let point = *point.get_or_insert_with(|| crate::light_tree_point::shaded_point_in_lamp(&mut g, out, ptrs));
+            let d = crate::light_tree_point::centre_distance(&mut g, ptrs, point);
+            factors.push(punctual_window(&mut g, ptrs, w, d));
+        }
         Some(LightDistance::Planar(w)) => factors.push(planar_window(&mut g, ptrs, w)),
         None => {}
     }
@@ -388,10 +395,9 @@ pub fn write_light_node_tree(
     }
 }
 
-/// `phys(d) fade(d) (t d / rb)^2` of a punctual light, `d` = Ray Length.
-fn punctual_window(g: &mut Graph, ptrs: &mut PtrAlloc, w: &LightWindow) -> (usize, usize) {
+/// `phys(d) fade(d) (t d / rb)^2` of a punctual light, `d` = the centre distance `path`.
+fn punctual_window(g: &mut Graph, ptrs: &mut PtrAlloc, w: &LightWindow, path: (usize, usize)) -> (usize, usize) {
     let (rb, t, r, f) = (w.bulb_radius_m, w.attenuation_tweak, w.radius_m, w.fade_fraction);
-    let path = light_path(g, ptrs);
     // g = t d/rb / (1 + t max(d/rb - 1, 0)); h = saturate((1 - d/R) / f); strength = (g h)^2
     let td = g.math(ptrs, "t d / rb", MATH_MULTIPLY, false, -1300.0, [0.0, t / rb, 0.0]);
     let x1 = g.math(ptrs, "d / rb - 1", MATH_MULTIPLY_ADD, false, -1300.0, [0.0, 1.0 / rb, -1.0]);
@@ -401,13 +407,13 @@ fn punctual_window(g: &mut Graph, ptrs: &mut PtrAlloc, w: &LightWindow) -> (usiz
     let fade = g.math(ptrs, "fade window", MATH_MULTIPLY_ADD, true, -1100.0, [0.0, -1.0 / (r * f), 1.0 / f]);
     let prod = g.math(ptrs, "gain fade", MATH_MULTIPLY, false, -500.0, [0.0, 0.0, 0.0]);
     let sq = g.math(ptrs, "squared", MATH_MULTIPLY, false, -300.0, [0.0, 0.0, 0.0]);
-    g.link(ptrs, (path, 0), (td, 0));
-    g.link(ptrs, (path, 0), (x1, 0));
+    g.link(ptrs, path, (td, 0));
+    g.link(ptrs, path, (x1, 0));
     g.link(ptrs, (x1, 0), (x1p, 0));
     g.link(ptrs, (x1p, 0), (den, 0));
     g.link(ptrs, (td, 0), (gain, 0));
     g.link(ptrs, (den, 0), (gain, 1));
-    g.link(ptrs, (path, 0), (fade, 0));
+    g.link(ptrs, path, (fade, 0));
     g.link(ptrs, (gain, 0), (prod, 0));
     g.link(ptrs, (fade, 0), (prod, 1));
     g.link(ptrs, (prod, 0), (sq, 0));

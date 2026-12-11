@@ -1082,12 +1082,12 @@ class OrchestrationMixin:
         from .light_power import (
             build_clip_box,
             build_planar_window,
-            build_window,
             cycles_window,
             lamp_clip_box,
             makes_lamp,
             planar_window,
             power_per_intensity,
+            window_factor,
             wire_light_strength,
         )
 
@@ -1153,7 +1153,7 @@ class OrchestrationMixin:
         factors = []
         window = cycles_window(blender_light_type, raw)
         if window is not None:
-            factors.append(lambda tree: build_window(tree, window))
+            factors.append(window_factor(light_data, window))
         planar_radius = planar_window(blender_light_type, raw)
         if planar_radius is not None:
             factors.append(lambda tree: build_planar_window(tree, planar_radius))

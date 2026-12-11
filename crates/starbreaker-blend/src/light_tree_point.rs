@@ -3,7 +3,11 @@
 //! [`shaded_point_in_lamp`] adds the nodes for the point being lit, in the lamp
 //! object's frame: `Texture Coordinate > Object + (World -> Object)(Geometry >
 //! Incoming) * Ray Length` (checked in Cycles 5.3.1, parented and rotated lamp).
-//! The light clip box (`light_tree_clip.rs`) and [`gobo_uv`] read it.
+//! The light clip box (`light_tree_clip.rs`), [`gobo_uv`] and
+//! [`centre_distance`] read it. [`centre_distance`] is the engine's light
+//! distance, `length(surfaceToLightCenterCR)` (`MergedTiledShading`): Ray Length
+//! runs to the sampled point on the bulb, which for a large bulb is much nearer
+//! than the centre (WOR-1611).
 //!
 //! [`gobo_uv`] is the engine's projector lookup (`MergedTiledShading`:
 //! `SpotTexArray.Sample(projectorMatrix * surfacePos)`): the texture coordinate
@@ -25,6 +29,7 @@ const SH_NODE_COMBINE_XYZ: i16 = 189;
 pub(crate) const VECTOR_MATH_ADD: i16 = 0;
 pub(crate) const VECTOR_MATH_SUBTRACT: i16 = 1;
 pub(crate) const VECTOR_MATH_DOT_PRODUCT: i16 = 7;
+const VECTOR_MATH_LENGTH: i16 = 9;
 const VECTOR_MATH_SCALE: i16 = 10;
 const MATH_ADD: i16 = 0;
 const MATH_MULTIPLY: i16 = 2;
@@ -99,6 +104,14 @@ pub(crate) fn shaded_point_in_lamp(g: &mut Graph, out: &mut Vec<u8>, ptrs: &mut 
     g.link(ptrs, (tex_coord, 3), (point, 0));
     g.link(ptrs, (to_lamp, 0), (point, 1));
     (point, 0)
+}
+
+/// Add `length(point)` to `g`, the distance from the lamp's centre; returns its
+/// (node, socket).
+pub(crate) fn centre_distance(g: &mut Graph, ptrs: &mut PtrAlloc, point: (usize, usize)) -> (usize, usize) {
+    let length = vector_math(g, ptrs, "centre distance", VECTOR_MATH_LENGTH, [0.0; 3]);
+    g.link(ptrs, point, (length, 0));
+    (length, 1)
 }
 
 /// Add the gobo projection of `point` to `g`; returns the (node, socket) of the

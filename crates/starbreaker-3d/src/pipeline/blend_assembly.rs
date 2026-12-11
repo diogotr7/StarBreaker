@@ -42,7 +42,7 @@ use starbreaker_blend::{
     SDNA_IDX_COLLECTION_OBJECT, SDNA_IDX_DNA1, SDNA_IDX_FILE_GLOBAL, SDNA_IDX_LAYER_COLLECTION,
     SDNA_IDX_IDPROPERTY, SDNA_IDX_MATERIAL, SDNA_IDX_MESH, SDNA_IDX_OBJECT, SDNA_IDX_SCENE, SDNA_IDX_TOOL_SETTINGS,
     SDNA_IDX_VIEW_LAYER, SDNA_IDX_LIBRARY, SDNA_IDX_ID,
-    build_lamp, build_lamp_with_node_tree_and_properties, build_lamp_object, set_lamp_area_rectangle,
+    build_lamp, build_lamp_with_node_tree_and_properties, build_lamp_object, set_lamp_area_rectangle, set_lamp_hard_falloff,
     build_lamp_object_with_ray_visibility, build_empty_object, build_empty_object_with_properties,
     build_library_block, build_id_stub, LAMP_SIZE, OBJECT_SIZE,
     SDNA_IDX_LAMP,
@@ -4503,6 +4503,9 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
         );
         if light.lamp_type == 4 {
             set_lamp_area_rectangle(&mut lamp_bytes, light.radius, light.area_size_y);
+        }
+        if matches!(light.window, Some(LightDistance::Punctual(_))) {
+            set_lamp_hard_falloff(&mut lamp_bytes);
         }
         light_data.push((*lamp_ptr, lamp_bytes, node_tree_ptr, gobo_blocks, light.window, light.clip_box));
         light_data_idprops.push(light_data_props);

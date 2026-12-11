@@ -6,7 +6,7 @@ Star Engine lights a surface at distance ``d`` with ``I * rb^2 / d^2``
 its rectangle. Blender's point light of power ``P`` gives ``P / (4 pi^2 d^2)``
 (measured in Blender 5.3.1). So the power per unit intensity below keeps the
 render in engine scene units. The Cycles window (``cycles_window``,
-``build_window``; ``planar_window`` for an area lamp) and the light clip box
+``window_factor``, ``build_window``; ``planar_window`` for an area lamp) and the light clip box
 (``lamp_clip_box``, ``build_clip_box``, WOR-1517 / WOR-1533) put the engine's
 distance and box terms into the light's node tree (``wire_light_strength``).
 ``build_gobo_uv`` looks a projector gobo up from the light's centre, as the
@@ -124,11 +124,14 @@ def build_window(node_tree, window: tuple[float, float, float]):
 
     The same graph as the exporter's ``scene.blend`` lamps (``starbreaker-blend``
     ``light_tree.rs``): ``g = (t d/rb) / (1 + t max(d/rb - 1, 0))``,
-    ``h = saturate((1 - d/R) / f)``, strength ``(g h)^2``, ``d`` = Light Path > Ray Length.
+    ``h = saturate((1 - d/R) / f)``, strength ``(g h)^2``, ``d`` = ``length(shaded_point)``,
+    the distance from the lamp's centre as the engine's ``length(surfaceToLightCenterCR)``.
+    Not Ray Length: it runs to the sampled point on the bulb, much nearer for a large
+    bulb (WOR-1611). Use it through ``window_factor``, which also turns soft falloff off.
     """
     rb, t, radius = window
     f = FORCED_FADE_FRACTION
-    ray_length = node_tree.nodes.new("ShaderNodeLightPath").outputs["Ray Length"]
+    ray_length = _vector_math(node_tree, "LENGTH", shaded_point(node_tree), (0.0, 0.0, 0.0)).outputs["Value"]
 
     def math(operation, a, b=0.0, c=0.0, clamp=False):
         return _math(node_tree, operation, a, b, c, clamp)
@@ -138,6 +141,16 @@ def build_window(node_tree, window: tuple[float, float, float]):
     fade = math("MULTIPLY_ADD", ray_length, -1.0 / (radius * f), 1.0 / f, clamp=True)
     product = math("MULTIPLY", gain, fade)
     return math("MULTIPLY", product, product)
+
+
+def window_factor(light_data, window: tuple[float, float, float]):
+    """The ``build_window`` factor for ``wire_light_strength``; turns the lamp's soft falloff off.
+
+    Blender's soft falloff dims a point / spot light near its radius; the engine has
+    no such term (rule section 2, "Large bulbs", WOR-1611; exporter ``set_lamp_hard_falloff``).
+    """
+    light_data.use_soft_falloff = False
+    return lambda tree: build_window(tree, window)
 
 
 def planar_window(blender_type: str, raw: dict) -> float | None:
