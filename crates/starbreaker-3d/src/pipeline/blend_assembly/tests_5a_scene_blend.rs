@@ -2255,6 +2255,7 @@ fn create_test_input(entity_name: &str, num_children: usize) -> DecomposedInput 
             no_rotation: false,
             offset_position: [0.0, 0.0, 0.0],
             offset_rotation: [0.0, 0.0, 0.0],
+            offset_in_owner_frame: false,
             detach_direction: [0.0, 0.0, 0.0],
             port_flags: String::new(),
             ui_bindings: Vec::new(),

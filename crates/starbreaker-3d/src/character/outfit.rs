@@ -312,6 +312,7 @@ impl Outfit {
                     no_rotation: false,
                     offset_position,
                     offset_rotation,
+                    offset_in_owner_frame: false,
                     detach_direction: [0.0; 3],
                     port_flags: String::new(),
                     ui_bindings: Vec::new(),

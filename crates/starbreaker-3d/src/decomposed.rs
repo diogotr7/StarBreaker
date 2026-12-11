@@ -313,6 +313,44 @@ fn docking_entity_attachment_offset(
     Some(target_world.inverse().transform_point3(desired_world))
 }
 
+/// Local matrix of a `noRotation` child under the node it hangs from.
+///
+/// The child hangs from its port's helper node (or the parent entity node, or
+/// the scene root). A port whose offset is authored in the parent entity's frame
+/// (`offset_in_owner_frame`) is placed at `owner_world * offset` and expressed
+/// relative to that node, so the helper's own transform is not applied twice.
+fn no_rotation_child_local_matrix(
+    builder: &GlbBuilder,
+    scene_nodes: &[json::Index<json::Node>],
+    child: &crate::types::EntityPayload,
+) -> [f32; 16] {
+    let lookup = |name: &str| builder.node_name_to_idx.get(&name.to_lowercase()).copied();
+    let scene_root = scene_nodes.first().map(|node| node.value() as u32);
+    let owner_idx = lookup(&child.parent_entity_name).or(scene_root).unwrap_or(0) as usize;
+    let target_idx = lookup(&child.parent_node_name)
+        .or(lookup(&child.parent_entity_name))
+        .or(scene_root)
+        .unwrap_or(0) as usize;
+    let target_world = builder.compute_node_world_matrix(target_idx);
+    if let Some(docking_offset) = docking_entity_attachment_offset(builder, target_idx, child) {
+        // The docking offset is already local to the target node.
+        return resolve_no_rotation_local_matrix(
+            target_world,
+            [docking_offset.x, docking_offset.y, docking_offset.z],
+            child.offset_rotation,
+        );
+    }
+    if child.offset_in_owner_frame {
+        let offset = offset_to_gltf_matrix(child.offset_position, child.offset_rotation)
+            .unwrap_or(identity_flat_4x4());
+        let local = glam::Mat4::from_cols_array(&target_world).inverse()
+            * glam::Mat4::from_cols_array(&builder.compute_node_world_matrix(owner_idx))
+            * glam::Mat4::from_cols_array(&offset);
+        return local.to_cols_array();
+    }
+    resolve_no_rotation_local_matrix(target_world, child.offset_position, child.offset_rotation)
+}
+
 fn resolve_child_instance_transforms(input: &DecomposedInput) -> Vec<ResolvedChildTransform> {
     let mut builder = GlbBuilder::new();
     let dummy_packed = PackedMeshInfo {
@@ -345,33 +383,9 @@ fn resolve_child_instance_transforms(input: &DecomposedInput) -> Vec<ResolvedChi
     let mut resolved = Vec::with_capacity(input.children.len());
 
     for child in &input.children {
-        let resolved_local_matrix = if child.no_rotation {
-            let target_idx = builder
-                .node_name_to_idx
-                .get(&child.parent_node_name.to_lowercase())
-                .copied()
-                .or_else(|| {
-                    builder
-                        .node_name_to_idx
-                        .get(&child.parent_entity_name.to_lowercase())
-                        .copied()
-                })
-                .or_else(|| scene_nodes.first().map(|node| node.value() as u32))
-                .unwrap_or(0);
-            let mut offset_position = child.offset_position;
-            if let Some(docking_offset) =
-                docking_entity_attachment_offset(&builder, target_idx as usize, child)
-            {
-                offset_position = [docking_offset.x, docking_offset.y, docking_offset.z];
-            }
-            Some(resolve_no_rotation_local_matrix(
-                builder.compute_node_world_matrix(target_idx as usize),
-                offset_position,
-                child.offset_rotation,
-            ))
-        } else {
-            None
-        };
+        let resolved_local_matrix = child
+            .no_rotation
+            .then(|| no_rotation_child_local_matrix(&builder, &scene_nodes, child));
 
         let child_idx = builder.attach_child_entity(
             crate::types::EntityPayload {
@@ -392,6 +406,7 @@ fn resolve_child_instance_transforms(input: &DecomposedInput) -> Vec<ResolvedChi
                 no_rotation: child.no_rotation,
                 offset_position: child.offset_position,
                 offset_rotation: child.offset_rotation,
+                offset_in_owner_frame: child.offset_in_owner_frame,
                 detach_direction: child.detach_direction,
                 port_flags: child.port_flags.clone(),
                 ui_bindings: child.ui_bindings.clone(),
@@ -8800,6 +8815,7 @@ mod tests {
             no_rotation: false,
             offset_position: [0.0; 3],
             offset_rotation: [0.0; 3],
+            offset_in_owner_frame: false,
             detach_direction: [0.0; 3],
             port_flags: String::new(),
             ui_bindings: Vec::new(),
@@ -8954,6 +8970,7 @@ mod tests {
             no_rotation: true,
             offset_position: [0.0; 3],
             offset_rotation: [0.0; 3],
+            offset_in_owner_frame: false,
             detach_direction: [0.0; 3],
             port_flags: "Docking_Request_Accepting".to_string(),
             ui_bindings: Vec::new(),
@@ -8965,6 +8982,87 @@ mod tests {
         assert!((offset.x - 0.01448).abs() < 0.0001);
         assert!((offset.y - 3.24666).abs() < 0.0001);
         assert!((offset.z - 0.74132).abs() < 0.0001);
+    }
+
+    /// A component port with no helper (an entity attachment) authors its offset
+    /// in the ship's frame. Here the offset equals the world transform of the
+    /// `hardpoint_cooler_02` helper under a displaced `body` node, so the item
+    /// must land on the helper, not at helper + offset (WOR-1640, Hyun coolers).
+    #[test]
+    fn owner_frame_offset_is_not_applied_on_top_of_the_port_helper() {
+        let body = glam::Mat4::from_translation(glam::Vec3::new(0.0, -6.48, 7.86));
+        let helper_local = glam::Mat4::from_rotation_translation(
+            glam::Quat::from_euler(
+                glam::EulerRot::XYZ,
+                137.793_f32.to_radians(),
+                (-61.996_f32).to_radians(),
+                38.687_f32.to_radians(),
+            ),
+            glam::Vec3::new(-2.31, -8.949, 4.791),
+        );
+        let helper_world = body * helper_local;
+        let rows = |m: glam::Mat4| {
+            let r = m.transpose().to_cols_array_2d();
+            [r[0], r[1], r[2]]
+        };
+        let identity = rows(glam::Mat4::IDENTITY);
+        let root_nmc = NodeMeshCombo {
+            nodes: vec![
+                test_nmc_node("ship", None, identity),
+                test_nmc_node("body", Some(0), rows(body)),
+                // NMC `bone_to_world` holds the parent-relative transform.
+                test_nmc_node("hardpoint_cooler_02", Some(1), rows(helper_local)),
+            ],
+            material_indices: Vec::new(),
+        };
+        let mut builder = GlbBuilder::new();
+        let dummy_packed = PackedMeshInfo {
+            mesh_idx: 0,
+            newly_added_flat_mesh: false,
+            vertex: crate::gltf::VertexAccessors::default(),
+            submesh_mat_indices: Vec::new(),
+            submesh_idx_accessors: Vec::new(),
+        };
+        let scene_nodes: Vec<json::Index<json::Node>> = builder
+            .build_nmc_hierarchy(&dummy_packed, &root_nmc, &[], false)
+            .into_iter()
+            .map(json::Index::new)
+            .collect();
+        let (_, _, helper_translation) = helper_world.to_scale_rotation_translation();
+        let child = EntityPayload {
+            mesh: empty_test_mesh(),
+            materials: None,
+            textures: None,
+            nmc: None,
+            palette: None,
+            geometry_path: String::new(),
+            material_path: String::new(),
+            bones: Vec::new(),
+            skeleton_source_path: None,
+            entity_name: "cooler".to_string(),
+            entity_category: None,
+            attach_def_type: None,
+            parent_node_name: "hardpoint_cooler_02".to_string(),
+            parent_entity_name: "EntityClassDefinition.Ship".to_string(),
+            no_rotation: true,
+            offset_position: helper_translation.to_array(),
+            offset_rotation: [137.793, -61.996, 38.687],
+            offset_in_owner_frame: true,
+            detach_direction: [0.0; 3],
+            port_flags: String::new(),
+            ui_bindings: Vec::new(),
+        };
+
+        let local = glam::Mat4::from_cols_array(&no_rotation_child_local_matrix(
+            &builder,
+            &scene_nodes,
+            &child,
+        ));
+
+        assert!(
+            local.abs_diff_eq(glam::Mat4::IDENTITY, 1e-3),
+            "item should sit on its helper, got local {local:?}"
+        );
     }
 
     #[test]

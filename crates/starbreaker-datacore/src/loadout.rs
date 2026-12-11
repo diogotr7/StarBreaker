@@ -29,6 +29,10 @@ pub struct LoadoutNode {
     pub offset_position: [f32; 3],
     /// Item port helper offset rotation (Euler angles in degrees, CryEngine convention).
     pub offset_rotation: [f32; 3],
+    /// True when `offset_position` / `offset_rotation` are authored in the frame of
+    /// the parent entity rather than of a helper: an entity attachment
+    /// (`SItemPortDefAttachmentImplementationEntity`) that names no helper.
+    pub offset_in_owner_frame: bool,
     /// Item port detach direction from the parent port definition, in port-local source axes.
     pub detach_direction: [f32; 3],
     /// Raw item port flags from SItemPortDef (e.g. "invisible uneditable").
@@ -292,9 +296,29 @@ struct PortInfo {
     no_rotation: bool,
     offset_position: [f32; 3],
     offset_rotation: [f32; 3],
+    offset_in_owner_frame: bool,
     detach_direction: [f32; 3],
     port_flags: String,
     port_tags: String,
+}
+
+/// Whether a port's helper offset is authored in the parent entity's frame.
+///
+/// An entity attachment (`SItemPortDefAttachmentImplementationEntity`) with an
+/// empty helper name attaches to the parent entity itself, so its
+/// `Helper.Helper.Offset` places the item in that entity's frame. Ship component
+/// ports use this form: the offset repeats the transform of the geometry helper
+/// that shares the port's name, so applying it under that helper counts the
+/// helper twice. A named helper keeps the offset relative to that helper.
+fn offset_in_owner_frame(attach_impl: Option<&Value>) -> bool {
+    let Some(attach_impl @ Value::Object { type_name, .. }) = attach_impl else {
+        return false;
+    };
+    let helper_name = get_object_field(attach_impl, "Helper")
+        .and_then(|hn| get_object_field(hn, "Helper"))
+        .and_then(|h| get_string_field(h, "Name"))
+        .unwrap_or("");
+    *type_name == "SItemPortDefAttachmentImplementationEntity" && helper_name.is_empty()
 }
 
 /// Build a mapping from item port name → port metadata.
@@ -387,6 +411,7 @@ fn build_port_info_map(db: &Database, record: &Record) -> HashMap<String, PortIn
                     no_rotation,
                     offset_position,
                     offset_rotation,
+                    offset_in_owner_frame: offset_in_owner_frame(attach_impl),
                     detach_direction,
                     port_flags: get_string_field(port, "Flags").unwrap_or("").to_string(),
                     port_tags,
@@ -408,6 +433,7 @@ fn apply_port_info(db: &Database, parent_record: &Record, children: &mut [Loadou
             child.no_rotation = info.no_rotation;
             child.offset_position = info.offset_position;
             child.offset_rotation = info.offset_rotation;
+            child.offset_in_owner_frame = info.offset_in_owner_frame;
             child.detach_direction = info.detach_direction;
             child.port_flags = info.port_flags.clone();
             child.port_tags = info.port_tags.clone();
@@ -701,6 +727,7 @@ pub fn resolve_loadout_indexed(idx: &EntityIndex, record: &Record) -> LoadoutTre
             no_rotation: false,
             offset_position: [0.0; 3],
             offset_rotation: [0.0; 3],
+            offset_in_owner_frame: false,
             detach_direction: [0.0; 3],
             port_flags: String::new(),
             port_tags: String::new(),
@@ -782,6 +809,7 @@ fn manual_loadout_nodes(
             no_rotation: false,
             offset_position: [0.0; 3],
             offset_rotation: [0.0; 3],
+            offset_in_owner_frame: false,
             detach_direction: [0.0; 3],
             port_flags: String::new(),
             port_tags: String::new(),
@@ -901,6 +929,24 @@ mod tests {
                 ("Tags", string(tag)),
             ],
         )
+    }
+
+    fn attach_impl(type_name: &'static str, helper_name: &'static str) -> Value<'static> {
+        let helper = object("SItemPortDefHelper", vec![("Name", string(helper_name))]);
+        let helper_node = object("SItemPortDefHelperNode", vec![("Helper", helper)]);
+        object(type_name, vec![("Helper", helper_node)])
+    }
+
+    #[test]
+    fn entity_attachment_without_helper_offsets_in_owner_frame() {
+        let entity = "SItemPortDefAttachmentImplementationEntity";
+        assert!(offset_in_owner_frame(Some(&attach_impl(entity, ""))));
+        assert!(!offset_in_owner_frame(Some(&attach_impl(entity, "$slot_display_01"))));
+        assert!(!offset_in_owner_frame(Some(&attach_impl(
+            "SItemPortDefAttachmentImplementationBone",
+            ""
+        ))));
+        assert!(!offset_in_owner_frame(None));
     }
 
     #[test]
@@ -1080,6 +1126,7 @@ fn collect_entries_recursive(
             no_rotation: false,
             offset_position: [0.0; 3],
             offset_rotation: [0.0; 3],
+            offset_in_owner_frame: false,
             detach_direction: [0.0; 3],
             port_flags: String::new(),
             port_tags: String::new(),
@@ -1166,6 +1213,7 @@ fn collect_entries_recursive(
                     no_rotation: false,
                     offset_position: [0.0; 3],
                     offset_rotation: [0.0; 3],
+                    offset_in_owner_frame: false,
                     detach_direction: [0.0; 3],
                     port_flags: String::new(),
                     port_tags: String::new(),
@@ -1188,6 +1236,7 @@ fn collect_entries_recursive(
                     no_rotation: false,
                     offset_position: [0.0; 3],
                     offset_rotation: [0.0; 3],
+                    offset_in_owner_frame: false,
                     detach_direction: [0.0; 3],
                     port_flags: String::new(),
                     port_tags: String::new(),
@@ -1235,6 +1284,7 @@ fn collect_entries_recursive(
             no_rotation: false,
             offset_position: [0.0; 3],
             offset_rotation: [0.0; 3],
+            offset_in_owner_frame: false,
             detach_direction: [0.0; 3],
             port_flags: String::new(),
             port_tags: String::new(),

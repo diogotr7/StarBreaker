@@ -1119,7 +1119,18 @@ impl GlbBuilder {
         if child.no_rotation && resolved_local_matrix.is_none() {
             // noRotation: attach to scene root with translation-only parent position,
             // then apply the item port offset on top (which may include its own rotation).
-            let world_translation = self.compute_node_world_translation(target_idx as usize);
+            // An offset authored in the parent entity's frame starts from that
+            // entity's node instead of the port helper, which it already includes.
+            let frame_idx = if child.offset_in_owner_frame {
+                self.node_name_to_idx
+                    .get(&child.parent_entity_name.to_lowercase())
+                    .copied()
+                    .or_else(|| scene_nodes.first().map(|n| n.value() as u32))
+                    .unwrap_or(0)
+            } else {
+                target_idx
+            };
+            let world_translation = self.compute_node_world_translation(frame_idx as usize);
             let parent_trans = glam::Mat4::from_translation(glam::Vec3::new(
                 world_translation[0],
                 world_translation[1],

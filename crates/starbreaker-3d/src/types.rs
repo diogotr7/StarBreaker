@@ -715,6 +715,9 @@ pub struct ResolvedNode {
     pub offset_position: [f32; 3],
     /// Item port helper offset rotation (Euler angles in degrees).
     pub offset_rotation: [f32; 3],
+    /// Offsets are authored in the parent entity's frame (entity attachment with
+    /// no helper), not in the frame of the `attachment_name` node.
+    pub offset_in_owner_frame: bool,
     /// Item port detach direction from the parent port definition, in port-local source axes.
     pub detach_direction: [f32; 3],
     /// Raw item port flags from SItemPortDef (e.g. "invisible uneditable").
@@ -752,6 +755,7 @@ impl ResolvedNode {
             no_rotation: self.no_rotation,
             offset_position: self.offset_position,
             offset_rotation: self.offset_rotation,
+            offset_in_owner_frame: self.offset_in_owner_frame,
             detach_direction: self.detach_direction,
             port_flags: self.port_flags.clone(),
             nmc: None, // NMC not needed for reparented nodes
@@ -773,6 +777,7 @@ impl ResolvedNode {
             no_rotation: self.no_rotation,
             offset_position: self.offset_position,
             offset_rotation: self.offset_rotation,
+            offset_in_owner_frame: self.offset_in_owner_frame,
             detach_direction: self.detach_direction,
             port_flags: self.port_flags.clone(),
             nmc: self.nmc.clone(),
@@ -883,6 +888,9 @@ pub struct EntityPayload {
     pub offset_position: [f32; 3],
     /// Item port helper offset rotation (Euler angles in degrees).
     pub offset_rotation: [f32; 3],
+    /// Offsets are authored in the parent entity's frame (entity attachment with
+    /// no helper), not in the frame of the `parent_node_name` node.
+    pub offset_in_owner_frame: bool,
     /// Item port detach direction from the parent port definition, in port-local source axes.
     pub detach_direction: [f32; 3],
     /// Raw item port flags from SItemPortDef (e.g. "invisible uneditable").

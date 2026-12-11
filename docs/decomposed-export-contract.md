@@ -636,6 +636,14 @@ Every child scene instance carries an exporter-resolved local transform
   the exporter has already baked the helper-suppression rule (and
   duplicate-offset suppression) into `local_transform_sc`; importers should
   consume that matrix directly rather than re-implementing the rule.
+  An entity attachment that names no helper
+  (`SItemPortDefAttachmentImplementationEntity`, empty `Helper.Helper.Name`)
+  authors its offset in the parent entity's frame, not the frame of the node
+  that shares the port's name. The exporter expresses that placement relative
+  to the parent node, so the raw `offset_position` can equal the parent
+  helper's own position while `local_transform_sc` is close to identity
+  (WOR-1640: ship coolers, shield generators, power plants and similar
+  component ports).
 
 A world-space `world_transform_sc` was proposed but is **not emitted**.
 Interior containers and placements carry plain `container_transform` /
