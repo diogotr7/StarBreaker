@@ -194,6 +194,10 @@ a smaller graph. A material records its graph (`starbreaker_translated_variant`)
 a material refresh builds it again when the setting selects the other graph.
 The scene setting `starbreaker_season` (0..1, user-set) is the `view` input `season`:
 an Attribute node of type View Layer reads it at render time, so no refresh is needed.
+The scene settings `starbreaker_adapted_luminance` / `starbreaker_mean_log_luminance`
+(defaults 0.18 / log2 0.18) are the `view` inputs `adapted_luminance` / `mean_log_luminance`,
+read the same way: DBA_GLOBAL screens scale by `adapted / 0.18`. Meter Exposure and
+`render_shots.py` set them (`view_exposure.settle_exposure_state`, WOR-1547).
 The engine glow control writes the graph input `Emission Strength` (linear
 glow). The shared glow control writes `Glow + strength` into a hand-port
 group and `400 * (Glow + strength)^2` (linear glow) into a translated one.

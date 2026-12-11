@@ -167,6 +167,22 @@ def season() -> dict[str, Any]:
     return document("season", inputs, ops, {"albedo": {"op": "colour"}})
 
 
+def exposure_state() -> dict[str, Any]:
+    """The engine's DBA multipliers (OpticsExposure, WOR-1547): an emission scaled by
+    ``clamp(adapted_luminance, 0.00025, 2.048) / 0.18`` and by ``saturate(EV / 8)``."""
+    inputs = [{"name": "adapted_luminance", "class": "view", "type": "float"},
+              {"name": "mean_log_luminance", "class": "view", "type": "float"}]
+    ops = [
+        {"id": "low", "op": "max", "args": [{"input": "adapted_luminance"}, 0.00025]},
+        {"id": "clamped", "op": "min", "args": [{"op": "low"}, 2.048]},
+        {"id": "hdr", "op": "mul", "args": [{"op": "clamped"}, 5.5556]},
+        {"id": "ev", "op": "add", "args": [{"input": "mean_log_luminance"}, 12.966]},
+        {"id": "ldr", "op": "mul", "args": [{"op": "ev"}, 0.125]},
+        {"id": "colour", "op": "combine", "args": [{"op": "hdr"}, {"op": "ldr"}, 0.0]},
+    ]
+    return document("exposure_state", inputs, ops, {"albedo": {"op": "colour"}})
+
+
 def view_dither() -> dict[str, Any]:
     """The random number of each pixel (the ``view`` input ``view_dither``), in a region and at the top level."""
     region = {

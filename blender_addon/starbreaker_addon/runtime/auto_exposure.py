@@ -90,6 +90,10 @@ class Metering:
     # Weight fraction in bucket 0 (log2 luminance below -13.88, black included), before any
     # discard: a black backdrop counts at full weight and raises the exposure (WOR-1389).
     bucket0_fraction: float
+    # ``ExposureState.adaptedLuminance`` of the settled frame, ``2^(logLum - evComp)`` =
+    # ``0.18 / unclamped_exposure`` (``HistogramDebug``): the scale of the DBA_GLOBAL
+    # emission (``GetGlobalDBAMultiplier_HDR``, WOR-1547).
+    adapted_luminance: float
 
     def as_dict(self) -> dict:
         return {k: round(v, 6) for k, v in self.__dict__.items()}
@@ -147,4 +151,4 @@ def auto_exposure(linear_rgb: np.ndarray, fov_deg: float, params: ExposureParams
     comp = ev_compensation(ev, params)
     unclamped = MIDDLE_GREY / 2.0 ** (log_lum - comp)
     exposure = min(max(unclamped, params.min_exposure), params.max_exposure)
-    return Metering(log_lum, ev, comp, unclamped, exposure, bucket0)
+    return Metering(log_lum, ev, comp, unclamped, exposure, bucket0, 2.0 ** (log_lum - comp))

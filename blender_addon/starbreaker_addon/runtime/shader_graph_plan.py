@@ -83,7 +83,9 @@ UV_ATTRIBUTES = ("uv", "uv2")
 #: a dither texture of the game), the camera's right direction in the world
 #: (a vector of length 1, in the frame of the mesh attribute ``position``),
 #: the game's ``g_Time.x`` (a float, seconds from the scene's first frame), and
-#: the season at the camera (a float, 0..1: a setting of the scene).
+#: the season at the camera (a float, 0..1: a setting of the scene), and the
+#: exposure state of the frame (floats: the adapted luminance, linear, and the mean
+#: log2 luminance; settings of the scene from the exposure metering, WOR-1547).
 VIEW_DISTANCE = "view_distance"
 VIEW_DEPTH = "view_depth"
 VIEW_TANGENT = "view_tangent"
@@ -92,9 +94,11 @@ VIEW_DITHER = "view_dither"
 CAMERA_RIGHT = "camera_right"
 VIEW_TIME = "time"
 VIEW_SEASON = "season"
+VIEW_ADAPTED_LUMINANCE = "adapted_luminance"
+VIEW_MEAN_LOG_LUMINANCE = "mean_log_luminance"
 VIEW_INPUTS = {
     VIEW_DISTANCE: FLOAT, VIEW_DEPTH: FLOAT, VIEW_TANGENT: VECTOR, SCREEN_POSITION: VECTOR, VIEW_DITHER: FLOAT, CAMERA_RIGHT: VECTOR, VIEW_TIME: FLOAT,
-    VIEW_SEASON: FLOAT,
+    VIEW_SEASON: FLOAT, VIEW_ADAPTED_LUMINANCE: FLOAT, VIEW_MEAN_LOG_LUMINANCE: FLOAT,
 }
 
 #: The ``mesh_attribute`` inputs that ``graph_emit`` makes (``_attribute_<name>``).

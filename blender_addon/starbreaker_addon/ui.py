@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 import time
 
@@ -31,6 +32,9 @@ from .runtime import (
     SCENE_TRANSLATED_PARALLAX_DEFAULT,
     SCENE_TRANSLATED_PARALLAX_PROP,
     SCENE_SEASON_PROP,
+    SCENE_ADAPTED_LUMINANCE_DEFAULT,
+    SCENE_ADAPTED_LUMINANCE_PROP,
+    SCENE_MEAN_LOG_LUMINANCE_PROP,
     PROP_DECAL_OFFSET_EXTERNAL,
     PROP_DECAL_OFFSET_INTERNAL,
     PROP_ENTITY_NAME,
@@ -1026,16 +1030,22 @@ class STARBREAKER_OT_meter_exposure(Operator):
         return context.scene is not None and context.scene.camera is not None
 
     def execute(self, context: bpy.types.Context) -> set[str]:
-        from .runtime.view_exposure import apply_view_exposure, meter_scene
+        from .runtime.view_exposure import apply_view_exposure, settle_exposure_state
 
         try:
-            metering = meter_scene(context.scene)
+            settled = settle_exposure_state(context.scene)
         except RuntimeError as exc:
             self.report({"ERROR"}, str(exc))
             return {"CANCELLED"}
+        metering = settled.metering
         stops = apply_view_exposure(context.scene, metering)
-        self.report({"INFO"}, f"Exposure {stops:+.2f} stops (x{metering.exposure:.3g}), "
-                              f"metered log2 luminance {metering.log_lum_metered:.2f}")
+        message = (f"Exposure {stops:+.2f} stops (x{metering.exposure:.3g}), "
+                   f"metered log2 luminance {metering.log_lum_metered:.2f}")
+        if not settled.settled:
+            self.report({"WARNING"}, f"{message}; the screen exposure state did not settle in "
+                                     f"{settled.passes} passes, run Meter Exposure again")
+        else:
+            self.report({"INFO"}, message)
         return {"FINISHED"}
 
 
@@ -1426,6 +1436,8 @@ class STARBREAKER_PT_tools(Panel):
             tuning.label(text=line, icon="ERROR")
         tuning.prop(context.scene, SCENE_TRANSLATED_PARALLAX_PROP, text="Parallax")
         tuning.prop(context.scene, SCENE_SEASON_PROP, text="Season")
+        tuning.prop(context.scene, SCENE_ADAPTED_LUMINANCE_PROP, text="Adapted Luminance")
+        tuning.prop(context.scene, SCENE_MEAN_LOG_LUMINANCE_PROP, text="Mean Log Luminance")
         tuning.prop(context.scene, SCENE_PROJECTED_DECALS_PROP, text="Projected Decals")
         for line in _projector_report_lines(package_root):
             tuning.label(text=line)
@@ -1826,6 +1838,33 @@ def register() -> None:
     )
     setattr(
         bpy.types.Scene,
+        SCENE_ADAPTED_LUMINANCE_PROP,
+        FloatProperty(
+            name="Adapted Luminance",
+            description=(
+                "For translated materials: the game's adapted scene luminance, 0.18 / exposure. "
+                "Game screens, holograms and glass with DBA_GLOBAL scale their glow by it / 0.18, "
+                "so they look the same at any exposure. Meter Exposure sets it. Changes show with no refresh"
+            ),
+            default=SCENE_ADAPTED_LUMINANCE_DEFAULT,
+            min=0.0,
+            precision=5,
+        ),
+    )
+    setattr(
+        bpy.types.Scene,
+        SCENE_MEAN_LOG_LUMINANCE_PROP,
+        FloatProperty(
+            name="Mean Log Luminance",
+            description=(
+                "For translated materials: the game's metered mean log2 scene luminance. "
+                "UI drop shadows scale by it. Meter Exposure sets it. Changes show with no refresh"
+            ),
+            default=math.log2(SCENE_ADAPTED_LUMINANCE_DEFAULT),
+        ),
+    )
+    setattr(
+        bpy.types.Scene,
         SCENE_WEAR_STRENGTH_PROP,
         FloatProperty(
             name="Instance Wear",
@@ -1955,6 +1994,9 @@ def unregister() -> None:
         delattr(bpy.types.Scene, SCENE_TRANSLATED_PARALLAX_PROP)
     if hasattr(bpy.types.Scene, SCENE_SEASON_PROP):
         delattr(bpy.types.Scene, SCENE_SEASON_PROP)
+    for prop in (SCENE_ADAPTED_LUMINANCE_PROP, SCENE_MEAN_LOG_LUMINANCE_PROP):
+        if hasattr(bpy.types.Scene, prop):
+            delattr(bpy.types.Scene, prop)
     if hasattr(bpy.types.Scene, SCENE_PROJECTED_DECALS_PROP):
         delattr(bpy.types.Scene, SCENE_PROJECTED_DECALS_PROP)
     if hasattr(bpy.types.Scene, SCENE_ENGINE_GLOW_PROP):

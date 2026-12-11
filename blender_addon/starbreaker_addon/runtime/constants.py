@@ -150,6 +150,17 @@ SCENE_TRANSLATED_PARALLAX_DEFAULT = True
 # from the planet; WOR-1269). No game data has it: the user sets it. An
 # Attribute node of type View Layer reads it, so a change shows with no refresh.
 SCENE_SEASON_PROP = "starbreaker_season"
+# For translated materials: the exposure state of the frame (WOR-1547), the ``view``
+# inputs ``adapted_luminance`` (the engine's ``ExposureState[0].adaptedLuminance``,
+# linear) and ``mean_log_luminance`` (``logLumAvg``, log2). With DBA_GLOBAL a screen,
+# hologram or glass multiplies its emission by ``clamp(adapted, ...) / 0.18``, so the
+# auto exposure does not change how it looks. Settled, the adapted luminance is
+# ``0.18 / exposure``: the Meter Exposure operator and the shader compare renders set
+# both from the same metering as the exposure (``runtime/auto_exposure.py``). The
+# defaults are the engine at exposure 1 (``auto_exposure.MIDDLE_GREY``, its log2).
+SCENE_ADAPTED_LUMINANCE_PROP = "starbreaker_adapted_luminance"
+SCENE_MEAN_LOG_LUMINANCE_PROP = "starbreaker_mean_log_luminance"
+SCENE_ADAPTED_LUMINANCE_DEFAULT = 0.18  # OpticsExposure ``middleGray`` (= auto_exposure.MIDDLE_GREY)
 # Authored projected decals (WOR-1065, ``importer/projected_decals.py``): when on, a
 # material refresh composes each projector into the translated materials of its
 # receivers. On by default under the owner's compatibility rule (WOR-1078 Option A:

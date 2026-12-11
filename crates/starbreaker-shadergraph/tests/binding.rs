@@ -1693,6 +1693,68 @@ fn a_view_field_says_why_and_names_a_known_input() {
     assert!(Table::parse(&unknown).unwrap_err().contains("view field"));
 }
 
+/// WOR-1547: with %DBA_GLOBAL the engine multiplies a screen's (a hologram's,
+/// a glass's) emission by `GetGlobalDBAMultiplier_HDR()` (OpticsExposure):
+/// the frame's adapted luminance / 0.18, which follows the auto exposure. A
+/// constant 0.18 is right only at exposure 1; in a dark interior (exposure
+/// ~67) every such screen was ~67x too bright. Each family names the
+/// exposure state as `view` inputs, not as constants.
+#[test]
+fn the_exposure_state_is_a_view_input_of_each_family_that_reads_it() {
+    let all = tables().expect("the shipped tables parse");
+    for family in ["DisplayScreen", "UIPlane", "UIMesh", "HolographicProjection", "GlassPBR", "HologramCIG"] {
+        let t = all.iter().find(|t| t.family == family).expect(family);
+        let adapted = "ExposureState.0[*].adaptedLuminance";
+        assert!(!t.view_constants.contains_key(adapted), "{family}");
+        assert_eq!(t.view_inputs[adapted].input, "adapted_luminance", "{family}");
+        let mean = "ExposureState.0[*].logLumAvg";
+        assert!(!t.view_constants.contains_key(mean), "{family}");
+        if let Some(rule) = t.view_inputs.get(mean) {
+            assert_eq!(rule.input, "mean_log_luminance", "{family}");
+        }
+    }
+}
+
+#[test]
+fn a_view_input_says_why_and_names_a_known_input() {
+    let json = include_str!("../data/DisplayScreen.json");
+    let screen = Table::parse(json).unwrap();
+    let why = &screen.view_inputs["ExposureState.0[*].adaptedLuminance"].why;
+    let blank = json.replace(why.as_str(), " ");
+    assert!(Table::parse(&blank).unwrap_err().contains("view input"));
+    let unknown = json.replace("\"input\": \"adapted_luminance\"", "\"input\": \"weather\"");
+    assert!(Table::parse(&unknown).unwrap_err().contains("view input"));
+}
+
+/// `GetGlobalDBAMultiplier_HDR()` is `clamp(adaptedLum, 2^-11.97, 2.048) /
+/// 0.18`: the variant reads the `view` input `adapted_luminance` in place of
+/// `ExposureState[0].adaptedLuminance`, so the clamp and the divide stay in
+/// the graph (WOR-1547).
+#[test]
+fn the_dba_multiplier_reads_the_adapted_luminance() {
+    let screen = Table::parse(include_str!("../data/DisplayScreen.json")).unwrap();
+    let m = MaterialValues::default();
+    let mut g = Graph::new();
+    let lum = g.leaf(Kind::F, "ExposureState.0[*].adaptedLuminance");
+    let (lo, hi) = (g.float(0.00025), g.float(2.048));
+    let low = g.op(ScalarOp::Max, &[lum, lo]);
+    let clamped = g.op(ScalarOp::Min, &[low, hi]);
+    let scale = g.float(5.5556);
+    let out = g.op(ScalarOp::Mul, &[clamped, scale]);
+    let v = specialize(&g, &[out], &TableBinding::new(&screen, &m)).unwrap();
+    let leaves: Vec<String> = v
+        .graph
+        .live(&v.roots)
+        .into_iter()
+        .filter_map(|n| match &v.graph.node(n).op {
+            Op::Leaf(name) => Some(name.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(leaves, [starbreaker_shadergraph::bind::ADAPTED_LUMINANCE]);
+    assert!(v.live.is_empty() && v.structural.is_empty());
+}
+
 /// `GetSeasonAtCamera()` is `UnpackHalf2(asuint(g_PlanetData.y)).y`, and
 /// CIGMathLib's `UnpackHalf2` is `float2(f16tof32(p >> 16), f16tof32(p))`:
 /// the season is the low half, `f16tof32` of the whole word, as the compiled

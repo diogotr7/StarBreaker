@@ -13,19 +13,24 @@ result to Color Management:
   ``HuePreservingShoulder`` is linear below 0.5 and has no built-in Blender view; above 0.5
   Standard clips where the game rolls off.
 
-Materials, emission strengths and lights are never touched: they stay the exported values.
+Metering also sets the frame's exposure state on the scene (``settle_exposure_state``, WOR-1547):
+the ``view`` inputs ``adapted_luminance`` and ``mean_log_luminance`` of the translated
+graphs, through which a DBA_GLOBAL screen cancels the exposure as in the game. Materials,
+emission strengths and lights are never touched: they stay the exported values.
 """
 
 from __future__ import annotations
 
 import math
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
 
 import bpy
 import numpy as np
 
 from .auto_exposure import Metering, auto_exposure
+from .constants import SCENE_ADAPTED_LUMINANCE_PROP, SCENE_MEAN_LOG_LUMINANCE_PROP
 
 
 def camera_fov_deg(scene: bpy.types.Scene) -> float:
@@ -76,3 +81,51 @@ def apply_view_exposure(scene: bpy.types.Scene, metering: Metering) -> float:
     view.look = "None"
     view.exposure = math.log2(metering.exposure)
     return view.exposure
+
+
+def set_exposure_state(scene: bpy.types.Scene, adapted_luminance: float, mean_log_luminance: float) -> None:
+    """Write the frame's ``ExposureState`` to the scene settings the translated graphs read."""
+    scene[SCENE_ADAPTED_LUMINANCE_PROP] = adapted_luminance
+    scene[SCENE_MEAN_LOG_LUMINANCE_PROP] = mean_log_luminance
+
+
+# The settle loop: a DBA_GLOBAL screen's light depends on the adapted luminance, and the
+# metering sees that light. The game reaches the fixed point over frames (its time
+# adaptation); here the scene is metered again until the adapted luminance moves less
+# than SETTLE_STOPS, at most SETTLE_PASSES renders, each at SETTLE_PERCENT of the
+# resolution (1/16 of the pixels). When screens fill most of the frame the loop gain
+# nears 1 and it may not settle in time: ``SettledExposure.settled`` says so.
+# Host constants, not game data.
+SETTLE_STOPS = 0.05
+SETTLE_PASSES = 4
+SETTLE_PERCENT = 25
+
+
+@dataclass(frozen=True)
+class SettledExposure:
+    """The last metering of the settle loop, the renders it took, and whether it settled."""
+
+    metering: Metering
+    passes: int
+    settled: bool
+
+    def as_dict(self) -> dict:
+        return {"adapted_luminance": round(self.metering.adapted_luminance, 6), "passes": self.passes,
+                "settled": self.settled, "prepass": self.metering.as_dict()}
+
+
+def settle_exposure_state(scene: bpy.types.Scene) -> SettledExposure:
+    """Meter the scene camera, set the exposure state from it, and repeat until it settles."""
+    percent = scene.render.resolution_percentage
+    scene.render.resolution_percentage = SETTLE_PERCENT
+    previous = None
+    try:
+        for passes in range(1, SETTLE_PASSES + 1):
+            metering = meter_scene(scene)
+            set_exposure_state(scene, metering.adapted_luminance, metering.log_lum_metered)
+            if previous is not None and abs(math.log2(metering.adapted_luminance / previous)) < SETTLE_STOPS:
+                return SettledExposure(metering, passes, True)
+            previous = metering.adapted_luminance
+    finally:
+        scene.render.resolution_percentage = percent
+    return SettledExposure(metering, SETTLE_PASSES, False)

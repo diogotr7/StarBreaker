@@ -13,6 +13,14 @@ memory of each shot. ``--exposure auto`` (the default) meters each shot the way 
 does (the add-on's ``runtime/auto_exposure.py``, WOR-1389) and records the metering in the report; a number is a
 fixed linear exposure for every shot.
 
+Before each render the scene gets the frame's exposure state (WOR-1547), the ``view``
+inputs ``adapted_luminance`` / ``mean_log_luminance`` that scale DBA_GLOBAL screens as
+the game does. ``auto``: settled on reduced-resolution pre-pass renders
+(``view_exposure.settle_exposure_state``; ``exposure_state`` in the report, with ``settled``).
+The PNG's exposure is metered again on the full render (``metering``); the report also
+records the pre-pass exposure, so a mismatch between the two shows.
+A fixed exposure ``e``: adapted luminance ``0.18 / e``.
+
 Memory: ``nvidia-smi`` samples the GPU's used memory every 100 ms during the render
 (``gpu_peak_mib``) and once before it (``gpu_idle_mib``). The first shot's idle value
 is the memory of other programs; the scene's own use is the peak minus that. The
@@ -36,7 +44,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from camera_spec import ShotCamera, load_camera  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from starbreaker_addon.runtime.auto_exposure import auto_exposure  # noqa: E402
+from starbreaker_addon.runtime.auto_exposure import MIDDLE_GREY, auto_exposure  # noqa: E402
+from starbreaker_addon.runtime.view_exposure import set_exposure_state, settle_exposure_state  # noqa: E402
 from game_tonemap import display_map  # noqa: E402
 
 CAMERA_PREFIX = "SC shot "
@@ -163,6 +172,16 @@ def write_game_png(exr: Path, png: Path, exposure: str, toe: float, fov_deg: flo
     return used
 
 
+def exposure_state(scene: bpy.types.Scene, exposure: str) -> dict:
+    """Set the frame's exposure state before the render; return it for the report."""
+    if exposure != "auto":
+        adapted = MIDDLE_GREY / float(exposure)
+        set_exposure_state(scene, adapted, math.log2(adapted))
+        return {"adapted_luminance": adapted}
+    settled = settle_exposure_state(scene)
+    return {**settled.as_dict(), "prepass_exposure": settled.metering.exposure}
+
+
 def render_shot(scene: bpy.types.Scene, shot: ShotCamera, out: Path, opts: dict) -> dict:
     cam = make_camera(scene, shot)
     name, width, height = shot.name, shot.width, shot.height
@@ -172,6 +191,7 @@ def render_shot(scene: bpy.types.Scene, shot: ShotCamera, out: Path, opts: dict)
     scene.render.resolution_x, scene.render.resolution_y = width, height
     scene.render.resolution_percentage = 100
     scene.render.pixel_aspect_x = scene.render.pixel_aspect_y = 1.0
+    state = exposure_state(scene, opts["exposure"])
     gpu = GpuMemory(out / f"{name}.gpu_mib.log")
     idle = gpu.idle()
     start = time.perf_counter()
@@ -184,6 +204,7 @@ def render_shot(scene: bpy.types.Scene, shot: ShotCamera, out: Path, opts: dict)
     used = write_game_png(out / f"{name}.exr", out / f"{name}.png", opts["exposure"], float(opts["toe"]),
                           shot.fov_deg)
     return {"shot": name, "resolution": [width, height], "render_s": round(seconds, 2), **used,
+            "exposure_state": state,
             "gpu_idle_mib": idle, "gpu_peak_mib": gpu.peak(),
             "png": f"{name}.png", "exr": f"{name}.exr"}
 

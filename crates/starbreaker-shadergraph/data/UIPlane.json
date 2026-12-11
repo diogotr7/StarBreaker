@@ -112,6 +112,16 @@
       }
     }
   },
+  "view_inputs": {
+    "ExposureState.0[*].adaptedLuminance": {
+      "input": "adapted_luminance",
+      "why": "the adapted luminance of the frame (ExposureState[0].adaptedLuminance, shader include OpticsExposure), linear. The engine's auto exposure sets it for each frame; settled, it is 0.18 / exposure (HistogramDebug: log2(adaptedLuminance) + evCompensation is the metered log luminance; RTT_CalculateLDRExposure: exposure = 0.18 / 2^(logLum - evCompensation)). The shader multiplies the UI colour by GetGlobalDBAMultiplier_HDR, clamp(adaptedLuminance, 0.00025, 2.048) / 0.18, so that the auto exposure does not change how the screen looks. No material or game data has it, so the add-on gives it (the view input adapted_luminance, from the same metering that sets the exposure)."
+    },
+    "ExposureState.0[*].logLumAvg": {
+      "input": "mean_log_luminance",
+      "why": "the mean log2 luminance of the frame (ExposureState[0].logLumAvg, shader include OpticsExposure), the metered value of the engine's auto exposure. GetGlobalDBAMultiplier_LDR multiplies the drop shadow (glassLib, UIPlane) by saturate(LogLumToEV(logLumAvg) / 8). No material or game data has it, so the add-on gives it (the view input mean_log_luminance)."
+    }
+  },
   "view_constants": {
     "PER_INSTANCE.RenderToTextureSizeParams[0].x": {
       "value": 0.0,
@@ -152,14 +162,6 @@
     "PER_INSTANCE.RandomValue.z": {
       "value": 0.5,
       "assumed": "assumed: 0.5, the mean of a random value from 0 to 1 for each object. The shader uses it only in the glitch effect of a damaged screen (when the pixel input TEXCOORD5.y is more than 0): the place of the shifted blocks and the strength of the colour shift."
-    },
-    "ExposureState.0[*].adaptedLuminance": {
-      "value": 0.18,
-      "assumed": "assumed: 0.18, the middle grey of the game's exposure. The shader multiplies the UI colour by the adapted scene luminance divided by 0.18 (clamp(luminance, 0.00025, 2.048) * 5.5556), so that the game's automatic exposure does not change the screen. Blender has no automatic exposure, so the multiplier is 1. The same rule as HologramCIG."
-    },
-    "ExposureState.0[*].logLumAvg": {
-      "value": -2.4739312,
-      "assumed": "assumed: log2(0.18), the mean scene luminance at the middle grey, the same scene as the adapted luminance 0.18. The shader scales the drop shadow by saturate((logLumAvg + 12.966) / 8), so the shadow is at full strength, as in a scene that is not dark."
     },
     "builtin.15.x": {
       "value": 0.0,

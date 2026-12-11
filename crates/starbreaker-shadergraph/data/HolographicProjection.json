@@ -137,6 +137,12 @@
     "SceneTexture": "the picture of the scene behind the projection ($RefractionTex, register SRV_RefractionTex in HolographicProjection: the refraction of HolographicProjectionPS reads it and blends the projection over it), which the engine renders for each frame; Data.p4k has no file for it",
     "SceneDepthTexture": "the linear depth of the scene behind the projection ($DeferredGBufferLinearDepth, register SRV_LinearDepthMap in HolographicProjection: the refraction compares it with the depth of the pixel), which the engine renders for each frame; Data.p4k has no file for it"
   },
+  "view_inputs": {
+    "ExposureState.0[*].adaptedLuminance": {
+      "input": "adapted_luminance",
+      "why": "the adapted luminance of the frame (ExposureState[0].adaptedLuminance, shader include OpticsExposure), linear. The engine's auto exposure sets it for each frame; settled, it is 0.18 / exposure (HistogramDebug: log2(adaptedLuminance) + evCompensation is the metered log luminance; RTT_CalculateLDRExposure: exposure = 0.18 / 2^(logLum - evCompensation)). With %DBA_GLOBAL the shader multiplies the emissive colour by GetGlobalDBAMultiplier_HDR, clamp(adaptedLuminance, 0.00025, 2.048) / 0.18, so that the auto exposure does not change the projection. No material or game data has it, so the add-on gives it (the view input adapted_luminance, from the same metering that sets the exposure)."
+    }
+  },
   "view_constants": {
     "PER_INSTANCE.RenderToTextureSizeParams[0].x": {
       "value": 0.0,
@@ -153,10 +159,6 @@
     "PER_INSTANCE.RenderToTextureSizeParams[0].w": {
       "value": 1.0,
       "assumed": "assumed: see RenderToTextureSizeParams[0].x."
-    },
-    "ExposureState.0[*].adaptedLuminance": {
-      "value": 0.18,
-      "assumed": "assumed: 0.18, the middle grey of the game's exposure. With %DBA_GLOBAL the shader multiplies the emissive colour by the adapted scene luminance divided by 0.18 (GetGlobalDBAMultiplier_HDR in the shader include OpticsExposure), so that the game's automatic exposure does not change the projection. Blender has no automatic exposure, so the multiplier is 1. The same rule as HologramCIG and UIPlane."
     }
   },
   "instance_floats": {

@@ -15,7 +15,9 @@
 //!   input [`SCREEN_POSITION`], and the camera's right direction (a uniform
 //!   with a table rule) the vector `view` input [`CAMERA_RIGHT`]. A
 //!   half-float field of a view word with a table rule is its float `view`
-//!   input ([`FIELD_VIEW_INPUTS`], the season at the camera [`SEASON`]).
+//!   input ([`NAMED_VIEW_INPUTS`], the season at the camera [`SEASON`]); so
+//!   is a view value with a table rule `view_inputs`, the exposure state of
+//!   the frame ([`ADAPTED_LUMINANCE`], [`MEAN_LOG_LUMINANCE`]).
 //!   The value of a dither texture is the float `view` input
 //!   [`crate::reads::VIEW_DITHER`]. A leaf [`mesh_leaf`] is a component of a
 //!   mesh attribute that no pixel input carries.
@@ -117,8 +119,17 @@ pub const CAMERA_RIGHT: &str = "camera_right";
 /// engine's `GetSeasonAtCamera()`, the low 16 bits of `g_PlanetData.y`, which
 /// it sets for each frame from the state of the planet (WOR-1269).
 pub const SEASON: &str = "season";
-/// The `view` inputs that a table's `view_fields` rule can name.
-pub const FIELD_VIEW_INPUTS: &[&str] = &[SEASON];
+/// The `view` input of the adapted luminance of the frame (a float, linear):
+/// the engine's `ExposureState[0].adaptedLuminance`, which its auto exposure
+/// sets for each frame; settled, `0.18 / exposure` (WOR-1547).
+pub const ADAPTED_LUMINANCE: &str = "adapted_luminance";
+/// The `view` input of the mean log2 luminance of the frame (a float): the
+/// engine's `ExposureState[0].logLumAvg`, the metered value of its auto
+/// exposure (WOR-1547).
+pub const MEAN_LOG_LUMINANCE: &str = "mean_log_luminance";
+/// The float `view` inputs that a table's `view_fields` or `view_inputs`
+/// rule can name.
+pub const NAMED_VIEW_INPUTS: &[&str] = &[SEASON, ADAPTED_LUMINANCE, MEAN_LOG_LUMINANCE];
 
 pub use crate::time::TIME;
 
@@ -201,7 +212,7 @@ impl Binder<'_> {
                 return self.value(blank(CAMERA_RIGHT, InputClass::View), Some(*axis));
             }
             None if name == TIME => return self.value(blank(TIME, InputClass::View), None),
-            None if FIELD_VIEW_INPUTS.contains(&name) => return self.value(blank(name, InputClass::View), None),
+            None if NAMED_VIEW_INPUTS.contains(&name) => return self.value(blank(name, InputClass::View), None),
             None if name == front_facing => Some((MeshAttribute::FrontFacing, 0)),
             None if name == crate::reads::VIEW_DITHER => return self.value(blank(name, InputClass::View), None),
             None => parse_mesh_leaf(name),

@@ -268,6 +268,25 @@ fn the_season_at_the_camera_is_the_view_input_season() {
     case.assert_tidy(&b);
 }
 
+/// The variant reads the frame's exposure state as the leaves
+/// `adapted_luminance` and `mean_log_luminance` (`Table::view_inputs`,
+/// WOR-1547): float `view` inputs.
+#[test]
+fn the_exposure_state_is_the_view_inputs_adapted_and_mean_log_luminance() {
+    for name in ["adapted_luminance", "mean_log_luminance"] {
+        let mut g = Graph::new();
+        let lum = g.leaf(Kind::F, name);
+        let a = g.leaf(Kind::F, "p.a");
+        let root = g.op(ScalarOp::Mul, &[lum, a]);
+        let case = Case::new(&g, &[root]);
+        let b = case.bindings().unwrap();
+        let input = input(&b, name);
+        assert_eq!((input.class, input.value_type, input.attribute), (InputClass::View, Some(ValueType::Float), None));
+        assert_eq!(b.leaves[name], leaf(name, None));
+        case.assert_tidy(&b);
+    }
+}
+
 #[test]
 fn a_texture_is_an_input_with_its_class_its_encoding_and_its_layer() {
     let mut g = Graph::new();

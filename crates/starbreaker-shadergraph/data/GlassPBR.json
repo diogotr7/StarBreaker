@@ -482,6 +482,16 @@
       "assumed": "assumed: no fog. The engine renders the fog volume of the scene for each frame (SRV_VolumetricFog), so the game data has no file for it. The shader reads it only with the runtime flag %_RT_FOG, and some materials have a compiled GlassPBR_PS with that flag only. VolFog_Apply (shader include VolumetricFog) makes the inscatter vf.xyz and the outscatter vf.w, so (0, 0, 0, 1) gives 0 and 1: the values of the shader with no fog (GlassPBR_PS: fogFrontInscatter = 0, fogFrontOutscatter = 1). The hand-made glass has no fog either."
     }
   },
+  "view_inputs": {
+    "ExposureState.0[*].adaptedLuminance": {
+      "input": "adapted_luminance",
+      "why": "the adapted luminance of the frame (ExposureState[0].adaptedLuminance, shader include OpticsExposure), linear. The engine's auto exposure sets it for each frame; settled, it is 0.18 / exposure (HistogramDebug: log2(adaptedLuminance) + evCompensation is the metered log luminance; RTT_CalculateLDRExposure: exposure = 0.18 / 2^(logLum - evCompensation)). With the flag DBA_GLOBAL the shader (glassLib) multiplies the emissive colour by GetGlobalDBAMultiplier_HDR, clamp(adaptedLuminance, 0.00025, 2.048) / 0.18, so that the auto exposure does not change the surface. No material or game data has it, so the add-on gives it (the view input adapted_luminance, from the same metering that sets the exposure)."
+    },
+    "ExposureState.0[*].logLumAvg": {
+      "input": "mean_log_luminance",
+      "why": "the mean log2 luminance of the frame (ExposureState[0].logLumAvg, shader include OpticsExposure), the metered value of the engine's auto exposure. GetGlobalDBAMultiplier_LDR multiplies the drop shadow (glassLib, UIPlane) by saturate(LogLumToEV(logLumAvg) / 8). No material or game data has it, so the add-on gives it (the view input mean_log_luminance)."
+    }
+  },
   "view_constants": {
     "size(SurfaceParticleRTT_Water).x": {
       "value": 1024.0,
@@ -602,14 +612,6 @@
     "PER_INSTANCE.RenderToTextureSizeParams[1].w": {
       "value": 0.0,
       "assumed": "assumed: 0, no flag bits. Bit 512 divides the UI colour by its alpha (a premultiplied render target); the exported UI image has straight alpha (crates/starbreaker-ui/src/pipeline/mod.rs: straight RGBA8), so it must not be divided. Bit 256 selects the fixed exposure, only with an exposure fit, see RenderToTextureSizeParams[1].y."
-    },
-    "ExposureState.0[*].adaptedLuminance": {
-      "value": 0.18,
-      "assumed": "assumed: 0.18, the middle grey of the game's exposure. With the flag DBA_GLOBAL the shader multiplies the colour by GetGlobalDBAMultiplier_HDR (OpticsExposure): the adapted scene luminance divided by 0.18 (clamp(luminance, 0.00025, 2.048) * 5.5556), so that the game's automatic exposure does not change the surface. Blender has no automatic exposure, so the multiplier is 1. The same rule as DisplayScreen, UIPlane and HologramCIG."
-    },
-    "ExposureState.0[*].logLumAvg": {
-      "value": -2.4739312,
-      "assumed": "assumed: log2(0.18), the mean scene luminance at the middle grey, the same scene as the adapted luminance 0.18. With the flag DBA_GLOBAL the shader reads it in GetGlobalDBAMultiplier_LDR (OpticsExposure): saturate(LogLumToEV(logLumAvg) / 8). The same rule as DisplayScreen."
     }
   },
   "material_textures": {

@@ -36,6 +36,8 @@ from starbreaker_addon.runtime.constants import (  # noqa: E402
     MATERIAL_SOURCE_TRANSLATED,
     PROP_TRANSLATION_REPORT,
     SCENE_MATERIAL_SOURCE_PROP,
+    SCENE_ADAPTED_LUMINANCE_PROP,
+    SCENE_MEAN_LOG_LUMINANCE_PROP,
     SCENE_SEASON_PROP,
     SCENE_TRANSLATED_PARALLAX_PROP,
     SCENE_WEAR_STRENGTH_PROP,
@@ -119,6 +121,10 @@ def view_input(name: str, context: fake_nodes.FakeContext) -> object:
         return (context.frame - context.frame_start) * context.fps_base / context.fps
     if name == "season":  # the scene setting, as the user set it
         return context.scene[SCENE_SEASON_PROP]
+    if name == "adapted_luminance":  # the scene setting, from the exposure metering
+        return context.scene[SCENE_ADAPTED_LUMINANCE_PROP]
+    if name == "mean_log_luminance":
+        return context.scene[SCENE_MEAN_LOG_LUMINANCE_PROP]
     if name == "view_tangent":  # camera - point, in the frame of the mesh attributes
         attributes = game_attributes(context)
         to_camera = tuple(context.view_distance * c for c in context.incoming)
@@ -337,6 +343,17 @@ class SameValuesTests(TranslatedCase):
         nodes = [n for n in self.group_nodes(samples.season()) if n.bl_idname == "ShaderNodeAttribute"]
         self.assertEqual([(n.attribute_type, n.attribute_name) for n in nodes], [("VIEW_LAYER", SCENE_SEASON_PROP)])
 
+    def test_the_exposure_state_is_the_scene_settings_read_by_view_layer_attributes(self) -> None:
+        # WOR-1547: the DBA multipliers follow the metered exposure, set on the scene.
+        for adapted, mean in ((0.18, -2.47), (0.0027, -8.5), (3.0, 1.0)):
+            with self.subTest(adapted=adapted):
+                fake_nodes.install(self)
+                scene = {SCENE_ADAPTED_LUMINANCE_PROP: adapted, SCENE_MEAN_LOG_LUMINANCE_PROP: mean}
+                self.assert_same_as_graph(samples.exposure_state(), {}, fake_nodes.FakeContext(scene=scene))
+        nodes = [n for n in self.group_nodes(samples.exposure_state()) if n.bl_idname == "ShaderNodeAttribute"]
+        self.assertEqual(sorted((n.attribute_type, n.attribute_name) for n in nodes),
+                         sorted([("VIEW_LAYER", SCENE_ADAPTED_LUMINANCE_PROP), ("VIEW_LAYER", SCENE_MEAN_LOG_LUMINANCE_PROP)]))
+
     def test_the_random_number_of_a_pixel_is_the_white_noise_of_the_position(self) -> None:
         self.assert_same_as_graph(samples.view_dither(), {"Cut": 0.9}, fake_nodes.FakeContext(dither=0.35))
 
@@ -448,7 +465,7 @@ class BindingTests(unittest.TestCase):
                 self.assertIn(text, self.refusal(document, binding, parts))
 
     def test_the_view_inputs_with_a_source_have_their_type(self) -> None:
-        for name, value_type in (("view_distance", "float"), ("view_depth", "float"), ("view_tangent", "vector"), ("view_dither", "float"), ("camera_right", "vector"), ("time", "float"), ("season", "float")):
+        for name, value_type in (("view_distance", "float"), ("view_depth", "float"), ("view_tangent", "vector"), ("view_dither", "float"), ("camera_right", "vector"), ("time", "float"), ("season", "float"), ("adapted_luminance", "float"), ("mean_log_luminance", "float")):
             with self.subTest(name=name):
                 view = {"name": name, "class": "view", "type": value_type}
                 planning.check_binding(shader_graph.parse_graph(samples.document(name, [view], [], {})),

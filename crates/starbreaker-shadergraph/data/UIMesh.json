@@ -177,6 +177,12 @@
       }
     }
   },
+  "view_inputs": {
+    "ExposureState.0[*].adaptedLuminance": {
+      "input": "adapted_luminance",
+      "why": "the adapted luminance of the frame (ExposureState[0].adaptedLuminance, shader include OpticsExposure), linear. The engine's auto exposure sets it for each frame; settled, it is 0.18 / exposure (HistogramDebug: log2(adaptedLuminance) + evCompensation is the metered log luminance; RTT_CalculateLDRExposure: exposure = 0.18 / 2^(logLum - evCompensation)). With the flag DBA_GLOBAL the shader multiplies the colour by GetGlobalDBAMultiplier_HDR, clamp(adaptedLuminance, 0.00025, 2.048) / 0.18, so that the auto exposure does not change the surface. No material or game data has it, so the add-on gives it (the view input adapted_luminance, from the same metering that sets the exposure)."
+    }
+  },
   "view_constants": {
     "builtin.15.x": {
       "value": 0.0,
@@ -249,10 +255,6 @@
     "ScatteringQueryResults.0[*].inscatterPtoV.z": {
       "value": 0.0,
       "assumed": "assumed: 0, no fog between the camera and the star map: the light that the air adds on the way to the camera. See outscatterPtoV."
-    },
-    "ExposureState.0[*].adaptedLuminance": {
-      "value": 0.18,
-      "assumed": "assumed: 0.18, the middle grey of the game's exposure. With the flag DBA_GLOBAL the shader multiplies the colour by GetGlobalDBAMultiplier_HDR (OpticsExposure): the adapted scene luminance divided by 0.18 (clamp(luminance, 0.00025, 2.048) * 5.5556), so that the game's automatic exposure does not change the surface. Blender has no automatic exposure, so the multiplier is 1. The same rule as DisplayScreen, UIPlane and HologramCIG."
     }
   },
   "instance_floats": {

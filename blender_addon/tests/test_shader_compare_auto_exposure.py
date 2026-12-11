@@ -104,6 +104,16 @@ class AutoExposureTests(unittest.TestCase):
         self.assertEqual(self.ae.auto_exposure(rgb[1:], fov_deg=60.0).bucket0_fraction, 0.0)
         self.assertAlmostEqual(dropped.log_lum_metered, centre, places=6)
 
+    def test_adapted_luminance_is_middle_grey_over_the_unclamped_exposure(self) -> None:
+        # HistogramDebug: log2(adaptedLuminance) + evCompensation is the metered log luminance;
+        # RTT_CalculateLDRExposure: exposure = 0.18 / 2^(logLum - evComp). So the settled
+        # adapted luminance is 0.18 / exposure, also with a compensation (WOR-1547).
+        rgb = np.full((4, 4, 3), 0.01)
+        for params in (None, self.ae.ExposureParams(intercepts=(1.5,) * 4, slopes=(0.0,) * 4, max_exposure=2.0)):
+            result = self.ae.auto_exposure(rgb, fov_deg=60.0, params=params)
+            self.assertAlmostEqual(result.adapted_luminance, 0.18 / result.unclamped_exposure)
+            self.assertAlmostEqual(result.adapted_luminance, 2.0 ** (result.log_lum_metered - result.ev_compensation))
+
     def test_exposure_is_clamped(self) -> None:
         rgb = np.full((4, 4, 3), 1e-6)
         result = self.ae.auto_exposure(rgb, fov_deg=60.0, params=self.ae.ExposureParams(max_exposure=100.0))

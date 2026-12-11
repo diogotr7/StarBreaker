@@ -150,6 +150,13 @@ pub trait Binding {
         None
     }
 
+    /// The float `view` input that the float view value `leaf` is (the
+    /// exposure state of the frame, WOR-1547). The variant reads that input
+    /// in place of the leaf.
+    fn view_input(&self, _leaf: &str) -> Option<String> {
+        None
+    }
+
     /// The 32 bits of the material's value for `leaf` (a float by its bits, a
     /// whole integer word, a boolean as 0 or 1). `None`: the material has no
     /// value for it.
@@ -597,6 +604,9 @@ impl Rules for Structural<'_> {
                     sum = out.op(ScalarOp::Add, &[sum, term]);
                 }
                 return Ok(Some(sum));
+            }
+            if let Some(input) = self.binding.view_input(name) {
+                return Ok(Some(out.leaf(Kind::F, &input)));
             }
             if let Some([a, b]) = self.binding.product(name) {
                 let (a, b) = (out.leaf(Kind::F, &a), out.leaf(Kind::F, &b));

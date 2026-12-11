@@ -431,9 +431,20 @@ pub struct UniformSource {
 pub struct ViewField {
     pub shift: u32,
     pub width: u32,
-    /// The name of the float `view` input ([`crate::bind::FIELD_VIEW_INPUTS`]).
+    /// The name of the float `view` input ([`crate::bind::NAMED_VIEW_INPUTS`]).
     pub input: String,
     /// What the field is in the engine, and why the add-on gives it.
+    pub why: String,
+}
+
+/// A float view value that the engine sets for each frame from the state of
+/// the scene, and the `view` input that it is (the exposure state, WOR-1547).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ViewInput {
+    /// The name of the float `view` input ([`crate::bind::NAMED_VIEW_INPUTS`]).
+    pub input: String,
+    /// What the value is in the engine, and why the add-on gives it.
     pub why: String,
 }
 
@@ -675,6 +686,11 @@ pub struct Table {
     /// A field of the word with no rule here has no input.
     #[serde(default)]
     pub view_fields: BTreeMap<String, Vec<ViewField>>,
+    /// Leaf name of a float view value to the `view` input that it is (the
+    /// exposure state of the frame, `ExposureState[0].adaptedLuminance`, is
+    /// the input `adapted_luminance`). The variant reads the input in its place.
+    #[serde(default)]
+    pub view_inputs: BTreeMap<String, ViewInput>,
     /// Names of the samplers that do not repeat the image.
     #[serde(default)]
     pub clamp_samplers: Vec<String>,
@@ -853,7 +869,7 @@ impl Table {
             let other_rule = table.runtime_values.contains_key(leaf) || table.uniform_sources.contains_key(leaf);
             let bad = |f: &ViewField| {
                 f.why.trim().is_empty()
-                    || !crate::bind::FIELD_VIEW_INPUTS.contains(&f.input.as_str())
+                    || !crate::bind::NAMED_VIEW_INPUTS.contains(&f.input.as_str())
                     || f.width == 0
                     || f.shift + f.width > 32
             };
@@ -861,6 +877,15 @@ impl Table {
                 return Err(format!(
                     "{leaf}: a view field is a field of a view word with no other rule, a known view input and a reason"
                 ));
+            }
+        }
+        for (leaf, rule) in &table.view_inputs {
+            let other_rule = table.runtime_values.contains_key(leaf)
+                || table.uniform_sources.contains_key(leaf)
+                || table.view_constants.contains_key(leaf)
+                || table.view_fields.contains_key(leaf);
+            if rule.why.trim().is_empty() || other_rule || !crate::bind::NAMED_VIEW_INPUTS.contains(&rule.input.as_str()) {
+                return Err(format!("{leaf}: a view input is a view value with no other rule, a known view input and a reason"));
             }
         }
         for (leaf, rule) in &table.uniform_sources {
@@ -1595,6 +1620,10 @@ impl Binding for TableBinding<'_> {
         fields.iter().find(|f| (f.shift, f.width) == (shift, width)).map(|f| f.input.clone())
     }
 
+    fn view_input(&self, leaf: &str) -> Option<String> {
+        self.table.view_inputs.get(leaf).map(|rule| rule.input.clone())
+    }
+
     fn external(&self, leaf: &str) -> bool {
         match self.material.mesh.get(leaf) {
             Some(
@@ -1609,6 +1638,7 @@ impl Binding for TableBinding<'_> {
             None => {
                 leaf == crate::time::TIME
                     || self.table.view_fields.values().flatten().any(|f| f.input == leaf)
+                    || self.table.view_inputs.values().any(|rule| rule.input == leaf)
                     || leaf.starts_with(self.table.stage_input_prefix.as_str())
                     || leaf.starts_with("builtin.")
                     || crate::bind::parse_mesh_leaf(leaf).is_some()

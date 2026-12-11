@@ -15,6 +15,8 @@ flip, times the depth), the random number of a pixel (``view_dither``), the
 camera's right direction (``camera_right``: camera X to world), the game
 time (``time``: a Value node driven by the scene frame), the season
 (``season``: the scene setting, read by an Attribute node of type View Layer),
+the exposure state (``adapted_luminance``, ``mean_log_luminance``: scene settings
+read the same way),
 the mesh steps (``position_step_*`` in world axes, ``uv_step_*`` and
 ``uv2_step_*`` as stored, and each ``*_step_y`` negated where the pair does not
 turn as the screen does), the V flip of a texture coordinate, and the decode of
@@ -28,9 +30,19 @@ from typing import Any, Callable
 import bpy
 
 from ..shader_graph import FLOAT, VECTOR, GraphInput, Op, Ref, Region, ShaderGraph
-from ..constants import SCENE_SEASON_PROP
-from ..shader_graph_plan import CAMERA_RIGHT, SCREEN_POSITION, UV_ATTRIBUTES, VIEW_DEPTH, VIEW_DISTANCE, VIEW_DITHER, VIEW_SEASON, VIEW_TANGENT, VIEW_TIME, GraphPlan, Stage
+from ..constants import SCENE_ADAPTED_LUMINANCE_PROP, SCENE_MEAN_LOG_LUMINANCE_PROP, SCENE_SEASON_PROP
+from ..shader_graph_plan import (
+    CAMERA_RIGHT, SCREEN_POSITION, UV_ATTRIBUTES, VIEW_ADAPTED_LUMINANCE, VIEW_DEPTH, VIEW_DISTANCE, VIEW_DITHER,
+    VIEW_MEAN_LOG_LUMINANCE, VIEW_SEASON, VIEW_TANGENT, VIEW_TIME, GraphPlan, Stage,
+)
 from .graph_layout import arrange
+
+#: The float ``view`` inputs that are scene settings, to the property that holds each.
+SCENE_VIEW_INPUTS = {
+    VIEW_SEASON: SCENE_SEASON_PROP,
+    VIEW_ADAPTED_LUMINANCE: SCENE_ADAPTED_LUMINANCE_PROP,
+    VIEW_MEAN_LOG_LUMINANCE: SCENE_MEAN_LOG_LUMINANCE_PROP,
+}
 
 #: A change to the nodes that this module makes for the same graph gets a new
 #: number. A group of another number is built again.
@@ -349,10 +361,11 @@ class _Body:
                 _drive_time(self.once("time", "ShaderNodeValue").outputs[0])
                 self.shared["time"].label = "Time"
             return self.shared["time"].outputs[0]
-        if source.input_class == "view" and source.name == VIEW_SEASON:
+        if source.input_class == "view" and source.name in SCENE_VIEW_INPUTS:
             # View Layer: the property of the view layer, then of the scene, of that name.
             # It is read at render time, so a change to the setting needs no new build.
-            return self.once("season", "ShaderNodeAttribute", attribute_type="VIEW_LAYER", attribute_name=SCENE_SEASON_PROP).outputs["Fac"]
+            prop = SCENE_VIEW_INPUTS[source.name]
+            return self.once(source.name, "ShaderNodeAttribute", attribute_type="VIEW_LAYER", attribute_name=prop).outputs["Fac"]
         if source.attribute is None:
             raise KeyError(f"input {source.name!r} has no source in a node group")
         return self.mesh_attribute(source.attribute)
