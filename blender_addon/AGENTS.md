@@ -109,6 +109,9 @@ prefer a one-liner or a compact code block over prose.
   translated material without it renders near black (WOR-1348). Copy it from the source mesh.
 - A ray cast at a hangar wall often hits a decal (`starbreaker_template_key` `decal_stencil`,
   a thin overlay), not the wall: cast again past it (WOR-1355). The template is set by the refresh.
+- A hangar export is in bind pose: the ship lift is 104 m down its shaft under closed doors. Snap
+  each `<owner>__door_open` clip to `snap_last` for the game's delivered state; that also opens the
+  roof doors (WOR-1489, `build_hangar_rig.set_open_pose`).
 - Pillow cannot open Blender 5.3's PNG (its `cICP` chunk); read the EXR or open the PNG in Blender.
 
 - `bpy.app.timers` never fire in `blender -b`: a probe of a timer-driven operator calls the

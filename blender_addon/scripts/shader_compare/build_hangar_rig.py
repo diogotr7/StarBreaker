@@ -17,6 +17,13 @@ four walls, and the texture scale of each surface (UV area per world area of the
 face the ray hit). The rig is moved so the floor point under the probe is the
 origin: the ship stands there.
 
+The floor is cast with the hangar's animated entities at the last frame of their
+``door_open`` clip (WOR-1489): the ship lift up and its shaft doors open, as in every
+game shot of a delivered ship. So the floor plane takes the lift top's material (its
+palette, textures and relief); the lift itself is not in the rig (an approximation).
+The walls and the ceiling are cast in the export's pose: ``door_open`` also opens the
+roof doors, which are shut in the game shots.
+
 A wall is not flat: it steps out and hangs over (WOR-1355: the New Babbage wall leans
 over a dark band near the floor). Each wall is ``BANDS`` horizontal bands, floor to
 ceiling, each at the depth of a ray cast along +-X or +-Y at the band's middle height,
@@ -45,6 +52,7 @@ BANDS = 16  # horizontal wall bands, floor to ceiling (about 7 m each in New Bab
 STEP_MIN_M = 0.01  # two bands closer than this are one flat face (float noise of the ray hits)
 OVERLAY_TEMPLATE = "decal_stencil"  # the add-on's template of a thin overlay (templates.py): not a wall
 WALLS = (("+X", "x", 1), ("-X", "x", -1), ("+Y", "y", 1), ("-Y", "y", -1))
+OPEN_CLIP = "__door_open"  # a clip id is ``<owner key>__<clip>`` (decomposed-export-contract.md)
 
 
 def parse_args() -> dict:
@@ -116,7 +124,8 @@ def uv_per_metre(hit: Hit) -> float:
     return math.sqrt(uv_area / world_area)
 
 
-def find_surfaces(probe: Vector) -> dict:
+def find_box(probe: Vector) -> dict:
+    """The four walls (one ray each at probe height) and the ceiling above the probe."""
     scene, depsgraph = bpy.context.scene, bpy.context.evaluated_depsgraph_get()
     walls = {}
     for name, direction in (("+X", (1, 0, 0)), ("-X", (-1, 0, 0)), ("+Y", (0, 1, 0)), ("-Y", (0, -1, 0))):
@@ -127,6 +136,13 @@ def find_surfaces(probe: Vector) -> dict:
     ceiling = cast(scene, depsgraph, probe, Vector((0, 0, 1)))
     if ceiling is None:
         raise SystemExit(f"no ceiling above the probe {tuple(probe)}: move the probe inside the hangar")
+    return {"walls": walls, "ceiling": ceiling}
+
+
+def find_floor(probe: Vector, walls: dict) -> dict:
+    """The most common floor material under a grid of downward rays between the walls,
+    one hit on it and the median height of its hits."""
+    scene, depsgraph = bpy.context.scene, bpy.context.evaluated_depsgraph_get()
     x0, x1 = walls["-X"].location.x, walls["+X"].location.x
     y0, y1 = walls["-Y"].location.y, walls["+Y"].location.y
     floor_hits = []
@@ -142,8 +158,23 @@ def find_surfaces(probe: Vector) -> dict:
     floor_material = by_material.most_common(1)[0][0]
     floor = [h for h in floor_hits if _material_name(h) == floor_material]
     floor_z = sorted(h.location.z for h in floor)[len(floor) // 2]
-    return {"walls": walls, "ceiling": ceiling, "floor": floor[0], "floor_z": floor_z,
-            "floor_votes": dict(by_material.most_common(5))}
+    return {"floor": floor[0], "floor_z": floor_z, "floor_votes": dict(by_material.most_common(5))}
+
+
+def is_open_clip(name: str) -> bool:
+    """A ``door_open`` clip of any owner."""
+    return name.endswith(OPEN_CLIP) and len(name) > len(OPEN_CLIP)
+
+
+def set_open_pose(package_ops, root, mode: str) -> list[str]:
+    """Each ``door_open`` clip of the package at ``mode`` (``snap_last``, or ``none``:
+    back to the export's pose). Returns the clips."""
+    clips = [c["name"] for c in package_ops._animation_clips(package_ops._load_package_from_root(root))
+             if is_open_clip(str(c.get("name", "")))]
+    for name in clips:
+        package_ops.apply_animation_mode_to_package_root(bpy.context, root, name, mode)
+    bpy.context.view_layer.update()
+    return clips
 
 
 def band_heights(top: float, count: int) -> list[tuple[float, float]]:
@@ -297,7 +328,10 @@ def build_rig(opts: dict) -> dict:
     package_ops, root = register_addon()
     to_hangar = root.matrix_world.copy()
     probe = to_hangar @ opts["probe"]
-    found = find_surfaces(probe)
+    box = find_box(probe)
+    open_clips = set_open_pose(package_ops, root, "snap_last")
+    found = {**box, **find_floor(probe, box["walls"])}
+    set_open_pose(package_ops, root, "none")
     floor_z = found["floor_z"]
     top = found["ceiling"].location.z - floor_z
     # The origin of the rig: the floor point under the probe.
@@ -329,7 +363,7 @@ def build_rig(opts: dict) -> dict:
     rig = bpy.data.collections.new(RIG_COLLECTION)
     bpy.context.scene.collection.children.link(rig)
     report = {"probe_hangar_space": list(opts["probe"]), "floor_z": floor_z, "ceiling_height_m": top,
-              "floor_votes": found["floor_votes"], "wall_bands": BANDS, "surfaces": {}}
+              "floor_votes": found["floor_votes"], "wall_bands": BANDS, "open_clips": open_clips, "surfaces": {}}
     for name, (hit, corners) in shapes.items():
         scale = uv_per_metre(hit)
         colours = face_colours(hit)

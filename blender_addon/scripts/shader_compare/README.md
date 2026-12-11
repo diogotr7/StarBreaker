@@ -26,6 +26,14 @@ snap Blender, set `TMPDIR` to a folder under your home.
    each, so it keeps its setbacks and overhangs (with step faces between bands). A ray
    that hits a decal is cast again past it (WOR-1355).
 
+   The floor is cast with each animated entity at the last frame of its `door_open`
+   clip (a clip id `<owner>__door_open`; WOR-1489): the ship lift up and its shaft doors
+   open, the state of every game shot of a delivered ship. So the floor plane takes the
+   lift top's material (in New Babbage `landing_surface_b`, with its palette, textures
+   and relief); the lift mesh is not in the rig. The walls and the ceiling are cast in
+   the export's pose, because `door_open` also opens the roof doors, which are shut in
+   the game shots. The report lists the posed clips (`open_clips`).
+
 2. **Ship scene** (once per ship and paint):
 
    ```bash

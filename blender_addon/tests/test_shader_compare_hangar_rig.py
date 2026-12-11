@@ -78,5 +78,20 @@ class WallQuadTests(unittest.TestCase):
         self.assertEqual([q[0] for q in quads], ["band", "band"])
 
 
+class OpenClipTests(unittest.TestCase):
+    """WOR-1489: the floor is cast with each animated entity at the end of its
+    ``door_open`` clip (the lift up, as in every game shot). A clip's id is
+    ``<owner key>__<clip>`` (docs/decomposed-export-contract.md)."""
+
+    def test_door_open_clip_of_any_owner(self):
+        self.assertTrue(rig.is_open_clip("ht_hangar_ship_elev_xl_a__door_open"))
+        self.assertTrue(rig.is_open_clip("item_0123456789abcdef__door_open"))
+
+    def test_other_clips_are_not_posed(self):
+        for name in ("ht_hangar_ship_elev_xl_a__door_close", "elevator_door_double_a__door_opened",
+                     "kiosk_personal_inventory_1_a__open", "door_open"):
+            self.assertFalse(rig.is_open_clip(name), name)
+
+
 if __name__ == "__main__":
     unittest.main()
