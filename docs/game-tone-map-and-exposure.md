@@ -316,9 +316,31 @@ The three solved cameras and Clipper 7 are within 0.16 EV. The free fit
 (`0.585 EV - 5.56`) agrees with the curve over EV 4 to 8. So `--exposure auto` now uses the
 exe's curve and discard (`auto_exposure.ExposureParams()` defaults), and
 `exposure_fit.py` prints it as a third rule, `engine`, with no fitted parameter.
-The Clipper 6 and Hyun 6 interiors are still 1 and 0.5 EV off. The done line (both medians
-within 1.5x of the game) is not checked: the WOR-1452 renders and cameras
-(`ships/wor1452/`) were deleted on 11 Dec 2026, before this could be rerun.
+The Clipper 6 and Hyun 6 interiors are still 1 and 0.5 EV off. The WOR-1452 renders and cameras
+(`ships/wor1452/`) were deleted on 11 Dec 2026, before the done line could be checked.
+
+**Done line on the rebuilt rig (WOR-1534).** The WOR-1505 / WOR-1543 rig (`ships/wor1505/`, 14
+shots, `render_shots.py --exposure auto` at 960x540, 128 samples) was checked with
+`exposure_fit.py --exr`. The metering in its reports is the same as the current
+`auto_exposure` gives from the EXRs. Render over game median (left, right, whole frame):
+
+| Rule | Clipper 6 | Hyun 6 |
+|---|---|---|
+| engine (no fit) | 1.09, 0.98, 1.17 | 0.76, 3.28, 1.61 |
+| line (`0.502 EV - 5.20`) | 0.70, 0.63, 0.75 | 1.00, 4.29, 2.11 |
+| constant (8.37) | 0.16, 0.15, 0.18 | 0.74, 3.20, 1.57 |
+| engine, `logLumReflected` (10 stops) | 1.09, 0.98, 1.17 | 0.63, 2.72, 1.33 |
+
+Clipper 6 meets the done line with the `engine` rule. Hyun 6 does not, but the
+shot does not show the game's view. Its camera was placed by hand (no solve), and the
+right third shows hull and a lit hangar wall where the game frame shows the dark back of
+the hangar (`ships/wor1505/sheets2/hyun_6.png`). Any exposure rule, the incident meter
+included, multiplies the whole frame by one number. So no rule can bring both thirds
+within 1.5x: they are 4.3x apart, and the most the done line allows is 2.25x. So the
+incident meter was not built for this. The next step is a solved Hyun 6 camera.
+`logLumReflected` differs from `logLumScene` only on Hyun 6 (+0.34 EV) and the Clipper
+canopy (+0.03 EV), the two shots with a bright opening. These shots cannot tell which value
+the meter uses.
 
 **Not applied, and why:**
 
