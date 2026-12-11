@@ -17,7 +17,8 @@
 //!   its slot word ("FBL-8a Arms Righteous" -> "FBL-8a Righteous"), when two
 //!   pieces or more share it (the C0 spike's rule, WOR-1436 section 3).
 //! - [`Catalogue::contains`]: a class name is in the catalogue (any case);
-//!   `character build` wears only those.
+//!   `character build` wears only those. [`Catalogue::slot_test`]: a port takes armour.
+//! - [`display_name`] / [`localized`]: English text of an item or a key.
 //! - [`ensure_catalogue`]: the catalogue file of an export root, made when
 //!   it is missing or of another game build.
 
@@ -106,6 +107,13 @@ impl Catalogue {
         }
     }
 
+    /// The test whether a port is an armour slot: it accepts the type of a
+    /// piece (those are section 4's rows, not carry ports).
+    pub fn slot_test(&self) -> impl Fn(&super::carry::PortInfo) -> bool + use<> {
+        let types: BTreeSet<String> = self.pieces.iter().map(|p| p.item_type.to_ascii_lowercase()).collect();
+        move |port| port.types.iter().any(|t| types.contains(&t.name.to_ascii_lowercase()))
+    }
+
     /// Whether `class` is a piece of the catalogue (any case).
     pub fn contains(&self, class: &str) -> bool {
         self.pieces.iter().any(|p| p.class.eq_ignore_ascii_case(class))
@@ -117,17 +125,7 @@ impl Catalogue {
 fn entry(db: &Database, record: &Record, localization: &HashMap<String, String>) -> Option<CatalogueEntry> {
     let attach = |field: &str| first_text(db, record, &format!("Components[SAttachableComponentParams].AttachDef.{field}"));
     let item_type = attach("Type").filter(|t| t.starts_with(ARMOUR_TYPE_PREFIX))?;
-    let key = locale_key(db, record, "Components[SAttachableComponentParams].AttachDef.Localization.Name")?;
-    let key = key.trim_start_matches('@').to_lowercase();
-    // The engine's reserved keys (`LOC_EMPTY`, `LOC_UNINITIALIZED`,
-    // `LOC_PLACEHOLDER`: "<= PLACEHOLDER =>") are no display name.
-    if key.starts_with(RESERVED_LOC_PREFIX) {
-        return None;
-    }
-    let display_name = localization.get(key.as_str())?.trim().to_owned();
-    if display_name.is_empty() {
-        return None;
-    }
+    let display_name = display_name(db, record, localization)?;
     let genders = [Gender::Male, Gender::Female];
     let skinned: Vec<String> = genders
         .iter()
@@ -161,6 +159,25 @@ fn entry(db: &Database, record: &Record, localization: &HashMap<String, String>)
         rigid,
         set: None,
     })
+}
+
+/// The English display name of an item record (`AttachDef.Localization.Name`
+/// in `localization`), or `None`: no name, or one of the engine's reserved
+/// keys (`LOC_EMPTY`, `LOC_UNINITIALIZED`, `LOC_PLACEHOLDER`: "<= PLACEHOLDER =>").
+pub(crate) fn display_name(db: &Database, record: &Record, localization: &HashMap<String, String>) -> Option<String> {
+    let key = locale_key(db, record, "Components[SAttachableComponentParams].AttachDef.Localization.Name")?;
+    localized(&key, localization)
+}
+
+/// The text of the localization key `key` (`@item_Name`, any case), or
+/// `None`: not in `localization`, empty, or a reserved key.
+pub(crate) fn localized(key: &str, localization: &HashMap<String, String>) -> Option<String> {
+    let key = key.trim_start_matches('@').to_lowercase();
+    if key.starts_with(RESERVED_LOC_PREFIX) {
+        return None;
+    }
+    let text = localization.get(key.as_str())?.trim();
+    (!text.is_empty()).then(|| text.to_owned())
 }
 
 /// The localization key of a `Locale` field (`@item_Name...`).

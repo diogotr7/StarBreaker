@@ -19,33 +19,7 @@ pub(super) fn subset(need: &[String], have: &[String]) -> bool {
 /// Preserve source field names/types while following DataCore pointers/references.
 pub(super) fn query(db: &Database, record: &Record, path: &str) -> Result<Value> {
     use starbreaker_datacore::query::value::Value as D;
-    fn owned(v: &D) -> Value {
-        match v {
-            D::Null => Value::Null,
-            D::Bool(v) => json!(v),
-            D::String(s) | D::Enum(s) | D::Locale(s) => json!(s),
-            D::Int8(v) => json!(v),
-            D::Int16(v) => json!(v),
-            D::Int32(v) => json!(v),
-            D::Int64(v) => json!(v),
-            D::UInt8(v) => json!(v),
-            D::UInt16(v) => json!(v),
-            D::UInt32(v) => json!(v),
-            D::UInt64(v) => json!(v),
-            D::Float(v) => json!(v),
-            D::Double(v) => json!(v),
-            D::Guid(v) => json!(v.to_string()),
-            D::Array(a) => Value::Array(a.iter().map(owned).collect()),
-            D::Object { type_name, fields, .. } => {
-                let mut m = serde_json::Map::new();
-                m.insert("_Type_".into(), json!(type_name));
-                for (k, v) in fields {
-                    m.insert((*k).into(), owned(v));
-                }
-                Value::Object(m)
-            }
-        }
-    }
+    use super::super::rigid::value_json as owned;
     let path = db
         .compile_path::<D>(record.struct_id(), path)
         .map_err(|e| error(e.to_string()))?;
@@ -59,10 +33,13 @@ pub(super) fn query(db: &Database, record: &Record, path: &str) -> Result<Value>
     })
 }
 
+/// The first sub-helper with tags that `tags` all holds, else the node's
+/// own; an untagged sub-helper selects nothing (the data has blank ones).
 fn helper<'a>(node: &'a Value, tags: &[String]) -> &'a Value {
     if let Some(children) = node["SubHelpers"].as_array() {
         for child in children {
-            if subset(&words(text(&child["Tags"])), tags) {
+            let need = words(text(&child["Tags"]));
+            if !need.is_empty() && subset(&need, tags) {
                 return helper(child, tags);
             }
         }

@@ -10,11 +10,13 @@
 //! `.cdf` skeleton) that must land on that place. So the item root, in the
 //! bone's space, is `offset × inverse(item helper)`.
 //!
-//! - [`Mount`] / [`mount`] / [`port_mount`]: a port's bone, offset and item helper, with the
-//!   helper node chosen for the wearer's tags (`SubHelpers` tagged `Female`).
+//! - [`Mount`] / [`mount`] / [`port_mount`]: a port's bone, offset, item helper and
+//!   pendulum values, with the helper node chosen by the wearer's and the
+//!   item's tags (`SubHelpers` tagged `Female`, `shouldered`; an untagged
+//!   sub-helper is never chosen).
 //! - [`item_root`]: the bone-to-item-root transform.
-//! - [`helper_transform`]: the item helper in the item's own space, from the
-//!   item's geometry file (`.cdf` → its `.chr` bones; `.cga`/`.cgf` → NMC nodes).
+//! - [`helper_transform`] / [`helpers`]: an item helper (or all of them) in the item's
+//!   own space, from the item's geometry file (`.cdf` → its `.chr` bones; `.cga`/`.cgf` → NMC nodes).
 //! - [`rigid_geometry`]: a rigid item's geometry for a gender: its gender
 //!   node's, else its root's (most backpacks have only a root).
 
@@ -36,6 +38,10 @@ pub struct Mount {
     pub offset: Mat4,
     /// Node or bone of the item; empty: the item root.
     pub item_helper: String,
+    /// The helper's `SimulationParams` (the pendulum of a slung item: mass,
+    /// damping, cone angle, ...), as the game data has them; `null` when none.
+    /// Recorded only: the item stays fixed to its bone (plan 3.3 point 9).
+    pub pendulum: serde_json::Value,
 }
 
 /// The [`Mount`] of `port` (an `SItemPortDef` value) for a wearer with
@@ -56,6 +62,7 @@ pub fn mount(port: &Value, tags: &[String]) -> Option<Mount> {
         bone: text(field(helper, "Name")?)?,
         offset: offset_matrix(vec("Position"), vec("Rotation")),
         item_helper: field(helper, "ItemOffsetHelperName").and_then(text).unwrap_or_default(),
+        pendulum: field(helper, "SimulationParams").map(value_json).unwrap_or_default(),
     })
 }
 
@@ -96,22 +103,31 @@ pub fn item_root(offset: Mat4, helper: Option<Mat4>) -> Mat4 {
 
 /// The helper `name` of the item whose geometry is `geometry` (DataCore
 /// path), in the item's space: a bone of the `.chr` a `.cdf` names, or a
-/// node of a `.cga`/`.cgf`. Errors when the file cannot be read or has no
-/// such helper (the port asks for one the item does not have).
+/// node of a `.cga`/`.cgf` ([`helpers`]). Errors when the file cannot be read
+/// or has no such helper (the port asks for one the item does not have).
 pub fn helper_transform(p4k: &MappedP4k, geometry: &str, name: &str) -> Result<Mat4, CharacterError> {
+    helpers(p4k, geometry)?
+        .into_iter()
+        .find(|(n, _)| n.eq_ignore_ascii_case(name))
+        .map(|(_, m)| m)
+        .ok_or_else(|| CharacterError::Loadout(format!("{geometry}: no helper {name}")))
+}
+
+/// Every helper of the item whose geometry is `geometry` (DataCore path),
+/// with its transform in the item's space: the bones of the `.chr` a `.cdf`
+/// names, or the nodes of a `.cga`/`.cgf`. A rigid piece's port bones are
+/// these (a backpack's back-port nodes).
+pub fn helpers(p4k: &MappedP4k, geometry: &str) -> Result<Vec<(String, Mat4)>, CharacterError> {
     let read = |path: &str| super::p4k_read(p4k, &format!(r"Data\{}", path.trim_start_matches(['/', '\\']).replace('/', r"\")));
-    let missing = || CharacterError::Loadout(format!("{geometry}: no helper {name}"));
     if geometry.to_ascii_lowercase().ends_with(".cdf") {
         let model = super::cdf::model_path(&read(geometry)?)?;
         let bones = crate::skeleton::parse_skeleton(&read(&model)?)
             .ok_or_else(|| CharacterError::Loadout(format!("{model}: no bone table")))?;
-        let bone = bones.iter().find(|b| b.name.eq_ignore_ascii_case(name)).ok_or_else(missing)?;
-        return Ok(crate::pipeline::nmc_bridge::bone_world_transform(bone));
+        return Ok(bones.iter().map(|b| (b.name.clone(), crate::pipeline::nmc_bridge::bone_world_transform(b))).collect());
     }
     let (nodes, _) = crate::nmc::parse_nmc_full(&read(geometry)?)
         .ok_or_else(|| CharacterError::Loadout(format!("{geometry}: no node table")))?;
-    let node = nodes.iter().find(|n| n.name.eq_ignore_ascii_case(name)).ok_or_else(missing)?;
-    Ok(mat4_from_rows(&node.bone_to_world))
+    Ok(nodes.iter().map(|n| (n.name.clone(), mat4_from_rows(&n.bone_to_world))).collect())
 }
 
 /// A rigid item's geometry for `gender`: the geometry of its node tagged
@@ -132,18 +148,51 @@ pub fn rigid_geometry(db: &Database, record: &Record, gender: &str) -> Option<St
 
 const BONE_ATTACHMENT: &str = "SItemPortDefAttachmentImplementationBone";
 
-/// The helper of an `SItemPortDefHelperNode`: the first sub-node whose tags
-/// the wearer all has (recursively), else the node's own.
+/// The helper of an `SItemPortDefHelperNode`: the first sub-node with tags
+/// that `tags` (the wearer's and the item's) all holds (recursively), else
+/// the node's own. A sub-node with no tags selects nothing: the data has
+/// blank ones (no tags, no bone) before the tagged ones.
 fn helper_for<'v, 'a>(node: &'v Value<'a>, tags: &[String]) -> Option<&'v Value<'a>> {
     if let Some(Value::Array(subs)) = field(node, "SubHelpers") {
         for sub in subs {
             let need = field(sub, "Tags").and_then(text).unwrap_or_default();
-            if need.split_whitespace().all(|n| tags.iter().any(|t| t.eq_ignore_ascii_case(n))) {
+            let mut need = need.split_whitespace().peekable();
+            if need.peek().is_some() && need.all(|n| tags.iter().any(|t| t.eq_ignore_ascii_case(n))) {
                 return helper_for(sub, tags);
             }
         }
     }
     field(node, "Helper")
+}
+
+/// A DataCore value as JSON: objects carry their struct name as `_Type_`.
+pub(crate) fn value_json(v: &Value) -> serde_json::Value {
+    use serde_json::json;
+    match v {
+        Value::Null => serde_json::Value::Null,
+        Value::Bool(v) => json!(v),
+        Value::String(s) | Value::Enum(s) | Value::Locale(s) => json!(s),
+        Value::Int8(v) => json!(v),
+        Value::Int16(v) => json!(v),
+        Value::Int32(v) => json!(v),
+        Value::Int64(v) => json!(v),
+        Value::UInt8(v) => json!(v),
+        Value::UInt16(v) => json!(v),
+        Value::UInt32(v) => json!(v),
+        Value::UInt64(v) => json!(v),
+        Value::Float(v) => json!(v),
+        Value::Double(v) => json!(v),
+        Value::Guid(v) => json!(v.to_string()),
+        Value::Array(a) => serde_json::Value::Array(a.iter().map(value_json).collect()),
+        Value::Object { type_name, fields, .. } => {
+            let mut m = serde_json::Map::new();
+            m.insert("_Type_".into(), json!(type_name));
+            for (k, v) in fields {
+                m.insert((*k).into(), value_json(v));
+            }
+            serde_json::Value::Object(m)
+        }
+    }
 }
 
 /// A 3×4 row-major matrix as a [`Mat4`].

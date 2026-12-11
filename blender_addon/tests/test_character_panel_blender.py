@@ -30,7 +30,7 @@ FAKE = textwrap.dedent(
     package = args["package"] + "_LOD0_TEX" + args["texture-mip"]
     build = {"version": 1, "gender": args["gender"].title(),
              "source": {"kind": "default", "file": "Data\\\\Libs\\\\x.chf", "sha256": "0"}}
-    print(json.dumps({"schema": "starbreaker.character_build", "version": 3, "ok": True,
+    print(json.dumps({"schema": "starbreaker.character_build", "version": 4, "ok": True,
                       "export_root": root, "package": args["package"],
                       "scene": "Packages/" + package + "/scene.json", "created": True,
                       "build": build, "files": {"written": [], "kept": []}, "errors": []}))

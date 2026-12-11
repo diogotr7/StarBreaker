@@ -1890,10 +1890,11 @@ byte comparisons. This provenance file is not a signature for untrusted input.
 
 ## Character build
 
-`starbreaker character build <export root> --package <name> [--chf <file> | --gender male|female] [--wear <class>...] [--outfit] [--texture-mip N] [--p4k <path>] [--json]`
-makes a character package, dressed in armour pieces, in an export root that
-other programs share (`character/build.rs`, `character/catalogue.rs`,
-`cli/src/character.rs`). Items on ports (`--attach`) come in a later step.
+`starbreaker character build <export root> --package <name> [--chf <file> | --gender male|female] [--wear <class>...] [--outfit] [--attach <port>=<class>...] [--texture-mip N] [--p4k <path>] [--json]`
+makes a character package, dressed in armour pieces and carrying items on
+its carry ports, in an export root that other programs share
+(`character/build.rs`, `character/catalogue.rs`, `character/carry.rs`,
+`character/carry_build.rs`, `character/item_catalogue.rs`, `cli/src/character.rs`).
 
 **Export.** Always a Blender package at LOD0 with shader graphs
 (`character::build::build_options`); there are no options to turn these
@@ -1932,7 +1933,7 @@ same object in `Data/Characters/<id>/character_build.json`:
 | `archive_build_id` | The game build of `Data.p4k` (`build_manifest.id`, or a hash of the archive directory) |
 
 A call for a package whose `scene.json` exists compares the records. Equal
-(the source path may differ) and no `--wear`: the call exports nothing and
+(the source path may differ), no `--wear` and no `--attach`: the call exports nothing and
 writes nothing.
 Not equal, or a `scene.json` with no record: the error `package_conflict`.
 Packages whose names give one `<id>` (another texture mip, other letter
@@ -1961,6 +1962,47 @@ request's, not stored: the record does not name it.
   exported again in it (missing assets only, as above) also when there is no
   `--wear` (all armour taken off), so the result has its `outfit` block. Without
   it, a call with no `--wear` for an existing package exports nothing.
+
+**Carry ports and items (`--attach`).** Every result lists the carry ports of
+the dressed character (`ports[]`, below): the rows of the builder's section 5
+(weapons and gear). All rules come from the port definitions in DataCore
+(`character::carry`); no port name is in the code (C0 spike, WOR-1436, section 2):
+- A port is a carry port when it hangs its item on a bone
+  (`SItemPortDefAttachmentImplementationBone`) and either is a hand (flag
+  `usegripdata`) or has no flag `invisible` / `uneditable` and accepts no
+  armour type of the catalogue (a port that takes armour, the backpack port
+  or the helmet hook, is a slot of `slots[]`).
+- A port with the flag `transferable` gives way to the port of the same name on
+  an item worn below its owner, at any depth: with a backpack, the backpack's
+  back ports and gadget port replace the core's; the core's and the legs'
+  ports replace the undersuit's.
+- The ports of a carried item (a rifle's sight) are not carry ports.
+- A port whose bone the outfit does not have has a `reason`. The armature is
+  the actor skeleton (the hands' weapon bones) with the bones of each skin; the
+  port bones of a rigid owner (a backpack) are nodes of its own mesh.
+
+`--attach <port>=<class>` puts an item on a carry port: `<port>` is the port's
+`key` in `ports[]` (its `port_path` joined with `/`) or its port name when
+one carry port has it; `<class>` is an entity class name (the item catalogue
+lists them). The item goes on the port when the port has no `reason` and no
+item, and the item fits: its `AttachDef.Type` with a sub-type the port lists
+(an empty list takes any), its `AttachDef.Size` in `min_size`..`max_size`,
+each `RequiredPortTags` tag on the item (`$tag` matches `tag`), and a
+geometry. Else the request is in `not_attached[]` with the cause. A carried
+item is a rigid item of the outfit (`outfit.rigid[]`, see "Character
+pieces"): one shared mesh, placed on the port bone. A request for an existing
+package exports again, as `--wear` does. The item's own default loadout (a
+rifle's magazine and sight) is not exported yet.
+
+**Item catalogue.** Each call also makes sure that the export root has
+`character_items.json` (same rules as the armour catalogue):
+
+| Field | Meaning |
+|---|---|
+| `schema`, `version` | `starbreaker.character_items`, 1 |
+| `archive_build_id` | The game build |
+| `types[]` | `{type, sub_types}`: each item type that a carry port of a catalogue armour piece accepts (hands left out: they accept almost any type), with the sub-types the ports list (empty: any) |
+| `items[]` | `{class, record, display_name, type, sub_type, size, tags}`: each main `EntityClassDefinition` of one of the `types`, with an English display name and a geometry; sorted by type and class |
 
 **Character catalogue.** Each call makes sure that the export root has
 `character_catalogue.json` (under the lock, atomic write): kept when it has
@@ -1998,7 +2040,7 @@ they are usage errors with exit code 2.
 | Field | Meaning |
 |---|---|
 | `schema` | `starbreaker.character_build` |
-| `version` | Result form version (2: `outfit`, `worn` and `not_worn` filled; 3: `slots`) |
+| `version` | Result form version (2: `outfit`, `worn` and `not_worn` filled; 3: `slots`; 4: `ports`, `attached`, `not_attached`) |
 | `ok` | No error |
 | `export_root`, `package` | As given |
 | `scene` | Export-root-relative path of `scene.json` (`null` on error) |
@@ -2007,9 +2049,11 @@ they are usage errors with exit code 2.
 | `files.written`, `files.kept` | Export-root-relative paths written by this call, and those that existed (the catalogue included) |
 | `outfit` | The `root_entity.character.outfit` block of this call's export (see Character pieces): each worn piece with its class, record, port, material and `covered_zones` (the zones that other pieces hide), the body's covered zones, the covered CHF ports, `head_covered` and `covered_objects` (the head items that are hidden). `null` when the call exported nothing. |
 | `worn` | The classes of `outfit.pieces` and `outfit.rigid` |
-| `attached` | Empty. Items (`--attach`) fill it in a later step. |
+| `attached[]` | `{port_path, class, name}`: each `--attach` item on its port (`name`: its display name) |
+| `not_attached[]` | `{port, class, cause}`: each `--attach` request that is not met: no such carry port, a port with a reason or an item, an item that does not fit, or an item that did not load |
 | `not_worn[]` | `{class, cause}` for each `--wear` piece that is not worn: not in the catalogue, no mesh for the sex, no free port that accepts it, or the piece did not load |
 | `slots[]` | Each wear port of the dressed character, filled or empty, in tree order (the body's first): `{port_path, owner, types}`. `port_path` is as an outfit piece's (from the body down); `owner` the class of the item that has the port (empty: an item the `.chf` keeps, the body); `types` the item types it accepts (`AttachDef.Type`). Also with no export (`outfit` `null`). The add-on's slot rows are the slots that accept a type of the catalogue; the piece whose `port_path` equals a slot's is on it. Empty on error. |
+| `ports[]` | Each carry port of the dressed character (with the `--attach` items), in tree order: `{port, port_path, label, owner, owner_name, bone, owner_rigid, hand, types, min_size, max_size, required_tags, item, reason, pendulum}`. `label`: the port's `DisplayName` in `global.ini`, else the port name. `owner` / `owner_name`: the class and display name of the item with the port (empty: the body). `bone`: the port's bone (the hotspot anchor), a node of the owner's mesh when `owner_rigid`. `hand`: flag `usegripdata`. `types`: `{type, sub_types}`. `item`: `{class, name}` or `null`. `reason`: why the port cannot be used, empty when it can. `pendulum`: the port helper's `SimulationParams` (a slung item's swing: mass, damping, cone angle, ...) or `null`. Also with no export. Empty on error. |
 | `errors[]` | `{code, message}`. Codes: `invalid_input`, `game_data`, `package_conflict`, `export_failed`, `io` |
 
 ## Character pieces
@@ -2044,13 +2088,15 @@ change the outfit in an open scene without a new export (plan C.2, step C1):
 |---|---|
 | `body` | `{object, record, port, material, source_geometry, geometry, covered_zones}` or `null` |
 | `pieces[]` | One worn garment: `{object, class, record, port, port_path, type, material, source_geometry, geometry, covered_zones}` |
-| `rigid[]` | One rigid item on a bone port (a backpack): `{object, class, record, port, port_path, type, owner, bone, item_helper, source_geometry, bone_to_item}` |
+| `rigid[]` | One rigid item on a bone port (a backpack, a carried item): `{object, class, record, port, port_path, type, owner, owner_rigid, bone, item_helper, source_geometry, bone_to_item, pendulum}` |
 | `covered_ports` | CHF ports (lower case) that a garment hides (`HiddenParts`), with each port below them |
 | `head_covered` | The head's port is covered |
 | `covered_objects` | Object names (the root, its parts) that the covered ports hide |
 | `bones[]` | Each bone the worn parts add to the character's skeleton (cloth, strap and port bones), parents first: `{name, parent, head, rotation, length}`, the rest that `scene.blend`'s armature has for it (bind pose, armature space, metres; `rotation` is three columns in Blender's layout, the bone points along the second; `parent` a bone name or `null`). A swap writes no `scene.blend`, so the add-on adds the bones its armature lacks. |
 
 - `object` is the name of the part's object in the package (`children[].entity_name`).
+  A rigid item that is not armour (a carried item) is `<class>@<port>`: the same
+  rifle can be on two ports.
   `body`, `pieces[]` and `rigid[]` also carry that child's `mesh_asset` and
   `material_sidecar`, so the add-on can put a piece of a swap into the scene.
 - `class` and `record`: the entity class name and record GUID. `port`: the port it
@@ -2073,8 +2119,13 @@ piercing with a mesh has a wrap-deformed `.skin` for each sex and exports as a
 head item (census test `crates/starbreaker-3d/tests/head_piercings.rs`).
 
 - `owner`: the class of the piece that owns the port (empty: the body). `bone`:
-  the port's bone (`Helper.Name`, the helper for the wearer's sex); it is a bone
-  of the owner piece's skin.
+  the port's bone (`Helper.Name`); it is a bone of the owner piece's skin, or
+  with `owner_rigid` a node of the owner's mesh (a rifle on a backpack). The
+  helper is the port's own, or its first sub-helper whose `Tags` are all on the
+  wearer (`Female`) or the item (`AttachDef.Tags`: `shouldered`); a sub-helper
+  with no tags is never chosen.
+- `pendulum`: that helper's `SimulationParams`, or `null`. Recorded only: the
+  item stays fixed to its bone.
 - `item_helper`: the item's own helper that the engine puts on the port place
   (`ItemOffsetHelperName`: a bone of the `.cdf`'s `.chr`, or a node of the
   `.cga`); empty when the item root goes there.
@@ -2085,7 +2136,8 @@ head item (census test `crates/starbreaker-3d/tests/head_piercings.rs`).
 
 The rigid item is a package child (`children[]`, `entity_name` = `object`):
 its own mesh (and the skeleton of a `.cdf`) at its source path, shared like any
-item mesh. Its `parent_node_name` is the port bone, and its `offset_position` /
+item mesh. Its `parent_node_name` is the port bone (with `owner_rigid`, its
+`parent_entity_name` is the owner's object), and its `offset_position` /
 `offset_rotation` are `bone_to_item` (translation, then an XYZ Euler rotation in
 degrees, as for a ship port offset). In `scene.blend` the writer parents the
 child's anchor to that bone of the package armature (`PARBONE`, with

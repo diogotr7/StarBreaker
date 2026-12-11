@@ -21,7 +21,10 @@
 //!   request with armour for a package that exists exports again and writes
 //!   only the missing assets (`swap`); the result has the request's
 //!   `outfit` block, each piece that is not worn ([`NotWorn`]) and the wear
-//!   ports of the dressed character (`BuildOutcome::slots`).
+//!   ports of the dressed character (`BuildOutcome::slots`). It also makes
+//!   sure of the item catalogue ([`super::item_catalogue`]), puts the
+//!   `--attach` items on their carry ports ([`super::carry_build`]) and
+//!   returns the carry ports (`BuildOutcome::ports`).
 
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
@@ -203,6 +206,12 @@ pub struct BuildOutcome {
     /// Each wear port of the dressed character, filled or empty
     /// ([`super::wear::Placement::slots`]).
     pub slots: Vec<super::wear::WearSlot>,
+    /// Each carry port of the dressed character ([`super::carry`]).
+    pub ports: Vec<super::carry::CarryPort>,
+    /// The `--attach` items on their ports.
+    pub attached: Vec<super::carry_build::Attached>,
+    /// The `--attach` requests that are not met, with the cause.
+    pub not_attached: Vec<super::carry_build::NotAttached>,
 }
 
 /// A requested piece that is not worn.
@@ -306,6 +315,9 @@ pub fn build_package(
             outfit: None,
             not_worn: Vec::new(),
             slots: Vec::new(),
+            ports: Vec::new(),
+            attached: Vec::new(),
+            not_attached: Vec::new(),
         };
         if swap {
             let export = checked_export(export()?)?;
@@ -372,7 +384,7 @@ pub fn build_package(
     let rest = write_missing(root, &export.files).map_err(io)?;
     files.written.extend(rest.written);
     files.kept.extend(rest.kept);
-    Ok(BuildOutcome { scene: scene.into(), created: true, record: record.clone(), files, outfit: Some(outfit), not_worn: Vec::new(), slots: Vec::new() })
+    Ok(BuildOutcome { scene: scene.into(), created: true, record: record.clone(), files, outfit: Some(outfit), not_worn: Vec::new(), slots: Vec::new(), ports: Vec::new(), attached: Vec::new(), not_attached: Vec::new() })
 }
 
 /// `export`, refused when it streamed files: those are on disk already,
@@ -414,6 +426,8 @@ pub struct CharacterRequest<'a> {
     /// it (also when `wear` is empty: all armour taken off), so the result has
     /// its `outfit` block.
     pub outfit: bool,
+    /// Items to carry on the outfit's carry ports ([`super::carry_build`]).
+    pub attach: &'a [super::carry_build::AttachRequest],
 }
 
 /// The export options of every `character build`: a Blender package at
@@ -469,9 +483,17 @@ pub fn build_character(
         let (class, cause) = text.split_once(": ").unwrap_or((text.as_str(), ""));
         NotWorn { class: class.into(), cause: cause.into() }
     }));
-    // No piece: the character's own items (an empty loadout), as before.
-    let loadout = if wear.is_empty() { Vec::new() } else { placed.entries };
-    let swap = request.outfit || !request.wear.is_empty();
+    let localization = super::catalogue::localization(p4k);
+    let (_, item_files) =
+        super::item_catalogue::ensure_item_catalogue(db, &localization, &catalogue, root, &record.archive_build_id)?;
+    let mut entries = placed.entries;
+    let is_slot = catalogue.slot_test();
+    let cx = super::carry_build::CarryContext { p4k, db, chf: &chf, localization: &localization, is_slot: &is_slot };
+    let carried = super::carry_build::place_carried(&cx, &mut entries, request.attach)
+        .map_err(|e| BuildError::new("game_data", e.to_string()))?;
+    // Nothing worn or carried: the character's own items (an empty loadout), as before.
+    let loadout = if wear.is_empty() && carried.attached.is_empty() { Vec::new() } else { entries };
+    let swap = request.outfit || !request.wear.is_empty() || !request.attach.is_empty();
     let mut outcome = build_package(root, &PackagePaths::of(request.package, &opts), &record, swap, || {
         super::package::export_character_package(
             p4k,
@@ -495,10 +517,19 @@ pub fn build_character(
             }
         }
     }
+    let carried = match &outcome.outfit {
+        Some(outfit) => carried.held_by(outfit),
+        None => carried,
+    };
     outcome.not_worn = not_worn;
     outcome.slots = placed.slots;
-    outcome.files.written.extend(catalogue_files.written);
-    outcome.files.kept.extend(catalogue_files.kept);
+    outcome.ports = carried.ports;
+    outcome.attached = carried.attached;
+    outcome.not_attached = carried.not_attached;
+    for files in [catalogue_files, item_files] {
+        outcome.files.written.extend(files.written);
+        outcome.files.kept.extend(files.kept);
+    }
     Ok(outcome)
 }
 

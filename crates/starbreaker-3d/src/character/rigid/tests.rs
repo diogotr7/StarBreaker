@@ -54,6 +54,29 @@ fn the_helper_follows_the_wearer_tags() {
     assert_eq!((f.bone.as_str(), f.item_helper.as_str()), ("other", "other_anchor"));
 }
 
+/// A sub-helper with no tags selects nothing: the legs' `medPen_attach_2`
+/// has two blank ones (no tags, no bone) before any tagged one, and the
+/// port's own helper must stay (C0 spike, WOR-1436 section 2.5).
+#[test]
+fn a_sub_helper_with_no_tags_is_never_chosen() {
+    let blank = || node("", helper("", [0.0; 3], [0.0; 3], ""), vec![]);
+    let p = port(BONE_ATTACHMENT, node("", helper("joint", [0.0; 3], [0.0; 3], "anchor"), vec![blank(), blank()]));
+    let m = mount(&p, &["Male".into()]).unwrap();
+    assert_eq!((m.bone.as_str(), m.item_helper.as_str()), ("joint", "anchor"));
+}
+
+/// The item's own tags select a sub-helper too: a `shouldered` rifle on the
+/// back port takes the `shouldered` helper, another rifle the port's.
+#[test]
+fn the_helper_follows_the_item_tags() {
+    let p = port(
+        BONE_ATTACHMENT,
+        node("", helper("joint", [0.0; 3], [0.0; 3], "left"), vec![node("shouldered", helper("high", [0.0; 3], [0.0; 3], "left"), vec![])]),
+    );
+    assert_eq!(mount(&p, &["Male".into(), "Rifle".into()]).unwrap().bone, "joint");
+    assert_eq!(mount(&p, &["Male".into(), "Shouldered".into()]).unwrap().bone, "high");
+}
+
 /// The item root puts the item's helper exactly on the port place.
 #[test]
 fn the_item_helper_lands_on_the_port_place() {

@@ -14,15 +14,18 @@
 //!   sits on a hidden port (the DNA head is the item on `Head_ItemPort`);
 //!   `Outfit::parts`: the body and garments as rig parts with their covered
 //!   zones (`CharacterRig::dress`).
-//! - `Outfit::rigid_payloads`: the rigid items as package children on their port bone.
+//! - `Outfit::rigid_payloads`: the rigid items as package children on their port bone
+//!   (on the owner's node when the owner is a rigid item: a gun on a backpack).
 //! - [`Outfit::scene_block`]: the `root_entity.character.outfit` block of a
 //!   package that keeps what is covered (`docs/decomposed-export-contract.md`,
 //!   "Character pieces"): each piece with its record, port, type, material,
 //!   object and covered zones, and the covered CHF ports and objects.
 //! - `Outfit::rigid`: the loadout's rigid items ([`RigidPiece`]: a backpack on
 //!   the core's bone port), each with the piece that owns its port, the
-//!   [`super::rigid::Mount`] and the bone-to-item-root transform; recorded in
-//!   the `outfit` block as `rigid[]`.
+//!   [`super::rigid::Mount`] (helper chosen by the wearer's and the item's
+//!   tags) and the bone-to-item-root transform; recorded in the `outfit`
+//!   block as `rigid[]`, with the port's pendulum values. The items on carry
+//!   ports (`character build --attach`) are rigid items too.
 //! - [`piece_geometry_path`]: the short shared path of a piece's mesh.
 
 use std::collections::{BTreeSet, HashSet};
@@ -62,6 +65,11 @@ pub struct RigidPiece {
     pub garment: Garment,
     /// Class of the piece that owns the port; empty: the body.
     pub owner: String,
+    /// The owner is a rigid item (a backpack): the port bone is a node of
+    /// its mesh, and the item hangs on that node of the owner's object.
+    pub owner_rigid: bool,
+    /// The owner's object name ([`rigid_object`]) when `owner_rigid`.
+    pub owner_object: String,
     pub mount: Mount,
     /// Bone → item root, in the game's joint space.
     pub item_root: glam::Mat4,
@@ -213,7 +221,7 @@ impl Outfit {
             .iter()
             .map(|r| {
                 json!({
-                    "object": r.garment.item,
+                    "object": rigid_object(&r.garment),
                     "class": r.garment.item,
                     "record": r.garment.record.to_string(),
                     "port": r.garment.port,
@@ -221,9 +229,11 @@ impl Outfit {
                     "type": r.garment.item_type,
                     "owner": r.owner,
                     "bone": r.mount.bone,
+                    "owner_rigid": r.owner_rigid,
                     "item_helper": r.mount.item_helper,
                     "source_geometry": r.garment.geometry,
                     "bone_to_item": r.item_root.to_cols_array(),
+                    "pendulum": r.mount.pendulum,
                 })
             })
             .collect();
@@ -275,11 +285,11 @@ impl Outfit {
                     material_path,
                     bones,
                     skeleton_source_path,
-                    entity_name: r.garment.item.clone(),
+                    entity_name: rigid_object(&r.garment),
                     entity_category: None,
                     attach_def_type: Some(r.garment.item_type.clone()),
                     parent_node_name: r.mount.bone.clone(),
-                    parent_entity_name: root.to_owned(),
+                    parent_entity_name: if r.owner_rigid { r.owner_object.clone() } else { root.to_owned() },
                     no_rotation: false,
                     offset_position,
                     offset_rotation,
@@ -332,7 +342,13 @@ fn rigid_piece(
         None => return Err(err(format!("no worn item owns port {}", item.port_path.join("/")))),
     }
     .ok_or_else(|| err("the port owner's record is not in DataCore".into()))?;
-    let mount = port_mount(db, record, &item.port, &[gender.to_owned()])?
+    // The helper is chosen by the wearer's and the item's tags (a
+    // `shouldered` rifle takes the `shouldered` helper).
+    let mut tags = vec![gender.to_owned()];
+    if let Some(own) = db.record_by_id(&item.record) {
+        tags.extend(super::wear::first_text(db, own, "Components[SAttachableComponentParams].AttachDef.Tags").iter().flat_map(|t| t.split_whitespace().map(str::to_owned)));
+    }
+    let mount = port_mount(db, record, &item.port, &tags)?
         .ok_or_else(|| err(format!("port {} is not a bone port", item.port)))?;
     let helper = match mount.item_helper.as_str() {
         "" => None,
@@ -341,9 +357,22 @@ fn rigid_piece(
     Ok(RigidPiece {
         garment: item.clone(),
         owner: owner.map(|o| o.item.clone()).unwrap_or_default(),
+        owner_rigid: owner.is_some_and(|o| rigid.iter().any(|r| std::ptr::eq(r, o))),
+        owner_object: owner.map(rigid_object).unwrap_or_default(),
         item_root: item_root(mount.offset, helper),
         mount,
     })
+}
+
+/// The object name of a rigid item in the package: an armour piece (a
+/// backpack) is its class, as one is worn at a time; another item (a carried
+/// item) is `<class>@<port>`, so the same rifle on two ports is two objects.
+pub fn rigid_object(item: &Garment) -> String {
+    if item.item_type.starts_with(super::catalogue::ARMOUR_TYPE_PREFIX) {
+        item.item.clone()
+    } else {
+        format!("{}@{}", item.item, item.port)
+    }
 }
 
 /// The package geometry path of a piece (the body or a garment, P4k or

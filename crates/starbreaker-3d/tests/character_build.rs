@@ -105,6 +105,7 @@ fn a_swap_to_a_new_piece_adds_files_only() {
         texture_mip: 4,
         wear,
         outfit: false,
+        attach: &[],
     };
     let first = build_character(&p4k, &db, &root, &request(&[])).unwrap();
     assert!(first.created);
