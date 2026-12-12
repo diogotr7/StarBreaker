@@ -48,7 +48,7 @@ class MissingDataTests(base.TranslatedCase):
             {**raw, "shader_family": family, "submaterial_name": "surface", "activation_state": "active"}
         )
         material = fake_nodes.Material(f"synthetic {family}")
-        sidecar = types.SimpleNamespace(normalized_export_relative_path="Data/synthetic.materials.json")
+        sidecar = types.SimpleNamespace(normalized_export_relative_path="Data/synthetic.materials.json", source_material_path=None)
         importer._build_managed_material(material, "", sidecar, record, None, "synthetic identity")
         return material
 
@@ -127,7 +127,7 @@ class MissingDataTests(base.TranslatedCase):
         importer = self.importer()
         importer._build_nodraw_material = mock.Mock()
         material = fake_nodes.Material("synthetic inactive decal")
-        sidecar = types.SimpleNamespace(normalized_export_relative_path="Data/synthetic.materials.json")
+        sidecar = types.SimpleNamespace(normalized_export_relative_path="Data/synthetic.materials.json", source_material_path=None)
         importer._build_managed_material(material, "", sidecar, self.inactive_decal(), None, "synthetic identity")
         importer._build_nodraw_material.assert_called_once_with(material)
         self.assertNotEqual(material[PROP_MATERIAL_SOURCE], MATERIAL_BUILT_MISSING_DATA)
@@ -140,7 +140,7 @@ class MissingDataTests(base.TranslatedCase):
         importer = self.importer()
         importer._build_nodraw_material = mock.Mock()
         material = fake_nodes.Material("synthetic inactive decal")
-        sidecar = types.SimpleNamespace(normalized_export_relative_path="Data/synthetic.materials.json")
+        sidecar = types.SimpleNamespace(normalized_export_relative_path="Data/synthetic.materials.json", source_material_path=None)
         importer._build_managed_material(material, "", sidecar, self.inactive_decal(), None, "synthetic identity")
         importer = self.importer()  # a new run: its report is empty
         self.assertFalse(importer._material_source_is_stale(material, self.inactive_decal(), None))

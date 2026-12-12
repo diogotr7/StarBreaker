@@ -65,7 +65,7 @@ class StrictLifecycleTests(base.TranslatedCase):
         # 'Sky': an excluded family, the only one that still reaches a hand-made builder.
         record = SubmaterialRecord.from_value({**record.raw, 'shader_family': 'Sky',
             'submaterial_name': record.submaterial_name, 'activation_state': 'active'})
-        sidecar = types.SimpleNamespace(normalized_export_relative_path='Data/synthetic.materials.json')
+        sidecar = types.SimpleNamespace(normalized_export_relative_path='Data/synthetic.materials.json', source_material_path=None)
         importer._build_managed_material(material, '', sidecar, record, None, 'synthetic identity', ui_image)
         return material
 

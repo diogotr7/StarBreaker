@@ -1307,6 +1307,11 @@ pub struct MaterialValues {
     /// such a matrix that do not move are in `attributes`, each under its
     /// own name with the element.
     pub moving: BTreeMap<String, crate::time::TimeExpr>,
+    /// Public parameters (names as in `params`) that the add-on controls
+    /// after import: each stays an input also when its value is 0
+    /// ([`crate::variant::Live::foldable`]). The caller fills it for one
+    /// material (the controls of the character customizer, WOR-1670).
+    pub live_params: BTreeSet<String>,
 }
 
 /// The bits of the half float nearest to `v` (ties to even).
@@ -1781,10 +1786,13 @@ impl Binding for TableBinding<'_> {
                     sqrt: false,
                 })
             }
-            (Leaf::Param { name, component }, None) => Ok(match component {
-                Some(3) => Live { name: format!("{name} W"), component: None, class: LiveClass::Parameter, foldable: true, sqrt: false },
-                c => Live { name: name.to_owned(), component: c, class: LiveClass::Parameter, foldable: true, sqrt: false },
-            }),
+            (Leaf::Param { name, component }, None) => {
+                let foldable = !self.material.live_params.contains(name);
+                Ok(match component {
+                    Some(3) => Live { name: format!("{name} W"), component: None, class: LiveClass::Parameter, foldable, sqrt: false },
+                    c => Live { name: name.to_owned(), component: c, class: LiveClass::Parameter, foldable, sqrt: false },
+                })
+            }
             (Leaf::Palette { entry, word }, Some((shift, width))) => {
                 let fields = self.table.palette.words.get(word).ok_or_else(no_rule)?;
                 let f = fields.iter().find(|f| (f.shift, f.width) == (shift, width)).ok_or_else(no_rule)?;

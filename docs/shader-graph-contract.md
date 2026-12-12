@@ -537,6 +537,11 @@ valid graph. Code: `blender_addon/starbreaker_addon/runtime/shader_graph_plan.py
 }
 ```
 
+A character material's record can also have `slot_defaults` (the engine
+default image of each exported texture slot, for the face controls'
+pattern switch; `docs/decomposed-export-contract.md`, "The material
+record"). It is not a part of the graph file.
+
 A texture path that is `$TintPaletteDecal` is not a file: the image is the
 decal texture of the object's palette (`decal.export_path` in
 `palettes.json`). The game binds that texture for a material whose stencil
@@ -784,7 +789,13 @@ has no other writer. `source.translator_version` is `tidy-23` (WOR-1239: a texel
   float, and a packed field that the shader only unpacks to a float, is an
   input. An input that is 0 in the material is a constant, and the graph
   folds. Palette entries, `Instance Wear` and `Instance Glow` are never
-  constants. `Instance Glow` (`parameter`, `vector`, WOR-1381) is the glow
+  constants. Nor is a parameter that the caller lists as live for one
+  material (`MaterialValues::live_params`): the decomposed export lists the
+  parameters that a character's serialization presets export, so the face
+  controls reach them (WOR-1670, `character.controls`). The list changes the
+  variant key, not the file format. An empty texture slot that such a
+  material keeps (an exported texture slot) is bound to its engine default
+  image, not folded to the default's one value. `Instance Glow` (`parameter`, `vector`, WOR-1381) is the glow
   of the instance, `instData.glow`, that `MeshDecal`, `Illum` and
   `HardSurface` add to the emission as `glow * GetPerInstanceGlowFactor()`
   (`ShadeLib.CalculateEmissive`). The factor is the material constant

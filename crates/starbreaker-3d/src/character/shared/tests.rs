@@ -372,6 +372,7 @@ fn rig_glb_poses_parts_through_the_skin() {
 /// A material file with one plain submaterial per name.
 fn materials(names: &[&str]) -> crate::mtl::MtlFile {
     let sub = |name: &str| crate::mtl::SubMaterial {
+        editable: Default::default(),
         name: name.into(),
         shader: "Illum".into(),
         diffuse: [1.0, 1.0, 1.0],

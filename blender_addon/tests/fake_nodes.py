@@ -44,6 +44,7 @@ _SPECS: dict[str, tuple[list[tuple[str, str]], list[tuple[str, str]]]] = {
     "ShaderNodeVertexColor": ([], [("Color", C), ("Alpha", F)]),
     "ShaderNodeNormalMap": ([("Strength", F), ("Color", C)], [("Normal", V)]),
     "ShaderNodeValue": ([], [("Value", F)]),
+    "ShaderNodeRGB": ([], [("Color", C)]),
     "ShaderNodeAttribute": ([], [("Color", C), ("Vector", V), ("Fac", F), ("Alpha", F)]),
     "ShaderNodeBsdfPrincipled": (
         [("Base Color", C), ("Metallic", F), ("Roughness", F), ("IOR", F), ("Alpha", F), ("Normal", V),
@@ -170,6 +171,8 @@ class Node:
         self.tree, self.bl_idname, self.name = tree, bl_idname, name
         self.label, self.location, self.width = "", _Location((0.0, 0.0)), 140.0
         self.image = None
+        if bl_idname == "ShaderNodeClamp":
+            self.clamp_type = "MINMAX"  # Blender's default
         self._node_tree: Tree | None = None
         inputs, outputs = _SPECS[bl_idname]
         self.inputs = Sockets(Socket(self, n, t, False) for n, t in inputs)
@@ -266,13 +269,20 @@ class Interface:
     #: group in the whole file: a test can count them.
     new_socket_calls = 0
 
-    def __init__(self) -> None:
+    def __init__(self, tree: "Tree | None" = None) -> None:
         self.items_tree: list[InterfaceItem] = []
+        self.tree = tree
 
     def new_socket(self, name: str, in_out: str, socket_type: str) -> InterfaceItem:
         Interface.new_socket_calls += 1
         item = InterfaceItem(name, in_out, socket_type)
         self.items_tree.append(item)
+        # As in Blender, a Group Output (Input) node already in the tree gets the new socket.
+        kind = "NodeGroupOutput" if in_out == "OUTPUT" else "NodeGroupInput"
+        for node in self.tree.nodes if self.tree is not None else ():
+            if node.bl_idname == kind:
+                sockets = node.inputs if in_out == "OUTPUT" else node.outputs
+                sockets.append(Socket(node, name, _SOCKET_TYPES[socket_type], in_out != "OUTPUT"))
         return item
 
     def items(self, in_out: str) -> list[InterfaceItem]:
@@ -289,7 +299,7 @@ class Tree(dict):
         super().__init__()
         self.name, self.users, self.created = name, 0, 0
         self.animation_data: AnimData | None = None
-        self.interface = Interface()
+        self.interface = Interface(self)
         self.links = Links()
         self.nodes = Nodes(self)
 
@@ -532,6 +542,8 @@ def evaluate(socket: Socket, context: FakeContext, frame: Any = None) -> Any:
         return (read(0), read(1), read(2))
     if kind in ("ShaderNodeSeparateXYZ", "ShaderNodeSeparateColor"):
         return read(0)[index]
+    if kind == "ShaderNodeRGB":
+        return socket.default_value[:3]
     if kind == "ShaderNodeValue":
         animation = node.tree.animation_data
         if animation is not None and any(f.socket is socket for f in animation.drivers):

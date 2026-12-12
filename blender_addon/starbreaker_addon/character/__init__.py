@@ -20,9 +20,10 @@ from __future__ import annotations
 
 
 def register() -> None:
-    from . import armour_ops, hotspots, operators, panel, picture, slot_map, state
+    from . import armour_ops, face_panel, hotspots, operators, panel, picture, slot_map, state
 
     state.register()
+    face_panel.register()
     operators.register()
     picture.register()
     slot_map.register()
@@ -32,7 +33,7 @@ def register() -> None:
 
 
 def unregister() -> None:
-    from . import armour_ops, hotspots, operators, panel, picture, slot_map, state
+    from . import armour_ops, face_panel, hotspots, operators, panel, picture, slot_map, state
 
     panel.unregister()
     hotspots.unregister()
@@ -40,4 +41,5 @@ def unregister() -> None:
     slot_map.unregister()
     picture.unregister()
     operators.unregister()
+    face_panel.unregister()
     state.unregister()

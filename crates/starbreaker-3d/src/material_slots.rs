@@ -75,6 +75,7 @@ mod tests {
 
     fn material(name: &str) -> SubMaterial {
         SubMaterial {
+            editable: Default::default(),
             name: name.to_owned(),
             shader: "Illum".to_owned(),
             diffuse: [1.0; 3],

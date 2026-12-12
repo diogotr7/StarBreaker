@@ -50,12 +50,14 @@ use starbreaker_datacore::Database;
 use starbreaker_p4k::MappedP4k;
 use std::sync::Arc;
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::customization::{
     CustomizableMaterial, CustomizedMaterial, MaterialLookup, MaterialTarget, customizable_materials, exported_parameters,
+    exported_texture_slots,
     port_material_slot, resolve_chf_materials, with_linked_parameters,
 };
+use super::face_controls::{self, ControlSet, customizer_controls};
 use super::material_overrides::customize_material;
 use super::identity_context::HeadAssets;
 use super::items::{head_item_variants, load_head_items, resolve_head_items};
@@ -87,26 +89,68 @@ pub fn character_dir(character: &str) -> String {
     format!("Characters/{}", crate::decomposed::sanitize_identifier(character))
 }
 
+/// What the game's customizer data says about the CHF material slots.
+#[derive(Default)]
+struct Customizer {
+    /// What the customizer edits for each slot.
+    editable: HashMap<u32, CustomizableMaterial>,
+    /// The parameters that the serialization presets export for each slot.
+    exported: HashMap<u32, BTreeSet<String>>,
+    /// The texture slots that the presets export, with their names.
+    textures: HashMap<u32, BTreeMap<String, String>>,
+    /// The control of each parameter of each slot ([`face_controls::assign`]).
+    controls: HashMap<u32, BTreeMap<String, String>>,
+}
+
 /// Merge the CHF overrides of the material slots `slots` into `mtl` (the
 /// customizer's `editable` data says which submaterials each slot edits),
 /// give the result the character's own path, and name that path in each
 /// slot's entry: `applies_to` (with the edited submaterials), and `mtl_path`
 /// when the CHF selects the `.mtl` (the head, the body). The add-on finds
 /// the CHF overrides of a material by its path, so the two must stay equal.
+///
+/// Each submaterial that gets overrides is editable after import
+/// ([`crate::mtl::EditableInputs`]): the parameters and texture slots that
+/// the slot's serialization presets export stay inputs of its graph, so the
+/// add-on's character controls reach them. `controls` gets each control of
+/// those parameters, and a pattern control for each exported texture slot
+/// that the CHF fills.
 fn own_material(
     character: &str,
     mtl: &mut MtlFile,
     customization: &mut [CustomizedMaterial],
     slots: &[u32],
-    editable: &HashMap<u32, CustomizableMaterial>,
-    exported: &HashMap<u32, BTreeSet<String>>,
+    data: &Customizer,
+    controls: &mut ControlSet,
 ) {
     let own = mtl.source_path.as_deref().map(|source| character_geometry_path(character, source));
+    let no_names = BTreeSet::new();
+    let no_textures = BTreeMap::new();
     for &slot in slots {
         let Some(entry) = customization.iter_mut().find(|m| m.slot == slot) else { continue };
-        let merged = customize_material(mtl, entry, editable.get(&slot), exported.get(&slot).unwrap_or(&BTreeSet::new()));
+        let exported = data.exported.get(&slot).unwrap_or(&no_names);
+        let textures = data.textures.get(&slot).unwrap_or(&no_textures);
+        let merged = customize_material(mtl, entry, data.editable.get(&slot), exported);
         if !merged.unknown.is_empty() {
             log::warn!("CHF {}: values that no serialization preset exports, not applied: {:?}", entry.name, merged.unknown);
+        }
+        let material = own.clone().or_else(|| mtl.source_path.clone()).unwrap_or_default();
+        for (k, &index) in merged.submaterials.iter().enumerate() {
+            let sub = &mut mtl.materials[index as usize];
+            sub.editable.params.extend(exported.iter().cloned());
+            sub.editable.texture_slots.extend(textures.keys().cloned());
+            for (parameter, id) in data.controls.get(&slot).into_iter().flatten() {
+                if exported.contains(parameter) {
+                    let value = sub.public_params.iter().find(|p| p.name == *parameter).map(|p| p.value.as_str());
+                    controls.add(id, &material, index, value);
+                }
+            }
+            let filled = entry.submaterials.get(k).map(|o| &o.textures);
+            for (texture_slot, name) in textures {
+                if filled.is_some_and(|t| t.contains_key(texture_slot)) {
+                    controls.add_pattern(&entry.name, texture_slot, name, &material, index);
+                }
+            }
         }
         if let Some(own) = &own {
             if entry.mtl_path.is_some() {
@@ -196,10 +240,18 @@ pub fn export_character_package(
     // copy, with the overrides of each part's slot.
     let editable = customizable_materials(db);
     let exported = with_linked_parameters(exported_parameters(db), &editable);
+    let control_defs = customizer_controls(db);
+    let data = Customizer {
+        controls: face_controls::assign(&control_defs, &editable, &customization),
+        textures: exported_texture_slots(db),
+        editable,
+        exported,
+    };
+    let mut controls = ControlSet::default();
     let chf_slots: BTreeSet<u32> = customization.iter().map(|m| m.slot).collect();
     let customized = |slot: &Option<u32>| slot.filter(|s| chf_slots.contains(s));
     if let (Some(mtl), Some(slot)) = (root_mtl.as_mut(), customized(&head_slot)) {
-        own_material(name, mtl, &mut customization, &[slot], &editable, &exported);
+        own_material(name, mtl, &mut customization, &[slot], &data, &mut controls);
     }
     // A head wear variant with a `.mtl` of its own (the hair's cap) is not
     // the slot's material: the slot names its base item's.
@@ -231,7 +283,7 @@ pub fn export_character_package(
     }
     for (_, parts, slots) in groups {
         let Some(mut mtl) = rig.parts[parts[0]].source.materials.clone() else { continue };
-        own_material(name, &mut mtl, &mut customization, &slots, &editable, &exported);
+        own_material(name, &mut mtl, &mut customization, &slots, &data, &mut controls);
         for i in parts {
             let mut source = (*rig.parts[i].source).clone();
             source.materials = Some(mtl.clone());
@@ -328,6 +380,7 @@ pub fn export_character_package(
             "shader": "HumanSkin_V2 %WRINKLE_BLENDING_2",
             "slots": SLOT_LAYOUT.iter().map(|s| json!({"panel": s.panel, "channel": s.channel, "band": s.band, "tile": s.tile})).collect::<Vec<_>>(),
         },
+        "controls": controls.scene_block(&control_defs, &super::catalogue::localization(p4k)),
     });
     if covered == Covered::Kept {
         let mut block = outfit.scene_block(head_covered, &covered_objects);
@@ -378,9 +431,66 @@ mod tests {
             submaterials: Vec::new(),
         };
         let mut customization = [head];
-        own_material("Mascu Line", &mut mtl, &mut customization, &[0], &HashMap::new(), &HashMap::new());
+        own_material("Mascu Line", &mut mtl, &mut customization, &[0], &Customizer::default(), &mut ControlSet::default());
         assert_eq!(mtl.source_path.as_deref(), Some("Characters/mascu_line/head.mtl"));
         assert_eq!(customization[0].mtl_path, mtl.source_path);
         assert_eq!(customization[0].applies_to.as_ref().map(|t| t.mtl_path.as_str()), mtl.source_path.as_deref());
+    }
+
+    #[test]
+    fn exported_inputs_stay_editable_and_name_their_controls() {
+        // Synthetic material and names, not game values.
+        let xml = r#"<Material><SubMaterials>
+            <Material Name="test_skin" Shader="HumanSkin_V2"><PublicParams TestAmount="0.5"/></Material>
+            <Material Name="test_other" Shader="HumanSkin_V2"/>
+        </SubMaterials></Material>"#;
+        let mut mtl = crate::mtl::parse_mtl(&crate::test_xml::encode(xml)).unwrap();
+        mtl.source_path = Some(r"Data\Objects\test.mtl".into());
+        let entry = super::super::customization::CustomizedMaterial {
+            name: "Test Material".into(),
+            slot: 7,
+            mtl_path: None,
+            applies_to: None,
+            submaterials: vec![super::super::customization::CustomizedSubmaterial {
+                name: "test_skin".into(),
+                textures: [("TexSlot9".to_owned(), "objects/test_pattern.tif".to_owned())].into(),
+                params: [("TestAmount".to_owned(), 0.25)].into(),
+                colors: Default::default(),
+            }],
+        };
+        let data = Customizer {
+            editable: HashMap::new(),
+            exported: [(7, ["TestAmount".to_owned(), "TestUnset".to_owned()].into())].into(),
+            textures: [(7, [("TexSlot9".to_owned(), "TestPattern".to_owned()), ("TexSlot8".to_owned(), String::new())].into())].into(),
+            controls: [(7, [("TestAmount".to_owned(), "TestGroup/amount".to_owned())].into())].into(),
+        };
+        let mut controls = ControlSet::default();
+        let mut customization = [entry];
+        own_material("Test", &mut mtl, &mut customization, &[7], &data, &mut controls);
+        let sub = &mtl.materials[0];
+        assert!(sub.editable.params.contains("TestAmount") && sub.editable.params.contains("TestUnset"));
+        assert_eq!(sub.editable.texture_slots, ["TexSlot8".to_owned(), "TexSlot9".to_owned()].into());
+        assert_eq!(mtl.materials[1].editable, Default::default());
+        let defs = [face_controls::ControlDef {
+            id: "TestGroup/amount".into(),
+            group: "TestGroup".into(),
+            group_name_key: None,
+            group_debug_name: "TestGroup".into(),
+            item: None,
+            slot: 7,
+            parameter: "TestAmount".into(),
+            colour: false,
+            range: None,
+        }];
+        let block = controls.scene_block(&defs, &HashMap::new());
+        let target = json!([{"material": "Characters/test/test.mtl", "submaterials": [0]}]);
+        // The control's value is the merged (CHF) value.
+        assert_eq!(block[0]["value"], json!(0.25));
+        assert_eq!(block[0]["targets"], target);
+        // Only the filled texture slot is a pattern control.
+        assert_eq!(block.as_array().unwrap().len(), 2);
+        assert_eq!(block[1]["input"], "TexSlot9");
+        assert_eq!(block[1]["label"], "TestPattern");
+        assert_eq!(block[1]["targets"], target);
     }
 }

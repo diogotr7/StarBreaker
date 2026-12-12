@@ -798,8 +798,9 @@ impl Shared {
     /// shader texture name: the default texture of the engine slot that the
     /// texture's declaration names (or that its `TexUsage` gives,
     /// [`declaration_default`]), with the material's flags: its one value, or
-    /// its image when it is not one value. With no shader cache, no texture
-    /// has an engine slot.
+    /// its image when it is not one value, or when the add-on edits the slot
+    /// after import (`SubMaterial::editable`). With no shader cache, no
+    /// texture has an engine slot.
     fn empty_slots<'a>(
         &'a self,
         p4k: &'a MappedP4k,
@@ -808,6 +809,7 @@ impl Shared {
         sub: &SubMaterial,
     ) -> impl FnMut(&str) -> EmptySlot + 'a {
         let slots = source.map(|source| source.texture_slots(&self.tables[table].family, &self.flags(source, table, sub)));
+        let kept = sub.editable.texture_slots.clone();
         move |name: &str| {
             let Some((slot, usage)) =
                 slots.as_ref().and_then(|d| Some((d.slots.get(name)?, d.usages.get(name).map(String::as_str))))
@@ -818,6 +820,9 @@ impl Shared {
                 return EmptySlot::Unknown(format!("the public engine rule has no default for the engine slot ${slot}"));
             };
             match self.default_texel(p4k, default.file) {
+                // A slot that the add-on edits after import keeps its read:
+                // the default image is bound, so a pattern can replace it.
+                Ok(_) if kept.iter().any(|k| k.eq_ignore_ascii_case(slot)) => EmptySlot::Image(default.file.to_owned()),
                 Ok(texel) => EmptySlot::Default(texel),
                 Err(NotOneValue::Image(_)) => EmptySlot::Image(default.file.to_owned()),
                 Err(NotOneValue::CubeMap) => EmptySlot::Unknown(format!(
@@ -1122,11 +1127,29 @@ impl Shared {
             }
         }
         let paths: BTreeMap<&String, &String> = textures.paths.iter().filter(|(image, _)| read.contains(*image)).collect();
-        let graph = serde_json::json!({
+        let mut graph = serde_json::json!({
             "variant_key": variant_key,
             "values": input_values(&variant.live),
             "textures": paths,
         });
+        // For each image read from a texture slot that the add-on edits: the
+        // slot (`TexSlot9`) and the engine's default image, what the slot
+        // shows when the add-on takes the pattern away (a character's tattoo
+        // off, WOR-1670).
+        let mut slot_defaults = BTreeMap::new();
+        for image in read.iter().filter(|image| textures.inputs.get(*image).is_some_and(|t| t.class == InputClass::Texture)) {
+            let Some(rule) = table.material_textures.get(image) else { continue };
+            let Some(slot) = sub.editable.texture_slots.iter().find(|slot| slot.eq_ignore_ascii_case(&rule.slot)) else {
+                continue;
+            };
+            if let EmptySlot::Image(file) = empty(image) {
+                let path = self.engine_texture(files, p4k, &file)?.path;
+                slot_defaults.insert(image.clone(), serde_json::json!({"slot": slot, "image": path}));
+            }
+        }
+        if !slot_defaults.is_empty() {
+            graph["slot_defaults"] = serde_json::json!(slot_defaults);
+        }
         Ok((graph, assumed, written))
     }
 }

@@ -127,6 +127,44 @@ assets (`decomposed_physics.rs`):
   selects the `.mtl` (the head, the body) names it in `mtl_path` too. A CHF
   value whose shader parameter no serialization preset of the slot (or of
   the slot that links it) exports is not applied.
+- `root_entity.character.controls` (`character/face_controls.rs`, WOR-1670):
+  the face colours and amounts that a consumer edits after import with no
+  rebuild. Each parameter that a serialization preset exports for a CHF slot
+  stays an input of the graph of each merged submaterial, also when its value
+  is 0, and each exported texture slot keeps its image read (see Shader
+  Graphs, `slot_defaults`). One entry for each control that reaches a
+  material of the package, in the customizer's order:
+  ```json
+  {"id": "Complexion/FrecklesAmount", "group": "Complexion",
+   "group_name": "Complexion", "input": "FrecklesAmount", "type": "float",
+   "value": 0.51, "range": [0.0, 1.0],
+   "targets": [{"material": "Characters/<name>/<file>.mtl", "submaterials": [0]}]}
+  ```
+  - A `float` or `colour` control is one `SCharacterCustomizerShaderParam*`
+    of the character customizer (`EntityComponentCharacterCustomizerParams`,
+    `flowSteps[].features[]` and their `subFeatures`; a `devModeOnly`
+    feature gives none). `id` is `<feature idString>/<parameter>`; `group`
+    is the feature's `idString`, `group_name` its localized name (its own
+    key, else its parent's unless the parent is a DNA feature, else its
+    `debugName`). `input` is the graph input (the shader parameter) in each
+    target. `value` is the merged value of the first target: a number, or a
+    linear RGB colour (the material value; the CHF stores sRGB). `range` is
+    the `min`, `max` of a float. A control with
+    `applyToCurrentFeatureMaterial` is one control for each sub-feature's
+    item, with `item` (the sub-feature's `debugName`).
+  - `targets`: the materials (`applies_to.mtl_path` of
+    `character.customization`) and submaterial indices that the control
+    edits: the submaterials of the control's slot, of each slot that the
+    slot's item links (`linkedMaterials`: the hair dye reaches the scalp),
+    and of a slot that stores the same CHF colour key and has no control of
+    its own for the parameter (the body follows the head's skin tone,
+    `BodyColor`).
+  - A `pattern` control is an exported texture slot that the CHF fills
+    (`input` `TexSlotN`; `label` the preset's `debugName`, `Tattoo`;
+    `group_name` the CHF slot's name, `Head Material`):
+    `value` `true` shows the CHF image, `false` the engine default of the
+    slot (`slot_defaults`). `id` and `group` name the CHF slot.
+  A package from an older export has no `controls`.
 - `root_entity.landing` (`landing.rs`): written whenever the root record has
   `VehicleComponentParams`, so it is absent for non-vehicles. The values are
   copied from DataCore without conversion:
@@ -1076,6 +1114,14 @@ material file.
   "without_parallax": {"variant_key": "<other key>", "values": {}, "textures": {}}
 }
 ```
+
+- `slot_defaults` (only for a submaterial that a character's face controls
+  edit, `character.controls`): for each `texture` input read from a texture
+  slot that a serialization preset exports, `{"slot": "TexSlot9", "image":
+  "<path from the export root>"}`: the engine default image of the slot. An
+  exported slot with no CHF image reads that image (it is not folded to a
+  constant), so a pattern can replace it later; a consumer that takes a
+  pattern away puts this image on the slot.
 
 Values of the instance: the record has the values of an object in its first
 state. Wear (`Instance Wear`) is 0 and is always an input, so a consumer can

@@ -28,7 +28,8 @@
 //! shader parameters the presets export, and [`with_linked_parameters`] adds
 //! them to the slots that the customizer links (the universal scalp takes
 //! the hair's). A CHF value whose parameter is not in that set is a warning
-//! and is not applied.
+//! and is not applied. [`exported_texture_slots`] gives the texture slots
+//! that the presets export (the pattern slots of makeup and tattoo).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -178,7 +179,51 @@ pub fn customizable_materials(db: &Database) -> HashMap<u32, CustomizableMateria
 /// is what a CHF can carry. A CHF colour whose parameter is not here is not
 /// applied (`super::material_overrides::customize_material`).
 pub fn exported_parameters(db: &Database) -> HashMap<u32, BTreeSet<String>> {
-    let mut out: HashMap<u32, BTreeSet<String>> = HashMap::new();
+    preset_lists(db, "shaderParamsToExport", |v| match v {
+        Value::String(n) => Some(((*n).to_owned(), String::new())),
+        _ => None,
+    })
+    .into_iter()
+    .map(|(slot, names)| (slot, names.into_keys().collect()))
+    .collect()
+}
+
+/// The texture slots (`TexSlotN`) that the game's serialization presets
+/// export, by CHF material slot, each with the preset's name for it: each
+/// `textureSlotsToExport` item (`SCharacterSerializationTexture`) of a
+/// preset's `materialSettings` names one shader slot by its number and gives
+/// its `debugName` (`Tattoo`). These are the slots that the customizer fills
+/// with a pattern (the blemishes, the 3 makeup layers, the tattoo).
+pub fn exported_texture_slots(db: &Database) -> HashMap<u32, BTreeMap<String, String>> {
+    preset_lists(db, "textureSlotsToExport", |v| {
+        let n: i64 = match object_field(v, "slot")? {
+            Value::Int8(n) => (*n).into(),
+            Value::Int16(n) => (*n).into(),
+            Value::Int32(n) => (*n).into(),
+            Value::UInt8(n) => (*n).into(),
+            Value::UInt16(n) => (*n).into(),
+            Value::UInt32(n) => (*n).into(),
+            _ => return None,
+        };
+        let name = match object_field(v, "debugName") {
+            Some(Value::String(name)) => (*name).to_owned(),
+            _ => String::new(),
+        };
+        Some((format!("TexSlot{n}"), name))
+    })
+}
+
+/// For each record of type `CharacterSerializationSettingsPreset`, each
+/// `materialSettings` item adds what `item` makes of each element of its list
+/// `field` (a key and a name; the first non-empty name of a key is kept) to
+/// the slot of its `attachmentName` (the CRC32 of the lower-case name, as in
+/// [`customizable_materials`]).
+fn preset_lists(
+    db: &Database,
+    field: &str,
+    item: impl Fn(&Value) -> Option<(String, String)>,
+) -> HashMap<u32, BTreeMap<String, String>> {
+    let mut out: HashMap<u32, BTreeMap<String, String>> = HashMap::new();
     let Some(sid) = db.struct_id("CharacterSerializationSettingsPreset") else { return out };
     let path = match db.compile_path::<Value>(sid, "materialSettings") {
         Ok(path) => path,
@@ -189,19 +234,21 @@ pub fn exported_parameters(db: &Database) -> HashMap<u32, BTreeSet<String>> {
     };
     for record in db.records_of_type(sid) {
         let Ok(values) = db.query::<Value>(&path, record) else { continue };
-        let items = values.iter().flat_map(|v| match v {
+        let settings = values.iter().flat_map(|v| match v {
             Value::Array(items) => items.iter().collect::<Vec<_>>(),
             other => vec![other],
         });
-        for item in items {
-            let Some(Value::String(attachment)) = object_field(item, "attachmentName") else { continue };
-            let Some(Value::Array(names)) = object_field(item, "shaderParamsToExport") else { continue };
+        for setting in settings {
+            let Some(Value::String(attachment)) = object_field(setting, "attachmentName") else { continue };
+            let Some(Value::Array(list)) = object_field(setting, field) else { continue };
             let slot = crc32fast::hash(attachment.to_lowercase().as_bytes());
-            let names = names.iter().filter_map(|n| match n {
-                Value::String(n) => Some((*n).to_owned()),
-                _ => None,
-            });
-            out.entry(slot).or_default().extend(names);
+            let names = out.entry(slot).or_default();
+            for (key, name) in list.iter().filter_map(&item) {
+                let known = names.entry(key).or_default();
+                if known.is_empty() {
+                    *known = name;
+                }
+            }
         }
     }
     out

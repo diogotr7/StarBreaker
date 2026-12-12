@@ -9,6 +9,10 @@ The scene's wear slider gives the ``Instance Wear`` input; an Attribute node
 (Object) gives ``Instance Glow`` from the object (``runtime/instance_glow.py``). A graph that is not a
 compiled translation (``COMPAT_LIGHTING_TYPES``, lighting type ``hair_lobes``)
 labels its ``SB To Principled`` node and the material (``PROP_TRANSLATED_CLASS``).
+An input that a character's face control edits (``root_entity.character.controls``,
+WOR-1670) is linked to the output of the character's controls group
+(``character/face_nodes.py``); a sample of a texture slot with a pattern control keeps
+its two images (the character file's, the engine default) for the panel's switch.
 The blend mode, the shadow mode, the backface setting and the shadowless wrapper
 come from the template plan, through shared material settings and decal wiring.
 
@@ -30,6 +34,8 @@ import bpy
 from .strict_materials import strict_translated
 from .missing_data import MissingDataMixin, hidden_when_untranslated
 
+from ...character import face_nodes
+from ...character.face_controls import PATTERN, Control, controls_for, parse_controls
 from ...manifest import PaletteRecord, SubmaterialRecord
 from ...palette import palette_decal_color, palette_decal_texture, palette_finish_glossiness_factor, palette_finish_specular
 from ..constants import (
@@ -268,6 +274,27 @@ class TranslatedMixin(MissingDataMixin):
             images[key] = self._load_image_for_color_space(path, is_color=key[1], stored_values=True)
         return images[key]
 
+    def _face_controls(self, material_path: str | None, index: int) -> tuple[dict[str, Control], Any]:
+        """The face controls of one submaterial by input name, and the character's controls group."""
+        state = self._translated_state()
+        if "face_controls" not in state:
+            controls = parse_controls(getattr(self.package.scene, "raw", None))
+            tree = face_nodes.ensure_group(self.package.package_name, controls) if controls else None
+            state["face_controls"] = (controls, tree)
+        controls, tree = state["face_controls"]
+        return controls_for(controls, material_path, index), tree
+
+    def _pattern_off_image(self, submaterial: SubmaterialRecord, texture: str, source: GraphInput) -> tuple[str, Any] | None:
+        """The texture slot of the image `texture` and the engine default image of the slot, if it has one."""
+        record = (submaterial.raw.get("shader_graph") or {}).get("slot_defaults") or {}
+        entry = record.get(texture)
+        if not isinstance(entry, dict) or not entry.get("slot") or not entry.get("image"):
+            return None
+        resolved = self.package.resolve_path(entry["image"])
+        if resolved is None or not resolved.is_file():
+            return None
+        return entry["slot"], self._translated_image(str(resolved), source)
+
     def _build_translated_material(
         self,
         material: bpy.types.Material,
@@ -275,6 +302,7 @@ class TranslatedMixin(MissingDataMixin):
         palette: PaletteRecord | None,
         plan: Any,
         ui_image_path: str | None = None,
+        material_path: str | None = None,
     ) -> bool:
         translation = self._translation_for(material.name, submaterial, palette)
         if translation is None:
@@ -301,13 +329,19 @@ class TranslatedMixin(MissingDataMixin):
             node = nodes.new("ShaderNodeGroup")
             node.node_tree = group
             stage_nodes.append(node)
+        controls, controls_tree = self._face_controls(material_path, submaterial.index) if material_path else ({}, None)
         sample_nodes = {}
         for sample in graph_plan.samples:
             node = nodes.new("ShaderNodeTexImage")
             node.extension = "REPEAT"
-            node.image = self._translated_image(files[sample.op.texture], data_input(graph, sample.op.texture))
+            source_input = data_input(graph, sample.op.texture)
+            node.image = self._translated_image(files[sample.op.texture], source_input)
             node.label = sample.op.label or sample.op.texture
             sample_nodes[sample.op.id] = node
+            off = self._pattern_off_image(submaterial, sample.op.texture, source_input) if controls else None
+            pattern = controls.get(off[0]) if off is not None else None
+            if pattern is not None and pattern.kind == PATTERN:
+                face_nodes.bind_pattern(node, controls_tree, pattern, node.image, off[1])
         uv_nodes: dict[str, Any] = {}
         palette_node: list[Any] = []
         glow_node: list[Any] = []
@@ -326,6 +360,8 @@ class TranslatedMixin(MissingDataMixin):
                     links.new(palette_socket(item), socket)
                 elif item.name == INSTANCE_WEAR_INPUT and item.input_class in ("parameter", "packed_field"):
                     set_socket_value(socket, self._wear_strength(), value_type)
+                elif item.input_class == "parameter" and item.name in controls and controls[item.name].kind != PATTERN:
+                    links.new(face_nodes.control_socket(nodes, controls_tree, controls[item.name]), socket)
                 elif item.name == INSTANCE_GLOW_INPUT and item.input_class == "parameter" and value_type == VECTOR:
                     if not glow_node:
                         glow_node.append(nodes.new("ShaderNodeAttribute"))

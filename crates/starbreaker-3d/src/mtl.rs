@@ -149,6 +149,22 @@ pub struct SubMaterial {
     pub authored_textures: Vec<AuthoredTexture>,
     /// Raw authored non-texture child blocks such as `VertexDeform`.
     pub authored_child_blocks: Vec<AuthoredBlock>,
+    /// What the add-on edits after import (not in the `.mtl` file).
+    pub editable: EditableInputs,
+}
+
+/// The inputs of a submaterial that the add-on edits after import: the
+/// controls of the character customizer (WOR-1670). Empty for each material
+/// that is not a character's.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct EditableInputs {
+    /// Public parameters that stay graph inputs also when their value is 0
+    /// (`starbreaker_shadergraph::binding::MaterialValues::live_params`).
+    pub params: std::collections::BTreeSet<String>,
+    /// Texture slots (`TexSlotN`) that stay image reads when they are empty:
+    /// the engine's default texture of the slot is bound as an image, not
+    /// folded to its constant, so the add-on can put a pattern there.
+    pub texture_slots: std::collections::BTreeSet<String>,
 }
 
 /// A single layer from a LayerBlend/HardSurface material's MatLayers section.
@@ -1027,6 +1043,7 @@ fn parse_sub_material(
     }
 
     SubMaterial {
+        editable: Default::default(),
         name,
         shader,
         diffuse,
@@ -1277,6 +1294,7 @@ mod tests {
 
     fn dummy_submaterial(shader: &str, string_gen_mask: &str) -> SubMaterial {
         SubMaterial {
+            editable: Default::default(),
             name: String::new(),
             shader: shader.to_string(),
             diffuse: [1.0, 1.0, 1.0],
@@ -1590,6 +1608,7 @@ mod tests {
     #[test]
     fn submaterial_metallic_uses_authored_data_not_name() {
         let material = SubMaterial {
+            editable: Default::default(),
             name: "chrome".to_string(),
             shader: String::new(),
             diffuse: [1.0, 1.0, 1.0],

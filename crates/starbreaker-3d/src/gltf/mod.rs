@@ -441,6 +441,7 @@ mod tests {
     fn shared_material_file() -> crate::mtl::MtlFile {
         crate::mtl::MtlFile {
             materials: vec![crate::mtl::SubMaterial {
+                editable: Default::default(),
                 name: "shared".into(),
                 shader: "Illum".into(),
                 diffuse: [1.0, 1.0, 1.0],
@@ -476,6 +477,7 @@ mod tests {
     fn layered_material_file() -> crate::mtl::MtlFile {
         crate::mtl::MtlFile {
             materials: vec![crate::mtl::SubMaterial {
+                editable: Default::default(),
                 name: "layered".into(),
                 shader: "LayerBlend_V2".into(),
                 diffuse: [1.0, 1.0, 1.0],
@@ -670,6 +672,7 @@ mod tests {
     fn phase_two_material_file() -> crate::mtl::MtlFile {
         crate::mtl::MtlFile {
             materials: vec![crate::mtl::SubMaterial {
+                editable: Default::default(),
                 name: "glass_console".into(),
                 shader: "GlassPBR".into(),
                 diffuse: [0.6, 0.7, 0.8],
@@ -718,6 +721,7 @@ mod tests {
     fn transparent_material_file() -> crate::mtl::MtlFile {
         crate::mtl::MtlFile {
             materials: vec![crate::mtl::SubMaterial {
+                editable: Default::default(),
                 name: "hidden_panel".into(),
                 shader: "HardSurface".into(),
                 diffuse: [1.0, 1.0, 1.0],
@@ -749,6 +753,7 @@ mod tests {
     fn screen_material_file() -> crate::mtl::MtlFile {
         crate::mtl::MtlFile {
             materials: vec![crate::mtl::SubMaterial {
+                editable: Default::default(),
                 name: "mfd_screen".into(),
                 shader: "DisplayScreen".into(),
                 diffuse: [0.1, 0.2, 0.3],
@@ -787,6 +792,7 @@ mod tests {
     fn semantic_variant_material_file(pattern_index: &str) -> crate::mtl::MtlFile {
         crate::mtl::MtlFile {
             materials: vec![crate::mtl::SubMaterial {
+                editable: Default::default(),
                 name: "shared".into(),
                 shader: "Illum".into(),
                 diffuse: [1.0, 1.0, 1.0],
@@ -825,6 +831,7 @@ mod tests {
     fn nodraw_material_file() -> crate::mtl::MtlFile {
         crate::mtl::MtlFile {
             materials: vec![crate::mtl::SubMaterial {
+                editable: Default::default(),
                 name: "nodraw_panel".into(),
                 shader: "NoDraw".into(),
                 diffuse: [1.0, 1.0, 1.0],
@@ -856,6 +863,7 @@ mod tests {
     fn decal_material_file() -> crate::mtl::MtlFile {
         crate::mtl::MtlFile {
             materials: vec![crate::mtl::SubMaterial {
+                editable: Default::default(),
                 name: "livery_decal".into(),
                 shader: "MeshDecal".into(),
                 diffuse: [1.0, 1.0, 1.0],

@@ -50,7 +50,7 @@ class MaterialBuildMixin:
         material.use_nodes = True
         plan = template_plan_for_submaterial(submaterial)
         translated = plan.template_key != "nodraw" and self._build_translated_material(
-            material, submaterial, palette, plan, ui_image_path
+            material, submaterial, palette, plan, ui_image_path, sidecar.source_material_path
         )
         missing_cause = None if plan.template_key == "nodraw" else self._missing_data_cause(submaterial, translated)
         if translated:

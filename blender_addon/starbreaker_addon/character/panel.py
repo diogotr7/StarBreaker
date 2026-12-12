@@ -5,6 +5,7 @@ sections as in-layout panels (`layout.panel_prop`) whose open state is stored
 in `state.StarBreakerCharacterState`, so it is saved in the `.blend`. With no
 character in the scene only section 1 opens; the others are grey, under one
 line that says why.
+Section 2: the face colours and amounts (`face_panel.py`, WOR-1670).
 Sections 4 and 5: the slot map (`slot_map.py`), with a header switch for the
 hotspots on the model (`hotspots.py`). Section 1: "New male" / "New female" (`STARBREAKER_OT_character_new`, the
 game's default file), "Load .chf" (`STARBREAKER_OT_character_load_chf`), the
@@ -20,7 +21,7 @@ import json
 import bpy
 from bpy.props import EnumProperty, StringProperty
 
-from . import armour, armour_ops, armour_scene, operators, picture, scene_import, slot_map, source, state
+from . import armour, armour_ops, armour_scene, face_panel, operators, picture, scene_import, slot_map, source, state
 from .cli_command import GENDERS
 from .cli_result import BuildResult
 
@@ -161,7 +162,7 @@ def _draw_later(text: str):
 # (stored open-state property, title, icon, body)
 SECTIONS = (
     ("show_character", "1  Character", "ARMATURE_DATA", _draw_character),
-    ("show_face", "2  Face", "USER", _draw_later("Shape, skin, eyes, hair and beard, makeup, tattoo")),
+    ("show_face", "2  Face", "USER", face_panel.draw_face),
     ("show_body", "3  Body", "OUTLINER_OB_ARMATURE", _draw_later("Our own sliders: the game has no body shape data")),
     ("show_armour", "4  Armour and clothes", "MOD_CLOTH", slot_map.draw_slots),
     ("show_gear", "5  Weapons and gear", "TOOL_SETTINGS", slot_map.draw_ports),

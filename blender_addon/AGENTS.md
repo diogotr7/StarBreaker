@@ -149,6 +149,12 @@ prefer a one-liner or a compact code block over prose.
   `scene.blend` a package child has one anchor per mesh object of its asset (`<mesh object>_anchor`), its
   node objects are `<mesh object>_<i>_<node>`, and an item's own armature sits below its anchor.
   Probes: `tests/character_gear_blender_probe.py` (synthetic), `character_gear_export_probe.py` (game data).
+- Face controls (WOR-1670, `character/face_controls.py`, `face_nodes.py`, `face_panel.py`): one node group
+  `SB Character Controls <package>` per character, one Value/RGB node per control, linked by
+  `translated.py` into each target socket; a slider writes that node. A pattern switch swaps the sample
+  node's image: both images need `use_fake_user`, or the refresh purge and a save drop the unused one.
+  Probes: `tests/character_face_controls_probe.py` (live = baked, one change reaches head and body),
+  `tests/character_face_screens.py` (section 2 screenshot).
 - Blender 5.3 `FunctionNodeCompare` has only the inputs of its data type: INT `A`/`B` are `inputs[0]`/`[1]`.
 - `blender -b`: `ed.undo` polls False until the stack has two steps; push one after the change.
   A registered `GizmoGroup` is not an attribute of `bpy.types`.

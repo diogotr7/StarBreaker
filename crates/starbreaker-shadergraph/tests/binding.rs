@@ -1860,3 +1860,29 @@ fn a_layer_word_has_no_material_only_factor() {
         assert!(Table::parse(&bad).unwrap_err().contains("not of a layer"), "{factor}");
     }
 }
+
+/// A public parameter that the add-on controls after import (a control of
+/// the character customizer, `MaterialValues::live_params`) stays an input
+/// when the material's value is 0. Another parameter at 0 still folds.
+#[test]
+fn a_listed_parameter_stays_live_at_zero() {
+    let table = Table::parse(DEMO).expect("the table parses");
+    let mut m = material();
+    m.params.insert("Freckles".to_owned(), vec![0.0]);
+    m.params.insert("Tone".to_owned(), vec![0.0, 0.0, 0.0]);
+    m.params.insert("Other".to_owned(), vec![0.0]);
+    m.live_params = ["Freckles", "Tone"].map(str::to_owned).into();
+    let b = TableBinding::new(&table, &m);
+    assert!(!b.live("MAT.Freckles", None, Unpack::Float).unwrap().foldable);
+    assert!(!b.live("MAT.Tone.y", None, Unpack::Float).unwrap().foldable);
+    assert!(b.live("MAT.Other", None, Unpack::Float).unwrap().foldable);
+
+    let mut g = Graph::new();
+    let leaves = ["MAT.Freckles", "MAT.Tone.y", "MAT.Other"].map(|l| g.leaf(Kind::F, l));
+    let sum = g.op(ScalarOp::Add, &leaves[..2]);
+    let out = g.op(ScalarOp::Add, &[sum, leaves[2]]);
+    let v = specialize(&g, &[out], &b).unwrap();
+    let live: Vec<(&str, Option<f32>)> = v.live.iter().map(|(k, l)| (k.as_str(), l.value)).collect();
+    assert_eq!(live, [("live:Freckles", Some(0.0)), ("live:Tone.y", Some(0.0))]);
+    assert_eq!(v.folded.keys().map(String::as_str).collect::<Vec<_>>(), ["live:Other"]);
+}

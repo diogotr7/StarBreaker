@@ -1637,6 +1637,7 @@ mod tests {
 
     fn test_material() -> mtl::SubMaterial {
         mtl::SubMaterial {
+            editable: Default::default(),
             name: String::new(),
             shader: "HardSurface".to_string(),
             diffuse: [1.0, 1.0, 1.0],
