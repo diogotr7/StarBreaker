@@ -662,6 +662,12 @@ export async function dnaPreviewGlb(dna: DnaInput, full: boolean): Promise<Array
   return invoke<ArrayBuffer>("dna_preview_glb", { dna, full });
 }
 
+/** The highest head id a face-part blend can name for `gender` (read from
+ *  the head .dna's variant records). */
+export async function dnaHeadIdMax(gender: Gender): Promise<number> {
+  return invoke<number>("dna_head_id_max", { gender });
+}
+
 /** Build the DNA's .chf and write it to `path` (chosen via the save dialog). */
 export async function dnaExportChfTo(dna: DnaInput, path: string): Promise<void> {
   return invoke<void>("dna_export_chf_to", { dna, path });

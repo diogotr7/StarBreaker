@@ -7,7 +7,8 @@ import { locationFromParts, partsFromLocation } from "../../lib/dna";
 interface Props {
   values: [number, number, number, number];
   headIds: [number, number, number, number];
-  headIdMax: number;
+  /** Highest head id; null while it loads (the head-id inputs are disabled). */
+  headIdMax: number | null;
   onValues: (parts: [number, number, number, number]) => void;
   onHeadId: (corner: number, id: number) => void;
 }
@@ -31,11 +32,13 @@ export function QuadBlendPad({ values, headIds, headIdMax, onValues, onHeadId }:
     <input
       type="number"
       min={0}
-      max={headIdMax}
+      max={headIdMax ?? undefined}
+      disabled={headIdMax === null}
       value={headIds[corner]}
-      onChange={(e) =>
-        onHeadId(corner, Math.max(0, Math.min(headIdMax, Number(e.target.value) || 0)))
-      }
+      onChange={(e) => {
+        if (headIdMax === null) return;
+        onHeadId(corner, Math.max(0, Math.min(headIdMax, Number(e.target.value) || 0)));
+      }}
       className="w-8 bg-bg-deep border border-border rounded text-text text-[10px] text-center px-0.5 py-0.5 focus:outline-none focus:border-primary/50"
     />
   );

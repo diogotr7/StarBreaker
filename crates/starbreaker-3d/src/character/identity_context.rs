@@ -429,6 +429,12 @@ impl HeadAssets {
         Ok(slots.iter().chain(&item_slots).map(pick).collect())
     }
 
+    /// Number of source heads (the master `.dna`'s variant records): a CHF
+    /// blend's `head_id` is valid below it.
+    pub(crate) fn head_count(&self) -> Result<usize, CharacterError> {
+        Ok(DnaFile::read(&self.dna_bytes)?.variant_records.len())
+    }
+
     /// P4k `.skin` path of the head.
     pub(crate) fn head_skin_path(&self) -> &str {
         &self.head_skin_path
@@ -481,6 +487,12 @@ impl HeadIdentityContext {
     /// otherwise.
     pub fn bind_part_materials(&mut self, p4k: &MappedP4k, parts: &[WornGeometry]) -> Result<(), CharacterError> {
         self.assets.bind_part_materials(p4k, parts)
+    }
+
+    /// Number of source heads for this gender ([`HeadAssets::head_count`]):
+    /// the editor offers `head_id`s `0..head_count`.
+    pub fn head_count(&self) -> Result<usize, CharacterError> {
+        self.assets.head_count()
     }
 
     /// Build a rest-pose, per-character neutral-identity head GLB.
@@ -602,6 +614,47 @@ mod tests {
             hi > 0.0 && lo / hi < 0.5,
             "left-eyebrow-only edit must be one-sided, got half sums {neg:.4} / {pos:.4}"
         );
+    }
+
+    /// `head_count` is the number of heads a CHF blend can name: every
+    /// `head_id` below it builds, the first one at it is out of range. This is
+    /// the bound the app's editor offers (WOR-1715), for both genders. Skipped
+    /// unless Data.p4k is discoverable.
+    #[test]
+    fn head_count_bounds_the_valid_head_ids() {
+        use starbreaker_chf::{DnaBlend, FacePart};
+        let Some(p4k) = crate::test_p4k::p4k() else { return };
+        for chf_name in ["masculinedefault.chf", "femininedefault.chf"] {
+            let chf_bytes = p4k
+                .read_file(&format!(r"Data\Libs\CharacterCustomizer\{chf_name}"))
+                .unwrap_or_else(|e| panic!("read {chf_name}: {e}"));
+            let dna = starbreaker_chf::ChfFile::from_chf(&chf_bytes).unwrap().parse().unwrap().dna;
+            let ctx = HeadIdentityContext::load(&p4k, dna.gender_hash).expect("ctx");
+            let count = ctx.head_count().expect("head count");
+            assert!(count > 1, "{chf_name}: head count {count}");
+            let with_nose_head = |head_id: u16| {
+                let mut d = dna.clone();
+                d.face_parts.insert(
+                    FacePart::Nose,
+                    [
+                        DnaBlend { value: 65535, head_id },
+                        DnaBlend { value: 0, head_id: 0 },
+                        DnaBlend { value: 0, head_id: 0 },
+                        DnaBlend { value: 0, head_id: 0 },
+                    ],
+                );
+                d.max_head_id = d.max_head_id.max(head_id);
+                d
+            };
+            let last = u16::try_from(count - 1).unwrap();
+            ctx.build_glb(&with_nose_head(last), false, false)
+                .unwrap_or_else(|e| panic!("{chf_name}: head_id {last} must build: {e}"));
+            assert!(
+                ctx.build_glb(&with_nose_head(last + 1), false, false).is_err(),
+                "{chf_name}: head_id {} must be out of range",
+                last + 1
+            );
+        }
     }
 
     /// `build_expression_glb` must emit a parseable glTF carrying exactly one

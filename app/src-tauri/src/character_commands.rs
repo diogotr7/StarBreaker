@@ -4,7 +4,8 @@
 //! `starbreaker_3d::character::HeadIdentityContext` from app state.
 //!
 //! Commands: [`dna_preview_glb`] (live head GLB, with the loaded file's head
-//! items), and the disk-IO variants [`dna_export_chf_to`] (the loaded file
+//! items), [`dna_head_id_max`] (the editor's head-id bound, from the head
+//! `.dna`), and the disk-IO variants [`dna_export_chf_to`] (the loaded file
 //! with the edited face, `crate::character_file`) / [`dna_export_glb_to`],
 //! which take a filesystem path and perform the write in Rust, matching
 //! the app's existing dialog-then-Rust-IO convention (see `extract_p4k_file`).
@@ -258,6 +259,16 @@ pub fn dna_preview_glb(
     // and force a full JSON encode/decode on every drag).
     let glb = ctx.build_glb_with_items(&chf_dna, full, false, items)?;
     Ok(tauri::ipc::Response::new(glb))
+}
+
+/// The highest `head_id` a face-part blend can name for `gender`: the head
+/// `.dna`'s variant record count minus one (ids start at 0, the bind pose).
+#[tauri::command]
+pub fn dna_head_id_max(state: State<'_, AppState>, gender: Gender) -> Result<usize, AppError> {
+    let ctx = context_for(&state, gender)?;
+    ctx.head_count()?
+        .checked_sub(1)
+        .ok_or_else(|| AppError::Internal("head .dna has no variant records".into()))
 }
 
 /// List the idle facial-expression sets (emotion + variation indices)

@@ -7,6 +7,7 @@ import {
   type LoadedChf,
   dnaPreviewGlb,
   dnaListExpressions,
+  dnaHeadIdMax,
   dnaExpressionAnimGlb,
   type ExpressionSet,
 } from "../lib/commands";
@@ -26,6 +27,9 @@ interface CharacterState {
   setFull: (full: boolean) => void;
   setPart: (partIndex: number, blendIndex: number, value: number, headId: number) => void;
   regenerate: () => void;
+  /** Highest head id for the current gender (from the head .dna); null until loaded. */
+  headIdMax: number | null;
+  loadHeadIdMax: () => void;
   emotions: ExpressionSet[];
   emotion: string | null;
   variation: number;
@@ -71,6 +75,7 @@ export const useCharacterStore = create<CharacterState>((set, get) => ({
   glb: null,
   loading: false,
   error: null,
+  headIdMax: null,
   emotions: [],
   emotion: null,
   variation: 1,
@@ -130,6 +135,16 @@ export const useCharacterStore = create<CharacterState>((set, get) => ({
   },
   setVariation: (variation) => set({ variation }),
   setIntensity: (intensity) => set({ intensity }),
+
+  loadHeadIdMax: () => {
+    const gender = get().dna.gender;
+    set({ headIdMax: null });
+    dnaHeadIdMax(gender)
+      .then((max) => {
+        if (get().dna.gender === gender) set({ headIdMax: max });
+      })
+      .catch((e) => set({ error: String(e) }));
+  },
 
   loadExpressions: () => {
     const gender = get().dna.gender;

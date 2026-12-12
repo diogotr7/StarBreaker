@@ -25,7 +25,6 @@ export const FACE_PARTS = [
 ] as const;
 
 export const blendTotal = 65534;
-export const headIdMax: Record<Gender, number> = { Male: 59, Female: 47 };
 
 /** Blue-dot position (0..1, 0..1) from 4 corner weights (TL, TR, BR, BL). */
 export function locationFromParts(
@@ -81,9 +80,11 @@ export function emptyDna(gender: Gender): DnaInput {
   };
 }
 
-/** Randomized DNA. Mirrors L/R pairs so faces stay sensible. */
-export function getRandDna(gender: Gender): DnaInput {
-  const maxId = headIdMax[gender];
+/**
+ * Randomized DNA over head ids 1..=maxId (`maxId` from the head .dna, via
+ * `dnaHeadIdMax`). Mirrors L/R pairs so faces stay sensible.
+ */
+export function getRandDna(gender: Gender, maxId: number): DnaInput {
   const randPart = (): FacePartBlends => {
     let total = blendTotal;
     const out: Blend[] = [];

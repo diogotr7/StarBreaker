@@ -264,6 +264,7 @@ fn main() {
             commands::uninstall_blender_addon,
             commands::reload_blender_addon,
             character_commands::dna_preview_glb,
+            character_commands::dna_head_id_max,
             character_commands::dna_export_chf_to,
             character_commands::dna_export_glb_to,
             character_file::chf_load,

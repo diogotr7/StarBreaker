@@ -39,6 +39,8 @@ export function CharacterBuilder() {
   const setFull = useCharacterStore((s) => s.setFull);
   const regenerate = useCharacterStore((s) => s.regenerate);
   const loadExpressions = useCharacterStore((s) => s.loadExpressions);
+  const headIdMax = useCharacterStore((s) => s.headIdMax);
+  const loadHeadIdMax = useCharacterStore((s) => s.loadHeadIdMax);
   const loaded = useCharacterStore((s) => s.loaded);
   const loadChfFile = useCharacterStore((s) => s.loadChf);
   const unloadChf = useCharacterStore((s) => s.unloadChf);
@@ -75,9 +77,10 @@ export function CharacterBuilder() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // (Re)load idle expressions on mount and whenever gender changes.
+  // (Re)load idle expressions and the head-id bound on mount and whenever gender changes.
   useEffect(() => {
     loadExpressions();
+    loadHeadIdMax();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dna.gender]);
 
@@ -178,7 +181,8 @@ export function CharacterBuilder() {
             Export to Blender
           </button>
           <button
-            onClick={() => setDna(getRandDna(dna.gender))}
+            onClick={() => headIdMax !== null && setDna(getRandDna(dna.gender, headIdMax))}
+            disabled={headIdMax === null}
             className={toolbarBtn}
           >
             Randomize
