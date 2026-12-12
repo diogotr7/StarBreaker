@@ -6,7 +6,9 @@
 //!
 //! - `HumanSkin_V2` with `%TONE_ADJUSTMENT`: the skin tone
 //!   (`GetMaterialAttribs`: `FinalSkinTone`, `SourceAverageColor`,
-//!   `SourceDetail` and the tone adjustment mask), [`skin_tone`].
+//!   `SourceDetail` and the tone adjustment mask), [`skin_tone`]; with
+//!   `%CUSTOMISATION_ADVANCED`, the blemishes, tattoo and makeup on top
+//!   ([`super::preview_skin`], which bakes the skin).
 //! - `Eye`, the eyeball (no overlay flag), not procedural: the iris colour
 //!   (`GatherCommonShadingAttribs`: `IrisColor` over the diffuse, the
 //!   diffuse alpha is the iris), [`eye_albedo`].
@@ -29,8 +31,9 @@
 //! ([`starbreaker_shadergraph::binding::declaration_default`]). Parameters
 //! take the material's value, else the shader's default (the decoded source,
 //! [`starbreaker_shadercache::defaults::param_defaults`]). [`ShaderFacts`]
-//! ([`super::preview_inputs`]) caches both and reads the textures. Makeup, tattoo and blemishes (`%CUSTOMISATION_ADVANCED`) are
-//! not baked.
+//! ([`super::preview_inputs`]) caches both and reads the textures. The
+//! procedural eyeball (`%EYE_PROCEDURAL_EYEBALL`) is not baked: no material
+//! of the game data has it.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -211,7 +214,14 @@ pub(crate) fn apply(
             continue;
         }
         let baked = match sub.shader.as_str() {
-            s if s.eq_ignore_ascii_case("HumanSkin_V2") && has("TONE_ADJUSTMENT") => bake_skin(p4k, shaders, sub, &flags, mip),
+            s if s.eq_ignore_ascii_case("HumanSkin_V2") && (has("TONE_ADJUSTMENT") || has("CUSTOMISATION_ADVANCED")) => {
+                super::preview_skin::bake_skin(p4k, shaders, sub, &flags, mip).map(|skin| Baked {
+                    png: Some(skin.png),
+                    factor: [1.0; 3],
+                    alpha: None,
+                    smoothness: Some(skin.smoothness),
+                })
+            }
             s if s.eq_ignore_ascii_case("Eye")
                 && !has("EYE_PROCEDURAL_EYEBALL")
                 && !has("EYE_AO_OVERLAY")
@@ -229,38 +239,21 @@ pub(crate) fn apply(
         }
         textures.alpha[i] = baked.alpha;
         sub.diffuse = baked.factor;
+        if let Some(s) = baked.smoothness {
+            // The GLB writer's roughness is `1 - Shininess / 255`.
+            sub.shininess = s * 255.0;
+        }
     }
 }
 
 /// A baked base colour: the texture (`None`: keep the loaded one), the
-/// factor it is multiplied by, and the alpha mode.
+/// factor it is multiplied by, and the alpha mode; and the smoothness that
+/// the shader gets, when it is not the bare `Shininess` (`None`: keep it).
 struct Baked {
     png: Option<Vec<u8>>,
     factor: [f32; 3],
     alpha: Option<AlphaConfig>,
-}
-
-fn bake_skin(p4k: &MappedP4k, shaders: &mut ShaderFacts, sub: &SubMaterial, flags: &BTreeSet<String>, mip: u32) -> Option<Baked> {
-    let p = shaders.params(sub, flags);
-    let tone = SkinTone {
-        final_tone: rgb(&p, "FinalSkinTone")?,
-        source_average: rgb(&p, "SourceAverageColor")?,
-        source_detail: scalar(&p, "SourceDetail")?,
-    };
-    let diffuse = shaders.image(p4k, sub, flags, "diffuseMap", mip)?;
-    let mask = shaders.image(p4k, sub, flags, "toneAdjustmentMaskTex", mip)?;
-    let (w, h) = (diffuse.w, diffuse.h);
-    let mut px = Vec::with_capacity(diffuse.px.len());
-    for y in 0..h {
-        for x in 0..w {
-            let d = diffuse.px[(y * w + x) as usize];
-            let albedo = [d[0] * sub.diffuse[0], d[1] * sub.diffuse[1], d[2] * sub.diffuse[2]];
-            let m = mask.at(x, y, w, h);
-            let c = skin_tone(albedo, [m[0], m[1], m[2]], &tone);
-            px.push([c[0], c[1], c[2], d[3]]);
-        }
-    }
-    Some(Baked { png: encode_srgb(w, h, &px), factor: [1.0; 3], alpha: None })
+    smoothness: Option<f32>,
 }
 
 fn bake_eye(p4k: &MappedP4k, shaders: &mut ShaderFacts, sub: &SubMaterial, flags: &BTreeSet<String>, mip: u32) -> Option<Baked> {
@@ -275,7 +268,7 @@ fn bake_eye(p4k: &MappedP4k, shaders: &mut ShaderFacts, sub: &SubMaterial, flags
             [c[0] * sub.diffuse[0], c[1] * sub.diffuse[1], c[2] * sub.diffuse[2], 1.0]
         })
         .collect();
-    Some(Baked { png: encode_srgb(diffuse.w, diffuse.h, &px), factor: [1.0; 3], alpha: None })
+    Some(Baked { png: encode_srgb(diffuse.w, diffuse.h, &px), factor: [1.0; 3], alpha: None, smoothness: None })
 }
 
 /// `HairPBR`'s forward pass discards a hair card's pixel whose opacity is
@@ -295,7 +288,7 @@ fn bake_hair(
     let tint = rgb(&p, "BaseTintColor")?;
     if has("HAIR_CAP") {
         // The colour map times the tint; its alpha blends.
-        return Some(Baked { png: None, factor: tint, alpha: Some(AlphaConfig::Blend) });
+        return Some(Baked { png: None, factor: tint, alpha: Some(AlphaConfig::Blend), smoothness: None });
     }
     let (cards, strands, coat) = (has("HAIR_CARDS"), has("HAIR_STRANDS"), has("HAIR_COAT"));
     let baked_data = !has("NO_BAKED_DATA");
@@ -362,7 +355,7 @@ fn bake_hair(
     // A card is cut at the forward pass's reference; the coat's opacity
     // blends (`reflectance.Opacity`).
     let alpha = if coat { AlphaConfig::Blend } else { AlphaConfig::Mask(HAIR_CARD_ALPHA_REF) };
-    Some(Baked { png: encode_srgb(w, h, &px), factor: [1.0; 3], alpha: Some(alpha) })
+    Some(Baked { png: encode_srgb(w, h, &px), factor: [1.0; 3], alpha: Some(alpha), smoothness: None })
 }
 
 #[cfg(test)]

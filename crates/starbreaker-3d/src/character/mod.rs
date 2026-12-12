@@ -46,6 +46,7 @@ pub mod material_overrides;
 pub(crate) mod rig_materials;
 pub mod preview_look;
 pub(crate) mod preview_tint;
+pub(crate) mod preview_skin;
 pub(crate) mod preview_inputs;
 pub mod dna_matrix;
 pub mod expression;

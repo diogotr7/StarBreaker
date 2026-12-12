@@ -207,6 +207,11 @@ mod tests {
         let head = find("shader_head");
         assert!(textured(head), "{head}");
         assert_eq!(head["pbrMetallicRoughness"]["baseColorFactor"], serde_json::json!([1.0, 1.0, 1.0, 1.0]));
+        // The skin's smoothness is `Shininess` times its gloss map times 0.8
+        // (`HumanSkin_V2`), not the bare `Shininess` 255: a roughness of 0 is
+        // a mirror, and a sun light draws white specks on it (WOR-1754).
+        let roughness = head["pbrMetallicRoughness"]["roughnessFactor"].as_f64().unwrap();
+        assert!(roughness >= 0.2, "head roughness {roughness}");
         assert!(textured(find("shader_eyeInner")));
         let hair = find("hair_31_m");
         assert!(textured(hair));

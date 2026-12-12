@@ -5,7 +5,8 @@
 //!   texture reads), and each family's parameter defaults and texture
 //!   declarations from the game's decoded shader source, by flags; a
 //!   submaterial's parameters ([`ShaderFacts::params`]) and the texture a
-//!   shader texture reads, an empty slot reading the engine default.
+//!   shader texture reads, an empty slot reading the engine default (else
+//!   the table's assumed channels, as a 1 × 1 image).
 //! - [`Image`]: a texture as linear RGBA ([`load_image`]), and
 //!   [`encode_srgb`] back to an sRGB PNG.
 
@@ -36,6 +37,13 @@ impl Image {
         self.px[(sy.min(self.h - 1) * self.w + sx.min(self.w - 1)) as usize]
     }
 
+    /// The texel at the texture coordinates `uv`, clamped to the edge
+    /// (nearest texel).
+    pub(super) fn sample(&self, uv: [f32; 2]) -> [f32; 4] {
+        let texel = |c: f32, n: u32| ((c * n as f32).floor().max(0.0) as u32).min(n - 1);
+        self.px[(texel(uv[1], self.h) * self.w + texel(uv[0], self.w)) as usize]
+    }
+
     pub(super) fn mean(&self) -> [f32; 4] {
         let mut sum = [0.0f64; 4];
         for p in &self.px {
@@ -56,24 +64,34 @@ fn linear_to_srgb(c: f32) -> f32 {
 }
 
 /// Read the texture `path` (a `.tif` names its `.dds`) at `mip`.
-pub(super) fn load_image(p4k: &MappedP4k, path: &str, mip: u32) -> Option<Image> {
+/// `attached`: the image attached to the texture (the gloss of a normal map,
+/// its alpha mips) as one channel in red, or `Ok(None)` when it has none.
+/// `Err` when the file does not load.
+pub(super) fn load_image(p4k: &MappedP4k, path: &str, mip: u32, attached: bool) -> Result<Option<Image>, ()> {
     let dds_path = path.strip_suffix(".tif").map(|b| format!("{b}.dds")).unwrap_or_else(|| path.to_owned());
     let p4k_path = datacore_path_to_p4k(&dds_path);
-    let bytes = p4k.read(p4k.entry_case_insensitive(&p4k_path)?).ok()?;
-    let dds = DdsFile::from_split(&bytes, &P4kSiblingReader { p4k, base_path: p4k_path }).ok()?;
+    let bytes = p4k.read(p4k.entry_case_insensitive(&p4k_path).ok_or(())?).map_err(|_| ())?;
+    let dds = DdsFile::from_split(&bytes, &P4kSiblingReader { p4k, base_path: p4k_path }).map_err(|_| ())?;
     let mip = (mip as usize).min(dds.mip_count().saturating_sub(1));
     let (w, h) = dds.dimensions(mip);
-    let rgba = dds.decode_rgba(mip).ok()?;
+    let f = |v: u8| v as f32 / 255.0;
+    if attached {
+        if !dds.has_alpha_mips() {
+            return Ok(None);
+        }
+        let px = dds.decode_alpha_mip(mip).map_err(|_| ())?.into_iter().map(|v| [f(v), 0.0, 0.0, 1.0]).collect();
+        return Ok(Some(Image { w, h, px }));
+    }
+    let rgba = dds.decode_rgba(mip).map_err(|_| ())?;
     let srgb = dds.is_srgb();
     let px = rgba
         .chunks_exact(4)
         .map(|c| {
-            let f = |v: u8| v as f32 / 255.0;
             let rgb = |v: u8| if srgb { srgb_to_linear(f(v)) } else { f(v) };
             [rgb(c[0]), rgb(c[1]), rgb(c[2]), f(c[3])]
         })
         .collect();
-    Some(Image { w, h, px })
+    Ok(Some(Image { w, h, px }))
 }
 
 /// A linear RGBA image as an sRGB PNG.
@@ -81,6 +99,14 @@ pub(super) fn encode_srgb(w: u32, h: u32, px: &[[f32; 4]]) -> Option<Vec<u8>> {
     let byte = |v: f32| (saturate(v) * 255.0).round() as u8;
     let rgba = px.iter().flat_map(|p| [byte(linear_to_srgb(p[0])), byte(linear_to_srgb(p[1])), byte(linear_to_srgb(p[2])), byte(p[3])]).collect();
     encode_png_rgba(w, h, rgba).map(|png| tag_png_color_encoding(png, true))
+}
+
+/// Where a shader texture's texels come from.
+enum Source {
+    /// A file; `attached`: its attached image (binding table).
+    File { path: String, attached: bool, absent: Option<[f32; 4]> },
+    /// An empty slot with no engine default: the binding table's channels.
+    Constant([f32; 4]),
 }
 
 /// The shader facts that the tint reads: the binding tables, and each
@@ -155,25 +181,39 @@ impl ShaderFacts {
         out
     }
 
-    /// The file that the shader texture `name` of `sub` reads: the file in
-    /// its material slot (binding table), else the engine's default texture
-    /// of the declaration.
-    fn texture_file(&mut self, sub: &SubMaterial, flags: &BTreeSet<String>, name: &str) -> Option<String> {
-        let slot = self.tables.iter().find(|t| t.family.eq_ignore_ascii_case(&sub.shader))?.material_textures.get(name)?.slot.clone();
-        if let Some(t) = sub.texture_slots.iter().find(|t| t.slot.eq_ignore_ascii_case(&slot) && !t.path.is_empty() && !t.is_virtual) {
-            return Some(t.path.clone());
+    /// What the shader texture `name` of `sub` reads: the file in its
+    /// material slot (binding table), else the engine's default texture of
+    /// the declaration, else the table's assumed channels of an empty slot
+    /// (the order of the shader graph export, `shader_graph::textures`).
+    fn texture_source(&mut self, sub: &SubMaterial, flags: &BTreeSet<String>, name: &str) -> Option<Source> {
+        let rule = self.tables.iter().find(|t| t.family.eq_ignore_ascii_case(&sub.shader))?.material_textures.get(name)?.clone();
+        if let Some(t) = sub.texture_slots.iter().find(|t| t.slot.eq_ignore_ascii_case(&rule.slot) && !t.path.is_empty() && !t.is_virtual) {
+            return Some(Source::File { path: t.path.clone(), attached: rule.attached, absent: rule.absent.map(|a| a.channels) });
         }
         let declarations = &self.family(&sub.shader, flags).1;
-        let engine_slot = declarations.slots.get(name)?;
-        declaration_default(engine_slot, declarations.usages.get(name).map(String::as_str)).map(|d| d.file.to_owned())
+        let default = declarations
+            .slots
+            .get(name)
+            .and_then(|slot| declaration_default(slot, declarations.usages.get(name).map(String::as_str)))
+            .map(|d| Source::File { path: d.file.to_owned(), attached: rule.attached, absent: rule.absent.as_ref().map(|a| a.channels) });
+        default.or_else(|| rule.absent.map(|a| Source::Constant(a.channels)))
     }
 
     pub(super) fn image(&mut self, p4k: &MappedP4k, sub: &SubMaterial, flags: &BTreeSet<String>, name: &str, mip: u32) -> Option<Image> {
-        let file = self.texture_file(sub, flags, name)?;
-        let image = load_image(p4k, &file, mip);
-        if image.is_none() {
-            log::warn!("preview tint: {} {name}: {file} does not load", sub.name);
+        let constant = |c: [f32; 4]| Image { w: 1, h: 1, px: vec![c] };
+        let (file, attached, absent) = match self.texture_source(sub, flags, name)? {
+            Source::File { path, attached, absent } => (path, attached, absent),
+            Source::Constant(c) => return Some(constant(c)),
+        };
+        match load_image(p4k, &file, mip, attached) {
+            Ok(Some(image)) => Some(image),
+            // A texture with no attached image is as a slot with no file
+            // (the shader graph export does the same).
+            Ok(None) => absent.map(constant),
+            Err(()) => {
+                log::warn!("preview tint: {} {name}: {file} does not load", sub.name);
+                None
+            }
         }
-        image
     }
 }
