@@ -116,6 +116,7 @@ fn a_swap_to_a_new_piece_adds_files_only() {
         wear,
         outfit: false,
         attach: &[],
+        choices: Default::default(),
     };
     let first = build_character(&p4k, &db, &root, &request(&[])).unwrap();
     assert!(first.created);

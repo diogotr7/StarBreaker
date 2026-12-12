@@ -5,7 +5,8 @@ object), the export folder, the build record of the last import (JSON), and
 the open or closed state of each of the five panel sections (plan WOR-1431,
 section 4.1), the outfit block (`outfit.Outfit`, WOR-1511), the switches of
 the hotspots on the model (`hotspots.py`) and the category that section 4
-shows (`slot_category`: Armour or Clothes, WOR-1509).
+shows (`slot_category`: Armour or Clothes, WOR-1509), and the face choice set
+of an export (`choice_set`, `choice_styles`: `choices_export.py`, WOR-1671).
 """
 
 from __future__ import annotations
@@ -18,6 +19,12 @@ from bpy.props import BoolProperty, EnumProperty, PointerProperty, StringPropert
 from .armour import ARMOUR, CLOTHES
 
 SCENE_PROP = "starbreaker_character"
+
+
+def _choices_changed(self, context: bpy.types.Context) -> None:
+    from . import choices_export  # the estimate job is bpy work, outside the import of the state
+
+    choices_export.request_estimate(context)
 
 
 class StarBreakerCharacterState(bpy.types.PropertyGroup):
@@ -43,6 +50,18 @@ class StarBreakerCharacterState(bpy.types.PropertyGroup):
         ],
         default=ARMOUR,
         description="The slots that section 4, the outfit map and the hotspots show",
+    )
+    choice_set: EnumProperty(  # type: ignore[assignment]
+        name="Face choices",
+        items=[("file", "From the file", "Only the styles and patterns of the character file"),
+               ("selected", "Selected styles", "The file's and the option ids listed below (comma-separated)"),
+               ("all", "All for this sex", "Every style and pattern of the character's sex: a large export")],
+        default="file", update=_choices_changed,
+        description="The hair, beard and brow styles and the makeup and tattoo patterns the export holds",
+    )
+    choice_styles: StringProperty(  # type: ignore[assignment]
+        name="Styles", update=_choices_changed,
+        description="Option ids for Selected styles, comma-separated (hair_33, makeup_lips_02)",
     )
     show_slot_hotspots: BoolProperty(  # type: ignore[assignment]
         name="Outfit hotspots", default=False,

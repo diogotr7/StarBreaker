@@ -9,7 +9,8 @@ Section 2: the face colours and amounts (`face_panel.py`, WOR-1670).
 Sections 4 and 5: the slot map (`slot_map.py`), with a header switch for the
 hotspots on the model (`hotspots.py`). Section 1: "New male" / "New female" (`STARBREAKER_OT_character_new`, the
 game's default file), "Load .chf" (`STARBREAKER_OT_character_load_chf`), the
-export folder, the source line and the progress line (`operators.draw_job_status`).
+export folder, the face choice set with its size line (`choices_export.py`,
+WOR-1671), the source line and the progress line (`operators.draw_job_status`).
 `apply_result` puts a finished build into the scene that started it and makes
 one undo step.
 """
@@ -21,7 +22,19 @@ import json
 import bpy
 from bpy.props import EnumProperty, StringProperty
 
-from . import armour, armour_ops, armour_scene, face_panel, operators, picture, scene_import, slot_map, source, state
+from . import (
+    armour,
+    armour_ops,
+    armour_scene,
+    choices_export,
+    face_panel,
+    operators,
+    picture,
+    scene_import,
+    slot_map,
+    source,
+    state,
+)
 from .cli_command import GENDERS
 from .cli_result import BuildResult
 
@@ -75,11 +88,14 @@ def apply_result(scene_name: str, result: BuildResult) -> str:
 def _start(context: bpy.types.Context, *, chf: str = "", gender: str = "") -> str:
     character = state.get(context.scene)
     scene_name = context.scene.name
+    choice_set, styles = choices_export.choice_request(character)
     return operators.start_build(
         character.export_root,
         source.package_name(chf=chf, gender=gender),
         chf=chf,
         gender=gender,
+        choices=choice_set,
+        styles=styles,
         on_success=lambda result: apply_result(scene_name, result),
     )
 
@@ -143,6 +159,7 @@ def _draw_character(layout: bpy.types.UILayout, context: bpy.types.Context, char
     folder = layout.column(align=True)
     folder.label(text="Export folder:")
     folder.prop(character, "export_root", text="")
+    choices_export.draw_choices(layout, character)
     line = source.source_line(character.build) if character.package_root else ""
     if line:
         layout.label(text=line, icon="FILE")

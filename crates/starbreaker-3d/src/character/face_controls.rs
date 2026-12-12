@@ -83,39 +83,39 @@ pub struct ControlDef {
     pub range: Option<[f32; 2]>,
 }
 
-fn field<'v, 'a>(v: &'v Value<'a>, name: &str) -> Option<&'v Value<'a>> {
+pub(super) fn field<'v, 'a>(v: &'v Value<'a>, name: &str) -> Option<&'v Value<'a>> {
     match v {
         Value::Object { fields, .. } => fields.iter().find(|(k, _)| *k == name).map(|(_, v)| v),
         _ => None,
     }
 }
 
-fn text<'a>(v: &Value<'a>, name: &str) -> Option<&'a str> {
+pub(super) fn text<'a>(v: &Value<'a>, name: &str) -> Option<&'a str> {
     match field(v, name)? {
         Value::String(s) | Value::Locale(s) if !s.is_empty() => Some(s),
         _ => None,
     }
 }
 
-fn flag(v: &Value, name: &str) -> bool {
+pub(super) fn flag(v: &Value, name: &str) -> bool {
     matches!(field(v, name), Some(Value::Bool(true)))
 }
 
-fn items<'v, 'a>(v: &'v Value<'a>, name: &str) -> &'v [Value<'a>] {
+pub(super) fn items<'v, 'a>(v: &'v Value<'a>, name: &str) -> &'v [Value<'a>] {
     match field(v, name) {
         Some(Value::Array(items)) => items,
         _ => &[],
     }
 }
 
-fn type_name<'a>(v: &Value<'a>) -> &'a str {
+pub(super) fn type_name<'a>(v: &Value<'a>) -> &'a str {
     match v {
         Value::Object { type_name, .. } => type_name,
         _ => "",
     }
 }
 
-fn number(v: Option<&Value>) -> Option<f32> {
+pub(super) fn number(v: Option<&Value>) -> Option<f32> {
     match v? {
         Value::Float(f) => Some(*f),
         Value::Double(d) => Some(*d as f32),
@@ -124,17 +124,17 @@ fn number(v: Option<&Value>) -> Option<f32> {
 }
 
 /// The CHF material slot of a `materialParams` (`SCustomizableMaterialParams`).
-fn slot_of(material: Option<&Value>) -> Option<u32> {
+pub(super) fn slot_of(material: Option<&Value>) -> Option<u32> {
     let attachment = text(material?, "attachmentName")?;
     Some(crc32fast::hash(attachment.to_lowercase().as_bytes()))
 }
 
-fn id_of(feature: &Value) -> String {
+pub(super) fn id_of(feature: &Value) -> String {
     text(feature, "idString").or_else(|| text(feature, "debugName")).unwrap_or_default().to_owned()
 }
 
 /// A name key that names something (`@LOC_EMPTY` names nothing).
-fn name_key(feature: &Value) -> Option<String> {
+pub(super) fn name_key(feature: &Value) -> Option<String> {
     text(feature, "displayNameLocId").filter(|k| !k.eq_ignore_ascii_case("@LOC_EMPTY")).map(str::to_owned)
 }
 
@@ -214,6 +214,13 @@ pub fn controls_of<'v, 'a: 'v>(features: impl IntoIterator<Item = &'v Value<'a>>
 /// The controls of the game's character customizer (each entity class that
 /// has the component, whatever its name), in the customizer's order.
 pub fn customizer_controls(db: &Database) -> Vec<ControlDef> {
+    controls_of(customizer_features(db).iter())
+}
+
+/// The top features of the game's character customizer (each entity class
+/// that has the component, whatever its name), as `Value` trees, in the
+/// customizer's order. Their `subFeatures` are in the trees.
+pub(crate) fn customizer_features<'a>(db: &'a Database<'a>) -> Vec<Value<'a>> {
     let Some(sid) = db.struct_id("EntityClassDefinition") else { return Vec::new() };
     let types: Vec<_> = db.struct_defs().iter().map(|d| (db.resolve_string2(d.name_offset), d.parent_type_index)).collect();
     let feature_types = subtypes_of(&types, FEATURE_BASE);
@@ -239,7 +246,7 @@ pub fn customizer_controls(db: &Database) -> Vec<ControlDef> {
             }
         }
     }
-    controls_of(values.iter())
+    values
 }
 
 /// For each CHF material slot, its parameters' controls (parameter to
@@ -314,6 +321,9 @@ struct Pattern {
 pub struct ControlSet {
     found: BTreeMap<String, Collected>,
     patterns: BTreeMap<String, Pattern>,
+    /// The submaterials of each (CHF material slot, texture slot) that the
+    /// presets export ([`Self::add_texture`]).
+    textures: BTreeMap<(u32, String), Vec<Target>>,
 }
 
 impl ControlSet {
@@ -342,6 +352,32 @@ impl ControlSet {
             Pattern { material_slot: material_slot.to_owned(), slot: slot.to_owned(), name: name.to_owned() },
         );
         self.add(&id, material, index, None);
+    }
+
+    /// The texture slot `slot` (`TexSlot9`) of the submaterial `index` of
+    /// `material` is an exported texture of the CHF material slot `material_slot`.
+    pub fn add_texture(&mut self, material_slot: u32, slot: &str, material: &str, index: u32) {
+        let targets = self.textures.entry((material_slot, slot.to_owned())).or_default();
+        match targets.iter_mut().find(|t| t.material == material) {
+            Some(t) if !t.submaterials.contains(&index) => t.submaterials.push(index),
+            Some(_) => {}
+            None => targets.push(Target { material: material.to_owned(), submaterials: vec![index] }),
+        }
+    }
+
+    /// The materials (as `targets` of the block) whose texture slot `slot`
+    /// [`Self::add_texture`] gave for `material_slot`, limited to the
+    /// submaterials `only`.
+    pub fn texture_targets(&self, material_slot: u32, slot: &str, only: &[u32]) -> serde_json::Value {
+        let targets: Vec<Target> = self
+            .textures
+            .get(&(material_slot, slot.to_owned()))
+            .into_iter()
+            .flatten()
+            .map(|t| Target { material: t.material.clone(), submaterials: t.submaterials.iter().copied().filter(|i| only.contains(i)).collect() })
+            .filter(|t| !t.submaterials.is_empty())
+            .collect();
+        json!(targets)
     }
 
     /// The `character.controls` block: the controls that the merge found, in

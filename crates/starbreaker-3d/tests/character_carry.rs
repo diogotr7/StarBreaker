@@ -133,6 +133,7 @@ fn a_rifle_on_each_back_port_lands_on_the_port_bone() {
             wear: &wear,
             outfit: false,
             attach: &attach,
+            choices: Default::default(),
         };
         let outcome = build_character(&p4k, &db, &root, &request).unwrap();
         assert!(outcome.not_attached.is_empty(), "{package}: {:?}", outcome.not_attached);
@@ -199,6 +200,7 @@ fn the_item_tags_choose_the_helper() {
         wear: &wear,
         outfit: false,
         attach: &attach,
+        choices: Default::default(),
     };
     let outcome = build_character(&p4k, &db, &root, &request).unwrap();
     assert!(outcome.not_attached.is_empty(), "{:?}", outcome.not_attached);
@@ -271,6 +273,7 @@ fn an_item_in_a_hand_takes_its_grip() {
             wear: &wear,
             outfit: false,
             attach: &attach,
+            choices: Default::default(),
         };
         build_character(&p4k, &db, &root, &request).unwrap()
     };
@@ -332,6 +335,7 @@ fn a_carried_weapon_keeps_its_magazine_and_sight() {
         wear: &wear,
         outfit: false,
         attach: &attach,
+        choices: Default::default(),
     };
     let outcome = build_character(&p4k, &db, &root, &request).unwrap();
     assert!(outcome.not_attached.is_empty(), "{:?}", outcome.not_attached);

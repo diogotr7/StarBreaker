@@ -102,6 +102,8 @@ def start_build(
     wear: list[str] | None = None,
     outfit: bool = False,
     attach: list[str] | None = None,
+    choices: str = "",
+    styles: list[str] | None = None,
     on_success: Callable[[BuildResult], str] | None = None,
 ) -> str:
     """Start one call; return "" or a plain message why it did not start.
@@ -126,6 +128,8 @@ def start_build(
             wear=wear,
             outfit=outfit,
             attach=attach,
+            choices=choices,
+            styles=styles,
         )
         _job = CliJob.start(args)
         _on_success = on_success

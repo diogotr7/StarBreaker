@@ -13,6 +13,10 @@ Section 4 on game data (WOR-1444): `armour` (bpy-free: catalogue, slot rows,
 the next `--wear` list), `armour_ops` (a pick, clear or set asks StarBreaker
 for the outfit; the "Set" pop-up), `armour_scene` (the outfit on the
 character in the scene).
+Face (WOR-1670, WOR-1671): `face_controls` / `choices` / `choices_estimate`
+(bpy-free), `face_nodes`, `face_panel`, `choices_scene` (a choice on the
+character), `choices_ops` (rows and operators), `choices_export` (section 1 set
+and its size).
 `register()` imports the bpy part only inside Blender.
 """
 
@@ -20,10 +24,12 @@ from __future__ import annotations
 
 
 def register() -> None:
-    from . import armour_ops, face_panel, hotspots, operators, panel, picture, slot_map, state
+    from . import armour_ops, choices_export, choices_ops, face_panel, hotspots, operators, panel, picture, slot_map, state
 
     state.register()
     face_panel.register()
+    choices_ops.register()
+    choices_export.register()
     operators.register()
     picture.register()
     slot_map.register()
@@ -33,7 +39,7 @@ def register() -> None:
 
 
 def unregister() -> None:
-    from . import armour_ops, face_panel, hotspots, operators, panel, picture, slot_map, state
+    from . import armour_ops, choices_export, choices_ops, face_panel, hotspots, operators, panel, picture, slot_map, state
 
     panel.unregister()
     hotspots.unregister()
@@ -41,5 +47,7 @@ def unregister() -> None:
     slot_map.unregister()
     picture.unregister()
     operators.unregister()
+    choices_export.unregister()
+    choices_ops.unregister()
     face_panel.unregister()
     state.unregister()

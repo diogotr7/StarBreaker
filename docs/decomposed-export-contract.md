@@ -165,6 +165,66 @@ assets (`decomposed_physics.rs`):
     `value` `true` shows the CHF image, `false` the engine default of the
     slot (`slot_defaults`). `id` and `group` name the CHF slot.
   A package from an older export has no `controls`.
+- `root_entity.character.choices` (`character/choices.rs`,
+  `character/choices_package.rs`, WOR-1671): the face choices of the
+  character customizer, one option at a time after import. `set` (and
+  `styles`) is the choice set of the export (see Character build,
+  `--choices`): which options besides the file's the package holds. A GLB
+  holds the file's only. `slots`, in the customizer's order:
+  ```json
+  {"id": "HairSelect", "kind": "item", "label": "Hair", "group": "HairSelect", "port": "hair_itemport", "current": "hair_18",
+   "options": [{"id": "hair_10", "label": "hair_10", "exported": true,
+                "objects": ["m_hair_10", "m_rsi_snoopy_cap_01", "m_hair_10_casual", "m_hair_10_mask"],
+                "linked": [{"port": "Universal_Scalp_ItemPort", "objects": ["m_universal_scalp"], "material_from": "m_hair_10"}]},
+               {"id": "hair_44", "label": "hair_44", "exported": false}]}
+  {"id": "MakeupSelect_Cheeks", "kind": "pattern", "label": "Makeup - Cheeks", "group": "Makeup_Cheeks_shaderEdit", "input": "TexSlot14",
+   "targets": [{"material": "Characters/<name>/<file>.mtl", "submaterials": [0]}], "current": "",
+   "options": [{"id": "", "label": "", "exported": true, "image": null, "values": {"Makeup2NumTilesV": 8}},
+               {"id": "makeup_blush_4x8_02", "label": "makeup_blush_4x8_02", "exported": true,
+                "image": "Data/Objects/.../makeup_blush_4x8_02_TEX0.png", "values": {"Makeup2NumTilesV": 4}}]}
+  ```
+  - `id` is the feature's `idString`; `label` its localized name, else its
+    `debugName`. `current` is the file's option (`""`: none). `exported`
+    false: an option of DataCore that the package does not hold (a consumer
+    lists it and needs another export for it). An option's `id` is the item's
+    class name, or the image's file stem in lower case (`""`: none).
+    `group` is the panel group of the slot: the first `character.controls`
+    `group` that is the feature or one of its sub-features (a makeup
+    select's colour controls are on its `..._shaderEdit` sub-feature), else
+    the slot's own `id` (a group of its own).
+  - `item`: an `itemType` feature with a `materialParams` (hair, beard,
+    stubble, brows). Its options are the records whose `AttachDef.Type` is
+    the `itemType`, whose `AttachDef.Tags` hold its `requiredTags` and the
+    customizer's `featureItemTags`, and that the sex wears wrap-deformed; the
+    file's item is one also when it does not qualify. `addEmptyEntry` adds
+    the option `""`. `port` is the attachment of `materialParams` less
+    `_SkinItemPort`. Each held option is fitted to the file's face as the
+    file's items are, with the tag context of the file with this option in
+    place of the file's item. `objects` are package entity names (`children`):
+    the option's mesh and its head wear meshes (shared meshes, the cap, are in
+    each option that has them). An object of an option is shown when it is in
+    the chosen option of its slot and not in `outfit.covered_objects` (the
+    head wear rule covers each option's meshes as it covers the file's). The
+    file's hair dye reaches each held style (its material gets the slot's
+    overrides; `character.controls` targets it). `linked`: for each port of
+    `linkedItemPortNames` whose material follows the option (the scalp takes
+    the style's `.mtl` through its `materialVariants`), the objects on that
+    port and the object whose material sidecar they take.
+  - `pattern`: a feature with a `textures` list (the 3 makeup layers, the
+    tattoo, the blemishes). `input` is its texture slot: `textureSlot`
+    (`SLOTn` = `TexSlotn`), else the serialization presets' texture of the
+    material slot whose `debugName`, with no `_`, is the `slot` enum less
+    `Slot` (`MakeupSlot2` = `Makeup_2`, `TattooSlot1` = `Tattoo`). `targets`
+    are the merged submaterials (of `subMaterialsToEdit`) whose exported
+    texture slot that is. A choice swaps the image of `input`; `image` `null`
+    is the slot's engine default (`slot_defaults`). `values` are the image
+    record's integer fields as the shader parameters `<layer><Field>` that the
+    presets export (`<layer>` the texture's `debugName` with no `_`). They are
+    integers that the graph folds, so a choice cannot change them: a slot with
+    no image in the file takes the values its images share (it draws nothing
+    with any), and an image whose values are not the material's is not held
+    (`exported` false, `reason`).
+  A package from an older export has no `choices`.
 - `root_entity.landing` (`landing.rs`): written whenever the root record has
   `VehicleComponentParams`, so it is absent for non-vehicles. The values are
   copied from DataCore without conversion:
@@ -2010,7 +2070,7 @@ byte comparisons. This provenance file is not a signature for untrusted input.
 
 ## Character build
 
-`starbreaker character build <export root> --package <name> [--chf <file> | --gender male|female] [--wear <class>...] [--outfit] [--attach <port>=<class>...] [--texture-mip N] [--p4k <path>] [--json]`
+`starbreaker character build <export root> --package <name> [--chf <file> | --gender male|female] [--wear <class>...] [--outfit] [--attach <port>=<class>...] [--choices file|selected|all] [--style <id>...] [--texture-mip N] [--p4k <path>] [--json]`
 makes a character package, dressed in armour pieces and carrying items on
 its carry ports, in an export root that other programs share
 (`character/build.rs`, `character/catalogue.rs`, `character/carry.rs`,
@@ -2051,6 +2111,7 @@ same object in `Data/Characters/<id>/character_build.json`:
 | `gender` | `Male` or `Female`, from the file |
 | `shader_graphs`, `lod_level`, `texture_mip` | The export options |
 | `archive_build_id` | The game build of `Data.p4k` (`build_manifest.id`, or a hash of the archive directory) |
+| `choices` | The choice set: `{"set": "file"}` (the default), `{"set": "selected", "styles": [...]}` or `{"set": "all"}`. A record with no `choices` (made before WOR-1671) reads as the default. |
 
 A call for a package whose `scene.json` exists compares the records. Equal
 (the source path may differ), no `--wear` and no `--attach`: the call exports nothing and
@@ -2064,6 +2125,29 @@ A character folder that exists with no `character_build.json` (an older
 build left has its record, so the next call finishes it. The record covers the
 package and the character folder only: shared `Data/` files that an export
 from an older game build wrote are kept as they are.
+
+**Face choices (`--choices`, `--style`).** The options of the face choices
+(see `character.choices`) that the package holds besides the file's: `file`
+(none, the default), `selected` (the option ids of `--style`, any case;
+`hair_33`, `makeup_lips_02`) or `all` (each option of the character's sex).
+The set is part of the build record: another set for an existing package is
+a `package_conflict` (use another `--package`). An outfit swap of a package
+exports its set again.
+
+`starbreaker character choices [--chf <file> | --gender male|female] [--choices ...] [--style <id>...] [--p4k <path>]`
+exports nothing: it prints the count and an estimate of the size of a set,
+for a consumer to show before the export:
+```json
+{"schema": "starbreaker.character_choices", "version": 1, "ok": true,
+ "estimate": {"set": {"set": "all"}, "written": 167, "bytes": 2435500000,
+              "slots": [{"id": "HairSelect", "label": "Hair", "kind": "item", "options": 74, "written": 73, "bytes": 1273600000}]},
+ "errors": []}
+```
+`written` counts the options besides the file's; `bytes` is their source size
+in `Data.p4k` (item meshes with their head wear cuts, the images of their
+`.mtl`, pattern images, DDS at full size), an estimate of the order of size:
+the package writes PNG at the export's mip. On an error `ok` is false and
+`errors` has `{code, message}` (exit 1).
 
 **Armour (`--wear`).** Each class must be a piece of the catalogue (below);
 another name is not worn (`not_worn`). The pieces go on the ports that accept

@@ -130,35 +130,46 @@ pub fn resolve_head_items(db: &Database, root: &ItemPort, gender: &str) -> Vec<H
     let (ports, context) = chf_items(db, root, gender);
     let mut out: Vec<HeadItem> = Vec::new();
     for (port, record) in ports {
-        let variants = index.query_sub_geometry(record);
-        let variant = variants.iter().find(|v| v.tag.eq_ignore_ascii_case(gender) && is_wrap_deformer(&v.deformer_type));
-        if let Some(v) = variant
-            && !out.iter().any(|i| i.geometry.eq_ignore_ascii_case(&v.geometry_path))
+        if let Some(item) = head_item(db, &index, &port.name.to_string(), record, gender, &context)
+            && !out.iter().any(|i| i.geometry.eq_ignore_ascii_case(&item.geometry))
         {
-            let node = material_node(db, record);
-            let material = node
-                .as_ref()
-                .and_then(|node| node.resolve(&context).map(str::to_owned))
-                .unwrap_or_else(|| v.material_path.clone());
-            let mut choices = tag_choices(db, record, gender);
-            for choice in &mut choices {
-                let tagged: Vec<String> = context.iter().chain(&choice.tags).cloned().collect();
-                if let Some(path) = node.as_ref().and_then(|n| n.resolve(&tagged)) {
-                    choice.material = path.to_owned();
-                }
-            }
-            out.push(HeadItem {
-                record: port.id,
-                port: port.name.to_string(),
-                geometry: v.geometry_path.clone(),
-                material,
-                deformer: v.deformer_type.clone(),
-                base: v.geometry_path.clone(),
-                choices,
-            });
+            out.push(item);
         }
     }
     out
+}
+
+/// `record` as a head item on `port`, worn by `gender` in the tag context
+/// `context`: `None` when its `gender` sub-geometry is not wrap-deformed.
+pub fn head_item(
+    db: &Database,
+    index: &EntityIndex,
+    port: &str,
+    record: &Record,
+    gender: &str,
+    context: &[String],
+) -> Option<HeadItem> {
+    let variants = index.query_sub_geometry(record);
+    let v = variants.iter().find(|v| v.tag.eq_ignore_ascii_case(gender) && is_wrap_deformer(&v.deformer_type))?;
+    let node = material_node(db, record);
+    let material =
+        node.as_ref().and_then(|node| node.resolve(context).map(str::to_owned)).unwrap_or_else(|| v.material_path.clone());
+    let mut choices = tag_choices(db, record, gender);
+    for choice in &mut choices {
+        let tagged: Vec<String> = context.iter().chain(&choice.tags).cloned().collect();
+        if let Some(path) = node.as_ref().and_then(|n| n.resolve(&tagged)) {
+            choice.material = path.to_owned();
+        }
+    }
+    Some(HeadItem {
+        record: record.id,
+        port: port.to_owned(),
+        geometry: v.geometry_path.clone(),
+        material,
+        deformer: v.deformer_type.clone(),
+        base: v.geometry_path.clone(),
+        choices,
+    })
 }
 
 /// The children of `record`'s `gender` sub-geometry node
@@ -259,7 +270,7 @@ pub fn port_geometries(db: &Database, root: &ItemPort) -> Vec<(String, Vec<Strin
 
 /// The CHF's ports that name a record, with their records, and the tag
 /// context of their materials: `gender` plus every tag the items publish.
-fn chf_items<'p, 'd>(db: &'d Database, root: &'p ItemPort, gender: &str) -> (Vec<(&'p ItemPort, &'d Record)>, Vec<String>) {
+pub(crate) fn chf_items<'p, 'd>(db: &'d Database, root: &'p ItemPort, gender: &str) -> (Vec<(&'p ItemPort, &'d Record)>, Vec<String>) {
     let mut ports = Vec::new();
     let mut stack = vec![root];
     while let Some(port) = stack.pop() {

@@ -2,7 +2,8 @@
 
 `request_outfit` starts one `character build --wear <class>... --attach
 <port>=<class>... --outfit` call (`operators.start_build`) for the character in
-the scene, with the source, package and options of its build record, so the
+the scene, with the source, package and options of its build record (also its
+face choice set, `--choices` / `--style`, WOR-1671), so the
 export goes to the same export root and only missing files are written. The
 carried items go with each request (`gear.attach_list`): the outfit is the
 request's. `apply_outfit` (in the timer, when the call ends) stores the new slot
@@ -56,6 +57,8 @@ def request_outfit(context: bpy.types.Context, wear: list[str], attach: list[str
     source = record.get("source") or {}
     chf = str(source.get("file") or "") if source.get("kind") == "chf" else ""
     gender = "" if chf else str(record.get("gender") or "").lower()
+    # The package's face choice set: other options are a package conflict (WOR-1671).
+    choice_set = record.get("choices") or {}
     scene_name = context.scene.name
     return operators.start_build(
         export_root(character),
@@ -66,6 +69,8 @@ def request_outfit(context: bpy.types.Context, wear: list[str], attach: list[str
         wear=wear,
         outfit=True,
         attach=attach,
+        choices=str(choice_set.get("set") or ""),
+        styles=[str(s) for s in choice_set.get("styles") or []],
         on_success=lambda result: apply_outfit(scene_name, result),
     )
 

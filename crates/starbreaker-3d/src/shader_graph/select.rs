@@ -150,9 +150,11 @@ use super::values::ParamDefaults;
 /// engine's default layer, a missing wear layer the base layer of its index,
 /// WOR-1421; 39: a refusal for an input or a texture of a family whose
 /// shader source does not decode names the decode error,
-/// [`ShaderSource::source_error`], WOR-1462) gets a new number, so that old
+/// [`ShaderSource::source_error`], WOR-1462; 40: an empty texture slot that
+/// the add-on edits (`SubMaterial::editable`) is the material's own image
+/// input, not an engine texture, WOR-1671) gets a new number, so that old
 /// index entries are not used again.
-pub(crate) const SELECT_VERSION: u32 = 39;
+pub(crate) const SELECT_VERSION: u32 = 40;
 
 /// No compiled entry has the requested material flags, or selection/read
 /// failed. Only absence permits the table's documented main-view fallback.

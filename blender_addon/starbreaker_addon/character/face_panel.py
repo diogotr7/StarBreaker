@@ -7,9 +7,12 @@ the three makeup layers, tattoo, then the patterns of the character file).
 A colour is a swatch, an amount a slider over its range; both write the one
 node of the control in `SB Character Controls <package>` (`face_nodes.py`),
 so the materials change with no rebuild. A pattern is an on/off switch
-(`STARBREAKER_OT_character_pattern`). Each fold-out is a layout panel with an
-id made from its group, so Blender keeps its open state; the first is open
-at the start, the others closed.
+(`STARBREAKER_OT_character_pattern`). The face choices (WOR-1671: styles and
+patterns, `choices_ops.draw_choice`) go first in the fold-out of the control
+group whose id is the slot's; a slot with no such group has its own fold-out,
+titled with its label, after the groups, in the block's order. Each fold-out is
+a layout panel with an id made from its group, so Blender keeps its open state;
+the first is open at the start, the others closed.
 """
 
 from __future__ import annotations
@@ -20,7 +23,7 @@ from pathlib import Path
 import bpy
 from bpy.props import BoolProperty, StringProperty
 
-from . import face_nodes
+from . import choices, choices_ops, choices_scene, face_nodes
 from ..runtime.constants import PROP_EXPORT_ROOT, PROP_SCENE_PATH
 from .face_controls import PATTERN, Control, control_label, panel_groups, parse_controls
 
@@ -92,22 +95,33 @@ def _draw_control(layout: bpy.types.UILayout, tree, control: Control) -> None:
             layout.label(text=f"Range {control.range[0]:g} to {control.range[1]:g}", icon="INFO")
 
 
+def _panel_id(text: str) -> str:
+    return "starbreaker_face_" + "".join(c if c.isalnum() else "_" for c in text)
+
+
 def draw_face(layout: bpy.types.UILayout, context: bpy.types.Context, character) -> None:
     package, controls = character_controls(character.package_root)
-    if not controls:
+    block, chosen = choices_scene.character_choices(character.package_root)
+    if not controls and block is None:
         layout.label(text=NO_CONTROLS, icon="INFO")
         return
-    tree = face_nodes.find_group(package)
-    if tree is None:
+    tree = face_nodes.find_group(package) if controls else None
+    if controls and tree is None:
         layout.label(text="Refresh the materials to edit the face", icon="INFO")
-        return
-    for index, (group, name, members) in enumerate(panel_groups(controls)):
-        panel_id = "starbreaker_face_" + "".join(c if c.isalnum() else "_" for c in group)
-        header, body = layout.panel(panel_id, default_closed=index > 0)
-        header.label(text=name or group)
+    groups = panel_groups(controls)
+    inside, alone = choices.panel_sections(block, [group for group, _, _ in groups])
+    folds = [(group, name or group, inside.get(group, []), members) for group, name, members in groups]
+    folds += [("choice/" + slot.id, slot.title, [slot], []) for slot in alone]
+    for index, (group, title, slots, members) in enumerate(folds):
+        header, body = layout.panel(_panel_id(group), default_closed=index > 0)
+        header.label(text=title)
         if body is None:
             continue
         column = body.column(align=True)
+        for slot in slots:
+            choices_ops.draw_choice(column, slot, chosen)
+        if tree is None:
+            continue
         for control in members:
             _draw_control(column, tree, control)
 

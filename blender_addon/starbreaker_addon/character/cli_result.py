@@ -81,13 +81,13 @@ def parse_result(stdout: str, returncode: int, stderr: str = "") -> BuildResult:
         )
     if data.get("ok") is True and returncode == 0:
         return BuildResult(ok=True, message=_success_message(data), data=data)
-    errors = [_error_sentence(e) for e in data.get("errors") or [] if isinstance(e, dict)]
+    errors = [error_sentence(e) for e in data.get("errors") or [] if isinstance(e, dict)]
     errors = [e for e in errors if e]
     message = " ".join(errors) if errors else f"StarBreaker failed (exit code {returncode})."
     return BuildResult(ok=False, message=message, data=data)
 
 
-def _error_sentence(error: dict[str, Any]) -> str:
+def error_sentence(error: dict[str, Any]) -> str:
     text = str(error.get("message") or "").strip()
     lead = ERROR_LEADS.get(error.get("code"))
     if not text:

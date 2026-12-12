@@ -16,6 +16,7 @@ import subprocess
 import sys
 import threading
 import time
+from typing import Callable
 
 from .cli_result import BuildResult, cancelled_result, parse_result
 
@@ -41,8 +42,10 @@ def popen_options(platform: str = sys.platform) -> dict:
 class CliJob:
     """A started call. Read `result` after `poll()` returns it."""
 
-    def __init__(self, args: list[str], process: subprocess.Popen) -> None:
+    def __init__(self, args: list[str], process: subprocess.Popen,
+                 parse: Callable[[str, int, str], BuildResult] = parse_result) -> None:
         self.args = args
+        self._parse = parse
         self.started = time.monotonic()
         self.result: BuildResult | None = None
         self._process = process
@@ -57,11 +60,12 @@ class CliJob:
             reader.start()
 
     @classmethod
-    def start(cls, args: list[str]) -> "CliJob":
-        """Launch `args`. Raises `OSError` when the program cannot start."""
+    def start(cls, args: list[str], parse: Callable[[str, int, str], BuildResult] = parse_result) -> "CliJob":
+        """Launch `args`; `parse` reads its stdout (default: a `character build` result).
+        Raises `OSError` when the program cannot start."""
         if not isinstance(args, list) or not args:
             raise TypeError("args must be a non-empty list")
-        return cls(args, subprocess.Popen(args, **popen_options()))
+        return cls(args, subprocess.Popen(args, **popen_options()), parse)
 
     def _read_stdout(self) -> None:
         for chunk in iter(lambda: self._process.stdout.read(65536), b""):
@@ -116,5 +120,5 @@ class CliJob:
             self.result = cancelled_result()
         else:
             stdout = self._stdout.decode("utf-8", errors="replace")
-            self.result = parse_result(stdout, returncode, self.log)
+            self.result = self._parse(stdout, returncode, self.log)
         return self.result

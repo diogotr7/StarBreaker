@@ -88,6 +88,10 @@ pub struct BuildRecord {
     pub texture_mip: u32,
     /// The game build of `Data.p4k` (its `build_manifest.id`, or a hash of the archive directory).
     pub archive_build_id: String,
+    /// The face choices the package holds (WOR-1671). A record made before
+    /// them reads as the default (the file's only), which those packages hold.
+    #[serde(default)]
+    pub choices: super::choices::ChoiceSet,
 }
 
 /// Current [`BuildRecord::version`].
@@ -112,6 +116,7 @@ impl BuildRecord {
         check(self.lod_level == other.lod_level, "lod_level");
         check(self.texture_mip == other.texture_mip, "texture_mip");
         check(self.archive_build_id == other.archive_build_id, "archive_build_id");
+        check(self.choices == other.choices, "choices");
         out
     }
 }
@@ -428,6 +433,8 @@ pub struct CharacterRequest<'a> {
     pub outfit: bool,
     /// Items to carry on the outfit's carry ports ([`super::carry_build`]).
     pub attach: &'a [super::carry_build::AttachRequest],
+    /// The face choices the package holds ([`super::choices_package`]).
+    pub choices: super::choices::ChoiceSet,
 }
 
 /// The export options of every `character build`: a Blender package at
@@ -467,6 +474,7 @@ pub fn build_character(
         texture_mip: opts.texture_mip,
         archive_build_id: crate::export_stamp::archive_build_id(p4k)
             .map_err(|e| BuildError::new("game_data", format!("game build: {e}")))?,
+        choices: request.choices.clone(),
     };
     let (catalogue, catalogue_files) = super::catalogue::ensure_catalogue(p4k, db, root, &record.archive_build_id)?;
     let mut not_worn: Vec<NotWorn> = request
@@ -496,7 +504,7 @@ pub fn build_character(
     let loadout = if wear.is_empty() && carried.attached.is_empty() { Vec::new() } else { entries };
     let swap = request.outfit || !request.wear.is_empty() || !request.attach.is_empty();
     let mut outcome = build_package(root, &PackagePaths::of(request.package, &opts), &record, swap, || {
-        super::package::export_character_package(
+        super::package::export_character_package_with(
             p4k,
             db,
             request.chf_bytes,
@@ -504,6 +512,7 @@ pub fn build_character(
             &opts,
             &super::clips::CharacterAnimation::default(),
             &loadout,
+            &request.choices,
         )
         .map_err(|e| BuildError::new("export_failed", e.to_string()))
     })?;

@@ -1039,14 +1039,25 @@ impl Shared {
             .collect();
         for (image, path) in engine {
             let t = self.engine_texture(files, p4k, &path)?;
+            // The empty slot of a texture slot that the add-on edits
+            // (`SubMaterial::editable`): the default is the material's own
+            // image, a sample of each material, which a pattern replaces
+            // (a face choice, WOR-1671). Other engine images are one image for
+            // all materials of the graph.
+            let own = !table.engine_textures.contains_key(&image)
+                && table.material_textures.get(&image).is_some_and(|rule| {
+                    sub.editable.texture_slots.iter().any(|slot| slot.eq_ignore_ascii_case(&rule.slot))
+                });
             let input = TextureInput {
                 unorm: false,
                 name: image.clone(),
-                class: InputClass::EngineTexture,
+                class: if own { InputClass::Texture } else { InputClass::EngineTexture },
                 encoding: t.encoding,
                 channels: [Channel::Color(0), Channel::Color(1), Channel::Color(2), Channel::Alpha],
-                // An engine texture is one image for all materials: half a pixel.
-                margin: [0.5 / t.size[0] as f32, 0.5 / t.size[1] as f32],
+                // An engine texture is one image for all materials: half a
+                // pixel. The images of a material's own texture differ in size
+                // between materials: no margin (as `textures::resolve`).
+                margin: if own { [0.0, 0.0] } else { [0.5 / t.size[0] as f32, 0.5 / t.size[1] as f32] },
                 volume: t.depth.map(|depth| [t.size[0], t.size[1], depth]),
                 layer: None,
             };
@@ -1135,7 +1146,7 @@ impl Shared {
         // For each image read from a texture slot that the add-on edits: the
         // slot (`TexSlot9`) and the engine's default image, what the slot
         // shows when the add-on takes the pattern away (a character's tattoo
-        // off, WOR-1670).
+        // off, WOR-1670), or fills with a face choice's pattern (WOR-1671).
         let mut slot_defaults = BTreeMap::new();
         for image in read.iter().filter(|image| textures.inputs.get(*image).is_some_and(|t| t.class == InputClass::Texture)) {
             let Some(rule) = table.material_textures.get(image) else { continue };

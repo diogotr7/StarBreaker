@@ -155,6 +155,13 @@ prefer a one-liner or a compact code block over prose.
   node's image: both images need `use_fake_user`, or the refresh purge and a save drop the unused one.
   Probes: `tests/character_face_controls_probe.py` (live = baked, one change reaches head and body),
   `tests/character_face_screens.py` (section 2 screenshot).
+- Face choices (WOR-1671, `character/choices.py`, `choices_scene.py`, `choices_ops.py`, `choices_export.py`): the
+  chosen options are the package root's `starbreaker_character_choices`; item choices hide through
+  `armour_scene.set_visibility` (with `covered_objects`), pattern choices swap the image of the sample nodes that
+  `translated.py` stamps `starbreaker_texture_slot` (from `slot_defaults` only). Export-root paths in `scene.json`
+  can differ in case from the file on disk: resolve with `armour.resolve_any_case`. Probe:
+  `tests/character_choices_probe.py` (`STARBREAKER_CHOICES_PROBE`); panel shot `tests/character_choices_screens.py`
+  opens fold-outs by simulated clicks at points read from a first shot (`event_simulate` y is from the bottom).
 - Blender 5.3 `FunctionNodeCompare` has only the inputs of its data type: INT `A`/`B` are `inputs[0]`/`[1]`.
 - `blender -b`: `ed.undo` polls False until the stack has two steps; push one after the change.
   A registered `GizmoGroup` is not an attribute of `bpy.types`.

@@ -37,6 +37,13 @@
 //! (armature in scene.blend; a face clip's blendshapes as the head's shape
 //! keys, animated with the head asset).
 //!
+//! [`export_character_package_with`] adds a set of face choices
+//! ([`super::choices::ChoiceSet`]): the other hair, beard, stubble and brow
+//! styles of the set as extra items fitted to the head
+//! ([`super::choices_package::plan_items`]), and the makeup and tattoo
+//! images of the set, written under `character.choices`. The GLB always
+//! takes the file's own choices only.
+//!
 //! Both forms are marked `assembly_kind: "character"`. The root scene
 //! instance gains a `character` object: the resolved CHF
 //! material customization (skin tone, blemishes, makeup, eye and hair
@@ -57,6 +64,8 @@ use super::customization::{
     exported_texture_slots,
     port_material_slot, resolve_chf_materials, with_linked_parameters,
 };
+use super::choices::{ChoiceSet, customizer_choices};
+use super::choices_package::{PartsView, choices_block, fill_empty_pattern_tiles, item_block, option_ports, plan_items};
 use super::face_controls::{self, ControlSet, customizer_controls};
 use super::material_overrides::customize_material;
 use super::identity_context::HeadAssets;
@@ -147,6 +156,7 @@ fn own_material(
             }
             let filled = entry.submaterials.get(k).map(|o| &o.textures);
             for (texture_slot, name) in textures {
+                controls.add_texture(slot, texture_slot, &material, index);
                 if filled.is_some_and(|t| t.contains_key(texture_slot)) {
                     controls.add_pattern(&entry.name, texture_slot, name, &material, index);
                 }
@@ -179,6 +189,23 @@ pub fn export_character_package(
     animation: &CharacterAnimation<'_>,
     loadout: &[LoadoutEntry],
 ) -> Result<DecomposedExport, CharacterError> {
+    export_character_package_with(p4k, db, chf_bytes, name, opts, animation, loadout, &ChoiceSet::default())
+}
+
+/// [`export_character_package`] with the face choices of `choices`
+/// ([`super::choices_package`]): a Blender package also holds those options,
+/// and its `character.choices` block lists them. A GLB holds the file's only.
+#[allow(clippy::too_many_arguments)]
+pub fn export_character_package_with(
+    p4k: &MappedP4k,
+    db: &Database,
+    chf_bytes: &[u8],
+    name: &str,
+    opts: &ExportOptions,
+    animation: &CharacterAnimation<'_>,
+    loadout: &[LoadoutEntry],
+    choices: &ChoiceSet,
+) -> Result<DecomposedExport, CharacterError> {
     let chf = starbreaker_chf::ChfFile::from_chf(chf_bytes)?
         .parse()
         .map_err(|e| CharacterError::Chf(e.into()))?;
@@ -186,13 +213,22 @@ pub fn export_character_package(
     let mut customization = resolve_chf_materials(&MaterialLookup::load(db)?, &chf.materials);
     // Each mesh a head item can draw: a head wear swap (a hat on the hair)
     // only changes which is shown ([`Outfit::wears`]).
+    let glb = opts.format == crate::pipeline::ExportFormat::Glb;
+    let choices = if glb { &ChoiceSet::default() } else { choices };
+    let localization = super::catalogue::localization(p4k);
+    let editable = customizable_materials(db);
+    let exported = with_linked_parameters(exported_parameters(db), &editable);
+    let texture_slots = exported_texture_slots(db);
+    let choice_defs = customizer_choices(db, &texture_slots, &exported, &localization);
+    let item_slots = plan_items(db, &choice_defs.items, &chf.itemport, gender, choices, &localization);
+    fill_empty_pattern_tiles(&choice_defs.patterns, &mut customization);
     let mut item_defs = resolve_head_items(db, &chf.itemport, gender);
+    item_defs.extend(item_slots.iter().flat_map(|s| s.extra_items().cloned()));
     item_defs.extend(head_item_variants(&item_defs));
     let items = load_head_items(p4k, &item_defs);
     let mut assets = HeadAssets::load(p4k, chf.dna.gender_hash, chf.dna.variant_hash)?;
     assets.bind_part_materials(p4k, &super::items::default_loadout_parts(p4k, db, &chf.itemport, gender))?;
     let outfit = Outfit::load(p4k, db, &chf, loadout);
-    let glb = opts.format == crate::pipeline::ExportFormat::Glb;
     let covered = if glb { Covered::Removed } else { Covered::Kept };
     // Neutral identity, every part, the head's blendshapes (a face clip's
     // expression blendshapes), the outfit and the clip.
@@ -217,7 +253,8 @@ pub fn export_character_package(
     let mut png_cache = PngCache::new();
     // The CHF material slot of each part: the slot of the port whose item
     // has the part's geometry.
-    let ports = super::items::port_geometries(db, &chf.itemport);
+    let mut ports = super::items::port_geometries(db, &chf.itemport);
+    ports.extend(option_ports(&item_slots));
     let slot_of = |skin_path: &str| {
         let geometry = geometry_path(skin_path).to_lowercase();
         ports.iter().find(|(_, g)| g.contains(&geometry)).map(|(port, _)| port_material_slot(port))
@@ -238,12 +275,10 @@ pub fn export_character_package(
     // its sidecar does not replace the sidecar of the shared `.mtl`. Parts
     // that share a `.mtl` (a hair and the universal scalp) share the merged
     // copy, with the overrides of each part's slot.
-    let editable = customizable_materials(db);
-    let exported = with_linked_parameters(exported_parameters(db), &editable);
     let control_defs = customizer_controls(db);
     let data = Customizer {
         controls: face_controls::assign(&control_defs, &editable, &customization),
-        textures: exported_texture_slots(db),
+        textures: texture_slots,
         editable,
         exported,
     };
@@ -264,6 +299,9 @@ pub fn export_character_package(
         })
         .map(|v| v.source.skin_path.to_lowercase())
         .collect();
+    // Each part's `.mtl` before the merge: a linked port's choice names it.
+    let source_mtl: Vec<Option<String>> =
+        rig.parts.iter().map(|p| p.source.materials.as_ref().and_then(|m| m.source_path.clone())).collect();
     let mut groups: Vec<(String, Vec<usize>, Vec<u32>)> = Vec::new();
     for (i, part) in rig.parts.iter().enumerate() {
         if own_mtl.contains(&part.source.skin_path.to_lowercase()) {
@@ -290,6 +328,10 @@ pub fn export_character_package(
             rig.parts[i].source = Arc::new(source);
         }
     }
+    let port_geometry: Vec<(String, String)> =
+        items.iter().map(|i| (i.item.port.clone(), geometry_path(&i.item.geometry).to_lowercase())).collect();
+    let choice_slots =
+        item_block(&item_slots, &PartsView { parts: &rig.parts, source_mtl: &source_mtl, port_geometry: &port_geometry });
     let mut children = rig.part_payloads(name, covered, |source| {
         if covered == Covered::Kept && outfit.is_piece(&source.skin_path) {
             piece_geometry_path(&source.skin_path)
@@ -371,6 +413,17 @@ pub fn export_character_package(
         sub["texture_exports"] = serde_json::Value::Object(exports);
     }
 
+    // A pattern option's image: a package PNG.
+    let mut image = |source: &str| {
+        let (path, bytes) = texture_png(p4k, &mut png_cache, source, opts.texture_mip)?;
+        if !export.files.iter().any(|f| f.relative_path.eq_ignore_ascii_case(&path)) {
+            export.files.push(ExportedFile { relative_path: path.clone(), bytes, kind: ExportedFileKind::TextureAsset });
+        }
+        Some(path)
+    };
+    let controls_json = controls.scene_block(&control_defs, &localization);
+    let choices_json = choices_block(&choice_defs, choices, choice_slots, &controls, &controls_json, &customization, &mut image);
+
     // Character metadata on the root scene instance.
     let mut character = json!({
         "source": "chf",
@@ -380,7 +433,8 @@ pub fn export_character_package(
             "shader": "HumanSkin_V2 %WRINKLE_BLENDING_2",
             "slots": SLOT_LAYOUT.iter().map(|s| json!({"panel": s.panel, "channel": s.channel, "band": s.band, "tile": s.tile})).collect::<Vec<_>>(),
         },
-        "controls": controls.scene_block(&control_defs, &super::catalogue::localization(p4k)),
+        "controls": controls_json,
+        "choices": choices_json,
     });
     if covered == Covered::Kept {
         let mut block = outfit.scene_block(head_covered, &covered_objects);

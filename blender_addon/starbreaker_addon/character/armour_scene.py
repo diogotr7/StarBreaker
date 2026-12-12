@@ -19,8 +19,11 @@ writer did for a fresh package:
 - Zones: each piece with the `starbreaker_zone` face attribute gets the Geometry
   Nodes modifier `StarBreaker Zones`, which deletes the faces of its
   `covered_zones` (step C1's measured choice); none when nothing is covered.
-- `covered_objects`: those objects are hidden; ones this module hid before and
-  that are no longer covered are shown again.
+- `covered_objects` and the objects the face choices hide (`set_visibility`,
+  `choices.hidden_names`; the chosen options are the root's
+  `starbreaker_character_choices`): those objects are hidden; ones this module
+  hid before and that are no longer hidden are shown again. A face choice runs
+  the same path with the outfit worn (`refresh_visibility`).
 
 `slot_anchors(root, outfit)` gives the anchor bone of each worn piece, by port
 key: a rigid item's port bone, or the bone with the largest skin weight over a
@@ -47,9 +50,10 @@ from ..runtime.constants import (
     PROP_PACKAGE_NAME,
     PROP_SCENE_PATH,
 )
-from . import armour, gear_scene, picture
+from . import armour, choices, gear_scene, picture
 
 PROP_OUTFIT = "starbreaker_character_outfit"
+PROP_CHOICES = choices.PROP_CHOICES
 PROP_HIDDEN_BY_OUTFIT = "starbreaker_hidden_by_outfit"
 ZONE_ATTRIBUTE = "starbreaker_zone"
 ZONE_MODIFIER = "StarBreaker Zones"
@@ -295,6 +299,25 @@ def _set_hidden(obj: bpy.types.Object, hidden: bool) -> None:
     obj.hide_render = hidden
 
 
+def set_visibility(root: bpy.types.Object, outfit: dict, scene: dict) -> None:
+    """Hide what `outfit` covers and what the face choices of `root` hide; show the rest
+    that this module hid before (the one path of both, WOR-1671)."""
+    block = choices.parse_choices(scene)
+    chosen = choices.chosen_options(block, root.get(PROP_CHOICES))
+    covered = set(outfit.get("covered_objects") or [])
+    hidden = armour.covered_assets(outfit, scene) | armour.assets_of(
+        choices.hidden_names(block, chosen, covered), outfit, scene)
+    for asset, anchor in _anchors(root).items():
+        for obj in _tree(anchor):
+            _set_hidden(obj, asset in hidden)
+
+
+def refresh_visibility(root: bpy.types.Object) -> None:
+    """Hide again with the outfit the character wears (after a face choice)."""
+    scene = _scene_json(root)
+    set_visibility(root, _previous_outfit(root, scene), scene)
+
+
 # --- the outfit ----------------------------------------------------------
 
 
@@ -336,10 +359,7 @@ def apply_outfit(context: bpy.types.Context, root: bpy.types.Object, outfit: dic
     for asset, item in new_items.items():
         for obj in _meshes(anchors[asset]):
             _set_zones(obj, list(item.get("covered_zones") or []))
-    covered = armour.covered_assets(outfit, scene)
-    for asset, anchor in anchors.items():
-        for obj in _tree(anchor):
-            _set_hidden(obj, asset in covered)
+    set_visibility(root, outfit, scene)
 
     if refresh:
         from ..runtime.package_ops import refresh_materials_for_package_root

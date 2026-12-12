@@ -96,6 +96,31 @@ class ArgumentTests(unittest.TestCase):
         with self.assertRaises(cli_command.InvalidRequest):
             cli_command.build_arguments("sb", "/root", "Me", gender="male", attach=["rifle"])
 
+    def test_face_choices_go_with_choices_and_each_style(self) -> None:
+        args = cli_command.build_arguments("sb", "/root", "Me", gender="male", choices="selected",
+                                           styles=["style_a", "-style_b"])
+        self.assertEqual(args[3:], ["--package=Me", "--gender=male", "--texture-mip=0", "--choices=selected",
+                                    "--style=style_a", "--style=-style_b", "--json", "--", "/root"])
+        args = cli_command.build_arguments("sb", "/root", "Me", gender="male", choices="all")
+        self.assertIn("--choices=all", args)
+        self.assertFalse(any(a.startswith("--style") for a in args))
+        with self.assertRaises(cli_command.InvalidRequest):
+            cli_command.build_arguments("sb", "/root", "Me", gender="male", choices="some")
+
+    def test_the_choices_estimate_request(self) -> None:
+        args = cli_command.choices_arguments("sb", chf="/x/Me.chf", data_p4k="/g/Data.p4k", choices="selected",
+                                             styles=["style_a"])
+        self.assertEqual(args, ["sb", "character", "choices", "--chf=/x/Me.chf", "--p4k=/g/Data.p4k",
+                                "--choices=selected", "--style=style_a"])
+        args = cli_command.choices_arguments("sb", gender="female", choices="all")
+        self.assertEqual(args, ["sb", "character", "choices", "--gender=female", "--choices=all"])
+        with self.assertRaises(cli_command.InvalidRequest):
+            cli_command.choices_arguments("sb", choices="all")
+
+    def test_the_style_list_is_comma_separated(self) -> None:
+        self.assertEqual(cli_command.style_list(" style_a, ,style_b ,style_a"), ["style_a", "style_b"])
+        self.assertEqual(cli_command.style_list(""), [])
+
     def test_refused_requests(self) -> None:
         for kwargs in (
             dict(package="Me Two", gender="male"),

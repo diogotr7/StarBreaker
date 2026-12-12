@@ -13,6 +13,9 @@ An input that a character's face control edits (``root_entity.character.controls
 WOR-1670) is linked to the output of the character's controls group
 (``character/face_nodes.py``); a sample of a texture slot with a pattern control keeps
 its two images (the character file's, the engine default) for the panel's switch.
+A sample of a texture slot with an engine default (``slot_defaults``) records its slot
+(``starbreaker_texture_slot``) and takes the image of the character's face choice for
+that slot, when one is stored on the package root (``character/choices.py``, WOR-1671).
 The blend mode, the shadow mode, the backface setting and the shadowless wrapper
 come from the template plan, through shared material settings and decal wiring.
 
@@ -35,6 +38,16 @@ from .strict_materials import strict_translated
 from .missing_data import MissingDataMixin, hidden_when_untranslated
 
 from ...character import face_nodes
+from ...character.choices import (
+    PROP_CHOICES,
+    PROP_TEXTURE_SLOT,
+    chosen_options,
+    parse_choices,
+    pattern_image,
+    slot_default,
+    slot_textures,
+    stored_pattern,
+)
 from ...character.face_controls import PATTERN, Control, controls_for, parse_controls
 from ...manifest import PaletteRecord, SubmaterialRecord
 from ...palette import palette_decal_color, palette_decal_texture, palette_finish_glossiness_factor, palette_finish_specular
@@ -284,6 +297,27 @@ class TranslatedMixin(MissingDataMixin):
         controls, tree = state["face_controls"]
         return controls_for(controls, material_path, index), tree
 
+    def _chosen_pattern_image(
+        self, submaterial: SubmaterialRecord, material_path: str | None, slot_name: str, source: GraphInput
+    ) -> Any:
+        """The image of the face choice (WOR-1671) that fills `slot_name` of this submaterial, when the
+        package root stores one other than the file's; `None` keeps the record's image."""
+        state = self._translated_state()
+        if "choices" not in state:
+            state["choices"] = parse_choices(getattr(self.package.scene, "raw", None))
+        root = getattr(self, "package_root", None)
+        chosen = chosen_options(state["choices"], root.get(PROP_CHOICES) if root is not None else None)
+        found = stored_pattern(state["choices"], chosen, material_path, submaterial.index, slot_name)
+        if found is None:
+            return None
+        relative = pattern_image(*found) or slot_default(submaterial.raw, slot_name)
+        resolved = self.package.resolve_path(relative) if relative else None
+        if resolved is None or not resolved.is_file():
+            return None  # the option's image is not in the export: the record's image stays
+        image = self._translated_image(str(resolved), source)
+        image.use_fake_user = True  # the record's image may come back: keep both
+        return image
+
     def _pattern_off_image(self, submaterial: SubmaterialRecord, texture: str, source: GraphInput) -> tuple[str, Any] | None:
         """The texture slot of the image `texture` and the engine default image of the slot, if it has one."""
         record = (submaterial.raw.get("shader_graph") or {}).get("slot_defaults") or {}
@@ -330,6 +364,7 @@ class TranslatedMixin(MissingDataMixin):
             node.node_tree = group
             stage_nodes.append(node)
         controls, controls_tree = self._face_controls(material_path, submaterial.index) if material_path else ({}, None)
+        texture_slots = slot_textures(submaterial.raw)
         sample_nodes = {}
         for sample in graph_plan.samples:
             node = nodes.new("ShaderNodeTexImage")
@@ -338,6 +373,12 @@ class TranslatedMixin(MissingDataMixin):
             node.image = self._translated_image(files[sample.op.texture], source_input)
             node.label = sample.op.label or sample.op.texture
             sample_nodes[sample.op.id] = node
+            slot_name = texture_slots.get(sample.op.texture)
+            if slot_name:
+                node[PROP_TEXTURE_SLOT] = slot_name
+                chosen = self._chosen_pattern_image(submaterial, material_path, slot_name, source_input)
+                if chosen is not None:
+                    node.image = chosen
             off = self._pattern_off_image(submaterial, sample.op.texture, source_input) if controls else None
             pattern = controls.get(off[0]) if off is not None else None
             if pattern is not None and pattern.kind == PATTERN:

@@ -13,6 +13,7 @@ use serde_json::json;
 use starbreaker_3d::character::Gender;
 use starbreaker_3d::character::build::{BuildError, BuildOutcome, CharacterRequest, WriteReport, build_character, worn_classes};
 use starbreaker_3d::character::carry_build::AttachRequest;
+use starbreaker_3d::character::choices::{ChoiceSet, ChoiceSetKind};
 
 use crate::common::load_dcb_bytes;
 use crate::error::{CliError, Result};
@@ -57,10 +58,46 @@ pub enum CharacterCommand {
         /// from `character_items.json`. Repeatable.
         #[arg(long)]
         attach: Vec<AttachRequest>,
+        /// The face choices the package holds besides the file's (hair,
+        /// beard and brow styles, makeup and tattoo patterns): `file` (none),
+        /// `selected` (the `--style` options) or `all` (every option of the sex)
+        #[arg(long, default_value = "file")]
+        choices: ChoiceSetKind,
+        /// An option id for `--choices selected` (`hair_33`,
+        /// `makeup_lips_01`; `character choices` lists them). Repeatable.
+        #[arg(long)]
+        style: Vec<String>,
         /// Print one JSON result object on stdout (errors too)
         #[arg(long)]
         json: bool,
     },
+    /// Count the face choices that `build --choices` would write, and
+    /// estimate their size, with no export. Prints JSON.
+    Choices {
+        /// The character file (`.chf`). Not with `--gender`.
+        #[arg(long)]
+        chf: Option<PathBuf>,
+        /// `male` or `female`: the game's default character file. Not with `--chf`.
+        #[arg(long)]
+        gender: Option<String>,
+        /// Path to Data.p4k [default: auto-discover]
+        #[arg(long)]
+        p4k: Option<PathBuf>,
+        /// As `build --choices`.
+        #[arg(long, default_value = "file")]
+        choices: ChoiceSetKind,
+        /// As `build --style`. Repeatable.
+        #[arg(long)]
+        style: Vec<String>,
+    },
+}
+
+/// The choice set of `--choices` and `--style` (option ids sorted, once each).
+fn choice_set(kind: ChoiceSetKind, style: &[String]) -> ChoiceSet {
+    let mut styles: Vec<String> = style.iter().map(|s| s.trim().to_ascii_lowercase()).filter(|s| !s.is_empty()).collect();
+    styles.sort();
+    styles.dedup();
+    ChoiceSet { set: kind, styles }
 }
 
 /// Version of the [`build_result`] form.
@@ -146,8 +183,23 @@ fn source_chf(
 
 impl CharacterCommand {
     pub fn run(self) -> Result<()> {
-        let Self::Build { output, package, chf, gender, p4k, texture_mip, wear, outfit, attach, json } = self;
-        let outcome = build(&output, &package, chf.as_deref(), gender.as_deref(), p4k.as_deref(), texture_mip, &wear, outfit, &attach);
+        let (output, package, chf, gender, p4k, texture_mip, wear, outfit, attach, choices, json) = match self {
+            Self::Build { output, package, chf, gender, p4k, texture_mip, wear, outfit, attach, choices, style, json } => {
+                (output, package, chf, gender, p4k, texture_mip, wear, outfit, attach, choice_set(choices, &style), json)
+            }
+            Self::Choices { chf, gender, p4k, choices, style } => {
+                let value = match count_choices(chf.as_deref(), gender.as_deref(), p4k.as_deref(), &choice_set(choices, &style)) {
+                    Ok(estimate) => json!({"schema": "starbreaker.character_choices", "version": 1, "ok": true, "estimate": estimate, "errors": []}),
+                    Err(e) => json!({"schema": "starbreaker.character_choices", "version": 1, "ok": false, "estimate": null, "errors": [e]}),
+                };
+                println!("{}", serde_json::to_string_pretty(&value).expect("serialize choices"));
+                if value["ok"] != true {
+                    std::process::exit(1);
+                }
+                return Ok(());
+            }
+        };
+        let outcome = build(&output, &package, chf.as_deref(), gender.as_deref(), p4k.as_deref(), texture_mip, &wear, outfit, &attach, choices);
         if json {
             let result = build_result(&output, &package, &outcome);
             println!("{}", serde_json::to_string_pretty(&result).expect("serialize build result"));
@@ -188,6 +240,7 @@ fn build(
     wear: &[String],
     outfit: bool,
     attach: &[AttachRequest],
+    choices: ChoiceSet,
 ) -> std::result::Result<BuildOutcome, BuildError> {
     check_package_name(package)?;
     // Before the game data loads (2 s).
@@ -209,8 +262,32 @@ fn build(
         wear,
         outfit,
         attach,
+        choices,
     };
     build_character(&p4k, &db, output, &request)
+}
+
+/// `character choices`: the estimate of a choice set for a character.
+fn count_choices(
+    chf: Option<&Path>,
+    gender: Option<&str>,
+    p4k_path: Option<&Path>,
+    set: &ChoiceSet,
+) -> std::result::Result<starbreaker_3d::character::choices_estimate::ChoiceEstimate, BuildError> {
+    use starbreaker_3d::character::{catalogue, choices, choices_estimate, customization};
+    source_chf_args(chf, gender)?;
+    let game_data = |e: CliError| BuildError::new("game_data", e.to_string());
+    let (p4k, dcb_bytes) = load_dcb_bytes(p4k_path, None).map_err(game_data)?;
+    let p4k = p4k.ok_or_else(|| BuildError::new("game_data", "Data.p4k is required"))?;
+    let db = starbreaker_datacore::Database::from_bytes(&dcb_bytes).map_err(|e| BuildError::new("game_data", e.to_string()))?;
+    let (_, source_file, bytes) = source_chf(&p4k, chf, gender)?;
+    let bad_chf = |e: String| BuildError::new("invalid_input", format!("{source_file}: {e}"));
+    let parsed = starbreaker_chf::ChfFile::from_chf(&bytes).map_err(|e| bad_chf(e.to_string()))?.parse().map_err(|e| bad_chf(e.to_string()))?;
+    let localization = catalogue::localization(&p4k);
+    let exported = customization::with_linked_parameters(customization::exported_parameters(&db), &customization::customizable_materials(&db));
+    let found = choices::customizer_choices(&db, &customization::exported_texture_slots(&db), &exported, &localization);
+    let gender = starbreaker_3d::character::gender_tag(parsed.dna.gender_hash);
+    Ok(choices_estimate::estimate(&p4k, &db, &found, &parsed.itemport, gender, set, &localization))
 }
 
 /// The argument errors of [`source_chf`] that need no game data.
@@ -240,7 +317,11 @@ mod tests {
             "--attach", "body/back=gun", "--attach", "pen = pen_a",
         ])
         .unwrap();
-        let CharacterCommand::Build { output, package, chf, gender, json, texture_mip, wear, outfit, attach, .. } = cli.command;
+        let CharacterCommand::Build { output, package, chf, gender, json, texture_mip, wear, outfit, attach, choices, .. } = cli.command
+        else {
+            panic!("build")
+        };
+        assert_eq!(choices, ChoiceSetKind::File, "the file's choices only by default");
         assert_eq!(wear, ["a", "b"]);
         let pair = |port: &str, class: &str| AttachRequest { port: port.into(), class: class.into() };
         assert_eq!(attach, [pair("body/back", "gun"), pair("pen", "pen_a")]);
@@ -260,18 +341,18 @@ mod tests {
     fn argument_errors_are_build_errors_with_no_game_data() {
         // These fail before Data.p4k is opened (the p4k path does not exist).
         let missing = Path::new("no-such.p4k");
-        let err = build(Path::new("r"), "Me", None, None, Some(missing), 0, &[], false, &[]).unwrap_err();
+        let err = build(Path::new("r"), "Me", None, None, Some(missing), 0, &[], false, &[], ChoiceSet::default()).unwrap_err();
         assert_eq!(err.code, "invalid_input");
-        let err = build(Path::new("r"), "Me", Some(Path::new("a.chf")), Some("male"), Some(missing), 0, &[], false, &[]).unwrap_err();
+        let err = build(Path::new("r"), "Me", Some(Path::new("a.chf")), Some("male"), Some(missing), 0, &[], false, &[], ChoiceSet::default()).unwrap_err();
         assert_eq!(err.code, "invalid_input");
-        let err = build(Path::new("r"), "../x", None, Some("male"), Some(missing), 0, &[], false, &[]).unwrap_err();
+        let err = build(Path::new("r"), "../x", None, Some("male"), Some(missing), 0, &[], false, &[], ChoiceSet::default()).unwrap_err();
         assert_eq!(err.code, "invalid_input");
-        let err = build(Path::new("r"), "Me.v2", None, Some("male"), Some(missing), 0, &[], false, &[]).unwrap_err();
+        let err = build(Path::new("r"), "Me.v2", None, Some("male"), Some(missing), 0, &[], false, &[], ChoiceSet::default()).unwrap_err();
         assert_eq!(err.code, "invalid_input");
-        let err = build(Path::new("r"), "Me", None, Some("other"), Some(missing), 0, &[], false, &[]).unwrap_err();
+        let err = build(Path::new("r"), "Me", None, Some("other"), Some(missing), 0, &[], false, &[], ChoiceSet::default()).unwrap_err();
         assert_eq!(err.code, "invalid_input");
         // Valid arguments reach the game data.
-        let err = build(Path::new("r"), "Me", None, Some("female"), Some(missing), 0, &[], false, &[]).unwrap_err();
+        let err = build(Path::new("r"), "Me", None, Some("female"), Some(missing), 0, &[], false, &[], ChoiceSet::default()).unwrap_err();
         assert_eq!(err.code, "game_data");
         // Only the CLI knows the path, so the message names it.
         assert!(err.message.contains("no-such.p4k"), "{}", err.message);

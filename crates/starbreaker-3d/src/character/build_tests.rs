@@ -31,7 +31,20 @@ fn record(sha: &str) -> BuildRecord {
         lod_level: 0,
         texture_mip: 0,
         archive_build_id: "synthetic-build".into(),
+        choices: Default::default(),
     }
+}
+
+#[test]
+fn the_choice_set_is_an_option_of_the_package() {
+    let mut all = record("aa");
+    all.choices.set = super::super::choices::ChoiceSetKind::All;
+    assert_eq!(record("aa").differences(&all), ["choices"]);
+    // A record made before the choices reads as the file's only.
+    let mut old = serde_json::to_value(record("aa")).unwrap();
+    old.as_object_mut().unwrap().remove("choices");
+    let old: BuildRecord = serde_json::from_value(old).unwrap();
+    assert!(old.differences(&record("aa")).is_empty());
 }
 
 fn file(path: &str, bytes: &[u8], kind: ExportedFileKind) -> ExportedFile {

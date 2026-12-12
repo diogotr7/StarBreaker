@@ -8,7 +8,8 @@ build"):
   pieces and garments with display name, type, category, set, sexes and the mesh asset of each
   sex; the slot word of each type).
 - `not_exported`: the pieces whose mesh asset for a sex is not in the export root yet
-  (a pick of one starts a longer export).
+  (a pick of one starts a longer export). `resolve_any_case`: the file of an
+  export-root path in any case (the face choice images, WOR-1671).
 - `slot_block`: the `outfit` block of `outfit.Outfit` for a result: one row for
   each wear port of the dressed character (`slots[]`) that accepts a catalogue
   type, with the piece on it (the `outfit` piece whose `port_path` is the
@@ -27,7 +28,8 @@ build"):
 - `plan_change`: from the outfit in the scene to the result's outfit, the
   garments (`garments`, by mesh asset) to remove, to add and to give another
   material file (rigid items: `gear_scene`);
-  `zone_values` and `covered_assets` for the hiding (`armour_scene`).
+  `zone_values`, `covered_assets` and `assets_of` (the objects the face choices
+  hide, WOR-1671) for the hiding (`armour_scene`).
 """
 
 from __future__ import annotations
@@ -138,11 +140,23 @@ def _names(folder: Path, listed: dict[Path, dict[str, list[str]]]) -> dict[str, 
     return listed[folder]
 
 
-def _exists_any_case(folder: Path, parts: list[str], listed: dict[Path, dict[str, list[str]]]) -> bool:
+def _find_any_case(folder: Path, parts: list[str], listed: dict[Path, dict[str, list[str]]]) -> Path | None:
     if not parts:
-        return folder.is_file()
-    return any(_exists_any_case(folder / name, parts[1:], listed)
-               for name in _names(folder, listed).get(parts[0].lower(), ()))
+        return folder if folder.is_file() else None
+    for name in _names(folder, listed).get(parts[0].lower(), ()):
+        found = _find_any_case(folder / name, parts[1:], listed)
+        if found is not None:
+            return found
+    return None
+
+
+def _exists_any_case(folder: Path, parts: list[str], listed: dict[Path, dict[str, list[str]]]) -> bool:
+    return _find_any_case(folder, parts, listed) is not None
+
+
+def resolve_any_case(export_root: str | Path, relative: str) -> Path | None:
+    """The file of an export-root path, compared in any case (as `not_exported`)."""
+    return _find_any_case(Path(export_root), relative.replace("\\", SEP).split(SEP), {})
 
 
 def not_exported(pieces: list[Piece], sex: str, export_root: str) -> set[str]:
@@ -286,8 +300,8 @@ def zone_values(zones: list[int]) -> list[int]:
     return [z - (1 << 32) if z >= (1 << 31) else z for z in zones]
 
 
-def covered_assets(outfit: dict[str, Any], scene: dict[str, Any]) -> set[str]:
-    """The mesh assets of the objects that `outfit.covered_objects` hides.
+def assets_of(names: list[str] | set[str], outfit: dict[str, Any], scene: dict[str, Any]) -> set[str]:
+    """The mesh assets of the package objects `names`.
 
     The names are package entity names (`scene.json`): the root (the head) and
     its children (head items, outfit items).
@@ -298,7 +312,12 @@ def covered_assets(outfit: dict[str, Any], scene: dict[str, Any]) -> set[str]:
         assets[str(child.get("entity_name"))] = child.get("mesh_asset")
     for item in items(outfit).values():
         assets[str(item.get("object"))] = item.get("mesh_asset")
-    return {str(assets[name]) for name in outfit.get("covered_objects") or [] if assets.get(name)}
+    return {str(assets[name]) for name in names if assets.get(name)}
+
+
+def covered_assets(outfit: dict[str, Any], scene: dict[str, Any]) -> set[str]:
+    """The mesh assets of the objects that `outfit.covered_objects` hides."""
+    return assets_of(outfit.get("covered_objects") or [], outfit, scene)
 
 
 def wear_with_set(block: dict[str, Any], pieces: list[Piece]) -> list[str]:
