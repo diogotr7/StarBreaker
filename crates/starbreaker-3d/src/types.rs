@@ -700,6 +700,11 @@ pub struct MaterialTextures {
     pub occlusion_transform: Vec<Option<TextureTransformInfo>>,
     /// Per-submaterial tags describing deliberate bundled-mode fallbacks.
     pub bundled_fallbacks: Vec<Vec<String>>,
+    /// Per-submaterial alpha mode that replaces the material's own
+    /// ([`crate::mtl::SubMaterial::alpha_config`]), when the base colour
+    /// texture carries a different alpha (the character preview's baked hair,
+    /// `character::preview_tint`). `None`: the material's own.
+    pub alpha: Vec<Option<crate::mtl::AlphaConfig>>,
 }
 
 /// A resolved loadout node — lightweight metadata for attachment resolution.

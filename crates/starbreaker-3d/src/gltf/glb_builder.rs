@@ -2769,7 +2769,9 @@ fn build_material(
 
     let (base_color_factor, alpha_mode, alpha_cutoff_value, double_sided, mat_name) =
         if let Some(m) = mtl_sub {
-            let ac = m.alpha_config();
+            let ac = texture_set
+                .and_then(|t| t.alpha.get(sub.material_id as usize).copied().flatten())
+                .unwrap_or_else(|| m.alpha_config());
             let alpha = m.opacity;
             let (gltf_alpha_mode, cutoff) = match ac {
                 crate::mtl::AlphaConfig::Opaque => (json::material::AlphaMode::Opaque, None),

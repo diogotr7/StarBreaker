@@ -4,7 +4,8 @@
 //! `starbreaker_3d::character::HeadIdentityContext` from app state.
 //!
 //! Commands: [`dna_preview_glb`] (live head GLB, with the loaded file's head
-//! items), [`dna_head_id_max`] (the editor's head-id bound, from the head
+//! items, textured in the file's colours: [`preview_look_for`] caches the
+//! file's look), [`dna_head_id_max`] (the editor's head-id bound, from the head
 //! `.dna`), and the disk-IO variants [`dna_export_chf_to`] (the loaded file
 //! with the edited face, `crate::character_file`) / [`dna_export_glb_to`],
 //! which take a filesystem path and perform the write in Rust, matching
@@ -252,12 +253,14 @@ pub fn dna_preview_glb(
     let chf_dna = dna.to_chf_dna();
     let loaded = crate::character_file::loaded_for(&state, &dna);
     let items = loaded.as_ref().map(|l| l.items.as_slice()).unwrap_or_default();
+    let look = preview_look_for(&state, &ctx, &dna, items)?;
     // Preview is a STATIC neutral head: skip the ~400 expression morph targets
     // (tens of MB) — they bloat the GLB and three.js parse for no visual gain.
+    // It is textured, in the file's colours (skin tone, eyes, hair dye).
     // Return raw bytes via `ipc::Response` so the GLB crosses the IPC boundary
     // as an ArrayBuffer, NOT a JSON `number[]` (which would ~3.5× the payload
     // and force a full JSON encode/decode on every drag).
-    let glb = ctx.build_glb_with_items(&chf_dna, full, false, items)?;
+    let glb = ctx.build_textured_glb(&chf_dna, full, items, &look)?;
     Ok(tauri::ipc::Response::new(glb))
 }
 
@@ -269,6 +272,34 @@ pub fn dna_head_id_max(state: State<'_, AppState>, gender: Gender) -> Result<usi
     ctx.head_count()?
         .checked_sub(1)
         .ok_or_else(|| AppError::Internal("head .dna has no variant records".into()))
+}
+
+/// The look of the file that the editor's `dna` applies to
+/// ([`crate::character_file::base_chf`]: the loaded file of its sex, else the
+/// game's default file), cached in [`AppState::preview_look`] by the file's
+/// sex and bytes: the face edits of a drag reuse it, and a new file loads its own.
+fn preview_look_for(
+    state: &State<'_, AppState>,
+    ctx: &HeadIdentityContext,
+    dna: &DnaInput,
+    items: &[character::items::HeadItemMesh],
+) -> Result<Arc<character::preview_look::PreviewLook>, AppError> {
+    use std::hash::{Hash, Hasher};
+    let base = crate::character_file::base_chf(state, dna)?;
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    (dna.gender.gender_hash().value(), &base.bytes).hash(&mut hasher);
+    let key = hasher.finish();
+    if let Some((k, look)) = state.preview_look.lock().as_ref() {
+        if *k == key {
+            return Ok(look.clone());
+        }
+    }
+    let p4k = state.p4k.lock().as_ref().ok_or_else(|| AppError::Internal("P4K not loaded".into()))?.clone();
+    let dcb = crate::character_file::database_bytes(state)?;
+    let db = starbreaker_datacore::Database::from_bytes(&dcb)?;
+    let look = Arc::new(ctx.preview_look(&p4k, &db, &base.bytes, items)?);
+    *state.preview_look.lock() = Some((key, look.clone()));
+    Ok(look)
 }
 
 /// List the idle facial-expression sets (emotion + variation indices)

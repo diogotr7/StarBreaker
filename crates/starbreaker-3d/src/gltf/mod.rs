@@ -908,6 +908,7 @@ mod tests {
             roughness_transform: vec![None],
             emissive_transform: vec![None],
             occlusion_transform: vec![None],
+            alpha: vec![None],
             bundled_fallbacks: vec![Vec::new()],
         }
     }
@@ -939,6 +940,7 @@ mod tests {
                 scale: [1.0, 1.0],
                 tex_coord: 1,
             })],
+            alpha: vec![None],
             bundled_fallbacks: vec![vec![
                 "stencil_fallback".into(),
                 "screen_emissive_placeholder".into(),
@@ -962,6 +964,7 @@ mod tests {
             roughness_transform: vec![None],
             emissive_transform: vec![None],
             occlusion_transform: vec![None],
+            alpha: vec![None],
             bundled_fallbacks: vec![Vec::new()],
         }
     }
@@ -984,6 +987,7 @@ mod tests {
                 tex_coord: 1,
             })],
             occlusion_transform: vec![None],
+            alpha: vec![None],
             bundled_fallbacks: vec![vec![
                 "rtt_placeholder".into(),
                 "screen_emissive_placeholder".into(),

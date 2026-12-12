@@ -83,6 +83,7 @@ pub(super) fn empty_material_textures(len: usize) -> MaterialTextures {
         emissive_transform: Vec::with_capacity(len),
         occlusion_transform: Vec::with_capacity(len),
         bundled_fallbacks: Vec::with_capacity(len),
+        alpha: vec![None; len],
     }
 }
 
@@ -775,7 +776,7 @@ pub(super) fn build_occlusion_texture(
     convert_png_to_occlusion(&png, false).map(|bytes| (bytes, "mask"))
 }
 
-pub(super) fn load_material_textures(
+pub(crate) fn load_material_textures(
     p4k: &MappedP4k,
     mtl: &mtl::MtlFile,
     palette: Option<&mtl::TintPalette>,
@@ -1152,7 +1153,7 @@ pub(crate) fn take_cached_load_keyed(
     }
 }
 
-pub(super) fn encode_png_rgba(width: u32, height: u32, rgba: Vec<u8>) -> Option<Vec<u8>> {
+pub(crate) fn encode_png_rgba(width: u32, height: u32, rgba: Vec<u8>) -> Option<Vec<u8>> {
     let img = image::RgbaImage::from_raw(width, height, rgba)?;
     let mut png_buf = Vec::new();
     img.write_to(
@@ -1170,7 +1171,7 @@ const PNG_IHDR_END: usize = 8 + 4 + 4 + 13 + 4;
 /// source DDS is read through an sRGB format, `gAMA` 1.0 when its values are
 /// linear. The pixel values are the stored ones either way; the chunk tells a
 /// consumer how the engine samples them (see [`DdsFile::is_srgb`]).
-pub(super) fn tag_png_color_encoding(mut png: Vec<u8>, srgb: bool) -> Vec<u8> {
+pub(crate) fn tag_png_color_encoding(mut png: Vec<u8>, srgb: bool) -> Vec<u8> {
     let (kind, data): (&[u8; 4], Vec<u8>) = if srgb {
         (b"sRGB", vec![0])
     } else {

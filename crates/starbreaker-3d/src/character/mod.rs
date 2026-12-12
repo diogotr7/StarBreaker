@@ -9,6 +9,8 @@
 //! same rig as a decomposed `.blend` package; [`build`] makes it once in a
 //! shared export root (lock, missing-only atomic writes, recorded options).
 //! [`face_shape`] writes the data of the add-on's live face sliders. See `docs/riglogic/PIPELINE.md`.
+//! [`preview_look`] is the app preview's textured look of a file (its colours
+//! baked by [`preview_tint`] the way the engine shaders apply them).
 
 use starbreaker_common::NameHash;
 use starbreaker_p4k::MappedP4k;
@@ -41,6 +43,10 @@ pub mod choices_package;
 pub mod choices_estimate;
 pub mod file_summary;
 pub mod material_overrides;
+pub(crate) mod rig_materials;
+pub mod preview_look;
+pub(crate) mod preview_tint;
+pub(crate) mod preview_inputs;
 pub mod dna_matrix;
 pub mod expression;
 pub mod submesh;

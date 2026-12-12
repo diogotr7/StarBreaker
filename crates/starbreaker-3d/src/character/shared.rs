@@ -24,7 +24,8 @@
 //!   the GLB and the decomposed package carry the same vertex streams,
 //!   submeshes and `.mtl` materials. [`CharacterRig::to_glb`] writes it
 //!   with the shared glTF writer (`MaterialMode::Colors`: the `.mtl`
-//!   materials without textures). It may carry animation clips
+//!   materials without textures); [`CharacterRig::to_textured_glb`] with the
+//!   textures a caller gives (the app preview's look). It may carry animation clips
 //!   (`crate::clip::Clip`) over the same skeleton and morph targets.
 //!   [`CharacterRig::hide_head`]: a worn item hides the head's port (a full
 //!   helmet) — the head is written without geometry (the skeleton's root
@@ -218,6 +219,23 @@ impl CharacterRig {
     /// read them from). Parts are single skinned nodes, so their NMC node
     /// hierarchies are left out.
     pub(crate) fn to_glb(&self) -> Result<Vec<u8>, CharacterError> {
+        self.write_glb(crate::pipeline::MaterialMode::Colors, &mut |_, _| None)
+    }
+
+    /// [`Self::to_glb`] with the textures of each material that `textures`
+    /// gives (the preview's look, [`super::preview_look::PreviewLook`]).
+    pub(crate) fn to_textured_glb(
+        &self,
+        textures: &dyn Fn(&crate::mtl::MtlFile) -> Option<crate::types::MaterialTextures>,
+    ) -> Result<Vec<u8>, CharacterError> {
+        self.write_glb(crate::pipeline::MaterialMode::Textures, &mut |mtl, _| mtl.and_then(textures))
+    }
+
+    fn write_glb(
+        &self,
+        material_mode: crate::pipeline::MaterialMode,
+        load_textures: &mut dyn FnMut(Option<&crate::mtl::MtlFile>, Option<&crate::mtl::TintPalette>) -> Option<crate::types::MaterialTextures>,
+    ) -> Result<Vec<u8>, CharacterError> {
         use crate::gltf::{self, ExportOptionsMetadata, GlbInput, GlbLoaders, GlbMetadata, GlbOptions};
         if self.rest.bones.is_empty() {
             return Err(CharacterError::GlbEmit("skeleton has zero bones".into()));
@@ -229,7 +247,7 @@ impl CharacterRig {
         let input = GlbInput {
             root_mesh: Some(self.head_mesh()?),
             root_materials: self.head_materials(),
-            root_textures: None,
+            root_textures: load_textures(self.head_materials().as_ref(), None),
             root_nmc: None,
             root_palette: None,
             skeleton_bones: self.bones(),
@@ -238,7 +256,7 @@ impl CharacterRig {
             animations: self.animations.clone(),
         };
         let opts = GlbOptions {
-            material_mode: crate::pipeline::MaterialMode::Colors,
+            material_mode,
             preserve_textureless_decal_primitives: false,
             preserve_material_slots: false,
             metadata: GlbMetadata {
@@ -247,7 +265,7 @@ impl CharacterRig {
                 material_path: self.head_materials().and_then(|m| m.source_path),
                 export_options: ExportOptionsMetadata {
                     kind: "Bundled".to_string(),
-                    material_mode: "Colors".to_string(),
+                    material_mode: format!("{material_mode:?}"),
                     format: "Glb".to_string(),
                     lod_level: 0,
                     texture_mip: 0,
@@ -257,7 +275,7 @@ impl CharacterRig {
             },
             fallback_palette: None,
         };
-        let mut loaders = GlbLoaders { load_textures: &mut |_, _| None, load_interior_mesh: &mut |_| None };
+        let mut loaders = GlbLoaders { load_textures, load_interior_mesh: &mut |_| None };
         gltf::write_glb(input, &mut loaders, &opts).map_err(|e| CharacterError::GlbEmit(e.to_string()))
     }
 }

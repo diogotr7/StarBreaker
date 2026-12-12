@@ -7,7 +7,9 @@
 //! `HeadAssets::rig_state` runs the per-CHF DNA matrix + neutral identity into
 //! a rest-pose [`shared::CharacterRig`]; `expression_rig_state` is the same rig
 //! playing a face clip. `HeadIdentityContext` wraps `HeadAssets` as a
-//! gender-keyed cache for repeated GLB builds (the app's character builder).
+//! gender-keyed cache for repeated GLB builds (the app's character builder);
+//! its textured preview is `preview_look` (once per file) and
+//! `build_textured_glb` (each frame, [`super::preview_look`]).
 
 use starbreaker_chf::Dna;
 use starbreaker_common::NameHash;
@@ -522,6 +524,35 @@ impl HeadIdentityContext {
         items: &[HeadItemMesh],
     ) -> Result<Vec<u8>, CharacterError> {
         self.assets.rig_state(dna, full, morph_targets, items)?.to_glb()
+    }
+
+    /// The look of the character file `chf_bytes` with its head `items`, on
+    /// this head rig, for [`Self::build_textured_glb`]: its materials as the
+    /// game draws them and their textures with the file's colours
+    /// ([`super::preview_look`]). Slow (DataCore, textures): load it once
+    /// per file.
+    pub fn preview_look(
+        &self,
+        p4k: &starbreaker_p4k::MappedP4k,
+        db: &starbreaker_datacore::Database,
+        chf_bytes: &[u8],
+        items: &[HeadItemMesh],
+    ) -> Result<super::preview_look::PreviewLook, CharacterError> {
+        super::preview_look::PreviewLook::load(p4k, db, &self.assets, chf_bytes, items)
+    }
+
+    /// [`Self::build_glb_with_items`] (no morph targets) in the file's
+    /// `look`: textured, with the file's skin tone, eye and hair colours.
+    pub fn build_textured_glb(
+        &self,
+        dna: &Dna,
+        full: bool,
+        items: &[HeadItemMesh],
+        look: &super::preview_look::PreviewLook,
+    ) -> Result<Vec<u8>, CharacterError> {
+        let mut rig = self.assets.rig_state(dna, full, false, items)?;
+        look.dress(&mut rig);
+        rig.to_textured_glb(&|mtl| look.textures(mtl))
     }
 
     /// The whole character as a GLB — the rig the package writes

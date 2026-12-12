@@ -27,7 +27,7 @@ thread_local! {
 use self::textures::*;
 pub(crate) use self::textures::cached_load;
 pub(crate) use self::textures::{
-    PngCache, RoughnessCache, load_diffuse_texture, load_normal_texture,
+    PngCache, RoughnessCache, encode_png_rgba, load_diffuse_texture, load_material_textures, load_normal_texture, tag_png_color_encoding,
     load_roughness_texture, load_roughness_texture_status_result, load_package_texture_dds,
     png_cache_key, take_cached_load_keyed,
 };
