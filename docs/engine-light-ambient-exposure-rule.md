@@ -394,6 +394,56 @@ engine's, against the exe's compensation curve. Where it comes from is not found
 No scale is applied in the exporter or the add-on: this is a fit, as `t = 1` is. Reading
 the CPU light upload or the meter's units in the exe is what decides it.
 
+**The exe read narrows the ~2.3x but does not decide it (WOR-1731).** LIVE 4.10.201
+`StarCitizen.exe` and the shader cache, plus two tests on the WOR-1729 renders and the game
+frames (scripts in `ships/wor1731/`):
+
+- **Not the display side.** The final pass (`PostEffectsGame` `ImageAdjustment_PS`) applies
+  `pow(c, fInverseGamma) * fWhiteLevel + fBlackLevel` after the tone curve. The settings
+  menu's Gamma / Brightness / Contrast sliders feed it through `r_gamma` / `r_brightness` /
+  `r_contrast` (the exe's settings table). Their defaults are 1 / 0.5 / 0.5 (help text), read
+  as identity. Two tests rule this pass out as the cause. (1) A gamma bends the frame's
+  render/game ratio with level. The quantile-quantile comparison does not need matched
+  pixels (`qq.py`, display linear, 960x540), and on Clipper 4 and 5 the ratio is flat over
+  the 40th to 90th percentiles: 0.49-0.56 at game levels 0.16 to 0.30 (the 0.49 at q90
+  falls, the opposite way to a gamma), and 0.52-0.58 at 0.07 to 0.21. A gamma that gives
+  0.55 at 0.2 would give 0.37 at 0.07 and 0.64 at 0.3. On Clipper 1 and 7 the ratio does
+  rise with level (C1 0.36 to 0.71, C7 0.40 to 1.77), but a display gamma is global and
+  cannot be flat on 4 and 5 while bending on 1 and 7; that bend is scene content
+  (registration, lamp patches, and Clipper 7 is a supporting camera only), so only 4 and 5
+  are cited.
+  (2) A white-level gain of ~1.75 after the shoulder would clip, in the game, every pixel the
+  render maps above 0.571. That is 1.1 / 1.4 / 0.2 / 2.0% of Clipper 1 / 4 / 5 / 7
+  (`clip2.py`), but only 0.01 / 0.20 / 0.00 / 0.04% of the game frames are at 255, with a
+  smooth roll-off below. So the factor acts before the shoulder: on the scene light or on
+  the meter.
+- **No light-scale CVar.** No `r_` or `e_` CVar in the exe scales punctual lights or lamp
+  units (the light ones are debug, shadow, volume and particle settings).
+  `e_ParticleLightingIntensityScale` and the `e_ParticleNewLightingConversion_*` set are
+  for particles only. `ELightUnit` {`Irradiance`, `Radiance`} goes with `SLightAmount`,
+  the glow-amount unit already read in section 4 (WOR-1466), not with the lamp upload.
+- **The meter's units are shader constants.** `HDR_LUMINANCE_SCALE` and
+  `LOG2_LUMINANCE_TO_EV` live in `common`, not in a CPU constant. The CPU sets only
+  the optional manual terms: `r_ExposureTargetEV` (default 0, "lock the exposure to the
+  given EV", so off) and a camera's Exposure Target / Compensation / Blend Amount (CryMovie
+  and `EntityComponentCameraSource` keys, for cinematics; not checked for the player camera).
+  `r_exposureNoiseRatio10EV` / `40EV` (5 / 10, "scene EV at which sensor noise is
+  acceptable / excellent by ISO standards") are not in the WOR-1525 table. Their only code
+  reference is their registration, so how they are used is not read. A noise limit would
+  bend the scale with scene EV, and one `k` fits EV 0 to 7, so it is not the uniform
+  factor.
+- **The lamp upload is not reachable from strings.** The renderer's CVars are read through
+  pointers, not by RIP-relative loads (no code reference except the registration, for
+  `r_Exposure*`, `r_Gamma`, `r_Brightness` and `r_Contrast` alike). Without symbols, a CVar
+  or a name does not lead to the code that packs `C` for `TiledShading`.
+
+So: the factor sits on the scene side (lamps, emitters or both) or on the meter, not on
+the display, and the exe gives neither its cause nor its value. Deciding it needs the game
+captures of the WOR-1729 list. They are raised to the owner (WOR-1731), with the Gamma /
+Brightness / Contrast slider values of the capture machine as a free check. The machine
+the export runs on has the default profile (FOV 55, not the owner's 86), so it is not the
+capture machine. Still no scale in the exporter or the add-on.
+
 **The yellow paint against the palette (WOR-1729).** The hull patch chroma in display
 linear is r/g 1.56, b/g 0.30 in the render (`t = 1`) and 1.55 / 0.32 in the game, so the
 palette hue (`clipper_yellow_black_white` primary, linear 0.672 / 0.309 / 0.060) and the
@@ -759,4 +809,4 @@ the constants are registered in `docs/game-tone-map-and-exposure.md`).
 | Planar lights: distance window `fade(d)` in Cycles | exporter lamp node tree (`light_tree.rs` `PlanarWindow`) + add-on `create_light` | exporter built (WOR-1517); add-on open |
 | light clip box (`RelativeClipBounds`, `ClipFadeAABB`) in the export and the Cycles lamp tree | exporter: `clip_box` light field (`socpak/light_clip_box.rs`), lamp node tree (`starbreaker-blend` `light_tree_clip.rs`); add-on `create_light` | exporter built (WOR-1517); add-on open |
 | render comparison against shot 1 | add-on | window only: bg/hull 2.31 -> 0.83 with `f = 0.2` (WOR-1361); albedo still open (WOR-1359) |
-| shot 1 wall fills ~3x over the game against the keys | fit found, unproven | WOR-1683: the wall/hull gap fits the engine lighting with `attenuationTweak` = 1 (3.68 to 1.29, and the wall error no longer grows with distance); not proven from CPU code, exporter unchanged. WOR-1729: the uniform ~0.55x fits one global light scale `k` of 2 to 2.5 (render luminance about 1.2 EV under the engine's against the exe curve), which puts the Clipper 1, 4, 5 and 7 matched cameras in 0.67-1.5x. Cause not found (meter mode 3 has the wrong sign; lamps-only vs all light untested). The small-`t` lamps light under 1.3% of any matched frame, so `t = 1` cannot be tested there. Paint hue matches. No hand scale |
+| shot 1 wall fills ~3x over the game against the keys | fit found, unproven | WOR-1683: the wall/hull gap fits the engine lighting with `attenuationTweak` = 1 (3.68 to 1.29, and the wall error no longer grows with distance); not proven from CPU code, exporter unchanged. WOR-1729: the uniform ~0.55x fits one global light scale `k` of 2 to 2.5 (render luminance about 1.2 EV under the engine's against the exe curve), which puts the Clipper 1, 4, 5 and 7 matched cameras in 0.67-1.5x. Cause not found (meter mode 3 has the wrong sign; lamps-only vs all light untested). The small-`t` lamps light under 1.3% of any matched frame, so `t = 1` cannot be tested there. Paint hue matches. WOR-1731: not the display pass (no gamma bend, no clipping at 255); no light-scale CVar; the exe without symbols does not reach the lamp upload. Captures raised to the owner. No hand scale |
