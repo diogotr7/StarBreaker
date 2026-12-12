@@ -214,4 +214,20 @@ fn each_pattern_slot_has_an_image_to_swap() {
         joined += usize::from(group != slot["id"]);
     }
     assert!(joined >= 4, "the makeup and tattoo slots share the group of their colour controls: {joined}");
+    // Each group has its place in the customizer (WOR-1703); a pattern control's group is no feature.
+    let order = |e: &serde_json::Value| e["order"].as_u64();
+    let controls = character["controls"].as_array().unwrap();
+    let slots = character["choices"]["slots"].as_array().unwrap();
+    for entry in controls.iter().filter(|c| c["type"] != "pattern").chain(slots) {
+        assert!(order(entry).is_some(), "no order: {} ({})", entry["id"], entry["group"]);
+    }
+    let mut folds: Vec<(u64, &str)> = controls.iter().chain(slots).filter_map(|e| Some((order(e)?, e["group"].as_str()?))).collect();
+    folds.sort();
+    folds.dedup();
+    eprintln!("fold-outs in order: {folds:?}");
+    // The game's order: the style fold-outs (hair first) come before the dye of their items.
+    let first_style = slots.iter().filter(|s| s["kind"] == "item").filter_map(order).min().expect("an item slot");
+    for dye in controls.iter().filter(|c| c.get("item").is_some()) {
+        assert!(first_style < order(dye).unwrap(), "{} comes before the first style", dye["id"]);
+    }
 }

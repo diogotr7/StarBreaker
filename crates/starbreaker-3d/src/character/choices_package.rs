@@ -17,7 +17,8 @@
 //! `exported: false`. [`place_in_groups`] gives each slot its panel group:
 //! the control group of its feature or of a sub-feature. [`choices_block`]
 //! makes the whole block; [`option_ports`] gives the ports of the options'
-//! parts.
+//! parts. [`stamp_order`] gives each control and slot the customizer place of
+//! its panel group (`order`), so the panel shows the game's order.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -396,6 +397,17 @@ pub(crate) fn place_in_groups(slots: &mut [Value], choices: &Choices, groups: &[
     }
 }
 
+/// Set `order` on each entry of `entries` (the `controls` block or the
+/// choices' `slots`) whose `group` is a customizer feature ([`Choices::order`]).
+/// A group that is not a feature (a pattern control's `pattern/<slot>`) has none.
+pub(crate) fn stamp_order(entries: &mut Value, choices: &Choices) {
+    for entry in entries.as_array_mut().into_iter().flatten() {
+        if let Some(&order) = entry["group"].as_str().and_then(|g| choices.order.get(g)) {
+            entry["order"] = json!(order);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -422,11 +434,21 @@ mod tests {
 
     #[test]
     fn a_slot_goes_in_the_control_group_of_its_feature_or_a_sub_feature() {
-        let choices = Choices { items: Vec::new(), patterns: vec![feature()] };
+        let choices = Choices { items: Vec::new(), patterns: vec![feature()], order: HashMap::new() };
         let mut slots = vec![json!({"id": "TestLayer"}), json!({"id": "TestOther"})];
         place_in_groups(&mut slots, &choices, &["TestGroup", "TestLayer_edit"]);
         assert_eq!(slots[0]["group"], "TestLayer_edit", "the group of its sub-feature");
         assert_eq!(slots[1]["group"], "TestOther", "no control group: its own");
+    }
+
+    #[test]
+    fn each_entry_takes_the_customizer_place_of_its_group() {
+        let choices = Choices { order: [("TestHair".to_owned(), 0), ("TestDye".to_owned(), 3)].into(), ..Default::default() };
+        let mut entries = json!([{"group": "TestDye"}, {"group": "TestHair"}, {"group": "pattern/Test"}]);
+        stamp_order(&mut entries, &choices);
+        assert_eq!(entries[0]["order"], 3);
+        assert_eq!(entries[1]["order"], 0);
+        assert!(entries[2].get("order").is_none(), "not a feature: no place");
     }
 
     #[test]

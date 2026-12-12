@@ -68,7 +68,7 @@ use super::customization::{
     port_material_slot, resolve_chf_materials, with_linked_parameters,
 };
 use super::choices::{ChoiceSet, customizer_choices};
-use super::choices_package::{PartsView, choices_block, fill_empty_pattern_tiles, item_block, option_ports, plan_items};
+use super::choices_package::{PartsView, choices_block, fill_empty_pattern_tiles, item_block, option_ports, plan_items, stamp_order};
 use super::face_controls::{self, ControlSet, customizer_controls};
 use super::face_shape::{FaceShapeInput, DATA_FILE as FACE_SHAPE_FILE};
 use super::material_overrides::customize_material;
@@ -434,8 +434,10 @@ pub fn export_character_package_with(
         }
         Some(path)
     };
-    let controls_json = controls.scene_block(&control_defs, &localization);
-    let choices_json = choices_block(&choice_defs, choices, choice_slots, &controls, &controls_json, &customization, &mut image);
+    let mut controls_json = controls.scene_block(&control_defs, &localization);
+    let mut choices_json = choices_block(&choice_defs, choices, choice_slots, &controls, &controls_json, &customization, &mut image);
+    stamp_order(&mut controls_json, &choice_defs);
+    stamp_order(&mut choices_json["slots"], &choice_defs);
 
     // Character metadata on the root scene instance.
     let mut character = json!({

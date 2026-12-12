@@ -115,10 +115,7 @@ def draw_face(layout: bpy.types.UILayout, context: bpy.types.Context, character)
     tree = face_nodes.find_group(package) if controls else None
     if controls and tree is None:
         layout.label(text="Refresh the materials to edit the face", icon="INFO")
-    groups = panel_groups(controls)
-    inside, alone = choices.panel_sections(block, [group for group, _, _ in groups])
-    folds = [(group, name or group, inside.get(group, []), members) for group, name, members in groups]
-    folds += [("choice/" + slot.id, slot.title, [slot], []) for slot in alone]
+    folds = choices.panel_folds(panel_groups(controls), block)
     for index, (group, title, slots, members) in enumerate(folds):
         header, body = layout.panel(_panel_id(group), default_closed=index > 0 or has_shape)
         header.label(text=title)

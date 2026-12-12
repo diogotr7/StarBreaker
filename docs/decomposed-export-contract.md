@@ -164,6 +164,11 @@ assets (`decomposed_physics.rs`):
     `group_name` the CHF slot's name, `Head Material`):
     `value` `true` shows the CHF image, `false` the engine default of the
     slot (`slot_defaults`). `id` and `group` name the CHF slot.
+  - `order` (WOR-1703): the place of the `group` feature in the customizer
+    (`flowSteps[].features[]` and their `subFeatures`, depth first, no
+    `devModeOnly`). A panel shows its fold-outs by the lowest `order` of their
+    controls and choice slots. A `pattern` control's group is no feature: it
+    has no `order` (after the others). An older export has none.
   A package from an older export has no `controls`.
 - `root_entity.character.choices` (`character/choices.rs`,
   `character/choices_package.rs`, WOR-1671): the face choices of the
@@ -192,6 +197,7 @@ assets (`decomposed_physics.rs`):
     `group` that is the feature or one of its sub-features (a makeup
     select's colour controls are on its `..._shaderEdit` sub-feature), else
     the slot's own `id` (a group of its own).
+    `order` is the customizer place of `group`, as in `character.controls`.
   - `item`: an `itemType` feature with a `materialParams` (hair, beard,
     stubble, brows). Its options are the records whose `AttachDef.Type` is
     the `itemType`, whose `AttachDef.Tags` hold its `requiredTags` and the

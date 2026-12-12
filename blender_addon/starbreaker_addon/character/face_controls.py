@@ -42,6 +42,8 @@ class Control:
     range: tuple[float, float] | None = None
     item: str | None = None
     label: str | None = None
+    #: The customizer place of the group (`None`: a pattern group, an older export).
+    order: int | None = None
     raw: dict = field(default_factory=dict, compare=False, repr=False)
 
 
@@ -49,6 +51,12 @@ def _material_key(path: str) -> str:
     """A material path as both sides write it: no `Data/` root, `/`, lower case."""
     key = path.replace("\\", "/").lower()
     return key[len("data/"):] if key.startswith("data/") else key
+
+
+def place(data: dict) -> int | None:
+    """The `order` of a control or slot record: the customizer place of its group (WOR-1703)."""
+    order = data.get("order")
+    return order if isinstance(order, int) and not isinstance(order, bool) else None
 
 
 def _control(data: Any) -> Control | None:
@@ -84,6 +92,7 @@ def _control(data: Any) -> Control | None:
         range=(float(span[0]), float(span[1])) if isinstance(span, list) and len(span) == 2 else None,
         item=data.get("item"),
         label=data.get("label"),
+        order=place(data),
         raw=data,
     )
 

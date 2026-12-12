@@ -26,6 +26,9 @@
 //!   parameters that the presets export are kept: the others are not live in
 //!   the graph.
 //!
+//! [`Choices::order`] is the customizer's order of the features: the
+//! panel shows its fold-outs in that order.
+//!
 //! [`ChoiceSet`] is what an export writes into the package: the file's
 //! options only (the default), named options, or all options of the sex.
 
@@ -140,6 +143,10 @@ pub struct PatternOption {
 pub struct Choices {
     pub items: Vec<ItemFeature>,
     pub patterns: Vec<PatternFeature>,
+    /// Each feature id (top features and sub-features, depth first, not the
+    /// dev-mode ones) to its place in the customizer: the `order` of a panel
+    /// group (WOR-1703).
+    pub order: HashMap<String, usize>,
 }
 
 fn enum_text<'a>(v: &Value<'a>, name: &str) -> Option<&'a str> {
@@ -347,6 +354,12 @@ pub fn customizer_choices(
     let cx = (tags.as_slice(), textures, exported, localization);
     for feature in customizer_features(db) {
         walk(&feature, &cx, &mut out);
+        if !flag(&feature, "devModeOnly") {
+            for id in feature_parts(&feature) {
+                let next = out.order.len();
+                out.order.entry(id).or_insert(next);
+            }
+        }
     }
     out
 }

@@ -20,6 +20,8 @@ file (`current`). An option the package does not hold is `exported: false`.
   default, `shader_graph.slot_defaults` of the target material);
   `stored_pattern`: the chosen image for one texture slot of one submaterial,
   for the material build.
+- `panel_folds`: the fold-outs of section 2 in the game's customizer order
+  (`order` of each control and slot, WOR-1703).
 """
 
 from __future__ import annotations
@@ -28,7 +30,7 @@ import json
 from dataclasses import dataclass, field
 from typing import Any
 
-from .face_controls import Target, _material_key
+from .face_controls import Target, _material_key, place
 
 ITEM = "item"
 PATTERN = "pattern"
@@ -74,6 +76,8 @@ class Slot:
     targets: tuple[Target, ...] = ()
     #: The panel group of the slot (a control group id, or the slot's own id).
     group: str = ""
+    #: The customizer place of the group (`None`: an older export).
+    order: int | None = None
 
     @property
     def group_id(self) -> str:
@@ -136,6 +140,7 @@ def _slot(data: Any) -> Slot | None:
         input=str(data.get("input") or ""),
         targets=targets,
         group=str(data.get("group") or ""),
+        order=place(data),
     )
 
 
@@ -240,6 +245,22 @@ def not_exported_message(slot: Slot, option: Option) -> str:
     message = (f"{option.title} is not in this package: export with Choices "
                "'All for this sex' or 'Selected styles'")
     return f"{message} ({option.reason})." if option.reason else message + "."
+
+
+def panel_folds(groups: list[tuple[str, str, list]], block: Choices | None) -> list[tuple[str, str, list[Slot], list]]:
+    """The fold-outs of section 2: (group, title, choice rows, controls), from the control groups
+    (`face_controls.panel_groups`) and the choice slots. They follow the game's customizer (the
+    lowest `order` of their controls and rows); a fold-out with no place (a pattern group, an older
+    export) comes after them, in the block's order."""
+    inside, alone = panel_sections(block, [group for group, _, _ in groups])
+    folds = [(group, name or group, inside.get(group, []), members) for group, name, members in groups]
+    folds += [("choice/" + slot.id, slot.title, [slot], []) for slot in alone]
+
+    def key(fold: tuple[str, str, list[Slot], list]) -> tuple[int, int]:
+        orders = [o for o in [*(c.order for c in fold[3]), *(s.order for s in fold[2])] if o is not None]
+        return (0, min(orders)) if orders else (1, 0)
+
+    return sorted(folds, key=key)
 
 
 def panel_sections(block: Choices | None, groups: list[str]) -> tuple[dict[str, list[Slot]], list[Slot]]:

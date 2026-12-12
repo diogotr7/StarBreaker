@@ -135,6 +135,28 @@ class ChoicesTests(unittest.TestCase):
         self.assertEqual([s.id for s in inside["LipsEdit"]], ["LipsSelect"])
         self.assertEqual([s.id for s in alone], ["StyleSelect", "LoneSelect"])
 
+    def test_fold_outs_follow_the_customizer_order(self) -> None:
+        # WOR-1703: a style fold-out (place 1) comes before the dye controls (place 4), whatever the
+        # block order; a group with no place (a pattern group) comes last.
+        from starbreaker_addon.character.face_controls import parse_controls
+
+        def control(id_: str, group: str, order: int | None) -> dict:
+            record = {"id": id_, "group": group, "input": "Test", "type": "float", "value": 0.5, "targets": []}
+            return record if order is None else dict(record, order=order)
+
+        scene = {"root_entity": {"character": {"controls": [
+            control("Lips/Amount", "LipsEdit", 3), control("Dye/Amount", "Dye", 4), control("Pat", "pattern/Test", None),
+        ]}}}
+        controls = parse_controls(scene)
+        groups = [(c.group, c.group, [c]) for c in controls]
+        parsed = block(dict(LIPS, group="LipsEdit", order=3), dict(STYLES, group="StyleSelect", order=1))
+        folds = choices.panel_folds(groups, parsed)
+        self.assertEqual([f[0] for f in folds], ["choice/StyleSelect", "LipsEdit", "Dye", "pattern/Test"])
+        self.assertEqual([s.id for s in folds[1][2]], ["LipsSelect"])
+        # An older export (no order anywhere): the block order.
+        old = choices.panel_folds([("A", "A", []), ("B", "B", [])], block(STYLES))
+        self.assertEqual([f[0] for f in old], ["A", "B", "choice/StyleSelect"])
+
 
 class AnyCaseTests(unittest.TestCase):
     def test_an_image_path_is_found_in_any_case(self) -> None:
