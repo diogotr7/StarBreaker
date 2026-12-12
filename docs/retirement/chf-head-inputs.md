@@ -36,7 +36,8 @@ Fresh LIVE export and Blender evidence, 5 December 2026:
   All four `HumanSkin_V2` records translated. The generated head's variant
   was `2bac0f7fd2660c17`.
 - Blender 5.3.0 imported and refreshed 17 used materials: 16 translated,
-  with only the Eye caruncle using its retained hand port.
+  with only the Eye caruncle using its retained hand port (translated since
+  9 December 2026; see the update below).
 - The head graph passed the Cycles probe at three points: 33 scalar
   comparisons, worst relative error `3.58e-7`, and a finite complete
   material. One probe result was set aside; this is not evidence that
@@ -44,9 +45,16 @@ Fresh LIVE export and Blender evidence, 5 December 2026:
 - The add-on stub suite passed 633 tests with 64 skips when the existing
   shared export fixtures were supplied to the test process.
 
-Retirement residue: `Eye` submaterial `shader_caruncleblend` in the same
-character has the existing refusal `lighting model 0 has no lighting type`.
-It remains a refusal, not a translated graph. The generated head check does
-not establish full-character strict-mode readiness. No family builder was
-removed. The owner still decides removal eligibility. DisplayScreen glow
-provenance remains on WOR-924.
+Retirement residue on 5 December 2026: `Eye` submaterial
+`shader_caruncleblend` in the same character had the refusal
+`lighting model 0 has no lighting type`.
+
+Update, 9 December 2026 (WOR-633 retirement): the caruncle now translates.
+`data/Eye.json` names `EYE_CARUNCLE_BLEND_OVERLAY` as the table's
+`decal_flag`: the G-buffer pass always blends it onto the eye below
+(`SetGBufferBlending(.., 0, fDiffuseBlend, 0)`), so the fourth channel is an
+opacity, and lighting model 0 maps to `standard`. The graph is a blended
+decal with an `alpha` output. LIVE regression:
+`crates/starbreaker-3d/tests/eye_caruncle.rs`. The generated head check
+still does not establish full-character strict-mode readiness. No family
+builder was removed here. DisplayScreen glow provenance remains on WOR-924.

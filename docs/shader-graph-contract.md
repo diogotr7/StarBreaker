@@ -1412,7 +1412,7 @@ has no other writer. `source.translator_version` is `tidy-23` (WOR-1239: a texel
   |---|---|---|---|
   | `Cloth` | 101 of 101 | 100 % | None. Recounted after the texture slot rules (WOR-891) |
   | `DisplayScreen` | 2256 of 2686 | 84.0 % | See below |
-  | `Eye` | 316 of 319 | 99.1 % | A blended caruncle overlay: lighting model 0 has no lighting type (2); no `DiffuseTex` file for an eyeball (1). The wet and AO overlays draw `EyePS` (WOR-944) |
+  | `Eye` | 316 of 319 | 99.1 % | A blended caruncle overlay: lighting model 0 has no lighting type (2; translated since 9 Dec 2026, see below); no `DiffuseTex` file for an eyeball (1). The wet and AO overlays draw `EyePS` (WOR-944) |
   | `GlassPBR` | 8057 of 8391 | 96.0 % | See below |
   | `HairPBR` | 3620 of 3770 | 96.0 % | No opacity file (133); no `ColorMap` file for a cap (8); no vertex shader of a static mesh links (6); instance values (2); no `HairIDMap` file (1). The caps draw `HairPS` (WOR-944). The 78 with no compiled `HairPS` had two hair type flags; the source keeps one ([Engine flags](#engine-flags), WOR-952) |
   | `HardSurface` | 23532 of 24584 | 95.7 % | See below. Recounted after the clear coat (WOR-934) |
@@ -1741,7 +1741,10 @@ has no other writer. `source.translator_version` is `tidy-23` (WOR-1239: a texel
   - `Eye` (2): the caruncle overlay (`EYE_CARUNCLE_BLEND_OVERLAY`) blends
     only the colour (`SetGBufferBlending(…, 0, fDiffuseBlend, 0)`); a
     material flag turns the blend on, not `%_RT_ALPHABLEND`. A graph needs
-    a colour-only overlay form.
+    a colour-only overlay form. Done in the WOR-633 retirement (9 Dec 2026): `data/Eye.json`
+    names the flag as the table's `decal_flag` and maps lighting model 0 to
+    `standard`, so both translate as blended decals (see "Blended decals").
+    LIVE regression: `crates/starbreaker-3d/tests/eye_caruncle.rs`.
   - `GlassPBR` (1): `GlassTiling` 0, "the constant inf is not finite".
   - `LayerBlend_V2` (1): a packed field of `stainParams` with no rule.
 

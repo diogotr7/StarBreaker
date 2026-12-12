@@ -163,7 +163,8 @@ assets (`decomposed_physics.rs`):
     (`input` `TexSlotN`; `label` the preset's `debugName`, `Tattoo`;
     `group_name` the CHF slot's name, `Head Material`):
     `value` `true` shows the CHF image, `false` the engine default of the
-    slot (`slot_defaults`). `id` and `group` name the CHF slot.
+    slot (`slot_defaults`). `id` is `<CHF slot name>/<input>`
+    (`Head Material/TexSlot9`); `group` is `pattern/<CHF slot name>`.
   - `order` (WOR-1703): the place of the `group` feature in the customizer
     (`flowSteps[].features[]` and their `subFeatures`, depth first, no
     `devModeOnly`). A panel shows its fold-outs by the lowest `order` of their
@@ -1253,9 +1254,11 @@ material file.
 ```
 
 - `slot_defaults` (only for a submaterial that a character's face controls
-  edit, `character.controls`): for each `texture` input read from a texture
-  slot that a serialization preset exports, `{"slot": "TexSlot9", "image":
-  "<path from the export root>"}`: the engine default image of the slot. An
+  edit, `character.controls`): an object keyed by the `texture` input name.
+  Each input read from a texture slot that a serialization preset exports,
+  and whose engine default is an image, has `{"slot": "TexSlot9", "image":
+  "<path from the export root>"}`: the engine default image of the slot. A
+  slot whose engine default is not an image is not listed. An
   exported slot with no CHF image reads that image (it is not folded to a
   constant), so a pattern can replace it later; a consumer that takes a
   pattern away puts this image on the slot.
@@ -2182,8 +2185,8 @@ same object in `Data/Characters/<id>/character_build.json`:
 | Field | Meaning |
 |---|---|
 | `version` | Record version (1). A step that changes what a build exports raises it. |
-| `source.kind` | `chf` (a user's file) or `default` (the game's default file of a gender) |
-| `source.file` | The file as given: a path on disk, or the path inside `Data.p4k`. The app's "Export to Blender" of an edited face writes the edited bytes as `Data/Characters/<id>/source.chf` (absolute path, kind `chf`), so `character build --chf <source.file>` builds the same character. |
+| `source.kind` | `chf` (a user's file, or a file the app changed) or `default` (the game's default file of a gender, unchanged) |
+| `source.file` | The file as given: a path on disk, or the path inside `Data.p4k`. The app's "Export to Blender" of an edited face writes the edited bytes as `Data/Characters/<id>/source.chf` (absolute path, kind `chf`), so `character build --chf <source.file>` builds the same character (WOR-1717). |
 | `source.sha256` | SHA-256 of the file bytes. This, not `file`, identifies the character. |
 | `gender` | `Male` or `Female`, from the file |
 | `shader_graphs`, `lod_level`, `texture_mip` | The export options |
@@ -2334,7 +2337,7 @@ they are usage errors with exit code 2.
 | Field | Meaning |
 |---|---|
 | `schema` | `starbreaker.character_build` |
-| `version` | Result form version (2: `outfit`, `worn` and `not_worn` filled; 3: `slots`; 4: `ports`, `attached`, `not_attached`; 5: `slots[].hidden_by`, clothes in the catalogue) |
+| `version` | Result form version (2: `outfit`, `worn` and `not_worn` filled; 3: `slots`; 4: `ports`, `attached`, `not_attached`; 5: `slots[].hidden_by`, clothes in the catalogue; `ports[].hand_mode` came later in 5 with no new version, WOR-1658: a result with no `hand_mode` is from an older program) |
 | `ok` | No error |
 | `export_root`, `package` | As given |
 | `scene` | Export-root-relative path of `scene.json` (`null` on error) |
@@ -2349,6 +2352,20 @@ they are usage errors with exit code 2.
 | `slots[]` | Each wear port of the dressed character, filled or empty, in tree order (the body's first): `{port_path, owner, types, display_name, hidden_by}`. `port_path` is as an outfit piece's (from the body down); `owner` the class of the item that has the port (empty: an item the `.chf` keeps, the body); `types` the item types it accepts (`AttachDef.Type`); `display_name` the English text of the port's `DisplayName` (`null`: none, or a reserved `@LOC_*` key such as the helmet hook's `@LOC_EMPTY`); `hidden_by` the class of a worn item whose `SCItemClothingParams.HiddenParts` names the port or a port above it (`null`: none). Nothing is worn on a hidden port: a `--wear` piece placed there is in `not_worn` ("its port is hidden by <class>"). An undersuit hides the body's clothes ports but the hat port (on the head); a helmet hides the hat port; some jackets hide the shirt port or the hat port. Also with no export (`outfit` `null`). The add-on's slot rows are the slots that accept a type of the catalogue; the piece whose `port_path` equals a slot's is on it. Empty on error. |
 | `ports[]` | Each carry port of the dressed character (with the `--attach` items), in tree order: `{port, port_path, label, owner, owner_name, bone, owner_rigid, hand, hand_mode, types, min_size, max_size, required_tags, item, reason, pendulum}`. `label`: the port's `DisplayName` in `global.ini`, else the port name. `owner` / `owner_name`: the class and display name of the item with the port (empty: the body). `bone`: the port's bone (the hotspot anchor), a node of the owner's mesh when `owner_rigid`. `hand`: flag `usegripdata`. `hand_mode`: the hand of a hand port with no `reason` (`RightHand` / `LeftHand`, by its bone's side in the actor skeleton), else empty. `types`: `{type, sub_types}`. `item`: `{class, name}` or `null`. `reason`: why the port cannot be used, empty when it can. `pendulum`: the port helper's `SimulationParams` (a slung item's swing: mass, damping, cone angle, ...) or `null`. Also with no export. Empty on error. |
 | `errors[]` | `{code, message}`. Codes: `invalid_input`, `game_data`, `package_conflict`, `export_failed`, `io` |
+
+The add-on accepts only the result version it was made for
+(`character/cli_result.py`, `RESULT_VERSION`). A result of another version
+is an error: use an add-on and a program of the same release.
+
+**App link (`app_link.json`, WOR-1674).** Not an export file. When the app
+installs the add-on, it writes `app_link.json` into the add-on folder
+(`app/src-tauri/src/addon_link.rs`): one JSON object with
+`starbreaker_program` (the `starbreaker` program beside the app) and
+`data_p4k` (the `Data.p4k` the app has open). A path
+the app does not know is left out. The add-on copies each path into its
+preference of the same name when that preference is empty and the path
+names a file (`character/app_link.py`). A path the user set is never
+replaced. A missing or unreadable file is ignored.
 
 ## Character pieces
 

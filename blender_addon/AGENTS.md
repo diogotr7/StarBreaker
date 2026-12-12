@@ -174,6 +174,12 @@ prefer a one-liner or a compact code block over prose.
   place still follows the parent's scale). A bone child (rigid item) gets parent inverse `T(0, -length, 0) @ unscale`
   (`gear_scene.place` too). Probe: `tests/character_body_shape_probe.py`; shots `character_body_shape_screens.py`
   (Workbench) and `character_body_shape_panel_screens.py` (Xvfb).
+- App link (WOR-1674, `character/app_link.py` bpy-free): the app's "Install add-on" writes `app_link.json` into the
+  add-on folder (the `starbreaker` program and `Data.p4k` paths). The add-on copies each into its preference only
+  when that preference is empty and the path is a file; a path the user set is never replaced. Not an export file.
+- A character package's build record (`character.build.source`) is what an outfit swap or a choice count sends back
+  to `character build` (`armour_ops.request_outfit`, `choices_export.py`); a swap rebuilds that same file. For a face
+  edited in the app, that file is the package's `Data/Characters/<id>/source.chf` (WOR-1717).
 - Blender 5.3 `FunctionNodeCompare` has only the inputs of its data type: INT `A`/`B` are `inputs[0]`/`[1]`.
 - `blender -b`: `ed.undo` polls False until the stack has two steps; push one after the change.
   A registered `GizmoGroup` is not an attribute of `bpy.types`.
@@ -209,8 +215,9 @@ blender_addon/
 │   ├── ui.py                   # N-panel + operators
 │   ├── preferences.py          # add-on preferences (incl. starbreaker program, Data.p4k)
 │   ├── character/              # character builder: link to `starbreaker character build`
-│   │                           #   (cli_command / cli_job / cli_result / source bpy-free;
-│   │                           #   operators, state, scene_import, panel)
+│   │                           #   (cli_command / cli_job / cli_result / source / app_link bpy-free;
+│   │                           #   operators, state, scene_import, panel; armour*, gear*,
+│   │                           #   face_*, choices*, face_shape*, body_shape*: sections 2 to 5)
 │   └── runtime/
 │       ├── constants.py        # tuning knobs (light gain, cd→W, …)
 │       ├── package_ops.py      # apply_paint / apply_palette / apply_light_state

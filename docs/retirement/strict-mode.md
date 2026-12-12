@@ -37,7 +37,9 @@ exporter-translated / 15,474 hand-port rows. The [owner handoff](owner-handoff.m
 links exact receipts, all 64 family dispositions and open gates. Strict whole
 ship still refuses the missing object UI image on `Serial_Number`. Generated
 skin now exports, but strict character still refuses the Eye caruncle:
-`lighting model 0 has no lighting type`.
+`lighting model 0 has no lighting type`. (Fixed 9 December 2026: the
+caruncle translates as a blended decal, see
+[chf-head-inputs.md](chf-head-inputs.md).)
 
 Synthetic lifecycle, normal LIVE identity/paint restoration and the numerical
 subset pass. GPU glass and whole-ship LIVE EEVEE are NOT PASSED. These passes

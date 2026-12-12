@@ -146,7 +146,10 @@ reach them through their skins) and animation clips.
 | `starbreaker chf to-glb <chf> [out.glb] [--loadout …] [--face-anim … --face-anim-intensity …] [--body-anim … --body-anim-clip …]` | `character::chf_to_character_glb` |
 | `starbreaker chf to-package <chf> <export-root> [--texture-mip N]` + the same flags | `package::export_character_package` |
 | `starbreaker armour export <out> --wear … [--loadout …] [--gender male\|female \| --chf …] --kind glb\|package` | `wear::dress_entries` on the given CHF or the game's default character (`default_wearer_chf`), then the two calls above |
-| App character builder (`app/src-tauri/src/character_commands.rs`) | `HeadIdentityContext` (a per-gender cached `HeadAssets`): `build_glb` (live head preview without morph targets; GLB export with them), `build_expression_glb` |
+| `starbreaker character build <export-root> --package <name> (--chf <file> \| --gender male\|female) [--wear …] [--outfit] [--attach …] [--choices file\|selected\|all] [--style …] [--texture-mip N] [--json]` | `build::build_character`: the export lock, `package::export_character_package` into shared `Data/` pieces (missing files only), the outfit, carried items and face choices, the build record (`docs/decomposed-export-contract.md`, "Character build") |
+| `starbreaker character choices (--chf <file> \| --gender …) [--choices …] [--style …]` | `choices_estimate::estimate_chf`: the count and size of a choice set, before an export |
+| Blender add-on character builder (`blender_addon/starbreaker_addon/character/`) | starts `starbreaker character build --json` as a child process and links the result into the open scene |
+| App character builder (`app/src-tauri/src/character_commands.rs`, `character_file.rs`, `character_export.rs`) | `HeadIdentityContext` (a per-gender cached `HeadAssets`): `build_glb` (live head preview without morph targets; GLB export with them), `build_glb_with_items` (preview with the file's hair, brows, beard and lashes), `build_expression_glb`; `file_summary::summarize` (what a `.chf` holds); "Export to Blender" calls `build::build_character`, the code of `character build` |
 
 Every CHF entry point exports the whole character (head, sub-meshes, head
 items and body on the actor skeleton). Single armour pieces export outside
@@ -154,8 +157,5 @@ this pipeline, via `starbreaker entity export <item> --geometry-tag Male|Female`
 
 ## Open
 
-- A helmet hiding `Head_ItemPort` hides the CHF's head items but not the DNA
-  head itself, which is the rig's root mesh in both writers.
-- Clothing `VisibilityConditions` are not evaluated.
 - Hair physics bones (`hh_*`) are not simulated.
 - Rigs other than human `t1_pu` are not resolved.
