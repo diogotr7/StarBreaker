@@ -2183,7 +2183,7 @@ same object in `Data/Characters/<id>/character_build.json`:
 |---|---|
 | `version` | Record version (1). A step that changes what a build exports raises it. |
 | `source.kind` | `chf` (a user's file) or `default` (the game's default file of a gender) |
-| `source.file` | The file as given: a path on disk, or the path inside `Data.p4k` |
+| `source.file` | The file as given: a path on disk, or the path inside `Data.p4k`. The app's "Export to Blender" of an edited face writes the edited bytes as `Data/Characters/<id>/source.chf` (absolute path, kind `chf`), so `character build --chf <source.file>` builds the same character. |
 | `source.sha256` | SHA-256 of the file bytes. This, not `file`, identifies the character. |
 | `gender` | `Male` or `Female`, from the file |
 | `shader_graphs`, `lod_level`, `texture_mip` | The export options |

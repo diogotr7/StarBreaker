@@ -2,7 +2,10 @@
 //! character as a Blender package, made by the same code as
 //! `starbreaker character build` (`starbreaker_3d::character::build::build_character`)
 //! with the raw file bytes ([`crate::character_file::with_face`]: the loaded
-//! file, byte for byte, when the face is not edited).
+//! file, byte for byte, when the face is not edited). An edited face is
+//! written as `Data/Characters/<package>/source.chf` and the build record
+//! names that file ([`export_source`], WOR-1717), so the add-on's
+//! `character build --chf <source.file>` (outfit swaps) rebuilds it.
 //!
 //! - [`character_export_blender`]: one export job. It reports on the export
 //!   view's events (`export-progress`, `export-done`), so the frontend shows
@@ -13,10 +16,11 @@
 //! - [`character_choices_estimate`]: the count and size of a face choice set
 //!   (`character choices`).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use starbreaker_3d::character::build::{self, BuildError, CharacterRequest};
+use starbreaker_3d::character::package::character_dir;
 use starbreaker_3d::character::catalogue::{self, Category};
 use starbreaker_3d::character::choices::{ChoiceSet, ChoiceSetKind};
 use starbreaker_3d::character::choices_estimate::{self, ChoiceEstimate};
@@ -70,24 +74,62 @@ pub struct ExportSource {
     pub kind: &'static str,
     pub file: String,
     pub bytes: Vec<u8>,
+    /// An edited face: `file` is this `.chf`, which [`run_export`] writes with
+    /// `bytes`, so `character build --chf <file>` (an outfit swap from
+    /// Blender) builds the same character (WOR-1717).
+    pub save_to: Option<PathBuf>,
 }
 
-/// The [`ExportSource`] of the editor's `dna` on `base`.
-pub fn export_source(base: crate::character_file::BaseChf, dna: &DnaInput) -> Result<ExportSource, AppError> {
+/// File name of an edited face's `.chf` in the character folder.
+const EDITED_CHF: &str = "source.chf";
+
+/// The [`ExportSource`] of the editor's `dna` on `base`, for package
+/// `package` in the export root `output_dir`.
+pub fn export_source(
+    base: crate::character_file::BaseChf,
+    dna: &DnaInput,
+    output_dir: &Path,
+    package: &str,
+) -> Result<ExportSource, AppError> {
     let bytes = with_face(&base.bytes, dna)?;
-    // An edited default face is a character of its own, not the game's file.
-    let (kind, file) = if base.kind == "default" && bytes != base.bytes {
-        ("chf", format!("{} (face edited in the app)", base.file))
-    } else {
-        (base.kind, base.file)
-    };
-    Ok(ExportSource { kind, file, bytes })
+    if bytes == base.bytes {
+        return Ok(ExportSource { kind: base.kind, file: base.file, bytes, save_to: None });
+    }
+    // An edited face is a character of its own, neither the game's file nor
+    // the user's: it goes in the package's character folder (whose packages
+    // must all be this character, `build::build_package`).
+    let path = output_dir.join("Data").join(character_dir(package)).join(EDITED_CHF);
+    let path = std::path::absolute(&path).map_err(|e| AppError::Internal(format!("{}: {e}", path.display())))?;
+    Ok(ExportSource { kind: "chf", file: path.display().to_string(), bytes, save_to: Some(path) })
+}
+
+/// Write the `.chf` of an edited face ([`ExportSource::save_to`]).
+pub fn save_source(source: &ExportSource) -> std::io::Result<()> {
+    let Some(path) = &source.save_to else { return Ok(()) };
+    if std::fs::read(path).is_ok_and(|on_disk| on_disk == source.bytes) {
+        return Ok(());
+    }
+    std::fs::create_dir_all(path.parent().expect("the character folder"))?;
+    std::fs::write(path, &source.bytes)
 }
 
 /// One export: `build_character` (the code of `starbreaker character build`)
 /// with the request's options. With no `wear` this is
-/// `character build --chf <file> --package <name> --texture-mip <n>`.
+/// `character build --chf <file> --package <name> --texture-mip <n>`. An
+/// edited face's `.chf` is written after the package is made: a refused
+/// build (another character of that name) leaves the folder as it is.
 pub fn run_export(
+    p4k: &starbreaker_p4k::MappedP4k,
+    db: &starbreaker_datacore::Database,
+    request: &CharacterExportRequest,
+    source: &ExportSource,
+) -> Result<build::BuildOutcome, BuildError> {
+    let outcome = build_with(p4k, db, request, source)?;
+    save_source(source).map_err(|e| BuildError::new("io", format!("{}: {e}", source.file)))?;
+    Ok(outcome)
+}
+
+fn build_with(
     p4k: &starbreaker_p4k::MappedP4k,
     db: &starbreaker_datacore::Database,
     request: &CharacterExportRequest,
@@ -133,7 +175,8 @@ pub async fn character_export_blender(
     }
     let p4k = state.p4k.lock().as_ref().cloned().ok_or_else(|| AppError::Internal("P4K not loaded".into()))?;
     let dcb = database_bytes(&state)?;
-    let source = export_source(base_chf(&state, &request.dna)?, &request.dna)?;
+    let source =
+        export_source(base_chf(&state, &request.dna)?, &request.dna, Path::new(&request.output_dir), &request.package)?;
     let _ = app.emit("export-progress", progress(&request.package, 0.05, "Building the character package", None));
     tokio::task::spawn_blocking(move || {
         let outcome = starbreaker_datacore::Database::from_bytes(&dcb)
@@ -289,6 +332,46 @@ mod tests {
         assert_eq!(set.styles, ["hair_33", "makeup_a"]);
         assert_eq!(set.set, ChoiceSetKind::Selected);
     }
+
+    /// An edited face (WOR-1717): the build record names a `.chf` on disk with
+    /// the exported bytes, so `character build --chf <source.file>` (an outfit
+    /// swap from Blender) is the same character. Uses the game's default
+    /// female file (skips with no `Data.p4k`).
+    #[test]
+    fn an_edited_face_names_a_file_with_the_exported_bytes() {
+        use starbreaker_3d::character::build::BuildSource;
+        let Ok(found) = starbreaker_common::discover::find_p4k() else {
+            eprintln!("skip: no Data.p4k");
+            return;
+        };
+        let p4k = starbreaker_p4k::MappedP4k::open(&found.path).unwrap();
+        let gender = starbreaker_3d::character::Gender::Female;
+        let (p4k_file, base) = starbreaker_3d::character::default_wearer_chf_file(&p4k, gender).unwrap();
+        let data = starbreaker_chf::ChfFile::from_chf(&base).unwrap().parse().unwrap();
+        let mut dna = DnaInput::from_chf_dna(&data.dna);
+        dna.face_parts[4][0].value = dna.face_parts[4][0].value.wrapping_add(1000);
+        let root = std::env::temp_dir().join(format!("sb-wor1717-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        // A user's file on disk, edited in the app: the record must not name it.
+        let user_file = root.join("user.chf");
+        std::fs::write(&user_file, &base).unwrap();
+        let bases = [
+            crate::character_file::BaseChf { kind: "default", file: p4k_file, bytes: base.clone() },
+            crate::character_file::BaseChf { kind: "chf", file: user_file.display().to_string(), bytes: base.clone() },
+        ];
+        for base_chf in bases {
+            let source = export_source(base_chf, &dna, &root, "Edited").unwrap();
+            save_source(&source).unwrap();
+            assert_eq!(source.kind, "chf", "an edited face is a character file of its own");
+            assert_ne!(source.file, user_file.display().to_string(), "not the unedited file");
+            let on_disk = std::fs::read(&source.file).expect("source.file is a file");
+            // What `character build --chf <source.file>` records, against the app's record.
+            let cli = BuildSource::new("chf", &source.file, &on_disk);
+            assert_eq!(cli, BuildSource::new(source.kind, &source.file, &source.bytes), "no package_conflict");
+        }
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 }
 
 /// "Export to Blender" of a saved character against `starbreaker character
@@ -339,7 +422,7 @@ mod compare_with_cli {
         let data = starbreaker_chf::ChfFile::from_chf(&bytes).unwrap().parse().unwrap();
         let dna = DnaInput::from_chf_dna(&data.dna);
         let base = crate::character_file::BaseChf { kind: "chf", file: chf.display().to_string(), bytes: bytes.clone() };
-        let source = export_source(base, &dna).unwrap();
+        let source = export_source(base, &dna, Path::new(&work), "Compare").unwrap();
         assert_eq!(source.bytes, bytes, "an unedited face sends the file's own bytes");
         let (app_root, cli_root) = (Path::new(&work).join("app"), Path::new(&work).join("cli"));
         let request = CharacterExportRequest {
@@ -371,5 +454,56 @@ mod compare_with_cli {
         let differ: Vec<&String> = app.iter().filter(|(k, v)| cli[*k] != **v).map(|(k, _)| k).collect();
         eprintln!("{} files compared, {} differ: {differ:?}", app.len(), differ.len());
         assert!(differ.is_empty(), "the same bytes: {differ:?}");
+    }
+
+    /// An app export of an edited default face, then the request the add-on's
+    /// outfit swap sends (`character build --chf <source.file> --outfit`, as
+    /// `cli/src/character.rs` makes it): the same package, no conflict
+    /// (WOR-1717). Heavy (two exports): runs only when `SB_APP_EXPORT_COMPARE`
+    /// names a scratch folder.
+    #[test]
+    fn an_edited_face_export_takes_an_outfit_swap() {
+        let Ok(work) = std::env::var("SB_APP_EXPORT_COMPARE") else {
+            eprintln!("skip: set SB_APP_EXPORT_COMPARE");
+            return;
+        };
+        let found = starbreaker_common::discover::find_p4k().expect("Data.p4k");
+        let p4k = starbreaker_p4k::MappedP4k::open(&found.path).unwrap();
+        let gender = starbreaker_3d::character::Gender::Female;
+        let (file, bytes) = starbreaker_3d::character::default_wearer_chf_file(&p4k, gender).unwrap();
+        let data = starbreaker_chf::ChfFile::from_chf(&bytes).unwrap().parse().unwrap();
+        let mut dna = DnaInput::from_chf_dna(&data.dna);
+        dna.face_parts[4][0].value = dna.face_parts[4][0].value.wrapping_add(1000);
+        let root = Path::new(&work).join("edited");
+        let base = crate::character_file::BaseChf { kind: "default", file, bytes };
+        let source = export_source(base, &dna, &root, "Edited").unwrap();
+        let request = CharacterExportRequest {
+            output_dir: root.display().to_string(),
+            package: "Edited".into(),
+            dna,
+            texture_mip: 2,
+            wear: Vec::new(),
+            choices: ChoiceSetKind::File,
+            styles: Vec::new(),
+        };
+        let dcb = p4k.read_file(r"Data\Game2.dcb").unwrap();
+        let db = starbreaker_datacore::Database::from_bytes(&dcb).unwrap();
+        let made = run_export(&p4k, &db, &request, &source).expect("app export");
+        assert!(made.created);
+        // The swap: the record's source, read from disk as the CLI does.
+        let chf_bytes = std::fs::read(&made.record.source.file).expect("the record names a file");
+        let swap = CharacterRequest {
+            package: "Edited",
+            source_kind: "chf",
+            source_file: &made.record.source.file,
+            chf_bytes: &chf_bytes,
+            texture_mip: 2,
+            wear: &[],
+            outfit: true,
+            attach: &[],
+            choices: choice_set(ChoiceSetKind::File, &[]),
+        };
+        let swapped = build::build_character(&p4k, &db, &root, &swap).expect("the swap builds the same package");
+        assert!(!swapped.created && swapped.outfit.is_some());
     }
 }
