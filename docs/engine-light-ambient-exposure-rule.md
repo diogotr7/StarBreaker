@@ -248,6 +248,86 @@ the GPU path matches the rule for both. What is left is the CPU light upload in 
 executable (a per-type or per-importance factor on the colour, or a per-light forced-fade
 fraction `f` other than 0.2). Neither is in the shader cache or in the data.
 
+**Direction: the keys (WOR-1683).** The shader compare round 4 (WOR-1586) close-ups of the
+Clipper's yellow paint, read through the metering curve, put the game's paint about 2.5 to
+3x above the render in absolute terms, and the walls about right. So the factor is on the
+key-lit hull and floor, not on the fills. The close-up frames are 0.54 / 0.58x the game
+(Clipper 4 / 5); the Clipper 1 hull patch is 0.42x. Ruled out on that scene
+(`ships/wor1586/clipper.blend`, cameras `reference/in-game/Clipper/cams/`, scripts and
+renders `ships/wor1683/`):
+
+- **The `f = 0.2` stand-in on the keys.** The keys have `R = 170 m`, and four of the six
+  are 152 to 165 m from the ship, so the stand-in leaves them 0.03 to 0.3 of their light there
+  (`key_distance.py`). But the paint and hull are lit by one near key (`-244`, 132 m,
+  unfaded). With the keys' `f` at 0.05 and 0.001 (a hard cut; `setf.py` then
+  `render_shots.py`, 128 samples, engine exposure rule), Clipper 4 / 5 go from 0.536 / 0.583
+  to 0.565 / 0.625 and 0.566 / 0.631, the Clipper 1 hull patch from 0.42 to 0.44, and the
+  floor patch from 0.59 to 0.79. So `f` is worth about 1.06x on the paint, and up to 1.34x
+  on the floor.
+- **The rig against the rule.** The rule (section 1, every key with `phys`, `fade`,
+  `NdotL`, the `spot_100` gobo at the centre projection and a shadow ray, `rule.py`) gives
+  luminance 0.125 at three Clipper 4 paint points. The render's Diffuse Direct pass there is
+  0.14 (WOR-1586 M6 probe). Diffuse Indirect is 2.5% of that.
+- **The key record.** The scene lamp carries every key field as authored (`I = 5000`,
+  `rb = 1 m`, `t = 1`, `R = 170 m`, 90° FOV, colour (0.45, 0.62, 0.90) passed through raw
+  from the `.soc`, `spot_100`). The keys differ from the fills in `importance = Key` and
+  `shadow_casting = true`. Nothing in DataCore scales a light by either. The exe's
+  `attenuationFalloffMax` string belongs to `EnvironmentLightMiscParams` (probes), not to
+  punctual lights. `LightStatusMultiplier` (a per-state multiplier of an entity "lighting
+  extension") is not a field of `LightComponentParams`; whether the hangar's light groups
+  use one was not checked.
+- **Meter mode 3.** The incident-meter blend is not built (`docs/game-tone-map-and-exposure.md`),
+  but at a 0.5 blend it moves the metered value by about half the log2 of the frame's mean
+  albedo, which the curve damps further: a few tenths of an EV, not 1.5.
+- **Hangar emissive surfaces.** The full hangar with real materials (WOR-1539 `fullmat.exr`)
+  puts 3 to 4% of the key-lit floor's light outside the lamp groups (emission and bounce).
+  Only the materials of objects the camera sees were refreshed, so the ceiling panels are
+  not proven.
+
+So the 2 to 3x is a factor on the key's light at the hull that neither the data nor the
+shader cache has. The candidates left are CPU-side: a factor on `Key`-importance or
+shadow-casting projectors in the light upload, or a probe / GI term the rig lacks that lights
+upward faces (the game's floor in the ship's shadow is 0.126 of the lit floor, the rig's
+0.018). Reading the light upload needs a disassembly anchored on code, not strings: none of
+the light-upload names are in the exe's strings.
+
+**The wall/hull gap fits `attenuationTweak` read as 1 (WOR-1683, after the WOR-1728 second
+opinion).** WOR-1728 pointed out that Clipper 1 cannot tell keys-low from fills-high: auto
+exposure holds its frame median (0.95x the game), so it gives only the wall/hull ratio.
+The direction above rests on Clipper 4 / 5 alone. It also noted that the shader reads `t`
+from a CPU-filled value, and the cache does not show that this value is the data field.
+The keys have `t = 1`. The fills have `t = 0.3`, and with `t = 1` they would be 2.4 / 3.5 /
+4.8x dimmer at 20 / 30 / 45 m. Test: every lamp with `t < 1` (125 lamps: the 20 fills at
+0.3, others from 0.007 to 0.75) re-rendered at `t = 1` (`ships/wor1683/sett1.py` before
+`render_shots.py`, 128 samples, engine exposure rule; renders `t1/`, numbers `m_t1.json`):
+
+| Clipper 1 (render/game) | as authored | `t = 1` |
+|---|---:|---:|
+| wall/hull, exposure cancelled | 3.68 | 1.29 |
+| hull/floor, exposure cancelled | 0.70 | 0.71 |
+| wall, hull, floor patches | 1.54, 0.42, 0.59 | 0.63, 0.49, 0.69 |
+| frame median | 0.95 | 0.59 |
+| wall rows of 40 px blocks, log2(render/game) spread top to bottom | about 2 EV | 0.6 to 0.9 EV |
+
+Clipper 4 / 5 stay at 0.53 / 0.58 (their frames hold no fill light). The per-block map
+(`blockspread.py`) is the distance test WOR-1728 asked for. As authored, the walls run from
+−1.3 EV at the top rows (far from the fills, above their boxes' fade) to +0.7 EV in the
+lower rows (near the fills). At `t = 1` they sit at about −1.1 EV over the whole wall. The
+error that grew with distance is gone. So the wall/hull gap of WOR-1539 is what the engine
+would give if it lit with `t = 1`, and not a factor on the keys. This is a fit, not a read
+of the CPU code: whether the upload drops `attenuationTweak`, clamps it, or maps it some
+other way is not in the cache or the data. The lamps with very small `t` (0.007, 0.05) are
+where the two readings differ most, so a scene lit mainly by one of them is the next
+check. The exporter and the add-on still use the authored `t`.
+
+What is left after `t = 1` is one level for the whole Clipper 1 frame: wall 0.63, hull 0.49,
+floor 0.69 of the game, close to the close-ups' 0.53 / 0.58. A uniform shortfall at auto
+exposure is an exposure-side or global-scale question (the metering curve, meter mode 3,
+the light constant `K` against emissives), not a per-light one. The close-ups were already
++0.9 / +1.5 EV off the exe curve in WOR-1525. WOR-1728 also found the Clipper 1 hull/floor
+ratio 0.70x the game, so the yellow paint may be about 1.4x dark against the floor; check
+it against the palette before looking for a key factor in the close-ups.
+
 ### Ambient lights (`lightType = Ambient`)
 
 Same file, `isAmbient` branch, then `TiledShadingFragLib`
@@ -605,4 +685,4 @@ the constants are registered in `docs/game-tone-map-and-exposure.md`).
 | Planar lights: distance window `fade(d)` in Cycles | exporter lamp node tree (`light_tree.rs` `PlanarWindow`) + add-on `create_light` | exporter built (WOR-1517); add-on open |
 | light clip box (`RelativeClipBounds`, `ClipFadeAABB`) in the export and the Cycles lamp tree | exporter: `clip_box` light field (`socpak/light_clip_box.rs`), lamp node tree (`starbreaker-blend` `light_tree_clip.rs`); add-on `create_light` | exporter built (WOR-1517); add-on open |
 | render comparison against shot 1 | add-on | window only: bg/hull 2.31 -> 0.83 with `f = 0.2` (WOR-1361); albedo still open (WOR-1359) |
-| shot 1 wall fills ~3x over the game against the keys | open engine unknown | parked (WOR-1539): the GPU path matches the rule; the remaining candidate is the CPU light upload in the executable (per-type factor or forced-fade `f`). No hand scale. Reopen when a disassembler is available |
+| shot 1 wall fills ~3x over the game against the keys | fit found, unproven | WOR-1683: the wall/hull gap fits the engine lighting with `attenuationTweak` = 1 (3.68 to 1.29, and the wall error no longer grows with distance); not proven from CPU code, exporter unchanged. Left: one uniform ~0.55x over the frame (exposure-side or global scale) and a possibly dark yellow paint. No hand scale |

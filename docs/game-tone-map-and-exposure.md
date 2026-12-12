@@ -245,8 +245,10 @@ only in how dark the Clipper interior is, and that gap is now open in two places
   built), against the hangar seen through the door;
 - the exposure rule. `FrameState` also has `logLumScene`, `logLumIncident` and
   `incidentSmooth`, and the `ExposureIncident` pass meters lighting without albedo
-  (the diffuse accumulator at sample points, with probes and Ambient lights, `ndotl`
-  culling, no specular). How `logLumMetered` is made from the scene and incident
+  (the diffuse accumulator at sample points from the full `TiledLight_MainLoop`:
+  punctual lights with their projector textures, diffuse probes, Ambient lights and sky
+  irradiance; `ndotl` culling, no specular; WOR-1728 corrected an earlier "probes and
+  Ambient lights" reading). How `logLumMetered` is made from the scene and incident
   meters is CPU code and is not in the cache. A pure incident meter does not fit:
   `log2(game exposure) + metered` has a spread (sample standard deviation) of 3.1 EV
   over the 8 shots when the meter reads the render's diffuse light passes
