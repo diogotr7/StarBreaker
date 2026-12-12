@@ -1,8 +1,9 @@
 """The character builder layout prototype (WOR-1511) in headless Blender.
 
 Runs `character_layout_blender_probe.py` when `BLENDER_BIN` names Blender (else
-skipped): pick and clear change the outfit block as one undo step each, the
-tooltip of a row that cannot be used gives its reason, the hotspot gizmo group
+skipped): a hand port's menu is the catalogue's items with a grip for that hand,
+pick and clear start a `character build` with the changed `--attach` list and
+leave the outfit block to the build's result, the tooltip of a row that cannot be used gives its reason, the hotspot gizmo group
 registers, and the picture renders without leaving its temporary scene.
 """
 
@@ -20,7 +21,7 @@ BLENDER = Path(os.environ.get("BLENDER_BIN", r"C:\Program Files\Blender Foundati
 
 @unittest.skipUnless(BLENDER.is_file(), "Blender is not installed")
 class CharacterLayoutBlenderTests(unittest.TestCase):
-    def test_pick_clear_undo_tooltip_picture(self) -> None:
+    def test_pick_clear_tooltip_picture(self) -> None:
         done = subprocess.run(
             [str(BLENDER), "-b", "--factory-startup", "--python-exit-code", "1", "--python", str(PROBE)],
             capture_output=True, text=True, timeout=300,
@@ -29,9 +30,14 @@ class CharacterLayoutBlenderTests(unittest.TestCase):
         self.assertIsNotNone(line, done.stdout[-3000:] + done.stderr[-3000:])
         out = json.loads(line[len("RESULT "):])
         self.assertEqual(out["order"], ["Helmet", "Core"])  # the higher anchor bone first
-        self.assertEqual(out["picked"], "S38 Pistol")
-        self.assertEqual(out["cleared"], "")
-        self.assertEqual(out["after_undo"], "P4-AR Rifle")
+        self.assertEqual(out["menu"], ["syn_pistol"])  # the lamp has no grip
+        self.assertEqual(out["lamp"], "refused")
+        pick, clear = out["builds"]
+        self.assertIn("weapon_attach_hand_left=syn_pistol", pick)
+        self.assertIn("weapon_attach_hand_right=p4-ar rifle", pick)  # the other rows keep theirs
+        self.assertNotIn("weapon_attach_hand_left=syn_pistol", clear)
+        self.assertFalse([a for a in clear if a.startswith("weapon_attach_hand_right=")])
+        self.assertTrue(out["outfit_unchanged"])
         self.assertEqual(out["tip"], "Sidearm: Needs a legs piece")
         self.assertTrue(out["gizmo_group"])
         self.assertEqual(out["hotspot_poll"], [False, True])  # the switch turns the hotspots on
