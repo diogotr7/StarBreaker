@@ -251,7 +251,7 @@ fraction `f` other than 0.2). Neither is in the shader cache or in the data.
 **Direction: the keys (WOR-1683).** The shader compare round 4 (WOR-1586) close-ups of the
 Clipper's yellow paint, read through the metering curve, put the game's paint about 2.5 to
 3x above the render in absolute terms, and the walls about right. So the factor is on the
-key-lit hull and floor, not on the fills. The close-up frames are 0.54 / 0.58x the game
+key-lit hull and floor, not on the fills. The close-up frames are 0.53 / 0.58x the game
 (Clipper 4 / 5); the Clipper 1 hull patch is 0.42x. Ruled out on that scene
 (`ships/wor1586/clipper.blend`, cameras `reference/in-game/Clipper/cams/`, scripts and
 renders `ships/wor1683/`):
@@ -291,6 +291,11 @@ upward faces (the game's floor in the ship's shadow is 0.126 of the lit floor, t
 0.018). Reading the light upload needs a disassembly anchored on code, not strings: none of
 the light-upload names are in the exe's strings.
 
+*Superseded:* the conclusion of this paragraph (a factor on the keys) is withdrawn. The
+wall/hull gap fits `attenuationTweak` read as 1 (WOR-1683, next paragraph), and the uniform
+level left after that fits one global light scale `k` of about 2 to 2.5 (WOR-1729, below).
+Both are fits; neither is a factor on `Key` lights.
+
 **The wall/hull gap fits `attenuationTweak` read as 1 (WOR-1683, after the WOR-1728 second
 opinion).** WOR-1728 pointed out that Clipper 1 cannot tell keys-low from fills-high: auto
 exposure holds its frame median (0.95x the game), so it gives only the wall/hull ratio.
@@ -327,6 +332,75 @@ the light constant `K` against emissives), not a per-light one. The close-ups we
 +0.9 / +1.5 EV off the exe curve in WOR-1525. WOR-1728 also found the Clipper 1 hull/floor
 ratio 0.70x the game, so the yellow paint may be about 1.4x dark against the floor; check
 it against the palette before looking for a key factor in the close-ups.
+
+**The small-`t` check cannot be made on the matched cameras (WOR-1729).** Every lamp with
+`t` below 0.05 belongs to a ship: the Clipper's 10 nose and wing spots (`t = 0.007`) and
+36 Hyun exterior lamps (`t = 0.01`, among them the two 23.8 kW cargo spots, and the
+headlights at 0.006). The hangar's smallest is 0.05 (12 wall spots). Read as authored,
+these lamps light almost nothing in the matched shots. With them switched off
+(`ships/wor1729/offsmall.py` before `render_shots.py`, same settings as the WOR-1683 and
+WOR-1684 renders) and the linear EXRs differenced (`diff.py`), they carry 0.3% of the
+frame's light in Clipper 1, 4 and 5, and 0.7 to 1.3% in Hyun 1 to 4. Only 0.02 to 0.3% of
+the pixels get a quarter of their light from them, and those pixels are scattered noise,
+not a pool (`m_hyun_4.png`). So neither reading of `t` changes a matched frame, and no
+current shot can confirm or refute `t = 1`. That takes a new game capture close to one
+of these lamps with the ship powered: the Hyun cargo spots or headlights, or the Clipper's
+nose spots, lighting the floor. Until then `t = 1` stays a fit.
+
+**The uniform ~0.55x is one global light scale of about 2.3x (WOR-1729): a fit, cause
+not found.** Multiplying a render's linear light by `k` (every lamp and emissive) and
+metering it again with the engine rule (`ships/wor1729/kscan.py`: `auto_exposure.py`, the
+game curve, 960x540 display-linear medians, the WOR-1586 patches) gives, render/game:
+
+| `k` | Clipper 1 frame (hull, floor, wall) | Clipper 4 | Clipper 5 | Clipper 7 | Clipper 6 |
+|---|---|---:|---:|---:|---:|
+| 1 | 0.58 (0.49, 0.68, 0.63) | 0.53 | 0.58 | 0.75 | 1.44 |
+| 2 | 0.90 (0.77, 1.08, 0.98) | 0.85 | 0.93 | 1.04 | 1.95 |
+| 2.5 | 1.05 (0.90, 1.25, 1.14) | 0.95 | 1.08 | 1.12 | 2.08 |
+| 3 | 1.19 (1.02, 1.43, 1.30) | 1.02 | 1.22 | 1.20 | 2.15 |
+
+Clipper 1, 4 and 5 use the `t = 1` renders (`ships/wor1683/t1/`), and Clipper 6 and 7 the
+WOR-1586 interior renders (their lamps all have `t = 1`). `k = 1` gives back the WOR-1683
+numbers, so the tool matches `render_shots.py`. With `k` between 2 and 2.5, every
+matched-camera number (Clipper 1 frame and patches, Clipper 4 and 5) is inside
+0.67 to 1.5x: the WOR-1683 done line holds under this one factor. Clipper 7 agrees (1.12 at
+`k = 2.5`), but it is supporting evidence only: its camera is a PnP solve on 3 glow bars and
+a ring centre (WOR-1588), rated "best known" in the README because `blender_solve` fails
+there, and too rough to pin small features such as its glow bars (see the lamps-only bullet
+below). The done line rests on Clipper 1, 4 and 5. Clipper 6 does not fit, but
+its camera was placed by hand (README lesson C9). The interior shots sit at EV 0 to 1 and
+the hangar shots at EV 4 to 7, on different curve segments, and one `k` fits both.
+
+Scaling all scene light by `k` and moving the meter's units by `log2 k` (the
+`3 + log2(1000)` in `EV`) give the same display (`k^s` with `s` the curve slope), so the
+screenshots read one number: the render's luminance is about 2.3x (1.2 EV) under the
+engine's, against the exe's compensation curve. Where it comes from is not found:
+
+- Meter mode 3 does not give it. The incident meter reads light without albedo, so with
+  a white-reflector scale it reads above the reflected meter, and blending it in lowers
+  the exposure. To raise the exposure by 0.86 EV, the blended meter would have to read
+  about 2.6 EV lower (slope 0.675), so the incident meter about 5 EV under the reflected
+  one. Its CPU-made weights are not known, but that would need a mean albedo above 1.
+- The data and the shader cache give no factor on lamps (section above, WOR-1683). The
+  exporter's `4π² I rb²` is checked against the rule (`rule.py`, 0.125 against 0.14).
+- Lamps-only (`K` against emissives) or all light cannot be told apart on these frames:
+  the emitters in view are clipped by the shoulder or are the rig's stand-in fittings, and
+  the Clipper 7 camera is too rough for its glow bars. The test is an emitter that stays
+  below the shoulder in a matched frame: with a lamps-only factor its render/game ratio
+  falls as `k^(s-1)` (about 0.74x at `k = 2.5`), with a global one it rises with the lit
+  surfaces.
+- `π` (3.14) is the obvious candidate and fits worse: Clipper 1 floor 1.47, wall 1.34.
+
+No scale is applied in the exporter or the add-on: this is a fit, as `t = 1` is. Reading
+the CPU light upload or the meter's units in the exe is what decides it.
+
+**The yellow paint against the palette (WOR-1729).** The hull patch chroma in display
+linear is r/g 1.56, b/g 0.30 in the render (`t = 1`) and 1.55 / 0.32 in the game, so the
+palette hue (`clipper_yellow_black_white` primary, linear 0.672 / 0.309 / 0.060) and the
+key's colour match the game. The hull/floor ratio stays 0.71x at every `k` (hull 0.90 /
+floor 1.25 at `k = 2.5`), still inside the done line. A screenshot cannot tell paint
+brightness from key light at the hull. The next step is a Diffuse Color pass split
+(lesson M6) against a game shot where the paint and the floor share one light.
 
 ### Ambient lights (`lightType = Ambient`)
 
@@ -685,4 +759,4 @@ the constants are registered in `docs/game-tone-map-and-exposure.md`).
 | Planar lights: distance window `fade(d)` in Cycles | exporter lamp node tree (`light_tree.rs` `PlanarWindow`) + add-on `create_light` | exporter built (WOR-1517); add-on open |
 | light clip box (`RelativeClipBounds`, `ClipFadeAABB`) in the export and the Cycles lamp tree | exporter: `clip_box` light field (`socpak/light_clip_box.rs`), lamp node tree (`starbreaker-blend` `light_tree_clip.rs`); add-on `create_light` | exporter built (WOR-1517); add-on open |
 | render comparison against shot 1 | add-on | window only: bg/hull 2.31 -> 0.83 with `f = 0.2` (WOR-1361); albedo still open (WOR-1359) |
-| shot 1 wall fills ~3x over the game against the keys | fit found, unproven | WOR-1683: the wall/hull gap fits the engine lighting with `attenuationTweak` = 1 (3.68 to 1.29, and the wall error no longer grows with distance); not proven from CPU code, exporter unchanged. Left: one uniform ~0.55x over the frame (exposure-side or global scale) and a possibly dark yellow paint. No hand scale |
+| shot 1 wall fills ~3x over the game against the keys | fit found, unproven | WOR-1683: the wall/hull gap fits the engine lighting with `attenuationTweak` = 1 (3.68 to 1.29, and the wall error no longer grows with distance); not proven from CPU code, exporter unchanged. WOR-1729: the uniform ~0.55x fits one global light scale `k` of 2 to 2.5 (render luminance about 1.2 EV under the engine's against the exe curve), which puts the Clipper 1, 4, 5 and 7 matched cameras in 0.67-1.5x. Cause not found (meter mode 3 has the wrong sign; lamps-only vs all light untested). The small-`t` lamps light under 1.3% of any matched frame, so `t = 1` cannot be tested there. Paint hue matches. No hand scale |
