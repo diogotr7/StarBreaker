@@ -70,7 +70,8 @@ below is driven by this matrix.
 - **Sub-meshes** (`pose_submeshes`): eyes and teeth add their own `.dna`'s
   slot-18 deltas and re-bind to the re-bound skeleton (`submesh`); eye details
   and the CHF head items are surface-wrapped to the slot-18 head shape
-  (`wrap::HeadDeltaField`, inverse-square interpolation of the head deltas).
+  (`wrap::HeadDeltaField`, modified Shepard interpolation of the head deltas over
+  the 16 nearest head vertices; WOR-1672).
 - **Head items** (`items`): hair, brows, lashes, beard and scalp from the
   CHF item ports, picked structurally (gendered sub-geometry with a `WD_*`
   wrap deformer); their materials follow the tag context (`materialVariants`).

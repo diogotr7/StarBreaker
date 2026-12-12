@@ -7,7 +7,8 @@
 //! body and garments from [`outfit`], face / body clips from [`clips`]) →
 //! the shared glTF writer. [`package::export_character_package`] writes the
 //! same rig as a decomposed `.blend` package; [`build`] makes it once in a
-//! shared export root (lock, missing-only atomic writes, recorded options). See `docs/riglogic/PIPELINE.md`.
+//! shared export root (lock, missing-only atomic writes, recorded options).
+//! [`face_shape`] writes the data of the add-on's live face sliders. See `docs/riglogic/PIPELINE.md`.
 
 use starbreaker_common::NameHash;
 use starbreaker_p4k::MappedP4k;
@@ -32,6 +33,8 @@ pub mod cdf;
 pub mod controls;
 pub mod customization;
 pub mod face_controls;
+pub mod face_regions;
+pub mod face_shape;
 pub mod choices;
 pub mod choices_package;
 pub mod choices_estimate;

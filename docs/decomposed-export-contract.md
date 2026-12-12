@@ -225,6 +225,62 @@ assets (`decomposed_physics.rs`):
     with any), and an image whose values are not the material's is not held
     (`exported` false, `reason`).
   A package from an older export has no `choices`.
+- `root_entity.character.face_shape` (`character/face_shape.rs`,
+  `character/face_regions.rs`, WOR-1672): the data of the live face shape
+  (the add-on's "Shape" sliders). Package exports only (a GLB has none). The
+  neutral face is linear in the DNA matrix (one weight for each (head, face
+  part), the engine's weight rule: clamp 0..1, divide each part by its sum,
+  keep the 4 largest heads, divide again); a control is
+  `head × len(regions) + region`, head 0 the base head (no moves). The
+  arrays are in one binary file beside `scene.json` (`data`, normally
+  `face_shape.bin`, a `PackageManifest` file), little endian, each starting
+  on a 4-byte boundary. `arrays` names each: `{"offset", "dtype", "shape"}`,
+  `dtype` `<f4`, `<u4`, `<u2`, or `<u2/65535` (a `<u2` fraction: divide by
+  65535). A table by control is `{"ptr", "index", "delta"}`: entries
+  `ptr[c]..ptr[c+1]` of control `c`, each an index (a vertex, a joint) and an
+  xyz delta. Positions are package metres (CryEngine, Z up), LOD 0.
+  ```json
+  {"version": 1, "data": "face_shape.bin", "arrays": {"mesh0_base": {"offset": 0, "dtype": "<f4", "shape": [5584, 3]}},
+   "heads": ["protos_human_male_face_t1_pu", "male_archetype_v001_t1"],
+   "regions": [{"name": "LeftBrow", "label": "BROWS", "visible": true, "symmetry": 1}],
+   "selectable": [1, 2, 5], "file": [[[17, 34078], [25, 12000]]],
+   "meshes": [{"entity": "me", "kind": "shaped", "vertices": 5584, "base": "mesh0_base", "normals": "mesh0_normals",
+               "weld": "mesh0_weld", "moves": {"ptr": "mesh0_moves_ptr", "index": "mesh0_moves_index", "delta": "mesh0_moves_delta"}},
+              {"entity": "m_hair_18", "kind": "fitted", "vertices": 63846, "base": "mesh3_base",
+               "fit": {"ptr": "mesh3_fit_ptr", "index": "mesh3_fit_index", "weight": "mesh3_fit_weight"}}],
+   "joints": {"names": ["Head", "FACIAL_jaw"], "moves": {"ptr": "joints_ptr", "index": "joints_index", "delta": "joints_delta"}},
+   "region_weights": "head_region_weights", "not_live": []}
+  ```
+  - `heads`: the head file's head names (`.dna` slot 2), by head index.
+    `regions`: the head file's face parts in order, with the customizer's
+    `customizerDNARegions` entry of the same index: `name` (the
+    `ECharacterCustomizerDNARegion` value), `label` (localized), `visible`
+    (the game shows its row), `symmetry` (the index of its mirror part, or
+    `null`). `selectable`: the heads of the customizer's blending pools for
+    the character's sex. `file`: per face part, the character file's
+    `[head, value]` pairs (value: a u16 fraction of 65535, zero values left out).
+  - `meshes[0]` is the head (`entity` the package's root entity), then the
+    other `shaped` meshes (eyes, teeth: their own `.dna` moves, same matrix),
+    then the `fitted` ones (hair, brows, lashes, beard, scalp, eye details,
+    head wear variants, the face choices of `character.choices`). `entity` is
+    the package object's `starbreaker_entity_name`; its vertex order is the
+    exported mesh's. `shaped`: `base` positions and authored `normals` (`null`
+    if none) of the base head, `weld` (a group id per vertex: vertices on one
+    position) and `moves` by control. Positions = `base + Σ coef · delta`;
+    the normals are the authored ones turned by the shortest arc between the
+    welded, area-weighted geometric normal of `base` and of the new
+    positions (as the export does). `fitted`: `base` positions and, for each
+    vertex, head vertex weights (`fit`: `ptr` per vertex, `index` head
+    vertices, `weight` `<u2/65535`). Positions = `base + Σ weight · (head
+    move of index)`. The weights are a modified Shepard interpolation over
+    the 16 nearest head vertices (`character/wrap.rs`).
+  - `joints`: the world offset of each moving bone's rest position from the
+    base head's, by control (translations only: the face shape does not turn
+    a bone). `region_weights`: the head's face part weight per vertex
+    (`[vertices, regions]`): the anchor of a part is the weighted centre of
+    the head vertices. `not_live`: package objects skinned to the face's
+    joints that only follow a rig update (none today).
+  A package from an older export has no `face_shape`.
 - `root_entity.landing` (`landing.rs`): written whenever the root record has
   `VehicleComponentParams`, so it is absent for non-vehicles. The values are
   copied from DataCore without conversion:

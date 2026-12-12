@@ -6,7 +6,8 @@ the open or closed state of each of the five panel sections (plan WOR-1431,
 section 4.1), the outfit block (`outfit.Outfit`, WOR-1511), the switches of
 the hotspots on the model (`hotspots.py`) and the category that section 4
 shows (`slot_category`: Armour or Clothes, WOR-1509), and the face choice set
-of an export (`choice_set`, `choice_styles`: `choices_export.py`, WOR-1671).
+of an export (`choice_set`, `choice_styles`: `choices_export.py`, WOR-1671), and the
+switch of the face part hotspots (`show_face_hotspots`, `face_hotspots.py`, WOR-1672).
 """
 
 from __future__ import annotations
@@ -70,6 +71,10 @@ class StarBreakerCharacterState(bpy.types.PropertyGroup):
     show_port_hotspots: BoolProperty(  # type: ignore[assignment]
         name="Gear hotspots", default=False,
         description="Show a button on the character for each item port: click it to choose an item",
+    )
+    show_face_hotspots: BoolProperty(  # type: ignore[assignment]
+        name="Face hotspots", default=False,
+        description="Show a button on each face part: click it to change its shape",
     )
     show_character: BoolProperty(name="Character", default=True)  # type: ignore[assignment]
     show_face: BoolProperty(name="Face", default=False)  # type: ignore[assignment]

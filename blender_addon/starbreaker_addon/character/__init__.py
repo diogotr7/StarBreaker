@@ -16,7 +16,8 @@ character in the scene).
 Face (WOR-1670, WOR-1671): `face_controls` / `choices` / `choices_estimate`
 (bpy-free), `face_nodes`, `face_panel`, `choices_scene` (a choice on the
 character), `choices_ops` (rows and operators), `choices_export` (section 1 set
-and its size).
+and its size). Face shape (WOR-1672): `face_shape` (bpy-free maths),
+`face_shape_scene` (on the objects), `face_shape_ops` (rows, buttons), `face_hotspots`.
 `register()` imports the bpy part only inside Blender.
 """
 
@@ -24,9 +25,10 @@ from __future__ import annotations
 
 
 def register() -> None:
-    from . import armour_ops, choices_export, choices_ops, face_panel, hotspots, operators, panel, picture, slot_map, state
+    from . import armour_ops, choices_export, choices_ops, face_hotspots, face_panel, face_shape_ops, hotspots, operators, panel, picture, slot_map, state
 
     state.register()
+    face_shape_ops.register()
     face_panel.register()
     choices_ops.register()
     choices_export.register()
@@ -35,13 +37,15 @@ def register() -> None:
     slot_map.register()
     armour_ops.register()
     hotspots.register()
+    face_hotspots.register()
     panel.register()
 
 
 def unregister() -> None:
-    from . import armour_ops, choices_export, choices_ops, face_panel, hotspots, operators, panel, picture, slot_map, state
+    from . import armour_ops, choices_export, choices_ops, face_hotspots, face_panel, face_shape_ops, hotspots, operators, panel, picture, slot_map, state
 
     panel.unregister()
+    face_hotspots.unregister()
     hotspots.unregister()
     armour_ops.unregister()
     slot_map.unregister()
@@ -50,4 +54,5 @@ def unregister() -> None:
     choices_export.unregister()
     choices_ops.unregister()
     face_panel.unregister()
+    face_shape_ops.unregister()
     state.unregister()

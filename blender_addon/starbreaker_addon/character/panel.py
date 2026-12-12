@@ -185,7 +185,7 @@ SECTIONS = (
     ("show_gear", "5  Weapons and gear", "TOOL_SETTINGS", slot_map.draw_ports),
 )
 # Section header switches: the hotspots on the model (`hotspots.py`).
-HEADER_SWITCHES = {"show_armour": "show_slot_hotspots", "show_gear": "show_port_hotspots"}
+HEADER_SWITCHES = {"show_face": "show_face_hotspots", "show_armour": "show_slot_hotspots", "show_gear": "show_port_hotspots"}
 
 
 class STARBREAKER_PT_character_builder(bpy.types.Panel):

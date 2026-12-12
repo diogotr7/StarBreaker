@@ -162,6 +162,12 @@ prefer a one-liner or a compact code block over prose.
   can differ in case from the file on disk: resolve with `armour.resolve_any_case`. Probe:
   `tests/character_choices_probe.py` (`STARBREAKER_CHOICES_PROBE`); panel shot `tests/character_choices_screens.py`
   opens fold-outs by simulated clicks at points read from a first shot (`event_simulate` y is from the bottom).
+- Face shape (WOR-1672, `character/face_shape.py` bpy-free, `face_shape_scene.py`, `face_shape_ops.py`, `face_hotspots.py`):
+  rows on the package root (`Object.starbreaker_face_shape`); a drag moves head/eyes/teeth/visible fitted parts at once
+  (~50 ms), a timer settles shape keys and hidden parts (~0.4 s); `blender -b` settles at once. The head custom normal is
+  a CORNER `INT16_2D` attribute: write it with `normals_split_custom_set_from_vertices`. Expression shape keys are absolute
+  positions: a neutral change moves each key. Probe: `tests/character_face_shape_probe.py` (two packages of one sex);
+  shots: `tests/character_face_shape_screens.py`.
 - Blender 5.3 `FunctionNodeCompare` has only the inputs of its data type: INT `A`/`B` are `inputs[0]`/`[1]`.
 - `blender -b`: `ed.undo` polls False until the stack has two steps; push one after the change.
   A registered `GizmoGroup` is not an attribute of `bpy.types`.

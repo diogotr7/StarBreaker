@@ -24,16 +24,16 @@ use std::sync::Arc;
 
 /// Head rig assets loaded once and reused across many per-character renders.
 pub struct HeadAssets {
-    head: head_skin::HeadSkin,
-    rig: RigLogic,
+    pub(super) head: head_skin::HeadSkin,
+    pub(super) rig: RigLogic,
     /// Raw master `.dna` bytes. `DnaFile<'a>` borrows its backing buffer, so we
     /// keep the bytes and re-`DnaFile::read` them per rig
     /// (cheap; parsing is just a header + pointer-table scan) rather than store
     /// a self-referential `DnaFile`.
-    dna_bytes: Vec<u8>,
+    pub(super) dna_bytes: Vec<u8>,
     /// Raw `.skinm` buffer retained for `read_bshapes_gpu_from_skinm` per rig.
     skinm_bytes: Vec<u8>,
-    submeshes: Vec<HeadSubMesh>,
+    pub(super) submeshes: Vec<HeadSubMesh>,
     head_skin_path: String,
     /// The head as the entity pipeline loads it (with the `.skin`'s own
     /// material); every rig reshapes it.
@@ -635,3 +635,4 @@ mod tests {
         }
     }
 }
+

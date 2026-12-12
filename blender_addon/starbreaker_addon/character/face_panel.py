@@ -12,7 +12,8 @@ patterns, `choices_ops.draw_choice`) go first in the fold-out of the control
 group whose id is the slot's; a slot with no such group has its own fold-out,
 titled with its label, after the groups, in the block's order. Each fold-out is
 a layout panel with an id made from its group, so Blender keeps its open state;
-the first is open at the start, the others closed.
+the first is open at the start, the others closed. The face shape (WOR-1672,
+`face_shape_ops.draw_shape`) goes first, in the fold-out "Shape", open at the start.
 """
 
 from __future__ import annotations
@@ -23,7 +24,7 @@ from pathlib import Path
 import bpy
 from bpy.props import BoolProperty, StringProperty
 
-from . import choices, choices_ops, choices_scene, face_nodes
+from . import choices, choices_ops, choices_scene, face_nodes, face_shape_ops, face_shape_scene
 from ..runtime.constants import PROP_EXPORT_ROOT, PROP_SCENE_PATH
 from .face_controls import PATTERN, Control, control_label, panel_groups, parse_controls
 
@@ -102,9 +103,15 @@ def _panel_id(text: str) -> str:
 def draw_face(layout: bpy.types.UILayout, context: bpy.types.Context, character) -> None:
     package, controls = character_controls(character.package_root)
     block, chosen = choices_scene.character_choices(character.package_root)
-    if not controls and block is None:
+    has_shape = face_shape_scene.face_shape(character.package_root) is not None
+    if not controls and block is None and not has_shape:
         layout.label(text=NO_CONTROLS, icon="INFO")
         return
+    if has_shape:
+        header, body = layout.panel(_panel_id("shape"), default_closed=False)
+        header.label(text="Shape")
+        if body is not None:
+            face_shape_ops.draw_shape(body, context, character.package_root)
     tree = face_nodes.find_group(package) if controls else None
     if controls and tree is None:
         layout.label(text="Refresh the materials to edit the face", icon="INFO")
@@ -113,7 +120,7 @@ def draw_face(layout: bpy.types.UILayout, context: bpy.types.Context, character)
     folds = [(group, name or group, inside.get(group, []), members) for group, name, members in groups]
     folds += [("choice/" + slot.id, slot.title, [slot], []) for slot in alone]
     for index, (group, title, slots, members) in enumerate(folds):
-        header, body = layout.panel(_panel_id(group), default_closed=index > 0)
+        header, body = layout.panel(_panel_id(group), default_closed=index > 0 or has_shape)
         header.label(text=title)
         if body is None:
             continue

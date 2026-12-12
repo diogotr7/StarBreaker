@@ -67,6 +67,7 @@ use super::customization::{
 use super::choices::{ChoiceSet, customizer_choices};
 use super::choices_package::{PartsView, choices_block, fill_empty_pattern_tiles, item_block, option_ports, plan_items};
 use super::face_controls::{self, ControlSet, customizer_controls};
+use super::face_shape::{FaceShapeInput, DATA_FILE as FACE_SHAPE_FILE};
 use super::material_overrides::customize_material;
 use super::identity_context::HeadAssets;
 use super::items::{head_item_variants, load_head_items, resolve_head_items};
@@ -233,6 +234,15 @@ pub fn export_character_package_with(
     // Neutral identity, every part, the head's blendshapes (a face clip's
     // expression blendshapes), the outfit and the clip.
     let mut rig = assets.character_rig(&chf.dna, &items, &outfit, animation, covered)?;
+    // The live face shape's data (Blender only): the head, eyes, teeth, the
+    // joints and every fitted part, including the face choices.
+    let face_shape = if glb {
+        None
+    } else {
+        let regions = super::face_regions::customizer_regions(db, &localization);
+        let selectable = super::face_regions::selectable_heads(db, gender);
+        Some(assets.face_shape(&chf.dna, &items, &FaceShapeInput { head_entity: name, regions: &regions, selectable: &selectable })?)
+    };
     // What a covered CHF port hides, for the `outfit` block (Kept only).
     let head_covered = outfit.hides_geometry(assets.head_skin_path());
     let covered_items: BTreeSet<String> =
@@ -436,6 +446,11 @@ pub fn export_character_package_with(
         "controls": controls_json,
         "choices": choices_json,
     });
+    let scene_dir = export.files.iter().find(|f| f.relative_path.ends_with("/scene.json")).map(|f| f.relative_path.trim_end_matches("scene.json").to_owned());
+    if let (Some(shape), Some(dir)) = (face_shape, scene_dir) {
+        character["face_shape"] = shape.block;
+        export.files.push(ExportedFile { relative_path: format!("{dir}{FACE_SHAPE_FILE}"), bytes: shape.data, kind: ExportedFileKind::PackageManifest });
+    }
     if covered == Covered::Kept {
         let mut block = outfit.scene_block(head_covered, &covered_objects);
         block["bones"] = super::outfit_assets::added_bones(&rig.bones(), &rig.base_bones());
