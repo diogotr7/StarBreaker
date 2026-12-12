@@ -44,6 +44,9 @@
 //! images of the set, written under `character.choices`. The GLB always
 //! takes the file's own choices only.
 //!
+//! A Blender package also writes `character.body`: the player actor's body
+//! mapping for the add-on's body sliders ([`super::body_mapping`]).
+//!
 //! Both forms are marked `assembly_kind: "character"`. The root scene
 //! instance gains a `character` object: the resolved CHF
 //! material customization (skin tone, blemishes, makeup, eye and hair
@@ -447,6 +450,11 @@ pub fn export_character_package_with(
         "choices": choices_json,
     });
     let scene_dir = export.files.iter().find(|f| f.relative_path.ends_with("/scene.json")).map(|f| f.relative_path.trim_end_matches("scene.json").to_owned());
+    if !glb {
+        // The body sliders' bone groups (Blender only).
+        let bones = rig.bones();
+        character["body"] = super::body_mapping::load(db)?.scene_block(bones.iter().map(|b| b.name.as_str()))?;
+    }
     if let (Some(shape), Some(dir)) = (face_shape, scene_dir) {
         character["face_shape"] = shape.block;
         export.files.push(ExportedFile { relative_path: format!("{dir}{FACE_SHAPE_FILE}"), bytes: shape.data, kind: ExportedFileKind::PackageManifest });

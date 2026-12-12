@@ -168,6 +168,12 @@ prefer a one-liner or a compact code block over prose.
   a CORNER `INT16_2D` attribute: write it with `normals_split_custom_set_from_vertices`. Expression shape keys are absolute
   positions: a neutral change moves each key. Probe: `tests/character_face_shape_probe.py` (two packages of one sex);
   shots: `tests/character_face_shape_screens.py`.
+- Body sliders (WOR-1673, `character/body_shape.py` bpy-free, `body_shape_scene.py`, `body_shape_ops.py`): values on the
+  package root (`Object.starbreaker_body_shape`), groups from `character.body` (the game's body mapping) and the bone tree.
+  Pose-bone scale with every bone `inherit_scale = "ALIGNED"` (`FULL` shears a child of a non-uniform scale; the child's
+  place still follows the parent's scale). A bone child (rigid item) gets parent inverse `T(0, -length, 0) @ unscale`
+  (`gear_scene.place` too). Probe: `tests/character_body_shape_probe.py`; shots `character_body_shape_screens.py`
+  (Workbench) and `character_body_shape_panel_screens.py` (Xvfb).
 - Blender 5.3 `FunctionNodeCompare` has only the inputs of its data type: INT `A`/`B` are `inputs[0]`/`[1]`.
 - `blender -b`: `ed.undo` polls False until the stack has two steps; push one after the change.
   A registered `GizmoGroup` is not an attribute of `bpy.types`.

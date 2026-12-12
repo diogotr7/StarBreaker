@@ -16,6 +16,7 @@ use thiserror::Error;
 
 pub mod animation_export;
 pub mod body;
+pub mod body_mapping;
 pub mod clips;
 pub mod clothing;
 pub mod hidden;

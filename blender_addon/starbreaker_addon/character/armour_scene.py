@@ -50,7 +50,7 @@ from ..runtime.constants import (
     PROP_PACKAGE_NAME,
     PROP_SCENE_PATH,
 )
-from . import armour, choices, gear_scene, picture
+from . import armour, body_shape_scene, choices, gear_scene, picture
 
 PROP_OUTFIT = "starbreaker_character_outfit"
 PROP_CHOICES = choices.PROP_CHOICES
@@ -366,6 +366,8 @@ def apply_outfit(context: bpy.types.Context, root: bpy.types.Object, outfit: dic
 
         refresh_materials_for_package_root(context, root, target_objects=refresh)
     root[PROP_OUTFIT] = json.dumps(outfit, sort_keys=True)
+    if any(v != 1.0 for v in body_shape_scene.values(root).values()):
+        body_shape_scene.apply(root)  # a new piece's bones get the body scales too
     return change.add
 
 

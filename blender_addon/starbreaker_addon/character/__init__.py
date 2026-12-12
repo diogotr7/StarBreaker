@@ -25,10 +25,11 @@ from __future__ import annotations
 
 
 def register() -> None:
-    from . import armour_ops, choices_export, choices_ops, face_hotspots, face_panel, face_shape_ops, hotspots, operators, panel, picture, slot_map, state
+    from . import armour_ops, body_shape_ops, choices_export, choices_ops, face_hotspots, face_panel, face_shape_ops, hotspots, operators, panel, picture, slot_map, state
 
     state.register()
     face_shape_ops.register()
+    body_shape_ops.register()
     face_panel.register()
     choices_ops.register()
     choices_export.register()
@@ -42,7 +43,7 @@ def register() -> None:
 
 
 def unregister() -> None:
-    from . import armour_ops, choices_export, choices_ops, face_hotspots, face_panel, face_shape_ops, hotspots, operators, panel, picture, slot_map, state
+    from . import armour_ops, body_shape_ops, choices_export, choices_ops, face_hotspots, face_panel, face_shape_ops, hotspots, operators, panel, picture, slot_map, state
 
     panel.unregister()
     face_hotspots.unregister()
@@ -54,5 +55,6 @@ def unregister() -> None:
     choices_export.unregister()
     choices_ops.unregister()
     face_panel.unregister()
+    body_shape_ops.unregister()
     face_shape_ops.unregister()
     state.unregister()

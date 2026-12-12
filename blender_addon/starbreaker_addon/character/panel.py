@@ -6,6 +6,7 @@ in `state.StarBreakerCharacterState`, so it is saved in the `.blend`. With no
 character in the scene only section 1 opens; the others are grey, under one
 line that says why.
 Section 2: the face colours and amounts (`face_panel.py`, WOR-1670).
+Section 3: the body sliders (`body_shape_ops.py`, WOR-1673).
 Sections 4 and 5: the slot map (`slot_map.py`), with a header switch for the
 hotspots on the model (`hotspots.py`). Section 1: "New male" / "New female" (`STARBREAKER_OT_character_new`, the
 game's default file), "Load .chf" (`STARBREAKER_OT_character_load_chf`), the
@@ -26,6 +27,7 @@ from . import (
     armour,
     armour_ops,
     armour_scene,
+    body_shape_ops,
     choices_export,
     face_panel,
     operators,
@@ -166,21 +168,11 @@ def _draw_character(layout: bpy.types.UILayout, context: bpy.types.Context, char
     operators.draw_job_status(layout, context)
 
 
-def _draw_later(text: str):
-    def draw(layout: bpy.types.UILayout, context: bpy.types.Context, character) -> None:
-        column = layout.column()
-        column.enabled = False
-        column.label(text=text)
-        column.label(text="Not built yet.", icon="INFO")
-
-    return draw
-
-
 # (stored open-state property, title, icon, body)
 SECTIONS = (
     ("show_character", "1  Character", "ARMATURE_DATA", _draw_character),
     ("show_face", "2  Face", "USER", face_panel.draw_face),
-    ("show_body", "3  Body", "OUTLINER_OB_ARMATURE", _draw_later("Our own sliders: the game has no body shape data")),
+    ("show_body", "3  Body", "OUTLINER_OB_ARMATURE", body_shape_ops.draw_body),
     ("show_armour", "4  Armour and clothes", "MOD_CLOTH", slot_map.draw_slots),
     ("show_gear", "5  Weapons and gear", "TOOL_SETTINGS", slot_map.draw_ports),
 )

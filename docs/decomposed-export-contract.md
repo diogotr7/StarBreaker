@@ -281,6 +281,21 @@ assets (`decomposed_physics.rs`):
     the head vertices. `not_live`: package objects skinned to the face's
     joints that only follow a rig update (none today).
   A package from an older export has no `face_shape`.
+- `root_entity.character.body` (`character/body_mapping.rs`, Blender packages
+  only): the player actor's body mapping, for the add-on's body sliders
+  (WOR-1673; the game has no body shape data, so the sliders are the
+  add-on's own). Read from DataCore: the player actor's
+  `Components[BodyHealthComponentParams].bodyHealthParamsRecord` →
+  `bodyMapping` → `joints[]`. One mapping serves both sexes.
+  ```json
+  {"mapping_record": "<BodyMapping record id>",
+   "joints": [{"name": "<bone>", "body_part": "<partHealthStat>", "region": "<hitReactionRegion>", "part": "<hitReactionPart>"}]}
+  ```
+  `name` is the rig's spelling of the joint; the export fails when a mapped
+  joint is not a bone of the rig. The add-on's rule for the slider groups
+  (`character/body_shape.py`) reads the body parts, the regions `Head`,
+  `UpperBody`, `LowerBody` and the skeleton tree; it names no bone. A
+  package from an older export has no `body` (the panel says so).
 - `root_entity.landing` (`landing.rs`): written whenever the root record has
   `VehicleComponentParams`, so it is absent for non-vehicles. The values are
   copied from DataCore without conversion:

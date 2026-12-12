@@ -30,6 +30,7 @@ import bpy
 from mathutils import Matrix
 
 from ..runtime.constants import PROP_ENTITY_NAME, PROP_MESH_ASSET
+from .body_shape_scene import unscale
 
 # Blender's suffix for a second object of one name ("node.001").
 _COPY_SUFFIX = re.compile(r"\.\d{3,}\Z")
@@ -140,8 +141,9 @@ def place(
         anchor.matrix_parent_inverse = Matrix.Identity(4)
     elif bone is not None:
         anchor.parent, anchor.parent_type, anchor.parent_bone = armature, "BONE", bone.name
-        # A bone child sits at the bone's tail: go back to its head (`parent_to_bone`).
-        anchor.matrix_parent_inverse = Matrix.Translation((0.0, -bone.length, 0.0))
+        # A bone child sits at the bone's tail: go back to its head (`parent_to_bone`),
+        # and keep the item's size under the body sliders (`body_shape_scene.unscale`).
+        anchor.matrix_parent_inverse = Matrix.Translation((0.0, -bone.length, 0.0)) @ unscale(armature, bone.name)
     else:
         anchor.parent, anchor.parent_type = entity_root, "OBJECT"
         anchor.matrix_parent_inverse = Matrix.Identity(4)
