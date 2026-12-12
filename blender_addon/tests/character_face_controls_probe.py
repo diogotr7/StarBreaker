@@ -52,6 +52,10 @@ def open_package(path: str):
     root = roots[0]
     root["starbreaker_export_root"] = str(Path(path).parents[2])
     refresh_materials_for_package_root(bpy.context, root)
+    # The builder's step after an import: hide the covered items (the cap under a helmet, the hair variants).
+    from starbreaker_addon.character import armour_scene
+
+    armour_scene.apply_outfit(bpy.context, root, None)
     return root
 
 
