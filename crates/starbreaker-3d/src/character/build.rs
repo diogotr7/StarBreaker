@@ -414,6 +414,23 @@ fn scene_outfit(export: &DecomposedExport, scene: &str) -> Result<serde_json::Va
     Ok(value["root_entity"]["character"]["outfit"].clone())
 }
 
+/// The game build of `p4k`, as the build record and the catalogue keep it.
+pub fn archive_build_id(p4k: &MappedP4k) -> Result<String, BuildError> {
+    crate::export_stamp::archive_build_id(p4k).map_err(|e| BuildError::new("game_data", format!("game build: {e}")))
+}
+
+/// A package name that names one package directory and one character
+/// folder without surprises (the exporter drops what follows a `.`).
+pub fn check_package_name(name: &str) -> std::result::Result<(), BuildError> {
+    if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
+        return Err(BuildError::new(
+            "invalid_input",
+            format!("package name {name:?}: use ASCII letters, digits, `_` and `-` only"),
+        ));
+    }
+    Ok(())
+}
+
 /// One `character build` request: a character and the armour it wears.
 pub struct CharacterRequest<'a> {
     /// Package (root instance) name.
@@ -472,8 +489,7 @@ pub fn build_character(
         shader_graphs: opts.shader_graphs,
         lod_level: opts.lod_level,
         texture_mip: opts.texture_mip,
-        archive_build_id: crate::export_stamp::archive_build_id(p4k)
-            .map_err(|e| BuildError::new("game_data", format!("game build: {e}")))?,
+        archive_build_id: archive_build_id(p4k)?,
         choices: request.choices.clone(),
     };
     let (catalogue, catalogue_files) = super::catalogue::ensure_catalogue(p4k, db, root, &record.archive_build_id)?;

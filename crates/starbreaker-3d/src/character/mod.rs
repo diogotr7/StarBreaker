@@ -39,6 +39,7 @@ pub mod face_shape;
 pub mod choices;
 pub mod choices_package;
 pub mod choices_estimate;
+pub mod file_summary;
 pub mod material_overrides;
 pub mod dna_matrix;
 pub mod expression;

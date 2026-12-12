@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "test": "node --test src/lib/*.test.mjs",
     "lint": "oxlint",
     "format": "oxfmt --write src/",
     "tauri": "tauri",

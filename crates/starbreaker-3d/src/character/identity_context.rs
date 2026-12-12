@@ -499,6 +499,19 @@ impl HeadIdentityContext {
         self.assets.rig_state(dna, full, morph_targets, &[])?.to_glb()
     }
 
+    /// [`Self::build_glb`] with a character file's head `items` (hair,
+    /// brows, beard, lashes: [`super::items::load_head_items`]) fitted to the
+    /// head, each with the material the file selects for it.
+    pub fn build_glb_with_items(
+        &self,
+        dna: &Dna,
+        full: bool,
+        morph_targets: bool,
+        items: &[HeadItemMesh],
+    ) -> Result<Vec<u8>, CharacterError> {
+        self.assets.rig_state(dna, full, morph_targets, items)?.to_glb()
+    }
+
     /// The whole character as a GLB — the rig the package writes
     /// ([`super::clips`]): CHF head `items`, dressed in `outfit` (body on
     /// its actor skeleton, garments), the head's blendshapes as morph

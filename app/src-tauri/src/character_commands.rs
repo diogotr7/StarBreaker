@@ -1,11 +1,12 @@
-//! Tauri commands for the Character Builder: live head GLB preview,
-//! `.chf` export, and `.chf` import. Bridges the frontend `DnaInput` DTO to
+//! Tauri commands for the Character Builder: live head GLB preview and
+//! `.chf` / `.glb` export (the import is `crate::character_file`). Bridges the frontend `DnaInput` DTO to
 //! `starbreaker_chf::Dna` and reuses a per-gender cached
 //! `starbreaker_3d::character::HeadIdentityContext` from app state.
 //!
-//! Commands: [`dna_preview_glb`] (live head GLB), and the disk-IO variants
-//! [`dna_export_chf_to`] / [`dna_export_glb_to`] / [`dna_import_chf`], which
-//! take/return a filesystem path and perform the read/write in Rust, matching
+//! Commands: [`dna_preview_glb`] (live head GLB, with the loaded file's head
+//! items), and the disk-IO variants [`dna_export_chf_to`] (the loaded file
+//! with the edited face, `crate::character_file`) / [`dna_export_glb_to`],
+//! which take a filesystem path and perform the write in Rust, matching
 //! the app's existing dialog-then-Rust-IO convention (see `extract_p4k_file`).
 //! This avoids a `@tauri-apps/plugin-fs` dependency. [`context_for`] lazily
 //! builds + caches a per-gender `HeadIdentityContext` in
@@ -199,14 +200,6 @@ impl DnaInput {
     }
 }
 
-/// P4k path of `gender`'s stock default CHF.
-fn default_chf_path(gender: Gender) -> &'static str {
-    match gender {
-        Gender::Male => r"Data\Libs\CharacterCustomizer\masculinedefault.chf",
-        Gender::Female => r"Data\Libs\CharacterCustomizer\femininedefault.chf",
-    }
-}
-
 /// Get (or lazily build + cache) the `HeadIdentityContext` for `gender`.
 fn context_for(
     state: &State<'_, AppState>,
@@ -232,7 +225,8 @@ fn context_for(
     let mut ctx = HeadIdentityContext::load(&p4k, gender_hash)?;
     // The eye details' material comes from the head item's default loadout,
     // read from the gender's default CHF items.
-    let chf = starbreaker_chf::ChfFile::from_chf(&p4k.read_file(default_chf_path(gender))?)
+    let default = character::default_wearer_chf(&p4k, character::Gender::from_hash(gender_hash))?;
+    let chf = starbreaker_chf::ChfFile::from_chf(&default)
         .map_err(|e| AppError::Internal(format!("parse default chf: {e}")))?
         .parse()
         .map_err(|e| AppError::Internal(format!("parse default chf data: {e}")))?;
@@ -255,12 +249,14 @@ pub fn dna_preview_glb(
 ) -> Result<tauri::ipc::Response, AppError> {
     let ctx = context_for(&state, dna.gender)?;
     let chf_dna = dna.to_chf_dna();
+    let loaded = crate::character_file::loaded_for(&state, &dna);
+    let items = loaded.as_ref().map(|l| l.items.as_slice()).unwrap_or_default();
     // Preview is a STATIC neutral head: skip the ~400 expression morph targets
     // (tens of MB) — they bloat the GLB and three.js parse for no visual gain.
     // Return raw bytes via `ipc::Response` so the GLB crosses the IPC boundary
     // as an ArrayBuffer, NOT a JSON `number[]` (which would ~3.5× the payload
     // and force a full JSON encode/decode on every drag).
-    let glb = ctx.build_glb(&chf_dna, full, false)?;
+    let glb = ctx.build_glb_with_items(&chf_dna, full, false, items)?;
     Ok(tauri::ipc::Response::new(glb))
 }
 
@@ -314,34 +310,12 @@ pub fn dna_expression_anim_glb(
     Ok(tauri::ipc::Response::new(glb))
 }
 
-/// Serialize the DNA into a 4096-byte `.chf` by editing the gender's stock
-/// default CHF container. Returns the CHF bytes.
+/// The `.chf` of the editor: the loaded file of the DNA's sex (else the
+/// game's default file) with the edited face and nothing else changed
+/// ([`crate::character_file::with_face`]).
 fn build_chf_bytes(state: &State<'_, AppState>, dna: &DnaInput) -> Result<Vec<u8>, AppError> {
-    let p4k = state
-        .p4k
-        .lock()
-        .as_ref()
-        .ok_or_else(|| AppError::Internal("P4K not loaded".into()))?
-        .clone();
-    let base_bytes = p4k.read_file(default_chf_path(dna.gender))?;
-    let base = starbreaker_chf::ChfFile::from_chf(&base_bytes)
-        .map_err(|e| AppError::Internal(format!("parse base chf: {e}")))?;
-    let mut data = base
-        .parse()
-        .map_err(|e| AppError::Internal(format!("parse base chf data: {e}")))?;
-
-    let edited = dna.to_chf_dna();
-    data.dna.face_parts = edited.face_parts;
-    data.dna.max_head_id = edited.max_head_id;
-    data.dna.part_count = edited.part_count;
-
-    let chf = starbreaker_chf::ChfFile {
-        data: data.write(),
-        unknown: base.unknown,
-        is_modded: true,
-    };
-    chf.to_chf()
-        .map_err(|e| AppError::Internal(format!("write chf: {e}")))
+    let base = crate::character_file::base_chf(state, dna)?;
+    crate::character_file::with_face(&base.bytes, dna)
 }
 
 /// Write `bytes` to `path`, creating parent directories as needed.
@@ -378,22 +352,11 @@ pub fn dna_export_glb_to(
 ) -> Result<(), AppError> {
     let ctx = context_for(&state, dna.gender)?;
     let chf_dna = dna.to_chf_dna();
+    let loaded = crate::character_file::loaded_for(&state, &dna);
+    let items = loaded.as_ref().map(|l| l.items.as_slice()).unwrap_or_default();
     // Exported asset keeps the expression morph targets (for posing in Blender).
-    let bytes = ctx.build_glb(&chf_dna, full, true)?;
+    let bytes = ctx.build_glb_with_items(&chf_dna, full, true, items)?;
     write_to_path(&path, &bytes)
-}
-
-/// Read a `.chf` from `path` (chosen via the open dialog on the frontend) and
-/// parse its DNA into the editor DTO.
-#[tauri::command]
-pub fn dna_import_chf(path: String) -> Result<DnaInput, AppError> {
-    let bytes = std::fs::read(&path)?;
-    let chf = starbreaker_chf::ChfFile::from_chf(&bytes)
-        .map_err(|e| AppError::Internal(format!("parse chf: {e}")))?;
-    let data = chf
-        .parse()
-        .map_err(|e| AppError::Internal(format!("parse chf data: {e}")))?;
-    Ok(DnaInput::from_chf_dna(&data.dna))
 }
 
 #[cfg(test)]

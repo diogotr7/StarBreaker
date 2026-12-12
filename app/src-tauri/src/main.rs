@@ -1,8 +1,11 @@
 // Prevents additional console window on Windows in release.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod addon_link;
 mod audio_commands;
 mod character_commands;
+mod character_export;
+mod character_file;
 mod commands;
 mod datacore_commands;
 mod error;
@@ -263,7 +266,12 @@ fn main() {
             character_commands::dna_preview_glb,
             character_commands::dna_export_chf_to,
             character_commands::dna_export_glb_to,
-            character_commands::dna_import_chf,
+            character_file::chf_load,
+            character_file::chf_unload,
+            character_file::chf_default_folder,
+            character_export::character_export_blender,
+            character_export::character_catalogue,
+            character_export::character_choices_estimate,
             character_commands::dna_list_expressions,
             character_commands::dna_expression_anim_glb,
         ])

@@ -20,6 +20,7 @@ from typing import Callable
 import bpy
 from bpy.props import IntProperty, StringProperty
 
+from . import app_link
 from .cli_command import InvalidRequest, ProgramNotFound, build_arguments, find_program
 from .cli_job import CliJob
 from .cli_result import BuildResult
@@ -34,8 +35,11 @@ _on_success: Callable[[BuildResult], str] | None = None
 
 
 def _prefs():
+    """The add-on preferences, with the app's link paths in the empty ones (`app_link`)."""
     addon = bpy.context.preferences.addons.get(__package__.partition(".")[0])
-    return getattr(addon, "preferences", None)
+    prefs = getattr(addon, "preferences", None)
+    app_link.fill_preferences(prefs)
+    return prefs
 
 
 def _abspath(path: str) -> str:

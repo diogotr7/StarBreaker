@@ -11,7 +11,9 @@ use std::path::{Path, PathBuf};
 use clap::Subcommand;
 use serde_json::json;
 use starbreaker_3d::character::Gender;
-use starbreaker_3d::character::build::{BuildError, BuildOutcome, CharacterRequest, WriteReport, build_character, worn_classes};
+use starbreaker_3d::character::build::{
+    BuildError, BuildOutcome, CharacterRequest, WriteReport, build_character, check_package_name, worn_classes,
+};
 use starbreaker_3d::character::carry_build::AttachRequest;
 use starbreaker_3d::character::choices::{ChoiceSet, ChoiceSetKind};
 
@@ -92,12 +94,9 @@ pub enum CharacterCommand {
     },
 }
 
-/// The choice set of `--choices` and `--style` (option ids sorted, once each).
+/// The choice set of `--choices` and `--style`.
 fn choice_set(kind: ChoiceSetKind, style: &[String]) -> ChoiceSet {
-    let mut styles: Vec<String> = style.iter().map(|s| s.trim().to_ascii_lowercase()).filter(|s| !s.is_empty()).collect();
-    styles.sort();
-    styles.dedup();
-    ChoiceSet { set: kind, styles }
+    ChoiceSet::of(kind, style)
 }
 
 /// Version of the [`build_result`] form.
@@ -144,18 +143,6 @@ fn build_result(output: &Path, package: &str, outcome: &std::result::Result<Buil
         "ports": ports,
         "errors": errors,
     })
-}
-
-/// A package name that names one package directory and one character
-/// folder without surprises (the exporter drops what follows a `.`).
-fn check_package_name(name: &str) -> std::result::Result<(), BuildError> {
-    if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
-        return Err(BuildError::new(
-            "invalid_input",
-            format!("--package {name:?}: use ASCII letters, digits, `_` and `-` only"),
-        ));
-    }
-    Ok(())
 }
 
 /// The `.chf` of the request: the user's file, or the game's default file
@@ -274,7 +261,6 @@ fn count_choices(
     p4k_path: Option<&Path>,
     set: &ChoiceSet,
 ) -> std::result::Result<starbreaker_3d::character::choices_estimate::ChoiceEstimate, BuildError> {
-    use starbreaker_3d::character::{catalogue, choices, choices_estimate, customization};
     source_chf_args(chf, gender)?;
     let game_data = |e: CliError| BuildError::new("game_data", e.to_string());
     let (p4k, dcb_bytes) = load_dcb_bytes(p4k_path, None).map_err(game_data)?;
@@ -283,11 +269,7 @@ fn count_choices(
     let (_, source_file, bytes) = source_chf(&p4k, chf, gender)?;
     let bad_chf = |e: String| BuildError::new("invalid_input", format!("{source_file}: {e}"));
     let parsed = starbreaker_chf::ChfFile::from_chf(&bytes).map_err(|e| bad_chf(e.to_string()))?.parse().map_err(|e| bad_chf(e.to_string()))?;
-    let localization = catalogue::localization(&p4k);
-    let exported = customization::with_linked_parameters(customization::exported_parameters(&db), &customization::customizable_materials(&db));
-    let found = choices::customizer_choices(&db, &customization::exported_texture_slots(&db), &exported, &localization);
-    let gender = starbreaker_3d::character::gender_tag(parsed.dna.gender_hash);
-    Ok(choices_estimate::estimate(&p4k, &db, &found, &parsed.itemport, gender, set, &localization))
+    Ok(starbreaker_3d::character::choices_estimate::estimate_chf(&p4k, &db, &parsed, set))
 }
 
 /// The argument errors of [`source_chf`] that need no game data.

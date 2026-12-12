@@ -2,6 +2,9 @@ import { create } from "zustand";
 import type { DnaInput, Gender } from "../lib/dna";
 import { emptyDna } from "../lib/dna";
 import {
+  chfLoad,
+  chfUnload,
+  type LoadedChf,
   dnaPreviewGlb,
   dnaListExpressions,
   dnaExpressionAnimGlb,
@@ -10,6 +13,10 @@ import {
 
 interface CharacterState {
   dna: DnaInput;
+  /** The loaded .chf (the whole file is kept by the app); null: the game's default file. */
+  loaded: LoadedChf | null;
+  loadChf: (path: string) => Promise<void>;
+  unloadChf: () => void;
   full: boolean;
   glb: ArrayBuffer | null;
   loading: boolean;
@@ -42,6 +49,24 @@ let previewGen = 0;
 
 export const useCharacterStore = create<CharacterState>((set, get) => ({
   dna: emptyDna("Female"),
+  loaded: null,
+  loadChf: async (path) => {
+    try {
+      const loaded = await chfLoad(path);
+      set({ loaded, dna: loaded.dna, error: null });
+      get().regenerate();
+    } catch (e) {
+      set({ error: `Load .chf: ${String(e)}` });
+    }
+  },
+  unloadChf: () => {
+    chfUnload()
+      .then(() => {
+        set({ loaded: null });
+        get().regenerate();
+      })
+      .catch((e) => set({ error: String(e) }));
+  },
   full: true,
   glb: null,
   loading: false,

@@ -77,6 +77,15 @@ pub struct ChoiceSet {
 }
 
 impl ChoiceSet {
+    /// The set of `--choices kind` and `--style` ids (trimmed, lower case,
+    /// sorted, once each).
+    pub fn of(kind: ChoiceSetKind, styles: &[String]) -> Self {
+        let mut styles: Vec<String> = styles.iter().map(|s| s.trim().to_ascii_lowercase()).filter(|s| !s.is_empty()).collect();
+        styles.sort();
+        styles.dedup();
+        Self { set: kind, styles }
+    }
+
     /// Whether the set writes option `id` (besides the file's own).
     pub fn wants(&self, id: &str) -> bool {
         match self.set {

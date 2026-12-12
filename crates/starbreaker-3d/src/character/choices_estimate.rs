@@ -87,6 +87,17 @@ fn item_files(p4k: &MappedP4k, item: &HeadItem, out: &mut BTreeSet<String>) {
     }
 }
 
+/// The estimate of `set` for the character file `chf`, with the game's
+/// customizer choices (`character choices` and the app's "Export to Blender").
+pub fn estimate_chf(p4k: &MappedP4k, db: &Database, chf: &starbreaker_chf::ChfData, set: &ChoiceSet) -> ChoiceEstimate {
+    use super::customization;
+    let localization = super::catalogue::localization(p4k);
+    let exported = customization::with_linked_parameters(customization::exported_parameters(db), &customization::customizable_materials(db));
+    let found = super::choices::customizer_choices(db, &customization::exported_texture_slots(db), &exported, &localization);
+    let gender = super::gender_tag(chf.dna.gender_hash);
+    estimate(p4k, db, &found, &chf.itemport, gender, set, &localization)
+}
+
 /// The estimate of `set` for the character `root` of `gender`.
 pub fn estimate(
     p4k: &MappedP4k,

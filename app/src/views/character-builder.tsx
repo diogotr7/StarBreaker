@@ -1,17 +1,32 @@
-// Character Builder view: a 2D quad-blend DNA editor (13 face parts) wired to a
-// live Three.js head preview. The toolbar flips gender, toggles head-only/full,
-// loads/exports .chf, exports .glb, and randomizes/resets the DNA.
+// Character Builder view: a 2D quad-blend DNA editor (the file's face parts)
+// wired to a live Three.js head preview. The toolbar flips gender, toggles
+// head-only/full, loads a .chf (the app keeps the whole file: its summary
+// shows above the editor, its hair, brows and beard show in the preview),
+// exports .chf (the loaded file with the edited face), .glb, and a Blender
+// package ("Export to Blender", WOR-1674), and randomizes/resets the DNA.
 //
 // File IO matches the app's existing convention (see datacore-browser /
 // p4k-browser): the frontend picks a path via @tauri-apps/plugin-dialog, then a
 // Rust command performs the read/write. No @tauri-apps/plugin-fs dependency.
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
+import { BlenderExportDialog } from "../components/character/blender-export-dialog";
 import { CharacterPreview } from "../components/character/character-preview";
 import { ExpressionPanel } from "../components/character/expression-panel";
 import { FacePartPanel } from "../components/character/face-part-panel";
+import { FileSummaryPanel } from "../components/character/file-summary-panel";
+import { ExportProgressOverlay } from "../components/export-progress-overlay";
+import { useExportStore } from "../stores/export-store";
 import { useCharacterStore } from "../stores/character-store";
-import { FACE_PARTS, emptyDna, getRandDna } from "../lib/dna";
-import { dnaExportChfTo, dnaExportGlbTo, dnaImportChf } from "../lib/commands";
+import { emptyDna, getRandDna } from "../lib/dna";
+import {
+  type CharacterExportResult,
+  chfDefaultFolder,
+  dnaExportChfTo,
+  dnaExportGlbTo,
+  onCharacterExportResult,
+  onExportDone,
+  onExportProgress,
+} from "../lib/commands";
 
 export function CharacterBuilder() {
   const dna = useCharacterStore((s) => s.dna);
@@ -24,6 +39,35 @@ export function CharacterBuilder() {
   const setFull = useCharacterStore((s) => s.setFull);
   const regenerate = useCharacterStore((s) => s.regenerate);
   const loadExpressions = useCharacterStore((s) => s.loadExpressions);
+  const loaded = useCharacterStore((s) => s.loaded);
+  const loadChfFile = useCharacterStore((s) => s.loadChf);
+  const unloadChf = useCharacterStore((s) => s.unloadChf);
+  const exporting = useExportStore((s) => s.exporting);
+  const setProgress = useExportStore((s) => s.setProgress);
+  const addExportError = useExportStore((s) => s.addExportError);
+  const setResult = useExportStore((s) => s.setResult);
+  const [showExport, setShowExport] = useState(false);
+  const [exportResult, setExportResult] = useState<CharacterExportResult | null>(null);
+
+  // The export job reports on the export view's events (shared overlay).
+  useEffect(() => {
+    let cancelled = false;
+    const unlisteners: Array<() => void> = [];
+    const keep = (p: Promise<() => void>) =>
+      p.then((u) => (cancelled ? u() : unlisteners.push(u)));
+    keep(
+      onExportProgress((p) => {
+        setProgress(p.fraction, p.current, p.total, p.entity_name, p.stage);
+        if (p.error) addExportError(p.error);
+      }),
+    );
+    keep(onExportDone((r) => setResult(r)));
+    keep(onCharacterExportResult((r) => setExportResult(r)));
+    return () => {
+      cancelled = true;
+      for (const u of unlisteners) u();
+    };
+  }, [setProgress, addExportError, setResult]);
 
   // Build the initial preview once on mount.
   useEffect(() => {
@@ -39,25 +83,23 @@ export function CharacterBuilder() {
 
   const loadChf = async () => {
     const { open } = await import("@tauri-apps/plugin-dialog");
+    // Open in the game's saved-character folder (found beside Data.p4k).
+    const folder = await chfDefaultFolder().catch(() => null);
     const path = await open({
       title: "Load .chf",
       multiple: false,
+      defaultPath: folder ?? undefined,
       filters: [{ name: "Character file", extensions: ["chf"] }],
     });
     if (typeof path !== "string") return;
-    try {
-      const imported = await dnaImportChf(path);
-      setDna(imported);
-    } catch (err) {
-      console.error("Load .chf failed:", err);
-    }
+    await loadChfFile(path);
   };
 
   const saveChf = async () => {
     const { save } = await import("@tauri-apps/plugin-dialog");
     const path = await save({
       title: "Export .chf",
-      defaultPath: "character.chf",
+      defaultPath: loaded ? loaded.path.split(/[\\/]/).pop() : "character.chf",
       filters: [{ name: "Character file", extensions: ["chf"] }],
     });
     if (!path) return;
@@ -88,12 +130,14 @@ export function CharacterBuilder() {
     "hover:bg-surface-hi hover:text-text transition-colors cursor-pointer shrink-0";
 
   return (
-    <div className="flex-1 flex overflow-hidden">
+    <div className="flex-1 flex overflow-hidden relative">
+      {exporting && <ExportProgressOverlay title="Exporting to Blender..." />}
+      {showExport && <BlenderExportDialog onClose={() => setShowExport(false)} />}
       {/* ── Left: editor ── */}
       <div className="flex-1 flex flex-col min-w-0">
         {/* Toolbar */}
         <div
-          className="flex items-center gap-2 px-3 border-b border-border bg-bg-alt shrink-0"
+          className="flex items-center gap-2 px-3 border-b border-border bg-bg-alt shrink-0 overflow-x-auto"
           style={{ height: "var(--toolbar-height)" }}
         >
           <button
@@ -119,11 +163,19 @@ export function CharacterBuilder() {
           <button onClick={loadChf} className={toolbarBtn}>
             Load .chf
           </button>
+          {loaded && (
+            <button onClick={unloadChf} className={toolbarBtn} title="Use the game's default character">
+              Close file
+            </button>
+          )}
           <button onClick={saveChf} className={toolbarBtn}>
             Export .chf
           </button>
           <button onClick={saveGlb} className={toolbarBtn}>
             Export .glb
+          </button>
+          <button onClick={() => setShowExport(true)} className={toolbarBtn}>
+            Export to Blender
           </button>
           <button
             onClick={() => setDna(getRandDna(dna.gender))}
@@ -139,6 +191,21 @@ export function CharacterBuilder() {
           </button>
         </div>
 
+        <FileSummaryPanel
+          path={loaded && loaded.summary.gender === dna.gender ? loaded.path : null}
+          summary={loaded && loaded.summary.gender === dna.gender ? loaded.summary : null}
+        />
+        {exportResult && !exporting && (
+          <div
+            className={`px-3 py-1.5 text-[11px] border-b border-border break-all ${exportResult.ok ? "text-success" : "text-danger"}`}
+          >
+            {exportResult.ok
+              ? `Exported ${exportResult.scene} (${exportResult.created ? "made" : "existed"}, ${exportResult.written} files written, ${exportResult.kept} kept)` +
+                (exportResult.not_worn.length ? `. Not worn: ${exportResult.not_worn.join("; ")}` : "")
+              : `Export to Blender failed: ${exportResult.error}`}
+          </div>
+        )}
+
         <ExpressionPanel />
 
         {/* Face-part grid */}
@@ -147,7 +214,7 @@ export function CharacterBuilder() {
             <p className="mb-3 text-xs text-danger break-all">{error}</p>
           )}
           <div className="grid grid-cols-3 gap-2">
-            {FACE_PARTS.map((_, i) => (
+            {dna.face_parts.map((_, i) => (
               <FacePartPanel key={i} index={i} />
             ))}
           </div>

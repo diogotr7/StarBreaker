@@ -676,9 +676,131 @@ export async function dnaExportGlbTo(
   return invoke<void>("dna_export_glb_to", { dna, full, path });
 }
 
-/** Read a .chf from `path` (chosen via the open dialog) and parse it into DNA. */
-export async function dnaImportChf(path: string): Promise<DnaInput> {
-  return invoke<DnaInput>("dna_import_chf", { path });
+/** One customizer item feature (hair, brows, beard) or another item of the file. */
+export interface ChfItemRow {
+  /** The feature's localized name; empty for an item of no feature. */
+  feature: string;
+  port: string;
+  /** Class name; empty: the port is empty. */
+  class: string;
+  /** Display name (DataCore), else the class name. */
+  name: string;
+}
+
+export interface ChfPatternRow {
+  feature: string;
+  /** Image file stem; empty: no image. */
+  image: string;
+}
+
+export interface ChfColourRow {
+  material: string;
+  name: string;
+  /** sRGB RGBA, 0..1. */
+  rgba: [number, number, number, number];
+}
+
+/** What a character file holds (`starbreaker_3d::character::file_summary`). */
+export interface ChfSummary {
+  gender: Gender;
+  version: number;
+  items: ChfItemRow[];
+  other_items: ChfItemRow[];
+  patterns: ChfPatternRow[];
+  colours: ChfColourRow[];
+}
+
+export interface LoadedChf {
+  path: string;
+  dna: DnaInput;
+  summary: ChfSummary;
+}
+
+/** Read a .chf and keep the whole file as the editor's character. */
+export async function chfLoad(path: string): Promise<LoadedChf> {
+  return invoke<LoadedChf>("chf_load", { path });
+}
+
+/** Forget the loaded character (the editor uses the game's default file). */
+export async function chfUnload(): Promise<void> {
+  return invoke<void>("chf_unload");
+}
+
+/** The game's saved-character folder beside the open Data.p4k, if any. */
+export async function chfDefaultFolder(): Promise<string | null> {
+  return invoke<string | null>("chf_default_folder");
+}
+
+export type ChoiceSetKind = "file" | "selected" | "all";
+
+export interface CharacterExportRequest {
+  output_dir: string;
+  package: string;
+  dna: DnaInput;
+  texture_mip: number;
+  /** Catalogue classes to wear; empty: naked. */
+  wear: string[];
+  choices: ChoiceSetKind;
+  styles: string[];
+}
+
+export interface CharacterExportResult {
+  ok: boolean;
+  scene: string;
+  created: boolean;
+  written: number;
+  kept: number;
+  not_worn: string[];
+  error: string | null;
+}
+
+/** Start "Export to Blender" (progress: `export-progress` / `export-done`). */
+export async function characterExportBlender(request: CharacterExportRequest): Promise<void> {
+  return invoke<void>("character_export_blender", { request });
+}
+
+/** Listen for the result of "Export to Blender". */
+export function onCharacterExportResult(
+  callback: (result: CharacterExportResult) => void,
+): Promise<UnlistenFn> {
+  return listen<CharacterExportResult>("character-export-result", (event) => {
+    callback(event.payload);
+  });
+}
+
+export interface OutfitSet {
+  key: string;
+  pieces: string[];
+  names: string[];
+}
+
+/** The armour sets of the export root's catalogue for a sex. */
+export async function characterCatalogue(outputDir: string, gender: Gender): Promise<OutfitSet[]> {
+  return invoke<OutfitSet[]>("character_catalogue", { outputDir, gender });
+}
+
+export interface ChoiceSlotEstimate {
+  id: string;
+  label: string;
+  kind: string;
+  options: number;
+  written: number;
+  bytes: number;
+}
+
+export interface ChoiceEstimate {
+  written: number;
+  bytes: number;
+  slots: ChoiceSlotEstimate[];
+}
+
+/** Count and estimated size of a face choice set for the editor's character. */
+export async function characterChoicesEstimate(
+  dna: DnaInput,
+  choices: ChoiceSetKind,
+  styles: string[],
+): Promise<ChoiceEstimate> {
+  return invoke<ChoiceEstimate>("character_choices_estimate", { dna, choices, styles });
 }
 
 export interface ExpressionSet {
