@@ -2360,7 +2360,10 @@ is an error: use an add-on and a program of the same release.
 **App link (`app_link.json`, WOR-1674).** Not an export file. When the app
 installs the add-on, it writes `app_link.json` into the add-on folder
 (`app/src-tauri/src/addon_link.rs`): one JSON object with
-`starbreaker_program` (the `starbreaker` program beside the app) and
+`starbreaker_program` (the `starbreaker` CLI that the installer ships
+beside the app as the Tauri sidecar `starbreaker-cli`, WOR-1748; from an
+AppImage, a copy in the app's local data folder, because the AppImage's
+own mount goes away when the app closes) and
 `data_p4k` (the `Data.p4k` the app has open). A path
 the app does not know is left out. The add-on copies each path into its
 preference of the same name when that preference is empty and the path

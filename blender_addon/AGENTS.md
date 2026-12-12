@@ -177,7 +177,8 @@ prefer a one-liner or a compact code block over prose.
   (`gear_scene.place` too). Probe: `tests/character_body_shape_probe.py`; shots `character_body_shape_screens.py`
   (Workbench) and `character_body_shape_panel_screens.py` (Xvfb).
 - App link (WOR-1674, `character/app_link.py` bpy-free): the app's "Install add-on" writes `app_link.json` into the
-  add-on folder (the `starbreaker` program and `Data.p4k` paths). The add-on copies each into its preference only
+  add-on folder (the `starbreaker` program, shipped beside the app as the sidecar `starbreaker-cli` (WOR-1748), and
+  `Data.p4k` paths). The add-on copies each into its preference only
   when that preference is empty and the path is a file; a path the user set is never replaced. Not an export file.
 - A character package's build record (`character.build.source`) is what an outfit swap or a choice count sends back
   to `character build` (`armour_ops.request_outfit`, `choices_export.py`); a swap rebuilds that same file. For a face

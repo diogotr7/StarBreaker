@@ -757,7 +757,7 @@ pub fn uninstall_blender_addon(target_path: String) -> Result<BlenderAddonTarget
 /// gives its character builder the app's `starbreaker` program and open
 /// `Data.p4k` (`crate::addon_link`).
 #[tauri::command]
-pub fn install_blender_addon(state: State<'_, AppState>, target_path: String) -> Result<BlenderAddonTargetsDto, AppError> {
+pub fn install_blender_addon(app: AppHandle, state: State<'_, AppState>, target_path: String) -> Result<BlenderAddonTargetsDto, AppError> {
     let addons_path = PathBuf::from(target_path);
     fs::create_dir_all(&addons_path)?;
     let destination = addons_path.join("starbreaker_addon");
@@ -795,7 +795,16 @@ pub fn install_blender_addon(state: State<'_, AppState>, target_path: String) ->
         };
         let _ = fs::write(&init_path, patched);
     }
-    let program = std::env::current_exe().ok().and_then(|exe| crate::addon_link::bundled_program(&exe));
+    let program = match std::env::current_exe().ok().and_then(|exe| crate::addon_link::bundled_program(&exe)) {
+        Some(program) => {
+            use tauri::Manager;
+            let stable_dir = app.path().app_local_data_dir().map_err(|e| AppError::Internal(format!("no app data folder: {e}")))?;
+            // Tauri's own AppImage test: the `APPIMAGE` variable its runtime sets.
+            let appimage = std::env::var_os("APPIMAGE").is_some();
+            Some(crate::addon_link::stable_program(&program, appimage, &stable_dir.join("bin"))?)
+        }
+        None => None,
+    };
     let p4k = state.p4k.lock().as_ref().map(|p| p.path().to_path_buf());
     let linked = crate::addon_link::write_link(&destination, program.as_deref(), p4k.as_deref())?;
     log::info!("[addon] link file: {linked:?}");

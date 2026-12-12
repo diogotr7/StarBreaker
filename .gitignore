@@ -26,3 +26,6 @@ docs/audit_tmp/
 
 # scripts/shader_census.py base worktree (removed after each run)
 /.census-base-*/
+
+# Staged CLI sidecar for the app bundle (scripts/stage-cli-sidecar.sh, WOR-1748)
+app/src-tauri/binaries/
