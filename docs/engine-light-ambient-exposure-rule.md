@@ -440,9 +440,19 @@ frames (scripts in `ships/wor1731/`):
 So: the factor sits on the scene side (lamps, emitters or both) or on the meter, not on
 the display, and the exe gives neither its cause nor its value. Deciding it needs the game
 captures of the WOR-1729 list. They are raised to the owner (WOR-1731), with the Gamma /
-Brightness / Contrast slider values of the capture machine as a free check. The machine
-the export runs on has the default profile (FOV 55, not the owner's 86), so it is not the
-capture machine. Still no scale in the exporter or the add-on.
+Brightness / Contrast slider values of the capture machine as a free check. Still no scale
+in the exporter or the add-on.
+
+**The capture profile (WOR-1733).** The LIVE folder on the export machine is the owner's
+game folder, and its `user/client/0/Profiles/default/attributes.xml` is the capture
+profile. It has no `Gamma`, `Brightness` or `Contrast` attribute, so all three are at their
+defaults, and `Game.log` reports "Found no active HDR display" (SDR output). This confirms
+the display pass is out. Its `FOV` 55 is the vertical angle: at 16:9 it is
+2·atan(tan 27.5° · 16/9) = 85.6° horizontal, the ~86° the camera solves found. So an
+earlier note here that called this a different machine (55 against 86) was wrong. Other
+post settings in the profile: `ChromaticAberration`, `FilmGrain` and `MotionBlur` 0,
+`SysSpec_PostProcessing` 4. The profile renders at 2560×1440, while the Clipper shots
+are 3840×2160 (same aspect). The profile does not show how the shots got to 4K.
 
 **The yellow paint against the palette (WOR-1729).** The hull patch chroma in display
 linear is r/g 1.56, b/g 0.30 in the render (`t = 1`) and 1.55 / 0.32 in the game, so the
@@ -809,4 +819,4 @@ the constants are registered in `docs/game-tone-map-and-exposure.md`).
 | Planar lights: distance window `fade(d)` in Cycles | exporter lamp node tree (`light_tree.rs` `PlanarWindow`) + add-on `create_light` | exporter built (WOR-1517); add-on open |
 | light clip box (`RelativeClipBounds`, `ClipFadeAABB`) in the export and the Cycles lamp tree | exporter: `clip_box` light field (`socpak/light_clip_box.rs`), lamp node tree (`starbreaker-blend` `light_tree_clip.rs`); add-on `create_light` | exporter built (WOR-1517); add-on open |
 | render comparison against shot 1 | add-on | window only: bg/hull 2.31 -> 0.83 with `f = 0.2` (WOR-1361); albedo still open (WOR-1359) |
-| shot 1 wall fills ~3x over the game against the keys | fit found, unproven | WOR-1683: the wall/hull gap fits the engine lighting with `attenuationTweak` = 1 (3.68 to 1.29, and the wall error no longer grows with distance); not proven from CPU code, exporter unchanged. WOR-1729: the uniform ~0.55x fits one global light scale `k` of 2 to 2.5 (render luminance about 1.2 EV under the engine's against the exe curve), which puts the Clipper 1, 4, 5 and 7 matched cameras in 0.67-1.5x. Cause not found (meter mode 3 has the wrong sign; lamps-only vs all light untested). The small-`t` lamps light under 1.3% of any matched frame, so `t = 1` cannot be tested there. Paint hue matches. WOR-1731: not the display pass (no gamma bend, no clipping at 255); no light-scale CVar; the exe without symbols does not reach the lamp upload. Captures raised to the owner. No hand scale |
+| shot 1 wall fills ~3x over the game against the keys | fit found, unproven | WOR-1683: the wall/hull gap fits the engine lighting with `attenuationTweak` = 1 (3.68 to 1.29, and the wall error no longer grows with distance); not proven from CPU code, exporter unchanged. WOR-1729: the uniform ~0.55x fits one global light scale `k` of 2 to 2.5 (render luminance about 1.2 EV under the engine's against the exe curve), which puts the Clipper 1, 4, 5 and 7 matched cameras in 0.67-1.5x. Cause not found (meter mode 3 has the wrong sign; lamps-only vs all light untested). The small-`t` lamps light under 1.3% of any matched frame, so `t = 1` cannot be tested there. Paint hue matches. WOR-1731: not the display pass (no gamma bend, no clipping at 255); no light-scale CVar; the exe without symbols does not reach the lamp upload. Captures raised to the owner. WOR-1733: the capture profile has Gamma, Brightness and Contrast at default, SDR output. No hand scale |
