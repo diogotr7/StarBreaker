@@ -271,8 +271,7 @@ fn walk_attribute<W: Write>(
             if !ptr.is_null() {
                 let struct_def = ctx.db.struct_def(ptr.struct_index);
                 let struct_name = ctx.db.resolve_string2(struct_def.name_offset);
-                // unp4k reads VariantIndex as UInt16
-                let variant = ptr.instance_index as u16 as u32;
+                let variant = ptr.instance_index as u32;
                 let sub = walk_struct_at_index(ctx, ptr.struct_index, variant)?;
                 let mut attrs = sub.attrs;
                 if prop_struct_index >= 0 && ptr.struct_index != prop_struct_index {
@@ -300,8 +299,7 @@ fn walk_attribute<W: Write>(
             if !ptr.is_null() {
                 let struct_def = ctx.db.struct_def(ptr.struct_index);
                 let struct_name = ctx.db.resolve_string2(struct_def.name_offset);
-                // unp4k reads VariantIndex as UInt16 — use low 16 bits only
-                let variant = ptr.instance_index as u16;
+                let variant = ptr.instance_index as u32;
                 let label = format!("{struct_name}[{variant:04X}]");
                 // unp4k uses CreateElementWithValue → <name value="StructName[XXXX]"/>
                 output.children.push(XmlNode {
@@ -380,7 +378,7 @@ fn walk_array<W: Write>(
                     let sub = walk_struct_at_index(
                         ctx,
                         ptr.struct_index,
-                        ptr.instance_index as u16 as u32,
+                        ptr.instance_index as u32,
                     )?;
                     let mut attrs = sub.attrs;
                     if prop_struct_index >= 0 && ptr.struct_index != prop_struct_index {
@@ -407,7 +405,7 @@ fn walk_array<W: Write>(
                     let sub = walk_struct_at_index(
                         ctx,
                         ptr.struct_index,
-                        ptr.instance_index as u16 as u32,
+                        ptr.instance_index as u32,
                     )?;
                     let mut attrs = sub.attrs;
                     if prop_struct_index >= 0 && ptr.struct_index != prop_struct_index {
