@@ -35,8 +35,9 @@ Consequences:
 
 > **Superseded by the capture (WOR-1733, "The lamp upload, read from the capture" below).**
 > The CPU uploads `C = I * colour / rb_gpu^2`, so brightness at distance scales with the
-> intensity alone, not with `intensity * bulbRadius^2`. The first bullet and the unit
-> reading below are kept as the record of what the shader alone suggested.
+> intensity alone, not with `intensity * bulbRadius^2`. The exporter and the add-on follow
+> that since WOR-1733 (section 2). The first bullet and the unit reading below are kept as
+> the record of what the shader alone suggested.
 
 - **Brightness at distance scales with `intensity * bulbRadius^2`**, not with
   intensity alone. `sizeParams.bulbRadius` is part of the light's strength.
@@ -566,6 +567,39 @@ output in `rdc_A_final/`, `rdc_B_final/`, README section "Final extraction"). Wh
 Not in these captures, so a new capture is needed for them: a lamp with `attenuationTweak` < 1,
 and the star on the hull (C1/C2 had no capture).
 
+**The fix, re-rendered (WOR-1733, 13 Dec).** The exporter (`light_power.rs`) and the add-on
+(`importer/light_power.py`) now set punctual power `4π² I / t²` and Planar
+`π² I w h / rb_gpu²`, with the Cycles window on `rb_gpu` (section 2). Fresh export of the
+Clipper and the New Babbage hangar (`ships/wor1733/export`, LIVE 4.10.201), new rig and
+scenes (`ships/wor1733/clipper.blend`, `clipper_s1.blend`, `clipper_int.blend`), Cycles
+128 samples. Numbers: `ships/wor1733/` (`cmp2.py`, `kscan_h2.py`, `kcam_render.py`).
+
+- **Poses A/B, game HDR target units (frame median render/game):** 0.030 → **0.38** (A),
+  0.023 → **0.31** (B). The rb² error is gone (12-13x). Lit surfaces sit at 0.55 (A) and
+  0.80 (B); the dim, mostly indirect surfaces at 0.37-0.38. So what is left is about
+  2.6-3.3x, and most of it is on the indirect light, not on the lamps.
+- **Hangar frames, WOR-1729 k-scan at `k` = 1 (display, auto exposure):** Clipper 1
+  all 0.76 (hull 0.44, floor 0.70, wall 1.74), Clipper 4 **0.54**, Clipper 5 **0.58**:
+  unchanged. The rig's light is 77% from 24 projectors with `rb` = 1 m (1.18 MW of
+  1.53 MW), which the fix leaves alone. Small-bulb lamps went up (the 239 `rb` 0.05 m
+  spots 0.44 kW → 175 kW), and the 20 big wall fills (`rb` 8-10 m) went down 100x
+  (141 kW → 1.7 kW).
+- **Interior hand shots Clipper 6/7 (same k-scan):** 1.44 → **3.27** and 0.75 → **1.90**.
+  They are lit by the ship's small-bulb lamps, which went up 25x.
+- **The near-camera `K` does not explain it.** Lamps scaled by `min(1, 0.12 d_cam^1.55)`
+  per camera (diagnostic only) make poses A/B darker (0.20 / 0.11) and bring 6/7 only to
+  2.11 / 1.66. So 6/7 (hangar session, hand shots) need less light than the scene has, and
+  poses A/B (deep space, scripted) need more. With the same lamps that cannot both hold.
+  Something differs between the two sessions: the ship's light state when landed in a
+  hangar, the indirect light (probes / GI, section 5), or how the meter treats an
+  interior shot. Not decided.
+
+Done line (Clipper 4/5 and the Clipper 1 hull within 0.67-1.5x): **not reached.** The rule
+change is right by the GPU constants. It does not close the done line, because the
+remaining gap is not in the lamp power. Next: the indirect light of poses A/B against the
+captured `ShadingParams` / probe constants (`rdc_A_final/`), and the light state of the
+ship in the hangar session.
+
 **The yellow paint against the palette (WOR-1729).** The hull patch chroma in display
 linear is r/g 1.56, b/g 0.30 in the render (`t = 1`) and 1.55 / 0.32 in the game, so the
 palette hue (`clipper_yellow_black_white` primary, linear 0.672 / 0.309 / 0.060) and the
@@ -613,13 +647,17 @@ scene units (1.0 = 1000 cd/m² before exposure):
 
 | Engine light | Blender light | Power |
 |---|---|---|
-| Omni / SoftOmni | POINT, `shadow_soft_size = rb` | `P = 4π² · K · I · rb² / t²` per channel colour |
+| Omni / SoftOmni | POINT, `shadow_soft_size = rb` | `P = 4π² · I / t²` per channel colour |
 | Projector | SPOT, same radius, cone from FOV, projector texture as gobo | same `P` |
-| Planar | AREA RECTANGLE `planeWidth x planeHeight` | `P = π² · K · I · w · h` |
+| Planar | AREA RECTANGLE `planeWidth x planeHeight` | `P = π² · I · w · h / rb_gpu²`, `rb_gpu = (w + h) / 4` |
 | any | cut-off at `lightRadius` | EEVEE `cutoff_distance = R`; Cycles: light node window below |
 
 (`t² ` is the far-field form of `attenuationTweak`; it is exact for `t = 1`,
-which is 92% of exported hangar lights and 96% of Clipper lights.)
+which is 92% of exported hangar lights and 96% of Clipper lights.) Until WOR-1733 the
+punctual power was `4π² · I · rb² / t²` and the Planar `π² · I · w · h` (the shader-only
+reading of section 1); the GPU capture showed the engine divides by `rb_gpu²` first. The
+camera-distance `K` of the capture is left out (`K` = 1): a static scene cannot follow the
+camera, and the WOR-1733 re-render does not support it (see "The fix, re-rendered").
 
 ### Cycles window (WOR-1360)
 
@@ -629,12 +667,14 @@ to work in Cycles on WOR-1355:
 
 ```
 d        = length(shaded point in the lamp frame)   # the lamp centre, not Ray Length
-strength = phys(d) * fade(d) * (t * d / rb)^2      # f = 0.2, section 1
+strength = phys(d) * fade(d) * (t * d / rb)^2      # f = 0.2, section 1; rb = rb_gpu
 use_soft_falloff = off
 ```
 
-The last factor cancels the `rb² / t²` in the power, so the product is the
-engine's `phys(d) * fade(d)` for `d > rb`, including `t != 1`. (Inside the
+With the power `4π² I / t²`, the last factor turns the far field into the engine's
+`I / rb_gpu² * phys(d) * fade(d)` for `d > rb_gpu`, including `t != 1`. `rb` here is the
+engine's `rb_gpu` (WOR-1733): `max(rb, 0.002)` for Omni / SoftOmni, that over
+`tan(outer half-angle)` for a Projector (a projector with no angle gets no window). (Inside the
 bulb Cycles' sphere light does not follow `1/d²`, so it is not exact there;
 see "Large bulbs".)
 The power stays as in the table, so EEVEE (which ignores light node trees and
@@ -923,7 +963,7 @@ the constants are registered in `docs/game-tone-map-and-exposure.md`).
 |---|---|---|
 | `affects_objects` / `affects_fog` in the export | exporter | done (WOR-1327) |
 | Ambient lights get no lamp (they scale the ambient term, add no light) | exporter `scene.blend` + add-on `light_power.makes_lamp` | done (WOR-1448) |
-| power from `I · rb²` / `I · area`, soft size = `rb`, skip `affects_objects = false`, EEVEE cut-off = `lightRadius` | exporter `scene.blend` lamps (`blend_assembly/light_power.rs`) + add-on (`importer/light_power.py`, state switch) | done (WOR-1331) |
+| power from `I / t²` / `I · w h / rb_gpu²` (WOR-1733; was `I · rb²` / `I · area`), window on `rb_gpu`, soft size = `rb`, skip `affects_objects = false`, EEVEE cut-off = `lightRadius` | exporter `scene.blend` lamps (`blend_assembly/light_power.rs`) + add-on (`importer/light_power.py`, state switch) | done (WOR-1331) |
 | retire `LIGHT_AUTHORED_INTENSITY_SCALE`, `AMBIENT_PROXY_DIRECT_FACTOR`, `LIGHT_VISUAL_GAIN` | exporter + add-on | after the add-on uses the rule (WOR-1049) |
 | Cycles window `phys * fade * (t d / rb)^2`, `f = 0.2` stand-in | exporter lamp node tree + add-on `create_light` | done (WOR-1360 rule, WOR-1361 build) |
 | `K`, planar size, shot-8 exposure | Tom | WOR-1318 |

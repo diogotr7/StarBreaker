@@ -501,9 +501,11 @@ printing.
   `create_light` (that runs only for the `import_package` API). Change both.
 - Energy: the engine rule (WOR-1331, `../docs/engine-light-ambient-exposure-rule.md`),
   exporter `blend_assembly/light_power.rs`, add-on `importer/light_power.py`:
-  - Point / Spot: `P = 4π² · intensity_raw · bulb_radius² / attenuation_tweak²`,
-    `shadow_soft_size = bulb_radius_m`.
-  - Area: RECTANGLE `plane_width × plane_height`, `P = π² · intensity_raw · w · h`.
+  - Point / Spot: `P = 4π² · intensity_raw / attenuation_tweak²` (the engine uploads
+    `I / rb_gpu²`, so the bulb size does not change far light; WOR-1733),
+    `shadow_soft_size = bulb_radius_m`. The window uses `light_power.engine_bulb_radius`.
+  - Area: RECTANGLE `plane_width × plane_height`, `P = π² · intensity_raw · w · h / rb_gpu²`,
+    `rb_gpu = (w + h) / 4`.
   - The factor is stored on the light as `starbreaker_light_power_per_intensity`;
     the state switcher multiplies each state's `intensity_raw` by it.
   - `affects_objects = false` lights are not created (flare / fog only), nor are Ambient
