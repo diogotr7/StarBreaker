@@ -1530,6 +1530,143 @@ class DecalOffsetTests(unittest.TestCase):
         self.assertEqual(materials[mesh.polygons[0].material_index], "ship_mat:poms__host_primary")
         self.assertEqual(materials[mesh.polygons[2].material_index], "ship_mat:poms__host_rgb")
 
+    def test_ship_mesh_decal_pom_island_takes_the_host_surface_under_it_not_the_densest_nearby(self) -> None:
+        # WOR-1377: the engine blends a MeshDecal over the G-buffer of the surface
+        # under it. A small island near the edge of a big panel (two large faces)
+        # must take that panel, not the finely cut bevel of the next panel whose
+        # face centres happen to lie closer than the big panel's centres.
+        payload = {
+            "shader_family": "MeshDecal",
+            "decoded_feature_flags": {
+                "tokens": ["DIFFUSE_MAP", "PARALLAX_OCCLUSION_MAPPING"],
+                "has_decal": False,
+                "has_stencil_map": False,
+                "has_parallax_occlusion_mapping": True,
+            },
+        }
+        poms = FakeMaterial(
+            "ship_mat:poms",
+            starbreaker_shader_family="MeshDecal",
+            **{PROP_HAS_POM: True, PROP_TEMPLATE_KEY: "decal_stencil", PROP_SUBMATERIAL_JSON: json.dumps(payload)},
+        )
+
+        def host(name: str, channel: str) -> FakeMaterial:
+            routing = {"palette_routing": {"material_channel": {"name": channel}}}
+            return FakeMaterial(
+                name,
+                starbreaker_shader_family="HardSurface",
+                **{PROP_SUBMATERIAL_JSON: json.dumps(routing)},
+            )
+
+        primary_host = host("ship_mat:paint_primary", "Primary")
+        secondary_host = host("ship_mat:paint_secondary", "Secondary")
+        polygons: list[FakePolygon] = []
+        vertices: list[tuple[float, float, float]] = []
+
+        def quad(slot: int, x0: float, x1: float, y0: float, y1: float, z: float = 0.0) -> None:
+            base = len(vertices)
+            vertices.extend([(x0, y0, z), (x1, y0, z), (x1, y1, z), (x0, y1, z)])
+            polygons.append(FakePolygon(slot, [base, base + 1, base + 2]))
+            polygons.append(FakePolygon(slot, [base, base + 2, base + 3]))
+
+        def bevel(slot: int, x0: float, x1: float, y0: float, y1: float) -> None:
+            for step in range(10):
+                quad(slot, x0, x1, y0 + (y1 - y0) * step / 10, y0 + (y1 - y0) * (step + 1) / 10)
+
+        # Pair 1: a big secondary panel, then a finely cut primary bevel.
+        quad(2, 0.0, 1.0, 0.0, 1.0)
+        bevel(1, 1.0, 1.1, 0.0, 1.0)
+        # Pair 2: a finely cut secondary bevel, then a big primary panel.
+        bevel(2, 1.0, 1.1, 5.0, 6.0)
+        quad(1, 1.1, 2.1, 5.0, 6.0)
+        stud_start = len(polygons)
+        quad(0, 0.88, 0.92, 0.48, 0.52, z=0.001)  # stud on the secondary panel
+        decal_start = len(polygons)
+        quad(0, 1.18, 1.22, 5.48, 5.52, z=0.001)  # decal on the primary panel
+        mesh = FakeMesh(polygons=polygons, vertex_count=len(vertices), vertices=vertices)
+        obj = FakeObject(
+            material_slots=[FakeSlot(poms), FakeSlot(primary_host), FakeSlot(secondary_host)],
+            mesh=mesh,
+        )
+        palette = types.SimpleNamespace(
+            primary=(0.9, 0.7, 0.1),
+            secondary=(0.5, 0.5, 0.5),
+            tertiary=(0.8, 0.1, 0.2),
+            glass=(0.9, 0.9, 0.95),
+        )
+        importer = MeshDecalRebindImporterUnderTest(channel="primary", assembly_kind="ship")
+
+        importer._rebind_mesh_decal_for_host(obj, palette, host_channel="primary")
+
+        materials = [material.name for material in mesh.materials]
+        self.assertEqual(materials[mesh.polygons[stud_start].material_index], "ship_mat:poms__host_secondary")
+        self.assertEqual(materials[mesh.polygons[decal_start].material_index], "ship_mat:poms__host_primary")
+
+    def test_ship_mesh_decal_pom_strip_across_a_seam_takes_the_host_under_each_face(self) -> None:
+        # WOR-1377: one connected strip of studs runs over a secondary panel and
+        # ends on the primary panel next to it. The engine blends each pixel over
+        # the surface under it, so the long face over the secondary panel stays
+        # secondary even though more of the strip's faces lie on the primary one.
+        payload = {
+            "shader_family": "MeshDecal",
+            "decoded_feature_flags": {
+                "tokens": ["DIFFUSE_MAP", "PARALLAX_OCCLUSION_MAPPING"],
+                "has_decal": False,
+                "has_stencil_map": False,
+                "has_parallax_occlusion_mapping": True,
+            },
+        }
+        poms = FakeMaterial(
+            "ship_mat:poms",
+            starbreaker_shader_family="MeshDecal",
+            **{PROP_HAS_POM: True, PROP_TEMPLATE_KEY: "decal_stencil", PROP_SUBMATERIAL_JSON: json.dumps(payload)},
+        )
+
+        def host(name: str, channel: str) -> FakeMaterial:
+            routing = {"palette_routing": {"material_channel": {"name": channel}}}
+            return FakeMaterial(
+                name,
+                starbreaker_shader_family="HardSurface",
+                **{PROP_SUBMATERIAL_JSON: json.dumps(routing)},
+            )
+
+        vertices = [
+            # secondary panel x 0..1, primary panel x 1..2
+            (0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (1.0, 1.0, 0.0), (0.0, 1.0, 0.0),
+            (1.0, 0.0, 0.0), (2.0, 0.0, 0.0), (2.0, 1.0, 0.0), (1.0, 1.0, 0.0),
+            # the strip: a long face over secondary, two small faces over primary
+            (0.1, 0.48, 0.001), (1.05, 0.48, 0.001), (1.05, 0.52, 0.001),
+            (1.15, 0.48, 0.001), (1.15, 0.52, 0.001),
+        ]
+        polygons = [
+            FakePolygon(2, [0, 1, 2]), FakePolygon(2, [0, 2, 3]),
+            FakePolygon(1, [4, 5, 6]), FakePolygon(1, [4, 6, 7]),
+            FakePolygon(0, [8, 9, 10]),
+            FakePolygon(0, [9, 11, 12]), FakePolygon(0, [9, 12, 10]),
+        ]
+        mesh = FakeMesh(polygons=polygons, vertex_count=len(vertices), vertices=vertices)
+        obj = FakeObject(
+            material_slots=[
+                FakeSlot(poms),
+                FakeSlot(host("ship_mat:paint_primary", "Primary")),
+                FakeSlot(host("ship_mat:paint_secondary", "Secondary")),
+            ],
+            mesh=mesh,
+        )
+        palette = types.SimpleNamespace(
+            primary=(0.9, 0.7, 0.1), secondary=(0.5, 0.5, 0.5), tertiary=(0.8, 0.1, 0.2), glass=(0.9, 0.9, 0.95)
+        )
+        importer = MeshDecalRebindImporterUnderTest(channel="primary", assembly_kind="ship")
+
+        importer._rebind_mesh_decal_for_host(obj, palette, host_channel="primary")
+
+        materials = [material.name for material in mesh.materials]
+        hosts = [materials[mesh.polygons[index].material_index] for index in (4, 5, 6)]
+        self.assertEqual(
+            hosts,
+            ["ship_mat:poms__host_secondary", "ship_mat:poms__host_primary", "ship_mat:poms__host_primary"],
+        )
+
     def test_ship_mesh_decal_pom_island_split_on_a_linked_mesh_goes_to_a_local_copy(self) -> None:
         # WOR-1367: a package scene.blend links its meshes from a library. A split
         # written into the linked mesh lives only in memory, so the saved scene (the
@@ -1899,7 +2036,8 @@ class DecalOffsetTests(unittest.TestCase):
         )
         self.assertEqual(mesh.polygons[2].material_index, 3)
 
-    def test_mesh_pom_spatial_rebind_uses_local_host_neighborhood(self) -> None:
+    def test_mesh_pom_spatial_rebind_takes_the_nearest_surface_not_the_densest_cluster(self) -> None:
+        # WOR-1377: one host face nearer the decal beats a denser cluster further off.
         payload = {
             "shader_family": "MeshDecal",
             "decoded_feature_flags": {
@@ -1914,8 +2052,8 @@ class DecalOffsetTests(unittest.TestCase):
             starbreaker_shader_family="MeshDecal",
             **{PROP_HAS_POM: True, PROP_TEMPLATE_KEY: "decal_stencil", PROP_SUBMATERIAL_JSON: json.dumps(payload)},
         )
-        stray_host = FakeMaterial("test:H_Paint_01_A", starbreaker_shader_family="LayerBlend")
-        receiver_host = FakeMaterial("test:H_Paint_01_B", starbreaker_shader_family="LayerBlend")
+        receiver_host = FakeMaterial("test:H_Paint_01_A", starbreaker_shader_family="LayerBlend")
+        cluster_host = FakeMaterial("test:H_Paint_01_B", starbreaker_shader_family="LayerBlend")
         polygons = [FakePolygon(1, [0, 1, 2])]
         vertices = [(0.1, 0.0, 0.0)] * 3
         for index in range(7):
@@ -1928,7 +2066,7 @@ class DecalOffsetTests(unittest.TestCase):
         vertices.extend([(0.0, 0.0, 0.0)] * 3)
         mesh = FakeMesh(polygons=polygons, vertex_count=len(vertices), vertices=vertices)
         obj = FakeObject(
-            material_slots=[FakeSlot(poms), FakeSlot(stray_host), FakeSlot(receiver_host)],
+            material_slots=[FakeSlot(poms), FakeSlot(receiver_host), FakeSlot(cluster_host)],
             mesh=mesh,
         )
         importer = MeshDecalRebindImporterUnderTest()
@@ -1938,7 +2076,7 @@ class DecalOffsetTests(unittest.TestCase):
         self.assertEqual(rebound, 1)
         self.assertEqual(
             importer.mesh_host_material_variant_calls,
-            [("bsnp_fps_behr_p6lr_mat:poms", "test:H_Paint_01_B")],
+            [("bsnp_fps_behr_p6lr_mat:poms", "test:H_Paint_01_A")],
         )
         self.assertEqual(mesh.polygons[-1].material_index, 3)
 
@@ -3130,7 +3268,9 @@ class DecalOffsetTests(unittest.TestCase):
             else:
                 bpy.data.materials = original_materials
 
-    def test_connected_mesh_pom_decal_island_uses_one_majority_host_material(self) -> None:
+    def test_connected_mesh_pom_decal_faces_take_the_host_under_each_face(self) -> None:
+        # WOR-1377: a connected island no longer takes one majority host; the face
+        # whose centre lies by the other host takes that host.
         import bpy
 
         original_materials = getattr(bpy.data, "materials", None)
@@ -3197,11 +3337,14 @@ class DecalOffsetTests(unittest.TestCase):
             self.assertEqual(rebound, 3)
             self.assertEqual(
                 importer.mesh_host_material_variant_calls,
-                [("bsnp_fps_behr_p6lr_mat:poms", "test:H_Parkerized_01_A")],
+                [
+                    ("bsnp_fps_behr_p6lr_mat:poms", "test:H_Parkerized_01_A"),
+                    ("bsnp_fps_behr_p6lr_mat:poms", "test:H_Paint_01_B"),
+                ],
             )
             self.assertEqual(mesh.polygons[2].material_index, 3)
             self.assertEqual(mesh.polygons[3].material_index, 3)
-            self.assertEqual(mesh.polygons[4].material_index, 3)
+            self.assertEqual(mesh.polygons[4].material_index, 4)
         finally:
             if original_materials is None:
                 delattr(bpy.data, "materials")

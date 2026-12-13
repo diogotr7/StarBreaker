@@ -568,6 +568,9 @@ Records); engine research is in `../docs/star-citizen-lighting-research.md`.
   (generated 1×1, all channels 0; `translated.render_target_no_image`, WOR-1416/WOR-1519), not `SB_MissingData`.
 - `SB_MissingData` emits only for camera rays (Light Path `Is Camera Ray`); other rays get no
   closure, so the marker lights nothing (WOR-1415). Probe: `tests/test_missing_data_blender.py`.
+- Each POM face takes the host whose *surface* is nearest its centre
+  (`runtime/decal_host_utils.py`): not host face *centres* (a big panel's lie far off)
+  and not one host per island (a stud strip crosses panel seams) (WOR-1377).
 - **Shimmerscale paint** green channel is documented as engine-authored
   teal. Primary channel handling uses palette tint as the dominant colour.
 - **Interior palette** routes through the exterior palette for

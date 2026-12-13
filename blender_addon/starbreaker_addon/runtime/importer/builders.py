@@ -23,11 +23,7 @@ from .strict_materials import legacy_builder
 from .material_build import MaterialBuildMixin
 from .game_normal import game_normal_color
 
-try:
-    from mathutils import kdtree as _mathutils_kdtree
-except ImportError:  # pragma: no cover - Blender provides this at runtime.
-    _mathutils_kdtree = None
-
+from ..decal_host_utils import HostSurfaceIndex
 from ..image_encoding import color_space_for_color_image
 from ..constants import (
     MATERIAL_BUILT_HAND_PORT,
@@ -769,14 +765,6 @@ class BuildersMixin(MaterialBuildMixin):
             sum(co[2] for co in coords) * inv,
         )
 
-    @staticmethod
-    def _squared_distance(a: tuple[float, float, float], b: tuple[float, float, float]) -> float:
-        return (
-            (a[0] - b[0]) * (a[0] - b[0])
-            + (a[1] - b[1]) * (a[1] - b[1])
-            + (a[2] - b[2]) * (a[2] - b[2])
-        )
-
     def _object_material_index_for_variant(
         self,
         obj: bpy.types.Object,
@@ -1369,7 +1357,7 @@ class BuildersMixin(MaterialBuildMixin):
         *,
         host_material_overlay: bool = True,
     ) -> int:
-        """Bind each connected POM decal island to the host material nearest it.
+        """Bind each POM decal face to the host material under it.
 
         ``host_material_overlay`` (FPS weapons) clones the host material under a
         relief-only POM; otherwise the island takes the host's palette channel, or
@@ -1389,115 +1377,51 @@ class BuildersMixin(MaterialBuildMixin):
         if not host_materials_by_slot:
             return 0
 
-        polygon_centers: dict[int, tuple[float, float, float]] = {}
-        host_polygons: list[tuple[tuple[float, float, float], bpy.types.Material]] = []
-        for polygon_index, polygon in enumerate(polygons):
+        vertex_coords = [
+            (float(vertex.co.x), float(vertex.co.y), float(vertex.co.z))
+            for vertex in (getattr(data, "vertices", []) or [])
+        ]
+        host_faces: list[list[int]] = []
+        host_face_materials: list[bpy.types.Material] = []
+        for polygon in polygons:
             host_material = host_materials_by_slot.get(int(getattr(polygon, "material_index", 0)))
-            if host_material is None:
+            vertices = [int(index) for index in (getattr(polygon, "vertices", []) or [])]
+            if host_material is None or not vertices:
                 continue
-            center = self._polygon_center(obj, polygon)
-            if center is not None:
-                polygon_centers[polygon_index] = center
-                host_polygons.append((center, host_material))
-        if not host_polygons:
+            host_faces.append(vertices)
+            host_face_materials.append(host_material)
+        if not host_faces:
             return 0
-        host_kdtree = None
-        if _mathutils_kdtree is not None:
-            try:
-                host_kdtree = _mathutils_kdtree.KDTree(len(host_polygons))
-                for host_index, (center, _material) in enumerate(host_polygons):
-                    host_kdtree.insert(center, host_index)
-                host_kdtree.balance()
-            except Exception:
-                host_kdtree = None
-
+        # The surface under a decal face is the host face nearest its surface (WOR-1377).
+        host_index = HostSurfaceIndex(vertex_coords, host_faces)
         decal_materials_by_slot = {slot_index: material for slot_index, material in decal_slots}
-        decal_slot_indices = set(decal_materials_by_slot)
-        decal_polygon_indices: list[int] = []
-        decal_vertices_by_index: dict[int, set[int]] = {}
-        vertex_to_decal_indices: dict[int, list[int]] = {}
+        # Faces of one decal slot over one host form one group: the engine blends
+        # each pixel over the surface under it, so a strip that crosses a panel
+        # seam takes a host on each side (WOR-1377).
+        groups: dict[tuple[int, int], list[int]] = {}
+        group_hosts: dict[tuple[int, int], bpy.types.Material] = {}
         for polygon_index, polygon in enumerate(polygons):
             source_slot = int(getattr(polygon, "material_index", 0))
-            if source_slot not in decal_slot_indices:
+            if source_slot not in decal_materials_by_slot:
                 continue
-            center = polygon_centers.get(polygon_index)
-            if center is None:
-                center = self._polygon_center(obj, polygon)
-            if center is None:
+            center = self._polygon_center(obj, polygon)
+            face = host_index.nearest_face(center) if center is not None else None
+            if face is None:
                 continue
-            polygon_centers[polygon_index] = center
-            decal_polygon_indices.append(polygon_index)
-            vertices = {
-                int(vertex_index)
-                for vertex_index in (getattr(polygon, "vertices", []) or [])
-            }
-            decal_vertices_by_index[polygon_index] = vertices
-            for vertex_index in vertices:
-                vertex_to_decal_indices.setdefault(vertex_index, []).append(polygon_index)
+            host_material = host_face_materials[face]
+            key = (source_slot, self._id_pointer(host_material))
+            groups.setdefault(key, []).append(polygon_index)
+            group_hosts[key] = host_material
 
-        components: list[list[int]] = []
-        visited: set[int] = set()
-        for start_index in decal_polygon_indices:
-            if start_index in visited:
-                continue
-            source_slot = int(getattr(polygons[start_index], "material_index", 0))
-            stack = [start_index]
-            visited.add(start_index)
-            component: list[int] = []
-            while stack:
-                polygon_index = stack.pop()
-                component.append(polygon_index)
-                for vertex_index in decal_vertices_by_index.get(polygon_index, set()):
-                    for neighbor_index in vertex_to_decal_indices.get(vertex_index, []):
-                        if neighbor_index in visited:
-                            continue
-                        if int(getattr(polygons[neighbor_index], "material_index", 0)) != source_slot:
-                            continue
-                        visited.add(neighbor_index)
-                        stack.append(neighbor_index)
-            components.append(component)
-
-        if components:
+        if groups:
             # Same face order in the copy: the indices above still hold.
             polygons = list(getattr(self._local_mesh_for_edit(obj), "polygons", []) or [])
 
         variants_by_key: dict[tuple[str, str, int], int] = {}
         changed = 0
-        for component in components:
-            if not component:
-                continue
-            source_slot = int(getattr(polygons[component[0]], "material_index", 0))
-            source_material = decal_materials_by_slot.get(source_slot)
-            if source_material is None:
-                continue
-            host_scores: dict[int, tuple[bpy.types.Material, float, float]] = {}
-            for polygon_index in component:
-                center = polygon_centers.get(polygon_index)
-                if center is None:
-                    continue
-                for host_center, candidate_host, distance in self._nearest_mesh_decal_host_candidates(
-                    center,
-                    host_polygons,
-                    host_kdtree,
-                ):
-                    host_id = self._id_pointer(candidate_host)
-                    weight = 1.0 / max(distance, 1.0e-12)
-                    _mat, total_weight, total_distance = host_scores.get(
-                        host_id,
-                        (candidate_host, 0.0, 0.0),
-                    )
-                    host_scores[host_id] = (
-                        candidate_host,
-                        total_weight + weight,
-                        total_distance + distance,
-                    )
-            if not host_scores:
-                continue
-            host_material, _total_weight, _total_distance = min(
-                host_scores.values(),
-                key=lambda item: (-item[1], item[2], self._decal_host_material_key(item[0])),
-            )
-
+        for key, component in groups.items():
+            source_material = decal_materials_by_slot[key[0]]
+            host_material = group_hosts[key]
             variant: bpy.types.Material | None = None
             variant_key: tuple[str, str, int] | None = None
             if host_material_overlay and self._mesh_decal_pom_is_control_only(source_material):
@@ -1540,36 +1464,6 @@ class BuildersMixin(MaterialBuildMixin):
                     polygon.material_index = target_index
                     changed += 1
         return changed
-
-    def _nearest_mesh_decal_host_candidates(
-        self,
-        center: tuple[float, float, float],
-        host_polygons: list[tuple[tuple[float, float, float], bpy.types.Material]],
-        host_kdtree: object | None,
-    ) -> list[tuple[tuple[float, float, float], bpy.types.Material, float]]:
-        """Return a small local host neighborhood around a MeshDecal polygon."""
-
-        if not host_polygons:
-            return []
-        count = min(8, len(host_polygons))
-        candidates: list[tuple[tuple[float, float, float], bpy.types.Material, float]] = []
-        if host_kdtree is not None and hasattr(host_kdtree, "find_n"):
-            try:
-                for _co, host_index, distance in host_kdtree.find_n(center, count):
-                    host_center, candidate_host = host_polygons[int(host_index)]
-                    candidates.append((host_center, candidate_host, float(distance) * float(distance)))
-            except Exception:
-                candidates = []
-        if not candidates:
-            nearest = sorted(
-                host_polygons,
-                key=lambda item: self._squared_distance(center, item[0]),
-            )[:count]
-            candidates = [
-                (host_center, candidate_host, self._squared_distance(center, host_center))
-                for host_center, candidate_host in nearest
-            ]
-        return candidates
 
     @staticmethod
     def _submaterial_palette_channel(submaterial: SubmaterialRecord) -> str | None:
@@ -2881,8 +2775,8 @@ class BuildersMixin(MaterialBuildMixin):
                 continue
             kind = "mesh"
             # A MeshDecal blends over the G-buffer of the surface under each pixel
-            # (MeshDecalZPassPS -> SetGBufferBlending), so each POM island takes the
-            # host nearest it. On ships, islands whose host has no colour keep the
+            # (MeshDecalZPassPS -> SetGBufferBlending), so each POM face takes the
+            # host surface under it (WOR-1377). On ships, faces whose host has no colour keep the
             # base slot, which the object-wide route below still tints (WOR-1334).
             mesh_pom_slots.append((real_slot_index, mat))
             decal_slots.append((slot, mat, kind))
