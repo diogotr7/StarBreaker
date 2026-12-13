@@ -547,6 +547,25 @@ under `C ∝ 1/rb_gpu^2` both scale by their own `1/rb^2`. Re-render the hangar 
 cannot be in a static Blender scene. With `K` = 1 the lamps within ~3 m of a camera
 come out up to ~4x too bright. Measure that against poses A/B before deciding.
 
+**Final extraction; the captures are deleted (WOR-1733).** At the owner's request (disk) the
+two `.rdc` files were deleted after a last pass (`rdc_dump_final.py`, `rdc_dump_rw.py`;
+output in `rdc_A_final/`, `rdc_B_final/`, README section "Final extraction"). What came out:
+- every constant block at the shading pass, decoded to names and values, with the shader
+  disassembly. That is what the near-camera `K` needs next. `ShadingParams` also gives the
+  star as the engine sees it: `SunColor` 1.007 / 0.713 / 0.550, `SunDir`, `SunDist`,
+  `SunBulbSize`, plus `DaySkyIrradianceBoost` 0.5 / `NightSkyIrradianceBoost` 1;
+- the emissive draws' `PER_MATERIAL` constants (`IlluminationZPassPS`);
+- the exposure the game stored: `AdaptedState.exposure` **A 6.061, B 6.987**
+  (`SEyeAdaptationCB`: metering mode 3, min/max exposure 1e-4 / 20). The tone-map fits of
+  the auto PNGs gave 8.9 / 10.1, the same **1.46x** for both poses. So the tone map
+  applies one more fixed factor, or our tone-map model is off by it. `HDRFinalScenePS`
+  disassembly and `CB_ToneMapping` (`curveParams` 80 1, `devOptions` 1 1 1) are saved
+  for that check. Until it is resolved, "the meter is right" holds only inside our model:
+  against the stored value our meter reads 1.57x (A) and 1.79x (B).
+
+Not in these captures, so a new capture is needed for them: a lamp with `attenuationTweak` < 1,
+and the star on the hull (C1/C2 had no capture).
+
 **The yellow paint against the palette (WOR-1729).** The hull patch chroma in display
 linear is r/g 1.56, b/g 0.30 in the render (`t = 1`) and 1.55 / 0.32 in the game, so the
 palette hue (`clipper_yellow_black_white` primary, linear 0.672 / 0.309 / 0.060) and the
