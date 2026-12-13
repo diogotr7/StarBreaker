@@ -677,6 +677,29 @@ Nothing changes in the exporter or the add-on. The two compare tools are a separ
 and `game_tonemap.py` needs the LUT, which is game data and cannot be committed. Each needs
 its own change.
 
+**The deep-space captures (WOR-1821), read without a render.** After the hangar shots were
+set aside (exposure state unknown; by-eye references only), the new reference is
+`reference/in-game/{Clipper,Hyun}/space/`: the star only, exact poses, an auto shot and an
+exposure-locked shot (`X = 1`) per pose, and two RenderDoc extractions per ship. Two things
+are settled from the files alone:
+- **The tone-map input EXR is linear scene light before exposure.** `HDRFinalScenePS`
+  multiplies its input by `vignetting · AdaptedState.exposure` and only then feeds the
+  grading LUT (`x · 0.04`, log2 encode) and the curve (`curveParams` 80 / 1 / 0). So
+  `<eid>_tonemap_input_*` (the RGBA16F one) compares directly with a Blender EXR in scene
+  units, with no exposure to undo. `optics.x` 0.1 mixes 10% bloom in before that.
+- **The star is Lambert without `1/π`.** On the flat sun-lit Clipper side panel
+  (`ext_panel_close`, n·l = 0.585, linear albedo 0.022 grey from the GBuffer), the HDR is
+  `albedo · n·l · SunColor` plus a grey rest of about 0.011 in every channel (specular and
+  environment). The colour shows it: the HDR is less red than the star by just that grey
+  offset. A Blender sun of strength `S` gives `S / π` on white (section 2), so the space
+  scene's sun lamp is **`S = π · SunColor`** per channel (`SunColor` 1.185 / 0.840 / 0.647,
+  `SunDir` 0.585 / 0.731 / 0.351 in the ship frame, the same for both ships).
+
+The space interior (ship lamps only) is the habitation room of poses A/B, whose absolute
+gap is already measured: ~3x under the game (above). What is left is the space exterior,
+and it needs a Blender render of the space scene against `ext_*` (linear EXR first, then
+the full chain). That waits for the fleet capture to finish (the owner's hold on WOR-1317).
+
 **The yellow paint against the palette (WOR-1729).** The hull patch chroma in display
 linear is r/g 1.56, b/g 0.30 in the render (`t = 1`) and 1.55 / 0.32 in the game, so the
 palette hue (`clipper_yellow_black_white` primary, linear 0.672 / 0.309 / 0.060) and the
