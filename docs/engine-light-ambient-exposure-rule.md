@@ -454,6 +454,44 @@ post settings in the profile: `ChromaticAberration`, `FilmGrain` and `MotionBlur
 `SysSpec_PostProcessing` 4. The profile renders at 2560×1440, while the Clipper shots
 are 3840×2160 (same aspect). The profile does not show how the shots got to 4K.
 
+**Scripted captures with the game's HDR target (WOR-1733, shots WOR-1816).** LIVE 4.10.201,
+offline, Clipper powered in deep space (no star in the room), exact free-cam poses, so no camera
+solve: `reference/in-game/Clipper/light_scale/` (`README.md`, `poses.tsv`). Pose A (habitation
+room toward the cockpit door: ceiling lamp panel, wall spot, tube light, floor strip) and B
+(bunk reading lamp), each auto and exposure locked to 1, plus a RenderDoc capture whose
+RGBA16F target `523202` is the scene before exposure. Renders: `ships/wor1586/clipper_int.blend`
+at the same poses (`ships/wor1733/pose_cams.py`, then `render_shots.py`, 128 samples); numbers
+from `ships/wor1733/` (`cmp.py`, `peaks.py`, `ratiomap.py`, `kscan_pose.py`). The scene's
+cockpit door is open, so the door area is left out. Results:
+
+- **The target is the scene light before exposure, and our tone map matches.** The
+  exposure-1 PNGs are `display_map(target, 1.05-1.18)` (median over pixels in the linear part
+  of the curve). The auto PNGs fit `display_map(target, E)` with E = 8.9 (A) and 10.1 (B).
+- **The meter is not the factor.** `auto_exposure.py` run on the game's own target gives
+  9.5 (A) and 12.5 (B) against the game's 8.9 / 10.1: within 1.07-1.24x, a little over, not
+  2.3x under. So the factor is on the scene light.
+- **Lamps only, or all light: all light in pose A.** In the target's units the render is
+  about 2^-5.2 of the game (frame median 0.030 in A, 0.023 in B), and the log2(render/game)
+  map is flat over walls, floor, lamp pools and emitters. At 30x the render looks like the game
+  (`ships/wor1733/ratio_A.png`). The ceiling lamp panel (0.037) and the wall spot (0.015) sit
+  in the same band as the walls (0.017-0.065). With a lamps-only factor they would be about
+  30x over the walls. Pose B has two exceptions: the reading-lamp head and the tray glow
+  are about 30x hotter than the room (0.6 and over 1), so some emitters are off the line.
+- **The size does not fit the hangar shots.** The WOR-1729 k-scan on these renders needs
+  `k` of 20 to 50 (A display 0.24 at `k` = 1, 0.84 at 36; B 1.0 at 20). The hangar shots needed
+  2 to 2.5. So one constant does not fit both sessions. Either the deep-space session lights the
+  room more than the hangar session did (light-group state, ambient), or the hangar fit absorbed
+  something else. The light states in the export (`defaultState`: room projectors 0.2,
+  `cinematicState` 1) do not explain 30x by themselves.
+- **t = 1 (pose B):** not tested yet. The pool on the bunk end panel sits at the room's
+  ratio (0.02-0.03), but the reading lamp's `attenuationTweak` was not read, so this says
+  nothing about `t` yet.
+
+Still no scale in the exporter or the add-on. Next: the absolute check of one lamp. Take
+the engine rule (section 1) for the door pool of pose A in target units and the room's
+light-group state in the game. That decides whether the 30x is in our lamp units or in the
+session.
+
 **The yellow paint against the palette (WOR-1729).** The hull patch chroma in display
 linear is r/g 1.56, b/g 0.30 in the render (`t = 1`) and 1.55 / 0.32 in the game, so the
 palette hue (`clipper_yellow_black_white` primary, linear 0.672 / 0.309 / 0.060) and the
@@ -819,4 +857,4 @@ the constants are registered in `docs/game-tone-map-and-exposure.md`).
 | Planar lights: distance window `fade(d)` in Cycles | exporter lamp node tree (`light_tree.rs` `PlanarWindow`) + add-on `create_light` | exporter built (WOR-1517); add-on open |
 | light clip box (`RelativeClipBounds`, `ClipFadeAABB`) in the export and the Cycles lamp tree | exporter: `clip_box` light field (`socpak/light_clip_box.rs`), lamp node tree (`starbreaker-blend` `light_tree_clip.rs`); add-on `create_light` | exporter built (WOR-1517); add-on open |
 | render comparison against shot 1 | add-on | window only: bg/hull 2.31 -> 0.83 with `f = 0.2` (WOR-1361); albedo still open (WOR-1359) |
-| shot 1 wall fills ~3x over the game against the keys | fit found, unproven | WOR-1683: the wall/hull gap fits the engine lighting with `attenuationTweak` = 1 (3.68 to 1.29, and the wall error no longer grows with distance); not proven from CPU code, exporter unchanged. WOR-1729: the uniform ~0.55x fits one global light scale `k` of 2 to 2.5 (render luminance about 1.2 EV under the engine's against the exe curve), which puts the Clipper 1, 4, 5 and 7 matched cameras in 0.67-1.5x. Cause not found (meter mode 3 has the wrong sign; lamps-only vs all light untested). The small-`t` lamps light under 1.3% of any matched frame, so `t = 1` cannot be tested there. Paint hue matches. WOR-1731: not the display pass (no gamma bend, no clipping at 255); no light-scale CVar; the exe without symbols does not reach the lamp upload. Captures raised to the owner. WOR-1733: the capture profile has Gamma, Brightness and Contrast at default, SDR output. No hand scale |
+| shot 1 wall fills ~3x over the game against the keys | fit found, unproven | WOR-1683: the wall/hull gap fits the engine lighting with `attenuationTweak` = 1 (3.68 to 1.29, and the wall error no longer grows with distance); not proven from CPU code, exporter unchanged. WOR-1729: the uniform ~0.55x fits one global light scale `k` of 2 to 2.5 (render luminance about 1.2 EV under the engine's against the exe curve), which puts the Clipper 1, 4, 5 and 7 matched cameras in 0.67-1.5x. Cause not found (meter mode 3 has the wrong sign; lamps-only vs all light untested). The small-`t` lamps light under 1.3% of any matched frame, so `t = 1` cannot be tested there. Paint hue matches. WOR-1731: not the display pass (no gamma bend, no clipping at 255); no light-scale CVar; the exe without symbols does not reach the lamp upload. Captures raised to the owner. WOR-1733: the capture profile has Gamma, Brightness and Contrast at default, SDR output. WOR-1733 scripted shots with the game's HDR target: the meter is right (1.07-1.24x on the game's own target); in pose A the factor is on all light (emitters on the line with the walls), but in target units it is about 30x there, not 2.3x, so it does not fit the hangar fit; cause open. No hand scale |
