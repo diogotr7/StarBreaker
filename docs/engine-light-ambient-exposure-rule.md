@@ -600,6 +600,83 @@ remaining gap is not in the lamp power. Next: the indirect light of poses A/B ag
 captured `ShadingParams` / probe constants (`rdc_A_final/`), and the light state of the
 ship in the hangar session.
 
+**The whole exposure chain, read from the capture; the two sessions still disagree
+(WOR-1818).** The saved `rdc_A_final/` / `rdc_B_final/` passes (`GenerateHistogramCS` 6885,
+`ExposureAdaptationCS` 6893, `HDRFinalScenePS` 7549, their constants, disassembly and the
+stored `FrameState`) plus the shader cache (`ExposureIncident`) give every step from the
+scene buffer to the PNG. Scripts: `ships/wor1818/` (`meter.py`, `chain.py`, `kneed.py`,
+`near.py`).
+
+- **Scene meter: ours is right.** The histogram is solid-angle weighted (`PerspectiveCorrection`
+  1) over a 120×68 downsample of the scene. `auto_exposure.py` on the game's own target gives
+  log2 luminance −9.45 (A) and −9.99 (B); the game stored `logLumScene` −9.374 / −9.982.
+- **Meter mode 3 (`MeteringMode` 3, `IncidentBlendAmt` b = 0.5) is a clamped mix, not a plain
+  blend:** `metered = clamp(lerp(scene, incident, b), scene − 3b, scene + 2b)`, so between
+  scene − 1.5 and scene + 1 EV. `incident = log2(0.18 · Σ lum·w / Σ w)`: the diffuse light on a
+  virtual grey card 0.15 m in front of the camera (`IncidentMeter_CameraCS`), facing each
+  of up to 128 weighted directions. It counts the tiled lights, the diffuse probes and sky
+  irradiance, and no GI. In A and B, incident is 2.80 / 2.10 EV over the scene, so metered is
+  scene + 1.0 exactly (stored −8.374 / −8.982). Then `exposure = 0.18 · 2^(evComp(metered) − metered)`,
+  clamped to [1e-4, 20]. This gives the stored 6.061 / 6.987. `auto_exposure.py` leaves the
+  incident step out. That is why it read 9.5 / 12.5 on the game target: the scene EV sits on
+  the 0.2-slope segment below EV 4, and metered + 1 moves it onto the 0.675 segment.
+  The note in "The uniform ~0.55x" above that meter mode 3 "has the wrong sign" assumed a plain
+  50% blend. Its sign is right (incident over scene lowers the exposure), but the clamp caps it.
+- **The 1.46x is the grading LUT.** `HDRFinalScenePS` computes
+  `LUT(vignette · exposure · (lerp(scene, bloom, 0.1) + flares))` and then the shoulder curve
+  (`curveParams` 80 / 1 put the shoulder at 0.5, as in `game_tonemap.py`). The 32³ RGBA16F
+  LUT (`7549_ro_523221.bin`, the same in A and B) is read at
+  `(1 + 0.0741 · log2(saturate(0.04 c) + 1e-4)) · 0.9688 + 0.0156`. On grey it lifts dark
+  values and tints them blue-green: 1.98x at 0.002, 1.43x at 0.01, 1.25x at 0.03, 1.00 at
+  0.1, 0.88-0.92x at 0.18-0.5. The interior pixels sit at 0.005-0.02 after exposure, so
+  the gain there is about 1.5. That is the 1.46x between the stored exposure and the tone-map
+  fit. `game_tonemap.py` has no LUT. The vignette map is UNORM (at most 1). The LUT and the
+  incident step cancel each other only in a dark interior. The LUT is captured in deep
+  space only, so the hangar session's LUT is not known.
+- **The chain checks itself on poses A/B.** Rendering through all of it (scene meter,
+  incident + 1, deep-space LUT, curve; `chain.py`) puts the display medians at 0.67 (A) and
+  0.74 (B). A light scale of 2.9 / 3.25 brings them to 1.0 (`kneed.py`). The absolute
+  comparison in target units, which needs no exposure, gave 2.6 / 3.2. The two routes agree.
+
+Through the same chain (incident + 1, deep-space LUT), render/game display medians, and the
+light scale `k` on the render that brings each one to 1.0:
+
+| Shot | session | lit by | display at `k` = 1 | `k` for 1.0 |
+|---|---|---|---:|---:|
+| pose A / B | deep space, scripted | ship lamps | 0.67 / 0.74 | 2.9 / 3.25 |
+| Clipper 1 (frame; hull) | hangar, hand shot | hangar keys | 0.82; hull 0.34 | 1.4 |
+| Clipper 4 / 5 | hangar, hand shot | hangar keys | 0.45 / 0.53 | > 8 / 5.4 |
+| Clipper 6 / 7 | hangar, hand shot | ship lamps (+ door) | 3.39 / 1.77 | 0.05 / 0.16 |
+
+With incident offsets 0 or −1.5 instead of +1 (the hangar incident is unknown), 6/7 move
+further up (4.96 / 2.76 at 0, 8.8 / 4.4 at −1.5) and 4/5 rise only to 0.71 / 0.83.
+
+What this decides:
+
+- **No single lamp rule fits.** The same ship lamps want about 3x in deep space and 0.05 to
+  0.16x in the hangar session, a 20 to 60x gap. Inside the hangar session, the interior shots
+  and the exterior shots (hangar keys) are 30 to 100x apart. No exposure step closes that.
+  The incident clamp moves the exposure by at most +1 / −1.5 EV, and the LUT acts on display
+  level, not on the session.
+- **Not a ship light state that we export.** Weighted by `1/d²` around each camera, the
+  `auxiliaryState` lamps are 0.15-0.20x the default and `emergencyState` 0.02-0.04x (`near.py`).
+  Emergency would be about the right size, but its lamps are red (26 of 34 lit), and the
+  auxiliary lamps are green-yellow ((0.78, 1, 0.46), (0.53, 1, 0.29)). Shots 6/7 show the warm
+  white of the default state. The doorway lamp above the cockpit (`LightGroup-003-020`, I 1)
+  is lit in shot 6, and it is black in both states.
+- **Open, and needing a capture:** (1) the hangar session's exposure. The hand shots have no
+  `FrameState`, so an exposure that had not settled (`AdaptTimeDark` 5 s after walking in from
+  the hangar), or a different LUT, cannot be told apart from less light. (2) The hangar session's lamp
+  upload (`TiledLightsShadeInfoCB`), to see whether the ship's interior lamps are dimmer when
+  landed. (3) The hand shots are 3840×2160, and the capture profile renders 2560×1440, so they
+  may come from another build or another settings profile. The saved captures cannot answer
+  any of these. Raised to the owner as a capture card (WOR-1818).
+
+Nothing changes in the exporter or the add-on. The two compare tools are a separate step:
+`auto_exposure.py` needs the incident clamp, which needs the grey-card light at the camera,
+and `game_tonemap.py` needs the LUT, which is game data and cannot be committed. Each needs
+its own change.
+
 **The yellow paint against the palette (WOR-1729).** The hull patch chroma in display
 linear is r/g 1.56, b/g 0.30 in the render (`t = 1`) and 1.55 / 0.32 in the game, so the
 palette hue (`clipper_yellow_black_white` primary, linear 0.672 / 0.309 / 0.060) and the
@@ -971,4 +1048,4 @@ the constants are registered in `docs/game-tone-map-and-exposure.md`).
 | Planar lights: distance window `fade(d)` in Cycles | exporter lamp node tree (`light_tree.rs` `PlanarWindow`) + add-on `create_light` | exporter built (WOR-1517); add-on open |
 | light clip box (`RelativeClipBounds`, `ClipFadeAABB`) in the export and the Cycles lamp tree | exporter: `clip_box` light field (`socpak/light_clip_box.rs`), lamp node tree (`starbreaker-blend` `light_tree_clip.rs`); add-on `create_light` | exporter built (WOR-1517); add-on open |
 | render comparison against shot 1 | add-on | window only: bg/hull 2.31 -> 0.83 with `f = 0.2` (WOR-1361); albedo still open (WOR-1359) |
-| shot 1 wall fills ~3x over the game against the keys | fit found, unproven | WOR-1683: the wall/hull gap fits the engine lighting with `attenuationTweak` = 1 (3.68 to 1.29, and the wall error no longer grows with distance); not proven from CPU code, exporter unchanged. WOR-1729: the uniform ~0.55x fits one global light scale `k` of 2 to 2.5 (render luminance about 1.2 EV under the engine's against the exe curve), which puts the Clipper 1, 4, 5 and 7 matched cameras in 0.67-1.5x. Cause not found (meter mode 3 has the wrong sign; lamps-only vs all light untested). The small-`t` lamps light under 1.3% of any matched frame, so `t = 1` cannot be tested there. Paint hue matches. WOR-1731: not the display pass (no gamma bend, no clipping at 255); no light-scale CVar; the exe without symbols does not reach the lamp upload. Captures raised to the owner. WOR-1733: the capture profile has Gamma, Brightness and Contrast at default, SDR output. WOR-1733 scripted shots with the game's HDR target: the meter is right (1.07-1.24x on the game's own target); in pose A the factor is on all light (emitters on the line with the walls), but in target units it is about 30x there, not 2.3x, so it does not fit the hangar fit. WOR-1733 lamp upload read from the capture: default state; `f` = 0.2 and `t` = 1 on every uploaded lamp; `C = I colour / rb_gpu^2 * K` (exact `rb_gpu` rules per type; `K` ≈ 1 beyond ~3-4 m from the camera, dimmer nearer), so the game's light is `K I`, independent of bulb size, while the export is ∝ `I rb^2`: the gap is `1/rb^2` (room rb 0.2: ~25x; hangar floods rb 0.5: ~4x). Exporter fix pending a hangar re-check. No hand scale |
+| shot 1 wall fills ~3x over the game against the keys | fit found, unproven | WOR-1683: the wall/hull gap fits the engine lighting with `attenuationTweak` = 1 (3.68 to 1.29, and the wall error no longer grows with distance); not proven from CPU code, exporter unchanged. WOR-1729: the uniform ~0.55x fits one global light scale `k` of 2 to 2.5 (render luminance about 1.2 EV under the engine's against the exe curve), which puts the Clipper 1, 4, 5 and 7 matched cameras in 0.67-1.5x. Cause not found (meter mode 3 has the wrong sign; lamps-only vs all light untested). The small-`t` lamps light under 1.3% of any matched frame, so `t = 1` cannot be tested there. Paint hue matches. WOR-1731: not the display pass (no gamma bend, no clipping at 255); no light-scale CVar; the exe without symbols does not reach the lamp upload. Captures raised to the owner. WOR-1733: the capture profile has Gamma, Brightness and Contrast at default, SDR output. WOR-1733 scripted shots with the game's HDR target: the meter is right (1.07-1.24x on the game's own target); in pose A the factor is on all light (emitters on the line with the walls), but in target units it is about 30x there, not 2.3x, so it does not fit the hangar fit. WOR-1733 lamp upload read from the capture: default state; `f` = 0.2 and `t` = 1 on every uploaded lamp; `C = I colour / rb_gpu^2 * K` (exact `rb_gpu` rules per type; `K` ≈ 1 beyond ~3-4 m from the camera, dimmer nearer), so the game's light is `K I`, independent of bulb size, while the export is ∝ `I rb^2`: the gap is `1/rb^2` (room rb 0.2: ~25x; hangar floods rb 0.5: ~4x). Exporter fix pending a hangar re-check. WOR-1818: exposure chain read whole from the capture (scene meter matches; mode 3 = incident clamped to scene −1.5/+1 EV, +1 in A/B; the 1.46x is the grading LUT's shadow lift). The chain reproduces poses A/B (k 2.9/3.25 against 2.6/3.2 absolute). Under it, the ship lamps want ~3x in deep space and 0.05-0.16x in the hangar hand shots 6/7, and the hangar keys want 1.4 to >8x. No single lamp rule or exposure step fits. Aux/emergency states ruled out by hue. Needs a hangar-session capture (owner card). No hand scale |
