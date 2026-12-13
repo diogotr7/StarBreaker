@@ -33,6 +33,11 @@ The pixel is `albedo * diffuse` (plus specular, which uses the same `C`,
 
 Consequences:
 
+> **Superseded by the capture (WOR-1733, "The lamp upload, read from the capture" below).**
+> The CPU uploads `C = I * colour / rb_gpu^2`, so brightness at distance scales with the
+> intensity alone, not with `intensity * bulbRadius^2`. The first bullet and the unit
+> reading below are kept as the record of what the shader alone suggested.
+
 - **Brightness at distance scales with `intensity * bulbRadius^2`**, not with
   intensity alone. `sizeParams.bulbRadius` is part of the light's strength.
   `lightRadius` is only a cut-off window (0 at `R`), not the falloff.
@@ -492,6 +497,56 @@ the engine rule (section 1) for the door pool of pose A in target units and the 
 light-group state in the game. That decides whether the 30x is in our lamp units or in the
 session.
 
+**The lamp upload, read from the capture (WOR-1733).** The per-light constants that
+`TiledDeferredShadingCS` reads (`TiledLightsShadeInfoCB`, `STiledLightShadeInfo` in
+`ShadeLib`, 80 bytes per light) were dumped from both captures (A: 27 lights, B: 11; the
+same lamp has identical constants in A and B). Each light was matched to the export's
+`scene.json` light by position: camera + `positionCR`, with world axes = ship axes. Twenty-two of
+the 24 lamps used are within 6 cm (projectors up to 0.7 m: their uploaded position is
+shifted). Files and scripts: `reference/in-game/Clipper/light_scale/` (`rdc_A_lights/`,
+`rdc_B_lights/`, `rdc_dump_lights.py`, `regress.py`; README section "Tiled-light
+constants"). Findings:
+
+- **The session is the default state.** Every lamp's uploaded hue equals its
+  `defaultState` colour, and the intensities fit `defaultState`. `cinematicState`
+  (intensity 1) is off by 10-1000x lamp by lamp. So the 30x is not a light-group state.
+- **`attenuationParams.z` = 5 on every lamp:** `f = 0.2`, the stand-in of "The fade
+  fraction" above, is the engine's value (it was not in the data, now it is measured).
+- **`attenuationTweak` = 1 on every uploaded lamp.** Every lamp in view is authored
+  `t = 1` too (the Clipper interior also has `t` 0.007 and 0.5 lamps, none in these
+  frames), so this does not yet test the small-`t` question.
+- **The bulb radius the shader uses (`1 / attenuationParams.y`) follows exact rules**
+  (to 4 digits):
+  - SoftOmni / Omni: `rb_gpu = max(rb, 0.002)`;
+  - Projector: `rb_gpu = max(rb, 0.002) / tan(outer_angle)` (9 lamps, outer 31°-76°,
+    `rb_gpu * tan(outer) / rb` = 1.00 ± 0.005);
+  - Planar: `rb_gpu = (plane_width + plane_height) / 4` (3 sizes).
+- **The colour is normalised by that radius:** `C = I * colour / rb_gpu^2 * K`. With
+  `t = 1` the far-field light at distance `d` is `C * rb_gpu^2 / d^2 = K * I / d^2`,
+  **independent of the bulb size**. For a Planar it is `C * Ω`, so it scales with
+  `16 w h / (w + h)^2` (shape only), not with the area.
+- **`K` depends on the light's distance from the camera** and on nothing else tested.
+  Over 21 lamps (fade window [0.2, 10] m), `log K` has rms 0.62. Camera distance alone
+  takes it to 0.13 (`K ≈ 0.12 d_cam^1.55` for d 1.2-4.2 m). Adding `lightRadius`, the
+  authored rb, the type or `glowMultiplier` changes nothing. Lamps at 3.3-4.2 m sit at
+  `K` = 0.88-1.08, so `K` looks like a dimming of lamps near the camera that reaches 1 at
+  about 3-4 m. No CVar for it in the exe strings. The three `R` = 0.2 m lamps with
+  fade window [0, 3] m are off this line (`K` 0.06-0.09 at 2.6 m, 0.84 at 1.55 m).
+- **This is the 30x.** The exporter (`blend_assembly/light_power.rs`) and the add-on
+  (`importer/light_power.py`) set power ∝ `I * rb^2 / t^2` (Planar ∝ `I * w * h`). The game is
+  `K * I`. So per lamp we are `rb^2 / K` of the game. The room's main lamps (rb 0.2:
+  1/0.04, `K` 0.15-1) come out at 4-25x too dark, the panels 16-49x, and the 2 mm LEDs
+  (rb 0.00035) at about 10^6x. Hangar key floods (rb 0.5, far from the camera, `K` ≈ 1)
+  come out at about 4x, near the 2-2.5x of the hangar fit. So one constant cannot fit both
+  sessions, because the error is `1 / rb^2`, not a constant.
+
+Not yet changed in the exporter. Before the change: (1) the WOR-1683 hangar wall/key
+balance must still hold under the new rule. It moved walls against keys by `t^2`, and
+under `C ∝ 1/rb_gpu^2` both scale by their own `1/rb^2`. Re-render the hangar Clipper
+1/4/5 frames and poses A/B with power ∝ `K * I` (`K` = 1). (2) The near-camera `K`
+cannot be in a static Blender scene. With `K` = 1 the lamps within ~3 m of a camera
+come out up to ~4x too bright. Measure that against poses A/B before deciding.
+
 **The yellow paint against the palette (WOR-1729).** The hull patch chroma in display
 linear is r/g 1.56, b/g 0.30 in the render (`t = 1`) and 1.55 / 0.32 in the game, so the
 palette hue (`clipper_yellow_black_white` primary, linear 0.672 / 0.309 / 0.060) and the
@@ -857,4 +912,4 @@ the constants are registered in `docs/game-tone-map-and-exposure.md`).
 | Planar lights: distance window `fade(d)` in Cycles | exporter lamp node tree (`light_tree.rs` `PlanarWindow`) + add-on `create_light` | exporter built (WOR-1517); add-on open |
 | light clip box (`RelativeClipBounds`, `ClipFadeAABB`) in the export and the Cycles lamp tree | exporter: `clip_box` light field (`socpak/light_clip_box.rs`), lamp node tree (`starbreaker-blend` `light_tree_clip.rs`); add-on `create_light` | exporter built (WOR-1517); add-on open |
 | render comparison against shot 1 | add-on | window only: bg/hull 2.31 -> 0.83 with `f = 0.2` (WOR-1361); albedo still open (WOR-1359) |
-| shot 1 wall fills ~3x over the game against the keys | fit found, unproven | WOR-1683: the wall/hull gap fits the engine lighting with `attenuationTweak` = 1 (3.68 to 1.29, and the wall error no longer grows with distance); not proven from CPU code, exporter unchanged. WOR-1729: the uniform ~0.55x fits one global light scale `k` of 2 to 2.5 (render luminance about 1.2 EV under the engine's against the exe curve), which puts the Clipper 1, 4, 5 and 7 matched cameras in 0.67-1.5x. Cause not found (meter mode 3 has the wrong sign; lamps-only vs all light untested). The small-`t` lamps light under 1.3% of any matched frame, so `t = 1` cannot be tested there. Paint hue matches. WOR-1731: not the display pass (no gamma bend, no clipping at 255); no light-scale CVar; the exe without symbols does not reach the lamp upload. Captures raised to the owner. WOR-1733: the capture profile has Gamma, Brightness and Contrast at default, SDR output. WOR-1733 scripted shots with the game's HDR target: the meter is right (1.07-1.24x on the game's own target); in pose A the factor is on all light (emitters on the line with the walls), but in target units it is about 30x there, not 2.3x, so it does not fit the hangar fit; cause open. No hand scale |
+| shot 1 wall fills ~3x over the game against the keys | fit found, unproven | WOR-1683: the wall/hull gap fits the engine lighting with `attenuationTweak` = 1 (3.68 to 1.29, and the wall error no longer grows with distance); not proven from CPU code, exporter unchanged. WOR-1729: the uniform ~0.55x fits one global light scale `k` of 2 to 2.5 (render luminance about 1.2 EV under the engine's against the exe curve), which puts the Clipper 1, 4, 5 and 7 matched cameras in 0.67-1.5x. Cause not found (meter mode 3 has the wrong sign; lamps-only vs all light untested). The small-`t` lamps light under 1.3% of any matched frame, so `t = 1` cannot be tested there. Paint hue matches. WOR-1731: not the display pass (no gamma bend, no clipping at 255); no light-scale CVar; the exe without symbols does not reach the lamp upload. Captures raised to the owner. WOR-1733: the capture profile has Gamma, Brightness and Contrast at default, SDR output. WOR-1733 scripted shots with the game's HDR target: the meter is right (1.07-1.24x on the game's own target); in pose A the factor is on all light (emitters on the line with the walls), but in target units it is about 30x there, not 2.3x, so it does not fit the hangar fit. WOR-1733 lamp upload read from the capture: default state; `f` = 0.2 and `t` = 1 on every uploaded lamp; `C = I colour / rb_gpu^2 * K` (exact `rb_gpu` rules per type; `K` ≈ 1 beyond ~3-4 m from the camera, dimmer nearer), so the game's light is `K I`, independent of bulb size, while the export is ∝ `I rb^2`: the gap is `1/rb^2` (room rb 0.2: ~25x; hangar floods rb 0.5: ~4x). Exporter fix pending a hangar re-check. No hand scale |
