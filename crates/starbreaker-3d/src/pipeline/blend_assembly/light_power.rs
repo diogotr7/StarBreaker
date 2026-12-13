@@ -1,11 +1,16 @@
-//! Engine light rule for `scene.blend` lamp power (WOR-1331).
+//! Engine light rule for `scene.blend` lamp power (WOR-1331, WOR-1733).
 //!
-//! Star Engine lights a surface at distance `d` with `I * rb^2 / (t^2 d^2)`
-//! (`I` = authored intensity, `rb` = bulb radius, `t` = attenuationTweak, far
-//! field) and a Planar light with `I` times the solid angle of its rectangle.
-//! Blender's point light of power `P` gives `P / (4 pi^2 d^2)` (measured in
-//! Blender 5.3.1). [`power_per_intensity`] is the Blender power for intensity 1
-//! that keeps the render in engine scene units. Rule and measurement:
+//! Star Engine uploads a light's colour as `C = I * colour / rb_gpu^2` (`I` =
+//! authored intensity, `rb_gpu` = the bulb radius its shader uses,
+//! [`engine_bulb_radius`]; read from the GPU constants of a game capture,
+//! WOR-1733) and lights a surface at distance `d` with `C * phys(d)`, far field
+//! `I / (t d)^2` (`t` = attenuationTweak): the bulb size does not change the
+//! light at a distance. A Planar light gives `C` times the solid angle of its
+//! rectangle. Blender's point light of power `P` gives `P / (4 pi^2 d^2)`
+//! (measured in Blender 5.3.1). [`power_per_intensity`] is the Blender power for
+//! intensity 1 that keeps the render in engine scene units. Not reproduced: the
+//! engine dims lamps within ~3-4 m of the camera (rule, "The lamp upload, read
+//! from the capture"). Rule and measurement:
 //! `docs/engine-light-ambient-exposure-rule.md` sections 1-2. The Blender
 //! add-on reads the same factor from the lamp (`starbreaker_light_power_per_intensity`)
 //! when it switches light states. Ambient lights get no lamp at all (the caller
@@ -21,17 +26,37 @@ use starbreaker_blend::{LampClipBox, LightDistance, LightWindow, PlanarWindow};
 use crate::types::LightClipBox;
 
 /// Blender power per unit of authored intensity, or `None` where the rule does
-/// not apply: a sun, or a Planar light without a plane size.
+/// not apply: a sun, or a Planar light without a plane size. Punctual:
+/// `4 pi^2 / t^2`; Planar: `pi^2 w h / rb_gpu^2`.
 pub(super) fn power_per_intensity(
     lamp_type: i16,
-    bulb_radius_m: f32,
     attenuation_tweak: f32,
     plane_size_m: Option<(f32, f32)>,
 ) -> Option<f32> {
     match lamp_type {
         1 => None,
-        4 => plane_size_m.map(|(width, height)| PI * PI * width * height),
-        _ => Some(4.0 * PI * PI * bulb_radius_m * bulb_radius_m / (attenuation_tweak * attenuation_tweak)),
+        4 => plane_size_m.map(|(width, height)| {
+            let rb_gpu = (width + height) / 4.0;
+            if rb_gpu > 0.0 { PI * PI * width * height / (rb_gpu * rb_gpu) } else { 0.0 }
+        }),
+        _ => Some(4.0 * PI * PI / (attenuation_tweak * attenuation_tweak)),
+    }
+}
+
+/// Smallest bulb radius the engine uploads: `rb_gpu = max(rb, 0.002)` for every
+/// Omni, SoftOmni and Projector of the WOR-1733 GPU capture (2 mm LEDs authored
+/// 0.35 mm). Engine constant, not in the data; the add-on has the same constant.
+pub(super) const ENGINE_MIN_BULB_RADIUS_M: f32 = 0.002;
+
+/// The bulb radius the engine's shader uses (`1 / attenuationParams.y`, WOR-1733):
+/// Omni / SoftOmni `max(rb, 0.002)`; Projector that over `tan(outer half-angle)`
+/// (`None` without a usable angle). Other lamp types have none here.
+pub(super) fn engine_bulb_radius(lamp_type: i16, bulb_radius_m: f32, outer_angle_deg: Option<f32>) -> Option<f32> {
+    let rb = bulb_radius_m.max(ENGINE_MIN_BULB_RADIUS_M);
+    match lamp_type {
+        0 => Some(rb),
+        2 => outer_angle_deg.filter(|a| *a > 0.0 && *a < 90.0).map(|a| rb / a.to_radians().tan()),
+        _ => None,
     }
 }
 
@@ -44,13 +69,14 @@ pub(super) fn power_per_intensity(
 pub(super) const FORCED_FADE_FRACTION: f32 = 0.2;
 
 /// Cycles light window (rule section 2, "Cycles window"): the full window of an
-/// Omni / SoftOmni / Projector lamp, the forced fade alone for an area (Planar)
-/// lamp (rule section 1, "Planar lights"), or `None` for a sun and for a light
-/// whose window is undefined because its light radius, or a punctual light's
-/// bulb radius or tweak, is not positive.
+/// Omni / SoftOmni / Projector lamp on the engine's bulb radius
+/// ([`engine_bulb_radius`]), the forced fade alone for an area (Planar) lamp (rule
+/// section 1, "Planar lights"), or `None` for a sun and for a light whose window
+/// is undefined: light radius or tweak not positive, a projector without an angle.
 pub(super) fn cycles_window(
     lamp_type: i16,
     bulb_radius_m: f32,
+    outer_angle_deg: Option<f32>,
     attenuation_tweak: f32,
     radius_m: f32,
 ) -> Option<LightDistance> {
@@ -58,7 +84,7 @@ pub(super) fn cycles_window(
         return None;
     }
     match lamp_type {
-        0 | 2 if bulb_radius_m > 0.0 && attenuation_tweak > 0.0 => Some(LightDistance::Punctual(LightWindow {
+        0 | 2 if attenuation_tweak > 0.0 => engine_bulb_radius(lamp_type, bulb_radius_m, outer_angle_deg).map(|bulb_radius_m| LightDistance::Punctual(LightWindow {
             bulb_radius_m,
             attenuation_tweak,
             radius_m,

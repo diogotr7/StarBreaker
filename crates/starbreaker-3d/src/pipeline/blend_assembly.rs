@@ -5130,7 +5130,6 @@ pub fn extract_lights_from_interiors(
             let plane_size = light_info.plane_width_m.zip(light_info.plane_height_m);
             let power_per_intensity = light_power::power_per_intensity(
                 lamp_type,
-                light_info.bulb_radius_m,
                 light_info.attenuation_tweak,
                 plane_size,
             );
@@ -5201,6 +5200,7 @@ pub fn extract_lights_from_interiors(
             let window = light_power::cycles_window(
                 lamp_type,
                 light_info.bulb_radius_m,
+                light_info.outer_angle,
                 light_info.attenuation_tweak,
                 radius,
             );

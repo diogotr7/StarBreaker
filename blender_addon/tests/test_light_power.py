@@ -15,22 +15,21 @@ SPEC.loader.exec_module(MODULE)
 
 
 class PowerPerIntensityTests(unittest.TestCase):
-    def test_point_power_is_four_pi_squared_bulb_radius_squared(self):
-        raw = {"light_type": "Omni", "bulb_radius_m": 0.3, "attenuation_tweak": 1.0}
-        self.assertAlmostEqual(MODULE.power_per_intensity("POINT", raw), 4 * math.pi ** 2 * 0.09)
+    def test_point_power_is_four_pi_squared_over_tweak_squared_not_bulb(self):
+        # The engine uploads I / rb_gpu^2 (WOR-1733): the far field is I / (t d)^2.
+        for bulb in (0.3, 0.05, 0.0):
+            raw = {"light_type": "Omni", "bulb_radius_m": bulb, "attenuation_tweak": 1.0}
+            self.assertAlmostEqual(MODULE.power_per_intensity("POINT", raw), 4 * math.pi ** 2)
 
     def test_spot_divides_by_attenuation_tweak_squared(self):
-        raw = {"light_type": "Projector", "bulb_radius_m": 0.2, "attenuation_tweak": 0.5}
-        self.assertAlmostEqual(MODULE.power_per_intensity("SPOT", raw), 4 * math.pi ** 2 * 0.04 / 0.25)
+        raw = {"light_type": "Projector", "bulb_radius_m": 0.2, "attenuation_tweak": 0.5, "outer_angle": 30.0}
+        self.assertAlmostEqual(MODULE.power_per_intensity("SPOT", raw), 4 * math.pi ** 2 / 0.25)
 
-    def test_area_power_is_pi_squared_plane_area(self):
+    def test_area_power_is_pi_squared_plane_area_over_engine_radius_squared(self):
         raw = {"light_type": "Planar", "plane_width_m": 1.5, "plane_height_m": 0.25,
                "bulb_radius_m": 9.0, "attenuation_tweak": 1.0}
-        self.assertAlmostEqual(MODULE.power_per_intensity("AREA", raw), math.pi ** 2 * 1.5 * 0.25)
-
-    def test_zero_bulb_radius_gives_zero_power(self):
-        raw = {"light_type": "Omni", "bulb_radius_m": 0.0, "attenuation_tweak": 1.0}
-        self.assertEqual(MODULE.power_per_intensity("POINT", raw), 0.0)
+        rb_gpu = (1.5 + 0.25) / 4
+        self.assertAlmostEqual(MODULE.power_per_intensity("AREA", raw), math.pi ** 2 * 1.5 * 0.25 / rb_gpu ** 2)
 
     def test_old_package_without_fields_has_no_engine_power(self):
         self.assertIsNone(MODULE.power_per_intensity("POINT", {"light_type": "Omni"}))
@@ -50,12 +49,17 @@ class CyclesWindowTests(unittest.TestCase):
 
     def test_point_and_spot_get_the_window_others_do_not(self):
         self.assertEqual(MODULE.cycles_window("POINT", self.RAW), (0.2, 1.0, 8.0))
-        self.assertEqual(MODULE.cycles_window("SPOT", {**self.RAW, "light_type": "Projector"}), (0.2, 1.0, 8.0))
+        spot = {**self.RAW, "light_type": "Projector", "outer_angle": 30.0}
+        rb_gpu = 0.2 / math.tan(math.radians(30.0))
+        self.assertEqual(MODULE.cycles_window("SPOT", spot), (rb_gpu, 1.0, 8.0))
+        self.assertIsNone(MODULE.cycles_window("SPOT", {**self.RAW, "light_type": "Projector"}))
         self.assertIsNone(MODULE.cycles_window("SUN", self.RAW))
         self.assertIsNone(MODULE.cycles_window("AREA", {**self.RAW, "plane_width_m": 1.0, "plane_height_m": 1.0}))
         self.assertIsNone(MODULE.cycles_window("POINT", {**self.RAW, "light_type": "Ambient"}))
         self.assertIsNone(MODULE.cycles_window("POINT", {"light_type": "Omni"}))
-        self.assertIsNone(MODULE.cycles_window("POINT", {**self.RAW, "bulb_radius_m": 0.0}))
+        # The engine lights a zero or tiny bulb as 2 mm (rb_gpu = max(rb, 0.002)).
+        self.assertEqual(MODULE.cycles_window("POINT", {**self.RAW, "bulb_radius_m": 0.0}), (0.002, 1.0, 8.0))
+        self.assertIsNone(MODULE.cycles_window("POINT", {**self.RAW, "radius_m": 0.0}))
 
     def test_fade_fraction_is_the_rule_stand_in(self):
         self.assertEqual(MODULE.FORCED_FADE_FRACTION, 0.2)

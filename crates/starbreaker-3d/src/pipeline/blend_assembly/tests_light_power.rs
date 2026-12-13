@@ -1,5 +1,6 @@
-//! Tests for the engine light rule in `scene.blend` lamps (WOR-1331):
-//! power from `intensity x bulbRadius^2` / plane area, soft size = bulb radius,
+//! Tests for the engine light rule in `scene.blend` lamps (WOR-1331, WOR-1733):
+//! power from the intensity alone (the engine uploads `I / rb_gpu^2`), the window on
+//! the engine's bulb radius `rb_gpu`, soft size = bulb radius,
 //! area rectangle = plane size, `affects_objects = false` and Ambient lights left out;
 //! the Cycles window (punctual and Planar) and the light clip box (WOR-1517).
 
@@ -48,23 +49,53 @@ fn extract(lights: Vec<crate::types::LightInfo>) -> Vec<ExtractedLight> {
 }
 
 #[test]
-fn point_power_is_four_pi_squared_intensity_bulb_radius_squared() {
-    let out = extract(vec![light(serde_json::json!({"attenuation_tweak": 0.5}))]);
-    let expected_factor = 4.0 * PI * PI * 0.2 * 0.2 / 0.25;
-    assert!((out[0].energy_watts - 0.5 * expected_factor).abs() < 1e-4, "{}", out[0].energy_watts);
-    assert_eq!(out[0].power_per_intensity, Some(expected_factor));
-    assert_eq!(out[0].radius, 0.2, "soft size is the bulb radius");
+fn point_power_is_four_pi_squared_intensity_over_tweak_squared_independent_of_bulb() {
+    // The engine uploads `C = I colour / rb_gpu^2` (WOR-1733 capture), so the far field
+    // `C rb_gpu^2 / (t d)^2 = I / (t d)^2` does not depend on the bulb radius.
+    let out = extract(vec![
+        light(serde_json::json!({"name": "small", "attenuation_tweak": 0.5})),
+        light(serde_json::json!({"name": "big", "attenuation_tweak": 0.5, "bulb_radius_m": 0.6})),
+    ]);
+    let expected_factor = 4.0 * PI * PI / 0.25;
+    for lamp in &out {
+        assert!((lamp.energy_watts - 0.5 * expected_factor).abs() < 1e-3, "{} {}", lamp.name, lamp.energy_watts);
+        assert_eq!(lamp.power_per_intensity, Some(expected_factor));
+    }
+    assert_eq!(out[0].radius, 0.2, "soft size is the authored bulb radius");
     assert_eq!(out[0].cutoff_distance, 8.0);
 }
 
 #[test]
-fn area_power_is_pi_squared_intensity_plane_area_and_size_is_the_plane() {
+fn area_power_is_pi_squared_intensity_plane_area_over_engine_radius_squared() {
+    // Planar: `rb_gpu = (w + h) / 4`, so the power is `pi^2 w h / rb_gpu^2`.
     let out = extract(vec![light(serde_json::json!({
         "light_type": "Planar", "semantic_light_kind": "area",
         "plane_width_m": 1.5, "plane_height_m": 0.25}))]);
-    let expected_factor = PI * PI * 1.5 * 0.25;
-    assert!((out[0].energy_watts - 0.5 * expected_factor).abs() < 1e-4, "{}", out[0].energy_watts);
+    let rb_gpu = (1.5 + 0.25) / 4.0;
+    let expected_factor = PI * PI * 1.5 * 0.25 / (rb_gpu * rb_gpu);
+    assert!((out[0].energy_watts - 0.5 * expected_factor).abs() < 1e-3, "{}", out[0].energy_watts);
     assert_eq!((out[0].radius, out[0].area_size_y), (1.5, 0.25));
+}
+
+#[test]
+fn window_uses_the_engine_bulb_radius() {
+    // Omni: max(rb, 0.002); Projector: max(rb, 0.002) / tan(outer half-angle).
+    let out = extract(vec![
+        light(serde_json::json!({"name": "led", "bulb_radius_m": 0.00035})),
+        light(serde_json::json!({"name": "spot", "light_type": "Projector", "semantic_light_kind": "spot",
+            "inner_angle": 20.0, "outer_angle": 30.0})),
+        light(serde_json::json!({"name": "spot_led", "light_type": "Projector", "semantic_light_kind": "spot",
+            "bulb_radius_m": 0.0, "inner_angle": 20.0, "outer_angle": 45.0})),
+    ]);
+    let rb = |name: &str| match out.iter().find(|l| l.name == name).unwrap().window {
+        Some(LightDistance::Punctual(w)) => w.bulb_radius_m,
+        other => panic!("{name}: {other:?}"),
+    };
+    assert!((rb("led") - 0.002).abs() < 1e-7);
+    assert!((rb("spot") - 0.2 / 30.0_f32.to_radians().tan()).abs() < 1e-5);
+    assert!((rb("spot_led") - 0.002).abs() < 1e-6);
+    let spot = out.iter().find(|l| l.name == "spot").unwrap();
+    assert_eq!(spot.radius, 0.2, "the soft size keeps the authored bulb radius");
 }
 
 #[test]
@@ -107,7 +138,9 @@ fn area_lamp_block_is_a_rectangle_of_the_plane_size() {
 fn punctual_and_planar_lamps_get_the_cycles_window_a_sun_does_not() {
     let out = extract(vec![
         light(serde_json::json!({"name": "omni", "attenuation_tweak": 0.5})),
-        light(serde_json::json!({"name": "spot", "light_type": "Projector", "semantic_light_kind": "spot"})),
+        light(serde_json::json!({"name": "spot", "light_type": "Projector", "semantic_light_kind": "spot",
+            "inner_angle": 20.0, "outer_angle": 30.0})),
+        light(serde_json::json!({"name": "spot_no_angle", "light_type": "Projector", "semantic_light_kind": "spot"})),
         light(serde_json::json!({"name": "sun", "light_type": "Sun", "semantic_light_kind": "sun"})),
         light(serde_json::json!({"name": "panel", "light_type": "Planar", "semantic_light_kind": "area",
             "plane_width_m": 1.0, "plane_height_m": 1.0})),
@@ -123,6 +156,8 @@ fn punctual_and_planar_lamps_get_the_cycles_window_a_sun_does_not() {
         }))
     );
     assert!(matches!(window("spot"), Some(LightDistance::Punctual(_))));
+    // rb_gpu of a projector needs its angle: no window without one.
+    assert_eq!(window("spot_no_angle"), None);
     // The engine fades Planar lights at lightRadius too (WOR-1517).
     assert_eq!(window("panel"), Some(LightDistance::Planar(PlanarWindow { radius_m: 8.0, fade_fraction: 0.2 })));
     assert_eq!(window("sun"), None);
@@ -324,7 +359,7 @@ fn windowed_lamps_have_soft_falloff_off_and_the_rest_keep_it() {
     };
     let soft = starbreaker_blend::LA_USE_SOFT_FALLOFF;
     assert_eq!(modes(serde_json::json!({}))[0] & soft, 0);
-    let no_window = modes(serde_json::json!({"bulb_radius_m": 0.0}));
+    let no_window = modes(serde_json::json!({"radius": 0.0, "radius_m": 0.0}));
     assert_eq!(no_window[0] & soft, soft);
 }
 

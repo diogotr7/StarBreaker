@@ -1,11 +1,15 @@
 """Engine light rule for Blender light power (bpy-free, WOR-1331).
 
-Star Engine lights a surface at distance ``d`` with ``I * rb^2 / d^2``
-(``I`` = authored intensity, ``rb`` = bulb radius, far field of
-``attenuationTweak`` ``t``), and a Planar light with ``I * solid angle`` of
-its rectangle. Blender's point light of power ``P`` gives ``P / (4 pi^2 d^2)``
-(measured in Blender 5.3.1). So the power per unit intensity below keeps the
-render in engine scene units. The Cycles window (``cycles_window``,
+Star Engine uploads each light's colour as ``C = I * colour / rb_gpu^2``
+(``I`` = authored intensity, ``rb_gpu`` = the bulb radius its shader uses,
+``engine_bulb_radius``; read from the GPU constants, WOR-1733) and lights a
+surface at distance ``d`` with ``C * phys(d)``, far field ``I / (t d)^2``
+(``t`` = ``attenuationTweak``): the bulb size does not change the light at a
+distance. A Planar light gives ``C * solid angle`` of its rectangle. Blender's
+point light of power ``P`` gives ``P / (4 pi^2 d^2)`` (measured in Blender
+5.3.1). So the power per unit intensity below keeps the render in engine scene
+units. Not reproduced: the engine dims lamps within ~3-4 m of the camera
+(``K`` < 1, rule "The lamp upload, read from the capture"). The Cycles window (``cycles_window``,
 ``window_factor``, ``build_window``; ``planar_window`` for an area lamp) and the light clip box
 (``lamp_clip_box``, ``build_clip_box``, WOR-1517 / WOR-1533) put the engine's
 distance and box terms into the light's node tree (``wire_light_strength``).
@@ -29,11 +33,43 @@ def power_per_intensity(blender_type: str, raw: dict) -> float | None:
         width, height = raw.get("plane_width_m"), raw.get("plane_height_m")
         if width is None or height is None:
             return None
-        return math.pi ** 2 * float(width) * float(height)
+        rb_gpu = engine_bulb_radius(blender_type, raw)
+        if not rb_gpu:
+            return 0.0
+        return math.pi ** 2 * float(width) * float(height) / rb_gpu ** 2
     bulb, tweak = raw.get("bulb_radius_m"), raw.get("attenuation_tweak")
     if bulb is None or tweak is None:
         return None
-    return 4.0 * math.pi ** 2 * float(bulb) ** 2 / float(tweak) ** 2
+    return 4.0 * math.pi ** 2 / float(tweak) ** 2
+
+
+#: Smallest bulb radius the engine uploads: ``rb_gpu = max(rb, 0.002)`` for every
+#: Omni, SoftOmni and Projector of the WOR-1733 GPU capture (2 mm LEDs authored
+#: 0.35 mm). Engine constant, not in the data. The exporter has the same constant.
+ENGINE_MIN_BULB_RADIUS_M = 0.002
+
+
+def engine_bulb_radius(blender_type: str, raw: dict) -> float | None:
+    """The bulb radius the engine's shader uses (``1 / attenuationParams.y``, WOR-1733).
+
+    Omni / SoftOmni: ``max(rb, 0.002)``; Projector: that over ``tan(outer half-angle)``;
+    Planar: ``(width + height) / 4``. None when a field it needs is missing.
+    """
+    if blender_type == "AREA":
+        width, height = raw.get("plane_width_m"), raw.get("plane_height_m")
+        if width is None or height is None:
+            return None
+        return (float(width) + float(height)) / 4.0
+    bulb = raw.get("bulb_radius_m")
+    if bulb is None:
+        return None
+    rb = max(float(bulb), ENGINE_MIN_BULB_RADIUS_M)
+    if blender_type == "SPOT":
+        outer = raw.get("outer_angle")
+        if outer is None or not 0.0 < float(outer) < 90.0:
+            return None
+        return rb / math.tan(math.radians(float(outer)))
+    return rb
 
 
 def affects_surfaces(raw: dict) -> bool:
@@ -69,25 +105,28 @@ FORCED_FADE_FRACTION = 0.2
 
 
 def cycles_window(blender_type: str, raw: dict) -> tuple[float, float, float] | None:
-    """``(bulb_radius_m, attenuation_tweak, radius_m)`` of a lamp that gets the Cycles window.
+    """``(rb_gpu, attenuation_tweak, radius_m)`` of a lamp that gets the Cycles window.
 
-    Rule section 2, "Cycles window": Omni / SoftOmni / Projector lights only.
-    None for a Sun, an Area or an Ambient light, for an old package without the
-    fields, and for a light whose power is zero or undefined (a field not > 0).
+    Rule section 2, "Cycles window": Omni / SoftOmni / Projector lights only, on the
+    engine's bulb radius (``engine_bulb_radius``). None for a Sun, an Area or an
+    Ambient light, for an old package without the fields, and for a light whose
+    window is undefined (tweak or light radius not > 0, a projector without angle).
     """
     if blender_type not in ("POINT", "SPOT") or power_per_intensity(blender_type, raw) is None:
         return None
-    values = tuple(raw.get(key) for key in ("bulb_radius_m", "attenuation_tweak", "radius_m"))
-    if any(value is None or float(value) <= 0.0 for value in values):
+    rb_gpu = engine_bulb_radius(blender_type, raw)
+    values = tuple(raw.get(key) for key in ("attenuation_tweak", "radius_m"))
+    if rb_gpu is None or any(value is None or float(value) <= 0.0 for value in values):
         return None
-    return tuple(float(value) for value in values)
+    return (rb_gpu, *(float(value) for value in values))
 
 
 def window_strength(window: tuple[float, float, float], d: float, fade_fraction: float = FORCED_FADE_FRACTION) -> float:
     """Emission strength at distance ``d``: ``phys(d) * fade(d) * (t d / rb)^2``.
 
     ``phys(d) = 1 / (1 + t max(d/rb - 1, 0))^2``, ``fade(d) = saturate((1 - d/R) / f)^2``.
-    The last factor cancels the far-field ``rb^2 / t^2`` in the lamp power.
+    ``rb`` is the engine's ``rb_gpu``. The last factor turns the far-field lamp power
+    ``I / t^2`` into the engine's ``I / rb_gpu^2 * phys(d)``.
     """
     rb, t, radius = window
     phys = 1.0 / (1.0 + t * max(d / rb - 1.0, 0.0)) ** 2

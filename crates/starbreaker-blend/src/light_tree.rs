@@ -32,12 +32,14 @@ pub struct LightGobo<'a> {
 /// `centre_distance`, as the engine's `length(surfaceToLightCenterCR)`; not Ray
 /// Length, which runs to the sampled bulb point, WOR-1611) the Emission strength is
 /// `phys(d) * fade(d) * (t d / rb)^2`, `phys(d) = 1 / (1 + t max(d/rb - 1, 0))^2`,
-/// `fade(d) = saturate((1 - d/R) / f)^2`. The last factor cancels the
-/// `rb^2 / t^2` in the lamp power, so Cycles follows the engine for `d > rb`
-/// when the lamp's soft falloff is off (`set_lamp_hard_falloff`).
+/// `fade(d) = saturate((1 - d/R) / f)^2`. The last factor turns the far-field
+/// lamp power `I / t^2` into the engine's `I / rb^2 * phys(d)` (WOR-1733), so
+/// Cycles follows the engine for `d > rb` when the lamp's soft falloff is off
+/// (`set_lamp_hard_falloff`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LightWindow {
-    /// `rb`, `sizeParams.bulbRadius` in metres.
+    /// `rb`: the bulb radius the engine's shader uses (`rb_gpu`, from
+    /// `sizeParams.bulbRadius`; WOR-1733), in metres.
     pub bulb_radius_m: f32,
     /// `t`, `miscParams.attenuationTweak`.
     pub attenuation_tweak: f32,
