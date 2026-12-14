@@ -8,18 +8,18 @@ a shadow instead, which darkened the lit cockpit to about half of the game.
 
 ``apply_area_lights`` runs at the end of an import and of each material refresh (``package_ops``):
 
-1. sets ``use_shadow`` of each lamp from its record's ``shadow_casting`` (``scene.blend`` lamps are
-   written with a shadow; ``create_light`` already sets it);
-2. sorts every mesh of the package into the room (``interiors[].room_volumes[]``, any container:
+1. sorts every mesh of the package into the room (``interiors[].room_volumes[]``, any container:
    the volumes meet in world space) that holds its world bounding-box centre, an object-level
    approximation of the stencil test; a mesh in no room is outside;
-3. links each ``affects_this_area_only`` lamp (Cycles light linking, receivers) to the meshes of the
+2. links each ``affects_this_area_only`` lamp (Cycles light linking, receivers) to the meshes of the
    room that holds the lamp, or to the meshes outside every room for a lamp outside every room. One
-   receiver collection (``SB Area <room>``, not in the scene) per room in use.
+   receiver collection (``SB Area <room>``, not in the scene) per placed interior and room GUID;
+3. sets ``use_shadow`` from each lamp record's ``shadow_casting``. When room data is missing and
+   placement cannot resolve an area-limited lamp's room, it keeps the shadow as a containment
+   approximation and links the lamp to package meshes outside the known rooms.
 
-Each run first unlinks the lamps and removes the receiver collections of the last run. A package
-without room volumes links nothing (every point is outside). The package root holds the report
-(``starbreaker_area_light_report``).
+Each run first unlinks the lamps and removes the receiver collections of the last run.
+The package root holds the report (``starbreaker_area_light_report``).
 
 Not modelled: a mesh that spans two rooms is lit by the lamps of its centre's room only (as an object
 registered in one area), and portals between areas are not read. A receiver collection holds its meshes
@@ -29,6 +29,7 @@ as a second collection user; ``projected_decal_meshes.decal_object`` skips it wh
 from __future__ import annotations
 
 import json
+from collections import Counter
 from typing import Any
 
 import bpy
@@ -48,7 +49,8 @@ from ..constants import (
 )
 
 AREA_COLLECTION_PREFIX = "SB Area "
-OUTSIDE = ""
+OUTSIDE = "outside"
+UNRESOLVED = "unresolved"
 
 
 def remove_area_lights(package_root: Any) -> None:
@@ -87,48 +89,66 @@ class AreaLightsMixin:
         objects = [package_root, *package_root.children_recursive]
         anchors = {index: self._interior_anchor(objects, index, interior) for index, interior in enumerate(scene.interiors)}
         records = alr.light_records_by_owner(scene)
-        lamps = [obj for obj in objects if obj.type == "LIGHT"]
-        shadows = self._apply_record_shadows(lamps, records, anchors)
-
-        segments: list[tuple[str, dict[str, Any]]] = []  # (room key, segment) in container order
-        frames: list[tuple[np.ndarray, list[int]]] = []  # world -> container-local, segment indices
+        room_names = {}
+        frames: dict[int, tuple[np.ndarray, list[dict[str, Any]], list[str]]] = {}
+        has_unplaced_rooms = False
         for index, interior in enumerate(scene.interiors):
             volumes = interior.raw.get("room_volumes") or []
-            if not volumes or anchors.get(index) is None:
+            if not volumes:
+                continue
+            if anchors[index] is None:
+                has_unplaced_rooms = True
                 continue
             to_local = np.array((anchors[index].matrix_world @ SCENE_AXIS_CONVERSION).inverted())
-            first = len(segments)
-            segments.extend((f"{interior.name}/{volume.get('room_name') or volume.get('room')}", volume) for volume in volumes)
-            frames.append((to_local, list(range(first, len(segments)))))
-        report: dict[str, Any] = {"shadow_on": shadows[0], "shadow_off": shadows[1], "rooms": len({k for k, _ in segments})}
-        if not segments:
-            package_root[PROP_AREA_LIGHT_REPORT] = json.dumps(report, sort_keys=True)
-            return report
+            keys = []
+            for volume in volumes:
+                guid = volume["room"]
+                key = f"{index}/{guid}"
+                name = volume.get("room_name") or guid
+                room_names[key] = f"{interior.name}/{name}"
+                keys.append(key)
+            frames[index] = (to_local, volumes, keys)
 
         def room_of(points: np.ndarray) -> list[str]:
             keys = [OUTSIDE] * len(points)
-            for to_local, indices in frames:
+            for to_local, volumes, segment_keys in frames.values():
                 local = points @ to_local[:3, :3].T + to_local[:3, 3]
-                hit = rooms.room_index_of_points([segments[i][1] for i in indices], local)
+                hit = rooms.room_index_of_points(volumes, local)
                 for row, found in enumerate(hit):
                     if found >= 0 and keys[row] == OUTSIDE:
-                        keys[row] = segments[indices[found]][0]
+                        keys[row] = segment_keys[found]
             return keys
+
+        matched_lamps = []
+        for lamp in (obj for obj in objects if obj.type == "LIGHT"):
+            owner = self._lamp_owner(lamp, anchors)
+            name = alr.source_name(lamp.get(PROP_SOURCE_NODE_NAME), lamp.name)
+            record = alr.lamp_record(records, owner, name)
+            if record is not None:
+                # A root-entity lamp may be parented to a roomless interior anchor.
+                record_owner = owner if name in records[owner] else alr.ENTITIES
+                matched_lamps.append((lamp, record_owner, record))
+        area_lamps = [(lamp, owner) for lamp, owner, record in matched_lamps if record.get("affects_this_area_only")]
+        lamp_points = np.array([tuple(lamp.matrix_world.translation) for lamp, _ in area_lamps],
+                               dtype=np.float64).reshape(-1, 3)
+        lamp_rooms = {}
+        for (lamp, owner), key in zip(area_lamps, room_of(lamp_points)):
+            room_data_missing = not frames or has_unplaced_rooms or (owner is not None and owner not in frames)
+            lamp_rooms[lamp] = UNRESOLVED if key == OUTSIDE and room_data_missing else key
 
         meshes = [obj for obj in objects if obj.type == "MESH" and not obj.get(PROP_ENV_PROBE_ID)]
         mesh_rooms = room_of(np.array([_world_centre(obj) for obj in meshes], dtype=np.float64).reshape(-1, 3))
-        area_lamps = [lamp for lamp in lamps if (self._lamp_record(lamp, records, anchors) or {}).get("affects_this_area_only")]
-        lamp_rooms = room_of(np.array([tuple(lamp.matrix_world.translation) for lamp in area_lamps],
-                                      dtype=np.float64).reshape(-1, 3))
         receivers: dict[str, Any] = {}
         receiver_counts: dict[str, int] = {}
-        for key in sorted(set(lamp_rooms)):
-            collection = bpy.data.collections.new(f"{AREA_COLLECTION_PREFIX}{key or 'outside'}")
+        lamps_per_room = Counter(lamp_rooms.values())
+        for key in sorted(lamps_per_room):
+            collection = bpy.data.collections.new(f"{AREA_COLLECTION_PREFIX}{room_names.get(key, key)}")
             collection[PROP_AREA_RECEIVERS] = package_root
+            receiver_room = OUTSIDE if key == UNRESOLVED else key
             for obj, room in zip(meshes, mesh_rooms):
-                if room == key:
+                if room == receiver_room:
                     collection.objects.link(obj)
-            receiver_counts[key or "outside"] = len(collection.objects)
+            receiver_counts[key] = len(collection.objects)
             if not collection.objects:
                 # Cycles treats a collection with no include members as unrestricted.
                 # An Empty in the receiver set admits no geometry.
@@ -136,37 +156,38 @@ class AreaLightsMixin:
                 collection.objects.link(empty_receiver)
                 collection[PROP_AREA_EMPTY_RECEIVER] = empty_receiver
             receivers[key] = collection
-        for lamp, key in zip(area_lamps, lamp_rooms):
+        for lamp, key in lamp_rooms.items():
             lamp.light_linking.receiver_collection = receivers[key]
             lamp[PROP_AREA_LIGHT_ROOM] = key
-        report.update({
+        shadow_on = shadow_off = 0
+        for lamp, _, record in matched_lamps:
+            shadow = True if lamp_rooms.get(lamp) == UNRESOLVED else record.get("shadow_casting")
+            if shadow is not None:
+                lamp.data.use_shadow = bool(shadow)
+                shadow_on += bool(shadow)
+                shadow_off += not shadow
+        report = {
+            "shadow_on": shadow_on,
+            "shadow_off": shadow_off,
+            "rooms": len(room_names),
             "meshes": len(meshes),
-            "meshes_outside": mesh_rooms.count(OUTSIDE),
+            "meshes_outside": mesh_rooms.count(OUTSIDE) if frames and not has_unplaced_rooms else None,
             "lamps_linked": len(area_lamps),
-            "lamps_per_room": {key or "outside": lamp_rooms.count(key) for key in receivers},
+            "lamps_per_room": dict(lamps_per_room),
             "receivers_per_room": receiver_counts,
-        })
+        }
         package_root[PROP_AREA_LIGHT_REPORT] = json.dumps(report, sort_keys=True)
         print(f"StarBreaker area lights: {len(area_lamps)} lamps linked to {len(receivers)} receiver sets, "
-              f"shadows on {shadows[0]} / off {shadows[1]}")
+              f"shadows on {shadow_on} / off {shadow_off}")
         return report
 
     @staticmethod
-    def _lamp_record(lamp: Any, records: dict, anchors: dict[int, Any]) -> dict[str, Any] | None:
-        """The record of a lamp: the interior whose anchor holds it, else the entities."""
-        owner = None
+    def _lamp_owner(lamp: Any, anchors: dict[int, Any]) -> int | None:
+        """Find the nearest interior anchor in the lamp's parent chain."""
         parent = lamp.parent
-        while parent is not None and owner is None:
+        while parent is not None:
             owner = next((index for index, anchor in anchors.items() if anchor is not None and anchor == parent), None)
+            if owner is not None:
+                return owner
             parent = parent.parent
-        return alr.lamp_record(records, owner, alr.source_name(lamp.get(PROP_SOURCE_NODE_NAME), lamp.name))
-
-    def _apply_record_shadows(self, lamps: list[Any], records: dict, anchors: dict[int, Any]) -> tuple[int, int]:
-        on = off = 0
-        for lamp in lamps:
-            shadow = (self._lamp_record(lamp, records, anchors) or {}).get("shadow_casting")
-            if shadow is None:
-                continue
-            lamp.data.use_shadow = bool(shadow)
-            on, off = on + bool(shadow), off + (not shadow)
-        return on, off
+        return None

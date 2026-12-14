@@ -121,8 +121,14 @@ def _existing_package_roots(scene_path: str | Path) -> list[bpy.types.Object]:
 
 
 def _remove_existing_package_instances(scene_path: str | Path) -> int:
+    roots = _existing_package_roots(scene_path)
+    if not roots:
+        return 0
+    from .importer.area_lights import remove_area_lights
+
     removed = 0
-    for package_root in _existing_package_roots(scene_path):
+    for package_root in roots:
+        remove_area_lights(package_root)
         for obj in reversed(_iter_package_objects(package_root)):
             bpy.data.objects.remove(obj, do_unlink=True)
             removed += 1

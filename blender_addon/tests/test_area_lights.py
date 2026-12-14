@@ -39,6 +39,9 @@ def _load_area_lights():
 
 
 class _Object(dict):
+    __eq__ = object.__eq__
+    __hash__ = object.__hash__
+
     def __init__(self, name, kind="EMPTY", parent=None):
         super().__init__()
         self.name, self.type, self.parent = name, kind, parent
@@ -83,11 +86,23 @@ class AreaLightRefreshTests(unittest.TestCase):
 @unittest.skipUnless(BLENDER and Path(BLENDER).is_file(), "requires Blender (set BLENDER_BIN)")
 class AreaLightCyclesTests(unittest.TestCase):
     def test_empty_room_lamp_does_not_light_other_meshes(self):
+        self._run_probe("empty")
+
+    def test_missing_room_data_keeps_shadows_and_excludes_unrelated_geometry(self):
+        self._run_probe("missing")
+
+    def test_repeated_room_placements_have_independent_receivers(self):
+        self._run_probe("placements")
+
+    def test_package_replacement_removes_receivers_and_empty_markers(self):
+        self._run_probe("replace")
+
+    def _run_probe(self, scenario):
         probe = Path(__file__).with_name("area_lights_blender_probe.py")
         with tempfile.TemporaryDirectory() as directory:
             run = subprocess.run(
                 [BLENDER, "-b", "--factory-startup", "--threads", "2", "--python-exit-code", "1",
-                 "--python", str(probe), "--", directory],
+                 "--python", str(probe), "--", directory, scenario],
                 capture_output=True, text=True, timeout=90,
             )
         self.assertEqual(run.returncode, 0, run.stdout[-3000:] + run.stderr[-3000:])

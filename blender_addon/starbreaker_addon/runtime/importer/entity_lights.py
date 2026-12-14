@@ -5,9 +5,8 @@ from dataclasses import replace
 def apply_authored_light_fields(light_data, light):
     """Override legacy sizing only when the package supplies the authored field."""
     raw = getattr(light, "raw", {})
-    # The engine's shadow mask follows shadowCasting alone; an affects_this_area_only
-    # light is confined by its area (stencil), which area_lights.py models by light linking.
-    shadow = raw.get("shadow_casting")
+    # Keep shadows on area lamps until the room link pass establishes containment.
+    shadow = True if raw.get("affects_this_area_only") else raw.get("shadow_casting")
     if shadow is not None and hasattr(light_data, "use_shadow"):
         light_data.use_shadow = bool(shadow)
     bulb = raw.get("bulb_radius_m")

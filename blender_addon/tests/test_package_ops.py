@@ -375,9 +375,20 @@ class PackageOpsTests(unittest.TestCase):
         )
         self.bpy.data.objects.extend([package_root, child, other_root])
 
-        removed = self.package_ops._remove_existing_package_instances(scene_path)
+        from unittest.mock import patch
+        area_lights = types.ModuleType("sb_pkg_test_runtime.importer.area_lights")
+        cleaned_roots = []
+
+        def remove_area_lights(root):
+            self.assertIn(root, self.bpy.data.objects)
+            cleaned_roots.append(root)
+
+        area_lights.remove_area_lights = remove_area_lights
+        with patch.dict(sys.modules, {area_lights.__name__: area_lights}):
+            removed = self.package_ops._remove_existing_package_instances(scene_path)
 
         self.assertEqual(removed, 2)
+        self.assertEqual(cleaned_roots, [package_root])
         self.assertEqual(self.bpy.data.objects.removed, [("Vulture Child", True), ("StarBreaker DRAK Vulture", True)])
         self.assertEqual(list(self.bpy.data.objects), [other_root])
 
