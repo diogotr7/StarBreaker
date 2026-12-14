@@ -81,6 +81,25 @@ class FragmentScopeOptionsTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "no option"):
             fragment_scope_options([_clip("gear_open", _fragment([]))], "Gear", "Retract")
 
+    def test_each_owner_plays_its_own_option(self) -> None:
+        # WOR-1856: each item has its own Mannequin controller, so a fragment several
+        # items carry (a seat and an arm, both "SeatState") plays in each of them.
+        seat = {**_clip("seat_retract", _fragment([], frag_tags=["Retract"])), "owner_entity": "Seat"}
+        arm = {**_clip("arm_retract", _fragment([], frag_tags=["Retract"])), "owner_entity": "Arm"}
+        options = fragment_scope_options([arm, seat], "Gear", "Retract")
+        self.assertEqual(sorted(options), [("arm_retract", 0), ("seat_retract", 0)])
+
+    def test_an_owner_without_option_does_not_refuse_the_others(self) -> None:
+        seat = {**_clip("seat_retract", _fragment([], frag_tags=["Retract"])), "owner_entity": "Seat"}
+        arm = {**_clip("arm_deploy", _fragment([], frag_tags=["Deploy"])), "owner_entity": "Arm"}
+        self.assertEqual(fragment_scope_options([arm, seat], "Gear", "Retract"), [("seat_retract", 0)])
+
+    def test_a_missing_option_weight_counts_as_one(self) -> None:
+        # Older exports wrote null when the ADB had no OptionWeight (WOR-1856).
+        clips = [_clip("light", _fragment(["Gear_A"], weight=0.5)),
+                 _clip("plain", _fragment(["Gear_A"], weight=None))]
+        self.assertIn(("plain", 0), fragment_scope_options(clips, "Gear", "Deploy"))
+
     def test_an_export_without_scope_defs_is_refused(self) -> None:
         clips = [_clip("gear_open", _fragment([], scope_defs=None))]
         with self.assertRaisesRegex(ValueError, "scope_defs"):

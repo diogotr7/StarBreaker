@@ -1896,7 +1896,7 @@ Each animation clip object (`animation/serialise.rs`, `clip_to_json`) contains:
   samples). The addon uses it as the anchor for
   `result = bind ⋅ (start⁻¹ ⋅ sample)`; CAF clips omit both and the addon
   anchors on the first sample.
-- `fragments` — optional Mannequin ADB fragment metadata for clips reached from the owning entity's `SAnimationControllerParams` (`animation/mannequin.rs`): `fragment`, `guid`, `tags`, `frag_tags`, `blend_out_duration`, `option_weight`, `scopes`, `scope_defs`, `animations` (each with `name`, `blend` timings, and optional `flags` / `speed`), and optional `procedurals`
+- `fragments` — optional Mannequin ADB fragment metadata for clips reached from the owning entity's `SAnimationControllerParams` (`animation/mannequin.rs`): `fragment`, `guid`, `tags`, `frag_tags`, `blend_out_duration`, `option_weight`, `scopes`, `scope_defs`, `animations` (each with `name`, `blend` timings, and optional `flags` / `speed`), and optional `procedurals`. `option_weight` is absent when the ADB fragment sets no `OptionWeight` (Mannequin then weighs the option 1); exports before WOR-1856 wrote `null` there. Each entity runs its own Mannequin controller: a fragment that several owners carry (e.g. `SeatState` on a pilot seat and on the arms it drives, each clip with its own `owner_entity`) plays one option per scope in each owner
   - `scope_defs` — optional, present whenever `scopes` is: one record per
     name in `scopes`, in the same order, from the ControllerDef `ScopeDefs`
     entry of that scope: `name`, `tags` (the ScopeDef `Tags` split on `+`;

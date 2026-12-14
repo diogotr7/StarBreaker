@@ -54,3 +54,27 @@ fn fragment_carries_scope_defs_in_scope_order() {
         ])
     );
 }
+
+/// An ADB fragment with no `OptionWeight` attribute (most seat-item `SeatState`
+/// fragments) has no `option_weight` key: never a `null` (WOR-1856). A weight the
+/// ADB sets is kept.
+#[test]
+fn option_weight_absent_when_adb_has_none() {
+    let controller_bytes = crate::test_xml::encode(CONTROLLER);
+    let controller = controller_def_from_xml(&starbreaker_cryxml::from_bytes(&controller_bytes).unwrap());
+    let adb_xml = ADB.replace(
+        "</Gear>",
+        r#"<Fragment Tags="" FragTags="Retract" OptionWeight="0.5">
+        <AnimLayer><Animation name="gear_retract" /></AnimLayer>
+      </Fragment>
+    </Gear>"#,
+    );
+    let adb_bytes = crate::test_xml::encode(&adb_xml);
+    let adb = starbreaker_cryxml::from_bytes(&adb_bytes).unwrap();
+    let mut fragments = Vec::new();
+    collect_mannequin_fragments(&adb, adb.root(), None, false, &controller, &mut fragments);
+
+    assert_eq!(fragments.len(), 2);
+    assert!(fragments[0].get("option_weight").is_none(), "{}", fragments[0]);
+    assert_eq!(fragments[1]["option_weight"], serde_json::json!(0.5));
+}

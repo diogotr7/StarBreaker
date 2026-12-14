@@ -209,9 +209,12 @@ fn mannequin_fragment_json(
         "tags": split_tag_list(attrs.get("Tags").copied().unwrap_or_default()),
         "frag_tags": split_tag_list(attrs.get("FragTags").copied().unwrap_or_default()),
         "blend_out_duration": parse_f32_attr(attrs.get("BlendOutDuration").copied()),
-        "option_weight": parse_f32_attr(attrs.get("OptionWeight").copied()),
         "animations": animations,
     });
+    // Absent when the ADB sets no weight; a `null` broke consumers that read a number (WOR-1856).
+    if let Some(weight) = parse_f32_attr(attrs.get("OptionWeight").copied()) {
+        fragment["option_weight"] = serde_json::json!(weight);
+    }
     if let Some(scope_list) = controller.fragment_scopes.get(group) {
         fragment["scopes"] = serde_json::json!(scope_list);
         fragment["scope_defs"] = serde_json::json!(controller.scope_defs_for(scope_list));
