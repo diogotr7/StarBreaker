@@ -695,10 +695,54 @@ are settled from the files alone:
   scene's sun lamp is **`S = π · SunColor`** per channel (`SunColor` 1.185 / 0.840 / 0.647,
   `SunDir` 0.585 / 0.731 / 0.351 in the ship frame, the same for both ships).
 
-The space interior (ship lamps only) is the habitation room of poses A/B, whose absolute
-gap is already measured: ~3x under the game (above). What is left is the space exterior,
-and it needs a Blender render of the space scene against `ext_*` (linear EXR first, then
-the full chain). That waits for the fleet capture to finish (the owner's hold on WOR-1317).
+**The space scene, rendered (WOR-1818, 14 Dec).** Scripts and renders: `ships/wor1818/`
+(`space_render.py`, `cmp_space.py`, `passes_render.py`, `probe_pano.py`, `probe_ambient.py`,
+`only_uploaded.py`, `ship_only.py`). Cycles, linear EXR against the capture's tone-map
+input (`*_tonemap_input_515987_*`, 2x2 mean), no tone map.
+
+- **The exterior matches with the sun alone: render/game 0.94 to 1.03.** Ship only (the
+  hangar rig removed), black world, one sun `S = π · SunColor` along `SunDir`, the exact
+  `poses.tsv` cameras. `ext_panel_close`: frame median 0.94, panel patches 0.97 / 1.00 / 1.00;
+  `ext_front34`: 1.03 (ship pixels). No scale on the star. The game's spawned Clipper wears
+  the entity's own palette (`drak_clipper_default`: grey 0.038 / 0.026, orange tertiary),
+  not a paint, so the scene is built without `--paint` (`clipper_default.blend`). With the
+  Apis paint of the WOR-1733 scenes the panel reads 7x over: a compare against these captures
+  must use the palette the capture shows.
+- **The WOR-1733 pose A/B renders had hangar light in them.** `clipper_int.blend` is the
+  open-door ship in the hangar rig. With the rig removed (`ship_only.py`), pose A falls from
+  0.38 to 0.27 (frame) and the lit surfaces from 0.70 to 0.28. So in a deep-space scene the
+  habitation room is ~3.5x under the game on lit and dim surfaces alike.
+- **The capture has no GI. Indirect light is one probe at intensity 2.5.** The pose A frame
+  runs `TiledDeferredShadingCS` and no `GlobalIllumination_*` / `ShadeEPRC` pass. Its light
+  list holds one `PROBE` (colour 2.5 2.5 2.5 = the probe `intensity`, at ship
+  (0.25, 3.44, 3.17), `1/R` 0.18), and pose B the same. A model of that probe (the room
+  seen from the probe point, direct-lit diffuse plus emission, as a cosine-weighted ambient
+  `g · albedo · E(n) / π` replacing Cycles' indirect diffuse; at `g` = 1 it gives the same
+  frame median as Cycles' indirect, 6.8e-5 against 6.2e-5) lifts pose A (ship only) from
+  0.34 to 0.45 at `g` = 2.5, dim surfaces 0.35 to 0.47, lit 0.31 to 0.36. The probe gain is
+  real but is not the main gap.
+- **The game's own lamps light the room ~7x more than ours.** The 27 uploaded lamps of pose
+  A all have shadow mask 0 (no shadow map). Rendering only them (23 matched by name,
+  the 4 weak ceiling projectors with C 0.2-0.4 missed), shadows off, every other lamp
+  off: lit surfaces 0.13, frame 0.22 (`g` = 0). Shadows on: 0.11 / 0.18, so shadows are not
+  it. Yet the uploaded constants follow the export: `C = K · I / rb_gpu²`
+  (`LightGroup-008-001`: I 3.7, C 298, K 0.25), the Blender lamp is `4π² · I`
+  (146 W), and `GetPhysicalLightAttenuation` with `t` = 1 gives `rb²/d²` beyond the bulb,
+  so the engine's light is `K · I / d²` and ours `I / d²` (K ≤ 1: ours is the brighter
+  one per lamp). Both sun and lamps shade with `DiffuseLambert(NdotL) = NdotL` (`ShadeLib`),
+  no `π` on either, and the sun matches. So the factor is not in the lamp power, the
+  falloff, the shadows, the Lambert normalisation or the probe gain, and the same pipeline
+  gives the star exactly.
+
+Not decided. What would decide it: (1) whether `523202` is the pose A/B scene buffer the
+tone map reads (the WOR-1733 README says "likely, not confirmed"; the scene meter on it
+agrees with the stored `logLumScene` to 0.08 EV, which supports it). The WOR-1821
+`int_engine_room` shot has no RenderDoc frame, so the deep-space interior has no second
+absolute reference. (2) A per-lamp check: one interior lamp alone against its pool in a
+capture, which no saved capture has.
+
+Nothing changes in the exporter or the add-on. The sun rule for space scenes is
+`S = π · SunColor` (no scale); there is still no single lamp rule.
 
 **The yellow paint against the palette (WOR-1729).** The hull patch chroma in display
 linear is r/g 1.56, b/g 0.30 in the render (`t = 1`) and 1.55 / 0.32 in the game, so the
@@ -1071,4 +1115,4 @@ the constants are registered in `docs/game-tone-map-and-exposure.md`).
 | Planar lights: distance window `fade(d)` in Cycles | exporter lamp node tree (`light_tree.rs` `PlanarWindow`) + add-on `create_light` | exporter built (WOR-1517); add-on open |
 | light clip box (`RelativeClipBounds`, `ClipFadeAABB`) in the export and the Cycles lamp tree | exporter: `clip_box` light field (`socpak/light_clip_box.rs`), lamp node tree (`starbreaker-blend` `light_tree_clip.rs`); add-on `create_light` | exporter built (WOR-1517); add-on open |
 | render comparison against shot 1 | add-on | window only: bg/hull 2.31 -> 0.83 with `f = 0.2` (WOR-1361); albedo still open (WOR-1359) |
-| shot 1 wall fills ~3x over the game against the keys | fit found, unproven | WOR-1683: the wall/hull gap fits the engine lighting with `attenuationTweak` = 1 (3.68 to 1.29, and the wall error no longer grows with distance); not proven from CPU code, exporter unchanged. WOR-1729: the uniform ~0.55x fits one global light scale `k` of 2 to 2.5 (render luminance about 1.2 EV under the engine's against the exe curve), which puts the Clipper 1, 4, 5 and 7 matched cameras in 0.67-1.5x. Cause not found (meter mode 3 has the wrong sign; lamps-only vs all light untested). The small-`t` lamps light under 1.3% of any matched frame, so `t = 1` cannot be tested there. Paint hue matches. WOR-1731: not the display pass (no gamma bend, no clipping at 255); no light-scale CVar; the exe without symbols does not reach the lamp upload. Captures raised to the owner. WOR-1733: the capture profile has Gamma, Brightness and Contrast at default, SDR output. WOR-1733 scripted shots with the game's HDR target: the meter is right (1.07-1.24x on the game's own target); in pose A the factor is on all light (emitters on the line with the walls), but in target units it is about 30x there, not 2.3x, so it does not fit the hangar fit. WOR-1733 lamp upload read from the capture: default state; `f` = 0.2 and `t` = 1 on every uploaded lamp; `C = I colour / rb_gpu^2 * K` (exact `rb_gpu` rules per type; `K` ≈ 1 beyond ~3-4 m from the camera, dimmer nearer), so the game's light is `K I`, independent of bulb size, while the export is ∝ `I rb^2`: the gap is `1/rb^2` (room rb 0.2: ~25x; hangar floods rb 0.5: ~4x). Exporter fix pending a hangar re-check. WOR-1818: exposure chain read whole from the capture (scene meter matches; mode 3 = incident clamped to scene −1.5/+1 EV, +1 in A/B; the 1.46x is the grading LUT's shadow lift). The chain reproduces poses A/B (k 2.9/3.25 against 2.6/3.2 absolute). Under it, the ship lamps want ~3x in deep space and 0.05-0.16x in the hangar hand shots 6/7, and the hangar keys want 1.4 to >8x. No single lamp rule or exposure step fits. Aux/emergency states ruled out by hue. Needs a hangar-session capture (owner card). No hand scale |
+| shot 1 wall fills ~3x over the game against the keys | fit found, unproven | WOR-1683: the wall/hull gap fits the engine lighting with `attenuationTweak` = 1 (3.68 to 1.29, and the wall error no longer grows with distance); not proven from CPU code, exporter unchanged. WOR-1729: the uniform ~0.55x fits one global light scale `k` of 2 to 2.5 (render luminance about 1.2 EV under the engine's against the exe curve), which puts the Clipper 1, 4, 5 and 7 matched cameras in 0.67-1.5x. Cause not found (meter mode 3 has the wrong sign; lamps-only vs all light untested). The small-`t` lamps light under 1.3% of any matched frame, so `t = 1` cannot be tested there. Paint hue matches. WOR-1731: not the display pass (no gamma bend, no clipping at 255); no light-scale CVar; the exe without symbols does not reach the lamp upload. Captures raised to the owner. WOR-1733: the capture profile has Gamma, Brightness and Contrast at default, SDR output. WOR-1733 scripted shots with the game's HDR target: the meter is right (1.07-1.24x on the game's own target); in pose A the factor is on all light (emitters on the line with the walls), but in target units it is about 30x there, not 2.3x, so it does not fit the hangar fit. WOR-1733 lamp upload read from the capture: default state; `f` = 0.2 and `t` = 1 on every uploaded lamp; `C = I colour / rb_gpu^2 * K` (exact `rb_gpu` rules per type; `K` ≈ 1 beyond ~3-4 m from the camera, dimmer nearer), so the game's light is `K I`, independent of bulb size, while the export is ∝ `I rb^2`: the gap is `1/rb^2` (room rb 0.2: ~25x; hangar floods rb 0.5: ~4x). Exporter fix pending a hangar re-check. WOR-1818: exposure chain read whole from the capture (scene meter matches; mode 3 = incident clamped to scene −1.5/+1 EV, +1 in A/B; the 1.46x is the grading LUT's shadow lift). The chain reproduces poses A/B (k 2.9/3.25 against 2.6/3.2 absolute). Under it, the ship lamps want ~3x in deep space and 0.05-0.16x in the hangar hand shots 6/7, and the hangar keys want 1.4 to >8x. No single lamp rule or exposure step fits. Aux/emergency states ruled out by hue. Needs a hangar-session capture (owner card). No hand scale. WOR-1818 space scene (WOR-1821 captures): the exterior matches with the star alone (`S = π · SunColor`, 0.94-1.03, entity palette `drak_clipper_default`); the WOR-1733 A/B renders carried hangar light (ship only: 0.27); no GI in the capture, one probe at 2.5 (+30%); the game's 27 uploaded lamps alone, unshadowed, give lit surfaces 0.13 although C, falloff and Lambert match the export. Interior factor ~3.5x unexplained |
