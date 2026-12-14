@@ -9,7 +9,8 @@ and one whose +Z face alone is bright. The probe runs ``apply_environment_probes
 renders, in Cycles with no lamp, the room walls seen from the probe centre, against
 ``albedo · (1/π) ∫ cube · max(0, n·ω) dω · intensity · colour`` (``env_probe_utils``). It
 also renders the wall under engine Ambient lights (their gain on the fill), checks that the room is hidden from diffuse rays, that a rerun leaks nothing, and that
-a scene with no probe gives the room back. ``test_environment_probe_blender.py`` runs it.
+a scene with no probe gives the room back. The fill is the Game match lighting mode: the
+probe switches to Realistic and back and checks that each state comes back (WOR-1897). ``test_environment_probe_blender.py`` runs it.
 """
 
 from __future__ import annotations
@@ -31,8 +32,9 @@ sys.path[:0] = [str(TESTS.parent), str(TESTS)]
 from starbreaker_addon.manifest import InteriorContainerRecord  # noqa: E402
 from starbreaker_addon.runtime import env_probe_utils as epu  # noqa: E402
 from starbreaker_addon.runtime.constants import (  # noqa: E402
-    PROP_ENV_PROBE_HID_DIFFUSE, PROP_ENV_PROBE_HID_GLOSSY, PROP_ENV_PROBE_ID, PROP_ENV_PROBE_MIS_OFF, PROP_ENV_PROBE_REPORT, PROP_INTERIOR_INDEX, PROP_PACKAGE_ROOT,
-    SCENE_AXIS_CONVERSION,
+    LIGHTING_MODE_GAME_MATCH, LIGHTING_MODE_ITEMS, LIGHTING_MODE_REALISTIC, PROP_ENV_PROBE_HID_DIFFUSE, PROP_ENV_PROBE_HID_GLOSSY,
+    PROP_ENV_PROBE_ID, PROP_ENV_PROBE_MIS_OFF, PROP_ENV_PROBE_REPORT, PROP_INTERIOR_INDEX, PROP_PACKAGE_ROOT,
+    SCENE_AXIS_CONVERSION, SCENE_LIGHTING_MODE_DEFAULT, SCENE_LIGHTING_MODE_PROP,
 )
 from starbreaker_addon.runtime.importer.environment_probes import EnvironmentProbesMixin, _probe_frame  # noqa: E402
 from starbreaker_addon.runtime.importer.projected_decals import ProjectedDecalsMixin  # noqa: E402
@@ -181,6 +183,10 @@ def main() -> None:
     for obj in list(bpy.data.objects):
         bpy.data.objects.remove(obj)
     scene = bpy.context.scene
+    # The add-on is not registered here: the lighting mode setting is (WOR-1897).
+    setattr(bpy.types.Scene, SCENE_LIGHTING_MODE_PROP,
+            bpy.props.EnumProperty(items=LIGHTING_MODE_ITEMS, default=SCENE_LIGHTING_MODE_DEFAULT))
+    setattr(scene, SCENE_LIGHTING_MODE_PROP, LIGHTING_MODE_GAME_MATCH)
     scene.render.engine = "CYCLES"
     scene.cycles.device = "CPU"
     scene.cycles.samples = 256
@@ -243,6 +249,21 @@ def main() -> None:
     report = json.loads(package_root[PROP_ENV_PROBE_REPORT])
     check("report", report["boxes"] == 1 and report["meshes_hidden_from_probe_rays"] == 1
           and report["lamps_light_sampled_only"] == 1, json.dumps(report))
+    # Realistic (WOR-1897): no fill, the room and the lamp MIS come back; Game match builds it again.
+    setattr(scene, SCENE_LIGHTING_MODE_PROP, LIGHTING_MODE_REALISTIC)
+    importer.apply_environment_probes(package_root)
+    check("realistic: no box", not [o for o in bpy.data.objects if o.get(PROP_ENV_PROBE_ID)])
+    check("realistic: room visible to diffuse and glossy rays", room.visible_diffuse and room.visible_glossy
+          and PROP_ENV_PROBE_HID_DIFFUSE not in room and PROP_ENV_PROBE_HID_GLOSSY not in room)
+    check("realistic: lamp MIS on", lamp.data.cycles.use_multiple_importance_sampling and PROP_ENV_PROBE_MIS_OFF not in lamp)
+    check("realistic: no report", PROP_ENV_PROBE_REPORT not in package_root)
+    setattr(scene, SCENE_LIGHTING_MODE_PROP, LIGHTING_MODE_GAME_MATCH)
+    importer.apply_environment_probes(package_root)
+    bpy.context.view_layer.update()
+    check("game match again: one box, room hidden, lamp MIS off",
+          len([o for o in bpy.data.objects if o.get(PROP_ENV_PROBE_ID)]) == 1 and not room.visible_diffuse
+          and not room.visible_glossy and not lamp.data.cycles.use_multiple_importance_sampling)
+    boxes = [obj for obj in bpy.data.objects if obj.get(PROP_ENV_PROBE_ID)]
     if boxes:
         box_frame = boxes[0].matrix_world
         check("box in the probe frame", all(abs(a - b) < 1e-5 for ra, rb in zip(box_frame, room.matrix_world) for a, b in zip(ra, rb)))

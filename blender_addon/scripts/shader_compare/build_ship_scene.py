@@ -149,7 +149,10 @@ def build_materials(paint_id: str | None):
     starbreaker_addon.register()
     from starbreaker_addon.manifest import PackageBundle
     from starbreaker_addon.runtime import package_ops
-    from starbreaker_addon.runtime.constants import PROP_PACKAGE_ROOT
+    from starbreaker_addon.runtime.constants import LIGHTING_MODE_GAME_MATCH, PROP_PACKAGE_ROOT, SCENE_LIGHTING_MODE_PROP
+
+    # Compares use the engine's limits; the add-on default is Realistic (WOR-1897).
+    setattr(bpy.context.scene, SCENE_LIGHTING_MODE_PROP, LIGHTING_MODE_GAME_MATCH)
 
     roots = [o for o in bpy.data.objects if o.get(PROP_PACKAGE_ROOT)]
     if len(roots) != 1:

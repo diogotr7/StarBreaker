@@ -44,6 +44,10 @@ snap Blender, set `TMPDIR` to a folder under your home.
      [--layer <clip>[:snap_first|snap_last]]
    ```
 
+   The script sets the scene's lighting mode to Game match (WOR-1897) before the material
+   refresh: baked probe fill, shadows from `shadow_casting`, area lamps linked to their room.
+   The add-on default, Realistic, turns those off. `render_shots.py` stops on a scene whose
+   packages were built in Realistic and records the mode in `render_report.json`.
    `--paint` applies one of the package's paints (`paints.json`) after the authored
    materials, the way the add-on's paint switch does: the exterior only, with the
    paint's own material sidecar. The interior keeps its authored palette (WOR-1337).

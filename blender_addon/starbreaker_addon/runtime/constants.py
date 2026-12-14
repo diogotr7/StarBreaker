@@ -168,6 +168,23 @@ SCENE_ADAPTED_LUMINANCE_DEFAULT = 0.18  # OpticsExposure ``middleGray`` (= auto_
 # The user can switch it off. The projector Empties are created either way.
 SCENE_PROJECTED_DECALS_PROP = "starbreaker_projected_decals"
 SCENE_PROJECTED_DECALS_DEFAULT = True
+# Lighting mode (WOR-1897, ``runtime/lighting_mode.py``). ``GAME_MATCH`` keeps the engine's
+# shortcuts: the baked probe fill (``importer/environment_probes.py``), lamp shadows from
+# ``shadow_casting`` and area lamps light-linked to their room (``importer/area_lights.py``).
+# ``REALISTIC`` (the default for users) turns those off, so Cycles does the bounce, the
+# shadows and the reflections. The light calibration is the same in both. Shader compares
+# (``scripts/shader_compare``) set ``GAME_MATCH``.
+SCENE_LIGHTING_MODE_PROP = "starbreaker_lighting_mode"
+LIGHTING_MODE_GAME_MATCH = "GAME_MATCH"
+LIGHTING_MODE_REALISTIC = "REALISTIC"
+SCENE_LIGHTING_MODE_DEFAULT = LIGHTING_MODE_REALISTIC
+LIGHTING_MODE_ITEMS = (
+    (LIGHTING_MODE_REALISTIC, "Realistic",
+     "Cycles does bounce light, every lamp shadow and room reflections. The light calibration stays"),
+    (LIGHTING_MODE_GAME_MATCH, "Game match",
+     "The engine's limits: baked probe fill in rooms, shadows only where the game casts them, "
+     "area lamps light only their room. For compares with the game"),
+)
 # The most projectors one decal material composes: the projector and the earlier ones whose
 # box overlaps its box (WOR-1630). A Blender host limit, not game data: each projector in a
 # chain holds values on the Cycles SVM stack (255 slots) while the other targets of the chain

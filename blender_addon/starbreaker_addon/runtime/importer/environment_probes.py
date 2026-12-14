@@ -10,7 +10,8 @@ intensity`` gives Cycles the diffuse term for any material, and a glossy ray tha
 gives the specular term (the BSDF lobe stands for the mip).
 
 ``apply_environment_probes`` runs at the end of an import and of each material refresh
-(``package_ops``). For each ``interiors[].environment_probes[]`` record with a baked cube
+(``package_ops``), and when the scene's lighting mode changes (``runtime/lighting_mode.py``). In
+the Realistic mode (WOR-1897) it only removes the last run's fill. In Game match, for each ``interiors[].environment_probes[]`` record with a baked cube
 (``env_probe_utils.probe_skip_reason``) it:
 
 1. bakes the specular cube into two equirectangular float images in the probe frame, a small
@@ -79,6 +80,7 @@ import numpy as np
 import mathutils
 
 from .. import env_probe_utils as epu
+from ..lighting_mode import is_game_match
 from ..instance_glow import state_glow
 from .light_power import affects_surfaces, is_ambient
 from .environment_probe_nodes import build_fill_material
@@ -215,7 +217,8 @@ class EnvironmentProbesMixin:
             return []
         remove_environment_probes(package_root)
         interiors = self.package.scene.interiors
-        if not any(interior.environment_probes for interior in interiors):
+        if not is_game_match(self.context) or not any(interior.environment_probes for interior in interiors):
+            # Realistic lighting (WOR-1897): no fill, the rooms keep the Cycles bounce and reflections.
             package_root.pop(PROP_ENV_PROBE_REPORT, None)
             return []
         view_layer = getattr(self.context, "view_layer", None)

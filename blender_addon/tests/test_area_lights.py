@@ -1,4 +1,4 @@
-"""Area-light refresh resolves authored shadows through exported lamp parents."""
+"""Area-light refresh: authored shadows through exported lamp parents (Game match); Realistic mode (WOR-1897)."""
 
 import importlib.util
 import os
@@ -12,6 +12,12 @@ import unittest
 from unittest.mock import patch
 
 from starbreaker_addon.manifest import SceneManifest
+
+# The lighting mode setting (runtime/constants.py imports mathutils, so not loaded here). The
+# identifiers are stored in saved files: they do not change.
+LIGHTING = SimpleNamespace(
+    LIGHTING_MODE_GAME_MATCH="GAME_MATCH", LIGHTING_MODE_REALISTIC="REALISTIC",
+    SCENE_LIGHTING_MODE_DEFAULT="REALISTIC", SCENE_LIGHTING_MODE_PROP="starbreaker_lighting_mode")
 
 RUNTIME = Path(__file__).resolve().parents[1] / "starbreaker_addon/runtime"
 BLENDER = os.environ.get("BLENDER_BIN") or shutil.which("blender")
@@ -27,6 +33,8 @@ def _load_area_lights():
     for name in ("PROP_AREA_EMPTY_RECEIVER", "PROP_AREA_LIGHT_REPORT", "PROP_AREA_LIGHT_ROOM", "PROP_AREA_RECEIVERS",
                  "PROP_ENV_PROBE_ID", "PROP_SOURCE_NODE_NAME", "SCENE_AXIS_CONVERSION"):
         setattr(constants, name, name)
+    for name in ("LIGHTING_MODE_GAME_MATCH", "SCENE_LIGHTING_MODE_DEFAULT", "SCENE_LIGHTING_MODE_PROP"):
+        setattr(constants, name, getattr(LIGHTING, name))
     bpy = SimpleNamespace(data=SimpleNamespace(collections=[]))
     modules = {package.__name__: package, importer.__name__: importer,
                constants.__name__: constants, "bpy": bpy, "mathutils": ModuleType("mathutils")}
@@ -49,6 +57,10 @@ class _Object(dict):
 
     def __bool__(self):
         return True
+
+
+def _context(mode):
+    return SimpleNamespace(scene=SimpleNamespace(**{LIGHTING.SCENE_LIGHTING_MODE_PROP: mode}))
 
 
 class AreaLightRefreshTests(unittest.TestCase):
@@ -76,11 +88,56 @@ class AreaLightRefreshTests(unittest.TestCase):
         importer = Importer()
         importer.package_root = root
         importer.package = SimpleNamespace(scene=scene)
-        importer.context = SimpleNamespace()
+        importer.context = _context(LIGHTING.LIGHTING_MODE_GAME_MATCH)
         report = importer.apply_area_lights()
         self.assertFalse(lamps[0].data.use_shadow)
         self.assertTrue(lamps[1].data.use_shadow)
         self.assertEqual((report["shadow_on"], report["shadow_off"]), (1, 1))
+
+    def test_realistic_mode_unlinks_lamps_and_turns_every_shadow_on(self):
+        module = _load_area_lights()
+        scene = SceneManifest.from_value({
+            "interiors": [{"name": "container", "lights": [{"name": "ceiling", "shadow_casting": False}]}],
+        })
+        root = _Object("package")
+        lamp = _Object("ceiling", "LIGHT", root)
+        lamp[module.PROP_SOURCE_NODE_NAME] = "ceiling"
+        lamp.data = SimpleNamespace(use_shadow=False)
+        # The state a Game match run left: the lamp linked to a receiver set of this package.
+        receivers = _Object("SB Area container/room")
+        receivers[module.PROP_AREA_RECEIVERS] = root
+        lamp.light_linking = SimpleNamespace(receiver_collection=receivers)
+        lamp[module.PROP_AREA_LIGHT_ROOM] = "0/room"
+        root.children_recursive = [lamp]
+        module.bpy.data.collections[:] = [receivers]
+
+        class Importer(module.AreaLightsMixin):
+            pass
+
+        importer = Importer()
+        importer.package_root = root
+        importer.package = SimpleNamespace(scene=scene)
+        importer.context = _context(LIGHTING.LIGHTING_MODE_REALISTIC)
+        report = importer.apply_area_lights()
+        self.assertTrue(lamp.data.use_shadow)
+        self.assertIsNone(lamp.light_linking.receiver_collection)
+        self.assertNotIn(module.PROP_AREA_LIGHT_ROOM, lamp)
+        self.assertEqual(module.bpy.data.collections, [])
+        self.assertEqual(report["lighting_mode"], LIGHTING.LIGHTING_MODE_REALISTIC)
+        self.assertEqual((report["shadow_on"], report["shadow_off"], report["lamps_linked"]), (1, 0, 0))
+
+    def test_default_mode_is_realistic(self):
+        module = _load_area_lights()
+        root = _Object("package")
+        lamp = _Object("lamp", "LIGHT", root)
+        lamp.data = SimpleNamespace(use_shadow=False)
+        root.children_recursive = [lamp]
+        importer = module.AreaLightsMixin()
+        importer.package_root = root
+        importer.package = SimpleNamespace(scene=SceneManifest.from_value({}))
+        importer.context = SimpleNamespace(scene=SimpleNamespace())  # the add-on setting not registered
+        self.assertEqual(importer.apply_area_lights()["lighting_mode"], LIGHTING.LIGHTING_MODE_REALISTIC)
+        self.assertTrue(lamp.data.use_shadow)
 
 
 @unittest.skipUnless(BLENDER and Path(BLENDER).is_file(), "requires Blender (set BLENDER_BIN)")
@@ -96,6 +153,9 @@ class AreaLightCyclesTests(unittest.TestCase):
 
     def test_package_replacement_removes_receivers_and_empty_markers(self):
         self._run_probe("replace")
+
+    def test_lighting_mode_switch_restores_linking_and_shadows(self):
+        self._run_probe("mode")
 
     def test_receiver_sets_stay_within_cycles_light_linking_limit(self):
         self._run_probe("limit")
