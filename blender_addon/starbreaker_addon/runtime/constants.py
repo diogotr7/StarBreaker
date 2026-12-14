@@ -205,7 +205,7 @@ PROP_ENV_PROBE_HID_GLOSSY = "starbreaker_env_probe_hid_glossy"  # on a mesh the 
 PROP_ENV_PROBE_MIS_OFF = "starbreaker_env_probe_mis_off"  # on a lamp the last run made light-sampled only
 PROP_ENV_PROBE_REPORT = "starbreaker_env_probe_report"  # JSON, on a package root
 # Area lights (``importer/area_lights.py``, WOR-1863).
-PROP_AREA_RECEIVERS = "starbreaker_area_receivers"  # on a receiver collection: its package root's name
+PROP_AREA_RECEIVERS = "starbreaker_area_receivers"  # on a receiver collection: its package root
 PROP_AREA_EMPTY_RECEIVER = "starbreaker_area_empty_receiver"  # on a receiver collection: its generated Empty
 PROP_AREA_LIGHT_ROOM = "starbreaker_area_light_room"  # on a linked lamp: its room ("" = outside every room)
 PROP_AREA_LIGHT_REPORT = "starbreaker_area_light_report"  # JSON, on a package root

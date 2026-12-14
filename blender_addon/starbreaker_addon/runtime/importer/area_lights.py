@@ -57,7 +57,10 @@ def remove_area_lights(package_root: Any) -> None:
         if obj.type == "LIGHT" and PROP_AREA_LIGHT_ROOM in obj:
             obj.light_linking.receiver_collection = None
             del obj[PROP_AREA_LIGHT_ROOM]
-    for collection in [c for c in bpy.data.collections if c.get(PROP_AREA_RECEIVERS) == package_root.name]:
+    # Prototype scenes recorded the package name. An object reference also survives renames.
+    owners = (package_root, package_root.name)
+    owned_collections = [c for c in bpy.data.collections if c.get(PROP_AREA_RECEIVERS) in owners]
+    for collection in owned_collections:
         empty_receiver = collection.get(PROP_AREA_EMPTY_RECEIVER)
         if empty_receiver is not None:
             bpy.data.objects.remove(empty_receiver, do_unlink=True)
@@ -121,7 +124,7 @@ class AreaLightsMixin:
         receiver_counts: dict[str, int] = {}
         for key in sorted(set(lamp_rooms)):
             collection = bpy.data.collections.new(f"{AREA_COLLECTION_PREFIX}{key or 'outside'}")
-            collection[PROP_AREA_RECEIVERS] = package_root.name
+            collection[PROP_AREA_RECEIVERS] = package_root
             for obj, room in zip(meshes, mesh_rooms):
                 if room == key:
                     collection.objects.link(obj)

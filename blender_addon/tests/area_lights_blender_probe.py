@@ -101,6 +101,7 @@ def main(directory):
     importer.package_root = root
     assert render("reopened") < 1e-5, "The empty room leaked after reopening"
 
+    root.name = "Renamed Package"
     manifest.interiors[0].raw["room_volumes"][0]["box_min"][2] = -1
     report = importer.apply_area_lights()
     assert report["receivers_per_room"] == {"Interior/Synthetic": 1}, report
