@@ -27,7 +27,7 @@ import bpy
 import numpy as np
 
 from .. import projected_decal_geometry as pdg
-from ..constants import PROP_DECAL_PROJECTOR, PROP_INSTANCE_GLOW_JSON, PROP_INSTANCE_GLOW_RGB
+from ..constants import PROP_AREA_RECEIVERS, PROP_DECAL_PROJECTOR, PROP_INSTANCE_GLOW_JSON, PROP_INSTANCE_GLOW_RGB
 
 #: ``data_type`` -> (property of an attribute value, components, numpy type, interpolated).
 _ATTRIBUTE_TYPES = {
@@ -199,7 +199,8 @@ class ReceiverSource:
 def decal_object(mesh: Any, receiver: Any, key: str) -> Any:
     """The decal mesh object: on the receiver (its frame), in the receiver's collection."""
     obj = bpy.data.objects.new(mesh.name, mesh)
-    collections = list(receiver.users_collection) or [bpy.context.scene.collection]
+    # Not an area-light receiver set (``area_lights.py``): those are out of the scene and rebuilt.
+    collections = [c for c in receiver.users_collection if not c.get(PROP_AREA_RECEIVERS)] or [bpy.context.scene.collection]
     collections[0].objects.link(obj)
     obj.parent = receiver
     obj.matrix_parent_inverse.identity()
