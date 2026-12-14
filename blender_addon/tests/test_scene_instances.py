@@ -115,6 +115,7 @@ def _load_orchestration() -> types.ModuleType:
         "palette": "PaletteMixin",
         "translated": "TranslatedMixin",
         "projected_decals": "ProjectedDecalsMixin",
+        "environment_probes": "EnvironmentProbesMixin",
     }.items():
         stub = types.ModuleType(f"sb_scene_test_runtime.importer.{submodule}")
         setattr(stub, class_name, type(class_name, (), {}))
@@ -310,10 +311,11 @@ class EntityLightImportTests(unittest.TestCase):
             create_light=lambda light, parent: calls.append(light.name),
             import_interior_container=lambda interior, *_: (calls.extend(l.name for l in interior.lights), _FakeObject("anchor", None))[1],
             apply_projected_decals=lambda root: calls.append(f"projectors:{root.name}"),
+            apply_environment_probes=lambda root: calls.append(f"env_probes:{root.name}"),
             _bake_pom_mesh_bitangent_signs=noop, _apply_deferred_pom_background_bias=noop,
             _flush_pending_view_layer_update=noop, _flush_pending_orphan_materials=noop, _emit_progress=noop)
         module.OrchestrationMixin.import_scene(importer, prefer_cycles=False)
-        self.assertEqual(calls, ["root-light", "child-light", "interior-light", "projectors:package"])
+        self.assertEqual(calls, ["root-light", "child-light", "interior-light", "projectors:package", "env_probes:package"])
 
 
     def test_interior_container_anchor_undoes_axis_conversion(self):

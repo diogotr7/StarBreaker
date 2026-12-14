@@ -631,6 +631,55 @@ class ProjectorRecord:
 
 
 @dataclass(frozen=True)
+class EnvironmentProbeRecord:
+    """One ``interiors[].environment_probes[]`` entry (contract: "Environment probes (WOR-1823)").
+
+    ``position`` / ``rotation`` (``[w, x, y, z]``) are container-local in the frame of
+    ``lights[]``; ``box_size_m`` is the box's full edge lengths in the probe frame. The cube
+    paths are export-root relative ``.exr`` files in ``cube_layout``."""
+
+    name: str
+    position: Vec3
+    rotation: Vec4
+    box_size_m: Vec3
+    attenuation_falloff_max: float
+    active: bool
+    runtime: bool
+    active_state: str
+    intensity: float
+    color: Color3
+    specular_multiplier: float
+    cubemap_source: str | None
+    specular_cube: str | None
+    diffuse_cube: str | None
+    cube_layout: str | None
+    raw: JsonDict
+
+    @classmethod
+    def from_value(cls, value: Any) -> EnvironmentProbeRecord:
+        data = _as_dict(value)
+        color = data.get("color")
+        return cls(
+            name=str(data.get("name", "")),
+            position=_float_tuple(data.get("position"), 3),  # type: ignore[arg-type]
+            rotation=_float_tuple(data.get("rotation"), 4),  # type: ignore[arg-type]
+            box_size_m=_float_tuple(data.get("box_size_m"), 3),  # type: ignore[arg-type]
+            attenuation_falloff_max=_as_float(data.get("attenuation_falloff_max")),
+            active=_as_bool(data.get("active")),
+            runtime=_as_bool(data.get("runtime")),
+            active_state=str(data.get("active_state") or ""),
+            intensity=_as_float(data.get("intensity")),
+            color=_float_tuple(color, 3) if color is not None else (1.0, 1.0, 1.0),  # type: ignore[arg-type]
+            specular_multiplier=_as_float(data.get("specular_multiplier"), 1.0),
+            cubemap_source=_as_str(data.get("cubemap_source")),
+            specular_cube=_normalize_relative_path(_as_str(data.get("specular_cube"))),
+            diffuse_cube=_normalize_relative_path(_as_str(data.get("diffuse_cube"))),
+            cube_layout=_as_str(data.get("cube_layout")),
+            raw=data,
+        )
+
+
+@dataclass(frozen=True)
 class InteriorContainerRecord:
     name: str
     parent_entity_name: str | None
@@ -641,6 +690,7 @@ class InteriorContainerRecord:
     lights: list[LightRecord]
     raw: JsonDict
     projectors: list[ProjectorRecord] = field(default_factory=list)
+    environment_probes: list[EnvironmentProbeRecord] = field(default_factory=list)
 
     @classmethod
     def from_value(cls, value: Any) -> InteriorContainerRecord:
@@ -654,6 +704,9 @@ class InteriorContainerRecord:
             placements=[InteriorPlacementRecord.from_value(item) for item in data.get("placements", [])],
             lights=[LightRecord.from_value(item) for item in data.get("lights", [])],
             projectors=[ProjectorRecord.from_value(item) for item in data.get("projectors", []) or []],
+            environment_probes=[
+                EnvironmentProbeRecord.from_value(item) for item in data.get("environment_probes", []) or []
+            ],
             raw=data,
         )
 

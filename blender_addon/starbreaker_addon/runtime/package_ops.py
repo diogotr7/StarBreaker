@@ -372,6 +372,8 @@ def refresh_materials_for_package_root(
         apply_shared_glow_to_package_root(package_root, shared_glow_strength(package_root))
     # A rebuilt material lost its projector composition: put it back (idempotent).
     importer.apply_projected_decals(package_root)
+    # Probe boxes are rebuilt with the materials (idempotent).
+    importer.apply_environment_probes(package_root)
     # Rebuilt POM materials carry the deferred background-bias tag; without this
     # pass (import_scene runs it, this path previously did not) Bias stays at
     # the 0.5 fallback on every file-open refresh. Idempotent: handled nodes
@@ -554,6 +556,7 @@ class MaterialRefreshSession:
             if shared_glow_control_enabled(self.package_root):
                 apply_shared_glow_to_package_root(self.package_root, shared_glow_strength(self.package_root))
             self.importer.apply_projected_decals(self.package_root)
+            self.importer.apply_environment_probes(self.package_root)
             if self.needs_view_layer_update:
                 view_layer = getattr(self.context, "view_layer", None)
                 update = getattr(view_layer, "update", None) if view_layer is not None else None

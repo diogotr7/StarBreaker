@@ -73,6 +73,7 @@ from .layers import LayersMixin
 from .materials import MaterialsMixin, _material_datablock_is_valid
 from .palette import PaletteMixin
 from .projected_decals import ProjectedDecalsMixin
+from .environment_probes import EnvironmentProbesMixin
 from .slot_ids import hidden_submaterial, release_generated_slot_overrides, slot_mtl_ids
 from .translated import TranslatedMixin
 from .types import BITANGENT_SIGN_ATTRIBUTE, ImportedTemplate, _bake_bitangent_sign_attribute
@@ -580,6 +581,7 @@ class OrchestrationMixin:
         self._flush_pending_view_layer_update()
         # Projector Empties, and their composition when the scene setting is on.
         self.apply_projected_decals(package_root)
+        self.apply_environment_probes(package_root)
         # Drain the per-template orphan-material queue with a single
         # ``bpy.data.batch_remove`` instead of N per-template ``remove`` calls.
         self._flush_pending_orphan_materials()
@@ -1575,6 +1577,7 @@ class PackageImporter(
     TranslatedMixin,
     GroupsMixin,
     ProjectedDecalsMixin,
+    EnvironmentProbesMixin,
     OrchestrationMixin,
 ):
     """Final composed importer. All behaviour lives in themed mixins."""

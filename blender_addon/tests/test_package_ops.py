@@ -283,10 +283,15 @@ def _load_package_ops() -> tuple[types.ModuleType, types.ModuleType]:
             importer_stub.projector_calls.append(package_root.name)
             return []
 
+        def apply_environment_probes(self, package_root):
+            importer_stub.env_probe_calls.append(package_root.name)
+            return []
+
     importer_stub.PackageImporter = PackageImporter
     importer_stub.flush_calls = 0
     importer_stub.pom_bias_calls = 0
     importer_stub.projector_calls = []
+    importer_stub.env_probe_calls = []
     sys.modules["sb_pkg_test_runtime.importer"] = importer_stub
 
     source = (ADDON_ROOT / "runtime" / "package_ops.py").read_text()
@@ -786,6 +791,7 @@ class PackageOpsTests(unittest.TestCase):
         importer_stub.flush_calls = 0
         importer_stub.pom_bias_calls = 0
         importer_stub.projector_calls = []
+        importer_stub.env_probe_calls = []
         original_suspend = self.package_ops._suspend_heavy_viewports
         original_mode = self.package_ops._temporary_object_mode
         try:
@@ -802,6 +808,7 @@ class PackageOpsTests(unittest.TestCase):
         self.assertEqual(importer_stub.flush_calls, 1)
         # A rebuilt material lost its projector composition: the refresh puts it back.
         self.assertEqual(importer_stub.projector_calls, ["StarBreaker RSI Aurora"])
+        self.assertEqual(importer_stub.env_probe_calls, ["StarBreaker RSI Aurora"])
 
     def test_session_finish_reapplies_pom_bias(self) -> None:
         @contextmanager
@@ -821,6 +828,7 @@ class PackageOpsTests(unittest.TestCase):
         importer_stub = sys.modules["sb_pkg_test_runtime.importer"]
         importer_stub.pom_bias_calls = 0
         importer_stub.projector_calls = []
+        importer_stub.env_probe_calls = []
         original_suspend = self.package_ops._suspend_heavy_viewports
         original_mode = self.package_ops._temporary_object_mode
         try:
@@ -839,6 +847,7 @@ class PackageOpsTests(unittest.TestCase):
 
         self.assertEqual(importer_stub.pom_bias_calls, 1)
         self.assertEqual(importer_stub.projector_calls, ["StarBreaker RSI Aurora"])
+        self.assertEqual(importer_stub.env_probe_calls, ["StarBreaker RSI Aurora"])
 
     def test_refresh_materials_uses_sidecar_default_palette_when_object_palette_missing(self) -> None:
         @contextmanager
@@ -1656,6 +1665,9 @@ class PackageOpsTests(unittest.TestCase):
             def apply_projected_decals(self, package_root):
                 return []
 
+            def apply_environment_probes(self, package_root):
+                return []
+
         importer_stub = sys.modules["sb_pkg_test_runtime.importer"]
         original_importer = importer_stub.PackageImporter
         original_loader = self.package_ops._load_package_from_root
@@ -1740,6 +1752,9 @@ class PackageOpsTests(unittest.TestCase):
                 return {}
 
             def apply_projected_decals(self, package_root):
+                return []
+
+            def apply_environment_probes(self, package_root):
                 return []
 
         importer_stub = sys.modules["sb_pkg_test_runtime.importer"]

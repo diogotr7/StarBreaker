@@ -188,6 +188,18 @@ PROJECTOR_DECAL_LIFT = 0.001
 PROP_DECAL_PROJECTOR = "starbreaker_decal_projector"
 # On a package root: JSON counts of the last projector run (``projected_decal_utils.projector_report``).
 PROP_PROJECTOR_REPORT = "starbreaker_projector_report"
+# Baked environment probe fill (WOR-1825, ``importer/environment_probes.py``).
+# The cube face axes in the probe frame (``env_probe_utils.CUBE_FROM_PROBE``): the engine's
+# ``projectorMatrix`` is a CPU constant; ``probe_axes`` is the reading this add-on uses.
+ENV_PROBE_CUBE_CONVENTION = "probe_axes"
+# Equirectangular bake of the specular cube (width, height). Diffuse rays only need its
+# Lambert integral, which the solid-angle binning keeps; a small image keeps noise low.
+ENV_PROBE_EQUIRECT_SIZE = (64, 32)
+PROP_ENV_PROBE_ID = "starbreaker_env_probe_id"  # on a probe box object
+PROP_ENV_PROBE_SOURCE = "starbreaker_env_probe_source"  # JSON, on a probe box and its image
+PROP_ENV_PROBE_STATES = "starbreaker_env_probe_states"  # JSON: active state and every authored state
+PROP_ENV_PROBE_HID_DIFFUSE = "starbreaker_env_probe_hid_diffuse"  # on a mesh the last run hid from diffuse rays
+PROP_ENV_PROBE_REPORT = "starbreaker_env_probe_report"  # JSON, on a package root
 # On an interior container anchor made by the add-on: its index in ``scene.json``.
 PROP_INTERIOR_INDEX = "starbreaker_interior_index"
 # On a projector Empty (JSON where noted).
