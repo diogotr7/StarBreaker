@@ -90,7 +90,8 @@ def makes_lamp(raw: dict) -> bool:
     Not for a flare / fog light (``affects_surfaces``), and not for an Ambient light:
     the engine adds no light for it, it scales the ambient (probe) term inside its
     radius (``ambientAcc *= lerp(1, colour, attenuation)``). A lamp would add light
-    where the game adds none; Cycles has no per-volume indirect gain to stand in.
+    where the game adds none. Inside a baked probe box the fill applies its gain
+    (``environment_probes``, WOR-1859); elsewhere it has no stand-in.
     Rule: ``docs/engine-light-ambient-exposure-rule.md`` section 1, "Ambient lights".
     """
     return affects_surfaces(raw) and not is_ambient(raw)

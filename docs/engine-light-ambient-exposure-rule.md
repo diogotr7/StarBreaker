@@ -796,8 +796,10 @@ brightness from key light at the hull. The next step is a Diffuse Color pass spl
 Same file, `isAmbient` branch, then `TiledShadingFragLib`
 (`TiledLight_LightCallback_Forward`). The weight is
 `w = saturate(1 - (d/R)^2)^2` (no bulb term, no inverse square), times
-`NdotL` only when every colour channel is above 1. The light then does **not
-add** to the diffuse accumulator. It scales the ambient (probe / GI) term and
+`dirFactor = C > 1 ? NdotL : 1`, chosen per channel (an HLSL vector select; WOR-1859
+corrects "only when every channel is above 1"). `MergedTiledShading` runs the Ambient
+lights after the probe loop and the environment occlusion, before the regular lights.
+The light then does **not add** to the diffuse accumulator. It scales the ambient (probe / GI) term and
 the specular accumulator in place:
 
 ```
@@ -816,8 +818,18 @@ lamp** (exporter `scene.blend` and add-on, WOR-1448), the same as an
 `affects_objects = false` light. Until then they were POINT lamps with the legacy
 power (`intensity_cd * 4π/683`): 1015 W in the Hyun cockpit, 78% of all light in
 Hyun shot 6 and 74 to 99% on the cockpit surfaces, with an inverse-square
-falloff the engine does not have. The gain they put on the cockpit's indirect
-light is not reproduced (section 5).
+falloff the engine does not have.
+
+The baked probe fill (WOR-1825/1828) has the probe term as box emission, so the add-on
+applies the gain there (WOR-1859, `importer/environment_probe_nodes.py`): the box
+multiplies its emission by every reaching light's `lerp(1, C, w · dirFactor)` at the
+rebuilt ray origin. The box hit has no surface normal, so `NdotL` is
+`3/2 · saturate(ray · L)` (`env_probe_utils.AMBIENT_RAY_DIRECTION_SCALE`, the mean over
+cosine-distributed diffuse rays). Hyun cockpit (pose `int_cockpit`, 2304 surface
+points): gain median 3.03; this estimate gives est/true median 1.08 (p10 0.98, p90 1.49),
+`NdotL = 1` gave 1.46 (p90 2.75). Rendered, the fill alone rose 2.73x (median of 16 px
+blocks), and the PNG ship median rose from 0.16 to 0.29 (plain Cycles 0.43). Outside a baked
+probe box an Ambient light still changes nothing.
 
 ## 2. Converting to Blender (measured)
 
@@ -1152,6 +1164,7 @@ the constants are registered in `docs/game-tone-map-and-exposure.md`).
 |---|---|---|
 | `affects_objects` / `affects_fog` in the export | exporter | done (WOR-1327) |
 | Ambient lights get no lamp (they scale the ambient term, add no light) | exporter `scene.blend` + add-on `light_power.makes_lamp` | done (WOR-1448) |
+| Ambient-light gain on the baked probe fill (`NdotL` from the ray: `3/2 · saturate(ray · L)`) | add-on `importer/environment_probe_nodes.py` | done (WOR-1859); glossy rays use the same estimate, not measured |
 | power from `I / t²` / `I · w h / rb_gpu²` (WOR-1733; was `I · rb²` / `I · area`), window on `rb_gpu`, soft size = `rb`, skip `affects_objects = false`, EEVEE cut-off = `lightRadius` | exporter `scene.blend` lamps (`blend_assembly/light_power.rs`) + add-on (`importer/light_power.py`, state switch) | done (WOR-1331) |
 | retire `LIGHT_AUTHORED_INTENSITY_SCALE`, `AMBIENT_PROXY_DIRECT_FACTOR`, `LIGHT_VISUAL_GAIN` | exporter + add-on | after the add-on uses the rule (WOR-1049) |
 | Cycles window `phys * fade * (t d / rb)^2`, `f = 0.2` stand-in | exporter lamp node tree + add-on `create_light` | done (WOR-1360 rule, WOR-1361 build) |

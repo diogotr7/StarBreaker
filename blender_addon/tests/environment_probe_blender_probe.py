@@ -8,7 +8,7 @@ closed room of a grey diffuse material and one probe whose box contains it. Cube
 and one whose +Z face alone is bright. The probe runs ``apply_environment_probes`` and
 renders, in Cycles with no lamp, the room walls seen from the probe centre, against
 ``albedo · (1/π) ∫ cube · max(0, n·ω) dω · intensity · colour`` (``env_probe_utils``). It
-also checks that the room is hidden from diffuse rays, that a rerun leaks nothing, and that
+also renders the wall under engine Ambient lights (their gain on the fill), checks that the room is hidden from diffuse rays, that a rerun leaks nothing, and that
 a scene with no probe gives the room back. ``test_environment_probe_blender.py`` runs it.
 """
 
@@ -32,6 +32,7 @@ from starbreaker_addon.manifest import InteriorContainerRecord  # noqa: E402
 from starbreaker_addon.runtime import env_probe_utils as epu  # noqa: E402
 from starbreaker_addon.runtime.constants import (  # noqa: E402
     PROP_ENV_PROBE_HID_DIFFUSE, PROP_ENV_PROBE_HID_GLOSSY, PROP_ENV_PROBE_ID, PROP_ENV_PROBE_MIS_OFF, PROP_ENV_PROBE_REPORT, PROP_INTERIOR_INDEX, PROP_PACKAGE_ROOT,
+    SCENE_AXIS_CONVERSION,
 )
 from starbreaker_addon.runtime.importer.environment_probes import EnvironmentProbesMixin, _probe_frame  # noqa: E402
 from starbreaker_addon.runtime.importer.projected_decals import ProjectedDecalsMixin  # noqa: E402
@@ -49,6 +50,10 @@ CONTAINER = Matrix.Translation((2.0, -1.0, 0.5)) @ Matrix.Rotation(math.radians(
 PROBE_ROT = Matrix.Rotation(math.radians(90), 4, "Y").to_quaternion()
 FACE = 8
 TOLERANCE = 0.02  # relative
+# Ambient lights: C = colour x intensity, one with every channel above 1, one below 1.
+AMBIENT_INTENSITY = 2.0
+AMBIENT_ABOVE = (1.5, 1.25, 2.0)
+AMBIENT_BELOW = (0.3, 0.45, 0.2)
 
 
 def write_cube(path: Path, faces: np.ndarray) -> None:
@@ -258,6 +263,35 @@ def main() -> None:
         bpy.data.objects.remove(veil)
         rows.append({"case": f"uniform probe -Y wall behind a {label}", "got": got,
                      "want": [(1.0 - opacity) * value for value in want], "tolerance": TOLERANCE})
+
+    # Engine Ambient lights (WOR-1859) scale the fill at the wall point: one along the wall normal
+    # with every channel of C above 1 (dirFactor = NdotL = 1, which 3/2 · saturate(ray · L) gives on
+    # average over diffuse rays), one with C below 1 (no dirFactor), one out of reach of the box.
+    to_scene = (anchor.matrix_world @ SCENE_AXIS_CONVERSION).inverted()
+    wall_point = room.matrix_world @ Vector((0.0, -ROOM[1] / 2, 0.0))
+    inward = room.matrix_world.to_3x3() @ Vector((0.0, 1.0, 0.0))
+    side = room.matrix_world.to_3x3() @ Vector((1.0, 0.0, 0.0))
+    ambient = [("Ambient_Normal", wall_point + 0.5 * inward, 1.5, AMBIENT_ABOVE),
+               ("Ambient_Below", wall_point + 0.8 * side, 2.0, AMBIENT_BELOW),
+               ("Ambient_Far", wall_point + 40.0 * inward, 2.0, AMBIENT_ABOVE)]
+    lit = interiors("uniform")
+    lit[0]["lights"] = [{"name": name, "light_type": "Ambient", "affects_objects": True, "radius": radius,
+                         "position": list(to_scene @ where), "rotation": [1.0, 0.0, 0.0, 0.0], "active_state": "defaultState",
+                         "states": {"defaultState": {"color": list(colour), "intensity_raw": AMBIENT_INTENSITY}}}
+                        for name, where, radius, colour in ambient]
+    ProbeImporter(root, lit, package_root, collection).apply_environment_probes(package_root)
+    bpy.context.view_layer.update()
+    report = json.loads(package_root[PROP_ENV_PROBE_REPORT])
+    check("ambient lights that reach the box", report.get("ambient_lights") == {"Probe_Synthetic": ["Ambient_Normal", "Ambient_Below"]},
+          json.dumps(report))
+    gain = np.ones(3)
+    for _, where, radius, colour in ambient:
+        gain = gain * epu.ambient_light_gain([c * AMBIENT_INTENSITY for c in colour], radius, (where - wall_point).length, 1.0)
+    camera.data.angle = math.radians(1)
+    got = render_toward(scene, camera, centre, wall_point - centre, root / f"a_{len(rows)}.exr")
+    camera.data.angle = math.radians(10)
+    rows.append({"case": f"uniform probe -Y wall, Ambient lights (gain {', '.join(f'{g:.3f}' for g in gain)})", "got": got,
+                 "want": [ALBEDO * c * INTENSITY * k * g for c, k, g in zip(UNIFORM, COLOR, gain)], "tolerance": TOLERANCE})
 
     # Bright +Z face (probe_axes): the probe -Z wall (normal +Z) is lit, the +Z wall is not.
     importer = ProbeImporter(root, interiors("upward"), package_root, collection)

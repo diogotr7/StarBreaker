@@ -556,7 +556,9 @@ printing.
   mesh that touches any box is hidden for every ray, also from rooms with no baked probe. Lamps
   under those containers lose MIS (`starbreaker_env_probe_mis_off`). Runs after import and each
   refresh; run-time / cube-less probes build nothing; `global` probes are ordered last;
-  `affects_this_area_only` (clip volumes) is not modelled. Probe: `tests/test_environment_probe_blender.py`.
+  `affects_this_area_only` (clip volumes) is not modelled. Engine Ambient lights (any container) whose radius
+  reaches a box multiply its emission by `lerp(1, C, w · dirFactor)` at the origin, `NdotL` taken as
+  `3/2 · saturate(ray · L)` (WOR-1859; report `ambient_lights`). Probe: `tests/test_environment_probe_blender.py`.
   `scene.blend` is not written with the boxes: the add-on refresh builds them.
 
 The light schema is in `../docs/decomposed-export-contract.md` (Light

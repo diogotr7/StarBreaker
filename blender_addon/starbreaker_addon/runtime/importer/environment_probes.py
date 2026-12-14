@@ -22,7 +22,9 @@ gives the specular term (the BSDF lobe stands for the mip).
    (``environment_probe_nodes``) rebuilds the ray origin and runs the engine loop there over
    every probe whose box overlaps it, in engine order (``env_probe_utils.probe_order_key``):
    the box-edge falloff (``attenuation_falloff_max``, ``MapCubeToSphere``) and the weights
-   ``w_k = (1 − Σ w_j) · a_k`` between overlapping boxes. A ray from a point in no box passes;
+   ``w_k = (1 − Σ w_j) · a_k`` between overlapping boxes, then multiplies by the gain of each
+   engine Ambient light (any container) whose radius reaches the box (WOR-1859: the engine
+   scales the probe term by them; they make no lamp). A ray from a point in no box passes;
 3. hides from diffuse and glossy rays every mesh under an interior container whose world AABB
    reaches a box, so those rays pass through the room and reach a box: that replaces Cycles'
    bounce and the reflections of the room, as the engine has neither (it has the cubes).
@@ -60,6 +62,9 @@ Not modelled:
   engine's ``EnvProbeGGXApprox`` Fresnel is the material's own in Cycles; ``box_projection``
   (parallax-corrected specular) is not read. Light-state switching of the probe intensity is not
   modelled (the states are kept on the box as JSON).
+- The Ambient-light gain is built from each light's active state; switching the light state
+  does not rebuild it (a material refresh does). The light's clip volume
+  (``affects_this_area_only``) and a planar Ambient light's spot falloff are not modelled.
 """
 
 
@@ -74,6 +79,8 @@ import numpy as np
 import mathutils
 
 from .. import env_probe_utils as epu
+from ..instance_glow import state_glow
+from .light_power import affects_surfaces, is_ambient
 from .environment_probe_nodes import build_fill_material
 from ..constants import (
     ENV_PROBE_CUBE_CONVENTION,
@@ -217,6 +224,7 @@ class EnvironmentProbesMixin:
         objects = [package_root, *package_root.children_recursive]
         rows: list[dict[str, Any]] = []
         baked: list[dict[str, Any]] = []
+        ambient = self._ambient_lights(objects, interiors)
         for index, interior in enumerate(interiors):
             if not interior.environment_probes:
                 continue
@@ -242,7 +250,9 @@ class EnvironmentProbesMixin:
                 })
         baked.sort(key=lambda item: epu.probe_order_key(item["probe"]))
         for item in baked:
-            item["row"]["object"] = self._build_probe_box(item, baked, convention).name
+            lights = [light for light in ambient if epu.ambient_light_reaches_box(light["position"], light["radius"], *item["aabb"])]
+            item["row"]["object"] = self._build_probe_box(item, baked, convention, lights).name
+            item["row"]["ambient_lights"] = [light["name"] for light in lights]
         anchors = list(dict.fromkeys(item["anchor"] for item in baked))
         boxes = [item["aabb"] for item in baked]
         hidden = self._hide_rooms_from_probe_rays(anchors, boxes) if boxes else 0
@@ -254,16 +264,38 @@ class EnvironmentProbesMixin:
             "skipped": {row["name"]: row["skip"] for row in rows if row["skip"] is not None},
             "meshes_hidden_from_probe_rays": hidden,
             "lamps_light_sampled_only": lamps,
+            "ambient_lights": {item["probe"].name: item["row"]["ambient_lights"] for item in baked},
         }
         package_root[PROP_ENV_PROBE_REPORT] = json.dumps(report, sort_keys=True)
         print(f"StarBreaker environment probes: {len(boxes)} baked fill boxes ({convention}), "
               f"{len(report['skipped'])} skipped, {hidden} meshes hidden from diffuse and glossy rays, "
-              f"{lamps} lamps light-sampled only")
+              f"{lamps} lamps light-sampled only, {len(ambient)} Ambient lights")
         return rows
 
-    def _build_probe_box(self, item: dict[str, Any], baked: list[dict[str, Any]], convention: str) -> Any:
+    def _ambient_lights(self, objects: list[Any], interiors: list[Any]) -> list[dict[str, Any]]:
+        """The engine Ambient lights of every container, in world space, with their active
+        state's ``C`` (colour × ``intensity_raw``). A light with ``affects_objects = false``, an
+        unknown state, or no container anchor is left out (it changes no surface)."""
+        lights = []
+        for index, interior in enumerate(interiors):
+            records = [light for light in interior.lights if is_ambient(light.raw) and affects_surfaces(light.raw)]
+            anchor = self._interior_anchor(objects, index, interior) if records else None
+            if anchor is None:
+                continue
+            for light in records:
+                states = light.raw.get("states") or {}
+                colour = state_glow(states.get(light.active_state))
+                if colour is None or not light.radius:
+                    continue
+                position = anchor.matrix_world @ SCENE_AXIS_CONVERSION @ mathutils.Vector(light.position)
+                lights.append({"name": light.name, "position": tuple(position), "radius": light.radius, "colour": colour})
+        return lights
+
+    def _build_probe_box(self, item: dict[str, Any], baked: list[dict[str, Any]], convention: str,
+                         ambient: list[dict[str, Any]]) -> Any:
         """The box of one probe; its material blends every probe whose box overlaps it (any
-        container: the frames meet in world space), in the engine order of ``baked``."""
+        container: the frames meet in world space), in the engine order of ``baked``, times the
+        gains of the Ambient lights that reach it (``ambient``)."""
         probe, anchor, frame = item["probe"], item["anchor"], item["frame"]
         entries = []
         for other in baked:
@@ -280,7 +312,7 @@ class EnvironmentProbesMixin:
         name = f"env_probe_{probe.name}"
         obj = bpy.data.objects.new(name, _box_mesh(name, probe.box_size_m))
         material = bpy.data.materials.new(f"{ENV_PROBE_MATERIAL_PREFIX}{probe.name}")
-        obj.data.materials.append(build_fill_material(material, entries))
+        obj.data.materials.append(build_fill_material(material, entries, ambient))
         collections = list(getattr(anchor, "users_collection", ()) or ()) or [self.collection]
         collections[0].objects.link(obj)
         obj.parent = anchor
@@ -299,7 +331,7 @@ class EnvironmentProbesMixin:
             "box_size_m": list(probe.box_size_m), "intensity": probe.intensity, "color": list(probe.color),
             "attenuation_falloff_max": probe.attenuation_falloff_max, "sort_priority": probe.sort_priority,
             "specular_multiplier": probe.specular_multiplier, "convention": convention,
-            "blended": len(entries),
+            "blended": len(entries), "ambient_lights": [light["name"] for light in ambient],
         }, sort_keys=True)
         obj[PROP_ENV_PROBE_STATES] = json.dumps(
             {"active_state": probe.active_state, "states": probe.raw.get("states") or {}}, sort_keys=True)

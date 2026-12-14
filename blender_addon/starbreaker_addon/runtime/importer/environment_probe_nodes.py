@@ -15,6 +15,12 @@ order (``env_probe_utils.probe_order_key``):
   read the small bake (they only need its Lambert integral), glossy rays the full-size one: the
   BSDF lobe over it stands for the engine's mip ``MAXMIP · (1 − gloss)``.
 
+Then the engine Ambient lights that reach the box (WOR-1859): the engine scales the probe term
+by ``lerp(1, C, w · dirFactor)`` for each (``env_probe_utils.ambient_light_gain``), so the
+emission is multiplied by their gains at the origin. The box hit has no surface normal, so
+``NdotL`` is ``AMBIENT_RAY_DIRECTION_SCALE · saturate(ray · L)``: right on average over diffuse
+rays, not measured for glossy rays (the lobe is around the reflection, not the normal).
+
 An origin in no box (``Σ w = 0``) sees the box as transparent. The entries' frames are relative
 to box *i* (world space, so a box blends the overlapping probes of every container).
 
@@ -116,12 +122,33 @@ def _attenuation(tree: _Tree, cube: Any, falloff_max: float, row: int) -> Any:
     return tree.math("MULTIPLY", falloff, inside, row=row)
 
 
-def build_fill_material(material: Any, entries: list[dict[str, Any]]) -> Any:
+def _ambient_gain(tree: _Tree, light: dict[str, Any], origin: Any, ray: Any, row: int) -> Any:
+    """``env_probe_utils.ambient_light_gain`` of one light at the world ``origin`` as nodes, with
+    ``NdotL`` taken as ``AMBIENT_RAY_DIRECTION_SCALE · saturate(ray · L)``."""
+    to_light = tree.vector("SUBTRACT", tuple(light["position"]), origin, row=row)
+    distance = tree.vector("LENGTH", to_light, row=row)
+    ratio = tree.math("DIVIDE", distance, light["radius"], row=row)
+    falloff = tree.math("MULTIPLY_ADD", tree.math("MULTIPLY", ratio, ratio, row=row), -1.0, 1.0, clamp=True, row=row)
+    weight = tree.math("MULTIPLY", falloff, falloff, row=row)
+    facing = tree.vector("DOT_PRODUCT", ray, tree.vector("NORMALIZE", to_light, row=row), row=row)
+    dir_factor = tree.math("MULTIPLY", tree.math("MAXIMUM", facing, 0.0, row=row), epu.AMBIENT_RAY_DIRECTION_SCALE, row=row)
+    mask = tuple(1.0 if c > 1.0 else 0.0 for c in light["colour"])
+    per_channel = tree.vector("MULTIPLY_ADD", mask, dir_factor, tuple(1.0 - m for m in mask), row=row)
+    amount = tree.scale(per_channel, weight, row=row)
+    return tree.vector("MULTIPLY_ADD", tuple(c - 1.0 for c in light["colour"]), amount, (1.0, 1.0, 1.0), row=row)
+
+
+def build_fill_material(material: Any, entries: list[dict[str, Any]], ambient: list[dict[str, Any]] = ()) -> Any:
     """Fill ``material`` (empty node tree) with the probe loop over ``entries`` (engine order).
 
     Each entry: ``local`` (``mathutils.Matrix`` from box *i*'s object space to the probe's
     frame, ``None`` for box *i* itself), ``half`` (half edges), ``falloff_max``, ``color``,
-    ``intensity``, ``specular_multiplier``, ``diffuse_image``, ``specular_image``."""
+    ``intensity``, ``specular_multiplier``, ``diffuse_image``, ``specular_image``.
+
+    ``ambient``: the engine Ambient lights that reach the box (``position`` in world space,
+    ``radius``, ``colour`` = state colour × ``intensity_raw``). The engine runs them after the
+    probe loop and multiplies the probe term by each one's gain (WOR-1859), so the emission is
+    multiplied by the product of their gains at the ray origin."""
     material.use_nodes = True
     material.cycles.emission_sampling = "NONE"
     material.node_tree.nodes.clear()
@@ -164,6 +191,9 @@ def build_fill_material(material: Any, entries: list[dict[str, Any]]) -> Any:
         strength = tree.math("MULTIPLY", tree.math("MULTIPLY", weight, entry["intensity"], row=row), ray_scale, row=row)
         light = tree.scale(tinted, strength, row=row)
         total_light = light if total_light is None else tree.vector("ADD", total_light, light, row=row)
+    for row, light in enumerate(ambient, start=2 + len(entries)):
+        tree.column = start
+        total_light = tree.vector("MULTIPLY", total_light, _ambient_gain(tree, light, origin_world, toward, row), row=row)
     tree.column = start + 40
     emission = tree.node("ShaderNodeEmission")
     tree.feed(emission.inputs["Color"], total_light)

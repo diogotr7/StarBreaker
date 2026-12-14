@@ -16,7 +16,9 @@ when the light has ``link_ignores_color``.
 
 bpy-free: ``linked_instance_glows`` (the exporter's rule, for ``import_package``, which
 builds objects from scene.json), ``instance_glow_rgb`` (the value for a state) and
-``sync_instance_glow`` (set the RGB property of one object).
+``sync_instance_glow`` (set the RGB property of one object). ``state_glow`` (state colour x
+``intensity_raw``, the engine's light colour) is also the ``C`` of an Ambient light in the
+probe fill (``importer/environment_probes.py``, WOR-1859).
 """
 
 from __future__ import annotations
@@ -59,7 +61,7 @@ def _number(value: Any) -> float | None:
     return float(value)
 
 
-def _state_glow(state: Any) -> Rgb | None:
+def state_glow(state: Any) -> Rgb | None:
     """Colour x ``intensity_raw`` of one light state, or ``None`` if it lacks either."""
     if not isinstance(state, dict):
         return None
@@ -144,7 +146,7 @@ def linked_instance_glows(scene: dict[str, Any]) -> dict[tuple[int, str], str]:
             continue
         grey = light.get("link_ignores_color") is True
         states = light.get("states") if isinstance(light.get("states"), dict) else {}
-        glows = {name: glow for name, state in states.items() if (glow := _state_glow(state)) is not None}
+        glows = {name: glow for name, state in states.items() if (glow := state_glow(state)) is not None}
         if not glows:
             continue
         active, by_state = sums.setdefault((container, brush), ([0.0, 0.0, 0.0], {}))

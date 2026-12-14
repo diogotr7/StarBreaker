@@ -14,6 +14,8 @@ Key functions: ``probe_skip_reason`` (which probes have a baked fill),
 ``faces_from_stacked`` (the ``dds_faces_stacked_y`` layout), ``cube_texel_directions``
 (D3D cube face orientation, solid angles), ``cube_to_equirect`` (solid-angle-weighted
 binning, Blender's Environment Texture mapping, rows bottom to top) and ``box_world_aabb``.
+Engine Ambient lights on the probe term (WOR-1859): ``ambient_light_gain``,
+``ambient_light_reaches_box`` and ``AMBIENT_RAY_DIRECTION_SCALE``.
 """
 
 from __future__ import annotations
@@ -206,6 +208,33 @@ def blend_weights(attenuations: Sequence[Any]) -> list[np.ndarray]:
         weights.append(weight)
         total = total + weight
     return weights
+
+
+#: Scale on ``saturate(ray · L)`` that stands for ``NdotL`` in a probe box (WOR-1859): the box
+#: hit has the ray, not the normal of the surface that cast it. Over cosine-distributed diffuse
+#: rays ``max(0, ω·n)`` averages 2/3, so ``3/2`` gives ``NdotL`` back for a light along the
+#: normal. Hyun cockpit, 2304 pixels: est/true gain median 1.08 (p10 0.98, p90 1.49); taking
+#: ``NdotL = 1`` instead gave 1.46 (p90 2.75).
+AMBIENT_RAY_DIRECTION_SCALE = 1.5
+
+
+def ambient_light_gain(colour: Sequence[float], radius: float, distance: float, dir_factor: float) -> np.ndarray:
+    """Factor of an engine Ambient light on the probe term (``ambientAcc`` and ``specularAcc``).
+
+    ``TiledLight_ProcessLight`` (``isAmbient``): attenuation ``w = GetAttenuation(d / R)² =
+    saturate(1 − (d/R)²)²``; ``TiledLight_LightCallback_Forward``: ``lerp(1, C, w · dirFactor)``,
+    ``dirFactor = C > 1 ? NdotL : 1`` per channel. ``colour`` is ``C`` (state colour ×
+    ``intensity_raw``), ``dir_factor`` the ``NdotL`` used."""
+    c = np.asarray(colour, dtype=np.float64)
+    w = max(0.0, 1.0 - (float(distance) / float(radius)) ** 2) ** 2
+    t = w * np.where(c > 1.0, float(dir_factor), 1.0)
+    return 1.0 + (c - 1.0) * t
+
+
+def ambient_light_reaches_box(position: Sequence[float], radius: float, low: Sequence[float], high: Sequence[float]) -> bool:
+    """Whether the light's sphere can reach the box's world AABB (its gain is 1 past ``radius``)."""
+    p = np.asarray(position, dtype=np.float64)
+    return aabbs_overlap(p - radius, p + radius, low, high)
 
 
 def probe_order_key(probe: Any) -> tuple[bool, float, float]:

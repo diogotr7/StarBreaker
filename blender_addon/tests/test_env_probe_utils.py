@@ -225,5 +225,37 @@ class WeightTests(unittest.TestCase):
         self.assertTrue(EnvironmentProbeRecord.from_value({"name": "p", "global": True}).is_global)
 
 
+class AmbientLightTests(unittest.TestCase):
+    """Engine Ambient light on the probe term (WOR-1859). Colours are synthetic."""
+
+    def test_gain_is_one_at_and_past_the_radius(self) -> None:
+        np.testing.assert_allclose(epu.ambient_light_gain((3.0, 0.5, 2.0), 2.0, 2.0, 1.0), [1, 1, 1])
+        np.testing.assert_allclose(epu.ambient_light_gain((3.0, 0.5, 2.0), 2.0, 5.0, 1.0), [1, 1, 1])
+
+    def test_gain_is_the_colour_at_the_centre(self) -> None:
+        np.testing.assert_allclose(epu.ambient_light_gain((3.0, 0.5, 2.0), 2.0, 0.0, 1.0), [3.0, 0.5, 2.0])
+
+    def test_attenuation_is_one_minus_distance_ratio_squared_squared(self) -> None:
+        w = (1.0 - 0.5 ** 2) ** 2
+        np.testing.assert_allclose(epu.ambient_light_gain((5.0, 5.0, 5.0), 2.0, 1.0, 1.0), [1 + 4 * w] * 3)
+
+    def test_direction_factor_only_on_channels_above_one(self) -> None:
+        # HLSL ``C > 1 ? NdotL : 1`` selects per channel.
+        gain = epu.ambient_light_gain((3.0, 0.5, 1.0), 2.0, 0.0, 0.25)
+        np.testing.assert_allclose(gain, [1 + 2 * 0.25, 0.5, 1.0])
+
+    def test_ray_direction_scale_is_the_cosine_lobe_normalisation(self) -> None:
+        # Mean of max(0, ω·n) over cosine-distributed ω around n is 2/3: K · 2/3 = NdotL = 1.
+        rng = np.random.default_rng(3)
+        u = rng.random(200_000)
+        mean = np.mean(np.sqrt(1.0 - u))  # cos θ of a cosine-lobe sample
+        self.assertAlmostEqual(epu.AMBIENT_RAY_DIRECTION_SCALE * mean, 1.0, places=2)
+
+    def test_light_reaches_box(self) -> None:
+        low, high = np.array([0.0, 0.0, 0.0]), np.array([1.0, 1.0, 1.0])
+        self.assertTrue(epu.ambient_light_reaches_box((1.5, 0.5, 0.5), 0.6, low, high))
+        self.assertFalse(epu.ambient_light_reaches_box((2.5, 0.5, 0.5), 0.6, low, high))
+
+
 if __name__ == "__main__":
     unittest.main()
