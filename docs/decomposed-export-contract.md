@@ -871,9 +871,12 @@ It classifies a lamp by its world position and a receiver by its world bounding-
 centre against `room_volumes[]`; this is an object-level approximation of the
 engine's stencil test. A mesh spanning rooms belongs only to the room of its
 centre. Portals are not modelled. Lamps outside all rooms link to package meshes
-outside all rooms. With no room volumes, lamps keep their authored shadows and
-remain unlinked. The package root's `starbreaker_area_light_report` records the
-shadow counts and receiver sets. It maps `bulb_radius_m` to
+outside all rooms. A receiver set with no meshes uses a geometry-free Empty so
+Cycles excludes every surface. With no room volumes, lamps keep their authored
+shadows and remain unlinked. The package root's `starbreaker_area_light_report`
+records shadow counts and receiver sets.
+
+The addon maps `bulb_radius_m` to
 `shadow_soft_size`, and plane width/height to rectangular AREA `size`/`size_y`.
 Missing/null dimensions preserve the older package's import behavior. Zeroes and
 false flags are applied, not mistaken for missing data. The active state is used

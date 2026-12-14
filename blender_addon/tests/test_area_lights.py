@@ -1,8 +1,12 @@
 """Area-light refresh resolves authored shadows through exported lamp parents."""
 
 import importlib.util
+import os
 from pathlib import Path
+import shutil
+import subprocess
 import sys
+import tempfile
 from types import ModuleType, SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -10,6 +14,7 @@ from unittest.mock import patch
 from starbreaker_addon.manifest import SceneManifest
 
 RUNTIME = Path(__file__).resolve().parents[1] / "starbreaker_addon/runtime"
+BLENDER = os.environ.get("BLENDER_BIN") or shutil.which("blender")
 
 
 def _load_area_lights():
@@ -19,7 +24,7 @@ def _load_area_lights():
     importer = ModuleType("sb_area_test_runtime.importer")
     importer.__path__ = [str(RUNTIME / "importer")]
     constants = ModuleType("sb_area_test_runtime.constants")
-    for name in ("PROP_AREA_LIGHT_REPORT", "PROP_AREA_LIGHT_ROOM", "PROP_AREA_RECEIVERS",
+    for name in ("PROP_AREA_EMPTY_RECEIVER", "PROP_AREA_LIGHT_REPORT", "PROP_AREA_LIGHT_ROOM", "PROP_AREA_RECEIVERS",
                  "PROP_ENV_PROBE_ID", "PROP_SOURCE_NODE_NAME", "SCENE_AXIS_CONVERSION"):
         setattr(constants, name, name)
     bpy = SimpleNamespace(data=SimpleNamespace(collections=[]))
@@ -73,6 +78,19 @@ class AreaLightRefreshTests(unittest.TestCase):
         self.assertFalse(lamps[0].data.use_shadow)
         self.assertTrue(lamps[1].data.use_shadow)
         self.assertEqual((report["shadow_on"], report["shadow_off"]), (1, 1))
+
+
+@unittest.skipUnless(BLENDER and Path(BLENDER).is_file(), "requires Blender (set BLENDER_BIN)")
+class AreaLightCyclesTests(unittest.TestCase):
+    def test_empty_room_lamp_does_not_light_other_meshes(self):
+        probe = Path(__file__).with_name("area_lights_blender_probe.py")
+        with tempfile.TemporaryDirectory() as directory:
+            run = subprocess.run(
+                [BLENDER, "-b", "--factory-startup", "--threads", "2", "--python-exit-code", "1",
+                 "--python", str(probe), "--", directory],
+                capture_output=True, text=True, timeout=90,
+            )
+        self.assertEqual(run.returncode, 0, run.stdout[-3000:] + run.stderr[-3000:])
 
 
 if __name__ == "__main__":

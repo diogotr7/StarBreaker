@@ -38,6 +38,7 @@ import mathutils
 from .. import area_light_records as alr
 from .. import room_containment as rooms
 from ..constants import (
+    PROP_AREA_EMPTY_RECEIVER,
     PROP_AREA_LIGHT_REPORT,
     PROP_AREA_LIGHT_ROOM,
     PROP_AREA_RECEIVERS,
@@ -57,6 +58,9 @@ def remove_area_lights(package_root: Any) -> None:
             obj.light_linking.receiver_collection = None
             del obj[PROP_AREA_LIGHT_ROOM]
     for collection in [c for c in bpy.data.collections if c.get(PROP_AREA_RECEIVERS) == package_root.name]:
+        empty_receiver = collection.get(PROP_AREA_EMPTY_RECEIVER)
+        if empty_receiver is not None:
+            bpy.data.objects.remove(empty_receiver, do_unlink=True)
         bpy.data.collections.remove(collection)
 
 
@@ -114,12 +118,20 @@ class AreaLightsMixin:
         lamp_rooms = room_of(np.array([tuple(lamp.matrix_world.translation) for lamp in area_lamps],
                                       dtype=np.float64).reshape(-1, 3))
         receivers: dict[str, Any] = {}
+        receiver_counts: dict[str, int] = {}
         for key in sorted(set(lamp_rooms)):
             collection = bpy.data.collections.new(f"{AREA_COLLECTION_PREFIX}{key or 'outside'}")
             collection[PROP_AREA_RECEIVERS] = package_root.name
             for obj, room in zip(meshes, mesh_rooms):
                 if room == key:
                     collection.objects.link(obj)
+            receiver_counts[key or "outside"] = len(collection.objects)
+            if not collection.objects:
+                # Cycles treats a collection with no include members as unrestricted.
+                # An Empty in the receiver set admits no geometry.
+                empty_receiver = bpy.data.objects.new("SB Empty Area Receiver", None)
+                collection.objects.link(empty_receiver)
+                collection[PROP_AREA_EMPTY_RECEIVER] = empty_receiver
             receivers[key] = collection
         for lamp, key in zip(area_lamps, lamp_rooms):
             lamp.light_linking.receiver_collection = receivers[key]
@@ -129,7 +141,7 @@ class AreaLightsMixin:
             "meshes_outside": mesh_rooms.count(OUTSIDE),
             "lamps_linked": len(area_lamps),
             "lamps_per_room": {key or "outside": lamp_rooms.count(key) for key in receivers},
-            "receivers_per_room": {key or "outside": len(c.objects) for key, c in receivers.items()},
+            "receivers_per_room": receiver_counts,
         })
         package_root[PROP_AREA_LIGHT_REPORT] = json.dumps(report, sort_keys=True)
         print(f"StarBreaker area lights: {len(area_lamps)} lamps linked to {len(receivers)} receiver sets, "

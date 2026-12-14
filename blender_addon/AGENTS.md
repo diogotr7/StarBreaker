@@ -36,6 +36,8 @@ prefer a one-liner or a compact code block over prose.
   an edit made in the same second as a test run: Python keeps the old bytecode.
   `test_translated_glass.py` also runs one (`translated_glass_blender_probe.py`). A snap Blender has
   its own `/tmp`: set `TMPDIR` to a folder under your home, or the probe finds no file.
+- Cycles treats an empty light-link receiver collection as unrestricted. Add an Empty to
+  a receiver set that has no geometry to suppress its lamps (WOR-1863).
 - A probe that renders from `--factory-startup` must delete the default cube first: it hides the object.
 - Cycles Light Path (5.3, WOR-1828): `Transparent Depth` counts every transparent pass of the whole
   path (not reset at a diffuse/glossy bounce), so it is no "first hit" test for a later ray; a
