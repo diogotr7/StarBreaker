@@ -1107,6 +1107,75 @@ Sources: `TiledShadingFragLib` (`TiledForwardShading`), `MergedTiledShading`
   the Clipper scene. The dark Clipper interior of WOR-1452 is not a missing ambient
   term (`docs/game-tone-map-and-exposure.md`, "Interior fill light (WOR-1514)").
 
+### Deep space: the system nebula is the only ambient (WOR-1847)
+
+Question: what lights the side of a ship away from the star in deep space
+(WOR-1845 `ext_shadow_left`, render black, game "dim but lit"). Evidence: the
+WOR-1821 captures (`reference/in-game/<Ship>/space/rdc_*`), shader source, LIVE
+4.10.201 data. Scripts: `ships/wor1847/` (`sl.py` light list, `avg.py` face
+means, `hdr.py` / `bg.py` game levels, `pred.py` shadow-side estimate).
+
+- **Planet sky irradiance is 0 here.** `MergedTiledShading` adds sky irradiance
+  only through `TILEDLIGHTCALLBACK_SKYIRRADIANCE`, which is
+  `Scattering.irradianceAtP` (`TiledShadingFragLib`): the planet atmosphere.
+  `DaySkyIrradianceBoost` / `NightSkyIrradianceBoost` belong to that atmosphere
+  model (`PlanetAtmosphericsSharedHelpers.GetIrradianceBoost`, and the
+  `GetSkyIrradianceCorrection` for water). With no planet near they scale 0.
+- **No global probe.** Slot 0 of `TiledLightsShadeInfoCB` (where
+  `TiledLight_MainLoop` looks for `TILEDLIGHT_TYPE_GLOBAL_PROBE` = 1) is
+  `INVALID` in all four captures. (The RenderDoc text dump prints only 2 of the
+  803 entries; decode the `.bin`, 80 bytes per light.)
+- **One engine-placed runtime probe.** Every capture has a type-12 probe with
+  `radiusRcp` 5.7735e-6 (a 100 km box: 1/(√3 · 100 km)), colour 1, alpha 1.
+  In world coordinates it sits at the same point in the Clipper and the Hyun
+  session, within about 1 m: the `goto` arrival point (-20e9, -25e9, -12e9) m
+  plus about (0, 12, 5) m. So the engine placed it where the player arrived; it
+  is not ship or system data. Like every runtime probe it captures the scene
+  around it (section 5), and out here that scene is the sky.
+- **The sky is the system skybox.** `ObjectContainers/PU/system/pyro/pyroskybox.socpak`
+  (type "Skybox OC", radius 1e12): the box mesh
+  `objects/space/2d/skybox/gasfield/pu_spacescape_box.cgf` with material
+  `objects/space/2d/skybox/pyro/pyro_system_gas.mtl`, plus a `Starfield` entity
+  (`Materials/starfield/pu/pu_starfield_pyro`). The material has seven sub-materials:
+  six faces (`right left front back down up`), shader `DistanceNebula`, each with one face
+  texture `Textures/PU/spacescaping/system/pyro_sys_neb_<face>.tif` (BC7 sRGB,
+  2048²), `Glow` 0.01, `Opacity` 0.6 — the `down` face's file is `pyro_sys_neb_bot.tif`,
+  not `_down`, so read the paths from the material, not from this pattern. The seventh
+  (`SubMtl7`) is shader `NoDraw`; an export skips it by shader, not by count.
+- **Radiance from data.** `DistanceNebulaPS`: `rgb = texel.rgb · MatDifColor ·
+  MatEmissiveColor.a`, alpha-blended with `texel.a · Opacity`. `MatEmissiveColor.a`
+  is `400 · Glow²` = 0.04 (the binding tables' `linear_glow`). So
+  `L = 0.024 · texel_linear · texel.a`. Face means (mip 3, linear, × alpha):
+  front 0.058 / 0.019 / 0.006, right 0.043, left 0.027, back 0.027, up 0.010,
+  down 0.007 (red). The all-face luminance gives `L` ≈ **3.2e-4**.
+- **Checked against the game HDR.** The background median of the tone-map input
+  EXR (no ship pixels) is 2.85e-4 / 2.98e-4 (Clipper front34 / panel_close) and
+  2.54e-4 / 2.82e-4 (Hyun), against 3.1-3.2e-4 from the data. They agree to
+  about 10%, with no hand scale. The starfield adds almost nothing to the median.
+- **What the shadow side gets.** For a −x normal the cosine-weighted nebula gives
+  `E/π` ≈ 3.0e-4 (luminance), so a diffuse surface shows about `albedo · 3e-4`.
+  That is about 1/1000 of the star (`SunColor` luminance 0.90), and darker than
+  the background. The game PNG shows exactly that: the shadow-side hull is
+  darker than the nebula behind it.
+- **The PNG route cannot measure this level.** In every `*_lock.png` the
+  background reads a flat 0.0019-0.0021 linear (sRGB 8-bit 4-13, median 7) in
+  every view direction, although the faces differ 8x and the HDR background is
+  2.5-3e-4. The grading LUT (not modelled in `display_map`) lifts black by about
+  7x. So the `ext_shadow_left` 0.01 / 0.00 ratio measures the LUT's black lift,
+  not missing light. With the nebula added (`pred.py`: render + Diffuse Color ·
+  `E/π`) the PNG ratio only moves 0.011 → 0.017 (Clipper), 0.000 → 0.005 (Hyun).
+  To judge the shadow side, use an HDR capture at that pose, or model the LUT.
+- **Can the export carry it?** Yes, from data: the skybox OC of the system, its
+  six face textures and `400 · Glow² · Opacity`. In Blender that is a world
+  (background) shader with the six faces by direction, at that strength. The
+  runtime probe and the GI ray misses are captures of that sky, so Cycles path
+  tracing with that world gives the same light, on the hull and through the
+  canopy (cockpit). Open: which world axis each face takes, and the UV
+  orientation of each face (read them from `pu_spacescape_box.cgf` and the OC
+  placement in the system container); near a planet the
+  `pyro_planet_spacescapes/*` containers and the planet atmosphere add more.
+  Other systems have their own skybox OC (same rule, other textures).
+
 
 ### Interior light level (WOR-1524)
 
