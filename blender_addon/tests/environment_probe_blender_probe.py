@@ -31,7 +31,7 @@ sys.path[:0] = [str(TESTS.parent), str(TESTS)]
 from starbreaker_addon.manifest import InteriorContainerRecord  # noqa: E402
 from starbreaker_addon.runtime import env_probe_utils as epu  # noqa: E402
 from starbreaker_addon.runtime.constants import (  # noqa: E402
-    PROP_ENV_PROBE_HID_DIFFUSE, PROP_ENV_PROBE_ID, PROP_ENV_PROBE_REPORT, PROP_INTERIOR_INDEX, PROP_PACKAGE_ROOT,
+    PROP_ENV_PROBE_HID_DIFFUSE, PROP_ENV_PROBE_ID, PROP_ENV_PROBE_MIS_OFF, PROP_ENV_PROBE_REPORT, PROP_INTERIOR_INDEX, PROP_PACKAGE_ROOT,
 )
 from starbreaker_addon.runtime.importer.environment_probes import EnvironmentProbesMixin, _probe_frame  # noqa: E402
 from starbreaker_addon.runtime.importer.projected_decals import ProjectedDecalsMixin  # noqa: E402
@@ -175,6 +175,10 @@ def main() -> None:
     room.parent = anchor
     room.matrix_local = _probe_frame(probe)
     collection.objects.link(room)
+    lamp = bpy.data.objects.new("lamp", bpy.data.lights.new("lamp", "POINT"))
+    lamp.data.energy = 0.0  # the light state the check reads, not the render
+    lamp.parent = anchor
+    collection.objects.link(lamp)
     bpy.context.view_layer.update()
     frame = room.matrix_world.to_3x3().normalized()
     centre = room.matrix_world.translation.copy()
@@ -187,8 +191,11 @@ def main() -> None:
     boxes = [obj for obj in bpy.data.objects if obj.get(PROP_ENV_PROBE_ID)]
     check("one box", len(boxes) == 1, str([obj.name for obj in boxes]))
     check("room hidden from diffuse rays", not room.visible_diffuse and room.get(PROP_ENV_PROBE_HID_DIFFUSE))
+    # A diffuse ray toward a lamp hits the box first: the lamp is light-sampled only.
+    check("lamp MIS off", not lamp.data.cycles.use_multiple_importance_sampling and lamp.get(PROP_ENV_PROBE_MIS_OFF))
     report = json.loads(package_root[PROP_ENV_PROBE_REPORT])
-    check("report", report["boxes"] == 1 and report["meshes_hidden_from_diffuse"] == 1, json.dumps(report))
+    check("report", report["boxes"] == 1 and report["meshes_hidden_from_diffuse"] == 1
+          and report["lamps_light_sampled_only"] == 1, json.dumps(report))
     if boxes:
         box_frame = boxes[0].matrix_world
         check("box in the probe frame", all(abs(a - b) < 1e-5 for ra, rb in zip(box_frame, room.matrix_world) for a, b in zip(ra, rb)))
@@ -199,7 +206,7 @@ def main() -> None:
 
     # Bright +Z face (probe_axes): the probe -Z wall (normal +Z) is lit, the +Z wall is not.
     importer = ProbeImporter(root, interiors("upward"), package_root, collection)
-    importer.apply_environment_probes(package_root)
+    importer.apply_environment_probes(package_root, convention="probe_axes")
     bpy.context.view_layer.update()
     for label, direction, normal in (("probe -Z wall", -probe_z, (0, 0, 1)), ("probe +Z wall", probe_z, (0, 0, -1))):
         got = render_toward(scene, camera, centre, direction, root / f"d_{len(rows)}.exr")
@@ -215,6 +222,7 @@ def main() -> None:
     ProbeImporter(root, interiors(None), package_root, collection).apply_environment_probes(package_root)
     check("no probe: box removed", not [o for o in bpy.data.objects if o.get(PROP_ENV_PROBE_ID)])
     check("no probe: room visible to diffuse rays", room.visible_diffuse and PROP_ENV_PROBE_HID_DIFFUSE not in room)
+    check("no probe: lamp MIS back", lamp.data.cycles.use_multiple_importance_sampling and PROP_ENV_PROBE_MIS_OFF not in lamp)
 
     result_path.write_text(json.dumps({"blender": bpy.app.version_string, "checks": checks, "rows": rows}, indent=1))
 

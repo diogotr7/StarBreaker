@@ -241,7 +241,7 @@ blender_addon/
 `PackageImporter` is composed from mixins in this order:
 `(PaletteMixin, DecalsMixin, LayersMixin, MaterialsMixin,
 BuildersMixin, TranslatedMixin, GroupsMixin,
-ProjectedDecalsMixin, OrchestrationMixin)`.
+ProjectedDecalsMixin, EnvironmentProbesMixin, OrchestrationMixin)`.
 `TranslatedMixin` (`importer/translated.py`) builds a material from the shader
 graph of its variant (`docs/shader-graph-contract.md`): plan in the bpy-free
 `runtime/shader_graph_plan.py`, shared groups in `importer/graph_emit.py`,
@@ -536,6 +536,16 @@ printing.
   (Object) reading `starbreaker_instance_glow_rgb`, set from the exporter's JSON
   `starbreaker_instance_glow` at import / refresh (a saved value stays) and by
   `apply_light_state`. An Attribute node cannot read inside a JSON string.
+- Baked environment probes (`interiors[].environment_probes[]`, WOR-1825,
+  `importer/environment_probes.py`, bpy-free math `runtime/env_probe_utils.py`): the engine's
+  indoor fill is `albedo · DiffuseCube(n) · intensity`. The diffuse cube is the Lambert
+  convolution of the specular cube, so each baked probe gets an inward box (`env_probe_<name>`)
+  emitting the specular cube (equirect bake, packed) seen by diffuse rays only, and the
+  container's meshes that reach a box are hidden from diffuse rays (`starbreaker_env_probe_hid_diffuse`):
+  no Cycles bounce there, as in the engine. Lamps under those containers lose MIS (`starbreaker_env_probe_mis_off`):
+  the BSDF-sampled share of a lamp is a diffuse ray, which the box stops. Runs after import and each refresh; run-time /
+  cube-less probes build nothing. Probe: `tests/test_environment_probe_blender.py`.
+  `scene.blend` is not written with the boxes: the add-on refresh builds them.
 
 The light schema is in `../docs/decomposed-export-contract.md` (Light
 Records); engine research is in `../docs/star-citizen-lighting-research.md`.

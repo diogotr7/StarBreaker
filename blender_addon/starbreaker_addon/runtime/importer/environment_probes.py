@@ -23,6 +23,10 @@ Cycles that term for any material, with no material edit.
    bounce, as the engine has none. Shadow, camera and glossy rays still see the room. A
    probe with no cube (the hangar's run-time probe) builds nothing, so its room keeps the
    Cycles bounce.
+4. turns off multiple importance sampling on the lamps under those containers: the BSDF half
+   of MIS is a diffuse ray, which now meets the box before the lamp, so a lamp would lose
+   that share of its light (lit surfaces fell to 0.6x of the game in WOR-1825's pose A). The
+   engine's lamps are analytic, and light sampling alone is the same estimate.
 
 Each run removes the boxes and restores the diffuse visibility of the last run first. The
 package root holds the run's report (``starbreaker_env_probe_report``).
@@ -49,6 +53,7 @@ from ..constants import (
     ENV_PROBE_EQUIRECT_SIZE,
     PROP_ENV_PROBE_HID_DIFFUSE,
     PROP_ENV_PROBE_ID,
+    PROP_ENV_PROBE_MIS_OFF,
     PROP_ENV_PROBE_REPORT,
     PROP_ENV_PROBE_SOURCE,
     PROP_ENV_PROBE_STATES,
@@ -167,11 +172,14 @@ def _world_aabb(obj: Any) -> tuple[np.ndarray, np.ndarray]:
 
 
 def remove_environment_probes(package_root: Any) -> None:
-    """Remove the last run's boxes and give back the diffuse visibility it took."""
+    """Remove the last run's boxes and give back the diffuse visibility and lamp MIS it took."""
     for obj in [package_root, *package_root.children_recursive]:
         if obj.get(PROP_ENV_PROBE_HID_DIFFUSE):
             obj.visible_diffuse = True
             del obj[PROP_ENV_PROBE_HID_DIFFUSE]
+        if obj.get(PROP_ENV_PROBE_MIS_OFF):
+            obj.data.cycles.use_multiple_importance_sampling = True
+            del obj[PROP_ENV_PROBE_MIS_OFF]
     for obj in [o for o in package_root.children_recursive if o.get(PROP_ENV_PROBE_ID)]:
         mesh, materials = obj.data, [slot.material for slot in obj.material_slots]
         bpy.data.objects.remove(obj)
@@ -224,15 +232,18 @@ class EnvironmentProbesMixin:
                 world = anchor.matrix_world @ _probe_frame(probe)
                 boxes.append(epu.box_world_aabb([list(r) for r in world], probe.box_size_m))
         hidden = self._hide_rooms_from_diffuse(anchors, boxes) if boxes else 0
+        lamps = self._light_sample_lamps_only(anchors) if boxes else 0
         report = {
             "convention": convention,
             "boxes": len(boxes),
             "skipped": {row["name"]: row["skip"] for row in rows if row["skip"] is not None},
             "meshes_hidden_from_diffuse": hidden,
+            "lamps_light_sampled_only": lamps,
         }
         package_root[PROP_ENV_PROBE_REPORT] = json.dumps(report, sort_keys=True)
         print(f"StarBreaker environment probes: {len(boxes)} baked fill boxes ({convention}), "
-              f"{len(report['skipped'])} skipped, {hidden} meshes hidden from diffuse rays")
+              f"{len(report['skipped'])} skipped, {hidden} meshes hidden from diffuse rays, "
+              f"{lamps} lamps light-sampled only")
         return rows
 
     def _build_probe_box(self, anchor: Any, key: str, probe: Any, path: Path, convention: str) -> Any:
@@ -276,3 +287,17 @@ class EnvironmentProbesMixin:
                     obj[PROP_ENV_PROBE_HID_DIFFUSE] = True
                     hidden += 1
         return hidden
+
+    @staticmethod
+    def _light_sample_lamps_only(anchors: list[Any]) -> int:
+        """Turn off MIS on each lamp under a filled container (a lamp shared by two objects
+        is marked once; ``remove_environment_probes`` gives it back)."""
+        changed = 0
+        for anchor in anchors:
+            for obj in anchor.children_recursive:
+                if obj.type != "LIGHT" or not obj.data.cycles.use_multiple_importance_sampling:
+                    continue
+                obj.data.cycles.use_multiple_importance_sampling = False
+                obj[PROP_ENV_PROBE_MIS_OFF] = True
+                changed += 1
+        return changed
