@@ -50,6 +50,44 @@ For the LIVE 4.10.2 Gladius fixture at LOD 1 / mip 2, the root has 274 nodes,
 referenced slot is 26. The package has 45 non-empty mesh GLBs, 23 material
 sidecars, 366 PNGs and 63 animation sidecars.
 
+### Skybox world
+
+Packages can carry a `world` object in `scene.json`. A decomposed
+`socpak export` of a Skybox OC produces a package with this world and no
+geometry. A decomposed `entity export --world <skybox socpak>` attaches the
+world to an entity package. Both commands use the selected Skybox OC's
+placement in its system container. `scripts/export_ship.sh` accepts the same
+`--world` argument.
+
+| Key | Value |
+| --- | --- |
+| `kind` | `"skybox"` |
+| `environment` | Export-root-relative path under `Data/`, with the source container's path and the suffix `.world.exr` in place of `.socpak`. |
+| `projection` | `"equirectangular"` |
+| `strength` | Multiplier that converts the stored linear RGB values back to scene radiance. The RGB float32 writer uses `1.0`. |
+| `source` | Object with `container`, `mesh`, and `material` paths from the game archive. |
+| `excludes` | Array of omitted effects. The defined value is `"starfield"`, for procedural stars. |
+
+The ZIP-compressed RGB EXR has 4096 columns and 2048 rows. Pixel centres are
+`u = (column + 0.5) / width` and `v = (row + 0.5) / height`, with the
+first EXR row at the +Z pole. In the scene's Z-up frame, the azimuth is
+`a = (0.5 - u) * 2π`, the elevation is `e = (0.5 - v) * π`, and the
+direction is `(cos(e)*cos(a), cos(e)*sin(a), sin(e))`. The direction matches
+Blender's Environment Texture and the add-on's
+`env_probe_utils.equirect_directions` after reversing its bottom-to-top row order.
+
+The bake samples the placed mesh's triangle UVs. It stores the game's
+DistanceNebula terms `400 * Glow² * Opacity * MatDifColor * texel_linear * texel.a`
+in scene radiance. The add-on applies `strength` to an Environment Texture in
+the world background at import and refresh. A shot can rotate that world from
+system space into its own scene frame. A missing world, or an unsupported kind
+or projection, leaves the importer's existing world behavior in effect.
+
+The exporter supports a single closed DistanceNebula brush with DDS face
+textures decoded by StarBreaker. Stanton uses layered nebula meshes and Nyx
+uses half-float face textures. The exporter reports those source formats as
+unsupported.
+
 ### Game physics (`include_physics`)
 
 `ExportOptions.include_physics` (default `false`; upstream output unchanged) adds the source's CryPhysics
@@ -91,6 +129,7 @@ assets (`decomposed_physics.rs`):
 `scene.json` (`build_scene_manifest_value`) carries these top-level keys:
 
 - `version` (`2`) and `export_kind` (`"Decomposed"`)
+- Optional `world`, described in [Skybox world](#skybox-world).
 - `package_rule`: `root`, `package_dir` (`Packages/<package name>`),
   `paths_are_relative_to_export_root` (always `true`), `shared_asset_root`
   (`Data`), `normalized_p4k_relative_paths`. All asset paths in the package are

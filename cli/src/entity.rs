@@ -437,6 +437,9 @@ pub enum EntityCommand {
         /// Write hierarchy JSON instead of GLB
         #[arg(long)]
         dump_hierarchy: bool,
+        /// Attach a Skybox OC from the archive to the decomposed package.
+        #[arg(long, conflicts_with = "dump_hierarchy")]
+        world: Option<String>,
         #[command(flatten)]
         opts: ExportOpts,
     },
@@ -463,8 +466,9 @@ impl EntityCommand {
                 output,
                 p4k,
                 dump_hierarchy,
+                world,
                 opts,
-            } => export(name, output, p4k, dump_hierarchy, opts),
+            } => export(name, output, p4k, dump_hierarchy, opts, world),
             Self::Loadout { name, p4k } => loadout(name, p4k),
             Self::Validate { output } => validate(output),
         }
@@ -538,12 +542,15 @@ fn export(
     p4k_path: Option<PathBuf>,
     dump_hierarchy: bool,
     opts: ExportOpts,
+    world: Option<String>,
 ) -> Result<()> {
-    // Blend assembly fills linked mesh placeholders; GLB assets are emitted directly.
-    if opts.kind.to_lowercase() == "decomposed"
-        && opts.format == crate::common::DecomposedFormat::Blend
+    if world.is_some() && (!opts.kind.eq_ignore_ascii_case("decomposed") || opts.ui_only_files) {
+        return Err(CliError::InvalidInput("--world requires a full decomposed export".into()));
+    }
+    if opts.kind.eq_ignore_ascii_case("decomposed")
+        && (opts.format == crate::common::DecomposedFormat::Blend || world.is_some())
     {
-        return export_blend(name, output, p4k_path, opts);
+        return export_blend(name, output, p4k_path, opts, world);
     }
 
     crate::log_mem_stats("start");
@@ -671,6 +678,7 @@ fn export_blend(
     output: Option<PathBuf>,
     p4k_path: Option<PathBuf>,
     opts: ExportOpts,
+    world: Option<String>,
 ) -> Result<()> {
     crate::log_mem_stats("start");
     let (p4k, dcb_bytes) = load_dcb_bytes(p4k_path.as_deref(), None)?;
@@ -700,6 +708,7 @@ fn export_blend(
         let tree = resolve_loadout_indexed(&idx, record);
         let mut export_opts = starbreaker_3d::ExportOptions::from(&opts);
         export_opts.kind = starbreaker_3d::ExportKind::Decomposed;
+        export_opts.world_socpak = world;
 
         let output_dir = output.unwrap_or_else(|| PathBuf::from(&name));
         export_opts.stream_output_root = Some(output_dir.clone());

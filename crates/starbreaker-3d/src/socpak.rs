@@ -2877,9 +2877,29 @@ mod tests {
         assert!((refs[0].local_transform[0][1] + 1.0).abs() < 1e-5);
         assert!((refs[0].local_transform[1][0] - 1.0).abs() < 1e-5);
     }
+
+    #[test]
+    fn manifest_children_keep_siblings_after_nested_child_lists() {
+        let xml = r#"
+            <ObjectContainer>
+              <ChildObjectContainers>
+                <Child external="1" name="first.socpak">
+                  <ChildObjectContainers>
+                    <Child external="1" name="nested.socpak" />
+                  </ChildObjectContainers>
+                </Child>
+                <Child external="1" name="second.socpak" rot="0.70710678,0,0,0.70710678" />
+              </ChildObjectContainers>
+            </ObjectContainer>
+        "#;
+        let refs = parse_child_socpak_refs_from_text_xml(xml);
+        let paths: Vec<_> = refs.iter().map(|child| child.socpak_path.as_str()).collect();
+        assert_eq!(paths, ["first.socpak", "second.socpak"]);
+        assert!((refs[1].local_transform[0][1] - 1.0).abs() < 1e-6);
+    }
 }
 
-fn read_child_socpak_refs(
+pub(crate) fn read_child_socpak_refs(
     p4k: &MappedP4k,
     socpak_path: &str,
 ) -> Result<Vec<ChildSocpakRef>, Error> {
@@ -2922,17 +2942,26 @@ fn parse_child_socpak_refs_from_text_xml(text: &str) -> Vec<ChildSocpakRef> {
     let mut buf = Vec::new();
     let mut refs = Vec::new();
     let mut inside_children = false;
+    let mut depth = 0;
 
     loop {
-        match reader.read_event_into(&mut buf) {
-            Ok(Event::Start(e)) if e.name().as_ref() == "ChildObjectContainers" => {
+        let event = reader.read_event_into(&mut buf);
+        let parent_depth = depth;
+        if matches!(&event, Ok(Event::Start(_))) {
+            depth += 1;
+        }
+        match event {
+            Ok(Event::Start(e)) if parent_depth == 1 && e.name().as_ref() == "ChildObjectContainers" => {
                 inside_children = true;
             }
-            Ok(Event::End(e)) if e.name().as_ref() == "ChildObjectContainers" => {
-                inside_children = false;
+            Ok(Event::End(e)) => {
+                depth -= 1;
+                if depth == 1 && e.name().as_ref() == "ChildObjectContainers" {
+                    inside_children = false;
+                }
             }
             Ok(Event::Start(e)) | Ok(Event::Empty(e))
-                if inside_children && e.name().as_ref() == "Child" =>
+                if inside_children && parent_depth == 2 && e.name().as_ref() == "Child" =>
             {
                 let mut attrs = HashMap::new();
                 for attr in e.attributes().flatten() {

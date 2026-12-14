@@ -23,6 +23,7 @@ import bpy
 
 from ..manifest import PackageBundle, SceneInstanceRecord
 from ..palette import palette_id_for_livery_instance, resolved_palette_id
+from .skybox_world import apply_package_world
 from .constants import (
     PROP_INSTANCE_GLOW_JSON,
     DECAL_OFFSET_EXTERNAL_DEFAULT,
@@ -87,6 +88,7 @@ def import_package(
     importer = PackageImporter(context, package, progress_callback=progress_callback)
     with _suspend_heavy_viewports(context):
         root = importer.import_scene(prefer_cycles=prefer_cycles, palette_id=palette_id)
+        apply_package_world(context, package)
     importer.publish_translation_report()
     _purge_orphaned_runtime_groups()
     _purge_orphaned_file_backed_images()
@@ -382,6 +384,7 @@ def refresh_materials_for_package_root(
     importer.apply_environment_probes(package_root)
     # Lamp shadows and area light linking follow the meshes (idempotent).
     importer.apply_area_lights(package_root)
+    apply_package_world(context, package)
     # Rebuilt POM materials carry the deferred background-bias tag; without this
     # pass (import_scene runs it, this path previously did not) Bias stays at
     # the 0.5 fallback on every file-open refresh. Idempotent: handled nodes
@@ -566,6 +569,7 @@ class MaterialRefreshSession:
             self.importer.apply_projected_decals(self.package_root)
             self.importer.apply_environment_probes(self.package_root)
             self.importer.apply_area_lights(self.package_root)
+            apply_package_world(self.context, self.package)
             if self.needs_view_layer_update:
                 view_layer = getattr(self.context, "view_layer", None)
                 update = getattr(view_layer, "update", None) if view_layer is not None else None

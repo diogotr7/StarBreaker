@@ -1139,6 +1139,9 @@ pub(crate) fn write_decomposed_export(
     } else {
         opts.stream_output_root.clone()
     });
+    let world = opts.world_socpak.as_deref()
+        .map(|path| crate::skybox::export_world(p4k, path, &mut files))
+        .transpose()?;
     let mut shader_graphs = (opts.shader_graphs && !opts.ui_only_files).then(|| {
         let opened = crate::shader_graph::ShaderGraphs::for_export(
             p4k,
@@ -2243,6 +2246,9 @@ pub(crate) fn write_decomposed_export(
         input.weapon_assembly.as_ref(),
         opts,
     );
+    if let Some(world) = world {
+        scene_manifest["world"] = world;
+    }
     scene_manifest["root_entity"]["lights"] = serde_json::json!(
         entity_light_records.remove(&input.entity_name).unwrap_or_default());
     scene_manifest["root_entity"]["vehicle_light_ports"] = serde_json::json!(light_ports.remove(&input.entity_name).unwrap_or_default());
@@ -2337,7 +2343,7 @@ pub(crate) fn classify_exported_file_kind(relative_path: &str) -> ExportedFileKi
         ExportedFileKind::MaterialSidecar
     } else if relative_path.ends_with(".glb") || relative_path.ends_with(".blend") {
         ExportedFileKind::MeshAsset
-    } else if relative_path.ends_with(".png") || relative_path.ends_with(".dds") {
+    } else if relative_path.ends_with(".png") || relative_path.ends_with(".dds") || relative_path.ends_with(".world.exr") {
         ExportedFileKind::TextureAsset
     } else if is_shader_graph_file(relative_path) {
         ExportedFileKind::ShaderGraph
