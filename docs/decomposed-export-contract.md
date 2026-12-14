@@ -567,6 +567,13 @@ CPU constant, so which axis of the probe frame (or the world) each cube face
 looks down is **not yet confirmed**. On the Clipper habitation room the two
 plausible readings (cube axes = probe/world axes, or D3D Y-up with +Y → world
 +Z) both put the measured fill inside 0.67-1.5x of the game (WOR-1818).
+The Blender add-on reads the cube as `y_up` (WOR-1825): the D3D cube as stored,
+cube +Y = probe +Z (`runtime/env_probe_utils.py` `CUBE_FROM_PROBE`, chosen by
+`ENV_PROBE_CUBE_CONVENTION`); the other reading is `probe_axes`. This is still
+**not confirmed** against `projectorMatrix`: the WOR-1825 A/B renders favour
+`y_up` in pose B only (dim 0.64 against 0.57 of the game, about 12%) and are
+level in pose A (0.69 against 0.68). The exporter writes the cube as stored and
+makes no claim either way.
 
 ### Engine-glow controls
 
