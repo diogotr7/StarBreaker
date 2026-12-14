@@ -6,6 +6,7 @@
 //! `read_socpak_internal_geometry`): designer "brush" meshes baked inside a
 //! `.socpak` are absent from the main P4k tree and must be read from the archive.
 //! Brushes and baked lights get matching `GeomLink` keys (`socpak/geom_link.rs`).
+//! Baked environment probes and their cube files: `socpak/environment_probe.rs`.
 
 use std::collections::{HashMap, HashSet};
 
@@ -39,6 +40,7 @@ mod geom_link_tests;
 mod geom_link;
 mod room_containment;
 pub(crate) mod room_volume;
+pub(crate) mod environment_probe;
 #[path = "socpak_light_fields.rs"]
 pub(crate) mod light_fields;
 
@@ -259,6 +261,7 @@ pub fn load_interior_from_socpak(
 
     let mut meshes = Vec::new();
     let mut lights = Vec::new();
+    let mut environment_probes = Vec::new();
     let mut room_volumes = Vec::new();
     let mut projectors = Vec::new();
     let mut projector_refusals = Vec::new();
@@ -294,6 +297,12 @@ pub fn load_interior_from_socpak(
                         .into_iter()
                         .map(|light| transform_non_item_port_light(light, non_item_port_transform_delta)),
                 );
+                environment_probes.extend(
+                    payload
+                        .environment_probes
+                        .into_iter()
+                        .map(|probe| probe.transformed(non_item_port_transform_delta)),
+                );
                 projector_refusals.extend(payload.projector_refusals);
                 projectors.extend(payload.projectors.into_iter().map(|mut projector| {
                     projector.source_to_container_transform = non_item_port_transform_delta;
@@ -328,12 +337,15 @@ pub fn load_interior_from_socpak(
         );
     }
 
+    environment_probe::attach_cubes(&mut environment_probes, &inner, &p4k_path);
+
     Ok(InteriorPayload {
         name,
         parent_entity_name: None,
         parent_node_name: None,
         meshes,
         lights,
+        environment_probes,
         room_volumes,
         projectors,
         projector_refusals,
@@ -781,6 +793,7 @@ fn parse_soc(
 
     let mut meshes = Vec::new();
     let mut lights = Vec::new();
+    let mut environment_probes = Vec::new();
     let mut room_volumes = Vec::new();
     let mut projectors = Vec::new();
     let mut projector_refusals = Vec::new();
@@ -825,6 +838,7 @@ fn parse_soc(
                     let (entity_meshes, entity_lights) = extract_cryxml_entities(&xml);
                     meshes.extend(entity_meshes);
                     lights.extend(entity_lights);
+                    environment_probes.extend(environment_probe::extract(&xml));
                     room_volumes.extend(room_volume::extract_room_volumes(&xml, room_guids));
                 }
                 Err(e) => log::warn!("failed to parse CryXMLB in {name}: {e}"),
@@ -840,6 +854,7 @@ fn parse_soc(
         parent_node_name: None,
         meshes,
         lights,
+        environment_probes,
         room_volumes,
         projectors,
         projector_refusals,

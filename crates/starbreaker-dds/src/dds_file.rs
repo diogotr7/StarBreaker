@@ -108,10 +108,9 @@ impl DdsFile {
 
         let remaining = reader.read_bytes(reader.remaining())?;
 
-        let mut mip_data = Vec::with_capacity(mip_count);
-        let mut offset = 0;
-
-        if faces == 1 {
+        let mip_data = if faces == 1 {
+            let mut mip_data = Vec::with_capacity(mip_count);
+            let mut offset = 0;
             for &size in &mip_sizes {
                 if offset + size > remaining.len() {
                     break;
@@ -119,17 +118,12 @@ impl DdsFile {
                 mip_data.push(remaining[offset..offset + size].to_vec());
                 offset += size;
             }
+            mip_data
         } else {
-            // Cubemap: store per-mip with all faces concatenated.
-            for &size in &mip_sizes {
-                let total = size * faces;
-                if offset + total > remaining.len() {
-                    break;
-                }
-                mip_data.push(remaining[offset..offset + total].to_vec());
-                offset += total;
-            }
-        }
+            // Unlike the flat case, a short cube body gives no mips at all
+            // (see `face_major_cube_mips`); callers report the missing image.
+            face_major_cube_mips(remaining, &mip_sizes, faces)
+        };
 
         Ok(Self {
             header,
@@ -210,7 +204,10 @@ impl DdsFile {
         let num_sibling_mips = sibling_data.len();
         let mut mip_data = Vec::with_capacity(mip_count);
 
-        if faces <= 1 {
+        if faces > 1 && sibling_data.is_empty() {
+            // Not split at all: a whole merged cube, face-major like any DDS.
+            mip_data = face_major_cube_mips(small_mip_bytes, &mip_sizes, faces);
+        } else if faces <= 1 {
             // Simple case: no cubemap
             // Sibling files each contain one mip level
             for sib in &sibling_data {
@@ -331,8 +328,20 @@ impl DdsFile {
             out.extend_from_slice(zerocopy::IntoBytes::as_bytes(dx10));
         }
 
-        for mip in &self.mip_data {
-            out.extend_from_slice(mip);
+        let faces = face_count(&self.header, self.dxt10_header.as_ref());
+        if faces > 1 {
+            // A cube file is face-major: each face's whole mip chain in turn.
+            // `mip_data[m]` holds the faces of mip `m` back to back.
+            for face in 0..faces {
+                for mip in &self.mip_data {
+                    let per_face = mip.len() / faces;
+                    out.extend_from_slice(&mip[face * per_face..(face + 1) * per_face]);
+                }
+            }
+        } else {
+            for mip in &self.mip_data {
+                out.extend_from_slice(mip);
+            }
         }
 
         out
@@ -472,6 +481,36 @@ impl DdsFile {
         Ok(Some((w, h, float_rgb)))
     }
 
+    /// Decode one mip of a BC6H cubemap to float RGB with the six faces stacked
+    /// top to bottom in DDS face order (+X, -X, +Y, -Y, +Z, -Z), each face in
+    /// its stored row order. Returns `(face_size, rgb)`; `None` when the texture
+    /// is not a six-face BC6H cube.
+    pub fn decode_bc6h_cube_faces(
+        &self,
+        mip_level: usize,
+    ) -> Result<Option<(u32, Vec<f32>)>, DdsError> {
+        if face_count(&self.header, self.dxt10_header.as_ref()) != 6 {
+            return Ok(None);
+        }
+        if !matches!(
+            resolve_format(&self.header.pixel_format, self.dxt10_header.as_ref()),
+            Ok(DxgiFormat::BC6hUf16)
+        ) {
+            return Ok(None);
+        }
+        let data = self.mip_data.get(mip_level).ok_or(DdsError::MipOutOfRange {
+            level: mip_level,
+            max: self.mip_data.len().saturating_sub(1),
+        })?;
+        let (w, h) = self.dimensions(mip_level);
+        let face_bytes = data.len() / 6;
+        let mut rgb = Vec::with_capacity(w as usize * h as usize * 3 * 6);
+        for face in data.chunks_exact(face_bytes) {
+            rgb.extend(crate::decode::decode_bc6h_to_float_rgb(face, w, h)?);
+        }
+        Ok(Some((w, rgb)))
+    }
+
     /// Check if this DDS has alpha/smoothness mip data.
     pub fn has_alpha_mips(&self) -> bool {
         !self.alpha_mip_data.is_empty()
@@ -572,6 +611,32 @@ fn compute_mip_size(
     let bpp = { pf.rgb_bit_count } as usize;
     let byte_pp = if bpp > 0 { bpp / 8 } else { 4 }; // default to 32-bit
     (w as usize) * (h as usize) * byte_pp
+}
+
+/// Split a merged cube body, stored face-major (each face's whole mip chain in
+/// turn, the D3D layout), into per-mip buffers with the faces of that mip
+/// concatenated in face order, the layout `DdsFile::mip_data` uses.
+///
+/// A body shorter than `faces` whole chains yields no mips at all: a cube
+/// with a missing face cannot be cut into whole mips.
+fn face_major_cube_mips(body: &[u8], mip_sizes: &[usize], faces: usize) -> Vec<Vec<u8>> {
+    let chain: usize = mip_sizes.iter().sum();
+    if chain == 0 || body.len() / chain < faces {
+        return Vec::new();
+    }
+    let mut start = 0;
+    mip_sizes
+        .iter()
+        .map(|&size| {
+            let mut level_data = Vec::with_capacity(size * faces);
+            for face in 0..faces {
+                let at = face * chain + start;
+                level_data.extend_from_slice(&body[at..at + size]);
+            }
+            start += size;
+            level_data
+        })
+        .collect()
 }
 
 /// Determine number of faces (1 for regular textures, 6 for cubemaps).
@@ -838,6 +903,99 @@ mod tests {
             bytes.extend_from_slice(dx10.as_bytes());
         }
         bytes
+    }
+
+    /// A merged (non-split) cube DDS stores each face's whole mip chain in turn
+    /// (face-major, the D3D layout; the Clipper `*_cm.dds` probes decode
+    /// byte-exact against OpenImageIO only that way). `mip_data[m]` must hold the
+    /// six faces of mip `m` in face order.
+    /// Face/mip marker byte for the cube fixture.
+    fn cube_mark(face: u8, mip: u8) -> u8 {
+        face * 16 + mip
+    }
+
+    /// An 8x8 BC6H cube with two mips, laid out face-major; every byte of a
+    /// face's mip is `cube_mark(face, mip)`.
+    fn face_major_cube_bytes() -> Vec<u8> {
+        let mut bytes = DDS_MAGIC.to_vec();
+        let header = DdsHeader {
+            size: 124,
+            flags: 0,
+            height: 8,
+            width: 8,
+            pitch_or_linear_size: 0,
+            depth: 0,
+            mipmap_count: 2,
+            reserved1: [0; 11],
+            pixel_format: DdsPixelFormat {
+                size: 32,
+                flags: 4,
+                four_cc: *b"DX10",
+                rgb_bit_count: 0,
+                r_bit_mask: 0,
+                g_bit_mask: 0,
+                b_bit_mask: 0,
+                a_bit_mask: 0,
+            },
+            surface_flags: 0,
+            cubemap_flags: 0,
+            reserved2: [0; 3],
+        };
+        bytes.extend_from_slice(header.as_bytes());
+        let dx10 = DdsHeaderDxt10 {
+            dxgi_format: 95, // BC6H UF16: 16 bytes per 4x4 block
+            resource_dimension: 3,
+            misc_flag: 0x4,
+            array_size: 1,
+            misc_flags2: 0,
+        };
+        bytes.extend_from_slice(dx10.as_bytes());
+        // Mip 0 is 8x8 (4 blocks, 64 bytes), mip 1 is 4x4 (1 block, 16 bytes).
+        for face in 0..6u8 {
+            bytes.extend(std::iter::repeat_n(cube_mark(face, 0), 64));
+            bytes.extend(std::iter::repeat_n(cube_mark(face, 1), 16));
+        }
+        bytes
+    }
+
+    /// `mip_data[m]` of the fixture cube must hold the six faces of mip `m`.
+    fn assert_cube_mips(dds: &DdsFile) {
+        assert_eq!(dds.mip_count(), 2);
+        for (mip, size) in [(0u8, 64usize), (1, 16)] {
+            let expected: Vec<u8> = (0..6u8)
+                .flat_map(|face| std::iter::repeat_n(cube_mark(face, mip), size))
+                .collect();
+            assert_eq!(dds.mip_data[mip as usize], expected, "mip {mip}");
+        }
+    }
+
+    #[test]
+    fn merged_cube_is_read_face_major() {
+        assert_cube_mips(&DdsFile::from_bytes(&face_major_cube_bytes()).unwrap());
+    }
+
+    /// `to_dds` writes a cube face-major too, so a written cube reads back the
+    /// same (and matches what other DDS tools expect).
+    #[test]
+    fn cube_survives_to_dds_round_trip() {
+        let bytes = face_major_cube_bytes();
+        let written = DdsFile::from_bytes(&bytes).unwrap().to_dds();
+        assert_eq!(written, bytes);
+        assert_cube_mips(&DdsFile::from_bytes(&written).unwrap());
+    }
+
+    struct NoSiblings;
+    impl ReadSibling for NoSiblings {
+        fn read_sibling(&self, _suffix: &str) -> Option<Vec<u8>> {
+            None
+        }
+    }
+
+    /// A cube with no `.1`..`.8` siblings is a whole merged file: `from_split`
+    /// must read it face-major, the same as `from_bytes`.
+    #[test]
+    fn unsplit_cube_through_from_split_is_read_face_major() {
+        assert_cube_mips(&DdsFile::from_split(&face_major_cube_bytes(), &NoSiblings).unwrap());
     }
 
     fn is_srgb(image_flags: u32, marker: bool, dxgi_format: Option<u32>) -> bool {

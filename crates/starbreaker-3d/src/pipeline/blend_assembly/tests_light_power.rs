@@ -39,6 +39,7 @@ fn extract(lights: Vec<crate::types::LightInfo>) -> Vec<ExtractedLight> {
             placements: Vec::new(),
             lights,
             room_volumes: Vec::new(),
+            environment_probes: Vec::new(),
             projectors: Vec::new(),
             projector_refusals: Vec::new(),
             palette: None,

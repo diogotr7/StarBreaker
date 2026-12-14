@@ -1222,6 +1222,9 @@ pub struct InteriorPayload {
     pub meshes: Vec<InteriorMesh>,
     /// Lights from CryXMLB entities.
     pub lights: Vec<LightInfo>,
+    /// Baked environment probes of the container's light groups, in the same
+    /// container-local space as `lights`.
+    pub environment_probes: Vec<crate::socpak::environment_probe::EnvironmentProbe>,
     /// Room extents (area shapes linked to the container's registered rooms),
     /// in the same container-local space as `lights`.
     pub room_volumes: Vec<crate::socpak::room_volume::RoomVolume>,

@@ -65,6 +65,8 @@ pub(crate) struct InteriorContainerData {
     /// tints independently of the parent socpak's tint palette.
     pub placements: Vec<crate::types::InteriorPlacement>,
     pub lights: Vec<crate::types::LightInfo>,
+    /// Baked environment probes, container-local (see `socpak::environment_probe`).
+    pub environment_probes: Vec<crate::socpak::environment_probe::EnvironmentProbe>,
     /// Room extents in container-local space (see `socpak::room_volume`).
     pub room_volumes: Vec<crate::socpak::room_volume::RoomVolume>,
     /// Lossless source records, never converted into mesh placements.
@@ -879,6 +881,12 @@ pub(crate) fn build_interiors_from_payloads(
                     .cloned()
                     .map(|light| light_resolver.resolve(light))
                     .collect()
+            } else {
+                Vec::new()
+            },
+            // Probes are light: they follow the same switch.
+            environment_probes: if include_lights {
+                payload.environment_probes.clone()
             } else {
                 Vec::new()
             },
@@ -2042,6 +2050,7 @@ mod tests {
                     parent_node_name: None,
                     container_transform: identity,
                     room_volumes: Vec::new(),
+                    environment_probes: Vec::new(),
                     projectors: Vec::new(),
                     projector_refusals: Vec::new(),
                     placements: vec![root_placement(0), root_placement(1)],
@@ -2058,6 +2067,7 @@ mod tests {
                     parent_node_name: Some("hardpoint_interior_oc".to_string()),
                     container_transform: identity,
                     room_volumes: Vec::new(),
+                    environment_probes: Vec::new(),
                     projectors: Vec::new(),
                     projector_refusals: Vec::new(),
                     placements: vec![root_placement(0), root_placement(1)],
@@ -2073,6 +2083,7 @@ mod tests {
                     parent_node_name: Some("helper".to_string()),
                     container_transform: identity,
                     room_volumes: Vec::new(),
+                    environment_probes: Vec::new(),
                     projectors: Vec::new(),
                     projector_refusals: Vec::new(),
                     placements: vec![root_placement(0)],
@@ -2194,6 +2205,7 @@ mod tests {
             parent_node_name: None,
             meshes: Vec::new(),
             room_volumes: Vec::new(),
+            environment_probes: Vec::new(),
             projectors: Vec::new(),
             projector_refusals: Vec::new(),
             lights: vec![crate::types::LightInfo {
@@ -2267,6 +2279,7 @@ mod tests {
             parent_node_name: None,
             meshes: Vec::new(),
             room_volumes: Vec::new(),
+            environment_probes: Vec::new(),
             projectors: Vec::new(),
             projector_refusals: Vec::new(),
             lights: vec![crate::types::LightInfo {

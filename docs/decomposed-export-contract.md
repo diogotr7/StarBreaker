@@ -420,8 +420,9 @@ armature only when something below binds or links to it:
 
 Each `interiors[]` entry (`interior_container_json`) carries `name`, optional
 child-attachment parents (`parent_entity_name`, `parent_node_name`),
-`palette_id`, `container_transform`, `placements[]`, and `lights[]` (see
-[Light Records](#light-records)). Each placement carries `cgf_path`,
+`palette_id`, `container_transform`, `placements[]`, `lights[]` (see
+[Light Records](#light-records)) and `environment_probes[]` (see
+[Environment probes](#environment-probes-wor-1823)). Each placement carries `cgf_path`,
 `material_path`, `mesh_asset`, `material_sidecar`, `entity_class_guid`,
 `transform`, `palette_id` (a per-placement palette that overrides the
 container's: the socpak object's own per-object tint palette, or a
@@ -501,6 +502,71 @@ to the area it sits in; the volumes let a consumer make that decision. The
 array is empty when the container registers no rooms. A point on a shared
 edge or vertex of a `trimesh` must be counted once: `RoomVolume::contains`
 (`socpak/room_containment.rs`) casts +Z and breaks edge ties symbolically.
+
+#### Environment probes (WOR-1823)
+
+`environment_probes[]` lists the container's baked environment probes: the
+`EnvironmentProbe` nodes in a light group's `BakedInLights`, each with an
+`EntityComponentEnvironmentLight` (`socpak/environment_probe.rs`,
+`decomposed_env_probes.rs`). The array is empty when the container has none,
+and when the export skips lights. Additive: older consumers ignore it.
+
+With GI off, the engine's only indoor fill is the probe:
+`ambientAcc += DiffuseCube(projectorMatrix · n) · light.color · probeWeight`
+(`TiledLight_SampleDiffuseProbe_Default`, `MergedTiledShadingUtility`), where
+`light.color` is the active state's intensity (× colour). The specular term samples
+the specular cube at mip `MAXMIP · (1 − gloss)` along the box-parallax-corrected
+reflection vector, × intensity × `specular_multiplier`
+(`TiledLight_SampleSpecularProbe_Default`). Evidence and the measured fill on the
+Clipper: `docs/engine-light-ambient-exposure-rule.md`, section 1 "The deep-space
+interior, closed doors".
+
+Each entry:
+
+- `name`, `entity_id` (the node's `EntityCryGUID`), `group` (the light group's
+  entity `Name`).
+- `position`, `rotation` (`[w, x, y, z]`), `transform_basis`
+  (`"cryengine_z_up"`): container-local, the frame of `lights[]`, composed
+  from the group transform and the node's `RelativeXForm` exactly as a baked-in
+  lamp.
+- `active` (component `active`), `runtime` (`runtimeParams.enable`: the engine
+  captures this probe at run time and the exported cubes, if any, are not what it
+  shows), `affects_this_area_only`, `sort_priority`.
+- `box_size_m` — `sizeParams` `sizeX/Y/Z` in metres, as authored, in the
+  probe frame; `global` (`sizeParams.global`). CryEngine's box probe reads these
+  as full edge lengths centred on the probe (Lumberyard `EnvironmentProbe`:
+  extents = size / 2); not confirmed from Star Engine code.
+- `attenuation_falloff_max` (`miscParams.attenuationFalloffMax`, the fade band
+  at the box edge; the engine's exact falloff curve is not yet read).
+- `specular_multiplier` (`miscParams.specularMultiplier`).
+- `box_projection` (`projectionParams.boxProject`), `box_projection_size_m`
+  (`boxSizeX/Y/Z`, metres): the parallax box of the specular lookup.
+- `active_state` (`"defaultState"` when authored, else empty), `intensity`,
+  `color` (the active state's), and `states`: every authored state
+  (`defaultState`, `auxiliaryState`, `emergencyState`, `cinematicState`; missing
+  ones absent) with `intensity`, `color` (linear RGB) and `cubemap_override`
+  (`cubemapTextureOverride`, `null` when empty; the override cube is not
+  exported).
+- `cubemap_source` — `miscParams.cubemapTexture` as authored; `null` when empty
+  (a run-time probe, e.g. the hangar's; it has no baked cube to export).
+- `specular_cube` — export-root-relative `.exr` of `cubemap_source`
+  (`*_cm.dds`); `diffuse_cube` — the `.exr` of the diffuse irradiance cube baked
+  beside it (`<x>_cm.dds` → `<x>_cm_diff.dds`). Each is `null` when there is no
+  source or it could not be read or decoded (logged). The cubes ship inside the
+  container's socpak (which mounts at its own directory: `…/<name>.socpak`
+  serves `…/<name>/…`); a cube the socpak does not hold is read from the P4k.
+- `cube_layout` — `"dds_faces_stacked_y"`: the `.exr` is half-float RGB, mip 0
+  only, width = face size, height = 6 × face size, faces top to bottom in DDS
+  order `+X, −X, +Y, −Y, +Z, −Z`, each face in its stored row order (the D3D
+  cube face orientation). Decoded byte-exact against OpenImageIO on the
+  Clipper's habitation cubes. The specular cube's lower mips are not exported; a
+  consumer that wants `MAXMIP · (1 − gloss)` filters mip 0.
+
+The engine samples the cube with `projectorMatrix · n`; `projectorMatrix` is a
+CPU constant, so which axis of the probe frame (or the world) each cube face
+looks down is **not yet confirmed**. On the Clipper habitation room the two
+plausible readings (cube axes = probe/world axes, or D3D Y-up with +Y → world
++Z) both put the measured fill inside 0.67-1.5x of the game (WOR-1818).
 
 ### Engine-glow controls
 

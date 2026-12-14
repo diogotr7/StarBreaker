@@ -457,6 +457,7 @@ struct InteriorContainerRecord {
     container_transform: [[f32; 4]; 4],
     placements: Vec<InteriorPlacementRecord>,
     lights: Vec<serde_json::Value>,
+    environment_probes: Vec<serde_json::Value>,
     room_volumes: Vec<serde_json::Value>,
     projectors: Vec<crate::SceneProjector>,
     projector_refusals: Vec<crate::SceneProjectorRefusal>,
@@ -1658,6 +1659,7 @@ pub(crate) fn write_decomposed_export(
     // source path: thousands of lights reference a few dozen unique textures,
     // and each BC6H decode + EXR encode is expensive.
     let mut gobo_export_cache: HashMap<String, Option<String>> = HashMap::new();
+    let mut probe_cube_cache = env_probes::CubeCache::new();
     let mut interior_records = Vec::with_capacity(input.interiors.containers.len());
     let mut interior_placement_elapsed = std::time::Duration::ZERO;
     let mut interior_asset_resolve_elapsed = std::time::Duration::ZERO;
@@ -2061,6 +2063,9 @@ pub(crate) fn write_decomposed_export(
                 lights.push(value);
             }
         }
+        let environment_probes = container.environment_probes.iter()
+            .map(|probe| env_probes::probe_record(probe, &mut files, p4k, existing_asset_paths, &mut probe_cube_cache))
+            .collect::<Result<Vec<_>, _>>()?;
         interior_light_elapsed += light_start.elapsed();
 
         interior_records.push(InteriorContainerRecord {
@@ -2071,6 +2076,7 @@ pub(crate) fn write_decomposed_export(
             container_transform: container.container_transform,
             placements,
             lights,
+            environment_probes,
             room_volumes: container.room_volumes.iter().map(|volume| volume.to_json()).collect(),
             projectors: container.projectors.iter().cloned().map(|projector| {
                 let source = projector.material_file();
@@ -2572,6 +2578,7 @@ fn interior_container_json(container: &InteriorContainerRecord) -> serde_json::V
             })
         }).collect::<Vec<_>>(),
         "lights": container.lights,
+        "environment_probes": container.environment_probes,
         "room_volumes": container.room_volumes,
         "projectors": container.projectors,
         "projector_refusals": container.projector_refusals,
@@ -4553,7 +4560,12 @@ fn export_gobo_as_exr(p4k: &MappedP4k, source_path: &str, texture_mip: u32) -> O
     if width == 0 || height == 0 {
         return None;
     }
+    float_rgb_to_exr(width, height, &float_rgb, false)
+}
 
+/// Encode interleaved float RGB as a lossless, byte-stable EXR; `half` stores
+/// 16-bit floats (lossless for a BC6H source, which decodes from halves).
+pub(crate) fn float_rgb_to_exr(width: u32, height: u32, float_rgb: &[f32], half: bool) -> Option<Vec<u8>> {
     // Build EXR image from float RGB data using the exr crate API.
     use exr::prelude::*;
     use std::io::Cursor;
@@ -4569,11 +4581,16 @@ fn export_gobo_as_exr(p4k: &MappedP4k, source_path: &str, texture_mip: u32) -> O
         b_channel.push(chunk[2]);
     }
 
+    let samples = |channel: Vec<f32>| if half {
+        FlatSamples::F16(channel.into_iter().map(f16::from_f32).collect())
+    } else {
+        FlatSamples::F32(channel)
+    };
     let channels: AnyChannels<FlatSamples> = AnyChannels::sort(
         vec![
-            AnyChannel::new("R", FlatSamples::F32(r_channel)),
-            AnyChannel::new("G", FlatSamples::F32(g_channel)),
-            AnyChannel::new("B", FlatSamples::F32(b_channel)),
+            AnyChannel::new("R", samples(r_channel)),
+            AnyChannel::new("G", samples(g_channel)),
+            AnyChannel::new("B", samples(b_channel)),
         ]
         .into(),
     );
@@ -4596,7 +4613,7 @@ fn export_gobo_as_exr(p4k: &MappedP4k, source_path: &str, texture_mip: u32) -> O
     match image.write().non_parallel().to_buffered(&mut cursor) {
         Ok(_) => Some(cursor.into_inner()),
         Err(e) => {
-            log::warn!("Failed to encode gobo as EXR: {}", e);
+            log::warn!("Failed to encode EXR: {}", e);
             None
         }
     }
@@ -8523,6 +8540,7 @@ mod tests {
                 palette_id: None,
             }],
             lights: vec![serde_json::json!({ "name": "light_a" })],
+            environment_probes: vec![serde_json::json!({ "name": "probe_a" })],
             room_volumes: vec![serde_json::json!({ "kind": "box" })],
             projector_refusals: vec![crate::SceneProjectorRefusal {
                 source_soc: "synthetic.soc".into(), source_chunk_id: 71,
@@ -8619,6 +8637,7 @@ mod tests {
             value["interiors"][0]["proximity_sensors"][0]["links"],
             serde_json::json!(["door-id"])
         );
+        assert_eq!(value["interiors"][0]["environment_probes"][0]["name"], "probe_a");
         assert_eq!(
             value["package_rule"]["package_dir"],
             serde_json::json!("Packages/ARGO MOLE")
@@ -9327,6 +9346,9 @@ mod tests {
     // they require a real `MappedP4k` because the builders adopt P4K-entry
     // casing (there is no in-memory archive to assert literal casing against).
 }
+
+#[path = "decomposed_env_probes.rs"]
+mod env_probes;
 
 #[cfg(test)]
 #[path = "decomposed_texture_tests.rs"]
