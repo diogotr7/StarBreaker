@@ -649,6 +649,8 @@ class EnvironmentProbeRecord:
     intensity: float
     color: Color3
     specular_multiplier: float
+    sort_priority: int
+    is_global: bool
     cubemap_source: str | None
     specular_cube: str | None
     diffuse_cube: str | None
@@ -671,6 +673,8 @@ class EnvironmentProbeRecord:
             intensity=_as_float(data.get("intensity")),
             color=_float_tuple(color, 3) if color is not None else (1.0, 1.0, 1.0),  # type: ignore[arg-type]
             specular_multiplier=_as_float(data.get("specular_multiplier"), 1.0),
+            sort_priority=int(_as_float(data.get("sort_priority"))),
+            is_global=_as_bool(data.get("global")),
             cubemap_source=_as_str(data.get("cubemap_source")),
             specular_cube=_normalize_relative_path(_as_str(data.get("specular_cube"))),
             diffuse_cube=_normalize_relative_path(_as_str(data.get("diffuse_cube"))),

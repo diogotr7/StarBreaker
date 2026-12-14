@@ -32,7 +32,7 @@ class EnvironmentProbeBlenderTests(unittest.TestCase):
             report = json.loads(result.read_text(encoding="utf-8"))
         failed = [f"{check['name']}: {check['detail']}" for check in report["checks"] if not check["ok"]]
         self.assertEqual(failed, [], f"Blender {report['blender']}")
-        self.assertEqual(len(report["rows"]), 4)
+        self.assertEqual(len(report["rows"]), 11)
         wrong = [
             f"{row['case']}: got {row['got']}, want {row['want']}"
             for row in report["rows"]

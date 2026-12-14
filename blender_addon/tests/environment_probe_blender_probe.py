@@ -31,7 +31,7 @@ sys.path[:0] = [str(TESTS.parent), str(TESTS)]
 from starbreaker_addon.manifest import InteriorContainerRecord  # noqa: E402
 from starbreaker_addon.runtime import env_probe_utils as epu  # noqa: E402
 from starbreaker_addon.runtime.constants import (  # noqa: E402
-    PROP_ENV_PROBE_HID_DIFFUSE, PROP_ENV_PROBE_ID, PROP_ENV_PROBE_MIS_OFF, PROP_ENV_PROBE_REPORT, PROP_INTERIOR_INDEX, PROP_PACKAGE_ROOT,
+    PROP_ENV_PROBE_HID_DIFFUSE, PROP_ENV_PROBE_HID_GLOSSY, PROP_ENV_PROBE_ID, PROP_ENV_PROBE_MIS_OFF, PROP_ENV_PROBE_REPORT, PROP_INTERIOR_INDEX, PROP_PACKAGE_ROOT,
 )
 from starbreaker_addon.runtime.importer.environment_probes import EnvironmentProbesMixin, _probe_frame  # noqa: E402
 from starbreaker_addon.runtime.importer.projected_decals import ProjectedDecalsMixin  # noqa: E402
@@ -65,15 +65,23 @@ def write_cube(path: Path, faces: np.ndarray) -> None:
     bpy.data.images.remove(image)
 
 
-def probe_record(cube: str) -> dict:
+def probe_record(cube: str, **override) -> dict:
     return {
         "name": "Probe_Synthetic", "entity_id": "synthetic-1", "position": [0.5, -0.25, 1.0],
         "rotation": [PROBE_ROT.w, PROBE_ROT.x, PROBE_ROT.y, PROBE_ROT.z], "box_size_m": list(BOX),
         "attenuation_falloff_max": 0.3, "active": True, "runtime": False, "active_state": "defaultState",
-        "intensity": INTENSITY, "color": list(COLOR), "specular_multiplier": 1.0,
+        "intensity": INTENSITY, "color": list(COLOR), "specular_multiplier": 1.0, "sort_priority": 0,
         "cubemap_source": f"Data/{cube}.dds", "specular_cube": f"Data/{cube}.exr", "diffuse_cube": None,
         "cube_layout": "dds_faces_stacked_y",
-    }
+    } | override
+
+
+# Second, larger probe of the overlap case (blended after the first: bigger box).
+SECOND_ROT = (PROBE_ROT.to_matrix().to_4x4() @ Matrix.Rotation(math.radians(20), 4, "X")).to_quaternion()
+SECOND = {"name": "Probe_Second", "entity_id": "synthetic-2", "position": [0.8, -0.05, 0.9],
+          "rotation": [SECOND_ROT.w, SECOND_ROT.x, SECOND_ROT.y, SECOND_ROT.z], "box_size_m": [6.0, 7.0, 6.0],
+          "intensity": 1.5, "color": [0.5, 1.0, 1.0], "specular_multiplier": 0.5}
+FIRST = {"attenuation_falloff_max": 0.8, "specular_multiplier": 2.0}
 
 
 def container_rows() -> list[list[float]]:
@@ -87,6 +95,39 @@ class ProbeImporter(EnvironmentProbesMixin, ProjectedDecalsMixin):
         self.context = bpy.context
         self.collection = collection
         self.package_root = package_root
+
+
+def mirror_material() -> bpy.types.Material:
+    material = bpy.data.materials.new("mirror")
+    material.use_nodes = True
+    nodes = material.node_tree.nodes
+    nodes.clear()
+    glossy = nodes.new("ShaderNodeBsdfGlossy")
+    glossy.inputs["Color"].default_value = (1.0, 1.0, 1.0, 1.0)
+    glossy.inputs["Roughness"].default_value = 0.0
+    output = nodes.new("ShaderNodeOutputMaterial")
+    material.node_tree.links.new(glossy.outputs["BSDF"], output.inputs["Surface"])
+    return material
+
+
+def veil_mesh(opacity: float) -> bpy.types.Mesh:
+    """A 1 m quad: ``opacity`` black emission (absorbs, adds nothing), the rest Transparent BSDF."""
+    mesh = bpy.data.meshes.new("veil")
+    mesh.from_pydata([(-0.5, -0.5, 0), (0.5, -0.5, 0), (0.5, 0.5, 0), (-0.5, 0.5, 0)], [], [(0, 1, 2, 3)])
+    material = bpy.data.materials.new("veil")
+    material.use_nodes = True
+    nodes, links = material.node_tree.nodes, material.node_tree.links
+    nodes.clear()
+    black = nodes.new("ShaderNodeEmission")
+    black.inputs["Strength"].default_value = 0.0
+    mix = nodes.new("ShaderNodeMixShader")
+    mix.inputs["Fac"].default_value = opacity
+    links.new(nodes.new("ShaderNodeBsdfTransparent").outputs["BSDF"], mix.inputs[1])
+    links.new(black.outputs["Emission"], mix.inputs[2])
+    output = nodes.new("ShaderNodeOutputMaterial")
+    links.new(mix.outputs["Shader"], output.inputs["Surface"])
+    mesh.materials.append(material)
+    return mesh
 
 
 def room_mesh() -> bpy.types.Mesh:
@@ -191,10 +232,11 @@ def main() -> None:
     boxes = [obj for obj in bpy.data.objects if obj.get(PROP_ENV_PROBE_ID)]
     check("one box", len(boxes) == 1, str([obj.name for obj in boxes]))
     check("room hidden from diffuse rays", not room.visible_diffuse and room.get(PROP_ENV_PROBE_HID_DIFFUSE))
+    check("room hidden from glossy rays", not room.visible_glossy and room.get(PROP_ENV_PROBE_HID_GLOSSY))
     # A diffuse ray toward a lamp hits the box first: the lamp is light-sampled only.
     check("lamp MIS off", not lamp.data.cycles.use_multiple_importance_sampling and lamp.get(PROP_ENV_PROBE_MIS_OFF))
     report = json.loads(package_root[PROP_ENV_PROBE_REPORT])
-    check("report", report["boxes"] == 1 and report["meshes_hidden_from_diffuse"] == 1
+    check("report", report["boxes"] == 1 and report["meshes_hidden_from_probe_rays"] == 1
           and report["lamps_light_sampled_only"] == 1, json.dumps(report))
     if boxes:
         box_frame = boxes[0].matrix_world
@@ -203,6 +245,19 @@ def main() -> None:
     for label, direction in (("probe -Y wall", frame @ Vector((0, -1, 0))), ("probe +Z wall", probe_z)):
         got = render_toward(scene, camera, centre, direction, root / f"u_{len(rows)}.exr")
         rows.append({"case": f"uniform {label}", "got": got, "want": want, "tolerance": TOLERANCE})
+
+    # A camera ray that crossed a Transparent BSDF (a decal, an overlay) before the wall: the
+    # wall's probe rays still see the fill (Cycles keeps the transparent count for the whole path).
+    wall = frame @ Vector((0, -1, 0))
+    for label, opacity in (("transparent plane", 0.0), ("50% alpha plane", 0.5)):
+        veil = bpy.data.objects.new("veil", veil_mesh(opacity))
+        veil.matrix_world = Matrix.Translation(centre + 0.4 * wall) @ wall.to_track_quat("Z", "Y").to_matrix().to_4x4()
+        veil.visible_diffuse = veil.visible_glossy = veil.visible_shadow = False
+        collection.objects.link(veil)
+        got = render_toward(scene, camera, centre, wall, root / f"t_{len(rows)}.exr")
+        bpy.data.objects.remove(veil)
+        rows.append({"case": f"uniform probe -Y wall behind a {label}", "got": got,
+                     "want": [(1.0 - opacity) * value for value in want], "tolerance": TOLERANCE})
 
     # Bright +Z face (probe_axes): the probe -Z wall (normal +Z) is lit, the +Z wall is not.
     importer = ProbeImporter(root, interiors("upward"), package_root, collection)
@@ -216,7 +271,70 @@ def main() -> None:
     check("rerun leaks no box", len([o for o in bpy.data.objects if o.get(PROP_ENV_PROBE_ID)]) == 1)
     check("rerun leaks no material", len([m for m in bpy.data.materials if m.name.startswith("SB Env Probe Fill")]) == 1)
     images = [i.name for i in bpy.data.images if i.name.startswith("SB Env Probe ")]
-    check("one image per cube", len(images) == 2 and all(i.packed_file is not None for i in bpy.data.images if i.name in images), str(images))
+    # One convention per cube here x (diffuse bake, specular bake); every one packed.
+    check("two bakes per cube", len(images) == 4 and all(i.packed_file is not None for i in bpy.data.images if i.name in images), str(images))
+
+    # Overlap, falloff and specular (probe_axes): the engine loop at each wall point.
+    interior = {"name": "room", "container_transform": container_rows(),
+                "environment_probes": [probe_record("uniform", **FIRST), probe_record("upward", **SECOND)]}
+    importer = ProbeImporter(root, [interior], package_root, collection)
+    importer.apply_environment_probes(package_root, convention="probe_axes")
+    bpy.context.view_layer.update()
+    report = json.loads(package_root[PROP_ENV_PROBE_REPORT])
+    check("engine order: smaller box first", report["order"] == ["Probe_Synthetic", "Probe_Second"], json.dumps(report))
+    records = InteriorContainerRecord.from_value(interior).environment_probes
+    f1, f2 = _probe_frame(records[0]), _probe_frame(records[1])
+    to_second = f2.inverted() @ f1
+    camera.data.angle = math.radians(1)
+    room_material = room.data.materials[0]
+    for surface in ("diffuse", "mirror"):
+        room.data.materials[0] = room_material if surface == "diffuse" else mirror_material()
+        for label, point, normal in (("probe -Y wall", (0, -ROOM[1] / 2, 0), (0, 1, 0)),
+                                     ("probe +Z wall", (0, 0, ROOM[2] / 2), (0, 0, -1))):
+            point, normal = Vector(point), Vector(normal)
+            c1 = np.array(point) / (np.array(records[0].box_size_m) / 2)
+            c2 = np.array(to_second @ point) / (np.array(records[1].box_size_m) / 2)
+            w1, w2 = epu.blend_weights([epu.probe_attenuation(c1, records[0].attenuation_falloff_max),
+                                        epu.probe_attenuation(c2, records[1].attenuation_falloff_max)])
+            n2 = np.array(to_second.to_3x3() @ normal)
+            if surface == "diffuse":
+                second = lambert(upward, n2)
+                scale = (ALBEDO, ALBEDO)
+            else:  # normal incidence: the mirror reflects the probe along the wall normal
+                second = epu.sample_cube_nearest(upward, n2[None, :])[0]
+                scale = (records[0].specular_multiplier, records[1].specular_multiplier)
+            want = [scale[0] * float(w1) * u * records[0].intensity * k1 + scale[1] * float(w2) * v * records[1].intensity * k2
+                    for u, v, k1, k2 in zip(UNIFORM, second, records[0].color, records[1].color)]
+            got = render_toward(scene, camera, room.matrix_world @ Vector((0, 0, 0)),
+                                room.matrix_world.to_3x3() @ (point.normalized()), root / f"o_{len(rows)}.exr")
+            rows.append({"case": f"overlap {surface} {label} (w {float(w1):.3f}, {float(w2):.3f})",
+                         "got": got, "want": want, "tolerance": TOLERANCE})
+            if surface == "diffuse" and label == "probe -Y wall":
+                wall_row = rows[-1]
+    room.data.materials[0] = room_material
+    check("overlap weights split", 0.05 < float(w1) < 0.95, f"{float(w1):.3f}")
+
+    # A small box of another container between the -Y wall and the room (the wall point outside
+    # it): rays from the wall meet it from outside, then (if it passes) the other boxes. The wall
+    # reads the same; a guard on the path would leak those rays to the world.
+    centre_q = PROBE_ROT @ Vector((0.0, -1.15, 0.0)) + Vector(probe_record("uniform")["position"])
+    small = probe_record("upward", name="Probe_Small", entity_id="synthetic-3", position=list(centre_q),
+                         box_size_m=[0.6, 0.6, 0.6], intensity=40.0)
+    neighbour = bpy.data.objects.new("interior_neighbour_001", None)
+    neighbour[PROP_INTERIOR_INDEX] = 1
+    neighbour.parent = package_root
+    neighbour.matrix_local = _scene_container_matrix_to_blender(container_rows())
+    collection.objects.link(neighbour)
+    second_interior = {"name": "neighbour", "container_transform": container_rows(), "environment_probes": [small]}
+    ProbeImporter(root, [interior, second_interior], package_root, collection).apply_environment_probes(
+        package_root, convention="probe_axes")
+    bpy.context.view_layer.update()
+    report = json.loads(package_root[PROP_ENV_PROBE_REPORT])
+    check("three boxes, small first", report["boxes"] == 3 and report["order"][0] == "Probe_Small", json.dumps(report))
+    got = render_toward(scene, camera, room.matrix_world @ Vector((0, 0, 0)),
+                        room.matrix_world.to_3x3() @ Vector((0, -1, 0)), root / f"n_{len(rows)}.exr")
+    rows.append({"case": "overlap diffuse probe -Y wall, another container's box in front", "got": got,
+                 "want": wall_row["want"], "tolerance": TOLERANCE})
 
     # No probe: the room is visible to diffuse rays again and the box is gone.
     ProbeImporter(root, interiors(None), package_root, collection).apply_environment_probes(package_root)

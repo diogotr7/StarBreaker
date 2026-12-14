@@ -178,5 +178,52 @@ class BoxTests(unittest.TestCase):
         self.assertFalse(epu.aabbs_overlap(lo, hi, (11.5, 0, 0), (12, 1, 1)))
 
 
+class WeightTests(unittest.TestCase):
+    """``TiledLight_ProcessEnvProbe``'s weight (WOR-1828). Falloff values are synthetic."""
+
+    def test_attenuation_centre_edges_and_outside(self) -> None:
+        att = epu.probe_attenuation([[0, 0, 0], [1, 0, 0], [0.999, 0.999, 0.999], [1.2, 0, 0], [1.5, 1.5, 0]], 0.25)
+        # The corner keeps a trace: the engine's cross term is 0.333, not 1/3.
+        np.testing.assert_allclose(att, [1.0, 0.0, 0.0, 0.0, 0.0], atol=1e-4)
+
+    def test_attenuation_is_the_smoothstep_of_one_minus_sphere_radius_squared(self) -> None:
+        # On an axis MapCubeToSphere is the identity: f = 1 - x², then smoothstep(f / falloff).
+        for x, falloff in ((0.5, 0.5), (0.8, 0.5), (0.9, 0.25), (0.3, 0.0)):
+            f = 1.0 - x * x
+            if falloff > 0:
+                t = min(f / falloff, 1.0)
+                want = t * t * (3 - 2 * t)
+            else:
+                want = 1.0
+            self.assertAlmostEqual(float(epu.probe_attenuation([x, 0, 0], falloff)), want, places=6)
+            self.assertAlmostEqual(float(epu.probe_attenuation([0, 0, -x], falloff)), want, places=6)
+
+    def test_corner_direction_uses_the_cross_term(self) -> None:
+        c = np.array([0.5, 0.5, 0.5])
+        b = 0.25
+        s2 = 3 * 0.25 * (1 - b + epu.CUBE_TO_SPHERE_CROSS * b * b)
+        self.assertAlmostEqual(float(epu.probe_attenuation(c, 1.0)), (1 - s2) ** 2 * (3 - 2 * (1 - s2)), places=6)
+
+    def test_blend_weights_give_the_first_probe_precedence(self) -> None:
+        w = epu.blend_weights([0.75, 1.0, 0.5])
+        np.testing.assert_allclose(w, [0.75, 0.25, 0.0])
+        w = epu.blend_weights([0.0, 0.4, 0.5])
+        np.testing.assert_allclose(w, [0.0, 0.4, 0.3])
+
+    def test_order_priority_then_smaller_box(self) -> None:
+        def probe(priority, size, is_global=False):
+            return types.SimpleNamespace(sort_priority=priority, box_size_m=size, is_global=is_global)
+        probes = {"big": probe(0, (8, 8, 8)), "small": probe(0, (2, 2, 2)), "first": probe(1, (9, 9, 9)),
+                  "global": probe(5, (1, 1, 1), True)}
+        order = sorted(probes, key=lambda name: epu.probe_order_key(probes[name]))
+        self.assertEqual(order, ["first", "small", "big", "global"])
+
+    def test_record_reads_sort_priority(self) -> None:
+        record = EnvironmentProbeRecord.from_value({"name": "p", "sort_priority": 3})
+        self.assertEqual(record.sort_priority, 3)
+        self.assertEqual(EnvironmentProbeRecord.from_value({"name": "p"}).sort_priority, 0)
+        self.assertTrue(EnvironmentProbeRecord.from_value({"name": "p", "global": True}).is_global)
+
+
 if __name__ == "__main__":
     unittest.main()

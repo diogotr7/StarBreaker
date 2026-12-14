@@ -1,41 +1,67 @@
-"""Baked environment probe fill for :class:`PackageImporter` (WOR-1825, contract WOR-1823).
+"""Baked environment probe fill for :class:`PackageImporter` (WOR-1825, WOR-1828; contract WOR-1823).
 
-With GI off, the engine's only indoor fill is the probe: ``albedo · DiffuseCube(n) ·
-intensity`` inside the probe box (``TiledLight_SampleDiffuseProbe_Default``). The diffuse
-cube is the Lambert convolution of the specular cube (``runtime/env_probe_utils.py``), so a
-diffuse ray that sees ``SpecularCube(ω) · intensity · colour`` in every direction gives
-Cycles that term for any material, with no material edit.
+With GI off, the engine's indoor fill is its probe loop (``TiledLight_ProcessEnvProbe``):
+diffuse ``albedo · DiffuseCube(n) · colour · w`` (``TiledLight_SampleDiffuseProbe_Default``)
+and specular ``SpecCube(r, mip MAXMIP·(1−gloss)) · colour · specular_multiplier · w``
+(``TiledLight_SampleSpecularProbe_Default``), with ``w`` the probe's weight at the shaded
+point. The diffuse cube is the Lambert convolution of the specular cube
+(``runtime/env_probe_utils.py``), so a diffuse ray that sees ``SpecularCube(ω) · colour ·
+intensity`` gives Cycles the diffuse term for any material, and a glossy ray that sees it
+gives the specular term (the BSDF lobe stands for the mip).
 
 ``apply_environment_probes`` runs at the end of an import and of each material refresh
 (``package_ops``). For each ``interiors[].environment_probes[]`` record with a baked cube
 (``env_probe_utils.probe_skip_reason``) it:
 
-1. bakes the specular cube into an equirectangular float image in the probe frame
-   (``ENV_PROBE_EQUIRECT_SIZE``, packed into the file; reused while the source and the face
-   convention stay the same);
+1. bakes the specular cube into two equirectangular float images in the probe frame, a small
+   one for diffuse rays (``ENV_PROBE_EQUIRECT_SIZE``) and one at the cube's own size for glossy
+   rays (packed into the file; reused while the source and the face convention stay the same);
 2. builds a box object (``env_probe_<name>``) of the probe's ``box_size_m`` under the
-   interior's container anchor, faces inward, whose material emits the image along the ray
-   (``-Incoming`` in the box's own frame) × colour × intensity, and is transparent from
-   outside. Only diffuse rays see it (camera, glossy, transmission, shadow and volume rays do
-   not), and its emission is not light-sampled (``emission_sampling = NONE``);
-3. hides from diffuse rays every mesh under an interior container whose world AABB reaches
-   a box, so diffuse rays pass through the room and reach the box: that replaces Cycles'
-   bounce, as the engine has none. Shadow, camera and glossy rays still see the room. A
-   probe with no cube (the hangar's run-time probe) builds nothing, so its room keeps the
-   Cycles bounce.
+   interior's container anchor, seen by diffuse and glossy rays only (camera, transmission,
+   shadow and volume rays do not), its emission not light-sampled. Its material
+   (``environment_probe_nodes``) rebuilds the ray origin and runs the engine loop there over
+   every probe whose box overlaps it, in engine order (``env_probe_utils.probe_order_key``):
+   the box-edge falloff (``attenuation_falloff_max``, ``MapCubeToSphere``) and the weights
+   ``w_k = (1 − Σ w_j) · a_k`` between overlapping boxes. A ray from a point in no box passes;
+3. hides from diffuse and glossy rays every mesh under an interior container whose world AABB
+   reaches a box, so those rays pass through the room and reach a box: that replaces Cycles'
+   bounce and the reflections of the room, as the engine has neither (it has the cubes).
+   Shadow, camera and transmission rays still see the room. A probe with no cube (the
+   hangar's run-time probe) builds nothing, so its room keeps the Cycles bounce;
 4. turns off multiple importance sampling on the lamps under those containers: the BSDF half
-   of MIS is a diffuse ray, which now meets the box before the lamp, so a lamp would lose
-   that share of its light (lit surfaces fell to 0.6x of the game in WOR-1825's pose A). The
-   engine's lamps are analytic, and light sampling alone is the same estimate.
+   of MIS is a diffuse or glossy ray, which now meets the box before the lamp, so a lamp would
+   lose that share of its light (lit surfaces fell to 0.6x of the game in WOR-1825's pose A).
+   The engine's lamps are analytic, and light sampling alone is the same estimate.
 
-Each run removes the boxes and restores the diffuse visibility of the last run first. The
-package root holds the run's report (``starbreaker_env_probe_report``).
+Each run removes the boxes and restores the visibility and lamp MIS of the last run first. The
+package root holds the run's report (``starbreaker_env_probe_report``, with the engine order).
 
-Not modelled: the box-edge falloff (``attenuation_falloff_max``) and the weights between
-overlapping boxes (a ray takes the first inner box face it meets), the specular term
-(contract step 2), and light-state switching of the probe intensity (the states are kept on
-the box as JSON).
+Side effects of hiding room meshes (step 3):
+
+- An emissive mesh hidden from diffuse rays no longer lights diffuse surfaces (Cycles: a
+  strength-10 emitter plane gave 2.05 on a floor with diffuse visibility on, 0.20 with it off;
+  Blender 5.3, WOR-1825 review), and one hidden from glossy rays is no longer reflected. So glow
+  panels and screens under a filled container light the room only through the cube. That is
+  close to the engine, where an emissive surface casts no light and its glow reaches other
+  surfaces only as baked into the probe.
+- The AABB test hides the whole mesh when any part of it reaches a box, and the hiding holds
+  for every diffuse and glossy ray, also from surfaces outside every box. A room with no baked
+  probe that shares such a mesh loses the bounce, occlusion and reflections it gave.
+
+Not modelled:
+
+- ``affects_this_area_only``: the engine also limits such a probe to the pixels of its own
+  clip volume (vis area, ``CalcClipVolumeBlendWeight``). The add-on has no clip volumes; the
+  probe fills its whole box, neighbouring areas inside the box included.
+- ``global`` probes (``sizeParams.global``): the engine runs the global probe after every local
+  one, with the weight they leave. The add-on orders it last and otherwise treats it as a box
+  probe of its ``box_size_m``.
+- The probe alpha (``attenuationParams.z``) and ``SkyIrradianceCorrection`` are taken as 1; the
+  engine's ``EnvProbeGGXApprox`` Fresnel is the material's own in Cycles; ``box_projection``
+  (parallax-corrected specular) is not read. Light-state switching of the probe intensity is not
+  modelled (the states are kept on the box as JSON).
 """
+
 
 from __future__ import annotations
 
@@ -48,10 +74,12 @@ import numpy as np
 import mathutils
 
 from .. import env_probe_utils as epu
+from .environment_probe_nodes import build_fill_material
 from ..constants import (
     ENV_PROBE_CUBE_CONVENTION,
     ENV_PROBE_EQUIRECT_SIZE,
     PROP_ENV_PROBE_HID_DIFFUSE,
+    PROP_ENV_PROBE_HID_GLOSSY,
     PROP_ENV_PROBE_ID,
     PROP_ENV_PROBE_MIS_OFF,
     PROP_ENV_PROBE_REPORT,
@@ -96,16 +124,31 @@ def _read_stacked_cube(path: Path) -> np.ndarray:
     return epu.faces_from_stacked(np.ascontiguousarray(rgb))
 
 
-def _equirect_image(path: Path, source: str, convention: str) -> Any:
-    width, height = ENV_PROBE_EQUIRECT_SIZE
-    tag = json.dumps({"source": source, "convention": convention, "size": [width, height]}, sort_keys=True)
-    name = f"{ENV_PROBE_IMAGE_PREFIX}{Path(source).stem} {convention}"
-    image = bpy.data.images.get(name)
-    if image is not None and image.get(PROP_ENV_PROBE_SOURCE) == tag:
-        return image
-    if image is not None:
-        bpy.data.images.remove(image)
-    equirect = epu.cube_to_equirect(_read_stacked_cube(path), width, height, convention)
+def _equirect_images(path: Path, source: str, convention: str) -> tuple[Any, Any]:
+    """The diffuse-ray bake (``ENV_PROBE_EQUIRECT_SIZE``) and the glossy-ray bake (the cube's own
+    resolution, ``4n × 2n``) of one cube, reused while the source and the convention match."""
+    faces = None
+    images = []
+    for kind in ("diffuse", "specular"):
+        name = f"{ENV_PROBE_IMAGE_PREFIX}{Path(source).stem} {convention} {kind}"
+        image = bpy.data.images.get(name)
+        tag = json.loads(image.get(PROP_ENV_PROBE_SOURCE) or "{}") if image is not None else {}
+        size_ok = kind == "specular" or tag.get("size") == list(ENV_PROBE_EQUIRECT_SIZE)
+        if tag.get("source") == source and tag.get("convention") == convention and size_ok:
+            images.append(image)
+            continue
+        if image is not None:
+            bpy.data.images.remove(image)
+        if faces is None:
+            faces = _read_stacked_cube(path)
+        width, height = ENV_PROBE_EQUIRECT_SIZE if kind == "diffuse" else (4 * faces.shape[1], 2 * faces.shape[1])
+        images.append(_packed_image(name, epu.cube_to_equirect(faces, width, height, convention), json.dumps(
+            {"source": source, "convention": convention, "size": [width, height]}, sort_keys=True)))
+    return images[0], images[1]
+
+
+def _packed_image(name: str, equirect: np.ndarray, tag: str) -> Any:
+    height, width = equirect.shape[:2]
     image = bpy.data.images.new(name, width, height, alpha=False, float_buffer=True)
     # Set the colour space before the pixels: changing it reloads a generated image blank.
     image.colorspace_settings.name = "Linear Rec.709"
@@ -116,44 +159,6 @@ def _equirect_image(path: Path, source: str, convention: str) -> Any:
     image.pack()
     image[PROP_ENV_PROBE_SOURCE] = tag
     return image
-
-
-def _fill_material(name: str, image: Any, color: tuple, intensity: float) -> Any:
-    material = bpy.data.materials.new(f"{ENV_PROBE_MATERIAL_PREFIX}{name}")
-    material.use_nodes = True
-    material.cycles.emission_sampling = "NONE"
-    nodes, links = material.node_tree.nodes, material.node_tree.links
-    nodes.clear()
-    geometry = nodes.new("ShaderNodeNewGeometry")
-    toward = nodes.new("ShaderNodeVectorMath")
-    toward.operation = "SCALE"
-    toward.inputs["Scale"].default_value = -1.0
-    to_probe = nodes.new("ShaderNodeVectorTransform")
-    to_probe.vector_type, to_probe.convert_from, to_probe.convert_to = "VECTOR", "WORLD", "OBJECT"
-    texture = nodes.new("ShaderNodeTexEnvironment")
-    texture.image = image
-    texture.interpolation = "Linear"
-    tint = nodes.new("ShaderNodeVectorMath")
-    tint.operation = "MULTIPLY"
-    tint.inputs[1].default_value = color
-    emission = nodes.new("ShaderNodeEmission")
-    emission.inputs["Strength"].default_value = intensity
-    outside = nodes.new("ShaderNodeBsdfTransparent")
-    mix = nodes.new("ShaderNodeMixShader")
-    output = nodes.new("ShaderNodeOutputMaterial")
-    links.new(geometry.outputs["Incoming"], toward.inputs[0])
-    links.new(toward.outputs["Vector"], to_probe.inputs["Vector"])
-    links.new(to_probe.outputs["Vector"], texture.inputs["Vector"])
-    links.new(texture.outputs["Color"], tint.inputs[0])
-    links.new(tint.outputs["Vector"], emission.inputs["Color"])
-    links.new(geometry.outputs["Backfacing"], mix.inputs["Fac"])
-    links.new(emission.outputs["Emission"], mix.inputs[1])
-    links.new(outside.outputs["BSDF"], mix.inputs[2])
-    links.new(mix.outputs["Shader"], output.inputs["Surface"])
-    for column, node in enumerate((geometry, toward, to_probe, texture, tint, emission, mix, output)):
-        node.location = (column * 220.0, 0.0)
-    outside.location = (5 * 220.0, -200.0)
-    return material
 
 
 def _box_mesh(name: str, size: tuple) -> Any:
@@ -177,6 +182,9 @@ def remove_environment_probes(package_root: Any) -> None:
         if obj.get(PROP_ENV_PROBE_HID_DIFFUSE):
             obj.visible_diffuse = True
             del obj[PROP_ENV_PROBE_HID_DIFFUSE]
+        if obj.get(PROP_ENV_PROBE_HID_GLOSSY):
+            obj.visible_glossy = True
+            del obj[PROP_ENV_PROBE_HID_GLOSSY]
         if obj.get(PROP_ENV_PROBE_MIS_OFF):
             obj.data.cycles.use_multiple_importance_sampling = True
             del obj[PROP_ENV_PROBE_MIS_OFF]
@@ -208,8 +216,7 @@ class EnvironmentProbesMixin:
             view_layer.update()  # fresh matrix_world for anchors and meshes
         objects = [package_root, *package_root.children_recursive]
         rows: list[dict[str, Any]] = []
-        boxes: list[tuple[np.ndarray, np.ndarray]] = []
-        anchors: list[Any] = []
+        baked: list[dict[str, Any]] = []
         for index, interior in enumerate(interiors):
             if not interior.environment_probes:
                 continue
@@ -225,67 +232,98 @@ class EnvironmentProbesMixin:
                         row["skip"] = "specular_cube_file_missing"
                 if row["skip"] is not None:
                     continue
-                if anchor not in anchors:
-                    anchors.append(anchor)
-                box = self._build_probe_box(anchor, _probe_key(index, probe), probe, path, convention)
-                row["object"] = box.name
-                world = anchor.matrix_world @ _probe_frame(probe)
-                boxes.append(epu.box_world_aabb([list(r) for r in world], probe.box_size_m))
-        hidden = self._hide_rooms_from_diffuse(anchors, boxes) if boxes else 0
+                frame = _probe_frame(probe)
+                world = anchor.matrix_world @ frame
+                diffuse_image, specular_image = _equirect_images(path, probe.specular_cube, convention)
+                baked.append({
+                    "row": row, "probe": probe, "anchor": anchor, "key": _probe_key(index, probe), "frame": frame, "world": world,
+                    "aabb": epu.box_world_aabb([list(r) for r in world], probe.box_size_m),
+                    "diffuse_image": diffuse_image, "specular_image": specular_image,
+                })
+        baked.sort(key=lambda item: epu.probe_order_key(item["probe"]))
+        for item in baked:
+            item["row"]["object"] = self._build_probe_box(item, baked, convention).name
+        anchors = list(dict.fromkeys(item["anchor"] for item in baked))
+        boxes = [item["aabb"] for item in baked]
+        hidden = self._hide_rooms_from_probe_rays(anchors, boxes) if boxes else 0
         lamps = self._light_sample_lamps_only(anchors) if boxes else 0
         report = {
             "convention": convention,
             "boxes": len(boxes),
+            "order": [item["probe"].name for item in baked],
             "skipped": {row["name"]: row["skip"] for row in rows if row["skip"] is not None},
-            "meshes_hidden_from_diffuse": hidden,
+            "meshes_hidden_from_probe_rays": hidden,
             "lamps_light_sampled_only": lamps,
         }
         package_root[PROP_ENV_PROBE_REPORT] = json.dumps(report, sort_keys=True)
         print(f"StarBreaker environment probes: {len(boxes)} baked fill boxes ({convention}), "
-              f"{len(report['skipped'])} skipped, {hidden} meshes hidden from diffuse rays, "
+              f"{len(report['skipped'])} skipped, {hidden} meshes hidden from diffuse and glossy rays, "
               f"{lamps} lamps light-sampled only")
         return rows
 
-    def _build_probe_box(self, anchor: Any, key: str, probe: Any, path: Path, convention: str) -> Any:
-        image = _equirect_image(path, probe.specular_cube, convention)
+    def _build_probe_box(self, item: dict[str, Any], baked: list[dict[str, Any]], convention: str) -> Any:
+        """The box of one probe; its material blends every probe whose box overlaps it (any
+        container: the frames meet in world space), in the engine order of ``baked``."""
+        probe, anchor, frame = item["probe"], item["anchor"], item["frame"]
+        entries = []
+        for other in baked:
+            if not epu.aabbs_overlap(*item["aabb"], *other["aabb"]):
+                continue
+            entries.append({
+                "local": None if other is item else other["world"].inverted() @ item["world"],
+                "half": [0.5 * value for value in other["probe"].box_size_m],
+                "falloff_max": other["probe"].attenuation_falloff_max,
+                "color": tuple(other["probe"].color), "intensity": other["probe"].intensity,
+                "specular_multiplier": other["probe"].specular_multiplier,
+                "diffuse_image": other["diffuse_image"], "specular_image": other["specular_image"],
+            })
         name = f"env_probe_{probe.name}"
         obj = bpy.data.objects.new(name, _box_mesh(name, probe.box_size_m))
-        obj.data.materials.append(_fill_material(probe.name, image, tuple(probe.color), probe.intensity))
+        material = bpy.data.materials.new(f"{ENV_PROBE_MATERIAL_PREFIX}{probe.name}")
+        obj.data.materials.append(build_fill_material(material, entries))
         collections = list(getattr(anchor, "users_collection", ()) or ()) or [self.collection]
         collections[0].objects.link(obj)
         obj.parent = anchor
         obj.matrix_parent_inverse.identity()
-        obj.matrix_local = _probe_frame(probe)
+        obj.matrix_local = frame
         obj.display_type = "WIRE"
         obj.visible_camera = False
         obj.visible_shadow = False
-        obj.visible_glossy = False
         obj.visible_transmission = False
         obj.visible_volume_scatter = False
         obj.visible_diffuse = True
-        obj[PROP_ENV_PROBE_ID] = key
+        obj.visible_glossy = True
+        obj[PROP_ENV_PROBE_ID] = item["key"]
         obj[PROP_ENV_PROBE_SOURCE] = json.dumps({
             "specular_cube": probe.specular_cube, "diffuse_cube": probe.diffuse_cube,
             "box_size_m": list(probe.box_size_m), "intensity": probe.intensity, "color": list(probe.color),
-            "attenuation_falloff_max": probe.attenuation_falloff_max, "convention": convention,
+            "attenuation_falloff_max": probe.attenuation_falloff_max, "sort_priority": probe.sort_priority,
+            "specular_multiplier": probe.specular_multiplier, "convention": convention,
+            "blended": len(entries),
         }, sort_keys=True)
         obj[PROP_ENV_PROBE_STATES] = json.dumps(
             {"active_state": probe.active_state, "states": probe.raw.get("states") or {}}, sort_keys=True)
         return obj
 
     @staticmethod
-    def _hide_rooms_from_diffuse(anchors: list[Any], boxes: list[tuple[np.ndarray, np.ndarray]]) -> int:
-        """Hide from diffuse rays each mesh under a filled container that reaches a box."""
+    def _hide_rooms_from_probe_rays(anchors: list[Any], boxes: list[tuple[np.ndarray, np.ndarray]]) -> int:
+        """Hide from diffuse and glossy rays each mesh under a filled container that reaches a
+        box (only the visibility it changes is marked and given back)."""
         hidden = 0
         for anchor in anchors:
             for obj in anchor.children_recursive:
-                if obj.type != "MESH" or obj.get(PROP_ENV_PROBE_ID) or not obj.visible_diffuse:
+                if obj.type != "MESH" or obj.get(PROP_ENV_PROBE_ID) or not (obj.visible_diffuse or obj.visible_glossy):
                     continue
                 low, high = _world_aabb(obj)
-                if any(epu.aabbs_overlap(low, high, box_low, box_high) for box_low, box_high in boxes):
+                if not any(epu.aabbs_overlap(low, high, box_low, box_high) for box_low, box_high in boxes):
+                    continue
+                if obj.visible_diffuse:
                     obj.visible_diffuse = False
                     obj[PROP_ENV_PROBE_HID_DIFFUSE] = True
-                    hidden += 1
+                if obj.visible_glossy:
+                    obj.visible_glossy = False
+                    obj[PROP_ENV_PROBE_HID_GLOSSY] = True
+                hidden += 1
         return hidden
 
     @staticmethod

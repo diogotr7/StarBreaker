@@ -201,6 +201,7 @@ PROP_ENV_PROBE_ID = "starbreaker_env_probe_id"  # on a probe box object
 PROP_ENV_PROBE_SOURCE = "starbreaker_env_probe_source"  # JSON, on a probe box and its image
 PROP_ENV_PROBE_STATES = "starbreaker_env_probe_states"  # JSON: active state and every authored state
 PROP_ENV_PROBE_HID_DIFFUSE = "starbreaker_env_probe_hid_diffuse"  # on a mesh the last run hid from diffuse rays
+PROP_ENV_PROBE_HID_GLOSSY = "starbreaker_env_probe_hid_glossy"  # on a mesh the last run hid from glossy rays
 PROP_ENV_PROBE_MIS_OFF = "starbreaker_env_probe_mis_off"  # on a lamp the last run made light-sampled only
 PROP_ENV_PROBE_REPORT = "starbreaker_env_probe_report"  # JSON, on a package root
 # On an interior container anchor made by the add-on: its index in ``scene.json``.

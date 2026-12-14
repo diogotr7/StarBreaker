@@ -170,3 +170,51 @@ def box_world_aabb(world: Sequence[Sequence[float]], size: Sequence[float]) -> t
 
 def aabbs_overlap(a_min: Sequence[float], a_max: Sequence[float], b_min: Sequence[float], b_max: Sequence[float]) -> bool:
     return all(a_min[i] <= b_max[i] and b_min[i] <= a_max[i] for i in range(3))
+
+
+#: ``MapCubeToSphere`` (ShadeLib): ``s = c · sqrt(1 − ½b − ½c' + k·b·c')`` with ``b, c'`` the
+#: squares of the other two components, ``k`` this constant.
+CUBE_TO_SPHERE_CROSS = 0.333
+
+
+def probe_attenuation(cube: Any, falloff_max: float) -> np.ndarray:
+    """Engine weight of a probe at box coordinates ``cube`` (``(..., 3)``, the box faces at ±1).
+
+    ``TiledLight_ProcessEnvProbe``: zero outside the box (``MaxCmp(|c|) <= 1``), else
+    ``GetAttenuation(MapCubeToSphere(c), 1, true, falloffMax)`` = ``smoothstep(saturate((1 − |s|²) /
+    falloffMax))``. A ``falloff_max`` of 0 gives 1 inside (HLSL ``x / 0`` saturates to 1)."""
+    c = np.asarray(cube, dtype=np.float64)
+    c2 = c * c
+    b, d = np.roll(c2, -1, axis=-1), np.roll(c2, -2, axis=-1)  # .yzx, .zxy
+    s2 = np.sum(c2 * (1.0 - 0.5 * b - 0.5 * d + CUBE_TO_SPHERE_CROSS * b * d), axis=-1)
+    f = np.clip(1.0 - s2, 0.0, 1.0)
+    if falloff_max > 0.0:
+        x = np.clip(f / falloff_max, 0.0, 1.0)
+        f = x * x * (3.0 - 2.0 * x)
+    else:
+        f = (f > 0.0).astype(np.float64)
+    return np.where(np.max(np.abs(c), axis=-1) <= 1.0, f, 0.0)
+
+
+def blend_weights(attenuations: Sequence[Any]) -> list[np.ndarray]:
+    """Weight of each probe, in engine order: ``w_k = (1 − Σ_{j<k} w_j) · a_k``
+    (``probeWeightSum``; the alpha factor ``attenuationParams.z`` is taken as 1)."""
+    total = 0.0
+    weights = []
+    for attenuation in attenuations:
+        weight = (1.0 - total) * np.asarray(attenuation, dtype=np.float64)
+        weights.append(weight)
+        total = total + weight
+    return weights
+
+
+def probe_order_key(probe: Any) -> tuple[bool, float, float]:
+    """Engine order of the probe loop (the first takes the most weight).
+
+    A ``global`` probe comes last: ``TiledLight_MainLoop`` runs it after every local probe
+    (``TILEDLIGHT_TYPE_GLOBAL_PROBE``), with the weight they left. Local probes: higher
+    ``sort_priority`` first, then the smaller box. That order is set on the CPU, not in the
+    shader cache; this is CryEngine's tiled-shading rule (priority, then radius), with the
+    box's half diagonal as its radius."""
+    half = np.asarray(probe.box_size_m, dtype=np.float64) * 0.5
+    return (bool(probe.is_global), -float(probe.sort_priority), float(np.linalg.norm(half)))

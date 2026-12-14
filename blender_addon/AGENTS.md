@@ -37,6 +37,9 @@ prefer a one-liner or a compact code block over prose.
   `test_translated_glass.py` also runs one (`translated_glass_blender_probe.py`). A snap Blender has
   its own `/tmp`: set `TMPDIR` to a folder under your home, or the probe finds no file.
 - A probe that renders from `--factory-startup` must delete the default cube first: it hides the object.
+- Cycles Light Path (5.3, WOR-1828): `Transparent Depth` counts every transparent pass of the whole
+  path (not reset at a diffuse/glossy bounce), so it is no "first hit" test for a later ray; a
+  transparent pass keeps the ray origin, so `Ray Length` at the next hit is from the last scatter.
 - `tests/test_view_exposure_blender.py` (`view_exposure_blender_probe.py`) runs the Meter Exposure
   operator headless; `SB_VIEW_EXPOSURE_PROBE_BLEND` + `SB_VIEW_EXPOSURE_PROBE_CAMERAS` (camera files,
   `os.pathsep`-separated) run it on an imported ship. An EXR from `save_render` is linear: view
@@ -536,15 +539,24 @@ printing.
   (Object) reading `starbreaker_instance_glow_rgb`, set from the exporter's JSON
   `starbreaker_instance_glow` at import / refresh (a saved value stays) and by
   `apply_light_state`. An Attribute node cannot read inside a JSON string.
-- Baked environment probes (`interiors[].environment_probes[]`, WOR-1825,
-  `importer/environment_probes.py`, bpy-free math `runtime/env_probe_utils.py`): the engine's
-  indoor fill is `albedo · DiffuseCube(n) · intensity`. The diffuse cube is the Lambert
-  convolution of the specular cube, so each baked probe gets an inward box (`env_probe_<name>`)
-  emitting the specular cube (equirect bake, packed) seen by diffuse rays only, and the
-  container's meshes that reach a box are hidden from diffuse rays (`starbreaker_env_probe_hid_diffuse`):
-  no Cycles bounce there, as in the engine. Lamps under those containers lose MIS (`starbreaker_env_probe_mis_off`):
-  the BSDF-sampled share of a lamp is a diffuse ray, which the box stops. Runs after import and each refresh; run-time /
-  cube-less probes build nothing. Probe: `tests/test_environment_probe_blender.py`.
+- Baked environment probes (`interiors[].environment_probes[]`, WOR-1825/WOR-1828,
+  `importer/environment_probes.py`, nodes `importer/environment_probe_nodes.py`, bpy-free math
+  `runtime/env_probe_utils.py`): the engine's indoor fill is its probe loop, diffuse
+  `DiffuseCube(n)` and specular `SpecCube(r)`, × colour × intensity × weight. Each baked probe
+  gets an inward box (`env_probe_<name>`) seen by diffuse and glossy rays, emitting the specular
+  cube (two packed equirect bakes: small for diffuse rays, cube-size `4n × 2n` float for glossy,
+  ~8 MB per 256 cube in the `.blend`). Its material rebuilds the ray origin (`Position + Incoming
+  · Ray Length`) and runs the engine's weights there: box-edge falloff (`attenuation_falloff_max`)
+  and `w = (1 − Σ) · a` over the overlapping boxes of every container in engine order (report
+  `order`). The container's meshes that reach a box
+  are hidden from diffuse and glossy rays (`starbreaker_env_probe_hid_diffuse` / `_hid_glossy`;
+  report `meshes_hidden_from_probe_rays`):
+  no Cycles bounce or room reflections there, as in the engine. Side effects: a hidden emissive
+  mesh stops lighting diffuse surfaces (2.05 → 0.20 on a test floor) and is not reflected, and a
+  mesh that touches any box is hidden for every ray, also from rooms with no baked probe. Lamps
+  under those containers lose MIS (`starbreaker_env_probe_mis_off`). Runs after import and each
+  refresh; run-time / cube-less probes build nothing; `global` probes are ordered last;
+  `affects_this_area_only` (clip volumes) is not modelled. Probe: `tests/test_environment_probe_blender.py`.
   `scene.blend` is not written with the boxes: the add-on refresh builds them.
 
 The light schema is in `../docs/decomposed-export-contract.md` (Light
