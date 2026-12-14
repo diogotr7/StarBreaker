@@ -11,8 +11,8 @@ a shadow instead, which darkened the lit cockpit to about half of the game.
 1. sets ``use_shadow`` of each lamp from its record's ``shadow_casting`` (``scene.blend`` lamps are
    written with a shadow; ``create_light`` already sets it);
 2. sorts every mesh of the package into the room (``interiors[].room_volumes[]``, any container:
-   the volumes meet in world space) that holds its world bounding-box centre, the point CryEngine
-   registers an object's area by; a mesh in no room is outside;
+   the volumes meet in world space) that holds its world bounding-box centre, an object-level
+   approximation of the stencil test; a mesh in no room is outside;
 3. links each ``affects_this_area_only`` lamp (Cycles light linking, receivers) to the meshes of the
    room that holds the lamp, or to the meshes outside every room for a lamp outside every room. One
    receiver collection (``SB Area <room>``, not in the scene) per room in use.
@@ -29,13 +29,13 @@ as a second collection user; ``projected_decal_meshes.decal_object`` skips it wh
 from __future__ import annotations
 
 import json
-import re
 from typing import Any
 
 import bpy
 import numpy as np
 import mathutils
 
+from .. import area_light_records as alr
 from .. import room_containment as rooms
 from ..constants import (
     PROP_AREA_LIGHT_REPORT,
@@ -48,7 +48,6 @@ from ..constants import (
 
 AREA_COLLECTION_PREFIX = "SB Area "
 OUTSIDE = ""
-_BLENDER_SUFFIX = re.compile(r"\.\d{3,}$")
 
 
 def remove_area_lights(package_root: Any) -> None:
@@ -66,10 +65,6 @@ def _world_centre(obj: Any) -> tuple[float, float, float]:
     return tuple(0.5 * (min(c[k] for c in corners) + max(c[k] for c in corners)) for k in range(3))
 
 
-def _source_name(obj: Any) -> str:
-    return str(obj.get(PROP_SOURCE_NODE_NAME) or _BLENDER_SUFFIX.sub("", obj.name))
-
-
 class AreaLightsMixin:
     """Lamp shadows from ``shadow_casting``; ``affects_this_area_only`` lamps linked to their room."""
 
@@ -84,7 +79,7 @@ class AreaLightsMixin:
         scene = self.package.scene
         objects = [package_root, *package_root.children_recursive]
         anchors = {index: self._interior_anchor(objects, index, interior) for index, interior in enumerate(scene.interiors)}
-        records = self._light_records_by_owner(scene, anchors)
+        records = alr.light_records_by_owner(scene)
         lamps = [obj for obj in objects if obj.type == "LIGHT"]
         shadows = self._apply_record_shadows(lamps, records, anchors)
 
@@ -142,25 +137,14 @@ class AreaLightsMixin:
         return report
 
     @staticmethod
-    def _light_records_by_owner(scene: Any, anchors: dict[int, Any]) -> dict[Any, dict[str, dict[str, Any]]]:
-        """Light records by name: per interior index, and ``None`` for the root and children."""
-        owners: dict[Any, dict[str, dict[str, Any]]] = {None: {}}
-        for record in [scene.root_entity, *scene.children]:
-            for light in record.lights:
-                owners[None].setdefault(light.name, light.raw)
-        for index, interior in enumerate(scene.interiors):
-            owners[index] = {light.name: light.raw for light in interior.lights}
-        return owners
-
-    @staticmethod
-    def _lamp_record(lamp: Any, records: dict[Any, dict[str, dict[str, Any]]], anchors: dict[int, Any]) -> dict[str, Any] | None:
-        """The record of a lamp: by name in the interior whose anchor holds it, else in the entities."""
+    def _lamp_record(lamp: Any, records: dict, anchors: dict[int, Any]) -> dict[str, Any] | None:
+        """The record of a lamp: the interior whose anchor holds it, else the entities."""
         owner = None
         parent = lamp.parent
         while parent is not None and owner is None:
-            owner = next((index for index, anchor in anchors.items() if anchor is parent), None)
+            owner = next((index for index, anchor in anchors.items() if anchor is not None and anchor == parent), None)
             parent = parent.parent
-        return records.get(owner, {}).get(_source_name(lamp))
+        return alr.lamp_record(records, owner, alr.source_name(lamp.get(PROP_SOURCE_NODE_NAME), lamp.name))
 
     def _apply_record_shadows(self, lamps: list[Any], records: dict, anchors: dict[int, Any]) -> tuple[int, int]:
         on = off = 0

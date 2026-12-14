@@ -864,9 +864,16 @@ fields serialize as null rather than invented dimensions or distances.
 GLB extras preserve the entire LightInfo, including all states and source fields;
 the standard glTF intensity/range remain compatibility values.
 
-The Blender addon enables `use_shadow` whenever `affects_this_area_only` is true
-to substitute for unavailable vis-area containment; otherwise it honours
-`shadow_casting`. It maps `bulb_radius_m` to
+The Blender addon honours `shadow_casting` for `use_shadow`, including when
+`affects_this_area_only` is true. On import and material refresh it links those
+area-limited lamps to receivers in their room with Cycles light linking.
+It classifies a lamp by its world position and a receiver by its world bounding-box
+centre against `room_volumes[]`; this is an object-level approximation of the
+engine's stencil test. A mesh spanning rooms belongs only to the room of its
+centre. Portals are not modelled. Lamps outside all rooms link to package meshes
+outside all rooms. With no room volumes, lamps keep their authored shadows and
+remain unlinked. The package root's `starbreaker_area_light_report` records the
+shadow counts and receiver sets. It maps `bulb_radius_m` to
 `shadow_soft_size`, and plane width/height to rectangular AREA `size`/`size_y`.
 Missing/null dimensions preserve the older package's import behavior. Zeroes and
 false flags are applied, not mistaken for missing data. The active state is used
