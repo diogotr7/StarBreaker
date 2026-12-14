@@ -18,6 +18,11 @@ a shadow instead, which darkened the lit cockpit to about half of the game.
    placement cannot resolve an area-limited lamp's room, it keeps the shadow as a containment
    approximation and links the lamp to package meshes outside the known rooms.
 
+Cycles allows 64 receiver collections and 64 light sets in a whole scene, all packages together
+(``runtime/light_link_budget.py``, WOR-1892). Rooms get sets in order of their lamp count while the
+scene stays within that; the lamps of a room left over are not linked and keep their shadow, as an
+unresolved lamp does (report ``lamps_over_link_limit``, ``rooms_over_link_limit``).
+
 Each run first unlinks the lamps and removes the receiver collections of the last run.
 The package root holds the report (``starbreaker_area_light_report``).
 
@@ -37,6 +42,7 @@ import numpy as np
 import mathutils
 
 from .. import area_light_records as alr
+from .. import light_link_budget as budget
 from .. import room_containment as rooms
 from ..constants import (
     PROP_AREA_EMPTY_RECEIVER,
@@ -141,13 +147,18 @@ class AreaLightsMixin:
         receivers: dict[str, Any] = {}
         receiver_counts: dict[str, int] = {}
         lamps_per_room = Counter(lamp_rooms.values())
-        for key in sorted(lamps_per_room):
+        members = {key: [obj for obj, room in zip(meshes, mesh_rooms) if room == (OUTSIDE if key == UNRESOLVED else key)]
+                   for key in lamps_per_room}
+        # The Empty of an empty room counts as an object of its set.
+        planned = [(key, members[key] or [("empty receiver", key)])
+                   for key in sorted(lamps_per_room, key=lambda key: (-lamps_per_room[key], key))]
+        granted = set(budget.grant_receivers(*self._scene_light_links(), planned)) if planned else set()
+        over_limit = sorted(key for key in lamps_per_room if key not in granted)
+        for key in sorted(granted):
             collection = bpy.data.collections.new(f"{AREA_COLLECTION_PREFIX}{room_names.get(key, key)}")
             collection[PROP_AREA_RECEIVERS] = package_root
-            receiver_room = OUTSIDE if key == UNRESOLVED else key
-            for obj, room in zip(meshes, mesh_rooms):
-                if room == receiver_room:
-                    collection.objects.link(obj)
+            for obj in members[key]:
+                collection.objects.link(obj)
             receiver_counts[key] = len(collection.objects)
             if not collection.objects:
                 # Cycles treats a collection with no include members as unrestricted.
@@ -157,11 +168,15 @@ class AreaLightsMixin:
                 collection[PROP_AREA_EMPTY_RECEIVER] = empty_receiver
             receivers[key] = collection
         for lamp, key in lamp_rooms.items():
-            lamp.light_linking.receiver_collection = receivers[key]
-            lamp[PROP_AREA_LIGHT_ROOM] = key
+            if key in receivers:
+                lamp.light_linking.receiver_collection = receivers[key]
+                lamp[PROP_AREA_LIGHT_ROOM] = key
         shadow_on = shadow_off = 0
         for lamp, _, record in matched_lamps:
-            shadow = True if lamp_rooms.get(lamp) == UNRESOLVED else record.get("shadow_casting")
+            # A lamp with no receiver set lights every surface; its shadow is the only containment left.
+            room = lamp_rooms.get(lamp)
+            uncontained = room is not None and (room == UNRESOLVED or room not in receivers)
+            shadow = True if uncontained else record.get("shadow_casting")
             if shadow is not None:
                 lamp.data.use_shadow = bool(shadow)
                 shadow_on += bool(shadow)
@@ -172,14 +187,31 @@ class AreaLightsMixin:
             "rooms": len(room_names),
             "meshes": len(meshes),
             "meshes_outside": mesh_rooms.count(OUTSIDE) if frames and not has_unplaced_rooms else None,
-            "lamps_linked": len(area_lamps),
+            "lamps_linked": len(area_lamps) - sum(lamps_per_room[key] for key in over_limit),
             "lamps_per_room": dict(lamps_per_room),
             "receivers_per_room": receiver_counts,
+            "lamps_over_link_limit": sum(lamps_per_room[key] for key in over_limit),
+            "rooms_over_link_limit": over_limit,
         }
         package_root[PROP_AREA_LIGHT_REPORT] = json.dumps(report, sort_keys=True)
-        print(f"StarBreaker area lights: {len(area_lamps)} lamps linked to {len(receivers)} receiver sets, "
+        print(f"StarBreaker area lights: {report['lamps_linked']} lamps linked to {len(receivers)} receiver sets, "
               f"shadows on {shadow_on} / off {shadow_off}")
+        if over_limit:
+            print(f"StarBreaker area lights: Cycles light linking limit reached; {report['lamps_over_link_limit']} "
+                  f"lamps of {len(over_limit)} rooms keep their shadow and light every surface")
         return report
+
+    def _scene_light_links(self) -> tuple[dict[Any, frozenset], int]:
+        """Each object's receiver collections, and how many receiver collections emitters use.
+
+        Cycles also counts a receiver object that is not in the scene (the Empty of an empty room)."""
+        objects = list(self.context.scene.objects)
+        in_use = {obj.light_linking.receiver_collection for obj in objects} - {None}
+        memberships: dict[Any, frozenset] = {obj: frozenset() for obj in objects}
+        for collection in in_use:
+            for obj in collection.all_objects:
+                memberships[obj] = memberships.get(obj, frozenset()) | {collection}
+        return memberships, len(in_use)
 
     @staticmethod
     def _lamp_owner(lamp: Any, anchors: dict[int, Any]) -> int | None:

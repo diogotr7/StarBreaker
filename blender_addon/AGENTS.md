@@ -38,6 +38,11 @@ prefer a one-liner or a compact code block over prose.
   its own `/tmp`: set `TMPDIR` to a folder under your home, or the probe finds no file.
 - Cycles treats an empty light-link receiver collection as unrestricted. Add an Empty to
   a receiver set that has no geometry to suppress its lamps (WOR-1863).
+- Cycles allows 64 receiver collections and 64 light sets per scene (all packages together; a
+  set = one distinct membership of an object, the default set included, so 63 one-mesh rooms fit).
+  Past it Cycles prints `Maximum number of light linking ... exceeded` and drops links: those
+  lamps light everything. The Empty of an empty room counts too. `runtime/light_link_budget.py`
+  keeps the area pass within it (WOR-1892).
 - A probe that renders from `--factory-startup` must delete the default cube first: it hides the object.
 - Cycles Light Path (5.3, WOR-1828): `Transparent Depth` counts every transparent pass of the whole
   path (not reset at a diffuse/glossy bounce), so it is no "first hit" test for a later ray; a

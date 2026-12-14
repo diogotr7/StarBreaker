@@ -97,6 +97,9 @@ class AreaLightCyclesTests(unittest.TestCase):
     def test_package_replacement_removes_receivers_and_empty_markers(self):
         self._run_probe("replace")
 
+    def test_receiver_sets_stay_within_cycles_light_linking_limit(self):
+        self._run_probe("limit")
+
     def _run_probe(self, scenario):
         probe = Path(__file__).with_name("area_lights_blender_probe.py")
         with tempfile.TemporaryDirectory() as directory:
@@ -106,6 +109,8 @@ class AreaLightCyclesTests(unittest.TestCase):
                 capture_output=True, text=True, timeout=90,
             )
         self.assertEqual(run.returncode, 0, run.stdout[-3000:] + run.stderr[-3000:])
+        # Past its limit Cycles drops sets silently except for this console line.
+        self.assertNotIn("Maximum number of light linking", run.stdout + run.stderr)
 
 
 if __name__ == "__main__":

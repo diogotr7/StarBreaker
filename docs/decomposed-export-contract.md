@@ -879,6 +879,9 @@ A receiver set with no meshes uses a geometry-free Empty so Cycles excludes
 every surface. Package replacement removes the receiver collections and their
 Empties. The package root's `starbreaker_area_light_report` records shadow
 counts and receiver sets keyed by placed interior index and room GUID.
+Cycles allows 64 light linking sets per scene, across all packages. When the
+scene has no room for a room's set, its lamps stay unlinked with shadows on;
+the report lists them (`lamps_over_link_limit`, `rooms_over_link_limit`).
 
 The addon maps `bulb_radius_m` to
 `shadow_soft_size`, and plane width/height to rectangular AREA `size`/`size_y`.

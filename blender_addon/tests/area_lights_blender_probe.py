@@ -153,6 +153,40 @@ def main(directory, scenario):
         assert set(second_lamp.light_linking.receiver_collection.objects) == {second_plane}
         return
 
+    if scenario == "limit":
+        # Other packages' receiver sets, one far plane each: 62 + the default set leave room for
+        # one more set; 63 leave none (Cycles: at most 64 sets and 64 receiver collections).
+        def add_foreign_sets(count):
+            for index in range(count):
+                far = new_object(f"Foreign mesh {index}", plane.data)
+                far.location.x = 100 + 10 * index
+                collection = bpy.data.collections.new(f"Foreign set {index}")
+                collection.objects.link(far)
+                foreign = new_object(f"Foreign lamp {index}", bpy.data.lights.new("Foreign", "POINT"))
+                foreign.location = far.location + Vector((0, 0, 2))
+                foreign.light_linking.receiver_collection = collection
+
+        # The test harness fails the run on Cycles' "Maximum number of light linking" line.
+        add_foreign_sets(62)
+        volume["box_min"][2] = -1  # the room holds the plane: its receivers make a 64th set
+        report = importer.apply_area_lights()
+        assert lamp.light_linking.receiver_collection is not None, report
+        assert report["lamps_over_link_limit"] == 0, report
+        assert abs(render("at_limit") - baseline) < 1e-5
+        add_foreign_sets(1)
+        report = importer.apply_area_lights()
+        assert lamp.light_linking.receiver_collection is None, "A 65th set would unlink some lamp"
+        assert report["lamps_over_link_limit"] == 1, report
+        assert report["rooms_over_link_limit"] == ["0/synthetic-room-guid"], report
+        assert lamp.data.use_shadow, "An unlinked area lamp must keep its shadow"
+        render("over_limit")
+        # The Empty of an empty room is a set member too, although it is not in the scene.
+        volume["box_min"][2] = 1
+        report = importer.apply_area_lights()
+        assert report["lamps_over_link_limit"] == 1, report
+        render("empty_over_limit")
+        return
+
     if scenario == "replace":
         scene_path = directory / "scene.json"
         for _ in range(2):
