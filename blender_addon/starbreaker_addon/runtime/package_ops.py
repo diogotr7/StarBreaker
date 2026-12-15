@@ -64,6 +64,7 @@ from .animation_fps import (
     extend_frame_end,
     reconcile_animation_fps,
 )
+from .container_scope import container_member_names
 from .light_specular import state_energy
 from .lighting_mode import sync_game_match_flag
 from .instance_glow import kelvin_to_linear_rgb, sync_instance_glow
@@ -924,11 +925,15 @@ def apply_paint_to_package_root(context: bpy.types.Context, package_root: bpy.ty
     base_exterior = _exterior_material_sidecars(package)
     check_sidecars = effective_exterior or base_exterior
 
+    # The paint tints the vehicle and its loadout; object-container brushes keep
+    # their authored material and palette (WOR-2032, container_scope).
+    container_members = container_member_names(package_root, package.scene.interiors)
+
     importer = PackageImporter(context, package, package_root=package_root, create_template_collection=False)
     applied = 0
     with _suspend_heavy_viewports(context), _temporary_object_mode(context):
         for obj in _iter_package_objects(package_root):
-            if obj.type != "MESH":
+            if obj.type != "MESH" or obj.name in container_members:
                 continue
             obj_sidecar = _string_prop(obj, PROP_MATERIAL_SIDECAR)
             if check_sidecars is not None and (obj_sidecar is None or obj_sidecar not in check_sidecars):

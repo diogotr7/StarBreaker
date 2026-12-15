@@ -46,6 +46,7 @@ import bpy
 
 from .. import projected_decal_geometry as pdg
 from .. import projected_decal_utils as pdu
+from ..container_scope import writer_anchor_name
 from ..constants import (
     PROP_DECAL_PROJECTOR,
     PROP_INTERIOR_INDEX,
@@ -91,13 +92,6 @@ def projector_key(interior_index: int, projector: Any) -> str:
     """Unique in a package: a repeated container instance has its own projectors."""
     soc = zlib.crc32(projector.source_soc.encode("utf-8"))
     return f"{interior_index}.{soc:08x}.{projector.source_chunk_id}.{projector.record_offset}"
-
-
-def writer_anchor_name(interior: Any, index: int) -> str:
-    """The name the Rust ``.blend`` writer gives a container anchor (``interior_parent_empty_name``)."""
-    parent = interior.parent_entity_name
-    base = f"interior_{parent}_{interior.name}" if parent else f"interior_{interior.name}"
-    return f"{base}_{index:03d}"
 
 
 def _rows(matrix: Any) -> tuple:

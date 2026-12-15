@@ -30,7 +30,7 @@ class PaintRestorePaletteTests(unittest.TestCase):
             load_material_sidecar=lambda _: types.SimpleNamespace(raw={'authored_material_set': {'attributes': [
                 {'name': 'DefaultPalette', 'value': 'synthetic-default'}]}}),
             liveries={'default': types.SimpleNamespace(material_sidecars=['base.materials.json'])},
-            scene=types.SimpleNamespace(root_entity=types.SimpleNamespace(
+            scene=types.SimpleNamespace(interiors=[], root_entity=types.SimpleNamespace(
                 material_sidecar='base.materials.json', palette_id='synthetic/base')))
         rebuilt = []
 

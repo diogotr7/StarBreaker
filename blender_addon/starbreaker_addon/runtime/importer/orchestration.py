@@ -22,6 +22,7 @@ from typing import Any, Callable
 import bpy
 import mathutils
 from .layer_blend_decals import prepare_decal_coordinates
+from ..container_scope import container_only_material_names
 from ..instance_glow import linked_instance_glows, sync_instance_glow
 from ..lighting_mode import sync_game_match_flag
 
@@ -873,9 +874,11 @@ class OrchestrationMixin:
             package_root[PROP_PALETTE_ID] = effective_palette_id
 
         allowed_sidecars = _effective_exterior_material_sidecars(self.package, package_root)
+        # Object-container brushes keep their authored palette (WOR-2032, container_scope).
+        container_only = container_only_material_names(package_root, self.package.scene.interiors)
 
         for material in bpy.data.materials:
-            if material.node_tree is None:
+            if material.node_tree is None or material.name in container_only:
                 continue
             if not material.get(PROP_SUBMATERIAL_JSON):
                 continue
