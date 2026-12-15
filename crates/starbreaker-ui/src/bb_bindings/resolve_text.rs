@@ -268,16 +268,21 @@ impl BindingResolver {
             .and_then(|v| v.as_str())
             .filter(|s| !s.is_empty())
         {
-            if let Some(resolved) = defaults.lookup_localization(loc_key) {
-                if !resolved.is_empty() {
+            match defaults.lookup_localization(loc_key) {
+                Some(resolved) if !resolved.is_empty() => {
                     return ResolvedText {
                         text: apply_case_modifier(resolved, case_modifier_from_raw(node_raw)),
                         is_name_derived: false,
                     };
                 }
+                // Present but empty (`LOC_EMPTY=` in the game INI, the
+                // registry's `loc_placeholder`): resolved, not missing. Fall
+                // through so a binding can still fill the field.
+                Some(_) => {}
+                // Log every true miss so the B11 static-label sweep and the
+                // fleet scoreboard (`missing_tokens`) collect only absent keys.
+                None => log::debug!("bb_bindings: unresolved labelProperties.label key={loc_key:?}"),
             }
-            // Log every miss so B11 static-label sweep can collect new keys.
-            log::debug!("bb_bindings: unresolved labelProperties.label key={loc_key:?}");
         }
 
         if let Some(path) = self.widget_to_path.get(&node_id) {
