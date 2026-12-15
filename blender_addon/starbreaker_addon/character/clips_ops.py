@@ -127,10 +127,10 @@ def put_on(scene: bpy.types.Scene, path, mode: str, frame: int) -> str:
         if frame >= asset.frames:
             raise clips.ClipError(f"{asset.name} has frames 0 to {asset.frames - 1}.")
         posed, missing = clips_scene.apply_pose(armature, asset, clips.frame_time(asset.fps, frame))
-        message = f"Posed {posed} bones: {asset.name}, frame {frame}."
+        message = f"Posed {posed} bones at frame {frame}."
     else:
         posed, _, missing = clips_scene.play(scene, armature, asset)
-        message = f"Playing {asset.name} on {posed} bones, frames {scene.frame_start} to {scene.frame_end}."
+        message = f"Playing on {posed} bones, scene frames {scene.frame_start} to {scene.frame_end}."
     if missing:
         message += f" {len(missing)} bones of the clip are not on the armature."
     return message
@@ -322,7 +322,9 @@ def draw_poses(layout: bpy.types.UILayout, context: bpy.types.Context, character
         return
     clip = catalogue.clip(character.pose_clip)
     column = layout.column(align=True)
-    column.label(text=f"Clip ({len(catalogue.playable())} to choose from)")
+    playable = len(catalogue.playable())
+    left_out = len(catalogue.clips) - playable
+    column.label(text=f"Clip ({playable} to choose from)")
     column.operator(
         STARBREAKER_OT_character_clip_pick.bl_idname,
         text=clip.label if clip else "Choose a clip ...",
@@ -331,7 +333,7 @@ def draw_poses(layout: bpy.types.UILayout, context: bpy.types.Context, character
     if clip is not None:
         info = column.row()
         info.enabled = False
-        info.label(text=f"{clip.frames} frames at {clip.fps:g} fps")
+        info.label(text=f"{clip.frames / clip.fps:.1f} s: {clip.frames} frames at {clip.fps:g} fps")
         frame = layout.split(factor=0.6, align=True)
         frame.prop(character, "pose_frame", text="Frame")
         frame.label(text=f"0 to {clip.frames - 1}")
@@ -340,6 +342,10 @@ def draw_poses(layout: bpy.types.UILayout, context: bpy.types.Context, character
     row.operator(STARBREAKER_OT_character_clip_apply.bl_idname, text="Apply pose", icon="POSE_HLT").mode = POSE
     row.operator(STARBREAKER_OT_character_clip_apply.bl_idname, text="Play animation", icon="PLAY").mode = PLAY
     buttons.operator(STARBREAKER_OT_character_rest_pose.bl_idname, text="Rest pose", icon="ARMATURE_DATA")
+    if left_out:
+        note = layout.row()
+        note.enabled = False
+        note.label(text=f"{left_out} additive clips left out (they need a base pose)")
     _status(layout)
 
 
