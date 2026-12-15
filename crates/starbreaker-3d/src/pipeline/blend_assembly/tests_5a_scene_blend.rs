@@ -112,6 +112,8 @@ fn test_light(name: &str) -> ExtractedLight {
         states_json: None,
         semantic_light_kind: "point".to_string(),
         hidden_rays: starbreaker_blend::OB_HIDE_CAMERA,
+        source_index: None,
+        helper: None,
         specular_multiplier: None,
         area_size_y: 0.0,
         power_per_intensity: None,
@@ -2185,6 +2187,86 @@ fn test_create_scene_blend_parents_lights_to_entity_wrapper_with_properties() {
 }
 
 #[test]
+fn scene_blend_parents_entity_light_to_its_helper_node() {
+    // All values synthetic. The light sits on a container empty, but scene.json names a
+    // helper node of its owner entity: the lamp must hang from that node so it follows
+    // the node's animation (WOR-2090).
+    let owner = LinkedMeshInstance {
+        scene_instance_id: 0,
+        entity_name: "Owner".to_string(),
+        parent_entity_name: None,
+        parent_empty_name: None,
+        parent_empty_parent_entity_name: None,
+        parent_empty_parent_node_name: None,
+        parent_empty_loc: [0.0, 0.0, 0.0],
+        parent_empty_quat: [1.0, 0.0, 0.0, 0.0],
+        parent_empty_scale: [1.0, 1.0, 1.0],
+        is_interior: false,
+        source_object_name: "owner_mesh".to_string(),
+        name: "owner_mesh".to_string(),
+        mesh_name: "owner_mesh_data".to_string(),
+        material_names: Vec::new(),
+        material_sidecar: None,
+        palette_id: None,
+        ui_bindings: Vec::new(),
+        source_nodes: vec![LinkedSourceNode {
+            name: "Moving_Helper".to_string(),
+            parent_name: None,
+            loc: [1.0, 2.0, 3.0],
+            quat: [1.0, 0.0, 0.0, 0.0],
+            scale: [1.0, 1.0, 1.0],
+        }],
+        source_ancestors: Vec::new(),
+        source_loc: [0.0, 0.0, 0.0],
+        source_quat: [1.0, 0.0, 0.0, 0.0],
+        source_scale: [1.0, 1.0, 1.0],
+        source_parent_name: None,
+        parent_node_name: None,
+        blend_path: "//../../Data/Objects/owner.blend".to_string(),
+        mesh_asset: "Data/Objects/owner.blend".to_string(),
+        position: [0.0, 0.0, 0.0],
+        rotation: [1.0, 0.0, 0.0, 0.0],
+        scale: [1.0, 1.0, 1.0],
+        hidden: false,
+        instance_glow: None,
+    };
+    let mut helper_light = test_light("HelperLight");
+    helper_light.parent_empty_name = Some("container_empty".to_string());
+    helper_light.source_index = Some((2, 5));
+    let mut container_light = test_light("ContainerLight");
+    container_light.parent_empty_name = Some("container_empty".to_string());
+    container_light.source_index = Some((2, 6));
+    let mut lights = vec![helper_light, container_light];
+    let scene = serde_json::json!({
+        "root_entity": {"lights": [{
+            "name": "HelperLight", "owner_entity": "Owner",
+            "source_container_index": 2, "source_light_index": 5,
+            "parent_node_name": "moving_helper",
+            "parent_local_position": [0.5, -0.25, 4.0],
+            "parent_local_rotation": [1.0, 0.0, 0.0, 0.0]
+        }]},
+        "children": []
+    });
+    attach_lights_to_helpers(&mut lights, &scene);
+    let helper = lights[0].helper.as_ref().expect("helper attached");
+    assert_eq!(helper.node_name, "moving_helper");
+    for (got, want) in helper.position.iter().zip([0.5, -0.25, 4.0]) {
+        assert!((got - want).abs() < 1e-6, "{:?}", helper.position);
+    }
+    assert!(lights[1].helper.is_none());
+
+    let blend_bytes = create_scene_blend_with_instances("HelperEntity", &[owner], &lights).unwrap();
+    let blocks = parse_blend_blocks(&blend_bytes);
+    let node = object_block_by_name(&blocks, "owner_mesh_0_Moving_Helper");
+    let container = object_block_by_name(&blocks, "container_empty");
+    let parent_of = |name: &str| {
+        u64::from_le_bytes(object_block_by_name(&blocks, name).data[496..504].try_into().unwrap())
+    };
+    assert_eq!(parent_of("HelperLight"), node.old_ptr);
+    assert_eq!(parent_of("ContainerLight"), container.old_ptr);
+}
+
+#[test]
 fn scene_blend_makes_duplicate_light_id_names_unique() {
     let blend_bytes = create_scene_blend(
         "LightEntity",
@@ -2641,6 +2723,8 @@ fn test_create_scene_blend_objects_do_not_parent_to_collections() {
         states_json: None,
         semantic_light_kind: "point".to_string(),
         hidden_rays: starbreaker_blend::OB_HIDE_CAMERA,
+        source_index: None,
+        helper: None,
         specular_multiplier: None,
         area_size_y: 0.0,
         power_per_intensity: None,
