@@ -19,7 +19,9 @@
 //!   It first makes sure the export root has the armour catalogue
 //!   ([`super::catalogue::ensure_catalogue`]) and wears only its pieces. A
 //!   request with armour for a package that exists exports again and writes
-//!   only the missing assets (`swap`); the result has the request's
+//!   only the missing assets (`swap`): meshes, sidecars, textures and shader
+//!   graphs, and the new pieces' tint palettes into the package's
+//!   `palettes.json` ([`add_new_palettes`]); the result has the request's
 //!   `outfit` block, each piece that is not worn ([`NotWorn`]) and the wear
 //!   ports of the dressed character (`BuildOutcome::slots`). It also makes
 //!   sure of the item catalogue ([`super::item_catalogue`]), puts the
@@ -150,6 +152,42 @@ pub fn write_missing(root: &Path, files: &[ExportedFile]) -> std::io::Result<Wri
         report.written.push(file.relative_path.clone());
     }
     Ok(report)
+}
+
+/// A swap's new tint palettes: the records of the export's `palettes.json`
+/// (beside `scene`) whose `id` the package's file lacks are added to it; the
+/// records that are there stay as they are. The worn pieces name them by
+/// `palette_id` (`outfit_assets::link_assets`). Returns the file when it was
+/// written.
+fn add_new_palettes(root: &Path, scene: &str, files: &[ExportedFile]) -> Result<Option<String>, BuildError> {
+    let Some(dir) = scene.strip_suffix("scene.json") else { return Ok(None) };
+    let relative = format!("{dir}palettes.json");
+    let Some(new) = files.iter().find(|f| f.relative_path == relative) else { return Ok(None) };
+    let parse = |bytes: &[u8]| -> Result<serde_json::Value, BuildError> {
+        serde_json::from_slice(bytes).map_err(|e| BuildError::new("export_failed", format!("{relative}: {e}")))
+    };
+    let new = parse(&new.bytes)?;
+    let path = root.join(&relative);
+    let mut manifest = match read_json(&path)? {
+        Some(value) => value,
+        None => new.clone(),
+    };
+    let Some(list) = manifest["palettes"].as_array_mut() else {
+        return Err(BuildError::new("export_failed", format!("{relative} has no palettes list")));
+    };
+    let mut changed = !path.exists();
+    for record in new["palettes"].as_array().into_iter().flatten() {
+        if !list.iter().any(|known| known["id"] == record["id"]) {
+            list.push(record.clone());
+            changed = true;
+        }
+    }
+    if !changed {
+        return Ok(None);
+    }
+    let bytes = serde_json::to_vec_pretty(&manifest).expect("serialize palettes.json");
+    write_atomic(&path, &bytes).map_err(|e| BuildError::new("io", format!("{}: {e}", path.display())))?;
+    Ok(Some(relative))
 }
 
 pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
@@ -327,8 +365,10 @@ pub fn build_package(
         if swap {
             let export = checked_export(export()?)?;
             outcome.outfit = Some(scene_outfit(&export, scene)?);
+            let palettes = add_new_palettes(root, scene, &export.files)?;
             let assets: Vec<ExportedFile> = export.files.into_iter().filter(|f| f.kind.is_reusable_asset()).collect();
             outcome.files = write_missing(root, &assets).map_err(io)?;
+            outcome.files.written.extend(palettes);
         }
         return Ok(outcome);
     }

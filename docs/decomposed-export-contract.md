@@ -2330,12 +2330,17 @@ needs an undersuit with an arms port, in the same request. The outfit is the
 request's, not stored: the record does not name it.
 - The package does not exist: it is made wearing the outfit.
 - The package exists: the character is exported again in the outfit, and only
-  its missing reusable assets (meshes, material sidecars, textures under
-  `Data/`) are written. The package's own files (`scene.json`, `scene.blend`,
-  ...) are not written again, so `scene.json` keeps the outfit it was made with.
+  its missing reusable assets (meshes, material sidecars, textures and shader
+  graph files `Data/ShaderGraphs/<variant_key>.json` under `Data/`) are written.
+  The package's own files (`scene.json`, `scene.blend`, ...) are not written
+  again, so `scene.json` keeps the outfit it was made with. One exception: the
+  tint palettes of new pieces are added to the package's `palettes.json`
+  (records already there stay as they are), as the pieces' `palette_id` names
+  them (WOR-1915).
   The add-on applies the `outfit` of the result (`character/armour_scene.py`:
   items by `mesh_asset`, new bones, zones, covered objects). A swap to a piece that is not
-  in the export root adds files only; no file that exists changes.
+  in the export root adds files only; no file that exists changes but
+  `palettes.json`.
 - `--outfit`: the `--wear` list is the whole outfit. An existing package is
   exported again in it (missing assets only, as above) also when there is no
   `--wear` (all armour taken off), so the result has its `outfit` block. Without
@@ -2505,8 +2510,11 @@ change the outfit in an open scene without a new export (plan C.2, step C1):
 - `object` is the name of the part's object in the package (`children[].entity_name`).
   A rigid item that is not armour (a carried item) is `<class>@<port>`: the same
   rifle can be on two ports.
-  `body`, `pieces[]` and `rigid[]` also carry that child's `mesh_asset` and
-  `material_sidecar`, so the add-on can put a piece of a swap into the scene.
+  `body`, `pieces[]` and `rigid[]` also carry that child's `mesh_asset`,
+  `material_sidecar` and `palette_id`, so the add-on can put a piece of a swap
+  into the scene. A worn piece's palette is the one of the sub-geometry node it
+  wears (`SubGeometry[Tags = gender].Geometry.Palette`), else the item's own,
+  as `armour export` takes it; `null` when the data has none.
 - `class` and `record`: the entity class name and record GUID. `port`: the port it
   is worn on; `port_path`: the ports from the body down to it (the loadout tree,
   `["body_itemport", "Armor_Undersuit", "Armor_Torso"]`). `type`: `AttachDef.Type`.

@@ -94,7 +94,15 @@ class MissingDataMixin:
             "submaterial": submaterial.submaterial_name,
             "family": submaterial.shader_family,
         })
-        entry.update(source=MISSING_DATA_FIELD, reason=cause)
+        record_missing_data(entry, cause)
+
+
+def record_missing_data(entry: dict[str, Any], cause: str) -> None:
+    """Mark a report entry as missing data. A refused translation keeps why it was
+    refused as ``detail`` (WOR-1915: the cause alone does not say which file is wrong)."""
+    if cause == MISSING_DATA_REFUSED and entry.get("reason") and entry.get("source") != MISSING_DATA_FIELD:
+        entry["detail"] = entry["reason"]
+    entry.update(source=MISSING_DATA_FIELD, reason=cause)
 
 
 def _ensure_missing_data_group() -> Any:

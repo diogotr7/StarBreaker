@@ -308,6 +308,72 @@ fn a_swap_to_a_new_piece_adds_files_only() {
 }
 
 #[test]
+fn a_swap_adds_the_palettes_of_new_pieces_to_the_package() {
+    // A new piece names its tint palette by `palette_id`; the add-on finds it in
+    // the package's palettes.json (WOR-1915). Records that are there stay as they are.
+    let root = scratch("swap-palettes");
+    let palettes = "Packages/Synthetic_LOD0_TEX0/palettes.json";
+    let manifest = |ids: &[(&str, &str)]| {
+        let list: Vec<_> = ids.iter().map(|(id, tag)| serde_json::json!({"id": id, "source_name": tag})).collect();
+        serde_json::to_vec_pretty(&serde_json::json!({"version": 1, "palettes": list})).unwrap()
+    };
+    build_package(&root, &paths(SCENE), &record("aa"), false, || {
+        let mut e = synthetic_export();
+        e.files.push(file(palettes, &manifest(&[("palette/body", "first")]), ExportedFileKind::PackageManifest));
+        Ok(e)
+    })
+    .unwrap();
+    let swap = build_package(&root, &paths(SCENE), &record("aa"), true, || {
+        let mut e = swap_export("Data/Characters/Pieces/synthetic/piece_LOD0.blend");
+        let both = manifest(&[("palette/body", "second"), ("palette/piece", "second")]);
+        e.files.push(file(palettes, &both, ExportedFileKind::PackageManifest));
+        Ok(e)
+    })
+    .unwrap();
+    assert!(swap.files.written.iter().any(|f| f == palettes), "{:?}", swap.files.written);
+    let on_disk: serde_json::Value = serde_json::from_slice(&fs::read(root.join(palettes)).unwrap()).unwrap();
+    let list: Vec<(&str, &str)> = on_disk["palettes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| (p["id"].as_str().unwrap(), p["source_name"].as_str().unwrap()))
+        .collect();
+    assert_eq!(list, [("palette/body", "first"), ("palette/piece", "second")]);
+    // A second swap with nothing new does not write it again.
+    let again = build_package(&root, &paths(SCENE), &record("aa"), true, || {
+        let mut e = swap_export("Data/Characters/Pieces/synthetic/piece_LOD0.blend");
+        e.files.push(file(palettes, &manifest(&[("palette/piece", "third")]), ExportedFileKind::PackageManifest));
+        Ok(e)
+    })
+    .unwrap();
+    assert!(!again.files.written.iter().any(|f| f == palettes), "{:?}", again.files.written);
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn a_swap_writes_the_shader_graphs_of_a_new_piece() {
+    // A new piece's sidecar names graph files (`shader_graph.variant_key`) that
+    // the first build did not make. Without them every material of the piece
+    // imports as missing data (WOR-1915). The graph index stays a manifest.
+    let root = scratch("swap-graphs");
+    build_package(&root, &paths(SCENE), &record("aa"), false, || Ok(synthetic_export())).unwrap();
+    let graph = format!("{}/synthetic_variant.json", crate::shader_graph::GRAPH_DIR);
+    let index = format!("{}/index.json", crate::shader_graph::GRAPH_DIR);
+    let swap = build_package(&root, &paths(SCENE), &record("aa"), true, || {
+        let mut e = swap_export("Data/Characters/Pieces/synthetic/piece_LOD0.blend");
+        for path in [&graph, &index] {
+            e.files.push(file(path, b"{}", crate::decomposed::classify_exported_file_kind(path)));
+        }
+        Ok(e)
+    })
+    .unwrap();
+    assert!(swap.files.written.contains(&graph), "{:?}", swap.files.written);
+    assert!(root.join(&graph).is_file());
+    assert!(!root.join(&index).exists(), "a swap writes no manifest");
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
 fn a_swap_with_nothing_missing_writes_nothing() {
     let root = scratch("swapnone");
     build_package(&root, &paths(SCENE), &record("aa"), false, || Ok(synthetic_export())).unwrap();

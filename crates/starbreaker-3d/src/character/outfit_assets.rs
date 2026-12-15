@@ -6,8 +6,8 @@
 //!   character's skeleton (cloth, strap and port bones), as the `.blend`
 //!   writer makes them (`pipeline::blend_assembly::rig::bone_rests`): a swap
 //!   writes no new `scene.blend`, so the add-on adds these bones itself.
-//! - [`link_assets`]: each outfit object's `mesh_asset` and
-//!   `material_sidecar`, from the package's `children[]` entry of that object;
+//! - [`link_assets`]: each outfit object's `mesh_asset`, `material_sidecar`
+//!   and `palette_id`, from the package's `children[]` entry of that object;
 //!   for a rigid item and each part of its `loadout`, also its scene placement
 //!   (parent object, helper node, local transform).
 //! - [`piece_mesh_asset`]: the `mesh_asset` a `character build` gives a worn
@@ -73,7 +73,8 @@ pub(crate) fn added_bones(all: &[Bone], base: &[Bone]) -> Value {
 /// it hangs on, the helper node of that object, and its transform there.
 const PLACEMENT: [&str; 4] = ["parent_entity_name", "parent_node_name", "local_transform_sc", "source_transform_basis"];
 
-/// Copy `mesh_asset` and `material_sidecar` of each `children[]` entry of
+/// Copy `mesh_asset`, `material_sidecar` and `palette_id` (the entry's tint
+/// palette in the package's `palettes.json`) of each `children[]` entry of
 /// `scene` (a package `scene.json`) onto the outfit object of the same name
 /// (`body`, `pieces[]`, `rigid[]`, and each part of a rigid item's
 /// `loadout`). A rigid item and a loadout part also get the child's
@@ -86,7 +87,7 @@ pub(crate) fn link_assets(scene: &mut Value) {
     let children = scene["children"].as_array().cloned().unwrap_or_default();
     let link = |object: &mut Value, placed: bool| {
         let Some(child) = children.iter().find(|c| c["entity_name"] == object["object"]) else { return };
-        for key in ["mesh_asset", "material_sidecar"] {
+        for key in ["mesh_asset", "material_sidecar", "palette_id"] {
             object[key] = child[key].clone();
         }
         for key in PLACEMENT.iter().filter(|_| placed) {
@@ -140,7 +141,8 @@ mod tests {
     fn assets_come_from_the_child_of_the_same_name() {
         let mut scene = json!({
             "children": [
-                {"entity_name": "arms", "mesh_asset": "Data/a.blend", "material_sidecar": "Data/a.materials.json"},
+                {"entity_name": "arms", "mesh_asset": "Data/a.blend", "material_sidecar": "Data/a.materials.json",
+                 "palette_id": "palette/arms"},
                 {"entity_name": "other", "mesh_asset": "Data/o.blend", "material_sidecar": "Data/o.materials.json"},
             ],
             "root_entity": {"character": {"outfit": {"body": null, "pieces": [{"object": "arms"}], "rigid": []}}},
@@ -149,6 +151,7 @@ mod tests {
         let piece = &scene["root_entity"]["character"]["outfit"]["pieces"][0];
         assert_eq!(piece["mesh_asset"], "Data/a.blend");
         assert_eq!(piece["material_sidecar"], "Data/a.materials.json");
+        assert_eq!(piece["palette_id"], "palette/arms");
     }
 
     #[test]

@@ -191,7 +191,8 @@ def _stamp(obj: bpy.types.Object, root: bpy.types.Object, item: dict) -> None:
         "entity_name": str(item.get("object") or ""),
         "mesh_asset": str(item["mesh_asset"]),
         "material_sidecar": sidecar,
-        "palette_id": None,
+        # The piece's tint palette in the package's palettes.json (WOR-1915).
+        "palette_id": item.get("palette_id") or None,
     }, sort_keys=True)
 
 

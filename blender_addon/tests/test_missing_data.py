@@ -80,6 +80,16 @@ class MissingDataTests(base.TranslatedCase):
         self.assertEqual(importer.hand, [])
         self.assertEqual(importer.translation_report()["missing_data"], {missing_data.MISSING_DATA_REFUSED: 1})
 
+    def test_a_refused_material_keeps_why_its_translation_was_refused(self):
+        # WOR-1915: "Translated: 0, hand port: 0" alone did not say why each material was refused.
+        importer = self.importer()
+        self.managed(importer, {})
+        report = importer.translation_report()
+        self.assertEqual(
+            report["missing_data_examples"],
+            {missing_data.MISSING_DATA_REFUSED: "surface: the package has no graph for this material"},
+        )
+
     def test_a_reused_missing_data_material_is_counted_as_missing_data(self):
         # WOR-1116: a refresh that keeps a current missing-data material must not report it as a hand port.
         raw = {"missing_data": {"cause": "engine_slot", "reason": "synthetic reason"}}

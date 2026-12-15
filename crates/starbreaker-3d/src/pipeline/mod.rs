@@ -274,6 +274,10 @@ pub enum ExportedFileKind {
     MaterialSidecar,
     MeshAsset,
     TextureAsset,
+    /// One translated shader graph (`Data/ShaderGraphs/<variant_key>.json`).
+    /// Its name is a hash of what it holds, so it is shared like a mesh or a
+    /// texture. The graph index (`index.json`) is a manifest.
+    ShaderGraph,
 }
 
 impl ExportedFileKind {
@@ -284,7 +288,7 @@ impl ExportedFileKind {
     pub fn is_reusable_asset(self) -> bool {
         matches!(
             self,
-            Self::MeshAsset | Self::MaterialSidecar | Self::TextureAsset
+            Self::MeshAsset | Self::MaterialSidecar | Self::TextureAsset | Self::ShaderGraph
         )
     }
 }

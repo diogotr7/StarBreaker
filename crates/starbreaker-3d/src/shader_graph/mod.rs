@@ -113,6 +113,8 @@ use textures::{DdsInfo, DefaultTexel, EmptySlot, NotOneValue, MaterialTextures, 
 
 /// The directory of the graph files and of the index, from the export root.
 pub const GRAPH_DIR: &str = "Data/ShaderGraphs";
+/// The index of the graph files, in [`GRAPH_DIR`].
+pub const INDEX_FILE: &str = "index.json";
 /// The field of a submaterial record that connects the material to its graph.
 pub const SIDECAR_FIELD: &str = "shader_graph";
 /// The report of an export, in its package directory.
@@ -1287,7 +1289,7 @@ impl ShaderGraphs {
     ) -> Result<Self, String> {
         let start = std::time::Instant::now();
         let index = root
-            .and_then(|root| std::fs::read(root.join(GRAPH_DIR).join("index.json")).ok())
+            .and_then(|root| std::fs::read(root.join(GRAPH_DIR).join(INDEX_FILE)).ok())
             .map(|bytes| Index::parse(&bytes))
             .unwrap_or_default();
         let tables = starbreaker_shadergraph::binding::tables()?;
@@ -1644,7 +1646,7 @@ impl ShaderGraphs {
     /// Write the index (for the next export to the same root) and the report
     /// of this export, and put the report in the log.
     pub(crate) fn finish(&self, files: &mut OutputFiles, report_path: String) {
-        crate::decomposed::insert_json_file(files, format!("{GRAPH_DIR}/index.json"), self.index.to_json());
+        crate::decomposed::insert_json_file(files, format!("{GRAPH_DIR}/{INDEX_FILE}"), self.index.to_json());
         crate::decomposed::insert_json_file(files, report_path, self.report.to_json());
         log::info!(
             "[timing][decomposed] shader graphs: {:.2}s ({:.2}s for the graphs of {} materials on {} threads, {:.2}s for {} pixel input bindings, {:.2}s shader cache open{})",

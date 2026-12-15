@@ -2323,13 +2323,24 @@ pub(crate) fn write_decomposed_export(
     Ok(DecomposedExport { files, streamed_paths })
 }
 
-fn classify_exported_file_kind(relative_path: &str) -> ExportedFileKind {
+/// A graph file of `Data/ShaderGraphs/` (not its index).
+fn is_shader_graph_file(relative_path: &str) -> bool {
+    use crate::shader_graph::{GRAPH_DIR, INDEX_FILE};
+    relative_path
+        .strip_prefix(GRAPH_DIR)
+        .and_then(|rest| rest.strip_prefix('/'))
+        .is_some_and(|name| !name.contains('/') && name.ends_with(".json") && name != INDEX_FILE)
+}
+
+pub(crate) fn classify_exported_file_kind(relative_path: &str) -> ExportedFileKind {
     if relative_path.ends_with(".materials.json") {
         ExportedFileKind::MaterialSidecar
     } else if relative_path.ends_with(".glb") || relative_path.ends_with(".blend") {
         ExportedFileKind::MeshAsset
     } else if relative_path.ends_with(".png") || relative_path.ends_with(".dds") {
         ExportedFileKind::TextureAsset
+    } else if is_shader_graph_file(relative_path) {
+        ExportedFileKind::ShaderGraph
     } else {
         ExportedFileKind::PackageManifest
     }

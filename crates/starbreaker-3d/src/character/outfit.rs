@@ -136,7 +136,10 @@ impl Outfit {
             .garments
             .into_iter()
             .filter_map(|g| match load_skin_part(p4k, &g.geometry, &g.material) {
-                Ok((mesh, skeleton, source)) => Some((g, mesh, skeleton, source)),
+                Ok((mesh, skeleton, mut source)) => {
+                    source.palette = garment_palette(db, &g);
+                    Some((g, mesh, skeleton, source))
+                }
                 Err(e) => {
                     eprintln!("garment {}: skipped ({e})", g.item);
                     None
@@ -464,6 +467,16 @@ pub fn rigid_object(item: &Garment) -> String {
     } else {
         format!("{}@{}", item.item, item.port)
     }
+}
+
+/// The tint palette a garment is worn with: the palette of the sub-geometry
+/// node it wears (`SubGeometry[Tags = gender].Geometry.Palette`), else the
+/// item's own, as `armour export` takes it (`pipeline::entity_export`). Its
+/// shaders read it: without it they do not translate (WOR-1915).
+fn garment_palette(db: &Database, garment: &Garment) -> Option<crate::mtl::TintPalette> {
+    let record = db.record_by_id(&garment.record)?;
+    crate::pipeline::query_geometry_variant_palette(db, record, &garment.geometry_tag)
+        .or_else(|| crate::pipeline::query_tint_palette(db, record))
 }
 
 /// The package geometry path of a piece (the body or a garment, P4k or

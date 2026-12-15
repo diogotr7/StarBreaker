@@ -35,7 +35,7 @@ from typing import Any
 
 import bpy
 from .strict_materials import strict_translated
-from .missing_data import MissingDataMixin, hidden_when_untranslated
+from .missing_data import MissingDataMixin, hidden_when_untranslated, record_missing_data
 
 from ...character import face_nodes
 from ...character.choices import (
@@ -258,7 +258,7 @@ class TranslatedMixin(MissingDataMixin):
         if cause is not None:
             wanted = MATERIAL_BUILT_MISSING_DATA
             # A reused material is not built again: its report entry is the shared group's.
-            self._translated_state()["report"][material.name].update(source=MATERIAL_BUILT_MISSING_DATA, reason=cause)
+            record_missing_data(self._translated_state()["report"][material.name], cause)
         if strict_translated() and translation is None and wanted == MATERIAL_BUILT_HAND_PORT:
             return True  # Rebuild cached hand ports so the builder guard verifies them too.
         if (material.get(PROP_MATERIAL_SOURCE) or MATERIAL_BUILT_HAND_PORT) != wanted:
@@ -462,6 +462,12 @@ class TranslatedMixin(MissingDataMixin):
             "fallbacks": sorted(fallbacks, key=lambda entry: (entry["reason"], entry["material"])),
             # The shared missing-data group, by cause (importer/missing_data.py). Not fallbacks.
             "missing_data": dict(sorted(Counter(entry["reason"] for entry in missing).items())),
+            # For each cause, the first refusal (by material) that says which file or field is wrong.
+            "missing_data_examples": {
+                entry["reason"]: f"{entry['submaterial']}: {entry['detail']}"
+                for entry in sorted(missing, key=lambda entry: entry["material"], reverse=True)
+                if entry.get("detail")
+            },
         }
 
     def publish_translation_report(self) -> dict[str, Any]:
@@ -476,6 +482,8 @@ class TranslatedMixin(MissingDataMixin):
         print(f"StarBreaker translated shaders ({report['mode']}): {report['translated']} translated, {len(report['fallbacks'])} hand port, {missing} missing data")
         for cause, count in report["missing_data"].items():
             print(f"  missing data, {cause}: {count}")
+            if cause in report["missing_data_examples"]:
+                print(f"    for example {report['missing_data_examples'][cause]}")
         for reason, count in by_reason.items():
             print(f"  hand port, {reason}: {count}")
         return report
