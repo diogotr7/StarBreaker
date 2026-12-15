@@ -8,7 +8,9 @@
 //!   port, the item's type, size and tags, a geometry; on a hand port a grip
 //!   for that hand with its helper in the mesh) and added to the
 //!   loadout tree under the port's owner, and the port list after, each
-//!   usable hand row with its hand (`hand_mode`, from its bone). The export
+//!   usable hand row with its hand (`hand_mode`, from its bone), and the rows
+//!   each worn rigid item gives back when it comes off
+//!   ([`super::carry::ports_given_back`]). The export
 //!   then places each carried item as a rigid item ([`super::rigid`],
 //!   [`super::outfit`]): the one rule for an item on a bone.
 //! - [`Carried::held_by`]: an attached item that the export did not hold is
@@ -29,7 +31,7 @@ use starbreaker_datacore::types::Record;
 use starbreaker_p4k::MappedP4k;
 
 use super::CharacterError;
-use super::carry::{CarryPort, ItemFit, ItemNode, PortInfo, attach_size, carry_ports, port_infos};
+use super::carry::{CarryPort, GivenBack, ItemFit, ItemNode, PortInfo, attach_size, carry_ports, port_infos, ports_given_back};
 use super::loadout::{LoadoutEntry, worn_geometry};
 use super::wear::first_text;
 
@@ -74,6 +76,8 @@ pub struct NotAttached {
 pub struct Carried {
     /// The port list of the dressed character with the carried items.
     pub ports: Vec<CarryPort>,
+    /// The rows each worn rigid item gives back when it comes off.
+    pub given_back: Vec<GivenBack>,
     pub attached: Vec<Attached>,
     pub not_attached: Vec<NotAttached>,
 }
@@ -152,7 +156,9 @@ pub fn place_carried(
     }
     let tree = dressed_tree(cx, &index, entries, &carried_paths, &mut bones)?;
     out.ports = carry_ports(&tree, cx.is_slot, label);
-    for row in out.ports.iter_mut().filter(|r| r.hand && r.reason.is_empty()) {
+    out.given_back = ports_given_back(&tree, cx.is_slot, label);
+    let rows = out.ports.iter_mut().chain(out.given_back.iter_mut().flat_map(|g| g.ports.iter_mut().map(|r| &mut r.port)));
+    for row in rows.filter(|r| r.hand && r.reason.is_empty()) {
         row.hand_mode = super::outfit::held_hand(cx.p4k, cx.db, gender, &row.bone)?.mode().to_owned();
     }
     Ok(out)

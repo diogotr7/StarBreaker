@@ -19,7 +19,11 @@ of the `character build` result (`ports[]`, `docs/decomposed-export-contract.md`
   the reason when it cannot be used, and the anchor bone (the port bone; on a
   rigid owner, such as a backpack, the port bone is a node of its mesh, so the
   anchor is the bone the owner hangs on). `removed` lists the items of the
-  previous rows that the new outfit could not keep, with the cause.
+  previous rows that the new outfit could not keep, with the cause; `given_back`
+  (only when the result has `ports_given_back`), by the key of each worn rigid
+  item, the rows it gives back when it comes off: `{index, row}`, `row` in the
+  same form and `index` its place in the program's list without the item
+  (WOR-1983, `take_off.plan`).
 - `attach_list`: the `--attach` list of the rows. A request names a port by its name when one row has it, else by
   its key: an outfit change can move a port (a backpack takes the back ports of
   the core) and the name follows it.
@@ -133,32 +137,41 @@ def port_block(result: dict[str, Any], previous: list[dict[str, Any]] | None = N
     `not_attached` is removed, with its cause.
     """
     owner_bones = _owner_bones(result.get("outfit"))
-    rows = []
-    for port in result.get("ports") or []:
-        item = port.get("item")
-        anchor = owner_bones.get(str(port.get("owner")), "") if port.get("owner_rigid") else str(port.get("bone") or "")
-        rows.append({
-            "port": _key(port["port_path"]),
-            "name": str(port["port"]),
-            "label": str(port.get("label") or port["port"]),
-            "anchor": anchor,
-            "owner": str(port.get("owner_name") or ""),
-            "hand": bool(port.get("hand")),
-            "hand_mode": str(port.get("hand_mode") or ""),
-            "types": port.get("types") or [],
-            "min_size": port.get("min_size", 0),
-            "max_size": port.get("max_size", 0),
-            "required_tags": port.get("required_tags") or [],
-            "reason": str(port.get("reason") or ""),
-            "current": {"class": item["class"], "name": item.get("name") or item["class"]} if item else None,
-        })
+    rows = [_port_row(port, owner_bones) for port in result.get("ports") or []]
     names = {(row["current"] or {}).get("class", "").lower(): (row["current"] or {}).get("name", "")
              for row in previous or []}
     removed = [
         f"{names.get(str(n.get('class')).lower()) or n.get('class')}: {n.get('cause')}"
         for n in result.get("not_attached") or []
     ]
-    return {"ports": rows, "removed": removed}
+    block = {"ports": rows, "removed": removed}
+    if "ports_given_back" in result:
+        block["given_back"] = {
+            _key(g["port_path"]): [{"index": int(port["index"]), "row": _port_row(port, owner_bones)}
+                                   for port in g.get("ports") or []]
+            for g in result["ports_given_back"]
+        }
+    return block
+
+
+def _port_row(port: dict[str, Any], owner_bones: dict[str, str]) -> dict[str, Any]:
+    item = port.get("item")
+    anchor = owner_bones.get(str(port.get("owner")), "") if port.get("owner_rigid") else str(port.get("bone") or "")
+    return {
+        "port": _key(port["port_path"]),
+        "name": str(port["port"]),
+        "label": str(port.get("label") or port["port"]),
+        "anchor": anchor,
+        "owner": str(port.get("owner_name") or ""),
+        "hand": bool(port.get("hand")),
+        "hand_mode": str(port.get("hand_mode") or ""),
+        "types": port.get("types") or [],
+        "min_size": port.get("min_size", 0),
+        "max_size": port.get("max_size", 0),
+        "required_tags": port.get("required_tags") or [],
+        "reason": str(port.get("reason") or ""),
+        "current": {"class": item["class"], "name": item.get("name") or item["class"]} if item else None,
+    }
 
 
 def _request_port(rows: list[dict[str, Any]], row: dict[str, Any]) -> str:

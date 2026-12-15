@@ -96,6 +96,15 @@ class PortBlockTests(unittest.TestCase):
         self.assertEqual(rows[0]["owner"], "Syn Pack")
         self.assertEqual(rows[3]["reason"], "The outfit has no bone hand_bone")
 
+    def test_the_rows_an_item_gives_back_are_rows_by_its_key(self) -> None:
+        # WOR-1983: the core's port that the backpack took over comes back when it comes off.
+        back = _port(CORE + ["wep_2"], "Back left", owner="syn_core", owner_name="Syn Core", bone="core_bone_2", types=BACK)
+        result = dict(self.RESULT, ports_given_back=[{"port_path": PACK, "ports": [dict(back, index=2)]}])
+        block = gear.port_block(result)
+        self.assertEqual(block["given_back"],
+                         {"/".join(PACK): [{"index": 2, "row": gear.port_block({"ports": [back]})["ports"][0]}]})
+        self.assertNotIn("given_back", gear.port_block(self.RESULT))  # an older program names none
+
     def test_a_request_the_new_outfit_cannot_keep_is_listed_as_removed(self) -> None:
         previous = [{"port": "a/knife", "current": {"class": "syn_knife", "name": "Kay Knife"}}]
         block = gear.port_block(self.RESULT, previous)

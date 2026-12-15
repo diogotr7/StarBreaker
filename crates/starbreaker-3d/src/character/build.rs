@@ -253,6 +253,9 @@ pub struct BuildOutcome {
     pub slots: Vec<super::wear::WearSlot>,
     /// Each carry port of the dressed character ([`super::carry`]).
     pub ports: Vec<super::carry::CarryPort>,
+    /// The rows each worn rigid item gives back when it comes off
+    /// ([`super::carry::ports_given_back`]).
+    pub ports_given_back: Vec<super::carry::GivenBack>,
     /// The `--attach` items on their ports.
     pub attached: Vec<super::carry_build::Attached>,
     /// The `--attach` requests that are not met, with the cause.
@@ -362,6 +365,7 @@ pub fn build_package(
             not_worn: Vec::new(),
             slots: Vec::new(),
             ports: Vec::new(),
+            ports_given_back: Vec::new(),
             attached: Vec::new(),
             not_attached: Vec::new(),
         };
@@ -443,7 +447,7 @@ pub fn build_package(
     let rest = write_missing(root, &export.files).map_err(io)?;
     files.written.extend(rest.written);
     files.kept.extend(rest.kept);
-    Ok(BuildOutcome { scene: scene.into(), created: true, record: record.clone(), files, outfit: Some(outfit), not_worn: Vec::new(), slots: Vec::new(), ports: Vec::new(), attached: Vec::new(), not_attached: Vec::new() })
+    Ok(BuildOutcome { scene: scene.into(), created: true, record: record.clone(), files, outfit: Some(outfit), not_worn: Vec::new(), slots: Vec::new(), ports: Vec::new(), ports_given_back: Vec::new(), attached: Vec::new(), not_attached: Vec::new() })
 }
 
 /// `export`, refused when it streamed files: those are on disk already,
@@ -613,6 +617,7 @@ pub fn build_character(
         slot.hidden_by = super::hidden::hider_of(&slot.port_path, &hiders).map(str::to_owned);
     }
     outcome.ports = carried.ports;
+    outcome.ports_given_back = carried.given_back;
     outcome.attached = carried.attached;
     outcome.not_attached = carried.not_attached;
     for files in [catalogue_files, item_files] {
