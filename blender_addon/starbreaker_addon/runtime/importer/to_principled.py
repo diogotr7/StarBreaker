@@ -53,11 +53,13 @@ from .graph_layout import arrange
 #: ``Transmittance`` input of each group, which widens the skin and eye subsurface (contract version 6).
 #: Version 5: the ``Coat`` input of each group, the coat of the standard content (contract version 7).
 #: Version 6 (each type): the emission goes through the emission gate (``emission_gate``, WOR-1973).
-TO_PRINCIPLED_VERSION = 6
-TO_PRINCIPLED_UNLIT_VERSION = 6
 #: Glass version 5: the refraction has roughness 0, not ``1 - smoothness`` (WOR-2046).
-TO_PRINCIPLED_GLASS_VERSION = 5
-TO_PRINCIPLED_HAIR_LOBES_VERSION = 2
+#: Version 7 (each type; glass 6, hair lobes 3): the ``Refraction`` input of each group (contract
+#: version 11). The glass group draws ``transmission`` straight through and bends only ``refraction``.
+TO_PRINCIPLED_VERSION = 7
+TO_PRINCIPLED_UNLIT_VERSION = 7
+TO_PRINCIPLED_GLASS_VERSION = 6
+TO_PRINCIPLED_HAIR_LOBES_VERSION = 3
 _VERSIONS = {
     "standard": TO_PRINCIPLED_VERSION,
     "hair": TO_PRINCIPLED_VERSION,
@@ -71,7 +73,7 @@ _VERSIONS = {
 }
 #: Surface output -> input socket of the group, in socket order.
 TO_PRINCIPLED_INPUTS = {name: name.replace("_", " ").title() for name in SURFACE_OUTPUTS}
-_NEUTRAL = {"alpha": 1.0, "discard": 0.0, "cloth": 0.0, "transmittance": 0.0, "coat": 0.0}
+_NEUTRAL = {"alpha": 1.0, "discard": 0.0, "cloth": 0.0, "transmittance": 0.0, "coat": 0.0, "refraction": (0.0, 0.0, 0.0)}
 
 
 def _standard(nodes: Any, links: Any, value: dict[str, Any], math: Callable[..., Any]) -> Any:
@@ -158,13 +160,20 @@ def _sheen(nodes: Any, links: Any, value: dict[str, Any], math: Callable[..., An
 
 def _glass(nodes: Any, links: Any, value: dict[str, Any], math: Callable[..., Any]) -> Any:
     """Glass: the picture of the game's lit forward pass, ``albedo * diffuse light +
-    specular_weight * specular light + emission + transmission * behind``.
+    specular_weight * specular light + emission + transmission * behind + refraction *
+    bent behind``.
 
     The specular light has the Fresnel of the reflectance (Schlick: the game's lighting has
-    it, and the graph leaves out the probe's own Fresnel). ``transmission`` already holds the
-    share that the front reflects away and the opacity, so the refraction has no Fresnel.
+    it, and the graph leaves out the probe's own Fresnel). ``transmission`` is the blend share
+    of the picture behind (``1 - opacity``): the engine's blend passes it straight through, so a
+    Transparent BSDF draws it. ``refraction`` is the light of the shader's reads of the picture
+    behind (the screen-space refraction read of ``GlassPBR``): a Refraction BSDF draws it, with
+    ``TO_PRINCIPLED_GLASS_IOR``. Both already hold the share that the front reflects away and
+    the opacity, so neither has a Fresnel. A graph with no ``refraction`` refracts nothing.
     As in the hand-made glass shader, only a camera ray sees this: another ray (a refracted
-    view, a shadow, a bounce) passes through clear, so stacked panes do not darken the view.
+    view, a shadow, a bounce) passes through clear, so a refracted view is not darkened by the
+    panes behind. A view through the blend share stays a camera ray (Transparent BSDF), so it sees
+    the next pane: blend shares compound, as the engine's blends do.
     Emission is on every ray that the emission gate lets through (``emission_gate``).
     """
     roughness = math("SUBTRACT", 1.0, value["smoothness"], label="Roughness")
@@ -194,12 +203,15 @@ def _glass(nodes: Any, links: Any, value: dict[str, Any], math: Callable[..., An
     links.new(roughness, glossy.inputs["Roughness"])
     links.new(value["normal"], glossy.inputs["Normal"])
 
+    through = nodes.new("ShaderNodeBsdfTransparent")
+    through.label = "Blend Share"
+    links.new(value["transmission"], through.inputs["Color"])
     # The picture behind is a sharp read at a small offset (``TO_PRINCIPLED_GLASS_IOR``), not a lobe of
     # the smoothness: the engine reads the back buffer (GlassPBR blurs it by its scattering, which the
     # graph does not carry), and a blended cap (HairPBR ``%HAIR_CAP``, smoothness 0) has no blur at all.
     # A rough refraction there sends the view out to the sky as flat bright patches (WOR-2046).
     refraction = nodes.new("ShaderNodeBsdfRefraction")
-    links.new(value["transmission"], refraction.inputs["Color"])
+    links.new(value["refraction"], refraction.inputs["Color"])
     refraction.inputs["Roughness"].default_value = 0.0
     refraction.inputs["IOR"].default_value = TO_PRINCIPLED_GLASS_IOR
     links.new(value["normal"], refraction.inputs["Normal"])
@@ -214,7 +226,7 @@ def _glass(nodes: Any, links: Any, value: dict[str, Any], math: Callable[..., An
         links.new(second, node.inputs[1])
         return node.outputs[0]
 
-    seen = add(add(diffuse.outputs[0], glossy.outputs[0]), refraction.outputs[0])
+    seen = add(add(add(diffuse.outputs[0], glossy.outputs[0]), through.outputs[0]), refraction.outputs[0])
     clear = nodes.new("ShaderNodeBsdfTransparent")
     clear.inputs[0].default_value = (1.0, 1.0, 1.0, 1.0)
     clear.label = "Non-Camera Passthrough"

@@ -85,7 +85,8 @@ def main() -> None:
                     bpy.data.images.remove(image)
                     rows.setdefault(lighting_type, {})[f"{mode}_{name}"] = sum(pixels[0::4]) / (len(pixels) // 4)
         # The last pane (hair_lobes) seen in Game match through a clear translated glass pane
-        # (``transmission`` 1): the camera ray refracts, and the glow behind must stay in view.
+        # (``transmission`` 1, the blend share: the camera ray passes as a camera ray), and the
+        # glow behind must stay in view.
         glass = plane("glass", 0.75, math.pi)
         glass.nodes.clear()
         group = glass.nodes.new("ShaderNodeGroup")

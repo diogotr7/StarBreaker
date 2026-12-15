@@ -1,4 +1,5 @@
-"""Translated shaders: the palette part ``glass`` (contract version 5).
+"""Translated shaders: the palette part ``glass`` (contract version 5) and the
+lighting type ``glass`` (its ``refraction`` output: contract version 11).
 
 A ``palette_entry`` input with part ``glass`` is the glass colour of the tint
 palette, one per palette (entry 1). The material links it from the output
@@ -115,6 +116,18 @@ class GlassLightingTypeTests(unittest.TestCase):
                     planning.check_binding(graph, binding, None)
                 self.assertEqual(caught.exception.reason, f"lighting type `glass` needs the output `{missing}`")
 
+    def test_a_glass_graph_can_have_a_refraction_and_needs_none(self) -> None:
+        graph = shader_graph.parse_graph(lit_glass_graph(refraction=[0.25, 0.25, 0.125]))
+        self.assertIn("refraction", graph.outputs)
+        self.assertNotIn("refraction", planning.REQUIRED_OUTPUTS["glass"])
+
+    def test_a_refraction_on_another_lighting_type_is_refused(self) -> None:
+        document = lit_glass_graph(refraction=[0.25, 0.25, 0.125])
+        document["outputs"]["lighting_type"] = "standard"
+        with self.assertRaises(shader_graph.GraphError) as raised:
+            shader_graph.parse_graph(document)
+        self.assertEqual(raised.exception.code, "malformed")
+
 
 class GlassGroupTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -142,6 +155,11 @@ class GlassGroupTests(unittest.TestCase):
         names = [i.name for i in self.tree.interface.items("INPUT")]
         self.assertIn("Specular Weight", names)
         self.assertIn("Transmission", names)
+        self.assertIn("Refraction", names)
+
+    def test_a_graph_with_no_refraction_refracts_nothing(self) -> None:
+        item = next(i for i in self.tree.interface.items("INPUT") if i.name == "Refraction")
+        self.assertEqual(tuple(item.default_value), (0.0, 0.0, 0.0))
 
     def test_only_a_camera_ray_sees_the_glass_and_every_ray_sees_its_emission(self) -> None:
         output = self.one("NodeGroupOutput")
@@ -162,19 +180,25 @@ class GlassGroupTests(unittest.TestCase):
                 todo.extend(l.from_node for l in node.inputs[0].links + node.inputs[1].links)
             else:
                 seen.add(node.bl_idname)
-        self.assertEqual(seen, {"ShaderNodeBsdfDiffuse", "ShaderNodeBsdfAnisotropic", "ShaderNodeBsdfRefraction"})
+        # The blend share goes straight through (Transparent BSDF); the reads of the picture
+        # behind are bent (Refraction BSDF).
+        self.assertEqual(seen, {"ShaderNodeBsdfDiffuse", "ShaderNodeBsdfAnisotropic", "ShaderNodeBsdfTransparent", "ShaderNodeBsdfRefraction"})
         self.assertEqual(self.one("ShaderNodeEmission").inputs["Strength"].default_value, 1.0)
         self.assertNotIn("ShaderNodeBsdfPrincipled", [n.bl_idname for n in self.tree.nodes])
 
     def test_the_closure_colours_of_a_pixel(self) -> None:
         self.set_inputs(
             albedo=(0.1, 0.2, 0.3), smoothness=0.75, reflectance=(0.04, 0.04, 0.04),
-            specular_weight=(1.5, 1.0, 0.5), transmission=(0.2, 0.3, 0.4), emission=(0.0, 0.1, 0.0), normal=(0.0, 0.0, 1.0),
+            specular_weight=(1.5, 1.0, 0.5), transmission=(0.2, 0.3, 0.4), refraction=(0.05, 0.06, 0.07),
+            emission=(0.0, 0.1, 0.0), normal=(0.0, 0.0, 1.0),
         )
         diffuse, glossy = self.one("ShaderNodeBsdfDiffuse"), self.one("ShaderNodeBsdfAnisotropic")
         refraction, emission = self.one("ShaderNodeBsdfRefraction"), self.one("ShaderNodeEmission")
+        through = [n for n in self.tree.nodes if n.bl_idname == "ShaderNodeBsdfTransparent" and n.inputs["Color"].links]
+        self.assertEqual(len(through), 1)
         self.assertEqual(self.value(diffuse.inputs["Color"]), (0.1, 0.2, 0.3))
-        self.assertEqual(self.value(refraction.inputs["Color"]), (0.2, 0.3, 0.4))
+        self.assertEqual(self.value(through[0].inputs["Color"]), (0.2, 0.3, 0.4))
+        self.assertEqual(self.value(refraction.inputs["Color"]), (0.05, 0.06, 0.07))
         self.assertEqual(self.value(emission.inputs["Color"]), (0.0, 0.1, 0.0))
         self.assertAlmostEqual(self.value(glossy.inputs["Roughness"]), 0.25)
         # The picture behind is a sharp read at a small offset, never a lobe of the smoothness:
@@ -200,6 +224,14 @@ class GlassLitMaterialTests(base.TranslatedCase):
         self.assertTrue(built)
         output = next(n for n in material.node_tree.nodes if n.bl_idname == "ShaderNodeOutputMaterial")
         self.assertEqual(output.inputs[0].links[0].from_socket.node.node_tree.name, "SB To Principled Glass")
+
+    def test_the_refraction_output_goes_to_the_refraction_input(self) -> None:
+        material, built = self.build(base.Importer(self.root), self.record(lit_glass_graph("lit-glass-refraction", refraction=[0.25, 0.25, 0.125])))
+        self.assertTrue(built)
+        group = next(n for n in material.node_tree.nodes if getattr(n.node_tree, "name", "") == "SB To Principled Glass")
+        # Constant outputs are the values of the group's inputs.
+        self.assertEqual(tuple(group.inputs["Refraction"].default_value), (0.25, 0.25, 0.125))
+        self.assertEqual(tuple(group.inputs["Transmission"].default_value), (0.2, 0.3, 0.4))
 
     def test_a_decal_on_translated_glass_has_no_host_colour(self) -> None:
         # Parity: the hand port's glass (group SB_GlassPBR_v1) gives a decal no host colour.
@@ -240,9 +272,11 @@ class GlassBlenderTests(unittest.TestCase):
         world = report["world"]
         want = {
             "transmission": [w * t for w, t in zip(world, (0.5, 0.25, 1.0))],
+            "refraction": [w * t for w, t in zip(world, (0.5, 0.25, 1.0))],
             "emission": [0.1, 0.2, 0.3],
             "specular": [0.04 * w for w in world],  # F0 at normal incidence, the world reflected
-            "stacked": [0.5 * w for w in world],  # the pane behind is clear to a refracted view
+            "stacked": [0.25 * w for w in world],  # blend shares compound, as the engine's blends do
+            "stacked_refraction": [0.5 * w for w in world],  # the pane behind is clear to a refracted view
         }
         for name, colour in want.items():
             with self.subTest(case=name):

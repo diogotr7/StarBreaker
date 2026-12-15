@@ -1,9 +1,9 @@
-"""Shader graph contract v3: the add-on's reader and validator (bpy-free).
+"""Shader graph contract v11: the add-on's reader and validator (bpy-free).
 
 A graph file carries one translated shader variant from the exporter to the
 add-on. The format is specified in ``docs/shader-graph-contract.md``; the Rust
 side is ``crates/starbreaker-shadergraph``. Both sides run the fixtures in
-``crates/starbreaker-shadergraph/tests/fixtures/contract_v10`` and must give the
+``crates/starbreaker-shadergraph/tests/fixtures/contract_v11`` and must give the
 same refusal code for the same defect.
 
 ``load_graph`` / ``parse_graph_text`` / ``parse_graph`` return a
@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-CONTRACT_VERSION = 10
+CONTRACT_VERSION = 11
 
 ERROR_CODES = (
     "unknown_version",
@@ -50,7 +50,7 @@ PALETTE_PARTS = {"diffuse": VECTOR, "specular": VECTOR, "gloss": FLOAT, "decal":
 SURFACE_OUTPUTS = {
     "albedo": VECTOR, "normal": VECTOR, "smoothness": FLOAT, "reflectance": VECTOR,
     "emission": VECTOR, "alpha": FLOAT, "discard": FLOAT, "cloth": FLOAT,
-    "specular_weight": VECTOR, "transmission": VECTOR, "transmittance": FLOAT, "coat": FLOAT,
+    "specular_weight": VECTOR, "transmission": VECTOR, "refraction": VECTOR, "transmittance": FLOAT, "coat": FLOAT,
     "hair_tangent": VECTOR, "hair_exponent": FLOAT, "hair_colour": VECTOR,
     "hair_tangent_secondary": VECTOR, "hair_exponent_secondary": FLOAT, "hair_colour_secondary": VECTOR,
 }
@@ -370,6 +370,9 @@ def _validate(graph: ShaderGraph) -> None:
     body.check_ops(graph.ops)
     for name, ref in graph.outputs.items():
         body.expect(SURFACE_OUTPUTS[name], ref, name)
+    # The reads of the picture behind are a part of the lit forward pass only.
+    if "refraction" in graph.outputs and graph.lighting_type != "glass":
+        raise GraphError("malformed", "outputs: `refraction` is for lighting type `glass` only")
 
 
 class _Body:

@@ -10,7 +10,7 @@
 use serde::{Deserialize, Serialize};
 
 /// The contract version that this build reads and writes.
-pub const CONTRACT_VERSION: u32 = 10;
+pub const CONTRACT_VERSION: u32 = 11;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -254,8 +254,14 @@ pub struct SurfaceOutputs {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub specular_weight: Option<Ref>,
     /// The light that passes through the surface, for each colour channel. Since version 5.
+    /// For lighting type `glass` since version 11: the blend share only (straight through).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transmission: Option<Ref>,
+    /// The light of the reads of the picture behind, for each colour channel: the
+    /// light that the surface bends on its way through. Lighting type `glass` only.
+    /// Since version 11.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refraction: Option<Ref>,
     /// The transmittance of lighting type `skin`: the value that the
     /// G-buffer stores for it (0 is none). Since version 6.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -286,7 +292,7 @@ pub struct SurfaceOutputs {
 
 impl SurfaceOutputs {
     /// Each surface value with its name and type, in the document's order.
-    pub fn values(&self) -> [(&'static str, ValueType, Option<&Ref>); 18] {
+    pub fn values(&self) -> [(&'static str, ValueType, Option<&Ref>); 19] {
         use ValueType::{Float, Vector};
         [
             ("albedo", Vector, self.albedo.as_ref()),
@@ -299,6 +305,7 @@ impl SurfaceOutputs {
             ("cloth", Float, self.cloth.as_ref()),
             ("specular_weight", Vector, self.specular_weight.as_ref()),
             ("transmission", Vector, self.transmission.as_ref()),
+            ("refraction", Vector, self.refraction.as_ref()),
             ("transmittance", Float, self.transmittance.as_ref()),
             ("coat", Float, self.coat.as_ref()),
             ("hair_tangent", Vector, self.hair_tangent.as_ref()),

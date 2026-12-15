@@ -49,7 +49,7 @@ pub mod vector;
 /// writes. A change to what [`tidy`] writes for the same variant, or to the
 /// variants that [`check::check`] refuses, gets a new text, so that old graph
 /// files and index entries (refusals too) are not used again.
-pub const TRANSLATOR_VERSION: &str = "tidy-23";
+pub const TRANSLATOR_VERSION: &str = "tidy-24";
 
 /// Which contract input a leaf of the scalar graph is.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -107,7 +107,11 @@ pub struct Surface {
     /// The weight of the specular light, for each colour channel.
     pub specular_weight: Option<[NodeId; 3]>,
     /// The light that passes through the surface, for each colour channel.
+    /// For lighting type `glass`: the blend share only (straight through).
     pub transmission: Option<[NodeId; 3]>,
+    /// The light of the reads of the picture behind, for each colour channel
+    /// (lighting type `glass`, since contract version 11).
+    pub refraction: Option<[NodeId; 3]>,
     /// The transmittance of skin and teeth (lighting model 9 and 10): the
     /// value that the G-buffer stores in `bufferC.z`.
     pub transmittance: Option<NodeId>,
@@ -127,7 +131,7 @@ pub struct Surface {
 
 impl Surface {
     /// Each value with its name, in the order of the contract document.
-    pub fn values(&self) -> [(&'static str, Vec<NodeId>); 18] {
+    pub fn values(&self) -> [(&'static str, Vec<NodeId>); 19] {
         let v = |x: &Option<[NodeId; 3]>| x.map(|a| a.to_vec()).unwrap_or_default();
         let s = |x: &Option<NodeId>| x.iter().copied().collect();
         [
@@ -141,6 +145,7 @@ impl Surface {
             ("cloth", s(&self.cloth)),
             ("specular_weight", v(&self.specular_weight)),
             ("transmission", v(&self.transmission)),
+            ("refraction", v(&self.refraction)),
             ("transmittance", s(&self.transmittance)),
             ("coat", s(&self.coat)),
             ("hair_tangent", v(&self.hair_tangent)),
@@ -181,6 +186,7 @@ impl Surface {
         let cloth = self.cloth.map(|_| take());
         let specular_weight = self.specular_weight.map(|_| [take(), take(), take()]);
         let transmission = self.transmission.map(|_| [take(), take(), take()]);
+        let refraction = self.refraction.map(|_| [take(), take(), take()]);
         let transmittance = self.transmittance.map(|_| take());
         let coat = self.coat.map(|_| take());
         let hair_tangent = self.hair_tangent.map(|_| [take(), take(), take()]);
@@ -190,8 +196,8 @@ impl Surface {
         let hair_exponent_secondary = self.hair_exponent_secondary.map(|_| take());
         let hair_colour_secondary = self.hair_colour_secondary.map(|_| [take(), take(), take()]);
         Ok(Surface {
-            albedo, normal, smoothness, reflectance, emission, alpha, discard, cloth, specular_weight, transmission, transmittance, coat,
-            hair_tangent, hair_exponent, hair_colour, hair_tangent_secondary, hair_exponent_secondary, hair_colour_secondary,
+            albedo, normal, smoothness, reflectance, emission, alpha, discard, cloth, specular_weight, transmission, refraction, transmittance,
+            coat, hair_tangent, hair_exponent, hair_colour, hair_tangent_secondary, hair_exponent_secondary, hair_colour_secondary,
         })
     }
 }

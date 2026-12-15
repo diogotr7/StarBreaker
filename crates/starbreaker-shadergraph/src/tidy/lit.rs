@@ -34,11 +34,13 @@
 //!    [`Roles::behind`] (the refraction read of the picture behind the
 //!    surface) are split out as for the light. Each read must give the same
 //!    colour channel of the picture; the sum of their coefficients is the
-//!    light that passes through (reads at two blur levels with weights `1 - g`
-//!    and `g` pass `1`). With the blend factor of a dual-source blend
-//!    (`colour + (1 - opacity) * behind`), the `transmission` is that
-//!    coefficient plus `1 - opacity`. The rest of the rest is the `emission`.
-//!    [`glass`] puts the other blends in the same form.
+//!    light of the reads, the `refraction` (reads at two blur levels with
+//!    weights `1 - g` and `g` pass `1`). The blend share of the picture
+//!    behind (`colour + (1 - opacity) * behind`) is the `transmission`,
+//!    `1 - opacity`: that light passes straight through and is never bent.
+//!    The two are apart because the add-on draws them apart. The rest of the
+//!    rest is the `emission`. [`glass`] puts the other blends in the same
+//!    form.
 //!
 //! A shader can light a default surface layer whose smoothness and
 //! reflectance are constants (`UIMesh`): they fold into the light code, so
@@ -189,8 +191,12 @@ pub struct LitSurface {
     pub albedo: [NodeId; 3],
     /// The weight of the specular light. 0 if the shader has none.
     pub specular: [NodeId; 3],
-    /// The light that passes through, for each channel.
+    /// The blend share of the picture behind, `1 - opacity`, for each
+    /// channel: the light that passes straight through. 0 with no opacity.
     pub transmission: [NodeId; 3],
+    /// The sum of the coefficients of the reads of the picture behind, for
+    /// each channel: the light that the surface bends on its way through.
+    pub refraction: [NodeId; 3],
     pub emission: [NodeId; 3],
 }
 
@@ -543,6 +549,7 @@ pub fn surface(
     let mask = cut::lit_mask(g, &LightRule { sources: behind.to_vec() });
     let rests = cut::split(g, &mask, &cut.rest);
     let mut transmission = [zero; 3];
+    let mut refraction = [zero; 3];
     let mut emission = [zero; 3];
     for (c, part) in rests.iter().enumerate() {
         // Each read of the picture behind gives this channel of it. Reads
@@ -571,13 +578,10 @@ pub fn surface(
             }
             through = g.op(ScalarOp::Add, &[through, k]);
         }
-        transmission[c] = match opacity {
-            Some(o) => {
-                let blend = g.op(ScalarOp::Sub, &[one, o[c]]);
-                g.op(ScalarOp::Add, &[through, blend])
-            }
-            None => through,
-        };
+        refraction[c] = through;
+        if let Some(o) = opacity {
+            transmission[c] = g.op(ScalarOp::Sub, &[one, o[c]]);
+        }
         emission[c] = part.rest;
     }
     Ok(LitSurface {
@@ -587,6 +591,7 @@ pub fn surface(
         albedo,
         specular,
         transmission,
+        refraction,
         emission,
     })
 }
@@ -603,7 +608,8 @@ pub fn opacity_roots(blend: Blend) -> usize {
 /// `roots` are, after the values of the material, the nodes of
 /// [`LitCut::roots`] of `cut`, then the [`opacity_roots`] of the blend, then
 /// the discard condition. The `alpha` is not given: the light that passes is
-/// in `transmission`.
+/// in `transmission` (the blend share) and `refraction` (the reads of the
+/// picture behind). A refraction that is 0 in each channel is no value.
 ///
 /// Each blend is `k * colour + (1 - o) * behind` ([`Blend`]): an alpha blend
 /// has `k = o = alpha`, including SRC1_ALPHA, so the weights and the emission are multiplied by
@@ -647,6 +653,7 @@ pub fn glass(g: &mut Graph, cut: &LitCut, blend: Blend, roots: &[NodeId], behind
         cloth: None,
         specular_weight: Some(s.specular),
         transmission: Some(s.transmission),
+        refraction: Some(s.refraction).filter(|r| r.iter().any(|&x| g.const_bits(x).map(f32::from_bits) != Some(0.0))),
         transmittance: None,
         coat: None,
         ..Surface::default()
