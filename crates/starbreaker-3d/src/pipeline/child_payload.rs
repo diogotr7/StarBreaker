@@ -1931,4 +1931,37 @@ mod tests {
         assert_eq!(secondary[0].as_deref(), Some("eView_Scanning"));
         assert_eq!(secondary[1].as_deref(), Some("eView_Diagnostics"));
     }
+
+    /// Live data (skips without `Data.p4k`). The game starts every pilot MFD on
+    /// the cast layout of the dashboard's `SMFDModeConfig.defaultConfiguration`:
+    /// the WOR-2019 fleet capture shows Power Management / Scanning /
+    /// Diagnostics / Weapon Config on the Mustang, never Self or Target Status
+    /// (those two are the cast views). The `NoCasts` profile must not win.
+    #[test]
+    fn live_mfd_default_canvases_follow_default_configuration() {
+        let Ok(p4k) = starbreaker_p4k::open_p4k() else { return };
+        let dcb = p4k.read_file(r"Data\Game2.dcb").or_else(|_| p4k.read_file(r"Data\Game.dcb")).unwrap();
+        let db = Database::from_bytes(&dcb).unwrap();
+        let record = db.records_by_type_name("EntityClassDefinition")
+            .find(|r| db.resolve_string2(r.name_offset).rsplit('.').next() == Some("CNOU_Mustang_Dashboard"))
+            .expect("CNOU_Mustang_Dashboard record");
+        let base = "Components[SCItemSeatDashboardParams].MFDParams";
+        let primary = query_string_path(&db, record, &format!("{base}.primaryMFD.geometryName"))
+            .expect("primaryMFD");
+        let default_primary = query_string_path(
+            &db,
+            record,
+            &format!("{base}.modeConfiguration.defaultConfiguration.primaryMFDScreenView"),
+        )
+        .expect("defaultConfiguration.primaryMFDScreenView");
+        let views = build_mfd_view_canvas_map(&db);
+        let canvas_of = |view: &str| views.get(view).map(|c| c.0.clone());
+
+        let got = collect_mfd_default_canvases(&db, record);
+        assert_eq!(got.get(&primary).map(|c| c.0.clone()), canvas_of(&default_primary), "{got:#?}");
+        for cast in ["eView_SelfStatus", "eView_TargetStatus"] {
+            let cast_canvas = canvas_of(cast).expect(cast);
+            assert!(got.values().all(|c| c.0 != cast_canvas), "{cast} on an MFD: {got:#?}");
+        }
+    }
 }
