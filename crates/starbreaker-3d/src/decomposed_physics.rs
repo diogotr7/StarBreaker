@@ -47,7 +47,8 @@ pub(crate) fn attach_physics_from(
     }
 }
 
-/// A CryXmlB character definition (`.cdf`) holds no geometry of its own: its physics is that of the files its
+/// A CryXmlB character definition (`.cdf`) holds no geometry of its own: its physics is that of its `.cga`/`.cgf` model
+/// (when the model is one, not a `.chr`) and of the files its
 /// attachments bind (`CA_BONE` `.cgf` / `.cga` parts carry `StatObjPhysics`). A part file the archive lacks adds
 /// none, as its mesh adds no render geometry (`load_geometry_parts`).
 fn attach_character_physics_from(

@@ -391,3 +391,68 @@ fn a_carried_weapon_keeps_its_magazine_and_sight() {
     }
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// A weapon's own mesh is in the package, on its port, with its magazine on
+/// it (WOR-1914). The LMG and the pistol name a `.cga` model in their `.cdf`
+/// (the model has the mesh; the `.cdf` attachments are only the bullets); the
+/// rifle names a `.chr` skeleton and a `.skin`. Each is on a carry port of the
+/// armour (the LMG on the back, the pistol on the leg holster) and in the
+/// right hand: the object's mesh is the weapon's, its helper is on the port
+/// bone, and its default loadout hangs on it.
+#[test]
+fn a_weapon_on_a_port_has_its_own_mesh_and_its_magazine() {
+    const LMG: &str = "none_lmg_ballistic_01";
+    const PISTOL: &str = "none_pistol_ballistic_01";
+    let Some(p4k) = p4k() else { return };
+    let dcb = db_bytes(&p4k);
+    let db = Database::from_bytes(&dcb).unwrap();
+    let root = std::env::temp_dir().join(format!("sb-character-carry-weapons-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let (file, chf) = default_wearer_chf_file(&p4k, Gender::Male).unwrap();
+    let wear: Vec<String> = [UNDERSUIT, CORE, LEGS].into_iter().map(str::to_owned).collect();
+    for (class, port, model) in [(LMG, "wep_stocked_2", ".cga"), (PISTOL, "wep_sidearm", ".cga"), (RIFLE, "wep_stocked_3", ".skin")] {
+        let ports = [port, "weapon_attach_hand_right"];
+        let attach: Vec<AttachRequest> = ports.iter().map(|p| format!("{p}={class}").parse().unwrap()).collect();
+        let request = CharacterRequest {
+            package: class,
+            source_kind: "default",
+            source_file: &file,
+            chf_bytes: &chf,
+            texture_mip: 4,
+            wear: &wear,
+            outfit: false,
+            attach: &attach,
+            choices: Default::default(),
+        };
+        let outcome = build_character(&p4k, &db, &root, &request).unwrap();
+        assert!(outcome.not_attached.is_empty(), "{class}: {:?}", outcome.not_attached);
+        let rigid = outcome.outfit.as_ref().unwrap()["rigid"].as_array().unwrap().clone();
+        let scene: serde_json::Value = serde_json::from_slice(&std::fs::read(root.join(&outcome.scene)).unwrap()).unwrap();
+        let children = scene["children"].as_array().expect("children");
+        for port in ports {
+            let r = rigid.iter().find(|r| r["port"] == port).unwrap_or_else(|| panic!("{class}: nothing on {port}"));
+            let object = format!("{class}@{port}");
+            let child = children.iter().find(|c| c["entity_name"] == object.as_str()).unwrap_or_else(|| panic!("{object}: not in scene.json"));
+            assert_eq!(child["parent_node_name"], r["bone"], "{object}");
+            // The weapon's own model (in its `.cdf`'s folder), not a bullet
+            // the `.cdf` attaches (in the ammo folder).
+            let geometry = child["geometry_path"].as_str().unwrap().to_ascii_lowercase();
+            let source = r["source_geometry"].as_str().unwrap().to_ascii_lowercase();
+            let folder = source.rsplit_once('/').unwrap().0;
+            assert!(geometry.contains(folder) && geometry.ends_with(model), "{object}: geometry {geometry}, item {source}");
+            // Its helper lands on the port bone (the port offsets are zero here).
+            let m = glam::Mat4::from_cols_slice(&r["bone_to_item"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap() as f32).collect::<Vec<_>>());
+            let helper = starbreaker_3d::character::rigid::helper_transform(&p4k, r["source_geometry"].as_str().unwrap(), r["item_helper"].as_str().unwrap()).unwrap();
+            let at = (m * helper).transform_point3(glam::Vec3::ZERO);
+            assert!(at.length() < 0.001, "{object}: helper at {at} from the bone");
+            // The default loadout (the magazine) hangs on the weapon.
+            let loadout = r["loadout"].as_array().unwrap();
+            assert!(loadout.iter().any(|p| p["port"].as_str().is_some_and(|p| p.contains("magazine"))), "{object}: {loadout:?}");
+            for part in loadout {
+                let c = children.iter().find(|c| c["entity_name"] == part["object"]).unwrap_or_else(|| panic!("{}: not in scene.json", part["object"]));
+                assert_eq!(c["parent_entity_name"], object.as_str());
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
