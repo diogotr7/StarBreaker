@@ -32,7 +32,7 @@ def main(directory, scenario):
     scene.cycles.device = "CPU"
     scene.cycles.samples = 16
     scene.cycles.use_adaptive_sampling = False
-    scene.cycles.use_denoising = False
+    scene.cycles.use_denoising = False  # measured pixel values, not a picture: the render rule's data exception
     scene.cycles.max_bounces = 0
     scene.render.resolution_x = scene.render.resolution_y = 16
     scene.render.resolution_percentage = 100

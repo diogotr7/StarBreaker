@@ -6,7 +6,7 @@ Two modes, each in its own Blender session:
         prepare <scene.json> <base.blend>
     blender -b --factory-startup --python blender_addon/tests/shader_graph_bench.py -- \
         bench <base.blend> <result.json> [--parallax on|off] \
-        [--family <shader family>] [--save <out.blend>] [--samples 32,288] [--no-render] [--device gpu|cpu]
+        [--family <shader family>] [--save <out.blend>] [--samples 32,256] [--no-render] [--device gpu|cpu]
 
 ``prepare`` imports the package one time and saves it with no materials and no node
 groups: the meshes, the lights and the objects only. Its result (``<base>.json``) has the
@@ -49,7 +49,7 @@ def parse_args() -> dict:
     if len(argv) < 3 or argv[0] not in ("prepare", "bench"):
         raise SystemExit(__doc__)
     opts = {"mode": argv[0], "input": argv[1], "output": argv[2], "parallax": "on",
-            "family": None, "save": None, "samples": "32,288", "render": True, "device": "gpu"}
+            "family": None, "save": None, "samples": "32,256", "render": True, "device": "gpu"}
     rest = iter(argv[3:])
     for flag in rest:
         if flag == "--no-render":
@@ -146,14 +146,16 @@ def measure_render(scene: bpy.types.Scene, samples: str, pictures: Path, device:
     scene.render.resolution_x, scene.render.resolution_y, scene.render.resolution_percentage = 1280, 720, 100
     scene.render.use_persistent_data = True
     scene.cycles.use_adaptive_sampling = False
-    scene.cycles.use_denoising = False
+    scene.cycles.use_denoising = False  # a time per sample (the render rule's cap holds: 256 at most)
     for obj in scene.objects:
         if obj.type == "LIGHT":
             obj.hide_render = True
     frame_camera(scene)
     scene.cycles.samples = 1
     render_once(scene, pictures / "bench_warm_up.png")  # kernels, BVH, images
-    low, high = (int(s) for s in samples.split(","))
+    from starbreaker_addon.runtime.render_rule import check_samples
+
+    low, high = (check_samples(s) for s in samples.split(","))
     t_low, t_high = render_seconds(scene, low, pictures), render_seconds(scene, high, pictures)
     out["render_s"] = {str(low): t_low, str(high): t_high}
     out["ms_per_sample"] = (t_high - t_low) / (high - low) * 1000

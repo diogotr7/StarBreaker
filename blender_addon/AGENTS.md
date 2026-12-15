@@ -66,6 +66,12 @@ prefer a one-liner or a compact code block over prose.
   lower `ulimit -n` in the probe shell (WOR-683); check image-load errors before trusting a render.
 - Hair and skin packed-alpha images need a separate datablock from shared decal images;
   request `alpha_mode="CHANNEL_PACKED"` from `_image_node`, never mutate a shared image's alpha mode.
+- Render rule (the owner, WOR-1317/WOR-1986): every Cycles render has denoise on with a GPU denoiser,
+  64 samples by default, 256 at most: `runtime/render_rule.apply_render_rule(scene.cycles, n, prefs)`
+  (`prefs` = `bpy.context.preferences.addons["cycles"].preferences`: with no GPU device on there,
+  `denoising_use_gpu` denoises on the CPU without a message; a CPU render can denoise on the GPU).
+  Noise left at 256 with denoise is a scene or light-sampling fault: do not raise samples. The only
+  exception is a data render (1-sample position/normal/ID passes, a probe that reads pixel values; see below).
 - A test that reads a node value from a tiny Cycles render must set `scene.cycles.use_denoising = False`
   and fill the view with the plane: the denoiser changes the values of a flat 4x4 image.
 - `tests/test_translated_export.py` does the check of `test_translated_blender.py` with the graphs of a
@@ -256,6 +262,7 @@ blender_addon/
 │       ├── record_utils.py
 │       ├── validators.py
 │       ├── image_encoding.py   # bpy-free: the colour encoding mark of an exported PNG
+│       ├── render_rule.py      # bpy-free: the render rule (GPU denoise, 64 / 256 samples)
 │       ├── shader_graph.py     # bpy-free reader/validator of docs/shader-graph-contract.md
 │       └── importer/           # package import pipeline (mixins)
 ├── tests/                      # unittest suite (stubs bpy)

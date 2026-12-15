@@ -35,6 +35,7 @@ from starbreaker_addon.runtime.constants import (  # noqa: E402
 )
 from starbreaker_addon.runtime.importer import PackageImporter  # noqa: E402
 from starbreaker_addon.runtime.importer.to_principled import TO_PRINCIPLED_INPUTS, to_principled_name  # noqa: E402
+from starbreaker_addon.runtime.render_rule import DEFAULT_SAMPLES, apply_render_rule, check_samples  # noqa: E402
 
 MATERIAL_FILE = "Data/Objects/Characters/Human/heads/shared/hair/mtl_var/f_undercut_hair_01/f_undercut_hair_27.mtl"
 SIDECAR = MATERIAL_FILE.removesuffix(".mtl") + ".materials.json"
@@ -49,7 +50,8 @@ EXTRA_OUTPUTS = ("albedo", "transmission", "discard")
 
 # Lab conditions (stated, not tuned to any look).
 RESOLUTION = int(os.environ.get("LAB_RESOLUTION", 1024))
-SAMPLES = int(os.environ.get("LAB_SAMPLES", 128))
+SAMPLES = check_samples(os.environ.get("LAB_SAMPLES", DEFAULT_SAMPLES))  # the render rule (WOR-1986)
+RENDER_RULE: dict = {}  # what apply_render_rule set, for lab.json
 CAMERA = {"azimuth_deg": 45.0, "elevation_deg": 30.0, "focal_mm": 50.0, "sensor_mm": 36.0, "fit_margin": 1.15}
 SUN = {"strength_w_m2": 3.0, "angle_deg": 0.526, "azimuth_offset_from_camera_deg": -30.0, "elevation_deg": 45.0,
        "colour": [1.0, 1.0, 1.0]}
@@ -173,9 +175,8 @@ def setup_lab(meshes) -> dict:
 
     scene.render.engine = "CYCLES"
     scene.cycles.device = "CPU"
-    scene.cycles.samples = SAMPLES
+    RENDER_RULE.update(apply_render_rule(scene.cycles, SAMPLES, bpy.context.preferences.addons["cycles"].preferences))
     scene.cycles.use_adaptive_sampling = False
-    scene.cycles.use_denoising = False
     scene.cycles.seed = 0
     scene.cycles.transparent_max_bounces = 64
     scene.render.resolution_x = scene.render.resolution_y = RESOLUTION
@@ -295,13 +296,14 @@ def evaluate_outputs(original, meshes, lab) -> dict:
             socket.default_value = value if not hasattr(value, "__len__") or len(value) == 4 else (*value, 1.0)
     assign(meshes, original, copy)
     lab["backdrop"].hide_render = True
+    # A 1-sample data pass: the render rule's exception, denoise would change the values.
     saved = (scene.cycles.samples, scene.cycles.filter_width, scene.render.image_settings.file_format)
-    scene.cycles.samples, scene.cycles.filter_width = 1, 0.01
+    scene.cycles.samples, scene.cycles.filter_width, scene.cycles.use_denoising = 1, 0.01, False
     scene.render.image_settings.media_type = "MULTI_LAYER_IMAGE"
     scene.render.image_settings.color_depth = "32"
     exr = OUT / "scratch_outputs.exr"
     render(exr)
-    scene.cycles.samples, scene.cycles.filter_width = saved[:2]
+    scene.cycles.samples, scene.cycles.filter_width, scene.cycles.use_denoising = *saved[:2], True
     scene.render.image_settings.media_type = "IMAGE"
     scene.render.image_settings.file_format = saved[2]
     scene.render.image_settings.color_depth = "8"
@@ -411,7 +413,7 @@ def main() -> None:
                          "hidden_in": ["opacity.png", "hair_tangent*.png"]},
             "cap_bounds_world_m": {"min": list(lo), "max": list(hi)},
         },
-        "render": {"engine": "CYCLES", "device": "CPU", "samples": SAMPLES, "adaptive_sampling": False, "denoising": False,
+        "render": {"engine": "CYCLES", "device": "CPU", **RENDER_RULE, "adaptive_sampling": False,
                    "seed": 0, "resolution": [RESOLUTION, RESOLUTION], "pixel_filter": "Blackman-Harris 1.5 px",
                    "max_bounces": scene.cycles.max_bounces, "transparent_max_bounces": scene.cycles.transparent_max_bounces,
                    "view_transform": "Standard", "look": "None", "exposure": 0.0, "gamma": 1.0, "file": "PNG RGBA 8 bit"},

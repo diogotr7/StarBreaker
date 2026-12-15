@@ -34,7 +34,8 @@ server, export pipeline). Blender-addon-specific guidance lives in
 - `cli/` — package name is `starbreaker` (binary `starbreaker`), NOT
   `starbreaker-cli`.
 - `mcp/` — MCP server (see §MCP).
-- `blender_addon/` — Python addon + tests. See its own AGENTS.md.
+- `blender_addon/` — Python addon + tests. See its own AGENTS.md. Every Blender render
+  follows its render rule: GPU denoise on, 64 samples default, 256 max.
 - `app/` — Tauri + React app (scripts in `app/package.json`).
 - `docs/` — in-repo reference: export contract, material authoring,
   research notes, ledgers.
