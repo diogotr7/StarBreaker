@@ -80,3 +80,10 @@ The `character/` package: builds, outfits, face and body controls. Moved from `b
   `state.export_root`). A folder that is gone reads as none. A probe or `*_screens.py` script that sets the
   folder calls `tests/blender_user_config.require_own()` and stops with no `BLENDER_USER_CONFIG`; its runner
   passes `blender_user_config.env(<scratch folder>)` (WOR-2049). By hand: `BLENDER_USER_CONFIG=<scratch> blender ...`.
+- Poses and animations (WOR-2076, section 6; `character/clips.py` bpy-free, `clips_scene.py`, `clips_ops.py`): the
+  catalogue `character_clips_<gender>.json` and clip assets `Data/<id>.clip.json` come from `starbreaker character clips`;
+  the gender is the build record's `gender`. Values are bone-local: the add-on converts them with the armature's own rest
+  (`clips.rest_local`). Blender 5.x has no `Action.fcurves`: `action.fcurve_ensure_for_datablock(obj, path, index=,
+  group_name=)` after the action is assigned, keys by `keyframe_points.add` + `foreach_set("co")`; reuse an action by
+  clearing `layer.strips[].channelbags[].fcurves`. A clip never keys pose SCALE (the body sliders own it).
+  Probe: `tests/character_clips_probe.py` (env vars in its doc).

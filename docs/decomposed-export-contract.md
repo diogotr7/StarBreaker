@@ -2632,6 +2632,103 @@ preference of the same name when that preference is empty and the path
 names a file (`character/app_link.py`). A path the user set is never
 replaced. A missing or unreadable file is ignored.
 
+## Character clips
+
+`starbreaker character clips --root <export root> --gender male|female [--clip <id>...] [--p4k <path>] [--json]`
+(WOR-2076) writes the list of the player skeleton's body clips (poses and
+animations) of a sex into an export root, and the clip asset of each `--clip`
+(`character/clip_catalogue.rs`, `character/clip_asset.rs`,
+`cli/src/character_clips.rs`). It exports no package: the add-on plays an asset on
+the armature of a character package.
+
+**Files.** Under the export root lock of `character build`, with the same
+rules: a missing file is written to a temporary name and renamed.
+- `character_clips_<gender>.json`, the catalogue (below): kept when it has the
+  game build and version of the call, else made again from the game data (it
+  is an index of the game data, as the armour catalogue).
+- `Data/<id without extension>.clip.json` for each `--clip` (the `id` of a
+  catalogue clip, any case; the path has the catalogue's lower-case id): a
+  shared asset, written when missing and never again. An id the catalogue
+  lacks is the error `invalid_input` naming it, and no asset is written.
+  The asset does not record the game build: after a game patch an asset
+  already on disk is used as it is, like the rest of `Data/`. Delete it (or
+  use a new export root) to take the patched clip.
+
+**Catalogue.** The list is the engine's own: the skeleton is the one the
+player actor (`Player`) spawns on for the sex (its geometry's gender node,
+`bhm_skeleton_v7.chr` / `bhf_skeleton_v2.chr`), and its `.chrparams` is the
+file beside it with the same stem (an error when missing). Its
+`<AnimationList>` names the clips:
+- each `$TracksDatabase` path, wildcards expanded over the archive, is a
+  `.dba` whose metadata lists clips (read without decoding a keyframe);
+- each wildcard entry (`<Animation name="*" path="*/*.caf"/>`, under the
+  `#filepath` in effect) whose expansion names `.caf` files gives those
+  loose clips (their `IvoAnimInfo` header is read). Rules for other kinds
+  (`.aim`, `.bspace`, `.comb`) give nothing.
+- Wildcards as the engine reads them: a path component that is `*` matches
+  any number of folders, none included (`dir/*/*.dba` is each `.dba` under
+  `dir` at any depth); elsewhere `*` is any run of characters and `?` one,
+  within a component. Any case.
+
+| Field | Meaning |
+|---|---|
+| `version` | Catalogue form version (1) |
+| `gender` | `male` or `female` |
+| `archive_build_id` | The game build (as in the build record); with `version`, what makes the file current |
+| `skeleton`, `chrparams` | Engine paths of the skeleton `.chr` and its `.chrparams` |
+| `clips[]` | `{id, name, group, source, fps, frames, additive}`, sorted by `group`, then `name` |
+
+- `id`: the clip path as the `.dba` metadata names it, in lower case
+  (`animations/characters/human/male_v7/emotes/emote_wave_x.caf`); for a loose
+  `.caf`, its archive path in lower case, without `Data/`. Unique: a clip in two
+  `.dba` files is the first (in path order), and a loose `.caf` whose id is a
+  `.dba` clip is that clip.
+- `name`: the file stem of `id`. `group`: the stem of the source `.dba`, or the
+  folder of a loose `.caf`. `source`: the engine path of the `.dba` or `.caf`.
+- `fps`, `frames`: from the clip header (`frames` = its end frame + 1).
+- `additive`: bit 0 of the clip header's flags: the clip is a difference to
+  layer on a pose, not a pose. Read from the data, never from the name (the
+  animators' `_add` suffix mostly agrees; the evidence is in
+  `animation/anim_info.rs`).
+
+LIVE 4.x: 38 558 clips for male (106 `.dba` files, 33 221 loose `.caf`),
+20 943 for female; about 10-15 s per catalogue with the dev-profile CLI
+(the loose `.caf` headers are most of it); a call that keeps it and writes a
+pose and an emote asset takes about 2.5 s.
+
+**Clip asset** (`Data/<id without extension>.clip.json`):
+```json
+{"version": 1, "id": "...", "name": "...", "fps": 30, "frames": 61, "duration": 2.0,
+ "additive": false,
+ "bones": [{"bone": "Hips",
+            "rotation": {"times": [0.0, 0.033], "values": [[1.0, 0.0, 0.0, 0.0], [1.0, 0.0, 0.0, 0.0]]},
+            "translation": {"times": [0.0], "values": [[0.0, 0.0, 1.0]]}}]}
+```
+- `duration`: (`frames` - 1) / `fps`, seconds; `times` are seconds too.
+- `bones[]`: one track per bone of the player skeleton that the clip
+  animates, by the skeleton's bone name (`animation::shared_clip`). Values are
+  bone-local (parent-relative) in the skeleton's frame, as the shared clip
+  model holds them: `rotation` quaternions `[w, x, y, z]`, `translation`
+  `[x, y, z]` metres. `rotation` or `translation` may be absent.
+- The add-on converts a track to pose space with the armature's own rest:
+  for a bone with rest local `R = parent.matrix_local^-1 @ bone.matrix_local`
+  (identity parent for a root), `pose_rot = R_rot^-1 * L_rot`,
+  `pose_loc = R_rot^-1 * (L_t - R_t)` (the math of
+  `pipeline/blend_assembly/rig.rs::bone_curves`). The Blender frame of time
+  `t` is `scene.frame_start + t * scene_fps`.
+
+**Result (`--json`).** One object on stdout, also for an error (exit 1),
+in the envelope of the other `character` commands:
+
+| Field | Meaning |
+|---|---|
+| `schema`, `version` | `starbreaker.character_clips`, 1 |
+| `ok` | No error |
+| `catalogue` | Export-root-relative path of the catalogue (`null` on error) |
+| `clips` | Catalogue `id` to the export-root-relative path of its asset (forward slashes), for each `--clip` |
+| `files.written`, `files.kept` | Export-root-relative paths written by this call, and those that existed (the catalogue included) |
+| `errors[]` | `{code, message}`. Codes: `invalid_input`, `game_data`, `export_failed`, `io` |
+
 ## Character pieces
 
 A character package (`character/package.rs`; `armour export --kind package`,

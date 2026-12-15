@@ -25,6 +25,12 @@
 //!   logic) to a `.caf` path, which names one clip of the tracks database.
 //! - Directive names compare case-insensitively (`#filePath`, `#Filepath`
 //!   occur in shipped files).
+//! - Wildcard entries (`<Animation name="*" path="*/*.caf"/>`) are search
+//!   rules, not events: [`ChrParams::wildcard_rules`] keeps their paths under
+//!   the `#filepath` in effect, and [`ChrParams::tracks_databases`] every
+//!   `$TracksDatabase` (a character's list has several, most with
+//!   wildcards). [`wildcard_match`] tests an archive path against one, with
+//!   the engine's rule: a `*` directory matches any depth, none included.
 //!
 //! The rules were checked against every `.chrparams` / `.dba` pair of a
 //! shipped archive: the path built this way names a clip of the declared
@@ -44,6 +50,13 @@ pub struct ChrParams {
     pub tracks_database: Option<String>,
     /// `$AnimEventDatabase` path (`.animevents`) when present.
     pub anim_event_database: Option<String>,
+    /// Every `$TracksDatabase` path in declaration order (may hold
+    /// wildcards, see [`wildcard_match`]).
+    pub tracks_databases: Vec<String>,
+    /// The paths of the wildcard entries (name with `*` or `?`), under the
+    /// `#filepath` in effect, in declaration order
+    /// (`Animations/Characters/Human/male_v7/*/*.caf`).
+    pub wildcard_rules: Vec<String>,
     /// Animation event name → full engine `.caf` path (the declared `path`
     /// under the `#filepath` in effect at its declaration).
     pub animations: BTreeMap<String, String>,
@@ -78,8 +91,12 @@ impl ChrParams {
                 filepath = Some(path);
             } else if name.eq_ignore_ascii_case("$TracksDatabase") {
                 out.tracks_database = Some(path.to_string());
+                out.tracks_databases.push(path.to_string());
             } else if name.eq_ignore_ascii_case("$AnimEventDatabase") {
                 out.anim_event_database = Some(path.to_string());
+            } else if name.contains(['*', '?']) {
+                // Wildcard names declare search rules, not playable events.
+                out.wildcard_rules.push(resolve_under(filepath, path));
             } else {
                 out.record_animation_path(name, &resolve_under(filepath, path));
             }
@@ -112,11 +129,6 @@ impl ChrParams {
     }
 
     fn record_animation_path(&mut self, name: &str, path: &str) {
-        // Wildcard names declare mapping rules, not playable event identifiers.
-        // DBA-only clips remain discoverable through the metadata catalogue.
-        if name.contains(['*', '?']) {
-            return;
-        }
         let key = name.to_string();
         let value = path.to_string();
         self.animation_paths
@@ -137,6 +149,40 @@ fn resolve_under(filepath: Option<&str>, path: &str) -> String {
             dir => format!("{dir}/{}", path.trim_start_matches(['/', '\\'])),
         },
         None => path.to_string(),
+    }
+}
+
+/// Whether the archive path `path` matches the chrparams search pattern
+/// `pattern` (both engine paths; `/` or `\\`, any case, no `Data/` prefix).
+/// A directory component that is exactly `*` matches any number of
+/// directories, none included (`dir/*/*.dba` is every `.dba` under `dir`, at
+/// any depth); elsewhere `*` matches any run of characters and `?` one,
+/// within one path component.
+pub fn wildcard_match(pattern: &str, path: &str) -> bool {
+    let lower = |s: &str| s.replace('\\', "/").to_ascii_lowercase();
+    let (pattern, path) = (lower(pattern), lower(path));
+    let p: Vec<&str> = pattern.split('/').filter(|s| !s.is_empty()).collect();
+    let s: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+    match_components(&p, &s)
+}
+
+fn match_components(pattern: &[&str], path: &[&str]) -> bool {
+    match pattern.split_first() {
+        None => path.is_empty(),
+        Some((&"*", rest)) if !rest.is_empty() => (0..=path.len()).any(|skip| match_components(rest, &path[skip..])),
+        Some((first, rest)) => path
+            .split_first()
+            .is_some_and(|(name, tail)| match_name(first.as_bytes(), name.as_bytes()) && match_components(rest, tail)),
+    }
+}
+
+/// `*` / `?` glob of one path component.
+fn match_name(pattern: &[u8], name: &[u8]) -> bool {
+    match pattern.split_first() {
+        None => name.is_empty(),
+        Some((b'*', rest)) => (0..=name.len()).any(|skip| match_name(rest, &name[skip..])),
+        Some((b'?', rest)) => !name.is_empty() && match_name(rest, &name[1..]),
+        Some((c, rest)) => name.first() == Some(c) && match_name(rest, &name[1..]),
     }
 }
 
@@ -311,6 +357,52 @@ mod tests {
             parsed.animations.get("gear_extend").map(String::as_str),
             Some("Animations/Synthetic/ShipB/exterior/gear_extend.caf")
         );
+    }
+
+    /// A character's list: several `$TracksDatabase` patterns, and wildcard
+    /// rules kept under their `#filepath` (not as events).
+    #[test]
+    fn wildcard_entries_are_rules_under_their_filepath() {
+        let parsed = ChrParams::from_entries([
+            ("$TracksDatabase", "Animations/Synthetic/Rig/*/*.dba"),
+            ("$TracksDatabase", "Animations/Synthetic/Rig/persistent.dba"),
+            ("#filepath", "Animations/Synthetic/Rig"),
+            ("*", "*/*.caf"),
+            ("*", "*/*.bspace"),
+            ("#filepath", "Animations/Synthetic/Extra/"),
+            ("*", "*/*.caf"),
+        ]);
+        assert_eq!(parsed.tracks_databases, ["Animations/Synthetic/Rig/*/*.dba", "Animations/Synthetic/Rig/persistent.dba"]);
+        assert_eq!(
+            parsed.wildcard_rules,
+            ["Animations/Synthetic/Rig/*/*.caf", "Animations/Synthetic/Rig/*/*.bspace", "Animations/Synthetic/Extra/*/*.caf"]
+        );
+        assert!(parsed.animations.is_empty(), "wildcards are not events");
+    }
+
+    /// CryEngine: a `*` directory is any depth, the directory itself included.
+    #[test]
+    fn a_star_directory_matches_any_depth() {
+        let rule = "Animations/Synthetic/Rig/*/*.dba";
+        for path in [
+            "Animations/Synthetic/Rig/top.dba",
+            "animations/synthetic/rig/a/one.dba",
+            "Animations\\Synthetic\\Rig\\a\\b\\c\\deep.DBA",
+        ] {
+            assert!(wildcard_match(rule, path), "{path}");
+        }
+        for path in [
+            "Animations/Synthetic/Rig.dba",
+            "Animations/Synthetic/Other/a/one.dba",
+            "Animations/Synthetic/Rig/a/one.caf",
+            "Animations/Synthetic/Rigs/one.dba",
+        ] {
+            assert!(!wildcard_match(rule, path), "{path}");
+        }
+        assert!(wildcard_match("a/b/x?_*.caf", "A/B/x1_walk.caf"));
+        assert!(!wildcard_match("a/b/x?_*.caf", "a/b/x12_walk.caf"));
+        assert!(!wildcard_match("a/*.caf", "a/b/walk.caf"), "a `*` in a name stays in its component");
+        assert!(wildcard_match("a/one.caf", "A/ONE.caf"), "no wildcard: the path itself, any case");
     }
 
     #[test]

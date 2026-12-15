@@ -9,6 +9,8 @@
 //! same rig as a decomposed `.blend` package; [`build`] makes it once in a
 //! shared export root (lock, missing-only atomic writes, recorded options).
 //! [`face_shape`] writes the data of the add-on's live face sliders. See `docs/riglogic/PIPELINE.md`.
+//! [`clip_catalogue`] lists the player skeleton's body clips and
+//! [`clip_asset`] writes one as a shared clip file (`character clips`).
 //! [`preview_look`] is the app preview's textured look of a file (its colours
 //! baked by [`preview_tint`] the way the engine shaders apply them).
 
@@ -65,6 +67,8 @@ pub mod package;
 pub mod build;
 pub mod catalogue;
 pub mod item_catalogue;
+pub mod clip_catalogue;
+pub mod clip_asset;
 pub mod carry_build;
 pub mod player;
 pub(crate) mod shared;

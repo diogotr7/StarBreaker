@@ -25,7 +25,8 @@ header = b'#ivo' + pack('<III', 0x900, 2, 16)
 table = pack('<IIQIIQ', 0x194FBC50, 0x900, 48, 0xF7351608, 0x902, 48 + len(blocks))
 (p/'synthetic.dba').write_bytes(header + table + blocks + meta)
 # Single CAF uses the same two-block payload for exercising both endpoint summaries.
-info = pack('<IHH', 0, 24, 0)
+# A whole 48-byte IvoAnimInfo record (flags, fps, controllers, 2 words, end frame, rotation, position).
+info = pack('<IHHIII4f3f', 0, 24, 1, 0x90000, 0, 2, 0, 0, 0, 1, 0, 0, 0)
 table = pack('<IIQIIQ', 0xA9496CB5, 0x900, 48, 0x4733C6ED, 0x900, 48 + len(blocks))
 (p/'synthetic.caf').write_bytes(header + table + blocks + info)
 def chrparams(rows):

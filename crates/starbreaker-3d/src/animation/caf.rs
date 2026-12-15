@@ -6,6 +6,7 @@
 //! as `None`, so a block's index is always its position in the file: DBA
 //! metadata entry `i` names block `i`.
 
+use super::anim_info::AnimInfo;
 use super::chunk_types;
 use super::codec;
 use super::{AnimationClip, AnimationDatabase, BoneChannel, Keyframe};
@@ -25,21 +26,6 @@ struct ControllerEntry {
     pos_data_offset: u32,
 }
 
-/// Minimal info from the IvoAnimInfo chunk.
-pub(super) struct AnimInfo {
-    pub fps: u16,
-}
-
-pub(super) fn parse_anim_info(data: &[u8]) -> AnimInfo {
-    AnimInfo {
-        fps: if data.len() >= 6 {
-            u16::from_le_bytes([data[4], data[5]])
-        } else {
-            30
-        },
-    }
-}
-
 /// Parse a `.caf` file from raw bytes.
 pub fn parse_caf(data: &[u8]) -> Result<AnimationDatabase, Error> {
     parse_caf_mode(data, false)
@@ -56,7 +42,7 @@ pub(super) fn parse_caf_mode(data: &[u8], endpoints: bool) -> Result<AnimationDa
         .chunks()
         .iter()
         .find(|c| c.chunk_type == chunk_types::ANIM_INFO)
-        .map(|c| parse_anim_info(ivo.chunk_data(c)));
+        .and_then(|c| AnimInfo::parse(ivo.chunk_data(c)));
     let fps = anim_info.filter(|i| i.fps != 0).map(|i| i.fps as f32).unwrap_or(30.0);
 
     let caf_chunk = ivo

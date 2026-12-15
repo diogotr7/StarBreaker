@@ -93,7 +93,7 @@ blender_addon/
 │   ├── character/              # character builder: link to `starbreaker character build`
 │   │                           #   (cli_command / cli_job / cli_result / source / app_link bpy-free;
 │   │                           #   operators, state, scene_import, panel; armour*, gear*,
-│   │                           #   face_*, choices*, face_shape*, body_shape*: sections 2 to 5)
+│   │                           #   face_*, choices*, face_shape*, body_shape*, clips*: sections 2 to 6)
 │   └── runtime/
 │       ├── constants.py        # tuning knobs (light gain, cd→W, …)
 │       ├── package_ops.py      # apply_paint / apply_palette / apply_light_state
