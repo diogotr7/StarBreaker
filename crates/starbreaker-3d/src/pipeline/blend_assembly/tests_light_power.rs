@@ -19,7 +19,7 @@ fn light(extra: serde_json::Value) -> crate::types::LightInfo {
         "bulb_radius_m": 0.2, "attenuation_tweak": 1.0, "active_state": "", "states": {},
         "light_style": 0, "affect_gi_mode": null, "plane_width_m": null, "plane_height_m": null,
         "max_shadow_cast_distance_m": null, "plane_softness": null, "fade_min_distance_m": null,
-        "fade_max_distance_m": null, "importance": null, "importance_name": null,
+        "fade_max_distance_m": null, "fade_min_fade_m": null, "fade_max_fade_m": null, "importance": null, "importance_name": null,
         "inner_angle": null, "outer_angle": null, "projector_texture": null
     });
     for (key, field) in extra.as_object().unwrap() {

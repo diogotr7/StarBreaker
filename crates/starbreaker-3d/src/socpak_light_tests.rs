@@ -46,6 +46,9 @@ fn cockpit_projector_deltas_inherit_entity_class_fields() {
             light["fade_min_distance_m"],
             base["fadeParams"]["minDistance"]
         );
+        // minFade comes from the class component; maxFade is the soc override.
+        assert_eq!(light["fade_min_fade_m"], base["fadeParams"]["minFade"]);
+        assert_eq!(light["fade_max_fade_m"], 50.0);
     }
 }
 
@@ -151,7 +154,7 @@ fn authored_fields_and_zero_default_survive() {
         affectsThisAreaOnly="1" affectGI="true" useTemperature="false">
         <sizeParams lightRadius="19" bulbRadius="0" planeWidth="2.25" planeHeight="3.75"/>
         <shadowParams shadowCasting="1" maxShadowCastDist="37"/>
-        <fadeParams minDistance="0" maxDistance="83"/>
+        <fadeParams minDistance="0" minFade="6" maxDistance="83" maxFade="27"/>
         <miscParams glowMultiplier="2.5" attenuationTweak="0.125" planeSoftness="0.375" linkIgnoresColor="1" specularMultiplier="0.0625"/>
         <offState intensity="0"/>
         <defaultState intensity="0" temperature="4567" lightStyle="9"><color r="0.25" g="0.5" b="0.75"/></defaultState>
@@ -165,6 +168,7 @@ fn authored_fields_and_zero_default_survive() {
         "shadow_casting":true, "max_shadow_cast_distance_m":37.0,
         "affects_this_area_only":true, "affect_gi":true, "attenuation_tweak":0.125,
         "plane_softness":0.375, "fade_min_distance_m":0.0, "fade_max_distance_m":83.0,
+        "fade_min_fade_m":6.0, "fade_max_fade_m":27.0,
         "importance":-7, "glow_multiplier":2.5, "link_ignores_color":true, "radius_m":19.0,
         "specular_multiplier":0.0625,
         "active_state":"defaultState", "intensity_raw":0.0, "intensity_candela_proxy":0.0,
@@ -300,6 +304,8 @@ fn sparse_component_keeps_optional_fields_unknown() {
         "plane_softness",
         "fade_min_distance_m",
         "fade_max_distance_m",
+        "fade_min_fade_m",
+        "fade_max_fade_m",
         "importance",
     ] {
         assert!(light.as_object().unwrap().contains_key(field), "{field}");
