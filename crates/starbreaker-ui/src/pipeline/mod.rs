@@ -802,13 +802,22 @@ pub fn render_for_binding_ir_with(
     // the MFD frame body genuinely composite over it (the brand colour stays a
     // palette entry for those). Scoped by the cockpit-HUD canvas class
     // (`is_cockpit_hud_canvas`, the compass-arc classifier), not a name.
-    if ir
-        .canvas_name
-        .as_deref()
-        // canvas_name is `BuildingBlocks_Canvas.<RecordName>`; the classifier
-        // expects the bare record name.
-        .map(|name| name.rsplit('.').next().unwrap_or(name))
-        .is_some_and(crate::bb_brand_style::is_cockpit_hud_canvas)
+    //
+    // A RADAR binding (an entity with `UIMapEntityComponentParams`) clears black
+    // too: the WOR-2020 fleet capture's radar targets are exactly 0 wherever no
+    // element is drawn (CNOU Mustang, KRIG P72, GRIN MTC), and a brand that
+    // authors a radar backplate (DRAK `image_Background`) draws it as an element
+    // over that black. The brand "Background" clear read as a filled panel
+    // (WOR-2028).
+    let is_radar_binding = inputs.binding.binding_kind == Some("radar");
+    if is_radar_binding
+        || ir
+            .canvas_name
+            .as_deref()
+            // canvas_name is `BuildingBlocks_Canvas.<RecordName>`; the classifier
+            // expects the bare record name.
+            .map(|name| name.rsplit('.').next().unwrap_or(name))
+            .is_some_and(crate::bb_brand_style::is_cockpit_hud_canvas)
     {
         style.background = crate::canvas::RgbaColor {
             r: 0,
