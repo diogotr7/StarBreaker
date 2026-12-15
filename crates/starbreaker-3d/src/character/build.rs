@@ -514,6 +514,11 @@ pub struct CharacterRequest<'a> {
     pub attach: &'a [super::carry_build::AttachRequest],
     /// The face choices the package holds ([`super::choices_package`]).
     pub choices: super::choices::ChoiceSet,
+    /// Answer only from the game data loaded and the files on disk: when the
+    /// request needs an export (a new package, or an outfit change whose
+    /// assets are not all on disk), fail with `needs_export` and write no
+    /// package file. `character serve` sets it (WOR-2002).
+    pub fast_only: bool,
 }
 
 /// The export options of every `character build`: a Blender package at
@@ -603,6 +608,9 @@ pub fn build_character(
             if let Some(export) = fast {
                 return Ok(export);
             }
+        }
+        if request.fast_only {
+            return Err(BuildError::new("needs_export", "the request needs an export (`character build`)"));
         }
         super::package::export_character_package_with(
             p4k,

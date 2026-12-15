@@ -134,6 +134,7 @@ fn a_rifle_on_each_back_port_lands_on_the_port_bone() {
             outfit: false,
             attach: &attach,
             choices: Default::default(),
+            fast_only: false,
         };
         let outcome = build_character(&p4k, &db, &root, &request).unwrap();
         assert!(outcome.not_attached.is_empty(), "{package}: {:?}", outcome.not_attached);
@@ -201,6 +202,7 @@ fn the_item_tags_choose_the_helper() {
         outfit: false,
         attach: &attach,
         choices: Default::default(),
+        fast_only: false,
     };
     let outcome = build_character(&p4k, &db, &root, &request).unwrap();
     assert!(outcome.not_attached.is_empty(), "{:?}", outcome.not_attached);
@@ -274,6 +276,7 @@ fn an_item_in_a_hand_takes_its_grip() {
             outfit: false,
             attach: &attach,
             choices: Default::default(),
+            fast_only: false,
         };
         build_character(&p4k, &db, &root, &request).unwrap()
     };
@@ -336,6 +339,7 @@ fn a_carried_weapon_keeps_its_magazine_and_sight() {
         outfit: false,
         attach: &attach,
         choices: Default::default(),
+        fast_only: false,
     };
     let outcome = build_character(&p4k, &db, &root, &request).unwrap();
     assert!(outcome.not_attached.is_empty(), "{:?}", outcome.not_attached);
@@ -436,6 +440,7 @@ fn a_weapon_on_a_port_has_its_own_mesh_and_its_magazine() {
             outfit: false,
             attach: &attach,
             choices: Default::default(),
+            fast_only: false,
         };
         let outcome = build_character(&p4k, &db, &root, &request).unwrap();
         assert!(outcome.not_attached.is_empty(), "{class}: {:?}", outcome.not_attached);

@@ -145,6 +145,7 @@ fn build_with(
         outfit: !request.wear.is_empty(),
         attach: &[],
         choices: choice_set(request.choices, &request.styles),
+        fast_only: false,
     };
     build::build_character(p4k, db, &PathBuf::from(&request.output_dir), &character)
 }
@@ -502,6 +503,7 @@ mod compare_with_cli {
             outfit: true,
             attach: &[],
             choices: choice_set(ChoiceSetKind::File, &[]),
+            fast_only: false,
         };
         let swapped = build::build_character(&p4k, &db, &root, &swap).expect("the swap builds the same package");
         assert!(!swapped.created && swapped.outfit.is_some());
