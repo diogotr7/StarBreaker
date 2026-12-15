@@ -663,6 +663,17 @@ Control bounds are the union of the individual link output ranges: the lowest
 minimum and highest maximum, or null when any contributing bound is unknown.
 The manual control's initial `default_strength` is the derived lower bound (also
 null if unknown), not a prediction of the active game tag or idle thrust.
+
+`default_state` (WOR-1958) is the engine state of the exported ship: always
+`"idle"`. Every link is a `tagEffects` / `triggerEffects` entry
+(`EntityEffectSystem_MaterialTagEffect`), which the engine applies only while
+its tag (e.g. `Thrust`, `AfterBurn`) is set on the entity. An idle ship has no
+tag set, so no link writes Glow and each target renders its `static_glow`
+(the material's own Glow, usually 0: a dark nozzle). Importers must start in
+that state and must not write `default_strength` into the targets until the
+user turns the control on; `default_strength` is then the slider's first
+value. Packages without `default_state` predate this field and have the same
+meaning.
 Every target has at least one authored property link; `static_glow` only records
 the material's original value and does not supply control bounds.
 There is no invented input-parameter domain or display cap; very
