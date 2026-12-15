@@ -1712,6 +1712,7 @@ pub async fn export_socpaks(
             include_physics: false,
             stream_output_root: None,
             shader_graphs: false,
+            reuse_existing_sidecars: false,
         };
         let output_root = PathBuf::from(&request.output_dir);
         let mut file_count = 0usize;
@@ -2000,6 +2001,7 @@ pub async fn start_export(
         include_physics: false,
         stream_output_root: None,
         shader_graphs: false,
+        reuse_existing_sidecars: false,
     };
 
     log::info!(

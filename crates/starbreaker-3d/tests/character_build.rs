@@ -223,3 +223,81 @@ fn a_swap_to_a_new_piece_adds_files_only() {
     assert!(bare_outfit["pieces"].as_array().is_none_or(|p| p.is_empty()), "{bare_outfit}");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// An outfit change whose assets all exist (WOR-1984): taking the core off
+/// the undersuit brings the undersuit's covered zones and its ports back,
+/// and the fast outfit export gives the same outfit block as the full
+/// export, with no new file.
+#[test]
+fn a_take_off_from_existing_assets_matches_the_full_export() {
+    use starbreaker_3d::character::build::build_options;
+    use starbreaker_3d::character::outfit_change::fast_export;
+    use starbreaker_3d::character::package::{export_character_outfit, export_character_package_with};
+    let Some(p4k) = p4k() else { return };
+    let dcb = db_bytes(&p4k);
+    let db = Database::from_bytes(&dcb).unwrap();
+    let root = std::env::temp_dir().join(format!("sb-character-fast-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let (file, chf) = default_wearer_chf_file(&p4k, Gender::Male).unwrap();
+    let request = |wear: &'static [String]| CharacterRequest {
+        package: "Fast",
+        source_kind: "default",
+        source_file: &file,
+        chf_bytes: &chf,
+        texture_mip: 4,
+        wear,
+        outfit: true,
+        attach: &[],
+        choices: Default::default(),
+    };
+    static WITH_CORE: std::sync::LazyLock<Vec<String>> = std::sync::LazyLock::new(|| vec![UNDERSUIT.into(), CORE.into()]);
+    static TAKE_OFF: std::sync::LazyLock<Vec<String>> = std::sync::LazyLock::new(|| vec![UNDERSUIT.into()]);
+    build_character(&p4k, &db, &root, &request(&[])).unwrap();
+    let with_core = build_character(&p4k, &db, &root, &request(&WITH_CORE)).unwrap();
+
+    // The take-off's outfit, from the full export and from the fast one.
+    let parsed = starbreaker_chf::ChfFile::from_chf(&chf).unwrap().parse().unwrap();
+    let loadout = starbreaker_3d::character::wear::dress_entries(&db, &parsed, &[], &TAKE_OFF).unwrap().entries;
+    let opts = build_options(4);
+    let scene = with_core.scene.clone();
+    let outfit_of = |export: &starbreaker_3d::DecomposedExport| -> serde_json::Value {
+        let file = export.files.iter().find(|f| f.relative_path == scene).expect("scene.json");
+        serde_json::from_slice::<serde_json::Value>(&file.bytes).unwrap()["root_entity"]["character"]["outfit"].clone()
+    };
+    let full = export_character_package_with(
+        &p4k, &db, &chf, "Fast", &opts, &Default::default(), &loadout, &Default::default(),
+    )
+    .unwrap();
+    let fast = fast_export(&root, &scene, &[], |existing| {
+        export_character_outfit(&p4k, &db, &chf, "Fast", &opts, &loadout, &Default::default(), existing)
+            .map_err(|e| starbreaker_3d::character::build::BuildError::new("export_failed", e.to_string()))
+    })
+    .unwrap()
+    .expect("every asset of the take-off exists: the fast export");
+    let (full, fast) = (outfit_of(&full), outfit_of(&fast));
+    assert!(full.is_object());
+    for key in full.as_object().unwrap().keys() {
+        assert_eq!(fast[key], full[key], "outfit.{key}");
+    }
+    assert_eq!(fast, full);
+
+    // `character build` takes the fast path: the same outfit, no file written.
+    let take_off = build_character(&p4k, &db, &root, &request(&TAKE_OFF)).unwrap();
+    assert_eq!(take_off.outfit.as_ref(), Some(&full));
+    assert!(take_off.files.written.is_empty(), "{:?}", take_off.files.written);
+    // The core covered undersuit zones and held the undersuit's ports.
+    let zones = |outfit: &serde_json::Value| {
+        outfit["pieces"].as_array().unwrap().iter().find(|p| p["class"] == UNDERSUIT).unwrap()["covered_zones"]
+            .as_array()
+            .unwrap()
+            .len()
+    };
+    let core_outfit = with_core.outfit.as_ref().unwrap();
+    assert!(zones(core_outfit) > zones(&full), "the take-off shows undersuit zones again");
+    let undersuit_ports = |ports: &[starbreaker_3d::character::carry::CarryPort]| {
+        ports.iter().filter(|p| p.owner == UNDERSUIT).map(|p| p.port.clone()).collect::<std::collections::BTreeSet<_>>()
+    };
+    let (back, under_core) = (undersuit_ports(&take_off.ports), undersuit_ports(&with_core.ports));
+    assert!(back.len() > under_core.len(), "the take-off brings undersuit ports back: {back:?} / {under_core:?}");
+    let _ = std::fs::remove_dir_all(&root);
+}

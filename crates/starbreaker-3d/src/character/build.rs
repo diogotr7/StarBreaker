@@ -28,7 +28,9 @@
 //!   ports of the dressed character (`BuildOutcome::slots`). It also makes
 //!   sure of the item catalogue ([`super::item_catalogue`]), puts the
 //!   `--attach` items on their carry ports ([`super::carry_build`]) and
-//!   returns the carry ports (`BuildOutcome::ports`).
+//!   returns the carry ports (`BuildOutcome::ports`). An outfit change
+//!   whose assets all exist skips the export pass
+//!   ([`super::outfit_change`]: the outfit block only).
 
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
@@ -338,12 +340,14 @@ fn conflict(what: &str, diff: &[&str]) -> BuildError {
 /// made or that has no record. Else `export` runs, `record` is stored in its
 /// `scene.json` and in the character folder, and the files that are missing
 /// are written: the character folder's record first, `scene.json` last.
+/// `export` is told whether it is the export of an outfit change (`true`:
+/// only the outfit block and the reusable assets of its result are used).
 pub fn build_package(
     root: &Path,
     paths: &PackagePaths,
     record: &BuildRecord,
     swap: bool,
-    export: impl FnOnce() -> Result<DecomposedExport, BuildError>,
+    export: impl FnOnce(bool) -> Result<DecomposedExport, BuildError>,
 ) -> Result<BuildOutcome, BuildError> {
     let io = |e: std::io::Error| BuildError::new("io", format!("{}: {e}", root.display()));
     let scene = paths.scene.as_str();
@@ -370,7 +374,7 @@ pub fn build_package(
             // export at the same time (WOR-1918). The lock is taken again to
             // check the record and write the missing assets.
             drop(lock);
-            let export = checked_export(export()?)?;
+            let export = checked_export(export(true)?)?;
             outcome.outfit = Some(scene_outfit(&export, scene)?);
             let palettes = add_new_palettes(root, scene, &export.files)?;
             let assets: Vec<ExportedFile> = export.files.into_iter().filter(|f| f.kind.is_reusable_asset()).collect();
@@ -416,7 +420,7 @@ pub fn build_package(
             }
         }
     }
-    let mut export = checked_export(export()?)?;
+    let mut export = checked_export(export(false)?)?;
     let outfit = scene_outfit(&export, scene)?;
     let manifest = export
         .files
@@ -573,7 +577,29 @@ pub fn build_character(
     // Nothing worn or carried: the character's own items (an empty loadout), as before.
     let loadout = if wear.is_empty() && carried.attached.is_empty() { Vec::new() } else { entries };
     let swap = request.outfit || !request.wear.is_empty() || !request.attach.is_empty();
-    let mut outcome = build_package(root, &PackagePaths::of(request.package, &opts), &record, swap, || {
+    let paths = PackagePaths::of(request.package, &opts);
+    // The meshes of the placed pieces, as the catalogue names them.
+    let needed: Vec<String> = wear
+        .iter()
+        .filter(|class| !not_worn.iter().any(|n| n.class.eq_ignore_ascii_case(class)))
+        .filter_map(|class| catalogue.pieces.iter().find(|p| p.class.eq_ignore_ascii_case(class)))
+        .filter_map(|piece| piece.mesh_assets.get(&record.gender).cloned())
+        .collect();
+    let failed = |e: super::CharacterError| BuildError::new("export_failed", e.to_string());
+    let mut outcome = build_package(root, &paths, &record, swap, |outfit_change| {
+        // An outfit change whose assets all exist needs the outfit block
+        // only (WOR-1984).
+        if outfit_change {
+            let fast = super::outfit_change::fast_export(root, &paths.scene, &needed, |existing| {
+                super::package::export_character_outfit(
+                    p4k, db, request.chf_bytes, request.package, &opts, &loadout, &request.choices, existing,
+                )
+                .map_err(failed)
+            })?;
+            if let Some(export) = fast {
+                return Ok(export);
+            }
+        }
         super::package::export_character_package_with(
             p4k,
             db,
@@ -584,7 +610,7 @@ pub fn build_character(
             &loadout,
             &request.choices,
         )
-        .map_err(|e| BuildError::new("export_failed", e.to_string()))
+        .map_err(failed)
     })?;
     // A placed piece that the outfit does not hold failed to load (the log
     // has the cause).

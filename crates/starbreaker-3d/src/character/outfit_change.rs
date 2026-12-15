@@ -1,0 +1,220 @@
+//! The fast form of an outfit change (WOR-1984): when every asset of the new
+//! outfit is in the export root already, `character build` takes the outfit
+//! block from the outfit export ([`super::package::export_character_outfit`]:
+//! no shape work, no new file) instead of the full export.
+//!
+//! - [`existing_assets`]: the files under the export root's `Data/`, by
+//!   their lower-case path (the writer's existing asset paths), each with its
+//!   path on disk.
+//! - [`name_on_disk`]: the outfit export names each existing file by its
+//!   path on disk. The full export folds the case of a folder to the first
+//!   file it stores there (`decomposed::OutputFiles`); the outfit export
+//!   stores none of the existing files, so its case can differ
+//!   (`Data/Objects/...` for `Data/objects/...`).
+//! - [`fast_export`]: the outfit export, kept only when it needs no new file:
+//!   each reusable asset it holds is on disk, and each mesh, sidecar and
+//!   sidecar shader graph its outfit block names is on disk at that path.
+//!   `None`: the caller runs the full export.
+
+use std::collections::HashMap;
+use std::path::Path;
+
+use crate::pipeline::DecomposedExport;
+
+use super::build::BuildError;
+
+/// The files under `root/Data`: export-root-relative path (`/`) in lower
+/// case → the path on disk.
+pub fn existing_assets(root: &Path) -> std::io::Result<HashMap<String, String>> {
+    let mut out = HashMap::new();
+    let mut stack = vec![root.join("Data")];
+    while let Some(dir) = stack.pop() {
+        let entries = match std::fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e),
+        };
+        for entry in entries {
+            let entry = entry?;
+            let kind = entry.file_type()?;
+            if kind.is_dir() {
+                stack.push(entry.path());
+            } else if kind.is_file() {
+                let path = entry.path();
+                let relative = path.strip_prefix(root).expect("under the root").to_string_lossy().replace('\\', "/");
+                out.insert(relative.to_ascii_lowercase(), relative);
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// The outfit export `outfit` makes from the existing assets of `root`, if
+/// it needs no new file (see the module docs). `scene` is the package's
+/// `scene.json` (export-root-relative); `needed` are files the outfit needs
+/// for certain (the worn pieces' meshes, in any case): when one is missing
+/// the outfit export does not run.
+pub fn fast_export(
+    root: &Path,
+    scene: &str,
+    needed: &[String],
+    outfit: impl FnOnce(&HashMap<String, String>) -> Result<DecomposedExport, BuildError>,
+) -> Result<Option<DecomposedExport>, BuildError> {
+    let io = |e: std::io::Error| BuildError::new("io", format!("{}: {e}", root.display()));
+    let existing = existing_assets(root).map_err(io)?;
+    if let Some(path) = needed.iter().find(|p| !existing.contains_key(&p.to_ascii_lowercase())) {
+        log::info!("outfit change: {path} is not in the export root: full export");
+        return Ok(None);
+    }
+    let export = outfit(&existing)?;
+    if let Some(new) = export
+        .files
+        .iter()
+        .find(|f| f.kind.is_reusable_asset() && !existing.contains_key(&f.relative_path.to_ascii_lowercase()))
+    {
+        log::info!("outfit change: {} is new: full export", new.relative_path);
+        return Ok(None);
+    }
+    let manifest = export
+        .files
+        .iter()
+        .find(|f| f.relative_path == scene)
+        .ok_or_else(|| BuildError::new("export_failed", format!("the outfit export has no {scene}")))?;
+    let value: serde_json::Value =
+        serde_json::from_slice(&manifest.bytes).map_err(|e| BuildError::new("export_failed", format!("{scene}: {e}")))?;
+    if let Some(missing) = missing_asset(root, &value["root_entity"]["character"]["outfit"]) {
+        log::info!("outfit change: {missing} is not in the export root: full export");
+        return Ok(None);
+    }
+    Ok(Some(export))
+}
+
+fn list(v: Option<&mut serde_json::Value>) -> impl Iterator<Item = &mut serde_json::Value> {
+    v.and_then(|v| v.as_array_mut()).into_iter().flatten()
+}
+
+/// Call `f` on each object of an `outfit` block that names package files:
+/// the body, each piece, each rigid item and each part of its loadout.
+fn for_each_object(outfit: &mut serde_json::Value, f: &mut dyn FnMut(&mut serde_json::Value)) {
+    if let Some(body) = outfit.get_mut("body").filter(|b| b.is_object()) {
+        f(body);
+    }
+    for piece in list(outfit.get_mut("pieces")) {
+        f(piece);
+    }
+    for item in list(outfit.get_mut("rigid")) {
+        f(item);
+        for part in list(item.get_mut("loadout")) {
+            f(part);
+        }
+    }
+}
+
+/// Name each mesh and material sidecar of an `outfit` block that is in
+/// `existing` (lower-case path → path on disk) by its path on disk; the
+/// others stay as named.
+pub(crate) fn name_on_disk(existing: &HashMap<String, String>, outfit: &mut serde_json::Value) {
+    for_each_object(outfit, &mut |object| {
+        for key in ["mesh_asset", "material_sidecar"] {
+            if let Some(found) = object.get(key).and_then(|p| p.as_str()).and_then(|p| existing.get(&p.to_ascii_lowercase())) {
+                object[key] = serde_json::Value::String(found.clone());
+            }
+        }
+    });
+}
+
+/// The first file an `outfit` block names that is not under `root`: a
+/// mesh, a material sidecar, or a shader graph a sidecar names (a sidecar
+/// written before its graphs, WOR-1915).
+fn missing_asset(root: &Path, outfit: &serde_json::Value) -> Option<String> {
+    let mut all = Vec::new();
+    for_each_object(&mut outfit.clone(), &mut |object| all.push(object.clone()));
+    for object in &all {
+        for key in ["mesh_asset", "material_sidecar"] {
+            if let Some(path) = object[key].as_str()
+                && !root.join(path).is_file()
+            {
+                return Some(path.to_owned());
+            }
+        }
+        let Some(sidecar) = object["material_sidecar"].as_str() else { continue };
+        let Some(value) = std::fs::read(root.join(sidecar)).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+        else {
+            return Some(sidecar.to_owned());
+        };
+        for sub in value["submaterials"].as_array().into_iter().flatten() {
+            if let Some(key) = sub["shader_graph"]["variant_key"].as_str() {
+                let graph = format!("{}/{key}.json", crate::shader_graph::GRAPH_DIR);
+                if !root.join(&graph).is_file() {
+                    return Some(graph);
+                }
+            }
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn root(name: &str) -> std::path::PathBuf {
+        let root = std::env::temp_dir().join(format!("sb-outfit-change-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        root
+    }
+
+    fn put(root: &Path, path: &str, bytes: &[u8]) {
+        let path = root.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes).unwrap();
+    }
+
+    #[test]
+    fn existing_assets_are_the_data_files_by_lower_case_path() {
+        let root = root("existing");
+        put(&root, "Data/Objects/A.blend", b"");
+        put(&root, "Packages/P/scene.json", b"{}");
+        let existing = existing_assets(&root).unwrap();
+        assert_eq!(existing, HashMap::from([("data/objects/a.blend".to_owned(), "Data/Objects/A.blend".to_owned())]));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn an_outfit_needs_its_meshes_sidecars_and_their_graphs() {
+        let root = root("missing");
+        let sidecar = json!({"submaterials": [{"shader_graph": {"variant_key": "k1"}}, {}]});
+        put(&root, "Data/objects/a.blend", b"");
+        put(&root, "Data/objects/a.materials.json", sidecar.to_string().as_bytes());
+        let outfit = json!({
+            "body": null,
+            "pieces": [{"mesh_asset": "Data/objects/a.blend", "material_sidecar": "Data/objects/a.materials.json"}],
+            "rigid": [{"mesh_asset": "Data/objects/a.blend", "loadout": [{"mesh_asset": "Data/sight.blend"}]}],
+        });
+        let graph = format!("{}/k1.json", crate::shader_graph::GRAPH_DIR);
+        assert_eq!(missing_asset(&root, &outfit), Some(graph.clone()), "a sidecar's graph");
+        put(&root, &graph, b"{}");
+        assert_eq!(missing_asset(&root, &outfit), Some("Data/sight.blend".into()), "a rigid item's loadout part");
+        put(&root, "Data/sight.blend", b"");
+        assert_eq!(missing_asset(&root, &outfit), None);
+        // The path as named: another case is another file.
+        let upper = json!({"pieces": [{"mesh_asset": "Data/Objects/a.blend"}]});
+        assert_eq!(missing_asset(&root, &upper), Some("Data/Objects/a.blend".into()));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn existing_files_are_named_by_their_path_on_disk() {
+        let existing = HashMap::from([("data/objects/a.blend".to_owned(), "Data/objects/a.blend".to_owned())]);
+        let mut outfit = json!({
+            "pieces": [{"mesh_asset": "Data/Objects/A.blend", "material_sidecar": "Data/new.materials.json"}],
+            "rigid": [{"loadout": [{"mesh_asset": "Data/OBJECTS/a.blend"}]}],
+        });
+        name_on_disk(&existing, &mut outfit);
+        assert_eq!(outfit["pieces"][0]["mesh_asset"], "Data/objects/a.blend");
+        assert_eq!(outfit["pieces"][0]["material_sidecar"], "Data/new.materials.json", "not on disk: as named");
+        assert_eq!(outfit["rigid"][0]["loadout"][0]["mesh_asset"], "Data/objects/a.blend");
+        assert!(outfit.get("body").is_none(), "no field added");
+    }
+}
