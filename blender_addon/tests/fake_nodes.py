@@ -62,7 +62,7 @@ _SPECS: dict[str, tuple[list[tuple[str, str]], list[tuple[str, str]]]] = {
     ),
     "ShaderNodeBsdfRefraction": ([("Color", C), ("Roughness", F), ("IOR", F), ("Normal", V)], [("BSDF", S)]),
     "ShaderNodeBsdfHair": ([("Color", C), ("Offset", F), ("RoughnessU", F), ("RoughnessV", F), ("Tangent", V)], [("BSDF", S)]),
-    "ShaderNodeLightPath": ([], [("Is Camera Ray", F), ("Is Shadow Ray", F), ("Is Transmission Ray", F), ("Ray Length", F),
+    "ShaderNodeLightPath": ([], [("Is Camera Ray", F), ("Is Shadow Ray", F), ("Is Transmission Ray", F), ("Is Glossy Ray", F), ("Ray Length", F),
                                  ("Diffuse Depth", F), ("Glossy Depth", F)]),
     "ShaderNodeMixShader": ([("Fac", F), ("Shader", S), ("Shader", S)], [("Shader", S)]),
     "ShaderNodeBsdfTransparent": ([("Color", C)], [("BSDF", S)]),
@@ -570,7 +570,8 @@ def evaluate(socket: Socket, context: FakeContext, frame: Any = None) -> Any:
             return context.ray_length
         if socket.name in ("Diffuse Depth", "Glossy Depth"):
             return 0.0  # a camera ray, or a view through glass
-        kinds = {"Is Camera Ray": "camera", "Is Shadow Ray": "shadow", "Is Transmission Ray": "transmission"}
+        kinds = {"Is Camera Ray": "camera", "Is Shadow Ray": "shadow", "Is Transmission Ray": "transmission",
+                 "Is Glossy Ray": "glossy"}
         return float(kinds[socket.name] == context.ray)
     if kind == "ShaderNodeCameraData":
         return {"View Distance": context.view_distance, "View Z Depth": context.view_z_depth}[socket.name]

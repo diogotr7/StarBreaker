@@ -8,7 +8,8 @@ switch in either direction restores the state of the other mode. No material is 
 
 ``sync_game_match_flag`` writes the scene flag ``SCENE_GAME_MATCH_FLAG_PROP`` (1.0 in Game match)
 that the emission gate of each material reads at render time (``importer/emission_gate.py``,
-WOR-1973): a mode change, an import and a material refresh call it.
+WOR-1973): a mode change, an import and a material refresh call it. It also sets the emission
+sampling of the gated materials (``emission_gate.sync_emission_sampling``, WOR-2041).
 """
 
 from __future__ import annotations
@@ -33,10 +34,17 @@ def is_game_match(context: Any) -> bool:
 
 
 def sync_game_match_flag(context: Any) -> None:
-    """Set the scene flag of the emission gate from the lighting mode (no scene: nothing renders)."""
+    """Set the scene flag of the emission gate from the lighting mode (no scene: nothing renders),
+    and the emission sampling of the gated materials to match."""
     scene = getattr(context, "scene", None)
     if scene is not None:
-        scene[SCENE_GAME_MATCH_FLAG_PROP] = 1.0 if is_game_match(context) else 0.0
+        game_match = is_game_match(context)
+        scene[SCENE_GAME_MATCH_FLAG_PROP] = 1.0 if game_match else 0.0
+        import bpy
+
+        from .importer.emission_gate import sync_emission_sampling
+
+        sync_emission_sampling(bpy.data.materials, game_match)
 
 
 def apply_lighting_mode(context: Any) -> int:

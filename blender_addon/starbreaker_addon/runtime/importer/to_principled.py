@@ -16,8 +16,9 @@ Each type has its builder in ``_BUILDERS``.
 
 Inputs: the surface values, by name (``TO_PRINCIPLED_INPUTS``). A value that a
 graph does not give keeps its neutral default: no emission, opaque, drawn, no cloth, no coat.
-Each type's emission goes through ``emission_gate`` first: in Game match only camera rays (and a
-view through glass) see it, as the engine's glow casts no light (WOR-1973).
+Each type's emission goes through ``emission_gate`` first: in Game match only camera rays, a
+view through glass and the camera's first reflection see it, as the engine's glow casts no light
+(WOR-1973) but shows in screen-space reflections (WOR-2041).
 The standard content has the coat: its weight is the graph's ``coat`` (0 if none), so
 ``cloth`` and ``clear_coat`` take a graph whose shader selects cloth or clear coat for each
 pixel (contract, "Lighting type").
@@ -56,10 +57,12 @@ from .graph_layout import arrange
 #: Glass version 5: the refraction has roughness 0, not ``1 - smoothness`` (WOR-2046).
 #: Version 7 (each type; glass 6, hair lobes 3): the ``Refraction`` input of each group (contract
 #: version 11). The glass group draws ``transmission`` straight through and bends only ``refraction``.
-TO_PRINCIPLED_VERSION = 7
-TO_PRINCIPLED_UNLIT_VERSION = 7
-TO_PRINCIPLED_GLASS_VERSION = 6
-TO_PRINCIPLED_HAIR_LOBES_VERSION = 3
+#: Version 8 (each type; glass 7, hair lobes 4): the gate also lets the camera's first reflection
+#: through (WOR-2041).
+TO_PRINCIPLED_VERSION = 8
+TO_PRINCIPLED_UNLIT_VERSION = 8
+TO_PRINCIPLED_GLASS_VERSION = 7
+TO_PRINCIPLED_HAIR_LOBES_VERSION = 4
 _VERSIONS = {
     "standard": TO_PRINCIPLED_VERSION,
     "hair": TO_PRINCIPLED_VERSION,
@@ -322,7 +325,7 @@ def ensure_to_principled_group(lighting_type: str) -> Any:
     nodes, links = tree.nodes, tree.links
     group_input, group_output = nodes.new("NodeGroupInput"), nodes.new("NodeGroupOutput")
     value = {output: group_input.outputs[index] for index, output in enumerate(TO_PRINCIPLED_INPUTS)}
-    # In Game match the glow is seen by camera rays only: it casts no light (WOR-1973).
+    # In Game match the glow is seen by camera rays and their first reflection only: it casts no light (WOR-1973, WOR-2041).
     gated = nodes.new("ShaderNodeVectorMath")
     gated.operation, gated.label = "SCALE", "Emission Gated"
     links.new(value["emission"], gated.inputs[0])

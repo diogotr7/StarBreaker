@@ -1,4 +1,4 @@
-"""The emission gate of a material: in Game match a glow is seen by camera rays only (WOR-1973).
+"""The emission gate of a material: in Game match a glow is seen by camera rays and their first reflection (WOR-1973, WOR-2041).
 
 The engine's emissive surface casts no light: its glow reaches other surfaces only as baked into
 an environment probe. Cycles uses every emissive mesh as a mesh light, so an exterior hull under
@@ -6,11 +6,25 @@ glow panels was 2.24x the game in its dark band (Clipper, WOR-1956); with the gl
 0.96x. Hiding the mesh from diffuse rays is the wrong tool: the mesh must still occlude and
 shade with its BSDF.
 
-``emission_gate`` returns a factor ``max(Is Camera Ray, 1 - game_match)``. The scene flag
-``SCENE_GAME_MATCH_FLAG_PROP`` is read at render time (a View Layer Attribute node), so the
-Realistic mode keeps the glow on every ray (Cycles' own glow light) and a mode switch rebuilds no
-material. Glossy rays lose the glow in Game match too: the engine shows reflections of a glow only
-through probes and screen-space reflections, which the add-on does not model.
+``emission_gate`` returns a factor ``max(Is Camera Ray, view through glass, first reflection,
+1 - game_match)``. The scene flag ``SCENE_GAME_MATCH_FLAG_PROP`` is read at render time (a View
+Layer Attribute node), so the Realistic mode keeps the glow on every ray (Cycles' own glow light)
+and a mode switch rebuilds no material.
+
+First reflection (WOR-2041): the engine's screen-space reflections (``SSRRaytracePS`` and
+``SSRCompositionPS`` run before the tiled shading in the Hyun deep-space cockpit capture) show a
+glow on screen in the glossy surfaces around it. A glossy ray straight from the camera's first hit
+(one glossy bounce, no diffuse bounce) is that reflection, so it keeps the glow. Without it the
+Hyun cockpit, whose surfaces are mostly metal, was 0.72 of the game; with it 0.83. Deeper glossy
+rays and every diffuse ray still lose the glow. Known overshoot of this SSR stand-in: Cycles traces
+the whole scene, so the reflection also shows glows that SSR cannot see (off screen, behind the
+camera).
+
+Light sampling: Cycles evaluates a mesh light's shader for a light sample with no camera or glossy
+flag, so the gate is 0 there, and the glossy hit that the gate lets through kept only its multiple
+importance weight (a rough metal reflected 0.83 of the glow). ``sync_emission_sampling`` turns
+emission sampling off on each gated material in Game match, where the glow lights nothing, so a
+reflection takes the whole glow; Realistic gets Cycles' ``AUTO`` back.
 """
 
 from __future__ import annotations
@@ -18,6 +32,34 @@ from __future__ import annotations
 from typing import Any
 
 from ..constants import SCENE_GAME_MATCH_FLAG_PROP
+
+
+GATE_LABEL = "Emission Gate"
+
+
+def _has_gate(tree: Any, seen: dict[Any, bool]) -> bool:
+    """True when ``tree`` or a group in it holds an emission gate (``seen`` caches groups)."""
+    if tree is None:
+        return False
+    if tree not in seen:
+        seen[tree] = False  # a group that holds itself
+        seen[tree] = any(node.label == GATE_LABEL
+                         or (node.type == "GROUP" and _has_gate(getattr(node, "node_tree", None), seen))
+                         for node in tree.nodes)
+    return seen[tree]
+
+
+def sync_emission_sampling(materials: Any, game_match: bool) -> int:
+    """Emission sampling of each gated material: off in Game match, ``AUTO`` otherwise. Returns the count.
+
+    Realistic writes ``AUTO`` over any value set by hand on a gated material: a per-material
+    sampling choice added later must be kept here, or it is lost at each mode switch.
+    """
+    seen: dict[Any, bool] = {}
+    gated = [m for m in materials if getattr(m, "node_tree", None) is not None and _has_gate(m.node_tree, seen)]
+    for material in gated:
+        material.cycles.emission_sampling = "NONE" if game_match else "AUTO"
+    return len(gated)
 
 
 def emission_gate(nodes: Any, links: Any) -> Any:
@@ -44,6 +86,9 @@ def emission_gate(nodes: Any, links: Any) -> Any:
     bounces = math("ADD", light_path.outputs["Diffuse Depth"], light_path.outputs["Glossy Depth"])
     through_glass = math("MULTIPLY", light_path.outputs["Is Transmission Ray"],
                          math("LESS_THAN", bounces, 0.5), label="View Through Glass")
-    seen = math("MAXIMUM", light_path.outputs["Is Camera Ray"], through_glass)
+    # The engine's screen-space reflection: a glossy ray from the camera's first hit (WOR-2041).
+    reflected = math("MULTIPLY", light_path.outputs["Is Glossy Ray"],
+                     math("LESS_THAN", bounces, 1.5), label="First Reflection")
+    seen = math("MAXIMUM", math("MAXIMUM", light_path.outputs["Is Camera Ray"], through_glass), reflected)
     realistic = math("SUBTRACT", 1.0, flag.outputs["Fac"], label="Realistic")
-    return math("MAXIMUM", seen, realistic, label="Emission Gate")
+    return math("MAXIMUM", seen, realistic, label=GATE_LABEL)

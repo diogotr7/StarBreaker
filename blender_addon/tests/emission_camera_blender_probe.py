@@ -8,6 +8,8 @@ lighting type and each lighting mode (the scene flag ``SCENE_GAME_MATCH_FLAG_PRO
 renders from a camera between them: looking down, the floor (lit only by the pane's emission);
 looking up, the pane itself. Writes the mean linear red of each (WOR-1973: in Game match the
 engine's glow casts no light, so the floor stays black while the camera still sees the glow).
+Then the floor becomes a white metal (sharp and rough) and is seen in each mode: the camera's
+first reflection keeps the glow, as the engine's screen-space reflection does (WOR-2041).
 """
 
 from __future__ import annotations
@@ -24,6 +26,7 @@ import bpy
 TESTS = Path(__file__).resolve().parent
 sys.path[:0] = [str(TESTS.parent)]
 from starbreaker_addon.runtime.constants import SCENE_GAME_MATCH_FLAG_PROP  # noqa: E402
+from starbreaker_addon.runtime.importer.emission_gate import sync_emission_sampling  # noqa: E402
 from starbreaker_addon.runtime.importer.to_principled import ensure_to_principled_group  # noqa: E402
 
 TYPES = ("standard", "unlit", "glass", "hair_lobes")
@@ -36,6 +39,12 @@ def plane(name: str, z: float, rotation_x: float) -> Any:
         material.use_nodes = True
     bpy.context.active_object.data.materials.append(material)
     return material.node_tree
+
+
+def set_mode(scene: Any, flag: float) -> None:
+    """The lighting mode as ``lighting_mode.sync_game_match_flag`` sets it: the flag and the sampling."""
+    scene[SCENE_GAME_MATCH_FLAG_PROP] = flag
+    sync_emission_sampling(bpy.data.materials, flag == 1.0)
 
 
 def main() -> None:
@@ -75,7 +84,7 @@ def main() -> None:
             group.inputs["Emission"].default_value = (1.0, 1.0, 1.0)
             pane.links.new(group.outputs[0], pane.nodes.new("ShaderNodeOutputMaterial").inputs[0])
             for mode, flag in (("game_match", 1.0), ("realistic", 0.0)):
-                scene[SCENE_GAME_MATCH_FLAG_PROP] = flag
+                set_mode(scene, flag)
                 for name, rotation_x in (("floor", 0.0), ("pane", math.pi)):
                     scene.camera.rotation_euler = (rotation_x, 0.0, 0.0)
                     scene.render.filepath = str(Path(directory) / f"{lighting_type}_{mode}_{name}.exr")
@@ -84,6 +93,23 @@ def main() -> None:
                     pixels = list(image.pixels)
                     bpy.data.images.remove(image)
                     rows.setdefault(lighting_type, {})[f"{mode}_{name}"] = sum(pixels[0::4]) / (len(pixels) // 4)
+        # The last pane (hair_lobes) in a metal floor: its first reflection (WOR-2041).
+        mirrors: dict[str, float] = {}
+        floor.nodes.clear()
+        metal = floor.nodes.new("ShaderNodeBsdfGlossy" if bpy.app.version < (4, 0, 0) else "ShaderNodeBsdfAnisotropic")
+        metal.inputs["Color"].default_value = (1.0, 1.0, 1.0, 1.0)
+        floor.links.new(metal.outputs[0], floor.nodes.new("ShaderNodeOutputMaterial").inputs[0])
+        scene.camera.rotation_euler = (0.0, 0.0, 0.0)
+        for roughness in (0.0, 0.3):
+            metal.inputs["Roughness"].default_value = roughness
+            for mode, flag in (("game_match", 1.0), ("realistic", 0.0)):
+                set_mode(scene, flag)
+                scene.render.filepath = str(Path(directory) / f"metal_{roughness}_{mode}.exr")
+                bpy.ops.render.render(write_still=True)
+                image = bpy.data.images.load(scene.render.filepath, check_existing=False)
+                pixels = list(image.pixels)
+                bpy.data.images.remove(image)
+                mirrors[f"{mode}_{roughness}"] = sum(pixels[0::4]) / (len(pixels) // 4)
         # The last pane (hair_lobes) seen in Game match through a clear translated glass pane
         # (``transmission`` 1, the blend share: the camera ray passes as a camera ray), and the
         # glow behind must stay in view.
@@ -95,7 +121,7 @@ def main() -> None:
         group.inputs["Reflectance"].default_value = (0.0, 0.0, 0.0)
         group.inputs["Transmission"].default_value = (1.0, 1.0, 1.0)
         glass.links.new(group.outputs[0], glass.nodes.new("ShaderNodeOutputMaterial").inputs[0])
-        scene[SCENE_GAME_MATCH_FLAG_PROP] = 1.0
+        set_mode(scene, 1.0)
         scene.camera.rotation_euler = (math.pi, 0.0, 0.0)
         scene.render.filepath = str(Path(directory) / "through_glass.exr")
         bpy.ops.render.render(write_still=True)
@@ -103,7 +129,8 @@ def main() -> None:
         pixels = list(image.pixels)
         bpy.data.images.remove(image)
         through_glass = sum(pixels[0::4]) / (len(pixels) // 4)
-    result.write_text(json.dumps({"blender": bpy.app.version_string, "rows": rows, "through_glass": through_glass}), encoding="utf-8")
+    result.write_text(json.dumps({"blender": bpy.app.version_string, "rows": rows, "through_glass": through_glass,
+                                  "metal_floor": mirrors}), encoding="utf-8")
 
 
 main()

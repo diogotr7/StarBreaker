@@ -107,9 +107,14 @@ class RealisticProbeTests(unittest.TestCase):
         module.epu.aabb_inside = lambda low, high, box_low, box_high: low in ("wall", "seat")
         hidden = module.EnvironmentProbesMixin._hide_rooms_from_probe_rays([anchor], objects, [(0, 1)])
         self.assertEqual(hidden, 2)
-        for obj in (wall, seat):
-            self.assertFalse(obj.visible_diffuse or obj.visible_glossy)
-            self.assertTrue(obj[module.PROP_ENV_PROBE_HID_DIFFUSE] and obj[module.PROP_ENV_PROBE_HID_GLOSSY])
+        self.assertFalse(wall.visible_diffuse or wall.visible_glossy)
+        self.assertTrue(wall[module.PROP_ENV_PROBE_HID_DIFFUSE] and wall[module.PROP_ENV_PROBE_HID_GLOSSY])
+        # WOR-2041: the seat is hidden from diffuse rays only. The engine's screen-space reflection
+        # shows it in the cockpit's metal (Hyun deep-space cockpit 0.72 -> 0.82 of the game).
+        self.assertFalse(seat.visible_diffuse)
+        self.assertTrue(seat.visible_glossy)
+        self.assertTrue(seat[module.PROP_ENV_PROBE_HID_DIFFUSE])
+        self.assertNotIn(module.PROP_ENV_PROBE_HID_GLOSSY, seat)
         for obj in (hull, far):
             self.assertTrue(obj.visible_diffuse and obj.visible_glossy)
             self.assertNotIn(module.PROP_ENV_PROBE_HID_DIFFUSE, obj)
