@@ -144,6 +144,9 @@ def setup(scene: bpy.types.Scene, opts: dict) -> str:
     scene.render.engine = "CYCLES"
     scene.cycles.device = "GPU" if device != "CPU" else "CPU"
     scene.cycles.samples = int(opts["samples"])
+    # A count, not a ceiling (WOR-1959): adaptive sampling stops a pixel whose light comes
+    # from a lamp the light tree picks rarely before that lamp is sampled, so it stays dark.
+    scene.cycles.use_adaptive_sampling = False
     scene.cycles.use_denoising = opts["denoise"]
     scene.render.use_persistent_data = True
     scene.view_settings.view_transform = "Standard"  # the EXR stays linear; the PNG is mapped below
