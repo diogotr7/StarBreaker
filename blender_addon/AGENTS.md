@@ -226,8 +226,9 @@ prefer a one-liner or a compact code block over prose.
 
 - The builder's export folder (WOR-2044): a scene with none shows the last folder set in any file, kept in
   `<Blender user config>/starbreaker/character_builder.json` (`character/last_folder.py`, bpy-free; get/set on
-  `state.export_root`). A probe that sets the folder writes that file: give a test Blender its own
-  `BLENDER_USER_CONFIG` (`tests/test_character_export_folder_blender.py`). A folder that is gone reads as none.
+  `state.export_root`). A folder that is gone reads as none. A probe or `*_screens.py` script that sets the
+  folder calls `tests/blender_user_config.require_own()` and stops with no `BLENDER_USER_CONFIG`; its runner
+  passes `blender_user_config.env(<scratch folder>)` (WOR-2049). By hand: `BLENDER_USER_CONFIG=<scratch> blender ...`.
 
 - LIVE smoke targets must match shader family and material identity as well as name.
   A HUD name substring can select an RTT UIPlane while a legacy DisplayScreen record has no faces.

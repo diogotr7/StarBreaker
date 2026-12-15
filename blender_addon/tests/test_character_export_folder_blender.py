@@ -10,10 +10,14 @@ from __future__ import annotations
 
 import os
 import subprocess
+import sys
 import tempfile
 import textwrap
 import unittest
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent))
+import blender_user_config  # noqa: E402
 
 ADDON_ROOT = Path(__file__).resolve().parents[1]
 BLENDER = Path(os.environ.get("BLENDER_BIN", r"C:\Program Files\Blender Foundation\Blender 5.1\blender.exe"))
@@ -37,11 +41,10 @@ PROBE = textwrap.dedent(
 @unittest.skipUnless(BLENDER.is_file(), "Blender is not installed")
 class CharacterExportFolderBlenderTests(unittest.TestCase):
     def _run(self, config: Path, probe: Path, mode: str, folder: str) -> str:
-        env = dict(os.environ, BLENDER_USER_CONFIG=str(config))
         done = subprocess.run(
             [str(BLENDER), "-b", "--factory-startup", "--python-exit-code", "1",
              "--python", str(probe), "--", str(ADDON_ROOT), mode, folder],
-            capture_output=True, text=True, env=env, timeout=300,
+            capture_output=True, text=True, env=blender_user_config.env(config), timeout=300,
         )
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         lines = [line for line in done.stdout.splitlines() if line.startswith("EXPORT_ROOT=")]
