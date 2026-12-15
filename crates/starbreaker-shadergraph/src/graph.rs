@@ -390,7 +390,7 @@ impl Graph {
         // A word that the shader chooses at run time from input words (an
         // array read with a run-time index): the field of each word, chosen.
         if source.op == Op::Select && source.kind == Kind::I && self.word_choice(x) {
-            let mut branch = |g: &mut Self, w: NodeId| {
+            let branch = |g: &mut Self, w: NodeId| {
                 let args: Vec<NodeId> = a.iter().map(|&n| if n == x { w } else { n }).collect();
                 g.op(op, &args)
             };
