@@ -8,6 +8,9 @@
 //! Brushes and baked lights get matching `GeomLink` keys (`socpak/geom_link.rs`).
 //! Baked environment probes and their cube files: `socpak/environment_probe.rs`.
 //! Authored fog volumes (`FogVolumeComponentParams`): `socpak/fog_volume.rs`.
+//! Child containers a manifest names, including inline nested lists of a
+//! system manifest: `socpak/child_manifest.rs`; the tree walks
+//! (`collect_interior_tree_from_socpak`, the inspect walk) merge them.
 
 use std::collections::{HashMap, HashSet};
 
@@ -27,6 +30,11 @@ use crate::types::{InteriorMesh, InteriorPayload, LightInfo, LightStateInfo};
 #[cfg(test)]
 #[path = "socpak_light_tests.rs"]
 mod light_field_tests;
+#[cfg(test)]
+mod child_manifest_tests;
+mod child_manifest;
+pub(crate) use child_manifest::read_child_socpak_refs;
+use child_manifest::{ChildSocpakRef, merge_child_refs};
 
 pub(crate) mod light_component;
 mod light_clip_box;
@@ -368,7 +376,9 @@ pub fn load_interior_from_socpak(
 ///
 /// Child manifests carry local quaternion transforms. Those transforms are
 /// composed into world/container space here so downstream interior export can
-/// flatten the recursive tree without losing repeated instances.
+/// flatten the recursive tree without losing repeated instances. A child's
+/// children are the parent's inline list for it plus its own manifest list
+/// (`child_manifest::merge_child_refs`).
 pub(crate) fn load_interior_tree_from_socpak_filtered_with_progress<F>(
     p4k: &MappedP4k,
     socpak_path: &str,
@@ -390,6 +400,7 @@ where
         container_transform,
         non_item_port_transform_delta,
         root_item_port_reference_candidates,
+        Vec::new(),
         0,
         &mut ancestors,
         &mut payloads,
@@ -417,7 +428,7 @@ pub(crate) fn inspect_interior_tree_from_socpak(
     socpak_path: &str,
 ) -> Result<SocpakHierarchyNode, Error> {
     let mut ancestors = HashSet::new();
-    inspect_interior_tree_from_socpak_inner(p4k, socpak_path, None, None, 0, &mut ancestors)
+    inspect_interior_tree_from_socpak_inner(p4k, socpak_path, None, None, Vec::new(), 0, &mut ancestors)
 }
 
 fn inspect_interior_tree_from_socpak_inner(
@@ -425,6 +436,7 @@ fn inspect_interior_tree_from_socpak_inner(
     socpak_path: &str,
     entity_name: Option<String>,
     class_name: Option<String>,
+    inline_children: Vec<ChildSocpakRef>,
     depth: usize,
     ancestors: &mut HashSet<String>,
 ) -> Result<SocpakHierarchyNode, Error> {
@@ -451,7 +463,7 @@ fn inspect_interior_tree_from_socpak_inner(
         identity,
         std::slice::from_ref(&identity),
     )?;
-    let child_refs = read_child_socpak_refs(p4k, socpak_path)?;
+    let child_refs = merge_child_refs(inline_children, read_child_socpak_refs(p4k, socpak_path)?);
     let mut children = Vec::with_capacity(child_refs.len());
     for child in child_refs {
         children.push(inspect_interior_tree_from_socpak_inner(
@@ -459,6 +471,7 @@ fn inspect_interior_tree_from_socpak_inner(
             &child.socpak_path,
             Some(child.entity_name),
             Some(child.class_name),
+            child.inline_children,
             depth + 1,
             ancestors,
         )?);
@@ -492,6 +505,7 @@ fn collect_interior_tree_from_socpak<F>(
     container_transform: [[f32; 4]; 4],
     non_item_port_transform_delta: [[f32; 4]; 4],
     root_item_port_reference_candidates: &[[[f32; 4]; 4]],
+    inline_children: Vec<ChildSocpakRef>,
     depth: usize,
     ancestors: &mut HashSet<String>,
     payloads: &mut Vec<InteriorPayload>,
@@ -530,7 +544,7 @@ where
     let light_count = payload.lights.len();
     payloads.push(payload);
 
-    let child_refs = read_child_socpak_refs(p4k, socpak_path)?;
+    let child_refs = merge_child_refs(inline_children, read_child_socpak_refs(p4k, socpak_path)?);
     progress(SocpakTreeProgress {
         socpak_path: socpak_path.to_string(),
         depth,
@@ -566,6 +580,7 @@ where
             child_transform,
             non_item_port_transform_delta,
             std::slice::from_ref(&child_transform),
+            child.inline_children,
             depth + 1,
             ancestors,
             payloads,
@@ -2373,7 +2388,7 @@ mod tests {
         build_container_transform, collect_object_container_refs,
         extract_item_port_meshes_from_text_xml, filter_item_port_meshes_to_editor_bounds,
         is_nonzero_guid, load_interior_from_socpak, normalize_item_port_entity_name,
-        parse_child_socpak_refs_from_text_xml, parse_container_ref, quat_mul, quat_rotate_vec,
+        parse_container_ref, quat_mul, quat_rotate_vec,
         semantic_light_kind_for_light, split_socpak_internal_path,
     };
 
@@ -2860,169 +2875,6 @@ mod tests {
         assert_eq!(filtered.len(), 1);
         assert_eq!(filtered[0].entity_class_name.as_deref(), Some("InsideControl"));
     }
-
-    #[test]
-    fn parse_child_socpak_refs_from_text_xml_reads_manifest_refs_and_quaternion_transforms() {
-        let xml = r#"
-            <ObjectContainer>
-              <ChildObjectContainers>
-                <Child
-                  external="1"
-                  name="Data/objectcontainers/pu/loc/mod/common/hangar/hightech_a/hangar_component_module_cargo_elevator_xl.socpak"
-                  entityName="ObjectContainer_FreightElevator_XLTop-000"
-                  class="ObjectContainer"
-                  pos="-120,152,-112"
-                  rot="-0.70710678,0,0,0.70710678" />
-              </ChildObjectContainers>
-            </ObjectContainer>
-        "#;
-
-        let refs = parse_child_socpak_refs_from_text_xml(xml);
-
-        assert_eq!(refs.len(), 1);
-        assert_eq!(
-            refs[0].socpak_path,
-            "Data/objectcontainers/pu/loc/mod/common/hangar/hightech_a/hangar_component_module_cargo_elevator_xl.socpak"
-        );
-        assert_eq!(refs[0].entity_name, "ObjectContainer_FreightElevator_XLTop-000");
-        assert_eq!(refs[0].class_name, "ObjectContainer");
-        assert_eq!(refs[0].local_transform[3], [-120.0, 152.0, -112.0, 1.0]);
-        assert!((refs[0].local_transform[0][0]).abs() < 1e-5);
-        assert!((refs[0].local_transform[1][1]).abs() < 1e-5);
-        assert!((refs[0].local_transform[0][1] + 1.0).abs() < 1e-5);
-        assert!((refs[0].local_transform[1][0] - 1.0).abs() < 1e-5);
-    }
-
-    #[test]
-    fn manifest_children_keep_siblings_after_nested_child_lists() {
-        let xml = r#"
-            <ObjectContainer>
-              <ChildObjectContainers>
-                <Child external="1" name="first.socpak">
-                  <ChildObjectContainers>
-                    <Child external="1" name="nested.socpak" />
-                  </ChildObjectContainers>
-                </Child>
-                <Child external="1" name="second.socpak" rot="0.70710678,0,0,0.70710678" />
-              </ChildObjectContainers>
-            </ObjectContainer>
-        "#;
-        let refs = parse_child_socpak_refs_from_text_xml(xml);
-        let paths: Vec<_> = refs.iter().map(|child| child.socpak_path.as_str()).collect();
-        assert_eq!(paths, ["first.socpak", "second.socpak"]);
-        assert!((refs[1].local_transform[0][1] - 1.0).abs() < 1e-6);
-    }
-}
-
-pub(crate) fn read_child_socpak_refs(
-    p4k: &MappedP4k,
-    socpak_path: &str,
-) -> Result<Vec<ChildSocpakRef>, Error> {
-    let p4k_path = normalize_socpak_path(socpak_path);
-    let entry = p4k
-        .entry_case_insensitive(&p4k_path)
-        .ok_or_else(|| Error::MissingSocpak(p4k_path.clone()))?;
-    let socpak_data = p4k
-        .read(entry)
-        .map_err(|e| Error::P4kRead(format!("{p4k_path}: {e}")))?;
-    let inner = P4kArchive::from_bytes(&socpak_data)
-        .map_err(|e| Error::P4kRead(format!("ZIP parse {p4k_path}: {e}")))?;
-
-    let root_name = socpak_path
-        .rsplit(&['/', '\\'])
-        .next()
-        .unwrap_or(socpak_path)
-        .strip_suffix(".socpak")
-        .unwrap_or(socpak_path)
-        .to_ascii_lowercase();
-    let root_xml_name = format!("{root_name}.xml");
-    let Some(entry) = inner.entries().iter().find(|entry| {
-        entry.name.replace('/', "\\").to_ascii_lowercase() == root_xml_name
-    }) else {
-        return Ok(Vec::new());
-    };
-
-    let data = inner
-        .read(entry)
-        .map_err(|e| Error::P4kRead(format!("{}: {e}", entry.name)))?;
-    let Ok(text) = std::str::from_utf8(&data) else {
-        return Ok(Vec::new());
-    };
-    Ok(parse_child_socpak_refs_from_text_xml(text))
-}
-
-fn parse_child_socpak_refs_from_text_xml(text: &str) -> Vec<ChildSocpakRef> {
-    let mut reader = Reader::from_str(text);
-    reader.config_mut().trim_text(true);
-    let mut buf = Vec::new();
-    let mut refs = Vec::new();
-    let mut inside_children = false;
-    let mut depth = 0;
-
-    loop {
-        let event = reader.read_event_into(&mut buf);
-        let parent_depth = depth;
-        if matches!(&event, Ok(Event::Start(_))) {
-            depth += 1;
-        }
-        match event {
-            Ok(Event::Start(e)) if parent_depth == 1 && e.name().as_ref() == "ChildObjectContainers" => {
-                inside_children = true;
-            }
-            Ok(Event::End(e)) => {
-                depth -= 1;
-                if depth == 1 && e.name().as_ref() == "ChildObjectContainers" {
-                    inside_children = false;
-                }
-            }
-            Ok(Event::Start(e)) | Ok(Event::Empty(e))
-                if inside_children && parent_depth == 2 && e.name().as_ref() == "Child" =>
-            {
-                let mut attrs = HashMap::new();
-                for attr in e.attributes().flatten() {
-                    let key = attr.key.as_ref().to_owned();
-                    if let Ok(value) = attr.normalized_value(XmlVersion::Implicit1_0) {
-                        attrs.insert(key, value.into_owned());
-                    }
-                }
-                if attrs.get("external").map(String::as_str) != Some("1") {
-                    buf.clear();
-                    continue;
-                }
-                let Some(socpak_path) = attrs.get("name").cloned() else {
-                    buf.clear();
-                    continue;
-                };
-                let entity_name = attrs.get("entityName").cloned().unwrap_or_default();
-                let class_name = attrs.get("class").cloned().unwrap_or_default();
-                let pos = parse_csv_f64(attrs.get("pos").map(String::as_str).unwrap_or("0,0,0"));
-                let rot = parse_csv_f64(attrs.get("rot").map(String::as_str).unwrap_or("1,0,0,0"));
-                refs.push(ChildSocpakRef {
-                    socpak_path,
-                    entity_name,
-                    class_name,
-                    local_transform: pos_rot_scale_to_4x4(&pos, &rot, &[1.0, 1.0, 1.0]),
-                });
-            }
-            Ok(Event::Eof) => break,
-            Ok(_) => {}
-            Err(e) => {
-                log::warn!("failed to parse socpak child manifest XML: {e}");
-                break;
-            }
-        }
-        buf.clear();
-    }
-
-    refs
-}
-
-#[derive(Debug, Clone)]
-pub(crate) struct ChildSocpakRef {
-    pub socpak_path: String,
-    pub entity_name: String,
-    pub class_name: String,
-    pub local_transform: [[f32; 4]; 4],
 }
 
 #[derive(Debug, Clone)]

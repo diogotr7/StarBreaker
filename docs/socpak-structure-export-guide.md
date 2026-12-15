@@ -272,10 +272,35 @@ These are two different coordinate representations for two different transform
 paths. Do not mix them. The socpak pipeline must use quaternion composition
 throughout.
 
-This is implemented: `socpak.rs` `read_child_socpak_refs` parses the root
-`<name>.xml` `<ChildObjectContainers>` (children with `external="1"`, any
-`class`, scale fixed at 1) and `collect_interior_tree_from_socpak` recurses
-into each child with `parent × local` composition.
+This is implemented: `socpak/child_manifest.rs` `read_child_socpak_refs`
+parses the root `<name>.xml` `<ChildObjectContainers>` (children with
+`external="1"`, any `class`, scale fixed at 1) and
+`collect_interior_tree_from_socpak` recurses into each child with
+`parent × local` composition.
+
+### Inline nested child lists (system manifests)
+
+A `<Child>` can carry its own `<ChildObjectContainers>`, nested to any depth.
+The system manifests do this: `stantonsystem.xml` lists Hurston under the star
+and Hurston's four moons inline under Hurston, each `pos` relative to Hurston
+(about 5×10⁷ m from it). These inline lists are **not** copies of the child's
+own manifest. `stanton1.socpak`'s own `stanton1.xml` lists only Hurston's
+surface content (229 entries), and no socpak path appears in both lists. A
+LIVE 4.x survey (WOR-1938) found the same for every inline list in Stanton
+(17), Pyro (`pyrostar`, `pyro5`) and Nyx (`nyxstar`). Some of these children
+(`pyrostar`, `pyro5`, `nyxstar`) have an empty own list, so their inline list
+is the only place their children appear.
+
+So a container's children are the union: the parent's inline list for it,
+then its own manifest list (`merge_child_refs`). An own entry with the same
+socpak path and `entityName` as an inline one is dropped, so an instance that
+both lists name loads once. No such pair exists in LIVE, so which copy's
+transform the engine would prefer is not observed; the inline one is kept.
+`read_child_socpak_refs` returns only the root's direct children, each with
+its `inline_children`, never inline grandchildren as root-level siblings.
+Regressions: `socpak/child_manifest_tests.rs` (synthetic archive, plus a live
+guard that every system's inline lists still add to the child's own manifest
+without repeating it).
 
 ### Cycle detection
 
