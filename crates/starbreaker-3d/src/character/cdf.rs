@@ -171,7 +171,7 @@ fn walk(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     // ── CryXmlB fixture builder ──────────────────────────────────────────────
@@ -240,7 +240,7 @@ mod tests {
     /// </CharacterDefinition>
     /// ```
     /// Each attachment entry is `(AName, Binding, Deformer, DynamicDNA)`.
-    fn encode_cdf(
+    pub(crate) fn encode_cdf(
         model_file: &str,
         attachments: &[(&str, &str, &str, &str)],
     ) -> Vec<u8> {

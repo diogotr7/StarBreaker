@@ -452,14 +452,14 @@ pub(crate) struct GeometryPart {
 /// Result of resolving a geometry path — all mesh parts plus optional skeleton.
 pub(crate) struct ResolvedGeometry {
     pub(crate) parts: Vec<GeometryPart>,
-    /// Path to .chr skeleton (from CDF Model element). None for direct .skin/.cgf.
+    /// The CDF `<Model File>` (a `.chr` skeleton, or a `.cga`/`.cgf` whose nodes are the bones). None for direct .skin/.cgf.
     pub(crate) skeleton_path: Option<String>,
 }
 
 /// Resolve a geometry path into the list of actual mesh files to load.
 ///
 /// - `.skin`/`.cgf` etc -> single part
-/// - `.cdf` -> parse CharacterDefinition, return all Attachment bindings
+/// - `.cdf` -> parse CharacterDefinition: its `.cga`/`.cgf` model (if it is one), then every Attachment binding
 pub(crate) fn resolve_geometry_files(
     p4k: &MappedP4k,
     geometry_path: &str,
@@ -485,7 +485,8 @@ pub(crate) fn resolve_geometry_files(
     parse_character_definition(geometry_path, &data)
 }
 
-/// The parts of a CryXmlB character definition (`.cdf`): every `<Attachment>` `Binding`, with the `BoneName` a
+/// The parts of a CryXmlB character definition (`.cdf`): a `.cga`/`.cgf` `<Model File>` first (it has a mesh; a `.chr` has
+/// none), then every `<Attachment>` `Binding`, with the `BoneName` a
 /// `CA_BONE` attachment is bound to, and the `<Model File>` skeleton. `geometry_path` names it in errors.
 pub(crate) fn parse_character_definition(
     geometry_path: &str,
@@ -504,6 +505,12 @@ pub(crate) fn parse_character_definition(
             if let Some(&file) = attrs.get("File") {
                 if !file.is_empty() {
                     skeleton_path = Some(file.to_string());
+                    // The engine loads a `.chr` model as a skeleton only, but a
+                    // `.cga`/`.cgf` model as an object with its own mesh (an
+                    // FPS LMG): that mesh is the primary part.
+                    if is_mesh_model(file) {
+                        parts.insert(0, GeometryPart { path: file.to_string(), bone_name: None, material_override: None });
+                    }
                 }
             }
         }
@@ -543,6 +550,12 @@ pub(crate) fn parse_character_definition(
         parts,
         skeleton_path,
     })
+}
+
+/// A `.cdf` `<Model File>` that holds geometry (`.cga`/`.cgf`), not only a skeleton (`.chr`).
+fn is_mesh_model(file: &str) -> bool {
+    let lower = file.to_ascii_lowercase();
+    lower.ends_with(".cga") || lower.ends_with(".cgf")
 }
 
 /// Load a single mesh file from the P4k, with LOD resolution and material/NMC/texture loading.
@@ -701,6 +714,26 @@ mod tests {
     use super::*;
     use crate::nmc::{NmcNode, NodeMeshCombo};
     use crate::types::SubMesh;
+
+    /// WOR-1914: a `.cdf` whose `<Model File>` is a `.cga` (the LMG) has its
+    /// mesh in that file: it is the first part, before the `CA_BONE`
+    /// attachments that hang on its nodes. A `.chr` model is a skeleton only.
+    #[test]
+    fn a_cga_model_is_the_first_mesh_part_and_a_chr_model_is_not_a_part() {
+        use crate::character::cdf::tests::encode_cdf;
+        let cga = encode_cdf("objects/w/lmg.cga", &[("ammo", "objects/w/bullet.cgf", "", "0")]);
+        let parsed = parse_character_definition("w.cdf", &cga).unwrap();
+        let paths: Vec<&str> = parsed.parts.iter().map(|p| p.path.as_str()).collect();
+        assert_eq!(paths, ["objects/w/lmg.cga", "objects/w/bullet.cgf"]);
+        assert_eq!(parsed.parts[0].bone_name, None);
+        assert_eq!(parsed.skeleton_path.as_deref(), Some("objects/w/lmg.cga"), "its nodes place the attachments");
+
+        let chr = encode_cdf("objects/w/rifle.chr", &[("body", "objects/w/rifle.skin", "", "0")]);
+        let parsed = parse_character_definition("r.cdf", &chr).unwrap();
+        let paths: Vec<&str> = parsed.parts.iter().map(|p| p.path.as_str()).collect();
+        assert_eq!(paths, ["objects/w/rifle.skin"]);
+        assert_eq!(parsed.skeleton_path.as_deref(), Some("objects/w/rifle.chr"));
+    }
 
     fn rotated_bone(name: &str) -> crate::skeleton::Bone {
         // 90 degrees about +Z, at (10, 0, 0); quaternion stored [w, x, y, z]
