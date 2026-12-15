@@ -2447,10 +2447,11 @@ request's, not stored: the record does not name it.
   in the export root adds files only; no file that exists changes but
   `palettes.json`.
   When every asset of the new outfit is in the export root already (each
-  mesh, material sidecar and the shader graphs each sidecar names), the swap
-  skips the export pass and computes only the `outfit` block, from the rig's
-  skeleton and the existing files (`character::outfit_change`, WOR-1984): the
-  same result, in about a fifth of the time. The block then names each file by
+  mesh, material sidecar and the shader graphs and textures each sidecar
+  names), the swap skips the export pass and computes only the `outfit` block,
+  from the rig's skeleton and the existing files (`character::outfit_change`,
+  WOR-1984): the same result, in about 3 s against 10-11 s for a swap that
+  exports (dev-profile CLI, `--texture-mip 4`, LIVE data). The block then names each file by
   its path on disk.
 - `--outfit`: the `--wear` list is the whole outfit. An existing package is
   exported again in it (missing assets only, as above) also when there is no
