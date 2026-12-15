@@ -20,6 +20,9 @@
 //!   `EntityTemperatureItemResource`, the remaining scale values are
 //!   documented at-rest constants (see `AMBIENT_TEMP_K` etc.).
 //!
+//! - radar readout range: the small radar view mode's
+//!   `defaultRadarRangeInMeters` (`ship_values/radar_range.rs`).
+//!
 //! NOT yet derived (static registry pins remain authoritative): OUTPUT
 //! `availablePower`/`totalPossiblePower` (the 2/16 formula is unresearched —
 //! the two fitted plants generate 2×14=28 units ≠ 16) and the IR/EM/CS
@@ -152,6 +155,10 @@ impl UiShipData {
         // countermeasure launchers — same at-rest principle as the compass/velocity
         // pins (the in-game reference may show a partially-fired live count).
         overrides.extend(derive_countermeasure_launchers(db, &idx, record));
+
+        // Cockpit radar readout range: the small radar view mode's default range
+        // (the range the game shows after power-on).
+        overrides.extend(radar_range::radar_range_paths_from_global(db));
 
         if overrides.is_empty() {
             return Self::none();
@@ -643,5 +650,6 @@ pub(crate) fn derive_power_paths(
     paths
 }
 
+mod radar_range;
 #[cfg(test)]
 mod tests;

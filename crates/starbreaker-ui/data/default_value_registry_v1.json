@@ -150,7 +150,7 @@
     "/~/MapNamespace~/GeneralMapData/IsVolumetric": false,
     "/~/MapNamespace~/GeneralMapData/IsMapActive": true,
     "StarMapData/ShowRadarLocked": false,
-    "~/mapnamespace~/starmapdata/radarrangemeters": 700
+    "~/mapnamespace~/starmapdata/radarrangemeters": 5000
   },
   "localization": {
     "hud_notarget": "NO TARGET",
