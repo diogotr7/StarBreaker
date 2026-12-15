@@ -2506,8 +2506,8 @@ change the outfit in an open scene without a new export (plan C.2, step C1):
 | Field | Meaning |
 |---|---|
 | `body` | `{object, record, port, material, source_geometry, geometry, covered_zones}` or `null` |
-| `pieces[]` | One worn garment: `{object, class, record, port, port_path, type, material, source_geometry, geometry, covered_zones, head_tags}` |
-| `rigid[]` | One rigid item on a bone port (a backpack, a carried item): `{object, class, record, port, port_path, type, owner, owner_rigid, bone, item_helper, source_geometry, bone_to_item, pendulum, hand, carry_style, loadout, head_tags}`, and its package child's placement `{parent_entity_name, parent_node_name, local_transform_sc, source_transform_basis}` (below) |
+| `pieces[]` | One worn garment: `{object, class, record, port, port_path, type, material, source_geometry, geometry, covered_zones, head_tags, hidden_ports}` |
+| `rigid[]` | One rigid item on a bone port (a backpack, a carried item): `{object, class, record, port, port_path, type, owner, owner_rigid, bone, item_helper, source_geometry, bone_to_item, pendulum, hand, carry_style, loadout, head_tags, hidden_ports}`, and its package child's placement `{parent_entity_name, parent_node_name, local_transform_sc, source_transform_basis}` (below) |
 | `covered_ports` | CHF ports (lower case) that a garment hides (`HiddenParts`), with each port below them |
 | `head_covered` | The head's port is covered |
 | `covered_objects` | Object names (the root, its parts) that the covered ports hide, and the head item meshes that the worn head wear does not draw (below) |
@@ -2535,6 +2535,14 @@ change the outfit in an open scene without a new export (plan C.2, step C1):
   (`snoopy_cap`, `hatHair`, `any`) and `maskFacialHair` when that is set; for
   any item its `AttachDef.Tags` `$tag+` tokens (a mask's `hatHair_mask`).
   Information only: `covered_objects` already applies them.
+- `hidden_ports` (`pieces[]` and `rigid[]`): the item ports the item hides
+  (`SCItemClothingParams.HiddenParts`; an undersuit the body's clothes ports, a
+  full helmet `Head_ItemPort`), as in the data. `covered_ports`, `covered_objects` and
+  `slots[].hidden_by` already apply them. The add-on reads them to take an item
+  off with no call (WOR-1917): a rigid item that hides no port, publishes no
+  `head_tags` and owns no port changes nothing else in the outfit (rigid items
+  are not in the zone rule), so the outfit without it is the outfit less its
+  entry. A block with no `hidden_ports` (an older program) takes the call.
 
 **Head wear swaps head items (WOR-1601).** A head item's gender sub-geometry
 (`Female`) has tagged children: the hair's `snoopy_cap` (the cap under a

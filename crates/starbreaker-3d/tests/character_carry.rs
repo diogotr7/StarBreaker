@@ -344,8 +344,21 @@ fn a_carried_weapon_keeps_its_magazine_and_sight() {
     let rifle_object = format!("{SNIPER}@{PORT}");
     let geometry = rifle["source_geometry"].as_str().unwrap();
 
-    // The expected parts: the rifle's default loadout from DataCore.
+    // Each worn item names the ports it hides (`HiddenParts`, WOR-1917): the
+    // add-on takes off an item that hides none (and owns no port) without a
+    // call. The undersuit hides the body's clothes ports; the rifle hides none.
     let index = starbreaker_datacore::loadout::EntityIndex::new(&db);
+    let hidden = |class: &str| {
+        let record = index.find_record(class).unwrap();
+        serde_json::json!(starbreaker_3d::character::clothing::clothing_params(&db, record).hidden_ports)
+    };
+    assert_eq!(rifle["hidden_ports"], serde_json::json!([]));
+    let pieces = outcome.outfit.as_ref().unwrap()["pieces"].as_array().unwrap().clone();
+    let suit = pieces.iter().find(|p| p["class"] == UNDERSUIT).expect("the undersuit");
+    assert_ne!(suit["hidden_ports"], serde_json::json!([]));
+    assert_eq!(suit["hidden_ports"], hidden(UNDERSUIT));
+
+    // The expected parts: the rifle's default loadout from DataCore.
     let tree = starbreaker_datacore::loadout::resolve_loadout(&db, index.find_record(SNIPER).unwrap());
     let roles: Vec<&str> = tree.root.children.iter().map(|n| n.item_port_name.as_str()).collect();
     assert!(roles.iter().any(|p| p.contains("magazine")) && roles.iter().any(|p| p.contains("optic")), "{roles:?}");

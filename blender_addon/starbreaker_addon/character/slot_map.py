@@ -18,7 +18,9 @@ The "Set" search is for armour. A clothes slot that a worn item hides (an
 undersuit hides all but head wear; a helmet hides the hat) is grey with
 "Hidden by <item>". The choices of a slot are the catalogue's pieces of its
 types for the character's gender (`armour`); a pick or a clear asks
-StarBreaker for the new outfit (`armour_ops.request_outfit`). The other rows
+StarBreaker for the new outfit (`armour_ops.request_outfit`), except a clear
+that changes nothing else while no call runs, done in the scene at once
+(`armour_ops.take_off`, WOR-1917). The other rows
 stay usable while calls run (WOR-1918): the rows show the desired outfit
 (`armour_ops.view_block`), and a row whose choice is still on its way has the
 clock icon (`armour_ops.pending_ports`). A piece whose mesh
@@ -27,8 +29,9 @@ is not in the export root yet has the import icon and says so in its tooltip
 
 Section 5 (WOR-1447) shows the carry ports of the outfit (`gear.port_block`),
 grouped by the piece that owns them. The choices of a port are the items of the
-item catalogue that fit it (`gear.fits`); a pick or a clear asks StarBreaker
-for the outfit with the new `--attach` list. "Fill magazines for my weapons"
+item catalogue that fit it (`gear.fits`); a pick asks StarBreaker for the
+outfit with the new `--attach` list, a clear takes the item off at once when
+it can (as in section 4). "Fill magazines for my weapons"
 (`STARBREAKER_OT_character_fill_magazines`) puts the default loadout parts of
 the carried items on the free ports that take them. The items that the last
 outfit change could not keep are listed under the rows, with the cause.
@@ -93,7 +96,15 @@ def _choice_items(self, context: bpy.types.Context) -> list[tuple]:
 
 
 def _apply(context: bpy.types.Context, port: str, key: str | None) -> str:
-    """Put `key` on `port` (`None`: take it off) in the desired outfit; return "" or a plain fault."""
+    """Put `key` on `port` (`None`: take it off) in the desired outfit; return "" or a plain fault.
+
+    A take-off that changes nothing else, while no outfit call runs, is done in
+    the scene at once (`armour_ops.take_off`); the rest asks StarBreaker.
+    """
+    if key is None:
+        done = armour_ops.take_off(context, port)
+        if done is not None:
+            return done
     current = armour_ops.view_block(context.scene)
     if _slot(context, port) is not None:
         return armour_ops.request_outfit(context, outfit_calls.slot_after(current, port, key, _choice_name(key)))

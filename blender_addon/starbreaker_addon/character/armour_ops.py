@@ -18,7 +18,9 @@ and port rows (`outfit_block`), puts the outfit on the character in the scene
 (`armour_scene.apply_outfit`), draws the picture again and makes one undo step.
 `pending_ports` names the rows whose choice is still on its way. `STARBREAKER_OT_character_set` is the "Set"
 search pop-up: each set of the catalogue for the character's gender, with the
-slots it fills in its tooltip.
+slots it fills in its tooltip. `take_off` takes an item off in the scene with no
+call when nothing else in the outfit changes (`take_off.plan`, WOR-1917); the
+operator makes the undo step.
 """
 
 from __future__ import annotations
@@ -30,6 +32,7 @@ from bpy.props import EnumProperty
 
 from ..runtime.constants import PROP_EXPORT_ROOT
 from . import armour, gear, operators, outfit, outfit_calls, picture, state
+from . import take_off as take_off_plan
 
 _scenes: dict[str, outfit_calls.SceneCalls] = {}  # by scene name; not saved
 
@@ -146,6 +149,31 @@ def _finished(scene_name: str, serial: int, result) -> str:
             failed = _start(scene_name, character, calls, start, block(character))
             message = " ".join(m for m in (message, failed) if m)
     return message
+
+
+def take_off(context: bpy.types.Context, port: str) -> str | None:
+    """Take the item on the row `port` off in the scene with no call (`take_off.plan`)
+    when no outfit call runs for the scene; return "" or a plain fault, or `None`
+    when the program must make the change."""
+    from . import armour_scene  # bpy work, kept out of the import of the panel
+
+    calls = _scenes.get(context.scene.name)
+    if calls is not None and (calls.live() or calls.desired is not None):
+        return None  # a running call may carry the item: the clear goes to `request_outfit` (WOR-1918)
+    character = state.get(context.scene)
+    root = character.package_root
+    if root is None:
+        return None
+    try:
+        change = take_off_plan.plan(block(character), armour_scene.worn_outfit(root), port)
+        if change is None:
+            return None
+        armour_scene.apply_outfit(context, root, change.outfit)
+    except armour_scene.OutfitError as exc:
+        return str(exc)
+    character.outfit_json = json.dumps(change.block)
+    picture.render_later(context.scene.name)
+    return ""
 
 
 def _not_worn_line(data: dict) -> str:
