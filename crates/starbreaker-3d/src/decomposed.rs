@@ -2418,6 +2418,11 @@ fn build_scene_manifest_value(
                 "min_strength": minimum,
                 "max_strength": maximum,
                 "default_strength": minimum,
+                // Every link is a tag or trigger effect: the engine writes
+                // Glow only while its tag is set (`Thrust`, `AfterBurn`). The
+                // exported ship is idle, so no link is active and each target
+                // keeps its `static_glow` (WOR-1958).
+                "default_state": "idle",
                 "targets": engine_glow_targets
                     .iter()
                     .map(|target| serde_json::json!({
@@ -8759,6 +8764,10 @@ mod tests {
             value["controls"]["engine_glow"]["targets"][0]["source_material_index"],
             serde_json::json!(7)
         );
+        // WOR-1958: the links are tag effects (`Thrust`, `AfterBurn`); an idle
+        // ship has no tag set, so no link writes Glow and each target keeps
+        // its `static_glow`. The export's state is that idle ship.
+        assert_eq!(value["controls"]["engine_glow"]["default_state"], "idle");
     }
 
     #[test]
