@@ -187,6 +187,13 @@ class BoxTests(unittest.TestCase):
         self.assertTrue(epu.aabbs_overlap(lo, hi, (10.5, 0, 0), (12, 1, 1)))
         self.assertFalse(epu.aabbs_overlap(lo, hi, (11.5, 0, 0), (12, 1, 1)))
 
+    def test_aabb_inside(self) -> None:
+        box = ((0, 0, 0), (4, 4, 4))
+        self.assertTrue(epu.aabb_inside((1, 1, 1), (2, 2, 2), *box))
+        self.assertTrue(epu.aabb_inside((0, 0, 0), (4, 4, 4), *box))  # faces may touch
+        self.assertFalse(epu.aabb_inside((1, 1, 1), (5, 2, 2), *box))  # reaches out of it
+        self.assertFalse(epu.aabb_inside((-10, -10, -10), (10, 10, 10), *box))  # spans it (a hull)
+
 
 class WeightTests(unittest.TestCase):
     """``TiledLight_ProcessEnvProbe``'s weight (WOR-1828). Falloff values are synthetic."""
