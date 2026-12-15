@@ -3,7 +3,8 @@
 The link to StarBreaker (step X2a): `cli_command` (find the program, build the
 argument list), `cli_job` (the child process, polled), `cli_result` (the JSON
 result) are bpy-free; `operators` holds the Blender operators, the timer and
-the job status. The panel (step X2b): `source` (bpy-free: package name, source
+the job status; `progress` (WOR-1912) shows each running call in the status
+bar of every window. The panel (step X2b): `source` (bpy-free: package name, source
 line), `state` (saved in the `.blend`), `scene_import` (the package into the
 open scene), `panel` (the five sections and section 1).
 The layout prototype (WOR-1511): `outfit` (bpy-free: the slot and port rows),
@@ -25,9 +26,10 @@ from __future__ import annotations
 
 
 def register() -> None:
-    from . import armour_ops, body_shape_ops, choices_export, choices_ops, face_hotspots, face_panel, face_shape_ops, hotspots, operators, panel, picture, slot_map, state
+    from . import armour_ops, body_shape_ops, choices_export, choices_ops, face_hotspots, face_panel, face_shape_ops, hotspots, operators, panel, picture, progress, slot_map, state
 
     state.register()
+    progress.register()
     face_shape_ops.register()
     body_shape_ops.register()
     face_panel.register()
@@ -43,7 +45,7 @@ def register() -> None:
 
 
 def unregister() -> None:
-    from . import armour_ops, body_shape_ops, choices_export, choices_ops, face_hotspots, face_panel, face_shape_ops, hotspots, operators, panel, picture, slot_map, state
+    from . import armour_ops, body_shape_ops, choices_export, choices_ops, face_hotspots, face_panel, face_shape_ops, hotspots, operators, panel, picture, progress, slot_map, state
 
     panel.unregister()
     face_hotspots.unregister()
@@ -57,4 +59,5 @@ def unregister() -> None:
     face_panel.unregister()
     body_shape_ops.unregister()
     face_shape_ops.unregister()
+    progress.unregister()
     state.unregister()

@@ -196,6 +196,10 @@ prefer a one-liner or a compact code block over prose.
 - Blender 5.3 `FunctionNodeCompare` has only the inputs of its data type: INT `A`/`B` are `inputs[0]`/`[1]`.
 - `blender -b`: `ed.undo` polls False until the stack has two steps; push one after the change.
   A registered `GizmoGroup` is not an attribute of `bpy.types`.
+- Progress of a StarBreaker call (WOR-1912, `character/progress.py`): the status bar is a window's
+  `global_areas` entry, not in `screen.areas`: tag it too or it keeps old text. `self.report` in an
+  operator that Python calls (also from a timer) prints only, with no banner: show results yourself.
+  Shots: `tests/character_progress_screens.py` (a real armour swap).
 
 - LIVE smoke targets must match shader family and material identity as well as name.
   A HUD name substring can select an RTT UIPlane while a legacy DisplayScreen record has no faces.

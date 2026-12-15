@@ -7,19 +7,23 @@ either changes, `request_estimate` starts `starbreaker character choices` for
 the character's source (the scene's character, else each gender) in the
 background (`cli_job.CliJob`, polled by the timer `_tick`; Blender never
 waits) and `draw_choices` draws its line, "N extra options, about X MB"
-(`choices_estimate`). The state of the estimate is not saved.
+(`choices_estimate`). `progress` shows the running count in the status bar,
+with a Cancel button, and its lines as the result at the end. The state of the
+estimate is not saved.
 """
 
 from __future__ import annotations
 
 import bpy
 
-from . import operators, state
+from . import operators, progress, state
 from .choices_estimate import parse_estimate
 from .cli_command import GENDERS, InvalidRequest, ProgramNotFound, choices_arguments, find_program, style_list
 from .cli_job import CliJob
 
 FILE, SELECTED = "file", "selected"  # `state.choice_set` values (`cli_command.CHOICE_SETS`)
+PROGRESS_KEY = "choices"
+LABEL = "Counting the extra options"
 
 _queue: list[tuple[str, list[str]]] = []  # (line title, arguments) still to run
 _job: tuple[str, CliJob] | None = None
@@ -57,6 +61,7 @@ def _stop() -> None:
     if _job is not None:
         _job[1].cancel()
         _job = None
+    progress.end(PROGRESS_KEY, "")
 
 
 def _start_next() -> None:
@@ -68,6 +73,8 @@ def _start_next() -> None:
         except OSError as exc:
             _lines.append(f"{title}the size cannot be counted: {exc.strerror or exc}")
             continue
+        if not progress.running(PROGRESS_KEY):
+            progress.begin(PROGRESS_KEY, LABEL, STARBREAKER_OT_character_choices_cancel.bl_idname)
         if not bpy.app.timers.is_registered(_tick):
             bpy.app.timers.register(_tick, first_interval=operators.POLL_SECONDS)
         return
@@ -81,12 +88,15 @@ def _tick() -> float | None:
     title, job = _job
     result = job.poll()
     if result is None:
+        progress.update(PROGRESS_KEY, job.elapsed, job.last_log_line, job.cancelling)
         return operators.POLL_SECONDS
     _job = None
     if not result.cancelled:
         _lines.append(title + result.message)
     _start_next()
     _redraw()
+    if _job is None:
+        progress.end(PROGRESS_KEY, " ".join(_lines))
     return operators.POLL_SECONDS if _job is not None else None
 
 
@@ -131,6 +141,19 @@ class STARBREAKER_OT_character_choices_estimate(bpy.types.Operator):
         return {"FINISHED"}
 
 
+class STARBREAKER_OT_character_choices_cancel(bpy.types.Operator):
+    """Stop counting the extra styles and patterns"""
+
+    bl_idname = "starbreaker.character_choices_cancel"
+    bl_label = "Cancel"
+    bl_options = {"INTERNAL"}
+
+    def execute(self, context: bpy.types.Context) -> set[str]:
+        _stop()
+        self.report({"WARNING"}, "The count of the extra options was cancelled.")
+        return {"FINISHED"}
+
+
 def draw_choices(layout: bpy.types.UILayout, character) -> None:
     column = layout.column(align=True)
     column.label(text="Face choices:")
@@ -151,7 +174,7 @@ def draw_choices(layout: bpy.types.UILayout, character) -> None:
         lines.label(text="Counting the extra options ...", icon="SORTTIME")
 
 
-CLASSES = (STARBREAKER_OT_character_choices_estimate,)
+CLASSES = (STARBREAKER_OT_character_choices_estimate, STARBREAKER_OT_character_choices_cancel)
 
 
 def register() -> None:

@@ -5,7 +5,8 @@ child process (`cli_job.CliJob`) and returns at once; `_tick`, a
 `bpy.app.timers` function, polls it so Blender does not freeze.
 `STARBREAKER_OT_character_build_cancel` ends it. The state is on the window
 manager (`PROP_*` below, not saved in the `.blend`); `draw_job_status` draws it
-for the builder panel (`panel.py`). A finished call leaves its JSON result in
+for the builder panel (`panel.py`), and `progress` shows the running call in
+the status bar and 3D views of every window, then its result. A finished call leaves its JSON result in
 `PROP_RESULT` (empty on a fault) and a plain message in `PROP_STATUS`; a
 successful call then runs the `on_success` function given to `start_build`
 (the panel's import into the scene). At most one call runs at a time.
@@ -20,7 +21,7 @@ from typing import Callable
 import bpy
 from bpy.props import IntProperty, StringProperty
 
-from . import app_link
+from . import app_link, progress
 from .cli_command import InvalidRequest, ProgramNotFound, build_arguments, find_program
 from .cli_job import CliJob
 from .cli_result import BuildResult
@@ -29,9 +30,12 @@ PROP_RUNNING = "starbreaker_character_job_running"
 PROP_STATUS = "starbreaker_character_job_status"
 PROP_RESULT = "starbreaker_character_job_result"
 POLL_SECONDS = 0.25
+PROGRESS_KEY = "build"
+LABEL = "Exporting the character"
 
 _job: CliJob | None = None
 _on_success: Callable[[BuildResult], str] | None = None
+_label = LABEL
 
 
 def _prefs():
@@ -74,10 +78,8 @@ def _tick() -> float | None:
         return None
     result = job.poll()
     if result is None:
-        state = "Cancelling" if job.cancelling else "Exporting the character"
-        detail = job.last_log_line
-        status = f"{state} ... {job.elapsed:.0f} s" + (f"  ({detail})" if detail else "")
-        _set_state(True, status)
+        progress.update(PROGRESS_KEY, job.elapsed, job.last_log_line, job.cancelling)
+        _set_state(True, progress.status_text(_label, job.elapsed, job.last_log_line, job.cancelling))
         return POLL_SECONDS
     _job = None
     on_success, _on_success = _on_success, None
@@ -90,9 +92,12 @@ def _tick() -> float | None:
             message = on_success(result) or message
         except Exception as exc:  # noqa: BLE001 - shown as one plain line, logged in full
             traceback.print_exc()
-            _set_state(False, f"The character was exported but could not be added to the scene: {exc}", "")
+            message = f"The character was exported but could not be added to the scene: {exc}"
+            _set_state(False, message, "")
+            progress.end(PROGRESS_KEY, message, "ERROR")
             return None
     _set_state(False, message, json.dumps(result.data) if result.ok else "")
+    progress.end(PROGRESS_KEY, message, "INFO" if result.ok else "WARNING" if result.cancelled else "ERROR")
     return None
 
 
@@ -109,13 +114,15 @@ def start_build(
     choices: str = "",
     styles: list[str] | None = None,
     on_success: Callable[[BuildResult], str] | None = None,
+    label: str = LABEL,
 ) -> str:
     """Start one call; return "" or a plain message why it did not start.
 
     `on_success(result)` runs in the timer when the call succeeds; it returns
     the status message ("" keeps the result's), or raises with a plain message.
+    `label` names the call in the progress line ("Changing the outfit").
     """
-    global _job, _on_success
+    global _job, _on_success, _label
     if job_running():
         return "A character export is running already."
     prefs = _prefs()
@@ -137,6 +144,7 @@ def start_build(
         )
         _job = CliJob.start(args)
         _on_success = on_success
+        _label = label
     except (ProgramNotFound, InvalidRequest) as exc:
         _set_state(False, str(exc), "")
         return str(exc)
@@ -145,6 +153,7 @@ def start_build(
         _set_state(False, message, "")
         return message
     _set_state(True, "Starting StarBreaker ...", "")
+    progress.begin(PROGRESS_KEY, label, STARBREAKER_OT_character_build_cancel.bl_idname)
     bpy.app.timers.register(_tick, first_interval=POLL_SECONDS)
     return ""
 
@@ -228,6 +237,7 @@ def unregister() -> None:
     if _job is not None:
         _job.cancel()
         _job = None
+    progress.end(PROGRESS_KEY, "")
     if bpy.app.timers.is_registered(_tick):
         bpy.app.timers.unregister(_tick)
     for cls in reversed(CLASSES):
