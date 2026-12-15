@@ -58,6 +58,13 @@ class LampGameTermTests(unittest.TestCase):
     def test_node_names_match_the_builder(self):
         self.assertEqual((TERMS.FADE_NODE, TERMS.CLIP_BOX_NODE), (LIGHT_POWER.FADE_NODE, LIGHT_POWER.CLIP_BOX_NODE))
 
+    def test_camera_fade_is_a_game_term(self):
+        """WOR-1966: Realistic mutes the camera-distance fade like the radius fade."""
+        lamp = _Lamp(data=_Data(SimpleNamespace(links=[_link("camera fade")])))
+        TERMS.apply_lamp_game_terms([lamp], game_match=False)
+        link = lamp.data.node_tree.links[0]
+        self.assertEqual((link.is_muted, link.to_socket.default_value), (True, 1.0))
+
     def test_realistic_mutes_fade_and_box_and_keeps_the_falloff(self):
         fade, box, gain = _link("fade window"), _link("box squared"), _link("phys gain")
         lamp = _Lamp(_Data(SimpleNamespace(links=[fade, box, gain])))

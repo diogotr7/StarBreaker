@@ -579,7 +579,9 @@ printing.
 - Lighting mode (WOR-1897, scene setting `starbreaker_lighting_mode`, `runtime/lighting_mode.py`):
   `GAME_MATCH` runs the engine's shortcuts below (probe fill, lamp MIS off, shadows from
   `shadow_casting`, area light linking, and since WOR-1994 the light radius fade, the clip box
-  and the `specular_multiplier` split); `REALISTIC` (default) leaves them out: every lamp casts
+  and the `specular_multiplier` split; since WOR-1966 the camera-distance fade from each record's
+  `LightFadeParams`, `runtime/lamp_camera_fade.py`: node `camera fade`, its distance a simple-expression
+  driver on `scene.camera`, so it follows the camera with no refresh); `REALISTIC` (default) leaves them out: every lamp casts
   a shadow, lights past its radius and box with its full specular, and Cycles does bounce and
   reflections. The light power and the window's falloff curve are the same in both
   (`runtime/lamp_game_terms.py` switches the rest on the lamp trees' named nodes `fade window`

@@ -21,6 +21,8 @@ WOR-1994). In Game match it:
 3. sets ``use_shadow`` from each lamp record's ``shadow_casting``. When room data is missing and
    placement cannot resolve an area-limited lamp's room, it keeps the shadow as a containment
    approximation and links the lamp to package meshes outside the known rooms;
+3a. builds each matched lamp's camera-distance fade from its record (``runtime/lamp_camera_fade.py``,
+   WOR-1966; report ``lamps_camera_faded``);
 4. links each ``affects_this_area_only`` environment probe box (WOR-1956; built by
    ``environment_probes`` before this pass, the flag in its ``starbreaker_env_probe_source``) to the
    meshes of the room that holds the probe, by the same rule as a lamp. The engine multiplies a probe's
@@ -55,6 +57,7 @@ import mathutils
 from .. import area_light_records as alr
 from .. import light_link_budget as budget
 from .. import room_containment as rooms
+from ..lamp_camera_fade import apply_camera_fade
 from ..lamp_game_terms import apply_lamp_game_terms
 from ..lighting_mode import is_game_match, lighting_mode
 from ..constants import (
@@ -197,6 +200,7 @@ class AreaLightsMixin:
             if key in receivers:
                 lamp.light_linking.receiver_collection = receivers[key]
                 lamp[PROP_AREA_LIGHT_ROOM] = key
+        camera_faded = sum(apply_camera_fade(lamp, record) for lamp, _, record in matched_lamps)
         shadow_on = shadow_off = 0
         for lamp, _, record in matched_lamps:
             # A lamp with no receiver set lights every surface; its shadow is the only containment left.
@@ -221,6 +225,7 @@ class AreaLightsMixin:
             "receivers_per_room": receiver_counts,
             "lamps_over_link_limit": sum(lamp_rooms[lamp] in over_limit for lamp, _ in area_lamps if lamp.type == "LIGHT"),
             "rooms_over_link_limit": over_limit,
+            "lamps_camera_faded": camera_faded,
             **game_terms,
         }
         package_root[PROP_AREA_LIGHT_REPORT] = json.dumps(report, sort_keys=True)
