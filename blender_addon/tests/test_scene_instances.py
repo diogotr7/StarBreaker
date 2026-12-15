@@ -162,6 +162,7 @@ def _load_orchestration() -> types.ModuleType:
     source = source.replace("from ..package_ops import", "from sb_scene_test_runtime.package_ops import")
     source = source.replace("from ..instance_glow import", "from sb_scene_test_runtime.instance_glow import")
     source = source.replace("from ..light_specular import", "from sb_scene_test_runtime.light_specular import")
+    source = source.replace("from ..lighting_mode import", "from sb_scene_test_runtime.lighting_mode import")
     source = source.replace("from .", "from sb_scene_test_runtime.importer.")
     module = types.ModuleType("sb_scene_test_runtime.importer.orchestration")
     module.__file__ = str(ADDON_ROOT / "runtime" / "importer" / "orchestration.py")
@@ -317,8 +318,10 @@ class EntityLightImportTests(unittest.TestCase):
             apply_fog_volumes=lambda root: calls.append(f"fog:{root.name}"),
             apply_area_lights=lambda root: calls.append(f"area_lights:{root.name}"),
             _bake_pom_mesh_bitangent_signs=noop, _apply_deferred_pom_background_bias=noop,
-            _flush_pending_view_layer_update=noop, _flush_pending_orphan_materials=noop, _emit_progress=noop)
+            _flush_pending_view_layer_update=noop, _flush_pending_orphan_materials=noop, _emit_progress=noop,
+            context=SimpleNamespace(scene={}))
         module.OrchestrationMixin.import_scene(importer, prefer_cycles=False)
+        self.assertEqual(importer.context.scene, {"starbreaker_game_match": 0.0})  # the emission gate (WOR-1973)
         self.assertEqual(calls, ["root-light", "child-light", "interior-light", "projectors:package", "env_probes:package",
                                  "fog:package", "area_lights:package"])
 

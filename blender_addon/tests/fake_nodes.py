@@ -62,7 +62,8 @@ _SPECS: dict[str, tuple[list[tuple[str, str]], list[tuple[str, str]]]] = {
     ),
     "ShaderNodeBsdfRefraction": ([("Color", C), ("Roughness", F), ("IOR", F), ("Normal", V)], [("BSDF", S)]),
     "ShaderNodeBsdfHair": ([("Color", C), ("Offset", F), ("RoughnessU", F), ("RoughnessV", F), ("Tangent", V)], [("BSDF", S)]),
-    "ShaderNodeLightPath": ([], [("Is Camera Ray", F), ("Is Shadow Ray", F), ("Ray Length", F)]),
+    "ShaderNodeLightPath": ([], [("Is Camera Ray", F), ("Is Shadow Ray", F), ("Is Transmission Ray", F), ("Ray Length", F),
+                                 ("Diffuse Depth", F), ("Glossy Depth", F)]),
     "ShaderNodeMixShader": ([("Fac", F), ("Shader", S), ("Shader", S)], [("Shader", S)]),
     "ShaderNodeBsdfTransparent": ([("Color", C)], [("BSDF", S)]),
     "ShaderNodeAddShader": ([("Shader", S), ("Shader", S)], [("Shader", S)]),
@@ -431,7 +432,7 @@ class FakeContext:
     #: Object properties that an Attribute node of type Object reads, by name (absent: 0).
     object_properties: dict[str, tuple] = field(default_factory=dict)
     backfacing: float = 0.0
-    #: The kind of the ray that hit the point: ``camera``, ``shadow`` or another (a bounce).
+    #: The kind of the ray that hit the point: ``camera``, ``shadow``, ``transmission`` or another (a bounce).
     ray: str = "camera"
     #: Linear RGB (Blender converts the stored byte colour) and the stored alpha.
     vertex_color: tuple = (0.2, 0.05, 0.001)
@@ -567,7 +568,10 @@ def evaluate(socket: Socket, context: FakeContext, frame: Any = None) -> Any:
     if kind == "ShaderNodeLightPath":
         if socket.name == "Ray Length":
             return context.ray_length
-        return float({"Is Camera Ray": "camera", "Is Shadow Ray": "shadow"}[socket.name] == context.ray)
+        if socket.name in ("Diffuse Depth", "Glossy Depth"):
+            return 0.0  # a camera ray, or a view through glass
+        kinds = {"Is Camera Ray": "camera", "Is Shadow Ray": "shadow", "Is Transmission Ray": "transmission"}
+        return float(kinds[socket.name] == context.ray)
     if kind == "ShaderNodeCameraData":
         return {"View Distance": context.view_distance, "View Z Depth": context.view_z_depth}[socket.name]
     if kind == "ShaderNodeTexCoord":
@@ -589,7 +593,7 @@ def evaluate(socket: Socket, context: FakeContext, frame: Any = None) -> Any:
         return tuple(context.object_properties.get(node.attribute_name, (0.0, 0.0, 0.0)))
     if kind == "ShaderNodeAttribute":
         assert node.attribute_type == "VIEW_LAYER" and socket.name == "Fac"
-        return context.scene[node.attribute_name]
+        return context.scene.get(node.attribute_name, 0.0)  # Blender reads a missing property as 0
     if kind == "ShaderNodeNewGeometry":
         return {"Position": (0.0, 0.0, 0.0), "Normal": context.normal, "Incoming": context.incoming, "Backfacing": context.backfacing}[socket.name]
     raise KeyError(kind)
