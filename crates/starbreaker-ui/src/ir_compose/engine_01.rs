@@ -624,9 +624,6 @@ pub(crate) fn resolve_colour_token(ctx: &ComposeContext<'_>, token: &str) -> Opt
         .and_then(|slot| style_colour_slot_rgba(ctx, slot))
 }
 
-/// SURFACE (shape-fill) token resolution: pure enum indexing — `Accent1`
-/// keeps its enum surface slot 4 (the medical fingerprint's darker blue),
-/// unlike the foreground path above.
 /// A node's background fill: the resolved `background_fill_colour`, else its
 /// `background_fill_colour_token` resolved as a surface colour and scaled by
 /// `background_fill_alpha`. Shared by the flat fill and the runtime-image
@@ -643,6 +640,9 @@ fn resolved_background_fill(node: &UiIrNode, ctx: &ComposeContext<'_>) -> Option
     })
 }
 
+/// SURFACE (shape-fill) token resolution: pure enum indexing — `Accent1`
+/// keeps its enum surface slot 4 (the medical fingerprint's darker blue),
+/// unlike the foreground path above.
 pub(crate) fn resolve_surface_colour_token(ctx: &ComposeContext<'_>, token: &str) -> Option<[f32; 4]> {
     let key = token.trim().to_ascii_lowercase();
     match key.as_str() {
