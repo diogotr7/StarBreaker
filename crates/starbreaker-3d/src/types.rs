@@ -991,6 +991,14 @@ pub struct LightInfo {
     pub plane_softness: Option<f32>,
     pub fade_min_distance_m: Option<f32>,
     pub fade_max_distance_m: Option<f32>,
+    /// Raw `fadeParams.minFade`: width of the near camera-distance fade-in that
+    /// starts at `fade_min_distance_m`. Null when not authored.
+    #[serde(default)]
+    pub fade_min_fade_m: Option<f32>,
+    /// Raw `fadeParams.maxFade`: width of the far camera-distance fade-out that
+    /// ends at `fade_max_distance_m`. Null when not authored.
+    #[serde(default)]
+    pub fade_max_fade_m: Option<f32>,
     pub importance: Option<i32>,
     /// Original named enum, when authored; importance is its DataCore option index.
     /// Low-level SOC parsing without a database preserves the name and leaves the index null.

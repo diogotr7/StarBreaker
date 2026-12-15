@@ -2039,7 +2039,7 @@ mod entity_palette_regressions {
 ///   <sizeParams lightRadius="..." bulbRadius="..." planeWidth="..." planeHeight="..."/>
 ///   <defaultState intensity="..." temperature="..."><color r="..." g="..." b="..."/></defaultState>
 ///   <shadowParams shadowCasting="..." maxShadowCastDist="..."/>
-///   <fadeParams minDistance="..." maxDistance="..."/>
+///   <fadeParams minDistance="..." minFade="..." maxDistance="..." maxFade="..."/>
 ///   <miscParams glowMultiplier="..." attenuationTweak="..." planeSoftness="..." specularMultiplier="..."/>
 /// </EntityComponentLight>
 /// ```
@@ -2168,6 +2168,8 @@ fn build_light_info_from_fields(
         plane_softness: source.float("miscParams.planeSoftness"),
         fade_min_distance_m: source.float("fadeParams.minDistance"),
         fade_max_distance_m: source.float("fadeParams.maxDistance"),
+        fade_min_fade_m: source.float("fadeParams.minFade"),
+        fade_max_fade_m: source.float("fadeParams.maxFade"),
         importance: source.attr("importance").and_then(|s| s.parse().ok()),
         importance_name: source
             .attr("importance")

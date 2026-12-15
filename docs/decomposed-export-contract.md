@@ -863,12 +863,24 @@ attribute.
 | `attenuation_tweak` | `miscParams.attenuationTweak` | 1.0 |
 | `plane_softness` | `miscParams.planeSoftness` | null |
 | `fade_min_distance_m`, `fade_max_distance_m` | `fadeParams.minDistance`, `maxDistance` | null |
+| `fade_min_fade_m`, `fade_max_fade_m` | `fadeParams.minFade`, `maxFade` (WOR-2014, additive) | null |
 | `importance` | component `importance` (integer or DataCore enum option index) | null |
 | `glow_multiplier` | `miscParams.glowMultiplier` | null |
 | `link_ignores_color` | `miscParams.linkIgnoresColor` (WOR-1524, additive) | null |
 | `specular_multiplier` | `miscParams.specularMultiplier` (WOR-1576, additive) | null |
 | `geom_link_brush_key` | baked light's `<GeomLink BrushID="N"/>` | null |
 | `clip_box` | `clipBoxParams.useClipBox` with the baked light's `RelativeClipBounds` + `ClipFadeAABB` | null |
+
+The four `fade_*` fields (WOR-2014, the fade widths additive) are the raw
+`LightFadeParams` of the light: the engine dims a lamp by its distance `d` to
+the camera. Measured on Clipper captures (WOR-1966, 58 lamps), the factor is a
+near fade-in over `[fade_min_distance_m, fade_min_distance_m + fade_min_fade_m]`
+times a far fade-out over `[fade_max_distance_m - fade_max_fade_m,
+fade_max_distance_m]`, each smoothstep-shaped. They inherit like the other
+fields (class component, then the soc override, attribute by attribute). A null
+field means not authored: apply no fade on that side. The exporter writes no
+default and bakes no fade into the light power; this is an engine distance rule,
+so the add-on applies it in `GAME_MATCH` only.
 
 `specular_multiplier` (WOR-1576, additive) scales the light's specular term and
 not its diffuse term: `TiledShadingFragLib` `frag_default_light_callback` does
