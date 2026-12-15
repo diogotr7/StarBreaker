@@ -24,6 +24,7 @@ import bpy
 from ..manifest import PackageBundle, SceneInstanceRecord
 from ..palette import palette_id_for_livery_instance, resolved_palette_id
 from .skybox_world import apply_package_world
+from .transparent_depth import apply_to_context as apply_transparent_depth
 from .constants import (
     PROP_INSTANCE_GLOW_JSON,
     DECAL_OFFSET_EXTERNAL_DEFAULT,
@@ -92,6 +93,7 @@ def import_package(
     with _suspend_heavy_viewports(context):
         root = importer.import_scene(prefer_cycles=prefer_cycles, palette_id=palette_id)
         apply_package_world(context, package)
+        apply_transparent_depth(context)
     importer.publish_translation_report()
     _purge_orphaned_runtime_groups()
     _purge_orphaned_file_backed_images()
@@ -404,6 +406,7 @@ def refresh_materials_for_package_root(
     if callable(flush_orphans):
         flush_orphans()
     apply_package_world(context, package)
+    apply_transparent_depth(context)
     if progress_callback is not None:
         progress_callback(0.95, "Cleaning up...")
     _purge_orphaned_managed_materials()

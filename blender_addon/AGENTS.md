@@ -62,6 +62,10 @@ prefer a one-liner or a compact code block over prose.
   shader "<name>" too big` and the material renders black. Values shared by several chains into
   one closure stay on the stack, so a chain of N projectors costs O(N) (WOR-1623; why
   projected decals draw on decal meshes, WOR-1630). Grep a render log for it before you trust a black surface.
+- Cycles ends a ray black after `transparent_max_bounces` transparent passes (default 8). Hair
+  cards stack up to ~80 deep, so a beard showed hard black strand shapes (WOR-2059). Import and
+  material refresh set Cycles' maximum, 1024 (`runtime/transparent_depth.py`); a probe that
+  builds its own scene must set it too.
 - If Cycles drops images or the linker fails with a very large file-descriptor limit,
   lower `ulimit -n` in the probe shell (WOR-683); check image-load errors before trusting a render.
 - Hair and skin packed-alpha images need a separate datablock from shared decal images;

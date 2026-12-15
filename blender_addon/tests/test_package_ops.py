@@ -255,6 +255,10 @@ def _load_package_ops() -> tuple[types.ModuleType, types.ModuleType]:
     world_stub.apply_package_world = lambda *_args: None
     sys.modules[world_stub.__name__] = world_stub
 
+    depth_stub = types.ModuleType("sb_pkg_test_runtime.transparent_depth")
+    depth_stub.apply_to_context = lambda *_args: False
+    sys.modules[depth_stub.__name__] = depth_stub
+
     importer_stub = types.ModuleType("sb_pkg_test_runtime.importer")
     importer_stub.events = []
 
