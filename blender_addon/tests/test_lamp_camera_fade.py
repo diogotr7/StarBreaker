@@ -6,7 +6,7 @@ lamp-to-camera distance; a side whose field is missing or whose fade width is no
 import importlib.util
 from pathlib import Path
 import sys
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -54,6 +54,29 @@ class CameraFadeTests(unittest.TestCase):
     def test_off_side_is_one(self):
         self.assertEqual(FADE.camera_fade((None, (2.0, 3.0)), 0.0), 1.0)
         self.assertEqual(FADE.camera_fade(((2.0, 3.0), None), 50.0), 1.0)
+
+
+class _Variables(list):
+    def new(self):
+        variable = SimpleNamespace(name="", type="", targets=[SimpleNamespace()])
+        self.append(variable)
+        return variable
+
+
+class DistanceDriverTests(unittest.TestCase):
+    """WOR-2040: a scene with no camera when the driver is first evaluated (a scene built headless,
+    or opened with none) made the camera variables fail; Blender then marks the driver invalid and
+    never evaluates it again, so every lamp kept its distance to the world origin."""
+
+    def test_camera_variables_fall_back_instead_of_failing(self):
+        driver = SimpleNamespace(variables=_Variables())
+        socket = SimpleNamespace(driver_add=lambda path: SimpleNamespace(driver=driver))
+        FADE._drive_distance(None, SimpleNamespace(outputs=[socket]), object())
+        camera = [v for v in driver.variables if v.type == "CONTEXT_PROP"]
+        self.assertEqual([v.name for v in camera], ["cx", "cy", "cz"])
+        for variable in camera:
+            self.assertTrue(getattr(variable.targets[0], "use_fallback_value", False), variable.name)
+            self.assertEqual(variable.targets[0].fallback_value, 0.0)
 
 
 if __name__ == "__main__":
