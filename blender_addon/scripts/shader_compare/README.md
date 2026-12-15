@@ -48,6 +48,8 @@ snap Blender, set `TMPDIR` to a folder under your home.
    refresh: baked probe fill, shadows from `shadow_casting`, area lamps linked to their room.
    The add-on default, Realistic, turns those off. `render_shots.py` stops on a scene whose
    packages were built in Realistic and records the mode in `render_report.json`.
+   A fix found here that is an engine shortcut, not a real rule, goes in Game match only;
+   Realistic keeps the real version (rule: `blender_addon/AGENTS.md`, "Lighting mode").
    `--paint` applies one of the package's paints (`paints.json`) after the authored
    materials, the way the add-on's paint switch does: the exterior only, with the
    paint's own material sidecar. The interior keeps its authored palette (WOR-1337).

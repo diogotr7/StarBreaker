@@ -104,6 +104,12 @@ def makes_lamp(raw: dict) -> bool:
 #: WOR-1360). The exporter has the same constant (``light_power.rs``).
 FORCED_FADE_FRACTION = 0.2
 
+#: Node names of the game-only factors (radius fade, clip box); the same as the exporter's
+#: ``light_tree.rs`` / ``light_tree_clip.rs``. ``runtime/lamp_game_terms.py`` mutes them in
+#: Realistic (WOR-1994) and keeps a copy of the names (this module is loaded on its own in tests).
+FADE_NODE = "fade window"
+CLIP_BOX_NODE = "box squared"
+
 
 def cycles_window(blender_type: str, raw: dict) -> tuple[float, float, float] | None:
     """``(rb_gpu, attenuation_tweak, radius_m)`` of a lamp that gets the Cycles window.
@@ -179,6 +185,7 @@ def build_window(node_tree, window: tuple[float, float, float]):
     gain = math("DIVIDE", math("MULTIPLY", ray_length, t / rb),
                 math("MULTIPLY_ADD", math("MAXIMUM", math("MULTIPLY_ADD", ray_length, 1.0 / rb, -1.0), 0.0), t, 1.0))
     fade = math("MULTIPLY_ADD", ray_length, -1.0 / (radius * f), 1.0 / f, clamp=True)
+    fade.node.name = FADE_NODE
     product = math("MULTIPLY", gain, fade)
     return math("MULTIPLY", product, product)
 
@@ -211,6 +218,7 @@ def build_planar_window(node_tree, radius: float):
     f = FORCED_FADE_FRACTION
     ray_length = node_tree.nodes.new("ShaderNodeLightPath").outputs["Ray Length"]
     fade = _math(node_tree, "MULTIPLY_ADD", ray_length, -1.0 / (radius * f), 1.0 / f, clamp=True)
+    fade.node.name = FADE_NODE
     return _math(node_tree, "MULTIPLY", fade, fade)
 
 
@@ -335,7 +343,9 @@ def build_clip_box(node_tree, box: dict):
             high = _math(node_tree, "LESS_THAN", u, 1.0)
         for face in (low, high):
             product = face if product is None else _math(node_tree, "MULTIPLY", product, face)
-    return _math(node_tree, "MULTIPLY", product, product)
+    squared = _math(node_tree, "MULTIPLY", product, product)
+    squared.node.name = CLIP_BOX_NODE
+    return squared
 
 
 def wire_light_strength(light_data, factors) -> None:

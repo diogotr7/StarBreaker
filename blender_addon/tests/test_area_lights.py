@@ -56,9 +56,18 @@ class _Object(dict):
         super().__init__()
         self.name, self.type, self.parent = name, kind, parent
         self.children_recursive = []
+        self.visible_glossy, self.hide_render = True, False
 
     def __bool__(self):
         return True
+
+
+class _LampData(dict):
+    """Light data: an ID that holds custom properties (``lamp_game_terms`` reads the specular copy mark)."""
+
+    def __init__(self, use_shadow):
+        super().__init__()
+        self.use_shadow, self.node_tree = use_shadow, None
 
 
 def _context(mode):
@@ -79,7 +88,7 @@ class AreaLightRefreshTests(unittest.TestCase):
         for name in ("navigation", "ceiling"):
             lamp = _Object(name + ".001", "LIGHT", helper)
             lamp[module.PROP_SOURCE_NODE_NAME] = name
-            lamp.data = SimpleNamespace(use_shadow=True)
+            lamp.data = _LampData(use_shadow=True)
             lamps.append(lamp)
         root.children_recursive = [anchor, helper, *lamps]
 
@@ -104,7 +113,7 @@ class AreaLightRefreshTests(unittest.TestCase):
         root = _Object("package")
         lamp = _Object("ceiling", "LIGHT", root)
         lamp[module.PROP_SOURCE_NODE_NAME] = "ceiling"
-        lamp.data = SimpleNamespace(use_shadow=False)
+        lamp.data = _LampData(use_shadow=False)
         # The state a Game match run left: the lamp linked to a receiver set of this package.
         receivers = _Object("SB Area container/room")
         receivers[module.PROP_AREA_RECEIVERS] = root
@@ -132,7 +141,7 @@ class AreaLightRefreshTests(unittest.TestCase):
         module = _load_area_lights()
         root = _Object("package")
         lamp = _Object("lamp", "LIGHT", root)
-        lamp.data = SimpleNamespace(use_shadow=False)
+        lamp.data = _LampData(use_shadow=False)
         root.children_recursive = [lamp]
         importer = module.AreaLightsMixin()
         importer.package_root = root

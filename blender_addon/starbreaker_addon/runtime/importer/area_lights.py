@@ -8,7 +8,9 @@ a shadow instead, which darkened the lit cockpit to about half of the game.
 
 ``apply_area_lights`` runs at the end of an import and of each material refresh (``package_ops``),
 and when the scene's lighting mode changes (``runtime/lighting_mode.py``). In the Realistic mode
-(WOR-1897) it links no lamp and turns every lamp's shadow on. In Game match it:
+(WOR-1897) it links no lamp and turns every lamp's shadow on. In both modes it first switches the
+lamps' game-only terms (radius fade, clip box, specular split; ``runtime/lamp_game_terms.py``,
+WOR-1994). In Game match it:
 
 1. sorts every mesh of the package into the room (``interiors[].room_volumes[]``, any container:
    the volumes meet in world space) that holds its world bounding-box centre, an object-level
@@ -46,6 +48,7 @@ import mathutils
 from .. import area_light_records as alr
 from .. import light_link_budget as budget
 from .. import room_containment as rooms
+from ..lamp_game_terms import apply_lamp_game_terms
 from ..lighting_mode import is_game_match, lighting_mode
 from ..constants import (
     PROP_AREA_EMPTY_RECEIVER,
@@ -91,8 +94,11 @@ class AreaLightsMixin:
         if package_root is None:
             return {}
         remove_area_lights(package_root)
-        if not is_game_match(self.context):
-            return self._realistic_lamps(package_root)
+        game_match = is_game_match(self.context)
+        lamps = [obj for obj in package_root.children_recursive if obj.type == "LIGHT"]
+        game_terms = apply_lamp_game_terms(lamps, game_match)
+        if not game_match:
+            return self._realistic_lamps(package_root, lamps, game_terms)
         view_layer = getattr(self.context, "view_layer", None)
         if view_layer is not None:
             view_layer.update()  # fresh matrix_world
@@ -198,6 +204,7 @@ class AreaLightsMixin:
             "receivers_per_room": receiver_counts,
             "lamps_over_link_limit": sum(lamps_per_room[key] for key in over_limit),
             "rooms_over_link_limit": over_limit,
+            **game_terms,
         }
         package_root[PROP_AREA_LIGHT_REPORT] = json.dumps(report, sort_keys=True)
         print(f"StarBreaker area lights: {report['lamps_linked']} lamps linked to {len(receivers)} receiver sets, "
@@ -207,13 +214,12 @@ class AreaLightsMixin:
                   f"lamps of {len(over_limit)} rooms keep their shadow and light every surface")
         return report
 
-    def _realistic_lamps(self, package_root: Any) -> dict[str, Any]:
+    def _realistic_lamps(self, package_root: Any, lamps: list[Any], game_terms: dict[str, int]) -> dict[str, Any]:
         """Realistic lighting (WOR-1897): every lamp casts a shadow and lights every surface."""
-        lamps = [obj for obj in package_root.children_recursive if obj.type == "LIGHT"]
         for lamp in lamps:
             lamp.data.use_shadow = True
         report = {"lighting_mode": lighting_mode(self.context), "shadow_on": len(lamps), "shadow_off": 0,
-                  "lamps_linked": 0}
+                  "lamps_linked": 0, **game_terms}
         package_root[PROP_AREA_LIGHT_REPORT] = json.dumps(report, sort_keys=True)
         print(f"StarBreaker area lights: realistic lighting, {len(lamps)} lamps cast shadows, none linked")
         return report
