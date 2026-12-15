@@ -634,7 +634,17 @@ fn entity_record_attach_def_type(
         .filter(|attach_def_type| !attach_def_type.is_empty())
 }
 
+/// The UI binding of an entity record, plus its map frame type (radar/map
+/// displays: `UIMapEntityComponentParams.frameType`, see
+/// `UiBinding::ui_map_frame_type`).
 pub(crate) fn ui_binding_for_record(db: &Database, record: &Record) -> Option<UiBinding> {
+    let mut binding = ui_binding_from_components(db, record)?;
+    binding.ui_map_frame_type =
+        query_string_path(db, record, "Components[UIMapEntityComponentParams].frameType");
+    Some(binding)
+}
+
+fn ui_binding_from_components(db: &Database, record: &Record) -> Option<UiBinding> {
     let owner_source_file =
         query_string_path(db, record, "Components[UIOwnerEntityComponentParams].element.sourceFile");
     let runtime_image_source = query_string_path(
@@ -692,6 +702,7 @@ pub(crate) fn ui_binding_for_record(db: &Database, record: &Record) -> Option<Ui
                 generated_confidence: None,
                 ui_screen_aspect_w_over_h: None,
                 ui_screen_corners: None,
+                ui_map_frame_type: None,
             });
         }
     }
@@ -747,6 +758,7 @@ pub(crate) fn ui_binding_for_record(db: &Database, record: &Record) -> Option<Ui
                 generated_confidence: None,
                 ui_screen_aspect_w_over_h: None,
                 ui_screen_corners: None,
+                ui_map_frame_type: None,
             });
         }
     }
@@ -901,6 +913,7 @@ pub(crate) fn ui_binding_for_record(db: &Database, record: &Record) -> Option<Ui
         generated_confidence: None,
         ui_screen_aspect_w_over_h: None,
         ui_screen_corners: None,
+        ui_map_frame_type: None,
     })
 }
 
@@ -1661,6 +1674,10 @@ fn classify_canvas_fallback_literal(value: String) -> (Option<String>, Option<St
         (None, Some(value))
     }
 }
+
+#[cfg(test)]
+#[path = "child_payload_map_frame_tests.rs"]
+mod map_frame_tests;
 
 #[cfg(test)]
 mod tests {

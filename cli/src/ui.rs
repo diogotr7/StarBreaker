@@ -287,6 +287,7 @@ fn parse_ui_binding(v: &Value) -> Option<UiBinding> {
         ui_screen_corners: obj
             .get("ui_screen_corners")
             .and_then(|v| serde_json::from_value(v.clone()).ok()),
+        ui_map_frame_type: opt_str("ui_map_frame_type"),
     })
 }
 

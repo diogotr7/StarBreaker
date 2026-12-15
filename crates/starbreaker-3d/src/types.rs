@@ -881,6 +881,13 @@ pub struct UiBinding {
     /// Not part of the render identity. `None` when `ui_screen_aspect_w_over_h`
     /// has no mesh to measure or the mesh has no UVs.
     pub ui_screen_corners: Option<[[f32; 3]; 4]>,
+    /// The entity's `UIMapEntityComponentParams.frameType` (radar and map
+    /// displays only): `Sphere3D` is a 3D holo volume the game draws as a
+    /// holographic projection (no flat plane, so no corners); `Ellipse2DRTT`
+    /// renders into a target shown on a screen mesh. Lets the ship UI
+    /// scoreboard keep holo radars out of the flat-screen compare (WOR-2020).
+    /// Not part of the render identity. `None` for every other binding.
+    pub ui_map_frame_type: Option<String>,
 }
 
 pub struct EntityPayload {
