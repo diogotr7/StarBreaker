@@ -560,12 +560,22 @@ printing.
   `apply_light_state`. An Attribute node cannot read inside a JSON string.
 - Lighting mode (WOR-1897, scene setting `starbreaker_lighting_mode`, `runtime/lighting_mode.py`):
   `GAME_MATCH` runs the engine's shortcuts below (probe fill, lamp MIS off, shadows from
-  `shadow_casting`, area light linking); `REALISTIC` (default) leaves them out, every lamp casts
-  a shadow and Cycles does bounce and reflections. The light power, window, clip box and
-  `specular_multiplier` split are the same in both. A change runs the probe and area passes
+  `shadow_casting`, area light linking, and since WOR-1994 the light radius fade, the clip box
+  and the `specular_multiplier` split); `REALISTIC` (default) leaves them out: every lamp casts
+  a shadow, lights past its radius and box with its full specular, and Cycles does bounce and
+  reflections. The light power and the window's falloff curve are the same in both
+  (`runtime/lamp_game_terms.py` switches the rest on the lamp trees' named nodes `fade window`
+  and `box squared`, and on the glossy copies). A change runs the probe and area passes
   again on every package (each undoes its last run first); no material is rebuilt. The
   shader-compare builders set `GAME_MATCH`; `render_shots.py` stops on a Realistic scene.
   A probe that does not register the add-on must define the setting itself to test Game match.
+  **Rule for new changes (the owner, WOR-1317 / WOR-1994):** a change to shaders, lights or
+  effects that makes the render less physically real only to look like the game (an engine
+  shortcut: probe fill, no shadow, light linking, a light cut-off, glow that lights nothing) goes
+  in `GAME_MATCH` only. A real engine rule, missing data or a bug fix goes in both. Then check
+  `REALISTIC` for the side effect and compensate there in a realistic way: one rule for all
+  ships, from game data where possible, never so far that it looks wrong (a glowing strip must
+  still look lit). Not sure it is "less real"? Keep it in `GAME_MATCH` only and ask.
 - Baked environment probes (`interiors[].environment_probes[]`, WOR-1825/WOR-1828,
   `importer/environment_probes.py`, nodes `importer/environment_probe_nodes.py`, bpy-free math
   `runtime/env_probe_utils.py`): the engine's indoor fill is its probe loop, diffuse
