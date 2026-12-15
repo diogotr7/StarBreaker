@@ -53,6 +53,10 @@ Lessons for the test suite, headless Blender probes and UI screenshots. Moved fr
 
 - `bpy.app.timers` never fire in `blender -b`: a probe of a timer-driven operator calls the
   timer function itself (`tests/character_cli_blender_probe.py`, `character.operators._tick`).
+- Xvfb is not on PATH here: it is extracted at `~/.cache/xvfb/root/usr/bin/Xvfb`. Start it with
+  `LD_LIBRARY_PATH=~/.cache/xvfb/root/usr/lib/x86_64-linux-gnu Xvfb :97 -screen 0 1600x900x24 -xkbdir /usr/share/X11/xkb &`,
+  then run Blender with `DISPLAY=:97 XDG_RUNTIME_DIR= WAYLAND_DISPLAY=` (else the snap picks Wayland and exits).
+  Stop it with `pkill -f "Xvfb :97"` as its own command (never in the chain that needs the result).
 - UI screenshots on a machine with no free display: a private Xvfb from the `xvfb` .deb
   (`apt-get download xvfb && dpkg-deb -x`, no root) on its own display number; never another
   user's display. Open a saved `.blend` (no splash). `Region.active_panel_category` can be set

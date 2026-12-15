@@ -130,7 +130,7 @@ def put_on(scene: bpy.types.Scene, path, mode: str, frame: int) -> str:
         message = f"Posed {posed} bones at frame {frame}."
     else:
         posed, _, missing = clips_scene.play(scene, armature, asset)
-        message = f"Playing on {posed} bones, scene frames {scene.frame_start} to {scene.frame_end}."
+        message = f"Playing: frames {scene.frame_start} to {scene.frame_end}."
     if missing:
         message += f" {len(missing)} bones of the clip are not on the armature."
     return message
@@ -345,7 +345,7 @@ def draw_poses(layout: bpy.types.UILayout, context: bpy.types.Context, character
     if left_out:
         note = layout.row()
         note.enabled = False
-        note.label(text=f"{left_out} additive clips left out (they need a base pose)")
+        note.label(text=f"{left_out} additive clips left out")
     _status(layout)
 
 
