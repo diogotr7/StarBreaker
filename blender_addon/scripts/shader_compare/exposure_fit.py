@@ -13,7 +13,10 @@ Each is checked leave-one-out. A third rule, ``engine``, fits nothing: it is the
 compensation curve of the engine's CVar defaults (``auto_exposure.ExposureParams``, WOR-1525). With ``--exr``, it also prints the median display-linear
 luminance of the render over the game frame (left third, right third, whole frame; rows
 1/4 to 3/4) at each rule's exposure: the WOR-1448 done line. That needs OpenEXR
-(``uv run --with openexr``).
+(``uv run --with openexr``). The check reads each shot's noisy pass (``noisy_exr``, the
+denoiser's input; WOR-1991), never the denoised picture: the denoiser can remove light that
+arrives as a few bright samples. A report from before ``noisy_exr`` stops the check; render
+the shots again.
 
     uv run [--with openexr] python blender_addon/scripts/shader_compare/exposure_fit.py \
         shots.json [--exr]
@@ -48,7 +51,8 @@ def load_rows(spec: dict) -> list[dict]:
         game = implied_ev_compensation(load_png(Path(files["game"])), fov)
         rows.append({"shot": shot, "ev": rendered["metering"]["ev"], "comp": game["ev_compensation"],
                      "neutral": MIDDLE_GREY / 2.0 ** rendered["metering"]["log_lum_metered"],
-                     "exr": Path(files["report"]).parent / rendered["exr"], "game": Path(files["game"])})
+                     "noisy_exr": Path(files["report"]).parent / rendered["noisy_exr"] if "noisy_exr" in rendered else None,
+                     "game": Path(files["game"])})
     rows.sort(key=lambda r: r["ev"])
     for r in rows:
         r["game_exposure"] = r["neutral"] * 2.0 ** r["comp"]
@@ -107,9 +111,12 @@ def main() -> None:
               "  " + ", ".join(f"{e:+.2f}" for e in errors))
     if not args.exr:
         return
-    print("render / game median (left, right, all) at each rule's exposure, full fit:")
+    old = [r["shot"] for r in rows if r["noisy_exr"] is None]
+    if old:
+        raise SystemExit(f"no noisy pass for {old}: render them again with render_shots.py (WOR-1991)")
+    print("render (noisy pass) / game median (left, right, all) at each rule's exposure, full fit:")
     for r in rows:
-        render = read_exr_luminance(r["exr"])
+        render = read_exr_luminance(r["noisy_exr"])
         game = region_medians(display_linear(load_png(r["game"])) @ REC709)
         cells = []
         for rule in RULES:

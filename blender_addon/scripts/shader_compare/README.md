@@ -93,8 +93,8 @@ snap Blender, set `TMPDIR` to a folder under your home.
    If you rebuild the scene, use the same `--pitch-deg`/`--roll-deg`/`--yaw-deg`/`--offset-m`, or solve again
    (the scene keeps it in `sc_ship_placement`).
 
-4. **Render** (each shot: linear `<name>.exr`, `<name>.png` with the game's tone
-   map, and the GPU memory):
+4. **Render** (each shot: linear `<name>.exr`, its noisy pass `<name>.noisy.exr`,
+   `<name>.png` with the game's tone map, and the GPU memory):
 
    ```bash
    blender -b --factory-startup <ship>_compare.blend \
@@ -115,6 +115,12 @@ snap Blender, set `TMPDIR` to a folder under your home.
    scene or light-sampling fault: find it, do not raise samples. The report records
    `samples`, `denoiser` and `denoiser_gpu`.
 
+   Scores read the noisy pass (WOR-1991): `<name>.noisy.exr` is the Noisy Image pass,
+   the denoiser's input, written by a compositor File Output node during the same render
+   (no extra render time). The denoiser can remove light that arrives as a few bright
+   samples from a rarely-sampled lamp (Hyun cockpit ceiling: noisy 1.36 of the game,
+   denoised 0.20), so `<name>.exr` is the picture and compare scores use `noisy_exr`.
+
    `render_report.json` has `gpu_idle_mib` (other programs, before the render)
    and `gpu_peak_mib` for each shot. The scene's own use is the peak minus the
    first shot's idle value.
@@ -124,7 +130,7 @@ snap Blender, set `TMPDIR` to a folder under your home.
    render reports, cameras and game frames of several shots. It fits the engine's
    `CalculateEVCompensation` (one line) and a constant exposure, checks each fit
    leave-one-out, and with `--exr` prints the render/game median ratios at each fit's
-   exposure (`uv run --with openexr`). Results: `docs/game-tone-map-and-exposure.md`.
+   exposure, measured on each shot's noisy pass (a report without `noisy_exr` stops it) (`uv run --with openexr`). Results: `docs/game-tone-map-and-exposure.md`.
 
 6. **Interior shots** (WOR-1586): `open_doors.py -- <out.blend>` on a compare scene snaps every
    `SCItemDoor` `__door_open` clip to its last frame (`build_hangar_rig.set_open_pose`) and saves
