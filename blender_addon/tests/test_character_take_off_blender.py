@@ -35,10 +35,8 @@ PACK = os.environ.get("STARBREAKER_TAKE_OFF_PACK", "")
 
 
 def _rows(block: dict) -> dict:
-    """The block, its rows by key (a given-back row takes the place of the item's rows, not
-    the program's tree order) and without `given_back` (the fast path drops it)."""
-    rows = {k: sorted(block.get(k) or [], key=lambda r: r["port"]) for k in ("slots", "ports")}
-    return {**{k: v for k, v in block.items() if k != "given_back"}, **rows}
+    """The block without `given_back` (the fast path drops it); rows stay in their order."""
+    return {k: v for k, v in block.items() if k != "given_back"}
 
 
 def _run(port: str, mode: str) -> dict:
