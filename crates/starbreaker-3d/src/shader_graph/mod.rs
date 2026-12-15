@@ -50,7 +50,7 @@ mod texmod;
 pub use texmod::texture_matrix;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 #[cfg(test)]
 mod texture_missing_tests;
 #[cfg(test)]
