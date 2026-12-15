@@ -24,6 +24,7 @@ writer did for a fresh package:
   `starbreaker_character_choices`): those objects are hidden; ones this module
   hid before and that are no longer hidden are shown again. A face choice runs
   the same path with the outfit worn (`refresh_visibility`).
+  `worn_outfit(root)` is the outfit block it wears.
 
 `slot_anchors(root, outfit)` gives the anchor bone of each worn piece, by port
 key: a rigid item's port bone, or the bone with the largest skin weight over a
@@ -311,6 +312,11 @@ def set_visibility(root: bpy.types.Object, outfit: dict, scene: dict) -> None:
     for asset, anchor in _anchors(root).items():
         for obj in _tree(anchor):
             _set_hidden(obj, asset in hidden)
+
+
+def worn_outfit(root: bpy.types.Object) -> dict:
+    """The outfit block the character of `root` wears."""
+    return _previous_outfit(root, _scene_json(root))
 
 
 def refresh_visibility(root: bpy.types.Object) -> None:

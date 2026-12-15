@@ -150,8 +150,12 @@ prefer a one-liner or a compact code block over prose.
 - An armour swap adds pieces with no new `scene.blend` (`character/armour_scene.py`): link the asset's
   objects (`libraries.load(link=True)`), `obj.copy()` each (a local object, its mesh stays linked), then
   remove the linked objects. Probe `tests/character_armour_swap_probe.py` checks a swap against a fresh export.
-  Pick / clear only start a build; `armour_ops.apply_outfit` changes the block and pushes the undo step
+  A pick and most clears start a build; `armour_ops.apply_outfit` changes the block and pushes the undo step
   when the result arrives: `tests/character_apply_outfit_probe.py` checks it (synthetic, WOR-1723).
+- A `character build` call costs 10 s or more, also when it writes nothing. A clear of a rigid item that hides no port,
+  publishes no `head_tags` and owns no row needs no call: `character/take_off.py` (bpy-free) gives the outfit less the item,
+  `armour_ops.take_off` applies it (~0.4 s). A garment still takes the call (zones and transferable ports change). Probe:
+  `tests/character_take_off_probe.py`, test `test_character_take_off_blender.py` (game data, WOR-1917).
 - A character package nests the armature below the head's anchor, and rigid items below the armature:
   one item's objects stop at an armature and at another `starbreaker_mesh_asset` (`armour_scene._tree`),
   or hiding a covered head hides the armature too. `tests/character_armour_outfits_probe.py` checks

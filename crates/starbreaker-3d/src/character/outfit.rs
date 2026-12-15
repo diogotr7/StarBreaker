@@ -21,7 +21,7 @@
 //! - [`Outfit::scene_block`]: the `root_entity.character.outfit` block of a
 //!   package that keeps what is covered (`docs/decomposed-export-contract.md`,
 //!   "Character pieces"): each piece with its record, port, type, material,
-//!   object and covered zones, and the covered CHF ports and objects.
+//!   object, covered zones and hidden ports, and the covered CHF ports and objects.
 //! - `Outfit::rigid`: the loadout's rigid items ([`RigidPiece`]: a backpack on
 //!   the core's bone port), each with the piece that owns its port, the
 //!   [`super::rigid::Mount`] (helper chosen by the wearer's and the item's
@@ -254,6 +254,7 @@ impl Outfit {
                     "geometry": piece_geometry_path(&g.source.skin_path),
                     "covered_zones": zones(&g.hidden_zones),
                     "head_tags": g.garment.clothing.head_tags,
+                    "hidden_ports": g.garment.clothing.hidden_ports,
                 })
             })
             .collect();
@@ -279,6 +280,7 @@ impl Outfit {
                     "carry_style": r.grip.as_ref().map(|(_, style)| style.as_str()),
                     "loadout": r.loadout,
                     "head_tags": r.garment.clothing.head_tags,
+                    "hidden_ports": r.garment.clothing.hidden_ports,
                 })
             })
             .collect();
