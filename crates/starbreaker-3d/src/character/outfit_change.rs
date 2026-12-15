@@ -13,7 +13,8 @@
 //!   (`Data/Objects/...` for `Data/objects/...`).
 //! - [`fast_export`]: the outfit export, kept only when it needs no new file:
 //!   each reusable asset it holds is on disk, and each mesh, sidecar and
-//!   sidecar shader graph its outfit block names is on disk at that path.
+//!   sidecar shader graph and texture its outfit block names is on disk at
+//!   that path.
 //!   `None`: the caller runs the full export.
 
 use std::collections::HashMap;
@@ -124,8 +125,8 @@ pub(crate) fn name_on_disk(existing: &HashMap<String, String>, outfit: &mut serd
 }
 
 /// The first file an `outfit` block names that is not under `root`: a
-/// mesh, a material sidecar, or a shader graph a sidecar names (a sidecar
-/// written before its graphs, WOR-1915).
+/// mesh, a material sidecar, or a shader graph or texture a sidecar names (a
+/// sidecar written before its graphs, WOR-1915, or its textures).
 fn missing_asset(root: &Path, outfit: &serde_json::Value) -> Option<String> {
     let mut all = Vec::new();
     for_each_object(&mut outfit.clone(), &mut |object| all.push(object.clone()));
@@ -150,8 +151,35 @@ fn missing_asset(root: &Path, outfit: &serde_json::Value) -> Option<String> {
                 }
             }
         }
+        if let Some(texture) = texture_paths(&value).into_iter().find(|p| !root.join(p).is_file()) {
+            return Some(texture);
+        }
     }
     None
+}
+
+/// Every texture a sidecar names: each `export_path` string in it (texture
+/// slots, derived textures). The full export writes a sidecar and its
+/// textures in no fixed order, so a stopped swap can leave a sidecar
+/// without them.
+fn texture_paths(sidecar: &serde_json::Value) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut stack = vec![sidecar];
+    while let Some(v) = stack.pop() {
+        match v {
+            serde_json::Value::Object(map) => {
+                for (key, child) in map {
+                    match child.as_str() {
+                        Some(path) if key == "export_path" => out.push(path.to_owned()),
+                        _ => stack.push(child),
+                    }
+                }
+            }
+            serde_json::Value::Array(items) => stack.extend(items),
+            _ => {}
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -184,7 +212,10 @@ mod tests {
     #[test]
     fn an_outfit_needs_its_meshes_sidecars_and_their_graphs() {
         let root = root("missing");
-        let sidecar = json!({"submaterials": [{"shader_graph": {"variant_key": "k1"}}, {}]});
+        let sidecar = json!({"submaterials": [
+            {"shader_graph": {"variant_key": "k1"}, "texture_slots": [{"export_path": "Data/objects/a_diff.png"}]},
+            {"texture_slots": [{"export_path": null}]},
+        ]});
         put(&root, "Data/objects/a.blend", b"");
         put(&root, "Data/objects/a.materials.json", sidecar.to_string().as_bytes());
         let outfit = json!({
@@ -195,6 +226,8 @@ mod tests {
         let graph = format!("{}/k1.json", crate::shader_graph::GRAPH_DIR);
         assert_eq!(missing_asset(&root, &outfit), Some(graph.clone()), "a sidecar's graph");
         put(&root, &graph, b"{}");
+        assert_eq!(missing_asset(&root, &outfit), Some("Data/objects/a_diff.png".into()), "a sidecar's texture");
+        put(&root, "Data/objects/a_diff.png", b"");
         assert_eq!(missing_asset(&root, &outfit), Some("Data/sight.blend".into()), "a rigid item's loadout part");
         put(&root, "Data/sight.blend", b"");
         assert_eq!(missing_asset(&root, &outfit), None);
