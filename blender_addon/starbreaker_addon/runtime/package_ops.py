@@ -23,6 +23,7 @@ import bpy
 
 from ..manifest import PackageBundle, SceneInstanceRecord
 from ..palette import palette_id_for_livery_instance, resolved_palette_id
+from .skybox_world import apply_package_world
 from .constants import (
     PROP_INSTANCE_GLOW_JSON,
     DECAL_OFFSET_EXTERNAL_DEFAULT,
@@ -87,6 +88,7 @@ def import_package(
     importer = PackageImporter(context, package, progress_callback=progress_callback)
     with _suspend_heavy_viewports(context):
         root = importer.import_scene(prefer_cycles=prefer_cycles, palette_id=palette_id)
+        apply_package_world(context, package)
     importer.publish_translation_report()
     _purge_orphaned_runtime_groups()
     _purge_orphaned_file_backed_images()
@@ -396,6 +398,7 @@ def refresh_materials_for_package_root(
     flush_orphans = getattr(importer, "_flush_pending_orphan_materials", None)
     if callable(flush_orphans):
         flush_orphans()
+    apply_package_world(context, package)
     if progress_callback is not None:
         progress_callback(0.95, "Cleaning up...")
     _purge_orphaned_managed_materials()
@@ -571,6 +574,7 @@ class MaterialRefreshSession:
                 update = getattr(view_layer, "update", None) if view_layer is not None else None
                 if callable(update):
                     update()
+            apply_package_world(self.context, self.package)
             self._objects_finalized = True
         finally:
             self._context_stack.close()

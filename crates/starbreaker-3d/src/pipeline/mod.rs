@@ -187,6 +187,9 @@ pub struct ExportOptions {
     /// Example: `ship` writes manifests to `Packages/ship/<package>/...` while
     /// still keeping shared assets under `Data/...`.
     pub decomposed_package_subdir: Option<String>,
+    /// Attach this Skybox OC's environment to a full decomposed package.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub world_socpak: Option<String>,
     /// Decomposed fast path: emit only UI-generated images and required scene manifests.
     /// Projected texture paths in this mode remain PNG-only.
     pub ui_only_files: bool,
@@ -225,6 +228,7 @@ impl Default for ExportOptions {
             apply_default_animation_pose: true,
             default_animation_tags: vec!["landing_gear_extend".to_string()],
             decomposed_package_subdir: None,
+            world_socpak: None,
             ui_only_files: false,
             socpak_path_filter: None,
             geometry_tag: None,
@@ -579,12 +583,26 @@ where
     use crate::decomposed::DecomposedInput;
     use crate::socpak;
 
-    ensure_supported_export_options(opts)?;
     check_socpak_decomposed_options(opts)?;
+
+    let mut options = opts.clone();
+    let skybox_only = if let [path] = socpak_paths {
+        crate::skybox::is_skybox(p4k, path)?
+    } else {
+        false
+    };
+    let interior_paths = if skybox_only {
+        options.world_socpak = Some(socpak_paths[0].clone());
+        &[][..]
+    } else {
+        socpak_paths
+    };
+    let opts = &options;
+    ensure_supported_export_options(opts)?;
 
     let identity = glam::Mat4::IDENTITY.to_cols_array_2d();
     let mut payloads = Vec::new();
-    for socpak_path in socpak_paths {
+    for socpak_path in interior_paths {
         if opts
             .socpak_path_filter
             .as_ref()

@@ -54,7 +54,11 @@ fn ensure_supported_export_format(opts: &ExportOptions) -> Result<(), Error> {
 
 pub(crate) fn ensure_supported_export_options(opts: &ExportOptions) -> Result<(), Error> {
     ensure_supported_export_kind(opts)?;
-    ensure_supported_export_format(opts)
+    ensure_supported_export_format(opts)?;
+    if opts.world_socpak.is_some() && (opts.kind != ExportKind::Decomposed || opts.ui_only_files) {
+        return Err(Error::UnsupportedExportFormat("skybox world requires a full decomposed package".into()));
+    }
+    Ok(())
 }
 
 /// Export a single entity's mesh, materials, textures, NMC, and palette from DataCore + P4k.

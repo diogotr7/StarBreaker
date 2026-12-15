@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import json
+import math
 import stat
 from pathlib import Path
 from typing import Any, Mapping
@@ -852,6 +853,29 @@ class EngineGlowControl:
 
 
 @dataclass(frozen=True)
+class SkyboxWorldRecord:
+    """A package's linear-radiance environment in the scene frame."""
+
+    environment: str
+    strength: float
+
+    @classmethod
+    def from_value(cls, value: Any) -> SkyboxWorldRecord | None:
+        data = _as_dict(value)
+        if data.get("kind") != "skybox" or data.get("projection") != "equirectangular":
+            return None
+        environment = _normalize_relative_path(_as_str(data.get("environment")))
+        strength = data.get("strength")
+        if not environment or not environment.lower().startswith("data/") or ".." in environment.split("/"):
+            raise ValueError("Skybox world needs an export-root-relative path under Data/")
+        if not isinstance(strength, (int, float)) or isinstance(strength, bool):
+            raise ValueError("Skybox world needs a numeric strength")
+        if not math.isfinite(strength) or strength < 0:
+            raise ValueError("Skybox world strength must be finite and nonnegative")
+        return cls(environment=environment, strength=float(strength))
+
+
+@dataclass(frozen=True)
 class SceneManifest:
     children: list[SceneInstanceRecord]
     interiors: list[InteriorContainerRecord]
@@ -860,6 +884,7 @@ class SceneManifest:
     engine_glow_control: EngineGlowControl | None
     version: int
     raw: JsonDict
+    world: SkyboxWorldRecord | None = None
 
     @classmethod
     def from_file(cls, path: Path) -> SceneManifest:
@@ -877,6 +902,7 @@ class SceneManifest:
             engine_glow_control=EngineGlowControl.from_value(controls.get("engine_glow")),
             version=int(data.get("version", 1)),
             raw=data,
+            world=SkyboxWorldRecord.from_value(data.get("world")),
         )
 
 

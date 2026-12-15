@@ -251,6 +251,10 @@ def _load_package_ops() -> tuple[types.ModuleType, types.ModuleType]:
     validators_stub._purge_orphaned_runtime_groups = lambda: 0
     sys.modules["sb_pkg_test_runtime.validators"] = validators_stub
 
+    world_stub = types.ModuleType("sb_pkg_test_runtime.skybox_world")
+    world_stub.apply_package_world = lambda *_args: None
+    sys.modules[world_stub.__name__] = world_stub
+
     importer_stub = types.ModuleType("sb_pkg_test_runtime.importer")
     importer_stub.events = []
 
