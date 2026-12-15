@@ -289,12 +289,22 @@ def render_shot(scene: bpy.types.Scene, shot: ShotCamera, out: Path, opts: dict)
 
 
 def switch_lighting_mode(mode: str) -> None:
-    """Set the scene's lighting mode the way the add-on's Lighting setting does: the setting's update
-    callback runs the probe and area light passes again on every package (``apply_lighting_mode``)."""
+    """Set the scene's lighting mode and run the probe and area light passes again on every package,
+    as the add-on's Lighting setting does (``apply_lighting_mode``). Blender prints and swallows an
+    error raised in a property's update callback, so the passes run again here, outside it: a failed
+    switch stops the run with its own error. Each pass first undoes its last run, so the second run
+    gives the same scene. (Blender 5 keeps an RNA property apart from the ID properties, so writing
+    ``scene[prop]`` to skip the callback does not set the mode.)"""
     import starbreaker_addon
+    from starbreaker_addon.runtime.lighting_mode import apply_lighting_mode
 
     starbreaker_addon.register()
-    setattr(bpy.context.scene, SCENE_LIGHTING_MODE_PROP, mode)
+    scene = bpy.context.scene
+    setattr(scene, SCENE_LIGHTING_MODE_PROP, mode)
+    if getattr(scene, SCENE_LIGHTING_MODE_PROP) != mode:
+        raise SystemExit(f"--lighting-mode {mode}: the scene setting reads "
+                         f"{getattr(scene, SCENE_LIGHTING_MODE_PROP)} after the switch")
+    apply_lighting_mode(bpy.context)
 
 
 def lighting_mode(wanted: str = LIGHTING_MODE_GAME_MATCH) -> str:

@@ -82,6 +82,35 @@ class RenderShotsArgsTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.rs.lighting_mode("REALISTIC")
 
+    def lighting_stub(self, apply) -> types.ModuleType:
+        module = types.ModuleType("starbreaker_addon.runtime.lighting_mode")
+        module.apply_lighting_mode = apply
+        sys.modules["starbreaker_addon.runtime.lighting_mode"] = module
+        self.addCleanup(sys.modules.pop, "starbreaker_addon.runtime.lighting_mode", None)
+        return module
+
+    def scene(self) -> types.SimpleNamespace:
+        # A plain attribute: the stub has no update callback, as when Blender swallows its error.
+        scene = types.SimpleNamespace()
+        sys.modules["bpy"].context.scene = scene
+        return scene
+
+    def test_a_failed_mode_switch_stops_the_run(self) -> None:
+        """WOR-2073 review: Blender swallows an error in a property's update callback, so the switch
+        must run the passes itself and let their error through."""
+        self.scene()
+        self.lighting_stub(mock.MagicMock(side_effect=RuntimeError("Cannot tell which export")))
+        with self.assertRaises(RuntimeError):
+            self.rs.switch_lighting_mode("GAME_MATCH")
+
+    def test_the_mode_switch_sets_the_mode_then_runs_the_passes_once(self) -> None:
+        scene = self.scene()
+        seen = []
+        self.lighting_stub(lambda context: seen.append(getattr(context.scene, "starbreaker_lighting_mode")))
+        self.rs.switch_lighting_mode("REALISTIC")
+        self.assertEqual(seen, ["REALISTIC"])
+        self.assertIs(sys.modules["bpy"].context.scene, scene)
+
 
 if __name__ == "__main__":
     unittest.main()
