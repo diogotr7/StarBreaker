@@ -10,9 +10,14 @@ OpenImageDenoise on the GPU (the GPU devices are turned on also for ``--device c
 denoise runs there). ``--samples`` is 64 by default; more than 256 stops the script. The report
 records the samples, the denoiser and ``denoiser_gpu`` (false: no GPU, the denoise ran on the CPU).
 
+Scores are measured on the noisy pass (the owner's decision, WOR-1991): each shot also saves
+``<name>.noisy.exr``, the Noisy Image pass, which is the denoiser's input. The denoiser can remove
+light that arrives as a few bright samples from a rarely-sampled lamp (Hyun cockpit ceiling, -80%),
+so the denoised ``<name>.exr`` is the picture and the noisy pass is what compare tools measure.
+
 Each ``--camera`` is a camera file of the camera solve (``camera_spec.py``), solved on
 this same .blend, so it is in this scene's world space. For each one: ``<name>.exr`` (linear scene light, for the compare
-tool), ``<name>.png`` (the game's SDR display map of the EXR, ``game_tonemap.py``, with
+picture), ``<name>.noisy.exr`` (the same render before the denoise, for the compare scores), ``<name>.png`` (the game's SDR display map of the EXR, ``game_tonemap.py``, with
 ``--exposure`` and ``--toe``), then ``render_report.json`` with the time and
 memory of each shot. ``--exposure auto`` (the default) meters each shot the way the engine
 does (the add-on's ``runtime/auto_exposure.py``, WOR-1389) and records the metering in the report; a number is a
@@ -151,6 +156,35 @@ def setup(scene: bpy.types.Scene, opts: dict) -> tuple[str, dict]:
     return device, render
 
 
+def save_noisy_pass(scene: bpy.types.Scene, out: Path, name: str) -> str:
+    """Write the render's Noisy Image pass (the denoiser's input) to ``<name>.noisy.exr`` (WOR-1991).
+
+    A compositor File Output node writes the pass during the render; the Group Output passes
+    the render's own image through, so ``<name>.exr`` stays the denoised picture."""
+    layer = scene.view_layers[0]
+    layer.cycles.denoising_store_passes = True
+    tree = scene.compositing_node_group
+    if tree is None:
+        tree = bpy.data.node_groups.new("render_shots_noisy", "CompositorNodeTree")
+        tree.interface.new_socket("Image", in_out="OUTPUT", socket_type="NodeSocketColor")
+        layers = tree.nodes.new("CompositorNodeRLayers")
+        layers.scene, layers.layer = scene, layer.name
+        tree.links.new(layers.outputs["Image"], tree.nodes.new("NodeGroupOutput").inputs[0])
+        files = tree.nodes.new("CompositorNodeOutputFile")
+        files.format.media_type, files.format.file_format = "IMAGE", "OPEN_EXR"
+        files.format.color_mode, files.format.color_depth = "RGB", "32"
+        files.file_output_items.clear()
+        files.file_output_items.new("RGBA", "noisy")
+        tree.links.new(layers.outputs["Noisy Image"], files.inputs["noisy"])
+        scene.compositing_node_group = tree
+    elif tree.name != "render_shots_noisy":
+        raise SystemExit(f"the scene has its own compositor ({tree.name}); render_shots.py needs it for the noisy pass")
+    scene.render.use_compositing = True
+    files = next(n for n in tree.nodes if n.bl_idname == "CompositorNodeOutputFile")
+    files.directory, files.file_name = str(out), f"{name}."
+    return f"{name}.noisy.exr"
+
+
 def write_game_png(exr: Path, png: Path, exposure: str, toe: float, fov_deg: float) -> dict:
     """The game's SDR output of a linear EXR, saved as an 8-bit PNG (no Blender view transform).
 
@@ -199,6 +233,7 @@ def render_shot(scene: bpy.types.Scene, shot: ShotCamera, out: Path, opts: dict)
     state = exposure_state(scene, opts["exposure"])
     gpu = GpuMemory(out / f"{name}.gpu_mib.log")
     idle = gpu.idle()
+    noisy = save_noisy_pass(scene, out, name)
     start = time.perf_counter()
     with gpu:
         bpy.ops.render.render()
@@ -211,7 +246,7 @@ def render_shot(scene: bpy.types.Scene, shot: ShotCamera, out: Path, opts: dict)
     return {"shot": name, "resolution": [width, height], "render_s": round(seconds, 2), **used,
             "exposure_state": state,
             "gpu_idle_mib": idle, "gpu_peak_mib": gpu.peak(),
-            "png": f"{name}.png", "exr": f"{name}.exr"}
+            "png": f"{name}.png", "exr": f"{name}.exr", "noisy_exr": noisy}
 
 
 def lighting_mode() -> str:
