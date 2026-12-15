@@ -2569,6 +2569,35 @@ The add-on accepts only the result version it was made for
 (`character/cli_result.py`, `RESULT_VERSION`). A result of another version
 is an error: use an add-on and a program of the same release.
 
+### Character serve
+
+`starbreaker character serve [--p4k <Data.p4k>]` (WOR-2002) keeps
+`Data.p4k` and DataCore loaded (about 2 s of each `character build` call)
+and answers `build` requests until its stdin ends. It runs them one at a
+time (`cli/src/character_serve.rs`).
+
+- **Request:** one JSON object per stdin line, `{"id": <any>, "args": [...]}`.
+  `args` is a `character build` argument list from `build` on (no program
+  name, no `character`), parsed by the same rules. A `--p4k` in it must name
+  the file the process loaded.
+- **Answer:** one JSON line per request on stdout: the `character build
+  --json` result above (same `schema` and `version`), with the request's `id`.
+  A line that is not a request is answered `invalid_input` (`id` null when it
+  has none). The log goes to stderr.
+- **Fast outfit changes only:** the answer is computed with no export
+  (`CharacterRequest::fast_only`): an existing package with the same
+  options, or an outfit change whose assets are all in the export root (the
+  fast path above). Any other request (a new package, a piece whose files
+  are not there yet) fails with the code `needs_export` and writes no package
+  file; the caller runs `character build` with the same arguments. An export
+  in the `serve` process could not be cancelled, and a `character build`
+  process can be.
+
+The add-on sends each outfit change to one kept `serve` process and runs
+`character build` on `needs_export`, or when the process does not start or
+ends (`character/cli_server.py`). The process ends when Blender closes its
+stdin. Time of one outfit change whose assets exist: TIMING.
+
 **App link (`app_link.json`, WOR-1674).** Not an export file. When the app
 installs the add-on, it writes `app_link.json` into the add-on folder
 (`app/src-tauri/src/addon_link.rs`): one JSON object with
