@@ -79,6 +79,10 @@ pub struct Garment {
     pub geometry: String,
     /// `.mtl` path.
     pub material: String,
+    /// The `Tags` of the worn sub-geometry node (its palette is the piece's
+    /// tint, `pipeline::palette::query_geometry_variant_palette`); empty for
+    /// a rigid item.
+    pub geometry_tag: String,
     pub clothing: Clothing,
 }
 
@@ -128,14 +132,14 @@ pub fn resolve_garments(db: &Database, entries: &[LoadoutEntry], gender: &str, r
     let mut all: Vec<(&Vec<String>, Garment, bool)> = Vec::new();
     for (path, entry, record) in records {
         // A garment must fit the wearer: the other gender's mesh does not.
-        let (geometry, material, rigid) = match worn_geometry(db, record, gender, &context) {
-            Some(w) if !w.other_gender => (w.geometry, w.material, false),
+        let (geometry, material, geometry_tag, rigid) = match worn_geometry(db, record, gender, &context) {
+            Some(w) if !w.other_gender => (w.geometry, w.material, w.tag, false),
             Some(_) => {
                 eprintln!("loadout item {}: no {gender} .skin, skipped", entry.item);
                 continue;
             }
             None => match super::rigid::rigid_geometry(db, record, gender) {
-                Some(g) => (g, String::new(), true),
+                Some(g) => (g, String::new(), String::new(), true),
                 None => {
                     eprintln!("loadout item {}: no geometry, skipped", entry.item);
                     continue;
@@ -150,6 +154,7 @@ pub fn resolve_garments(db: &Database, entries: &[LoadoutEntry], gender: &str, r
             item_type: attach_type(db, record),
             geometry,
             material,
+            geometry_tag,
             clothing: clothing_params(db, record),
         };
         all.push((path, garment, rigid));
@@ -196,6 +201,8 @@ fn attach_type(db: &Database, record: &Record) -> String {
 pub struct WornGeometry {
     pub geometry: String,
     pub material: String,
+    /// The worn node's `Tags`.
+    pub tag: String,
     /// The mesh is the other gender's: the item has none for the one asked.
     pub other_gender: bool,
 }
@@ -224,6 +231,7 @@ pub fn worn_geometry(db: &Database, record: &Record, gender: &str, context: &[St
     Some(WornGeometry {
         geometry: variant.geometry_path.clone(),
         material,
+        tag: variant.tag.clone(),
         other_gender: !variant.tag.eq_ignore_ascii_case(gender),
     })
 }

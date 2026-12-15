@@ -134,9 +134,11 @@ fn a_swap_to_a_new_piece_adds_files_only() {
     assert!(classes.contains(&ARMS) && classes.contains(&UNDERSUIT), "{classes:?}");
     assert_eq!(swap.not_worn.len(), 1, "{:?}", swap.not_worn);
     assert_eq!(swap.not_worn[0].class, "no_such_piece");
-    // The arms piece's mesh is new; each file that existed is as it was.
+    // The arms piece's mesh is new; each file that existed is as it was, but
+    // the package's palettes.json, which gets the new pieces' palettes.
     let after = files(&root);
-    for (path, stamp) in &before {
+    let palettes_file = root.join("Packages/Swap_LOD0_TEX4/palettes.json");
+    for (path, stamp) in before.iter().filter(|(path, _)| **path != palettes_file) {
         assert_eq!(after.get(path), Some(stamp), "{} changed", path.display());
     }
     let new: Vec<String> = after.keys().filter(|p| !before.contains_key(*p)).map(|p| p.strip_prefix(&root).unwrap().display().to_string()).collect();
@@ -145,7 +147,7 @@ fn a_swap_to_a_new_piece_adds_files_only() {
     let stem = Path::new(&arms_geometry).file_stem().unwrap().to_string_lossy().into_owned();
     assert!(new.iter().any(|p| p.contains(&stem)), "{stem} not in {new:?}");
     assert!(new.iter().all(|p| p.starts_with("Data/")), "{new:?}");
-    assert_eq!(swap.files.written.len(), new.len());
+    assert_eq!(swap.files.written.len(), new.len() + 1, "the new files and palettes.json");
     // A swap writes no scene.blend: the outfit names each piece's mesh and
     // material files, and the bones the pieces add to the skeleton.
     for piece in pieces {
@@ -153,6 +155,33 @@ fn a_swap_to_a_new_piece_adds_files_only() {
             let path = piece[key].as_str().unwrap_or_else(|| panic!("{key} of {piece}"));
             assert!(root.join(path).is_file(), "{path}");
         }
+    }
+    // Each graph a piece's sidecar names is in the root: a swap writes the
+    // graph files of new pieces too (WOR-1915: without them every material
+    // of the piece imported as missing data).
+    for piece in pieces {
+        let sidecar: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(root.join(piece["material_sidecar"].as_str().unwrap())).unwrap()).unwrap();
+        for sub in sidecar["submaterials"].as_array().unwrap() {
+            if let Some(key) = sub["shader_graph"]["variant_key"].as_str() {
+                let graph = format!("{}/{key}.json", starbreaker_3d::shader_graph::GRAPH_DIR);
+                assert!(root.join(&graph).is_file(), "{}: {graph}", piece["class"]);
+            }
+        }
+    }
+    // A worn piece has the tint palette of the geometry node it wears
+    // (`SubGeometry[Tags = gender].Geometry.Palette`: the undersuit has one,
+    // the medium arms none), and the package's palettes.json has it: the
+    // shaders read it (WOR-1915).
+    let palettes: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(root.join("Packages/Swap_LOD0_TEX4/palettes.json")).unwrap(),
+    )
+    .unwrap();
+    let undersuit = pieces.iter().find(|p| p["class"] == UNDERSUIT).unwrap();
+    assert!(undersuit["palette_id"].is_string(), "the undersuit has no palette_id");
+    for piece in pieces.iter().filter(|p| p["palette_id"].is_string()) {
+        let listed = palettes["palettes"].as_array().unwrap().iter().any(|p| p["id"] == piece["palette_id"]);
+        assert!(listed, "{}: {} not in palettes.json", piece["class"], piece["palette_id"]);
     }
     // The catalogue names each worn item's mesh asset before it is exported
     // (the add-on marks the pieces not in the root yet): the build's name.

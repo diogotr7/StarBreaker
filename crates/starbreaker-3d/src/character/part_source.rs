@@ -47,6 +47,9 @@ pub(crate) struct PartSource {
     pub mesh: Mesh,
     pub materials: Option<crate::mtl::MtlFile>,
     pub nmc: Option<crate::nmc::NodeMeshCombo>,
+    /// The tint palette the part is worn with (a garment's geometry node,
+    /// `Outfit::load`); `None` for the other parts.
+    pub palette: Option<crate::mtl::TintPalette>,
 }
 
 impl PartSource {
@@ -65,7 +68,7 @@ impl PartSource {
                 submesh.zone = zone;
             }
         }
-        Ok(Self { skin_path: skin_path.to_owned(), mesh, materials, nmc })
+        Ok(Self { skin_path: skin_path.to_owned(), mesh, materials, nmc, palette: None })
     }
 
     /// Indices of the submeshes whose zone is not in `hidden`.
@@ -105,7 +108,7 @@ impl PartSource {
     #[cfg(test)]
     pub(crate) fn from_head_mesh(name: &str, mesh: &HeadMesh) -> Self {
         let mesh = shared::mesh_from_head(mesh, &[]);
-        Self { skin_path: name.to_owned(), mesh, materials: None, nmc: None }
+        Self { skin_path: name.to_owned(), mesh, materials: None, nmc: None, palette: None }
     }
 }
 
@@ -179,7 +182,7 @@ mod tests {
         mesh.secondary_uvs = Some(vec![[0.75, 0.5]; 2]);
         mesh.colors = Some(vec![[255, 0, 0, 255]; 2]);
         mesh.submeshes = vec![submesh(0), submesh(1)];
-        PartSource { skin_path: "eyes.skin".into(), mesh, materials: None, nmc: None }
+        PartSource { skin_path: "eyes.skin".into(), mesh, materials: None, nmc: None, palette: None }
     }
 
     fn descriptor(node: u16, first_index: u32, num_indices: u32) -> SubMeshDescriptor {

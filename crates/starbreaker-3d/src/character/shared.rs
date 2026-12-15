@@ -184,7 +184,7 @@ impl CharacterRig {
     }
 
     /// Each part as a child payload of the root `root`: its source reshaped
-    /// to the part's shape, with the source's `.mtl` and NMC;
+    /// to the part's shape, with the source's `.mtl`, NMC and palette;
     /// `geometry_path` names the payload's geometry from the source. With
     /// [`Covered::Removed`] the submeshes in its `hidden_zones` are left out
     /// (a part with none left is not written); with [`Covered::Kept`] all
@@ -208,7 +208,9 @@ impl CharacterRig {
                 }
             }
             let (materials, nmc) = (p.source.materials.clone(), p.source.nmc.clone());
-            payloads.push(part_payload(root, p.name.clone(), geometry_path(&p.source), mesh, materials, nmc));
+            let mut payload = part_payload(root, p.name.clone(), geometry_path(&p.source), mesh, materials, nmc);
+            payload.palette = p.source.palette.clone();
+            payloads.push(payload);
         }
         Ok(payloads)
     }

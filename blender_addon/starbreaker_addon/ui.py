@@ -248,17 +248,25 @@ def _deferred_focus_loaded_package_root(
 
 
 def _translation_report_lines(package_root: bpy.types.Object) -> list[str]:
-    """The last translated-shader report of the package: the counts, then each fallback reason."""
+    """The last translated-shader report of the package: the counts, then each fallback reason,
+    then each missing-data cause with one example of why (WOR-1915)."""
     try:
         report = json.loads(package_root.get(PROP_TRANSLATION_REPORT) or "")
         fallbacks = report["fallbacks"]
-        lines = [f"Translated: {report['translated']}, hand port: {len(fallbacks)}"]
+        missing = report.get("missing_data") or {}
+        examples = report.get("missing_data_examples") or {}
+        lines = [f"Translated: {report['translated']}, hand port: {len(fallbacks)}, missing data: {sum(missing.values())}"]
         reasons: dict[str, int] = {}
         for entry in fallbacks:
             reasons[entry["reason"]] = reasons.get(entry["reason"], 0) + 1
-    except (ValueError, KeyError, TypeError):
+    except (ValueError, KeyError, TypeError, AttributeError):
         return []
-    return lines + [f"{count}: {reason}" for reason, count in reasons.items()]
+    lines += [f"{count}: {reason}" for reason, count in reasons.items()]
+    for cause, count in missing.items():
+        lines.append(f"{count} missing data: {cause}")
+        if cause in examples:
+            lines.append(f"  e.g. {examples[cause]}")
+    return lines
 
 
 def _projector_report_lines(package_root: bpy.types.Object) -> list[str]:
