@@ -24,6 +24,7 @@ def _load_ui_function(name: str):
         "PROP_PACKAGE_ROOT": "starbreaker_package_root",
         "PROP_PALETTE_ID": "starbreaker_palette_id",
         "SCENE_ENGINE_GLOW_PROP": "starbreaker_engine_glow_strength",
+        "SCENE_ENGINE_GLOW_ON_PROP": "starbreaker_engine_glow_on",
         "SCENE_SHARED_GLOW_PROP": "starbreaker_shared_glow_strength",
         "bpy": types.SimpleNamespace(
             context=object(),
@@ -254,6 +255,7 @@ class TestAutoRefreshPromptTimer(unittest.TestCase):
         sync_controls, namespace = _load_sync_scene_package_controls()
         scene = types.SimpleNamespace(
             starbreaker_engine_glow_strength=3.0,
+            starbreaker_engine_glow_on=False,
             starbreaker_shared_glow_strength=1.0,
         )
         context = types.SimpleNamespace(scene=scene)
@@ -261,6 +263,7 @@ class TestAutoRefreshPromptTimer(unittest.TestCase):
         scheduled: list[tuple[object, float, bool]] = []
         namespace["engine_glow_control_enabled"] = lambda _root: True
         namespace["engine_glow_strength"] = lambda _root: 0.0
+        namespace["engine_glow_on"] = lambda _root: True
         namespace["shared_glow_control_enabled"] = lambda _root: True
         namespace["shared_glow_strength"] = lambda _root: 2.5
         namespace["bpy"].app.timers.register = (
@@ -279,6 +282,7 @@ class TestAutoRefreshPromptTimer(unittest.TestCase):
         callback = scheduled[0][0]
         self.assertIsNone(callback())
         self.assertEqual(scene.starbreaker_engine_glow_strength, 0.0)
+        self.assertIs(scene.starbreaker_engine_glow_on, True)
         self.assertEqual(scene.starbreaker_shared_glow_strength, 2.5)
         self.assertFalse(namespace["_CONTROL_PROP_SYNCING"])
 

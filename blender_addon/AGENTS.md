@@ -283,7 +283,9 @@ The scene settings `starbreaker_adapted_luminance` / `starbreaker_mean_log_lumin
 read the same way: DBA_GLOBAL screens scale by `adapted / 0.18`. Meter Exposure and
 `render_shots.py` set them (`view_exposure.settle_exposure_state`, WOR-1547).
 The engine glow control writes the graph input `Emission Strength` (linear
-glow). The shared glow control writes `Glow + strength` into a hand-port
+glow) only while "Engines: Thrust" is on (`starbreaker_engine_glow_on`, WOR-1967): a
+package starts idle (`default_state`), targets keep their own glow, and turning it off
+writes each target's `static_glow` into its glow copy. The shared glow control writes `Glow + strength` into a hand-port
 group and `400 * (Glow + strength)^2` (linear glow) into a translated one.
 A glow copy of a material follows the build of that material.
 `ProjectedDecalsMixin` (`importer/projected_decals.py`) runs after an import and each
