@@ -30,8 +30,8 @@ CUBE_LAYOUT_STACKED_Y = "dds_faces_stacked_y"
 
 #: Cube direction from a probe-frame direction, ``c = M · p``. The engine samples with
 #: ``projectorMatrix · n``, a CPU constant not in the shader cache (contract, WOR-1823).
-#: ``probe_axes``: the cube's +X/+Y/+Z are the probe's own axes. ``y_up``: the D3D Y-up
-#: reading, cube +Y = probe +Z (and cube +Z = probe +Y).
+#: ``probe_axes`` (the default, WOR-1907): the cube's +X/+Y/+Z are the probe's own axes.
+#: ``y_up``: the D3D Y-up reading, cube +Y = probe +Z; WOR-1903 showed it is wrong, kept for A/B.
 CUBE_FROM_PROBE: dict[str, tuple[tuple[float, float, float], ...]] = {
     "probe_axes": ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)),
     "y_up": ((1.0, 0.0, 0.0), (0.0, 0.0, 1.0), (0.0, 1.0, 0.0)),

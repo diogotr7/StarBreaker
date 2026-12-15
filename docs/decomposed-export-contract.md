@@ -563,17 +563,17 @@ Each entry:
   consumer that wants `MAXMIP · (1 − gloss)` filters mip 0.
 
 The engine samples the cube with `projectorMatrix · n`; `projectorMatrix` is a
-CPU constant, so which axis of the probe frame (or the world) each cube face
-looks down is **not yet confirmed**. On the Clipper habitation room the two
-plausible readings (cube axes = probe/world axes, or D3D Y-up with +Y → world
-+Z) both put the measured fill inside 0.67-1.5x of the game (WOR-1818).
-The Blender add-on reads the cube as `y_up` (WOR-1825): the D3D cube as stored,
-cube +Y = probe +Z (`runtime/env_probe_utils.py` `CUBE_FROM_PROBE`, chosen by
-`ENV_PROBE_CUBE_CONVENTION`); the other reading is `probe_axes`. This is still
-**not confirmed** against `projectorMatrix`: the WOR-1825 A/B renders favour
-`y_up` in pose B only (dim 0.64 against 0.57 of the game, about 12%) and are
-level in pose A (0.69 against 0.68). The exporter writes the cube as stored and
-makes no claim either way.
+CPU constant, not in the shader cache. The cube's +X/+Y/+Z faces look down the
+probe's own +X/+Y/+Z axes (`probe_axes`), confirmed by structure on the
+Clipper (WOR-1903): six 90° Cycles views from each probe centre, compared per
+pixel with the cube read through each of the 48 signed axis maps, match
+`probe_axes` best (habitation corr 0.44, medbay 0.48; next best 0.25 / 0.26).
+The D3D Y-up reading (cube +Y = probe +Z, `y_up`) scores 0.06 / −0.09: the
+Blender add-on read it that way from WOR-1825 until WOR-1907, which put the
+wrong part of the room on each surface. Brightness tests (WOR-1818, WOR-1825)
+could not tell the two apart, because a rotation keeps the cube's total energy.
+The add-on's reading is `runtime/env_probe_utils.py` `CUBE_FROM_PROBE`, chosen
+by `ENV_PROBE_CUBE_CONVENTION`. The exporter writes the cube as stored.
 
 ### Engine-glow controls
 
