@@ -219,7 +219,7 @@ prefer a one-liner or a compact code block over prose.
   At most `outfit_calls.MAX_CALLS` (3) run per scene (~2 GB each; a cancelled call counts until its
   process ends). A change over it waits; `finished` returns one call for the newest desired outfit,
   which `armour_ops._finished` starts, also when the result fails to go in (WOR-1923).
-- An outfit change goes first to one kept `starbreaker character serve` process (WOR-2002,
+- Every `character build` call (outfit change; new character since WOR-2045) goes first to one kept `starbreaker character serve` process (WOR-2002,
   `character/cli_server.py`, bpy-free; game data loaded once, ~1 s against ~3 s a call). It answers
   only changes that need no export; `needs_export`, or a server that ends, runs `character build`
   with the same arguments. Served requests run one at a time. Tests: `tests/test_character_cli_server.py`.

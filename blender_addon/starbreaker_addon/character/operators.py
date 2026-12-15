@@ -4,8 +4,9 @@
 (`cli_job.CliJob`) under a `key` and returns at once; `_tick`, a
 `bpy.app.timers` function, polls every running call so Blender does not
 freeze. Several calls run at once (WOR-1918): the new-character build
-(`PROGRESS_KEY`) and the outfit changes (`armour_ops`, one key per call); an
-outfit change asks the kept `character serve` process first (`cli_server`, WOR-2002).
+(`PROGRESS_KEY`) and the outfit changes (`armour_ops`, one key per call). Each
+call asks the kept `character serve` process first (`cli_server`, WOR-2002): a new
+character whose package is already exported is imported with no export (WOR-2045).
 `STARBREAKER_OT_character_build_cancel` ends one call (its `key`) or all.
 The state is on the window manager (`PROP_*` below, not saved in the
 `.blend`); `draw_job_status` draws the running calls for the builder panel
@@ -168,8 +169,11 @@ def start_build(
             choices=choices,
             styles=styles,
         )
-        # An outfit change goes to the kept `character serve` first (WOR-2002).
-        job = ServedJob.start(args, data_p4k) if outfit else CliJob.start(args)
+        # Every call goes to the kept `character serve` first (WOR-2002): it
+        # answers a call that needs no export (an outfit change, or a new
+        # character whose package the root holds: WOR-2045) with no new process;
+        # one that needs an export runs `character build`.
+        job = ServedJob.start(args, data_p4k)
         _calls[key] = _Call(job, label, on_success, on_failure)
     except (ProgramNotFound, InvalidRequest) as exc:
         _set_state(job_running(), str(exc), "")

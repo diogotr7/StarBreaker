@@ -2606,13 +2606,18 @@ time (`cli/src/character_serve.rs`).
   in the `serve` process could not be cancelled, and a `character build`
   process can be.
 
-The add-on sends each outfit change to one kept `serve` process and runs
+The add-on sends each `character build` call (an outfit change, and since
+WOR-2045 a new character: "New male", "New female", "Load .chf") to one kept
+`serve` process and runs
 `character build` on `needs_export`, or when the process does not start or
 ends (`character/cli_server.py`). The process ends when Blender closes its
 stdin. Time of one outfit change whose assets exist (dev-profile CLI,
 `--texture-mip 4`, LIVE data, the take-off above): 0.97 s from `serve`
 against 3.18 s from `character build`, the same result; the process starts
-once in about 2 s. A `needs_export` answer takes about 0.1 s.
+once in about 2 s. A `needs_export` answer takes about 0.1 s. A new
+character whose package the root already holds (release CLI, LIVE data,
+`default_male`, WOR-2045): 0.23 s from `serve` against 2.95 s from
+`character build`; neither exports (`created: false`).
 
 **App link (`app_link.json`, WOR-1674).** Not an export file. When the app
 installs the add-on, it writes `app_link.json` into the add-on folder

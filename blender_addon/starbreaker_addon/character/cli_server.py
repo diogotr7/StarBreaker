@@ -8,8 +8,9 @@ server of a program and `Data.p4k`, and starts a new one when either changed
 or the old one ended.
 
 `ServedJob` has the interface of `cli_job.CliJob`. It sends its `character
-build` argument list to the server first. The server answers only an outfit
-change that needs no export (contract, "Character serve"); when the answer is
+build` argument list to the server first. The server answers only a call
+that needs no export (contract, "Character serve"): an outfit change whose
+assets exist, or a new character whose package exists (WOR-2045); when the answer is
 `needs_export`, or the server cannot answer (it did not start, or it ended),
 the job starts a `character build` process (`CliJob`) with the same arguments,
 so the result is the one `character build` gives. A cancel before the answer
