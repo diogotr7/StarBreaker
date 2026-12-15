@@ -6,7 +6,8 @@ from `view_block`, the desired outfit while calls run, with the
 which running calls stop (they carry a replaced choice) and whether a new
 `character build --wear <class>... --attach <port>=<class>... --outfit` call
 starts (`operators.start_build`, one progress key per call, so calls run in
-parallel, WOR-1918), with the source, package and options of the build
+parallel, WOR-1918; at most `outfit_calls.MAX_CALLS` at once, a change over
+it waits and starts with the next free place, WOR-1923), with the source, package and options of the build
 record (also its face choice set, `--choices` / `--style`, WOR-1671), so the
 export goes to the same export root and only missing files are written. The
 carried items go with each request (`gear.attach_list`): the outfit is the
@@ -87,21 +88,26 @@ def request_outfit(context: bpy.types.Context, desired: dict) -> str:
         operators.cancel_build(_call_key(scene.name, serial))
     if call is None:
         return ""
-    labels = outfit_calls.change_labels(before, desired)
-    message = _start(context, character, call.serial, desired, "Changing " + ", ".join(labels) if labels else "Changing the outfit")
+    return _start(scene.name, character, calls, call, before)
+
+
+def _start(scene_name: str, character, calls: outfit_calls.SceneCalls, call: outfit_calls.Call, before: dict) -> str:
+    """Start the program for `call` (`before`: the outfit its progress line counts changes from)."""
+    labels = outfit_calls.change_labels(before, call.request)
+    message = _run(scene_name, character, call.serial, call.request,
+                   "Changing " + ", ".join(labels) if labels else "Changing the outfit")
     if message:
-        calls.finished(call.serial, False, applied)
+        calls.finished(call.serial, False, block(character))
     return message
 
 
-def _start(context: bpy.types.Context, character, serial: int, desired: dict, label: str) -> str:
+def _run(scene_name: str, character, serial: int, desired: dict, label: str) -> str:
     record = character.build or {}
     source = record.get("source") or {}
     chf = str(source.get("file") or "") if source.get("kind") == "chf" else ""
     gender = "" if chf else str(record.get("gender") or "").lower()
     # The package's face choice set: other options are a package conflict (WOR-1671).
     choice_set = record.get("choices") or {}
-    scene_name = context.scene.name
     return operators.start_build(
         export_root(character),
         str(block(character).get("package") or ""),
@@ -127,14 +133,19 @@ def _finished(scene_name: str, serial: int, result) -> str:
     scene = bpy.data.scenes.get(scene_name)
     if calls is None or scene is None:
         return ""
-    use, cancel = calls.finished(serial, result is not None, block(state.get(scene)))
+    use, cancel, start = calls.finished(serial, result is not None, block(state.get(scene)))
     for older in cancel:
         operators.cancel_build(_call_key(scene_name, older))
-    if result is None:
-        return ""
-    if not use:
-        return "Replaced by a newer choice."
-    return apply_outfit(scene_name, result)
+    message = ""
+    try:
+        if result is not None:
+            message = apply_outfit(scene_name, result) if use else "Replaced by a newer choice."
+    finally:
+        if start is not None:  # a waiting change takes the freed place (WOR-1923)
+            character = state.get(scene)
+            failed = _start(scene_name, character, calls, start, block(character))
+            message = " ".join(m for m in (message, failed) if m)
+    return message
 
 
 def _not_worn_line(data: dict) -> str:

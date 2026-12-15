@@ -12,11 +12,15 @@ export-root lock, so the calls run in parallel (contract, "Character build").
 - `change(applied, desired)`: the new desired outfit. Each running call that
   asks for an item that is neither in the scene nor desired (the user replaced
   or took it off) is cancelled. A new call starts when no running call asks
-  for the desired outfit.
+  for the desired outfit, and fewer than `cap` calls run (WOR-1923: each
+  `character build` takes about 2 GB of memory). A cancelled call counts until
+  its process ends. Over the cap the change waits.
 - `finished(serial, ok, applied)`: whether the result of the call goes into the
   scene. Never one older than the last result in the scene, never one with an
   item the user replaced: a result goes in when each of its rows is as in the
-  scene or as desired (`moves_toward`). Then the older calls stop.
+  scene or as desired (`moves_toward`). Then the older calls stop. When a
+  change waits, the freed place starts one call for the newest desired outfit
+  (the waiting changes merge into it).
 
 The rows are compared by `values`: (`slots` / `ports`, port) to the class name
 (any case), plus the set pieces that have no row (`EXTRA`). The block helpers
@@ -32,6 +36,7 @@ from typing import Any
 from .outfit import PORTS, SLOTS
 
 SEP = "/"
+MAX_CALLS = 3  # outfit calls that run at once per scene (~2 GB of memory each, WOR-1918)
 EXTRA = "wear_extra"  # set pieces that no slot row holds (the program places them)
 Key = tuple[str, str]
 
@@ -137,6 +142,8 @@ class SceneCalls:
     applied_serial: int = 0  # of the newest call whose result is in the scene
     desired: dict[str, Any] | None = None  # None: as in the scene
     calls: dict[int, Call] = field(default_factory=dict)  # started and not ended
+    cap: int = MAX_CALLS  # calls that run at once (cancelled ones too, until they end)
+    waiting: bool = False  # a change waits for a free place (no running call asks for `desired`)
 
     def live(self) -> list[Call]:
         return [c for c in self.calls.values() if not c.cancelled]
@@ -158,22 +165,31 @@ class SceneCalls:
         """Record the new desired outfit; return the serials to cancel and the call to start (or None)."""
         self.desired = desired
         cancel = self._cancel([c for c in self.live() if not moves_toward(c.request, desired, applied)])
+        self.waiting = False
         if not changed(applied, desired):
             self.desired = None if not self.live() else desired
             return cancel, None
         if any(not changed(c.request, desired) for c in self.live()):
             return cancel, None
-        self.serial += 1
-        call = Call(self.serial, copy.deepcopy(desired))
-        self.calls[call.serial] = call
-        return cancel, call
+        if len(self.calls) >= self.cap:
+            self.waiting = True
+            return cancel, None
+        return cancel, self._new_call()
 
-    def finished(self, serial: int, ok: bool, applied: dict[str, Any]) -> tuple[bool, list[int]]:
+    def _new_call(self) -> Call:
+        self.waiting = False
+        self.serial += 1
+        call = Call(self.serial, copy.deepcopy(self.desired))
+        self.calls[call.serial] = call
+        return call
+
+    def finished(self, serial: int, ok: bool, applied: dict[str, Any]) -> tuple[bool, list[int], Call | None]:
         """The call `serial` ended. Return whether its result goes into the scene,
-        and the serials of the older calls to cancel (a newer result is in)."""
+        the serials of the older calls to cancel (a newer result is in), and the
+        call to start for a waiting change (or None)."""
         call = self.calls.pop(serial, None)
         if call is None:
-            return False, []
+            return False, [], None
         use = (ok and not call.cancelled and serial > self.applied_serial
                and moves_toward(call.request, self.desired or call.request, applied))
         cancel: list[int] = []
@@ -182,6 +198,10 @@ class SceneCalls:
             cancel = self._cancel([c for c in self.live() if c.serial < serial])
             if self.desired is not None and not changed(call.request, self.desired):
                 self.desired = None
+        start = None
+        if self.waiting and self.desired is not None and changed(call.request if use else applied, self.desired):
+            start = self._new_call()
         if not self.live():
+            self.waiting = False
             self.desired = None  # nothing runs: the panel shows the scene (a failed change is reported)
-        return use, cancel
+        return use, cancel, start

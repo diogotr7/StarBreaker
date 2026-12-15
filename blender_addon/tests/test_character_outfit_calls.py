@@ -73,18 +73,18 @@ class SceneCallsTests(unittest.TestCase):
     def test_a_stale_result_does_not_win(self):
         _, first = self.pick("body/helmet", "syn_helmet")
         _, second = self.pick("body/arms", "syn_arms")
-        use, cancel = self.calls.finished(second.serial, True, self.applied)
+        use, cancel, _ = self.calls.finished(second.serial, True, self.applied)
         self.assertTrue(use)
         self.assertEqual(cancel, [first.serial], "an older call stops when a newer result is in")
         self.applied = second.request
-        use, _ = self.calls.finished(first.serial, True, self.applied)
+        use, _, _ = self.calls.finished(first.serial, True, self.applied)
         self.assertFalse(use, "the older result must not replace the newer one")
         self.assertIsNone(self.calls.desired)
 
     def test_an_older_result_that_comes_first_goes_in(self):
         _, first = self.pick("body/helmet", "syn_helmet")
         _, second = self.pick("body/arms", "syn_arms")
-        use, cancel = self.calls.finished(first.serial, True, self.applied)
+        use, cancel, _ = self.calls.finished(first.serial, True, self.applied)
         self.assertTrue(use)
         self.assertEqual(cancel, [])
         self.applied = first.request
@@ -116,12 +116,84 @@ class SceneCallsTests(unittest.TestCase):
         self.assertEqual(cancel, [second.serial])
         self.assertIsNotNone(third, "the first call was cancelled: a new one asks again")
 
+    def test_a_queued_clear_starts_no_call(self):
+        self.calls.cap = 1
+        _, first = self.pick("body/helmet", "syn_helmet")
+        _, queued = self.pick("body/arms", "syn_arms")
+        self.assertIsNone(queued, "over the cap: the change waits")
+        self.assertEqual(self.calls.pending(self.applied), {("slots", "body/helmet"), ("slots", "body/arms")})
+        cancel, call = self.pick("body/arms", None)
+        self.assertEqual((cancel, call), ([], None))
+        use, _, start = self.calls.finished(first.serial, True, self.applied)
+        self.assertTrue(use)
+        self.assertIsNone(start, "the result is the desired outfit: nothing waits")
+
     def test_a_failed_last_call_shows_the_scene_again(self):
         _, first = self.pick("body/helmet", "syn_helmet")
-        use, _ = self.calls.finished(first.serial, False, self.applied)
+        use, _, _ = self.calls.finished(first.serial, False, self.applied)
         self.assertFalse(use)
         self.assertIsNone(self.calls.desired)
         self.assertEqual(self.calls.view(self.applied), self.applied)
+
+
+class CapTests(unittest.TestCase):
+    """At most `cap` calls run per scene (each `character build` takes ~2 GB, WOR-1923)."""
+
+    PORTS = ["body/helmet", "body/arms", "body/legs", "body/core", "body/backpack", "body/belt"]
+
+    def setUp(self):
+        self.calls = oc.SceneCalls(cap=3)
+        self.applied = _block()
+        self.applied["slots"] += [_row("body/core"), _row("body/backpack"), _row("body/belt")]
+
+    def pick(self, port, key):
+        return self.calls.change(self.applied, oc.slot_after(self.calls.view(self.applied), port, key))
+
+    def test_six_changes_start_three_calls_then_one_for_the_last_desired_outfit(self):
+        started = [self.pick(port, "syn_" + port.split("/")[1])[1] for port in self.PORTS]
+        self.assertEqual([c is not None for c in started], [True] * 3 + [False] * 3)
+        self.assertEqual(len(self.calls.calls), 3)
+        self.assertEqual(self.calls.pending(self.applied), {("slots", p) for p in self.PORTS},
+                         "the waiting choices show as pending")
+        first, second, third = started[:3]
+        # A slot frees: one call starts for the newest desired outfit (the queued changes merge).
+        use, cancel, start = self.calls.finished(first.serial, True, self.applied)
+        self.assertTrue(use)
+        self.assertEqual(cancel, [])
+        self.assertIsNotNone(start)
+        self.assertEqual(oc.wear_list(start.request),
+                         ["syn_undersuit"] + ["syn_" + p.split("/")[1] for p in self.PORTS])
+        self.applied = first.request
+        # No more calls start: the running one asks for the desired outfit.
+        self.assertIsNone(self.calls.finished(second.serial, True, self.applied)[2])
+        self.applied = second.request
+        # The stale-result rules still hold: an older result never wins over a newer one.
+        use, _, _ = self.calls.finished(start.serial, True, self.applied)
+        self.assertTrue(use)
+        self.applied = start.request
+        use, _, again = self.calls.finished(third.serial, True, self.applied)
+        self.assertFalse(use, "the older result must not replace the newer one")
+        self.assertIsNone(again)
+        self.assertIsNone(self.calls.desired)
+
+    def test_a_cancelled_call_holds_its_place_until_it_ends(self):
+        for port in self.PORTS[:3]:
+            self.pick(port, "syn_" + port.split("/")[1])
+        cancel, call = self.pick("body/helmet", "syn_helmet2")
+        self.assertEqual(cancel, [1, 2, 3], "every running call carries the replaced helmet")
+        self.assertIsNone(call, "the cancelled processes still run (and use memory) until they end")
+        _, _, start = self.calls.finished(1, False, self.applied)
+        self.assertIsNotNone(start)
+        self.assertEqual(oc.values(start.request)[("slots", "body/helmet")], "syn_helmet2")
+        self.assertIsNone(self.calls.finished(2, False, self.applied)[2])
+        self.assertIsNotNone(self.calls.desired, "the queued call runs: the panel keeps the desired outfit")
+
+    def test_a_failed_call_frees_its_place_for_the_waiting_outfit(self):
+        started = [self.pick(port, "syn_" + port.split("/")[1])[1] for port in self.PORTS[:4]]
+        use, _, start = self.calls.finished(started[2].serial, False, self.applied)
+        self.assertFalse(use)
+        self.assertIsNotNone(start)
+        self.assertEqual(oc.values(start.request)[("slots", "body/core")], "syn_core")
 
 
 if __name__ == "__main__":
