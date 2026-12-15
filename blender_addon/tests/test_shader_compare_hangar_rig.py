@@ -93,5 +93,33 @@ class OpenClipTests(unittest.TestCase):
             self.assertFalse(rig.is_open_clip(name), name)
 
 
+class RetargetDriverTests(unittest.TestCase):
+    """WOR-2042: a rig lamp shared its light data with the hangar lamp, whose camera-fade
+    driver (WOR-1966) reads the hangar lamp's position. ``libraries.write`` followed that
+    driver and wrote the hangar lamp, its area collections and the package root into the
+    rig; a compare scene then held two package roots, and the rig lamp faded by the
+    unshifted hangar position."""
+
+    @staticmethod
+    def _tree(*target_ids):
+        def variable(target_id):
+            return types.SimpleNamespace(targets=[types.SimpleNamespace(id=target_id)])
+
+        driver = types.SimpleNamespace(variables=[variable(t) for t in target_ids])
+        curves = [types.SimpleNamespace(driver=driver)]
+        return types.SimpleNamespace(animation_data=types.SimpleNamespace(drivers=curves))
+
+    def test_targets_of_the_source_lamp_move_to_the_copy(self):
+        source, copy, camera = object(), object(), object()
+        tree = self._tree(source, camera, source)
+        self.assertEqual(rig.retarget_drivers(tree, source, copy), 2)
+        targets = [v.targets[0].id for v in tree.animation_data.drivers[0].driver.variables]
+        self.assertEqual(targets, [copy, camera, copy])
+
+    def test_no_tree_or_no_drivers(self):
+        self.assertEqual(rig.retarget_drivers(None, object(), object()), 0)
+        self.assertEqual(rig.retarget_drivers(types.SimpleNamespace(animation_data=None), object(), object()), 0)
+
+
 if __name__ == "__main__":
     unittest.main()

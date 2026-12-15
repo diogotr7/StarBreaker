@@ -327,6 +327,19 @@ def plane(name: str, corners: list[Vector], material, uv_scale: float, colours: 
     return obj
 
 
+def retarget_drivers(tree, source, target) -> int:
+    """Point every driver target of ``tree`` that reads ``source`` at ``target``; the count moved."""
+    animation = getattr(tree, "animation_data", None) if tree is not None else None
+    moved = 0
+    for curve in animation.drivers if animation is not None else ():
+        for variable in curve.driver.variables:
+            for slot in variable.targets:
+                if slot.id == source:
+                    slot.id = target
+                    moved += 1
+    return moved
+
+
 def build_rig(opts: dict) -> dict:
     package_ops, root = register_addon()
     to_hangar = root.matrix_world.copy()
@@ -380,7 +393,11 @@ def build_rig(opts: dict) -> dict:
 
     lights = [o for o in bpy.data.objects if o.type == "LIGHT"]
     for light in lights:
-        copy = bpy.data.objects.new(light.name, light.data)
+        # Own light data: the camera-fade driver (WOR-1966) reads the lamp's position, so it
+        # must read the shifted copy; a driver left on the hangar lamp makes
+        # ``libraries.write`` take the whole hangar and its package root along (WOR-2042).
+        copy = bpy.data.objects.new(light.name, light.data.copy())
+        retarget_drivers(copy.data.node_tree, light, copy)
         copy.matrix_world = shift @ light.matrix_world
         copy.hide_render = light.hide_render
         for key in light.keys():
