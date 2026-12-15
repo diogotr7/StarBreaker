@@ -127,7 +127,7 @@ def state_root():
 
 def moved(before: dict, after: dict) -> float:
     return max((float(np.max(np.linalg.norm(after[n] - before[n], axis=1))) for n in before
-                if n in after and len(after[n]) == len(before[n])), default=0.0)
+                if n in after and len(after[n]) == len(before[n]) and len(before[n])), default=0.0)
 
 
 def main() -> None:
