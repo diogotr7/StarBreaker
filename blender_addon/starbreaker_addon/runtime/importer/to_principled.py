@@ -55,7 +55,8 @@ from .graph_layout import arrange
 #: Version 6 (each type): the emission goes through the emission gate (``emission_gate``, WOR-1973).
 TO_PRINCIPLED_VERSION = 6
 TO_PRINCIPLED_UNLIT_VERSION = 6
-TO_PRINCIPLED_GLASS_VERSION = 4
+#: Glass version 5: the refraction has roughness 0, not ``1 - smoothness`` (WOR-2046).
+TO_PRINCIPLED_GLASS_VERSION = 5
 TO_PRINCIPLED_HAIR_LOBES_VERSION = 2
 _VERSIONS = {
     "standard": TO_PRINCIPLED_VERSION,
@@ -193,9 +194,13 @@ def _glass(nodes: Any, links: Any, value: dict[str, Any], math: Callable[..., An
     links.new(roughness, glossy.inputs["Roughness"])
     links.new(value["normal"], glossy.inputs["Normal"])
 
+    # The picture behind is a sharp read at a small offset (``TO_PRINCIPLED_GLASS_IOR``), not a lobe of
+    # the smoothness: the engine reads the back buffer (GlassPBR blurs it by its scattering, which the
+    # graph does not carry), and a blended cap (HairPBR ``%HAIR_CAP``, smoothness 0) has no blur at all.
+    # A rough refraction there sends the view out to the sky as flat bright patches (WOR-2046).
     refraction = nodes.new("ShaderNodeBsdfRefraction")
     links.new(value["transmission"], refraction.inputs["Color"])
-    links.new(roughness, refraction.inputs["Roughness"])
+    refraction.inputs["Roughness"].default_value = 0.0
     refraction.inputs["IOR"].default_value = TO_PRINCIPLED_GLASS_IOR
     links.new(value["normal"], refraction.inputs["Normal"])
 
