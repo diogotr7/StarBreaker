@@ -160,6 +160,7 @@ def _load_orchestration() -> types.ModuleType:
     source = source.replace("from ...", "from sb_scene_test_addon.")
     source = source.replace("from ..constants import", "from sb_scene_test_runtime.constants import")
     source = source.replace("from ..package_ops import", "from sb_scene_test_runtime.package_ops import")
+    source = source.replace("from ..container_scope import", "from sb_scene_test_runtime.container_scope import")
     source = source.replace("from ..instance_glow import", "from sb_scene_test_runtime.instance_glow import")
     source = source.replace("from ..light_specular import", "from sb_scene_test_runtime.light_specular import")
     source = source.replace("from ..lighting_mode import", "from sb_scene_test_runtime.lighting_mode import")
