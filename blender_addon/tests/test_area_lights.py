@@ -17,7 +17,8 @@ from starbreaker_addon.manifest import SceneManifest
 # identifiers are stored in saved files: they do not change.
 LIGHTING = SimpleNamespace(
     LIGHTING_MODE_GAME_MATCH="GAME_MATCH", LIGHTING_MODE_REALISTIC="REALISTIC",
-    SCENE_LIGHTING_MODE_DEFAULT="REALISTIC", SCENE_LIGHTING_MODE_PROP="starbreaker_lighting_mode")
+    SCENE_LIGHTING_MODE_DEFAULT="REALISTIC", SCENE_LIGHTING_MODE_PROP="starbreaker_lighting_mode",
+    SCENE_GAME_MATCH_FLAG_PROP="starbreaker_game_match")
 
 RUNTIME = Path(__file__).resolve().parents[1] / "starbreaker_addon/runtime"
 BLENDER = os.environ.get("BLENDER_BIN") or shutil.which("blender")
@@ -33,7 +34,8 @@ def _load_area_lights():
     for name in ("PROP_AREA_EMPTY_RECEIVER", "PROP_AREA_LIGHT_REPORT", "PROP_AREA_LIGHT_ROOM", "PROP_AREA_RECEIVERS",
                  "PROP_ENV_PROBE_ID", "PROP_SOURCE_NODE_NAME", "SCENE_AXIS_CONVERSION"):
         setattr(constants, name, name)
-    for name in ("LIGHTING_MODE_GAME_MATCH", "SCENE_LIGHTING_MODE_DEFAULT", "SCENE_LIGHTING_MODE_PROP"):
+    for name in ("LIGHTING_MODE_GAME_MATCH", "SCENE_LIGHTING_MODE_DEFAULT", "SCENE_LIGHTING_MODE_PROP",
+                 "SCENE_GAME_MATCH_FLAG_PROP"):
         setattr(constants, name, getattr(LIGHTING, name))
     bpy = SimpleNamespace(data=SimpleNamespace(collections=[]))
     modules = {package.__name__: package, importer.__name__: importer,

@@ -29,6 +29,7 @@ def _load_environment_probes():
         setattr(constants, name, name)
     constants.LIGHTING_MODE_GAME_MATCH, constants.SCENE_LIGHTING_MODE_DEFAULT = GAME_MATCH, REALISTIC
     constants.SCENE_LIGHTING_MODE_PROP = MODE_PROP
+    constants.SCENE_GAME_MATCH_FLAG_PROP = "starbreaker_game_match"
     stubs = {
         package.__name__ + ".env_probe_utils": ModuleType("epu"),
         package.__name__ + ".instance_glow": SimpleNamespace(state_glow=None),

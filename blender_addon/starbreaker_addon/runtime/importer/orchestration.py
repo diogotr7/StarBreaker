@@ -23,6 +23,7 @@ import bpy
 import mathutils
 from .layer_blend_decals import prepare_decal_coordinates
 from ..instance_glow import linked_instance_glows, sync_instance_glow
+from ..lighting_mode import sync_game_match_flag
 
 from ..constants import (
     DECAL_OFFSET_MODIFIER_NAME,
@@ -582,6 +583,7 @@ class OrchestrationMixin:
         self._flush_pending_view_layer_update()
         # Projector Empties, and their composition when the scene setting is on.
         self.apply_projected_decals(package_root)
+        sync_game_match_flag(self.context)  # the emission gate of the materials (WOR-1973)
         self.apply_environment_probes(package_root)
         # Lamp shadows from shadow_casting; area lamps linked to their room (WOR-1863).
         self.apply_area_lights(package_root)

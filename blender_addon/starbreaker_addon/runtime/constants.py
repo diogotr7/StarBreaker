@@ -185,6 +185,10 @@ LIGHTING_MODE_ITEMS = (
      "The engine's limits: baked probe fill in rooms, shadows only where the game casts them, "
      "area lamps light only their room. For compares with the game"),
 )
+# 1.0 in Game match, else 0.0 or absent: a scene custom property that ``lighting_mode`` keeps in
+# step with the enum, because a View Layer Attribute node cannot read an enum. The emission gate
+# (``importer/emission_gate.py``, WOR-1973) reads it at render time, so a mode switch rebuilds no material.
+SCENE_GAME_MATCH_FLAG_PROP = "starbreaker_game_match"
 # The most projectors one decal material composes: the projector and the earlier ones whose
 # box overlaps its box (WOR-1630). A Blender host limit, not game data: each projector in a
 # chain holds values on the Cycles SVM stack (255 slots) while the other targets of the chain

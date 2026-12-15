@@ -621,6 +621,11 @@ Records); engine research is in `../docs/star-citizen-lighting-research.md`.
   (generated 1×1, all channels 0; `translated.render_target_no_image`, WOR-1416/WOR-1519), not `SB_MissingData`.
 - `SB_MissingData` emits only for camera rays (Light Path `Is Camera Ray`); other rays get no
   closure, so the marker lights nothing (WOR-1415). Probe: `tests/test_missing_data_blender.py`.
+- Emission of `SB To Principled` and hand-port principled materials goes through
+  `importer/emission_gate.py` (WOR-1973): in Game match only camera rays (and a view through glass)
+  see a glow; it lights nothing and has no reflection, as in the engine. The gate reads the scene flag
+  `starbreaker_game_match` (View Layer Attribute), kept in step by `lighting_mode.sync_game_match_flag`.
+  Probe: `tests/test_emission_camera_blender.py`.
 - Each POM face takes the host whose *surface* is nearest its centre
   (`runtime/decal_host_utils.py`): not host face *centres* (a big panel's lie far off)
   and not one host per island (a stud strip crosses panel seams) (WOR-1377).

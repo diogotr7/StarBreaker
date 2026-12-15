@@ -16,6 +16,8 @@ Each type has its builder in ``_BUILDERS``.
 
 Inputs: the surface values, by name (``TO_PRINCIPLED_INPUTS``). A value that a
 graph does not give keeps its neutral default: no emission, opaque, drawn, no cloth, no coat.
+Each type's emission goes through ``emission_gate`` first: in Game match only camera rays (and a
+view through glass) see it, as the engine's glow casts no light (WOR-1973).
 The standard content has the coat: its weight is the graph's ``coat`` (0 if none), so
 ``cloth`` and ``clear_coat`` take a graph whose shader selects cloth or clear coat for each
 pixel (contract, "Lighting type").
@@ -42,6 +44,7 @@ from ..constants import (
 from ..node_utils import _input_socket
 from ..shader_graph import SURFACE_OUTPUTS
 from .graph_emit import PROP_EMITTER_VERSION, SOCKET_TYPES
+from .emission_gate import emission_gate
 from .graph_layout import arrange
 
 #: Bumped when the content of a group that exists changes. Adding a type needs no bump (it has no
@@ -49,10 +52,11 @@ from .graph_layout import arrange
 #: ``Specular Weight`` and ``Transmission`` inputs of each group (contract version 5). Version 4: the
 #: ``Transmittance`` input of each group, which widens the skin and eye subsurface (contract version 6).
 #: Version 5: the ``Coat`` input of each group, the coat of the standard content (contract version 7).
-TO_PRINCIPLED_VERSION = 5
-TO_PRINCIPLED_UNLIT_VERSION = 5
-TO_PRINCIPLED_GLASS_VERSION = 3
-TO_PRINCIPLED_HAIR_LOBES_VERSION = 1
+#: Version 6 (each type): the emission goes through the emission gate (``emission_gate``, WOR-1973).
+TO_PRINCIPLED_VERSION = 6
+TO_PRINCIPLED_UNLIT_VERSION = 6
+TO_PRINCIPLED_GLASS_VERSION = 4
+TO_PRINCIPLED_HAIR_LOBES_VERSION = 2
 _VERSIONS = {
     "standard": TO_PRINCIPLED_VERSION,
     "hair": TO_PRINCIPLED_VERSION,
@@ -160,7 +164,7 @@ def _glass(nodes: Any, links: Any, value: dict[str, Any], math: Callable[..., An
     share that the front reflects away and the opacity, so the refraction has no Fresnel.
     As in the hand-made glass shader, only a camera ray sees this: another ray (a refracted
     view, a shadow, a bounce) passes through clear, so stacked panes do not darken the view.
-    Emission is on every ray.
+    Emission is on every ray that the emission gate lets through (``emission_gate``).
     """
     roughness = math("SUBTRACT", 1.0, value["smoothness"], label="Roughness")
     diffuse = nodes.new("ShaderNodeBsdfDiffuse")
@@ -301,6 +305,12 @@ def ensure_to_principled_group(lighting_type: str) -> Any:
     nodes, links = tree.nodes, tree.links
     group_input, group_output = nodes.new("NodeGroupInput"), nodes.new("NodeGroupOutput")
     value = {output: group_input.outputs[index] for index, output in enumerate(TO_PRINCIPLED_INPUTS)}
+    # In Game match the glow is seen by camera rays only: it casts no light (WOR-1973).
+    gated = nodes.new("ShaderNodeVectorMath")
+    gated.operation, gated.label = "SCALE", "Emission Gated"
+    links.new(value["emission"], gated.inputs[0])
+    links.new(emission_gate(nodes, links), gated.inputs[3])
+    value["emission"] = gated.outputs[0]
 
     def math(operation: str, *operands: Any, label: str = "") -> Any:
         node = nodes.new("ShaderNodeMath")

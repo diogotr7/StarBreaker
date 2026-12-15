@@ -63,6 +63,7 @@ from .animation_fps import (
     reconcile_animation_fps,
 )
 from .light_specular import state_energy
+from .lighting_mode import sync_game_match_flag
 from .instance_glow import kelvin_to_linear_rgb, sync_instance_glow
 from .validators import (
     _purge_orphaned_file_backed_images,
@@ -378,6 +379,7 @@ def refresh_materials_for_package_root(
         apply_shared_glow_to_package_root(package_root, shared_glow_strength(package_root))
     # A rebuilt material lost its projector composition: put it back (idempotent).
     importer.apply_projected_decals(package_root)
+    sync_game_match_flag(context)  # the emission gate of the rebuilt materials (WOR-1973)
     # Probe boxes are rebuilt with the materials (idempotent).
     importer.apply_environment_probes(package_root)
     # Lamp shadows and area light linking follow the meshes (idempotent).
@@ -564,6 +566,7 @@ class MaterialRefreshSession:
             if shared_glow_control_enabled(self.package_root):
                 apply_shared_glow_to_package_root(self.package_root, shared_glow_strength(self.package_root))
             self.importer.apply_projected_decals(self.package_root)
+            sync_game_match_flag(self.context)  # the emission gate of the rebuilt materials (WOR-1973)
             self.importer.apply_environment_probes(self.package_root)
             self.importer.apply_area_lights(self.package_root)
             if self.needs_view_layer_update:
