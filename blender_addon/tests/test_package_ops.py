@@ -291,6 +291,9 @@ def _load_package_ops() -> tuple[types.ModuleType, types.ModuleType]:
             importer_stub.env_probe_calls.append(package_root.name)
             return []
 
+        def apply_fog_volumes(self, package_root):
+            return []
+
         def apply_area_lights(self, package_root):
             importer_stub.area_light_calls.append(package_root.name)
             return {}
@@ -1758,6 +1761,9 @@ class PackageOpsTests(unittest.TestCase):
             def apply_environment_probes(self, package_root):
                 return []
 
+            def apply_fog_volumes(self, package_root):
+                return []
+
             def apply_area_lights(self, package_root):
                 return {}
 
@@ -1848,6 +1854,9 @@ class PackageOpsTests(unittest.TestCase):
                 return []
 
             def apply_environment_probes(self, package_root):
+                return []
+
+            def apply_fog_volumes(self, package_root):
                 return []
 
             def apply_area_lights(self, package_root):
