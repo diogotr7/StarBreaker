@@ -99,7 +99,7 @@ if blend is None:
     scene.render.engine = "CYCLES"
     scene.cycles.device = "CPU"
     scene.cycles.samples = 8
-    scene.cycles.use_denoising = False
+    scene.cycles.use_denoising = False  # a 96x54 metering of the factory scene: values, not a picture
     scene.render.resolution_x, scene.render.resolution_y = 96, 54
     scene.render.resolution_percentage = 100
     rows.append(row(scene, "factory"))
@@ -107,11 +107,12 @@ else:
     bpy.ops.wm.open_mainfile(filepath=blend)
     from camera_spec import load_camera  # noqa: E402
     from render_shots import enable_gpu, make_camera  # noqa: E402
+    from starbreaker_addon.runtime.render_rule import apply_render_rule  # noqa: E402
 
     scene = bpy.context.scene
     scene.render.engine = "CYCLES"
     scene.cycles.device = "CPU" if enable_gpu() == "CPU" else "GPU"
-    scene.cycles.samples = 64
+    apply_render_rule(scene.cycles, 64)  # as render_shots.py (WOR-1986); enable_gpu turned the GPU on
     scene.render.resolution_x, scene.render.resolution_y = 960, 540
     scene.render.resolution_percentage = 100
     for path in camera_files:

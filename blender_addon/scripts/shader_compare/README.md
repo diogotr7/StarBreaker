@@ -97,7 +97,7 @@ snap Blender, set `TMPDIR` to a folder under your home.
    ```bash
    blender -b --factory-startup <ship>_compare.blend \
      --python blender_addon/scripts/shader_compare/render_shots.py -- \
-     renders/ --camera 1.json [--camera 2.json ...] [--samples 256] [--device cpu] [--exposure auto] [--toe 0.0]
+     renders/ --camera 1.json [--camera 2.json ...] [--samples 64] [--device cpu] [--exposure auto] [--toe 0.0]
    ```
 
    The PNG is the game's SDR output of the EXR (`game_tonemap.py`, from
@@ -107,6 +107,11 @@ snap Blender, set `TMPDIR` to a folder under your home.
    exposed to middle grey 0.18) and records the metering in the report. The engine's
    CPU constants for it are not in the data; the neutral values taken are registered
    in the doc. A number gives a fixed exposure instead.
+
+   Render rule (WOR-1317, WOR-1986): denoise is always on, OpenImageDenoise on the GPU.
+   `--samples` is 64 by default; more than 256 stops the script. Noise left at 256 is a
+   scene or light-sampling fault: find it, do not raise samples. The report records
+   `samples`, `denoiser` and `denoiser_gpu`.
 
    `render_report.json` has `gpu_idle_mib` (other programs, before the render)
    and `gpu_peak_mib` for each shot. The scene's own use is the peak minus the

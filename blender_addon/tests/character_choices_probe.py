@@ -224,9 +224,10 @@ def setup_render() -> None:
     world.node_tree.nodes["Background"].inputs["Strength"].default_value = 0.6
     scene.render.engine = "CYCLES"
     scene.cycles.device = "CPU"
-    scene.cycles.samples = 64
+    from starbreaker_addon.runtime.render_rule import apply_render_rule
+
+    apply_render_rule(scene.cycles, 64, bpy.context.preferences.addons["cycles"].preferences)  # the render rule: GPU denoise on (WOR-1986)
     scene.cycles.seed = 0
-    scene.cycles.use_denoising = False
     scene.render.resolution_x = scene.render.resolution_y = 512
     scene.render.resolution_percentage = 100
     scene.render.image_settings.file_format = "PNG"

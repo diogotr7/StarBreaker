@@ -190,7 +190,7 @@ def main() -> None:
     scene.render.engine = "CYCLES"
     scene.cycles.device = "CPU"
     scene.cycles.samples = 256
-    scene.cycles.use_denoising = False
+    scene.cycles.use_denoising = False  # measured pixel values, not a picture: the render rule's data exception
     scene.render.resolution_x = scene.render.resolution_y = 8
     scene.render.image_settings.file_format = "OPEN_EXR"
     scene.world.use_nodes = True

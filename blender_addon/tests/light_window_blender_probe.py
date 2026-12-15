@@ -86,7 +86,7 @@ scene.collection.objects.link(camera)
 scene.camera = camera
 scene.render.engine = "CYCLES"
 scene.cycles.device, scene.cycles.samples, scene.cycles.max_bounces = "CPU", 256, 0
-scene.cycles.use_denoising = False
+scene.cycles.use_denoising = False  # measured pixel values, not a picture: the render rule's data exception
 scene.render.resolution_x = scene.render.resolution_y = 8
 scene.view_settings.view_transform = "Standard"
 scene.render.image_settings.file_format = "OPEN_EXR"
