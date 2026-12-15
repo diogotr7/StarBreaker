@@ -11,7 +11,7 @@ This document is the format. Version: **10**.
 |---|---|
 | Rust types, reader, validator | `crates/starbreaker-shadergraph` |
 | Add-on reader, validator (no `bpy`) | `blender_addon/starbreaker_addon/runtime/shader_graph.py` |
-| Fixtures that both sides run | `crates/starbreaker-shadergraph/tests/fixtures/contract_v10` |
+| Fixtures that both sides run | `crates/starbreaker-shadergraph/tests/fixtures/contract_v11` |
 
 Version 1 was the file format and its validation. Version 2 adds the
 operations `frem`, `exp` and `log`. Version 3 adds the palette part `decal`
@@ -26,9 +26,11 @@ the surface outputs `hair_tangent`, `hair_exponent`, `hair_colour`,
 `hair_tangent_secondary`, `hair_exponent_secondary` and
 `hair_colour_secondary`. Version 10 adds the mesh attributes
 `position_step_x`, `position_step_y`, `uv_step_x`, `uv_step_y`, `uv2_step_x`
-and `uv2_step_y` (see [Mesh steps](#mesh-steps)). A reader of version 10
-refuses an earlier version (`unknown_version`). So an export made with
-version 9 or earlier needs
+and `uv2_step_y` (see [Mesh steps](#mesh-steps)). Version 11 adds the
+surface output `refraction` and gives `transmission` of lighting type
+`glass` only the blend share (see [Surface outputs](#surface-outputs)). A
+reader of version 11 refuses an earlier version (`unknown_version`). So an
+export made with version 10 or earlier needs
 a new export:
 until then the add-on uses its hand-made shader for each material. The exporter writes graphs with its shader graph option: the path of
 the files in an export, and the fields that connect a material to its graph,
@@ -57,7 +59,7 @@ One JSON object. All fields are necessary.
 
 | Field | Type | Content |
 |---|---|---|
-| `contract_version` | integer | `10` |
+| `contract_version` | integer | `11` |
 | `source` | object | `spirv_hash`: SHA-256 of one compiled module, or the ordered pair identity described below. `translator_version`: version of the translator. Both are text, not empty. |
 | `family` | text | The shader family. Not empty. |
 | `variant_key` | text | The key of this variant. Materials with the same key share the graph. Not empty. |
@@ -311,7 +313,8 @@ value is necessary. Each value is a reference at the top level.
 | `discard` | float | 1: the pixel is not drawn. |
 | `cloth` | float | The cloth amount, 0 to 1: the value that the game's deferred pass reads for its cloth lighting model. A writer writes it only with `lighting_type` `cloth`. Since version 4. |
 | `specular_weight` | vector | The weight of the specular light, for each colour channel. Since version 5. |
-| `transmission` | vector | The light that passes through the surface, for each colour channel. Since version 5. |
+| `transmission` | vector | The light that passes through the surface, for each colour channel. Since version 5. For lighting type `glass` since version 11: only the blend share of the picture behind (`1 - opacity`), the light that passes straight through. |
+| `refraction` | vector | The light of the shader's reads of the picture behind, for each colour channel: the light that the surface bends on its way through (the screen-space refraction read of `GlassPBR`). Only with `lighting_type` `glass`: a reader refuses it with another type (`malformed`). A graph whose value is always 0 has no `refraction` output. Since version 11. |
 | `transmittance` | float | The transmittance of skin and teeth: the value that the game's G-buffer stores for its skin and teeth lighting models (`bufferC.z`, not the colour that the deferred pass makes of it), 0 for a pixel of another model. A graph whose value is always 0 has no `transmittance` output. Since version 6. |
 | `coat` | float | The clear coat amount, 0 to 1: the value that the game's G-buffer stores for its clear coat lighting model (`bufferB.w`), 0 for a pixel of another model. A writer writes it only with `lighting_type` `clear_coat` or `cloth` (a shader that selects cloth or clear coat for each pixel). A graph whose value is always 0 has no `coat` output. Since version 7. |
 | `hair_tangent` | vector | The shifted hair tangent of the primary lobe, in the space of `normal`. A writer writes it only with `lighting_type` `hair_lobes`, together with the five other hair outputs. Since version 9. |
@@ -326,7 +329,10 @@ targets.
 
 Lighting type `glass`: a lit forward pass whose surface Blender lights itself.
 Its outputs are `albedo`, `normal`, `smoothness`, `reflectance`,
-`specular_weight`, `transmission` and `emission`.
+`specular_weight`, `transmission`, `refraction` (optional) and `emission`.
+The picture behind reaches the colour in two ways: the blend share
+(`transmission`, straight through) and the reads of the shader
+(`refraction`, bent).
 
 Lighting type `hair_lobes`: a compatibility graph (the shipped `Hair` table,
 WOR-1137). It is not a compiled translation of a shader. It is a lit
@@ -449,13 +455,17 @@ valid graph. Code: `blender_addon/starbreaker_addon/runtime/shader_graph_plan.py
   `specular_weight` and `transmission`. Its picture is the one of the forward
   pass: a Diffuse BSDF (colour `albedo`), a Glossy BSDF (colour
   `specular_weight` times the Schlick Fresnel of `reflectance` at `|N.V|`),
-  a Refraction BSDF (colour `transmission`, index of refraction 1.05, the
-  value of the hand-made glass shader) and an Emission shader (strength 1).
+  a Transparent BSDF (colour `transmission`: the blend share goes straight
+  through), a Refraction BSDF (colour `refraction`, 0 if the graph has none,
+  index of refraction 1.05, the value of the hand-made glass shader) and an
+  Emission shader (strength 1).
   The Fresnel is in the add-on because the graph leaves out the probe's own;
-  `transmission` already holds the share that the front reflects away, so
-  the refraction has none. Only a camera ray sees the closures: another ray
-  sees a clear Transparent BSDF (as the hand-made glass shader), so a view
-  through stacked panes is not darkened. Emission is on every ray.
+  `transmission` and `refraction` already hold the share that the front
+  reflects away, so they have none. Only a camera ray sees the closures: another ray
+  sees a clear Transparent BSDF (as the hand-made glass shader), so a
+  refracted view is not darkened by the panes behind. A view through the
+  blend share stays a camera ray and sees the next pane: blend shares
+  compound, as the engine's blends do. Emission is on every ray.
   `hair_lobes` needs `albedo`, `normal`, `transmission` and the six hair
   outputs. It is a compatibility graph, not a compiled translation: the
   material has the property `starbreaker_translated_class` ("compatibility:
@@ -563,7 +573,7 @@ today. Code: `crates/starbreaker-shadergraph` (`variant.rs`, `binding.rs`,
 pass in `tidy/`) and `crates/starbreaker-3d/src/shader_graph/`.
 
 The exporter writes each graph with the tidy pass of the next section. It
-has no other writer. `source.translator_version` is `tidy-23` (WOR-1239: a texel offset at the implicit level is taken at level 0, owner's decision. `tidy-22`, WOR-1219: contract v10 and the `HardSurface` mesh steps. `tidy-21`, WOR-1116: integer bounds from selects and the vertex colour; WOR-1115's unlit cut. `tidy-20`, WOR-1068: contract v9 and the opt-in `hair_lobes` cut; for other families only `contract_version` changes against `tidy-19`).
+has no other writer. `source.translator_version` is `tidy-24` (WOR-2047: contract v11, the `refraction` output of a lit forward pass. `tidy-23`, WOR-1239: a texel offset at the implicit level is taken at level 0, owner's decision. `tidy-22`, WOR-1219: contract v10 and the `HardSurface` mesh steps. `tidy-21`, WOR-1116: integer bounds from selects and the vertex colour; WOR-1115's unlit cut. `tidy-20`, WOR-1068: contract v9 and the opt-in `hair_lobes` cut; for other families only `contract_version` changes against `tidy-19`).
 
 - **Distance from the camera.** A pixel input that the vertex shader makes
   as the length of the position from the camera is the `view` input
@@ -654,9 +664,10 @@ has no other writer. `source.translator_version` is `tidy-23` (WOR-1239: a texel
   and the reflectance by role, and the light terms by class), then puts in
   the values of the material, then makes the surface (`tidy::lit::glass`):
   `albedo` and `specular_weight` are the weights of the diffuse and the
-  specular light, `transmission` is the light of the reads of the picture
-  behind plus `1 - opacity` of the dual-source blend, and `emission` is the
-  rest. The graph has lighting type `glass`. A shader that does not fit the
+  specular light, `transmission` is `1 - opacity` of the blend (the light
+  that passes straight through, 0 for an opaque pass), `refraction` is the
+  light of the reads of the picture behind (no output when it is 0), and
+  `emission` is the rest. The graph has lighting type `glass`. A shader that does not fit the
   rules has no graph, with the reason. A colour that reads no light (the
   flags turn the pass's lighting off: `GlassPBR` `%SCREENSPACE_LIGHTING` sets
   `LightingResult lighting = 0`) has no light terms: `albedo` and
@@ -678,7 +689,9 @@ has no other writer. `source.translator_version` is `tidy-23` (WOR-1239: a texel
   alpha` (the weights and the emission are multiplied by the alpha), the
   others `k = 1` with `o` 1 (opaque), 0 (additive), the alpha
   (premultiplied) or the second render target (dual source). The
-  `transmission` adds `1 - o`.
+  `transmission` is `1 - o`. A `HairPBR` cap (`%HAIR_CAP`) is a decal with
+  a plain alpha blend and no read of the picture behind: its `transmission`
+  is `1 - alpha` and it has no `refraction` (WOR-2047).
   A terminal `max(colour, 0)` is an outgoing-radiance range conversion,
   as in `DisplayScreenPS` after `Reflectance_SingleColourBlend`. The cut
   extracts material weights before it: Blender evaluates nonnegative
@@ -1920,7 +1933,7 @@ Code: `crates/starbreaker-shadergraph/src/tidy`.
   has the node counts and the result. That report is the survey of the tidy
   pass on the user's own shaders.
 
-## Not in version 10
+## Not in version 11
 
 - The game lights the clear coat only for the light of the environment
   (`MergedTiledShading`); Blender's coat also has the direct lights.

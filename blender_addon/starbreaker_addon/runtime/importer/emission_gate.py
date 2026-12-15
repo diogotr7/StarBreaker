@@ -37,9 +37,10 @@ def emission_gate(nodes: Any, links: Any) -> Any:
                 links.new(operand, node.inputs[index])
         return node.outputs[0]
 
-    # A view through glass: the translated glass refracts the camera ray, so what is behind it is
-    # met by a transmission ray that has had no diffuse or glossy bounce (the engine's glass is a
-    # blend over the picture behind it).
+    # A view through glass: the translated glass refracts the camera ray (its ``refraction``), so
+    # what is behind it is met by a transmission ray that has had no diffuse or glossy bounce (the
+    # engine's glass is a blend over the picture behind it). Its blend share (``transmission``,
+    # a Transparent BSDF) keeps the camera ray.
     bounces = math("ADD", light_path.outputs["Diffuse Depth"], light_path.outputs["Glossy Depth"])
     through_glass = math("MULTIPLY", light_path.outputs["Is Transmission Ray"],
                          math("LESS_THAN", bounces, 0.5), label="View Through Glass")

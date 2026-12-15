@@ -5,9 +5,10 @@ Usage: ``blender -b --factory-startup --python translated_glass_blender_probe.py
 A square pane with the glass group under an orthographic camera that looks straight
 down, in front of a plain world colour. Each case sets the group's inputs, renders a
 4x4 image in Cycles and writes the mean linear colour. The test compares it with the
-picture of the game's forward pass: ``transmission * behind + emission +
-specular_weight * F0 * reflection`` at normal incidence. A second pane behind the first
-checks that the view through a pane sees the next pane clear (the hand port's camera-ray rule).
+picture of the game's forward pass: ``(transmission + refraction) * behind + emission +
+specular_weight * F0 * reflection`` at normal incidence (a ray at normal incidence is not bent). A second pane behind the first
+checks the view through a pane: a refracted view sees the next pane clear (the hand port's
+camera-ray rule); a view through the blend share stays a camera ray and sees it (the blends compound).
 """
 
 from __future__ import annotations
@@ -26,14 +27,17 @@ from starbreaker_addon.runtime.importer.to_principled import ensure_to_principle
 WORLD = (0.8, 0.6, 0.4)
 NEUTRAL = {
     "Albedo": (0.0, 0.0, 0.0), "Normal": (0.0, 0.0, 1.0), "Smoothness": 1.0, "Reflectance": (0.0, 0.0, 0.0),
-    "Specular Weight": (0.0, 0.0, 0.0), "Transmission": (0.0, 0.0, 0.0), "Emission": (0.0, 0.0, 0.0),
+    "Specular Weight": (0.0, 0.0, 0.0), "Transmission": (0.0, 0.0, 0.0), "Refraction": (0.0, 0.0, 0.0),
+    "Emission": (0.0, 0.0, 0.0),
 }
 #: Case -> (group inputs of the front pane, inputs of a second pane behind it or None).
 CASES = {
     "transmission": ({"Transmission": (0.5, 0.25, 1.0)}, None),
+    "refraction": ({"Refraction": (0.5, 0.25, 1.0)}, None),
     "emission": ({"Emission": (0.1, 0.2, 0.3)}, None),
     "specular": ({"Reflectance": (0.04, 0.04, 0.04), "Specular Weight": (1.0, 1.0, 1.0)}, None),
     "stacked": ({"Transmission": (0.5, 0.5, 0.5)}, {"Transmission": (0.5, 0.5, 0.5)}),
+    "stacked_refraction": ({"Refraction": (0.5, 0.5, 0.5)}, {"Refraction": (0.5, 0.5, 0.5)}),
 }
 
 

@@ -12,7 +12,7 @@ use std::fmt;
 use serde_json::Value;
 
 use crate::contract::{
-    CONTRACT_VERSION, GraphInput, InputClass, Op, OpKind, OpOutputs, Ref, Region, ShaderGraph,
+    CONTRACT_VERSION, GraphInput, InputClass, LightingType, Op, OpKind, OpOutputs, Ref, Region, ShaderGraph,
     Signature, Socket, ValueType,
 };
 
@@ -171,6 +171,10 @@ pub fn validate(graph: &ShaderGraph) -> Check {
         if let Some(value) = value {
             body.expect(value_type, value, name)?;
         }
+    }
+    // The reads of the picture behind are a part of the lit forward pass only.
+    if graph.outputs.refraction.is_some() && graph.outputs.lighting_type != LightingType::Glass {
+        return refuse(Malformed, "outputs: `refraction` is for lighting type `glass` only");
     }
     Ok(())
 }

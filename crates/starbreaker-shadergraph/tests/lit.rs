@@ -115,6 +115,7 @@ fn the_roles_classes_and_weights_of_a_glass_colour() {
     assert_eq!(s.albedo, [x.albedo; 3]);
     assert_eq!(x.g.node(s.emission[0]).op, starbreaker_shadergraph::graph::Op::Leaf("mat.emit".into()));
     assert_eq!(x.g.const_bits(s.transmission[0]), Some(0.0f32.to_bits()));
+    assert_eq!(x.g.const_bits(s.refraction[0]), Some(0.0f32.to_bits()));
 }
 
 #[test]
@@ -273,7 +274,7 @@ fn reads_of_the_picture_behind_at_two_blur_levels_pass_the_sum_of_their_weights(
     let s = surface(&mut g, &c, &["back".into()], None).unwrap();
     assert_eq!(s.emission, [emit; 3]);
     // tint * (1 - glare) + tint * glare = tint
-    let v = g.evaluate(&[s.transmission[1], tint], &mut starbreaker_shadergraph::difftest::RandomInputs { seed: 3 });
+    let v = g.evaluate(&[s.refraction[1], tint], &mut starbreaker_shadergraph::difftest::RandomInputs { seed: 3 });
     let (got, want) = (f32::from_bits(v[0]), f32::from_bits(v[1]));
     assert!((got - want).abs() <= 1e-5 * want.abs().max(1.0), "{got} {want}");
 }
@@ -292,7 +293,7 @@ fn a_read_of_another_channel_of_the_picture_behind_is_refused() {
 }
 
 #[test]
-fn the_blend_factor_of_a_dual_source_blend_adds_to_the_transmission() {
+fn the_blend_factor_of_a_dual_source_blend_is_the_transmission() {
     let mut g = Graph::new();
     let emit = g.leaf(Kind::F, "mat.emit");
     let o = g.leaf(Kind::F, "mat.opacity");
@@ -300,6 +301,55 @@ fn the_blend_factor_of_a_dual_source_blend_adds_to_the_transmission() {
     let s = surface(&mut g, &c, &["back".into()], Some([o; 3])).unwrap();
     let v = g.evaluate(&[s.transmission[2], o], &mut starbreaker_shadergraph::difftest::RandomInputs { seed: 5 });
     assert_eq!(f32::from_bits(v[0]), 1.0 - f32::from_bits(v[1]));
+    assert_eq!(g.const_bits(s.refraction[2]), Some(0.0f32.to_bits()));
+}
+
+/// The picture behind reaches the colour two ways: the reads of it (the
+/// refraction read of `GlassPBR`, bent by the surface) and the blend share
+/// `1 - opacity` (straight through, never bent). The reads are the
+/// `refraction`; the blend share alone is the `transmission`.
+#[test]
+fn reads_of_the_picture_behind_are_the_refraction_and_the_blend_share_is_the_transmission() {
+    let mut g = Graph::new();
+    let (k, emit, o) = (g.leaf(Kind::F, "mat.k"), g.leaf(Kind::F, "mat.emit"), g.leaf(Kind::F, "mat.opacity"));
+    let never = g.constant(Kind::B, 0);
+    let rest: [NodeId; 3] = std::array::from_fn(|c| {
+        let read = back(&mut g, 0.0, c as u8);
+        let through = g.op(ScalarOp::Mul, &[k, read]);
+        g.op(ScalarOp::Add, &[through, emit])
+    });
+    let c = rest_only(&mut g, rest);
+    let mut roots = c.roots();
+    roots.extend([o, o, o, never]);
+    let s = glass_surface(&mut g, &c, Blend::DualSource, &roots, &["back".into()]).unwrap();
+    assert_eq!(s.emission, Some([emit; 3]));
+    let (r, t) = (s.refraction.expect("a refraction output"), s.transmission.unwrap());
+    for ch in 0..3 {
+        let v = values(&g, &[r[ch], t[ch], k, o], 19);
+        assert_eq!(v[0], v[2], "refraction {ch}");
+        assert_eq!(v[1], 1.0 - v[3], "transmission {ch}");
+    }
+}
+
+/// The `HairPBR` cap (`%HAIR_CAP`) is a decal with a plain alpha blend and
+/// no read of the picture behind: `a * colour + (1 - a) * behind`. All the
+/// light from behind goes straight through: `transmission` is `1 - a`, and
+/// there is no `refraction` output.
+#[test]
+fn an_alpha_blend_with_no_reads_of_the_picture_behind_has_no_refraction() {
+    let mut g = Graph::new();
+    let (albedo, emit, a) = (g.leaf(Kind::F, "mat.albedo"), g.leaf(Kind::F, "mat.emit"), g.leaf(Kind::F, "mat.alpha"));
+    let never = g.constant(Kind::B, 0);
+    let c = diffuse_and_rest(&mut g, albedo, emit);
+    let mut roots = c.roots();
+    roots.extend([a, never]);
+    let s = glass_surface(&mut g, &c, Blend::Alpha, &roots, &["back".into()]).unwrap();
+    assert_eq!(s.refraction, None);
+    let t = s.transmission.unwrap();
+    for ch in 0..3 {
+        let v = values(&g, &[t[ch], a], 23);
+        assert_eq!(v[0], 1.0 - v[1], "transmission {ch}");
+    }
 }
 
 #[test]

@@ -285,9 +285,10 @@ PROP_PALETTE_FINISH_REPORT = "starbreaker_palette_finish_report"
 # has no index of refraction). Add-on choice, not game data.
 TO_PRINCIPLED_F0_MIN = 1e-4
 TO_PRINCIPLED_F0_MAX = 0.99
-# ``SB To Principled Glass``: the index of refraction of the light behind a pane. The game
-# moves its read of the picture behind by a small screen offset; a pane is often one face
-# with no back face. 1.05 is the hand-made glass shader's value. Add-on choice.
+# ``SB To Principled Glass``: the index of refraction of the graph output ``refraction``, the
+# light of the shader's reads of the picture behind. The game moves those reads by a small
+# screen offset; a pane is often one face with no back face. 1.05 is the hand-made glass
+# shader's value. Add-on choice. The blend share (``transmission``) is not bent.
 TO_PRINCIPLED_GLASS_IOR = 1.05
 # ``SB To Principled`` coat (lighting type ``clear_coat``). The game's deferred pass
 # (``MergedTiledShading``) mixes in a mirror reflection of the environment (the probe at

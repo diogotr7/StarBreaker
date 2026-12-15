@@ -274,6 +274,7 @@ pub fn write(t: &Tidy, roots: &Roots, parts: &Parts, b: &Bindings, meta: &Meta) 
             cloth: surface.remove("cloth"),
             specular_weight: surface.remove("specular_weight"),
             transmission: surface.remove("transmission"),
+            refraction: surface.remove("refraction"),
             transmittance: surface.remove("transmittance"),
             coat: surface.remove("coat"),
             hair_tangent: surface.remove("hair_tangent"),

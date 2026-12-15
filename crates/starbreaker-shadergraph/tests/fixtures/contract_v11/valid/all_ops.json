@@ -1,5 +1,5 @@
 {
- "contract_version": 10,
+ "contract_version": 11,
  "source": {
   "spirv_hash": "synthetic-0000",
   "translator_version": "synthetic"
