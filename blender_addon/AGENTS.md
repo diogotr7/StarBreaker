@@ -205,6 +205,9 @@ prefer a one-liner or a compact code block over prose.
   Build each new request from `armour_ops.view_block` (the desired outfit), never from
   `outfit_json` alone, or a change made while calls run drops theirs. Probe (3 quick picks, real
   program): `tests/character_parallel_screens.py`.
+  At most `outfit_calls.MAX_CALLS` (3) run per scene (~2 GB each; a cancelled call counts until its
+  process ends). A change over it waits; `finished` returns one call for the newest desired outfit,
+  which `armour_ops._finished` starts, also when the result fails to go in (WOR-1923).
 
 - LIVE smoke targets must match shader family and material identity as well as name.
   A HUD name substring can select an RTT UIPlane while a legacy DisplayScreen record has no faces.
