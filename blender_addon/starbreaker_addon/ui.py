@@ -49,6 +49,7 @@ from .runtime import (
     PROP_TEMPLATE_KEY,
     SCENE_POM_DETAIL_PROP,
     SCENE_ENGINE_GLOW_PROP,
+    SCENE_ENGINE_GLOW_ON_PROP,
     SCENE_SHARED_GLOW_PROP,
     apply_pom_detail_mode,
     SCENE_WEAR_STRENGTH_PROP,
@@ -56,6 +57,7 @@ from .runtime import (
     apply_animation_mode_to_package_root,
     apply_decal_offsets_to_package_root,
     apply_engine_glow_to_package_root,
+    apply_engine_glow_idle,
     apply_shared_glow_to_package_root,
     apply_light_state,
     apply_livery_to_selected_package,
@@ -66,6 +68,7 @@ from .runtime import (
     available_light_state_names,
     engine_glow_control_enabled,
     engine_glow_strength,
+    engine_glow_on,
     shared_glow_control_enabled,
     shared_glow_strength,
     decal_offset_control_enabled,
@@ -307,15 +310,16 @@ def _sync_scene_package_controls(context: bpy.types.Context, package_root: bpy.t
     scene = getattr(context, "scene", None)
     if scene is None:
         return
-    updates: list[tuple[str, float]] = []
+    updates: list[tuple[str, float | bool]] = []
     if engine_glow_control_enabled(package_root):
         updates.append((SCENE_ENGINE_GLOW_PROP, engine_glow_strength(package_root)))
+        updates.append((SCENE_ENGINE_GLOW_ON_PROP, engine_glow_on(package_root)))
     if shared_glow_control_enabled(package_root):
         updates.append((SCENE_SHARED_GLOW_PROP, shared_glow_strength(package_root)))
     if not updates:
         return
 
-    pending: list[tuple[str, float]] = []
+    pending: list[tuple[str, float | bool]] = []
     for prop_name, value in updates:
         try:
             current = float(getattr(scene, prop_name))
@@ -323,7 +327,7 @@ def _sync_scene_package_controls(context: bpy.types.Context, package_root: bpy.t
             current = None
         if current is not None and abs(current - float(value)) <= 1.0e-6:
             continue
-        pending.append((prop_name, float(value)))
+        pending.append((prop_name, value))
     if not pending:
         return
 
@@ -355,8 +359,30 @@ def _update_engine_glow(_: bpy.types.ID, context: bpy.types.Context) -> None:
     package_root = _package_root_from_context(context)
     if package_root is None or not engine_glow_control_enabled(package_root):
         return
+    if not engine_glow_on(package_root):
+        return
     try:
         apply_engine_glow_to_package_root(package_root, float(getattr(scene, SCENE_ENGINE_GLOW_PROP, 3.0)))
+    except Exception:
+        return
+    _tag_view3d_redraws(context)
+
+
+def _update_engine_glow_on(_: bpy.types.ID, context: bpy.types.Context) -> None:
+    """Engines idle / thrust: idle keeps each target's static glow (WOR-1967)."""
+    if _CONTROL_PROP_SYNCING:
+        return
+    scene = getattr(context, "scene", None)
+    if scene is None:
+        return
+    package_root = _package_root_from_context(context)
+    if package_root is None or not engine_glow_control_enabled(package_root):
+        return
+    try:
+        if bool(getattr(scene, SCENE_ENGINE_GLOW_ON_PROP, False)):
+            apply_engine_glow_to_package_root(package_root, float(getattr(scene, SCENE_ENGINE_GLOW_PROP, 3.0)))
+        else:
+            apply_engine_glow_idle(package_root)
     except Exception:
         return
     _tag_view3d_redraws(context)
@@ -1511,7 +1537,10 @@ class STARBREAKER_PT_tools(Panel):
             elif engine_glow_control_enabled(package_root) or shared_glow_control_enabled(package_root):
                 light_box.label(text="Lighting Panel")
             if engine_glow_control_enabled(package_root):
-                light_box.prop(context.scene, SCENE_ENGINE_GLOW_PROP, text="Engine Glow Strength", slider=True)
+                light_box.prop(context.scene, SCENE_ENGINE_GLOW_ON_PROP, text="Engines: Thrust")
+                glow_row = light_box.row()
+                glow_row.active = bool(getattr(context.scene, SCENE_ENGINE_GLOW_ON_PROP, False))
+                glow_row.prop(context.scene, SCENE_ENGINE_GLOW_PROP, text="Engine Glow Strength", slider=True)
             if shared_glow_control_enabled(package_root):
                 light_box.prop(context.scene, SCENE_SHARED_GLOW_PROP, text="Shared Glow", slider=True)
 
@@ -1931,6 +1960,19 @@ def register() -> None:
     )
     setattr(
         bpy.types.Scene,
+        SCENE_ENGINE_GLOW_ON_PROP,
+        BoolProperty(
+            name="Engines: Thrust",
+            description=(
+                "Off: engines idle, as the ship spawns in the game (thruster glow materials keep their "
+                "own glow). On: thruster glow follows Engine Glow Strength"
+            ),
+            default=False,
+            update=_update_engine_glow_on,
+        ),
+    )
+    setattr(
+        bpy.types.Scene,
         SCENE_SHARED_GLOW_PROP,
         FloatProperty(
             name="Shared Glow",
@@ -2035,6 +2077,8 @@ def unregister() -> None:
         delattr(bpy.types.Scene, SCENE_LIGHTING_MODE_PROP)
     if hasattr(bpy.types.Scene, SCENE_ENGINE_GLOW_PROP):
         delattr(bpy.types.Scene, SCENE_ENGINE_GLOW_PROP)
+    if hasattr(bpy.types.Scene, SCENE_ENGINE_GLOW_ON_PROP):
+        delattr(bpy.types.Scene, SCENE_ENGINE_GLOW_ON_PROP)
     if hasattr(bpy.types.Scene, SCENE_SHARED_GLOW_PROP):
         delattr(bpy.types.Scene, SCENE_SHARED_GLOW_PROP)
     if hasattr(bpy.types.Object, PROP_DECAL_OFFSET_EXTERNAL):

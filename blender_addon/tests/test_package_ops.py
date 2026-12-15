@@ -1238,6 +1238,72 @@ class PackageOpsTests(unittest.TestCase):
             (0.25, 0.5, 0.75, 1.0),
         )
 
+    def _idle_engine_glow_package(self):
+        package_root = FakeObject(
+            "Root",
+            starbreaker_package_root=True,
+            starbreaker_engine_glow_control=json.dumps(
+                {
+                    "default_state": "idle",
+                    "default_strength": 10.0,
+                    "targets": [
+                        {
+                            "mesh_asset": "Data/Objects/Ships/Test/thruster_LOD0.blend",
+                            "material_sidecar": "Data/Objects/Ships/Test/root.materials.json",
+                            "source_material_index": 4,
+                            "static_glow": 0.0,
+                        }
+                    ],
+                }
+            ),
+            starbreaker_engine_glow_strength=10.0,
+        )
+        mesh = FakeObject("mesh")
+        mesh.type = "MESH"
+        mesh.parent = package_root
+        mesh["starbreaker_instance_json"] = json.dumps(
+            {"entity_name": "Test_Thruster", "mesh_asset": "Data/Objects/Ships/Test/thruster_LOD0.blend"}
+        )
+        package_root.children.append(mesh)
+        material = FakeMaterial(
+            "Glow",
+            starbreaker_material_sidecar="Data/Objects/Ships/Test/root.materials.json",
+            starbreaker_submaterial_json=json.dumps({"index": 4}),
+        )
+        # The translated graph's own Emission Strength: the static glow (0).
+        material.node_tree = FakeNodeTree(0.0)
+        mesh.material_slots = [FakeSlot(material)]
+        return package_root, mesh, material
+
+    def test_engine_glow_starts_idle_and_keeps_static_glow(self) -> None:
+        # WOR-1967: an idle ship has no Thrust tag; default_strength is not written at import.
+        package_root, mesh, material = self._idle_engine_glow_package()
+
+        self.package_ops.sync_engine_glow(package_root)
+
+        self.assertIs(mesh.material_slots[0].material, material)
+        self.assertEqual(material.node_tree.nodes[0].inputs["Emission Strength"].default_value, 0.0)
+        self.assertFalse(self.package_ops.engine_glow_on(package_root))
+
+    def test_engine_glow_on_writes_strength_and_off_returns_to_static_glow(self) -> None:
+        package_root, mesh, material = self._idle_engine_glow_package()
+
+        self.package_ops.apply_engine_glow_to_package_root(package_root, 10.0)
+        glow_copy = mesh.material_slots[0].material
+        self.assertIsNot(glow_copy, material)
+        self.assertEqual(glow_copy.node_tree.nodes[0].inputs["Emission Strength"].default_value, 10.0)
+        self.assertTrue(self.package_ops.engine_glow_on(package_root))
+        # A refresh keeps the engines on.
+        glow_copy.node_tree.nodes[0].inputs["Emission Strength"].default_value = 0.0
+        self.package_ops.sync_engine_glow(package_root)
+        self.assertEqual(glow_copy.node_tree.nodes[0].inputs["Emission Strength"].default_value, 10.0)
+
+        self.package_ops.apply_engine_glow_idle(package_root)
+        self.assertEqual(glow_copy.node_tree.nodes[0].inputs["Emission Strength"].default_value, 0.0)
+        self.assertFalse(self.package_ops.engine_glow_on(package_root))
+        self.assertEqual(float(package_root.get("starbreaker_engine_glow_strength")), 10.0)
+        self.assertEqual(material.node_tree.nodes[0].inputs["Emission Strength"].default_value, 0.0)
+
     def test_an_engine_glow_copy_of_another_build_of_the_material_is_made_again(self) -> None:
         ops = self.package_ops
         base = FakeMaterial("ship:Glow", starbreaker_material_source="translated", starbreaker_translated_variant="abc")

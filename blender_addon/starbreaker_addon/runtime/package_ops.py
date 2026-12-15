@@ -32,6 +32,7 @@ from .constants import (
     PROP_DECAL_OFFSET_EXTERNAL,
     PROP_DECAL_OFFSET_INTERNAL,
     PROP_ENGINE_GLOW_CONTROL_JSON,
+    PROP_ENGINE_GLOW_ON,
     PROP_ENGINE_GLOW_STRENGTH,
     PROP_EXPORT_ROOT,
     PROP_INSTANCE_JSON,
@@ -375,7 +376,7 @@ def refresh_materials_for_package_root(
         if callable(update):
             update()
     if engine_glow_control_enabled(package_root):
-        apply_engine_glow_to_package_root(package_root, engine_glow_strength(package_root))
+        sync_engine_glow(package_root)
     if shared_glow_control_enabled(package_root):
         apply_shared_glow_to_package_root(package_root, shared_glow_strength(package_root))
     # A rebuilt material lost its projector composition: put it back (idempotent).
@@ -563,7 +564,7 @@ class MaterialRefreshSession:
             if self.palette_id is not None:
                 self.package_root[PROP_PALETTE_ID] = self.palette_id
             if engine_glow_control_enabled(self.package_root):
-                apply_engine_glow_to_package_root(self.package_root, engine_glow_strength(self.package_root))
+                sync_engine_glow(self.package_root)
             if shared_glow_control_enabled(self.package_root):
                 apply_shared_glow_to_package_root(self.package_root, shared_glow_strength(self.package_root))
             self.importer.apply_projected_decals(self.package_root)
@@ -1443,7 +1444,8 @@ def _shared_glow_targets(package_root: bpy.types.Object) -> dict[str, set[int]]:
     return by_sidecar
 
 
-def _engine_glow_targets(package_root: bpy.types.Object) -> dict[tuple[str, str], set[int]]:
+def _engine_glow_targets(package_root: bpy.types.Object) -> dict[tuple[str, str], dict[int, float | None]]:
+    """(mesh asset, sidecar) -> {source material index: static_glow or None}."""
     payload = _string_prop(package_root, PROP_ENGINE_GLOW_CONTROL_JSON)
     if payload is None:
         try:
@@ -1467,7 +1469,7 @@ def _engine_glow_targets(package_root: bpy.types.Object) -> dict[tuple[str, str]
     targets = data.get("targets")
     if not isinstance(targets, list):
         return {}
-    by_instance_and_sidecar: dict[tuple[str, str], set[int]] = {}
+    by_instance_and_sidecar: dict[tuple[str, str], dict[int, float | None]] = {}
     for target in targets:
         if not isinstance(target, dict):
             continue
@@ -1481,13 +1483,32 @@ def _engine_glow_targets(package_root: bpy.types.Object) -> dict[tuple[str, str]
             source_index = int(target.get("source_material_index", 0))
         except (TypeError, ValueError):
             continue
+        static_glow = target.get("static_glow")
         key = (mesh_asset, sidecar_key)
-        by_instance_and_sidecar.setdefault(key, set()).add(source_index)
+        by_instance_and_sidecar.setdefault(key, {})[source_index] = (
+            float(static_glow) if isinstance(static_glow, (int, float)) else None
+        )
     return by_instance_and_sidecar
 
 
 def engine_glow_control_enabled(package_root: bpy.types.Object) -> bool:
     return bool(_engine_glow_targets(package_root))
+
+
+def engine_glow_on(package_root: bpy.types.Object) -> bool:
+    """True once the user turned the engines on; absent = the contract's idle `default_state`."""
+    return bool(package_root.get(PROP_ENGINE_GLOW_ON, False))
+
+
+def sync_engine_glow(package_root: bpy.types.Object) -> int:
+    """Write the engine glow state of the package: the slider value when on, else idle.
+
+    An idle ship has no `Thrust` / `AfterBurn` tag set, so no material tag effect
+    writes Glow and every target keeps its static glow (WOR-1958 / WOR-1967).
+    """
+    if engine_glow_on(package_root):
+        return apply_engine_glow_to_package_root(package_root, engine_glow_strength(package_root))
+    return apply_engine_glow_idle(package_root)
 
 
 def engine_glow_strength(package_root: bpy.types.Object) -> float:
@@ -1808,14 +1829,8 @@ def _purge_duplicate_engine_glow_overrides(override_cache: dict[tuple[str, int],
                 remove(material)
 
 
-def apply_engine_glow_to_package_root(package_root: bpy.types.Object, strength: float) -> int:
-    targets_by_instance_and_sidecar = _engine_glow_targets(package_root)
-    if not targets_by_instance_and_sidecar:
-        return 0
-    strength = float(strength)
-    updated = 0
-    seen_materials: set[int] = set()
-    override_cache: dict[tuple[str, int], bpy.types.Material] = {}
+def _engine_glow_target_slots(package_root: bpy.types.Object, targets_by_instance_and_sidecar):
+    """Yield (slot, material, sidecar key, source index, static glow) of each target slot."""
     target_sidecars = {key[1] for key in targets_by_instance_and_sidecar}
     for obj in _iter_package_objects(package_root):
         slots = list(getattr(obj, "material_slots", []))
@@ -1851,35 +1866,76 @@ def apply_engine_glow_to_package_root(package_root: bpy.types.Object, strength: 
             source_index = _material_source_index(material)
             if source_index is None or source_index not in target_indices:
                 continue
-            material = _material_for_engine_glow_slot(material, sidecar_key, source_index, override_cache)
-            slot.material = material
-            material_id = id(material)
-            if material_id in seen_materials:
-                continue
-            seen_materials.add(material_id)
-            node_tree = getattr(material, "node_tree", None)
-            if node_tree is None:
-                continue
-            authored_emissive_color = _material_authored_emissive_color(material)
-            material_changed = False
-            for node in getattr(node_tree, "nodes", []):
-                if getattr(node, "bl_idname", "") != "ShaderNodeGroup":
-                    continue
-                strength_input = getattr(node, "inputs", {}).get("Emission Strength")
-                if strength_input is None:
-                    continue
-                strength_input.default_value = strength
-                if authored_emissive_color is not None:
-                    for color_socket_name in ("Emission Color", "Emission"):
-                        color_input = getattr(node, "inputs", {}).get(color_socket_name)
-                        if color_input is not None:
-                            color_input.default_value = authored_emissive_color
-                            break
-                material_changed = True
-            if material_changed:
-                updated += 1
+            yield slot, material, sidecar_key, source_index, target_indices[source_index]
+
+
+def _write_engine_glow_strength(material: bpy.types.Material, strength: float) -> bool:
+    node_tree = getattr(material, "node_tree", None)
+    if node_tree is None:
+        return False
+    authored_emissive_color = _material_authored_emissive_color(material)
+    material_changed = False
+    for node in getattr(node_tree, "nodes", []):
+        if getattr(node, "bl_idname", "") != "ShaderNodeGroup":
+            continue
+        strength_input = getattr(node, "inputs", {}).get("Emission Strength")
+        if strength_input is None:
+            continue
+        strength_input.default_value = strength
+        if authored_emissive_color is not None:
+            for color_socket_name in ("Emission Color", "Emission"):
+                color_input = getattr(node, "inputs", {}).get(color_socket_name)
+                if color_input is not None:
+                    color_input.default_value = authored_emissive_color
+                    break
+        material_changed = True
+    return material_changed
+
+
+def apply_engine_glow_to_package_root(package_root: bpy.types.Object, strength: float) -> int:
+    """Turn the engines on: every target gets a glow copy with `strength` (WOR-1967)."""
+    targets_by_instance_and_sidecar = _engine_glow_targets(package_root)
+    if not targets_by_instance_and_sidecar:
+        return 0
+    strength = float(strength)
+    updated = 0
+    seen_materials: set[int] = set()
+    override_cache: dict[tuple[str, int], bpy.types.Material] = {}
+    for slot, material, sidecar_key, source_index, _static in _engine_glow_target_slots(
+        package_root, targets_by_instance_and_sidecar
+    ):
+        material = _material_for_engine_glow_slot(material, sidecar_key, source_index, override_cache)
+        slot.material = material
+        material_id = id(material)
+        if material_id in seen_materials:
+            continue
+        seen_materials.add(material_id)
+        if _write_engine_glow_strength(material, strength):
+            updated += 1
     package_root[PROP_ENGINE_GLOW_STRENGTH] = float(strength)
+    package_root[PROP_ENGINE_GLOW_ON] = True
     _purge_duplicate_engine_glow_overrides(override_cache)
+    return updated
+
+
+def apply_engine_glow_idle(package_root: bpy.types.Object) -> int:
+    """Engines idle: no glow copy is made; a copy left from "on" gets its target's `static_glow`.
+
+    A material that was never turned on keeps its own (graph) Emission Strength.
+    The slider value (`PROP_ENGINE_GLOW_STRENGTH`) is kept for the next "on".
+    """
+    package_root[PROP_ENGINE_GLOW_ON] = False
+    targets_by_instance_and_sidecar = _engine_glow_targets(package_root)
+    updated = 0
+    seen_materials: set[int] = set()
+    for _slot, material, _sidecar_key, _index, static_glow in _engine_glow_target_slots(
+        package_root, targets_by_instance_and_sidecar
+    ):
+        if not bool(material.get(_ENGINE_GLOW_OVERRIDE_PROP)) or id(material) in seen_materials:
+            continue
+        seen_materials.add(id(material))
+        if _write_engine_glow_strength(material, static_glow if static_glow is not None else 0.0):
+            updated += 1
     return updated
 
 
