@@ -32,7 +32,7 @@ def _load_area_lights():
     importer.__path__ = [str(RUNTIME / "importer")]
     constants = ModuleType("sb_area_test_runtime.constants")
     for name in ("PROP_AREA_EMPTY_RECEIVER", "PROP_AREA_LIGHT_REPORT", "PROP_AREA_LIGHT_ROOM", "PROP_AREA_RECEIVERS",
-                 "PROP_ENV_PROBE_ID", "PROP_SOURCE_NODE_NAME", "SCENE_AXIS_CONVERSION"):
+                 "PROP_ENV_PROBE_ID", "PROP_ENV_PROBE_SOURCE", "PROP_SOURCE_NODE_NAME", "SCENE_AXIS_CONVERSION"):
         setattr(constants, name, name)
     for name in ("LIGHTING_MODE_GAME_MATCH", "SCENE_LIGHTING_MODE_DEFAULT", "SCENE_LIGHTING_MODE_PROP",
                  "SCENE_GAME_MATCH_FLAG_PROP"):
@@ -167,6 +167,9 @@ class AreaLightCyclesTests(unittest.TestCase):
 
     def test_lighting_mode_switch_restores_linking_and_shadows(self):
         self._run_probe("mode")
+
+    def test_area_only_probe_box_lights_only_its_room(self):
+        self._run_probe("probe_box")
 
     def test_receiver_sets_stay_within_cycles_light_linking_limit(self):
         self._run_probe("limit")

@@ -57,9 +57,11 @@ Side effects of hiding room meshes (step 3):
 
 Not modelled:
 
-- ``affects_this_area_only``: the engine also limits such a probe to the pixels of its own
-  clip volume (vis area, ``CalcClipVolumeBlendWeight``). The add-on has no clip volumes; the
-  probe fills its whole box, neighbouring areas inside the box included.
+- ``affects_this_area_only``: the engine limits such a probe to the pixels of its own clip
+  volume (vis area, ``CalcClipVolumeBlendWeight``). The add-on has no clip volumes; the area pass
+  (``importer/area_lights.py``, WOR-1956) light-links the box to the meshes whose centre is in the
+  probe's room, so it no longer fills the hull or a neighbouring room. A box whose room is not
+  resolved fills its whole box.
 - ``global`` probes (``sizeParams.global``): the engine runs the global probe after every local
   one, with the weight they leave. The add-on orders it last and otherwise treats it as a box
   probe of its ``box_size_m``.
@@ -339,6 +341,7 @@ class EnvironmentProbesMixin:
             "attenuation_falloff_max": probe.attenuation_falloff_max, "sort_priority": probe.sort_priority,
             "specular_multiplier": probe.specular_multiplier, "convention": convention,
             "blended": len(entries), "ambient_lights": [light["name"] for light in ambient],
+            "affects_this_area_only": bool(probe.raw.get("affects_this_area_only")),
         }, sort_keys=True)
         obj[PROP_ENV_PROBE_STATES] = json.dumps(
             {"active_state": probe.active_state, "states": probe.raw.get("states") or {}}, sort_keys=True)

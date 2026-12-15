@@ -605,8 +605,9 @@ printing.
   mesh stops lighting diffuse surfaces (2.05 → 0.20 on a test floor) and is not reflected, and a
   mesh that touches any box is hidden for every ray, also from rooms with no baked probe. Lamps
   under those containers lose MIS (`starbreaker_env_probe_mis_off`). Runs after import and each
-  refresh; run-time / cube-less probes build nothing; `global` probes are ordered last;
-  `affects_this_area_only` (clip volumes) is not modelled. Engine Ambient lights (any container) whose radius
+  refresh; run-time / cube-less probes build nothing; `global` probes are ordered last.
+  An `affects_this_area_only` box is light-linked by the area pass to the meshes of its probe's room
+  (engine clip-volume weight; WOR-1956): it no longer lights the hull or the next room. Engine Ambient lights (any container) whose radius
   reaches a box multiply its emission by `lerp(1, C, w · dirFactor)` at the origin, `NdotL` taken as
   `3/2 · saturate(ray · L)` (WOR-1859; report `ambient_lights`). The fill is built in Game match only. Probe: `tests/test_environment_probe_blender.py`.
   `scene.blend` is not written with the boxes: the add-on refresh builds them.
