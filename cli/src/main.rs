@@ -1,6 +1,7 @@
 mod animation;
 mod armour;
 mod character;
+mod character_clips;
 mod character_serve;
 mod chf;
 mod common;

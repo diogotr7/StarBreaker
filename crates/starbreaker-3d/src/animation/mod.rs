@@ -23,6 +23,7 @@
 
 mod codec;
 mod endpoints;
+pub mod anim_info;
 pub mod catalogue;
 pub mod pose;
 pub mod caf;
@@ -34,7 +35,8 @@ pub use pose::{
     find_block_for_skeleton, read_dba_final_pose, BonePose, BoneTransforms,
 };
 pub use caf::parse_caf;
-pub use dba::parse_dba;
+pub use dba::{DbaClipInfo, parse_dba, parse_dba_clip_infos};
+pub use anim_info::{AnimInfo, caf_anim_info};
 pub mod binding_report;
 pub mod serialise;
 pub mod mannequin;
@@ -76,11 +78,9 @@ pub struct AnimationClip {
     /// (no DBA metadata block) and for clips whose metadata-vs-block
     /// match-up failed.
     pub start_rotation: Option<[f32; 4]>,
-    /// DBA-metadata `start_position` (CryEngine XYZ). The on-disk DBA
-    /// entry only stores XY (Z is implicit zero); we expose the full
-    /// 3-component vector here so downstream consumers don't have to
-    /// know the file-format quirk. `None` when no DBA metadata is
-    /// available (`.caf` files, or unmatched DBA entries).
+    /// DBA-metadata `start_position` (CryEngine XYZ, from the clip's
+    /// [`AnimInfo`] record). `None` when no DBA metadata is available
+    /// (`.caf` files, or unmatched DBA entries).
     pub start_position: Option<[f32; 3]>,
 }
 

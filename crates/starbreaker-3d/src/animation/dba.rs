@@ -1,34 +1,22 @@
-//! DBA (Animation Database) parsing with full and endpoint-only inspection modes.
+//! DBA (Animation Database) parsing with full, endpoint-only and
+//! metadata-only inspection modes.
 //!
 //! DBA files pack multiple animation clips; block-level parsing is shared
-//! with CAF via [`super::caf::parse_animation_blocks_mode`]. Metadata entry `i`
-//! names block `i`; an undecodable block leaves a gap instead of shifting the rest.
+//! with CAF via [`super::caf::parse_animation_blocks_mode`]. The metadata
+//! chunk is a table of [`AnimInfo`] clip headers plus clip names; entry `i`
+//! names block `i`, and an undecodable block leaves a gap instead of
+//! shifting the rest.
+//!
+//! - [`parse_dba`]: every clip, keyframes decoded.
+//! - [`parse_dba_clip_infos`]: the clip names and headers only (fps, end
+//!   frame, flags such as additive), no block decoded.
 
+use super::anim_info::{ANIM_INFO_SIZE, AnimInfo};
 use super::caf::parse_animation_blocks_mode;
 use super::chunk_types;
 use super::{AnimationClip, AnimationDatabase, BoneChannel};
 use crate::error::Error;
 use starbreaker_chunks::ChunkFile;
-
-/// DBA metadata entry (48 = 0x30 bytes per animation, v0x902).
-#[derive(Debug)]
-#[allow(dead_code)]
-struct DbaMetaEntry {
-    fps: u16,
-    /// Expected number of bone controllers in the matching block.
-    num_controllers: u16,
-    /// End frame from metadata entry.
-    end_frame: u32,
-    /// Start-frame reference rotation (xyzw quaternion in CryEngine space).
-    /// Retained for future cross-validation; the current matcher uses
-    /// 1:1 index alignment (see Phase 27 in animation-research.md).
-    start_rotation: [f32; 4],
-    /// Start-frame reference position (XY only; only 8 bytes fit in the
-    /// 48-byte entry). Empirically `(0, 0)` for most clips on Scorpius;
-    /// non-zero for landing-gear and similar clips that translate the
-    /// whole bone group. See Phase 29 in todo.md.
-    start_position_xy: [f32; 2],
-}
 
 /// Parse a `.dba` file from raw bytes.
 pub fn parse_dba(data: &[u8]) -> Result<AnimationDatabase, Error> {
@@ -78,7 +66,7 @@ pub(super) fn parse_dba_mode(data: &[u8], endpoints: bool) -> Result<AnimationDa
 
 fn match_dba_metadata_to_blocks(
     blocks: Vec<Option<Vec<BoneChannel>>>,
-    meta_entries: &[(String, DbaMetaEntry)],
+    meta_entries: &[(String, AnimInfo)],
 ) -> Vec<AnimationClip> {
     if blocks.is_empty() {
         return Vec::new();
@@ -131,13 +119,7 @@ fn match_dba_metadata_to_blocks(
                     name.clone()
                 };
                 let fps = if meta.fps == 0 { 30.0 } else { meta.fps as f32 };
-                // DBA only stores XY of the start position (the 48-byte
-                // entry has no room for Z); expose the full XYZ here
-                // with Z = 0.0 so consumers don't have to know the
-                // on-disk quirk. See `DbaMetaEntry::start_position_xy`
-                // and the layout comment in `parse_dba_metadata`.
-                let start_pos = [meta.start_position_xy[0], meta.start_position_xy[1], 0.0_f32];
-                (clip_name, fps, Some(meta.start_rotation), Some(start_pos))
+                (clip_name, fps, Some(meta.start_rotation), Some(meta.start_position))
             }
             None => (format!("anim_{i}"), 30.0, None, None),
         };
@@ -154,89 +136,47 @@ fn match_dba_metadata_to_blocks(
 
 // ── DBA metadata parsing ────────────────────────────────────────────────────
 
-fn parse_dba_metadata(data: &[u8]) -> Vec<(String, DbaMetaEntry)> {
+/// Byte offset of the first [`AnimInfo`] record in the metadata chunk: a u32
+/// clip count, then a u32 that is 0 in every file inspected (not decoded).
+const META_RECORDS_OFFSET: usize = 8;
+
+/// The metadata chunk's records, each with its clip name (empty when the
+/// names table ends early). Empty when the table does not fit the chunk.
+fn parse_dba_metadata(data: &[u8]) -> Vec<(String, AnimInfo)> {
     if data.len() < 4 {
         return Vec::new();
     }
     let count = u32::from_le_bytes([data[0], data[1], data[2], data[3]]) as usize;
-    let entry_size = 48; // 0x30
-    let entries_end = match count
-        .checked_mul(entry_size)
-        .and_then(|bytes| bytes.checked_add(4))
+    // Layout (v0x902; WOR-2076, checked byte for byte against the loose
+    // `.caf` `IvoAnimInfo` chunk): count, a zero word, `count` 48-byte
+    // [`AnimInfo`] records (the clip header a `.caf` carries as its own
+    // chunk), then the NUL-terminated clip names. Record `i` names block `i`
+    // of the data chunk (see match_dba_metadata_to_blocks).
+    let records_end = match count
+        .checked_mul(ANIM_INFO_SIZE)
+        .and_then(|bytes| bytes.checked_add(META_RECORDS_OFFSET))
     {
         Some(end) => end,
         None => {
-            log::warn!(
-                "DBA metadata entry span overflow: count={} entry_size={}",
-                count,
-                entry_size
-            );
+            log::warn!("DBA metadata record span overflow: count={count}");
             return Vec::new();
         }
     };
-    if entries_end > data.len() {
+    if records_end > data.len() {
         log::warn!(
-            "DBA metadata: {} entries × {} bytes = {} exceeds chunk size {}",
-            count,
-            entry_size,
-            entries_end,
+            "DBA metadata: {count} records × {ANIM_INFO_SIZE} bytes end at {records_end}, past chunk size {}",
             data.len()
         );
         return Vec::new();
     }
+    let records = data[META_RECORDS_OFFSET..records_end]
+        .chunks_exact(ANIM_INFO_SIZE)
+        .filter_map(AnimInfo::parse);
 
-    let mut entries = Vec::with_capacity(count);
-    for i in 0..count {
-        let o = 4 + i * entry_size;
-        // Layout (v0x902, 48 bytes per entry, empirically verified against
-        // Scorpius.dba 2026-04-27 — see docs/StarBreaker/animation-research.md
-        // "Phase 27 — DBA metadata layout corrected"):
-        //   +0x00 (4) flags0 (often 0; sometimes float weight)
-        //   +0x04 (4) flags1 (0 or small int)
-        //   +0x08 (2) fps        (u16, e.g. 30 = 0x001E)
-        //   +0x0A (2) num_controllers (u16, == bone_count of the matching block)
-        //   +0x0C (4) version    (always 0x00000900 in v0x902)
-        //   +0x10 (4) reserved
-        //   +0x14 (4) end_frame  (u32, frame count of the clip)
-        //   +0x18 (16) start_rotation (f32×4 quaternion XYZW)
-        //   +0x28 (8)  start_position trailing — only XY of a 3-component
-        //              position fits (Z elided / always implicit 0).
-        //              Empirically (0, 0) for most clips; non-zero for
-        //              landing-gear and similar group-translating clips
-        //              (Phase 29 empirical confirmation, 2026-04-28).
-        // Block ordering is identical to metadata ordering; matching is by
-        // index (see match_dba_metadata_to_blocks below).
-        let fps = u16::from_le_bytes([data[o + 8], data[o + 9]]);
-        let num_controllers = u16::from_le_bytes([data[o + 10], data[o + 11]]);
-        let end_frame = u32::from_le_bytes([data[o + 20], data[o + 21], data[o + 22], data[o + 23]]);
-        let start_rotation = [
-            f32::from_le_bytes(data[o + 24..o + 28].try_into().unwrap_or([0; 4])),
-            f32::from_le_bytes(data[o + 28..o + 32].try_into().unwrap_or([0; 4])),
-            f32::from_le_bytes(data[o + 32..o + 36].try_into().unwrap_or([0; 4])),
-            f32::from_le_bytes(data[o + 36..o + 40].try_into().unwrap_or([0; 4])),
-        ];
-        let start_position_xy = [
-            f32::from_le_bytes(data[o + 40..o + 44].try_into().unwrap_or([0; 4])),
-            f32::from_le_bytes(data[o + 44..o + 48].try_into().unwrap_or([0; 4])),
-        ];
-        entries.push(DbaMetaEntry {
-            fps,
-            num_controllers,
-            end_frame,
-            start_rotation,
-            start_position_xy,
-        });
-    }
-
-    // The names region starts at the next 8-byte boundary (entries end 4
-    // bytes past one: 4 + 48·count). The padding is not always NUL (Scorpius
-    // has 4 NULs, character_select_screen.dba `53 0C CC BC`), so align rather
-    // than skip NULs; then skip any further NULs.
-    let mut pos = entries_end.next_multiple_of(8);
+    let mut pos = records_end;
     while pos < data.len() && data[pos] == 0 {
         pos += 1;
     }
-
     let mut names = Vec::with_capacity(count);
     for _ in 0..count {
         if pos >= data.len() {
@@ -254,24 +194,51 @@ fn parse_dba_metadata(data: &[u8]) -> Vec<(String, DbaMetaEntry)> {
         pos += end + 1;
     }
 
-    names.into_iter().zip(entries).collect()
+    names.into_iter().zip(records).collect()
+}
+
+/// One clip of a `.dba` as its metadata lists it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DbaClipInfo {
+    /// The clip path the metadata names (`animations/.../x.caf`).
+    pub name: String,
+    pub info: AnimInfo,
+}
+
+/// The clips a `.dba` lists, in block order, from its metadata chunk alone:
+/// no keyframe block is decoded. An error when the file is not an IVO
+/// `.dba` or has no metadata chunk.
+pub fn parse_dba_clip_infos(data: &[u8]) -> Result<Vec<DbaClipInfo>, Error> {
+    let ChunkFile::Ivo(ivo) = ChunkFile::from_bytes(data)? else {
+        return Err(Error::UnsupportedFormat);
+    };
+    let meta = ivo
+        .chunks()
+        .iter()
+        .find(|c| c.chunk_type == chunk_types::DBA_META)
+        .ok_or_else(|| Error::Other("No DBA metadata chunk found".into()))?;
+    Ok(parse_dba_metadata(ivo.chunk_data(meta))
+        .into_iter()
+        .map(|(name, info)| DbaClipInfo { name, info })
+        .collect())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{DbaMetaEntry, match_dba_metadata_to_blocks, parse_dba_metadata};
+    use super::{AnimInfo, match_dba_metadata_to_blocks, parse_dba_metadata};
 
     #[test]
     fn block_after_an_undecodable_one_keeps_its_own_metadata_entry() {
         let entry = |name: &str, fps| {
             (
                 name.to_string(),
-                DbaMetaEntry {
+                AnimInfo {
+                    flags: 0,
                     fps,
                     num_controllers: 0,
                     end_frame: 0,
                     start_rotation: [0.0, 0.0, 0.0, 1.0],
-                    start_position_xy: [0.0, 0.0],
+                    start_position: [0.0, 0.0, 0.0],
                 },
             )
         };

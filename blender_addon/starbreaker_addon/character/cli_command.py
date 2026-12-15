@@ -6,7 +6,9 @@ returns the argument list for `subprocess` (never a shell string); its form is
 `docs/decomposed-export-contract.md`, section "Character build".
 `choices_arguments` is the `character choices` request (the count and size of
 the face choices of a set, WOR-1671); `style_list` reads the comma-separated
-option ids of the "Selected styles" field.
+option ids of the "Selected styles" field. `clips_arguments` is the
+`character clips` request (the pose and animation catalogue of a gender and
+the clip assets of `--clip` ids, WOR-2076).
 """
 
 from __future__ import annotations
@@ -132,6 +134,26 @@ def choices_arguments(
     if data_p4k:
         args.append(f"--p4k={data_p4k}")
     return args + _choice_arguments(choices, styles)
+
+
+def clips_arguments(
+    program: str,
+    export_root: str,
+    gender: str,
+    *,
+    data_p4k: str = "",
+    clips: list[str] | None = None,
+) -> list[str]:
+    """Argument list of one `character clips --json` call (the catalogue, and the assets of `clips`)."""
+    if not export_root:
+        raise InvalidRequest("Choose an export folder first.")
+    if gender not in GENDERS:
+        raise InvalidRequest(f"Unknown gender {gender!r}.")
+    args = [program, "character", "clips", f"--root={export_root}", f"--gender={gender}"]
+    if data_p4k:
+        args.append(f"--p4k={data_p4k}")
+    args += [f"--clip={clip}" for clip in clips or []]
+    return args + ["--json"]
 
 
 def style_list(text: str) -> list[str]:

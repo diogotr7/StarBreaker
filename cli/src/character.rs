@@ -6,7 +6,8 @@
 //! (`starbreaker_3d::character::build`). `--json` prints one result object
 //! on stdout, errors included ([`build_result`]). `character serve`
 //! (`crate::character_serve`) runs the same build with the game data loaded
-//! once ([`build_loaded`]).
+//! once ([`build_loaded`]). `character clips` (`crate::character_clips`)
+//! writes the body clip catalogue of a sex and the clip assets asked for.
 
 use std::path::{Path, PathBuf};
 
@@ -102,6 +103,26 @@ pub enum CharacterCommand {
         #[arg(long)]
         style: Vec<String>,
     },
+    /// Write the body clip catalogue of a sex (`character_clips_<gender>.json`)
+    /// into an export root if it is missing or of another game build, and the
+    /// clip asset of each `--clip` if it is missing.
+    Clips {
+        /// Export root directory (shared with other packages)
+        #[arg(long)]
+        root: PathBuf,
+        /// `male` or `female`: the player skeleton whose clips are listed
+        #[arg(long)]
+        gender: String,
+        /// Path to Data.p4k [default: auto-discover]
+        #[arg(long)]
+        p4k: Option<PathBuf>,
+        /// A clip `id` of the catalogue to write as an asset. Repeatable.
+        #[arg(long)]
+        clip: Vec<String>,
+        /// Print one JSON result object on stdout (errors too)
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 /// The choice set of `--choices` and `--style`.
@@ -186,6 +207,7 @@ impl CharacterCommand {
                 (output, package, chf, gender, p4k, texture_mip, wear, outfit, attach, choice_set(choices, &style), json)
             }
             Self::Serve { p4k } => return crate::character_serve::serve(p4k.as_deref()),
+            Self::Clips { root, gender, p4k, clip, json } => return crate::character_clips::run(&root, &gender, p4k.as_deref(), &clip, json),
             Self::Choices { chf, gender, p4k, choices, style } => {
                 let value = match count_choices(chf.as_deref(), gender.as_deref(), p4k.as_deref(), &choice_set(choices, &style)) {
                     Ok(estimate) => json!({"schema": "starbreaker.character_choices", "version": 1, "ok": true, "estimate": estimate, "errors": []}),
@@ -385,6 +407,14 @@ mod tests {
         assert_eq!(err.code, "game_data");
         // Only the CLI knows the path, so the message names it.
         assert!(err.message.contains("no-such.p4k"), "{}", err.message);
+    }
+
+    #[test]
+    fn clips_parses_the_contract_form() {
+        let cli = Cli::try_parse_from(["t", "clips", "--root", "r", "--gender", "male", "--clip", "a", "--clip", "b", "--json"]).unwrap();
+        let CharacterCommand::Clips { root, gender, clip, json, p4k } = cli.command else { panic!("clips") };
+        assert_eq!((root, gender.as_str(), clip, json, p4k), (PathBuf::from("r"), "male", vec!["a".to_string(), "b".into()], true, None));
+        assert!(Cli::try_parse_from(["t", "clips", "--gender", "male"]).is_err(), "--root is required");
     }
 
     #[test]

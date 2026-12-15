@@ -1,6 +1,6 @@
 """The "Character Builder" panel and its section 1 (plan WOR-1431, section 4).
 
-`STARBREAKER_PT_character_builder` (3D view, StarBreaker tab) draws five
+`STARBREAKER_PT_character_builder` (3D view, StarBreaker tab) draws six
 sections as in-layout panels (`layout.panel_prop`) whose open state is stored
 in `state.StarBreakerCharacterState`, so it is saved in the `.blend`. With no
 character in the scene only section 1 opens; the others are grey, under one
@@ -8,7 +8,8 @@ line that says why.
 Section 2: the face colours and amounts (`face_panel.py`, WOR-1670).
 Section 3: the body sliders (`body_shape_ops.py`, WOR-1673).
 Sections 4 and 5: the slot map (`slot_map.py`), with a header switch for the
-hotspots on the model (`hotspots.py`). Section 1: "New male" / "New female" (`STARBREAKER_OT_character_new`, the
+hotspots on the model (`hotspots.py`). Section 6: the game's poses and
+animations (`clips_ops.py`, WOR-2076). Section 1: "New male" / "New female" (`STARBREAKER_OT_character_new`, the
 game's default file), "Load .chf" (`STARBREAKER_OT_character_load_chf`), the
 export folder, the face choice set with its size line (`choices_export.py`,
 WOR-1671), the source line and the progress line (`operators.draw_job_status`).
@@ -29,6 +30,7 @@ from . import (
     armour_scene,
     body_shape_ops,
     choices_export,
+    clips_ops,
     face_panel,
     operators,
     picture,
@@ -175,6 +177,7 @@ SECTIONS = (
     ("show_body", "3  Body", "OUTLINER_OB_ARMATURE", body_shape_ops.draw_body),
     ("show_armour", "4  Armour and clothes", "MOD_CLOTH", slot_map.draw_slots),
     ("show_gear", "5  Weapons and gear", "TOOL_SETTINGS", slot_map.draw_ports),
+    ("show_pose", "6  Pose and animation", "POSE_HLT", clips_ops.draw_poses),
 )
 # Section header switches: the hotspots on the model (`hotspots.py`).
 HEADER_SWITCHES = {"show_face": "show_face_hotspots", "show_armour": "show_slot_hotspots", "show_gear": "show_port_hotspots"}

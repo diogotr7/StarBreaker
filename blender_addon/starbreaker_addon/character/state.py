@@ -3,12 +3,13 @@
 `StarBreakerCharacterState`: the character in the scene (its package root
 object), the export folder (a scene with none shows the last one set, from
 `last_folder`, WOR-2044), the build record of the last import (JSON), and
-the open or closed state of each of the five panel sections (plan WOR-1431,
+the open or closed state of each of the six panel sections (plan WOR-1431,
 section 4.1), the outfit block (`outfit.Outfit`, WOR-1511), the switches of
 the hotspots on the model (`hotspots.py`) and the category that section 4
 shows (`slot_category`: Armour or Clothes, WOR-1509), and the face choice set
 of an export (`choice_set`, `choice_styles`: `choices_export.py`, WOR-1671), and the
-switch of the face part hotspots (`show_face_hotspots`, `face_hotspots.py`, WOR-1672).
+switch of the face part hotspots (`show_face_hotspots`, `face_hotspots.py`, WOR-1672),
+and the chosen game clip and frame of section 6 (`pose_clip`, `pose_frame`, `clips_ops.py`, WOR-2076).
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ from __future__ import annotations
 import json
 
 import bpy
-from bpy.props import BoolProperty, EnumProperty, PointerProperty, StringProperty
+from bpy.props import BoolProperty, EnumProperty, IntProperty, PointerProperty, StringProperty
 
 from . import last_folder
 from .armour import ARMOUR, CLOTHES
@@ -106,11 +107,19 @@ class StarBreakerCharacterState(bpy.types.PropertyGroup):
         name="Face hotspots", default=False,
         description="Show a button on each face part: click it to change its shape",
     )
+    pose_clip: StringProperty(  # type: ignore[assignment]
+        name="Clip", description="The id of the game pose or animation chosen in section 6",
+    )
+    pose_frame: IntProperty(  # type: ignore[assignment]
+        name="Frame", default=0, min=0,
+        description="The frame of the clip that Apply pose sets (0 is the first)",
+    )
     show_character: BoolProperty(name="Character", default=True)  # type: ignore[assignment]
     show_face: BoolProperty(name="Face", default=False)  # type: ignore[assignment]
     show_body: BoolProperty(name="Body", default=False)  # type: ignore[assignment]
     show_armour: BoolProperty(name="Armour", default=False)  # type: ignore[assignment]
     show_gear: BoolProperty(name="Weapons and gear", default=False)  # type: ignore[assignment]
+    show_pose: BoolProperty(name="Pose and animation", default=False)  # type: ignore[assignment]
 
     @property
     def build(self) -> dict | None:
