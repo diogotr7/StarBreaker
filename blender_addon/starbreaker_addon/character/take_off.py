@@ -17,7 +17,8 @@ when each of them is a rigid item (`rigid[]`) that
 - owns no slot row, and owns no port row or owns only empty port rows and the
   block names the rows it gives back (`given_back`, from the result's
   `ports_given_back`, WOR-1983): a backpack's ports took the core's ports of
-  the same name over, and those come back, empty, in place of its own. An item
+  the same name over, and those come back, empty, at their place (`index`) in
+  the program's list without it, and its own rows go. An item
   on a backpack row moves to the core's row by its port name in a call, and a
   row that comes back holding an item has no objects in the scene: both take
   the call. The `given_back` of the other items was made with the item on, so
@@ -73,14 +74,15 @@ def plan(block: dict[str, Any], outfit: dict[str, Any] | None, port: str) -> Tak
     ports = block.get("ports") or []
     owned = [row for row in ports if below(row)]
     given = (block.get("given_back") or {}).get(port, [])
-    if owned and ("given_back" not in block or any(r.get("current") for r in [*owned, *given])):
+    if owned and ("given_back" not in block or any(r.get("current") for r in [*owned, *(g["row"] for g in given)])):
         return None
     new_outfit = dict(outfit, rigid=[r for r in rigid if not _at_or_below(_key(r), port)])
     new_block = copy.deepcopy(block)
     if owned:
-        at = next(i for i, row in enumerate(ports) if below(row))
-        kept = [row for row in new_block["ports"] if not below(row)]
-        new_block["ports"] = kept[:at] + copy.deepcopy(given) + kept[at:]
+        rows = [row for row in new_block["ports"] if not below(row)]
+        for g in sorted(given, key=lambda g: g["index"]):  # each at its place in the program's list
+            rows.insert(g["index"], copy.deepcopy(g["row"]))
+        new_block["ports"] = rows
         del new_block["given_back"]
     for row in [*(new_block.get("slots") or []), *(new_block.get("ports") or [])]:
         if row["port"] == port:

@@ -99,8 +99,10 @@ class TakeOffTests(unittest.TestCase):
         # name over; the program names the core's row that comes back (WOR-1983).
         outfit = _outfit(_rigid("syn_pack", PACK), *([_rigid(on_pack, [*PACK, "syn_back_1"])] if on_pack else []))
         block = _block(outfit)
-        block["ports"] = [_row(SUIT[:1] + ["syn_hand"]), _row([*PACK, "syn_back_1"], on_pack)]
-        block["given_back"] = {"/".join(PACK): [_row(BACK, back_item)]}
+        # The core's grenade row sits between the hand and the backpack's row; the
+        # program's list without the backpack has the core's back row before it.
+        block["ports"] = [_row(SUIT[:1] + ["syn_hand"]), _row([*CORE, "syn_grenade_1"]), _row([*PACK, "syn_back_1"], on_pack)]
+        block["given_back"] = {"/".join(PACK): [{"index": 1, "row": _row(BACK, back_item)}]}
         return outfit, block
 
     def test_a_backpack_gives_back_the_rows_it_took_over(self) -> None:
@@ -110,8 +112,8 @@ class TakeOffTests(unittest.TestCase):
         self.assertIsNotNone(change)
         self.assertEqual(change.outfit["rigid"], [])
         self.assertIsNone(next(r for r in change.block["slots"] if r["port"] == "/".join(PACK))["current"])
-        # Its own row goes, the core's row comes back in its place.
-        self.assertEqual(change.block["ports"], [_row(SUIT[:1] + ["syn_hand"]), _row(BACK)])
+        # Its own row goes; the core's row comes back at its place in the program's list.
+        self.assertEqual(change.block["ports"], [_row(SUIT[:1] + ["syn_hand"]), _row(BACK), _row([*CORE, "syn_grenade_1"])])
         # The rows other items give back were made with the backpack on: not known now.
         self.assertNotIn("given_back", change.block)
         self.assertEqual((outfit, block), before)
@@ -138,7 +140,7 @@ class TakeOffTests(unittest.TestCase):
     def test_an_item_that_owns_no_row_keeps_the_rows_others_give_back(self) -> None:
         outfit = _outfit(RIFLE, _rigid("syn_pack", PACK))
         block = _block(outfit)
-        block["given_back"] = {"/".join(PACK): [_row([*CORE, "syn_back_2"])]}
+        block["given_back"] = {"/".join(PACK): [{"index": 0, "row": _row([*CORE, "syn_back_2"])}]}
         change = take_off.plan(block, outfit, "/".join(BACK))
         self.assertEqual(change.block["given_back"], block["given_back"])
 

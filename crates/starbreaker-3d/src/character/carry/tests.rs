@@ -162,7 +162,18 @@ fn a_rigid_item_gives_back_the_ports_it_took_over() {
     let back = ports_given_back(&root, is_slot, |key| Some(key.trim_start_matches("@key_").to_uppercase()));
     assert_eq!(back.len(), 1, "{back:?}");
     assert_eq!(back[0].port_path, ["body", "suit", "core", "backpack"]);
-    assert_eq!(keys(&back[0].ports), ["body/suit/core/back"]);
-    let row = &back[0].ports[0];
+    let given: Vec<CarryPort> = back[0].ports.iter().map(|g| g.port.clone()).collect();
+    assert_eq!(keys(&given), ["body/suit/core/back"]);
+    let row = &given[0];
     assert_eq!((row.owner.as_str(), row.label.as_str(), row.item.is_none()), ("core", "BACK", true));
+    // The list less the backpack's rows, with each row at its index, is the
+    // list of the tree without the backpack, in its order (the add-on's rebuild).
+    let mut off = root.clone();
+    off.children[0].children[0].children.retain(|c| c.port != "backpack");
+    let mut rebuilt: Vec<CarryPort> = rows(&root).into_iter().filter(|r| !r.key().starts_with("body/suit/core/backpack/")).collect();
+    for g in &back[0].ports {
+        rebuilt.insert(g.index, g.port.clone());
+    }
+    assert_eq!(keys(&rebuilt), keys(&rows(&off)));
+    assert_eq!(rebuilt, rows(&off));
 }

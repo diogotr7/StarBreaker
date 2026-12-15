@@ -157,7 +157,7 @@ pub fn place_carried(
     let tree = dressed_tree(cx, &index, entries, &carried_paths, &mut bones)?;
     out.ports = carry_ports(&tree, cx.is_slot, label);
     out.given_back = ports_given_back(&tree, cx.is_slot, label);
-    let rows = out.ports.iter_mut().chain(out.given_back.iter_mut().flat_map(|g| g.ports.iter_mut()));
+    let rows = out.ports.iter_mut().chain(out.given_back.iter_mut().flat_map(|g| g.ports.iter_mut().map(|r| &mut r.port)));
     for row in rows.filter(|r| r.hand && r.reason.is_empty()) {
         row.hand_mode = super::outfit::held_hand(cx.p4k, cx.db, gender, &row.bone)?.mode().to_owned();
     }

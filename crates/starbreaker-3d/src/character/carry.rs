@@ -17,7 +17,9 @@
 //! - [`ports_given_back`]: for each worn rigid item, the rows that come back
 //!   when it comes off (the port list of the tree without it, less the rows
 //!   of the list): the ports of the same name that its ports took over (a
-//!   backpack's back ports give the core's back), WOR-1983.
+//!   backpack's back ports give the core's back), WOR-1983. Each
+//!   [`GivenRow`] has its place in that list, so the add-on rebuilds it in
+//!   the program's order.
 //! - [`CarryPort::accepts`]: an item fits a row (type and sub-type, size,
 //!   required tags).
 //! - [`carry_types`]: the item types (with sub-types) that the carry rows of
@@ -309,7 +311,17 @@ pub struct GivenBack {
     /// The item's port path (as an outfit item's `port_path`).
     pub port_path: Vec<String>,
     /// The rows of the port list without the item that the list does not have.
-    pub ports: Vec<CarryPort>,
+    pub ports: Vec<GivenRow>,
+}
+
+/// A row that comes back, with its place in the port list without the item:
+/// the list less the item's rows, with each such row inserted at its `index`
+/// (in order), is that list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct GivenRow {
+    pub index: usize,
+    #[serde(flatten)]
+    pub port: CarryPort,
 }
 
 /// [`GivenBack`] of each worn (not carried) rigid item of `root` that gives
@@ -346,7 +358,12 @@ pub fn ports_given_back(
         .filter_map(|path| {
             let mut tree = root.clone();
             without(&mut tree, &path[1..]);
-            let ports: Vec<CarryPort> = carry_ports(&tree, &is_slot, &label).into_iter().filter(|r| !now.contains(&r.key())).collect();
+            let ports: Vec<GivenRow> = carry_ports(&tree, &is_slot, &label)
+                .into_iter()
+                .enumerate()
+                .filter(|(_, r)| !now.contains(&r.key()))
+                .map(|(index, port)| GivenRow { index, port })
+                .collect();
             (!ports.is_empty()).then_some(GivenBack { port_path: path, ports })
         })
         .collect()

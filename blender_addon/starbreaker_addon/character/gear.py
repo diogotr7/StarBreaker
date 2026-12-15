@@ -20,9 +20,10 @@ of the `character build` result (`ports[]`, `docs/decomposed-export-contract.md`
   rigid owner, such as a backpack, the port bone is a node of its mesh, so the
   anchor is the bone the owner hangs on). `removed` lists the items of the
   previous rows that the new outfit could not keep, with the cause; `given_back`
-  (only when the result has `ports_given_back`) the rows, in the same form, that
-  each worn rigid item gives back when it comes off, by its key (WOR-1983,
-  `take_off.plan`).
+  (only when the result has `ports_given_back`), by the key of each worn rigid
+  item, the rows it gives back when it comes off: `{index, row}`, `row` in the
+  same form and `index` its place in the program's list without the item
+  (WOR-1983, `take_off.plan`).
 - `attach_list`: the `--attach` list of the rows. A request names a port by its name when one row has it, else by
   its key: an outfit change can move a port (a backpack takes the back ports of
   the core) and the name follows it.
@@ -146,7 +147,8 @@ def port_block(result: dict[str, Any], previous: list[dict[str, Any]] | None = N
     block = {"ports": rows, "removed": removed}
     if "ports_given_back" in result:
         block["given_back"] = {
-            _key(g["port_path"]): [_port_row(port, owner_bones) for port in g.get("ports") or []]
+            _key(g["port_path"]): [{"index": int(port["index"]), "row": _port_row(port, owner_bones)}
+                                   for port in g.get("ports") or []]
             for g in result["ports_given_back"]
         }
     return block
