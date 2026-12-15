@@ -44,6 +44,16 @@ class BlockTests(unittest.TestCase):
                                         ("syn_core", "Core", "Char_Armor_Torso")])
         self.assertEqual(oc.wear_list(block), ["syn_undersuit", "syn_arms", "syn_core"])
 
+    def test_a_set_with_no_slot_on_the_character_is_not_wearable(self):
+        # WOR-2048: the armour ports are on the undersuit. With none worn the
+        # character has no slot for the set, so no piece of it can go on.
+        bare = {"slots": [_row("body", None, ["Char_Armor_Undersuit"])], "ports": []}
+        armour = [("syn_core", "Core", "Char_Armor_Torso"), ("syn_arms", "Arms", "Char_Armor_Arms")]
+        self.assertFalse(oc.set_wearable(bare, armour))
+        # A set that brings its own undersuit fills a slot; the program places the rest.
+        self.assertTrue(oc.set_wearable(bare, armour + [("syn_suit", "Suit", "Char_Armor_Undersuit")]))
+        self.assertTrue(oc.set_wearable(_block(), armour))
+
     def test_a_port_change_is_in_the_attach_rows(self):
         block = oc.port_after(_block(), "hand_r", "syn_rifle", "Rifle")
         self.assertEqual(oc.changed(_block(), block), {("ports", "hand_r")})

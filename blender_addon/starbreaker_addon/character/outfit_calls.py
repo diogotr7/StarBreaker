@@ -24,7 +24,8 @@ export-root lock, so the calls run in parallel (contract, "Character build").
 
 The rows are compared by `values`: (`slots` / `ports`, port) to the class name
 (any case), plus the set pieces that have no row (`EXTRA`). The block helpers
-`slot_after`, `port_after` and `set_after` make the next desired block.
+`slot_after`, `port_after` and `set_after` make the next desired block;
+`set_wearable` tells whether a set can go on at all (WOR-2048).
 """
 
 from __future__ import annotations
@@ -125,6 +126,16 @@ def set_after(block: dict[str, Any], pieces: list[tuple[str, str, str]]) -> dict
             row["current"] = _current(key, name)
     out[EXTRA] = extra
     return out
+
+
+def set_wearable(block: dict[str, Any], pieces: list[tuple[str, str, str]]) -> bool:
+    """Whether a piece of the set (`pieces`: class, name, type) has a slot row.
+    The rows are every wear port of the character that takes a catalogue type,
+    so a piece with no row hangs only on a port that another piece of the set
+    brings: with no row at all, nothing of the set can go on (the armour ports
+    are on the undersuit, WOR-2048)."""
+    kinds = {t.lower() for _, _, t in pieces}
+    return any(kinds.intersection(t.lower() for t in row.get("types") or []) for row in block.get(SLOTS) or [])
 
 
 @dataclass
