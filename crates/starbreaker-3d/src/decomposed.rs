@@ -1329,6 +1329,7 @@ pub(crate) fn write_decomposed_export(
                 &mut mtl_cache,
                 opts.texture_container,
                 shader_graphs.as_mut(),
+                opts.reuse_existing_sidecars,
             )
         }
     }).map(|path| normalize_material_source_for_manifest(p4k, &path));
@@ -1394,6 +1395,7 @@ pub(crate) fn write_decomposed_export(
                     &mut mtl_cache,
                     opts.texture_container,
                     shader_graphs.as_mut(),
+                    opts.reuse_existing_sidecars,
                 )
             }
         }).map(|path| normalize_material_source_for_manifest(p4k, &path));
@@ -1546,6 +1548,7 @@ pub(crate) fn write_decomposed_export(
                     &mut mtl_cache,
                     opts.texture_container,
                     shader_graphs.as_mut(),
+                    opts.reuse_existing_sidecars,
                 )
             }
         }).map(|path| normalize_material_source_for_manifest(p4k, &path));
@@ -1907,6 +1910,7 @@ pub(crate) fn write_decomposed_export(
                                 &mut mtl_cache,
                                 opts.texture_container,
                                 shader_graphs.as_mut(),
+                                opts.reuse_existing_sidecars,
                             )
                         }
                     }).map(|path| normalize_material_source_for_manifest(p4k, &path));
@@ -2095,7 +2099,7 @@ pub(crate) fn write_decomposed_export(
                         &mut files, p4k, &mut png_cache, &mut texture_cache, &mut ddna_status_cache,
                         &mut roughness_cache, &palettes_manifest_path, &fallback_name, &source, &source,
                         &materials, &indices, opts.texture_mip, existing_asset_paths, &mut mtl_cache,
-                        opts.texture_container, shader_graphs.as_mut(), true,
+                        opts.texture_container, shader_graphs.as_mut(), true, opts.reuse_existing_sidecars,
                     );
                     normalize_material_source_for_manifest(p4k, &path)
                 });
@@ -2751,12 +2755,13 @@ fn write_material_sidecar(
     mtl_cache: &mut MtlCache,
     texture_container: TextureContainer,
     shader_graphs: Option<&mut crate::shader_graph::ShaderGraphs>,
+    reuse_existing: bool,
 ) -> String {
     write_material_sidecar_with(
         files, p4k, png_cache, texture_cache, ddna_status_cache, roughness_cache,
         palettes_manifest_path, fallback_name, geometry_path, material_path, materials,
         original_indices, texture_mip, existing_asset_paths, mtl_cache, texture_container,
-        shader_graphs, false,
+        shader_graphs, false, reuse_existing,
     )
 }
 
@@ -2764,6 +2769,8 @@ fn write_material_sidecar(
 /// gets `declared_param_defaults`: the parameter defaults its game shader declares
 /// for its flags (only with `--shader-graphs`, which opens the shader cache). A
 /// projected Decal reads unauthored parameters from these, as the game does.
+/// With `reuse_existing` ([`ExportOptions::reuse_existing_sidecars`]) a
+/// sidecar in `existing_asset_paths` is named and not made again.
 #[allow(clippy::too_many_arguments)]
 fn write_material_sidecar_with(
     files: &mut OutputFiles,
@@ -2784,6 +2791,7 @@ fn write_material_sidecar_with(
     texture_container: TextureContainer,
     shader_graphs: Option<&mut crate::shader_graph::ShaderGraphs>,
     declared_defaults: bool,
+    reuse_existing: bool,
 ) -> String {
     let source_material_path = canonical_material_source_path(
         p4k,
@@ -2807,6 +2815,12 @@ fn write_material_sidecar_with(
     let past_source = load_mtl_cached(p4k, mtl_cache, &source_material_path)
         .is_some_and(|source| sidecar_original_indices.iter().any(|&i| i as usize >= source.materials.len()));
     if files.contains_key(&relative_path) && !past_source {
+        return relative_path;
+    }
+    if reuse_existing
+        && !past_source
+        && existing_asset_paths.is_some_and(|paths| paths.contains(&relative_path.to_ascii_lowercase()))
+    {
         return relative_path;
     }
     let extracted = sidecar_materials

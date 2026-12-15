@@ -48,6 +48,12 @@
 //! A Blender package also writes `character.body`: the player actor's body
 //! mapping for the add-on's body sliders ([`super::body_mapping`]).
 //!
+//! [`export_character_outfit`] is the fast form of an outfit change
+//! (WOR-1984): the same steps with the rig's skeleton only
+//! (`HeadAssets::skeleton_rig`), no face shape, the export root's existing
+//! assets named and not made again, and only the `outfit` block in
+//! `character`.
+//!
 //! Both forms are marked `assembly_kind: "character"`. The root scene
 //! instance gains a `character` object: the resolved CHF
 //! material customization (skin tone, blemishes, makeup, eye and hair
@@ -59,7 +65,7 @@
 use serde_json::json;
 use starbreaker_datacore::Database;
 use starbreaker_p4k::MappedP4k;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use super::customization::{
     MaterialLookup, customizable_materials, exported_parameters, exported_texture_slots, resolve_chf_materials,
@@ -131,6 +137,54 @@ pub fn export_character_package_with(
     loadout: &[LoadoutEntry],
     choices: &ChoiceSet,
 ) -> Result<DecomposedExport, CharacterError> {
+    export_package(p4k, db, chf_bytes, name, opts, animation, loadout, choices, None)
+}
+
+/// The `outfit` block of [`export_character_package_with`] (Blender
+/// package, rest pose) for an export root whose files are `existing`
+/// (`Data/` paths in lower case → path on disk), with no shape work and no
+/// new file: the rig is [`HeadAssets::skeleton_rig`], the writer names the
+/// meshes, sidecars and textures of `existing` without making them again
+/// (`ExportOptions::reuse_existing_sidecars`), the outfit names each file of
+/// `existing` by its path on disk
+/// ([`super::outfit_change::name_on_disk`]), and the `character` block of
+/// `scene.json` holds the `outfit` only. Each reusable asset in the result
+/// is one that `existing` lacks: the caller then needs the full export
+/// (WOR-1984).
+#[allow(clippy::too_many_arguments)]
+pub fn export_character_outfit(
+    p4k: &MappedP4k,
+    db: &Database,
+    chf_bytes: &[u8],
+    name: &str,
+    opts: &ExportOptions,
+    loadout: &[LoadoutEntry],
+    choices: &ChoiceSet,
+    existing: &HashMap<String, String>,
+) -> Result<DecomposedExport, CharacterError> {
+    if opts.format != crate::pipeline::ExportFormat::Blend {
+        return Err(CharacterError::Customization("an outfit export is a Blender package".into()));
+    }
+    let opts = ExportOptions { reuse_existing_sidecars: true, ..opts.clone() };
+    export_package(p4k, db, chf_bytes, name, &opts, &CharacterAnimation::default(), loadout, choices, Some(existing))
+}
+
+/// [`export_character_package_with`]; with `existing`, its outfit form
+/// ([`export_character_outfit`]).
+#[allow(clippy::too_many_arguments)]
+fn export_package(
+    p4k: &MappedP4k,
+    db: &Database,
+    chf_bytes: &[u8],
+    name: &str,
+    opts: &ExportOptions,
+    animation: &CharacterAnimation<'_>,
+    loadout: &[LoadoutEntry],
+    choices: &ChoiceSet,
+    existing: Option<&HashMap<String, String>>,
+) -> Result<DecomposedExport, CharacterError> {
+    let outfit_only = existing.is_some();
+    let existing_paths: Option<HashSet<String>> = existing.map(|e| e.keys().cloned().collect());
     let chf = starbreaker_chf::ChfFile::from_chf(chf_bytes)?
         .parse()
         .map_err(|e| CharacterError::Chf(e.into()))?;
@@ -157,10 +211,18 @@ pub fn export_character_package_with(
     let covered = if glb { Covered::Removed } else { Covered::Kept };
     // Neutral identity, every part, the head's blendshapes (a face clip's
     // expression blendshapes), the outfit and the clip.
-    let mut rig = assets.character_rig(&chf.dna, &items, &outfit, animation, covered)?;
+    // The outfit form reads the rig's skeleton and parts, not their shapes
+    // (`Covered::Kept`, rest pose: as `character_rig` with all items kept).
+    let mut rig = if outfit_only {
+        let mut rig = assets.skeleton_rig(&chf.dna, &items)?;
+        rig.dress(&outfit);
+        rig
+    } else {
+        assets.character_rig(&chf.dna, &items, &outfit, animation, covered)?
+    };
     // The live face shape's data (Blender only): the head, eyes, teeth, the
     // joints and every fitted part, including the face choices.
-    let face_shape = if glb {
+    let face_shape = if glb || outfit_only {
         None
     } else {
         let regions = super::face_regions::customizer_regions(db, &localization);
@@ -262,8 +324,16 @@ pub fn export_character_package_with(
         crate::decomposed::write_decomposed_export(db, p4k, input, opts, None, None, None,
             PngCache::new(), Default::default(), Default::default(), &mut |_| None)
     } else {
-        write_decomposed_export_blend(db, p4k, input, opts, None, None, None, None)
+        write_decomposed_export_blend(db, p4k, input, opts, None, existing_paths.as_ref(), None, None)
     }.map_err(|e| CharacterError::Customization(format!("package export: {e}")))?;
+    let outfit_block = |rig: &super::shared::CharacterRig| {
+        let mut block = outfit.scene_block(head_covered, &covered_objects);
+        block["bones"] = super::outfit_assets::added_bones(&rig.bones(), &rig.base_bones());
+        block
+    };
+    if outfit_only {
+        return with_character(export, json!({"outfit": outfit_block(&rig)}), true, existing);
+    }
 
     // CHF override textures → package PNGs, mapped per submaterial.
     let mut customization_json = serde_json::to_value(&customization).expect("serialize customization");
@@ -326,10 +396,21 @@ pub fn export_character_package_with(
         export.files.push(ExportedFile { relative_path: format!("{dir}{FACE_SHAPE_FILE}"), bytes: shape.data, kind: ExportedFileKind::PackageManifest });
     }
     if covered == Covered::Kept {
-        let mut block = outfit.scene_block(head_covered, &covered_objects);
-        block["bones"] = super::outfit_assets::added_bones(&rig.bones(), &rig.base_bones());
-        character["outfit"] = block;
+        character["outfit"] = outfit_block(&rig);
     }
+    with_character(export, character, covered == Covered::Kept, None)
+}
+
+/// `export` with `character` as its `scene.json`'s `root_entity.character`;
+/// with `link`, each outfit object gets its package assets
+/// ([`super::outfit_assets::link_assets`]), named as on disk when they are
+/// in `existing` ([`super::outfit_change::name_on_disk`]).
+fn with_character(
+    mut export: DecomposedExport,
+    character: serde_json::Value,
+    link: bool,
+    existing: Option<&HashMap<String, String>>,
+) -> Result<DecomposedExport, CharacterError> {
     let scene = export
         .files
         .iter_mut()
@@ -338,8 +419,11 @@ pub fn export_character_package_with(
     let mut value: serde_json::Value = serde_json::from_slice(&scene.bytes)
         .map_err(|e| CharacterError::Customization(format!("scene.json: {e}")))?;
     value["root_entity"]["character"] = character;
-    if covered == Covered::Kept {
+    if link {
         super::outfit_assets::link_assets(&mut value);
+    }
+    if let Some(existing) = existing {
+        super::outfit_change::name_on_disk(existing, &mut value["root_entity"]["character"]["outfit"]);
     }
     scene.bytes = serde_json::to_vec_pretty(&value).expect("serialize scene.json");
     Ok(export)

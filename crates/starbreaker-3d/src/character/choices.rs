@@ -379,15 +379,27 @@ pub struct ItemTypes<'d> {
 }
 
 impl<'d> ItemTypes<'d> {
+    /// Each entity's `AttachDef` `Type` and `Tags`, read as the two fields.
+    /// Not the whole `AttachDef` of every entity (WOR-1984): that took
+    /// seconds, and dropped each entity whose `AttachDef` did not
+    /// materialize (some armour).
     pub fn load(db: &'d Database) -> Self {
         let mut by_type: HashMap<String, Vec<(&'d Record, Vec<String>)>> = HashMap::new();
+        let def = "Components[SAttachableComponentParams].AttachDef";
         if let Some(sid) = db.struct_id("EntityClassDefinition")
-            && let Ok(path) = db.compile_path::<Value>(sid, "Components[SAttachableComponentParams].AttachDef")
+            && let Ok(type_path) = db.compile_path::<Value>(sid, &format!("{def}.Type"))
+            && let Ok(tags_path) = db.compile_path::<Value>(sid, &format!("{def}.Tags"))
         {
+            let scalar = |v: &Value<'d>| match v {
+                Value::Enum(s) | Value::String(s) if !s.is_empty() => Some(*s),
+                _ => None,
+            };
             for record in db.records_of_type(sid) {
-                for def in db.query::<Value>(&path, record).unwrap_or_default() {
-                    let Some(t) = text(&def, "Type").or_else(|| enum_text(&def, "Type")) else { continue };
-                    let tags = text(&def, "Tags").unwrap_or_default().split_whitespace().map(str::to_owned).collect();
+                let types = db.query::<Value>(&type_path, record).unwrap_or_default();
+                let tags = db.query::<Value>(&tags_path, record).unwrap_or_default();
+                for (i, t) in types.iter().enumerate() {
+                    let Some(t) = scalar(t) else { continue };
+                    let tags = tags.get(i).and_then(scalar).unwrap_or_default().split_whitespace().map(str::to_owned).collect();
                     by_type.entry(t.to_ascii_lowercase()).or_default().push((record, tags));
                 }
             }

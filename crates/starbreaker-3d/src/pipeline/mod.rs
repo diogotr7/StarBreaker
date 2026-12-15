@@ -206,6 +206,12 @@ pub struct ExportOptions {
     /// Decomposed exports: translate the compiled shader of each material to
     /// a shader graph (`docs/shader-graph-contract.md`). `false`: no graphs.
     pub shader_graphs: bool,
+    /// Decomposed exports with existing asset paths: a material sidecar that
+    /// exists is named, not made again (no texture or shader graph work for
+    /// it). The caller then makes sure its shader graphs exist. For the
+    /// outfit form of a character package (WOR-1984).
+    #[serde(skip)]
+    pub reuse_existing_sidecars: bool,
 }
 
 impl Default for ExportOptions {
@@ -234,6 +240,7 @@ impl Default for ExportOptions {
             geometry_tag: None,
             stream_output_root: None,
             shader_graphs: false,
+            reuse_existing_sidecars: false,
         }
     }
 }

@@ -161,6 +161,7 @@ impl From<&ExportOpts> for starbreaker_3d::ExportOptions {
             include_physics: false,
             stream_output_root: None,
             shader_graphs: opts.shader_graphs.enabled,
+            reuse_existing_sidecars: false,
         }
     }
 }

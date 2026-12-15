@@ -25,6 +25,7 @@ pub mod hidden;
 pub mod loadout;
 pub mod outfit;
 pub(crate) mod outfit_assets;
+pub mod outfit_change;
 pub mod wear;
 pub mod rigid;
 pub mod grip;
