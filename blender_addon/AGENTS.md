@@ -575,8 +575,8 @@ printing.
   ~8 MB per 256 cube in the `.blend`). Its material rebuilds the ray origin (`Position + Incoming
   · Ray Length`) and runs the engine's weights there: box-edge falloff (`attenuation_falloff_max`)
   and `w = (1 − Σ) · a` over the overlapping boxes of every container in engine order (report
-  `order`). The container's meshes that reach a box
-  are hidden from diffuse and glossy rays (`starbreaker_env_probe_hid_diffuse` / `_hid_glossy`;
+  `order`). The container's meshes that reach a box, and the other package meshes that lie
+  inside one (seats, loadout items: not under the container; the hull is not inside, WOR-1974), are hidden from diffuse and glossy rays (`starbreaker_env_probe_hid_diffuse` / `_hid_glossy`;
   report `meshes_hidden_from_probe_rays`):
   no Cycles bounce or room reflections there, as in the engine. Side effects: a hidden emissive
   mesh stops lighting diffuse surfaces (2.05 → 0.20 on a test floor) and is not reflected, and a

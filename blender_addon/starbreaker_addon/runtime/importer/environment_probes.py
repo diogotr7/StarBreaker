@@ -27,8 +27,12 @@ the Realistic mode (WOR-1897) it only removes the last run's fill. In Game match
    engine Ambient light (any container) whose radius reaches the box (WOR-1859: the engine
    scales the probe term by them; they make no lamp). A ray from a point in no box passes;
 3. hides from diffuse and glossy rays every mesh under an interior container whose world AABB
-   reaches a box, so those rays pass through the room and reach a box: that replaces Cycles'
-   bounce and the reflections of the room, as the engine has neither (it has the cubes).
+   reaches a box, and every other mesh of the package whose AABB lies inside a box (the seats,
+   dashboard and loadout items sit beside the container, not under it; WOR-1974), so those rays
+   pass through the room and reach a box: that replaces Cycles' bounce and the reflections of
+   the room, as the engine has neither (it has the cubes). The hull is not under the container
+   and spans the whole ship: it only reaches a box and stays, or diffuse rays from outside the
+   ship would pass through it (a shadow-side exterior went up to 1.9x where it was hidden).
    Shadow, camera and transmission rays still see the room. A probe with no cube (the
    hangar's run-time probe) builds nothing, so its room keeps the Cycles bounce;
 4. turns off multiple importance sampling on the lamps under those containers: the BSDF half
@@ -44,7 +48,7 @@ Side effects of hiding room meshes (step 3):
 - An emissive mesh hidden from diffuse rays no longer lights diffuse surfaces (Cycles: a
   strength-10 emitter plane gave 2.05 on a floor with diffuse visibility on, 0.20 with it off;
   Blender 5.3, WOR-1825 review), and one hidden from glossy rays is no longer reflected. So glow
-  panels and screens under a filled container light the room only through the cube. That is
+  panels and screens in a box light the room only through the cube. That is
   close to the engine, where an emissive surface casts no light and its glow reaches other
   surfaces only as baked into the probe.
 - The AABB test hides the whole mesh when any part of it reaches a box, and the hiding holds
@@ -258,7 +262,7 @@ class EnvironmentProbesMixin:
             item["row"]["ambient_lights"] = [light["name"] for light in lights]
         anchors = list(dict.fromkeys(item["anchor"] for item in baked))
         boxes = [item["aabb"] for item in baked]
-        hidden = self._hide_rooms_from_probe_rays(anchors, boxes) if boxes else 0
+        hidden = self._hide_rooms_from_probe_rays(anchors, objects, boxes) if boxes else 0
         lamps = self._light_sample_lamps_only(anchors) if boxes else 0
         report = {
             "convention": convention,
@@ -341,24 +345,27 @@ class EnvironmentProbesMixin:
         return obj
 
     @staticmethod
-    def _hide_rooms_from_probe_rays(anchors: list[Any], boxes: list[tuple[np.ndarray, np.ndarray]]) -> int:
+    def _hide_rooms_from_probe_rays(anchors: list[Any], objects: list[Any], boxes: list[tuple[np.ndarray, np.ndarray]]) -> int:
         """Hide from diffuse and glossy rays each mesh under a filled container that reaches a
-        box (only the visibility it changes is marked and given back)."""
+        box, and each other package mesh that lies inside one (WOR-1974: the seats and loadout
+        items sit beside the container; the hull, which only reaches a box, stays). Only the
+        visibility it changes is marked and given back."""
+        rooms = {obj for anchor in anchors for obj in anchor.children_recursive}
         hidden = 0
-        for anchor in anchors:
-            for obj in anchor.children_recursive:
-                if obj.type != "MESH" or obj.get(PROP_ENV_PROBE_ID) or not (obj.visible_diffuse or obj.visible_glossy):
-                    continue
-                low, high = _world_aabb(obj)
-                if not any(epu.aabbs_overlap(low, high, box_low, box_high) for box_low, box_high in boxes):
-                    continue
-                if obj.visible_diffuse:
-                    obj.visible_diffuse = False
-                    obj[PROP_ENV_PROBE_HID_DIFFUSE] = True
-                if obj.visible_glossy:
-                    obj.visible_glossy = False
-                    obj[PROP_ENV_PROBE_HID_GLOSSY] = True
-                hidden += 1
+        for obj in objects:
+            if obj.type != "MESH" or obj.get(PROP_ENV_PROBE_ID) or not (obj.visible_diffuse or obj.visible_glossy):
+                continue
+            low, high = _world_aabb(obj)
+            test = epu.aabbs_overlap if obj in rooms else epu.aabb_inside
+            if not any(test(low, high, box_low, box_high) for box_low, box_high in boxes):
+                continue
+            if obj.visible_diffuse:
+                obj.visible_diffuse = False
+                obj[PROP_ENV_PROBE_HID_DIFFUSE] = True
+            if obj.visible_glossy:
+                obj.visible_glossy = False
+                obj[PROP_ENV_PROBE_HID_GLOSSY] = True
+            hidden += 1
         return hidden
 
     @staticmethod

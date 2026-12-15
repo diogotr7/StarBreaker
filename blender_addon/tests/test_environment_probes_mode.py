@@ -89,6 +89,41 @@ class RealisticProbeTests(unittest.TestCase):
         self.assertNotIn(module.PROP_ENV_PROBE_MIS_OFF, lamp)
         self.assertNotIn(module.PROP_ENV_PROBE_REPORT, root)
 
+    def test_package_meshes_inside_a_box_are_hidden_not_only_the_container(self):
+        """WOR-1974: the ship's seats and loadout items sit beside the interior container, not
+        under it, and the engine has no bounce from them either: a package mesh that lies inside
+        a box is hidden too. The hull spans the whole ship and only reaches a box: it stays, or
+        diffuse rays pass through it from outside. A container mesh that reaches a box is hidden."""
+        module, _ = _load_environment_probes()
+        anchor = _Object("interior", "EMPTY")
+        wall, seat, hull, far = _Object("wall"), _Object("seat"), _Object("hull"), _Object("far")
+        for obj in (wall, seat, hull, far):
+            obj.visible_diffuse = obj.visible_glossy = True
+        anchor.children_recursive = [wall]
+        objects = [_Object("package", "EMPTY"), anchor, wall, seat, hull, far]
+        module._world_aabb = lambda obj: (obj.name, obj.name)
+        module.epu.aabbs_overlap = lambda low, high, box_low, box_high: low != "far"
+        module.epu.aabb_inside = lambda low, high, box_low, box_high: low in ("wall", "seat")
+        hidden = module.EnvironmentProbesMixin._hide_rooms_from_probe_rays([anchor], objects, [(0, 1)])
+        self.assertEqual(hidden, 2)
+        for obj in (wall, seat):
+            self.assertFalse(obj.visible_diffuse or obj.visible_glossy)
+            self.assertTrue(obj[module.PROP_ENV_PROBE_HID_DIFFUSE] and obj[module.PROP_ENV_PROBE_HID_GLOSSY])
+        for obj in (hull, far):
+            self.assertTrue(obj.visible_diffuse and obj.visible_glossy)
+            self.assertNotIn(module.PROP_ENV_PROBE_HID_DIFFUSE, obj)
+
+    def test_container_mesh_that_only_reaches_a_box_is_hidden(self):
+        module, _ = _load_environment_probes()
+        anchor = _Object("interior", "EMPTY")
+        wall = _Object("wall")
+        wall.visible_diffuse = wall.visible_glossy = True
+        anchor.children_recursive = [wall]
+        module._world_aabb = lambda obj: (obj.name, obj.name)
+        module.epu.aabbs_overlap = lambda *args: True
+        module.epu.aabb_inside = lambda *args: False
+        self.assertEqual(module.EnvironmentProbesMixin._hide_rooms_from_probe_rays([anchor], [anchor, wall], [(0, 1)]), 1)
+
     def test_realistic_is_the_default(self):
         module, _ = _load_environment_probes()
         context = SimpleNamespace(scene=SimpleNamespace())  # the add-on setting not registered
