@@ -2643,6 +2643,7 @@ fn ui_binding_json(binding: &UiBinding) -> serde_json::Value {
         "generated_provenance": binding.generated_provenance,
         "generated_confidence": binding.generated_confidence,
         "ui_screen_aspect_w_over_h": binding.ui_screen_aspect_w_over_h,
+        "ui_screen_corners": binding.ui_screen_corners,
     })
 }
 
@@ -4035,6 +4036,7 @@ mod manufacturer_id_tests {
             generated_provenance: None,
             generated_confidence: None,
             ui_screen_aspect_w_over_h: None,
+            ui_screen_corners: None,
         };
 
         assert_eq!(generated_ui_type_segment("Objects/Spaceships/Ships/DRAK/Clipper/exterior/test.cga"), "ship");

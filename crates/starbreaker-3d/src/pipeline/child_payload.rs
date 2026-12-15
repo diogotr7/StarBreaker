@@ -529,6 +529,12 @@ pub(crate) fn load_child_payloads(
                                 loaded.materials.as_ref(),
                                 helper,
                             );
+                        b.ui_screen_corners = crate::ui_pipeline::screen_aspect::ui_screen_corners(
+                            &loaded.mesh,
+                            loaded.nmc.as_ref(),
+                            loaded.materials.as_ref(),
+                            helper,
+                        );
                         // SB_SCREEN_ASPECT_PROBE: per-screen aspect resolution.
                         // `aspect=None` with `mesh_verts=0` => empty mesh (wrong
                         // LOD: small HUD screens are culled in LOD1 — use
@@ -670,6 +676,7 @@ pub(crate) fn ui_binding_for_record(db: &Database, record: &Record) -> Option<Ui
                 generated_provenance: None,
                 generated_confidence: None,
                 ui_screen_aspect_w_over_h: None,
+                ui_screen_corners: None,
             });
         }
     }
@@ -722,6 +729,7 @@ pub(crate) fn ui_binding_for_record(db: &Database, record: &Record) -> Option<Ui
                 generated_provenance: None,
                 generated_confidence: None,
                 ui_screen_aspect_w_over_h: None,
+                ui_screen_corners: None,
             });
         }
     }
@@ -871,6 +879,7 @@ pub(crate) fn ui_binding_for_record(db: &Database, record: &Record) -> Option<Ui
         generated_provenance: None,
         generated_confidence: None,
         ui_screen_aspect_w_over_h: None,
+        ui_screen_corners: None,
     })
 }
 

@@ -18,6 +18,10 @@
 //! radar) yield the chord aspect, a close lower bound on the true arc aspect.
 //! Validated against the in-game references: g-force/velocity 1.0, compass 3.27,
 //! annunciator 5.58, the curved 4:3 MFDs 1.333, the LR-indicator 0.64 (portrait).
+//!
+//! [`ui_screen_corners`] returns the same faces' four UV-corner vertices (model
+//! space), written to scene.json so the ship UI scoreboard can pair an in-game
+//! capture with our screen by the quad's shape instead of by look.
 
 use crate::mtl::MtlFile;
 use crate::nmc::NodeMeshCombo;
@@ -87,22 +91,36 @@ pub(crate) fn ui_screen_aspect(
 
 /// Gather the model-space vertex positions of every UI-render-target submesh that
 /// belongs to the mesh node named `node_name`.
-///
-/// A submesh is a UI render-target when its `material_name` is set and marked
-/// (the in-memory test path) OR — the real export case, where `material_name` is
-/// empty and only `material_id` is populated — when the material it indexes in
-/// `materials` is marked. The node gate isolates this screen from siblings on the
-/// same mesh.
 fn collect_render_target_vertices(
     mesh: &Mesh,
     nmc: Option<&NodeMeshCombo>,
     materials: Option<&MtlFile>,
     node_name: &str,
 ) -> Vec<[f32; 3]> {
+    render_target_vertex_indices(mesh, nmc, materials, node_name)
+        .into_iter()
+        .filter_map(|index| mesh.positions.get(index as usize).copied())
+        .collect()
+}
+
+/// UNIQUE vertex indices of every UI-render-target submesh on the mesh node
+/// named `node_name`, ascending.
+///
+/// A submesh is a UI render-target when its `material_name` is set and marked
+/// (the in-memory test path) OR — the real export case, where `material_name` is
+/// empty and only `material_id` is populated — when the material it indexes in
+/// `materials` is marked. The node gate isolates this screen from siblings on the
+/// same mesh.
+fn render_target_vertex_indices(
+    mesh: &Mesh,
+    nmc: Option<&NodeMeshCombo>,
+    materials: Option<&MtlFile>,
+    node_name: &str,
+) -> Vec<u32> {
     // Dedup to UNIQUE vertices: the index list repeats shared quad corners
     // (two triangles share an edge), and duplicate points would bias the
     // principal-axis fit away from the quad's true edges.
-    let mut seen: std::collections::HashSet<u32> = std::collections::HashSet::new();
+    let mut seen: std::collections::BTreeSet<u32> = std::collections::BTreeSet::new();
     for submesh in &mesh.submeshes {
         let name_marks = submesh
             .material_name
@@ -124,9 +142,46 @@ fn collect_render_target_vertices(
         let end = start.saturating_add(submesh.num_indices as usize).min(mesh.indices.len());
         seen.extend(mesh.indices[start..end].iter().copied());
     }
-    seen.into_iter()
-        .filter_map(|index| mesh.positions.get(index as usize).copied())
-        .collect()
+    seen.into_iter().collect()
+}
+
+/// The UI-render-target vertices at the four UV corners of the screen on the
+/// mesh node `node_name`, in the host mesh's model space (metres, as exported):
+/// `[TL, TR, BR, BL]` = the vertex with the smallest `u+v`, largest `u-v`,
+/// largest `u+v` and smallest `u-v`. This is the rule the in-game capture's mesh
+/// step applies to a screen draw's vertex-shader inputs (StarHook
+/// `rdc_screen_meshes.py`), so both sides name the same four points and a
+/// scoreboard can pair a capture with our screen by the quad's shape. On a
+/// curved multi-quad screen they are the corners of the whole display surface.
+/// `None` when the screen faces cannot be located (same rules as
+/// [`ui_screen_aspect`]) or the mesh has no UVs.
+pub(crate) fn ui_screen_corners(
+    mesh: &Mesh,
+    nmc: Option<&NodeMeshCombo>,
+    materials: Option<&MtlFile>,
+    node_name: &str,
+) -> Option<[[f32; 3]; 4]> {
+    let uvs = mesh.uvs.as_ref()?;
+    let points: Vec<([f32; 2], [f32; 3])> = render_target_vertex_indices(mesh, nmc, materials, node_name)
+        .into_iter()
+        .filter_map(|i| Some((*uvs.get(i as usize)?, *mesh.positions.get(i as usize)?)))
+        .collect();
+    let pick = |key: fn(&[f32; 2]) -> f32, largest: bool| {
+        let cmp = |a: &&([f32; 2], [f32; 3]), b: &&([f32; 2], [f32; 3])| key(&a.0).total_cmp(&key(&b.0));
+        // First vertex wins a tie (ascending index order), as in the capture step.
+        let found = if largest {
+            points.iter().rev().max_by(cmp)
+        } else {
+            points.iter().min_by(cmp)
+        };
+        found.map(|p| p.1)
+    };
+    Some([
+        pick(|uv| uv[0] + uv[1], false)?,
+        pick(|uv| uv[0] - uv[1], true)?,
+        pick(|uv| uv[0] + uv[1], true)?,
+        pick(|uv| uv[0] - uv[1], false)?,
+    ])
 }
 
 /// Principal in-plane axes (world-space unit vectors) and their extents for a
@@ -473,5 +528,20 @@ mod tests {
         assert_eq!(ui_screen_aspect(&mesh, Some(&nmc), None, "Nonexistent"), None);
         // Without an NMC the node can't be disambiguated.
         assert_eq!(ui_screen_aspect(&mesh, None, None, "Screen_Test"), None);
+    }
+
+    #[test]
+    fn ui_screen_corners_follow_uv_corners_on_named_node() {
+        let (mut mesh, nmc) = screen_mesh();
+        // UV v grows downwards: TL of the picture is (0,0) at the TOP-left vertex.
+        mesh.uvs = Some(vec![
+            [0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0],
+            [0.0, 0.0], [0.0, 0.0], [0.0, 0.0], [0.0, 0.0],
+        ]);
+        let c = ui_screen_corners(&mesh, Some(&nmc), None, "Screen_Test").unwrap();
+        assert_eq!(c, [[0.0, 0.0, 1.0], [2.0, 0.0, 1.0], [2.0, 0.0, 0.0], [0.0, 0.0, 0.0]]);
+        assert_eq!(ui_screen_corners(&mesh, Some(&nmc), None, "Other_Geo"), None);
+        mesh.uvs = None;
+        assert_eq!(ui_screen_corners(&mesh, Some(&nmc), None, "Screen_Test"), None);
     }
 }

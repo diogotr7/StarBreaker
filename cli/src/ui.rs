@@ -282,6 +282,9 @@ fn parse_ui_binding(v: &Value) -> Option<UiBinding> {
             .get("ui_screen_aspect_w_over_h")
             .and_then(|v| v.as_f64())
             .map(|n| n as f32),
+        ui_screen_corners: obj
+            .get("ui_screen_corners")
+            .and_then(|v| serde_json::from_value(v.clone()).ok()),
     })
 }
 
