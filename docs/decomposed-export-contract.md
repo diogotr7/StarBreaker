@@ -2650,6 +2650,9 @@ rules: a missing file is written to a temporary name and renamed.
   catalogue clip, any case; the path has the catalogue's lower-case id): a
   shared asset, written when missing and never again. An id the catalogue
   lacks is the error `invalid_input` naming it, and no asset is written.
+  The asset does not record the game build: after a game patch an asset
+  already on disk is used as it is, like the rest of `Data/`. Delete it (or
+  use a new export root) to take the patched clip.
 
 **Catalogue.** The list is the engine's own: the skeleton is the one the
 player actor (`Player`) spawns on for the sex (its geometry's gender node,

@@ -271,7 +271,7 @@ class STARBREAKER_OT_character_clip_apply(bpy.types.Operator):
 
 
 class STARBREAKER_OT_character_rest_pose(bpy.types.Operator):
-    """Take the game pose or animation off the character (the body sliders stay)"""
+    """Take the game pose or animation off the character (the body sliders and the scene's frame range stay)"""
 
     bl_idname = "starbreaker.character_rest_pose"
     bl_label = "Rest Pose"

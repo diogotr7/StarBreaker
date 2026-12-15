@@ -9,7 +9,8 @@
 //!
 //! - [`parse_dba`]: every clip, keyframes decoded.
 //! - [`parse_dba_clip_infos`]: the clip names and headers only (fps, end
-//!   frame, flags such as additive), no block decoded.
+//!   frame, flags such as additive), no block decoded; strict about a
+//!   truncated metadata chunk, where [`parse_dba`] stays lenient.
 
 use super::anim_info::{ANIM_INFO_SIZE, AnimInfo};
 use super::caf::parse_animation_blocks_mode;
@@ -140,13 +141,26 @@ fn match_dba_metadata_to_blocks(
 /// clip count, then a u32 that is 0 in every file inspected (not decoded).
 const META_RECORDS_OFFSET: usize = 8;
 
-/// The metadata chunk's records, each with its clip name (empty when the
-/// names table ends early). Empty when the table does not fit the chunk.
+/// The metadata chunk's records for [`parse_dba`], which keeps decoding the
+/// keyframe blocks without them: each record with its clip name (empty when
+/// the names table ends early); empty, with a warning, when the record table
+/// does not fit the chunk.
 fn parse_dba_metadata(data: &[u8]) -> Vec<(String, AnimInfo)> {
-    if data.len() < 4 {
-        return Vec::new();
-    }
-    let count = u32::from_le_bytes([data[0], data[1], data[2], data[3]]) as usize;
+    read_dba_metadata(data, false).unwrap_or_else(|e| {
+        log::warn!("DBA metadata: {e}");
+        Vec::new()
+    })
+}
+
+/// The metadata chunk's records, each with its clip name. An error when the
+/// record table does not fit the chunk; when `strict`, also when the names
+/// table ends early or a name has no NUL or is not UTF-8 (otherwise such a
+/// name is empty or runs to the chunk end).
+fn read_dba_metadata(data: &[u8], strict: bool) -> Result<Vec<(String, AnimInfo)>, String> {
+    let Some(head) = data.get(..4) else {
+        return Err(format!("chunk of {} bytes has no clip count", data.len()));
+    };
+    let count = u32::from_le_bytes([head[0], head[1], head[2], head[3]]) as usize;
     // Layout (v0x902; WOR-2076, checked byte for byte against the loose
     // `.caf` `IvoAnimInfo` chunk): count, a zero word, `count` 48-byte
     // [`AnimInfo`] records (the clip header a `.caf` carries as its own
@@ -157,17 +171,13 @@ fn parse_dba_metadata(data: &[u8]) -> Vec<(String, AnimInfo)> {
         .and_then(|bytes| bytes.checked_add(META_RECORDS_OFFSET))
     {
         Some(end) => end,
-        None => {
-            log::warn!("DBA metadata record span overflow: count={count}");
-            return Vec::new();
-        }
+        None => return Err(format!("record span overflow: count={count}")),
     };
     if records_end > data.len() {
-        log::warn!(
-            "DBA metadata: {count} records × {ANIM_INFO_SIZE} bytes end at {records_end}, past chunk size {}",
+        return Err(format!(
+            "{count} records × {ANIM_INFO_SIZE} bytes end at {records_end}, past chunk size {}",
             data.len()
-        );
-        return Vec::new();
+        ));
     }
     let records = data[META_RECORDS_OFFSET..records_end]
         .chunks_exact(ANIM_INFO_SIZE)
@@ -178,23 +188,29 @@ fn parse_dba_metadata(data: &[u8]) -> Vec<(String, AnimInfo)> {
         pos += 1;
     }
     let mut names = Vec::with_capacity(count);
-    for _ in 0..count {
+    for i in 0..count {
         if pos >= data.len() {
+            if strict {
+                return Err(format!("names table ends after {i} of {count} names"));
+            }
             names.push(String::new());
             continue;
         }
-        let end = data[pos..]
-            .iter()
-            .position(|&b| b == 0)
-            .unwrap_or(data.len() - pos);
-        let name = std::str::from_utf8(&data[pos..pos + end])
-            .unwrap_or("")
-            .to_string();
-        names.push(name);
+        let end = match data[pos..].iter().position(|&b| b == 0) {
+            Some(end) => end,
+            None if strict => return Err(format!("name {i} at {pos} has no NUL terminator")),
+            None => data.len() - pos,
+        };
+        let name = match std::str::from_utf8(&data[pos..pos + end]) {
+            Ok(name) => name,
+            Err(e) if strict => return Err(format!("name {i} at {pos} is not UTF-8: {e}")),
+            Err(_) => "",
+        };
+        names.push(name.to_string());
         pos += end + 1;
     }
 
-    names.into_iter().zip(records).collect()
+    Ok(names.into_iter().zip(records).collect())
 }
 
 /// One clip of a `.dba` as its metadata lists it.
@@ -207,7 +223,9 @@ pub struct DbaClipInfo {
 
 /// The clips a `.dba` lists, in block order, from its metadata chunk alone:
 /// no keyframe block is decoded. An error when the file is not an IVO
-/// `.dba` or has no metadata chunk.
+/// `.dba`, has no metadata chunk, or the chunk is truncated (record table
+/// past its end, a missing or unterminated name): a broken file never
+/// silently drops its clips.
 pub fn parse_dba_clip_infos(data: &[u8]) -> Result<Vec<DbaClipInfo>, Error> {
     let ChunkFile::Ivo(ivo) = ChunkFile::from_bytes(data)? else {
         return Err(Error::UnsupportedFormat);
@@ -217,7 +235,8 @@ pub fn parse_dba_clip_infos(data: &[u8]) -> Result<Vec<DbaClipInfo>, Error> {
         .iter()
         .find(|c| c.chunk_type == chunk_types::DBA_META)
         .ok_or_else(|| Error::Other("No DBA metadata chunk found".into()))?;
-    Ok(parse_dba_metadata(ivo.chunk_data(meta))
+    Ok(read_dba_metadata(ivo.chunk_data(meta), true)
+        .map_err(|e| Error::Other(format!("DBA metadata: {e}")))?
         .into_iter()
         .map(|(name, info)| DbaClipInfo { name, info })
         .collect())
@@ -225,7 +244,7 @@ pub fn parse_dba_clip_infos(data: &[u8]) -> Result<Vec<DbaClipInfo>, Error> {
 
 #[cfg(test)]
 mod tests {
-    use super::{AnimInfo, match_dba_metadata_to_blocks, parse_dba_metadata};
+    use super::{AnimInfo, match_dba_metadata_to_blocks, parse_dba_metadata, read_dba_metadata};
 
     #[test]
     fn block_after_an_undecodable_one_keeps_its_own_metadata_entry() {
@@ -264,5 +283,38 @@ mod tests {
 
         let entries = parse_dba_metadata(&data);
         assert!(entries.is_empty());
+    }
+
+    /// A metadata chunk of `count` zeroed records followed by `names`.
+    fn chunk(count: u32, names: &[u8]) -> Vec<u8> {
+        let mut data = count.to_le_bytes().to_vec();
+        data.resize(8 + count as usize * 48, 0);
+        data.extend_from_slice(names);
+        data
+    }
+
+    #[test]
+    fn strict_metadata_reads_records_and_names() {
+        let entries = read_dba_metadata(&chunk(2, b"a.caf\0b.caf\0"), true).unwrap();
+        let names: Vec<_> = entries.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(names, ["a.caf", "b.caf"]);
+    }
+
+    #[test]
+    fn strict_metadata_refuses_a_table_past_the_chunk() {
+        let mut data = chunk(2, b"");
+        data.truncate(8 + 48);
+        assert!(read_dba_metadata(&data, true).is_err());
+        assert!(read_dba_metadata(&u32::MAX.to_le_bytes(), true).is_err());
+    }
+
+    #[test]
+    fn strict_metadata_refuses_names_that_end_early() {
+        assert!(read_dba_metadata(&chunk(2, b"a.caf\0"), true).is_err());
+        assert!(read_dba_metadata(&chunk(1, b"a.caf"), true).is_err());
+        // The lenient reader (`parse_dba`) keeps the records with empty names, as before.
+        let lenient = parse_dba_metadata(&chunk(2, b"a.caf\0"));
+        assert_eq!(lenient.len(), 2);
+        assert_eq!(lenient[1].0, "");
     }
 }

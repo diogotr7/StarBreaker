@@ -503,24 +503,32 @@ The catalogue maps clip names to their per-block metadata:
 
 ```text
 +0x00  count (u32)
-+0x04  count × 48-byte entry
-+....  4-byte NUL-pad
++0x04  u32, 0 in every file inspected (not decoded)
++0x08  count × 48-byte entry (IvoAnimInfo)
 +....  NUL-terminated UTF-8 string table (alphabetically sorted CAF names)
 ```
 
-Each 48-byte entry:
+Each entry is the engine's `IvoAnimInfo` clip header, the same 48-byte
+record a loose `.caf` carries as its own chunk (`ANIM_INFO`). Offsets are
+relative to the entry (reader: `crates/starbreaker-3d/src/animation/anim_info.rs`):
 
-| Offset | Size | Field             | Notes                                 |
-| ------ | ---- | ----------------- | ------------------------------------- |
-| 0x00   | 4    | `flags0`          | Often 0                               |
-| 0x04   | 4    | `flags1`          | Often 0                               |
-| 0x08   | 2    | `fps`             | Frames per second (e.g. 30)           |
-| 0x0A   | 2    | `num_controllers` | Equals matching block's `bone_count`  |
-| 0x0C   | 4    | `version`         | 0x900                                 |
-| 0x10   | 4    | reserved (0)      |                                       |
-| 0x14   | 4    | `end_frame`       | Total frame count                     |
-| 0x18   | 16   | `start_rotation`  | f32×4 quaternion (XYZW)               |
-| 0x28   | 8    | `start_position`  | f32×2 (XY only — Z elided)            |
+| Offset | Size | Field             | Notes                                          |
+| ------ | ---- | ----------------- | ---------------------------------------------- |
+| 0x00   | 4    | `flags`           | bit 0 = additive, bit 1 = loops (cycle)        |
+| 0x04   | 2    | `fps`             | Frames per second (e.g. 30)                    |
+| 0x06   | 2    | `num_controllers` | Equals matching block's `bone_count`           |
+| 0x08   | 4    | `version`?        | 0x0009_0000 in every file inspected            |
+| 0x0C   | 4    | reserved (0)      |                                                |
+| 0x10   | 4    | `end_frame`       | Last frame index (frame count = `end_frame + 1`) |
+| 0x14   | 16   | `start_rotation`  | f32×4 quaternion (XYZW)                        |
+| 0x24   | 12   | `start_position`  | f32×3 (XYZ)                                    |
+
+Correction (WOR-2076): an earlier reading put the entries at +0x04 with a
+4-byte NUL pad before the names and `start_position` as XY only. The table
+starts at +0x08; the "pad" was the last entry's Z (`53 0C CC BC` on
+`character_select_screen.dba`). `fps`, `end_frame` and `start_rotation`
+keep the same absolute chunk offsets under both readings; the old reading
+called the first entry's `flags` `flags1`.
 
 Catalogue entries are 1:1 positional with clip blocks: `entry[i]`
 describes `block[i]`. The string table provides clip names in

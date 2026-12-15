@@ -4,8 +4,10 @@
 armature (`picture.armature_of`). `apply_pose(armature, asset, t)` sets the
 pose bones of the clip to its values at `t` seconds, with no action.
 `play(scene, armature, asset)` builds the Action of the whole clip (named
-after the clip; an Action of that name is reused and filled again), assigns
-it to the armature and sets the scene's frame range to the clip: the clip
+after the clip; only this armature's own last clip Action is reused, never a
+user Action or another armature's Action of the same name: `_clip_action`),
+assigns it to the armature and sets the scene's frame range to the clip (the
+rest pose leaves the range as it is): the clip
 time `t` is the frame `scene.frame_start + t * scene fps`. `rest_pose`
 removes the clip's Action and resets the rotation and location of the bones a
 clip set. Pose-bone SCALE is never touched: the body sliders
@@ -24,6 +26,7 @@ from . import clips
 
 PROP_BONES = "starbreaker_clip_bones"
 PROP_ACTION = "starbreaker_clip_action"
+PROP_OWNED = "starbreaker_clip_owned"  # on an Action this module made
 _ROTATION, _LOCATION = "rotation_quaternion", "location"
 _LINEAR = 1  # `Keyframe.interpolation` enum index of 'LINEAR' (CONSTANT, LINEAR, BEZIER, ...)
 
@@ -117,14 +120,30 @@ def scene_fps(scene: bpy.types.Scene) -> float:
     return scene.render.fps / scene.render.fps_base
 
 
-def _empty_action(name: str) -> bpy.types.Action:
-    action = bpy.data.actions.get(name)
-    if action is None or action.library is not None:
-        return bpy.data.actions.new(name)
-    for layer in action.layers:
-        for strip in layer.strips:
-            for bag in strip.channelbags:
-                bag.fcurves.clear()
+def _clip_action(armature: bpy.types.Object, name: str) -> bpy.types.Action:
+    """An empty Action for the clip `name`: this armature's own clip Action, emptied, or a new one.
+
+    Reused only when the armature uses it now, recorded it (`PROP_ACTION`),
+    this module made it (`PROP_OWNED`) and nothing else uses it: never a
+    user Action or another armature's clip Action of the same name.
+    """
+    anim = armature.animation_data
+    action = anim.action if anim is not None else None
+    if (
+        action is not None
+        and action.library is None
+        and action.get(PROP_OWNED)
+        and armature.get(PROP_ACTION) == action.name
+        and action.users <= 1
+    ):
+        for layer in action.layers:
+            for strip in layer.strips:
+                for bag in strip.channelbags:
+                    bag.fcurves.clear()
+        action.name = name
+        return action
+    action = bpy.data.actions.new(name)
+    action[PROP_OWNED] = True
     return action
 
 
@@ -141,10 +160,10 @@ def play(scene: bpy.types.Scene, armature: bpy.types.Object, asset: clips.ClipAs
     """Build and assign the clip's Action, set the frame range; returns (bones, F-curves, missing bones)."""
     _check(asset)
     found, missing = _channels(armature, asset)
+    action = _clip_action(armature, asset.name)  # before rest_pose: it drops the recorded Action
     rest_pose(armature)
     fps = scene_fps(scene)
     start = scene.frame_start
-    action = _empty_action(asset.name)
     anim = armature.animation_data or armature.animation_data_create()
     anim.action = action
     curves = 0
