@@ -1,7 +1,8 @@
 """The character builder's state, saved in the `.blend` (`Scene.starbreaker_character`).
 
 `StarBreakerCharacterState`: the character in the scene (its package root
-object), the export folder, the build record of the last import (JSON), and
+object), the export folder (a scene with none shows the last one set, from
+`last_folder`, WOR-2044), the build record of the last import (JSON), and
 the open or closed state of each of the five panel sections (plan WOR-1431,
 section 4.1), the outfit block (`outfit.Outfit`, WOR-1511), the switches of
 the hotspots on the model (`hotspots.py`) and the category that section 4
@@ -17,9 +18,37 @@ import json
 import bpy
 from bpy.props import BoolProperty, EnumProperty, PointerProperty, StringProperty
 
+from . import last_folder
 from .armour import ARMOUR, CLOTHES
 
 SCENE_PROP = "starbreaker_character"
+
+
+_remembered: str | None = None  # `last_folder` read once per session
+
+
+def _config_dir() -> str:
+    return bpy.utils.user_resource("CONFIG", path="starbreaker")
+
+
+def _get_export_root(self) -> str:
+    """The scene's folder, or with none the folder set last in any file (WOR-2044)."""
+    global _remembered
+    own = self.get("export_root")
+    if own:
+        return own
+    if _remembered is None:
+        _remembered = last_folder.read(_config_dir())
+    return _remembered
+
+
+def _set_export_root(self, value: str) -> None:
+    global _remembered
+    self["export_root"] = value
+    if value:
+        # Absolute: a `//` path is relative to this file only.
+        _remembered = bpy.path.abspath(value)
+        last_folder.write(_config_dir(), _remembered)
 
 
 def _choices_changed(self, context: bpy.types.Context) -> None:
@@ -36,6 +65,7 @@ class StarBreakerCharacterState(bpy.types.PropertyGroup):
     export_root: StringProperty(  # type: ignore[assignment]
         name="Export folder", subtype="DIR_PATH",
         description="The StarBreaker export folder: the character and its shared Data files go here",
+        get=_get_export_root, set=_set_export_root,
     )
     build_json: StringProperty(  # type: ignore[assignment]
         name="Build record", description="The build record of the character (JSON)",

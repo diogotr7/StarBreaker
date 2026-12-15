@@ -224,6 +224,11 @@ prefer a one-liner or a compact code block over prose.
   only changes that need no export; `needs_export`, or a server that ends, runs `character build`
   with the same arguments. Served requests run one at a time. Tests: `tests/test_character_cli_server.py`.
 
+- The builder's export folder (WOR-2044): a scene with none shows the last folder set in any file, kept in
+  `<Blender user config>/starbreaker/character_builder.json` (`character/last_folder.py`, bpy-free; get/set on
+  `state.export_root`). A probe that sets the folder writes that file: give a test Blender its own
+  `BLENDER_USER_CONFIG` (`tests/test_character_export_folder_blender.py`). A folder that is gone reads as none.
+
 - LIVE smoke targets must match shader family and material identity as well as name.
   A HUD name substring can select an RTT UIPlane while a legacy DisplayScreen record has no faces.
 
