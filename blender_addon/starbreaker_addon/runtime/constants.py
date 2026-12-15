@@ -188,6 +188,10 @@ LIGHTING_MODE_ITEMS = (
      "The engine's limits: baked probe fill in rooms, shadows only where the game casts them, "
      "area lamps light only their room. For compares with the game"),
 )
+# 1.0 in Game match, else 0.0 or absent: a scene custom property that ``lighting_mode`` keeps in
+# step with the enum, because a View Layer Attribute node cannot read an enum. The emission gate
+# (``importer/emission_gate.py``, WOR-1973) reads it at render time, so a mode switch rebuilds no material.
+SCENE_GAME_MATCH_FLAG_PROP = "starbreaker_game_match"
 # The most projectors one decal material composes: the projector and the earlier ones whose
 # box overlaps its box (WOR-1630). A Blender host limit, not game data: each projector in a
 # chain holds values on the Cycles SVM stack (255 slots) while the other targets of the chain
@@ -226,6 +230,9 @@ PROP_ENV_PROBE_HID_DIFFUSE = "starbreaker_env_probe_hid_diffuse"  # on a mesh th
 PROP_ENV_PROBE_HID_GLOSSY = "starbreaker_env_probe_hid_glossy"  # on a mesh the last run hid from glossy rays
 PROP_ENV_PROBE_MIS_OFF = "starbreaker_env_probe_mis_off"  # on a lamp the last run made light-sampled only
 PROP_ENV_PROBE_REPORT = "starbreaker_env_probe_report"  # JSON, on a package root
+PROP_FOG_VOLUME_ID = "starbreaker_fog_volume_id"  # on a fog volume object (WOR-1957)
+PROP_FOG_VOLUME_PARAMS = "starbreaker_fog_volume_params"  # JSON: the record's resolved params
+PROP_FOG_VOLUME_REPORT = "starbreaker_fog_volume_report"  # JSON, on a package root
 # Area lights (``importer/area_lights.py``, WOR-1863).
 PROP_AREA_RECEIVERS = "starbreaker_area_receivers"  # on a receiver collection: its package root
 PROP_AREA_EMPTY_RECEIVER = "starbreaker_area_empty_receiver"  # on a receiver collection: its generated Empty

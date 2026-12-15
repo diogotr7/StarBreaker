@@ -2,8 +2,13 @@
 
     blender -b --factory-startup <scene.blend from build_ship_scene.py> \
         --python blender_addon/scripts/shader_compare/render_shots.py -- \
-        <out dir> --camera <name>.json [--camera ...] [--samples 256] [--device gpu|cpu] \
-        [--no-denoise] [--exposure auto|1.0] [--toe 0.0] [--resolution WxH]
+        <out dir> --camera <name>.json [--camera ...] [--samples 64] [--device gpu|cpu] \
+        [--exposure auto|1.0] [--toe 0.0] [--resolution WxH]
+
+The render rule (WOR-1317, WOR-1986; ``runtime/render_rule.py``): denoise is always on, with
+OpenImageDenoise on the GPU (the GPU devices are turned on also for ``--device cpu``, so the
+denoise runs there). ``--samples`` is 64 by default; more than 256 stops the script. The report
+records the samples, the denoiser and ``denoiser_gpu`` (false: no GPU, the denoise ran on the CPU).
 
 Each ``--camera`` is a camera file of the camera solve (``camera_spec.py``), solved on
 this same .blend, so it is in this scene's world space. For each one: ``<name>.exr`` (linear scene light, for the compare
@@ -52,6 +57,9 @@ from starbreaker_addon.runtime.view_exposure import set_exposure_state, settle_e
 from starbreaker_addon.runtime.constants import (  # noqa: E402
     LIGHTING_MODE_GAME_MATCH, PROP_AREA_LIGHT_REPORT, PROP_PACKAGE_ROOT,
 )
+from starbreaker_addon.runtime.render_rule import (  # noqa: E402
+    DEFAULT_SAMPLES, apply_render_rule, check_samples, enable_gpu_devices,
+)
 from game_tonemap import display_map  # noqa: E402
 
 CAMERA_PREFIX = "SC shot "
@@ -62,13 +70,11 @@ def parse_args() -> dict:
     argv = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else []
     if not argv:
         raise SystemExit(__doc__)
-    opts = {"out": Path(argv[0]), "camera": [], "samples": "256", "device": "gpu", "denoise": True,
+    opts = {"out": Path(argv[0]), "camera": [], "samples": DEFAULT_SAMPLES, "device": "gpu",
             "exposure": "auto", "toe": "0.0", "resolution": None}
     rest = iter(argv[1:])
     for flag in rest:
-        if flag == "--no-denoise":
-            opts["denoise"] = False
-        elif flag == "--camera":
+        if flag == "--camera":
             opts["camera"].append(Path(next(rest)))
         elif flag.startswith("--") and flag[2:] in opts:
             opts[flag[2:]] = next(rest)
@@ -76,6 +82,10 @@ def parse_args() -> dict:
             raise SystemExit(f"unknown argument {flag}")
     if not opts["camera"]:
         raise SystemExit("give at least one --camera <camera.json>")
+    try:
+        opts["samples"] = check_samples(opts["samples"])
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from None
     return opts
 
 
@@ -93,18 +103,7 @@ def make_camera(scene: bpy.types.Scene, shot: ShotCamera) -> bpy.types.Object:
 
 
 def enable_gpu() -> str:
-    prefs = bpy.context.preferences.addons["cycles"].preferences
-    for kind in ("OPTIX", "CUDA"):
-        try:
-            prefs.compute_device_type = kind
-        except TypeError:
-            continue
-        prefs.get_devices()
-        if any(d.type == kind for d in prefs.devices):
-            for d in prefs.devices:
-                d.use = d.type == kind
-            return kind
-    return "CPU"
+    return enable_gpu_devices(bpy.context.preferences.addons["cycles"].preferences)
 
 
 class GpuMemory:
@@ -139,17 +138,17 @@ class GpuMemory:
         return max(values, default=None)
 
 
-def setup(scene: bpy.types.Scene, opts: dict) -> str:
-    device = enable_gpu() if opts["device"] == "gpu" else "CPU"
+def setup(scene: bpy.types.Scene, opts: dict) -> tuple[str, dict]:
     scene.render.engine = "CYCLES"
+    prefs = bpy.context.preferences.addons["cycles"].preferences
+    render = apply_render_rule(scene.cycles, opts["samples"], prefs)  # GPU denoise, also with --device cpu
+    device = prefs.compute_device_type if render["denoiser_gpu"] and opts["device"] == "gpu" else "CPU"
     scene.cycles.device = "GPU" if device != "CPU" else "CPU"
-    scene.cycles.samples = int(opts["samples"])
-    scene.cycles.use_denoising = opts["denoise"]
     scene.render.use_persistent_data = True
     scene.view_settings.view_transform = "Standard"  # the EXR stays linear; the PNG is mapped below
     scene.view_settings.look = "None"
     scene.view_settings.exposure = 0.0
-    return device
+    return device, render
 
 
 def write_game_png(exr: Path, png: Path, exposure: str, toe: float, fov_deg: float) -> dict:
@@ -232,13 +231,13 @@ def main() -> None:
     scene = bpy.context.scene
     out = opts["out"].resolve()
     out.mkdir(parents=True, exist_ok=True)
-    device = setup(scene, opts)
+    device, render = setup(scene, opts)
     cameras = [load_camera(path) for path in opts["camera"]]
     names = [c.name for c in cameras]
     if len(set(names)) != len(names):
         raise SystemExit(f"camera file names repeat: {names}")
     shots = [render_shot(scene, cam, out, opts) for cam in cameras]
-    report = {"scene": bpy.data.filepath, "device": device, "samples": scene.cycles.samples,
+    report = {"scene": bpy.data.filepath, "device": device, **render,
               "tonemap": "game_tonemap.display_map", "exposure": opts["exposure"],
               "toe": float(opts["toe"]), "lighting_mode": mode,
               "shots": shots}

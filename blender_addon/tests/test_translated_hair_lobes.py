@@ -111,7 +111,9 @@ class HairLobesGroupTests(unittest.TestCase):
         self.assertEqual(self.group_input(diffuse.inputs["Color"]), "Albedo")
         self.assertEqual(self.group_input(diffuse.inputs["Normal"]), "Normal")
         (emission,) = self.of_kind("ShaderNodeEmission")
-        self.assertEqual(self.group_input(emission.inputs["Color"]), "Emission")
+        gated = self.source(emission.inputs["Color"]).node  # the emission gate (WOR-1973)
+        self.assertEqual(gated.label, "Emission Gated")
+        self.assertEqual(self.group_input(gated.inputs[0]), "Emission")
         self.assertEqual(emission.inputs["Strength"].default_value, 1.0)
         behind = [n for n in self.of_kind("ShaderNodeBsdfTransparent") if n.inputs["Color"].links]
         self.assertEqual(len(behind), 1)

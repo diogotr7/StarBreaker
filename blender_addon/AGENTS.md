@@ -66,6 +66,12 @@ prefer a one-liner or a compact code block over prose.
   lower `ulimit -n` in the probe shell (WOR-683); check image-load errors before trusting a render.
 - Hair and skin packed-alpha images need a separate datablock from shared decal images;
   request `alpha_mode="CHANNEL_PACKED"` from `_image_node`, never mutate a shared image's alpha mode.
+- Render rule (the owner, WOR-1317/WOR-1986): every Cycles render has denoise on with a GPU denoiser,
+  64 samples by default, 256 at most: `runtime/render_rule.apply_render_rule(scene.cycles, n, prefs)`
+  (`prefs` = `bpy.context.preferences.addons["cycles"].preferences`: with no GPU device on there,
+  `denoising_use_gpu` denoises on the CPU without a message; a CPU render can denoise on the GPU).
+  Noise left at 256 with denoise is a scene or light-sampling fault: do not raise samples. The only
+  exception is a data render (1-sample position/normal/ID passes, a probe that reads pixel values; see below).
 - A test that reads a node value from a tiny Cycles render must set `scene.cycles.use_denoising = False`
   and fill the view with the plane: the denoiser changes the values of a flat 4x4 image.
 - `tests/test_translated_export.py` does the check of `test_translated_blender.py` with the graphs of a
@@ -257,6 +263,7 @@ blender_addon/
 │       ├── record_utils.py
 │       ├── validators.py
 │       ├── image_encoding.py   # bpy-free: the colour encoding mark of an exported PNG
+│       ├── render_rule.py      # bpy-free: the render rule (GPU denoise, 64 / 256 samples)
 │       ├── shader_graph.py     # bpy-free reader/validator of docs/shader-graph-contract.md
 │       └── importer/           # package import pipeline (mixins)
 ├── tests/                      # unittest suite (stubs bpy)
@@ -582,8 +589,8 @@ printing.
   ~8 MB per 256 cube in the `.blend`). Its material rebuilds the ray origin (`Position + Incoming
   · Ray Length`) and runs the engine's weights there: box-edge falloff (`attenuation_falloff_max`)
   and `w = (1 − Σ) · a` over the overlapping boxes of every container in engine order (report
-  `order`). The container's meshes that reach a box
-  are hidden from diffuse and glossy rays (`starbreaker_env_probe_hid_diffuse` / `_hid_glossy`;
+  `order`). The container's meshes that reach a box, and the other package meshes that lie
+  inside one (seats, loadout items: not under the container; the hull is not inside, WOR-1974), are hidden from diffuse and glossy rays (`starbreaker_env_probe_hid_diffuse` / `_hid_glossy`;
   report `meshes_hidden_from_probe_rays`):
   no Cycles bounce or room reflections there, as in the engine. Side effects: a hidden emissive
   mesh stops lighting diffuse surfaces (2.05 → 0.20 on a test floor) and is not reflected, and a
@@ -594,6 +601,13 @@ printing.
   reaches a box multiply its emission by `lerp(1, C, w · dirFactor)` at the origin, `NdotL` taken as
   `3/2 · saturate(ray · L)` (WOR-1859; report `ambient_lights`). The fill is built in Game match only. Probe: `tests/test_environment_probe_blender.py`.
   `scene.blend` is not written with the boxes: the add-on refresh builds them.
+- Fog volumes (`interiors[].fog_volumes[]`, WOR-1957, `importer/fog_volumes.py`, bpy-free
+  `runtime/fog_volume_utils.py`): a unit box/sphere (`size / 2` in the matrix) with a Principled
+  Volume whose density is the engine's `InjectFogDensityCS` function, read from a RenderDoc capture:
+  `0.1·globalDensity · max(smoothstep(soft edge on the box→sphere map) − 0.001·densityOffset, 0)`.
+  Seen by camera, transmission and volume-scatter rays only (the engine applies fog to the view).
+  Built in both lighting modes. Probe `tests/test_fog_volume_blender.py` checks the density field,
+  not a transmittance render: Cycles' heterogeneous-volume estimator reads darker on silhouette pixels.
 
 The light schema is in `../docs/decomposed-export-contract.md` (Light
 Records); engine research is in `../docs/star-citizen-lighting-research.md`.
@@ -628,6 +642,11 @@ Records); engine research is in `../docs/star-citizen-lighting-research.md`.
   (generated 1×1, all channels 0; `translated.render_target_no_image`, WOR-1416/WOR-1519), not `SB_MissingData`.
 - `SB_MissingData` emits only for camera rays (Light Path `Is Camera Ray`); other rays get no
   closure, so the marker lights nothing (WOR-1415). Probe: `tests/test_missing_data_blender.py`.
+- Emission of `SB To Principled` and hand-port principled materials goes through
+  `importer/emission_gate.py` (WOR-1973): in Game match only camera rays (and a view through glass)
+  see a glow; it lights nothing and has no reflection, as in the engine. The gate reads the scene flag
+  `starbreaker_game_match` (View Layer Attribute), kept in step by `lighting_mode.sync_game_match_flag`.
+  Probe: `tests/test_emission_camera_blender.py`.
 - Each POM face takes the host whose *surface* is nearest its centre
   (`runtime/decal_host_utils.py`): not host face *centres* (a big panel's lie far off)
   and not one host per island (a stud strip crosses panel seams) (WOR-1377).

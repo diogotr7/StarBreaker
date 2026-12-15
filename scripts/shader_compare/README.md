@@ -113,6 +113,11 @@ side view cannot see the FOV: about 0.12 px per degree) (the measured noise
 floor of the edge fit is 0.6-1.2 px; see `proof.py`). Then the compare tool must report zero difference between two renders
 of the same scene. `report.json` keeps the numbers per case.
 
+Render rule (WOR-1317, WOR-1986): `blender_scene.render_image` denoises on the
+GPU (OpenImageDenoise), takes 64 samples by default and refuses more than 256.
+The position and normal passes are data, not pictures: they stay at 1 sample
+without denoise.
+
 ## Limits
 
 - The proof's screenshots are Cycles renders of the same geometry. A game

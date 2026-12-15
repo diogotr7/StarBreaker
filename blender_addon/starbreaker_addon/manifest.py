@@ -685,6 +685,35 @@ class EnvironmentProbeRecord:
 
 
 @dataclass(frozen=True)
+class FogVolumeRecord:
+    """One ``interiors[].fog_volumes[]`` entry (contract: "Fog volumes (WOR-1965)").
+
+    ``position`` / ``rotation`` (``[w, x, y, z]``) / ``scale`` are container-local in the
+    frame of ``lights[]``. ``params`` is the resolved ``FogVolumeComponentParams`` (DataCore
+    field names, record defaults applied by the exporter); ``fog_volume_utils`` reads it."""
+
+    name: str
+    position: Vec3
+    rotation: Vec4
+    scale: Vec3
+    params: JsonDict
+    raw: JsonDict
+
+    @classmethod
+    def from_value(cls, value: Any) -> FogVolumeRecord:
+        data = _as_dict(value)
+        scale = data.get("scale")
+        return cls(
+            name=str(data.get("name", "")),
+            position=_float_tuple(data.get("position"), 3),  # type: ignore[arg-type]
+            rotation=_float_tuple(data.get("rotation"), 4),  # type: ignore[arg-type]
+            scale=_float_tuple(scale, 3) if scale is not None else (1.0, 1.0, 1.0),  # type: ignore[arg-type]
+            params=_as_dict(data.get("params")),
+            raw=data,
+        )
+
+
+@dataclass(frozen=True)
 class InteriorContainerRecord:
     name: str
     parent_entity_name: str | None
@@ -696,6 +725,7 @@ class InteriorContainerRecord:
     raw: JsonDict
     projectors: list[ProjectorRecord] = field(default_factory=list)
     environment_probes: list[EnvironmentProbeRecord] = field(default_factory=list)
+    fog_volumes: list[FogVolumeRecord] = field(default_factory=list)
 
     @classmethod
     def from_value(cls, value: Any) -> InteriorContainerRecord:
@@ -712,6 +742,7 @@ class InteriorContainerRecord:
             environment_probes=[
                 EnvironmentProbeRecord.from_value(item) for item in data.get("environment_probes", []) or []
             ],
+            fog_volumes=[FogVolumeRecord.from_value(item) for item in data.get("fog_volumes", []) or []],
             raw=data,
         )
 

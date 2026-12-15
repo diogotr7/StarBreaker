@@ -7,7 +7,10 @@
   coverage of the ship for every pixel, from Cycles with a per-slot material
   override that emits the value (1 sample, no bounces, a tiny pixel filter so values
   are not blended across edges). Returns numpy arrays (H,W,3), (H,W,3), (H,W).
-- ``render_image(cam, path, samples)``: a Cycles render to a PNG (fixed seed).
+- ``render_image(cam, path, samples)``: a Cycles render to a PNG (fixed seed), under
+  the render rule (``blender_addon/starbreaker_addon/runtime/render_rule.py``, WOR-1986):
+  GPU denoise on, 64 samples by default, more than 256 refused. ``render_passes`` keeps
+  denoise off: its passes are data, and denoise would change their values.
 - ``load_rgb(path)``: an image file as a float (H,W,3) array, row 0 at the
   top, values as stored in the file (no colour management).
 
@@ -27,6 +30,7 @@ keeps its opaque faces.
 """
 from __future__ import annotations
 
+import importlib.util
 import json
 import math
 from pathlib import Path
@@ -35,6 +39,19 @@ import bpy
 import numpy as np
 
 from .camera import Camera
+
+
+def _load_render_rule():
+    # By file: the module is bpy-free, but importing it through ``starbreaker_addon``
+    # would run the whole add-on's imports.
+    path = Path(__file__).resolve().parents[2] / "blender_addon" / "starbreaker_addon" / "runtime" / "render_rule.py"
+    spec = importlib.util.spec_from_file_location("shader_compare_render_rule", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+render_rule = _load_render_rule()
 
 # Positions are emitted with an offset so every channel is positive.
 POSITION_OFFSET = 10000.0
@@ -254,15 +271,15 @@ def render_passes(cam: Camera, scratch: Path, hidden=()) -> tuple[np.ndarray, np
     return position, normal, alpha
 
 
-def render_image(cam: Camera, path, samples: int = 32, hidden=()) -> None:
-    """A Cycles render (fixed seed, so the same scene gives the same pixels)."""
+def render_image(cam: Camera, path, samples: int = render_rule.DEFAULT_SAMPLES, hidden=()) -> None:
+    """A Cycles render (fixed seed, so the same scene gives the same pixels), GPU denoise on."""
+    samples = render_rule.check_samples(samples)
     scene = bpy.context.scene
     use_camera(cam)
     scene.render.engine = "CYCLES"
     cy = scene.cycles
-    cy.samples = samples
+    render_rule.apply_render_rule(cy, samples, bpy.context.preferences.addons["cycles"].preferences)
     cy.use_adaptive_sampling = False
-    cy.use_denoising = True
     cy.max_bounces = 4
     cy.filter_width = 1.5
     cy.seed = 0

@@ -174,6 +174,11 @@ def aabbs_overlap(a_min: Sequence[float], a_max: Sequence[float], b_min: Sequenc
     return all(a_min[i] <= b_max[i] and b_min[i] <= a_max[i] for i in range(3))
 
 
+def aabb_inside(a_min: Sequence[float], a_max: Sequence[float], b_min: Sequence[float], b_max: Sequence[float]) -> bool:
+    """True when box ``a`` lies wholly inside box ``b`` (faces may touch)."""
+    return all(b_min[i] <= a_min[i] and a_max[i] <= b_max[i] for i in range(3))
+
+
 #: ``MapCubeToSphere`` (ShadeLib): ``s = c · sqrt(1 − ½b − ½c' + k·b·c')`` with ``b, c'`` the
 #: squares of the other two components, ``k`` this constant.
 CUBE_TO_SPHERE_CROSS = 0.333
