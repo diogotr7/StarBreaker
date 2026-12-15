@@ -20,11 +20,10 @@ of the `character build` result (`ports[]`, `docs/decomposed-export-contract.md`
   rigid owner, such as a backpack, the port bone is a node of its mesh, so the
   anchor is the bone the owner hangs on). `removed` lists the items of the
   previous rows that the new outfit could not keep, with the cause.
-- `attach_list` / `attach_after`: the `--attach` list of the rows, after a pick
-  or a clear. A request names a port by its name when one row has it, else by
+- `attach_list`: the `--attach` list of the rows. A request names a port by its name when one row has it, else by
   its key: an outfit change can move a port (a backpack takes the back ports of
   the core) and the name follows it.
-- `fill_magazines`: the default loadout parts of each carried item (a rifle's
+- `fill_magazine_rows`: the default loadout parts of each carried item (a rifle's
   magazine) on the free ports that take them; a hand port is left free.
 """
 
@@ -173,18 +172,9 @@ def attach_list(rows: list[dict[str, Any]]) -> list[str]:
     return [f"{_request_port(rows, r)}={r['current']['class']}" for r in rows if r.get("current")]
 
 
-def attach_after(rows: list[dict[str, Any]], port: str, key: str | None) -> list[str]:
-    """The `--attach` list with `key` on the row `port` (`None`: taken off)."""
-    changed = []
-    for row in rows:
-        if row["port"] == port:
-            row = dict(row, current={"class": key, "name": key} if key else None)
-        changed.append(row)
-    return attach_list(changed)
 
-
-def fill_magazines(rows: list[dict[str, Any]], outfit: dict[str, Any] | None, catalogue: ItemCatalogue) -> list[str]:
-    """The `--attach` list with the free ports filled with the carried items' loadout parts.
+def fill_magazine_rows(rows: list[dict[str, Any]], outfit: dict[str, Any] | None, catalogue: ItemCatalogue) -> list[dict[str, Any]]:
+    """The rows with the free ports filled with the carried items' loadout parts.
 
     The parts are the default loadout of each carried item (`rigid[].loadout`);
     a part fits a port by the catalogue's fit rule, so a magazine goes on a
@@ -210,4 +200,4 @@ def fill_magazines(rows: list[dict[str, Any]], outfit: dict[str, Any] | None, ca
                 row["current"] = {"class": part.key, "name": part.name}
                 turn = (turn + step + 1) % len(per_item)
                 break
-    return attach_list(filled)
+    return filled

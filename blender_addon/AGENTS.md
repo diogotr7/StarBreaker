@@ -200,6 +200,11 @@ prefer a one-liner or a compact code block over prose.
   `global_areas` entry, not in `screen.areas`: tag it too or it keeps old text. `self.report` in an
   operator that Python calls (also from a timer) prints only, with no banner: show results yourself.
   Shots: `tests/character_progress_screens.py` (a real armour swap).
+- Outfit calls run in parallel (WOR-1918): `operators.start_build(key=...)`, one key per call;
+  the desired outfit and which result may go in are `character/outfit_calls.py` (bpy-free).
+  Build each new request from `armour_ops.view_block` (the desired outfit), never from
+  `outfit_json` alone, or a change made while calls run drops theirs. Probe (3 quick picks, real
+  program): `tests/character_parallel_screens.py`.
 
 - LIVE smoke targets must match shader family and material identity as well as name.
   A HUD name substring can select an RTT UIPlane while a legacy DisplayScreen record has no faces.

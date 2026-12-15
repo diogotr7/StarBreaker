@@ -14,7 +14,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from starbreaker_addon.character import armour, outfit  # noqa: E402
+from starbreaker_addon.character import armour, outfit, outfit_calls  # noqa: E402
 
 BODY = ["body_itemport"]
 SUIT = BODY + ["Armor_Undersuit"]
@@ -111,18 +111,18 @@ class SlotBlockTests(unittest.TestCase):
 
     def test_pick_replaces_the_slot(self) -> None:
         port = self.block["slots"][3]["port"]
-        self.assertEqual(armour.wear_after(self.block, port, "syn_arms_b"), ["syn_suit", "syn_arms_b"])
+        self.assertEqual(outfit_calls.wear_list(outfit_calls.slot_after(self.block, port, "syn_arms_b")), ["syn_suit", "syn_arms_b"])
 
     def test_clear_takes_the_pieces_below_off_too(self) -> None:
         suit = self.block["slots"][0]["port"]
-        self.assertEqual(armour.wear_after(self.block, suit, None), [])
+        self.assertEqual(outfit_calls.wear_list(outfit_calls.slot_after(self.block, suit, None)), [])
         arms = self.block["slots"][3]["port"]
-        self.assertEqual(armour.wear_after(self.block, arms, None), ["syn_suit"])
+        self.assertEqual(outfit_calls.wear_list(outfit_calls.slot_after(self.block, arms, None)), ["syn_suit"])
 
     def test_set_fills_its_slots_and_keeps_the_others(self) -> None:
         sets = CATALOGUE.sets("Female")
         self.assertEqual(list(sets), ["Alpha Red"])
-        self.assertEqual(armour.wear_with_set(self.block, sets["Alpha Red"]), ["syn_suit", "syn_arms_a", "syn_core_a"])
+        self.assertEqual(outfit_calls.wear_list(outfit_calls.set_after(self.block, [(p.key, p.name, p.type) for p in sets["Alpha Red"]])), ["syn_suit", "syn_core_a", "syn_arms_a"])
 
     def test_each_row_has_the_category_of_its_types(self) -> None:
         self.assertEqual([r.category for r in self.rows], ["armour", "clothes", "armour", "armour", "armour"])

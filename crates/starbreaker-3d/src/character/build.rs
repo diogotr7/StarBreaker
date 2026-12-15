@@ -2,7 +2,9 @@
 //! programs (the Blender add-on) share, safely and only once.
 //!
 //! - [`ExportRootLock`]: one lock for each export root (`.starbreaker-export.lock`,
-//!   an OS file lock). A second request waits until the first one ends.
+//!   an OS file lock). A second request waits while the first one reads the
+//!   records or writes files; the export of an outfit swap runs without it, so
+//!   swaps of one root export in parallel (WOR-1918).
 //! - [`write_missing`]: writes only the files that are missing, each to a
 //!   temporary name that is then renamed, so a reader never sees half a file.
 //!   Package manifests go last, `scene.json` the very last: a package with a
@@ -290,9 +292,10 @@ fn conflict(what: &str, diff: &[&str]) -> BuildError {
 ///
 /// Under the export root lock: an existing package with the same record is
 /// the result, with no export and no file written, unless `swap` (the
-/// request names an outfit): then `export` runs and only its missing
-/// reusable assets are written (`Data/` meshes, materials, textures; never
-/// the package's own manifests). One with another record is a
+/// request names an outfit): then `export` runs without the lock (other
+/// swaps of the root export meanwhile), the lock is taken again, the record
+/// is checked again and only the missing reusable assets are written
+/// (`Data/` meshes, materials, textures; never the package's own manifests). One with another record is a
 /// `package_conflict`, and so is a character folder that another character
 /// made or that has no record. Else `export` runs, `record` is stored in its
 /// `scene.json` and in the character folder, and the files that are missing
@@ -306,7 +309,7 @@ pub fn build_package(
 ) -> Result<BuildOutcome, BuildError> {
     let io = |e: std::io::Error| BuildError::new("io", format!("{}: {e}", root.display()));
     let scene = paths.scene.as_str();
-    let _lock = ExportRootLock::acquire(root).map_err(io)?;
+    let lock = ExportRootLock::acquire(root).map_err(io)?;
     if let Some(existing) = existing_record(&root.join(scene))? {
         let diff = existing.differences(record);
         if !diff.is_empty() {
@@ -325,9 +328,20 @@ pub fn build_package(
             not_attached: Vec::new(),
         };
         if swap {
+            // The export reads only the game data: other swaps of this root
+            // export at the same time (WOR-1918). The lock is taken again to
+            // check the record and write the missing assets.
+            drop(lock);
             let export = checked_export(export()?)?;
             outcome.outfit = Some(scene_outfit(&export, scene)?);
             let assets: Vec<ExportedFile> = export.files.into_iter().filter(|f| f.kind.is_reusable_asset()).collect();
+            let _lock = ExportRootLock::acquire(root).map_err(io)?;
+            let now = existing_record(&root.join(scene))?
+                .ok_or_else(|| BuildError::new("package_conflict", format!("{scene} was removed during the export")))?;
+            let diff = now.differences(record);
+            if !diff.is_empty() {
+                return Err(conflict(scene, &diff));
+            }
             outcome.files = write_missing(root, &assets).map_err(io)?;
         }
         return Ok(outcome);

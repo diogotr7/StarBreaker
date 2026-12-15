@@ -35,7 +35,8 @@ class CharacterLayoutBlenderTests(unittest.TestCase):
         pick, clear = out["builds"]
         self.assertIn("weapon_attach_hand_left=syn_pistol", pick)
         self.assertIn("weapon_attach_hand_right=p4-ar rifle", pick)  # the other rows keep theirs
-        self.assertNotIn("weapon_attach_hand_left=syn_pistol", clear)
+        # The pick's call still runs: the clear keeps its choice (WOR-1918).
+        self.assertIn("weapon_attach_hand_left=syn_pistol", clear)
         self.assertFalse([a for a in clear if a.startswith("weapon_attach_hand_right=")])
         self.assertTrue(out["outfit_unchanged"])
         self.assertEqual(out["tip"], "Sidearm: Needs a legs piece")

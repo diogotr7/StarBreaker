@@ -318,44 +318,91 @@ fn a_swap_with_nothing_missing_writes_nothing() {
     fs::remove_dir_all(&root).unwrap();
 }
 
+/// Every file under `root` (relative path, bytes), sorted.
+fn tree(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut out: Vec<_> = mtimes(root)
+        .into_iter()
+        .map(|(p, ..)| (p.strip_prefix(root).unwrap().to_path_buf(), fs::read(&p).unwrap()))
+        .collect();
+    out.sort();
+    out
+}
+
+const SWAP_PIECES: [&str; 2] = ["Data/Characters/Pieces/a/a_LOD0.blend", "Data/Characters/Pieces/b/b_LOD0.blend"];
+
+/// The swap export of `piece`, with a new piece that both outfits share.
+fn shared_swap_export(piece: &str) -> DecomposedExport {
+    let mut e = swap_export(piece);
+    e.files.push(file("Data/Characters/Pieces/shared/s_LOD0.blend", b"shared", ExportedFileKind::MeshAsset));
+    e
+}
+
 #[test]
-fn two_swaps_at_the_same_time_give_a_correct_export_root() {
+fn two_swaps_at_the_same_time_export_in_parallel_and_give_the_serial_files() {
+    // Serial: one swap after the other.
+    let serial = scratch("swapserial");
+    build_package(&serial, &paths(SCENE), &record("aa"), false, || Ok(synthetic_export())).unwrap();
+    for piece in SWAP_PIECES {
+        build_package(&serial, &paths(SCENE), &record("aa"), true, || Ok(shared_swap_export(piece))).unwrap();
+    }
+    // Parallel: both swaps at once.
     let root = scratch("swapparallel");
     build_package(&root, &paths(SCENE), &record("aa"), false, || Ok(synthetic_export())).unwrap();
-    let scene = fs::read(root.join(SCENE)).unwrap();
     let start = Arc::new(Barrier::new(2));
     let inside = Arc::new(AtomicUsize::new(0));
-    let pieces = ["Data/Characters/Pieces/a/a_LOD0.blend", "Data/Characters/Pieces/b/b_LOD0.blend"];
-    let handles: Vec<_> = pieces
+    let overlap = Arc::new(AtomicUsize::new(0));
+    let handles: Vec<_> = SWAP_PIECES
         .iter()
         .map(|piece| {
-            let (root, start, inside, piece) = (root.clone(), start.clone(), inside.clone(), piece.to_string());
+            let (root, start, inside, overlap, piece) =
+                (root.clone(), start.clone(), inside.clone(), overlap.clone(), piece.to_string());
             std::thread::spawn(move || {
                 start.wait();
                 build_package(&root, &paths(SCENE), &record("aa"), true, || {
-                    // Only one export runs at a time: the lock.
-                    assert_eq!(inside.fetch_add(1, Ordering::SeqCst), 0, "two exports at once");
-                    std::thread::sleep(Duration::from_millis(200));
-                    let mut e = swap_export(&piece);
-                    // Both outfits share a new piece too.
-                    e.files.push(file("Data/Characters/Pieces/shared/s_LOD0.blend", b"shared", ExportedFileKind::MeshAsset));
+                    // The export of a swap runs outside the export root lock:
+                    // the other swap's export starts while this one runs.
+                    inside.fetch_add(1, Ordering::SeqCst);
+                    for _ in 0..100 {
+                        if inside.load(Ordering::SeqCst) == 2 {
+                            overlap.store(1, Ordering::SeqCst);
+                            break;
+                        }
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
                     inside.fetch_sub(1, Ordering::SeqCst);
-                    Ok(e)
+                    Ok(shared_swap_export(&piece))
                 })
                 .unwrap()
             })
         })
         .collect();
     let outcomes: Vec<BuildOutcome> = handles.into_iter().map(|h| h.join().unwrap()).collect();
+    assert_eq!(overlap.load(Ordering::SeqCst), 1, "the two swap exports must run at the same time");
     let shared_writes = outcomes
         .iter()
         .filter(|o| o.files.written.iter().any(|p| p.ends_with("s_LOD0.blend")))
         .count();
     assert_eq!(shared_writes, 1, "the shared piece is written once");
-    for piece in pieces {
-        assert_eq!(fs::read(root.join(piece)).unwrap(), b"piece");
-    }
-    assert_eq!(fs::read(root.join(SCENE)).unwrap(), scene);
+    assert_eq!(tree(&root), tree(&serial), "parallel swaps give the files of serial swaps");
     assert!(mtimes(&root).iter().all(|(p, ..)| !p.to_string_lossy().ends_with(".tmp")));
+    fs::remove_dir_all(&root).unwrap();
+    fs::remove_dir_all(&serial).unwrap();
+}
+
+#[test]
+fn a_package_made_while_a_swap_exports_is_a_conflict_for_the_swap() {
+    // The record is checked again under the lock before the swap writes.
+    let root = scratch("swaprecheck");
+    build_package(&root, &paths(SCENE), &record("aa"), false, || Ok(synthetic_export())).unwrap();
+    let err = build_package(&root, &paths(SCENE), &record("aa"), true, || {
+        // Meanwhile the package is replaced by one with other options.
+        let mut other = serde_json::from_slice::<serde_json::Value>(&fs::read(root.join(SCENE)).unwrap()).unwrap();
+        other["root_entity"]["character"]["build"] = serde_json::to_value(record("bb")).unwrap();
+        fs::write(root.join(SCENE), serde_json::to_vec(&other).unwrap()).unwrap();
+        Ok(swap_export("Data/Characters/Pieces/x/x_LOD0.blend"))
+    })
+    .unwrap_err();
+    assert_eq!(err.code, "package_conflict");
+    assert!(!root.join("Data/Characters/Pieces/x/x_LOD0.blend").exists(), "a conflict writes nothing");
     fs::remove_dir_all(&root).unwrap();
 }
