@@ -42,6 +42,7 @@ fn container(parent_node_name: Option<&str>) -> LoadedInteriors {
             lights: crate::socpak::lights_from_soc_xml(LIGHT_SOC),
             room_volumes: Vec::new(),
             environment_probes: Vec::new(),
+            fog_volumes: Vec::new(),
             projectors: Vec::new(),
             projector_refusals: Vec::new(),
             palette: None,

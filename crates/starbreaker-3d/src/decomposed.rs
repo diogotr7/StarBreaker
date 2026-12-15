@@ -458,6 +458,7 @@ struct InteriorContainerRecord {
     placements: Vec<InteriorPlacementRecord>,
     lights: Vec<serde_json::Value>,
     environment_probes: Vec<serde_json::Value>,
+    fog_volumes: Vec<serde_json::Value>,
     room_volumes: Vec<serde_json::Value>,
     projectors: Vec<crate::SceneProjector>,
     projector_refusals: Vec<crate::SceneProjectorRefusal>,
@@ -2080,6 +2081,7 @@ pub(crate) fn write_decomposed_export(
             placements,
             lights,
             environment_probes,
+            fog_volumes: container.fog_volumes.iter().map(serde_json::to_value).collect::<Result<_, _>>()?,
             room_volumes: container.room_volumes.iter().map(|volume| volume.to_json()).collect(),
             projectors: container.projectors.iter().cloned().map(|projector| {
                 let source = projector.material_file();
@@ -2601,6 +2603,7 @@ fn interior_container_json(container: &InteriorContainerRecord) -> serde_json::V
         }).collect::<Vec<_>>(),
         "lights": container.lights,
         "environment_probes": container.environment_probes,
+        "fog_volumes": container.fog_volumes,
         "room_volumes": container.room_volumes,
         "projectors": container.projectors,
         "projector_refusals": container.projector_refusals,
@@ -8563,6 +8566,7 @@ mod tests {
             }],
             lights: vec![serde_json::json!({ "name": "light_a" })],
             environment_probes: vec![serde_json::json!({ "name": "probe_a" })],
+            fog_volumes: vec![serde_json::json!({ "name": "fog_a" })],
             room_volumes: vec![serde_json::json!({ "kind": "box" })],
             projector_refusals: vec![crate::SceneProjectorRefusal {
                 source_soc: "synthetic.soc".into(), source_chunk_id: 71,
@@ -8660,6 +8664,7 @@ mod tests {
             serde_json::json!(["door-id"])
         );
         assert_eq!(value["interiors"][0]["environment_probes"][0]["name"], "probe_a");
+        assert_eq!(value["interiors"][0]["fog_volumes"][0]["name"], "fog_a");
         assert_eq!(
             value["package_rule"]["package_dir"],
             serde_json::json!("Packages/ARGO MOLE")

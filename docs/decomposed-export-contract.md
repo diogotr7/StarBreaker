@@ -460,8 +460,9 @@ armature only when something below binds or links to it:
 Each `interiors[]` entry (`interior_container_json`) carries `name`, optional
 child-attachment parents (`parent_entity_name`, `parent_node_name`),
 `palette_id`, `container_transform`, `placements[]`, `lights[]` (see
-[Light Records](#light-records)) and `environment_probes[]` (see
-[Environment probes](#environment-probes-wor-1823)). Each placement carries `cgf_path`,
+[Light Records](#light-records)), `environment_probes[]` (see
+[Environment probes](#environment-probes-wor-1823)) and `fog_volumes[]` (see
+[Fog volumes](#fog-volumes-wor-1965)). Each placement carries `cgf_path`,
 `material_path`, `mesh_asset`, `material_sidecar`, `entity_class_guid`,
 `transform`, `palette_id` (a per-placement palette that overrides the
 container's: the socpak object's own per-object tint palette, or a
@@ -613,6 +614,54 @@ wrong part of the room on each surface. Brightness tests (WOR-1818, WOR-1825)
 could not tell the two apart, because a rotation keeps the cube's total energy.
 The add-on's reading is `runtime/env_probe_utils.py` `CUBE_FROM_PROBE`, chosen
 by `ENV_PROBE_CUBE_CONVENTION`. The exporter writes the cube as stored.
+
+#### Fog volumes (WOR-1965)
+
+`fog_volumes[]` lists the container's authored fog volumes: the top-level `.soc`
+entities with a `FogVolume` render-proxy child (`socpak/fog_volume.rs`). The
+engine adds their in-scatter and transmittance to the scene through its froxel
+volumetric fog (`VolFog_Texture`, applied by `GlassPBR` and the
+`CombineVolumetrics` pass). The array is empty when the container has none, and
+when the export skips lights (fog is only visible when lit). Additive: older
+consumers ignore it.
+
+Each entry:
+
+- `name`, `entity_id` (`EntityCryGUID`), `entity_class_guid`
+  (`EntityClassGUID`, the record that gives the defaults).
+- `position`, `rotation` (`[w, x, y, z]`), `scale` (entity `Scale`, as
+  authored), `transform_basis` (`"cryengine_z_up"`): container-local, the frame
+  of `lights[]`.
+- `defaults_record` — the name of the class record whose
+  `FogVolumeComponentParams` gave the defaults (e.g.
+  `EntityClassDefinition.FogVolume`); `null` when it was not found (logged), and
+  then `params` holds only the authored fields.
+- `params` — every `FogVolumeComponentParams` field, resolved: DataCore field
+  names and nesting, without `_Type_` tags. Today that is `active`,
+  `volumeType`, `size` (`{x, y, z}`), `color` (`{r, g, b}`), `hdrDynamic`,
+  `useGlobalFogColor`, `globalDensity`, `densityOffset`, `fallOffDirLong`,
+  `fallOffDirLati`, `fallOffShift`, `fallOffScale`, `softEdges`, `rampStart`,
+  `rampEnd`, `rampInfluence`, `densityNoiseScale`, `densityNoiseOffset`,
+  `densityNoiseTimeFrequency`, `densityNoiseSize` (`{x, y, z}`),
+  `densityNoiseWindInfluence`, `affectsThisAreaOnly`, `maxDistance`. The list
+  follows the record: a field added in DataCore appears without an exporter
+  change.
+
+Resolution: the `.soc` `PropertiesDataCore` component is a delta
+(`__fullyInstanced="0"`). It holds only the attributes that differ from the
+class record, also inside nested values: the Clipper's coloured volume writes
+`<color g="0.402" b="0.250"/>`, so `r` is the record's (1.0), not 0. An entity
+with no `PropertiesDataCore` (the Clipper's `FogVolume-008` / `-009`) is the
+record component unchanged. Each authored value takes the JSON type of the
+record value it replaces (bool, integer or float).
+
+`size` is read as full edge lengths centred on the entity (the volume spans
+`±size/2` in the entity frame). Evidence: the `.soc` `Radius` of each volume
+equals `|size / 2|` (Clipper `FogVolume-001`, size 4 × 5 × 3: radius 3.5355;
+`-008` at the record size 1 × 1 × 1: radius 0.866). In CryEngine `volumeType` 0
+is an ellipsoid and 1 a box. That is from CryEngine, not yet confirmed from Star
+Engine code. The density, falloff and noise formulas are not yet read from the
+shader source.
 
 ### Engine-glow controls
 

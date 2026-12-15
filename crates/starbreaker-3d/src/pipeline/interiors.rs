@@ -67,6 +67,9 @@ pub(crate) struct InteriorContainerData {
     pub lights: Vec<crate::types::LightInfo>,
     /// Baked environment probes, container-local (see `socpak::environment_probe`).
     pub environment_probes: Vec<crate::socpak::environment_probe::EnvironmentProbe>,
+    /// Fog volumes, container-local, `params` resolved against the class
+    /// record (see `socpak::fog_volume`).
+    pub fog_volumes: Vec<crate::socpak::fog_volume::FogVolume>,
     /// Room extents in container-local space (see `socpak::room_volume`).
     pub room_volumes: Vec<crate::socpak::room_volume::RoomVolume>,
     /// Lossless source records, never converted into mesh placements.
@@ -710,6 +713,7 @@ pub(crate) fn build_interiors_from_payloads(
     // Built lazily — only entities that resolve via GUID trigger loadout walks.
     let mut entity_index: Option<starbreaker_datacore::loadout::EntityIndex> = None;
     let mut sensor_resolver = super::interior_entities::SensorResolver::new(db);
+    let mut fog_defaults = crate::socpak::fog_volume::ClassDefaults::default();
 
     for payload in payloads {
         log::debug!(
@@ -887,6 +891,15 @@ pub(crate) fn build_interiors_from_payloads(
             // Probes are light: they follow the same switch.
             environment_probes: if include_lights {
                 payload.environment_probes.clone()
+            } else {
+                Vec::new()
+            },
+            // Fog is lit volume: it follows the same switch.
+            fog_volumes: if include_lights {
+                payload.fog_volumes.iter().cloned().map(|mut volume| {
+                    volume.resolve(fog_defaults.get(db, volume.entity_class_guid.as_deref()));
+                    volume
+                }).collect()
             } else {
                 Vec::new()
             },
@@ -2051,6 +2064,7 @@ mod tests {
                     container_transform: identity,
                     room_volumes: Vec::new(),
                     environment_probes: Vec::new(),
+                    fog_volumes: Vec::new(),
                     projectors: Vec::new(),
                     projector_refusals: Vec::new(),
                     placements: vec![root_placement(0), root_placement(1)],
@@ -2068,6 +2082,7 @@ mod tests {
                     container_transform: identity,
                     room_volumes: Vec::new(),
                     environment_probes: Vec::new(),
+                    fog_volumes: Vec::new(),
                     projectors: Vec::new(),
                     projector_refusals: Vec::new(),
                     placements: vec![root_placement(0), root_placement(1)],
@@ -2084,6 +2099,7 @@ mod tests {
                     container_transform: identity,
                     room_volumes: Vec::new(),
                     environment_probes: Vec::new(),
+                    fog_volumes: Vec::new(),
                     projectors: Vec::new(),
                     projector_refusals: Vec::new(),
                     placements: vec![root_placement(0)],
@@ -2206,6 +2222,7 @@ mod tests {
             meshes: Vec::new(),
             room_volumes: Vec::new(),
             environment_probes: Vec::new(),
+            fog_volumes: Vec::new(),
             projectors: Vec::new(),
             projector_refusals: Vec::new(),
             lights: vec![crate::types::LightInfo {
@@ -2280,6 +2297,7 @@ mod tests {
             meshes: Vec::new(),
             room_volumes: Vec::new(),
             environment_probes: Vec::new(),
+            fog_volumes: Vec::new(),
             projectors: Vec::new(),
             projector_refusals: Vec::new(),
             lights: vec![crate::types::LightInfo {
