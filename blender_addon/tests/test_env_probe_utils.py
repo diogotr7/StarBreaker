@@ -153,6 +153,16 @@ class EquirectTests(unittest.TestCase):
             self.assertAlmostEqual(image[up_row, 0, 0], (up_face + 1) / 8.0, msg=convention)
             self.assertAlmostEqual(image[mid_row, plus_x_col, 0], 1 / 8.0, msg=convention)
 
+    def test_default_reads_the_cube_in_probe_axes(self) -> None:
+        # WOR-1903: Cycles views at the Clipper's probe centres match the cube read with
+        # probe_axes (corr 0.44 / 0.48; y_up 0.06 / -0.09). constants.py imports mathutils: parse it.
+        import ast
+        tree = ast.parse((ADDON_ROOT / "starbreaker_addon/runtime/constants.py").read_text(encoding="utf-8"))
+        values = {node.targets[0].id: node.value.value for node in tree.body
+                  if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name)
+                  and isinstance(node.value, ast.Constant)}
+        self.assertEqual(values["ENV_PROBE_CUBE_CONVENTION"], "probe_axes")
+
     def test_lambert_integral_survives_the_bake(self) -> None:
         cube = _smooth_cube(32)
         dirs, solid_angle = epu.cube_texel_directions(32)

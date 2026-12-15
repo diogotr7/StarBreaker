@@ -207,10 +207,12 @@ PROP_DECAL_PROJECTOR = "starbreaker_decal_projector"
 PROP_PROJECTOR_REPORT = "starbreaker_projector_report"
 # Baked environment probe fill (WOR-1825, ``importer/environment_probes.py``).
 # The cube face axes in the probe frame (``env_probe_utils.CUBE_FROM_PROBE``): the engine's
-# ``projectorMatrix`` is a CPU constant. ``y_up`` (the D3D cube as stored, +Y = probe +Z):
-# the Clipper closed-door renders (WOR-1825) read closer to the game with it in pose B
-# (dim 0.64 against 0.57 for ``probe_axes``) and level in pose A (0.69 / 0.68).
-ENV_PROBE_CUBE_CONVENTION = "y_up"
+# ``projectorMatrix`` is a CPU constant. ``probe_axes`` (cube +X/+Y/+Z = probe +X/+Y/+Z):
+# six Cycles views at the Clipper's habitation and medbay probe centres match the cube read
+# this way (corr 0.44 / 0.48, next of the 48 signed axis maps 0.25 / 0.26; ``y_up`` 0.06 /
+# -0.09; WOR-1903). Brightness A/B renders (WOR-1818, WOR-1825) cannot tell: a rotation
+# keeps the cube's total energy.
+ENV_PROBE_CUBE_CONVENTION = "probe_axes"
 # Equirectangular bake of the specular cube (width, height). Diffuse rays only need its
 # Lambert integral, which the solid-angle binning keeps; a small image keeps noise low.
 ENV_PROBE_EQUIRECT_SIZE = (64, 32)
