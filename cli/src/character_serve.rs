@@ -23,7 +23,7 @@ use std::path::Path;
 use std::path::PathBuf;
 
 use clap::Parser;
-use serde_json::{Value, json};
+use serde_json::Value;
 use starbreaker_3d::character::build::BuildError;
 
 use crate::character::{CharacterCommand, Loaded, build_loaded, build_result, choice_set};
@@ -116,6 +116,7 @@ fn with_id(mut result: Value, id: Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn a_request_line_is_a_build_argument_list() {

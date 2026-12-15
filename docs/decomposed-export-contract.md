@@ -2596,7 +2596,10 @@ time (`cli/src/character_serve.rs`).
 The add-on sends each outfit change to one kept `serve` process and runs
 `character build` on `needs_export`, or when the process does not start or
 ends (`character/cli_server.py`). The process ends when Blender closes its
-stdin. Time of one outfit change whose assets exist: TIMING.
+stdin. Time of one outfit change whose assets exist (dev-profile CLI,
+`--texture-mip 4`, LIVE data, the take-off above): 0.97 s from `serve`
+against 3.18 s from `character build`, the same result; the process starts
+once in about 2 s. A `needs_export` answer takes about 0.1 s.
 
 **App link (`app_link.json`, WOR-1674).** Not an export file. When the app
 installs the add-on, it writes `app_link.json` into the add-on folder
