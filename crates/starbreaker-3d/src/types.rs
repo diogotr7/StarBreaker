@@ -1225,6 +1225,9 @@ pub struct InteriorPayload {
     /// Baked environment probes of the container's light groups, in the same
     /// container-local space as `lights`.
     pub environment_probes: Vec<crate::socpak::environment_probe::EnvironmentProbe>,
+    /// Authored fog volumes, in the same container-local space as `lights`;
+    /// `params` is filled from the class record later (`pipeline::interiors`).
+    pub fog_volumes: Vec<crate::socpak::fog_volume::FogVolume>,
     /// Room extents (area shapes linked to the container's registered rooms),
     /// in the same container-local space as `lights`.
     pub room_volumes: Vec<crate::socpak::room_volume::RoomVolume>,
