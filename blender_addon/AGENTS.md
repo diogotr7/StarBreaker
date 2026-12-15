@@ -615,8 +615,10 @@ printing.
   ~8 MB per 256 cube in the `.blend`). Its material rebuilds the ray origin (`Position + Incoming
   · Ray Length`) and runs the engine's weights there: box-edge falloff (`attenuation_falloff_max`)
   and `w = (1 − Σ) · a` over the overlapping boxes of every container in engine order (report
-  `order`). The container's meshes that reach a box, and the other package meshes that lie
-  inside one (seats, loadout items: not under the container; the hull is not inside, WOR-1974), are hidden from diffuse and glossy rays (`starbreaker_env_probe_hid_diffuse` / `_hid_glossy`;
+  `order`). The container's meshes that reach a box are hidden from diffuse and glossy rays, and
+  the other package meshes that lie inside one (seats, loadout items: not under the container; the
+  hull is not inside, WOR-1974) from diffuse rays only: glossy rays still see them, as the engine's
+  screen-space reflection does (WOR-2041) (`starbreaker_env_probe_hid_diffuse` / `_hid_glossy`;
   report `meshes_hidden_from_probe_rays`):
   no Cycles bounce or room reflections there, as in the engine. Side effects: a hidden emissive
   mesh stops lighting diffuse surfaces (2.05 → 0.20 on a test floor) and is not reflected, and a
@@ -670,9 +672,12 @@ Records); engine research is in `../docs/star-citizen-lighting-research.md`.
 - `SB_MissingData` emits only for camera rays (Light Path `Is Camera Ray`); other rays get no
   closure, so the marker lights nothing (WOR-1415). Probe: `tests/test_missing_data_blender.py`.
 - Emission of `SB To Principled` and hand-port principled materials goes through
-  `importer/emission_gate.py` (WOR-1973): in Game match only camera rays (and a view through glass)
-  see a glow; it lights nothing and has no reflection, as in the engine. The gate reads the scene flag
-  `starbreaker_game_match` (View Layer Attribute), kept in step by `lighting_mode.sync_game_match_flag`.
+  `importer/emission_gate.py` (WOR-1973): in Game match only camera rays, a view through glass and
+  the camera's first reflection (the engine's SSR, WOR-2041; it also reflects glows off screen,
+  which SSR cannot: a known overshoot) see a glow; it lights nothing, as in the
+  engine. The gate reads the scene flag `starbreaker_game_match` (View Layer Attribute), kept in step
+  by `lighting_mode.sync_game_match_flag`, which also turns emission sampling off on the gated
+  materials in Game match (a light sample sees the gate at 0, so MIS would cut the reflection).
   Probe: `tests/test_emission_camera_blender.py`.
 - Each POM face takes the host whose *surface* is nearest its centre
   (`runtime/decal_host_utils.py`): not host face *centres* (a big panel's lie far off)

@@ -33,7 +33,7 @@ def _load_orchestration() -> types.ModuleType:
         def new(self, name: str, data: object | None):
             return _FakeObject(name, data)
 
-    bpy.data = types.SimpleNamespace(objects=_Objects())
+    bpy.data = types.SimpleNamespace(objects=_Objects(), materials=[])
 
     mathutils = sys.modules.get("mathutils")
     if mathutils is None:

@@ -3,7 +3,8 @@
 Runs ``emission_camera_blender_probe.py`` in headless Blender (skipped when Blender is not
 installed; ``BLENDER_BIN`` names the program). WOR-1973: Cycles used every emissive mesh as a
 mesh light; the engine's glow casts no light (it reaches other surfaces only through baked probes).
-In the Realistic mode the glow still lights the scene.
+In the Realistic mode the glow still lights the scene. WOR-2041: a glossy surface still reflects
+the glow in Game match (the engine's screen-space reflection).
 """
 
 from __future__ import annotations
@@ -40,6 +41,14 @@ class EmissionCameraBlenderTests(unittest.TestCase):
                 self.assertAlmostEqual(row["realistic_pane"], row["game_match_pane"], delta=0.05, msg=message)
         # A glow behind clear glass stays in view: the refracted camera ray still sees it.
         self.assertGreater(report["through_glass"], 0.9, msg=f"through glass {report['through_glass']}")
+        # WOR-2041: a metal floor still reflects the glow in Game match (the engine's screen-space
+        # reflection), as much as in Realistic.
+        metal = report["metal_floor"]
+        for roughness in ("0.0", "0.3"):
+            with self.subTest(metal_roughness=roughness):
+                self.assertGreater(metal[f"realistic_{roughness}"], 0.05, msg=str(metal))
+                self.assertAlmostEqual(metal[f"game_match_{roughness}"], metal[f"realistic_{roughness}"],
+                                       delta=0.1 * metal[f"realistic_{roughness}"], msg=str(metal))
 
 
 if __name__ == "__main__":

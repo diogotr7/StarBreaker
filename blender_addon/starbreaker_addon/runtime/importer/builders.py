@@ -527,7 +527,7 @@ class BuildersMixin(MaterialBuildMixin):
             elif palette is not None and plan.uses_palette:
                 emissive = self._palette_color_socket(nodes, palette, "primary", x=80, y=300)
             if emission_color is not None and emissive is not None:
-                # In Game match the glow is seen by camera rays only: it casts no light (WOR-1973).
+                # In Game match the glow is seen by camera rays and their first reflection only: it casts no light (WOR-1973, WOR-2041).
                 gated = nodes.new("ShaderNodeVectorMath")
                 gated.operation, gated.label = "SCALE", "Emission Gated"
                 links.new(emissive, gated.inputs[0])
