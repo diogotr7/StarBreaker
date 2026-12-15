@@ -383,6 +383,7 @@ def refresh_materials_for_package_root(
     importer.apply_projected_decals(package_root)
     # Probe boxes are rebuilt with the materials (idempotent).
     importer.apply_environment_probes(package_root)
+    importer.apply_fog_volumes(package_root)
     # Lamp shadows and area light linking follow the meshes (idempotent).
     importer.apply_area_lights(package_root)
     # Rebuilt POM materials carry the deferred background-bias tag; without this
@@ -569,6 +570,7 @@ class MaterialRefreshSession:
                 apply_shared_glow_to_package_root(self.package_root, shared_glow_strength(self.package_root))
             self.importer.apply_projected_decals(self.package_root)
             self.importer.apply_environment_probes(self.package_root)
+            self.importer.apply_fog_volumes(self.package_root)
             self.importer.apply_area_lights(self.package_root)
             if self.needs_view_layer_update:
                 view_layer = getattr(self.context, "view_layer", None)

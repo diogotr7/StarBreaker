@@ -589,6 +589,13 @@ printing.
   reaches a box multiply its emission by `lerp(1, C, w · dirFactor)` at the origin, `NdotL` taken as
   `3/2 · saturate(ray · L)` (WOR-1859; report `ambient_lights`). The fill is built in Game match only. Probe: `tests/test_environment_probe_blender.py`.
   `scene.blend` is not written with the boxes: the add-on refresh builds them.
+- Fog volumes (`interiors[].fog_volumes[]`, WOR-1957, `importer/fog_volumes.py`, bpy-free
+  `runtime/fog_volume_utils.py`): a unit box/sphere (`size / 2` in the matrix) with a Principled
+  Volume whose density is the engine's `InjectFogDensityCS` function, read from a RenderDoc capture:
+  `0.1·globalDensity · max(smoothstep(soft edge on the box→sphere map) − 0.001·densityOffset, 0)`.
+  Seen by camera, transmission and volume-scatter rays only (the engine applies fog to the view).
+  Built in both lighting modes. Probe `tests/test_fog_volume_blender.py` checks the density field,
+  not a transmittance render: Cycles' heterogeneous-volume estimator reads darker on silhouette pixels.
 
 The light schema is in `../docs/decomposed-export-contract.md` (Light
 Records); engine research is in `../docs/star-citizen-lighting-research.md`.

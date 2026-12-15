@@ -74,6 +74,7 @@ from .materials import MaterialsMixin, _material_datablock_is_valid
 from .palette import PaletteMixin
 from .projected_decals import ProjectedDecalsMixin
 from .environment_probes import EnvironmentProbesMixin
+from .fog_volumes import FogVolumesMixin
 from .area_lights import AreaLightsMixin
 from .slot_ids import hidden_submaterial, release_generated_slot_overrides, slot_mtl_ids
 from .translated import TranslatedMixin
@@ -583,6 +584,7 @@ class OrchestrationMixin:
         # Projector Empties, and their composition when the scene setting is on.
         self.apply_projected_decals(package_root)
         self.apply_environment_probes(package_root)
+        self.apply_fog_volumes(package_root)
         # Lamp shadows from shadow_casting; area lamps linked to their room (WOR-1863).
         self.apply_area_lights(package_root)
         # Drain the per-template orphan-material queue with a single
@@ -1581,6 +1583,7 @@ class PackageImporter(
     GroupsMixin,
     ProjectedDecalsMixin,
     EnvironmentProbesMixin,
+    FogVolumesMixin,
     AreaLightsMixin,
     OrchestrationMixin,
 ):
