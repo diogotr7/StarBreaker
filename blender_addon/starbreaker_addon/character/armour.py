@@ -23,8 +23,6 @@ build"):
   A row's key (`port`) is its port path joined with "/". Its `anchor` is the
   bone the worn piece hangs on most (`armour_scene.slot_anchors`); an empty
   slot keeps the anchor of the `previous` rows' same port (none on a new character).
-- `wear_after` / `wear_with_set`: the `--wear` list after a pick, a clear or a
-  set. A piece that comes off takes the pieces worn on its ports with it.
 - `plan_change`: from the outfit in the scene to the result's outfit, the
   garments (`garments`, by mesh asset) to remove, to add and to give another
   material file (rigid items: `gear_scene`);
@@ -239,19 +237,6 @@ def worn_classes(block: dict[str, Any]) -> list[str]:
     return [row["current"]["class"] for row in block.get("slots") or [] if row.get("current")]
 
 
-def wear_after(block: dict[str, Any], port: str, key: str | None) -> list[str]:
-    """The outfit with `key` on `port` (`None`: taken off), as a `--wear` list.
-
-    The pieces on the ports of a piece that comes off come off too (an
-    undersuit takes its core, arms, legs and helmet with it).
-    """
-    below = port + SEP
-    wear = [
-        row["current"]["class"]
-        for row in block.get("slots") or []
-        if row.get("current") and row["port"] != port and not row["port"].startswith(below)
-    ]
-    return wear + [key] if key else wear
 
 
 def items(outfit: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
@@ -319,13 +304,3 @@ def covered_assets(outfit: dict[str, Any], scene: dict[str, Any]) -> set[str]:
     """The mesh assets of the objects that `outfit.covered_objects` hides."""
     return assets_of(outfit.get("covered_objects") or [], outfit, scene)
 
-
-def wear_with_set(block: dict[str, Any], pieces: list[Piece]) -> list[str]:
-    """The outfit with each piece of a set on its slot; the other slots keep theirs."""
-    set_types = {p.type.lower() for p in pieces}
-    keep = [
-        row["current"]["class"]
-        for row in block.get("slots") or []
-        if row.get("current") and not set_types.intersection(t.lower() for t in row.get("types") or [])
-    ]
-    return keep + [p.key for p in pieces]

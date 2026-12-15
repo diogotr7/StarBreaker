@@ -13,7 +13,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from starbreaker_addon.character import gear  # noqa: E402
+from starbreaker_addon.character import gear, outfit_calls  # noqa: E402
 
 
 BOTH = ("RightHand", "LeftHand")
@@ -104,9 +104,9 @@ class PortBlockTests(unittest.TestCase):
     def test_attach_names_a_port_by_name_when_it_is_the_only_one(self) -> None:
         rows = gear.port_block(self.RESULT)["ports"]
         self.assertEqual(gear.attach_list(rows), ["wep_2=syn_rifle"])
-        attach = gear.attach_after(rows, "/".join(CORE + ["mag_2"]), "syn_rifle_mag")
-        self.assertEqual(attach, ["wep_2=syn_rifle", "mag_2=syn_rifle_mag"])
-        self.assertEqual(gear.attach_after(rows, rows[0]["port"], None), [])
+        after = outfit_calls.port_after({"ports": rows}, "/".join(CORE + ["mag_2"]), "syn_rifle_mag")
+        self.assertEqual(gear.attach_list(after["ports"]), ["wep_2=syn_rifle", "mag_2=syn_rifle_mag"])
+        self.assertEqual(gear.attach_list(outfit_calls.port_after({"ports": rows}, rows[0]["port"], None)["ports"]), [])
 
     def test_attach_uses_the_path_when_two_ports_share_a_name(self) -> None:
         rows = gear.port_block({"ports": [
@@ -127,7 +127,7 @@ class FillMagazinesTests(unittest.TestCase):
             {"class": "syn_rifle", "loadout": [{"class": "syn_rifle_mag"}, {"class": "syn_sight"}]},
             {"class": "syn_smg", "loadout": [{"class": "syn_smg_mag"}]},
         ]}
-        self.assertEqual(gear.fill_magazines(rows, worn, CATALOGUE), [
+        self.assertEqual(gear.attach_list(gear.fill_magazine_rows(rows, worn, CATALOGUE)), [
             "wep_2=syn_rifle", "wep_3=syn_smg",
             "mag_1=syn_rifle_mag", "mag_2=syn_smg_mag", "mag_3=syn_rifle_mag",
         ])
@@ -142,7 +142,7 @@ class FillMagazinesTests(unittest.TestCase):
                  _port(CORE + ["mag_1"], "Magazine", types=MAG)]
         rows = gear.port_block({"ports": ports})["ports"]
         worn = {"rigid": [{"class": "syn_rifle", "loadout": [{"class": "syn_rifle_mag"}]}]}
-        self.assertEqual(gear.fill_magazines(rows, worn, CATALOGUE), ["wep_2=syn_rifle", "mag_1=syn_rifle_mag"])
+        self.assertEqual(gear.attach_list(gear.fill_magazine_rows(rows, worn, CATALOGUE)), ["wep_2=syn_rifle", "mag_1=syn_rifle_mag"])
 
     def test_only_free_hands_left_fills_nothing(self) -> None:
         # The operator reports "No free port takes a magazine" when the list does not change.
@@ -152,11 +152,11 @@ class FillMagazinesTests(unittest.TestCase):
                        item={"class": "syn_rifle_mag", "name": "Zed Magazine"})]
         rows = gear.port_block({"ports": ports})["ports"]
         worn = {"rigid": [{"class": "syn_rifle", "loadout": [{"class": "syn_rifle_mag"}]}]}
-        self.assertEqual(gear.fill_magazines(rows, worn, CATALOGUE), gear.attach_list(rows))
+        self.assertEqual(gear.attach_list(gear.fill_magazine_rows(rows, worn, CATALOGUE)), gear.attach_list(rows))
 
     def test_no_carried_item_fills_nothing(self) -> None:
         rows = gear.port_block({"ports": [_port(CORE + ["mag_1"], "Magazine", types=MAG)]})["ports"]
-        self.assertEqual(gear.fill_magazines(rows, {"rigid": []}, CATALOGUE), [])
+        self.assertEqual(gear.attach_list(gear.fill_magazine_rows(rows, {"rigid": []}, CATALOGUE)), [])
 
 
 class CatalogueTests(unittest.TestCase):

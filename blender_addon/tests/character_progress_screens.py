@@ -8,6 +8,7 @@ program) and shoots the whole window while the call runs and its result line.
 Prints `SHOT <path>` for each and quits.
 """
 
+import copy
 import json
 import sys
 import time
@@ -22,7 +23,9 @@ wear = argv[5:]
 shot_dir.mkdir(parents=True, exist_ok=True)
 
 bpy.ops.preferences.addon_enable(module="starbreaker_addon")
-from starbreaker_addon.character import armour, armour_ops, armour_scene, progress, scene_import, state  # noqa: E402
+from starbreaker_addon.character import (  # noqa: E402
+    armour, armour_ops, armour_scene, operators, outfit_calls, progress, scene_import, state,
+)
 
 prefs = bpy.context.preferences.addons["starbreaker_addon"].preferences
 prefs.starbreaker_program, prefs.data_p4k = program, p4k
@@ -60,12 +63,18 @@ started = []
 def step():
     if not started:
         key("ESC")  # the first-run splash
-        message = armour_ops.request_outfit(bpy.context, wear)
+        # The outfit is `wear`: each slot empty, then the pieces on their slots.
+        catalogue = armour.load_catalogue(export_root)
+        empty = copy.deepcopy(armour_ops.view_block(bpy.context.scene))
+        for row in empty.get("slots") or []:
+            row["current"] = None
+        pieces = [catalogue.piece(key) for key in wear]
+        message = armour_ops.request_outfit(bpy.context, outfit_calls.set_after(empty, [(p.key, p.name, p.type) for p in pieces]))
         print("START", repr(message), flush=True)
         started.append(time.monotonic())
         return 2.0
     elapsed = time.monotonic() - started[0]
-    if progress.running("build"):
+    if operators.job_running():
         shot(f"running_{elapsed:03.0f}s")
         return 4.0
     if len(started) == 1:

@@ -18,7 +18,10 @@ The "Set" search is for armour. A clothes slot that a worn item hides (an
 undersuit hides all but head wear; a helmet hides the hat) is grey with
 "Hidden by <item>". The choices of a slot are the catalogue's pieces of its
 types for the character's gender (`armour`); a pick or a clear asks
-StarBreaker for the new outfit (`armour_ops.request_outfit`). A piece whose mesh
+StarBreaker for the new outfit (`armour_ops.request_outfit`). The other rows
+stay usable while calls run (WOR-1918): the rows show the desired outfit
+(`armour_ops.view_block`), and a row whose choice is still on its way has the
+clock icon (`armour_ops.pending_ports`). A piece whose mesh
 is not in the export root yet has the import icon and says so in its tooltip
 (`armour.not_exported`, WOR-1596): a pick of it starts a longer export.
 
@@ -38,7 +41,7 @@ import json
 import bpy
 from bpy.props import EnumProperty, StringProperty
 
-from . import armour, armour_ops, gear, operators, outfit, picture, state
+from . import armour, armour_ops, gear, operators, outfit, outfit_calls, picture, state
 
 # Sidebar width, in UI units, from which the slot map uses three columns.
 THREE_COLUMN_UNITS = 22
@@ -47,7 +50,11 @@ NOT_EXPORTED = "Not exported yet: choosing it starts an export"
 
 
 def _outfit(context: bpy.types.Context) -> outfit.Outfit:
-    return outfit.Outfit.parse(state.get(context.scene).outfit_json)
+    return outfit.Outfit(armour_ops.view_block(context.scene))
+
+
+def _choice_name(key: str | None) -> str:
+    return next((item[1] for item in _items_cache if item[0] == key), key or "")
 
 
 def _slot(context: bpy.types.Context, port: str) -> dict | None:
@@ -86,14 +93,13 @@ def _choice_items(self, context: bpy.types.Context) -> list[tuple]:
 
 
 def _apply(context: bpy.types.Context, port: str, key: str | None) -> str:
-    """Put `key` on `port` (`None`: take it off); return "" or a plain fault."""
-    current = armour_ops.block(state.get(context.scene))
+    """Put `key` on `port` (`None`: take it off) in the desired outfit; return "" or a plain fault."""
+    current = armour_ops.view_block(context.scene)
     if _slot(context, port) is not None:
-        return armour_ops.request_outfit(context, armour.wear_after(current, port, key))
+        return armour_ops.request_outfit(context, outfit_calls.slot_after(current, port, key, _choice_name(key)))
     if _port(context, port) is None:
         return "This port is not in the outfit."
-    attach = gear.attach_after(current.get(outfit.PORTS) or [], port, key)
-    return armour_ops.request_outfit(context, armour.worn_classes(current), attach)
+    return armour_ops.request_outfit(context, outfit_calls.port_after(current, port, key, _choice_name(key)))
 
 
 def _tip(context: bpy.types.Context, port: str, action: str) -> str:
@@ -122,7 +128,7 @@ class STARBREAKER_OT_character_pick(bpy.types.Operator):
 
     @classmethod
     def poll(cls, context: bpy.types.Context) -> bool:
-        return not operators.job_running()
+        return not operators.job_running(operators.PROGRESS_KEY)
 
     def invoke(self, context: bpy.types.Context, event: bpy.types.Event) -> set[str]:
         row = _outfit(context).row(self.port)
@@ -155,7 +161,7 @@ class STARBREAKER_OT_character_clear(bpy.types.Operator):
 
     @classmethod
     def poll(cls, context: bpy.types.Context) -> bool:
-        return not operators.job_running()
+        return not operators.job_running(operators.PROGRESS_KEY)
 
     def execute(self, context: bpy.types.Context) -> set[str]:
         message = _apply(context, self.port, None)
@@ -165,7 +171,7 @@ class STARBREAKER_OT_character_clear(bpy.types.Operator):
         return {"FINISHED"}
 
 
-def _draw_row(layout: bpy.types.UILayout, row: outfit.Row, *, show_label: bool = True) -> None:
+def _draw_row(layout: bpy.types.UILayout, row: outfit.Row, *, show_label: bool = True, pending: bool = False) -> None:
     column = layout.column(align=True)
     if show_label:
         column.label(text=row.label)
@@ -174,11 +180,12 @@ def _draw_row(layout: bpy.types.UILayout, row: outfit.Row, *, show_label: bool =
         line.enabled = False
         line.label(text=row.reason, icon="LOCKED")
         return
-    line.active = bool(row.current)  # dimmed when empty, still clickable
+    line.active = bool(row.current) or pending  # dimmed when empty, still clickable
     pick = line.operator(
         STARBREAKER_OT_character_pick.bl_idname,
         text=row.current or "Empty",
-        icon="CHECKMARK" if row.current else "ADD",
+        # The clock: a call brings this choice (WOR-1918).
+        icon="SORTTIME" if pending else "CHECKMARK" if row.current else "ADD",
     )
     pick.port = row.port
     if row.current:
@@ -200,7 +207,7 @@ def _region_units(context: bpy.types.Context) -> float:
     return region.width / (20 * context.preferences.system.ui_scale)
 
 
-def _draw_column(layout: bpy.types.UILayout, rows: list[outfit.Row], height: float) -> None:
+def _draw_column(layout: bpy.types.UILayout, rows: list[outfit.Row], height: float, pending: set[str]) -> None:
     """Rows spread over `height` UI units, so they run beside the whole picture."""
     column = layout.column()
     gap = max(0.0, height - 2.2 * len(rows)) / max(1, len(rows))
@@ -209,30 +216,33 @@ def _draw_column(layout: bpy.types.UILayout, rows: list[outfit.Row], height: flo
             space = column.column()
             space.scale_y = gap
             space.label(text="")
-        _draw_row(column, row)
+        _draw_row(column, row, pending=row.port in pending)
 
 
-def _draw_map(layout: bpy.types.UILayout, context: bpy.types.Context, rows: list[outfit.Row], units: float) -> None:
+def _draw_map(layout: bpy.types.UILayout, context: bpy.types.Context, rows: list[outfit.Row], units: float,
+              pending: set[str]) -> None:
     """Three columns: rows left, the picture in the middle, rows right."""
     left, right = outfit.alternate_sides(rows)
     side, middle = 0.34, 0.32  # shares of the width
     picture_units = units * middle
     split = layout.split(factor=side)
-    _draw_column(split.column(), left, picture_units)
+    _draw_column(split.column(), left, picture_units, pending)
     rest = split.split(factor=middle / (1 - side))
     _draw_picture(rest.column(), context, picture_units)
-    _draw_column(rest.column(), right, picture_units)
+    _draw_column(rest.column(), right, picture_units, pending)
 
 
-def _slot_rows(character) -> list[outfit.Row]:
-    data = outfit.Outfit.parse(character.outfit_json)
+def _slot_rows(scene) -> list[outfit.Row]:
+    character = state.get(scene)
+    data = outfit.Outfit(armour_ops.view_block(scene))
     rows = data.rows(outfit.SLOTS, character.slot_category)
     return outfit.order_by_height(rows, picture.anchor_heights(character.package_root))
 
 
 def draw_slots(layout: bpy.types.UILayout, context: bpy.types.Context, character) -> None:
     layout.row().prop(character, "slot_category", expand=True)
-    rows = _slot_rows(character)
+    rows = _slot_rows(context.scene)
+    pending = armour_ops.pending_ports(context.scene)
     if not rows:
         name = "armour" if character.slot_category == armour.ARMOUR else "clothes"
         layout.label(text=f"The outfit has no {name} slots.", icon="INFO")
@@ -243,14 +253,14 @@ def draw_slots(layout: bpy.types.UILayout, context: bpy.types.Context, character
         sets.operator(armour_ops.STARBREAKER_OT_character_set.bl_idname, text="Search a set ...", icon="VIEWZOOM")
     units = _region_units(context)
     if units >= THREE_COLUMN_UNITS:
-        _draw_map(layout, context, rows, units)
+        _draw_map(layout, context, rows, units, pending)
         return
     # A narrow sidebar: full-width rows (no cut names); the map opens in a wide pop-up.
     call = layout.operator("wm.call_panel", text="Outfit map", icon="OUTLINER_OB_ARMATURE")
     call.name = STARBREAKER_PT_character_outfit_map.bl_idname
     call.keep_open = True
     for row in rows:
-        _draw_row(layout, row)
+        _draw_row(layout, row, pending=row.port in pending)
 
 
 class STARBREAKER_PT_character_outfit_map(bpy.types.Panel):
@@ -266,9 +276,9 @@ class STARBREAKER_PT_character_outfit_map(bpy.types.Panel):
         character = state.get(context.scene)
         self.layout.label(text="Outfit", icon="MOD_CLOTH")
         self.layout.row().prop(character, "slot_category", expand=True)
-        rows = _slot_rows(character)
+        rows = _slot_rows(context.scene)
         if rows:
-            _draw_map(self.layout, context, rows, self.bl_ui_units_x)
+            _draw_map(self.layout, context, rows, self.bl_ui_units_x, armour_ops.pending_ports(context.scene))
 
 
 class STARBREAKER_OT_character_fill_magazines(bpy.types.Operator):
@@ -280,13 +290,13 @@ class STARBREAKER_OT_character_fill_magazines(bpy.types.Operator):
 
     @classmethod
     def poll(cls, context: bpy.types.Context) -> bool:
-        return not operators.job_running() and state.get(context.scene).package_root is not None
+        return not operators.job_running(operators.PROGRESS_KEY) and state.get(context.scene).package_root is not None
 
     def execute(self, context: bpy.types.Context) -> set[str]:
         from . import armour_scene  # bpy work, kept out of the import of the panel
 
         character = state.get(context.scene)
-        current = armour_ops.block(character)
+        current = armour_ops.view_block(context.scene)
         rows = current.get(outfit.PORTS) or []
         root = character.package_root
         worn = json.loads(root.get(armour_scene.PROP_OUTFIT) or "{}") if root is not None else {}
@@ -295,11 +305,11 @@ class STARBREAKER_OT_character_fill_magazines(bpy.types.Operator):
         except ValueError as exc:
             self.report({"ERROR"}, str(exc))
             return {"CANCELLED"}
-        attach = gear.fill_magazines(rows, worn, catalogue)
-        if attach == gear.attach_list(rows):
+        filled = gear.fill_magazine_rows(rows, worn, catalogue)
+        if gear.attach_list(filled) == gear.attach_list(rows):
             self.report({"INFO"}, "No free port takes a magazine of the carried items.")
             return {"CANCELLED"}
-        message = armour_ops.request_outfit(context, armour.worn_classes(current), attach)
+        message = armour_ops.request_outfit(context, dict(current, ports=filled))
         if message:
             self.report({"ERROR"}, message)
             return {"CANCELLED"}
@@ -307,7 +317,8 @@ class STARBREAKER_OT_character_fill_magazines(bpy.types.Operator):
 
 
 def draw_ports(layout: bpy.types.UILayout, context: bpy.types.Context, character) -> None:
-    data = outfit.Outfit.parse(character.outfit_json)
+    data = outfit.Outfit(armour_ops.view_block(context.scene))
+    pending = armour_ops.pending_ports(context.scene)
     rows = outfit.order_by_height(data.rows(outfit.PORTS), picture.anchor_heights(character.package_root))
     for line in data.data.get("removed") or []:
         layout.label(text=f"Removed: {line}", icon="ERROR")
@@ -323,7 +334,7 @@ def draw_ports(layout: bpy.types.UILayout, context: bpy.types.Context, character
         box.label(text=f"On the {owner}" if owner else "On the body", icon="LINKED")
         grid = box.grid_flow(row_major=True, columns=0, even_columns=True, align=False)
         for row in group:
-            _draw_row(grid, row)
+            _draw_row(grid, row, pending=row.port in pending)
 
 
 def draw_hotspot_switch(layout: bpy.types.UILayout, character, prop: str) -> None:

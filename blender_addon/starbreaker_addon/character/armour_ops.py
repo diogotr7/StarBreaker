@@ -1,14 +1,21 @@
 """Sections 4 and 5 actions: a pick, a clear or a set asks StarBreaker for the new outfit (WOR-1444, WOR-1447).
 
-`request_outfit` starts one `character build --wear <class>... --attach
-<port>=<class>... --outfit` call (`operators.start_build`) for the character in
-the scene, with the source, package and options of its build record (also its
-face choice set, `--choices` / `--style`, WOR-1671), so the
+`request_outfit(context, desired)` takes the new desired outfit block (made
+from `view_block`, the desired outfit while calls run, with the
+`outfit_calls` block helpers). The scene's `outfit_calls.SceneCalls` decides
+which running calls stop (they carry a replaced choice) and whether a new
+`character build --wear <class>... --attach <port>=<class>... --outfit` call
+starts (`operators.start_build`, one progress key per call, so calls run in
+parallel, WOR-1918), with the source, package and options of the build
+record (also its face choice set, `--choices` / `--style`, WOR-1671), so the
 export goes to the same export root and only missing files are written. The
 carried items go with each request (`gear.attach_list`): the outfit is the
-request's. `apply_outfit` (in the timer, when the call ends) stores the new slot
+request's. When a call ends, `_finished` asks the `SceneCalls` whether its
+result goes in (never one older than the outfit in the scene, never one with a
+replaced choice); `apply_outfit` then stores the new slot
 and port rows (`outfit_block`), puts the outfit on the character in the scene
-(`armour_scene.apply_outfit`), draws the picture again and makes one undo step. `STARBREAKER_OT_character_set` is the "Set"
+(`armour_scene.apply_outfit`), draws the picture again and makes one undo step.
+`pending_ports` names the rows whose choice is still on its way. `STARBREAKER_OT_character_set` is the "Set"
 search pop-up: each set of the catalogue for the character's gender, with the
 slots it fills in its tooltip.
 """
@@ -21,7 +28,9 @@ import bpy
 from bpy.props import EnumProperty
 
 from ..runtime.constants import PROP_EXPORT_ROOT
-from . import armour, gear, operators, outfit, picture, state
+from . import armour, gear, operators, outfit, outfit_calls, picture, state
+
+_scenes: dict[str, outfit_calls.SceneCalls] = {}  # by scene name; not saved
 
 
 def export_root(character) -> str:
@@ -47,12 +56,45 @@ def outfit_block(data: dict, catalogue: armour.Catalogue, anchors: dict[str, str
     return block
 
 
-def request_outfit(context: bpy.types.Context, wear: list[str], attach: list[str] | None = None) -> str:
-    """Start the call for the outfit `wear` with the items `attach` (`None`: the
-    items on the port rows now); return "" or why it did not start."""
-    character = state.get(context.scene)
-    if attach is None:
-        attach = gear.attach_list(block(character).get("ports") or [])
+def view_block(scene: bpy.types.Scene) -> dict:
+    """The outfit the panel shows: the desired one while calls run, else the scene's."""
+    applied = block(state.get(scene))
+    calls = _scenes.get(scene.name)
+    return calls.view(applied) if calls is not None else applied
+
+
+def pending_ports(scene: bpy.types.Scene) -> set[str]:
+    """The ports of the rows whose desired item a running call brings."""
+    calls = _scenes.get(scene.name)
+    if calls is None:
+        return set()
+    return {port for _, port in calls.pending(block(state.get(scene)))}
+
+
+def _call_key(scene_name: str, serial: int) -> str:
+    return f"outfit:{scene_name}:{serial}"
+
+
+def request_outfit(context: bpy.types.Context, desired: dict) -> str:
+    """Ask for the outfit block `desired`; return "" or why no call started."""
+    scene = context.scene
+    character = state.get(scene)
+    applied = block(character)
+    calls = _scenes.setdefault(scene.name, outfit_calls.SceneCalls())
+    before = calls.view(applied)
+    cancel, call = calls.change(applied, desired)
+    for serial in cancel:
+        operators.cancel_build(_call_key(scene.name, serial))
+    if call is None:
+        return ""
+    labels = outfit_calls.change_labels(before, desired)
+    message = _start(context, character, call.serial, desired, "Changing " + ", ".join(labels) if labels else "Changing the outfit")
+    if message:
+        calls.finished(call.serial, False, applied)
+    return message
+
+
+def _start(context: bpy.types.Context, character, serial: int, desired: dict, label: str) -> str:
     record = character.build or {}
     source = record.get("source") or {}
     chf = str(source.get("file") or "") if source.get("kind") == "chf" else ""
@@ -66,14 +108,33 @@ def request_outfit(context: bpy.types.Context, wear: list[str], attach: list[str
         chf=chf,
         gender=gender,
         texture_mip=int(record.get("texture_mip") or 0),
-        wear=wear,
+        wear=outfit_calls.wear_list(desired),
         outfit=True,
-        attach=attach,
+        attach=gear.attach_list(desired.get("ports") or []),
         choices=str(choice_set.get("set") or ""),
         styles=[str(s) for s in choice_set.get("styles") or []],
-        on_success=lambda result: apply_outfit(scene_name, result),
-        label="Changing the outfit",
+        on_success=lambda result: _finished(scene_name, serial, result),
+        on_failure=lambda result: _finished(scene_name, serial, None),
+        label=label,
+        key=_call_key(scene_name, serial),
     )
+
+
+def _finished(scene_name: str, serial: int, result) -> str:
+    """The call `serial` ended (`result` None: failed or cancelled); put its outfit
+    on the character when it is still wanted."""
+    calls = _scenes.get(scene_name)
+    scene = bpy.data.scenes.get(scene_name)
+    if calls is None or scene is None:
+        return ""
+    use, cancel = calls.finished(serial, result is not None, block(state.get(scene)))
+    for older in cancel:
+        operators.cancel_build(_call_key(scene_name, older))
+    if result is None:
+        return ""
+    if not use:
+        return "Replaced by a newer choice."
+    return apply_outfit(scene_name, result)
 
 
 def _not_worn_line(data: dict) -> str:
@@ -143,7 +204,7 @@ class STARBREAKER_OT_character_set(bpy.types.Operator):
 
     @classmethod
     def poll(cls, context: bpy.types.Context) -> bool:
-        return not operators.job_running() and state.get(context.scene).package_root is not None
+        return not operators.job_running(operators.PROGRESS_KEY) and state.get(context.scene).package_root is not None
 
     def invoke(self, context: bpy.types.Context, event: bpy.types.Event) -> set[str]:
         context.window_manager.invoke_search_popup(self)
@@ -156,7 +217,8 @@ class STARBREAKER_OT_character_set(bpy.types.Operator):
         if not pieces:
             self.report({"ERROR"}, f"{self.name} is not a set of the catalogue.")
             return {"CANCELLED"}
-        message = request_outfit(context, armour.wear_with_set(current, pieces))
+        desired = outfit_calls.set_after(view_block(context.scene), [(p.key, p.name, p.type) for p in pieces])
+        message = request_outfit(context, desired)
         if message:
             self.report({"ERROR"}, message)
             return {"CANCELLED"}
@@ -172,5 +234,6 @@ def register() -> None:
 
 
 def unregister() -> None:
+    _scenes.clear()  # `operators.unregister` stops the calls
     for cls in reversed(CLASSES):
         bpy.utils.unregister_class(cls)

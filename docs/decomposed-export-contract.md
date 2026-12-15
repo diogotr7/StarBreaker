@@ -2265,7 +2265,13 @@ letters, digits, `_` and `-` only.
 
 **Files.**
 - One lock for each export root: the file `.starbreaker-export.lock` at the
-  root, held with an OS file lock for the whole call. A second call waits.
+  root, held with an OS file lock while a call reads the build records and
+  writes files. A second call waits for it. A call that makes a package holds
+  it for the whole call. A call for a package that exists (an outfit swap,
+  `--wear` / `--attach` / `--outfit`) releases it while it exports, and takes it
+  again to check the records once more and write its missing files: outfit
+  swaps of one export root export in parallel (WOR-1918), and give the files
+  that the same swaps one after the other give.
 - A file that exists is never written again. A missing file is written to a
   temporary name (`.<name>.<pid>.<n>.tmp`) in its folder and then renamed.
 - The character folder's `character_build.json` is written first: it claims

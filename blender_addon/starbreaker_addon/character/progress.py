@@ -13,7 +13,10 @@ text each tick (`status_text`: stage, elapsed seconds, last log line), and
 warning / error icon) for `RESULT_SECONDS`, then a timer removes it. Blender
 gives no report banner to an operator that Python calls, so the result stays
 here. Nothing blocks the UI: the timers keep polling and the user keeps
-working. `key` names the caller, so a build and a count can show at once.
+working. `key` names the call, so several show at once (WOR-1918: a build, a
+count and each outfit change): one line each with its own Cancel button
+(`cancel_args`, e.g. the call's key), at most `MAX_LINES` of them, with the
+count of running calls (`count_text`) when more than one runs.
 """
 
 from __future__ import annotations
@@ -25,6 +28,7 @@ from dataclasses import dataclass
 import bpy
 
 RESULT_SECONDS = 8.0  # how long the result line stays
+MAX_LINES = 4  # lines shown; the others are counted ("+ 2 more")
 ICONS = {"": "SORTTIME", "INFO": "CHECKMARK", "WARNING": "ERROR", "ERROR": "CANCEL"}
 # The `env_logger` prefix of a program log line: "[<time> <LEVEL> <module>] ".
 _LOG_PREFIX = re.compile(r"^\[[^\]]*\]\s*")
@@ -37,6 +41,8 @@ class Line:
     text: str
     level: str = ""  # "" while the call runs; then INFO, WARNING or ERROR
     until: float = 0.0  # when the result line goes
+    cancel_args: dict | None = None  # properties of the Cancel operator
+    short: str = ""  # the text with no log line (the status bar when several calls run)
 
 
 _lines: dict[str, Line] = {}
@@ -54,6 +60,20 @@ def lines() -> list[Line]:
     return list(_lines.values())
 
 
+def count_text() -> str:
+    """'<n> StarBreaker calls running' when more than one runs, else ""."""
+    running = sum(1 for line in _lines.values() if not line.level)
+    return f"{running} StarBreaker calls running" if running > 1 else ""
+
+
+def shown(running_only: bool = False) -> tuple[list[Line], int]:
+    """The lines to draw (running ones first) and how many more there are."""
+    found = [line for line in _lines.values() if not line.level]
+    if not running_only:
+        found += [line for line in _lines.values() if line.level]
+    return found[:MAX_LINES], max(0, len(found) - MAX_LINES)
+
+
 def running(key: str) -> bool:
     line = _lines.get(key)
     return line is not None and not line.level
@@ -67,9 +87,9 @@ def _redraw() -> None:
             area.tag_redraw()
 
 
-def begin(key: str, label: str, cancel_operator: str = "") -> None:
+def begin(key: str, label: str, cancel_operator: str = "", cancel_args: dict | None = None) -> None:
     """Show the call `key` ("starting StarBreaker ..." until the first `update`)."""
-    _lines[key] = Line(label, cancel_operator, f"{label}: starting StarBreaker ...")
+    _lines[key] = Line(label, cancel_operator, f"{label}: starting StarBreaker ...", cancel_args=cancel_args)
     _redraw()
 
 
@@ -78,6 +98,7 @@ def update(key: str, elapsed: float, detail: str = "", cancelling: bool = False)
         return
     line = _lines[key]
     line.text = status_text(line.label, elapsed, detail, cancelling)
+    line.short = status_text(line.label, elapsed, "", cancelling)
     _redraw()
 
 
@@ -105,17 +126,34 @@ def _expire() -> float | None:
     return max(min(left) - now, 0.1) if left else None
 
 
+def draw_lines(layout: bpy.types.UILayout, running_only: bool = False, short: bool = False) -> None:
+    """One row per shown call: its text and its Cancel button; the count first.
+    `short` with several calls: no log lines, so each Cancel button fits."""
+    count = count_text()
+    if count:
+        layout.label(text=count, icon="SORTTIME")
+    found, more = shown(running_only)
+    for line in found:
+        row = layout.row(align=True)
+        row.label(text=line.short if count and short and line.short else line.text, icon=ICONS[line.level])
+        if line.cancel_operator:
+            op = row.operator(line.cancel_operator, text="Cancel", icon="X")
+            for name, value in (line.cancel_args or {}).items():
+                setattr(op, name, value)
+    if more:
+        layout.label(text=f"+ {more} more")
+
+
 def draw_statusbar(self, context: bpy.types.Context) -> None:
     """`STATUSBAR_HT_header` draw function: one line (and Cancel button) per call."""
-    for line in _lines.values():
-        row = self.layout.row(align=True)
-        row.label(text=line.text, icon=ICONS[line.level])
-        if line.cancel_operator:
-            row.operator(line.cancel_operator, text="Cancel", icon="X")
+    draw_lines(self.layout, short=True)
 
 
 def overlay_texts() -> list[str]:
-    return [f"StarBreaker: {line.text}" for line in _lines.values()]
+    found, more = shown()
+    count = count_text()
+    return ([count] if count else []) + [f"StarBreaker: {line.text}" for line in found] + (
+        [f"StarBreaker: + {more} more"] if more else [])
 
 
 def draw_overlay() -> None:

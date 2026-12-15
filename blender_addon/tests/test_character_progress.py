@@ -70,6 +70,9 @@ class _Layout:
 
     def operator(self, idname, text="", icon="NONE"):
         self.calls.append(("operator", idname, text))
+        op = SimpleNamespace()
+        self.calls.append(("properties", op))
+        return op
 
 
 class _Timers:
@@ -194,15 +197,29 @@ class ProgressTests(unittest.TestCase):
 
     def test_status_bar_draws_each_call_with_cancel(self):
         p = self.progress
-        p.begin("build", "Exporting the character", "starbreaker.character_build_cancel")
+        p.begin("build", "Exporting the character", "starbreaker.character_build_cancel", {"key": "build"})
         p.begin("choices", "Counting the extra options")
         calls = []
         p.draw_statusbar(SimpleNamespace(layout=_Layout(calls)), None)
-        self.assertEqual(calls, [
+        properties = [c[1] for c in calls if c[0] == "properties"]
+        self.assertEqual([c for c in calls if c[0] != "properties"], [
+            ("label", "2 StarBreaker calls running", "SORTTIME"),
             ("label", "Exporting the character: starting StarBreaker ...", "SORTTIME"),
             ("operator", "starbreaker.character_build_cancel", "Cancel"),
             ("label", "Counting the extra options: starting StarBreaker ...", "SORTTIME"),
         ])
+        self.assertEqual(properties, [SimpleNamespace(key="build")], "each Cancel stops its own call")
+
+    def test_many_calls_show_a_count_and_the_first_lines(self):
+        p = self.progress
+        for n in range(p.MAX_LINES + 2):
+            p.begin(f"outfit:{n}", f"Changing slot {n}", "starbreaker.character_build_cancel", {"key": f"outfit:{n}"})
+        p.end("outfit:0", "Done.")
+        texts = p.overlay_texts()
+        self.assertEqual(texts[0], f"{p.MAX_LINES + 1} StarBreaker calls running")
+        self.assertEqual(texts[1], "StarBreaker: Changing slot 1: starting StarBreaker ...", "running calls first")
+        self.assertEqual(len(texts), 1 + p.MAX_LINES + 1)
+        self.assertEqual(texts[-1], "StarBreaker: + 2 more")
 
     def test_overlay_texts(self):
         self.progress.begin("build", "Changing the outfit")
@@ -226,10 +243,10 @@ class ProgressTests(unittest.TestCase):
 
     # The build timer (`operators._tick`): build, armour and clothes swaps, gear.
 
-    def _run_build(self, result, label="Changing the outfit"):
+    def _run_build(self, result, label="Changing the outfit", on_success=None):
         ops = self.operators
         job = _Job()
-        ops._job, ops._label = job, label
+        ops._calls[ops.PROGRESS_KEY] = ops._Call(job, label, on_success)
         self.progress.begin(ops.PROGRESS_KEY, label, ops.STARBREAKER_OT_character_build_cancel.bl_idname)
         self.assertEqual(ops._tick(), ops.POLL_SECONDS)
         running = self.progress.lines()[0].text
@@ -253,11 +270,39 @@ class ProgressTests(unittest.TestCase):
     def test_build_tick_reports_an_import_fault(self):
         def broken(result):
             raise ValueError("no armature")
-        self.operators._on_success = broken
         with contextlib.redirect_stderr(io.StringIO()):
-            self._run_build(self.BuildResult(ok=True, message="Exported."))
+            self._run_build(self.BuildResult(ok=True, message="Exported."), on_success=broken)
         self.assertEqual(self.results(), [
             ("ERROR", "The character was exported but could not be added to the scene: no armature")])
+
+    def test_two_calls_run_at_once_and_each_ends_on_its_own(self):
+        ops = self.operators
+        first, second = _Job(), _Job(elapsed=3, line="")
+        ended = []
+        ops._calls["outfit:1"] = ops._Call(first, "Changing Helmet", on_failure=lambda r: ended.append("1"))
+        ops._calls["outfit:2"] = ops._Call(second, "Changing Arms", on_success=lambda r: ended.append("2") or "")
+        for key, label in (("outfit:1", "Changing Helmet"), ("outfit:2", "Changing Arms")):
+            self.progress.begin(key, label, ops.STARBREAKER_OT_character_build_cancel.bl_idname, {"key": key})
+        self.assertEqual(ops._tick(), ops.POLL_SECONDS)
+        self.assertEqual([l.text for l in self.progress.lines()],
+                         ["Changing Helmet ... 12 s  (loading textures)", "Changing Arms ... 3 s"])
+        calls = []
+        self.progress.draw_statusbar(SimpleNamespace(layout=_Layout(calls)), None)
+        self.assertEqual([c[1] for c in calls if c[0] == "label"],
+                         ["2 StarBreaker calls running", "Changing Helmet ... 12 s", "Changing Arms ... 3 s"],
+                         "with several calls the status bar leaves out the log lines")
+        op = ops.STARBREAKER_OT_character_build_cancel()
+        op.key = "outfit:1"
+        op.execute(None)
+        self.assertEqual((first.cancelling, second.cancelling), (True, False), "Cancel stops its own call only")
+        first.result = self.cancelled_result()
+        self.assertEqual(ops._tick(), ops.POLL_SECONDS, "the other call still runs")
+        self.assertTrue(ops.job_running("outfit:2"))
+        self.assertFalse(ops.job_running(ops.PROGRESS_KEY))
+        second.result = self.BuildResult(ok=True, message="Worn.", data={})
+        self.assertIsNone(ops._tick())
+        self.assertEqual(ended, ["1", "2"])
+        self.assertEqual(self.results(), [("WARNING", "Cancelled."), ("INFO", "Worn.")])
 
     # The choices count timer (`choices_export._tick`).
 
