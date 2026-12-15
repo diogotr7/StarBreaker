@@ -25,6 +25,10 @@ from pathlib import Path
 import bpy
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import blender_user_config  # noqa: E402
+
+blender_user_config.require_own()  # it sets the export folder (WOR-2049)
 argv = sys.argv[sys.argv.index("--") + 1:]
 export_root, result_path, port, mode, out_path = argv[0], Path(argv[1]), argv[2], argv[3], Path(argv[4])
 shot = Path(argv[5]) if len(argv) > 5 else None

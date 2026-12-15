@@ -18,7 +18,9 @@ and port rows (`outfit_block`), puts the outfit on the character in the scene
 (`armour_scene.apply_outfit`), draws the picture again and makes one undo step.
 `pending_ports` names the rows whose choice is still on its way. `STARBREAKER_OT_character_set` is the "Set"
 search pop-up: each set of the catalogue for the character's gender, with the
-slots it fills in its tooltip. `take_off` takes an item off in the scene with no
+slots it fills in its tooltip; a set with no slot on the character (no undersuit
+worn: the armour ports are on it) stops with a message and starts no call
+(`outfit_calls.set_wearable`, WOR-2048). `take_off` takes an item off in the scene with no
 call when nothing else in the outfit changes (`take_off.plan`, WOR-1917); the
 operator makes the undo step.
 """
@@ -252,11 +254,19 @@ class STARBREAKER_OT_character_set(bpy.types.Operator):
     def execute(self, context: bpy.types.Context) -> set[str]:
         character = state.get(context.scene)
         current = block(character)
-        pieces = catalogue(character).sets(str(current.get("gender") or "")).get(self.name)
+        found = catalogue(character)
+        pieces = found.sets(str(current.get("gender") or "")).get(self.name)
         if not pieces:
             self.report({"ERROR"}, f"{self.name} is not a set of the catalogue.")
             return {"CANCELLED"}
-        desired = outfit_calls.set_after(view_block(context.scene), [(p.key, p.name, p.type) for p in pieces])
+        view = view_block(context.scene)
+        rows = [(p.key, p.name, p.type) for p in pieces]
+        if not outfit_calls.set_wearable(view, rows):
+            words = sorted({found.slot_words.get(p.type, p.type) for p in pieces})
+            self.report({"ERROR"}, f"{self.name} cannot go on: the character has no {', '.join(words)} slot. "
+                        "Wear an undersuit first: it holds the armour slots.")
+            return {"CANCELLED"}
+        desired = outfit_calls.set_after(view, rows)
         message = request_outfit(context, desired)
         if message:
             self.report({"ERROR"}, message)

@@ -53,11 +53,12 @@ from .graph_layout import arrange
 #: ``Transmittance`` input of each group, which widens the skin and eye subsurface (contract version 6).
 #: Version 5: the ``Coat`` input of each group, the coat of the standard content (contract version 7).
 #: Version 6 (each type): the emission goes through the emission gate (``emission_gate``, WOR-1973).
-#: Version 7 (each type; glass 5, hair lobes 3): the ``Refraction`` input of each group (contract
+#: Glass version 5: the refraction has roughness 0, not ``1 - smoothness`` (WOR-2046).
+#: Version 7 (each type; glass 6, hair lobes 3): the ``Refraction`` input of each group (contract
 #: version 11). The glass group draws ``transmission`` straight through and bends only ``refraction``.
 TO_PRINCIPLED_VERSION = 7
 TO_PRINCIPLED_UNLIT_VERSION = 7
-TO_PRINCIPLED_GLASS_VERSION = 5
+TO_PRINCIPLED_GLASS_VERSION = 6
 TO_PRINCIPLED_HAIR_LOBES_VERSION = 3
 _VERSIONS = {
     "standard": TO_PRINCIPLED_VERSION,
@@ -205,9 +206,13 @@ def _glass(nodes: Any, links: Any, value: dict[str, Any], math: Callable[..., An
     through = nodes.new("ShaderNodeBsdfTransparent")
     through.label = "Blend Share"
     links.new(value["transmission"], through.inputs["Color"])
+    # The picture behind is a sharp read at a small offset (``TO_PRINCIPLED_GLASS_IOR``), not a lobe of
+    # the smoothness: the engine reads the back buffer (GlassPBR blurs it by its scattering, which the
+    # graph does not carry), and a blended cap (HairPBR ``%HAIR_CAP``, smoothness 0) has no blur at all.
+    # A rough refraction there sends the view out to the sky as flat bright patches (WOR-2046).
     refraction = nodes.new("ShaderNodeBsdfRefraction")
     links.new(value["refraction"], refraction.inputs["Color"])
-    links.new(roughness, refraction.inputs["Roughness"])
+    refraction.inputs["Roughness"].default_value = 0.0
     refraction.inputs["IOR"].default_value = TO_PRINCIPLED_GLASS_IOR
     links.new(value["normal"], refraction.inputs["Normal"])
 

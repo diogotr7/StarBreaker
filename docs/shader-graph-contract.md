@@ -5,7 +5,7 @@ the Blender add-on. The exporter translates a compiled pixel shader to a graph
 of simple operations. The add-on makes shared node groups from each graph: all
 materials of the variant use them.
 
-This document is the format. Version: **10**.
+This document is the format. Version: **11**.
 
 | Side | Code |
 |---|---|
@@ -457,8 +457,12 @@ valid graph. Code: `blender_addon/starbreaker_addon/runtime/shader_graph_plan.py
   `specular_weight` times the Schlick Fresnel of `reflectance` at `|N.V|`),
   a Transparent BSDF (colour `transmission`: the blend share goes straight
   through), a Refraction BSDF (colour `refraction`, 0 if the graph has none,
-  index of refraction 1.05, the value of the hand-made glass shader) and an
-  Emission shader (strength 1).
+  index of refraction 1.05, the value of the hand-made glass shader, roughness 0)
+  and an Emission shader (strength 1).
+  The refraction does not read `smoothness`: the engine's picture behind is a
+  read of the back buffer at a small offset (`GlassPBR` blurs it by its
+  scattering, which the graph does not carry; a blended pass such as the
+  `%HAIR_CAP` cap has no blur), never a rough lobe (WOR-2046).
   The Fresnel is in the add-on because the graph leaves out the probe's own;
   `transmission` and `refraction` already hold the share that the front
   reflects away, so they have none. Only a camera ray sees the closures: another ray

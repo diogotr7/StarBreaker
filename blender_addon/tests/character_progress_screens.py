@@ -17,6 +17,10 @@ from pathlib import Path
 import bpy
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import blender_user_config  # noqa: E402
+
+blender_user_config.require_own()  # it sets the export folder (WOR-2049)
 argv = sys.argv[sys.argv.index("--") + 1:]
 export_root, result_path, program, p4k, shot_dir = argv[0], Path(argv[1]), argv[2], argv[3], Path(argv[4])
 wear = argv[5:]

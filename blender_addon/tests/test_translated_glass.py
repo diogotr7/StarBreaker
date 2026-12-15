@@ -200,8 +200,11 @@ class GlassGroupTests(unittest.TestCase):
         self.assertEqual(self.value(through[0].inputs["Color"]), (0.2, 0.3, 0.4))
         self.assertEqual(self.value(refraction.inputs["Color"]), (0.05, 0.06, 0.07))
         self.assertEqual(self.value(emission.inputs["Color"]), (0.0, 0.1, 0.0))
-        for closure in (glossy, refraction):
-            self.assertAlmostEqual(self.value(closure.inputs["Roughness"]), 0.25)
+        self.assertAlmostEqual(self.value(glossy.inputs["Roughness"]), 0.25)
+        # The picture behind is a sharp read at a small offset, never a lobe of the smoothness:
+        # a cap with smoothness 0 (no specular) must not scatter the view (WOR-2046).
+        self.assertFalse(refraction.inputs["Roughness"].links)
+        self.assertEqual(refraction.inputs["Roughness"].default_value, 0.0)
         self.assertEqual(refraction.inputs["IOR"].default_value, 1.05)
         # Schlick: F0 + (1 - F0) (1 - |N.V|)^5, N.V = 0.8 in the fake context, times the weight.
         fresnel = 0.04 + 0.96 * 0.2**5

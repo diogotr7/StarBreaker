@@ -17,6 +17,10 @@ import bpy
 
 ADDON_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ADDON_ROOT))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import blender_user_config  # noqa: E402
+
+blender_user_config.require_own()  # it sets the export folder (WOR-2049)
 
 argv = sys.argv[sys.argv.index("--") + 1:]
 program, export_root = argv[0], Path(argv[1])

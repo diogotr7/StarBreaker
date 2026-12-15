@@ -17,6 +17,10 @@ import tempfile
 import textwrap
 import unittest
 from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).parent))
+import blender_user_config  # noqa: E402
 
 PROBE = Path(__file__).with_name("character_panel_blender_probe.py")
 BLENDER = Path(os.environ.get("BLENDER_BIN", r"C:\Program Files\Blender Foundation\Blender 5.1\blender.exe"))
@@ -40,19 +44,32 @@ FAKE = textwrap.dedent(
 
 @unittest.skipUnless(BLENDER.is_file(), "Blender is not installed")
 class CharacterPanelBlenderTests(unittest.TestCase):
+    def _run(self, fake: Path, export_root: Path) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            [str(BLENDER), "-b", "--factory-startup", "--python-exit-code", "1",
+             "--python", str(PROBE), "--", str(fake), str(export_root)],
+            capture_output=True, text=True, timeout=300,
+            env=blender_user_config.env(export_root.parent / "blender_config"),
+        )
+
     def test_new_character_import_undo_replace_and_save(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             fake = Path(tmp) / "starbreaker"
             fake.write_text(f"#!{sys.executable}\n{FAKE}")
             fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
             export_root = Path(tmp) / "export"
-            done = subprocess.run(
-                [str(BLENDER), "-b", "--factory-startup", "--python-exit-code", "1",
-                 "--python", str(PROBE), "--", str(fake), str(export_root)],
-                capture_output=True, text=True, timeout=300,
-            )
+            # The user's own config (WOR-2049): it remembers a folder that exists.
+            real_config = Path(tmp) / "real_config"
+            remembered = real_config / "starbreaker" / "character_builder.json"
+            remembered.parent.mkdir(parents=True)
+            remembered.write_text(json.dumps({"export_root": str(Path(tmp))}))
+            before = remembered.read_bytes()
+            with mock.patch.dict(os.environ, {"BLENDER_USER_CONFIG": str(real_config)}):
+                done = self._run(fake, export_root)
+            after = remembered.read_bytes()
             resolved_root = str(export_root.resolve())
         output = done.stdout[-3000:] + done.stderr[-3000:]
+        self.assertEqual(after, before, "the probe wrote the user's remembered export folder")
         line = next((r for r in done.stdout.splitlines() if r.startswith("RESULT ")), None)
         self.assertIsNotNone(line, output)
         out = json.loads(line[len("RESULT "):])
