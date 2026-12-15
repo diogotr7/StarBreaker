@@ -1618,9 +1618,9 @@ impl ShaderGraphs {
                         object.insert(SIDECAR_FIELD.to_owned(), graph.clone());
                     }
                 }
-                IndexEntry::Refused { reason } if let Some(field) = stencil::record(reason) => {
+                IndexEntry::Refused { reason } if stencil::record(reason).is_some() => {
                     self.report.stencil_only(&family, &name, cached);
-                    if let Some(object) = record.as_object_mut() {
+                    if let (Some(object), Some(field)) = (record.as_object_mut(), stencil::record(reason)) {
                         object.insert(stencil::SIDECAR_FIELD.to_owned(), field);
                     }
                 }
