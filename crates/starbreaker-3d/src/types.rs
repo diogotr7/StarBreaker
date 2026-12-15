@@ -860,6 +860,13 @@ pub struct UiBinding {
     /// `M_Physical_Screen` 16:9 canvas. `None` when the screen mesh is
     /// unavailable or not measurable; sizing then falls back to canvas/SWF.
     pub ui_screen_aspect_w_over_h: Option<f32>,
+    /// The same render-target faces' four UV-corner vertices `[TL, TR, BR, BL]`
+    /// in the host mesh's model space (metres), from
+    /// `ui_pipeline::screen_aspect::ui_screen_corners`. Lets the ship UI
+    /// scoreboard pair an in-game capture with this screen by the quad's shape.
+    /// Not part of the render identity. `None` when `ui_screen_aspect_w_over_h`
+    /// has no mesh to measure or the mesh has no UVs.
+    pub ui_screen_corners: Option<[[f32; 3]; 4]>,
 }
 
 pub struct EntityPayload {

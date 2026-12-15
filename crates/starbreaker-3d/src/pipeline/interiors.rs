@@ -1731,6 +1731,7 @@ mod tests {
             generated_provenance: None,
             generated_confidence: None,
             ui_screen_aspect_w_over_h: None,
+            ui_screen_corners: None,
         }
     }
 
