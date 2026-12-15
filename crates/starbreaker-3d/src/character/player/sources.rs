@@ -5,6 +5,7 @@ use super::{
     loadouts::read,
     xml::{self, Result, error},
 };
+use crate::chrparams::wildcard_match;
 use crate::animation::{AnimationClip, caf_anim_info, parse_caf, parse_dba, parse_dba_clip_infos};
 use serde_json::Value;
 use starbreaker_p4k::MappedP4k;
@@ -22,26 +23,29 @@ fn norm(path: &str) -> String {
     let s = path.replace('\\', "/").to_ascii_lowercase();
     if s.starts_with("data/") { s } else { format!("data/{s}") }
 }
-fn matches(pattern: &str, path: &str) -> bool {
-    let parts = pattern.split('*').collect::<Vec<_>>();
-    if parts.len() == 1 {
-        return pattern == path;
-    }
-    let mut rest = path;
-    for (i, p) in parts.iter().enumerate() {
-        if p.is_empty() {
-            continue;
+/// Archive paths a chrparams search reaches: loose clips keyed by alias (a `*`
+/// alias keys by file stem; the first matching rule wins) and the sorted
+/// `$TracksDatabase` DBAs. Matching follows the engine (`chrparams::wildcard_match`).
+pub(super) fn select<'n>(
+    names: impl IntoIterator<Item = &'n str>,
+    patterns: &[(String, String)],
+    db_patterns: &[String],
+) -> (BTreeMap<String, String>, Vec<String>) {
+    let mut files = BTreeMap::new();
+    let mut dbas = Vec::new();
+    for name in names {
+        let n = norm(name);
+        if db_patterns.iter().any(|p| wildcard_match(p, &n)) {
+            dbas.push(name.to_owned());
         }
-        if i == 0 {
-            let Some(r) = rest.strip_prefix(p) else { return false };
-            rest = r;
-        } else if let Some(j) = rest.find(p) {
-            rest = &rest[j + p.len()..];
-        } else {
-            return false;
+        if let Some((alias, _)) = patterns.iter().find(|(_, p)| wildcard_match(p, &n)) {
+            let key = if alias.contains('*') { stem(&n) } else { alias.to_ascii_lowercase() };
+            files.entry(key).or_insert_with(|| name.to_owned());
         }
     }
-    parts.last() == Some(&"") || rest.is_empty()
+    dbas.sort();
+    dbas.dedup();
+    (files, dbas)
 }
 
 pub(super) struct Sources<'a> {
@@ -64,28 +68,7 @@ impl<'a> Sources<'a> {
             &mut |path| xml::parse(&read(p4k, path)?),
             &mut BTreeSet::from([path.to_ascii_lowercase()]),
         )?;
-        let mut files = BTreeMap::new();
-        let mut dbas = Vec::new();
-        for e in p4k.entries() {
-            let n = norm(&e.name);
-            if db_patterns.iter().any(|p| matches(p, &n)) {
-                dbas.push(e.name.clone());
-            }
-            for (alias, p) in &patterns {
-                if matches(p, &n) {
-                    files
-                        .entry(if alias.contains('*') {
-                            stem(&n)
-                        } else {
-                            alias.to_ascii_lowercase()
-                        })
-                        .or_insert(e.name.clone());
-                    break;
-                }
-            }
-        }
-        dbas.sort();
-        dbas.dedup();
+        let (files, dbas) = select(p4k.entries().iter().map(|e| e.name.as_str()), &patterns, &db_patterns);
         Ok(Self {
             p4k,
             files,

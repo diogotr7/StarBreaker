@@ -307,3 +307,23 @@ fn weapon_motion_base_association_can_be_authored_in_another_stance() {
     assert!(ports::subset(&tags, &context));
     assert!(!context.contains(&"unrequested_speed".into()));
 }
+
+#[test]
+fn chrparams_dba_rule_reaches_the_top_folder_like_the_engine() {
+    // `dir/*/*.dba` matches any depth including `dir` itself (WOR-2082).
+    let dbs = vec!["data/animations/synthetic/*/*.dba".to_string()];
+    let files = vec![("*".to_string(), "data/animations/synthetic/*/*.caf".to_string())];
+    let names = [
+        "Data/Animations/synthetic/top_level.dba",
+        "Data/Animations/synthetic/sub/deep/nested.dba",
+        "Data/Animations/synthetic_other/outside.dba",
+        "Data/Animations/synthetic/sub/Loose.caf",
+    ];
+    let (loose, dbas) = sources::select(names, &files, &dbs);
+    assert_eq!(
+        dbas,
+        vec!["Data/Animations/synthetic/sub/deep/nested.dba", "Data/Animations/synthetic/top_level.dba"]
+    );
+    assert_eq!(loose.get("loose").map(String::as_str), Some("Data/Animations/synthetic/sub/Loose.caf"));
+    assert_eq!(loose.len(), 1);
+}
