@@ -44,6 +44,9 @@ prefer a one-liner or a compact code block over prose.
   lamps light everything. The Empty of an empty room counts too. `runtime/light_link_budget.py`
   keeps the area pass within it (WOR-1892).
 - A probe that renders from `--factory-startup` must delete the default cube first: it hides the object.
+- Compare renders need `scene.cycles.use_adaptive_sampling = False` (a ship `.blend` keeps it on). It is
+  biased against a lamp the light tree rarely picks: its pixels stop before a hit (Hyun ceiling
+  0.4x at 1024 spp, WOR-1959). Rule out adaptive sampling before you blame the light tree.
 - Cycles Light Path (5.3, WOR-1828): `Transparent Depth` counts every transparent pass of the whole
   path (not reset at a diffuse/glossy bounce), so it is no "first hit" test for a later ray; a
   transparent pass keeps the ray origin, so `Ray Length` at the next hit is from the last scatter.
