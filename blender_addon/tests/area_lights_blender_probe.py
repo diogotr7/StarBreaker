@@ -1,6 +1,7 @@
 """Validate lamp containment and receiver lifetimes in Blender and Cycles."""
 
 import copy
+import json
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -13,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from starbreaker_addon.manifest import SceneManifest
 from starbreaker_addon.runtime.constants import (
     LIGHTING_MODE_GAME_MATCH, LIGHTING_MODE_ITEMS, LIGHTING_MODE_REALISTIC, PROP_AREA_EMPTY_RECEIVER,
-    PROP_AREA_RECEIVERS, PROP_PACKAGE_ROOT, PROP_SCENE_PATH, PROP_SOURCE_NODE_NAME, SCENE_AXIS_CONVERSION,
+    PROP_AREA_RECEIVERS, PROP_ENV_PROBE_ID, PROP_ENV_PROBE_SOURCE, PROP_PACKAGE_ROOT, PROP_SCENE_PATH, PROP_SOURCE_NODE_NAME, SCENE_AXIS_CONVERSION,
     SCENE_LIGHTING_MODE_DEFAULT, SCENE_LIGHTING_MODE_PROP,
 )
 from starbreaker_addon.runtime.importer.area_lights import AreaLightsMixin, remove_area_lights
@@ -210,6 +211,45 @@ def main(directory, scenario):
                 assert linked is not None and len(owned) == 1, (linked, owned)
                 assert not lamp.data.use_shadow, "Game match: shadow from shadow_casting"
                 assert value < 1e-5, f"Game match: the empty room leaked {value:.5f}"
+        return
+
+    if scenario == "probe_box":
+        # WOR-1956: an affects_this_area_only probe lights only its own area's pixels (the engine's
+        # clip-volume weight); a probe that affects everything lights every surface in reach.
+        lamp_data.energy = 0
+        scene.cycles.max_bounces = 1
+        scene.cycles.samples = 256
+        bpy.ops.mesh.primitive_cube_add(size=1.6)  # inside the room
+        box = bpy.context.object
+        box.parent = anchor
+        box.location = SCENE_AXIS_CONVERSION @ Vector((0, 0, 2))
+        emission = bpy.data.materials.new("Synthetic probe fill")
+        emission.use_nodes = True
+        nodes = emission.node_tree.nodes
+        nodes.clear()
+        emit = nodes.new("ShaderNodeEmission")
+        emit.inputs["Strength"].default_value = 5  # synthetic
+        emission.node_tree.links.new(emit.outputs[0], nodes.new("ShaderNodeOutputMaterial").inputs[0])
+        emission.cycles.emission_sampling = "NONE"
+        box.data.materials.append(emission)
+        box.visible_camera = box.visible_shadow = False
+        box[PROP_ENV_PROBE_ID] = "0:synthetic-probe"
+        lit = render("probe_unlinked")
+        assert lit > 0.1, lit
+        for area_only, room_holds_plane, expect_lit in ((True, False, False), (False, False, True), (True, True, True)):
+            box[PROP_ENV_PROBE_SOURCE] = json.dumps({"affects_this_area_only": area_only})
+            volume["box_min"][2] = -1 if room_holds_plane else 1
+            report = importer.apply_area_lights()
+            linked = box.light_linking.receiver_collection
+            value = render(f"probe_{area_only}_{room_holds_plane}")
+            assert (linked is not None) == area_only, (area_only, linked)
+            assert report["probes_linked"] == int(area_only), report
+            if expect_lit:
+                assert abs(value - lit) < 1e-5, (area_only, room_holds_plane, value, lit)
+            else:
+                assert value < 1e-5, f"An area-only probe lit a surface outside its room: {value:.5f}"
+        remove_area_lights(root)
+        assert box.light_linking.receiver_collection is None
         return
 
     if scenario == "replace":

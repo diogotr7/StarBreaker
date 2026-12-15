@@ -20,14 +20,21 @@ WOR-1994). In Game match it:
    receiver collection (``SB Area <room>``, not in the scene) per placed interior and room GUID;
 3. sets ``use_shadow`` from each lamp record's ``shadow_casting``. When room data is missing and
    placement cannot resolve an area-limited lamp's room, it keeps the shadow as a containment
-   approximation and links the lamp to package meshes outside the known rooms.
+   approximation and links the lamp to package meshes outside the known rooms;
+4. links each ``affects_this_area_only`` environment probe box (WOR-1956; built by
+   ``environment_probes`` before this pass, the flag in its ``starbreaker_env_probe_source``) to the
+   meshes of the room that holds the probe, by the same rule as a lamp. The engine multiplies a probe's
+   weight by its clip-volume weight (``TiledLight_ProcessEnvProbe``, ``CalcClipVolumeBlendWeight``),
+   0 on a pixel of another area or outside (``IsOutsidePixel``). Without it the cargo, habitation and
+   engineering fills lit the Clipper's hull from inside their boxes (deep-space shadow side 1.68x the
+   game). A box in an unresolved or over-limit room stays unlinked and fills its whole box.
 
 Cycles allows 64 receiver collections and 64 light sets in a whole scene, all packages together
 (``runtime/light_link_budget.py``, WOR-1892). Rooms get sets in order of their lamp count while the
 scene stays within that; the lamps of a room left over are not linked and keep their shadow, as an
 unresolved lamp does (report ``lamps_over_link_limit``, ``rooms_over_link_limit``).
 
-Each run first unlinks the lamps and removes the receiver collections of the last run.
+Each run first unlinks the lamps and probe boxes and removes the receiver collections of the last run.
 The package root holds the report (``starbreaker_area_light_report``).
 
 Not modelled: a mesh that spans two rooms is lit by the lamps of its centre's room only (as an object
@@ -56,6 +63,7 @@ from ..constants import (
     PROP_AREA_LIGHT_ROOM,
     PROP_AREA_RECEIVERS,
     PROP_ENV_PROBE_ID,
+    PROP_ENV_PROBE_SOURCE,
     PROP_SOURCE_NODE_NAME,
     SCENE_AXIS_CONVERSION,
 )
@@ -66,9 +74,9 @@ UNRESOLVED = "unresolved"
 
 
 def remove_area_lights(package_root: Any) -> None:
-    """Unlink the lamps the last run linked and remove its receiver collections."""
+    """Unlink the lamps and probe boxes the last run linked and remove its receiver collections."""
     for obj in package_root.children_recursive:
-        if obj.type == "LIGHT" and PROP_AREA_LIGHT_ROOM in obj:
+        if PROP_AREA_LIGHT_ROOM in obj:
             obj.light_linking.receiver_collection = None
             del obj[PROP_AREA_LIGHT_ROOM]
     # Prototype scenes recorded the package name. An object reference also survives renames.
@@ -79,6 +87,10 @@ def remove_area_lights(package_root: Any) -> None:
         if empty_receiver is not None:
             bpy.data.objects.remove(empty_receiver, do_unlink=True)
         bpy.data.collections.remove(collection)
+
+
+def _probe_affects_this_area_only(box: Any) -> bool:
+    return bool(json.loads(box.get(PROP_ENV_PROBE_SOURCE) or "{}").get("affects_this_area_only"))
 
 
 def _world_centre(obj: Any) -> tuple[float, float, float]:
@@ -146,6 +158,9 @@ class AreaLightsMixin:
                 record_owner = owner if name in records[owner] else alr.ENTITIES
                 matched_lamps.append((lamp, record_owner, record))
         area_lamps = [(lamp, owner) for lamp, owner, record in matched_lamps if record.get("affects_this_area_only")]
+        area_probes = [(box, self._lamp_owner(box, anchors)) for box in objects
+                       if box.get(PROP_ENV_PROBE_ID) and _probe_affects_this_area_only(box)]
+        area_lamps += area_probes  # an area-only probe is confined like an area-only lamp
         lamp_points = np.array([tuple(lamp.matrix_world.translation) for lamp, _ in area_lamps],
                                dtype=np.float64).reshape(-1, 3)
         lamp_rooms = {}
@@ -199,10 +214,12 @@ class AreaLightsMixin:
             "rooms": len(room_names),
             "meshes": len(meshes),
             "meshes_outside": mesh_rooms.count(OUTSIDE) if frames and not has_unplaced_rooms else None,
-            "lamps_linked": len(area_lamps) - sum(lamps_per_room[key] for key in over_limit),
+            "lamps_linked": len(area_lamps) - len(area_probes) - sum(
+                lamp_rooms[lamp] in over_limit for lamp, _ in area_lamps if lamp.type == "LIGHT"),
+            "probes_linked": sum(lamp_rooms[box] in receivers for box, _ in area_probes),
             "lamps_per_room": dict(lamps_per_room),
             "receivers_per_room": receiver_counts,
-            "lamps_over_link_limit": sum(lamps_per_room[key] for key in over_limit),
+            "lamps_over_link_limit": sum(lamp_rooms[lamp] in over_limit for lamp, _ in area_lamps if lamp.type == "LIGHT"),
             "rooms_over_link_limit": over_limit,
             **game_terms,
         }
