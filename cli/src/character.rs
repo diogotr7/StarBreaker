@@ -120,9 +120,9 @@ fn build_result(output: &Path, package: &str, outcome: &std::result::Result<Buil
         ),
         Err(e) => (json!(null), false, json!(null), json!(WriteReport::default()), json!(null), empty(), empty(), empty(), json!([e])),
     };
-    let (ports, attached, not_attached) = match outcome {
-        Ok(o) => (json!(o.ports), json!(o.attached), json!(o.not_attached)),
-        Err(_) => (empty(), empty(), empty()),
+    let (ports, given_back, attached, not_attached) = match outcome {
+        Ok(o) => (json!(o.ports), json!(o.ports_given_back), json!(o.attached), json!(o.not_attached)),
+        Err(_) => (empty(), empty(), empty(), empty()),
     };
     json!({
         "schema": "starbreaker.character_build",
@@ -141,6 +141,7 @@ fn build_result(output: &Path, package: &str, outcome: &std::result::Result<Buil
         "not_attached": not_attached,
         "slots": slots,
         "ports": ports,
+        "ports_given_back": given_back,
         "errors": errors,
     })
 }
@@ -351,7 +352,7 @@ mod tests {
         for key in ["scene", "build", "outfit"] {
             assert!(value[key].is_null(), "{key}");
         }
-        for key in ["worn", "attached", "not_worn", "not_attached", "slots", "ports"] {
+        for key in ["worn", "attached", "not_worn", "not_attached", "slots", "ports", "ports_given_back"] {
             assert_eq!(value[key], serde_json::json!([]), "{key}");
         }
         assert_eq!(value["files"], serde_json::json!({"written": [], "kept": []}));

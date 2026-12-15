@@ -14,6 +14,10 @@
 //!   of the same name on an item worn below its owner (the backpack's back ports
 //!   over the core's, the core's over the undersuit's). A row whose bone the
 //!   outfit lacks has a reason (C0 spike, WOR-1436 sections 2.1, 2.4, 2.6).
+//! - [`ports_given_back`]: for each worn rigid item, the rows that come back
+//!   when it comes off (the port list of the tree without it, less the rows
+//!   of the list): the ports of the same name that its ports took over (a
+//!   backpack's back ports give the core's back), WOR-1983.
 //! - [`CarryPort::accepts`]: an item fits a row (type and sub-type, size,
 //!   required tags).
 //! - [`carry_types`]: the item types (with sub-types) that the carry rows of
@@ -297,6 +301,55 @@ pub fn carry_ports(
         }
     }
     rows
+}
+
+/// The rows that one worn rigid item gives back when it comes off.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct GivenBack {
+    /// The item's port path (as an outfit item's `port_path`).
+    pub port_path: Vec<String>,
+    /// The rows of the port list without the item that the list does not have.
+    pub ports: Vec<CarryPort>,
+}
+
+/// [`GivenBack`] of each worn (not carried) rigid item of `root` that gives
+/// back a row, in tree order (the module docs). A rigid item is not in the
+/// armature (`carry_ports`), so its removal changes no bone reason: the rows
+/// that come back are the whole change of the list besides its own rows.
+pub fn ports_given_back(
+    root: &ItemNode,
+    is_slot: impl Fn(&PortInfo) -> bool,
+    label: impl Fn(&str) -> Option<String>,
+) -> Vec<GivenBack> {
+    fn rigid_paths(node: &ItemNode, path: &mut Vec<String>, out: &mut Vec<Vec<String>>) {
+        for child in node.children.iter().filter(|c| !c.carried) {
+            path.push(child.port.clone());
+            if child.rigid {
+                out.push(path.clone());
+            }
+            rigid_paths(child, path, out);
+            path.pop();
+        }
+    }
+    fn without(node: &mut ItemNode, path: &[String]) {
+        match path {
+            [port] => node.children.retain(|c| c.port != *port || c.carried),
+            [port, rest @ ..] => node.children.iter_mut().filter(|c| c.port == *port && !c.carried).for_each(|c| without(c, rest)),
+            [] => {}
+        }
+    }
+    let mut paths = Vec::new();
+    rigid_paths(root, &mut vec![root.port.clone()], &mut paths);
+    let now: BTreeSet<String> = carry_ports(root, &is_slot, &label).iter().map(CarryPort::key).collect();
+    paths
+        .into_iter()
+        .filter_map(|path| {
+            let mut tree = root.clone();
+            without(&mut tree, &path[1..]);
+            let ports: Vec<CarryPort> = carry_ports(&tree, &is_slot, &label).into_iter().filter(|r| !now.contains(&r.key())).collect();
+            (!ports.is_empty()).then_some(GivenBack { port_path: path, ports })
+        })
+        .collect()
 }
 
 /// The item types (each with its sub-types; empty: any) that the carry rows

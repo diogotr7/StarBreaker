@@ -145,3 +145,24 @@ fn carry_types_merge_the_carry_rows_of_the_pieces() {
     let got: Vec<(&str, Vec<&str>)> = types.iter().map(|t| (t.name.as_str(), t.sub_types.iter().map(String::as_str).collect())).collect();
     assert_eq!(got, [("Gun", vec!["Medium", "Large"]), ("Pen", vec![])]);
 }
+
+/// A worn rigid item gives back, when it comes off, the rows that its ports
+/// took over (WOR-1983): the backpack's back port gives the core's back; the
+/// undersuit's stays under the core's. The rows are the port list of the tree
+/// without the item. A carried item and a rigid item that takes no port over
+/// give nothing back.
+#[test]
+fn a_rigid_item_gives_back_the_ports_it_took_over() {
+    let gun = ItemNode { carried: true, rigid: true, ..node("grip", "gun", vec![port("optic", "", "Sight")], vec![]) };
+    let pack = ItemNode { rigid: true, ..node("backpack", "pack", vec![port("back", "", "Gun"), port("grip", "", "Gun")], vec![gun]) };
+    let light = ItemNode { rigid: true, ..node("lamp", "light", vec![port("bulb", "", "Bulb")], vec![]) };
+    let core = node("core", "core", vec![port("back", "transferable", "Gun"), port("backpack", "", "Pack"), port("lamp", "", "Lamp")], vec![pack, light]);
+    let suit = node("suit", "suit", vec![port("back", "transferable", "Gun")], vec![core]);
+    let root = node("body", "", vec![], vec![suit]);
+    let back = ports_given_back(&root, is_slot, |key| Some(key.trim_start_matches("@key_").to_uppercase()));
+    assert_eq!(back.len(), 1, "{back:?}");
+    assert_eq!(back[0].port_path, ["body", "suit", "core", "backpack"]);
+    assert_eq!(keys(&back[0].ports), ["body/suit/core/back"]);
+    let row = &back[0].ports[0];
+    assert_eq!((row.owner.as_str(), row.label.as_str(), row.item.is_none()), ("core", "BACK", true));
+}

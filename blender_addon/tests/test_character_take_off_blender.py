@@ -8,6 +8,10 @@ repository):
 - `off_item.json`: the same request without that item,
 - `off_piece.json`: the same request without a garment that owns the item's port.
 `STARBREAKER_TAKE_OFF_ITEM` and `STARBREAKER_TAKE_OFF_PIECE` are the two row keys.
+With `STARBREAKER_TAKE_OFF_PACK` (the row key of a worn backpack with empty
+rows) and `off_pack.json` (the request without it), the X of the backpack
+starts no call either and gives the scene and rows of `off_pack.json`: the
+core's rows come back (WOR-1983).
 The X of the item starts no call, takes under 1 s and leaves the scene, the
 outfit block and the rows of `off_item.json`; the X of the garment starts the call;
 the X of the item while a call that carries it runs starts a call too (WOR-1918).
@@ -27,6 +31,14 @@ BLENDER = Path(os.environ.get("BLENDER_BIN", ""))
 ROOT = Path(os.environ.get("STARBREAKER_TAKE_OFF_PROBE", ""))
 ITEM = os.environ.get("STARBREAKER_TAKE_OFF_ITEM", "")
 PIECE = os.environ.get("STARBREAKER_TAKE_OFF_PIECE", "")
+PACK = os.environ.get("STARBREAKER_TAKE_OFF_PACK", "")
+
+
+def _rows(block: dict) -> dict:
+    """The block, its rows by key (a given-back row takes the place of the item's rows, not
+    the program's tree order) and without `given_back` (the fast path drops it)."""
+    rows = {k: sorted(block.get(k) or [], key=lambda r: r["port"]) for k in ("slots", "ports")}
+    return {**{k: v for k, v in block.items() if k != "given_back"}, **rows}
 
 
 def _run(port: str, mode: str) -> dict:
@@ -52,6 +64,16 @@ class CharacterTakeOffBlenderTests(unittest.TestCase):
         self.assertLess(fast["seconds"], 1.0)
         self.assertEqual(fast["outfit"], program["outfit"])
         self.assertEqual(fast["block"], program["block"])
+        self.assertEqual(fast["objects"], program["objects"])
+
+    @unittest.skipUnless(PACK and (ROOT / "off_pack.json").is_file(), "needs STARBREAKER_TAKE_OFF_PACK and off_pack.json")
+    def test_a_backpack_comes_off_at_once_and_gives_the_core_its_rows_back(self) -> None:
+        fast = _run(PACK, "clear")
+        program = _run(PACK, f"rebuild:{ROOT / 'off_pack.json'}")
+        self.assertEqual(fast["calls"], [])
+        self.assertLess(fast["seconds"], 1.0)
+        self.assertEqual(fast["outfit"], program["outfit"])
+        self.assertEqual(_rows(fast["block"]), _rows(program["block"]))
         self.assertEqual(fast["objects"], program["objects"])
 
     def test_a_garment_still_asks_the_program(self) -> None:

@@ -3,7 +3,8 @@
 The outfit and rows are synthetic (made-up classes and ports), in the form of
 `docs/decomposed-export-contract.md` ("Character build", "Character pieces").
 A take-off is local only when the outfit less the item is the whole change: a
-rigid item that hides no port, publishes no head tags and owns no row.
+rigid item that hides no port, publishes no head tags, and owns no row or owns
+rows whose given-back rows the program named (WOR-1983).
 """
 
 from __future__ import annotations
@@ -93,12 +94,53 @@ class TakeOffTests(unittest.TestCase):
         outfit = _outfit(rifle)
         self.assertIsNone(take_off.plan(_block(outfit), outfit, "/".join(BACK)))
 
-    def test_a_rigid_item_that_owns_a_port_needs_the_program(self) -> None:
-        # A backpack owns carry ports: the core's ports of the same name come back.
-        outfit = _outfit(_rigid("syn_pack", PACK))
+    def _pack_block(self, on_pack=None, back_item=None):
+        # A backpack owns a carry port that took the core's port of the same
+        # name over; the program names the core's row that comes back (WOR-1983).
+        outfit = _outfit(_rigid("syn_pack", PACK), *([_rigid(on_pack, [*PACK, "syn_back_1"])] if on_pack else []))
         block = _block(outfit)
-        block["ports"].append(_row([*PACK, "syn_pack_back"]))
+        block["ports"] = [_row(SUIT[:1] + ["syn_hand"]), _row([*PACK, "syn_back_1"], on_pack)]
+        block["given_back"] = {"/".join(PACK): [_row(BACK, back_item)]}
+        return outfit, block
+
+    def test_a_backpack_gives_back_the_rows_it_took_over(self) -> None:
+        outfit, block = self._pack_block()
+        before = copy.deepcopy((outfit, block))
+        change = take_off.plan(block, outfit, "/".join(PACK))
+        self.assertIsNotNone(change)
+        self.assertEqual(change.outfit["rigid"], [])
+        self.assertIsNone(next(r for r in change.block["slots"] if r["port"] == "/".join(PACK))["current"])
+        # Its own row goes, the core's row comes back in its place.
+        self.assertEqual(change.block["ports"], [_row(SUIT[:1] + ["syn_hand"]), _row(BACK)])
+        # The rows other items give back were made with the backpack on: not known now.
+        self.assertNotIn("given_back", change.block)
+        self.assertEqual((outfit, block), before)
+
+    def test_a_row_owner_from_an_older_program_needs_the_program(self) -> None:
+        outfit, block = self._pack_block()
+        del block["given_back"]
         self.assertIsNone(take_off.plan(block, outfit, "/".join(PACK)))
+
+    def test_an_item_on_the_backpack_needs_the_program(self) -> None:
+        # The program asks for it by port name: it moves to the core's row.
+        outfit, block = self._pack_block(on_pack="syn_rifle")
+        self.assertIsNone(take_off.plan(block, outfit, "/".join(PACK)))
+
+    def test_a_row_that_comes_back_with_an_item_needs_the_program(self) -> None:
+        outfit, block = self._pack_block(back_item="syn_knife")  # its objects are not in the scene
+        self.assertIsNone(take_off.plan(block, outfit, "/".join(PACK)))
+
+    def test_a_slot_below_the_item_needs_the_program(self) -> None:
+        outfit, block = self._pack_block()
+        block["slots"].append(_row([*PACK, "syn_pouch"]))
+        self.assertIsNone(take_off.plan(block, outfit, "/".join(PACK)))
+
+    def test_an_item_that_owns_no_row_keeps_the_rows_others_give_back(self) -> None:
+        outfit = _outfit(RIFLE, _rigid("syn_pack", PACK))
+        block = _block(outfit)
+        block["given_back"] = {"/".join(PACK): [_row([*CORE, "syn_back_2"])]}
+        change = take_off.plan(block, outfit, "/".join(BACK))
+        self.assertEqual(change.block["given_back"], block["given_back"])
 
     def test_a_rigid_armour_piece_that_owns_nothing_comes_off(self) -> None:
         outfit = _outfit(_rigid("syn_pack", PACK))
