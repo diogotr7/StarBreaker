@@ -3,7 +3,7 @@
 //!
 //! [`ShaderSource`] opens the cache one time for an export, and reads each
 //! compiled shader one time.
-//! [`ShaderSource::spirv`] gives the compiled pixel shader that a material
+//! [`ShaderSource::spirv_selected`] gives the compiled pixel shader that a material
 //! selects: the entry point that the binding table names, the generation
 //! flags as the engine has them (the material's flags with the family's
 //! texture rules, [`engine_flags`]; [`best_permutation`]), and the pass's
@@ -104,7 +104,7 @@ use super::values::ParamDefaults;
 /// material and the identity of the shader cache files, not the compiled
 /// shader, so it does not see a change to this code. A change to which
 /// compiled shader a material selects (this module: [`best_permutation`],
-/// the generation and runtime flags, [`ShaderSource::spirv`]) or to its pixel
+/// the generation and runtime flags, [`ShaderSource::spirv_selected`]) or to its pixel
 /// input binding ([`ShaderSource::pixel_inputs`],
 /// `starbreaker_shadergraph::vertex::{classify, bind, assumed}`,
 /// `starbreaker_shadergraph::domain`, the pixel sources of the binding table)
@@ -649,13 +649,8 @@ impl ShaderSource {
         unknown.is_empty() && bits != 0 && compiled.rt & bits == bits
     }
 
-    /// The compiled pixel shader of `entry` for a material of `family` with
-    /// these generation flags, for an object that the game draws with the
-    /// runtime flags `runtime`. The shader has exactly the generation flags
-    /// that are in its cache key ([`cache_key_flags`]). It has the nearest
-    /// runtime flags that the cache has: the cache holds only the
-    /// combinations that the game used. [`Compiled::missing_runtime`] names
-    /// the wanted flags that it does not have.
+    /// [`ShaderSource::spirv_selected`] with no selector. Only the tests use it.
+    #[cfg(test)]
     pub(crate) fn spirv(
         &self,
         family: &str,
@@ -666,8 +661,15 @@ impl ShaderSource {
         self.spirv_selected(family, entry, flags, runtime, None)
     }
 
-    /// [`ShaderSource::spirv`] of a pass that the binding table picks by the
-    /// generation flag `selector`, as the technique does ([`cache_key_flags`]).
+    /// The compiled pixel shader of `entry` for a material of `family` with
+    /// these generation flags, for an object that the game draws with the
+    /// runtime flags `runtime`. The shader has exactly the generation flags
+    /// that are in its cache key ([`cache_key_flags`]). It has the nearest
+    /// runtime flags that the cache has: the cache holds only the
+    /// combinations that the game used. [`Compiled::missing_runtime`] names
+    /// the wanted flags that it does not have. When the binding table picks
+    /// the pass by the generation flag `selector`, this picks it as the
+    /// technique does ([`cache_key_flags`]).
     pub(crate) fn spirv_selected(
         &self,
         family: &str,
