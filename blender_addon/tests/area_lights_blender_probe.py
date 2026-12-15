@@ -12,8 +12,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from starbreaker_addon.manifest import SceneManifest
 from starbreaker_addon.runtime.constants import (
-    PROP_AREA_EMPTY_RECEIVER, PROP_AREA_RECEIVERS, PROP_PACKAGE_ROOT, PROP_SCENE_PATH,
-    PROP_SOURCE_NODE_NAME, SCENE_AXIS_CONVERSION,
+    LIGHTING_MODE_GAME_MATCH, LIGHTING_MODE_ITEMS, LIGHTING_MODE_REALISTIC, PROP_AREA_EMPTY_RECEIVER,
+    PROP_AREA_RECEIVERS, PROP_PACKAGE_ROOT, PROP_SCENE_PATH, PROP_SOURCE_NODE_NAME, SCENE_AXIS_CONVERSION,
+    SCENE_LIGHTING_MODE_DEFAULT, SCENE_LIGHTING_MODE_PROP,
 )
 from starbreaker_addon.runtime.importer.area_lights import AreaLightsMixin, remove_area_lights
 from starbreaker_addon.runtime.package_ops import _remove_existing_package_instances
@@ -23,6 +24,10 @@ def main(directory, scenario):
     bpy.ops.object.select_all(action="SELECT")
     bpy.ops.object.delete(use_global=False)
     scene = bpy.context.scene
+    # The add-on is not registered here: the lighting mode setting is (WOR-1897). Area linking is Game match.
+    setattr(bpy.types.Scene, SCENE_LIGHTING_MODE_PROP,
+            bpy.props.EnumProperty(items=LIGHTING_MODE_ITEMS, default=SCENE_LIGHTING_MODE_DEFAULT))
+    setattr(scene, SCENE_LIGHTING_MODE_PROP, LIGHTING_MODE_GAME_MATCH)
     scene.render.engine = "CYCLES"
     scene.cycles.device = "CPU"
     scene.cycles.samples = 16
@@ -185,6 +190,26 @@ def main(directory, scenario):
         report = importer.apply_area_lights()
         assert report["lamps_over_link_limit"] == 1, report
         render("empty_over_limit")
+        return
+
+    if scenario == "mode":
+        # Realistic (WOR-1897): no receiver set, every lamp casts a shadow and lights the plane outside
+        # its room; Game match links the lamp to its empty room again and takes the shadow back off.
+        for mode in (LIGHTING_MODE_GAME_MATCH, LIGHTING_MODE_REALISTIC, LIGHTING_MODE_GAME_MATCH):
+            setattr(scene, SCENE_LIGHTING_MODE_PROP, mode)
+            report = importer.apply_area_lights()
+            assert report["lighting_mode"] == mode, report
+            linked = lamp.light_linking.receiver_collection
+            owned = [c for c in bpy.data.collections if c.get(PROP_AREA_RECEIVERS) is not None]
+            value = render(f"mode_{mode}")
+            if mode == LIGHTING_MODE_REALISTIC:
+                assert linked is None and not owned, (linked, owned)
+                assert lamp.data.use_shadow, "Realistic: every lamp casts a shadow"
+                assert abs(value - baseline) < 1e-5, (value, baseline)
+            else:
+                assert linked is not None and len(owned) == 1, (linked, owned)
+                assert not lamp.data.use_shadow, "Game match: shadow from shadow_casting"
+                assert value < 1e-5, f"Game match: the empty room leaked {value:.5f}"
         return
 
     if scenario == "replace":

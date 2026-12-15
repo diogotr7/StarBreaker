@@ -546,6 +546,14 @@ printing.
   (Object) reading `starbreaker_instance_glow_rgb`, set from the exporter's JSON
   `starbreaker_instance_glow` at import / refresh (a saved value stays) and by
   `apply_light_state`. An Attribute node cannot read inside a JSON string.
+- Lighting mode (WOR-1897, scene setting `starbreaker_lighting_mode`, `runtime/lighting_mode.py`):
+  `GAME_MATCH` runs the engine's shortcuts below (probe fill, lamp MIS off, shadows from
+  `shadow_casting`, area light linking); `REALISTIC` (default) leaves them out, every lamp casts
+  a shadow and Cycles does bounce and reflections. The light power, window, clip box and
+  `specular_multiplier` split are the same in both. A change runs the probe and area passes
+  again on every package (each undoes its last run first); no material is rebuilt. The
+  shader-compare builders set `GAME_MATCH`; `render_shots.py` stops on a Realistic scene.
+  A probe that does not register the add-on must define the setting itself to test Game match.
 - Baked environment probes (`interiors[].environment_probes[]`, WOR-1825/WOR-1828,
   `importer/environment_probes.py`, nodes `importer/environment_probe_nodes.py`, bpy-free math
   `runtime/env_probe_utils.py`): the engine's indoor fill is its probe loop, diffuse
@@ -565,7 +573,7 @@ printing.
   refresh; run-time / cube-less probes build nothing; `global` probes are ordered last;
   `affects_this_area_only` (clip volumes) is not modelled. Engine Ambient lights (any container) whose radius
   reaches a box multiply its emission by `lerp(1, C, w · dirFactor)` at the origin, `NdotL` taken as
-  `3/2 · saturate(ray · L)` (WOR-1859; report `ambient_lights`). Probe: `tests/test_environment_probe_blender.py`.
+  `3/2 · saturate(ray · L)` (WOR-1859; report `ambient_lights`). The fill is built in Game match only. Probe: `tests/test_environment_probe_blender.py`.
   `scene.blend` is not written with the boxes: the add-on refresh builds them.
 
 The light schema is in `../docs/decomposed-export-contract.md` (Light

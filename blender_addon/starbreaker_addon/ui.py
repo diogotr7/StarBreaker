@@ -16,6 +16,8 @@ from gpu_extras.batch import batch_for_shader
 from .manifest import PackageBundle
 from .preferences import STARBREAKER_AP_preferences
 from .palette import paint_list_canonical_id
+from .runtime.constants import LIGHTING_MODE_ITEMS, SCENE_LIGHTING_MODE_DEFAULT, SCENE_LIGHTING_MODE_PROP
+from .runtime.lighting_mode import apply_lighting_mode
 from .runtime import (
     DECAL_OFFSET_EXTERNAL_DEFAULT,
     DECAL_OFFSET_INTERNAL_DEFAULT,
@@ -1438,6 +1440,7 @@ class STARBREAKER_PT_tools(Panel):
         tuning.prop(context.scene, SCENE_SEASON_PROP, text="Season")
         tuning.prop(context.scene, SCENE_ADAPTED_LUMINANCE_PROP, text="Adapted Luminance")
         tuning.prop(context.scene, SCENE_MEAN_LOG_LUMINANCE_PROP, text="Mean Log Luminance")
+        tuning.prop(context.scene, SCENE_LIGHTING_MODE_PROP, text="Lighting")
         tuning.prop(context.scene, SCENE_PROJECTED_DECALS_PROP, text="Projected Decals")
         for line in _projector_report_lines(package_root):
             tuning.label(text=line)
@@ -1735,6 +1738,11 @@ CLASSES = [
 ]
 
 
+def _lighting_mode_update(_self, context) -> None:
+    """Run the probe and area light passes again on every package (WOR-1897)."""
+    apply_lighting_mode(context)
+
+
 def register() -> None:
     setattr(
         bpy.types.WindowManager,
@@ -1792,6 +1800,22 @@ def register() -> None:
             ),
             items=MATERIAL_SOURCE_ITEMS,
             default=MATERIAL_SOURCE_DEFAULT,
+        ),
+    )
+    setattr(
+        bpy.types.Scene,
+        SCENE_LIGHTING_MODE_PROP,
+        EnumProperty(
+            name="Lighting",
+            description=(
+                "Realistic: Cycles does bounce light, every lamp shadow and room reflections. "
+                "Game match: the engine's limits (baked probe fill, shadows only where the game "
+                "casts them, area lamps light only their room), for compares with the game. "
+                "The light calibration is the same in both"
+            ),
+            items=LIGHTING_MODE_ITEMS,
+            default=SCENE_LIGHTING_MODE_DEFAULT,
+            update=_lighting_mode_update,
         ),
     )
     setattr(
@@ -1999,6 +2023,8 @@ def unregister() -> None:
             delattr(bpy.types.Scene, prop)
     if hasattr(bpy.types.Scene, SCENE_PROJECTED_DECALS_PROP):
         delattr(bpy.types.Scene, SCENE_PROJECTED_DECALS_PROP)
+    if hasattr(bpy.types.Scene, SCENE_LIGHTING_MODE_PROP):
+        delattr(bpy.types.Scene, SCENE_LIGHTING_MODE_PROP)
     if hasattr(bpy.types.Scene, SCENE_ENGINE_GLOW_PROP):
         delattr(bpy.types.Scene, SCENE_ENGINE_GLOW_PROP)
     if hasattr(bpy.types.Scene, SCENE_SHARED_GLOW_PROP):

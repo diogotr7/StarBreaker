@@ -21,6 +21,9 @@ The PNG's exposure is metered again on the full render (``metering``); the repor
 records the pre-pass exposure, so a mismatch between the two shows.
 A fixed exposure ``e``: adapted luminance ``0.18 / e``.
 
+The scene must be built in the Game match lighting mode (``build_ship_scene.py`` sets it; WOR-1897):
+the script stops on a package built in Realistic, and the report records the mode.
+
 Memory: ``nvidia-smi`` samples the GPU's used memory every 100 ms during the render
 (``gpu_peak_mib``) and once before it (``gpu_idle_mib``). The first shot's idle value
 is the memory of other programs; the scene's own use is the peak minus that. The
@@ -46,6 +49,9 @@ from camera_spec import ShotCamera, load_camera  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from starbreaker_addon.runtime.auto_exposure import MIDDLE_GREY, auto_exposure  # noqa: E402
 from starbreaker_addon.runtime.view_exposure import set_exposure_state, settle_exposure_state  # noqa: E402
+from starbreaker_addon.runtime.constants import (  # noqa: E402
+    LIGHTING_MODE_GAME_MATCH, PROP_AREA_LIGHT_REPORT, PROP_PACKAGE_ROOT,
+)
 from game_tonemap import display_map  # noqa: E402
 
 CAMERA_PREFIX = "SC shot "
@@ -209,8 +215,20 @@ def render_shot(scene: bpy.types.Scene, shot: ShotCamera, out: Path, opts: dict)
             "png": f"{name}.png", "exr": f"{name}.exr"}
 
 
+def lighting_mode() -> str:
+    """The lighting mode the scene's packages were built in (WOR-1897). A compare needs Game match;
+    a package report from before the switch has no mode and was built with the engine's limits."""
+    modes = {json.loads(obj.get(PROP_AREA_LIGHT_REPORT) or "{}").get("lighting_mode", LIGHTING_MODE_GAME_MATCH)
+             for obj in bpy.data.objects if obj.get(PROP_PACKAGE_ROOT)}
+    if modes - {LIGHTING_MODE_GAME_MATCH}:
+        raise SystemExit(f"the scene was built in the lighting mode {sorted(modes)}: build it again with "
+                         f"build_ship_scene.py, which sets {LIGHTING_MODE_GAME_MATCH}")
+    return LIGHTING_MODE_GAME_MATCH
+
+
 def main() -> None:
     opts = parse_args()
+    mode = lighting_mode()
     scene = bpy.context.scene
     out = opts["out"].resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -222,7 +240,7 @@ def main() -> None:
     shots = [render_shot(scene, cam, out, opts) for cam in cameras]
     report = {"scene": bpy.data.filepath, "device": device, "samples": scene.cycles.samples,
               "tonemap": "game_tonemap.display_map", "exposure": opts["exposure"],
-              "toe": float(opts["toe"]),
+              "toe": float(opts["toe"]), "lighting_mode": mode,
               "shots": shots}
     (out / "render_report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     print("SC_RENDER_REPORT " + json.dumps(report))

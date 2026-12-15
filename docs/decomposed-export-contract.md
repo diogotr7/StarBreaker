@@ -864,7 +864,11 @@ fields serialize as null rather than invented dimensions or distances.
 GLB extras preserve the entire LightInfo, including all states and source fields;
 the standard glTF intensity/range remain compatibility values.
 
-The Blender addon honours `shadow_casting` for `use_shadow`. On import and
+The Blender addon honours `shadow_casting` for `use_shadow` in its Game match
+lighting mode (scene setting `starbreaker_lighting_mode`, WOR-1897). In the
+Realistic mode, the default, every lamp casts a shadow, no lamp is light-linked
+and the baked probe fill is not built; the light power, window and
+`specular_multiplier` are the same in both. In Game match, on import and
 material refresh it links lamps with `affects_this_area_only` to receivers in
 their room with Cycles light linking. Each placed interior has its own receiver
 set per room GUID, shared by all segments of that room.
