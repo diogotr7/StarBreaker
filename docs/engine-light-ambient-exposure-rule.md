@@ -694,6 +694,40 @@ are settled from the files alone:
   offset. A Blender sun of strength `S` gives `S / π` on white (section 2), so the space
   scene's sun lamp is **`S = π · SunColor`** per channel (`SunColor` 1.185 / 0.840 / 0.647,
   `SunDir` 0.585 / 0.731 / 0.351 in the ship frame, the same for both ships).
+  **Corrected by WOR-2085:** the "grey rest" is not a grey term. The shaded sun is
+  `SunColor · AtmoSunLightRT`; see "The shaded sun colour" below, which replaces this rule.
+
+**The shaded sun colour is `SunColor · SunSpectralRadianceToLuminance` (WOR-2085).** Found on
+the WOR-2034 captures (Gladius, F7A Mk II, Scorpius, 400i), checked on all 14 Clipper /
+Hyun / WOR-2034 captures. Scripts: `ships/wor2085/tools/` (`lightchroma.py`, `atmosun.py`,
+`chroma_pred.py`).
+- **The hull's light colour does not depend on albedo.** On sun-lit ship pixels the game
+  HDR divided by the GBuffer albedo has R/G 1.12-1.13, B/G 0.79-0.81 on every ship and pose:
+  white 400i (albedo 0.68), dark F7A (0.022) and tinted Gladius / Scorpius alike. So it is
+  a light colour, not an added grey (a grey would move dark hulls far more than white ones).
+  `SunColor` itself is R/G 1.41, B/G 0.77.
+- **Where it comes from.** `TiledDeferredShadingCS` reads `ShadingParams.SunColor` (equal to
+  the logged value) and, when `ShadingParams.Flags & 2` (Flags is 3 in every capture),
+  multiplies it per pixel by `AtmoSunLightRT`, RGBE8-decoded as `xyz · 2^(a·255 − 128)`.
+  That target is written by `PlanetAtmospherics` `LightPassPS`:
+  `sunlight · RenderParams.Shading.SunSpectralRadianceToLuminance`, where `sunlight` is the
+  atmosphere transmittance (1 in deep space). Hair (`HairPBR`) and water use the same texture.
+- **The value.** Uniform over the frame in every capture: texel 125 157 162 / 129, so
+  **0.9804 / 1.2314 / 1.2706**. The shaded sun is then 1.162 / 1.034 / 0.822 (R/G 1.124,
+  B/G 0.795), luminance 1.05 against 0.90 for `SunColor` (+16%). Recorded per ship as
+  `SunSpectralRadianceToLuminance` in `reference/in-game/<Ship>/space/star_light.txt`.
+- **Checked.** Scaling the WOR-2035 renders per channel by it (the scene is linear in the sun;
+  the nebula world is ~3e-4) moves Blender's R/G from 1.26-1.46 to 1.00-1.16 and B/G to
+  0.57-0.83, against game 1.00-1.16 / 0.57-0.82: within 0.04 on all 8 ship / pose rows. The
+  per-channel render/game ratios become flat (e.g. 400i panel 0.92 / 0.92 / 0.92). The level
+  goes up by about 16-19%, so the old in-band luminance was partly the wrong colour.
+- **Rule:** the space scene's sun lamp is **`S = π · SunColor · SunSpectralRadianceToLuminance`**
+  per channel. It is the engine's own sun colour, so it holds for both lighting modes.
+- **Open:** `SunSpectralRadianceToLuminance` is a CPU-set constant of the planet atmosphere
+  render params; no DataCore struct or shader names its source, so it is read from a capture
+  for now. Before the exporter or the add-on builds a star, find where the engine derives it
+  (atmosphere preset of the system's planets, or the star's spectrum), and check whether it
+  is the same in another system.
 
 **The space scene, rendered (WOR-1818, 14 Dec).** Scripts and renders: `ships/wor1818/`
 (`space_render.py`, `cmp_space.py`, `passes_render.py`, `probe_pano.py`, `probe_ambient.py`,
@@ -778,7 +812,8 @@ intensity 1 (6), 2 (3), 2.5 (habitation), 4 (`EnvironmentLight`, cockpit); box
 intensity 0.5. The exporter skips the whole entity class (`SKIP_ENTITY_CLASSES` in
 `crates/starbreaker-3d/src/socpak.rs`), so neither the probe nor its cube reaches Blender.
 
-**Rule for both deep-space cases:** sun `S = π · SunColor`; lamps as WOR-1733 (no scale);
+**Rule for both deep-space cases:** sun `S = π · SunColor · SunSpectralRadianceToLuminance`
+(WOR-2085, above; was `π · SunColor`); lamps as WOR-1733 (no scale);
 interior ambient = albedo · DiffuseCube(n) · probe intensity inside the probe box, and no
 path-traced bounce in its place. Rendering it needs the probe exported (contract) and an
 add-on ambient term; tracked as WOR-1823.
