@@ -14,7 +14,9 @@ only (``blender_addon/AGENTS.md``, "Lighting mode").
 
 ``fade_window`` / ``camera_fade`` are the rule (bpy-free). ``apply_camera_fade`` builds it into a
 lamp's node tree: a Value node driven by the world distance from the lamp to ``scene.camera`` (a
-simple-expression driver: it follows a moved or switched camera and needs no Python auto-run), one
+simple-expression driver: it follows a moved or switched camera and needs no Python auto-run; the
+camera variables have a fallback value, because a variable that fails once, as in a scene with no
+camera yet, marks the driver invalid and Blender never evaluates it again, WOR-2040), one
 smoothstep Map Range per side, their product (node ``camera fade``) times the emission strength.
 ``lamp_game_terms`` mutes the link out of ``camera fade`` in Realistic, as it does the other terms.
 ``importer/area_lights.py`` calls it for each lamp with a record, in Game match.
@@ -108,6 +110,8 @@ def _drive_distance(tree: Any, node: Any, lamp: Any) -> None:
         camera.name, camera.type = f"c{axis}", "CONTEXT_PROP"
         camera.targets[0].context_property = "ACTIVE_SCENE"
         camera.targets[0].data_path = f"camera.matrix_world[3][{index}]"
+        camera.targets[0].use_fallback_value = True  # no scene camera: stay valid (WOR-2040)
+        camera.targets[0].fallback_value = 0.0
         own = driver.variables.new()
         own.name, own.type = f"l{axis}", "TRANSFORMS"
         own.targets[0].id = lamp
