@@ -2196,6 +2196,7 @@ not serialized.
 | `generated_provenance` | string or null | A JSON object **encoded as a string**: `resolved_canvas_ids`, `resolved_canvas_names`, `selected_style_source`, `selected_swf_source`, `render_backend`, `fallback_counters`, `unresolved_references`, `confidence`. |
 | `generated_confidence` | u8 or null | 0–100 score of how completely the binding resolved (content canvas, image source, record name, helper name). |
 | `ui_screen_aspect_w_over_h` | f32 or null | Physical aspect (width / height) of the screen mesh's render-target faces (`ui_pipeline/screen_aspect.rs`). It drives the render proportions of physical and radar screens; `null` when the mesh can't be measured. |
+| `ui_screen_corners` | 4 × [x, y, z] or null | The same render-target faces' vertices at the four UV corners, `[TL, TR, BR, BL]` (smallest u+v, largest u−v, largest u+v, smallest u−v), in the host mesh's model space (metres). The ship UI scoreboard pairs an in-game capture with the screen by this quad's shape (WOR-2009). Not part of the render identity. `null` when the faces can't be located or the mesh has no UVs; screens drawn on engine-built UI planes (helper-only nodes) have none. |
 
 The `generated_*` fields are filled only when the render succeeds; a failed
 render logs a warning and leaves them `null`.
