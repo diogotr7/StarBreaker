@@ -103,8 +103,9 @@ snap Blender, set `TMPDIR` to a folder under your home.
    `--samples N` is N samples in every pixel: the script turns Cycles' adaptive sampling
    off (WOR-1959). With it on, a pixel lit by a lamp the light tree rarely picks stops
    before that lamp is sampled. The Hyun cockpit ceiling was 0.4x of its value at 1024 spp
-   and stayed speckled at 4096. A script that renders compare shots without
-   `render_shots.py` must turn it off too.
+   and stayed speckled at 4096. Turning it off fixes that bias, not the noise: the speckle
+   is plain sample noise, so use the denoiser for a smooth look. A script that renders
+   compare shots without `render_shots.py` must turn it off too.
 
    The PNG is the game's SDR output of the EXR (`game_tonemap.py`, from
    `docs/game-tone-map-and-exposure.md`): `ToSRGB(HuePreservingShoulder(c * exposure))`.
