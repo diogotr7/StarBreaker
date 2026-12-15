@@ -4,7 +4,9 @@
 //! catalogue (`--wear`) and carrying items on ports (`--attach`), in an export root that the Blender add-on shares:
 //! missing files only, atomic writes, one lock for each export root
 //! (`starbreaker_3d::character::build`). `--json` prints one result object
-//! on stdout, errors included ([`build_result`]).
+//! on stdout, errors included ([`build_result`]). `character serve`
+//! (`crate::character_serve`) runs the same build with the game data loaded
+//! once ([`build_loaded`]).
 
 use std::path::{Path, PathBuf};
 
@@ -73,6 +75,14 @@ pub enum CharacterCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Keep the game data loaded and answer `build` requests, one JSON line
+    /// each on stdin, with one result line each on stdout; only the outfit
+    /// changes that need no export (contract, "Character serve").
+    Serve {
+        /// Path to Data.p4k [default: auto-discover]
+        #[arg(long)]
+        p4k: Option<PathBuf>,
+    },
     /// Count the face choices that `build --choices` would write, and
     /// estimate their size, with no export. Prints JSON.
     Choices {
@@ -95,7 +105,7 @@ pub enum CharacterCommand {
 }
 
 /// The choice set of `--choices` and `--style`.
-fn choice_set(kind: ChoiceSetKind, style: &[String]) -> ChoiceSet {
+pub(crate) fn choice_set(kind: ChoiceSetKind, style: &[String]) -> ChoiceSet {
     ChoiceSet::of(kind, style)
 }
 
@@ -104,7 +114,7 @@ const RESULT_VERSION: u32 = 5;
 
 /// The JSON result of `character build` (contract:
 /// `docs/decomposed-export-contract.md`, "Character build", "Result").
-fn build_result(output: &Path, package: &str, outcome: &std::result::Result<BuildOutcome, BuildError>) -> serde_json::Value {
+pub(crate) fn build_result(output: &Path, package: &str, outcome: &std::result::Result<BuildOutcome, BuildError>) -> serde_json::Value {
     let empty = || json!([]);
     let (scene, created, build, files, outfit, worn, not_worn, slots, errors) = match outcome {
         Ok(o) => (
@@ -175,6 +185,7 @@ impl CharacterCommand {
             Self::Build { output, package, chf, gender, p4k, texture_mip, wear, outfit, attach, choices, style, json } => {
                 (output, package, chf, gender, p4k, texture_mip, wear, outfit, attach, choice_set(choices, &style), json)
             }
+            Self::Serve { p4k } => return crate::character_serve::serve(p4k.as_deref()),
             Self::Choices { chf, gender, p4k, choices, style } => {
                 let value = match count_choices(chf.as_deref(), gender.as_deref(), p4k.as_deref(), &choice_set(choices, &style)) {
                     Ok(estimate) => json!({"schema": "starbreaker.character_choices", "version": 1, "ok": true, "estimate": estimate, "errors": []}),
@@ -230,17 +241,51 @@ fn build(
     attach: &[AttachRequest],
     choices: ChoiceSet,
 ) -> std::result::Result<BuildOutcome, BuildError> {
-    check_package_name(package)?;
     // Before the game data loads (2 s).
-    source_chf_args(chf, gender)?;
-    if let Some(gender) = gender {
-        gender.parse::<Gender>().map_err(|e| BuildError::new("invalid_input", e))?;
-    }
+    check_request(package, chf, gender)?;
     let game_data = |e: CliError| BuildError::new("game_data", e.to_string());
     let (p4k, dcb_bytes) = load_dcb_bytes(p4k_path, None).map_err(game_data)?;
     let p4k = p4k.ok_or_else(|| BuildError::new("game_data", "Data.p4k is required"))?;
     let db = starbreaker_datacore::Database::from_bytes(&dcb_bytes).map_err(|e| BuildError::new("game_data", e.to_string()))?;
-    let (source_kind, source_file, chf_bytes) = source_chf(&p4k, chf, gender)?;
+    let loaded = Loaded { p4k: &p4k, db: &db };
+    build_loaded(&loaded, output, package, chf, gender, texture_mip, wear, outfit, attach, choices, false)
+}
+
+/// The game data of a build, loaded once (`character serve` keeps it).
+pub(crate) struct Loaded<'a> {
+    pub p4k: &'a starbreaker_p4k::MappedP4k,
+    pub db: &'a starbreaker_datacore::Database<'a>,
+}
+
+/// The argument errors of a build request that need no game data.
+pub(crate) fn check_request(package: &str, chf: Option<&Path>, gender: Option<&str>) -> std::result::Result<(), BuildError> {
+    check_package_name(package)?;
+    source_chf_args(chf, gender)?;
+    if let Some(gender) = gender {
+        gender.parse::<Gender>().map_err(|e| BuildError::new("invalid_input", e))?;
+    }
+    Ok(())
+}
+
+/// [`build`] with the game data loaded. `fast_only`: an outfit change that
+/// needs an export is refused (`needs_export`) and nothing is exported
+/// ([`CharacterRequest::fast_only`]).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_loaded(
+    loaded: &Loaded<'_>,
+    output: &Path,
+    package: &str,
+    chf: Option<&Path>,
+    gender: Option<&str>,
+    texture_mip: u32,
+    wear: &[String],
+    outfit: bool,
+    attach: &[AttachRequest],
+    choices: ChoiceSet,
+    fast_only: bool,
+) -> std::result::Result<BuildOutcome, BuildError> {
+    check_request(package, chf, gender)?;
+    let (source_kind, source_file, chf_bytes) = source_chf(loaded.p4k, chf, gender)?;
     let request = CharacterRequest {
         package,
         source_kind,
@@ -251,8 +296,9 @@ fn build(
         outfit,
         attach,
         choices,
+        fast_only,
     };
-    build_character(&p4k, &db, output, &request)
+    build_character(loaded.p4k, loaded.db, output, &request)
 }
 
 /// `character choices`: the estimate of a choice set for a character.

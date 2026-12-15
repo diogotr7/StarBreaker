@@ -4,7 +4,8 @@
 (`cli_job.CliJob`) under a `key` and returns at once; `_tick`, a
 `bpy.app.timers` function, polls every running call so Blender does not
 freeze. Several calls run at once (WOR-1918): the new-character build
-(`PROGRESS_KEY`) and the outfit changes (`armour_ops`, one key per call).
+(`PROGRESS_KEY`) and the outfit changes (`armour_ops`, one key per call); an
+outfit change asks the kept `character serve` process first (`cli_server`, WOR-2002).
 `STARBREAKER_OT_character_build_cancel` ends one call (its `key`) or all.
 The state is on the window manager (`PROP_*` below, not saved in the
 `.blend`); `draw_job_status` draws the running calls for the builder panel
@@ -28,6 +29,7 @@ from bpy.props import IntProperty, StringProperty
 from . import app_link, progress
 from .cli_command import InvalidRequest, ProgramNotFound, build_arguments, find_program
 from .cli_job import CliJob
+from .cli_server import ServedJob, close_server
 from .cli_result import BuildResult
 
 PROP_RUNNING = "starbreaker_character_job_running"
@@ -151,6 +153,7 @@ def start_build(
     prefs = _prefs()
     try:
         program = find_program(_abspath(getattr(prefs, "starbreaker_program", "")))
+        data_p4k = _abspath(getattr(prefs, "data_p4k", ""))
         args = build_arguments(
             program,
             _abspath(export_root),
@@ -158,14 +161,16 @@ def start_build(
             chf=_abspath(chf),
             gender=gender,
             texture_mip=texture_mip,
-            data_p4k=_abspath(getattr(prefs, "data_p4k", "")),
+            data_p4k=data_p4k,
             wear=wear,
             outfit=outfit,
             attach=attach,
             choices=choices,
             styles=styles,
         )
-        _calls[key] = _Call(CliJob.start(args), label, on_success, on_failure)
+        # An outfit change goes to the kept `character serve` first (WOR-2002).
+        job = ServedJob.start(args, data_p4k) if outfit else CliJob.start(args)
+        _calls[key] = _Call(job, label, on_success, on_failure)
     except (ProgramNotFound, InvalidRequest) as exc:
         _set_state(job_running(), str(exc), "")
         return str(exc)
@@ -260,6 +265,7 @@ def unregister() -> None:
         call.job.cancel()
         progress.end(key, "")
     _calls.clear()
+    close_server()
     if bpy.app.timers.is_registered(_tick):
         bpy.app.timers.unregister(_tick)
     for cls in reversed(CLASSES):

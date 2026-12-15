@@ -117,6 +117,7 @@ fn a_swap_to_a_new_piece_adds_files_only() {
         outfit: false,
         attach: &[],
         choices: Default::default(),
+        fast_only: false,
     };
     let first = build_character(&p4k, &db, &root, &request(&[])).unwrap();
     assert!(first.created);
@@ -249,11 +250,31 @@ fn a_take_off_from_existing_assets_matches_the_full_export() {
         outfit: true,
         attach: &[],
         choices: Default::default(),
+        fast_only: false,
     };
     static WITH_CORE: std::sync::LazyLock<Vec<String>> = std::sync::LazyLock::new(|| vec![UNDERSUIT.into(), CORE.into()]);
     static TAKE_OFF: std::sync::LazyLock<Vec<String>> = std::sync::LazyLock::new(|| vec![UNDERSUIT.into()]);
+    // `fast_only` (`character serve`, WOR-2002): a new package needs an export.
+    let fast_only = |wear: &'static [String]| CharacterRequest { fast_only: true, ..request(wear) };
+    let refused = build_character(&p4k, &db, &root, &fast_only(&[])).unwrap_err();
+    assert_eq!(refused.code, "needs_export", "{refused}");
+    assert!(!root.join("Packages/Fast_LOD0_TEX4/scene.json").exists());
     build_character(&p4k, &db, &root, &request(&[])).unwrap();
+    // A piece whose assets are not in the root needs an export: no package file changes.
+    let before = files(&root);
+    let refused = build_character(&p4k, &db, &root, &fast_only(&WITH_CORE)).unwrap_err();
+    assert_eq!(refused.code, "needs_export", "{refused}");
+    let after = files(&root);
+    let package_files = |files: &BTreeMap<PathBuf, (SystemTime, u64)>| {
+        files.keys().filter(|p| p.starts_with(root.join("Packages"))).cloned().collect::<Vec<_>>()
+    };
+    assert_eq!(package_files(&before), package_files(&after));
     let with_core = build_character(&p4k, &db, &root, &request(&WITH_CORE)).unwrap();
+    // With its assets in the root, `fast_only` answers as `character build` does.
+    let served = build_character(&p4k, &db, &root, &fast_only(&WITH_CORE)).unwrap();
+    let built = build_character(&p4k, &db, &root, &request(&WITH_CORE)).unwrap();
+    assert_eq!(serde_json::to_value(&served).unwrap(), serde_json::to_value(&built).unwrap());
+    assert_eq!(served.outfit, with_core.outfit);
 
     // The take-off's outfit, from the full export and from the fast one.
     let parsed = starbreaker_chf::ChfFile::from_chf(&chf).unwrap().parse().unwrap();
