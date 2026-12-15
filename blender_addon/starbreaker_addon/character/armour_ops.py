@@ -72,6 +72,7 @@ def request_outfit(context: bpy.types.Context, wear: list[str], attach: list[str
         choices=str(choice_set.get("set") or ""),
         styles=[str(s) for s in choice_set.get("styles") or []],
         on_success=lambda result: apply_outfit(scene_name, result),
+        label="Changing the outfit",
     )
 
 
