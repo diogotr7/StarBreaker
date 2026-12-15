@@ -205,14 +205,16 @@ fn draw_non_text_node(
     // and skip the flat authored fill. Falls through to the normal draw when no
     // fetcher / geometry is available (tests, non-vehicle exports).
     //
-    // The displayed hologram is the one carrying an authored holo tint
-    // (`background_fill_colour`); a sibling runtime-image without a tint (the
-    // self diagram's secondary "old man vehicle" placeholder) is not painted.
+    // The displayed hologram is the one carrying an authored holo tint (its
+    // background fill, as a resolved colour OR a style token such as `Bright` —
+    // resolved exactly as the flat fill below resolves it); a sibling
+    // runtime-image without a tint (the self diagram's secondary "old man
+    // vehicle" placeholder) is not painted.
     if node
         .node_type
         .eq_ignore_ascii_case("BuildingBlocks_WidgetRuntimeImage")
         && let Some(fetcher) = ctx.hologram_fetcher
-        && let Some(tint) = node.background_fill_colour
+        && let Some(tint) = resolved_background_fill(node, ctx)
     {
         // The hologram is a full-screen background 3D render, not 2D UI confined
         // to the inset MFD content sub-rect. Fill the image WIDTH and run from
@@ -346,16 +348,7 @@ fn draw_non_text_node(
     let skip_background_fill =
         (node.custom_shape.is_some() && node.asset_ref.is_some()) || is_list_container;
     if !skip_background_fill {
-        let resolved_background_fill = node.background_fill_colour.or_else(|| {
-            node.background_fill_colour_token
-                .as_deref()
-                .and_then(|token| resolve_surface_colour_token(ctx, token))
-                .map(|mut fill| {
-                    fill[3] *= node.background_fill_alpha.unwrap_or(1.0);
-                    fill
-                })
-        });
-        if let Some(fill) = resolved_background_fill
+        if let Some(fill) = resolved_background_fill(node, ctx)
             && fill[3] > 0.005
         {
             let fill_rect = inset_fill_rect_for_token_border(node, rect, tsk_rect);
@@ -629,6 +622,22 @@ pub(crate) fn resolve_colour_token(ctx: &ComposeContext<'_>, token: &str) -> Opt
     }
     crate::style::colour_roles::bb_colour_style_enum_index(&key)
         .and_then(|slot| style_colour_slot_rgba(ctx, slot))
+}
+
+/// A node's background fill: the resolved `background_fill_colour`, else its
+/// `background_fill_colour_token` resolved as a surface colour and scaled by
+/// `background_fill_alpha`. Shared by the flat fill and the runtime-image
+/// hologram tint so both read the authored fill the same way.
+fn resolved_background_fill(node: &UiIrNode, ctx: &ComposeContext<'_>) -> Option<[f32; 4]> {
+    node.background_fill_colour.or_else(|| {
+        node.background_fill_colour_token
+            .as_deref()
+            .and_then(|token| resolve_surface_colour_token(ctx, token))
+            .map(|mut fill| {
+                fill[3] *= node.background_fill_alpha.unwrap_or(1.0);
+                fill
+            })
+    })
 }
 
 /// SURFACE (shape-fill) token resolution: pure enum indexing — `Accent1`

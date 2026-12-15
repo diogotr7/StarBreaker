@@ -1839,6 +1839,70 @@ mod tests_c {
         );
     }
 
+    /// The live SELF-STATUS "Own Vehicle Hologram" authors its holo tint as a
+    /// style TOKEN (`BackgroundColor` → `Bright`), not a resolved colour. The
+    /// hologram gate must resolve the tint the same way the flat fill does;
+    /// otherwise the hologram is skipped and the full-screen `Bright` fill
+    /// paints the MFD blank (WOR-2026).
+    #[test]
+    fn hologram_tint_from_background_fill_token_still_composites() {
+        struct StubHolo;
+        impl crate::pipeline::HologramFetcher for StubHolo {
+            fn fetch_vehicle_hologram(
+                &self,
+                width: u32,
+                height: u32,
+                _tint: [f32; 4],
+            ) -> Option<crate::pipeline::HologramImage> {
+                // Synthetic marker: opaque GREEN.
+                Some(crate::pipeline::HologramImage {
+                    width,
+                    height,
+                    rgba: [0u8, 255, 0, 255].repeat((width * height) as usize),
+                })
+            }
+        }
+
+        let mut document: UiIrDocument = serde_json::from_str(include_str!(
+            "../../tests/fixtures/ui_ir/expected_testroot_ir.json"
+        ))
+        .expect("golden fixture should parse");
+        document.nodes.truncate(1);
+        let node = &mut document.nodes[0];
+        node.node_type = "BuildingBlocks_WidgetRuntimeImage".to_string();
+        node.background_fill_colour = None;
+        node.background_fill_colour_token = Some("Bright".to_string());
+        node.is_active = true;
+        node.custom_shape = None;
+        node.asset_ref = None;
+        node.alpha = 1.0;
+        let rect = node.computed_rect;
+
+        let asset_fetcher = StubFetcher { images: HashMap::new() };
+        let atlas = AtlasLibrary::new(&asset_fetcher, Some("drak"));
+        let style = stub_style();
+        let defaults = crate::defaults::DefaultValueRegistry::with_well_known_path_defaults();
+        let assets = minimal_swf_assets();
+        let holo = StubHolo;
+        let ctx = ComposeContext {
+            style: &style,
+            defaults: &defaults,
+            assets: &assets,
+            hologram_fetcher: Some(&holo),
+        };
+        let img = render_ui_ir_document(&document, &ctx, &atlas).expect("IR render should succeed");
+        let px = (rect.x + rect.w * 0.5) as u32;
+        let py = (rect.y + rect.h * 0.5) as u32;
+        let centre = img.get_pixel(px.min(img.width() - 1), py.min(img.height() - 1)).0;
+        // Flat Bright fill (the bug) reads ~[255, 255, 233]: red ≈ green. The
+        // composited hologram is green-dominant (the fixture node's own overlay
+        // chrome may lighten it, so compare channels rather than require pure green).
+        assert!(
+            centre[1] > 150 && centre[1] as i32 - centre[0] as i32 > 60 && centre[1] > centre[2],
+            "token-tinted hologram should composite (green), not the flat Bright fill; got {centre:?}"
+        );
+    }
+
     /// A `WidgetTextField`'s `StrokeColor` is its glyph outline, NOT a box around
     /// the field rect — `node_draws_rect_stroke` must exclude text fields so the
     /// DRAK velocity-num readouts (white ~0.64α text StrokeColor) don't render a
