@@ -22,9 +22,13 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent))
+import blender_user_config  # noqa: E402
 
 PROBE = Path(__file__).with_name("character_take_off_probe.py")
 BLENDER = Path(os.environ.get("BLENDER_BIN", ""))
@@ -45,7 +49,7 @@ def _run(port: str, mode: str) -> dict:
         done = subprocess.run(
             [str(BLENDER), "-b", "--factory-startup", "--python-exit-code", "1", "--python", str(PROBE), "--",
              str(ROOT), str(ROOT / "fresh.json"), port, mode, str(out)],
-            capture_output=True, text=True, timeout=600,
+            capture_output=True, text=True, timeout=600, env=blender_user_config.env(Path(folder) / "blender_config"),
         )
         if done.returncode != 0 or not out.is_file():
             raise AssertionError(done.stdout[-3000:] + done.stderr[-3000:])

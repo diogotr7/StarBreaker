@@ -15,6 +15,10 @@ from pathlib import Path
 import bpy
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import blender_user_config  # noqa: E402
+
+blender_user_config.require_own()  # it sets the export folder (WOR-2049)
 argv = sys.argv[sys.argv.index("--") + 1:]
 export_root, scene_rel, shot_dir = argv[0], argv[1], Path(argv[2])
 clicks = [tuple(int(v) for v in point.split(",")) for point in argv[3:]]
