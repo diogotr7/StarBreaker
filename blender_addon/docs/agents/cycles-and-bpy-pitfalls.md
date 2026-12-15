@@ -1,0 +1,56 @@
+# Cycles and bpy pitfalls
+
+Blender API and Cycles behaviour that cost real time. Moved from `blender_addon/AGENTS.md` (WOR-2068); paths are relative to `blender_addon/` unless they start with `../`.
+
+- Cycles treats an empty light-link receiver collection as unrestricted. Add an Empty to
+  a receiver set that has no geometry to suppress its lamps (WOR-1863).
+- Cycles allows 64 receiver collections and 64 light sets per scene (all packages together; a
+  set = one distinct membership of an object, the default set included, so 63 one-mesh rooms fit).
+  Past it Cycles prints `Maximum number of light linking ... exceeded` and drops links: those
+  lamps light everything. The Empty of an empty room counts too. `runtime/light_link_budget.py`
+  keeps the area pass within it (WOR-1892).
+- Cycles Light Path (5.3, WOR-1828): `Transparent Depth` counts every transparent pass of the whole
+  path (not reset at a diffuse/glossy bounce), so it is no "first hit" test for a later ray; a
+  transparent pass keeps the ray origin, so `Ray Length` at the next hit is from the last scatter.
+- Blender keeps 63 characters of a node label and cuts the rest silently; put long text in a custom property.
+- `Object.matrix_local` reads back from `matrix_world`: on a new object (no depsgraph update yet)
+  the value just set is not returned. Keep the matrix you set; do not read it back.
+- Cycles refuses a shader past its SVM stack (255 slots): the log says `out of SVM stack space,
+  shader "<name>" too big` and the material renders black. Values shared by several chains into
+  one closure stay on the stack, so a chain of N projectors costs O(N) (WOR-1623; why
+  projected decals draw on decal meshes, WOR-1630). Grep a render log for it before you trust a black surface.
+- Cycles ends a ray black after `transparent_max_bounces` transparent passes (default 8). Hair
+  cards stack up to ~80 deep, so a beard showed hard black strand shapes (WOR-2059). Import and
+  material refresh set Cycles' maximum, 1024 (`runtime/transparent_depth.py`); a probe that
+  builds its own scene must set it too.
+- If Cycles drops images or the linker fails with a very large file-descriptor limit,
+  lower `ulimit -n` in the probe shell (WOR-683); check image-load errors before trusting a render.
+- Hair and skin packed-alpha images need a separate datablock from shared decal images;
+  request `alpha_mode="CHANNEL_PACKED"` from `_image_node`, never mutate a shared image's alpha mode.
+- Node tree build cost (Blender 5.3, measured in WOR-828): each `interface.new_socket`, `node_groups.new`
+  and `ID.copy` updates the whole file (about 1 ms in a ship). Each `links.new`, `nodes.new` and node
+  property set updates the whole tree (cost grows with its node count). `verify_limits=False` does not
+  help, and a link to the empty socket of a Group Input does not make an interface socket from Python.
+  `graph_emit` copies a group with the same interface instead of making its sockets again. A node group
+  with 0 users is not saved. A node or link change also costs time in proportion to the node trees in
+  the file (0.07 ms at 2,000 materials, 1.2 ms at 7,000; `ID.copy` stays ~0.7 ms): when a run makes
+  thousands of materials, do the node edits first and copy last (`projected_decals._retarget`, WOR-1630).
+- Never key a cache by `id(record)` unless the cache keeps the record: a freed record gives its
+  id to a new one (a translated material was built from another material's graph).
+- `Mesh.materials.clear()` also deletes the face attribute `material_index` (all faces fall to
+  slot 0). To strip materials, remove them from `bpy.data.materials` and keep the slots.
+- With a .blend open, `bpy.data.images.load(abs_path)` stays absolute when saved. Files for
+  another user (the owner cannot read the agent's home folder, `~`) need relative image paths and a relative
+  `starbreaker_scene_path`: see `make_paths_relative` in `tests/shader_graph_bench.py`.
+- `save_pre` handlers get the target path as first argument; `bpy.data.filepath` is still the
+  old path. A package `.blend` saved out of its package folder records `starbreaker_export_root`
+  there; an unanchored relative scene path outside its package folder is refused (WOR-1338).
+- VIEW_3D `Region.active_panel_category` is read-only (`AttributeError`) while the sidebar has
+  not drawn yet: it reads `UNSUPPORTED` (Blender 5.3.1, WOR-1480). Set it only after the first
+  draw; the load-post path retries from a short deferred timer.
+- A package `scene.blend` links its meshes by `//../../Data/...` paths. Save a copy elsewhere with
+  `save_as_mainfile(relative_remap=True)`, or the copy opens with no ship meshes (WOR-1320).
+- Python can edit a mesh linked from a library (face `material_index`, `data.materials`), but the
+  edit is not saved: the file reads the mesh from its library again. Make it local first
+  (`BuildersMixin._local_mesh_for_edit`); a headless check must reopen the saved file (WOR-1367).
+- Blender 5.3 `FunctionNodeCompare` has only the inputs of its data type: INT `A`/`B` are `inputs[0]`/`[1]`.

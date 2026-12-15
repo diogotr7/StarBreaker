@@ -1,0 +1,45 @@
+# PackageImporter detail
+
+What each importer mixin does and the scene settings it reads. Moved from `blender_addon/AGENTS.md` (WOR-2068); paths are relative to `blender_addon/` unless they start with `../`.
+
+`TranslatedMixin` (`importer/translated.py`) builds a material from the shader
+graph of its variant (`docs/shader-graph-contract.md`): plan in the bpy-free
+`runtime/shader_graph_plan.py`, shared groups in `importer/graph_emit.py`,
+`SB To Principled <type>` in `importer/to_principled.py`. The scene setting
+`starbreaker_material_source` (`Auto`, `Translated`) selects it. A material with no
+graph gets `SB_MissingData` (`importer/missing_data.py`); only a family in
+`EXCLUDED_FAMILIES` (sky, water, planet, beams, particles, clouds, Ping, debug/tool shaders)
+still gets the hand-made `_build_principled_material` (`importer/builders.py`).
+The scene setting `starbreaker_translated_parallax` (default on) selects the
+graph of a material with parallax: off uses its `without_parallax` record,
+a smaller graph. A material records its graph (`starbreaker_translated_variant`);
+a material refresh builds it again when the setting selects the other graph.
+The scene setting `starbreaker_season` (0..1, user-set) is the `view` input `season`:
+an Attribute node of type View Layer reads it at render time, so no refresh is needed.
+The scene settings `starbreaker_adapted_luminance` / `starbreaker_mean_log_luminance`
+(defaults 0.18 / log2 0.18) are the `view` inputs `adapted_luminance` / `mean_log_luminance`,
+read the same way: DBA_GLOBAL screens scale by `adapted / 0.18`. Meter Exposure and
+`render_shots.py` set them (`view_exposure.settle_exposure_state`, WOR-1547).
+The engine glow control writes the graph input `Emission Strength` (linear
+glow) only while "Engines: Thrust" is on (`starbreaker_engine_glow_on`, WOR-1967): a
+package starts idle (`default_state`), targets keep their own glow, and turning it off
+writes each target's `static_glow` into its glow copy. The shared glow control writes `Glow + strength` into a hand-port
+group and `400 * (Glow + strength)^2` (linear glow) into a translated one.
+A glow copy of a material follows the build of that material.
+`ProjectedDecalsMixin` (`importer/projected_decals.py`) runs after an import and each
+material refresh: an Empty (CUBE = the box) per `interiors[].projectors[]` record under
+its container anchor, and, with the scene setting `starbreaker_projected_decals` (default
+on: the owner's compatibility rule, WOR-1078), decal meshes (WOR-1630): the receiver faces
+cut to the box (`importer/projected_decal_meshes.py`, bpy-free cut and draw layers in
+`runtime/projected_decal_geometry.py`), parented to the receiver and lifted by draw layer, with a
+copy of the receiver material that has `SB Projected Decal` (`importer/projected_decal_nodes.py`)
+in front of `SB To Principled`. Receiver materials are not changed. Composed decals carry named assumptions; their count is the package root's
+`starbreaker_projector_report`, apart from the translation report. Math, refusals and the
+reference composition: bpy-free `runtime/projected_decal_utils.py` / `_blend.py`
+(rules: `../docs/retirement/projector-composition.md`).
+Tests that stub mixin modules by name
+(`test_scene_instances.py`) must list every mixin module.
+
+Orchestration owns `create_light`, interior placement, and the
+top-level import loop. When adding a new per-entity behaviour, add it
+as its own mixin rather than bloating orchestration.

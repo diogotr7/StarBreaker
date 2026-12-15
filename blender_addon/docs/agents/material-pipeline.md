@@ -1,0 +1,97 @@
+# Material pipeline notes
+
+Material build, reuse, refresh and decal rules. Moved from `blender_addon/AGENTS.md` (WOR-2068); paths are relative to `blender_addon/` unless they start with `../`.
+
+- Load-post material auto-refresh must treat local placeholder materials with no
+  node tree as "needs refresh"; saved refreshed materials are local too, so
+  checking only for linked materials is insufficient.
+- A colour texture is stored sRGB or linear, for each texture and not for each slot. The exporter
+  marks the PNG (`sRGB` chunk, or `gAMA` 1.0 for linear) and Blender does not read the mark:
+  a hand-port colour image gets its colour space from `runtime/image_encoding.py`.
+- Exported normal images are in the game's channel order: a hand-port Normal Map node needs
+  `importer/game_normal.py`'s conversion (red = green, green = 1 − red) on the base colour.
+
+- Translated material reuse must compare the stored scene wear with the current slider,
+  in both the importer cache and the saved material reuse path. A matching variant key
+  alone does not make a material current (WOR-1005).
+- Returning to the authored paint must restore per-instance palettes and sidecars,
+  including after palette-only paint; exterior components can have distinct palettes.
+
+- A driver in a shared node group reads scene values with a `CONTEXT_PROP` variable
+  (`ACTIVE_SCENE`), not a `SINGLE_PROP` bound to one scene (WOR-1301). A headless probe of a
+  node-tree driver needs an object using the material in the scene; read the value through
+  `tree.evaluated_get(depsgraph)`.
+- Translated graphs read the mesh colour attribute `Color` (RGB and alpha): a new mesh given a
+  translated material without it renders near black (WOR-1348). Copy it from the source mesh.
+- **Glass** uses a Light Path trick to stay visible through stacked
+  interior+exterior panes.
+- **Sidedness** follows the engine (`CullMode = Back` in the camera and shadow passes): a
+  material whose sidecar has `alpha_config.cull_back = true` goes through
+  `StarBreaker Runtime Backface Cull` (camera rays pass its back face; shadow rays pass the
+  face the light sees from behind). Do not read `two_sided` for this: some techniques draw
+  with `CullMode = None` whatever the MTL says (HairPBR cards). Exports without `cull_back`
+  keep both sides (WOR-1379).
+- **POM decals** gate host-material tinting: decals with POM height
+  inherit the host palette; flat MeshDecals do not. A translated relief-only
+  POM face draws a clone of its host face's material with the decal's diffuse and
+  normal in it (`importer/relief_pom_host_binding.py`, WOR-1388); the decal faces
+  hold the host's UVs/colour, their own in `starbreaker_decal_*`. With no translated
+  host the face keeps the camera-ray multiply overlay (`importer/relief_pom_overlay.py`, WOR-1378).
+  A clone is `host.copy()` and carries the host's recorded .mtl ID: its slot must map to no ID
+  (`slot_ids.is_decal_host_variant`), or a repaint draws the plain host there (WOR-1549).
+  Clones sit on the SHARED mesh, named per (decal, host): a stale one is rebuilt with `user_remap`,
+  never removed under another mesh's faces; a refresh returns old object overrides of clone slots to
+  `DATA` (`slot_ids.release_generated_slot_overrides`, WOR-1580). A stale `__host_<channel>` /
+  `__host_<key>` clone is retired, never removed mid-rebind: the rebind still holds it
+  (`_retire_stale_decal_host_variant`: rename, `user_remap`, orphan queue; WOR-1585).
+- An inactive decal (`activation_state`, base colour only at run time: a render target,
+  the palette's decal texture) that does not translate is NoDraw, not `SB_MissingData`
+  (`missing_data.hidden_when_untranslated`, WOR-1395).
+- A `$RenderToTexture` input on an object with no UI image reads `SB Render Target No Image`
+  (generated 1×1, all channels 0; `translated.render_target_no_image`, WOR-1416/WOR-1519), not `SB_MissingData`.
+- `SB_MissingData` emits only for camera rays (Light Path `Is Camera Ray`); other rays get no
+  closure, so the marker lights nothing (WOR-1415). Probe: `tests/test_missing_data_blender.py`.
+- Emission of `SB To Principled` and hand-port principled materials goes through
+  `importer/emission_gate.py` (WOR-1973): in Game match only camera rays, a view through glass and
+  the camera's first reflection (the engine's SSR, WOR-2041; it also reflects glows off screen,
+  which SSR cannot: a known overshoot) see a glow; it lights nothing, as in the
+  engine. The gate reads the scene flag `starbreaker_game_match` (View Layer Attribute), kept in step
+  by `lighting_mode.sync_game_match_flag`, which also turns emission sampling off on the gated
+  materials in Game match (a light sample sees the gate at 0, so MIS would cut the reflection).
+  Probe: `tests/test_emission_camera_blender.py`.
+- Each POM face takes the host whose *surface* is nearest its centre
+  (`runtime/decal_host_utils.py`): not host face *centres* (a big panel's lie far off)
+  and not one host per island (a stud strip crosses panel seams) (WOR-1377).
+- **Shimmerscale paint** green channel is documented as engine-authored
+  teal. Primary channel handling uses palette tint as the dominant colour.
+- **Interior palette** routes through the exterior palette for
+  specific ship parts (chairs) that DataCore marks as interior-paint
+  targets.
+- POM node groups collapse to a small fixed set instead of one per
+  texture.
+- **POM (parallax-occlusion) relief** is a port of the upstream
+  [scorg-tools/Blender-Tools](https://github.com/scorg-tools/Blender-Tools)
+  addon (not vendored in this repo). Before
+  touching it read `../docs/blender-pom-parallax-occlusion.md` — it
+  documents the `POM_Vector` chain, the `Scale`/`Bias`/`Layers`
+  parameters, and the failure modes that cost real time. The non-obvious
+  ones: the height sampler **must be `REPEAT`** (`CLIP` collapses the
+  ray-march → inert Bias + a constant UV shift); `Bias` is the
+  **reference plane** = the height-map background (top-left pixel), not
+  0.5 — getting it wrong reads as a recessed "hole", and that is a
+  mid-level problem, **not** a `Scale` problem; mirrored-UV faces need
+  the `starbreaker_bitangent_sign` correction or vertical parallax
+  inverts; and `image.pixels`/`image.size` are unreliable mid-import
+  (read the background from a fresh throwaway image load). Diagnose POM
+  with data (Bias/Scale distribution across nodes, pixel-diffs, UV
+  winding), not by eyeballing renders — motion artifacts don't show in
+  stills.
+- Imported meshes without authored normals get a **Weld** + **Weighted
+  Normal modifier** (Face Area, Weight=50, Threshold=0.01) to smooth
+  shading across flat faces. Meshes with authored normals carry
+  them as the `custom_normal` corner attribute instead and get neither
+  (both would override or misdecode them).
+
+See `../docs/blender-material-contract-naming-rules.md` for the
+in-repo material contract and `../docs/blender-pom-parallax-occlusion.md`
+for the POM runbook.
