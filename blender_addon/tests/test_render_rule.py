@@ -34,6 +34,7 @@ def _import_render_shots():
     fakes["starbreaker_addon.runtime.view_exposure"].settle_exposure_state = object
     consts = fakes["starbreaker_addon.runtime.constants"]
     consts.LIGHTING_MODE_GAME_MATCH = consts.PROP_AREA_LIGHT_REPORT = consts.PROP_PACKAGE_ROOT = ""
+    consts.LIGHTING_MODE_REALISTIC = consts.SCENE_LIGHTING_MODE_PROP = ""
     fakes["starbreaker_addon.runtime.render_rule"] = render_rule
     with mock.patch.dict(sys.modules, fakes), mock.patch.object(sys, "path", [str(SCRIPTS), *sys.path]):
         sys.modules.pop("render_shots", None)

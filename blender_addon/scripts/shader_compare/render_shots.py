@@ -3,7 +3,10 @@
     blender -b --factory-startup <scene.blend from build_ship_scene.py> \
         --python blender_addon/scripts/shader_compare/render_shots.py -- \
         <out dir> --camera <name>.json [--camera ...] [--samples 64] [--device gpu|cpu] \
-        [--exposure auto|1.0] [--toe 0.0] [--resolution WxH]
+        [--exposure auto|1.0] [--toe 0.0] [--resolution WxH] [--engine cycles|workbench]
+        [--lighting-mode GAME_MATCH|REALISTIC]
+
+The agents' front end is ``render-shot`` (CLI and MCP server, WOR-2073); it runs this script.
 
 The render rule (WOR-1317, WOR-1986; ``runtime/render_rule.py``): denoise is always on, with
 OpenImageDenoise on the GPU (the GPU devices are turned on also for ``--device cpu``, so the
@@ -33,6 +36,12 @@ A fixed exposure ``e``: adapted luminance ``0.18 / e``.
 
 The scene must be built in the Game match lighting mode (``build_ship_scene.py`` sets it; WOR-1897):
 the script stops on a package built in Realistic, and the report records the mode.
+``--lighting-mode`` switches the scene to that mode first, the way the add-on's Lighting setting
+does (the probe and area light passes run again, ``runtime/lighting_mode.py``), then checks it.
+
+``--engine workbench`` (WOR-2073) is a layout check (placement, framing, visibility): it renders
+``<name>.png`` with the Workbench engine (flat shading, no material, no light) and nothing else:
+no EXR, no exposure, no lighting mode. It is never evidence for colour or brightness.
 
 Memory: ``nvidia-smi`` samples the GPU's used memory every 100 ms during the render
 (``gpu_peak_mib``) and once before it (``gpu_idle_mib``). The first shot's idle value
@@ -60,7 +69,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from starbreaker_addon.runtime.auto_exposure import MIDDLE_GREY, auto_exposure  # noqa: E402
 from starbreaker_addon.runtime.view_exposure import set_exposure_state, settle_exposure_state  # noqa: E402
 from starbreaker_addon.runtime.constants import (  # noqa: E402
-    LIGHTING_MODE_GAME_MATCH, PROP_AREA_LIGHT_REPORT, PROP_PACKAGE_ROOT,
+    LIGHTING_MODE_GAME_MATCH, LIGHTING_MODE_REALISTIC, PROP_AREA_LIGHT_REPORT, PROP_PACKAGE_ROOT,
+    SCENE_LIGHTING_MODE_PROP,
 )
 from starbreaker_addon.runtime.render_rule import (  # noqa: E402
     DEFAULT_SAMPLES, apply_render_rule, check_samples, enable_gpu_devices,
@@ -68,6 +78,8 @@ from starbreaker_addon.runtime.render_rule import (  # noqa: E402
 from game_tonemap import display_map  # noqa: E402
 
 CAMERA_PREFIX = "SC shot "
+ENGINES = {"cycles": "CYCLES", "workbench": "BLENDER_WORKBENCH"}
+LIGHTING_MODES = (LIGHTING_MODE_GAME_MATCH, LIGHTING_MODE_REALISTIC)
 SMI_QUERY = ["--query-gpu=memory.used", "--format=csv,noheader,nounits"]
 
 
@@ -76,7 +88,8 @@ def parse_args() -> dict:
     if not argv:
         raise SystemExit(__doc__)
     opts = {"out": Path(argv[0]), "camera": [], "samples": DEFAULT_SAMPLES, "device": "gpu",
-            "exposure": "auto", "toe": "0.0", "resolution": None}
+            "exposure": "auto", "toe": "0.0", "resolution": None, "engine": "cycles",
+            "lighting-mode": None}
     rest = iter(argv[1:])
     for flag in rest:
         if flag == "--camera":
@@ -87,6 +100,10 @@ def parse_args() -> dict:
             raise SystemExit(f"unknown argument {flag}")
     if not opts["camera"]:
         raise SystemExit("give at least one --camera <camera.json>")
+    if opts["engine"] not in ENGINES:
+        raise SystemExit(f"--engine {opts['engine']}: use one of {sorted(ENGINES)}")
+    if opts["lighting-mode"] not in (None, *LIGHTING_MODES):
+        raise SystemExit(f"--lighting-mode {opts['lighting-mode']}: use one of {list(LIGHTING_MODES)}")
     try:
         opts["samples"] = check_samples(opts["samples"])
     except ValueError as exc:
@@ -221,15 +238,37 @@ def exposure_state(scene: bpy.types.Scene, exposure: str) -> dict:
     return {**settled.as_dict(), "prepass_exposure": settled.metering.exposure}
 
 
-def render_shot(scene: bpy.types.Scene, shot: ShotCamera, out: Path, opts: dict) -> dict:
-    cam = make_camera(scene, shot)
-    name, width, height = shot.name, shot.width, shot.height
+def frame_shot(scene: bpy.types.Scene, shot: ShotCamera, opts: dict) -> tuple[int, int]:
+    """Make the shot's camera the scene camera, at the shot's (or ``--resolution``) size."""
+    scene.camera = make_camera(scene, shot)
+    width, height = shot.width, shot.height
     if opts["resolution"]:
         width, height = (int(v) for v in opts["resolution"].lower().split("x"))
-    scene.camera = cam
     scene.render.resolution_x, scene.render.resolution_y = width, height
     scene.render.resolution_percentage = 100
     scene.render.pixel_aspect_x = scene.render.pixel_aspect_y = 1.0
+    return width, height
+
+
+def render_layout_shot(scene: bpy.types.Scene, shot: ShotCamera, out: Path, opts: dict) -> dict:
+    """``--engine workbench``: one PNG of the shot with Blender's flat-shaded preview engine."""
+    width, height = frame_shot(scene, shot, opts)
+    scene.render.engine = ENGINES["workbench"]
+    scene.view_settings.view_transform = "Standard"
+    scene.render.use_compositing = False
+    start = time.perf_counter()
+    bpy.ops.render.render()
+    seconds = time.perf_counter() - start
+    settings = scene.render.image_settings
+    settings.file_format, settings.color_mode, settings.color_depth = "PNG", "RGB", "8"
+    bpy.data.images["Render Result"].save_render(str(out / f"{shot.name}.png"), scene=scene)
+    return {"shot": shot.name, "resolution": [width, height], "render_s": round(seconds, 2),
+            "png": f"{shot.name}.png"}
+
+
+def render_shot(scene: bpy.types.Scene, shot: ShotCamera, out: Path, opts: dict) -> dict:
+    name = shot.name
+    width, height = frame_shot(scene, shot, opts)
     state = exposure_state(scene, opts["exposure"])
     gpu = GpuMemory(out / f"{name}.gpu_mib.log")
     idle = gpu.idle()
@@ -249,30 +288,48 @@ def render_shot(scene: bpy.types.Scene, shot: ShotCamera, out: Path, opts: dict)
             "png": f"{name}.png", "exr": f"{name}.exr", "noisy_exr": noisy}
 
 
-def lighting_mode() -> str:
+def switch_lighting_mode(mode: str) -> None:
+    """Set the scene's lighting mode the way the add-on's Lighting setting does: the setting's update
+    callback runs the probe and area light passes again on every package (``apply_lighting_mode``)."""
+    import starbreaker_addon
+
+    starbreaker_addon.register()
+    setattr(bpy.context.scene, SCENE_LIGHTING_MODE_PROP, mode)
+
+
+def lighting_mode(wanted: str = LIGHTING_MODE_GAME_MATCH) -> str:
     """The lighting mode the scene's packages were built in (WOR-1897). A compare needs Game match;
     a package report from before the switch has no mode and was built with the engine's limits."""
     modes = {json.loads(obj.get(PROP_AREA_LIGHT_REPORT) or "{}").get("lighting_mode", LIGHTING_MODE_GAME_MATCH)
              for obj in bpy.data.objects if obj.get(PROP_PACKAGE_ROOT)}
-    if modes - {LIGHTING_MODE_GAME_MATCH}:
-        raise SystemExit(f"the scene was built in the lighting mode {sorted(modes)}: build it again with "
-                         f"build_ship_scene.py, which sets {LIGHTING_MODE_GAME_MATCH}")
-    return LIGHTING_MODE_GAME_MATCH
+    if modes - {wanted}:
+        raise SystemExit(f"the scene was built in the lighting mode {sorted(modes)}, not {wanted}: build it "
+                         f"again with build_ship_scene.py (which sets {LIGHTING_MODE_GAME_MATCH}), or give "
+                         "--lighting-mode")
+    return wanted
 
 
 def main() -> None:
     opts = parse_args()
-    mode = lighting_mode()
     scene = bpy.context.scene
     out = opts["out"].resolve()
     out.mkdir(parents=True, exist_ok=True)
-    device, render = setup(scene, opts)
     cameras = [load_camera(path) for path in opts["camera"]]
     names = [c.name for c in cameras]
     if len(set(names)) != len(names):
         raise SystemExit(f"camera file names repeat: {names}")
+    if opts["engine"] == "workbench":
+        shots = [render_layout_shot(scene, cam, out, opts) for cam in cameras]
+        report = {"scene": bpy.data.filepath, "engine": "workbench", "shots": shots}
+        (out / "render_report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+        print("SC_RENDER_REPORT " + json.dumps(report))
+        return
+    if opts["lighting-mode"] is not None:
+        switch_lighting_mode(opts["lighting-mode"])
+    mode = lighting_mode(opts["lighting-mode"] or LIGHTING_MODE_GAME_MATCH)
+    device, render = setup(scene, opts)
     shots = [render_shot(scene, cam, out, opts) for cam in cameras]
-    report = {"scene": bpy.data.filepath, "device": device, **render,
+    report = {"scene": bpy.data.filepath, "engine": "cycles", "device": device, **render,
               "tonemap": "game_tonemap.display_map", "exposure": opts["exposure"],
               "toe": float(opts["toe"]), "lighting_mode": mode,
               "shots": shots}
