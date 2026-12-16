@@ -800,10 +800,11 @@ fn each_shipped_table_gives_the_export_value_for_an_absent_attribute() {
     let export_value = |attribute: &str| -> f32 {
         let base = attribute.split('.').next().unwrap();
         match base {
-            "Diffuse" | "Opacity" => 1.0,
+            "Diffuse" => 1.0,
             "Specular" => 0.04,
             "Shininess" => 128.0,
-            "Emissive" | "Glow" | "AlphaTest" => 0.0,
+            // Opacity: the engine's value starts at 0 (WOR-2125).
+            "Emissive" | "Glow" | "AlphaTest" | "Opacity" => 0.0,
             _ if attribute.contains(".Tiling.") => 1.0,
             _ => panic!("no export value known for the attribute {attribute}"),
         }
