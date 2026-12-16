@@ -1784,6 +1784,8 @@ mod tests {
     }
 
     #[test]
+    /// Opacity 0 does not drop the primitive (only NoDraw does, WOR-2125):
+    /// it blends with alpha 0, so it still renders nothing.
     fn write_glb_keeps_fully_transparent_materials_non_rendering() {
         let glb = write_glb(
             GlbInput {
@@ -1806,23 +1808,14 @@ mod tests {
         .expect("write_glb failed");
 
         let json = glb_json(&glb);
-        let semantic = &json["materials"][0]["extras"]["semantic"];
+        let material = &json["materials"][0];
         let primitives = json["meshes"][0]["primitives"]
             .as_array()
             .expect("mesh primitives should be present");
 
-        assert!(
-            primitives.is_empty(),
-            "fully transparent materials should not emit renderable primitives"
-        );
-        assert_eq!(
-            semantic["activation_state"]["state"],
-            serde_json::json!("inactive")
-        );
-        assert_eq!(
-            semantic["activation_state"]["reason"],
-            serde_json::json!("semantic_hidden")
-        );
+        assert_eq!(primitives.len(), 1, "opacity alone keeps the primitive");
+        assert_eq!(material["alphaMode"], serde_json::json!("BLEND"));
+        assert_eq!(material["pbrMetallicRoughness"]["baseColorFactor"][3], serde_json::json!(0.0));
     }
 
     #[test]

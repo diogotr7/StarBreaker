@@ -3080,8 +3080,6 @@ fn build_material(
             let mut semantic = serde_json::Map::new();
             let (activation_state, activation_reason) = if m.is_nodraw {
                 ("inactive", "nodraw")
-            } else if m.should_hide() {
-                ("inactive", "semantic_hidden")
             } else if m.is_decal()
                 && base_color_texture_idx.is_none()
                 && !preserve_textureless_decal_primitives

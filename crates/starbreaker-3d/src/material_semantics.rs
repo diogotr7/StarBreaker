@@ -223,12 +223,15 @@ mod tests {
                 json!({"two_sided":true, "alpha_test":0.125, "opacity":0.625})
             );
         }
-        let m = material(r#"<Material Shader="MeshDecal" MtlFlags="0"/>"#);
+        let m = material(r#"<Material Shader="MeshDecal" MtlFlags="0" Opacity="1"/>"#);
         assert!(m.is_double_sided()); // Existing glTF policy is deliberately separate.
         assert_eq!(
             alpha_config(&m),
             json!({"two_sided":false, "alpha_test":0.0, "opacity":1.0})
         );
+        // No `Opacity`: the engine's value is 0 (WOR-2125).
+        let m = material(r#"<Material Shader="MeshDecal" MtlFlags="0"/>"#);
+        assert_eq!(alpha_config(&m)["opacity"], json!(0.0));
     }
     #[test]
     fn signed_material_flags_preserve_the_authored_bits() {
