@@ -490,8 +490,10 @@ fn rebuild(g: &Graph, roots: &[NodeId], rules: &mut dyn Rules) -> Result<(Graph,
                 }
             }),
             Op::Select => Mapped::Node(out.select(args[0], args[1], args[2])),
-            Op::Deriv(which) if let Some(d) = pixel_derivative(&mut out, rules, *which, args[0])? => Mapped::Node(d),
-            Op::Deriv(which) => {
+            Op::Deriv(which) => 'deriv: {
+                if let Some(d) = pixel_derivative(&mut out, rules, *which, args[0])? {
+                    break 'deriv Mapped::Node(d);
+                }
                 let input = match &out.node(args[0]).op {
                     Op::Leaf(name) => rules.derivative_input(*which, &name.clone()),
                     _ => None,
