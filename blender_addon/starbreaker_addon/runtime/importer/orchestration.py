@@ -479,6 +479,7 @@ class OrchestrationMixin:
             return None
         source_names = self._source_names_from_payload(payload)
         fallback = None
+        helper_bindings = []
         for binding in bindings:
             if not isinstance(binding, dict):
                 continue
@@ -489,11 +490,16 @@ class OrchestrationMixin:
             if isinstance(helper_name, str) and helper_name:
                 if helper_name in source_names:
                     return binding
-                if fallback is None:
-                    fallback = binding
+                helper_bindings.append(binding)
                 continue
             if fallback is None:
                 fallback = binding
+        # A binding named after another helper belongs to that helper. Only when it is the
+        # instance's sole screen (a slot name such as `$slot_standing_screen` instead of a
+        # node name) is it unambiguously this object's; with several, an unmatched mesh
+        # would take whichever came first (WOR-2170: the radar canvas on the HUD quad).
+        if fallback is None and len(helper_bindings) == 1:
+            fallback = helper_bindings[0]
         return fallback
 
     def _sidecar_default_palette_id(self, sidecar_path: str) -> str | None:

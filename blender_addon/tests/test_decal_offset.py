@@ -941,6 +941,29 @@ class DecalOffsetTests(unittest.TestCase):
             },
         )
 
+    def test_ui_binding_for_object_does_not_borrow_another_helpers_binding(self) -> None:
+        # WOR-2170: a dashboard carries one binding per helper. A UI mesh that matches
+        # none of them must not take the first one (the radar canvas landed on the HUD quad).
+        importer = OrchestrationImporterUnderTest(FakeSidecar([FakeSubmaterial(0, "screen")]))
+        obj = FakeObject(
+            material_slots=[],
+            mesh=FakeMesh(polygons=[], vertex_count=0),
+            name="unmatched_plane",
+            starbreaker_instance_json=json.dumps(
+                {
+                    "source_object_name": "unmatched_plane",
+                    "source_parent_name": None,
+                    "source_ancestors": [],
+                    "ui_bindings": [
+                        {"helper_name": "helper_a", "generated_image_path": "Data/UI/Generated/a.png"},
+                        {"helper_name": "helper_b", "generated_image_path": "Data/UI/Generated/b.png"},
+                    ],
+                }
+            ),
+        )
+
+        self.assertIsNone(importer._ui_binding_for_object(obj))
+
     def test_illum_pom_rebind_keeps_original_material_with_palette_channel(self) -> None:
         decal = FakeMaterial(
             "drak_vulture:pom_decals",
