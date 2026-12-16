@@ -7,8 +7,13 @@
 //! view mode's `displaySettings.defaultRadarRangeInMeters` is the range the game
 //! shows after power-on (5.0 km in the WOR-2020 fleet capture, every ship).
 //!
+//! The same at-rest view mode is not full screen, so the map's `IsFullScreen`
+//! toggle is pinned false: the radar host plane then draws only its small
+//! visuals (as the game's cockpit radar does), not the full-screen spokes.
+//!
 //! [`radar_range_paths_from_global`] reads every view-mode record and emits the
-//! binding override; [`default_small_radar_range_m`] is the pure selection rule.
+//! binding overrides ([`radar_view_mode_paths`]); [`default_small_radar_range_m`]
+//! is the pure selection rule.
 
 use std::collections::HashMap;
 
@@ -18,6 +23,15 @@ use starbreaker_ui::canvas::Value as UiValue;
 
 /// The radar readout's range binding (same key as the static registry pin).
 pub(crate) const RADAR_RANGE_PATH: &str = "~/mapnamespace~/starmapdata/radarrangemeters";
+
+/// The map's full-screen toggle (`StarMapData/CommonData/IsFullScreen` in the
+/// `MapNamespace`). `RC_RadarMapScreen_HostPlane` instantiates
+/// `HostplaneVisuals_Large` (the `Circle_Line_*` spokes and ring borders) when it
+/// is true and `HostplaneVisuals_Small` when it is false. Every use is an
+/// `Instantiated`/`IsActive` gate, which the state filter evaluates on the child
+/// canvas's own (not yet namespaced) binding, so the key is the bare binding
+/// (like the `StarMapData/ShowRadarLocked` registry pin).
+pub(crate) const RADAR_FULL_SCREEN_PATH: &str = "starmapdata/commondata/isfullscreen";
 
 /// The default range (metres) of the small (non-full-screen) radar view mode.
 /// `view_modes` are `MarkerTrackingViewModeParameters` record values. `None`
@@ -36,17 +50,25 @@ pub(crate) fn default_small_radar_range_m(view_modes: &[Json]) -> Option<f64> {
     ranges.all(|r| r == first).then_some(first)
 }
 
-/// Derive the radar range override from the DataCore view-mode records.
+/// The at-rest view mode's bindings: its range, and its `isFullScreen` flag
+/// (false) on the map's `IsFullScreen` toggle. Empty when no single small view
+/// mode can be picked (both stay unset).
+pub(crate) fn radar_view_mode_paths(view_modes: &[Json]) -> HashMap<String, UiValue> {
+    let mut out = HashMap::new();
+    if let Some(range) = default_small_radar_range_m(view_modes) {
+        out.insert(RADAR_RANGE_PATH.to_string(), UiValue::Float(range));
+        out.insert(RADAR_FULL_SCREEN_PATH.to_string(), UiValue::Bool(false));
+    }
+    out
+}
+
+/// Derive the radar view-mode overrides from the DataCore view-mode records.
 pub(crate) fn radar_range_paths_from_global(db: &Database<'_>) -> HashMap<String, UiValue> {
     let modes: Vec<Json> = db
         .records_by_type_name("MarkerTrackingViewModeParameters")
         .filter_map(|record| super::record_json(db, record))
         .collect();
-    let mut out = HashMap::new();
-    if let Some(range) = default_small_radar_range_m(&modes) {
-        out.insert(RADAR_RANGE_PATH.to_string(), UiValue::Float(range));
-    }
-    out
+    radar_view_mode_paths(&modes)
 }
 
 #[cfg(test)]
@@ -58,6 +80,22 @@ mod tests {
     fn mode(full_screen: bool, range: f64) -> Json {
         json!({"_RecordValue_": {"isFullScreen": full_screen,
             "displaySettings": {"defaultRadarRangeInMeters": range}}})
+    }
+
+    /// The at-rest radar is the small view mode, so the map's `IsFullScreen`
+    /// toggle is that mode's flag (false): the host plane then instantiates
+    /// only `HostplaneVisuals_Small` (no `Circle_Line_*` spokes, WOR-2197).
+    #[test]
+    fn small_view_mode_pins_the_map_not_full_screen() {
+        let paths = radar_view_mode_paths(&[mode(true, 1111.0), mode(false, 2222.0)]);
+        assert!(matches!(paths.get(RADAR_FULL_SCREEN_PATH), Some(UiValue::Bool(false))));
+        assert!(matches!(paths.get(RADAR_RANGE_PATH), Some(UiValue::Float(r)) if *r == 2222.0));
+    }
+
+    #[test]
+    fn no_small_view_mode_leaves_full_screen_unset() {
+        let paths = radar_view_mode_paths(&[mode(true, 1111.0)]);
+        assert!(paths.is_empty());
     }
 
     #[test]

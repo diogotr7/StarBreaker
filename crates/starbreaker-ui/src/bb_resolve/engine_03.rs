@@ -1515,10 +1515,12 @@ pub(crate) fn namespace_child_scene_bindings(child_scene: &mut BbScene, namespac
         if op.get("inheritsNamespace").and_then(|v| v.as_bool()) == Some(false) {
             continue;
         }
+        // A leading `/` marks an absolute engine path (as the registry reads it):
+        // it does not take the instance namespace either.
         if let Some(binding) = op
             .get("binding")
             .and_then(|v| v.as_str())
-            .filter(|b| !b.is_empty())
+            .filter(|b| !b.is_empty() && !b.starts_with('/'))
             .map(str::to_owned)
             && let Some(map) = op.as_object_mut()
         {
@@ -1932,6 +1934,33 @@ mod tests_list_binding {
             bindings.iter().any(|b| b == "items/[0001]/value"),
             "instance 1 binding must be namespaced; got {bindings:?}"
         );
+    }
+
+    /// A binding with a leading `/` is an absolute engine path (the radar's
+    /// `/~/MapNamespace~/GeneralMapData/IsRTT`): the instance namespace must not
+    /// be prefixed to it, or it reads `ns//~/MapNamespace~/…` and misses its
+    /// registry value (WOR-2197: the DRAK radar lost its `_Screen` disc).
+    #[test]
+    fn absolute_binding_is_not_namespaced() {
+        let mut scene = parse_bb_canvas(&serde_json::json!({"_RecordValue_": {
+            "_Type_": "BuildingBlocks_Canvas",
+            "size": {"_Type_": "Vec3", "x": 100.0, "y": 100.0, "z": 0.0},
+            "scene": [],
+            "operations": [
+                {"_Pointer_": "ptr:1", "_Type_": "BuildingBlocks_BindingsBooleanVariable",
+                 "path": [], "binding": "/Abs/Flag", "inheritsNamespace": true},
+                {"_Pointer_": "ptr:2", "_Type_": "BuildingBlocks_BindingsBooleanVariable",
+                 "path": [], "binding": "Rel/Flag", "inheritsNamespace": true}
+            ]
+        }}))
+        .expect("canvas parses");
+        namespace_child_scene_bindings(&mut scene, "ns");
+        let bindings: Vec<&str> = scene
+            .operations
+            .iter()
+            .filter_map(|op| op.get("binding").and_then(|v| v.as_str()))
+            .collect();
+        assert_eq!(bindings, ["/Abs/Flag", "ns/Rel/Flag"]);
     }
 }
 
