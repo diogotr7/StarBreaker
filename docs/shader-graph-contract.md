@@ -334,6 +334,15 @@ The picture behind reaches the colour in two ways: the blend share
 (`transmission`, straight through) and the reads of the shader
 (`refraction`, bent).
 
+Lighting type `hair`: the G-buffer values of the game's hair lighting model
+(`LIGHTINGMODEL_HAIR`, `HairPBR` `ZPassPS`), not those of a standard surface.
+`smoothness` holds the hair's roughness (`0.15 + (1 - Smoothness) * 0.85`), and
+`reflectance` holds half the weight of the hair reflection lobe
+(`reflectance * 0.5`). `DeferredShadingHairCS` reads them back so, and the
+lobe's Fresnel has F0 0.045 (`Hair_F`). The add-on's hair group lights the
+lobe with F0 `0.045 * 2 * reflectance` and the roughness as it is (WOR-2101).
+Read as a standard surface, the hair was a near mirror and rendered white.
+
 Lighting type `hair_lobes`: a compatibility graph (the shipped `Hair` table,
 WOR-1137). It is not a compiled translation of a shader. It is a lit
 forward pass whose surface Blender lights itself with a diffuse lobe and two
