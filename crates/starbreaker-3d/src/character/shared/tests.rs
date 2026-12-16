@@ -120,6 +120,7 @@ fn rig(blendshapes: Option<BlendShapes>) -> CharacterRig {
             name: "teeth".into(),
             source: Arc::new(PartSource::from_head_mesh("teeth.skin", &part)),
             hidden_zones: Default::default(),
+            depth: 0,
             mesh: part,
             skeleton: BindPoseSkeleton {
                 bones: vec![head_bone("jaw", None, [1.0, 0.0, 0.0], [1.0, 0.0, 0.0]), head_bone("root", None, [0.0; 3], [0.0; 3])],
@@ -147,6 +148,31 @@ fn rig_bones_take_in_part_only_bones() {
     assert_eq!(braid.bind_world_position, [1.0, 1.0, 0.0]);
     let w = braid.world_position;
     assert!((w[0] - 0.0).abs() < 1e-5 && (w[1] - 0.0).abs() < 1e-5, "follows the turned jaw: {w:?}");
+}
+
+/// Two worn parts with a bone of one name at two places (a port helper that
+/// the undersuit and the core over it both carry): the item deeper in the
+/// item tree (the core, on the undersuit's port) gives the bone, as its port
+/// gives way to no one (`carry` module docs, `transferable`), whatever the
+/// part order (WOR-2119).
+#[test]
+fn a_shared_part_bone_is_the_deeper_items() {
+    let mut rig = rig(None);
+    let shallow = rig.parts.remove(0);
+    let part = |depth: usize, at: [f32; 3]| CharacterPart {
+        name: format!("piece_{depth}"),
+        mesh: shallow.mesh.clone(),
+        skeleton: BindPoseSkeleton { bones: vec![head_bone("root", None, [0.0; 3], [0.0; 3]), head_bone("port", Some(0), at, at)] },
+        source: shallow.source.clone(),
+        hidden_zones: Default::default(),
+        depth,
+    };
+    rig.parts = vec![part(2, [0.0, 0.1, 1.0]), part(3, [0.0, 0.2, 1.0])];
+    let port = |rig: &CharacterRig| rig.bones().into_iter().find(|b| b.name == "port").expect("port bone");
+    assert_eq!(port(&rig).bind_world_position, [0.0, 0.2, 1.0], "the core's (depth 3) port bone");
+    rig.parts.reverse();
+    assert_eq!(port(&rig).bind_world_position, [0.0, 0.2, 1.0], "also when it comes first");
+    assert_eq!(port(&rig).parent_index, Some(0), "under its parent by name");
 }
 
 /// A shared-model bone at its bind (world = bind world).

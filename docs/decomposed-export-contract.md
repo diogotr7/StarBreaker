@@ -2803,7 +2803,7 @@ change the outfit in an open scene without a new export (plan C.2, step C1):
 | `covered_ports` | CHF ports (lower case) that a garment hides (`HiddenParts`), with each port below them |
 | `head_covered` | The head's port is covered |
 | `covered_objects` | Object names (the root, its parts) that the covered ports hide, and the head item meshes that the worn head wear does not draw (below) |
-| `bones[]` | Each bone the worn parts add to the character's skeleton (cloth, strap and port bones), parents first: `{name, parent, head, rotation, length}`, the rest that `scene.blend`'s armature has for it (bind pose, armature space, metres; `rotation` is three columns in Blender's layout, the bone points along the second; `parent` a bone name or `null`). A swap writes no `scene.blend`, so the add-on adds the bones its armature lacks. |
+| `bones[]` | Each bone the worn parts add to the character's skeleton (cloth, strap and port bones), parents first: `{name, parent, head, rotation, length}`, the rest that `scene.blend`'s armature has for it (bind pose, armature space, metres; `rotation` is three columns in Blender's layout, the bone points along the second; `parent` a bone name or `null`). When several worn parts have a bone of one name at different places (a port helper of the undersuit and of the core over it), the part deepest in the item tree gives it, as the engine finds a port's helper on the item that owns the port (WOR-2119). A swap writes no `scene.blend`, so the add-on adds the bones its armature lacks, and puts a bone it has at another rest at this one. |
 
 - `object` is the name of the part's object in the package (`children[].entity_name`).
   A rigid item that is not armour (a carried item) is `<class>@<port>`: the same

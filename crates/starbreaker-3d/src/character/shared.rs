@@ -67,6 +67,10 @@ pub(crate) struct CharacterPart {
     /// Clothing zones other worn items cover: the source's submeshes in
     /// them are not written ([`CharacterRig::part_payloads`]).
     pub hidden_zones: HashSet<u32>,
+    /// The part's depth in the item tree: the length of its port path (a
+    /// garment on the undersuit is deeper than the undersuit); 0 for a part
+    /// not worn on a port (a head part, the body). See [`CharacterRig::bones`].
+    pub depth: usize,
 }
 
 impl CharacterPart {
@@ -168,9 +172,16 @@ impl CharacterRig {
     /// when there is one ([`overlay_bones`]) — plus the parts' bones it lacks
     /// (an item's own bones, e.g. hair braids): each hangs under its own
     /// parent by name, at its bind pose, and follows that parent's pose.
+    /// When several parts carry a bone of one name (a port helper that the
+    /// undersuit and the core over it both have, at two places), the part
+    /// deepest in the item tree gives it: the engine finds a port's helper on
+    /// the item that owns the port, and of two ports of one name the one on
+    /// the item worn below wins (`carry` module docs, `transferable`).
     pub(crate) fn bones(&self) -> Vec<Bone> {
         let mut bones = self.base_bones();
-        for part in &self.parts {
+        let mut parts: Vec<&CharacterPart> = self.parts.iter().collect();
+        parts.sort_by_key(|p| std::cmp::Reverse(p.depth)); // stable: equal depths keep their order
+        for part in parts {
             append_missing_bones(&mut bones, &part.skeleton);
         }
         bones

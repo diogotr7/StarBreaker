@@ -294,6 +294,7 @@ impl HeadAssets {
                 skeleton: skeleton.clone(),
                 source: source.clone(),
                 hidden_zones: Default::default(),
+                depth: 0,
             })
             .collect()
     }
