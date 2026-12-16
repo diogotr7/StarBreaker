@@ -137,6 +137,7 @@ fn synthetic_hybrid_document() -> UiIrDocument {
             primitive_material: None,
             primitive_uv_start: None,
             primitive_uv_size: None,
+            list_static_entries: None,
             asset_layout: None,
             custom_shape: None,
             style_tag_uuids: Vec::new(),

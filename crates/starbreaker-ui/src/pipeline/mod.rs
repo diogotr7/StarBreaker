@@ -200,6 +200,12 @@ pub struct RadarHeadingTape<'a> {
     /// alpha ~0.3) — data, per-manufacturer (the brand palette). The implementor
     /// scales it by the emissive brightness; not a picked constant.
     pub fill_alpha: f32,
+    /// The ring list the tape belongs to (`Headings` WidgetList): its in-plane
+    /// `orientation.z` (degrees; the radar authors 118) and its authored entry
+    /// values (one degree cell per entry). The implementor places the cardinal
+    /// markers from these. `entries` is empty when the list has no static array.
+    pub list_rotation_deg: f32,
+    pub list_entries: &'a [i64],
 }
 
 /// Borrowed snapshot of UiBinding fields needed by the pipeline.

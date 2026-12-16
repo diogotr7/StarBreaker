@@ -272,8 +272,8 @@ impl HologramFetcher for P4kHologramFetcher<'_> {
         // coordinate-label grid (the `coordinates_novalue` atlas has 8 degree
         // labels + 1 cardinal glyph per row → 9 columns; confirmed by the degree
         // readout's `1/9` cell width). The 9th column, top row, is the exit glyph;
-        // its row height is the tape's authored `UVSize.y`. Drawn at N/E/S/W,
-        // heading-rotated. Tinted by the brand accent (the `NorthPoint` cardinal
+        // its row height is the tape's authored `UVSize.y`. Drawn where the
+        // `Headings` list puts its cardinal-column items, heading-rotated. Tinted by the brand accent (the `NorthPoint` cardinal
         // colour family).
         // The `coordinates_novalue` atlas is a degree grid of 4 rows × 9 columns =
         // 36 cells (8 labels + 1 cardinal glyph per row); the 9th column is the
@@ -300,6 +300,13 @@ impl HologramFetcher for P4kHologramFetcher<'_> {
             cardinal_uv_size,
             cardinal_colour: tint,
             cardinal_cell_fraction,
+            // The markers are the `Headings` list items whose degree cell is the
+            // cardinal column, placed by the list's rotation + entry order (WOR-2214).
+            cardinal_angles_deg: starbreaker_gfx::heading_list_cardinal_angles(
+                h.list_entries,
+                h.list_rotation_deg,
+                DEGREE_GRID_COLUMNS as u32,
+            ),
         });
 
         // ~37° matches the reference ellipse (minor/major ≈ 0.6). Owner-tuned.

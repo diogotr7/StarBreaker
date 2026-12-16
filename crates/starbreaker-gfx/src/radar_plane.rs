@@ -78,7 +78,7 @@ const HEADING_RING_BAND: f32 = 0.08;
 /// The outer heading-tape ring: the `coordinates_novalue` tick-marker atlas window
 /// (DATA — the `HeadingTape` node's `UVStart`/`UVSize`) wrapped around the disc
 /// perimeter. `UVSize.x` (>1) tiles the row around the full ring.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct HeadingRingParams {
     /// `primitiveSettings.UVStart` (atlas-space window origin).
     pub uv_start: [f32; 2],
@@ -88,8 +88,8 @@ pub struct HeadingRingParams {
     /// Overall alpha of the ring (the tape's authored fill × emissive).
     pub alpha: f32,
     /// The cardinal "exit" marker atlas cell (the `⌐▽⌐` glyph in the atlas's 9th
-    /// degree column) — drawn at N/E/S/W on the ring, rotated with the heading.
-    /// `UVStart`/`UVSize` in atlas `[0,1]` space.
+    /// degree column), drawn at each of `cardinal_angles_deg`, rotated with the
+    /// heading. `UVStart`/`UVSize` in atlas `[0,1]` space.
     pub cardinal_uv_start: [f32; 2],
     pub cardinal_uv_size: [f32; 2],
     /// Resolved RGB of the cardinal markers (the `NorthPoint` authored colour).
@@ -99,6 +99,10 @@ pub struct HeadingRingParams {
     /// is a 4-row × 9-column degree grid = 36 cells). Sizes each cardinal marker to
     /// one degree cell's arc.
     pub cardinal_cell_fraction: f32,
+    /// Ring angles of the cardinal markers (degrees clockwise from North, before
+    /// the heading), from the `Headings` list data
+    /// ([`heading_list_cardinal_angles`]). Empty = no markers.
+    pub cardinal_angles_deg: Vec<f32>,
 }
 
 /// Find the cardinal "exit" glyph (`└▽┘`) cell in the heading atlas: the bright
@@ -137,6 +141,28 @@ pub fn cardinal_marker_cell(atlas: &RgbaImage, columns: f32) -> Option<([f32; 2]
     let ex = (x1 as f32 + 2.0).min(fw) / fw;
     let ey = (y1 as f32 + 2.0).min(fh) / fh;
     Some(([sx, sy], [ex - sx, ey - sy]))
+}
+
+/// Ring angles (degrees clockwise from North, before the heading) of the cardinal
+/// markers. In game the heading ring is the `Headings` WidgetList: one
+/// `HeadingDegreeReadout` item per array entry, each `1/N` of the ring, whose atlas
+/// cell is `entry mod columns` (its `UStart = (index mod 9) × 1/9` binding); the
+/// cardinal `└▽┘` glyph is the last column. The list lies flat in the disc
+/// (`orientation.x = -90`), so its `orientation.z` and its stack direction both run
+/// counter-clockwise seen from above: item `p` is centred at
+/// `-(list_rotation + (p + ½)·360/N)`. Checked against the fleet captures (WOR-2214).
+pub fn heading_list_cardinal_angles(entries: &[i64], list_rotation_deg: f32, columns: u32) -> Vec<f32> {
+    if entries.is_empty() || columns == 0 {
+        return Vec::new();
+    }
+    let step = 360.0 / entries.len() as f32;
+    let cardinal_column = i64::from(columns) - 1;
+    entries
+        .iter()
+        .enumerate()
+        .filter(|(_, entry)| entry.rem_euclid(i64::from(columns)) == cardinal_column)
+        .map(|(p, _)| (-(list_rotation_deg + (p as f32 + 0.5) * step)).rem_euclid(360.0))
+        .collect()
 }
 
 /// One authored radar spoke (`Circle_Line_*`) in the radar plane, projected onto
@@ -474,7 +500,7 @@ pub fn project_radar_disc(
     // perimeter. `uv_size.x` (>1) tiles the row around the full ring; `uv_size.y`
     // is the band height. Tilt-projected like the disc; the curl radius/band are
     // owner-tuned view constants (the runtime `radialTransform` is absent at rest).
-    if let (Some(ring), Some(atlas)) = (params.heading_ring, heading)
+    if let (Some(ring), Some(atlas)) = (params.heading_ring.as_ref(), heading)
         && ring.alpha > 0.0
         && atlas.width() > 0
         && atlas.height() > 0
@@ -514,9 +540,10 @@ pub fn project_radar_disc(
         }
 
         // Cardinal "exit" markers (`⌐▽⌐`, the atlas's 9th-degree-column glyph) at
-        // N/E/S/W, rotated WITH the heading (heading-up) so they turn with the ship
-        // like the rest of the ring. The atlas cell + colour are data
-        // (`cardinal_uv_*` / the `NorthPoint` authored colour).
+        // the `Headings` list positions (`cardinal_angles_deg`), rotated WITH the
+        // heading (heading-up) so they turn with the ship like the rest of the
+        // ring. The atlas cell + colour are data (`cardinal_uv_*` / the
+        // `NorthPoint` authored colour).
         let head = params.heading_deg.to_radians();
         // Marker size, the ENGINE way: a cardinal marker is ONE degree cell of the
         // heading scale. The degree readout authors its width as a fraction of the
@@ -533,8 +560,8 @@ pub fn project_radar_disc(
         };
         let radial_half = (tangential_half * glyph_aspect).max(2.0);
         let pad = radial_half.max(tangential_half).ceil() as i32 + 1;
-        for k in 0..4u32 {
-            let ang = std::f32::consts::FRAC_PI_2 * k as f32 + head; // N/E/S/W + heading
+        for &marker_deg in &ring.cardinal_angles_deg {
+            let ang = marker_deg.to_radians() + head;
             let (sa, ca) = (ang.sin(), ang.cos());
             let mcx = cx + HEADING_RING_RADIUS * sa * major;
             let mcy = cy - HEADING_RING_RADIUS * ca * minor;
@@ -722,6 +749,26 @@ fn sample_bilinear(tex: &RgbaImage, u: f32, v: f32) -> [u8; 4] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// WOR-2214: the cardinal `└▽┘` markers are the `Headings` list entries whose
+    /// atlas cell is the last (9th) column. With the authored `Headings` array
+    /// (`rc_radarmapscreen_volumetricnavelements`, including its duplicated `25`)
+    /// and the list's `orientation.z = 118`, they land where the fleet captures
+    /// show them at heading 0 (DRAK Cutter Scout / CNOU Mustang Alpha, unprojected:
+    /// about -22°, 62°, 158°, 248°), not at N/E/S/W.
+    #[test]
+    fn heading_list_cardinals_follow_the_list_rotation_and_entries() {
+        let mut entries: Vec<i64> = (0..=34).rev().collect();
+        entries[10] = 25; // authored duplicate (24 is absent in the game array)
+        entries.push(35);
+        let mut angles = heading_list_cardinal_angles(&entries, 118.0, 9);
+        angles.sort_by(f32::total_cmp);
+        let captured = [62.0_f32, 158.0, 248.0, 338.0];
+        assert_eq!(angles.len(), captured.len(), "{angles:?}");
+        for (got, want) in angles.iter().zip(captured) {
+            assert!((got - want).abs() <= 6.0, "cardinal at {got}°, capture {want}° ({angles:?})");
+        }
+    }
 
     /// A solid white circular source projects to a tinted, vertically-squashed
     /// ellipse: wider than tall, coloured by the tint, transparent outside.

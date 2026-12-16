@@ -1988,6 +1988,54 @@ mod tests_list_binding {
 /// `PipBox_Selector_Arrow_Visibility`) condition on it.
 const LIST_SELECTED_TAG_UUID: &str = "797684dc-56d9-452f-9496-e0b7a2ae8dac";
 
+/// Stamp `_StaticArrayEntries_` on each WidgetList whose `arrayVariable` names one
+/// of this canvas's authored `staticVariables` arrays (a `_SynthStaticVariable_`
+/// op, already renamed under `namespace` by `namespace_child_scene_bindings`):
+/// the values of the array's single integer column, in list order. The radar
+/// `Headings` ring uses it to place its cardinal cells (WOR-2214). Arrays with no
+/// or several integer columns are left unstamped.
+pub(crate) fn stamp_static_array_lists(scene: &mut BbScene, namespace: &str) {
+    let lookup_name = |array_var: &str| {
+        if namespace.is_empty() {
+            array_var.to_owned()
+        } else {
+            format!("{namespace}/{array_var}")
+        }
+    };
+    let entries_of = |name: &str| -> Option<Vec<serde_json::Value>> {
+        let value = scene.operations.iter().find_map(|op| {
+            (op.get("_Type_").and_then(|t| t.as_str()) == Some("_SynthStaticVariable_")
+                && op.get("name").and_then(|n| n.as_str()) == Some(name))
+            .then(|| op.get("value"))
+            .flatten()
+        })?;
+        let integer_columns: Vec<&serde_json::Value> = value
+            .get("structureVariables")?
+            .as_array()?
+            .iter()
+            .filter(|v| v.get("_Type_").and_then(|t| t.as_str()) == Some("BuildingBlocks_StaticArrayDataInteger"))
+            .collect();
+        let [column] = integer_columns.as_slice() else {
+            return None;
+        };
+        column.get("values")?.as_array().cloned()
+    };
+    let stamps: Vec<(BbNodeId, Vec<serde_json::Value>)> = scene
+        .nodes
+        .iter()
+        .filter(|(_, node)| node.raw.get("_StaticArrayEntries_").is_none())
+        .filter_map(|(&id, node)| {
+            let array_var = node.raw.get("arrayVariable")?.as_str().filter(|s| !s.is_empty())?;
+            Some((id, entries_of(&lookup_name(array_var))?))
+        })
+        .collect();
+    for (id, entries) in stamps {
+        if let Some(map) = scene.nodes.get_mut(&id).and_then(|n| n.raw.as_object_mut()) {
+            map.insert("_StaticArrayEntries_".to_string(), serde_json::Value::Array(entries));
+        }
+    }
+}
+
 /// Materialise arrayVariable-bound WidgetLists in `scene` from the defaults
 /// registry. `namespace` is the instance namespace assigned to this scene by
 /// the outer list materialisation ("" when none).

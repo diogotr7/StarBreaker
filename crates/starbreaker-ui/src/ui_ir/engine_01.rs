@@ -169,6 +169,11 @@ pub struct UiIrNode {
     pub primitive_uv_start: Option<[f32; 2]>,
     #[serde(skip)]
     pub primitive_uv_size: Option<[f32; 2]>,
+    /// A `WidgetList` whose `arrayVariable` names an authored integer
+    /// `staticVariables` array: the entry values in list order (the radar
+    /// `Headings` ring's degree-cell indices). `None` for every other node.
+    #[serde(skip)]
+    pub list_static_entries: Option<Vec<i64>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub asset_layout: Option<UiIrAssetLayout>,
     pub custom_shape: Option<UiIrCustomShape>,
@@ -1717,6 +1722,7 @@ fn build_ui_ir_nodes(
                 .filter(|path| !path.is_empty()),
             primitive_uv_start: primitive_settings_vec2(&node.raw, "UVStart"),
             primitive_uv_size: primitive_settings_vec2(&node.raw, "UVSize"),
+            list_static_entries: list_static_entries(&node.raw),
             asset_layout: separator_asset_layout.or_else(|| asset_layout_from_raw(&node.raw)),
             custom_shape,
             style_tag_uuids,
@@ -2610,6 +2616,13 @@ fn node_radial_from_raw(raw: &serde_json::Value) -> Option<UiIrRadial> {
         .unwrap_or(true);
     (transform_multiplier != 0.0 || !inherit_shape_warp)
         .then_some(UiIrRadial { transform_multiplier, inherit_shape_warp })
+}
+
+/// The entry values a `WidgetList` got from its authored static array, stamped
+/// at canvas resolve (`_StaticArrayEntries_`, see
+/// `bb_resolve::stamp_static_array_lists`). `None` for every other node.
+fn list_static_entries(raw: &serde_json::Value) -> Option<Vec<i64>> {
+    raw.get("_StaticArrayEntries_")?.as_array()?.iter().map(|v| v.as_i64()).collect()
 }
 
 fn colour_style_alpha(value: &serde_json::Value) -> Option<f32> {

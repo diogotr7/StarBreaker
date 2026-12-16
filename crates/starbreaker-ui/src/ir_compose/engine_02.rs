@@ -109,11 +109,14 @@ pub(crate) fn collect_radar_heading_tape(nodes: &[UiIrNode]) -> Option<crate::pi
             .map(|c| c[3])
             .or(n.background_fill_alpha)
             .unwrap_or(1.0);
+        let list = n.parent_id.and_then(|pid| nodes.iter().find(|p| p.id == pid));
         (uv_size[0].abs() > 1.0).then_some(crate::pipeline::RadarHeadingTape {
             material_path: material,
             uv_start,
             uv_size,
             fill_alpha,
+            list_rotation_deg: list.and_then(|p| p.rotation_deg).unwrap_or(0.0),
+            list_entries: list.and_then(|p| p.list_static_entries.as_deref()).unwrap_or(&[]),
         })
     })
 }
@@ -419,6 +422,7 @@ mod tests {
             primitive_material: None,
             primitive_uv_start: None,
             primitive_uv_size: None,
+            list_static_entries: None,
             asset_layout: None,
             custom_shape: None,
             style_tag_uuids: Vec::new(),
@@ -1193,6 +1197,7 @@ mod tests_c {
             primitive_material: None,
             primitive_uv_start: None,
             primitive_uv_size: None,
+            list_static_entries: None,
             asset_layout: None,
             custom_shape: None,
             style_tag_uuids: Vec::new(),
@@ -1719,6 +1724,7 @@ mod tests_c {
                 primitive_material: None,
                 primitive_uv_start: None,
                 primitive_uv_size: None,
+                list_static_entries: None,
                 asset_layout: None,
                 custom_shape: None,
                 style_tag_uuids: Vec::new(),
@@ -1994,6 +2000,7 @@ mod tests_c {
             primitive_material: None,
             primitive_uv_start: None,
             primitive_uv_size: None,
+            list_static_entries: None,
             asset_layout: None,
             custom_shape: None,
             style_tag_uuids: Vec::new(),
@@ -2204,6 +2211,7 @@ mod tests_d {
             primitive_material: None,
             primitive_uv_start: None,
             primitive_uv_size: None,
+            list_static_entries: None,
             asset_layout: None,
             custom_shape: None,
             style_tag_uuids: Vec::new(),
@@ -2287,6 +2295,7 @@ mod tests_d {
                 primitive_material: None,
                 primitive_uv_start: None,
                 primitive_uv_size: None,
+                list_static_entries: None,
                 asset_layout: None,
                 custom_shape: None,
                 style_tag_uuids: Vec::new(),
@@ -2685,6 +2694,7 @@ mod tests_e {
             primitive_material: None,
             primitive_uv_start: None,
             primitive_uv_size: None,
+            list_static_entries: None,
             asset_layout: None,
             custom_shape: None,
             style_tag_uuids: Vec::new(),
@@ -2785,6 +2795,7 @@ mod tests_e {
             primitive_material: None,
             primitive_uv_start: None,
             primitive_uv_size: None,
+            list_static_entries: None,
             asset_layout: None,
             custom_shape: None,
             style_tag_uuids: vec![],
@@ -2844,6 +2855,7 @@ mod tests_e {
             primitive_material: None,
             primitive_uv_start: None,
             primitive_uv_size: None,
+            list_static_entries: None,
             asset_layout: None,
             custom_shape: None,
             style_tag_uuids: vec![],

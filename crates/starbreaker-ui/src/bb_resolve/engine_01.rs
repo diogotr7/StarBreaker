@@ -1590,6 +1590,7 @@ fn resolve_canvas_graph_inner(
     // cascade so per-entry data (pip states) participates in styling. Entry
     // counts resolve against this instance's namespace (the power pip stacks
     // differ per system: 4/6/4).
+    stamp_static_array_lists(&mut scene, instance_namespace.unwrap_or(""));
     apply_array_variable_lists(&mut scene, instance_namespace.unwrap_or(""), defaults);
 
     // Apply style modifiers after scene resolution is complete (the R2 phase).
