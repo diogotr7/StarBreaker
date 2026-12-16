@@ -5,6 +5,10 @@
 //! wrapped lines on the cross axis (`crossAxisJustification`, where `Stretch`
 //! shares the free cross space equally between the lines).
 //!
+//! Grow wrap is rows only: the caller (`engine_01.rs`) wraps a grow container
+//! when it is a `Row` with `Wrap`. A `Column` grow container with `Wrap` still
+//! lays out on one line, as the non-grow path does; column wrap is not done.
+//!
 //! BuildingBlocks differs from CSS in one checked point (WOR-2217, against the
 //! fleet capture): when `min > max`, the MAX wins (CSS lets min win).
 
@@ -89,8 +93,9 @@ pub(crate) fn grow_lines(items: &[GrowItem], avail_main: f32, spacing: f32, wrap
 }
 
 /// Cross-axis `(offset, size)` of each wrapped line, from the lines' natural
-/// cross sizes. `Stretch` shares `avail_cross - spacing` equally between the
-/// lines; `Center` / `End` move the packed block; anything else packs at the
+/// cross sizes. `Stretch` (CSS `align-content: stretch`) adds an equal share
+/// of the FREE cross space (`avail_cross` minus the natural sizes and gaps) to
+/// each line's natural size, and nothing when there is no free space; `Center` / `End` move the packed block; anything else packs at the
 /// cross start.
 pub(crate) fn line_cross_slots(natural: &[f32], avail_cross: f32, spacing: f32, cross_just: &str) -> Vec<(f32, f32)> {
     let n = natural.len();
@@ -100,8 +105,9 @@ pub(crate) fn line_cross_slots(natural: &[f32], avail_cross: f32, spacing: f32, 
     let gaps = spacing * (n as f32 - 1.0);
     let cross_lc = cross_just.to_ascii_lowercase();
     let sizes: Vec<f32> = if cross_lc == "stretch" {
-        let share = ((avail_cross - gaps) / n as f32).max(0.0);
-        natural.iter().map(|&c| c.max(share)).collect()
+        let free = avail_cross - gaps - natural.iter().sum::<f32>();
+        let extra = if free > 0.0 { free / n as f32 } else { 0.0 };
+        natural.iter().map(|&c| c + extra).collect()
     } else {
         natural.to_vec()
     };
@@ -174,5 +180,16 @@ mod tests {
         assert!((slots[4].0 - 912.0).abs() < 1e-3);
         let packed = line_cross_slots(&[10.0, 10.0], 100.0, 5.0, "Start");
         assert_eq!(packed, vec![(0.0, 10.0), (15.0, 10.0)]);
+    }
+
+    /// Unequal lines: `Stretch` adds the same share of FREE space to each
+    /// natural size (CSS align-content), so 10 and 50 in 100 → 30 and 70.
+    /// With no free space, the natural sizes stay.
+    #[test]
+    fn stretch_adds_free_space_to_unequal_lines() {
+        let slots = line_cross_slots(&[10.0, 50.0], 100.0, 0.0, "Stretch");
+        assert_eq!(slots, vec![(0.0, 30.0), (30.0, 70.0)]);
+        let full = line_cross_slots(&[60.0, 50.0], 100.0, 0.0, "Stretch");
+        assert_eq!(full, vec![(0.0, 60.0), (60.0, 50.0)]);
     }
 }

@@ -305,12 +305,6 @@ pub struct UiRenderOutput {
     pub diagnostics: UiRenderDiagnostics,
 }
 
-/// The engine variable a transit display component pushes its floor name
-/// into; the transit panel canvases read it via a `BindingsLocalizedVariable`
-/// caption (`OLD_TransitUIPanelExterior*` `Label_ThisFloor`). A binding path
-/// (schema identifier, like the compass `SVehicleHudParams` paths), not a
-/// game-data value — the VALUE comes from the socpak's authored
-/// `SCTransitDestination` metadata via the binding's loc key.
 /// Largest edge (px) of a render target sized from the cockpit screen mesh
 /// aspect: 16384 is the maximum 2D texture dimension D3D11 guarantees (and that
 /// desktop Vulkan drivers report), so the engine could not allocate a larger
@@ -319,6 +313,12 @@ pub struct UiRenderOutput {
 /// smaller cap dropped those screens back to the landscape 16:9 canvas.
 const MAX_MESH_ASPECT_TARGET_EDGE: u32 = 16384;
 
+/// The engine variable a transit display component pushes its floor name
+/// into; the transit panel canvases read it via a `BindingsLocalizedVariable`
+/// caption (`OLD_TransitUIPanelExterior*` `Label_ThisFloor`). A binding path
+/// (schema identifier, like the compass `SVehicleHudParams` paths), not a
+/// game-data value — the VALUE comes from the socpak's authored
+/// `SCTransitDestination` metadata via the binding's loc key.
 const TRANSIT_PANEL_LOCATION_PATH: &str = "transitdisplay.panelLocation";
 
 /// The MFD namespace boolean the seat dashboard pushes from
