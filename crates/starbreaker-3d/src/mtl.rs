@@ -544,7 +544,7 @@ impl SubMaterial {
     }
 
     /// Determine alpha config from parsed .mtl attributes.
-    /// Priority: NoDraw → StringGenMask decal flags → AlphaTest → Opacity → Opaque.
+    /// Priority: NoDraw → StringGenMask decal flags → AlphaTest → pass opacity → Opaque.
     pub fn alpha_config(&self) -> AlphaConfig {
         if self.is_nodraw {
             return AlphaConfig::Blend;
@@ -559,7 +559,9 @@ impl SubMaterial {
         if self.alpha_test > 0.0 {
             return AlphaConfig::Mask(self.alpha_test);
         }
-        if self.opacity < 1.0 {
+        // Only a pass that blends with the material opacity (the shader
+        // graph's per-family pass rule) makes it transparent (WOR-2133).
+        if crate::shader_graph::pass_opacity::pass_opacity(self) < 1.0 {
             return AlphaConfig::Blend;
         }
         AlphaConfig::Opaque
