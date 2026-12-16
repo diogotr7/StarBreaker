@@ -62,12 +62,18 @@ def sync_emission_sampling(materials: Any, game_match: bool) -> int:
     return len(gated)
 
 
-def emission_gate(nodes: Any, links: Any) -> Any:
-    """The output socket of a 0/1 factor that multiplies the emission of a material."""
-    light_path = nodes.new("ShaderNodeLightPath")
+def game_match_flag(nodes: Any) -> Any:
+    """The output socket of the scene's Game match flag (1 in Game match, 0 in Realistic), read at render time."""
     flag = nodes.new("ShaderNodeAttribute")
     flag.attribute_type, flag.attribute_name = "VIEW_LAYER", SCENE_GAME_MATCH_FLAG_PROP
     flag.label = "Game Match"
+    return flag.outputs["Fac"]
+
+
+def emission_gate(nodes: Any, links: Any) -> Any:
+    """The output socket of a 0/1 factor that multiplies the emission of a material."""
+    light_path = nodes.new("ShaderNodeLightPath")
+    flag = game_match_flag(nodes)
 
     def math(operation: str, first: Any, second: Any, label: str = "") -> Any:
         node = nodes.new("ShaderNodeMath")
@@ -90,5 +96,5 @@ def emission_gate(nodes: Any, links: Any) -> Any:
     reflected = math("MULTIPLY", light_path.outputs["Is Glossy Ray"],
                      math("LESS_THAN", bounces, 1.5), label="First Reflection")
     seen = math("MAXIMUM", math("MAXIMUM", light_path.outputs["Is Camera Ray"], through_glass), reflected)
-    realistic = math("SUBTRACT", 1.0, flag.outputs["Fac"], label="Realistic")
+    realistic = math("SUBTRACT", 1.0, flag, label="Realistic")
     return math("MAXIMUM", seen, realistic, label=GATE_LABEL)
