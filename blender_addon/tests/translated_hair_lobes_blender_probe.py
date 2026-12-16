@@ -89,6 +89,12 @@ def feed(socket) -> str | None:
     return source.name if source.node.bl_idname == "NodeGroupInput" else source.node.bl_idname
 
 
+def emission_feed(emission) -> dict:
+    """The emission colour's gate (WOR-1973: a node between the group input and the Emission) and its source."""
+    gate = emission.inputs["Color"].links[0].from_node
+    return {"gate": gate.label, "source": feed(gate.inputs[0])}
+
+
 def structure(tree) -> dict:
     lobes = []
     for node in tree.nodes:
@@ -115,7 +121,7 @@ def structure(tree) -> dict:
         "lobes": sorted(lobes, key=lambda lobe: lobe["tangent"] or ""),
         "diffuse": {name: feed(diffuse.inputs[name]) for name in ("Color", "Normal")},
         "behind": feed(behind.inputs["Color"]),
-        "emission": feed(emission.inputs["Color"]),
+        "emission": emission_feed(emission),
         "nodes": sorted(n.bl_idname for n in tree.nodes),
     }
 
