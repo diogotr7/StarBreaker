@@ -288,6 +288,12 @@ fn parse_ui_binding(v: &Value) -> Option<UiBinding> {
             .get("ui_screen_corners")
             .and_then(|v| serde_json::from_value(v.clone()).ok()),
         ui_map_frame_type: opt_str("ui_map_frame_type"),
+        ui_rtt_stage: obj.get("ui_rtt_stage").and_then(|v| {
+            Some(starbreaker_3d::types::RttStage {
+                field_of_view_deg: v.get("field_of_view_deg")?.as_f64()? as f32,
+                card_stage_radius_m: v.get("card_stage_radius_m")?.as_f64()? as f32,
+            })
+        }),
     })
 }
 

@@ -254,6 +254,12 @@ pub struct UiBindingView<'a> {
     /// for physical MFD screens (WOR-2169). When set, it overlays
     /// [`MFD_HOLOGRAPHIC_PATH`]; `None` leaves the binding unset.
     pub mfd_holographic: Option<bool>,
+    /// The source entity's RTT camera when its preview scene is a world-root
+    /// RTT whose cards use the stage radius (HUD projectors): the canvas is
+    /// then authored in metres and laid out through this camera
+    /// ([`crate::bb_layout::metre_scene_to_canvas_units`]). `None` for every
+    /// pixel-space screen.
+    pub rtt_stage: Option<crate::bb_layout::RttStage>,
 }
 
 /// All inputs required by pipeline entrypoints.
@@ -635,6 +641,13 @@ fn compile_ir_for_binding_with_assets(
     // the screen has no matching aspect tag or content-scaling style.
     if use_frame_canvas && let Some(aspect_hw) = frame_aspect {
         apply_mfd_content_canvas_scaling(&mut scene, aspect_hw, &raw_root_json, inputs.canvas_fetcher);
+    }
+
+    // A world-root RTT screen (HUD projector, WOR-2179) authors its canvas in
+    // metres; map it through the RTT camera into canvas units, origin centred.
+    // Last scene edit before layout, so style-applied sizes are converted too.
+    if let Some(stage) = b.rtt_stage {
+        crate::bb_layout::metre_scene_to_canvas_units(&mut scene, stage);
     }
 
     let asset_manifest = timed("manifest", || build_asset_reference_manifest(&scene, inputs.asset_fetcher));

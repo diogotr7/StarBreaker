@@ -37,6 +37,7 @@ pub use crate::socpak::SocpakHierarchyNode;
 pub(crate) mod nmc_bridge;
 pub(crate) use self::nmc_bridge::*;
 mod child_payload;
+mod rtt_stage;
 pub(crate) use self::child_payload::*;
 mod loadout;
 pub use self::loadout::resolve_loadout_meshes;

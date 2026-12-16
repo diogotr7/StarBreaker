@@ -250,6 +250,7 @@ fn main() {
         // `isHolographic`; unset keeps the registry value.
         mfd_background_enabled: env_flag("MFD_BACKGROUND_ENABLED"),
         mfd_holographic: env_flag("MFD_HOLOGRAPHIC"),
+        rtt_stage: None,
     };
     let inputs = PipelineInputs {
         binding: &binding,

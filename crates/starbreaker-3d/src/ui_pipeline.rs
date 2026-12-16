@@ -128,6 +128,7 @@ pub fn render_ui_binding_png(
         transit_location_loc_key: binding.transit_location_loc_key.as_deref(),
         host_swf_path: binding.owner_source_file.as_deref(),
         screen_aspect_w_over_h: binding.ui_screen_aspect_w_over_h,
+        rtt_stage: binding.ui_rtt_stage,
         mfd_background_enabled: binding.mfd_background_enabled,
         mfd_holographic: binding.mfd_holographic,
     };
@@ -219,6 +220,7 @@ pub fn compile_ui_binding_ir_json(
         transit_location_loc_key: binding.transit_location_loc_key.as_deref(),
         host_swf_path: binding.owner_source_file.as_deref(),
         screen_aspect_w_over_h: binding.ui_screen_aspect_w_over_h,
+        rtt_stage: binding.ui_rtt_stage,
         mfd_background_enabled: binding.mfd_background_enabled,
         mfd_holographic: binding.mfd_holographic,
     };

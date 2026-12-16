@@ -2648,6 +2648,10 @@ fn ui_binding_json(binding: &UiBinding) -> serde_json::Value {
         "ui_screen_aspect_w_over_h": binding.ui_screen_aspect_w_over_h,
         "ui_screen_corners": binding.ui_screen_corners,
         "ui_map_frame_type": binding.ui_map_frame_type,
+        "ui_rtt_stage": binding.ui_rtt_stage.map(|s| serde_json::json!({
+            "field_of_view_deg": s.field_of_view_deg,
+            "card_stage_radius_m": s.card_stage_radius_m,
+        })),
     })
 }
 
@@ -4102,6 +4106,7 @@ mod manufacturer_id_tests {
             ui_screen_aspect_w_over_h: None,
             ui_screen_corners: None,
             ui_map_frame_type: None,
+            ui_rtt_stage: None,
         };
 
         assert_eq!(generated_ui_type_segment("Objects/Spaceships/Ships/DRAK/Clipper/exterior/test.cga"), "ship");
@@ -5506,6 +5511,8 @@ struct UiRenderKey {
     mfd_holographic: Option<bool>,
     owner_source_file: Option<String>,
     screen_aspect_bits: Option<u32>,
+    /// The RTT camera of a metre-space canvas (WOR-2179) changes its layout.
+    rtt_stage_bits: Option<(u32, u32)>,
 }
 
 /// Build the render-identity key for `binding` (see [`UiRenderKey`]).
@@ -5523,6 +5530,9 @@ fn ui_render_key(binding: &UiBinding) -> UiRenderKey {
         mfd_holographic: binding.mfd_holographic,
         owner_source_file: binding.owner_source_file.clone(),
         screen_aspect_bits: binding.ui_screen_aspect_w_over_h.map(f32::to_bits),
+        rtt_stage_bits: binding
+            .ui_rtt_stage
+            .map(|s| (s.field_of_view_deg.to_bits(), s.card_stage_radius_m.to_bits())),
     }
 }
 

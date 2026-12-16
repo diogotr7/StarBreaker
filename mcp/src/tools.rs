@@ -1878,6 +1878,7 @@ impl StarBreakerMcp {
             transit_location_loc_key: None,
         host_swf_path: None,
         screen_aspect_w_over_h: None,
+        rtt_stage: None,
         mfd_background_enabled: None,
         mfd_holographic: None,
         };

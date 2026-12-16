@@ -1735,6 +1735,7 @@ mod tests {
             ui_screen_aspect_w_over_h: None,
             ui_screen_corners: None,
             ui_map_frame_type: None,
+            ui_rtt_stage: None,
         }
     }
 

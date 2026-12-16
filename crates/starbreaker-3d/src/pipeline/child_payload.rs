@@ -703,6 +703,7 @@ fn ui_binding_from_components(db: &Database, record: &Record) -> Option<UiBindin
                 ui_screen_aspect_w_over_h: None,
                 ui_screen_corners: None,
                 ui_map_frame_type: None,
+                ui_rtt_stage: None,
             });
         }
     }
@@ -759,6 +760,7 @@ fn ui_binding_from_components(db: &Database, record: &Record) -> Option<UiBindin
                 ui_screen_aspect_w_over_h: None,
                 ui_screen_corners: None,
                 ui_map_frame_type: None,
+                ui_rtt_stage: None,
             });
         }
     }
@@ -914,6 +916,7 @@ fn ui_binding_from_components(db: &Database, record: &Record) -> Option<UiBindin
         ui_screen_aspect_w_over_h: None,
         ui_screen_corners: None,
         ui_map_frame_type: None,
+        ui_rtt_stage: super::rtt_stage::ui_rtt_stage_for_record(db, record),
     })
 }
 

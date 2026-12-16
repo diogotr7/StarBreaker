@@ -797,6 +797,9 @@ impl ResolvedNode {
     }
 }
 
+/// RTT camera of a metre-space UI canvas (WOR-2179); see [`UiBinding::ui_rtt_stage`].
+pub use starbreaker_ui::bb_layout::RttStage;
+
 /// All the data needed to add one child entity's geometry to a glTF scene.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct UiBinding {
@@ -888,6 +891,13 @@ pub struct UiBinding {
     /// scoreboard keep holo radars out of the flat-screen compare (WOR-2020).
     /// Not part of the render identity. `None` for every other binding.
     pub ui_map_frame_type: Option<String>,
+    /// The source entity's RTT camera when its `defaultPreviewScene` is a
+    /// world-root RTT whose cards use the stage radius (HUD projectors,
+    /// WOR-2179): `UIRenderToTextureEntityComponentParams.fieldOfView` and
+    /// `UISimpleRenderNodeEntityComponentParams.cardStageRadius`. Its canvas is
+    /// authored in metres and laid out through this camera. Part of the render
+    /// identity. `None` for every pixel-space screen.
+    pub ui_rtt_stage: Option<RttStage>,
 }
 
 pub struct EntityPayload {
