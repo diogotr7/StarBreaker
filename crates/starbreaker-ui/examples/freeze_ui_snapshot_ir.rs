@@ -344,7 +344,16 @@ fn main() -> Result<(), String> {
 
     let crate_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let repo_root = crate_root.join("../..").canonicalize().map_err(|err| err.to_string())?;
-    let workspace_root = repo_root.parent().ok_or_else(|| "repo root missing workspace parent".to_string())?;
+    // Same override as the live-record guards (tests/live_records WORKSPACE_ENV),
+    // so a worktree freezes against the real workspace, not `.paperclip/worktrees`.
+    let workspace_root = match std::env::var_os("UI_WORKSPACE_ROOT") {
+        Some(root) => PathBuf::from(root),
+        None => repo_root
+            .parent()
+            .ok_or_else(|| "repo root missing workspace parent".to_string())?
+            .to_path_buf(),
+    };
+    let workspace_root = workspace_root.as_path();
 
     let manifest_path = manifest_path.unwrap_or_else(|| {
         repo_root.join("crates/starbreaker-ui/tests/fixtures/ui_ir/ui_snapshot_manifest.json")
@@ -366,7 +375,13 @@ fn main() -> Result<(), String> {
     let records_root = workspace_root.join("ships/dcb_canvas/libs/foundry/records");
     let ui_records_root = records_root.join("ui/buildingblocks");
     let fetcher = load_canvas_index(&records_root)?;
-    let localization_map = load_localization_map(workspace_root);
+    // A freeze without the INI would bake raw `@KEY` text into the baseline (WOR-2163).
+    let localization_map = Some(load_localization_map(workspace_root).ok_or_else(|| {
+        format!(
+            "no localization at {}/target/Data/Localization/english/global.ini; set UI_WORKSPACE_ROOT",
+            workspace_root.display()
+        )
+    })?);
 
     let mut targets = Vec::with_capacity(manifest.targets.len());
     for target in manifest.targets {
@@ -416,7 +431,12 @@ fn main() -> Result<(), String> {
         approver,
         reason,
         signature,
-        manifest_path: manifest_path.display().to_string(),
+        // Repo-relative, like freeze_ui_regression_artifacts.sh: no home prefix in a committed fixture.
+        manifest_path: manifest_path
+            .strip_prefix(&repo_root)
+            .unwrap_or(&manifest_path)
+            .display()
+            .to_string(),
         delta: Vec::new(),
         targets,
     };
