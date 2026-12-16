@@ -70,9 +70,10 @@ Lamp power, light window, lighting modes, probes and fog. Moved from `blender_ad
   ~8 MB per 256 cube in the `.blend`). Its material rebuilds the ray origin (`Position + Incoming
   · Ray Length`) and runs the engine's weights there: box-edge falloff (`attenuation_falloff_max`)
   and `w = (1 − Σ) · a` over the overlapping boxes of every container in engine order (report
-  `order`). The container's meshes that reach a box are hidden from diffuse and glossy rays, and
-  the other package meshes that lie inside one (seats, loadout items: not under the container; the
-  hull is not inside, WOR-1974) from diffuse rays only: glossy rays still see them, as the engine's
+  `order`). A box answers only rays whose origin is in its own box, else it is transparent (WOR-2121:
+  a next room's box crossed from outside stopped the ray, and its room link gave nothing). The container's meshes that reach a box are hidden from diffuse and glossy rays, and
+  the other package meshes that reach one (seats, loadout items: not under the container, WOR-1974;
+  the hull, WOR-2121: the engine's probe term has no occlusion) from diffuse rays only: glossy rays still see them, as the engine's
   screen-space reflection does (WOR-2041) (`starbreaker_env_probe_hid_diffuse` / `_hid_glossy`;
   report `meshes_hidden_from_probe_rays`):
   no Cycles bounce or room reflections there, as in the engine. Side effects: a hidden emissive

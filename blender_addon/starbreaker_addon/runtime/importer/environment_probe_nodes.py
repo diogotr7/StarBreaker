@@ -21,8 +21,14 @@ emission is multiplied by their gains at the origin. The box hit has no surface 
 ``NdotL`` is ``AMBIENT_RAY_DIRECTION_SCALE · saturate(ray · L)``: right on average over diffuse
 rays, not measured for glossy rays (the lobe is around the reflection, not the normal).
 
-An origin in no box (``Σ w = 0``) sees the box as transparent. The entries' frames are relative
-to box *i* (world space, so a box blends the overlapping probes of every container).
+Box *i* answers only a ray whose origin lies in box *i* itself (its own attenuation above 0) and
+is transparent to any other ray (WOR-2121). Every box that holds the origin runs the same loop
+(they all overlap each other), so the value does not change; what changes is which box answers:
+one that holds the origin, so its room's light link (the area pass, WOR-1956) is the origin's
+room. Before, a box of the next room that the ray crossed from outside answered with the loop
+of the boxes behind it, and its light link gave the surface nothing (the 400i bridge console
+read 0.3x the game). An origin in no box passes every box, as before. The entries' frames are
+relative to box *i* (world space, so a box blends the overlapping probes of every container).
 
 No guard on the path: in Cycles (5.3) a transparent pass keeps the ray's origin, so ``Ray
 Length`` at the next hit is still measured from the surface that cast the ray, and the rebuilt
@@ -173,6 +179,8 @@ def build_fill_material(material: Any, entries: list[dict[str, Any]], ambient: l
             ray = tree.mapping("VECTOR", ray, entry["local"], row=row)
         cube = tree.vector("MULTIPLY", point, tuple(1.0 / h for h in entry["half"]), row=row)
         attenuation = _attenuation(tree, cube, entry["falloff_max"], row)
+        if entry["local"] is None:
+            own_attenuation = attenuation
         if total_weight is None:
             weight, total_weight = attenuation, attenuation
         else:
@@ -198,7 +206,7 @@ def build_fill_material(material: Any, entries: list[dict[str, Any]], ambient: l
     emission = tree.node("ShaderNodeEmission")
     tree.feed(emission.inputs["Color"], total_light)
     emission.inputs["Strength"].default_value = 1.0
-    filled = tree.math("GREATER_THAN", total_weight, 0.0, row=1)
+    filled = tree.math("GREATER_THAN", own_attenuation, 0.0, row=1)
     passing = tree.node("ShaderNodeBsdfTransparent", 1)
     mix = tree.node("ShaderNodeMixShader")
     tree.feed(mix.inputs["Fac"], filled)
