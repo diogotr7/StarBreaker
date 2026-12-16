@@ -14,8 +14,9 @@
 //!   its hash, gender, shader graphs, LOD, texture mip, game build, graph
 //!   versions), stored at `root_entity.character.build` in `scene.json`. A
 //!   later request for the same package with other options is a conflict,
-//!   not a silent overwrite; one that differs only in the graph versions
-//!   exports the package again (WOR-2117).
+//!   not a silent overwrite; one that differs only in the graph versions, or
+//!   whose `scene.json` names a file that is not on disk, exports the package
+//!   again (WOR-2117).
 //! - [`PackagePaths`]: the package's `scene.json` and the record file of its
 //!   character folder (`Data/Characters/<id>/character_build.json`).
 //! - [`build_package`]: the three together, with the export as a closure.
@@ -152,7 +153,7 @@ static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 /// Write each file of `files` that does not exist under `root`: to a
 /// temporary name in its directory, then renamed. A file that exists is kept
 /// as it is, except a material sidecar whose JSON differs
-/// ([`kept_sidecar_is_current`]). Call it under the [`ExportRootLock`] of `root`.
+/// ([`kept_file_is_current`]). Call it under the [`ExportRootLock`] of `root`.
 pub fn write_missing(root: &Path, files: &[ExportedFile]) -> std::io::Result<WriteReport> {
     let mut order: Vec<&ExportedFile> = files.iter().collect();
     // Assets first, manifests after them, scene.json last.
@@ -162,7 +163,7 @@ pub fn write_missing(root: &Path, files: &[ExportedFile]) -> std::io::Result<Wri
     let mut report = WriteReport::default();
     for file in order {
         let path = root.join(&file.relative_path);
-        if path.try_exists()? && kept_sidecar_is_current(&path, file)? {
+        if path.try_exists()? && kept_file_is_current(&path, file)? {
             report.kept.push(file.relative_path.clone());
             continue;
         }
@@ -177,10 +178,15 @@ pub fn write_missing(root: &Path, files: &[ExportedFile]) -> std::io::Result<Wri
 /// graph file names change with the translator, and the add-on refuses a graph
 /// of another contract. So a sidecar of an older exporter in a shared `Data/`
 /// folder made the materials of each later package missing data (WOR-2100).
+/// A shader graph file is current if it is of this exporter's contract: its
+/// name holds the translator version, not the contract version (WOR-2117).
 /// Other files are always current (true): their content does not name files
 /// of the exporter's version. JSON, not bytes: the key order of a sidecar is
 /// not the same in each export.
-fn kept_sidecar_is_current(path: &Path, file: &ExportedFile) -> std::io::Result<bool> {
+fn kept_file_is_current(path: &Path, file: &ExportedFile) -> std::io::Result<bool> {
+    if file.kind == ExportedFileKind::ShaderGraph {
+        return Ok(super::outfit_change::graph_is_current(path));
+    }
     if file.kind != ExportedFileKind::MaterialSidecar {
         return Ok(true);
     }
@@ -354,6 +360,18 @@ fn parse_record(path: &Path, value: serde_json::Value) -> Result<BuildRecord, Bu
         .map_err(|e| BuildError::new("package_conflict", format!("{}: build record: {e}", path.display())))
 }
 
+/// True when a file the package's `scene` names is not on disk (or is a graph
+/// of another contract): deleted meshes, sidecars, graphs or textures
+/// (WOR-2117). Reused as it is, such a package imports without them.
+fn package_is_incomplete(root: &Path, scene: &str) -> Result<bool, BuildError> {
+    let Some(value) = read_json(&root.join(scene))? else { return Ok(false) };
+    let missing = super::outfit_change::missing_asset(root, &value);
+    if let Some(path) = &missing {
+        log::info!("{scene}: {path} is not in the export root: the package is exported again");
+    }
+    Ok(missing.is_some())
+}
+
 fn conflict(what: &str, diff: &[&str]) -> BuildError {
     BuildError::new(
         "package_conflict",
@@ -364,8 +382,9 @@ fn conflict(what: &str, diff: &[&str]) -> BuildError {
 /// Make the package at `paths` under `root`, as `record` describes, if it is
 /// not there yet.
 ///
-/// Under the export root lock: an existing package with the same record is
-/// the result, with no export and no file written, unless `swap` (the
+/// Under the export root lock: an existing package with the same record and
+/// all its files on disk is the result, with no export and no file written
+/// (else it is exported again, [`package_is_incomplete`]), unless `swap` (the
 /// request names an outfit): then `export` runs without the lock (other
 /// swaps of the root export meanwhile), the lock is taken again, the record
 /// is checked again and only the missing reusable assets are written
@@ -386,17 +405,18 @@ pub fn build_package(
     let io = |e: std::io::Error| BuildError::new("io", format!("{}: {e}", root.display()));
     let scene = paths.scene.as_str();
     let lock = ExportRootLock::acquire(root).map_err(io)?;
-    // A package of other graph versions is exported again, its manifests
-    // and records written over (WOR-2117).
+    // A package of other graph versions, or one whose files are not all on
+    // disk, is exported again, its manifests and records written over
+    // (WOR-2117).
     let existing = existing_record(&root.join(scene))?;
     let stale = match &existing {
         Some(existing) => {
             let diff = existing.differences(record);
-            let stale = diff == [GRAPH_VERSIONS_FIELD];
-            if !diff.is_empty() && !stale {
+            let versions = diff == [GRAPH_VERSIONS_FIELD];
+            if !diff.is_empty() && !versions {
                 return Err(conflict(scene, &diff));
             }
-            stale
+            versions || package_is_incomplete(root, scene)?
         }
         None => false,
     };

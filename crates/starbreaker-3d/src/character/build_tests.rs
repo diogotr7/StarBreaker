@@ -180,6 +180,61 @@ fn a_package_of_other_graph_versions_is_exported_again() {
     fs::remove_dir_all(&root).unwrap();
 }
 
+/// WOR-2117 (Tom's data on WOR-2116): a package whose record is current but
+/// whose files were deleted (`Data/Characters`, `Data/ShaderGraphs`), or
+/// whose graph is of another contract, is exported again, not reused: reused,
+/// it imports as bones with no mesh, or with refused materials.
+#[test]
+fn a_package_with_files_missing_is_exported_again() {
+    let root = scratch("incomplete");
+    let contract = starbreaker_shadergraph::CONTRACT_VERSION;
+    let graph = format!("{}/g1.json", crate::shader_graph::GRAPH_DIR);
+    let graph_bytes = serde_json::to_vec(&serde_json::json!({"contract_version": contract})).unwrap();
+    let export = || {
+        Ok(DecomposedExport {
+            files: vec![
+                file(
+                    SCENE,
+                    br#"{"root_entity":{"character":{"source":"chf"},"children":[{"mesh_asset":"Data/Shared/mesh.blend","material_sidecar":"Data/Shared/m.materials.json"}]}}"#,
+                    ExportedFileKind::PackageManifest,
+                ),
+                file("Data/Shared/mesh.blend", b"mesh", ExportedFileKind::MeshAsset),
+                file(
+                    "Data/Shared/m.materials.json",
+                    br#"{"submaterials":[{"shader_graph":{"variant_key":"g1"}}]}"#,
+                    ExportedFileKind::MaterialSidecar,
+                ),
+                file(&graph, &graph_bytes, ExportedFileKind::ShaderGraph),
+            ],
+            streamed_paths: Default::default(),
+        })
+    };
+    build_package(&root, &paths(SCENE), &record("aa"), false, |_| export()).unwrap();
+    build_package(&root, &paths(SCENE), &record("aa"), false, |_| panic!("a complete package is reused")).unwrap();
+    let old_graph = serde_json::to_vec(&serde_json::json!({"contract_version": contract - 1})).unwrap();
+    let cases: [(&str, &dyn Fn()); 3] = [
+        ("a deleted mesh", &|| fs::remove_file(root.join("Data/Shared/mesh.blend")).unwrap()),
+        ("a deleted graph", &|| fs::remove_file(root.join(&graph)).unwrap()),
+        ("a graph of another contract", &|| fs::write(root.join(&graph), &old_graph).unwrap()),
+    ];
+    for (case, break_it) in cases {
+        break_it();
+        let exports = AtomicUsize::new(0);
+        let again = build_package(&root, &paths(SCENE), &record("aa"), false, |_| {
+            exports.fetch_add(1, Ordering::SeqCst);
+            export()
+        })
+        .unwrap();
+        assert_eq!(exports.load(Ordering::SeqCst), 1, "{case}: must export again");
+        assert!(again.created, "{case}");
+        assert_eq!(again.files.written.last().map(String::as_str), Some(SCENE), "{case}");
+        assert_eq!(fs::read(root.join(&graph)).unwrap(), graph_bytes, "{case}: the graph is current");
+        assert!(root.join("Data/Shared/mesh.blend").is_file(), "{case}");
+        build_package(&root, &paths(SCENE), &record("aa"), false, |_| panic!("{case}: then it is reused")).unwrap();
+    }
+    fs::remove_dir_all(&root).unwrap();
+}
+
 #[test]
 fn a_package_with_other_options_is_a_conflict() {
     let root = scratch("conflict");

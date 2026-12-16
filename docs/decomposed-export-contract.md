@@ -2449,6 +2449,11 @@ package is stale. The call exports it again as a new build does (`created`
 is true; `character serve` answers `needs_export`), writes the missing
 assets and sidecars that differ, and writes the package manifests and both
 records over the old ones (WOR-2117).
+Equal, but a file that `scene.json` names is not on disk (a `mesh_asset` or
+`material_sidecar` at any depth, or a shader graph or texture a sidecar names;
+a graph of another `contract_version` counts as missing): the package is stale
+too and is exported again the same way. A graph file that exists is kept only
+if it is of the exporter's contract (WOR-2117).
 Not equal otherwise, or a `scene.json` with no record: the error `package_conflict`.
 Packages whose names give one `<id>` (another texture mip, other letter
 case) share the character folder, so the folder's record must be equal
