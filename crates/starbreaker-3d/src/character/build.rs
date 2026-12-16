@@ -5,7 +5,8 @@
 //!   an OS file lock). A second request waits while the first one reads the
 //!   records or writes files; the export of an outfit swap runs without it, so
 //!   swaps of one root export in parallel (WOR-1918).
-//! - [`write_missing`]: writes only the files that are missing, each to a
+//! - [`write_missing`]: writes only the files that are missing (and a material
+//!   sidecar whose JSON differs, WOR-2100), each to a
 //!   temporary name that is then renamed, so a reader never sees half a file.
 //!   Package manifests go last, `scene.json` the very last: a package with a
 //!   `scene.json` is complete.
@@ -138,7 +139,8 @@ static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// Write each file of `files` that does not exist under `root`: to a
 /// temporary name in its directory, then renamed. A file that exists is kept
-/// as it is. Call it under the [`ExportRootLock`] of `root`.
+/// as it is, except a material sidecar whose JSON differs
+/// ([`kept_sidecar_is_current`]). Call it under the [`ExportRootLock`] of `root`.
 pub fn write_missing(root: &Path, files: &[ExportedFile]) -> std::io::Result<WriteReport> {
     let mut order: Vec<&ExportedFile> = files.iter().collect();
     // Assets first, manifests after them, scene.json last.
@@ -148,7 +150,7 @@ pub fn write_missing(root: &Path, files: &[ExportedFile]) -> std::io::Result<Wri
     let mut report = WriteReport::default();
     for file in order {
         let path = root.join(&file.relative_path);
-        if path.try_exists()? {
+        if path.try_exists()? && kept_sidecar_is_current(&path, file)? {
             report.kept.push(file.relative_path.clone());
             continue;
         }
@@ -156,6 +158,23 @@ pub fn write_missing(root: &Path, files: &[ExportedFile]) -> std::io::Result<Wri
         report.written.push(file.relative_path.clone());
     }
     Ok(report)
+}
+
+/// False if `file` is a material sidecar and the one at `path` has other
+/// JSON. A sidecar names the graph files of the exporter that wrote it; the
+/// graph file names change with the translator, and the add-on refuses a graph
+/// of another contract. So a sidecar of an older exporter in a shared `Data/`
+/// folder made the materials of each later package missing data (WOR-2100).
+/// Other files are always current (true): their content does not name files
+/// of the exporter's version. JSON, not bytes: the key order of a sidecar is
+/// not the same in each export.
+fn kept_sidecar_is_current(path: &Path, file: &ExportedFile) -> std::io::Result<bool> {
+    if file.kind != ExportedFileKind::MaterialSidecar {
+        return Ok(true);
+    }
+    let new: serde_json::Value = serde_json::from_slice(&file.bytes).map_err(std::io::Error::other)?;
+    let old = serde_json::from_slice::<serde_json::Value>(&fs::read(path)?).ok();
+    Ok(old.as_ref() == Some(&new))
 }
 
 /// A swap's new tint palettes: the records of the export's `palettes.json`
