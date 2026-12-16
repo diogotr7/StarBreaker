@@ -24,7 +24,7 @@ import mathutils
 from .layer_blend_decals import prepare_decal_coordinates
 from ..container_scope import container_only_material_names
 from ..instance_glow import linked_instance_glows, sync_instance_glow
-from ..lighting_mode import sync_game_match_flag
+from ..lighting_mode import clear_pilot_view_mark, is_pilot_view_only, sync_game_match_flag
 
 from ..constants import (
     DECAL_OFFSET_MODIFIER_NAME,
@@ -57,6 +57,7 @@ from ..constants import (
     PROP_SUBMATERIAL_JSON,
     PROP_TEMPLATE_PATH,
     PROP_UI_DEFAULT_STATE_IS_OFF,
+    PROP_UI_PILOT_VIEW_ONLY,
     TEMPLATE_COLLECTION_NAME,
 )
 from ..package_ops import (
@@ -720,6 +721,10 @@ class OrchestrationMixin:
             obj[PROP_UI_DEFAULT_STATE_IS_OFF] = True
         elif callable(getattr(obj, "get", None)) and obj.get(PROP_UI_DEFAULT_STATE_IS_OFF) is not None:
             del obj[PROP_UI_DEFAULT_STATE_IS_OFF]
+        if isinstance(ui_binding, dict) and is_pilot_view_only(ui_binding):
+            obj[PROP_UI_PILOT_VIEW_ONLY] = True
+        elif callable(getattr(obj, "get", None)):
+            clear_pilot_view_mark(obj)
         if slot_mapping is not None:
             if mesh_materials is not None:
                 while len(mesh_materials) < len(slot_mapping):

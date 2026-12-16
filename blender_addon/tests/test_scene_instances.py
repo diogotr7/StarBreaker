@@ -30,6 +30,9 @@ def _load_orchestration() -> types.ModuleType:
     bpy.types = types.SimpleNamespace(Context=object, Object=object)
 
     class _Objects:
+        def __iter__(self):
+            return iter(())
+
         def new(self, name: str, data: object | None):
             return _FakeObject(name, data)
 

@@ -37,6 +37,8 @@ def _load_area_lights():
     for name in ("LIGHTING_MODE_GAME_MATCH", "SCENE_LIGHTING_MODE_DEFAULT", "SCENE_LIGHTING_MODE_PROP",
                  "SCENE_GAME_MATCH_FLAG_PROP"):
         setattr(constants, name, getattr(LIGHTING, name))
+    constants.PILOT_VIEW_OWNER_TAGS, constants.PROP_UI_PILOT_VIEW_ONLY = frozenset(), "PROP_UI_PILOT_VIEW_ONLY"
+    constants.PROP_UI_PILOT_VIEW_HIDDEN = "PROP_UI_PILOT_VIEW_HIDDEN"
     bpy = SimpleNamespace(data=SimpleNamespace(collections=[]))
     modules = {package.__name__: package, importer.__name__: importer,
                constants.__name__: constants, "bpy": bpy, "mathutils": ModuleType("mathutils")}

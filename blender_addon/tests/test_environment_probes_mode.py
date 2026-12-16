@@ -30,6 +30,8 @@ def _load_environment_probes():
     constants.LIGHTING_MODE_GAME_MATCH, constants.SCENE_LIGHTING_MODE_DEFAULT = GAME_MATCH, REALISTIC
     constants.SCENE_LIGHTING_MODE_PROP = MODE_PROP
     constants.SCENE_GAME_MATCH_FLAG_PROP = "starbreaker_game_match"
+    constants.PILOT_VIEW_OWNER_TAGS, constants.PROP_UI_PILOT_VIEW_ONLY = frozenset(), "PROP_UI_PILOT_VIEW_ONLY"
+    constants.PROP_UI_PILOT_VIEW_HIDDEN = "PROP_UI_PILOT_VIEW_HIDDEN"
     stubs = {
         package.__name__ + ".env_probe_utils": ModuleType("epu"),
         package.__name__ + ".instance_glow": SimpleNamespace(state_glow=None),

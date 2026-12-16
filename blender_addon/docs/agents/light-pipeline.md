@@ -61,6 +61,13 @@ Lamp power, light window, lighting modes, probes and fog. Moved from `blender_ad
   shader-compare builders set `GAME_MATCH`; `render_shots.py` stops on a Realistic scene.
   A probe that does not register the add-on must define the setting itself to test Game match.
   The rule for which mode a change goes in is in `blender_addon/AGENTS.md`, "Lighting mode".
+- Pilot-view UI (WOR-2196): a screen whose UI binding's `owner_visibility_tags` holds `Vehicle`
+  (the Gladius flight HUD on `hud_plane`) shows in the game only in the seated pilot view, never
+  in free cam (WOR-2191). The compare frames are free cam, so `sync_game_match_flag` hides from
+  the render the visible objects marked `starbreaker_ui_pilot_view_only` in `GAME_MATCH` and
+  records it (`starbreaker_pilot_view_hidden`); `REALISTIC` (a user render is the pilot view) and
+  a removed mark undo only recorded hides, so an object hidden for another reason (port
+  `invisible`, damage/debris clone, the user) stays hidden. The mark is set at material apply.
 - Baked environment probes (`interiors[].environment_probes[]`, WOR-1825/WOR-1828,
   `importer/environment_probes.py`, nodes `importer/environment_probe_nodes.py`, bpy-free math
   `runtime/env_probe_utils.py`): the engine's indoor fill is its probe loop, diffuse

@@ -69,6 +69,17 @@ PROP_INSTANCE_GLOW_RGB = "starbreaker_instance_glow_rgb"
 # so the texture is non-blank, but downstream tools can use this flag to gate
 # initial visibility of the UI surface.
 PROP_UI_DEFAULT_STATE_IS_OFF = "starbreaker_ui_default_state_is_off"
+# The screen's UI owner shows only in the seated pilot view (WOR-2191/WOR-2196): the owner's
+# `UIOwnerEntityComponentParams.visibiltyTags` (contract `ui_bindings[].owner_visibility_tags`)
+# holds one of PILOT_VIEW_OWNER_TAGS. Checked in the game: at one pose, the Gladius flight HUD
+# (owner tag `Vehicle`) shows seated and is gone in free cam, while untagged screens stay.
+# Game match compares are free-cam frames, so `lighting_mode.sync_pilot_view_ui` hides these
+# objects from the render in Game match; Realistic keeps the pilot view with the HUD.
+PROP_UI_PILOT_VIEW_ONLY = "starbreaker_ui_pilot_view_only"
+PILOT_VIEW_OWNER_TAGS = frozenset({"Vehicle"})
+# Set on an object that Game match hid for PROP_UI_PILOT_VIEW_ONLY, so Realistic (or a removed
+# mark) undoes only that hide and leaves objects hidden for another reason alone.
+PROP_UI_PILOT_VIEW_HIDDEN = "starbreaker_pilot_view_hidden"
 PROP_ENGINE_GLOW_CONTROL_JSON = "starbreaker_engine_glow_control"
 PROP_ENGINE_GLOW_STRENGTH = "starbreaker_engine_glow_strength"
 # Engines on (thrust) on a package root; absent = idle, the contract default_state (WOR-1967).

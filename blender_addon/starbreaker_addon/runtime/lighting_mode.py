@@ -9,15 +9,20 @@ switch in either direction restores the state of the other mode. No material is 
 ``sync_game_match_flag`` writes the scene flag ``SCENE_GAME_MATCH_FLAG_PROP`` (1.0 in Game match)
 that the emission gate of each material reads at render time (``importer/emission_gate.py``,
 WOR-1973): a mode change, an import and a material refresh call it. It also sets the emission
-sampling of the gated materials (``emission_gate.sync_emission_sampling``, WOR-2041).
+sampling of the gated materials (``emission_gate.sync_emission_sampling``, WOR-2041), and hides
+from the render the UI screens that show only in the seated pilot view (``sync_pilot_view_ui``,
+WOR-2196): Game match compares are free-cam frames, where the game does not draw them.
 """
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Iterable
 
 from .constants import (
     LIGHTING_MODE_GAME_MATCH,
+    PILOT_VIEW_OWNER_TAGS,
+    PROP_UI_PILOT_VIEW_HIDDEN,
+    PROP_UI_PILOT_VIEW_ONLY,
     SCENE_GAME_MATCH_FLAG_PROP,
     SCENE_LIGHTING_MODE_DEFAULT,
     SCENE_LIGHTING_MODE_PROP,
@@ -33,6 +38,46 @@ def is_game_match(context: Any) -> bool:
     return lighting_mode(context) == LIGHTING_MODE_GAME_MATCH
 
 
+def is_pilot_view_only(ui_binding: dict) -> bool:
+    """True when the binding's UI owner shows only in the seated pilot view: its
+    ``owner_visibility_tags`` holds a ``PILOT_VIEW_OWNER_TAGS`` tag (absent in older exports: none)."""
+    tags = ui_binding.get("owner_visibility_tags") or []
+    return any(tag in PILOT_VIEW_OWNER_TAGS for tag in tags if isinstance(tag, str))
+
+
+def _undo_pilot_view_hide(obj: Any) -> None:
+    """Show again an object this sync hid (recorded ``PROP_UI_PILOT_VIEW_HIDDEN``), drop the record."""
+    if obj.get(PROP_UI_PILOT_VIEW_HIDDEN) is not None:
+        obj.hide_render = False
+        del obj[PROP_UI_PILOT_VIEW_HIDDEN]
+
+
+def clear_pilot_view_mark(obj: Any) -> None:
+    """Remove the pilot-view mark (a re-export dropped the tag) and undo a Game match hide."""
+    _undo_pilot_view_hide(obj)
+    if obj.get(PROP_UI_PILOT_VIEW_ONLY) is not None:
+        del obj[PROP_UI_PILOT_VIEW_ONLY]
+
+
+def sync_pilot_view_ui(objects: Iterable[Any], game_match: bool) -> int:
+    """Hide from the render (Game match) each visible object marked ``PROP_UI_PILOT_VIEW_ONLY``,
+    recording that hide; Realistic undoes only recorded hides, so an object hidden for another
+    reason (port ``invisible``, damage/debris clone, the user) stays hidden. Returns the number
+    of objects this sync hides in Game match."""
+    count = 0
+    for obj in objects:
+        if not (game_match and obj.get(PROP_UI_PILOT_VIEW_ONLY)):
+            _undo_pilot_view_hide(obj)
+            continue
+        if obj.get(PROP_UI_PILOT_VIEW_HIDDEN) is None:
+            if obj.hide_render:
+                continue
+            obj.hide_render = True
+            obj[PROP_UI_PILOT_VIEW_HIDDEN] = True
+        count += 1
+    return count
+
+
 def sync_game_match_flag(context: Any) -> None:
     """Set the scene flag of the emission gate from the lighting mode (no scene: nothing renders),
     and the emission sampling of the gated materials to match."""
@@ -45,6 +90,7 @@ def sync_game_match_flag(context: Any) -> None:
         from .importer.emission_gate import sync_emission_sampling
 
         sync_emission_sampling(bpy.data.materials, game_match)
+        sync_pilot_view_ui(bpy.data.objects, game_match)
 
 
 def apply_lighting_mode(context: Any) -> int:
