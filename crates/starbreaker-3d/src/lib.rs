@@ -13,6 +13,7 @@ pub(crate) mod gltf;
 pub(crate) mod included_objects;
 mod included_projector;
 mod included_projector_box;
+mod light_style_table;
 pub mod ivo;
 pub mod clip;
 pub mod mesh_rig;

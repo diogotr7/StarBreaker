@@ -65,7 +65,8 @@ fn unknown_gi_and_unresolved_sparse_values_remain_unknown() {
     for key in ["use_temperature", "light_style", "preset_tag", "color"] {
         assert!(light["states"]["defaultState"][key].is_null(), "{key}");
     }
-    for key in ["light_type", "light_style", "color"] {
+    for key in ["light_type", "light_style", "color", "style_animation_speed",
+        "style_animation_phase", "style_random_animation_phase"] {
         assert!(light[key].is_null(), "{key}");
     }
     let inherited = parse(r#"<EntityComponentLight affectGI="InheritAffectsObjects"/>"#);
@@ -156,6 +157,7 @@ fn authored_fields_and_zero_default_survive() {
         <shadowParams shadowCasting="1" maxShadowCastDist="37"/>
         <fadeParams minDistance="0" minFade="6" maxDistance="83" maxFade="27"/>
         <miscParams glowMultiplier="2.5" attenuationTweak="0.125" planeSoftness="0.375" linkIgnoresColor="1" specularMultiplier="0.0625"/>
+        <styleParams animationSpeed="1.5" animationPhase="12" randomAnimationPhase="1"/>
         <offState intensity="0"/>
         <defaultState intensity="0" temperature="4567" lightStyle="9"><color r="0.25" g="0.5" b="0.75"/></defaultState>
         <auxiliaryState intensity="3"/>
@@ -171,6 +173,7 @@ fn authored_fields_and_zero_default_survive() {
         "fade_min_fade_m":6.0, "fade_max_fade_m":27.0,
         "importance":-7, "glow_multiplier":2.5, "link_ignores_color":true, "radius_m":19.0,
         "specular_multiplier":0.0625,
+        "style_animation_speed":1.5, "style_animation_phase":12, "style_random_animation_phase":true,
         "active_state":"defaultState", "intensity_raw":0.0, "intensity_candela_proxy":0.0,
         "intensity_candela_proxy_model":"raw_x1500", "color":[0.25,0.5,0.75], "light_style":9
     });

@@ -37,4 +37,6 @@ pub enum ShaderCacheError {
     SpirvParse(String),
     #[error("shader defaults: {0}")]
     Defaults(String),
+    #[error("light styles: {0}")]
+    LightStyles(String),
 }

@@ -31,6 +31,7 @@
 //! - [`hlsl`] — token stream → HLSL text; [`hlsl::decode`] is the safe entry point.
 //! - [`genmask`] — `.ext` flag → generation-mask bits.
 //! - [`defaults`] — public parameter defaults from decoded shader source.
+//! - [`light_styles`] — the engine's light-style curves (`Light` `technique LightStyles`).
 
 pub mod cfxb;
 pub mod defaults;
@@ -38,6 +39,7 @@ pub mod error;
 pub mod genmask;
 pub mod grammar;
 pub mod hlsl;
+pub mod light_styles;
 pub mod name;
 pub mod pak;
 pub mod reflect;

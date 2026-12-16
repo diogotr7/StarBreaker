@@ -835,7 +835,8 @@ Each light record (built in `decomposed.rs` from the `LightInfo` parsed in
 Each `states` entry carries `intensity_raw`, `intensity_unit`, `intensity_cd`,
 `intensity_candela_proxy`, `intensity_candela_proxy_model` (`"raw_x1500"`),
 `temperature` (Kelvin), `use_temperature`, `color`,
-`light_style` (the authored CryEngine light-style id, e.g. strobe patterns),
+`light_style` (the authored CryEngine light-style id, e.g. strobe patterns;
+its curve is in the top-level `light_styles` table, below),
 and `preset_tag` (an optional authored preset tag such as `fast` / `slow`).
 `temperature` and `use_temperature` exist only per state, not on the flat
 record. Background on the light data: `docs/star-citizen-lighting-research.md`.
@@ -872,6 +873,9 @@ attribute.
 | `glow_multiplier` | `miscParams.glowMultiplier` | null |
 | `link_ignores_color` | `miscParams.linkIgnoresColor` (WOR-1524, additive) | null |
 | `specular_multiplier` | `miscParams.specularMultiplier` (WOR-1576, additive) | null |
+| `style_animation_speed` | `styleParams.animationSpeed` (WOR-2150, additive) | null |
+| `style_animation_phase` | `styleParams.animationPhase` (WOR-2150, additive) | null |
+| `style_random_animation_phase` | `styleParams.randomAnimationPhase` (WOR-2150, additive) | null |
 | `geom_link_brush_key` | baked light's `<GeomLink BrushID="N"/>` | null |
 | `clip_box` | `clipBoxParams.useClipBox` with the baked light's `RelativeClipBounds` + `ClipFadeAABB` | null |
 
@@ -885,6 +889,32 @@ fields (class component, then the soc override, attribute by attribute). A null
 field means not authored: apply no fade on that side. The exporter writes no
 default and bakes no fade into the light power; this is an engine distance rule,
 so the add-on applies it in `GAME_MATCH` only.
+
+### `light_styles` (WOR-2150, additive)
+
+scene.json has a top-level `light_styles` object: the engine curve of every
+style id that a `light_style` field of the scene names (flat or per state, in
+any light array), keyed by the id as a string. A light state's `lightStyle`
+selects a `Style` of `technique LightStyles` in the game's `Light` effect
+(`Light.cfxb` in the shader cache); the export reads that table from
+`Data.p4k`, so it carries no copy of it. Each entry:
+
+- `speed`: the style's `Speed`, or null when the style sets none (styles 0
+  and 6 today, both a single keyframe).
+- `keyframes`: the `KeyFrameParams`, one array per `|`-separated keyframe,
+  holding the numbers written in it. Almost every keyframe is one intensity
+  multiplier (`[[1], [0], ...]`); a few styles (25, 26, 27, 40 today) write
+  three numbers in their single keyframe. Values above 1 occur.
+
+A curve that reaches 0 in any keyframe blinks or flickers: the lamp is off
+for part of the cycle (e.g. style 5 is `1` then 16 × `0`). A curve that
+never reaches 0 only dims (style 28 runs 0.2 → 1 → 0.2). The export refuses
+a scene whose lights use an id the table lacks; the object is empty when no
+light names a style. The light records also carry the component's
+`styleParams` (`style_animation_speed`, `style_animation_phase`,
+`style_random_animation_phase`, table above), with which the engine scales
+and offsets the curve. The export applies neither the curve nor these: the
+light power stays the authored state value.
 
 `specular_multiplier` (WOR-1576, additive) scales the light's specular term and
 not its diffuse term: `TiledShadingFragLib` `frag_default_light_callback` does
