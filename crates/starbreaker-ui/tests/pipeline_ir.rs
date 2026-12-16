@@ -117,6 +117,7 @@ fn compile_ir_for_binding_uses_content_canvas_guid() {
         host_swf_path: None,
         screen_aspect_w_over_h: None,
         rtt_stage: None,
+        owner_style: None,
         mfd_background_enabled: None,
         mfd_holographic: None,
     };
@@ -190,6 +191,7 @@ fn compile_ir_for_binding_matches_golden_fixture() {
         host_swf_path: None,
         screen_aspect_w_over_h: None,
         rtt_stage: None,
+        owner_style: None,
         mfd_background_enabled: None,
         mfd_holographic: None,
     };
@@ -264,6 +266,7 @@ fn render_for_binding_ir_produces_nonempty_png() {
         host_swf_path: None,
         screen_aspect_w_over_h: None,
         rtt_stage: None,
+        owner_style: None,
         mfd_background_enabled: None,
         mfd_holographic: None,
     };
@@ -347,6 +350,7 @@ fn render_for_binding_matches_ir_entrypoint_for_bb_canvas() {
         host_swf_path: None,
         screen_aspect_w_over_h: None,
         rtt_stage: None,
+        owner_style: None,
         mfd_background_enabled: None,
         mfd_holographic: None,
     };
@@ -457,6 +461,7 @@ fn render_for_binding_ir_honours_canvas_style_override() {
         host_swf_path: None,
         screen_aspect_w_over_h: None,
         rtt_stage: None,
+        owner_style: None,
         mfd_background_enabled: None,
         mfd_holographic: None,
     };
@@ -543,6 +548,7 @@ fn render_for_binding_ir_alpha_is_ui_coverage() {
         host_swf_path: None,
         screen_aspect_w_over_h: None,
         rtt_stage: None,
+        owner_style: None,
         mfd_background_enabled: None,
         mfd_holographic: None,
     };

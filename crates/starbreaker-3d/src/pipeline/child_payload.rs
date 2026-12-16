@@ -335,19 +335,28 @@ pub(crate) fn load_child_payloads(
 
     // Pre-resolve physical screen canvases for each unique parent entity, keyed
     // by geometry name so physical bindings are matched by name, not position.
-    let physical_screen_canvases_by_parent: HashMap<String, HashMap<String, (String, Option<String>)>> = {
-        let mut map = HashMap::new();
+    // The same parent's manufacturer style brands the canvases it names (an
+    // `RSI_2025` dashboard on an `RSI` ship, WOR-2228).
+    type PhysicalCanvases = HashMap<String, (String, Option<String>)>;
+    let (physical_screen_canvases_by_parent, brand_style_by_parent) = {
+        let mut map: HashMap<String, PhysicalCanvases> = HashMap::new();
+        let mut styles: HashMap<String, Option<String>> = HashMap::new();
         for spec in &specs {
             let parent_name = &spec.parent_entity_name;
             if map.contains_key(parent_name) {
                 continue;
             }
-            let canvases = find_entity_record_by_name(db, parent_name)
+            let parent_record = find_entity_record_by_name(db, parent_name);
+            let canvases = parent_record
                 .map(|parent_record| collect_physical_screen_canvases(db, parent_record))
                 .unwrap_or_default();
             map.insert(parent_name.clone(), canvases);
+            styles.insert(
+                parent_name.clone(),
+                parent_record.and_then(|record| crate::ui_pipeline::entity_brand_style(db, record)),
+            );
         }
-        map
+        (map, styles)
     };
     // Pre-resolve MFD default content canvases keyed by geometry name (helper_name).
     // Each MFD binding is looked up by name rather than positionally.
@@ -395,6 +404,9 @@ pub(crate) fn load_child_payloads(
             if binding.content_canvas_guid.is_none()
                 && matches!(binding.binding_kind.as_str(), "physical" | "mfd")
             {
+                let parent_style = || {
+                    brand_style_by_parent.get(&spec.parent_entity_name).cloned().flatten()
+                };
                 if binding.binding_kind == "mfd" {
                     // MFD content canvases carry the per-view screen-name loc key
                     // (from `SMFDView.name`) that labels the frame footer.
@@ -406,6 +418,7 @@ pub(crate) fn load_child_payloads(
                         binding.content_canvas_guid = Some(guid.clone());
                         binding.content_canvas_record_name = name.clone();
                         binding.screen_name_loc_key = screen_name_loc_key.clone();
+                        binding.owner_brand_style = parent_style();
                     }
                 } else if let Some((guid, name)) = binding.helper_name.as_deref().and_then(|h| {
                     physical_screen_canvases_by_parent
@@ -414,6 +427,7 @@ pub(crate) fn load_child_payloads(
                 }) {
                     binding.content_canvas_guid = Some(guid.clone());
                     binding.content_canvas_record_name = name.clone();
+                    binding.owner_brand_style = parent_style();
                 }
             }
             binding
@@ -707,6 +721,7 @@ fn ui_binding_from_components(db: &Database, record: &Record) -> Option<UiBindin
                 ui_screen_corners: None,
                 ui_map_frame_type: None,
                 ui_rtt_stage: None,
+                owner_brand_style: None,
                 holo_volume: None,
             });
         }
@@ -766,6 +781,7 @@ fn ui_binding_from_components(db: &Database, record: &Record) -> Option<UiBindin
                 ui_screen_corners: None,
                 ui_map_frame_type: None,
                 ui_rtt_stage: None,
+                owner_brand_style: None,
                 holo_volume: None,
             });
         }
@@ -924,6 +940,7 @@ fn ui_binding_from_components(db: &Database, record: &Record) -> Option<UiBindin
         ui_screen_corners: None,
         ui_map_frame_type: None,
         ui_rtt_stage: super::rtt_stage::ui_rtt_stage_for_record(db, record),
+        owner_brand_style: None,
         holo_volume: None,
     })
 }

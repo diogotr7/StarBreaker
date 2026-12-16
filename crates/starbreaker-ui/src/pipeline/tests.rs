@@ -48,6 +48,7 @@ fn binding_overlay_registry_pins_localized_floor_name() {
         host_swf_path: None,
         screen_aspect_w_over_h: None,
         rtt_stage: None,
+        owner_style: None,
         mfd_background_enabled: None,
         mfd_holographic: None,
     };
@@ -97,6 +98,7 @@ fn binding_overlay_registry_pins_mfd_background_enabled() {
         host_swf_path: None,
         screen_aspect_w_over_h: None,
         rtt_stage: None,
+        owner_style: None,
         mfd_background_enabled: Some(false),
         mfd_holographic: None,
     };
@@ -129,6 +131,7 @@ fn binding_overlay_registry_pins_mfd_holographic() {
         mfd_background_enabled: None,
         mfd_holographic: Some(false),
         rtt_stage: None,
+        owner_style: None,
     };
     let overlay = binding_overlay_registry(&binding, &defaults).expect("mfd overlay");
     assert_eq!(

@@ -1881,6 +1881,7 @@ impl StarBreakerMcp {
         rtt_stage: None,
         mfd_background_enabled: None,
         mfd_holographic: None,
+        owner_style: None,
         };
         let inputs = starbreaker_ui::PipelineInputs {
             binding: &binding,

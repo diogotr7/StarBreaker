@@ -13,6 +13,8 @@ mod engine_02;
 mod engine_03;
 mod engine_04;
 #[cfg(test)]
+mod brand_inherit_tests;
+#[cfg(test)]
 mod static_array_tests;
 
 pub use engine_01::*;

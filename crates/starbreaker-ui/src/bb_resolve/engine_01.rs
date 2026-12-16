@@ -716,12 +716,19 @@ pub fn resolve_canvas_graph_with_defaults(
         bound_view_canvas,
         defaults,
         None,
+        None,
     )
 }
 
 /// Like [`resolve_canvas_graph_with_defaults`] but also receives the binding's
 /// host SWF stage size (from the movie header), which sizes the MFD frame's
-/// bound content-view slot (see [`crate::mfd_view`], plan P5.4).
+/// bound content-view slot (see [`crate::mfd_view`], plan P5.4), and the style
+/// of the item that owns the screen (`owner_style`, a `BuildingBlocks_Style`
+/// record name such as `s_rsi_hud_2025`, from the owner's
+/// `SCItemManufacturer.BuildingBlocksStyle`). The owner style is the root's
+/// inherited style: a canvas with no `style` link of its own, and every nested
+/// canvas below it, picks its brand entry by it (WOR-2228).
+#[allow(clippy::too_many_arguments)]
 pub fn resolve_canvas_graph_with_defaults_and_host_stage(
     root_json: &serde_json::Value,
     manufacturer_id: Option<&str>,
@@ -730,6 +737,7 @@ pub fn resolve_canvas_graph_with_defaults_and_host_stage(
     bound_view_canvas: Option<&str>,
     defaults: &crate::defaults::DefaultValueRegistry,
     host_stage_size: Option<(f32, f32)>,
+    owner_style: Option<&str>,
 ) -> Result<BbScene, String> {
     let mut visited = HashSet::new();
     // Seed visited with the root's own record name so cycles back to the root
@@ -745,7 +753,7 @@ pub fn resolve_canvas_graph_with_defaults_and_host_stage(
         0,
         &mut visited,
         None,
-        None,
+        owner_style,
         None,
         &HashMap::new(),
         bound_view_canvas,
@@ -860,6 +868,7 @@ fn collect_late_state_style_entries(
     canvas_json: &serde_json::Value,
     child_pending: &std::collections::HashSet<String>,
     manufacturer_id: Option<&str>,
+    inherited_style: Option<&str>,
     fetch_by_path: &dyn Fn(&str) -> Result<serde_json::Value, String>,
 ) -> Vec<(
     Vec<serde_json::Value>,
@@ -899,15 +908,22 @@ fn collect_late_state_style_entries(
         crate::bb_style_engine::Tier,
     )> = Vec::new();
     // Resolve the selected brand container by IDENTITY + canvas family (hud/env),
-    // not the legacy manufacturer-prefix scan (B1). No style link at this site.
+    // not the legacy manufacturer-prefix scan (B1). The style link is the one the
+    // child's own cascade used: its `style`, else the inherited one (WOR-2228).
     let canvas_name = canvas_json
         .get("_RecordName_")
         .and_then(|v| v.as_str())
         .or_else(|| record_value.get("_RecordName_").and_then(|v| v.as_str()));
     let class = bb_brand_style::brand_class_for_canvas(canvas_name);
+    let style_link = record_value
+        .get("style")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .map(extract_record_name)
+        .or_else(|| inherited_style.map(str::to_owned));
     if let Some(brand) = bb_brand_style::resolve_brand_identity(
         canvas_json,
-        None,
+        style_link.as_deref(),
         manufacturer_id,
         class,
         bb_brand_style::BrandPolicy::Default,
@@ -1294,8 +1310,9 @@ fn resolve_canvas_graph_inner(
 
     // Pass 1: follow the default-state canvas-reference modifier (extracted
     // to pass1.part for the line cap). Returns the canvas norms merged at
-    // THIS level, consumed by the Pass-2 skip logic below.
-    let pass1_merged_norms = run_pass1_canvas_references(
+    // THIS level and the host widgets it filled, consumed by the Pass-2 skip
+    // logic below.
+    let (pass1_merged_norms, pass1_filled_hosts) = run_pass1_canvas_references(
         &mut scene,
         record_value,
         root_json,
@@ -1467,6 +1484,19 @@ fn resolve_canvas_graph_inner(
                 }
                 continue;
             }
+            // A Pass-1 `Set Canvas` entry REPLACED this host's `canvas` field
+            // (the RSI 2025 power screen's emissions slot): its authored
+            // default is never instantiated, so it must not draw under the
+            // brand variant (WOR-2228).
+            if pass1_filled_hosts.contains(&node_id) {
+                if debug_trace {
+                    log::info!(
+                        "bb_resolve[depth={}]: Pass2 skipping ptr:{} {} (canvas replaced by Pass1)",
+                        depth, node_id, url,
+                    );
+                }
+                continue;
+            }
             let norm = match instance_namespace {
                 Some(ns) => format!("{ns}|{}", extract_record_name(&url).to_ascii_lowercase()),
                 None => extract_record_name(&url).to_ascii_lowercase(),
@@ -1571,7 +1601,13 @@ fn resolve_canvas_graph_inner(
                 child_namespace.is_some(),
             );
             for (entries, fills, chrome, origin_identifier, origin_tier) in
-                collect_late_state_style_entries(&child_json, &child_pending, manufacturer_id, fetch_by_path)
+                collect_late_state_style_entries(
+                    &child_json,
+                    &child_pending,
+                    manufacturer_id,
+                    local_style_identifier.as_deref(),
+                    fetch_by_path,
+                )
             {
                 deferred_child_style_passes.push((
                     node_id,
@@ -1776,13 +1812,16 @@ fn run_pass1_canvas_references(
     instance_namespace: Option<&str>,
     host_stage_size: Option<(f32, f32)>,
     debug_trace: bool,
-) -> std::collections::HashSet<String> {
+) -> (std::collections::HashSet<String>, std::collections::HashSet<BbNodeId>) {
     let mut pass1_merged_norms: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut filled_hosts: std::collections::HashSet<BbNodeId> = std::collections::HashSet::new();
     // The picked entry leads; further canvas-ref entries from the same active
     // scope follow only when their resolved HOST widget is distinct (one
     // entry per slot).
     let mut follow_entries: Vec<&serde_json::Value> = Vec::new();
-    if let Some(selection) = pick_default_entry_decision(record_value, root_json, manufacturer_id) {
+    if let Some(selection) =
+        pick_default_entry_decision(record_value, root_json, manufacturer_id, local_style_identifier)
+    {
         if debug_trace {
             log::info!(
                 "bb_resolve[depth={}]: default entry decision={} entry={:?} score={}",
@@ -1815,7 +1854,7 @@ fn run_pass1_canvas_references(
         // mutually exclusive under the at-rest single pick.
         let leading_is_tiling =
             leading_host.is_some_and(|host| host_is_subfull_tiling_slot(scene, host));
-        for entry in pick_active_entries(record_value, root_json, manufacturer_id) {
+        for entry in pick_active_entries(record_value, root_json, manufacturer_id, local_style_identifier) {
             if std::ptr::eq(entry, selection.entry) {
                 continue;
             }
@@ -1960,12 +1999,15 @@ fn run_pass1_canvas_references(
                     );
                 }
                 let host_override: Option<BbNodeId> = if std::env::var("SB_NO_HOSTOVR").as_deref() == Ok("1") { None } else if match_to.is_empty() { host_node_id } else { None };
+                if let Some(host) = host_override {
+                    filled_hosts.insert(host);
+                }
                 merge_child_scene(scene, child_scene, match_to, host_override, None);
             }
         }
     }
 
-    pass1_merged_norms
+    (pass1_merged_norms, filled_hosts)
 }
 
 fn inline_animation_timeline_references(
@@ -2021,15 +2063,24 @@ pub(crate) fn deactivate_subtrees(scene: &mut BbScene, roots: &std::collections:
     }
 }
 
+/// The canvas's active style entries: its brand entry, else `defaultStyles`.
+/// The brand is picked by the canvas's own `style` link, else by the style it
+/// inherits (`inherited_style`: the host canvas's style, or at the top the
+/// owning item's style), then by the manufacturer. A selector canvas with no
+/// style of its own (`HC_HUD_Ship_LInd_Master`) thus takes its host's brand
+/// variant (WOR-2228).
 fn pick_active_entries<'a>(
     record_value: &'a serde_json::Value,
     record_root: &'a serde_json::Value,
     manufacturer_id: Option<&str>,
+    inherited_style: Option<&str>,
 ) -> Vec<&'a serde_json::Value> {
     let preferred_brand = record_value
         .get("style")
         .and_then(|v| v.as_str())
-        .map(extract_record_name);
+        .filter(|s| !s.is_empty())
+        .map(extract_record_name)
+        .or_else(|| inherited_style.map(str::to_owned));
     // Resolve the brand by IDENTITY (style link first, then canvas family
     // hud/env) — handles IC_* per-canvas override + gen_/s_default_ fallback (B1).
     let canvas_name = record_root
@@ -2092,8 +2143,9 @@ fn pick_default_entry_decision<'a>(
     record_value: &'a serde_json::Value,
     record_root: &'a serde_json::Value,
     manufacturer_id: Option<&str>,
+    inherited_style: Option<&str>,
 ) -> Option<DefaultEntryDecision<'a>> {
-    let entries = pick_active_entries(record_value, record_root, manufacturer_id);
+    let entries = pick_active_entries(record_value, record_root, manufacturer_id, inherited_style);
     // Prefer first unconditional (empty/absent conditionsList).
     if let Some(entry) = entries.iter().copied().find(|e| {
         e.get("conditionsList")

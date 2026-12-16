@@ -904,6 +904,14 @@ pub struct UiBinding {
     /// authored in metres and laid out through this camera. Part of the render
     /// identity. `None` for every pixel-space screen.
     pub ui_rtt_stage: Option<RttStage>,
+    /// `BuildingBlocks_Style` record name of the item that authors this
+    /// screen's canvas: the seat dashboard's manufacturer
+    /// `SCItemManufacturer.BuildingBlocksStyle` when the canvas comes from the
+    /// dashboard's `PhysicalScreenParams` / MFD views (e.g. `s_rsi_hud_2025`
+    /// for an `RSI_2025` dashboard on an `RSI` ship). The canvas, and every
+    /// canvas nested in it, picks its brand entry by it (WOR-2228). Part of
+    /// the render identity. `None` when the screen's own data names the canvas.
+    pub owner_brand_style: Option<String>,
     /// The engine-built holo volume of a map/radar display
     /// (`UIMapEntityComponentParams`), raw from DataCore. `Sphere3D` displays
     /// have no screen mesh: the engine draws the hologram at `helper_name`

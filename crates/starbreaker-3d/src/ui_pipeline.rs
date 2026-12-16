@@ -24,7 +24,7 @@ mod style_fetcher;
 use canvas_fetcher::DatacoreCanvasFetcher;
 use hologram_fetcher::P4kHologramFetcher;
 use p4k_fetchers::{P4kAssetFetcher, P4kSwfFetcher};
-pub use manufacturer::root_manufacturer_id;
+pub use manufacturer::{entity_brand_style, root_manufacturer_id};
 pub use ship_values::UiShipData;
 use style_fetcher::ManufacturerStyleFetcher;
 
@@ -131,6 +131,7 @@ pub fn render_ui_binding_png(
         host_swf_path: binding.owner_source_file.as_deref(),
         screen_aspect_w_over_h: binding.ui_screen_aspect_w_over_h,
         rtt_stage: binding.ui_rtt_stage,
+        owner_style: binding.owner_brand_style.as_deref(),
         mfd_background_enabled: binding.mfd_background_enabled,
         mfd_holographic: binding.mfd_holographic,
     };
@@ -223,6 +224,7 @@ pub fn compile_ui_binding_ir_json(
         host_swf_path: binding.owner_source_file.as_deref(),
         screen_aspect_w_over_h: binding.ui_screen_aspect_w_over_h,
         rtt_stage: binding.ui_rtt_stage,
+        owner_style: binding.owner_brand_style.as_deref(),
         mfd_background_enabled: binding.mfd_background_enabled,
         mfd_holographic: binding.mfd_holographic,
     };

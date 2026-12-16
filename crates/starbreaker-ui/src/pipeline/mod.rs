@@ -266,6 +266,12 @@ pub struct UiBindingView<'a> {
     /// ([`crate::bb_layout::metre_scene_to_canvas_units`]). `None` for every
     /// pixel-space screen.
     pub rtt_stage: Option<crate::bb_layout::RttStage>,
+    /// The `BuildingBlocks_Style` record name of the item that owns the screen
+    /// (its manufacturer's `BuildingBlocksStyle`, e.g. `s_rsi_hud_2025` for an
+    /// `RSI_2025` seat dashboard). A canvas with no `style` link, and every
+    /// canvas nested in it, picks its brand entry by it (WOR-2228). `None`
+    /// keeps the manufacturer-id brand pick.
+    pub owner_style: Option<&'a str>,
 }
 
 /// All inputs required by pipeline entrypoints.
@@ -525,6 +531,7 @@ fn compile_ir_for_binding_with_assets(
             bound_view_record_name.as_deref(),
             &defaults,
             frame_host_stage,
+            b.owner_style,
         )
         .map_err(UiError::RenderError)
     })?;

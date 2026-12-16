@@ -251,6 +251,7 @@ fn main() {
         mfd_background_enabled: env_flag("MFD_BACKGROUND_ENABLED"),
         mfd_holographic: env_flag("MFD_HOLOGRAPHIC"),
         rtt_stage: None,
+        owner_style: None,
     };
     let inputs = PipelineInputs {
         binding: &binding,

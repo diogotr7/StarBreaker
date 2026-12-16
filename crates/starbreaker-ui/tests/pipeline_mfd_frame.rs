@@ -159,6 +159,7 @@ fn mfd_binding<'a>(screen_name_key: Option<&'a str>) -> UiBindingView<'a> {
         host_swf_path: None,
         screen_aspect_w_over_h: None,
         rtt_stage: None,
+        owner_style: None,
         mfd_background_enabled: None,
         mfd_holographic: None,
     }
@@ -276,6 +277,7 @@ fn mfd_non_mfd_binding_still_uses_content_canvas() {
         host_swf_path: None,
         screen_aspect_w_over_h: None,
         rtt_stage: None,
+        owner_style: None,
         mfd_background_enabled: None,
         mfd_holographic: None,
     };
@@ -314,6 +316,7 @@ fn mfd_frame_render_uses_content_when_same_guid() {
         host_swf_path: None,
         screen_aspect_w_over_h: None,
         rtt_stage: None,
+        owner_style: None,
         mfd_background_enabled: None,
         mfd_holographic: None,
     };
@@ -417,6 +420,7 @@ fn stage_scaled_font_size(host_swf_path: Option<&str>) -> f32 {
         host_swf_path,
         screen_aspect_w_over_h: None,
         rtt_stage: None,
+        owner_style: None,
         mfd_background_enabled: None,
         mfd_holographic: None,
     };

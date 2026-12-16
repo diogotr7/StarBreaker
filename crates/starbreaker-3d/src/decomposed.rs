@@ -2649,6 +2649,7 @@ fn ui_binding_json(binding: &UiBinding) -> serde_json::Value {
         "dashboard_screen_slot": binding.dashboard_screen_slot,
         "owner_source_file": binding.owner_source_file,
         "owner_visibility_tags": binding.owner_visibility_tags,
+        "owner_brand_style": binding.owner_brand_style,
         "runtime_image_source": binding.runtime_image_source,
         "generated_image_path": binding.generated_image_path,
         "generated_context_manifest_path": binding.generated_context_manifest_path,
@@ -4119,6 +4120,7 @@ mod manufacturer_id_tests {
             ui_screen_corners: None,
             ui_map_frame_type: None,
             ui_rtt_stage: None,
+            owner_brand_style: None,
             holo_volume: None,
         };
 
@@ -5523,6 +5525,8 @@ struct UiRenderKey {
     /// grounding fill a physical one hides (WOR-2169).
     mfd_holographic: Option<bool>,
     owner_source_file: Option<String>,
+    /// The owning item's brand style picks the canvas brand (WOR-2228).
+    owner_brand_style: Option<String>,
     screen_aspect_bits: Option<u32>,
     /// The RTT camera of a metre-space canvas (WOR-2179) changes its layout.
     rtt_stage_bits: Option<(u32, u32)>,
@@ -5542,6 +5546,7 @@ fn ui_render_key(binding: &UiBinding) -> UiRenderKey {
         mfd_background_enabled: binding.mfd_background_enabled,
         mfd_holographic: binding.mfd_holographic,
         owner_source_file: binding.owner_source_file.clone(),
+        owner_brand_style: binding.owner_brand_style.clone(),
         screen_aspect_bits: binding.ui_screen_aspect_w_over_h.map(f32::to_bits),
         rtt_stage_bits: binding
             .ui_rtt_stage

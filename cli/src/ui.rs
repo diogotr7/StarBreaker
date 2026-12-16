@@ -278,6 +278,7 @@ fn parse_ui_binding(v: &Value) -> Option<UiBinding> {
             .and_then(|v| v.as_array())
             .map(|tags| tags.iter().filter_map(|t| t.as_str().map(str::to_string)).collect())
             .unwrap_or_default(),
+        owner_brand_style: opt_str("owner_brand_style"),
         runtime_image_source: opt_str("runtime_image_source"),
         generated_image_path: opt_str("generated_image_path"),
         generated_context_manifest_path: opt_str("generated_context_manifest_path"),
