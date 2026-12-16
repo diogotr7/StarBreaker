@@ -18,7 +18,9 @@
 use crate::bb_loc::LocFetcher;
 use crate::bb_scene::{BbNodeId, BbScene};
 
-/// Cascade tier of a sheet's ORIGIN container, lowest first. Deferred
+/// Cascade tier of a sheet's ORIGIN container. The variant order is NOT the
+/// cascade order: since WOR-2239 a canvas's `Brand` entries apply after (and
+/// so override) its own `Embedded` entries (`bb_resolve/engine_01.rs`). Deferred
 /// late-state re-application is a [`SheetScope::Subtree`], not a tier: a
 /// deferred sheet keeps its origin tier (so e.g. a deferred brand sheet
 /// keeps brand-tier semantics), per the P4.2 design.

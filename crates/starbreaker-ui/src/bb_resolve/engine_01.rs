@@ -921,6 +921,25 @@ fn collect_late_state_style_entries(
         .filter(|s| !s.is_empty())
         .map(extract_record_name)
         .or_else(|| inherited_style.map(str::to_owned));
+    // Embedded first, the brand container last: the same order as the
+    // child's own cascade (apply_canvas_style_cascade).
+    if let Some(embedded) = record_value.get("embeddedStyles") {
+        let embedded_entries = embedded
+            .as_array()
+            .or_else(|| embedded.get("entries").and_then(|v| v.as_array()));
+        if let Some(embedded_entries) = embedded_entries {
+            let filtered = filter(embedded_entries);
+            if !filtered.is_empty() {
+                passes.push((
+                    filtered,
+                    record_value.clone(),
+                    record_value.clone(),
+                    "embeddedStyles".to_string(),
+                    crate::bb_style_engine::Tier::Embedded,
+                ));
+            }
+        }
+    }
     if let Some(brand) = bb_brand_style::resolve_brand_identity(
         canvas_json,
         style_link.as_deref(),
@@ -939,23 +958,6 @@ fn collect_late_state_style_entries(
                 brand.identifier.clone(),
                 crate::bb_style_engine::Tier::Brand,
             ));
-        }
-    }
-    if let Some(embedded) = record_value.get("embeddedStyles") {
-        let embedded_entries = embedded
-            .as_array()
-            .or_else(|| embedded.get("entries").and_then(|v| v.as_array()));
-        if let Some(embedded_entries) = embedded_entries {
-            let filtered = filter(embedded_entries);
-            if !filtered.is_empty() {
-                passes.push((
-                    filtered,
-                    record_value.clone(),
-                    record_value.clone(),
-                    "embeddedStyles".to_string(),
-                    crate::bb_style_engine::Tier::Embedded,
-                ));
-            }
         }
     }
     passes
@@ -1043,12 +1045,16 @@ fn brand_palette_record(
 /// Apply the canvas's style cascade to the resolved scene.
 ///
 /// Priority (lowest first): the canvas-level `style` record link, then
-/// sharedStyles, then the selected brand's `brandStyles[]` entries (or, when no
-/// brand matches the ship manufacturer, the canvas's `defaultStyles.entries` as
-/// the brand-tier fallback), then the canvas's own embeddedStyles. Verified
-/// against the medical (s_bioc style link under shared), MFD footer (s_drak_hud
-/// brand over the generic shared `ScreenNameBackground`) and DRAK velocity-num
-/// SCREEN (defaultStyles fallback — no drak brand declared) references.
+/// sharedStyles, then the canvas's own embeddedStyles, then the selected
+/// brand's `brandStyles[]` entries (or, when no brand matches the ship
+/// manufacturer, the canvas's `defaultStyles.entries` as the brand-tier
+/// fallback). Verified against the medical (s_bioc style link under shared),
+/// MFD footer (s_drak_hud brand over the generic shared `ScreenNameBackground`)
+/// and DRAK velocity-num SCREEN (defaultStyles fallback — no drak brand
+/// declared) references. The brand outranks embedded (WOR-2239): the
+/// annunciator's `s_rsi_hud_2025` entries (Accent2 outline, gradient off,
+/// coloured state outlines) are what the game draws over its embedded
+/// "Common - Item" / "Show Glow" look (RSI Apollo fleet capture).
 #[allow(clippy::too_many_arguments)]
 fn apply_canvas_style_cascade(
     scene: &mut BbScene,
@@ -1125,9 +1131,23 @@ fn apply_canvas_style_cascade(
     // matching brand, so defaultStyles stay editor-time for them. ONLY when no
     // brand matches the ship manufacturer do `defaultStyles.entries` become the
     // runtime brand-tier look (the no-match fallback applied below — the drak
-    // velocity-num SCREEN readouts). Runtime styling = sharedStyles < brand
-    // (or, no-brand-match, defaultStyles) < embedded < inline.
+    // velocity-num SCREEN readouts). Runtime styling = sharedStyles < embedded
+    // < brand (or, no-brand-match, defaultStyles) < inline.
     apply_shared_styles(scene, record_value, shared_fills, shared_chrome, fetch_by_path, loc_fetcher);
+    if let Some(entries) = record_value.get("embeddedStyles").and_then(|v| v.as_array()) {
+        let palette_source = palette_source.unwrap_or(record_value);
+        let filtered = filter_pending(entries);
+        crate::bb_style_engine::apply(
+            scene,
+            &[crate::bb_style_engine::StyleSheet::uniform(
+                crate::bb_style_engine::Tier::Embedded,
+                "embeddedStyles",
+                palette_source,
+                filtered.as_slice(),
+            )],
+            loc_fetcher,
+        );
+    }
     if let Some(brand_style) = brand_style.as_ref() {
         let palette = brand_palette_record.as_ref().unwrap_or(brand_style.raw);
         let filtered = filter_pending(brand_style.entries);
@@ -1169,20 +1189,6 @@ fn apply_canvas_style_cascade(
                 crate::bb_style_engine::Tier::Brand,
                 "defaultStyles",
                 palette,
-                filtered.as_slice(),
-            )],
-            loc_fetcher,
-        );
-    }
-    if let Some(entries) = record_value.get("embeddedStyles").and_then(|v| v.as_array()) {
-        let palette_source = palette_source.unwrap_or(record_value);
-        let filtered = filter_pending(entries);
-        crate::bb_style_engine::apply(
-            scene,
-            &[crate::bb_style_engine::StyleSheet::uniform(
-                crate::bb_style_engine::Tier::Embedded,
-                "embeddedStyles",
-                palette_source,
                 filtered.as_slice(),
             )],
             loc_fetcher,
@@ -1630,10 +1636,11 @@ fn resolve_canvas_graph_inner(
     apply_array_variable_lists(&mut scene, instance_namespace.unwrap_or(""), defaults);
 
     // Apply style modifiers after scene resolution is complete (the R2 phase).
-    // Cascade order mirrors the engine: generic sharedStyles base first, then
-    // the selected brand's `brandStyles[]` entries (per-brand override for MC_*,
-    // single-entry for IC_*) or the canvas-level `style` record (e.g. `s_bioc`
-    // on medical canvases) override it, then canvas embeddedStyles.
+    // Cascade order mirrors the engine: the canvas-level `style` record (e.g.
+    // `s_bioc` on medical canvases) and the generic sharedStyles base first,
+    // then canvas embeddedStyles, then the selected brand's `brandStyles[]`
+    // entries (per-brand override for MC_*, single-entry for IC_*) override it
+    // (see apply_canvas_style_cascade).
     let preferred_brand = local_style_identifier.as_deref();
     if record_authors_texture_body_background(record_value)
         && scene.nodes.values().any(body_background_uses_texture)
