@@ -1617,6 +1617,30 @@ attributes (agreed with the add-on in WOR-1221):
   second UV set has not been checked. The `.glb` format does not carry the
   steps.
 
+### UV metric (shader-graph contract version 12)
+
+A graph can read the mesh attributes `uv_pixel_x` and `uv_pixel_y` (the
+exact screen derivatives of the first UV set, `docs/shader-graph-contract.md`,
+"Pixel derivatives"). The add-on makes them from one point-domain
+`FLOAT_VECTOR` attribute:
+
+| Attribute | Value |
+| --- | --- |
+| `starbreaker_uv_metric` | `(Pu . Pu, Pu . Pv, Pv . Pv)`: `Pu`, `Pv` are the changes of the position for a unit change of `u` and of `v` of the first UV set (the game's convention, V down), in the mesh's own units. |
+
+- **Which meshes.** Each mesh asset with a first UV set and a submesh whose
+  submaterial's family table has a `pixel_derivatives` rule (today:
+  `HairPBR`, all variants). A graph that reads `uv_pixel_*` for another
+  family is refused. A reused mesh asset that lacks the attribute is written
+  again. A mesh can have both the mesh steps and the metric.
+- **Values.** The UV set is affine on a triangle, so `Pu` and `Pv` are exact
+  there (`crates/starbreaker-3d/src/pipeline/blend_assembly/mesh_steps.rs`,
+  `vertex_uv_metric`); a vertex takes the area-weighted mean of its
+  triangles' metrics. A triangle with no UV area is skipped; a vertex with no
+  such triangle gets 0, and the add-on's UV change is 0 there (the hand-made
+  level 0).
+- **No weld**, as for the mesh steps.
+
 ### A layer texture with no file (assumed values)
 
 A layer of a material can have no file in a texture slot that the shader
@@ -1884,6 +1908,9 @@ Other fields of the table:
 - `screen_derivative`: one assumed value for each screen derivative of the
   shader (Blender has none), with a note that starts with "assumed". With no
   rule, a derivative that is not for a texture read is refused.
+- `pixel_derivatives`: the screen derivatives of the first UV set are exact,
+  per pixel (`uv_pixel_x`, `uv_pixel_y`), with why. The writer adds the UV
+  metric to the family's meshes (see "UV metric").
 - `needs_emission`: a G-buffer family whose surface must emit (a screen),
   with why. A material whose emission is 0 with its own values has no
   graph, and the add-on keeps its hand-made shader. See `DisplayScreen` in

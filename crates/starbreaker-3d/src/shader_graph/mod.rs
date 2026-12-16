@@ -577,6 +577,17 @@ impl Shared {
                 return Err("not supported: a screen derivative of the mesh in a variant that the table's mesh_steps rule does not name (the exporter writes no mesh steps for it)".to_owned());
             }
         }
+        // The add-on makes the pixel derivatives from the UV metric, which the
+        // exporter writes only for a family with `Table::pixel_derivatives`.
+        if self.tables[table].pixel_derivatives.is_none() {
+            let reads_pixel = variant.graph.live(&variant.roots).into_iter().any(|n| match &variant.graph.node(n).op {
+                Op::Leaf(leaf) => starbreaker_shadergraph::bind::parse_mesh_leaf(leaf).is_some_and(|(a, _)| a.is_pixel()),
+                _ => false,
+            });
+            if reads_pixel {
+                return Err("not supported: a pixel derivative of the UV set in a family whose table has no pixel_derivatives rule (the exporter writes no UV metric for it)".to_owned());
+            }
+        }
         // The material has no graph only if its graph still reads an input
         // with no binding.
         if !failures.is_empty() || !triangle.is_empty() {

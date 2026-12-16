@@ -19,7 +19,8 @@
   "material_block": "PER_MATERIAL.",
   "stage_input_prefix": "in.var.",
   "view_prefixes": ["CB_PER_VIEW_COMMON."],
-  "screen_derivative": {"value": 0.5, "assumed": "assumed: each screen derivative is half a unit. The shader uses them only for the opacity of a hair card: the detail level of the opacity map (half a texel for each pixel is level 0, the image seen close) and the normal of the card from the derivatives of the position. The derivative of the position is the tangent (screen x) or the bitangent (screen y) times this value, so the normal of the card is the normal of the surface. The opacity is then the opacity map with no scale, as in the hand-made hair shader. Blender has no screen derivative."},
+  "screen_derivative": {"value": 0.5, "assumed": "assumed: each screen derivative that is not of the first UV set (pixel_derivatives) is half a unit. The shader takes the normal of a hair card from the derivatives of the position. The derivative of the position is the tangent (screen x) or the bitangent (screen y) times this value, so the normal of the card is the normal of the surface. Blender has no screen derivative of the position."},
+  "pixel_derivatives": {"why": "CalcCoverageScaleFactor (HairPBR) multiplies the opacity of a hair card by 1 + mipLevel * 0.125 * OpacityMipScale. CalcMipLevel takes the level from ddx and ddy of baseTC times the size of the opacity map: the level of detail of the texture read at that pixel. With a fixed value the level is 0 and thin cards at a distance lose up to half their cover (WOR-2102). The exact derivatives come from the camera and the UV metric of the mesh."},
   "layer_words": {},
   "palette": {"entries_prefix": "PackedTintPaletteBuffer.0[*].Entries[", "words": {}},
   "instance_words": {

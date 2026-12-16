@@ -8,8 +8,13 @@
 //!   submaterial that the family table's `mesh_steps` rule names.
 //! - [`vertex_steps`]: the six vectors of each vertex (the maths).
 //! - [`has_mesh_steps`]: a reused mesh asset already has them.
+//! - [`reads_uv_metric`], [`vertex_uv_metric`]: the UV metric
+//!   (`starbreaker_uv_metric`, contract v12) for a mesh with a submaterial of
+//!   a family whose table has a `pixel_derivatives` rule (`HairPBR`): the
+//!   add-on makes the exact screen derivatives of the UV set from it.
 //! - [`MeshStepLayers`]: the writers' block pattern (allocate, attribute
-//!   entries, blocks), as for `custom_normals`.
+//!   entries, blocks), as for `custom_normals`. It holds the steps, the
+//!   metric, or both.
 //!
 //! A shader that builds a frame from `ddx`/`ddy` of the position `P` and of
 //! a UV set uses only ratios of `cross(ddx P, N) * ddy(f)` and so on, so any
@@ -24,7 +29,7 @@ use starbreaker_blend::{
     build_attribute, build_attribute_array, floats3_data, write_block, PtrAlloc, ATTR_DOMAIN_POINT, ATTR_TYPE_FLOAT3,
     SDNA_IDX_ATTRIBUTE_ARRAY,
 };
-use starbreaker_shadergraph::binding::{tables, MeshSteps};
+use starbreaker_shadergraph::binding::{tables, MeshSteps, Table};
 
 use crate::mtl::MtlFile;
 use crate::types::Mesh;
@@ -39,16 +44,97 @@ pub(crate) const MESH_STEP_ATTRIBUTES: [&str; 6] = [
     "starbreaker_uv2_step_y",
 ];
 
+/// The attribute of the UV metric ([`vertex_uv_metric`]).
+pub(crate) const UV_METRIC_ATTRIBUTE: &str = "starbreaker_uv_metric";
+
+fn all_tables() -> &'static [Table] {
+    static TABLES: OnceLock<Vec<Table>> = OnceLock::new();
+    TABLES.get_or_init(|| tables().expect("the binding tables built into starbreaker-shadergraph parse"))
+}
+
 /// The `mesh_steps` rule of each family table, by family (shader) name.
 fn rules() -> &'static [(String, MeshSteps)] {
     static RULES: OnceLock<Vec<(String, MeshSteps)>> = OnceLock::new();
     RULES.get_or_init(|| {
-        tables()
-            .expect("the binding tables built into starbreaker-shadergraph parse")
-            .into_iter()
-            .filter_map(|table| table.mesh_steps.map(|rule| (table.family, rule)))
-            .collect()
+        all_tables().iter().filter_map(|table| table.mesh_steps.clone().map(|rule| (table.family.clone(), rule))).collect()
     })
+}
+
+/// True when the mesh has a first UV set and a submesh whose submaterial's
+/// family table has a `pixel_derivatives` rule: its graph reads `uv_pixel_x`
+/// and `uv_pixel_y`, which the add-on makes from the UV metric.
+pub(crate) fn reads_uv_metric(mesh: &Mesh, materials: &Option<MtlFile>) -> bool {
+    let (Some(_), Some(mtl)) = (&mesh.uvs, materials) else {
+        return false;
+    };
+    mesh.submeshes.iter().filter_map(|submesh| mtl.materials.get(submesh.material_id as usize)).any(|sub| {
+        all_tables().iter().any(|t| t.pixel_derivatives.is_some() && t.family.eq_ignore_ascii_case(&sub.shader))
+    })
+}
+
+/// The UV metric of each vertex: `(Pu . Pu, Pu . Pv, Pv . Pv)`, where `Pu`
+/// and `Pv` are the changes of the position for a unit change of `u` and of
+/// `v` of the first UV set (the game's convention, V down), in the mesh's
+/// own units. Each UV set is affine on a triangle, so `Pu` and `Pv` are
+/// exact there: with edges `e1`, `e2` and UV changes `(du1, dv1)`,
+/// `(du2, dv2)`, `Pu = (e1 dv2 - e2 dv1) / det`, `Pv = (e2 du1 - e1 du2) / det`,
+/// `det = du1 dv2 - du2 dv1`. A vertex takes the area-weighted mean of its
+/// triangles' metrics. The metric does not change when the mesh turns (an
+/// armature pose), so the add-on combines it with the deformed tangent
+/// frame. Returns `None` when the mesh has no UV set.
+pub(crate) fn vertex_uv_metric(mesh: &Mesh) -> Option<Vec<[f32; 3]>> {
+    let uv = mesh.uvs.as_ref()?;
+    let count = mesh.positions.len();
+    let mut sums = vec![[0.0f32; 3]; count];
+    let mut weights = vec![0.0f32; count];
+    for tri in mesh.indices.chunks_exact(3) {
+        let [i0, i1, i2] = [tri[0] as usize, tri[1] as usize, tri[2] as usize];
+        if i0.max(i1).max(i2) >= count || i0.max(i1).max(i2) >= uv.len() {
+            continue;
+        }
+        let p0 = mesh.positions[i0];
+        let (e1, e2) = (sub(mesh.positions[i1], p0), sub(mesh.positions[i2], p0));
+        let (du1, dv1) = (uv[i1][0] - uv[i0][0], uv[i1][1] - uv[i0][1]);
+        let (du2, dv2) = (uv[i2][0] - uv[i0][0], uv[i2][1] - uv[i0][1]);
+        let det = du1 * dv2 - du2 * dv1;
+        let n = cross(e1, e2);
+        let area = dot(n, n).sqrt();
+        if !(det != 0.0 && det.is_finite() && area > 0.0 && area.is_finite()) {
+            continue;
+        }
+        let pu = scale(sub(scale(e1, dv2), scale(e2, dv1)), 1.0 / det);
+        let pv = scale(sub(scale(e2, du1), scale(e1, du2)), 1.0 / det);
+        let metric = [dot(pu, pu), dot(pu, pv), dot(pv, pv)];
+        if metric.iter().any(|m| !m.is_finite()) {
+            continue;
+        }
+        for i in [i0, i1, i2] {
+            add_to(&mut sums[i], scale(metric, area));
+            weights[i] += area;
+        }
+    }
+    Some(sums.iter().zip(&weights).map(|(m, &w)| if w > 0.0 { scale(*m, 1.0 / w) } else { [0.0; 3] }).collect())
+}
+
+/// True when an uncompressed `.blend` has each attribute in `names`.
+pub(crate) fn has_attributes(blend_bytes: &[u8], names: &[&str]) -> bool {
+    names.iter().all(|name| {
+        let needle = format!("{name}\0");
+        blend_bytes.windows(needle.len()).any(|w| w == needle.as_bytes())
+    })
+}
+
+/// The attributes that the graphs of the mesh's submaterials read: the
+/// mesh steps, the UV metric, both or none.
+pub(crate) fn needed_attributes(mesh: &Mesh, materials: &Option<MtlFile>) -> Vec<&'static str> {
+    let mut names = Vec::new();
+    if reads_mesh_steps(mesh, materials) {
+        names.extend(MESH_STEP_ATTRIBUTES);
+    }
+    if reads_uv_metric(mesh, materials) {
+        names.push(UV_METRIC_ATTRIBUTE);
+    }
+    names
 }
 
 /// True when the mesh has both UV sets and a submesh whose submaterial is
@@ -183,7 +269,7 @@ struct Layer {
     data: Vec<u8>,
 }
 
-/// The six step attributes of one mesh and their block pointers.
+/// The step attributes and the UV metric of one mesh, and their block pointers.
 #[derive(Debug, Clone)]
 pub(super) struct MeshStepLayers {
     vertices: usize,
@@ -191,21 +277,31 @@ pub(super) struct MeshStepLayers {
 }
 
 impl MeshStepLayers {
-    /// The steps of `mesh`, or `None` when it needs none ([`reads_mesh_steps`]).
+    /// The steps ([`reads_mesh_steps`]) and the UV metric
+    /// ([`reads_uv_metric`]) of `mesh`, or `None` when it needs neither.
     pub fn allocate(ptrs: &mut PtrAlloc, mesh: &Mesh, materials: &Option<MtlFile>) -> Option<Self> {
-        if !reads_mesh_steps(mesh, materials) {
+        let mut values: Vec<(&'static str, Vec<[f32; 3]>)> = Vec::new();
+        if reads_mesh_steps(mesh, materials) {
+            if let Some(steps) = vertex_steps(mesh) {
+                values.extend(MESH_STEP_ATTRIBUTES.into_iter().zip(steps));
+            }
+        }
+        if reads_uv_metric(mesh, materials) {
+            if let Some(metric) = vertex_uv_metric(mesh) {
+                values.push((UV_METRIC_ATTRIBUTE, metric));
+            }
+        }
+        if values.is_empty() {
             return None;
         }
-        let steps = vertex_steps(mesh)?;
-        let layers = MESH_STEP_ATTRIBUTES
-            .iter()
-            .zip(steps.iter())
+        let layers = values
+            .into_iter()
             .map(|(name, values)| Layer {
                 name,
                 name_ptr: ptrs.alloc(),
                 array_ptr: ptrs.alloc(),
                 raw_ptr: ptrs.alloc(),
-                data: floats3_data(values),
+                data: floats3_data(&values),
             })
             .collect();
         Some(Self { vertices: mesh.positions.len(), layers })

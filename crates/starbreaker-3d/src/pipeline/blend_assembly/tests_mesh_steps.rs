@@ -2,7 +2,10 @@
 //! any pair of steps gives the game's `CalcUV2Context` frame, the gate on
 //! the submaterial's flags, and the six attributes in a written `.blend`.
 
-use super::mesh_steps::{has_mesh_steps, reads_mesh_steps, vertex_steps, MESH_STEP_ATTRIBUTES};
+use super::mesh_steps::{
+    has_attributes, has_mesh_steps, needed_attributes, reads_mesh_steps, reads_uv_metric, vertex_steps, vertex_uv_metric,
+    MESH_STEP_ATTRIBUTES, UV_METRIC_ATTRIBUTE,
+};
 use super::*;
 use crate::types::{Mesh, SubMesh};
 
@@ -163,4 +166,36 @@ fn the_written_blend_has_the_six_step_attributes_only_when_read() {
     assert!(MESH_STEP_ATTRIBUTES.iter().all(|name| !has(&without, name)));
     // A reused asset is checked the same way.
     assert!(has_mesh_steps(&with) && !has_mesh_steps(&without));
+}
+
+/// The UV metric (WOR-2102): `Pu`, `Pv` from the metric give back the
+/// position change of any UV change on the triangle, as lengths and angle.
+#[test]
+fn the_uv_metric_is_the_exact_metric_of_the_uv_set() {
+    let mesh = tilted_triangle(Vec::new());
+    let metric = vertex_uv_metric(&mesh).unwrap();
+    let uv = mesh.uvs.as_ref().unwrap();
+    // Each edge: |e|^2 = du^2 G11 + 2 du dv G12 + dv^2 G22.
+    for (i, j) in [(0, 1), (1, 2), (0, 2)] {
+        let e = [0, 1, 2].map(|c| mesh.positions[j][c] - mesh.positions[i][c]);
+        let (du, dv) = (uv[j][0] - uv[i][0], uv[j][1] - uv[i][1]);
+        for g in &metric {
+            let from_metric = du * du * g[0] + 2.0 * du * dv * g[1] + dv * dv * g[2];
+            assert!((from_metric - dot(e, e)).abs() < 1e-3, "edge {i}-{j}: {from_metric} vs {}", dot(e, e));
+        }
+    }
+}
+
+#[test]
+fn a_hair_mesh_gets_the_uv_metric_and_no_steps() {
+    let mut mesh = tilted_triangle(vec![submesh()]);
+    mesh.secondary_uvs = None;
+    let hair = materials("HairPBR", "%HAIR_CARDS");
+    assert!(reads_uv_metric(&mesh, &hair));
+    assert!(!reads_uv_metric(&mesh, &materials("Illum", "")));
+    assert_eq!(needed_attributes(&mesh, &hair), [UV_METRIC_ATTRIBUTE]);
+    let with = mesh_to_blend("hair", &mesh, &hair, None, None, &[], &[]).unwrap();
+    assert!(has_attributes(&with, &[UV_METRIC_ATTRIBUTE]) && !has_mesh_steps(&with));
+    let without = mesh_to_blend("hair", &mesh, &materials("Illum", ""), None, None, &[], &[]).unwrap();
+    assert!(!has_attributes(&without, &[UV_METRIC_ATTRIBUTE]));
 }

@@ -105,6 +105,7 @@ VIEW_INPUTS = {
 MESH_ATTRIBUTE_SOURCES = frozenset((
     "uv", "uv2", "tangent", "bitangent", "normal", "position", "color", "color_alpha", "front_facing",
     "position_step_x", "position_step_y", "uv_step_x", "uv_step_y", "uv2_step_x", "uv2_step_y",
+    "uv_pixel_x", "uv_pixel_y",
 ))
 
 
