@@ -72,6 +72,10 @@ pub struct UiIrNode {
     /// left/right chevrons to point them outward.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rotation_deg: Option<f32>,
+    /// `radialTransform` / `radialTransformChild`: the in-plane (curvature
+    /// axis Z) bend of this node's subtree onto an arc. `None` = straight.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub radial: Option<UiIrRadial>,
     pub authored_position: [f32; 2],
     pub authored_size: [UiIrValue; 2],
     pub padding: [f32; 4],
@@ -313,6 +317,20 @@ pub struct UiIrPolygon {
 /// MaxSizeY = 6), vertical ones the X fields; each axis applies
 /// independently so mixed-authoring entries (drak V-Secondary: X clamp +
 /// Y anchor only) stay faithful.
+/// A node's radial bend data (`BuildingBlocks_RadialTransform` with
+/// `curvatureAxis: "Z"`, and `BuildingBlocks_RadialTransformChild`).
+/// `ir_compose::radial_bend` draws a bent subtree flat in its own frame and
+/// maps it onto the arc.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct UiIrRadial {
+    /// `transformMultiplier`: the bent length sweeps `m x 360` degrees.
+    /// 0 = this node does not bend its subtree.
+    pub transform_multiplier: f32,
+    /// `radialTransformChild.inheritShapeWarp`: false = a child of a bent
+    /// node is placed (and turned) on the arc but keeps its own shape.
+    pub inherit_shape_warp: bool,
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 pub struct UiIrSeparatorStrip {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1636,6 +1654,7 @@ fn build_ui_ir_nodes(
             anchor: [node.anchor.x, node.anchor.y],
             pivot: [node.pivot.x, node.pivot.y],
             rotation_deg: node_rotation_deg_from_raw(&node.raw),
+            radial: node_radial_from_raw(&node.raw),
             authored_position: [node.position.x, node.position.y],
             authored_size: [
                 convert_bb_value(&node.sizing.width),
@@ -2567,6 +2586,30 @@ fn node_rotation_deg_from_raw(raw: &serde_json::Value) -> Option<f32> {
     };
     let total = (axis_z("orientation") + axis_z("orientationOffset")) as f32;
     (total.abs() > f32::EPSILON).then_some(total)
+}
+
+/// The node's in-plane radial bend: `radialTransform.transformMultiplier`
+/// (only for `curvatureAxis: "Z"`; X/Y bend out of the screen plane and are not
+/// drawn) and `radialTransformChild.inheritShapeWarp`. `None` when the node
+/// neither bends nor opts out of its bent parent's shape warp.
+fn node_radial_from_raw(raw: &serde_json::Value) -> Option<UiIrRadial> {
+    let bend = raw.get("radialTransform").filter(|v| !v.is_null());
+    let in_plane = bend
+        .and_then(|b| b.get("curvatureAxis"))
+        .and_then(|a| a.as_str())
+        .is_some_and(|a| a == "Z");
+    let transform_multiplier = bend
+        .filter(|_| in_plane)
+        .and_then(|b| b.get("transformMultiplier"))
+        .and_then(|v| v.as_f64())
+        .unwrap_or(0.0) as f32;
+    let inherit_shape_warp = raw
+        .get("radialTransformChild")
+        .and_then(|c| c.get("inheritShapeWarp"))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
+    (transform_multiplier != 0.0 || !inherit_shape_warp)
+        .then_some(UiIrRadial { transform_multiplier, inherit_shape_warp })
 }
 
 fn colour_style_alpha(value: &serde_json::Value) -> Option<f32> {

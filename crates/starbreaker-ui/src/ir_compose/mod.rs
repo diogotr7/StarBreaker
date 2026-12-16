@@ -4,10 +4,12 @@
 //! Implementation is split across two sibling modules (converted from the
 //! former `include!`-spliced `engine_parts/*.part` chunks — review F1, ledger
 //! 104); the public surface is glob re-exported so call sites are unchanged.
+//! `radial_bend` draws `radialTransform` (curvature axis Z) subtrees on their arc.
 
 mod clip_composite;
 mod engine_01;
 mod fill_primitives;
+mod radial_bend;
 mod text_secondary;
 mod engine_02;
 

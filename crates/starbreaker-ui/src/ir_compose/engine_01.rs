@@ -21,6 +21,7 @@ use std::sync::OnceLock;
 use tiny_skia::{BlendMode, Color, Paint, PathBuilder, Pixmap, Rect as TskRect, Stroke};
 
 use crate::bb_atlas::AtlasLibrary;
+use super::radial_bend::{draw_if_bent, BendPlan};
 use crate::bb_assets::UiAssetResolver;
 use crate::colour::{linear_channel_to_srgb, srgb_channel_to_linear, u8_to_linear};
 use crate::bb_layout::Rect;
@@ -97,9 +98,27 @@ pub(crate) fn render_ui_ir_document_cleared(
     // implementation detail and must not affect visual stacking.
     draw_order.sort_by_key(|node| node.layer);
 
+    let bends = BendPlan::new(document, &draw_order);
+    render_node_passes(pixmap, &draw_order, document, ctx, atlas, &bends)
+}
+
+/// Draw `draw_order` onto `pixmap` (fills and assets, token borders, progress
+/// meters, then text) and return the image. Nodes under a radial bend in
+/// `bends` are drawn by `radial_bend` instead, at the first one's slot.
+pub(crate) fn render_node_passes(
+    mut pixmap: Pixmap,
+    draw_order: &[&UiIrNode],
+    document: &UiIrDocument,
+    ctx: &ComposeContext<'_>,
+    atlas: &AtlasLibrary<'_>,
+    bends: &BendPlan,
+) -> Result<RgbaImage, UiError> {
     let text_renderer = TextRenderer::new();
 
-    for node in &draw_order {
+    for node in draw_order {
+        if draw_if_bent(node, bends, document, ctx, atlas, &mut pixmap)? {
+            continue;
+        }
         with_node_clip(
             &mut pixmap,
             node.clip_rect.as_ref(),
@@ -107,6 +126,8 @@ pub(crate) fn render_ui_ir_document_cleared(
             |pixmap| draw_non_text_node(node, document, ctx, atlas, pixmap),
         );
     }
+    let draw_order: Vec<&UiIrNode> =
+        draw_order.iter().copied().filter(|node| !bends.is_member(node.id)).collect();
 
     // Token-driven borders are semantic overlays and should render after base
     // fills/assets so child card fills do not obscure parent outlines.
@@ -1025,7 +1046,7 @@ fn apply_node_rotation(node: &UiIrNode, img: RgbaImage) -> (RgbaImage, i32, i32)
 /// by alpha before interpolating so a rotated glyph does not pick up the RGB of
 /// transparent neighbours (which would darken its edges). Returns `None` outside
 /// the image.
-fn sample_bilinear_rgba(img: &RgbaImage, x: f32, y: f32) -> Option<image::Rgba<u8>> {
+pub(crate) fn sample_bilinear_rgba(img: &RgbaImage, x: f32, y: f32) -> Option<image::Rgba<u8>> {
     let (w, h) = (img.width() as i32, img.height() as i32);
     if x < -0.5 || y < -0.5 || x > w as f32 - 0.5 || y > h as f32 - 0.5 {
         return None;

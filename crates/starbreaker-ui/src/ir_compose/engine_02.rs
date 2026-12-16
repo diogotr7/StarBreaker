@@ -380,6 +380,7 @@ mod tests {
             anchor: [0.0, 0.0],
             pivot: [0.0, 0.0],
             rotation_deg: None,
+            radial: None,
             authored_position: [0.0, 0.0],
             authored_size: [
                 UiIrValue::Fixed { value: 10.0 },
@@ -1153,6 +1154,7 @@ mod tests_c {
             anchor: [0.0, 0.0],
             pivot: [0.0, 0.0],
             rotation_deg: None,
+            radial: None,
             authored_position: [0.0, 0.0],
             authored_size: [
                 UiIrValue::Fixed { value: 10.0 },
@@ -1673,6 +1675,7 @@ mod tests_c {
                 anchor: [0.0, 0.0],
                 pivot: [0.0, 0.0],
                 rotation_deg: None,
+                radial: None,
                 authored_position: [4.0, 4.0],
                 authored_size: [
                     UiIrValue::Fixed { value: 24.0 },
@@ -1952,6 +1955,7 @@ mod tests_c {
             anchor: [0.0, 0.0],
             pivot: [0.0, 0.0],
             rotation_deg: None,
+            radial: None,
             authored_position: [0.0, 0.0],
             authored_size: [
                 UiIrValue::Fixed { value: 100.0 },
@@ -2161,6 +2165,7 @@ mod tests_d {
             anchor: [0.0, 0.0],
             pivot: [0.0, 0.0],
             rotation_deg: None,
+            radial: None,
             authored_position: [0.0, 0.0],
             authored_size: [
                 UiIrValue::Fixed { value: 10.0 },
@@ -2238,6 +2243,7 @@ mod tests_d {
                 anchor: [0.0, 0.0],
                 pivot: [0.0, 0.0],
                 rotation_deg: None,
+                radial: None,
                 authored_position: [5.0, 6.0],
                 authored_size: [
                     UiIrValue::Fixed { value: 18.0 },
@@ -2640,6 +2646,7 @@ mod tests_e {
             anchor: [0.0, 0.0],
             pivot: [0.0, 0.0],
             rotation_deg: None,
+            radial: None,
             authored_position: [0.0, 0.0],
             authored_size: [
                 UiIrValue::Fixed { value: 10.0 },
@@ -2703,6 +2710,7 @@ mod tests_e {
             anchor: [1.0, 0.0],
             pivot: [1.0, 0.0],
             rotation_deg: None,
+            radial: None,
             authored_position: [0.0, 0.0],
             authored_size: [
                 UiIrValue::Other {
@@ -2797,6 +2805,7 @@ mod tests_e {
             anchor: [0.0, 1.0],
             pivot: [0.0, 0.0],
             rotation_deg: None,
+            radial: None,
             authored_position: [0.0, 0.0],
             authored_size: [
                 UiIrValue::Fixed { value: 115.0 },

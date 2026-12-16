@@ -1099,6 +1099,7 @@ mod tests_e {
                 anchor: [0.0, 0.0],
                 pivot: [0.0, 0.0],
                 rotation_deg: None,
+                radial: None,
                 authored_position: [0.0, 0.0],
                 authored_size: [
                     UiIrValue::Fixed { value: 1.0 },
