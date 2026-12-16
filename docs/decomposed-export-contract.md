@@ -2311,6 +2311,16 @@ Data/UI/Generated/{ui_type}/{manufacturer}/{ship}/{asset}.png
 
 Example: `Data/UI/Generated/ship/drak/Clipper/mesh_end_screen_plane.png`.
 
+Pixel values (WOR-2147): straight (unassociated) alpha, sRGB. The alpha is
+the UI's own coverage, as in the engine's render target, which is cleared to
+transparent: 0 where no UI element is drawn, the drawn elements' alpha
+elsewhere. Both engine consumers multiply the UI colour by it (UIPlane
+`fOpacity = fObjectOpacity * fTextureAlpha`; DisplayScreen through glassLib
+`emissiveBack *= emissiveTex.a`), so a holographic UIPlane shows the scene
+through the empty canvas. The RGB is the canvas composited over the style
+`Background` colour (slot 9), the same RGB as before WOR-2147, so a consumer
+that ignores alpha sees no change. Before WOR-2147 every pixel had alpha 255.
+
 Paths are names, not content hashes. Each distinct render identity
 (`UiRenderKey`: canvas GUIDs, kind, helper, dashboard view/slot, loc keys,
 host SWF, screen aspect) is rendered once and reused across placements. When
