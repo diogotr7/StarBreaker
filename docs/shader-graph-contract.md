@@ -1402,6 +1402,19 @@ has no other writer. `source.translator_version` is `tidy-25` (WOR-2102: contrac
   `HardSurface` and `Organic` have no such rule: the hand-made shader gives
   no value for a missing layer, and the decision is with the owner
   ([WOR-924](/WOR/issues/WOR-924)).
+- **Spec map average (WOR-2136).** When a layer material has a `TexSlot6`
+  spec map, the engine bakes the average brightness in that file's
+  CryEngine DDS header (`fAvgBrightness`, `reserved1[2]`, valid with the
+  `CRYF` marker) into the packed layer words: `Spec = Specular × avg` and
+  `WearSpec = WearSpecularColor × avg`. A layer with no `TexSlot6` file
+  keeps the constant alone. Proven by the Gladius hull capture of WOR-2129
+  (wear layer: avg 0.0293, packed 0x2C; primary layer with no spec map:
+  0x32 from `Specular` 0.0382). The factor is `texture_average.TexSlot<N>`,
+  allowed only in a layer word. `HardSurface` and `LayerBlend_V2` share the
+  CPU packer, so both have it; `Organic` has the same words and has it too,
+  not proven by a capture. A slot that names a file whose average is not
+  known (virtual input, file not in the game data, no `CRYF` header) refuses
+  the word; it does not fall back to 1.
 - **Linked glow (WOR-1397).** `LayerBlend_V2` adds the instance glow
   (`Instance Glow`, the live vector input of WOR-1381) only when bit 0
   (`MISC_FLAG_LINKED_GLOW`) of `pomDispl_miscFlags` / `iridStrength_miscFlags`

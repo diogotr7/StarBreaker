@@ -103,7 +103,7 @@ fn illum_opacity_fixture_exports_moving_uvs_and_refuses_random_uv_offsets() {
             continue;
         }
         let sizes = graphs.material_texture_sizes(&p4k, sub);
-        match graphs.variant(sub, false, BTreeMap::new(), sizes) {
+        match graphs.variant(sub, false, BTreeMap::new(), sizes, BTreeMap::new()) {
             Err(e) => {
                 assert_jitter_refusal(sub, &e);
                 refused += 1;
@@ -134,7 +134,7 @@ fn console_layers_with_animated_uvs_read_the_time_with_or_without_alpha_test() {
         let sub = mtl.materials.iter().find(|s| s.name == name).unwrap_or_else(|| panic!("{name} is in the file"));
         assert_eq!(sub.shader, "Illum", "{name}");
         let sizes = graphs.material_texture_sizes(&p4k, sub);
-        (sub, graphs.variant(sub, false, BTreeMap::new(), sizes))
+        (sub, graphs.variant(sub, false, BTreeMap::new(), sizes, BTreeMap::new()))
     };
     for name in ["SubMtl7", "SubMtl8", "Screen Effects"] {
         let (sub, result) = variant(name);

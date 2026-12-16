@@ -79,7 +79,10 @@ pub struct FieldRule {
     /// `param.<public parameter>`, with `.<index>` for one component. In a
     /// word of the material itself also `virtual.<virtual input>`: 1 if a
     /// texture slot of the material names it; and `mtl_flags.<hex mask>`: 1
-    /// if the material's `MtlFlags` has a bit of the mask.
+    /// if the material's `MtlFlags` has a bit of the mask. In a layer word
+    /// also `texture_average.TexSlot<N>`: the header average brightness of
+    /// the file of that slot of the layer material, 1 for a slot with no
+    /// file ([`MaterialValues::texture_averages`]).
     #[serde(default)]
     pub factors: Vec<String>,
     /// The value of a field that the game data does not give, in place of
@@ -761,6 +764,11 @@ impl Table {
                 if let Some(bad) = f.factors.iter().find(|n| layer_word && (n.starts_with("mtl_flags.") || n.starts_with("virtual."))) {
                     return Err(format!("{word}: the factor {bad} of {} is for a word of the material itself, not of a layer", f.name));
                 }
+                let slot = |t: &str| t.strip_prefix("TexSlot").is_some_and(|n| n.parse::<u8>().is_ok());
+                let average = |n: &String| n.strip_prefix("texture_average.").map(|t| layer_word && slot(t));
+                if let Some(bad) = f.factors.iter().find(|n| average(n) == Some(false)) {
+                    return Err(format!("{word}: the factor {bad} of {} is texture_average.TexSlot<N> in a layer word", f.name));
+                }
                 if f.encode == Encode::Half && f.width != 16 {
                     return Err(format!("{word}: a half float field has 16 bits"));
                 }
@@ -1310,6 +1318,11 @@ pub struct MaterialValues {
     /// level 0 of the file that the material has for it. An image with no
     /// file has no entry: its size is not invented.
     pub texture_sizes: BTreeMap<String, (u32, u32)>,
+    /// `<layer>_<texture slot>` (`Wear_TexSlot6`) of each slot of a layer
+    /// material that names a file, to the average brightness in the header
+    /// of the file (`None` if it is not known). The engine bakes it into the
+    /// layer's words: the factor `texture_average.<slot>` (WOR-2129).
+    pub texture_averages: BTreeMap<String, Option<f32>>,
     /// Attribute name (as in `attributes`, or its prefix before a `.<index>`
     /// of one element) to why the material has no value for it, for example
     /// a texture matrix that moves with time. The refusal of a graph that
@@ -1480,13 +1493,22 @@ impl<'a> TableBinding<'a> {
     }
 
     fn layer_word(&self, layer: &str, word: &str) -> Option<u32> {
-        let (sources, has_material) = match self.material.layers.get(self.present(layer)?) {
+        let present = self.present(layer)?;
+        let (sources, has_material) = match self.material.layers.get(present) {
             Some(values) => (&values.sources, values.has_material),
             None => (&self.table.default_layer.as_ref()?.sources, false),
         };
-        pack(self.table.layer_words.get(word)?, &|name| match source(sources, name) {
-            Source::Missing if has_material && name.starts_with("material.") => Source::Value(0.0),
-            value => value,
+        pack(self.table.layer_words.get(word)?, &|name| match name.strip_prefix("texture_average.") {
+            // A slot with no file: the engine keeps the constant alone.
+            Some(slot) => match self.material.texture_averages.get(&format!("{present}_{slot}")) {
+                Some(Some(value)) => Source::Value(*value),
+                Some(None) => Source::Invalid,
+                None => Source::Value(1.0),
+            },
+            None => match source(sources, name) {
+                Source::Missing if has_material && name.starts_with("material.") => Source::Value(0.0),
+                value => value,
+            },
         })
     }
 

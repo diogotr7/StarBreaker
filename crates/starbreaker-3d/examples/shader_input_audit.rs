@@ -113,7 +113,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 out["texture_formats"] = serde_json::json!(formats);
                 let sizes = graphs.material_texture_sizes(&p4k, sub);
-                let v = graphs.variant(sub, true, BTreeMap::new(), sizes)?;
+                let averages = graphs.layer_texture_averages(&p4k, sub);
+                let v = graphs.variant(sub, true, BTreeMap::new(), sizes, averages)?;
                 let g = &v.variant.graph;
                 let products: BTreeSet<_> = g
                     .live(&v.variant.roots)

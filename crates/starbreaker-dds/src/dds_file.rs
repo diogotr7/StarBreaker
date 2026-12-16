@@ -15,9 +15,11 @@ use crate::sibling::ReadSibling;
 use crate::types::{DDS_MAGIC, DdsHeader, DdsHeaderDxt10, DdsPixelFormat, DxgiFormat};
 
 /// CryEngine extends the DDS header: `reserved1[1]` holds the image flags
-/// (`CImageExtensionHelper::EIF_*`) and `reserved2[2]` (`dwTextureStage`) the
-/// `'CRYF'` marker that makes them valid.
+/// (`CImageExtensionHelper::EIF_*`), `reserved1[2]` the average brightness
+/// of the image as an `f32` (`fAvgBrightness`), and `reserved2[2]`
+/// (`dwTextureStage`) the `'CRYF'` marker that makes them valid.
 const CRY_IMAGE_FLAGS_INDEX: usize = 1;
+const CRY_AVG_BRIGHTNESS_INDEX: usize = 2;
 const CRY_MARKER_INDEX: usize = 2;
 const CRY_MARKER: u32 = u32::from_le_bytes(*b"FYRC");
 /// `EIF_SRGBRead`: the texture is read through an sRGB format.
@@ -557,6 +559,17 @@ impl DdsFile {
         marker == CRY_MARKER && image_flags & CRY_IMAGE_FLAG_SRGB_READ != 0
     }
 
+    /// The average brightness that the resource compiler wrote in the
+    /// CryEngine header (`fAvgBrightness`), or `None` for a file without the
+    /// `'CRYF'` marker or with a value that is not a finite number. The
+    /// engine bakes it into the specular of a layer that has a spec map
+    /// (WOR-2129).
+    pub fn average_brightness(&self) -> Option<f32> {
+        let marker = { self.header.reserved2 }[CRY_MARKER_INDEX];
+        let value = f32::from_bits({ self.header.reserved1 }[CRY_AVG_BRIGHTNESS_INDEX]);
+        (marker == CRY_MARKER && value.is_finite()).then_some(value)
+    }
+
     /// Number of mip levels present.
     pub fn mip_count(&self) -> usize {
         self.mip_data.len()
@@ -1002,6 +1015,20 @@ mod tests {
         DdsFile::headers_only(&header_bytes(image_flags, marker, dxgi_format))
             .unwrap()
             .is_srgb()
+    }
+
+    #[test]
+    fn the_average_brightness_is_the_float_after_the_cry_image_flags() {
+        let with_average = |marker: bool, bits: u32| {
+            let mut bytes = header_bytes(0, marker, None);
+            // Magic (4) + size, flags, height, width, pitch, depth, mips (7 x 4) + reserved1[2].
+            let at = 4 + 7 * 4 + CRY_AVG_BRIGHTNESS_INDEX * 4;
+            bytes[at..at + 4].copy_from_slice(&bits.to_le_bytes());
+            DdsFile::headers_only(&bytes).unwrap().average_brightness()
+        };
+        assert_eq!(with_average(true, 0.0293f32.to_bits()), Some(0.0293));
+        assert_eq!(with_average(false, 0.0293f32.to_bits()), None, "no CRYF marker");
+        assert_eq!(with_average(true, f32::NAN.to_bits()), None);
     }
 
     #[test]
