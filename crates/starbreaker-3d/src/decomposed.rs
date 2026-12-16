@@ -4032,7 +4032,7 @@ mod manufacturer_id_tests {
             generated_ui_asset_name(&hidden),
             "buildingblocks_canvas_mc_s_power_master_no_background"
         );
-        assert_ne!(ui_render_key(&shown), ui_render_key(&hidden));
+        assert_ne!(super::ui_render_key(&shown), super::ui_render_key(&hidden));
     }
 
     #[test]
