@@ -99,7 +99,9 @@ class Importer(PackageImporter):
     """The real importer, with no package: only what the translated builder uses."""
 
     def __init__(self, root: Path) -> None:
-        self.package = types.SimpleNamespace(package_name="probe", export_root=root, resolve_path=lambda relative: root / relative)
+        self.package = types.SimpleNamespace(
+            package_name="probe", export_root=root, resolve_path=lambda relative: root / relative, scene=types.SimpleNamespace(raw={}),
+        )
         self.context = types.SimpleNamespace(scene=types.SimpleNamespace(**{SCENE_MATERIAL_SOURCE_PROP: MATERIAL_SOURCE_TRANSLATED}))
         self.package_root = None
 
