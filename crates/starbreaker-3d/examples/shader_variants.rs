@@ -122,7 +122,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut census: BTreeMap<String, usize> = BTreeMap::new();
     for (index, sub) in mtl.materials.iter().enumerate() {
         let sizes = graphs.material_texture_sizes(&p4k, sub);
-        let v = match graphs.variant(sub, true, BTreeMap::new(), sizes) {
+        let averages = graphs.layer_texture_averages(&p4k, sub);
+        let v = match graphs.variant(sub, true, BTreeMap::new(), sizes, averages) {
             Ok(v) => v,
             Err(why) => {
                 reasons.entry(why).or_default().push(format!("{index} {}", sub.name));

@@ -71,7 +71,8 @@
         "width": 8,
         "encode": "unorm_sqrt",
         "factors": [
-          "material.Specular.0"
+          "material.Specular.0",
+          "texture_average.TexSlot6"
         ]
       },
       {
@@ -81,7 +82,8 @@
         "width": 8,
         "encode": "unorm_sqrt",
         "factors": [
-          "material.Specular.1"
+          "material.Specular.1",
+          "texture_average.TexSlot6"
         ]
       },
       {
@@ -91,7 +93,8 @@
         "width": 8,
         "encode": "unorm_sqrt",
         "factors": [
-          "material.Specular.2"
+          "material.Specular.2",
+          "texture_average.TexSlot6"
         ]
       },
       {
@@ -217,7 +220,8 @@
         "width": 8,
         "encode": "unorm_sqrt",
         "factors": [
-          "param.WearSpecularColor.0"
+          "param.WearSpecularColor.0",
+          "texture_average.TexSlot6"
         ]
       },
       {
@@ -227,7 +231,8 @@
         "width": 8,
         "encode": "unorm_sqrt",
         "factors": [
-          "param.WearSpecularColor.1"
+          "param.WearSpecularColor.1",
+          "texture_average.TexSlot6"
         ]
       },
       {
@@ -237,7 +242,8 @@
         "width": 8,
         "encode": "unorm_sqrt",
         "factors": [
-          "param.WearSpecularColor.2"
+          "param.WearSpecularColor.2",
+          "texture_average.TexSlot6"
         ]
       },
       {

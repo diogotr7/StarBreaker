@@ -576,7 +576,7 @@ fn record_with(normal: serde_json::Value) -> serde_json::Value {
 }
 
 fn info(path: &str) -> Result<DdsInfo, String> {
-    Ok(DdsInfo { unorm: false, srgb: path.contains("diff"), signed: path.contains("ddna"), size: (path.len() as u32, 4) })
+    Ok(DdsInfo { unorm: false, srgb: path.contains("diff"), signed: path.contains("ddna"), size: (path.len() as u32, 4), average: None })
 }
 
 #[test]

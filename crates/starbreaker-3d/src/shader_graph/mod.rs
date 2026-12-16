@@ -109,7 +109,7 @@ use record::{GraphClass, GraphStats, Index, IndexEntry, Report, WITHOUT_PARALLAX
 use hair_lobes::hair_cut;
 use passes::{Pixel, Selected};
 use values::with_parameter;
-use textures::{DdsInfo, DefaultTexel, EmptySlot, NotOneValue, MaterialTextures, material_textures, uniform_texel, volume_atlas};
+use textures::{DdsInfo, DefaultTexel, EmptySlot, NotOneValue, MaterialTextures, layer_slot_averages, material_textures, uniform_texel, volume_atlas};
 
 /// The directory of the graph files and of the index, from the export root.
 pub const GRAPH_DIR: &str = "Data/ShaderGraphs";
@@ -520,6 +520,7 @@ impl Shared {
         has_palette: bool,
         constant_textures: BTreeMap<String, [f32; 4]>,
         texture_sizes: BTreeMap<String, (u32, u32)>,
+        texture_averages: BTreeMap<String, Option<f32>>,
     ) -> Result<(Variant, MeshBinding), String> {
         let translated = prepared.translated.as_ref().as_ref().map_err(|e| {
             missing_data::runtime_loop(e, &self.tables[table].runtime_values).unwrap_or_else(|| e.clone())
@@ -527,6 +528,7 @@ impl Shared {
         let mut values = self.values(source, table, sub, has_palette);
         values.constant_textures = constant_textures;
         values.texture_sizes = texture_sizes;
+        values.texture_averages = texture_averages;
         let (mut mesh, mut failures) = self.material_mesh(source, table, &prepared.pixel, &values);
         if let Some(alpha) = &prepared.alpha {
             let (extra_mesh, extra_failures) = self.material_mesh(source, table, alpha, &values);
@@ -752,7 +754,7 @@ impl Shared {
             let unorm = matches!(format, Some(DxgiFormat::BC1Unorm | DxgiFormat::BC1UnormSrgb
                 | DxgiFormat::BC3Unorm | DxgiFormat::BC3UnormSrgb | DxgiFormat::BC4Unorm
                 | DxgiFormat::BC5Unorm | DxgiFormat::BC7Unorm | DxgiFormat::BC7UnormSrgb));
-            Ok(DdsInfo { unorm, srgb: header.is_srgb(), signed: format == Some(DxgiFormat::BC5Snorm), size })
+            Ok(DdsInfo { unorm, srgb: header.is_srgb(), signed: format == Some(DxgiFormat::BC5Snorm), size, average: header.average_brightness() })
         };
         let info = read();
         self.formats.lock().unwrap().insert(source.to_owned(), info.clone());
@@ -959,6 +961,7 @@ impl Shared {
             true,
             textures.constants.clone(),
             textures.sizes.clone(),
+            layer_slot_averages(record, &mut |source| self.format(p4k, source)),
         )
         .map_err(|e| with_size_reason(e, &textures))
         .map_err(|e| self.with_layer_reason(e, p4k, source, table, sub))?;
@@ -1356,18 +1359,21 @@ impl ShaderGraphs {
     /// `constant_textures`: textures that are a constant for this material.
     /// `texture_sizes`: the size of level 0 of the file of each texture
     /// ([`ShaderGraphs::material_texture_sizes`]).
+    /// `texture_averages`: the header average of the file of each layer slot
+    /// ([`ShaderGraphs::layer_texture_averages`]).
     pub fn variant(
         &mut self,
         sub: &SubMaterial,
         has_palette: bool,
         constant_textures: BTreeMap<String, [f32; 4]>,
         texture_sizes: BTreeMap<String, (u32, u32)>,
+        texture_averages: BTreeMap<String, Option<f32>>,
     ) -> Result<MaterialVariant, String> {
         let table = self.shared.table(&sub.shader)?;
         let p = self.prepare(table, sub)?;
         let source = self.shared.opened()?;
         let (variant, _) =
-            self.shared.specialized(source, table, sub, &p, has_palette, constant_textures, texture_sizes)?;
+            self.shared.specialized(source, table, sub, &p, has_palette, constant_textures, texture_sizes, texture_averages)?;
         Ok(MaterialVariant { variant, spirv_hash: p.selected.hash.clone(), family: sub.shader.clone() })
     }
 
@@ -1383,6 +1389,13 @@ impl ShaderGraphs {
         let mut empty = self.shared.empty_slots(p4k, source, table, sub);
         material_textures(&self.shared.tables[table], &record, &mut |source| self.shared.format(p4k, source), &mut empty)
             .sizes
+    }
+
+    /// The header average brightness of the file of each texture slot of
+    /// each layer of `sub` ([`layer_slot_averages`]), from the slots of each
+    /// layer's file. For a survey that has no export record.
+    pub fn layer_texture_averages(&mut self, p4k: &MappedP4k, sub: &SubMaterial) -> BTreeMap<String, Option<f32>> {
+        layer_slot_averages(&survey_record_of(p4k, sub), &mut |source| self.shared.format(p4k, source))
     }
 
     /// The export's submaterial record of `sub` with no image written (the

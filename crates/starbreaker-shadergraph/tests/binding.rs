@@ -1020,6 +1020,49 @@ fn the_tint_mode_of_a_hard_surface_layer_selects_the_palette_bits() {
     }
 }
 
+/// WOR-2129 capture (Gladius hull, eid 2421): a layer with a `TexSlot6` spec
+/// map has its specular words scaled by the map's header average; a layer
+/// with no spec map keeps the constant.
+#[test]
+fn the_specular_words_of_a_layer_are_scaled_by_its_spec_map_average() {
+    let all = tables().expect("the shipped tables parse");
+    // LayerBlend_V2 has the words of HardSurface (`the_shipped_tables_parse`).
+    for family in ["HardSurface", "Organic"] {
+        let table = all.iter().find(|t| t.family == family).expect("the table");
+        let layer = "Wear".to_owned();
+        // `average`: the entry of the layer's TexSlot6 (none: the slot has no file).
+        let word = |specular: f32, average: Option<Option<f32>>, word: &str| {
+            let sources = BTreeMap::from([
+                ("material.Specular".to_owned(), vec![specular; 3]),
+                ("param.WearSpecularColor".to_owned(), vec![specular; 3]),
+                ("param.DetailBump".to_owned(), vec![0.2]),
+                ("param.WearGlossiness".to_owned(), vec![0.5]),
+                ("layer.WearGloss".to_owned(), vec![1.0]),
+            ]);
+            let layers = BTreeMap::from([(layer.clone(), LayerValues { sources, has_material: true })]);
+            let texture_averages = average.map(|a| (format!("{layer}_TexSlot6"), a)).into_iter().collect();
+            let m = MaterialValues { layers, texture_averages, ..MaterialValues::default() };
+            TableBinding::new(table, &m).value(Kind::I, &format!("{}{layer}.{word}", table.material_block))
+        };
+        // Wear layer: Specular 1, spec map average 0.0293 -> sqrt * 255 = 43.7 -> 0x2C.
+        assert_eq!(word(1.0, Some(Some(0.0293)), "SpecRGB_DetailBump"), Some(0x2C2C_2C33), "{family}");
+        assert_eq!(word(1.0, Some(Some(0.0293)), "WearSpecRGB_WearGloss").map(|w| w >> 8), Some(0x2C2C2C), "{family}");
+        // Primary layer, no spec map: the constant alone, Specular 0.0382 -> 0x32.
+        assert_eq!(word(0.0382, None, "SpecRGB_DetailBump").map(|w| w >> 8), Some(0x323232), "{family}");
+        // A spec map whose file has no known average gives no value.
+        assert_eq!(word(1.0, Some(None), "SpecRGB_DetailBump"), None, "{family}");
+    }
+}
+
+#[test]
+fn a_texture_average_factor_must_name_a_layer_texture_of_a_layer_word() {
+    let mut json: serde_json::Value =
+        serde_json::from_str(include_str!("../data/HardSurface.json")).expect("the table is JSON");
+    json["layer_words"]["SpecRGB_DetailBump"][0]["factors"][1] = "texture_average.Specular".into();
+    let err = Table::parse(&json.to_string()).unwrap_err();
+    assert!(err.contains("texture_average.Specular"), "{err}");
+}
+
 #[test]
 fn a_material_attribute_can_be_divided() {
     let rules = r#""material_attributes": {"MAT.Spec.w": {"attribute": "Shine", "divide": 255}},

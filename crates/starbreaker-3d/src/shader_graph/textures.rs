@@ -8,6 +8,9 @@
 //!   empty slot is the engine's default texture of its slot ([`EmptySlot`]),
 //!   read as one constant ([`uniform_texel`]) or bound as its image; else the
 //!   table's assumed value.
+//! - [`layer_slot_averages`]: the header average brightness of the file of
+//!   each texture slot of each layer, which the engine bakes into the layer
+//!   words.
 //! - [`volume_atlas`]: a 3-D texture as one image with its slices side by
 //!   side. Blender has no 3-D image texture.
 
@@ -17,8 +20,9 @@ use starbreaker_shadergraph::binding::{Table, TextureSlot};
 use starbreaker_shadergraph::reads::{Channel, TextureInput};
 use starbreaker_shadergraph::{Encoding, InputClass};
 
-/// What the header of a texture file says about its values.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// What the header of a texture file says about its values (the format and
+/// size, and the CryEngine average brightness).
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct DdsInfo {
     /// A known unsigned normalized block format, including sRGB variants.
     pub unorm: bool,
@@ -29,6 +33,8 @@ pub(crate) struct DdsInfo {
     /// Width and height in texels of level 0: the size that the game binds
     /// when the texture is fully streamed.
     pub size: (u32, u32),
+    /// The average brightness in the CryEngine header, if the file has one.
+    pub average: Option<f32>,
 }
 
 /// The textures of one material.
@@ -296,6 +302,32 @@ pub(crate) fn material_textures(
         for (suffix, rule) in &table.layer_textures {
             let name = format!("{layer_name}_{suffix}");
             resolve(&mut out, name, Some(layer_name), rule, None, info, &mut layer_slot);
+        }
+    }
+    out
+}
+
+/// The header average brightness of the file of each texture slot of each
+/// layer of the sidecar record `record`, by `<layer>_<slot>`
+/// ([`starbreaker_shadergraph::binding::MaterialValues::texture_averages`]).
+/// `None`: the slot names a file whose average is not known (a virtual
+/// input, a file that is not in the game data, or a header with no
+/// average). A slot with no file has no entry.
+pub(crate) fn layer_slot_averages(
+    record: &serde_json::Value,
+    info: &mut dyn FnMut(&str) -> Result<DdsInfo, String>,
+) -> BTreeMap<String, Option<f32>> {
+    let mut out = BTreeMap::new();
+    let layers = record.get("layer_manifest").and_then(|v| v.as_array()).into_iter().flatten();
+    for layer in layers {
+        let Some(layer_name) = layer.get("name").and_then(|v| v.as_str()) else { continue };
+        let slots = layer.get("texture_slots").and_then(|v| v.as_array()).into_iter().flatten();
+        for slot in slots {
+            let text = |key: &str| slot.get(key).and_then(|v| v.as_str()).filter(|s| !s.is_empty());
+            let (Some(name), Some(source)) = (text("slot"), text("source_path")) else { continue };
+            let real = slot.get("is_virtual").and_then(|v| v.as_bool()) == Some(false);
+            let average = if real { info(source).ok().and_then(|i| i.average) } else { None };
+            out.insert(format!("{layer_name}_{name}"), average);
         }
     }
     out
