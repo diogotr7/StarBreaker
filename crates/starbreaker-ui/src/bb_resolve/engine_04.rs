@@ -2944,4 +2944,57 @@ mod tests_expansion {
             "existing host type's instance id is invariant to the new type (no theft)"
         );
     }
+
+    /// Nested-canvas form of the theft above (WOR-2163): a child canvas merged
+    /// as an ordinary canvas (`band_base = None`) keeps its second-band nodes in
+    /// the second band. Before the fix every high id restarted in the primary
+    /// band, so a `WidgetManufacturerLogo` (WOR-1600) in an earlier sibling
+    /// canvas took the medical close-X's frozen primary id.
+    #[test]
+    fn canvas_merge_keeps_child_second_band_ids_out_of_primary_band() {
+        let canvas = |name: &str| {
+            parse_bb_canvas(&serde_json::json!({
+                "_RecordValue_": {
+                    "_Type_": "BuildingBlocks_Canvas",
+                    "size": {"x": 1.0, "y": 1.0},
+                    "scene": [
+                        {"_Pointer_": "ptr:1", "_Type_": "BuildingBlocks_DisplayWidget", "name": name}
+                    ]
+                }
+            }))
+            .expect("canvas should parse")
+        };
+        let merged_id = |scene: &BbScene, name: &str| -> BbNodeId {
+            scene.nodes.values().find(|n| n.name == name).expect("merged node present").id
+        };
+        // A child canvas that already holds one expansion in `band`.
+        let expanded_child = |root: &str, leaf: &str, band: BbNodeId| {
+            let mut c = canvas(root);
+            merge_child_scene(&mut c, canvas(leaf), "", None, Some(band));
+            c
+        };
+
+        let mut base = canvas("root");
+        merge_child_scene(&mut base, expanded_child("b", "existing", EXPANSION_ID_BASE), "", None, None);
+        let existing_solo = merged_id(&base, "existing");
+
+        let mut with_new = canvas("root");
+        merge_child_scene(
+            &mut with_new,
+            expanded_child("a", "new_type", EXPANSION_ID_BASE_SECOND),
+            "",
+            None,
+            None,
+        );
+        merge_child_scene(&mut with_new, expanded_child("b", "existing", EXPANSION_ID_BASE), "", None, None);
+        assert!(
+            merged_id(&with_new, "new_type") >= EXPANSION_ID_BASE_SECOND,
+            "a nested canvas's second-band node stays in the second band"
+        );
+        assert_eq!(
+            merged_id(&with_new, "existing"),
+            existing_solo,
+            "a sibling canvas's primary-band id is invariant to a second-band node merged before it"
+        );
+    }
 }

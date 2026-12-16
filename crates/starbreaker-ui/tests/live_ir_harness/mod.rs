@@ -261,9 +261,21 @@ pub fn load_live_target_cases() -> Option<Vec<LiveTargetCase>> {
     let fetcher = load_canvas_index(&canvas_root).expect("canvas index should load");
 
     let localization_path = workspace_root.join("target/Data/Localization/english/global.ini");
-    let localization_map = fs::read(&localization_path)
-        .ok()
-        .map(|bytes| starbreaker_ui::bb_loc_p4k::parse_ini_bytes(&bytes));
+    // The INI is part of the same out-of-repo input set as the record mirror.
+    // Mirror present + INI absent is a half-resolved workspace (e.g. only
+    // `ships/` linked next to a worktree): compiling without it turns every
+    // text node into its raw `@key` and reports false drift (WOR-2163).
+    let localization_bytes = fs::read(&localization_path).unwrap_or_else(|err| {
+        panic!(
+            "live manifest IR guard: record mirror found at {} but the localization INI is \
+             missing at {} ({err}). Half-resolved out-of-repo inputs: set {} to the workspace \
+             that holds both `ships/` and `target/Data/`.",
+            canvas_root.display(),
+            localization_path.display(),
+            crate::live_records::WORKSPACE_ENV,
+        )
+    });
+    let localization_map = Some(starbreaker_ui::bb_loc_p4k::parse_ini_bytes(&localization_bytes));
 
     let cases: Vec<LiveTargetCase> = snapshot_freeze()
         .targets

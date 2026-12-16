@@ -2337,8 +2337,10 @@ pub(crate) fn merge_child_scene(
     // today's four host types share the PRIMARY band `[EXPANSION_ID_BASE,
     // EXPANSION_ID_BASE_SECOND)`, and a host type added later gets the SECOND
     // band `[EXPANSION_ID_BASE_SECOND, MAX)`, so the two never renumber each
-    // other. Canvas merges pass `band_base = None`; expansion passes
-    // `Some(base)` for its band. `range(band_lo..band_hi)` continues each band
+    // other. Expansion passes `Some(base)` for its band. Canvas merges pass
+    // `band_base = None`: the child's own expansion nodes keep the band their
+    // id is in (a nested canvas's second-band node must not be renumbered into
+    // the primary band — WOR-2163). `range(lo..hi)` continues each band
     // independently.
     let mut next_low: BbNodeId = parent_scene
         .nodes
@@ -2348,23 +2350,23 @@ pub(crate) fn merge_child_scene(
         .copied()
         .unwrap_or(0)
         .wrapping_add(1);
-    let reserve = band_base.is_some();
-    let band_lo = band_base.unwrap_or(EXPANSION_ID_BASE);
-    let band_hi = if band_lo < EXPANSION_ID_BASE_SECOND {
-        EXPANSION_ID_BASE_SECOND
-    } else {
-        BbNodeId::MAX
+    let band_next = |lo: BbNodeId, hi: BbNodeId| -> BbNodeId {
+        parent_scene
+            .nodes
+            .range(lo..hi)
+            .next_back()
+            .map(|(&k, _)| k.wrapping_add(1))
+            .unwrap_or(lo)
     };
-    let mut next_high: BbNodeId = parent_scene
-        .nodes
-        .range(band_lo..band_hi)
-        .next_back()
-        .map(|(&k, _)| k.wrapping_add(1))
-        .unwrap_or(band_lo);
+    let mut next_primary = band_next(EXPANSION_ID_BASE, EXPANSION_ID_BASE_SECOND);
+    let mut next_second = band_next(EXPANSION_ID_BASE_SECOND, BbNodeId::MAX);
     let mut id_map: HashMap<BbNodeId, BbNodeId> = HashMap::with_capacity(child_nodes.len());
     for &orig_id in child_nodes.keys() {
-        let counter = if reserve || orig_id >= EXPANSION_ID_BASE {
-            &mut next_high
+        let band_of = band_base.unwrap_or(orig_id);
+        let counter = if band_of >= EXPANSION_ID_BASE_SECOND {
+            &mut next_second
+        } else if band_of >= EXPANSION_ID_BASE {
+            &mut next_primary
         } else {
             &mut next_low
         };
@@ -2445,7 +2447,7 @@ pub(crate) fn merge_child_scene(
         // parent's parameter wiring, so injection may still target them.
         if let Some(map) = op.as_object_mut() {
             map.insert("_MergedOp_".to_string(), serde_json::Value::Bool(true));
-            if reserve {
+            if band_base.is_some() {
                 map.insert("_ExpansionOp_".to_string(), serde_json::Value::Bool(true));
             }
         }
