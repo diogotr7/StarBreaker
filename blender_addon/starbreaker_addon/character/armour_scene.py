@@ -7,7 +7,9 @@ the package `scene.json` at first) to `outfit`, the `outfit` block of a
 pieces"). A swap writes no `scene.blend`, so the scene does what the exporter's
 writer did for a fresh package:
 
-- New bones: each bone of `outfit.bones` that the armature lacks, at its rest.
+- Bones: each bone of `outfit.bones` that the armature lacks, at its rest; one
+  it has at another rest goes to the block's (a port helper the core gives over
+  the undersuit's copy, WOR-2119).
 - An item that came off: its objects go (the anchor and all below it).
 - A new garment: the objects of its mesh asset are linked from the shared
   `Data/` file and made local (the mesh stays linked, as in `scene.blend`),
@@ -124,9 +126,34 @@ def _remove(anchor: bpy.types.Object) -> None:
 # --- bones ---------------------------------------------------------------
 
 
+_REST_TOLERANCE = 1e-5
+
+
+def _rest(bone: dict) -> Matrix:
+    """The bone's rest in armature space: `rotation` is three columns, the bone along the second."""
+    basis = Matrix(bone["rotation"]).transposed().to_4x4()
+    basis.translation = bone["head"]
+    return basis
+
+
+def _moved(existing: bpy.types.Bone, bone: dict) -> bool:
+    """`existing` is not at the rest of `bone` (another worn piece gives that bone now)."""
+    if abs(existing.length - float(bone["length"])) > _REST_TOLERANCE:
+        return True
+    rest = _rest(bone)
+    return any(abs(existing.matrix_local[r][c] - rest[r][c]) > _REST_TOLERANCE for r in range(4) for c in range(4))
+
+
 def _add_bones(context: bpy.types.Context, armature: bpy.types.Object, bones: list[dict]) -> int:
-    missing = [b for b in bones if b["name"] not in armature.data.bones]
-    if not missing:
+    """Add each bone of `bones` the armature lacks, and put each it has at another rest at the block's.
+
+    A bone of one name can be in several worn pieces at different places (a
+    port helper of the undersuit and of the core over it); the outfit's
+    `bones` has the copy of the piece that owns it now (WOR-2119).
+    """
+    existing = armature.data.bones
+    changed = [b for b in bones if b["name"] not in existing or _moved(existing[b["name"]], b)]
+    if not changed:
         return 0
     view_layer = context.view_layer
     previous_active = view_layer.objects.active
@@ -140,22 +167,21 @@ def _add_bones(context: bpy.types.Context, armature: bpy.types.Object, bones: li
         bpy.ops.object.mode_set(mode="EDIT")
         try:
             edit_bones = armature.data.edit_bones
-            for bone in missing:  # parents first (contract)
-                edit = edit_bones.new(bone["name"])
+            for bone in changed:  # parents first (contract)
+                edit = edit_bones.get(bone["name"])
+                if edit is None:
+                    edit = edit_bones.new(bone["name"])
+                    parent = bone.get("parent")
+                    if parent:
+                        edit.parent = edit_bones.get(parent)
                 edit.head = (0.0, 0.0, 0.0)
                 edit.tail = (0.0, float(bone["length"]), 0.0)
-                # `rotation` is three columns, the bone along the second.
-                basis = Matrix(bone["rotation"]).transposed().to_4x4()
-                basis.translation = bone["head"]
-                edit.matrix = basis
-                parent = bone.get("parent")
-                if parent:
-                    edit.parent = edit_bones.get(parent)
+                edit.matrix = _rest(bone)
         finally:
             bpy.ops.object.mode_set(mode="OBJECT")
     armature.hide_set(hidden)
     view_layer.objects.active = previous_active
-    return len(missing)
+    return len(changed)
 
 
 # --- items ---------------------------------------------------------------
