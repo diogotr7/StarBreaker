@@ -1153,7 +1153,7 @@ pub(crate) fn write_decomposed_export(
         opened.map_err(|why| log::warn!("shader graphs: not written: {why}")).ok()
     }).flatten();
     let root_manufacturer_id: Option<String> =
-        derive_manufacturer_id(export_entity_basename(&input.entity_name));
+        crate::ui_pipeline::root_manufacturer_id(db, &input.entity_name);
     // Per-ship UI values derived once from the root vehicle's DataCore
     // records (power pools → pip stacks, temps); every binding render below
     // receives them so screens show this ship's data, not static defaults.
@@ -3942,37 +3942,6 @@ fn generated_ui_asset_name(binding: &UiBinding) -> String {
     "generated_ui".to_string()
 }
 
-/// Derive a short manufacturer id (lowercase, e.g. "drak", "rsi", "aegs") from
-/// a root entity name like `DRAK_Clipper` or `RSI_AuroraMk2`.
-///
-/// Returns `None` when the prefix does not match any known manufacturer code.
-/// Production code must NOT hard-code ship/helper names — only manufacturer
-/// **codes** appear here, which are stable DataCore identifiers (not specific
-/// to any single ship or component).  Per-component manufacturer overrides
-/// (e.g. a Bioticorp medical bay installed on a Drake ship) are deferred to
-/// Phase A5 of the UI plan and require DataCore record traversal.
-fn derive_manufacturer_id(root_entity_name: &str) -> Option<String> {
-    let prefix = root_entity_name
-        .split(|c: char| c == '_' || c == '-' || c.is_whitespace())
-        .next()
-        .unwrap_or("");
-    if prefix.is_empty() {
-        return None;
-    }
-    let lower = prefix.to_ascii_lowercase();
-    // Stable DataCore manufacturer prefixes (entity-record naming convention).
-    const KNOWN_PREFIXES: &[&str] = &[
-        "drak", "rsi", "aegs", "anvl", "misc", "crus", "orig", "xian", "banu",
-        "krgn", "tmbl", "gama", "grin", "btc", "koa", "expl", "cnou", "vncl",
-        "espe", "gatc", "argo", "ksar", "kgnp",
-    ];
-    if KNOWN_PREFIXES.iter().any(|known| *known == lower.as_str()) {
-        Some(lower)
-    } else {
-        None
-    }
-}
-
 #[cfg(test)]
 mod interior_animation_naming_tests {
     use super::{humanize_animation_label, interior_clip_key};
@@ -4003,29 +3972,10 @@ mod interior_animation_naming_tests {
 #[cfg(test)]
 mod manufacturer_id_tests {
     use super::{
-        derive_manufacturer_id, generated_ui_asset_name, generated_ui_binding_path,
-        generated_ui_ship_name, generated_ui_type_segment,
+        generated_ui_asset_name, generated_ui_binding_path, generated_ui_ship_name,
+        generated_ui_type_segment,
     };
     use crate::types::UiBinding;
-
-    #[test]
-    fn drake_prefix_is_recognised() {
-        assert_eq!(derive_manufacturer_id("DRAK_Clipper"), Some("drak".into()));
-        assert_eq!(derive_manufacturer_id("drak_pitbull"), Some("drak".into()));
-    }
-
-    #[test]
-    fn rsi_aegs_anvl_recognised() {
-        assert_eq!(derive_manufacturer_id("RSI_AuroraMk2"), Some("rsi".into()));
-        assert_eq!(derive_manufacturer_id("AEGS_Gladius"), Some("aegs".into()));
-        assert_eq!(derive_manufacturer_id("ANVL_Hawk"), Some("anvl".into()));
-    }
-
-    #[test]
-    fn unknown_prefix_returns_none() {
-        assert_eq!(derive_manufacturer_id("Vehicle_Screen_MFD"), None);
-        assert_eq!(derive_manufacturer_id(""), None);
-    }
 
     /// An MFD with the dashboard's body background disabled renders apart from
     /// one with it (another render key and PNG name); enabled or unknown keep

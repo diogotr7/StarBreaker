@@ -16,6 +16,7 @@ use crate::types::UiBinding;
 
 mod canvas_fetcher;
 mod hologram_fetcher;
+mod manufacturer;
 mod p4k_fetchers;
 pub(crate) mod screen_aspect;
 mod ship_values;
@@ -23,6 +24,7 @@ mod style_fetcher;
 use canvas_fetcher::DatacoreCanvasFetcher;
 use hologram_fetcher::P4kHologramFetcher;
 use p4k_fetchers::{P4kAssetFetcher, P4kSwfFetcher};
+pub use manufacturer::root_manufacturer_id;
 pub use ship_values::UiShipData;
 use style_fetcher::ManufacturerStyleFetcher;
 
