@@ -285,6 +285,13 @@ PROP_PALETTE_FINISH_REPORT = "starbreaker_palette_finish_report"
 # has no index of refraction). Add-on choice, not game data.
 TO_PRINCIPLED_F0_MIN = 1e-4
 TO_PRINCIPLED_F0_MAX = 0.99
+# ``SB To Principled Hair``: the game's hair lighting model, from the HairPBR shader
+# source (not material data). ``ZPassPS`` stores ``Reflectance = reflectance * 0.5``;
+# ``DeferredShadingHairCS`` reads it back ``* 2`` as the weight of the hair reflection
+# lobe, whose Fresnel (``Hair_F``) has F0 0.045. So the lobe's F0 is
+# ``0.045 * 2 * reflectance`` (WOR-2101).
+HAIR_REFLECTANCE_DECODE = 2.0
+HAIR_FRESNEL_F0 = 0.045
 # ``SB To Principled Glass``: the index of refraction of the graph output ``refraction``, the
 # light of the shader's reads of the picture behind. The game moves those reads by a small
 # screen offset; a pane is often one face with no back face. 1.05 is the hand-made glass

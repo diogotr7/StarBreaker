@@ -4,7 +4,8 @@ One small hand-made group for each lighting type of the shader graph contract
 (``docs/shader-graph-contract.md``, "Surface outputs"). Blender lights the
 surface: this group is the add-on's choice of how the game's surface values
 go into the Principled BSDF or are added to the picture. Types: ``standard``,
-``hair`` (the standard content), ``skin`` and ``eye`` (the standard content plus
+``hair`` (the standard content with the values of the game's hair G-buffer: the roughness
+in ``smoothness`` and half the hair lobe weight in ``reflectance``, see ``_hair``), ``skin`` and ``eye`` (the standard content plus
 random-walk subsurface; the game lights the eye with its skin lighting model),
 ``cloth`` (the standard content plus sheen: its weight is the graph's cloth amount),
 ``clear_coat`` (the standard content), ``glass`` (a lit forward pass: see ``_glass``),
@@ -31,6 +32,8 @@ from typing import Any, Callable
 import bpy
 
 from ..constants import (
+    HAIR_FRESNEL_F0,
+    HAIR_REFLECTANCE_DECODE,
     SKIN_SUBSURFACE_METHOD,
     SKIN_SUBSURFACE_RADIUS,
     SKIN_SUBSURFACE_SCALE,
@@ -59,13 +62,16 @@ from .graph_layout import arrange
 #: version 11). The glass group draws ``transmission`` straight through and bends only ``refraction``.
 #: Version 8 (each type; glass 7, hair lobes 4): the gate also lets the camera's first reflection
 #: through (WOR-2041).
+#: Hair version 9: the hair G-buffer values (roughness in ``smoothness``, half the lobe weight in
+#: ``reflectance``), not a standard surface (WOR-2101).
 TO_PRINCIPLED_VERSION = 8
+TO_PRINCIPLED_HAIR_VERSION = 9
 TO_PRINCIPLED_UNLIT_VERSION = 8
 TO_PRINCIPLED_GLASS_VERSION = 7
 TO_PRINCIPLED_HAIR_LOBES_VERSION = 4
 _VERSIONS = {
     "standard": TO_PRINCIPLED_VERSION,
-    "hair": TO_PRINCIPLED_VERSION,
+    "hair": TO_PRINCIPLED_HAIR_VERSION,
     "skin": TO_PRINCIPLED_VERSION,
     "eye": TO_PRINCIPLED_VERSION,
     "cloth": TO_PRINCIPLED_VERSION,
@@ -115,6 +121,23 @@ def _standard(nodes: Any, links: Any, value: dict[str, Any], math: Callable[...,
     _input_socket(principled, "Coat Roughness").default_value = TO_PRINCIPLED_COAT_ROUGHNESS
     _input_socket(principled, "Coat IOR").default_value = TO_PRINCIPLED_COAT_IOR
     return principled.outputs[0]
+
+
+def _hair(nodes: Any, links: Any, value: dict[str, Any], math: Callable[..., Any]) -> Any:
+    """Hair: the standard content with the values of the game's hair G-buffer (WOR-2101).
+
+    For the lighting model ``LIGHTINGMODEL_HAIR`` the G-buffer pass (``HairPBR`` ``ZPassPS``)
+    stores the hair's roughness in the smoothness and half the weight of the hair reflection
+    lobe in the reflectance; ``DeferredShadingHairCS`` reads them back so. The lobe's Fresnel
+    has F0 ``HAIR_FRESNEL_F0`` (``Hair_F``) and no tint. Read as a standard surface, the hair was
+    a near mirror and rendered white.
+    """
+    smoothness = math("SUBTRACT", 1.0, value["smoothness"], label="Hair Roughness To Smoothness")
+    f0 = nodes.new("ShaderNodeVectorMath")
+    f0.operation, f0.label = "SCALE", "Hair Lobe F0"
+    links.new(value["reflectance"], f0.inputs[0])
+    f0.inputs[3].default_value = HAIR_REFLECTANCE_DECODE * HAIR_FRESNEL_F0
+    return _standard(nodes, links, {**value, "smoothness": smoothness, "reflectance": f0.outputs[0]}, math)
 
 
 def _unlit(nodes: Any, links: Any, value: dict[str, Any], math: Callable[..., Any]) -> Any:
@@ -291,7 +314,7 @@ def _hair_lobes(nodes: Any, links: Any, value: dict[str, Any], math: Callable[..
 
 #: Lighting type -> the builder of its group content; it returns the shader output.
 _BUILDERS = {
-    "standard": _standard, "hair": _standard, "skin": _subsurface, "eye": _subsurface, "cloth": _sheen,
+    "standard": _standard, "hair": _hair, "skin": _subsurface, "eye": _subsurface, "cloth": _sheen,
     "clear_coat": _standard, "glass": _glass, "unlit": _unlit, "hair_lobes": _hair_lobes,
 }
 
