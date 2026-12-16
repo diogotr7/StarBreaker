@@ -47,7 +47,7 @@ from ..constants import (
 )
 from ..node_utils import _input_socket
 from ..shader_graph import SURFACE_OUTPUTS
-from .graph_emit import PROP_EMITTER_VERSION, SOCKET_TYPES
+from .graph_emit import PROP_EMITTER_VERSION, SOCKET_TYPES, set_interface
 from .emission_gate import emission_gate
 from .graph_layout import arrange
 
@@ -337,14 +337,15 @@ def ensure_to_principled_group(lighting_type: str) -> Any:
         return tree
     if tree is None:
         tree = bpy.data.node_groups.new(name, "ShaderNodeTree")
-    else:
+    else:  # stale: same name and users, new content; an unchanged interface keeps their links
         tree.nodes.clear()
-        tree.interface.clear()
-    for output, socket_name in TO_PRINCIPLED_INPUTS.items():
-        item = tree.interface.new_socket(name=socket_name, in_out="INPUT", socket_type=SOCKET_TYPES[SURFACE_OUTPUTS[output]])
-        if output in _NEUTRAL:
-            item.default_value = _NEUTRAL[output]
-    tree.interface.new_socket(name="Shader", in_out="OUTPUT", socket_type="NodeSocketShader")
+    set_interface(tree, (
+        *(("INPUT", socket_name, SOCKET_TYPES[SURFACE_OUTPUTS[output]]) for output, socket_name in TO_PRINCIPLED_INPUTS.items()),
+        ("OUTPUT", "Shader", "NodeSocketShader"),
+    ))
+    items = {item.name: item for item in tree.interface.items_tree if getattr(item, "in_out", "") == "INPUT"}
+    for output, neutral in _NEUTRAL.items():
+        items[TO_PRINCIPLED_INPUTS[output]].default_value = neutral
     nodes, links = tree.nodes, tree.links
     group_input, group_output = nodes.new("NodeGroupInput"), nodes.new("NodeGroupOutput")
     value = {output: group_input.outputs[index] for index, output in enumerate(TO_PRINCIPLED_INPUTS)}

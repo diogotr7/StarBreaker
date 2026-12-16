@@ -139,9 +139,7 @@ def ensure_graph_groups(plan: GraphPlan, load_image: ImageLoader) -> list[Any]:
                 tree = bpy.data.node_groups.new(name, "ShaderNodeTree")
             else:  # an older emitter made it: same name and users, new content
                 tree.nodes.clear()
-                tree.interface.clear()
-            for in_out, socket_name, socket_type in interface:
-                tree.interface.new_socket(name=socket_name, in_out=in_out, socket_type=socket_type)
+            set_interface(tree, interface)
             _INTERFACE_SOURCES[interface] = tree.name
         _remove_drivers(tree)  # of a copy or an older build: their nodes are gone
         body = _Body(tree, inputs, region_trees, load_image)
@@ -556,6 +554,20 @@ def _interface_key_of(tree: Any) -> tuple:
         for in_out in ("INPUT", "OUTPUT")
         for item in _interface(tree, in_out)
     )
+
+
+def set_interface(tree: Any, interface: tuple) -> None:
+    """Give ``tree`` the sockets ``interface`` (``(in_out, name, socket_type)`` rows).
+
+    An interface that is already the same is kept: clearing it removes the sockets, and
+    with them every link of every group node that uses the tree (WOR-2168: a version bump
+    left the materials of a saved ship unlinked from their groups, and it rendered black).
+    """
+    if _interface_key_of(tree) == tuple(interface):
+        return
+    tree.interface.clear()
+    for in_out, socket_name, socket_type in interface:
+        tree.interface.new_socket(name=socket_name, in_out=in_out, socket_type=socket_type)
 
 
 def _interface(tree: Any, in_out: str) -> list[Any]:
