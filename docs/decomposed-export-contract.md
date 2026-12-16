@@ -814,7 +814,11 @@ Each light record (built in `decomposed.rs` from the `LightInfo` parsed in
 - `radius` and its explicit metric duplicate `radius_m` (attenuation radius in
   metres)
 - `inner_angle` / `outer_angle` for projectors: **half-angles** in degrees
-  (`outer = FOV / 2`, `inner = 0.8 × outer`); `null` for other types
+  (`outer = FOV / 2`, `inner = 0.8 × outer`). A Planar light with a
+  `projectorParams.FOV` has `outer_angle = FOV / 2` and `inner_angle = null`
+  (WOR-2108): the engine gives it a spot cone whose falloff comes from `outer`
+  alone (`docs/engine-light-ambient-exposure-rule.md`, "Planar lights").
+  `null` for other types
 - `projector_texture` for projector gobos: the export-root-relative path of
   the exported texture, `.exr` when the source is HDR (BC6H), otherwise `.png`
   (a white PNG fallback if both fail); `null` for non-projector lights

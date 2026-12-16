@@ -222,6 +222,63 @@ def build_planar_window(node_tree, radius: float):
     return _math(node_tree, "MULTIPLY", fade, fade)
 
 
+def planar_cone(blender_type: str, raw: dict) -> dict | None:
+    """The spot cone of an area (Planar) lamp, or None (WOR-2108).
+
+    ``TiledLight_ProcessLight`` multiplies a Planar light by ``GetSpotAttenuation``
+    with ``c = cos(FOV / 2)`` (``projectorParams.FOV``; ``outer_angle`` is half of
+    it). Returns ``cos_outer`` and the rectangle's ``half_size`` (``planeWidth``
+    along the lamp's +X, ``planeHeight`` along +Y). None for any other lamp and
+    for a light without the angle or the plane size.
+    """
+    outer = raw.get("outer_angle")
+    width, height = raw.get("plane_width_m"), raw.get("plane_height_m")
+    if blender_type != "AREA" or outer is None or width is None or height is None:
+        return None
+    if not 0.0 < float(outer) < 90.0:
+        return None
+    return {"cos_outer": math.cos(math.radians(float(outer))), "half_size": (float(width) / 2.0, float(height) / 2.0)}
+
+
+def _cone_terms(cone: dict) -> tuple[float, float]:
+    """``(spotInner, falloffWidth)`` the engine uploads: ``c + c(1 - c)`` and ``c(1 - c)`` (GPU capture, WOR-2108)."""
+    c = cone["cos_outer"]
+    return c + c * (1.0 - c), c * (1.0 - c)
+
+
+def planar_cone_factor(cone: dict, p) -> float:
+    """``1 - saturate((spotInner - cos t) / falloffWidth)^2`` at point ``p`` of the lamp's frame (reference for tests).
+
+    ``t`` is the angle off the lamp's axis (-Z) of the direction from the closest
+    point of the rectangle (``PlanarLightClosestPointToPos``).
+    """
+    hx, hy = cone["half_size"]
+    q = (p[0] - min(max(p[0], -hx), hx), p[1] - min(max(p[1], -hy), hy), p[2])
+    length = math.sqrt(_dot(q, q))
+    cos_t = -q[2] / length if length > 0.0 else 1.0
+    inner, width = _cone_terms(cone)
+    t = min(max((inner - cos_t) / width, 0.0), 1.0)
+    return 1.0 - t * t
+
+
+def build_planar_cone(node_tree, cone: dict):
+    """Add the ``planar_cone_factor`` nodes of the shaded point; return the factor socket.
+
+    The same graph as the exporter's ``scene.blend`` lamps (``light_tree_cone.rs``).
+    It is the light's own beam, not a game-only term: it runs in both lighting modes.
+    """
+    hx, hy = cone["half_size"]
+    point = shaded_point(node_tree)
+    clamped = _vector_math(node_tree, "MINIMUM", point, (hx, hy, 0.0)).outputs[0]
+    clamped = _vector_math(node_tree, "MAXIMUM", clamped, (-hx, -hy, 0.0)).outputs[0]
+    from_panel = _vector_math(node_tree, "SUBTRACT", point, clamped).outputs[0]
+    direction = _vector_math(node_tree, "NORMALIZE", from_panel, (0.0, 0.0, 0.0)).outputs[0]
+    cos_t = _vector_math(node_tree, "DOT_PRODUCT", direction, (0.0, 0.0, -1.0)).outputs["Value"]
+    inner, width = _cone_terms(cone)
+    t = _math(node_tree, "MULTIPLY_ADD", cos_t, -1.0 / width, inner / width, clamp=True)
+    return _math(node_tree, "MULTIPLY_ADD", _math(node_tree, "MULTIPLY", t, t), -1.0, 1.0)
+
+
 def _cross(a, b):
     return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
 

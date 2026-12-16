@@ -5,7 +5,7 @@
 //! Emission colour ([`LightGobo`], looked up from the light's centre by
 //! `light_tree_point.rs`, as the engine does) and the engine's distance window
 //! ([`LightDistance`]: [`LightWindow`] for punctual lights, [`PlanarWindow`] for
-//! area lights) times the clip box ([`crate::LampClipBox`], built in
+//! area lights, with the Planar spot cone of `light_tree_cone.rs`) times the clip box ([`crate::LampClipBox`], built in
 //! `light_tree_clip.rs`) driving the Emission strength. Rule:
 //! `docs/engine-light-ambient-exposure-rule.md` section 2 "Cycles window" and
 //! "Light clip box". A small crate-private graph builder (`Graph`) lays out
@@ -59,14 +59,17 @@ impl LightWindow {
     }
 }
 
-/// Star Engine distance window of a Planar (area) light: the forced fade alone,
-/// `fade(d) = saturate((1 - d/R) / f)^2`; its power has no bulb term to cancel.
+/// Star Engine terms of a Planar (area) light: the forced fade,
+/// `fade(d) = saturate((1 - d/R) / f)^2` (its power has no bulb term to cancel),
+/// and the spot cone of its projector FOV ([`crate::PlanarCone`], WOR-2108).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PlanarWindow {
     /// `R`, `sizeParams.lightRadius` in metres.
     pub radius_m: f32,
     /// `f`, the forced-fade fraction of `R` (rule section 1).
     pub fade_fraction: f32,
+    /// The spot cone; `None` for a light without a FOV.
+    pub cone: Option<crate::PlanarCone>,
 }
 
 impl PlanarWindow {
@@ -374,7 +377,13 @@ pub fn write_light_node_tree(
             let d = crate::light_tree_point::centre_distance(&mut g, ptrs, point);
             factors.push(punctual_window(&mut g, ptrs, w, d));
         }
-        Some(LightDistance::Planar(w)) => factors.push(planar_window(&mut g, ptrs, w)),
+        Some(LightDistance::Planar(w)) => {
+            factors.push(planar_window(&mut g, ptrs, w));
+            if let Some(cone) = &w.cone {
+                let point = *point.get_or_insert_with(|| crate::light_tree_point::shaded_point_in_lamp(&mut g, out, ptrs));
+                factors.push(crate::light_tree_cone::cone_factor(&mut g, ptrs, point, cone));
+            }
+        }
         None => {}
     }
     if let Some(clip_box) = clip_box {

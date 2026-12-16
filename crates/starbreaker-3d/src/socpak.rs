@@ -2157,6 +2157,9 @@ fn build_light_info_from_fields(
         Some(fov) if light_type.as_deref() == Some("Projector") && fov > 0.0 => {
             (Some(fov * 0.5 * 0.8), Some(fov * 0.5))
         }
+        // A Planar light has a spot cone too (`GetSpotAttenuation`, WOR-2108); the
+        // engine derives its falloff from the half-angle alone, so no inner angle.
+        Some(fov) if light_type.as_deref() == Some("Planar") && fov > 0.0 => (None, Some(fov * 0.5)),
         _ => (None, None),
     };
     let candela = proxy(intensity_raw);

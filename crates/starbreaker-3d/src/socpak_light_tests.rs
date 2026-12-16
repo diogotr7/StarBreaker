@@ -512,3 +512,19 @@ fn resolver_keeps_a_clip_box_only_when_the_merged_flag_is_on() {
         assert_eq!(resolver.resolve(light).clip_box.is_some(), kept, "{flag:?}");
     }
 }
+
+#[test]
+fn planar_light_keeps_its_projector_fov_as_the_cone_half_angle() {
+    // WOR-2108: the engine runs GetSpotAttenuation on Planar lights with c = cos(FOV / 2)
+    // (TiledLight_ProcessLight); the FOV is half-angle `outer_angle`, as for a projector.
+    // Field values are synthetic.
+    let light = parse(
+        r#"<EntityComponentLight lightType="Planar"><sizeParams planeWidth="0.5" planeHeight="0.25"/>
+        <projectorParams texture="" FOV="70"/></EntityComponentLight>"#,
+    );
+    assert_eq!(light["outer_angle"], 35.0);
+    assert!(light["inner_angle"].is_null(), "the engine derives the falloff from c alone");
+    assert_eq!(light["semantic_light_kind"], "area");
+    let omni = parse(r#"<EntityComponentLight lightType="Omni"><projectorParams FOV="70"/></EntityComponentLight>"#);
+    assert!(omni["outer_angle"].is_null(), "an Omni has no cone");
+}
