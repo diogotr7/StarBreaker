@@ -67,7 +67,7 @@ from .graph_layout import arrange
 #: through (WOR-2041).
 #: Hair version 9: the hair G-buffer values (roughness in ``smoothness``, half the lobe weight in
 #: ``reflectance``), not a standard surface (WOR-2101).
-#: Version 9 (each Principled type; hair 10): in Game match the specular is added to the diffuse, not
+#: Version 9 (each Principled type; hair 10): in Game match the specular and the coat are added to the diffuse, not
 #: layered over it (``_added_specular``, WOR-2092).
 TO_PRINCIPLED_VERSION = 9
 TO_PRINCIPLED_HAIR_VERSION = 10
@@ -95,27 +95,36 @@ def _standard(nodes: Any, links: Any, value: dict[str, Any], math: Callable[...,
 
 
 def _added_specular(nodes: Any, links: Any, shader: Any, math: Callable[..., Any]) -> Any:
-    """In Game match, the specular of ``shader`` (a Principled BSDF output) is added to its diffuse, not layered (WOR-2092).
+    """In Game match, the specular and coat of ``shader`` (a Principled BSDF output) are added to its diffuse, not layered (WOR-2092).
 
     The engine's diffuse is ``DiffuseLambert(NdotL) = NdotL`` and its lighting adds ``diffuse *
     Albedo + specular``: no Fresnel term takes light from the diffuse. The Principled BSDF dims
     its diffuse by the albedo of its dielectric specular layer, most at glancing views (400i
     white paint: diffuse colour 0.68 face-on, 0.50 at the rim; the game's albedo is 0.672).
-    In Game match the main BSDF has no dielectric specular (Specular IOR Level 0), and a second
-    Principled BSDF with a black base gives the same lobe (roughness, IOR, tint, normal), added
-    with the opacity as its weight. This is less physically real (the sum is not energy
-    conserving), so Realistic keeps the layer: there the flag gives the lobe weight 0 and the main
-    BSDF its neutral specular. Its coat (in the main BSDF) no longer dims the added specular.
+    The coat does not dim it either: the engine adds the coat's reflection (``ShadeLib``
+    ``SpecularGGX``: ``+ clearCoat * ccD * ccG * ccF``) and lerps only the specular to the coat's
+    probe reflection (``MergedTiledShading``). The Principled coat dims all beneath it.
+    In Game match the main BSDF has no dielectric specular (Specular IOR Level 0) and no coat, and
+    a second Principled BSDF with a black base gives the same lobe (roughness, IOR, tint, normal)
+    under the same coat, added with the opacity as its weight. This is less physically real (the
+    sum is not energy conserving), so Realistic keeps the layers: there the flag gives the lobe
+    weight 0 and the main BSDF its neutral specular and its coat.
     """
     main = shader.node
     flag = game_match_flag(nodes)
-    level = math("MULTIPLY", PRINCIPLED_NEUTRAL_SPECULAR_LEVEL, math("SUBTRACT", 1.0, flag), label="Layered Specular")
+    realistic = math("SUBTRACT", 1.0, flag, label="Realistic")
+    level = math("MULTIPLY", PRINCIPLED_NEUTRAL_SPECULAR_LEVEL, realistic, label="Layered Specular")
     links.new(level, _input_socket(main, "Specular IOR Level"))
+    coat = _input_socket(main, "Coat Weight").links[0].from_socket
+    links.new(math("MULTIPLY", coat, realistic, label="Layered Coat"), _input_socket(main, "Coat Weight"))
     lobe = nodes.new("ShaderNodeBsdfPrincipled")
     lobe.label = "Added Specular"
     _input_socket(lobe, "Base Color").default_value = (0.0, 0.0, 0.0, 1.0)
     _input_socket(lobe, "Specular IOR Level").default_value = PRINCIPLED_NEUTRAL_SPECULAR_LEVEL
-    for socket_name in ("Roughness", "IOR", "Specular Tint", "Normal"):
+    _input_socket(lobe, "Coat Roughness").default_value = TO_PRINCIPLED_COAT_ROUGHNESS
+    _input_socket(lobe, "Coat IOR").default_value = TO_PRINCIPLED_COAT_IOR
+    links.new(coat, _input_socket(lobe, "Coat Weight"))
+    for socket_name in ("Roughness", "IOR", "Specular Tint", "Normal", "Coat Normal"):
         links.new(_input_socket(main, socket_name).links[0].from_socket, _input_socket(lobe, socket_name))
     opacity = _input_socket(main, "Alpha").links[0].from_socket
     weight = nodes.new("ShaderNodeMixShader")  # an unlinked first shader: no closure

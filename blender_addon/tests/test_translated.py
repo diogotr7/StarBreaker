@@ -1175,8 +1175,11 @@ class MaterialSettingsTests(TranslatedCase):
             with self.subTest(lighting_type=lighting_type):
                 tree = ensure_to_principled_group(lighting_type)
                 principled = next(n for n in tree.nodes if n.bl_idname == "ShaderNodeBsdfPrincipled")
-                for socket, output in (("Coat Weight", "coat"), ("Coat Normal", "normal")):
-                    links = principled.inputs[socket].links
+                # The weight goes through the Game match cut (``_added_specular``, WOR-2092; value tested there).
+                layered = principled.inputs["Coat Weight"].links[0].from_node
+                self.assertEqual((layered.label, layered.operation), ("Layered Coat", "MULTIPLY"))
+                for target, output in ((layered.inputs[0], "coat"), (principled.inputs["Coat Normal"], "normal")):
+                    links = target.links
                     self.assertEqual(links[0].from_socket.name, TO_PRINCIPLED_INPUTS[output])
                     self.assertEqual(links[0].from_node.bl_idname, "NodeGroupInput")
                 self.assertEqual(principled.inputs["Coat Roughness"].default_value, TO_PRINCIPLED_COAT_ROUGHNESS)

@@ -5,8 +5,9 @@ The engine lights the diffuse with ``DiffuseLambert(NdotL) = NdotL`` and adds th
 Principled BSDF puts its dielectric specular as a layer over the diffuse and dims the diffuse by
 the layer's albedo, more at glancing views (400i white paint: diffuse colour 0.68 face-on, 0.50
 where the glossy colour is above 0.2; the game's albedo is a flat 0.672). In Game match the main
-Principled has no dielectric specular (Specular IOR Level 0) and a second Principled with a black
-base gives the same specular lobe, added with the opacity as its weight. Realistic keeps the layer.
+Principled has no dielectric specular (Specular IOR Level 0) and no coat, and a second Principled with
+a black base gives the same specular lobe and coat, added with the opacity as its weight. Realistic
+keeps the layers.
 """
 
 from __future__ import annotations
@@ -73,9 +74,25 @@ class DiffuseLayerTests(unittest.TestCase):
                 self.assertEqual(lobe.inputs["Specular IOR Level"].links, [])
                 for name in ("Roughness", "IOR", "Specular Tint", "Normal"):
                     self.assertIs(lobe.inputs[name].links[0].from_socket, main.inputs[name].links[0].from_socket, name)
-                # Its weight is the opacity (the mix factor), so it has no alpha, glow or coat of its own.
-                for name in ("Alpha", "Emission Color", "Coat Weight", "Sheen Weight"):
+                # Its weight is the opacity (the mix factor), so it has no alpha or glow of its own.
+                for name in ("Alpha", "Emission Color", "Sheen Weight"):
                     self.assertEqual(lobe.inputs[name].links, [], name)
+
+    def test_game_match_moves_the_coat_off_the_diffuse_onto_the_added_lobe(self) -> None:
+        # The engine's coat adds a reflection (ShadeLib SpecularGGX: + clearCoat * ccD * ccG * ccF) and
+        # lerps only the specular to the coat's probe reflection (MergedTiledShading): it never dims the diffuse.
+        from starbreaker_addon.runtime.constants import TO_PRINCIPLED_COAT_IOR, TO_PRINCIPLED_COAT_ROUGHNESS
+
+        for lighting_type in LIT_TYPES:
+            with self.subTest(lighting_type=lighting_type):
+                node, main, _, lobe = self.parts(lighting_type)
+                node.inputs[base.TO_PRINCIPLED_INPUTS["coat"]].default_value = 0.8
+                self.assertAlmostEqual(self.value(main.inputs["Coat Weight"], node, game_match=False), 0.8)
+                self.assertEqual(self.value(main.inputs["Coat Weight"], node, game_match=True), 0.0)
+                self.assertAlmostEqual(self.value(lobe.inputs["Coat Weight"], node, game_match=True), 0.8)
+                self.assertIs(lobe.inputs["Coat Normal"].links[0].from_socket, main.inputs["Coat Normal"].links[0].from_socket)
+                self.assertEqual(lobe.inputs["Coat Roughness"].default_value, TO_PRINCIPLED_COAT_ROUGHNESS)
+                self.assertEqual(lobe.inputs["Coat IOR"].default_value, TO_PRINCIPLED_COAT_IOR)
 
     def test_the_lobe_weight_is_the_opacity_in_game_match_only(self) -> None:
         node, _, mix, _ = self.parts("standard")
