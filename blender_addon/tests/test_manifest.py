@@ -323,6 +323,27 @@ class ManifestTests(unittest.TestCase):
         self.assertIsNone(state.light_style)
         self.assertIsNone(state.color)
 
+    def test_light_styles_blink_when_the_curve_reaches_zero(self) -> None:
+        # WOR-2149: synthetic curves (contract: `light_styles`, WOR-2150).
+        scene = SceneManifest.from_value(
+            {
+                "root_entity": {},
+                "light_styles": {
+                    "1": {"speed": None, "keyframes": [[1.0]]},
+                    "2": {"speed": 10.0, "keyframes": [[0.25], [0.0], [0.0]]},
+                    "3": {"speed": 10.0, "keyframes": [[0.25], [1.0], [0.5]]},
+                    "4": {"speed": None, "keyframes": [[0.0, 0.5, 1.0]]},
+                },
+            }
+        )
+        self.assertEqual(scene.light_styles[2].speed, 10.0)
+        self.assertEqual(scene.light_styles[2].keyframes, ((0.25,), (0.0,), (0.0,)))
+        self.assertEqual(
+            {style_id: style.blinks for style_id, style in scene.light_styles.items()},
+            {1: False, 2: True, 3: False, 4: False},
+        )
+        self.assertEqual(SceneManifest.from_value({"root_entity": {}}).light_styles, {})
+
     def test_light_state_parses_explicit_intensity_semantics(self) -> None:
         state = LightState.from_value(
             {

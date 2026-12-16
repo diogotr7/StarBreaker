@@ -484,6 +484,31 @@ class LightState:
 
 
 @dataclass(frozen=True)
+class LightStyle:
+    """One engine light-style curve (scene.json ``light_styles``, WOR-2150).
+
+    ``keyframes`` are the style's ``KeyFrameParams`` from ``Light.cfxb``
+    ``technique LightStyles``; each keyframe is an intensity multiplier
+    (a few styles write three numbers in a single keyframe).
+    """
+    speed: float | None
+    keyframes: tuple[tuple[float, ...], ...]
+
+    @property
+    def blinks(self) -> bool:
+        """The lamp goes dark for part of the cycle: the curve reaches 0 (contract)."""
+        return len(self.keyframes) > 1 and any(all(v == 0.0 for v in frame) for frame in self.keyframes)
+
+    @classmethod
+    def from_value(cls, value: Any) -> LightStyle:
+        data = _as_dict(value)
+        return cls(
+            speed=_optional_float(data.get("speed")),
+            keyframes=tuple(tuple(float(v) for v in frame) for frame in data.get("keyframes", [])),
+        )
+
+
+@dataclass(frozen=True)
 class LightRecord:
     name: str
     color: Color3 | None
@@ -916,6 +941,7 @@ class SceneManifest:
     version: int
     raw: JsonDict
     world: SkyboxWorldRecord | None = None
+    light_styles: dict[int, LightStyle] = field(default_factory=dict)
 
     @classmethod
     def from_file(cls, path: Path) -> SceneManifest:
@@ -934,6 +960,10 @@ class SceneManifest:
             version=int(data.get("version", 1)),
             raw=data,
             world=SkyboxWorldRecord.from_value(data.get("world")),
+            light_styles={
+                int(style_id): LightStyle.from_value(style)
+                for style_id, style in _as_dict(data.get("light_styles")).items()
+            },
         )
 
 

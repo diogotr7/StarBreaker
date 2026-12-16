@@ -1992,10 +1992,35 @@ def available_light_state_names() -> list[str]:
     return ordered
 
 
-def _is_strobe_state_payload(state: dict[str, Any]) -> bool:
-    light_style = int(state.get("light_style") or 0)
-    preset_tag = str(state.get("preset_tag") or "").strip().lower()
-    return light_style in {4, 28} or preset_tag == "fast"
+def _is_strobe_state_payload(state: dict[str, Any], light_styles: dict[int, Any]) -> bool:
+    """The state's light style blinks: its engine curve reaches 0 (WOR-2149).
+
+    ``light_styles`` is the package's scene.json table (``SceneManifest.light_styles``).
+    A state with no style is steady. A style id the table lacks means an export
+    older than WOR-2150: re-export the package.
+    """
+    style_id = state.get("light_style")
+    if style_id is None:
+        return False
+    style = light_styles.get(int(style_id))
+    if style is None:
+        raise RuntimeError(
+            f"Light style {style_id} is not in the package's light_styles table; re-export the package"
+        )
+    return bool(style.blinks)
+
+
+def _light_styles_by_light() -> dict[str, dict[int, Any]]:
+    """Each StarBreaker lamp's package light-style table, by Light datablock name."""
+    result: dict[str, dict[int, Any]] = {}
+    for root in bpy.data.objects:
+        if _string_prop(root, PROP_SCENE_PATH) is None:
+            continue
+        light_styles = _load_package_from_root(root).scene.light_styles
+        for obj in root.children_recursive:
+            if obj.type == "LIGHT":
+                result[obj.data.name] = light_styles
+    return result
 
 
 def _apply_state_to_light(
@@ -2003,9 +2028,12 @@ def _apply_state_to_light(
     state_name: str,
     *,
     include_strobe: bool = True,
+    light_styles: dict[int, Any] | None = None,
 ) -> bool:
     """Apply the ``state_name`` snapshot to ``light`` in-place. Returns True
-    if the light had the named state and was updated, False otherwise."""
+    if the light had the named state and was updated, False otherwise.
+    ``light_styles`` (the lamp's package table) is needed only when
+    ``include_strobe`` is False."""
     import json as _json
     from .importer.utils import _light_energy_to_blender
 
@@ -2022,10 +2050,13 @@ def _apply_state_to_light(
     if not isinstance(state, dict):
         return False
 
-    if state_name == "emergencyState" and not include_strobe and _is_strobe_state_payload(state):
-        light.energy = 0.0
-        light[PROP_LIGHT_ACTIVE_STATE] = state_name
-        return True
+    if state_name == "emergencyState" and not include_strobe:
+        if light_styles is None:
+            raise RuntimeError(f"Lamp {light.name} is not under a StarBreaker package root; its light styles are unknown")
+        if _is_strobe_state_payload(state, light_styles):
+            light.energy = 0.0
+            light[PROP_LIGHT_ACTIVE_STATE] = state_name
+            return True
 
     intensity_candela_proxy = state.get("intensity_candela_proxy")
     if intensity_candela_proxy is None:
@@ -2071,8 +2102,11 @@ def apply_light_state(state_name: str, *, include_strobe: bool = True) -> int:
     The instance glow of each GeomLink-linked brush takes the same state
     (``runtime/instance_glow.py``). Returns the number of lights that were updated."""
     updated = 0
+    styles_by_light = {} if include_strobe else _light_styles_by_light()
     for light in _iter_starbreaker_lights():
-        if _apply_state_to_light(light, state_name, include_strobe=include_strobe):
+        if _apply_state_to_light(
+            light, state_name, include_strobe=include_strobe, light_styles=styles_by_light.get(light.name)
+        ):
             updated += 1
     # The instance glow of a GeomLink-linked brush follows its lights (WOR-1382).
     for obj in bpy.data.objects:
