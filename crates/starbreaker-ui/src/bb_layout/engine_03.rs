@@ -130,14 +130,10 @@ mod materialised_entry_tests {
         assert!((rect.x - 60.0).abs() < 0.5, "expected authored-anchor item to keep overlay offset x=60, got {}", rect.x);
     }
 
-    /// The annunciator button row on a PORTRAIT screen (WOR-2029). The canvas is
-    /// `aspectOverridesWidth` 1920×1080 on a 0.223-aspect target, so it is 1080
-    /// units tall and 241 wide at one uniform scale. The row (Wrap, gaps 50/60,
-    /// `crossAxisJustification: Stretch`) holds 5 grow items with `minWidth 300`
-    /// and `maxWidth 100%`: they wrap one per line, 241 wide (max wins), and the
-    /// lines share the height: 168 units at pitch 228 (Taffy, WOR-2217).
-    #[test]
-    fn annunciator_row_wraps_one_item_per_line_on_portrait_screen() {
+    /// The annunciator button row (WOR-2029): an `aspectOverridesWidth`
+    /// 1920×1080 canvas whose row (Wrap, gaps 50/60, `crossAxisJustification:
+    /// Stretch`) holds 5 grow items with `minWidth 300` and `maxWidth 100%`.
+    fn annunciator_row_canvas() -> serde_json::Value {
         let pct = serde_json::json!({"value": 1.0, "behavior": "Percent"});
         let fixed = |v: f32| serde_json::json!({"value": v, "behavior": "Fixed"});
         let mut scene = vec![serde_json::json!({"_Pointer_": "ptr:1", "_Type_": "BuildingBlocks_DisplayWidget",
@@ -152,15 +148,39 @@ mod materialised_entry_tests {
                 "sizing": {"width": fixed(1.0), "height": fixed(1.0), "minWidth": fixed(300.0), "maxWidth": pct,
                     "enableMinWidth": true, "enableMaxWidth": true}}));
         }
-        let canvas = serde_json::json!({"_RecordValue_": {"_Type_": "BuildingBlocks_Canvas",
-            "size": {"x": 1920.0, "y": 1080.0}, "coordinateMethod": "aspectOverridesWidth", "operations": [], "scene": scene}});
+        serde_json::json!({"_RecordValue_": {"_Type_": "BuildingBlocks_Canvas",
+            "size": {"x": 1920.0, "y": 1080.0}, "coordinateMethod": "aspectOverridesWidth", "operations": [], "scene": scene}})
+    }
+
+    /// On a PORTRAIT screen (aspect 0.223) the canvas is 1080 units tall and
+    /// 241 wide at one uniform scale: the items wrap one per line, 241 wide
+    /// (max wins), and the lines share the height: 168 units at pitch 228
+    /// (Taffy, WOR-2217).
+    #[test]
+    fn annunciator_row_wraps_one_item_per_line_on_portrait_screen() {
         // 1080 units → 4320 px (scale 4); width 241 units → 964 px.
-        let result = layout(&parse_bb_canvas(&canvas).expect("fixture parses"), 964, 4320);
+        let result = layout(&parse_bb_canvas(&annunciator_row_canvas()).expect("fixture parses"), 964, 4320);
         for (line, id) in (2..7).enumerate() {
             let r = result.rects[&id];
             assert!((r.x).abs() < 0.5 && (r.w - 964.0).abs() < 0.5, "item {id} spans the width, got {r:?}");
             assert!((r.h - 168.0 * 4.0).abs() < 0.5, "item {id} is 168 units tall, got {r:?}");
             assert!((r.y - 228.0 * 4.0 * line as f32).abs() < 0.5, "item {id} at pitch 228, got {r:?}");
+        }
+    }
+
+    /// On a WIDE strip (aspect 5.58, 1920×344 px) the width is NOT widened: the
+    /// canvas stays 1920 units wide at `sx` 1 and only the height is squeezed,
+    /// so the 5 items share one line, 344 px wide with 50 px gaps, as the
+    /// Clipper annunciator capture shows. A uniform `sy` gave 6028 units and
+    /// ~371 px items with 16 px gaps (WOR-2029 review).
+    #[test]
+    fn annunciator_row_keeps_authored_width_on_wide_strip() {
+        let result = layout(&parse_bb_canvas(&annunciator_row_canvas()).expect("fixture parses"), 1920, 344);
+        for (col, id) in (2..7).enumerate() {
+            let r = result.rects[&id];
+            assert!((r.w - 344.0).abs() < 0.5, "item {id} is 344 px wide, got {r:?}");
+            assert!((r.x - 394.0 * col as f32).abs() < 0.5, "item {id} at pitch 394, got {r:?}");
+            assert!((r.y).abs() < 0.5 && (r.h - 344.0).abs() < 0.5, "item {id} fills the height, got {r:?}");
         }
     }
 

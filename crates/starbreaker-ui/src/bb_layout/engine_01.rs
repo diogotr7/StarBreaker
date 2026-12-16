@@ -159,9 +159,9 @@ pub fn layout(scene: &BbScene, target_w: u32, target_h: u32) -> LayoutResult {
 /// square), so the square `aspectRatio` ball-area covers the screen while the
 /// readouts crop. A no-op when aspects match (cover == contain) and for
 /// `aspectOverrides*` / `auto` canvases, which FILL the target regardless of
-/// `cover_fit`: `auto` non-uniformly (`sx`/`sy`; the compass authors it on its
-/// wide screen), `aspectOverridesWidth`/`Height` at one uniform scale that keeps
-/// the authored height/width.
+/// `cover_fit`: `auto` and `aspectOverridesHeight` non-uniformly (`sx`/`sy`; the
+/// compass authors `auto` on its wide screen), `aspectOverridesWidth` with the
+/// authored height kept and the width only narrowed (`max(sx, sy)` / `sy`).
 pub fn layout_with_animation_sample(
     scene: &BbScene,
     target_w: u32,
@@ -180,26 +180,25 @@ pub fn layout_with_animation_sample(
             // filling, its bottom-anchored tick band overflows the shorter target and
             // crops off-screen. No frozen cockpit screen is `auto` (they are `useRaw`
             // / `aspectOverridesWidth`), so this only changes the compass.
-            // `aspectOverridesWidth`: the authored HEIGHT is kept and the target
-            // aspect overrides the width, so the canvas is `canvas_h × aspect`
-            // units wide at ONE uniform scale `sy` (root = full target). Flex
-            // wrapping then sees the real unit width: on a portrait annunciator
-            // column (aspect 0.223) the 5-button row is 241 units wide and wraps
-            // to one button per line, as the game draws it (WOR-2029).
-            // `aspectOverridesHeight` is the mirror (width kept, uniform `sx`).
+            // `aspectOverridesWidth`: the authored HEIGHT is kept (`sy`) and the
+            // target aspect can make the width NARROWER, never wider: the canvas
+            // is `min(canvas_w, canvas_h × aspect)` units wide, so `sx' =
+            // max(sx, sy)` (root = full target). On a portrait annunciator
+            // column (aspect 0.223) the 5-button row is 241 units wide at one
+            // uniform scale and wraps to one button per line; on the wide
+            // Clipper strip (aspect 5.58) it stays 1920 units wide and the
+            // height is squeezed (`sx` 1, `sy` 0.32). Both as the fleet
+            // captures show (WOR-2029); a uniform `sy` made the wide strip's
+            // buttons and text ~9 % too big.
+            // `aspectOverridesHeight` keeps the old non-uniform fill: no capture
+            // checks the mirror rule yet.
             BbCoordinateMethod::AspectOverridesWidth => (
                 Rect { x: 0.0, y: 0.0, w: target_w as f32, h: target_h as f32 },
-                sy,
+                sx.max(sy),
                 sy,
                 sy,
             ),
-            BbCoordinateMethod::AspectOverridesHeight => (
-                Rect { x: 0.0, y: 0.0, w: target_w as f32, h: target_h as f32 },
-                sx,
-                sx,
-                sx,
-            ),
-            BbCoordinateMethod::Auto => (
+            BbCoordinateMethod::AspectOverridesHeight | BbCoordinateMethod::Auto => (
                 Rect { x: 0.0, y: 0.0, w: target_w as f32, h: target_h as f32 },
                 sx,
                 sy,
