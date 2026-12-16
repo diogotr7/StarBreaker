@@ -128,6 +128,7 @@ fn binding_overlay_registry_pins_mfd_holographic() {
         screen_aspect_w_over_h: None,
         mfd_background_enabled: None,
         mfd_holographic: Some(false),
+        rtt_stage: None,
     };
     let overlay = binding_overlay_registry(&binding, &defaults).expect("mfd overlay");
     assert_eq!(
