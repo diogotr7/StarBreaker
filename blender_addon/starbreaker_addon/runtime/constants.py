@@ -304,6 +304,9 @@ TO_PRINCIPLED_GLASS_IOR = 1.05
 # ``(1 + sqrt(0.02)) / (1 - sqrt(0.02))``, about 1.33. From the engine's shader source.
 TO_PRINCIPLED_COAT_ROUGHNESS = 0.0
 TO_PRINCIPLED_COAT_IOR = (1.0 + 0.02**0.5) / (1.0 - 0.02**0.5)
+# Blender's neutral Principled "Specular IOR Level": the dielectric specular of the IOR as it is
+# (a Blender definition, not game data). Game match sets it to 0 on the main BSDF (WOR-2092).
+PRINCIPLED_NEUTRAL_SPECULAR_LEVEL = 0.5
 
 PACKAGE_ROOT_PREFIX = "StarBreaker"
 TEMPLATE_COLLECTION_NAME = "StarBreaker Template Cache"

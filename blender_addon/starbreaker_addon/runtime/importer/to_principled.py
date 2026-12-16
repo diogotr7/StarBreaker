@@ -23,6 +23,8 @@ view through glass and the camera's first reflection see it, as the engine's glo
 The standard content has the coat: its weight is the graph's ``coat`` (0 if none), so
 ``cloth`` and ``clear_coat`` take a graph whose shader selects cloth or clear coat for each
 pixel (contract, "Lighting type").
+Each Principled type adds its specular to the diffuse in Game match, as the engine does, and
+layers it in Realistic (``_added_specular``, WOR-2092).
 """
 
 from __future__ import annotations
@@ -34,6 +36,7 @@ import bpy
 from ..constants import (
     HAIR_FRESNEL_F0,
     HAIR_REFLECTANCE_DECODE,
+    PRINCIPLED_NEUTRAL_SPECULAR_LEVEL,
     SKIN_SUBSURFACE_METHOD,
     SKIN_SUBSURFACE_RADIUS,
     SKIN_SUBSURFACE_SCALE,
@@ -48,7 +51,7 @@ from ..constants import (
 from ..node_utils import _input_socket
 from ..shader_graph import SURFACE_OUTPUTS
 from .graph_emit import PROP_EMITTER_VERSION, SOCKET_TYPES
-from .emission_gate import emission_gate
+from .emission_gate import emission_gate, game_match_flag
 from .graph_layout import arrange
 
 #: Bumped when the content of a group that exists changes. Adding a type needs no bump (it has no
@@ -64,8 +67,10 @@ from .graph_layout import arrange
 #: through (WOR-2041).
 #: Hair version 9: the hair G-buffer values (roughness in ``smoothness``, half the lobe weight in
 #: ``reflectance``), not a standard surface (WOR-2101).
-TO_PRINCIPLED_VERSION = 8
-TO_PRINCIPLED_HAIR_VERSION = 9
+#: Version 9 (each Principled type; hair 10): in Game match the specular is added to the diffuse, not
+#: layered over it (``_added_specular``, WOR-2092).
+TO_PRINCIPLED_VERSION = 9
+TO_PRINCIPLED_HAIR_VERSION = 10
 TO_PRINCIPLED_UNLIT_VERSION = 8
 TO_PRINCIPLED_GLASS_VERSION = 7
 TO_PRINCIPLED_HAIR_LOBES_VERSION = 4
@@ -86,6 +91,43 @@ _NEUTRAL = {"alpha": 1.0, "discard": 0.0, "cloth": 0.0, "transmittance": 0.0, "c
 
 
 def _standard(nodes: Any, links: Any, value: dict[str, Any], math: Callable[..., Any]) -> Any:
+    return _added_specular(nodes, links, _principled(nodes, links, value, math), math)
+
+
+def _added_specular(nodes: Any, links: Any, shader: Any, math: Callable[..., Any]) -> Any:
+    """In Game match, the specular of ``shader`` (a Principled BSDF output) is added to its diffuse, not layered (WOR-2092).
+
+    The engine's diffuse is ``DiffuseLambert(NdotL) = NdotL`` and its lighting adds ``diffuse *
+    Albedo + specular``: no Fresnel term takes light from the diffuse. The Principled BSDF dims
+    its diffuse by the albedo of its dielectric specular layer, most at glancing views (400i
+    white paint: diffuse colour 0.68 face-on, 0.50 at the rim; the game's albedo is 0.672).
+    In Game match the main BSDF has no dielectric specular (Specular IOR Level 0), and a second
+    Principled BSDF with a black base gives the same lobe (roughness, IOR, tint, normal), added
+    with the opacity as its weight. This is less physically real (the sum is not energy
+    conserving), so Realistic keeps the layer: there the flag gives the lobe weight 0 and the main
+    BSDF its neutral specular. Its coat (in the main BSDF) no longer dims the added specular.
+    """
+    main = shader.node
+    flag = game_match_flag(nodes)
+    level = math("MULTIPLY", PRINCIPLED_NEUTRAL_SPECULAR_LEVEL, math("SUBTRACT", 1.0, flag), label="Layered Specular")
+    links.new(level, _input_socket(main, "Specular IOR Level"))
+    lobe = nodes.new("ShaderNodeBsdfPrincipled")
+    lobe.label = "Added Specular"
+    _input_socket(lobe, "Base Color").default_value = (0.0, 0.0, 0.0, 1.0)
+    _input_socket(lobe, "Specular IOR Level").default_value = PRINCIPLED_NEUTRAL_SPECULAR_LEVEL
+    for socket_name in ("Roughness", "IOR", "Specular Tint", "Normal"):
+        links.new(_input_socket(main, socket_name).links[0].from_socket, _input_socket(lobe, socket_name))
+    opacity = _input_socket(main, "Alpha").links[0].from_socket
+    weight = nodes.new("ShaderNodeMixShader")  # an unlinked first shader: no closure
+    links.new(math("MULTIPLY", flag, opacity, label="Added Specular Weight"), weight.inputs[0])
+    links.new(lobe.outputs[0], weight.inputs[2])
+    both = nodes.new("ShaderNodeAddShader")
+    links.new(shader, both.inputs[0])
+    links.new(weight.outputs[0], both.inputs[1])
+    return both.outputs[0]
+
+
+def _principled(nodes: Any, links: Any, value: dict[str, Any], math: Callable[..., Any]) -> Any:
     # The engine's GGX alpha is (1 - smoothness)^2. Cycles squares its roughness input also.
     roughness = math("SUBTRACT", 1.0, value["smoothness"], label="Roughness")
     # Reflectance colour (F0): index of refraction from the largest channel, tint from the ratio.
@@ -162,14 +204,14 @@ def _subsurface(nodes: Any, links: Any, value: dict[str, Any], math: Callable[..
     """Skin and eye: the standard content plus random-walk subsurface, with the settings of the
     hand-made skin shader. As there, the transmittance widens the subsurface distance:
     ``scale * (1 + transmittance * gain)`` (``importer/skin.py``)."""
-    shader = _standard(nodes, links, value, math)
+    shader = _principled(nodes, links, value, math)
     principled = shader.node
     _input_socket(principled, "Subsurface Weight", "Subsurface").default_value = SKIN_SUBSURFACE_WEIGHT
     principled.subsurface_method = SKIN_SUBSURFACE_METHOD
     _input_socket(principled, "Subsurface Radius").default_value = SKIN_SUBSURFACE_RADIUS
     widen = math("ADD", 1.0, math("MULTIPLY", value["transmittance"], SKIN_TRANSMITTANCE_SCALE_GAIN))
     links.new(math("MULTIPLY", widen, SKIN_SUBSURFACE_SCALE, label="Subsurface Scale"), _input_socket(principled, "Subsurface Scale"))
-    return shader
+    return _added_specular(nodes, links, shader, math)
 
 
 def _sheen(nodes: Any, links: Any, value: dict[str, Any], math: Callable[..., Any]) -> Any:
@@ -179,9 +221,9 @@ def _sheen(nodes: Any, links: Any, value: dict[str, Any], math: Callable[..., An
     distribution of the fibres, ``SpecularCloth`` in the shader include ``clothLib``).
     Blender's sheen is the nearest closure. Its tint and roughness keep Blender's defaults.
     """
-    shader = _standard(nodes, links, value, math)
+    shader = _principled(nodes, links, value, math)
     links.new(value["cloth"], _input_socket(shader.node, "Sheen Weight"))
-    return shader
+    return _added_specular(nodes, links, shader, math)
 
 
 def _glass(nodes: Any, links: Any, value: dict[str, Any], math: Callable[..., Any]) -> Any:
