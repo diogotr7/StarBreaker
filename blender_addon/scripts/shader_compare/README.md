@@ -125,6 +125,17 @@ snap Blender, set `TMPDIR` to a folder under your home.
    and `gpu_peak_mib` for each shot. The scene's own use is the peak minus the
    first shot's idle value.
 
+   Agents: run one shot with `render-shot` (CLI and MCP server,
+   `~/paperclip-holding/bin/render-shot.md`, WOR-2073). It runs this script in the
+   `aqua-slot` Blender queue, writes to `ships/wor<N>/render-shot/`, keeps the Blender log
+   on disk and prints a few lines. Two options of this script serve it:
+   `--lighting-mode GAME_MATCH|REALISTIC` switches the scene to that mode first (the add-on's
+   Lighting setting: the probe and area light passes run again), then checks it; without it
+   the scene must be in Game match, as before. `--engine workbench` renders only
+   `<name>.png` with the Workbench engine, for layout checks (no EXR, exposure or mode).
+   A scene built before WOR-2042 (its rig carries the hangar's package root, with no export
+   root) cannot switch mode: build it again.
+
 5. **Exposure fit** (bpy-free, WOR-1452): `game_meter.py shot.png --fov F` gives the EV
    compensation a game frame implies. `exposure_fit.py shots.json [--exr]` takes the
    render reports, cameras and game frames of several shots. It fits the engine's
