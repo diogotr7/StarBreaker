@@ -311,6 +311,14 @@ pub struct UiRenderOutput {
 /// (schema identifier, like the compass `SVehicleHudParams` paths), not a
 /// game-data value — the VALUE comes from the socpak's authored
 /// `SCTransitDestination` metadata via the binding's loc key.
+/// Largest edge (px) of a render target sized from the cockpit screen mesh
+/// aspect: 16384 is the maximum 2D texture dimension D3D11 guarantees (and that
+/// desktop Vulkan drivers report), so the engine could not allocate a larger
+/// target either. The width stays the canvas width (1920), so a measured
+/// portrait strip (the RSI annunciator columns, w/h ≈ 0.22 → 1920×8600) fits; a
+/// smaller cap dropped those screens back to the landscape 16:9 canvas.
+const MAX_MESH_ASPECT_TARGET_EDGE: u32 = 16384;
+
 const TRANSIT_PANEL_LOCATION_PATH: &str = "transitdisplay.panelLocation";
 
 /// The MFD namespace boolean the seat dashboard pushes from
@@ -589,7 +597,7 @@ fn compile_ir_for_binding_with_assets(
         // height = width / (w/h); the mesh aspect IS the physical screen shape.
         let width = inputs.target_size.0.max(1);
         let height = ((width as f32) / aspect_w_over_h).round().max(1.0) as u32;
-        if width <= 8192 && height <= 8192 {
+        if width <= MAX_MESH_ASPECT_TARGET_EDGE && height <= MAX_MESH_ASPECT_TARGET_EDGE {
             effective_target_size = (width, height);
             // The cockpit screen MESH aspect is the authoritative display shape. A
             // `useRaw` canvas whose authored aspect differs from it (the g-force /

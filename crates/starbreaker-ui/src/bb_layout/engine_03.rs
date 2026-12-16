@@ -129,4 +129,63 @@ mod materialised_entry_tests {
         // (a box-centre carve-out would have given 30).
         assert!((rect.x - 60.0).abs() < 0.5, "expected authored-anchor item to keep overlay offset x=60, got {}", rect.x);
     }
+
+    /// The annunciator button row on a PORTRAIT screen (WOR-2029). The canvas is
+    /// `aspectOverridesWidth` 1920×1080 on a 0.223-aspect target, so it is 1080
+    /// units tall and 241 wide at one uniform scale. The row (Wrap, gaps 50/60,
+    /// `crossAxisJustification: Stretch`) holds 5 grow items with `minWidth 300`
+    /// and `maxWidth 100%`: they wrap one per line, 241 wide (max wins), and the
+    /// lines share the height: 168 units at pitch 228 (Taffy, WOR-2217).
+    #[test]
+    fn annunciator_row_wraps_one_item_per_line_on_portrait_screen() {
+        let pct = serde_json::json!({"value": 1.0, "behavior": "Percent"});
+        let fixed = |v: f32| serde_json::json!({"value": v, "behavior": "Fixed"});
+        let mut scene = vec![serde_json::json!({"_Pointer_": "ptr:1", "_Type_": "BuildingBlocks_DisplayWidget",
+            "name": "row", "isActive": true, "sizing": {"width": pct, "height": pct},
+            "layoutPolicy": {"_Type_": "BuildingBlocks_FlexContainer", "direction": "Row", "wrap": "Wrap",
+                "columnSpacing": 50.0, "rowSpacing": 60.0, "axisJustification": "Stretch",
+                "crossAxisJustification": "Stretch", "itemAlignment": "Stretch"}})];
+        for i in 2..7 {
+            scene.push(serde_json::json!({"_Pointer_": format!("ptr:{i}"), "_Type_": "BuildingBlocks_DisplayWidget",
+                "name": "item", "parent": "_PointsTo_:ptr:1", "isActive": true,
+                "layoutPolicyItem": {"growProportion": 1.0},
+                "sizing": {"width": fixed(1.0), "height": fixed(1.0), "minWidth": fixed(300.0), "maxWidth": pct,
+                    "enableMinWidth": true, "enableMaxWidth": true}}));
+        }
+        let canvas = serde_json::json!({"_RecordValue_": {"_Type_": "BuildingBlocks_Canvas",
+            "size": {"x": 1920.0, "y": 1080.0}, "coordinateMethod": "aspectOverridesWidth", "operations": [], "scene": scene}});
+        // 1080 units → 4320 px (scale 4); width 241 units → 964 px.
+        let result = layout(&parse_bb_canvas(&canvas).expect("fixture parses"), 964, 4320);
+        for (line, id) in (2..7).enumerate() {
+            let r = result.rects[&id];
+            assert!((r.x).abs() < 0.5 && (r.w - 964.0).abs() < 0.5, "item {id} spans the width, got {r:?}");
+            assert!((r.h - 168.0 * 4.0).abs() < 0.5, "item {id} is 168 units tall, got {r:?}");
+            assert!((r.y - 228.0 * 4.0 * line as f32).abs() < 0.5, "item {id} at pitch 228, got {r:?}");
+        }
+    }
+
+    /// `axisJustification: Stretch` shares the free main space between the
+    /// items: the annunciator's combined column holds two 1×1 px row canvases,
+    /// which become two half-height rows instead of piling at the top (WOR-2029).
+    #[test]
+    fn axis_stretch_shares_main_space_between_items() {
+        let pct = serde_json::json!({"value": 1.0, "behavior": "Percent"});
+        let fixed = |v: f32| serde_json::json!({"value": v, "behavior": "Fixed"});
+        let mut scene = vec![serde_json::json!({"_Pointer_": "ptr:1", "_Type_": "BuildingBlocks_DisplayWidget",
+            "name": "combined", "isActive": true, "sizing": {"width": pct, "height": pct},
+            "layoutPolicy": {"_Type_": "BuildingBlocks_FlexContainer", "direction": "Column", "wrap": "Wrap",
+                "axisJustification": "Stretch", "crossAxisJustification": "Stretch", "itemAlignment": "Stretch"}})];
+        for i in 2..4 {
+            scene.push(serde_json::json!({"_Pointer_": format!("ptr:{i}"), "_Type_": "BuildingBlocks_DisplayWidget",
+                "name": "rowcanvas", "parent": "_PointsTo_:ptr:1", "isActive": true,
+                "sizing": {"width": fixed(1.0), "height": fixed(1.0)}}));
+        }
+        let canvas = serde_json::json!({"_RecordValue_": {"_Type_": "BuildingBlocks_Canvas",
+            "size": {"x": 1920.0, "y": 1080.0}, "coordinateMethod": "useRaw", "operations": [], "scene": scene}});
+        let result = layout(&parse_bb_canvas(&canvas).expect("fixture parses"), 1920, 1080);
+        let (a, b) = (result.rects[&2], result.rects[&3]);
+        assert!((a.y).abs() < 0.5 && (a.h - 540.0).abs() < 0.5, "first row is the top half, got {a:?}");
+        assert!((b.y - 540.0).abs() < 0.5 && (b.h - 540.0).abs() < 0.5, "second row is the bottom half, got {b:?}");
+        assert!((a.w - 1920.0).abs() < 0.5, "rows stretch across, got {a:?}");
+    }
 }

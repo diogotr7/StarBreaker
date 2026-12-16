@@ -12,4 +12,4 @@ pub use types::*;
 // a merged instance's raw `iconProperties` and must rebuild the parse-time
 // `BbIcon` (which bakes the preset→SVG resolution) so the draw sees the
 // forwarded glyph, not the template's authored default.
-pub(crate) use fields::parse_icon;
+pub(crate) use fields::{parse_bb_value, parse_icon};
