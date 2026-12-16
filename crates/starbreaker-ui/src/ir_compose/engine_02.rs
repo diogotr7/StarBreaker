@@ -699,16 +699,36 @@ mod tests {
         let rect = Rect { x: 0.0, y: 0.0, w: 64.0, h: 64.0 };
 
         let mut rounded = Pixmap::new(64, 64).unwrap();
-        draw_ir_border(&mut rounded, rect, &border, 1.0, &ctx, Some(12.0));
+        draw_ir_border(&mut rounded, rect, &border, 1.0, &ctx, Some(12.0), None);
         let corner = rounded.pixel(1, 1).unwrap();
         let top_mid = rounded.pixel(32, 1).unwrap();
         assert_eq!(corner.alpha(), 0, "rounded corner pixel must stay empty");
         assert!(top_mid.alpha() > 0, "top edge midpoint must carry the border");
 
         let mut square = Pixmap::new(64, 64).unwrap();
-        draw_ir_border(&mut square, rect, &border, 1.0, &ctx, None);
+        draw_ir_border(&mut square, rect, &border, 1.0, &ctx, None, None);
         let square_corner = square.pixel(1, 1).unwrap();
         assert!(square_corner.alpha() > 0, "square border keeps the corner pixel");
+    }
+
+    /// A uniform border on a chamfered node (the RSI annunciator buttons) follows
+    /// the chamfer cut, like the fill: the corner stays empty and the diagonal
+    /// cut itself carries the border colour. Per-corner geometry wins over the
+    /// uniform radius.
+    #[test]
+    fn uniform_border_follows_chamfered_corners() {
+        let style = stub_style();
+        let defaults = crate::defaults::DefaultValueRegistry::with_well_known_path_defaults();
+        let assets = minimal_swf_assets();
+        let ctx = ComposeContext { style: &style, defaults: &defaults, assets: &assets, hologram_fetcher: None };
+        let border = uniform_test_border(3.0, [1.0, 0.0, 0.0, 1.0]);
+        let rect = Rect { x: 0.0, y: 0.0, w: 64.0, h: 64.0 };
+
+        let mut pm = Pixmap::new(64, 64).unwrap();
+        draw_ir_border(&mut pm, rect, &border, 1.0, &ctx, Some(2.0), Some(([20.0; 4], [true; 4])));
+        assert_eq!(pm.pixel(3, 3).unwrap().alpha(), 0, "chamfered corner stays empty");
+        assert!(pm.pixel(11, 11).unwrap().alpha() > 0, "the 45° chamfer cut carries the border");
+        assert!(pm.pixel(32, 1).unwrap().alpha() > 0, "top edge midpoint carries the border");
     }
 
 
@@ -2893,17 +2913,22 @@ fn uniform_border_style(
     Some((width, colour))
 }
 
-/// Stroke a uniform border as a rounded rect inset by half the border width
-/// (the stroke stays inside the node rect like the per-side fills do).
-/// Returns `false` when the border is not expressible as one rounded stroke,
-/// so the caller can fall back to per-side drawing.
-pub(crate) fn draw_rounded_uniform_border(
+/// A node's per-corner geometry (`corner_radii` + `corner_chamfers`), when set.
+pub(crate) fn node_corner_geometry(node: &UiIrNode) -> Option<([f32; 4], [bool; 4])> {
+    node.corner_radii.zip(node.corner_chamfers)
+}
+
+/// Stroke a uniform border along `shape` (rounded or chamfered rect) inset by
+/// half the border width (the stroke stays inside the node rect like the
+/// per-side fills do). Returns `false` when the border is not expressible as
+/// one stroke, so the caller can fall back to per-side drawing.
+pub(crate) fn draw_shaped_uniform_border(
     pixmap: &mut Pixmap,
     rect: Rect,
     border: &UiIrBorder,
-    radius: f32,
     alpha: f32,
     ctx: &ComposeContext<'_>,
+    shape: impl Fn(TskRect) -> Option<tiny_skia::Path>,
 ) -> bool {
     let Some((width, colour)) = uniform_border_style(border, ctx) else {
         return false;
@@ -2917,7 +2942,7 @@ pub(crate) fn draw_rounded_uniform_border(
     ) else {
         return false;
     };
-    let Some(path) = rounded_rect_path(tsk_rect, radius) else {
+    let Some(path) = shape(tsk_rect) else {
         return false;
     };
 

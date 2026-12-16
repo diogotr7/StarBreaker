@@ -144,7 +144,7 @@ pub(crate) fn render_node_passes(
             continue;
         }
         with_node_clip(&mut pixmap, node.clip_rect.as_ref(), rect, |pixmap| {
-            draw_ir_border(pixmap, rect, border, node.alpha, ctx, node.corner_radius);
+            draw_ir_border(pixmap, rect, border, node.alpha, ctx, node.corner_radius, node_corner_geometry(node));
         });
     }
 
@@ -550,7 +550,7 @@ fn draw_non_text_node(
     if let Some(border) = &node.border
         && !border_uses_colour_tokens(border)
     {
-        draw_ir_border(pixmap, rect, border, node.alpha, ctx, node.corner_radius);
+        draw_ir_border(pixmap, rect, border, node.alpha, ctx, node.corner_radius, node_corner_geometry(node));
     }
 
     if node_draws_rect_stroke(node)
@@ -2457,9 +2457,20 @@ pub(crate) fn draw_ir_border(
     alpha: f32,
     ctx: &ComposeContext<'_>,
     corner_radius: Option<f32>,
+    corner_geometry: Option<([f32; 4], [bool; 4])>,
 ) {
+    // Per-corner radii/chamfers win, as for the background fill: the outline
+    // follows the same chamfered cut (the RSI annunciator buttons).
+    if let Some((radii, chamfers)) = corner_geometry
+        && radii.iter().any(|r| *r > 0.0)
+        && draw_shaped_uniform_border(pixmap, rect, border, alpha, ctx, |r| {
+            corner_geometry_path(r, radii, chamfers)
+        })
+    {
+        return;
+    }
     if let Some(radius) = corner_radius.filter(|r| *r > 0.0)
-        && draw_rounded_uniform_border(pixmap, rect, border, radius, alpha, ctx)
+        && draw_shaped_uniform_border(pixmap, rect, border, alpha, ctx, |r| rounded_rect_path(r, radius))
     {
         return;
     }

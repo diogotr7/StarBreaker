@@ -853,11 +853,12 @@ pub fn compile_ui_ir_from_scene_with_animation_sample(
         .saturating_sub(unresolved_count.saturating_mul(10))
         .min(100);
 
-    // Apply the portrait cockpit-screen font scale (computed above, 1.0 for every
-    // non-portrait screen) to the final IR font sizes — the layout already grew the
-    // content-fit fields to match (`annotate_effective_font_px`), so measure == draw.
+    // Apply the portrait cockpit-screen scale (computed above, 1.0 for every
+    // non-portrait screen) to the final IR Fixed measures: fonts (the layout already
+    // grew the content-fit fields to match, `annotate_effective_font_px`, so
+    // measure == draw), border widths and corner radii (`screen_scale`).
     if (font_screen_scale - 1.0).abs() > f32::EPSILON {
-        scale_text_node_fonts(&mut nodes, font_screen_scale);
+        scale_fixed_node_measures(&mut nodes, font_screen_scale);
     }
 
     UiIrDocument {
@@ -875,58 +876,6 @@ pub fn compile_ui_ir_from_scene_with_animation_sample(
         resolved_asset_refs,
         missing_asset_refs,
         nodes,
-    }
-}
-
-/// The render-time font scale for a cockpit fill-branch screen (called from the
-/// IR compile). A `useRaw` cockpit screen that FILLS its mesh-aspect target
-/// (`cover_fit && mesh_aspect_fill`) stretches the authored 1920×1080 landscape
-/// canvas to the mesh. Geometry fills non-uniformly, but a Fixed font authored
-/// for the canvas is drawn at design px — fine on a square/landscape mesh (the
-/// ball gauges, countermeasures), but far too SMALL on a PORTRAIT mesh
-/// (`target_h > target_w`, e.g. the LR-indicator's 0.64 screen, whose cells fill
-/// vertically by ~2.78×). There the font scales by the vertical fill axis
-/// (`max(sx, sy)`, which is `sy` for a landscape canvas on a portrait mesh).
-/// Returns 1.0 for every non-portrait / non-fill screen, so only the portrait
-/// LR-indicator is affected today (frozen baselines untouched).
-pub(crate) fn portrait_font_screen_scale(
-    canvas_size: (f32, f32),
-    target_size: (u32, u32),
-    cover_fit: bool,
-    mesh_aspect_fill: bool,
-) -> f32 {
-    let (tw, th) = (target_size.0 as f32, target_size.1 as f32);
-    if cover_fit && mesh_aspect_fill && th > tw && canvas_size.0 > 0.0 && canvas_size.1 > 0.0 {
-        let sx = tw / canvas_size.0;
-        let sy = th / canvas_size.1;
-        sx.max(sy)
-    } else {
-        1.0
-    }
-}
-
-/// Multiply every text node's Fixed font size and target-px text spacings by
-/// `scale` (the portrait font screen scale). Called only when `scale != 1.0`, so
-/// it is a strict no-op for every non-portrait screen.
-fn scale_text_node_fonts(nodes: &mut [UiIrNode], scale: f32) {
-    fn scale_style(style: &mut UiIrTextStyle, scale: f32) {
-        if let UiIrValue::Fixed { value } = &mut style.font_size {
-            *value *= scale;
-        }
-        if let Some(ls) = style.line_spacing.as_mut() {
-            *ls *= scale;
-        }
-        if let Some(letter) = style.letter_spacing.as_mut() {
-            *letter *= scale;
-        }
-    }
-    for node in nodes.iter_mut() {
-        if let Some(style) = node.text_style.as_mut() {
-            scale_style(style, scale);
-        }
-        if let Some(style) = node.secondary_text_style.as_mut() {
-            scale_style(style, scale);
-        }
     }
 }
 

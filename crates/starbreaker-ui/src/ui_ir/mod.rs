@@ -10,6 +10,7 @@ mod engine_01;
 mod engine_02;
 mod engine_03;
 mod engine_04;
+mod screen_scale;
 
 pub use engine_01::*;
 // engines 02-04 currently export no `pub` items — their cross-module surface
@@ -21,3 +22,4 @@ pub(crate) use engine_02::*;
 pub(crate) use engine_03::*;
 #[allow(unused_imports)]
 pub(crate) use engine_04::*;
+pub(crate) use screen_scale::*;
