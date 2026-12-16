@@ -606,6 +606,11 @@ fn layout_node_with_rect(
     }
     draw_order.push(node_id);
 
+    // A nested `aspectOverridesWidth` canvas keeps its authored height and
+    // only narrows its width, even under a parent stretched to the screen
+    // mesh (WOR-2222; same rule as the top-level canvas above).
+    let (csx, csy) = nested_canvas_scale(node, csx, csy).unwrap_or((csx, csy));
+
     // ── 5. Recurse into children ─────────────────────────────────────────────
     // If the sibling set includes synthetic node IDs (pointerless authored
     // nodes), keep authored order for equal layers. Otherwise keep the prior

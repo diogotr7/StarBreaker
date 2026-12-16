@@ -1,7 +1,9 @@
 //! BuildingBlocks layout engine — resolves authored positions/sizing/flex/
 //! anchor/padding into per-node layout rects, including the screen-aspect
 //! fit branches (cover/fill/letterbox) for RTT screens. Flex line maths
-//! (grow wrapping, min/max limits, line cross slots) lives in `flex_lines`.
+//! (grow wrapping, min/max limits, line cross slots) lives in `flex_lines`;
+//! the uniform scale of an `aspectOverrides*` canvas nested in a partial slot
+//! lives in `nested_canvas`.
 //!
 //! Implementation is split across three sibling modules (converted from the
 //! former `include!`-spliced `engine_parts/*.part` chunks — review F1, ledger
@@ -9,6 +11,7 @@
 
 mod debug_draw;
 mod flex_lines;
+mod nested_canvas;
 mod text_intrinsic;
 mod engine_01;
 mod engine_02;
@@ -17,6 +20,7 @@ mod rtt_stage;
 
 pub(crate) use debug_draw::*;
 pub(crate) use flex_lines::*;
+pub(crate) use nested_canvas::{mark_nested_canvas, nested_canvas_scale};
 pub use rtt_stage::{RttStage, metre_scene_to_canvas_units};
 pub(crate) use text_intrinsic::*;
 pub use engine_01::*;

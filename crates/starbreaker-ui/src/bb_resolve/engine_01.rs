@@ -2397,10 +2397,17 @@ pub(crate) fn merge_child_scene(
         log::warn!("bb_resolve: no host parent available for child canvas merge");
         return;
     };
+    let canvas_scale = child_canvas_scale_for_host(parent_scene, host_parent_id, child_canvas_size);
     if should_adopt_child_coordinate_method(parent_scene, host_parent_id, child_coordinate_method) {
         parent_scene.coordinate_method = child_coordinate_method;
+    } else if band_base.is_none()
+        && canvas_scale.is_none()
+        && let Some(host) = parent_scene.nodes.get_mut(&host_parent_id)
+    {
+        // A canvas nested in part of its parent keeps its own method's scale
+        // rule (WOR-2222); a Fixed-size host already rescales the child.
+        crate::bb_layout::mark_nested_canvas(host, child_coordinate_method);
     }
-    let canvas_scale = child_canvas_scale_for_host(parent_scene, host_parent_id, child_canvas_size);
 
     let mut inserted_child_roots = Vec::new();
     for (orig_id, mut node) in child_nodes {
