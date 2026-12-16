@@ -19,24 +19,37 @@ pub(crate) fn binding_tables() -> &'static [Table] {
     TABLES.get_or_init(|| tables().expect("the binding tables built into starbreaker-shadergraph parse"))
 }
 
-/// The opacity that the pass of `sub` blends with. The engine applies the
-/// material opacity only where it picks the pass: an opacity below 1 moves a
-/// G-buffer material to its transparent pass, or a pass with
-/// `material_state` to an alpha blend ([`Table::pass`]). Every other pass
-/// (the G-buffer, a forward pass with its own blend) ignores it, so the
-/// material draws as with opacity 1 (DisplayScreen, GlassPBR, HardSurface).
-/// A family with no table keeps the material opacity.
+/// The opacity that the pass of `sub` blends with ([`Table::pass`]): the
+/// material opacity when the pass blends by a scalar alpha and the family's
+/// shader reads the material `Opacity` (a binding-table leaf with
+/// `"attribute": "Opacity"`), else 1.
 ///
-/// The flags are the material's gen-mask tokens: the flags that the engine
-/// adds from the textures need the shader cache, which a GLB export does
-/// not open.
+/// - The G-buffer (no blend) and an `opaque` pass draw as with opacity 1
+///   (DisplayScreen, HardSurface). An opacity below 1 can move a G-buffer
+///   material to its transparent pass, or a `material_state` pass to an
+///   alpha blend (Illum); then it blends with it.
+/// - A forward pass with its own alpha-like blend multiplies its output by
+///   the material opacity (UIMesh `ComputeAlpha`: `fBlendAlpha *
+///   fMaterialOpacity`; Hologram, HologramCIG).
+/// - A `dual_source` pass blends per colour (`1 - o.rgb`), which one glTF
+///   alpha cannot carry. GlassPBR puts the opacity into that transmittance;
+///   the GLB gives glass `KHR_materials_transmission` instead.
+///
+/// A family with no table keeps the material opacity. The flags are the
+/// material's gen-mask tokens: the flags that the engine adds from the
+/// textures need the shader cache, which a GLB export does not open.
 pub(crate) fn pass_opacity(sub: &SubMaterial) -> f32 {
     let Some(table) = binding_tables().iter().find(|t| t.family.eq_ignore_ascii_case(&sub.shader)) else {
         return sub.opacity;
     };
     let flags = sub.decoded_string_gen_mask().tokens;
-    let blend = |opacity: f32| table.pass(&flags, sub.is_additive(), opacity).and_then(|p| p.blend);
-    if blend(sub.opacity) == Some(Blend::Alpha) && blend(1.0) != Some(Blend::Alpha) { sub.opacity } else { 1.0 }
+    let blend = table.pass(&flags, sub.is_additive(), sub.opacity).and_then(|p| p.blend);
+    let scalar_blend = matches!(
+        blend,
+        Some(Blend::Alpha | Blend::Additive | Blend::Premultiplied | Blend::Source1Alpha | Blend::OneSrcAlpha)
+    );
+    let reads_opacity = table.material_attributes.values().any(|rule| rule.attribute == "Opacity");
+    if scalar_blend && reads_opacity { sub.opacity } else { 1.0 }
 }
 
 #[cfg(test)]
@@ -74,5 +87,32 @@ mod tests {
         // A DECAL Illum is not drawn in the transparent pass: the G-buffer.
         let decal = parse(r#"<Material Shader="Illum" StringGenMask="%DECAL" Opacity="0.5"/>"#);
         assert_eq!(super::pass_opacity(&decal), 1.0);
+    }
+
+    /// WOR-2133 review: a forward pass with its own alpha-like blend whose
+    /// shader reads the material `Opacity` keeps it (UIMesh `ComputeAlpha`
+    /// ends with `fBlendAlpha * fMaterialOpacity`).
+    #[test]
+    fn forward_blend_keeps_material_opacity() {
+        let half = parse(r#"<Material Shader="UIMesh" Opacity="0.5"/>"#);
+        assert_eq!(super::pass_opacity(&half), 0.5);
+        assert!(matches!(half.alpha_config(), AlphaConfig::Blend));
+        for shader in ["UIMesh", "Hologram", "HologramCIG"] {
+            let absent = parse(&format!(r#"<Material Shader="{shader}"/>"#));
+            assert_eq!(super::pass_opacity(&absent), 0.0, "{shader}");
+            assert!(matches!(absent.alpha_config(), AlphaConfig::Blend), "{shader}");
+        }
+    }
+
+    /// GlassPBR's `dual_source` pass reads `Opacity`, but only to scale the
+    /// transmittance per colour (`glassOpacity = (1 - fresnel) *
+    /// (1 - Opacity) * transmittance`), which one glTF alpha cannot carry:
+    /// the glass look comes from `KHR_materials_transmission`, so it stays
+    /// opaque.
+    #[test]
+    fn dual_source_glass_stays_opaque() {
+        let glass = parse(r#"<Material Shader="GlassPBR" Opacity="0.5"/>"#);
+        assert_eq!(super::pass_opacity(&glass), 1.0);
+        assert!(matches!(glass.alpha_config(), AlphaConfig::Opaque));
     }
 }

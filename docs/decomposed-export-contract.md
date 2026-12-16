@@ -1253,9 +1253,12 @@ on a non-emissive material is not mistaken for a glow-card blend decision.
 This metadata does not change the legacy bundled glTF `alpha_config()` or
 `is_double_sided()` approximation (the latter treats decals as double-sided).
 That glTF path applies `opacity` only where the family's binding-table pass
-blends with it (`Table::pass`: an Illum transparent pass); a pass that ignores
-material opacity (DisplayScreen, GlassPBR, HardSurface) stays opaque with
-alpha 1 (WOR-2133).
+(`Table::pass`) blends by a scalar alpha (alpha, additive, premultiplied,
+source-1 alpha, one-src-alpha) and the table binds the material `Opacity`
+attribute: an Illum transparent pass, UIMesh, Hologram, HologramCIG. The
+G-buffer, an `opaque` pass, and a `dual_source` pass (GlassPBR, whose opacity
+scales a per-colour transmittance that one glTF alpha cannot carry) stay
+opaque with alpha 1 (WOR-2133).
 
 `decal` is null outside MeshDecal. MeshDecal entries carry:
 
