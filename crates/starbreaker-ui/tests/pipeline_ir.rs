@@ -371,7 +371,25 @@ fn render_for_binding_ir_honours_canvas_style_override() {
         "_RecordValue_": {
             "style": "file://libs/foundry/records/ui/styles/s_bioc.json",
             "size": {"x": 16.0, "y": 16.0},
-            "scene": [],
+            // The canvas clear is transparent (WOR-2147/WOR-2173), so the
+            // style background shows only where a widget paints it.
+            "scene": [
+                {
+                    "_Pointer_": "ptr:1",
+                    "_Type_": "BuildingBlocks_DisplayWidget",
+                    "name": "background_panel",
+                    "isActive": true,
+                    "background": {
+                        "enable": true,
+                        "color": {"_Type_": "BuildingBlocks_ColorStyle", "color": "Background", "alpha": 1.0}
+                    },
+                    "position": {"x": 0.0, "y": 0.0},
+                    "sizing": {
+                        "width": {"behavior": "Fixed", "value": 16.0},
+                        "height": {"behavior": "Fixed", "value": 16.0}
+                    }
+                }
+            ],
             "operations": []
         }
     });
@@ -453,9 +471,8 @@ fn render_for_binding_ir_honours_canvas_style_override() {
         .expect("png should decode")
         .to_rgba8();
 
-    // RGB is the slot-9 background; alpha is 0 because no UI covers the
-    // pixel (the RTT clear is transparent, WOR-2147).
-    assert_eq!(img.get_pixel(8, 8), &Rgba([5, 10, 20, 0]));
+    // The panel paints the style's `Background` token: slot 9.
+    assert_eq!(img.get_pixel(8, 8), &Rgba([5, 10, 20, 255]));
 }
 
 /// WOR-2147: the engine's RTT consumers multiply the UI colour by the RTT
@@ -463,7 +480,7 @@ fn render_for_binding_ir_honours_canvas_style_override() {
 /// `emissiveBack *= emissiveTex.a` for DisplayScreen), and a holographic
 /// UIPlane shows the scene through the canvas where no UI is drawn. So the
 /// exported canvas alpha is the UI's own coverage: 0 where nothing is drawn,
-/// above 0 where UI is drawn. The RGB keeps the style background there.
+/// above 0 where UI is drawn. Where alpha is 0 the RGB is 0 (WOR-2173).
 #[test]
 fn render_for_binding_ir_alpha_is_ui_coverage() {
     let root = serde_json::json!({
@@ -535,7 +552,10 @@ fn render_for_binding_ir_alpha_is_ui_coverage() {
     let png = render_for_binding_ir(&inputs).expect("IR render should succeed");
     let img = image::load_from_memory(&png).expect("png should decode").to_rgba8();
 
-    assert_eq!(img.get_pixel(1, 1), &Rgba([48, 32, 16, 0]), "empty canvas: background RGB, alpha 0");
+    // WOR-2173: RGB 0 too, as in a cleared render target. UIPlane's drop
+    // shadow blurs the RGB regardless of alpha, so a background RGB here
+    // would glow as a slab.
+    assert_eq!(img.get_pixel(1, 1), &Rgba([0, 0, 0, 0]), "empty canvas: transparent black");
     let max_alpha = img.pixels().map(|p| p.0[3]).max().unwrap_or(0);
     assert!(max_alpha > 128, "the drawn text keeps its coverage alpha (max {max_alpha})");
 }

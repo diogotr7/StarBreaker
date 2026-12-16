@@ -2320,9 +2320,15 @@ transparent: 0 where no UI element is drawn, the drawn elements' alpha
 elsewhere. Both engine consumers multiply the UI colour by it (UIPlane
 `fOpacity = fObjectOpacity * fTextureAlpha`; DisplayScreen through glassLib
 `emissiveBack *= emissiveTex.a`), so a holographic UIPlane shows the scene
-through the empty canvas. The RGB is the canvas composited over the style
-`Background` colour (slot 9), the same RGB as before WOR-2147, so a consumer
-that ignores alpha sees no change. Before WOR-2147 every pixel had alpha 255.
+through the empty canvas. Where alpha is 0 the RGB is 0 too (0,0,0,0), what
+the cleared render target holds (WOR-2173): UIPlane `%EMISSIVE_DROP_SHADOW`
+reads the RGB regardless of alpha, so any colour left there would glow as a
+slab. Where alpha is above 0 the RGB is the canvas composited over the style
+`Background` colour (slot 9), straight alpha. A consumer that ignores alpha
+therefore sees black, not the background, on empty pixels. Before WOR-2147
+every pixel had alpha 255.
+Open point: low-coverage pixels (alpha 1-15) still carry the background blend
+in their RGB; see WOR-2170.
 
 Paths are names, not content hashes. Each distinct render identity
 (`UiRenderKey`: canvas GUIDs, kind, helper, dashboard view/slot, loc keys,

@@ -9,10 +9,14 @@
 //! feed both kinds of surface.
 //!
 //! - [`render_with_coverage_alpha`]: renders the canvas over the style
-//!   background (the RGB, unchanged for consumers that ignore alpha), renders
-//!   it again over a transparent clear, and takes the alpha of the second.
-//!   Two renders because the additive (linear-light) draws do not split into
-//!   "over transparent, then over the background".
+//!   background (the RGB of covered pixels), renders it again over a
+//!   transparent clear, and takes the alpha of the second. Two renders
+//!   because the additive (linear-light) draws do not split into "over
+//!   transparent, then over the background".
+//! - Where no UI is drawn (alpha 0) the pixel is 0,0,0,0, as in the cleared
+//!   render target (WOR-2173): UIPlane's `%EMISSIVE_DROP_SHADOW`
+//!   (`SampleDropShadow`) blurs the RGB regardless of alpha, so a background
+//!   RGB there draws as a glowing slab.
 
 use image::RgbaImage;
 
@@ -22,7 +26,8 @@ use crate::error::UiError;
 const TRANSPARENT: RgbaColor = RgbaColor { r: 0, g: 0, b: 0, a: 0 };
 
 /// Render with `render(clear)` over `background` and over a transparent
-/// clear; the image has the RGB of the first and the alpha of the second.
+/// clear; the image has the RGB of the first and the alpha of the second,
+/// except where that alpha is 0: there it is the second's pixel, 0,0,0,0.
 pub(super) fn render_with_coverage_alpha(
     background: RgbaColor,
     render: impl Fn(RgbaColor) -> Result<RgbaImage, UiError>,
@@ -40,7 +45,12 @@ pub(super) fn render_with_coverage_alpha(
         )));
     }
     for (pixel, covered) in image.pixels_mut().zip(coverage.pixels()) {
-        pixel.0[3] = covered.0[3];
+        if covered.0[3] == 0 {
+            // No UI here: the cleared render target, RGB 0 (WOR-2173).
+            *pixel = *covered;
+        } else {
+            pixel.0[3] = covered.0[3];
+        }
     }
     Ok(image)
 }
