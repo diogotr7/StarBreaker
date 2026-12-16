@@ -206,7 +206,7 @@ class HairLobesBlenderTests(unittest.TestCase):
             self.assertEqual(lobe["colour"], lobe["tangent"].replace("Tangent", "Colour"))
         self.assertEqual(structure["diffuse"], {"Color": "Albedo", "Normal": "Normal"})
         self.assertEqual(structure["behind"], "Transmission")
-        self.assertEqual(structure["emission"], "Emission")
+        self.assertEqual(structure["emission"], {"gate": "Emission Gated", "source": "Emission"})
         self.assertEqual(structure["nodes"].count("ShaderNodeBsdfHair"), 2)
         # Blender's value of each lobe's longitudinal roughness, rendered in one Cycles pixel,
         # for the fixture's exponents (64, primary; 16, secondary).
