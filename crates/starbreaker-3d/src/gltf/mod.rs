@@ -723,7 +723,7 @@ mod tests {
             materials: vec![crate::mtl::SubMaterial {
                 editable: Default::default(),
                 name: "hidden_panel".into(),
-                shader: "HardSurface".into(),
+                shader: "Illum".into(),
                 diffuse: [1.0, 1.0, 1.0],
                 opacity: 0.0,
                 alpha_test: 0.0,
@@ -1785,7 +1785,8 @@ mod tests {
 
     #[test]
     /// Opacity 0 does not drop the primitive (only NoDraw does, WOR-2125):
-    /// it blends with alpha 0, so it still renders nothing.
+    /// an Illum material blends in its transparent pass with alpha 0, so it
+    /// still renders nothing (WOR-2133).
     fn write_glb_keeps_fully_transparent_materials_non_rendering() {
         let glb = write_glb(
             GlbInput {
@@ -2172,10 +2173,12 @@ mod tests {
         let wearable_snapshot = material_snapshot(&glb_json(&wearable_glb)["materials"][0]);
         let environment_snapshot = material_snapshot(&glb_json(&environment_glb)["materials"][0]);
 
+        // GlassPBR's pass ignores material opacity (WOR-2133): opaque, and
+        // the glass look comes from KHR_materials_transmission.
         assert_eq!(
             ship_snapshot,
             serde_json::json!({
-                "alphaMode": "BLEND",
+                "alphaMode": "OPAQUE",
                 "hasBaseTransform": true,
                 "hasEmissiveTexture": true,
                 "hasOcclusionTexture": true,
