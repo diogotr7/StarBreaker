@@ -5,13 +5,13 @@ the Blender add-on. The exporter translates a compiled pixel shader to a graph
 of simple operations. The add-on makes shared node groups from each graph: all
 materials of the variant use them.
 
-This document is the format. Version: **11**.
+This document is the format. Version: **12**.
 
 | Side | Code |
 |---|---|
 | Rust types, reader, validator | `crates/starbreaker-shadergraph` |
 | Add-on reader, validator (no `bpy`) | `blender_addon/starbreaker_addon/runtime/shader_graph.py` |
-| Fixtures that both sides run | `crates/starbreaker-shadergraph/tests/fixtures/contract_v11` |
+| Fixtures that both sides run | `crates/starbreaker-shadergraph/tests/fixtures/contract_v12` |
 
 Version 1 was the file format and its validation. Version 2 adds the
 operations `frem`, `exp` and `log`. Version 3 adds the palette part `decal`
@@ -28,9 +28,11 @@ the surface outputs `hair_tangent`, `hair_exponent`, `hair_colour`,
 `position_step_x`, `position_step_y`, `uv_step_x`, `uv_step_y`, `uv2_step_x`
 and `uv2_step_y` (see [Mesh steps](#mesh-steps)). Version 11 adds the
 surface output `refraction` and gives `transmission` of lighting type
-`glass` only the blend share (see [Surface outputs](#surface-outputs)). A
-reader of version 11 refuses an earlier version (`unknown_version`). So an
-export made with version 10 or earlier needs
+`glass` only the blend share (see [Surface outputs](#surface-outputs)).
+Version 12 adds the mesh attributes `uv_pixel_x` and `uv_pixel_y` (see
+[Pixel derivatives](#pixel-derivatives)). A
+reader of version 12 refuses an earlier version (`unknown_version`). So an
+export made with version 11 or earlier needs
 a new export:
 until then the add-on uses its hand-made shader for each material. The exporter writes graphs with its shader graph option: the path of
 the files in an export, and the fields that connect a material to its graph,
@@ -123,6 +125,7 @@ makes it from Blender's data.
 | `position_step_x`, `position_step_y` | vector | A step on the surface for the screen x and y axis: the screen derivative of the position, up to a common factor (see [Mesh steps](#mesh-steps)). In world axes, as `position`. Since version 10. |
 | `uv_step_x`, `uv_step_y` | vector | The change of `uv` along `position_step_x` and `position_step_y`: `(du, dv, 0)`, V down. Since version 10. |
 | `uv2_step_x`, `uv2_step_y` | vector | The same for `uv2`. Since version 10. |
+| `uv_pixel_x`, `uv_pixel_y` | vector | The change of `uv` from one pixel of the render to the next along the screen x and y axis: the exact screen derivatives `ddx(uv)`, `ddy(uv)`, `(du, dv, 0)`, V down (see [Pixel derivatives](#pixel-derivatives)). Since version 12. |
 
 #### Mesh steps
 
@@ -141,6 +144,28 @@ pointing away from the camera. The add-on makes `position_step_*` from the
 stored pair in world axes, and where `dot(a x b, Incoming) > 0` it negates
 `position_step_y`, `uv_step_y` and `uv2_step_y` together (mirrored objects
 and back faces). The exporter does not do that.
+
+#### Pixel derivatives
+
+`HairPBR` thickens a hair card with the detail level of its opacity map:
+`CalcCoverageScaleFactor` multiplies the opacity by
+`1 + mipLevel * 0.125 * OpacityMipScale`, and `CalcMipLevel` takes the level
+from `ddx` and `ddy` of the texture coordinate times the map's size. A fixed
+value makes the level 0, so cards seen at a distance or at a grazing angle
+lose up to half their cover (WOR-2102). These derivatives are values, not
+ratios, so the mesh steps do not give them. The translator makes each screen
+derivative of the first UV set the input `uv_pixel_x` or `uv_pixel_y` (table
+rule `pixel_derivatives`), through the chain rule of the linear operations
+on the way (`uv * size` gives `size * uv_pixel_x`). The add-on makes them per
+pixel: the camera's pixel step at the point's depth (Value nodes driven by
+the active scene's camera and render size), moved along the view ray onto
+the surface (`w = e - D (N . e) / (N . D)`, `N` the true normal), and turned
+into a UV change with the deformed UV tangent frame and the mesh's UV metric
+(`starbreaker_uv_metric`, `docs/decomposed-export-contract.md`, "UV metric";
+add-on `runtime/importer/graph_emit_pixel.py`). The metric does not change
+when an armature turns the mesh. A Blender test renders these inputs and the
+UV of a tilted, scaled plane, and compares them with the UV change from one
+rendered pixel to the next (`tests/test_translated_uv_pixel.py`).
 
 ### Texture encodings
 
@@ -586,7 +611,7 @@ today. Code: `crates/starbreaker-shadergraph` (`variant.rs`, `binding.rs`,
 pass in `tidy/`) and `crates/starbreaker-3d/src/shader_graph/`.
 
 The exporter writes each graph with the tidy pass of the next section. It
-has no other writer. `source.translator_version` is `tidy-24` (WOR-2047: contract v11, the `refraction` output of a lit forward pass. `tidy-23`, WOR-1239: a texel offset at the implicit level is taken at level 0, owner's decision. `tidy-22`, WOR-1219: contract v10 and the `HardSurface` mesh steps. `tidy-21`, WOR-1116: integer bounds from selects and the vertex colour; WOR-1115's unlit cut. `tidy-20`, WOR-1068: contract v9 and the opt-in `hair_lobes` cut; for other families only `contract_version` changes against `tidy-19`).
+has no other writer. `source.translator_version` is `tidy-25` (WOR-2102: contract v12, the `HairPBR` pixel derivatives. `tidy-24`, WOR-2047: contract v11, the `refraction` output of a lit forward pass. `tidy-23`, WOR-1239: a texel offset at the implicit level is taken at level 0, owner's decision. `tidy-22`, WOR-1219: contract v10 and the `HardSurface` mesh steps. `tidy-21`, WOR-1116: integer bounds from selects and the vertex colour; WOR-1115's unlit cut. `tidy-20`, WOR-1068: contract v9 and the opt-in `hair_lobes` cut; for other families only `contract_version` changes against `tidy-19`).
 
 - **Distance from the camera.** A pixel input that the vertex shader makes
   as the length of the position from the camera is the `view` input
@@ -925,7 +950,9 @@ has no other writer. `source.translator_version` is `tidy-24` (WOR-2047: contrac
   - one value for each screen derivative (`screen_derivative`): Blender has
     no screen derivative. `HumanSkin_V2` uses the derivatives of the texture
     coordinates only as a ratio, and 1 gives the full micro detail.
-    `HairPBR` uses 0.5: the opacity map is read at level 0. The derivative
+    `HairPBR` uses 0.5 for the derivatives that are not of the first UV set
+    (those are the pixel derivatives, `pixel_derivatives`, since version 12;
+    before, the opacity map's detail level was always 0). The derivative
     of a pixel input that is the mesh position is not a constant: it is the
     tangent (screen x) or the bitangent (screen y) times the value, so that
     the normal of a hair card from `cross(ddy(P), ddx(P))` is the normal of
@@ -1946,7 +1973,7 @@ Code: `crates/starbreaker-shadergraph/src/tidy`.
   has the node counts and the result. That report is the survey of the tidy
   pass on the user's own shaders.
 
-## Not in version 11
+## Not in version 12
 
 - The game lights the clear coat only for the light of the environment
   (`MergedTiledShading`); Blender's coat also has the direct lights.

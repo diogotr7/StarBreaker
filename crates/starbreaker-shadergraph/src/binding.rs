@@ -355,6 +355,14 @@ impl MeshSteps {
     }
 }
 
+/// The rule [`Table::pixel_derivatives`].
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PixelDerivatives {
+    /// Where the shader takes these derivatives, and what for.
+    pub why: String,
+}
+
 /// A value of the view that is a constant in each graph.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -564,6 +572,12 @@ pub struct Table {
     /// (`docs/decomposed-export-contract.md`, mesh steps).
     #[serde(default)]
     pub mesh_steps: Option<MeshSteps>,
+    /// The screen derivatives of the first UV set are exact, per pixel of
+    /// the render (`uv_pixel_x`, `uv_pixel_y`), with why. The exporter writes
+    /// the UV metric into each mesh with a submaterial of the family
+    /// (`docs/decomposed-export-contract.md`, UV metric).
+    #[serde(default)]
+    pub pixel_derivatives: Option<PixelDerivatives>,
     /// Word name to its fields, for each layer of the material block.
     #[serde(default)]
     pub layer_words: BTreeMap<String, Vec<FieldRule>>,
@@ -1887,6 +1901,22 @@ impl Binding for TableBinding<'_> {
         let wanted = MeshSource::Attribute { attribute: axis, component: *component };
         let input = self.material.mesh.iter().find(|(_, source)| **source == wanted).map(|(name, _)| name.clone());
         Some(input.unwrap_or_else(|| crate::bind::mesh_leaf(axis, *component)))
+    }
+
+    /// With [`Table::pixel_derivatives`]: the derivative of the first UV set
+    /// is its exact change for one pixel (`uv_pixel_x`, `uv_pixel_y`).
+    fn pixel_derivative(&self, which: Deriv, leaf: &str) -> Option<String> {
+        self.table.pixel_derivatives.as_ref()?;
+        let (attribute, component) = match self.material.mesh.get(leaf) {
+            Some(&MeshSource::Attribute { attribute, component }) => (attribute, component),
+            _ => crate::bind::parse_mesh_leaf(leaf)?,
+        };
+        let pixel = match (attribute, which) {
+            (MeshAttribute::Uv, Deriv::Dx) => MeshAttribute::UvPixelX,
+            (MeshAttribute::Uv, Deriv::Dy) => MeshAttribute::UvPixelY,
+            _ => return None,
+        };
+        Some(crate::bind::mesh_leaf(pixel, component))
     }
 
     fn structural(&self, leaf: &str) -> bool {

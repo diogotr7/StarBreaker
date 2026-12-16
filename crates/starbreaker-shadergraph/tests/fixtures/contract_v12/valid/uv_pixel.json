@@ -1,0 +1,44 @@
+{
+ "contract_version": 12,
+ "source": {
+  "spirv_hash": "synthetic-0000",
+  "translator_version": "synthetic"
+ },
+ "family": "Synthetic",
+ "variant_key": "uv_pixel",
+ "inputs": [
+  {
+   "name": "Test uv_pixel_x",
+   "class": "mesh_attribute",
+   "type": "vector",
+   "attribute": "uv_pixel_x"
+  },
+  {
+   "name": "Test uv_pixel_y",
+   "class": "mesh_attribute",
+   "type": "vector",
+   "attribute": "uv_pixel_y"
+  }
+ ],
+ "regions": [],
+ "ops": [
+  {
+   "id": "sum",
+   "op": "vadd",
+   "args": [
+    {
+     "input": "Test uv_pixel_x"
+    },
+    {
+     "input": "Test uv_pixel_y"
+    }
+   ]
+  }
+ ],
+ "outputs": {
+  "lighting_type": "unlit",
+  "emission": {
+   "op": "sum"
+  }
+ }
+}

@@ -74,6 +74,8 @@ pub fn attribute_name(attribute: MeshAttribute) -> &'static str {
         MeshAttribute::UvStepY => "uv_step_y",
         MeshAttribute::Uv2StepX => "uv2_step_x",
         MeshAttribute::Uv2StepY => "uv2_step_y",
+        MeshAttribute::UvPixelX => "uv_pixel_x",
+        MeshAttribute::UvPixelY => "uv_pixel_y",
     }
 }
 
@@ -92,7 +94,7 @@ pub fn parse_mesh_leaf(name: &str) -> Option<(MeshAttribute, u8)> {
     let (attribute, c) = name.strip_prefix(MESH_PREFIX)?.rsplit_once('.')?;
     let component = crate::module::COMPONENTS[..3].iter().position(|x| c.len() == 1 && c.starts_with(*x))? as u8;
     use MeshAttribute::*;
-    [Uv, Uv2, Tangent, Bitangent, Normal, Position, Color, PositionStepX, PositionStepY, UvStepX, UvStepY, Uv2StepX, Uv2StepY]
+    [Uv, Uv2, Tangent, Bitangent, Normal, Position, Color, PositionStepX, PositionStepY, UvStepX, UvStepY, Uv2StepX, Uv2StepY, UvPixelX, UvPixelY]
         .into_iter()
         .find(|a| attribute_name(*a) == attribute)
         .map(|a| (a, component))

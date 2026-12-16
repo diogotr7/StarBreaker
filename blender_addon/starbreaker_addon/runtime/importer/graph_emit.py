@@ -19,7 +19,8 @@ the exposure state (``adapted_luminance``, ``mean_log_luminance``: scene setting
 read the same way),
 the mesh steps (``position_step_*`` in world axes, ``uv_step_*`` and
 ``uv2_step_*`` as stored, and each ``*_step_y`` negated where the pair does not
-turn as the screen does), the V flip of a texture coordinate, and the decode of
+turn as the screen does), the exact UV change of one pixel (``uv_pixel_*``,
+``graph_emit_pixel.py``), the V flip of a texture coordinate, and the decode of
 a ``signed`` texture.
 """
 
@@ -35,6 +36,7 @@ from ..shader_graph_plan import (
     CAMERA_RIGHT, SCREEN_POSITION, UV_ATTRIBUTES, VIEW_ADAPTED_LUMINANCE, VIEW_DEPTH, VIEW_DISTANCE, VIEW_DITHER,
     VIEW_MEAN_LOG_LUMINANCE, VIEW_SEASON, VIEW_TANGENT, VIEW_TIME, GraphPlan, Stage,
 )
+from .graph_emit_pixel import uv_pixel
 from .graph_layout import arrange
 
 #: The float ``view`` inputs that are scene settings, to the property that holds each.
@@ -524,6 +526,12 @@ class _Body:
 
     def _attribute_uv2_step_y(self) -> Any:
         return self._step_turn(self._stored_step("uv2_step_y"), "UV2 Step Y")
+
+    def _attribute_uv_pixel_x(self) -> Any:
+        return uv_pixel(self, 0)
+
+    def _attribute_uv_pixel_y(self) -> Any:
+        return uv_pixel(self, 1)
 
 
 #: Interface key -> name of a group with that interface. A new group with the same

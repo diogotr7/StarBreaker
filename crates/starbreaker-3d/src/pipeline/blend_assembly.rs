@@ -2513,7 +2513,7 @@ fn source_empty_nodes_from_blend_bytes(blend_bytes: &[u8]) -> Vec<LinkedSourceNo
 
 fn reusable_native_blend_asset(
     job: &BlendAssetJob,
-    needs_mesh_steps: bool,
+    needed_attributes: &[&str],
     needs_rig: bool,
     existing_asset_loader: Option<&(dyn Fn(&str) -> Option<Vec<u8>> + Sync)>,
 ) -> Result<Option<BuiltBlendAsset>, Error> {
@@ -2530,9 +2530,9 @@ fn reusable_native_blend_asset(
                 job.blend_path
             ))
         })?;
-    // A mesh asset written before the mesh steps (or by an export whose
-    // materials did not read them) lacks them: write it again.
-    if needs_mesh_steps && !mesh_steps::has_mesh_steps(&blend_bytes) {
+    // A mesh asset written before the mesh steps or the UV metric (or by an
+    // export whose materials did not read them) lacks them: write it again.
+    if !mesh_steps::has_attributes(&blend_bytes, needed_attributes) {
         return Ok(None);
     }
     let (mut linked_mesh_refs, source_nodes) = blend_link_data_from_bytes(&blend_bytes);
@@ -2573,10 +2573,10 @@ fn build_native_blend_asset(
     existing_asset_loader: Option<&(dyn Fn(&str) -> Option<Vec<u8>> + Sync)>,
 ) -> Result<BuiltBlendAsset, Error> {
     let mesh_entry = mesh_data_map.get(&job.blend_key);
-    let needs_mesh_steps =
-        mesh_entry.is_some_and(|entry| mesh_steps::reads_mesh_steps(&entry.mesh, &entry.materials));
+    let needed_attributes =
+        mesh_entry.map(|entry| mesh_steps::needed_attributes(&entry.mesh, &entry.materials)).unwrap_or_default();
     let needs_rig = mesh_entry.is_some_and(|entry| entry.space == AssetSpace::InteriorRig);
-    if let Some(existing) = reusable_native_blend_asset(job, needs_mesh_steps, needs_rig, existing_asset_loader)? {
+    if let Some(existing) = reusable_native_blend_asset(job, &needed_attributes, needs_rig, existing_asset_loader)? {
         return Ok(existing);
     }
 

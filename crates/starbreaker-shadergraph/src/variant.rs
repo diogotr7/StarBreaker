@@ -204,6 +204,16 @@ pub trait Binding {
         None
     }
 
+    /// The pixel input that is the exact screen derivative `which` of the
+    /// pixel input `leaf` for one pixel of the render (a UV set of a family
+    /// with a `pixel_derivatives` rule, WOR-2102). A derivative of an
+    /// expression of such leaves and constants through `+`, `-`, `*`, `/` by a
+    /// constant and `fma` follows the chain rule, with no assumed value. Any
+    /// other derivative takes [`Binding::derivative_input`].
+    fn pixel_derivative(&self, _which: Deriv, _leaf: &str) -> Option<String> {
+        None
+    }
+
     /// True for an integer leaf whose fields are the index of an element of
     /// an image array. Such a field is a constant also when the shader only
     /// converts it to a float.
@@ -348,6 +358,85 @@ trait Rules {
     fn derivative_input(&mut self, _which: Deriv, _leaf: &str) -> Option<String> {
         None
     }
+    /// The exact pixel derivative of `leaf` ([`Binding::pixel_derivative`]).
+    fn pixel_derivative(&mut self, _which: Deriv, _leaf: &str) -> Option<String> {
+        None
+    }
+    /// True for a leaf that is the same at each pixel (material data, not a
+    /// mesh or view value): its screen derivative is 0.
+    fn uniform(&mut self, _leaf: &str) -> bool {
+        false
+    }
+}
+
+/// The derivative `which` of node `n` of `out` when each leaf under it has a
+/// pixel derivative ([`Binding::pixel_derivative`]) and each operation on the
+/// way is linear in them: `None` otherwise.
+fn pixel_derivative(out: &mut Graph, rules: &mut dyn Rules, which: Deriv, n: NodeId) -> Result<Option<NodeId>, Error> {
+    if which == Deriv::Width {
+        let (Some(dx), Some(dy)) = (pixel_derivative(out, rules, Deriv::Dx, n)?, pixel_derivative(out, rules, Deriv::Dy, n)?) else {
+            return Ok(None);
+        };
+        let (dx, dy) = (out.op(ScalarOp::Abs, &[dx]), out.op(ScalarOp::Abs, &[dy]));
+        return Ok(Some(out.op(ScalarOp::Add, &[dx, dy])));
+    }
+    // An integer node (`GetDimensions` of a texture) has derivative 0 when
+    // it is uniform: its leaves have no pixel derivative.
+    let node = out.node(n).clone();
+    let zero = |out: &mut Graph, d: NodeId| out.const_bits(d) == Some(0.0f32.to_bits());
+    let each = |out: &mut Graph, rules: &mut dyn Rules| -> Result<Option<Vec<NodeId>>, Error> {
+        let mut ds = Vec::new();
+        for &a in &node.args {
+            match pixel_derivative(out, rules, which, a)? {
+                Some(d) => ds.push(d),
+                None => return Ok(None),
+            }
+        }
+        Ok(Some(ds))
+    };
+    Ok(match &node.op {
+        Op::Const(_) => Some(out.float(0.0)),
+        Op::Leaf(name) => match rules.pixel_derivative(which, name) {
+            Some(input) => Some(match rules.leaf(out, Kind::F, &input)? {
+                Some(id) => id,
+                None => out.leaf(Kind::F, &input),
+            }),
+            None if rules.uniform(name) => Some(out.float(0.0)),
+            None => None,
+        },
+        Op::Scalar(op @ (ScalarOp::Add | ScalarOp::Sub | ScalarOp::Neg)) => match each(out, rules)? {
+            Some(ds) => Some(out.op(*op, &ds)),
+            None => None,
+        },
+        Op::Scalar(op @ (ScalarOp::Mul | ScalarOp::Fma)) => match each(out, rules)? {
+            // d(a * b) = a * db + b * da; fma adds dc.
+            Some(ds) => {
+                let (a, b) = (node.args[0], node.args[1]);
+                let mut sum = if *op == ScalarOp::Fma { ds[2] } else { out.float(0.0) };
+                for (value, d) in [(a, ds[1]), (b, ds[0])] {
+                    if !zero(out, d) {
+                        let term = out.op(ScalarOp::Mul, &[value, d]);
+                        sum = out.op(ScalarOp::Add, &[sum, term]);
+                    }
+                }
+                Some(sum)
+            }
+            None => None,
+        },
+        Op::Scalar(ScalarOp::Div) if out.const_bits(node.args[1]).is_some() => {
+            match pixel_derivative(out, rules, which, node.args[0])? {
+                Some(d) => Some(out.op(ScalarOp::Div, &[d, node.args[1]])),
+                None => None,
+            }
+        }
+        // Any other operation of uniform values (`max(width, height)` of a
+        // texture size) is uniform too.
+        Op::Scalar(_) | Op::Select => match each(out, rules)? {
+            Some(ds) if ds.iter().all(|&d| zero(out, d)) => Some(out.float(0.0)),
+            _ => None,
+        },
+        _ => None,
+    })
 }
 
 /// Copy the part of `g` that `roots` read into a new graph. The new graph
@@ -401,6 +490,7 @@ fn rebuild(g: &Graph, roots: &[NodeId], rules: &mut dyn Rules) -> Result<(Graph,
                 }
             }),
             Op::Select => Mapped::Node(out.select(args[0], args[1], args[2])),
+            Op::Deriv(which) if let Some(d) = pixel_derivative(&mut out, rules, *which, args[0])? => Mapped::Node(d),
             Op::Deriv(which) => {
                 let input = match &out.node(args[0]).op {
                     Op::Leaf(name) => rules.derivative_input(*which, &name.clone()),
@@ -575,6 +665,14 @@ impl Rules for Structural<'_> {
 
     fn derivative_input(&mut self, which: Deriv, leaf: &str) -> Option<String> {
         self.binding.derivative_input(which, leaf)
+    }
+
+    fn pixel_derivative(&mut self, which: Deriv, leaf: &str) -> Option<String> {
+        self.binding.pixel_derivative(which, leaf)
+    }
+
+    fn uniform(&mut self, leaf: &str) -> bool {
+        !self.binding.external(leaf)
     }
 
     fn leaf(&mut self, out: &mut Graph, kind: Kind, name: &str) -> Result<Option<NodeId>, Error> {

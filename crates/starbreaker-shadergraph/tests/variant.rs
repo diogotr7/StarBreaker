@@ -21,6 +21,8 @@ struct Table {
     derivative: Option<f32>,
     /// (leaf, x axis) to the input that is its screen derivative.
     derivative_inputs: BTreeMap<(&'static str, bool), &'static str>,
+    /// (leaf, x axis) to the input that is its exact pixel derivative.
+    pixel_inputs: BTreeMap<(&'static str, bool), &'static str>,
     /// Leaves whose fields are an index into an image array.
     indices: Vec<&'static str>,
     /// Image array and index to the image of that element.
@@ -98,6 +100,16 @@ impl Binding for Table {
             Deriv::Width => return None,
         };
         self.derivative_inputs.get(&(leaf, x)).map(|s| (*s).to_owned())
+    }
+
+    fn pixel_derivative(&self, which: starbreaker_shadergraph::graph::Deriv, leaf: &str) -> Option<String> {
+        use starbreaker_shadergraph::graph::Deriv;
+        let x = match which {
+            Deriv::Dx => true,
+            Deriv::Dy => false,
+            Deriv::Width => return None,
+        };
+        self.pixel_inputs.get(&(leaf, x)).map(|s| (*s).to_owned())
     }
 
     fn structural(&self, leaf: &str) -> bool {
@@ -481,6 +493,44 @@ fn a_screen_derivative_with_an_input_and_no_assumed_value_is_the_input() {
     let unmapped = g.deriv(Deriv::Dx, q);
     let kept = specialize(&g, &[unmapped], &t).unwrap();
     assert!(kept.graph.live(&kept.roots).iter().any(|&n| matches!(kept.graph.node(n).op, Op::Deriv(_))));
+}
+
+/// HairPBR's mip level reads `ddx(uv * size)` (WOR-2102). With a pixel
+/// derivative of the UV input, the derivative follows the chain rule through
+/// the linear operations: `size * uv_pixel_x`, with no assumed value. A
+/// derivative of an expression with any other input keeps the old rule.
+#[test]
+fn a_pixel_derivative_follows_the_chain_rule_through_linear_operations() {
+    use starbreaker_shadergraph::graph::Deriv;
+    let mut g = Graph::new();
+    let (u, p) = (g.leaf(Kind::F, "mesh.u"), g.leaf(Kind::F, "mesh.p"));
+    let size = g.leaf(Kind::F, "mat.size");
+    let offset = g.float(0.25);
+    let height = g.leaf(Kind::F, "mat.height");
+    let size = g.op(ScalarOp::Max, &[size, height]);
+    let scaled = g.op(ScalarOp::Mul, &[u, size]);
+    let shifted = g.op(ScalarOp::Add, &[scaled, offset]);
+    let (dx, dy) = (g.deriv(Deriv::Dx, shifted), g.deriv(Deriv::Dy, shifted));
+    let width = g.deriv(Deriv::Width, shifted);
+    let sum = g.op(ScalarOp::Add, &[dx, dy]);
+    let out = g.op(ScalarOp::Add, &[sum, width]);
+    let mut t = Table { derivative: Some(0.5), ..Table::default() };
+    t.floats.extend([("mat.size", 4096.0), ("mat.height", 1024.0)]);
+    t.pixel_inputs.insert(("mesh.u", true), "mesh.u_px");
+    t.pixel_inputs.insert(("mesh.u", false), "mesh.u_py");
+    let v = specialize(&g, &[out], &t).unwrap();
+    // The material value stays a live input of the graph.
+    assert_eq!(leaves(&v), ["live:mat.size", "live:mat.height", "mesh.u_px", "mesh.u_py"]);
+    assert!(!v.graph.live(&v.roots).iter().any(|&n| matches!(v.graph.node(n).op, Op::Deriv(_))));
+    // Each mesh leaf is 0.5: 4096 * (0.5 + 0.5) + 4096 * (|0.5| + |0.5|).
+    assert_eq!(run(&v), [8192.0]);
+
+    // `p` has no pixel derivative: the product with it takes the old rule.
+    let mixed = g.op(ScalarOp::Mul, &[u, p]);
+    let dmixed = g.deriv(Deriv::Dx, mixed);
+    let v = specialize(&g, &[dmixed], &t).unwrap();
+    assert!(leaves(&v).iter().all(|l| l.starts_with("live:")), "{:?}", leaves(&v));
+    assert_eq!(run(&v), [0.5]);
 }
 
 /// `arr[u, v, (ids >> 8) & 0xFF].r * a`: the index of the image array is a
