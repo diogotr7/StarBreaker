@@ -44,6 +44,7 @@ pub(crate) mod textures;
 pub(crate) mod values;
 mod hair_lobes;
 mod passes;
+pub(crate) mod pass_opacity;
 mod per_triangle;
 pub mod stencil;
 mod texmod;

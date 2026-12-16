@@ -29,7 +29,7 @@ use starbreaker_blend::{
     build_attribute, build_attribute_array, floats3_data, write_block, PtrAlloc, ATTR_DOMAIN_POINT, ATTR_TYPE_FLOAT3,
     SDNA_IDX_ATTRIBUTE_ARRAY,
 };
-use starbreaker_shadergraph::binding::{tables, MeshSteps, Table};
+use starbreaker_shadergraph::binding::{MeshSteps, Table};
 
 use crate::mtl::MtlFile;
 use crate::types::Mesh;
@@ -48,8 +48,7 @@ pub(crate) const MESH_STEP_ATTRIBUTES: [&str; 6] = [
 pub(crate) const UV_METRIC_ATTRIBUTE: &str = "starbreaker_uv_metric";
 
 fn all_tables() -> &'static [Table] {
-    static TABLES: OnceLock<Vec<Table>> = OnceLock::new();
-    TABLES.get_or_init(|| tables().expect("the binding tables built into starbreaker-shadergraph parse"))
+    crate::shader_graph::pass_opacity::binding_tables()
 }
 
 /// The `mesh_steps` rule of each family table, by family (shader) name.
