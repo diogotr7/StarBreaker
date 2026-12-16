@@ -1022,6 +1022,16 @@ pub struct LightInfo {
     /// `light.color.a`; WOR-1576). Null when not authored.
     #[serde(default)]
     pub specular_multiplier: Option<f32>,
+    /// Authored `styleParams.animationSpeed`: the engine's speed factor on the
+    /// light-style curve (scene.json `light_styles`, WOR-2150). Null when not authored.
+    #[serde(default)]
+    pub style_animation_speed: Option<f32>,
+    /// Authored `styleParams.animationPhase`: the curve's phase offset. Null when not authored.
+    #[serde(default)]
+    pub style_animation_phase: Option<i32>,
+    /// Authored `styleParams.randomAnimationPhase`. Null when not authored.
+    #[serde(default)]
+    pub style_random_animation_phase: Option<bool>,
     /// For spot lights: inner cone angle in degrees.
     pub inner_angle: Option<f32>,
     /// For spot lights: outer cone angle in degrees.

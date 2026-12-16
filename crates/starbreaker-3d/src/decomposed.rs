@@ -2276,6 +2276,7 @@ pub(crate) fn write_decomposed_export(
     let package_dir = scene_manifest_path.rsplit_once('/').map_or("", |(dir, _)| dir).to_owned();
     insert_ui_export_stamp(&mut files, &package_dir, &crate::export_stamp::archive_build_id(p4k)?,
         &input.entity_name, opts)?;
+    crate::light_style_table::insert(&mut scene_manifest, p4k)?;
     insert_json_file(&mut files, scene_manifest_path, scene_manifest);
     if !opts.ui_only_files {
         finalize_palette_records(
