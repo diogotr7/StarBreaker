@@ -14,8 +14,12 @@
 //! - [`fast_export`]: the outfit export, kept only when it needs no new file:
 //!   each reusable asset it holds is on disk, and each mesh, sidecar and
 //!   sidecar shader graph and texture its outfit block names is on disk at
-//!   that path.
+//!   that path (a graph of another contract counts as missing, WOR-2117).
 //!   `None`: the caller runs the full export.
+//! - [`missing_asset`]: the first file an outfit block or a whole
+//!   `scene.json` names that is not on disk; `character build` also uses it
+//!   to export a package again whose files were deleted (WOR-2117).
+//! - [`graph_is_current`]: a graph file of this exporter's contract.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -124,21 +128,35 @@ pub(crate) fn name_on_disk(existing: &HashMap<String, String>, outfit: &mut serd
     });
 }
 
-/// The first file an `outfit` block names that is not under `root`: a
-/// mesh, a material sidecar, or a shader graph or texture a sidecar names (a
-/// sidecar written before its graphs, WOR-1915, or its textures).
-fn missing_asset(root: &Path, outfit: &serde_json::Value) -> Option<String> {
-    let mut all = Vec::new();
-    for_each_object(&mut outfit.clone(), &mut |object| all.push(object.clone()));
-    for object in &all {
-        for key in ["mesh_asset", "material_sidecar"] {
-            if let Some(path) = object[key].as_str()
-                && !root.join(path).is_file()
-            {
-                return Some(path.to_owned());
+/// The first file that `value` (an `outfit` block, or a whole `scene.json`)
+/// names and that is not under `root`: a mesh or material sidecar (each
+/// `mesh_asset` and `material_sidecar`, at any depth), or a shader graph or
+/// texture a sidecar names (a sidecar written before its graphs, WOR-1915,
+/// or its textures). A graph of another contract counts as missing.
+pub(crate) fn missing_asset(root: &Path, value: &serde_json::Value) -> Option<String> {
+    let mut sidecars = Vec::new();
+    let mut stack = vec![value];
+    while let Some(v) = stack.pop() {
+        match v {
+            serde_json::Value::Object(map) => {
+                for key in ["mesh_asset", "material_sidecar"] {
+                    if let Some(path) = map.get(key).and_then(|p| p.as_str()) {
+                        if !root.join(path).is_file() {
+                            return Some(path.to_owned());
+                        }
+                        if key == "material_sidecar" && !sidecars.contains(&path) {
+                            sidecars.push(path);
+                        }
+                    }
+                }
+                stack.extend(map.values().rev());
             }
+            serde_json::Value::Array(items) => stack.extend(items.iter().rev()),
+            _ => {}
         }
-        let Some(sidecar) = object["material_sidecar"].as_str() else { continue };
+    }
+    let mut graphs = std::collections::HashSet::new();
+    for sidecar in sidecars {
         let Some(value) = std::fs::read(root.join(sidecar)).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
         else {
             return Some(sidecar.to_owned());
@@ -146,7 +164,7 @@ fn missing_asset(root: &Path, outfit: &serde_json::Value) -> Option<String> {
         for sub in value["submaterials"].as_array().into_iter().flatten() {
             if let Some(key) = sub["shader_graph"]["variant_key"].as_str() {
                 let graph = format!("{}/{key}.json", crate::shader_graph::GRAPH_DIR);
-                if !root.join(&graph).is_file() {
+                if graphs.insert(key.to_owned()) && !graph_is_current(&root.join(&graph)) {
                     return Some(graph);
                 }
             }
@@ -156,6 +174,20 @@ fn missing_asset(root: &Path, outfit: &serde_json::Value) -> Option<String> {
         }
     }
     None
+}
+
+/// True when `path` is a graph file of this exporter's contract. The add-on
+/// refuses a graph of another contract, so the sidecar of an older exporter
+/// that names one needs the full export, which writes it again (WOR-2117).
+pub(crate) fn graph_is_current(path: &Path) -> bool {
+    #[derive(serde::Deserialize)]
+    struct Head {
+        contract_version: u32,
+    }
+    std::fs::read(path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Head>(&bytes).ok())
+        .is_some_and(|head| head.contract_version == starbreaker_shadergraph::CONTRACT_VERSION)
 }
 
 /// Every texture a sidecar names: each `export_path` string in it (texture
@@ -223,14 +255,23 @@ mod tests {
             "pieces": [{"mesh_asset": "Data/objects/a.blend", "material_sidecar": "Data/objects/a.materials.json"}],
             "rigid": [{"mesh_asset": "Data/objects/a.blend", "loadout": [{"mesh_asset": "Data/sight.blend"}]}],
         });
-        let graph = format!("{}/k1.json", crate::shader_graph::GRAPH_DIR);
-        assert_eq!(missing_asset(&root, &outfit), Some(graph.clone()), "a sidecar's graph");
-        put(&root, &graph, b"{}");
-        assert_eq!(missing_asset(&root, &outfit), Some("Data/objects/a_diff.png".into()), "a sidecar's texture");
-        put(&root, "Data/objects/a_diff.png", b"");
+        // Meshes and sidecars first, at any depth.
         assert_eq!(missing_asset(&root, &outfit), Some("Data/sight.blend".into()), "a rigid item's loadout part");
         put(&root, "Data/sight.blend", b"");
+        let graph = format!("{}/k1.json", crate::shader_graph::GRAPH_DIR);
+        assert_eq!(missing_asset(&root, &outfit), Some(graph.clone()), "a sidecar's graph");
+        // A graph of another contract (an older exporter's) is refused by the
+        // add-on: missing too (WOR-2117).
+        let contract = starbreaker_shadergraph::CONTRACT_VERSION;
+        put(&root, &graph, json!({"contract_version": contract - 1}).to_string().as_bytes());
+        assert_eq!(missing_asset(&root, &outfit), Some(graph.clone()), "a graph of another contract");
+        put(&root, &graph, json!({"contract_version": contract}).to_string().as_bytes());
+        assert_eq!(missing_asset(&root, &outfit), Some("Data/objects/a_diff.png".into()), "a sidecar's texture");
+        put(&root, "Data/objects/a_diff.png", b"");
         assert_eq!(missing_asset(&root, &outfit), None);
+        // A whole scene.json: the root entity's and the children's files too.
+        let scene = json!({"root_entity": {"mesh_asset": "Data/head.blend", "character": {"outfit": outfit}}});
+        assert_eq!(missing_asset(&root, &scene), Some("Data/head.blend".into()));
         // The path as named: another case is another file.
         let upper = json!({"pieces": [{"mesh_asset": "Data/Objects/a.blend"}]});
         assert_eq!(missing_asset(&root, &upper), Some("Data/Objects/a.blend".into()));
