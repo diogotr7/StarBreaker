@@ -116,7 +116,8 @@ blender_addon/
 `PackageImporter` is composed from mixins in this order:
 `(PaletteMixin, DecalsMixin, LayersMixin, MaterialsMixin,
 BuildersMixin, TranslatedMixin, GroupsMixin,
-ProjectedDecalsMixin, EnvironmentProbesMixin, OrchestrationMixin)`.
+ProjectedDecalsMixin, EnvironmentProbesMixin, FogVolumesMixin,
+HoloVolumesMixin, AreaLightsMixin, OrchestrationMixin)`.
 Detail of each mixin and the scene settings: `docs/agents/importer-pipeline.md`.
 Tests that stub mixin modules by name
 (`test_scene_instances.py`) must list every mixin module.

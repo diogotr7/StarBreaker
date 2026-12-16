@@ -120,6 +120,7 @@ def _load_orchestration() -> types.ModuleType:
         "projected_decals": "ProjectedDecalsMixin",
         "environment_probes": "EnvironmentProbesMixin",
         "fog_volumes": "FogVolumesMixin",
+        "holo_volumes": "HoloVolumesMixin",
         "area_lights": "AreaLightsMixin",
     }.items():
         stub = types.ModuleType(f"sb_scene_test_runtime.importer.{submodule}")
@@ -320,13 +321,14 @@ class EntityLightImportTests(unittest.TestCase):
             apply_projected_decals=lambda root: calls.append(f"projectors:{root.name}"),
             apply_environment_probes=lambda root: calls.append(f"env_probes:{root.name}"),
             apply_fog_volumes=lambda root: calls.append(f"fog:{root.name}"),
+            apply_holo_volumes=lambda root: calls.append(f"holo:{root.name}"),
             apply_area_lights=lambda root: calls.append(f"area_lights:{root.name}"),
             _bake_pom_mesh_bitangent_signs=noop, _apply_deferred_pom_background_bias=noop,
             _flush_pending_view_layer_update=noop, _flush_pending_orphan_materials=noop, _emit_progress=noop,
             context=SimpleNamespace(scene={}))
         module.OrchestrationMixin.import_scene(importer, prefer_cycles=False)
         self.assertEqual(importer.context.scene, {"starbreaker_game_match": 0.0})  # the emission gate (WOR-1973)
-        self.assertEqual(calls, ["root-light", "child-light", "interior-light", "projectors:package", "env_probes:package",
+        self.assertEqual(calls, ["root-light", "child-light", "interior-light", "projectors:package", "holo:package", "env_probes:package",
                                  "fog:package", "area_lights:package"])
 
 

@@ -385,6 +385,7 @@ def refresh_materials_for_package_root(
         apply_shared_glow_to_package_root(package_root, shared_glow_strength(package_root))
     # A rebuilt material lost its projector composition: put it back (idempotent).
     importer.apply_projected_decals(package_root)
+    importer.apply_holo_volumes(package_root)  # Sphere3D radars (WOR-2208)
     sync_game_match_flag(context)  # the emission gate of the rebuilt materials (WOR-1973)
     # Probe boxes are rebuilt with the materials (idempotent).
     importer.apply_environment_probes(package_root)
@@ -575,6 +576,7 @@ class MaterialRefreshSession:
             if shared_glow_control_enabled(self.package_root):
                 apply_shared_glow_to_package_root(self.package_root, shared_glow_strength(self.package_root))
             self.importer.apply_projected_decals(self.package_root)
+            self.importer.apply_holo_volumes(self.package_root)  # Sphere3D radars (WOR-2208)
             sync_game_match_flag(self.context)  # the emission gate of the rebuilt materials (WOR-1973)
             self.importer.apply_environment_probes(self.package_root)
             self.importer.apply_fog_volumes(self.package_root)

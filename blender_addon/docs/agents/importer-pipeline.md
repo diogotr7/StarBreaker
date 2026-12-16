@@ -43,3 +43,12 @@ Tests that stub mixin modules by name
 Orchestration owns `create_light`, interior placement, and the
 top-level import loop. When adding a new per-entity behaviour, add it
 as its own mixin rather than bloating orchestration.
+
+`HoloVolumesMixin` (`importer/holo_volumes.py`, WOR-2208) builds the hologram of a
+`Sphere3D` map/radar display (`ui_bindings[].holo_volume`, WOR-2200), which has no mesh:
+one emissive, see-through card of the binding's canvas at the helper empty, sized by
+`radius` and placed by `position` / `orientation_deg` (`runtime/holo_volume_utils.py`
+holds the axis convention, fitted on the Gladius cockpit capture). It runs at the end of an
+import and of each material refresh, before the pilot-view sync, in both lighting modes. Any new glow material must
+go through `emission_gate` (the card does): a plain Emission node lights the room in Game
+match and `sync_emission_sampling` cannot find it.

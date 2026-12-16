@@ -78,6 +78,7 @@ from .palette import PaletteMixin
 from .projected_decals import ProjectedDecalsMixin
 from .environment_probes import EnvironmentProbesMixin
 from .fog_volumes import FogVolumesMixin
+from .holo_volumes import HoloVolumesMixin
 from .area_lights import AreaLightsMixin
 from .slot_ids import hidden_submaterial, release_generated_slot_overrides, slot_mtl_ids
 from .translated import TranslatedMixin
@@ -592,6 +593,7 @@ class OrchestrationMixin:
         self._flush_pending_view_layer_update()
         # Projector Empties, and their composition when the scene setting is on.
         self.apply_projected_decals(package_root)
+        self.apply_holo_volumes(package_root)  # Sphere3D radars (WOR-2208), before the pilot-view sync
         sync_game_match_flag(self.context)  # the emission gate of the materials (WOR-1973)
         self.apply_environment_probes(package_root)
         self.apply_fog_volumes(package_root)
@@ -1607,6 +1609,7 @@ class PackageImporter(
     ProjectedDecalsMixin,
     EnvironmentProbesMixin,
     FogVolumesMixin,
+    HoloVolumesMixin,
     AreaLightsMixin,
     OrchestrationMixin,
 ):

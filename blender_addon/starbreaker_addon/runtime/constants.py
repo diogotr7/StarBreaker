@@ -242,6 +242,7 @@ PROP_ENV_PROBE_HID_GLOSSY = "starbreaker_env_probe_hid_glossy"  # on a mesh the 
 PROP_ENV_PROBE_MIS_OFF = "starbreaker_env_probe_mis_off"  # on a lamp the last run made light-sampled only
 PROP_ENV_PROBE_REPORT = "starbreaker_env_probe_report"  # JSON, on a package root
 PROP_FOG_VOLUME_ID = "starbreaker_fog_volume_id"  # on a fog volume object (WOR-1957)
+PROP_HOLO_VOLUME_ID = "starbreaker_holo_volume_id"  # on a Sphere3D radar card: its helper (WOR-2208)
 PROP_FOG_VOLUME_PARAMS = "starbreaker_fog_volume_params"  # JSON: the record's resolved params
 PROP_FOG_VOLUME_REPORT = "starbreaker_fog_volume_report"  # JSON, on a package root
 # Area lights (``importer/area_lights.py``, WOR-1863).
