@@ -1292,6 +1292,20 @@ mod tests {
         }
     }
 
+    /// WOR-2125: the material editor never writes `Opacity="0"`; it leaves the
+    /// attribute out, so a material with no `Opacity` is fully transparent and
+    /// hidden (`fx_transparent_material.mtl`, the `invis` submaterials).
+    #[test]
+    fn missing_opacity_is_zero_and_hides() {
+        let parse = |xml: &str| parse_mtl(&crate::test_xml::encode(xml)).unwrap().materials.remove(0);
+        let missing = parse(r#"<Material Shader="Illum" Diffuse="0,0,0"/>"#);
+        assert_eq!(missing.opacity, 0.0);
+        assert!(missing.should_hide());
+        let opaque = parse(r#"<Material Shader="Illum" Opacity="1"/>"#);
+        assert_eq!(opaque.opacity, 1.0);
+        assert!(!opaque.should_hide());
+    }
+
     fn dummy_submaterial(shader: &str, string_gen_mask: &str) -> SubMaterial {
         SubMaterial {
             editable: Default::default(),
