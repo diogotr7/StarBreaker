@@ -58,6 +58,8 @@ pub(crate) fn holo_volume_from_record_json(json: &serde_json::Value) -> Option<H
         card_material_path: non_empty(
             component("UISimpleRenderNodeEntityComponentParams").and_then(|c| c.get("materialName")),
         ),
+        // Set by the export once the sidecar is written (WOR-2220).
+        card_material_sidecar: None,
         powered_view: powered_view(component("SInteractionStateMachineParams")),
     })
 }

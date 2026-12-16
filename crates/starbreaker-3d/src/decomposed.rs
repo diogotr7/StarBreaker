@@ -1585,12 +1585,17 @@ pub(crate) fn write_decomposed_export(
         // above) and merge their generated PNG records into `files` at the same
         // point — and in the same child order — the serial path used, keeping
         // output byte-identical.
-        let (ui_bindings, ui_file_records) = std::mem::take(&mut precomputed_child_ui[index]);
+        let (mut ui_bindings, ui_file_records) = std::mem::take(&mut precomputed_child_ui[index]);
         for (export_path, png_bytes) in ui_file_records {
             if !files.contains_key(&export_path) {
                 insert_binary_file(&mut files, export_path, png_bytes);
             }
         }
+        write_holo_card_sidecars(
+            &mut ui_bindings, &mut files, p4k, &mut png_cache, &mut texture_cache,
+            &mut ddna_status_cache, &mut roughness_cache, &palettes_manifest_path, opts,
+            existing_asset_paths, &mut mtl_cache, shader_graphs.as_mut(),
+        );
 
         let resolved_transform = resolved_child_transforms[index];
         child_instances.push(SceneInstanceRecord {
@@ -1777,7 +1782,7 @@ pub(crate) fn write_decomposed_export(
         let mut placements = Vec::with_capacity(container.placements.len());
         let precomputed_placement_ui = std::mem::take(&mut precomputed_interior_ui[index]);
         let placement_start = Instant::now();
-        for (placement, (ui_bindings, file_records)) in container
+        for (placement, (mut ui_bindings, file_records)) in container
             .placements
             .iter()
             .zip(precomputed_placement_ui.into_iter())
@@ -1967,6 +1972,11 @@ pub(crate) fn write_decomposed_export(
                     insert_binary_file(&mut files, export_path, png_bytes);
                 }
             }
+            write_holo_card_sidecars(
+                &mut ui_bindings, &mut files, p4k, &mut png_cache, &mut texture_cache,
+                &mut ddna_status_cache, &mut roughness_cache, &palettes_manifest_path, opts,
+                existing_asset_paths, &mut mtl_cache, shader_graphs.as_mut(),
+            );
 
             placements.push(InteriorPlacementRecord {
                 cgf_path: precomp.normalized_cgf_path.clone(),
@@ -2774,6 +2784,55 @@ fn write_material_sidecar(
         original_indices, texture_mip, existing_asset_paths, mtl_cache, texture_container,
         shader_graphs, false, reuse_existing,
     )
+}
+
+/// Writes (with `ui_only_files`, only names) the card material sidecar of each
+/// `Sphere3D` binding and records it in `holo_volume.card_material_sidecar`
+/// (WOR-2220, [`holo_card`]). Same writer and shader graph as a screen mesh.
+#[allow(clippy::too_many_arguments)]
+fn write_holo_card_sidecars(
+    bindings: &mut [UiBinding],
+    files: &mut OutputFiles,
+    p4k: &MappedP4k,
+    png_cache: &mut PngCache,
+    texture_cache: &mut HashMap<(String, TextureFlavor, TextureContainer), String>,
+    ddna_status_cache: &mut HashMap<String, (Option<TextureExportRef>, TextureDerivationStatus)>,
+    roughness_cache: &mut RoughnessCache,
+    palettes_manifest_path: &str,
+    opts: &ExportOptions,
+    existing_asset_paths: Option<&HashSet<String>>,
+    mtl_cache: &mut MtlCache,
+    mut shader_graphs: Option<&mut crate::shader_graph::ShaderGraphs>,
+) {
+    for binding in bindings {
+        let Some(card_path) = holo_card::card_material_to_export(binding).map(str::to_string) else {
+            continue;
+        };
+        let Some(mtl) = load_mtl_cached(p4k, mtl_cache, &card_path) else {
+            log::warn!("holo card material {card_path} not found in the P4k");
+            continue;
+        };
+        let (Some(materials), indices) =
+            sidecar_material_view(Some(&mtl), opts.include_nodraw, &BTreeSet::new())
+        else {
+            continue;
+        };
+        let path = if opts.ui_only_files {
+            projected_material_sidecar_path(
+                p4k, &materials, &card_path, "", &card_path, opts.texture_mip, mtl_cache,
+            )
+        } else {
+            write_material_sidecar(
+                files, p4k, png_cache, texture_cache, ddna_status_cache, roughness_cache,
+                palettes_manifest_path, &card_path, "", &card_path, &materials, &indices,
+                opts.texture_mip, existing_asset_paths, mtl_cache, opts.texture_container,
+                shader_graphs.as_deref_mut(), opts.reuse_existing_sidecars,
+            )
+        };
+        if let Some(volume) = binding.holo_volume.as_mut() {
+            volume.card_material_sidecar = Some(normalize_material_source_for_manifest(p4k, &path));
+        }
+    }
 }
 
 /// [`write_material_sidecar`], and with `declared_defaults` each submaterial also
@@ -9430,6 +9489,9 @@ mod tests {
     // they require a real `MappedP4k` because the builders adopt P4K-entry
     // casing (there is no in-memory archive to assert literal casing against).
 }
+
+#[path = "decomposed_holo_card.rs"]
+mod holo_card;
 
 #[path = "decomposed_env_probes.rs"]
 mod env_probes;

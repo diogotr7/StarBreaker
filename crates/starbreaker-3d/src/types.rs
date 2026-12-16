@@ -929,6 +929,11 @@ pub struct HoloVolume {
     /// `UISimpleRenderNodeEntityComponentParams.materialName`: the material
     /// the UI canvas is drawn with.
     pub card_material_path: Option<String>,
+    /// Exported `.materials.json` of `card_material_path` (with its shader
+    /// graph under `--shader-graphs`), for `Sphere3D` volumes only: no mesh
+    /// names that material, so the export writes it for the card (WOR-2220).
+    #[serde(default)]
+    pub card_material_sidecar: Option<String>,
     /// State the item enters when the radar powers up
     /// (`SRadarDisplayStateModifier.onSmallRadarEnabled`); the item's default
     /// state is `Off` until then.
