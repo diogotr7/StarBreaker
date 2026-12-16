@@ -11,8 +11,8 @@ use crate::canvas::CanvasWidgetTreeResolver;
 use crate::compose::{ComposeContext, encode_png};
 use crate::defaults::DefaultValueRegistry;
 use crate::error::UiError;
-use crate::hybrid_compose::render_ui_ir_with_swf_overlay;
-use crate::ir_compose::render_ui_ir_document;
+use crate::hybrid_compose::render_ui_ir_with_swf_overlay_cleared;
+use crate::ir_compose::render_ui_ir_document_cleared;
 use crate::style::{ManufacturerStyle, StyleLoader};
 use crate::ui_ir::{UiIrDocument, UiIrTextPayload, UiRendererHint};
 
@@ -20,6 +20,7 @@ mod asset_manifest;
 mod aspect_tag;
 mod canvas_aspect;
 mod host_stage;
+mod rtt_alpha;
 mod style_projection;
 use style_projection::project_canvas_style_entries;
 mod style_selection;
@@ -774,16 +775,19 @@ pub fn render_for_binding_ir_with(
     });
     let atlas = crate::bb_atlas::AtlasLibrary::new(inputs.asset_fetcher, atlas_manufacturer_id);
 
-    let image = timed("render", || -> Result<_, UiError> {
-        match ir.renderer_hint {
-            UiRendererHint::Bb => render_ui_ir_document(&ir, &ctx, &atlas),
-            UiRendererHint::Swf | UiRendererHint::Hybrid => render_ui_ir_with_swf_overlay(
+    // The canvas alpha is the UI's coverage, as in the engine's render
+    // target; the RGB keeps the style background (WOR-2147, `rtt_alpha`).
+    let image = timed("render", || {
+        rtt_alpha::render_with_coverage_alpha(style.background, |clear| match ir.renderer_hint {
+            UiRendererHint::Bb => render_ui_ir_document_cleared(&ir, &ctx, &atlas, clear),
+            UiRendererHint::Swf | UiRendererHint::Hybrid => render_ui_ir_with_swf_overlay_cleared(
                 &ir,
                 &ctx,
                 &atlas,
                 &|key| inputs.loc_fetcher.and_then(|f| f.fetch_loc(key)),
+                clear,
             ),
-        }
+        })
     })?;
     timed("encode", || encode_png(&image))
 }

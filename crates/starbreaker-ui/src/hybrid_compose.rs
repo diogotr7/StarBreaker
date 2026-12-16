@@ -17,7 +17,7 @@ use tiny_skia::{Color, Rect as TskRect};
 use crate::bb_atlas::AtlasLibrary;
 use crate::compose::ComposeContext;
 use crate::error::UiError;
-use crate::ir_compose::render_ui_ir_document;
+use crate::ir_compose::render_ui_ir_document_cleared;
 use crate::swf_render::draw_swf_stage_rgba_in_rect;
 use crate::swf_render::state_select::compute_sample_data_export_ids;
 use crate::ui_ir::UiIrDocument;
@@ -41,6 +41,18 @@ pub fn render_ui_ir_with_swf_overlay(
     atlas: &AtlasLibrary<'_>,
     loc_fn: &dyn Fn(&str) -> Option<String>,
 ) -> Result<RgbaImage, UiError> {
+    render_ui_ir_with_swf_overlay_cleared(document, ctx, atlas, loc_fn, ctx.style.background)
+}
+
+/// [`render_ui_ir_with_swf_overlay`] onto a canvas cleared to `clear`
+/// (see [`crate::ir_compose::render_ui_ir_document_cleared`], WOR-2147).
+pub(crate) fn render_ui_ir_with_swf_overlay_cleared(
+    document: &UiIrDocument,
+    ctx: &ComposeContext<'_>,
+    atlas: &AtlasLibrary<'_>,
+    loc_fn: &dyn Fn(&str) -> Option<String>,
+    clear: crate::canvas::RgbaColor,
+) -> Result<RgbaImage, UiError> {
     let flash_ids: Vec<u32> = document
         .nodes
         .iter()
@@ -49,7 +61,7 @@ pub fn render_ui_ir_with_swf_overlay(
         .collect();
 
     if flash_ids.is_empty() {
-        return render_ui_ir_document(document, ctx, atlas);
+        return render_ui_ir_document_cleared(document, ctx, atlas, clear);
     }
 
     // Collect all node IDs in Flash subtrees (root + all recursive children).
@@ -65,7 +77,7 @@ pub fn render_ui_ir_with_swf_overlay(
             .collect(),
         ..document.clone()
     };
-    let mut image = render_ui_ir_document(&reduced, ctx, atlas)?;
+    let mut image = render_ui_ir_document_cleared(&reduced, ctx, atlas, clear)?;
 
     // Composite the SWF stage at each Flash node's computed_rect.
     let suppressed_swf = compute_sample_data_export_ids(ctx.assets);

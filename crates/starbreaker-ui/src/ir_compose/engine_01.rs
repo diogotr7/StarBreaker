@@ -65,6 +65,18 @@ pub fn render_ui_ir_document(
     ctx: &ComposeContext<'_>,
     atlas: &AtlasLibrary<'_>,
 ) -> Result<RgbaImage, UiError> {
+    render_ui_ir_document_cleared(document, ctx, atlas, ctx.style.background)
+}
+
+/// [`render_ui_ir_document`] onto a canvas cleared to `clear` instead of the
+/// style background. A transparent clear gives the UI's own coverage alpha,
+/// the alpha of the engine's render target (WOR-2147).
+pub(crate) fn render_ui_ir_document_cleared(
+    document: &UiIrDocument,
+    ctx: &ComposeContext<'_>,
+    atlas: &AtlasLibrary<'_>,
+    clear: crate::canvas::RgbaColor,
+) -> Result<RgbaImage, UiError> {
     validate_ui_ir_document(document)
         .map_err(|errors| UiError::RenderError(format!("invalid UI IR: {}", errors.join("; "))))?;
 
@@ -78,8 +90,7 @@ pub fn render_ui_ir_document(
     let mut pixmap = Pixmap::new(document.target_width, document.target_height)
         .ok_or_else(|| UiError::RenderError("pixmap allocation failed".into()))?;
 
-    let bg = &ctx.style.background;
-    pixmap.fill(Color::from_rgba8(bg.r, bg.g, bg.b, bg.a));
+    pixmap.fill(Color::from_rgba8(clear.r, clear.g, clear.b, clear.a));
 
     let mut draw_order: Vec<&UiIrNode> = document.nodes.iter().filter(|node| node.is_active).collect();
     // Keep authored IR order within each layer. Synthetic ids are an
