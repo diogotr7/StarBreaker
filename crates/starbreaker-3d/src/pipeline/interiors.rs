@@ -1737,6 +1737,7 @@ mod tests {
             ui_screen_corners: None,
             ui_map_frame_type: None,
             ui_rtt_stage: None,
+            holo_volume: None,
         }
     }
 

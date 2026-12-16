@@ -904,6 +904,35 @@ pub struct UiBinding {
     /// authored in metres and laid out through this camera. Part of the render
     /// identity. `None` for every pixel-space screen.
     pub ui_rtt_stage: Option<RttStage>,
+    /// The engine-built holo volume of a map/radar display
+    /// (`UIMapEntityComponentParams`), raw from DataCore. `Sphere3D` displays
+    /// have no screen mesh: the engine draws the hologram at `helper_name`
+    /// (WOR-2200). `None` for items without that component.
+    pub holo_volume: Option<HoloVolume>,
+}
+
+/// Raw `UIMapEntityComponentParams` values of one map/radar display
+/// (`pipeline::holo_volume`). Not part of the render identity.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct HoloVolume {
+    /// `frameType`: `Sphere3D` (engine-built volume, no mesh) or
+    /// `Ellipse2DRTT` (drawn on a screen mesh), as authored.
+    pub frame_type: String,
+    /// `displayParams.radius`, metres.
+    pub radius: Option<f32>,
+    /// `displayParams.orientation` (Deg3 x, y, z), degrees, in the helper's frame.
+    pub orientation_deg: Option<[f32; 3]>,
+    /// `displayParams.position`, metres, in the helper's frame.
+    pub position: Option<[f32; 3]>,
+    /// `displayMaterialPath`: the volume's container material.
+    pub display_material_path: Option<String>,
+    /// `UISimpleRenderNodeEntityComponentParams.materialName`: the material
+    /// the UI canvas is drawn with.
+    pub card_material_path: Option<String>,
+    /// State the item enters when the radar powers up
+    /// (`SRadarDisplayStateModifier.onSmallRadarEnabled`); the item's default
+    /// state is `Off` until then.
+    pub powered_view: Option<String>,
 }
 
 pub struct EntityPayload {

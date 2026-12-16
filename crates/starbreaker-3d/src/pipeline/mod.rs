@@ -39,6 +39,7 @@ pub(crate) use self::nmc_bridge::*;
 mod child_payload;
 mod rtt_stage;
 pub(crate) use self::child_payload::*;
+mod holo_volume;
 mod loadout;
 pub use self::loadout::resolve_loadout_meshes;
 pub(crate) use self::loadout::*;

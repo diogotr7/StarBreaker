@@ -299,6 +299,9 @@ fn parse_ui_binding(v: &Value) -> Option<UiBinding> {
                 card_stage_radius_m: v.get("card_stage_radius_m")?.as_f64()? as f32,
             })
         }),
+        holo_volume: obj
+            .get("holo_volume")
+            .and_then(|v| serde_json::from_value(v.clone()).ok()),
     })
 }
 

@@ -641,6 +641,7 @@ pub(crate) fn ui_binding_for_record(db: &Database, record: &Record) -> Option<Ui
     let mut binding = ui_binding_from_components(db, record)?;
     binding.ui_map_frame_type =
         query_string_path(db, record, "Components[UIMapEntityComponentParams].frameType");
+    binding.holo_volume = super::holo_volume::holo_volume_for_record(db, record);
     Some(binding)
 }
 
@@ -706,6 +707,7 @@ fn ui_binding_from_components(db: &Database, record: &Record) -> Option<UiBindin
                 ui_screen_corners: None,
                 ui_map_frame_type: None,
                 ui_rtt_stage: None,
+                holo_volume: None,
             });
         }
     }
@@ -764,6 +766,7 @@ fn ui_binding_from_components(db: &Database, record: &Record) -> Option<UiBindin
                 ui_screen_corners: None,
                 ui_map_frame_type: None,
                 ui_rtt_stage: None,
+                holo_volume: None,
             });
         }
     }
@@ -921,6 +924,7 @@ fn ui_binding_from_components(db: &Database, record: &Record) -> Option<UiBindin
         ui_screen_corners: None,
         ui_map_frame_type: None,
         ui_rtt_stage: super::rtt_stage::ui_rtt_stage_for_record(db, record),
+        holo_volume: None,
     })
 }
 

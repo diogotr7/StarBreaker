@@ -2653,6 +2653,7 @@ fn ui_binding_json(binding: &UiBinding) -> serde_json::Value {
             "field_of_view_deg": s.field_of_view_deg,
             "card_stage_radius_m": s.card_stage_radius_m,
         })),
+        "holo_volume": binding.holo_volume,
     })
 }
 
@@ -4059,6 +4060,7 @@ mod manufacturer_id_tests {
             ui_screen_corners: None,
             ui_map_frame_type: None,
             ui_rtt_stage: None,
+            holo_volume: None,
         };
 
         assert_eq!(generated_ui_type_segment("Objects/Spaceships/Ships/DRAK/Clipper/exterior/test.cga"), "ship");
