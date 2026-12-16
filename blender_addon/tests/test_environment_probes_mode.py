@@ -93,8 +93,10 @@ class RealisticProbeTests(unittest.TestCase):
     def test_package_meshes_inside_a_box_are_hidden_not_only_the_container(self):
         """WOR-1974: the ship's seats and loadout items sit beside the interior container, not
         under it, and the engine has no bounce from them either: a package mesh that lies inside
-        a box is hidden too. The hull spans the whole ship and only reaches a box: it stays, or
-        diffuse rays pass through it from outside. A container mesh that reaches a box is hidden."""
+        a box is hidden too. A container mesh that reaches a box is hidden.
+        WOR-2121: the hull, which only reaches a box, is hidden from diffuse rays too: it stood
+        between the 400i bridge console and its box (0.3x the game). Rays from outside that pass
+        it get nothing from a box since WOR-1956 links each area box to its room's meshes."""
         module, _ = _load_environment_probes()
         anchor = _Object("interior", "EMPTY")
         wall, seat, hull, far = _Object("wall"), _Object("seat"), _Object("hull"), _Object("far")
@@ -104,9 +106,8 @@ class RealisticProbeTests(unittest.TestCase):
         objects = [_Object("package", "EMPTY"), anchor, wall, seat, hull, far]
         module._world_aabb = lambda obj: (obj.name, obj.name)
         module.epu.aabbs_overlap = lambda low, high, box_low, box_high: low != "far"
-        module.epu.aabb_inside = lambda low, high, box_low, box_high: low in ("wall", "seat")
         hidden = module.EnvironmentProbesMixin._hide_rooms_from_probe_rays([anchor], objects, [(0, 1)])
-        self.assertEqual(hidden, 2)
+        self.assertEqual(hidden, 3)
         self.assertFalse(wall.visible_diffuse or wall.visible_glossy)
         self.assertTrue(wall[module.PROP_ENV_PROBE_HID_DIFFUSE] and wall[module.PROP_ENV_PROBE_HID_GLOSSY])
         # WOR-2041: the seat is hidden from diffuse rays only. The engine's screen-space reflection
@@ -115,9 +116,10 @@ class RealisticProbeTests(unittest.TestCase):
         self.assertTrue(seat.visible_glossy)
         self.assertTrue(seat[module.PROP_ENV_PROBE_HID_DIFFUSE])
         self.assertNotIn(module.PROP_ENV_PROBE_HID_GLOSSY, seat)
-        for obj in (hull, far):
-            self.assertTrue(obj.visible_diffuse and obj.visible_glossy)
-            self.assertNotIn(module.PROP_ENV_PROBE_HID_DIFFUSE, obj)
+        self.assertFalse(hull.visible_diffuse)
+        self.assertTrue(hull.visible_glossy)
+        self.assertTrue(far.visible_diffuse and far.visible_glossy)
+        self.assertNotIn(module.PROP_ENV_PROBE_HID_DIFFUSE, far)
 
     def test_container_mesh_that_only_reaches_a_box_is_hidden(self):
         module, _ = _load_environment_probes()
@@ -127,7 +129,6 @@ class RealisticProbeTests(unittest.TestCase):
         anchor.children_recursive = [wall]
         module._world_aabb = lambda obj: (obj.name, obj.name)
         module.epu.aabbs_overlap = lambda *args: True
-        module.epu.aabb_inside = lambda *args: False
         self.assertEqual(module.EnvironmentProbesMixin._hide_rooms_from_probe_rays([anchor], [anchor, wall], [(0, 1)]), 1)
 
     def test_realistic_is_the_default(self):

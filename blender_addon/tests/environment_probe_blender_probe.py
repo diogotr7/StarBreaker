@@ -391,6 +391,19 @@ def main() -> None:
     rows.append({"case": "overlap diffuse probe -Y wall, another container's box in front", "got": got,
                  "want": wall_row["want"], "tolerance": TOLERANCE})
 
+    # The same small box light-linked to another room (the area pass, WOR-1956): the wall point is
+    # outside it, so it must pass the wall's rays on to the boxes that hold the point, not stop
+    # them with an emission the wall does not receive (WOR-2121: the 400i bridge read 0.3x).
+    small_box = next(o for o in bpy.data.objects if o.get(PROP_ENV_PROBE_ID) and "Probe_Small" in o.name)
+    other_room = bpy.data.collections.new("SB Area synthetic other room")
+    other_room.objects.link(bpy.data.objects.new("other_room_marker", None))
+    small_box.light_linking.receiver_collection = other_room
+    got = render_toward(scene, camera, room.matrix_world @ Vector((0, 0, 0)),
+                        room.matrix_world.to_3x3() @ Vector((0, -1, 0)), root / f"l_{len(rows)}.exr")
+    rows.append({"case": "overlap diffuse probe -Y wall, another room's box in front", "got": got,
+                 "want": wall_row["want"], "tolerance": TOLERANCE})
+    small_box.light_linking.receiver_collection = None
+
     # No probe: the room is visible to diffuse rays again and the box is gone.
     ProbeImporter(root, interiors(None), package_root, collection).apply_environment_probes(package_root)
     check("no probe: box removed", not [o for o in bpy.data.objects if o.get(PROP_ENV_PROBE_ID)])

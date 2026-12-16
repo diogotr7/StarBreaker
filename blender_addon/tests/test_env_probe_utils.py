@@ -187,17 +187,6 @@ class BoxTests(unittest.TestCase):
         self.assertTrue(epu.aabbs_overlap(lo, hi, (10.5, 0, 0), (12, 1, 1)))
         self.assertFalse(epu.aabbs_overlap(lo, hi, (11.5, 0, 0), (12, 1, 1)))
 
-    def test_aabb_inside(self) -> None:
-        box = ((0, 0, 0), (4, 4, 4))
-        self.assertTrue(epu.aabb_inside((1, 1, 1), (2, 2, 2), *box))
-        self.assertTrue(epu.aabb_inside((0, 0, 0), (4, 4, 4), *box))  # faces may touch
-        self.assertFalse(epu.aabb_inside((1, 1, 1), (5, 2, 2), *box))  # reaches out of it
-        self.assertFalse(epu.aabb_inside((-10, -10, -10), (10, 10, 10), *box))  # spans it (a hull)
-
-
-class WeightTests(unittest.TestCase):
-    """``TiledLight_ProcessEnvProbe``'s weight (WOR-1828). Falloff values are synthetic."""
-
     def test_attenuation_centre_edges_and_outside(self) -> None:
         att = epu.probe_attenuation([[0, 0, 0], [1, 0, 0], [0.999, 0.999, 0.999], [1.2, 0, 0], [1.5, 1.5, 0]], 0.25)
         # The corner keeps a trace: the engine's cross term is 0.333, not 1/3.

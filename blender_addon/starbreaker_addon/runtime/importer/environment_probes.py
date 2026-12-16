@@ -25,16 +25,21 @@ the Realistic mode (WOR-1897) it only removes the last run's fill. In Game match
    the box-edge falloff (``attenuation_falloff_max``, ``MapCubeToSphere``) and the weights
    ``w_k = (1 − Σ w_j) · a_k`` between overlapping boxes, then multiplies by the gain of each
    engine Ambient light (any container) whose radius reaches the box (WOR-1859: the engine
-   scales the probe term by them; they make no lamp). A ray from a point in no box passes;
+   scales the probe term by them; they make no lamp). A box answers only a ray whose origin is
+   in its own box and passes every other ray on (WOR-2121), so the box that answers holds the
+   origin and its room link (step 4 of the area pass) is the origin's room;
 3. hides from diffuse and glossy rays every mesh under an interior container whose world AABB
-   reaches a box, and from diffuse rays every other mesh of the package whose AABB lies inside a
-   box (the seats, dashboard and loadout items sit beside the container, not under it; WOR-1974),
-   so those rays pass through the room and reach a box: that replaces Cycles' bounce and the
+   reaches a box, and from diffuse rays every other mesh of the package whose AABB reaches a
+   box (the seats, dashboard and loadout items sit beside the container, not under it, WOR-1974;
+   the hull, WOR-2121), so those rays pass through the room and reach a box: that replaces Cycles' bounce and the
    reflections of the room with the cubes. Glossy rays still see the meshes beside the container
    (WOR-2041): the engine's screen-space reflection (``SSRRaytracePS``) shows them in the room's
-   metal; hiding them took the Hyun deep-space cockpit from 0.72 to 0.60 of the game. The hull is not under the container
-   and spans the whole ship: it only reaches a box and stays, or diffuse rays from outside the
-   ship would pass through it (a shadow-side exterior went up to 1.9x where it was hidden).
+   metal; hiding them took the Hyun deep-space cockpit from 0.72 to 0.60 of the game. The engine's
+   probe term has no occlusion, so the hull (canopy glass, the shell around a bridge) must not
+   stand between a room and its box either: kept, it left the 400i bridge console at 0.3x the
+   game (WOR-2121). Hiding it once took a shadow-side exterior to 1.9x (WOR-1974), before the
+   area pass linked each area-limited box to its room's meshes (WOR-1956): an exterior point
+   now gets nothing from those boxes, and the 400i shadow side moved by -3% (the hull's own bounce).
    Shadow, camera and transmission rays still see the room. A probe with no cube (the
    hangar's run-time probe) builds nothing, so its room keeps the Cycles bounce;
 4. turns off multiple importance sampling on the lamps under those containers: the BSDF half
@@ -353,9 +358,9 @@ class EnvironmentProbesMixin:
     @staticmethod
     def _hide_rooms_from_probe_rays(anchors: list[Any], objects: list[Any], boxes: list[tuple[np.ndarray, np.ndarray]]) -> int:
         """Hide from diffuse and glossy rays each mesh under a filled container that reaches a
-        box, and from diffuse rays each other package mesh that lies inside one (WOR-1974: the
-        seats and loadout items sit beside the container; the hull, which only reaches a box,
-        stays; WOR-2041: glossy rays still see them, as the engine's screen-space reflection
+        box, and from diffuse rays each other package mesh that reaches one (WOR-1974: the
+        seats and loadout items sit beside the container; WOR-2121: the hull, which
+        stood between a room and its box; WOR-2041: glossy rays still see them, as the engine's screen-space reflection
         does). Only the visibility it changes is marked and given back."""
         rooms = {obj for anchor in anchors for obj in anchor.children_recursive}
         hidden = 0
@@ -364,8 +369,7 @@ class EnvironmentProbesMixin:
             if obj.type != "MESH" or obj.get(PROP_ENV_PROBE_ID) or not (obj.visible_diffuse or (in_room and obj.visible_glossy)):
                 continue
             low, high = _world_aabb(obj)
-            test = epu.aabbs_overlap if in_room else epu.aabb_inside
-            if not any(test(low, high, box_low, box_high) for box_low, box_high in boxes):
+            if not any(epu.aabbs_overlap(low, high, box_low, box_high) for box_low, box_high in boxes):
                 continue
             if obj.visible_diffuse:
                 obj.visible_diffuse = False
