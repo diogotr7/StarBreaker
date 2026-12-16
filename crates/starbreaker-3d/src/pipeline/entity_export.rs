@@ -695,6 +695,11 @@ fn material_path_is_incompatible_with_mesh(
     let Some(mtl_file) = mtl_file else {
         return false;
     };
+    // A single material (no `<SubMaterials>`) serves every slot, as in the
+    // engine (`crate::material_slots`): it always covers the mesh.
+    if !mtl_file.material_set.sub_materials {
+        return false;
+    }
     !mesh_material_ids_fit_material_count(mesh, mtl_file.materials.len() as u32)
 }
 

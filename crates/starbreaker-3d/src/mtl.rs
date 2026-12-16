@@ -890,7 +890,11 @@ fn parse_sub_material(
     let mut specular = [0.04f32; 3];
     let mut shininess = 128.0f32;
     let mut surface_type = String::new();
-    let mut opacity = 1.0f32;
+    // The material editor never writes `Opacity="0"` (0 of ~70k ship
+    // submaterials): it leaves the attribute out. So a material with no
+    // `Opacity` is fully transparent, which is how the game hides
+    // `fx_transparent_material.mtl` and the `invis` submaterials (WOR-2125).
+    let mut opacity = 0.0f32;
     let mut alpha_test = 0.0f32;
     let mut emissive = [0.0f32; 3];
     let mut glow = 0.0f32;

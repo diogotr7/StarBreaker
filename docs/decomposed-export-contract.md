@@ -1108,7 +1108,11 @@ A sidecar is shared by every mesh of its source `.mtl`. Submesh slots
 follow the engine (`crates/starbreaker-3d/src/material_slots.rs`, CryEngine
 `GetSafeSubMtl`): a `.mtl` without `<SubMaterials>` serves every slot, and a
 slot past a multi-material's submaterials (a mesh compiled against an older
-`.mtl`) draws with the engine default `Materials/material_default.mtl`. Such
+`.mtl`) draws with the engine default `Materials/material_default.mtl`. A
+DataCore material override (`SGeometryDataParams.Material`) without
+`<SubMaterials>` therefore serves every slot of the mesh it is set on; only a
+multi-material override too short for the mesh falls back to the mesh's own
+`.mtl` (WOR-2125). Such
 a mesh's sidecar appends that material at the slot's `index`, so its content
 differs and it is written under a hashed variant of the shared path.
 
@@ -1234,9 +1238,11 @@ Every submaterial also carries `alpha_config`:
   gives `false`. The field is written only with `--shader-graphs`, because it
   needs the shader cache. When it is absent, consumers keep both sides. The
   Blender add-on reads it for its backface-cull group (WOR-1379).
-- `alpha_test` and `opacity`: parsed authored `AlphaTest` and `Opacity`, with the
-  existing parser defaults 0 and 1 respectively when absent. Raw attribute
-  presence remains available in `authored_attributes`.
+- `alpha_test` and `opacity`: parsed authored `AlphaTest` and `Opacity`, both 0
+  when absent. The material editor never writes `Opacity="0"`; it leaves the
+  attribute out, so a missing `Opacity` is a fully transparent (hidden)
+  material (WOR-2125). Raw attribute presence remains available in
+  `authored_attributes`.
 
 Forward emissive cards need soft coverage: reconstruct them as additive or
 translucent unlit surfaces, without imposing a host's default mask threshold.
