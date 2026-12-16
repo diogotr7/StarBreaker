@@ -213,6 +213,81 @@ class PlanarWindowTests(unittest.TestCase):
             self.assertAlmostEqual(value, want, places=6, msg=d)
 
 
+class PlanarConeTests(unittest.TestCase):
+    """A Planar light's spot cone (WOR-2108): ``GetSpotAttenuation`` in ``TiledLight_ProcessLight``.
+
+    The engine uploads ``spotInner = c + c(1 - c)`` and ``falloffWidth = c(1 - c)``,
+    ``c = cos(FOV / 2)`` (``projectorParams.FOV``, exported as ``outer_angle``), and
+    measures the angle from the closest point of the rectangle. Values are synthetic.
+    """
+
+    RAW = {"light_type": "Planar", "plane_width_m": 1.0, "plane_height_m": 0.5, "outer_angle": 40.0}
+
+    def test_only_an_area_lamp_with_a_cone_angle_gets_the_cone(self):
+        cone = MODULE.planar_cone("AREA", self.RAW)
+        self.assertAlmostEqual(cone["cos_outer"], math.cos(math.radians(40.0)))
+        self.assertEqual(cone["half_size"], (0.5, 0.25))
+        self.assertIsNone(MODULE.planar_cone("SPOT", {**self.RAW, "light_type": "Projector"}))
+        self.assertIsNone(MODULE.planar_cone("AREA", {**self.RAW, "outer_angle": None}))
+        self.assertIsNone(MODULE.planar_cone("AREA", {k: v for k, v in self.RAW.items() if k != "plane_width_m"}))
+
+    def test_factor_is_the_engine_spot_attenuation(self):
+        cone = MODULE.planar_cone("AREA", self.RAW)
+        c = math.cos(math.radians(40.0))
+        inner, width = c + c * (1 - c), c * (1 - c)
+
+        def at(degrees, distance=3.0):
+            # Straight out from the rectangle's centre region (x, y inside the panel offset away).
+            a = math.radians(degrees)
+            return (distance * math.sin(a), 0.0, -distance * math.cos(a))
+
+        self.assertAlmostEqual(MODULE.planar_cone_factor(cone, (0.0, 0.0, -2.0)), 1.0)
+        self.assertEqual(MODULE.planar_cone_factor(cone, (0.0, 0.0, 2.0)), 0.0)  # behind the panel
+        for degrees in (10.0, 25.0, 35.0, 39.0, 45.0):
+            p = at(degrees, 50.0)  # far: the closest point is ~ the centre
+            closest = (min(max(p[0], -0.5), 0.5), 0.0, 0.0)
+            q = [p[i] - closest[i] for i in range(3)]
+            cos_t = -q[2] / math.sqrt(sum(v * v for v in q))
+            want = 1.0 - min(max((inner - cos_t) / width, 0.0), 1.0) ** 2
+            self.assertAlmostEqual(MODULE.planar_cone_factor(cone, p), want, places=6, msg=degrees)
+        # Zero from the outer angle on, measured from the closest point of the panel.
+        self.assertEqual(MODULE.planar_cone_factor(cone, (0.5 + 2.0 * math.tan(math.radians(41.0)), 0.0, -2.0)), 0.0)
+        self.assertGreater(MODULE.planar_cone_factor(cone, (0.5 + 2.0 * math.tan(math.radians(20.0)), 0.0, -2.0)), 0.99)
+
+    def test_built_tree_evaluates_to_the_factor(self):
+        import sys
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import fake_nodes
+
+        fake_nodes.install(self)
+        cone = MODULE.planar_cone("AREA", self.RAW)
+        factor = MODULE.build_planar_cone(fake_nodes.Tree("light"), cone)
+        turn = lambda v: (v[1], -v[0], v[2])  # a turned lamp: world -> object
+        unturn = lambda v: (-v[1], v[0], v[2])
+        for shaded in ((0.0, 0.0, -2.0), (1.7, 0.2, -2.0), (2.1, -0.4, -1.5), (0.3, 3.0, -2.0), (0.0, 0.0, 1.0)):
+            for sample in ((0.0, 0.0, 0.0), (0.5, -0.25, 0.0)):
+                to_point = [shaded[i] - sample[i] for i in range(3)]
+                d = math.sqrt(sum(c * c for c in to_point))
+                context = fake_nodes.FakeContext(
+                    ray_length=d, object_coordinate=sample, world_to_object=turn,
+                    incoming=unturn(tuple(c / d for c in to_point)))
+                got = fake_nodes.evaluate(factor, context)
+                self.assertAlmostEqual(got, MODULE.planar_cone_factor(cone, shaded), places=6, msg=(shaded, sample))
+
+    def test_cone_node_is_not_a_game_only_term(self):
+        # The cone is the light's authored beam: it stays in Realistic (lamp_game_terms mutes by node name).
+        import sys
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import fake_nodes
+
+        fake_nodes.install(self)
+        tree = fake_nodes.Tree("light")
+        MODULE.build_planar_cone(tree, MODULE.planar_cone("AREA", self.RAW))
+        names = {n.name for n in tree.nodes}
+        self.assertNotIn(MODULE.FADE_NODE, names)
+        self.assertNotIn(MODULE.CLIP_BOX_NODE, names)
+
+
 class ClipBoxTests(unittest.TestCase):
     """The light clip box (contract Light Records ``clip_box``, WOR-1517). Values are synthetic."""
 

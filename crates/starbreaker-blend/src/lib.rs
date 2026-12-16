@@ -23,12 +23,14 @@ pub mod shape_keys;
 mod idprop;
 mod light_tree;
 mod light_tree_clip;
+mod light_tree_cone;
 mod light_tree_point;
 mod ui_prefix;
 
 pub use idprop::{allocate_idprop_blocks, write_idprop_blocks, IdPropBlocks};
 pub use light_tree::{write_light_node_tree, LightDistance, LightGobo, LightWindow, PlanarWindow};
 pub use light_tree_clip::LampClipBox;
+pub use light_tree_cone::PlanarCone;
 pub use ui_prefix::{startup_ui_prefix_bytes, STARTUP_UI_SCREEN_PTR};
 
 pub const DNA1_BYTES: &[u8] = include_bytes!("dna1_blender501.bin");

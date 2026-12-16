@@ -2,11 +2,12 @@
 //! power from the intensity alone (the engine uploads `I / rb_gpu^2`), the window on
 //! the engine's bulb radius `rb_gpu`, soft size = bulb radius,
 //! area rectangle = plane size, `affects_objects = false` and Ambient lights left out;
-//! the Cycles window (punctual and Planar) and the light clip box (WOR-1517).
+//! the Cycles window (punctual and Planar), the Planar spot cone (WOR-2108) and the
+//! light clip box (WOR-1517).
 
 use super::*;
 use std::f32::consts::PI;
-use starbreaker_blend::{LightWindow, PlanarWindow};
+use starbreaker_blend::{LightWindow, PlanarCone, PlanarWindow};
 
 /// Synthetic light; `extra` overrides fields (values are not game data).
 fn light(extra: serde_json::Value) -> crate::types::LightInfo {
@@ -146,6 +147,8 @@ fn punctual_and_planar_lamps_get_the_cycles_window_a_sun_does_not() {
         light(serde_json::json!({"name": "sun", "light_type": "Sun", "semantic_light_kind": "sun"})),
         light(serde_json::json!({"name": "panel", "light_type": "Planar", "semantic_light_kind": "area",
             "plane_width_m": 1.0, "plane_height_m": 1.0})),
+        light(serde_json::json!({"name": "panel_cone", "light_type": "Planar", "semantic_light_kind": "area",
+            "plane_width_m": 1.5, "plane_height_m": 0.25, "outer_angle": 40.0})),
     ]);
     let window = |name: &str| out.iter().find(|l| l.name == name).unwrap().window;
     assert_eq!(
@@ -161,13 +164,22 @@ fn punctual_and_planar_lamps_get_the_cycles_window_a_sun_does_not() {
     // rb_gpu of a projector needs its angle: no window without one.
     assert_eq!(window("spot_no_angle"), None);
     // The engine fades Planar lights at lightRadius too (WOR-1517).
-    assert_eq!(window("panel"), Some(LightDistance::Planar(PlanarWindow { radius_m: 8.0, fade_fraction: 0.2 })));
+    assert_eq!(window("panel"), Some(LightDistance::Planar(PlanarWindow { radius_m: 8.0, fade_fraction: 0.2, cone: None })));
+    // A Planar light with a projector FOV has the engine's spot cone too (WOR-2108).
+    assert_eq!(
+        window("panel_cone"),
+        Some(LightDistance::Planar(PlanarWindow {
+            radius_m: 8.0,
+            fade_fraction: 0.2,
+            cone: Some(PlanarCone { cos_outer: 40f32.to_radians().cos(), half_size: [0.75, 0.125] }),
+        }))
+    );
     assert_eq!(window("sun"), None);
 }
 
 #[test]
 fn planar_window_is_the_forced_fade_alone() {
-    let w = PlanarWindow { radius_m: 10.0, fade_fraction: 0.2 };
+    let w = PlanarWindow { radius_m: 10.0, fade_fraction: 0.2, cone: None };
     assert_eq!(w.strength(5.0), 1.0);
     assert!((w.strength(9.0) - 0.25).abs() < 1e-5);
     assert_eq!(w.strength(10.5), 0.0);

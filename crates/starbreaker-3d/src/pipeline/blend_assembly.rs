@@ -5301,6 +5301,7 @@ pub fn extract_lights_from_interiors(
                 light_info.outer_angle,
                 light_info.attenuation_tweak,
                 radius,
+                plane_size,
             );
             let lamp = ExtractedLight {
                 name: light_info.name.clone(),

@@ -1093,10 +1093,12 @@ class OrchestrationMixin:
         semantic_light_kind = str(getattr(light, "semantic_light_kind", "") or "").strip().lower()
         from .light_power import (
             build_clip_box,
+            build_planar_cone,
             build_planar_window,
             cycles_window,
             lamp_clip_box,
             makes_lamp,
+            planar_cone,
             planar_window,
             power_per_intensity,
             window_factor,
@@ -1161,7 +1163,8 @@ class OrchestrationMixin:
         lamp_rotation = direction_quaternion or _scene_light_quaternion_to_blender(light.rotation)
         # Cycles has no light cut-off or clip box: the engine's distance terms
         # (rule section 2, "Cycles window"; Planar lights, WOR-1517) and the light
-        # clip box ("Light clip box") go into the light's node tree. EEVEE ignores it.
+        # clip box ("Light clip box") and a Planar light's cone go into the light's node tree.
+        # EEVEE ignores it.
         factors = []
         window = cycles_window(blender_light_type, raw)
         if window is not None:
@@ -1169,6 +1172,10 @@ class OrchestrationMixin:
         planar_radius = planar_window(blender_light_type, raw)
         if planar_radius is not None:
             factors.append(lambda tree: build_planar_window(tree, planar_radius))
+        # A Planar light's spot cone (WOR-2108): its authored beam, in both lighting modes.
+        cone = planar_cone(blender_light_type, raw)
+        if cone is not None:
+            factors.append(lambda tree: build_planar_cone(tree, cone))
         if blender_light_type != "SUN":
             # The box is in the light's frame (scene rotation); the lamp may be turned
             # another way (its basis correction, or a spot aimed by direction_sc).

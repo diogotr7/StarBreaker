@@ -88,8 +88,27 @@ The diffuse term is `C * Ω * mean(NdotL)` over the light's rectangle (5-point
 or form-factor integration), with `Ω` the solid angle of the
 `planeWidth x planeHeight` rectangle. So `C` is again π times the panel's
 radiance, and brightness scales with `intensity * area`, not with the bulb
-radius. The rectangle comes from the projector matrix; that its full size is
-`planeWidth x planeHeight` (not twice that) is an assumption to check.
+radius. The rectangle comes from the projector matrix: row 3 `.xy` is half of
+`planeWidth` / `planeHeight` (Scorpius capture, WOR-2108: `0.1 0.1` for a
+0.2 x 0.2 m panel, `0.25 0.1` for 0.5 x 0.2 m), so its full size is
+`planeWidth x planeHeight`.
+
+**Spot cone (WOR-2108).** `TiledLight_ProcessLight` multiplies a Planar light by
+`GetSpotAttenuation(PdotL, projectorMatrix[3].z, projectorMatrix[3].w)` =
+`1 - saturate((spotInner - PdotL) / falloffWidth)^2`, with `PdotL` the cosine
+off the light's axis of the direction from the closest point of the rectangle.
+Planar is not a projector type, so no gobo is sampled. Every Planar light of the
+captured `TiledLightsProjectorMatricesCB` (400i, Clipper, F7A Mk2, Gladius, Hyun,
+Scorpius: 17 distinct pairs) fits `spotInner = c + c(1 - c)`,
+`falloffWidth = c(1 - c)` (to 5e-6), and on the Scorpius `c = cos(FOV / 2)` of the
+light's `projectorParams.FOV`: its four wing keys (FOV 65) upload
+`0.9755 / 0.1321` (full to 12.8°, zero at 32.5°).
+The export writes the half FOV as `outer_angle`; `scene.blend` lamps
+(`light_tree_cone.rs`) and `create_light` (`build_planar_cone`) put the factor in
+the lamp's node tree, in both lighting modes (it is the light's beam). Before it,
+Blender area lamps emitted over the whole hemisphere: the Scorpius wing keys
+(FOV 65, aimed along the wing) lit the inner wing faces blue where the game
+leaves them almost dark (ext_shadow_left HDR ship ratio 6.63 -> 1.52).
 
 The distance window applies to Planar lights too (WOR-1517): `TiledLight_ProcessLight`
 multiplies every non-ambient light, Planar included, by

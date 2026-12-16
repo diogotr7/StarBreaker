@@ -16,12 +16,13 @@
 //! when it switches light states. Ambient lights get no lamp at all (the caller
 //! skips them, WOR-1448): they scale the engine's ambient term and add no light.
 //! [`cycles_window`] is the lamp's Cycles distance window (punctual and, since
-//! WOR-1517, Planar lights); [`lamp_clip_box`] turns the light's clip box into
+//! WOR-1517, Planar lights, with a Planar light's spot cone since WOR-2108);
+//! [`lamp_clip_box`] turns the light's clip box into
 //! the lamp object's frame for the lamp node tree (rule "Light clip box").
 
 use std::f32::consts::PI;
 
-use starbreaker_blend::{LampClipBox, LightDistance, LightWindow, PlanarWindow};
+use starbreaker_blend::{LampClipBox, LightDistance, LightWindow, PlanarCone, PlanarWindow};
 
 use crate::types::LightClipBox;
 
@@ -79,6 +80,7 @@ pub(super) fn cycles_window(
     outer_angle_deg: Option<f32>,
     attenuation_tweak: f32,
     radius_m: f32,
+    plane_size: Option<(f32, f32)>,
 ) -> Option<LightDistance> {
     if radius_m <= 0.0 {
         return None;
@@ -90,9 +92,22 @@ pub(super) fn cycles_window(
             radius_m,
             fade_fraction: FORCED_FADE_FRACTION,
         })),
-        4 => Some(LightDistance::Planar(PlanarWindow { radius_m, fade_fraction: FORCED_FADE_FRACTION })),
+        4 => Some(LightDistance::Planar(PlanarWindow {
+            radius_m,
+            fade_fraction: FORCED_FADE_FRACTION,
+            cone: planar_cone(outer_angle_deg, plane_size),
+        })),
         _ => None,
     }
+}
+
+/// The spot cone of a Planar light (WOR-2108): `outer_angle` is half its
+/// `projectorParams.FOV`; the rectangle is `planeWidth` (lamp +X) by `planeHeight`.
+/// `None` without an angle in `(0, 90)` degrees or without the plane size.
+fn planar_cone(outer_angle_deg: Option<f32>, plane_size: Option<(f32, f32)>) -> Option<PlanarCone> {
+    let outer = outer_angle_deg.filter(|a| *a > 0.0 && *a < 90.0)?;
+    let (width, height) = plane_size?;
+    Some(PlanarCone { cos_outer: outer.to_radians().cos(), half_size: [width * 0.5, height * 0.5] })
 }
 
 /// The light's clip box (light frame, CryEngine axes) in the frame of its
