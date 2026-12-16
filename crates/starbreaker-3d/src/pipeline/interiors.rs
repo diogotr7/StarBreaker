@@ -1725,6 +1725,7 @@ mod tests {
             dashboard_view_index: None,
             dashboard_screen_slot: None,
             owner_source_file: None,
+            owner_visibility_tags: Vec::new(),
             runtime_image_source: None,
             generated_image_path: None,
             generated_context_manifest_path: None,

@@ -273,6 +273,11 @@ fn parse_ui_binding(v: &Value) -> Option<UiBinding> {
         dashboard_view_index: opt_u32("dashboard_view_index"),
         dashboard_screen_slot: opt_u32("dashboard_screen_slot"),
         owner_source_file: opt_str("owner_source_file"),
+        owner_visibility_tags: obj
+            .get("owner_visibility_tags")
+            .and_then(|v| v.as_array())
+            .map(|tags| tags.iter().filter_map(|t| t.as_str().map(str::to_string)).collect())
+            .unwrap_or_default(),
         runtime_image_source: opt_str("runtime_image_source"),
         generated_image_path: opt_str("generated_image_path"),
         generated_context_manifest_path: opt_str("generated_context_manifest_path"),

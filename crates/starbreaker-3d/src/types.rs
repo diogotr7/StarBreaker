@@ -861,6 +861,12 @@ pub struct UiBinding {
     /// `content_canvas_guid`, if resolved.
     pub dashboard_screen_slot: Option<u32>,
     pub owner_source_file: Option<String>,
+    /// `UIOwnerEntityComponentParams.visibiltyTags` of the owning entity, as
+    /// `Tag.tagName`s, in authored order. Empty when the owner has none. The
+    /// game hides a `Vehicle`-tagged owner's UI when the view leaves the
+    /// seated pilot (free cam; checked in game, WOR-2191). Not part of the
+    /// render identity.
+    pub owner_visibility_tags: Vec<String>,
     pub runtime_image_source: Option<String>,
     pub generated_image_path: Option<String>,
     pub generated_context_manifest_path: Option<String>,

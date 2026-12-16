@@ -647,6 +647,7 @@ pub(crate) fn ui_binding_for_record(db: &Database, record: &Record) -> Option<Ui
 fn ui_binding_from_components(db: &Database, record: &Record) -> Option<UiBinding> {
     let owner_source_file =
         query_string_path(db, record, "Components[UIOwnerEntityComponentParams].element.sourceFile");
+    let owner_visibility_tags = ui_owner_visibility_tags(db, record);
     let runtime_image_source = query_string_path(
         db,
         record,
@@ -693,6 +694,7 @@ fn ui_binding_from_components(db: &Database, record: &Record) -> Option<UiBindin
                 dashboard_view_index: None,
                 dashboard_screen_slot: None,
                 owner_source_file,
+                owner_visibility_tags,
                 runtime_image_source,
                 generated_image_path: None,
                 generated_context_manifest_path: None,
@@ -750,6 +752,7 @@ fn ui_binding_from_components(db: &Database, record: &Record) -> Option<UiBindin
                 dashboard_view_index: None,
                 dashboard_screen_slot: None,
                 owner_source_file,
+                owner_visibility_tags,
                 runtime_image_source,
                 generated_image_path: None,
                 generated_context_manifest_path: None,
@@ -906,6 +909,7 @@ fn ui_binding_from_components(db: &Database, record: &Record) -> Option<UiBindin
         dashboard_view_index: None,
         dashboard_screen_slot: None,
         owner_source_file,
+        owner_visibility_tags,
         runtime_image_source,
         generated_image_path: None,
         generated_context_manifest_path: None,
@@ -1528,6 +1532,32 @@ fn query_value_path<'a>(db: &'a Database<'a>, record: &'a Record, path: &str) ->
         .and_then(|mut values| if values.is_empty() { None } else { Some(values.remove(0)) })
 }
 
+/// The `Tag.tagName`s of the record's `UIOwnerEntityComponentParams.visibiltyTags`
+/// (the field name is misspelt in DataCore), in authored order. A tag reference
+/// that does not resolve is logged and left out.
+fn ui_owner_visibility_tags(db: &Database, record: &Record) -> Vec<String> {
+    let tag_name_path = db.struct_id("Tag").and_then(|id| db.compile_path::<String>(id, "tagName").ok());
+    let mut names = Vec::new();
+    for value in query_value_vec_path(db, record, "Components[UIOwnerEntityComponentParams].visibiltyTags") {
+        let items = match value {
+            Value::Array(items) => items,
+            other => vec![other],
+        };
+        for item in items {
+            let Value::Guid(id) = item else { continue };
+            let name = tag_name_path.as_ref().and_then(|path| {
+                let tag = db.record_by_id(&id)?;
+                db.query_single::<String>(path, tag).ok().flatten()
+            });
+            match name {
+                Some(name) if !name.is_empty() => names.push(name),
+                _ => log::warn!("UI owner visibility tag {id} does not resolve to a Tag.tagName"),
+            }
+        }
+    }
+    names
+}
+
 fn query_value_vec_path<'a>(db: &'a Database<'a>, record: &'a Record, path: &str) -> Vec<Value<'a>> {
     db.compile_path::<Value>(record.struct_id(), path)
         .ok()
@@ -1938,5 +1968,22 @@ mod tests {
         }
         let b = binding_of("Vehicle_Screen_MFD");
         assert_eq!((b.binding_kind.as_str(), b.mfd_holographic), ("mfd", Some(false)));
+    }
+
+    /// Live data (skips without `Data.p4k`): the Gladius HUD projector's UI owner is tagged
+    /// `Vehicle` (hidden in free cam in the game, WOR-2191); the radar display's owner has no tags.
+    #[test]
+    fn live_owner_visibility_tags_follow_ui_owner() {
+        let Ok(p4k) = starbreaker_p4k::open_p4k() else { return };
+        let dcb = p4k.read_file(r"Data\Game2.dcb").or_else(|_| p4k.read_file(r"Data\Game.dcb")).unwrap();
+        let db = Database::from_bytes(&dcb).unwrap();
+        let tags_of = |name: &str| {
+            let record = db.records_by_type_name("EntityClassDefinition")
+                .find(|r| db.resolve_string2(r.name_offset).rsplit('.').next() == Some(name))
+                .unwrap_or_else(|| panic!("{name} record"));
+            ui_binding_for_record(&db, record).unwrap_or_else(|| panic!("{name} binding")).owner_visibility_tags
+        };
+        assert_eq!(tags_of("H_Dashboard_Projector_HUD_AEGS_Gladius_PU"), vec!["Vehicle".to_string()]);
+        assert!(tags_of("Radar_Display_Gladius_PU").is_empty());
     }
 }
