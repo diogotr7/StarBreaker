@@ -564,9 +564,13 @@ impl SubMaterial {
         }
         AlphaConfig::Opaque
     }
-    /// Whether this material should be hidden.
+    /// Whether this material draws nothing whatever its pass: the NoDraw
+    /// shader. Opacity does not hide geometry here: whether it hides or
+    /// blends depends on the shader's pass (an Illum material with opacity
+    /// below 1 draws in its transparent pass with that alpha; DisplayScreen
+    /// and GlassPBR ignore it), which the shader graph resolves (WOR-2125).
     pub fn should_hide(&self) -> bool {
-        self.is_nodraw || self.opacity <= f32::EPSILON
+        self.is_nodraw
     }
 
     /// Whether this material is a decal overlay (needs alpha texture to look
@@ -890,10 +894,12 @@ fn parse_sub_material(
     let mut specular = [0.04f32; 3];
     let mut shininess = 128.0f32;
     let mut surface_type = String::new();
-    // The material editor never writes `Opacity="0"` (0 of ~70k ship
-    // submaterials): it leaves the attribute out. So a material with no
-    // `Opacity` is fully transparent, which is how the game hides
-    // `fx_transparent_material.mtl` and the `invis` submaterials (WOR-2125).
+    // The engine's opacity starts at 0 (CryEngine `CInputLightMaterial::
+    // m_Opacity`) and the material editor leaves `Opacity` out when it is 0
+    // (0 of ~70k ship submaterials write `Opacity="0"`). So a material with no
+    // `Opacity` has opacity 0: an Illum one draws in its transparent pass with
+    // alpha 0, which is how the game hides `fx_transparent_material.mtl`
+    // (WOR-2125). The shader graph binding tables assume the same value.
     let mut opacity = 0.0f32;
     let mut alpha_test = 0.0f32;
     let mut emissive = [0.0f32; 3];
@@ -1296,18 +1302,20 @@ mod tests {
         }
     }
 
-    /// WOR-2125: the material editor never writes `Opacity="0"`; it leaves the
-    /// attribute out, so a material with no `Opacity` is fully transparent and
-    /// hidden (`fx_transparent_material.mtl`, the `invis` submaterials).
+    /// WOR-2125: the engine's opacity starts at 0 and the material editor
+    /// leaves `Opacity` out when it is 0, so a material with no `Opacity` has
+    /// opacity 0 (`fx_transparent_material.mtl`). Opacity alone never drops
+    /// geometry: the shader's pass decides (only NoDraw is hidden here).
     #[test]
-    fn missing_opacity_is_zero_and_hides() {
+    fn missing_opacity_is_zero_and_only_nodraw_hides() {
         let parse = |xml: &str| parse_mtl(&crate::test_xml::encode(xml)).unwrap().materials.remove(0);
         let missing = parse(r#"<Material Shader="Illum" Diffuse="0,0,0"/>"#);
         assert_eq!(missing.opacity, 0.0);
-        assert!(missing.should_hide());
-        let opaque = parse(r#"<Material Shader="Illum" Opacity="1"/>"#);
-        assert_eq!(opaque.opacity, 1.0);
-        assert!(!opaque.should_hide());
+        assert!(!missing.should_hide());
+        let screen = parse(r#"<Material Shader="DisplayScreen"/>"#);
+        assert!(!screen.should_hide());
+        assert_eq!(parse(r#"<Material Shader="Illum" Opacity="1"/>"#).opacity, 1.0);
+        assert!(parse(r#"<Material Shader="NoDraw"/>"#).should_hide());
     }
 
     fn dummy_submaterial(shader: &str, string_gen_mask: &str) -> SubMaterial {

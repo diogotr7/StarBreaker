@@ -1116,7 +1116,8 @@ multi-material override too short for the mesh falls back to the mesh's own
 a mesh's sidecar appends that material at the slot's `index`, so its content
 differs and it is written under a hashed variant of the shared path.
 
-A submaterial that its `.mtl` hides (NoDraw, or zero opacity) is left out of
+A submaterial that its `.mtl` hides (the NoDraw shader; opacity never drops
+geometry, the shader's pass blends with it, WOR-2125) is left out of
 the mesh and the sidecar, unless another `.mtl` of the same paint family draws
 it. The paint family of an entity is its root `.mtl` and the `.mtl` of each of
 its paint variants (`paints.json`); it covers every mesh bound to one of those
@@ -1239,9 +1240,10 @@ Every submaterial also carries `alpha_config`:
   needs the shader cache. When it is absent, consumers keep both sides. The
   Blender add-on reads it for its backface-cull group (WOR-1379).
 - `alpha_test` and `opacity`: parsed authored `AlphaTest` and `Opacity`, both 0
-  when absent. The material editor never writes `Opacity="0"`; it leaves the
-  attribute out, so a missing `Opacity` is a fully transparent (hidden)
-  material (WOR-2125). Raw attribute presence remains available in
+  when absent. The engine's opacity starts at 0 and the material editor leaves
+  `Opacity` out when it is 0, so a missing `Opacity` is opacity 0; the shader
+  graph binding tables use the same value. Whether it hides or blends depends
+  on the shader's pass (WOR-2125). Raw attribute presence remains available in
   `authored_attributes`.
 
 Forward emissive cards need soft coverage: reconstruct them as additive or
