@@ -2387,7 +2387,11 @@ letters, digits, `_` and `-` only.
 - A file that exists is never written again, except a material sidecar
   (`*.materials.json`) whose JSON differs from the one this export makes: it
   names the graph files of the exporter that wrote it, and the add-on refuses
-  a graph of another contract (WOR-2100). A missing file is written to a
+  a graph of another contract (WOR-2100). The sidecar also names its
+  package's `palettes.json` (`palette_contract.shared_manifest`), so an
+  export of another package to the same root rewrites each shared sidecar it
+  touches and the last writer's package wins; the add-on does not read that
+  field. A missing file is written to a
   temporary name (`.<name>.<pid>.<n>.tmp`) in its folder and then renamed.
 - The character folder's `character_build.json` is written first: it claims
   the folder before its meshes. Then the assets, then the package manifests,
