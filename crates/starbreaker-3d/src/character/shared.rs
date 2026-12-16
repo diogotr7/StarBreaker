@@ -67,6 +67,10 @@ pub(crate) struct CharacterPart {
     /// Clothing zones other worn items cover: the source's submeshes in
     /// them are not written ([`CharacterRig::part_payloads`]).
     pub hidden_zones: HashSet<u32>,
+    /// The part's depth in the item tree: the length of its port path (a
+    /// garment on the undersuit is deeper than the undersuit); 0 for a part
+    /// not worn on a port (a head part, the body). See [`CharacterRig::bones`].
+    pub depth: usize,
 }
 
 impl CharacterPart {

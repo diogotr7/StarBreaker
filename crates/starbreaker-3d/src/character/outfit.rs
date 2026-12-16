@@ -364,6 +364,7 @@ impl Outfit {
             skeleton: b.skeleton.clone(),
             source: b.source.clone(),
             hidden_zones: self.body_hidden_zones.clone(),
+            depth: 0,
         });
         let garments = self.garments.iter().map(|g| CharacterPart {
             name: stem(&g.garment.geometry),
@@ -371,6 +372,7 @@ impl Outfit {
             skeleton: g.skeleton.clone(),
             source: g.source.clone(),
             hidden_zones: g.hidden_zones.clone(),
+            depth: g.garment.port_path.len(),
         });
         body.chain(garments).collect()
     }
