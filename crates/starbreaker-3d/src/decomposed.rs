@@ -3905,6 +3905,14 @@ fn generated_ui_asset_name(binding: &UiBinding) -> String {
     for candidate in candidates.into_iter().flatten() {
         let cleaned = sanitize_identifier(candidate);
         if !cleaned.is_empty() {
+            // An MFD whose dashboard disables the body background renders the
+            // same content canvas without it (WOR-2158); keep it apart from a
+            // screen that shows the background.
+            let cleaned = if binding.mfd_background_enabled == Some(false) {
+                format!("{cleaned}_no_background")
+            } else {
+                cleaned
+            };
             // Transit screens render per FLOOR (the loc key is part of the
             // render identity) — suffix the floor so per-floor PNGs don't
             // collide on the shared canvas name.
@@ -4003,6 +4011,28 @@ mod manufacturer_id_tests {
     fn unknown_prefix_returns_none() {
         assert_eq!(derive_manufacturer_id("Vehicle_Screen_MFD"), None);
         assert_eq!(derive_manufacturer_id(""), None);
+    }
+
+    /// An MFD with the dashboard's body background disabled renders apart from
+    /// one with it (another render key and PNG name); enabled or unknown keep
+    /// the plain name (WOR-2158).
+    #[test]
+    fn mfd_without_background_renders_apart() {
+        let shown = UiBinding {
+            binding_kind: "mfd".into(),
+            content_canvas_record_name: Some("BuildingBlocks_Canvas.MC_S_Power_Master".into()),
+            mfd_background_enabled: Some(true),
+            ..Default::default()
+        };
+        let hidden = UiBinding { mfd_background_enabled: Some(false), ..shown.clone() };
+        let unknown = UiBinding { mfd_background_enabled: None, ..shown.clone() };
+        assert_eq!(generated_ui_asset_name(&shown), "buildingblocks_canvas_mc_s_power_master");
+        assert_eq!(generated_ui_asset_name(&unknown), "buildingblocks_canvas_mc_s_power_master");
+        assert_eq!(
+            generated_ui_asset_name(&hidden),
+            "buildingblocks_canvas_mc_s_power_master_no_background"
+        );
+        assert_ne!(ui_render_key(&shown), ui_render_key(&hidden));
     }
 
     #[test]

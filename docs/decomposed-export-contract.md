@@ -2275,6 +2275,7 @@ not serialized.
 | `dashboard_view_index` / `dashboard_screen_slot` | u32 or null | `View[]` index and `screens[]` slot in the dashboard canvas def that supplied `content_canvas_guid`. |
 | `screen_name_loc_key` | string or null | Localization key for the MFD screen name from the resolved `SMFDView.name` (e.g. `@ui_MFD_View_TargetStatus`), injected into the frame canvas's `text_ScreenName` footer. `null` for non-MFD bindings. |
 | `transit_location_loc_key` | string or null | Localization key of the transit location a lift-call console serves (nearest `SCTransitDestination`). It sets the console's floor-name heading and is part of the render identity. |
+| `mfd_background_enabled` | bool or null | For `mfd` bindings: the seat dashboard's `SMFD.backgroundEnabled` for this screen (`SCItemSeatDashboardParams.MFDParams.MFDs[]`, matched by `helper_name`). The engine pushes it as the MFD namespace boolean that gates the content view's body background; `false` (the 400i holographic pilot MFDs) renders the UI without that backplate. Part of the render identity. `null` when no dashboard entry names the screen (WOR-2158). |
 | `owner_source_file` | string or null | Host SWF path of the owning UI component. |
 | `runtime_image_source` | string or null | Runtime image source, when authored. |
 | `generated_image_path` | string or null | Export-root-relative path of the generated PNG (see below). `null` when rendering failed. |
@@ -2308,6 +2309,8 @@ Data/UI/Generated/{ui_type}/{manufacturer}/{ship}/{asset}.png
   `source_entity_name`, and `binding_kind`, lowercased with characters outside
   `[a-z0-9_-]` replaced by `_`. Transit screens append their floor
   (`transit_location_loc_key` without `@`) so per-floor renders don't collide.
+  An MFD with `mfd_background_enabled: false` appends `_no_background` before
+  that (WOR-2158).
 
 Example: `Data/UI/Generated/ship/drak/Clipper/mesh_end_screen_plane.png`.
 
@@ -2323,7 +2326,7 @@ that ignores alpha sees no change. Before WOR-2147 every pixel had alpha 255.
 
 Paths are names, not content hashes. Each distinct render identity
 (`UiRenderKey`: canvas GUIDs, kind, helper, dashboard view/slot, loc keys,
-host SWF, screen aspect) is rendered once and reused across placements. When
+MFD background gate, host SWF, screen aspect) is rendered once and reused across placements. When
 two bindings map to the same path, the first file written wins.
 
 Every export that produced generated UI files also writes
