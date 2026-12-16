@@ -107,8 +107,8 @@
     "PER_MATERIAL.MatDifColor.w": {
       "attribute": "Opacity",
       "absent": {
-        "value": 1.0,
-        "assumed": "assumed: 1, an opaque material. The export reads the same value for a material with no Opacity attribute: crates/starbreaker-3d/src/mtl.rs (opacity starts at 1)."
+        "value": 0.0,
+        "assumed": "assumed: 0, the engine default (CryEngine CInputLightMaterial::m_Opacity starts at 0; the material editor omits Opacity when it is 0, WOR-2125). The export reads the same value for a material with no Opacity attribute: crates/starbreaker-3d/src/mtl.rs (opacity starts at 0)."
       }
     },
     "PER_MATERIAL.MatSpecColor.x": {

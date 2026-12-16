@@ -695,6 +695,11 @@ fn material_path_is_incompatible_with_mesh(
     let Some(mtl_file) = mtl_file else {
         return false;
     };
+    // A single material (no `<SubMaterials>`) serves every slot, as in the
+    // engine (`crate::material_slots`): it always covers the mesh.
+    if !mtl_file.material_set.sub_materials {
+        return false;
+    }
     !mesh_material_ids_fit_material_count(mesh, mtl_file.materials.len() as u32)
 }
 
@@ -806,7 +811,29 @@ mod tests {
 
     #[test]
     fn mesh_material_ids_detect_material_override_that_cannot_cover_mesh() {
-        let mesh = crate::Mesh {
+        let mesh = slots_0_and_2_mesh();
+        assert!(mesh_material_ids_fit_material_count(&mesh, 3));
+        assert!(!mesh_material_ids_fit_material_count(&mesh, 2));
+    }
+
+    /// WOR-2125: a DataCore material override that is a single material (no
+    /// `<SubMaterials>`) serves every slot of the mesh (`material_slots`), so
+    /// the export keeps it instead of falling back to the mesh's own `.mtl`
+    /// (the Gladius retro thrusters' `fx_transparent_material.mtl`).
+    #[test]
+    fn single_material_override_covers_every_mesh_slot() {
+        let mesh = slots_0_and_2_mesh();
+        let single = mtl::parse_mtl(&crate::test_xml::encode(r#"<Material Shader="Illum"/>"#)).unwrap();
+        assert!(!material_path_is_incompatible_with_mesh(&mesh, Some(&single)));
+        let multi = mtl::parse_mtl(&crate::test_xml::encode(
+            r#"<Material MtlFlags="256"><SubMaterials><Material Shader="Illum"/></SubMaterials></Material>"#,
+        ))
+        .unwrap();
+        assert!(material_path_is_incompatible_with_mesh(&mesh, Some(&multi)));
+    }
+
+    fn slots_0_and_2_mesh() -> crate::Mesh {
+        crate::Mesh {
             positions: Vec::new(),
             indices: Vec::new(),
             uvs: None,
@@ -842,10 +869,7 @@ mod tests {
             scaling_max: [0.0; 3],
             skin: None,
             morph_targets: Vec::new(),
-        };
-
-        assert!(mesh_material_ids_fit_material_count(&mesh, 3));
-        assert!(!mesh_material_ids_fit_material_count(&mesh, 2));
+        }
     }
 
     #[test]

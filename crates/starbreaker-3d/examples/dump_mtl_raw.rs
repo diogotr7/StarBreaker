@@ -32,7 +32,7 @@ fn walk(xml: &CryXml, node: &CryXmlNode, depth: usize) {
         let name = attr(xml, node, "Name").unwrap_or("");
         let shader = attr(xml, node, "Shader").unwrap_or("");
         let gen_mask = attr(xml, node, "StringGenMask").unwrap_or("");
-        let opacity = attr(xml, node, "Opacity").unwrap_or("1");
+        let opacity = attr(xml, node, "Opacity").unwrap_or("0 (absent)");
         let alpha_test = attr(xml, node, "AlphaTest").unwrap_or("0");
         println!("\n{}Material: {} (shader={}, opacity={}, alphaTest={})",
             "  ".repeat(depth), name, shader, opacity, alpha_test);
