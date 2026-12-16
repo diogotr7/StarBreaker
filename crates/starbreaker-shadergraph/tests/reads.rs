@@ -122,6 +122,8 @@ impl Inputs for Shader<'_> {
             Channel::Color(c) => texel[c as usize],
             Channel::Alpha => texel[3],
             Channel::Constant(v) => v,
+            // The engine's texture holds the colour times the alpha.
+            Channel::Premultiplied(c) => texel[c as usize] * texel[3],
         })
     }
 }
@@ -190,6 +192,22 @@ fn the_channels_of_a_read_follow_the_layout_of_the_image() {
     let (g, roots) = case.plain().unwrap();
     assert_eq!(g.node(roots[2]).op, Op::TexChannel(3));
     assert_eq!(g.const_bits(roots[3]), Some(0.25f32.to_bits()));
+}
+
+#[test]
+fn a_premultiplied_channel_is_the_colour_of_the_image_times_its_alpha() {
+    let mut g = Graph::new();
+    let (u, v) = (g.leaf(Kind::F, "u"), g.leaf(Kind::F, "v"));
+    let ui = g.tex(read("Ui", "wrap", 2), &[u, v], None);
+    let roots = (0..4).map(|c| g.tex_channel(ui, c)).collect();
+    let premultiplied = [Channel::Premultiplied(0), Channel::Premultiplied(1), Channel::Premultiplied(2), Channel::Alpha];
+    let textures = BTreeMap::from([("Ui".to_owned(), TextureInput { channels: premultiplied, ..texture("Ui") })]);
+    let case = Case { g, roots, textures };
+    // At the centre of a pixel, where a filter gives the pixel alone.
+    let (before, after, _) = case.both(&[("u", 2.5 / 8.0), ("v", 1.5 / 4.0)]);
+    assert_near(&before, &after);
+    let texel = pixel("Ui", 2, 1);
+    assert!((after[0] - texel[0] * texel[3]).abs() < 1e-5 && texel[3] < 0.99, "{after:?} {texel:?}");
 }
 
 #[test]

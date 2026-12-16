@@ -109,6 +109,8 @@ pub(crate) enum EmptySlot {
 pub(crate) const RENDER_TO_TEXTURE: &str = "$RenderToTexture";
 
 const IMAGE: [Channel; 4] = [Channel::Color(0), Channel::Color(1), Channel::Color(2), Channel::Alpha];
+const PREMULTIPLIED: [Channel; 4] =
+    [Channel::Premultiplied(0), Channel::Premultiplied(1), Channel::Premultiplied(2), Channel::Alpha];
 
 /// The virtual file of a slot whose image is the decal texture of the
 /// object's tint palette. The record is for all objects that use the
@@ -162,13 +164,17 @@ fn resolve(
         text(slot, "source_path").is_some_and(|s| s.eq_ignore_ascii_case(RENDER_TO_TEXTURE))
     });
     if render_target {
-        // The UI images that the exporter writes are sRGB colour with straight alpha.
+        // The UI images that the exporter writes are sRGB colour with straight
+        // alpha. The game's render target is premultiplied (linear colour
+        // times alpha), and the screen shaders multiply by the alpha again
+        // when the premultiplied flag is off, as on the 400i holo MFD
+        // (WOR-2174). So the shader reads the colour times the alpha.
         let input = TextureInput {
             unorm: false,
             name: name.clone(),
             class: InputClass::Texture,
             encoding: Encoding::Srgb,
-            channels: IMAGE,
+            channels: PREMULTIPLIED,
             margin: [0.0, 0.0],
             volume: None,
             layer: layer.map(str::to_owned),

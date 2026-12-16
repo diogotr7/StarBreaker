@@ -40,6 +40,10 @@ pub enum Channel {
     Alpha,
     /// The image does not have the channel.
     Constant(f32),
+    /// A colour channel of the image (0 to 2) after the decode, times the
+    /// alpha: the shader's texture is premultiplied and the exported image
+    /// is straight (the UI render target, WOR-2174).
+    Premultiplied(u8),
 }
 
 /// One texture of the shader and the image that the export gives it.
@@ -191,6 +195,10 @@ fn channel(g: &mut Graph, tex: NodeId, t: &TextureInput, channel: u8) -> NodeId 
         Channel::Color(c) => g.tex_channel(tex, c % 3),
         Channel::Alpha => g.tex_channel(tex, 3),
         Channel::Constant(v) => g.float(v),
+        Channel::Premultiplied(c) => {
+            let (colour, alpha) = (g.tex_channel(tex, c % 3), g.tex_channel(tex, 3));
+            g.op(ScalarOp::Mul, &[colour, alpha])
+        }
     }
 }
 

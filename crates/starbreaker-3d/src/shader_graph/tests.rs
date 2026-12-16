@@ -626,7 +626,11 @@ fn a_slot_with_the_render_target_is_the_ui_image_of_the_object() {
     let t = textures_no_slot(&table, &screen, &mut |_| Err(String::new()));
     let ui = &t.inputs["MacroMap"];
     assert_eq!((ui.class, ui.encoding), (InputClass::Texture, Encoding::Srgb));
-    assert_eq!(ui.channels, [Channel::Color(0), Channel::Color(1), Channel::Color(2), Channel::Alpha]);
+    // The game's UI atlas is premultiplied, and the screen shaders multiply
+    // by the alpha again (WOR-2174): the graph gives the linear colour times
+    // the alpha of the straight image.
+    let premultiplied = [Channel::Premultiplied(0), Channel::Premultiplied(1), Channel::Premultiplied(2), Channel::Alpha];
+    assert_eq!(ui.channels, premultiplied);
     assert_eq!(t.paths["MacroMap"], RENDER_TO_TEXTURE);
     // A virtual slot with another source is still a slot with no file.
     let other = serde_json::json!({"texture_slots": [slot("TexSlot1", "base_color", "$Other", None)]});

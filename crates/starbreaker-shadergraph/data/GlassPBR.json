@@ -611,7 +611,7 @@
     },
     "PER_INSTANCE.RenderToTextureSizeParams[1].w": {
       "value": 0.0,
-      "assumed": "assumed: 0, no flag bits. Bit 512 divides the UI colour by its alpha (a premultiplied render target); the exported UI image has straight alpha (crates/starbreaker-ui/src/pipeline/mod.rs: straight RGBA8), so it must not be divided. Bit 256 selects the fixed exposure, only with an exposure fit, see RenderToTextureSizeParams[1].y."
+      "assumed": "assumed: 0, no flag bits. Bit 512 divides the UI colour by its alpha (the game's render target is premultiplied). The texture input gives that premultiplied colour, the linear colour of the straight exported UI image times its alpha (crates/starbreaker-3d/src/shader_graph/textures.rs), so the shader multiplies by the alpha again as in the game with the bit off: measured on the 400i holo MFD, whose 0.1-alpha fill shows at colour times alpha squared (WOR-2174). Bit 256 selects the fixed exposure, only with an exposure fit, see RenderToTextureSizeParams[1].y."
     }
   },
   "material_textures": {
