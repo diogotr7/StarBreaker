@@ -234,6 +234,7 @@ fn main() {
         transit_location_loc_key: None,
         host_swf_path: None,
         screen_aspect_w_over_h: None,
+        mfd_background_enabled: None,
     };
     let inputs = PipelineInputs {
         binding: &binding,

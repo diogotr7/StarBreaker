@@ -351,20 +351,28 @@ pub(crate) fn load_child_payloads(
     };
     // Pre-resolve MFD default content canvases keyed by geometry name (helper_name).
     // Each MFD binding is looked up by name rather than positionally.
-    let mfd_canvases_by_parent: HashMap<String, HashMap<String, (String, Option<String>, Option<String>)>> = {
-        let mut map = HashMap::new();
+    // The same dashboard also authors each MFD's `backgroundEnabled` (WOR-2158).
+    type MfdCanvases = HashMap<String, (String, Option<String>, Option<String>)>;
+    let (mfd_canvases_by_parent, mfd_backgrounds_by_parent) = {
+        let mut canvases_map: HashMap<String, MfdCanvases> = HashMap::new();
+        let mut backgrounds_map: HashMap<String, HashMap<String, bool>> = HashMap::new();
         for spec in &specs {
             let parent_name = &spec.parent_entity_name;
-            if map.contains_key(parent_name) {
+            if canvases_map.contains_key(parent_name) {
                 continue;
             }
-            let canvases = find_entity_record_by_name(db, parent_name)
-                .map(|parent_record| collect_mfd_default_canvases(db, parent_record))
+            let parent_record = find_entity_record_by_name(db, parent_name);
+            let canvases = parent_record
+                .map(|record| collect_mfd_default_canvases(db, record))
+                .unwrap_or_default();
+            let backgrounds = parent_record
+                .map(|record| collect_mfd_background_enabled(db, record))
                 .unwrap_or_default();
             // Always insert (even empty) to prevent re-querying the same parent.
-            map.insert(parent_name.clone(), canvases);
+            canvases_map.insert(parent_name.clone(), canvases);
+            backgrounds_map.insert(parent_name.clone(), backgrounds);
         }
-        map
+        (canvases_map, backgrounds_map)
     };
     let mut ui_bindings_by_parent = HashMap::<String, Vec<UiBinding>>::new();
     let mut direct_ui_bindings = Vec::with_capacity(specs.len());
@@ -376,7 +384,12 @@ pub(crate) fn load_child_payloads(
             } else {
                 Some(spec.parent_node_name.clone())
             };
-    // For bindings without an inline content canvas, attempt to resolve
+            if binding.binding_kind == "mfd" {
+                binding.mfd_background_enabled = binding.helper_name.as_deref().and_then(|h| {
+                    mfd_backgrounds_by_parent.get(&spec.parent_entity_name)?.get(h).copied()
+                });
+            }
+            // For bindings without an inline content canvas, attempt to resolve
             // one from the parent vehicle's data.  MFD screens and physical screens
             // are both matched by geometry name (helper_name).
             if binding.content_canvas_guid.is_none()
@@ -665,6 +678,7 @@ pub(crate) fn ui_binding_for_record(db: &Database, record: &Record) -> Option<Ui
                 content_canvas_record_name: None,
                 screen_name_loc_key: None,
                 transit_location_loc_key: None,
+                mfd_background_enabled: None,
                 dashboard_view_index: None,
                 dashboard_screen_slot: None,
                 owner_source_file,
@@ -718,6 +732,7 @@ pub(crate) fn ui_binding_for_record(db: &Database, record: &Record) -> Option<Ui
                 content_canvas_record_name: None,
                 screen_name_loc_key: None,
                 transit_location_loc_key: None,
+                mfd_background_enabled: None,
                 dashboard_view_index: None,
                 dashboard_screen_slot: None,
                 owner_source_file,
@@ -868,6 +883,7 @@ pub(crate) fn ui_binding_for_record(db: &Database, record: &Record) -> Option<Ui
         content_canvas_record_name: None,
         screen_name_loc_key: None,
                 transit_location_loc_key: None,
+                mfd_background_enabled: None,
         dashboard_view_index: None,
         dashboard_screen_slot: None,
         owner_source_file,
@@ -1333,6 +1349,38 @@ pub(crate) fn collect_mfd_default_canvases(
     }
 
     result
+}
+
+/// Each MFD's `SMFD.backgroundEnabled` from a dashboard entity's
+/// `SCItemSeatDashboardParams.MFDParams.MFDs[]`, keyed by geometry name.
+/// The engine pushes it as the MFD namespace boolean `backgroundenabled`,
+/// which gates the content view's body background (WOR-2158: the 400i
+/// holographic pilot MFDs author `false`). Empty when the two arrays do not
+/// line up, so no screen is given another screen's flag.
+pub(crate) fn collect_mfd_background_enabled(
+    db: &Database,
+    dashboard_entity_record: &Record,
+) -> HashMap<String, bool> {
+    let base = "Components[SCItemSeatDashboardParams].MFDParams.MFDs[SMFD]";
+    let struct_id = dashboard_entity_record.struct_id();
+    let names: Vec<String> = db
+        .compile_path::<String>(struct_id, &format!("{base}.geometryName"))
+        .ok()
+        .and_then(|c| db.query::<String>(&c, dashboard_entity_record).ok())
+        .unwrap_or_default();
+    let flags: Vec<bool> = db
+        .compile_path::<bool>(struct_id, &format!("{base}.backgroundEnabled"))
+        .ok()
+        .and_then(|c| db.query::<bool>(&c, dashboard_entity_record).ok())
+        .unwrap_or_default();
+    if names.len() != flags.len() {
+        return HashMap::new();
+    }
+    names
+        .into_iter()
+        .zip(flags)
+        .filter(|(name, _)| !name.is_empty())
+        .collect()
 }
 
 fn value_stringish(value: &Value<'_>) -> Option<String> {
@@ -1804,5 +1852,29 @@ mod tests {
             let cast_canvas = canvas_of(cast).expect(cast);
             assert!(got.values().all(|c| c.0 != cast_canvas), "{cast} on an MFD: {got:#?}");
         }
+    }
+
+    /// Live data (skips without `Data.p4k`). Each MFD's background gate is the
+    /// dashboard's own `SMFD.backgroundEnabled` (WOR-2158): the 400i
+    /// holographic pilot MFDs author `false` (the game shows lines only), the
+    /// Clipper's physical MFDs `true` (its captures show the backplate).
+    #[test]
+    fn live_mfd_background_enabled_follows_dashboard() {
+        let Ok(p4k) = starbreaker_p4k::open_p4k() else { return };
+        let dcb = p4k.read_file(r"Data\Game2.dcb").or_else(|_| p4k.read_file(r"Data\Game.dcb")).unwrap();
+        let db = Database::from_bytes(&dcb).unwrap();
+        let flags_of = |name: &str| {
+            let record = db.records_by_type_name("EntityClassDefinition")
+                .find(|r| db.resolve_string2(r.name_offset).rsplit('.').next() == Some(name))
+                .unwrap_or_else(|| panic!("{name} record"));
+            collect_mfd_background_enabled(&db, record)
+        };
+        let orig = flags_of("ORIG_400i_Dashboard_Pilot");
+        for screen in ["Screen_Support_Left", "Screen_Support_Right", "Screen_MFD_Left", "Screen_MFD_Right"] {
+            assert_eq!(orig.get(screen), Some(&false), "{screen}: {orig:?}");
+        }
+        let clipper = flags_of("DRAK_Clipper_Dashboard");
+        assert_eq!(clipper.len(), 3, "{clipper:?}");
+        assert!(clipper.values().all(|enabled| *enabled), "{clipper:?}");
     }
 }

@@ -2633,6 +2633,7 @@ fn ui_binding_json(binding: &UiBinding) -> serde_json::Value {
         "content_canvas_record_name": binding.content_canvas_record_name,
         "screen_name_loc_key": binding.screen_name_loc_key,
         "transit_location_loc_key": binding.transit_location_loc_key,
+        "mfd_background_enabled": binding.mfd_background_enabled,
         "dashboard_view_index": binding.dashboard_view_index,
         "dashboard_screen_slot": binding.dashboard_screen_slot,
         "owner_source_file": binding.owner_source_file,
@@ -4026,6 +4027,7 @@ mod manufacturer_id_tests {
             content_canvas_record_name: None,
             screen_name_loc_key: None,
             transit_location_loc_key: None,
+            mfd_background_enabled: None,
             dashboard_view_index: None,
             dashboard_screen_slot: None,
             owner_source_file: None,
@@ -5434,6 +5436,9 @@ struct UiRenderKey {
     /// Per-floor transit location: two lift-call consoles on different floors
     /// render different headings, so the loc key is part of render identity.
     transit_location_loc_key: Option<String>,
+    /// The dashboard's MFD background gate: the same content canvas renders
+    /// with or without the body background (WOR-2158).
+    mfd_background_enabled: Option<bool>,
     owner_source_file: Option<String>,
     screen_aspect_bits: Option<u32>,
 }
@@ -5449,6 +5454,7 @@ fn ui_render_key(binding: &UiBinding) -> UiRenderKey {
         dashboard_screen_slot: binding.dashboard_screen_slot,
         screen_name_loc_key: binding.screen_name_loc_key.clone(),
         transit_location_loc_key: binding.transit_location_loc_key.clone(),
+        mfd_background_enabled: binding.mfd_background_enabled,
         owner_source_file: binding.owner_source_file.clone(),
         screen_aspect_bits: binding.ui_screen_aspect_w_over_h.map(f32::to_bits),
     }

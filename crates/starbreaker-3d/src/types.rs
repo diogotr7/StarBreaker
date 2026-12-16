@@ -837,6 +837,13 @@ pub struct UiBinding {
     /// (e.g. `@ui_interactor_carrack_garage` → "SUB DECK"). Part of the render
     /// identity: two consoles on different floors render different images.
     pub transit_location_loc_key: Option<String>,
+    /// For `mfd` bindings: the seat dashboard's `SMFD.backgroundEnabled` for
+    /// this screen (`SCItemSeatDashboardParams.MFDParams.MFDs[]`, matched by
+    /// geometry name = `helper_name`). The engine pushes it as the MFD
+    /// namespace boolean that gates the content view's body background; the
+    /// 400i holographic pilot MFDs author `false` (lines only, WOR-2158). Part
+    /// of the render identity. `None` when no dashboard entry names the screen.
+    pub mfd_background_enabled: Option<bool>,
     /// View index in the parent dashboard's `SCItemUIView_DashboardCanvasDef.View[]`
     /// array that provided `content_canvas_guid`, if resolved.
     pub dashboard_view_index: Option<u32>,

@@ -239,6 +239,14 @@ pub struct UiBindingView<'a> {
     /// `M_Physical_Screen` canvas or the SWF content-bounds heuristic. `None`
     /// keeps the prior canvas/SWF sizing; the `mfd` frame path ignores it.
     pub screen_aspect_w_over_h: Option<f32>,
+    /// The seat dashboard's `SMFD.backgroundEnabled` for this MFD screen
+    /// (`SCItemSeatDashboardParams.MFDParams.MFDs[]`, matched by geometry
+    /// name). The engine pushes it as the MFD namespace boolean
+    /// `backgroundenabled`, which gates the content view's body background
+    /// (`M_Eng_MFDContent.background_Main`): the 400i holographic pilot MFDs
+    /// author `false` and show lines only. When set, it overlays
+    /// [`MFD_BACKGROUND_ENABLED_PATH`]; `None` keeps the registry value.
+    pub mfd_background_enabled: Option<bool>,
 }
 
 /// All inputs required by pipeline entrypoints.
@@ -292,30 +300,48 @@ pub struct UiRenderOutput {
 /// `SCTransitDestination` metadata via the binding's loc key.
 const TRANSIT_PANEL_LOCATION_PATH: &str = "transitdisplay.panelLocation";
 
-/// Per-binding registry overlay for a transit screen: resolve the binding's
-/// floor loc key to its LOCALIZED name and pin it at
-/// [`TRANSIT_PANEL_LOCATION_PATH`] (the engine pushes the already-localized
-/// string; `BindingsLocalizedVariable` stringifies the variable verbatim).
-/// Returns `None` for non-transit bindings so the shared registry is reused
-/// untouched — the clone (incl. the localization map) is paid only by the few
-/// transit screens per ship.
-fn transit_overlay_registry(
+/// The MFD namespace boolean the seat dashboard pushes from
+/// `SMFD.backgroundEnabled`; `M_Eng_MFDContent.background_Main` reads it
+/// (`BindingsBooleanVariable`, inherited namespace). A binding path, not a
+/// game-data value; the value comes from the dashboard record.
+const MFD_BACKGROUND_ENABLED_PATH: &str = "backgroundenabled";
+
+/// Per-binding registry overlay: values the engine pushes per screen rather
+/// than per ship.
+/// - A transit screen: the binding's floor loc key, LOCALIZED, at
+///   [`TRANSIT_PANEL_LOCATION_PATH`] (the engine pushes the already-localized
+///   string; `BindingsLocalizedVariable` stringifies the variable verbatim).
+/// - An MFD screen: its dashboard `SMFD.backgroundEnabled` at
+///   [`MFD_BACKGROUND_ENABLED_PATH`] (WOR-2158).
+///
+/// Returns `None` when the binding sets neither, so the shared registry is
+/// reused untouched; the clone (incl. the localization map) is paid only by
+/// the few screens that need it.
+fn binding_overlay_registry(
     binding: &UiBindingView<'_>,
     defaults: &DefaultValueRegistry,
 ) -> Option<DefaultValueRegistry> {
-    let key = binding.transit_location_loc_key?.trim();
-    if key.is_empty() {
+    let transit_key = binding
+        .transit_location_loc_key
+        .map(str::trim)
+        .filter(|key| !key.is_empty());
+    if transit_key.is_none() && binding.mfd_background_enabled.is_none() {
         return None;
     }
-    let localized = defaults
-        .lookup_localization(key)
-        .unwrap_or(key.trim_start_matches('@'))
-        .to_string();
     let mut overlay = defaults.clone();
-    overlay.insert_path(
-        TRANSIT_PANEL_LOCATION_PATH,
-        crate::canvas::Value::Str(localized),
-    );
+    if let Some(key) = transit_key {
+        let localized = defaults
+            .lookup_localization(key)
+            .unwrap_or(key.trim_start_matches('@'))
+            .to_string();
+        overlay.insert_path(
+            TRANSIT_PANEL_LOCATION_PATH,
+            crate::canvas::Value::Str(localized),
+        );
+    }
+    if let Some(enabled) = binding.mfd_background_enabled {
+        overlay.insert_path(MFD_BACKGROUND_ENABLED_PATH, crate::canvas::Value::Bool(enabled));
+    }
     Some(overlay)
 }
 
@@ -352,10 +378,10 @@ fn compile_ir_for_binding_with_assets(
     inputs: &PipelineInputs<'_>,
     defaults: &DefaultValueRegistry,
 ) -> Result<(UiIrDocument, crate::swf_assets::SwfAssetLibrary), UiError> {
-    // A transit screen overlays its floor name onto the shared registry
-    // (per-binding value; see `transit_overlay_registry`).
-    let transit_overlay = transit_overlay_registry(inputs.binding, defaults);
-    let defaults = transit_overlay.as_ref().unwrap_or(defaults);
+    // Per-screen engine values (transit floor name, MFD background gate)
+    // overlay the shared registry; see `binding_overlay_registry`.
+    let binding_overlay = binding_overlay_registry(inputs.binding, defaults);
+    let defaults = binding_overlay.as_ref().unwrap_or(defaults);
     let b = inputs.binding;
 
     // Phase 6: for mfd bindings with a distinct frame canvas, compile the frame

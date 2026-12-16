@@ -128,6 +128,7 @@ pub fn render_ui_binding_png(
         transit_location_loc_key: binding.transit_location_loc_key.as_deref(),
         host_swf_path: binding.owner_source_file.as_deref(),
         screen_aspect_w_over_h: binding.ui_screen_aspect_w_over_h,
+        mfd_background_enabled: binding.mfd_background_enabled,
     };
     let effective_guid = binding
         .content_canvas_guid
@@ -217,6 +218,7 @@ pub fn compile_ui_binding_ir_json(
         transit_location_loc_key: binding.transit_location_loc_key.as_deref(),
         host_swf_path: binding.owner_source_file.as_deref(),
         screen_aspect_w_over_h: binding.ui_screen_aspect_w_over_h,
+        mfd_background_enabled: binding.mfd_background_enabled,
     };
     let effective_guid = binding
         .content_canvas_guid
