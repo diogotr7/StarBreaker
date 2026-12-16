@@ -1759,6 +1759,33 @@ fn the_exposure_state_is_a_view_input_of_each_family_that_reads_it() {
     }
 }
 
+/// `RTT_HasPremultipliedSrc()` is `(asuint(RenderToTextureSizeParams[1].w)
+/// & 0x200) != 0` (renderToTextureLib). The render target input gives the
+/// game's premultiplied atlas value (WOR-2174), and the engine sets the flag
+/// per draw. The 400i holo MFD (UIPlane) shows a 0.1-alpha fill at c·a², so
+/// the flag is off there; the Gladius physical MFDs (DisplayScreen) show
+/// their low-alpha fills at c·a or brighter, so the flag is on there: the
+/// shader divides by the alpha and multiplies by it again (WOR-2199).
+#[test]
+fn the_premultiplied_source_flag_follows_the_family() {
+    let all = tables().expect("the shipped tables parse");
+    let flag = |family: &str| {
+        let t = all.iter().find(|t| t.family == family).expect(family);
+        let m = MaterialValues::default();
+        let mut g = Graph::new();
+        let w = g.leaf(Kind::F, "PER_INSTANCE.RenderToTextureSizeParams[1].w");
+        let bits = g.op(ScalarOp::F2Bits, &[w]);
+        let (mask, zero) = (g.int(0x200), g.int(0));
+        let and = g.op(ScalarOp::BAnd, &[bits, mask]);
+        let on = g.op(ScalarOp::INe, &[and, zero]);
+        let v = specialize(&g, &[on], &TableBinding::new(t, &m)).unwrap();
+        v.graph.const_bits(v.roots[0]).unwrap_or_else(|| panic!("{family}: the flag folds")) != 0
+    };
+    assert!(flag("DisplayScreen"));
+    assert!(!flag("UIPlane"));
+    assert!(!flag("GlassPBR"));
+}
+
 #[test]
 fn a_view_input_says_why_and_names_a_known_input() {
     let json = include_str!("../data/DisplayScreen.json");

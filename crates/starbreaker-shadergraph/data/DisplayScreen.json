@@ -621,8 +621,8 @@
       "assumed": "assumed: 0, no mip bias on the reads of the UI image. The engine sets a bias for the size of the render target; the exported image has its own size, and Blender selects its own detail."
     },
     "PER_INSTANCE.RenderToTextureSizeParams[1].w": {
-      "value": 0.0,
-      "assumed": "assumed: 0, no flag bits. Bit 512 divides the UI colour by its alpha (the game's render target is premultiplied). The texture input gives that premultiplied colour, the linear colour of the straight exported UI image times its alpha (crates/starbreaker-3d/src/shader_graph/textures.rs), so the shader multiplies by the alpha again as in the game with the bit off: measured on the 400i holo MFD, whose 0.1-alpha fill shows at colour times alpha squared (WOR-2174). Bit 256 selects the fixed exposure, only with an exposure fit, see RenderToTextureSizeParams[1].y."
+      "value": 7.174648e-43,
+      "assumed": "assumed: the bits 0x200 (the float 7.174648e-43), flag PremultipliedSrc on, no other flag bits. The engine sets the flags for each draw; no material or game data has them. Bit 512 divides the UI colour by its alpha (the game's render target is premultiplied). The texture input gives that premultiplied colour, the linear colour of the straight exported UI image times its alpha (crates/starbreaker-3d/src/shader_graph/textures.rs). With the bit on, glassLib divides by the alpha and multiplies by it once (emissiveBack *= emissiveTex.a), so the screen shows colour times alpha: measured on the Gladius physical MFDs, whose low-alpha fills show at colour times alpha or brighter in the game; with the bit off they were 0.35x to 0.51x of that (WOR-2199). The holo MFD (UIPlane) has the bit off (WOR-2174). Bit 256 selects the fixed exposure, only with an exposure fit, see RenderToTextureSizeParams[1].y."
     },
     "PER_INSTANCE.RandomValue.x": {
       "value": 0.5,
