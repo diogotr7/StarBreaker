@@ -344,6 +344,7 @@ def ensure_to_principled_group(lighting_type: str) -> Any:
         ("OUTPUT", "Shader", "NodeSocketShader"),
     ))
     items = {item.name: item for item in tree.interface.items_tree if getattr(item, "in_out", "") == "INPUT"}
+    # A kept input keeps its old default unless it is listed in _NEUTRAL.
     for output, neutral in _NEUTRAL.items():
         items[TO_PRINCIPLED_INPUTS[output]].default_value = neutral
     nodes, links = tree.nodes, tree.links
