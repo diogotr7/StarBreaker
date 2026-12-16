@@ -28,7 +28,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::bb_scene::{BbNode, BbNodeId, BbScene, BbValue};
+use crate::bb_scene::{BbCoordinateMethod, BbNode, BbNodeId, BbScene, BbValue};
 
 /// The RTT camera of a world-root preview scene whose cards use the stage
 /// radius. Built from the source entity's DataCore components by the exporter.
@@ -60,8 +60,18 @@ impl RttStage {
 /// Rewrite every metre measurement of `scene` into canvas units for `stage`,
 /// and anchor each root at the canvas centre (the camera axis). Measurements
 /// inside a Flash-rendered subtree are pixels already and stay as they are.
-/// Returns `false` (scene untouched) when the stage or canvas is degenerate.
+///
+/// Only a `useRaw` canvas keeps its raw (metre) units in the stage. The same
+/// preview scene also hosts the holographic MFD / physical screens
+/// (`vehicle_screen_mfd_holographic_*`, FOV 5, radius 2), whose canvases are
+/// `auto` with `Percent` roots: those fit to the display and stay pixel-space.
+/// (Census, 16 Dec 2026: all 109 HUD projector canvases are `useRaw` with
+/// `Fixed` metre roots; all 8 holo-display canvases are `auto`.)
+/// Returns `false` (scene untouched) for any other canvas or a degenerate stage.
 pub fn metre_scene_to_canvas_units(scene: &mut BbScene, stage: RttStage) -> bool {
+    if scene.coordinate_method != BbCoordinateMethod::UseRaw {
+        return false;
+    }
     let Some(k) = stage.canvas_units_per_metre(scene.canvas_size.1) else {
         return false;
     };
@@ -190,6 +200,16 @@ mod tests {
         assert!((k - 540.0).abs() < 1e-3, "{k}");
         assert_eq!(RttStage { field_of_view_deg: 0.0, card_stage_radius_m: 1.0 }.canvas_units_per_metre(1080.0), None);
         assert_eq!(RttStage { field_of_view_deg: 90.0, card_stage_radius_m: 0.0 }.canvas_units_per_metre(1080.0), None);
+    }
+
+    #[test]
+    fn an_auto_canvas_on_the_same_stage_stays_pixel_space() {
+        // Holographic MFDs share the preview scene but author `auto` canvases.
+        let mut scene = metre_hud_scene();
+        scene.coordinate_method = BbCoordinateMethod::Auto;
+        let before = layout(&scene, 1920, 1080).rects;
+        assert!(!metre_scene_to_canvas_units(&mut scene, RttStage { field_of_view_deg: 5.0, card_stage_radius_m: 2.0 }));
+        assert_eq!(layout(&scene, 1920, 1080).rects, before);
     }
 
     #[test]

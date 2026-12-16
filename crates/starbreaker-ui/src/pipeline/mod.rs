@@ -255,8 +255,8 @@ pub struct UiBindingView<'a> {
     /// [`MFD_HOLOGRAPHIC_PATH`]; `None` leaves the binding unset.
     pub mfd_holographic: Option<bool>,
     /// The source entity's RTT camera when its preview scene is a world-root
-    /// RTT whose cards use the stage radius (HUD projectors): the canvas is
-    /// then authored in metres and laid out through this camera
+    /// RTT whose cards use the stage radius (HUD projectors): a `useRaw` canvas
+    /// is then authored in metres and laid out through this camera
     /// ([`crate::bb_layout::metre_scene_to_canvas_units`]). `None` for every
     /// pixel-space screen.
     pub rtt_stage: Option<crate::bb_layout::RttStage>,
