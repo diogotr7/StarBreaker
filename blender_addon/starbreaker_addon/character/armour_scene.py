@@ -126,7 +126,7 @@ def _remove(anchor: bpy.types.Object) -> None:
 # --- bones ---------------------------------------------------------------
 
 
-_REST_TOLERANCE = 1e-5
+_REST_TOLERANCE = 1e-4  # metres; Blender keeps a rest matrix to about 3e-5
 
 
 def _rest(bone: dict) -> Matrix:
