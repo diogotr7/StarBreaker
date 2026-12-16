@@ -679,6 +679,7 @@ pub(crate) fn ui_binding_for_record(db: &Database, record: &Record) -> Option<Ui
                 screen_name_loc_key: None,
                 transit_location_loc_key: None,
                 mfd_background_enabled: None,
+                mfd_holographic: None,
                 dashboard_view_index: None,
                 dashboard_screen_slot: None,
                 owner_source_file,
@@ -733,6 +734,7 @@ pub(crate) fn ui_binding_for_record(db: &Database, record: &Record) -> Option<Ui
                 screen_name_loc_key: None,
                 transit_location_loc_key: None,
                 mfd_background_enabled: None,
+                mfd_holographic: None,
                 dashboard_view_index: None,
                 dashboard_screen_slot: None,
                 owner_source_file,
@@ -884,6 +886,9 @@ pub(crate) fn ui_binding_for_record(db: &Database, record: &Record) -> Option<Ui
         screen_name_loc_key: None,
                 transit_location_loc_key: None,
                 mfd_background_enabled: None,
+                mfd_holographic: (binding_kind == "mfd")
+                    .then(|| query_mfd_is_holographic(db, record))
+                    .flatten(),
         dashboard_view_index: None,
         dashboard_screen_slot: None,
         owner_source_file,
@@ -1383,6 +1388,21 @@ pub(crate) fn collect_mfd_background_enabled(
         .collect()
 }
 
+/// The MFD screen item's `ItemDashboardScreenMFDParams.isHolographic`. The
+/// engine pushes it as the MFD boolean `holographicMFD` (next to the struct's
+/// field name in the client binary), which gates `M_Eng_MFDContent`'s
+/// full-frame `image_GroundingTexture` fill (WOR-2169). `None` when the item
+/// has no MFD params.
+pub(crate) fn query_mfd_is_holographic(db: &Database, record: &Record) -> Option<bool> {
+    let compiled = db
+        .compile_path::<bool>(
+            record.struct_id(),
+            "Components[ItemDashboardScreenMFDParams].isHolographic",
+        )
+        .ok()?;
+    db.query::<bool>(&compiled, record).ok()?.into_iter().next()
+}
+
 fn value_stringish(value: &Value<'_>) -> Option<String> {
     match value {
         Value::String(text) => (!text.is_empty()).then_some((*text).to_string()),
@@ -1876,5 +1896,27 @@ mod tests {
         let clipper = flags_of("DRAK_Clipper_Dashboard");
         assert_eq!(clipper.len(), 3, "{clipper:?}");
         assert!(clipper.values().all(|enabled| *enabled), "{clipper:?}");
+    }
+
+    /// Live data (skips without `Data.p4k`). The MFD binding carries the screen
+    /// item's `isHolographic` (WOR-2169): the 400i holographic MFD items author
+    /// `true`, the physical `Vehicle_Screen_MFD` (Gladius, Clipper) `false`.
+    #[test]
+    fn live_mfd_binding_carries_is_holographic() {
+        let Ok(p4k) = starbreaker_p4k::open_p4k() else { return };
+        let dcb = p4k.read_file(r"Data\Game2.dcb").or_else(|_| p4k.read_file(r"Data\Game.dcb")).unwrap();
+        let db = Database::from_bytes(&dcb).unwrap();
+        let binding_of = |name: &str| {
+            let record = db.records_by_type_name("EntityClassDefinition")
+                .find(|r| db.resolve_string2(r.name_offset).rsplit('.').next() == Some(name))
+                .unwrap_or_else(|| panic!("{name} record"));
+            ui_binding_for_record(&db, record).unwrap_or_else(|| panic!("{name} binding"))
+        };
+        for name in ["Vehicle_Screen_MFD_Holographic_ORIG_400i_L", "Vehicle_Screen_MFD_Holographic_ORIG_400i_R"] {
+            let b = binding_of(name);
+            assert_eq!((b.binding_kind.as_str(), b.mfd_holographic), ("mfd", Some(true)), "{name}");
+        }
+        let b = binding_of("Vehicle_Screen_MFD");
+        assert_eq!((b.binding_kind.as_str(), b.mfd_holographic), ("mfd", Some(false)));
     }
 }

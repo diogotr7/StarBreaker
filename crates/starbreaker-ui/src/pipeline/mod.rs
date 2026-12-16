@@ -247,6 +247,13 @@ pub struct UiBindingView<'a> {
     /// author `false` and show lines only. When set, it overlays
     /// [`MFD_BACKGROUND_ENABLED_PATH`]; `None` keeps the registry value.
     pub mfd_background_enabled: Option<bool>,
+    /// The MFD screen item's `ItemDashboardScreenMFDParams.isHolographic`.
+    /// The engine pushes it as the MFD boolean `holographicMFD`, which gates
+    /// the content view's full-frame `image_GroundingTexture` fill
+    /// (`M_Eng_MFDContent`, `Background` @ 0.1): on for holographic MFDs, off
+    /// for physical MFD screens (WOR-2169). When set, it overlays
+    /// [`MFD_HOLOGRAPHIC_PATH`]; `None` leaves the binding unset.
+    pub mfd_holographic: Option<bool>,
 }
 
 /// All inputs required by pipeline entrypoints.
@@ -306,15 +313,23 @@ const TRANSIT_PANEL_LOCATION_PATH: &str = "transitdisplay.panelLocation";
 /// game-data value; the value comes from the dashboard record.
 const MFD_BACKGROUND_ENABLED_PATH: &str = "backgroundenabled";
 
+/// The MFD boolean the engine pushes from the screen item's
+/// `ItemDashboardScreenMFDParams.isHolographic`;
+/// `M_Eng_MFDContent.image_GroundingTexture.IsActive` reads it
+/// (`BindingsBooleanVariable`, root namespace). A binding path, not a
+/// game-data value; the value comes from the screen item record.
+const MFD_HOLOGRAPHIC_PATH: &str = "holographicmfd";
+
 /// Per-binding registry overlay: values the engine pushes per screen rather
 /// than per ship.
 /// - A transit screen: the binding's floor loc key, LOCALIZED, at
 ///   [`TRANSIT_PANEL_LOCATION_PATH`] (the engine pushes the already-localized
 ///   string; `BindingsLocalizedVariable` stringifies the variable verbatim).
 /// - An MFD screen: its dashboard `SMFD.backgroundEnabled` at
-///   [`MFD_BACKGROUND_ENABLED_PATH`] (WOR-2158).
+///   [`MFD_BACKGROUND_ENABLED_PATH`] (WOR-2158), and its item's
+///   `isHolographic` at [`MFD_HOLOGRAPHIC_PATH`] (WOR-2169).
 ///
-/// Returns `None` when the binding sets neither, so the shared registry is
+/// Returns `None` when the binding sets none of them, so the shared registry is
 /// reused untouched; the clone (incl. the localization map) is paid only by
 /// the few screens that need it.
 fn binding_overlay_registry(
@@ -325,7 +340,10 @@ fn binding_overlay_registry(
         .transit_location_loc_key
         .map(str::trim)
         .filter(|key| !key.is_empty());
-    if transit_key.is_none() && binding.mfd_background_enabled.is_none() {
+    if transit_key.is_none()
+        && binding.mfd_background_enabled.is_none()
+        && binding.mfd_holographic.is_none()
+    {
         return None;
     }
     let mut overlay = defaults.clone();
@@ -341,6 +359,9 @@ fn binding_overlay_registry(
     }
     if let Some(enabled) = binding.mfd_background_enabled {
         overlay.insert_path(MFD_BACKGROUND_ENABLED_PATH, crate::canvas::Value::Bool(enabled));
+    }
+    if let Some(holographic) = binding.mfd_holographic {
+        overlay.insert_path(MFD_HOLOGRAPHIC_PATH, crate::canvas::Value::Bool(holographic));
     }
     Some(overlay)
 }

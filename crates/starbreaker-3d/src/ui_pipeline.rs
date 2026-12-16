@@ -129,6 +129,7 @@ pub fn render_ui_binding_png(
         host_swf_path: binding.owner_source_file.as_deref(),
         screen_aspect_w_over_h: binding.ui_screen_aspect_w_over_h,
         mfd_background_enabled: binding.mfd_background_enabled,
+        mfd_holographic: binding.mfd_holographic,
     };
     let effective_guid = binding
         .content_canvas_guid
@@ -219,6 +220,7 @@ pub fn compile_ui_binding_ir_json(
         host_swf_path: binding.owner_source_file.as_deref(),
         screen_aspect_w_over_h: binding.ui_screen_aspect_w_over_h,
         mfd_background_enabled: binding.mfd_background_enabled,
+        mfd_holographic: binding.mfd_holographic,
     };
     let effective_guid = binding
         .content_canvas_guid

@@ -1721,6 +1721,7 @@ mod tests {
             screen_name_loc_key: None,
             transit_location_loc_key: None,
             mfd_background_enabled: None,
+            mfd_holographic: None,
             dashboard_view_index: None,
             dashboard_screen_slot: None,
             owner_source_file: None,

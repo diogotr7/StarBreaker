@@ -144,13 +144,24 @@ impl log::Log for StderrLogger {
 }
 static LOGGER: StderrLogger = StderrLogger;
 
+/// A `0|1|false|true` env flag; unset is `None`.
+fn env_flag(name: &str) -> Option<bool> {
+    std::env::var(name)
+        .ok()
+        .map(|v| v != "0" && !v.eq_ignore_ascii_case("false"))
+}
+
 fn main() {
     if std::env::var("MFD_IR_DUMP_LOG").as_deref() == Ok("1") {
         let _ = log::set_logger(&LOGGER);
         log::set_max_level(log::LevelFilter::Info);
     }
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../ships/dcb_canvas/libs/foundry/records")
+    // `UI_WORKSPACE_ROOT` relocates the workspace (worktree runs; testing.md).
+    let workspace = std::env::var_os("UI_WORKSPACE_ROOT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../.."));
+    let root = workspace
+        .join("ships/dcb_canvas/libs/foundry/records")
         .canonicalize()
         .expect("record mirror at ../ships/dcb_canvas/libs/foundry/records");
     // Index ONLY the UI-support subtrees the canvas fetcher resolves against
@@ -234,7 +245,11 @@ fn main() {
         transit_location_loc_key: None,
         host_swf_path: None,
         screen_aspect_w_over_h: None,
-        mfd_background_enabled: None,
+        // `MFD_BACKGROUND_ENABLED=0|1` mirrors the seat dashboard's
+        // `SMFD.backgroundEnabled`, `MFD_HOLOGRAPHIC=0|1` the screen item's
+        // `isHolographic`; unset keeps the registry value.
+        mfd_background_enabled: env_flag("MFD_BACKGROUND_ENABLED"),
+        mfd_holographic: env_flag("MFD_HOLOGRAPHIC"),
     };
     let inputs = PipelineInputs {
         binding: &binding,

@@ -269,6 +269,7 @@ fn parse_ui_binding(v: &Value) -> Option<UiBinding> {
         screen_name_loc_key: opt_str("screen_name_loc_key"),
         transit_location_loc_key: opt_str("transit_location_loc_key"),
         mfd_background_enabled: obj.get("mfd_background_enabled").and_then(|v| v.as_bool()),
+        mfd_holographic: obj.get("mfd_holographic").and_then(|v| v.as_bool()),
         dashboard_view_index: opt_u32("dashboard_view_index"),
         dashboard_screen_slot: opt_u32("dashboard_screen_slot"),
         owner_source_file: opt_str("owner_source_file"),

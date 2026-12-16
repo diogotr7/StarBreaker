@@ -2634,6 +2634,7 @@ fn ui_binding_json(binding: &UiBinding) -> serde_json::Value {
         "screen_name_loc_key": binding.screen_name_loc_key,
         "transit_location_loc_key": binding.transit_location_loc_key,
         "mfd_background_enabled": binding.mfd_background_enabled,
+        "mfd_holographic": binding.mfd_holographic,
         "dashboard_view_index": binding.dashboard_view_index,
         "dashboard_screen_slot": binding.dashboard_screen_slot,
         "owner_source_file": binding.owner_source_file,
@@ -3913,6 +3914,13 @@ fn generated_ui_asset_name(binding: &UiBinding) -> String {
             } else {
                 cleaned
             };
+            // A holographic MFD keeps the content view's grounding fill that a
+            // physical MFD screen hides (WOR-2169).
+            let cleaned = if binding.mfd_holographic == Some(true) {
+                format!("{cleaned}_holographic")
+            } else {
+                cleaned
+            };
             // Transit screens render per FLOOR (the loc key is part of the
             // render identity) — suffix the floor so per-floor PNGs don't
             // collide on the shared canvas name.
@@ -4035,6 +4043,27 @@ mod manufacturer_id_tests {
         assert_ne!(super::ui_render_key(&shown), super::ui_render_key(&hidden));
     }
 
+    /// A holographic MFD keeps the grounding fill a physical one hides, so it
+    /// renders apart (another render key and PNG name); physical or unknown
+    /// keep the plain name (WOR-2169).
+    #[test]
+    fn holographic_mfd_renders_apart() {
+        let physical = UiBinding {
+            binding_kind: "mfd".into(),
+            content_canvas_record_name: Some("BuildingBlocks_Canvas.MC_S_Power_Master".into()),
+            mfd_background_enabled: Some(false),
+            mfd_holographic: Some(false),
+            ..Default::default()
+        };
+        let holo = UiBinding { mfd_holographic: Some(true), ..physical.clone() };
+        let unknown = UiBinding { mfd_holographic: None, ..physical.clone() };
+        let base = "buildingblocks_canvas_mc_s_power_master_no_background";
+        assert_eq!(generated_ui_asset_name(&physical), base);
+        assert_eq!(generated_ui_asset_name(&unknown), base);
+        assert_eq!(generated_ui_asset_name(&holo), format!("{base}_holographic"));
+        assert_ne!(super::ui_render_key(&physical), super::ui_render_key(&holo));
+    }
+
     #[test]
     fn ui_generated_path_is_structured() {
         let binding = UiBinding {
@@ -4058,6 +4087,7 @@ mod manufacturer_id_tests {
             screen_name_loc_key: None,
             transit_location_loc_key: None,
             mfd_background_enabled: None,
+            mfd_holographic: None,
             dashboard_view_index: None,
             dashboard_screen_slot: None,
             owner_source_file: None,
@@ -5469,6 +5499,9 @@ struct UiRenderKey {
     /// The dashboard's MFD background gate: the same content canvas renders
     /// with or without the body background (WOR-2158).
     mfd_background_enabled: Option<bool>,
+    /// The screen item's `isHolographic`: a holographic MFD keeps the
+    /// grounding fill a physical one hides (WOR-2169).
+    mfd_holographic: Option<bool>,
     owner_source_file: Option<String>,
     screen_aspect_bits: Option<u32>,
 }
@@ -5485,6 +5518,7 @@ fn ui_render_key(binding: &UiBinding) -> UiRenderKey {
         screen_name_loc_key: binding.screen_name_loc_key.clone(),
         transit_location_loc_key: binding.transit_location_loc_key.clone(),
         mfd_background_enabled: binding.mfd_background_enabled,
+        mfd_holographic: binding.mfd_holographic,
         owner_source_file: binding.owner_source_file.clone(),
         screen_aspect_bits: binding.ui_screen_aspect_w_over_h.map(f32::to_bits),
     }

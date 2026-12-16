@@ -232,6 +232,7 @@ fn trace_for_canvas(
         host_swf_path: None,
         screen_aspect_w_over_h: None,
         mfd_background_enabled: None,
+        mfd_holographic: None,
     };
 
     let inputs = PipelineInputs {

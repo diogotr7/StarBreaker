@@ -2276,6 +2276,7 @@ not serialized.
 | `screen_name_loc_key` | string or null | Localization key for the MFD screen name from the resolved `SMFDView.name` (e.g. `@ui_MFD_View_TargetStatus`), injected into the frame canvas's `text_ScreenName` footer. `null` for non-MFD bindings. |
 | `transit_location_loc_key` | string or null | Localization key of the transit location a lift-call console serves (nearest `SCTransitDestination`). It sets the console's floor-name heading and is part of the render identity. |
 | `mfd_background_enabled` | bool or null | For `mfd` bindings: the seat dashboard's `SMFD.backgroundEnabled` for this screen (`SCItemSeatDashboardParams.MFDParams.MFDs[]`, matched by `helper_name`). The engine pushes it as the MFD namespace boolean that gates the content view's body background; `false` (the 400i holographic pilot MFDs) renders the UI without that backplate. Part of the render identity. `null` when no dashboard entry names the screen (WOR-2158). |
+| `mfd_holographic` | bool or null | For `mfd` bindings: the screen item's `ItemDashboardScreenMFDParams.isHolographic`. The engine pushes it as the MFD boolean `holographicMFD`, which gates the content view's full-frame grounding fill (`Background` colour at 0.1 alpha): `true` (the 400i holographic MFDs) keeps it, `false` (physical `Vehicle_Screen_MFD` screens) hides it. Part of the render identity. `null` when the item has no MFD params (WOR-2169). |
 | `owner_source_file` | string or null | Host SWF path of the owning UI component. |
 | `runtime_image_source` | string or null | Runtime image source, when authored. |
 | `generated_image_path` | string or null | Export-root-relative path of the generated PNG (see below). `null` when rendering failed. |
@@ -2310,7 +2311,7 @@ Data/UI/Generated/{ui_type}/{manufacturer}/{ship}/{asset}.png
   `[a-z0-9_-]` replaced by `_`. Transit screens append their floor
   (`transit_location_loc_key` without `@`) so per-floor renders don't collide.
   An MFD with `mfd_background_enabled: false` appends `_no_background` before
-  that (WOR-2158).
+  that (WOR-2158), then `_holographic` when `mfd_holographic: true` (WOR-2169).
 
 Example: `Data/UI/Generated/ship/drak/Clipper/mesh_end_screen_plane.png`.
 

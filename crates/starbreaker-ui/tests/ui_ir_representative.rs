@@ -121,6 +121,7 @@ fn compile_ir_for_representative_fixtures_validates() {
         host_swf_path: None,
         screen_aspect_w_over_h: None,
         mfd_background_enabled: None,
+        mfd_holographic: None,
         };
 
         let inputs = PipelineInputs {
@@ -168,6 +169,7 @@ fn stable_hash_is_repeatable_for_representative_fixture() {
         host_swf_path: None,
         screen_aspect_w_over_h: None,
         mfd_background_enabled: None,
+        mfd_holographic: None,
     };
 
     let inputs = PipelineInputs {

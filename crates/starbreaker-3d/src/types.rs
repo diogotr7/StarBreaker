@@ -844,6 +844,13 @@ pub struct UiBinding {
     /// 400i holographic pilot MFDs author `false` (lines only, WOR-2158). Part
     /// of the render identity. `None` when no dashboard entry names the screen.
     pub mfd_background_enabled: Option<bool>,
+    /// For `mfd` bindings: the screen item's own
+    /// `ItemDashboardScreenMFDParams.isHolographic`. The engine pushes it as
+    /// the MFD boolean `holographicMFD`, which gates the content view's
+    /// full-frame `image_GroundingTexture` fill (`Background` @ 0.1): on for the
+    /// 400i holographic MFDs, off for physical MFD screens (WOR-2169). Part of
+    /// the render identity. `None` when the item has no MFD params.
+    pub mfd_holographic: Option<bool>,
     /// View index in the parent dashboard's `SCItemUIView_DashboardCanvasDef.View[]`
     /// array that provided `content_canvas_guid`, if resolved.
     pub dashboard_view_index: Option<u32>,

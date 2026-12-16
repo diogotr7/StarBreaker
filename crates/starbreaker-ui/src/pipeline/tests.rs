@@ -48,6 +48,7 @@ fn binding_overlay_registry_pins_localized_floor_name() {
         host_swf_path: None,
         screen_aspect_w_over_h: None,
         mfd_background_enabled: None,
+        mfd_holographic: None,
     };
     let overlay = binding_overlay_registry(&binding, &defaults)
         .expect("transit binding must produce an overlay");
@@ -95,6 +96,7 @@ fn binding_overlay_registry_pins_mfd_background_enabled() {
         host_swf_path: None,
         screen_aspect_w_over_h: None,
         mfd_background_enabled: Some(false),
+        mfd_holographic: None,
     };
     let overlay = binding_overlay_registry(&binding, &defaults).expect("mfd overlay");
     assert_eq!(
@@ -103,4 +105,31 @@ fn binding_overlay_registry_pins_mfd_background_enabled() {
     );
     let unset = UiBindingView { mfd_background_enabled: None, ..binding };
     assert!(binding_overlay_registry(&unset, &defaults).is_none());
+}
+
+/// An MFD binding overlays its item's `isHolographic` at the boolean the
+/// content view's grounding fill reads (WOR-2169).
+#[test]
+fn binding_overlay_registry_pins_mfd_holographic() {
+    let defaults = DefaultValueRegistry::new();
+    let binding = UiBindingView {
+        canvas_guid: Some("frame"),
+        content_canvas_guid: Some("content"),
+        binding_kind: Some("mfd"),
+        manufacturer_id: None,
+        helper_name: Some("Screen_MFD_Right"),
+        default_view_index: None,
+        default_screen_slot: None,
+        screen_name_loc_key: None,
+        transit_location_loc_key: None,
+        host_swf_path: None,
+        screen_aspect_w_over_h: None,
+        mfd_background_enabled: None,
+        mfd_holographic: Some(false),
+    };
+    let overlay = binding_overlay_registry(&binding, &defaults).expect("mfd overlay");
+    assert_eq!(
+        overlay.lookup_path("holographicmfd"),
+        Some(&crate::canvas::Value::Bool(false)),
+    );
 }

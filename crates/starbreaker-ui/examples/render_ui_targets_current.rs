@@ -279,6 +279,7 @@ fn render_target(
         host_swf_path: None,
         screen_aspect_w_over_h: None,
         mfd_background_enabled: None,
+        mfd_holographic: None,
     };
 
     let inputs = PipelineInputs {
@@ -463,6 +464,7 @@ fn main() -> Result<(), String> {
         host_swf_path: None,
         screen_aspect_w_over_h: None,
         mfd_background_enabled: None,
+        mfd_holographic: None,
         };
         let ui_target_a_inputs = PipelineInputs {
             binding: &ui_target_a_binding,
@@ -493,6 +495,7 @@ fn main() -> Result<(), String> {
         host_swf_path: None,
         screen_aspect_w_over_h: None,
         mfd_background_enabled: None,
+        mfd_holographic: None,
         };
         let ui_target_b_inputs = PipelineInputs {
             binding: &ui_target_b_binding,
