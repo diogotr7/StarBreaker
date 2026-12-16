@@ -32,6 +32,7 @@ fn record(sha: &str) -> BuildRecord {
         texture_mip: 0,
         archive_build_id: "synthetic-build".into(),
         choices: Default::default(),
+        shader_graph_build: "synthetic-graphs".into(),
     }
 }
 
@@ -138,6 +139,44 @@ fn build_stores_the_record_and_a_second_call_writes_no_file() {
     assert!(!second.created);
     assert_eq!(second.files, WriteReport::default());
     assert_eq!(mtimes(&root), before);
+    fs::remove_dir_all(&root).unwrap();
+}
+
+/// WOR-2117: a package that an exporter of another shader graph contract
+/// made (its record has other graph versions, or none: a record from before
+/// them) names graph files the add-on refuses. The next request exports it
+/// again and writes its manifests and record over the old ones; it is not a
+/// conflict and not reused.
+#[test]
+fn a_package_of_other_graph_versions_is_exported_again() {
+    let root = scratch("graphversions");
+    build_package(&root, &paths(SCENE), &record("aa"), false, |_| Ok(synthetic_export())).unwrap();
+    // The record as the exporter before WOR-2117 wrote it: no graph versions.
+    let mut scene: serde_json::Value = serde_json::from_slice(&fs::read(root.join(SCENE)).unwrap()).unwrap();
+    scene["root_entity"]["character"]["build"].as_object_mut().unwrap().remove("shader_graph_build");
+    scene["root_entity"]["character"]["source"] = "old".into();
+    fs::write(root.join(SCENE), serde_json::to_vec(&scene).unwrap()).unwrap();
+    let mut folder: serde_json::Value = serde_json::from_slice(&fs::read(root.join(CHARACTER_RECORD)).unwrap()).unwrap();
+    folder.as_object_mut().unwrap().remove("shader_graph_build");
+    fs::write(root.join(CHARACTER_RECORD), serde_json::to_vec(&folder).unwrap()).unwrap();
+
+    let exports = AtomicUsize::new(0);
+    let again = build_package(&root, &paths(SCENE), &record("aa"), false, |_| {
+        exports.fetch_add(1, Ordering::SeqCst);
+        Ok(synthetic_export())
+    })
+    .unwrap();
+    assert_eq!(exports.load(Ordering::SeqCst), 1, "a package of other graph versions must export again");
+    assert!(again.created);
+    assert_eq!(again.files.written.last().map(String::as_str), Some(SCENE));
+    assert_eq!(existing_record(&root.join(SCENE)).unwrap(), Some(record("aa")));
+    let scene: serde_json::Value = serde_json::from_slice(&fs::read(root.join(SCENE)).unwrap()).unwrap();
+    assert_eq!(scene["root_entity"]["character"]["source"], "chf");
+    let folder: BuildRecord = serde_json::from_slice(&fs::read(root.join(CHARACTER_RECORD)).unwrap()).unwrap();
+    assert_eq!(folder, record("aa"));
+    // Then it is current: the next request reuses it.
+    build_package(&root, &paths(SCENE), &record("aa"), false, |_| panic!("a current package must not export again"))
+        .unwrap();
     fs::remove_dir_all(&root).unwrap();
 }
 

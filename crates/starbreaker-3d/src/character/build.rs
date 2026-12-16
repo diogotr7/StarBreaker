@@ -11,9 +11,11 @@
 //!   Package manifests go last, `scene.json` the very last: a package with a
 //!   `scene.json` is complete.
 //! - [`BuildRecord`]: the options a package was made with (source `.chf` and
-//!   its hash, gender, shader graphs, LOD, texture mip, game build), stored at
-//!   `root_entity.character.build` in `scene.json`. A later request for the
-//!   same package with other options is a conflict, not a silent overwrite.
+//!   its hash, gender, shader graphs, LOD, texture mip, game build, graph
+//!   versions), stored at `root_entity.character.build` in `scene.json`. A
+//!   later request for the same package with other options is a conflict,
+//!   not a silent overwrite; one that differs only in the graph versions
+//!   exports the package again (WOR-2117).
 //! - [`PackagePaths`]: the package's `scene.json` and the record file of its
 //!   character folder (`Data/Characters/<id>/character_build.json`).
 //! - [`build_package`]: the three together, with the export as a closure.
@@ -99,7 +101,16 @@ pub struct BuildRecord {
     /// them reads as the default (the file's only), which those packages hold.
     #[serde(default)]
     pub choices: super::choices::ChoiceSet,
+    /// The graph versions of the exporter that made the package
+    /// ([`crate::shader_graph::graph_versions`], WOR-2117). A record made
+    /// before them reads as empty. A package that differs only here is
+    /// stale, not another package: [`build_package`] exports it again.
+    #[serde(default)]
+    pub shader_graph_build: String,
 }
+
+/// The [`BuildRecord::differences`] field of the graph versions.
+const GRAPH_VERSIONS_FIELD: &str = "shader_graph_build";
 
 /// Current [`BuildRecord::version`].
 pub const BUILD_RECORD_VERSION: u32 = 1;
@@ -124,6 +135,7 @@ impl BuildRecord {
         check(self.texture_mip == other.texture_mip, "texture_mip");
         check(self.archive_build_id == other.archive_build_id, "archive_build_id");
         check(self.choices == other.choices, "choices");
+        check(self.shader_graph_build == other.shader_graph_build, GRAPH_VERSIONS_FIELD);
         out
     }
 }
@@ -374,11 +386,21 @@ pub fn build_package(
     let io = |e: std::io::Error| BuildError::new("io", format!("{}: {e}", root.display()));
     let scene = paths.scene.as_str();
     let lock = ExportRootLock::acquire(root).map_err(io)?;
-    if let Some(existing) = existing_record(&root.join(scene))? {
-        let diff = existing.differences(record);
-        if !diff.is_empty() {
-            return Err(conflict(scene, &diff));
+    // A package of other graph versions is exported again, its manifests
+    // and records written over (WOR-2117).
+    let existing = existing_record(&root.join(scene))?;
+    let stale = match &existing {
+        Some(existing) => {
+            let diff = existing.differences(record);
+            let stale = diff == [GRAPH_VERSIONS_FIELD];
+            if !diff.is_empty() && !stale {
+                return Err(conflict(scene, &diff));
+            }
+            stale
         }
+        None => false,
+    };
+    if let Some(existing) = existing.filter(|_| !stale) {
         let mut outcome = BuildOutcome {
             scene: scene.into(),
             created: false,
@@ -416,11 +438,12 @@ pub fn build_package(
     let character_path = root.join(&paths.character_record);
     match read_json(&character_path)? {
         Some(value) => {
-            // Another package of this folder: the meshes only, not the texture mip.
+            // Another package of this folder: the meshes only, not the texture
+            // mip or the graph versions.
             let diff: Vec<_> = parse_record(&character_path, value)?
                 .differences(record)
                 .into_iter()
-                .filter(|field| *field != "texture_mip")
+                .filter(|field| *field != "texture_mip" && *field != GRAPH_VERSIONS_FIELD)
                 .collect();
             if !diff.is_empty() {
                 return Err(conflict(&paths.character_record, &diff));
@@ -466,10 +489,25 @@ pub fn build_package(
         bytes: serde_json::to_vec_pretty(&record_json).expect("serialize build record"),
         kind: ExportedFileKind::PackageManifest,
     };
-    let mut files = write_missing(root, std::slice::from_ref(&character_record)).map_err(io)?;
-    let rest = write_missing(root, &export.files).map_err(io)?;
-    files.written.extend(rest.written);
-    files.kept.extend(rest.kept);
+    let files = if stale {
+        // The old manifests and records go: assets first, scene.json last.
+        let (manifests, assets): (Vec<_>, Vec<_>) =
+            export.files.into_iter().partition(|f| f.kind == ExportedFileKind::PackageManifest);
+        let mut files = write_missing(root, &assets).map_err(io)?;
+        let mut manifests: Vec<&ExportedFile> = std::iter::once(&character_record).chain(&manifests).collect();
+        manifests.sort_by_key(|f| f.relative_path.ends_with("/scene.json"));
+        for file in manifests {
+            write_atomic(&root.join(&file.relative_path), &file.bytes).map_err(io)?;
+            files.written.push(file.relative_path.clone());
+        }
+        files
+    } else {
+        let mut files = write_missing(root, std::slice::from_ref(&character_record)).map_err(io)?;
+        let rest = write_missing(root, &export.files).map_err(io)?;
+        files.written.extend(rest.written);
+        files.kept.extend(rest.kept);
+        files
+    };
     Ok(BuildOutcome { scene: scene.into(), created: true, record: record.clone(), files, outfit: Some(outfit), not_worn: Vec::new(), slots: Vec::new(), ports: Vec::new(), ports_given_back: Vec::new(), attached: Vec::new(), not_attached: Vec::new() })
 }
 
@@ -577,6 +615,7 @@ pub fn build_character(
         texture_mip: opts.texture_mip,
         archive_build_id: archive_build_id(p4k)?,
         choices: request.choices.clone(),
+        shader_graph_build: crate::shader_graph::graph_versions(),
     };
     let (catalogue, catalogue_files) = super::catalogue::ensure_catalogue(p4k, db, root, &record.archive_build_id)?;
     let mut not_worn: Vec<NotWorn> = request

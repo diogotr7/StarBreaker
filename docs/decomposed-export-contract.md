@@ -2438,14 +2438,21 @@ same object in `Data/Characters/<id>/character_build.json`:
 | `shader_graphs`, `lod_level`, `texture_mip` | The export options |
 | `archive_build_id` | The game build of `Data.p4k` (`build_manifest.id`, or a hash of the archive directory) |
 | `choices` | The choice set: `{"set": "file"}` (the default), `{"set": "selected", "styles": [...]}` or `{"set": "all"}`. A record with no `choices` (made before WOR-1671) reads as the default. |
+| `shader_graph_build` | The graph versions of the exporter (contract, variant, translator, select; one opaque string). A record with none (made before WOR-2117) reads as empty. |
 
 A call for a package whose `scene.json` exists compares the records. Equal
 (the source path may differ), no `--wear` and no `--attach`: the call exports nothing and
 writes nothing.
-Not equal, or a `scene.json` with no record: the error `package_conflict`.
+Different only in `shader_graph_build` (an exporter of another shader graph
+contract made it, so its materials name graph files the add-on refuses): the
+package is stale. The call exports it again as a new build does (`created`
+is true; `character serve` answers `needs_export`), writes the missing
+assets and sidecars that differ, and writes the package manifests and both
+records over the old ones (WOR-2117).
+Not equal otherwise, or a `scene.json` with no record: the error `package_conflict`.
 Packages whose names give one `<id>` (another texture mip, other letter
 case) share the character folder, so the folder's record must be equal
-too, `texture_mip` aside (mesh files carry no mip; texture files do).
+too, `texture_mip` and `shader_graph_build` aside (mesh files carry no mip; texture files do).
 A character folder that exists with no `character_build.json` (an older
 `chf` export made it) is a `package_conflict` too; a folder that a stopped
 build left has its record, so the next call finishes it. The record covers the

@@ -1278,6 +1278,14 @@ fn archive_identity(p4k: &MappedP4k) -> Result<String, String> {
     Ok(identity)
 }
 
+/// The versions of this exporter that change the graph files of a material:
+/// contract, variant, translator and select. Part of each index context, and
+/// of a character package's build record (WOR-2117): a package of other
+/// versions names graph files the add-on may refuse, so it is exported again.
+pub fn graph_versions() -> String {
+    format!("{CONTRACT_VERSION} {VARIANT_VERSION} {TRANSLATOR_VERSION} {}", select::SELECT_VERSION)
+}
+
 impl ShaderGraphs {
     /// Open the shader cache of the game data `p4k`. `root` is the export
     /// root on disk, if the export writes to one: its index and its graph
@@ -1305,13 +1313,8 @@ impl ShaderGraphs {
             .unwrap_or_default();
         let tables = starbreaker_shadergraph::binding::tables()?;
         let archive = archive_identity(p4k)?;
-        let contexts = tables
-            .iter()
-            .map(|table| format!(
-                    "{CONTRACT_VERSION} {VARIANT_VERSION} {TRANSLATOR_VERSION} {} {archive} {table:?}",
-                    select::SELECT_VERSION
-                ))
-            .collect();
+        let versions = graph_versions();
+        let contexts = tables.iter().map(|table| format!("{versions} {archive} {table:?}")).collect();
         Ok(ShaderGraphs {
             shared: Shared {
                 source: OnceLock::new(),

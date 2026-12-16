@@ -14,7 +14,7 @@
 //! - [`fast_export`]: the outfit export, kept only when it needs no new file:
 //!   each reusable asset it holds is on disk, and each mesh, sidecar and
 //!   sidecar shader graph and texture its outfit block names is on disk at
-//!   that path.
+//!   that path (a graph of another contract counts as missing, WOR-2117).
 //!   `None`: the caller runs the full export.
 
 use std::collections::HashMap;
@@ -146,7 +146,7 @@ fn missing_asset(root: &Path, outfit: &serde_json::Value) -> Option<String> {
         for sub in value["submaterials"].as_array().into_iter().flatten() {
             if let Some(key) = sub["shader_graph"]["variant_key"].as_str() {
                 let graph = format!("{}/{key}.json", crate::shader_graph::GRAPH_DIR);
-                if !root.join(&graph).is_file() {
+                if !graph_is_current(&root.join(&graph)) {
                     return Some(graph);
                 }
             }
@@ -156,6 +156,20 @@ fn missing_asset(root: &Path, outfit: &serde_json::Value) -> Option<String> {
         }
     }
     None
+}
+
+/// True when `path` is a graph file of this exporter's contract. The add-on
+/// refuses a graph of another contract, so the sidecar of an older exporter
+/// that names one needs the full export, which writes it again (WOR-2117).
+fn graph_is_current(path: &Path) -> bool {
+    #[derive(serde::Deserialize)]
+    struct Head {
+        contract_version: u32,
+    }
+    std::fs::read(path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Head>(&bytes).ok())
+        .is_some_and(|head| head.contract_version == starbreaker_shadergraph::CONTRACT_VERSION)
 }
 
 /// Every texture a sidecar names: each `export_path` string in it (texture
@@ -225,7 +239,12 @@ mod tests {
         });
         let graph = format!("{}/k1.json", crate::shader_graph::GRAPH_DIR);
         assert_eq!(missing_asset(&root, &outfit), Some(graph.clone()), "a sidecar's graph");
-        put(&root, &graph, b"{}");
+        // A graph of another contract (an older exporter's) is refused by the
+        // add-on: missing too (WOR-2117).
+        let contract = starbreaker_shadergraph::CONTRACT_VERSION;
+        put(&root, &graph, json!({"contract_version": contract - 1}).to_string().as_bytes());
+        assert_eq!(missing_asset(&root, &outfit), Some(graph.clone()), "a graph of another contract");
+        put(&root, &graph, json!({"contract_version": contract}).to_string().as_bytes());
         assert_eq!(missing_asset(&root, &outfit), Some("Data/objects/a_diff.png".into()), "a sidecar's texture");
         put(&root, "Data/objects/a_diff.png", b"");
         assert_eq!(missing_asset(&root, &outfit), Some("Data/sight.blend".into()), "a rigid item's loadout part");
