@@ -94,6 +94,30 @@ fn write_missing_keeps_existing_files_and_writes_scene_last() {
     fs::remove_dir_all(&root).unwrap();
 }
 
+/// WOR-2100: a shared sidecar that an older exporter wrote names graph files
+/// of an older contract, which the add-on refuses (magenta eyes). A sidecar
+/// whose JSON differs is written again; one with the same JSON (other key
+/// order or spacing) is kept.
+#[test]
+fn write_missing_writes_a_sidecar_with_other_content_again() {
+    let root = scratch("sidecar");
+    let stale = "Data/Shared/stale.materials.json";
+    let same = "Data/Shared/same.materials.json";
+    fs::create_dir_all(root.join("Data/Shared")).unwrap();
+    fs::write(root.join(stale), br#"{"variant_key":"old"}"#).unwrap();
+    fs::write(root.join(same), b"{ \"b\": 2,\n  \"a\": 1 }").unwrap();
+    let files = [
+        file(stale, br#"{"variant_key":"new"}"#, ExportedFileKind::MaterialSidecar),
+        file(same, br#"{"a":1,"b":2}"#, ExportedFileKind::MaterialSidecar),
+    ];
+    let report = write_missing(&root, &files).unwrap();
+    assert_eq!(report.written, [stale]);
+    assert_eq!(report.kept, [same]);
+    assert_eq!(fs::read(root.join(stale)).unwrap(), br#"{"variant_key":"new"}"#);
+    assert_eq!(fs::read(root.join(same)).unwrap(), b"{ \"b\": 2,\n  \"a\": 1 }");
+    fs::remove_dir_all(&root).unwrap();
+}
+
 #[test]
 fn build_stores_the_record_and_a_second_call_writes_no_file() {
     let root = scratch("second");
