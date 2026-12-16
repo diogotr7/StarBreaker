@@ -1693,16 +1693,7 @@ fn build_ui_ir_nodes(
             // `primitiveSettings.primitiveMaterialPath` (the generic default a
             // no-override brand like DRAK keeps). Keeps the radar disc texture
             // manufacturer-correct.
-            primitive_material: node
-                .raw
-                .get("PrimitiveMaterialPath")
-                .and_then(|path| path.as_str())
-                .or_else(|| {
-                    node.raw
-                        .get("primitiveSettings")
-                        .and_then(|settings| settings.get("primitiveMaterialPath"))
-                        .and_then(|path| path.as_str())
-                })
+            primitive_material: effective_primitive_material(&node.raw)
                 .map(str::to_owned)
                 .filter(|path| !path.is_empty()),
             primitive_uv_start: primitive_settings_vec2(&node.raw, "UVStart"),
@@ -2658,11 +2649,12 @@ fn node_background_enabled(node: &crate::bb_scene::BbNode) -> bool {
             // `PipBox_Fill` (empty material) and the master-mode `card_BarFill`
             // (`materials/default_rtt.mtl`). `WidgetRuntimeImage` (the SELF-STATUS
             // hologram, also Primitive) is excluded so its holo tint stays.
-            let holo_volume_material = node
-                .raw
-                .get("primitiveSettings")
-                .and_then(|settings| settings.get("primitiveMaterialPath"))
-                .and_then(|path| path.as_str())
+            // The EFFECTIVE material counts: a HUD canvas's `Type(Card)` style
+            // swaps authored `default_rtt.mtl` cards to the holo-volume
+            // `ui_ar_card_in_world_hud.mtl` (a `UIPlane` sampling the card's own
+            // `$RenderToTexture` × vertex colour), and its `BackgroundColor`
+            // then tints that RTT rather than painting a backplate (WOR-2182).
+            let holo_volume_material = effective_primitive_material(&node.raw)
                 .is_some_and(|path| path.to_ascii_lowercase().contains("ar_holovolume"));
             if !is_runtime_image && holo_volume_material {
                 return false;
@@ -2699,6 +2691,21 @@ fn node_background_enabled(node: &crate::bb_scene::BbNode) -> bool {
         return explicit == Some(true);
     }
     raw_background_enabled(&node.raw)
+}
+
+/// The primitive material a node renders with: the cascade-applied top-level
+/// `PrimitiveMaterialPath` (a style modifier; `apply_string_field` writes it
+/// top-level — e.g. the radar disc's per-manufacturer `ui_grin_…`, or a HUD
+/// canvas's `Type(Card)` holo-volume swap) wins over the authored
+/// `primitiveSettings.primitiveMaterialPath`.
+fn effective_primitive_material(raw: &serde_json::Value) -> Option<&str> {
+    raw.get("PrimitiveMaterialPath")
+        .and_then(|path| path.as_str())
+        .or_else(|| {
+            raw.get("primitiveSettings")
+                .and_then(|settings| settings.get("primitiveMaterialPath"))
+                .and_then(|path| path.as_str())
+        })
 }
 
 fn raw_background_enabled(raw: &serde_json::Value) -> bool {
@@ -2787,6 +2794,43 @@ mod node_background_enabled_tests {
         assert!(
             primitive_card_background_enabled("materials/default_rtt.mtl"),
             "default_rtt Primitive fill (master-mode card_BarFill) must still render"
+        );
+    }
+
+    /// The material a style applies wins over the authored one (WOR-2182). The
+    /// Gladius HUD velocity cards author `materials/default_rtt.mtl`, but the
+    /// HUD canvas `defaultStyles` "Cards Material / Visuals" `Type(Card)` entry
+    /// sets `PrimitiveMaterialPath` to the AR holo-volume `ui_ar_card_in_world_hud.mtl`
+    /// (a `UIPlane` that samples the card's own `$RenderToTexture` × vertex
+    /// colour) together with `BackgroundColor` 244,252,255. That colour tints
+    /// the card's RTT; it is not a backplate, so no fill is drawn.
+    #[test]
+    fn style_applied_holo_volume_material_suppresses_backplate() {
+        let canvas = json!({
+            "_RecordValue_": {
+                "size": { "x": 100.0, "y": 100.0 },
+                "scene": [{
+                    "_Pointer_": "ptr:1",
+                    "_Type_": "BuildingBlocks_WidgetCard",
+                    "name": "card",
+                    "rendererType": "Primitive",
+                    "primitiveSettings": {
+                        "_Type_": "BuildingBlocks_PrimitiveSettings",
+                        "primitiveMaterialPath": "materials/default_rtt.mtl"
+                    },
+                    "PrimitiveMaterialPath":
+                        "Materials/UI/AR_HoloVolume_standards/ui_ar_card_in_world_hud.mtl",
+                    "BackgroundColor": { "r": 0.957, "g": 0.988, "b": 1.0, "a": 1.0 },
+                    "background": { "_Type_": "BuildingBlocks_Background", "enable": false, "color": null },
+                    "isActive": true
+                }]
+            }
+        });
+        let scene = crate::bb_scene::parse_bb_canvas(&canvas).expect("parse");
+        let node = scene.nodes.values().next().expect("one node");
+        assert!(
+            !node_background_enabled(node),
+            "a style-applied AR holo-volume material must suppress the card backplate"
         );
     }
 }
