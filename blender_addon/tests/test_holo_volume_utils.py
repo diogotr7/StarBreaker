@@ -138,3 +138,13 @@ class CardMaterialTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CardSubmaterialTests(unittest.TestCase):
+    def test_takes_the_only_submaterial(self):
+        only = SimpleNamespace(index=0)
+        self.assertIs(hvu.card_submaterial(SimpleNamespace(submaterials=[only])), only)
+
+    def test_no_rule_to_pick_one_of_several_or_none(self):
+        self.assertIsNone(hvu.card_submaterial(SimpleNamespace(submaterials=[])))
+        self.assertIsNone(hvu.card_submaterial(SimpleNamespace(submaterials=[SimpleNamespace(), SimpleNamespace()])))

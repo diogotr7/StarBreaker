@@ -52,3 +52,9 @@ holds the axis convention, fitted on the Gladius cockpit capture). It runs at th
 import and of each material refresh, before the pilot-view sync, in both lighting modes. Any new glow material must
 go through `emission_gate` (the card does): a plain Emission node lights the room in Game
 match and `sync_emission_sampling` cannot find it.
+The card is drawn with its own material, `holo_volume.card_material_sidecar` (`UIPlane`,
+WOR-2220), built from its translated graph (WOR-2223). That variant samples no texture: the
+engine draws each canvas primitive as geometry with its colour in the vertex colour. So
+`importer/holo_card_material.py` reads the canvas where the material reads the `Color`
+attribute, in card-local copies of the shared graph groups (removed with the card). No
+sidecar (older exports) or no translation: the Emission-over-Transparent card above.

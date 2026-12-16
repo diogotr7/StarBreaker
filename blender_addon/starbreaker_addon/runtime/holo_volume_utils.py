@@ -15,6 +15,8 @@ at that helper carrying the binding's canvas (``generated_image_path``) (WOR-220
   ``Sphere3D`` radar in DataCore has orientation ``(-105, 0, 180)``) faces the pilot, tilted 15°
   back, and its ``0°`` / range labels read upright and not mirrored below the ring.
 - ``is_helper_object``: whether a Blender object stands for the helper node ``helper``.
+- ``card_submaterial``: the submaterial the card is drawn with, from the card material's sidecar
+  (``holo_volume.card_material_sidecar``, WOR-2220/WOR-2223).
 """
 
 from __future__ import annotations
@@ -88,3 +90,10 @@ def is_helper_object(object_name: str, source_node_name: str | None, helper: str
         if separator and not node and _SCENE_EMPTY_PREFIX.fullmatch(prefix):
             return True
     return False
+
+
+def card_submaterial(sidecar: Any) -> Any:
+    """The one submaterial of the card material's sidecar, or ``None`` when it has not exactly one
+    (the card is one surface: a material set gives no rule to pick one)."""
+    submaterials = list(getattr(sidecar, "submaterials", None) or [])
+    return submaterials[0] if len(submaterials) == 1 else None

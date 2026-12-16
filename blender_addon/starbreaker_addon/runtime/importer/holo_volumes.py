@@ -5,15 +5,18 @@ binding's helper. ``apply_holo_volumes`` runs at the end of an import and of eac
 refresh, in both lighting modes (the hologram is scene content). For each binding that
 ``holo_volume_utils.sphere3d_bindings`` accepts it builds ``holo_<helper>`` under the helper
 empty of the binding's entity: one card (``holo_volume_utils.card_vertices`` / ``card_frame``)
-whose material shows the binding's canvas as emitted light, see-through by the canvas alpha
-(``Emission`` over ``Transparent``). The glow goes through ``emission_gate``: the engine's UI
+showing the binding's canvas.
+
+The card is drawn with its own material, ``holo_volume.card_material_sidecar`` (shader
+``UIPlane``, WOR-2220): it is built from its translated shader graph like any material, and the
+canvas is read where that material reads the vertex colour (``holo_card_material``, WOR-2223).
+When the export has no such sidecar (older exports), or the material is not translated, the card
+shows the canvas as emitted light, see-through by the canvas alpha (``Emission`` over
+``Transparent``). That glow goes through ``emission_gate``: the engine's UI
 plane lights nothing, so in Game match it reaches camera rays and the first reflection only, and
 ``sync_emission_sampling`` finds the material by the gate's label. The radar is shown powered (``holo_volume.powered_view``),
 like every other screen; the binding's ``default_state_is_off`` and pilot-view marks are copied
 onto the card as on a screen mesh. The card casts no shadow: it is light, not a surface.
-
-The card's ``UIPlane`` material (``holo_volume.card_material_path``) is not exported, so its
-constants (``Emissive``, ``Glow``, ``Opacity``) are not applied: the canvas is emitted as stored.
 
 Each run removes the last run's objects first.
 """
@@ -27,15 +30,18 @@ import mathutils
 
 from ..constants import (
     PROP_ENTITY_NAME,
+    MATERIAL_BUILT_TRANSLATED,
     PROP_HOLO_VOLUME_ID,
+    PROP_MATERIAL_SOURCE,
     PROP_SOURCE_NODE_NAME,
     PROP_UI_DEFAULT_STATE_IS_OFF,
     PROP_UI_PILOT_VIEW_ONLY,
 )
-from ..holo_volume_utils import card_frame, card_vertices, is_helper_object, sphere3d_bindings
+from ..holo_volume_utils import card_frame, card_submaterial, card_vertices, is_helper_object, sphere3d_bindings
 from ..image_encoding import color_space_for_color_image
 from ..lighting_mode import is_pilot_view_only
 from .emission_gate import emission_gate
+from .holo_card_material import canvas_as_vertex_colour, remove_unused_card_groups
 
 HOLO_MATERIAL_PREFIX = "SB Holo Volume "
 
@@ -49,6 +55,7 @@ def remove_holo_volumes(package_root: Any) -> None:
         for material in materials:
             if material is not None and material.users == 0:
                 bpy.data.materials.remove(material)
+    remove_unused_card_groups()
 
 
 def _owner_entity(obj: Any) -> str | None:
@@ -144,7 +151,9 @@ class HoloVolumesMixin:
         aspect = width / height if width and height else 1.0
         name = f"holo_{binding['helper_name']}"
         obj = bpy.data.objects.new(name, _card_mesh(name, float(holo["radius"]), aspect))
-        obj.data.materials.append(_card_material(f"{HOLO_MATERIAL_PREFIX}{binding['helper_name']}", image))
+        material_name = f"{HOLO_MATERIAL_PREFIX}{binding['helper_name']}"
+        material = self._translated_card_material(material_name, holo, image, binding["helper_name"])
+        obj.data.materials.append(material or _card_material(material_name, image))
         collections = list(getattr(helper_obj, "users_collection", ()) or ()) or [self.collection]
         collections[0].objects.link(obj)
         obj.parent = helper_obj
@@ -157,3 +166,24 @@ class HoloVolumesMixin:
         if is_pilot_view_only(binding):
             obj[PROP_UI_PILOT_VIEW_ONLY] = True
         return obj
+
+    def _translated_card_material(self, name: str, holo: dict[str, Any], image: Any, card_id: str) -> Any:
+        """The card's own material (``card_material_sidecar``) with the canvas as its vertex colour,
+        or ``None`` when the export has no such sidecar or the material is not translated."""
+        sidecar_path = holo.get("card_material_sidecar")
+        if not isinstance(sidecar_path, str) or not sidecar_path:
+            return None
+        sidecar = self.package.load_material_sidecar(sidecar_path)
+        submaterial = card_submaterial(sidecar) if sidecar is not None else None
+        if submaterial is None:
+            print(f"StarBreaker holo volume: card material {sidecar_path} not loaded or not one submaterial")
+            return None
+        material = bpy.data.materials.new(name)
+        self._build_managed_material(material, sidecar_path, sidecar, submaterial, None, f"{sidecar_path}|holo:{card_id}")
+        replaced = canvas_as_vertex_colour(material, image, card_id)
+        if material.get(PROP_MATERIAL_SOURCE) != MATERIAL_BUILT_TRANSLATED or not replaced:
+            print(f"StarBreaker holo volume: card material {sidecar_path} not translated or reads no vertex colour")
+            bpy.data.materials.remove(material)
+            remove_unused_card_groups()
+            return None
+        return material
