@@ -980,9 +980,9 @@ pub fn write_decomposed_export_blend(
     let mut scene_mesh_instances = Vec::new();
     
     // Phase 3: Extract lights and empties BEFORE calling write_decomposed_export
-    let extracted_lights = extract_lights_from_interiors(&input.interiors)
+    let mut extracted_lights = extract_lights_from_interiors(&input.interiors)
         .unwrap_or_default();
-    
+
     let _extracted_empties = input.root_nmc.as_ref()
         .and_then(|nmc| extract_empties_from_nmc(&nmc.nodes).ok())
         .unwrap_or_default();
@@ -1153,13 +1153,19 @@ pub fn write_decomposed_export_blend(
     // Extract the exported projector_texture paths (EXR/PNG under the export
     // root) from the generated scene.json, so scene.blend points at the files
     // the decomposed export actually wrote.
-    let light_projector_texture_map = base_export
+    // The same scene.json gives each entity light its attachment helper.
+    let scene_manifest = base_export
         .files
         .iter()
         .find(|f| f.relative_path.ends_with("scene.json"))
-        .and_then(|f| serde_json::from_slice::<serde_json::Value>(&f.bytes).ok())
-        .map(|scene| exported_projector_texture_paths(&scene))
+        .and_then(|f| serde_json::from_slice::<serde_json::Value>(&f.bytes).ok());
+    let light_projector_texture_map = scene_manifest
+        .as_ref()
+        .map(exported_projector_texture_paths)
         .unwrap_or_default();
+    if let Some(scene) = &scene_manifest {
+        attach_lights_to_helpers(&mut extracted_lights, scene);
+    }
     log::info!("[blend-debug] Extracted {} light projector texture paths", light_projector_texture_map.len());
 
     // Phase 4: Collect vertex groups for all meshes BEFORE creating .blend files
@@ -4251,37 +4257,42 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
     let entity_root_mat_array = build_mat_ptr_array(0);
     let entity_root_matbits = build_matbits(0);
 
+    // The object of entity `entity_name` named `node_name`: an NMC node empty, or a
+    // mesh object of that name.
+    let entity_node_ptr = |entity_name: &str, node_name: &str| {
+        mesh_instances_input
+            .iter()
+            .enumerate()
+            .rev()
+            .find_map(|(parent_idx, candidate)| {
+                if candidate.entity_name != entity_name {
+                    return None;
+                }
+                local_source_node_ptrs_by_instance
+                    .get(parent_idx)
+                    .and_then(|nodes| lookup_named_ptr(nodes, node_name))
+                    .or_else(|| {
+                        source_node_ptrs_by_scene_instance
+                            .get(&candidate.scene_instance_id)
+                            .and_then(|nodes| lookup_named_ptr(nodes, node_name))
+                    })
+                    .or_else(|| {
+                        candidate
+                            .name
+                            .eq_ignore_ascii_case(node_name)
+                            .then_some(preallocated_local_object_ptrs[parent_idx])
+                    })
+            })
+    };
     let parent_empty_data = parent_empty_entries
         .iter()
         .map(|(empty_ptr, _, name, parent_entity_name, parent_node_name, loc, quat, scale, _)| {
             let parent_ptr = parent_node_name
                 .as_ref()
                 .and_then(|node_name| {
-                    parent_entity_name.as_ref().and_then(|entity_name| {
-                        mesh_instances_input
-                            .iter()
-                            .enumerate()
-                            .rev()
-                            .find_map(|(parent_idx, candidate)| {
-                                if candidate.entity_name != *entity_name {
-                                    return None;
-                                }
-                                local_source_node_ptrs_by_instance
-                                    .get(parent_idx)
-                                    .and_then(|nodes| lookup_named_ptr(nodes, node_name))
-                                    .or_else(|| {
-                                        source_node_ptrs_by_scene_instance
-                                            .get(&candidate.scene_instance_id)
-                                            .and_then(|nodes| lookup_named_ptr(nodes, node_name))
-                                    })
-                                    .or_else(|| {
-                                        candidate
-                                            .name
-                                            .eq_ignore_ascii_case(node_name)
-                                            .then_some(preallocated_local_object_ptrs[parent_idx])
-                                    })
-                            })
-                    })
+                    parent_entity_name
+                        .as_ref()
+                        .and_then(|entity_name| entity_node_ptr(entity_name, node_name))
                 })
                 .or_else(|| {
                     parent_entity_name.as_ref().and_then(|entity_name| {
@@ -4526,22 +4537,46 @@ fn create_scene_blend_package_with_instances_and_decal_offsets(
         );
         let light_props_ptr = light_props.as_ref().map(|props| props.root_ptr).unwrap_or(0);
         
-        // Build object wrapper for light
-        let light_parent_ptr = light
-            .parent_empty_name
-            .as_ref()
-            .and_then(|name| parent_empty_ptr_by_name.get(name).copied())
-            .unwrap_or(entity_root_ptr);
-        let object_bytes = build_lamp_object_with_ray_visibility(
+        // Build object wrapper for light. A lamp with an attachment helper hangs
+        // from that node (an object of its owner entity, else the root armature's
+        // bone of that name) so it follows animation; otherwise from its container.
+        let helper_parent = light.helper.as_ref().and_then(|helper| {
+            entity_node_ptr(&helper.entity_name, &helper.node_name)
+                .map(|ptr| (helper, ptr, None))
+                .or_else(|| {
+                    let rig = rigs.root().filter(|_| helper.entity_name == root_entity_name)?;
+                    let bone = rig.bone(&helper.node_name)?;
+                    Some((helper, rig.object_ptr, Some(bone)))
+                })
+        });
+        if light.helper.is_some() && helper_parent.is_none() {
+            log::warn!("Lamp {:?}: helper not in scene.blend; it stays on its container", light.name);
+        }
+        let (light_parent_ptr, position, rotation) = match &helper_parent {
+            Some((helper, ptr, _)) => (*ptr, helper.position, helper.rotation),
+            None => (
+                light
+                    .parent_empty_name
+                    .as_ref()
+                    .and_then(|name| parent_empty_ptr_by_name.get(name).copied())
+                    .unwrap_or(entity_root_ptr),
+                light.position_blend,
+                light.rotation_blend,
+            ),
+        };
+        let mut object_bytes = build_lamp_object_with_ray_visibility(
             &light.name,
             *lamp_ptr,
-            light.position_blend,
-            light.rotation_blend,
+            position,
+            rotation,
             [1.0, 1.0, 1.0],  // Standard scale
             light_parent_ptr,
             light_props_ptr,
             light.hidden_rays,
         );
+        if let Some((_, armature_ptr, Some((bone, length)))) = helper_parent {
+            starbreaker_blend::parent_to_bone(&mut object_bytes, armature_ptr, bone, length);
+        }
         light_object_data.push(object_bytes);
         light_object_idprops.push(light_props);
         
@@ -4877,6 +4912,69 @@ pub struct ExtractedLight {
     /// Set on the glossy-only lamp `light_specular.rs` adds: the light's
     /// specular multiplier, which scales this lamp's energy (state switcher too).
     pub specular_multiplier: Option<f32>,
+    /// `(container index, light index)` of the source light in `LoadedInteriors`,
+    /// the key scene.json entity lights carry (`source_container_index`, `source_light_index`).
+    pub source_index: Option<(usize, usize)>,
+    /// The attachment helper the lamp hangs from (scene.json `parent_node_name`), set by
+    /// `attach_lights_to_helpers`; None keeps the lamp on its container empty.
+    pub helper: Option<LightHelper>,
+}
+
+/// A lamp's attachment helper: the node of its owner entity the lamp is parented to,
+/// so it follows that node when an animation moves it (wings, covers, gear).
+#[derive(Debug, Clone, PartialEq)]
+pub struct LightHelper {
+    pub entity_name: String,
+    pub node_name: String,
+    /// Lamp location in the helper's frame (scene axes, Z-up).
+    pub position: [f32; 3],
+    /// Lamp rotation [w, x, y, z] in the helper's frame, lamp basis correction included.
+    pub rotation: [f32; 4],
+}
+
+/// Give each lamp whose scene.json entity light names a `parent_node_name` that helper,
+/// with the light's `parent_local_position/rotation` in the helper's frame. scene.json is
+/// the source the Python importer reads too (`entity_lights.py`), so both paths agree.
+pub(crate) fn attach_lights_to_helpers(lights: &mut [ExtractedLight], scene: &serde_json::Value) {
+    let children = scene.get("children").and_then(|v| v.as_array()).into_iter().flatten();
+    let mut by_source = HashMap::new();
+    for light in scene
+        .get("root_entity")
+        .into_iter()
+        .chain(children)
+        .filter_map(|owner| owner.get("lights").and_then(|v| v.as_array()))
+        .flatten()
+    {
+        let index = |key: &str| light.get(key).and_then(|v| v.as_u64()).map(|v| v as usize);
+        let floats = |key: &str| -> Option<Vec<f64>> {
+            light.get(key)?.as_array()?.iter().map(|v| v.as_f64()).collect()
+        };
+        let (Some(container), Some(light_index), Some(entity), Some(node), Some(p), Some(q)) = (
+            index("source_container_index"),
+            index("source_light_index"),
+            light.get("owner_entity").and_then(|v| v.as_str()),
+            light.get("parent_node_name").and_then(|v| v.as_str()),
+            floats("parent_local_position").filter(|p| p.len() == 3),
+            floats("parent_local_rotation").filter(|q| q.len() == 4),
+        ) else {
+            continue;
+        };
+        // The helper frame is Z-up scene axes; the lamp conversion yields the Y-up
+        // frame a container empty's children use, so turn it back the way the
+        // container empty itself is turned.
+        let (position, rotation, _) = apply_reference_root_conversion(
+            convert_position_sc_to_blender([p[0], p[1], p[2]]),
+            convert_quaternion_sc_to_blender([q[0], q[1], q[2], q[3]], false),
+            [1.0; 3],
+        );
+        by_source.insert(
+            (container, light_index),
+            LightHelper { entity_name: entity.to_owned(), node_name: node.to_owned(), position, rotation },
+        );
+    }
+    for light in lights {
+        light.helper = light.source_index.and_then(|key| by_source.get(&key).cloned());
+    }
 }
 
 /// Convert CryEngine position to Blender coordinates.
@@ -5076,7 +5174,7 @@ pub fn extract_lights_from_interiors(
     for (container_index, container) in interiors.containers.iter().enumerate() {
         let parent_empty_parent_entity_name = container.parent_entity_name.clone();
         let parent_empty_parent_node_name = container.parent_node_name.clone();
-        for light_info in &container.lights {
+        for (light_index, light_info) in container.lights.iter().enumerate() {
             let (Some(intensity_proxy), Some(intensity_raw), Some(radius)) = (
                 light_info.intensity_candela_proxy,
                 light_info.intensity_raw,
@@ -5239,6 +5337,8 @@ pub fn extract_lights_from_interiors(
                 semantic_light_kind: light_info.semantic_light_kind.clone(),
                 hidden_rays: starbreaker_blend::OB_HIDE_CAMERA,
                 specular_multiplier: None,
+                source_index: Some((container_index, light_index)),
+                helper: None,
             };
             lights.extend(light_specular::split_by_specular(lamp, light_info.specular_multiplier));
         }

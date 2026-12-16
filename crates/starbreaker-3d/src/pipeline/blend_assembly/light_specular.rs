@@ -68,6 +68,8 @@ mod tests {
             states_json: None,
             semantic_light_kind: String::new(),
             hidden_rays: OB_HIDE_CAMERA,
+            source_index: None,
+            helper: None,
             specular_multiplier: None,
         }
     }
