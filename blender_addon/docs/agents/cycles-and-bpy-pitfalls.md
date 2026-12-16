@@ -54,3 +54,6 @@ Blender API and Cycles behaviour that cost real time. Moved from `blender_addon/
   edit is not saved: the file reads the mesh from its library again. Make it local first
   (`BuildersMixin._local_mesh_for_edit`); a headless check must reopen the saved file (WOR-1367).
 - Blender 5.3 `FunctionNodeCompare` has only the inputs of its data type: INT `A`/`B` are `inputs[0]`/`[1]`.
+- `tree.interface.clear()` on a group in use removes its sockets and every link of every group node
+  that uses it (WOR-2168: a version bump left a saved ship black). Rebuild a stale group's nodes only;
+  `graph_emit.set_interface` keeps an unchanged interface.
