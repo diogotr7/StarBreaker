@@ -31,6 +31,9 @@ Material build, reuse, refresh and decal rules. Moved from `blender_addon/AGENTS
   face the light sees from behind). Do not read `two_sided` for this: some techniques draw
   with `CullMode = None` whatever the MTL says (HairPBR cards). Exports without `cull_back`
   keep both sides (WOR-1379).
+- **Translated hair** (lighting type `hair`): the graph's `smoothness` is the hair roughness and
+  `reflectance` half the lobe weight (the game's hair G-buffer). `to_principled._hair` lights it with
+  F0 `0.045 * 2 * reflectance`; a standard reading made hair a white mirror (WOR-2101).
 - **POM decals** gate host-material tinting: decals with POM height
   inherit the host palette; flat MeshDecals do not. A translated relief-only
   POM face draws a clone of its host face's material with the decal's diffuse and
