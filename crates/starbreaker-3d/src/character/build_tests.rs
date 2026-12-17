@@ -138,24 +138,30 @@ fn blend_with_attributes(names: &[&str]) -> Vec<u8> {
 
 /// WOR-2277: a mesh an older exporter wrote lacks an attribute this exporter
 /// writes (`starbreaker_uv_metric`, contract v12), and the graph of the new
-/// contract reads it. A kept mesh without each attribute of the new one is
-/// written again; one with them all (other bytes) is kept.
+/// contract reads it. WOR-2368: a mesh an older exporter wrote has each
+/// attribute but other geometry (the duplicate left hand WOR-2305 drops). A
+/// kept mesh with other bytes is written again; one with the same bytes is kept.
 #[test]
-fn write_missing_writes_a_mesh_without_a_new_attribute_again() {
-    let root = scratch("mesh-attrs");
-    let stale = "Data/Shared/stale.blend";
-    let current = "Data/Shared/current.blend";
+fn write_missing_writes_a_mesh_with_other_bytes_again() {
+    let root = scratch("mesh-bytes");
+    let lacking = "Data/Shared/lacking.blend";
+    let other_geometry = "Data/Shared/other_geometry.blend";
+    let same = "Data/Shared/same.blend";
     fs::create_dir_all(root.join("Data/Shared")).unwrap();
-    fs::write(root.join(stale), blend_with_attributes(&["position_extra"])).unwrap();
-    let kept = blend_with_attributes(&["position_extra", "starbreaker_uv_metric", "more"]);
-    fs::write(root.join(current), &kept).unwrap();
     let new = blend_with_attributes(&["position_extra", "starbreaker_uv_metric"]);
-    let files = [file(stale, &new, ExportedFileKind::MeshAsset), file(current, &new, ExportedFileKind::MeshAsset)];
+    fs::write(root.join(lacking), blend_with_attributes(&["position_extra"])).unwrap();
+    // Same attribute names, other content (a stand-in for other geometry).
+    let mut older = new.clone();
+    older.extend_from_slice(b"older geometry");
+    fs::write(root.join(other_geometry), &older).unwrap();
+    fs::write(root.join(same), &new).unwrap();
+    let files = [lacking, other_geometry, same].map(|p| file(p, &new, ExportedFileKind::MeshAsset));
     let report = write_missing(&root, &files).unwrap();
-    assert_eq!(report.written, [stale]);
-    assert_eq!(report.kept, [current]);
-    assert_eq!(fs::read(root.join(stale)).unwrap(), new);
-    assert_eq!(fs::read(root.join(current)).unwrap(), kept);
+    assert_eq!(report.written, [lacking, other_geometry]);
+    assert_eq!(report.kept, [same]);
+    for p in [lacking, other_geometry, same] {
+        assert_eq!(fs::read(root.join(p)).unwrap(), new, "{p}");
+    }
     fs::remove_dir_all(&root).unwrap();
 }
 
