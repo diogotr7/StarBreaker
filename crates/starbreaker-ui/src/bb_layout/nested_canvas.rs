@@ -42,10 +42,12 @@ pub(crate) fn mark_nested_canvas(host: &mut BbNode, method: BbCoordinateMethod, 
 }
 
 /// The `(csx, csy)` for the children of `node` when it hosts a nested
-/// `aspectOverridesWidth` canvas laid out in the host's inner rect `slot`.
-pub(crate) fn nested_canvas_scale(node: &BbNode, slot: Rect) -> Option<(f32, f32)> {
+/// `aspectOverridesWidth` canvas laid out in the host's inner rect `slot`,
+/// under the parent scales `(csx, csy)`. A uniform parent (`csx == csy`)
+/// returns `None`: its slot keeps the parent's scale (WOR-2398).
+pub(crate) fn nested_canvas_scale(node: &BbNode, slot: Rect, csx: f32, csy: f32) -> Option<(f32, f32)> {
     let mark = node.raw.get(NESTED_CANVAS_KEY)?;
-    if mark.get("method")?.as_str()? != "aspectOverridesWidth" {
+    if mark.get("method")?.as_str()? != "aspectOverridesWidth" || (csx - csy).abs() <= f32::EPSILON * csx.abs().max(csy.abs()) {
         return None;
     }
     let sx = slot.w / mark.get("width")?.as_f64()? as f32;
@@ -161,6 +163,27 @@ mod tests {
         let marked = layout_with_animation_sample(&scene, 1600, 1080, None, false, false);
         scene.nodes.get_mut(&1).unwrap().raw.as_object_mut().unwrap().remove(NESTED_CANVAS_KEY);
         let plain = layout_with_animation_sample(&scene, 1600, 1080, None, false, false);
+        assert_eq!(format!("{:?}", marked.rects), format!("{:?}", plain.rects));
+    }
+
+    /// Same under a uniform parent when the child canvas has another aspect
+    /// than its slot (WOR-2398): slot-based scaling widened the Clipper power
+    /// screen's cards and bars. A uniform 1920 × 1080 target, a 70% slot and a
+    /// 1920 × 1200 child: the slot rule would give (0.9, 0.9), not (1, 1).
+    #[test]
+    fn marked_slot_keeps_uniform_parent_scale_for_other_child_aspect() {
+        let pct = |v: f32| serde_json::json!({"value": v, "behavior": "Percent"});
+        let parent = canvas("useRaw", vec![serde_json::json!({"_Pointer_": "ptr:1",
+            "_Type_": "BuildingBlocks_WidgetCanvas", "name": "canvas_PowerSystems", "isActive": true,
+            "sizing": {"width": pct(0.7), "height": pct(1.0)}})]);
+        let mut scene = parse_bb_canvas(&parent).expect("parent parses");
+        let mut child = annunciator_row();
+        child["_RecordValue_"]["size"] = serde_json::json!({"x": 1920.0, "y": 1200.0});
+        merge_child_scene(&mut scene, parse_bb_canvas(&child).expect("child parses"), "", Some(1), None);
+        assert!(scene.nodes[&1].raw.get(NESTED_CANVAS_KEY).is_some(), "a 70% slot is marked");
+        let marked = layout_with_animation_sample(&scene, 1920, 1080, None, false, false);
+        scene.nodes.get_mut(&1).unwrap().raw.as_object_mut().unwrap().remove(NESTED_CANVAS_KEY);
+        let plain = layout_with_animation_sample(&scene, 1920, 1080, None, false, false);
         assert_eq!(format!("{:?}", marked.rects), format!("{:?}", plain.rects));
     }
 

@@ -65,7 +65,7 @@ pub(crate) fn pin_annunciator_frame(
         let Some(rect) = rects.as_ref().and_then(|rects| rects.get(&node.id)) else { return (csx, csy) };
         let p = &node.padding;
         let inner = rect.inset(p.top * csy, p.right * csx, p.bottom * csy, p.left * csx);
-        nested_canvas_scale(node, inner).unwrap_or((csx, csy))
+        nested_canvas_scale(node, inner, csx, csy).unwrap_or((csx, csy))
     });
     let frame = |s: f32| if s > 0.0 { ANNUNCIATOR_FRAME_PX / s } else { ANNUNCIATOR_FRAME_PX };
     let (side, top_bottom) = (frame(csx), frame(csy));
