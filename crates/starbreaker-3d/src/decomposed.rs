@@ -1187,7 +1187,7 @@ pub(crate) fn write_decomposed_export(
     // re-use a small set of screens). Built before the child/interior loops so
     // both consume the same cache; the loops then look up renders instead of
     // rendering. See `prerender_ui_bindings`.
-    let ui_render_cache: HashMap<UiRenderKey, Result<Vec<u8>, String>> =
+    let ui_render_cache: UiRenderCache =
         match (ui_loc_data.as_ref(), ui_defaults_registry.as_ref()) {
             (Some(loc_data), Some(defaults_registry)) => {
                 let render_start = Instant::now();
@@ -1215,11 +1215,11 @@ pub(crate) fn write_decomposed_export(
                     "[timing][decomposed] prerender_ui: {:.2}s ({} bindings, {} unique)",
                     render_start.elapsed().as_secs_f32(),
                     all_bindings.len(),
-                    cache.len(),
+                    cache.renders.len(),
                 );
                 cache
             }
-            _ => HashMap::new(),
+            _ => UiRenderCache::default(),
         };
     let mut texture_cache: HashMap<(String, TextureFlavor, TextureContainer), String> = HashMap::new();
     // Memo for the DDNA→roughness derivation (exported ref + status metadata);
@@ -3731,12 +3731,12 @@ fn generated_ui_binding_record(
     loc_data: &crate::ui_pipeline::UiLocData,
     defaults_registry: &starbreaker_ui::DefaultValueRegistry,
     ship_data: &crate::ui_pipeline::UiShipData,
-    render_cache: &HashMap<UiRenderKey, Result<Vec<u8>, String>>,
+    render_cache: &UiRenderCache,
 ) -> (UiBinding, Option<(String, Vec<u8>)>) {
     let mut binding = binding.clone();
     // Reuse the pre-rendered image for this screen if available (most screens
     // recur across placements/children); otherwise render live.
-    let render_result = match render_cache.get(&ui_render_key(&binding)) {
+    let render_result = match render_cache.renders.get(&ui_render_key(&binding)) {
         Some(result) => result.clone(),
         None => crate::ui_pipeline::render_ui_binding_png(
             &binding,
@@ -3757,6 +3757,7 @@ fn generated_ui_binding_record(
                 root_geometry_path,
                 root_manufacturer_id,
                 &binding,
+                &render_cache.brand_split_names,
             );
             let file_record = Some((export_path.clone(), png_bytes));
             binding.generated_image_path = Some(export_path);
@@ -3864,7 +3865,7 @@ fn generate_ui_binding_records_detached(
     loc_data: Option<&crate::ui_pipeline::UiLocData>,
     defaults_registry: Option<&starbreaker_ui::DefaultValueRegistry>,
     ship_data: &crate::ui_pipeline::UiShipData,
-    render_cache: &HashMap<UiRenderKey, Result<Vec<u8>, String>>,
+    render_cache: &UiRenderCache,
 ) -> (Vec<UiBinding>, Vec<(String, Vec<u8>)>) {
     // Most interior placements carry no UI bindings; skip all binding work for
     // them entirely.
@@ -3919,13 +3920,22 @@ fn generated_ui_binding_path(
     root_geometry_path: &str,
     root_manufacturer_id: Option<&str>,
     binding: &UiBinding,
+    brand_split_names: &HashSet<String>,
 ) -> String {
     let ui_type = generated_ui_type_segment(root_geometry_path);
     let manufacturer = root_manufacturer_id
         .map(sanitize_identifier)
         .unwrap_or_else(|| "unknown".to_string());
     let ship_name = generated_ui_ship_name(root_entity_name, root_manufacturer_id);
-    let asset_name = generated_ui_asset_name(binding);
+    let mut asset_name = generated_ui_asset_name(binding);
+    // The brand style is part of the render key (WOR-2228), so one canvas can
+    // render once per brand. Suffix the brand only where the export has more
+    // than one brand for this name, so the other paths stay the same (WOR-2366).
+    if brand_split_names.contains(&asset_name) {
+        if let Some(brand) = binding.owner_brand_style.as_deref().map(sanitize_identifier) {
+            asset_name = format!("{asset_name}_{brand}");
+        }
+    }
     format!(
         "Data/UI/Generated/{ui_type}/{manufacturer}/{ship_name}/{asset_name}.png"
     )
@@ -4133,9 +4143,40 @@ mod manufacturer_id_tests {
                 "Objects/Spaceships/Ships/DRAK/Clipper/exterior/test.cga",
                 Some("drak"),
                 &binding,
+                &Default::default(),
             ),
             "Data/UI/Generated/ship/drak/Clipper/mesh_end_screen_plane.png"
         );
+    }
+
+    /// Two bindings of one canvas that differ only by brand style render apart
+    /// (WOR-2228), so they must not write one PNG; a name with one brand keeps
+    /// its plain path (WOR-2366).
+    #[test]
+    fn brand_styles_of_one_canvas_get_distinct_paths() {
+        let path = |b: &UiBinding, split| {
+            generated_ui_binding_path("DRAK_Clipper", "Ships/DRAK/x.cga", Some("drak"), b, split)
+        };
+        let drake = UiBinding {
+            binding_kind: "mfd".into(),
+            content_canvas_record_name: Some("BuildingBlocks_Canvas.MC_S_Power_Master".into()),
+            owner_brand_style: Some("BuildingBlocksStyle.S_DRAK".into()),
+            ..Default::default()
+        };
+        let other = UiBinding { owner_brand_style: Some("BuildingBlocksStyle.S_BEHR".into()), ..drake.clone() };
+        let none = UiBinding { owner_brand_style: None, ..drake.clone() };
+        assert_ne!(super::ui_render_key(&drake), super::ui_render_key(&other));
+
+        let single = super::ui_brand_split_names(&[&drake, &drake.clone()]);
+        assert!(single.is_empty());
+        let base = "Data/UI/Generated/ship/drak/Clipper/buildingblocks_canvas_mc_s_power_master";
+        assert_eq!(path(&drake, &single), format!("{base}.png"));
+
+        let split = super::ui_brand_split_names(&[&drake, &other, &none]);
+        let paths = [path(&drake, &split), path(&other, &split), path(&none, &split)];
+        assert_eq!(paths[0], format!("{base}_buildingblocksstyle_s_drak.png"));
+        assert_eq!(paths[1], format!("{base}_buildingblocksstyle_s_behr.png"));
+        assert_eq!(paths[2], format!("{base}.png"));
     }
 }
 
@@ -5554,8 +5595,36 @@ fn ui_render_key(binding: &UiBinding) -> UiRenderKey {
     }
 }
 
+/// The export's pre-rendered UI screens (see [`prerender_ui_bindings`]).
+#[derive(Default)]
+struct UiRenderCache {
+    /// Render key to the rendered PNG (or the render error).
+    renders: HashMap<UiRenderKey, Result<Vec<u8>, String>>,
+    /// Generated asset names that more than one brand style renders in this
+    /// export; their PNG names take a brand suffix (WOR-2366).
+    brand_split_names: HashSet<String>,
+}
+
+/// Asset names (see [`generated_ui_asset_name`]) that bindings with more than
+/// one distinct `owner_brand_style` share in `bindings`.
+fn ui_brand_split_names(bindings: &[&UiBinding]) -> HashSet<String> {
+    let mut brands: HashMap<String, HashSet<Option<&str>>> = HashMap::new();
+    for binding in bindings {
+        brands
+            .entry(generated_ui_asset_name(binding))
+            .or_default()
+            .insert(binding.owner_brand_style.as_deref());
+    }
+    brands
+        .into_iter()
+        .filter(|(_, styles)| styles.len() > 1)
+        .map(|(name, _)| name)
+        .collect()
+}
+
 /// Render each DISTINCT UI binding once, in parallel, returning a map from
-/// render key to the rendered PNG (or the render error). Bindings that share a
+/// render key to the rendered PNG (or the render error), plus the names that
+/// need a brand suffix. Bindings that share a
 /// [`UiRenderKey`] render identically, so a representative is rendered once and
 /// every instance reuses the result. This collapses the per-instance render
 /// work (hundreds of screens, mostly duplicates) to one render per unique
@@ -5571,13 +5640,13 @@ fn prerender_ui_bindings(
     loc_data: &crate::ui_pipeline::UiLocData,
     defaults_registry: &starbreaker_ui::DefaultValueRegistry,
     ship_data: &crate::ui_pipeline::UiShipData,
-) -> HashMap<UiRenderKey, Result<Vec<u8>, String>> {
+) -> UiRenderCache {
     // One representative binding per unique key (first wins; any is equivalent).
     let mut representatives: HashMap<UiRenderKey, &UiBinding> = HashMap::new();
     for binding in bindings {
         representatives.entry(ui_render_key(binding)).or_insert(binding);
     }
-    representatives
+    let renders = representatives
         .par_iter()
         .map(|(key, binding)| {
             let result = crate::ui_pipeline::render_ui_binding_png(
@@ -5593,7 +5662,8 @@ fn prerender_ui_bindings(
             );
             (key.clone(), result)
         })
-        .collect()
+        .collect();
+    UiRenderCache { renders, brand_split_names: ui_brand_split_names(bindings) }
 }
 
 /// Decode, in parallel, every source texture the decomposed sidecar writer will
