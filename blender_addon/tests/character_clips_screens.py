@@ -1,13 +1,15 @@
-"""Screenshots of section 6 "Pose and animation" of the character panel (WOR-2076). Needs a display.
+"""Screenshots of section 6 "Pose and animation" of the character panel (WOR-2076, browser WOR-2275). Needs a display.
 
 Run (a private Xvfb, see blender_addon/AGENTS.md):
   blender --factory-startup --enable-event-simulate <a saved empty .blend> --python <this> -- \
-      <export root> <scene.json rel> <build record json> <pose clip id> <animation clip id> <shot dir>
+      <export root> <scene.json rel> <build record json> <pose clip id> <long-name clip id> \
+      <starbreaker program> <Data.p4k> <shot dir> <prefix> <search text>
 Imports the package into the open scene, gives it the build record's `build` (its gender picks the
-clip catalogue), opens section 6 and takes: `clips_pose` (the pose clip applied, front view),
-`clips_search` (the clip search pop-up open), `clips_play` (the animation clip playing, at the middle
-frame, the timeline visible). Also prints `ITEMS <seconds> <count>`, the time of the search list's enum
-items callback on the catalogue. Prints `SHOT <path>` per shot and quits.
+clip catalogue), opens section 6 and takes `<prefix>_panel` (the pose clip applied at its middle frame,
+the browser at its first folder), `<prefix>_folder` (the pose clip's folder open), `<prefix>_long`
+(the long-name clip chosen, its full name in the box) and `<prefix>_search` (the browser's search for
+`<search text>` from its first folder). Prints `REFRESH <seconds> <rows>` for the largest row write (a search that
+finds every clip), `SHOT <path>` per shot, and quits.
 """
 
 import json
@@ -23,14 +25,18 @@ import blender_user_config  # noqa: E402
 
 blender_user_config.require_own()  # it sets the export folder (WOR-2049)
 argv = sys.argv[sys.argv.index("--") + 1:]
-export_root, scene_rel, build_file, pose_id, play_id, shot_dir = argv[:6]
+export_root, scene_rel, build_file, pose_id, long_id, program, p4k, shot_dir, prefix, search_text = argv[:10]
 shot_dir = Path(shot_dir)
 shot_dir.mkdir(parents=True, exist_ok=True)
 
 bpy.ops.preferences.addon_enable(module="starbreaker_addon")
 
-from starbreaker_addon.character import armour_scene, clips_ops, scene_import, state  # noqa: E402
+from starbreaker_addon.character import (  # noqa: E402
+    armour_scene, clip_tree, clips_browser, clips_ops, scene_import, state,
+)
 
+prefs = bpy.context.preferences.addons["starbreaker_addon"].preferences
+prefs.starbreaker_program, prefs.data_p4k = program, p4k
 for obj in list(bpy.data.objects):
     bpy.data.objects.remove(obj)
 scene = bpy.context.scene
@@ -107,34 +113,44 @@ def apply(mode: str) -> None:
     redraw()
 
 
-def time_items() -> None:
-    clips_ops._items_key = ()  # a cold list
+def choose(clip_id: str) -> None:
+    """Choose a clip and open its folder, as its row's click and the "Folder" button do."""
+    character.pose_clip = clip_id
+    catalogue = clips_ops.catalogue_of(character)
+    view = clips_browser.browser(bpy.context)
+    view["search"] = ""
+    view.folder = clip_tree.folder_of(catalogue.clip(clip_id))
+    clips_browser.refresh(bpy.context, catalogue, clip_id)
+    redraw()
+
+
+def pose_middle() -> None:
+    character.pose_frame = clips_ops.catalogue_of(character).clip(pose_id).frames // 2
+    apply("POSE")
+
+
+def time_refresh() -> None:
+    catalogue = clips_ops.catalogue_of(character)
+    view = clips_browser.browser(bpy.context)
+    view.folder = clips_browser.tree_of(catalogue).start()
+    view["search"] = "_"  # in every clip name
     start = time.perf_counter()
-    items = clips_ops._clip_items(None, bpy.context)
-    print(f"ITEMS {time.perf_counter() - start:.3f} {len(items)}", flush=True)
-    start = time.perf_counter()
-    clips_ops._clip_items(None, bpy.context)
-    print(f"ITEMS_WARM {time.perf_counter() - start:.4f}", flush=True)
+    clips_browser.refresh(bpy.context, catalogue, character.pose_clip)
+    print(f"REFRESH {time.perf_counter() - start:.3f} {len(view.rows)}", flush=True)
 
 
-def open_search() -> None:
-    window, area, region = area_3d()
-    window.event_simulate("MOUSEMOVE", "NOTHING", x=window.width // 2, y=window.height // 2)
-    with bpy.context.temp_override(window=window, area=area, region=region):
-        bpy.ops.starbreaker.character_clip_pick("INVOKE_DEFAULT")
-
-
-def play() -> None:
-    character.pose_clip = play_id
-    apply("PLAY")
-    scene.frame_set((scene.frame_start + scene.frame_end) // 2)
+def search() -> None:
+    view = clips_browser.browser(bpy.context)
+    view.folder = clips_browser.tree_of(clips_ops.catalogue_of(character)).start()
+    view.search = search_text  # its update writes the rows
     redraw()
 
 
 STEPS = [
-    lambda: key("ESC"), lambda: apply("POSE"), redraw, lambda: shot("clips_pose"),
-    time_items, open_search, redraw, lambda: shot("clips_search"), lambda: key("ESC"),
-    play, redraw, lambda: shot("clips_play"),
+    lambda: key("ESC"), pose_middle, redraw, lambda: shot(f"{prefix}_panel"),
+    lambda: choose(pose_id), lambda: shot(f"{prefix}_folder"),
+    lambda: choose(long_id), lambda: shot(f"{prefix}_long"),
+    time_refresh, search, redraw, lambda: shot(f"{prefix}_search"),
 ]
 
 

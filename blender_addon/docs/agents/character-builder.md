@@ -91,3 +91,9 @@ The `character/` package: builds, outfits, face and body controls. Moved from `b
   `StarBreaker Skin Medium` modifier (`runtime/importer/skin_medium.py`); the head object itself is
   driven invisible. Hide a part with `hide_render` (as `armour_scene._set_hidden` does) and the join
   drops it; probe: `tests/test_skin_medium_blender.py` (`BLENDER_BIN`).
+- Clip browser (WOR-2275; `character/clip_tree.py` bpy-free, `clips_browser.py`): folders come from the clip id path
+  (common root stripped, single-child chains collapsed; no names list in code), pose vs animation from the frame
+  count (<= 1 is a pose). Rows live in a WindowManager collection drawn by a UIList; a draw can't write properties, so
+  a stale list is rebuilt from a one-shot timer. `clip_tree.trim` shows a name start every row shares once ("All
+  start …"); the chosen box wraps the full name at `_`. Screens probe: `tests/character_clips_screens.py` (args in its
+  doc). For a tall UI shot pass `--window-geometry 0 0 1600 1200` to Blender; a taller Xvfb screen alone does not help.

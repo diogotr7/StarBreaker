@@ -4,9 +4,9 @@
 (`clips.gender_of`); its catalogue is `<export root>/character_clips_<gender>.json`
 (`clips.load_catalogue`). With none, "Load poses and animations"
 (`STARBREAKER_OT_character_clips_load`) runs `starbreaker character clips
---root R --gender G --json` to write it. Then: the clip button (a search
-pop-up over the catalogue's playable clips, `STARBREAKER_OT_character_clip_pick`,
-"group / name (N frames)"), the frame of the pose, and "Apply pose", "Play
+--root R --gender G --json` to write it. Then: the clip browser
+(`clips_browser.py`, WOR-2275: the clips by folder, a search, the chosen
+clip's full name), the frame of the pose, and "Apply pose", "Play
 animation" (`STARBREAKER_OT_character_clip_apply`, `mode`) and "Rest pose"
 (`STARBREAKER_OT_character_rest_pose`). A clip whose asset file is in the
 export root goes on at once (`clips_scene`); a missing one runs the command
@@ -25,9 +25,9 @@ from pathlib import Path
 from typing import Callable
 
 import bpy
-from bpy.props import EnumProperty, StringProperty
+from bpy.props import EnumProperty
 
-from . import armour_ops, clips, clips_scene, operators, progress, state
+from . import armour_ops, clips, clips_browser, clips_scene, operators, progress, state
 from .cli_command import InvalidRequest, ProgramNotFound, clips_arguments, find_program
 from .cli_job import CliJob
 from .cli_result import BuildResult
@@ -39,8 +39,6 @@ LABELS = {None: "Writing the pose and animation list", POSE: "Writing the pose",
 
 _job: tuple[CliJob, Callable[[BuildResult], str]] | None = None
 _message: tuple[str, str] = ("", "")  # (text, icon) of the last result
-_items_cache: list[tuple] = []  # Blender needs a Python reference to enum items
-_items_key: tuple = ()
 
 
 def _export_root(character) -> str:
@@ -51,7 +49,7 @@ def _gender(character) -> str:
     return clips.gender_of(character.build)
 
 
-def _catalogue(character) -> clips.Catalogue | None:
+def catalogue_of(character) -> clips.Catalogue | None:
     """The character's clip catalogue; None when the export root has none (raises on a bad file)."""
     gender = _gender(character)
     if not gender or not clips.catalogue_path(_export_root(character), gender).is_file():
@@ -153,48 +151,6 @@ def _put_on_later(scene_name: str, clip_id: str, mode: str, frame: int) -> Calla
     return done
 
 
-def _clip_items(self, context: bpy.types.Context | None) -> list[tuple]:
-    global _items_cache, _items_key
-    if context is None:
-        return _items_cache
-    character = state.get(context.scene)
-    try:
-        catalogue = _catalogue(character)
-    except (clips.ClipError, ValueError):
-        catalogue = None
-    if catalogue is None:
-        _items_cache, _items_key = [], ()
-        return _items_cache
-    if _items_key != (id(catalogue),):
-        _items_cache = [
-            (c.id, f"{c.label}  ({c.frames} frames)", c.id, "NONE", index)
-            for index, c in enumerate(catalogue.playable())
-        ]
-        _items_key = (id(catalogue),)
-    return _items_cache
-
-
-class STARBREAKER_OT_character_clip_pick(bpy.types.Operator):
-    """Choose a game pose or animation, with a search field"""
-
-    bl_idname = "starbreaker.character_clip_pick"
-    bl_label = "Choose a Clip"
-    bl_options = {"INTERNAL"}
-    bl_property = "clip"
-
-    clip: EnumProperty(name="Clip", items=_clip_items)  # type: ignore[assignment]
-
-    def invoke(self, context: bpy.types.Context, event: bpy.types.Event) -> set[str]:
-        context.window_manager.invoke_search_popup(self)
-        return {"RUNNING_MODAL"}
-
-    def execute(self, context: bpy.types.Context) -> set[str]:
-        character = state.get(context.scene)
-        character.pose_clip = self.clip
-        character.pose_frame = 0
-        return {"FINISHED"}
-
-
 class STARBREAKER_OT_character_clips_load(bpy.types.Operator):
     """Ask StarBreaker for the list of the game's poses and animations of this character's gender"""
 
@@ -244,7 +200,7 @@ class STARBREAKER_OT_character_clip_apply(bpy.types.Operator):
         character = state.get(context.scene)
         clip_id, frame = character.pose_clip, character.pose_frame
         try:
-            catalogue = _catalogue(character)
+            catalogue = catalogue_of(character)
             clip = catalogue.clip(clip_id) if catalogue else None
             if clip is None:
                 raise clips.ClipError("The chosen clip is not in the catalogue: choose it again.")
@@ -312,7 +268,7 @@ def draw_poses(layout: bpy.types.UILayout, context: bpy.types.Context, character
         layout.label(text="The character's build record names no gender.", icon="ERROR")
         return
     try:
-        catalogue = _catalogue(character)
+        catalogue = catalogue_of(character)
     except (clips.ClipError, ValueError) as exc:
         layout.label(text=str(exc), icon="ERROR")
         catalogue = None
@@ -321,19 +277,8 @@ def draw_poses(layout: bpy.types.UILayout, context: bpy.types.Context, character
         _status(layout)
         return
     clip = catalogue.clip(character.pose_clip)
-    column = layout.column(align=True)
-    playable = len(catalogue.playable())
-    left_out = len(catalogue.clips) - playable
-    column.label(text=f"Clip ({playable} to choose from)")
-    column.operator(
-        STARBREAKER_OT_character_clip_pick.bl_idname,
-        text=clip.label if clip else "Choose a clip ...",
-        icon="ACTION" if clip else "VIEWZOOM",
-    )
-    if clip is not None:
-        info = column.row()
-        info.enabled = False
-        info.label(text=f"{clip.frames / clip.fps:.1f} s: {clip.frames} frames at {clip.fps:g} fps")
+    clips_browser.draw_browser(layout, context, character, catalogue)
+    if clip is not None and clip.frames > 1:
         frame = layout.split(factor=0.6, align=True)
         frame.prop(character, "pose_frame", text="Frame")
         frame.label(text=f"0 to {clip.frames - 1}")
@@ -341,16 +286,17 @@ def draw_poses(layout: bpy.types.UILayout, context: bpy.types.Context, character
     row = buttons.row(align=True)
     row.operator(STARBREAKER_OT_character_clip_apply.bl_idname, text="Apply pose", icon="POSE_HLT").mode = POSE
     row.operator(STARBREAKER_OT_character_clip_apply.bl_idname, text="Play animation", icon="PLAY").mode = PLAY
+    row.scale_y = 1.3
     buttons.operator(STARBREAKER_OT_character_rest_pose.bl_idname, text="Rest pose", icon="ARMATURE_DATA")
-    if left_out:
-        note = layout.row()
-        note.enabled = False
-        note.label(text=f"{left_out} additive clips left out")
+    playable = len(catalogue.playable())
+    left_out = len(catalogue.clips) - playable
+    note = layout.row()
+    note.enabled = False
+    note.label(text=f"{playable} clips" + (f", {left_out} additive left out" if left_out else ""))
     _status(layout)
 
 
 CLASSES = (
-    STARBREAKER_OT_character_clip_pick,
     STARBREAKER_OT_character_clips_load,
     STARBREAKER_OT_character_clip_apply,
     STARBREAKER_OT_character_rest_pose,
@@ -359,6 +305,7 @@ CLASSES = (
 
 
 def register() -> None:
+    clips_browser.register()
     for cls in CLASSES:
         bpy.utils.register_class(cls)
 
@@ -373,3 +320,4 @@ def unregister() -> None:
         bpy.app.timers.unregister(_tick)
     for cls in reversed(CLASSES):
         bpy.utils.unregister_class(cls)
+    clips_browser.unregister()
