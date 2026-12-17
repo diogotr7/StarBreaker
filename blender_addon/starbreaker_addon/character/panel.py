@@ -93,11 +93,16 @@ def _start(context: bpy.types.Context, *, chf: str = "", gender: str = "") -> st
     character = state.get(context.scene)
     scene_name = context.scene.name
     choice_set, styles = choices_export.choice_request(character)
+    # `outfit=True` (WOR-2365): a reused package keeps the outfit it was first
+    # made with in its scene.json; with no outfit request the result has no
+    # outfit block and only the body slots, so the scene kept an old undersuit
+    # that the Armour section could not show. Ask for the file's own outfit.
     return operators.start_build(
         character.export_root,
         source.package_name(chf=chf, gender=gender),
         chf=chf,
         gender=gender,
+        outfit=True,
         choices=choice_set,
         styles=styles,
         on_success=lambda result: apply_result(scene_name, result),

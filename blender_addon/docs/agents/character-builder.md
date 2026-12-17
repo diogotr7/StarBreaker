@@ -58,6 +58,13 @@ The `character/` package: builds, outfits, face and body controls. Moved from `b
 - A character package's build record (`character.build.source`) is what an outfit swap or a choice count sends back
   to `character build` (`armour_ops.request_outfit`, `choices_export.py`); a swap rebuilds that same file. For a face
   edited in the app, that file is the package's `Data/Characters/<id>/source.chf` (WOR-1717).
+- A real saved character for tests: the owner's `Me.chf` in the LIVE game data,
+  `~/projects/StarCitizen_LIVE/user/client/0/customcharacters/Me.chf` (read only; copy it to scratch).
+  `starbreaker chf to-json <file> <output>` shows its item ports (body and head parts only, no undersuit).
+- A reused package keeps in its `scene.json` the outfit it was first made with; a later build with no
+  `--outfit`, `--wear` or `--attach` returns `outfit: null` and the body slots only. So "New" / "Load .chf"
+  pass `outfit=True` (`panel._start`): the file's own outfit, or the scene keeps an old undersuit that the
+  Armour section shows as an empty slot (WOR-2365, `tests/test_character_new_outfit.py`).
 - Progress of a StarBreaker call (WOR-1912, `character/progress.py`): the status bar is a window's
   `global_areas` entry, not in `screen.areas`: tag it too or it keeps old text. `self.report` in an
   operator that Python calls (also from a timer) prints only, with no banner: show results yourself.
