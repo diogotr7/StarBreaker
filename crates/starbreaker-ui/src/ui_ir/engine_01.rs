@@ -2664,6 +2664,16 @@ fn node_background_enabled(node: &crate::bb_scene::BbNode) -> bool {
             if !is_runtime_image && holo_volume_material {
                 return false;
             }
+            // A Primitive CARD with children draws them through its `UIPlane`
+            // material (`$RenderToTexture` × vertex colour; `default_rtt.mtl` and
+            // the holo-volume card materials alike), so `BackgroundColor` tints
+            // that render target: no backplate. This holds whatever material a
+            // binding picks (the radar readout's `IsRTT` swap to `default_rtt`,
+            // WOR-2210). A childless card (master-mode `card_BarFill`) keeps
+            // its fill.
+            if matches!(node.ty, BbNodeType::WidgetCard) && !node.children.is_empty() {
+                return false;
+            }
             // A `Primitive` node coloured by a palette ROLE (`ColorStyle`) is a real
             // data fill — the power-bar `PipBox_Fill` (`Base`), the master-mode bar
             // `base_Fill` (`Bright`) — and must render. Only a LITERAL `ColorSolid`
@@ -2799,6 +2809,58 @@ mod node_background_enabled_tests {
         assert!(
             primitive_card_background_enabled("materials/default_rtt.mtl"),
             "default_rtt Primitive fill (master-mode card_BarFill) must still render"
+        );
+    }
+
+    /// A Primitive card WITH children draws them through its `UIPlane` material
+    /// (`$RenderToTexture` × vertex colour), so its `BackgroundColor` tints that
+    /// render target and no backplate is drawn — whatever material a binding
+    /// picks. The radar readout `RadarMagnification` authors the holo-volume
+    /// card material, and its `GeneralMapData/IsRTT` binding swaps it to
+    /// `materials/default_rtt.mtl` on a render target (WOR-2210). The game shows
+    /// its two texts with no `Base` backplate. The childless master-mode
+    /// `card_BarFill` (above) still renders its fill.
+    #[test]
+    fn primitive_card_with_children_draws_no_backplate() {
+        let canvas = json!({
+            "_RecordValue_": {
+                "size": { "x": 100.0, "y": 100.0 },
+                "scene": [{
+                    "_Pointer_": "ptr:1",
+                    "_Type_": "BuildingBlocks_WidgetCard",
+                    "name": "card",
+                    "rendererType": "Primitive",
+                    "primitiveSettings": {
+                        "_Type_": "BuildingBlocks_PrimitiveSettings",
+                        "primitiveMaterialPath":
+                            "Materials/UI/AR_HoloVolume_standards/ui_ar_card_in_holo_volume.mtl"
+                    },
+                    "PrimitiveMaterialPath": "materials/default_rtt.mtl",
+                    "background": {
+                        "_Type_": "BuildingBlocks_Background",
+                        "enable": true,
+                        "color": { "_Type_": "BuildingBlocks_ColorStyle", "color": "Base", "alpha": 1.0 }
+                    },
+                    "isActive": true
+                }, {
+                    "_Pointer_": "ptr:2",
+                    "_Type_": "BuildingBlocks_WidgetTextField",
+                    "name": "text",
+                    "parent": "_PointsTo_:ptr:1",
+                    "isActive": true
+                }]
+            }
+        });
+        let scene = crate::bb_scene::parse_bb_canvas(&canvas).expect("parse");
+        let card = scene
+            .nodes
+            .values()
+            .find(|node| node.name == "card")
+            .expect("card node");
+        assert!(!card.children.is_empty(), "fixture: the card has a child");
+        assert!(
+            !node_background_enabled(card),
+            "a Primitive card with children tints its render target; no backplate"
         );
     }
 

@@ -287,6 +287,16 @@ pub enum AttributeEncode {
     LinearGlow,
 }
 
+impl AttributeEncode {
+    /// The shader value the game makes from the attribute number `v`.
+    pub fn encode(self, v: f32) -> f32 {
+        match self {
+            AttributeEncode::Plain => v,
+            AttributeEncode::LinearGlow => 400.0 * v * v,
+        }
+    }
+}
+
 /// The value of a material attribute that the material file does not have.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1741,10 +1751,7 @@ impl Binding for TableBinding<'_> {
                 Source::Missing => rule.absent.as_ref()?.value,
                 value => value.value()?,
             };
-            let v = match rule.encode {
-                AttributeEncode::Plain => v,
-                AttributeEncode::LinearGlow => 400.0 * v * v,
-            } / rule.divide.unwrap_or(1.0);
+            let v = rule.encode.encode(v) / rule.divide.unwrap_or(1.0);
             return Some(match kind {
                 Kind::F | Kind::Tex => v.to_bits(),
                 Kind::I => v as i32 as u32,

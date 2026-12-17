@@ -147,7 +147,7 @@ pub trait HologramFetcher {
     /// `Circle_Radial_Grid` node's `ui_r_radarmapscreen_radial_grid.mtl` →
     /// `r_radarmapscreen_radial_gradients.dds`: concentric rings + tick scale +
     /// axis) and projects it as the RTT camera would (tilted disc → ellipse),
-    /// tinted by `tint` (the brand palette colour). Returns `None` when the
+    /// with each part shaded by its own node's colour (`colours`). Returns `None` when the
     /// material/texture is unavailable, leaving the window unrendered. Default
     /// `None` so non-radar callers / tests need not implement it.
     /// `spokes` are the authored `Circle_Line_*` bars (geometry + per-spoke colour
@@ -164,7 +164,7 @@ pub trait HologramFetcher {
         &self,
         width: u32,
         height: u32,
-        tint: [f32; 3],
+        colours: RadarColours,
         disc_material_path: &str,
         sweep_material_path: Option<&str>,
         spoke_material_path: Option<&str>,
@@ -174,7 +174,7 @@ pub trait HologramFetcher {
         let _ = (
             width,
             height,
-            tint,
+            colours,
             disc_material_path,
             sweep_material_path,
             spoke_material_path,
@@ -183,6 +183,22 @@ pub trait HologramFetcher {
         );
         None
     }
+}
+
+/// The vertex colours of the radar parts, straight sRGB RGBA from the IR. The
+/// game's `UIMesh` multiplies each part by its node's colour (`%VERTCOLORS`):
+/// a WOR-2210 RenderDoc replay reads the radial-grid vertex colour as the
+/// `Circle_Radial_Grid` node's brand `Base` (DRAK alpha 0.2, CNOU 0.098).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RadarColours {
+    /// The brand accent (`Accent1`, else `Base`): the cardinal markers.
+    pub tint: [f32; 3],
+    /// The `Circle_Radial_Grid` node's fill × node alpha: the disc. `None`
+    /// (no resolvable fill): the radar is not drawn.
+    pub disc: Option<[f32; 4]>,
+    /// The `Circle_Radial_Idle_Wave` node's fill × node alpha: the sweep.
+    /// `None`: no sweep.
+    pub sweep: Option<[f32; 4]>,
 }
 
 /// The outer heading-tape ring inputs: the brand-resolved tape material and the

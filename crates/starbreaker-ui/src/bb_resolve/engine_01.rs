@@ -1712,6 +1712,7 @@ fn resolve_canvas_graph_inner(
             defaults
         };
     crate::bb_bindings::resolve_state_tags_into_scene(&mut scene, tag_defaults);
+    crate::bb_bindings::resolve_material_fields_into_scene(&mut scene, tag_defaults);
     // State tags whose producing chains are still unresolvable at THIS level
     // (parent-injected params) gate the cascade below: entries referencing
     // them are skipped and re-applied by the parent's deferred pass.

@@ -8,6 +8,7 @@ pub mod inspect;
 pub mod mesh_holo;
 pub mod parser;
 pub mod radar_plane;
+pub mod uimesh_look;
 pub mod raster;
 pub mod render;
 pub mod resolver;
@@ -21,6 +22,7 @@ pub use radar_plane::{
     HeadingRingParams, RadarPlaneParams, RadarSpoke, cardinal_marker_cell, heading_list_cardinal_angles,
     project_radar_disc, sweep_wedge_geometry,
 };
+pub use uimesh_look::UiMeshLook;
 pub use raster::RasterContext;
 pub use render::{
     UiLightCue, UiStillBinding, UiStillSpec,

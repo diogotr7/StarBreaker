@@ -138,10 +138,11 @@ impl BindingResolver {
                 })
             }
             "BuildingBlocks_BindingsStringFromBoolean" => {
+                // An unresolvable boolean is unknown: choosing `isFalse` would
+                // invent a state (the radar disc took the spoke material).
                 let mut seen_bool = std::collections::HashSet::new();
-                let enabled = self
-                    .eval_bool_ptr_from_field(op.get("input"), defaults, &mut seen_bool)
-                    .unwrap_or(false);
+                let enabled =
+                    self.eval_bool_ptr_from_field(op.get("input"), defaults, &mut seen_bool)?;
 
                 let mut branch_seen = std::collections::HashSet::new();
                 let branch_ptr = if enabled {

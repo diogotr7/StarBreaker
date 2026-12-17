@@ -1,5 +1,6 @@
 //! Radar plane collectors: read the authored radar spokes
-//! ([`collect_radar_spokes`]) and the heading-tape ring with its `Headings`
+//! ([`collect_radar_spokes`]), each part's vertex colour
+//! ([`radar_part_colour`]) and the heading-tape ring with its `Headings`
 //! list rotation and entries ([`collect_radar_heading_tape`]) from the compiled
 //! IR nodes, for the hologram fetcher. Split out of `engine_02` (line cap).
 
@@ -28,15 +29,7 @@ pub(crate) fn collect_radar_spokes<'a>(
         .iter()
         .filter(|n| is_line_a(n))
         .filter_map(|n| {
-            let fill = n.background_fill_colour.or_else(|| {
-                n.background_fill_colour_token
-                    .as_deref()
-                    .and_then(|t| resolve_surface_colour_token(ctx, t))
-                    .map(|mut c| {
-                        c[3] *= n.background_fill_alpha.unwrap_or(1.0);
-                        c
-                    })
-            })?;
+            let fill = radar_node_fill(n, ctx)?;
             Some(crate::pipeline::RadarSpokeInput {
                 anchor: n.anchor,
                 length_frac: ir_value_to_px(&n.authored_size[1]),
@@ -51,6 +44,36 @@ pub(crate) fn collect_radar_spokes<'a>(
         .iter()
         .find_map(|n| n.primitive_material.as_deref().filter(|m| m.to_ascii_lowercase().contains("line_a")));
     (spokes, material)
+}
+
+/// A radar part's resolved `background` fill (sRGB RGBA): the authored colour,
+/// else its colour token × `background_fill_alpha`. The game draws each radar
+/// part with this as its `UIMesh` vertex colour.
+fn radar_node_fill(n: &UiIrNode, ctx: &ComposeContext<'_>) -> Option<[f32; 4]> {
+    n.background_fill_colour.or_else(|| {
+        n.background_fill_colour_token
+            .as_deref()
+            .and_then(|t| resolve_surface_colour_token(ctx, t))
+            .map(|mut c| {
+                c[3] *= n.background_fill_alpha.unwrap_or(1.0);
+                c
+            })
+    })
+}
+
+/// The vertex colour of the radar part bound to a material whose path contains
+/// `material` (`radial_grid`, `radial_idle`): its [`radar_node_fill`] with the
+/// alpha × the node's own alpha. WOR-2210 replay (LIVE 4.10.201): the disc draws
+/// with the `Circle_Radial_Grid` node's brand `Base`, not a fixed alpha of 1.
+pub(crate) fn radar_part_colour(nodes: &[UiIrNode], ctx: &ComposeContext<'_>, material: &str) -> Option<[f32; 4]> {
+    let n = nodes.iter().find(|n| {
+        n.primitive_material
+            .as_deref()
+            .is_some_and(|m| m.to_ascii_lowercase().contains(material))
+    })?;
+    let mut c = radar_node_fill(n, ctx)?;
+    c[3] *= n.alpha;
+    Some(c)
 }
 
 /// The outer heading-tape ring (`HeadingTape`): the `headingtape` Primitive whose

@@ -312,12 +312,18 @@ fn draw_non_text_node(
         // list means no spoke nodes were loaded.
         let (spokes, spoke_material) = collect_radar_spokes(&document.nodes, ctx);
         let heading = collect_radar_heading_tape(&document.nodes);
+        // Each part's vertex colour is its own node's fill (WOR-2210).
+        let colours = crate::pipeline::RadarColours {
+            tint,
+            disc: radar_part_colour(&document.nodes, ctx, "radial_grid"),
+            sweep: radar_part_colour(&document.nodes, ctx, "radial_idle"),
+        };
         let win_w = rect.w.round().max(1.0) as u32;
         let win_h = rect.h.round().max(1.0) as u32;
         if let Some(plane) = fetcher.fetch_radar_plane(
             win_w,
             win_h,
-            tint,
+            colours,
             disc_material,
             sweep_material,
             spoke_material,

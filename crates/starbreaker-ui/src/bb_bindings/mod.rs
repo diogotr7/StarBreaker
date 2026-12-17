@@ -14,6 +14,8 @@ mod resolve_text;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_material_fields;
+#[cfg(test)]
 mod tests_numeric_ops;
 #[cfg(test)]
 mod tests_state_tags;
@@ -138,6 +140,39 @@ pub fn pending_state_tags(
         }
     }
     pending
+}
+
+/// Resolve `BindingsStringField` bindings on `PrimitiveMaterialPath` and write
+/// the result top-level on the node (`raw.PrimitiveMaterialPath`, the key a
+/// brand style modifier also writes and the IR prefers over the authored
+/// `primitiveSettings.primitiveMaterialPath`). The radar host plane picks its
+/// disc / sweep / pulse material from `GeneralMapData/IsRTT` this way: the
+/// `_Screen` variants (their own texture and `Glow`) on a render target. Run
+/// before style application so a brand modifier still overrides it. An
+/// unresolvable chain keeps the authored material. A node that already has a
+/// top-level path (written at a deeper canvas level) is left alone.
+pub fn resolve_material_fields_into_scene(
+    scene: &mut crate::bb_scene::BbScene,
+    defaults: &crate::defaults::DefaultValueRegistry,
+) {
+    const FIELD: &str = "PrimitiveMaterialPath";
+    let resolver = BindingResolver::from_operations(&scene.operations);
+    for (node_id, node) in scene.nodes.iter_mut() {
+        // Already written by the level that owns the binding (and then by its
+        // brand cascade): an ancestor pass over the merged ops must not undo it.
+        if node.raw.get(FIELD).is_some() {
+            continue;
+        }
+        let Some(path) = resolver
+            .resolve_field_text(*node_id, FIELD, defaults)
+            .filter(|path| !path.is_empty())
+        else {
+            continue;
+        };
+        if let Some(obj) = node.raw.as_object_mut() {
+            obj.insert(FIELD.to_string(), serde_json::Value::String(path));
+        }
+    }
 }
 
 /// Extract a lower-cased UUID from a tag reference (`"Tag.<uuid>"`, a bare
