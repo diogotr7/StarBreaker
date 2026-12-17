@@ -43,6 +43,8 @@ pub(crate) fn inject_param_overrides(
         std::collections::HashMap::new();
     let mut param_to_bool: std::collections::HashMap<String, bool> = std::collections::HashMap::new();
     let mut param_to_int: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
+    let mut param_to_color: std::collections::HashMap<String, serde_json::Value> =
+        std::collections::HashMap::new();
     for entry in param_inputs {
         let ty = entry
             .get("_Type_")
@@ -87,12 +89,17 @@ pub(crate) fn inject_param_overrides(
             {
                 param_to_int.insert(param.to_ascii_lowercase(), v);
             }
+        } else if ty.eq_ignore_ascii_case("BuildingBlocks_ComponentParameterInputColor") {
+            if let Some(color) = entry.get("color").filter(|c| c.is_object()) {
+                param_to_color.insert(key, color.clone());
+            }
         }
     }
     if param_to_loc.is_empty()
         && param_to_string.is_empty()
         && param_to_bool.is_empty()
         && param_to_int.is_empty()
+        && param_to_color.is_empty()
     {
         return;
     }
@@ -150,6 +157,15 @@ pub(crate) fn inject_param_overrides(
                 "_Type_": "_SynthIntegerParam_",
                 "_Pointer_": ptr_str,
                 "resolvedInt": value,
+            }));
+        } else if ty.eq_ignore_ascii_case("BuildingBlocks_BindingsColorComponentParameter") {
+            let Some(value) = param_to_color.get(&param_name_lc) else {
+                continue;
+            };
+            synthetics.push(serde_json::json!({
+                "_Type_": "_SynthColorParam_",
+                "_Pointer_": ptr_str,
+                "resolvedColor": value,
             }));
         }
     }
@@ -290,6 +306,7 @@ fn component_parameter_kind_for_field_op(op: &serde_json::Value) -> Option<&'sta
         ty if ty.eq_ignore_ascii_case("BuildingBlocks_BindingsNumberField") => Some("num"),
         ty if ty.eq_ignore_ascii_case("BuildingBlocks_BindingsLocalizedField") => Some("loc"),
         ty if ty.eq_ignore_ascii_case("BuildingBlocks_BindingsStringField") => Some("string"),
+        ty if ty.eq_ignore_ascii_case("BuildingBlocks_BindingsColorField") => Some("color"),
         _ => None,
     }
 }
@@ -310,6 +327,9 @@ fn component_parameter_kind_for_component_op(op: &serde_json::Value) -> Option<&
         }
         ty if ty.eq_ignore_ascii_case("BuildingBlocks_BindingsStringComponentParameter") => {
             Some("string")
+        }
+        ty if ty.eq_ignore_ascii_case("BuildingBlocks_BindingsColorComponentParameter") => {
+            Some("color")
         }
         _ => None,
     }
@@ -361,18 +381,28 @@ fn clone_binding_subgraph_into_child(
     Some(new_ptr)
 }
 
+/// Pointer-valued input fields of binding ops (number/boolean/string ops and
+/// the colour producers' endpoint / per-channel inputs).
+const BINDING_INPUT_KEYS: [&str; 14] = [
+    "input",
+    "inputA",
+    "inputB",
+    "inputL",
+    "inputR",
+    "inputTrue",
+    "inputFalse",
+    "nZeros",
+    "inputColorA",
+    "inputColorB",
+    "inputRed",
+    "inputGreen",
+    "inputBlue",
+    "inputAlpha",
+];
+
 fn binding_input_ptrs(op: &serde_json::Value) -> Vec<BbNodeId> {
     let mut refs = Vec::new();
-    for key in [
-        "input",
-        "inputA",
-        "inputB",
-        "inputL",
-        "inputR",
-        "inputTrue",
-        "inputFalse",
-        "nZeros",
-    ] {
+    for key in BINDING_INPUT_KEYS {
         if let Some(ptr) = ptr_ref_to_id(op.get(key)) {
             refs.push(ptr);
         }
@@ -387,16 +417,7 @@ fn remap_binding_input_fields(
     op: &mut serde_json::Value,
     ptr_remap: &std::collections::HashMap<BbNodeId, BbNodeId>,
 ) {
-    for key in [
-        "input",
-        "inputA",
-        "inputB",
-        "inputL",
-        "inputR",
-        "inputTrue",
-        "inputFalse",
-        "nZeros",
-    ] {
+    for key in BINDING_INPUT_KEYS {
         remap_binding_ptr_value(op.get_mut(key), ptr_remap);
     }
     if let Some(inputs) = op.get_mut("inputs").and_then(|v| v.as_array_mut()) {

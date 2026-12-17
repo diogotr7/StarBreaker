@@ -2,11 +2,9 @@
 //! runtime colour into a widget field (`BackgroundColor`, `FillColor`, ...).
 //!
 //! [`BindingResolver::resolve_field_color`] evaluates the field's input op to a
-//! `ColorStyle` / literal colour value. Supported producer:
-//! `BuildingBlocks_ColorFromBooleanToggle` (`colorIfTrue` / `colorIfFalse`
-//! picked by its boolean `input`; the RSI HUD indicator rows'
-//! `flightcontroller.*` bars). Other producers resolve to `None` and leave the
-//! widget's authored/styled colour.
+//! `ColorStyle` / literal colour value; the producers live in
+//! `color_producers` (unresolvable ones yield `None` and leave the widget's
+//! authored/styled colour).
 //!
 //! [`resolve_color_fields_into_scene`] turns each resolved binding into a
 //! synthetic unconditional `inlineStyles` entry carrying a
@@ -38,20 +36,7 @@ impl BindingResolver {
             .get(&(node_id, field.to_string()))?;
         input_ptrs
             .iter()
-            .find_map(|&ptr| self.eval_color_ptr(ptr, defaults))
-    }
-
-    fn eval_color_ptr(&self, ptr: BbNodeId, defaults: &DefaultValueRegistry) -> Option<serde_json::Value> {
-        let op = self.ptr_to_op.get(&ptr)?;
-        match op.get("_Type_").and_then(|v| v.as_str())? {
-            "BuildingBlocks_ColorFromBooleanToggle" => {
-                let mut seen = std::collections::HashSet::new();
-                let value = self.eval_bool_ptr_from_field(op.get("input"), defaults, &mut seen)?;
-                let key = if value { "colorIfTrue" } else { "colorIfFalse" };
-                op.get(key).filter(|c| !c.is_null()).cloned()
-            }
-            _ => None,
-        }
+            .find_map(|&ptr| self.eval_color_ptr(ptr, defaults, &mut std::collections::HashSet::new()))
     }
 }
 

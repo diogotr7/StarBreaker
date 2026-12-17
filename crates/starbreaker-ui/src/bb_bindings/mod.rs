@@ -9,6 +9,7 @@ use crate::bb_scene::BbNodeId;
 
 mod build;
 mod color_fields;
+mod color_producers;
 mod eval;
 mod eval_bool;
 mod eval_numeric;
