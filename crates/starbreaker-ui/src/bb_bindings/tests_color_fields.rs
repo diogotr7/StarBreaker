@@ -198,9 +198,12 @@ fn colour_param() -> Value {
 }
 
 #[test]
-fn component_parameter_uses_authored_default_when_unwired() {
-    let got = bound_colour("TintColor", vec![colour_param()], &DefaultValueRegistry::default());
-    assert_eq!(got, Some(solid_f(255.0, 255.0, 255.0, 255.0)));
+fn component_parameter_unwired_keeps_styled_colour() {
+    // WOR-2397: `ManufacturerLogoWidgetStandard` binds FillColor/StrokeColor to
+    // an unset colour parameter (editor default white); in the game the logo
+    // keeps its brand `Base` FillColor, so the default must not be written.
+    let got = bound_colour("FillColor", vec![colour_param()], &DefaultValueRegistry::default());
+    assert_eq!(got, None);
 }
 
 #[test]

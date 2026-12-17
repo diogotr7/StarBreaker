@@ -23,7 +23,8 @@ fn palette() -> Value {
 }
 
 /// Compile widget `w` (ptr:1, `widget` JSON merged in) with `field` bound to
-/// an unwired colour parameter whose authored default is literal red.
+/// a static host colour (literal red). An unwired colour parameter writes
+/// nothing (WOR-2397), so the source is the static `_SynthColorParam_`.
 fn compile_bound(field: &str, widget: Value) -> UiIrNode {
     let mut w = json!({"_Pointer_": "ptr:1", "name": "w", "isActive": true,
         "size": {"width": {"behavior": "Fixed", "value": 40.0},
@@ -33,9 +34,8 @@ fn compile_bound(field: &str, widget: Value) -> UiIrNode {
         "_Type_": "BuildingBlocks_Canvas", "size": {"x": 100.0, "y": 100.0},
         "scene": [w],
         "operations": [
-            {"_Pointer_": "ptr:2", "_Type_": "BuildingBlocks_BindingsColorComponentParameter",
-             "name": "tint", "parameter": "ParamInput0",
-             "defaultValue": {"_Type_": "SRGBA8", "r": 255, "g": 0, "b": 0, "a": 255}},
+            {"_Pointer_": "ptr:2", "_Type_": "_SynthColorParam_",
+             "resolvedColor": {"_Type_": "SRGBA8", "r": 255, "g": 0, "b": 0, "a": 255}},
             {"_Type_": "BuildingBlocks_BindingsColorField",
              "widget": "_PointsTo_:ptr:1", "field": field, "input": "_PointsTo_:ptr:2"}
         ]}});

@@ -9,8 +9,10 @@
 //!   matches the integer `input`, else `defaultValue` (as `NumberFromIntegerSwitch`).
 //! - `BindingsColorComponentParameter`: the host's colour wired to `parameter`
 //!   (a parent `BindingsColorField` on `ParamInputN`, or a static
-//!   `ComponentParameterInputColor` injected as `_SynthColorParam_`), else the
-//!   authored `defaultValue` (SRGBA8).
+//!   `ComponentParameterInputColor` injected as `_SynthColorParam_`). Unwired
+//!   it writes nothing: the authored `defaultValue` is the editor value, and
+//!   the game keeps the widget's styled colour (the manufacturer logo's brand
+//!   `Base` FillColor, WOR-2397).
 //! - `BindingsColorFromNumberInterpolate`: endpoints `inputColorA|B` (else
 //!   `defaultColorA|B`), position `input` (else the static `amount`, as
 //!   `NumberArithmatic`'s `amount` stands in for `inputB`). At 0 / 1 the
@@ -96,14 +98,15 @@ impl BindingResolver {
             "_SynthColorParam_" => op.get("resolvedColor").and_then(solid_channels).map(color_solid),
             "BuildingBlocks_BindingsColorComponentParameter" => {
                 let parameter = op.get("parameter").and_then(|v| v.as_str());
-                let wired = parameter
+                // Unwired: no write. The authored `defaultValue` is the editor
+                // value; the game keeps the widget's styled colour (WOR-2397).
+                parameter
                     .and_then(|p| self.field_name_to_input_ptrs.get(p))
                     .and_then(|ptrs| {
                         ptrs.iter()
                             .filter(|&&p| p != ptr)
                             .find_map(|&p| self.eval_color_ptr(p, defaults, &mut seen.clone()))
-                    });
-                wired.or_else(|| Some(color_solid(solid_channels(op.get("defaultValue")?)?)))
+                    })
             }
             "BuildingBlocks_BindingsColorFromNumberInterpolate" => {
                 self.eval_color_interpolate(op, defaults, seen)
