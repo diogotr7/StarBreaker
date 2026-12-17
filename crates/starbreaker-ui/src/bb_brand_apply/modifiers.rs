@@ -8,6 +8,7 @@ use super::colors::{
     ensure_border,
     parse_color_value,
     write_color_to_raw,
+    write_color_token_alpha_to_raw,
     write_color_token_to_raw,
 };
 pub(super) fn apply_inline_color_overlay(node: &mut BbNode, palette_source: &serde_json::Value) {
@@ -143,6 +144,7 @@ pub(super) fn apply_modifier(
                     }
                     write_color_token_to_raw(field_name, token.as_deref(), node);
                 }
+                write_color_token_alpha_to_raw(field_name, value, node);
             }
         }
         "BuildingBlocks_FieldModifierBoolean" => {

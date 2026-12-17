@@ -68,6 +68,7 @@ pub(super) fn base_node(id: u32, layer: i32) -> UiIrNode {
             anchor_to_parent_y: None,
             colour: Some([0.8, 0.8, 0.8, 1.0]),
             colour_token: None,
+            colour_alpha: None,
             label_style: Some("Heading1".to_string()),
         }),
         asset_ref: None,

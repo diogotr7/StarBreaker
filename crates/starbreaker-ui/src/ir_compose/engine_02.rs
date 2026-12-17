@@ -206,6 +206,7 @@ mod tests {
             anchor_to_parent_y: None,
             colour: None,
             colour_token: None,
+            colour_alpha: None,
             label_style: None,
         }
     }
@@ -460,6 +461,7 @@ mod tests {
             anchor_to_parent_y: None,
             colour: None,
             colour_token: Some("Bright".to_string()),
+            colour_alpha: None,
             label_style: Some("Title3".to_string()),
         };
 
@@ -1001,6 +1003,7 @@ mod tests_c {
             anchor_to_parent_y: None,
             colour: None,
             colour_token: None,
+            colour_alpha: None,
             label_style: None,
         }
     }
@@ -1392,7 +1395,7 @@ mod tests_c {
         );
 
         let mut node = blank_node("widget_text_field");
-        assert_eq!(resolved_text_colour(&node, None, &ctx), [255, 255, 255, 255]);
+        assert_eq!(resolved_text_colour(None, &ctx), [255, 255, 255, 255]);
 
         node.text_style = Some(crate::ui_ir::UiIrTextStyle {
             font_record: None,
@@ -1406,10 +1409,11 @@ mod tests_c {
             anchor_to_parent_y: None,
             colour: None,
             colour_token: Some("Base".to_string()),
+            colour_alpha: None,
             label_style: None,
         });
         assert_eq!(
-            resolved_text_colour(&node, node.text_style.as_ref(), &ctx),
+            resolved_text_colour(node.text_style.as_ref(), &ctx),
             rgba_to_u8(style_primary_rgba(&ctx))
         );
     }
@@ -1439,11 +1443,12 @@ mod tests_c {
             anchor_to_parent_y: None,
             colour: None,
             colour_token: None,
+            colour_alpha: None,
             label_style: Some("Heading1".to_string()),
         });
 
         assert_eq!(
-            resolved_text_colour(&node, node.text_style.as_ref(), &ctx),
+            resolved_text_colour(node.text_style.as_ref(), &ctx),
             [255, 255, 255, 255]
         );
     }
@@ -2015,6 +2020,7 @@ mod tests_d {
             anchor_to_parent_y: None,
             colour: None,
             colour_token: None,
+            colour_alpha: None,
             label_style: None,
         }
     }
@@ -2379,6 +2385,7 @@ mod tests_d {
             anchor_to_parent_y: Some(0.5),
             colour: None,
             colour_token: None,
+            colour_alpha: None,
             label_style: Some("Heading1".to_string()),
         });
 
@@ -2407,6 +2414,7 @@ mod tests_d {
             anchor_to_parent_y: Some(0.5),
             colour: None,
             colour_token: None,
+            colour_alpha: None,
             label_style: Some("Heading1".to_string()),
         });
 
@@ -2498,6 +2506,7 @@ mod tests_e {
             anchor_to_parent_y: None,
             colour: None,
             colour_token: None,
+            colour_alpha: None,
             label_style: None,
         }
     }
@@ -2718,6 +2727,7 @@ mod tests_e {
                 anchor_to_parent_y: None,
                 colour: None,
                 colour_token: None,
+                colour_alpha: None,
                 label_style: None,
             }),
             meter_progress: None,
@@ -2733,6 +2743,7 @@ mod tests_e {
                 anchor_to_parent_y: Some(0.5),
                 colour: None,
                 colour_token: None,
+                colour_alpha: None,
                 label_style: None,
             }),
             asset_ref: None,

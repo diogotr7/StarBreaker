@@ -739,6 +739,16 @@ pub(crate) fn text_colour_token_from_raw(raw: &serde_json::Value) -> Option<Stri
         .or_else(|| raw.get("FillColor").and_then(colour_style_token))
 }
 
+/// The authored alpha recorded beside a style-applied `FillColorToken`
+/// (`bb_brand_apply` writes `FillColorTokenAlpha`). Only meaningful while that
+/// token is the text's colour token, which `text_colour_token_from_raw` reads first.
+pub(crate) fn text_colour_alpha_from_raw(raw: &serde_json::Value) -> Option<f32> {
+    raw.get("FillColorToken")?;
+    raw.get("FillColorTokenAlpha")
+        .and_then(|value| value.as_f64())
+        .map(|value| (value as f32).clamp(0.0, 1.0))
+}
+
 pub(crate) fn auto_font_size_enabled(raw: &serde_json::Value) -> bool {
     raw.get("autoFontSize")
         .or_else(|| raw.get("AutoFontSize"))

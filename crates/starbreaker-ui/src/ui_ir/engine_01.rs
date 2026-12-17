@@ -402,6 +402,10 @@ pub struct UiIrTextStyle {
     pub colour: Option<[f32; 4]>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub colour_token: Option<String>,
+    /// The authored alpha of `colour_token`'s colour role (a style entry's
+    /// `FillColor` `Base`@0.3); multiplied into the token's resolved colour.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub colour_alpha: Option<f32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub label_style: Option<String>,
 }
@@ -1280,6 +1284,7 @@ fn build_ui_ir_nodes(
                 }).or_else(|| {
                     default_style_text_colour_token_from_raw(&node.raw, &node.ty, false)
                 }),
+                colour_alpha: text_colour_alpha_from_raw(&node.raw),
                 label_style: label_style.clone(),
             })
         } else if text_payload.is_some() {
@@ -1382,6 +1387,7 @@ fn build_ui_ir_nodes(
                 }).or_else(|| {
                     default_style_text_colour_token_from_raw(&node.raw, &node.ty, false)
                 }),
+                colour_alpha: text_colour_alpha_from_raw(&node.raw),
                 label_style: label_style.clone(),
             })
         } else {
@@ -1897,6 +1903,7 @@ fn caption_pair_secondary_text_style(
                 semantic_text_colour_token_from_style_tags(resolved_style_tags, caption_style.as_deref())
             })
             .or_else(|| default_style_text_colour_token_from_raw(&node.raw, &node.ty, true)),
+        colour_alpha: text_colour_alpha_from_raw(&node.raw),
         label_style: caption_style,
     }
 }

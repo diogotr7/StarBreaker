@@ -37,6 +37,38 @@ use serde_json::json;
     }
 
     #[test]
+    fn token_only_fill_color_keeps_its_authored_alpha() {
+        // An entries-only container (no `colorStyles`) records only the token;
+        // the role's authored alpha (annunciator `Off_Text` = Base@0.3) must
+        // survive for the render-time resolver, and a later full-alpha
+        // application must clear it.
+        let no_palette = json!({});
+        let dim = json!({
+            "_Type_": "BuildingBlocks_FieldModifierColor",
+            "field": "FillColor",
+            "color": {"_Type_": "BuildingBlocks_ColorStyle", "color": "Base", "alpha": 0.3}
+        });
+        let full = json!({
+            "_Type_": "BuildingBlocks_FieldModifierColor",
+            "field": "FillColor",
+            "color": {"_Type_": "BuildingBlocks_ColorStyle", "color": "Accent2", "alpha": 1.0}
+        });
+
+        let mut scene = make_test_scene();
+        let node = scene.nodes.get_mut(&1).expect("test node");
+        apply_modifier(&dim, node, &PaletteSources::uniform(&no_palette), None);
+        assert_eq!(node.raw.get("FillColorToken").and_then(|v| v.as_str()), Some("Base"));
+        let alpha = node.raw.get("FillColorTokenAlpha").and_then(|v| v.as_f64());
+        assert!(alpha.is_some_and(|a| (a - 0.3).abs() < 1e-6), "alpha recorded: {alpha:?}");
+
+        apply_modifier(&full, node, &PaletteSources::uniform(&no_palette), None);
+        assert!(
+            node.raw.get("FillColorTokenAlpha").is_none(),
+            "a full-alpha role drops the stale dim alpha"
+        );
+    }
+
+    #[test]
     fn literal_color_application_drops_stale_token_for_border_fields() {
         // A literal (`ColorSolid`) modifier carries no palette token; a stale
         // lower-tier token left in raw shadows the literal at draw time (the

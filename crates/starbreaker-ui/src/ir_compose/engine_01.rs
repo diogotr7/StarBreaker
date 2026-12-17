@@ -1489,7 +1489,7 @@ fn draw_text_node(
         .unwrap_or(VerticalAlign::Centre)
     };
 
-    let mut colour = resolved_text_colour(node, node.text_style.as_ref(), ctx);
+    let mut colour = resolved_text_colour(node.text_style.as_ref(), ctx);
     colour[3] = ((colour[3] as f32) * node.alpha.clamp(0.0, 1.0)).round() as u8;
 
     let requested_font_symbol = font_symbol_from_text_style(node.text_style.as_ref()).unwrap_or("<none>");
@@ -1683,23 +1683,6 @@ fn is_large_wrapped_title3_heading(
     font_size >= 90.0
         && node.computed_rect.h >= font_size * 2.0
         && text.split_whitespace().count() >= 3
-}
-
-pub(crate) fn resolved_text_colour(
-    node: &UiIrNode,
-    style: Option<&crate::ui_ir::UiIrTextStyle>,
-    ctx: &ComposeContext<'_>,
-) -> [u8; 4] {
-    let _ = node;
-    style
-        .and_then(|style| style.colour)
-        .or_else(|| {
-            style
-                .and_then(|style| style.colour_token.as_deref())
-                .and_then(|token| resolve_colour_token(ctx, token))
-        })
-        .map(rgba_to_u8)
-        .unwrap_or([255, 255, 255, 255])
 }
 
 pub fn debug_text_rects(node: &UiIrNode) -> Option<DebugTextRects> {
