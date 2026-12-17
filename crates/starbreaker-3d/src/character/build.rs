@@ -12,11 +12,12 @@
 //!   `scene.json` is complete.
 //! - [`BuildRecord`]: the options a package was made with (source `.chf` and
 //!   its hash, gender, shader graphs, LOD, texture mip, game build, graph
-//!   versions), stored at `root_entity.character.build` in `scene.json`. A
-//!   later request for the same package with other options is a conflict,
-//!   not a silent overwrite; one that differs only in the graph versions, or
-//!   whose `scene.json` names a file that is not on disk, exports the package
-//!   again (WOR-2117).
+//!   versions, exporter source identity), stored at
+//!   `root_entity.character.build` in `scene.json`. A later request for the
+//!   same package with other options is a conflict, not a silent overwrite;
+//!   one that differs only in the exporter (graph versions, WOR-2117, or
+//!   source identity, [`exporter_source`], WOR-2412), or whose `scene.json`
+//!   names a file that is not on disk, exports the package again.
 //! - [`PackagePaths`]: the package's `scene.json` and the record file of its
 //!   character folder (`Data/Characters/<id>/character_build.json`).
 //! - [`build_package`]: the three together, with the export as a closure.
@@ -108,10 +109,31 @@ pub struct BuildRecord {
     /// stale, not another package: [`build_package`] exports it again.
     #[serde(default)]
     pub shader_graph_build: String,
+    /// The source identity of the exporter that made the package
+    /// ([`exporter_source`], WOR-2412). An exporter fix can change a mesh or a
+    /// material and no graph version (WOR-2305, WOR-2311). A record made before
+    /// it reads as empty. A package that differs only here or in the graph
+    /// versions is stale, not another package: [`build_package`] exports it again.
+    #[serde(default)]
+    pub exporter_source: String,
 }
 
 /// The [`BuildRecord::differences`] field of the graph versions.
 const GRAPH_VERSIONS_FIELD: &str = "shader_graph_build";
+
+/// The [`BuildRecord::differences`] field of the exporter's source identity.
+const EXPORTER_SOURCE_FIELD: &str = "exporter_source";
+
+/// The source identity of this exporter: the digest of the sources it is
+/// built from, as the export stamp of a ship holds it
+/// (`export_stamp::SOURCE_SHA256`).
+pub fn exporter_source() -> String {
+    crate::export_stamp::SOURCE_SHA256.into()
+}
+
+/// The fields in which a package of an older exporter differs from the one
+/// this exporter makes: a package that differs only in them is stale.
+const EXPORTER_FIELDS: [&str; 2] = [GRAPH_VERSIONS_FIELD, EXPORTER_SOURCE_FIELD];
 
 /// Current [`BuildRecord::version`].
 pub const BUILD_RECORD_VERSION: u32 = 1;
@@ -137,6 +159,7 @@ impl BuildRecord {
         check(self.archive_build_id == other.archive_build_id, "archive_build_id");
         check(self.choices == other.choices, "choices");
         check(self.shader_graph_build == other.shader_graph_build, GRAPH_VERSIONS_FIELD);
+        check(self.exporter_source == other.exporter_source, EXPORTER_SOURCE_FIELD);
         out
     }
 }
@@ -417,14 +440,15 @@ pub fn build_package(
     let io = |e: std::io::Error| BuildError::new("io", format!("{}: {e}", root.display()));
     let scene = paths.scene.as_str();
     let lock = ExportRootLock::acquire(root).map_err(io)?;
-    // A package of other graph versions, or one whose files are not all on
-    // disk, is exported again, its manifests and records written over
-    // (WOR-2117).
+    // A package of another exporter (other graph versions, WOR-2117, or
+    // another source, WOR-2412), or one whose files are not all on disk, is
+    // exported again, its manifests and records written over. Not the fast
+    // outfit export: it reuses the meshes and sidecars on disk.
     let existing = existing_record(&root.join(scene))?;
     let stale = match &existing {
         Some(existing) => {
             let diff = existing.differences(record);
-            let versions = diff == [GRAPH_VERSIONS_FIELD];
+            let versions = !diff.is_empty() && diff.iter().all(|field| EXPORTER_FIELDS.contains(field));
             if !diff.is_empty() && !versions {
                 return Err(conflict(scene, &diff));
             }
@@ -471,11 +495,11 @@ pub fn build_package(
     match read_json(&character_path)? {
         Some(value) => {
             // Another package of this folder: the meshes only, not the texture
-            // mip or the graph versions.
+            // mip or the exporter.
             let diff: Vec<_> = parse_record(&character_path, value)?
                 .differences(record)
                 .into_iter()
-                .filter(|field| *field != "texture_mip" && *field != GRAPH_VERSIONS_FIELD)
+                .filter(|field| *field != "texture_mip" && !EXPORTER_FIELDS.contains(field))
                 .collect();
             if !diff.is_empty() {
                 return Err(conflict(&paths.character_record, &diff));
@@ -648,6 +672,7 @@ pub fn build_character(
         archive_build_id: archive_build_id(p4k)?,
         choices: request.choices.clone(),
         shader_graph_build: crate::shader_graph::graph_versions(),
+        exporter_source: exporter_source(),
     };
     let (catalogue, catalogue_files) = super::catalogue::ensure_catalogue(p4k, db, root, &record.archive_build_id)?;
     let mut not_worn: Vec<NotWorn> = request
@@ -774,3 +799,7 @@ pub fn worn_classes(outfit: &serde_json::Value) -> Vec<String> {
 #[cfg(test)]
 #[path = "build_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "build_exporter_tests.rs"]
+mod exporter_tests;

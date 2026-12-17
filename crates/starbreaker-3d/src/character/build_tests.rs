@@ -8,21 +8,21 @@ use std::sync::{Arc, Barrier};
 use std::sync::atomic::AtomicUsize;
 use std::time::Duration;
 
-const SCENE: &str = "Packages/Synthetic_LOD0_TEX0/scene.json";
-const CHARACTER_RECORD: &str = "Data/Characters/synthetic/character_build.json";
+pub(super) const SCENE: &str = "Packages/Synthetic_LOD0_TEX0/scene.json";
+pub(super) const CHARACTER_RECORD: &str = "Data/Characters/synthetic/character_build.json";
 
-fn paths(scene: &str) -> PackagePaths {
+pub(super) fn paths(scene: &str) -> PackagePaths {
     PackagePaths { scene: scene.into(), character_record: CHARACTER_RECORD.into() }
 }
 
-fn scratch(name: &str) -> PathBuf {
+pub(super) fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("sb-build-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     dir
 }
 
-fn record(sha: &str) -> BuildRecord {
+pub(super) fn record(sha: &str) -> BuildRecord {
     BuildRecord {
         version: BUILD_RECORD_VERSION,
         source: BuildSource { kind: "chf".into(), file: "synthetic.chf".into(), sha256: sha.into() },
@@ -33,6 +33,7 @@ fn record(sha: &str) -> BuildRecord {
         archive_build_id: "synthetic-build".into(),
         choices: Default::default(),
         shader_graph_build: "synthetic-graphs".into(),
+        exporter_source: "synthetic-exporter".into(),
     }
 }
 

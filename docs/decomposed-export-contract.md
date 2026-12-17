@@ -2513,16 +2513,20 @@ same object in `Data/Characters/<id>/character_build.json`:
 | `archive_build_id` | The game build of `Data.p4k` (`build_manifest.id`, or a hash of the archive directory) |
 | `choices` | The choice set: `{"set": "file"}` (the default), `{"set": "selected", "styles": [...]}` or `{"set": "all"}`. A record with no `choices` (made before WOR-1671) reads as the default. |
 | `shader_graph_build` | The graph versions of the exporter (contract, variant, translator, select; one opaque string). A record with none (made before WOR-2117) reads as empty. |
+| `exporter_source` | The exporter's source digest, the same value as the export stamp's `exporter.source_sha256`. It changes with every exporter source change, so a fix that changes a mesh or a material without a graph version raise still makes old packages stale. A record with none (made before WOR-2412) reads as empty. |
 
 A call for a package whose `scene.json` exists compares the records. Equal
 (the source path may differ), no `--wear` and no `--attach`: the call exports nothing and
 writes nothing.
-Different only in `shader_graph_build` (an exporter of another shader graph
-contract made it, so its materials name graph files the add-on refuses): the
-package is stale. The call exports it again as a new build does (`created`
+Different only in `shader_graph_build` and/or `exporter_source` (an exporter
+of another shader graph contract or of other source made it, so its materials
+may name graph files the add-on refuses, or its meshes and sidecars may be
+out of date): the package is stale. The call exports it again as a new build does (`created`
 is true; `character serve` answers `needs_export`), writes the missing
 assets and sidecars that differ, and writes the package manifests and both
-records over the old ones (WOR-2117).
+records over the old ones (WOR-2117, WOR-2412). The outfit fast path
+(`--wear` on a package that exists) applies to a current package only; a
+stale package gets this full export instead.
 Equal, but a file that `scene.json` names is not on disk (a `mesh_asset` or
 `material_sidecar` at any depth, or a shader graph or texture a sidecar names;
 a graph of another `contract_version` counts as missing): the package is stale
@@ -2531,7 +2535,7 @@ if it is of the exporter's contract (WOR-2117).
 Not equal otherwise, or a `scene.json` with no record: the error `package_conflict`.
 Packages whose names give one `<id>` (another texture mip, other letter
 case) share the character folder, so the folder's record must be equal
-too, `texture_mip` and `shader_graph_build` aside (mesh files carry no mip; texture files do).
+too, `texture_mip`, `shader_graph_build` and `exporter_source` aside (mesh files carry no mip; texture files do).
 A character folder that exists with no `character_build.json` (an older
 `chf` export made it) is a `package_conflict` too; a folder that a stopped
 build left has its record, so the next call finishes it. The record covers the
