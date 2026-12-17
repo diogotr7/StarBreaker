@@ -15,7 +15,8 @@
 //!   each reusable asset it holds is on disk, and each mesh, sidecar and
 //!   sidecar shader graph and texture its outfit block names is on disk at
 //!   that path (a graph of another contract counts as missing, WOR-2117).
-//!   `None`: the caller runs the full export.
+//!   Its meshes are left out: they lack the shapes of the full meshes on
+//!   disk (WOR-2399). `None`: the caller runs the full export.
 //! - [`missing_asset`]: the first file an outfit block or a whole
 //!   `scene.json` names that is not on disk; `character build` also uses it
 //!   to export a package again whose files were deleted (WOR-2117).
@@ -71,7 +72,7 @@ pub fn fast_export(
         log::info!("outfit change: {path} is not in the export root: full export");
         return Ok(None);
     }
-    let export = outfit(&existing)?;
+    let mut export = outfit(&existing)?;
     if let Some(new) = export
         .files
         .iter()
@@ -91,6 +92,10 @@ pub fn fast_export(
         log::info!("outfit change: {missing} is not in the export root: full export");
         return Ok(None);
     }
+    // Its meshes are all on disk, and they are not the full meshes: the
+    // outfit export does no shape work. The byte rule of `write_missing`
+    // (WOR-2368) would write them over the full ones (WOR-2399).
+    export.files.retain(|f| f.kind != crate::pipeline::ExportedFileKind::MeshAsset);
     Ok(Some(export))
 }
 

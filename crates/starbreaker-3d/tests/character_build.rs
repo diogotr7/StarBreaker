@@ -303,9 +303,23 @@ fn a_take_off_from_existing_assets_matches_the_full_export() {
     assert_eq!(fast, full);
 
     // `character build` takes the fast path: the same outfit, no file written.
+    // The full meshes on disk keep their bytes: the outfit export's meshes
+    // have no shapes (WOR-2399).
+    let meshes = || -> BTreeMap<PathBuf, Vec<u8>> {
+        files(&root)
+            .into_keys()
+            .filter(|p| p.starts_with(root.join("Data")) && p.extension().is_some_and(|e| e == "blend"))
+            .map(|p| (p.clone(), std::fs::read(&p).unwrap()))
+            .collect()
+    };
+    let meshes_before = meshes();
+    assert!(!meshes_before.is_empty());
     let take_off = build_character(&p4k, &db, &root, &request(&TAKE_OFF)).unwrap();
     assert_eq!(take_off.outfit.as_ref(), Some(&full));
     assert!(take_off.files.written.is_empty(), "{:?}", take_off.files.written);
+    let meshes_after = meshes();
+    let changed: Vec<_> = meshes_before.keys().filter(|p| meshes_after.get(*p) != meshes_before.get(*p)).collect();
+    assert!(changed.is_empty(), "{changed:?}");
     // The core covered undersuit zones and held the undersuit's ports.
     let zones = |outfit: &serde_json::Value| {
         outfit["pieces"].as_array().unwrap().iter().find(|p| p["class"] == UNDERSUIT).unwrap()["covered_zones"]
