@@ -15,8 +15,9 @@
 //!
 //! A triangle is a copy when an earlier triangle of the same submesh has the
 //! same three vertices in the same cyclic order. Two vertices are the same
-//! when their position, UVs, normal and skin influences (joint and weight of
-//! each nonzero weight) hold the same bits; the tangent frame is not
+//! when their position, UVs, normal, vertex colour (wear / dirt / tint blend
+//! on ships) and skin influences (joint and weight of each nonzero weight)
+//! hold the same bits; the tangent frame is not
 //! compared (the copies of the male body's hand differ in tangent bits). A
 //! reversed-winding twin (a back face) is a different triangle and stays.
 //! Vertices are kept, so vertex indices still line up with the file's
@@ -90,19 +91,27 @@ pub fn drop_coincident_triangles(mesh: &mut Mesh, droppable: impl Fn(&SubMesh) -
 }
 
 /// One id per vertex; vertices share an id exactly when their position,
-/// UVs, normal and nonzero skin influences hold the same bits.
+/// UVs, normal, vertex colour and nonzero skin influences hold the same bits.
 fn vertex_ids(mesh: &Mesh) -> Vec<u32> {
-    let mut table: HashMap<Vec<u32>, u32> = HashMap::new();
+    let mut table: HashMap<Vec<u32>, u32> = HashMap::with_capacity(mesh.positions.len());
     let mut key = Vec::new();
-    let bits = |v: &[f32]| v.iter().map(|f| f.to_bits()).collect::<Vec<_>>();
+    let bits = |v: &[f32]| v.iter().map(|f| f.to_bits());
     (0..mesh.positions.len())
         .map(|v| {
             key.clear();
             key.extend(bits(&mesh.positions[v]));
             for stream in [&mesh.uvs, &mesh.secondary_uvs] {
-                key.extend(stream.as_ref().and_then(|s| s.get(v)).map_or(vec![u32::MAX], |uv| bits(uv)));
+                match stream.as_ref().and_then(|s| s.get(v)) {
+                    Some(uv) => key.extend(bits(uv)),
+                    None => key.push(u32::MAX),
+                }
             }
-            key.extend(mesh.normals.as_ref().and_then(|n| n.get(v)).map_or(Vec::new(), |n| bits(n)));
+            if let Some(n) = mesh.normals.as_ref().and_then(|n| n.get(v)) {
+                key.extend(bits(n));
+            }
+            if let Some(c) = mesh.colors.as_ref().and_then(|c| c.get(v)) {
+                key.push(u32::from_le_bytes(*c));
+            }
             if let Some(skin) = &mesh.skin {
                 if let (Some(joints), Some(weights)) = (skin.joints.get(v), skin.weights.get(v)) {
                     for (j, w) in joints.iter().zip(weights).filter(|(_, w)| **w != 0.0) {
@@ -110,8 +119,12 @@ fn vertex_ids(mesh: &Mesh) -> Vec<u32> {
                     }
                 }
             }
-            let next = table.len() as u32;
-            *table.entry(key.clone()).or_insert(next)
+            if let Some(&id) = table.get(&key) {
+                return id;
+            }
+            let id = table.len() as u32;
+            table.insert(key.clone(), id);
+            id
         })
         .collect()
 }
@@ -185,6 +198,17 @@ mod tests {
         let skin = mesh.skin.as_mut().unwrap();
         skin.joints[4][1] = 1;
         skin.weights[4][..2].copy_from_slice(&[0.5, 0.5]);
+        assert_eq!(drop_coincident_triangles(&mut mesh, |_| true), 0);
+    }
+
+    /// A copy whose vertex colour differs (ship wear / tint blend) is a
+    /// different surface and stays.
+    #[test]
+    fn compares_vertex_colours() {
+        let mut mesh = mesh();
+        mesh.colors = Some(vec![[255; 4]; 9]);
+        assert_eq!(drop_coincident_triangles(&mut mesh.clone(), |_| true), 1);
+        mesh.colors.as_mut().unwrap()[5] = [0, 255, 255, 255];
         assert_eq!(drop_coincident_triangles(&mut mesh, |_| true), 0);
     }
 
