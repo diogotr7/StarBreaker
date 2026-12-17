@@ -1,5 +1,6 @@
 //! Numeric binding evaluation: integer pointers (`IntegerVariable`,
-//! `IntegerArithmatic`, `IntegerFromBoolean`, component-parameter defaults)
+//! `IntegerArithmatic`, `IntegerFromBoolean`, `IntegerFromBitFlagDef`,
+//! component-parameter defaults)
 //! and number pointers (`NumberVariable`, `NumberFromInteger`,
 //! `NumberArithmatic`). Split from `eval.rs` (line-cap); boolean and
 //! localized evaluation stay there.
@@ -128,6 +129,22 @@ impl BindingResolver {
                     "Sub" => l - r,
                     _ => l,
                 })
+            }
+            "BuildingBlocks_IntegerFromBitFlagDef" => {
+                // Boolean `inputs` packed into an integer, input `i` setting
+                // bit `i` (the OUTPUT card's lead-zero switch packs
+                // `[v<1000, v<100, v<10]`, so 14 → 0b011 → `@hud_Leadzero_2`).
+                // Any unresolved input leaves the whole value unresolved.
+                let inputs = op.get("inputs").and_then(|v| v.as_array())?;
+                let mut flags = 0i64;
+                for (bit, input) in inputs.iter().enumerate() {
+                    let p = input.as_str().and_then(parse_points_to_or_ptr_str)?;
+                    let mut seen_bool = std::collections::HashSet::new();
+                    if self.eval_bool_ptr(p, defaults, &mut seen_bool)? {
+                        flags |= 1 << bit;
+                    }
+                }
+                Some(flags)
             }
             _ => None,
         }
