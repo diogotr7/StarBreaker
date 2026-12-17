@@ -448,7 +448,8 @@ fn layout_node(
     let fills_body_background_surface = fills_body_background_surface(node);
     let width_value = sampled_sizing_value(&node.sizing.width, &node.raw, "SizeX", animation_sample_percent);
     let height_value = sampled_sizing_value(&node.sizing.height, &node.raw, "SizeY", animation_sample_percent);
-    let naive_w = resolve_value_for_node(node, &width_value, parent_inner.w, parent_inner.h, csx, true);
+    let naive_w = overlay_textfield_content_fit_width(node, &width_value, parent_inner.w, csx, scene)
+        .unwrap_or_else(|| resolve_value_for_node(node, &width_value, parent_inner.w, parent_inner.h, csx, true));
     let naive_h = resolve_value_for_node(node, &height_value, parent_inner.h, parent_inner.w, csy, false);
     let base_outer_w = if fills_body_background_surface {
         parent_inner.w
@@ -629,14 +630,7 @@ fn layout_node_with_rect(
 
     // Detect FlexContainer layout policy — if present, use flex layout instead
     // of overlay for child positioning.
-    let flex_policy = node.raw.get("layoutPolicy").filter(|v| {
-        v.get("_Type_")
-            .and_then(|t| t.as_str())
-            .map(|t| t.contains("FlexContainer"))
-            .unwrap_or(false)
-    });
-
-    if let Some(flex) = flex_policy {
+    if let Some(flex) = flex_container_policy(node) {
         // FlexContainer FLOW order is the AUTHORED child order with each
         // item's `layoutItemCommon.order` override (CSS flex `order`) — layer
         // is a draw-order concern only (the power item authors its pip list
@@ -2079,6 +2073,16 @@ fn is_tiny_fixed_value(v: &BbValue, primary_dim: f32, canvas_scale: f32) -> bool
     }
 }
 
+/// The node's `layoutPolicy` when it is a FlexContainer (its children flow),
+/// else `None` (its children are overlay-placed by anchor/pivot).
+pub(crate) fn flex_container_policy(node: &crate::bb_scene::BbNode) -> Option<&serde_json::Value> {
+    node.raw.get("layoutPolicy").filter(|v| {
+        v.get("_Type_")
+            .and_then(|t| t.as_str())
+            .is_some_and(|t| t.contains("FlexContainer"))
+    })
+}
+
 fn resolve_value_for_node(
     node: &crate::bb_scene::BbNode,
     v: &BbValue,
@@ -2183,7 +2187,7 @@ fn component_button_auto_intrinsic_override(
     Some(value * canvas_scale)
 }
 
-fn textfield_auto_intrinsic_override(
+pub(crate) fn textfield_auto_intrinsic_override(
     node: &crate::bb_scene::BbNode,
     v: &BbValue,
     primary_dim: f32,

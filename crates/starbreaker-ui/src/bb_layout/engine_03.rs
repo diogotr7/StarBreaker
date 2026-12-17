@@ -208,4 +208,124 @@ mod materialised_entry_tests {
         assert!((b.y - 540.0).abs() < 0.5 && (b.h - 540.0).abs() < 0.5, "second row is the bottom half, got {b:?}");
         assert!((a.w - 1920.0).abs() < 0.5, "rows stretch across, got {a:?}");
     }
+
+    /// An OVERLAY-placed textfield (parent not a flex container) with a
+    /// normalised Auto width (1.0) sizes to its text, not to the parent: e.g.
+    /// the power MFD's `text_TotalAvailable`
+    /// (anchor/pivot x 1.0) hugs the right edge at its digit width, so its
+    /// `text_LeadZeroes` child (anchor x 0, pivot x 0.96) sits just left of
+    /// the digits ("00" + "14") instead of hanging off the screen's left edge.
+    #[test]
+    fn overlay_placed_normalised_auto_text_field_fits_text_so_children_hug_it() {
+        let canvas = serde_json::json!({
+            "_RecordValue_": {
+                "_Type_": "BuildingBlocks_Canvas",
+                "size": {"x": 389.0, "y": 80.0},
+                "coordinateMethod": "useRaw",
+                "scene": [
+                    {"_Pointer_": "ptr:1", "_Type_": "BuildingBlocks_DisplayWidget",
+                     "name": "top_number", "isActive": true,
+                     "sizing": {"width": {"value": 1.0, "behavior": "Percent"},
+                                "height": {"value": 1.0, "behavior": "Percent"}}},
+                    {"_Pointer_": "ptr:2", "_Type_": "BuildingBlocks_WidgetTextField",
+                     "name": "value", "parent": "_PointsTo_:ptr:1", "isActive": true,
+                     "anchor": {"x": 1.0, "y": 0.5, "z": 0.0},
+                     "pivot": {"x": 1.0, "y": 0.5, "z": 0.0},
+                     "textAlignment": "Right",
+                     "_ResolvedText_": "14",
+                     "text": "14",
+                     "fontSize": {"value": 40.0, "behavior": "Fixed"},
+                     "sizing": {"width": {"value": 1.0, "behavior": "Auto"},
+                                "height": {"value": 1.0, "behavior": "Percent"}}},
+                    {"_Pointer_": "ptr:3", "_Type_": "BuildingBlocks_WidgetTextField",
+                     "name": "lead_zeroes", "parent": "_PointsTo_:ptr:2", "isActive": true,
+                     "affectsLayout": false,
+                     "anchor": {"x": 0.0, "y": 0.5, "z": 0.0},
+                     "pivot": {"x": 0.96, "y": 0.5, "z": 0.0},
+                     "textAlignment": "Right",
+                     "_ResolvedText_": "00",
+                     "text": "00",
+                     "fontSize": {"value": 40.0, "behavior": "Fixed"},
+                     "sizing": {"width": {"value": 1.0, "behavior": "Auto"},
+                                "height": {"value": 1.0, "behavior": "Percent"}}}
+                ],
+                "operations": []
+            }
+        });
+        let scene = parse_bb_canvas(&canvas).expect("fixture parses");
+        let result = layout(&scene, 389, 80);
+        let value = result.rects[&2];
+        let zeros = result.rects[&3];
+        assert!(value.w > 5.0 && value.w < 120.0, "value fits its text, got w {}", value.w);
+        assert!(
+            (value.x + value.w - 389.0).abs() < 0.6,
+            "value hugs the right edge, right {}",
+            value.x + value.w
+        );
+        assert!(zeros.x >= 0.0, "lead zeros stay on screen, x {}", zeros.x);
+        let zeros_right = zeros.x + zeros.w;
+        assert!(
+            zeros_right > value.x - 1.0 && zeros_right < value.x + 0.1 * value.w,
+            "lead zeros end just left of the digits: zeros right {zeros_right}, value x {}",
+            value.x
+        );
+    }
+
+    /// One textfield (Auto 1.0 width, text "txt") under a 389-wide parent whose
+    /// raw `layoutPolicy` is `policy`.
+    fn auto_textfield_canvas(txt: &str, policy: serde_json::Value) -> serde_json::Value {
+        serde_json::json!({
+            "_RecordValue_": {
+                "_Type_": "BuildingBlocks_Canvas",
+                "size": {"x": 389.0, "y": 80.0},
+                "coordinateMethod": "useRaw",
+                "scene": [
+                    {"_Pointer_": "ptr:1", "_Type_": "BuildingBlocks_DisplayWidget",
+                     "name": "row", "isActive": true, "layoutPolicy": policy,
+                     "sizing": {"width": {"value": 1.0, "behavior": "Percent"},
+                                "height": {"value": 1.0, "behavior": "Percent"}}},
+                    {"_Pointer_": "ptr:2", "_Type_": "BuildingBlocks_WidgetTextField",
+                     "name": "label", "parent": "_PointsTo_:ptr:1", "isActive": true,
+                     "anchor": {"x": 0.0, "y": 0.5, "z": 0.0},
+                     "pivot": {"x": 0.0, "y": 0.5, "z": 0.0},
+                     "_ResolvedText_": txt,
+                     "text": txt,
+                     "fontSize": {"value": 40.0, "behavior": "Fixed"},
+                     "sizing": {"width": {"value": 1.0, "behavior": "Auto"},
+                                "height": {"value": 1.0, "behavior": "Percent"}}}
+                ],
+                "operations": []
+            }
+        })
+    }
+
+    /// Content-fit never makes an overlay textfield wider than its parent: a
+    /// line longer than the parent keeps the parent's width (and wraps there,
+    /// as it did before content-fit) instead of running past the edge.
+    #[test]
+    fn overlay_placed_auto_text_field_wider_than_parent_keeps_parent_width() {
+        let long = "WARNING: QUANTUM DRIVE SPOOL INTERRUPTED BY MASS INTERFERENCE";
+        let scene = parse_bb_canvas(&auto_textfield_canvas(long, serde_json::Value::Null)).expect("fixture parses");
+        let rect = layout(&scene, 389, 80).rects[&2];
+        assert!((rect.w - 389.0).abs() < 0.5, "long text keeps the parent width, got w {}", rect.w);
+    }
+
+    /// The content-fit rule is for overlay placement only: a textfield that
+    /// FLOWS in a flex column keeps the flex path's cross-axis width (the
+    /// full column width), as before the rule existed.
+    #[test]
+    fn flex_column_auto_text_field_keeps_cross_axis_fill() {
+        let policy = serde_json::json!({
+            "_Type_": "BuildingBlocks_FlexContainer",
+            "direction": "Column",
+            "wrap": "NoWrap",
+            "axisJustification": "Start",
+            "crossAxisJustification": "Start",
+            "columnSpacing": 0,
+            "rowSpacing": 0
+        });
+        let scene = parse_bb_canvas(&auto_textfield_canvas("14", policy)).expect("fixture parses");
+        let rect = layout(&scene, 389, 80).rects[&2];
+        assert!((rect.w - 389.0).abs() < 0.5, "flex-column textfield keeps the column width, got w {}", rect.w);
+    }
 }
