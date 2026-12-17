@@ -4,7 +4,8 @@
 `scene.blend` (the exporter's rig: one armature, skinned meshes linked from the
 shared `Data/` files), records the export root on the package root, builds the
 materials (`package_ops.refresh_materials_for_package_root`) and then removes the
-character that it replaces. If a step fails, it removes what it appended and the
+character that it replaces. Each mesh's decal offset gets the same limit as an
+item swapped in later (`link_item`, WOR-2310 / WOR-2317). If a step fails, it removes what it appended and the
 scene stays as it was (WOR-1482). The scene.json importer (`package_ops.import_package`)
 is not used: it builds no armature for a character package.
 The caller makes the undo step (plan WOR-1431, section 4.2).
@@ -17,6 +18,7 @@ from pathlib import Path
 import bpy
 
 from ..runtime.constants import PROP_EXPORT_ROOT, PROP_PACKAGE_ROOT
+from ..runtime.decal_offset import limit_template_decal_offset
 
 
 class CharacterImportError(RuntimeError):
@@ -96,6 +98,8 @@ def import_character(
     try:
         scene.collection.children.link(collection)
         root[PROP_EXPORT_ROOT] = str(root_dir)
+        for obj in collection.all_objects:
+            limit_template_decal_offset(obj)
         refresh_materials_for_package_root(context, root)
     except BaseException:
         # Leave the scene as it was: the old character stays (WOR-1482).

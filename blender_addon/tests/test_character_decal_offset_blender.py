@@ -27,6 +27,13 @@ class CharacterDecalOffsetBlenderTests(unittest.TestCase):
             out = _run("character_decal_offset_blender_probe.py", folder)
         self.assertLessEqual(out["strength"], TEMPLATE_CAP + 1e-9, out)
 
+    def test_fresh_build_decal_offset_is_limited(self) -> None:
+        # A fresh `character build` appends scene.blend (`scene_import`), not `link_item` (WOR-2317).
+        with tempfile.TemporaryDirectory() as folder:
+            out = _run("character_scene_decal_offset_blender_probe.py", folder)
+        self.assertEqual(len(out["strength"]), 1, out)
+        self.assertLessEqual(out["strength"][0], TEMPLATE_CAP + 1e-9, out)
+
 
 if __name__ == "__main__":
     unittest.main()
