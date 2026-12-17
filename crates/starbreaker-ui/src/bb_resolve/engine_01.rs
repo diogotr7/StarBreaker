@@ -1513,20 +1513,9 @@ fn resolve_canvas_graph_inner(
             };
             // A list-slot instance introduces its own namespace (already
             // fully qualified — the count binding was namespaced at this
-            // level's resolve start); other children inherit this canvas's.
-            // An ABSOLUTE `urlPostfix` (leading slash — the emissions
-            // instance's `/Vehicle/SignatureSystem`) addresses the engine
-            // data root and becomes the child instance's namespace. Relative
-            // postfixes are NOT composed: the medical canvases author their
-            // bindings (partially) pre-qualified and the platinum-frozen
-            // registry keys capture that resolution.
-            let postfix_namespace: Option<String> = scene
-                .nodes
-                .get(&node_id)
-                .and_then(|n| n.raw.get("urlPostfix"))
-                .and_then(|v| v.as_str())
-                .filter(|s| s.starts_with('/') && !s.trim_matches('/').is_empty())
-                .map(|s| s.trim_matches('/').to_owned());
+            // level's resolve start); other children inherit this canvas's,
+            // unless the host's absolute `urlPostfix` re-roots them.
+            let postfix_namespace = absolute_postfix_namespace(&scene, node_id);
             let child_namespace = list_namespaces
                 .get(&node_id)
                 .map(String::as_str)
@@ -1921,6 +1910,11 @@ fn run_pass1_canvas_references(
                 } else {
                     param_inputs_for_match_to(scene, match_to)
                 };
+                let host_node_id = host_node_for_match_to(scene, match_to)
+                    .or_else(|| host_canvas_node_for_entry(scene, entry));
+                let postfix_namespace =
+                    host_node_id.and_then(|host| absolute_postfix_namespace(scene, host));
+                let child_namespace = postfix_namespace.as_deref().or(instance_namespace);
                 // Recurse: resolve the child's own style-references and WidgetCanvas URLs.
                 let child_result = resolve_canvas_graph_inner(
                     &child_json,
@@ -1935,7 +1929,7 @@ fn run_pass1_canvas_references(
                     local_boolean_bindings,
                     bound_view_canvas,
                     defaults,
-                    instance_namespace,
+                    child_namespace,
                     host_stage_size,
                 );
                 let mut child_scene = match child_result {
@@ -1962,8 +1956,6 @@ fn run_pass1_canvas_references(
                 // power item's OffPanel slot): wire its parameters AND merge
                 // the content under it, so slot-level gates (`IsActive ←
                 // ispoweredoff`) govern the merged subtree.
-                let host_node_id = host_node_for_match_to(scene, match_to)
-                    .or_else(|| host_canvas_node_for_entry(scene, entry));
                 if let Some(host_node_id) = host_node_id {
                     inject_dynamic_param_field_bindings(
                         host_node_id,
@@ -2824,6 +2816,23 @@ fn host_node_for_match_to(scene: &BbScene, match_to: &str) -> Option<BbNodeId> {
     }
 
     None
+}
+
+/// The binding namespace a host's ABSOLUTE `urlPostfix` (leading slash — the
+/// emissions slot's `/Vehicle/SignatureSystem`) gives the canvas it hosts: it
+/// addresses the engine data root, whether the canvas comes from the host's
+/// own `canvas` field (Pass 2) or from a brand entry that fills the host
+/// (Pass 1, the RSI 2025 `rsi_mc_s_emissions`). Relative postfixes are NOT
+/// composed: the medical canvases author their bindings (partially)
+/// pre-qualified and the platinum-frozen registry keys capture that resolution.
+fn absolute_postfix_namespace(scene: &BbScene, host: BbNodeId) -> Option<String> {
+    scene
+        .nodes
+        .get(&host)
+        .and_then(|n| n.raw.get("urlPostfix"))
+        .and_then(|v| v.as_str())
+        .filter(|s| s.starts_with('/') && !s.trim_matches('/').is_empty())
+        .map(|s| s.trim_matches('/').to_owned())
 }
 
 /// Host WidgetCanvas for a Pass-1 canvas-reference entry without a `matchTo`

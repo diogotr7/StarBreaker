@@ -163,3 +163,58 @@ fn brand_set_canvas_replaces_the_hosts_authored_default() {
     // Without a brand the authored default still draws.
     assert_eq!(markers(&resolve(&root, None)), (0, 1));
 }
+
+/// A brand `Set Canvas` entry that fills a host with an ABSOLUTE `urlPostfix`
+/// resolves the variant under that namespace, as the host's own `canvas` does
+/// (WOR-2238). `gen_mc_s_power`'s `canvas_Emissions` (`/Vehicle/SignatureSystem`)
+/// swapped to `rsi_mc_s_emissions` lost it, so `Signatures/[000i]/Emitted`
+/// bound nothing and the IR/EM/CS values were blank.
+#[test]
+fn brand_set_canvas_takes_the_hosts_absolute_url_postfix_namespace() {
+    let root = serde_json::json!({
+        "_RecordName_": "BuildingBlocks_Canvas.Test_PowerLike",
+        "_RecordId_": "00000000-0000-0000-0000-0000000w2238",
+        "_RecordValue_": {
+            "_Type_": "BuildingBlocks_Canvas",
+            "size": {"_Type_": "Vec3", "x": 100.0, "y": 100.0, "z": 0.0},
+            "brandStyles": [{"_Type_": "BuildingBlocks_BrandStyles",
+                             "brandIdentifier": "file://./../styles/s_rsi_hud_2025.json",
+                             "entries": [set_canvas_entry("file://./test_rsi_2025_variant.json")]}],
+            "scene": [
+                {"_Pointer_": "ptr:1", "_Type_": "BuildingBlocks_WidgetCanvas",
+                 "name": "canvas_Emissions", "isActive": true,
+                 "urlPostfix": "/Vehicle/SignatureSystem",
+                 "canvas": "file://./test_generic_variant.json"}
+            ],
+            "operations": []
+        }
+    });
+    let fetch_bound = |path: &str| -> Result<serde_json::Value, String> {
+        let mut json = fetch(path)?;
+        if path.to_ascii_lowercase().contains("variant") {
+            json["_RecordValue_"]["operations"] = serde_json::json!([
+                {"_Pointer_": "ptr:9", "_Type_": "BuildingBlocks_BindingsNumberVariable",
+                 "path": [], "binding": "Emitted", "inheritsNamespace": true}
+            ]);
+        }
+        Ok(json)
+    };
+    let scene = resolve_canvas_graph_with_defaults_and_host_stage(
+        &root,
+        Some("rsi"),
+        &fetch_bound,
+        None,
+        None,
+        &DefaultValueRegistry::default(),
+        None,
+        Some("s_rsi_hud_2025"),
+    )
+    .expect("resolve");
+    assert_eq!(markers(&scene), (1, 0), "the brand variant fills the slot");
+    let bindings: Vec<&str> = scene
+        .operations
+        .iter()
+        .filter_map(|op| op.get("binding").and_then(|v| v.as_str()))
+        .collect();
+    assert_eq!(bindings, ["Vehicle/SignatureSystem/Emitted"]);
+}

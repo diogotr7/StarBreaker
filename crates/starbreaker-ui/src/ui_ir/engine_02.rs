@@ -749,11 +749,13 @@ pub(crate) fn text_colour_alpha_from_raw(raw: &serde_json::Value) -> Option<f32>
         .map(|value| (value as f32).clamp(0.0, 1.0))
 }
 
+/// True when the engine sizes this text to its field: `autoFontSize` on a
+/// `WidgetText`, or `fitToParent` on a `WidgetTextField` (the RSI 2025 MFD
+/// pill labels: a Heading1 field 100% of a small pill).
 pub(crate) fn auto_font_size_enabled(raw: &serde_json::Value) -> bool {
-    raw.get("autoFontSize")
-        .or_else(|| raw.get("AutoFontSize"))
-        .and_then(|value| value.as_bool())
-        .unwrap_or(false)
+    ["autoFontSize", "AutoFontSize", "fitToParent"]
+        .iter()
+        .any(|key| raw.get(*key).and_then(|value| value.as_bool()) == Some(true))
 }
 
 /// True when a text field is a HEIGHT-DRIVEN label: its HEIGHT is a `Percent` of
@@ -2082,5 +2084,21 @@ pub(crate) fn node_type_name(node_type: &BbNodeType) -> &str {
         BbNodeType::WidgetCustomShape => "widget_custom_shape",
         BbNodeType::WidgetBodyBackground => "widget_body_background",
         BbNodeType::Other(s) => s,
+    }
+}
+
+#[cfg(test)]
+mod fit_to_parent_tests {
+    use super::auto_font_size_enabled;
+
+    /// `fitToParent` (a `WidgetTextField` field) sizes the text to its field like
+    /// `autoFontSize` (WOR-2238: the RSI 2025 MFD pill labels drew at the 133 px
+    /// Heading1 size, clipped in a 57 px pill).
+    #[test]
+    fn fit_to_parent_text_field_fits_its_rect() {
+        assert!(auto_font_size_enabled(&serde_json::json!({"fitToParent": true})));
+        assert!(auto_font_size_enabled(&serde_json::json!({"autoFontSize": true})));
+        assert!(!auto_font_size_enabled(&serde_json::json!({"fitToParent": false})));
+        assert!(!auto_font_size_enabled(&serde_json::json!({})));
     }
 }

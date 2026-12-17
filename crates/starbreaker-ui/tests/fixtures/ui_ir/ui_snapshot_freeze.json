@@ -1,24 +1,66 @@
 {
   "schema_version": 1,
-  "frozen_at": "2026-12-16T13:04:08Z",
+  "frozen_at": "2026-12-17T01:06:05Z",
   "approver": "owner",
-  "reason": "WOR-2163 (approved by the owner on card 286e01a9): add WOR-1600 manufacturer logo widget_custom_shape (Image), id 4160749568 (0xF800_0000 second band), to ui_target_a and ui_target_b. Close-X keeps its baseline id after the merge_child_scene band fix.",
+  "reason": "WOR-2238: fitToParent text fields take the auto-fit path; clipper_g_force_ball_master three empty/off-screen fields (28, 29, 39) get the auto-fit starting size: text_font_size 60->21.33 and line_spacing -10->-3.56 (scales with the size); field 39 primary_text_left 1891->1902 and primary_text_top 525->534 follow from the smaller glyph box; rendered PNG byte-identical (owner approved, interaction 03be2948)",
   "signature": null,
   "manifest_path": "crates/starbreaker-ui/tests/fixtures/ui_ir/ui_snapshot_manifest.json",
   "delta": [
     {
-      "target": "ui_target_a",
-      "identity": "4160749568:widget_custom_shape",
-      "field": "<added>",
-      "old": null,
-      "new": "element"
+      "target": "clipper_g_force_ball_master",
+      "identity": "28:widget_text_field",
+      "field": "line_spacing",
+      "old": -10.0,
+      "new": -3.5555556
     },
     {
-      "target": "ui_target_b",
-      "identity": "4160749568:widget_custom_shape",
-      "field": "<added>",
-      "old": null,
-      "new": "element"
+      "target": "clipper_g_force_ball_master",
+      "identity": "28:widget_text_field",
+      "field": "text_font_size",
+      "old": 60.0,
+      "new": 21.333334
+    },
+    {
+      "target": "clipper_g_force_ball_master",
+      "identity": "29:widget_text_field",
+      "field": "line_spacing",
+      "old": -10.0,
+      "new": -3.5555556
+    },
+    {
+      "target": "clipper_g_force_ball_master",
+      "identity": "29:widget_text_field",
+      "field": "text_font_size",
+      "old": 60.0,
+      "new": 21.333334
+    },
+    {
+      "target": "clipper_g_force_ball_master",
+      "identity": "39:widget_text_field",
+      "field": "line_spacing",
+      "old": -10.0,
+      "new": -3.5555556
+    },
+    {
+      "target": "clipper_g_force_ball_master",
+      "identity": "39:widget_text_field",
+      "field": "primary_text_left",
+      "old": 1891.0,
+      "new": 1902.0
+    },
+    {
+      "target": "clipper_g_force_ball_master",
+      "identity": "39:widget_text_field",
+      "field": "primary_text_top",
+      "old": 525.0,
+      "new": 534.0
+    },
+    {
+      "target": "clipper_g_force_ball_master",
+      "identity": "39:widget_text_field",
+      "field": "text_font_size",
+      "old": 60.0,
+      "new": 21.333334
     }
   ],
   "targets": [
@@ -5463,8 +5505,8 @@
             "stroke_extent": 1.0,
             "text_payload": null,
             "text_font_identity": "file://./../../../../../../../../libs/foundry/records/ui/buildingblocks/fontstyles/audimatmono-regular.json",
-            "text_font_size": 60.0,
-            "line_spacing": -10.0,
+            "text_font_size": 21.333334,
+            "line_spacing": -3.5555556,
             "primary_text_top": null,
             "primary_text_left": null,
             "secondary_text_top": null,
@@ -5503,8 +5545,8 @@
             "stroke_extent": 1.0,
             "text_payload": null,
             "text_font_identity": "file://./../../../../../../../../libs/foundry/records/ui/buildingblocks/fontstyles/audimatmono-regular.json",
-            "text_font_size": 60.0,
-            "line_spacing": -10.0,
+            "text_font_size": 21.333334,
+            "line_spacing": -3.5555556,
             "primary_text_top": null,
             "primary_text_left": null,
             "secondary_text_top": null,
@@ -5573,10 +5615,10 @@
             "stroke_extent": 1.0,
             "text_payload": "G",
             "text_font_identity": "file://./../../../../../../../../libs/foundry/records/ui/buildingblocks/fontstyles/audimatmono-regular.json",
-            "text_font_size": 60.0,
-            "line_spacing": -10.0,
-            "primary_text_top": 525.0,
-            "primary_text_left": 1891.0,
+            "text_font_size": 21.333334,
+            "line_spacing": -3.5555556,
+            "primary_text_top": 534.0,
+            "primary_text_left": 1902.0,
             "secondary_text_top": null,
             "secondary_text_left": null
           },
