@@ -14,13 +14,17 @@
 //! - [`fast_export`]: the outfit export, kept only when it needs no new file:
 //!   each reusable asset it holds is on disk, and each mesh, sidecar and
 //!   sidecar shader graph and texture its outfit block names is on disk at
-//!   that path (a graph of another contract counts as missing, WOR-2117).
+//!   that path (a graph of another contract, WOR-2117, or a sidecar of
+//!   another exporter, WOR-2417, counts as missing).
 //!   Its meshes are left out: they lack the shapes of the full meshes on
 //!   disk (WOR-2399). `None`: the caller runs the full export.
 //! - [`missing_asset`]: the first file an outfit block or a whole
 //!   `scene.json` names that is not on disk; `character build` also uses it
-//!   to export a package again whose files were deleted (WOR-2117).
+//!   to export a package again whose files were deleted (WOR-2117). A sidecar
+//!   another exporter wrote counts as missing (WOR-2417).
 //! - [`graph_is_current`]: a graph file of this exporter's contract.
+//! - [`stamp_sidecar`]: a material sidecar with this exporter's source
+//!   identity, as `character build` writes each one (WOR-2417).
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -137,7 +141,8 @@ pub(crate) fn name_on_disk(existing: &HashMap<String, String>, outfit: &mut serd
 /// names and that is not under `root`: a mesh or material sidecar (each
 /// `mesh_asset` and `material_sidecar`, at any depth), or a shader graph or
 /// texture a sidecar names (a sidecar written before its graphs, WOR-1915,
-/// or its textures). A graph of another contract counts as missing.
+/// or its textures). A graph of another contract, or a sidecar that another
+/// exporter wrote ([`sidecar_is_current`]), counts as missing.
 pub(crate) fn missing_asset(root: &Path, value: &serde_json::Value) -> Option<String> {
     let mut sidecars = Vec::new();
     let mut stack = vec![value];
@@ -166,6 +171,9 @@ pub(crate) fn missing_asset(root: &Path, value: &serde_json::Value) -> Option<St
         else {
             return Some(sidecar.to_owned());
         };
+        if !sidecar_is_current(&value) {
+            return Some(sidecar.to_owned());
+        }
         for sub in value["submaterials"].as_array().into_iter().flatten() {
             if let Some(key) = sub["shader_graph"]["variant_key"].as_str() {
                 let graph = format!("{}/{key}.json", crate::shader_graph::GRAPH_DIR);
@@ -193,6 +201,31 @@ pub(crate) fn graph_is_current(path: &Path) -> bool {
         .ok()
         .and_then(|bytes| serde_json::from_slice::<Head>(&bytes).ok())
         .is_some_and(|head| head.contract_version == starbreaker_shadergraph::CONTRACT_VERSION)
+}
+
+/// The sidecar field that names the exporter that wrote it (WOR-2417): the
+/// same source identity as the build record's `exporter_source`.
+pub(crate) const SIDECAR_EXPORTER_FIELD: &str = "exporter_source";
+
+/// `bytes` (a material sidecar) with this exporter's source identity in
+/// [`SIDECAR_EXPORTER_FIELD`]. `Data/` sidecars are shared by every package
+/// and swap of an export root; the stamp tells a later swap which exporter
+/// wrote one (see [`sidecar_is_current`]).
+pub(crate) fn stamp_sidecar(bytes: &[u8]) -> Result<Vec<u8>, BuildError> {
+    let mut value: serde_json::Value =
+        serde_json::from_slice(bytes).map_err(|e| BuildError::new("export_failed", format!("material sidecar: {e}")))?;
+    let Some(map) = value.as_object_mut() else {
+        return Err(BuildError::new("export_failed", "material sidecar is not a JSON object"));
+    };
+    map.insert(SIDECAR_EXPORTER_FIELD.into(), super::build::exporter_source().into());
+    Ok(serde_json::to_vec_pretty(&value).expect("serialize material sidecar"))
+}
+
+/// True when this exporter wrote the sidecar `value`. A sidecar with no stamp
+/// or another one is of another exporter: a fix can change a sidecar and no
+/// graph version (WOR-2311), so it counts as missing (WOR-2417).
+fn sidecar_is_current(value: &serde_json::Value) -> bool {
+    value[SIDECAR_EXPORTER_FIELD].as_str() == Some(super::build::exporter_source().as_str())
 }
 
 /// Every texture a sidecar names: each `export_path` string in it (texture
@@ -249,7 +282,7 @@ mod tests {
     #[test]
     fn an_outfit_needs_its_meshes_sidecars_and_their_graphs() {
         let root = root("missing");
-        let sidecar = json!({"submaterials": [
+        let sidecar = json!({"exporter_source": crate::export_stamp::SOURCE_SHA256, "submaterials": [
             {"shader_graph": {"variant_key": "k1"}, "texture_slots": [{"export_path": "Data/objects/a_diff.png"}]},
             {"texture_slots": [{"export_path": null}]},
         ]});
@@ -280,6 +313,49 @@ mod tests {
         // The path as named: another case is another file.
         let upper = json!({"pieces": [{"mesh_asset": "Data/Objects/a.blend"}]});
         assert_eq!(missing_asset(&root, &upper), Some("Data/Objects/a.blend".into()));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// WOR-2417: a shared sidecar that another exporter wrote (no stamp, or
+    /// another one) is not reused by the fast outfit path: an exporter fix can
+    /// change a sidecar and no graph version (WOR-2311: a glass with a graph).
+    /// The full export writes it again. A sidecar of this exporter is reused.
+    #[test]
+    fn the_fast_path_reuses_only_sidecars_of_this_exporter() {
+        use crate::pipeline::{DecomposedExport, ExportedFile, ExportedFileKind};
+        let root = root("stamp");
+        let scene = "Packages/P/scene.json";
+        let sidecar = "Data/objects/vial.materials.json";
+        put(&root, "Data/objects/vial.blend", b"");
+        let outfit = json!({"root_entity": {"character": {"outfit": {"pieces": [
+            {"mesh_asset": "Data/objects/vial.blend", "material_sidecar": sidecar},
+        ]}}}});
+        let fast = |root: &Path| {
+            fast_export(root, scene, &[], |_| {
+                Ok(DecomposedExport {
+                    files: vec![ExportedFile {
+                        relative_path: scene.into(),
+                        bytes: outfit.to_string().into_bytes(),
+                        kind: ExportedFileKind::PackageManifest,
+                    }],
+                    streamed_paths: Default::default(),
+                })
+            })
+            .unwrap()
+        };
+        for (what, stamp) in [("no stamp", None), ("another exporter", Some("older-exporter"))] {
+            let mut old = json!({"submaterials": [{"name": "glass"}]});
+            if let Some(stamp) = stamp {
+                old["exporter_source"] = json!(stamp);
+            }
+            put(&root, sidecar, old.to_string().as_bytes());
+            assert_eq!(missing_asset(&root, &outfit), Some(sidecar.into()), "{what}");
+            assert!(fast(&root).is_none(), "{what}: the full export");
+        }
+        let current = stamp_sidecar(json!({"submaterials": [{"name": "glass"}]}).to_string().as_bytes()).unwrap();
+        put(&root, sidecar, &current);
+        assert_eq!(missing_asset(&root, &outfit), None);
+        assert!(fast(&root).is_some(), "a sidecar of this exporter is reused");
         let _ = std::fs::remove_dir_all(&root);
     }
 

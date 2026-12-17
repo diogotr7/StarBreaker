@@ -568,10 +568,16 @@ pub fn build_package(
 }
 
 /// `export`, refused when it streamed files: those are on disk already,
-/// past the missing-only rule.
-fn checked_export(export: DecomposedExport) -> Result<DecomposedExport, BuildError> {
+/// past the missing-only rule. Each material sidecar of it is stamped with
+/// this exporter's source identity (`outfit_change::stamp_sidecar`,
+/// WOR-2417), so [`write_missing`] writes a sidecar of another exporter again.
+fn checked_export(mut export: DecomposedExport) -> Result<DecomposedExport, BuildError> {
     if !export.streamed_paths.is_empty() {
         return Err(BuildError::new("export_failed", "the export streamed files; build exports must not stream"));
+    }
+    for file in export.files.iter_mut().filter(|f| f.kind == ExportedFileKind::MaterialSidecar) {
+        file.bytes = super::outfit_change::stamp_sidecar(&file.bytes)
+            .map_err(|e| BuildError::new(e.code, format!("{}: {}", file.relative_path, e.message)))?;
     }
     Ok(export)
 }

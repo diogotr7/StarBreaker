@@ -2527,6 +2527,14 @@ assets and sidecars that differ, and writes the package manifests and both
 records over the old ones (WOR-2117, WOR-2412). The outfit fast path
 (`--wear` on a package that exists) applies to a current package only; a
 stale package gets this full export instead.
+The `Data/` sidecars are shared by every package and swap of an export root,
+and a full export rewrites only the sidecars of the items in its request. So
+`character build` writes each material sidecar with a top-level
+`exporter_source` (the same value as the record's). The outfit fast path
+counts a sidecar with no `exporter_source`, or another one, as missing and
+takes the full export, which writes the sidecar again (WOR-2417). The same
+rule makes a package whose `scene.json` names such a sidecar stale. Other
+readers ignore the field.
 Equal, but a file that `scene.json` names is not on disk (a `mesh_asset` or
 `material_sidecar` at any depth, or a shader graph or texture a sidecar names;
 a graph of another `contract_version` counts as missing): the package is stale

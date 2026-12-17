@@ -101,3 +101,16 @@ fn the_record_names_this_exporter() {
     assert_eq!(exporter_source(), crate::export_stamp::SOURCE_SHA256);
     assert!(!exporter_source().is_empty());
 }
+
+/// WOR-2417: each material sidecar a build writes carries this exporter's
+/// source identity, so a later fast outfit change can tell it from the
+/// sidecar of another exporter in the shared `Data/` folder.
+#[test]
+fn a_build_stamps_its_sidecars_with_this_exporter() {
+    let root = scratch("exporter-stamp");
+    build_package(&root, &paths(SCENE), &record("aa"), false, |_| Ok(new_export())).unwrap();
+    let sidecar: serde_json::Value = serde_json::from_slice(&fs::read(root.join(SIDECAR)).unwrap()).unwrap();
+    assert_eq!(sidecar[EXPORTER_SOURCE_FIELD], exporter_source());
+    assert_eq!(sidecar["glass"]["graph"], "g.json", "the content is kept");
+    fs::remove_dir_all(&root).unwrap();
+}
