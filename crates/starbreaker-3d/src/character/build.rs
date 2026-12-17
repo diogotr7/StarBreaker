@@ -152,8 +152,8 @@ static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// Write each file of `files` that does not exist under `root`: to a
 /// temporary name in its directory, then renamed. A file that exists is kept
-/// as it is, except a material sidecar whose JSON differs
-/// ([`kept_file_is_current`]). Call it under the [`ExportRootLock`] of `root`.
+/// as it is, except a material sidecar whose JSON differs, a graph of another
+/// contract, or a mesh that lacks an attribute ([`kept_file_is_current`]). Call it under the [`ExportRootLock`] of `root`.
 pub fn write_missing(root: &Path, files: &[ExportedFile]) -> std::io::Result<WriteReport> {
     let mut order: Vec<&ExportedFile> = files.iter().collect();
     // Assets first, manifests after them, scene.json last.
@@ -180,12 +180,16 @@ pub fn write_missing(root: &Path, files: &[ExportedFile]) -> std::io::Result<Wri
 /// folder made the materials of each later package missing data (WOR-2100).
 /// A shader graph file is current if it is of this exporter's contract: its
 /// name holds the translator version, not the contract version (WOR-2117).
-/// Other files are always current (true): their content does not name files
-/// of the exporter's version. JSON, not bytes: the key order of a sidecar is
-/// not the same in each export.
+/// A mesh is current if it has each attribute of the new one
+/// ([`mesh_is_current`]). Other files are always current (true): their
+/// content does not name files of the exporter's version. JSON, not bytes:
+/// the key order of a sidecar is not the same in each export.
 fn kept_file_is_current(path: &Path, file: &ExportedFile) -> std::io::Result<bool> {
     if file.kind == ExportedFileKind::ShaderGraph {
         return Ok(super::outfit_change::graph_is_current(path));
+    }
+    if file.kind == ExportedFileKind::MeshAsset {
+        return mesh_is_current(path, file);
     }
     if file.kind != ExportedFileKind::MaterialSidecar {
         return Ok(true);
@@ -193,6 +197,23 @@ fn kept_file_is_current(path: &Path, file: &ExportedFile) -> std::io::Result<boo
     let new: serde_json::Value = serde_json::from_slice(&file.bytes).map_err(std::io::Error::other)?;
     let old = serde_json::from_slice::<serde_json::Value>(&fs::read(path)?).ok();
     Ok(old.as_ref() == Some(&new))
+}
+
+/// True when the mesh at `path` has the same bytes as `file`, or each
+/// attribute that `file` has. A graph of a later contract reads an attribute
+/// that a mesh of an older exporter lacks (`starbreaker_uv_metric`, v12): kept,
+/// that mesh read as 0 there (WOR-2277). The new mesh's own attributes are the
+/// list, so an attribute the next contract adds is checked too. A kept file
+/// that is not a `.blend` this reader parses is not current.
+fn mesh_is_current(path: &Path, file: &ExportedFile) -> std::io::Result<bool> {
+    let old = fs::read(path)?;
+    if old == file.bytes {
+        return Ok(true);
+    }
+    let names = |bytes: &[u8]| starbreaker_blend::reader::BlendFile::parse(bytes).map(|b| b.attribute_names());
+    let new = names(&file.bytes)
+        .map_err(|e| std::io::Error::other(format!("{}: {e}", file.relative_path)))?;
+    Ok(names(&old).is_ok_and(|old| new.is_subset(&old)))
 }
 
 /// A swap's new tint palettes: the records of the export's `palettes.json`

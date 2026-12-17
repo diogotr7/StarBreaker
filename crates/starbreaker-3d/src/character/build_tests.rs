@@ -119,6 +119,46 @@ fn write_missing_writes_a_sidecar_with_other_content_again() {
     fs::remove_dir_all(&root).unwrap();
 }
 
+/// A `.blend` holding one `Attribute` array with these names.
+fn blend_with_attributes(names: &[&str]) -> Vec<u8> {
+    use starbreaker_blend::{
+        build_attribute, write_block, ATTR_DOMAIN_POINT, ATTR_TYPE_FLOAT3, BLEND_MAGIC, SDNA_IDX_ATTRIBUTE,
+    };
+    let mut out = BLEND_MAGIC.to_vec();
+    let mut attrs = Vec::new();
+    for (i, name) in names.iter().enumerate() {
+        let name_ptr = 0x1000 + 0x10 * i as u64;
+        write_block(&mut out, b"DATA", 0, name_ptr, 1, format!("{name}\0").as_bytes());
+        attrs.extend(build_attribute(name_ptr, ATTR_TYPE_FLOAT3, ATTR_DOMAIN_POINT, 0));
+    }
+    write_block(&mut out, b"DATA", SDNA_IDX_ATTRIBUTE, 0x9000, names.len() as u32, &attrs);
+    write_block(&mut out, b"ENDB", 0, 0, 0, &[]);
+    out
+}
+
+/// WOR-2277: a mesh an older exporter wrote lacks an attribute this exporter
+/// writes (`starbreaker_uv_metric`, contract v12), and the graph of the new
+/// contract reads it. A kept mesh without each attribute of the new one is
+/// written again; one with them all (other bytes) is kept.
+#[test]
+fn write_missing_writes_a_mesh_without_a_new_attribute_again() {
+    let root = scratch("mesh-attrs");
+    let stale = "Data/Shared/stale.blend";
+    let current = "Data/Shared/current.blend";
+    fs::create_dir_all(root.join("Data/Shared")).unwrap();
+    fs::write(root.join(stale), blend_with_attributes(&["position_extra"])).unwrap();
+    let kept = blend_with_attributes(&["position_extra", "starbreaker_uv_metric", "more"]);
+    fs::write(root.join(current), &kept).unwrap();
+    let new = blend_with_attributes(&["position_extra", "starbreaker_uv_metric"]);
+    let files = [file(stale, &new, ExportedFileKind::MeshAsset), file(current, &new, ExportedFileKind::MeshAsset)];
+    let report = write_missing(&root, &files).unwrap();
+    assert_eq!(report.written, [stale]);
+    assert_eq!(report.kept, [current]);
+    assert_eq!(fs::read(root.join(stale)).unwrap(), new);
+    assert_eq!(fs::read(root.join(current)).unwrap(), kept);
+    fs::remove_dir_all(&root).unwrap();
+}
+
 #[test]
 fn build_stores_the_record_and_a_second_call_writes_no_file() {
     let root = scratch("second");
