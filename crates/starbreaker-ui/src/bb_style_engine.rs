@@ -13,7 +13,9 @@
 //! the `s_*` identifier prefix) AND, for an UNCONDITIONAL bare `Type(Text)`
 //! selector only (`TextFormatRoute::BareTextOnly`), at [`Tier::Embedded`]
 //! (LR-indicator arc, ledger 96/97) and — since B2 — [`Tier::StyleLink`] and
-//! [`Tier::Shared`].
+//! [`Tier::Shared`]. On those tiers a CONDITIONAL entry also routes when it is
+//! gated on a tag a state-tag binding produced on the field
+//! (`bb_brand_apply::entry_references_binding_state_tag`, WOR-2254).
 
 use crate::bb_loc::LocFetcher;
 use crate::bb_scene::{BbNodeId, BbScene};

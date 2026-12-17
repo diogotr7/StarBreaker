@@ -963,43 +963,6 @@ fn collect_late_state_style_entries(
     passes
 }
 
-/// Recursively collect tag `_RecordId_`s referenced by an entry's conditions
-/// (Tag / NotTag / AnyOfTag / AllOfTag and anything nested under Parent /
-/// Ancestor / AllOf / AnyOf / Not, including Ancestor `breakConditions`).
-/// A `NotTag` is as much a reference as a positive tag: an entry gated on
-/// `NotTag(pending-state)` cannot be evaluated before the state resolves.
-fn collect_condition_tag_ids(value: Option<&serde_json::Value>, out: &mut Vec<String>) {
-    let Some(value) = value else { return };
-    match value {
-        serde_json::Value::Array(items) => {
-            for item in items {
-                collect_condition_tag_ids(Some(item), out);
-            }
-        }
-        serde_json::Value::Object(map) => {
-            let cond_type = map.get("_Type_").and_then(|v| v.as_str()).unwrap_or("");
-            if let Some(uuid) = map
-                .get("tag")
-                .and_then(|tag| tag.get("_RecordId_"))
-                .and_then(|v| v.as_str())
-            {
-                out.push(uuid.to_ascii_lowercase());
-            }
-            // `AnyOfTag`/`AllOfTag` list items are BARE tag refs (no `tag`
-            // wrapper): `{ _RecordPath_, _RecordName_, _RecordId_ }`.
-            if cond_type.is_empty()
-                && let Some(uuid) = map.get("_RecordId_").and_then(|v| v.as_str())
-            {
-                out.push(uuid.to_ascii_lowercase());
-            }
-            for key in ["conditions", "conditionsList", "tags", "breakConditions"] {
-                collect_condition_tag_ids(map.get(key), out);
-            }
-        }
-        _ => {}
-    }
-}
-
 /// Whether a style entry's conditions reference ANY tag in `tags`
 /// (positively or via `NotTag`).
 fn entry_references_any_tag(
@@ -1010,7 +973,7 @@ fn entry_references_any_tag(
         return false;
     }
     let mut refs: Vec<String> = Vec::new();
-    collect_condition_tag_ids(entry.get("conditionsList"), &mut refs);
+    crate::bb_brand_apply::collect_condition_tag_ids(entry.get("conditionsList"), &mut refs);
     refs.iter().any(|uuid| tags.contains(uuid))
 }
 
@@ -1713,6 +1676,9 @@ fn resolve_canvas_graph_inner(
         };
     crate::bb_bindings::resolve_state_tags_into_scene(&mut scene, tag_defaults);
     crate::bb_bindings::resolve_material_fields_into_scene(&mut scene, tag_defaults);
+    // Colour-field bindings (`ColorFromBooleanToggle` -> `BindingsColorField`)
+    // become synthetic inline entries the cascade below resolves.
+    crate::bb_bindings::resolve_color_fields_into_scene(&mut scene, defaults);
     // State tags whose producing chains are still unresolvable at THIS level
     // (parent-injected params) gate the cascade below: entries referencing
     // them are skipped and re-applied by the parent's deferred pass.
