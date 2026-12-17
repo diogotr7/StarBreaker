@@ -364,3 +364,8 @@ SKIN_SUBSURFACE_SCALE = 0.004  # metres (packages are metre-scale)
 # HumanSkin_V2 transmittance = TexSlot12.r * TranslucencyMultiplier * 0.25;
 # widens the subsurface distance in thin regions (ears, nostrils).
 SKIN_TRANSMITTANCE_SCALE_GAIN = 4.0
+# A random walk scatters only inside the object it starts in, so the skin meshes of
+# one skeleton (head, body, teeth, eyes) render as one object: the largest carries
+# this Geometry Nodes modifier and draws the others (runtime/skin_medium.py, WOR-2292).
+SKIN_MEDIUM_MODIFIER = "StarBreaker Skin Medium"
+PROP_SKIN_MEDIUM_HOST = "starbreaker_skin_medium_host"  # on a source: the host's name

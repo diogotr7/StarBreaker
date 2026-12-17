@@ -87,3 +87,7 @@ The `character/` package: builds, outfits, face and body controls. Moved from `b
   group_name=)` after the action is assigned, keys by `keyframe_points.add` + `foreach_set("co")`; reuse an action by
   clearing `layer.strips[].channelbags[].fcurves`. A clip never keys pose SCALE (the body sliders own it).
   Probe: `tests/character_clips_probe.py` (env vars in its doc).
+- Skin seam (WOR-2292): head, eyes, teeth and body skin render as one mesh through the body's
+  `StarBreaker Skin Medium` modifier (`runtime/importer/skin_medium.py`); the head object itself is
+  driven invisible. Hide a part with `hide_render` (as `armour_scene._set_hidden` does) and the join
+  drops it; probe: `tests/test_skin_medium_blender.py` (`BLENDER_BIN`).

@@ -305,12 +305,16 @@ def _load_package_ops() -> tuple[types.ModuleType, types.ModuleType]:
             importer_stub.area_light_calls.append(package_root.name)
             return {}
 
+        def apply_skin_media(self, package_root):
+            importer_stub.skin_media_calls.append(package_root.name)
+
     importer_stub.PackageImporter = PackageImporter
     importer_stub.flush_calls = 0
     importer_stub.pom_bias_calls = 0
     importer_stub.projector_calls = []
     importer_stub.env_probe_calls = []
     importer_stub.area_light_calls = []
+    importer_stub.skin_media_calls = []
     sys.modules["sb_pkg_test_runtime.importer"] = importer_stub
 
     source = (ADDON_ROOT / "runtime" / "package_ops.py").read_text()
@@ -823,6 +827,7 @@ class PackageOpsTests(unittest.TestCase):
         importer_stub.projector_calls = []
         importer_stub.env_probe_calls = []
         importer_stub.area_light_calls = []
+        importer_stub.skin_media_calls = []
         original_suspend = self.package_ops._suspend_heavy_viewports
         original_mode = self.package_ops._temporary_object_mode
         try:
@@ -841,6 +846,8 @@ class PackageOpsTests(unittest.TestCase):
         self.assertEqual(importer_stub.projector_calls, ["StarBreaker RSI Aurora"])
         self.assertEqual(importer_stub.env_probe_calls, ["StarBreaker RSI Aurora"])
         self.assertEqual(importer_stub.area_light_calls, ["StarBreaker RSI Aurora"])
+        # The skin meshes of a skeleton scatter as one medium after every refresh (WOR-2292).
+        self.assertEqual(importer_stub.skin_media_calls, ["StarBreaker RSI Aurora"])
 
     def test_session_finish_reapplies_pom_bias(self) -> None:
         @contextmanager
@@ -862,6 +869,7 @@ class PackageOpsTests(unittest.TestCase):
         importer_stub.projector_calls = []
         importer_stub.env_probe_calls = []
         importer_stub.area_light_calls = []
+        importer_stub.skin_media_calls = []
         original_suspend = self.package_ops._suspend_heavy_viewports
         original_mode = self.package_ops._temporary_object_mode
         try:
@@ -882,6 +890,8 @@ class PackageOpsTests(unittest.TestCase):
         self.assertEqual(importer_stub.projector_calls, ["StarBreaker RSI Aurora"])
         self.assertEqual(importer_stub.env_probe_calls, ["StarBreaker RSI Aurora"])
         self.assertEqual(importer_stub.area_light_calls, ["StarBreaker RSI Aurora"])
+        # The skin meshes of a skeleton scatter as one medium after every refresh (WOR-2292).
+        self.assertEqual(importer_stub.skin_media_calls, ["StarBreaker RSI Aurora"])
 
     def test_refresh_materials_uses_sidecar_default_palette_when_object_palette_missing(self) -> None:
         @contextmanager
@@ -1777,6 +1787,9 @@ class PackageOpsTests(unittest.TestCase):
             def apply_area_lights(self, package_root):
                 return {}
 
+            def apply_skin_media(self, package_root):
+                return None
+
         importer_stub = sys.modules["sb_pkg_test_runtime.importer"]
         original_importer = importer_stub.PackageImporter
         original_loader = self.package_ops._load_package_from_root
@@ -1874,6 +1887,9 @@ class PackageOpsTests(unittest.TestCase):
 
             def apply_area_lights(self, package_root):
                 return {}
+
+            def apply_skin_media(self, package_root):
+                return None
 
         importer_stub = sys.modules["sb_pkg_test_runtime.importer"]
         original_importer = importer_stub.PackageImporter

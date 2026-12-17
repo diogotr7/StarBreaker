@@ -392,6 +392,8 @@ def refresh_materials_for_package_root(
     importer.apply_fog_volumes(package_root)
     # Lamp shadows and area light linking follow the meshes (idempotent).
     importer.apply_area_lights(package_root)
+    # Skin meshes of one skeleton scatter as one medium (WOR-2292; idempotent).
+    importer.apply_skin_media(package_root)
     # Rebuilt POM materials carry the deferred background-bias tag; without this
     # pass (import_scene runs it, this path previously did not) Bias stays at
     # the 0.5 fallback on every file-open refresh. Idempotent: handled nodes
@@ -581,6 +583,7 @@ class MaterialRefreshSession:
             self.importer.apply_environment_probes(self.package_root)
             self.importer.apply_fog_volumes(self.package_root)
             self.importer.apply_area_lights(self.package_root)
+            self.importer.apply_skin_media(self.package_root)
             if self.needs_view_layer_update:
                 view_layer = getattr(self.context, "view_layer", None)
                 update = getattr(view_layer, "update", None) if view_layer is not None else None

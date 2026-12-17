@@ -117,7 +117,7 @@ blender_addon/
 `(PaletteMixin, DecalsMixin, LayersMixin, MaterialsMixin,
 BuildersMixin, TranslatedMixin, GroupsMixin,
 ProjectedDecalsMixin, EnvironmentProbesMixin, FogVolumesMixin,
-HoloVolumesMixin, AreaLightsMixin, OrchestrationMixin)`.
+HoloVolumesMixin, AreaLightsMixin, SkinMediumMixin, OrchestrationMixin)`.
 Detail of each mixin and the scene settings: `docs/agents/importer-pipeline.md`.
 Tests that stub mixin modules by name
 (`test_scene_instances.py`) must list every mixin module.

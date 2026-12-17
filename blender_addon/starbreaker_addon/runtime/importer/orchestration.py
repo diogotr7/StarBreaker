@@ -80,6 +80,7 @@ from .environment_probes import EnvironmentProbesMixin
 from .fog_volumes import FogVolumesMixin
 from .holo_volumes import HoloVolumesMixin
 from .area_lights import AreaLightsMixin
+from .skin_medium import SkinMediumMixin
 from .slot_ids import hidden_submaterial, release_generated_slot_overrides, slot_mtl_ids
 from .translated import TranslatedMixin
 from .types import BITANGENT_SIGN_ATTRIBUTE, ImportedTemplate, _bake_bitangent_sign_attribute
@@ -599,6 +600,8 @@ class OrchestrationMixin:
         self.apply_fog_volumes(package_root)
         # Lamp shadows from shadow_casting; area lamps linked to their room (WOR-1863).
         self.apply_area_lights(package_root)
+        # Skin meshes of one skeleton scatter as one medium (WOR-2292).
+        self.apply_skin_media(package_root)
         # Drain the per-template orphan-material queue with a single
         # ``bpy.data.batch_remove`` instead of N per-template ``remove`` calls.
         self._flush_pending_orphan_materials()
@@ -1611,6 +1614,7 @@ class PackageImporter(
     FogVolumesMixin,
     HoloVolumesMixin,
     AreaLightsMixin,
+    SkinMediumMixin,
     OrchestrationMixin,
 ):
     """Final composed importer. All behaviour lives in themed mixins."""
