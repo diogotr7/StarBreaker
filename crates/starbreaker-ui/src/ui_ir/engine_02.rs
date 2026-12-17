@@ -1985,7 +1985,9 @@ pub(crate) fn effective_alpha_for_node(
     animation_sample_percent: Option<f32>,
 ) -> f32 {
     let mut alpha = local_alpha_for_node(node, animation_sample_percent);
-    let mut current_parent = node.parent;
+    // The cascade stops at a node authored `inheritsAlpha: false` (engine
+    // default true): its world alpha is its own, not its ancestors' (WOR-2314).
+    let mut current_parent = node.parent.filter(|_| inherits_alpha(node));
     let mut visited = HashSet::from([node_id]);
 
     while let Some(parent_id) = current_parent {
@@ -1996,10 +1998,16 @@ pub(crate) fn effective_alpha_for_node(
             break;
         };
         alpha *= local_alpha_for_node(parent, animation_sample_percent);
-        current_parent = parent.parent;
+        current_parent = parent.parent.filter(|_| inherits_alpha(parent));
     }
 
     alpha.clamp(0.0, 1.0)
+}
+
+/// `BuildingBlocks_Widget.inheritsAlpha`; an unauthored field is the engine
+/// default (true).
+fn inherits_alpha(node: &BbNode) -> bool {
+    node.raw.get("inheritsAlpha").and_then(|v| v.as_bool()) != Some(false)
 }
 
 fn sampled_animation_alpha(raw: &serde_json::Value, sample_percent: f32) -> Option<f32> {
