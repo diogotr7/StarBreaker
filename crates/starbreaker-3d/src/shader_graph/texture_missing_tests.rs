@@ -1,7 +1,8 @@
 //! Missing texture causes stay distinct from a table's absent-slot channels.
-//! Synthetic records exercise missing exports, virtual inputs and size queries.
+//! Synthetic records exercise missing exports, files not in the game data,
+//! virtual inputs and size queries.
 
-use super::textures::{DdsInfo, textures_no_slot};
+use super::textures::{DdsInfo, NoFormat, textures_no_slot};
 use starbreaker_shadergraph::binding::{Table, tables};
 
 fn table() -> Table {
@@ -16,29 +17,41 @@ fn table() -> Table {
     table
 }
 
+fn synthetic_slot(source: &str, virtual_slot: bool) -> serde_json::Value {
+    serde_json::json!({"texture_slots": [{
+        "slot": "TexSlot1", "source_path": source, "is_virtual": virtual_slot, "export_path": null
+    }]})
+}
+
+/// A file that is in the game data but has no exported image is an export
+/// fault, and a virtual input is bound at run time: neither is an empty slot.
 #[test]
-fn absent_slot_channels_do_not_replace_a_named_missing_image_or_virtual_input() {
+fn absent_slot_channels_do_not_replace_an_unexported_image_or_virtual_input() {
     for (source, virtual_slot, reason) in [
-        (
-            "synthetic/missing.dds",
-            false,
-            "the export has no image of synthetic/missing.dds",
-        ),
-        (
-            "$SyntheticRuntime",
-            true,
-            "the slot has the virtual input $SyntheticRuntime",
-        ),
+        ("synthetic/unexported.dds", false, "the export has no image of synthetic/unexported.dds"),
+        ("$SyntheticRuntime", true, "the slot has the virtual input $SyntheticRuntime"),
     ] {
-        let record = serde_json::json!({"texture_slots": [{
-            "slot": "TexSlot1", "source_path": source, "is_virtual": virtual_slot, "export_path": null
-        }]});
-        let out = textures_no_slot(&table(), &record, &mut |_| -> Result<DdsInfo, String> {
-            panic!("no file")
-        });
+        let mut info = |path: &str| -> Result<DdsInfo, NoFormat> {
+            assert!(!virtual_slot, "a virtual input is not looked up: {path}");
+            Ok(DdsInfo { unorm: true, srgb: false, signed: false, size: (4, 4), average: None })
+        };
+        let out = textures_no_slot(&table(), &synthetic_slot(source, virtual_slot), &mut info);
         assert!(!out.constants.contains_key("Synthetic"), "{source}");
         assert_eq!(out.missing["Synthetic"], reason);
     }
+}
+
+/// A file that the material names and the game data does not have does not
+/// load: the engine draws the slot as an empty one (WOR-2311: the GlassPBR
+/// cracks mask of the medical vial glass), so the slot takes the absent
+/// channels.
+#[test]
+fn a_slot_whose_file_is_not_in_the_game_data_takes_the_absent_channels() {
+    let record = synthetic_slot("synthetic/not_in_p4k.dds", false);
+    let out = textures_no_slot(&table(), &record, &mut |_| Err(NoFormat::NotInGameData));
+    assert!(!out.missing.contains_key("Synthetic"));
+    assert_eq!(out.constants["Synthetic"], [0.125, 0.25, 0.375, 0.5]);
+    assert!(!out.inputs.contains_key("Synthetic") && !out.sizes.contains_key("Synthetic"));
 }
 
 #[test]

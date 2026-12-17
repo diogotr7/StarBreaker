@@ -110,7 +110,7 @@ use record::{GraphClass, GraphStats, Index, IndexEntry, Report, WITHOUT_PARALLAX
 use hair_lobes::hair_cut;
 use passes::{Pixel, Selected};
 use values::with_parameter;
-use textures::{DdsInfo, DefaultTexel, EmptySlot, NotOneValue, MaterialTextures, layer_slot_averages, material_textures, uniform_texel, volume_atlas};
+use textures::{DdsInfo, NoFormat, DefaultTexel, EmptySlot, NotOneValue, MaterialTextures, layer_slot_averages, material_textures, uniform_texel, volume_atlas};
 
 /// The directory of the graph files and of the index, from the export root.
 pub const GRAPH_DIR: &str = "Data/ShaderGraphs";
@@ -188,7 +188,7 @@ struct Shared {
     /// The export root on disk, if the export writes to one: graph files of
     /// earlier exports are there.
     root: Option<PathBuf>,
-    formats: Mutex<HashMap<String, Result<DdsInfo, String>>>,
+    formats: Mutex<HashMap<String, Result<DdsInfo, NoFormat>>>,
     engine: Mutex<HashMap<String, Result<EngineTexture, String>>>,
     /// The engine's default texture of an empty slot, by file, as a constant.
     defaults: Mutex<HashMap<String, Result<DefaultTexel, NotOneValue>>>,
@@ -740,16 +740,16 @@ impl Shared {
     /// The format of the source file of a material texture, or why it has
     /// none: the game data does not have the file, or its header is not one
     /// of a texture.
-    fn format(&self, p4k: &MappedP4k, source: &str) -> Result<DdsInfo, String> {
+    fn format(&self, p4k: &MappedP4k, source: &str) -> Result<DdsInfo, NoFormat> {
         if let Some(known) = self.formats.lock().unwrap().get(source) {
             return known.clone();
         }
         let read = || {
             let entry = p4k
                 .entry_case_insensitive(&texture_p4k_path(source))
-                .ok_or_else(|| format!("{source} is not in the game data"))?;
-            let bytes = p4k.read(entry).map_err(|e| format!("{source}: {e}"))?;
-            let header = DdsFile::headers_only(&bytes).map_err(|e| format!("{source}: {e}"))?;
+                .ok_or(NoFormat::NotInGameData)?;
+            let bytes = p4k.read(entry).map_err(|e| NoFormat::Refused(format!("{source}: {e}")))?;
+            let header = DdsFile::headers_only(&bytes).map_err(|e| NoFormat::Refused(format!("{source}: {e}")))?;
             let format = resolve_format(&header.header.pixel_format, header.dxt10_header.as_ref()).ok();
             let size = (header.header.width, header.header.height);
             let unorm = matches!(format, Some(DxgiFormat::BC1Unorm | DxgiFormat::BC1UnormSrgb

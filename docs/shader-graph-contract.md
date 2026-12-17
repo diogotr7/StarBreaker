@@ -1291,8 +1291,17 @@ has no other writer. `source.translator_version` is `tidy-25` (WOR-2102: contrac
 - **Size of a texture with no file.** An `absent` rule supplies channels,
   not dimensions. A shader dimension query keeps its refusal until the
   actual engine-bound image is proved. A constant sample does not prove
-  the image's aspect ratio. A named missing file or unsupported virtual
-  input also cannot use an absent-slot value (WOR-1049).
+  the image's aspect ratio. An unsupported virtual input, and a file that
+  is in the game data but has no exported image, cannot use an absent-slot
+  value (WOR-1049); they stay refused.
+- **A named file that is not in the game data is an empty slot
+  (WOR-2311).** The engine never loads a texture file that `Data.p4k` does
+  not have, and draws the slot as if it named no file (in game the
+  ParaMed Refill glass has no cracks). The exporter does the same: the
+  slot's engine default first (below), else the table's `absent`
+  channels. As above, `absent` gives channels, not dimensions, so a size
+  query on that slot is still refused. This replaces the earlier rule
+  that a named missing file is missing data.
 - **Empty slots read the engine default (WOR-1109).** The texture
   declaration names its engine slot (`Texture = $Opacity`). For an empty
   slot the exporter reads the slot's default texture, by the public
@@ -1570,7 +1579,9 @@ has no other writer. `source.translator_version` is `tidy-25` (WOR-2102: contrac
     always reads the size of the height texture, and the material file
     names a height file that the p4k does not have (54, "input without a
     value: size(LayerHeightSampler).x"). The export does not give an
-    assumed value to a file that is missing.
+    assumed value to a file that is missing. (Superseded by WOR-2311: a
+    file that is not in the game data now binds as an empty slot. The
+    counts here are the 4 Dec 2026 snapshot.)
   - Another texture file that is not in the game data (49, "texture without
     a file": diffuse 39, specular 5, blend 2, normal 2, detail 1).
 - **`GlassPBR` materials with no graph.** The add-on's hand-made glass stays

@@ -7,7 +7,8 @@
 //!   file ([`DdsInfo`]), not from the name of the slot. A texture of an
 //!   empty slot is the engine's default texture of its slot ([`EmptySlot`]),
 //!   read as one constant ([`uniform_texel`]) or bound as its image; else the
-//!   table's assumed value.
+//!   table's assumed value. A slot whose file is not in the game data
+//!   ([`NoFormat::NotInGameData`]) is an empty slot, as in the engine.
 //! - [`layer_slot_averages`]: the header average brightness of the file of
 //!   each texture slot of each layer, which the engine bakes into the layer
 //!   words.
@@ -35,6 +36,25 @@ pub(crate) struct DdsInfo {
     pub size: (u32, u32),
     /// The average brightness in the CryEngine header, if the file has one.
     pub average: Option<f32>,
+}
+
+/// Why a texture's source file has no [`DdsInfo`].
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum NoFormat {
+    /// The game data has no file at the path.
+    NotInGameData,
+    /// The file is in the game data but its header does not read: why.
+    Refused(String),
+}
+
+impl NoFormat {
+    /// The reason for the source file `source`.
+    pub fn why(&self, source: &str) -> String {
+        match self {
+            Self::NotInGameData => format!("{source} is not in the game data"),
+            Self::Refused(why) => why.clone(),
+        }
+    }
 }
 
 /// The textures of one material.
@@ -155,7 +175,7 @@ fn resolve(
     layer: Option<&str>,
     rule: &TextureSlot,
     slots: Option<&Vec<serde_json::Value>>,
-    info: &mut dyn FnMut(&str) -> Result<DdsInfo, String>,
+    info: &mut dyn FnMut(&str) -> Result<DdsInfo, NoFormat>,
     slot_default: &mut dyn FnMut(&str) -> EmptySlot,
 ) {
     let text = |slot: &serde_json::Value, key: &str| slot.get(key).and_then(|v| v.as_str()).map(str::to_owned);
@@ -219,6 +239,15 @@ fn resolve(
             return;
         };
         let virtual_slot = named.and_then(|slot| slot.get("is_virtual")).and_then(|v| v.as_bool()) == Some(true);
+        // A file that is not in the game data does not load, and the engine
+        // draws the slot as an empty one (WOR-2311: the cracks mask of the
+        // GlassPBR vial glass). A file that is there but has no exported
+        // image is an export fault and keeps its refusal.
+        if !virtual_slot && info(&source) == Err(NoFormat::NotInGameData) {
+            let slot = slot_default(&name);
+            empty(out, name, rule, slot);
+            return;
+        }
         let why = if virtual_slot {
             format!("the slot has the virtual input {source}")
         } else {
@@ -230,7 +259,7 @@ fn resolve(
     let info = match info(&source) {
         Ok(info) => info,
         Err(why) => {
-            out.missing.insert(name, why);
+            out.missing.insert(name, why.why(&source));
             return;
         }
     };
@@ -279,7 +308,7 @@ fn resolve(
 pub(crate) fn material_textures(
     table: &Table,
     record: &serde_json::Value,
-    info: &mut dyn FnMut(&str) -> Result<DdsInfo, String>,
+    info: &mut dyn FnMut(&str) -> Result<DdsInfo, NoFormat>,
     slot_default: &mut dyn FnMut(&str) -> EmptySlot,
 ) -> MaterialTextures {
     let mut out = MaterialTextures::default();
@@ -321,7 +350,7 @@ pub(crate) fn material_textures(
 /// average). A slot with no file has no entry.
 pub(crate) fn layer_slot_averages(
     record: &serde_json::Value,
-    info: &mut dyn FnMut(&str) -> Result<DdsInfo, String>,
+    info: &mut dyn FnMut(&str) -> Result<DdsInfo, NoFormat>,
 ) -> BTreeMap<String, Option<f32>> {
     let mut out = BTreeMap::new();
     let layers = record.get("layer_manifest").and_then(|v| v.as_array()).into_iter().flatten();
@@ -434,7 +463,7 @@ pub(crate) fn volume_atlas(dds: &[u8]) -> Result<VolumeAtlas, String> {
 pub(crate) fn textures_no_slot(
     table: &Table,
     record: &serde_json::Value,
-    info: &mut dyn FnMut(&str) -> Result<DdsInfo, String>,
+    info: &mut dyn FnMut(&str) -> Result<DdsInfo, NoFormat>,
 ) -> MaterialTextures {
     material_textures(table, record, info, &mut |_| EmptySlot::Unknown("the test shader declares no engine slot".to_owned()))
 }

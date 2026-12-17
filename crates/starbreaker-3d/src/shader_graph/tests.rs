@@ -523,7 +523,7 @@ use starbreaker_shadergraph::binding::Table;
 use starbreaker_shadergraph::reads::Channel;
 use starbreaker_shadergraph::{Encoding, InputClass};
 
-use super::textures::{DdsInfo, PALETTE_DECAL_TEXTURE, textures_no_slot, volume_atlas};
+use super::textures::{DdsInfo, NoFormat, PALETTE_DECAL_TEXTURE, textures_no_slot, volume_atlas};
 
 const TEXTURE_TABLE: &str = r#"{
   "family": "Demo", "gbuffer_entry": "DemoPS", "material_block": "MAT.", "stage_input_prefix": "in.",
@@ -575,7 +575,7 @@ fn record_with(normal: serde_json::Value) -> serde_json::Value {
     })
 }
 
-fn info(path: &str) -> Result<DdsInfo, String> {
+fn info(path: &str) -> Result<DdsInfo, NoFormat> {
     Ok(DdsInfo { unorm: false, srgb: path.contains("diff"), signed: path.contains("ddna"), size: (path.len() as u32, 4), average: None })
 }
 
@@ -623,7 +623,7 @@ fn a_slot_with_the_render_target_is_the_ui_image_of_the_object() {
     let table = Table::parse(TEXTURE_TABLE).unwrap();
     let screen = serde_json::json!({"texture_slots": [slot("TexSlot1", "render_to_texture", "$RenderToTexture", None)]});
     // No format to read: the image is made at import, from the object's UI.
-    let t = textures_no_slot(&table, &screen, &mut |_| Err(String::new()));
+    let t = textures_no_slot(&table, &screen, &mut |_| Err(NoFormat::Refused(String::new())));
     let ui = &t.inputs["MacroMap"];
     assert_eq!((ui.class, ui.encoding), (InputClass::Texture, Encoding::Srgb));
     // The game's UI atlas is premultiplied, and the screen shaders multiply
@@ -640,7 +640,7 @@ fn a_slot_with_the_render_target_is_the_ui_image_of_the_object() {
 #[test]
 fn a_texture_whose_format_is_not_known_has_no_input() {
     let table = Table::parse(TEXTURE_TABLE).unwrap();
-    let t = textures_no_slot(&table, &record(), &mut |_| Err(String::new()));
+    let t = textures_no_slot(&table, &record(), &mut |_| Err(NoFormat::Refused(String::new())));
     assert!(t.inputs.is_empty() && t.paths.is_empty());
     // An attached image that the exported file does not have.
     let t = textures_no_slot(&table, &record_with(normal_slot(false)), &mut info);
@@ -662,7 +662,7 @@ fn a_texture_with_no_input_has_the_reason() {
     assert_eq!(t.missing["Base_Height"], "the slot is empty, and a layer texture has no engine slot");
     let t = textures_no_slot(&table, &record(), &mut info);
     assert_eq!(t.missing["Base_Height"], "the slot has the virtual input $Virtual");
-    let t = textures_no_slot(&table, &record(), &mut |path| Err(format!("{path} is not in the game data")));
+    let t = textures_no_slot(&table, &record(), &mut |_| Err(NoFormat::NotInGameData));
     assert_eq!(t.missing["Base_Colour"], "tex/paint_diff.tif is not in the game data");
     let t = textures_no_slot(&table, &record_with(normal_slot(false)), &mut info);
     assert_eq!(t.missing["Base_Gloss"], "tex/paint_ddna.tif has no attached gloss image");
