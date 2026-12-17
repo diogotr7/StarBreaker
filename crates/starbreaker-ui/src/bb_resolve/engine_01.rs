@@ -1280,8 +1280,8 @@ fn resolve_canvas_graph_inner(
     // Pass 1: follow the default-state canvas-reference modifier (extracted
     // to pass1.part for the line cap). Returns the canvas norms merged at
     // THIS level and the host widgets it filled, consumed by the Pass-2 skip
-    // logic below.
-    let (pass1_merged_norms, pass1_filled_hosts) = run_pass1_canvas_references(
+    // logic below, plus the canvas-ref entries it decided (see the swap).
+    let (pass1_merged_norms, pass1_filled_hosts, pass1_decided) = run_pass1_canvas_references(
         &mut scene,
         record_value,
         root_json,
@@ -1403,6 +1403,21 @@ fn resolve_canvas_graph_inner(
             );
         }
 
+        // Conditional canvas-reference style entries replace the authored
+        // canvas of the slots they select — before list materialisation so
+        // every cloned instance follows the swapped canvas.
+        let style_swapped_norms = apply_style_canvas_swaps(
+            &scene,
+            &pick_active_entries(
+                record_value,
+                root_json,
+                manufacturer_id,
+                local_style_identifier.as_deref(),
+            ),
+            pass1_decided.as_deref(),
+            &mut canvas_urls,
+        );
+
         let list_namespaces = apply_list_slot_bindings(
             &mut scene,
             &mut canvas_urls,
@@ -1474,7 +1489,13 @@ fn resolve_canvas_graph_inner(
             // selected in Pass 1 (not present in the post-Pass-1 snapshot),
             // skip it.  It is the default canvas for a mode-switchable slot,
             // and the selected mode's canvas has already replaced it.
-            if conditional_canvas_norms.contains(&norm) && !post_pass1_visited.contains(&norm) {
+            // A style-swapped slot's canvas IS the selected one.
+            let style_swapped =
+                style_swapped_norms.contains(&extract_record_name(&url).to_ascii_lowercase());
+            if conditional_canvas_norms.contains(&norm)
+                && !post_pass1_visited.contains(&norm)
+                && !style_swapped
+            {
                 if debug_trace {
                     log::info!(
                         "bb_resolve[depth={}]: Pass2 skipping {} (not selected by Pass1 conditional)",
@@ -1757,11 +1778,14 @@ fn resolve_canvas_graph_inner(
 /// each merge into their own host. Returns the canvas norms merged at this
 /// level; once-only keys are scoped by the instance namespace so
 /// materialised list instances re-merge their own per-instance content.
-#[allow(clippy::too_many_arguments)]
-fn run_pass1_canvas_references(
+/// When the at-rest pick itself is a canvas-ref entry, also returns the
+/// entries followed: Pass 1 has then decided this scope's canvas-ref entries
+/// (the rest are mode alternatives) and the style swap must not revive them.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn run_pass1_canvas_references<'a>(
     scene: &mut BbScene,
-    record_value: &serde_json::Value,
-    root_json: &serde_json::Value,
+    record_value: &'a serde_json::Value,
+    root_json: &'a serde_json::Value,
     manufacturer_id: Option<&str>,
     fetch_by_path: &dyn Fn(&str) -> Result<serde_json::Value, String>,
     loc_fetcher: Option<&dyn LocFetcher>,
@@ -1775,13 +1799,18 @@ fn run_pass1_canvas_references(
     instance_namespace: Option<&str>,
     host_stage_size: Option<(f32, f32)>,
     debug_trace: bool,
-) -> (std::collections::HashSet<String>, std::collections::HashSet<BbNodeId>) {
+) -> (
+    std::collections::HashSet<String>,
+    std::collections::HashSet<BbNodeId>,
+    Option<Vec<&'a serde_json::Value>>,
+) {
     let mut pass1_merged_norms: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut filled_hosts: std::collections::HashSet<BbNodeId> = std::collections::HashSet::new();
     // The picked entry leads; further canvas-ref entries from the same active
     // scope follow only when their resolved HOST widget is distinct (one
     // entry per slot).
     let mut follow_entries: Vec<&serde_json::Value> = Vec::new();
+    let mut leading_is_canvas_ref = false;
     if let Some(selection) =
         pick_default_entry_decision(record_value, root_json, manufacturer_id, local_style_identifier)
     {
@@ -1806,6 +1835,7 @@ fn run_pass1_canvas_references(
             seen_hosts.insert(host);
         }
         follow_entries.push(selection.entry);
+        leading_is_canvas_ref = super::canvas_swap::entry_canvas_ref(selection.entry).is_some();
         // Additional canvas-ref hosts are followed in two cases:
         //   * MATERIALISED instances — the power item's OffPanel + heat-bar
         //     slots are independent fills (always followed); and
@@ -1854,7 +1884,7 @@ fn run_pass1_canvas_references(
             }
         }
     }
-    for entry in follow_entries {
+    for &entry in &follow_entries {
         let entry_name = entry.get("name").and_then(|v| v.as_str()).unwrap_or("?");
         let match_to = entry.get("matchTo").and_then(|v| v.as_str()).unwrap_or("");
 
@@ -1973,7 +2003,8 @@ fn run_pass1_canvas_references(
         }
     }
 
-    (pass1_merged_norms, filled_hosts)
+    let decided = leading_is_canvas_ref.then_some(follow_entries);
+    (pass1_merged_norms, filled_hosts, decided)
 }
 
 fn inline_animation_timeline_references(
