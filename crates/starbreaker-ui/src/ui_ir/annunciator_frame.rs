@@ -6,7 +6,8 @@
 //! that scale first. The horizontal scale follows the same rule as layout: the
 //! fill scale `target_w / canvas_w`, narrowed by any nested
 //! `aspectOverridesWidth` host above the node (`nested_canvas_scale`,
-//! WOR-2222). Without that, the RSI Meteor portrait annunciator (csx ~8)
+//! WOR-2222), which scales from the host's laid-out inner rect (WOR-2337), so
+//! a scene with such a host is laid out once first to find it. Without that, the RSI Meteor portrait annunciator (csx ~8)
 //! got ~200 px side padding and buttons ~80% of the column (WOR-2258).
 //!
 //! Derivation attempt exhausted (plan P5.2, 2026-06-12): the value is in
@@ -23,14 +24,20 @@
 //! if an engine-side data source ever surfaces; the brand Padding*
 //! overrides above become relevant when mrai/rsi ships onboard.
 
-use crate::bb_layout::nested_canvas_scale;
+use crate::bb_layout::{layout_with_animation_sample, nested_canvas_scale, NESTED_CANVAS_KEY};
 use crate::bb_scene::BbScene;
 
 /// Registered host constant: the annunciator edge frame in target pixels.
 const ANNUNCIATOR_FRAME_PX: f32 = 25.0;
 
 /// Raise `root_annunciator_items` padding to the 25 px frame in target pixels.
-pub(crate) fn pin_annunciator_frame(scene: &mut BbScene, target_size: (u32, u32)) {
+/// `cover_fit` / `mesh_aspect_fill` are the flags the scene is laid out with.
+pub(crate) fn pin_annunciator_frame(
+    scene: &mut BbScene,
+    target_size: (u32, u32),
+    cover_fit: bool,
+    mesh_aspect_fill: bool,
+) {
     let (canvas_w, canvas_h) = scene.canvas_size;
     let scale = |target: u32, canvas: f32| if canvas > 0.0 { target as f32 / canvas } else { 1.0 };
     let (sx, sy) = (scale(target_size.0, canvas_w), scale(target_size.1, canvas_h));
@@ -50,10 +57,16 @@ pub(crate) fn pin_annunciator_frame(scene: &mut BbScene, target_size: (u32, u32)
         ancestors.push(node);
         parent = node.parent;
     }
-    let (csx, csy) = ancestors
+    let rects = ancestors
         .iter()
-        .rev()
-        .fold((sx, sy), |(csx, csy), node| nested_canvas_scale(node, csx, csy).unwrap_or((csx, csy)));
+        .any(|node| node.raw.get(NESTED_CANVAS_KEY).is_some())
+        .then(|| layout_with_animation_sample(scene, target_size.0, target_size.1, None, cover_fit, mesh_aspect_fill).rects);
+    let (csx, csy) = ancestors.iter().rev().fold((sx, sy), |(csx, csy), node| {
+        let Some(rect) = rects.as_ref().and_then(|rects| rects.get(&node.id)) else { return (csx, csy) };
+        let p = &node.padding;
+        let inner = rect.inset(p.top * csy, p.right * csx, p.bottom * csy, p.left * csx);
+        nested_canvas_scale(node, inner).unwrap_or((csx, csy))
+    });
     let frame = |s: f32| if s > 0.0 { ANNUNCIATOR_FRAME_PX / s } else { ANNUNCIATOR_FRAME_PX };
     let (side, top_bottom) = (frame(csx), frame(csy));
     let padding = &mut scene.nodes.get_mut(&id).expect("node found above").padding;
@@ -106,7 +119,7 @@ mod tests {
         let mut scene = parse_bb_canvas(&parent).expect("parent parses");
         let child = parse_bb_canvas(&annunciator("aspectOverridesWidth")).expect("child parses");
         merge_child_scene(&mut scene, child, "", Some(1), None);
-        pin_annunciator_frame(&mut scene, (1920, 8610));
+        pin_annunciator_frame(&mut scene, (1920, 8610), true, true);
         let r = button_rect(&scene, 1920, 8610, true);
         assert!((r.x - 25.0).abs() < 0.5, "left frame 25 px, got {r:?}");
         assert!((r.w - 1870.0).abs() < 0.5, "button spans the column minus 2 × 25 px, got {r:?}");
@@ -117,7 +130,7 @@ mod tests {
     #[test]
     fn landscape_frame_stays_25_px() {
         let mut scene = parse_bb_canvas(&annunciator("aspectOverridesWidth")).expect("parses");
-        pin_annunciator_frame(&mut scene, (1920, 344));
+        pin_annunciator_frame(&mut scene, (1920, 344), false, false);
         let r = button_rect(&scene, 1920, 344, false);
         assert!((r.x - 25.0).abs() < 0.5 && (r.w - 1870.0).abs() < 0.5, "sides 25 px, got {r:?}");
         assert!((r.y - 25.0).abs() < 0.5 && (r.h - 294.0).abs() < 0.5, "top/bottom 25 px, got {r:?}");

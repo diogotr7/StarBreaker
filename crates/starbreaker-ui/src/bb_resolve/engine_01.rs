@@ -2425,7 +2425,7 @@ pub(crate) fn merge_child_scene(
     {
         // A canvas nested in part of its parent keeps its own method's scale
         // rule (WOR-2222); a Fixed-size host already rescales the child.
-        crate::bb_layout::mark_nested_canvas(host, child_coordinate_method);
+        crate::bb_layout::mark_nested_canvas(host, child_coordinate_method, child_canvas_size);
     }
 
     let mut inserted_child_roots = Vec::new();

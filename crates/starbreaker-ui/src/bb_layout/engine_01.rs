@@ -608,8 +608,9 @@ fn layout_node_with_rect(
 
     // A nested `aspectOverridesWidth` canvas keeps its authored height and
     // only narrows its width, even under a parent stretched to the screen
-    // mesh (WOR-2222; same rule as the top-level canvas above).
-    let (csx, csy) = nested_canvas_scale(node, csx, csy).unwrap_or((csx, csy));
+    // mesh (WOR-2222; same rule as the top-level canvas above, with this
+    // node's inner rect as the target, WOR-2337).
+    let (csx, csy) = nested_canvas_scale(node, inner_rect).unwrap_or((csx, csy));
 
     // ── 5. Recurse into children ─────────────────────────────────────────────
     // If the sibling set includes synthetic node IDs (pointerless authored

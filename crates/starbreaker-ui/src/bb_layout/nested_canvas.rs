@@ -7,47 +7,56 @@
 //! cannot take over the scene, but it still keeps its own method's rule.
 //! [`mark_nested_canvas`] records the child's method on the host node (raw
 //! key [`NESTED_CANVAS_KEY`], like the resolver's other `_Marker_` keys), and
-//! [`nested_canvas_scale`] applies the same rule as a top-level
-//! `aspectOverridesWidth` canvas in `layout_with_animation_sample` (WOR-2029):
-//! the authored HEIGHT is kept (`csy`) and the width can only get narrower
-//! (`csx' = max(csx, csy)`). On a parent stretched to a portrait mesh (`useRaw`
-//! fill, `csx` 1 and `csy` ~8) the slot is then few units wide and flex rows
-//! wrap as in the game.
+//! and canvas size, and [`nested_canvas_scale`] applies the same rule as a
+//! top-level `aspectOverridesWidth` canvas in `layout_with_animation_sample`
+//! (WOR-2029) with the SLOT as the target: the authored height maps to the
+//! slot's inner height (`sy = slot_h / canvas_h`, WOR-2337) and the width can
+//! only get narrower (`sx' = max(slot_w / canvas_w, sy)`). On a parent
+//! stretched to a portrait mesh (`useRaw` fill, `csx` 1 and `csy` ~8) the slot
+//! is then few units wide and flex rows wrap as in the game.
 //!
 //! Under a parent that is already uniform (`csx == csy`: the MFDs, contain-fit
 //! screens) this is a no-op. `aspectOverridesHeight`, `useRaw` and `auto`
 //! children are not marked: they keep the parent's scale, as a top-level
 //! `aspectOverridesHeight` keeps the plain fill (no capture checks it yet).
 
+use crate::bb_layout::Rect;
 use crate::bb_scene::{BbCoordinateMethod, BbNode};
 
-/// Raw-JSON key on a host node holding its nested canvas's coordinate method.
+/// Raw-JSON key on a host node holding its nested canvas's coordinate method
+/// and authored size: `{"method", "width", "height"}`.
 pub(crate) const NESTED_CANVAS_KEY: &str = "_NestedCanvasCoordinates_";
 
-/// Record on `host` that a merged child canvas lays out by `method` inside it.
-/// Only `aspectOverridesWidth` is recorded.
-pub(crate) fn mark_nested_canvas(host: &mut BbNode, method: BbCoordinateMethod) {
-    if method != BbCoordinateMethod::AspectOverridesWidth {
+/// Record on `host` that a merged child canvas of `canvas_size` lays out by
+/// `method` inside it. Only `aspectOverridesWidth` with a real size is recorded.
+pub(crate) fn mark_nested_canvas(host: &mut BbNode, method: BbCoordinateMethod, canvas_size: (f32, f32)) {
+    if method != BbCoordinateMethod::AspectOverridesWidth || canvas_size.0 <= 0.0 || canvas_size.1 <= 0.0 {
         return;
     }
     if let Some(map) = host.raw.as_object_mut() {
-        map.insert(NESTED_CANVAS_KEY.to_string(), serde_json::Value::from("aspectOverridesWidth"));
+        map.insert(
+            NESTED_CANVAS_KEY.to_string(),
+            serde_json::json!({"method": "aspectOverridesWidth", "width": canvas_size.0, "height": canvas_size.1}),
+        );
     }
 }
 
 /// The `(csx, csy)` for the children of `node` when it hosts a nested
-/// `aspectOverridesWidth` canvas, from the parent scales `(csx, csy)`.
-pub(crate) fn nested_canvas_scale(node: &BbNode, csx: f32, csy: f32) -> Option<(f32, f32)> {
-    match node.raw.get(NESTED_CANVAS_KEY)?.as_str()? {
-        "aspectOverridesWidth" => Some((csx.max(csy), csy)),
-        _ => None,
+/// `aspectOverridesWidth` canvas laid out in the host's inner rect `slot`.
+pub(crate) fn nested_canvas_scale(node: &BbNode, slot: Rect) -> Option<(f32, f32)> {
+    let mark = node.raw.get(NESTED_CANVAS_KEY)?;
+    if mark.get("method")?.as_str()? != "aspectOverridesWidth" {
+        return None;
     }
+    let sx = slot.w / mark.get("width")?.as_f64()? as f32;
+    let sy = slot.h / mark.get("height")?.as_f64()? as f32;
+    Some((sx.max(sy), sy))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::bb_layout::{layout_with_animation_sample, Rect};
+    use crate::bb_layout::layout_with_animation_sample;
     use crate::bb_resolve::merge_child_scene;
     use crate::bb_scene::parse_bb_canvas;
 
@@ -105,6 +114,36 @@ mod tests {
         for r in &items {
             assert!((r.x).abs() < 0.5 && (r.w - 1920.0).abs() < 0.5, "each button spans the slot, got {r:?}");
         }
+    }
+
+    /// The nested canvas's authored height maps to its SLOT, not to the whole
+    /// screen (WOR-2337): in a 70% slot of a 8610 px portrait screen one
+    /// canvas unit is 0.7 × 8610 / 1080 px tall, so the authored 60-unit row
+    /// spacing is ~335 px, not the screen's 60 × 8610 / 1080 = 478 px that
+    /// pushed the Meteor HUD's indicator rows off the bottom.
+    #[test]
+    fn nested_canvas_height_maps_to_its_slot() {
+        let pct = |v: f32| serde_json::json!({"value": v, "behavior": "Percent"});
+        let parent = canvas("useRaw", vec![serde_json::json!({"_Pointer_": "ptr:1",
+            "_Type_": "BuildingBlocks_WidgetCanvas", "name": "canvas_Annunciator", "isActive": true,
+            "sizing": {"width": pct(1.0), "height": pct(0.7)}})]);
+        let mut scene = parse_bb_canvas(&parent).expect("parent parses");
+        merge_child_scene(&mut scene, parse_bb_canvas(&annunciator_row()).expect("child parses"), "", Some(1), None);
+        let result = layout_with_animation_sample(&scene, 1920, 8610, None, true, true);
+        let mut items: Vec<Rect> = scene
+            .nodes
+            .values()
+            .filter(|n| n.name.starts_with("item"))
+            .map(|n| result.rects[&n.id])
+            .collect();
+        items.sort_by(|a, b| a.y.total_cmp(&b.y));
+        let unit = 0.7 * 8610.0 / 1080.0;
+        for pair in items.windows(2) {
+            let gap = pair[1].y - (pair[0].y + pair[0].h);
+            assert!((gap - 60.0 * unit).abs() < 1.0, "row gap {gap}, want {}", 60.0 * unit);
+        }
+        let bottom = items.last().map(|r| r.y + r.h).unwrap_or(0.0);
+        assert!((bottom - 0.7 * 8610.0).abs() < 1.0, "rows fill the slot, end at {bottom}");
     }
 
     /// Under a parent laid out at one uniform scale (an MFD, a contain-fit

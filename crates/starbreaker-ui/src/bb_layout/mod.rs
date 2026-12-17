@@ -20,7 +20,7 @@ mod rtt_stage;
 
 pub(crate) use debug_draw::*;
 pub(crate) use flex_lines::*;
-pub(crate) use nested_canvas::{mark_nested_canvas, nested_canvas_scale};
+pub(crate) use nested_canvas::{mark_nested_canvas, nested_canvas_scale, NESTED_CANVAS_KEY};
 pub use rtt_stage::{RttStage, metre_scene_to_canvas_units};
 pub(crate) use text_intrinsic::*;
 pub use engine_01::*;

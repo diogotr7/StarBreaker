@@ -690,7 +690,7 @@ pub fn compile_ui_ir_from_scene_with_animation_sample(
 ) -> UiIrDocument {
     let mut layout_scene = scene.clone();
     // Annunciator 25px edge frame (fallback register; WOR-2258).
-    super::annunciator_frame::pin_annunciator_frame(&mut layout_scene, target_size);
+    super::annunciator_frame::pin_annunciator_frame(&mut layout_scene, target_size, cover_fit, mesh_aspect_fill);
 
     let binding_resolver = BindingResolver::from_operations(&scene.operations);
     let style_font_sizes = collect_style_font_sizes(scene);
