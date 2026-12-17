@@ -6,6 +6,7 @@
 //! former `include!`-spliced `engine_parts/*.part` chunks — review F1, ledger
 //! 104); the public surface is glob re-exported so call sites are unchanged.
 
+mod annunciator_frame;
 mod engine_01;
 mod engine_02;
 mod engine_03;
