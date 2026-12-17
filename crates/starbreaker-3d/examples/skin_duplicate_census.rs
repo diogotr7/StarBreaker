@@ -14,6 +14,7 @@
 //! keeps apart (dropped if colour left the key).
 
 use std::error::Error;
+use std::time::{Duration, Instant};
 
 use starbreaker_3d::mesh_dedup::{drop_coincident_triangles, drop_opaque_coincident_triangles};
 use starbreaker_p4k::MappedP4k;
@@ -24,6 +25,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let prefix = args.next().unwrap_or_else(|| r"Data\Objects\Characters\".to_owned()).to_lowercase();
     let per_submesh = std::env::var_os("CENSUS_SUBMESHES").is_some();
     let p4k = MappedP4k::open(&p4k_path)?;
+    let mut all_drop_time = Duration::ZERO;
     let (mut files, mut hit_files, mut triangles, mut opaque_total, mut blended_total, mut split_total) = (0, 0, 0, 0, 0, 0);
     for entry in p4k.entries() {
         let name = entry.name.to_lowercase();
@@ -43,6 +45,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
         files += 1;
         triangles += mesh.indices.len() / 3;
+        // The export's cost: the gated drop on every mesh, copies or not.
+        let mut timed = mesh.clone();
+        let start = Instant::now();
+        drop_opaque_coincident_triangles(&mut timed, mtl.as_ref());
+        all_drop_time += start.elapsed();
         let mut colourless = mesh.clone();
         colourless.colors = None;
         let all = drop_coincident_triangles(&mut colourless.clone(), |_| true);
@@ -75,7 +82,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
     }
     println!(
-        "files {files}, with copies {hit_files}, triangles {triangles}, opaque copies dropped {opaque_total}, blended copies kept {blended_total}, opaque copies split by colour {split_total}"
+        "files {files}, with copies {hit_files}, triangles {triangles}, opaque copies dropped {opaque_total}, blended copies kept {blended_total}, opaque copies split by colour {split_total}, gated drop time {all_drop_time:?}"
     );
     Ok(())
 }

@@ -95,7 +95,9 @@ pub fn drop_coincident_triangles(mesh: &mut Mesh, droppable: impl Fn(&SubMesh) -
 fn vertex_ids(mesh: &Mesh) -> Vec<u32> {
     let mut table: HashMap<Vec<u32>, u32> = HashMap::with_capacity(mesh.positions.len());
     let mut key = Vec::new();
-    let bits = |v: &[f32]| v.iter().map(|f| f.to_bits());
+    fn bits(v: &[f32]) -> impl Iterator<Item = u32> + '_ {
+        v.iter().map(|f| f.to_bits())
+    }
     (0..mesh.positions.len())
         .map(|v| {
             key.clear();
