@@ -38,7 +38,9 @@ pub(crate) fn resolve_mtl_p4k_path(mtl_name: &str, p4k_geom_path: &str) -> Strin
 }
 
 /// Resolve and parse the .mtl material file for a mesh.
-pub(crate) fn resolve_material(
+/// The `.mtl` of a geometry file: the DataCore material path when it
+/// loads, else the metadata file's (`.skin` / `.cgf`) `MtlName`.
+pub fn resolve_material(
     p4k: &MappedP4k,
     datacore_material_path: &str,
     p4k_geom_path: &str,

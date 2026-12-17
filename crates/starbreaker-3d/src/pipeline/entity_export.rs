@@ -620,6 +620,9 @@ pub(crate) fn load_nmc_and_material(
     (nmc, mtl_file)
 }
 
+/// Load one geometry file's mesh, materials, textures and node hierarchy.
+/// Coincident copies of opaque surfaces are dropped once the materials are
+/// resolved ([`crate::mesh_dedup`]).
 pub(crate) fn load_single_mesh(
     p4k: &MappedP4k,
     geometry_path: &str,
@@ -627,6 +630,30 @@ pub(crate) fn load_single_mesh(
     opts: &ExportOptions,
     png_cache: &mut PngCache,
     use_model_bbox: bool,
+) -> Result<
+    (
+        crate::Mesh,
+        Option<mtl::MtlFile>,
+        Option<MaterialTextures>,
+        Option<nmc::NodeMeshCombo>,
+    ),
+    Error,
+> {
+    load_single_mesh_with(p4k, geometry_path, material_path, opts, png_cache, use_model_bbox, |_, _| {})
+}
+
+/// [`load_single_mesh`], with `before_drop` called on the mesh and the
+/// stream file's bytes (`.skinm` / `.cgfm`) before the coincident-copy drop
+/// shifts the submesh index ranges, while they still match the file's
+/// submesh descriptors (the character clothing zones).
+pub(crate) fn load_single_mesh_with(
+    p4k: &MappedP4k,
+    geometry_path: &str,
+    material_path: &str,
+    opts: &ExportOptions,
+    png_cache: &mut PngCache,
+    use_model_bbox: bool,
+    before_drop: impl FnOnce(&mut crate::Mesh, &[u8]),
 ) -> Result<
     (
         crate::Mesh,
@@ -667,6 +694,11 @@ pub(crate) fn load_single_mesh(
         crate::material_slots::resolve_material_slots(&mut mesh, mtl, || {
             crate::material_slots::load_default_material(p4k)
         })?;
+    }
+    before_drop(&mut mesh, &mesh_bytes);
+    let dropped = crate::mesh_dedup::drop_opaque_coincident_triangles(&mut mesh, mtl_file.as_ref());
+    if dropped > 0 {
+        log::debug!("{geometry_path}: dropped {dropped} coincident copy triangles on opaque materials");
     }
 
     let textures = if !opts.material_mode.include_textures() {

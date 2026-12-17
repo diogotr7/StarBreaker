@@ -6,6 +6,7 @@
 //! - [`binding_tables`]: the parsed binding tables, read once.
 //! - [`pass_opacity`]: the material opacity when its pass blends with it,
 //!   else 1.
+//! - [`pass_blends`]: whether that pass blends with what is behind it.
 
 use std::sync::OnceLock;
 
@@ -50,6 +51,19 @@ pub(crate) fn pass_opacity(sub: &SubMaterial) -> f32 {
     );
     let reads_opacity = table.material_attributes.values().any(|rule| rule.attribute == "Opacity");
     if scalar_blend && reads_opacity { sub.opacity } else { 1.0 }
+}
+
+/// Whether the pass of `sub` ([`Table::pass`]) blends with what is behind
+/// it: any blend state but [`Blend::Opaque`]. The G-buffer pass has none (an
+/// alpha-tested surface still writes depth and covers what is behind). A
+/// family with no table blends when the engine would move it to the
+/// transparent pass: the additive flag or an opacity below 1.
+pub(crate) fn pass_blends(sub: &SubMaterial) -> bool {
+    let Some(table) = binding_tables().iter().find(|t| t.family.eq_ignore_ascii_case(&sub.shader)) else {
+        return sub.is_additive() || sub.opacity < 1.0;
+    };
+    let flags = sub.decoded_string_gen_mask().tokens;
+    table.pass(&flags, sub.is_additive(), sub.opacity).and_then(|p| p.blend).is_some_and(|b| b != Blend::Opaque)
 }
 
 #[cfg(test)]
@@ -114,5 +128,22 @@ mod tests {
         let glass = parse(r#"<Material Shader="GlassPBR" Opacity="0.5"/>"#);
         assert_eq!(super::pass_opacity(&glass), 1.0);
         assert!(matches!(glass.alpha_config(), AlphaConfig::Opaque));
+    }
+
+    /// WOR-2305: hair cards (`%HAIR_CARDS`) draw in the HairPBR G-buffer
+    /// pass; the hair cap (`%HAIR_CAP`) in its alpha-blended forward pass.
+    /// Opaque skin and an Illum at opacity 1 draw opaque; an Illum below 1, a
+    /// decal and a family with no table below opacity 1 blend.
+    #[test]
+    fn draws_blended_follows_the_pass_blend_state() {
+        let blended = |xml: &str| parse(xml).draws_blended();
+        assert!(!blended(r#"<Material Shader="HairPBR" Opacity="1" StringGenMask="%DIRECTION_MAP%HAIR_CARDS"/>"#));
+        assert!(blended(r#"<Material Shader="HairPBR" Opacity="1" StringGenMask="%HAIR_CAP"/>"#));
+        assert!(!blended(r#"<Material Shader="HumanSkin_V2" Opacity="1"/>"#));
+        assert!(!blended(r#"<Material Shader="Illum" Opacity="1"/>"#));
+        assert!(blended(r#"<Material Shader="Illum" Opacity="0.5"/>"#));
+        assert!(blended(r#"<Material Shader="Illum" StringGenMask="%DECAL" Opacity="1"/>"#));
+        assert!(blended(r#"<Material Shader="NoSuchFamily" Opacity="0.5"/>"#));
+        assert!(!blended(r#"<Material Shader="NoSuchFamily" Opacity="1"/>"#));
     }
 }

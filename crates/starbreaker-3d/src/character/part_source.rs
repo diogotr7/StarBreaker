@@ -14,7 +14,8 @@
 //!   the other streams carry over as they are.
 //! - Each submesh's clothing zone (`SubMesh::zone`, see
 //!   [`super::clothing`]), read from the `.skinm`'s descriptors and
-//!   extra-word table ([`submesh_zones`]); [`PartSource::visible_submeshes`]
+//!   extra-word table ([`submesh_zones`]) before the loader drops coincident
+//!   copies (`crate::mesh_dedup`); [`PartSource::visible_submeshes`]
 //!   drops the zones other worn items cover.
 //! - [`geometry_path`]: `Data\Objects\…` → `Objects/…`.
 
@@ -23,7 +24,7 @@ use starbreaker_p4k::MappedP4k;
 use super::CharacterError;
 use super::head_skin::HeadMesh;
 use super::shared;
-use crate::pipeline::entity_export::load_single_mesh;
+use crate::pipeline::entity_export::load_single_mesh_with;
 use crate::pipeline::{ExportOptions, MaterialMode, PngCache};
 use std::collections::HashSet;
 
@@ -60,14 +61,19 @@ impl PartSource {
         // The character shapes are LOD0 meshes.
         let opts = ExportOptions { lod_level: 0, material_mode: MaterialMode::None, ..ExportOptions::default() };
         let geom = geometry_path(skin_path);
-        let (mut mesh, materials, _, nmc) = load_single_mesh(p4k, &geom, material_path, &opts, &mut PngCache::new(), false)
-            .map_err(|e| CharacterError::Customization(format!("{geom}: {e}")))?;
-        if let Some(skin) = p4k.read_file(&format!("{skin_path}m")).ok().as_deref().and_then(read_skin_mesh) {
-            let zones = submesh_zones(&mesh.submeshes, &skin.submeshes, &skin.extra_words);
-            for (submesh, zone) in mesh.submeshes.iter_mut().zip(zones) {
-                submesh.zone = zone;
+        // Zones are read while the submesh ranges still match the file's
+        // descriptors (before the coincident-copy drop shifts them).
+        let set_zones = |mesh: &mut Mesh, stream_bytes: &[u8]| {
+            if let Some(skin) = read_skin_mesh(stream_bytes) {
+                let zones = submesh_zones(&mesh.submeshes, &skin.submeshes, &skin.extra_words);
+                for (submesh, zone) in mesh.submeshes.iter_mut().zip(zones) {
+                    submesh.zone = zone;
+                }
             }
-        }
+        };
+        let (mesh, materials, _, nmc) =
+            load_single_mesh_with(p4k, &geom, material_path, &opts, &mut PngCache::new(), false, set_zones)
+                .map_err(|e| CharacterError::Customization(format!("{geom}: {e}")))?;
         Ok(Self { skin_path: skin_path.to_owned(), mesh, materials, nmc, palette: None })
     }
 

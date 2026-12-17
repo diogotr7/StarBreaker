@@ -584,6 +584,15 @@ impl SubMaterial {
         self.string_gen_mask.split('%').any(|t| t.eq_ignore_ascii_case("DECAL")) || self.shader == "MeshDecal"
     }
 
+    /// Whether the engine draws this material blended over what is behind
+    /// it: a decal, or a pass with a blend state (the shader family's pass
+    /// rule, [`crate::shader_graph::pass_opacity::pass_blends`]). Two
+    /// coincident copies of an opaque surface draw the same pixels; two
+    /// copies of a blended one draw it denser.
+    pub fn draws_blended(&self) -> bool {
+        self.is_decal() || crate::shader_graph::pass_opacity::pass_blends(self)
+    }
+
     /// Whether this material uses a glass shader family.
     pub fn is_glass(&self) -> bool {
         self.shader_family() == ShaderFamily::GlassPbr

@@ -20,6 +20,7 @@ pub mod mesh_rig;
 pub mod parity;
 pub mod mtl;
 pub mod material_slots;
+pub mod mesh_dedup;
 mod material_semantics;
 pub mod nmc;
 pub(crate) mod paint_drawn;
@@ -47,7 +48,7 @@ pub use pipeline::{
     DecomposedExport, ExportFormat, ExportKind, ExportOptions, TextureContainer, ExportResult, ExportedFile,
     ExportedFileKind, MaterialMode,
     assemble_glb_with_loadout, assemble_glb_with_loadout_with_progress,
-    dump_hierarchy, inspect_socpak_hierarchy, load_invisible_ports, query_animation_controller_source,
+    dump_hierarchy, inspect_socpak_hierarchy, resolve_material, load_invisible_ports, query_animation_controller_source,
     resolve_loadout_meshes, socpaks_to_decomposed_blend,
     socpaks_to_decomposed_blend_with_progress, socpaks_to_glb, SocpakExportProgress,
     SocpakHierarchyNode,

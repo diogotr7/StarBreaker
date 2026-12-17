@@ -1,8 +1,8 @@
 //! IVO skin mesh chunk (`IvoSkin2`, the `.skinm` / `.cgfm` geometry):
 //! [`SkinMesh`] with its [`MeshInfo`], [`SubMeshDescriptor`]s and raw
 //! [`DataStreams`] (positions, UVs, indices, normals, tangents, colours,
-//! bone maps). [`SkinMesh::read`] also drops coincident duplicate triangles
-//! (`skin_dedup`); [`SkinMesh::read_raw`] keeps the file as stored.
+//! bone maps), as stored. The coincident-copy drop runs on the loaded mesh
+//! (`crate::mesh_dedup`).
 
 use starbreaker_common::ParseError;
 use starbreaker_common::reader::SpanReader;
@@ -272,17 +272,7 @@ impl SubMeshDescriptor {
 use crate::error::Error;
 
 impl SkinMesh {
-    /// The skin mesh chunk, with coincident duplicate triangles dropped
-    /// ([`Self::drop_coincident_triangles`]), so every reader of a file sees
-    /// the same surface and the same submesh index ranges.
     pub fn read(data: &[u8]) -> Result<Self, Error> {
-        let mut skin = Self::read_raw(data)?;
-        skin.drop_coincident_triangles();
-        Ok(skin)
-    }
-
-    /// The skin mesh chunk exactly as stored (duplicate triangles included).
-    pub fn read_raw(data: &[u8]) -> Result<Self, Error> {
         let mut reader = SpanReader::new(data);
 
         // Header: 4 bytes flags + 76 bytes MeshInfo + 88 bytes padding = 168
