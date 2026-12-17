@@ -41,7 +41,7 @@ def write_asset(rel: str, name: str, group: str) -> None:
 write_asset("Data/body.blend", "body", "Hips")
 write_asset("Data/suit.blend", "suit", "Hips")
 (export_root / "character_catalogue.json").write_text(json.dumps({
-    "schema": "starbreaker.character_catalogue", "version": 3, "archive_build_id": "synthetic",
+    "schema": "starbreaker.character_catalogue", "version": 4, "archive_build_id": "synthetic",
     "pieces": [{"class": "syn_suit", "display_name": "Syn Suit", "type": "SynUndersuit", "category": "armour",
                 "set": "", "sexes": ["Female"], "mesh_assets": {"Female": "Data/suit.blend"}}],
     "slot_words": {"SynUndersuit": "undersuit"},

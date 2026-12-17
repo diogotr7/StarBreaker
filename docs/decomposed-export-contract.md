@@ -2639,7 +2639,7 @@ the game build and version of the call, else made again from the game data.
 
 | Field | Meaning |
 |---|---|
-| `schema`, `version` | `starbreaker.character_catalogue`, 3 (2: `mesh_assets`; 3: clothes, `category`) |
+| `schema`, `version` | `starbreaker.character_catalogue`, 4 (2: `mesh_assets`; 3: clothes, `category`; 4: shared display names take the class; a set needs two types) |
 | `archive_build_id` | The game build (as in the build record) |
 | `slot_words` | Type to its slot word (`Char_Armor_Arms`: `arms`) |
 | `pieces[]` | `{class, record, display_name, type, category, sub_type, sexes, mesh_assets, rigid, set}`, sorted by type and class |
@@ -2660,9 +2660,17 @@ the game build and version of the call, else made again from the game data.
   (the hats) has its type name less the category prefix (`hat`), for the slot
   label only. No word list is in the code.
 - `set`: the display name less its first slot word ("FBL-8a Arms Righteous" is
-  in set "FBL-8a Righteous"), when two pieces or more have that key; else
+  in set "FBL-8a Righteous"), when pieces of two types or more have that key
+  (pieces of one type only, such as same-name undersuit copies, are no set,
+  version 4); else
   `null`. Mostly helmets and undersuits have none: they have names of their
   own. Clothes have no set. Rule from the C0 spike (WOR-1436, section 3).
+- `display_name`: when two pieces or more have one English name, each has its
+  class name after it in brackets ("Beacon Undersuit (mannequin_undersuit)",
+  "Beacon Undersuit (rsi_deckcrew_undersuit_01_01_01)"), so a menu tells them
+  apart. A shop display's copy of an item, a no-draw or an AI-only variant has
+  the item's own name. No DataCore field was found that marks such a copy
+  (WOR-2372); whether to drop it is an open product decision (WOR-2369).
 - `mesh_assets`: each sex of `sexes` to the export-root path of the mesh asset
   a `character build` writes for the piece (the `mesh_asset` of its `outfit`
   object), named by the same steps as the build: a garment at its shared piece

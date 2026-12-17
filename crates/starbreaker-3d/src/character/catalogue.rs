@@ -22,9 +22,13 @@
 //!   [`add_type_words`]: a type with none takes its type name less the
 //!   category prefix ("hat"), for the label only.
 //! - [`set_key`] / [`assign_sets`]: an armour piece's set is its display name less
-//!   its slot word ("FBL-8a Arms Righteous" -> "FBL-8a Righteous"), when two
-//!   pieces or more share it (the C0 spike's rule, WOR-1436 section 3).
+//!   its slot word ("FBL-8a Arms Righteous" -> "FBL-8a Righteous"), when pieces
+//!   of two slot types or more share it (the C0 spike's rule, WOR-1436
+//!   section 3; one type only is no set, WOR-2372).
 //!   Clothes have no sets.
+//! - [`label_shared_names`]: a display name that two pieces or more share
+//!   takes the class name ("Beacon Undersuit (mannequin_undersuit)": a
+//!   shop-display copy of an item; version 4, WOR-2372).
 //! - [`Catalogue::contains`]: a class name is in the catalogue (any case);
 //!   `character build` wears only those. [`Catalogue::slot_test`]: a port takes
 //!   armour or clothes.
@@ -51,7 +55,7 @@ use super::wear::first_text;
 /// File name of the catalogue in the export root.
 pub const CATALOGUE_FILE: &str = "character_catalogue.json";
 /// Version of the catalogue form.
-pub const CATALOGUE_VERSION: u32 = 3;
+pub const CATALOGUE_VERSION: u32 = 4;
 /// The `AttachDef.Type` values of armour share this prefix in the game's
 /// item type enum (`Char_Armor_Undersuit`, `Char_Armor_Torso`, ...).
 pub const ARMOUR_TYPE_PREFIX: &str = "Char_Armor_";
@@ -138,6 +142,7 @@ impl Catalogue {
         let mut slot_words = slot_words(&pieces);
         assign_sets(&mut pieces, &slot_words);
         add_type_words(&pieces, &mut slot_words);
+        label_shared_names(&mut pieces);
         Self {
             schema: "starbreaker.character_catalogue".into(),
             version: CATALOGUE_VERSION,
@@ -291,6 +296,20 @@ pub fn add_type_words(pieces: &[CatalogueEntry], slot_words: &mut BTreeMap<Strin
     }
 }
 
+/// Add the class name to each display name that two pieces or more share
+/// ("Beacon Undersuit (mannequin_undersuit)"): a shop-display copy, a no-draw
+/// or AI-only variant has the item's name, and the menu must tell them apart.
+/// Run after [`assign_sets`], so the set is the shared name's.
+pub fn label_shared_names(pieces: &mut [CatalogueEntry]) {
+    let mut count: HashMap<String, usize> = HashMap::new();
+    for p in pieces.iter() {
+        *count.entry(p.display_name.clone()).or_default() += 1;
+    }
+    for p in pieces.iter_mut().filter(|p| count[&p.display_name] > 1) {
+        p.display_name = format!("{} ({})", p.display_name, p.class);
+    }
+}
+
 /// The set key of a display name: its words before and after the first
 /// `slot_word` (any case), joined by one space. `None` when the name has no
 /// slot word or nothing else.
@@ -301,8 +320,8 @@ pub fn set_key(display_name: &str, slot_word: &str) -> Option<String> {
     (!rest.is_empty()).then(|| rest.join(" "))
 }
 
-/// Give each armour piece its set: its [`set_key`] when two pieces or more
-/// have it. Clothes have none (WOR-1457: the sets are of armour).
+/// Give each armour piece its set: its [`set_key`] when pieces of two slot
+/// types or more have it (same-name copies of one type are no set, WOR-2372). Clothes have none (WOR-1457: the sets are of armour).
 pub fn assign_sets(pieces: &mut [CatalogueEntry], slot_words: &BTreeMap<String, String>) {
     let keys: Vec<Option<String>> = pieces
         .iter()
@@ -312,12 +331,14 @@ pub fn assign_sets(pieces: &mut [CatalogueEntry], slot_words: &BTreeMap<String, 
                 .flatten()
         })
         .collect();
-    let mut count: HashMap<&str, usize> = HashMap::new();
-    for key in keys.iter().flatten() {
-        *count.entry(key).or_default() += 1;
+    let mut types: HashMap<&str, BTreeSet<&str>> = HashMap::new();
+    for (key, p) in keys.iter().zip(pieces.iter()) {
+        if let Some(key) = key {
+            types.entry(key).or_default().insert(&p.item_type);
+        }
     }
     let sets: Vec<Option<String>> =
-        keys.iter().map(|k| k.as_ref().filter(|k| count[k.as_str()] > 1).cloned()).collect();
+        keys.iter().map(|k| k.as_ref().filter(|k| types[k.as_str()].len() > 1).cloned()).collect();
     for (piece, set) in pieces.iter_mut().zip(sets) {
         piece.set = set;
     }

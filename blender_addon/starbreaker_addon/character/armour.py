@@ -40,7 +40,7 @@ from typing import Any
 
 CATALOGUE_FILE = "character_catalogue.json"
 CATALOGUE_SCHEMA = "starbreaker.character_catalogue"
-CATALOGUE_VERSION = 3
+CATALOGUE_VERSION = 4
 SEP = "/"
 ARMOUR = "armour"  # the catalogue's `category` values
 CLOTHES = "clothes"

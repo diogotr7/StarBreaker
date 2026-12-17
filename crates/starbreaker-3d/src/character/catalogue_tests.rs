@@ -124,3 +124,38 @@ fn a_type_with_no_slot_word_takes_its_type_name_for_the_label_only() {
     assert_eq!(words["Char_Clothing_Torso_0"], "shirt", "a slot word stays");
     assert!(pieces.iter().all(|p| p.set.is_none()));
 }
+
+#[test]
+fn pieces_that_share_a_display_name_take_their_class_in_it() {
+    // WOR-2372: a shop-display copy of an item has the item's name; the menu
+    // must show two names. The set stays as the shared name gives it.
+    let mut real = piece("T_Suit", "Qa Suit Red");
+    real.class = "qa_suit_01".into();
+    let mut copy = piece("T_Suit", "Qa Suit Red");
+    copy.class = "display_suit".into();
+    let mut pieces = vec![real, copy, piece("T_Suit", "Qa Suit Blue"), piece("T_Hat", "Qa Hat Red")];
+    let words = slot_words(&pieces);
+    assign_sets(&mut pieces, &words);
+    label_shared_names(&mut pieces);
+    let names: Vec<&str> = pieces.iter().map(|p| p.display_name.as_str()).collect();
+    assert_eq!(names, ["Qa Suit Red (qa_suit_01)", "Qa Suit Red (display_suit)", "Qa Suit Blue", "Qa Hat Red"]);
+    assert_eq!(pieces[0].set, pieces[1].set);
+    assert_eq!(pieces[0].set.as_deref(), Some("Qa Red"));
+}
+
+#[test]
+fn a_set_needs_pieces_of_two_slot_types() {
+    // WOR-2372: same-name copies of one undersuit (a shop-display copy, a
+    // ship-crew copy) made a "set" that only stacked undersuits; "Wear set"
+    // put the first one (the white display suit) on.
+    let mut real = piece("T_Suit", "Qa Suit Red");
+    real.class = "qa_suit_01".into();
+    let mut copy = piece("T_Suit", "Qa Suit Red");
+    copy.class = "display_suit".into();
+    let mut pieces = vec![real, copy, piece("T_Suit", "Qa Suit Blue"), piece("T_Hat", "Qa Hat Blue")];
+    let words = slot_words(&pieces);
+    assign_sets(&mut pieces, &words);
+    assert_eq!(pieces[0].set, None);
+    assert_eq!(pieces[1].set, None);
+    assert_eq!(pieces[2].set.as_deref(), Some("Qa Blue"));
+}
