@@ -499,9 +499,10 @@ valid graph. Code: `blender_addon/starbreaker_addon/runtime/shader_graph_plan.py
   `%HAIR_CAP` cap has no blur), never a rough lobe (WOR-2046).
   The Fresnel is in the add-on because the graph leaves out the probe's own;
   `transmission` and `refraction` already hold the share that the front
-  reflects away, so they have none. Only a camera ray sees the closures: another ray
-  sees a clear Transparent BSDF (as the hand-made glass shader), so a
-  refracted view is not darkened by the panes behind. A view through the
+  reflects away, so they have none. A camera ray and a view through glass (a
+  transmission ray with no diffuse or glossy bounce) see the closures: the engine
+  draws the glass behind first, so a refraction read holds its tint (WOR-2420).
+  A shadow or a bounce sees a clear Transparent BSDF. A view through the
   blend share stays a camera ray and sees the next pane: blend shares
   compound, as the engine's blends do. Emission is on every ray.
   `hair_lobes` needs `albedo`, `normal`, `transmission` and the six hair

@@ -70,6 +70,20 @@ def game_match_flag(nodes: Any) -> Any:
     return flag.outputs["Fac"]
 
 
+def view_through_glass(light_path: Any, math: Any) -> Any:
+    """The 0/1 factor of a ray that shows the picture behind a glass: a transmission ray with no
+    diffuse or glossy bounce.
+
+    The translated glass refracts the camera ray (its ``refraction``), so what is behind it is met
+    by such a ray (the engine's glass is a blend over the picture behind it). Its blend share
+    (``transmission``, a Transparent BSDF) keeps the camera ray. ``math(operation, a, b, label=)``
+    adds a Math node.
+    """
+    bounces = math("ADD", light_path.outputs["Diffuse Depth"], light_path.outputs["Glossy Depth"])
+    return math("MULTIPLY", light_path.outputs["Is Transmission Ray"],
+                math("LESS_THAN", bounces, 0.5), label="View Through Glass")
+
+
 def emission_gate(nodes: Any, links: Any) -> Any:
     """The output socket of a 0/1 factor that multiplies the emission of a material."""
     light_path = nodes.new("ShaderNodeLightPath")
@@ -85,13 +99,8 @@ def emission_gate(nodes: Any, links: Any) -> Any:
                 links.new(operand, node.inputs[index])
         return node.outputs[0]
 
-    # A view through glass: the translated glass refracts the camera ray (its ``refraction``), so
-    # what is behind it is met by a transmission ray that has had no diffuse or glossy bounce (the
-    # engine's glass is a blend over the picture behind it). Its blend share (``transmission``,
-    # a Transparent BSDF) keeps the camera ray.
     bounces = math("ADD", light_path.outputs["Diffuse Depth"], light_path.outputs["Glossy Depth"])
-    through_glass = math("MULTIPLY", light_path.outputs["Is Transmission Ray"],
-                         math("LESS_THAN", bounces, 0.5), label="View Through Glass")
+    through_glass = view_through_glass(light_path, math)
     # The engine's screen-space reflection: a glossy ray from the camera's first hit (WOR-2041).
     reflected = math("MULTIPLY", light_path.outputs["Is Glossy Ray"],
                      math("LESS_THAN", bounces, 1.5), label="First Reflection")

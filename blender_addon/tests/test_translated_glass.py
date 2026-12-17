@@ -161,15 +161,18 @@ class GlassGroupTests(unittest.TestCase):
         item = next(i for i in self.tree.interface.items("INPUT") if i.name == "Refraction")
         self.assertEqual(tuple(item.default_value), (0.0, 0.0, 0.0))
 
-    def test_only_a_camera_ray_sees_the_glass_and_every_ray_sees_its_emission(self) -> None:
+    def test_a_camera_ray_and_a_view_through_glass_see_the_glass_and_every_ray_sees_its_emission(self) -> None:
         output = self.one("NodeGroupOutput")
         top = output.inputs["Shader"].links[0].from_node
         self.assertEqual(top.bl_idname, "ShaderNodeAddShader")
         sources = {l.from_node.bl_idname: l.from_node for l in top.inputs[0].links + top.inputs[1].links}
         self.assertEqual(set(sources), {"ShaderNodeMixShader", "ShaderNodeEmission"})
         mix = sources["ShaderNodeMixShader"]
-        factor = mix.inputs[0].links[0].from_socket
-        self.assertEqual((factor.node.bl_idname, factor.name), ("ShaderNodeLightPath", "Is Camera Ray"))
+        # Glass behind a refracting pane keeps its tint: the engine's refraction reads a back buffer
+        # that already holds the glass drawn behind it (WOR-2420). A shadow or a bounce passes clear.
+        for ray, expected in (("camera", 1.0), ("transmission", 1.0), ("shadow", 0.0), ("diffuse", 0.0)):
+            context = base.fake_nodes.FakeContext(ray=ray)
+            self.assertEqual(self.value(mix.inputs[0], context), expected, ray)
         clear = mix.inputs[1].links[0].from_node
         self.assertEqual(clear.bl_idname, "ShaderNodeBsdfTransparent")
         self.assertEqual(tuple(clear.inputs["Color"].default_value), (1.0, 1.0, 1.0, 1.0))

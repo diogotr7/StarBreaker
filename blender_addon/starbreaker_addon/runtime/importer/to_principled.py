@@ -51,7 +51,7 @@ from ..constants import (
 from ..node_utils import _input_socket
 from ..shader_graph import SURFACE_OUTPUTS
 from .graph_emit import PROP_EMITTER_VERSION, SOCKET_TYPES, set_interface
-from .emission_gate import emission_gate, game_match_flag
+from .emission_gate import emission_gate, game_match_flag, view_through_glass
 from .graph_layout import arrange
 
 #: Bumped when the content of a group that exists changes. Adding a type needs no bump (it has no
@@ -71,11 +71,13 @@ from .graph_layout import arrange
 #: layered over it (``_added_specular``, WOR-2092).
 #: Skin and eye version 10: the subsurface uses Random Walk (Skin), so thin eyelids keep their
 #: red and do not render green (WOR-2363).
+#: Glass version 8: a view through glass (a ray refracted by a glass in front) sees the glass too, so
+#: glass behind refracting glass keeps its tint (WOR-2420).
 TO_PRINCIPLED_VERSION = 9
 TO_PRINCIPLED_SUBSURFACE_VERSION = 10
 TO_PRINCIPLED_HAIR_VERSION = 10
 TO_PRINCIPLED_UNLIT_VERSION = 8
-TO_PRINCIPLED_GLASS_VERSION = 7
+TO_PRINCIPLED_GLASS_VERSION = 8
 TO_PRINCIPLED_HAIR_LOBES_VERSION = 4
 _VERSIONS = {
     "standard": TO_PRINCIPLED_VERSION,
@@ -250,9 +252,11 @@ def _glass(nodes: Any, links: Any, value: dict[str, Any], math: Callable[..., An
     behind (the screen-space refraction read of ``GlassPBR``): a Refraction BSDF draws it, with
     ``TO_PRINCIPLED_GLASS_IOR``. Both already hold the share that the front reflects away and
     the opacity, so neither has a Fresnel. A graph with no ``refraction`` refracts nothing.
-    As in the hand-made glass shader, only a camera ray sees this: another ray (a refracted
-    view, a shadow, a bounce) passes through clear, so a refracted view is not darkened by the
-    panes behind. A view through the blend share stays a camera ray (Transparent BSDF), so it sees
+    Only a camera ray and a view through glass (``view_through_glass``: a ray refracted by a
+    glass in front, with no diffuse or glossy bounce) see this; a shadow or a bounce passes
+    through clear. The engine draws the glass behind first (sorted forward pass), so a refraction
+    read already holds its tint: the liquid in a vial keeps its colour behind the refracting tube
+    (WOR-2420). A view through the blend share stays a camera ray (Transparent BSDF), so it sees
     the next pane: blend shares compound, as the engine's blends do.
     Emission is on every ray that the emission gate lets through (``emission_gate``).
     """
@@ -309,10 +313,12 @@ def _glass(nodes: Any, links: Any, value: dict[str, Any], math: Callable[..., An
     seen = add(add(add(diffuse.outputs[0], glossy.outputs[0]), through.outputs[0]), refraction.outputs[0])
     clear = nodes.new("ShaderNodeBsdfTransparent")
     clear.inputs[0].default_value = (1.0, 1.0, 1.0, 1.0)
-    clear.label = "Non-Camera Passthrough"
+    clear.label = "Unseen Passthrough"
     light_path = nodes.new("ShaderNodeLightPath")
     camera = nodes.new("ShaderNodeMixShader")
-    links.new(light_path.outputs["Is Camera Ray"], camera.inputs[0])
+    seen_by = math("MAXIMUM", light_path.outputs["Is Camera Ray"], view_through_glass(light_path, math),
+                   label="Camera Or View Through Glass")
+    links.new(seen_by, camera.inputs[0])
     links.new(clear.outputs[0], camera.inputs[1])
     links.new(seen, camera.inputs[2])
     return add(camera.outputs[0], emission.outputs[0])
