@@ -461,3 +461,30 @@ use serde_json::json;
             "ConditionAnyOfTag should not match when node has none of the tags"
         );
     }
+
+/// A styled `StrokeColor` recolours the outline only. It shared the
+/// FillColor/BackgroundColor arm and overwrote `background.fill_colour`
+/// (WOR-2285).
+#[test]
+fn stroke_color_modifier_leaves_the_background_fill() {
+    let mut scene = make_test_scene();
+    let authored = [0.1, 0.2, 0.3, 1.0];
+    scene.nodes.get_mut(&1).unwrap().background =
+        Some(BbBackground { fill_colour: Some(authored), ..Default::default() });
+    let brand = BrandStyle {
+        identifier: "test_brand".to_string(),
+        entries: &[json!({"modifiers": [{
+            "_Type_": "BuildingBlocks_FieldModifierColor",
+            "field": "StrokeColor",
+            "color": {"_Type_": "BuildingBlocks_ColorSolid",
+                      "color": {"_Type_": "SRGBA8", "r": 255, "g": 0, "b": 0, "a": 255}}
+        }]})],
+        raw: &json!({}),
+    };
+
+    apply_brand_modifiers(&mut scene, &brand, None);
+
+    let node = scene.nodes.get(&1).unwrap();
+    assert_eq!(node.background.as_ref().and_then(|bg| bg.fill_colour), Some(authored));
+    assert!(node.raw.get("StrokeColor").is_some(), "stroke colour not written to raw");
+}

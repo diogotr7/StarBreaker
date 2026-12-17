@@ -26,6 +26,8 @@ mod tests_numeric_ops;
 mod tests_state_tags;
 #[cfg(test)]
 mod tests_color_fields;
+#[cfg(test)]
+mod tests_color_routes;
 mod util;
 
 pub(crate) use util::apply_case_modifier;
