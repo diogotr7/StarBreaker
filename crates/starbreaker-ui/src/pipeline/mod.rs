@@ -887,7 +887,8 @@ pub fn render_for_binding_ir_with(
     let atlas = crate::bb_atlas::AtlasLibrary::new(inputs.asset_fetcher, atlas_manufacturer_id);
 
     // The canvas alpha is the UI's coverage, as in the engine's render
-    // target; the RGB keeps the style background (WOR-2147, `rtt_alpha`).
+    // target; fully covered pixels keep the style background RGB, partial
+    // ones are straight UI colour (WOR-2147, WOR-2343, `rtt_alpha`).
     let image = timed("render", || {
         rtt_alpha::render_with_coverage_alpha(style.background, |clear| match ir.renderer_hint {
             UiRendererHint::Bb => render_ui_ir_document_cleared(&ir, &ctx, &atlas, clear),

@@ -1,3 +1,9 @@
+//! SWF font text drawing: `TextRenderer::draw_swf_font` lays out a string with
+//! an imported SWF glyph set, fills the glyph paths into a premultiplied
+//! scratch `Pixmap`, then `blend_pixmap_onto_image` composites that scratch
+//! onto the STRAIGHT-alpha text-pass `RgbaImage` (demultiply, then a straight
+//! source-over in linear light).
+
 use std::sync::OnceLock;
 
 use image::RgbaImage;
@@ -366,6 +372,39 @@ mod blend_tests {
         );
         assert!((px[0] as i32 - 128).abs() > 20, "must not be sRGB 128");
     }
+
+    // The text pass image is STRAIGHT alpha. A 20%-alpha white glyph over a
+    // transparent pixel (a `_no_background` MFD) must store straight white at
+    // alpha 51, not premultiplied grey (WOR-2343: OFFLINE / BATTERY under the
+    // authored `base_Battery` alpha 0.2 came out (125,125,125,51)).
+    #[test]
+    fn blend_pixmap_onto_transparent_image_stays_straight_alpha() {
+        let mut img = RgbaImage::from_pixel(1, 1, image::Rgba([0, 0, 0, 0]));
+        let mut src = Pixmap::new(1, 1).unwrap();
+        src.fill(tiny_skia::Color::from_rgba8(255, 255, 255, 51));
+        let clip = Rect { x: 0.0, y: 0.0, w: 1.0, h: 1.0 };
+        blend_pixmap_onto_image(&src, &mut img, clip);
+        assert_eq!(img.get_pixel(0, 0).0, [255, 255, 255, 51]);
+    }
+
+    // A half-alpha glyph over a half-alpha straight pixel: both sides are
+    // straight colour, so equal colours composite to the same colour.
+    #[test]
+    fn blend_pixmap_onto_translucent_image_keeps_straight_colour() {
+        let mut img = RgbaImage::from_pixel(1, 1, image::Rgba([200, 100, 50, 128]));
+        let mut src = Pixmap::new(1, 1).unwrap();
+        src.fill(tiny_skia::Color::from_rgba8(200, 100, 50, 128));
+        let clip = Rect { x: 0.0, y: 0.0, w: 1.0, h: 1.0 };
+        blend_pixmap_onto_image(&src, &mut img, clip);
+        let px = img.get_pixel(0, 0).0;
+        for c in 0..3 {
+            assert!(
+                (px[c] as i32 - [200, 100, 50][c]).abs() <= 2,
+                "straight colour drifted: {px:?}"
+            );
+        }
+        assert_eq!(px[3], 192);
+    }
 }
 
 fn swf_glyph_to_path(records: &[swf::ShapeRecord], pb: &mut PathBuilder) -> bool {
@@ -431,13 +470,17 @@ fn blend_pixmap_onto_image(pixmap: &Pixmap, img: &mut RgbaImage, clip: Rect) {
             if src.alpha() == 0 {
                 continue;
             }
-            // `src` is premultiplied (tiny-skia stores premul); its .red()/.green()/
-            // .blue() are the premultiplied channels — exactly blend_premul_linear's
-            // input contract. Compositing in LINEAR light matches the engine.
+            // `src` is premultiplied (tiny-skia stores premul) but `img` is a
+            // STRAIGHT-alpha image: demultiply the glyph to straight sRGB and
+            // blend it straight in LINEAR light (matches the engine). A premul
+            // blend here wrote premultiplied bytes wherever `img` is not
+            // opaque, darkening translucent text (WOR-2343).
+            let src = src.demultiply();
             let dst = img.get_pixel_mut(px as u32, py as u32);
-            crate::colour::blend_premul_linear(
+            crate::colour::blend_straight_linear(
                 &mut dst.0,
-                [src.red(), src.green(), src.blue(), src.alpha()],
+                [src.red(), src.green(), src.blue()],
+                src.alpha() as f32 / 255.0,
             );
         }
     }
