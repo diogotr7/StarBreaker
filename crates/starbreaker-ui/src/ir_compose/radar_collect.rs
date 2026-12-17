@@ -95,6 +95,18 @@ pub(crate) fn collect_radar_heading_tape(nodes: &[UiIrNode]) -> Option<crate::pi
             .or(n.background_fill_alpha)
             .unwrap_or(1.0);
         let list = n.parent_id.and_then(|pid| nodes.iter().find(|p| p.id == pid));
+        // The list item (WOR-2267): the other Primitive under the same list with
+        // a single atlas cell (`UVSize.x <= 1`). The list stamps it once per entry;
+        // a cardinal-column entry shows the cardinal glyph.
+        let cardinal_fill_alpha = n.parent_id.and_then(|pid| {
+            nodes.iter().find_map(|item| {
+                let cell = item.primitive_uv_size?;
+                (item.id != n.id && item.parent_id == Some(pid) && cell[0].abs() <= 1.0)
+                    .then_some(())?;
+                let fill = item.background_fill_colour.map(|c| c[3]).or(item.background_fill_alpha)?;
+                Some(fill * item.alpha)
+            })
+        });
         (uv_size[0].abs() > 1.0).then_some(crate::pipeline::RadarHeadingTape {
             material_path: material,
             uv_start,
@@ -102,6 +114,7 @@ pub(crate) fn collect_radar_heading_tape(nodes: &[UiIrNode]) -> Option<crate::pi
             fill_alpha,
             list_rotation_deg: list.and_then(|p| p.rotation_deg).unwrap_or(0.0),
             list_entries: list.and_then(|p| p.list_static_entries.as_deref()).unwrap_or(&[]),
+            cardinal_fill_alpha,
         })
     })
 }

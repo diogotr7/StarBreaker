@@ -47,7 +47,23 @@ mod tests {
                             "primitiveMaterialPath": "Materials/UI/Starmap/ui_r_radarmapscreen_headingtape_simple.mtl",
                             "UVStart": {"x": -0.24, "y": 0.44},
                             "UVSize": {"x": 18.0, "y": 0.06}
-                        }
+                        },
+                        "background": {"enable": true, "color": {"_Type_": "BuildingBlocks_ColorStyle", "color": "Base", "alpha": 0.3}}
+                    },
+                    {
+                        "_Pointer_": "ptr:3",
+                        "_Type_": "BuildingBlocks_DisplayWidget",
+                        "name": "HeadingDegreeReadout",
+                        "isActive": true,
+                        "rendererType": "Primitive",
+                        "parent": "_PointsTo_:ptr:1",
+                        "alpha": 0.8,
+                        "primitiveSettings": {
+                            "primitiveMaterialPath": "Materials/UI/Starmap/ui_r_radarmapscreen_headingtape_simple.mtl",
+                            "UVStart": {"x": 0.0, "y": 0.0},
+                            "UVSize": {"x": 0.11111, "y": 0.06299}
+                        },
+                        "background": {"enable": true, "color": {"_Type_": "BuildingBlocks_ColorStyle", "color": "Base", "alpha": 0.5}}
                     }
                 ],
                 "operations": []
@@ -77,5 +93,10 @@ mod tests {
         let tape = crate::ir_compose::collect_radar_heading_tape(&ir.nodes).expect("heading tape");
         assert_eq!(tape.list_rotation_deg, 118.0);
         assert_eq!(tape.list_entries, &[2, 1, 0, 3]);
+        // WOR-2267: a cardinal marker is a list item (the single-cell readout
+        // Primitive), so it draws with the item's fill alpha × its node alpha,
+        // not the tape's fill.
+        let cardinal = tape.cardinal_fill_alpha.expect("list item fill");
+        assert!((cardinal - 0.5 * 0.8).abs() < 1e-6, "cardinal fill {cardinal}");
     }
 }

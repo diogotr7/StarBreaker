@@ -222,6 +222,11 @@ pub struct RadarHeadingTape<'a> {
     /// markers from these. `entries` is empty when the list has no static array.
     pub list_rotation_deg: f32,
     pub list_entries: &'a [i64],
+    /// Coverage of one list item (the cardinal markers): the single-cell
+    /// Primitive under the same list (`HeadingDegreeReadout`, the list's
+    /// `target`), its `background` fill alpha × its node alpha. `None` when the
+    /// list has no such item.
+    pub cardinal_fill_alpha: Option<f32>,
 }
 
 /// Borrowed snapshot of UiBinding fields needed by the pipeline.

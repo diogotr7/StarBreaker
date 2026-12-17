@@ -300,10 +300,10 @@ impl HologramFetcher for P4kHologramFetcher<'_> {
             uv_size: h.uv_size,
             fill_alpha: h.fill_alpha,
             look,
-            // Unchanged from the pre-WOR-2028 render (fill × the old 3.0 boost):
-            // the capture's cardinals are full-bright, not the tape's Glow. Their
-            // real material is not decoded yet (follow-up on WOR-2028).
-            cardinal_alpha: (h.fill_alpha * 3.0).min(1.0),
+            // A cardinal marker is a `Headings` list item (the list's `target`,
+            // `HeadingDegreeReadout`): it draws with the item's own fill alpha ×
+            // node alpha, not the tape's (WOR-2267). No item: no markers.
+            cardinal_alpha: h.cardinal_fill_alpha.unwrap_or(0.0),
             cardinal_uv_start,
             cardinal_uv_size,
             cardinal_colour: tint,
