@@ -24,11 +24,10 @@ import mathutils
 from .layer_blend_decals import prepare_decal_coordinates
 from ..container_scope import container_only_material_names
 from ..instance_glow import linked_instance_glows, sync_instance_glow
+from ..decal_offset import limit_template_decal_offset
 from ..lighting_mode import clear_pilot_view_mark, is_pilot_view_only, sync_game_match_flag
 
 from ..constants import (
-    DECAL_OFFSET_MODIFIER_NAME,
-    DECAL_OFFSET_TEMPLATE_CAP,
     PACKAGE_ROOT_PREFIX,
     PROP_ASSEMBLY_KIND,
     PROP_DECAL_HOST_CHANNEL,
@@ -1431,7 +1430,7 @@ class OrchestrationMixin:
         if source.data is not None:
             clone.data = source.data
         clone.animation_data_clear()
-        OrchestrationMixin._normalize_template_decal_offset_modifier(clone)
+        limit_template_decal_offset(clone)
         clone.hide_set(False)
         clone.hide_render = False
         clone[PROP_TEMPLATE_PATH] = mesh_asset
@@ -1452,21 +1451,6 @@ class OrchestrationMixin:
             child_clone.parent = clone
             child_clone.matrix_parent_inverse = child.matrix_parent_inverse.copy()
         return clone
-
-    @staticmethod
-    def _normalize_template_decal_offset_modifier(obj: bpy.types.Object) -> None:
-        modifiers = getattr(obj, "modifiers", None)
-        if modifiers is None:
-            return
-        dimensions = tuple(float(value) for value in getattr(obj, "dimensions", ()) if float(value) > 0.0)
-        relative_strength = min(dimensions) * 0.005 if dimensions else DECAL_OFFSET_TEMPLATE_CAP
-        normalized_strength = min(DECAL_OFFSET_TEMPLATE_CAP, max(0.00001, relative_strength))
-        for modifier in modifiers:
-            if (
-                getattr(modifier, "name", "") == DECAL_OFFSET_MODIFIER_NAME
-                and getattr(modifier, "type", "") == "DISPLACE"
-            ):
-                modifier.strength = min(float(getattr(modifier, "strength", normalized_strength)), normalized_strength)
 
     def _ensure_cycles_denoising_support(self) -> None:
         cycles = getattr(self.context.scene, "cycles", None)

@@ -169,6 +169,7 @@ def _load_orchestration() -> types.ModuleType:
     source = source.replace("from ..instance_glow import", "from sb_scene_test_runtime.instance_glow import")
     source = source.replace("from ..light_specular import", "from sb_scene_test_runtime.light_specular import")
     source = source.replace("from ..lighting_mode import", "from sb_scene_test_runtime.lighting_mode import")
+    source = source.replace("from ..decal_offset import", "from sb_scene_test_runtime.decal_offset import")
     source = source.replace("from .", "from sb_scene_test_runtime.importer.")
     module = types.ModuleType("sb_scene_test_runtime.importer.orchestration")
     module.__file__ = str(ADDON_ROOT / "runtime" / "importer" / "orchestration.py")

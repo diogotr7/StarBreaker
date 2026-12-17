@@ -53,6 +53,7 @@ from ..runtime.constants import (
     PROP_PACKAGE_NAME,
     PROP_SCENE_PATH,
 )
+from ..runtime.decal_offset import limit_template_decal_offset
 from . import armour, body_shape_scene, choices, gear_scene, picture
 
 PROP_OUTFIT = "starbreaker_character_outfit"
@@ -239,6 +240,8 @@ def link_item(
         if obj.parent is None:
             obj.parent = anchor
     meshes = [o for o in objects if o.type == "MESH"]
+    for obj in meshes:
+        limit_template_decal_offset(obj)  # as the ship importer does (WOR-2310)
     for obj in [anchor, *meshes]:
         _stamp(obj, root, item)
     return anchor, meshes
