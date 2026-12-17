@@ -356,9 +356,12 @@ MATERIAL_IDENTITY_SCHEMA = "runtime_material_v11"
 # HumanSkin_V2 → Principled BSDF. CryEngine's LIGHTINGMODEL_SKIN (screen-space
 # skin scattering + thin-region transmittance) has no direct Principled
 # equivalent; skin is rendered as random-walk subsurface with these knobs.
-# Shared by the hand-made skin shader and the ``SB To Principled`` skin and eye groups.
+# Used by the ``SB To Principled`` skin and eye groups (``importer/to_principled.py``).
 SKIN_SUBSURFACE_WEIGHT = 1.0
-SKIN_SUBSURFACE_METHOD = "RANDOM_WALK"
+# Random Walk (Skin): plain Random Walk lets the long red path leave through thin
+# geometry (eyelids, lid rims), so they render cyan-green and the red shows up as a
+# halo next to them (WOR-2363).
+SKIN_SUBSURFACE_METHOD = "RANDOM_WALK_SKIN"
 SKIN_SUBSURFACE_RADIUS = (1.0, 0.35, 0.2)  # per-channel scatter ratio; red travels furthest
 SKIN_SUBSURFACE_SCALE = 0.004  # metres (packages are metre-scale)
 # HumanSkin_V2 transmittance = TexSlot12.r * TranslucencyMultiplier * 0.25;

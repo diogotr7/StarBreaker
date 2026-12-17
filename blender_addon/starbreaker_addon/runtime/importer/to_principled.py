@@ -69,7 +69,10 @@ from .graph_layout import arrange
 #: ``reflectance``), not a standard surface (WOR-2101).
 #: Version 9 (each Principled type; hair 10): in Game match the specular and the coat are added to the diffuse, not
 #: layered over it (``_added_specular``, WOR-2092).
+#: Skin and eye version 10: the subsurface uses Random Walk (Skin), so thin eyelids keep their
+#: red and do not render green (WOR-2363).
 TO_PRINCIPLED_VERSION = 9
+TO_PRINCIPLED_SUBSURFACE_VERSION = 10
 TO_PRINCIPLED_HAIR_VERSION = 10
 TO_PRINCIPLED_UNLIT_VERSION = 8
 TO_PRINCIPLED_GLASS_VERSION = 7
@@ -77,8 +80,8 @@ TO_PRINCIPLED_HAIR_LOBES_VERSION = 4
 _VERSIONS = {
     "standard": TO_PRINCIPLED_VERSION,
     "hair": TO_PRINCIPLED_HAIR_VERSION,
-    "skin": TO_PRINCIPLED_VERSION,
-    "eye": TO_PRINCIPLED_VERSION,
+    "skin": TO_PRINCIPLED_SUBSURFACE_VERSION,
+    "eye": TO_PRINCIPLED_SUBSURFACE_VERSION,
     "cloth": TO_PRINCIPLED_VERSION,
     "clear_coat": TO_PRINCIPLED_VERSION,
     "glass": TO_PRINCIPLED_GLASS_VERSION,
@@ -210,9 +213,9 @@ def _unlit(nodes: Any, links: Any, value: dict[str, Any], math: Callable[..., An
 
 
 def _subsurface(nodes: Any, links: Any, value: dict[str, Any], math: Callable[..., Any]) -> Any:
-    """Skin and eye: the standard content plus random-walk subsurface, with the settings of the
-    hand-made skin shader. As there, the transmittance widens the subsurface distance:
-    ``scale * (1 + transmittance * gain)`` (``importer/skin.py``)."""
+    """Skin and eye: the standard content plus random-walk (skin) subsurface, with the
+    ``SKIN_SUBSURFACE_*`` settings. The transmittance widens the subsurface distance:
+    ``scale * (1 + transmittance * gain)``."""
     shader = _principled(nodes, links, value, math)
     principled = shader.node
     _input_socket(principled, "Subsurface Weight", "Subsurface").default_value = SKIN_SUBSURFACE_WEIGHT

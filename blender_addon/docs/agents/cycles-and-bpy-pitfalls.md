@@ -60,6 +60,8 @@ Blender API and Cycles behaviour that cost real time. Moved from `blender_addon/
 - Cycles random-walk subsurface scatters only inside the object a walk starts in: where two
   objects meet (head and body), walks end at the cut and a dark line shows (Burley only fades it).
   `importer/skin_medium.py` joins the skin meshes of one armature at render time (WOR-2292).
+- Skin uses `RANDOM_WALK_SKIN`, not `RANDOM_WALK`: with a red-heavy radius the plain walk loses
+  red through thin parts (eyelids), which turn cyan-green with a red halo next to them (WOR-2363).
 - Geometry Nodes Object Info takes the materials of the source's mesh data, not the object-linked
   slot overrides; Set Material per slot restores them. Each Set Material changes `material_index`,
   so store the original index in an attribute first and select on that (WOR-2292).

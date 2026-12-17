@@ -1193,6 +1193,20 @@ class MaterialSettingsTests(TranslatedCase):
         item = next(i for i in tree.interface.items_tree if i.name == TO_PRINCIPLED_INPUTS["cloth"])
         self.assertEqual(item.default_value, 0.0)
 
+    def test_a_skin_or_eye_group_from_before_the_skin_walk_is_rebuilt(self) -> None:
+        # A .blend saved with the plain-walk group (version 9) gets the skin walk on the
+        # next import, not the green eyelids (WOR-2363).
+        for lighting_type in ("skin", "eye"):
+            with self.subTest(lighting_type=lighting_type):
+                tree = ensure_to_principled_group(lighting_type)
+                principled = next(n for n in tree.nodes if n.bl_idname == "ShaderNodeBsdfPrincipled")
+                principled.subsurface_method = "RANDOM_WALK"
+                tree[graph_emit.PROP_EMITTER_VERSION] = 9
+                rebuilt = ensure_to_principled_group(lighting_type)
+                self.assertIs(rebuilt, tree)
+                principled = next(n for n in rebuilt.nodes if n.bl_idname == "ShaderNodeBsdfPrincipled")
+                self.assertEqual(principled.subsurface_method, "RANDOM_WALK_SKIN")
+
     def test_only_skin_and_eye_groups_have_subsurface(self) -> None:
         for lighting_type, has_subsurface in (("standard", False), ("hair", False), ("skin", True), ("eye", True)):
             with self.subTest(lighting_type=lighting_type):
@@ -1201,7 +1215,10 @@ class MaterialSettingsTests(TranslatedCase):
                 self.assertEqual(principled.inputs["Subsurface Weight"].default_value, SKIN_SUBSURFACE_WEIGHT if has_subsurface else 0.0)
                 if has_subsurface:
                     self.assertEqual(tuple(principled.inputs["Subsurface Radius"].default_value), SKIN_SUBSURFACE_RADIUS)
-                    # scale * (1 + transmittance * gain), as the hand-made skin shader.
+                    # The skin walk keeps the base colour: the plain walk loses red through thin
+                    # eyelids and draws them green (WOR-2363).
+                    self.assertEqual(principled.subsurface_method, "RANDOM_WALK_SKIN")
+                    # scale * (1 + transmittance * gain).
                     scale = principled.inputs["Subsurface Scale"].links[0].from_node
                     self.assertEqual((scale.operation, scale.inputs[1].default_value), ("MULTIPLY", SKIN_SUBSURFACE_SCALE))
                     widen = scale.inputs[0].links[0].from_node
