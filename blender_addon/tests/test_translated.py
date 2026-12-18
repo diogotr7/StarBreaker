@@ -1142,6 +1142,32 @@ class MaterialSettingsTests(TranslatedCase):
                 context = fake_nodes.FakeContext(ray=ray, backfacing=backfacing)
                 self.assertEqual(fake_nodes.evaluate(mix.inputs[0].links[0].from_socket, context), culled)
 
+    def test_the_shadowless_wrapper_passes_bounce_rays_that_hit_the_decal_back_face(self) -> None:
+        # A decal is paint on its host: the engine draws it into the host's surface, so no
+        # reflection or bounce ever sees its underside. The exported decal floats a little
+        # above the hull, and at a grazing view the hull's reflection rays hit that underside
+        # and draw a dark band beside the letters (WOR-2487). Camera rays keep the material's
+        # sidedness (the Backface Cull group handles CullMode = Back).
+        from starbreaker_addon.runtime.importer.groups import GroupsMixin
+
+        tree = GroupsMixin()._ensure_runtime_shadowless_wrapper_group()
+        mix = next(n for n in tree.nodes if n.bl_idname == "ShaderNodeMixShader")
+        self.assertEqual(mix.inputs[2].links[0].from_socket.node.bl_idname, "ShaderNodeBsdfTransparent")
+        self.assertEqual(mix.inputs[1].links[0].from_socket.node.bl_idname, "NodeGroupInput")
+        for ray, backfacing, passed in (
+            ("camera", 0.0, 0.0),
+            ("camera", 1.0, 0.0),
+            ("shadow", 0.0, 1.0),
+            ("shadow", 1.0, 1.0),
+            ("glossy", 0.0, 0.0),
+            ("glossy", 1.0, 1.0),
+            ("diffuse", 0.0, 0.0),
+            ("diffuse", 1.0, 1.0),
+        ):
+            with self.subTest(ray=ray, backfacing=backfacing):
+                context = fake_nodes.FakeContext(ray=ray, backfacing=backfacing)
+                self.assertEqual(fake_nodes.evaluate(mix.inputs[0].links[0].from_socket, context), passed)
+
     def test_a_single_sided_decal_has_the_cull_after_the_shadowless_wrapper(self) -> None:
         record = self.record(samples.one_op("add"), samples.OP_VALUES)
         record.raw["alpha_config"] = {"two_sided": False, "cull_back": True}

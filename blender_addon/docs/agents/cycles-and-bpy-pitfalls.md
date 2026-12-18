@@ -75,3 +75,6 @@ Blender API and Cycles behaviour that cost real time. Moved from `blender_addon/
   `Material.use_transparent_shadow` is on; `shadow_method` is gone. A new material has it on
   (checked in 5.3.1), so do not set it: turning it off makes the Shadowless Wrapper, glass and
   alpha cut-outs shadow as opaque (WOR-2442).
+- A mesh decal floats a little above its host. At a grazing view the host's reflection rays hit
+  the decal's underside and draw a dark band beside the letters. That is not a shadow: the
+  Shadowless Wrapper also passes bounce rays on the decal's back face (WOR-2487).

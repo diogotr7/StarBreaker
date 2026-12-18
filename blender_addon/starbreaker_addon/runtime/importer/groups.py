@@ -173,11 +173,15 @@ class GroupsMixin:
         return group_tree
 
     def _ensure_runtime_shadowless_wrapper_group(self) -> bpy.types.ShaderNodeTree:
-        """Wrap a shader in a shadow-ray → transparent mix.
+        """Wrap a decal shader so only camera rays and front-face bounces see it.
 
-        Input ``Shader`` is passed through unchanged on camera / diffuse /
-        glossy / transmission rays; on shadow rays it is replaced by a
-        ``BsdfTransparent`` so the surface casts no shadow.
+        Shadow rays pass (``BsdfTransparent``), so the decal casts no shadow.
+        Bounce rays (diffuse / glossy / transmission) that hit the back face pass
+        too: the engine paints a decal into its host surface, so nothing ever sees
+        its underside, but the exported decal floats a little above the host and
+        the host's grazing reflection rays hit that underside (a dark band beside
+        the letters, WOR-2487). Camera rays keep the material's sidedness.
+        Factor: ``max(backfacing * (1 - camera), shadow)``.
 
         This exists as a standalone wrapper so the main surface groups
         (``StarBreaker Runtime Principled``, ``StarBreaker Runtime
@@ -188,44 +192,64 @@ class GroupsMixin:
         instantiated surface groups avoids inflating kernel memory for the
         majority of materials that do cast shadows normally.
         """
+        signature = "shadowless_wrapper_v2"
+        name = "StarBreaker Runtime Shadowless Wrapper"
         self._invalidate_runtime_group_if_unexpected(
-            "StarBreaker Runtime Shadowless Wrapper",
-            "shadowless_wrapper_v1",
+            name,
+            signature,
             {
                 "NodeGroupInput": 1,
                 "NodeGroupOutput": 1,
                 "ShaderNodeLightPath": 1,
+                "ShaderNodeNewGeometry": 1,
+                "ShaderNodeMath": 3,
                 "ShaderNodeBsdfTransparent": 1,
                 "ShaderNodeMixShader": 1,
             },
         )
         group_tree, group_input, group_output = self._begin_runtime_shared_group(
-            "StarBreaker Runtime Shadowless Wrapper",
-            signature="shadowless_wrapper_v1",
-            inputs=[
-                ("Shader", "NodeSocketShader"),
-            ],
-            outputs=[
-                ("Shader", "NodeSocketShader"),
-            ],
+            name,
+            signature=signature,
+            inputs=[("Shader", "NodeSocketShader")],
+            outputs=[("Shader", "NodeSocketShader")],
         )
-        if group_tree.get("starbreaker_runtime_built_signature") == "shadowless_wrapper_v1":
+        if group_tree.get("starbreaker_runtime_built_signature") == signature:
             return group_tree
         nodes = group_tree.nodes
         links = group_tree.links
 
         light_path = nodes.new("ShaderNodeLightPath")
-        light_path.location = (-200, -200)
+        light_path.location = (-600, -200)
+        geometry = nodes.new("ShaderNodeNewGeometry")
+        geometry.location = (-600, -450)
+        not_camera = nodes.new("ShaderNodeMath")
+        not_camera.operation = "SUBTRACT"
+        not_camera.use_clamp = False
+        not_camera.inputs[0].default_value = 1.0
+        not_camera.location = (-400, -100)
+        back_bounce = nodes.new("ShaderNodeMath")
+        back_bounce.operation = "MULTIPLY"
+        back_bounce.use_clamp = False
+        back_bounce.location = (-200, -200)
+        passed = nodes.new("ShaderNodeMath")
+        passed.operation = "MAXIMUM"
+        passed.use_clamp = False
+        passed.location = (0, -100)
         transparent = nodes.new("ShaderNodeBsdfTransparent")
-        transparent.location = (0, -200)
+        transparent.location = (0, -300)
         mix_shader = nodes.new("ShaderNodeMixShader")
         mix_shader.location = (200, 0)
-        links.new(_output_socket(light_path, "Is Shadow Ray"), mix_shader.inputs[0])
+        links.new(_output_socket(light_path, "Is Camera Ray"), not_camera.inputs[1])
+        links.new(_output_socket(geometry, "Backfacing"), back_bounce.inputs[0])
+        links.new(not_camera.outputs[0], back_bounce.inputs[1])
+        links.new(back_bounce.outputs[0], passed.inputs[0])
+        links.new(_output_socket(light_path, "Is Shadow Ray"), passed.inputs[1])
+        links.new(passed.outputs[0], mix_shader.inputs[0])
         links.new(_output_socket(group_input, "Shader"), mix_shader.inputs[1])
         links.new(transparent.outputs[0], mix_shader.inputs[2])
         links.new(mix_shader.outputs[0], group_output.inputs["Shader"])
 
-        group_tree["starbreaker_runtime_built_signature"] = "shadowless_wrapper_v1"
+        group_tree["starbreaker_runtime_built_signature"] = signature
         return group_tree
 
     def _ensure_runtime_backface_cull_group(self) -> bpy.types.ShaderNodeTree:
