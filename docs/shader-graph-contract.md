@@ -441,12 +441,20 @@ valid graph. Code: `blender_addon/starbreaker_addon/runtime/shader_graph_plan.py
   `sample` into stages. Each stage is one shared node group. A graph with no
   `sample` whose `uv` needs another `sample` has one stage.
 - **Names.** `SB <Family> <short key>` for a stage (`[1/3]`, `[2/3]` ... after
-  it when there is more than one), `SB <Family> <short key> <region>` for a
-  region. The short key is the first 8 characters of `variant_key`, or more
-  when two keys start with the same characters. The inputs of a stage have
-  the names of the graph inputs.
-- **Shared.** A group is made one time. All materials of the variant use it.
-  A new group gets a layout; an existing group is not changed.
+  it when there is more than one). The short key is the first 8 characters
+  of `variant_key`, or more when two keys start with the same characters.
+  `SB <Family> <content key> <region>` for a region. The content key is the
+  first 12 hex characters of a SHA-256 of the family, the region (operations,
+  outputs, sockets) and the definition of each graph input that the region
+  reads (its `sample` textures and `input` references). Blender keeps 63
+  bytes of a name, so the add-on cuts a longer region name to 63 bytes; the
+  content key comes before the region name, so only the region name is cut.
+  The inputs of a stage have the names of the graph inputs.
+- **Shared.** A group is made one time. A stage is used by all materials of
+  its variant. A region is used by every variant of the family whose region
+  and read inputs are equal (the same content key; the full key is stored on
+  the group and checked). A new group gets a layout; an existing group is not
+  changed.
 - **Conversions.** Each operation is one node. The add-on adds nodes only for
   the mesh attributes, for `view_distance` (output `View Distance` of a
   Camera Data node, in the group), for `view_depth` (output `View Z Depth`

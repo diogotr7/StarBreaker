@@ -129,6 +129,11 @@ def view_input(name: str, context: fake_nodes.FakeContext) -> object:
     return context.view_distance
 
 
+def region_groups(region: str) -> list:
+    """The groups of a region: ``SB <family> <content key> <region>``."""
+    return [tree for tree in bpy.data.node_groups if tree.name.startswith("SB Synthetic ") and tree.name.endswith(f" {region}")]
+
+
 class Importer(TranslatedMixin, DecalsMixin):
     """The mixin, the real decal wiring, and the importer methods that it uses from other mixins."""
 
@@ -360,7 +365,7 @@ class SameValuesTests(TranslatedCase):
 
     def test_the_time_is_one_driven_value_in_each_group_that_reads_it(self) -> None:
         self.build(Importer(self.root), self.record(samples.view_time(), {"Speed": 0.4}))
-        trees = [t for t in bpy.data.node_groups if t.name.startswith("SB Synthetic view-tim")]
+        trees = [t for t in bpy.data.node_groups if t.name.startswith("SB Synthetic ")]
         self.assertEqual(len(trees), 2)  # the stage and the region
         for tree in trees:
             values = [n for n in tree.nodes if n.bl_idname == "ShaderNodeValue"]
@@ -585,7 +590,7 @@ class MaterialTreeTests(TranslatedCase):
         trees = lambda m: [n.node_tree for n in m.node_tree.nodes if n.bl_idname == "ShaderNodeGroup"]  # noqa: E731
         self.assertEqual(trees(first), trees(second))
         self.assertEqual(trees(first), trees(third))
-        self.assertIn("SB Synthetic parallax Step", groups)
+        self.assertEqual(len(region_groups("Step")), 1)
 
     def test_one_importer_looks_for_the_image_of_a_file_one_time(self) -> None:
         importer = Importer(self.root)
@@ -627,7 +632,7 @@ class MaterialTreeTests(TranslatedCase):
 
     def test_a_region_is_one_group_that_each_call_uses(self) -> None:
         self.build(Importer(self.root), self.record(samples.parallax(3), {"Tiling": 1.0, "Depth": 0.3}), palette=self.palette)
-        step = bpy.data.node_groups.get("SB Synthetic parallax Step")
+        (step,) = region_groups("Step")
         self.assertEqual(step.users, 3)
 
     def test_new_groups_are_arranged(self) -> None:
@@ -663,8 +668,9 @@ class MaterialTreeTests(TranslatedCase):
                 for socket in group_input.outputs:
                     self.assertEqual(socket.hide, not socket.is_linked, f"{tree.name}: {socket.name}")
                     hidden[tree.name, socket.name] = socket.hide
-        self.assertTrue(hidden["SB Synthetic parallax Step", "Spare"])
-        self.assertFalse(hidden["SB Synthetic parallax Step", "Height"])
+        (step,) = region_groups("Step")
+        self.assertTrue(hidden[step.name, "Spare"])
+        self.assertFalse(hidden[step.name, "Height"])
 
     def test_two_variants_with_the_same_short_key_get_different_groups(self) -> None:
         importer = Importer(self.root)
@@ -721,11 +727,40 @@ class MaterialTreeTests(TranslatedCase):
         self.assertEqual(fake_nodes.Interface.new_socket_calls, calls)
         # The same sockets and the same nodes: the nodes of the copied group are not kept.
         first, second = self.group_parts("SB Synthetic parallax"), self.group_parts("SB Synthetic parallax-other")
-        self.assertEqual(sorted(second), ["Step", "[1/4]", "[2/4]", "[3/4]", "[4/4]"])
+        self.assertEqual(sorted(second), ["[1/4]", "[2/4]", "[3/4]", "[4/4]"])  # the region is shared
         self.assertEqual(second, {name: first[name] for name in second})
         for name in second:
             self.assertEqual(bpy.data.node_groups.get(f"SB Synthetic parallax-other {name}")[graph_emit.PROP_VARIANT_KEY], "parallax-other")
         self.assertFalse([tree.name for tree in bpy.data.node_groups if ".0" in tree.name])
+
+    def test_variants_with_the_same_region_share_its_group(self) -> None:
+        importer = Importer(self.root)
+        other = samples.parallax(2)
+        other["variant_key"] = "parallax-other"
+        first, _ = self.build(importer, self.record(samples.parallax(2), {"Tiling": 2.0, "Depth": 0.3}), "first", self.palette)
+        second, _ = self.build(importer, self.record(other, {"Tiling": 2.0, "Depth": 0.3}), "second", self.palette)
+        (step,) = region_groups("Step")
+        calls = lambda m: {  # noqa: E731
+            n.node_tree for g in m.node_tree.nodes if g.bl_idname == "ShaderNodeGroup" and g.node_tree.name.startswith("SB Synthetic parallax")
+            for n in g.node_tree.nodes if n.bl_idname == "ShaderNodeGroup"
+        }
+        self.assertEqual(calls(first), {step})
+        self.assertEqual(calls(second), {step})
+
+    def test_a_region_that_reads_another_input_definition_has_its_own_group(self) -> None:
+        importer = Importer(self.root)
+        other = samples.constants()
+        other["variant_key"] = "constants-srgb"
+        next(i for i in other["inputs"] if i["name"] == "Table")["encoding"] = "srgb"
+        self.build(importer, self.record(samples.constants()), "first")
+        self.build(importer, self.record(other), "second")
+        self.assertEqual(len(region_groups("Fixed")), 2)
+
+    def test_a_long_region_name_is_cut_after_the_content_key(self) -> None:
+        key = "0123456789ab" + "f" * 52
+        name = graph_emit.region_group_name("DisplayScreen", key, "Coordinates wearSmoothnessTexture and more")
+        self.assertEqual(len(name.encode()), graph_emit.ID_NAME_BYTES)
+        self.assertTrue(name.startswith("SB DisplayScreen 0123456789ab Coordinates"))
 
     def test_a_copied_group_is_not_up_to_date_until_it_is_filled(self) -> None:
         # ID.copy keeps the custom properties. If the fill fails, the copy must not carry the

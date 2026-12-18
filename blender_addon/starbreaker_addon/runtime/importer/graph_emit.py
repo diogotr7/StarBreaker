@@ -3,7 +3,9 @@
 ``ensure_graph_groups`` gives the stage groups of one variant, in stage order.
 It makes a group only when ``bpy.data.node_groups`` does not have it, and it
 arranges only the groups that it made. Names: ``SB <Family> <short key>`` for
-the stages, ``SB <Family> <short key> <region>`` for the regions.
+the stages, ``SB <Family> <content key> <region>`` for the regions. A region
+group is keyed by its content (``region_key``), so the variants with the same
+region share one group; a stage group belongs to one variant.
 
 Each operation of the contract is one node (``docs/shader-graph-contract.md``).
 The nodes that this module adds are the conversions between the game's
@@ -26,6 +28,9 @@ a ``signed`` texture.
 
 from __future__ import annotations
 
+import hashlib
+import json
+from dataclasses import asdict
 from typing import Any, Callable
 
 import bpy
@@ -52,6 +57,8 @@ EMITTER_VERSION = 2
 GROUP_PREFIX = "SB "
 PROP_VARIANT_KEY = "starbreaker_variant_key"
 PROP_EMITTER_VERSION = "starbreaker_graph_emitter_version"
+#: Blender keeps this many bytes of an ID name; a longer name is cut when the group is made.
+ID_NAME_BYTES = 63
 SOCKET_TYPES = {FLOAT: "NodeSocketFloat", VECTOR: "NodeSocketVector"}
 #: The exporter writes the mesh colour and the UV layers with these names.
 COLOR_ATTRIBUTE = "Color"
@@ -114,6 +121,23 @@ def short_key_name(family: str, variant_key: str) -> str:
     return name
 
 
+def region_key(family: str, region: Region, inputs: dict[str, GraphInput]) -> str:
+    """The content key of a region group: the family, the region, and the definition of each
+    graph input that it reads. A region samples only ``engine_texture`` inputs, which are the
+    same for all materials (``docs/shader-graph-contract.md``), so family, name and encoding
+    give the image. Regions do not call regions, so the key needs no other group."""
+    refs = [arg for op in region.ops for arg in op.args] + [output.value for output in region.outputs]
+    used = {op.texture for op in region.ops if op.texture} | {ref.value for ref in refs if ref.kind == "input"}
+    content = {"family": family, "region": asdict(region), "inputs": [asdict(inputs[name]) for name in sorted(used)]}
+    return hashlib.sha256(json.dumps(content, sort_keys=True).encode()).hexdigest()
+
+
+def region_group_name(family: str, key: str, region: str) -> str:
+    """``SB <Family> <content key> <region>``, cut as Blender cuts an ID name, so the name of the
+    group that it makes is the name that ``get`` looks for. The key comes first and is never cut."""
+    return f"{GROUP_PREFIX}{family} {key[:12]} {region}".encode()[:ID_NAME_BYTES].decode(errors="ignore")
+
+
 def ensure_graph_groups(plan: GraphPlan, load_image: ImageLoader) -> list[Any]:
     """The stage groups of the plan. ``load_image`` gives the image of an engine texture input."""
     graph = plan.graph
@@ -121,17 +145,19 @@ def ensure_graph_groups(plan: GraphPlan, load_image: ImageLoader) -> list[Any]:
     inputs = {item.name: item for item in graph.inputs}
     region_trees: dict[str, Any] = {}
 
-    def group(name: str, sockets_in: list[tuple[str, str]], sockets_out: list[tuple[str, str]], fill: Callable[[_Body], None]) -> Any:
+    def group(
+        name: str, key: str, sockets_in: list[tuple[str, str]], sockets_out: list[tuple[str, str]], fill: Callable[[_Body], None]
+    ) -> Any:
         tree = bpy.data.node_groups.get(name)
-        if tree is not None and tree.get(PROP_VARIANT_KEY) == graph.variant_key and tree.get(PROP_EMITTER_VERSION) == EMITTER_VERSION:
+        if tree is not None and tree.get(PROP_VARIANT_KEY) == key and tree.get(PROP_EMITTER_VERSION) == EMITTER_VERSION:
             return tree
         interface = _interface_key(sockets_in, sockets_out)
         source = bpy.data.node_groups.get(_INTERFACE_SOURCES.get(interface, ""))
         if tree is None and source is not None and _interface_key_of(source) == interface:
             tree = source.copy()
-            for key in (PROP_VARIANT_KEY, PROP_EMITTER_VERSION):  # set only after a full fill
-                if key in tree:
-                    del tree[key]
+            for prop in (PROP_VARIANT_KEY, PROP_EMITTER_VERSION):  # set only after a full fill
+                if prop in tree:
+                    del tree[prop]
             tree.nodes.clear()
             tree.name = name
         else:
@@ -147,7 +173,7 @@ def ensure_graph_groups(plan: GraphPlan, load_image: ImageLoader) -> list[Any]:
         for socket in body.group_input.outputs:  # show only the sockets in use
             socket.hide = not socket.is_linked
         arrange(tree)
-        tree[PROP_VARIANT_KEY] = graph.variant_key
+        tree[PROP_VARIANT_KEY] = key
         tree[PROP_EMITTER_VERSION] = EMITTER_VERSION
         return tree
 
@@ -182,8 +208,10 @@ def ensure_graph_groups(plan: GraphPlan, load_image: ImageLoader) -> list[Any]:
 
     ops = {op.id: op for op in graph.ops}
     for region in graph.regions:
+        key = region_key(graph.family, region, inputs)
         region_trees[region.name] = group(
-            f"{base} {region.name}",
+            region_group_name(graph.family, key, region.name),
+            key,
             [(s.name, s.value_type) for s in region.inputs],
             [(o.name, o.value_type) for o in region.outputs],
             fill_region(region),
@@ -192,6 +220,7 @@ def ensure_graph_groups(plan: GraphPlan, load_image: ImageLoader) -> list[Any]:
     return [
         group(
             base if count == 1 else f"{base} [{index + 1}/{count}]",
+            graph.variant_key,
             [(s.name, s.value_type) for s in stage.inputs],
             [(s.name, s.value_type) for s in stage.outputs],
             fill_stage(stage),
