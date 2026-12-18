@@ -11,7 +11,9 @@
 //! - [`FogVolume::resolve`] overlays that delta on the record's
 //!   `FogVolumeComponentParams` (DataCore JSON, field names as in DataCore),
 //!   typing each authored value after the record value it replaces.
-//! - [`ClassDefaults`] reads that component once per entity class GUID.
+//! - [`ClassDefaults`] reads that component once per entity class GUID;
+//!   [`class_component`] reads any component type (the system star uses it).
+//!   [`overlay`] and [`authored_delta`] serve any delta-written component.
 //! - [`FogVolume::transformed`] applies the non-item-port delta, as for lights.
 use std::collections::HashMap;
 use std::str::FromStr;
@@ -90,7 +92,7 @@ pub(crate) fn extract(xml: &CryXml) -> Vec<FogVolume> {
 }
 
 /// Attributes and nested class values of one DataCore node, as strings.
-fn authored_delta(xml: &CryXml, node: &CryXmlNode) -> Map<String, Json> {
+pub(crate) fn authored_delta(xml: &CryXml, node: &CryXmlNode) -> Map<String, Json> {
     let mut map: Map<String, Json> = xml.node_attributes(node)
         .filter(|(k, _)| !k.starts_with("__"))
         .map(|(k, v)| (k.to_owned(), Json::String(v.to_owned())))
@@ -104,7 +106,7 @@ fn authored_delta(xml: &CryXml, node: &CryXmlNode) -> Map<String, Json> {
 /// `authored` over `defaults`: each authored string takes the JSON type of the
 /// value it replaces; fields the delta omits keep the record value. DataCore
 /// `_Type_` tags are dropped at every level.
-fn overlay(defaults: &Map<String, Json>, authored: &Map<String, Json>) -> Map<String, Json> {
+pub(crate) fn overlay(defaults: &Map<String, Json>, authored: &Map<String, Json>) -> Map<String, Json> {
     let mut out = Map::new();
     for (key, value) in defaults.iter().filter(|(key, _)| *key != "_Type_") {
         let value = match value {
@@ -163,10 +165,10 @@ impl FogVolume {
     }
 }
 
-/// The `FogVolumeComponentParams` of one record's DataCore JSON.
-pub(crate) fn record_component(record: &Json) -> Option<Map<String, Json>> {
+/// The component of DataCore type `component_type` in one record's DataCore JSON.
+fn component_of(record: &Json, component_type: &str) -> Option<Map<String, Json>> {
     record["_RecordValue_"]["Components"].as_array()?.iter()
-        .find(|c| c["_Type_"] == COMPONENT_TYPE)?
+        .find(|c| c["_Type_"] == component_type)?
         .as_object()
         .cloned()
 }
@@ -192,14 +194,20 @@ impl ClassDefaults {
 }
 
 fn load_class_defaults(db: &Database, guid: &str) -> Option<(String, Map<String, Json>)> {
+    class_component(db, guid, COMPONENT_TYPE)
+}
+
+/// Name of the entity class record `guid` and its component of DataCore type
+/// `component_type` (the defaults an authored delta overlays).
+pub(crate) fn class_component(db: &Database, guid: &str, component_type: &str) -> Option<(String, Map<String, Json>)> {
     let record = db.record_by_id(&starbreaker_common::CigGuid::from_str(guid).ok()?)?;
     let bytes = starbreaker_datacore::export::to_json_compact(db, record)
-        .map_err(|error| log::warn!("[fog] record JSON for {guid}: {error}"))
+        .map_err(|error| log::warn!("[entity class] record JSON for {guid}: {error}"))
         .ok()?;
     let json: Json = serde_json::from_slice(&bytes).ok()?;
     let name = json["_RecordName_"].as_str().map(str::to_owned)
         .unwrap_or_else(|| db.resolve_string2(record.name_offset).to_owned());
-    Some((name, record_component(&json)?))
+    Some((name, component_of(&json, component_type)?))
 }
 
 #[cfg(test)]

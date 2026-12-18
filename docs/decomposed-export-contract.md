@@ -110,6 +110,43 @@ sub-directory, so they are not system skies.
 - `world` has the same keys as a package `world` above.
 - A sky that does not bake has `container` and `error` and no `world`.
   The command fails only when no sky bakes.
+- Every entry has `star`, the light of the system star. The star is the one
+  entity with a `SunLightComponentParams` component in the ALE of a container
+  in the sky's directory. The rule is the component, not the container name
+  or type (Pyro's star container has an empty type, not "Skybox OC").
+  The command fails when a system has no star or more than one.
+
+```json
+"star": {
+  "entity": "pyroStar", "class": "EntityClassDefinition.SunLight",
+  "container": "Data/…/pyrostar.socpak",
+  "position": [0.0, 0.0, 0.0],
+  "color": [1.0, 0.708, 0.546],
+  "params": { "radius": 5.7072e8, "surfaceIntensity": 30.0,
+              "dist1": 1.06e10, "intensity1": 2.0, …, "distCull": 3.23e11, … }
+}
+```
+
+- `position` is the star entity position in system space, in metres: the
+  system container's placement of the star container times the entity `Pos`.
+  This is the same frame as the sky `world`.
+- The star is a point light. The direction toward the star from a viewer at
+  `p` (system space) is `normalize(position - p)`. The star of each current
+  system is at the system origin, so a fixed "star to origin" direction does
+  not exist; the consumer computes the direction from the viewer position.
+- `color` is the linear RGB of `lightColor` (sRGB8 / 255, then sRGB to linear).
+- `params` is the full `SunLightComponentParams`: the entity's delta on top of
+  the DataCore class record, so fields the entity omits keep the record value.
+  `radius` is the bulb radius. `dist1`…`dist4` and `intensity1`…`intensity4`
+  are the authored intensity curve over the viewer distance, `distCull` the
+  cull distance, `surfaceIntensity` and `surfaceColor` the star surface.
+- Capture check (`reference/in-game/*/space/star_light.txt`, Pyro, viewer at
+  (-2e10, -2.5e10, -1.2e10) m): `SunDir` equals `normalize(position - p)` to
+  1e-6, `SunBulbSize` equals `radius`, and the `SunColor` channel ratios equal
+  `color` to 1e-4. The captured intensity (1.1853 at 3.419e10 m) lies between
+  a linear (1.174) and a Catmull-Rom (1.1925) reading of the authored curve,
+  so the engine's curve shape is not fixed by this one point. The index gives
+  the authored curve, not an evaluated intensity.
 
 ### Game physics (`include_physics`)
 

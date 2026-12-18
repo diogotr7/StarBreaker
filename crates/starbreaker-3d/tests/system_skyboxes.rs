@@ -1,6 +1,6 @@
 //! LIVE regression for the system sky rule (`skybox::systems`): the system
 //! list comes from the P4k, and the index `Data/skyboxes.json` records each
-//! sky's `world` or its bake `error`. System names are test subjects, never
+//! sky's `world` or its bake `error`, and the system `star`. System names are test subjects, never
 //! production selectors.
 //!
 //! Gated on `Data.p4k` (STARBREAKER_TEST_P4K, or normal discovery); skips
@@ -35,7 +35,12 @@ fn system_skies_are_found_from_the_archive() {
 fn index_records_world_or_error_per_system() {
     let Some(p4k) = p4k() else { return };
     let root = std::env::temp_dir().join(format!("starbreaker-system-skyboxes-{}", std::process::id()));
-    let index = export_system_skyboxes(&p4k, &root).unwrap();
+    let dcb = ["Data\\Game2.dcb", "Data\\Game.dcb"].iter()
+        .find_map(|name| p4k.entry_case_insensitive(name))
+        .map(|entry| p4k.read(entry).unwrap())
+        .expect("no Game2.dcb or Game.dcb in the P4k");
+    let db = starbreaker_datacore::Database::from_bytes(&dcb).unwrap();
+    let index = export_system_skyboxes(&p4k, &db, &root).unwrap();
     let written: serde_json::Value = serde_json::from_slice(&std::fs::read(root.join(SKYBOX_INDEX)).unwrap()).unwrap();
     assert_eq!(written, index);
     let skies = written["skyboxes"].as_array().unwrap();
@@ -45,6 +50,28 @@ fn index_records_world_or_error_per_system() {
         let environment = sky["world"]["environment"].as_str().unwrap();
         assert!(root.join(environment).is_file(), "{environment}");
         assert!(sky.get("error").is_none(), "{sky}");
+    }
+    for sky in skies {
+        let star = &sky["star"];
+        assert_eq!(star["params"]["_Type_"], serde_json::Value::Null, "{star}");
+        assert!(star["params"]["radius"].as_f64().unwrap() > 0.0, "{star}");
+        assert!(star["container"].as_str().unwrap().to_ascii_lowercase().ends_with(".socpak"), "{star}");
+        assert_eq!(star["position"].as_array().unwrap().len(), 3, "{star}");
+    }
+    // Pyro capture (reference/in-game/<ship>/space/star_light.txt, LIVE 4.10.201):
+    // at goto (-2e10, -2.5e10, -1.2e10) m, SunDir 0.5849554 0.7311943 0.3509732
+    // and SunColor 1.185346 0.8396706 0.6468725 (colour times the distance curve).
+    let pyro = &skies[1]["star"];
+    let position: Vec<f64> = serde_json::from_value(pyro["position"].clone()).unwrap();
+    let viewer = [-2.0e10, -2.5e10, -1.2e10];
+    let toward: Vec<f64> = position.iter().zip(viewer).map(|(star, eye)| star - eye).collect();
+    let length = toward.iter().map(|v| v * v).sum::<f64>().sqrt();
+    for (got, want) in toward.iter().map(|v| v / length).zip([0.5849554, 0.7311943, 0.3509732]) {
+        assert!((got - want).abs() < 1e-6, "direction {toward:?}");
+    }
+    let color: Vec<f64> = serde_json::from_value(pyro["color"].clone()).unwrap();
+    for (got, want) in color.iter().zip([1.185346, 0.8396706, 0.6468725]) {
+        assert!((got / color[0] - want / 1.185346).abs() < 1e-4, "colour {color:?}");
     }
     let stanton = &skies[2];
     assert!(stanton.get("world").is_none(), "{stanton}");

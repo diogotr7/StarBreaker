@@ -97,7 +97,7 @@ fn record_component_finds_the_fog_component() {
     let record = serde_json::json!({ "_RecordValue_": { "Components": [
         { "_Type_": "OtherParams" }, defaults()
     ] } });
-    assert_eq!(record_component(&record), Some(defaults()));
+    assert_eq!(component_of(&record, COMPONENT_TYPE), Some(defaults()));
 }
 
 #[test]

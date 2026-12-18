@@ -2,11 +2,14 @@
 //!
 //! Container manifests supply the placement. The ALE and CGF supply the brush
 //! and surface UVs. The authored material and DDS supply the linear radiance.
+//! `star` reads the system star light; `systems` finds and indexes every system sky.
 
 mod sampling;
+mod star;
 mod systems;
 mod texture;
 
+pub use star::{StarLight, parse_star, system_star};
 pub use systems::{SKYBOX_INDEX, export_system_skyboxes, system_name, system_skyboxes};
 
 use std::collections::BTreeMap;

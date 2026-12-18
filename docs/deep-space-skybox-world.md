@@ -171,3 +171,8 @@ LIVE this finds `nyx`, `pyro` and `stanton`.
 - **Stanton** is not baked yet: its sky is 69 brushes of 6 layered translucent
   nebula cards (`stanton_nebula_*.cgf`, one material), not one closed box. The
   index records the error for it.
+- **Star** (WOR-2461): every index entry has `star`, the system's `SunLight`
+  entity (found by its `SunLightComponentParams` component) with its system
+  space position, linear colour and full parameters. The Pyro capture
+  (`reference/in-game/*/space/star_light.txt`) matches its direction, bulb
+  size and colour; see the contract for the intensity-curve note.

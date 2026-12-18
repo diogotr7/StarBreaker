@@ -50,7 +50,7 @@ pub(crate) use self::entity_export::*;
 mod weapon_assembly;
 pub(crate) use self::weapon_assembly::*;
 
-mod palette;
+pub(crate) mod palette;
 pub use self::palette::*;
 mod tint_palette_path;
 mod interior_animation;

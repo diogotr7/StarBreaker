@@ -2,17 +2,20 @@
 //!
 //! A system sky is a "Skybox OC" container whose ALE places brushes (the nebula) and
 //! that the system container in its own directory places (`system_placement`).
-//! The system star is also a "Skybox OC", but it places no brush, so it is not a sky.
+//! A star container places no brush, so it is not a sky (its type can also be empty).
 //! A local backdrop (a ring or belt `_bg`) is a "Skybox OC" with brushes in a
 //! sub-directory of the system: no archive beside it places it, so it is not a sky.
-//! [`export_system_skyboxes`] writes each world EXR and the index `Data/skyboxes.json`.
+//! [`export_system_skyboxes`] writes each world EXR and the index `Data/skyboxes.json`;
+//! each index entry also holds the system's `star` light (`star::system_star`).
 
 use std::path::Path;
 
 use rayon::prelude::*;
 use starbreaker_chunks::{ChunkFile, known_types::crch};
+use starbreaker_datacore::database::Database;
 use starbreaker_p4k::{MappedP4k, P4kArchive};
 
+use super::star::system_star;
 use super::{export_world, inner_name, read_archive_file, skybox_descriptor, system_placements, world_error};
 use crate::decomposed::{OutputFiles, normalize_source_path};
 use crate::socpak::normalize_socpak_path;
@@ -45,19 +48,21 @@ pub fn system_skyboxes(p4k: &MappedP4k) -> Result<Vec<String>, Error> {
 ///
 /// Each index entry carries either the baked `world` or the `error` that
 /// refused the bake (for example a sky authored as many nebula cards, which
-/// `export_world` does not composite). It fails when no sky bakes at all.
-pub fn export_system_skyboxes(p4k: &MappedP4k, output_root: &Path) -> Result<serde_json::Value, Error> {
+/// `export_world` does not composite), and the system `star`. It fails when no
+/// sky bakes at all, or when a system's star cannot be read.
+pub fn export_system_skyboxes(p4k: &MappedP4k, db: &Database, output_root: &Path) -> Result<serde_json::Value, Error> {
     let mut files = OutputFiles::with_stream_root(Some(output_root.to_path_buf()));
     let mut skies = Vec::new();
     let mut baked = 0;
     for path in system_skyboxes(p4k)? {
         let system = system_name(&path)?;
+        let star = system_star(p4k, db, &path)?;
         let entry = match export_world(p4k, &path, &mut files) {
             Ok(world) => {
                 baked += 1;
-                serde_json::json!({ "system": system, "world": world })
+                serde_json::json!({ "system": system, "world": world, "star": star })
             }
-            Err(error) => serde_json::json!({ "system": system, "container": normalize_source_path(p4k, &path), "error": error.to_string() }),
+            Err(error) => serde_json::json!({ "system": system, "container": normalize_source_path(p4k, &path), "error": error.to_string(), "star": star }),
         };
         skies.push(entry);
     }
