@@ -108,8 +108,8 @@ def cast(scene, depsgraph, origin: Vector, direction: Vector) -> Hit | None:
     return Hit(location, obj.original, index)
 
 
-def uv_per_metre(hit: Hit) -> float:
-    """UV units per metre on the hit face: sqrt(UV area / world area)."""
+def face_areas(hit: Hit) -> tuple[float, float]:
+    """World area and UV area of the hit face."""
     mesh = hit.obj.data
     uv = mesh.uv_layers.active
     poly = mesh.polygons[hit.polygon]
@@ -121,7 +121,21 @@ def uv_per_metre(hit: Hit) -> float:
     def area(points):
         return sum(((points[i] - points[0]).cross(points[i + 1] - points[0])).length for i in range(1, len(points) - 1)) / 2
 
-    world_area, uv_area = area(world), area(uvs)
+    return area(world), area(uvs)
+
+
+def textured_hit(hits: list[Hit]) -> Hit:
+    """The first hit whose face has a texture scale (world and UV area above zero): a
+    sliver face at a UV seam has none (WOR-2519)."""
+    for hit in hits:
+        if min(face_areas(hit)) > 0:
+            return hit
+    raise SystemExit(f"none of the {len(hits)} hits is on a face with world and UV area")
+
+
+def uv_per_metre(hit: Hit) -> float:
+    """UV units per metre on the hit face: sqrt(UV area / world area)."""
+    world_area, uv_area = face_areas(hit)
     if world_area <= 0 or uv_area <= 0:
         raise SystemExit(f"{hit.obj.name} face {hit.polygon}: zero area (world {world_area}, UV {uv_area})")
     return math.sqrt(uv_area / world_area)
@@ -161,7 +175,7 @@ def find_floor(probe: Vector, walls: dict) -> dict:
     floor_material = by_material.most_common(1)[0][0]
     floor = [h for h in floor_hits if _material_name(h) == floor_material]
     floor_z = sorted(h.location.z for h in floor)[len(floor) // 2]
-    return {"floor": floor[0], "floor_z": floor_z, "floor_votes": dict(by_material.most_common(5))}
+    return {"floor": textured_hit(floor), "floor_z": floor_z, "floor_votes": dict(by_material.most_common(5))}
 
 
 def is_open_clip(name: str) -> bool:

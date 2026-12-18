@@ -37,6 +37,21 @@ def _normal(corners):
     return (u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0])
 
 
+class FloorSampleTests(unittest.TestCase):
+    """WOR-2519: a floor hit on a face with zero UV area (a sliver at a seam) has no
+    texture scale, so the rig samples the floor on a hit whose face has one."""
+
+    def test_skips_a_face_with_zero_uv_area(self):
+        areas = {"sliver": (2.0, 0.0), "tile": (2.0, 0.5)}
+        with mock.patch.object(rig, "face_areas", side_effect=lambda h: areas[h]):
+            self.assertEqual(rig.textured_hit(["sliver", "tile"]), "tile")
+
+    def test_no_textured_face_stops(self):
+        with mock.patch.object(rig, "face_areas", return_value=(2.0, 0.0)):
+            with self.assertRaises(SystemExit):
+                rig.textured_hit(["sliver"])
+
+
 class BandHeightTests(unittest.TestCase):
     def test_bands_cover_floor_to_ceiling(self):
         bands = rig.band_heights(10.0, 4)
