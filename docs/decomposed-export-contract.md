@@ -153,6 +153,10 @@ sub-directory, so they are not system skies.
   a linear (1.174) and a Catmull-Rom (1.1925) reading of the authored curve,
   so the engine's curve shape is not fixed by this one point. The index gives
   the authored curve, not an evaluated intensity.
+- Progress (WOR-2494): the command writes `skybox: finding the system skies`,
+  then `skybox: <done>/<count> baking the <system> sky` before each sky, to
+  stderr. The index goes to stdout. The Blender add-on's Export System Skies
+  button reads these lines for its progress bar.
 
 ### Game physics (`include_physics`)
 

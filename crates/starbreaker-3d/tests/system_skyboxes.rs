@@ -41,7 +41,15 @@ fn index_records_a_world_per_system() {
         .map(|entry| p4k.read(entry).unwrap())
         .expect("no Game2.dcb or Game.dcb in the P4k");
     let db = starbreaker_datacore::Database::from_bytes(&dcb).unwrap();
-    let index = export_system_skyboxes(&p4k, &db, &root).unwrap();
+    let mut progress = Vec::new();
+    let index = export_system_skyboxes(&p4k, &db, &root, &mut |done, count, system| {
+        progress.push((done, count, system.to_string()));
+    })
+    .unwrap();
+    // One progress call before each sky, in index order (the add-on's progress bar).
+    let expected: Vec<(usize, usize, String)> =
+        ["nyx", "pyro", "stanton"].iter().enumerate().map(|(i, s)| (i, 3, s.to_string())).collect();
+    assert_eq!(progress, expected);
     let written: serde_json::Value = serde_json::from_slice(&std::fs::read(root.join(SKYBOX_INDEX)).unwrap()).unwrap();
     assert_eq!(written, index);
     let skies = written["skyboxes"].as_array().unwrap();

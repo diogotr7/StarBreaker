@@ -124,5 +124,16 @@ Records); engine research is in `../docs/star-citizen-lighting-research.md`.
   first system sky (kept as a scene ID property with a fake user so a save keeps it). Enum items
   have stable numbers (CRC-32 of the system name), so re-exports keep the saved choice. The Star
   Lamp is one sun lamp, `StarBreaker System Star`; its direction is the way the light travels.
-  It has no data default until the index has a `star` object (WOR-2461). A zero
+  Choosing a system sets the lamp colour to the star `color` and the strength to
+  `π · params.intensity1` (engine sun rule, `docs/engine-light-ambient-exposure-rule.md`;
+  `SystemStar.lamp_strength`, WOR-2494). Open: `intensity1` is the first point of the authored
+  distance curve (a package has no position in the system), and the engine's
+  SunSpectralRadianceToLuminance factor is not in the data. The direction stays the user's
+  setting: every current star is at its system origin, so there is no data direction. A zero
   direction leaves the lamp unchanged and the panel shows an error.
+- **Export System Skies button** (WOR-2494, `skybox_export.py`, bpy-free call and parse in
+  `skybox_export_command.py`): runs `starbreaker skybox export <export root>` as a `CliJob`
+  polled by a modal timer (the WOR-2436 pattern: import progress bar, Esc cancels, navigation
+  passes through). The bar reads the `skybox: <done>/<count> ...` stderr lines. The panel shows
+  the button when the export folder has no `Data/skyboxes.json`, and a re-export icon next to
+  the System Sky choice when it has one.

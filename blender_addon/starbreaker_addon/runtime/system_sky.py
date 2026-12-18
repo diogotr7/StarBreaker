@@ -7,8 +7,9 @@ without one gets back the world that was active before the first system sky).
 Each choice has a stable number (CRC-32 of the system name), so a re-export that
 adds a system does not change the saved choice.
 ``sync_star_lamp`` keeps one sun lamp for the system star in step with the
-scene settings. The lamp has no data default yet: the index has no ``star``
-object until the exporter writes it, so the user sets strength and direction.
+scene settings. ``system_star`` gives the chosen system's star from the index:
+its colour and strength are the lamp defaults (WOR-2494). The direction stays
+the user's: a package has no position in the system to aim from.
 """
 
 from __future__ import annotations
@@ -22,7 +23,7 @@ import bpy
 
 from .constants import SCENE_WORLD_BEFORE_SYSTEM_SKY_PROP
 from .skybox_world import apply_package_world, apply_skybox_world, find_skybox_world
-from .system_skybox_index import SystemSkybox, index_path, load_index
+from .system_skybox_index import SystemSkybox, SystemStar, index_path, load_index
 
 if TYPE_CHECKING:
     from ..manifest import PackageBundle
@@ -60,6 +61,12 @@ def system_sky_items(export_root: Path | None) -> list[tuple[str, str, str, str,
         description = f"The {sky.system} system sky from Data/skyboxes.json"
         items.append((sky.system, sky.system.capitalize(), description, "", _item_number(sky.system)))
     return items
+
+
+def system_star(export_root: Path | None, system: str) -> SystemStar | None:
+    """The star of ``system`` in the index; None for the package world or no star data."""
+    sky = next((sky for sky in system_skies(export_root) or () if sky.system == system), None)
+    return sky.star if sky is not None else None
 
 
 def _restore_world_before(scene: bpy.types.Scene) -> None:
@@ -121,6 +128,7 @@ def sync_star_lamp(
     enabled: bool,
     strength: float,
     direction: tuple[float, float, float],
+    color: tuple[float, float, float],
 ) -> bpy.types.Object | None:
     """Create, update or remove the system star sun lamp of the scene."""
     lamp = bpy.data.objects.get(STAR_LAMP_NAME)
@@ -137,5 +145,6 @@ def sync_star_lamp(
     if lamp.name not in scene.collection.objects:
         scene.collection.objects.link(lamp)
     lamp.data.energy = strength
+    lamp.data.color = tuple(color)
     lamp.rotation_euler = star_rotation(tuple(direction))
     return lamp

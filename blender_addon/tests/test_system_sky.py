@@ -1,7 +1,8 @@
 """System sky choice and star lamp (WOR-2463), with a stub bpy.
 
 The choice comes from ``Data/skyboxes.json`` (only entries with ``world``); a
-choice sets the world background as a package ``world`` does.
+choice sets the world background as a package ``world`` does. Each entry's
+``star`` gives the lamp's game-data colour and strength (WOR-2494).
 """
 
 import importlib
@@ -44,8 +45,13 @@ def _world(name):
             "environment": f"Data/Skies/{name}.world.exr", "strength": 1.0}
 
 
+PYRO_STAR = {
+    "entity": "pyroStar", "class": "EntityClassDefinition.SunLight", "position": [0.0, 0.0, 0.0],
+    "color": [1.0, 0.708, 0.546], "params": {"dist1": 0.0, "intensity1": 2.0, "intensity2": 1.0},
+}
+
 DOC = {"skyboxes": [
-    {"system": "pyro", "world": _world("pyro")},
+    {"system": "pyro", "world": _world("pyro"), "star": PYRO_STAR},
     {"system": "nyx", "world": _world("nyx")},
     {"system": "stanton", "container": "Data/stanton_skybox.socpak", "error": "layered cards"},
 ]}
@@ -158,6 +164,29 @@ class IndexTests(unittest.TestCase):
         skies = INDEX.parse_index(DOC)
         self.assertEqual([sky.system for sky in skies], ["nyx", "pyro"])
         self.assertEqual(skies[0].world.environment, "Data/Skies/nyx.world.exr")
+
+    def test_star_gives_colour_and_strength(self):
+        star = INDEX.parse_index(DOC)[1].star
+        self.assertEqual((star.entity, star.color, star.intensity), ("pyroStar", (1.0, 0.708, 0.546), 2.0))
+        # Engine sun rule: Blender sun strength = pi x the star's intensity.
+        self.assertAlmostEqual(star.lamp_strength, math.pi * 2.0)
+        self.assertIsNone(INDEX.parse_index(DOC)[0].star)  # an index from before the star record
+
+    def test_bad_star_is_an_error(self):
+        for star in ("x", {"color": [1, 1], "params": {"intensity1": 1}}, {"color": [1, 1, 1], "params": {}},
+                     {"color": [1, 1, 1]}, {"color": [1, "a", 1], "params": {"intensity1": 1}}):
+            with self.assertRaises(ValueError, msg=star):
+                INDEX.parse_star(star)
+
+    def test_system_star_of_the_chosen_system(self):
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            (root / "Data").mkdir()
+            (root / "Data/skyboxes.json").write_text(json.dumps(DOC))
+            self.assertEqual(SKY.system_star(root, "pyro").color, (1.0, 0.708, 0.546))
+            self.assertIsNone(SKY.system_star(root, "nyx"))
+            self.assertIsNone(SKY.system_star(root, SKY.PACKAGE_WORLD))
+            self.assertIsNone(SKY.system_star(None, "pyro"))
 
     def test_index_without_skyboxes_list_is_an_error(self):
         with self.assertRaisesRegex(ValueError, "skyboxes"):
@@ -286,12 +315,12 @@ class StarLampTests(unittest.TestCase):
             SKY.star_rotation((0, 0, 0))
 
     def test_lamp_follows_the_settings_and_is_removed_when_off(self):
-        lamp = SKY.sync_star_lamp(self.scene, True, 3.0, (1.0, 0.0, 0.0))
+        lamp = SKY.sync_star_lamp(self.scene, True, 3.0, (1.0, 0.0, 0.0), (1.0, 1.0, 1.0))
         self.assertEqual((lamp.data.type, lamp.data.energy), ("SUN", 3.0))
         self.assertIn(SKY.STAR_LAMP_NAME, self.scene.collection.objects)
-        self.assertIs(SKY.sync_star_lamp(self.scene, True, 5.0, (0.0, 0.0, -1.0)), lamp)
-        self.assertEqual(lamp.data.energy, 5.0)
-        SKY.sync_star_lamp(self.scene, False, 5.0, (0.0, 0.0, -1.0))
+        self.assertIs(SKY.sync_star_lamp(self.scene, True, 5.0, (0.0, 0.0, -1.0), (1.0, 0.7, 0.5)), lamp)
+        self.assertEqual((lamp.data.energy, lamp.data.color), (5.0, (1.0, 0.7, 0.5)))
+        SKY.sync_star_lamp(self.scene, False, 5.0, (0.0, 0.0, -1.0), (1.0, 0.7, 0.5))
         self.assertNotIn(SKY.STAR_LAMP_NAME, self.bpy.data.objects)
 
 

@@ -178,3 +178,7 @@ LIVE this finds `nyx`, `pyro` and `stanton`.
   space position, linear colour and full parameters. The Pyro capture
   (`reference/in-game/*/space/star_light.txt`) matches its direction, bulb
   size and colour; see the contract for the intensity-curve note.
+- **Blender** (WOR-2494): the Lighting settings button Export System Skies runs
+  this command on the package's export folder with a progress bar. Choosing a
+  system then sets the world and the Star Lamp colour and strength
+  (`π · intensity1`) from the index.

@@ -5,7 +5,8 @@
 //! A star container places no brush, so it is not a sky (its type can also be empty).
 //! A local backdrop (a ring or belt `_bg`) is a "Skybox OC" with brushes in a
 //! sub-directory of the system: no archive beside it places it, so it is not a sky.
-//! [`export_system_skyboxes`] writes each world EXR and the index `Data/skyboxes.json`;
+//! [`export_system_skyboxes`] writes each world EXR and the index `Data/skyboxes.json`
+//! and reports each sky to a progress callback before it bakes;
 //! each index entry also holds the system's `star` light (`star::system_star`).
 
 use std::path::Path;
@@ -44,24 +45,32 @@ pub fn system_skyboxes(p4k: &MappedP4k) -> Result<Vec<String>, Error> {
 }
 
 /// Bakes every system sky under `output_root` and writes the index.
-/// Returns the index JSON.
+/// Returns the index JSON. `progress(done, count, system)` is called before
+/// each sky is baked (`done` skies of `count` are baked).
 ///
 /// Each index entry carries either the baked `world` or the `error` that
 /// refused the bake, and the system `star`. It fails when no sky bakes at
 /// all, or when a system's star cannot be read.
-pub fn export_system_skyboxes(p4k: &MappedP4k, db: &Database, output_root: &Path) -> Result<serde_json::Value, Error> {
+pub fn export_system_skyboxes(
+    p4k: &MappedP4k,
+    db: &Database,
+    output_root: &Path,
+    progress: &mut dyn FnMut(usize, usize, &str),
+) -> Result<serde_json::Value, Error> {
     let mut files = OutputFiles::with_stream_root(Some(output_root.to_path_buf()));
     let mut skies = Vec::new();
     let mut baked = 0;
-    for path in system_skyboxes(p4k)? {
-        let system = system_name(&path)?;
-        let star = system_star(p4k, db, &path)?;
-        let entry = match export_world(p4k, &path, &mut files) {
+    let paths = system_skyboxes(p4k)?;
+    for (done, path) in paths.iter().enumerate() {
+        let system = system_name(path)?;
+        progress(done, paths.len(), &system);
+        let star = system_star(p4k, db, path)?;
+        let entry = match export_world(p4k, path, &mut files) {
             Ok(world) => {
                 baked += 1;
                 serde_json::json!({ "system": system, "world": world, "star": star })
             }
-            Err(error) => serde_json::json!({ "system": system, "container": normalize_source_path(p4k, &path), "error": error.to_string(), "star": star }),
+            Err(error) => serde_json::json!({ "system": system, "container": normalize_source_path(p4k, path), "error": error.to_string(), "star": star }),
         };
         skies.push(entry);
     }

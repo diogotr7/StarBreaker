@@ -83,3 +83,7 @@ Lessons for the test suite, headless Blender probes and UI screenshots. Moved fr
   A paint step is one object: one large relief-POM host (Aurora Mk2 `geo_nose`, 63 slots) is a
   4-9 s step that no budget splits. Wall time on the shared machine varies by +-20 %: run
   before/after pairs 3 times in alternating order and compare means.
+- A render proof needs an export made with `--shader-graphs`: without it every translated material
+  is "missing data" and the ship renders flat magenta (WOR-2494). `scripts/skybox_export_button_probe.py`
+  runs a modal CLI operator in a window and records the progress texts and the longest UI gap.
+  With no shell `&`, start Xvfb from a small Python `subprocess.Popen` wrapper and terminate it by PID.

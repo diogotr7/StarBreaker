@@ -167,6 +167,7 @@ SCENE_WORLD_BEFORE_SYSTEM_SKY_PROP = "starbreaker_world_before_system_sky"
 SCENE_STAR_LAMP_PROP = "starbreaker_star_lamp"
 SCENE_STAR_STRENGTH_PROP = "starbreaker_star_strength"
 SCENE_STAR_DIRECTION_PROP = "starbreaker_star_direction"
+SCENE_STAR_COLOR_PROP = "starbreaker_star_color"
 LIGHTING_MODE_GAME_MATCH = "GAME_MATCH"
 LIGHTING_MODE_REALISTIC = "REALISTIC"
 SCENE_LIGHTING_MODE_DEFAULT = LIGHTING_MODE_REALISTIC
