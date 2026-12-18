@@ -21,20 +21,23 @@ use crate::{Error, IncludedObjects};
 /// Index of the exported system skies, relative to the export root.
 pub const SKYBOX_INDEX: &str = "Data/skyboxes.json";
 
-/// Socpak paths of every system sky, sorted.
+/// Socpak paths of every system sky, sorted by system name (then path).
 pub fn system_skyboxes(p4k: &MappedP4k) -> Result<Vec<String>, Error> {
     let candidates: Vec<&str> = p4k.entries().iter()
         .map(|entry| entry.name.as_str())
         .filter(|name| name.to_ascii_lowercase().ends_with(".socpak"))
         .collect();
-    let mut found: Vec<String> = candidates.par_iter()
+    let found: Vec<String> = candidates.par_iter()
         .map(|path| is_system_sky(p4k, path).map(|sky| sky.then(|| (*path).to_owned())))
         .collect::<Result<Vec<_>, Error>>()?
         .into_iter()
         .flatten()
         .collect();
-    found.sort_by_key(|path| path.to_ascii_lowercase());
-    Ok(found)
+    let mut keyed = found.into_iter()
+        .map(|path| Ok(((system_name(&path)?.to_ascii_lowercase(), path.to_ascii_lowercase()), path)))
+        .collect::<Result<Vec<_>, Error>>()?;
+    keyed.sort();
+    Ok(keyed.into_iter().map(|(_, path)| path).collect())
 }
 
 /// Bakes every system sky under `output_root` and writes the index.
@@ -71,7 +74,7 @@ pub fn export_system_skyboxes(p4k: &MappedP4k, output_root: &Path) -> Result<ser
 
 /// The system is the directory that holds the sky and the system container
 /// that places it (see `system_placement`).
-fn system_name(path: &str) -> Result<String, Error> {
+pub fn system_name(path: &str) -> Result<String, Error> {
     let mut parts = path.rsplit(['/', '\\']);
     parts.next();
     parts.next().map(str::to_owned)

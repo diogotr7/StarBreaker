@@ -620,6 +620,11 @@ fn compute_mip_size(
         }
     }
 
+    // Legacy half-float RGBA (FourCC 113): the header need not set rgb_bit_count.
+    if dxt10.is_none() && u32::from_le_bytes(pf.four_cc) == crate::float::D3DFMT_A16B16G16R16F {
+        return (w as usize) * (h as usize) * crate::float::BYTES_PER_PIXEL;
+    }
+
     // Legacy uncompressed: use rgb_bit_count
     let bpp = { pf.rgb_bit_count } as usize;
     let byte_pp = if bpp > 0 { bpp / 8 } else { 4 }; // default to 32-bit
@@ -858,7 +863,7 @@ fn dxgi_uncompressed_bpp(dxgi_format: u32) -> Option<usize> {
         49 => Some(2),      // R8G8_UNORM
         28 | 29 => Some(4), // R8G8B8A8_UNORM / SRGB
         87 | 91 => Some(4), // B8G8R8A8_UNORM / SRGB
-        10 => Some(8),      // R16G16B16A16_FLOAT
+        10 => Some(crate::float::BYTES_PER_PIXEL), // R16G16B16A16_FLOAT
         _ => None,
     }
 }

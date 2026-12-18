@@ -7,7 +7,7 @@ mod sampling;
 mod systems;
 mod texture;
 
-pub use systems::{SKYBOX_INDEX, export_system_skyboxes, system_skyboxes};
+pub use systems::{SKYBOX_INDEX, export_system_skyboxes, system_name, system_skyboxes};
 
 use std::collections::BTreeMap;
 
