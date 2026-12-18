@@ -403,6 +403,11 @@ pub fn bytes4_data(values: &[[u8; 4]]) -> Vec<u8> {
 
 // ── Datablock builders ────────────────────────────────────────────────────────
 
+/// `G_FILE_COMPRESS` in `FileGlobal.fileflags` (Blender `BKE_global.hh`, read from a
+/// Blender 5.3 save). An opened file is saved compressed only when this bit is set;
+/// the zstd magic of the file alone does not carry it over (WOR-2491).
+pub const G_FILE_COMPRESS: i32 = 1 << 1;
+
 pub fn build_file_global(screen_ptr: u64, scene_ptr: u64, view_layer_ptr: u64) -> Vec<u8> {
     let mut data = vec![0u8; FILE_GLOBAL_SIZE];
     data[0..4].copy_from_slice(b"5.01");
@@ -411,6 +416,7 @@ pub fn build_file_global(screen_ptr: u64, scene_ptr: u64, view_layer_ptr: u64) -
     write_ptr(&mut data, 16, screen_ptr);  // curscreen @ offset 16
     write_ptr(&mut data, 24, scene_ptr);   // curscene @ offset 24
     write_ptr(&mut data, 32, view_layer_ptr);  // cur_view_layer @ offset 32
+    data[48..52].copy_from_slice(&G_FILE_COMPRESS.to_le_bytes()); // fileflags @ offset 48
     data
 }
 
@@ -2251,6 +2257,15 @@ mod tests {
         assert_eq!(f(6832), 10.0, "eevee.clamp_surface_indirect");
     }
     
+    #[test]
+    fn file_global_marks_the_file_compressed() {
+        // Blender saves an opened file compressed only when FileGlobal.fileflags has
+        // G_FILE_COMPRESS; the zstd magic alone does not keep it (WOR-2491).
+        let data = build_file_global(1, 2, 3);
+        let fileflags = i32::from_le_bytes(data[48..52].try_into().unwrap());
+        assert_eq!(fileflags & G_FILE_COMPRESS, G_FILE_COMPRESS);
+    }
+
     #[test]
     fn test_zstd_compression_roundtrip() {
         use std::io::Read;
