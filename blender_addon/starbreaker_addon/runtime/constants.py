@@ -276,6 +276,13 @@ TO_PRINCIPLED_GLASS_IOR = 1.05
 # ``(1 + sqrt(0.02)) / (1 - sqrt(0.02))``, about 1.33. From the engine's shader source.
 TO_PRINCIPLED_COAT_ROUGHNESS = 0.0
 TO_PRINCIPLED_COAT_IOR = (1.0 + 0.02**0.5) / (1.0 - 0.02**0.5)
+# ``SB To Principled`` added specular (Game match, WOR-2441): the engine's environment Fresnel,
+# ``ShadeLib`` ``EnvProbeGGXApprox(F0, gloss, NdotV)``: with ``F = saturate(1 - NdotV)^5``,
+# ``rgb = lerp(F0, saturate(mean(F0) / 0.02), F / (40 - 39 * gloss))`` and ``a = lerp(0.02, 1, F)``,
+# the coat's share of the specular (``MergedTiledShading``). From the engine's shader source.
+ENV_FRESNEL_DIELECTRIC_F0 = 0.02
+ENV_FRESNEL_ROUGH_DIVISOR = 40.0
+ENV_FRESNEL_GLOSS_DIVISOR_SLOPE = 39.0
 # Blender's neutral Principled "Specular IOR Level": the dielectric specular of the IOR as it is
 # (a Blender definition, not game data). Game match sets it to 0 on the main BSDF (WOR-2092).
 PRINCIPLED_NEUTRAL_SPECULAR_LEVEL = 0.5

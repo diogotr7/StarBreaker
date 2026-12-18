@@ -24,7 +24,8 @@ The standard content has the coat: its weight is the graph's ``coat`` (0 if none
 ``cloth`` and ``clear_coat`` take a graph whose shader selects cloth or clear coat for each
 pixel (contract, "Lighting type").
 Each Principled type adds its specular to the diffuse in Game match, as the engine does, and
-layers it in Realistic (``_added_specular``, WOR-2092).
+layers it in Realistic (``_added_specular``, WOR-2092). In Game match that specular has the engine's
+environment Fresnel, which stays near F0 at a grazing view (``_env_fresnel``, WOR-2441).
 """
 
 from __future__ import annotations
@@ -34,6 +35,9 @@ from typing import Any, Callable
 import bpy
 
 from ..constants import (
+    ENV_FRESNEL_DIELECTRIC_F0,
+    ENV_FRESNEL_GLOSS_DIVISOR_SLOPE,
+    ENV_FRESNEL_ROUGH_DIVISOR,
     HAIR_FRESNEL_F0,
     HAIR_REFLECTANCE_DECODE,
     PRINCIPLED_NEUTRAL_SPECULAR_LEVEL,
@@ -73,9 +77,11 @@ from .graph_layout import arrange
 #: red and do not render green (WOR-2363).
 #: Glass version 8: a view through glass (a ray refracted by a glass in front) sees the glass too, so
 #: glass behind refracting glass keeps its tint (WOR-2420).
-TO_PRINCIPLED_VERSION = 9
-TO_PRINCIPLED_SUBSURFACE_VERSION = 10
-TO_PRINCIPLED_HAIR_VERSION = 10
+#: Version 10 (each Principled type; skin, eye and hair 11): in Game match the added specular is a
+#: Glossy BSDF with the engine's environment Fresnel, and the coat lobe has no specular (WOR-2441).
+TO_PRINCIPLED_VERSION = 10
+TO_PRINCIPLED_SUBSURFACE_VERSION = 11
+TO_PRINCIPLED_HAIR_VERSION = 11
 TO_PRINCIPLED_UNLIT_VERSION = 8
 TO_PRINCIPLED_GLASS_VERSION = 8
 TO_PRINCIPLED_HAIR_LOBES_VERSION = 4
@@ -96,10 +102,10 @@ _NEUTRAL = {"alpha": 1.0, "discard": 0.0, "cloth": 0.0, "transmittance": 0.0, "c
 
 
 def _standard(nodes: Any, links: Any, value: dict[str, Any], math: Callable[..., Any]) -> Any:
-    return _added_specular(nodes, links, _principled(nodes, links, value, math), math)
+    return _added_specular(nodes, links, _principled(nodes, links, value, math), value, math)
 
 
-def _added_specular(nodes: Any, links: Any, shader: Any, math: Callable[..., Any]) -> Any:
+def _added_specular(nodes: Any, links: Any, shader: Any, value: dict[str, Any], math: Callable[..., Any]) -> Any:
     """In Game match, the specular and coat of ``shader`` (a Principled BSDF output) are added to its diffuse, not layered (WOR-2092).
 
     The engine's diffuse is ``DiffuseLambert(NdotL) = NdotL`` and its lighting adds ``diffuse *
@@ -109,11 +115,15 @@ def _added_specular(nodes: Any, links: Any, shader: Any, math: Callable[..., Any
     The coat does not dim it either: the engine adds the coat's reflection (``ShadeLib``
     ``SpecularGGX``: ``+ clearCoat * ccD * ccG * ccF``) and lerps only the specular to the coat's
     probe reflection (``MergedTiledShading``). The Principled coat dims all beneath it.
-    In Game match the main BSDF has no dielectric specular (Specular IOR Level 0) and no coat, and
-    a second Principled BSDF with a black base gives the same lobe (roughness, IOR, tint, normal)
-    under the same coat, added with the opacity as its weight. This is less physically real (the
-    sum is not energy conserving), so Realistic keeps the layers: there the flag gives the lobe
-    weight 0 and the main BSDF its neutral specular and its coat.
+    In Game match the main BSDF has no dielectric specular (Specular IOR Level 0) and no coat. A
+    Glossy BSDF gives the specular (same roughness and normal) and a second Principled BSDF with a
+    black base and no specular gives the coat; both are added with the opacity as their weight.
+    This is less physically real (the sum is not energy conserving), so Realistic keeps the layers:
+    there the flag gives the added lobes weight 0 and the main BSDF its neutral specular and its coat.
+
+    The Glossy colour is the engine's environment Fresnel (``_env_fresnel``, WOR-2441): it stays near
+    F0 at a grazing view, where the Principled Fresnel goes to white. Shimmerscale (green F0 over a
+    purple diffuse) keeps a green reflection, not a white rim.
     """
     main = shader.node
     flag = game_match_flag(nodes)
@@ -123,22 +133,66 @@ def _added_specular(nodes: Any, links: Any, shader: Any, math: Callable[..., Any
     coat = _input_socket(main, "Coat Weight").links[0].from_socket
     links.new(math("MULTIPLY", coat, realistic, label="Layered Coat"), _input_socket(main, "Coat Weight"))
     lobe = nodes.new("ShaderNodeBsdfPrincipled")
-    lobe.label = "Added Specular"
+    lobe.label = "Added Coat"
     _input_socket(lobe, "Base Color").default_value = (0.0, 0.0, 0.0, 1.0)
-    _input_socket(lobe, "Specular IOR Level").default_value = PRINCIPLED_NEUTRAL_SPECULAR_LEVEL
+    _input_socket(lobe, "Specular IOR Level").default_value = 0.0
     _input_socket(lobe, "Coat Roughness").default_value = TO_PRINCIPLED_COAT_ROUGHNESS
     _input_socket(lobe, "Coat IOR").default_value = TO_PRINCIPLED_COAT_IOR
     links.new(coat, _input_socket(lobe, "Coat Weight"))
-    for socket_name in ("Roughness", "IOR", "Specular Tint", "Normal", "Coat Normal"):
+    for socket_name in ("Normal", "Coat Normal"):
         links.new(_input_socket(main, socket_name).links[0].from_socket, _input_socket(lobe, socket_name))
+    glossy = nodes.new("ShaderNodeBsdfAnisotropic")  # the Glossy BSDF
+    glossy.label, glossy.distribution = "Added Specular", "MULTI_GGX"
+    links.new(_env_fresnel(nodes, links, value, coat, math), glossy.inputs["Color"])
+    for socket_name in ("Roughness", "Normal"):
+        links.new(_input_socket(main, socket_name).links[0].from_socket, glossy.inputs[socket_name])
+    added = nodes.new("ShaderNodeAddShader")
+    links.new(lobe.outputs[0], added.inputs[0])
+    links.new(glossy.outputs[0], added.inputs[1])
     opacity = _input_socket(main, "Alpha").links[0].from_socket
     weight = nodes.new("ShaderNodeMixShader")  # an unlinked first shader: no closure
     links.new(math("MULTIPLY", flag, opacity, label="Added Specular Weight"), weight.inputs[0])
-    links.new(lobe.outputs[0], weight.inputs[2])
+    links.new(added.outputs[0], weight.inputs[2])
     both = nodes.new("ShaderNodeAddShader")
     links.new(shader, both.inputs[0])
     links.new(weight.outputs[0], both.inputs[1])
     return both.outputs[0]
+
+
+def _env_fresnel(nodes: Any, links: Any, value: dict[str, Any], coat: Any, math: Callable[..., Any]) -> Any:
+    """The engine's specular colour (WOR-2441): ``EnvProbeGGXApprox`` (``ShadeLib``) as
+    ``MergedTiledShading`` uses it, ``specular *= envFresnel.rgb`` then ``lerp(specular, coat
+    reflection, envFresnel.a * coat)``. With ``F = saturate(1 - N.V)^5``: ``rgb = lerp(F0,
+    saturate(mean(F0) / 0.02), F / (40 - 39 * smoothness))``, ``a = lerp(0.02, 1, F)``. The colour is
+    ``rgb * (1 - coat * a)``; the coat lobe adds the coat reflection."""
+    geometry = nodes.new("ShaderNodeNewGeometry")
+    facing = nodes.new("ShaderNodeVectorMath")
+    facing.operation, facing.label = "DOT_PRODUCT", "N.V"
+    links.new(value["normal"], facing.inputs[0])
+    links.new(geometry.outputs["Incoming"], facing.inputs[1])
+    away = math("SUBTRACT", 1.0, facing.outputs["Value"], label="Saturate 1 - N.V")
+    away.node.use_clamp = True
+    grazing = math("POWER", away, 5.0, label="Fresnel Weight")
+    gloss_divisor = math("SUBTRACT", ENV_FRESNEL_ROUGH_DIVISOR,
+                         math("MULTIPLY", ENV_FRESNEL_GLOSS_DIVISOR_SLOPE, value["smoothness"]))
+    mean = nodes.new("ShaderNodeVectorMath")
+    mean.operation, mean.label = "DOT_PRODUCT", "Mean F0"
+    links.new(value["reflectance"], mean.inputs[0])
+    mean.inputs[1].default_value = (1.0 / 3.0,) * 3
+    f90 = math("DIVIDE", mean.outputs["Value"], ENV_FRESNEL_DIELECTRIC_F0, label="F90")
+    f90.node.use_clamp = True
+    fresnel = nodes.new("ShaderNodeMix")
+    fresnel.data_type, fresnel.factor_mode, fresnel.clamp_factor, fresnel.label = "VECTOR", "NON_UNIFORM", False, "Env Fresnel"
+    links.new(math("DIVIDE", grazing, gloss_divisor, label="Env Fresnel Weight"), fresnel.inputs[1])
+    links.new(value["reflectance"], fresnel.inputs[4])
+    links.new(f90, fresnel.inputs[5])
+    share = math("MULTIPLY_ADD", grazing, 1.0 - ENV_FRESNEL_DIELECTRIC_F0, ENV_FRESNEL_DIELECTRIC_F0, label="Coat Share")
+    keep = math("SUBTRACT", 1.0, math("MULTIPLY", coat, share), label="Specular Under Coat")
+    colour = nodes.new("ShaderNodeVectorMath")
+    colour.operation, colour.label = "SCALE", "Specular Colour"
+    links.new(fresnel.outputs[1], colour.inputs[0])
+    links.new(keep, colour.inputs[3])
+    return colour.outputs[0]
 
 
 def _principled(nodes: Any, links: Any, value: dict[str, Any], math: Callable[..., Any]) -> Any:
@@ -225,7 +279,7 @@ def _subsurface(nodes: Any, links: Any, value: dict[str, Any], math: Callable[..
     _input_socket(principled, "Subsurface Radius").default_value = SKIN_SUBSURFACE_RADIUS
     widen = math("ADD", 1.0, math("MULTIPLY", value["transmittance"], SKIN_TRANSMITTANCE_SCALE_GAIN))
     links.new(math("MULTIPLY", widen, SKIN_SUBSURFACE_SCALE, label="Subsurface Scale"), _input_socket(principled, "Subsurface Scale"))
-    return _added_specular(nodes, links, shader, math)
+    return _added_specular(nodes, links, shader, value, math)
 
 
 def _sheen(nodes: Any, links: Any, value: dict[str, Any], math: Callable[..., Any]) -> Any:
@@ -237,7 +291,7 @@ def _sheen(nodes: Any, links: Any, value: dict[str, Any], math: Callable[..., An
     """
     shader = _principled(nodes, links, value, math)
     links.new(value["cloth"], _input_socket(shader.node, "Sheen Weight"))
-    return _added_specular(nodes, links, shader, math)
+    return _added_specular(nodes, links, shader, value, math)
 
 
 def _glass(nodes: Any, links: Any, value: dict[str, Any], math: Callable[..., Any]) -> Any:

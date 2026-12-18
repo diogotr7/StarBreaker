@@ -5,9 +5,14 @@ The engine lights the diffuse with ``DiffuseLambert(NdotL) = NdotL`` and adds th
 Principled BSDF puts its dielectric specular as a layer over the diffuse and dims the diffuse by
 the layer's albedo, more at glancing views (400i white paint: diffuse colour 0.68 face-on, 0.50
 where the glossy colour is above 0.2; the game's albedo is a flat 0.672). In Game match the main
-Principled has no dielectric specular (Specular IOR Level 0) and no coat, and a second Principled with
-a black base gives the same specular lobe and coat, added with the opacity as its weight. Realistic
-keeps the layers.
+Principled has no dielectric specular (Specular IOR Level 0) and no coat; a Glossy BSDF gives the
+specular and a second Principled with a black base the coat, added with the opacity as their weight.
+Realistic keeps the layers.
+
+The Glossy colour is the engine's environment Fresnel (WOR-2441): ``ShadeLib`` ``EnvProbeGGXApprox``,
+``lerp(F0, saturate(mean(F0) / 0.02), (1 - N.V)^5 / (40 - 39 * gloss))``, times
+``1 - coat * lerp(0.02, 1, (1 - N.V)^5)`` (``MergedTiledShading``). It stays near F0 at a grazing
+view, where Principled's Fresnel goes to white.
 """
 
 from __future__ import annotations
@@ -50,30 +55,35 @@ class DiffuseLayerTests(unittest.TestCase):
         mix = top.inputs[1].links[0].from_node
         self.assertEqual((main.bl_idname, mix.bl_idname), ("ShaderNodeBsdfPrincipled", "ShaderNodeMixShader"))
         self.assertEqual(mix.inputs[1].links, [], "Realistic side of the mix: no closure")
-        lobe = mix.inputs[2].links[0].from_node
-        self.assertEqual(lobe.bl_idname, "ShaderNodeBsdfPrincipled")
+        added = mix.inputs[2].links[0].from_node
+        self.assertEqual(added.bl_idname, "ShaderNodeAddShader")
+        lobe, glossy = (added.inputs[i].links[0].from_node for i in (0, 1))
+        self.assertEqual((lobe.bl_idname, glossy.bl_idname), ("ShaderNodeBsdfPrincipled", "ShaderNodeBsdfAnisotropic"))
         # The main Principled is the first one, so readers that take the first find it.
         self.assertIs(next(n for n in tree.nodes if n.bl_idname == "ShaderNodeBsdfPrincipled"), main)
-        return node, main, mix, lobe
+        return node, main, mix, lobe, glossy
 
     def test_game_match_takes_the_specular_layer_off_the_diffuse(self) -> None:
         for lighting_type in LIT_TYPES:
             with self.subTest(lighting_type=lighting_type):
-                node, main, _, _ = self.parts(lighting_type)
+                node, main, _, _, _ = self.parts(lighting_type)
                 level = main.inputs["Specular IOR Level"]
                 self.assertEqual(self.value(level, node, game_match=False), NEUTRAL_SPECULAR)
                 self.assertEqual(self.value(level, node, game_match=True), 0.0)
 
-    def test_the_added_lobe_is_the_same_specular_on_black(self) -> None:
+    def test_the_added_lobes_are_the_same_specular_and_a_coat_on_black(self) -> None:
         for lighting_type in LIT_TYPES:
             with self.subTest(lighting_type=lighting_type):
-                node, main, _, lobe = self.parts(lighting_type)
+                node, main, _, lobe, glossy = self.parts(lighting_type)
                 self.assertEqual(tuple(lobe.inputs["Base Color"].default_value[:3]), (0.0, 0.0, 0.0))
                 self.assertEqual(lobe.inputs["Base Color"].links, [])
-                self.assertEqual(lobe.inputs["Specular IOR Level"].default_value, NEUTRAL_SPECULAR)
+                # The specular is the Glossy lobe: the coat lobe has none of its own.
+                self.assertEqual(lobe.inputs["Specular IOR Level"].default_value, 0.0)
                 self.assertEqual(lobe.inputs["Specular IOR Level"].links, [])
-                for name in ("Roughness", "IOR", "Specular Tint", "Normal"):
-                    self.assertIs(lobe.inputs[name].links[0].from_socket, main.inputs[name].links[0].from_socket, name)
+                self.assertEqual(glossy.distribution, "MULTI_GGX")
+                for name in ("Roughness", "Normal"):
+                    self.assertIs(glossy.inputs[name].links[0].from_socket, main.inputs[name].links[0].from_socket, name)
+                self.assertIs(lobe.inputs["Normal"].links[0].from_socket, main.inputs["Normal"].links[0].from_socket)
                 # Its weight is the opacity (the mix factor), so it has no alpha or glow of its own.
                 for name in ("Alpha", "Emission Color", "Sheen Weight"):
                     self.assertEqual(lobe.inputs[name].links, [], name)
@@ -85,7 +95,7 @@ class DiffuseLayerTests(unittest.TestCase):
 
         for lighting_type in LIT_TYPES:
             with self.subTest(lighting_type=lighting_type):
-                node, main, _, lobe = self.parts(lighting_type)
+                node, main, _, lobe, _ = self.parts(lighting_type)
                 node.inputs[base.TO_PRINCIPLED_INPUTS["coat"]].default_value = 0.8
                 self.assertAlmostEqual(self.value(main.inputs["Coat Weight"], node, game_match=False), 0.8)
                 self.assertEqual(self.value(main.inputs["Coat Weight"], node, game_match=True), 0.0)
@@ -95,13 +105,49 @@ class DiffuseLayerTests(unittest.TestCase):
                 self.assertEqual(lobe.inputs["Coat IOR"].default_value, TO_PRINCIPLED_COAT_IOR)
 
     def test_the_lobe_weight_is_the_opacity_in_game_match_only(self) -> None:
-        node, _, mix, _ = self.parts("standard")
+        node, _, mix, _, _ = self.parts("standard")
         for alpha, discard, expected in ((1.0, 0.0, 1.0), (0.25, 0.0, 0.25), (0.25, 1.0, 0.0)):
             with self.subTest(alpha=alpha, discard=discard):
                 node.inputs[base.TO_PRINCIPLED_INPUTS["alpha"]].default_value = alpha
                 node.inputs[base.TO_PRINCIPLED_INPUTS["discard"]].default_value = discard
                 self.assertAlmostEqual(self.value(mix.inputs["Fac"], node, game_match=True), expected)
                 self.assertEqual(self.value(mix.inputs["Fac"], node, game_match=False), 0.0)
+
+    def env_fresnel(self, lighting_type: str, reflectance, smoothness: float, coat: float, cosine: float):
+        node, _, _, _, glossy = self.parts(lighting_type)
+        inputs = base.TO_PRINCIPLED_INPUTS
+        node.inputs[inputs["reflectance"]].default_value = reflectance
+        node.inputs[inputs["smoothness"]].default_value = smoothness
+        node.inputs[inputs["coat"]].default_value = coat
+        node.inputs[inputs["normal"]].default_value = (0.0, 0.0, 1.0)
+        sine = (1.0 - cosine * cosine) ** 0.5
+        context = base.fake_nodes.FakeContext(scene={self.flag_name: 1.0}, incoming=(0.0, sine, cosine))
+        colour = glossy.inputs["Color"]
+        return base.fake_nodes.evaluate(colour.links[0].from_socket, context, (node, None))
+
+    def test_the_specular_colour_is_the_engine_environment_fresnel(self) -> None:
+        # Aurora Mk2 Shimmerscale: green F0 over a purple diffuse (WOR-2441).
+        green, gloss = (0.0513, 0.5776, 0.2159), 0.656
+        mean = sum(green) / 3.0
+        for cosine in (1.0, 0.5, 0.0):
+            with self.subTest(cosine=cosine):
+                weight = (1.0 - cosine) ** 5 / (40.0 - 39.0 * gloss)
+                expected = [f0 + (min(mean / 0.02, 1.0) - f0) * weight for f0 in green]
+                for got, want in zip(self.env_fresnel("standard", green, gloss, 0.0, cosine), expected):
+                    self.assertAlmostEqual(got, want, places=5)
+        # Face-on it is F0; at a grazing view it stays green, not white (Principled's Fresnel).
+        self.assertLess(self.env_fresnel("standard", green, gloss, 0.0, 0.0)[0], 0.2)
+
+    def test_the_coat_takes_its_share_of_the_specular(self) -> None:
+        # MergedTiledShading: specular = lerp(specular, coat reflection, envFresnel.a * coat), a = lerp(0.02, 1, F).
+        f0 = (0.04, 0.04, 0.04)
+        for cosine in (1.0, 0.0):
+            with self.subTest(cosine=cosine):
+                bare = self.env_fresnel("clear_coat", f0, 0.5, 0.0, cosine)
+                coated = self.env_fresnel("clear_coat", f0, 0.5, 0.8, cosine)
+                share = 0.02 + (1.0 - 0.02) * (1.0 - cosine) ** 5
+                for got, want in zip(coated, bare):
+                    self.assertAlmostEqual(got, want * (1.0 - 0.8 * share), places=5)
 
     def test_glass_unlit_and_hair_lobes_keep_their_own_closures(self) -> None:
         for lighting_type in ("glass", "unlit", "hair_lobes"):
