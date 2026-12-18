@@ -1887,9 +1887,14 @@ The exporter makes the graphs of the materials of one sidecar that are not
 in the index on all cores (the `--threads` setting). The files and the
 records are the same as on one thread.
 
-An export with `--skip-existing-assets` does not write a sidecar that is
-already in the export root. So the first export with the shader graph option
-to a root that has sidecars must be without `--skip-existing-assets`.
+An export always writes its material sidecars, also with
+`--skip-existing-assets` (CLI) and without "Overwrite existing assets" (app).
+A sidecar holds the export's shader graph records, so an existing sidecar of
+an older export or of one without the shader graph option has the same time
+as its `.mtl` but no records, and its materials import as missing data
+(WOR-2489). Only meshes, textures and shader graph files
+(`ExportedFileKind::may_keep_existing_copy`) keep an existing copy that has
+the time of its source.
 
 ### Pixel input bindings
 

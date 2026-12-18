@@ -1254,7 +1254,7 @@ fn should_skip_existing_decomposed_asset(
     file: &starbreaker_3d::ExportedFile,
     overwrite_existing_assets: bool,
 ) -> bool {
-    !overwrite_existing_assets && file.kind.is_reusable_asset()
+    !overwrite_existing_assets && file.kind.may_keep_existing_copy()
 }
 
 fn write_decomposed_file(
@@ -2462,7 +2462,7 @@ mod tests {
     }
 
     #[test]
-    fn skip_existing_assets_applies_to_reusable_shared_assets() {
+    fn skip_existing_assets_applies_to_source_determined_shared_assets() {
         let mesh = starbreaker_3d::ExportedFile {
             relative_path: "Data/Objects/Test/root.glb".into(),
             bytes: Vec::new(),
@@ -2481,7 +2481,9 @@ mod tests {
 
         assert!(should_skip_existing_decomposed_asset(&mesh, false));
         assert!(should_skip_existing_decomposed_asset(&texture, false));
-        assert!(should_skip_existing_decomposed_asset(&material, false));
+        // WOR-2489: a sidecar holds more than its source `.mtl` (shader graph
+        // records, the exporter's rules): an existing one can be stale.
+        assert!(!should_skip_existing_decomposed_asset(&material, false));
         assert!(!should_skip_existing_decomposed_asset(&mesh, true));
     }
 

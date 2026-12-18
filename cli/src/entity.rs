@@ -75,7 +75,7 @@ fn should_skip_existing_decomposed_asset(
     file: &starbreaker_3d::ExportedFile,
     skip_existing_assets: bool,
 ) -> bool {
-    skip_existing_assets && file.kind.is_reusable_asset()
+    skip_existing_assets && file.kind.may_keep_existing_copy()
 }
 
 pub(crate) fn write_decomposed_file(
@@ -269,9 +269,29 @@ fn days_from_civil(year: i32, month: u32, day: u32) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::{
-        prepare_decomposed_output_root, should_write_ui_only_decomposed_file, source_asset_candidates,
+        prepare_decomposed_output_root, should_skip_existing_decomposed_asset,
+        should_write_ui_only_decomposed_file, source_asset_candidates,
     };
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn exported(relative_path: &str, kind: starbreaker_3d::ExportedFileKind) -> starbreaker_3d::ExportedFile {
+        starbreaker_3d::ExportedFile { relative_path: relative_path.into(), bytes: Vec::new(), kind }
+    }
+
+    /// WOR-2489: a material sidecar holds more than its source `.mtl` (the shader
+    /// graph records of `--shader-graphs`, the exporter's rules), so an existing
+    /// sidecar with the source's time can be stale. It is always written again.
+    #[test]
+    fn skip_existing_assets_never_keeps_an_existing_material_sidecar() {
+        use starbreaker_3d::ExportedFileKind as Kind;
+        assert!(should_skip_existing_decomposed_asset(&exported("Data/Objects/a_LOD0.blend", Kind::MeshAsset), true));
+        assert!(should_skip_existing_decomposed_asset(&exported("Data/Textures/a_TEX0.png", Kind::TextureAsset), true));
+        assert!(!should_skip_existing_decomposed_asset(
+            &exported("Data/Materials/a_TEX0.materials.json", Kind::MaterialSidecar),
+            true
+        ));
+        assert!(!should_skip_existing_decomposed_asset(&exported("Data/Objects/a_LOD0.blend", Kind::MeshAsset), false));
+    }
 
     #[test]
     fn source_asset_candidates_strip_lod_and_tex_suffixes_case_insensitively() {
