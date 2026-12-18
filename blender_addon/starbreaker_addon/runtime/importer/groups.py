@@ -18,8 +18,6 @@ from pathlib import Path
 
 import bpy
 
-from ..constants import POM_DETAIL_DEFAULT, SCENE_POM_DETAIL_PROP, pom_detail_settings
-
 from ..node_utils import (
     _output_socket,
     _set_group_input_default,
@@ -41,38 +39,7 @@ _POM_LIBRARY_ROOT_GROUPS = (
 )
 
 
-def apply_pom_detail_mode(mode: str) -> int:
-    """Set the ray-march resolution (POM_Vector ``Layers``) on every POM
-    material node from the detail profile.
-
-    Only touches ``Layers`` — Scale and Bias (the reference plane) are left
-    intact so depth and flush mid-level stay correct. Returns the number of
-    POM_Vector instance nodes updated.
-    """
-    layers, _ = pom_detail_settings(mode)
-    updated = 0
-    for material in bpy.data.materials:
-        node_tree = material.node_tree
-        if node_tree is None:
-            continue
-        for node in node_tree.nodes:
-            if (
-                node.bl_idname == "ShaderNodeGroup"
-                and node.node_tree is not None
-                and node.node_tree.name.startswith("StarBreaker POM [")
-            ):
-                socket = node.inputs.get("Layers")
-                if socket is not None:
-                    socket.default_value = int(layers)
-                    updated += 1
-    return updated
-
-
 class GroupsMixin:
-    def _current_pom_detail_mode(self) -> str:
-        scene = getattr(getattr(self, "context", None), "scene", None)
-        return str(getattr(scene, SCENE_POM_DETAIL_PROP, POM_DETAIL_DEFAULT) or POM_DETAIL_DEFAULT)
-
     def _begin_runtime_shared_group(
         self,
         group_name: str,

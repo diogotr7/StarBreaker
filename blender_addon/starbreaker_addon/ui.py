@@ -21,8 +21,6 @@ from .runtime.lighting_mode import apply_lighting_mode
 from .runtime import (
     DECAL_OFFSET_EXTERNAL_DEFAULT,
     DECAL_OFFSET_INTERNAL_DEFAULT,
-    POM_DETAIL_DEFAULT,
-    POM_DETAIL_ITEMS,
     PROP_PALETTE_FINISH_REPORT,
     PROP_PROJECTOR_REPORT,
     PROP_TRANSLATION_REPORT,
@@ -44,11 +42,9 @@ from .runtime import (
     PROP_SHADER_FAMILY,
     PROP_SURFACE_SHADER_MODE,
     PROP_TEMPLATE_KEY,
-    SCENE_POM_DETAIL_PROP,
     SCENE_ENGINE_GLOW_PROP,
     SCENE_ENGINE_GLOW_ON_PROP,
     SCENE_SHARED_GLOW_PROP,
-    apply_pom_detail_mode,
     SCENE_WEAR_STRENGTH_PROP,
     animation_overlap_warnings,
     apply_animation_mode_to_package_root,
@@ -290,17 +286,6 @@ def _palette_finish_report_lines(package_root: bpy.types.Object) -> list[str]:
     if not entries:
         return []
     return [f"{len(entries)} materials: no palette {', '.join(parts)}", "Export the package again."]
-
-
-def _update_pom_detail(_: bpy.types.ID, context: bpy.types.Context) -> None:
-    scene = getattr(context, "scene", None)
-    if scene is None:
-        return
-    try:
-        apply_pom_detail_mode(getattr(scene, SCENE_POM_DETAIL_PROP, POM_DETAIL_DEFAULT))
-    except Exception:
-        return
-    _tag_view3d_redraws(context)
 
 
 def _sync_scene_package_controls(context: bpy.types.Context, package_root: bpy.types.Object) -> None:
@@ -1474,7 +1459,6 @@ class STARBREAKER_PT_tools(Panel):
         tuning.prop(context.scene, SCENE_PROJECTED_DECALS_PROP, text="Projected Decals")
         for line in _projector_report_lines(package_root):
             tuning.label(text=line)
-        tuning.prop(context.scene, SCENE_POM_DETAIL_PROP, text="POM Detail")
         tuning.label(text="Layered Wear")
         tuning.prop(context.scene, SCENE_WEAR_STRENGTH_PROP, slider=True)
         if decal_offset_control_enabled(package_root):
@@ -1809,21 +1793,6 @@ def register() -> None:
     )
     setattr(
         bpy.types.Scene,
-        SCENE_POM_DETAIL_PROP,
-        EnumProperty(
-            name="POM Detail",
-            description=(
-                "Global quality preset for StarBreaker parallax-occlusion materials. "
-                "Updates the shared runtime POM detail group so imported POM materials "
-                "change quality together without rewriting each material node tree."
-            ),
-            items=POM_DETAIL_ITEMS,
-            default=POM_DETAIL_DEFAULT,
-            update=_update_pom_detail,
-        ),
-    )
-    setattr(
-        bpy.types.Scene,
         SCENE_LIGHTING_MODE_PROP,
         EnumProperty(
             name="Lighting",
@@ -2041,8 +2010,6 @@ def unregister() -> None:
             bpy.utils.unregister_class(cls)
         except RuntimeError:
             pass
-    if hasattr(bpy.types.Scene, SCENE_POM_DETAIL_PROP):
-        delattr(bpy.types.Scene, SCENE_POM_DETAIL_PROP)
     if hasattr(bpy.types.Scene, SCENE_WEAR_STRENGTH_PROP):
         delattr(bpy.types.Scene, SCENE_WEAR_STRENGTH_PROP)
     if hasattr(bpy.types.Scene, SCENE_TRANSLATED_PARALLAX_PROP):

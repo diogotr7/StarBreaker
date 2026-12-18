@@ -86,7 +86,6 @@ PROP_ENGINE_GLOW_STRENGTH = "starbreaker_engine_glow_strength"
 PROP_ENGINE_GLOW_ON = "starbreaker_engine_glow_on"
 PROP_SHARED_GLOW_CONTROL_JSON = "starbreaker_shared_glow_control"
 PROP_SHARED_GLOW_STRENGTH = "starbreaker_shared_glow_strength"
-SCENE_POM_DETAIL_PROP = "starbreaker_pom_detail"
 SCENE_WEAR_STRENGTH_PROP = "starbreaker_wear_strength"
 SCENE_ENGINE_GLOW_PROP = "starbreaker_engine_glow_strength"
 SCENE_ENGINE_GLOW_ON_PROP = "starbreaker_engine_glow_on"
@@ -104,7 +103,6 @@ DECAL_OFFSET_INTERNAL_DEFAULT = 0.001
 # so the relief overlay does not visibly lift off small geometry.
 DECAL_OFFSET_TEMPLATE_CAP = 0.0005
 
-POM_DETAIL_DEFAULT = "MEDIUM"
 # Parallax-occlusion calibration. The bundled POM_Vector (original StarFab
 # pipeline) is driven from game data: Scale (parallax depth) from the authored
 # CryEngine PomDisplacement times POM_SCALE_MULTIPLIER, clamped into the
@@ -119,34 +117,6 @@ POM_SCALE_MULTIPLIER = 30.0
 POM_SCALE_MIN = 1.5
 POM_SCALE_MAX = 3.0
 POM_VECTOR_LAYERS = 40
-POM_DETAIL_ITEMS = (
-    ("LOW", "Low", "20 layers with reduced scale for faster viewport playback"),
-    ("MEDIUM", "Medium", "50 layers with balanced scale; default"),
-    ("HIGH", "High", "100 layers with extra scale for maximum detail"),
-)
-_POM_DETAIL_LAYERS = {
-    "LOW": 20.0,
-    "MEDIUM": 50.0,
-    "HIGH": 100.0,
-}
-
-
-def pom_detail_settings(mode: str) -> tuple[int, float]:
-    """Resolve a POM detail mode into ``(num_layers, scale_multiplier)``.
-
-    The per-step delta entering ``Group.001`` inside each top-level POM
-    root is ``parallax_dir * Scale / Layers**2`` (because ``Math.003``
-    divides Scale by Layers, then ``Vector Math.002`` divides the result
-    vector by Layers a second time). To keep the total march distance
-    visually constant as ``Layers`` varies we scale ``Scale`` by
-    ``Layers**2 / 40**2`` (40 is the original default layer count and
-    the effective cap on the fixed 4-block iteration chain).
-    """
-
-    normalized = str(mode or POM_DETAIL_DEFAULT).upper()
-    layers = _POM_DETAIL_LAYERS.get(normalized, _POM_DETAIL_LAYERS[POM_DETAIL_DEFAULT])
-    scale_multiplier = (layers * layers) / (40.0 * 40.0)
-    return int(layers), float(scale_multiplier)
 
 # Translated shaders (shader graphs from the exporter, ``importer/translated.py``).
 # A material uses the graph of its variant when the package has one and each input

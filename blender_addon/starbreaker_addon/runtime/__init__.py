@@ -18,7 +18,6 @@ from .constants import (
     MATERIAL_IDENTITY_SCHEMA,
     NON_COLOR_INPUT_KEYWORDS,
     PACKAGE_ROOT_PREFIX,
-    POM_DETAIL_DEFAULT,
     PROP_PALETTE_FINISH_REPORT,
     PROP_PROJECTOR_REPORT,
     PROP_TRANSLATION_REPORT,
@@ -30,7 +29,6 @@ from .constants import (
     SCENE_ADAPTED_LUMINANCE_DEFAULT,
     SCENE_ADAPTED_LUMINANCE_PROP,
     SCENE_MEAN_LOG_LUMINANCE_PROP,
-    POM_DETAIL_ITEMS,
     PROP_ENGINE_GLOW_CONTROL_JSON,
     PROP_ENGINE_GLOW_STRENGTH,
     PROP_SHARED_GLOW_CONTROL_JSON,
@@ -62,7 +60,6 @@ from .constants import (
     PROP_LIGHT_ACTIVE_STATE,
     PROP_LIGHT_SEMANTIC_KIND,
     PROP_LIGHT_STATES_JSON,
-    SCENE_POM_DETAIL_PROP,
     SCENE_AXIS_CONVERSION,
     SCENE_AXIS_CONVERSION_INV,
     SCENE_ENGINE_GLOW_PROP,
@@ -71,10 +68,8 @@ from .constants import (
     SCENE_WEAR_STRENGTH_PROP,
     SURFACE_SHADER_MODE_PRINCIPLED,
     TEMPLATE_COLLECTION_NAME,
-    pom_detail_settings,
 )
 from .importer import PackageImporter
-from .importer.groups import apply_pom_detail_mode
 from .package_ops import (
     anchor_package_roots_for_save,
     apply_decal_offsets_to_package_root,
