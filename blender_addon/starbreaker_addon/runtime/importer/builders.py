@@ -1426,51 +1426,48 @@ class BuildersMixin(MaterialBuildMixin):
             groups.setdefault(key, []).append(polygon_index)
             group_hosts[key] = host_material
 
-        if groups:
-            # Same face order in the copy: the indices above still hold.
-            polygons = list(getattr(self._local_mesh_for_edit(obj), "polygons", []) or [])
-
-        variants_by_key: dict[tuple[str, str, int], int] = {}
-        changed = 0
+        # The variant of each group first: the mesh is copied (made local when linked) only
+        # when a face changes (WOR-2501).
+        variants: dict[tuple[str, str, int], bpy.types.Material | None] = {}
+        bound: list[tuple[list[int], tuple[str, str, int]]] = []
         for key, component in groups.items():
             source_material = decal_materials_by_slot[key[0]]
             host_material = group_hosts[key]
-            variant: bpy.types.Material | None = None
-            variant_key: tuple[str, str, int] | None = None
             if host_material_overlay and self._mesh_decal_pom_is_control_only(source_material):
                 host_key = self._decal_host_material_key(host_material)
                 variant_key = ("host_material", host_key, id(source_material))
-                target_index = variants_by_key.get(variant_key)
-                if target_index is None:
-                    variant = self._ensure_mesh_decal_host_material_variant(source_material, host_material)
+                if variant_key not in variants:
+                    variants[variant_key] = self._ensure_mesh_decal_host_material_variant(source_material, host_material)
             else:
                 channel = self._material_palette_channel(host_material)
                 if channel is not None and palette is not None:
                     variant_key = ("channel", channel, id(source_material))
-                    target_index = variants_by_key.get(variant_key)
-                    if target_index is None:
-                        variant = self._ensure_mesh_decal_host_variant(source_material, channel, palette)
+                    if variant_key not in variants:
+                        variants[variant_key] = self._ensure_mesh_decal_host_variant(source_material, channel, palette)
                 else:
                     if host_material_overlay and not self._mesh_decal_allows_rgb_host_variant(source_material):
                         continue
                     rgb = self._read_paint_tint_rgb(host_material)
                     if rgb is None:
                         continue
-                    rgb_key = self._rgb_variant_key(rgb)
-                    variant_key = ("rgb", rgb_key, id(source_material))
-                    target_index = variants_by_key.get(variant_key)
-                    if target_index is None:
-                        variant = self._ensure_mesh_decal_host_rgb_variant(source_material, rgb)
-            if variant_key is None:
-                continue
-            target_index = variants_by_key.get(variant_key)
+                    variant_key = ("rgb", self._rgb_variant_key(rgb), id(source_material))
+                    if variant_key not in variants:
+                        variants[variant_key] = self._ensure_mesh_decal_host_rgb_variant(source_material, rgb)
+            if variants[variant_key] is not None:
+                bound.append((component, variant_key))
+        if not bound:
+            return 0
+
+        # Same face order in the copy: the indices above still hold.
+        polygons = list(getattr(self._local_mesh_for_edit(obj), "polygons", []) or [])
+        targets: dict[tuple[str, str, int], int | None] = {}
+        changed = 0
+        for component, variant_key in bound:
+            if variant_key not in targets:
+                targets[variant_key] = self._object_material_index_for_variant(obj, variants[variant_key])
+            target_index = targets[variant_key]
             if target_index is None:
-                if variant is None:
-                    continue
-                target_index = self._object_material_index_for_variant(obj, variant)
-                if target_index is None:
-                    continue
-                variants_by_key[variant_key] = target_index
+                continue
             for polygon_index in component:
                 polygon = polygons[polygon_index]
                 if polygon.material_index != target_index:

@@ -3584,6 +3584,37 @@ class DecalOffsetTests(unittest.TestCase):
         self.assertEqual(mesh.polygons[1].material_index, 2)
         self.assertEqual(len(mesh.materials), 3)
 
+    def test_linked_mesh_is_not_copied_when_no_decal_face_changes(self) -> None:
+        # WOR-2501: a decal over a host with no channel and no authored tint draws no
+        # variant, so the face keeps its slot: the linked mesh must stay linked.
+        poms = FakeMaterial("test:Decal_POM_A", starbreaker_shader_family="MeshDecal", **{PROP_HAS_POM: True})
+        host = FakeMaterial("test:Panel_A", starbreaker_shader_family="LayerBlend")
+
+        class LinkedMesh(FakeMesh):
+            library = "Data/test.blend"
+            copies = 0
+
+            def copy(self):
+                LinkedMesh.copies += 1
+                return FakeMesh(self.polygons, len(self.vertices))
+
+        mesh = LinkedMesh(
+            polygons=[FakePolygon(1, [0, 1, 2]), FakePolygon(0, [3, 4, 5])],
+            vertex_count=6,
+            vertices=[(0.0, 0.0, 0.0), (0.2, 0.0, 0.0), (0.0, 0.2, 0.0),
+                      (0.05, 0.05, 0.05), (0.15, 0.05, 0.05), (0.05, 0.15, 0.05)],
+        )
+        obj = FakeObject(material_slots=[FakeSlot(poms), FakeSlot(host)], mesh=mesh)
+        importer = MeshDecalRebindImporterUnderTest(channel=None, authored_rgb=None)
+
+        changed = importer._rebind_mesh_pom_decals_by_nearest_host(
+            obj, None, [(0, poms)], host_material_overlay=False
+        )
+
+        self.assertEqual(changed, 0)
+        self.assertEqual(LinkedMesh.copies, 0)
+        self.assertIs(obj.data, mesh)
+
     def test_visible_mesh_decal_pom_still_receives_host_tint(self) -> None:
         pom_decal = FakeMaterial(
             "drak_clipper_ext:Decal_POM_A",

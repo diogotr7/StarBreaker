@@ -2,8 +2,8 @@
 
 Called from ``BuildersMixin._rebind_mesh_decal_for_host`` for the translated relief-only POM
 slots (``_relief_pom_multiplies_host``). For each decal face: the host face under it
-(``relief_pom_host_mesh.move_host_values_under_decals``, which also moves the host's corner
-values onto it), then the clone of that face's host material with the decal in it
+(``relief_pom_host_mesh.nearest_host_triangles``; ``move_host_values`` then moves the host's
+corner values onto it), then the clone of that face's host material with the decal in it
 (``relief_pom_host_material.build_relief_pom_host_material``), one per (decal, host) pair.
 A face whose host material makes no clone keeps the decal slot and gets its own corner
 values back. ``restore_decal_faces`` does the same for decal slots that draw no clone.
@@ -20,7 +20,7 @@ from typing import Any
 import bpy
 
 from .relief_pom_host_material import RELIEF_POM_HOST_MODE, build_relief_pom_host_material
-from .relief_pom_host_mesh import DECAL_LAYER_NAMES, move_host_values_under_decals, restore_decal_values
+from .relief_pom_host_mesh import DECAL_LAYER_NAMES, move_host_values, nearest_host_triangles, restore_decal_values
 
 
 def _remove(material: Any) -> None:
@@ -77,30 +77,43 @@ def bind_relief_pom_host_clones(importer: Any, obj: Any, relief_slots: dict[int,
     host_faces = [p.index for p in polygons if p.material_index in host_by_slot]
     if not decal_faces:
         return 0
-    mesh = importer._local_mesh_for_edit(obj)  # same face order in the copy
-    polygons = mesh.polygons
-    hosts = move_host_values_under_decals(mesh, decal_faces, host_faces) if host_faces else {}
-
-    slot_by_pair: dict[tuple[int, int], int | None] = {}
-    unbound: list[int] = []
-    changed = 0
+    # Work out each face's clone on the mesh as it is (a linked mesh is only read), and copy it
+    # only when a face changes (WOR-2501). The copy has the same face order.
+    triangles = nearest_host_triangles(obj.data, decal_faces, host_faces) if host_faces else {}
+    clone_by_pair: dict[tuple[int, int], Any] = {}
+    bound: dict[int, Any] = {}
     for face in decal_faces:
-        decal = relief_slots[polygons[face].material_index]
-        host_face = hosts.get(face)
-        host = host_by_slot.get(polygons[host_face].material_index) if host_face is not None else None
+        triangle = triangles.get(face)
+        host = host_by_slot.get(polygons[triangle[0]].material_index) if triangle is not None else None
         if host is None:
-            unbound.append(face)
             continue
+        decal = relief_slots[polygons[face].material_index]
         pair = (importer._id_pointer(decal), importer._id_pointer(host))
-        if pair not in slot_by_pair:
-            clone = ensure_relief_pom_host_clone(importer, decal, host)
-            slot_by_pair[pair] = None if clone is None else importer._object_material_index_for_variant(obj, clone)
-        target = slot_by_pair[pair]
+        if pair not in clone_by_pair:
+            clone_by_pair[pair] = ensure_relief_pom_host_clone(importer, decal, host)
+        if clone_by_pair[pair] is not None:
+            bound[face] = clone_by_pair[pair]
+    unbound = [face for face in decal_faces if face not in bound]
+    if not bound and getattr(obj.data, "library", None) is not None:
+        return 0  # a linked mesh still holds the decal's own values: nothing to restore
+
+    mesh = importer._local_mesh_for_edit(obj)
+    polygons = mesh.polygons
+    slot_by_clone: dict[int, int | None] = {}
+    moved: dict[int, Any] = {}
+    changed = 0
+    for face, clone in bound.items():
+        key = importer._id_pointer(clone)
+        if key not in slot_by_clone:
+            slot_by_clone[key] = importer._object_material_index_for_variant(obj, clone)
+        target = slot_by_clone[key]
         if target is None:
             unbound.append(face)
             continue
+        moved[face] = triangles[face]
         polygons[face].material_index = target
         changed += 1
+    move_host_values(mesh, moved)
     restore_decal_values(mesh, unbound)
     return changed
 
