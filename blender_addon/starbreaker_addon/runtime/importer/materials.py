@@ -1228,6 +1228,7 @@ class MaterialsMixin:
             except (AttributeError, TypeError):
                 pass
         material.use_backface_culling = False
+        self._sync_eevee_backface_shadow_culling(material)
 
 
 

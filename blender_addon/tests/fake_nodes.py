@@ -363,6 +363,7 @@ class Material(dict):
         # What `_configure_material` sets. The values are those of a new Blender material.
         self.blend_method, self.shadow_method, self.surface_render_method = "OPAQUE", "OPAQUE", "DITHERED"
         self.use_backface_culling = True
+        self.use_backface_culling_shadow = False
 
 
 def install(test: Any = None) -> Any:

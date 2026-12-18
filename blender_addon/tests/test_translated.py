@@ -1107,6 +1107,9 @@ class MaterialSettingsTests(TranslatedCase):
                     names.append(node.node_tree.name)
                     node = node.inputs["Shader"].links[0].from_socket.node
                 self.assertEqual(names, ["StarBreaker Runtime Backface Cull"] if culled else [])
+                # EEVEE renders shadows from the light, so the group's Backfacing test is the
+                # wrong way round there; EEVEE culls the light's back faces itself (WOR-2445).
+                self.assertEqual(material.use_backface_culling_shadow, culled)
 
     def test_the_backface_cull_group_drops_the_faces_that_the_engine_culls(self) -> None:
         # The engine culls back faces in the camera pass and in the shadow pass (CullMode = Back

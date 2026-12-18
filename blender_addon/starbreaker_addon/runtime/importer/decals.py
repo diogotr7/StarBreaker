@@ -5,7 +5,9 @@ Extracted from ``runtime/_legacy.py``. Owns:
 * Virtual-tint palette decal defaults (``_virtual_tint_palette_decal_defaults``).
 * Surface→Output shadow and back-face wrapper wiring
   (``_plan_casts_no_shadows``, ``_engine_culls_back_faces``,
-  ``_wire_surface_shader_to_output``, ``_shadowless_surface_output``).
+  ``_wire_surface_shader_to_output``, ``_shadowless_surface_output``) and the
+  EEVEE shadow-pass cull flag of a back-face-culled material
+  (``_sync_eevee_backface_shadow_culling``).
 * Primary-surface-node introspection used by the export pipeline
   (``_primary_surface_node``, ``_is_shadow_wrapper_mix``).
 
@@ -28,6 +30,8 @@ from ..record_utils import (
     _public_param_triplet,
     _resolved_submaterial_palette_color,
 )
+
+BACKFACE_CULL_GROUP = "StarBreaker Runtime Backface Cull"
 
 
 def _engine_culls_back_faces(submaterial: SubmaterialRecord | None) -> bool:
@@ -208,6 +212,26 @@ class DecalsMixin:
             links.new(surface_shader, wrapper.inputs["Shader"])
             surface_shader = wrapper.outputs["Shader"]
         links.new(surface_shader, output_node.inputs[0])
+
+    @staticmethod
+    def _sync_eevee_backface_shadow_culling(material: bpy.types.Material) -> None:
+        """Cull the light's back faces in EEVEE's shadow pass when the material carries
+        the Backface Cull group.
+
+        EEVEE renders shadows from the light, so the group's ``Backfacing`` test is the
+        wrong way round there (Cycles traces from the point to the light). With
+        ``use_transparent_shadow`` off EEVEE never runs that branch and culls the faces
+        that the light sees from behind itself, as the engine's ``CullMode = Back``
+        shadow pass does. Cycles ignores the flag (WOR-2445).
+        """
+        if not hasattr(material, "use_backface_culling_shadow"):
+            return
+        node_tree = getattr(material, "node_tree", None)
+        material.use_backface_culling_shadow = node_tree is not None and any(
+            node.bl_idname == "ShaderNodeGroup"
+            and getattr(getattr(node, "node_tree", None), "name", "") == BACKFACE_CULL_GROUP
+            for node in node_tree.nodes
+        )
 
     def _shadowless_surface_output(
         self,

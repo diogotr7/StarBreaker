@@ -12,6 +12,10 @@ Blender API and Cycles behaviour that cost real time. Moved from `blender_addon/
 - Cycles Light Path (5.3, WOR-1828): `Transparent Depth` counts every transparent pass of the whole
   path (not reset at a diffuse/glossy bounce), so it is no "first hit" test for a later ray; a
   transparent pass keeps the ray origin, so `Ray Length` at the next hit is from the last scatter.
+- `Material.use_transparent_shadow` is on for a new material (4.2 and 5.3) and the Rust `.blend`
+  writer sets it, so shadow rays run the shader. EEVEE draws shadows from the light, so
+  `Backfacing` on a shadow ray is the reverse of Cycles (point to light); EEVEE culls the
+  light's back faces with `use_backface_culling_shadow` (Cycles ignores it) (WOR-2445).
 - Blender keeps 63 characters of a node label and cuts the rest silently; put long text in a custom property.
 - `Object.matrix_local` reads back from `matrix_world`: on a new object (no depsgraph update yet)
   the value just set is not returned. Keep the matrix you set; do not read it back.
