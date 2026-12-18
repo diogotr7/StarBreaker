@@ -149,6 +149,34 @@ class DiffuseLayerTests(unittest.TestCase):
                 for got, want in zip(coated, bare):
                     self.assertAlmostEqual(got, want * (1.0 - 0.8 * share), places=5)
 
+    def base_colour(self, lighting_type: str, albedo, reflectance, game_match: bool):
+        node, main, _, _, _ = self.parts(lighting_type)
+        node.inputs[base.TO_PRINCIPLED_INPUTS["albedo"]].default_value = albedo
+        node.inputs[base.TO_PRINCIPLED_INPUTS["reflectance"]].default_value = reflectance
+        return tuple(self.value(main.inputs["Base Color"], node, game_match))[:3]
+
+    def test_realistic_dims_the_diffuse_by_each_channel_of_a_coloured_f0(self) -> None:
+        # WOR-2518. Cycles dims the layer below the dielectric specular by the LARGEST channel of the
+        # layer's albedo (closure_layering_weight: 1 - reduce_max(albedo)). Its tinted Fresnel is
+        # F_c = F0_c + (1 - F0_c) * s(angle), so the light left for channel c is (1 - F0_c) * (1 - s):
+        # the base colour times (1 - F0_c) / (1 - max F0) gives each channel its own share at every angle.
+        # Aurora Mk2 Shimmerscale: purple diffuse, green F0.
+        purple, green = (0.127, 0.012, 0.150), (0.0513, 0.5776, 0.2159)
+        top = max(green)
+        expected = [a * (1.0 - f) / (1.0 - top) for a, f in zip(purple, green)]
+        for lighting_type in ("standard", "cloth", "clear_coat", "skin"):
+            with self.subTest(lighting_type=lighting_type):
+                got = self.base_colour(lighting_type, purple, green, game_match=False)
+                for value, want in zip(got, expected):
+                    self.assertAlmostEqual(value, want, places=5)
+                # Game match has no specular layer (level 0): the diffuse stays as the engine adds it.
+                self.assertEqual(self.base_colour(lighting_type, purple, green, game_match=True), purple)
+
+    def test_a_grey_f0_keeps_the_base_colour(self) -> None:
+        albedo = (0.6, 0.5, 0.4)
+        for value, want in zip(self.base_colour("standard", albedo, (0.04, 0.04, 0.04), game_match=False), albedo):
+            self.assertAlmostEqual(value, want, places=6)
+
     def test_glass_unlit_and_hair_lobes_keep_their_own_closures(self) -> None:
         for lighting_type in ("glass", "unlit", "hair_lobes"):
             with self.subTest(lighting_type=lighting_type):
