@@ -71,3 +71,7 @@ Blender API and Cycles behaviour that cost real time. Moved from `blender_addon/
   so store the original index in an attribute first and select on that (WOR-2292).
 - Join Geometry's multi-input lists links newest first: link the host's Group Input last to keep
   its faces (and slot indices 0..N-1) first in the joined mesh (WOR-2292).
+- Blender 4.2+ (Cycles and EEVEE) runs the material shader on shadow rays only when
+  `Material.use_transparent_shadow` is on; `shadow_method` is gone. A new material has it on
+  (checked in 5.3.1), so do not set it: turning it off makes the Shadowless Wrapper, glass and
+  alpha cut-outs shadow as opaque (WOR-2442).

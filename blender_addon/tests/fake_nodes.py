@@ -364,6 +364,7 @@ class Material(dict):
         self.blend_method, self.shadow_method, self.surface_render_method = "OPAQUE", "OPAQUE", "DITHERED"
         self.use_backface_culling = True
         self.use_backface_culling_shadow = False
+        self.use_transparent_shadow = True
 
 
 def install(test: Any = None) -> Any:

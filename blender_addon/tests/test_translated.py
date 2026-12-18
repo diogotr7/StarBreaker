@@ -1083,6 +1083,15 @@ class MaterialSettingsTests(TranslatedCase):
         self.assertEqual(wrapper.node_tree.name, "StarBreaker Runtime Shadowless Wrapper")
         self.assertEqual(wrapper.inputs["Shader"].links[0].from_socket.node.node_tree.name, "SB To Principled Standard")
 
+    def test_every_plan_keeps_the_shader_on_shadow_rays(self) -> None:
+        # Blender 4.2+ runs the shader on shadow rays only while `use_transparent_shadow`
+        # is on (a new material has it on). The decal's Shadowless Wrapper, glass and
+        # alpha cut-outs all need it; turning it off makes them shadow as opaque (WOR-2442).
+        for plan in (plan_for("decal_stencil"), plan_for(), plan_for(blend_method="BLEND", shadow_method="NONE"),
+                     plan_for(blend_method="CLIP", shadow_method="CLIP")):
+            with self.subTest(template=plan.template_key, blend=plan.blend_method):
+                self.assertTrue(self.built(plan).use_transparent_shadow)
+
     def test_a_material_the_engine_culls_loses_its_back_face_for_the_camera(self) -> None:
         # The engine culls back faces only when the MTL lacks 2SIDED and the variant's technique
         # draws with CullMode = Back; the exporter writes that as ``alpha_config.cull_back``
