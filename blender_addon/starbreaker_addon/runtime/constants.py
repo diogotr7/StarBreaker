@@ -136,7 +136,7 @@ SCENE_SEASON_PROP = "starbreaker_season"
 # linear) and ``mean_log_luminance`` (``logLumAvg``, log2). With DBA_GLOBAL a screen,
 # hologram or glass multiplies its emission by ``clamp(adapted, ...) / 0.18``, so the
 # auto exposure does not change how it looks. Settled, the adapted luminance is
-# ``0.18 / exposure``: the Meter Exposure operator and the shader compare renders set
+# ``0.18 / exposure``: the Auto Exposure operator and the shader compare renders set
 # both from the same metering as the exposure (``runtime/auto_exposure.py``). The
 # defaults are the engine at exposure 1 (``auto_exposure.MIDDLE_GREY``, its log2).
 SCENE_ADAPTED_LUMINANCE_PROP = "starbreaker_adapted_luminance"

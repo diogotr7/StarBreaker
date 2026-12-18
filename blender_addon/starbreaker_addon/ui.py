@@ -1037,22 +1037,40 @@ class STARBREAKER_OT_dump_metadata(Operator):
         return {"FINISHED"}
 
 
+def _meter_view_window(context: bpy.types.Context):
+    """The 3D viewport's space and its ``WINDOW`` region, or ``(None, None)`` outside one."""
+    space = context.space_data
+    if space is None or space.type != "VIEW_3D" or context.area is None:
+        return None, None
+    return space, next((r for r in context.area.regions if r.type == "WINDOW"), None)
+
+
 class STARBREAKER_OT_meter_exposure(Operator):
-    """Render the scene camera once and set the view exposure by the game's auto exposure"""
+    """Render the current view once and set the view exposure by the game's auto exposure.
+In a 3D viewport this meters what the viewport shows; elsewhere, the scene camera"""
 
     bl_idname = "starbreaker.meter_exposure"
-    bl_label = "Meter Exposure"
+    bl_label = "Auto Exposure"
     bl_options = {"REGISTER", "UNDO"}
 
     @classmethod
     def poll(cls, context: bpy.types.Context) -> bool:
-        return context.scene is not None and context.scene.camera is not None
+        if context.scene is None:
+            return False
+        space, region = _meter_view_window(context)
+        if space is not None and region is not None and space.region_3d.view_perspective == "PERSP":
+            return True
+        return context.scene.camera is not None
 
     def execute(self, context: bpy.types.Context) -> set[str]:
-        from .runtime.view_exposure import apply_view_exposure, settle_exposure_state
+        from .runtime.view_exposure import apply_view_exposure, meter_view, view_frame
 
+        space, region = _meter_view_window(context)
         try:
-            settled = settle_exposure_state(context.scene)
+            frame = view_frame(space, region) if space is not None and region is not None else None
+            if frame is None and context.scene.camera is None:
+                raise RuntimeError("Auto Exposure needs a perspective 3D view or a scene camera")
+            settled = meter_view(context.scene, frame)
         except RuntimeError as exc:
             self.report({"ERROR"}, str(exc))
             return {"CANCELLED"}
@@ -1062,7 +1080,7 @@ class STARBREAKER_OT_meter_exposure(Operator):
                    f"metered log2 luminance {metering.log_lum_metered:.2f}")
         if not settled.settled:
             self.report({"WARNING"}, f"{message}; the screen exposure state did not settle in "
-                                     f"{settled.passes} passes, run Meter Exposure again")
+                                     f"{settled.passes} passes, run Auto Exposure again")
         else:
             self.report({"INFO"}, message)
         return {"FINISHED"}
@@ -1445,7 +1463,6 @@ class STARBREAKER_PT_tools(Panel):
         actions.operator_menu_enum(STARBREAKER_OT_apply_paint.bl_idname, "paint_id", text="Apply Paint", icon="BRUSH_DATA")
         actions.operator(STARBREAKER_OT_refresh_materials.bl_idname, text="Refresh Materials", icon="MATERIAL")
         layout.operator(STARBREAKER_OT_dump_metadata.bl_idname, icon="TEXT")
-        layout.operator(STARBREAKER_OT_meter_exposure.bl_idname, icon="CAMERA_DATA")
 
         tuning = layout.box()
         for line in _translation_report_lines(package_root):
@@ -1457,6 +1474,7 @@ class STARBREAKER_PT_tools(Panel):
         tuning.prop(context.scene, SCENE_ADAPTED_LUMINANCE_PROP, text="Adapted Luminance")
         tuning.prop(context.scene, SCENE_MEAN_LOG_LUMINANCE_PROP, text="Mean Log Luminance")
         tuning.prop(context.scene, SCENE_LIGHTING_MODE_PROP, text="Lighting")
+        tuning.operator(STARBREAKER_OT_meter_exposure.bl_idname, icon="CAMERA_DATA")
         tuning.prop(context.scene, SCENE_PROJECTED_DECALS_PROP, text="Projected Decals")
         for line in _projector_report_lines(package_root):
             tuning.label(text=line)
@@ -1836,7 +1854,7 @@ def register() -> None:
             description=(
                 "For translated materials: the game's adapted scene luminance, 0.18 / exposure. "
                 "Game screens, holograms and glass with DBA_GLOBAL scale their glow by it / 0.18, "
-                "so they look the same at any exposure. Meter Exposure sets it. Changes show with no refresh"
+                "so they look the same at any exposure. Auto Exposure sets it. Changes show with no refresh"
             ),
             default=SCENE_ADAPTED_LUMINANCE_DEFAULT,
             min=0.0,
@@ -1850,7 +1868,7 @@ def register() -> None:
             name="Mean Log Luminance",
             description=(
                 "For translated materials: the game's metered mean log2 scene luminance. "
-                "UI drop shadows scale by it. Meter Exposure sets it. Changes show with no refresh"
+                "UI drop shadows scale by it. Auto Exposure sets it. Changes show with no refresh"
             ),
             default=math.log2(SCENE_ADAPTED_LUMINANCE_DEFAULT),
         ),

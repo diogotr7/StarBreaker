@@ -1,4 +1,4 @@
-"""The add-on's Meter Exposure operator (WOR-1392), rendered in Blender.
+"""The add-on's Auto Exposure operator (WOR-1392), rendered in Blender.
 
 Runs ``view_exposure_blender_probe.py`` (skipped when Blender is not installed;
 ``BLENDER_BIN`` names the program) on the factory scene and, when
@@ -48,7 +48,15 @@ class ViewExposureBlenderTests(unittest.TestCase):
                 self.assertTrue(row["untouched"], "metering changed a node tree or a light")
 
     def test_factory_scene_exposure_comes_from_the_rule(self) -> None:
-        self._check(self._run())
+        report = self._run()
+        self._check(report)
+        view = report["view"]
+        with self.subTest("3D view (WOR-2447)"):
+            self.assertLess(view["frame_error"], 1e-5, "the temporary camera frames another view")
+            self.assertLess(view["matrix_error"], 1e-5, "the temporary camera stands elsewhere")
+            self.assertAlmostEqual(view["stops"], report["rows"][0]["want_stops"], delta=TOLERANCE_STOPS)
+            self.assertTrue(view["camera_view_meters_scene_camera"])
+            self.assertTrue(view["restored"], "metering the view left a camera or changed the scene")
 
     @unittest.skipUnless(os.environ.get("SB_VIEW_EXPOSURE_PROBE_BLEND"), "set SB_VIEW_EXPOSURE_PROBE_BLEND")
     def test_imported_scene_exposure_comes_from_the_rule(self) -> None:

@@ -3,7 +3,7 @@
 Blender has no per-frame auto exposure. The game meters each frame it renders and
 scales it by ``FrameState.exposure`` before the tone map
 (``docs/game-tone-map-and-exposure.md``). Here the same rule runs once, on demand: render
-the scene camera, read the linear scene light back from an EXR, meter it with the shared
+the current view (the active 3D viewport, or the scene camera), read the linear scene light back from an EXR, meter it with the shared
 ``auto_exposure.py`` (the shader compare renders use the same function), and write the
 result to Color Management:
 
@@ -23,7 +23,9 @@ from __future__ import annotations
 
 import math
 import tempfile
+from contextlib import contextmanager
 from dataclasses import dataclass
+from typing import Iterator
 from pathlib import Path
 
 import bpy
@@ -37,7 +39,7 @@ def camera_fov_deg(scene: bpy.types.Scene) -> float:
     """Horizontal field of view of the scene camera, as rendered (sensor fit and aspect included)."""
     camera = scene.camera
     if camera is None or camera.data.type != "PERSP":
-        raise RuntimeError("Meter Exposure needs a perspective scene camera")
+        raise RuntimeError("Auto Exposure needs a perspective scene camera")
     frame = camera.data.view_frame(scene=scene)
     half_width = max(abs(corner.x) for corner in frame)
     return math.degrees(2.0 * math.atan(half_width / abs(frame[0].z)))
@@ -129,3 +131,71 @@ def settle_exposure_state(scene: bpy.types.Scene) -> SettledExposure:
     finally:
         scene.render.resolution_percentage = percent
     return SettledExposure(metering, SETTLE_PASSES, False)
+
+
+# Blender's 3D view draws a perspective view as a camera with the view's lens on a 36 mm
+# sensor, auto fit, at twice the size (CAMERA_PARAM_ZOOM_INIT_PERSP in
+# BKE_camera_params_from_view3d): the frame of a 36 mm camera with half the lens.
+# Host constants of Blender, not game data.
+VIEW_SENSOR_MM = 36.0
+VIEW_ZOOM = 2.0
+
+
+@dataclass(frozen=True)
+class ViewFrame:
+    """A perspective 3D view as plain values: what it sees and its size in pixels."""
+
+    view_matrix: object  # mathutils.Matrix, world to view
+    lens: float  # the 3D view's focal length, mm
+    clip_start: float
+    clip_end: float
+    width: int
+    height: int
+
+
+def view_frame(space, region) -> ViewFrame | None:
+    """The view to meter in a 3D viewport: ``None`` when it looks through the scene camera.
+
+    ``space`` is a ``SpaceView3D``, ``region`` its ``WINDOW`` region."""
+    region_3d = space.region_3d
+    if region_3d.view_perspective == "CAMERA":
+        return None
+    if region_3d.view_perspective != "PERSP":
+        raise RuntimeError("Auto Exposure needs a perspective view (the game camera is perspective)")
+    return ViewFrame(region_3d.view_matrix.copy(), space.lens, space.clip_start, space.clip_end,
+                     region.width, region.height)
+
+
+@contextmanager
+def view_as_scene_camera(scene: bpy.types.Scene, frame: ViewFrame) -> Iterator[bpy.types.Object]:
+    """Make a camera that frames ``frame`` the scene camera, rendering at the view's size.
+
+    The scene camera, the resolution and the data are put back afterwards."""
+    data = bpy.data.cameras.new("StarBreaker Meter View")
+    data.type = "PERSP"
+    data.sensor_fit = "AUTO"
+    data.sensor_width = VIEW_SENSOR_MM
+    data.lens = frame.lens / VIEW_ZOOM
+    data.clip_start, data.clip_end = frame.clip_start, frame.clip_end
+    camera = bpy.data.objects.new(data.name, data)
+    camera.matrix_world = frame.view_matrix.inverted()
+    render = scene.render
+    saved = scene.camera, render.resolution_x, render.resolution_y, render.pixel_aspect_x, render.pixel_aspect_y
+    scene.collection.objects.link(camera)
+    try:
+        scene.camera = camera
+        render.resolution_x, render.resolution_y = frame.width, frame.height
+        render.pixel_aspect_x = render.pixel_aspect_y = 1.0
+        yield camera
+    finally:
+        scene.camera, render.resolution_x, render.resolution_y, render.pixel_aspect_x, render.pixel_aspect_y = saved
+        bpy.data.objects.remove(camera)
+        bpy.data.cameras.remove(data)
+
+
+def meter_view(scene: bpy.types.Scene, frame: ViewFrame | None) -> SettledExposure:
+    """Settle the exposure state on ``frame``, or on the scene camera when it is ``None``."""
+    if frame is None:
+        return settle_exposure_state(scene)
+    with view_as_scene_camera(scene, frame):
+        return settle_exposure_state(scene)

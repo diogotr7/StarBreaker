@@ -27,7 +27,7 @@ Lessons for the test suite, headless Blender probes and UI screenshots. Moved fr
   `test_translated_glass.py` also runs one (`translated_glass_blender_probe.py`). A snap Blender has
   its own `/tmp`: set `TMPDIR` to a folder under your home, or the probe finds no file.
 - A probe that renders from `--factory-startup` must delete the default cube first: it hides the object.
-- `tests/test_view_exposure_blender.py` (`view_exposure_blender_probe.py`) runs the Meter Exposure
+- `tests/test_view_exposure_blender.py` (`view_exposure_blender_probe.py`) runs the Auto Exposure
   operator headless; `SB_VIEW_EXPOSURE_PROBE_BLEND` + `SB_VIEW_EXPOSURE_PROBE_CAMERAS` (camera files,
   `os.pathsep`-separated) run it on an imported ship. An EXR from `save_render` is linear: view
   exposure and view transform do not reach it.

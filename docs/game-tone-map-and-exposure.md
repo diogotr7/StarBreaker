@@ -135,9 +135,11 @@ exposure ones are CVar defaults in `StarCitizen.exe` ("Engine CVar defaults (WOR
   Colour **ratios** (the plan's Step 3) depend on exposure only through the weak
   desaturation term while both patches stay below the shoulder; compare ratios
   in linear space (undo `ToSRGB` first).
-- Add-on (any imported scene, WOR-1392): the N-panel's **Meter Exposure**
-  (`starbreaker.meter_exposure`, `runtime/view_exposure.py`) renders the scene
-  camera once, meters the linear render with the same `auto_exposure.py`, and
+- Add-on (any imported scene, WOR-1392, WOR-2447): **Auto Exposure** in the
+  N-panel's lighting settings (`starbreaker.meter_exposure`,
+  `runtime/view_exposure.py`) renders the current view once (the 3D viewport's
+  perspective view, framed by a temporary camera, or the scene camera when the
+  viewport looks through it or there is no viewport), meters the linear render with the same `auto_exposure.py`, and
   sets only Color Management: `exposure = log2(exposure)` stops, view transform
   Standard, look None. Blender has no per-frame auto exposure, so it is run again
   when the camera or the lights change. Materials and lights are not touched.

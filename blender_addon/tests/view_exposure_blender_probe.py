@@ -1,4 +1,4 @@
-"""Run in Blender: the add-on's Meter Exposure operator (WOR-1392), on a real render.
+"""Run in Blender: the add-on's Auto Exposure operator (WOR-1392), on a real render.
 
 ``blender -b --factory-startup --python view_exposure_blender_probe.py -- <result.json>
 [<scene.blend> <camera.json> ...]``
@@ -12,6 +12,11 @@ Each row starts from a view exposure of +5 stops and a non-Standard view transfo
 ``starbreaker.meter_exposure``, then meters a second render of its own with the shared
 ``auto_exposure`` (the compare tool's rule) and records both. It also records a digest of
 every material node tree and every light before and after: metering must not touch them.
+
+On the factory scene, a ``view`` row (WOR-2447) meters a 3D view built from the scene
+camera (the viewport's lens, its matrix, the render size) with ``meter_view``: the
+temporary camera must frame what the scene camera frames, give the same exposure, and
+leave the scene camera and the data as they were.
 """
 
 from __future__ import annotations
@@ -21,6 +26,7 @@ import json
 import sys
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 
 import bpy
 import numpy as np
@@ -33,7 +39,8 @@ import starbreaker_addon  # noqa: E402
 
 starbreaker_addon.register()
 from starbreaker_addon.runtime.auto_exposure import auto_exposure  # noqa: E402
-from starbreaker_addon.runtime.view_exposure import camera_fov_deg  # noqa: E402
+from starbreaker_addon.runtime.view_exposure import (  # noqa: E402
+    VIEW_ZOOM, camera_fov_deg, meter_view, view_as_scene_camera, view_frame)
 
 args = sys.argv[sys.argv.index("--") + 1:]
 result_path = Path(args[0])
@@ -93,8 +100,35 @@ def row(scene: bpy.types.Scene, name: str) -> dict:
             "untouched": before == after}
 
 
+def view_row(scene: bpy.types.Scene) -> dict:
+    """Meter a 3D view that looks where the scene camera looks."""
+    camera = scene.camera
+
+    def space(perspective: str) -> SimpleNamespace:
+        return SimpleNamespace(lens=camera.data.lens * VIEW_ZOOM, clip_start=camera.data.clip_start,
+                               clip_end=camera.data.clip_end,
+                               region_3d=SimpleNamespace(view_perspective=perspective,
+                                                         view_matrix=camera.matrix_world.inverted()))
+
+    region = SimpleNamespace(width=scene.render.resolution_x, height=scene.render.resolution_y)
+    frame = view_frame(space("PERSP"), region)
+    want_corners = [list(c) for c in camera.data.view_frame(scene=scene)]
+    with view_as_scene_camera(scene, frame) as temporary:
+        corners = [list(c) for c in temporary.data.view_frame(scene=scene)]
+        moved = max(abs(a - b) for ra, rb in zip(temporary.matrix_world, camera.matrix_world)
+                    for a, b in zip(ra, rb))
+    counts = len(bpy.data.objects), len(bpy.data.cameras)
+    settled = meter_view(scene, frame)
+    return {"frame_error": max(abs(a - b) for ca, cb in zip(corners, want_corners) for a, b in zip(ca, cb)),
+            "matrix_error": moved, "stops": float(np.log2(settled.metering.exposure)),
+            "camera_view_meters_scene_camera": view_frame(space("CAMERA"), region) is None,
+            "restored": scene.camera == camera and counts == (len(bpy.data.objects), len(bpy.data.cameras))
+            and (scene.render.resolution_x, scene.render.resolution_y) == (region.width, region.height)}
+
+
 scene = bpy.context.scene
 rows = []
+view = None
 if blend is None:
     scene.render.engine = "CYCLES"
     scene.cycles.device = "CPU"
@@ -103,6 +137,7 @@ if blend is None:
     scene.render.resolution_x, scene.render.resolution_y = 96, 54
     scene.render.resolution_percentage = 100
     rows.append(row(scene, "factory"))
+    view = view_row(scene)
 else:
     bpy.ops.wm.open_mainfile(filepath=blend)
     from camera_spec import load_camera  # noqa: E402
@@ -124,4 +159,4 @@ else:
         rows.append(result)
 
 result_path.write_text(json.dumps({"blender": bpy.app.version_string, "scene": blend or "factory",
-                                   "rows": rows}, indent=2), encoding="utf-8")
+                                   "rows": rows, "view": view}, indent=2), encoding="utf-8")
