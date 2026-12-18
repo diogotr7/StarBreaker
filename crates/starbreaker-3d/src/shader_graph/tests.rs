@@ -951,6 +951,38 @@ fn the_index_keeps_the_result_of_each_request() {
     assert!(Index::parse(b"not json").entries.is_empty());
 }
 
+/// WOR-2429: a refusal is no file that a later export can check. A refusal
+/// that another exporter build wrote (an index of an older build, or with no
+/// exporter) is translated again: a later fix can give the material a graph
+/// with no version change. A graph of that index is kept.
+#[test]
+fn the_index_drops_a_refusal_of_another_exporter_build() {
+    let graph = serde_json::json!({"variant_key": "abc", "values": {}, "textures": {}});
+    let kept = IndexEntry::Graph { graph: graph.clone(), assumed: vec![], no_flat: None, missing_runtime: vec![] };
+    let no_flat = IndexEntry::Graph { graph, assumed: vec![], no_flat: Some("why".into()), missing_runtime: vec![] };
+    let entries = serde_json::json!({
+        "graph": kept,
+        "no flat": no_flat,
+        "refused": {"reason": "texture without a file: X"},
+    });
+    for exporter in [None, Some("an older build")] {
+        let mut file = serde_json::json!({"version": 4, "entries": entries});
+        if let Some(exporter) = exporter {
+            file["exporter"] = exporter.into();
+        }
+        let index = Index::parse(&serde_json::to_vec(&file).unwrap());
+        assert_eq!(index.entries.get("graph"), Some(&kept), "{exporter:?}");
+        assert!(!index.entries.contains_key("refused"), "{exporter:?}");
+        assert!(!index.entries.contains_key("no flat"), "{exporter:?}");
+    }
+    // The index of this build keeps all its entries.
+    let mut file = serde_json::json!({"version": 4, "entries": entries});
+    file["exporter"] = crate::export_stamp::SOURCE_SHA256.into();
+    let index = Index::parse(&serde_json::to_vec(&file).unwrap());
+    assert_eq!(index.entries.len(), 3);
+    assert_eq!(Index::parse(&serde_json::to_vec(&index.to_json()).unwrap()), index);
+}
+
 #[test]
 fn the_report_counts_each_family_and_lists_each_reason() {
     let mut report = Report::default();

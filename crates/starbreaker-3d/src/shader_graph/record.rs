@@ -105,21 +105,38 @@ const INDEX_VERSION: u64 = 4;
 
 impl Index {
     /// The index in `bytes`. A file that is not an index of this version is
-    /// an empty index: all materials are then translated again.
+    /// an empty index: all materials are then translated again. An index
+    /// that another exporter build wrote keeps its graphs, but not its
+    /// refusals: a refusal has no file to check, and a later fix can give the
+    /// material a graph with no version change (WOR-2429).
     pub(crate) fn parse(bytes: &[u8]) -> Self {
         #[derive(serde::Deserialize)]
         struct File {
             version: u64,
+            #[serde(default)]
+            exporter: Option<String>,
             entries: BTreeMap<String, IndexEntry>,
         }
         match serde_json::from_slice::<File>(bytes) {
-            Ok(file) if file.version == INDEX_VERSION => Index { entries: file.entries },
+            Ok(file) if file.version == INDEX_VERSION => {
+                let mut entries = file.entries;
+                if file.exporter.as_deref() != Some(crate::export_stamp::SOURCE_SHA256) {
+                    entries.retain(|_, entry| {
+                        matches!(entry, IndexEntry::Graph { no_flat: None, .. })
+                    });
+                }
+                Index { entries }
+            }
             _ => Index::default(),
         }
     }
 
     pub(crate) fn to_json(&self) -> serde_json::Value {
-        serde_json::json!({"version": INDEX_VERSION, "entries": self.entries})
+        serde_json::json!({
+            "version": INDEX_VERSION,
+            "exporter": crate::export_stamp::SOURCE_SHA256,
+            "entries": self.entries,
+        })
     }
 }
 

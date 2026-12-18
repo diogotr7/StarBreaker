@@ -1802,6 +1802,13 @@ of a material or binds its pixel inputs. A change to that code gets a new
 `SELECT_VERSION` (`crates/starbreaker-3d/src/shader_graph/select.rs`), which
 is one of the versions in the hash.
 
+A refusal has no file that a later export can check, and a fix can give a
+refused material a graph with no version change. The index thus records the
+exporter build that wrote it (`exporter`: the exporter source digest, as in
+the build stamp). An index of another build keeps its graphs, but each
+refusal in it (of the material, or of its graph without parallax) is
+dropped, and the material is translated again (WOR-2429).
+
 Index format 4 invalidates older stored results once. Engine texture paths
 now keep one `Data/` root, including source paths that already start there,
 and image-size refusals distinguish an existing input from a missing slot.
