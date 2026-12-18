@@ -23,7 +23,7 @@ from starbreaker_addon.runtime.importer.builders import BuildersMixin  # noqa: E
 
 
 class MissingDataTests(base.TranslatedCase):
-    def importer(self, mode=base.MATERIAL_SOURCE_TRANSLATED):
+    def importer(self):
         hand = []
 
         class Importer(base.Importer, BuildersMixin, base.MaterialsMixin):
@@ -39,7 +39,7 @@ class MissingDataTests(base.TranslatedCase):
             def _build_principled_material(self, material, *args):
                 hand.append(material.name)
 
-        importer = Importer(self.root, mode=mode)
+        importer = Importer(self.root)
         importer.hand = hand
         return importer
 

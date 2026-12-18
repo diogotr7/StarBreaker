@@ -32,10 +32,7 @@ from starbreaker_addon.runtime import shader_graph  # noqa: E402
 from starbreaker_addon.runtime import shader_graph_plan as planning  # noqa: E402
 from starbreaker_addon.runtime import validators  # noqa: E402
 from starbreaker_addon.runtime.constants import (  # noqa: E402
-    MATERIAL_SOURCE_AUTO,
-    MATERIAL_SOURCE_TRANSLATED,
     PROP_TRANSLATION_REPORT,
-    SCENE_MATERIAL_SOURCE_PROP,
     SCENE_ADAPTED_LUMINANCE_PROP,
     SCENE_MEAN_LOG_LUMINANCE_PROP,
     SCENE_SEASON_PROP,
@@ -140,10 +137,10 @@ class Importer(TranslatedMixin, DecalsMixin):
     _configure_material = MaterialsMixin._configure_material
 
     def __init__(
-        self, export_root: Path, mode: str = MATERIAL_SOURCE_TRANSLATED, wear: float | None = None, parallax: bool | None = None
+        self, export_root: Path, wear: float | None = None, parallax: bool | None = None
     ) -> None:
         self.package = types.SimpleNamespace(export_root=export_root, resolve_path=lambda relative: export_root / relative)
-        scene = {SCENE_MATERIAL_SOURCE_PROP: mode}
+        scene = {}
         if wear is not None:
             scene[SCENE_WEAR_STRENGTH_PROP] = wear
         if parallax is not None:
@@ -838,12 +835,7 @@ class FakeImages(list):
         return image
 
 
-class SourceSettingTests(TranslatedCase):
-    def test_the_default_is_auto(self) -> None:
-        importer = Importer(self.root)
-        importer.context = types.SimpleNamespace(scene=types.SimpleNamespace())
-        self.assertEqual(importer._material_source_mode(), MATERIAL_SOURCE_AUTO)
-
+class SourceTests(TranslatedCase):
     def test_a_fallback_leaves_the_tree_alone_and_is_in_the_report(self) -> None:
         good = self.record(samples.one_op("add"), samples.OP_VALUES)
         no_value = self.record(samples.one_op("sub"), {"A": 1.0})
@@ -854,29 +846,28 @@ class SourceSettingTests(TranslatedCase):
         newer["contract_version"] = shader_graph.CONTRACT_VERSION + 1
         no_texture = self.record(samples.constants(), {})
         (self.root / "Data/Textures/Map.png").unlink()
-        for mode in (MATERIAL_SOURCE_AUTO, MATERIAL_SOURCE_TRANSLATED):
-            with self.subTest(mode=mode):
-                importer = Importer(self.root, mode)
-                self.assertTrue(self.build(importer, good, "good")[1])
-                for name, record in (("no value", no_value), ("no graph", no_graph), ("no file", no_file),
-                                     ("newer", self.record(newer, samples.OP_VALUES)), ("no texture", no_texture)):
-                    material = fake_nodes.Material(name)
-                    kept = material.node_tree.nodes.new("ShaderNodeValue")
-                    self.assertFalse(importer._build_translated_material(material, record, None, plan_for()), name)
-                    self.assertEqual(list(material.node_tree.nodes), [kept])
-                with contextlib.redirect_stdout(io.StringIO()) as printed:
-                    report = importer.publish_translation_report()
-                self.assertIn("1 translated, 5 hand port", printed.getvalue())
-                self.assertIn(f"hand port, {NO_GRAPH_REASON}: 1", printed.getvalue())
-                self.assertNotIn("no graph\n", printed.getvalue())  # counts only; the names are in the stored report
-                self.assertEqual(json.loads(importer.package_root[PROP_TRANSLATION_REPORT]), report)
-                self.assertEqual((report["mode"], report["translated"]), (mode, 1))
-                reasons = {entry["material"]: entry["reason"] for entry in report["fallbacks"]}
-                self.assertEqual(reasons["no graph"], NO_GRAPH_REASON)
-                self.assertIn("input `B` has no float value", reasons["no value"])
-                self.assertEqual(reasons["no file"], "graph file `Data/ShaderGraphs/op-mul.json` is not in the export")
-                self.assertEqual(reasons["newer"], "graph file `Data/ShaderGraphs/op-div.json` is refused (unknown_version)")
-                self.assertEqual(reasons["no texture"], "texture file `Data/Textures/Map.png` is not in the export")
+        importer = Importer(self.root)
+        self.assertTrue(self.build(importer, good, "good")[1])
+        for name, record in (("no value", no_value), ("no graph", no_graph), ("no file", no_file),
+                             ("newer", self.record(newer, samples.OP_VALUES)), ("no texture", no_texture)):
+            material = fake_nodes.Material(name)
+            kept = material.node_tree.nodes.new("ShaderNodeValue")
+            self.assertFalse(importer._build_translated_material(material, record, None, plan_for()), name)
+            self.assertEqual(list(material.node_tree.nodes), [kept])
+        with contextlib.redirect_stdout(io.StringIO()) as printed:
+            report = importer.publish_translation_report()
+        self.assertIn("1 translated, 5 hand port", printed.getvalue())
+        self.assertIn(f"hand port, {NO_GRAPH_REASON}: 1", printed.getvalue())
+        self.assertNotIn("no graph\n", printed.getvalue())  # counts only; the names are in the stored report
+        self.assertEqual(json.loads(importer.package_root[PROP_TRANSLATION_REPORT]), report)
+        self.assertEqual(report["translated"], 1)
+        self.assertNotIn("mode", report)
+        reasons = {entry["material"]: entry["reason"] for entry in report["fallbacks"]}
+        self.assertEqual(reasons["no graph"], NO_GRAPH_REASON)
+        self.assertIn("input `B` has no float value", reasons["no value"])
+        self.assertEqual(reasons["no file"], "graph file `Data/ShaderGraphs/op-mul.json` is not in the export")
+        self.assertEqual(reasons["newer"], "graph file `Data/ShaderGraphs/op-div.json` is refused (unknown_version)")
+        self.assertEqual(reasons["no texture"], "texture file `Data/Textures/Map.png` is not in the export")
 
     def test_the_importer_keeps_a_record_that_it_has_a_decision_for(self) -> None:
         # The decision of a material is found by the identity of its record. A record that
@@ -901,14 +892,14 @@ class SourceSettingTests(TranslatedCase):
         translated = fake_nodes.Material("translated")
         translated["starbreaker_material_source"] = "translated"
         translated["starbreaker_translated_variant"] = record.raw[planning.SIDECAR_FIELD]["variant_key"]
-        for mode, record_, material, stale in (
-            (MATERIAL_SOURCE_AUTO, record, hand, True),
-            (MATERIAL_SOURCE_AUTO, record, translated, False),
-            (MATERIAL_SOURCE_AUTO, no_graph, hand, False),
-            (MATERIAL_SOURCE_AUTO, no_graph, translated, True),
+        for record_, material, stale in (
+            (record, hand, True),
+            (record, translated, False),
+            (no_graph, hand, False),
+            (no_graph, translated, True),
         ):
-            with self.subTest(mode=mode, material=material.name, graph=record_ is record):
-                self.assertEqual(Importer(self.root, mode)._material_source_is_stale(material, record_, None), stale)
+            with self.subTest(material=material.name, graph=record_ is record):
+                self.assertEqual(Importer(self.root)._material_source_is_stale(material, record_, None), stale)
 
 
 class ParallaxSettingTests(TranslatedCase):

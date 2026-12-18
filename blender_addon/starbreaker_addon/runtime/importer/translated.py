@@ -55,7 +55,6 @@ from ..constants import (
     MATERIAL_BUILT_HAND_PORT,
     MATERIAL_BUILT_MISSING_DATA,
     MATERIAL_BUILT_TRANSLATED,
-    MATERIAL_SOURCE_DEFAULT,
     PROP_IMAGE_NO_IMAGE,
     PROP_INSTANCE_GLOW_RGB,
     PROP_MATERIAL_SOURCE,
@@ -64,7 +63,6 @@ from ..constants import (
     PROP_TRANSLATED_VARIANT,
     PROP_TRANSLATED_WEAR,
     PROP_TRANSLATION_REPORT,
-    SCENE_MATERIAL_SOURCE_PROP,
     SCENE_TRANSLATED_PARALLAX_DEFAULT,
     SCENE_TRANSLATED_PARALLAX_PROP,
 )
@@ -166,10 +164,6 @@ class TranslatedMixin(MissingDataMixin):
             self._translated_state_store = state
         return state
 
-    def _material_source_mode(self) -> str:
-        scene = getattr(getattr(self, "context", None), "scene", None)
-        return str(getattr(scene, SCENE_MATERIAL_SOURCE_PROP, MATERIAL_SOURCE_DEFAULT) or MATERIAL_SOURCE_DEFAULT)
-
     def _translated_parallax(self) -> bool:
         scene = getattr(getattr(self, "context", None), "scene", None)
         return bool(getattr(scene, SCENE_TRANSLATED_PARALLAX_PROP, SCENE_TRANSLATED_PARALLAX_DEFAULT))
@@ -243,7 +237,7 @@ class TranslatedMixin(MissingDataMixin):
     def _material_source_is_stale(
         self, material: bpy.types.Material, submaterial: SubmaterialRecord, palette: PaletteRecord | None
     ) -> bool:
-        """True when the material was built from the other source than the scene setting now selects."""
+        """True when the material was built from another source than its record now gives."""
         if material.get(PROP_TEMPLATE_KEY) == "nodraw":
             # As its build (importer/material_build.py): no graph, no report entry. A
             # material whose plan is no longer nodraw is rebuilt by its template key.
@@ -457,7 +451,6 @@ class TranslatedMixin(MissingDataMixin):
         fallbacks = [entry for entry in entries if entry["source"] == MATERIAL_BUILT_HAND_PORT]
         missing = [entry for entry in entries if entry["source"] == MATERIAL_BUILT_MISSING_DATA]
         return {
-            "mode": self._material_source_mode(),
             "translated": len(entries) - len(fallbacks) - len(missing),
             "fallbacks": sorted(fallbacks, key=lambda entry: (entry["reason"], entry["material"])),
             # The shared missing-data group, by cause (importer/missing_data.py). Not fallbacks.
@@ -479,7 +472,7 @@ class TranslatedMixin(MissingDataMixin):
         package_root[PROP_TRANSLATION_REPORT] = json.dumps(report, sort_keys=True)
         by_reason = Counter(entry["reason"] for entry in report["fallbacks"])
         missing = sum(report["missing_data"].values())
-        print(f"StarBreaker translated shaders ({report['mode']}): {report['translated']} translated, {len(report['fallbacks'])} hand port, {missing} missing data")
+        print(f"StarBreaker translated shaders: {report['translated']} translated, {len(report['fallbacks'])} hand port, {missing} missing data")
         for cause, count in report["missing_data"].items():
             print(f"  missing data, {cause}: {count}")
             if cause in report["missing_data_examples"]:

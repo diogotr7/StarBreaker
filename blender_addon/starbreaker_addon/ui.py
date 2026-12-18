@@ -21,14 +21,11 @@ from .runtime.lighting_mode import apply_lighting_mode
 from .runtime import (
     DECAL_OFFSET_EXTERNAL_DEFAULT,
     DECAL_OFFSET_INTERNAL_DEFAULT,
-    MATERIAL_SOURCE_DEFAULT,
-    MATERIAL_SOURCE_ITEMS,
     POM_DETAIL_DEFAULT,
     POM_DETAIL_ITEMS,
     PROP_PALETTE_FINISH_REPORT,
     PROP_PROJECTOR_REPORT,
     PROP_TRANSLATION_REPORT,
-    SCENE_MATERIAL_SOURCE_PROP,
     SCENE_PROJECTED_DECALS_DEFAULT,
     SCENE_PROJECTED_DECALS_PROP,
     SCENE_TRANSLATED_PARALLAX_DEFAULT,
@@ -1465,7 +1462,6 @@ class STARBREAKER_PT_tools(Panel):
         layout.operator(STARBREAKER_OT_meter_exposure.bl_idname, icon="CAMERA_DATA")
 
         tuning = layout.box()
-        tuning.prop(context.scene, SCENE_MATERIAL_SOURCE_PROP, text="Shaders")
         for line in _translation_report_lines(package_root):
             tuning.label(text=line)
         for line in _palette_finish_report_lines(package_root):
@@ -1828,19 +1824,6 @@ def register() -> None:
     )
     setattr(
         bpy.types.Scene,
-        SCENE_MATERIAL_SOURCE_PROP,
-        EnumProperty(
-            name="Shaders",
-            description=(
-                "Where StarBreaker materials come from: the shaders that the exporter "
-                "translated from the game. Use Refresh Materials after a change"
-            ),
-            items=MATERIAL_SOURCE_ITEMS,
-            default=MATERIAL_SOURCE_DEFAULT,
-        ),
-    )
-    setattr(
-        bpy.types.Scene,
         SCENE_LIGHTING_MODE_PROP,
         EnumProperty(
             name="Lighting",
@@ -2062,8 +2045,6 @@ def unregister() -> None:
         delattr(bpy.types.Scene, SCENE_POM_DETAIL_PROP)
     if hasattr(bpy.types.Scene, SCENE_WEAR_STRENGTH_PROP):
         delattr(bpy.types.Scene, SCENE_WEAR_STRENGTH_PROP)
-    if hasattr(bpy.types.Scene, SCENE_MATERIAL_SOURCE_PROP):
-        delattr(bpy.types.Scene, SCENE_MATERIAL_SOURCE_PROP)
     if hasattr(bpy.types.Scene, SCENE_TRANSLATED_PARALLAX_PROP):
         delattr(bpy.types.Scene, SCENE_TRANSLATED_PARALLAX_PROP)
     if hasattr(bpy.types.Scene, SCENE_SEASON_PROP):

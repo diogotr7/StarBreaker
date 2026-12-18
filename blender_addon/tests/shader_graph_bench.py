@@ -201,14 +201,11 @@ def prepare(opts: dict) -> dict:
 def bench(opts: dict) -> dict:
     from starbreaker_addon.runtime import package_ops
     from starbreaker_addon.runtime.constants import (
-        MATERIAL_SOURCE_TRANSLATED,
-        SCENE_MATERIAL_SOURCE_PROP,
         SCENE_TRANSLATED_PARALLAX_PROP,
     )
     from starbreaker_addon.runtime.importer import PackageImporter
 
     scene = bpy.context.scene
-    setattr(scene, SCENE_MATERIAL_SOURCE_PROP, MATERIAL_SOURCE_TRANSLATED)
     setattr(scene, SCENE_TRANSLATED_PARALLAX_PROP, opts["parallax"] == "on")
     if opts["family"]:
         family = opts["family"]

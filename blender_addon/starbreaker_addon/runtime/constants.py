@@ -149,12 +149,9 @@ def pom_detail_settings(mode: str) -> tuple[int, float]:
     return int(layers), float(scale_multiplier)
 
 # Translated shaders (shader graphs from the exporter, ``importer/translated.py``).
-# The scene setting selects where a material comes from. ``TRANSLATED`` uses
-# the graph of the material when the package has one and each input has a
-# value; if not, the hand port builds the material and the import report gives
-# the reason. ``AUTO`` is the add-on's choice for each shader family. Today it
-# is the same as ``TRANSLATED``: no family is excluded.
-SCENE_MATERIAL_SOURCE_PROP = "starbreaker_material_source"
+# A material uses the graph of its variant when the package has one and each input
+# has a value; if not, it gets the missing-data group (or, for an excluded family,
+# the hand port) and the import report gives the reason.
 # For translated materials: ``False`` selects the graph without parallax of a
 # material that has parallax (a smaller graph, faster to render).
 SCENE_TRANSLATED_PARALLAX_PROP = "starbreaker_translated_parallax"
@@ -260,13 +257,6 @@ PROP_PROJECTOR_SOURCE_REFUSALS = "starbreaker_projector_source_refusals"  # JSON
 PROP_PROJECTOR_ASSUMPTIONS = "starbreaker_projector_assumptions"  # JSON
 PROP_PROJECTOR_RECEIVERS = "starbreaker_projector_receivers"  # JSON: composed objects and materials
 PROP_PROJECTOR_RECEIVER_NOTES = "starbreaker_projector_receiver_notes"  # JSON: receivers left alone
-MATERIAL_SOURCE_AUTO = "AUTO"
-MATERIAL_SOURCE_TRANSLATED = "TRANSLATED"
-MATERIAL_SOURCE_DEFAULT = MATERIAL_SOURCE_AUTO
-MATERIAL_SOURCE_ITEMS = (
-    (MATERIAL_SOURCE_AUTO, "Auto", "The add-on selects for each shader family. Today: the same as Translated"),
-    (MATERIAL_SOURCE_TRANSLATED, "Translated", "Translated shader for each material that has one. The others get the missing-data group (an excluded family: the principled shader), and the report gives the reason"),
-)
 # On a material: "translated", "hand_port" or "missing_data" (how it was built;
 # "missing_data": the shared group SB_MissingData, importer/missing_data.py).
 PROP_MATERIAL_SOURCE = "starbreaker_material_source"

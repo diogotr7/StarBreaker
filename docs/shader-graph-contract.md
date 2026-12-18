@@ -430,9 +430,8 @@ valid graph. Code: `blender_addon/starbreaker_addon/runtime/shader_graph_plan.py
 (no `bpy`), and `graph_emit.py`, `to_principled.py` and `translated.py` in
 `runtime/importer/`.
 
-- **Setting.** The scene setting `Shaders` is `Auto` (the default) or
-  `Translated`. `Auto` is the add-on's choice for each shader family; today it
-  is the same as `Translated`. A material with no usable graph gets the shared
+- **Source.** Each material with a usable graph is translated; there is no
+  scene setting for it (WOR-2431). A material with no usable graph gets the shared
   `SB_MissingData` group (cause `refused`); only a family that the owner
   excluded from the retirement (`EXCLUDED_FAMILIES` in
   `runtime/importer/missing_data.py`) gets the hand-made principled shader.

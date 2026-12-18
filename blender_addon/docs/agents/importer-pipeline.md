@@ -5,8 +5,7 @@ What each importer mixin does and the scene settings it reads. Moved from `blend
 `TranslatedMixin` (`importer/translated.py`) builds a material from the shader
 graph of its variant (`docs/shader-graph-contract.md`): plan in the bpy-free
 `runtime/shader_graph_plan.py`, shared groups in `importer/graph_emit.py`,
-`SB To Principled <type>` in `importer/to_principled.py`. The scene setting
-`starbreaker_material_source` (`Auto`, `Translated`) selects it. A material with no
+`SB To Principled <type>` in `importer/to_principled.py`. A material with no
 graph gets `SB_MissingData` (`importer/missing_data.py`); only a family in
 `EXCLUDED_FAMILIES` (sky, water, planet, beams, particles, clouds, Ping, debug/tool shaders)
 still gets the hand-made `_build_principled_material` (`importer/builders.py`).

@@ -60,7 +60,6 @@ for root in roots:
         report = json.loads(raw)
         reports.append({
             "root": root.name,
-            "mode": report.get("mode"),
             "translated": report.get("translated"),
             "missing_data": report.get("missing_data"),
             "hand_port_reasons": dict(Counter(f.get("reason") for f in report.get("fallbacks", []))),

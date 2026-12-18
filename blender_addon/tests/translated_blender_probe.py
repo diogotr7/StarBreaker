@@ -33,9 +33,7 @@ from starbreaker_addon.runtime import shader_graph_plan as planning  # noqa: E40
 from starbreaker_addon.manifest import MaterialSidecar, PaletteRecord, SubmaterialRecord  # noqa: E402
 from starbreaker_addon.runtime.constants import (  # noqa: E402
     MATERIAL_BUILT_TRANSLATED,
-    MATERIAL_SOURCE_TRANSLATED,
     PROP_MATERIAL_SOURCE,
-    SCENE_MATERIAL_SOURCE_PROP,
     SCENE_SEASON_PROP,
 )
 from starbreaker_addon.runtime.importer import PackageImporter  # noqa: E402
@@ -102,7 +100,7 @@ class Importer(PackageImporter):
         self.package = types.SimpleNamespace(
             package_name="probe", export_root=root, resolve_path=lambda relative: root / relative, scene=types.SimpleNamespace(raw={}),
         )
-        self.context = types.SimpleNamespace(scene=types.SimpleNamespace(**{SCENE_MATERIAL_SOURCE_PROP: MATERIAL_SOURCE_TRANSLATED}))
+        self.context = types.SimpleNamespace(scene=types.SimpleNamespace())
         self.package_root = None
 
     def _palette_group_node(self, nodes, links, palette, *, x, y):
