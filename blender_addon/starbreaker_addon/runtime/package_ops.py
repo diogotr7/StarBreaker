@@ -327,6 +327,50 @@ def refresh_materials_for_package_root(
     progress_callback: Callable[[float, str], None] | None = None,
     progress_interval_seconds: float = 0.0,
 ) -> int:
+    """Rebuild the package's materials in one call; return the applied slot count."""
+    refresh = iter_refresh_materials_for_package_root(
+        context,
+        package_root,
+        palette_id,
+        only_unloaded=only_unloaded,
+        target_objects=target_objects,
+    )
+    last_progress_update = time.monotonic()
+    while True:
+        try:
+            fraction, description, is_milestone = next(refresh)
+        except StopIteration as done:
+            return done.value
+        if progress_callback is None:
+            continue
+        if is_milestone:
+            progress_callback(fraction, description)
+            continue
+        now = time.monotonic()
+        if now - last_progress_update >= progress_interval_seconds:
+            last_progress_update = now
+            progress_callback(fraction, description)
+
+
+def iter_refresh_materials_for_package_root(
+    context: bpy.types.Context,
+    package_root: bpy.types.Object,
+    palette_id: str | None = None,
+    *,
+    only_unloaded: bool = False,
+    target_objects: list[bpy.types.Object] | None = None,
+    should_stop: Callable[[], bool] | None = None,
+):
+    """The material refresh as a generator: one step per object (WOR-2436).
+
+    Each ``next()`` rebuilds one object and yields ``(fraction, description,
+    is_milestone)``; the return value (``StopIteration.value``) is the applied
+    slot count. A caller on a timer or modal operator runs a few steps per
+    event, so Blender redraws and reads input between them (bpy is not
+    thread-safe: every step runs on the main thread). When ``should_stop``
+    returns True, the remaining objects are skipped (they stay unloaded) and
+    the package-wide passes still run, so the rebuilt part is consistent.
+    """
     from .importer import PackageImporter
 
     package = _load_package_from_root(package_root)
@@ -348,12 +392,12 @@ def refresh_materials_for_package_root(
             continue
         work_items.append((obj, sidecar_path, sidecar))
     total_work_items = len(work_items)
-    last_progress_update = time.monotonic()
-    if progress_callback is not None:
-        progress_callback(0.0, f"Refreshing 0/{total_work_items} objects")
+    yield 0.0, f"Refreshing 0/{total_work_items} objects", True
     _sync_instance_glows(objects)
     with _suspend_heavy_viewports(context), _temporary_object_mode(context):
         for index, (obj, _sidecar_path, _sidecar) in enumerate(work_items, start=1):
+            if should_stop is not None and should_stop():
+                break
             object_palette_id = _material_refresh_palette_id(
                 package, obj, palette_id, default_palette_cache
             )
@@ -361,17 +405,11 @@ def refresh_materials_for_package_root(
             needs_view_layer_update = _refresh_mesh_material_evaluation(obj) or needs_view_layer_update
             if palette_id is not None:
                 obj[PROP_PALETTE_ID] = palette_id
-            if progress_callback is not None:
-                now = time.monotonic()
-                if (
-                    index == total_work_items
-                    or now - last_progress_update >= progress_interval_seconds
-                ):
-                    last_progress_update = now
-                    progress_callback(
-                        0.95 * (index / max(total_work_items, 1)),
-                        f"Refreshing {index}/{total_work_items} objects",
-                    )
+            yield (
+                0.95 * (index / max(total_work_items, 1)),
+                f"Refreshing {index}/{total_work_items} objects",
+                index == total_work_items,
+            )
         if palette_id is not None:
             package_root[PROP_PALETTE_ID] = palette_id
     if needs_view_layer_update:
@@ -410,15 +448,13 @@ def refresh_materials_for_package_root(
         flush_orphans()
     apply_package_world(context, package)
     apply_transparent_depth(context)
-    if progress_callback is not None:
-        progress_callback(0.95, "Cleaning up...")
+    yield 0.95, "Cleaning up...", True
     _purge_orphaned_managed_materials()
     importer.publish_translation_report()
     _purge_orphaned_runtime_groups()
     _purge_orphaned_runtime_actions()
     _purge_orphaned_file_backed_images()
-    if progress_callback is not None:
-        progress_callback(1.0, "Done")
+    yield 1.0, "Done", True
     return applied
 
 

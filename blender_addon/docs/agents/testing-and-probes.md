@@ -71,3 +71,9 @@ Lessons for the test suite, headless Blender probes and UI screenshots. Moved fr
   A registered `GizmoGroup` is not an attribute of `bpy.types`.
 - LIVE smoke targets must match shader family and material identity as well as name.
   A HUD name substring can select an RTT UIPlane while a legacy DisplayScreen record has no faces.
+- Load-post material load timing (WOR-2436): `scripts/load_materials_responsiveness_probe.py`
+  needs a window (private Xvfb, `--gpu-backend vulkan` so it draws on the GPU, not llvmpipe).
+  Compare `cpu_seconds`, not wall time: other jobs make wall time noisy. Each event-loop pass
+  after material changes rebuilds the full depsgraph (0.2-0.5 s on a 3600-object ship), so a
+  smaller batch budget (`runtime/step_budget.py`) costs more total time. Material names carry a
+  per-run `#hash`: strip it before you compare slots. Esc needs `--enable-event-simulate`.

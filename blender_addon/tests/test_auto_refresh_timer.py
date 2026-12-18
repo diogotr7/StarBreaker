@@ -72,7 +72,9 @@ class _MockObject(dict):
 
 
 class TestAutoRefreshPromptTimer(unittest.TestCase):
-    def test_refreshes_first_eligible_root_synchronously(self) -> None:
+    def test_starts_the_batched_load_and_does_not_block(self) -> None:
+        # WOR-2436: the load-post refresh runs in main-thread batches (a modal
+        # operator), so Blender redraws and reads Esc between them.
         prompt_timer, namespace = _load_material_refresh_prompt_timer()
         root = _MockObject(
             "StarBreaker Test",
@@ -80,10 +82,8 @@ class TestAutoRefreshPromptTimer(unittest.TestCase):
             starbreaker_package_name="Test Package",
             starbreaker_palette_id="palette/test",
         )
-        refresh_calls: list[tuple[object, object, str | None, bool, object, object, float]] = []
-        begin_calls: list[tuple[str, dict]] = []
-        end_calls: list[str] = []
-        session_created: list[tuple[object, object, str | None]] = []
+        refresh_calls: list[object] = []
+        start_calls: list[tuple] = []
         focus_calls: list[object] = []
         deferred_focus_calls: list[tuple[object, float, bool]] = []
 
@@ -94,48 +94,22 @@ class TestAutoRefreshPromptTimer(unittest.TestCase):
         namespace["_focus_loaded_package_root"] = lambda _context, package_root: focus_calls.append(package_root)
         namespace["_deferred_focus_loaded_package_root"] = lambda _root_name: None
         namespace["dirty_package_material_objects"] = lambda obj: [obj]
-        namespace["_begin_import_progress"] = (
-            lambda _context, description, **kwargs: begin_calls.append((description, kwargs))
-        )
-        namespace["_end_import_progress"] = lambda _context, description: end_calls.append(description)
-        namespace["refresh_materials_for_package_root"] = (
-            lambda context, package_root, palette_id, *, only_unloaded=False, target_objects=None, progress_callback=None, progress_interval_seconds=0.0: refresh_calls.append(
-                (context, package_root, palette_id, only_unloaded, target_objects, progress_callback, progress_interval_seconds)
-            )
-            or 7
-        )
-        namespace["bpy"].ops = types.SimpleNamespace(
-            wm=types.SimpleNamespace(redraw_timer=lambda **_kwargs: None)
-        )
+        namespace["refresh_materials_for_package_root"] = lambda *args, **kwargs: refresh_calls.append(args)
+        namespace["start_material_load"] = lambda *args: start_calls.append(args)
         namespace["bpy"].app.timers.register = (
             lambda callback, *, first_interval=0.0, persistent=False: deferred_focus_calls.append(
                 (callback, first_interval, persistent)
             )
         )
 
-        class _UnexpectedSession:
-            def __init__(self, context, package_root, palette_id=None):
-                session_created.append((context, package_root, palette_id))
-
-        namespace["MaterialRefreshSession"] = _UnexpectedSession
-
         result = prompt_timer(token=1)
 
         self.assertIsNone(result)
-        self.assertEqual(len(refresh_calls), 1)
-        self.assertEqual(refresh_calls[0][:5], (namespace["bpy"].context, root, "palette/test", True, [root]))
-        self.assertTrue(callable(refresh_calls[0][5]))
-        self.assertEqual(refresh_calls[0][6], 5.0)
+        self.assertEqual(refresh_calls, [])
+        self.assertEqual(start_calls, [(namespace["bpy"].context, root, "palette/test", [root], "Test Package")])
         self.assertEqual(focus_calls, [root])
         self.assertEqual(len(deferred_focus_calls), 1)
         self.assertEqual(deferred_focus_calls[0][1:], (0.25, False))
-        self.assertEqual(
-            begin_calls,
-            [("Loading materials, please wait", {"indeterminate": True, "text_only": True})],
-        )
-        self.assertEqual(end_calls, ["Refreshed 7 material slots for Test Package"])
-        self.assertEqual(session_created, [])
-        self.assertIsNone(namespace["_AUTO_MATERIAL_REFRESH_SESSION"])
 
     def test_skips_refresh_when_pref_disabled(self) -> None:
         prompt_timer, namespace = _load_material_refresh_prompt_timer()

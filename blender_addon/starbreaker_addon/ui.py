@@ -14,6 +14,7 @@ from bpy.types import Operator, Panel
 from gpu_extras.batch import batch_for_shader
 
 from .manifest import PackageBundle
+from .material_load import STARBREAKER_OT_load_materials, start_material_load
 from .preferences import STARBREAKER_AP_preferences
 from .palette import paint_list_canonical_id
 from .runtime.constants import LIGHTING_MODE_ITEMS, SCENE_LIGHTING_MODE_DEFAULT, SCENE_LIGHTING_MODE_PROP
@@ -1682,35 +1683,12 @@ def _material_refresh_prompt_timer(token: int | None = None) -> float | None:
             continue
         palette_id = obj.get(PROP_PALETTE_ID, "")
         package_name = obj.get(PROP_PACKAGE_NAME, obj.name)
-        _begin_import_progress(
-            context,
-            "Loading materials, please wait",
-            indeterminate=True,
-            text_only=True,
-        )
-        try:
-            bpy.ops.wm.redraw_timer(type="DRAW_WIN_SWAP", iterations=1)
-        except Exception:
-            pass
-        progress_callback = lambda fraction, description: _update_import_progress(
-            context,
-            fraction,
-            "Loading materials, please wait",
-            force=True,
-            redraw=False,
-        )
-        applied = refresh_materials_for_package_root(
+        start_material_load(
             context,
             obj,
             palette_id if isinstance(palette_id, str) and palette_id else None,
-            only_unloaded=True,
-            target_objects=dirty_objects,
-            progress_callback=progress_callback,
-            progress_interval_seconds=5.0,
-        )
-        _end_import_progress(
-            context,
-            f"Refreshed {applied} material slots for {package_name}",
+            dirty_objects,
+            package_name,
         )
         return None
     return None
@@ -1738,6 +1716,7 @@ def _starbreaker_save_pre(filepath: object = "", *_args: object) -> None:
 CLASSES = [
     STARBREAKER_AP_preferences,
     STARBREAKER_OT_refresh_materials,
+    STARBREAKER_OT_load_materials,
     STARBREAKER_OT_apply_paint,
     STARBREAKER_OT_apply_palette,
     STARBREAKER_OT_apply_livery,
