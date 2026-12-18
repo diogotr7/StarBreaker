@@ -151,6 +151,10 @@ def build_fill_material(material: Any, entries: list[dict[str, Any]], ambient: l
     frame, ``None`` for box *i* itself), ``half`` (half edges), ``falloff_max``, ``color``,
     ``intensity``, ``specular_multiplier``, ``diffuse_image``, ``specular_image``.
 
+    The cubes are sampled in the probe's own (rotated) frame, as the engine's surface path does
+    (``TiledLight_SampleDiffuseProbe_Default``: ``projectorMatrix · normal``). The fog's probe
+    term differs on purpose: the engine samples it with the unrotated view ray (WOR-2480).
+
     ``ambient``: the engine Ambient lights that reach the box (``position`` in world space,
     ``radius``, ``colour`` = state colour × ``intensity_raw``). The engine runs them after the
     probe loop and multiplies the probe term by each one's gain (WOR-1859), so the emission is
