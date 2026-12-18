@@ -5336,7 +5336,7 @@ pub fn extract_lights_from_interiors(
                 active_state: light_info.active_state.clone(),
                 states_json,
                 semantic_light_kind: light_info.semantic_light_kind.clone(),
-                hidden_rays: starbreaker_blend::OB_HIDE_CAMERA,
+                hidden_rays: light_specular::lamp_hidden_rays(light_info.affects_fog),
                 specular_multiplier: None,
                 source_index: Some((container_index, light_index)),
                 helper: None,

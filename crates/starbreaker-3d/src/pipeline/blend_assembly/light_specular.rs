@@ -8,10 +8,24 @@
 //! out of glossy rays. `split_by_specular` therefore writes a light whose
 //! multiplier `k` is not 1 as its lamp with glossy rays hidden and, when `k > 0`,
 //! a glossy-only copy at `k` times the energy. The copy carries `k` so the light
-//! state switcher scales it too.
+//! state switcher scales it too. `lamp_hidden_rays` gives the base ray mask
+//! (camera, plus volume scatter for a light out of fog, WOR-2469).
 
 use super::ExtractedLight;
-use starbreaker_blend::{OB_HIDE_DIFFUSE, OB_HIDE_GLOSSY, OB_HIDE_TRANSMISSION, OB_HIDE_VOLUME_SCATTER};
+use starbreaker_blend::{
+    OB_HIDE_CAMERA, OB_HIDE_DIFFUSE, OB_HIDE_GLOSSY, OB_HIDE_TRANSMISSION, OB_HIDE_VOLUME_SCATTER,
+};
+
+/// The rays a scene lamp is hidden from before the specular split: camera
+/// always, and volume scatter when the light's authored `affectsFog` is false
+/// (WOR-2469, twin of the add-on's `create_light`). Unauthored keeps the default.
+pub(super) fn lamp_hidden_rays(affects_fog: Option<bool>) -> i16 {
+    if affects_fog == Some(false) {
+        OB_HIDE_CAMERA | OB_HIDE_VOLUME_SCATTER
+    } else {
+        OB_HIDE_CAMERA
+    }
+}
 
 /// The lamps that render `light` with the specular multiplier `multiplier`
 /// (`None`: not authored, the light is left as it is).
@@ -72,6 +86,13 @@ mod tests {
             helper: None,
             specular_multiplier: None,
         }
+    }
+
+    #[test]
+    fn lamp_out_of_fog_hides_volume_scatter() {
+        assert_eq!(lamp_hidden_rays(None), OB_HIDE_CAMERA);
+        assert_eq!(lamp_hidden_rays(Some(true)), OB_HIDE_CAMERA);
+        assert_eq!(lamp_hidden_rays(Some(false)), OB_HIDE_CAMERA | OB_HIDE_VOLUME_SCATTER);
     }
 
     #[test]
