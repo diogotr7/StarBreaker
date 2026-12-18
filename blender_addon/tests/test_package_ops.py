@@ -1820,6 +1820,171 @@ class PackageOpsTests(unittest.TestCase):
         self.assertNotIn("starbreaker_paint_variant_sidecar", package_root)
         self.assertEqual(rebuild_calls, [("livery_decal_body", "base.materials.json", "palette/rsi_scorpius")])
 
+    def test_iter_apply_paint_steps_per_object_and_stops_with_paint_recorded(self) -> None:
+        """WOR-2490: the paint switch runs one object per step; a stop leaves the
+        objects not rebuilt pointing at the new paint, so applying it again ends it."""
+
+        @contextmanager
+        def _no_cm(_context):
+            yield
+
+        package_root = FakeObject("StarBreaker RSI Scorpius", starbreaker_palette_id="palette/rsi_scorpius")
+        package_root.type = "EMPTY"
+        children = []
+        for name in ("hull_a", "hull_b", "hull_c"):
+            child = FakeObject(name, starbreaker_material_sidecar="base.materials.json")
+            child.type = "MESH"
+            child.parent = package_root
+            package_root.children.append(child)
+            children.append(child)
+
+        fake_package = types.SimpleNamespace(
+            paints={"palette/skull": types.SimpleNamespace(exterior_material_sidecar="variant.materials.json")},
+            liveries={"default": types.SimpleNamespace(material_sidecars=["base.materials.json"])},
+            scene=types.SimpleNamespace(
+                interiors=[],
+                root_entity=types.SimpleNamespace(material_sidecar="base.materials.json", palette_id="palette/rsi_scorpius"),
+            ),
+        )
+        rebuilt: list[str] = []
+
+        class FakeImporter:
+            def __init__(self, context, package, package_root=None, create_template_collection=True):
+                pass
+
+            def rebuild_object_materials(self, obj, palette_id):
+                rebuilt.append(obj.name)
+                return 1
+
+            def publish_translation_report(self):
+                return {}
+
+        importer_stub = sys.modules["sb_pkg_test_runtime.importer"]
+        saved = (
+            importer_stub.PackageImporter,
+            self.package_ops._load_package_from_root,
+            self.package_ops._scene_instance_from_object,
+            self.package_ops._suspend_heavy_viewports,
+            self.package_ops._temporary_object_mode,
+        )
+        stop = {"value": False}
+        try:
+            importer_stub.PackageImporter = FakeImporter
+            self.package_ops._load_package_from_root = lambda _root: fake_package
+            self.package_ops._scene_instance_from_object = lambda obj: types.SimpleNamespace(material_sidecar="base.materials.json")
+            self.package_ops._suspend_heavy_viewports = _no_cm
+            self.package_ops._temporary_object_mode = _no_cm
+            steps = self.package_ops.iter_apply_paint_to_package_root(
+                types.SimpleNamespace(), package_root, "palette/skull", should_stop=lambda: stop["value"]
+            )
+            self.assertEqual(next(steps)[1], "Painting 0/3 objects")
+            self.assertEqual(next(steps)[1], "Painting 1/3 objects")
+            self.assertEqual(len(rebuilt), 1)
+            stop["value"] = True
+            remaining = list(steps)
+        finally:
+            (
+                importer_stub.PackageImporter,
+                self.package_ops._load_package_from_root,
+                self.package_ops._scene_instance_from_object,
+                self.package_ops._suspend_heavy_viewports,
+                self.package_ops._temporary_object_mode,
+            ) = saved
+
+        self.assertEqual(len(rebuilt), 1)
+        self.assertEqual(remaining[-1][1], "Cleaning up...")
+        self.assertEqual(
+            [child.get("starbreaker_material_sidecar") for child in children], ["variant.materials.json"] * 3
+        )
+        self.assertEqual(package_root.get("starbreaker_paint_variant_sidecar"), "variant.materials.json")
+        self.assertEqual(package_root.get("starbreaker_palette_id"), "palette/skull")
+
+    def test_stopped_switch_from_variant_to_palette_paint_is_rebuilt_on_reapply(self) -> None:
+        """WOR-2490 review: a stop while leaving a variant paint for a palette-only
+        paint must not take the palette-only fast path on reapply, which would
+        leave the objects not rebuilt on the old variant's materials."""
+
+        @contextmanager
+        def _no_cm(_context):
+            yield
+
+        package_root = FakeObject(
+            "StarBreaker RSI Scorpius",
+            starbreaker_palette_id="palette/skull",
+            starbreaker_paint_variant_sidecar="variant.materials.json",
+        )
+        package_root.type = "EMPTY"
+        for name in ("hull_a", "hull_b", "hull_c"):
+            child = FakeObject(name, starbreaker_material_sidecar="variant.materials.json")
+            child.type = "MESH"
+            child.parent = package_root
+            package_root.children.append(child)
+
+        fake_package = types.SimpleNamespace(
+            paints={"palette/skull": types.SimpleNamespace(exterior_material_sidecar="variant.materials.json")},
+            liveries={"default": types.SimpleNamespace(material_sidecars=["base.materials.json"])},
+            scene=types.SimpleNamespace(
+                interiors=[],
+                root_entity=types.SimpleNamespace(material_sidecar="base.materials.json", palette_id="palette/rsi_scorpius"),
+            ),
+        )
+        rebuilt: list[str] = []
+        fast_path: list[str] = []
+
+        class FakeImporter:
+            def __init__(self, context, package, package_root=None, create_template_collection=True):
+                pass
+
+            def rebuild_object_materials(self, obj, palette_id):
+                rebuilt.append(obj.name)
+                return 1
+
+            def publish_translation_report(self):
+                return {}
+
+        importer_stub = sys.modules["sb_pkg_test_runtime.importer"]
+        saved = (
+            importer_stub.PackageImporter,
+            self.package_ops._load_package_from_root,
+            self.package_ops._scene_instance_from_object,
+            self.package_ops._suspend_heavy_viewports,
+            self.package_ops._temporary_object_mode,
+            self.package_ops.apply_palette_to_package_root,
+        )
+        stop = {"value": False}
+        try:
+            importer_stub.PackageImporter = FakeImporter
+            self.package_ops._load_package_from_root = lambda _root: fake_package
+            self.package_ops._scene_instance_from_object = lambda obj: types.SimpleNamespace(
+                material_sidecar="base.materials.json", palette_id=None
+            )
+            self.package_ops._suspend_heavy_viewports = _no_cm
+            self.package_ops._temporary_object_mode = _no_cm
+            self.package_ops.apply_palette_to_package_root = lambda _c, _r, pid: fast_path.append(pid) or 0
+            steps = self.package_ops.iter_apply_paint_to_package_root(
+                types.SimpleNamespace(), package_root, "palette/plain", should_stop=lambda: stop["value"]
+            )
+            next(steps)
+            next(steps)
+            stop["value"] = True
+            list(steps)
+            self.assertEqual(len(rebuilt), 1)
+            rebuilt.clear()
+            self.package_ops.apply_paint_to_package_root(types.SimpleNamespace(), package_root, "palette/plain")
+        finally:
+            (
+                importer_stub.PackageImporter,
+                self.package_ops._load_package_from_root,
+                self.package_ops._scene_instance_from_object,
+                self.package_ops._suspend_heavy_viewports,
+                self.package_ops._temporary_object_mode,
+                self.package_ops.apply_palette_to_package_root,
+            ) = saved
+
+        self.assertEqual(fast_path, [])
+        self.assertEqual(sorted(rebuilt), ["hull_a", "hull_b", "hull_c"])
+        self.assertIsNone(package_root.get("starbreaker_paint_variant_sidecar"))
+
     def test_apply_livery_to_package_root_exits_active_paint_variant(self) -> None:
         @contextmanager
         def _no_suspend(_context):

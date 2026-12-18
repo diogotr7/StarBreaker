@@ -77,3 +77,9 @@ Lessons for the test suite, headless Blender probes and UI screenshots. Moved fr
   after material changes rebuilds the full depsgraph (0.2-0.5 s on a 3600-object ship), so a
   smaller batch budget (`runtime/step_budget.py`) costs more total time. Material names carry a
   per-run `#hash`: strip it before you compare slots. Esc needs `--enable-event-simulate`.
+- Paint timing (WOR-2490): the same probe with `SB_PROBE_PAINT=<palette id>` waits for the load,
+  then times `starbreaker.apply_paint` (`batches`, `long_gaps`, `depsgraph_seconds` locate a
+  freeze). For the "before" side, point `SB_ADDON_DIR` at `git archive <base> blender_addon`.
+  A paint step is one object: one large relief-POM host (Aurora Mk2 `geo_nose`, 63 slots) is a
+  4-9 s step that no budget splits. Wall time on the shared machine varies by +-20 %: run
+  before/after pairs 3 times in alternating order and compare means.

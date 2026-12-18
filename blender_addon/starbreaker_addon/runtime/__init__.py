@@ -104,6 +104,7 @@ from .package_ops import (
     MaterialRefreshSession,
     package_root_needs_material_refresh,
     refresh_materials_for_package_root,
+    iter_apply_paint_to_package_root,
     iter_refresh_materials_for_package_root,
     resolve_package_scene_path,
     insert_animation_clip_at_frame,

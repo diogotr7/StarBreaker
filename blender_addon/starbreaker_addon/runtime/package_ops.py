@@ -948,6 +948,31 @@ def apply_paint_to_package_root(context: bpy.types.Context, package_root: bpy.ty
     Falls back to a fast palette-only update when no matching paint variant is
     found or when the variant does not carry a different material sidecar.
     """
+    steps = iter_apply_paint_to_package_root(context, package_root, palette_id)
+    while True:
+        try:
+            next(steps)
+        except StopIteration as done:
+            return done.value
+
+
+def iter_apply_paint_to_package_root(
+    context: bpy.types.Context,
+    package_root: bpy.types.Object,
+    palette_id: str,
+    *,
+    should_stop: Callable[[], bool] | None = None,
+):
+    """The paint switch as a generator: one step per rebuilt object (WOR-2490).
+
+    Yields ``(fraction, description, is_milestone)`` like
+    :func:`iter_refresh_materials_for_package_root`, so the same batched modal
+    operator drives it; the return value is the applied slot count. The
+    sidecar pointers and the root's paint record are written before the first
+    rebuild; a variant record being left is dropped only after the last
+    rebuild. So when ``should_stop`` returns True, applying the paint again
+    takes the rebuild path and rebuilds every object not rebuilt yet.
+    """
     from .importer import PackageImporter
 
     package = _load_package_from_root(package_root)
@@ -973,35 +998,49 @@ def apply_paint_to_package_root(context: bpy.types.Context, package_root: bpy.ty
     # their authored material and palette (WOR-2032, container_scope).
     container_members = container_member_names(package_root, package.scene.interiors)
 
-    importer = PackageImporter(context, package, package_root=package_root, create_template_collection=False)
-    applied = 0
-    with _suspend_heavy_viewports(context), _temporary_object_mode(context):
-        for obj in _iter_package_objects(package_root):
-            if obj.type != "MESH" or obj.name in container_members:
-                continue
-            obj_sidecar = _string_prop(obj, PROP_MATERIAL_SIDECAR)
-            if check_sidecars is not None and (obj_sidecar is None or obj_sidecar not in check_sidecars):
-                continue
-            instance = _scene_instance_from_object(obj)
-            restored_sidecar = _restore_paint_object_sidecar(instance, target_sidecar)
-            if restored_sidecar is None:
-                continue
-            # Point the object at the target sidecar (or restore its original
-            # per-instance sidecar when leaving a variant paint), then rebuild.
-            obj[PROP_MATERIAL_SIDECAR] = restored_sidecar
-            # The unpainted package can have distinct authored palettes on
-            # exterior components. Reset the override as well as the sidecar.
-            restored_palette = palette_id
-            if restoring_authored and instance is not None:
-                restored_palette = instance.palette_id or _sidecar_default_palette_id(package, restored_sidecar) or palette_id
-            applied += importer.rebuild_object_materials(obj, restored_palette)
+    work_items: list[tuple[bpy.types.Object, str | None]] = []
+    for obj in _iter_package_objects(package_root):
+        if obj.type != "MESH" or obj.name in container_members:
+            continue
+        obj_sidecar = _string_prop(obj, PROP_MATERIAL_SIDECAR)
+        if check_sidecars is not None and (obj_sidecar is None or obj_sidecar not in check_sidecars):
+            continue
+        instance = _scene_instance_from_object(obj)
+        restored_sidecar = _restore_paint_object_sidecar(instance, target_sidecar)
+        if restored_sidecar is None:
+            continue
+        # Point the object at the target sidecar (or restore its original
+        # per-instance sidecar when leaving a variant paint), then rebuild.
+        obj[PROP_MATERIAL_SIDECAR] = restored_sidecar
+        # The unpainted package can have distinct authored palettes on
+        # exterior components. Reset the override as well as the sidecar.
+        restored_palette = palette_id
+        if restoring_authored and instance is not None:
+            restored_palette = instance.palette_id or _sidecar_default_palette_id(package, restored_sidecar) or palette_id
+        work_items.append((obj, restored_palette))
 
     # Record the active paint variant sidecar so palette-only changes still work.
+    # Leaving a variant paint drops the record only once every object is
+    # rebuilt: after a stop, the record keeps a reapply off the palette-only
+    # fast path, which cannot rebuild the objects still on the variant.
     if target_sidecar is not None:
         package_root[PROP_PAINT_VARIANT_SIDECAR] = target_sidecar
-    else:
-        package_root.pop(PROP_PAINT_VARIANT_SIDECAR, None)
     package_root[PROP_PALETTE_ID] = palette_id
+
+    importer = PackageImporter(context, package, package_root=package_root, create_template_collection=False)
+    applied = 0
+    total = len(work_items)
+    yield 0.0, f"Painting 0/{total} objects", True
+    with _suspend_heavy_viewports(context), _temporary_object_mode(context):
+        for index, (obj, restored_palette) in enumerate(work_items, start=1):
+            if should_stop is not None and should_stop():
+                break
+            applied += importer.rebuild_object_materials(obj, restored_palette)
+            yield 0.95 * index / total, f"Painting {index}/{total} objects", index == total
+        else:
+            if target_sidecar is None:
+                package_root.pop(PROP_PAINT_VARIANT_SIDECAR, None)
+    yield 0.95, "Cleaning up...", True
     importer.publish_translation_report()
     _purge_orphaned_runtime_groups()
     _purge_orphaned_file_backed_images()

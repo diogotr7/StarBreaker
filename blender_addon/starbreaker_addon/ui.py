@@ -14,7 +14,7 @@ from bpy.types import Operator, Panel
 from gpu_extras.batch import batch_for_shader
 
 from .manifest import PackageBundle
-from .material_load import STARBREAKER_OT_load_materials, start_material_load
+from .material_load import BatchedStepsMixin, STARBREAKER_OT_load_materials, start_material_load
 from .preferences import STARBREAKER_AP_preferences
 from .palette import paint_list_canonical_id
 from .runtime.constants import LIGHTING_MODE_ITEMS, SCENE_LIGHTING_MODE_DEFAULT, SCENE_LIGHTING_MODE_PROP
@@ -57,6 +57,7 @@ from .runtime import (
     apply_light_state,
     apply_livery_to_selected_package,
     apply_paint_to_selected_package,
+    iter_apply_paint_to_package_root,
     apply_palette_to_selected_package,
     available_package_animation_items,
     package_animation_diagnostics,
@@ -898,7 +899,7 @@ class STARBREAKER_OT_refresh_materials(Operator):
         return self.execute(context)
 
 
-class STARBREAKER_OT_apply_paint(Operator):
+class STARBREAKER_OT_apply_paint(BatchedStepsMixin, Operator):
     bl_idname = "starbreaker.apply_paint"
     bl_label = "Apply Paint"
     bl_options = {"REGISTER", "UNDO"}
@@ -913,9 +914,29 @@ class STARBREAKER_OT_apply_paint(Operator):
         if not self.paint_id:
             self.report({"ERROR"}, "No paint selected")
             return {"CANCELLED"}
-        apply_paint_to_selected_package(context, self.paint_id)
-        self.report({"INFO"}, f"Applied paint {self.paint_id}")
-        return {"FINISHED"}
+        if context.window is None or self.is_repeat():
+            # No event loop to drive batches (background, redo panel): one call.
+            apply_paint_to_selected_package(context, self.paint_id)
+            self.report({"INFO"}, f"Applied paint {self.paint_id}")
+            return {"FINISHED"}
+        package_root = find_package_root(context.active_object)
+        if package_root is None:
+            self.report({"ERROR"}, "Select an imported StarBreaker object first")
+            return {"CANCELLED"}
+        paint_id = self.paint_id
+        # bpy.context, not the operator context: the steps outlive this call (WOR-2490).
+        return self._start_batches(
+            context,
+            lambda should_stop: iter_apply_paint_to_package_root(
+                bpy.context, package_root, paint_id, should_stop=should_stop
+            ),
+            "Applying paint, Esc to stop",
+        )
+
+    def _finished_message(self, result) -> str:
+        if self._stop:
+            return f"Stopped: paint {self.paint_id} is on part of the ship. Apply it again to finish"
+        return f"Applied paint {self.paint_id} ({result} material slots)"
 
     def invoke(self, context: bpy.types.Context, event: bpy.types.Event) -> set[str]:
         if not self.paint_id:
