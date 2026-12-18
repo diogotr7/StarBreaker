@@ -84,9 +84,32 @@ system space into its own scene frame. A missing world, or an unsupported kind
 or projection, leaves the importer's existing world behavior in effect.
 
 The exporter supports a single closed DistanceNebula brush with DDS face
-textures decoded by StarBreaker. Stanton uses layered nebula meshes and Nyx
-uses half-float face textures. The exporter reports those source formats as
-unsupported.
+textures decoded by StarBreaker (8-bit block formats, and half-float RGBA,
+which is always linear). Stanton uses layered nebula meshes. The exporter
+reports that source format as unsupported.
+
+#### System skybox index (`Data/skyboxes.json`)
+
+`starbreaker skybox export <export root>` bakes the sky of every star system
+in the P4k into the shared `Data/` tree and writes `Data/skyboxes.json`. The
+system list comes from the archive, not from a name list. A system sky is a
+Skybox OC that places at least one brush and that a container in the same
+P4k directory places (the system container). Star containers place no brush.
+Local backdrops (for example a ring or belt `_bg` container) are in a
+sub-directory, so they are not system skies.
+
+```json
+{ "skyboxes": [
+  { "system": "nyx", "world": { "kind": "skybox", "environment": "Data/…/nyxskybox.world.exr", … } },
+  { "system": "stanton", "container": "Data/…/stanton_skybox.socpak", "error": "…" }
+] }
+```
+
+- `system` is the name of the directory of the sky container. Entries are
+  sorted by it.
+- `world` has the same keys as a package `world` above.
+- A sky that does not bake has `container` and `error` and no `world`.
+  The command fails only when no sky bakes.
 
 ### Game physics (`include_physics`)
 

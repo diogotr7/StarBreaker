@@ -4,7 +4,10 @@
 //! and surface UVs. The authored material and DDS supply the linear radiance.
 
 mod sampling;
+mod systems;
 mod texture;
+
+pub use systems::{SKYBOX_INDEX, export_system_skyboxes, system_skyboxes};
 
 use std::collections::BTreeMap;
 
@@ -44,7 +47,12 @@ pub(crate) fn export_world(
 
     let (objects, excludes_starfield) = read_ale(&archive, path)?;
     let ([brush], [material]) = (objects.objects.as_slice(), objects.material_paths.as_slice()) else {
-        return Err(world_error(format!("{path} needs a single closed nebula brush and one material set")));
+        return Err(world_error(format!(
+            "{path} needs a single closed nebula brush and one material set; found {} brushes {:?} and materials {:?}",
+            objects.objects.len(),
+            objects.cgf_paths,
+            objects.material_paths,
+        )));
     };
     let geometry = objects.cgf_paths.get(usize::from(brush.cgf_index)).ok_or(Error::SubmeshOutOfBounds)?;
     let mesh_path = datacore_path_to_p4k(geometry);
@@ -154,6 +162,15 @@ fn affine(columns: [[f64; 3]; 4]) -> DMat4 {
 }
 
 fn system_placement(p4k: &MappedP4k, path: &str) -> Result<DMat4, Error> {
+    let matches = system_placements(p4k, path)?;
+    let [placement] = matches.as_slice() else {
+        return Err(world_error(format!("{path} has {} system placements; expected one", matches.len())));
+    };
+    Ok(DMat4::from_cols_array_2d(&placement.map(|col| col.map(f64::from))))
+}
+
+/// Every transform with which an archive in the same P4k directory places `path`.
+fn system_placements(p4k: &MappedP4k, path: &str) -> Result<Vec<[[f32; 4]; 4]>, Error> {
     let wanted = normalize_socpak_filter_key(path);
     let (directory, _) = wanted.rsplit_once('\\').ok_or_else(|| world_error("missing system directory"))?;
     let mut matches = Vec::new();
@@ -173,10 +190,7 @@ fn system_placement(p4k: &MappedP4k, path: &str) -> Result<DMat4, Error> {
             }
         }
     }
-    let [placement] = matches.as_slice() else {
-        return Err(world_error(format!("{path} has {} system placements; expected one", matches.len())));
-    };
-    Ok(DMat4::from_cols_array_2d(&placement.map(|col| col.map(f64::from))))
+    Ok(matches)
 }
 
 fn skybox_descriptor(archive: &P4kArchive<'_>, path: &str) -> Result<bool, Error> {

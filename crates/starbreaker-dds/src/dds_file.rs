@@ -858,6 +858,7 @@ fn dxgi_uncompressed_bpp(dxgi_format: u32) -> Option<usize> {
         49 => Some(2),      // R8G8_UNORM
         28 | 29 => Some(4), // R8G8B8A8_UNORM / SRGB
         87 | 91 => Some(4), // B8G8R8A8_UNORM / SRGB
+        10 => Some(8),      // R16G16B16A16_FLOAT
         _ => None,
     }
 }

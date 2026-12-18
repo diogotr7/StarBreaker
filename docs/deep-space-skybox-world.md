@@ -156,3 +156,18 @@ Findings:
   surfaces), and the engine's runtime probe specular on glossy surfaces.
 - **PNG route**: the PNG ratios on the shadow side stay 0.00-0.02 with the world. That is
   the grading LUT's black lift (WOR-1847), so judge these poses on HDR only.
+
+## Every system sky from data (WOR-2446)
+
+`starbreaker skybox export <export root>` finds the system skies in the P4k and
+bakes each one into `Data/`, with the index `Data/skyboxes.json` (format: the
+decomposed export contract, "System skybox index"). The rule: a Skybox OC that
+places a brush and that the system container in the same directory places. On
+LIVE this finds `nyx`, `pyro` and `stanton`.
+
+- **Nyx** face textures are half-float RGBA DDS (`D3DFMT_A16B16G16R16F`). The
+  material flags them sRGB, but a float format has no sRGB view, so the GPU
+  reads them linearly. The bake does the same.
+- **Stanton** is not baked yet: its sky is 69 brushes of 6 layered translucent
+  nebula cards (`stanton_nebula_*.cgf`, one material), not one closed box. The
+  index records the error for it.

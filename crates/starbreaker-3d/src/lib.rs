@@ -2,7 +2,7 @@
 pub mod dequant;
 pub(crate) mod decomposed;
 pub(crate) mod decomposed_physics;
-mod skybox;
+pub mod skybox;
 pub(crate) mod physics_class;
 pub(crate) mod physics_grid;
 pub(crate) mod landing;

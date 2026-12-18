@@ -1,8 +1,9 @@
-//! DDS parsing, decoding, split reassembly, and package serialization.
+//! DDS parsing, decoding (8-bit and half-float RGBA in `float`), split reassembly, and package serialization.
 pub mod alpha;
 pub mod dds_file;
 pub mod decode;
 pub mod error;
+pub mod float;
 pub mod sibling;
 pub mod types;
 

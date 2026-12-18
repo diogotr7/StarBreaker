@@ -15,6 +15,7 @@ mod nmc;
 mod p4k;
 mod riglogic;
 mod skin;
+mod skybox;
 mod socpak;
 mod ui;
 mod wwise;
@@ -82,6 +83,11 @@ enum Command {
     Socpak {
         #[command(subcommand)]
         command: socpak::SocpakCommand,
+    },
+    /// System sky operations (bake every star system sky into Data/)
+    Skybox {
+        #[command(subcommand)]
+        command: skybox::SkyboxCommand,
     },
     /// CryXML conversion operations
     Cryxml {
@@ -176,6 +182,7 @@ fn main() {
         Command::Entity { command } => command.run(),
         Command::Skin { command } => command.run(),
         Command::Socpak { command } => command.run(),
+        Command::Skybox { command } => command.run(),
         Command::Cryxml { command } => command.run(),
         Command::Dds { command } => command.run(),
         Command::Glb { command } => command.run(),

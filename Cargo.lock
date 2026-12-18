@@ -5137,6 +5137,7 @@ name = "starbreaker-dds"
 version = "0.3.2"
 dependencies = [
  "bcdec_rs",
+ "half",
  "image",
  "starbreaker-common",
  "thiserror 2.0.21",

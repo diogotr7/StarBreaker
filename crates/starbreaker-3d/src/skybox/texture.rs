@@ -1,5 +1,7 @@
 //! Samples DistanceNebula's authored texture and material in scene radiance.
-//! The DDS declares the RGB transfer function. Alpha stays linear.
+//! An 8-bit DDS declares the RGB transfer function; a half-float DDS is always
+//! linear (its format has no sRGB view, whatever the CryEngine flags say).
+//! Alpha stays linear.
 
 use glam::{DVec2, Vec3, Vec4};
 use starbreaker_dds::DdsFile;
@@ -16,11 +18,18 @@ const DISTANCE_NEBULA_GLOW_GAIN: f32 = 400.0;
 pub(super) struct FaceTexture {
     width: u32,
     height: u32,
-    rgba: Vec<u8>,
-    rgb_to_linear: [f32; 256],
+    texels: Texels,
     gain: Vec3,
     tile_u: bool,
     tile_v: bool,
+}
+
+/// The decoded top mip, kept in its stored precision.
+enum Texels {
+    /// 8-bit RGBA with the table that linearizes RGB.
+    Unorm8 { rgba: Vec<u8>, rgb_to_linear: [f32; 256] },
+    /// Linear half-float RGBA, widened to `f32`.
+    Float(Vec<f32>),
 }
 
 impl FaceTexture {
@@ -40,8 +49,21 @@ impl FaceTexture {
         let image = DdsFile::from_split(&bytes, &sibling_reader)
             .map_err(|error| world_error(format!("{path}: {error}")))?;
         let (width, height) = image.dimensions(0);
-        let rgba = image.decode_rgba(0).map_err(|error| world_error(format!("{path}: {error}")))?;
-        if rgba.len() != width as usize * height as usize * 4 {
+        let decode_error = |error| world_error(format!("{path}: {error}"));
+        // `EIF_SRGBRead` picks the sRGB view of the format. A half-float format
+        // has no sRGB view, so the GPU reads it linearly even when flagged.
+        let texels = match image.decode_rgba_f32(0).map_err(decode_error)? {
+            Some(rgba) => Texels::Float(rgba),
+            None => Texels::Unorm8 {
+                rgba: image.decode_rgba(0).map_err(decode_error)?,
+                rgb_to_linear: transfer_table(image.is_srgb()),
+            },
+        };
+        let channels = match &texels {
+            Texels::Unorm8 { rgba, .. } => rgba.len(),
+            Texels::Float(rgba) => rgba.len(),
+        };
+        if channels != width as usize * height as usize * 4 {
             return Err(world_error(format!("unexpected mip size in {path}")));
         }
 
@@ -53,8 +75,7 @@ impl FaceTexture {
         Ok(Self {
             width,
             height,
-            rgba,
-            rgb_to_linear: transfer_table(image.is_srgb()),
+            texels,
             gain,
             tile_u: tiled("IsTileU"),
             tile_v: tiled("IsTileV"),
@@ -72,13 +93,15 @@ impl FaceTexture {
 
     fn texel(&self, x: u32, y: u32) -> Vec4 {
         let index = ((y * self.width + x) * 4) as usize;
-        let rgb = &self.rgb_to_linear;
-        Vec4::new(
-            rgb[self.rgba[index] as usize],
-            rgb[self.rgba[index + 1] as usize],
-            rgb[self.rgba[index + 2] as usize],
-            f32::from(self.rgba[index + 3]) / 255.0,
-        )
+        match &self.texels {
+            Texels::Unorm8 { rgba, rgb_to_linear: rgb } => Vec4::new(
+                rgb[rgba[index] as usize],
+                rgb[rgba[index + 1] as usize],
+                rgb[rgba[index + 2] as usize],
+                f32::from(rgba[index + 3]) / 255.0,
+            ),
+            Texels::Float(rgba) => Vec4::from_slice(&rgba[index..index + 4]),
+        }
     }
 }
 
@@ -114,14 +137,30 @@ mod tests {
         let texture = FaceTexture {
             width: 2,
             height: 1,
-            rgba: vec![0, 0, 0, 255, 128, 128, 128, 0],
-            rgb_to_linear: transfer_table(true),
+            texels: Texels::Unorm8 {
+                rgba: vec![0, 0, 0, 255, 128, 128, 128, 0],
+                rgb_to_linear: transfer_table(true),
+            },
             gain: Vec3::new(1.0, 2.0, 3.0),
             tile_u: false,
             tile_v: false,
         };
         let color = Vec3::from_array(texture.radiance(DVec2::splat(0.5)));
         assert!(color.abs_diff_eq(texture.gain * 0.053965, 1e-6));
+    }
+
+    #[test]
+    fn half_float_texels_are_linear_and_keep_values_above_one() {
+        let texture = FaceTexture {
+            width: 2,
+            height: 1,
+            texels: Texels::Float(vec![4.0, 2.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0]),
+            gain: Vec3::ONE,
+            tile_u: false,
+            tile_v: false,
+        };
+        let color = Vec3::from_array(texture.radiance(DVec2::new(0.25, 0.5)));
+        assert!(color.abs_diff_eq(Vec3::new(4.0, 2.0, 1.0), 1e-6));
     }
 
     #[test]
