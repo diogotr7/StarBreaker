@@ -20,6 +20,8 @@ pub(super) struct FaceTexture {
     height: u32,
     texels: Texels,
     gain: Vec3,
+    /// Material opacity, which scales the blended alpha (`IN.Color.w`).
+    opacity: f32,
     tile_u: bool,
     tile_v: bool,
 }
@@ -77,18 +79,20 @@ impl FaceTexture {
             height,
             texels,
             gain,
+            opacity: material.opacity,
             tile_u: tiled("IsTileU"),
             tile_v: tiled("IsTileV"),
         })
     }
 
-    pub(super) fn radiance(&self, uv: DVec2) -> [f32; 3] {
+    /// Premultiplied scene radiance and the SrcAlpha the engine blends with.
+    pub(super) fn sample(&self, uv: DVec2) -> (Vec3, f32) {
         let (x0, x1, fx) = texel_pair(uv.x, self.width, self.tile_u);
         let (y0, y1, fy) = texel_pair(uv.y, self.height, self.tile_v);
         let upper = self.texel(x0, y0).lerp(self.texel(x1, y0), fx);
         let lower = self.texel(x0, y1).lerp(self.texel(x1, y1), fx);
         let rgba = upper.lerp(lower, fy);
-        (rgba.truncate() * rgba.w * self.gain).to_array()
+        (rgba.truncate() * rgba.w * self.gain, rgba.w * self.opacity)
     }
 
     fn texel(&self, x: u32, y: u32) -> Vec4 {
@@ -142,11 +146,13 @@ mod tests {
                 rgb_to_linear: transfer_table(true),
             },
             gain: Vec3::new(1.0, 2.0, 3.0),
+            opacity: 0.5,
             tile_u: false,
             tile_v: false,
         };
-        let color = Vec3::from_array(texture.radiance(DVec2::splat(0.5)));
+        let (color, alpha) = texture.sample(DVec2::splat(0.5));
         assert!(color.abs_diff_eq(texture.gain * 0.053965, 1e-6));
+        assert!((alpha - 0.25).abs() < 1e-6);
     }
 
     #[test]
@@ -156,10 +162,11 @@ mod tests {
             height: 1,
             texels: Texels::Float(vec![4.0, 2.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0]),
             gain: Vec3::ONE,
+            opacity: 1.0,
             tile_u: false,
             tile_v: false,
         };
-        let color = Vec3::from_array(texture.radiance(DVec2::new(0.25, 0.5)));
+        let (color, _) = texture.sample(DVec2::new(0.25, 0.5));
         assert!(color.abs_diff_eq(Vec3::new(4.0, 2.0, 1.0), 1e-6));
     }
 

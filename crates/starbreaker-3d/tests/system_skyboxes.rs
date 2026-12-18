@@ -30,9 +30,10 @@ fn system_skies_are_found_from_the_archive() {
     assert_eq!(systems, ["nyx", "pyro", "stanton"], "{skies:#?}");
 }
 
-/// Nyx and Pyro bake to a world; Stanton (nebula cards) records its error.
+/// Every system sky bakes to a world: Nyx and Pyro (one closed box) and
+/// Stanton (69 placed nebula cards, composited back to front).
 #[test]
-fn index_records_world_or_error_per_system() {
+fn index_records_a_world_per_system() {
     let Some(p4k) = p4k() else { return };
     let root = std::env::temp_dir().join(format!("starbreaker-system-skyboxes-{}", std::process::id()));
     let dcb = ["Data\\Game2.dcb", "Data\\Game.dcb"].iter()
@@ -46,7 +47,7 @@ fn index_records_world_or_error_per_system() {
     let skies = written["skyboxes"].as_array().unwrap();
     let systems: Vec<&str> = skies.iter().map(|sky| sky["system"].as_str().unwrap()).collect();
     assert_eq!(systems, ["nyx", "pyro", "stanton"]);
-    for sky in &skies[..2] {
+    for sky in skies {
         let environment = sky["world"]["environment"].as_str().unwrap();
         assert!(root.join(environment).is_file(), "{environment}");
         assert!(sky.get("error").is_none(), "{sky}");
@@ -73,9 +74,7 @@ fn index_records_world_or_error_per_system() {
     for (got, want) in color.iter().zip([1.185346, 0.8396706, 0.6468725]) {
         assert!((got / color[0] - want / 1.185346).abs() < 1e-4, "colour {color:?}");
     }
-    let stanton = &skies[2];
-    assert!(stanton.get("world").is_none(), "{stanton}");
-    assert!(stanton["container"].as_str().unwrap().to_ascii_lowercase().ends_with(".socpak"), "{stanton}");
-    assert!(!stanton["error"].as_str().unwrap().is_empty());
+    // Stanton places six card meshes; each is named once.
+    assert_eq!(skies[2]["world"]["source"]["meshes"].as_array().unwrap().len(), 6, "{}", skies[2]);
     std::fs::remove_dir_all(&root).unwrap();
 }

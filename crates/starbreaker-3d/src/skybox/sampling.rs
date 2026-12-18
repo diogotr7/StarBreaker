@@ -1,13 +1,17 @@
 //! Projects a placed skybox mesh into Blender's equirectangular pixel directions.
 //!
-//! The bounds tree accelerates ray intersections. Each hit carries the
-//! barycentric UV and material slot of the original triangle.
+//! The bounds tree accelerates ray intersections. [`MeshSampler::front_hits`]
+//! returns every front-facing hit in draw order (brush layer, then index
+//! order), each with the barycentric UV and material slot of its triangle.
 
 use std::f64::consts::{PI, TAU};
 
 use glam::{DVec2, DVec3};
 
 const TRIANGLES_PER_LEAF: usize = 8;
+
+/// Winding of a front face as the camera sees it (`CullMode = Back`).
+const FRONT_FACE_COUNTER_CLOCKWISE: bool = true;
 
 pub(super) fn equirect_direction(column: u32, row: u32, width: u32, height: u32) -> DVec3 {
     let u = (f64::from(column) + 0.5) / f64::from(width);
@@ -21,12 +25,15 @@ pub(super) struct Triangle {
     pub(super) positions: [DVec3; 3],
     pub(super) uv: [DVec2; 3],
     pub(super) material: usize,
+    /// Draw position of the triangle's brush; lower layers are drawn first.
+    pub(super) layer: usize,
 }
 
 struct Hit {
-    distance: f64,
     uv: DVec2,
     material: usize,
+    /// The triangle winds counter-clockwise as the camera sees it.
+    counter_clockwise: bool,
 }
 
 impl Triangle {
@@ -54,8 +61,9 @@ impl Triangle {
         let barycentric = weights / sum;
         let depth = DVec3::new(self.positions[0][z], self.positions[1][z], self.positions[2][z]);
         let distance = barycentric.dot(depth) / ray[z];
+        let normal = (self.positions[1] - self.positions[0]).cross(self.positions[2] - self.positions[0]);
         (distance > 0.0).then(|| Hit {
-            distance,
+            counter_clockwise: normal.dot(ray) < 0.0,
             uv: self.uv[0] * barycentric.x
                 + self.uv[1] * barycentric.y
                 + self.uv[2] * barycentric.z,
@@ -66,20 +74,28 @@ impl Triangle {
 
 pub(super) struct MeshSampler {
     triangles: Vec<Triangle>,
+    /// Draw order of each tree-ordered triangle: (layer, input index).
+    order: Vec<(usize, usize)>,
     root: Node,
 }
 
 impl MeshSampler {
-    pub(super) fn new(mut triangles: Vec<Triangle>) -> Self {
-        let root = Node::build(&mut triangles, 0);
-        Self { triangles, root }
+    pub(super) fn new(triangles: Vec<Triangle>) -> Self {
+        let mut ordered: Vec<(usize, Triangle)> = triangles.into_iter().enumerate().collect();
+        let root = Node::build(&mut ordered, 0);
+        let order = ordered.iter().map(|(index, triangle)| (triangle.layer, *index)).collect();
+        let triangles = ordered.into_iter().map(|(_, triangle)| triangle).collect();
+        Self { triangles, order, root }
     }
 
-    pub(super) fn sample(&self, direction: DVec3) -> Option<(usize, DVec2)> {
+    /// Material and UV of every front face along `direction`, in draw order.
+    pub(super) fn front_hits(&self, direction: DVec3) -> Vec<(usize, DVec2)> {
         let inverse = direction.recip();
-        let mut hit = None;
-        self.root.cast(&self.triangles, direction, inverse, &mut hit);
-        hit.map(|hit| (hit.material, hit.uv))
+        let mut hits = Vec::new();
+        self.root.cast(&self.triangles, direction, inverse, &mut hits);
+        hits.retain(|(_, hit)| hit.counter_clockwise == FRONT_FACE_COUNTER_CLOCKWISE);
+        hits.sort_unstable_by_key(|(index, _)| self.order[*index]);
+        hits.into_iter().map(|(_, hit)| (hit.material, hit.uv)).collect()
     }
 }
 
@@ -95,8 +111,8 @@ enum Contents {
 }
 
 impl Node {
-    fn build(triangles: &mut [Triangle], offset: usize) -> Self {
-        let (min, max) = triangles.iter().flat_map(|triangle| triangle.positions).fold(
+    fn build(triangles: &mut [(usize, Triangle)], offset: usize) -> Self {
+        let (min, max) = triangles.iter().flat_map(|(_, triangle)| triangle.positions).fold(
             (DVec3::splat(f64::INFINITY), DVec3::splat(f64::NEG_INFINITY)),
             |(min, max), point| (min.min(point), max.max(point)),
         );
@@ -105,7 +121,7 @@ impl Node {
         } else {
             let axis = (max - min).max_position();
             let midpoint = triangles.len() / 2;
-            let center = |triangle: &Triangle| triangle.positions.iter().map(|p| p[axis]).sum::<f64>();
+            let center = |(_, triangle): &(usize, Triangle)| triangle.positions.iter().map(|p| p[axis]).sum::<f64>();
             triangles.select_nth_unstable_by(midpoint, |a, b| center(a).total_cmp(&center(b)));
             let (left, right) = triangles.split_at_mut(midpoint);
             Contents::Branch(Box::new((Self::build(left, offset), Self::build(right, offset + midpoint))))
@@ -113,9 +129,9 @@ impl Node {
         Self { min, max, contents }
     }
 
-    fn cast(&self, triangles: &[Triangle], ray: DVec3, inverse: DVec3, hit: &mut Option<Hit>) {
+    fn cast(&self, triangles: &[Triangle], ray: DVec3, inverse: DVec3, hits: &mut Vec<(usize, Hit)>) {
         let mut near = 0.0_f64;
-        let mut far = hit.as_ref().map_or(f64::INFINITY, |hit| hit.distance);
+        let mut far = f64::INFINITY;
         for axis in 0..3 {
             if ray[axis] == 0.0 {
                 if self.min[axis] > 0.0 || self.max[axis] < 0.0 {
@@ -133,17 +149,15 @@ impl Node {
         }
         match &self.contents {
             Contents::Leaf(range) => {
-                for triangle in &triangles[range.clone()] {
-                    if let Some(candidate) = triangle.intersect(ray)
-                        && hit.as_ref().is_none_or(|hit| candidate.distance < hit.distance)
-                    {
-                        *hit = Some(candidate);
+                for index in range.clone() {
+                    if let Some(hit) = triangles[index].intersect(ray) {
+                        hits.push((index, hit));
                     }
                 }
             }
             Contents::Branch(children) => {
-                children.0.cast(triangles, ray, inverse, hit);
-                children.1.cast(triangles, ray, inverse, hit);
+                children.0.cast(triangles, ray, inverse, hits);
+                children.1.cast(triangles, ray, inverse, hits);
             }
         }
     }
@@ -164,16 +178,29 @@ mod tests {
     }
 
     #[test]
-    fn ray_uses_triangle_uv_and_the_nearest_positive_hit() {
-        let triangle = |x: f64, material| Triangle {
-            positions: [DVec3::new(x, -1.0, -1.0), DVec3::new(x, 1.0, -1.0), DVec3::new(x, 0.0, 1.0)],
-            uv: [DVec2::ZERO, DVec2::X, DVec2::new(0.25, 0.75)],
-            material,
+    fn front_hits_keep_triangle_uv_cull_back_faces_and_follow_layer_order() {
+        // Seen from the origin along +X, (x,1,-1) -> (x,-1,-1) -> (x,0,1) winds
+        // counter-clockwise; swapping the first two vertices turns it away.
+        let triangle = |x: f64, material, layer, front: bool| {
+            let (a, b) = (DVec3::new(x, 1.0, -1.0), DVec3::new(x, -1.0, -1.0));
+            let (a, b) = if front { (a, b) } else { (b, a) };
+            Triangle {
+                positions: [a, b, DVec3::new(x, 0.0, 1.0)],
+                uv: [DVec2::ZERO, DVec2::X, DVec2::new(0.25, 0.75)],
+                material,
+                layer,
+            }
         };
-        let mesh = MeshSampler::new(vec![triangle(2.0, 1), triangle(-1.0, 2), triangle(1.0, 3)]);
-        let (material, uv) = mesh.sample(DVec3::X).unwrap();
-        assert_eq!(material, 3);
-        assert!(uv.abs_diff_eq(DVec2::splat(0.375), 1e-12));
-        assert!(mesh.sample(DVec3::Y).is_none());
+        let mesh = MeshSampler::new(vec![
+            triangle(2.0, 1, 1, true),
+            triangle(-1.0, 2, 0, true),
+            triangle(1.0, 3, 0, true),
+            triangle(3.0, 4, 0, false),
+        ]);
+        let hits = mesh.front_hits(DVec3::X);
+        let materials: Vec<usize> = hits.iter().map(|(material, _)| *material).collect();
+        assert_eq!(materials, [3, 1]);
+        assert!(hits[0].1.abs_diff_eq(DVec2::splat(0.375), 1e-12));
+        assert!(mesh.front_hits(DVec3::Y).is_empty());
     }
 }

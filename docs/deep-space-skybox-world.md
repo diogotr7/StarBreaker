@@ -168,9 +168,11 @@ LIVE this finds `nyx`, `pyro` and `stanton`.
 - **Nyx** face textures are half-float RGBA DDS (`D3DFMT_A16B16G16R16F`). The
   material flags them sRGB, but a float format has no sRGB view, so the GPU
   reads them linearly. The bake does the same.
-- **Stanton** is not baked yet: its sky is 69 brushes of 6 layered translucent
-  nebula cards (`stanton_nebula_*.cgf`, one material), not one closed box. The
-  index records the error for it.
+- **Stanton** is 69 brush records placing 6 layered translucent nebula cards
+  (`stanton_nebula_*.cgf`, one material), not one closed box; the last record
+  places no geometry. The bake alpha-blends the cards back to front, front
+  faces only, as the DistanceNebula shader does (WOR-2462). Directions no card
+  covers are black; the procedural starfield is not part of the bake.
 - **Star** (WOR-2461): every index entry has `star`, the system's `SunLight`
   entity (found by its `SunLightComponentParams` component) with its system
   space position, linear colour and full parameters. The Pyro capture

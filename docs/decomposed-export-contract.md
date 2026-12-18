@@ -65,7 +65,7 @@ placement in its system container. `scripts/export_ship.sh` accepts the same
 | `environment` | Export-root-relative path under `Data/`, with the source container's path and the suffix `.world.exr` in place of `.socpak`. |
 | `projection` | `"equirectangular"` |
 | `strength` | Multiplier that converts the stored linear RGB values back to scene radiance. The RGB float32 writer uses `1.0`. |
-| `source` | Object with `container`, `mesh`, and `material` paths from the game archive. |
+| `source` | Object with `container`, `meshes` (array of the brush geometry paths, one per distinct mesh), and `material` paths from the game archive. |
 | `excludes` | Array of omitted effects. The defined value is `"starfield"`, for procedural stars. |
 
 The ZIP-compressed RGB EXR has 4096 columns and 2048 rows. Pixel centres are
@@ -83,10 +83,15 @@ the world background at import and refresh. A shot can rotate that world from
 system space into its own scene frame. A missing world, or an unsupported kind
 or projection, leaves the importer's existing world behavior in effect.
 
-The exporter supports a single closed DistanceNebula brush with DDS face
-textures decoded by StarBreaker (8-bit block formats, and half-float RGBA,
-which is always linear). Stanton uses layered nebula meshes. The exporter
-reports that source format as unsupported.
+The bake composites every brush of the container the way the DistanceNebula
+shader draws them: alpha blending (`SrcAlpha`, `InvSrcAlpha`) over black,
+with colour `texture.rgb * gain` and alpha `texture.a * Opacity`. Only front
+faces (counter-clockwise as the camera sees them) draw. Brushes draw back to
+front by the distance from the camera to their world bounds. A closed box
+(Nyx, Pyro) gives one layer; Stanton's layered nebula cards give many.
+Records with no geometry (`cgf_index` 0xFFFF) are skipped; a mirrored
+placement is an error. Face textures are DDS decoded by StarBreaker (8-bit
+block formats, and half-float RGBA, which is always linear).
 
 #### System skybox index (`Data/skyboxes.json`)
 
@@ -101,7 +106,8 @@ sub-directory, so they are not system skies.
 ```json
 { "skyboxes": [
   { "system": "nyx", "world": { "kind": "skybox", "environment": "Data/…/nyxskybox.world.exr", … } },
-  { "system": "stanton", "container": "Data/…/stanton_skybox.socpak", "error": "…" }
+  { "system": "stanton", "world": { "kind": "skybox", "environment": "Data/…/stanton_skybox.world.exr", … } },
+  { "system": "example", "container": "Data/…/example_skybox.socpak", "error": "…" }
 ] }
 ```
 

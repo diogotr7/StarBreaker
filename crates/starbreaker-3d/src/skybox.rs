@@ -1,9 +1,13 @@
-//! Bakes a Skybox OC's placed DistanceNebula brush into a decomposed world asset.
+//! Bakes a Skybox OC's placed DistanceNebula brushes into a decomposed world asset.
 //!
-//! Container manifests supply the placement. The ALE and CGF supply the brush
-//! and surface UVs. The authored material and DDS supply the linear radiance.
-//! `star` reads the system star light; `systems` finds and indexes every system sky.
+//! Container manifests supply the placement. The ALE places the brushes (one
+//! closed box for Nyx and Pyro, many translucent cards for Stanton); `brush`
+//! loads their CGFs and surface UVs. The authored material and DDS supply the
+//! linear radiance (`texture`). `bake` composites the front faces of every
+//! direction back to front as the engine blends them (`sampling`). `star` reads the system star light; `systems` finds
+//! and indexes every system sky.
 
+mod brush;
 mod sampling;
 mod star;
 mod systems;
@@ -14,7 +18,7 @@ pub use systems::{SKYBOX_INDEX, export_system_skyboxes, system_name, system_skyb
 
 use std::collections::BTreeMap;
 
-use glam::{DMat4, DVec2, DVec3};
+use glam::{DMat4, Vec3};
 use quick_xml::Reader;
 use quick_xml::events::Event;
 use rayon::prelude::*;
@@ -22,10 +26,11 @@ use starbreaker_chunks::{ChunkFile, known_types::crch};
 use starbreaker_p4k::{MappedP4k, P4kArchive};
 
 use crate::decomposed::{OutputFiles, insert_binary_file, normalize_source_path, replace_extension};
-use crate::pipeline::{datacore_path_to_p4k, entity_export::resolve_companion_path, load_mtl_with_reason};
+use crate::pipeline::{datacore_path_to_p4k, load_mtl_with_reason};
 use crate::socpak::{normalize_socpak_filter_key, normalize_socpak_path, read_child_socpak_refs};
 use crate::{Error, IncludedObjects};
-use sampling::{MeshSampler, Triangle, equirect_direction};
+use brush::{BrushMesh, distance_to_bounds};
+use sampling::{MeshSampler, equirect_direction};
 use texture::FaceTexture;
 
 const WIDTH: u32 = 4096;
@@ -49,74 +54,59 @@ pub(crate) fn export_world(
     }
 
     let (objects, excludes_starfield) = read_ale(&archive, path)?;
-    let ([brush], [material]) = (objects.objects.as_slice(), objects.material_paths.as_slice()) else {
-        return Err(world_error(format!(
-            "{path} needs a single closed nebula brush and one material set; found {} brushes {:?} and materials {:?}",
-            objects.objects.len(),
-            objects.cgf_paths,
-            objects.material_paths,
-        )));
+    let [material] = objects.material_paths.as_slice() else {
+        return Err(world_error(format!("{path} needs one material set; found {:?}", objects.material_paths)));
     };
-    let geometry = objects.cgf_paths.get(usize::from(brush.cgf_index)).ok_or(Error::SubmeshOutOfBounds)?;
-    let mesh_path = datacore_path_to_p4k(geometry);
     let material = if material.to_ascii_lowercase().ends_with(".mtl") {
         material.clone()
     } else {
         format!("{material}.mtl")
     };
     let materials = load_mtl_with_reason(p4k, &datacore_path_to_p4k(&material)).map_err(world_error)?;
-    let mesh_data = read_archive_file(p4k, &resolve_companion_path(p4k, &mesh_path, 0))?;
-    let metadata = read_archive_file(p4k, &mesh_path)?;
-    let mesh = crate::parse_skin_pair_with_options(&mesh_data, Some(&metadata), true)?;
-    let nmc = crate::nmc::parse_nmc_full(&metadata)
-        .ok_or_else(|| world_error(format!("missing NMC geometry placement in {geometry}")))?;
-
     let placement = system_placement(p4k, path)?;
-    let brush_matrix = affine(brush.transform);
-    let uv = mesh.uvs.as_ref().ok_or_else(|| world_error(format!("missing UVs in {geometry}")))?;
-    let nodes = crate::nmc_world_matrices(&nmc.0);
+
+    let mut meshes = BTreeMap::new();
     let mut faces = BTreeMap::new();
-    let mut triangles = Vec::new();
-    for subset in &mesh.submeshes {
-        let slot = subset.source_material_id.unwrap_or(subset.material_id) as usize;
-        let face = materials.materials.get(slot).ok_or(Error::SubmeshOutOfBounds)?;
-        if face.is_nodraw {
-            continue;
+    let mut brushes = Vec::new();
+    // A record whose geometry index is 0xFFFF ("none", as for tint palettes)
+    // places no mesh; the scene loader skips it too.
+    for brush in objects.objects.iter().filter(|brush| brush.cgf_index != u16::MAX) {
+        let index = usize::from(brush.cgf_index);
+        let geometry = objects.cgf_paths.get(index)
+            .ok_or_else(|| world_error(format!("{path} places geometry {index} of {}", objects.cgf_paths.len())))?;
+        if let std::collections::btree_map::Entry::Vacant(entry) = meshes.entry(index) {
+            entry.insert(BrushMesh::load(p4k, geometry)?);
         }
-        if let std::collections::btree_map::Entry::Vacant(entry) = faces.entry(slot) {
-            entry.insert(FaceTexture::load(p4k, face)?);
+        let transform = placement * affine(brush.transform);
+        if transform.determinant() <= 0.0 {
+            return Err(world_error(format!("{geometry} is placed mirrored; its cull side is not known")));
         }
-        let node = nodes.get(usize::from(subset.node_parent_index)).copied().flatten()
-            .ok_or_else(|| world_error(format!("missing NMC node {} in {geometry}", subset.node_parent_index)))?;
-        let node_columns = std::array::from_fn(|col| std::array::from_fn(|row| f64::from(node[row][col])));
-        let transform = placement * brush_matrix * affine(node_columns);
-        let start = subset.first_index as usize;
-        let end = start + subset.num_indices as usize;
-        let indices = mesh.indices.get(start..end).ok_or(Error::SubmeshOutOfBounds)?;
-        let mut triples = indices.chunks_exact(3);
-        for triple in &mut triples {
-            let mut positions = [DVec3::ZERO; 3];
-            let mut coords = [DVec2::ZERO; 3];
-            for (i, index) in triple.iter().enumerate() {
-                let index = *index as usize;
-                let point = mesh.positions.get(index).ok_or(Error::SubmeshOutOfBounds)?;
-                positions[i] = transform.transform_point3(DVec3::from_array(point.map(f64::from)));
-                coords[i] = DVec2::from_array(uv.get(index).ok_or(Error::SubmeshOutOfBounds)?.map(f64::from));
-                if !positions[i].is_finite() || !coords[i].is_finite() {
-                    return Err(world_error(format!("non-finite vertex in {geometry}")));
-                }
+        let triangles = meshes[&index].place(transform, &materials, |slot, face| {
+            if let std::collections::btree_map::Entry::Vacant(entry) = faces.entry(slot) {
+                entry.insert(FaceTexture::load(p4k, face)?);
             }
-            triangles.push(Triangle { positions, uv: coords, material: slot });
-        }
-        if !triples.remainder().is_empty() {
-            return Err(Error::SubmeshOutOfBounds);
-        }
+            Ok(())
+        })?;
+        brushes.push(triangles);
+    }
+    // The engine draws transparent brushes back to front by the camera's
+    // distance to each world bounding box; the stable sort keeps ALE order on ties.
+    let mut order: Vec<(f64, usize)> = brushes.iter().enumerate()
+        .map(|(index, triangles)| (distance_to_bounds(triangles), index))
+        .collect();
+    order.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let mut triangles = Vec::new();
+    for (layer, (_, index)) in order.into_iter().enumerate() {
+        triangles.extend(std::mem::take(&mut brushes[index]).into_iter().map(|mut triangle| {
+            triangle.layer = layer;
+            triangle
+        }));
     }
     if triangles.is_empty() {
-        return Err(world_error(format!("no visible sky triangles in {geometry}")));
+        return Err(world_error(format!("no visible sky triangles in {path}")));
     }
 
-    let image = bake(MeshSampler::new(triangles), &faces)?;
+    let image = bake(&MeshSampler::new(triangles), &faces)?;
     let container = normalize_source_path(p4k, path);
     let environment = insert_binary_file(files, replace_extension(&container, ".world.exr"), image);
     Ok(serde_json::json!({
@@ -126,25 +116,30 @@ pub(crate) fn export_world(
         "strength": 1.0,
         "source": {
             "container": container,
-            "mesh": normalize_source_path(p4k, geometry),
+            "meshes": meshes.values().map(|mesh| normalize_source_path(p4k, &mesh.geometry)).collect::<Vec<_>>(),
             "material": normalize_source_path(p4k, &material),
         },
         "excludes": if excludes_starfield { &["starfield"][..] } else { &[][..] },
     }))
 }
 
-fn bake(sampler: MeshSampler, faces: &BTreeMap<usize, FaceTexture>) -> Result<Vec<u8>, Error> {
+fn bake(sampler: &MeshSampler, faces: &BTreeMap<usize, FaceTexture>) -> Result<Vec<u8>, Error> {
     use exr::prelude::{Encoding, Image, Layer, LayerAttributes, SpecificChannels, Vec2, WritableImage};
 
+    // DistanceNebula blends SrcAlpha/InvSrcAlpha with back-face culling and no
+    // depth write: each front face covers what the brushes behind it drew.
+    // Directions no brush covers keep the cleared black (the starfield is
+    // a separate effect, see `excludes`).
     let pixels: Vec<(f32, f32, f32)> = (0..WIDTH * HEIGHT).into_par_iter()
         .map(|pixel| {
             let direction = equirect_direction(pixel % WIDTH, pixel / WIDTH, WIDTH, HEIGHT);
-            let (material, uv) = sampler.sample(direction)
-                .ok_or_else(|| world_error(format!("brush does not cover sky direction {direction}")))?;
-            let [r, g, b] = faces[&material].radiance(uv);
-            Ok((r, g, b))
+            let color = sampler.front_hits(direction).into_iter().fold(Vec3::ZERO, |behind, (material, uv)| {
+                let (premultiplied, alpha) = faces[&material].sample(uv);
+                premultiplied + behind * (1.0 - alpha)
+            });
+            (color.x, color.y, color.z)
         })
-        .collect::<Result<_, Error>>()?;
+        .collect();
     let channels = SpecificChannels::rgb(|pos: Vec2<usize>| pixels[pos.y() * WIDTH as usize + pos.x()]);
     let layer = Layer::new(
         (WIDTH as usize, HEIGHT as usize),

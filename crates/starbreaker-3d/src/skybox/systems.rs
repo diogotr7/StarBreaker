@@ -47,9 +47,8 @@ pub fn system_skyboxes(p4k: &MappedP4k) -> Result<Vec<String>, Error> {
 /// Returns the index JSON.
 ///
 /// Each index entry carries either the baked `world` or the `error` that
-/// refused the bake (for example a sky authored as many nebula cards, which
-/// `export_world` does not composite), and the system `star`. It fails when no
-/// sky bakes at all, or when a system's star cannot be read.
+/// refused the bake, and the system `star`. It fails when no sky bakes at
+/// all, or when a system's star cannot be read.
 pub fn export_system_skyboxes(p4k: &MappedP4k, db: &Database, output_root: &Path) -> Result<serde_json::Value, Error> {
     let mut files = OutputFiles::with_stream_root(Some(output_root.to_path_buf()));
     let mut skies = Vec::new();
