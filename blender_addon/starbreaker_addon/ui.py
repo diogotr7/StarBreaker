@@ -19,6 +19,7 @@ from .preferences import STARBREAKER_AP_preferences
 from .palette import paint_list_canonical_id
 from .runtime.constants import LIGHTING_MODE_ITEMS, SCENE_LIGHTING_MODE_DEFAULT, SCENE_LIGHTING_MODE_PROP
 from .runtime.lighting_mode import apply_lighting_mode
+from . import system_sky_panel
 from .runtime import (
     DECAL_OFFSET_EXTERNAL_DEFAULT,
     DECAL_OFFSET_INTERNAL_DEFAULT,
@@ -1475,6 +1476,7 @@ class STARBREAKER_PT_tools(Panel):
         tuning.prop(context.scene, SCENE_MEAN_LOG_LUMINANCE_PROP, text="Mean Log Luminance")
         tuning.prop(context.scene, SCENE_LIGHTING_MODE_PROP, text="Lighting")
         tuning.operator(STARBREAKER_OT_meter_exposure.bl_idname, icon="CAMERA_DATA")
+        system_sky_panel.draw(tuning, context, package)
         tuning.prop(context.scene, SCENE_PROJECTED_DECALS_PROP, text="Projected Decals")
         for line in _projector_report_lines(package_root):
             tuning.label(text=line)
@@ -1981,6 +1983,7 @@ def register() -> None:
             default="adapt_scene",
         ),
     )
+    system_sky_panel.register()
     for cls in CLASSES:
         bpy.utils.register_class(cls)
     for handler in list(bpy.app.handlers.load_post):
@@ -2020,6 +2023,7 @@ def unregister() -> None:
         delattr(bpy.types.Scene, SCENE_PROJECTED_DECALS_PROP)
     if hasattr(bpy.types.Scene, SCENE_LIGHTING_MODE_PROP):
         delattr(bpy.types.Scene, SCENE_LIGHTING_MODE_PROP)
+    system_sky_panel.unregister()
     if hasattr(bpy.types.Scene, SCENE_ENGINE_GLOW_PROP):
         delattr(bpy.types.Scene, SCENE_ENGINE_GLOW_PROP)
     if hasattr(bpy.types.Scene, SCENE_ENGINE_GLOW_ON_PROP):

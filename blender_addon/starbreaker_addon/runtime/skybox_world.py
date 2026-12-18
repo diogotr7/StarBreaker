@@ -1,13 +1,19 @@
-"""Build a package's Z-up environment on the active Blender scene."""
+"""Build a Z-up skybox environment world on the active Blender scene.
+
+``apply_package_world`` sets a package's own ``world``; ``apply_skybox_world``
+sets any skybox world record (a package's, or a system sky of the skybox index);
+``find_skybox_world`` finds a world built before for the same environment.
+"""
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import bpy
 
 if TYPE_CHECKING:
-    from ..manifest import PackageBundle
+    from ..manifest import PackageBundle, SkyboxWorldRecord
 
 _SOURCE = "starbreaker_skybox_environment"
 _ENVIRONMENT = "StarBreaker Skybox Environment"
@@ -18,7 +24,20 @@ def apply_package_world(context: bpy.types.Context, package: PackageBundle) -> N
     spec = package.scene.world
     if spec is None:
         return
-    path = package.resolve_path(spec.environment)
+    apply_skybox_world(context, spec, package.resolve_path(spec.environment), f"{package.package_name} Skybox")
+
+
+def find_skybox_world(environment: str) -> bpy.types.World | None:
+    """A world built before by ``apply_skybox_world`` for this environment file."""
+    return next((world for world in bpy.data.worlds.values() if world.get(_SOURCE) == environment), None)
+
+
+def apply_skybox_world(
+    context: bpy.types.Context,
+    spec: SkyboxWorldRecord,
+    path: Path | None,
+    world_name: str,
+) -> bpy.types.World:
     if path is None or not path.is_file():
         raise FileNotFoundError(f"Skybox environment not found: {spec.environment}")
     image = bpy.data.images.load(str(path), check_existing=True)
@@ -33,9 +52,9 @@ def apply_package_world(context: bpy.types.Context, package: PackageBundle) -> N
         texture.image = image
         world.node_tree.nodes["Background"].inputs["Strength"].default_value = spec.strength
         scene.world = world
-        return
+        return world
 
-    world = bpy.data.worlds.new(f"{package.package_name} Skybox")
+    world = bpy.data.worlds.new(world_name)
     world.use_nodes = True
     world[_SOURCE] = spec.environment
     nodes = world.node_tree.nodes
@@ -58,3 +77,4 @@ def apply_package_world(context: bpy.types.Context, package: PackageBundle) -> N
     links.new(rotation.outputs["Vector"], texture.inputs["Vector"])
     links.new(texture.outputs["Color"], background.inputs["Color"])
     scene.world = world
+    return world

@@ -156,6 +156,17 @@ SCENE_PROJECTED_DECALS_DEFAULT = True
 # shadows and the reflections. The light calibration is the same in both. Shader compares
 # (``scripts/shader_compare``) set ``GAME_MATCH``.
 SCENE_LIGHTING_MODE_PROP = "starbreaker_lighting_mode"
+# System sky and star lamp (WOR-2463, ``runtime/system_sky.py``): the sky is one of the
+# baked systems of ``Data/skyboxes.json`` or the package's own world. The star lamp
+# has no data default until the index has a ``star`` object (WOR-2461): strength 0
+# (no light) and straight down are neutral starting values, not game data.
+SCENE_SYSTEM_SKY_PROP = "starbreaker_system_sky"
+# The world that was active before the first system sky (an ID, or "" for none):
+# "Package" puts it back when the package has no ``world`` of its own.
+SCENE_WORLD_BEFORE_SYSTEM_SKY_PROP = "starbreaker_world_before_system_sky"
+SCENE_STAR_LAMP_PROP = "starbreaker_star_lamp"
+SCENE_STAR_STRENGTH_PROP = "starbreaker_star_strength"
+SCENE_STAR_DIRECTION_PROP = "starbreaker_star_direction"
 LIGHTING_MODE_GAME_MATCH = "GAME_MATCH"
 LIGHTING_MODE_REALISTIC = "REALISTIC"
 SCENE_LIGHTING_MODE_DEFAULT = LIGHTING_MODE_REALISTIC

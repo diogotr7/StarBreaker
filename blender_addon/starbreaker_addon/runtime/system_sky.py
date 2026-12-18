@@ -1,0 +1,141 @@
+"""System sky choice and the system star sun lamp (Lighting settings).
+
+``system_sky_items`` builds the choice from the export root's
+``Data/skyboxes.json`` (only systems whose sky baked); ``apply_system_sky`` sets
+the chosen sky as the scene world, or the package's own ``world`` (a package
+without one gets back the world that was active before the first system sky).
+Each choice has a stable number (CRC-32 of the system name), so a re-export that
+adds a system does not change the saved choice.
+``sync_star_lamp`` keeps one sun lamp for the system star in step with the
+scene settings. The lamp has no data default yet: the index has no ``star``
+object until the exporter writes it, so the user sets strength and direction.
+"""
+
+from __future__ import annotations
+
+import math
+import zlib
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+import bpy
+
+from .constants import SCENE_WORLD_BEFORE_SYSTEM_SKY_PROP
+from .skybox_world import apply_package_world, apply_skybox_world, find_skybox_world
+from .system_skybox_index import SystemSkybox, index_path, load_index
+
+if TYPE_CHECKING:
+    from ..manifest import PackageBundle
+
+PACKAGE_WORLD = "PACKAGE"
+STAR_LAMP_NAME = "StarBreaker System Star"
+_PACKAGE_ITEM = (PACKAGE_WORLD, "Package", "The package's own world from its scene.json, as imported", "", 0)
+
+# index path -> (mtime, skies). The draw code asks for the items on each redraw.
+_INDEX_CACHE: dict[Path, tuple[float, list[SystemSkybox] | None]] = {}
+
+
+def system_skies(export_root: Path | None) -> list[SystemSkybox] | None:
+    """The baked system skies of the export root, or None when it has no index."""
+    if export_root is None:
+        return None
+    path = index_path(export_root)
+    mtime = path.stat().st_mtime if path.is_file() else -1.0
+    cached = _INDEX_CACHE.get(path)
+    if cached is None or cached[0] != mtime:
+        cached = (mtime, load_index(export_root))
+        _INDEX_CACHE[path] = cached
+    return cached[1]
+
+
+def _item_number(system: str) -> int:
+    # Blender stores an enum by its number: a hash of the name keeps a saved choice
+    # when systems are added. Masked to the positive range of Blender's 32-bit int.
+    return zlib.crc32(system.encode()) & 0x7FFFFFFF
+
+
+def system_sky_items(export_root: Path | None) -> list[tuple[str, str, str, str, int]]:
+    items = [_PACKAGE_ITEM]
+    for sky in system_skies(export_root) or ():
+        description = f"The {sky.system} system sky from Data/skyboxes.json"
+        items.append((sky.system, sky.system.capitalize(), description, "", _item_number(sky.system)))
+    return items
+
+
+def _restore_world_before(scene: bpy.types.Scene) -> None:
+    if SCENE_WORLD_BEFORE_SYSTEM_SKY_PROP not in scene:
+        return
+    world = scene[SCENE_WORLD_BEFORE_SYSTEM_SKY_PROP]
+    del scene[SCENE_WORLD_BEFORE_SYSTEM_SKY_PROP]
+    if world == "":
+        scene.world = None
+        return
+    world.use_fake_user = False
+    scene.world = world
+
+
+def apply_system_sky(
+    context: bpy.types.Context,
+    package: PackageBundle,
+    system: str,
+) -> None:
+    """Set the chosen system sky, or the package world, as the scene world."""
+    scene = context.scene
+    if system == PACKAGE_WORLD:
+        _restore_world_before(scene)
+        apply_package_world(context, package)
+        return
+    sky = next((sky for sky in system_skies(package.export_root) or () if sky.system == system), None)
+    if sky is None:
+        raise KeyError(f"No baked sky for system '{system}' in {index_path(package.export_root)}")
+    if SCENE_WORLD_BEFORE_SYSTEM_SKY_PROP not in scene:
+        before = scene.world
+        if before is not None:
+            before.use_fake_user = True  # no scene uses it while a system sky is shown
+        scene[SCENE_WORLD_BEFORE_SYSTEM_SKY_PROP] = before if before is not None else ""
+    built = find_skybox_world(sky.world.environment)
+    if built is not None:
+        scene.world = built  # apply_skybox_world reuses (and refreshes) the current world
+    apply_skybox_world(context, sky.world, package.export_root / sky.world.environment, f"{system} System Sky")
+
+
+def star_rotation(direction: tuple[float, float, float]) -> tuple[float, float, float]:
+    """XYZ Euler angles that point a sun lamp's -Z along ``direction``.
+
+    ``direction`` is the way the starlight travels (from the star toward the
+    scene). A sun lamp shines along its local -Z: X by ``theta`` then Z by
+    ``phi`` takes -Z to (-sin phi sin theta, cos phi sin theta, -cos theta).
+    """
+    x, y, z = direction
+    length = math.sqrt(x * x + y * y + z * z)
+    if length == 0.0:
+        raise ValueError("Star direction needs a nonzero vector")
+    x, y, z = x / length, y / length, z / length
+    theta = math.acos(max(-1.0, min(1.0, -z)))  # rounding only: |z| <= 1 after normalising
+    phi = math.atan2(-x, y) if theta != 0.0 and theta != math.pi else 0.0
+    return (theta, 0.0, phi)
+
+
+def sync_star_lamp(
+    scene: bpy.types.Scene,
+    enabled: bool,
+    strength: float,
+    direction: tuple[float, float, float],
+) -> bpy.types.Object | None:
+    """Create, update or remove the system star sun lamp of the scene."""
+    lamp = bpy.data.objects.get(STAR_LAMP_NAME)
+    if not enabled:
+        if lamp is not None:
+            light = lamp.data
+            bpy.data.objects.remove(lamp)
+            if light is not None and light.users == 0:
+                bpy.data.lights.remove(light)
+        return None
+    if lamp is None:
+        light = bpy.data.lights.new(STAR_LAMP_NAME, type="SUN")
+        lamp = bpy.data.objects.new(STAR_LAMP_NAME, light)
+    if lamp.name not in scene.collection.objects:
+        scene.collection.objects.link(lamp)
+    lamp.data.energy = strength
+    lamp.rotation_euler = star_rotation(tuple(direction))
+    return lamp

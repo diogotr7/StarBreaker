@@ -105,3 +105,14 @@ Lamp power, light window, lighting modes, probes and fog. Moved from `blender_ad
 
 The light schema is in `../docs/decomposed-export-contract.md` (Light
 Records); engine research is in `../docs/star-citizen-lighting-research.md`.
+- **System sky and star lamp** (WOR-2463, `runtime/system_sky.py`, panel rows in
+  `system_sky_panel.py`): the System Sky choice lists the systems of
+  `<export root>/Data/skyboxes.json` that have a `world` (a sky that did not bake is not
+  offered) and sets it with the same world builder as a package `world`
+  (`skybox_world.apply_skybox_world`; a system world built before is reused). "Package" sets
+  the package's own `world`, or, when the package has none, the world that was active before the
+  first system sky (kept as a scene ID property with a fake user so a save keeps it). Enum items
+  have stable numbers (CRC-32 of the system name), so re-exports keep the saved choice. The Star
+  Lamp is one sun lamp, `StarBreaker System Star`; its direction is the way the light travels.
+  It has no data default until the index has a `star` object (WOR-2461). A zero
+  direction leaves the lamp unchanged and the panel shows an error.
