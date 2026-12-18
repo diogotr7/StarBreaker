@@ -40,6 +40,10 @@ Material build, reuse, refresh and decal rules. Moved from `blender_addon/AGENTS
   normal in it (`importer/relief_pom_host_binding.py`, WOR-1388); the decal faces
   hold the host's UVs/colour, their own in `starbreaker_decal_*`. With no translated
   host the face keeps the camera-ray multiply overlay (`importer/relief_pom_overlay.py`, WOR-1378).
+  A translated Illum DECAL+POM decal with no opacity map / stencil / tint signal is relief-only
+  too (`importer/relief_pom_kind.py`, WOR-2435; engine `IllumDecalPS` with `_RT_MULTIPLYBLEND`,
+  a per-draw flag that no material value gives). Its clone multiplies the albedo only and keeps
+  the host normal (`build_relief_pom_host_material(..., blend_normal=False)`).
   A clone is `host.copy()` and carries the host's recorded .mtl ID: its slot must map to no ID
   (`slot_ids.is_decal_host_variant`), or a repaint draws the plain host there (WOR-1549).
   Clones sit on the SHARED mesh, named per (decal, host): a stale one is rebuilt with `user_remap`,

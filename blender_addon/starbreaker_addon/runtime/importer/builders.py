@@ -62,6 +62,7 @@ from ...templates import (
     template_plan_for_submaterial,
 )
 from .relief_pom_host_binding import bind_relief_pom_host_clones, restore_decal_faces
+from .relief_pom_kind import illum_pom_payload_is_relief_only
 from .to_principled import TO_PRINCIPLED_PREFIX, to_principled_name
 
 
@@ -2606,12 +2607,24 @@ class BuildersMixin(MaterialBuildMixin):
         (``relief_pom_overlay.py``, WOR-1378), and on a host with a translated material a
         clone of that material with the decal in it (``relief_pom_host_binding.py``,
         WOR-1388). The decal material itself takes no host input. It replaces the host-tint
-        rule (WOR-854)."""
-        return bool(
-            material is not None
-            and material.get(PROP_MATERIAL_SOURCE) == MATERIAL_BUILT_TRANSLATED
-            and self._mesh_decal_pom_is_control_only(material)
-        )
+        rule (WOR-854). An Illum relief POM decal (``relief_pom_kind.py``, WOR-2435) is one
+        too: the engine multiplies it over the surface below."""
+        if material is None or material.get(PROP_MATERIAL_SOURCE) != MATERIAL_BUILT_TRANSLATED:
+            return False
+        return self._mesh_decal_pom_is_control_only(material) or self._illum_pom_is_relief_only(material)
+
+    @staticmethod
+    def _illum_pom_is_relief_only(material: bpy.types.Material) -> bool:
+        if material.get(PROP_SHADER_FAMILY) != "Illum" or not bool(material.get(PROP_HAS_POM, False)):
+            return False
+        raw = material.get(PROP_SUBMATERIAL_JSON)
+        if not isinstance(raw, str) or not raw.strip():
+            return False
+        try:
+            payload = json.loads(raw)
+        except (TypeError, ValueError):
+            return False
+        return illum_pom_payload_is_relief_only(payload)
 
     @staticmethod
     def _mesh_decal_group_input_is_linked(material: bpy.types.Material, input_name: str) -> bool:
@@ -2761,6 +2774,13 @@ class BuildersMixin(MaterialBuildMixin):
                 and mat.get(PROP_TEMPLATE_KEY) == "decal_stencil"
             )
             is_illum_opacity_decal = self._illum_decal_needs_host_composite(mat)
+            # A translated Illum relief POM decal multiplies over the host like a
+            # relief-only MeshDecal POM: it takes the host clones below (WOR-2435).
+            is_illum_relief_pom = shader_family == "Illum" and self._relief_pom_multiplies_host(mat)
+            if is_illum_relief_pom:
+                mesh_pom_slots.append((real_slot_index, mat))
+                decal_slots.append((slot, mat, "mesh"))
+                continue
             if not is_mesh_decal and not is_illum_pom_decal and not is_illum_opacity_decal:
                 continue
             if is_illum_opacity_decal:

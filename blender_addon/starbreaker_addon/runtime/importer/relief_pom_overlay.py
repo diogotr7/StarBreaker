@@ -8,7 +8,10 @@ white frames of the vent slats render as the dark plate under them, white rivet 
 yellow panel under them). The decoded ``MeshDecalZPassPS`` writes its own albedo, reflectance
 and smoothness with ``SetGBufferBlending``; the blend state of ``technique DecalZPass`` that
 turns that into the game's result is not in the decoded source (shader-graph contract,
-"Blended decals"), so this module follows the render.
+"Blended decals"), so this module follows the render. An Illum relief POM decal
+(``relief_pom_kind.py``, WOR-2435) uses it too: the source shows the multiply path
+(``IllumDecalPS`` with the per-draw flag ``%_RT_MULTIPLYBLEND`` writes
+``lerp(1, albedo, opacity)``); which decals get that flag is proven only for the Vulture.
 
 ``relief_pom_multiply_overlay`` replaces the surface of such a material: for a camera ray a
 Transparent BSDF whose colour is ``lerp(1, albedo, alpha * (1 - discard))``, so Cycles shows

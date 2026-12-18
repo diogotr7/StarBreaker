@@ -11,6 +11,8 @@ The probe moves the host values onto the decal faces, builds the host clone for 
 the plane with one sun from straight above and renders a top view in Cycles. It writes the
 linear colour at decal A, decal B and a bare host point, with the albedos the host and decal
 layers give there, to the JSON file named after ``--``. All values are synthetic.
+A second argument ``albedo_only`` builds the clone with ``blend_normal=False`` (an Illum
+multiply-blend decal, WOR-2435): the covered face is then lit through the host's normal.
 """
 
 import json
@@ -27,7 +29,9 @@ from starbreaker_addon.runtime.importer.relief_pom_host_mesh import move_host_va
 from starbreaker_addon.runtime.importer.relief_pom_overlay import relief_pom_multiply_overlay  # noqa: E402
 from starbreaker_addon.runtime.importer.to_principled import ensure_to_principled_group  # noqa: E402
 
-result_path = Path(sys.argv[sys.argv.index("--") + 1])
+ARGS = sys.argv[sys.argv.index("--") + 1 :]
+result_path = Path(ARGS[0])
+BLEND_NORMAL = "albedo_only" not in ARGS[1:]
 DECAL_UV = (0.5, 0.25)  # decal albedo = (0.5, 0.25, 0.5)
 DECAL_NORMAL = (0.6, 0.0, 0.8)  # cos to the sun = 0.8
 
@@ -103,7 +107,7 @@ mesh.materials.append(decal)
 hosts = move_host_values_under_decals(mesh, [1, 2], [0])
 assert hosts == {1: 0, 2: 0}, hosts
 clone = host.copy()
-assert build_relief_pom_host_material(clone, decal), "host clone not built"
+assert build_relief_pom_host_material(clone, decal, blend_normal=BLEND_NORMAL), "host clone not built"
 mesh.materials.append(clone)
 mesh.polygons[1].material_index = mesh.polygons[2].material_index = 2
 
@@ -158,7 +162,7 @@ result_path.write_text(
     json.dumps(
         {
             "decal_albedo": [DECAL_UV[0], DECAL_UV[1], 0.5],
-            "cos": DECAL_NORMAL[2],
+            "cos": DECAL_NORMAL[2] if BLEND_NORMAL else 1.0,
             "covered": at(-1.0, 0.0),
             "uncovered": at(1.0, 0.0),
             "bare": at(0.0, 1.2),

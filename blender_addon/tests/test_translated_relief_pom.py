@@ -11,6 +11,7 @@ by the real ``BuildersMixin`` methods. The Cycles result: ``test_relief_pom_over
 from __future__ import annotations
 
 import json
+import sys
 import types
 import unittest
 
@@ -60,6 +61,40 @@ CONTROL_WITH_SOURCE_JSON = json.dumps(
             {"slot": "TexSlot1", "role": "base_color", "export_path": "Data/synthetic/decal_source.png"},
             {"slot": "TexSlot4", "role": "height"},
         ],
+    )
+)
+# An Illum ``%DECAL %PARALLAX_OCCLUSION_MAPPING`` decal with no opacity map: its TexSlot1 is a
+# light-grey relief sheet that the engine multiplies over the surface below
+# (``IllumDecalPS`` with ``_RT_MULTIPLYBLEND``: ``lerp(1, albedo, opacity)``). TexSlot8 is
+# its height map (WOR-2435: the POM decal patches of the Vulture's hull paint).
+ILLUM_RELIEF_JSON = json.dumps(
+    {
+        "shader_family": "Illum",
+        "decoded_feature_flags": {
+            "tokens": ["NORMAL_MAP", "SPECULAR_MAP", "USE_DAMAGE_MAP", "VERTCOLORS", "DECAL", "PARALLAX_OCCLUSION_MAPPING"],
+            "has_decal": True,
+            "has_stencil_map": False,
+            "has_parallax_occlusion_mapping": True,
+        },
+        "texture_slots": [
+            {"slot": "TexSlot1", "role": "base_color"},
+            {"slot": "TexSlot2", "role": "normal_gloss"},
+            {"slot": "TexSlot4", "role": "specular_support"},
+            {"slot": "TexSlot8", "role": "height"},
+        ],
+    }
+)
+# The same decal with a ``DECAL_OPACITY_MAP``: TexSlot1 is colour art that blends by its own
+# alpha (the leather stitches of a ship interior), not a relief multiplier.
+ILLUM_OPACITY_MAP_JSON = json.dumps(
+    dict(
+        json.loads(ILLUM_RELIEF_JSON),
+        decoded_feature_flags={
+            "tokens": ["NORMAL_MAP", "SPECULAR_MAP", "DECAL", "DECAL_OPACITY_MAP", "PARALLAX_OCCLUSION_MAPPING"],
+            "has_decal": True,
+            "has_stencil_map": False,
+            "has_parallax_occlusion_mapping": True,
+        },
     )
 )
 VISIBLE_JSON = json.dumps(
@@ -319,6 +354,32 @@ class ReliefPomTintTests(base.TranslatedCase):
         self.assertEqual(self.tints(variant), [])
         rgb = importer._ensure_mesh_decal_host_rgb_variant(material, (0.25, 0.5, 0.75))
         self.assertEqual(self.tints(rgb), [])
+
+    def test_an_illum_relief_pom_decal_multiplies_the_host(self) -> None:
+        # WOR-2435: the Vulture's Illum POM decals drew their own grey, non-metallic surface
+        # over the metallic paint. In the game they multiply over the paint and keep its
+        # reflectance, like a relief-only MeshDecal POM.
+        importer, material = self.relief_material(family="Illum", payload=ILLUM_RELIEF_JSON)
+        self.assertTrue(importer._relief_pom_multiplies_host(material))
+
+    def test_an_illum_pom_decal_with_an_opacity_map_keeps_its_own_surface(self) -> None:
+        importer, material = self.relief_material(family="Illum", payload=ILLUM_OPACITY_MAP_JSON)
+        self.assertFalse(importer._relief_pom_multiplies_host(material))
+
+    def test_a_hand_port_illum_relief_pom_decal_is_not_a_multiply(self) -> None:
+        importer, material = self.relief_material(family="Illum", payload=ILLUM_RELIEF_JSON, translated=False)
+        self.assertFalse(importer._relief_pom_multiplies_host(material))
+
+    def test_the_faces_of_an_illum_relief_pom_decal_bind_to_host_clones(self) -> None:
+        importer, material = self.relief_material(family="Illum", payload=ILLUM_RELIEF_JSON)
+        bound = []
+        builders = sys.modules[BuildersMixin.__module__]
+        original = builders.bind_relief_pom_host_clones
+        builders.bind_relief_pom_host_clones = lambda imp, obj, slots: bound.append(dict(slots)) or 0
+        self.addCleanup(setattr, builders, "bind_relief_pom_host_clones", original)
+        obj = types.SimpleNamespace(material_slots=[types.SimpleNamespace(material=material)])
+        importer._rebind_mesh_decal_for_host(obj, self.palette)
+        self.assertEqual(bound, [{0: material}])
 
     def test_a_missing_data_relief_pom_keeps_its_material_and_removes_none(self) -> None:
         # WOR-1342: the SB_MissingData tree has no host inputs, so a clone of it could

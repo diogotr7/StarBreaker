@@ -46,7 +46,8 @@ def ensure_relief_pom_host_clone(importer: Any, decal: Any, host: Any) -> Any:
     # back to the decal slot (`_restore_generated_decal_host_variant_polygons`), where they
     # get the overlay.
     clone = host.copy()
-    if not build_relief_pom_host_material(clone, base):
+    # An Illum relief POM is a multiply-blend decal: albedo only (WOR-2435).
+    if not build_relief_pom_host_material(clone, base, blend_normal=not importer._illum_pom_is_relief_only(base)):
         _remove(clone)
         return None
     if stale is not None:
