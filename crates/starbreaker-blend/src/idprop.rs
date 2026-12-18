@@ -3,10 +3,12 @@
 use crate::{build_idprop_tree, write_block, IdPropValue, PtrAlloc, SDNA_IDX_IDPROPERTY};
 
 /// Allocated IDProperty blocks ready to write after their owning ID block.
+#[derive(Clone, Debug)]
 pub struct IdPropBlocks {
     pub root_ptr: u64,
     pub root: Vec<u8>,
     pub children: Vec<(u64, Vec<u8>)>,
+    /// Raw DATA blocks a child points at: string text and int-array values.
     pub strings: Vec<(u64, Vec<u8>)>,
 }
 
@@ -22,7 +24,7 @@ pub fn allocate_idprop_blocks(
     let child_ptrs = (0..props.len()).map(|_| ptrs.alloc()).collect::<Vec<_>>();
     let string_ptrs = props
         .iter()
-        .filter(|(_, value)| matches!(value, IdPropValue::String(_)))
+        .filter(|(_, value)| value.has_data_block())
         .map(|_| ptrs.alloc())
         .collect::<Vec<_>>();
     let (root, children, strings) = build_idprop_tree(root_ptr, &child_ptrs, &string_ptrs, &props);
@@ -34,7 +36,7 @@ pub fn allocate_idprop_blocks(
     })
 }
 
-/// Write allocated IDProperty blocks in Blender-compatible root/child/string order.
+/// Write allocated IDProperty blocks in Blender-compatible root/child/data order.
 pub fn write_idprop_blocks(out: &mut Vec<u8>, props: &IdPropBlocks) {
     write_block(
         out,

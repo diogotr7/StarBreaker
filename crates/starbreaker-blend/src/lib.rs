@@ -176,8 +176,11 @@ pub const ATTR_STORAGE_ARRAY: u8 = 0;
 // ── IDProperty type codes ─────────────────────────────────────────────────────
 pub const IDP_STRING: u8 = 0;
 pub const IDP_INT: u8 = 1;
+pub const IDP_ARRAY: u8 = 5;
 pub const IDP_GROUP: u8 = 6;
 pub const IDP_DOUBLE: u8 = 8;
+/// Byte offset of `ID.properties` (the root `IDProperty` group) in every ID struct.
+pub const ID_PROPERTIES_OFFSET: usize = 344;
 
 // ── Pointer allocator ─────────────────────────────────────────────────────────
 
@@ -942,7 +945,7 @@ pub fn build_object(
     let mut data = vec![0u8; OBJECT_SIZE];
     write_id_name(&mut data, "OB", object_name);
     write_i16(&mut data, 416, 1); // OB_MESH
-    write_ptr(&mut data, 344, properties_ptr);
+    write_ptr(&mut data, ID_PROPERTIES_OFFSET, properties_ptr);
     write_ptr(&mut data, 552, mesh_ptr);
     write_ptr(&mut data, 712, object_mat_ptr);
     write_ptr(&mut data, 720, matbits_ptr);
@@ -1008,7 +1011,7 @@ pub fn build_empty_object_with_properties(
     let mut data = vec![0u8; OBJECT_SIZE];
     write_id_name(&mut data, "OB", object_name);
     write_i16(&mut data, 416, 0); // OB_EMPTY
-    write_ptr(&mut data, 344, properties_ptr);
+    write_ptr(&mut data, ID_PROPERTIES_OFFSET, properties_ptr);
     write_ptr(&mut data, 496, parent_ptr);
     for i in 0..3 { write_f32(&mut data, 736 + i * 4, loc[i]); }
     for i in 0..3 { write_f32(&mut data, 760 + i * 4, scale[i]); }
@@ -1110,7 +1113,7 @@ pub fn build_lamp_object_with_ray_visibility(
     let mut data = vec![0u8; OBJECT_SIZE];
     write_id_name(&mut data, "OB", object_name);
     write_i16(&mut data, 416, 10); // OB_LAMP
-    write_ptr(&mut data, 344, properties_ptr);
+    write_ptr(&mut data, ID_PROPERTIES_OFFSET, properties_ptr);
     write_ptr(&mut data, 496, parent_ptr);
     write_ptr(&mut data, 552, lamp_ptr);
     for i in 0..3 { write_f32(&mut data, 736 + i * 4, loc[i]); }
@@ -1252,7 +1255,7 @@ pub fn build_lamp_with_node_tree_and_properties(
 ) -> Vec<u8> {
     let mut data = vec![0u8; LAMP_SIZE];
     write_id_name(&mut data, "LA", lamp_name);
-    write_ptr(&mut data, 344, properties_ptr);
+    write_ptr(&mut data, ID_PROPERTIES_OFFSET, properties_ptr);
     write_i16(&mut data, 416, lamp_type);
     let mut mode = 0x0020_0001u32; // LA_SHADOW | LA_USE_SOFT_FALLOFF
     if use_temperature {
@@ -1464,6 +1467,15 @@ pub enum IdPropValue {
     String(String),
     Int(i32),
     Double(f64),
+    /// An `IDP_ARRAY` of `IDP_INT`; its values live in a raw DATA block after the property.
+    IntArray(Vec<i32>),
+}
+
+impl IdPropValue {
+    /// The raw DATA block this value points at (`IDP_STRING` text, `IDP_ARRAY` values).
+    pub fn has_data_block(&self) -> bool {
+        matches!(self, IdPropValue::String(_) | IdPropValue::IntArray(_))
+    }
 }
 
 /// Build a single `IDProperty` block (144 bytes).
@@ -1553,11 +1565,21 @@ pub fn build_idprop_tree(
             }
             IdPropValue::Int(v) => (IDP_INT, 0u64, None, 0i32, 0i32, *v, 0f64),
             IdPropValue::Double(v) => (IDP_DOUBLE, 0u64, None, 0i32, 0i32, 0i32, *v),
+            IdPropValue::IntArray(values) => {
+                let bytes = values.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>();
+                let len = values.len() as i32;
+                let sdptr = str_data_ptrs[str_idx];
+                str_idx += 1;
+                (IDP_ARRAY, sdptr, Some(bytes), len, len, 0i32, 0f64)
+            }
         };
 
-        let block = build_idproperty(
+        let mut block = build_idproperty(
             itype, name, next_ptr, prev_ptr, data_ptr, 0, 0, ival, dval, slen, stotlen,
         );
+        if itype == IDP_ARRAY {
+            block[17] = IDP_INT; // IDProperty.subtype: the element type of the array
+        }
         children.push((child_ptrs[i], block));
 
         if let Some(str_bytes) = str_data {
@@ -1615,7 +1637,7 @@ pub fn build_material_with_node_tree_and_properties(
 ) -> Vec<u8> {
     let mut data = vec![0u8; MATERIAL_SIZE];
     write_id_name(&mut data, "MA", material_name);
-    write_ptr(&mut data, 344, properties_ptr);
+    write_ptr(&mut data, ID_PROPERTIES_OFFSET, properties_ptr);
     write_f32(&mut data, 420, 0.8); // r
     write_f32(&mut data, 424, 0.8); // g
     write_f32(&mut data, 428, 0.8); // b

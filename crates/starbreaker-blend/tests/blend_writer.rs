@@ -176,6 +176,25 @@ fn idproperty_group_records_child_count_and_subtypes() {
 }
 
 #[test]
+fn idproperty_int_array_points_at_its_values() {
+    let (_, children, data) = build_idprop_tree(
+        0x1000,
+        &[0x2000],
+        &[0x3000],
+        &[("slots".to_string(), IdPropValue::IntArray(vec![-1, 0, 2]))],
+    );
+
+    let array = &children[0].1;
+    assert_eq!(array[16], 5, "IDP_ARRAY");
+    assert_eq!(array[17], 1, "subtype IDP_INT");
+    assert_eq!(u64::from_le_bytes(array[88..96].try_into().unwrap()), 0x3000);
+    assert_eq!(i32::from_le_bytes(array[128..132].try_into().unwrap()), 3);
+    assert_eq!(i32::from_le_bytes(array[132..136].try_into().unwrap()), 3);
+    let expected: Vec<u8> = [-1i32, 0, 2].iter().flat_map(|v| v.to_le_bytes()).collect();
+    assert_eq!(data, vec![(0x3000, expected)]);
+}
+
+#[test]
 fn view_layer_sets_active_collection_pointer() {
     let view_layer = build_view_layer("ViewLayer", 0x2000, 0x3000);
 

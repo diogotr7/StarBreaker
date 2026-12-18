@@ -1858,6 +1858,17 @@ fn mesh_to_blend_flat(
             }
         }
     }
+    // A POM decal face bound to the host under it moves to a split slot that
+    // repeats the decal material (decal_host, WOR-2500).
+    let decal_host = decal_host::DecalHostLayers::allocate(
+        &mut ptrs, mesh, materials, &material_indices, mat_slots as usize,
+    );
+    let mut mesh_slot_ptrs = material_ptrs.clone();
+    if let Some(split) = &decal_host {
+        material_indices = split.material_indices().to_vec();
+        mesh_slot_ptrs.extend(split.split_slots().iter().map(|&(decal, _)| material_ptrs[decal]));
+    }
+    let mat_slots = mesh_slot_ptrs.len() as i16;
     let raw_material_index = ints_data(&material_indices);
 
     // Expand per-vertex UVs to per-loop data. Blender's UV origin is opposite
@@ -1927,6 +1938,10 @@ fn mesh_to_blend_flat(
         attr_blob.extend_from_slice(&layer.attribute());
         num_attrs += 1;
     }
+    if let Some(split) = &decal_host {
+        attr_blob.extend_from_slice(&split.attributes());
+        num_attrs += split.len();
+    }
 
     // ── Datablocks ────────────────────────────────────────────────────────────
 
@@ -1977,7 +1992,10 @@ fn mesh_to_blend_flat(
     if let Some(keys) = &shape_keys {
         write_ptr(&mut mesh_data, starbreaker_blend::shape_keys::MESH_KEY_OFFSET, keys.key_ptr);
     }
-    let mesh_mat_array = build_mat_ptr_array_from_ptrs(&material_ptrs);
+    if let Some(split) = &decal_host {
+        write_ptr(&mut mesh_data, starbreaker_blend::ID_PROPERTIES_OFFSET, split.properties_ptr());
+    }
+    let mesh_mat_array = build_mat_ptr_array_from_ptrs(&mesh_slot_ptrs);
     let obj_mat_array  = build_mat_ptr_array(mat_slots as usize);
     let obj_matbits    = build_matbits(mat_slots as usize);
 
@@ -2081,6 +2099,9 @@ fn mesh_to_blend_flat(
     if let Some(layer) = &face_zones {
         layer.write(&mut out);
     }
+    if let Some(split) = &decal_host {
+        split.write(&mut out);
+    }
 
     // Polygon offset array
     write_block(&mut out, b"DATA", 0, poly_offs_ptr, 1, &raw_poly_offsets);
@@ -2180,6 +2201,8 @@ struct MeshBlockData {
     mesh_steps: Option<mesh_steps::MeshStepLayers>,
     /// The clothing zone of each face, for a character piece (face_zones).
     face_zones: Option<face_zones::FaceZoneLayer>,
+    /// The POM decal host split (decal_host).
+    decal_host: Option<decal_host::DecalHostLayers>,
     totvert: usize,
     totedge: usize,
     totpoly: usize,
@@ -2530,8 +2553,9 @@ fn reusable_native_blend_asset(
                 job.blend_path
             ))
         })?;
-    // A mesh asset written before the mesh steps or the UV metric (or by an
-    // export whose materials did not read them) lacks them: write it again.
+    // A mesh asset written before the mesh steps, the UV metric or the decal
+    // host split (or by an export whose materials did not read them) lacks
+    // them: write it again.
     if !mesh_steps::has_attributes(&blend_bytes, needed_attributes) {
         return Ok(None);
     }
@@ -2573,8 +2597,13 @@ fn build_native_blend_asset(
     existing_asset_loader: Option<&(dyn Fn(&str) -> Option<Vec<u8>> + Sync)>,
 ) -> Result<BuiltBlendAsset, Error> {
     let mesh_entry = mesh_data_map.get(&job.blend_key);
-    let needed_attributes =
-        mesh_entry.map(|entry| mesh_steps::needed_attributes(&entry.mesh, &entry.materials)).unwrap_or_default();
+    let needed_attributes = mesh_entry
+        .map(|entry| {
+            let mut names = mesh_steps::needed_attributes(&entry.mesh, &entry.materials);
+            names.extend(decal_host::needed_attributes(&entry.mesh, &entry.materials));
+            names
+        })
+        .unwrap_or_default();
     let needs_rig = mesh_entry.is_some_and(|entry| entry.space == AssetSpace::InteriorRig);
     if let Some(existing) = reusable_native_blend_asset(job, &needed_attributes, needs_rig, existing_asset_loader)? {
         return Ok(existing);
@@ -2936,7 +2965,7 @@ fn allocate_mesh_block(
     mesh: &Mesh,
     vertex_groups: Option<&Vec<VertexGroup>>,
     submesh_slot_by_material_id: &HashMap<u32, usize>,
-    material_slot_indices: Vec<usize>,
+    mut material_slot_indices: Vec<usize>,
     materials: &Option<crate::mtl::MtlFile>,
 ) -> Result<MeshBlockData, Error> {
     // Parity guard (docs/superpowers/plans/2026-10-14-glb-blend-parity.md): no `..` — a new Mesh field must be written
@@ -3037,6 +3066,15 @@ fn allocate_mesh_block(
             }
         }
     }
+    // POM decal faces bound to a host move to split slots (decal_host, WOR-2500).
+    let decal_host = decal_host::DecalHostLayers::allocate(
+        ptrs, mesh, materials, &material_indices, material_slot_indices.len(),
+    );
+    if let Some(split) = &decal_host {
+        material_indices = split.material_indices().to_vec();
+        let decal_materials = split.split_slots().iter().map(|&(decal, _)| material_slot_indices[decal]).collect::<Vec<_>>();
+        material_slot_indices.extend(decal_materials);
+    }
     let raw_material_index = ints_data(&material_indices);
     let raw_uv = mesh
         .uvs
@@ -3085,6 +3123,10 @@ fn allocate_mesh_block(
     if let Some(layer) = &face_zones {
         attr_blob.extend_from_slice(&layer.attribute());
         num_attrs += 1;
+    }
+    if let Some(split) = &decal_host {
+        attr_blob.extend_from_slice(&split.attributes());
+        num_attrs += split.len();
     }
 
     let modifiers = mesh_modifiers::MeshModifiers::allocate(
@@ -3136,6 +3178,7 @@ fn allocate_mesh_block(
         custom_normals,
         mesh_steps,
         face_zones,
+        decal_host,
         totvert,
         totedge,
         totpoly,
@@ -3198,6 +3241,9 @@ fn write_mesh_block(
         write_ptr(&mut mesh_data, 1584, block.active_uv_name_ptr);
         write_ptr(&mut mesh_data, 1592, block.default_uv_name_ptr);
     }
+    if let Some(split) = &block.decal_host {
+        write_ptr(&mut mesh_data, starbreaker_blend::ID_PROPERTIES_OFFSET, split.properties_ptr());
+    }
     let mesh_mat_array = build_mat_ptr_array_from_ptrs(&object_material_ptrs);
     let obj_mat_array = build_mat_ptr_array(mat_slots as usize);
     let obj_matbits = build_matbits(mat_slots as usize);
@@ -3248,6 +3294,9 @@ fn write_mesh_block(
     }
     if let Some(layer) = &block.face_zones {
         layer.write(out);
+    }
+    if let Some(split) = &block.decal_host {
+        split.write(out);
     }
     write_block(out, b"DATA", 0, block.poly_offs_ptr, 1, &block.raw_poly_offsets);
     if let Some((groups, ptrs)) = block.deform.as_ref() {
@@ -3526,6 +3575,7 @@ fn mesh_to_blend_hierarchy(
                     custom_normals: block.custom_normals.clone(),
                     mesh_steps: block.mesh_steps.clone(),
                     face_zones: block.face_zones.clone(),
+                    decal_host: block.decal_host.clone(),
                     totvert: block.totvert,
                     totedge: block.totedge,
                     totpoly: block.totpoly,
@@ -4820,6 +4870,10 @@ pub(crate) use scene_rigs::SceneRig;
 mod custom_normals;
 mod mesh_steps;
 mod face_zones;
+mod decal_host;
+mod nearest_triangle;
+#[cfg(test)]
+mod tests_decal_host;
 mod mesh_modifiers;
 #[cfg(test)]
 mod tests_custom_normals;

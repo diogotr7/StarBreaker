@@ -809,6 +809,39 @@ exporter **never emits them**. They are reserved: the addon resolves MeshDecal
 `Host Tint` routing itself (and, for FPS weapons, by local spatial
 host-material matching) when they are absent, which is always today.
 
+### Decal host split (WOR-2500)
+
+A relief-only POM decal face shades as the host surface under it. The mesh
+`.blend` asset carries that binding, so the add-on does not copy the linked
+mesh to make it (`pipeline/blend_assembly/decal_host.rs`).
+
+- **Roles.** A POM decal slot is a MeshDecal with
+  `PARALLAX_OCCLUSION_MAPPING`, or an Illum with `DECAL` and
+  `PARALLAX_OCCLUSION_MAPPING`. A host slot is any other family except
+  MeshDecal, Illum, GlassPBR, Hologram, HologramCIG, Shield_Holo and UIMesh
+  (NoDraw and unknown families are hosts).
+- **Binding.** Per mesh object (per NMC node mesh in a hierarchy asset), each
+  POM decal face takes the host triangle whose surface is closest to the face
+  centre (the mean of its corners), with no distance limit. A degenerate host
+  triangle binds nothing; the face keeps its slot.
+- **Slots.** Each (decal slot, host slot) pair that binds gets one extra
+  material slot, appended after the mesh's own slots in sorted pair order. The
+  extra slot repeats the decal slot's material; the bound faces move to it.
+- **`starbreaker_decal_host_slots`** (mesh ID property, int array): one entry
+  per mesh slot, the host slot of an extra slot, else -1. It is written on
+  every mesh with a POM decal face, all -1 when nothing binds.
+- **Corner layers**, written only when a face binds: `starbreaker_decal_host_uv`
+  and `starbreaker_decal_host_uv2` (FLOAT2, Blender UV space) and
+  `starbreaker_decal_host_color` (BYTE_COLOR), each present when the mesh has
+  the matching `UVMap` / `UVMap.001` / `Color` layer. A bound decal corner holds
+  the host face's value at the corner's plane-barycentric weights in the host
+  triangle (extrapolated past its edges); colour RGB is interpolated in linear
+  space and clamped, alpha as stored. Every other corner repeats its own plain
+  value. The decal's own `UVMap`, `UVMap.001` and `Color` are unchanged: host
+  nodes read the `starbreaker_decal_host_*` layers, decal nodes the plain ones.
+- A mesh asset on disk with a POM decal face but no
+  `starbreaker_decal_host_slots` is written again.
+
 ## Light Records
 
 Schema v2 exports attached vehicle light groups in `root_entity.lights` and
