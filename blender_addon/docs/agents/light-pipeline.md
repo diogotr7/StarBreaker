@@ -35,6 +35,8 @@ Lamp power, light window, lighting modes, probes and fog. Moved from `blender_ad
     Cycles ignores `Light.specular_factor`, so k != 1 hides the lamp from glossy rays and
     k > 0 adds a glossy-only copy at k x energy carrying `starbreaker_light_specular_multiplier`
     (`runtime/light_specular.py`, exporter `blend_assembly/light_specular.rs`).
+  - `affects_fog` false (WOR-2468): the engine's fog skips the light, so the lamp and its
+    glossy copy get `visible_volume_scatter = False`; null keeps the default (`runtime/lamp_fog.py`).
   - Suns and old packages without the fields keep the legacy
     conversion (`intensity_cd * 4π/683`, `× LIGHT_VISUAL_GAIN` for point/spot;
     retirement: WOR-1049).

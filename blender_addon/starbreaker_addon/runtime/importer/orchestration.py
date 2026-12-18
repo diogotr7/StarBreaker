@@ -1230,9 +1230,12 @@ class OrchestrationMixin:
         light_object.rotation_quaternion = lamp_rotation
         self.collection.objects.link(light_object)
         # The engine scales the light's specular by its multiplier, not its diffuse.
+        from ..lamp_fog import apply_affects_fog
         from ..light_specular import split_by_specular
 
-        split_by_specular(light_object, raw.get("specular_multiplier"))
+        lamps = split_by_specular(light_object, raw.get("specular_multiplier"))
+        # The engine leaves a light with affectsFog false out of fog (WOR-2468).
+        apply_affects_fog(lamps, raw.get("affects_fog"))
         return light_object
 
     def _scene_light_direction_to_blender(
