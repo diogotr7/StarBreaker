@@ -4,7 +4,7 @@
 
 ``translated_blender_probe.py`` does this check with synthetic graphs. This
 file does it with the graphs, the material records and the textures of an
-export that the user made (``starbreaker entity export ... --shader-graphs``).
+export that the user made (``starbreaker entity export ...``).
 The export is game data: it is not in the repository, and the result file
 must stay out of it also.
 

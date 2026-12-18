@@ -75,7 +75,7 @@ Use these instead of hand-written shard loops and probe scripts (WOR-1209).
 | --- | --- | --- |
 | Census of one or more families, with the rows that changed against the base | `uv run python scripts/shader_census.py <Family> --base feature/shader-graph` | 1–6 min; a cached tree is instant |
 | Census of every family (does my change touch other families?) | `uv run python scripts/shader_census.py --base feature/shader-graph` | about 5 min |
-| Ship import proof: export with `--shader-graphs`, headless Blender, count per family | `scripts/build-release-cli.sh`, then `bash scripts/shader_import_probe.sh aurora_mk2 "$PAPERCLIP_RUN_SCRATCH_DIR/ships" <Family>` | 3–5 min |
+| Ship import proof: export (always with shader graphs), headless Blender, count per family | `scripts/build-release-cli.sh`, then `bash scripts/shader_import_probe.sh aurora_mk2 "$PAPERCLIP_RUN_SCRATCH_DIR/ships" <Family>` | 3–5 min |
 
 - The census caches each result in `target/shader-census/`, keyed by the git tree
   of `crates/` (uncommitted changes included), `Cargo.lock`, the family list and the

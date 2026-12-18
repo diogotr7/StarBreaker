@@ -1298,7 +1298,7 @@ Each `*.materials.json` sidecar preserves:
   `{ "<ParamName>": [lane, ...] }` (one to four floats) holding the defaults
   that the game shader declares for this submaterial's shader family and
   `StringGenMask` flags. The game uses these for a parameter the `.mtl` leaves
-  out. It is written only with `--shader-graphs` (it needs the shader cache),
+  out. It is written only with shader graphs on (it needs the shader cache; every CLI and app export since WOR-2508),
   only on the material sidecars of authored projectors
   (`interiors[].projectors[].material_sidecar`, see
   [Projector composition fields](#projector-composition-fields-wor-1065)), and
@@ -1369,7 +1369,7 @@ Every submaterial also carries `alpha_config`:
   HairPBR cards without `%HAIR_CAP`, legacy Hair, and Illum with
   `%TRANSMITTANCE_LIGHTING` all draw both sides. Anything the exporter cannot
   resolve (no shader cache, an undecodable family, a pass with no `CullMode`)
-  gives `false`. The field is written only with `--shader-graphs`, because it
+  gives `false`. The field is written only with shader graphs on, because it
   needs the shader cache. When it is absent, consumers keep both sides. The
   Blender add-on reads it for its backface-cull group (WOR-1379).
 - `alpha_test` and `opacity`: parsed authored `AlphaTest` and `Opacity`, both 0
@@ -1522,12 +1522,17 @@ The exporter-side contract gaps are now mostly closed. The remaining work is pri
 
 ## Shader Graphs
 
-Optional. With `ExportOptions::shader_graphs` (CLI: `--shader-graphs`) the
-exporter translates the compiled G-buffer pixel shader of each material to a
+With `ExportOptions::shader_graphs` the exporter translates the compiled G-buffer pixel shader of each material to a
 shader graph. The add-on makes shared node groups from the graphs. The graph
 file format is `docs/shader-graph-contract.md`. The code is
 `crates/starbreaker-3d/src/shader_graph/` and the crate
 `starbreaker-shadergraph`.
+
+The CLI and the app always set it (WOR-2508; the `--shader-graphs` option is
+gone). A material sidecar is shared in `Data/` and always written again
+(WOR-2489), and the add-on refuses a material with no `shader_graph` record,
+so an export without graphs would strip the records that another package
+needs. `false` is for library tests only.
 
 The compiled shaders come from the user's own game data at export time. The
 repository has no shader and no game value.
@@ -2406,7 +2411,7 @@ not serialized.
 | `ui_screen_corners` | 4 × [x, y, z] or null | The same render-target faces' vertices at the four UV corners, `[TL, TR, BR, BL]` (smallest u+v, largest u−v, largest u+v, smallest u−v), in the host mesh's model space (metres). The ship UI scoreboard pairs an in-game capture with the screen by this quad's shape (WOR-2009). Not part of the render identity. `null` when the faces can't be located or the mesh has no UVs; screens drawn on engine-built UI planes (helper-only nodes) have none. |
 | `ui_map_frame_type` | string or null | The entity's `UIMapEntityComponentParams.frameType` (radar and map displays only). `Sphere3D`: the game draws the radar as a 3D holographic volume (a `HolographicProjection` sphere scaled to `displayParams.radius`), with no flat plane and so no `ui_screen_corners`; `Ellipse2DRTT`: the radar renders into a target shown on a screen mesh. The ship UI scoreboard keeps holo radars out of the flat-screen compare (WOR-2020). Not part of the render identity. `null` for every other binding. |
 | `ui_rtt_stage` | object or null | `{field_of_view_deg, card_stage_radius_m}`: the source entity's RTT camera (`UIRenderToTextureEntityComponentParams.fieldOfView`, vertical, and `UISimpleRenderNodeEntityComponentParams.cardStageRadius`), set only when its `defaultPreviewScene` puts the cards on the stage radius (`cardsUseStageRadius`, the HUD projectors' `BuildingBlocks_PreviewSceneEnhancedRealityRtt`). A `useRaw` canvas on that stage is authored in metres (the HUD projectors; the holographic MFDs share the stage but their `auto` canvases stay pixel-space); the UI layout maps it to pixels at `(canvas_h / 2) / (card_stage_radius_m · tan(fov / 2))` per metre, origin at the target centre (WOR-2179). Part of the render identity. `null` for pixel-space screens. |
-| `holo_volume` | object or null | Raw `UIMapEntityComponentParams` values of a map/radar display (`pipeline/holo_volume.rs`, WOR-2200): `frame_type` (`"Sphere3D"`: the engine builds the hologram at `helper_name` and there is no screen mesh; `"Ellipse2DRTT"`: drawn on a screen mesh), `radius` (metres), `orientation_deg` ([x, y, z] degrees) and `position` ([x, y, z] metres) in the helper's frame, `display_material_path` (the volume's container `.mtl`), `card_material_path` (the `.mtl` the canvas is drawn with), `card_material_sidecar` (the exported `.materials.json` of `card_material_path`, with its shader graph under `--shader-graphs`, written for `Sphere3D` volumes only because no mesh names that material, so a consumer builds the card with it and the canvas as its render target like any screen; `null` otherwise, and absent in exports before WOR-2220) and `powered_view` (the state the radar enters when it powers up; the item's `default_view` is `Off` until then). Additive; not part of the render identity. `null` for items without that component. |
+| `holo_volume` | object or null | Raw `UIMapEntityComponentParams` values of a map/radar display (`pipeline/holo_volume.rs`, WOR-2200): `frame_type` (`"Sphere3D"`: the engine builds the hologram at `helper_name` and there is no screen mesh; `"Ellipse2DRTT"`: drawn on a screen mesh), `radius` (metres), `orientation_deg` ([x, y, z] degrees) and `position` ([x, y, z] metres) in the helper's frame, `display_material_path` (the volume's container `.mtl`), `card_material_path` (the `.mtl` the canvas is drawn with), `card_material_sidecar` (the exported `.materials.json` of `card_material_path`, with its shader graph, written for `Sphere3D` volumes only because no mesh names that material, so a consumer builds the card with it and the canvas as its render target like any screen; `null` otherwise, and absent in exports before WOR-2220) and `powered_view` (the state the radar enters when it powers up; the item's `default_view` is `Off` until then). Additive; not part of the render identity. `null` for items without that component. |
 
 The `generated_*` fields are filled only when the render succeeds; a failed
 render logs a warning and leaves them `null`.
@@ -3354,7 +3359,7 @@ older readers ignore them):
   `docs/retirement/projector-composition.md`.
 - `material_sidecar`: export-root-relative path of the material sidecar written
   for `authored.material_path` (the same sidecar format as mesh materials), or
-  `null`. With `--shader-graphs` its submaterials also carry
+  `null`. With shader graphs on its submaterials also carry
   `declared_param_defaults` (see [Material Sidecars](#material-sidecars)); the
   add-on refuses a decal parameter that is neither authored nor declared
   (`projector_param_missing:<name>`).

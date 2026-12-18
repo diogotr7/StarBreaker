@@ -28,7 +28,7 @@ applies:
   (`cargo run -p starbreaker-shadergraph --example difftest -- <Data.p4k>`),
   per-material variant, binding tables (`data/<family>.json`) and graph
   writer. The decomposed export calls it from
-  `crates/starbreaker-3d/src/shader_graph/` (`--shader-graphs`; survey:
+  `crates/starbreaker-3d/src/shader_graph/` (always on; survey:
   `cargo run -p starbreaker-3d --example shader_variants -- <Data.p4k> <material file>`).
   Family census: `scripts/shader_census.py`; ship import proof:
   `scripts/shader_import_probe.sh` (see `docs/retirement/README.md`, "Tools").

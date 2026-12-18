@@ -308,8 +308,8 @@ impl ExportedFileKind {
     /// A file that an existing copy may stand for when that copy has the time
     /// of its source in Data.p4k (the writers' "skip existing assets"). Not a
     /// material sidecar: it also holds the export's shader graph records and the
-    /// exporter's rules, so a sidecar of an older export or one without
-    /// `--shader-graphs` has the same time and other content (WOR-2489: its
+    /// exporter's rules, so a sidecar of an older export or one written
+    /// without shader graphs has the same time and other content (WOR-2489: its
     /// materials import as missing data). A sidecar is always written again.
     pub fn may_keep_existing_copy(self) -> bool {
         matches!(self, Self::MeshAsset | Self::TextureAsset | Self::ShaderGraph)

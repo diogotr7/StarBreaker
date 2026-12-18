@@ -50,6 +50,8 @@ pub fn export_player(p4k: &MappedP4k, db: &Database, request: &PlayerRequest) ->
         texture_mip: 2,
         apply_default_animation_pose: false,
         include_animations: true,
+        // WOR-2508: graph records in every shared material sidecar.
+        shader_graphs: true,
         ..Default::default()
     };
     let name = format!("player_{}", request.gender.to_ascii_lowercase());

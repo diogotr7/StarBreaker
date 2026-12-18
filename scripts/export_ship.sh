@@ -7,7 +7,7 @@
 # the newest commit touching `cli/` or `crates/`.
 #
 # Usage:
-#   bash scripts/export_ship.sh <entity> [outdir] [--lod N] [--mip N] [--p4k PATH] [--shader-graphs] [--world SOCPAK]
+#   bash scripts/export_ship.sh <entity> [outdir] [--lod N] [--mip N] [--p4k PATH] [--world SOCPAK]
 #
 #   outdir defaults to "$PWD/../ships" when that directory exists; otherwise it
 #   is required (no workspace-specific path is baked in — AGENTS.md).
@@ -31,7 +31,6 @@ while [ $# -gt 0 ]; do
         --lod) LOD="$2"; shift 2 ;;
         --mip) MIP="$2"; shift 2 ;;
         --p4k) P4K_ARGS=(--p4k "$2"); shift 2 ;;
-        --shader-graphs) EXTRA_ARGS+=(--shader-graphs); shift ;;
         --world)
             if [ "$#" -lt 2 ]; then echo "--world requires a Skybox OC path" >&2; exit 2; fi
             EXTRA_ARGS+=(--world "$2"); shift 2 ;;

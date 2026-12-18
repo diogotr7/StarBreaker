@@ -39,7 +39,7 @@ Lessons for the test suite, headless Blender probes and UI screenshots. Moved fr
   and fill the view with the plane: the denoiser changes the values of a flat 4x4 image.
 - `tests/test_translated_export.py` does the check of `test_translated_blender.py` with the graphs of a
   real export. It runs only when `STARBREAKER_SHADER_GRAPH_EXPORT` names the root of an export made
-  with `--shader-graphs` (game data: never in the repository). `translated_export_probe.py` takes
+  by the CLI or app, which always write graphs (game data: never in the repository). `translated_export_probe.py` takes
   variant keys after the result path, to run a part of the graphs.
 - The numerical export probe uses a partial importer: call the translated builder
   directly and record refusals. Entering a legacy builder crashes before its report.

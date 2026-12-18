@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use clap::Subcommand;
 
-use crate::common::{ShaderGraphArgs, load_dcb_bytes};
+use crate::common::load_dcb_bytes;
 use crate::error::{CliError, Result};
 
 /// What a character export wears and plays (face and/or body clip; with
@@ -97,8 +97,6 @@ pub enum ChfCommand {
         #[arg(long, default_value = "0")]
         texture_mip: u32,
         #[command(flatten)]
-        shader_graphs: ShaderGraphArgs,
-        #[command(flatten)]
         animation: CharacterArgs,
     },
     /// Export a .chf character as a rigged glTF binary.
@@ -124,8 +122,8 @@ impl ChfCommand {
         match self {
             Self::ToJson { input, output } => to_json(input, output),
             Self::FromJson { input, output } => from_json(input, output),
-            Self::ToPackage { input, output, p4k, texture_mip, shader_graphs, animation } => {
-                to_package(input, output, p4k, texture_mip, shader_graphs, animation)
+            Self::ToPackage { input, output, p4k, texture_mip, animation } => {
+                to_package(input, output, p4k, texture_mip, animation)
             },
             Self::ToGlb { input, output, p4k, animation } => to_glb(input, output, p4k, animation),
         }
@@ -154,12 +152,24 @@ fn from_json(input: PathBuf, output: Option<PathBuf>) -> Result<()> {
     Ok(())
 }
 
+/// The export options of a character package (`chf to-package`, `armour
+/// export --kind package`). Shader graphs are always on (WOR-2508): the
+/// package's material sidecars are shared in Data/ with other packages.
+pub(crate) fn character_package_options(texture_mip: u32) -> starbreaker_3d::ExportOptions {
+    starbreaker_3d::ExportOptions {
+        kind: starbreaker_3d::ExportKind::Decomposed,
+        format: starbreaker_3d::ExportFormat::Blend,
+        texture_mip,
+        shader_graphs: true,
+        ..starbreaker_3d::ExportOptions::default()
+    }
+}
+
 fn to_package(
     input: PathBuf,
     output: PathBuf,
     p4k_path: Option<PathBuf>,
     texture_mip: u32,
-    shader_graphs: ShaderGraphArgs,
     animation: CharacterArgs,
 ) -> Result<()> {
     let chf_bytes = std::fs::read(&input)
@@ -168,14 +178,7 @@ fn to_package(
     let p4k = p4k.ok_or_else(|| CliError::InvalidInput("Data.p4k is required".into()))?;
     let db = starbreaker_datacore::Database::from_bytes(&dcb_bytes)?;
     let name = input.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "character".into());
-    let opts = starbreaker_3d::ExportOptions {
-        kind: starbreaker_3d::ExportKind::Decomposed,
-        format: starbreaker_3d::ExportFormat::Blend,
-        texture_mip,
-        decomposed_package_subdir: None,
-        shader_graphs: shader_graphs.enabled,
-        ..starbreaker_3d::ExportOptions::default()
-    };
+    let opts = character_package_options(texture_mip);
     let (caf, body) = load_animation(&p4k, &animation)?;
     let clips = character_animation(&animation, caf.as_deref(), body.as_ref());
     let loadout = load_loadout(&p4k, &animation)?;
@@ -234,17 +237,12 @@ mod tests {
         command: ChfCommand,
     }
 
+    /// WOR-2508: a character package always writes graph records, and
+    /// `--shader-graphs` is no longer an option.
     #[test]
-    fn to_package_has_the_shader_graphs_option() {
-        let parse = |extra: &[&str]| {
-            let mut args = vec!["t", "to-package", "in.chf", "out"];
-            args.extend_from_slice(extra);
-            match Cli::try_parse_from(args).unwrap().command {
-                ChfCommand::ToPackage { shader_graphs, .. } => shader_graphs.enabled,
-                _ => unreachable!(),
-            }
-        };
-        assert!(!parse(&[]));
-        assert!(parse(&["--shader-graphs"]));
+    fn a_character_package_always_has_shader_graphs() {
+        assert!(character_package_options(0).shader_graphs);
+        assert!(Cli::try_parse_from(["t", "to-package", "in.chf", "out"]).is_ok());
+        assert!(Cli::try_parse_from(["t", "to-package", "in.chf", "out", "--shader-graphs"]).is_err());
     }
 }

@@ -279,7 +279,7 @@ mod tests {
     }
 
     /// WOR-2489: a material sidecar holds more than its source `.mtl` (the shader
-    /// graph records of `--shader-graphs`, the exporter's rules), so an existing
+    /// graph records, the exporter's rules), so an existing
     /// sidecar with the source's time can be stale. It is always written again.
     #[test]
     fn skip_existing_assets_never_keeps_an_existing_material_sidecar() {

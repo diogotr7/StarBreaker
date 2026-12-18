@@ -1655,6 +1655,27 @@ fn normalize_socpak_path_filter(paths: &Vec<String>) -> HashSet<String> {
         .collect()
 }
 
+/// The export options every app export shares (entity and socpak). WOR-2508:
+/// shader graphs are always on, so no app export writes a material sidecar
+/// without graph records over a shared one that has them.
+fn app_export_options() -> starbreaker_3d::ExportOptions {
+    starbreaker_3d::ExportOptions {
+        include_shields: false,
+        default_animation_tags: vec!["landing_gear_extend".to_string()],
+        decomposed_package_subdir: None,
+        world_socpak: None,
+        ui_only_files: false,
+        socpak_path_filter: None,
+        geometry_tag: None,
+        texture_container: starbreaker_3d::TextureContainer::Png,
+        include_physics: false,
+        stream_output_root: None,
+        shader_graphs: true,
+        reuse_existing_sidecars: false,
+        ..Default::default()
+    }
+}
+
 #[tauri::command]
 pub async fn export_socpaks(
     app: AppHandle,
@@ -1696,23 +1717,13 @@ pub async fn export_socpaks(
             include_interior: true,
             include_lights: request.include_lights,
             include_nodraw: request.include_nodraw,
-            include_shields: false,
             texture_mip: request.mip,
             lod_level: request.lod,
             threads: 0,
             include_animations: false,
             apply_default_animation_pose: false,
-            default_animation_tags: vec!["landing_gear_extend".to_string()],
-            decomposed_package_subdir: None,
-            world_socpak: None,
-            ui_only_files: false,
             socpak_path_filter: request.socpak_path_filter.as_ref().map(normalize_socpak_path_filter),
-            geometry_tag: None,
-            texture_container: starbreaker_3d::TextureContainer::Png,
-            include_physics: false,
-            stream_output_root: None,
-            shader_graphs: false,
-            reuse_existing_sidecars: false,
+            ..app_export_options()
         };
         let output_root = PathBuf::from(&request.output_dir);
         let mut file_count = 0usize;
@@ -1985,23 +1996,13 @@ pub async fn start_export(
         include_interior: request.include_interior,
         include_lights: request.include_lights,
         include_nodraw: request.include_nodraw,
-        include_shields: false,
         texture_mip: request.mip,
         lod_level: request.lod,
         threads: request.threads,
         include_animations: request.include_animations,
         apply_default_animation_pose: !request.include_animations,
-        default_animation_tags: vec!["landing_gear_extend".to_string()],
-        ui_only_files: false,
-        decomposed_package_subdir: None,
-        world_socpak: None,
-        socpak_path_filter: None,
         geometry_tag: request.geometry_tag.clone(),
-        texture_container: starbreaker_3d::TextureContainer::Png,
-        include_physics: false,
-        stream_output_root: None,
-        shader_graphs: false,
-        reuse_existing_sidecars: false,
+        ..app_export_options()
     };
 
     log::info!(
@@ -2354,7 +2355,7 @@ fn sanitize_filename(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        decomposed_package_directory_name, export_entity_name,
+        app_export_options, decomposed_package_directory_name, export_entity_name,
         prepare_decomposed_output_root, sanitize_export_name, should_skip_existing_decomposed_asset,
         snapshot_export_progress, source_asset_candidates, ExportProgressSlot,
     };
@@ -2362,6 +2363,12 @@ mod tests {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn every_app_export_writes_shader_graph_records() {
+        // WOR-2508: a graphless sidecar would replace a shared one with records.
+        assert!(app_export_options().shader_graphs);
+    }
 
     #[test]
     fn export_entity_name_strips_record_prefix_and_quotes() {

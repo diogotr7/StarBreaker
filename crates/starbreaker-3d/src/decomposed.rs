@@ -2838,7 +2838,7 @@ fn write_holo_card_sidecars(
 
 /// [`write_material_sidecar`], and with `declared_defaults` each submaterial also
 /// gets `declared_param_defaults`: the parameter defaults its game shader declares
-/// for its flags (only with `--shader-graphs`, which opens the shader cache). A
+/// for its flags (only with shader graphs on, which opens the shader cache). A
 /// projected Decal reads unauthored parameters from these, as the game does.
 /// With `reuse_existing` ([`ExportOptions::reuse_existing_sidecars`]) a
 /// sidecar in `existing_asset_paths` is named and not made again.

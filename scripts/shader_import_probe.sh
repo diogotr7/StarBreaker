@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Ship import proof for shader retirement: export with --shader-graphs, open the
+# Ship import proof for shader retirement: export (shader graphs are always on), open the
 # package in headless Blender, and count per family how each material is built
 # (translated / missing_data / hand_port).
 #
@@ -29,7 +29,7 @@ BLENDER="${BLENDER_BIN:-$(command -v blender || echo /snap/bin/blender)}"
 
 mkdir -p "$ROOT"
 ROOT="$(cd -- "$ROOT" && pwd)"
-bash "$REPO_ROOT/scripts/export_ship.sh" "$ENTITY" "$ROOT" --shader-graphs "${EXPORT_ARGS[@]}" > "$ROOT/export.log" 2>&1 \
+bash "$REPO_ROOT/scripts/export_ship.sh" "$ENTITY" "$ROOT" "${EXPORT_ARGS[@]}" > "$ROOT/export.log" 2>&1 \
     || { tail -5 "$ROOT/export.log"; exit 1; }
 tail -1 "$ROOT/export.log"
 # The package folder is the display name (`<name>_LOD0_TEX0`), not the DataCore name.

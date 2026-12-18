@@ -97,18 +97,6 @@ pub struct ExportOpts {
     /// Decomposed exports: write textures as the game's DDS blocks (TextureContainer::Dds) instead of PNG.
     #[arg(long)]
     pub dds: bool,
-    #[command(flatten)]
-    pub shader_graphs: ShaderGraphArgs,
-}
-
-/// The `--shader-graphs` option of the commands that write a decomposed export.
-#[derive(clap::Args, Debug, Clone, Copy, Default)]
-pub struct ShaderGraphArgs {
-    /// Decomposed exports: translate the compiled shader of each material to a shader graph
-    /// (Data/ShaderGraphs/, and `shader_graph` in the material sidecars). The package gets
-    /// the report shader_graphs.json.
-    #[arg(long = "shader-graphs")]
-    pub enabled: bool,
 }
 
 #[derive(clap::ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
@@ -160,7 +148,11 @@ impl From<&ExportOpts> for starbreaker_3d::ExportOptions {
             texture_container: if opts.dds { starbreaker_3d::TextureContainer::Dds } else { starbreaker_3d::TextureContainer::Png },
             include_physics: false,
             stream_output_root: None,
-            shader_graphs: opts.shader_graphs.enabled,
+            // WOR-2508: every decomposed export translates its shaders. A material
+            // sidecar is shared in Data/ and always written again (WOR-2489), and the
+            // add-on refuses a material with no graph record: a graphless export
+            // would strip the records that another package's import needs.
+            shader_graphs: true,
             reuse_existing_sidecars: false,
         }
     }
@@ -202,9 +194,9 @@ mod tests {
         assert_eq!(starbreaker_3d::ExportOptions::from(&glb.opts).format,
             starbreaker_3d::ExportFormat::Glb);
         assert!(Args::try_parse_from(["test", "--format", "invalid"]).is_err());
-        assert!(!starbreaker_3d::ExportOptions::from(&default.opts).shader_graphs);
-        let graphs = Args::try_parse_from(["test", "--shader-graphs"]).unwrap();
-        assert!(starbreaker_3d::ExportOptions::from(&graphs.opts).shader_graphs);
+        // WOR-2508: no export writes a material sidecar without graph records.
+        assert!(starbreaker_3d::ExportOptions::from(&default.opts).shader_graphs);
+        assert!(starbreaker_3d::ExportOptions::from(&glb.opts).shader_graphs);
     }
 
     // Typical P4k entry paths (backslash-separated, rooted at Data\).
