@@ -476,9 +476,10 @@ fn a_flag_that_the_source_defines_with_no_bit_takes_the_bits_of_its_conditions()
     ]);
     let flags = ["DEFINED".to_owned()];
     assert_eq!(material_mask(Some(&file), 0b101, &flags, &carried, "Demo"), Ok((0b1, Vec::new(), None)));
-    // A definition outside any `#if` carries no bit (HardSurface).
+    // A definition outside any `#if` carries no bit (HardSurface); with no
+    // unnamed tested bit it needs none (WOR-2439).
     let flags = ["BARE".to_owned()];
-    assert_eq!(material_mask(Some(&file), 0b101, &flags, &carried, "Demo"), Ok((0, flags.to_vec(), None)));
+    assert_eq!(material_mask(Some(&file), 0b101, &flags, &carried, "Demo"), Ok((0, Vec::new(), None)));
     // A defined flag with its own bit keeps it (HairPBR %CARD_ID_MAP).
     let flags = ["OWN".to_owned()];
     assert_eq!(material_mask(Some(&file), 0b101, &flags, &carried, "Demo"), Ok((0b100, Vec::new(), None)));
@@ -499,6 +500,31 @@ fn the_one_always_defined_flag_with_no_bit_takes_the_one_bit_that_the_file_does_
     let carried = BTreeMap::from([("BARE".to_owned(), BTreeSet::new()), ("ALSO".to_owned(), BTreeSet::new())]);
     let flags = ["BARE".to_owned(), "ALSO".to_owned()];
     assert_eq!(material_mask(Some(&file), 0b11, &flags, &carried, "Demo"), Ok((0, flags.to_vec(), None)));
+}
+
+#[test]
+fn an_always_defined_flag_with_no_bit_and_no_unnamed_tested_bit_is_not_dropped() {
+    // Synthetic, as LayerBlend_V2 (WOR-2439): the source has
+    // `#ifndef %SELF` `#define %SELF`, so the only condition of %SELF is
+    // %SELF itself. The flag is on in every shader of the family and the
+    // shaders test no bit that the file does not name: it needs no bit.
+    let file = starbreaker_shadercache::GenMask::parse("Property\n{\n  Name = %GATE\n  Mask = 0x1\n}\n");
+    let carried = BTreeMap::from([
+        ("SELF".to_owned(), BTreeSet::from(["SELF".to_owned()])),
+        ("BARE".to_owned(), BTreeSet::new()),
+    ]);
+    for flag in ["%SELF", "BARE"] {
+        let flags = [flag.to_owned()];
+        assert_eq!(material_mask(Some(&file), 0b1, &flags, &carried, "Demo"), Ok((0, Vec::new(), None)), "{flag}");
+    }
+    // A self-guarded definition is always on too: with one unnamed tested
+    // bit it takes that bit, as a definition outside any `#if`.
+    let flags = ["%SELF".to_owned()];
+    assert_eq!(material_mask(Some(&file), 0b11, &flags, &carried, "Demo"), Ok((0b10, Vec::new(), Some(("%SELF".to_owned(), 0b10)))));
+    // A flag that the source does not define (a renamed flag of a new game
+    // build) is still dropped, so the export log shows it.
+    let flags = ["%RENAMED".to_owned()];
+    assert_eq!(material_mask(Some(&file), 0b1, &flags, &carried, "Demo"), Ok((0, flags.to_vec(), None)));
 }
 
 #[test]
