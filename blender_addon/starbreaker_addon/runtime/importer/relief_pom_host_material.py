@@ -13,8 +13,11 @@ as a copy of the host material with the decal graph in it:
 - ``coverage = alpha * (1 - discard)`` of the decal; outside it, and for any ray that is not
   a camera ray, the face is clear (the host face under it renders, and casts the shadow).
 
-The decal faces carry the host's corner values in the graph layers and their own in the
-``starbreaker_decal_*`` layers (``relief_pom_host_mesh.py``); the copied decal nodes read those.
+The exporter binds each decal face to the host under it in the mesh asset
+(``docs/decomposed-export-contract.md``, "Decal host split", WOR-2500): the face keeps its own
+corner values in the graph layers, and the ``starbreaker_decal_host_*`` layers hold the host's
+(``HOST_LAYER_NAMES``). So the host's nodes in the copy read those, and the copied decal nodes
+the graph layers (WOR-2511).
 An Illum relief POM decal (``relief_pom_kind.py``, WOR-2435) is drawn with ``_RT_MULTIPLYBLEND``:
 ``IllumDecalPS`` then returns ``MaterialAttribs_ForwardMultiplyBlend``, the albedo only, and no
 G-buffer pass writes its normal. Its clone is built with ``blend_normal=False``: albedo as above,
@@ -32,15 +35,20 @@ from typing import Any, Iterable
 import bpy
 
 from ..node_utils import _output_socket
-from .graph_emit import PROP_EMITTER_VERSION, PROP_VARIANT_KEY
-from .relief_pom_host_mesh import DECAL_LAYER_NAMES
+from .graph_emit import COLOR_ATTRIBUTE, PROP_EMITTER_VERSION, PROP_VARIANT_KEY, UV_LAYERS
 from .relief_pom_overlay import PROP_MESH_DECAL_MATERIAL_MODE
 from .to_principled import TO_PRINCIPLED_PREFIX
 
 #: Value of ``PROP_MESH_DECAL_MATERIAL_MODE`` on a material built by this module.
-RELIEF_POM_HOST_MODE = "relief_pom_host_v1"
-#: Suffix of a node group copy whose layer reads point at the decal layers.
-DECAL_LAYER_GROUP_SUFFIX = " (decal layers)"
+RELIEF_POM_HOST_MODE = "relief_pom_host_v2"
+#: The exporter's layer holding the host's corner values, per layer the translated graphs read.
+HOST_LAYER_NAMES = {
+    UV_LAYERS["uv"]: "starbreaker_decal_host_uv",
+    UV_LAYERS["uv2"]: "starbreaker_decal_host_uv2",
+    COLOR_ATTRIBUTE: "starbreaker_decal_host_color",
+}
+#: Suffix of a node group copy whose layer reads point at the host layers.
+HOST_LAYER_GROUP_SUFFIX = " (host layers)"
 _DECAL_VALUES = ("Albedo", "Alpha", "Discard", "Normal")
 _LAYER_PROPS = ("uv_map", "layer_name", "attribute_name")
 _UV_NODES = {"ShaderNodeUVMap", "ShaderNodeNormalMap", "ShaderNodeTangent"}
@@ -96,16 +104,16 @@ def _upstream(sockets: Iterable[Any]) -> list[Any]:
 
 
 def _remap_layers(node: Any) -> None:
-    """Point a node's layer read at the decal layer. An empty UV name reads the active layer,
-    which holds the host values on a decal face."""
+    """Point a node's layer read at the host layer. An empty UV name reads the active layer,
+    the first graph UV layer."""
     for prop in _LAYER_PROPS:
         value = getattr(node, prop, None)
         if value is None:
             continue
         if value == "" and prop == "uv_map" and node.bl_idname in _UV_NODES:
-            value = next(iter(DECAL_LAYER_NAMES))  # the first graph UV layer
-        if value in DECAL_LAYER_NAMES:
-            setattr(node, prop, DECAL_LAYER_NAMES[value])
+            value = next(iter(HOST_LAYER_NAMES))  # the first graph UV layer
+        if value in HOST_LAYER_NAMES:
+            setattr(node, prop, HOST_LAYER_NAMES[value])
 
 
 def _reads_layers(tree: Any, seen: set[str] | None = None) -> bool:
@@ -114,7 +122,7 @@ def _reads_layers(tree: Any, seen: set[str] | None = None) -> bool:
         return False
     seen.add(tree.name)
     for node in tree.nodes:
-        if any(getattr(node, prop, None) in DECAL_LAYER_NAMES for prop in _LAYER_PROPS):
+        if any(getattr(node, prop, None) in HOST_LAYER_NAMES for prop in _LAYER_PROPS):
             return True
         if node.bl_idname in _UV_NODES and getattr(node, "uv_map", None) == "":
             return True
@@ -130,25 +138,25 @@ def _stamp(tree: Any) -> tuple[Any, Any]:
     return tree.get(PROP_VARIANT_KEY), tree.get(PROP_EMITTER_VERSION)
 
 
-def _decal_layer_group(tree: Any) -> Any:
-    """``tree``, or its shared copy that reads the decal layers when it reads mesh layers.
+def _host_layer_group(tree: Any) -> Any:
+    """``tree``, or its shared copy that reads the host layers when it reads mesh layers.
 
     ``graph_emit`` rebuilds a source group in place (same name) when its variant key or emitter
     version changes; ``tree.copy()`` keeps that stamp, so a copy whose stamp differs from its
     source's (or a source with no stamp) is built again and its users moved to the new copy.
     """
-    if tree.name.endswith(DECAL_LAYER_GROUP_SUFFIX) or not _reads_layers(tree):
+    if tree.name.endswith(HOST_LAYER_GROUP_SUFFIX) or not _reads_layers(tree):
         return tree
-    name = tree.name + DECAL_LAYER_GROUP_SUFFIX
+    name = tree.name + HOST_LAYER_GROUP_SUFFIX
     old = bpy.data.node_groups.get(name)
     if old is not None and None not in _stamp(tree) and _stamp(old) == _stamp(tree):
         for node in tree.nodes:  # a nested source can be rebuilt on its own
             if node.bl_idname == "ShaderNodeGroup" and getattr(node, "node_tree", None) is not None:
-                _decal_layer_group(node.node_tree)
+                _host_layer_group(node.node_tree)
         return old
     copy = tree.copy()
     for node in list(copy.nodes):
-        _point_at_decal_layers(copy, node)
+        _point_at_host_layers(copy, node)
     if old is not None:
         old.user_remap(copy)
         bpy.data.node_groups.remove(old)
@@ -156,13 +164,13 @@ def _decal_layer_group(tree: Any) -> Any:
     return copy
 
 
-def _point_at_decal_layers(tree: Any, node: Any) -> None:
+def _point_at_host_layers(tree: Any, node: Any) -> None:
     _remap_layers(node)
     if node.bl_idname == "ShaderNodeGroup" and getattr(node, "node_tree", None) is not None:
-        node.node_tree = _decal_layer_group(node.node_tree)
+        node.node_tree = _host_layer_group(node.node_tree)
     elif node.bl_idname == "ShaderNodeTexImage" and not node.inputs["Vector"].links:
         uv = tree.nodes.new("ShaderNodeUVMap")
-        uv.uv_map = DECAL_LAYER_NAMES[next(iter(DECAL_LAYER_NAMES))]
+        uv.uv_map = HOST_LAYER_NAMES[next(iter(HOST_LAYER_NAMES))]
         uv.location = (node.location.x - 200.0, node.location.y)
         tree.links.new(uv.outputs[0], node.inputs["Vector"])
 
@@ -188,7 +196,7 @@ def _copy_node(node: Any, tree: Any) -> Any:
 
 def _copy_decal_values(decal_tree: Any, tree: Any) -> dict[str, Any] | None:
     """Copy the nodes that make the decal's surface values into ``tree``; return the sockets
-    (or default values) of ``_DECAL_VALUES``, read through the decal layers."""
+    (or default values) of ``_DECAL_VALUES``. They read the graph layers, the decal's own."""
     surface = _surface_group(decal_tree)
     if surface is None:
         return None
@@ -204,8 +212,6 @@ def _copy_decal_values(decal_tree: Any, tree: Any) -> dict[str, Any] | None:
             from_index = list(link.from_node.outputs).index(link.from_socket)
             to_index = list(link.to_node.inputs).index(link.to_socket)
             tree.links.new(made[link.from_node.name].outputs[from_index], made[link.to_node.name].inputs[to_index])
-    for node in list(made.values()):
-        _point_at_decal_layers(tree, node)
     values: dict[str, Any] = {}
     for name, source in sources.items():
         if source is None:
@@ -252,6 +258,8 @@ def build_relief_pom_host_material(
     shade = _source(output.inputs["Surface"])
     if shade is None:
         return False
+    for node in list(tree.nodes):  # the host's nodes, before the decal's are added
+        _point_at_host_layers(tree, node)
     values = _copy_decal_values(decal_tree, tree)
     if values is None:
         return False

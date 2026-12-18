@@ -7,7 +7,9 @@ WOR-1378 multiply overlay; its albedo is its own UV, its alpha the alpha of its 
 and its normal a fixed tilt. Decal A's own alpha is 1, decal B's 0; the host's ``Color``
 alpha is 0.5, so a decal that reads the host layers gets the wrong coverage.
 
-The probe moves the host values onto the decal faces, builds the host clone for them, lights
+As the exporter writes it (WOR-2500), the decal faces hold the host's values in
+``starbreaker_decal_host_uv`` / ``starbreaker_decal_host_color`` and their own in the plain
+layers. The probe builds the host clone for the decal faces (WOR-2511), lights
 the plane with one sun from straight above and renders a top view in Cycles. It writes the
 linear colour at decal A, decal B and a bare host point, with the albedos the host and decal
 layers give there, to the JSON file named after ``--``. All values are synthetic.
@@ -25,7 +27,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from starbreaker_addon.runtime.importer.relief_pom_host_material import (  # noqa: E402
     build_relief_pom_host_material,
 )
-from starbreaker_addon.runtime.importer.relief_pom_host_mesh import move_host_values_under_decals  # noqa: E402
 from starbreaker_addon.runtime.importer.relief_pom_overlay import relief_pom_multiply_overlay  # noqa: E402
 from starbreaker_addon.runtime.importer.to_principled import ensure_to_principled_group  # noqa: E402
 
@@ -54,6 +55,8 @@ mesh = bpy.data.meshes.new("relief_host_material_probe")
 mesh.from_pydata(verts, [], faces)
 uv = mesh.uv_layers.new(name="UVMap")
 color = mesh.color_attributes.new("Color", "FLOAT_COLOR", "CORNER")
+host_uv_layer = mesh.attributes.new("starbreaker_decal_host_uv", "FLOAT2", "CORNER")
+host_color = mesh.attributes.new("starbreaker_decal_host_color", "BYTE_COLOR", "CORNER")
 for loop in mesh.loops:
     x, y, _z = verts[loop.vertex_index]
     face = loop.index // 4
@@ -63,6 +66,9 @@ for loop in mesh.loops:
     else:
         uv.data[loop.index].uv = DECAL_UV
         color.data[loop.index].color = (1.0, 1.0, 1.0, 1.0 if face == 1 else 0.0)
+    # the host's values on a decal corner, the plain values elsewhere (the exporter's rule)
+    host_uv_layer.data[loop.index].vector = host_uv(x, y) if face else uv.data[loop.index].uv
+    host_color.data[loop.index].color = (1.0, 1.0, 1.0, 0.5) if face else color.data[loop.index].color
 mesh.polygons[1].material_index = mesh.polygons[2].material_index = 1
 
 
@@ -104,8 +110,7 @@ assert relief_pom_multiply_overlay(decal), "overlay not built"
 
 mesh.materials.append(host)
 mesh.materials.append(decal)
-hosts = move_host_values_under_decals(mesh, [1, 2], [0])
-assert hosts == {1: 0, 2: 0}, hosts
+assert mesh.uv_layers.active.name == "UVMap" and mesh.uv_layers.active_render.name == "UVMap"
 clone = host.copy()
 assert build_relief_pom_host_material(clone, decal, blend_normal=BLEND_NORMAL), "host clone not built"
 mesh.materials.append(clone)

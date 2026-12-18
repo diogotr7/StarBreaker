@@ -70,9 +70,12 @@ Material build, reuse, refresh and decal rules. Moved from `blender_addon/AGENTS
   not by texel, so a mostly dark mask made the Clipper cockpit panels blotchy (noise 0.95 -> 0.55
   of the mean at 64 spp). It still lights the scene through the rays that hit it. Glows of one
   colour keep `AUTO`. Stub test: `tests/test_emission_sampling.py`.
-- Each POM face takes the host whose *surface* is nearest its centre
-  (`runtime/decal_host_utils.py`): not host face *centres* (a big panel's lie far off)
-  and not one host per island (a stud strip crosses panel seams) (WOR-1377).
+- The exporter binds each POM face to the host surface under it (WOR-1377, WOR-2500): it moves
+  the faces over each host to a split slot, writes the host slot per slot in the mesh prop
+  `starbreaker_decal_host_slots` (-1 for no host) and the host's corner values in
+  `starbreaker_decal_host_uv` / `_uv2` / `_color`. The add-on only sets the split slot's
+  object-level material (`BuildersMixin._bind_split_pom_decal_slots`, WOR-2511): the mesh stays
+  linked, never copied. An old export without the prop binds nothing: export it again.
 - **Shimmerscale paint** green channel is documented as engine-authored
   teal. Primary channel handling uses palette tint as the dominant colour.
 - **Interior palette** routes through the exterior palette for

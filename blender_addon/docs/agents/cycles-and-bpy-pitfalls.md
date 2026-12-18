@@ -55,12 +55,14 @@ Blender API and Cycles behaviour that cost real time. Moved from `blender_addon/
 - A package `scene.blend` links its meshes by `//../../Data/...` paths. Save a copy elsewhere with
   `save_as_mainfile(relative_remap=True)`, or the copy opens with no ship meshes (WOR-1320).
 - Python can edit a mesh linked from a library (face `material_index`, `data.materials`), but the
-  edit is not saved: the file reads the mesh from its library again. Make it local first
-  (`BuildersMixin._local_mesh_for_edit`); a headless check must reopen the saved file (WOR-1367).
+  edit is not saved: the file reads the mesh from its library again (WOR-1367). Change the
+  object-level slot material instead (`slot.link = "OBJECT"`); a local mesh copy makes the saved
+  file several times larger (WOR-2511: 99.5 MB vs 16.7 MB for the Aurora Mk2). A headless check
+  must reopen the saved file.
 - A saved package `.blend` is large: the translated node groups (Aurora Mk2: 2,813 groups,
-  ~280 MB) and the local mesh copies above (~290 MB). Blender saves an opened file compressed
-  only when `FileGlobal.fileflags` has `G_FILE_COMPRESS`; the exporter sets it (629 -> 88 MB).
-  `save_as_mainfile()` with no `compress` keeps the file's flag; no image is packed (WOR-2491).
+  ~280 MB). Blender saves an opened file compressed only when `FileGlobal.fileflags` has
+  `G_FILE_COMPRESS`; the exporter sets it (629 -> 88 MB). `save_as_mainfile()` with no
+  `compress` keeps the file's flag; no image is packed (WOR-2491).
 - Blender 5.3 `FunctionNodeCompare` has only the inputs of its data type: INT `A`/`B` are `inputs[0]`/`[1]`.
 - `tree.interface.clear()` on a group in use removes its sockets and every link of every group node
   that uses it (WOR-2168: a version bump left a saved ship black). Rebuild a stale group's nodes only;

@@ -563,10 +563,11 @@ valid graph. Code: `blender_addon/starbreaker_addon/runtime/shader_graph_plan.py
   material of the host face under it with the decal graph in it: albedo =
   host albedo * `lerp(1, decal albedo, c)`, normal =
   `normalize(lerp(host normal, decal normal, c))`, every other value the host's,
-  `c = alpha * (1 - discard)`; camera rays only, clear elsewhere. The decal faces
-  carry the host's corner values in the graph's layers and their own in
-  `starbreaker_decal_uv` / `_uv2` / `_color`, which the decal part of the clone
-  reads. Code: `relief_pom_host_mesh.py`, `relief_pom_host_material.py`,
+  `c = alpha * (1 - discard)`; camera rays only, clear elsewhere. The exporter
+  puts the decal faces over each host in their own slot and writes the host's
+  corner values on them in `starbreaker_decal_host_uv` / `_uv2` / `_color`
+  (WOR-2500); the host part of the clone reads those, the decal part the
+  graph's own layers (WOR-2511). Code: `relief_pom_host_material.py`,
   `relief_pom_host_binding.py`. A face whose host material has no translated
   surface keeps the WOR-1378 overlay (`relief_pom_overlay.py`): a camera-ray
   Transparent BSDF of colour `lerp(1, albedo, c)`, so the host renders through

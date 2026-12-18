@@ -43,6 +43,9 @@ PROP_MISSING_ASSET = "starbreaker_missing_asset"
 PROP_SURFACE_SHADER_MODE = "starbreaker_surface_shader_mode"
 PROP_DECAL_HOST_CHANNEL = "starbreaker_decal_host_channel"
 PROP_DECAL_HOST_RGB = "starbreaker_decal_host_rgb"
+# Mesh property the exporter writes on a mesh with a POM decal face: the host slot of
+# each split decal slot, -1 for every other slot (export contract, "Decal host split").
+PROP_DECAL_HOST_SLOTS = "starbreaker_decal_host_slots"
 # True when the source submaterial's StringGenMask decoded to
 # ``has_parallax_occlusion_mapping``. Used by the MeshDecal host-tint
 # rebinder to keep host tint on POM decals only (phases 10+11).

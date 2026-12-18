@@ -76,8 +76,8 @@ GROUP_PROBE = Path(__file__).resolve().parent / "relief_pom_host_group_blender_p
 
 
 @unittest.skipUnless(BLENDER and Path(BLENDER).is_file(), "requires Blender (set BLENDER_BIN)")
-class DecalLayerGroupCopyBlenderTests(unittest.TestCase):
-    """A ``(decal layers)`` copy follows its source when ``graph_emit`` rebuilds it in place."""
+class HostLayerGroupCopyBlenderTests(unittest.TestCase):
+    """A ``(host layers)`` copy follows its source when ``graph_emit`` rebuilds it in place."""
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -95,11 +95,11 @@ class DecalLayerGroupCopyBlenderTests(unittest.TestCase):
         got = self.report[step]
         self.assertEqual((got["outer"], got["inner"]), (outer, inner), step)
         self.assertTrue(got["inner_is_copy"], step)
-        self.assertEqual(got["uv_map"], "starbreaker_decal_uv", step)
+        self.assertEqual(got["uv_map"], "starbreaker_decal_host_uv", step)
         self.assertTrue(got["material_follows"], step)
-        self.assertEqual(got["copies"], ["SB Inner (decal layers)", "SB Outer (decal layers)"], step)
+        self.assertEqual(got["copies"], ["SB Inner (host layers)", "SB Outer (host layers)"], step)
 
-    def test_first_copy_reads_the_decal_layers(self) -> None:
+    def test_first_copy_reads_the_host_layers(self) -> None:
         self.assertState("first", 10.0, 1.0)
 
     def test_a_current_copy_is_reused(self) -> None:

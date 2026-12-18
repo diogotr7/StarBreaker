@@ -372,14 +372,12 @@ class ReliefPomTintTests(base.TranslatedCase):
 
     def test_the_faces_of_an_illum_relief_pom_decal_bind_to_host_clones(self) -> None:
         importer, material = self.relief_material(family="Illum", payload=ILLUM_RELIEF_JSON)
+        # Its split slots take the host clones like a MeshDecal POM (WOR-2511).
         bound = []
-        builders = sys.modules[BuildersMixin.__module__]
-        original = builders.bind_relief_pom_host_clones
-        builders.bind_relief_pom_host_clones = lambda imp, obj, slots: bound.append(dict(slots)) or 0
-        self.addCleanup(setattr, builders, "bind_relief_pom_host_clones", original)
+        importer._bind_split_pom_decal_slots = lambda obj, palette, slots, **kw: bound.append(list(slots)) or set()
         obj = types.SimpleNamespace(material_slots=[types.SimpleNamespace(material=material)])
         importer._rebind_mesh_decal_for_host(obj, self.palette)
-        self.assertEqual(bound, [{0: material}])
+        self.assertEqual(bound, [[(0, material)]])
 
     def test_a_missing_data_relief_pom_keeps_its_material_and_removes_none(self) -> None:
         # WOR-1342: the SB_MissingData tree has no host inputs, so a clone of it could

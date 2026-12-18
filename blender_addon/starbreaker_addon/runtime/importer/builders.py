@@ -5,9 +5,10 @@ hand-made builder left, ``_build_principled_material``: only the families
 excluded from the shader retirement reach it (``missing_data.EXCLUDED_FAMILIES``).
 The rest of the mixin is the POM wiring (``_wire_runtime_parallax``), the
 unreachable-node sweep, and the decal host variants: a decal material copied per
-host material so it takes the host's colour (``_rebind_*_by_nearest_host``); a
-translated relief-only POM face draws a clone of its host's material instead
-(``relief_pom_host_binding.py``, WOR-1388).
+host material so it takes the host's colour; a POM decal slot the exporter split per
+host draws its decal's variant for that host (``_bind_split_pom_decal_slots``, WOR-2511),
+a translated relief-only POM a clone of its host's material (``relief_pom_host_binding.py``,
+WOR-1388).
 It depends on the group mixin (:class:`GroupsMixin`) for the shared
 ``_ensure_runtime_*_group`` node trees.
 """
@@ -24,7 +25,6 @@ from .material_build import MaterialBuildMixin
 from .emission_gate import emission_gate
 from .game_normal import game_normal_color
 
-from ..decal_host_utils import HostSurfaceIndex
 from ..image_encoding import color_space_for_color_image
 from ..constants import (
     MATERIAL_BUILT_HAND_PORT,
@@ -62,7 +62,7 @@ from ...templates import (
     representative_textures,
     template_plan_for_submaterial,
 )
-from .relief_pom_host_binding import bind_relief_pom_host_clones, restore_decal_faces
+from .relief_pom_host_binding import decal_host_slots, ensure_relief_pom_host_clone
 from .relief_pom_kind import illum_pom_payload_is_relief_only
 from .to_principled import TO_PRINCIPLED_PREFIX, to_principled_name
 
@@ -752,68 +752,6 @@ class BuildersMixin(MaterialBuildMixin):
                 return name.lower()
         return None
 
-    @staticmethod
-    def _polygon_center(obj: bpy.types.Object, polygon: Any) -> tuple[float, float, float] | None:
-        vertices = getattr(getattr(obj, "data", None), "vertices", None)
-        indices = getattr(polygon, "vertices", None)
-        if vertices is None or indices is None:
-            return None
-        coords: list[tuple[float, float, float]] = []
-        for index in indices:
-            try:
-                co = vertices[int(index)].co
-                coords.append((float(co.x), float(co.y), float(co.z)))
-            except Exception:
-                return None
-        if not coords:
-            return None
-        inv = 1.0 / float(len(coords))
-        return (
-            sum(co[0] for co in coords) * inv,
-            sum(co[1] for co in coords) * inv,
-            sum(co[2] for co in coords) * inv,
-        )
-
-    def _object_material_index_for_variant(
-        self,
-        obj: bpy.types.Object,
-        material: bpy.types.Material,
-    ) -> int | None:
-        for index, slot in enumerate(getattr(obj, "material_slots", []) or []):
-            if slot is not None and slot.material is material:
-                return index
-        mesh_materials = getattr(getattr(obj, "data", None), "materials", None)
-        if mesh_materials is None or not hasattr(mesh_materials, "append"):
-            return None
-        try:
-            mesh_materials.append(material)
-            return len(mesh_materials) - 1
-        except Exception:
-            return None
-
-    def _local_mesh_for_edit(self, obj: bpy.types.Object) -> Any:
-        """Return ``obj``'s mesh, made local first when it is linked from a library.
-
-        A package ``scene.blend`` links its meshes from the ``Data/`` libraries. Edits
-        to a linked mesh (face slots, appended materials) live only in memory: a saved
-        file reads the mesh from its library again and loses them (WOR-1367). Objects
-        that share one linked mesh share its local copy.
-        """
-        mesh = getattr(obj, "data", None)
-        if mesh is None or getattr(mesh, "library", None) is None:
-            return mesh
-        localized = getattr(self, "localized_meshes", None)
-        if localized is None:
-            localized = {}
-            self.localized_meshes = localized
-        pointer = self._id_pointer(mesh)
-        local_mesh = localized.get(pointer)
-        if local_mesh is None:
-            local_mesh = mesh.copy()
-            localized[pointer] = local_mesh
-        obj.data = local_mesh
-        return local_mesh
-
     def _restore_generated_decal_host_variant_polygons(
         self,
         obj: bpy.types.Object,
@@ -1362,118 +1300,62 @@ class BuildersMixin(MaterialBuildMixin):
         # time on optics with many small decal polygons.
         return 0
 
-    def _rebind_mesh_pom_decals_by_nearest_host(
+    def _bind_split_pom_decal_slots(
         self,
         obj: bpy.types.Object,
         palette: PaletteRecord | None,
         decal_slots: list[tuple[int, bpy.types.Material]],
         *,
         host_material_overlay: bool = True,
-    ) -> int:
-        """Bind each POM decal face to the host material under it.
+    ) -> set[int]:
+        """Give each split POM decal slot its decal's variant for the host under it; return
+        the slots bound (WOR-2511).
 
-        ``host_material_overlay`` (FPS weapons) clones the host material under a
-        relief-only POM; otherwise the island takes the host's palette channel, or
-        the host's authored tint when it has no channel.
+        The exporter binds each face to the host surface under it (WOR-1377) in the mesh
+        asset: the slot's host slot is in ``starbreaker_decal_host_slots``
+        (``relief_pom_host_binding.decal_host_slots``). So only the slot material changes and
+        the mesh stays linked. A translated relief-only POM draws a clone of the host material
+        (``ensure_relief_pom_host_clone``); ``host_material_overlay`` (FPS weapons) clones the
+        host material under a relief-only POM; otherwise the slot takes the host's palette
+        channel, or the host's authored tint when it has no channel.
         """
-        data = getattr(obj, "data", None)
-        polygons = list(getattr(data, "polygons", []) or [])
-        if not polygons or not decal_slots:
-            return 0
+        host_slots = decal_host_slots(getattr(obj, "data", None))
+        slots = list(getattr(obj, "material_slots", []) or [])
+        bound: set[int] = set()
+        for slot_index, decal in decal_slots:
+            host_index = host_slots[slot_index] if slot_index < len(host_slots) else -1
+            if not 0 <= host_index < len(slots):
+                continue
+            host = slots[host_index].material
+            if not self._material_is_mesh_decal_host_candidate(host):
+                continue
+            variant = self._mesh_pom_host_variant(decal, host, palette, host_material_overlay)
+            if variant is not None:
+                # On the object, or the edit lands in the linked mesh and is lost (WOR-1367).
+                slots[slot_index].link = "OBJECT"
+                slots[slot_index].material = variant
+                bound.add(slot_index)
+        return bound
 
-        host_materials_by_slot: dict[int, bpy.types.Material] = {}
-        for slot_index, slot in enumerate(getattr(obj, "material_slots", []) or []):
-            mat = slot.material if slot is not None else None
-            if not self._material_is_mesh_decal_host_candidate(mat):
-                continue
-            host_materials_by_slot[slot_index] = mat
-        if not host_materials_by_slot:
-            return 0
-
-        vertex_coords = [
-            (float(vertex.co.x), float(vertex.co.y), float(vertex.co.z))
-            for vertex in (getattr(data, "vertices", []) or [])
-        ]
-        host_faces: list[list[int]] = []
-        host_face_materials: list[bpy.types.Material] = []
-        for polygon in polygons:
-            host_material = host_materials_by_slot.get(int(getattr(polygon, "material_index", 0)))
-            vertices = [int(index) for index in (getattr(polygon, "vertices", []) or [])]
-            if host_material is None or not vertices:
-                continue
-            host_faces.append(vertices)
-            host_face_materials.append(host_material)
-        if not host_faces:
-            return 0
-        # The surface under a decal face is the host face nearest its surface (WOR-1377).
-        host_index = HostSurfaceIndex(vertex_coords, host_faces)
-        decal_materials_by_slot = {slot_index: material for slot_index, material in decal_slots}
-        # Faces of one decal slot over one host form one group: the engine blends
-        # each pixel over the surface under it, so a strip that crosses a panel
-        # seam takes a host on each side (WOR-1377).
-        groups: dict[tuple[int, int], list[int]] = {}
-        group_hosts: dict[tuple[int, int], bpy.types.Material] = {}
-        for polygon_index, polygon in enumerate(polygons):
-            source_slot = int(getattr(polygon, "material_index", 0))
-            if source_slot not in decal_materials_by_slot:
-                continue
-            center = self._polygon_center(obj, polygon)
-            face = host_index.nearest_face(center) if center is not None else None
-            if face is None:
-                continue
-            host_material = host_face_materials[face]
-            key = (source_slot, self._id_pointer(host_material))
-            groups.setdefault(key, []).append(polygon_index)
-            group_hosts[key] = host_material
-
-        # The variant of each group first: the mesh is copied (made local when linked) only
-        # when a face changes (WOR-2501).
-        variants: dict[tuple[str, str, int], bpy.types.Material | None] = {}
-        bound: list[tuple[list[int], tuple[str, str, int]]] = []
-        for key, component in groups.items():
-            source_material = decal_materials_by_slot[key[0]]
-            host_material = group_hosts[key]
-            if host_material_overlay and self._mesh_decal_pom_is_control_only(source_material):
-                host_key = self._decal_host_material_key(host_material)
-                variant_key = ("host_material", host_key, id(source_material))
-                if variant_key not in variants:
-                    variants[variant_key] = self._ensure_mesh_decal_host_material_variant(source_material, host_material)
-            else:
-                channel = self._material_palette_channel(host_material)
-                if channel is not None and palette is not None:
-                    variant_key = ("channel", channel, id(source_material))
-                    if variant_key not in variants:
-                        variants[variant_key] = self._ensure_mesh_decal_host_variant(source_material, channel, palette)
-                else:
-                    if host_material_overlay and not self._mesh_decal_allows_rgb_host_variant(source_material):
-                        continue
-                    rgb = self._read_paint_tint_rgb(host_material)
-                    if rgb is None:
-                        continue
-                    variant_key = ("rgb", self._rgb_variant_key(rgb), id(source_material))
-                    if variant_key not in variants:
-                        variants[variant_key] = self._ensure_mesh_decal_host_rgb_variant(source_material, rgb)
-            if variants[variant_key] is not None:
-                bound.append((component, variant_key))
-        if not bound:
-            return 0
-
-        # Same face order in the copy: the indices above still hold.
-        polygons = list(getattr(self._local_mesh_for_edit(obj), "polygons", []) or [])
-        targets: dict[tuple[str, str, int], int | None] = {}
-        changed = 0
-        for component, variant_key in bound:
-            if variant_key not in targets:
-                targets[variant_key] = self._object_material_index_for_variant(obj, variants[variant_key])
-            target_index = targets[variant_key]
-            if target_index is None:
-                continue
-            for polygon_index in component:
-                polygon = polygons[polygon_index]
-                if polygon.material_index != target_index:
-                    polygon.material_index = target_index
-                    changed += 1
-        return changed
+    def _mesh_pom_host_variant(
+        self,
+        decal: bpy.types.Material,
+        host: bpy.types.Material,
+        palette: PaletteRecord | None,
+        host_material_overlay: bool,
+    ) -> bpy.types.Material | None:
+        """The material a POM decal draws on ``host`` (see ``_bind_split_pom_decal_slots``)."""
+        if self._relief_pom_multiplies_host(decal):
+            return ensure_relief_pom_host_clone(self, decal, host)
+        if host_material_overlay and self._mesh_decal_pom_is_control_only(decal):
+            return self._ensure_mesh_decal_host_material_variant(decal, host)
+        channel = self._material_palette_channel(host)
+        if channel is not None and palette is not None:
+            return self._ensure_mesh_decal_host_variant(decal, channel, palette)
+        if host_material_overlay and not self._mesh_decal_allows_rgb_host_variant(decal):
+            return None
+        rgb = self._read_paint_tint_rgb(host)
+        return None if rgb is None else self._ensure_mesh_decal_host_rgb_variant(decal, rgb)
 
     @staticmethod
     def _submaterial_palette_channel(submaterial: SubmaterialRecord) -> str | None:
@@ -2805,27 +2687,22 @@ class BuildersMixin(MaterialBuildMixin):
             kind = "mesh"
             # A MeshDecal blends over the G-buffer of the surface under each pixel
             # (MeshDecalZPassPS -> SetGBufferBlending), so each POM face takes the
-            # host surface under it (WOR-1377). On ships, faces whose host has no colour keep the
-            # base slot, which the object-wide route below still tints (WOR-1334).
+            # host surface under it (WOR-1377; the exporter splits the slots, WOR-2500). A slot
+            # with no host, or whose host has no colour, keeps the decal, which the
+            # object-wide route below still tints (WOR-1334).
             mesh_pom_slots.append((real_slot_index, mat))
             decal_slots.append((slot, mat, kind))
 
+        bound_slots: set[int] = set()
         if mesh_pom_slots:
-            # A translated relief-only POM draws each face as a clone of its host's
-            # material with the decal in it (WOR-1388); the other POM islands take a host
-            # colour. Faces that drew a clone in an earlier build get their own values back.
-            relief_slots = {index: mat for index, mat in mesh_pom_slots if self._relief_pom_multiplies_host(mat)}
-            other_slots = [(index, mat) for index, mat in mesh_pom_slots if index not in relief_slots]
-            if relief_slots:
-                rebound += bind_relief_pom_host_clones(self, obj, relief_slots)
-            if other_slots:
-                restore_decal_faces(self, obj, other_slots)
-                rebound += self._rebind_mesh_pom_decals_by_nearest_host(
-                    obj,
-                    palette,
-                    other_slots,
-                    host_material_overlay=fps_weapon_pom_logic,
-                )
+            # Each split slot draws its decal on the host under it (WOR-2511).
+            bound_slots = self._bind_split_pom_decal_slots(
+                obj,
+                palette,
+                mesh_pom_slots,
+                host_material_overlay=fps_weapon_pom_logic,
+            )
+            rebound += len(bound_slots)
         if rebound > 0 and fps_weapon_pom_logic:
             mesh_pom_slot_indices = {slot_index for slot_index, _mat in mesh_pom_slots}
             slots = list(getattr(obj, "material_slots", []) or [])
@@ -2835,7 +2712,7 @@ class BuildersMixin(MaterialBuildMixin):
                 if not (kind == "mesh" and any(index < len(slots) and slots[index] is slot for index in mesh_pom_slot_indices))
             ]
         elif rebound > 0:
-            # Only POM slots that still own faces (islands with no host colour)
+            # Only unbound POM slots that own faces (islands with no host colour)
             # take the object-wide route.
             used_slot_indices = {
                 int(getattr(polygon, "material_index", 0))
@@ -2845,7 +2722,7 @@ class BuildersMixin(MaterialBuildMixin):
             emptied = {
                 index
                 for index, _mat in mesh_pom_slots
-                if index not in used_slot_indices and index < len(slots)
+                if (index not in used_slot_indices or index in bound_slots) and index < len(slots)
             }
             decal_slots = [
                 (slot, mat, kind)

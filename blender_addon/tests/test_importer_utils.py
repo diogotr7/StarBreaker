@@ -735,56 +735,6 @@ class TestReliefPomHostCloneRebuild(unittest.TestCase):
         self.assertIs(other_mesh[0], stale)
 
 
-class TestReliefPomHostBindingCopiesOnlyOnChange(unittest.TestCase):
-    """WOR-2501: a linked mesh is copied (made local) only when a decal face gets a clone."""
-
-    def _bind(self, clone_builds: bool):
-        from starbreaker_addon.runtime.importer import relief_pom_host_binding as binding
-
-        decal, host, clone = _FakeMaterial("m:Decal_POM_A"), _FakeMaterial("m:Panel_A"), _FakeMaterial("m:clone")
-        polygons = [types.SimpleNamespace(index=0, material_index=0), types.SimpleNamespace(index=1, material_index=1)]
-        mesh = types.SimpleNamespace(polygons=polygons, library="Data/test.blend")
-        obj = types.SimpleNamespace(
-            data=mesh,
-            material_slots=[types.SimpleNamespace(material=host), types.SimpleNamespace(material=decal)],
-        )
-        copies: list[Any] = []
-
-        class _Importer:
-            _material_is_mesh_decal_host_candidate = staticmethod(lambda m: m is host)
-            _id_pointer = staticmethod(id)
-            _object_material_index_for_variant = staticmethod(lambda o, m: 2)
-
-            def _local_mesh_for_edit(self, o):
-                copies.append(o)
-                return o.data
-
-        saved = (binding.nearest_host_triangles, binding.move_host_values, binding.restore_decal_values,
-                 binding.ensure_relief_pom_host_clone)
-        binding.nearest_host_triangles = lambda m, decal_faces, host_faces: {1: (0, (0, 1, 2), (0, 1, 2))}
-        binding.move_host_values = lambda m, triangles: None
-        binding.restore_decal_values = lambda m, faces: len(faces)
-        binding.ensure_relief_pom_host_clone = lambda importer, d, h: clone if clone_builds else None
-        try:
-            changed = binding.bind_relief_pom_host_clones(_Importer(), obj, {1: decal})
-        finally:
-            (binding.nearest_host_triangles, binding.move_host_values, binding.restore_decal_values,
-             binding.ensure_relief_pom_host_clone) = saved
-        return changed, copies, polygons
-
-    def test_no_copy_when_no_clone_builds(self) -> None:
-        changed, copies, polygons = self._bind(clone_builds=False)
-        self.assertEqual(changed, 0)
-        self.assertEqual(copies, [])
-        self.assertEqual(polygons[1].material_index, 1)
-
-    def test_copy_when_a_face_moves_to_its_clone(self) -> None:
-        changed, copies, polygons = self._bind(clone_builds=True)
-        self.assertEqual(changed, 1)
-        self.assertEqual(len(copies), 1)
-        self.assertEqual(polygons[1].material_index, 2)
-
-
 class TestReleaseGeneratedSlotOverrides(unittest.TestCase):
     """WOR-1580: before WOR-1549 a repaint overrode a relief clone's slot on the object
     with the plain host. A refresh hands such a slot back to the mesh's clone."""
