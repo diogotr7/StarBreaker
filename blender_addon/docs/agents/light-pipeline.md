@@ -109,6 +109,9 @@ Lamp power, light window, lighting modes, probes and fog. Moved from `blender_ad
   volume has that term, the world is hidden from volume-scatter rays (`PROP_FOG_HID_WORLD_SCATTER`
   marks it, the next pass restores it): Cycles' sky in-scatter through a canopy was the fog's main
   blotch noise (WOR-2458). Realistic keeps the Cycles sky in-scatter.
+  The soft-edge density is not that noise: a constant density gives the same noise per unit of
+  in-scatter, and `volume_bounces`, step rate, sampling method and fog shadow visibility do not
+  change it. Split noise by light-path pass with two seeds before you change the density.
 
 The light schema is in `../docs/decomposed-export-contract.md` (Light
 Records); engine research is in `../docs/star-citizen-lighting-research.md`.
