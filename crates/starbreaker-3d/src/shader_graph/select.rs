@@ -310,6 +310,11 @@ pub(crate) fn missing_flags(flags: &GenMask, want: &[String], have: u64) -> Vec<
 /// No source names that bit (the shaders only `#define` or `#undefine` the
 /// flag), so the flag and the inferred bit are returned for the caller to
 /// warn about (WOR-1293): a wrong guess then shows in the export log.
+/// `#ifndef %FLAG` `#define %FLAG` (LayerBlend_V2
+/// `%PARALLAX_OCCLUSION_MAPPING`) also defines the flag for every material.
+/// When the shaders test no bit that the file does not name, such a flag
+/// needs no bit and is not returned as dropped (WOR-2439). A flag that the
+/// source does not define (a renamed flag) is still returned.
 pub(crate) fn material_mask(
     file: Option<&GenMask>,
     tested: u64,
@@ -331,13 +336,21 @@ pub(crate) fn material_mask(
             // flag that bit (JumpPointTunnel `%PN_TESSELLATION`, WOR-1135).
             let named: Vec<String> = file.flags().into_iter().map(str::to_owned).collect();
             let unnamed = tested & !file.mask_for(&named).0;
-            let always: Vec<usize> = (0..dropped.len())
-                .filter(|&i| carried.get(dropped[i].trim_start_matches('%')).is_some_and(BTreeSet::is_empty))
-                .collect();
+            // Always defined: no condition, or only the flag itself
+            // (`#ifndef %F` `#define %F`, LayerBlend_V2, WOR-2439).
+            let always_defined = |flag: &String| {
+                let name = flag.trim_start_matches('%');
+                carried.get(name).is_some_and(|c| c.iter().all(|f| f == name))
+            };
+            let always: Vec<usize> = (0..dropped.len()).filter(|&i| always_defined(&dropped[i])).collect();
             let mut inferred = None;
             if let ([i], 1) = (always.as_slice(), unnamed.count_ones()) {
                 want |= unnamed;
                 inferred = Some((dropped.remove(*i), unnamed));
+            } else if unnamed == 0 {
+                // No bit is left for an always-defined flag: it is on in
+                // every shader of the family and needs none.
+                dropped.retain(|flag| !always_defined(flag));
             }
             Ok((want & tested, dropped, inferred))
         }
