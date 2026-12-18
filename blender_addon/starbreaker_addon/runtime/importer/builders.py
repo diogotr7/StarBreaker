@@ -58,6 +58,7 @@ from ...palette import (
     palette_color,
 )
 from ...templates import (
+    FORWARD_TRANSPARENT_FAMILIES,
     representative_textures,
     template_plan_for_submaterial,
 )
@@ -877,14 +878,18 @@ class BuildersMixin(MaterialBuildMixin):
         return is_decal_host_variant(material)
 
     def _material_is_mesh_decal_host_candidate(self, material: bpy.types.Material | None) -> bool:
-        """Return whether ``material`` is a real receiver for MeshDecal POM."""
+        """Return whether ``material`` is a real receiver for MeshDecal POM.
+
+        A MeshDecal is a deferred decal: a forward-drawn transparent surface (glass)
+        writes no G-buffer and never gets it (WOR-2488).
+        """
 
         if material is None or not hasattr(material, "get"):
             return False
         if self._material_is_decal_host_variant(material):
             return False
         shader_family = material.get(PROP_SHADER_FAMILY)
-        if shader_family in {"MeshDecal", "Illum"}:
+        if shader_family in {"MeshDecal", "Illum"} or shader_family in FORWARD_TRANSPARENT_FAMILIES:
             return False
         return True
 

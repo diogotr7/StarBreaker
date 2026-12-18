@@ -29,6 +29,10 @@ MASK_ROLES = ("wear_mask", "pattern_mask", "stencil", "tint_palette_decal", "hal
 HEIGHT_ROLES = ("height",)
 OPACITY_ROLES = ("opacity",)
 
+#: Shader families the engine draws in the forward transparent pass, blended over the
+#: scene: they write no G-buffer, so no deferred decal (MeshDecal) lands on them.
+FORWARD_TRANSPARENT_FAMILIES = frozenset({"GlassPBR", "Hologram", "HologramCIG", "Shield_Holo", "UIMesh"})
+
 
 def active_submaterials(submaterials: list[SubmaterialRecord]) -> list[SubmaterialRecord]:
     return [submaterial for submaterial in submaterials if submaterial.activation_state == "active"]
@@ -79,7 +83,7 @@ def template_plan_for_submaterial(submaterial: SubmaterialRecord) -> MaterialTem
         return MaterialTemplatePlan("biological", "Biological", "OPAQUE", "OPAQUE", True, True, False, False, False, False)
     if family == "HairPBR":
         return MaterialTemplatePlan("hair", "Hair", "HASHED", "HASHED", True, True, False, False, False, True)
-    if family in {"Hologram", "HologramCIG", "Shield_Holo", "UIMesh"}:
+    if family in FORWARD_TRANSPARENT_FAMILIES - {"GlassPBR"}:
         return MaterialTemplatePlan("effects", "Effects", "BLEND", "NONE", True, False, False, False, True, True)
     if family == "GlassPBR":
         return MaterialTemplatePlan("physical_surface", "Physical Surface", "BLEND", "HASHED", True, True, False, True, False, True)
