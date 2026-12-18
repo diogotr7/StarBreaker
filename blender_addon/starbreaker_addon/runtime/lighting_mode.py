@@ -94,7 +94,7 @@ def sync_game_match_flag(context: Any) -> None:
 
 
 def apply_lighting_mode(context: Any) -> int:
-    """Run the probe and area light passes again on each package root. Returns the root count."""
+    """Run the probe, fog and area light passes again on each package root. Returns the root count."""
     sync_game_match_flag(context)
     import bpy
 
@@ -107,5 +107,6 @@ def apply_lighting_mode(context: Any) -> int:
         importer = PackageImporter(context, _load_package_from_root(root), package_root=root,
                                    create_template_collection=False)
         importer.apply_environment_probes(root)
+        importer.apply_fog_volumes(root)  # the fog's probe ambient is Game match only (WOR-2467)
         importer.apply_area_lights(root)
     return len(roots)

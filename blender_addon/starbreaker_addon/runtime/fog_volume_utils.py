@@ -23,11 +23,30 @@ Engine rule, read from the game's own passes in the WOR-1860 ``int_cockpit`` Ren
 ``NOT_MODELLED`` names the fields the medium does not read: height falloff (``exp(−Δz·scale/64)``,
 a few percent across a room), the ramp, animated noise, the area clip, and the HDR / global fog
 colour options. ``fog_volume_report`` lists their values per volume.
+
+Ambient term (WOR-2466 Clipper capture, ``InjectInscatteringCS``; formula in WOR-2466's notes):
+the engine fog's "GI" is its environment probes. At voxel ``x`` with view direction ``v``
+(camera to voxel), in probe list order with coverage ``a`` (from 0),
+``A += DiffuseCube_k(v) · colour_k · w_k · (1 − a)``, ``a += w_k · (1 − a)`` (alpha
+``attenuationParams.z`` taken as 1, as for the surface fill), with ``w_k = fog_probe_weight`` of
+the box coordinates of ``x``; then each Ambient light scales ``A`` by ``fog_ambient_light_gain``.
+No phase function. The in-scatter is ``A · colour · density`` per unit length (``Scatter = 1``).
 """
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Sequence
+
+import numpy as np
+
+from .env_probe_utils import probe_attenuation
+
+#: ``InjectInscatteringCS`` weighs each probe by ``smoothstep(sat(1.25 · sat(1 − |s|²)))`` (a
+#: literal 1.25 in the SPIR-V, not the probe's ``attenuation_falloff_max``): that is
+#: ``probe_attenuation`` with a falloff of ``1 / 1.25``.
+FOG_PROBE_FALLOFF_MAX = 1.0 / 1.25
+#: ``sat(5 · (1 − d/r))`` in the fog's Ambient-light weight (``InjectInscatteringCS`` literal).
+FOG_AMBIENT_EDGE_SCALE = 5.0
 
 VOLUME_TYPE_SHAPES = {0: "ellipsoid", 1: "box"}
 
@@ -111,6 +130,20 @@ def soft_edge_weight(p: tuple[float, float, float], shape: str, inv_soft_edge: f
         sq = (x2, y2, z2)
     t = min(max(min(max(1.0 - sum(sq), 0.0), 1.0) * inv_soft_edge, 0.0), 1.0)
     return t * t * (3.0 - 2.0 * t)
+
+
+def fog_probe_weight(cube: Any) -> np.ndarray:
+    """A probe's weight on the fog at box coordinates ``cube`` (box faces at ±1; module doc)."""
+    return probe_attenuation(cube, FOG_PROBE_FALLOFF_MAX)
+
+
+def fog_ambient_light_gain(colour: Sequence[float], radius: float, distance: float) -> np.ndarray:
+    """Factor of an engine Ambient light on the fog's probe term: ``mix(1, C, m)`` with
+    ``m = (sat(1 − (d/r)²) · sat(5 · (1 − d/r))²)²`` (no ``NdotL``: a voxel has no normal)."""
+    ratio = float(distance) / float(radius)
+    edge = min(max(FOG_AMBIENT_EDGE_SCALE * (1.0 - ratio), 0.0), 1.0)
+    m = (min(max(1.0 - ratio * ratio, 0.0), 1.0) * edge * edge) ** 2
+    return 1.0 + (np.asarray(colour, dtype=np.float64) - 1.0) * m
 
 
 def fog_skip_reason(record: Any) -> str | None:

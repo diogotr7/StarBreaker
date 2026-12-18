@@ -223,6 +223,8 @@ PROP_FOG_VOLUME_ID = "starbreaker_fog_volume_id"  # on a fog volume object (WOR-
 PROP_HOLO_VOLUME_ID = "starbreaker_holo_volume_id"  # on a Sphere3D radar card: its helper (WOR-2208)
 PROP_FOG_VOLUME_PARAMS = "starbreaker_fog_volume_params"  # JSON: the record's resolved params
 PROP_FOG_VOLUME_REPORT = "starbreaker_fog_volume_report"  # JSON, on a package root
+PROP_FOG_VOLUME_AMBIENT = "starbreaker_fog_volume_ambient"  # JSON, on a fog volume: its ambient probes and lights (WOR-2467)
+PROP_FOG_HID_WORLD_SCATTER = "starbreaker_fog_hid_world_scatter"  # on a world the fog pass hid from volume-scatter rays
 # Area lights (``importer/area_lights.py``, WOR-1863).
 PROP_AREA_RECEIVERS = "starbreaker_area_receivers"  # on a receiver collection: its package root
 PROP_AREA_EMPTY_RECEIVER = "starbreaker_area_empty_receiver"  # on a receiver collection: its generated Empty

@@ -102,6 +102,13 @@ Lamp power, light window, lighting modes, probes and fog. Moved from `blender_ad
   Seen by camera, transmission and volume-scatter rays only (the engine applies fog to the view).
   Built in both lighting modes. Probe `tests/test_fog_volume_blender.py` checks the density field,
   not a transmittance render: Cycles' heterogeneous-volume estimator reads darker on silhouette pixels.
+  Ambient term (WOR-2467, formula `InjectInscatteringCS`, WOR-2466): in Game match only, the
+  volume emits `fogColor · A` with Emission Strength = density, A = the baked probes' diffuse cubes
+  sampled along the view direction, front-to-back blended with the inject falloff (1.25, not the
+  surface fill's), times the ambient lights' modulators (`fog_ambient_nodes.py`). While any fog
+  volume has that term, the world is hidden from volume-scatter rays (`PROP_FOG_HID_WORLD_SCATTER`
+  marks it, the next pass restores it): Cycles' sky in-scatter through a canopy was the fog's main
+  blotch noise (WOR-2458). Realistic keeps the Cycles sky in-scatter.
 
 The light schema is in `../docs/decomposed-export-contract.md` (Light
 Records); engine research is in `../docs/star-citizen-lighting-research.md`.

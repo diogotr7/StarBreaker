@@ -117,6 +117,24 @@ class FogVolumeUtilsTests(unittest.TestCase):
             with self.subTest(reason):
                 self.assertEqual(self.fvu.fog_skip_reason(_record(params)), reason)
 
+    def test_fog_probe_weight_is_the_inject_falloff(self):
+        # InjectInscatteringCS: w = smoothstep(sat(1.25 · sat(1 − |s|²))), zero outside the box,
+        # whatever the probe's own attenuation_falloff_max (WOR-2466 capture).
+        self.assertAlmostEqual(self.fvu.FOG_PROBE_FALLOFF_MAX, 0.8)
+        self.assertAlmostEqual(float(self.fvu.fog_probe_weight((0.0, 0.0, 0.0))), 1.0)
+        self.assertAlmostEqual(float(self.fvu.fog_probe_weight((0.5, 0.0, 0.0))), 0.98876953125)
+        self.assertEqual(float(self.fvu.fog_probe_weight((1.01, 0.0, 0.0))), 0.0)
+
+    def test_fog_ambient_modulator(self):
+        # Light type 1 in InjectInscatteringCS: m = (sat(1 − |q|²) · sat(5 (1 − d/r))²)²,
+        # A *= mix(1, C, m). No NdotL: the fog has no normal.
+        gain = self.fvu.fog_ambient_light_gain
+        self.assertEqual(list(gain((2.0, 0.5, 1.0), 4.0, 0.0)), [2.0, 0.5, 1.0])
+        self.assertEqual(list(gain((2.0, 0.5, 1.0), 4.0, 4.0)), [1.0, 1.0, 1.0])
+        self.assertEqual(list(gain((2.0, 0.5, 1.0), 4.0, 5.0)), [1.0, 1.0, 1.0])
+        self.assertAlmostEqual(float(gain((2.0, 2.0, 2.0), 4.0, 2.0)[0]), 1.5625)
+        self.assertAlmostEqual(float(gain((2.0, 2.0, 2.0), 4.0, 3.6)[0]), 1.00225625)
+
     def test_zero_entity_scale_is_skipped(self):
         self.assertEqual(self.fvu.fog_skip_reason(_record(_params(), scale=[1, 0, 1])), "zero_size")
 
