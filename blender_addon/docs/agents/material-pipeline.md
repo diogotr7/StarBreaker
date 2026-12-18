@@ -65,7 +65,11 @@ Material build, reuse, refresh and decal rules. Moved from `blender_addon/AGENTS
   engine. The gate reads the scene flag `starbreaker_game_match` (View Layer Attribute), kept in step
   by `lighting_mode.sync_game_match_flag`, which also turns emission sampling off on the gated
   materials in Game match (a light sample sees the gate at 0, so MIS would cut the reflection).
-  Probe: `tests/test_emission_camera_blender.py`.
+  Probe: `tests/test_emission_camera_blender.py`. In Realistic a glow whose colour comes from a
+  texture also gets emission sampling `NONE` (WOR-2459): Cycles picks a mesh-light point by area,
+  not by texel, so a mostly dark mask made the Clipper cockpit panels blotchy (noise 0.95 -> 0.55
+  of the mean at 64 spp). It still lights the scene through the rays that hit it. Glows of one
+  colour keep `AUTO`. Stub test: `tests/test_emission_sampling.py`.
 - Each POM face takes the host whose *surface* is nearest its centre
   (`runtime/decal_host_utils.py`): not host face *centres* (a big panel's lie far off)
   and not one host per island (a stud strip crosses panel seams) (WOR-1377).
