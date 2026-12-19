@@ -517,18 +517,16 @@ pub fn standard(g: &mut Graph, t: &Targets) -> Result<(Surface, Forms), crate::E
 /// reflectance (the engine keeps those of the surface below).
 ///
 /// - The `alpha` is the opacity of the colour: Blender draws the decal as one
-///   surface with one alpha. The game blends the normal and the reflectance
-///   with the opacity, which is larger where the material's colour opacity
-///   (`DecalDiffuseOpacity`) is below 1. The opacity of the normal and that of
-///   the reflectance must be one value, else the decal is refused.
+///   surface with one alpha. The game blends the normal with its own opacity,
+///   which is larger where the material's colour opacity
+///   (`DecalDiffuseOpacity`) is below 1, and the reflectance with another,
+///   which the UDIM tint modes (`ETintModeType` 5 and 6) scale by the tint
+///   map on tiles above 3. Those two opacities are not in the graph.
 /// - The reflectance is its value before the encode, proven on the luma and
 ///   the blue chroma, or for a constant luma and blue chroma the grey that
 ///   has them. With no such form the decal is refused: the decode would read
 ///   the opacity as the red chroma.
 pub fn blended(g: &mut Graph, t: &Targets) -> Result<(Surface, Forms), String> {
-    if t.specular[3] != t.normal[3] {
-        return Err("a blended decal whose reflectance opacity is not its normal opacity".into());
-    }
     let zero = g.float(CHROMA_ZERO);
     // `rgb` fits if its blue chroma, as the encode stores it, is the target's.
     let fits = |g: &mut Graph, rgb: &[NodeId; 3]| {

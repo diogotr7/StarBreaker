@@ -362,3 +362,39 @@ fn the_vertex_colour_is_a_unorm_value() {
     assert!(vectorize(&g, &surface, &uv).is_err(), "a texture coordinate has no bound");
     assert!(vectorize(&g, &surface, &colour_bindings(None)).is_err(), "a parameter has no bound");
 }
+
+/// The UDIM tint modes of MeshDecal (`ETintModeType` 5 and 6) choose the
+/// tint entry from the UV tile: `(clamp(floor(uv), -4, 7) + 8) & 3`. A mask
+/// of low bits keeps the index in [0, 3] whatever the tile, and is the
+/// remainder by a power of two, which floats compute exactly.
+#[test]
+fn a_low_bit_mask_of_a_clamped_tile_index_is_kept_exactly() {
+    let mut g = Graph::new();
+    let x = bounded(&mut g, -1_000.0, 1_000.0);
+    let tile = g.op(S::Floor, &[x]);
+    let tile = g.op(S::F2S, &[tile]);
+    let (low, high) = (g.int(-4i32 as u32), g.int(7));
+    let below = g.op(S::SLt, &[tile, low]);
+    let tile = g.select(below, low, tile);
+    let above = g.op(S::SLt, &[high, tile]);
+    let tile = g.select(above, high, tile);
+    let eight = g.int(8);
+    let shifted = g.op(S::IAdd, &[tile, eight]);
+    let three = g.int(3);
+    let index = g.op(S::BAnd, &[shifted, three]);
+    let stride = g.int(2);
+    let entry = g.op(S::IMul, &[stride, index]);
+    accepted(&g, entry);
+}
+
+/// A mask that is not a run of low bits has no float form.
+#[test]
+fn a_mask_that_is_not_low_bits_is_refused() {
+    let mut g = Graph::new();
+    let x = bounded(&mut g, 0.0, 100.0);
+    let x = g.op(S::F2S, &[x]);
+    let mask = g.int(6);
+    let result = g.op(S::BAnd, &[x, mask]);
+    let result = vectorize(&g, &Surface { smoothness: Some(result), ..Surface::default() }, &bindings());
+    assert!(result.is_err(), "{result:?}");
+}

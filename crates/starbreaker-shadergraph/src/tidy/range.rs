@@ -5,6 +5,7 @@
 //! that its operands and result fit the contiguous exact f32 integer range.
 //! Unknown inputs have no assumed range; random proof trials are not bounds.
 //! Texture channels are bounded only with a caller-supplied source-format proof.
+//! A bitwise and with an operand of 0 or more is bounded by that operand.
 //! The vertex colour is bounded by the export's own vertex format (u8 per channel).
 //!
 //! A select whose condition compares one of its values bounds that value on
@@ -288,6 +289,11 @@ impl Ranges {
             S::Min | S::Max => return Self::minmax(at(0), at(1), op == S::Max),
             S::Clamp => return Self::minmax(Self::minmax(at(0), at(1), true), at(2), false),
             _ => {}
+        }
+        // Two's complement `x & m` is in [0, m] for any `x` when `m` is 0 or more.
+        if op == S::BAnd {
+            let high = [at(0), at(1)].into_iter().flatten().filter(|r| r.low >= 0.0).map(|r| r.high).reduce(f64::min);
+            return high.and_then(|high| Range::new(0.0, high));
         }
         let a = at(0)?;
         // Saturation follows the scalar graph's Rust cast rules. F2U's

@@ -515,7 +515,7 @@ impl<'a> Pass<'a> {
     /// for the small integers of an index or a count, proven by `Ranges`
     /// before this method is reached. An unsigned integer is
     /// the float of its signed value too. No float form: an unsigned compare
-    /// and the bit operations.
+    /// and the bit operations, except a mask of low bits.
     fn integer_op(&mut self, op: ScalarOp, a: &[TRef]) -> Result<TRef, Error> {
         use OpKind as K;
         use ScalarOp as S;
@@ -539,6 +539,25 @@ impl<'a> Pass<'a> {
             S::F2U => {
                 let positive = t.math(K::Max, &[a[0], TRef::float(0.0)]);
                 t.math(K::Floor, &[positive])
+            }
+            // A mask of the `k` low bits (`2^k - 1`, k up to 24) is the
+            // remainder by `2^k` towards minus infinity, also in two's
+            // complement: `x - floor(x / 2^k) * 2^k`. Division by a power of
+            // two and the products are exact for an exact integer `x`.
+            S::BAnd => {
+                let mask = |r: &TRef| match *r {
+                    TRef::F(bits) => Some(f32::from_bits(bits) + 1.0)
+                        .filter(|&m| m >= 1.0 && m <= (1u32 << 24) as f32 && (m as u32).is_power_of_two()),
+                    _ => None,
+                };
+                let (x, m) = match (mask(&a[0]), mask(&a[1])) {
+                    (_, Some(m)) => (a[0], m),
+                    (Some(m), None) => (a[1], m),
+                    (None, None) => return unsupported("BAnd of a mask that is not low bits has no node"),
+                };
+                let scaled = t.math(K::Mul, &[x, TRef::float(1.0 / m)]);
+                let quotient = t.math(K::Floor, &[scaled]);
+                t.math(K::Madd, &[quotient, TRef::float(-m), x])
             }
             // Towards zero: `sign(x) * floor(|x|)`.
             S::F2S => {

@@ -644,18 +644,30 @@ fn a_blended_decal_has_its_opacity_as_alpha_and_its_reflectance_before_the_encod
     assert_eq!((surface.albedo, surface.smoothness), (Some(albedo), Some(smoothness)));
 }
 
+/// The UDIM tint modes of MeshDecal scale the reflectance opacity alone by
+/// the tint map (`attribs.Opacity.z *= tintMap.g` on tiles above 3), so the
+/// game blends normal, colour and reflectance each with its own opacity.
+/// Blender draws one surface with one alpha: the colour opacity, as for a
+/// colour opacity that is not the normal opacity.
 #[test]
-fn a_blended_decal_that_one_alpha_does_not_describe_is_refused() {
+fn a_blended_decal_with_its_own_reflectance_opacity_has_the_colour_opacity_as_alpha() {
     let mut g = Graph::new();
     let (albedo, normal, smoothness, reflectance) = plain_surface(&mut g);
-    let targets = encode(&mut g, albedo, normal, smoothness, reflectance, [0.299, 0.587, 0.114]);
+    let mut targets = encode(&mut g, albedo, normal, smoothness, reflectance, [0.299, 0.587, 0.114]);
+    let [opacity, colour_opacity, tint] = floats(&mut g, ["opacity", "DecalDiffuseOpacity", "tintMap.g"]);
+    let colour_opacity = g.op(S::Mul, &[opacity, colour_opacity]);
+    let reflectance_opacity = g.op(S::Mul, &[opacity, tint]);
+    blend(&mut targets, opacity, colour_opacity, reflectance_opacity);
+    let (surface, forms) = blended(&mut g, &targets).unwrap();
+    assert_eq!(surface.alpha, Some(colour_opacity));
+    assert_eq!((forms.reflectance, surface.reflectance), (Form::BeforeEncode, Some(reflectance)));
+}
+
+#[test]
+fn a_blended_decal_whose_reflectance_has_no_known_form_is_refused() {
+    let mut g = Graph::new();
+    let (albedo, normal, smoothness, reflectance) = plain_surface(&mut g);
     let [opacity] = floats(&mut g, ["opacity"]);
-    // The reflectance has another opacity than the normal.
-    let half = g.float(0.5);
-    let other_opacity = g.op(S::Mul, &[opacity, half]);
-    let mut partial = targets.clone();
-    blend(&mut partial, opacity, opacity, other_opacity);
-    assert!(blended(&mut g, &partial).is_err());
     // A reflectance encode that is not known: no value before the encode, and
     // the decode would read the opacity as the red chroma.
     let mut other = encode(&mut g, albedo, normal, smoothness, reflectance, [0.25, 0.5, 0.25]);
