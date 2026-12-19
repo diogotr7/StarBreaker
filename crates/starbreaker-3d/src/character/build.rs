@@ -131,9 +131,13 @@ pub fn exporter_source() -> String {
     crate::export_stamp::SOURCE_SHA256.into()
 }
 
-/// The fields in which a package of an older exporter differs from the one
-/// this exporter makes: a package that differs only in them is stale.
-const EXPORTER_FIELDS: [&str; 2] = [GRAPH_VERSIONS_FIELD, EXPORTER_SOURCE_FIELD];
+/// The [`BuildRecord::differences`] field of the game build.
+const ARCHIVE_BUILD_FIELD: &str = "archive_build_id";
+
+/// The fields in which a package of an older exporter or an older game build
+/// (WOR-2625) differs from the one this build makes: a package that differs
+/// only in them is stale and exported again, not a conflict.
+const STALE_FIELDS: [&str; 3] = [GRAPH_VERSIONS_FIELD, EXPORTER_SOURCE_FIELD, ARCHIVE_BUILD_FIELD];
 
 /// Current [`BuildRecord::version`].
 pub const BUILD_RECORD_VERSION: u32 = 1;
@@ -156,7 +160,7 @@ impl BuildRecord {
         check(self.shader_graphs == other.shader_graphs, "shader_graphs");
         check(self.lod_level == other.lod_level, "lod_level");
         check(self.texture_mip == other.texture_mip, "texture_mip");
-        check(self.archive_build_id == other.archive_build_id, "archive_build_id");
+        check(self.archive_build_id == other.archive_build_id, ARCHIVE_BUILD_FIELD);
         check(self.choices == other.choices, "choices");
         check(self.shader_graph_build == other.shader_graph_build, GRAPH_VERSIONS_FIELD);
         check(self.exporter_source == other.exporter_source, EXPORTER_SOURCE_FIELD);
@@ -441,14 +445,15 @@ pub fn build_package(
     let scene = paths.scene.as_str();
     let lock = ExportRootLock::acquire(root).map_err(io)?;
     // A package of another exporter (other graph versions, WOR-2117, or
-    // another source, WOR-2412), or one whose files are not all on disk, is
+    // another source, WOR-2412), of another game build (WOR-2625), or one
+    // whose files are not all on disk, is
     // exported again, its manifests and records written over. Not the fast
     // outfit export: it reuses the meshes and sidecars on disk.
     let existing = existing_record(&root.join(scene))?;
     let stale = match &existing {
         Some(existing) => {
             let diff = existing.differences(record);
-            let versions = !diff.is_empty() && diff.iter().all(|field| EXPORTER_FIELDS.contains(field));
+            let versions = !diff.is_empty() && diff.iter().all(|field| STALE_FIELDS.contains(field));
             if !diff.is_empty() && !versions {
                 return Err(conflict(scene, &diff));
             }
@@ -499,7 +504,7 @@ pub fn build_package(
             let diff: Vec<_> = parse_record(&character_path, value)?
                 .differences(record)
                 .into_iter()
-                .filter(|field| *field != "texture_mip" && !EXPORTER_FIELDS.contains(field))
+                .filter(|field| *field != "texture_mip" && !STALE_FIELDS.contains(field))
                 .collect();
             if !diff.is_empty() {
                 return Err(conflict(&paths.character_record, &diff));

@@ -227,6 +227,35 @@ fn a_package_of_other_graph_versions_is_exported_again() {
     fs::remove_dir_all(&root).unwrap();
 }
 
+/// WOR-2625 (Tom on WOR-2599): a package made from another game build (alone
+/// or with another exporter source) is stale, so it is exported again and
+/// is not a conflict. The character folder's record is stale the same way.
+#[test]
+fn a_package_of_another_game_build_is_exported_again() {
+    for also_exporter in [false, true] {
+        let root = scratch(if also_exporter { "gamebuild_exporter" } else { "gamebuild" });
+        let mut old = record("aa");
+        old.archive_build_id = "older-build".into();
+        if also_exporter {
+            old.exporter_source = "older-exporter".into();
+        }
+        build_package(&root, &paths(SCENE), &old, false, |_| Ok(synthetic_export())).unwrap();
+
+        let exports = AtomicUsize::new(0);
+        let again = build_package(&root, &paths(SCENE), &record("aa"), false, |_| {
+            exports.fetch_add(1, Ordering::SeqCst);
+            Ok(synthetic_export())
+        })
+        .unwrap();
+        assert_eq!(exports.load(Ordering::SeqCst), 1, "a package of another game build must export again");
+        assert!(again.created);
+        assert_eq!(existing_record(&root.join(SCENE)).unwrap(), Some(record("aa")));
+        let folder: BuildRecord = serde_json::from_slice(&fs::read(root.join(CHARACTER_RECORD)).unwrap()).unwrap();
+        assert_eq!(folder, record("aa"));
+        fs::remove_dir_all(&root).unwrap();
+    }
+}
+
 /// WOR-2117 (Tom's data on WOR-2116): a package whose record is current but
 /// whose files were deleted (`Data/Characters`, `Data/ShaderGraphs`), or
 /// whose graph is of another contract, is exported again, not reused: reused,

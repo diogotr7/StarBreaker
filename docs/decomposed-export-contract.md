@@ -2693,10 +2693,11 @@ same object in `Data/Characters/<id>/character_build.json`:
 A call for a package whose `scene.json` exists compares the records. Equal
 (the source path may differ), no `--wear` and no `--attach`: the call exports nothing and
 writes nothing.
-Different only in `shader_graph_build` and/or `exporter_source` (an exporter
-of another shader graph contract or of other source made it, so its materials
-may name graph files the add-on refuses, or its meshes and sidecars may be
-out of date): the package is stale. The call exports it again as a new build does (`created`
+Different only in `shader_graph_build`, `exporter_source` and/or
+`archive_build_id` (an exporter of another shader graph contract or of other
+source made it, so its materials may name graph files the add-on refuses, or
+its meshes and sidecars may be out of date; or it was made from another game
+build, WOR-2625): the package is stale. The call exports it again as a new build does (`created`
 is true; `character serve` answers `needs_export`), writes the missing
 assets and sidecars that differ, and writes the package manifests and both
 records over the old ones (WOR-2117, WOR-2412). The outfit fast path
@@ -2718,7 +2719,7 @@ if it is of the exporter's contract (WOR-2117).
 Not equal otherwise, or a `scene.json` with no record: the error `package_conflict`.
 Packages whose names give one `<id>` (another texture mip, other letter
 case) share the character folder, so the folder's record must be equal
-too, `texture_mip`, `shader_graph_build` and `exporter_source` aside (mesh files carry no mip; texture files do).
+too, `texture_mip`, `shader_graph_build`, `exporter_source` and `archive_build_id` aside (mesh files carry no mip; texture files do).
 A character folder that exists with no `character_build.json` (an older
 `chf` export made it) is a `package_conflict` too; a folder that a stopped
 build left has its record, so the next call finishes it. The record covers the
