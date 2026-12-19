@@ -10,7 +10,9 @@
 //!   clothing type ([`CLOTHING_TYPE_PREFIX`]): its [`Category`], with a
 //!   localized display name (not a reserved `@LOC_*` key such as
 //!   `@LOC_PLACEHOLDER`, and not a text with the item's own class name in it,
-//!   such as "PLACEHOLDER - dmc_frontier_gloves_01_02_11") and a mesh for one sex or more: a `.skin` for the
+//!   such as "PLACEHOLDER - dmc_frontier_gloves_01_02_11", and not a text that
+//!   is only the words of the `LOC_PLACEHOLDER` text, such as "PLACEHOLDER":
+//!   LIVE 19 Dec 2026, WOR-2651) and a mesh for one sex or more: a `.skin` for the
 //!   sex, or (a piece with no `.skin` at all, most backpacks) a rigid
 //!   geometry, which fits both sexes ([`super::rigid::rigid_geometry`]).
 //!   Each sex's `mesh_assets` entry is the file a build writes for the piece
@@ -87,6 +89,9 @@ impl Category {
 /// Lower-case prefix of the localization keys that the engine reserves for
 /// "no text" (`@LOC_EMPTY` and others), not item names.
 const RESERVED_LOC_PREFIX: &str = "loc_";
+
+/// Lower-case reserved key whose text is the engine's placeholder marker.
+const PLACEHOLDER_LOC_KEY: &str = "loc_placeholder";
 
 /// One armour piece or garment.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -225,7 +230,21 @@ pub(crate) fn localized(key: &str, localization: &HashMap<String, String>) -> Op
         return None;
     }
     let text = localization.get(key.as_str())?.trim();
-    (!text.is_empty()).then(|| text.to_owned())
+    (!text.is_empty() && !is_placeholder_text(text, localization)).then(|| text.to_owned())
+}
+
+/// Whether `text` is only the word(s) of the engine's placeholder text
+/// ([`PLACEHOLDER_LOC_KEY`], "<= PLACEHOLDER =>" in the LIVE build): a stand-in
+/// such as `item_Name_x=PLACEHOLDER`, not an item name. The words come from
+/// `localization`, not from a host constant.
+fn is_placeholder_text(text: &str, localization: &HashMap<String, String>) -> bool {
+    let words = |s: &str| -> Vec<String> {
+        s.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_lowercase).collect()
+    };
+    let Some(marker) = localization.get(PLACEHOLDER_LOC_KEY).map(|m| words(m)).filter(|m| !m.is_empty()) else {
+        return false;
+    };
+    words(text) == marker
 }
 
 /// The localization key of a `Locale` field (`@item_Name...`).

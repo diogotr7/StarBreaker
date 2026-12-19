@@ -1,4 +1,4 @@
-//! LIVE regression for `Organic` lighting models 8 and 11.
+//! LIVE regression for `Organic` lighting models 8, 11 and 13.
 //!
 //! With `%TRANSMITTANCE_LIGHTING`, `GetMaterialAttribs` in `Organic` writes
 //! model 11 (`LIGHTINGMODEL_TRANSMITTANCE`) where the transmittance alpha is
@@ -7,7 +7,9 @@
 //! colour). For both the G-buffer holds the albedo, the smoothness and a grey
 //! reflectance (`EncodeGBuffer` in `common`), as for `Illum` model 11: the
 //! table gives both the lighting type `standard`. Before, they were refused
-//! with "lighting model 8 has no lighting type". Paths are test subjects,
+//! with "lighting model 8 has no lighting type". Since the LIVE build of
+//! 19 Dec 2026 the `UseSSS` branch writes model 13 (`LIGHTINGMODEL_SNOW`,
+//! packed as model 8 by `EncodeGBuffer`; WOR-2651). Paths are test subjects,
 //! never production selectors.
 //! Set STARBREAKER_TEST_P4K to an archive path, or use normal discovery.
 

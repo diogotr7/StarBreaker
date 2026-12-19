@@ -159,3 +159,19 @@ fn a_set_needs_pieces_of_two_slot_types() {
     assert_eq!(pieces[1].set, None);
     assert_eq!(pieces[2].set.as_deref(), Some("Qa Blue"));
 }
+
+#[test]
+fn a_text_that_is_only_the_placeholder_word_is_no_name() {
+    // LIVE 19 Dec 2026: `item_Name_doom_armor_medium_arms_02_02_01=PLACEHOLDER`
+    // beside the engine's own `LOC_PLACEHOLDER=<= PLACEHOLDER =>` (WOR-2651).
+    let localization: HashMap<String, String> = [
+        ("loc_placeholder", "<= PLACEHOLDER =>"),
+        ("item_name_stand_in", "Placeholder"),
+        ("item_name_named", "Stitcher Arms"),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_owned(), v.to_owned()))
+    .collect();
+    assert_eq!(localized("@item_Name_stand_in", &localization), None);
+    assert_eq!(localized("@item_Name_named", &localization).as_deref(), Some("Stitcher Arms"));
+}

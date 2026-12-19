@@ -1191,7 +1191,10 @@ has no other writer. `source.translator_version` is `tidy-25` (WOR-2102: contrac
   or model 8 (`LIGHTINGMODEL_TERRAIN`, subsurface scattering 1) where
   `UseSSS`; the G-buffer of both holds a grey reflectance, and its table
   gives both `standard` (WOR-1128), so the graph does not draw what the
-  lighting pass does for model 8 either (its subsurface scattering). `Vegetation` writes model 11, model 0
+  lighting pass does for model 8 either (its subsurface scattering). Since
+  the LIVE build of 19 Dec 2026 that branch writes model 13
+  (`LIGHTINGMODEL_SNOW`) instead of 8; `EncodeGBuffer` packs model 13 as
+  model 8, and the table gives it `standard` too (WOR-2651). `Vegetation` writes model 11, model 0
   where the iridescence mask is above its threshold, model 6
   (`LIGHTINGMODEL_GRASS`, `%USE_KAJIYA_KAY`) and, as every G-buffer pass,
   metal (3) where the reflectance is above 0.25
