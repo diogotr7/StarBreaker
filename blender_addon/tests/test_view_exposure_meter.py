@@ -1,16 +1,38 @@
 """The meter render is small and cheap whatever the scene is set to (WOR-2602), with a stub bpy.
 
-An imported scene renders 512 samples; the Auto Exposure button and a System Sky choice ran
-the meter at those settings, with a Rendered viewport still holding the scene on the GPU
+An imported scene renders 512 samples; the Auto Exposure button (and, before WOR-2621, a
+System Sky choice) ran the meter at those settings, with a Rendered viewport still holding the scene on the GPU
 ("System is out of GPU memory"). ``meter_render`` bounds the size and samples, keeps the
 device data between settle passes, pauses Rendered viewports, and puts it all back.
 """
 
+import importlib
+from pathlib import Path
 import sys
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 import unittest
 
-from test_system_sky_exposure import VE
+ADDON = Path(__file__).resolve().parents[1] / "starbreaker_addon"
+PKG = "sb_view_exposure_meter_addon"
+
+
+def _load():
+    addon = ModuleType(PKG)
+    addon.__path__ = [str(ADDON)]
+    runtime = ModuleType(PKG + ".runtime")  # skip runtime/__init__ (bpy-heavy)
+    runtime.__path__ = [str(ADDON / "runtime")]
+    sys.modules[PKG] = addon
+    sys.modules[runtime.__name__] = runtime
+    sys.modules.setdefault("bpy", ModuleType("bpy"))
+    if "mathutils" not in sys.modules:  # runtime/constants builds two axis constants
+        mathutils = ModuleType("mathutils")
+        mathutils.Matrix = type("Matrix", (tuple,), {"inverted": lambda self: self})
+        mathutils.Quaternion = tuple
+        sys.modules["mathutils"] = mathutils
+    return importlib.import_module(PKG + ".runtime.view_exposure")
+
+
+VE = _load()
 
 
 def _space(shading):

@@ -130,7 +130,9 @@ Records); engine research is in `../docs/star-citizen-lighting-research.md`.
   distance curve (a package has no position in the system), and the engine's
   SunSpectralRadianceToLuminance factor is not in the data. The direction stays the user's
   setting: every current star is at its system origin, so there is no data direction. A zero
-  direction leaves the lamp unchanged and the panel shows an error.
+  direction leaves the lamp unchanged and the panel shows an error. A system choice does not
+  run auto exposure (the Auto Exposure button does) and, when the scene has no visible sun
+  lamp of its own (Blender light type `SUN`), turns the Star Lamp on (WOR-2621).
 - **Export System Skies button** (WOR-2494, `skybox_export.py`, bpy-free call and parse in
   `skybox_export_command.py`): runs `starbreaker skybox export <export root>` as a `CliJob`
   polled by a modal timer (the WOR-2436 pattern: import progress bar, Esc cancels, navigation

@@ -13,10 +13,6 @@ result to Color Management:
   ``HuePreservingShoulder`` is linear below 0.5 and has no built-in Blender view; above 0.5
   Standard clips where the game rolls off.
 
-Choosing a System Sky meters the view the same way (``expose_view``, WOR-2591): a sky-only
-view needs the game's +4 to +6.5 stops of auto exposure, which the sky strength (1.0, the
-game's radiance) must not carry. Realistic and Game match alike.
-
 The meter render is small and cheap whatever the scene is set to (``meter_render``, WOR-2602):
 at most ``METER_LONG_SIDE`` pixels on the long side, ``METER_SAMPLES`` samples with the GPU
 denoiser, persistent data so the settle passes reuse one upload, and every viewport drawn by
@@ -252,34 +248,3 @@ def meter_view(scene: bpy.types.Scene, frame: ViewFrame | None) -> SettledExposu
     with view_as_scene_camera(scene, frame):
         return settle_exposure_state(scene)
 
-
-def screen_view(context: bpy.types.Context):
-    """The 3D viewport to meter: the context's own, else the first in the screen.
-
-    Returns ``(space, region)`` (a ``SpaceView3D`` and its ``WINDOW`` region), or
-    ``(None, None)`` when the screen has no 3D viewport (a background run)."""
-    areas = [context.area] if context.area is not None else []
-    if context.screen is not None:
-        areas += list(context.screen.areas)
-    for area in areas:
-        if area.type == "VIEW_3D":
-            region = next((r for r in area.regions if r.type == "WINDOW"), None)
-            if region is not None:
-                return area.spaces.active, region
-    return None, None
-
-
-def expose_view(context: bpy.types.Context) -> SettledExposure | None:
-    """Meter the 3D viewport (or the scene camera without one) and set the view exposure.
-
-    ``None`` when there is nothing to meter: no perspective viewport and no scene camera."""
-    scene = context.scene
-    space, region = screen_view(context)
-    frame = None
-    if space is not None and space.region_3d.view_perspective == "PERSP":
-        frame = view_frame(space, region)
-    elif scene.camera is None:
-        return None
-    settled = meter_view(scene, frame)
-    apply_view_exposure(scene, settled.metering)
-    return settled

@@ -330,6 +330,23 @@ class StarLampTests(unittest.TestCase):
         SKY.sync_star_lamp(self.scene, False, 5.0, (0.0, 0.0, -1.0), (1.0, 0.7, 0.5))
         self.assertNotIn(SKY.STAR_LAMP_NAME, self.bpy.data.objects)
 
+    def test_scene_sun_is_a_visible_sun_lamp_other_than_the_star_lamp(self):
+        # WOR-2621: a System Sky choice turns the Star Lamp on only when this is False.
+        def light(name, kind, hide_render=False):
+            return types.SimpleNamespace(name=name, type="LIGHT", hide_render=hide_render,
+                                         data=types.SimpleNamespace(type=kind))
+
+        mesh = types.SimpleNamespace(name="Hull", type="MESH", hide_render=False, data=None)
+        cases = {
+            "no lights": ([mesh], False),
+            "point and spot": ([mesh, light("p", "POINT"), light("s", "SPOT")], False),
+            "only the star lamp": ([light(SKY.STAR_LAMP_NAME, "SUN")], False),
+            "sun hidden from the render": ([light("sun", "SUN", hide_render=True)], False),
+            "a scene sun": ([mesh, light("sun", "SUN")], True),
+        }
+        for label, (objects, want) in cases.items():
+            self.assertIs(SKY.scene_has_sun(types.SimpleNamespace(objects=objects)), want, label)
+
 
 class _Timers:
     def __init__(self):

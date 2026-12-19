@@ -5,10 +5,10 @@ work is in ``runtime/system_sky.py``; this module only links it to the UI.
 An export folder without ``Data/skyboxes.json`` shows the Export System Skies
 button (``skybox_export.py``, WOR-2494). Choosing a system sets the star lamp's
 colour and strength to that system star's game data; the direction stays the
-user's setting. It then meters the view with the game's auto exposure (WOR-2591,
-``runtime/view_exposure.expose_view``): the sky keeps the game's radiance and the
-exposure brings it to the game's brightness. A direction change waits until the
-drag of the direction ball stops (WOR-2600).
+user's setting. A system choice leaves the Colour Management exposure alone (the
+Auto Exposure button is its own action) and, when the scene has no sun lamp of its
+own, turns the Star Lamp on (WOR-2621; WOR-2591 ran auto exposure here). A
+direction change waits until the drag of the direction ball stops (WOR-2600).
 """
 
 from __future__ import annotations
@@ -27,6 +27,7 @@ from .runtime.constants import (
 from .runtime.system_sky import (
     PACKAGE_WORLD,
     apply_system_sky,
+    scene_has_sun,
     settle_star_direction,
     sync_star_lamp,
     system_sky_items,
@@ -61,20 +62,8 @@ def _sky_update(scene, context):
         # The game-data defaults of the lamp; each set runs _star_update.
         setattr(scene, SCENE_STAR_COLOR_PROP, star.color)
         setattr(scene, SCENE_STAR_STRENGTH_PROP, star.lamp_strength)
-    if system != PACKAGE_WORLD:
-        _expose(context)
-
-
-def _expose(context) -> None:
-    from .runtime.view_exposure import expose_view  # numpy; loaded on first use
-
-    try:
-        settled = expose_view(context)
-    except RuntimeError as exc:  # an orthographic view or camera: the panel choice still stands
-        print(f"StarBreaker: System Sky auto exposure skipped: {exc}")
-        return
-    if settled is None:
-        print("StarBreaker: System Sky auto exposure needs a perspective 3D view or a scene camera")
+    if system != PACKAGE_WORLD and not scene_has_sun(scene):
+        setattr(scene, SCENE_STAR_LAMP_PROP, True)  # runs _star_update: the sky alone lights nothing
 
 
 def _zero_direction(scene) -> bool:

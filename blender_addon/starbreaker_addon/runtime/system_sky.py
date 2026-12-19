@@ -10,6 +10,7 @@ adds a system does not change the saved choice.
 scene settings. ``system_star`` gives the chosen system's star from the index:
 its colour and strength are the lamp defaults (WOR-2494). The direction stays
 the user's: a package has no position in the system to aim from.
+``scene_has_sun`` tells whether the scene has a sun lamp of its own (WOR-2621).
 ``settle_star_direction`` applies a direction change only once the user stops
 dragging the direction ball, because each lamp change restarts a slow render
 (WOR-2600).
@@ -130,6 +131,14 @@ def star_rotation(ball: tuple[float, float, float]) -> tuple[float, float, float
     theta = math.acos(max(-1.0, min(1.0, -z)))  # rounding only: |z| <= 1 after normalising
     phi = math.atan2(-x, y) if theta != 0.0 and theta != math.pi else 0.0
     return (theta, 0.0, phi)
+
+
+def scene_has_sun(scene: bpy.types.Scene) -> bool:
+    """Whether a sun lamp other than the Star Lamp lights the scene render (Blender light type)."""
+    return any(
+        obj.type == "LIGHT" and obj.data.type == "SUN" and obj.name != STAR_LAMP_NAME and not obj.hide_render
+        for obj in scene.objects
+    )
 
 
 def sync_star_lamp(
