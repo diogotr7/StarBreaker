@@ -124,6 +124,11 @@ jobs:
         with:
           python-version: "3.13"
 
+      # Blender ships numpy; plain CI Python does not, and several suites
+      # need the real module (WOR-2563).
+      - name: Install numpy
+        run: python -m pip install numpy
+
       - name: Add-on stub suite
         working-directory: blender_addon
         run: python -m unittest discover -s tests -q
