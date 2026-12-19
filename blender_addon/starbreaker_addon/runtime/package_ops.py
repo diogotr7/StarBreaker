@@ -421,6 +421,8 @@ def iter_refresh_materials_for_package_root(
         sync_engine_glow(package_root)
     if shared_glow_control_enabled(package_root):
         apply_shared_glow_to_package_root(package_root, shared_glow_strength(package_root))
+    # A rebuild moved the foreign-host faces back to the decal slot (WOR-2528, idempotent).
+    importer.apply_relief_pom_foreign_hosts(package_root)
     # A rebuilt material lost its projector composition: put it back (idempotent).
     importer.apply_projected_decals(package_root)
     importer.apply_holo_volumes(package_root)  # Sphere3D radars (WOR-2208)
@@ -613,6 +615,7 @@ class MaterialRefreshSession:
                 sync_engine_glow(self.package_root)
             if shared_glow_control_enabled(self.package_root):
                 apply_shared_glow_to_package_root(self.package_root, shared_glow_strength(self.package_root))
+            self.importer.apply_relief_pom_foreign_hosts(self.package_root)  # WOR-2528
             self.importer.apply_projected_decals(self.package_root)
             self.importer.apply_holo_volumes(self.package_root)  # Sphere3D radars (WOR-2208)
             sync_game_match_flag(self.context)  # the emission gate of the rebuilt materials (WOR-1973)

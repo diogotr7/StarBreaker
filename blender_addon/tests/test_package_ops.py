@@ -291,6 +291,9 @@ def _load_package_ops() -> tuple[types.ModuleType, types.ModuleType]:
             importer_stub.projector_calls.append(package_root.name)
             return []
 
+        def apply_relief_pom_foreign_hosts(self, package_root):
+            return 0
+
         def apply_environment_probes(self, package_root):
             importer_stub.env_probe_calls.append(package_root.name)
             return []
@@ -1791,6 +1794,9 @@ class PackageOpsTests(unittest.TestCase):
             def apply_projected_decals(self, package_root):
                 return []
 
+            def apply_relief_pom_foreign_hosts(self, package_root):
+                return 0
+
             def apply_environment_probes(self, package_root):
                 return []
 
@@ -2056,6 +2062,9 @@ class PackageOpsTests(unittest.TestCase):
 
             def apply_projected_decals(self, package_root):
                 return []
+
+            def apply_relief_pom_foreign_hosts(self, package_root):
+                return 0
 
             def apply_environment_probes(self, package_root):
                 return []

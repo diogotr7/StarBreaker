@@ -321,6 +321,7 @@ class EntityLightImportTests(unittest.TestCase):
             _index_nodes=lambda _: {}, _scene_root_parent=lambda _: None,
             create_light=lambda light, parent: calls.append(light.name),
             import_interior_container=lambda interior, *_: (calls.extend(l.name for l in interior.lights), _FakeObject("anchor", None))[1],
+            apply_relief_pom_foreign_hosts=lambda root: 0,
             apply_projected_decals=lambda root: calls.append(f"projectors:{root.name}"),
             apply_environment_probes=lambda root: calls.append(f"env_probes:{root.name}"),
             apply_fog_volumes=lambda root: calls.append(f"fog:{root.name}"),

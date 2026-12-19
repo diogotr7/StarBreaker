@@ -591,6 +591,8 @@ class OrchestrationMixin:
 
         # Final flush in case anything else deferred a depsgraph update.
         self._flush_pending_view_layer_update()
+        # Relief POM decal faces over another object take its host (WOR-2528).
+        self.apply_relief_pom_foreign_hosts(package_root)
         # Projector Empties, and their composition when the scene setting is on.
         self.apply_projected_decals(package_root)
         self.apply_holo_volumes(package_root)  # Sphere3D radars (WOR-2208), before the pilot-view sync

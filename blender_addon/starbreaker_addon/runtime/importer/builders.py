@@ -63,6 +63,7 @@ from ...templates import (
     template_plan_for_submaterial,
 )
 from .relief_pom_host_binding import decal_host_slots, ensure_relief_pom_host_clone
+from .relief_pom_host_foreign import bind_relief_pom_foreign_hosts
 from .relief_pom_kind import illum_pom_payload_is_relief_only
 from .to_principled import TO_PRINCIPLED_PREFIX, to_principled_name
 
@@ -1336,6 +1337,11 @@ class BuildersMixin(MaterialBuildMixin):
                 slots[slot_index].material = variant
                 bound.add(slot_index)
         return bound
+
+    def apply_relief_pom_foreign_hosts(self, package_root: bpy.types.Object) -> int:
+        """Bind the relief POM decal faces over another object to its host; return the faces
+        bound (``relief_pom_host_foreign.py``, WOR-2528). Idempotent."""
+        return bind_relief_pom_foreign_hosts(self, package_root)
 
     def _mesh_pom_host_variant(
         self,

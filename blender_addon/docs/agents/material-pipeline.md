@@ -76,6 +76,19 @@ Material build, reuse, refresh and decal rules. Moved from `blender_addon/AGENTS
   `starbreaker_decal_host_uv` / `_uv2` / `_color`. The add-on only sets the split slot's
   object-level material (`BuildersMixin._bind_split_pom_decal_slots`, WOR-2511): the mesh stays
   linked, never copied. An old export without the prop binds nothing: export it again.
+- The exporter sees one mesh at a time, so a relief POM face over another object (a lens frame
+  in a hole of the wing panel) gets a wrong host from its own mesh. A package pass after all
+  materials (`runtime/importer/relief_pom_host_foreign.py`, WOR-2528; also after each palette
+  rebuild) casts the exporter's rays into one world tree of all rendered host triangles. A face
+  whose first host is another object goes to an added slot with the clone of that host, and
+  its host layers get that surface's corner values. Only such an object gets its own mesh copy.
+  The mesh prop `starbreaker_decal_foreign_host_slots` lists the added slots. A palette rebuild
+  gives them no .mtl ID (the mesh material is a clone) and leaves the old clone in them, and
+  `_restore_generated_decal_host_variant_polygons` moves their faces to the decal's first slot
+  (E2-Lite can then give it an object-wide variant). So the pass reads a face in any slot that
+  draws the decal or a variant of it, puts the new clone in an added slot that holds no wanted
+  clone, and empties an added slot with no face: the slot count stays the same. A face half over the other object and half over its own mesh takes
+  one host. Blender test: `tests/test_relief_pom_host_foreign_blender.py`.
 - **Shimmerscale paint** green channel is documented as engine-authored
   teal. Primary channel handling uses palette tint as the dominant colour.
 - **Interior palette** routes through the exterior palette for

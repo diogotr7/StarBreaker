@@ -46,6 +46,9 @@ PROP_DECAL_HOST_RGB = "starbreaker_decal_host_rgb"
 # Mesh property the exporter writes on a mesh with a POM decal face: the host slot of
 # each split decal slot, -1 for every other slot (export contract, "Decal host split").
 PROP_DECAL_HOST_SLOTS = "starbreaker_decal_host_slots"
+# Mesh property the add-on writes: the slots that the foreign host pass added, one per
+# host on another object (``relief_pom_host_foreign.py``, WOR-2528).
+PROP_DECAL_FOREIGN_HOST_SLOTS = "starbreaker_decal_foreign_host_slots"
 # True when the source submaterial's StringGenMask decoded to
 # ``has_parallax_occlusion_mapping``. Used by the MeshDecal host-tint
 # rebinder to keep host tint on POM decals only (phases 10+11).

@@ -860,6 +860,11 @@ mesh to make it (`pipeline/blend_assembly/decal_host.rs`).
   space and clamped, alpha as stored. Every other corner repeats its own plain
   value. The decal's own `UVMap`, `UVMap.001` and `Color` are unchanged: host
   nodes read the `starbreaker_decal_host_*` layers, decal nodes the plain ones.
+- The exporter sees one mesh at a time. On import, the add-on binds a relief
+  POM face whose first host is another object to that object's host
+  (`blender_addon/.../relief_pom_host_foreign.py`, WOR-2528): it adds a slot
+  (listed in the add-on's mesh prop `starbreaker_decal_foreign_host_slots`) and
+  writes the host corner layers of that face by the same rule.
 - **`starbreaker_decal_host_cut`** (mesh ID property, int 1): written on every
   mesh with a POM decal face; it marks the border cut and the ray binding.
 - A mesh asset on disk with a POM decal face but no
