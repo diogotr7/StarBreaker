@@ -84,3 +84,9 @@ Blender API and Cycles behaviour that cost real time. Moved from `blender_addon/
 - A mesh decal floats a little above its host. At a grazing view the host's reflection rays hit
   the decal's underside and draw a dark band beside the letters. That is not a shadow: the
   Shadowless Wrapper also passes bounce rays on the decal's back face (WOR-2487).
+- A Rendered viewport keeps its own copy of the scene on the GPU; `bpy.ops.render.render()`
+  from an operator loads a second one (Aurora Mk2: +2.2 GB each, a 12 GB card ran out). Setting
+  the view's `shading.type` away from `RENDERED` frees its copy at once; set it back afterwards
+  (`runtime/view_exposure.meter_render`, WOR-2602). Each F12 render without
+  `render.use_persistent_data` syncs the whole scene again (~3 s on Aurora); with it a repeat
+  render is ~0.02 s and still reads a changed scene property through a `VIEW_LAYER` Attribute node.
