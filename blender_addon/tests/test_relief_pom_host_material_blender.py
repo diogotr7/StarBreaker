@@ -72,6 +72,20 @@ class ReliefPomHostAlbedoOnlyBlenderTests(ReliefPomHostMaterialBlenderTests):
         self.assertLit("covered", albedo, 1.0)
 
 
+class ReliefPomHostGameTangentBlenderTests(ReliefPomHostMaterialBlenderTests):
+    """The decal frame comes from ``starbreaker_decal_tangent``, not MikkTSpace (WOR-2618).
+
+    The decal faces have zero UV area; the decal albedo is ``0.5 + 0.5 * tangent``."""
+
+    PROBE_ARGS = ("tangent",)
+
+
+class ReliefPomHostGameBitangentBlenderTests(ReliefPomHostMaterialBlenderTests):
+    """As above, with the bitangent (``-w * cross(N, T)``, Blender's V) as the decal albedo."""
+
+    PROBE_ARGS = ("bitangent",)
+
+
 GROUP_PROBE = Path(__file__).resolve().parent / "relief_pom_host_group_blender_probe.py"
 
 

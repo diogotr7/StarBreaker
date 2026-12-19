@@ -44,6 +44,9 @@ Material build, reuse, refresh and decal rules. Moved from `blender_addon/AGENTS
   too (`importer/relief_pom_kind.py`, WOR-2435; engine `IllumDecalPS` with `_RT_MULTIPLYBLEND`,
   a per-draw flag that no material value gives). Its clone multiplies the albedo only and keeps
   the host normal (`build_relief_pom_host_material(..., blend_normal=False)`).
+  The clone's decal frame (normal map, POM UV frame) reads the game tangent layer
+  `starbreaker_decal_tangent`, not MikkTSpace: half-float decal UVs give zero UV area, where
+  MikkTSpace has no tangent (`importer/relief_pom_game_tangent.py`, WOR-2618).
   A clone is `host.copy()` and carries the host's recorded .mtl ID: its slot must map to no ID
   (`slot_ids.is_decal_host_variant`), or a repaint draws the plain host there (WOR-1549).
   Clones sit on the SHARED mesh, named per (decal, host): a stale one is rebuilt with `user_remap`,

@@ -868,13 +868,23 @@ mesh to make it (`pipeline/blend_assembly/decal_host.rs`).
   face that lies across another object's host border is cut along it, by the
   border-cut rule above (`relief_pom_host_foreign_cut.py`, WOR-2594), so each
   part binds to the host under it.
+- **`starbreaker_decal_tangent`** (corner layer, FLOAT_COLOR, WOR-2618):
+  written on every mesh with a POM decal face whose geometry has game vertex
+  tangents, whether or not a face binds. Each corner holds its vertex's game
+  tangent: the axis in object space (xyz, unit length) and the bitangent sign
+  (w, +1 or -1; bitangent = w * cross(normal, tangent), along rising game V,
+  which is falling Blender V). A vertex the border cut adds holds the
+  normalised weighted blend of the edge's tangents and the sign of the heavier
+  end. The add-on builds the decal tangent frame (decal normal map, POM UV
+  frame) from it, not from MikkTSpace on `UVMap`: a decal face's half-float
+  UVs can have zero area, where MikkTSpace is undefined.
 - **`starbreaker_decal_host_cut`** (mesh ID property, int 2): written on every
   mesh with a POM decal face; it marks the border cut, the ray binding and
   each cut part written as one polygon (WOR-2582). Value 1 marked cut parts
   written as triangles.
 - A mesh asset on disk with a POM decal face but no
   `starbreaker_decal_host_slots`, or a `starbreaker_decal_host_cut` that is
-  not 2, is written again.
+  not 2, or (with game tangents) no `starbreaker_decal_tangent`, is written again.
 
 ## Light Records
 

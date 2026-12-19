@@ -13,11 +13,11 @@ use super::*;
 use crate::types::{Mesh, SubMesh};
 
 const POM: &str = "%PARALLAX_OCCLUSION_MAPPING";
-const DECAL: u32 = 1;
+pub(super) const DECAL: u32 = 1;
 const TILTED: [f32; 3] = [0.173_648_18, 0.0, 0.984_807_75];
 
 /// A material file whose slot `decal` is a POM decal and every other slot a host.
-fn materials(slots: u32, decal: u32) -> Option<MtlFile> {
+pub(super) fn materials(slots: u32, decal: u32) -> Option<MtlFile> {
     let subs = (0..slots)
         .map(|i| {
             let (shader, flags) = if i == decal { ("MeshDecal", POM) } else { ("HardSurface", "") };
@@ -114,7 +114,7 @@ fn polygon_area(mesh: &Mesh, poly: &[u32]) -> f64 {
 }
 
 /// The triangles (face index) of the mesh's submeshes with material `slot`.
-fn faces_of(mesh: &Mesh, slot: u32) -> Vec<usize> {
+pub(super) fn faces_of(mesh: &Mesh, slot: u32) -> Vec<usize> {
     mesh.submeshes
         .iter()
         .filter(|s| s.material_id == slot)
@@ -207,7 +207,7 @@ fn own_uv(p: [f64; 3]) -> [f32; 2] {
 
 /// Two host quads (slot 0 left of x = 2, slot 2 right; each its own vertices, as
 /// a UV seam) and a decal strip of two triangles across the border.
-fn first_scene(normals: bool) -> Mesh {
+pub(super) fn first_scene(normals: bool) -> Mesh {
     let mut positions = vec![[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [2.0, 4.0, 0.0], [0.0, 4.0, 0.0]];
     positions.extend([[2.0, 0.0, 0.0], [4.0, 0.0, 0.0], [4.0, 4.0, 0.0], [2.0, 4.0, 0.0]]);
     positions.extend([[0.5, 0.5, 0.001], [3.5, 0.5, 0.001], [3.5, 1.5, 0.001], [0.5, 1.5, 0.001]]);

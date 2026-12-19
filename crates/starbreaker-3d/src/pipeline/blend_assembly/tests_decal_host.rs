@@ -3,8 +3,8 @@
 //! corner values), the colour maths, and the layers in a written `.blend`.
 
 use super::decal_host::{
-    interpolate_color, needed_attributes, plan_split, submaterial_role, SlotRole, HOST_COLOR_LAYER,
-    HOST_CUT_PROPERTY, HOST_SLOTS_PROPERTY, HOST_UV2_LAYER, HOST_UV_LAYER,
+    interpolate_color, needed_attributes, plan_split, submaterial_role, SlotRole, DECAL_TANGENT_LAYER,
+    HOST_COLOR_LAYER, HOST_CUT_PROPERTY, HOST_SLOTS_PROPERTY, HOST_UV2_LAYER, HOST_UV_LAYER,
 };
 use super::mesh_steps::has_attributes;
 use super::*;
@@ -263,4 +263,83 @@ fn a_node_subset_keeps_the_parts_of_its_triangles() {
     let parts = [10, 11, 12, 13, 14, 14];
     assert_eq!(subset_parts(&mesh, &[2, 0], Some(&parts)), Some(vec![14, 14, 10, 11]));
     assert_eq!(subset_parts(&mesh, &[1], None), None);
+}
+
+/// The scene with a game tangent (xyz, bitangent sign) per vertex.
+fn tangent_scene() -> Mesh {
+    let mut mesh = scene();
+    mesh.tangents = Some((0..mesh.positions.len()).map(|v| [v as f32 / 10.0, 1.0, 0.0, if v % 2 == 0 { 1.0 } else { -1.0 }]).collect());
+    mesh
+}
+
+/// WOR-2618: a mesh with a POM decal face carries the game tangent of each
+/// corner in a corner layer (the decal tangent frame, not MikkTSpace on a UV
+/// set that can have zero area), on every corner and whether or not a face binds.
+#[test]
+fn a_pom_decal_mesh_carries_the_game_tangent_per_corner() {
+    let mesh = tangent_scene();
+    let plan = plan_split(&mesh, &scene_mtl(), &[0, 0, 1, 2], 3, None).unwrap();
+    let tangents = mesh.tangents.as_ref().unwrap();
+    let want = mesh.indices.iter().map(|&v| tangents[v as usize]).collect::<Vec<_>>();
+    assert_eq!(plan.decal_tangent, Some(want.clone()));
+
+    let mut unbound = tangent_scene();
+    unbound.submeshes = vec![submesh(1, 2, 1), submesh(2, 3, 1)];
+    let plan = plan_split(&unbound, &scene_mtl(), &[0, 0, 0, 1], 2, None).unwrap();
+    assert_eq!(plan.decal_tangent, Some(want));
+
+    let plan = plan_split(&scene(), &scene_mtl(), &[0, 0, 1, 2], 3, None).unwrap();
+    assert_eq!(plan.decal_tangent, None, "no layer without game tangents");
+}
+
+#[test]
+fn the_writers_write_the_tangent_layer_and_reuse_needs_it() {
+    let bytes = mesh_to_blend("decal_host", &tangent_scene(), &scene_mtl(), None, None, &[], &[]).unwrap();
+    assert!(has_attributes(&bytes, &[DECAL_TANGENT_LAYER]));
+    assert_eq!(
+        needed_attributes(&tangent_scene(), &scene_mtl()),
+        vec![HOST_SLOTS_PROPERTY, HOST_CUT_PROPERTY, DECAL_TANGENT_LAYER]
+    );
+    let mut plain = tangent_scene();
+    plain.submeshes = vec![submesh(0, 0, 2), submesh(2, 3, 1)];
+    let bytes = mesh_to_blend("plain", &plain, &scene_mtl(), None, None, &[], &[]).unwrap();
+    assert!(!has_attributes(&bytes, &[DECAL_TANGENT_LAYER]));
+    assert!(needed_attributes(&plain, &scene_mtl()).is_empty());
+}
+
+/// A vertex the border cut adds carries the blend of the tangents of the edge
+/// it cuts (normalised, the sign of the heaviest end), not an undefined one.
+#[test]
+fn a_cut_vertex_carries_the_blended_game_tangent() {
+    use super::tests_decal_host_split::{faces_of, first_scene, materials, DECAL};
+    let mut mesh = first_scene(false);
+    // Host vertices: +X. Decal vertices at x = 0.5: +X, at x = 3.5: +Y; all sign -1.
+    mesh.tangents = Some(
+        (0..12).map(|v| if v == 9 || v == 10 { [0.0, 1.0, 0.0, -1.0] } else { [1.0, 0.0, 0.0, -1.0] }).collect(),
+    );
+    let mtl = materials(3, DECAL);
+    let parts = super::decal_host_split::split_decal_faces_at_host_borders(&mut mesh, &mtl, false);
+    assert!(parts.is_some(), "the decal is cut at x = 2");
+    let mut indices = vec![0i32; mesh.indices.len() / 3];
+    for s in &mesh.submeshes {
+        for face in (s.first_index / 3) as usize..((s.first_index + s.num_indices) / 3) as usize {
+            indices[face] = s.material_id as i32;
+        }
+    }
+    let layer = plan_split(&mesh, &mtl, &indices, 3, None).unwrap().decal_tangent.expect("the tangent layer");
+    let half = std::f32::consts::FRAC_1_SQRT_2;
+    let mut cut_corners = 0;
+    for face in faces_of(&mesh, DECAL) {
+        for k in 0..3 {
+            let vertex = mesh.indices[face * 3 + k] as usize;
+            if (mesh.positions[vertex][0] - 2.0).abs() > 1e-4 {
+                continue;
+            }
+            cut_corners += 1;
+            let t = layer[face * 3 + k];
+            assert!((t[0] - half).abs() < 1e-4 && (t[1] - half).abs() < 1e-4 && t[2].abs() < 1e-6, "{t:?}");
+            assert_eq!(t[3], -1.0);
+        }
+    }
+    assert!(cut_corners > 0, "no decal corner on the cut");
 }

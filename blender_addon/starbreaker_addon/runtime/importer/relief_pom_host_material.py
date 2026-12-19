@@ -17,7 +17,9 @@ The exporter binds each decal face to the host under it in the mesh asset
 (``docs/decomposed-export-contract.md``, "Decal host split", WOR-2500): the face keeps its own
 corner values in the graph layers, and the ``starbreaker_decal_host_*`` layers hold the host's
 (``HOST_LAYER_NAMES``). So the host's nodes in the copy read those, and the copied decal nodes
-the graph layers (WOR-2511).
+the graph layers (WOR-2511). The copied decal nodes build the decal tangent frame (normal map
+and POM UV frame) from the game tangent layer, not MikkTSpace (``relief_pom_game_tangent.py``,
+WOR-2618).
 An Illum relief POM decal (``relief_pom_kind.py``, WOR-2435) is drawn with ``_RT_MULTIPLYBLEND``:
 ``IllumDecalPS`` then returns ``MaterialAttribs_ForwardMultiplyBlend``, the albedo only, and no
 G-buffer pass writes its normal. Its clone is built with ``blend_normal=False``: albedo as above,
@@ -35,7 +37,9 @@ from typing import Any, Iterable
 import bpy
 
 from ..node_utils import _output_socket
-from .graph_emit import COLOR_ATTRIBUTE, PROP_EMITTER_VERSION, PROP_VARIANT_KEY, UV_LAYERS
+from .graph_emit import COLOR_ATTRIBUTE, UV_LAYERS
+from .layer_group_copy import layer_group_copy
+from .relief_pom_game_tangent import use_game_tangent
 from .relief_pom_overlay import PROP_MESH_DECAL_MATERIAL_MODE
 from .to_principled import TO_PRINCIPLED_PREFIX
 
@@ -134,34 +138,9 @@ def _reads_layers(tree: Any, seen: set[str] | None = None) -> bool:
     return False
 
 
-def _stamp(tree: Any) -> tuple[Any, Any]:
-    return tree.get(PROP_VARIANT_KEY), tree.get(PROP_EMITTER_VERSION)
-
-
 def _host_layer_group(tree: Any) -> Any:
-    """``tree``, or its shared copy that reads the host layers when it reads mesh layers.
-
-    ``graph_emit`` rebuilds a source group in place (same name) when its variant key or emitter
-    version changes; ``tree.copy()`` keeps that stamp, so a copy whose stamp differs from its
-    source's (or a source with no stamp) is built again and its users moved to the new copy.
-    """
-    if tree.name.endswith(HOST_LAYER_GROUP_SUFFIX) or not _reads_layers(tree):
-        return tree
-    name = tree.name + HOST_LAYER_GROUP_SUFFIX
-    old = bpy.data.node_groups.get(name)
-    if old is not None and None not in _stamp(tree) and _stamp(old) == _stamp(tree):
-        for node in tree.nodes:  # a nested source can be rebuilt on its own
-            if node.bl_idname == "ShaderNodeGroup" and getattr(node, "node_tree", None) is not None:
-                _host_layer_group(node.node_tree)
-        return old
-    copy = tree.copy()
-    for node in list(copy.nodes):
-        _point_at_host_layers(copy, node)
-    if old is not None:
-        old.user_remap(copy)
-        bpy.data.node_groups.remove(old)
-    copy.name = name
-    return copy
+    """``tree``, or its shared copy that reads the host layers when it reads mesh layers."""
+    return layer_group_copy(tree, HOST_LAYER_GROUP_SUFFIX, _reads_layers, _point_at_host_layers)
 
 
 def _point_at_host_layers(tree: Any, node: Any) -> None:
@@ -260,9 +239,12 @@ def build_relief_pom_host_material(
         return False
     for node in list(tree.nodes):  # the host's nodes, before the decal's are added
         _point_at_host_layers(tree, node)
+    host_nodes = {node.name for node in tree.nodes}
     values = _copy_decal_values(decal_tree, tree)
     if values is None:
         return False
+    for node in [n for n in tree.nodes if n.name not in host_nodes]:
+        use_game_tangent(tree, node)
     nodes, links = tree.nodes, tree.links
 
     keep = nodes.new("ShaderNodeMath")

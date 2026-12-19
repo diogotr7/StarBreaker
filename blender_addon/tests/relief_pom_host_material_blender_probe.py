@@ -15,6 +15,11 @@ linear colour at decal A, decal B and a bare host point, with the albedos the ho
 layers give there, to the JSON file named after ``--``. All values are synthetic.
 A second argument ``albedo_only`` builds the clone with ``blend_normal=False`` (an Illum
 multiply-blend decal, WOR-2435): the covered face is then lit through the host's normal.
+A second argument ``tangent`` or ``bitangent`` (WOR-2618) makes the decal albedo
+``0.5 + 0.5 * axis`` of its frame, read in a node group the way the emitters read it (a
+Tangent node, or a Normal Map node with the colour (0.5, 1, 0.5), on ``UVMap``). The decal
+faces have zero UV area, so MikkTSpace has no tangent there; the clone must read the frame
+from ``starbreaker_decal_tangent`` (the game tangent and its bitangent sign, object space).
 """
 
 import json
@@ -35,6 +40,8 @@ result_path = Path(ARGS[0])
 BLEND_NORMAL = "albedo_only" not in ARGS[1:]
 DECAL_UV = (0.5, 0.25)  # decal albedo = (0.5, 0.25, 0.5)
 DECAL_NORMAL = (0.6, 0.0, 0.8)  # cos to the sun = 0.8
+FRAME_AXIS = next((a for a in ARGS[1:] if a in ("tangent", "bitangent")), None)
+GAME_TANGENT = (0.6, 0.8, 0.0, 1.0)  # object space; the bitangent is -w * cross(N, T) in Blender's V
 
 
 def host_uv(x, y):
@@ -57,6 +64,7 @@ uv = mesh.uv_layers.new(name="UVMap")
 color = mesh.color_attributes.new("Color", "FLOAT_COLOR", "CORNER")
 host_uv_layer = mesh.attributes.new("starbreaker_decal_host_uv", "FLOAT2", "CORNER")
 host_color = mesh.attributes.new("starbreaker_decal_host_color", "BYTE_COLOR", "CORNER")
+game_tangent = mesh.attributes.new("starbreaker_decal_tangent", "FLOAT_COLOR", "CORNER")
 for loop in mesh.loops:
     x, y, _z = verts[loop.vertex_index]
     face = loop.index // 4
@@ -69,6 +77,7 @@ for loop in mesh.loops:
     # the host's values on a decal corner, the plain values elsewhere (the exporter's rule)
     host_uv_layer.data[loop.index].vector = host_uv(x, y) if face else uv.data[loop.index].uv
     host_color.data[loop.index].color = (1.0, 1.0, 1.0, 0.5) if face else color.data[loop.index].color
+    game_tangent.data[loop.index].color = GAME_TANGENT if face else (1.0, 0.0, 0.0, 1.0)
 mesh.polygons[1].material_index = mesh.polygons[2].material_index = 1
 
 
@@ -100,8 +109,43 @@ def uv_albedo(tree, surface):
 host, host_tree, host_surface = surface_material("host")
 uv_albedo(host_tree, host_surface)
 
+def frame_albedo(tree, surface, axis):
+    """Albedo = 0.5 + 0.5 * the frame axis, read in a group as the emitters read it."""
+    group = bpy.data.node_groups.new(f"SB Frame {axis}", "ShaderNodeTree")
+    group.interface.new_socket(name="Albedo", in_out="OUTPUT", socket_type="NodeSocketVector")
+    out = group.nodes.new("NodeGroupOutput")
+    if axis == "tangent":
+        node = group.nodes.new("ShaderNodeTangent")
+        node.direction_type, node.uv_map = "UV_MAP", "UVMap"
+    else:
+        node = group.nodes.new("ShaderNodeNormalMap")
+        node.space, node.uv_map = "TANGENT", "UVMap"
+        node.inputs["Strength"].default_value = 1.0
+        node.inputs["Color"].default_value = (0.5, 1.0, 0.5, 1.0)
+    half = group.nodes.new("ShaderNodeVectorMath")
+    half.operation = "MULTIPLY_ADD"
+    half.inputs[1].default_value = (0.5, 0.5, 0.5)
+    half.inputs[2].default_value = (0.5, 0.5, 0.5)
+    group.links.new(node.outputs[0], half.inputs[0])
+    group.links.new(half.outputs[0], out.inputs[0])
+    node = tree.nodes.new("ShaderNodeGroup")
+    node.node_tree = group
+    tree.links.new(node.outputs[0], surface.inputs["Albedo"])
+
+
+def expected_axis():
+    t = GAME_TANGENT
+    if FRAME_AXIS == "tangent":
+        return list(t[:3])
+    # N = +Z: cross(N, T) = (-ty, tx, 0)
+    return [-t[3] * -t[1], -t[3] * t[0], 0.0]
+
+
 decal, decal_tree, decal_surface = surface_material("decal")
-uv_albedo(decal_tree, decal_surface)
+if FRAME_AXIS is None:
+    uv_albedo(decal_tree, decal_surface)
+else:
+    frame_albedo(decal_tree, decal_surface, FRAME_AXIS)
 vertex_color = decal_tree.nodes.new("ShaderNodeVertexColor")
 vertex_color.layer_name = "Color"
 decal_tree.links.new(vertex_color.outputs["Alpha"], decal_surface.inputs["Alpha"])
@@ -166,7 +210,9 @@ def at(x, y):
 result_path.write_text(
     json.dumps(
         {
-            "decal_albedo": [DECAL_UV[0], DECAL_UV[1], 0.5],
+            "decal_albedo": [DECAL_UV[0], DECAL_UV[1], 0.5]
+            if FRAME_AXIS is None
+            else [0.5 + 0.5 * a for a in expected_axis()],
             "cos": DECAL_NORMAL[2] if BLEND_NORMAL else 1.0,
             "covered": at(-1.0, 0.0),
             "uncovered": at(1.0, 0.0),

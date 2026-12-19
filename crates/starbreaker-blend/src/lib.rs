@@ -171,6 +171,8 @@ pub const ATTR_TYPE_INT32_2D: i16 = 4;
 pub const ATTR_TYPE_FLOAT2: i16 = 6;
 pub const ATTR_TYPE_FLOAT3: i16 = 7;
 pub const ATTR_TYPE_BYTE_COLOR: i16 = 9;
+/// `AttrType::ColorFloat` (`FLOAT_COLOR`): four floats, stored as written.
+pub const ATTR_TYPE_FLOAT_COLOR: i16 = 10;
 pub const ATTR_STORAGE_ARRAY: u8 = 0;
 
 // ── IDProperty type codes ─────────────────────────────────────────────────────
@@ -337,6 +339,10 @@ pub fn floats3_data(values: &[[f32; 3]]) -> Vec<u8> {
         out.extend_from_slice(&v[2].to_le_bytes());
     }
     out
+}
+
+pub fn floats4_data(values: &[[f32; 4]]) -> Vec<u8> {
+    values.iter().flat_map(|v| v.iter().flat_map(|c| c.to_le_bytes())).collect()
 }
 
 pub fn floats2_data(values: &[[f32; 2]]) -> Vec<u8> {

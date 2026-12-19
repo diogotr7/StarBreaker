@@ -18,7 +18,8 @@
 //!   decal's space (WOR-2550). A bound face
 //!   moves to an extra material slot for its (decal slot, host slot) pair, and the host's UV sets and
 //!   vertex colour at its corners go to the `starbreaker_decal_host_*` corner
-//!   layers. Weights are plane-barycentric (they extrapolate past the host
+//!   layers. Each corner's game tangent goes to the `starbreaker_decal_tangent`
+//!   layer (WOR-2618; the cut blends it at the vertices it adds). Weights are plane-barycentric (they extrapolate past the host
 //!   triangle, as `runtime/relief_pom_host.py` in the add-on does); colour is
 //!   interpolated in linear space, alpha as stored.
 //! - [`DecalHostLayers`]: the split on the faces the writers write (each part
@@ -32,9 +33,9 @@
 use std::collections::BTreeMap;
 
 use starbreaker_blend::{
-    allocate_idprop_blocks, build_attribute, build_attribute_array, bytes4_data, floats2_data, write_block,
-    write_idprop_blocks, IdPropBlocks, IdPropValue, PtrAlloc, ATTR_DOMAIN_CORNER, ATTR_TYPE_BYTE_COLOR,
-    ATTR_TYPE_FLOAT2, IDP_INT, SDNA_IDX_ATTRIBUTE_ARRAY,
+    allocate_idprop_blocks, build_attribute, build_attribute_array, bytes4_data, floats2_data, floats4_data,
+    write_block, write_idprop_blocks, IdPropBlocks, IdPropValue, PtrAlloc, ATTR_DOMAIN_CORNER,
+    ATTR_TYPE_BYTE_COLOR, ATTR_TYPE_FLOAT2, ATTR_TYPE_FLOAT_COLOR, IDP_INT, SDNA_IDX_ATTRIBUTE_ARRAY,
 };
 
 use super::decal_host_polygon::{cross, face_size, length, newell_normal, sub};
@@ -60,6 +61,12 @@ pub(crate) const HOST_UV_LAYER: &str = "starbreaker_decal_host_uv";
 pub(crate) const HOST_UV2_LAYER: &str = "starbreaker_decal_host_uv2";
 /// The host's vertex colour at each corner (CORNER / BYTE_COLOR).
 pub(crate) const HOST_COLOR_LAYER: &str = "starbreaker_decal_host_color";
+/// The game's vertex tangent at each corner (CORNER / FLOAT_COLOR: object-space
+/// axis in xyz, bitangent sign in w), on every mesh with a POM decal face and
+/// game tangents (WOR-2618). The add-on builds the decal tangent frame from it:
+/// a POM decal's UVs can have zero area on a face, where MikkTSpace on the UV
+/// set is undefined.
+pub(crate) const DECAL_TANGENT_LAYER: &str = "starbreaker_decal_tangent";
 
 /// What a material slot is to the split.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -148,13 +155,17 @@ pub(crate) fn cut_is_current(blend_bytes: &[u8]) -> bool {
 
 /// The names a reused mesh asset must hold: the host-slots and host-cut
 /// properties when the mesh has a POM decal face (the writers put them on
-/// every such mesh, the slots all -1 when no face binds).
+/// every such mesh, the slots all -1 when no face binds), and the decal
+/// tangent layer when it also has game tangents.
 pub(crate) fn needed_attributes(mesh: &Mesh, materials: &Option<MtlFile>) -> Vec<&'static str> {
-    if has_role(mesh, materials, SlotRole::PomDecal) {
-        vec![HOST_SLOTS_PROPERTY, HOST_CUT_PROPERTY]
-    } else {
-        Vec::new()
+    if !has_role(mesh, materials, SlotRole::PomDecal) {
+        return Vec::new();
     }
+    let mut names = vec![HOST_SLOTS_PROPERTY, HOST_CUT_PROPERTY];
+    if mesh.tangents.is_some() {
+        names.push(DECAL_TANGENT_LAYER);
+    }
+    names
 }
 
 /// The split of one mesh.
@@ -172,6 +183,9 @@ pub(crate) struct SplitPlan {
     pub host_uv2: Option<Vec<[f32; 2]>>,
     /// Per corner (sRGB bytes, as the `Color` layer); `None` without a bound face or colours.
     pub host_color: Option<Vec<[u8; 4]>>,
+    /// Per corner, the game tangent of its vertex ([`DECAL_TANGENT_LAYER`]);
+    /// `None` without game tangents. Written whether or not a face binds.
+    pub decal_tangent: Option<Vec<[f32; 4]>>,
 }
 
 /// Plane-barycentric weights of `p` in the plane of `a b c`, or `None` for a
@@ -348,6 +362,9 @@ pub(crate) fn plan_split(
         host_uv: uv_layer(&mesh.uvs),
         host_uv2: uv_layer(&mesh.secondary_uvs),
         host_color,
+        decal_tangent: mesh.tangents.as_ref().map(|tangents| {
+            mesh.indices.iter().map(|&vertex| tangents[vertex as usize]).collect()
+        }),
     })
 }
 
@@ -396,6 +413,9 @@ impl DecalHostLayers {
         }
         if let Some(color) = &plan.host_color {
             values.push((HOST_COLOR_LAYER, ATTR_TYPE_BYTE_COLOR, bytes4_data(&polys.corners(color))));
+        }
+        if let Some(tangent) = &plan.decal_tangent {
+            values.push((DECAL_TANGENT_LAYER, ATTR_TYPE_FLOAT_COLOR, floats4_data(&polys.corners(tangent))));
         }
         let layers = values
             .into_iter()
