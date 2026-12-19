@@ -15,7 +15,7 @@ Usage (snap Blender: set ``TMPDIR`` under your home)::
 
 The camera is ``reference/in-game/Me/cams/me_1.json`` (fit 28.75 px rms). The box, the
 dark threshold and the game value come from WOR-2633: game 0.621, mip 0 0.461,
-mip 2 0.509, mip 3 0.528. The probe fails under ``PASS_FRACTION``; it writes
+mip 2 0.509, mip 3 0.528; with the WOR-2671 crown fix 0.593. The probe fails under ``PASS_FRACTION``; it writes
 ``result.json`` and ``frame.png`` to the output dir.
 """
 
@@ -41,9 +41,12 @@ DARK_BELOW = 40
 GAME_FRACTION = 0.621
 MIP0_FRACTION = 0.461
 # The mip 0 render (0.461) fails; the per-pixel level with the view-angle bias of the
-# scalp read (mix(0, -1.5, f)) measured 0.494 (WOR-2664). Even a uniform mip 3 gives only
-# 0.528, so the mip level does not close the gap to the game value: that has another cause.
-PASS_FRACTION = 0.48
+# scalp read (mix(0, -1.5, f)) measured 0.494 (WOR-2664). The rest of the gap was the
+# crown sitting about 30 px low: the hair did not follow the identity joint offsets
+# (WOR-2670). With WOR-2671 the export measures 0.593 (CPU and GPU agree to 4 places on
+# the WOR-2664 export). An export without WOR-2671 (0.494) fails. The 0.028 left to the
+# game is the strand density at the silhouette.
+PASS_FRACTION = 0.57
 # Render region (fractions of the frame, Blender's bottom-up y) around the box.
 BORDER = (0.15, 0.55, 0.75, 1.0)
 WORLD_GREY = 0.25
