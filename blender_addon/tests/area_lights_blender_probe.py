@@ -11,7 +11,7 @@ from mathutils import Matrix, Vector
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from starbreaker_addon.manifest import SceneManifest
+from starbreaker_addon.manifest import InteriorPlacementRecord, SceneManifest
 from starbreaker_addon.runtime.constants import (
     LIGHTING_MODE_GAME_MATCH, LIGHTING_MODE_ITEMS, LIGHTING_MODE_REALISTIC, PROP_AREA_EMPTY_RECEIVER,
     PROP_AREA_RECEIVERS, PROP_ENV_PROBE_ID, PROP_ENV_PROBE_SOURCE, PROP_PACKAGE_ROOT, PROP_SCENE_PATH, PROP_SOURCE_NODE_NAME, SCENE_AXIS_CONVERSION,
@@ -97,6 +97,58 @@ def main(directory, scenario):
         value = image.pixels[4 * (8 * 16 + 8)]
         bpy.data.images.remove(image)
         return value
+
+    if scenario == "buried":
+        setattr(scene, SCENE_LIGHTING_MODE_PROP, LIGHTING_MODE_REALISTIC)
+        asset = "Data/synthetic-brush.blend"
+        brush = new_object("Brush Placement", parent=anchor)
+        brush["starbreaker_mesh_asset"] = asset
+        brush.location = (3, 0, 0)
+        bpy.ops.mesh.primitive_plane_add(size=1)
+        brush_mesh = bpy.context.object
+        brush_mesh.parent = brush
+        manifest.interiors[0].placements.append(InteriorPlacementRecord.from_value({
+            "brush_key": "synthetic#1", "mesh_asset": asset,
+            "transform": [list(row) for row in Matrix.Translation((3, 0, 0)).transposed()],
+        }))
+        record = manifest.interiors[0].lights[0].raw
+        record["geom_link_brush_key"] = "synthetic#1"
+        record["source_container_index"] = 0
+        record["affects_this_area_only"] = False
+        bpy.ops.mesh.primitive_plane_add(size=4, location=(0, 0, 1.99))
+        panel = bpy.context.object
+        panel.parent = root
+        panel.visible_camera = False
+        lamp_data.shadow_soft_size = 0
+        assert render("buried_before") < 1e-5
+        importer.apply_area_lights()
+        assert lamp_data.use_shadow
+        blockers = lamp.light_linking.blocker_collection
+        assert blockers is not None
+        assert set(blockers.objects) == {panel, brush_mesh}
+        assert all(entry.light_linking.link_state == "EXCLUDE" for entry in blockers.collection_objects)
+        assert render("buried_after") > 0.1
+
+        panel.location.z = 1
+        del record["geom_link_brush_key"]
+        importer.apply_area_lights()
+        assert lamp.light_linking.blocker_collection is None
+        assert render("distant_blocker") < 1e-5
+        panel.location.z = 1.99
+        record["shadow_casting"] = True
+        importer.apply_area_lights()
+        assert lamp.light_linking.blocker_collection is None
+        assert render("authored_shadow") < 1e-5
+
+        record["shadow_casting"] = False
+        importer.apply_area_lights()
+        generated = lamp.light_linking.blocker_collection.name
+        setattr(scene, SCENE_LIGHTING_MODE_PROP, LIGHTING_MODE_GAME_MATCH)
+        importer.apply_area_lights()
+        assert lamp.light_linking.blocker_collection is None
+        assert generated not in bpy.data.collections
+        assert not lamp_data.use_shadow
+        return
 
     baseline = render("baseline")
     assert baseline > 0.1, baseline

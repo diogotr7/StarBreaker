@@ -243,10 +243,12 @@ PROP_FOG_VOLUME_REPORT = "starbreaker_fog_volume_report"  # JSON, on a package r
 PROP_FOG_VOLUME_AMBIENT = "starbreaker_fog_volume_ambient"  # JSON, on a fog volume: its ambient probes and lights (WOR-2467)
 PROP_FOG_HID_WORLD_SCATTER = "starbreaker_fog_hid_world_scatter"  # on a world the fog pass hid from volume-scatter rays
 # Area lights (``importer/area_lights.py``, WOR-1863).
-PROP_AREA_RECEIVERS = "starbreaker_area_receivers"  # on a receiver collection: its package root
+PROP_AREA_RECEIVERS = "starbreaker_area_receivers"  # on a generated light-link collection: its package root
 PROP_AREA_EMPTY_RECEIVER = "starbreaker_area_empty_receiver"  # on a receiver collection: its generated Empty
 PROP_AREA_LIGHT_ROOM = "starbreaker_area_light_room"  # on a linked lamp: its room ("" = outside every room)
 PROP_AREA_LIGHT_REPORT = "starbreaker_area_light_report"  # JSON, on a package root
+LAMP_ORIGIN_SHADOW_TOLERANCE_M = 0.02  # Realistic shadow linking (WOR-2642)
+BRUSH_TRANSFORM_ROUNDTRIP_TOLERANCE = 1e-5  # Blender float32 placement matrices
 # On an interior container anchor made by the add-on: its index in ``scene.json``.
 PROP_INTERIOR_INDEX = "starbreaker_interior_index"
 # On a projector Empty (JSON where noted).

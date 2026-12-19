@@ -63,6 +63,23 @@ Lamp power, light window, lighting modes, probes and fog. Moved from `blender_ad
   shader-compare builders set `GAME_MATCH`; `render_shots.py` stops on a Realistic scene.
   A probe that does not register the add-on must define the setting itself to test Game match.
   The rule for which mode a change goes in is in `blender_addon/AGENTS.md`, "Lighting mode".
+- Realistic shadow exclusions (WOR-2642) apply to lamps authored with
+  `shadow_casting: false`. `importer/lamp_blockers.py` excludes the lamp's
+  GeomLink brush and nearby mesh ray hits from that lamp's shadows. Cycles
+  processes the exclusions per object, so any part of an excluded mesh can
+  pass light from that lamp. The area pass clears its generated collections
+  on a refresh, package replacement, or lighting mode change.
+- Registered renderer constants in `runtime/constants.py`:
+  - `LAMP_ORIGIN_SHADOW_TOLERANCE_M` (2 cm). The Blender add-on owns this
+    import-time distance limit for a lamp authored without a shadow map.
+    WOR-2641 checked `LightShadowParams` and the baked light records. The
+    engine uses the authored origin and has no distance exemption because
+    these lamps have no shadow map. Retire the tolerance if the import
+    gains explicit shadow-blocker exceptions.
+  - `BRUSH_TRANSFORM_ROUNDTRIP_TOLERANCE` (10⁻⁵ per matrix component). The
+    Blender add-on uses it to compare manifest and float32 Blender placement
+    matrices. Retire it when the writer carries the original brush key on
+    each placement and support for older packages ends.
 - Pilot-view UI (WOR-2196): a screen whose UI binding's `owner_visibility_tags` holds `Vehicle`
   (the Gladius flight HUD on `hud_plane`) shows in the game only in the seated pilot view, never
   in free cam (WOR-2191). The compare frames are free cam, so `sync_game_match_flag` hides from

@@ -8,7 +8,8 @@ a shadow instead, which darkened the lit cockpit to about half of the game.
 
 ``apply_area_lights`` runs at the end of an import and of each material refresh (``package_ops``),
 and when the scene's lighting mode changes (``runtime/lighting_mode.py``). In the Realistic mode
-(WOR-1897) it links no lamp and turns every lamp's shadow on. In both modes it first switches the
+(WOR-1897) it turns every lamp's shadow on, with local blocker exclusions for authored non-shadow
+lamps (WOR-2644). In both modes it first switches the
 lamps' game-only terms (radius fade, clip box, specular split; ``runtime/lamp_game_terms.py``,
 WOR-1994). In Game match it:
 
@@ -36,7 +37,7 @@ Cycles allows 64 receiver collections and 64 light sets in a whole scene, all pa
 scene stays within that; the lamps of a room left over are not linked and keep their shadow, as an
 unresolved lamp does (report ``lamps_over_link_limit``, ``rooms_over_link_limit``).
 
-Each run first unlinks the lamps and probe boxes and removes the receiver collections of the last run.
+Each run first removes the receiver and blocker collections of the last run.
 The package root holds the report (``starbreaker_area_light_report``).
 
 Not modelled: a mesh that spans two rooms is lit by the lamps of its centre's room only (as an object
@@ -60,6 +61,7 @@ from .. import room_containment as rooms
 from ..lamp_camera_fade import apply_camera_fade
 from ..lamp_game_terms import apply_lamp_game_terms
 from ..lighting_mode import is_game_match, lighting_mode
+from .lamp_blockers import link_local_blockers
 from ..constants import (
     PROP_AREA_EMPTY_RECEIVER,
     PROP_AREA_LIGHT_REPORT,
@@ -77,7 +79,7 @@ UNRESOLVED = "unresolved"
 
 
 def remove_area_lights(package_root: Any) -> None:
-    """Unlink the lamps and probe boxes the last run linked and remove its receiver collections."""
+    """Remove the last run's receiver and blocker collections and clear receiver marks."""
     for obj in package_root.children_recursive:
         if PROP_AREA_LIGHT_ROOM in obj:
             obj.light_linking.receiver_collection = None
@@ -112,8 +114,6 @@ class AreaLightsMixin:
         game_match = is_game_match(self.context)
         lamps = [obj for obj in package_root.children_recursive if obj.type == "LIGHT"]
         game_terms = apply_lamp_game_terms(lamps, game_match)
-        if not game_match:
-            return self._realistic_lamps(package_root, lamps, game_terms)
         view_layer = getattr(self.context, "view_layer", None)
         if view_layer is not None:
             view_layer.update()  # fresh matrix_world
@@ -121,6 +121,18 @@ class AreaLightsMixin:
         objects = [package_root, *package_root.children_recursive]
         anchors = {index: self._interior_anchor(objects, index, interior) for index, interior in enumerate(scene.interiors)}
         records = alr.light_records_by_owner(scene)
+        matched_lamps = []
+        for lamp in lamps:
+            owner = self._lamp_owner(lamp, anchors)
+            name = alr.source_name(lamp.get(PROP_SOURCE_NODE_NAME), lamp.name)
+            record = alr.lamp_record(records, owner, name)
+            if record is not None:
+                # A root-entity lamp may be parented to a roomless interior anchor.
+                record_owner = owner if name in records[owner] else alr.ENTITIES
+                matched_lamps.append((lamp, record_owner, record))
+        if not game_match:
+            return self._realistic_lamps(package_root, lamps, matched_lamps, anchors, game_terms)
+
         room_names = {}
         frames: dict[int, tuple[np.ndarray, list[dict[str, Any]], list[str]]] = {}
         has_unplaced_rooms = False
@@ -151,15 +163,6 @@ class AreaLightsMixin:
                         keys[row] = segment_keys[found]
             return keys
 
-        matched_lamps = []
-        for lamp in (obj for obj in objects if obj.type == "LIGHT"):
-            owner = self._lamp_owner(lamp, anchors)
-            name = alr.source_name(lamp.get(PROP_SOURCE_NODE_NAME), lamp.name)
-            record = alr.lamp_record(records, owner, name)
-            if record is not None:
-                # A root-entity lamp may be parented to a roomless interior anchor.
-                record_owner = owner if name in records[owner] else alr.ENTITIES
-                matched_lamps.append((lamp, record_owner, record))
         area_lamps = [(lamp, owner) for lamp, owner, record in matched_lamps if record.get("affects_this_area_only")]
         area_probes = [(box, self._lamp_owner(box, anchors)) for box in objects
                        if box.get(PROP_ENV_PROBE_ID) and _probe_affects_this_area_only(box)]
@@ -236,14 +239,18 @@ class AreaLightsMixin:
                   f"lamps of {len(over_limit)} rooms keep their shadow and light every surface")
         return report
 
-    def _realistic_lamps(self, package_root: Any, lamps: list[Any], game_terms: dict[str, int]) -> dict[str, Any]:
-        """Realistic lighting (WOR-1897): every lamp casts a shadow and lights every surface."""
+    def _realistic_lamps(self, package_root, lamps, matched_lamps, anchors, game_terms):
+        """Keep whole-scene lighting and shadows, with exceptions for buried lamp origins."""
         for lamp in lamps:
             lamp.data.use_shadow = True
+        non_shadow_lamps = [(lamp, owner, record) for lamp, owner, record in matched_lamps
+                            if record.get("shadow_casting") is False]
+        linked = link_local_blockers(self.context, package_root, self.package.scene, anchors, non_shadow_lamps)
         report = {"lighting_mode": lighting_mode(self.context), "shadow_on": len(lamps), "shadow_off": 0,
-                  "lamps_linked": 0, **game_terms}
+                  "lamps_linked": 0, "lamps_with_shadow_exclusions": linked, **game_terms}
         package_root[PROP_AREA_LIGHT_REPORT] = json.dumps(report, sort_keys=True)
-        print(f"StarBreaker area lights: realistic lighting, {len(lamps)} lamps cast shadows, none linked")
+        print(f"StarBreaker area lights: realistic lighting, {len(lamps)} lamps cast shadows, "
+              f"{linked} with local exclusions")
         return report
 
     def _scene_light_links(self) -> tuple[dict[Any, frozenset], int]:

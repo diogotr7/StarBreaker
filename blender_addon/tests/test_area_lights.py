@@ -125,7 +125,8 @@ class AreaLightRefreshTests(unittest.TestCase):
         module.bpy.data.collections[:] = [receivers]
 
         class Importer(module.AreaLightsMixin):
-            pass
+            def _interior_anchor(self, objects, index, interior):
+                return None
 
         importer = Importer()
         importer.package_root = root
@@ -169,6 +170,9 @@ class AreaLightCyclesTests(unittest.TestCase):
 
     def test_lighting_mode_switch_restores_linking_and_shadows(self):
         self._run_probe("mode")
+
+    def test_realistic_shadow_exceptions_are_local_to_each_non_shadow_lamp(self):
+        self._run_probe("buried")
 
     def test_area_only_probe_box_lights_only_its_room(self):
         self._run_probe("probe_box")
