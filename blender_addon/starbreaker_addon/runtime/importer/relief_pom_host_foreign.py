@@ -76,7 +76,8 @@ def _relief_decal(importer: Any, material: Any) -> Any:
 def _world_host_tree(meshes: list[Any], host_slots: list[dict[int, Any]]) -> tuple[Any, list[tuple[int, int, int]]]:
     """One world-space ray tree over the host triangles of every object of ``meshes``, and
     (object number, loop triangle index, material slot) of each tree triangle. Array reads: a ship has
-    millions of triangles."""
+    millions of triangles. Tree triangle normals face the side the game draws, also on an object
+    placed with a mirror."""
     import numpy as np
     from mathutils.bvhtree import BVHTree
 
@@ -103,7 +104,11 @@ def _world_host_tree(meshes: list[Any], host_slots: list[dict[int, Any]]) -> tup
         matrix = np.array(obj.matrix_world)
         used, local = np.unique(corners, return_inverse=True)
         points.append(co.reshape(-1, 3)[used] @ matrix[:3, :3].T + matrix[:3, 3])
-        triangles.append(local.reshape(-1, 3) + base)
+        local = local.reshape(-1, 3)
+        if np.linalg.det(matrix[:3, :3]) < 0.0:
+            # A mirror turns the winding round; keep tree normals on the side the game draws.
+            local = local[:, ::-1]
+        triangles.append(local + base)
         owners.extend((number, int(t), int(slot)) for t, slot in zip(keep, materials[polygon_of[keep]]))
         base += len(used)
     if not triangles:

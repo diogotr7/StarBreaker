@@ -255,4 +255,24 @@ def under_own_host():
 
 
 report["under_own_host"] = under_own_host()
+
+
+def under_mirrored_host():
+    """The same decal under a host object placed with a mirror (scale -1 on x): the mirror
+    turns the world winding round, but the side the game draws still faces the decal, so
+    the host 30 um above is still its first host (WOR-2657 review)."""
+    from mathutils import Vector
+
+    mesh = bpy.data.meshes.new("mirrored_host")
+    mesh.from_pydata([(-1.0, -1.0, 3e-5), (1.0, -1.0, 3e-5), (0.0, 1.0, 3e-5)], [], [(0, 1, 2)])
+    obj = bpy.data.objects.new("mirrored_host", mesh)
+    bpy.context.scene.collection.objects.link(obj)
+    obj.scale = (-1.0, 1.0, 1.0)
+    bpy.context.view_layer.update()
+    tree, _owners = foreign._world_host_tree([obj], [{0: None}])
+    hit = foreign._first_host(tree, Vector((0.0, 0.0, 0.0)), Vector((0.0, 0.0, 1.0)), 0.027)
+    return None if hit is None else [hit[0], hit[1]]
+
+
+report["under_mirrored_host"] = under_mirrored_host()
 result_path.write_text(json.dumps(report), encoding="utf-8")

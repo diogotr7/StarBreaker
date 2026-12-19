@@ -58,6 +58,13 @@ class ReliefPomHostForeignBlenderTests(unittest.TestCase):
         self.assertEqual(triangle, 0)
         self.assertAlmostEqual(distance, 3e-5, delta=1e-6)
 
+    def test_a_mirrored_host_still_faces_the_decal(self) -> None:
+        # WOR-2657 review: a host placed with scale -1 keeps the side the game draws.
+        self.assertIsNotNone(self.report["under_mirrored_host"])
+        triangle, distance = self.report["under_mirrored_host"]
+        self.assertEqual(triangle, 0)
+        self.assertAlmostEqual(distance, 3e-5, delta=1e-6)
+
     def test_the_host_layers_hold_the_other_objects_values_in_its_space(self) -> None:
         self.assertFrameValues(self.report["after"]["corners"])
 
