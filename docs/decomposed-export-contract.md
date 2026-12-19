@@ -1019,6 +1019,15 @@ light names a style. The light records also carry the component's
 and offsets the curve. The export applies neither the curve nor these: the
 light power stays the authored state value.
 
+`light_styles_skipped` (WOR-2568, additive, optional): a string, present only
+when the export could not read the table because the shader cache has a
+version this build has no keyword grammar for (a newer game patch). It names
+that version. `light_styles` is then empty although lights name style ids;
+the export never decodes the table with a near version's grammar. A consumer
+treats every style id as steady when this field is present. Without it, a
+style id missing from `light_styles` means an export older than WOR-2150.
+Every other shader cache error still fails the export.
+
 `specular_multiplier` (WOR-1576, additive) scales the light's specular term and
 not its diffuse term: `TiledShadingFragLib` `frag_default_light_callback` does
 `specularScalar *= attenuation * light.color.a`, and `light.color.a` is this value.

@@ -344,6 +344,14 @@ class ManifestTests(unittest.TestCase):
         )
         self.assertEqual(SceneManifest.from_value({"root_entity": {}}).light_styles, {})
 
+    def test_light_styles_skipped_reads_the_exporter_reason(self) -> None:
+        # WOR-2568: the exporter could not read the game's style table.
+        skipped = SceneManifest.from_value(
+            {"root_entity": {}, "light_styles": {}, "light_styles_skipped": "cache version 0x1"}
+        )
+        self.assertEqual(skipped.light_styles_skipped, "cache version 0x1")
+        self.assertIsNone(SceneManifest.from_value({"root_entity": {}}).light_styles_skipped)
+
     def test_light_state_parses_explicit_intensity_semantics(self) -> None:
         state = LightState.from_value(
             {

@@ -942,6 +942,9 @@ class SceneManifest:
     raw: JsonDict
     world: SkyboxWorldRecord | None = None
     light_styles: dict[int, LightStyle] = field(default_factory=dict)
+    # Why the exporter wrote no styles (WOR-2568), e.g. an unknown shader
+    # cache version; None when the table is complete.
+    light_styles_skipped: str | None = None
 
     @classmethod
     def from_file(cls, path: Path) -> SceneManifest:
@@ -964,6 +967,7 @@ class SceneManifest:
                 int(style_id): LightStyle.from_value(style)
                 for style_id, style in _as_dict(data.get("light_styles")).items()
             },
+            light_styles_skipped=data.get("light_styles_skipped"),
         )
 
 

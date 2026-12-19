@@ -2072,34 +2072,37 @@ def available_light_state_names() -> list[str]:
     return ordered
 
 
-def _is_strobe_state_payload(state: dict[str, Any], light_styles: dict[int, Any]) -> bool:
+def _is_strobe_state_payload(state: dict[str, Any], scene: Any) -> bool:
     """The state's light style blinks: its engine curve reaches 0 (WOR-2149).
 
-    ``light_styles`` is the package's scene.json table (``SceneManifest.light_styles``).
-    A state with no style is steady. A style id the table lacks means an export
-    older than WOR-2150: re-export the package.
+    ``scene`` is the package's ``SceneManifest`` (its ``light_styles`` table).
+    A state with no style is steady. A style id the table lacks is steady when
+    the exporter skipped the table (``light_styles_skipped``, WOR-2568); else it
+    means an export older than WOR-2150: re-export the package.
     """
     style_id = state.get("light_style")
     if style_id is None:
         return False
-    style = light_styles.get(int(style_id))
+    style = scene.light_styles.get(int(style_id))
     if style is None:
+        if scene.light_styles_skipped is not None:
+            return False
         raise RuntimeError(
             f"Light style {style_id} is not in the package's light_styles table; re-export the package"
         )
     return bool(style.blinks)
 
 
-def _light_styles_by_light() -> dict[str, dict[int, Any]]:
-    """Each StarBreaker lamp's package light-style table, by Light datablock name."""
-    result: dict[str, dict[int, Any]] = {}
+def _package_scene_by_light() -> dict[str, Any]:
+    """Each StarBreaker lamp's package ``SceneManifest``, by Light datablock name."""
+    result: dict[str, Any] = {}
     for root in bpy.data.objects:
         if _string_prop(root, PROP_SCENE_PATH) is None:
             continue
-        light_styles = _load_package_from_root(root).scene.light_styles
+        scene = _load_package_from_root(root).scene
         for obj in root.children_recursive:
             if obj.type == "LIGHT":
-                result[obj.data.name] = light_styles
+                result[obj.data.name] = scene
     return result
 
 
@@ -2108,11 +2111,11 @@ def _apply_state_to_light(
     state_name: str,
     *,
     include_strobe: bool = True,
-    light_styles: dict[int, Any] | None = None,
+    scene: Any | None = None,
 ) -> bool:
     """Apply the ``state_name`` snapshot to ``light`` in-place. Returns True
     if the light had the named state and was updated, False otherwise.
-    ``light_styles`` (the lamp's package table) is needed only when
+    ``scene`` (the lamp's package ``SceneManifest``) is needed only when
     ``include_strobe`` is False."""
     import json as _json
     from .importer.utils import _light_energy_to_blender
@@ -2131,9 +2134,9 @@ def _apply_state_to_light(
         return False
 
     if state_name == "emergencyState" and not include_strobe:
-        if light_styles is None:
+        if scene is None:
             raise RuntimeError(f"Lamp {light.name} is not under a StarBreaker package root; its light styles are unknown")
-        if _is_strobe_state_payload(state, light_styles):
+        if _is_strobe_state_payload(state, scene):
             light.energy = 0.0
             light[PROP_LIGHT_ACTIVE_STATE] = state_name
             return True
@@ -2182,10 +2185,10 @@ def apply_light_state(state_name: str, *, include_strobe: bool = True) -> int:
     The instance glow of each GeomLink-linked brush takes the same state
     (``runtime/instance_glow.py``). Returns the number of lights that were updated."""
     updated = 0
-    styles_by_light = {} if include_strobe else _light_styles_by_light()
+    scene_by_light = {} if include_strobe else _package_scene_by_light()
     for light in _iter_starbreaker_lights():
         if _apply_state_to_light(
-            light, state_name, include_strobe=include_strobe, light_styles=styles_by_light.get(light.name)
+            light, state_name, include_strobe=include_strobe, scene=scene_by_light.get(light.name)
         ):
             updated += 1
     # The instance glow of a GeomLink-linked brush follows its lights (WOR-1382).

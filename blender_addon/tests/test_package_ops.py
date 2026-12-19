@@ -364,6 +364,22 @@ class PackageOpsTests(unittest.TestCase):
         self.assertEqual(calls[0]["intensity_raw"], 0.4)
         self.assertEqual(light.energy, 7.0)
 
+    def test_a_style_missing_from_an_old_export_asks_for_a_re_export(self) -> None:
+        # WOR-2150: an export older than the light_styles table.
+        scene = types.SimpleNamespace(light_styles={}, light_styles_skipped=None)
+        with self.assertRaisesRegex(RuntimeError, "re-export the package"):
+            self.package_ops._is_strobe_state_payload({"light_style": 5}, scene)
+
+    def test_a_style_of_a_skipped_table_is_steady(self) -> None:
+        # WOR-2568: the exporter could not read the styles and said so.
+        scene = types.SimpleNamespace(light_styles={}, light_styles_skipped="cache version 0x1")
+        self.assertFalse(self.package_ops._is_strobe_state_payload({"light_style": 5}, scene))
+
+    def test_a_style_in_the_table_reads_its_curve(self) -> None:
+        scene = types.SimpleNamespace(light_styles={5: types.SimpleNamespace(blinks=True)}, light_styles_skipped=None)
+        self.assertTrue(self.package_ops._is_strobe_state_payload({"light_style": 5}, scene))
+        self.assertFalse(self.package_ops._is_strobe_state_payload({"light_style": None}, scene))
+
     @classmethod
     def setUpClass(cls) -> None:
         cls.package_ops, cls.bpy = _load_package_ops()
