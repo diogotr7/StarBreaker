@@ -310,9 +310,13 @@ mod tests {
         // A whole scene.json: the root entity's and the children's files too.
         let scene = json!({"root_entity": {"mesh_asset": "Data/head.blend", "character": {"outfit": outfit}}});
         assert_eq!(missing_asset(&root, &scene), Some("Data/head.blend".into()));
-        // The path as named: another case is another file.
+        // The path as named: another case is another file where the file
+        // system says so (Linux), and the same file where it does not
+        // (Windows, macOS).
         let upper = json!({"pieces": [{"mesh_asset": "Data/Objects/a.blend"}]});
-        assert_eq!(missing_asset(&root, &upper), Some("Data/Objects/a.blend".into()));
+        let case_sensitive = !root.join("Data/Objects/a.blend").exists();
+        let expected = case_sensitive.then(|| "Data/Objects/a.blend".to_string());
+        assert_eq!(missing_asset(&root, &upper), expected);
         let _ = std::fs::remove_dir_all(&root);
     }
 

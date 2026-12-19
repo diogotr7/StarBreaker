@@ -455,7 +455,9 @@ fn another_character_in_the_same_folder_is_a_conflict() {
     };
     assert!(build_package(&root, &paths(mip2), &same, false, export).unwrap().created);
     // Another character may not: it would keep the first one's meshes.
-    let other_scene = "Packages/SYNTHETIC_LOD0_TEX0/scene.json";
+    // Not a case variant of SCENE: on a case-insensitive file system
+    // (Windows) that is the first package's own folder.
+    let other_scene = "Packages/Synthetic Other_LOD0_TEX0/scene.json";
     let err = build_package(&root, &paths(other_scene), &record("bb"), false, |_| panic!("no export")).unwrap_err();
     assert_eq!(err.code, "package_conflict");
     assert!(err.message.contains(CHARACTER_RECORD), "{}", err.message);
