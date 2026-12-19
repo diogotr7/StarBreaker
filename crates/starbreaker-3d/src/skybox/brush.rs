@@ -2,7 +2,8 @@
 //!
 //! [`BrushMesh::load`] reads the geometry and its NMC node matrices;
 //! [`BrushMesh::place`] applies the system and brush placement and keeps each
-//! visible triangle's UVs and material slot. [`distance_to_bounds`] is the
+//! visible triangle's UVs and material slot (a CGF with no NMC nodes is one
+//! object in object space). [`distance_to_bounds`] is the
 //! engine's transparent sort key: the camera's distance to the world AABB.
 
 use glam::{DMat4, DVec2, DVec3};
@@ -51,7 +52,7 @@ impl BrushMesh {
                 continue;
             }
             visit(slot, face)?;
-            let node = self.nodes.get(usize::from(subset.node_parent_index)).copied().flatten()
+            let node = node_matrix(&self.nodes, subset.node_parent_index)
                 .ok_or_else(|| world_error(format!("missing NMC node {} in {geometry}", subset.node_parent_index)))?;
             let node_columns = std::array::from_fn(|col| std::array::from_fn(|row| f64::from(node[row][col])));
             let transform = transform * affine(node_columns);
@@ -81,6 +82,16 @@ impl BrushMesh {
     }
 }
 
+/// The world matrix of a subset's node. A CGF whose NMC has no nodes is one
+/// static object: its vertices are already in object space (identity).
+/// Otherwise the node must exist and its parent chain resolve.
+fn node_matrix(nodes: &[Option<[[f32; 4]; 3]>], index: u16) -> Option<[[f32; 4]; 3]> {
+    if nodes.is_empty() {
+        return Some(crate::NMC_IDENTITY);
+    }
+    nodes.get(usize::from(index)).copied().flatten()
+}
+
 /// Distance from the camera (the origin) to the triangles' world AABB.
 pub(super) fn distance_to_bounds(triangles: &[Triangle]) -> f64 {
     let (min, max) = triangles.iter().flat_map(|triangle| triangle.positions).fold(
@@ -93,6 +104,15 @@ pub(super) fn distance_to_bounds(triangles: &[Triangle]) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cgf_without_nmc_nodes_is_placed_in_object_space() {
+        assert_eq!(node_matrix(&[], 0), Some(crate::NMC_IDENTITY));
+        let moved = [[1.0, 0.0, 0.0, 5.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]];
+        assert_eq!(node_matrix(&[Some(moved)], 0), Some(moved));
+        assert_eq!(node_matrix(&[Some(moved)], 1), None);
+        assert_eq!(node_matrix(&[None], 0), None);
+    }
 
     #[test]
     fn sort_distance_is_to_the_nearest_point_of_the_bounds() {
