@@ -6,7 +6,8 @@
 //! - [`submaterial_role`]: a submaterial is a host, a POM decal or neither.
 //! - [`plan_split`]: each part of a POM decal face takes the host triangle
 //!   straight under it (WOR-2488: a ray down its normal, up only when the ray
-//!   down meets nothing, no further than its size; the nearest host triangle
+//!   down meets nothing, no further than its size, through a triangle that
+//!   faces away from the decal, WOR-2659; the nearest host triangle
 //!   when no ray meets one, `nearest_triangle`). The faces were first cut along
 //!   the host borders (`decal_host_split`), so each part lies over one host
 //!   material. A part is the triangles the cut wrote for one polygon (its
@@ -252,10 +253,24 @@ pub(super) fn interpolate_color(colors: [[u8; 4]; 3], weights: [f64; 3]) -> [u8;
 /// The host triangle straight under a decal face (the add-on's `_host_under`,
 /// WOR-2488): the first hit of a ray from `centre` down `normal`, up only when
 /// the ray down meets nothing, no further than `reach` (the face's own size, as
-/// the border cut). A face that no ray meets takes the triangle nearest `centre`.
-fn host_under(tree: &TriangleTree, centre: [f64; 3], normal: [f64; 3], reach: f64) -> Option<usize> {
-    tree.ray_cast(centre, normal.map(|c| -c), reach)
-        .or_else(|| tree.ray_cast(centre, normal, reach))
+/// the border cut). A triangle of `triangles` (the tree's) that faces away from
+/// the decal is the back of a surface, which the decal cannot blend over: the
+/// ray goes on through it (WOR-2659, as the add-on's foreign pass, WOR-2657).
+/// A face that no ray meets takes the triangle nearest `centre`.
+fn host_under(
+    tree: &TriangleTree,
+    triangles: &[[[f64; 3]; 3]],
+    centre: [f64; 3],
+    normal: [f64; 3],
+    reach: f64,
+) -> Option<usize> {
+    let faces_decal = |index: usize| {
+        let [a, b, c] = triangles[index];
+        let n = cross(sub(b, a), sub(c, a));
+        n[0] * normal[0] + n[1] * normal[1] + n[2] * normal[2] > 0.0
+    };
+    tree.ray_cast(centre, normal.map(|c| -c), reach, faces_decal)
+        .or_else(|| tree.ray_cast(centre, normal, reach, faces_decal))
         .or_else(|| tree.nearest(centre))
 }
 
@@ -281,7 +296,8 @@ pub(crate) fn plan_split(
     let position = |vertex: u32| mesh.positions[vertex as usize].map(f64::from);
     let corners = |face: usize| [0, 1, 2].map(|k| mesh.indices[face * 3 + k]);
     let host_faces = (0..roles.len()).filter(|&face| roles[face] == SlotRole::Host).collect::<Vec<_>>();
-    let tree = TriangleTree::new(host_faces.iter().map(|&face| corners(face).map(position)).collect());
+    let host_triangles = host_faces.iter().map(|&face| corners(face).map(position)).collect::<Vec<_>>();
+    let tree = TriangleTree::new(host_triangles.clone());
 
     // The POM decal triangles of each part, in face order.
     let mut part_faces: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
@@ -302,7 +318,8 @@ pub(crate) fn plan_split(
         let centre = [0, 1, 2].map(|axis| (points[0][axis] + points[1][axis] + points[2][axis]) / 3.0);
         let part_points = faces.iter().flat_map(|&face| corners(face).map(position)).collect::<Vec<_>>();
         let Some(host) =
-            host_under(&tree, centre, newell_normal(&points), face_size(&part_points)).map(|index| host_faces[index])
+            host_under(&tree, &host_triangles, centre, newell_normal(&points), face_size(&part_points))
+                .map(|index| host_faces[index])
         else {
             continue;
         };

@@ -257,6 +257,27 @@ fn a_cut_part_binds_as_one_from_its_largest_triangle() {
     assert_eq!(plan.split_slots, vec![(1, 0)]);
 }
 
+/// WOR-2659: a decal face a few µm under its own host binds that host, not the
+/// back of another surface the ray down meets first (as the add-on's foreign
+/// pass, WOR-2657): a triangle that faces away from the decal is no host.
+#[test]
+fn a_back_face_under_the_decal_is_no_host() {
+    let mut mesh = scene();
+    for p in &mut mesh.positions[4..7] {
+        p[2] = -3e-5;
+    }
+    // A host quad 2 mm below, facing down (slot 3).
+    mesh.positions.extend([[0.0, 0.0, -0.002], [2.0, 0.0, -0.002], [2.0, 2.0, -0.002], [0.0, 2.0, -0.002]]);
+    mesh.indices.extend([10, 12, 11, 10, 13, 12]);
+    mesh.uvs.as_mut().unwrap().extend([[0.0; 2]; 4]);
+    mesh.secondary_uvs.as_mut().unwrap().extend([[0.0; 2]; 4]);
+    mesh.colors.as_mut().unwrap().extend([[0; 4]; 4]);
+    mesh.submeshes.push(submesh(3, 4, 2));
+    let materials = mtl(&[("HardSurface", ""), ("MeshDecal", POM), ("GlassPBR", ""), ("HardSurface", "")]);
+    let plan = plan_split(&mesh, &materials, &[0, 0, 1, 2, 3, 3], 4, None).unwrap();
+    assert_eq!(plan.split_slots, vec![(1, 0)]);
+}
+
 #[test]
 fn a_node_subset_keeps_the_parts_of_its_triangles() {
     let (mesh, _, _) = part_scene();

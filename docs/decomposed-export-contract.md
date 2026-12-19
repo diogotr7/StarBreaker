@@ -842,8 +842,10 @@ mesh to make it (`pipeline/blend_assembly/decal_host.rs`).
   carries it through the node subsets (WOR-2531). The lookup starts at the
   centre of the part's largest triangle: the first hit of a ray down that
   triangle's normal, up only when the ray down meets nothing, no further than
-  the part's size (the largest distance of a corner from its first corner). A
-  part that no ray meets takes the host triangle whose surface is closest to
+  the part's size (the largest distance of a corner from its first corner).
+  A host triangle that faces away from the decal (the back of a surface) is
+  not a hit: the ray goes on through it (WOR-2659, as the add-on's foreign
+  pass, WOR-2657). A part that no ray meets takes the host triangle whose surface is closest to
   that centre. All triangles of a part take the same host, so a small or
   sliver triangle of a cut part does not bind alone to a nearer host beside it.
   A degenerate host triangle binds nothing; the part keeps its slot.
