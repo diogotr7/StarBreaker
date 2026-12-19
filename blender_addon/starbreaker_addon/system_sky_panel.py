@@ -7,7 +7,8 @@ button (``skybox_export.py``, WOR-2494). Choosing a system sets the star lamp's
 colour and strength to that system star's game data; the direction stays the
 user's setting. It then meters the view with the game's auto exposure (WOR-2591,
 ``runtime/view_exposure.expose_view``): the sky keeps the game's radiance and the
-exposure brings it to the game's brightness.
+exposure brings it to the game's brightness. A direction change waits until the
+drag of the direction ball stops (WOR-2600).
 """
 
 from __future__ import annotations
@@ -26,6 +27,7 @@ from .runtime.constants import (
 from .runtime.system_sky import (
     PACKAGE_WORLD,
     apply_system_sky,
+    settle_star_direction,
     sync_star_lamp,
     system_sky_items,
     system_skies,
@@ -90,6 +92,11 @@ def _star_update(scene, _context):
         tuple(getattr(scene, SCENE_STAR_DIRECTION_PROP)),
         tuple(getattr(scene, SCENE_STAR_COLOR_PROP)),
     )
+
+
+def _direction_update(scene, _context):
+    # One update per drag step, and each lamp change restarts the render: apply on drag end.
+    settle_star_direction(scene, lambda settled: _star_update(settled, None))
 
 
 def draw(layout, context, package) -> None:
@@ -158,7 +165,7 @@ _PROPS = {
         subtype="DIRECTION",
         size=3,
         default=(0.0, 1.0, 0.0),  # ball lit from the top: the star overhead
-        update=_star_update,
+        update=_direction_update,
     ),
 }
 

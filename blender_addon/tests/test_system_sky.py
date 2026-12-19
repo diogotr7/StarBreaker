@@ -331,5 +331,74 @@ class StarLampTests(unittest.TestCase):
         self.assertNotIn(SKY.STAR_LAMP_NAME, self.bpy.data.objects)
 
 
+class _Timers:
+    def __init__(self):
+        self.registered = []
+
+    def register(self, fn, first_interval=0.0):
+        self.registered.append(fn)
+
+    def is_registered(self, fn):
+        return fn in self.registered
+
+    def fire(self):
+        """Run each timer once, as Blender does; drop the ones that return None."""
+        for fn in list(self.registered):
+            if fn() is None:
+                self.registered.remove(fn)
+
+
+class _CountingObject(_Object):
+    writes = 0
+
+    def __setattr__(self, key, value):
+        if key == "rotation_euler" and key in self.__dict__:  # not the new object's default
+            type(self).writes += 1
+        object.__setattr__(self, key, value)
+
+
+class StarDirectionDragTests(unittest.TestCase):
+    """WOR-2600: dragging the direction relights the scene once, when the drag stops."""
+
+    def setUp(self):
+        self.bpy = _fake_bpy()
+        self.bpy.data.objects = _Named(_CountingObject)
+        _CountingObject.writes = 0
+        self.timers = _Timers()
+        self.bpy.app = types.SimpleNamespace(timers=self.timers, background=False)
+        self.scene = types.SimpleNamespace(
+            name="Scene", collection=types.SimpleNamespace(objects=_SceneObjects()), direction=(0.0, 0.0, -1.0))
+        self.bpy.data.scenes = {"Scene": self.scene}
+        self.now = 0.0
+        self._saved = SKY.bpy, SKY.monotonic
+        SKY.bpy, SKY.monotonic = self.bpy, lambda: self.now
+
+    def tearDown(self):
+        SKY.bpy, SKY.monotonic = self._saved
+
+    def _apply(self, scene):
+        SKY.sync_star_lamp(scene, True, 3.0, scene.direction, (1.0, 1.0, 1.0))
+
+    def test_a_drag_writes_the_lamp_rotation_once(self):
+        for step in range(10):  # one update per drag step; the UI runs timers between them
+            self.scene.direction = (math.sin(step), 0.0, -math.cos(step))
+            SKY.settle_star_direction(self.scene, self._apply)
+            self.now += 0.05
+            self.timers.fire()
+        self.assertEqual(_CountingObject.writes, 0)
+        self.assertEqual(len(self.timers.registered), 1)
+        self.now += SKY.DIRECTION_SETTLE_SECONDS
+        self.timers.fire()
+        self.assertEqual(_CountingObject.writes, 1)
+        self.assertEqual(self.timers.registered, [])
+        lamp = self.bpy.data.objects[SKY.STAR_LAMP_NAME]
+        self.assertEqual(lamp.rotation_euler, SKY.star_rotation(self.scene.direction))  # the last direction
+
+    def test_background_blender_applies_at_once(self):
+        self.bpy.app.background = True
+        SKY.settle_star_direction(self.scene, self._apply)
+        self.assertEqual((_CountingObject.writes, self.timers.registered), (1, []))
+
+
 if __name__ == "__main__":
     unittest.main()

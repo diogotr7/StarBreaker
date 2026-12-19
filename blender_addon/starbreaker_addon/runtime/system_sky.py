@@ -10,14 +10,18 @@ adds a system does not change the saved choice.
 scene settings. ``system_star`` gives the chosen system's star from the index:
 its colour and strength are the lamp defaults (WOR-2494). The direction stays
 the user's: a package has no position in the system to aim from.
+``settle_star_direction`` applies a direction change only once the user stops
+dragging the direction ball, because each lamp change restarts a slow render
+(WOR-2600).
 """
 
 from __future__ import annotations
 
 import math
 import zlib
+from time import monotonic
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Callable
 
 import bpy
 
@@ -30,6 +34,8 @@ if TYPE_CHECKING:
 
 PACKAGE_WORLD = "PACKAGE"
 STAR_LAMP_NAME = "StarBreaker System Star"
+# After the last direction change; Blender gives no drag-end event (UI timing, not game data).
+DIRECTION_SETTLE_SECONDS = 0.4
 _PACKAGE_ITEM = (PACKAGE_WORLD, "Package", "The package's own world from its scene.json, as imported", "", 0)
 
 # index path -> (mtime, skies). The draw code asks for the items on each redraw.
@@ -151,3 +157,38 @@ def sync_star_lamp(
     lamp.data.color = tuple(color)
     lamp.rotation_euler = star_rotation(tuple(direction))
     return lamp
+
+
+_direction_change = 0.0
+_direction_pending: tuple[str, Callable[[bpy.types.Scene], None]] | None = None
+
+
+def _direction_settle_timer() -> float | None:
+    global _direction_pending
+    if _direction_pending is None:
+        return None
+    left = DIRECTION_SETTLE_SECONDS - (monotonic() - _direction_change)
+    if left > 0.0:
+        return left
+    scene_name, apply = _direction_pending
+    _direction_pending = None
+    scene = bpy.data.scenes.get(scene_name)
+    if scene is not None:
+        apply(scene)
+    return None
+
+
+def settle_star_direction(scene: bpy.types.Scene, apply: Callable[[bpy.types.Scene], None]) -> None:
+    """Run ``apply(scene)`` once the direction has not changed for DIRECTION_SETTLE_SECONDS.
+
+    The direction ball sends one update per drag step; each restarts the timer,
+    so a drag relights the scene once. ``blender -b`` has no timers: at once.
+    """
+    global _direction_change, _direction_pending
+    if bpy.app.background:
+        apply(scene)
+        return
+    _direction_change = monotonic()
+    _direction_pending = (scene.name, apply)
+    if not bpy.app.timers.is_registered(_direction_settle_timer):
+        bpy.app.timers.register(_direction_settle_timer, first_interval=DIRECTION_SETTLE_SECONDS)
