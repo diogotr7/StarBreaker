@@ -864,7 +864,10 @@ mesh to make it (`pipeline/blend_assembly/decal_host.rs`).
   POM face whose first host is another object to that object's host
   (`blender_addon/.../relief_pom_host_foreign.py`, WOR-2528): it adds a slot
   (listed in the add-on's mesh prop `starbreaker_decal_foreign_host_slots`) and
-  writes the host corner layers of that face by the same rule.
+  writes the host corner layers of that face by the same rule. Before that, a
+  face that lies across another object's host border is cut along it, by the
+  border-cut rule above (`relief_pom_host_foreign_cut.py`, WOR-2594), so each
+  part binds to the host under it.
 - **`starbreaker_decal_host_cut`** (mesh ID property, int 2): written on every
   mesh with a POM decal face; it marks the border cut, the ray binding and
   each cut part written as one polygon (WOR-2582). Value 1 marked cut parts

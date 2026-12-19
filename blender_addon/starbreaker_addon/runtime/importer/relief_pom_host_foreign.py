@@ -14,7 +14,11 @@ to a slot that draws the clone of that host material
 (``relief_pom_host_binding.ensure_relief_pom_host_clone``), and its corners get that surface's
 values in the ``starbreaker_decal_host_*`` layers (``HOST_LAYER_NAMES``); its own values in the
 graph layers do not change. Faces over their own mesh, and faces no ray meets, keep the
-exporter's binding. Only an object with such a face gets its own copy of the mesh (the others
+exporter's binding. One ray per face cannot see a face that lies half over another object
+(WOR-2594): first, a face whose sample points (inside it, and near each corner) meet the hosts
+of more than one object is cut along those other objects' host borders
+(``relief_pom_host_foreign_cut``), as the exporter cuts along its own mesh's borders; then the
+tree is built again and each part binds by its own ray. Only an object with such a face gets its own copy of the mesh (the others
 stay linked). The mesh records the slots this pass adds (``PROP_DECAL_FOREIGN_HOST_SLOTS``). A
 palette rebuild gives those slots no .mtl ID (their mesh material is a generated clone), so it
 leaves the old clone in them; ``_restore_generated_decal_host_variant_polygons`` moves their
@@ -35,7 +39,12 @@ from ..constants import PROP_DECAL_FOREIGN_HOST_SLOTS, PROP_DECAL_HOST_SLOTS
 from ..relief_pom_host import host_corner_values
 from . import relief_pom_host_binding as binding
 from .graph_emit import COLOR_ATTRIBUTE
+from .relief_pom_host_foreign_cut import cut_at_foreign_borders
 from .relief_pom_host_material import HOST_LAYER_NAMES
+
+#: How far a corner sample point moves toward the point inside the face, so that it lies
+#: inside the face and not on an edge shared with the host border (WOR-2594).
+_CORNER_INSET = 0.1
 
 
 def _host_slots(importer: Any, obj: Any) -> dict[int, Any]:
@@ -116,29 +125,59 @@ def _points_inside(mesh: Any, faces: set[int]) -> dict[int, Any]:
     return {face: center for face, (_area, center) in best.items()}
 
 
-def _faces_over_others(
-    tree: Any, owners: list[tuple[int, int]], obj: Any, number: int, decal_faces: list[int]
-) -> dict[int, tuple[int, int]]:
-    """Decal face -> (object number, loop triangle) of the first host under it, for the
-    faces where that host is not on ``obj`` itself."""
+def _first_host(tree: Any, point: Any, normal: Any, reach: float) -> tuple[int, float] | None:
+    """(tree triangle, distance) of the first host under ``point``: down the normal, up only
+    when the ray down meets nothing, no further than ``reach``."""
+    for direction in (-normal, normal):
+        _location, _normal, index, distance = tree.ray_cast(point, direction, reach)
+        if index is not None:
+            return index, distance
+    return None
+
+
+def _face_rays(obj: Any, decal_faces: list[int]) -> Any:
+    """(face, point inside it, world normal, reach) of each decal face, world space."""
     mesh = obj.data
     matrix = obj.matrix_world
     normal_matrix = matrix.to_3x3().inverted_safe().transposed()
     scale = max(abs(s) for s in matrix.to_scale())
     mesh.calc_loop_triangles()
-    inside = _points_inside(mesh, set(decal_faces))
-    out: dict[int, tuple[int, int]] = {}
-    for face, point in inside.items():
+    for face, point in _points_inside(mesh, set(decal_faces)).items():
         polygon = mesh.polygons[face]
-        center = matrix @ point
-        normal = (normal_matrix @ polygon.normal).normalized()
-        reach = scale * _face_size(mesh, polygon)
-        for direction in (-normal, normal):
-            index = tree.ray_cast(center, direction, reach)[2]
-            if index is not None:
-                if owners[index][0] != number:
-                    out[face] = owners[index]
-                break
+        yield face, point, (normal_matrix @ polygon.normal).normalized(), scale * _face_size(mesh, polygon)
+
+
+def _faces_over_others(
+    tree: Any, owners: list[tuple[int, int]], obj: Any, number: int, decal_faces: list[int]
+) -> dict[int, tuple[int, int]]:
+    """Decal face -> (object number, loop triangle) of the first host under it, for the
+    faces where that host is not on ``obj`` itself."""
+    out: dict[int, tuple[int, int]] = {}
+    for face, point, normal, reach in _face_rays(obj, decal_faces):
+        hit = _first_host(tree, obj.matrix_world @ point, normal, reach)
+        if hit is not None and owners[hit[0]][0] != number:
+            out[face] = owners[hit[0]]
+    return out
+
+
+def _faces_across_others(
+    tree: Any, owners: list[tuple[int, int]], obj: Any, number: int, decal_faces: list[int]
+) -> dict[int, tuple[set[int], float]]:
+    """Decal face -> (the other objects with a host under it, its decal-to-host gap in
+    ``obj``'s space) for each face whose sample points (the point inside it, and each corner
+    moved ``_CORNER_INSET`` of the way to that point) meet the hosts of more than one object.
+    A border that no sample point sees (a thin strip of another host across the middle of
+    the face) does not cut it."""
+    mesh = obj.data
+    matrix = obj.matrix_world
+    scale = max(abs(s) for s in matrix.to_scale())
+    out: dict[int, tuple[set[int], float]] = {}
+    for face, point, normal, reach in _face_rays(obj, decal_faces):
+        samples = [point] + [mesh.vertices[v].co.lerp(point, _CORNER_INSET) for v in mesh.polygons[face].vertices]
+        hits = [hit for p in samples if (hit := _first_host(tree, matrix @ p, normal, reach)) is not None]
+        objects = {owners[index][0] for index, _distance in hits}
+        if len(objects) > 1 and objects - {number}:
+            out[face] = (objects - {number}, max(distance for _index, distance in hits) / scale)
     return out
 
 
@@ -304,14 +343,8 @@ def _bind_object(
     return bound
 
 
-def bind_relief_pom_foreign_hosts(importer: Any, package_root: Any) -> int:
-    """Bind the relief POM decal faces whose first host is another object's surface; return
-    the number of faces bound (see the module doc)."""
-    meshes = [
-        obj for obj in [package_root, *package_root.children_recursive]
-        if getattr(obj, "type", None) == "MESH" and not obj.hide_render
-    ]
-    host_slots = [_host_slots(importer, obj) for obj in meshes]
+def _relief_faces(importer: Any, meshes: list[Any]) -> list[tuple[int, Any, dict[int, Any]]]:
+    """(object number, object, relief face -> its decal) of each object with a relief face."""
     relief = []
     for number, obj in enumerate(meshes):
         decal_by_slot = {
@@ -322,11 +355,31 @@ def bind_relief_pom_foreign_hosts(importer: Any, package_root: Any) -> int:
         decal_of = {p.index: decal_by_slot[p.material_index] for p in obj.data.polygons if p.material_index in decal_by_slot}
         if decal_of:
             relief.append((number, obj, decal_of))
+    return relief
+
+
+def bind_relief_pom_foreign_hosts(importer: Any, package_root: Any) -> int:
+    """Bind the relief POM decal faces whose first host is another object's surface; return
+    the number of faces bound (see the module doc)."""
+    meshes = [
+        obj for obj in [package_root, *package_root.children_recursive]
+        if getattr(obj, "type", None) == "MESH" and not obj.hide_render
+    ]
+    host_slots = [_host_slots(importer, obj) for obj in meshes]
+    relief = _relief_faces(importer, meshes)
     if not relief:
         return 0
     tree, owners = _world_host_tree(meshes, host_slots)
     if tree is None:
         return 0
+    cuts, borders = 0, {}
+    for number, obj, decal_of in relief:  # cut first: the cut renumbers the faces it cuts
+        across = _faces_across_others(tree, owners, obj, number, sorted(decal_of))
+        if across:
+            cuts += cut_at_foreign_borders(obj, across, meshes, host_slots, borders)
+    if cuts:  # the tree's triangle numbers of a cut mesh are stale
+        relief = _relief_faces(importer, meshes)
+        tree, owners = _world_host_tree(meshes, host_slots)
     bound = 0
     for number, obj, decal_of in relief:
         over = _faces_over_others(tree, owners, obj, number, sorted(decal_of))

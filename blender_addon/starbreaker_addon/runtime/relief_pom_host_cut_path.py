@@ -1,0 +1,197 @@
+"""Where a host border runs across a decal face, in the face's own plane (WOR-2488). bpy-free.
+
+Used by ``importer/relief_pom_host_foreign_cut.py`` (WOR-2594): the cut of a relief POM decal
+face along the host border of another object under it.
+
+A host border is a chain of short host edges (a curved panel line is many of them). A decal face
+is cut along the chain itself: the cut goes in at one point of the face boundary, through the
+chain's corners that lie inside the face, and out at another boundary point. A cut along the
+whole straight line of each border edge instead cuts the face once per edge; near a bend each
+line passes a hair from the last cut and leaves wedges and corners a fraction of a millimetre
+apart, which showed as dark marks in the relief.
+
+``border_chains`` joins border edges into chains; ``fold_back_tracks`` drops the parts of a
+chain's path that go out and back the same way; ``cut_runs`` yields the runs of a chain across
+a polygon (both 2D, in the face plane), each one cut.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Iterator, Optional, Sequence, TypeVar
+
+Point = tuple[float, float]
+T = TypeVar("T")
+
+
+@dataclass(frozen=True)
+class BoundaryPoint:
+    """A point on polygon edge ``edge`` (from corner ``edge`` to the next), ``t`` along it."""
+
+    edge: int
+    t: float
+    point: Point
+
+
+@dataclass(frozen=True)
+class Run:
+    """One cut: in at ``start``, through chain points ``inner`` (indices), out at ``end``."""
+
+    start: BoundaryPoint
+    inner: tuple[int, ...]
+    end: BoundaryPoint
+
+
+def border_chains(edges: Sequence[tuple[int, int]]) -> list[list[int]]:
+    """Vertex chains of the border edges: a chain ends where a vertex has other than two
+    border edges (an end or a junction); a closed loop comes back to its first vertex."""
+    links: dict[int, list[int]] = {}
+    for a, b in edges:
+        links.setdefault(a, []).append(b)
+        links.setdefault(b, []).append(a)
+    used: set[frozenset[int]] = set()
+    chains = []
+
+    def walk(start: int, nxt: int) -> list[int]:
+        chain, current = [start], nxt
+        used.add(frozenset((start, current)))
+        while True:
+            chain.append(current)
+            if len(links[current]) != 2 or current == start:
+                return chain
+            following = [v for v in links[current] if frozenset((current, v)) not in used]
+            if not following:
+                return chain
+            used.add(frozenset((current, following[0])))
+            current = following[0]
+
+    for vertex in links:
+        if len(links[vertex]) != 2:
+            for nxt in links[vertex]:
+                if frozenset((vertex, nxt)) not in used:
+                    chains.append(walk(vertex, nxt))
+    for vertex in links:
+        for nxt in links[vertex]:
+            if frozenset((vertex, nxt)) not in used:
+                chains.append(walk(vertex, nxt))
+    return chains
+
+
+def fold_back_tracks(points: Sequence[T]) -> list[T]:
+    """The chain path without the parts that go back the way they came.
+
+    A chain joins border edges by vertex; through duplicate vertices (a seam) it can go out to
+    a point and back along the same edges. That spike encloses nothing, so it is no cut, and a
+    face cut along it folds over itself: the next pass folded it back, without end (WOR-2522).
+    A point equal to the one before is dropped; a point equal to the one two back ends a spike.
+    """
+    kept: list[T] = []
+    for point in points:
+        if kept and tuple(point) == tuple(kept[-1]):
+            continue
+        if len(kept) > 1 and tuple(point) == tuple(kept[-2]):
+            kept.pop()
+            continue
+        kept.append(point)
+    return kept
+
+
+def _sub(a: Point, b: Point) -> Point:
+    return (a[0] - b[0], a[1] - b[1])
+
+
+def _cross(a: Point, b: Point) -> float:
+    return a[0] * b[1] - a[1] * b[0]
+
+
+def _distance(a: Point, b: Point) -> float:
+    return ((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2) ** 0.5
+
+
+def _on_boundary(polygon: Sequence[Point], p: Point, eps: float) -> Optional[BoundaryPoint]:
+    best = None
+    for i, a in enumerate(polygon):
+        b = polygon[(i + 1) % len(polygon)]
+        ab = _sub(b, a)
+        length2 = ab[0] ** 2 + ab[1] ** 2
+        if length2 == 0.0:
+            continue
+        t = min(1.0, max(0.0, ((p[0] - a[0]) * ab[0] + (p[1] - a[1]) * ab[1]) / length2))
+        foot = (a[0] + ab[0] * t, a[1] + ab[1] * t)
+        gap = _distance(p, foot)
+        if gap <= eps and (best is None or gap < best[0]):
+            best = (gap, BoundaryPoint(i, t, foot))
+    return None if best is None else best[1]
+
+
+def _inside(polygon: Sequence[Point], p: Point) -> bool:
+    inside = False
+    for i, a in enumerate(polygon):
+        b = polygon[(i + 1) % len(polygon)]
+        if (a[1] > p[1]) != (b[1] > p[1]):
+            x = a[0] + (p[1] - a[1]) * (b[0] - a[0]) / (b[1] - a[1])
+            if p[0] < x:
+                inside = not inside
+    return inside
+
+
+def _crossings(polygon: Sequence[Point], p: Point, q: Point, eps: float) -> list[BoundaryPoint]:
+    """Points where segment p-q crosses the polygon boundary, in order from p, not at p or q."""
+    found = []
+    pq = _sub(q, p)
+    for i, a in enumerate(polygon):
+        b = polygon[(i + 1) % len(polygon)]
+        ab = _sub(b, a)
+        denominator = _cross(pq, ab)
+        if denominator == 0.0:
+            continue
+        ap = _sub(a, p)
+        s = _cross(ap, ab) / denominator
+        t = _cross(ap, pq) / denominator
+        if 0.0 <= s <= 1.0 and 0.0 <= t <= 1.0:
+            point = (p[0] + pq[0] * s, p[1] + pq[1] * s)
+            if _distance(point, p) > eps and _distance(point, q) > eps:
+                found.append((s, BoundaryPoint(i, t, point)))
+    found.sort(key=lambda item: item[0])
+    return [point for _s, point in found]
+
+
+def cut_runs(polygon: Sequence[Point], path: Sequence[Optional[Point]], eps: float) -> Iterator[Run]:
+    """The runs of ``path`` across ``polygon``: between two boundary points, through the
+    interior only. A ``None`` path point (too far from the face) breaks the path. A run along
+    the boundary (an earlier cut) is no cut. ``eps``: the boundary tolerance."""
+    events: list[tuple[str, object]] = []  # ("in", index) | ("out", None) | ("on", BoundaryPoint)
+
+    def point_event(index: int) -> None:
+        p = path[index]
+        if p is None:
+            events.append(("out", None))
+            return
+        on = _on_boundary(polygon, p, eps)
+        if on is not None:
+            events.append(("on", on))
+        else:
+            events.append(("in", index) if _inside(polygon, p) else ("out", None))
+
+    for index in range(len(path)):
+        point_event(index)
+        if index + 1 < len(path) and path[index] is not None and path[index + 1] is not None:
+            events += [("on", crossing) for crossing in _crossings(polygon, path[index], path[index + 1], eps)]
+
+    start: Optional[BoundaryPoint] = None
+    inner: list[int] = []
+    for kind, value in events:
+        if kind == "out":
+            start, inner = None, []
+        elif kind == "in":
+            if start is not None:
+                inner.append(value)  # type: ignore[arg-type]
+        else:
+            end: BoundaryPoint = value  # type: ignore[assignment]
+            if start is not None and _distance(start.point, end.point) > eps:
+                middle = ((start.point[0] + end.point[0]) / 2, (start.point[1] + end.point[1]) / 2)
+                through = inner or (_inside(polygon, middle) and _on_boundary(polygon, middle, eps) is None)
+                if through:
+                    yield Run(start, tuple(inner), end)
+            if start is None or _distance(start.point, end.point) > eps:
+                start, inner = end, []

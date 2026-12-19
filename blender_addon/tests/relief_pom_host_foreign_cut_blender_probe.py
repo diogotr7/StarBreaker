@@ -1,0 +1,153 @@
+"""Headless Blender probe for ``test_relief_pom_host_foreign_cut_blender.py`` (WOR-2594).
+
+As at the Aurora Mk2 lens frame: object ``wing`` has its own host quad (``paint_blue``) far
+under a relief POM decal quad (x 0.5..3.5, split slot 2 drawing the clone of ``paint_blue``).
+Object ``frame``, moved by its own transform, has a host surface just under the decal that
+ends at wing x 2, so the decal quad lies half over the frame and half over the wing. The
+frame is two quads that meet at wing x 1 with their own copies of the vertices there (a UV
+seam inside one material, as the exporter writes them): that line is no host border. Writes
+the results to the JSON file named after ``--``. All values are synthetic.
+"""
+
+import json
+import sys
+from pathlib import Path
+
+import bpy
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from starbreaker_addon.runtime.constants import PROP_SUBMATERIAL_JSON  # noqa: E402
+from starbreaker_addon.runtime.importer import relief_pom_host_binding as binding  # noqa: E402
+from starbreaker_addon.runtime.importer import relief_pom_host_foreign as foreign  # noqa: E402
+from starbreaker_addon.runtime.importer.builders import BuildersMixin  # noqa: E402
+from starbreaker_addon.runtime.importer.relief_pom_host_material import RELIEF_POM_HOST_MODE  # noqa: E402
+
+result_path = Path(sys.argv[sys.argv.index("--") + 1])
+HOST_UV = "starbreaker_decal_host_uv"
+
+
+def frame_uv(p):  # in the frame's own space
+    return (0.1 * p[0] + 0.2, 0.05 * p[1] + 0.3)
+
+
+def own_uv(p):  # the decal's own mapping, linear in wing space
+    return (p[0] / 4.0, p[1] / 4.0)
+
+
+def material(name, mtl_id, **props):
+    mat = bpy.data.materials.new(name)
+    mat[PROP_SUBMATERIAL_JSON] = json.dumps({"index": mtl_id})
+    for key, value in props.items():
+        mat[key] = value
+    return mat
+
+
+def fake_clone(importer, decal_mat, host):
+    name = f"{BuildersMixin._decal_host_variant_base_name(decal_mat)}__host_relief_{host.name}"
+    clone = bpy.data.materials.get(name)
+    if clone is None:
+        clone = host.copy()
+        clone.name = name
+        clone["host"] = False
+        clone["starbreaker_mesh_decal_variant_mode"] = RELIEF_POM_HOST_MODE
+    return clone
+
+
+binding.ensure_relief_pom_host_clone = fake_clone
+
+blue = material("paint_blue", 0, host=True)
+grey = material("matte_grey", 0, host=True)
+decal = material("relief_decal", 1, relief=True)
+blue_clone = fake_clone(None, decal, blue)
+
+wing_verts = [
+    (0.0, 0.0, -0.05), (4.0, 0.0, -0.05), (4.0, 4.0, -0.05), (0.0, 4.0, -0.05),
+    (0.5, 0.5, 0.001), (3.5, 0.5, 0.001), (3.5, 1.5, 0.001), (0.5, 1.5, 0.001),
+]
+mesh = bpy.data.meshes.new("wing")
+mesh.from_pydata(wing_verts, [], [(0, 1, 2, 3), (4, 5, 6, 7)])
+for mat in (blue, decal, decal):
+    mesh.materials.append(mat)
+mesh.polygons[1].material_index = 2
+mesh["starbreaker_decal_host_slots"] = [-1, -1, 0]
+for name in ("UVMap", HOST_UV):
+    mesh.uv_layers.new(name=name)
+for loop in mesh.loops:
+    p = wing_verts[loop.vertex_index]
+    mesh.uv_layers["UVMap"].data[loop.index].uv = own_uv(p)
+    mesh.uv_layers[HOST_UV].data[loop.index].uv = (0.9, 0.1)  # the blue quad's values
+TILT = (0.6 ** 0.5 * 0.5, 0.0, (1.0 - 0.15) ** 0.5)  # an authored decal normal, unit length
+mesh.normals_split_custom_set([(0.0, 0.0, 1.0)] * 4 + [TILT] * 4)
+wing =bpy.data.objects.new("wing", mesh)
+bpy.context.scene.collection.objects.link(wing)
+wing.material_slots[2].link = "OBJECT"
+wing.material_slots[2].material = blue_clone
+
+# Wing x 0..2, y 0..2 at z 0; in its own space moved by -1 in x. Two quads, split at wing x 1.
+frame_verts = [
+    (-1.0, 0.0, 0.0), (0.0, 0.0, 0.0), (0.0, 2.0, 0.0), (-1.0, 2.0, 0.0),
+    (0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (1.0, 2.0, 0.0), (0.0, 2.0, 0.0),
+]
+frame_mesh = bpy.data.meshes.new("frame")
+frame_mesh.from_pydata(frame_verts, [], [(0, 1, 2, 3), (4, 5, 6, 7)])
+frame_mesh.materials.append(grey)
+uv = frame_mesh.uv_layers.new(name="UVMap")
+for loop in frame_mesh.loops:
+    uv.data[loop.index].uv = frame_uv(frame_verts[loop.vertex_index])
+frame = bpy.data.objects.new("frame", frame_mesh)
+bpy.context.scene.collection.objects.link(frame)
+frame.location = (1.0, 0.0, 0.0)
+root = bpy.data.objects.new("root", None)
+bpy.context.scene.collection.objects.link(root)
+for obj in (wing, frame):
+    obj.parent = root
+bpy.context.view_layer.update()
+
+
+class Importer(BuildersMixin):
+    removed: list[str] = []
+
+    def _remove_replaced_slot_material(self, mat):
+        if mat is not None:
+            self.removed.append(mat.name)
+
+    def _material_is_mesh_decal_host_candidate(self, mat):
+        return mat is not None and bool(mat.get("host"))
+
+    def _relief_pom_multiplies_host(self, mat):
+        return mat is not None and bool(mat.get("relief"))
+
+    def _decal_host_variant_base_material(self, mat):
+        return bpy.data.materials.get(self._decal_host_variant_base_name(mat), mat)
+
+
+def decal_faces():
+    """Each face that is not the wing's own host: its material and corners."""
+    m = wing.data
+    out = []
+    for polygon in m.polygons:
+        if polygon.index == 0:
+            continue
+        corners = []
+        for loop in polygon.loop_indices:
+            p = tuple(m.vertices[m.loops[loop].vertex_index].co)
+            corners.append({
+                "co": list(p),
+                "uv": list(m.uv_layers["UVMap"].data[loop].uv),
+                "want_uv": list(own_uv(p)),
+                "host_uv": list(m.uv_layers[HOST_UV].data[loop].uv),
+                "want_frame_uv": list(frame_uv((p[0] - 1.0, p[1], 0.0))),
+                "normal": list(m.corner_normals[loop].vector),
+                "want_normal": list(TILT),
+            })
+        out.append({"material": wing.material_slots[polygon.material_index].material.name, "corners": corners})
+    return sorted(out, key=lambda face: min(c["co"][0] for c in face["corners"]))
+
+
+importer = Importer()
+report = {"pass": foreign.bind_relief_pom_foreign_hosts(importer, root), "faces": decal_faces()}
+report["polygons"] = len(wing.data.polygons)
+report["second_pass"] = foreign.bind_relief_pom_foreign_hosts(importer, root)
+report["second_faces"] = decal_faces()
+report["second_polygons"] = len(wing.data.polygons)
+result_path.write_text(json.dumps(report), encoding="utf-8")
