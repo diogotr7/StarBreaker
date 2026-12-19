@@ -17,6 +17,7 @@ use starbreaker_blend::{
     SDNA_IDX_ATTRIBUTE_ARRAY,
 };
 
+use super::polygons::Polygons;
 use crate::types::Mesh;
 
 /// The attribute name.
@@ -50,9 +51,10 @@ pub(super) struct FaceZoneLayer {
 }
 
 impl FaceZoneLayer {
-    /// The zones of `mesh`, or `None` when it has none ([`face_zones`]).
-    pub fn allocate(ptrs: &mut PtrAlloc, mesh: &Mesh) -> Option<Self> {
-        let zones = face_zones(mesh)?;
+    /// The zones of `mesh` on the faces the writer writes (`polys`), or `None`
+    /// when it has none ([`face_zones`]).
+    pub fn allocate(ptrs: &mut PtrAlloc, mesh: &Mesh, polys: &Polygons) -> Option<Self> {
+        let zones = polys.faces_of(&face_zones(mesh)?);
         Some(Self {
             faces: zones.len(),
             name_ptr: ptrs.alloc(),

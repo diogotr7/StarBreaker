@@ -49,7 +49,7 @@ use starbreaker_blend::{
     build_library_block, build_id_stub, LAMP_SIZE, OBJECT_SIZE,
     SDNA_IDX_LAMP,
     set_object_modifiers_listbase, SDNA_IDX_DISPLACE_MODIFIER,
-    ints2_data, triangle_edge_topology, write_f32, write_i16, write_identity_matrix4x4, write_ptr,
+    ints2_data, polygon_edge_topology, write_f32, write_i16, write_identity_matrix4x4, write_ptr,
     write_idprop_blocks, write_light_node_tree, LampClipBox, LightDistance, LightGobo, ATTR_TYPE_INT32_2D, IdPropValue, STARTUP_UI_SCREEN_PTR,
 };
 
@@ -77,6 +77,23 @@ struct MeshDataEntry {
     materials: Option<MtlFile>,
     nmc: Option<NodeMeshCombo>,
     space: AssetSpace,
+    /// The border-cut part of each triangle (`decal_host_split`); `None` when
+    /// nothing was cut, so each triangle is its own part.
+    parts: Option<Vec<u32>>,
+}
+
+impl MeshDataEntry {
+    /// The entry of a mesh asset; its POM decal faces are cut along the host
+    /// borders under them first (`decal_host_split`, WOR-2527), so each part
+    /// binds to its own host, as one, when the asset is written (WOR-2531).
+    /// The cut is per NMC node when the asset is written as one object per
+    /// node (`mesh_parts_to_blend`, `mesh_to_blend_hierarchy`): each node then
+    /// keeps its own space. An `InteriorFlat` mesh is baked to one space.
+    fn new(mut mesh: Mesh, materials: Option<MtlFile>, nmc: Option<NodeMeshCombo>, space: AssetSpace) -> Self {
+        let node_objects = space != AssetSpace::InteriorFlat && nmc.as_ref().is_some_and(|nmc| !nmc.nodes.is_empty());
+        let parts = decal_host_split::split_decal_faces_at_host_borders(&mut mesh, &materials, node_objects);
+        Self { mesh, materials, nmc, space, parts }
+    }
 }
 
 /// The space a mesh asset is written in for its scene placement.
@@ -921,12 +938,15 @@ pub fn write_decomposed_export_blend(
         opts.include_shields,
         paint_drawn.for_materials(input.root_materials.as_ref()),
     );
-    mesh_data_map.insert(root_mesh_asset.to_ascii_lowercase(), MeshDataEntry {
-        mesh: root_material_view.mesh,
-        materials: root_material_view.glb_materials.or(root_material_view.sidecar_materials),
-        nmc: root_material_view.glb_nmc,
-        space: AssetSpace::Entity,
-    });
+    mesh_data_map.insert(
+        root_mesh_asset.to_ascii_lowercase(),
+        MeshDataEntry::new(
+            root_material_view.mesh,
+            root_material_view.glb_materials.or(root_material_view.sidecar_materials),
+            root_material_view.glb_nmc,
+            AssetSpace::Entity,
+        ),
+    );
     
     for child in &input.children {
         let mesh_asset = crate::decomposed::mesh_asset_relative_path(
@@ -944,12 +964,12 @@ pub fn write_decomposed_export_blend(
             opts.include_shields,
             paint_drawn.for_materials(child.materials.as_ref()),
         );
-        let entry = MeshDataEntry {
-            mesh: child_material_view.mesh,
-            materials: child_material_view.glb_materials.or(child_material_view.sidecar_materials),
-            nmc: child_material_view.glb_nmc,
-            space: AssetSpace::Entity,
-        };
+        let entry = MeshDataEntry::new(
+            child_material_view.mesh,
+            child_material_view.glb_materials.or(child_material_view.sidecar_materials),
+            child_material_view.glb_nmc,
+            AssetSpace::Entity,
+        );
         
         let mesh_key = mesh_asset.to_ascii_lowercase();
         child_mesh_data_map.insert(mesh_key.clone(), entry.clone());
@@ -1106,16 +1126,16 @@ pub fn write_decomposed_export_blend(
             opts.include_shields,
             paint_drawn.for_materials(loaded.1.as_ref()),
         );
-        let interior_entry = MeshDataEntry {
-            mesh: material_view.mesh,
-            materials: material_view.glb_materials.or(material_view.sidecar_materials),
-            nmc: material_view.glb_nmc,
-            space: if crate::pipeline::interior_keeps_rig(opts, &entry.cgf_path) {
+        let interior_entry = MeshDataEntry::new(
+            material_view.mesh,
+            material_view.glb_materials.or(material_view.sidecar_materials),
+            material_view.glb_nmc,
+            if crate::pipeline::interior_keeps_rig(opts, &entry.cgf_path) {
                 AssetSpace::InteriorRig
             } else {
                 AssetSpace::InteriorFlat
             },
-        };
+        );
         mesh_data_map.insert(mesh_asset.to_ascii_lowercase(), interior_entry);
         Some(loaded)
     };
@@ -1662,12 +1682,28 @@ pub(crate) fn mesh_to_blend(
     bones: &[crate::skeleton::Bone],
     clips: &[crate::clip::Clip],
 ) -> Result<Vec<u8>, Error> {
+    mesh_parts_to_blend(name, mesh, materials, nmc, vertex_groups, bones, clips, None)
+}
+
+/// [`mesh_to_blend`] with the border-cut part of each triangle
+/// (`MeshDataEntry::parts`), so a POM decal part binds to its host as one.
+#[allow(clippy::too_many_arguments)]
+fn mesh_parts_to_blend(
+    name: &str,
+    mesh: &Mesh,
+    materials: &Option<crate::mtl::MtlFile>,
+    nmc: Option<&NodeMeshCombo>,
+    vertex_groups: Option<&Vec<VertexGroup>>,
+    bones: &[crate::skeleton::Bone],
+    clips: &[crate::clip::Clip],
+    parts: Option<&[u32]>,
+) -> Result<Vec<u8>, Error> {
     if let Some(nmc) = nmc.filter(|nmc| !nmc.nodes.is_empty()) {
         // PARITY GAP (plan D): the NMC hierarchy path writes no armature; its
         // skeletons are NMC nodes (rigid parts), written as empties.
-        return mesh_to_blend_hierarchy(name, mesh, materials, nmc, vertex_groups);
+        return mesh_to_blend_hierarchy(name, mesh, materials, nmc, vertex_groups, parts);
     }
-    mesh_to_blend_flat(name, mesh, materials, vertex_groups, bones, clips)
+    mesh_to_blend_flat(name, mesh, materials, vertex_groups, bones, clips, parts)
 }
 
 fn mesh_to_blend_flat(
@@ -1677,6 +1713,7 @@ fn mesh_to_blend_flat(
     vertex_groups: Option<&Vec<VertexGroup>>,
     bones: &[crate::skeleton::Bone],
     clips: &[crate::clip::Clip],
+    parts: Option<&[u32]>,
 ) -> Result<Vec<u8>, Error> {
     // Parity guard (docs/superpowers/plans/2026-10-14-glb-blend-parity.md): no `..` — a new Mesh field must be written
     // here or named as a gap.
@@ -1697,9 +1734,11 @@ fn mesh_to_blend_flat(
         morph_targets: _, // shape keys (rig::shape_key_targets)
     } = mesh;
     let totvert = mesh.positions.len();
-    let totloop = mesh.indices.len();
-    let totpoly = totloop / 3;
-    let (edge_verts, corner_edges) = triangle_edge_topology(&mesh.indices);
+    // Each part of the decal host split is one polygon (polygons, WOR-2582).
+    let polys = polygons::Polygons::new(&mesh.indices, parts);
+    let totloop = polys.loops();
+    let totpoly = polys.faces();
+    let (edge_verts, corner_edges) = polygon_edge_topology(polys.corner_verts(), polys.offsets());
     let totedge = edge_verts.len();
     let (material_names, submesh_material_slots) = blend_material_slots(name, mesh, materials);
     let mat_slots = material_names.len() as i16;
@@ -1774,11 +1813,11 @@ fn mesh_to_blend_flat(
         (0, 0, 0)
     };
     // Optional: authored normals
-    let custom_normals = custom_normals::CustomNormalLayer::allocate(&mut ptrs, mesh)?;
+    let custom_normals = custom_normals::CustomNormalLayer::allocate(&mut ptrs, mesh, &polys)?;
     // Optional: mesh steps (a submaterial's graph reads them)
     let mesh_steps = mesh_steps::MeshStepLayers::allocate(&mut ptrs, mesh, materials);
     // Optional: the clothing zone of each face (a character piece)
-    let face_zones = face_zones::FaceZoneLayer::allocate(&mut ptrs, mesh);
+    let face_zones = face_zones::FaceZoneLayer::allocate(&mut ptrs, mesh, &polys);
 
     // Vertex groups: decal masks + one group per skin joint.
     let deform = deform_groups::deform_groups(vertex_groups, mesh.skin.as_ref(), totvert);
@@ -1833,35 +1872,35 @@ fn mesh_to_blend_flat(
 
     // ── Geometry data ─────────────────────────────────────────────────────────
 
-    // poly_offsets: [0, 3, 6, ..., totloop] — totpoly+1 entries (sentinel at end)
-    let poly_offsets: Vec<i32> = (0..=totpoly as i32).map(|i| i * 3).collect();
-
-    let raw_poly_offsets = ints_data(&poly_offsets);
+    // poly_offsets: totpoly+1 entries (sentinel at end)
+    let raw_poly_offsets = ints_data(polys.offsets());
 
     // corner_vert[i] = vertex index for loop corner i
-    let corner_verts: Vec<i32> = mesh.indices.iter().map(|&i| i as i32).collect();
+    let corner_verts: Vec<i32> = polys.corner_verts().iter().map(|&i| i as i32).collect();
 
     let raw_position   = floats3_data(&mesh.positions);
     let raw_edge_verts = ints2_data(&edge_verts);
     let raw_corner_vert = ints_data(&corner_verts);
     let raw_corner_edge = ints_data(&corner_edges);
 
-    // Per-polygon material index: fill from submesh ranges
-    let mut material_indices: Vec<i32> = vec![0; totpoly];
+    // Per-triangle material index: fill from submesh ranges
+    let triangles = mesh.indices.len() / 3;
+    let mut triangle_materials: Vec<i32> = vec![0; triangles];
     for (submesh_idx, submesh) in mesh.submeshes.iter().enumerate() {
         let mat_idx = submesh_material_slots.get(submesh_idx).copied().unwrap_or(0);
         let start_face = submesh.first_index / 3;
         let num_faces = submesh.num_indices / 3;
         for i in 0..num_faces {
-            if (start_face + i) < totpoly as u32 {
-                material_indices[(start_face + i) as usize] = mat_idx as i32;
+            if (start_face + i) < triangles as u32 {
+                triangle_materials[(start_face + i) as usize] = mat_idx as i32;
             }
         }
     }
+    let mut material_indices = polys.faces_of(&triangle_materials);
     // A POM decal face bound to the host under it moves to a split slot that
     // repeats the decal material (decal_host, WOR-2500).
     let decal_host = decal_host::DecalHostLayers::allocate(
-        &mut ptrs, mesh, materials, &material_indices, mat_slots as usize,
+        &mut ptrs, mesh, &polys, materials, &triangle_materials, mat_slots as usize, parts,
     );
     let mut mesh_slot_ptrs = material_ptrs.clone();
     if let Some(split) = &decal_host {
@@ -1876,15 +1915,15 @@ fn mesh_to_blend_flat(
     let raw_uv = mesh
         .uvs
         .as_ref()
-        .map(|uvs| expanded_blender_uv_data(&mesh.indices, uvs));
+        .map(|uvs| expanded_blender_uv_data(polys.corner_verts(), uvs));
     let raw_uv2 = mesh
         .secondary_uvs
         .as_ref()
-        .map(|uvs| expanded_blender_uv_data(&mesh.indices, uvs));
+        .map(|uvs| expanded_blender_uv_data(polys.corner_verts(), uvs));
 
     // Expand per-vertex colors → per-loop
     let raw_color: Option<Vec<u8>> = mesh.colors.as_ref().map(|colors| {
-        let expanded: Vec<[u8; 4]> = mesh.indices.iter().map(|&i| colors[i as usize]).collect();
+        let expanded: Vec<[u8; 4]> = polys.corner_verts().iter().map(|&i| colors[i as usize]).collect();
         bytes4_data(&expanded)
     });
 
@@ -2149,6 +2188,8 @@ struct MeshObjectExport {
     name: String,
     mesh: Mesh,
     vertex_groups: Option<Vec<VertexGroup>>,
+    /// The border-cut part of each triangle (`subset_parts`).
+    parts: Option<Vec<u32>>,
 }
 
 fn empty_anchor_mesh() -> Mesh {
@@ -2627,6 +2668,7 @@ fn build_native_blend_asset(
             &mesh_entry.materials,
             &nmc_under_scene_axes(nmc, &job.mesh_name),
             vgroups.as_ref(),
+            mesh_entry.parts.as_deref(),
         )?
     } else {
         let mut placement_mesh;
@@ -2640,7 +2682,8 @@ fn build_native_blend_asset(
         } else {
             (job.mesh_name.as_str(), &mesh_entry.mesh, mesh_entry.nmc.as_ref())
         };
-        mesh_to_blend(
+        // The scene-axes copy keeps the face order, so the parts still apply.
+        mesh_parts_to_blend(
             mesh_name,
             mesh,
             &mesh_entry.materials,
@@ -2650,6 +2693,7 @@ fn build_native_blend_asset(
             // the shape keys animate here, with their mesh.
             &[],
             clips,
+            mesh_entry.parts.as_deref(),
         )?
     };
     // Extract link data from uncompressed bytes before compressing for storage
@@ -2937,6 +2981,23 @@ fn subset_mesh_for_submeshes(
     (subset, remap_vertex_groups(vertex_groups, &old_to_new))
 }
 
+/// The parts of the triangles `Mesh::subset(submesh_indices)` keeps, in its
+/// order (submesh by submesh; a triangle with an out-of-range index dropped).
+fn subset_parts(mesh: &Mesh, submesh_indices: &[usize], parts: Option<&[u32]>) -> Option<Vec<u32>> {
+    let parts = parts?;
+    let mut kept = Vec::new();
+    for source in submesh_indices.iter().filter_map(|&index| mesh.submeshes.get(index)) {
+        let start = (source.first_index as usize).min(mesh.indices.len());
+        let end = (start + source.num_indices as usize).min(mesh.indices.len());
+        for (offset, tri) in mesh.indices[start..end].chunks_exact(3).enumerate() {
+            if tri.iter().all(|&i| (i as usize) < mesh.positions.len()) {
+                kept.push(parts[start / 3 + offset]);
+            }
+        }
+    }
+    Some(kept)
+}
+
 fn local_material_slot_map(
     mesh: &Mesh,
     global_slot_by_material_id: &HashMap<u32, usize>,
@@ -2967,6 +3028,7 @@ fn allocate_mesh_block(
     submesh_slot_by_material_id: &HashMap<u32, usize>,
     mut material_slot_indices: Vec<usize>,
     materials: &Option<crate::mtl::MtlFile>,
+    parts: Option<&[u32]>,
 ) -> Result<MeshBlockData, Error> {
     // Parity guard (docs/superpowers/plans/2026-10-14-glb-blend-parity.md): no `..` — a new Mesh field must be written
     // here or named as a gap.
@@ -2987,9 +3049,11 @@ fn allocate_mesh_block(
         morph_targets: _, // PARITY GAP (plan D): NMC hierarchy assets get no shape keys
     } = mesh;
     let totvert = mesh.positions.len();
-    let totloop = mesh.indices.len();
-    let totpoly = totloop / 3;
-    let (edge_verts, corner_edges) = triangle_edge_topology(&mesh.indices);
+    // Each part of the decal host split is one polygon (polygons, WOR-2582).
+    let polys = polygons::Polygons::new(&mesh.indices, parts);
+    let totloop = polys.loops();
+    let totpoly = polys.faces();
+    let (edge_verts, corner_edges) = polygon_edge_topology(polys.corner_verts(), polys.offsets());
     let totedge = edge_verts.len();
 
     let object_ptr = ptrs.alloc();
@@ -3034,9 +3098,9 @@ fn allocate_mesh_block(
     } else {
         (0, 0, 0)
     };
-    let custom_normals = custom_normals::CustomNormalLayer::allocate(ptrs, mesh)?;
+    let custom_normals = custom_normals::CustomNormalLayer::allocate(ptrs, mesh, &polys)?;
     let mesh_steps = mesh_steps::MeshStepLayers::allocate(ptrs, mesh, materials);
-    let face_zones = face_zones::FaceZoneLayer::allocate(ptrs, mesh);
+    let face_zones = face_zones::FaceZoneLayer::allocate(ptrs, mesh, &polys);
     let deform = deform_groups::deform_groups(vertex_groups, mesh.skin.as_ref(), totvert).map(|groups| {
         let block_ptrs = deform_groups::DeformGroupPtrs::allocate(ptrs, &groups);
         (groups, block_ptrs)
@@ -3045,14 +3109,14 @@ fn allocate_mesh_block(
         (p.first(), p.last(), groups.names.len() as u64, p.custom_data_layer)
     });
 
-    let poly_offsets = (0..=totpoly as i32).map(|i| i * 3).collect::<Vec<_>>();
-    let raw_poly_offsets = ints_data(&poly_offsets);
-    let corner_verts = mesh.indices.iter().map(|&i| i as i32).collect::<Vec<_>>();
+    let raw_poly_offsets = ints_data(polys.offsets());
+    let corner_verts = polys.corner_verts().iter().map(|&i| i as i32).collect::<Vec<_>>();
     let raw_position = floats3_data(&mesh.positions);
     let raw_edge_verts = ints2_data(&edge_verts);
     let raw_corner_vert = ints_data(&corner_verts);
     let raw_corner_edge = ints_data(&corner_edges);
-    let mut material_indices = vec![0; totpoly];
+    let triangles = mesh.indices.len() / 3;
+    let mut triangle_materials = vec![0; triangles];
     for submesh in &mesh.submeshes {
         let mat_idx = submesh_slot_by_material_id
             .get(&submesh.material_id)
@@ -3061,14 +3125,15 @@ fn allocate_mesh_block(
         let start_face = submesh.first_index / 3;
         let num_faces = submesh.num_indices / 3;
         for i in 0..num_faces {
-            if (start_face + i) < totpoly as u32 {
-                material_indices[(start_face + i) as usize] = mat_idx as i32;
+            if (start_face + i) < triangles as u32 {
+                triangle_materials[(start_face + i) as usize] = mat_idx as i32;
             }
         }
     }
+    let mut material_indices = polys.faces_of(&triangle_materials);
     // POM decal faces bound to a host move to split slots (decal_host, WOR-2500).
     let decal_host = decal_host::DecalHostLayers::allocate(
-        ptrs, mesh, materials, &material_indices, material_slot_indices.len(),
+        ptrs, mesh, &polys, materials, &triangle_materials, material_slot_indices.len(), parts,
     );
     if let Some(split) = &decal_host {
         material_indices = split.material_indices().to_vec();
@@ -3079,14 +3144,14 @@ fn allocate_mesh_block(
     let raw_uv = mesh
         .uvs
         .as_ref()
-        .map(|uvs| expanded_blender_uv_data(&mesh.indices, uvs));
+        .map(|uvs| expanded_blender_uv_data(polys.corner_verts(), uvs));
     let raw_uv2 = mesh
         .secondary_uvs
         .as_ref()
-        .map(|uvs| expanded_blender_uv_data(&mesh.indices, uvs));
+        .map(|uvs| expanded_blender_uv_data(polys.corner_verts(), uvs));
     let raw_color = mesh.colors.as_ref().map(|colors| {
-        let expanded = mesh
-            .indices
+        let expanded = polys
+            .corner_verts()
             .iter()
             .map(|&i| colors.get(i as usize).copied().unwrap_or([255, 255, 255, 255]))
             .collect::<Vec<_>>();
@@ -3310,6 +3375,7 @@ fn mesh_to_blend_hierarchy(
     materials: &Option<crate::mtl::MtlFile>,
     nmc: &NodeMeshCombo,
     vertex_groups: Option<&Vec<VertexGroup>>,
+    parts: Option<&[u32]>,
 ) -> Result<Vec<u8>, Error> {
     let (material_names, full_submesh_slots) = blend_material_slots(name, mesh, materials);
     let mut submesh_slot_by_material_id = HashMap::new();
@@ -3339,6 +3405,7 @@ fn mesh_to_blend_hierarchy(
             name: nmc_export_names[node_index].clone(),
             mesh: node_mesh,
             vertex_groups: node_vertex_groups,
+            parts: subset_parts(mesh, submesh_indices, parts),
         });
     }
     let wrapper_name = strip_lod_suffix(name);
@@ -3380,6 +3447,7 @@ fn mesh_to_blend_hierarchy(
                         &local_slot_by_material_id,
                         material_slot_indices,
                         materials,
+                        object.parts.as_deref(),
                     )
                 })
                 .transpose()
@@ -3390,6 +3458,7 @@ fn mesh_to_blend_hierarchy(
             name: name.to_string(),
             mesh: empty_anchor_mesh(),
             vertex_groups: None,
+            parts: None,
         };
         let (local_slot_by_material_id, material_slot_indices) =
             local_material_slot_map(&fallback_object.mesh, &submesh_slot_by_material_id);
@@ -3400,6 +3469,7 @@ fn mesh_to_blend_hierarchy(
             &local_slot_by_material_id,
             material_slot_indices,
             materials,
+            None,
         )?;
         Some((fallback_object, fallback_block))
     } else {
@@ -4871,9 +4941,15 @@ mod custom_normals;
 mod mesh_steps;
 mod face_zones;
 mod decal_host;
+mod decal_host_cut_path;
+mod decal_host_polygon;
+mod decal_host_split;
+mod polygons;
 mod nearest_triangle;
 #[cfg(test)]
 mod tests_decal_host;
+#[cfg(test)]
+mod tests_decal_host_split;
 mod mesh_modifiers;
 #[cfg(test)]
 mod tests_custom_normals;

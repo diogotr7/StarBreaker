@@ -820,10 +820,31 @@ mesh to make it (`pipeline/blend_assembly/decal_host.rs`).
   `PARALLAX_OCCLUSION_MAPPING`. A host slot is any other family except
   MeshDecal, Illum, GlassPBR, Hologram, HologramCIG, Shield_Holo and UIMesh
   (NoDraw and unknown families are hosts).
+- **Border cut** (WOR-2527, the add-on's rule from WOR-2488). Before the
+  binding, a POM decal face that lies across a host border is cut along it
+  (`decal_host_split.rs`). A host border is a host edge with one host face,
+  or with host faces of different materials; border edges join into chains.
+  Edges are matched by position, not vertex index, so a UV or normal seam
+  (vertex copies at one position) inside one host material is no border. A face is cut along each chain run that crosses it, and a cut
+  corner blends the face's own corner values (UVs, normals, colour, skin), so
+  the decal keeps its UVs and authored normals. The parts are triangulated in
+  the place of their face; the submesh ranges grow with them. The GLB keeps
+  these triangles. The `.blend` writer joins the triangles of each part back
+  into one polygon (`polygons.rs`, WOR-2582), so no needle triangle at a cut
+  corner can flip under the decal offset; a part whose outline is not one
+  closed loop stays triangles.
 - **Binding.** Per mesh object (per NMC node mesh in a hierarchy asset), each
-  POM decal face takes the host triangle whose surface is closest to the face
-  centre (the mean of its corners), with no distance limit. A degenerate host
-  triangle binds nothing; the face keeps its slot.
+  POM decal part takes the host triangle straight under it, as the add-on
+  does. A part is the triangles the cut wrote for one polygon (a cut part, or
+  an uncut triangle); the cut records the part of each triangle and the writer
+  carries it through the node subsets (WOR-2531). The lookup starts at the
+  centre of the part's largest triangle: the first hit of a ray down that
+  triangle's normal, up only when the ray down meets nothing, no further than
+  the part's size (the largest distance of a corner from its first corner). A
+  part that no ray meets takes the host triangle whose surface is closest to
+  that centre. All triangles of a part take the same host, so a small or
+  sliver triangle of a cut part does not bind alone to a nearer host beside it.
+  A degenerate host triangle binds nothing; the part keeps its slot.
 - **Slots.** Each (decal slot, host slot) pair that binds gets one extra
   material slot, appended after the mesh's own slots in sorted pair order. The
   extra slot repeats the decal slot's material; the bound faces move to it.
@@ -839,8 +860,11 @@ mesh to make it (`pipeline/blend_assembly/decal_host.rs`).
   space and clamped, alpha as stored. Every other corner repeats its own plain
   value. The decal's own `UVMap`, `UVMap.001` and `Color` are unchanged: host
   nodes read the `starbreaker_decal_host_*` layers, decal nodes the plain ones.
+- **`starbreaker_decal_host_cut`** (mesh ID property, int 1): written on every
+  mesh with a POM decal face; it marks the border cut and the ray binding.
 - A mesh asset on disk with a POM decal face but no
-  `starbreaker_decal_host_slots` is written again.
+  `starbreaker_decal_host_slots` or no `starbreaker_decal_host_cut` is written
+  again.
 
 ## Light Records
 

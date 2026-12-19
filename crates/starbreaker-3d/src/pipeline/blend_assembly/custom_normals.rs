@@ -8,18 +8,20 @@
 //! `starbreaker_blend::custom_normals` does the encoding; this module wraps it
 //! in the writers' block pattern:
 //!
-//! - [`CustomNormalLayer::allocate`]: encode a mesh's normals (none → `None`)
+//! - [`CustomNormalLayer::allocate`]: encode a mesh's normals on the faces the
+//!   writer writes (`polygons::Polygons`; none → `None`)
 //!   and reserve the name / `AttributeArray` / raw-data pointers.
 //! - [`CustomNormalLayer::attribute`]: the `Attribute` entry for the mesh's
 //!   attribute array.
 //! - [`CustomNormalLayer::write`]: the name, array and data blocks.
 
-use starbreaker_blend::custom_normals::{encode_vertex_normals, short2_data, CUSTOM_NORMAL_ATTRIBUTE};
+use starbreaker_blend::custom_normals::{encode_polygon_normals, short2_data, CUSTOM_NORMAL_ATTRIBUTE};
 use starbreaker_blend::{
     build_attribute, build_attribute_array, write_block, PtrAlloc, ATTR_DOMAIN_CORNER, ATTR_TYPE_INT16_2D,
     SDNA_IDX_ATTRIBUTE_ARRAY,
 };
 
+use super::polygons::Polygons;
 use crate::error::Error;
 use crate::types::Mesh;
 
@@ -34,13 +36,14 @@ pub(super) struct CustomNormalLayer {
 }
 
 impl CustomNormalLayer {
-    /// Encode `mesh.normals` (`None` when the mesh has none). Errors when the
-    /// normals do not match the mesh (one per vertex, triangle indices).
-    pub fn allocate(ptrs: &mut PtrAlloc, mesh: &Mesh) -> Result<Option<Self>, Error> {
+    /// Encode `mesh.normals` on the faces the writer writes (`polys`; `None`
+    /// when the mesh has none). Errors when the normals do not match the mesh
+    /// (one per vertex).
+    pub fn allocate(ptrs: &mut PtrAlloc, mesh: &Mesh, polys: &Polygons) -> Result<Option<Self>, Error> {
         let Some(normals) = &mesh.normals else {
             return Ok(None);
         };
-        let encoded = encode_vertex_normals(&mesh.positions, &mesh.indices, normals).map_err(Error::Other)?;
+        let encoded = encode_polygon_normals(&mesh.positions, polys.corner_verts(), polys.offsets(), normals).map_err(Error::Other)?;
         Ok(Some(Self {
             name_ptr: ptrs.alloc(),
             array_ptr: ptrs.alloc(),

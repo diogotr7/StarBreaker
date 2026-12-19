@@ -365,20 +365,33 @@ pub fn ints2_data(values: &[[i32; 2]]) -> Vec<u8> {
     out
 }
 
-/// Build Blender 5.x generic edge topology from triangle corner vertices.
+/// Build Blender 5.x generic edge topology from triangle corner vertices
+/// (incomplete trailing indices are ignored).
 ///
 /// Blender's generic mesh topology requires `.edge_verts` on the EDGE domain
 /// and `.corner_edge` alongside `.corner_vert` on the CORNER domain.
 pub fn triangle_edge_topology(indices: &[u32]) -> (Vec<[i32; 2]>, Vec<i32>) {
+    let whole = indices.len() / 3 * 3;
+    let offsets: Vec<i32> = (0..=whole / 3).map(|face| face as i32 * 3).collect();
+    polygon_edge_topology(&indices[..whole], &offsets)
+}
+
+/// [`triangle_edge_topology`] for polygons: `corner_verts` with face
+/// `offsets` (one entry per face plus a final one, as Blender's
+/// `face_offset_indices`). Each face's corner `i` owns the edge to corner
+/// `i + 1`, wrapping to its first corner.
+pub fn polygon_edge_topology(corner_verts: &[u32], offsets: &[i32]) -> (Vec<[i32; 2]>, Vec<i32>) {
     let mut edge_map: FxHashMap<(u32, u32), i32> = FxHashMap::with_capacity_and_hasher(
-        indices.len() / 2,
+        corner_verts.len() / 2,
         Default::default(),
     );
-    let mut edge_verts = Vec::with_capacity(indices.len() / 2);
-    let mut corner_edges = Vec::with_capacity(indices.len());
+    let mut edge_verts = Vec::with_capacity(corner_verts.len() / 2);
+    let mut corner_edges = Vec::with_capacity(corner_verts.len());
 
-    for tri in indices.chunks_exact(3) {
-        for (a, b) in [(tri[0], tri[1]), (tri[1], tri[2]), (tri[2], tri[0])] {
+    for range in offsets.windows(2) {
+        let face = &corner_verts[range[0] as usize..range[1] as usize];
+        for (i, &a) in face.iter().enumerate() {
+            let b = face[(i + 1) % face.len()];
             let key = if a <= b { (a, b) } else { (b, a) };
             let edge_index = match edge_map.get(&key) {
                 Some(&index) => index,

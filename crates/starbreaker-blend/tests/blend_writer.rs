@@ -653,6 +653,15 @@ fn triangle_edge_topology_ignores_incomplete_trailing_indices() {
     assert_eq!(corner_edges, vec![0, 1, 2]);
 }
 
+#[test]
+fn polygon_edge_topology_wraps_each_face() {
+    // A quad and a triangle sharing the edge 1-2.
+    let (edges, corner_edges) = polygon_edge_topology(&[0, 1, 2, 3, 2, 1, 4], &[0, 4, 7]);
+
+    assert_eq!(edges, vec![[0, 1], [1, 2], [2, 3], [0, 3], [1, 4], [2, 4]]);
+    assert_eq!(corner_edges, vec![0, 1, 2, 3, 1, 4, 5]);
+}
+
 // ── Lamp field layout ─────────────────────────────────────────────────────────
 
 #[test]

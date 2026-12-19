@@ -4,16 +4,28 @@
 //! the mesh asset and the add-on no longer copies whole linked meshes.
 //!
 //! - [`submaterial_role`]: a submaterial is a host, a POM decal or neither.
-//! - [`plan_split`]: each POM decal face takes the host triangle nearest its
-//!   centre (`nearest_triangle`); a bound face moves to an extra material
-//!   slot for its (decal slot, host slot) pair, and the host's UV sets and
+//! - [`plan_split`]: each part of a POM decal face takes the host triangle
+//!   straight under it (WOR-2488: a ray down its normal, up only when the ray
+//!   down meets nothing, no further than its size; the nearest host triangle
+//!   when no ray meets one, `nearest_triangle`). The faces were first cut along
+//!   the host borders (`decal_host_split`), so each part lies over one host
+//!   material. A part is the triangles the cut wrote for one polygon (its
+//!   `parts` id, WOR-2531); as in the add-on, it looks up from the centre of
+//!   its largest triangle with the part's size as reach, so a sliver triangle
+//!   of a part binds with the part and not on its own. Without part ids each
+//!   triangle is its own part. The writers call it on each object they write
+//!   (one NMC node, or a whole flat mesh), so every host it sees shares the
+//!   decal's space (WOR-2550). A bound face
+//!   moves to an extra material slot for its (decal slot, host slot) pair, and the host's UV sets and
 //!   vertex colour at its corners go to the `starbreaker_decal_host_*` corner
 //!   layers. Weights are plane-barycentric (they extrapolate past the host
 //!   triangle, as `runtime/relief_pom_host.py` in the add-on does); colour is
 //!   interpolated in linear space, alpha as stored.
-//! - [`DecalHostLayers`]: the writers' block pattern (allocate, attribute
-//!   entries, blocks), like `mesh_steps::MeshStepLayers`, plus the
-//!   `starbreaker_decal_host_slots` mesh ID property.
+//! - [`DecalHostLayers`]: the split on the faces the writers write (each part
+//!   one polygon, `polygons`, WOR-2582) in the writers' block pattern
+//!   (allocate, attribute entries, blocks), like `mesh_steps::MeshStepLayers`, plus the
+//!   `starbreaker_decal_host_slots` and `starbreaker_decal_host_cut` mesh ID
+//!   properties.
 //! - [`needed_attributes`]: the names a reused mesh asset must hold.
 
 use std::collections::BTreeMap;
@@ -24,13 +36,19 @@ use starbreaker_blend::{
     ATTR_TYPE_FLOAT2, SDNA_IDX_ATTRIBUTE_ARRAY,
 };
 
+use super::decal_host_polygon::{cross, face_size, length, newell_normal, sub};
 use super::nearest_triangle::TriangleTree;
+use super::polygons::Polygons;
 use super::uv_to_blender;
 use crate::mtl::{MtlFile, ShaderFamily, SubMaterial};
 use crate::types::Mesh;
 
 /// The mesh ID property: per mesh slot, the host slot of a split slot, or -1.
 pub(crate) const HOST_SLOTS_PROPERTY: &str = "starbreaker_decal_host_slots";
+/// The mesh ID property (1) that marks a mesh whose POM decal faces were cut
+/// along the host borders and bound to the host straight under them (WOR-2527);
+/// a mesh asset without it was bound by the older nearest-host rule.
+pub(crate) const HOST_CUT_PROPERTY: &str = "starbreaker_decal_host_cut";
 /// The host's first UV set at each corner (CORNER / FLOAT2).
 pub(crate) const HOST_UV_LAYER: &str = "starbreaker_decal_host_uv";
 /// The host's second UV set at each corner (CORNER / FLOAT2).
@@ -71,7 +89,7 @@ pub(crate) fn submaterial_role(sub: &SubMaterial) -> SlotRole {
 }
 
 /// The role of each face, from its submesh's submaterial (`Other` without one).
-fn face_roles(mesh: &Mesh, materials: &Option<MtlFile>) -> Vec<SlotRole> {
+pub(super) fn face_roles(mesh: &Mesh, materials: &Option<MtlFile>) -> Vec<SlotRole> {
     let faces = mesh.indices.len() / 3;
     let mut roles = vec![SlotRole::Other; faces];
     let Some(mtl) = materials else {
@@ -102,12 +120,12 @@ fn has_role(mesh: &Mesh, materials: &Option<MtlFile>, role: SlotRole) -> bool {
         .any(|sub| submaterial_role(sub) == role)
 }
 
-/// The names a reused mesh asset must hold: the host-slots property when the
-/// mesh has a POM decal face (the writers put it on every such mesh, with
-/// all -1 when no face binds).
+/// The names a reused mesh asset must hold: the host-slots and host-cut
+/// properties when the mesh has a POM decal face (the writers put them on
+/// every such mesh, the slots all -1 when no face binds).
 pub(crate) fn needed_attributes(mesh: &Mesh, materials: &Option<MtlFile>) -> Vec<&'static str> {
     if has_role(mesh, materials, SlotRole::PomDecal) {
-        vec![HOST_SLOTS_PROPERTY]
+        vec![HOST_SLOTS_PROPERTY, HOST_CUT_PROPERTY]
     } else {
         Vec::new()
     }
@@ -191,18 +209,30 @@ pub(super) fn interpolate_color(colors: [[u8; 4]; 3], weights: [f64; 3]) -> [u8;
     out
 }
 
+/// The host triangle straight under a decal face (the add-on's `_host_under`,
+/// WOR-2488): the first hit of a ray from `centre` down `normal`, up only when
+/// the ray down meets nothing, no further than `reach` (the face's own size, as
+/// the border cut). A face that no ray meets takes the triangle nearest `centre`.
+fn host_under(tree: &TriangleTree, centre: [f64; 3], normal: [f64; 3], reach: f64) -> Option<usize> {
+    tree.ray_cast(centre, normal.map(|c| -c), reach)
+        .or_else(|| tree.ray_cast(centre, normal, reach))
+        .or_else(|| tree.nearest(centre))
+}
+
 fn interpolate_uv(uvs: [[f32; 2]; 3], weights: [f64; 3]) -> [f32; 2] {
     [0, 1].map(|axis| (0..3).map(|k| weights[k] * uvs[k][axis] as f64).sum::<f64>() as f32)
 }
 
 /// The split of `mesh`, whose face `f` is in material slot `material_indices[f]`
-/// of `slot_count`. `None` when the mesh has no POM decal face; with no host
+/// of `slot_count` and in part `parts[f]` of the border cut (`None`: each face
+/// is its own part). `None` when the mesh has no POM decal face; with no host
 /// face (or none that binds) the plan has no split slot, all -1 and no layers.
 pub(crate) fn plan_split(
     mesh: &Mesh,
     materials: &Option<MtlFile>,
     material_indices: &[i32],
     slot_count: usize,
+    parts: Option<&[u32]>,
 ) -> Option<SplitPlan> {
     let roles = face_roles(mesh, materials);
     if !roles.contains(&SlotRole::PomDecal) {
@@ -213,20 +243,37 @@ pub(crate) fn plan_split(
     let host_faces = (0..roles.len()).filter(|&face| roles[face] == SlotRole::Host).collect::<Vec<_>>();
     let tree = TriangleTree::new(host_faces.iter().map(|&face| corners(face).map(position)).collect());
 
+    // The POM decal triangles of each part, in face order.
+    let mut part_faces: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    for face in (0..roles.len()).filter(|&face| roles[face] == SlotRole::PomDecal) {
+        part_faces.entry(parts.map_or(face, |parts| parts[face] as usize)).or_default().push(face);
+    }
     // (decal face, host face, weights of the decal corners in the host triangle).
     let mut bound: Vec<(usize, usize, [[f64; 3]; 3])> = Vec::new();
-    for face in (0..roles.len()).filter(|&face| roles[face] == SlotRole::PomDecal) {
-        let points = corners(face).map(position);
+    for faces in part_faces.values() {
+        // The add-on's lookup point: the centre of the part's largest triangle;
+        // its reach: the part's size (its corners' largest distance from the first).
+        let area = |face: usize| {
+            let [a, b, c] = corners(face).map(position);
+            length(cross(sub(b, a), sub(c, a)))
+        };
+        let largest = faces.iter().copied().fold(faces[0], |best, face| if area(face) > area(best) { face } else { best });
+        let points = corners(largest).map(position);
         let centre = [0, 1, 2].map(|axis| (points[0][axis] + points[1][axis] + points[2][axis]) / 3.0);
-        let Some(host) = tree.nearest(centre).map(|index| host_faces[index]) else {
+        let part_points = faces.iter().flat_map(|&face| corners(face).map(position)).collect::<Vec<_>>();
+        let Some(host) =
+            host_under(&tree, centre, newell_normal(&points), face_size(&part_points)).map(|index| host_faces[index])
+        else {
             continue;
         };
         let [a, b, c] = corners(host).map(position);
-        let weights = points.map(|p| plane_barycentric(p, a, b, c));
-        let [Some(w0), Some(w1), Some(w2)] = weights else {
-            continue; // a degenerate host triangle: the face keeps its slot
-        };
-        bound.push((face, host, [w0, w1, w2]));
+        for &face in faces {
+            let weights = corners(face).map(|vertex| plane_barycentric(position(vertex), a, b, c));
+            let [Some(w0), Some(w1), Some(w2)] = weights else {
+                break; // a degenerate host triangle: the part keeps its slot
+            };
+            bound.push((face, host, [w0, w1, w2]));
+        }
     }
 
     let mut pairs = BTreeMap::new();
@@ -301,24 +348,28 @@ pub(super) struct DecalHostLayers {
 }
 
 impl DecalHostLayers {
-    /// The split ([`plan_split`]) of `mesh`, or `None` when it has no POM decal face.
+    /// The split ([`plan_split`]) of `mesh` on the faces the writer writes
+    /// (`polys`, whose polygons are the cut parts), or `None` when it has no
+    /// POM decal face.
     pub fn allocate(
         ptrs: &mut PtrAlloc,
         mesh: &Mesh,
+        polys: &Polygons,
         materials: &Option<MtlFile>,
         material_indices: &[i32],
         slot_count: usize,
+        parts: Option<&[u32]>,
     ) -> Option<Self> {
-        let plan = plan_split(mesh, materials, material_indices, slot_count)?;
+        let plan = plan_split(mesh, materials, material_indices, slot_count, parts)?;
         let mut values: Vec<(&'static str, i16, Vec<u8>)> = Vec::new();
         if let Some(uv) = &plan.host_uv {
-            values.push((HOST_UV_LAYER, ATTR_TYPE_FLOAT2, floats2_data(uv)));
+            values.push((HOST_UV_LAYER, ATTR_TYPE_FLOAT2, floats2_data(&polys.corners(uv))));
         }
         if let Some(uv) = &plan.host_uv2 {
-            values.push((HOST_UV2_LAYER, ATTR_TYPE_FLOAT2, floats2_data(uv)));
+            values.push((HOST_UV2_LAYER, ATTR_TYPE_FLOAT2, floats2_data(&polys.corners(uv))));
         }
         if let Some(color) = &plan.host_color {
-            values.push((HOST_COLOR_LAYER, ATTR_TYPE_BYTE_COLOR, bytes4_data(color)));
+            values.push((HOST_COLOR_LAYER, ATTR_TYPE_BYTE_COLOR, bytes4_data(&polys.corners(color))));
         }
         let layers = values
             .into_iter()
@@ -333,13 +384,16 @@ impl DecalHostLayers {
             .collect();
         let properties = allocate_idprop_blocks(
             ptrs,
-            vec![(HOST_SLOTS_PROPERTY.to_string(), IdPropValue::IntArray(plan.host_slots))],
+            vec![
+                (HOST_SLOTS_PROPERTY.to_string(), IdPropValue::IntArray(plan.host_slots)),
+                (HOST_CUT_PROPERTY.to_string(), IdPropValue::Int(1)),
+            ],
         )?;
         Some(Self {
-            loops: mesh.indices.len(),
+            loops: polys.loops(),
             layers,
             properties,
-            material_indices: plan.material_indices,
+            material_indices: polys.faces_of(&plan.material_indices),
             split_slots: plan.split_slots,
         })
     }

@@ -1,8 +1,11 @@
-//! Nearest-triangle search for the decal host split (`decal_host`).
+//! Triangle search for the decal host split (`decal_host`, `decal_host_split`).
 //!
 //! - [`TriangleTree`]: a bounding-volume tree over triangles. [`TriangleTree::nearest`]
 //!   returns the triangle whose surface is closest to a point, as Blender's
 //!   `BVHTree.find_nearest` does for the add-on's host search.
+//!   [`TriangleTree::ray_cast`] returns the first triangle a ray meets within a
+//!   reach, either side facing (`BVHTree.ray_cast`).
+//!   [`TriangleTree::overlapping`] returns the triangles whose boxes meet a box.
 //! - [`closest_point_on_triangle`]: the closest point of one triangle to a point.
 
 /// Triangles in one leaf at most.
@@ -112,6 +115,122 @@ impl TriangleTree {
         }
         best.map(|(_, index)| index)
     }
+
+    /// The first triangle (either side) hit by the ray from `origin` along unit
+    /// `direction` within `reach`, as Blender's `BVHTree.ray_cast` with a
+    /// distance; a tie goes to the lower index.
+    pub fn ray_cast(&self, origin: Vec3, direction: Vec3, reach: f64) -> Option<usize> {
+        if self.nodes.is_empty() {
+            return None;
+        }
+        let mut best: Option<(f64, usize)> = None;
+        let mut stack = vec![0usize];
+        while let Some(node_index) = stack.pop() {
+            let node = self.nodes[node_index];
+            let limit = best.map_or(reach, |(t, _)| t);
+            if !ray_meets_box(&node, origin, direction, limit) {
+                continue;
+            }
+            match node.kind {
+                NodeKind::Leaf { start, count } => {
+                    for &index in &self.order[start..start + count] {
+                        let Some(t) = ray_triangle(origin, direction, &self.triangles[index]) else {
+                            continue;
+                        };
+                        let better = match best {
+                            None => t <= reach,
+                            Some((best_t, best_index)) => t < best_t || (t == best_t && index < best_index),
+                        };
+                        if better {
+                            best = Some((t, index));
+                        }
+                    }
+                }
+                NodeKind::Inner { left, right } => {
+                    stack.push(right);
+                    stack.push(left);
+                }
+            }
+        }
+        best.map(|(_, index)| index)
+    }
+
+    /// The triangles whose bounding box meets the box `min..max`, in index order.
+    pub fn overlapping(&self, min: Vec3, max: Vec3) -> Vec<usize> {
+        let mut found = Vec::new();
+        let mut stack = if self.nodes.is_empty() { Vec::new() } else { vec![0usize] };
+        let meets = |lo: Vec3, hi: Vec3| (0..3).all(|axis| lo[axis] <= max[axis] && hi[axis] >= min[axis]);
+        while let Some(node_index) = stack.pop() {
+            let node = self.nodes[node_index];
+            if !meets(node.min, node.max) {
+                continue;
+            }
+            match node.kind {
+                NodeKind::Leaf { start, count } => {
+                    for &index in &self.order[start..start + count] {
+                        let tri = &self.triangles[index];
+                        let lo = [0, 1, 2].map(|axis| tri.iter().map(|p| p[axis]).fold(f64::INFINITY, f64::min));
+                        let hi = [0, 1, 2].map(|axis| tri.iter().map(|p| p[axis]).fold(f64::NEG_INFINITY, f64::max));
+                        if meets(lo, hi) {
+                            found.push(index);
+                        }
+                    }
+                }
+                NodeKind::Inner { left, right } => {
+                    stack.push(right);
+                    stack.push(left);
+                }
+            }
+        }
+        found.sort_unstable();
+        found
+    }
+}
+
+/// Whether the ray meets the node's box within `limit` (slab test).
+fn ray_meets_box(node: &Node, origin: Vec3, direction: Vec3, limit: f64) -> bool {
+    let (mut near, mut far) = (0.0f64, limit);
+    for axis in 0..3 {
+        if direction[axis] == 0.0 {
+            if origin[axis] < node.min[axis] || origin[axis] > node.max[axis] {
+                return false;
+            }
+            continue;
+        }
+        let (a, b) = ((node.min[axis] - origin[axis]) / direction[axis], (node.max[axis] - origin[axis]) / direction[axis]);
+        near = near.max(a.min(b));
+        far = far.min(a.max(b));
+        if near > far {
+            return false;
+        }
+    }
+    true
+}
+
+/// The distance along the ray to the triangle (either side), or `None` (Möller-Trumbore).
+fn ray_triangle(origin: Vec3, direction: Vec3, tri: &[Vec3; 3]) -> Option<f64> {
+    let (e1, e2) = (sub(tri[1], tri[0]), sub(tri[2], tri[0]));
+    let p = cross(direction, e2);
+    let det = dot(e1, p);
+    if det == 0.0 {
+        return None;
+    }
+    let s = sub(origin, tri[0]);
+    let u = dot(s, p) / det;
+    if !(0.0..=1.0).contains(&u) {
+        return None;
+    }
+    let q = cross(s, e1);
+    let v = dot(direction, q) / det;
+    if v < 0.0 || u + v > 1.0 {
+        return None;
+    }
+    let t = dot(e2, q) / det;
+    (t >= 0.0).then_some(t)
+}
+
+fn cross(a: Vec3, b: Vec3) -> Vec3 {
+    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
 }
 
 fn centroid(tri: &[Vec3; 3]) -> Vec3 {
@@ -215,6 +334,44 @@ mod tests {
             let p = [(k * 37 % 230) as f64 * 0.1 - 1.0, (k * 53 % 170) as f64 * 0.1 - 1.0, (k % 9) as f64 * 0.2 - 0.4];
             assert_eq!(tree.nearest(p), Some(brute_nearest(&triangles, p)), "query {p:?}");
         }
+    }
+
+    #[test]
+    fn ray_takes_the_first_hit_within_reach() {
+        let floor = |z: f64| [[0.0, 0.0, z], [2.0, 0.0, z], [0.0, 2.0, z]];
+        let tree = TriangleTree::new(vec![floor(-1.0), floor(0.0), floor(0.5)]);
+        assert_eq!(tree.ray_cast([0.5, 0.5, 0.2], [0.0, 0.0, -1.0], 2.0), Some(1));
+        assert_eq!(tree.ray_cast([0.5, 0.5, 0.2], [0.0, 0.0, 1.0], 2.0), Some(2));
+        assert_eq!(tree.ray_cast([0.5, 0.5, 0.2], [0.0, 0.0, -1.0], 0.1), None);
+        assert_eq!(tree.ray_cast([3.0, 3.0, 0.2], [0.0, 0.0, -1.0], 2.0), None);
+    }
+
+    #[test]
+    fn ray_matches_brute_force() {
+        let mut triangles = Vec::new();
+        for i in 0..20 {
+            for j in 0..15 {
+                let (x, y, z) = (i as f64, j as f64, ((i * 7 + j * 3) % 5) as f64 * 0.1);
+                triangles.push([[x, y, z], [x + 1.0, y, z], [x, y + 1.0, z + 0.05]]);
+            }
+        }
+        let tree = TriangleTree::new(triangles.clone());
+        for k in 0..200 {
+            let p = [(k * 37 % 230) as f64 * 0.1 - 1.0, (k * 53 % 170) as f64 * 0.1 - 1.0, 2.0];
+            let brute = (0..triangles.len())
+                .filter_map(|i| ray_triangle(p, [0.0, 0.0, -1.0], &triangles[i]).map(|t| (t, i)))
+                .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))
+                .map(|(_, i)| i);
+            assert_eq!(tree.ray_cast(p, [0.0, 0.0, -1.0], 10.0), brute, "query {p:?}");
+        }
+    }
+
+    #[test]
+    fn overlap_finds_the_boxes_that_meet() {
+        let tri = |x: f64| [[x, 0.0, 0.0], [x + 1.0, 0.0, 0.0], [x, 1.0, 0.0]];
+        let tree = TriangleTree::new((0..10).map(|i| tri(i as f64 * 2.0)).collect());
+        assert_eq!(tree.overlapping([2.5, 0.5, -1.0], [4.0, 0.6, 1.0]), vec![1, 2]);
+        assert!(tree.overlapping([0.0, 2.0, 0.0], [20.0, 3.0, 0.0]).is_empty());
     }
 
     #[test]

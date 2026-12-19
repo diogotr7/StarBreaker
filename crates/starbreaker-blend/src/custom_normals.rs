@@ -7,14 +7,18 @@
 //! Unlike a free `FLOAT3` `custom_normal` attribute, this encoding follows the
 //! surface when an Armature modifier or shape key deforms the mesh.
 //!
-//! [`encode_vertex_normals`] mirrors Blender 5.1's
+//! [`encode_polygon_normals`] mirrors Blender 5.1's
 //! `normals_split_custom_set_from_vertices` (`mesh_normals.cc`) for a smooth
-//! triangle list with no sharp edges or faces: the same fans (split at
-//! boundary, non-manifold and flipped-winding edges), the same fan normals
+//! polygon mesh with no sharp edges or faces: the same face normals
+//! (`face_normal_calc`: two edges of a triangle, the diagonals of a quad,
+//! Newell's sum for a larger face), the same fans (split at boundary,
+//! non-manifold and flipped-winding edges), the same fan normals
 //! (angle-weighted face normals, `safe_acos_approx`) and the same space
 //! definition, so Blender decodes exactly the given normals.
-//! [`decode_corner_normals`] is the reverse (Blender's corner normals for given
-//! data), used to verify an encoding. [`short2_data`] serializes the result.
+//! [`decode_polygon_normals`] is the reverse (Blender's corner normals for
+//! given data), used to verify an encoding. [`encode_vertex_normals`] and
+//! [`decode_corner_normals`] are the same for a triangle list.
+//! [`short2_data`] serializes the result.
 
 /// Name of the custom-normal attribute (corner domain, `INT16_2D`).
 pub const CUSTOM_NORMAL_ATTRIBUTE: &str = "custom_normal";
@@ -235,17 +239,53 @@ fn traverse_fan(corners: &[CornerInfo], edges: &[EdgeInfo], start: usize, fan: &
     }
 }
 
-fn validate(positions: &[V3], indices: &[u32], corner_values: usize) -> Result<(), String> {
+/// The face offsets of a triangle list (`indices`, three per face).
+fn triangle_offsets(indices: &[u32]) -> Result<Vec<i32>, String> {
     if indices.len() % 3 != 0 {
         return Err(format!("custom normals: {} indices is not a triangle list", indices.len()));
     }
-    if corner_values != indices.len() {
-        return Err(format!("custom normals: {corner_values} corner values for {} corners", indices.len()));
+    Ok((0..=indices.len() / 3).map(|face| face as i32 * 3).collect())
+}
+
+fn validate(positions: &[V3], corner_verts: &[u32], offsets: &[i32], corner_values: usize) -> Result<(), String> {
+    let well_formed = offsets.first() == Some(&0)
+        && offsets.last() == Some(&(corner_verts.len() as i32))
+        && offsets.windows(2).all(|w| w[1] - w[0] >= 3);
+    if !well_formed {
+        return Err(format!("custom normals: face offsets do not cover {} corners in faces of 3 or more", corner_verts.len()));
     }
-    if let Some(&bad) = indices.iter().find(|&&i| i as usize >= positions.len()) {
+    if corner_values != corner_verts.len() {
+        return Err(format!("custom normals: {corner_values} corner values for {} corners", corner_verts.len()));
+    }
+    if let Some(&bad) = corner_verts.iter().find(|&&i| i as usize >= positions.len()) {
         return Err(format!("custom normals: index {bad} out of range for {} vertices", positions.len()));
     }
     Ok(())
+}
+
+/// `face_normal_calc`: a triangle's two edges, a quad's diagonals, Newell's
+/// sum for a larger face; +Z for a degenerate face.
+fn face_normal(positions: &[V3], face: &[u32]) -> V3 {
+    let p = |i: usize| positions[face[i] as usize];
+    let n = match face.len() {
+        3 => cross(sub(p(0), p(1)), sub(p(1), p(2))),
+        4 => cross(sub(p(0), p(2)), sub(p(1), p(3))),
+        len => {
+            let mut sum = [0.0f32; 3];
+            let mut prev = p(len - 1);
+            for i in 0..len {
+                let cur = p(i);
+                // `add_newell_cross_v3_v3v3`
+                sum[0] += (prev[1] - cur[1]) * (prev[2] + cur[2]);
+                sum[1] += (prev[2] - cur[2]) * (prev[0] + cur[0]);
+                sum[2] += (prev[0] - cur[0]) * (prev[1] + cur[1]);
+                prev = cur;
+            }
+            sum
+        }
+    };
+    let n = normalize(n);
+    if n == [0.0; 3] { [0.0, 0.0, 1.0] } else { n }
 }
 
 /// Find `other` in the vertex's local edge list, adding it if new
@@ -260,17 +300,17 @@ fn local_edge(local_edges: &mut Vec<u32>, other: u32) -> usize {
     }
 }
 
-/// Walk every fan of a smooth triangle list (as `normals_calc_corners`),
-/// calling `visit(fan_corners, space)` with global corner indices.
-fn for_each_fan(positions: &[V3], indices: &[u32], mut visit: impl FnMut(&[usize], &Space)) {
-    let face_normals: Vec<V3> = indices
-        .chunks_exact(3)
-        .map(|t| {
-            let [a, b, c] = [positions[t[0] as usize], positions[t[1] as usize], positions[t[2] as usize]];
-            let n = normalize(cross(sub(a, b), sub(b, c)));
-            if n == [0.0; 3] { [0.0, 0.0, 1.0] } else { n }
-        })
-        .collect();
+/// Walk every fan of a smooth polygon mesh (`corner_verts`, face `offsets`;
+/// as `normals_calc_corners`), calling `visit(fan_corners, space)` with global
+/// corner indices.
+fn for_each_fan(positions: &[V3], indices: &[u32], offsets: &[i32], mut visit: impl FnMut(&[usize], &Space)) {
+    let face_range = |face: usize| offsets[face] as usize..offsets[face + 1] as usize;
+    let faces = offsets.len() - 1;
+    let face_normals: Vec<V3> = (0..faces).map(|face| face_normal(positions, &indices[face_range(face)])).collect();
+    let mut face_of_corner = vec![0usize; indices.len()];
+    for face in 0..faces {
+        face_of_corner[face_range(face)].fill(face);
+    }
     // vert -> faces in ascending order (Blender's `vert_to_face_map`; a face
     // using a vertex twice is listed twice).
     let mut offsets = vec![0usize; positions.len() + 1];
@@ -283,7 +323,7 @@ fn for_each_fan(positions: &[V3], indices: &[u32], mut visit: impl FnMut(&[usize
     let mut fill = offsets.clone();
     let mut vert_faces = vec![0usize; indices.len()];
     for (corner, &v) in indices.iter().enumerate() {
-        vert_faces[fill[v as usize]] = corner / 3;
+        vert_faces[fill[v as usize]] = face_of_corner[corner];
         fill[v as usize] += 1;
     }
 
@@ -297,9 +337,10 @@ fn for_each_fan(positions: &[V3], indices: &[u32], mut visit: impl FnMut(&[usize
         corners.clear();
         local_edges.clear();
         for &face in faces {
-            let start = face * 3;
-            let k = (0..3).find(|&k| indices[start + k] as usize == vert).unwrap_or(0);
-            let (prev, next) = (start + (k + 2) % 3, start + (k + 1) % 3);
+            let range = face_range(face);
+            let (start, len) = (range.start, range.len());
+            let k = (0..len).find(|&k| indices[start + k] as usize == vert).unwrap_or(0);
+            let (prev, next) = (start + (k + len - 1) % len, start + (k + 1) % len);
             let edge_prev = local_edge(&mut local_edges, indices[prev]);
             let edge_next = local_edge(&mut local_edges, indices[next]);
             corners.push(CornerInfo { face, corner: start + k, edge_prev, edge_next });
@@ -362,14 +403,17 @@ fn for_each_fan(positions: &[V3], indices: &[u32], mut visit: impl FnMut(&[usize
     }
 }
 
-/// Encode unit per-vertex normals of a smooth triangle list (`indices`, three
-/// per face) as `custom_normal` corner data. Each fan encodes the average of
-/// its corners' normals, as Blender does; normals are normalized first (a zero
-/// normal keeps Blender's default). Errors on a non-triangle index count, an
-/// out-of-range index, or a normal count that is not one per vertex.
-pub fn encode_vertex_normals(
+/// Encode unit per-vertex normals of a smooth polygon mesh (`corner_verts`,
+/// face `offsets` with a final entry, as Blender's `face_offset_indices`) as
+/// `custom_normal` corner data. Each fan encodes the average of its corners'
+/// normals, as Blender does; normals are normalized first (a zero normal keeps
+/// Blender's default). Errors on offsets that do not cover the corners in
+/// faces of three or more, an out-of-range index, or a normal count that is
+/// not one per vertex.
+pub fn encode_polygon_normals(
     positions: &[[f32; 3]],
-    indices: &[u32],
+    corner_verts: &[u32],
+    offsets: &[i32],
     vertex_normals: &[[f32; 3]],
 ) -> Result<Vec<[i16; 2]>, String> {
     if vertex_normals.len() != positions.len() {
@@ -379,14 +423,14 @@ pub fn encode_vertex_normals(
             positions.len()
         ));
     }
-    validate(positions, indices, indices.len())?;
+    validate(positions, corner_verts, offsets, corner_verts.len())?;
     let normals: Vec<V3> = vertex_normals.iter().map(|&n| normalize(n)).collect();
-    let mut out = vec![[0i16; 2]; indices.len()];
-    for_each_fan(positions, indices, |fan, space| {
+    let mut out = vec![[0i16; 2]; corner_verts.len()];
+    for_each_fan(positions, corner_verts, offsets, |fan, space| {
         let custom = if fan.len() < 2 {
-            normals[indices[fan[0]] as usize]
+            normals[corner_verts[fan[0]] as usize]
         } else {
-            let sum = fan.iter().fold([0.0f32; 3], |acc, &c| add(acc, normals[indices[c] as usize]));
+            let sum = fan.iter().fold([0.0f32; 3], |acc, &c| add(acc, normals[corner_verts[c] as usize]));
             scale(sum, 1.0 / fan.len() as f32)
         };
         let data = normal_to_data(space, custom);
@@ -398,16 +442,17 @@ pub fn encode_vertex_normals(
 }
 
 /// Decode `custom_normal` corner data to the corner normals Blender 5.1
-/// computes for a smooth triangle list (each fan decodes the average of its
-/// corners' data). Errors like [`encode_vertex_normals`].
-pub fn decode_corner_normals(
+/// computes for a smooth polygon mesh (each fan decodes the average of its
+/// corners' data). Errors like [`encode_polygon_normals`].
+pub fn decode_polygon_normals(
     positions: &[[f32; 3]],
-    indices: &[u32],
+    corner_verts: &[u32],
+    offsets: &[i32],
     custom: &[[i16; 2]],
 ) -> Result<Vec<[f32; 3]>, String> {
-    validate(positions, indices, custom.len())?;
-    let mut out = vec![[0.0f32; 3]; indices.len()];
-    for_each_fan(positions, indices, |fan, space| {
+    validate(positions, corner_verts, offsets, custom.len())?;
+    let mut out = vec![[0.0f32; 3]; corner_verts.len()];
+    for_each_fan(positions, corner_verts, offsets, |fan, space| {
         // int2 average with C++ integer division (truncation towards zero).
         let n = fan.len() as i32;
         let sum = fan
@@ -421,126 +466,28 @@ pub fn decode_corner_normals(
     Ok(out)
 }
 
+/// [`encode_polygon_normals`] for a triangle list (`indices`, three per face).
+pub fn encode_vertex_normals(
+    positions: &[[f32; 3]],
+    indices: &[u32],
+    vertex_normals: &[[f32; 3]],
+) -> Result<Vec<[i16; 2]>, String> {
+    encode_polygon_normals(positions, indices, &triangle_offsets(indices)?, vertex_normals)
+}
+
+/// [`decode_polygon_normals`] for a triangle list (`indices`, three per face).
+pub fn decode_corner_normals(
+    positions: &[[f32; 3]],
+    indices: &[u32],
+    custom: &[[i16; 2]],
+) -> Result<Vec<[f32; 3]>, String> {
+    decode_polygon_normals(positions, indices, &triangle_offsets(indices)?, custom)
+}
+
 /// Raw little-endian bytes of `short2` corner data (the attribute array's payload).
 pub fn short2_data(values: &[[i16; 2]]) -> Vec<u8> {
     values.iter().flat_map(|v| v.iter().flat_map(|s| s.to_le_bytes())).collect()
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    struct Fixture {
-        positions: Vec<[f32; 3]>,
-        normals: Vec<[f32; 3]>,
-        indices: Vec<u32>,
-        custom: Vec<[i16; 2]>,
-        corner_normals: Vec<[f32; 3]>,
-    }
-
-    /// The Blender 5.1 reference written by `tests/data/custom_normals_blender51.py`
-    /// (`normals_split_custom_set_from_vertices` on a mesh with cyclic and open
-    /// fans, a split seam, a non-manifold fin, flipped winding and a zero-area face).
-    fn fixture() -> Fixture {
-        let text = include_str!("../tests/data/custom_normals_blender51.txt");
-        let mut f = Fixture { positions: vec![], normals: vec![], indices: vec![], custom: vec![], corner_normals: vec![] };
-        for line in text.lines().filter(|l| !l.starts_with('#')) {
-            let mut parts = line.split_whitespace();
-            let tag = parts.next().unwrap();
-            let nums: Vec<f64> = parts.map(|p| p.parse().unwrap()).collect();
-            let v3 = |s: &[f64]| [s[0] as f32, s[1] as f32, s[2] as f32];
-            match tag {
-                "v" => {
-                    f.positions.push(v3(&nums[0..3]));
-                    f.normals.push(v3(&nums[3..6]));
-                }
-                "t" => f.indices.extend(nums.iter().map(|&i| i as u32)),
-                "c" => {
-                    f.custom.push([nums[0] as i16, nums[1] as i16]);
-                    f.corner_normals.push(v3(&nums[2..5]));
-                }
-                other => panic!("unknown fixture tag {other}"),
-            }
-        }
-        f
-    }
-
-    fn max_diff(a: [f32; 3], b: [f32; 3]) -> f32 {
-        (0..3).map(|i| (a[i] - b[i]).abs()).fold(0.0, f32::max)
-    }
-
-    #[test]
-    fn encode_matches_blender_reference() {
-        let f = fixture();
-        let custom = encode_vertex_normals(&f.positions, &f.indices, &f.normals).unwrap();
-        assert_eq!(custom.len(), f.indices.len());
-        for (corner, (got, want)) in custom.iter().zip(&f.custom).enumerate() {
-            assert_eq!(got, want, "corner {corner}: bit-exact with Blender");
-        }
-    }
-
-    #[test]
-    fn decode_matches_blender_corner_normals() {
-        let f = fixture();
-        let normals = decode_corner_normals(&f.positions, &f.indices, &f.custom).unwrap();
-        for (corner, (got, want)) in normals.iter().zip(&f.corner_normals).enumerate() {
-            assert!(max_diff(*got, *want) < 1e-5, "corner {corner}: {got:?} vs Blender {want:?}");
-        }
-    }
-
-    #[test]
-    fn round_trip_reproduces_vertex_normals() {
-        let f = fixture();
-        let custom = encode_vertex_normals(&f.positions, &f.indices, &f.normals).unwrap();
-        let normals = decode_corner_normals(&f.positions, &f.indices, &custom).unwrap();
-        // The zero-area triangle (last face) cannot carry a custom normal in
-        // Blender either: its corner spaces are degenerate.
-        let checked = f.indices.len() - 3;
-        for corner in 0..checked {
-            let want = f.normals[f.indices[corner] as usize];
-            assert!(max_diff(normals[corner], want) < 1e-3, "corner {corner}: {:?} vs {want:?}", normals[corner]);
-        }
-    }
-
-    #[test]
-    fn normal_equal_to_the_default_encodes_as_zero() {
-        // A flat quad: the default corner normal is +Z everywhere.
-        let positions = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0]];
-        let indices = [0, 1, 2, 0, 2, 3];
-        let custom = encode_vertex_normals(&positions, &indices, &[[0.0, 0.0, 1.0]; 4]).unwrap();
-        assert!(custom.iter().all(|c| *c == [0, 0]), "{custom:?}");
-    }
-
-    #[test]
-    fn non_unit_normals_are_normalized() {
-        let positions = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0]];
-        let indices = [0, 1, 2, 0, 2, 3];
-        let unit = [0.6f32, 0.0, 0.8];
-        let scaled = [unit[0] * 3.0, unit[1] * 3.0, unit[2] * 3.0];
-        let a = encode_vertex_normals(&positions, &indices, &[unit; 4]).unwrap();
-        let b = encode_vertex_normals(&positions, &indices, &[scaled; 4]).unwrap();
-        assert_eq!(a, b);
-    }
-
-    #[test]
-    fn mismatched_lengths_are_errors() {
-        let positions = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0]];
-        assert!(encode_vertex_normals(&positions, &[0, 1, 2], &[[0.0, 0.0, 1.0]; 2]).is_err());
-        assert!(encode_vertex_normals(&positions, &[0, 1, 3], &[[0.0, 0.0, 1.0]; 3]).is_err());
-        assert!(encode_vertex_normals(&positions, &[0, 1], &[[0.0, 0.0, 1.0]; 3]).is_err());
-        assert!(decode_corner_normals(&positions, &[0, 1, 2], &[[0, 0]; 2]).is_err());
-    }
-
-    #[test]
-    fn degenerate_repeated_vertex_does_not_panic() {
-        let positions = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0]];
-        let indices = [0, 0, 1, 0, 1, 2];
-        let custom = encode_vertex_normals(&positions, &indices, &[[0.0, 0.0, 1.0]; 3]).unwrap();
-        assert_eq!(custom.len(), 6);
-    }
-
-    #[test]
-    fn short2_data_is_little_endian_pairs() {
-        assert_eq!(short2_data(&[[1, -2], [0x1234, 0]]), vec![1, 0, 0xfe, 0xff, 0x34, 0x12, 0, 0]);
-    }
-}
+mod tests;

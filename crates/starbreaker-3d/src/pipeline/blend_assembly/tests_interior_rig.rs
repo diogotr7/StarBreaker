@@ -57,7 +57,7 @@ fn door_entry(space: AssetSpace) -> MeshDataEntry {
         nodes: vec![node("door_asset", None, [0.0; 3]), node("leaf", Some(0), [1.0, 2.0, 3.0])],
         material_indices: vec![0],
     };
-    MeshDataEntry { mesh, materials: None, nmc: Some(nmc), space }
+    MeshDataEntry { mesh, materials: None, nmc: Some(nmc), space, parts: None }
 }
 
 fn build(space: AssetSpace) -> BuiltBlendAsset {
@@ -131,6 +131,7 @@ fn an_interior_cga_asset_on_disk_without_its_scene_axes_node_is_written_again() 
         &entry.mesh,
         &entry.materials,
         entry.nmc.as_ref().unwrap(),
+        None,
         None,
     )
     .unwrap();

@@ -3,8 +3,8 @@
 //! corner values), the colour maths, and the layers in a written `.blend`.
 
 use super::decal_host::{
-    interpolate_color, needed_attributes, plan_split, submaterial_role, SlotRole, HOST_COLOR_LAYER, HOST_SLOTS_PROPERTY,
-    HOST_UV2_LAYER, HOST_UV_LAYER,
+    interpolate_color, needed_attributes, plan_split, submaterial_role, SlotRole, HOST_COLOR_LAYER,
+    HOST_CUT_PROPERTY, HOST_SLOTS_PROPERTY, HOST_UV2_LAYER, HOST_UV_LAYER,
 };
 use super::mesh_steps::has_attributes;
 use super::*;
@@ -95,7 +95,7 @@ fn roles_follow_the_family_and_flags() {
 #[test]
 fn a_pom_decal_face_moves_to_a_split_slot_with_the_host_values_under_it() {
     let mesh = scene();
-    let plan = plan_split(&mesh, &scene_mtl(), &[0, 0, 1, 2], 3).unwrap();
+    let plan = plan_split(&mesh, &scene_mtl(), &[0, 0, 1, 2], 3, None).unwrap();
     assert_eq!(plan.material_indices, vec![0, 0, 3, 2]);
     assert_eq!(plan.split_slots, vec![(1, 0)]);
     assert_eq!(plan.host_slots, vec![-1, -1, -1, 0]);
@@ -123,7 +123,7 @@ fn a_pom_decal_face_moves_to_a_split_slot_with_the_host_values_under_it() {
 fn without_a_host_the_decal_keeps_its_slot() {
     let mut mesh = scene();
     mesh.submeshes = vec![submesh(1, 2, 1), submesh(2, 3, 1)];
-    let plan = plan_split(&mesh, &scene_mtl(), &[0, 0, 0, 1], 2).unwrap();
+    let plan = plan_split(&mesh, &scene_mtl(), &[0, 0, 0, 1], 2, None).unwrap();
     assert_eq!(plan.material_indices, vec![0, 0, 0, 1]);
     assert!(plan.split_slots.is_empty());
     assert_eq!(plan.host_slots, vec![-1, -1]);
@@ -134,9 +134,9 @@ fn without_a_host_the_decal_keeps_its_slot() {
 fn a_mesh_without_a_pom_decal_has_no_split() {
     let mut mesh = scene();
     mesh.submeshes = vec![submesh(0, 0, 2), submesh(2, 3, 1)];
-    assert!(plan_split(&mesh, &scene_mtl(), &[0, 0, 0, 1], 2).is_none());
+    assert!(plan_split(&mesh, &scene_mtl(), &[0, 0, 0, 1], 2, None).is_none());
     assert!(needed_attributes(&mesh, &scene_mtl()).is_empty());
-    assert_eq!(needed_attributes(&scene(), &scene_mtl()), vec![HOST_SLOTS_PROPERTY]);
+    assert_eq!(needed_attributes(&scene(), &scene_mtl()), vec![HOST_SLOTS_PROPERTY, HOST_CUT_PROPERTY]);
 }
 
 #[test]
@@ -151,7 +151,7 @@ fn colour_is_interpolated_in_linear_space() {
 #[test]
 fn the_flat_writer_writes_the_split() {
     let bytes = mesh_to_blend("decal_host", &scene(), &scene_mtl(), None, None, &[], &[]).unwrap();
-    assert!(has_attributes(&bytes, &[HOST_UV_LAYER, HOST_UV2_LAYER, HOST_COLOR_LAYER, HOST_SLOTS_PROPERTY]));
+    assert!(has_attributes(&bytes, &[HOST_UV_LAYER, HOST_UV2_LAYER, HOST_COLOR_LAYER, HOST_SLOTS_PROPERTY, HOST_CUT_PROPERTY]));
     // The split slot repeats the decal material: four slots, three materials.
     let refs = mesh_object_refs_from_blend_bytes(&bytes);
     assert_eq!(refs.len(), 1);
@@ -179,9 +179,62 @@ fn the_hierarchy_writer_writes_the_split() {
     };
     let nmc = NodeMeshCombo { nodes: vec![node], material_indices: vec![0] };
     let bytes = mesh_to_blend("decal_host", &scene(), &scene_mtl(), Some(&nmc), None, &[], &[]).unwrap();
-    assert!(has_attributes(&bytes, &[HOST_UV_LAYER, HOST_UV2_LAYER, HOST_COLOR_LAYER, HOST_SLOTS_PROPERTY]));
+    assert!(has_attributes(&bytes, &[HOST_UV_LAYER, HOST_UV2_LAYER, HOST_COLOR_LAYER, HOST_SLOTS_PROPERTY, HOST_CUT_PROPERTY]));
     let refs = mesh_object_refs_from_blend_bytes(&bytes);
     let part = refs.iter().find(|r| r.object_name == "part").expect("the node mesh");
     assert_eq!(part.material_names.len(), 4, "{:?}", part.material_names);
     assert_eq!(part.material_names[3], part.material_names[1]);
+}
+
+/// A host floor at z = 0 and a host wall at x = 2.05 beside a POM decal part
+/// 0.1 above the floor: a large triangle and a small one at the wall side (as
+/// the triangulation of a cut part makes, WOR-2531). The part binds as one
+/// from its large triangle; the small one alone reaches no host under it and
+/// its nearest host is the wall.
+fn part_scene() -> (Mesh, Option<MtlFile>, Vec<i32>) {
+    let positions = vec![
+        [-1.0, -1.0, 0.0], [2.04, -1.0, 0.0], [2.04, 2.0, 0.0], [-1.0, 2.0, 0.0],
+        [2.05, -1.0, -1.0], [2.05, 2.0, -1.0], [2.05, 2.0, 1.0], [2.05, -1.0, 1.0],
+        [0.0, 0.0, 0.1], [2.0, 0.0, 0.1], [0.0, 1.0, 0.1], [1.99, 0.0, 0.1], [2.0, 0.005, 0.1],
+    ];
+    let mesh = Mesh {
+        uvs: Some(positions.iter().map(|p| [p[0], p[1]]).collect()),
+        positions,
+        indices: vec![0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7, 8, 9, 10, 11, 9, 12],
+        secondary_uvs: None,
+        normals: None,
+        tangents: None,
+        colors: None,
+        submeshes: vec![submesh(0, 0, 2), submesh(2, 2, 2), submesh(1, 4, 2)],
+        model_min: [-1.0; 3],
+        model_max: [2.05, 2.0, 1.0],
+        scaling_min: [-1.0; 3],
+        scaling_max: [2.05, 2.0, 1.0],
+        skin: None,
+        morph_targets: Vec::new(),
+    };
+    let materials = mtl(&[("HardSurface", ""), ("MeshDecal", POM), ("HardSurface", "")]);
+    (mesh, materials, vec![0, 0, 2, 2, 1, 1])
+}
+
+#[test]
+fn a_cut_part_binds_as_one_from_its_largest_triangle() {
+    let (mesh, materials, indices) = part_scene();
+    let host_of = |plan: &super::decal_host::SplitPlan, face: usize| plan.host_slots[plan.material_indices[face] as usize];
+    // Each triangle alone: the small one takes the wall.
+    let plan = plan_split(&mesh, &materials, &indices, 3, None).unwrap();
+    assert_eq!((host_of(&plan, 4), host_of(&plan, 5)), (0, 2));
+    // One part: both take the floor under the part.
+    let parts = [0, 1, 2, 3, 4, 4];
+    let plan = plan_split(&mesh, &materials, &indices, 3, Some(&parts)).unwrap();
+    assert_eq!((host_of(&plan, 4), host_of(&plan, 5)), (0, 0));
+    assert_eq!(plan.split_slots, vec![(1, 0)]);
+}
+
+#[test]
+fn a_node_subset_keeps_the_parts_of_its_triangles() {
+    let (mesh, _, _) = part_scene();
+    let parts = [10, 11, 12, 13, 14, 14];
+    assert_eq!(subset_parts(&mesh, &[2, 0], Some(&parts)), Some(vec![14, 14, 10, 11]));
+    assert_eq!(subset_parts(&mesh, &[1], None), None);
 }
