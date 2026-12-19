@@ -589,6 +589,44 @@ fn an_implicit_read_with_pixel_derivatives_gets_its_footprint_level() {
     assert_eq!(read_of(&specialize(&g, &[out], &t).unwrap()).0, TexMode::Auto);
 }
 
+/// `mask.SampleBias(uv, bias)`: the GPU adds the bias to the implicit level,
+/// so the footprint level is the implicit level plus the bias (the HairPBR
+/// card opacity read with a view-angle bias, WOR-2664).
+#[test]
+fn a_bias_read_with_pixel_derivatives_gets_its_footprint_level_plus_the_bias() {
+    let mut g = Graph::new();
+    let (u, v) = (g.leaf(Kind::F, "mesh.u"), g.leaf(Kind::F, "mesh.v"));
+    let bias = g.leaf(Kind::F, "mat.bias");
+    let read = TexRead { image: "mask".into(), sampler: "wrap".into(), mode: TexMode::Bias, coords: 2 };
+    let tex = g.tex(read, &[u, v], Some(bias));
+    let out = g.tex_channel(tex, 0);
+    let mut t = Table::default();
+    t.pixel_inputs.extend([
+        (("mesh.u", true), "mesh.u_px"),
+        (("mesh.u", false), "mesh.u_py"),
+        (("mesh.v", true), "mesh.v_px"),
+        (("mesh.v", false), "mesh.v_py"),
+    ]);
+    t.words.extend([("size(mask).x", 4096), ("size(mask).y", 4096)]);
+    t.floats.insert("mat.bias", -1.5);
+    let variant = specialize(&g, &[out], &t).unwrap();
+    let (mode, args) = variant
+        .graph
+        .live(&variant.roots)
+        .into_iter()
+        .find_map(|n| match &variant.graph.node(n).op {
+            Op::Tex(read) => Some((read.mode, variant.graph.node(n).args.clone())),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(mode, TexMode::Footprint);
+    assert_eq!(args.len(), 3);
+    // Pixel derivatives 0.5, ratio 1: 0.5 * log2(0.25 + 0.25) = -0.5; plus the bias.
+    let inputs = BTreeMap::from([("live:mat.bias".to_owned(), -1.5f32)]);
+    let level = f32::from_bits(variant.graph.evaluate(&[args[2]], &mut Values(&inputs))[0]);
+    assert!((level - (-0.5 - 1.5)).abs() < 1e-6, "{level}");
+}
+
 /// `arr[u, v, (ids >> 8) & 0xFF].r * a`: the index of the image array is a
 /// constant, and the read becomes a 2-D read of the image of that element.
 #[test]

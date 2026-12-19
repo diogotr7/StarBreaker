@@ -44,7 +44,7 @@ mod level;
 /// Version of the rules in this module. A change that can give another graph
 /// for the same shader and material gets a new number, so old graph files are
 /// not reused.
-pub const VARIANT_VERSION: u32 = 7;
+pub const VARIANT_VERSION: u32 = 8;
 
 /// Prefix of the leaf name of a live input in [`Variant::graph`].
 pub const LIVE_PREFIX: &str = "live:";
@@ -481,7 +481,7 @@ fn rebuild(g: &Graph, roots: &[NodeId], rules: &mut dyn Rules) -> Result<(Graph,
                 };
                 match rules.texture(&read.image) {
                     Some(texel) => Mapped::Texel(texel),
-                    None => Mapped::Node(match level::implicit_level(&mut out, rules, &read, coords)? {
+                    None => Mapped::Node(match level::implicit_level(&mut out, rules, &read, coords, extra.first().copied())? {
                         Some(level) => out.tex(TexRead { mode: TexMode::Footprint, ..read }, coords, Some(level)),
                         None => out.tex(read, coords, extra.first().copied()),
                     }),
