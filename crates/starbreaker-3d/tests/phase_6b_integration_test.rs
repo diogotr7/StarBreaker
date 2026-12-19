@@ -170,10 +170,14 @@ fn test_phase_6b_export_aurora_mk2_full_integration() {
             default_animation_tags: vec!["landing_gear_extend".to_string()],
             ui_only_files: false,
             decomposed_package_subdir: None,
+            world_socpak: None,
             socpak_path_filter: None,
             geometry_tag: None,
             texture_container: starbreaker_3d::TextureContainer::Png,
             include_physics: false,
+            stream_output_root: None,
+            shader_graphs: false,
+            reuse_existing_sidecars: false,
         };
 
         // Run the full export pipeline
@@ -254,10 +258,14 @@ fn test_phase_6b_aurora_mesh_file_count_and_headers() {
             default_animation_tags: vec!["landing_gear_extend".to_string()],
             ui_only_files: false,
             decomposed_package_subdir: None,
+            world_socpak: None,
             socpak_path_filter: None,
             geometry_tag: None,
             texture_container: starbreaker_3d::TextureContainer::Png,
             include_physics: false,
+            stream_output_root: None,
+            shader_graphs: false,
+            reuse_existing_sidecars: false,
         };
 
         let result = starbreaker_3d::assemble_glb_with_loadout(
@@ -342,10 +350,14 @@ fn test_phase_6b_aurora_scene_json_valid() {
             default_animation_tags: vec!["landing_gear_extend".to_string()],
             ui_only_files: false,
             decomposed_package_subdir: None,
+            world_socpak: None,
             socpak_path_filter: None,
             geometry_tag: None,
             texture_container: starbreaker_3d::TextureContainer::Png,
             include_physics: false,
+            stream_output_root: None,
+            shader_graphs: false,
+            reuse_existing_sidecars: false,
         };
 
         let result = starbreaker_3d::assemble_glb_with_loadout(
@@ -422,10 +434,14 @@ fn test_phase_6b_aurora_validation_framework() {
             default_animation_tags: vec!["landing_gear_extend".to_string()],
             ui_only_files: false,
             decomposed_package_subdir: None,
+            world_socpak: None,
             socpak_path_filter: None,
             geometry_tag: None,
             texture_container: starbreaker_3d::TextureContainer::Png,
             include_physics: false,
+            stream_output_root: None,
+            shader_graphs: false,
+            reuse_existing_sidecars: false,
         };
 
         let result = starbreaker_3d::assemble_glb_with_loadout(
@@ -496,10 +512,14 @@ fn test_phase_6b_aurora_texture_export() {
             default_animation_tags: vec!["landing_gear_extend".to_string()],
             ui_only_files: false,
             decomposed_package_subdir: None,
+            world_socpak: None,
             socpak_path_filter: None,
             geometry_tag: None,
             texture_container: starbreaker_3d::TextureContainer::Png,
             include_physics: false,
+            stream_output_root: None,
+            shader_graphs: false,
+            reuse_existing_sidecars: false,
         };
 
         let result = starbreaker_3d::assemble_glb_with_loadout(

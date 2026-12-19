@@ -31,6 +31,11 @@ pub struct AppState {
     /// Per-gender cached head rig context for the Character Builder.
     /// Keyed by gender_hash value. Built lazily on first preview.
     pub head_contexts: Mutex<HashMap<u32, Arc<HeadIdentityContext>>>,
+    /// The `.chf` the user loaded in the Character Builder (`crate::character_file`).
+    pub loaded_chf: Mutex<Option<Arc<crate::character_file::LoadedChf>>>,
+    /// The textured preview's look of the file the editor shows, and the key
+    /// of that file (`crate::character_commands::preview_look_for`).
+    pub preview_look: Mutex<Option<(u64, Arc<starbreaker_3d::character::preview_look::PreviewLook>)>>,
 }
 
 impl AppState {
@@ -46,6 +51,8 @@ impl AppState {
             bank_cache: Mutex::new(HashMap::new()),
             wwise_paths: Mutex::new(HashMap::new()),
             head_contexts: Mutex::new(HashMap::new()),
+            loaded_chf: Mutex::new(None),
+            preview_look: Mutex::new(None),
         }
     }
 }

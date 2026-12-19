@@ -1,4 +1,4 @@
-//! Mesh, entity, interior and authored light payloads shared by export pipelines.
+//! Mesh, entity, interior, authored light and projector payloads for export pipelines.
 use crate::dequant;
 use crate::ivo::material::MaterialName;
 use crate::ivo::skin::{NormalData, PositionData, SkinMesh, TangentData};
@@ -36,6 +36,10 @@ pub struct SubMesh {
     pub first_vertex: u32,
     pub num_vertices: u32,
     pub node_parent_index: u16,
+    /// The clothing zone hash of a character piece's submesh
+    /// (`character::clothing::zone_hash`), when the file names one. The
+    /// `.blend` writers store it on each face (`starbreaker_zone`).
+    pub zone: Option<u32>,
 }
 
 impl Mesh {
@@ -183,6 +187,7 @@ impl Mesh {
             }
             // Parity guard: no `..` — a new SubMesh field must be handled here.
             let SubMesh {
+                zone,
                 material_name,
                 material_id,
                 source_material_id,
@@ -196,6 +201,7 @@ impl Mesh {
                 .iter()
                 .fold((u32::MAX, 0), |(lo, hi), &i| (lo.min(i), hi.max(i)));
             new_submeshes.push(SubMesh {
+                zone: *zone,
                 material_name: material_name.clone(),
                 material_id: *material_id,
                 source_material_id: *source_material_id,
@@ -561,7 +567,7 @@ pub fn build_mesh_with_rig(
     let submeshes = skin
         .submeshes
         .iter()
-        .map(|s| SubMesh {
+        .map(|s| SubMesh { zone: None,
             material_name: materials.get(s.mat_id as usize).map(|m| m.name.clone()),
             material_id: s.mat_id as u32,
             // Preserve the authored submesh material index so downstream
@@ -694,6 +700,11 @@ pub struct MaterialTextures {
     pub occlusion_transform: Vec<Option<TextureTransformInfo>>,
     /// Per-submaterial tags describing deliberate bundled-mode fallbacks.
     pub bundled_fallbacks: Vec<Vec<String>>,
+    /// Per-submaterial alpha mode that replaces the material's own
+    /// ([`crate::mtl::SubMaterial::alpha_config`]), when the base colour
+    /// texture carries a different alpha (the character preview's baked hair,
+    /// `character::preview_tint`). `None`: the material's own.
+    pub alpha: Vec<Option<crate::mtl::AlphaConfig>>,
 }
 
 /// A resolved loadout node — lightweight metadata for attachment resolution.
@@ -709,6 +720,9 @@ pub struct ResolvedNode {
     pub offset_position: [f32; 3],
     /// Item port helper offset rotation (Euler angles in degrees).
     pub offset_rotation: [f32; 3],
+    /// Offsets are authored in the parent entity's frame (entity attachment with
+    /// no helper), not in the frame of the `attachment_name` node.
+    pub offset_in_owner_frame: bool,
     /// Item port detach direction from the parent port definition, in port-local source axes.
     pub detach_direction: [f32; 3],
     /// Raw item port flags from SItemPortDef (e.g. "invisible uneditable").
@@ -746,6 +760,7 @@ impl ResolvedNode {
             no_rotation: self.no_rotation,
             offset_position: self.offset_position,
             offset_rotation: self.offset_rotation,
+            offset_in_owner_frame: self.offset_in_owner_frame,
             detach_direction: self.detach_direction,
             port_flags: self.port_flags.clone(),
             nmc: None, // NMC not needed for reparented nodes
@@ -767,6 +782,7 @@ impl ResolvedNode {
             no_rotation: self.no_rotation,
             offset_position: self.offset_position,
             offset_rotation: self.offset_rotation,
+            offset_in_owner_frame: self.offset_in_owner_frame,
             detach_direction: self.detach_direction,
             port_flags: self.port_flags.clone(),
             nmc: self.nmc.clone(),
@@ -780,6 +796,9 @@ impl ResolvedNode {
         }
     }
 }
+
+/// RTT camera of a metre-space UI canvas (WOR-2179); see [`UiBinding::ui_rtt_stage`].
+pub use starbreaker_ui::bb_layout::RttStage;
 
 /// All the data needed to add one child entity's geometry to a glTF scene.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -821,6 +840,20 @@ pub struct UiBinding {
     /// (e.g. `@ui_interactor_carrack_garage` → "SUB DECK"). Part of the render
     /// identity: two consoles on different floors render different images.
     pub transit_location_loc_key: Option<String>,
+    /// For `mfd` bindings: the seat dashboard's `SMFD.backgroundEnabled` for
+    /// this screen (`SCItemSeatDashboardParams.MFDParams.MFDs[]`, matched by
+    /// geometry name = `helper_name`). The engine pushes it as the MFD
+    /// namespace boolean that gates the content view's body background; the
+    /// 400i holographic pilot MFDs author `false` (lines only, WOR-2158). Part
+    /// of the render identity. `None` when no dashboard entry names the screen.
+    pub mfd_background_enabled: Option<bool>,
+    /// For `mfd` bindings: the screen item's own
+    /// `ItemDashboardScreenMFDParams.isHolographic`. The engine pushes it as
+    /// the MFD boolean `holographicMFD`, which gates the content view's
+    /// full-frame `image_GroundingTexture` fill (`Background` @ 0.1): on for the
+    /// 400i holographic MFDs, off for physical MFD screens (WOR-2169). Part of
+    /// the render identity. `None` when the item has no MFD params.
+    pub mfd_holographic: Option<bool>,
     /// View index in the parent dashboard's `SCItemUIView_DashboardCanvasDef.View[]`
     /// array that provided `content_canvas_guid`, if resolved.
     pub dashboard_view_index: Option<u32>,
@@ -828,6 +861,12 @@ pub struct UiBinding {
     /// `content_canvas_guid`, if resolved.
     pub dashboard_screen_slot: Option<u32>,
     pub owner_source_file: Option<String>,
+    /// `UIOwnerEntityComponentParams.visibiltyTags` of the owning entity, as
+    /// `Tag.tagName`s, in authored order. Empty when the owner has none. The
+    /// game hides a `Vehicle`-tagged owner's UI when the view leaves the
+    /// seated pilot (free cam; checked in game, WOR-2191). Not part of the
+    /// render identity.
+    pub owner_visibility_tags: Vec<String>,
     pub runtime_image_source: Option<String>,
     pub generated_image_path: Option<String>,
     pub generated_context_manifest_path: Option<String>,
@@ -844,6 +883,69 @@ pub struct UiBinding {
     /// `M_Physical_Screen` 16:9 canvas. `None` when the screen mesh is
     /// unavailable or not measurable; sizing then falls back to canvas/SWF.
     pub ui_screen_aspect_w_over_h: Option<f32>,
+    /// The same render-target faces' four UV-corner vertices `[TL, TR, BR, BL]`
+    /// in the host mesh's model space (metres), from
+    /// `ui_pipeline::screen_aspect::ui_screen_corners`. Lets the ship UI
+    /// scoreboard pair an in-game capture with this screen by the quad's shape.
+    /// Not part of the render identity. `None` when `ui_screen_aspect_w_over_h`
+    /// has no mesh to measure or the mesh has no UVs.
+    pub ui_screen_corners: Option<[[f32; 3]; 4]>,
+    /// The entity's `UIMapEntityComponentParams.frameType` (radar and map
+    /// displays only): `Sphere3D` is a 3D holo volume the game draws as a
+    /// holographic projection (no flat plane, so no corners); `Ellipse2DRTT`
+    /// renders into a target shown on a screen mesh. Lets the ship UI
+    /// scoreboard keep holo radars out of the flat-screen compare (WOR-2020).
+    /// Not part of the render identity. `None` for every other binding.
+    pub ui_map_frame_type: Option<String>,
+    /// The source entity's RTT camera when its `defaultPreviewScene` is a
+    /// world-root RTT whose cards use the stage radius (HUD projectors,
+    /// WOR-2179): `UIRenderToTextureEntityComponentParams.fieldOfView` and
+    /// `UISimpleRenderNodeEntityComponentParams.cardStageRadius`. Its canvas is
+    /// authored in metres and laid out through this camera. Part of the render
+    /// identity. `None` for every pixel-space screen.
+    pub ui_rtt_stage: Option<RttStage>,
+    /// `BuildingBlocks_Style` record name of the item that authors this
+    /// screen's canvas: the seat dashboard's manufacturer
+    /// `SCItemManufacturer.BuildingBlocksStyle` when the canvas comes from the
+    /// dashboard's `PhysicalScreenParams` / MFD views (e.g. `s_rsi_hud_2025`
+    /// for an `RSI_2025` dashboard on an `RSI` ship). The canvas, and every
+    /// canvas nested in it, picks its brand entry by it (WOR-2228). Part of
+    /// the render identity. `None` when the screen's own data names the canvas.
+    pub owner_brand_style: Option<String>,
+    /// The engine-built holo volume of a map/radar display
+    /// (`UIMapEntityComponentParams`), raw from DataCore. `Sphere3D` displays
+    /// have no screen mesh: the engine draws the hologram at `helper_name`
+    /// (WOR-2200). `None` for items without that component.
+    pub holo_volume: Option<HoloVolume>,
+}
+
+/// Raw `UIMapEntityComponentParams` values of one map/radar display
+/// (`pipeline::holo_volume`). Not part of the render identity.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct HoloVolume {
+    /// `frameType`: `Sphere3D` (engine-built volume, no mesh) or
+    /// `Ellipse2DRTT` (drawn on a screen mesh), as authored.
+    pub frame_type: String,
+    /// `displayParams.radius`, metres.
+    pub radius: Option<f32>,
+    /// `displayParams.orientation` (Deg3 x, y, z), degrees, in the helper's frame.
+    pub orientation_deg: Option<[f32; 3]>,
+    /// `displayParams.position`, metres, in the helper's frame.
+    pub position: Option<[f32; 3]>,
+    /// `displayMaterialPath`: the volume's container material.
+    pub display_material_path: Option<String>,
+    /// `UISimpleRenderNodeEntityComponentParams.materialName`: the material
+    /// the UI canvas is drawn with.
+    pub card_material_path: Option<String>,
+    /// Exported `.materials.json` of `card_material_path` (with its shader
+    /// graph), for `Sphere3D` volumes only: no mesh
+    /// names that material, so the export writes it for the card (WOR-2220).
+    #[serde(default)]
+    pub card_material_sidecar: Option<String>,
+    /// State the item enters when the radar powers up
+    /// (`SRadarDisplayStateModifier.onSmallRadarEnabled`); the item's default
+    /// state is `Off` until then.
+    pub powered_view: Option<String>,
 }
 
 pub struct EntityPayload {
@@ -877,6 +979,9 @@ pub struct EntityPayload {
     pub offset_position: [f32; 3],
     /// Item port helper offset rotation (Euler angles in degrees).
     pub offset_rotation: [f32; 3],
+    /// Offsets are authored in the parent entity's frame (entity attachment with
+    /// no helper), not in the frame of the `parent_node_name` node.
+    pub offset_in_owner_frame: bool,
     /// Item port detach direction from the parent port definition, in port-local source axes.
     pub detach_direction: [f32; 3],
     /// Raw item port flags from SItemPortDef (e.g. "invisible uneditable").
@@ -955,6 +1060,13 @@ pub struct LightInfo {
     pub max_shadow_cast_distance_m: Option<f32>,
     #[serde(default)]
     pub affects_this_area_only: Option<bool>,
+    /// Raw `affectsObjects`: false means the engine does not apply the light
+    /// to surfaces (flare / fog only). Missing flag stays None.
+    #[serde(default)]
+    pub affects_objects: Option<bool>,
+    /// Raw `affectsFog`: whether the light lights volumetric fog.
+    #[serde(default)]
+    pub affects_fog: Option<bool>,
     #[serde(default)]
     pub affect_gi: Option<bool>,
     /// Original boolean/enum spelling; affect_gi resolves InheritAffectsObjects.
@@ -965,6 +1077,14 @@ pub struct LightInfo {
     pub plane_softness: Option<f32>,
     pub fade_min_distance_m: Option<f32>,
     pub fade_max_distance_m: Option<f32>,
+    /// Raw `fadeParams.minFade`: width of the near camera-distance fade-in that
+    /// starts at `fade_min_distance_m`. Null when not authored.
+    #[serde(default)]
+    pub fade_min_fade_m: Option<f32>,
+    /// Raw `fadeParams.maxFade`: width of the far camera-distance fade-out that
+    /// ends at `fade_max_distance_m`. Null when not authored.
+    #[serde(default)]
+    pub fade_max_fade_m: Option<f32>,
     pub importance: Option<i32>,
     /// Original named enum, when authored; importance is its DataCore option index.
     /// Low-level SOC parsing without a database preserves the name and leaves the index null.
@@ -972,6 +1092,25 @@ pub struct LightInfo {
     /// Authored miscParams multiplier, retained separately from the legacy proxy.
     #[serde(default)]
     pub glow_multiplier: Option<f32>,
+    /// Authored `miscParams.linkIgnoresColor`: a GeomLink-linked brush glows
+    /// with the luminance of the light colour instead of the colour (WOR-1524).
+    #[serde(default)]
+    pub link_ignores_color: Option<bool>,
+    /// Authored `miscParams.specularMultiplier`: the engine scales the light's
+    /// specular term by it and not its diffuse (`frag_default_light_callback`,
+    /// `light.color.a`; WOR-1576). Null when not authored.
+    #[serde(default)]
+    pub specular_multiplier: Option<f32>,
+    /// Authored `styleParams.animationSpeed`: the engine's speed factor on the
+    /// light-style curve (scene.json `light_styles`, WOR-2150). Null when not authored.
+    #[serde(default)]
+    pub style_animation_speed: Option<f32>,
+    /// Authored `styleParams.animationPhase`: the curve's phase offset. Null when not authored.
+    #[serde(default)]
+    pub style_animation_phase: Option<i32>,
+    /// Authored `styleParams.randomAnimationPhase`. Null when not authored.
+    #[serde(default)]
+    pub style_random_animation_phase: Option<bool>,
     /// For spot lights: inner cone angle in degrees.
     pub inner_angle: Option<f32>,
     /// For spot lights: outer cone angle in degrees.
@@ -991,6 +1130,36 @@ pub struct LightInfo {
     /// downstream tools (Blender addon) switch live between authored
     /// states without re-reading the source `.socpak`.
     pub states: std::collections::BTreeMap<String, LightStateInfo>,
+    /// Authored `<GeomLink BrushID>`: the brush whose instance glow this light
+    /// drives, as the [`InteriorMesh::brush_key`] of that brush.
+    #[serde(default)]
+    pub geom_link_brush_key: Option<String>,
+    /// Raw `GeomLink BrushID`, resolved to the key once the `.soc` is known.
+    #[serde(skip)]
+    pub(crate) geom_link_brush_id: Option<u32>,
+    /// The engine's light clip box (`clipBoxParams.useClipBox`): the light is 0
+    /// outside it and fades in at its faces. None when the light has no active box.
+    #[serde(default)]
+    pub clip_box: Option<LightClipBox>,
+}
+
+/// An authored light clip box (`RelativeClipBounds` + `ClipFadeAABB` of a
+/// baked-in `Light`), in the light's own frame: metres, CryEngine axes, relative
+/// to `position` and rotated by `rotation`, so it moves with the light. A point
+/// `p = origin + u.x axes[0] + u.y axes[1] + u.z axes[2]` is inside for `u` in
+/// `[0, 1]^3`; the engine factor is `(prod saturate(u / fade_min) *
+/// saturate((1 - u) / (1 - fade_max)))^2` (`docs/engine-light-ambient-exposure-rule.md`,
+/// "Light clip box").
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct LightClipBox {
+    /// Box corner at `u = 0`.
+    pub origin: [f64; 3],
+    /// The three box edges, each with its length.
+    pub axes: [[f64; 3]; 3],
+    /// `ClipFadeAABB min`, per axis, as a fraction of the edge.
+    pub fade_min: [f32; 3],
+    /// `ClipFadeAABB max`, per axis, as a fraction of the edge.
+    pub fade_max: [f32; 3],
 }
 
 /// One authored CryEngine light state.
@@ -1080,6 +1249,10 @@ pub struct InteriorMesh {
     /// The `.soc` entity's id, authored links and inline loadout (default for
     /// `IncludedObjects` geometry, which is not an entity).
     pub entity: SocEntityRef,
+    /// `<soc entry>#<index>` of an `IncludedObjects` brush: its index in its
+    /// `.soc`'s object list, the id a light's `GeomLink BrushID` names. `None`
+    /// for entities.
+    pub brush_key: Option<String>,
 }
 
 /// Identity, authored links and inline loadout of one `.soc` entity.
@@ -1135,9 +1308,11 @@ pub struct PlacementIdentity {
     pub loadout_owner_entity_id: Option<String>,
     /// For a loadout-attached item: the item port it occupies on its parent.
     pub item_port_name: Option<String>,
+    /// For `IncludedObjects` geometry: [`InteriorMesh::brush_key`].
+    pub brush_key: Option<String>,
 }
 
-/// All geometry and lights from a single socpak interior container.
+/// Geometry, lights and preserved authored projectors from one interior container.
 #[derive(Debug)]
 pub struct InteriorPayload {
     pub name: String,
@@ -1151,9 +1326,19 @@ pub struct InteriorPayload {
     pub meshes: Vec<InteriorMesh>,
     /// Lights from CryXMLB entities.
     pub lights: Vec<LightInfo>,
+    /// Baked environment probes of the container's light groups, in the same
+    /// container-local space as `lights`.
+    pub environment_probes: Vec<crate::socpak::environment_probe::EnvironmentProbe>,
+    /// Authored fog volumes, in the same container-local space as `lights`;
+    /// `params` is filled from the class record later (`pipeline::interiors`).
+    pub fog_volumes: Vec<crate::socpak::fog_volume::FogVolume>,
     /// Room extents (area shapes linked to the container's registered rooms),
     /// in the same container-local space as `lights`.
     pub room_volumes: Vec<crate::socpak::room_volume::RoomVolume>,
+    /// Source projectors; receiver composition remains explicitly refused.
+    pub projectors: Vec<crate::SceneProjector>,
+    /// Explicit source refusals; these never discard unrelated geometry.
+    pub projector_refusals: Vec<crate::SceneProjectorRefusal>,
     /// 4×4 column-major transform for this container relative to hull.
     pub container_transform: [[f32; 4]; 4],
     /// Tint palette record names from IncludedObjects (e.g. "rsi_interior_zeus_base").
@@ -1174,7 +1359,7 @@ mod tests {
             normals: normals.then(|| vec![[0.0, 0.0, 1.0]; 3]),
             tangents: tangents.then(|| vec![[1.0, 0.0, 0.0, 1.0]; 3]),
             colors: None,
-            submeshes: vec![SubMesh {
+            submeshes: vec![SubMesh { zone: None,
                 material_name: None,
                 material_id: 0,
                 source_material_id: None,

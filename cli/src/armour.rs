@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use clap::Subcommand;
 use starbreaker_3d::character::Gender;
 
-use crate::chf::{CharacterArgs, character_animation, load_animation, load_loadout};
+use crate::chf::{CharacterArgs, character_animation, character_package_options, load_animation, load_loadout};
 use crate::common::load_dcb_bytes;
 use crate::error::{CliError, Result};
 
@@ -91,12 +91,7 @@ impl ArmourCommand {
             return Ok(());
         }
         let name = output.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "armour".into());
-        let opts = starbreaker_3d::ExportOptions {
-            kind: starbreaker_3d::ExportKind::Decomposed,
-            format: starbreaker_3d::ExportFormat::Blend,
-            texture_mip,
-            ..starbreaker_3d::ExportOptions::default()
-        };
+        let opts = character_package_options(texture_mip);
         let export = starbreaker_3d::character::package::export_character_package(&p4k, &db, &chf_bytes, &name, &opts, &clips, &entries)
             .map_err(|e| CliError::InvalidInput(format!("armour package failed: {e}")))?;
         for file in &export.files {

@@ -42,7 +42,7 @@ fn glow_capable(material: &SubMaterial) -> bool {
     (matches!(
         material.shader_family(),
         ShaderFamily::Illum | ShaderFamily::HardSurface
-    ) && material.is_forward_rendered())
+    ) && material.has_linked_glow())
         || material.has_emittance_map()
 }
 
@@ -351,7 +351,7 @@ mod tests {
             nodes: vec![node("part"), node("part_other")],
             material_indices: vec![],
         };
-        let submesh = |node_parent_index, source_material_id| crate::types::SubMesh {
+        let submesh = |node_parent_index, source_material_id| crate::types::SubMesh { zone: None,
             material_name: None,
             material_id: 0,
             source_material_id: Some(source_material_id),

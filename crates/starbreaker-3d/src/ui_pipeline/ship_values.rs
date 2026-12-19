@@ -20,10 +20,15 @@
 //!   `EntityTemperatureItemResource`, the remaining scale values are
 //!   documented at-rest constants (see `AMBIENT_TEMP_K` etc.).
 //!
+//! - radar readout range: the small radar view mode's
+//!   `defaultRadarRangeInMeters` (`ship_values/radar_range.rs`).
+//!
+//! - emissions header: CS from the vehicle's manual cross-section, IR/EM
+//!   still flagged Clipper pins (`ship_values/signatures.rs`).
+//!
 //! NOT yet derived (static registry pins remain authoritative): OUTPUT
 //! `availablePower`/`totalPossiblePower` (the 2/16 formula is unresearched —
-//! the two fitted plants generate 2×14=28 units ≠ 16) and the IR/EM/CS
-//! emissions header values.
+//! the two fitted plants generate 2×14=28 units ≠ 16).
 
 use std::collections::HashMap;
 
@@ -120,6 +125,8 @@ impl UiShipData {
                 &pool_defaults,
                 &pool_icons,
             ));
+            // The same power screen's emissions header (IR / EM / CS).
+            overrides.extend(signatures::signature_paths(&vehicle_json));
         }
 
         // Cockpit compass tape: the heading-tick array (`FlightController/Compass/
@@ -152,6 +159,10 @@ impl UiShipData {
         // countermeasure launchers — same at-rest principle as the compass/velocity
         // pins (the in-game reference may show a partially-fired live count).
         overrides.extend(derive_countermeasure_launchers(db, &idx, record));
+
+        // Cockpit radar readout range: the small radar view mode's default range
+        // (the range the game shows after power-on).
+        overrides.extend(radar_range::radar_range_paths_from_global(db));
 
         if overrides.is_empty() {
             return Self::none();
@@ -583,17 +594,6 @@ pub(crate) fn derive_power_paths(
         .count() as i64;
     paths.insert("batteryremaining".into(), UiValue::Int(battery_count));
     paths.insert("batterytotal".into(), UiValue::Int(battery_count));
-    // Emissions header (clone namespaces IR=[0000], EM=[0001], CS=[0002]).
-    // TODO derive from the vehicle's signature components; the live formula
-    // (engine SignatureSystem) is not yet decoded, so these are the
-    // reference-verified at-rest Clipper values (Screen_Left_Lower_RTT).
-    for (i, emitted, ambient) in
-        [(0u32, 3500.0, 294.1), (1, 14900.0, 0.0), (2, 18600.0, 0.0)]
-    {
-        let base = format!("vehicle/signaturesystem/signatures/[{i:04}]");
-        paths.insert(format!("{base}/emitted"), UiValue::Float(emitted));
-        paths.insert(format!("{base}/ambient"), UiValue::Float(ambient));
-    }
     let max_total = sized.iter().map(|(_, total, _)| *total).max().unwrap_or(0);
     paths.insert(
         "resourcenetworkui/powermanagement/pipsLengthMax".into(),
@@ -643,5 +643,7 @@ pub(crate) fn derive_power_paths(
     paths
 }
 
+mod radar_range;
+mod signatures;
 #[cfg(test)]
 mod tests;

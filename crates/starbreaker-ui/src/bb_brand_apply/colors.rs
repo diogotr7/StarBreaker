@@ -191,6 +191,25 @@ pub(super) fn write_color_token_to_raw(field_name: &str, token: Option<&str>, no
     });
 }
 
+/// Record a colour role's authored `alpha` beside its token as
+/// `{field}TokenAlpha`, so a token resolved at render time (no RGBA here)
+/// keeps it — the annunciator `Off_Text` (`Base`@0.3) draws dim. Full alpha,
+/// a literal colour or no token removes any stale lower-tier value.
+pub(super) fn write_color_token_alpha_to_raw(field_name: &str, value: &serde_json::Value, node: &mut BbNode) {
+    let key = format!("{field_name}TokenAlpha");
+    let alpha = color_style_token(value)
+        .and_then(|_| value.get("alpha"))
+        .and_then(|v| v.as_f64())
+        .filter(|alpha| *alpha < 1.0);
+    let Some(obj) = node.raw.as_object_mut() else {
+        return;
+    };
+    match alpha {
+        Some(alpha) => obj.insert(key, serde_json::json!(alpha.clamp(0.0, 1.0))),
+        None => obj.remove(&key),
+    };
+}
+
 /// Palettes for resolving named colour roles in style modifiers.
 ///
 /// `chrome` covers `Background*` / `Border*` fields and may be the brand's

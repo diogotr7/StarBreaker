@@ -9,7 +9,13 @@ Sources (decoded engine shaders):
   gloss *= DetailGloss. ``LayerAttribs_DetailOverlay``: smoothness +=
   smoothness * gloss; normal = AddDetailNormals(base, ReconstructNormalZ(xy)).
 - ``NormalsCommon.cfib`` ``ReconstructNormalZ`` / ``AddDetailNormals``
-  (a reoriented normal blend).
+  (a reoriented normal blend), ``UnpackNormalMap(c) = ReconstructNormalZ(c.yx)``:
+  the base normal's x is the texel's green and y its red.
+
+Normals here are in the shader's tangent frame (tangent, bitangent, normal),
+whose bitangent is minus Blender's (V runs down in the game, up in Blender);
+``shader_normal_to_blender`` turns one into the frame of Blender's tangent-space
+Normal Map node.
 
 These are the reference implementation the LayerSurface group is tested against.
 """
@@ -46,3 +52,13 @@ def add_detail_normals(base: Vec3 | list[float], detail: Vec3) -> Vec3:
     rx, ry, rz = bx * d - dx * bz, by * d - dy * bz, bz * d - dz * bz
     length = math.sqrt(rx * rx + ry * ry + rz * rz)
     return (rx / length, ry / length, rz / length)
+
+
+def unpack_normal_map(red: float, green: float) -> Vec3:
+    """``UnpackNormalMap`` of an exported normal texel: x from green, y from red."""
+    return reconstruct_normal_z(2.0 * green - 1.0, 2.0 * red - 1.0)
+
+
+def shader_normal_to_blender(normal: Vec3 | list[float]) -> Vec3:
+    """A shader tangent-frame normal in Blender's tangent frame (bitangent negated)."""
+    return (normal[0], -normal[1], normal[2])

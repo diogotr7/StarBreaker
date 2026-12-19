@@ -26,6 +26,7 @@ mod colors;
 mod conditions;
 mod modifiers;
 mod modifiers_number;
+mod tag_refs;
 #[cfg(test)]
 mod tests_colors;
 #[cfg(test)]
@@ -45,6 +46,7 @@ mod tests_support;
 
 use self::colors::{parse_color_value, ColorStyleRole};
 pub(crate) use self::conditions::*;
+pub(crate) use self::tag_refs::*;
 // Public selector matchers so out-of-crate style-drill tools (the MCP
 // ui_variant_styles authored-vs-applied drill) can decide which authored
 // style entries apply to a node without re-implementing the cascade's
@@ -217,7 +219,11 @@ fn apply_style_entries_gated(
             //   entries stay excluded: they are name-invoked state/override
             //   sheets the at-rest references do NOT show (the target screen's
             //   `Bright Elements` `Parent[Tag]` Bright override, the medical
-            //   bed's `Textfield_BrightColor_Override`).
+            //   bed's `Textfield_BrightColor_Override`). Exception: an entry
+            //   gated on a tag a state-tag BINDING produced on this field is the
+            //   canvas's runtime state styling and routes (the RSI indicator
+            //   rows' `Active Text`/`Inactive Text` over a `TagFromBoolean`
+            //   `SecondaryStateTag`; `entry_references_binding_state_tag`).
             // - `Off` (shared/inline/…): shared generic sheets don't restyle
             //   the text format (mfd_g_emissions' `Header Text` FillColor=Accent1
             //   — the in-game emitted values keep the brand H1 deep orange).
@@ -232,6 +238,7 @@ fn apply_style_entries_gated(
                     TextFormatRoute::Full => true,
                     TextFormatRoute::BareTextOnly => {
                         entry_is_unconditional_bare_text_selector(entry)
+                            || entry_references_binding_state_tag(entry, node)
                     }
                 }
             };

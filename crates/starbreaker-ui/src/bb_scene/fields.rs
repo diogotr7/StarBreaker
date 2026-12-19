@@ -19,7 +19,7 @@ pub(super) fn parse_vec2_from_vec3(v: Option<&serde_json::Value>) -> Vec2 {
     }
 }
 
-pub(super) fn parse_bb_value(v: Option<&serde_json::Value>) -> BbValue {
+pub(crate) fn parse_bb_value(v: Option<&serde_json::Value>) -> BbValue {
     let obj = match v {
         Some(o) if o.is_object() => o,
         _ => return BbValue::default(),

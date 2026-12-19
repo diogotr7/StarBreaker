@@ -99,6 +99,8 @@ fn test_light(name: &str) -> ExtractedLight {
         energy_watts: 100.0,
         radius: 10.0,
         cutoff_distance: 10.0,
+        window: None,
+        clip_box: None,
         radius_source: 10.0,
         spot_size: 0.0,
         spot_blend: 0.0,
@@ -109,6 +111,12 @@ fn test_light(name: &str) -> ExtractedLight {
         active_state: "default".to_string(),
         states_json: None,
         semantic_light_kind: "point".to_string(),
+        hidden_rays: starbreaker_blend::OB_HIDE_CAMERA,
+        source_index: None,
+        helper: None,
+        specular_multiplier: None,
+        area_size_y: 0.0,
+        power_per_intensity: None,
     }
 }
 
@@ -132,7 +140,7 @@ fn test_mesh_with_submeshes(submeshes: Vec<SubMesh>) -> Mesh {
 }
 
 fn test_submesh(material_id: u32, material_name: &str, first_index: u32) -> SubMesh {
-    SubMesh {
+    SubMesh { zone: None,
         material_name: Some(material_name.to_string()),
         material_id,
         source_material_id: None,
@@ -220,17 +228,23 @@ fn mesh_to_blend_exports_secondary_uv_map() {
 fn scene_blend_reuses_gobo_image_datablocks_by_path() {
     let mut first = test_light("LightA");
     first.lamp_type = 2;
-    first.gobo_path = Some("Data/Textures/lights/shared_gobo_TEX0.png".to_string());
+    first.gobo_path = Some("Data/Textures/lights/shared_gobo.dds".to_string());
     let mut second = test_light("LightB");
     second.lamp_type = 2;
-    second.gobo_path = Some("Data/Textures/lights/shared_gobo_TEX0.png".to_string());
+    second.gobo_path = Some("Data/Textures/lights/shared_gobo.dds".to_string());
+    // Exported paths come from scene.json; the raw P4k gobo_path is never used.
+    let exported = "Data/Textures/lights/shared_gobo_TEX0.png".to_string();
+    let projector_paths = HashMap::from([
+        ("LightA".to_string(), exported.clone()),
+        ("LightB".to_string(), exported),
+    ]);
 
     let bytes = create_scene_blend_package_with_instances(
         "DRAK Test_LOD0_TEX0",
         "DRAK Test",
         &[],
         &[first, second],
-        &HashMap::new(),
+        &projector_paths,
     )
     .unwrap();
     let blocks = parse_blend_blocks(&bytes);
@@ -528,7 +542,8 @@ fn interior_placement_assets_flatten_source_hierarchy() {
             mesh,
             materials: None,
             nmc: Some(nmc),
-            interior_placement_space: true,
+            space: AssetSpace::InteriorFlat,
+            parts: None,
         },
     );
     let job = BlendAssetJob {
@@ -592,7 +607,8 @@ fn existing_native_blend_asset_is_reused_when_present() {
             mesh,
             materials: None,
             nmc: None,
-            interior_placement_space: false,
+            space: AssetSpace::Entity,
+            parts: None,
         },
     );
 
@@ -698,7 +714,7 @@ fn test_mesh_blend_with_nmc_writes_hierarchy_objects() {
         tangents: None,
         colors: Some(vec![[255, 255, 255, 255]; 6]),
         submeshes: vec![
-            SubMesh {
+            SubMesh { zone: None,
                 material_name: Some("Hull".to_string()),
                 material_id: 0,
                 source_material_id: None,
@@ -708,7 +724,7 @@ fn test_mesh_blend_with_nmc_writes_hierarchy_objects() {
                 num_vertices: 3,
                 node_parent_index: 1,
             },
-            SubMesh {
+            SubMesh { zone: None,
                 material_name: Some("Decal".to_string()),
                 material_id: 1,
                 source_material_id: None,
@@ -882,7 +898,7 @@ fn collapsed_wrapper_node_preserves_non_identity_root_transform() {
         normals: None,
         tangents: None,
         colors: None,
-        submeshes: vec![SubMesh {
+        submeshes: vec![SubMesh { zone: None,
             material_name: Some("Hull".to_string()),
             material_id: 0,
             source_material_id: None,
@@ -972,7 +988,7 @@ fn linked_scene_object_names_use_geometry_nodes_for_nmc_assets() {
         tangents: None,
         colors: None,
         submeshes: vec![
-            SubMesh {
+            SubMesh { zone: None,
                 material_name: Some("Left".to_string()),
                 material_id: 0,
                 source_material_id: None,
@@ -982,7 +998,7 @@ fn linked_scene_object_names_use_geometry_nodes_for_nmc_assets() {
                 num_vertices: 3,
                 node_parent_index: 1,
             },
-            SubMesh {
+            SubMesh { zone: None,
                 material_name: Some("Right".to_string()),
                 material_id: 1,
                 source_material_id: None,
@@ -1081,6 +1097,7 @@ fn test_create_scene_blend_links_object_ids_instead_of_empty_mesh_stubs() {
         rotation: [1.0, 0.0, 0.0, 0.0],
         scale: [1.0, 1.0, 1.0],
         hidden: false,
+        instance_glow: None,
     };
     let blend_bytes = create_scene_blend_with_instances("SceneLinkTest", &[instance], &[]).unwrap();
     let blocks = parse_blend_blocks(&blend_bytes);
@@ -1143,6 +1160,7 @@ fn test_create_scene_blend_disambiguates_duplicate_library_basenames() {
         rotation: [1.0, 0.0, 0.0, 0.0],
         scale: [1.0, 1.0, 1.0],
         hidden: false,
+        instance_glow: None,
     };
     let second = LinkedMeshInstance {
         scene_instance_id: 1,
@@ -1176,6 +1194,7 @@ fn test_create_scene_blend_disambiguates_duplicate_library_basenames() {
         rotation: [1.0, 0.0, 0.0, 0.0],
         scale: [1.0, 1.0, 1.0],
         hidden: false,
+        instance_glow: None,
     };
 
     let blend_bytes =
@@ -1257,6 +1276,7 @@ fn test_create_scene_blend_writes_addon_style_scene_anchors() {
         rotation: [1.0, 0.0, 0.0, 0.0],
         scale: [1.0, 1.0, 1.0],
         hidden: false,
+        instance_glow: None,
     };
     let blend_bytes = create_scene_blend_with_instances("AnchorEntity", &[instance], &[]).unwrap();
     let blocks = parse_blend_blocks(&blend_bytes);
@@ -1407,6 +1427,7 @@ fn test_interior_meshes_do_not_parent_to_global_coordinate_nodes() {
         rotation: [1.0, 0.0, 0.0, 0.0],
         scale: [1.0, 1.0, 1.0],
         hidden: false,
+        instance_glow: None,
     };
     let interior = LinkedMeshInstance {
         scene_instance_id: 1,
@@ -1445,6 +1466,7 @@ fn test_interior_meshes_do_not_parent_to_global_coordinate_nodes() {
         rotation: [1.0, 0.0, 0.0, 0.0],
         scale: [1.0, 1.0, 1.0],
         hidden: false,
+        instance_glow: None,
     };
     let blend_bytes =
         create_scene_blend_with_instances("InteriorParentEntity", &[exterior, interior], &[])
@@ -1521,6 +1543,7 @@ fn test_create_scene_blend_uses_full_source_empty_tree_for_parent_nodes() {
         rotation: [1.0, 0.0, 0.0, 0.0],
         scale: [1.0, 1.0, 1.0],
         hidden: false,
+        instance_glow: None,
     };
     let child = LinkedMeshInstance {
         scene_instance_id: 1,
@@ -1553,6 +1576,7 @@ fn test_create_scene_blend_uses_full_source_empty_tree_for_parent_nodes() {
         rotation: [1.0, 0.0, 0.0, 0.0],
         scale: [1.0, 1.0, 1.0],
         hidden: false,
+        instance_glow: None,
     };
     let blend_bytes =
         create_scene_blend_with_instances("ParentNodeEntity", &[root, child], &[]).unwrap();
@@ -1625,6 +1649,7 @@ fn test_create_scene_blend_parents_source_empty_to_local_mesh_object() {
         rotation: [1.0, 0.0, 0.0, 0.0],
         scale: [1.0, 1.0, 1.0],
         hidden: false,
+        instance_glow: None,
     };
     let blend_bytes =
         create_scene_blend_with_instances("MeshParentEntity", &[instance], &[]).unwrap();
@@ -1678,6 +1703,7 @@ fn test_create_scene_blend_uses_instance_local_source_parent_before_global_name(
         rotation: [1.0, 0.0, 0.0, 0.0],
         scale: [1.0, 1.0, 1.0],
         hidden: false,
+        instance_glow: None,
     };
     let second = LinkedMeshInstance {
         scene_instance_id: 1,
@@ -1716,6 +1742,7 @@ fn test_create_scene_blend_uses_instance_local_source_parent_before_global_name(
         rotation: [1.0, 0.0, 0.0, 0.0],
         scale: [1.0, 1.0, 1.0],
         hidden: false,
+        instance_glow: None,
     };
     let blend_bytes =
         create_scene_blend_with_instances("LocalSourceParentEntity", &[first, second], &[])
@@ -1783,6 +1810,7 @@ fn test_create_scene_blend_reuses_source_tree_for_same_scene_instance_mesh_refs(
         rotation: [1.0, 0.0, 0.0, 0.0],
         scale: [1.0, 1.0, 1.0],
         hidden: false,
+        instance_glow: None,
     };
     let instance_source_tree_holder = LinkedMeshInstance {
         scene_instance_id: 1,
@@ -1821,6 +1849,7 @@ fn test_create_scene_blend_reuses_source_tree_for_same_scene_instance_mesh_refs(
         rotation: [1.0, 0.0, 0.0, 0.0],
         scale: [1.0, 1.0, 1.0],
         hidden: false,
+        instance_glow: None,
     };
     let second_mesh_ref_same_scene_instance = LinkedMeshInstance {
         scene_instance_id: 1,
@@ -1853,6 +1882,7 @@ fn test_create_scene_blend_reuses_source_tree_for_same_scene_instance_mesh_refs(
         rotation: [1.0, 0.0, 0.0, 0.0],
         scale: [1.0, 1.0, 1.0],
         hidden: false,
+        instance_glow: None,
     };
 
     let blend_bytes = create_scene_blend_with_instances(
@@ -1917,6 +1947,7 @@ fn test_create_scene_blend_resolves_parent_node_against_matching_parent_entity_i
         rotation: [1.0, 0.0, 0.0, 0.0],
         scale: [1.0, 1.0, 1.0],
         hidden: false,
+        instance_glow: None,
     };
     let first_weapon = LinkedMeshInstance {
         scene_instance_id: 1,
@@ -1949,6 +1980,7 @@ fn test_create_scene_blend_resolves_parent_node_against_matching_parent_entity_i
         rotation: [1.0, 0.0, 0.0, 0.0],
         scale: [1.0, 1.0, 1.0],
         hidden: false,
+        instance_glow: None,
     };
     let second_parent = LinkedMeshInstance {
         scene_instance_id: 2,
@@ -1987,6 +2019,7 @@ fn test_create_scene_blend_resolves_parent_node_against_matching_parent_entity_i
         rotation: [1.0, 0.0, 0.0, 0.0],
         scale: [1.0, 1.0, 1.0],
         hidden: false,
+        instance_glow: None,
     };
     let second_weapon = LinkedMeshInstance {
         scene_instance_id: 3,
@@ -2019,6 +2052,7 @@ fn test_create_scene_blend_resolves_parent_node_against_matching_parent_entity_i
         rotation: [1.0, 0.0, 0.0, 0.0],
         scale: [1.0, 1.0, 1.0],
         hidden: false,
+        instance_glow: None,
     };
 
     let blend_bytes = create_scene_blend_with_instances(
@@ -2082,6 +2116,7 @@ fn test_create_scene_blend_resolves_parent_node_case_insensitively() {
         rotation: [1.0, 0.0, 0.0, 0.0],
         scale: [1.0, 1.0, 1.0],
         hidden: false,
+        instance_glow: None,
     };
     let child = LinkedMeshInstance {
         scene_instance_id: 1,
@@ -2114,6 +2149,7 @@ fn test_create_scene_blend_resolves_parent_node_case_insensitively() {
         rotation: [1.0, 0.0, 0.0, 0.0],
         scale: [1.0, 1.0, 1.0],
         hidden: false,
+        instance_glow: None,
     };
 
     let blend_bytes =
@@ -2150,6 +2186,86 @@ fn test_create_scene_blend_parents_lights_to_entity_wrapper_with_properties() {
             .windows(b"starbreaker_source_node_name".len())
             .any(|w| w == b"starbreaker_source_node_name")
     );
+}
+
+#[test]
+fn scene_blend_parents_entity_light_to_its_helper_node() {
+    // All values synthetic. The light sits on a container empty, but scene.json names a
+    // helper node of its owner entity: the lamp must hang from that node so it follows
+    // the node's animation (WOR-2090).
+    let owner = LinkedMeshInstance {
+        scene_instance_id: 0,
+        entity_name: "Owner".to_string(),
+        parent_entity_name: None,
+        parent_empty_name: None,
+        parent_empty_parent_entity_name: None,
+        parent_empty_parent_node_name: None,
+        parent_empty_loc: [0.0, 0.0, 0.0],
+        parent_empty_quat: [1.0, 0.0, 0.0, 0.0],
+        parent_empty_scale: [1.0, 1.0, 1.0],
+        is_interior: false,
+        source_object_name: "owner_mesh".to_string(),
+        name: "owner_mesh".to_string(),
+        mesh_name: "owner_mesh_data".to_string(),
+        material_names: Vec::new(),
+        material_sidecar: None,
+        palette_id: None,
+        ui_bindings: Vec::new(),
+        source_nodes: vec![LinkedSourceNode {
+            name: "Moving_Helper".to_string(),
+            parent_name: None,
+            loc: [1.0, 2.0, 3.0],
+            quat: [1.0, 0.0, 0.0, 0.0],
+            scale: [1.0, 1.0, 1.0],
+        }],
+        source_ancestors: Vec::new(),
+        source_loc: [0.0, 0.0, 0.0],
+        source_quat: [1.0, 0.0, 0.0, 0.0],
+        source_scale: [1.0, 1.0, 1.0],
+        source_parent_name: None,
+        parent_node_name: None,
+        blend_path: "//../../Data/Objects/owner.blend".to_string(),
+        mesh_asset: "Data/Objects/owner.blend".to_string(),
+        position: [0.0, 0.0, 0.0],
+        rotation: [1.0, 0.0, 0.0, 0.0],
+        scale: [1.0, 1.0, 1.0],
+        hidden: false,
+        instance_glow: None,
+    };
+    let mut helper_light = test_light("HelperLight");
+    helper_light.parent_empty_name = Some("container_empty".to_string());
+    helper_light.source_index = Some((2, 5));
+    let mut container_light = test_light("ContainerLight");
+    container_light.parent_empty_name = Some("container_empty".to_string());
+    container_light.source_index = Some((2, 6));
+    let mut lights = vec![helper_light, container_light];
+    let scene = serde_json::json!({
+        "root_entity": {"lights": [{
+            "name": "HelperLight", "owner_entity": "Owner",
+            "source_container_index": 2, "source_light_index": 5,
+            "parent_node_name": "moving_helper",
+            "parent_local_position": [0.5, -0.25, 4.0],
+            "parent_local_rotation": [1.0, 0.0, 0.0, 0.0]
+        }]},
+        "children": []
+    });
+    attach_lights_to_helpers(&mut lights, &scene);
+    let helper = lights[0].helper.as_ref().expect("helper attached");
+    assert_eq!(helper.node_name, "moving_helper");
+    for (got, want) in helper.position.iter().zip([0.5, -0.25, 4.0]) {
+        assert!((got - want).abs() < 1e-6, "{:?}", helper.position);
+    }
+    assert!(lights[1].helper.is_none());
+
+    let blend_bytes = create_scene_blend_with_instances("HelperEntity", &[owner], &lights).unwrap();
+    let blocks = parse_blend_blocks(&blend_bytes);
+    let node = object_block_by_name(&blocks, "owner_mesh_0_Moving_Helper");
+    let container = object_block_by_name(&blocks, "container_empty");
+    let parent_of = |name: &str| {
+        u64::from_le_bytes(object_block_by_name(&blocks, name).data[496..504].try_into().unwrap())
+    };
+    assert_eq!(parent_of("HelperLight"), node.old_ptr);
+    assert_eq!(parent_of("ContainerLight"), container.old_ptr);
 }
 
 #[test]
@@ -2223,6 +2339,7 @@ fn create_test_input(entity_name: &str, num_children: usize) -> DecomposedInput 
             no_rotation: false,
             offset_position: [0.0, 0.0, 0.0],
             offset_rotation: [0.0, 0.0, 0.0],
+            offset_in_owner_frame: false,
             detach_direction: [0.0, 0.0, 0.0],
             port_flags: String::new(),
             ui_bindings: Vec::new(),
@@ -2252,6 +2369,7 @@ fn create_test_input(entity_name: &str, num_children: usize) -> DecomposedInput 
         paint_variants: vec![],
         animations: Vec::new(),
         physics_grid: None,
+        landing: None,
     }
 }
 
@@ -2339,6 +2457,7 @@ fn test_create_scene_blend_hides_invisible_linked_instance_objects() {
         rotation: [1.0, 0.0, 0.0, 0.0],
         scale: [1.0, 1.0, 1.0],
         hidden: true,
+        instance_glow: None,
     };
 
     let blend_bytes = create_scene_blend_package_with_instances(
@@ -2399,6 +2518,7 @@ fn test_create_scene_blend_writes_decal_offset_modifier_for_decal_mesh_asset() {
         rotation: [1.0, 0.0, 0.0, 0.0],
         scale: [1.0, 1.0, 1.0],
         hidden: false,
+        instance_glow: None,
     };
     let decal_mesh_refs = HashSet::from([(
         "data/objects/hull_component.blend".to_string(),
@@ -2592,6 +2712,8 @@ fn test_create_scene_blend_objects_do_not_parent_to_collections() {
         energy_watts: 100.0,
         radius: 10.0,
         cutoff_distance: 10.0,
+        window: None,
+        clip_box: None,
         radius_source: 10.0,
         spot_size: 0.0,
         spot_blend: 0.0,
@@ -2602,6 +2724,12 @@ fn test_create_scene_blend_objects_do_not_parent_to_collections() {
         active_state: "default".to_string(),
         states_json: None,
         semantic_light_kind: "point".to_string(),
+        hidden_rays: starbreaker_blend::OB_HIDE_CAMERA,
+        source_index: None,
+        helper: None,
+        specular_multiplier: None,
+        area_size_y: 0.0,
+        power_per_intensity: None,
     };
     let blend_bytes = create_scene_blend("ParentCheck", 2, "Data/Objects", &[light]).unwrap();
     let blocks = parse_blend_blocks(&blend_bytes);
@@ -2681,4 +2809,47 @@ fn test_create_scene_blend_output_not_compressed() {
         blend_bytes.len() < 2 || blend_bytes[0] != 0x1f,
         "Output should NOT be gzip compressed (Phase 2 handles compression)"
     );
+}
+
+#[test]
+fn test_scene_instance_stamps_the_package_entity_name_not_the_mesh_object_name() {
+    // A carried rifle: the package child `rifle@back` whose mesh object is `root`.
+    // The add-on finds a package child in the scene by this name (WOR-1447), as
+    // the Python importer stamps it (`record.entity_name`).
+    let instance = LinkedMeshInstance {
+        scene_instance_id: 0,
+        entity_name: "rifle@back".to_string(),
+        parent_entity_name: Some("pack".to_string()),
+        parent_empty_name: None,
+        parent_empty_parent_entity_name: None,
+        parent_empty_parent_node_name: None,
+        parent_empty_loc: [0.0, 0.0, 0.0],
+        parent_empty_quat: [1.0, 0.0, 0.0, 0.0],
+        parent_empty_scale: [1.0, 1.0, 1.0],
+        is_interior: false,
+        source_object_name: "root".to_string(),
+        name: "root".to_string(),
+        mesh_name: "root".to_string(),
+        material_names: Vec::new(),
+        material_sidecar: None,
+        palette_id: None,
+        ui_bindings: Vec::new(),
+        source_nodes: Vec::new(),
+        source_ancestors: Vec::new(),
+        source_loc: [0.0, 0.0, 0.0],
+        source_quat: [1.0, 0.0, 0.0, 0.0],
+        source_scale: [1.0, 1.0, 1.0],
+        source_parent_name: None,
+        parent_node_name: Some("wep_attach".to_string()),
+        blend_path: "//../../Data/r.blend".to_string(),
+        mesh_asset: "Data/r.blend".to_string(),
+        position: [0.0, 0.0, 0.0],
+        rotation: [1.0, 0.0, 0.0, 0.0],
+        scale: [1.0, 1.0, 1.0],
+        hidden: false,
+        instance_glow: None,
+    };
+    let props = scene_instance_properties("pkg", &instance);
+    let entity = props.iter().find(|(key, _)| key == "starbreaker_entity_name").map(|(_, value)| value);
+    assert!(matches!(entity, Some(IdPropValue::String(name)) if name == "rifle@back"), "{entity:?}");
 }

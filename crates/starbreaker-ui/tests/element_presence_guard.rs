@@ -51,6 +51,7 @@ use starbreaker_ui::{
 };
 
 mod live_ir_harness;
+mod live_records;
 use live_ir_harness::load_live_target_cases;
 
 /// A rect draws nothing unless both dimensions are strictly positive.

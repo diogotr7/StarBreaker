@@ -1,13 +1,13 @@
 // Face-part panel: a labelled QuadBlendPad wired to the character store.
-// Reads one face part's blends + the current gender, and writes changes back
+// Reads one face part's blends + the gender's head-id bound, and writes changes back
 // via setPart (which debounces a GLB regenerate).
 import { QuadBlendPad } from "./quad-blend-pad";
 import { useCharacterStore } from "../../stores/character-store";
-import { FACE_PARTS, headIdMax } from "../../lib/dna";
+import { FACE_PARTS } from "../../lib/dna";
 
 export function FacePartPanel({ index }: { index: number }) {
   const part = useCharacterStore((s) => s.dna.face_parts[index]);
-  const gender = useCharacterStore((s) => s.dna.gender);
+  const headIdMax = useCharacterStore((s) => s.headIdMax);
   const setPart = useCharacterStore((s) => s.setPart);
 
   const values = part.map((b) => b.value) as [number, number, number, number];
@@ -19,7 +19,7 @@ export function FacePartPanel({ index }: { index: number }) {
       <QuadBlendPad
         values={values}
         headIds={headIds}
-        headIdMax={headIdMax[gender]}
+        headIdMax={headIdMax}
         onValues={(parts) => parts.forEach((v, i) => setPart(index, i, v, headIds[i]))}
         onHeadId={(corner, id) => setPart(index, corner, values[corner], id)}
       />

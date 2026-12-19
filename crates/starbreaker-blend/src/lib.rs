@@ -1,7 +1,7 @@
 //! `starbreaker-blend` — write Blender 5.x `.blend` library files.
 //!
 //! Encodes mesh geometry, UV layers, vertex colors, custom normals, vertex groups,
-//! empties, lights, parent hierarchies, and IDProperties (custom object properties)
+//! empties, lights, parent hierarchies (object and bone parents: `parent_to_bone`), and IDProperties (custom object properties)
 //! into the binary `.blend` format understood by Blender 5.1.x.
 //!
 //! All layout constants (SDNA indices, struct sizes, field offsets) were extracted
@@ -16,13 +16,21 @@ use structured_zstd::encoding::{CompressionLevel, StreamingEncoder};
 
 pub mod action;
 pub mod armature;
+pub mod constraint;
 pub mod custom_normals;
 pub mod reader;
 pub mod shape_keys;
 mod idprop;
+mod light_tree;
+mod light_tree_clip;
+mod light_tree_cone;
+mod light_tree_point;
 mod ui_prefix;
 
 pub use idprop::{allocate_idprop_blocks, write_idprop_blocks, IdPropBlocks};
+pub use light_tree::{write_light_node_tree, LightDistance, LightGobo, LightWindow, PlanarWindow};
+pub use light_tree_clip::LampClipBox;
+pub use light_tree_cone::PlanarCone;
 pub use ui_prefix::{startup_ui_prefix_bytes, STARTUP_UI_SCREEN_PTR};
 
 pub const DNA1_BYTES: &[u8] = include_bytes!("dna1_blender501.bin");
@@ -163,13 +171,18 @@ pub const ATTR_TYPE_INT32_2D: i16 = 4;
 pub const ATTR_TYPE_FLOAT2: i16 = 6;
 pub const ATTR_TYPE_FLOAT3: i16 = 7;
 pub const ATTR_TYPE_BYTE_COLOR: i16 = 9;
+/// `AttrType::ColorFloat` (`FLOAT_COLOR`): four floats, stored as written.
+pub const ATTR_TYPE_FLOAT_COLOR: i16 = 10;
 pub const ATTR_STORAGE_ARRAY: u8 = 0;
 
 // ── IDProperty type codes ─────────────────────────────────────────────────────
 pub const IDP_STRING: u8 = 0;
 pub const IDP_INT: u8 = 1;
+pub const IDP_ARRAY: u8 = 5;
 pub const IDP_GROUP: u8 = 6;
 pub const IDP_DOUBLE: u8 = 8;
+/// Byte offset of `ID.properties` (the root `IDProperty` group) in every ID struct.
+pub const ID_PROPERTIES_OFFSET: usize = 344;
 
 // ── Pointer allocator ─────────────────────────────────────────────────────────
 
@@ -328,6 +341,10 @@ pub fn floats3_data(values: &[[f32; 3]]) -> Vec<u8> {
     out
 }
 
+pub fn floats4_data(values: &[[f32; 4]]) -> Vec<u8> {
+    values.iter().flat_map(|v| v.iter().flat_map(|c| c.to_le_bytes())).collect()
+}
+
 pub fn floats2_data(values: &[[f32; 2]]) -> Vec<u8> {
     let mut out = Vec::with_capacity(values.len() * 8);
     for v in values {
@@ -354,20 +371,33 @@ pub fn ints2_data(values: &[[i32; 2]]) -> Vec<u8> {
     out
 }
 
-/// Build Blender 5.x generic edge topology from triangle corner vertices.
+/// Build Blender 5.x generic edge topology from triangle corner vertices
+/// (incomplete trailing indices are ignored).
 ///
 /// Blender's generic mesh topology requires `.edge_verts` on the EDGE domain
 /// and `.corner_edge` alongside `.corner_vert` on the CORNER domain.
 pub fn triangle_edge_topology(indices: &[u32]) -> (Vec<[i32; 2]>, Vec<i32>) {
+    let whole = indices.len() / 3 * 3;
+    let offsets: Vec<i32> = (0..=whole / 3).map(|face| face as i32 * 3).collect();
+    polygon_edge_topology(&indices[..whole], &offsets)
+}
+
+/// [`triangle_edge_topology`] for polygons: `corner_verts` with face
+/// `offsets` (one entry per face plus a final one, as Blender's
+/// `face_offset_indices`). Each face's corner `i` owns the edge to corner
+/// `i + 1`, wrapping to its first corner.
+pub fn polygon_edge_topology(corner_verts: &[u32], offsets: &[i32]) -> (Vec<[i32; 2]>, Vec<i32>) {
     let mut edge_map: FxHashMap<(u32, u32), i32> = FxHashMap::with_capacity_and_hasher(
-        indices.len() / 2,
+        corner_verts.len() / 2,
         Default::default(),
     );
-    let mut edge_verts = Vec::with_capacity(indices.len() / 2);
-    let mut corner_edges = Vec::with_capacity(indices.len());
+    let mut edge_verts = Vec::with_capacity(corner_verts.len() / 2);
+    let mut corner_edges = Vec::with_capacity(corner_verts.len());
 
-    for tri in indices.chunks_exact(3) {
-        for (a, b) in [(tri[0], tri[1]), (tri[1], tri[2]), (tri[2], tri[0])] {
+    for range in offsets.windows(2) {
+        let face = &corner_verts[range[0] as usize..range[1] as usize];
+        for (i, &a) in face.iter().enumerate() {
+            let b = face[(i + 1) % face.len()];
             let key = if a <= b { (a, b) } else { (b, a) };
             let edge_index = match edge_map.get(&key) {
                 Some(&index) => index,
@@ -395,6 +425,11 @@ pub fn bytes4_data(values: &[[u8; 4]]) -> Vec<u8> {
 
 // ── Datablock builders ────────────────────────────────────────────────────────
 
+/// `G_FILE_COMPRESS` in `FileGlobal.fileflags` (Blender `BKE_global.hh`, read from a
+/// Blender 5.3 save). An opened file is saved compressed only when this bit is set;
+/// the zstd magic of the file alone does not carry it over (WOR-2491).
+pub const G_FILE_COMPRESS: i32 = 1 << 1;
+
 pub fn build_file_global(screen_ptr: u64, scene_ptr: u64, view_layer_ptr: u64) -> Vec<u8> {
     let mut data = vec![0u8; FILE_GLOBAL_SIZE];
     data[0..4].copy_from_slice(b"5.01");
@@ -403,6 +438,7 @@ pub fn build_file_global(screen_ptr: u64, scene_ptr: u64, view_layer_ptr: u64) -
     write_ptr(&mut data, 16, screen_ptr);  // curscreen @ offset 16
     write_ptr(&mut data, 24, scene_ptr);   // curscene @ offset 24
     write_ptr(&mut data, 32, view_layer_ptr);  // cur_view_layer @ offset 32
+    data[48..52].copy_from_slice(&G_FILE_COMPRESS.to_le_bytes()); // fileflags @ offset 48
     data
 }
 
@@ -928,7 +964,7 @@ pub fn build_object(
     let mut data = vec![0u8; OBJECT_SIZE];
     write_id_name(&mut data, "OB", object_name);
     write_i16(&mut data, 416, 1); // OB_MESH
-    write_ptr(&mut data, 344, properties_ptr);
+    write_ptr(&mut data, ID_PROPERTIES_OFFSET, properties_ptr);
     write_ptr(&mut data, 552, mesh_ptr);
     write_ptr(&mut data, 712, object_mat_ptr);
     write_ptr(&mut data, 720, matbits_ptr);
@@ -954,6 +990,23 @@ pub fn build_object(
     data
 }
 
+/// Parent the `Object` block `data` to the bone `bone` of the armature object
+/// `armature_ptr` (`PARBONE`). Blender places a bone child at the bone's
+/// tail, so `parentinv` moves it back by `bone_length` along the bone's Y
+/// axis: the object's local transform is then relative to the bone's head
+/// and orientation, as a joint attachment is in the game.
+pub fn parent_to_bone(data: &mut [u8], armature_ptr: u64, bone: &str, bone_length: f32) {
+    const PARBONE: i16 = 7;
+    write_i16(data, 418, PARBONE); // partype
+    let name = bone.as_bytes();
+    let n = name.len().min(63);
+    data[432..496].fill(0);
+    data[432..432 + n].copy_from_slice(&name[..n]); // parsubstr[64]
+    write_ptr(data, 496, armature_ptr); // parent
+    write_identity_matrix4x4(data, 884); // parentinv
+    write_f32(data, 884 + 13 * 4, -bone_length); // parentinv[3][1]
+}
+
 /// Build an `OB_EMPTY` Object (type=0, no mesh data).
 pub fn build_empty_object(
     object_name: &str,
@@ -977,7 +1030,7 @@ pub fn build_empty_object_with_properties(
     let mut data = vec![0u8; OBJECT_SIZE];
     write_id_name(&mut data, "OB", object_name);
     write_i16(&mut data, 416, 0); // OB_EMPTY
-    write_ptr(&mut data, 344, properties_ptr);
+    write_ptr(&mut data, ID_PROPERTIES_OFFSET, properties_ptr);
     write_ptr(&mut data, 496, parent_ptr);
     for i in 0..3 { write_f32(&mut data, 736 + i * 4, loc[i]); }
     for i in 0..3 { write_f32(&mut data, 760 + i * 4, scale[i]); }
@@ -1043,10 +1096,43 @@ pub fn build_lamp_object_with_properties_and_visibility(
     properties_ptr: u64,
     hide_camera: bool,
 ) -> Vec<u8> {
+    build_lamp_object_with_ray_visibility(
+        object_name,
+        lamp_ptr,
+        loc,
+        quat,
+        scale,
+        parent_ptr,
+        properties_ptr,
+        if hide_camera { OB_HIDE_CAMERA } else { 0 },
+    )
+}
+
+/// `Object.visibility_flag` ray bits (Blender `DNA_object_types.h`): a set bit
+/// keeps the object out of that ray type in Cycles.
+pub const OB_HIDE_CAMERA: i16 = 1 << 3;
+pub const OB_HIDE_DIFFUSE: i16 = 1 << 4;
+pub const OB_HIDE_GLOSSY: i16 = 1 << 5;
+pub const OB_HIDE_TRANSMISSION: i16 = 1 << 6;
+pub const OB_HIDE_VOLUME_SCATTER: i16 = 1 << 7;
+
+/// Build an `OB_LAMP` Object with optional custom properties and the given
+/// `Object.visibility_flag` ray bits (`OB_HIDE_*`).
+#[allow(clippy::too_many_arguments)]
+pub fn build_lamp_object_with_ray_visibility(
+    object_name: &str,
+    lamp_ptr: u64,
+    loc: [f32; 3],
+    quat: [f32; 4],
+    scale: [f32; 3],
+    parent_ptr: u64,
+    properties_ptr: u64,
+    hidden_rays: i16,
+) -> Vec<u8> {
     let mut data = vec![0u8; OBJECT_SIZE];
     write_id_name(&mut data, "OB", object_name);
     write_i16(&mut data, 416, 10); // OB_LAMP
-    write_ptr(&mut data, 344, properties_ptr);
+    write_ptr(&mut data, ID_PROPERTIES_OFFSET, properties_ptr);
     write_ptr(&mut data, 496, parent_ptr);
     write_ptr(&mut data, 552, lamp_ptr);
     for i in 0..3 { write_f32(&mut data, 736 + i * 4, loc[i]); }
@@ -1065,9 +1151,7 @@ pub fn build_lamp_object_with_properties_and_visibility(
     write_f32(&mut data, 1048, 1.0);
     write_f32(&mut data, 1052, 1.0);
     for i in 0..4 { write_f32(&mut data, 1064 + i * 4, 1.0); }
-    if hide_camera {
-        write_i16(&mut data, 1082, 0x0008); // OB_HIDE_CAMERA
-    }
+    write_i16(&mut data, 1082, hidden_rays); // visibility_flag
     data
 }
 
@@ -1190,7 +1274,7 @@ pub fn build_lamp_with_node_tree_and_properties(
 ) -> Vec<u8> {
     let mut data = vec![0u8; LAMP_SIZE];
     write_id_name(&mut data, "LA", lamp_name);
-    write_ptr(&mut data, 344, properties_ptr);
+    write_ptr(&mut data, ID_PROPERTIES_OFFSET, properties_ptr);
     write_i16(&mut data, 416, lamp_type);
     let mut mode = 0x0020_0001u32; // LA_SHADOW | LA_USE_SOFT_FALLOFF
     if use_temperature {
@@ -1216,6 +1300,27 @@ pub fn build_lamp_with_node_tree_and_properties(
     }
     write_f32(&mut data, 560, energy); // deprecated energy mirror
     data
+}
+
+/// `LA_USE_SOFT_FALLOFF` in `Lamp.mode`.
+pub const LA_USE_SOFT_FALLOFF: u32 = 0x0020_0000;
+
+/// Turn off the soft falloff of a built `Lamp`. Blender's soft falloff dims a
+/// point / spot light near its radius; the engine has no such term, so a lamp
+/// with the Cycles window (`LightWindow`) needs it off to follow the engine near
+/// a large bulb (rule section 2, "Large bulbs", WOR-1611).
+pub fn set_lamp_hard_falloff(data: &mut [u8]) {
+    let mode = u32::from_le_bytes(data[420..424].try_into().unwrap()) & !LA_USE_SOFT_FALLOFF;
+    write_u32(data, 420, mode);
+}
+
+/// Make a built `Lamp` an area RECTANGLE of `width` x `height` metres that
+/// emits over the full hemisphere (spread 180 degrees, Blender's default).
+pub fn set_lamp_area_rectangle(data: &mut [u8], width: f32, height: f32) {
+    write_i16(data, 460, 1); // area_shape = LA_AREA_RECT
+    write_f32(data, 464, width); // area_size
+    write_f32(data, 468, height); // area_sizey
+    write_f32(data, 476, std::f32::consts::PI); // area_spread
 }
 
 /// Build an Image datablock for a file-backed texture.
@@ -1381,6 +1486,15 @@ pub enum IdPropValue {
     String(String),
     Int(i32),
     Double(f64),
+    /// An `IDP_ARRAY` of `IDP_INT`; its values live in a raw DATA block after the property.
+    IntArray(Vec<i32>),
+}
+
+impl IdPropValue {
+    /// The raw DATA block this value points at (`IDP_STRING` text, `IDP_ARRAY` values).
+    pub fn has_data_block(&self) -> bool {
+        matches!(self, IdPropValue::String(_) | IdPropValue::IntArray(_))
+    }
 }
 
 /// Build a single `IDProperty` block (144 bytes).
@@ -1470,11 +1584,21 @@ pub fn build_idprop_tree(
             }
             IdPropValue::Int(v) => (IDP_INT, 0u64, None, 0i32, 0i32, *v, 0f64),
             IdPropValue::Double(v) => (IDP_DOUBLE, 0u64, None, 0i32, 0i32, 0i32, *v),
+            IdPropValue::IntArray(values) => {
+                let bytes = values.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>();
+                let len = values.len() as i32;
+                let sdptr = str_data_ptrs[str_idx];
+                str_idx += 1;
+                (IDP_ARRAY, sdptr, Some(bytes), len, len, 0i32, 0f64)
+            }
         };
 
-        let block = build_idproperty(
+        let mut block = build_idproperty(
             itype, name, next_ptr, prev_ptr, data_ptr, 0, 0, ival, dval, slen, stotlen,
         );
+        if itype == IDP_ARRAY {
+            block[17] = IDP_INT; // IDProperty.subtype: the element type of the array
+        }
         children.push((child_ptrs[i], block));
 
         if let Some(str_bytes) = str_data {
@@ -1532,7 +1656,7 @@ pub fn build_material_with_node_tree_and_properties(
 ) -> Vec<u8> {
     let mut data = vec![0u8; MATERIAL_SIZE];
     write_id_name(&mut data, "MA", material_name);
-    write_ptr(&mut data, 344, properties_ptr);
+    write_ptr(&mut data, ID_PROPERTIES_OFFSET, properties_ptr);
     write_f32(&mut data, 420, 0.8); // r
     write_f32(&mut data, 424, 0.8); // g
     write_f32(&mut data, 428, 0.8); // b
@@ -1786,8 +1910,9 @@ pub fn write_world_with_sky_shader(
 
 /// Write a file-backed projector/gobo shader graph for a Lamp.
 ///
-/// Simple 3-node graph matching the reference: `Image Texture -> Emission -> Light Output`.
-/// The Image Texture node's `iuser` is initialized with Blender's defaults
+/// `Image Texture -> Emission -> Light Output`, the image looked up from the
+/// light's centre over the cone `spot_size` (full angle, radians; see
+/// `light_tree_point.rs`). The Image Texture node's `iuser` is initialized with Blender's defaults
 /// (`frames=100`, `sfra=1`) so the image is properly associated during GPU evaluation.
 pub fn write_light_gobo_node_tree(
     out: &mut Vec<u8>,
@@ -1797,129 +1922,15 @@ pub fn write_light_gobo_node_tree(
     image_name: &str,
     image_filepath: &str,
     write_image_block: bool,
+    spot_size: f32,
     ptrs: &mut PtrAlloc,
 ) {
-    // Node pointers: Image Texture → Emission → Light Output
-    let image_tile_ptr = ptrs.alloc();
-    let image_tex_ptr = ptrs.alloc();
-    let emission_ptr = ptrs.alloc();
-    let output_ptr = ptrs.alloc();
+    let gobo = LightGobo { image_ptr, image_name, image_filepath, write_image_block, spot_size };
+    write_light_node_tree(out, lamp_ptr, node_tree_ptr, Some(&gobo), None, None, ptrs);
+}
 
-    // Image Texture sockets
-    let image_vector_in_ptr = ptrs.alloc();
-    let image_color_out_ptr = ptrs.alloc();
-    let image_alpha_out_ptr = ptrs.alloc();
-
-    // Emission sockets
-    let emission_color_in_ptr = ptrs.alloc();
-    let emission_strength_in_ptr = ptrs.alloc();
-    let emission_out_ptr = ptrs.alloc();
-
-    // Output socket
-    let output_surface_in_ptr = ptrs.alloc();
-
-    // Default values
-    let emission_color_def_ptr = ptrs.alloc();
-    let emission_strength_def_ptr = ptrs.alloc();
-    let image_vector_def_ptr = ptrs.alloc();
-
-    // Image Texture storage
-    let image_storage_ptr = ptrs.alloc();
-
-    // Links: ImageTex.Color → Emission.Color, Emission → LightOutput
-    let link_image_emission_ptr = ptrs.alloc();
-    let link_emission_output_ptr = ptrs.alloc();
-
-    {
-        let mut d = vec![0u8; BNODE_TREE_SIZE];
-        write_id_name(&mut d, "NT", "Shader Nodetree");
-        write_i16(&mut d, 298, 0x0400); // ID_FLAG_EMBEDDED_DATA
-        write_ptr(&mut d, 416, lamp_ptr); // owner_id
-        write_cstr_fixed(&mut d, 432, 64, "ShaderNodeTree");
-        write_ptr(&mut d, 520, image_tex_ptr);          // nodes.first
-        write_ptr(&mut d, 528, output_ptr);             // nodes.last
-        write_ptr(&mut d, 536, link_image_emission_ptr); // links.first
-        write_ptr(&mut d, 544, link_emission_output_ptr); // links.last
-        write_i32(&mut d, 552, 0); // NTREE_SHADER
-        write_block(out, b"DATA", SDNA_IDX_BNODE_TREE, node_tree_ptr, 1, &d);
-    }
-
-    // Image Texture node (SH_NODE_TEX_IMAGE = 143): 1 input (Vector), 2 outputs (Color, Alpha)
-    write_shader_node(
-        out,
-        image_tex_ptr,
-        0,             // prev (first node)
-        emission_ptr,  // next
-        image_vector_in_ptr,
-        image_vector_in_ptr,
-        image_color_out_ptr,
-        image_alpha_out_ptr,
-        "Image Texture",
-        "ShaderNodeTexImage",
-        143,
-        0x0001_0002,
-        image_ptr,
-        image_storage_ptr,
-        -300.0,
-        0.0,
-    );
-    // Emission node (SH_NODE_EMISSION = 140)
-    write_shader_node(
-        out,
-        emission_ptr,
-        image_tex_ptr,
-        output_ptr,
-        emission_color_in_ptr,
-        emission_strength_in_ptr,
-        emission_out_ptr,
-        emission_out_ptr,
-        "Emission",
-        "ShaderNodeEmission",
-        140,
-        0x0001_0002,
-        0,
-        0,
-        -100.0,
-        0.0,
-    );
-    // Light Output node (SH_NODE_OUTPUT_LIGHT = 126, NODE_DO_OUTPUT = 0x40)
-    write_shader_node(
-        out,
-        output_ptr,
-        emission_ptr,
-        0,
-        output_surface_in_ptr,
-        output_surface_in_ptr,
-        0,
-        0,
-        "Light Output",
-        "ShaderNodeOutputLight",
-        126,
-        0x0001_0042,
-        0,
-        0,
-        100.0,
-        0.0,
-    );
-
-    // Image Texture sockets (Vector input is unlinked, matches reference)
-    write_vector_socket(out, image_vector_in_ptr, 0, 0, "Vector", 4095, 1, image_vector_def_ptr, 0);
-    write_color_socket(out, image_color_out_ptr, image_alpha_out_ptr, 0, "Color", 4095, 2, 0, link_image_emission_ptr);
-    write_float_socket(out, image_alpha_out_ptr, 0, image_color_out_ptr, "Alpha", 4095, 2, 0, 0);
-
-    // Emission sockets
-    write_color_socket(out, emission_color_in_ptr, emission_strength_in_ptr, 0, "Color", 1, 1, emission_color_def_ptr, link_image_emission_ptr);
-    write_float_socket(out, emission_strength_in_ptr, 0, emission_color_in_ptr, "Strength", 1, 1, emission_strength_def_ptr, 0);
-    write_shader_socket(out, emission_out_ptr, 0, 0, "Emission", 4095, 2, 0, link_emission_output_ptr);
-
-    // Light Output socket
-    write_shader_socket(out, output_surface_in_ptr, 0, 0, "Surface", 1, 1, 0, link_emission_output_ptr);
-
-    // Default values
-    write_color_default(out, emission_color_def_ptr, [1.0, 1.0, 1.0, 1.0]);
-    write_float_default(out, emission_strength_def_ptr, 1.0);
-    write_vector_default(out, image_vector_def_ptr, [0.0, 0.0, 0.0]);
-
+/// `NodeTexImage` storage of a gobo Image Texture node.
+fn gobo_image_storage() -> Vec<u8> {
     // Image Texture storage (1024 bytes).
     // NodeTexImage.iuser (ImageUser) starts at offset 960.
     // BKE_imageuser_default sets frames=100 (offset 972) and sfra=1 (offset 980).
@@ -1965,87 +1976,31 @@ pub fn write_light_gobo_node_tree(
     image_storage[972..976].copy_from_slice(&100u32.to_le_bytes());
     // iuser.sfra = 1 at offset 980
     image_storage[980..984].copy_from_slice(&1u32.to_le_bytes());
-    write_block(out, b"DATA", SDNA_IDX_NODE_TEX_IMAGE, image_storage_ptr, 1, &image_storage);
-
-    // Node links: ImageTex.Color → Emission.Color, Emission → LightOutput
-    write_node_link(out, link_image_emission_ptr, 0, link_emission_output_ptr, image_tex_ptr, emission_ptr, image_color_out_ptr, emission_color_in_ptr);
-    write_node_link(out, link_emission_output_ptr, link_image_emission_ptr, 0, emission_ptr, output_ptr, emission_out_ptr, output_surface_in_ptr);
-
-    if write_image_block {
-        // Image block — gobo projector textures are data/mask textures (Non-Color),
-        // and require an ImageTile (UDIM 1001) so Blender 5.x can load the file from disk.
-        write_block(
-            out,
-            b"IM\0\0",
-            SDNA_IDX_IMAGE,
-            image_ptr,
-            1,
-            &build_image_with_tile(image_name, image_filepath, image_tile_ptr, "Linear Rec.709"),
-        );
-        // ImageTile block — UDIM tile 1001 required for IMA_SRC_FILE images in Blender 5.x.
-        // Without this tile, Image.tiles ListBase is null and Blender cannot load the file,
-        // resulting in has_data=false and a magenta fallback colour on the gobo light.
-        write_block(out, b"DATA", SDNA_IDX_IMAGE_TILE, image_tile_ptr, 1, &build_image_tile());
-    }
+    image_storage
 }
 
-fn write_shader_node(
-    out: &mut Vec<u8>,
-    ptr: u64,
-    prev_ptr: u64,
-    next_ptr: u64,
-    inputs_first: u64,
-    inputs_last: u64,
-    outputs_first: u64,
-    outputs_last: u64,
-    name: &str,
-    idname: &str,
-    node_type: i16,
-    flags: u32,
-    id_ptr: u64,
-    storage_ptr: u64,
-    x: f32,
-    y: f32,
-) {
-    let mut d = vec![0u8; BNODE_SIZE];
-    write_ptr(&mut d, 0x000, next_ptr);
-    write_ptr(&mut d, 0x008, prev_ptr);
-    write_ptr(&mut d, 0x010, inputs_first);
-    write_ptr(&mut d, 0x018, inputs_last);
-    write_ptr(&mut d, 0x020, outputs_first);
-    write_ptr(&mut d, 0x028, outputs_last);
-    write_cstr_fixed(&mut d, 0x030, 64, name);
-    write_i32(&mut d, 0x074, flags as i32);
-    write_cstr_fixed(&mut d, 0x078, 64, idname);
-    write_i16(&mut d, 0x0c0, node_type);
-    write_ptr(&mut d, 0x0d8, id_ptr);
-    write_ptr(&mut d, 0x0e0, storage_ptr);
-    write_f32(&mut d, 0x100, x);
-    write_f32(&mut d, 0x104, y);
-    write_f32(&mut d, 0x108, 140.0);
-    write_f32(&mut d, 0x10c, 100.0);
-    write_block(out, b"DATA", SDNA_IDX_BNODE, ptr, 1, &d);
+/// Image datablock (with its UDIM tile 1001) of a gobo projector texture.
+fn write_gobo_image(out: &mut Vec<u8>, image_ptr: u64, image_name: &str, image_filepath: &str, image_tile_ptr: u64) {
+    // Image block — gobo projector textures are data/mask textures (Non-Color),
+    // and require an ImageTile (UDIM 1001) so Blender 5.x can load the file from disk.
+    write_block(
+        out,
+        b"IM\0\0",
+        SDNA_IDX_IMAGE,
+        image_ptr,
+        1,
+        &build_image_with_tile(image_name, image_filepath, image_tile_ptr, "Linear Rec.709"),
+    );
+    // ImageTile block — UDIM tile 1001 required for IMA_SRC_FILE images in Blender 5.x.
+    // Without this tile, Image.tiles ListBase is null and Blender cannot load the file,
+    // resulting in has_data=false and a magenta fallback colour on the gobo light.
+    write_block(out, b"DATA", SDNA_IDX_IMAGE_TILE, image_tile_ptr, 1, &build_image_tile());
 }
 
-fn write_vector_socket(out: &mut Vec<u8>, ptr: u64, next: u64, prev: u64, name: &str, limit: i16, in_out: i16, default_ptr: u64, link_ptr: u64) {
-    write_block(out, b"DATA", SDNA_IDX_BNODE_SOCKET, ptr, 1,
-        &build_bnode_socket(next, prev, name, name, 1, 0x0044, limit, in_out, "NodeSocketVector", default_ptr, link_ptr));
-}
 
-fn write_color_socket(out: &mut Vec<u8>, ptr: u64, next: u64, prev: u64, name: &str, limit: i16, in_out: i16, default_ptr: u64, link_ptr: u64) {
-    write_block(out, b"DATA", SDNA_IDX_BNODE_SOCKET, ptr, 1,
-        &build_bnode_socket(next, prev, name, name, 2, 0x0044, limit, in_out, "NodeSocketColor", default_ptr, link_ptr));
-}
 
-fn write_float_socket(out: &mut Vec<u8>, ptr: u64, next: u64, prev: u64, name: &str, limit: i16, in_out: i16, default_ptr: u64, link_ptr: u64) {
-    write_block(out, b"DATA", SDNA_IDX_BNODE_SOCKET, ptr, 1,
-        &build_bnode_socket(next, prev, name, name, 0, 0x0040, limit, in_out, "NodeSocketFloat", default_ptr, link_ptr));
-}
 
-fn write_shader_socket(out: &mut Vec<u8>, ptr: u64, next: u64, prev: u64, name: &str, limit: i16, in_out: i16, default_ptr: u64, link_ptr: u64) {
-    write_block(out, b"DATA", SDNA_IDX_BNODE_SOCKET, ptr, 1,
-        &build_bnode_socket(next, prev, name, name, 3, 0x0044, limit, in_out, "NodeSocketShader", default_ptr, link_ptr));
-}
+
 
 fn write_vector_default(out: &mut Vec<u8>, ptr: u64, value: [f32; 3]) {
     let mut d = vec![0u8; BNSV_VECTOR_SIZE];
@@ -2066,12 +2021,6 @@ fn write_color_default(out: &mut Vec<u8>, ptr: u64, value: [f32; 4]) {
     write_block(out, b"DATA", SDNA_IDX_BNSV_RGBA, ptr, 1, &d);
 }
 
-fn write_float_default(out: &mut Vec<u8>, ptr: u64, value: f32) {
-    let mut d = vec![0u8; BNSV_FLOAT_SIZE];
-    write_f32(&mut d, 4, value);
-    write_f32(&mut d, 12, 1_000_000.0);
-    write_block(out, b"DATA", SDNA_IDX_BNSV_FLOAT, ptr, 1, &d);
-}
 
 fn write_node_link(
     out: &mut Vec<u8>,
@@ -2301,6 +2250,19 @@ pub fn set_object_modifiers_listbase(data: &mut Vec<u8>, first_ptr: u64, last_pt
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_bone_child_names_its_bone_and_starts_at_the_bone_head() {
+        let mut data = build_empty_object("item", [1.0, 2.0, 3.0], [1.0, 0.0, 0.0, 0.0], [1.0; 3], 0);
+        parent_to_bone(&mut data, 0x42, "backpack_attach_1_override", 0.25);
+        assert_eq!(i16::from_le_bytes([data[418], data[419]]), 7);
+        assert_eq!(&data[432..432 + 26], b"backpack_attach_1_override");
+        assert_eq!(data[432 + 26], 0);
+        assert_eq!(u64::from_le_bytes(data[496..504].try_into().unwrap()), 0x42);
+        let f = |i: usize| f32::from_le_bytes(data[884 + i * 4..888 + i * 4].try_into().unwrap());
+        assert_eq!((f(12), f(13), f(14), f(15)), (0.0, -0.25, 0.0, 1.0));
+        assert_eq!(f32::from_le_bytes(data[740..744].try_into().unwrap()), 2.0, "the local transform is kept");
+    }
+
     /// Object locks land on `protectflag` (1022, Blender's default
     /// `OB_LOCK_ROT4D`), not on `boundtype` (1042, `OB_BOUND_BOX` = 0).
     #[test]
@@ -2336,6 +2298,15 @@ mod tests {
         assert_eq!(f(6832), 10.0, "eevee.clamp_surface_indirect");
     }
     
+    #[test]
+    fn file_global_marks_the_file_compressed() {
+        // Blender saves an opened file compressed only when FileGlobal.fileflags has
+        // G_FILE_COMPRESS; the zstd magic alone does not keep it (WOR-2491).
+        let data = build_file_global(1, 2, 3);
+        let fileflags = i32::from_le_bytes(data[48..52].try_into().unwrap());
+        assert_eq!(fileflags & G_FILE_COMPRESS, G_FILE_COMPRESS);
+    }
+
     #[test]
     fn test_zstd_compression_roundtrip() {
         use std::io::Read;

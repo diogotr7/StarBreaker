@@ -6,7 +6,13 @@
 //! ([`dna_matrix`], [`morphing`]) → [`HeadAssets::character_rig`] (head items,
 //! body and garments from [`outfit`], face / body clips from [`clips`]) →
 //! the shared glTF writer. [`package::export_character_package`] writes the
-//! same rig as a decomposed `.blend` package. See `docs/riglogic/PIPELINE.md`.
+//! same rig as a decomposed `.blend` package; [`build`] makes it once in a
+//! shared export root (lock, missing-only atomic writes, recorded options).
+//! [`face_shape`] writes the data of the add-on's live face sliders. See `docs/riglogic/PIPELINE.md`.
+//! [`clip_catalogue`] lists the player skeleton's body clips and
+//! [`clip_asset`] writes one as a shared clip file (`character clips`).
+//! [`preview_look`] is the app preview's textured look of a file (its colours
+//! baked by [`preview_tint`] the way the engine shaders apply them).
 
 use starbreaker_common::NameHash;
 use starbreaker_p4k::MappedP4k;
@@ -14,16 +20,37 @@ use thiserror::Error;
 
 pub mod animation_export;
 pub mod body;
+pub mod body_mapping;
 pub mod clips;
 pub mod clothing;
+pub mod hidden;
 pub mod loadout;
 pub mod outfit;
+pub(crate) mod outfit_assets;
+pub mod outfit_change;
 pub mod wear;
+pub mod rigid;
+pub mod grip;
+pub mod carry;
+pub mod carried_loadout;
 pub mod apply;
 pub mod blendshapes;
 pub mod cdf;
 pub mod controls;
 pub mod customization;
+pub mod face_controls;
+pub mod face_regions;
+pub mod face_shape;
+pub mod choices;
+pub mod choices_package;
+pub mod choices_estimate;
+pub mod file_summary;
+pub mod material_overrides;
+pub(crate) mod rig_materials;
+pub mod preview_look;
+pub(crate) mod preview_tint;
+pub(crate) mod preview_skin;
+pub(crate) mod preview_inputs;
 pub mod dna_matrix;
 pub mod expression;
 pub mod submesh;
@@ -37,6 +64,12 @@ mod identity_context;
 pub(crate) mod part_source;
 pub mod morphing;
 pub mod package;
+pub mod build;
+pub mod catalogue;
+pub mod item_catalogue;
+pub mod clip_catalogue;
+pub mod clip_asset;
+pub mod carry_build;
 pub mod player;
 pub(crate) mod shared;
 pub mod normals;
@@ -127,13 +160,13 @@ pub fn chf_to_character_glb(
 ) -> Result<Vec<u8>, CharacterError> {
     let chf_file = starbreaker_chf::ChfFile::from_chf(chf_bytes)?;
     let chf = chf_file.parse().map_err(|e| CharacterError::Chf(e.into()))?;
-    let items = items::load_head_items(
-        p4k,
-        &items::resolve_head_items(db, &chf.itemport, gender_tag(chf.dna.gender_hash)),
-    );
-    let assets = identity_context::HeadAssets::load(p4k, chf.dna.gender_hash, chf.dna.variant_hash)?;
+    let mut defs = items::resolve_head_items(db, &chf.itemport, gender_tag(chf.dna.gender_hash));
+    defs.extend(items::head_item_variants(&defs));
+    let items = items::load_head_items(p4k, &defs);
+    let mut assets = identity_context::HeadAssets::load(p4k, chf.dna.gender_hash, chf.dna.variant_hash)?;
+    assets.bind_part_materials(p4k, &items::default_loadout_parts(p4k, db, &chf.itemport, gender_tag(chf.dna.gender_hash)))?;
     let outfit = outfit::Outfit::load(p4k, db, &chf, loadout);
-    assets.character_rig(&chf.dna, &items, &outfit, animation)?.to_glb()
+    assets.character_rig(&chf.dna, &items, &outfit, animation, shared::Covered::Removed)?.to_glb()
 }
 
 /// A character's gender: picks gendered meshes (DataCore sub-geometry tags
@@ -174,11 +207,18 @@ impl std::str::FromStr for Gender {
 /// The game's default character of `gender` (the character customizer's
 /// `masculinedefault` / `femininedefault` CHF), to wear exported armour.
 pub fn default_wearer_chf(p4k: &MappedP4k, gender: Gender) -> Result<Vec<u8>, CharacterError> {
+    default_wearer_chf_file(p4k, gender).map(|(_, bytes)| bytes)
+}
+
+/// [`default_wearer_chf`] with its path inside `Data.p4k`.
+pub fn default_wearer_chf_file(p4k: &MappedP4k, gender: Gender) -> Result<(String, Vec<u8>), CharacterError> {
     let name = match gender {
         Gender::Male => "masculinedefault",
         Gender::Female => "femininedefault",
     };
-    p4k_read(p4k, &format!(r"Data\Libs\CharacterCustomizer\{name}.chf"))
+    let path = format!(r"Data\Libs\CharacterCustomizer\{name}.chf");
+    let bytes = p4k_read(p4k, &path)?;
+    Ok((path, bytes))
 }
 
 /// DataCore sub-geometry gender tag (`"Male"` / `"Female"`) for a rig.

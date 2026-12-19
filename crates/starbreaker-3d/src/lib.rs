@@ -2,21 +2,30 @@
 pub mod dequant;
 pub(crate) mod decomposed;
 pub(crate) mod decomposed_physics;
+pub mod skybox;
 pub(crate) mod physics_class;
 pub(crate) mod physics_grid;
+pub(crate) mod landing;
+pub(crate) mod landing_states;
 pub mod error;
 mod export_stamp;
 pub(crate) mod gltf;
 pub(crate) mod included_objects;
+mod included_projector;
+mod included_projector_box;
+mod light_style_table;
 pub mod ivo;
 pub mod clip;
 pub mod mesh_rig;
 pub mod parity;
 pub mod mtl;
 pub mod material_slots;
+pub mod mesh_dedup;
 mod material_semantics;
 pub mod nmc;
+pub(crate) mod paint_drawn;
 pub(crate) mod pipeline;
+pub mod shader_graph;
 pub mod skeleton;
 pub(crate) mod socpak;
 pub mod types;
@@ -33,15 +42,17 @@ pub(crate) mod test_xml;
 
 pub use error::Error;
 pub use included_objects::{IncludedObject, IncludedObjects};
+pub use included_projector::{IncludedProjector, ProjectorRefusal, SceneProjector, SceneProjectorRefusal};
+pub use included_projector_box::{ProjectorBox, ProjectorBoxEvidence, prove_boxes};
 pub use pipeline::{
     DecomposedExport, ExportFormat, ExportKind, ExportOptions, TextureContainer, ExportResult, ExportedFile,
     ExportedFileKind, MaterialMode,
     assemble_glb_with_loadout, assemble_glb_with_loadout_with_progress,
     dump_hierarchy, inspect_socpak_hierarchy, load_invisible_ports, query_animation_controller_source,
-    resolve_loadout_meshes, socpaks_to_decomposed_blend,
+    resolve_loadout_meshes, resolve_material, socpaks_to_decomposed_blend,
     socpaks_to_decomposed_blend_with_progress, socpaks_to_glb, SocpakExportProgress,
     SocpakHierarchyNode,
-    EntityLight, LightCatalogue, VehicleLightPort, entity_light_catalogue,
+    EntityLight, LightCatalogue, VehicleLightPort, entity_light_catalogue, texture_p4k_path,
 };
 pub use types::Mesh;
 pub use validation::{ValidationReport, validate_decomposed_export};
@@ -449,7 +460,7 @@ mod nmc_flatten_tests {
     }
 
     fn submesh(node_idx: u16, first_index: u32, num_indices: u32) -> SubMesh {
-        SubMesh {
+        SubMesh { zone: None,
             material_name: None,
             material_id: 0,
             source_material_id: None,

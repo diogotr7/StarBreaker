@@ -5,20 +5,35 @@ members = ["crates/*", "cli", "app/src-tauri", "mcp"]
 [workspace.package]
 version = "0.3.2"
 
-# Dev builds: basic optimizations for tolerable debug performance
+# Dev builds: basic optimizations for tolerable debug performance.
+# Line tables only (WOR-1681): backtraces keep file:line, full variable/type
+# DWARF is dropped. Halves target/debug; nothing in the repo reads DWARF.
 [profile.dev]
 opt-level = 1
+debug = "line-tables-only"
 
 # External dependencies get full optimization even in dev builds.
 # Only recompiles when deps change, so the cost is paid once and cached.
+# No debug info for dependencies (WOR-1681): their frames still show function
+# names in a backtrace, just no file:line.
 [profile.dev.package."*"]
 opt-level = 3
+debug = false
 
 # Release builds: full optimization + fat LTO (CI-only, not for local dev)
 [profile.release]
 opt-level = 3
 lto = "thin"
 strip = true
+
+# Opt-in local perf profile (2026-08-02 spike): fat LTO + one codegen unit for
+# maximum inlining of the pixel/compositor hot loops. Pair with
+# RUSTFLAGS="-C target-cpu=x86-64-v3" for a NON-PORTABLE local binary — never
+# ship that combination. Byte-oracle-verified before use.
+[profile.perf]
+inherits = "release"
+lto = "fat"
+codegen-units = 1
 
 
 [workspace.lints.rust]
@@ -67,6 +82,7 @@ starbreaker-dna = { path = "crates/starbreaker-dna" }
 starbreaker-gfx = { path = "crates/starbreaker-gfx" }
 starbreaker-p4k = { path = "crates/starbreaker-p4k" }
 starbreaker-shadercache = { path = "crates/starbreaker-shadercache" }
+starbreaker-shadergraph = { path = "crates/starbreaker-shadergraph" }
 starbreaker-ui = { path = "crates/starbreaker-ui" }
 starbreaker-wem = { path = "crates/starbreaker-wem" }
 starbreaker-wwise = { path = "crates/starbreaker-wwise" }

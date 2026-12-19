@@ -64,7 +64,7 @@ def _load_utils() -> tuple[types.ModuleType, types.ModuleType]:
     addon_pkg = types.ModuleType("sb_lights_test_addon")
     addon_pkg.__path__ = [str(ADDON_ROOT)]
     sys.modules["sb_lights_test_addon"] = addon_pkg
-    for sub in ("manifest", "palette", "templates", "material_contract"):
+    for sub in ("manifest", "palette", "templates"):
         stub = types.ModuleType(f"sb_lights_test_addon.{sub}")
         # Populate placeholder names used in utils.py import lists.
         for name in (
@@ -74,8 +74,6 @@ def _load_utils() -> tuple[types.ModuleType, types.ModuleType]:
             "SubmaterialRecord",
             "resolved_palette_id",
             "managed_material_runtime_graph_is_sane",
-            "ShaderGroupContract",
-            "ContractInput",
         ):
             setattr(stub, name, type(name, (), {}))
         sys.modules[f"sb_lights_test_addon.{sub}"] = stub
@@ -126,34 +124,6 @@ class LightMappingTests(unittest.TestCase):
     def test_gobo_uses_uv_texcoord_output(self):
         self.assertEqual(self.utils._light_gobo_texcoord_output_name(), "UV")
 
-    def test_headlight_gobo_strength_uses_inverse_mean_luminance(self):
-        self.assertAlmostEqual(
-            self.utils._light_gobo_strength(
-                'Data/Textures/lights/headlight_single_1.dds',
-                mean_luminance=0.0495023181392753,
-            ),
-            self.constants.HEADLIGHT_GOBO_THROW_GAIN / 0.0495023181392753,
-            places=6,
-        )
-
-    def test_non_headlight_gobo_strength_stays_unity(self):
-        self.assertEqual(
-            self.utils._light_gobo_strength(
-                'Data/Textures/lights/light_ies_5.dds',
-                mean_luminance=0.16049035499622732,
-            ),
-            1.0,
-        )
-
-    def test_headlight_gobo_strength_handles_zero_luminance(self):
-        self.assertEqual(
-            self.utils._light_gobo_strength(
-                'Data/Textures/lights/headlight_single_1.dds',
-                mean_luminance=0.0,
-            ),
-            1.0,
-        )
-
     def test_energy_lumens_to_watts_point(self):
         self.assertAlmostEqual(
             self.utils._light_energy_to_blender(200.0, "POINT"),
@@ -194,6 +164,22 @@ class LightMappingTests(unittest.TestCase):
             self.utils._light_energy_to_blender(2_000_000.0, "AREA"),
             (2_000_000.0 / self.constants.SC_LIGHT_CANDELA_SCALE) / self.constants.LUMENS_PER_WATT_WHITE,
             places=6,
+        )
+
+    def test_engine_power_per_intensity_replaces_legacy_gain(self):
+        # WOR-1331: with the engine factor, energy = intensity_raw * factor,
+        # whatever the candela proxy and light type.
+        for light_type in ("POINT", "SPOT", "AREA"):
+            self.assertAlmostEqual(
+                self.utils._light_energy_to_blender(
+                    1500.0, light_type, intensity_raw=0.5, power_per_intensity=3.0),
+                1.5,
+                places=6,
+            )
+        self.assertEqual(
+            self.utils._light_energy_to_blender(
+                0.0, "POINT", intensity_raw=-1.0, power_per_intensity=3.0),
+            0.0,
         )
 
     def test_negative_intensity_clamps_to_zero(self):

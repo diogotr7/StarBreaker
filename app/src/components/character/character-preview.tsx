@@ -120,10 +120,13 @@ export function CharacterPreview({ glb }: Props) {
       model.traverse((child) => {
         if (child instanceof THREE.Mesh) {
           child.geometry.dispose();
-          if (Array.isArray(child.material)) {
-            child.material.forEach((m) => m.dispose());
-          } else {
-            child.material.dispose();
+          const materials: THREE.Material[] = Array.isArray(child.material) ? child.material : [child.material];
+          for (const m of materials) {
+            // The textured preview's maps go with their material.
+            for (const value of Object.values(m)) {
+              if (value instanceof THREE.Texture) value.dispose();
+            }
+            m.dispose();
           }
         }
       });

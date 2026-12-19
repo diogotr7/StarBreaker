@@ -63,5 +63,29 @@ class DetailNormalTests(unittest.TestCase):
             self.assertAlmostEqual(got, want, places=6)
 
 
+class GameNormalMapTests(unittest.TestCase):
+    """`UnpackNormalMap(c) = ReconstructNormalZ(c.yx)` and the Blender tangent frame."""
+
+    def test_unpack_reads_x_from_green_and_y_from_red(self) -> None:
+        x, y, z = detail_utils.unpack_normal_map(0.8, 0.4)
+        self.assertAlmostEqual(x, 2 * 0.4 - 1, places=6)
+        self.assertAlmostEqual(y, 2 * 0.8 - 1, places=6)
+        self.assertAlmostEqual(z, math.sqrt(1.0 - x * x - y * y), places=6)
+
+    def test_flat_texel_is_the_surface_normal(self) -> None:
+        for got, want in zip(detail_utils.unpack_normal_map(0.5, 0.5), (0.0, 0.0, 1.0)):
+            self.assertAlmostEqual(got, want, places=6)
+
+    def test_blender_frame_negates_the_bitangent_axis(self) -> None:
+        # The game's bitangent is minus Blender's (V runs down in the game).
+        self.assertEqual(detail_utils.shader_normal_to_blender((0.25, -0.5, 0.75)), (0.25, 0.5, 0.75))
+
+    def test_blender_normal_map_colour_is_green_and_one_minus_red(self) -> None:
+        red, green = 0.8, 0.4
+        x, y, _ = detail_utils.shader_normal_to_blender(detail_utils.unpack_normal_map(red, green))
+        self.assertAlmostEqual(x * 0.5 + 0.5, green, places=6)
+        self.assertAlmostEqual(y * 0.5 + 0.5, 1.0 - red, places=6)
+
+
 if __name__ == "__main__":
     unittest.main()

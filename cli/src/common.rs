@@ -5,10 +5,12 @@ use starbreaker_p4k::MappedP4k;
 
 use crate::error::Result;
 
-/// Open P4k from explicit path or auto-discover.
+/// Open P4k from explicit path or auto-discover. Either error names the file.
 pub fn load_p4k(p4k_path: Option<&Path>) -> Result<MappedP4k> {
     match p4k_path {
-        Some(path) => Ok(MappedP4k::open(path)?),
+        Some(path) => MappedP4k::open(path).map_err(|source| {
+            starbreaker_p4k::discover::OpenError::Open { path: path.to_path_buf(), source }.into()
+        }),
         None => Ok(starbreaker_p4k::open_p4k()?),
     }
 }
@@ -139,11 +141,19 @@ impl From<&ExportOpts> for starbreaker_3d::ExportOptions {
             apply_default_animation_pose: !matches!(kind, starbreaker_3d::ExportKind::Decomposed),
             default_animation_tags: vec!["landing_gear_extend".to_string()],
             decomposed_package_subdir: opts.geometry_tag.as_ref().map(|tag| crate::entity::sanitize_export_name(tag)),
+            world_socpak: None,
             ui_only_files: opts.ui_only_files,
             socpak_path_filter: None,
             geometry_tag: opts.geometry_tag.clone(),
             texture_container: if opts.dds { starbreaker_3d::TextureContainer::Dds } else { starbreaker_3d::TextureContainer::Png },
             include_physics: false,
+            stream_output_root: None,
+            // WOR-2508: every decomposed export translates its shaders. A material
+            // sidecar is shared in Data/ and always written again (WOR-2489), and the
+            // add-on refuses a material with no graph record: a graphless export
+            // would strip the records that another package's import needs.
+            shader_graphs: true,
+            reuse_existing_sidecars: false,
         }
     }
 }
@@ -184,6 +194,9 @@ mod tests {
         assert_eq!(starbreaker_3d::ExportOptions::from(&glb.opts).format,
             starbreaker_3d::ExportFormat::Glb);
         assert!(Args::try_parse_from(["test", "--format", "invalid"]).is_err());
+        // WOR-2508: no export writes a material sidecar without graph records.
+        assert!(starbreaker_3d::ExportOptions::from(&default.opts).shader_graphs);
+        assert!(starbreaker_3d::ExportOptions::from(&glb.opts).shader_graphs);
     }
 
     // Typical P4k entry paths (backslash-separated, rooted at Data\).

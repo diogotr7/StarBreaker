@@ -11,8 +11,9 @@
 //!
 //! Each slot customizes the item on one attachment port: the slot hash is
 //! `crc32(lowercase(port) + "_skinitemport")` ([`port_material_slot`]), and
-//! the game's serialization presets apply it to that item's submaterial 0.
-//! [`bind_item_materials`] records that target as `applies_to`.
+//! it applies to the submaterials of that item that the customizer edits
+//! ([`customizable_materials`]). The package records that target as
+//! `applies_to` ([`MaterialTarget`]).
 //!
 //! GUIDs resolve through the `materialLookupTable` of the DataCore record of
 //! type `SCharacterGenerationParams` (`DefaultCharacterGenerationParams`):
@@ -20,8 +21,17 @@
 //! `.mtl`s, …) and `textures[{guid, filePath}]` ([`MaterialLookup`]).
 //! [`resolve_chf_materials`] produces [`CustomizedMaterial`]s with names
 //! de-hashed and paths resolved.
+//!
+//! The serialization presets (records of type
+//! `CharacterSerializationSettingsPreset`) also decide which CHF parameters
+//! and colours are applied: [`exported_parameters`] gives, for each slot, the
+//! shader parameters the presets export, and [`with_linked_parameters`] adds
+//! them to the slots that the customizer links (the universal scalp takes
+//! the hair's). A CHF value whose parameter is not in that set is a warning
+//! and is not applied. [`exported_texture_slots`] gives the texture slots
+//! that the presets export (the pattern slots of makeup and tattoo).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use starbreaker_chf::MaterialDefinition;
 use starbreaker_common::{CigGuid, NameHash};
@@ -77,6 +87,198 @@ fn entries(table: &Value, field: &str) -> HashMap<CigGuid, String> {
         .collect()
 }
 
+/// What the game's character customizer edits on one item: the
+/// submaterials (by index) and the generation flags that it adds to them
+/// (`SCustomizableMaterialParams`), and the slots of its `linkedMaterials`:
+/// the items that an edit of this one edits too (the hair edits the
+/// universal scalp).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct CustomizableMaterial {
+    pub submaterials: Vec<u32>,
+    pub additional_flags: String,
+    pub linked: Vec<u32>,
+}
+
+/// The `customizableMaterials` of the character customizer
+/// (`EntityComponentCharacterCustomizerParams` of an entity class), by CHF
+/// material slot: the slot is the CRC32 of the item's `attachmentName`
+/// ([`port_material_slot`]). Each entity class that has the component
+/// counts, whatever its name. A slot that two customizers edit in different
+/// ways has no single answer: it is left out, with a warning.
+pub fn customizable_materials(db: &Database) -> HashMap<u32, CustomizableMaterial> {
+    let mut out = HashMap::new();
+    let mut by_slot: HashMap<u32, Vec<(String, CustomizableMaterial)>> = HashMap::new();
+    let Some(sid) = db.struct_id("EntityClassDefinition") else { return out };
+    // `customizableMaterials` holds pointers: the path must name their type.
+    let path = match db.compile_path::<Value>(
+        sid,
+        "Components[EntityComponentCharacterCustomizerParams].customizableMaterials[SCustomizableMaterialParams]",
+    ) {
+        Ok(path) => path,
+        Err(e) => {
+            log::warn!("character customizer materials: {e:?}");
+            return out;
+        }
+    };
+    for record in db.records_of_type(sid) {
+        let Ok(values) = db.query::<Value>(&path, record) else { continue };
+        let items = values.iter().flat_map(|v| match v {
+            Value::Array(items) => items.iter().collect::<Vec<_>>(),
+            other => vec![other],
+        });
+        for item in items {
+            let Some(Value::String(attachment)) = object_field(item, "attachmentName") else { continue };
+            let submaterials = match object_field(item, "submaterialsToEdit") {
+                Some(Value::Array(indices)) => indices
+                    .iter()
+                    .filter_map(|i| match i {
+                        Value::Int32(i) => u32::try_from(*i).ok(),
+                        Value::UInt32(i) => Some(*i),
+                        _ => None,
+                    })
+                    .collect(),
+                _ => Vec::new(),
+            };
+            let additional_flags = match object_field(item, "additionalFlags") {
+                Some(Value::String(flags)) => (*flags).to_owned(),
+                _ => String::new(),
+            };
+            let linked = match object_field(item, "linkedMaterials") {
+                Some(Value::Array(links)) => links
+                    .iter()
+                    .filter_map(|l| match object_field(l, "attachmentName") {
+                        Some(Value::String(a)) if !a.is_empty() => Some(crc32fast::hash(a.to_lowercase().as_bytes())),
+                        _ => None,
+                    })
+                    .collect(),
+                _ => Vec::new(),
+            };
+            let slot = crc32fast::hash(attachment.to_lowercase().as_bytes());
+            let name = db.resolve_string2(record.name_offset).to_owned();
+            by_slot.entry(slot).or_default().push((name, CustomizableMaterial { submaterials, additional_flags, linked }));
+        }
+    }
+    for (slot, found) in by_slot {
+        match agreed(&found) {
+            Some(material) => {
+                out.insert(slot, material.clone());
+            }
+            None => log::warn!("character customizer materials: slot {slot:#010x} differs between {found:?}; left out"),
+        }
+    }
+    out
+}
+
+/// The shader parameters that the game's serialization presets export, by
+/// CHF material slot: for each record of type
+/// `CharacterSerializationSettingsPreset`, each `materialSettings` item
+/// (`SCharacterSerializationMaterialsSettingsPreset`) adds its
+/// `shaderParamsToExport` to the slot of its `attachmentName` (the CRC32 of
+/// the lower-case name, as in [`customizable_materials`]). A preset exports
+/// a part of a character (only the makeup, only the eye colour); the union
+/// is what a CHF can carry. A CHF colour whose parameter is not here is not
+/// applied (`super::material_overrides::customize_material`).
+pub fn exported_parameters(db: &Database) -> HashMap<u32, BTreeSet<String>> {
+    preset_lists(db, "shaderParamsToExport", |v| match v {
+        Value::String(n) => Some(((*n).to_owned(), String::new())),
+        _ => None,
+    })
+    .into_iter()
+    .map(|(slot, names)| (slot, names.into_keys().collect()))
+    .collect()
+}
+
+/// The texture slots (`TexSlotN`) that the game's serialization presets
+/// export, by CHF material slot, each with the preset's name for it: each
+/// `textureSlotsToExport` item (`SCharacterSerializationTexture`) of a
+/// preset's `materialSettings` names one shader slot by its number and gives
+/// its `debugName` (`Tattoo`). These are the slots that the customizer fills
+/// with a pattern (the blemishes, the 3 makeup layers, the tattoo).
+pub fn exported_texture_slots(db: &Database) -> HashMap<u32, BTreeMap<String, String>> {
+    preset_lists(db, "textureSlotsToExport", |v| {
+        let n: i64 = match object_field(v, "slot")? {
+            Value::Int8(n) => (*n).into(),
+            Value::Int16(n) => (*n).into(),
+            Value::Int32(n) => (*n).into(),
+            Value::UInt8(n) => (*n).into(),
+            Value::UInt16(n) => (*n).into(),
+            Value::UInt32(n) => (*n).into(),
+            _ => return None,
+        };
+        let name = match object_field(v, "debugName") {
+            Some(Value::String(name)) => (*name).to_owned(),
+            _ => String::new(),
+        };
+        Some((format!("TexSlot{n}"), name))
+    })
+}
+
+/// For each record of type `CharacterSerializationSettingsPreset`, each
+/// `materialSettings` item adds what `item` makes of each element of its list
+/// `field` (a key and a name; the first non-empty name of a key is kept) to
+/// the slot of its `attachmentName` (the CRC32 of the lower-case name, as in
+/// [`customizable_materials`]).
+fn preset_lists(
+    db: &Database,
+    field: &str,
+    item: impl Fn(&Value) -> Option<(String, String)>,
+) -> HashMap<u32, BTreeMap<String, String>> {
+    let mut out: HashMap<u32, BTreeMap<String, String>> = HashMap::new();
+    let Some(sid) = db.struct_id("CharacterSerializationSettingsPreset") else { return out };
+    let path = match db.compile_path::<Value>(sid, "materialSettings") {
+        Ok(path) => path,
+        Err(e) => {
+            log::warn!("character serialization presets: {e:?}");
+            return out;
+        }
+    };
+    for record in db.records_of_type(sid) {
+        let Ok(values) = db.query::<Value>(&path, record) else { continue };
+        let settings = values.iter().flat_map(|v| match v {
+            Value::Array(items) => items.iter().collect::<Vec<_>>(),
+            other => vec![other],
+        });
+        for setting in settings {
+            let Some(Value::String(attachment)) = object_field(setting, "attachmentName") else { continue };
+            let Some(Value::Array(list)) = object_field(setting, field) else { continue };
+            let slot = crc32fast::hash(attachment.to_lowercase().as_bytes());
+            let names = out.entry(slot).or_default();
+            for (key, name) in list.iter().filter_map(&item) {
+                let known = names.entry(key).or_default();
+                if known.is_empty() {
+                    *known = name;
+                }
+            }
+        }
+    }
+    out
+}
+
+/// `exported` with, for each slot that a customizable item links
+/// (`linkedMaterials`), the parameters of the slots that link it: an edit of
+/// the hair dye edits the universal scalp too, and no serialization preset
+/// names the scalp's slot, yet a player CHF stores the scalp's values.
+pub fn with_linked_parameters(
+    mut exported: HashMap<u32, BTreeSet<String>>,
+    editable: &HashMap<u32, CustomizableMaterial>,
+) -> HashMap<u32, BTreeSet<String>> {
+    let inherited: Vec<(u32, BTreeSet<String>)> = editable
+        .iter()
+        .flat_map(|(slot, m)| m.linked.iter().map(move |linked| (*linked, *slot)))
+        .filter_map(|(linked, from)| Some((linked, exported.get(&from)?.clone())))
+        .collect();
+    for (linked, names) in inherited {
+        exported.entry(linked).or_default().extend(names);
+    }
+    exported
+}
+
+/// The one value that all customizers give, if they agree.
+fn agreed(found: &[(String, CustomizableMaterial)]) -> Option<&CustomizableMaterial> {
+    let (_, first) = found.first()?;
+    found.iter().all(|(_, m)| m == first).then_some(first)
+}
+
 fn object_field<'v, 'a>(v: &'v Value<'a>, name: &str) -> Option<&'v Value<'a>> {
     match v {
         Value::Object { fields, .. } => fields.iter().find(|(k, _)| *k == name).map(|(_, v)| v),
@@ -92,34 +294,28 @@ pub struct CustomizedMaterial {
     /// Raw slot hash (see [`port_material_slot`]).
     #[serde(skip)]
     pub slot: u32,
-    /// The `.mtl` the CHF selects for this slot, when it selects one.
+    /// The `.mtl` the CHF selects for this slot, when it selects one. In a
+    /// package, the head's is the character's own merged material
+    /// (`super::package`).
     pub mtl_path: Option<String>,
-    /// The item material these overrides apply to (set by [`bind_item_materials`]).
+    /// The item material these overrides apply to (set by the package
+    /// export, `super::package`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub applies_to: Option<MaterialTarget>,
     pub submaterials: Vec<CustomizedSubmaterial>,
 }
 
-/// A submaterial of an item's `.mtl`.
+/// The submaterials of an item's `.mtl` that got a slot's overrides.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct MaterialTarget {
     pub mtl_path: String,
-    pub submaterial_index: u32,
+    /// Submaterial indices, in the order of the slot's CHF entries.
+    pub submaterials: Vec<u32>,
 }
 
 /// CHF material slot hash of the item on `port`.
 pub fn port_material_slot(port: &str) -> u32 {
     crc32fast::hash(format!("{}_skinitemport", port.to_lowercase()).as_bytes())
-}
-
-/// Bind each slot to the material of the item on its port (`(port, mtl)`
-/// pairs), submaterial 0 as in the game's serialization presets.
-pub fn bind_item_materials(materials: &mut [CustomizedMaterial], items: &[(&str, &str)]) {
-    for material in materials {
-        if let Some((_, mtl)) = items.iter().find(|(port, _)| port_material_slot(port) == material.slot) {
-            material.applies_to = Some(MaterialTarget { mtl_path: (*mtl).to_owned(), submaterial_index: 0 });
-        }
-    }
 }
 
 /// One submaterial's overrides.
@@ -181,6 +377,16 @@ mod tests {
     use starbreaker_chf::{MaterialParam, SubMaterial, Texture};
     use starbreaker_common::ColorRgba;
 
+    #[test]
+    fn customizers_that_disagree_on_a_slot_give_no_value() {
+        let m = |flags: &str| CustomizableMaterial { submaterials: vec![0], additional_flags: flags.into(), linked: vec![] };
+        let same = [("a".to_owned(), m("%X")), ("b".to_owned(), m("%X"))];
+        assert_eq!(agreed(&same), Some(&m("%X")));
+        let differ = [("a".to_owned(), m("%X")), ("b".to_owned(), m("%Y"))];
+        assert_eq!(agreed(&differ), None);
+        assert_eq!(agreed(&[]), None);
+    }
+
     fn guid(b: u8) -> CigGuid {
         CigGuid::from_bytes([b; 16])
     }
@@ -221,18 +427,17 @@ mod tests {
         assert_eq!(port_material_slot("head_itemport"), 0xa98beb34); // Head Material
     }
 
+    /// A linked slot (the universal scalp) takes the parameters of the slot
+    /// that links it (the hair); its own presets stay.
     #[test]
-    fn item_materials_bind_to_their_port_slot() {
-        let mut materials = vec![
-            CustomizedMaterial { name: "HairDyeMaterial".into(), slot: 0x6c836947, mtl_path: None, applies_to: None, submaterials: vec![] },
-            CustomizedMaterial { name: "BeardDyeMaterial".into(), slot: 0x9b274d93, mtl_path: None, applies_to: None, submaterials: vec![] },
-        ];
-        bind_item_materials(&mut materials, &[("hair_itemport", "Objects/hair/f_hair_36.mtl")]);
-        assert_eq!(
-            materials[0].applies_to,
-            Some(MaterialTarget { mtl_path: "Objects/hair/f_hair_36.mtl".into(), submaterial_index: 0 })
-        );
-        assert_eq!(materials[1].applies_to, None, "no beard item, no binding");
+    fn linked_slots_take_the_parameters_of_their_parent() {
+        let set = |names: &[&str]| names.iter().map(|n| (*n).to_owned()).collect::<BTreeSet<_>>();
+        let exported = HashMap::from([(1, set(&["DyeColor"])), (3, set(&["IrisColor"]))]);
+        let editable = HashMap::from([(1, CustomizableMaterial { linked: vec![2, 3], ..Default::default() })]);
+        let out = with_linked_parameters(exported, &editable);
+        assert_eq!(out[&2], set(&["DyeColor"]));
+        assert_eq!(out[&3], set(&["DyeColor", "IrisColor"]));
+        assert_eq!(out[&1], set(&["DyeColor"]));
     }
 
     #[test]

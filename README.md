@@ -169,6 +169,37 @@ starbreaker chf to-glb masculinedefault.chf marine.glb \
 starbreaker chf to-package masculinedefault.chf ./export
 ```
 
+#### Character builder
+
+`character build` is the command behind the Blender add-on's Character
+Builder panel and the app's "Export to Blender". It exports a character
+from a `.chf` (or the game's default file of `--gender`) into an export
+root. Armour pieces, items and face choices are shared assets under
+`Data/`: a later call writes only the files that are missing, so a swap in
+Blender links new pieces instead of exporting the character again. The
+package records its options. A second call with other options is an error.
+
+```sh
+# A character with armour, a rifle on the back, and every hair style of the sex
+starbreaker character build ./export --package Me --chf Me.chf \
+  --wear cds_undersuit_01_01_01 --wear cds_armor_medium_core_01_01_01 \
+  --attach '<port>=<item class>' --choices all --json
+
+# Count and size of a choice set, with no export
+starbreaker character choices --gender female --choices all
+```
+
+The armour and item names come from `character_catalogue.json` and
+`character_items.json`, which the first call writes into the export root.
+The `--json` result lists the worn pieces, the free slots and the carry
+ports. The file forms are in `docs/decomposed-export-contract.md`
+("Character build").
+
+In Blender, the add-on's Character Builder panel (StarBreaker sidebar
+tab) starts this command for you: set the `starbreaker` program and
+`Data.p4k` in the add-on preferences. If you install the add-on from the
+app, the app fills in both paths.
+
 </details>
 
 <details>
@@ -345,7 +376,7 @@ starbreaker wwise extract ship_sounds.bnk -o ./audio --decode
 
 ## App
 
-A Tauri desktop app lives in `app/`. React + TypeScript frontend, Rust backend. Provides a GUI for browsing P4k contents and DataCore records, exporting ships and socpak interiors, building and exporting characters, and playing audio.
+A Tauri desktop app lives in `app/`. React + TypeScript frontend, Rust backend. Provides a GUI for browsing P4k contents and DataCore records, exporting ships and socpak interiors, building and exporting characters (load a `.chf`, see what it holds, edit the face, export it to Blender with an outfit, install the Blender add-on), and playing audio.
 
 ## Building
 

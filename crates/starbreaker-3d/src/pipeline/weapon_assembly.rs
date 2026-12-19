@@ -520,7 +520,7 @@ mod tests {
             tangents: None,
             colors: None,
             submeshes: vec![
-                SubMesh {
+                SubMesh { zone: None,
                     material_name: Some("barrel_mat".to_string()),
                     material_id: 0,
                     source_material_id: Some(0),
@@ -530,7 +530,7 @@ mod tests {
                     num_vertices: 3,
                     node_parent_index: 1,
                 },
-                SubMesh {
+                SubMesh { zone: None,
                     material_name: Some("trigger_mat".to_string()),
                     material_id: 1,
                     source_material_id: Some(1),

@@ -26,9 +26,9 @@ pub enum ShaderCacheError {
     #[error("grammar file line {0} is malformed")]
     MalformedGrammar(usize),
     #[error(
-        "shader bin cache version {found:#010x} is not supported (this build decodes {supported:#010x} only)"
+        "shader bin cache version {found:#010x} is not supported (this build decodes {supported:#010x?} only)"
     )]
-    UnsupportedCacheVersion { found: u32, supported: u32 },
+    UnsupportedCacheVersion { found: u32, supported: &'static [u32] },
     #[error("shader bin does not decode cleanly: {0}")]
     UntrustedDecode(crate::hlsl::DecodeIssue),
     #[error("shader payload is not SPIR-V (magic {0:#010x})")]
@@ -37,4 +37,6 @@ pub enum ShaderCacheError {
     SpirvParse(String),
     #[error("shader defaults: {0}")]
     Defaults(String),
+    #[error("light styles: {0}")]
+    LightStyles(String),
 }

@@ -1,6 +1,8 @@
 //! Rig parity tests for the `.blend` writers: a skinned mesh with a skeleton
 //! gets an armature object and an Armature modifier bound to it; morph
-//! targets become shape keys.
+//! targets become shape keys. In scene.blend each entity with a skeleton gets
+//! its armature at its anchor, skins bind to the armature holding their joints
+//! and NMC node objects follow their same-named bone (Copy Transforms).
 
 use super::tests_5a_scene_blend::{BlendBlock, cstr_at, mesh_block_by_name, object_block_by_name, parse_blend_blocks};
 use super::*;
@@ -36,7 +38,7 @@ fn triangle(skinned: bool, morphs: bool) -> Mesh {
     let mut mesh = Mesh::empty();
     mesh.positions = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
     mesh.indices = vec![0, 1, 2];
-    mesh.submeshes = vec![SubMesh {
+    mesh.submeshes = vec![SubMesh { zone: None,
         material_name: Some("mat".into()),
         material_id: 0,
         source_material_id: None,
@@ -143,6 +145,7 @@ fn scene_instance(id: usize, name: &str, parent: Option<&str>, asset: &str) -> L
         rotation: [1.0, 0.0, 0.0, 0.0],
         scale: [1.0; 3],
         hidden: false,
+        instance_glow: None,
     }
 }
 
@@ -155,19 +158,13 @@ fn scene_blend_binds_skinned_objects_to_one_armature() {
         scene_instance(1, "teeth", Some("head"), "Data/Objects/teeth.blend"),
         scene_instance(2, "prop", Some("head"), "Data/Objects/prop.blend"),
     ];
-    let skinned = HashSet::from(["data/objects/head.blend".to_string(), "data/objects/teeth.blend".to_string()]);
-    let rig = SceneRig { bones: &bones(), skinned_assets: &skinned, clips: &[] };
-    let bytes = create_scene_blend_package_with_instances_and_decal_offsets(
-        "Test",
-        "character",
+    let joints: &[&str] = &["jaw", "root"];
+    let bytes = scene_rig_bytes(
         &instances,
+        bones(),
         &[],
-        &HashMap::new(),
-        &HashSet::new(),
-        &HashSet::new(),
-        Some(&rig),
-    )
-    .unwrap();
+        &[("Data/Objects/head.blend", joints), ("Data/Objects/teeth.blend", joints)],
+    );
     let blocks = parse_blend_blocks(&bytes);
     let rigs = armature_objects(&blocks);
     assert_eq!(rigs.len(), 1);
@@ -224,4 +221,193 @@ fn clips_become_assigned_actions() {
     assert!(!fake_user(actions[0]) && fake_user(actions[1]) && fake_user(actions[3]));
     let scene = blocks.iter().find(|b| b.code == b"SC\0\0").unwrap();
     assert_eq!(i32::from_le_bytes(scene.data[1040..1044].try_into().unwrap()), 49, "2 s at 24 fps from frame 1");
+}
+
+fn scene_rig_bytes(
+    instances: &[LinkedMeshInstance],
+    root_bones: Vec<Bone>,
+    child_bones: &[(&str, Vec<Bone>)],
+    skins: &[(&str, &[&str])],
+) -> Vec<u8> {
+    let bones_by_asset: HashMap<String, Vec<Bone>> = child_bones.iter().map(|(a, b)| (a.to_ascii_lowercase(), b.clone())).collect();
+    let skin_joints: HashMap<String, Vec<String>> =
+        skins.iter().map(|(a, j)| (a.to_ascii_lowercase(), j.iter().map(|s| s.to_string()).collect())).collect();
+    let rig = SceneRig { root_bones: &root_bones, bones_by_asset: &bones_by_asset, skin_joints: &skin_joints, clips: &[] };
+    create_scene_blend_package_with_instances_and_decal_offsets(
+        "Test", "ship", instances, &[], &HashMap::new(), &HashSet::new(), &HashSet::new(), Some(&rig),
+    )
+    .unwrap()
+}
+
+fn armature_named<'a>(blocks: &'a [BlendBlock<'a>], name: &str) -> &'a BlendBlock<'a> {
+    let rig = object_block_by_name(blocks, name);
+    assert_eq!(i16::from_le_bytes(rig.data[416..418].try_into().unwrap()), OB_ARMATURE, "{name} is an armature");
+    rig
+}
+
+/// (subtarget, target) of an object's Copy Transforms constraint, checking
+/// the local-to-local, after-full layout the link rule needs.
+fn bone_link(blocks: &[BlendBlock], object: &str) -> Option<(String, u64)> {
+    use starbreaker_blend::constraint::*;
+    let first = ptr(object_block_by_name(blocks, object).data, OBJECT_CONSTRAINTS_OFFSET);
+    if first == 0 {
+        return None;
+    }
+    let con = blocks.iter().find(|b| b.old_ptr == first).expect("constraint block");
+    assert_eq!(con.sdna, SDNA_IDX_CONSTRAINT);
+    assert_eq!(i16::from_le_bytes(con.data[24..26].try_into().unwrap()), CONSTRAINT_TYPE_TRANSLIKE);
+    assert_eq!((con.data[28], con.data[29]), (CONSTRAINT_SPACE_LOCAL, CONSTRAINT_SPACE_LOCAL));
+    let data = blocks.iter().find(|b| b.old_ptr == ptr(con.data, 16)).expect("constraint data");
+    assert_eq!(data.sdna, SDNA_IDX_TRANS_LIKE_CONSTRAINT);
+    assert_eq!(data.data[12], TRANSLIKE_MIX_AFTER_FULL);
+    Some((cstr_at(data.data, 16, 64).to_string(), ptr(data.data, 0)))
+}
+
+/// The bones are in entity space: the armature sits at the entity's anchor
+/// with an identity local transform, not at the root mesh object (an NMC
+/// node with its own offset).
+#[test]
+fn scene_armature_sits_at_the_entity_anchor() {
+    let mut body = scene_instance(0, "body", None, "Data/Objects/ship.blend");
+    body.source_loc = [0.001, 0.232, -0.443];
+    let bytes = scene_rig_bytes(&[body], vec![bone("ship", None, [0.0; 3]), bone("body", Some(0), [0.001, 0.232, -0.443])], &[], &[]);
+    let blocks = parse_blend_blocks(&bytes);
+    let rig = armature_named(&blocks, "ship_armature");
+    assert_eq!(ptr(rig.data, 496), object_block_by_name(&blocks, "body_anchor").old_ptr, "parented to the entity anchor");
+    let f = |off: usize| f32::from_le_bytes(rig.data[off..off + 4].try_into().unwrap());
+    assert_eq!([f(736), f(740), f(744)], [0.0; 3], "identity location");
+    assert_eq!([f(820), f(824), f(828), f(832)], [1.0, 0.0, 0.0, 0.0], "identity rotation");
+}
+
+/// Each NMC node object whose node has a bone of the same name in its own
+/// entity's armature follows that bone (Copy Transforms); others do not.
+#[test]
+fn node_objects_follow_their_same_named_bone() {
+    let body = scene_instance(0, "body", None, "Data/Objects/ship.blend");
+    let mut canopy = scene_instance(0, "canopy", None, "Data/Objects/ship.blend");
+    canopy.source_parent_name = Some("body".into());
+    let mut decal = scene_instance(0, "decal", None, "Data/Objects/ship.blend");
+    decal.source_parent_name = Some("body".into());
+    let ship_bones = vec![bone("ship", None, [0.0; 3]), bone("body", Some(0), [0.0; 3]), bone("canopy", Some(1), [0.0, 1.0, 0.0])];
+    let bytes = scene_rig_bytes(&[body, canopy, decal], ship_bones, &[], &[]);
+    let blocks = parse_blend_blocks(&bytes);
+    let rig = armature_named(&blocks, "ship_armature");
+    assert_eq!(bone_link(&blocks, "canopy"), Some(("canopy".to_string(), rig.old_ptr)));
+    assert_eq!(bone_link(&blocks, "body"), Some(("body".to_string(), rig.old_ptr)));
+    assert_eq!(bone_link(&blocks, "decal"), None, "no bone of that name");
+}
+
+/// An asset whose root NMC node has a mesh and the asset's name is written as
+/// an identity wrapper of that name with the node's object `<name>_mesh` under
+/// it (`nmc_export_object_names`). The node's bone drives the `_mesh` object,
+/// which sits at the node frame, not the wrapper (WOR-1625: a turned root node
+/// left its bone 90° off the wrapper).
+#[test]
+fn renamed_root_node_object_follows_the_root_bone_not_the_wrapper() {
+    let body = scene_instance(0, "body", None, "Data/Objects/ship.blend");
+    let wrapper = LinkedSourceAncestor { name: "life".into(), loc: [0.0; 3], quat: [1.0, 0.0, 0.0, 0.0], scale: [1.0; 3] };
+    let h = std::f32::consts::FRAC_1_SQRT_2;
+    let mut root = scene_instance(1, "life_mesh", Some("body"), "Data/Objects/life.blend");
+    root.source_ancestors = vec![wrapper];
+    root.source_quat = [h, 0.0, 0.0, h];
+    let mut slot = scene_instance(1, "slot", Some("body"), "Data/Objects/life.blend");
+    slot.source_parent_name = Some("life_mesh".into());
+    let mut life_bone = bone("life", None, [0.0; 3]);
+    life_bone.bind_world_rotation = [h, 0.0, 0.0, h];
+    let bytes = scene_rig_bytes(
+        &[body, root, slot],
+        vec![bone("ship", None, [0.0; 3])],
+        &[("Data/Objects/life.blend", vec![life_bone, bone("slot", Some(0), [0.0, 0.0, 1.0])])],
+        &[],
+    );
+    let blocks = parse_blend_blocks(&bytes);
+    let rig = armature_named(&blocks, "life_mesh_armature");
+    assert_eq!(bone_link(&blocks, "life_mesh"), Some(("life".to_string(), rig.old_ptr)), "the node object follows its bone");
+    assert_eq!(bone_link(&blocks, "life_mesh_0_life"), None, "the wrapper is not the node");
+    assert_eq!(bone_link(&blocks, "slot"), Some(("slot".to_string(), rig.old_ptr)));
+}
+
+/// Only the ASSET WRAPPER's name is renamed to `<name>_mesh`: a node `X` with
+/// an ordinary NMC child `X_mesh` deeper in the tree (Clipper nacelles) keeps
+/// both links by their own names.
+#[test]
+fn a_deep_name_mesh_child_is_not_a_renamed_root() {
+    let body = scene_instance(0, "body", None, "Data/Objects/ship.blend");
+    let ancestor = |name: &str| LinkedSourceAncestor { name: name.into(), loc: [0.0; 3], quat: [1.0, 0.0, 0.0, 0.0], scale: [1.0; 3] };
+    let mut nacelle = scene_instance(1, "nacelle_mesh", Some("body"), "Data/Objects/pod.blend");
+    nacelle.source_ancestors = vec![ancestor("pod"), ancestor("nacelle")];
+    nacelle.source_parent_name = Some("nacelle".into());
+    let bytes = scene_rig_bytes(
+        &[body, nacelle],
+        vec![bone("ship", None, [0.0; 3])],
+        &[("Data/Objects/pod.blend", vec![bone("pod", None, [0.0; 3]), bone("nacelle", Some(0), [0.0; 3]), bone("nacelle_mesh", Some(1), [0.0; 3])])],
+        &[],
+    );
+    let blocks = parse_blend_blocks(&bytes);
+    let rig = armature_named(&blocks, "nacelle_mesh_armature");
+    assert_eq!(bone_link(&blocks, "nacelle_mesh"), Some(("nacelle_mesh".to_string(), rig.old_ptr)));
+    assert_eq!(bone_link(&blocks, "nacelle_mesh_1_nacelle"), Some(("nacelle".to_string(), rig.old_ptr)));
+}
+
+/// In an interior rig `<asset>_scene_axes` sits between the wrapper and the
+/// NMC roots, so the renamed root's parent is the axes node, not the wrapper:
+/// it still follows the wrapper-named bone.
+#[test]
+fn renamed_root_under_scene_axes_follows_the_root_bone() {
+    let body = scene_instance(0, "body", None, "Data/Objects/ship.blend");
+    let ancestor = |name: &str| LinkedSourceAncestor { name: name.into(), loc: [0.0; 3], quat: [1.0, 0.0, 0.0, 0.0], scale: [1.0; 3] };
+    let mut root = scene_instance(1, "life_mesh", Some("body"), "Data/Objects/life.blend");
+    root.source_ancestors = vec![ancestor("life"), ancestor("life_scene_axes")];
+    root.source_parent_name = Some("life_scene_axes".into());
+    let bytes = scene_rig_bytes(
+        &[body, root],
+        vec![bone("ship", None, [0.0; 3])],
+        &[("Data/Objects/life.blend", vec![bone("life", None, [0.0; 3])])],
+        &[],
+    );
+    let blocks = parse_blend_blocks(&bytes);
+    let rig = armature_named(&blocks, "life_mesh_armature");
+    assert_eq!(bone_link(&blocks, "life_mesh"), Some(("life".to_string(), rig.old_ptr)));
+    assert_eq!(bone_link(&blocks, "life_mesh_0_life"), None, "the wrapper is not the node");
+}
+
+/// A skinned child entity whose joints are its own skeleton's (not the
+/// ship's) gets its own armature at its own anchor and binds to it; the
+/// child's nodes link only to bones of their own entity.
+#[test]
+fn skinned_child_entity_binds_to_its_own_armature() {
+    let body = scene_instance(0, "body", None, "Data/Objects/ship.blend");
+    let thruster = scene_instance(1, "thruster", Some("body"), "Data/Objects/thruster_skin.blend");
+    let mut nozzle_named = scene_instance(2, "canopy", Some("body"), "Data/Objects/gun.blend");
+    nozzle_named.source_object_name = "canopy".into();
+    let ship_bones = vec![bone("ship", None, [0.0; 3]), bone("canopy", Some(0), [0.0; 3])];
+    let thruster_bones = vec![bone("BONE_root", None, [0.0; 3]), bone("BONE_nozzle", Some(0), [0.0, 0.0, 1.0])];
+    let bytes = scene_rig_bytes(
+        &[body, thruster, nozzle_named],
+        ship_bones,
+        &[("Data/Objects/thruster_skin.blend", thruster_bones)],
+        &[("Data/Objects/thruster_skin.blend", &["BONE_nozzle", "BONE_root"])],
+    );
+    let blocks = parse_blend_blocks(&bytes);
+    let own = armature_named(&blocks, "thruster_armature");
+    assert_eq!(ptr(own.data, 496), object_block_by_name(&blocks, "thruster_anchor").old_ptr);
+    let first = ptr(object_block_by_name(&blocks, "thruster").data, 656);
+    let modifier = blocks.iter().find(|b| b.old_ptr == first).unwrap();
+    assert_eq!((modifier.sdna, ptr(modifier.data, 128)), (SDNA_IDX_ARMATURE_MODIFIER, own.old_ptr));
+    assert_eq!(bone_link(&blocks, "canopy"), None, "the gun's 'canopy' node is not the ship's canopy bone");
+}
+
+/// A root without geometry has no instance: its armature sits at the entity
+/// root object, and the children's skins still bind to it.
+#[test]
+fn rootless_package_armature_sits_at_the_entity_root() {
+    let shirt = scene_instance(1, "shirt", Some("character"), "Data/Objects/shirt.blend");
+    let joints: &[&str] = &["jaw", "root"];
+    let bytes = scene_rig_bytes(&[shirt], bones(), &[], &[("Data/Objects/shirt.blend", joints)]);
+    let blocks = parse_blend_blocks(&bytes);
+    let rig = armature_named(&blocks, "ship_armature");
+    assert_eq!(ptr(rig.data, 496), object_block_by_name(&blocks, "ship").old_ptr, "parented to the entity root");
+    let first = ptr(object_block_by_name(&blocks, "shirt").data, 656);
+    let modifier = blocks.iter().find(|b| b.old_ptr == first).unwrap();
+    assert_eq!((modifier.sdna, ptr(modifier.data, 128)), (SDNA_IDX_ARMATURE_MODIFIER, rig.old_ptr));
 }

@@ -83,6 +83,7 @@ pub(super) fn empty_material_textures(len: usize) -> MaterialTextures {
         emissive_transform: Vec::with_capacity(len),
         occlusion_transform: Vec::with_capacity(len),
         bundled_fallbacks: Vec::with_capacity(len),
+        alpha: vec![None; len],
     }
 }
 
@@ -775,7 +776,7 @@ pub(super) fn build_occlusion_texture(
     convert_png_to_occlusion(&png, false).map(|bytes| (bytes, "mask"))
 }
 
-pub(super) fn load_material_textures(
+pub(crate) fn load_material_textures(
     p4k: &MappedP4k,
     mtl: &mtl::MtlFile,
     palette: Option<&mtl::TintPalette>,
@@ -886,13 +887,34 @@ pub(super) fn load_material_textures(
                         );
                         None
                     } else {
-                        cached_load_keyed(p4k, path, mip, "@n", png_cache, load_normal_texture)
+                        cached_load_keyed(
+                            p4k,
+                            path,
+                            mip,
+                            "@ng",
+                            png_cache,
+                            load_gltf_normal_texture,
+                        )
                     }
                 } else {
-                    cached_load_keyed(p4k, path, mip, "@n", png_cache, load_normal_texture)
+                    cached_load_keyed(
+                        p4k,
+                        path,
+                        mip,
+                        "@ng",
+                        png_cache,
+                        load_gltf_normal_texture,
+                    )
                 }
             } else {
-                cached_load_keyed(p4k, path, mip, "@n", png_cache, load_normal_texture)
+                cached_load_keyed(
+                    p4k,
+                    path,
+                    mip,
+                    "@ng",
+                    png_cache,
+                    load_gltf_normal_texture,
+                )
             }
         } else {
             None
@@ -1099,7 +1121,39 @@ pub(crate) fn cached_load_keyed(
     result
 }
 
-pub(super) fn encode_png_rgba(width: u32, height: u32, rgba: Vec<u8>) -> Option<Vec<u8>> {
+/// Consume-once variant of [`cached_load_keyed`] for callers whose repeat
+/// touches are short-circuited one layer up (the decomposed writer's
+/// `texture_cache` guard): a successful entry is REMOVED on consumption so the
+/// prewarmed cache does not keep a second copy of every PNG resident for the
+/// whole write (≈2–2.5 GB on a capital ship). Failure entries are kept as a
+/// negative cache, and a miss falls back to the identical serial decode —
+/// worst case a redundant re-decode of the same bytes, never different output.
+pub(crate) fn take_cached_load_keyed(
+    p4k: &MappedP4k,
+    path: &str,
+    mip: u32,
+    key_discriminator: &str,
+    cache: &mut PngCache,
+    loader: fn(&MappedP4k, &str, u32) -> Option<Vec<u8>>,
+) -> Option<Vec<u8>> {
+    let key = png_cache_key(path, mip, key_discriminator);
+    match cache.remove(&key) {
+        Some(Some(bytes)) => Some(bytes),
+        Some(None) => {
+            cache.insert(key, None);
+            None
+        }
+        None => {
+            let result = loader(p4k, path, mip);
+            if result.is_none() {
+                cache.insert(key, None);
+            }
+            result
+        }
+    }
+}
+
+pub(crate) fn encode_png_rgba(width: u32, height: u32, rgba: Vec<u8>) -> Option<Vec<u8>> {
     let img = image::RgbaImage::from_raw(width, height, rgba)?;
     let mut png_buf = Vec::new();
     img.write_to(
@@ -1117,7 +1171,7 @@ const PNG_IHDR_END: usize = 8 + 4 + 4 + 13 + 4;
 /// source DDS is read through an sRGB format, `gAMA` 1.0 when its values are
 /// linear. The pixel values are the stored ones either way; the chunk tells a
 /// consumer how the engine samples them (see [`DdsFile::is_srgb`]).
-pub(super) fn tag_png_color_encoding(mut png: Vec<u8>, srgb: bool) -> Vec<u8> {
+pub(crate) fn tag_png_color_encoding(mut png: Vec<u8>, srgb: bool) -> Vec<u8> {
     let (kind, data): (&[u8; 4], Vec<u8>) = if srgb {
         (b"sRGB", vec![0])
     } else {
@@ -1171,11 +1225,51 @@ pub(crate) fn load_diffuse_texture(
 /// The RGB channels come from the decoded normal texture. When sibling alpha mips
 /// are present, their smoothness values are copied into the PNG alpha channel so
 /// downstream consumers can derive roughness without Rust-side reinterpretation.
+///
+/// The channels stay in the game's order (the decomposed export and the add-on
+/// read that order). The GLB path uses [`load_gltf_normal_texture`] instead.
 pub(crate) fn load_normal_texture(
     p4k: &MappedP4k,
     tif_path: &str,
     mip_level: u32,
 ) -> Option<Vec<u8>> {
+    let (w, h, rgba) = decode_normal_rgba(p4k, tif_path, mip_level)?;
+    encode_png_rgba(w, h, rgba)
+}
+
+/// [`load_normal_texture`] with the channels in glTF order, for the GLB export.
+///
+/// glTF wants red = slope along +U and green = slope along +V (V up). The game
+/// stores them the other way: its shader unpacks with
+/// `ReconstructNormalZ(c.yx)` and a bitangent that points down V. So
+/// red = old green, green = 255 - old red. The game reads every normal map
+/// this way, whatever the DDS format, so the swap applies to all of them.
+/// Blue and alpha (smoothness) are unchanged.
+pub(crate) fn load_gltf_normal_texture(
+    p4k: &MappedP4k,
+    tif_path: &str,
+    mip_level: u32,
+) -> Option<Vec<u8>> {
+    let (w, h, mut rgba) = decode_normal_rgba(p4k, tif_path, mip_level)?;
+    game_normal_to_gltf_order(&mut rgba);
+    encode_png_rgba(w, h, rgba)
+}
+
+/// Swap RGBA8 normal pixels from the game's channel order to glTF order:
+/// red = old green, green = 255 - old red.
+fn game_normal_to_gltf_order(rgba: &mut [u8]) {
+    for px in rgba.chunks_exact_mut(4) {
+        let (r, g) = (px[0], px[1]);
+        px[0] = g;
+        px[1] = 255 - r;
+    }
+}
+
+fn decode_normal_rgba(
+    p4k: &MappedP4k,
+    tif_path: &str,
+    mip_level: u32,
+) -> Option<(u32, u32, Vec<u8>)> {
     if tif_path.starts_with('$') {
         return None;
     }
@@ -1224,7 +1318,7 @@ pub(crate) fn load_normal_texture(
         }
     }
 
-    encode_png_rgba(w, h, rgba)
+    Some((w, h, rgba))
 }
 
 /// Extract per-pixel roughness from the alpha mips of a _ddna normal map DDS.
@@ -1247,6 +1341,32 @@ pub(crate) fn load_roughness_texture_result(
     tif_path: &str,
     mip_level: u32,
     container: TextureContainer,
+) -> Result<RoughnessTextureLoad, RoughnessTextureLoadError> {
+    load_roughness_texture_result_impl(p4k, tif_path, mip_level, container, true)
+}
+
+/// Status-path variant of [`load_roughness_texture_result`]: skips the RGBA
+/// metallicRoughness PNG encode (`png` left empty). The decomposed sidecar path
+/// (`export_ddna_roughness_asset_with_status` and its prewarm) consumes only
+/// `grayscale_png` + the statistics fields — the RGBA variant is reachable only
+/// from the GLB/bundled `load_material_textures` path, so encoding and holding
+/// it per DDNA source there was pure waste (~1 s wall + up to ~1.5 G RSS on a
+/// capital ship).
+pub(crate) fn load_roughness_texture_status_result(
+    p4k: &MappedP4k,
+    tif_path: &str,
+    mip_level: u32,
+    container: TextureContainer,
+) -> Result<RoughnessTextureLoad, RoughnessTextureLoadError> {
+    load_roughness_texture_result_impl(p4k, tif_path, mip_level, container, false)
+}
+
+fn load_roughness_texture_result_impl(
+    p4k: &MappedP4k,
+    tif_path: &str,
+    mip_level: u32,
+    container: TextureContainer,
+    encode_metallic_png: bool,
 ) -> Result<RoughnessTextureLoad, RoughnessTextureLoadError> {
     let dds_path = tif_path
         .strip_suffix(".tif")
@@ -1313,8 +1433,12 @@ pub(crate) fn load_roughness_texture_result(
         let roughness = smoothness_to_perceptual_roughness(&smoothness);
         let roughness_stats =
             byte_statistics(&roughness).ok_or(RoughnessTextureLoadError::EncodePng)?;
-        let png = pack_perceptual_roughness_as_metallic_roughness_png(w, h, &roughness)
-            .ok_or(RoughnessTextureLoadError::EncodePng)?;
+        let png = if encode_metallic_png {
+            pack_perceptual_roughness_as_metallic_roughness_png(w, h, &roughness)
+                .ok_or(RoughnessTextureLoadError::EncodePng)?
+        } else {
+            Vec::new()
+        };
         let grayscale_png = pack_perceptual_roughness_as_grayscale_roughness_png(w, h, &roughness)
             .ok_or(RoughnessTextureLoadError::EncodePng)?;
         (
@@ -1466,6 +1590,14 @@ fn texture_path_looks_normal_gloss(path: &str) -> bool {
 mod tests {
     use super::*;
 
+    #[test]
+    fn game_normal_to_gltf_order_swaps_red_and_inverted_green() {
+        // Two pixels: a flat normal and a tilted one with smoothness in alpha.
+        let mut rgba = vec![128, 128, 255, 255, 10, 200, 90, 77];
+        game_normal_to_gltf_order(&mut rgba);
+        assert_eq!(rgba, vec![128, 127, 255, 255, 200, 245, 90, 77]);
+    }
+
     /// Chunk types of a PNG in file order.
     fn png_chunks(png: &[u8]) -> Vec<(String, Vec<u8>)> {
         let mut chunks = Vec::new();
@@ -1506,6 +1638,7 @@ mod tests {
 
     fn test_material() -> mtl::SubMaterial {
         mtl::SubMaterial {
+            editable: Default::default(),
             name: String::new(),
             shader: "HardSurface".to_string(),
             diffuse: [1.0, 1.0, 1.0],

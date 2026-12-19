@@ -24,7 +24,8 @@
 //!   the GLB and the decomposed package carry the same vertex streams,
 //!   submeshes and `.mtl` materials. [`CharacterRig::to_glb`] writes it
 //!   with the shared glTF writer (`MaterialMode::Colors`: the `.mtl`
-//!   materials without textures). It may carry animation clips
+//!   materials without textures); [`CharacterRig::to_textured_glb`] with the
+//!   textures a caller gives (the app preview's look). It may carry animation clips
 //!   (`crate::clip::Clip`) over the same skeleton and morph targets.
 //!   [`CharacterRig::hide_head`]: a worn item hides the head's port (a full
 //!   helmet) — the head is written without geometry (the skeleton's root
@@ -43,6 +44,16 @@ use crate::mesh_rig::{MorphTarget, Skin, MAX_INFLUENCES};
 use crate::skeleton::Bone;
 use crate::types::{EntityPayload, Mesh};
 
+/// What the writers do with the zones and parts the outfit covers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Covered {
+    /// Not written (the GLB: nothing can show them again).
+    Removed,
+    /// Written: a piece keeps all its zones (each face names its zone) and
+    /// the head and its parts stay, so the add-on can change the outfit.
+    Kept,
+}
+
 /// A character part (CDF sub-mesh or CHF item) at the character's rest pose,
 /// skinned to the joints of its own `skeleton` (bound by name). Bones the
 /// character skeleton lacks (an item's hair braids) join it ([`CharacterRig::bones`]).
@@ -56,6 +67,10 @@ pub(crate) struct CharacterPart {
     /// Clothing zones other worn items cover: the source's submeshes in
     /// them are not written ([`CharacterRig::part_payloads`]).
     pub hidden_zones: HashSet<u32>,
+    /// The part's depth in the item tree: the length of its port path (a
+    /// garment on the undersuit is deeper than the undersuit); 0 for a part
+    /// not worn on a port (a head part, the body). See [`CharacterRig::bones`].
+    pub depth: usize,
 }
 
 impl CharacterPart {
@@ -157,28 +172,44 @@ impl CharacterRig {
     /// when there is one ([`overlay_bones`]) — plus the parts' bones it lacks
     /// (an item's own bones, e.g. hair braids): each hangs under its own
     /// parent by name, at its bind pose, and follows that parent's pose.
+    /// When several parts carry a bone of one name (a port helper that the
+    /// undersuit and the core over it both have, at two places), the part
+    /// deepest in the item tree gives it: the engine finds a port's helper on
+    /// the item that owns the port, and of two ports of one name the one on
+    /// the item worn below wins (`carry` module docs, `transferable`).
     pub(crate) fn bones(&self) -> Vec<Bone> {
-        let head = skeleton_bones(&self.rest, &self.posed);
-        let mut bones = if self.actor.is_empty() { head } else { overlay_bones(self.actor.clone(), &head) };
-        for part in &self.parts {
+        let mut bones = self.base_bones();
+        let mut parts: Vec<&CharacterPart> = self.parts.iter().collect();
+        parts.sort_by_key(|p| std::cmp::Reverse(p.depth)); // stable: equal depths keep their order
+        for part in parts {
             append_missing_bones(&mut bones, &part.skeleton);
         }
         bones
     }
 
+    /// [`Self::bones`] without the parts' own bones: the skeleton every
+    /// outfit of this character has.
+    pub(crate) fn base_bones(&self) -> Vec<Bone> {
+        let head = skeleton_bones(&self.rest, &self.posed);
+        if self.actor.is_empty() { head } else { overlay_bones(self.actor.clone(), &head) }
+    }
+
     /// Each part as a child payload of the root `root`: its source reshaped
-    /// to the part's shape, without the submeshes in its `hidden_zones`
-    /// (a part with none left is not written), with the source's `.mtl` and
-    /// NMC; `geometry_path` names the payload's geometry from the source.
+    /// to the part's shape, with the source's `.mtl`, NMC and palette;
+    /// `geometry_path` names the payload's geometry from the source. With
+    /// [`Covered::Removed`] the submeshes in its `hidden_zones` are left out
+    /// (a part with none left is not written); with [`Covered::Kept`] all
+    /// stay.
     pub(crate) fn part_payloads(
         &self,
         root: &str,
+        covered: Covered,
         geometry_path: impl Fn(&PartSource) -> String,
     ) -> Result<Vec<EntityPayload>, CharacterError> {
         let mut payloads = Vec::with_capacity(self.parts.len());
         for p in &self.parts {
             let mut mesh = p.source.reshaped(&p.mesh, &p.joint_names())?;
-            if !p.hidden_zones.is_empty() {
+            if covered == Covered::Removed && !p.hidden_zones.is_empty() {
                 let visible = p.source.visible_submeshes(&p.hidden_zones);
                 if visible.is_empty() {
                     continue;
@@ -188,7 +219,9 @@ impl CharacterRig {
                 }
             }
             let (materials, nmc) = (p.source.materials.clone(), p.source.nmc.clone());
-            payloads.push(part_payload(root, p.name.clone(), geometry_path(&p.source), mesh, materials, nmc));
+            let mut payload = part_payload(root, p.name.clone(), geometry_path(&p.source), mesh, materials, nmc);
+            payload.palette = p.source.palette.clone();
+            payloads.push(payload);
         }
         Ok(payloads)
     }
@@ -199,18 +232,35 @@ impl CharacterRig {
     /// read them from). Parts are single skinned nodes, so their NMC node
     /// hierarchies are left out.
     pub(crate) fn to_glb(&self) -> Result<Vec<u8>, CharacterError> {
+        self.write_glb(crate::pipeline::MaterialMode::Colors, &mut |_, _| None)
+    }
+
+    /// [`Self::to_glb`] with the textures of each material that `textures`
+    /// gives (the preview's look, [`super::preview_look::PreviewLook`]).
+    pub(crate) fn to_textured_glb(
+        &self,
+        textures: &dyn Fn(&crate::mtl::MtlFile) -> Option<crate::types::MaterialTextures>,
+    ) -> Result<Vec<u8>, CharacterError> {
+        self.write_glb(crate::pipeline::MaterialMode::Textures, &mut |mtl, _| mtl.and_then(textures))
+    }
+
+    fn write_glb(
+        &self,
+        material_mode: crate::pipeline::MaterialMode,
+        load_textures: &mut dyn FnMut(Option<&crate::mtl::MtlFile>, Option<&crate::mtl::TintPalette>) -> Option<crate::types::MaterialTextures>,
+    ) -> Result<Vec<u8>, CharacterError> {
         use crate::gltf::{self, ExportOptionsMetadata, GlbInput, GlbLoaders, GlbMetadata, GlbOptions};
         if self.rest.bones.is_empty() {
             return Err(CharacterError::GlbEmit("skeleton has zero bones".into()));
         }
-        let mut children = self.part_payloads(&self.name, |_| String::new())?;
+        let mut children = self.part_payloads(&self.name, Covered::Removed, |_| String::new())?;
         for child in &mut children {
             child.nmc = None;
         }
         let input = GlbInput {
             root_mesh: Some(self.head_mesh()?),
             root_materials: self.head_materials(),
-            root_textures: None,
+            root_textures: load_textures(self.head_materials().as_ref(), None),
             root_nmc: None,
             root_palette: None,
             skeleton_bones: self.bones(),
@@ -219,7 +269,7 @@ impl CharacterRig {
             animations: self.animations.clone(),
         };
         let opts = GlbOptions {
-            material_mode: crate::pipeline::MaterialMode::Colors,
+            material_mode,
             preserve_textureless_decal_primitives: false,
             preserve_material_slots: false,
             metadata: GlbMetadata {
@@ -228,7 +278,7 @@ impl CharacterRig {
                 material_path: self.head_materials().and_then(|m| m.source_path),
                 export_options: ExportOptionsMetadata {
                     kind: "Bundled".to_string(),
-                    material_mode: "Colors".to_string(),
+                    material_mode: format!("{material_mode:?}"),
                     format: "Glb".to_string(),
                     lod_level: 0,
                     texture_mip: 0,
@@ -238,7 +288,7 @@ impl CharacterRig {
             },
             fallback_palette: None,
         };
-        let mut loaders = GlbLoaders { load_textures: &mut |_, _| None, load_interior_mesh: &mut |_| None };
+        let mut loaders = GlbLoaders { load_textures, load_interior_mesh: &mut |_| None };
         gltf::write_glb(input, &mut loaders, &opts).map_err(|e| CharacterError::GlbEmit(e.to_string()))
     }
 }
@@ -271,6 +321,7 @@ pub(crate) fn part_payload(
         no_rotation: false,
         offset_position: [0.0; 3],
         offset_rotation: [0.0; 3],
+        offset_in_owner_frame: false,
         detach_direction: [0.0; 3],
         port_flags: String::new(),
         ui_bindings: Vec::new(),
@@ -347,7 +398,7 @@ pub(crate) fn mesh_from_head(mesh: &HeadMesh, joint_names: &[String]) -> Mesh {
     out.indices = mesh.indices.clone();
     out.normals = (mesh.normals.len() == count).then(|| mesh.normals.clone());
     out.uvs = (mesh.uvs.len() == count).then(|| mesh.uvs.clone());
-    out.submeshes = vec![crate::types::SubMesh {
+    out.submeshes = vec![crate::types::SubMesh { zone: None,
         material_name: None,
         material_id: 0,
         source_material_id: None,

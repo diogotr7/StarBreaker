@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
+import os
 import sys
 import unittest
 import subprocess
@@ -8,7 +10,7 @@ import subprocess
 
 ADDON_ROOT = Path(__file__).resolve().parents[1]
 STARBREAKER_ROOT = ADDON_ROOT.parent
-REPO_ROOT = STARBREAKER_ROOT.parent
+REPO_ROOT = Path(os.environ.get("STARBREAKER_TEST_WORKSPACE", STARBREAKER_ROOT.parent))
 
 sys.path.insert(0, str(ADDON_ROOT))
 
@@ -36,13 +38,19 @@ def _ensure_argo_mole_exported() -> None:
     if not _STARBREAKER_BIN.is_file():
         return  # binary not present; tests will skip naturally
     subprocess.run(
-        [str(_STARBREAKER_BIN), "entity", "export", "ARGO MOLE", str(REPO_ROOT / "ships"), "--kind", "decomposed", "--lod", "0"],
+        [str(_STARBREAKER_BIN), "entity", "export", "ARGO_MOLE", str(REPO_ROOT / "ships"), "--kind", "decomposed", "--lod", "0"],
         check=False,
         capture_output=True,
     )
 
 
 _ensure_argo_mole_exported()
+
+_requires_component_master = unittest.skipUnless(
+    COMPONENT_MASTER.is_file(),
+    "component_master_01 fixture not present; skipping fixture-dependent template test",
+)
+
 VULTURE_BASE = REPO_ROOT / "ships/Data/Objects/Spaceships/Ships/DRAK/Vulture/DRAK_Vulture_TEX0.materials.json"
 VULTURE_ALT_A = REPO_ROOT / "ships/Data/Objects/Spaceships/Ships/DRAK/Vulture/drak_vulture_alt_a_TEX0.materials.json"
 VULTURE_PIRATE_SKULL = REPO_ROOT / "ships/Data/Objects/Spaceships/Ships/DRAK/Vulture/DRAK_Vulture_Pirate_Skull_TEX0.materials.json"
@@ -191,6 +199,12 @@ class TemplateTests(unittest.TestCase):
         self.assertEqual(ext_livery.activation_state, "inactive")
         self.assertEqual(template_plan_for_submaterial(ext_livery).template_key, "decal_stencil")
 
+    def test_stencil_only_material_is_nodraw(self) -> None:
+        # WOR-1277: the exporter's `stencil_only` (a pass that only marks the stencil buffer) is invisible.
+        submaterial = synthetic_submaterial("Synthetic", tokens=["DECAL"])
+        submaterial = replace(submaterial, raw={"stencil_only": {"reason": "stencil only: synthetic reason"}})
+        self.assertEqual(template_plan_for_submaterial(submaterial).template_key, "nodraw")
+
     def test_inactive_non_decal_material_stays_nodraw(self) -> None:
         self.assertEqual(template_plan_for_submaterial(synthetic_submaterial("Illum", active=False)).template_key, "nodraw")
 
@@ -210,6 +224,7 @@ class TemplateTests(unittest.TestCase):
         self.assertEqual(livery_decal.activation_reason, "missing_base_color_texture")
         self.assertEqual(template_plan_for_submaterial(livery_decal).template_key, "nodraw")
 
+    @_requires_component_master
     def test_representative_textures_pick_exportable_maps(self) -> None:
         component = MaterialSidecar.from_file(COMPONENT_MASTER)
         hard_surface = next(submaterial for submaterial in component.submaterials if submaterial.shader_family == "HardSurface")
@@ -235,6 +250,7 @@ class TemplateTests(unittest.TestCase):
         textures = representative_textures(decal)
         self.assertEqual(textures["opacity"], "Data/Textures/test/decal_diff.png")
 
+    @_requires_component_master
     def test_smoothness_texture_reference_falls_back_to_layer_texture_slots(self) -> None:
         component = MaterialSidecar.from_file(COMPONENT_MASTER)
         layered_hard_surface = next(

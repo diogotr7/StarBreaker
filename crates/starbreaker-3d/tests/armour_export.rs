@@ -221,3 +221,68 @@ fn a_missing_body_record_is_an_error() {
     let err = dress_entries(&db, &chf, &[], &[ARMS.to_string()]).unwrap_err();
     assert!(err.to_string().contains("body"), "{err}");
 }
+
+/// A backpack is a rigid item (no `.skin`; its geometry is the same for both
+/// sexes): it goes on the core's `body_attach` bone port, hangs on that
+/// port's bone, and its root is placed so that its own helper lands on the
+/// port place (plan section 3.3 point 7).
+#[test]
+fn a_backpack_hangs_on_the_cores_bone_port_for_both_sexes() {
+    use starbreaker_3d::character::outfit::Outfit;
+    use starbreaker_3d::character::rigid::helper_transform;
+    use starbreaker_3d::character::wear::dress_entries;
+    let Some(p4k) = p4k() else { return };
+    let dcb = db_bytes(&p4k);
+    let db = Database::from_bytes(&dcb).unwrap();
+    for (name, backpack) in BACKPACKS.iter().flat_map(|b| ["masculinedefault", "femininedefault"].map(|n| (n, *b))) {
+        let chf = chf(&p4k, name);
+        let name = format!("{name} + {backpack}");
+        let picked: Vec<String> =
+            ["cds_undersuit_01_01_01", "cds_armor_heavy_core_01_01_01", backpack].iter().map(|s| s.to_string()).collect();
+        let placed = dress_entries(&db, &chf, &[], &picked).unwrap();
+        assert!(placed.unplaced.is_empty(), "{name}: {:?}", placed.unplaced);
+        let outfit = Outfit::load(&p4k, &db, &chf, &placed.entries);
+        assert_eq!(outfit.rigid.len(), 1, "{name}");
+        let pack = &outfit.rigid[0];
+        assert_eq!(pack.owner, "cds_armor_heavy_core_01_01_01", "{name}");
+        assert!(!pack.mount.bone.is_empty() && !pack.mount.item_helper.is_empty(), "{name}: {:?}", pack.mount);
+        let helper = helper_transform(&p4k, &pack.garment.geometry, &pack.mount.item_helper).unwrap();
+        assert!((pack.item_root * helper).abs_diff_eq(pack.mount.offset, 1e-5), "{name}: the helper lands on the port place");
+        assert!(outfit.garments.iter().all(|g| g.garment.item != backpack), "{name}: not a skinned piece");
+    }
+}
+
+/// A character package writes the backpack's own mesh as a child of the
+/// root on the port bone, with `bone_to_item` as its offset, and names that
+/// child in `outfit.rigid[]`.
+#[test]
+fn a_package_writes_the_backpack_on_its_port_bone() {
+    use starbreaker_3d::character::{clips::CharacterAnimation, package::export_character_package, wear::dress_entries};
+    use starbreaker_3d::{ExportFormat, ExportKind, ExportOptions};
+    let Some(p4k) = p4k() else { return };
+    let dcb = db_bytes(&p4k);
+    let db = Database::from_bytes(&dcb).unwrap();
+    let bytes = p4k.read_file(r"Data\Libs\CharacterCustomizer\masculinedefault.chf").unwrap();
+    let picked: Vec<String> =
+        ["cds_undersuit_01_01_01", "cds_armor_heavy_core_01_01_01", BACKPACKS[1]].iter().map(|s| s.to_string()).collect();
+    let placed = dress_entries(&db, &chf(&p4k, "masculinedefault"), &[], &picked).unwrap();
+    let opts = ExportOptions { kind: ExportKind::Decomposed, format: ExportFormat::Blend, texture_mip: 4, ..ExportOptions::default() };
+    let export = export_character_package(&p4k, &db, &bytes, "wearer", &opts, &CharacterAnimation::default(), &placed.entries).unwrap();
+    let scene = export.files.iter().find(|f| f.relative_path.ends_with("/scene.json")).unwrap();
+    let scene: serde_json::Value = serde_json::from_slice(&scene.bytes).unwrap();
+    let rigid = &scene["root_entity"]["character"]["outfit"]["rigid"][0];
+    let child = scene["children"].as_array().unwrap().iter().find(|c| c["entity_name"] == rigid["object"]).expect("the backpack child");
+    assert_eq!(child["parent_node_name"], rigid["bone"]);
+    assert_eq!(child["parent_entity_name"], "wearer");
+    let mesh = child["mesh_asset"].as_str().unwrap();
+    assert!(export.files.iter().any(|f| f.relative_path.eq_ignore_ascii_case(mesh)), "{mesh} is written");
+    let offset = |key: &str| child[key].as_array().unwrap().iter().map(|v| v.as_f64().unwrap() as f32).collect::<Vec<_>>();
+    let (p, r) = (offset("offset_position"), offset("offset_rotation"));
+    let m = starbreaker_3d::character::rigid::offset_matrix(glam::Vec3::new(p[0], p[1], p[2]), glam::Vec3::new(r[0], r[1], r[2]));
+    let want: Vec<f32> = rigid["bone_to_item"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap() as f32).collect();
+    assert!(m.abs_diff_eq(glam::Mat4::from_cols_slice(&want), 1e-4), "{m:?} vs {want:?}");
+}
+
+/// A backpack whose geometry is a `.cdf` (its own skeleton) and one whose
+/// geometry is a `.cga` (nodes).
+const BACKPACKS: [&str; 2] = ["clda_env_heavy_backpack_01_01_01", "cds_combat_heavy_backpack_01_01_01"];

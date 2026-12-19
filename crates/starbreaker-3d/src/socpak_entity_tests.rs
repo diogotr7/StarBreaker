@@ -56,3 +56,93 @@ fn class_entities_without_inline_geometry_keep_transform_id_and_links() {
     // 90 degrees about Z: local X maps to world Y.
     assert!((sensor.transform[0][1] - 1.0).abs() < 1e-5);
 }
+
+#[test]
+fn binary_projector_reaches_scene_payload_with_source_identity() {
+    let record = crate::included_objects::projector_tests::record();
+    let included = crate::included_objects::projector_tests::chunk(&record, record.len());
+    // Synthetic CrCh wrapper, one version-1 IncludedObjects chunk.
+    let mut soc = Vec::new();
+    for word in [0x68437243u32, 0x746, 1, 16] { soc.extend(word.to_le_bytes()); }
+    soc.extend(16u16.to_le_bytes());
+    soc.extend(1u16.to_le_bytes());
+    soc.extend(71i32.to_le_bytes());
+    soc.extend((included.len() as u32).to_le_bytes());
+    soc.extend(32u32.to_le_bytes());
+    soc.extend(included);
+    let container = glam::Mat4::from_translation(glam::Vec3::new(23., 34., 45.)).to_cols_array_2d();
+    let (payload, _) = parse_soc(&soc, "synthetic.soc", container, &HashSet::new()).unwrap();
+    assert!(payload.meshes.is_empty());
+    assert_eq!(payload.container_transform, container);
+    assert_eq!(payload.projectors.len(), 1);
+    let p = &payload.projectors[0];
+    assert_eq!(p.source_soc, "synthetic.soc");
+    assert_eq!(p.source_chunk_id, 71);
+    assert_eq!(p.authored.position, [3.25, -7.5, 2.125]);
+    assert_eq!(p.source_to_container_transform, glam::Mat4::IDENTITY.to_cols_array_2d());
+    // Synthetic bounds (half extents 9/8/7) are not the rotated cube of size 2.5.
+    assert_eq!(p.projection_box, None);
+    assert_eq!(p.refusals, [
+        "projector_unknown_fields", "projector_instance_opacity_unavailable",
+        "projector_draw_order_unproved", "projector_box_unproved",
+    ]);
+    assert_eq!(p.material_sidecar, None);
+    // Unsupported byte order/version must not reuse these field offsets.
+    soc[18..20].copy_from_slice(&2u16.to_le_bytes());
+    assert!(parse_soc(&soc, "synthetic.soc", container, &HashSet::new()).is_ok());
+}
+
+#[test]
+fn unsupported_included_layout_preserves_other_soc_chunks() {
+    let xml = crate::test_xml::encode(&container());
+    for version in [2u16, 0x8001] {
+        let mut soc = Vec::new();
+        for word in [0x68437243u32, 0x746, 2, 16] { soc.extend(word.to_le_bytes()); }
+        for (tag, ver, id, len, off) in [
+            (16u16, version, 71i32, 0u32, 48u32),
+            (crch::CRYXMLB, 1u16, 72i32, xml.len() as u32, 48u32),
+        ] {
+            soc.extend(tag.to_le_bytes()); soc.extend(ver.to_le_bytes());
+            soc.extend(id.to_le_bytes()); soc.extend(len.to_le_bytes()); soc.extend(off.to_le_bytes());
+        }
+        soc.extend(&xml);
+        let (payload, _) = parse_soc(&soc, "synthetic.soc", glam::Mat4::IDENTITY.to_cols_array_2d(), &HashSet::new()).unwrap();
+        assert_eq!(payload.meshes.len(), 2);
+        assert!(payload.projectors.is_empty());
+        assert_eq!(payload.projector_refusals.len(), 1);
+        assert_eq!(payload.projector_refusals[0].source_soc, "synthetic.soc");
+        assert_eq!(payload.projector_refusals[0].source_chunk_id, 71);
+        assert!(payload.projector_refusals[0].refusal.reason.starts_with("projector_chunk_layout_unsupported:"));
+    }
+}
+
+#[test]
+fn projector_with_cube_bounds_gets_a_proved_box() {
+    let mut record = crate::included_objects::projector_tests::record();
+    // Synthetic cube: half extent 2.5 on each axis around an arbitrary authoring centre.
+    for (i, v) in [7.5f64, 1., -4.5, 12.5, 6., 0.5].into_iter().enumerate() {
+        record[4 + i * 8..12 + i * 8].copy_from_slice(&v.to_le_bytes());
+    }
+    let included = crate::included_objects::projector_tests::chunk(&record, record.len());
+    let io = crate::IncludedObjects::from_bytes(&included).unwrap();
+    let projectors = crate::socpak::scene_projectors("synthetic.soc", 71, io.projectors);
+    assert_eq!(projectors[0].projection_box, Some(crate::ProjectorBox {
+        half_extent: 2.5, evidence: crate::ProjectorBoxEvidence::Direct,
+    }));
+    assert_eq!(projectors[0].refusals, [
+        "projector_unknown_fields", "projector_instance_opacity_unavailable", "projector_draw_order_unproved",
+    ]);
+}
+
+#[test]
+fn projector_without_material_sidecar_refuses_composition() {
+    let io = crate::IncludedObjects::from_bytes(&crate::included_objects::projector_tests::chunk(
+        &crate::included_objects::projector_tests::record(), 136,
+    )).unwrap();
+    let p = crate::socpak::scene_projectors("synthetic.soc", 71, io.projectors).remove(0);
+    assert_eq!(p.material_file(), "synthetic/projector.mtl");
+    let with = p.clone().with_material_sidecar(Some("Data/synthetic/projector.materials.json".into()));
+    assert!(!with.refusals.contains(&"projector_material_unavailable"));
+    let without = p.with_material_sidecar(None);
+    assert_eq!(without.refusals.last(), Some(&"projector_material_unavailable"));
+}

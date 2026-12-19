@@ -64,6 +64,7 @@ from starbreaker_addon.palette import (
     palette_color,
     palette_finish_glossiness,
     palette_finish_glossiness_factor,
+    palette_finish_missing,
     palette_finish_specular,
     palette_for_id,
     palette_id_for_livery_instance,
@@ -73,11 +74,7 @@ from starbreaker_addon.palette import (
 from starbreaker_addon.runtime.constants import PROP_PALETTE_ID
 from starbreaker_addon.runtime.importer.palette import _palette_output_color
 from starbreaker_addon.runtime.importer.orchestration import OrchestrationMixin
-from starbreaker_addon.runtime.palette_utils import (
-    _hard_surface_palette_iridescence_channel,
-    _palette_channel_has_iridescence,
-    _palette_has_iridescence,
-)
+from starbreaker_addon.runtime.palette_utils import (_palette_channel_has_iridescence, _palette_has_iridescence)
 
 
 def _existing_scene(*relative_paths: str) -> Path:
@@ -165,23 +162,38 @@ class PaletteTests(unittest.TestCase):
         )
         self.assertIsNone(palette_finish_glossiness(palette, "primary"))
 
-    def test_palette_finish_glossiness_factor_normalizes_raw_datacore_scale(self) -> None:
-        palette = PaletteRecord.from_value(
+    def _finish_palette(self, finish: dict) -> PaletteRecord:
+        white = [1.0, 1.0, 1.0]
+        return PaletteRecord.from_value(
+            {"id": "palette/test", "primary": white, "secondary": white, "tertiary": white, "glass": white, "finish": finish}
+        )
+
+    def test_palette_finish_glossiness_factor_is_the_fraction_that_the_exporter_writes(self) -> None:
+        palette = self._finish_palette(
+            {"primary": {"glossiness": 0.53}, "secondary": {"glossiness": 1.0}, "tertiary": {"glossiness": 0.0}}
+        )
+        self.assertEqual(palette_finish_glossiness_factor(palette, "primary"), 0.53)
+        self.assertEqual(palette_finish_glossiness_factor(palette, "secondary"), 1.0)
+        self.assertEqual(palette_finish_glossiness_factor(palette, "tertiary"), 0.0)
+
+    def test_palette_finish_glossiness_factor_does_not_guess_a_byte(self) -> None:
+        # A package from an older exporter has the DataCore byte, or null. Neither is a fraction.
+        palette = self._finish_palette({"primary": {"glossiness": 136.0}, "secondary": {"glossiness": None}})
+        self.assertIsNone(palette_finish_glossiness_factor(palette, "primary"))
+        self.assertIsNone(palette_finish_glossiness_factor(palette, "secondary"))
+
+    def test_palette_finish_missing_names_the_parts_that_a_material_reads_and_the_package_lacks(self) -> None:
+        palette = self._finish_palette(
             {
-                "id": "palette/test",
-                "primary": [1.0, 1.0, 1.0],
-                "secondary": [1.0, 1.0, 1.0],
-                "tertiary": [1.0, 1.0, 1.0],
-                "glass": [1.0, 1.0, 1.0],
-                "finish": {
-                    "primary": {"glossiness": 136.0, "specular": [0.0, 0.0, 0.0]},
-                },
+                "primary": {"glossiness": None, "specular": [0.1, 0.1, 0.1]},
+                "secondary": {"glossiness": 0.4, "specular": None},
+                "tertiary": {"glossiness": 171.0, "specular": [0.1, 0.1, 0.1]},
             }
         )
-        self.assertAlmostEqual(
-            palette_finish_glossiness_factor(palette, "primary"),
-            136.0 / 255.0,
-        )
+        read = ["Primary", "Primary Glossiness", "Primary SpecColor", "Secondary Glossiness", "Tertiary Glossiness", "Decal Color"]
+        self.assertEqual(palette_finish_missing(palette, read), ["primary gloss", "tertiary gloss"])
+        self.assertEqual(palette_finish_missing(palette, ["Secondary SpecColor", "Glass Glossiness"]), ["glass gloss", "secondary specular"])
+        self.assertEqual(palette_finish_missing(palette, ["Secondary Glossiness", "Primary SpecColor"]), [])
 
     def test_null_child_palette_inherits_package_root_palette(self) -> None:
         package = PackageBundle.load(ARGO_SCENE)
@@ -289,37 +301,6 @@ class VulturePaletteTests(unittest.TestCase):
     AURORA_SCENE.is_file(),
     f"RSI Aurora Mk2 fixture not present at {AURORA_SCENE}; skipping Aurora palette tests",
 )
-class AuroraPaletteTests(unittest.TestCase):
-    def test_hard_surface_iridescence_stays_off_for_primary_paint_when_only_tertiary_is_chromatic(self) -> None:
-        package = PackageBundle.load(AURORA_SCENE)
-        palette = palette_for_id(package, "palette/rsi_aurora_mk2")
-
-        self.assertIsNotNone(palette)
-        self.assertFalse(_palette_channel_has_iridescence(palette, "primary"))
-        self.assertTrue(_palette_channel_has_iridescence(palette, "tertiary"))
-        self.assertIsNone(
-            _hard_surface_palette_iridescence_channel(
-                palette,
-                "primary",
-                authored_angle_shift=False,
-            )
-        )
-
-    def test_hard_surface_authored_angle_shift_can_fall_back_to_tertiary_palette_channel(self) -> None:
-        package = PackageBundle.load(AURORA_SCENE)
-        palette = palette_for_id(package, "palette/rsi_aurora_mk2")
-
-        self.assertIsNotNone(palette)
-        self.assertEqual(
-            _hard_surface_palette_iridescence_channel(
-                palette,
-                "primary",
-                authored_angle_shift=True,
-            ),
-            "tertiary",
-        )
-
-
 @unittest.skipUnless(
     PITBULL_SCENE.is_file(),
     f"DRAK Pitbull fixture not present at {PITBULL_SCENE}; skipping Pitbull palette tests",

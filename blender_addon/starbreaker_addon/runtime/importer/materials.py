@@ -29,51 +29,39 @@ still living in ``_legacy.py`` are pulled in lazily via ``_legacy_attr``.
 from __future__ import annotations
 
 import json
-import math
 from pathlib import Path
 from typing import Any
 
 import bpy
 
+from ..image_encoding import COLOR_SPACE_SRGB, color_space_for_color_image
 from ...manifest import (
     MaterialSidecar,
     PaletteRecord,
     SubmaterialRecord,
     TextureReference,
 )
-from ...material_contract import ContractInput, ShaderGroupContract
 from ...templates import (
     material_palette_channels,
-    representative_textures,
     smoothness_texture_reference,
     template_plan_for_submaterial,
 )
 from ..constants import (
-    NON_COLOR_INPUT_KEYWORDS,
     PROP_ASSEMBLY_KIND,
+    PROP_IMAGE_PACKED_ALPHA,
+    PROP_IMAGE_STORED_VALUES,
     PROP_IMPORTED_SLOT_MAP,
     PROP_IMPORTED_SLOT_NAMES,
     PROP_MATERIAL_IDENTITY,
     PROP_TEMPLATE_KEY,
+    STORED_VALUES_IMAGE_SUFFIX,
 )
-from ..node_utils import _input_socket, _output_socket, _refresh_group_node_sockets
+from ..node_utils import _output_socket
 from ..record_utils import (
-    _float_authored_attribute,
-    _uses_vertex_color_tint,
-    _layer_texture_reference,
-    _mesh_decal_authored_emission_strength,
-    _matching_texture_reference,
-    _mean_triplet,
-    _public_param_triplet,
-    _is_virtual_tint_palette_stencil_decal,
-    _routes_virtual_tint_palette_decal_alpha_to_decal_source,
-    _routes_virtual_tint_palette_decal_to_decal_source,
     _submaterial_texture_reference,
-    _suppresses_virtual_tint_palette_stencil_input,
 )
-from .types import MATERIAL_NODE_LAYOUT, LayerSurfaceSockets
+from .types import MATERIAL_NODE_LAYOUT
 from .utils import (
-    _contract_input_uses_color,
     _derived_material_name,
     _imported_slot_mapping_from_materials,
     _material_identity,
@@ -98,6 +86,20 @@ def _material_datablock_is_valid(material: bpy.types.Material | None) -> bool:
     except ReferenceError:
         return False
     return True
+
+
+def _identity_conflicts(material: bpy.types.Material, material_identity: str) -> bool:
+    """True when ``material`` was built for a *different* cache key.
+
+    Reuse is keyed on the preferred material NAME, which is not unique per
+    identity (e.g. two screen materials sharing a submaterial but differing in
+    ``|ui:`` image path). Handing such a datablock back lets the second build
+    overwrite it in place, silently changing the material of already-bound
+    objects. Materials with no stored identity are legacy/hand-made and fall
+    through to the full ``_material_is_compatible`` comparison.
+    """
+    existing_identity = material.get(PROP_MATERIAL_IDENTITY)
+    return isinstance(existing_identity, str) and existing_identity != material_identity
 
 
 def _illum_payload_is_local_opacity_decal(payload: dict[str, Any]) -> bool:
@@ -214,7 +216,7 @@ class MaterialsMixin:
                 identity_cache[identity_key] = cache_key
         cached = self.material_cache.get(cache_key)
         if cached is not None:
-            if _material_datablock_is_valid(cached):
+            if _material_datablock_is_valid(cached) and not self._material_source_is_stale(cached, submaterial, palette):
                 return cached
             self.material_cache.pop(cache_key, None)
             self.material_identity_index.pop(cache_key, None)
@@ -245,27 +247,8 @@ class MaterialsMixin:
                 isinstance(existing_identity, str)
                 and existing_identity == cache_key
                 and existing_template_key == expected_template_key
-                and (
-                    self._material_needs_mesh_decal_emission_refresh(reusable, submaterial)
-                    or self._material_needs_illum_decal_alpha_mode_refresh(reusable, submaterial)
-                )
-            ):
-                self._build_managed_material(
-                    reusable,
-                    sidecar_path,
-                    sidecar,
-                    submaterial,
-                    palette,
-                    cache_key,
-                    ui_image_path=effective_ui_image_path,
-                )
-                self.material_cache[cache_key] = reusable
-                self.material_identity_index[cache_key] = reusable
-                return reusable
-            if (
-                isinstance(existing_identity, str)
-                and existing_identity == cache_key
-                and existing_template_key == expected_template_key
+                and not self._material_source_is_stale(reusable, submaterial, palette)
+                and not self._character_images_need_alpha_refresh(reusable, submaterial)
             ):
                 self.material_cache[cache_key] = reusable
                 self.material_identity_index[cache_key] = reusable
@@ -350,64 +333,6 @@ class MaterialsMixin:
 
 
 
-    def _material_needs_mesh_decal_emission_refresh(
-        self,
-        material: bpy.types.Material,
-        submaterial: SubmaterialRecord,
-    ) -> bool:
-        group_contract = self._group_contract_for_submaterial(submaterial)
-        if group_contract is None or group_contract.name != "SB_MeshDecal_v1":
-            return False
-
-        node_tree = getattr(material, "node_tree", None)
-        if node_tree is None:
-            return True
-
-        expected_use_vertex_colors = _uses_vertex_color_tint(submaterial)
-        if expected_use_vertex_colors and not any(node.bl_idname == "ShaderNodeVertexColor" for node in node_tree.nodes):
-            return True
-
-        if any(node.bl_idname in {"ShaderNodeAddShader", "ShaderNodeEmission"} for node in node_tree.nodes):
-            return True
-
-        required_texture_inputs = (
-            self._mesh_decal_pom_required_texture_inputs(submaterial)
-            if self._package_uses_fps_weapon_pom_material_logic()
-            else set()
-        )
-        if (
-            required_texture_inputs
-            and material.get("starbreaker_mesh_decal_material_mode") != _CONTROL_ONLY_POM_RELIEF_MODE
-        ):
-            return True
-
-        for node in node_tree.nodes:
-            if node.bl_idname != "ShaderNodeGroup":
-                continue
-            group_tree = getattr(node, "node_tree", None)
-            if group_tree is None or group_tree.name != "SB_MeshDecal_v1":
-                continue
-            if group_tree.get("starbreaker_mesh_decal_emission_patch_version") != 7:
-                return True
-            for input_name in required_texture_inputs:
-                texture_socket = _input_socket(node, input_name)
-                if texture_socket is None or not getattr(texture_socket, "links", ()):
-                    return True
-            emission_strength_socket = _input_socket(node, "Emission Strength")
-            if emission_strength_socket is None:
-                return True
-            use_vert_col_socket = _input_socket(node, "Use Vert Col")
-            if use_vert_col_socket is None:
-                return True
-            expected_emission_strength = self._mesh_decal_emission_strength(submaterial)
-            if abs(float(getattr(emission_strength_socket, "default_value", 0.0)) - expected_emission_strength) > 1e-6:
-                return True
-            if bool(getattr(use_vert_col_socket, "default_value", False)) != expected_use_vertex_colors:
-                return True
-            return False
-        return True
-
-
     def _package_uses_fps_weapon_pom_material_logic(self) -> bool:
         """Return whether FPS weapon-only MeshDecal POM refresh rules apply."""
 
@@ -460,57 +385,6 @@ class MaterialsMixin:
         return "TexSlot1_DecalSource" in MaterialsMixin._mesh_decal_pom_required_texture_inputs(submaterial)
 
 
-    def _material_needs_illum_decal_alpha_mode_refresh(
-        self,
-        material: bpy.types.Material,
-        submaterial: SubmaterialRecord,
-    ) -> bool:
-        if not self._package_uses_fps_weapon_pom_material_logic():
-            return False
-        if not self._illum_submaterial_requires_premul_alpha(submaterial):
-            return False
-
-        node_tree = getattr(material, "node_tree", None)
-        if node_tree is None:
-            return True
-
-        expected_names = self._illum_opacity_decal_texture_names(submaterial)
-        found = False
-        for node in node_tree.nodes:
-            if node.bl_idname != "ShaderNodeTexImage":
-                continue
-            image = getattr(node, "image", None)
-            if image is None:
-                continue
-            if expected_names:
-                filepath = str(getattr(image, "filepath", "") or "")
-                if Path(filepath).name.lower() not in expected_names:
-                    continue
-            found = True
-            return getattr(image, "alpha_mode", None) != "PREMUL"
-        return not found
-
-
-    @staticmethod
-    def _illum_submaterial_requires_premul_alpha(submaterial: SubmaterialRecord) -> bool:
-        payload = getattr(submaterial, "raw", None)
-        return isinstance(payload, dict) and _illum_payload_is_local_opacity_decal(payload)
-
-
-    @staticmethod
-    def _illum_opacity_decal_texture_names(submaterial: SubmaterialRecord) -> set[str]:
-        names: set[str] = set()
-        for texture in [*submaterial.texture_slots, *submaterial.direct_textures, *submaterial.derived_textures]:
-            if texture.is_virtual:
-                continue
-            if texture.slot != "TexSlot1" and texture.role not in {"base_color", "diffuse"}:
-                continue
-            if not texture.export_path:
-                continue
-            names.add(Path(texture.export_path).name.lower())
-        return names
-
-
     def _reusable_material(
         self,
         sidecar_path: str,
@@ -525,7 +399,7 @@ class MaterialsMixin:
             ui_image_path = material_identity.split("|ui:", 1)[1]
         preferred_name = submaterial.blender_material_name or _derived_material_name(sidecar_path, sidecar, submaterial)
         preferred = bpy.data.materials.get(preferred_name)
-        if preferred is not None and _material_is_compatible(
+        if preferred is not None and not _identity_conflicts(preferred, material_identity) and _material_is_compatible(
             preferred,
             self.package,
             sidecar_path,
@@ -534,6 +408,7 @@ class MaterialsMixin:
             palette,
             palette_scope,
             ui_image_path=ui_image_path,
+            material_identity=material_identity,
         ):
             return preferred
 
@@ -542,15 +417,20 @@ class MaterialsMixin:
         if indexed_material is not None and not _material_datablock_is_valid(indexed_material):
             self.material_identity_index.pop(material_identity, None)
             indexed_material = None
-        if indexed_material is not None and _material_is_compatible(
-            indexed_material,
-            self.package,
-            sidecar_path,
-            sidecar,
-            submaterial,
-            palette,
-            palette_scope,
-            ui_image_path=ui_image_path,
+        if (
+            indexed_material is not None
+            and not _identity_conflicts(indexed_material, material_identity)
+            and _material_is_compatible(
+                indexed_material,
+                self.package,
+                sidecar_path,
+                sidecar,
+                submaterial,
+                palette,
+                palette_scope,
+                ui_image_path=ui_image_path,
+                material_identity=material_identity,
+            )
         ):
             return indexed_material
         return None
@@ -585,97 +465,6 @@ class MaterialsMixin:
         if image_node is None:
             return None, False
         return image_node.outputs[0], False
-
-    def _roughness_socket_for_layer_surface(
-        self,
-        nodes: bpy.types.Nodes,
-        texture: TextureReference | None,
-        *,
-        x: int,
-        y: int,
-    ) -> Any:
-        roughness, is_smoothness = self._roughness_socket_for_texture_reference(
-            nodes, texture, x=x, y=y
-        )
-        if roughness is not None and is_smoothness:
-            return self._invert_value_socket(nodes, roughness, x=x + 180, y=y)
-        return roughness
-
-
-
-    def _specular_socket_for_texture_path(
-        self,
-        nodes: bpy.types.Nodes,
-        image_path: str | None,
-        *,
-        x: int,
-        y: int,
-    ) -> Any:
-        image_node = self._image_node(nodes, image_path, x=x, y=y, is_color=False)
-        if image_node is None:
-            return None
-        group_node = nodes.new("ShaderNodeGroup")
-        group_node.node_tree = self._ensure_runtime_color_to_luma_group()
-        group_node.location = (x + 180, y)
-        group_node.label = "StarBreaker Color To Luma"
-        image_node.id_data.links.new(image_node.outputs[0], group_node.inputs["Color"])
-        return group_node.outputs["Luma"]
-
-
-
-    def _mask_socket(self, nodes: bpy.types.Nodes, image_path: str | None, *, x: int, y: int) -> Any:
-        image_node = self._image_node(nodes, image_path, x=x, y=y, is_color=False)
-        if image_node is None:
-            return None
-        return image_node.outputs[0]
-
-
-
-    def _tiled_image_node(
-        self,
-        nodes: bpy.types.Nodes,
-        links: bpy.types.NodeLinks,
-        image_path: str | None,
-        *,
-        x: int,
-        y: int,
-        is_color: bool,
-        tiling: float = 1.0,
-        uv_map_name: str | None = None,
-    ) -> bpy.types.ShaderNodeTexImage | None:
-        image_node = self._image_node(nodes, image_path, x=x, y=y, is_color=is_color)
-        if image_node is None:
-            return None
-        if uv_map_name is None and math.isclose(tiling, 1.0, rel_tol=1e-6, abs_tol=1e-6):
-            return image_node
-        uv_source = None
-        if uv_map_name:
-            uv_map = nodes.new("ShaderNodeUVMap")
-            uv_map.location = (x - 360, y)
-            uv_map.uv_map = uv_map_name
-            uv_source = _output_socket(uv_map, "UV")
-        else:
-            tex_coord = nodes.new("ShaderNodeTexCoord")
-            tex_coord.location = (x - 360, y)
-            uv_source = _output_socket(tex_coord, "UV")
-        mapping = nodes.new("ShaderNodeMapping")
-        mapping.location = (x - 180, y)
-        scale_input = _input_socket(mapping, "Scale")
-        if scale_input is not None and hasattr(scale_input, "default_value"):
-            scale_input.default_value[0] = tiling
-            scale_input.default_value[1] = tiling
-            if len(scale_input.default_value) > 2:
-                scale_input.default_value[2] = 1.0
-        vector_input = _input_socket(mapping, "Vector")
-        image_vector = _input_socket(image_node, "Vector")
-        mapped_vector = _output_socket(mapping, "Vector")
-        if uv_source is not None and vector_input is not None:
-            links.new(uv_source, vector_input)
-        if mapped_vector is not None and image_vector is not None:
-            links.new(mapped_vector, image_vector)
-        return image_node
-
-
 
     def _image_mask_socket_from_node(
         self,
@@ -866,28 +655,6 @@ class MaterialsMixin:
 
 
 
-    def _normal_from_color_socket(
-        self,
-        nodes: bpy.types.Nodes,
-        links: bpy.types.NodeLinks,
-        color_socket: Any,
-        *,
-        x: int,
-        y: int,
-        strength: float,
-    ) -> Any:
-        if color_socket is None:
-            return None
-        normal_map = nodes.new("ShaderNodeNormalMap")
-        normal_map.location = (x, y)
-        strength_input = _input_socket(normal_map, "Strength")
-        if strength_input is not None:
-            strength_input.default_value = strength
-        links.new(color_socket, _input_socket(normal_map, "Color"))
-        return _output_socket(normal_map, "Normal")
-
-
-
     def _bump_normal_socket(
         self,
         nodes: bpy.types.Nodes,
@@ -939,97 +706,6 @@ class MaterialsMixin:
         normalize.operation = "NORMALIZE"
         links.new(add.outputs[0], normalize.inputs[0])
         return normalize.outputs[0]
-
-
-
-    def _texture_path_for_slot(self, submaterial: SubmaterialRecord, slot: str) -> str | None:
-        texture = _submaterial_texture_reference(submaterial, slots=(slot,))
-        return texture.export_path if texture is not None else None
-        self._configure_material(material, blend_method=plan.blend_method, shadow_method=plan.shadow_method)
-        return True
-
-
-
-    def _contract_input_source_socket(
-        self,
-        nodes: bpy.types.Nodes,
-        submaterial: SubmaterialRecord,
-        palette: PaletteRecord | None,
-        group_contract: ShaderGroupContract,
-        contract_input: ContractInput,
-        *,
-        x: int,
-        y: int,
-    ) -> Any:
-        if contract_input.name.startswith("Palette_"):
-            if palette is None:
-                return None
-            channel_name = contract_input.name.removeprefix("Palette_").lower()
-            used_channels = {channel.name.lower() for channel in material_palette_channels(submaterial)}
-            if channel_name not in used_channels:
-                return None
-            return self._palette_color_socket(nodes, palette, channel_name, x=x, y=y)
-
-        semantic = (contract_input.semantic or contract_input.name).lower()
-        if group_contract.name == "SB_MeshDecal_v1":
-            if (
-                template_plan_for_submaterial(submaterial).template_key == "decal_stencil"
-                and submaterial.decoded_feature_flags.has_stencil_map
-                and contract_input.name == "TexSlot7_StencilSource_alpha"
-            ):
-                return None
-            stencil_source = self._mesh_decal_stencil_contract_source(
-                nodes,
-                submaterial,
-                contract_input,
-                x=x,
-                y=y,
-            )
-            if stencil_source is not None:
-                return stencil_source
-        if _routes_virtual_tint_palette_decal_to_decal_source(submaterial, contract_input):
-            return self._virtual_tint_palette_decal_sockets(nodes, submaterial, palette, x=x, y=y).color
-        if _suppresses_virtual_tint_palette_stencil_input(submaterial, contract_input):
-            return None
-        if contract_input.source_slot is not None and contract_input.name.lower().endswith("_alpha"):
-            return self._source_slot_alpha_socket(nodes, submaterial, contract_input, palette, x=x, y=y)
-
-        texture = self._texture_reference_for_contract_input(submaterial, contract_input)
-        if texture is not None and texture.is_virtual and texture.role == "tint_palette_decal":
-            return self._virtual_tint_palette_decal_sockets(nodes, submaterial, palette, x=x, y=y).color
-
-        if "alpha" in semantic or "opacity" in semantic:
-            return self._alpha_source_socket(
-                nodes,
-                submaterial,
-                representative_textures(submaterial),
-                x=x,
-                y=y,
-            )
-
-        if contract_input.source_slot is None and "roughness" in semantic:
-            return self._roughness_group_source_socket(
-                nodes,
-                submaterial,
-                representative_textures(submaterial)["roughness"],
-                x=x,
-                y=y,
-            )
-
-        image_path = texture.export_path if texture is not None else self._texture_path_for_contract_input(submaterial, contract_input)
-        if _contract_input_uses_color(contract_input):
-            if any(item.name.startswith("Palette_") for item in group_contract.inputs):
-                image_node = self._image_node(nodes, image_path, x=x, y=y, is_color=True)
-                if image_node is None:
-                    return None
-                color_socket = image_node.outputs[0]
-            else:
-                color_socket = self._color_source_socket(nodes, submaterial, palette, image_path, x=x, y=y)
-            return color_socket
-        image_node = self._image_node(nodes, image_path, x=x, y=y, is_color=False)
-        if image_node is None:
-            return None
-        return image_node.outputs[0]
 
 
 
@@ -1094,47 +770,6 @@ class MaterialsMixin:
 
 
 
-    def _authored_emissive_triplet(self, submaterial: SubmaterialRecord) -> tuple[float, float, float] | None:
-        for attribute in submaterial.raw.get("authored_attributes", []):
-            if attribute.get("name") != "Emissive":
-                continue
-            value = attribute.get("value")
-            if isinstance(value, (list, tuple)) and len(value) >= 3:
-                try:
-                    return (float(value[0]), float(value[1]), float(value[2]))
-                except (TypeError, ValueError):
-                    return None
-            if isinstance(value, str):
-                parts = [part.strip() for part in value.split(",")]
-                if len(parts) >= 3:
-                    try:
-                        return (float(parts[0]), float(parts[1]), float(parts[2]))
-                    except (TypeError, ValueError):
-                        return None
-            return None
-        return None
-
-
-
-    def _texture_reference_for_contract_input(self, submaterial: SubmaterialRecord, contract_input: ContractInput) -> TextureReference | None:
-        source_slot = contract_input.source_slot
-        if source_slot is None:
-            return None
-        texture = _matching_texture_reference(
-            [*submaterial.texture_slots, *submaterial.direct_textures, *submaterial.derived_textures],
-            slots=(source_slot,),
-        )
-        if texture is not None:
-            return texture
-
-        for layer in submaterial.layer_manifest:
-            texture = _layer_texture_reference(layer, slots=(source_slot,))
-            if texture is not None:
-                return texture
-        return None
-
-
-
     def _texture_alpha_socket(
         self,
         nodes: bpy.types.Nodes,
@@ -1158,35 +793,6 @@ class MaterialsMixin:
         group_node.label = "StarBreaker DDNA Roughness"
         group_node.id_data.links.new(source_socket, group_node.inputs["Smoothness"])
         return group_node.outputs["Roughness"]
-
-
-
-    def _source_slot_alpha_socket(
-        self,
-        nodes: bpy.types.Nodes,
-        submaterial: SubmaterialRecord,
-        contract_input: ContractInput,
-        palette: PaletteRecord | None,
-        *,
-        x: int,
-        y: int,
-    ) -> Any:
-        if _routes_virtual_tint_palette_decal_alpha_to_decal_source(submaterial, contract_input):
-            return self._virtual_tint_palette_decal_sockets(nodes, submaterial, palette, x=x, y=y).alpha
-        if _suppresses_virtual_tint_palette_stencil_input(submaterial, contract_input):
-            return None
-        texture = self._texture_reference_for_contract_input(submaterial, contract_input)
-        if texture is None:
-            return None
-        if texture.is_virtual and texture.role == "tint_palette_decal":
-            return self._virtual_tint_palette_decal_sockets(nodes, submaterial, palette, x=x, y=y).alpha
-        return self._texture_alpha_socket(nodes, texture.export_path, x=x, y=y, is_color=True)
-
-
-
-    def _texture_path_for_contract_input(self, submaterial: SubmaterialRecord, contract_input: ContractInput) -> str | None:
-        texture = self._texture_reference_for_contract_input(submaterial, contract_input)
-        return texture.export_path if texture is not None else None
 
 
 
@@ -1271,131 +877,6 @@ class MaterialsMixin:
             return None
         return self._texture_alpha_socket(nodes, stencil_ref.export_path, x=x, y=y, is_color=True)
 
-    def _mesh_decal_stencil_contract_source(
-        self,
-        nodes: bpy.types.Nodes,
-        submaterial: SubmaterialRecord,
-        contract_input: ContractInput,
-        *,
-        x: int,
-        y: int,
-    ) -> Any:
-        if template_plan_for_submaterial(submaterial).template_key != "decal_stencil":
-            return None
-        if not submaterial.decoded_feature_flags.has_stencil_map:
-            return None
-        if contract_input.name not in {"TexSlot1_DecalSource", "TexSlot1_DecalSource_alpha"}:
-            return None
-        stencil_sockets = self._mesh_decal_stencil_adaptor_sockets(
-            nodes,
-            submaterial,
-            x=x,
-            y=y,
-        )
-        if stencil_sockets is None:
-            return None
-        if contract_input.name == "TexSlot1_DecalSource":
-            return stencil_sockets.color
-        return stencil_sockets.alpha
-
-    def _mesh_decal_stencil_adaptor_sockets(
-        self,
-        nodes: bpy.types.Nodes,
-        submaterial: SubmaterialRecord,
-        *,
-        x: int,
-        y: int,
-    ) -> LayerSurfaceSockets | None:
-        stencil_ref = _submaterial_texture_reference(
-            submaterial,
-            slots=("TexSlot7",),
-            roles=("stencil",),
-        )
-        if stencil_ref is None:
-            return None
-        ensure_adaptor = getattr(self, "_ensure_tint_decal_adaptor_group", None)
-        if not callable(ensure_adaptor):
-            return None
-
-        existing = next(
-            (
-                node
-                for node in nodes
-                if node.bl_idname == "ShaderNodeGroup"
-                and getattr(node, "name", "") == "STARBREAKER_STENCIL_TINT_DECAL_ADAPTOR"
-            ),
-            None,
-        )
-        if existing is not None:
-            color_socket = _output_socket(existing, "Color")
-            alpha_socket = _output_socket(existing, "Alpha")
-            if color_socket is not None and alpha_socket is not None:
-                return LayerSurfaceSockets(color=color_socket, alpha=alpha_socket)
-
-        image_node = self._image_node(nodes, stencil_ref.export_path, x=x, y=y, is_color=True)
-        if image_node is None:
-            return None
-        adaptor = nodes.new("ShaderNodeGroup")
-        adaptor.name = "STARBREAKER_STENCIL_TINT_DECAL_ADAPTOR"
-        adaptor.label = "StarBreaker Stencil Tint Decal"
-        adaptor.location = (x + 240, y)
-        adaptor.node_tree = ensure_adaptor()
-
-        red = _public_param_triplet(
-            submaterial,
-            "StencilDiffuseColor1",
-            "StencilDiffuse1",
-            "StencilTintColor",
-            "TintColor",
-            "StencilDiffuseColor",
-        ) or (1.0, 1.0, 1.0)
-        green = _public_param_triplet(submaterial, "StencilDiffuseColor2", "StencilDiffuse2") or (1.0, 1.0, 1.0)
-        blue = _public_param_triplet(submaterial, "StencilDiffuseColor3", "StencilDiffuse3") or (1.0, 1.0, 1.0)
-        adaptor.inputs["Decal Red Tint"].default_value = (*red, 1.0)
-        adaptor.inputs["Decal Green Tint"].default_value = (*green, 1.0)
-        adaptor.inputs["Decal Blue Tint"].default_value = (*blue, 1.0)
-        nodes.id_data.links.new(image_node.outputs[0], adaptor.inputs["Image"])
-
-        color_socket = _output_socket(adaptor, "Color")
-        alpha_socket = _output_socket(adaptor, "Alpha")
-        if color_socket is None or alpha_socket is None:
-            return None
-        return LayerSurfaceSockets(color=color_socket, alpha=alpha_socket)
-
-
-
-    def _illum_emission_strength(self, submaterial: SubmaterialRecord) -> float:
-        emissive = self._authored_emissive_triplet(submaterial)
-        emissive_mean = _mean_triplet(emissive) if emissive is not None else None
-        if emissive_mean is not None and emissive_mean > 0.0:
-            return emissive_mean
-
-        glow_value = _float_authored_attribute(submaterial, "Glow")
-        if glow_value > 0.0:
-            return glow_value
-
-        if self._texture_export_path(submaterial, "emissive"):
-            return 1.0
-
-        material_name = " ".join(
-            part.lower()
-            for part in (submaterial.submaterial_name, submaterial.blender_material_name)
-            if part
-        )
-        if "glow" in material_name or "emissive" in material_name:
-            return 0.35
-        return 0.0
-
-
-
-    def _mesh_decal_emission_strength(self, submaterial: SubmaterialRecord) -> float:
-        return _mesh_decal_authored_emission_strength(
-            submaterial,
-            emissive_texture_path=self._texture_export_path(submaterial, "emissive"),
-        )
-
-
-
     def _color_source_socket(
         self,
         nodes: bpy.types.Nodes,
@@ -1443,12 +924,20 @@ class MaterialsMixin:
         if resolved is None or not resolved.is_file():
             return None
         resolved_str = str(resolved)
+        if alpha_mode == "CHANNEL_PACKED":
+            # Character data images must not change a decal's shared PREMUL image.
+            node = nodes.new("ShaderNodeTexImage")
+            node.location = (x, y)
+            node.image = self._load_image_for_color_space(resolved_str, is_color=is_color, channel_packed=True)
+            return node
         if not self._package_uses_fps_weapon_pom_material_logic():
             for existing in nodes:
                 if existing.bl_idname != "ShaderNodeTexImage":
                     continue
                 image = getattr(existing, "image", None)
                 if image is None:
+                    continue
+                if self._image_has_packed_alpha(image) or self._image_has_stored_values(image):
                     continue
                 if bpy.path.abspath(image.filepath, library=image.library) != resolved_str:
                     continue
@@ -1457,6 +946,7 @@ class MaterialsMixin:
                     return existing
                 color_space = getattr(getattr(image, "colorspace_settings", None), "name", "")
                 if is_color and color_space != "Non-Color":
+                    self._apply_color_image_space(image, resolved_str)
                     existing.location = (x, y)
                     return existing
                 if not is_color and color_space == "Non-Color":
@@ -1464,7 +954,7 @@ class MaterialsMixin:
                     return existing
             node = nodes.new("ShaderNodeTexImage")
             node.location = (x, y)
-            node.image = bpy.data.images.load(resolved_str, check_existing=True)
+            node.image = self._load_shared_image(resolved_str, is_color=is_color)
             self._refresh_image_source(node.image, resolved_str)
             if not is_color and node.image is not None and hasattr(node.image, "colorspace_settings"):
                 node.image.colorspace_settings.name = "Non-Color"
@@ -1475,6 +965,8 @@ class MaterialsMixin:
                 continue
             image = getattr(existing, "image", None)
             if image is None:
+                continue
+            if self._image_has_packed_alpha(image) or self._image_has_stored_values(image):
                 continue
             if bpy.path.abspath(image.filepath, library=image.library) != resolved_str:
                 continue
@@ -1530,13 +1022,33 @@ class MaterialsMixin:
             pass
 
 
+    @staticmethod
+    def _image_has_stored_values(image: Any) -> bool:
+        getter = getattr(image, "get", None)
+        return bool(getter(PROP_IMAGE_STORED_VALUES, False)) if callable(getter) else False
+
     @classmethod
-    def _load_image_for_color_space(cls, resolved_path: str, *, is_color: bool) -> Any:
+    def _load_image_for_color_space(
+        cls, resolved_path: str, *, is_color: bool, stored_values: bool = False, channel_packed: bool = False
+    ) -> Any:
+        """The image datablock of a file, for one colour space.
+
+        ``stored_values``: the image of the translated shaders (``importer/translated.py``),
+        with the alpha mode ``CHANNEL_PACKED``. The hand-made builders set other alpha
+        modes on their images, so the two kinds never share a datablock.
+        ``channel_packed`` keeps character alpha independent too, while retaining
+        the colour encoding marked in the exported image."""
         for image in getattr(bpy.data, "images", []) or []:
             if cls._image_file_path(image) != resolved_path:
                 continue
+            if cls._image_has_stored_values(image) != stored_values:
+                continue
+            if cls._image_has_packed_alpha(image) != channel_packed:
+                continue
             if cls._image_matches_color_space(image, is_color=is_color):
                 cls._refresh_image_source(image, resolved_path)
+                if is_color and not stored_values:
+                    cls._apply_color_image_space(image, resolved_path)
                 return image
 
         image = bpy.data.images.load(resolved_path, check_existing=False)
@@ -1544,14 +1056,71 @@ class MaterialsMixin:
         color_settings = getattr(image, "colorspace_settings", None)
         if color_settings is not None:
             try:
-                color_settings.name = "sRGB" if is_color else "Non-Color"
+                # A translated material: `is_color` is the `srgb` encoding of its graph input.
+                color_space = COLOR_SPACE_SRGB if stored_values else color_space_for_color_image(resolved_path)
+                color_settings.name = color_space if is_color else "Non-Color"
             except Exception:
                 if not is_color:
                     try:
                         color_settings.name = "Non-Color"
                     except Exception:
                         pass
+        if stored_values:
+            image[PROP_IMAGE_STORED_VALUES] = True
+            image.name = f"{image.name}{STORED_VALUES_IMAGE_SUFFIX}"
+            image.alpha_mode = "CHANNEL_PACKED"
+        if channel_packed:
+            image[PROP_IMAGE_PACKED_ALPHA] = True
+            image.name = f"{image.name} [packed alpha]"
+            image.alpha_mode = "CHANNEL_PACKED"
         return image
+
+    @staticmethod
+    def _image_has_packed_alpha(image: Any) -> bool:
+        getter = getattr(image, "get", None)
+        return bool(getter(PROP_IMAGE_PACKED_ALPHA, False)) if callable(getter) else False
+
+    @classmethod
+    def _character_images_need_alpha_refresh(cls, material: Any, submaterial: SubmaterialRecord) -> bool:
+        """Rebuild older character trees that still mutate a shared image's alpha."""
+        if submaterial.shader_family not in {"HairPBR", "HumanSkin_V2"}:
+            return False
+        tree = getattr(material, "node_tree", None)
+        return any(
+            getattr(image, "alpha_mode", None) == "CHANNEL_PACKED"
+            and not cls._image_has_packed_alpha(image) and not cls._image_has_stored_values(image)
+            for node in getattr(tree, "nodes", ())
+            if (image := getattr(node, "image", None)) is not None
+        )
+
+    @classmethod
+    def _load_shared_image(cls, resolved_path: str, *, is_color: bool) -> Any:
+        """``bpy.data.images.load(check_existing=True)``, but never a stored-value image.
+
+        Blender gives the first image of that file, whatever its settings."""
+        image = bpy.data.images.load(resolved_path, check_existing=True)
+        if cls._image_has_stored_values(image) or cls._image_has_packed_alpha(image):
+            image = cls._load_image_for_color_space(resolved_path, is_color=is_color)
+        elif is_color:
+            cls._apply_color_image_space(image, resolved_path)
+        return image
+
+    @staticmethod
+    def _apply_color_image_space(image: Any, resolved_path: str) -> None:
+        """Give a colour image of the hand-made builders the colour space that the exporter
+        wrote in its file (``runtime/image_encoding.py``): a colour texture is stored sRGB
+        or linear. Also corrects an image that a saved scene has with the other colour space.
+
+        A ``Non-Color`` image stays: a data use shares it."""
+        settings = getattr(image, "colorspace_settings", None)
+        if settings is None or settings.name == "Non-Color":
+            return
+        wanted = color_space_for_color_image(resolved_path)
+        if settings.name != wanted:
+            try:
+                settings.name = wanted
+            except Exception:
+                pass
 
 
     @staticmethod
@@ -1659,6 +1228,7 @@ class MaterialsMixin:
             except (AttributeError, TypeError):
                 pass
         material.use_backface_culling = False
+        self._sync_eevee_backface_shadow_culling(material)
 
 
 

@@ -1,0 +1,148 @@
+"""A paint switch keeps each face's .mtl ID (WOR-1333).
+
+Engine rule: a face keeps its .mtl ID when the ship swaps its .mtl for a paint
+.mtl. The slot resolves to that ID through the source sidecar (or the ID the
+slot's material recorded), and the ID is looked up in the paint sidecar. An ID
+the paint sidecar has no entry for is hidden there (the exporter drops NoDraw
+records), so the slot gets a NoDraw material. Never a slot-position match.
+"""
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import unittest
+
+from test_decal_offset import (
+    FakeMaterial,
+    FakeMesh,
+    FakeObject,
+    FakeSlot,
+    OrchestrationImporterUnderTest,
+)
+from starbreaker_addon.manifest import SubmaterialRecord
+from starbreaker_addon.runtime.constants import PROP_SUBMATERIAL_JSON
+
+DEFAULT_SIDECAR = "Data/synthetic/ship_ext_TEX0.materials.json"
+PAINT_SIDECAR = "Data/synthetic/ship_ext_paint_TEX0.materials.json"
+
+
+def _record(index: int, name: str) -> SubmaterialRecord:
+    return SubmaterialRecord.from_value(
+        {"index": index, "submaterial_name": name, "shader": "HardSurface", "shader_family": "HardSurface"}
+    )
+
+
+class _Sidecar:
+    def __init__(self, *records: SubmaterialRecord):
+        self.submaterials = list(records)
+        self.normalized_export_relative_path = None
+        self.source_material_path = None
+
+
+# ID 1 exists in both; ID 30 only in the default (hidden in the paint);
+# ID 29 only in the paint (hidden in the default); ID 43 in both.
+SIDECARS = {
+    DEFAULT_SIDECAR: _Sidecar(_record(1, "structure_alpha"), _record(30, "stencil_b"), _record(43, "trim")),
+    PAINT_SIDECAR: _Sidecar(_record(1, "structure_alpha"), _record(29, "stencil"), _record(43, "trim")),
+}
+
+
+class _Package:
+    palettes: dict = {}
+
+    def __init__(self):
+        import types
+
+        self.scene = types.SimpleNamespace(root_entity=types.SimpleNamespace(palette_id=None), children=[])
+
+    def load_material_sidecar(self, path):
+        return SIDECARS.get(path)
+
+
+class _Importer(OrchestrationImporterUnderTest):
+    def __init__(self):
+        super().__init__(None)
+        self.package = _Package()
+        self.built: list[tuple[str, int, str, str]] = []
+
+    def material_for_submaterial(self, sidecar_path, sidecar, submaterial, palette, ui_image_path=None):
+        self.built.append(
+            (sidecar_path, submaterial.index, submaterial.submaterial_name, submaterial.shader_family)
+        )
+        return FakeMaterial(
+            f"built_{submaterial.index}",
+            **{PROP_SUBMATERIAL_JSON: json.dumps(submaterial.raw, sort_keys=True)},
+        )
+
+
+class _Mesh(FakeMesh):
+    """A mesh with no slot map and no slot names: the IDs come from the slots."""
+
+    def get(self, _key, default=None):
+        return default
+
+
+def _built_material(name: str, index: int) -> FakeMaterial:
+    return FakeMaterial(name, **{PROP_SUBMATERIAL_JSON: json.dumps({"index": index, "submaterial_name": name})})
+
+
+def _object(slot_materials, current_sidecar: str) -> FakeObject:
+    return FakeObject(
+        material_slots=[FakeSlot(material) for material in slot_materials],
+        mesh=_Mesh(polygons=[], vertex_count=0),
+        name="synthetic_hull",
+        starbreaker_material_sidecar=current_sidecar,
+        starbreaker_instance_json=json.dumps(
+            {"entity_name": "synthetic_hull", "mesh_asset": "Data/synthetic/ship.blend", "material_sidecar": DEFAULT_SIDECAR}
+        ),
+    )
+
+
+def _rebuild(obj) -> list[tuple[str, int, str, str]]:
+    importer = _Importer()
+    with contextlib.redirect_stdout(io.StringIO()):
+        importer.rebuild_object_materials(obj, None)
+    return importer.built
+
+
+class PaintSwitchKeepsMtlIdTests(unittest.TestCase):
+    def test_slot_hidden_in_paint_gets_nodraw_not_the_record_at_its_position(self) -> None:
+        # Slot 1 holds ID 30. The paint has no ID 30; it has ID 1 at the slot's position.
+        obj = _object(
+            [_built_material("ship_ext:trim", 43), _built_material("ship_ext:stencil_b", 30)],
+            PAINT_SIDECAR,
+        )
+
+        built = _rebuild(obj)
+
+        self.assertEqual(
+            built,
+            [
+                (PAINT_SIDECAR, 43, "trim", "HardSurface"),
+                (PAINT_SIDECAR, 30, "stencil_b", "NoDraw"),
+            ],
+        )
+
+    def test_exporter_placeholder_resolves_its_id_through_the_source_sidecar(self) -> None:
+        # Placeholder slot materials carry only the default .mtl name.
+        obj = _object([FakeMaterial("ship_ext:trim"), FakeMaterial("ship_ext:stencil_b")], PAINT_SIDECAR)
+
+        built = _rebuild(obj)
+
+        self.assertEqual([entry[1:] for entry in built], [(43, "trim", "HardSurface"), (30, "stencil_b", "NoDraw")])
+
+    def test_return_to_default_restores_the_id_the_nodraw_slot_recorded(self) -> None:
+        obj = _object([FakeMaterial("ship_ext:trim"), FakeMaterial("ship_ext:stencil_b")], PAINT_SIDECAR)
+        importer = _Importer()
+        with contextlib.redirect_stdout(io.StringIO()):
+            importer.rebuild_object_materials(obj, None)
+        obj._props["starbreaker_material_sidecar"] = DEFAULT_SIDECAR
+
+        built = _rebuild(obj)
+
+        self.assertEqual(built, [(DEFAULT_SIDECAR, 43, "trim", "HardSurface"), (DEFAULT_SIDECAR, 30, "stencil_b", "HardSurface")])
+
+
+if __name__ == "__main__":
+    unittest.main()

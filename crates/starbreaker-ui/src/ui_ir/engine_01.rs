@@ -72,6 +72,10 @@ pub struct UiIrNode {
     /// left/right chevrons to point them outward.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rotation_deg: Option<f32>,
+    /// `radialTransform` / `radialTransformChild`: the in-plane (curvature
+    /// axis Z) bend of this node's subtree onto an arc. `None` = straight.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub radial: Option<UiIrRadial>,
     pub authored_position: [f32; 2],
     pub authored_size: [UiIrValue; 2],
     pub padding: [f32; 4],
@@ -165,6 +169,11 @@ pub struct UiIrNode {
     pub primitive_uv_start: Option<[f32; 2]>,
     #[serde(skip)]
     pub primitive_uv_size: Option<[f32; 2]>,
+    /// A `WidgetList` whose `arrayVariable` names an authored integer
+    /// `staticVariables` array: the entry values in list order (the radar
+    /// `Headings` ring's degree-cell indices). `None` for every other node.
+    #[serde(skip)]
+    pub list_static_entries: Option<Vec<i64>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub asset_layout: Option<UiIrAssetLayout>,
     pub custom_shape: Option<UiIrCustomShape>,
@@ -201,10 +210,10 @@ impl UiIrNode {
     /// `rendererType:"Flash"` primitive node that draws real BB content.
     ///
     // ponytail: this list is the drawable set as of the current UiIrNode —
-    // paint-bearing FIELDS plus the one node_type-only paint (WidgetManufacturerLogo
-    // draws from node_type alone at ir_compose/engine_01.rs:339; every other
-    // node_type draw, e.g. WidgetCircle/WidgetSeparator, gates on a colour field
-    // that IS listed). Ceiling: a NEW paint-bearing field OR a new node_type-only
+    // paint-bearing FIELDS (node_type draws, e.g. WidgetCircle/WidgetSeparator,
+    // gate on a colour field that IS listed; WidgetManufacturerLogo paints
+    // through its expanded standard's CustomShape child). Ceiling: a NEW
+    // paint-bearing field OR a new node_type-only
     // paint path must be added here, or a node that paints via it reads as "paints
     // nothing" and could be blanked by the overlay. Safe direction is
     // over-inclusion (more nodes "paint" → fewer false full-stage hosts).
@@ -225,10 +234,7 @@ impl UiIrNode {
                 || self.meter_progress.is_some()
                 || self.asset_ref.is_some()
                 || self.custom_shape.is_some()
-                || self.primitive_material.is_some()
-                || self
-                    .node_type
-                    .eq_ignore_ascii_case("BuildingBlocks_WidgetManufacturerLogo"))
+                || self.primitive_material.is_some())
     }
 }
 
@@ -244,6 +250,13 @@ pub struct UiIrAssetLayout {
     pub flip_horizontal: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub flip_vertical: Option<bool>,
+    /// `svgFill.nineSliceRect` as `[left, top, right, bottom]` — set only when
+    /// the fill authors `enableNineSliceRect: true`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nine_slice_rect: Option<[f32; 4]>,
+    /// `svgFill.nineSliceScale` (edge scale), alongside `nine_slice_rect`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nine_slice_scale: Option<f32>,
 }
 
 /// Typed representation of authored fixed/relative values.
@@ -309,6 +322,20 @@ pub struct UiIrPolygon {
 /// MaxSizeY = 6), vertical ones the X fields; each axis applies
 /// independently so mixed-authoring entries (drak V-Secondary: X clamp +
 /// Y anchor only) stay faithful.
+/// A node's radial bend data (`BuildingBlocks_RadialTransform` with
+/// `curvatureAxis: "Z"`, and `BuildingBlocks_RadialTransformChild`).
+/// `ir_compose::radial_bend` draws a bent subtree flat in its own frame and
+/// maps it onto the arc.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct UiIrRadial {
+    /// `transformMultiplier`: the bent length sweeps `m x 360` degrees.
+    /// 0 = this node does not bend its subtree.
+    pub transform_multiplier: f32,
+    /// `radialTransformChild.inheritShapeWarp`: false = a child of a bent
+    /// node is placed (and turned) on the arc but keeps its own shape.
+    pub inherit_shape_warp: bool,
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 pub struct UiIrSeparatorStrip {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -375,6 +402,10 @@ pub struct UiIrTextStyle {
     pub colour: Option<[f32; 4]>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub colour_token: Option<String>,
+    /// The authored alpha of `colour_token`'s colour role (a style entry's
+    /// `FillColor` `Base`@0.3); multiplied into the token's resolved colour.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub colour_alpha: Option<f32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub label_style: Option<String>,
 }
@@ -407,12 +438,31 @@ fn asset_layout_from_raw(raw: &serde_json::Value) -> Option<UiIrAssetLayout> {
         .get("flipVertical")
         .and_then(|value| value.as_bool())
         .filter(|value| *value);
+    // Nine-slice applies to the fill's SVG, so only an authored svgPath with
+    // `enableNineSliceRect` carries it.
+    let has_svg = svg_fill
+        .get("svgPath")
+        .and_then(|value| value.as_str())
+        .is_some_and(|path| !path.trim().is_empty());
+    let nine_slice_rect = svg_fill
+        .get("enableNineSliceRect")
+        .and_then(|value| value.as_bool())
+        .filter(|enabled| *enabled && has_svg)
+        .and_then(|_| svg_fill.get("nineSliceRect"))
+        .and_then(parse_nine_slice_rect);
+    let nine_slice_scale = nine_slice_rect.and_then(|_| {
+        svg_fill
+            .get("nineSliceScale")
+            .and_then(|value| value.as_f64())
+            .map(|value| value as f32)
+    });
 
     if scaling_behavior.is_none()
         && contain_position_x.is_none()
         && contain_position_y.is_none()
         && flip_horizontal.is_none()
         && flip_vertical.is_none()
+        && nine_slice_rect.is_none()
     {
         return None;
     }
@@ -423,6 +473,8 @@ fn asset_layout_from_raw(raw: &serde_json::Value) -> Option<UiIrAssetLayout> {
         contain_position_y,
         flip_horizontal,
         flip_vertical,
+        nine_slice_rect,
+        nine_slice_scale,
     })
 }
 
@@ -637,48 +689,8 @@ pub fn compile_ui_ir_from_scene_with_animation_sample(
     mesh_aspect_fill: bool,
 ) -> UiIrDocument {
     let mut layout_scene = scene.clone();
-    // Annunciator 25px edge frame — measured engine pin (fallback register).
-    //
-    // Derivation attempt exhausted (plan P5.2, 2026-06-12): the value is in
-    // NO authored source — the content canvas authors padding 15 TRBL
-    // (h_eng_annunciator.json) with no drak brand override (drak's brand
-    // entry is only a background-image swap; mrai/rsi DO author
-    // Root_Annunciator_Items Padding* overrides via brand entries — none of
-    // them 25 either), M_Physical_Screen frames two zero-padding
-    // full-percent nodes, staticVariables are null on all three records,
-    // and the full BuildingBlocks_root.swf AVM1 dump has no 25-valued
-    // pushes (examples/swf_avm1_dump.rs). Like the MFD 44px content-view
-    // inset this is a C++-host-side placement; the capture-measured insets
-    // (~33/28/17px under skew) bracket the tuned uniform 25. Replace only
-    // if an engine-side data source ever surfaces; the brand Padding*
-    // overrides above become relevant when mrai/rsi ships onboard.
-    if let Some(root_annunciator_items) = layout_scene
-        .nodes
-        .values_mut()
-        .find(|node| node.name.eq_ignore_ascii_case("root_annunciator_items"))
-    {
-        let vertical_scale = if scene.canvas_size.1 > 0.0 {
-            target_size.1 as f32 / scene.canvas_size.1
-        } else {
-            1.0
-        };
-        let desired_top_bottom_padding = if vertical_scale > 0.0 {
-            25.0 / vertical_scale
-        } else {
-            25.0
-        };
-
-        root_annunciator_items.padding.top = root_annunciator_items
-            .padding
-            .top
-            .max(desired_top_bottom_padding);
-        root_annunciator_items.padding.left = root_annunciator_items.padding.left.max(25.0);
-        root_annunciator_items.padding.right = root_annunciator_items.padding.right.max(25.0);
-        root_annunciator_items.padding.bottom = root_annunciator_items
-            .padding
-            .bottom
-            .max(desired_top_bottom_padding);
-    }
+    // Annunciator 25px edge frame (fallback register; WOR-2258).
+    super::annunciator_frame::pin_annunciator_frame(&mut layout_scene, target_size, cover_fit, mesh_aspect_fill);
 
     let binding_resolver = BindingResolver::from_operations(&scene.operations);
     let style_font_sizes = collect_style_font_sizes(scene);
@@ -805,11 +817,12 @@ pub fn compile_ui_ir_from_scene_with_animation_sample(
         .saturating_sub(unresolved_count.saturating_mul(10))
         .min(100);
 
-    // Apply the portrait cockpit-screen font scale (computed above, 1.0 for every
-    // non-portrait screen) to the final IR font sizes — the layout already grew the
-    // content-fit fields to match (`annotate_effective_font_px`), so measure == draw.
+    // Apply the portrait cockpit-screen scale (computed above, 1.0 for every
+    // non-portrait screen) to the final IR Fixed measures: fonts (the layout already
+    // grew the content-fit fields to match, `annotate_effective_font_px`, so
+    // measure == draw), border widths and corner radii (`screen_scale`).
     if (font_screen_scale - 1.0).abs() > f32::EPSILON {
-        scale_text_node_fonts(&mut nodes, font_screen_scale);
+        scale_fixed_node_measures(&mut nodes, font_screen_scale);
     }
 
     UiIrDocument {
@@ -827,58 +840,6 @@ pub fn compile_ui_ir_from_scene_with_animation_sample(
         resolved_asset_refs,
         missing_asset_refs,
         nodes,
-    }
-}
-
-/// The render-time font scale for a cockpit fill-branch screen (called from the
-/// IR compile). A `useRaw` cockpit screen that FILLS its mesh-aspect target
-/// (`cover_fit && mesh_aspect_fill`) stretches the authored 1920×1080 landscape
-/// canvas to the mesh. Geometry fills non-uniformly, but a Fixed font authored
-/// for the canvas is drawn at design px — fine on a square/landscape mesh (the
-/// ball gauges, countermeasures), but far too SMALL on a PORTRAIT mesh
-/// (`target_h > target_w`, e.g. the LR-indicator's 0.64 screen, whose cells fill
-/// vertically by ~2.78×). There the font scales by the vertical fill axis
-/// (`max(sx, sy)`, which is `sy` for a landscape canvas on a portrait mesh).
-/// Returns 1.0 for every non-portrait / non-fill screen, so only the portrait
-/// LR-indicator is affected today (frozen baselines untouched).
-pub(crate) fn portrait_font_screen_scale(
-    canvas_size: (f32, f32),
-    target_size: (u32, u32),
-    cover_fit: bool,
-    mesh_aspect_fill: bool,
-) -> f32 {
-    let (tw, th) = (target_size.0 as f32, target_size.1 as f32);
-    if cover_fit && mesh_aspect_fill && th > tw && canvas_size.0 > 0.0 && canvas_size.1 > 0.0 {
-        let sx = tw / canvas_size.0;
-        let sy = th / canvas_size.1;
-        sx.max(sy)
-    } else {
-        1.0
-    }
-}
-
-/// Multiply every text node's Fixed font size and target-px text spacings by
-/// `scale` (the portrait font screen scale). Called only when `scale != 1.0`, so
-/// it is a strict no-op for every non-portrait screen.
-fn scale_text_node_fonts(nodes: &mut [UiIrNode], scale: f32) {
-    fn scale_style(style: &mut UiIrTextStyle, scale: f32) {
-        if let UiIrValue::Fixed { value } = &mut style.font_size {
-            *value *= scale;
-        }
-        if let Some(ls) = style.line_spacing.as_mut() {
-            *ls *= scale;
-        }
-        if let Some(letter) = style.letter_spacing.as_mut() {
-            *letter *= scale;
-        }
-    }
-    for node in nodes.iter_mut() {
-        if let Some(style) = node.text_style.as_mut() {
-            scale_style(style, scale);
-        }
-        if let Some(style) = node.secondary_text_style.as_mut() {
-            scale_style(style, scale);
-        }
     }
 }
 
@@ -1283,6 +1244,7 @@ fn build_ui_ir_nodes(
                 }).or_else(|| {
                     default_style_text_colour_token_from_raw(&node.raw, &node.ty, false)
                 }),
+                colour_alpha: text_colour_alpha_from_raw(&node.raw),
                 label_style: label_style.clone(),
             })
         } else if text_payload.is_some() {
@@ -1385,6 +1347,7 @@ fn build_ui_ir_nodes(
                 }).or_else(|| {
                     default_style_text_colour_token_from_raw(&node.raw, &node.ty, false)
                 }),
+                colour_alpha: text_colour_alpha_from_raw(&node.raw),
                 label_style: label_style.clone(),
             })
         } else {
@@ -1511,6 +1474,8 @@ fn build_ui_ir_nodes(
                 contain_position_y: Some(0.5),
                 flip_horizontal: None,
                 flip_vertical: None,
+                nine_slice_rect: None,
+                nine_slice_scale: None,
             });
         }
         let alpha_base = separator_style
@@ -1609,6 +1574,7 @@ fn build_ui_ir_nodes(
             anchor: [node.anchor.x, node.anchor.y],
             pivot: [node.pivot.x, node.pivot.y],
             rotation_deg: node_rotation_deg_from_raw(&node.raw),
+            radial: node_radial_from_raw(&node.raw),
             authored_position: [node.position.x, node.position.y],
             authored_size: [
                 convert_bb_value(&node.sizing.width),
@@ -1666,20 +1632,12 @@ fn build_ui_ir_nodes(
             // `primitiveSettings.primitiveMaterialPath` (the generic default a
             // no-override brand like DRAK keeps). Keeps the radar disc texture
             // manufacturer-correct.
-            primitive_material: node
-                .raw
-                .get("PrimitiveMaterialPath")
-                .and_then(|path| path.as_str())
-                .or_else(|| {
-                    node.raw
-                        .get("primitiveSettings")
-                        .and_then(|settings| settings.get("primitiveMaterialPath"))
-                        .and_then(|path| path.as_str())
-                })
+            primitive_material: effective_primitive_material(&node.raw)
                 .map(str::to_owned)
                 .filter(|path| !path.is_empty()),
             primitive_uv_start: primitive_settings_vec2(&node.raw, "UVStart"),
             primitive_uv_size: primitive_settings_vec2(&node.raw, "UVSize"),
+            list_static_entries: list_static_entries(&node.raw),
             asset_layout: separator_asset_layout.or_else(|| asset_layout_from_raw(&node.raw)),
             custom_shape,
             style_tag_uuids,
@@ -1905,6 +1863,7 @@ fn caption_pair_secondary_text_style(
                 semantic_text_colour_token_from_style_tags(resolved_style_tags, caption_style.as_deref())
             })
             .or_else(|| default_style_text_colour_token_from_raw(&node.raw, &node.ty, true)),
+        colour_alpha: text_colour_alpha_from_raw(&node.raw),
         label_style: caption_style,
     }
 }
@@ -2551,6 +2510,37 @@ fn node_rotation_deg_from_raw(raw: &serde_json::Value) -> Option<f32> {
     (total.abs() > f32::EPSILON).then_some(total)
 }
 
+/// The node's in-plane radial bend: `radialTransform.transformMultiplier`
+/// (only for `curvatureAxis: "Z"`; X/Y bend out of the screen plane and are not
+/// drawn) and `radialTransformChild.inheritShapeWarp`. `None` when the node
+/// neither bends nor opts out of its bent parent's shape warp.
+fn node_radial_from_raw(raw: &serde_json::Value) -> Option<UiIrRadial> {
+    let bend = raw.get("radialTransform").filter(|v| !v.is_null());
+    let in_plane = bend
+        .and_then(|b| b.get("curvatureAxis"))
+        .and_then(|a| a.as_str())
+        .is_some_and(|a| a == "Z");
+    let transform_multiplier = bend
+        .filter(|_| in_plane)
+        .and_then(|b| b.get("transformMultiplier"))
+        .and_then(|v| v.as_f64())
+        .unwrap_or(0.0) as f32;
+    let inherit_shape_warp = raw
+        .get("radialTransformChild")
+        .and_then(|c| c.get("inheritShapeWarp"))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
+    (transform_multiplier != 0.0 || !inherit_shape_warp)
+        .then_some(UiIrRadial { transform_multiplier, inherit_shape_warp })
+}
+
+/// The entry values a `WidgetList` got from its authored static array, stamped
+/// at canvas resolve (`_StaticArrayEntries_`, see
+/// `bb_resolve::stamp_static_array_lists`). `None` for every other node.
+fn list_static_entries(raw: &serde_json::Value) -> Option<Vec<i64>> {
+    raw.get("_StaticArrayEntries_")?.as_array()?.iter().map(|v| v.as_i64()).collect()
+}
+
 fn colour_style_alpha(value: &serde_json::Value) -> Option<f32> {
     value
         .get("_Type_")
@@ -2631,13 +2621,24 @@ fn node_background_enabled(node: &crate::bb_scene::BbNode) -> bool {
             // `PipBox_Fill` (empty material) and the master-mode `card_BarFill`
             // (`materials/default_rtt.mtl`). `WidgetRuntimeImage` (the SELF-STATUS
             // hologram, also Primitive) is excluded so its holo tint stays.
-            let holo_volume_material = node
-                .raw
-                .get("primitiveSettings")
-                .and_then(|settings| settings.get("primitiveMaterialPath"))
-                .and_then(|path| path.as_str())
+            // The EFFECTIVE material counts: a HUD canvas's `Type(Card)` style
+            // swaps authored `default_rtt.mtl` cards to the holo-volume
+            // `ui_ar_card_in_world_hud.mtl` (a `UIPlane` sampling the card's own
+            // `$RenderToTexture` × vertex colour), and its `BackgroundColor`
+            // then tints that RTT rather than painting a backplate (WOR-2182).
+            let holo_volume_material = effective_primitive_material(&node.raw)
                 .is_some_and(|path| path.to_ascii_lowercase().contains("ar_holovolume"));
             if !is_runtime_image && holo_volume_material {
+                return false;
+            }
+            // A Primitive CARD with children draws them through its `UIPlane`
+            // material (`$RenderToTexture` × vertex colour; `default_rtt.mtl` and
+            // the holo-volume card materials alike), so `BackgroundColor` tints
+            // that render target: no backplate. This holds whatever material a
+            // binding picks (the radar readout's `IsRTT` swap to `default_rtt`,
+            // WOR-2210). A childless card (master-mode `card_BarFill`) keeps
+            // its fill.
+            if matches!(node.ty, BbNodeType::WidgetCard) && !node.children.is_empty() {
                 return false;
             }
             // A `Primitive` node coloured by a palette ROLE (`ColorStyle`) is a real
@@ -2672,6 +2673,21 @@ fn node_background_enabled(node: &crate::bb_scene::BbNode) -> bool {
         return explicit == Some(true);
     }
     raw_background_enabled(&node.raw)
+}
+
+/// The primitive material a node renders with: the cascade-applied top-level
+/// `PrimitiveMaterialPath` (a style modifier; `apply_string_field` writes it
+/// top-level — e.g. the radar disc's per-manufacturer `ui_grin_…`, or a HUD
+/// canvas's `Type(Card)` holo-volume swap) wins over the authored
+/// `primitiveSettings.primitiveMaterialPath`.
+fn effective_primitive_material(raw: &serde_json::Value) -> Option<&str> {
+    raw.get("PrimitiveMaterialPath")
+        .and_then(|path| path.as_str())
+        .or_else(|| {
+            raw.get("primitiveSettings")
+                .and_then(|settings| settings.get("primitiveMaterialPath"))
+                .and_then(|path| path.as_str())
+        })
 }
 
 fn raw_background_enabled(raw: &serde_json::Value) -> bool {
@@ -2760,6 +2776,95 @@ mod node_background_enabled_tests {
         assert!(
             primitive_card_background_enabled("materials/default_rtt.mtl"),
             "default_rtt Primitive fill (master-mode card_BarFill) must still render"
+        );
+    }
+
+    /// A Primitive card WITH children draws them through its `UIPlane` material
+    /// (`$RenderToTexture` × vertex colour), so its `BackgroundColor` tints that
+    /// render target and no backplate is drawn — whatever material a binding
+    /// picks. The radar readout `RadarMagnification` authors the holo-volume
+    /// card material, and its `GeneralMapData/IsRTT` binding swaps it to
+    /// `materials/default_rtt.mtl` on a render target (WOR-2210). The game shows
+    /// its two texts with no `Base` backplate. The childless master-mode
+    /// `card_BarFill` (above) still renders its fill.
+    #[test]
+    fn primitive_card_with_children_draws_no_backplate() {
+        let canvas = json!({
+            "_RecordValue_": {
+                "size": { "x": 100.0, "y": 100.0 },
+                "scene": [{
+                    "_Pointer_": "ptr:1",
+                    "_Type_": "BuildingBlocks_WidgetCard",
+                    "name": "card",
+                    "rendererType": "Primitive",
+                    "primitiveSettings": {
+                        "_Type_": "BuildingBlocks_PrimitiveSettings",
+                        "primitiveMaterialPath":
+                            "Materials/UI/AR_HoloVolume_standards/ui_ar_card_in_holo_volume.mtl"
+                    },
+                    "PrimitiveMaterialPath": "materials/default_rtt.mtl",
+                    "background": {
+                        "_Type_": "BuildingBlocks_Background",
+                        "enable": true,
+                        "color": { "_Type_": "BuildingBlocks_ColorStyle", "color": "Base", "alpha": 1.0 }
+                    },
+                    "isActive": true
+                }, {
+                    "_Pointer_": "ptr:2",
+                    "_Type_": "BuildingBlocks_WidgetTextField",
+                    "name": "text",
+                    "parent": "_PointsTo_:ptr:1",
+                    "isActive": true
+                }]
+            }
+        });
+        let scene = crate::bb_scene::parse_bb_canvas(&canvas).expect("parse");
+        let card = scene
+            .nodes
+            .values()
+            .find(|node| node.name == "card")
+            .expect("card node");
+        assert!(!card.children.is_empty(), "fixture: the card has a child");
+        assert!(
+            !node_background_enabled(card),
+            "a Primitive card with children tints its render target; no backplate"
+        );
+    }
+
+    /// The material a style applies wins over the authored one (WOR-2182). The
+    /// Gladius HUD velocity cards author `materials/default_rtt.mtl`, but the
+    /// HUD canvas `defaultStyles` "Cards Material / Visuals" `Type(Card)` entry
+    /// sets `PrimitiveMaterialPath` to the AR holo-volume `ui_ar_card_in_world_hud.mtl`
+    /// (a `UIPlane` that samples the card's own `$RenderToTexture` × vertex
+    /// colour) together with `BackgroundColor` 244,252,255. That colour tints
+    /// the card's RTT; it is not a backplate, so no fill is drawn.
+    #[test]
+    fn style_applied_holo_volume_material_suppresses_backplate() {
+        let canvas = json!({
+            "_RecordValue_": {
+                "size": { "x": 100.0, "y": 100.0 },
+                "scene": [{
+                    "_Pointer_": "ptr:1",
+                    "_Type_": "BuildingBlocks_WidgetCard",
+                    "name": "card",
+                    "rendererType": "Primitive",
+                    "primitiveSettings": {
+                        "_Type_": "BuildingBlocks_PrimitiveSettings",
+                        "primitiveMaterialPath": "materials/default_rtt.mtl"
+                    },
+                    "PrimitiveMaterialPath":
+                        "Materials/UI/AR_HoloVolume_standards/ui_ar_card_in_world_hud.mtl",
+                    "BackgroundColor": { "r": 0.957, "g": 0.988, "b": 1.0, "a": 1.0 },
+                    "background": { "_Type_": "BuildingBlocks_Background", "enable": false, "color": null },
+                    "isActive": true
+                }]
+            }
+        });
+        let scene = crate::bb_scene::parse_bb_canvas(&canvas).expect("parse");
+        let node = scene.nodes.values().next().expect("one node");
+        assert!(
+            !node_background_enabled(node),
+            "a style-applied AR holo-volume material must suppress the card backplate"
         );
     }
 }

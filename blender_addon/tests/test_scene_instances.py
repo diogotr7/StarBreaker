@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import sys
 import types
 import unittest
@@ -29,10 +30,13 @@ def _load_orchestration() -> types.ModuleType:
     bpy.types = types.SimpleNamespace(Context=object, Object=object)
 
     class _Objects:
+        def __iter__(self):
+            return iter(())
+
         def new(self, name: str, data: object | None):
             return _FakeObject(name, data)
 
-    bpy.data = types.SimpleNamespace(objects=_Objects())
+    bpy.data = types.SimpleNamespace(objects=_Objects(), materials=[])
 
     mathutils = sys.modules.get("mathutils")
     if mathutils is None:
@@ -95,7 +99,6 @@ def _load_orchestration() -> types.ModuleType:
 
     for submodule, names in {
         "manifest": ("MaterialSidecar", "PackageBundle", "SceneInstanceRecord", "SubmaterialRecord"),
-        "material_contract": ("TemplateContract",),
         "palette": ("palette_for_id", "resolved_palette_id"),
     }.items():
         stub = types.ModuleType(f"sb_scene_test_addon.{submodule}")
@@ -113,18 +116,32 @@ def _load_orchestration() -> types.ModuleType:
         "layers": "LayersMixin",
         "materials": "MaterialsMixin",
         "palette": "PaletteMixin",
-        "skin": "SkinMixin",
-        "hair": "HairMixin",
+        "translated": "TranslatedMixin",
+        "projected_decals": "ProjectedDecalsMixin",
+        "environment_probes": "EnvironmentProbesMixin",
+        "fog_volumes": "FogVolumesMixin",
+        "holo_volumes": "HoloVolumesMixin",
+        "area_lights": "AreaLightsMixin",
+        "skin_medium": "SkinMediumMixin",
     }.items():
         stub = types.ModuleType(f"sb_scene_test_runtime.importer.{submodule}")
         setattr(stub, class_name, type(class_name, (), {}))
         sys.modules[f"sb_scene_test_runtime.importer.{submodule}"] = stub
+    sys.modules["sb_scene_test_runtime.importer.materials"]._material_datablock_is_valid = (
+        lambda material: material is not None
+    )
 
     types_stub = types.ModuleType("sb_scene_test_runtime.importer.types")
     types_stub.ImportedTemplate = type("ImportedTemplate", (), {})
     types_stub._bake_bitangent_sign_attribute = lambda *args, **kwargs: None
     types_stub.BITANGENT_SIGN_ATTRIBUTE = "starbreaker_bitangent_sign"
     sys.modules["sb_scene_test_runtime.importer.types"] = types_stub
+
+    slot_ids_stub = types.ModuleType("sb_scene_test_runtime.importer.slot_ids")
+    slot_ids_stub.hidden_submaterial = lambda *args, **kwargs: None
+    slot_ids_stub.slot_mtl_ids = lambda *args, **kwargs: None
+    slot_ids_stub.release_generated_slot_overrides = lambda *args, **kwargs: 0
+    sys.modules["sb_scene_test_runtime.importer.slot_ids"] = slot_ids_stub
 
     utils_stub = types.ModuleType("sb_scene_test_runtime.importer.utils")
     utils_stub._canonical_material_sidecar_path = lambda *args, **kwargs: None
@@ -134,8 +151,9 @@ def _load_orchestration() -> types.ModuleType:
     utils_stub._scene_attachment_offset_to_blender = lambda *args, **kwargs: None
     utils_stub._scene_light_quaternion_to_blender = lambda *args, **kwargs: None
     utils_stub._scene_matrix_to_blender = lambda matrix: ("converted", matrix)
+    utils_stub._scene_container_matrix_to_blender = lambda matrix: ("container", matrix)
     utils_stub._scene_position_to_blender = lambda *args, **kwargs: None
-    utils_stub._slot_mapping_from_slot_names = lambda *args, **kwargs: None
+    utils_stub._scene_quaternion_to_blender = lambda *args, **kwargs: None
     utils_stub._slot_mapping_for_object = lambda *args, **kwargs: None
     utils_stub._slot_mapping_source_sidecar_path = lambda *args, **kwargs: None
     utils_stub._slot_names_for_object = lambda *args, **kwargs: None
@@ -147,6 +165,13 @@ def _load_orchestration() -> types.ModuleType:
     source = source.replace("from ...", "from sb_scene_test_addon.")
     source = source.replace("from ..constants import", "from sb_scene_test_runtime.constants import")
     source = source.replace("from ..package_ops import", "from sb_scene_test_runtime.package_ops import")
+    source = source.replace("from ..container_scope import", "from sb_scene_test_runtime.container_scope import")
+    source = source.replace("from ..instance_glow import", "from sb_scene_test_runtime.instance_glow import")
+    source = source.replace("from ..light_specular import", "from sb_scene_test_runtime.light_specular import")
+    source = source.replace("from ..lamp_fog import", "from sb_scene_test_runtime.lamp_fog import")
+    source = source.replace("from ..lighting_mode import", "from sb_scene_test_runtime.lighting_mode import")
+    source = source.replace("from ..decal_offset import", "from sb_scene_test_runtime.decal_offset import")
+    source = source.replace("from ..render_rule import", "from sb_scene_test_runtime.render_rule import")
     source = source.replace("from .", "from sb_scene_test_runtime.importer.")
     module = types.ModuleType("sb_scene_test_runtime.importer.orchestration")
     module.__file__ = str(ADDON_ROOT / "runtime" / "importer" / "orchestration.py")
@@ -296,11 +321,68 @@ class EntityLightImportTests(unittest.TestCase):
             instantiate_scene_instance=lambda *a, **k: (_FakeObject("anchor", None), []),
             _index_nodes=lambda _: {}, _scene_root_parent=lambda _: None,
             create_light=lambda light, parent: calls.append(light.name),
-            import_interior_container=lambda interior, _: calls.extend(l.name for l in interior.lights),
+            import_interior_container=lambda interior, *_: (calls.extend(l.name for l in interior.lights), _FakeObject("anchor", None))[1],
+            apply_relief_pom_foreign_hosts=lambda root: 0,
+            apply_projected_decals=lambda root: calls.append(f"projectors:{root.name}"),
+            apply_environment_probes=lambda root: calls.append(f"env_probes:{root.name}"),
+            apply_fog_volumes=lambda root: calls.append(f"fog:{root.name}"),
+            apply_holo_volumes=lambda root: calls.append(f"holo:{root.name}"),
+            apply_area_lights=lambda root: calls.append(f"area_lights:{root.name}"),
+            apply_skin_media=lambda root: calls.append(f"skin_media:{root.name}"),
             _bake_pom_mesh_bitangent_signs=noop, _apply_deferred_pom_background_bias=noop,
-            _flush_pending_view_layer_update=noop, _flush_pending_orphan_materials=noop, _emit_progress=noop)
+            _flush_pending_view_layer_update=noop, _flush_pending_orphan_materials=noop, _emit_progress=noop,
+            context=SimpleNamespace(scene={}))
         module.OrchestrationMixin.import_scene(importer, prefer_cycles=False)
-        self.assertEqual(calls, ["root-light", "child-light", "interior-light"])
+        self.assertEqual(importer.context.scene, {"starbreaker_game_match": 0.0})  # the emission gate (WOR-1973)
+        self.assertEqual(calls, ["root-light", "child-light", "interior-light", "projectors:package", "holo:package", "env_probes:package",
+                                 "fog:package", "area_lights:package", "skin_media:package"])
+
+
+    def test_interior_container_anchor_undoes_axis_conversion(self):
+        # WOR-847: the container anchor must use the container conversion,
+        # not the plain scene conversion, or the interior turns +90 deg on X.
+        module = _load_orchestration()
+        linked = []
+        collection = SimpleNamespace(objects=SimpleNamespace(link=linked.append))
+        importer = SimpleNamespace(node_index_by_entity_name={},
+            _ensure_interior_collection=lambda: collection,
+            _flush_pending_view_layer_update=lambda: None)
+        matrix = ((1.0, 0.0, 0.0, 0.0), (0.0, 1.0, 0.0, 0.0), (0.0, 0.0, 1.0, 0.0), (0.0, 5.0, 0.0, 1.0))
+        interior = SimpleNamespace(name="cabin", parent_entity_name=None, parent_node_name=None,
+            container_transform=matrix, placements=[], lights=[])
+        package_root = _FakeObject("package", None)
+        anchor = module.OrchestrationMixin.import_interior_container(importer, interior, package_root)
+        self.assertEqual(anchor.name, "interior_cabin")
+        self.assertIs(anchor.parent, package_root)
+        self.assertEqual(anchor.matrix_local, ("container", matrix))
+
+    def test_a_linked_placement_gets_the_instance_glow_of_its_lights(self):
+        # WOR-1382: import_package gives the clones of a GeomLink-linked brush the
+        # property scene.blend carries, before their materials are built.
+        module = _load_orchestration()
+        collection = SimpleNamespace(objects=SimpleNamespace(link=lambda _: None))
+        seen = []
+        # A planar light of 1 x 3 m: its geometry term (WOR-1524) is 3 x (1 + 1/1)^2 = 12.
+        light = {"geom_link_brush_key": "7", "source_container_index": 0, "glow_multiplier": 2.0,
+                 "light_type": "Planar", "plane_width_m": 1.0, "plane_height_m": 3.0, "active_state": "on", "states": {"on": {"color": [1.0, 0.5, 0.25], "intensity_raw": 3.0}}}
+        scene_raw = {"interiors": [{"lights": [light]}]}
+        placements = [SimpleNamespace(raw={"brush_key": brush}, entity_class_guid="guid", cgf_path=None,
+                                      material_path=None, material_sidecar=None, mesh_asset="m", ui_bindings=[],
+                                      transform=None) for brush in ("7", "8")]
+        importer = SimpleNamespace(node_index_by_entity_name={}, _ensure_interior_collection=lambda: collection,
+            _flush_pending_view_layer_update=lambda: None, _effective_palette_id=lambda _: None,
+            _advance_progress=lambda _: None, ensure_template=lambda _: "template",
+            instantiate_template=lambda *a, **k: [_FakeObject("clone", None)],
+            _apply_instance_metadata=lambda *a: None,
+            _linked_instance_glows=lambda: module.linked_instance_glows(scene_raw),
+            rebuild_object_materials=lambda obj, _: seen.append(obj.get("starbreaker_instance_glow")))
+        module.SceneInstanceRecord = lambda **fields: SimpleNamespace(**fields)
+        interior = SimpleNamespace(name="cabin", parent_entity_name=None, parent_node_name=None, palette_id=None,
+            container_transform=None, placements=placements, lights=[])
+        module.OrchestrationMixin.import_interior_container(importer, interior, _FakeObject("package", None), 0)
+        self.assertEqual(len(seen), 2)
+        self.assertEqual(json.loads(seen[0]), {"active": [72.0, 36.0, 18.0], "states": {"on": [72.0, 36.0, 18.0]}})
+        self.assertIsNone(seen[1])
 
 
 if __name__ == "__main__":  # pragma: no cover

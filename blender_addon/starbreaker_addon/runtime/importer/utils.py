@@ -17,12 +17,10 @@ from mathutils import Matrix, Quaternion
 from ..constants import (
     GLTF_LIGHT_BASIS_CORRECTION,
     GLTF_PBR_WATTS_TO_LUMENS,
-    HEADLIGHT_GOBO_THROW_GAIN,
     LIGHT_CANDELA_TO_WATT,
     LIGHT_VISUAL_GAIN,
     LUMENS_PER_WATT_WHITE,
     MATERIAL_IDENTITY_SCHEMA,
-    NON_COLOR_INPUT_KEYWORDS,
     PROP_IMPORTED_SLOT_MAP,
     PROP_IMPORTED_SLOT_NAMES,
     PROP_MATERIAL_IDENTITY,
@@ -37,7 +35,6 @@ from ..constants import (
 )
 from ..package_ops import _scene_instance_from_object, _string_prop
 from ...manifest import MaterialSidecar, PackageBundle, PaletteRecord, SubmaterialRecord
-from ...material_contract import ContractInput
 
 
 def _material_identity(
@@ -87,26 +84,38 @@ def _material_is_compatible(
     palette: PaletteRecord | None,
     palette_scope: str,
     ui_image_path: str | None = None,
+    material_identity: str | None = None,
 ) -> bool:
     existing_sidecar_path = _string_prop(material, PROP_MATERIAL_SIDECAR)
     canonical_sidecar_path = _canonical_material_sidecar_path(sidecar_path, sidecar)
     if existing_sidecar_path is None or existing_sidecar_path not in {sidecar_path, canonical_sidecar_path}:
         return False
 
-    payload = material.get(PROP_SUBMATERIAL_JSON)
-    if not isinstance(payload, str):
-        return False
-    try:
-        existing_submaterial = json.loads(payload)
-    except json.JSONDecodeError:
-        return False
-    if existing_submaterial != submaterial.raw:
-        return False
+    # ``material_identity`` is a blake2s hash over exactly the submaterial
+    # payload plus the canonical sidecar path and palette scope (see
+    # ``_material_identity``), so an identity hit already proves the two
+    # checks below. Skipping them avoids a full ``json.loads`` + deep dict
+    # compare per candidate. A miss falls through to the authoritative
+    # comparison — the hash is a fast path, never a new rejection reason.
+    identity_hit = (
+        material_identity is not None
+        and _string_prop(material, PROP_MATERIAL_IDENTITY) == material_identity
+    )
+    if not identity_hit:
+        payload = material.get(PROP_SUBMATERIAL_JSON)
+        if not isinstance(payload, str):
+            return False
+        try:
+            existing_submaterial = json.loads(payload)
+        except json.JSONDecodeError:
+            return False
+        if existing_submaterial != submaterial.raw:
+            return False
 
     if not _managed_material_runtime_graph_is_sane(material):
         return False
 
-    if _string_prop(material, PROP_PALETTE_SCOPE) != palette_scope:
+    if not identity_hit and _string_prop(material, PROP_PALETTE_SCOPE) != palette_scope:
         return False
 
     if ui_image_path is not None:
@@ -298,6 +307,20 @@ def _scene_matrix_to_blender(matrix_rows: Any) -> Matrix:
     return SCENE_AXIS_CONVERSION @ matrix @ SCENE_AXIS_CONVERSION_INV
 
 
+def _scene_container_matrix_to_blender(matrix_rows: Any) -> Matrix:
+    """Local matrix of an interior container anchor.
+
+    The placements and lights under the anchor use the axis-converted frame
+    (``_scene_matrix_to_blender``, ``_scene_position_to_blender``), and the
+    placed template meshes carry that conversion too. The parent (package root
+    or a hull helper such as ``hardpoint_interior_oc``) is in the Z-up frame.
+    The extra inverse conversion takes the content back to that frame, as the
+    Rust .blend writer does (``apply_reference_root_conversion``). Without it,
+    the interior is rotated +90 degrees on X against the hull.
+    """
+    return SCENE_AXIS_CONVERSION_INV @ _scene_matrix_to_blender(matrix_rows)
+
+
 def _gltf_matrix_to_blender_basis(matrix_rows: Any) -> Matrix:
     """Interpret a glTF Y-up matrix payload directly as Blender basis."""
     return Matrix(matrix_rows).transposed()
@@ -365,26 +388,19 @@ def _light_gobo_texcoord_output_name() -> str:
     return "UV"
 
 
-def _light_gobo_strength(projector_texture: str | None, *, mean_luminance: float | None = None) -> float:
-    normalized_path = str(projector_texture or "").replace("\\", "/").lower()
-    if "headlight_" not in normalized_path:
-        return 1.0
-    if mean_luminance is None:
-        return 1.0
-    mean = max(float(mean_luminance), 0.0)
-    if mean <= 0.0:
-        return 1.0
-    return min(HEADLIGHT_GOBO_THROW_GAIN / mean, 640.0)
-
-
 def _light_energy_to_blender(
     intensity_candela_proxy: float,
     blender_light_type: str,
     *,
     intensity_raw: float | None = None,
     semantic_light_kind: str | None = None,
+    power_per_intensity: float | None = None,
 ) -> float:
     """Convert a Star Citizen light intensity to Blender light energy.
+
+    With ``power_per_intensity`` (``runtime/importer/light_power.py``, the engine
+    rule) the energy is ``intensity_raw * power_per_intensity``. The legacy
+    conversion below remains for old packages, ambient lights and suns.
 
     Blender Point/Spot/Area lights take Watts of radiant flux; Sun lights take
     W/m^2 (irradiance). SC intensities are treated as KHR_lights_punctual-style
@@ -395,6 +411,8 @@ def _light_energy_to_blender(
 
     See ``docs/star-citizen-lighting-research.md``.
     """
+    if power_per_intensity is not None and intensity_raw is not None:
+        return max(float(intensity_raw), 0.0) * float(power_per_intensity)
     intensity_candela_proxy = max(float(intensity_candela_proxy), 0.0)
     semantic = str(semantic_light_kind or "").strip().lower()
     if blender_light_type == "SUN":
@@ -494,34 +512,6 @@ def _slot_names_for_object(obj: bpy.types.Object) -> list[str | None] | None:
     return names
 
 
-def _slot_mapping_from_slot_names(
-    slot_names: list[str | None],
-    target_submaterials_by_name: dict[str, SubmaterialRecord],
-    target_submaterials_by_name_all: dict[str, list[SubmaterialRecord]],
-) -> list[int | None] | None:
-    mapping: list[int | None] = []
-    matches = 0
-    for slot_index, slot_name in enumerate(slot_names):
-        if not slot_name:
-            mapping.append(None)
-            continue
-        canonical_slot_name = _canonical_source_name(slot_name)
-        matched_submaterial = target_submaterials_by_name.get(canonical_slot_name)
-        if matched_submaterial is None:
-            candidates = target_submaterials_by_name_all.get(canonical_slot_name)
-            if candidates:
-                matched_submaterial = min(
-                    candidates,
-                    key=lambda item: abs(item.index - slot_index),
-                )
-        if matched_submaterial is None:
-            mapping.append(None)
-            continue
-        mapping.append(matched_submaterial.index)
-        matches += 1
-    return mapping if matches else None
-
-
 def _slot_mapping_source_sidecar_path(obj: bpy.types.Object, current_sidecar_path: str) -> str:
     instance = _scene_instance_from_object(obj)
     if instance is not None and instance.material_sidecar:
@@ -606,6 +596,3 @@ def _imported_submaterial_index(material: bpy.types.Material | None) -> int | No
         return None
 
 
-def _contract_input_uses_color(contract_input: ContractInput) -> bool:
-    semantic = (contract_input.semantic or contract_input.name).lower()
-    return not any(keyword in semantic for keyword in NON_COLOR_INPUT_KEYWORDS)

@@ -57,7 +57,7 @@ pub struct Summary {
 }
 
 /// A mesh name without `_LOD<n>` and Blender `.NNN` suffixes.
-pub(crate) fn normalize_name(name: &str) -> String {
+pub fn normalize_name(name: &str) -> String {
     let mut name = name;
     if let Some((stem, digits)) = name.rsplit_once('.') {
         if !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit()) {

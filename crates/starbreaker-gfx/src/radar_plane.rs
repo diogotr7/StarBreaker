@@ -20,11 +20,17 @@
 //! + `DisplayOrientation`, which are absent at static rest (the same legitimate
 //! boundary as the hologram's owner-tuned camera). Everything visible — the ring
 //! pattern, tick scale, axis — comes from the real texture; the tint comes from
-//! the brand palette (passed by the caller). The texture is treated as additive/
-//! emissive: its luminance becomes the tinted disc's alpha, so the texture's
-//! black background composites as transparent over the screen vignette.
+//! the brand palette (passed by the caller). Each part (disc, sweep, spokes,
+//! heading tape) is shaded with its own material's `UIMesh` equation
+//! ([`crate::uimesh_look`]) and composed in one linear premultiplied plane,
+//! handed off once as straight sRGB with linear alpha; the textures' zero-alpha
+//! background stays transparent over the screen vignette. A RenderDoc pixel
+//! debug of the game's grid draw (WOR-2210) shows the plane faces its RTT
+//! camera (|N·V| ≈ 1), so the tilt is layout only.
 
-use image::{Rgba, RgbaImage};
+use image::RgbaImage;
+
+use crate::uimesh_look::{LinearPlane, UiMeshLook, srgb_to_linear};
 
 /// Compute the sweep wedge's BRIGHT APEX (pivot) + radial extent from the decoded
 /// sweep texture, so they track a per-manufacturer texture instead of a hard-coded
@@ -57,15 +63,6 @@ pub fn sweep_wedge_geometry(sweep: &RgbaImage) -> Option<([f32; 2], f32)> {
     Some((apex, radius.max(0.05)))
 }
 
-/// Owner-tuned bloom: how far the `line_a` material's `Glow` spreads each spoke
-/// bar, as a fraction of the disc major radius per unit Glow. The bars are only
-/// ~1px wide geometrically (`sizing.width` 0.002), but the engine draws them as
-/// emissive/bloomed glows, so a hairline bar reads as a soft radial. This is the
-/// same render-pipeline-bloom boundary as [`RadarPlaneParams::intensity`] (not in
-/// the static data); the actual `Glow` value it scales IS data
-/// ([`RadarPlaneParams::spoke_glow`], from the material).
-const SPOKE_GLOW_BLOOM_FRAC: f32 = 0.02;
-
 /// Owner-tuned placement of the heading-tape ring on the tilted disc: the runtime
 /// `radialTransform` curl that wraps the tape into a ring is absent at static rest
 /// (`transformMultiplier=0`), so the ring radius/band are view constants matched to
@@ -78,18 +75,25 @@ const HEADING_RING_BAND: f32 = 0.08;
 /// The outer heading-tape ring: the `coordinates_novalue` tick-marker atlas window
 /// (DATA — the `HeadingTape` node's `UVStart`/`UVSize`) wrapped around the disc
 /// perimeter. `UVSize.x` (>1) tiles the row around the full ring.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct HeadingRingParams {
     /// `primitiveSettings.UVStart` (atlas-space window origin).
     pub uv_start: [f32; 2],
     /// `primitiveSettings.UVSize` (atlas-space window extent; `x` = tiles around
     /// the ring, `y` = the tick-row band height).
     pub uv_size: [f32; 2],
-    /// Overall alpha of the ring (the tape's authored fill × emissive).
-    pub alpha: f32,
+    /// The tape node's authored fill alpha (the brand `Base`): the vertex alpha.
+    pub fill_alpha: f32,
+    /// The tape material's `UIMesh` look.
+    pub look: UiMeshLook,
+    /// Coverage of the cardinal markers (linear). Kept separate from the ring:
+    /// in the WOR-2020 capture the cardinals read full-bright while the tape ticks
+    /// read at the tape material's dim `Glow`, so they are not the same material
+    /// in game. Their real source is not decoded yet (WOR-2028 follow-up).
+    pub cardinal_alpha: f32,
     /// The cardinal "exit" marker atlas cell (the `⌐▽⌐` glyph in the atlas's 9th
-    /// degree column) — drawn at N/E/S/W on the ring, rotated with the heading.
-    /// `UVStart`/`UVSize` in atlas `[0,1]` space.
+    /// degree column), drawn at each of `cardinal_angles_deg`, rotated with the
+    /// heading. `UVStart`/`UVSize` in atlas `[0,1]` space.
     pub cardinal_uv_start: [f32; 2],
     pub cardinal_uv_size: [f32; 2],
     /// Resolved RGB of the cardinal markers (the `NorthPoint` authored colour).
@@ -99,6 +103,10 @@ pub struct HeadingRingParams {
     /// is a 4-row × 9-column degree grid = 36 cells). Sizes each cardinal marker to
     /// one degree cell's arc.
     pub cardinal_cell_fraction: f32,
+    /// Ring angles of the cardinal markers (degrees clockwise from North, before
+    /// the heading), from the `Headings` list data
+    /// ([`heading_list_cardinal_angles`]). Empty = no markers.
+    pub cardinal_angles_deg: Vec<f32>,
 }
 
 /// Find the cardinal "exit" glyph (`└▽┘`) cell in the heading atlas: the bright
@@ -139,6 +147,28 @@ pub fn cardinal_marker_cell(atlas: &RgbaImage, columns: f32) -> Option<([f32; 2]
     Some(([sx, sy], [ex - sx, ey - sy]))
 }
 
+/// Ring angles (degrees clockwise from North, before the heading) of the cardinal
+/// markers. In game the heading ring is the `Headings` WidgetList: one
+/// `HeadingDegreeReadout` item per array entry, each `1/N` of the ring, whose atlas
+/// cell is `entry mod columns` (its `UStart = (index mod 9) × 1/9` binding); the
+/// cardinal `└▽┘` glyph is the last column. The list lies flat in the disc
+/// (`orientation.x = -90`), so its `orientation.z` and its stack direction both run
+/// counter-clockwise seen from above: item `p` is centred at
+/// `-(list_rotation + (p + ½)·360/N)`. Checked against the fleet captures (WOR-2214).
+pub fn heading_list_cardinal_angles(entries: &[i64], list_rotation_deg: f32, columns: u32) -> Vec<f32> {
+    if entries.is_empty() || columns == 0 {
+        return Vec::new();
+    }
+    let step = 360.0 / entries.len() as f32;
+    let cardinal_column = i64::from(columns) - 1;
+    entries
+        .iter()
+        .enumerate()
+        .filter(|(_, entry)| entry.rem_euclid(i64::from(columns)) == cardinal_column)
+        .map(|(p, _)| (-(list_rotation_deg + (p as f32 + 0.5) * step)).rem_euclid(360.0))
+        .collect()
+}
+
 /// One authored radar spoke (`Circle_Line_*`) in the radar plane, projected onto
 /// the tilted disc. Every field is AUTHORED DATA read from the spoke's IR node —
 /// geometry from `anchor`/`sizing`/`orientation`, colour from its resolved
@@ -171,7 +201,8 @@ pub struct RadarPlaneParams {
     /// vertical axis is scaled by `sin(tilt)` (`90°` = top-down, circle stays a
     /// circle; smaller = more squashed). The reference reads ~`37°`
     /// (minor/major ≈ 0.6). Owner-tuned view constant — the engine's runtime
-    /// camera transform is not in the static UI data (see module docs).
+    /// camera transform is not in the static UI data (see module docs). Layout
+    /// only: the shading view angle is face-on (see [`project_radar_disc`]).
     pub tilt_deg: f32,
     /// Fraction of the smaller output dimension the disc's MAJOR (horizontal)
     /// axis fills, `0.0..=1.0`.
@@ -182,13 +213,21 @@ pub struct RadarPlaneParams {
     /// RGB multiply tint for the (greyscale/emissive) disc texture, channels
     /// `0.0..=1.0` — the caller passes the brand palette colour (DRAK = orange).
     pub tint_rgb: [f32; 3],
-    /// Overall alpha multiplier applied to the projected disc, `0.0..=1.0`.
+    /// The disc's vertex colour (sRGB): its node's fill (brand `Base`).
+    pub disc_rgb: [f32; 3],
+    /// The disc's vertex alpha: its node's fill alpha × node alpha.
     pub alpha: f32,
-    /// Emissive intensity multiplier on the texture luminance: the engine draws
-    /// the disc as an emissive/bloomed surface, so the subtle source texture
-    /// reads much brighter in-game than its raw values. Owner-tuned (the bloom
-    /// intensity is a render-pipeline effect not in the static data).
-    pub intensity: f32,
+    /// The sweep's vertex colour (sRGB): its node's fill.
+    pub sweep_rgb: [f32; 3],
+    /// The disc material's `UIMesh` look (`Glow`, view-angle terms).
+    pub disc_look: UiMeshLook,
+    /// The sweep material's `UIMesh` look.
+    pub sweep_look: UiMeshLook,
+    /// The spoke (`line_a`) material's `UIMesh` look.
+    pub spoke_look: UiMeshLook,
+    /// The spoke texture's mean linear texel. A spoke quad is a hairline (about
+    /// one pixel wide), so the filtered texture across it is its mean.
+    pub spoke_texel: [f32; 4],
     /// Alpha of the bright outer boundary ring (the `Circle_Ripple_Textured`
     /// WidgetCircle that fills the disc plane: stroke `Accent1`). `0.0` = none.
     pub outer_ring_alpha: f32,
@@ -202,7 +241,7 @@ pub struct RadarPlaneParams {
     /// per-manufacturer (the material is brand-resolved). The disc OUTLINE and
     /// the own-ship marker are unaffected (only the texture lookup rotates).
     pub texture_rotation_deg: f32,
-    /// Alpha of the rotating radar SWEEP wedge (`r_radarmapscreen_idle_animation`,
+    /// The sweep's vertex alpha (its node's fill alpha × node alpha) of the rotating radar SWEEP wedge (`r_radarmapscreen_idle_animation`,
     /// the ping/scan beam), `0.0` = none. The sweep is a live animation; at static
     /// rest it's drawn once at `sweep_angle_deg`.
     pub sweep_alpha: f32,
@@ -227,18 +266,6 @@ pub struct RadarPlaneParams {
     /// disc plane as a soft glowing bar. Empty = none. Geometry + colour are all
     /// data (see [`RadarSpoke`]).
     pub spokes: Vec<RadarSpoke>,
-    /// The spoke material's gradient rim-end alpha (`line_a.mtl` `OuterAlpha`):
-    /// the bar's alpha at its outer (rim) end. Data-backed (from the material).
-    pub spoke_outer_alpha: f32,
-    /// The spoke material's gradient centre-end alpha (`line_a.mtl` `InnerAlpha`,
-    /// with `Gradient=1`): each bar fades from `spoke_outer_alpha` at its rim end
-    /// to this at its disc-centre (inner) end. Data-backed (from the material).
-    pub spoke_inner_alpha: f32,
-    /// The spoke material's `Glow` (`line_a.mtl` `Glow`), scaled by
-    /// [`SPOKE_GLOW_BLOOM_FRAC`] into a soft bloom half-width so a hairline bar
-    /// reads as a glowing radial. The `Glow` value is data; the bloom scale is the
-    /// owner-tuned render-bloom boundary (like [`Self::intensity`]).
-    pub spoke_glow: f32,
     /// The outer heading-tape ring (atlas window), if loaded. The atlas texture is
     /// passed separately to [`project_radar_disc`]; this carries its UV window +
     /// alpha. `None` = no ring.
@@ -252,8 +279,13 @@ impl Default for RadarPlaneParams {
             fit: 0.92,
             centre_y_frac: 0.5,
             tint_rgb: [1.0, 0.62, 0.22],
+            disc_rgb: [1.0, 0.62, 0.22],
             alpha: 1.0,
-            intensity: 3.0,
+            sweep_rgb: [1.0, 0.62, 0.22],
+            disc_look: UiMeshLook::IDENTITY,
+            sweep_look: UiMeshLook::IDENTITY,
+            spoke_look: UiMeshLook::IDENTITY,
+            spoke_texel: [1.0; 4],
             outer_ring_alpha: 0.7,
             ship_marker: true,
             texture_rotation_deg: 0.0,
@@ -263,9 +295,6 @@ impl Default for RadarPlaneParams {
             sweep_tex_radius: 0.5,
             heading_deg: 0.0,
             spokes: Vec::new(),
-            spoke_outer_alpha: 1.0,
-            spoke_inner_alpha: 0.5,
-            spoke_glow: 0.0,
             heading_ring: None,
         }
     }
@@ -285,10 +314,26 @@ pub fn project_radar_disc(
     heading: Option<&RgbaImage>,
     params: &RadarPlaneParams,
 ) -> RgbaImage {
-    let mut out = RgbaImage::new(width, height);
+    let mut plane = LinearPlane::new(width, height);
     if width == 0 || height == 0 || texture.width() == 0 || texture.height() == 0 {
-        return out;
+        return plane.into_rgba();
     }
+    // Every part is composed in one linear premultiplied plane and handed off
+    // once as straight sRGB (see `uimesh_look`). The palette colours are sRGB:
+    // the engine writes the vertex colour linear (RenderDoc, WOR-2210: the
+    // Mustang grid's brand `Base` (0.859, 0.969, 0.239) arrives as the vertex
+    // bytes (0.706, 0.929, 0.043)).
+    let lin3 = |c: [f32; 3]| [srgb_to_linear(c[0]), srgb_to_linear(c[1]), srgb_to_linear(c[2])];
+    let tint = lin3(params.tint_rgb);
+    let disc_rgb = lin3(params.disc_rgb);
+    let sweep_rgb = lin3(params.sweep_rgb);
+    // The radar plane faces its RTT camera: the replay's disc normal is the
+    // view axis and the 20° window FOV keeps every ray within 10° of it, so
+    // |N·V| ≥ cos 10° and the inner/outer blend is ~0 (≤ 0.015). The ellipse
+    // is the plane's layout squash, not a view angle (WOR-2210).
+    let n_dot_v = 1.0;
+    let disc_t = params.disc_look.inner_outer_blend(n_dot_v);
+    let texel_lin = |t: [u8; 4]| t.map(|v| v as f32 / 255.0);
 
     let major = params.fit * (width.min(height) as f32) / 2.0;
     let squash = params.tilt_deg.to_radians().sin().clamp(0.02, 1.0);
@@ -334,25 +379,10 @@ pub fn project_radar_disc(
             // Map disc [-1,1] → texture [0,1] → texel.
             let u = (rx * 0.5 + 0.5) * (tw - 1.0);
             let v = (ry * 0.5 + 0.5) * (th - 1.0);
-            let texel = sample_bilinear(texture, u, v);
-            // Emissive: luminance → alpha; colour = tint.
-            let lum = (0.299 * texel[0] as f32 + 0.587 * texel[1] as f32 + 0.114 * texel[2] as f32)
-                / 255.0;
-            let src_a = texel[3] as f32 / 255.0;
-            let a = (lum * params.intensity).min(1.0) * src_a * params.alpha;
-            if a <= 0.003 {
-                continue;
-            }
-            out.put_pixel(
-                x,
-                y,
-                Rgba([
-                    (params.tint_rgb[0] * 255.0).round() as u8,
-                    (params.tint_rgb[1] * 255.0).round() as u8,
-                    (params.tint_rgb[2] * 255.0).round() as u8,
-                    (a.clamp(0.0, 1.0) * 255.0).round() as u8,
-                ]),
-            );
+            // The disc textures carry no sRGB-read flag: texels are linear.
+            let texel = texel_lin(sample_bilinear(texture, u, v));
+            let (c, a) = params.disc_look.shade(texel, [disc_rgb[0], disc_rgb[1], disc_rgb[2], params.alpha], disc_t);
+            plane.over(x as i32, y as i32, c, a);
         }
     }
 
@@ -371,6 +401,7 @@ pub fn project_radar_disc(
             // The sweep has its OWN rest-frame angle (the beam rotates live); it is
             // independent of the disc texture's ViewingAngle. `a=0` points the
             // wedge down-and-right (apex→down-right in the texture).
+            let sweep_t = params.sweep_look.inner_outer_blend(n_dot_v);
             let a = params.sweep_angle_deg.to_radians();
             let (ca, sa) = (a.cos(), a.sin());
             for y in y0..y1 {
@@ -388,17 +419,10 @@ pub fn project_radar_disc(
                     if u < 0.0 || v < 0.0 || u > sw - 1.0 || v > sh - 1.0 {
                         continue; // outside the wedge texture → no beam here
                     }
-                    let texel = sample_bilinear(sweep, u, v);
-                    let lum = (0.299 * texel[0] as f32 + 0.587 * texel[1] as f32 + 0.114 * texel[2] as f32) / 255.0;
-                    // Emissive lift (the SAME `intensity` the disc uses): the wedge
-                    // texture fades from a bright core to a faint trailing arc, so a
-                    // flat multiplier shows only the core (a tiny blob near centre).
-                    // Lifting by the emissive (clamped) makes the full beam visible
-                    // spanning from the rim inward — the faint outer arc included.
-                    let alpha = (lum * params.intensity).min(1.0) * (texel[3] as f32 / 255.0) * params.sweep_alpha;
-                    if alpha > 0.003 {
-                        blend(&mut out, x as i32, y as i32, [params.tint_rgb[0], params.tint_rgb[1], params.tint_rgb[2], alpha]);
-                    }
+                    let texel = texel_lin(sample_bilinear(sweep, u, v));
+                    let vertex = [sweep_rgb[0], sweep_rgb[1], sweep_rgb[2], params.sweep_alpha];
+                    let (c, a) = params.sweep_look.shade(texel, vertex, sweep_t);
+                    plane.over(x as i32, y as i32, c, a);
                 }
             }
         }
@@ -408,9 +432,9 @@ pub fn project_radar_disc(
     // placed by its node geometry — centre at `anchor`, length `length_frac` of
     // the plane, rotated by `rotation_deg` about its own centre — projected into
     // the tilted disc plane (so they foreshorten with the ellipse), and drawn as
-    // a SOFT glowing bar reproducing the material (a `Gradient` fade from full at
-    // the rim end to `spoke_inner_alpha` at the disc-centre end, with a `Glow`
-    // bloom half-width). Colour + alpha are per-spoke (Accent1/Base).
+    // the authored hairline quad shaded by the `line_a` material (its `Gradient`
+    // acts on the VIEW angle, not along the bar). Colour + alpha are the
+    // per-spoke vertex colour (Accent1/Base).
     if !params.spokes.is_empty() {
         // Map a plane point `[0,1]²` → screen px: rotate about the plane centre by
         // the ship heading (heading-up — the spokes turn WITH the heading), then
@@ -423,10 +447,7 @@ pub fn project_radar_disc(
             let (rx, ry) = (dx * hc - dy * hs, dx * hs + dy * hc);
             (cx + 2.0 * rx * major, cy + 2.0 * ry * minor)
         };
-        // Glow bloom in px: the geometric half-width (data) plus the material
-        // `Glow` spread (data × owner-tuned bloom scale). Floor so a hairline bar
-        // still anti-aliases to ~1px.
-        let glow_half = (params.spoke_glow * SPOKE_GLOW_BLOOM_FRAC * major).max(0.0);
+        let spoke_t = params.spoke_look.inner_outer_blend(n_dot_v);
         for spoke in &params.spokes {
             let theta = spoke.rotation_deg.to_radians();
             let (st, ct) = (theta.sin(), theta.cos());
@@ -435,11 +456,6 @@ pub fn project_radar_disc(
             // node's vertical, rotated by orientation.z about the anchor).
             let e1 = [spoke.anchor[0] + h * st, spoke.anchor[1] - h * ct];
             let e2 = [spoke.anchor[0] - h * st, spoke.anchor[1] + h * ct];
-            // The inner (disc-centre) end is whichever is nearer plane centre
-            // (0.5,0.5); the gradient fades toward it.
-            let d1 = (e1[0] - 0.5).hypot(e1[1] - 0.5);
-            let d2 = (e2[0] - 0.5).hypot(e2[1] - 0.5);
-            let (outer, inner) = if d1 >= d2 { (e1, e2) } else { (e2, e1) };
             // Place the spoke at its AUTHORED plane endpoints through the SAME
             // plane→screen camera as the disc (no per-spoke reach rescaling): its
             // on-screen radial span is the authored `Circle_Line` geometry × the one
@@ -453,19 +469,13 @@ pub fn project_radar_disc(
                     p
                 }
             };
-            let (ox, oy) = to_screen(clamp_disc(outer)); // full alpha here (rim)
-            let (ix, iy) = to_screen(clamp_disc(inner)); // spoke_inner_alpha (centre)
-            let half_w = (spoke.width_frac * major).max(0.5) + glow_half;
-            draw_soft_spoke(
-                &mut out,
-                (ox, oy),
-                (ix, iy),
-                half_w,
-                spoke.colour,
-                spoke.alpha * params.intensity,
-                params.spoke_outer_alpha,
-                params.spoke_inner_alpha,
-            );
+            let p1 = to_screen(clamp_disc(e1));
+            let p2 = to_screen(clamp_disc(e2));
+            // The quad's half-width is authored (`sizing.width` of the plane).
+            let half_w = spoke.width_frac * major;
+            let c = lin3(spoke.colour);
+            let (c, a) = params.spoke_look.shade(params.spoke_texel, [c[0], c[1], c[2], spoke.alpha], spoke_t);
+            draw_hairline(&mut plane, p1, p2, half_w, c, a);
         }
     }
 
@@ -474,14 +484,15 @@ pub fn project_radar_disc(
     // perimeter. `uv_size.x` (>1) tiles the row around the full ring; `uv_size.y`
     // is the band height. Tilt-projected like the disc; the curl radius/band are
     // owner-tuned view constants (the runtime `radialTransform` is absent at rest).
-    if let (Some(ring), Some(atlas)) = (params.heading_ring, heading)
-        && ring.alpha > 0.0
+    if let (Some(ring), Some(atlas)) = (params.heading_ring.as_ref(), heading)
+        && ring.fill_alpha > 0.0
         && atlas.width() > 0
         && atlas.height() > 0
     {
         let (aw, ah) = (atlas.width() as f32, atlas.height() as f32);
         let steps = ((major * 8.0) as u32).clamp(360, 4096);
         let band_steps = 6u32;
+        let ring_t = ring.look.inner_outer_blend(n_dot_v);
         // The tape rotates with the ship heading (heading-up) on top of the
         // material ViewingAngle base — so the ring + its markers turn together.
         let rot = (params.texture_rotation_deg + params.heading_deg).to_radians();
@@ -495,28 +506,20 @@ pub fn project_radar_disc(
                 let bt = b as f32 / (band_steps - 1) as f32; // 0..1 across the band
                 let v = (ring.uv_start[1] + bt * ring.uv_size[1]).clamp(0.0, 1.0);
                 let r = HEADING_RING_RADIUS + (bt - 0.5) * HEADING_RING_BAND;
-                let texel = sample_bilinear(atlas, uu, v * (ah - 1.0));
-                let lum = (0.299 * texel[0] as f32 + 0.587 * texel[1] as f32 + 0.114 * texel[2] as f32) / 255.0;
-                let a = lum * (texel[3] as f32 / 255.0) * ring.alpha;
-                if a <= 0.003 {
-                    continue;
-                }
+                let texel = texel_lin(sample_bilinear(atlas, uu, v * (ah - 1.0)));
+                let (c, a) = ring.look.shade(texel, [tint[0], tint[1], tint[2], ring.fill_alpha], ring_t);
                 // disc-plane: angle 0 = North (up), clockwise.
                 let px = cx + r * sa * major;
                 let py = cy - r * ca * minor;
-                blend(
-                    &mut out,
-                    px.round() as i32,
-                    py.round() as i32,
-                    [params.tint_rgb[0], params.tint_rgb[1], params.tint_rgb[2], a.min(1.0)],
-                );
+                plane.over(px.round() as i32, py.round() as i32, c, a);
             }
         }
 
         // Cardinal "exit" markers (`⌐▽⌐`, the atlas's 9th-degree-column glyph) at
-        // N/E/S/W, rotated WITH the heading (heading-up) so they turn with the ship
-        // like the rest of the ring. The atlas cell + colour are data
-        // (`cardinal_uv_*` / the `NorthPoint` authored colour).
+        // the `Headings` list positions (`cardinal_angles_deg`), rotated WITH the
+        // heading (heading-up) so they turn with the ship like the rest of the
+        // ring. The atlas cell + colour are data (`cardinal_uv_*` / the
+        // `NorthPoint` authored colour).
         let head = params.heading_deg.to_radians();
         // Marker size, the ENGINE way: a cardinal marker is ONE degree cell of the
         // heading scale. The degree readout authors its width as a fraction of the
@@ -533,8 +536,9 @@ pub fn project_radar_disc(
         };
         let radial_half = (tangential_half * glyph_aspect).max(2.0);
         let pad = radial_half.max(tangential_half).ceil() as i32 + 1;
-        for k in 0..4u32 {
-            let ang = std::f32::consts::FRAC_PI_2 * k as f32 + head; // N/E/S/W + heading
+        let cardinal_colour = lin3(ring.cardinal_colour);
+        for &marker_deg in &ring.cardinal_angles_deg {
+            let ang = marker_deg.to_radians() + head;
             let (sa, ca) = (ang.sin(), ang.cos());
             let mcx = cx + HEADING_RING_RADIUS * sa * major;
             let mcy = cy - HEADING_RING_RADIUS * ca * minor;
@@ -557,15 +561,8 @@ pub fn project_radar_disc(
                     let sv = (ring.cardinal_uv_start[1] + fv * ring.cardinal_uv_size[1]) * (ah - 1.0);
                     let texel = sample_bilinear(atlas, su, sv);
                     let lum = (0.299 * texel[0] as f32 + 0.587 * texel[1] as f32 + 0.114 * texel[2] as f32) / 255.0;
-                    let a = lum * (texel[3] as f32 / 255.0) * ring.alpha;
-                    if a > 0.003 {
-                        blend(
-                            &mut out,
-                            (mcx + fx).round() as i32,
-                            (mcy + fy).round() as i32,
-                            [ring.cardinal_colour[0], ring.cardinal_colour[1], ring.cardinal_colour[2], a.min(1.0)],
-                        );
-                    }
+                    let a = lum * (texel[3] as f32 / 255.0) * ring.cardinal_alpha;
+                    plane.over((mcx + fx).round() as i32, (mcy + fy).round() as i32, cardinal_colour, a);
                 }
             }
         }
@@ -575,39 +572,26 @@ pub fn project_radar_disc(
     // the disc plane with an `Accent1` stroke — a crisp tinted ellipse at the
     // disc edge (the reference's bright outer ring). Drawn over the disc.
     if params.outer_ring_alpha > 0.0 {
-        let c = [params.tint_rgb[0], params.tint_rgb[1], params.tint_rgb[2], params.outer_ring_alpha];
-        draw_ellipse_stroke(&mut out, cx, cy, major, minor, c);
+        draw_ellipse_stroke(&mut plane, cx, cy, major, minor, tint, params.outer_ring_alpha);
     }
     // Own-ship centre marker: the white triangle the radar shows for the player
     // vehicle (pointing up = the ship's facing at the neutral heading).
     if params.ship_marker {
         let s = (major * 0.045).max(3.0);
         fill_triangle(
-            &mut out,
+            &mut plane,
             (cx, cy - s * 1.2),
             (cx - s, cy + s * 0.8),
             (cx + s, cy + s * 0.8),
-            [1.0, 1.0, 1.0, 1.0],
+            [1.0, 1.0, 1.0],
+            1.0,
         );
     }
-    out
+    plane.into_rgba()
 }
 
-/// Alpha-blend `c` (channels `0.0..=1.0`) onto pixel `(x, y)` (source-over).
-fn blend(img: &mut RgbaImage, x: i32, y: i32, c: [f32; 4]) {
-    if x < 0 || y < 0 || x as u32 >= img.width() || y as u32 >= img.height() || c[3] <= 0.0 {
-        return;
-    }
-    let px = img.get_pixel_mut(x as u32, y as u32);
-    let a = c[3];
-    for i in 0..3 {
-        px.0[i] = ((c[i] * 255.0) * a + px.0[i] as f32 * (1.0 - a)).round() as u8;
-    }
-    px.0[3] = ((c[3] * 255.0) + px.0[3] as f32 * (1.0 - a)).round().min(255.0) as u8;
-}
-
-/// Stroke an axis-aligned ellipse outline (segmented, blended).
-fn draw_ellipse_stroke(img: &mut RgbaImage, cx: f32, cy: f32, rx: f32, ry: f32, c: [f32; 4]) {
+/// Stroke an axis-aligned ellipse outline (segmented, composited).
+fn draw_ellipse_stroke(plane: &mut LinearPlane, cx: f32, cy: f32, rx: f32, ry: f32, c: [f32; 3], a: f32) {
     let segments = (rx.max(ry) * 6.0).clamp(96.0, 4096.0) as u32;
     let mut prev: Option<(f32, f32)> = None;
     for i in 0..=segments {
@@ -617,63 +601,45 @@ fn draw_ellipse_stroke(img: &mut RgbaImage, cx: f32, cy: f32, rx: f32, ry: f32, 
             let steps = ((p.0 - px).abs().max((p.1 - py).abs())).ceil().max(1.0) as i32;
             for s in 0..=steps {
                 let f = s as f32 / steps as f32;
-                blend(img, (px + (p.0 - px) * f).round() as i32, (py + (p.1 - py) * f).round() as i32, c);
+                plane.over((px + (p.0 - px) * f).round() as i32, (py + (p.1 - py) * f).round() as i32, c, a);
             }
         }
         prev = Some(p);
     }
 }
 
-/// Draw one soft, faded radar spoke bar from `outer` (rim) to `inner` (disc
-/// centre), reproducing the `line_a` material: the `Gradient` alpha fade along
-/// the bar (`outer_alpha` at the rim → `inner_alpha` at the centre, both authored
-/// in the material) and a Gaussian `Glow` falloff across it (half-width `half_w`
-/// px), so a hairline bar reads as a soft glow rather than a crisp line.
-/// `base_alpha` is the authored fill alpha already scaled by the emissive boost.
-fn draw_soft_spoke(
-    img: &mut RgbaImage,
-    outer: (f32, f32),
-    inner: (f32, f32),
-    half_w: f32,
-    colour: [f32; 3],
-    base_alpha: f32,
-    outer_alpha: f32,
-    inner_alpha: f32,
-) {
-    let (dx, dy) = (inner.0 - outer.0, inner.1 - outer.1);
+/// Draw one radar spoke: the authored quad from `p1` to `p2`, `half_w` px
+/// either side of its centreline, at shaded colour `c` and coverage `a`. Each
+/// pixel's coverage is the share of its width the quad covers across the bar,
+/// so a sub-pixel hairline stays as faint as the game's filtered quad.
+fn draw_hairline(plane: &mut LinearPlane, p1: (f32, f32), p2: (f32, f32), half_w: f32, c: [f32; 3], a: f32) {
+    let (dx, dy) = (p2.0 - p1.0, p2.1 - p1.1);
     let len2 = dx * dx + dy * dy;
-    if len2 <= 1e-6 || base_alpha <= 0.0 || half_w <= 0.0 {
+    if len2 <= 1e-6 || a <= 0.0 || half_w <= 0.0 {
         return;
     }
-    // Bounding box of the bar expanded by the glow half-width (+ a small AA pad).
-    let pad = half_w + 1.5;
-    let min_x = (outer.0.min(inner.0) - pad).floor().max(0.0) as u32;
-    let max_x = (outer.0.max(inner.0) + pad).ceil().min(img.width() as f32) as u32;
-    let min_y = (outer.1.min(inner.1) - pad).floor().max(0.0) as u32;
-    let max_y = (outer.1.max(inner.1) + pad).ceil().min(img.height() as f32) as u32;
+    let pad = half_w + 1.0;
+    let min_x = (p1.0.min(p2.0) - pad).floor().max(0.0) as i32;
+    let max_x = (p1.0.max(p2.0) + pad).ceil() as i32;
+    let min_y = (p1.1.min(p2.1) - pad).floor().max(0.0) as i32;
+    let max_y = (p1.1.max(p2.1) + pad).ceil() as i32;
     for y in min_y..max_y {
         for x in min_x..max_x {
             let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
-            // Projection parameter t along outer→inner (0 = rim, 1 = centre).
-            let t = (((px - outer.0) * dx + (py - outer.1) * dy) / len2).clamp(0.0, 1.0);
-            let projx = outer.0 + dx * t;
-            let projy = outer.1 + dy * t;
-            let perp = (px - projx).hypot(py - projy);
-            // Across-bar Gaussian glow (the `Glow` bloom).
-            let across = (-(perp / half_w) * (perp / half_w)).exp();
-            // Along-bar gradient: material OuterAlpha at the rim → InnerAlpha at
-            // the centre.
-            let along = outer_alpha + (inner_alpha - outer_alpha) * t;
-            let a = base_alpha * across * along;
-            if a > 0.003 {
-                blend(img, x as i32, y as i32, [colour[0], colour[1], colour[2], a.min(1.0)]);
+            let t = ((px - p1.0) * dx + (py - p1.1) * dy) / len2;
+            if !(0.0..=1.0).contains(&t) {
+                continue;
             }
+            let perp = (px - (p1.0 + dx * t)).hypot(py - (p1.1 + dy * t));
+            // Overlap of the pixel's span [perp−½, perp+½] with the quad [−w, w].
+            let cover = ((perp + 0.5).min(half_w) - (perp - 0.5).max(-half_w)).clamp(0.0, 1.0);
+            plane.over(x, y, c, a * cover);
         }
     }
 }
 
-/// Fill a triangle (scanline, blended) — the own-ship marker.
-fn fill_triangle(img: &mut RgbaImage, a: (f32, f32), b: (f32, f32), d: (f32, f32), col: [f32; 4]) {
+/// Fill a triangle (scanline, composited) — the own-ship marker.
+fn fill_triangle(plane: &mut LinearPlane, a: (f32, f32), b: (f32, f32), d: (f32, f32), col: [f32; 3], alpha: f32) {
     let edge = |p: (f32, f32), q: (f32, f32), r: (f32, f32)| {
         (r.0 - p.0) * (q.1 - p.1) - (r.1 - p.1) * (q.0 - p.0)
     };
@@ -689,7 +655,7 @@ fn fill_triangle(img: &mut RgbaImage, a: (f32, f32), b: (f32, f32), d: (f32, f32
             let p = (x as f32 + 0.5, y as f32 + 0.5);
             let (w0, w1, w2) = (edge(b, d, p), edge(d, a, p), edge(a, b, p));
             if (w0 >= 0.0 && w1 >= 0.0 && w2 >= 0.0) || (w0 <= 0.0 && w1 <= 0.0 && w2 <= 0.0) {
-                blend(img, x, y, col);
+                plane.over(x, y, col, alpha);
             }
         }
     }
@@ -722,6 +688,27 @@ fn sample_bilinear(tex: &RgbaImage, u: f32, v: f32) -> [u8; 4] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use image::Rgba;
+
+    /// WOR-2214: the cardinal `└▽┘` markers are the `Headings` list entries whose
+    /// atlas cell is the last (9th) column. With the authored `Headings` array
+    /// (`rc_radarmapscreen_volumetricnavelements`, including its duplicated `25`)
+    /// and the list's `orientation.z = 118`, they land where the fleet captures
+    /// show them at heading 0 (DRAK Cutter Scout / CNOU Mustang Alpha, unprojected:
+    /// about -22°, 62°, 158°, 248°), not at N/E/S/W.
+    #[test]
+    fn heading_list_cardinals_follow_the_list_rotation_and_entries() {
+        let mut entries: Vec<i64> = (0..=34).rev().collect();
+        entries[10] = 25; // authored duplicate (24 is absent in the game array)
+        entries.push(35);
+        let mut angles = heading_list_cardinal_angles(&entries, 118.0, 9);
+        angles.sort_by(f32::total_cmp);
+        let captured = [62.0_f32, 158.0, 248.0, 338.0];
+        assert_eq!(angles.len(), captured.len(), "{angles:?}");
+        for (got, want) in angles.iter().zip(captured) {
+            assert!((got - want).abs() <= 6.0, "cardinal at {got}°, capture {want}° ({angles:?})");
+        }
+    }
 
     /// A solid white circular source projects to a tinted, vertically-squashed
     /// ellipse: wider than tall, coloured by the tint, transparent outside.
@@ -775,10 +762,10 @@ mod tests {
 
     #[test]
     fn black_texture_background_is_transparent() {
-        // A texture that is all black (zero luminance) yields a fully
-        // transparent disc — it reads emissive, not a black fill. (Ring/ship
+        // A texture with zero alpha yields a fully transparent disc: coverage
+        // is the texel alpha (the UIMesh equation), never a fill. (Ring/ship
         // overlays disabled so only the texture mapping is under test.)
-        let tex = RgbaImage::from_pixel(64, 64, Rgba([0, 0, 0, 255]));
+        let tex = RgbaImage::from_pixel(64, 64, Rgba([0, 0, 0, 0]));
         let p = RadarPlaneParams { outer_ring_alpha: 0.0, ship_marker: false, ..Default::default() };
         let img = project_radar_disc(200, 200, &tex, None, None, &p);
         assert!(img.pixels().all(|p| p.0[3] == 0), "black texture must composite transparent");
@@ -789,7 +776,7 @@ mod tests {
         // With overlays on, a black texture still gets the tinted outer ring and
         // the white own-ship triangle (the data-driven WidgetCircle + own-ship
         // marker over the disc).
-        let tex = RgbaImage::from_pixel(64, 64, Rgba([0, 0, 0, 255]));
+        let tex = RgbaImage::from_pixel(64, 64, Rgba([0, 0, 0, 0]));
         let img = project_radar_disc(400, 400, &tex, None, None, &RadarPlaneParams::default());
         let mut ring = 0u32;
         let mut white = 0u32;
@@ -810,7 +797,7 @@ mod tests {
     fn sweep_wedge_composites_over_disc() {
         // Black (transparent) disc so only the sweep shows; a sweep bright in the
         // left half. With sweep_alpha > 0 the projection gains tinted pixels.
-        let disc = RgbaImage::from_pixel(64, 64, Rgba([0, 0, 0, 255]));
+        let disc = RgbaImage::from_pixel(64, 64, Rgba([0, 0, 0, 0]));
         let mut sweep = RgbaImage::new(64, 64);
         for (x, _y, px) in sweep.enumerate_pixels_mut() {
             if x < 32 {
@@ -832,12 +819,12 @@ mod tests {
     }
 
     #[test]
-    fn spokes_are_data_driven_soft_and_per_colour() {
+    fn spokes_are_data_driven_and_per_colour() {
         // Black (transparent) disc, no ring/ship/sweep — only authored spokes.
         // One Accent-orange cardinal (North, anchor 0.5,0.2, len 0.4) and one
         // Base-grey diagonal (anchor 0.75,0.25, 45°, len 0.3) — like the real
         // Circle_Line nodes' per-spoke colours.
-        let disc = RgbaImage::from_pixel(64, 64, Rgba([0, 0, 0, 255]));
+        let disc = RgbaImage::from_pixel(64, 64, Rgba([0, 0, 0, 0]));
         let spokes = vec![
             RadarSpoke {
                 anchor: [0.5, 0.2],
@@ -859,9 +846,6 @@ mod tests {
         let p = RadarPlaneParams {
             outer_ring_alpha: 0.0,
             ship_marker: false,
-            intensity: 1.0,
-            spoke_glow: 0.23,
-            spoke_inner_alpha: 0.5,
             spokes: spokes.clone(),
             ..Default::default()
         };
@@ -875,15 +859,8 @@ mod tests {
             .count();
         assert!(warm > 20, "Accent (warm) spoke must draw, got {warm}");
         assert!(neutral > 20, "Base (neutral) spoke must draw, got {neutral}");
-        // SOFT, not a crisp 1px line: a meaningful share of lit pixels carry a
-        // partial alpha (the Gaussian glow falloff), not just full opacity.
         let lit = img.pixels().filter(|px| px.0[3] > 0).count();
-        let partial = img.pixels().filter(|px| px.0[3] > 0 && px.0[3] < 200).count();
-        assert!(lit > 60, "spokes must cover a soft band, got {lit}");
-        assert!(
-            partial * 2 > lit,
-            "spokes must be soft (mostly partial-alpha edges), got {partial}/{lit}"
-        );
+        assert!(lit > 60, "spokes must draw their full length, got {lit}");
         // No spokes → fully transparent (black disc).
         let none = project_radar_disc(
             400,
@@ -894,6 +871,94 @@ mod tests {
             &RadarPlaneParams { outer_ring_alpha: 0.0, ship_marker: false, ..Default::default() },
         );
         assert!(none.pixels().all(|px| px.0[3] == 0), "no spokes + black disc → transparent");
+    }
+
+    /// WOR-2028 regression: a hairline spoke hands off the `UIMesh` coverage of
+    /// its quad (node alpha × texture alpha × view-angle alpha × opacity × pixel
+    /// cover), not an sRGB-encoded or bloomed alpha. The old path drew
+    /// alpha 0.1 × Glow 0.23 as a ~10px Gaussian at sRGB-encoded alpha 34/255,
+    /// about 20x the game's spoke.
+    #[test]
+    fn spoke_hands_off_the_shaded_hairline_coverage() {
+        let line = UiMeshLook {
+            emissive: 0.23,
+            diffuse: [1.0; 3],
+            opacity: 0.99,
+            inner_angle: 0.0,
+            outer_angle: 1.0,
+            gradient: 1.0,
+            inner_alpha: 0.5,
+            outer_alpha: 1.0,
+            outer_color: [0.8; 3],
+        };
+        let texel = [1.0, 1.0, 1.0, 0.425];
+        let spoke = RadarSpoke {
+            anchor: [0.5, 0.25],
+            length_frac: 0.4,
+            width_frac: 0.002,
+            rotation_deg: 0.0,
+            colour: [1.0, 1.0, 1.0],
+            alpha: 0.1,
+        };
+        let p = RadarPlaneParams {
+            outer_ring_alpha: 0.0,
+            ship_marker: false,
+            spoke_look: line,
+            spoke_texel: texel,
+            spokes: vec![spoke],
+            ..Default::default()
+        };
+        let disc = RgbaImage::from_pixel(8, 8, Rgba([0, 0, 0, 0]));
+        let img = project_radar_disc(1024, 1024, &disc, None, None, &p);
+        let peak = img.pixels().max_by_key(|px| px.0[3]).unwrap().0;
+        let t = line.inner_outer_blend(1.0);
+        let (c, a) = line.shade(texel, [1.0, 1.0, 1.0, 0.1], t);
+        assert!(peak[3] > 0, "spoke must draw");
+        assert!(peak[3] <= (a * 255.0).ceil() as u8, "spoke alpha {} > shaded coverage {a}", peak[3]);
+        // Colour is the straight shaded colour, not premultiplied.
+        let want = (crate::uimesh_look::linear_to_srgb(c[0]) * 255.0).round() as i32;
+        assert!((peak[0] as i32 - want).abs() <= 1, "spoke colour {} vs {want}", peak[0]);
+    }
+
+    /// WOR-2210 regression (RenderDoc pixel debug of the Mustang grid draw,
+    /// LIVE 4.10.201): the disc faces its RTT camera (normal (0,0,−1),
+    /// |N·V| ≥ 0.99), so the inner/outer blend is 0, and the vertex colour is
+    /// the brand `Base` sRGB-decoded. With those, `shade` matched the game's
+    /// alpha and colour within 4 % at every debugged pixel; the old view angle
+    /// (|N·V| = sin(tilt), t = 0.4) gave 1.5x the alpha.
+    #[test]
+    fn disc_is_shaded_face_on() {
+        let grid = UiMeshLook {
+            emissive: 0.64,
+            diffuse: [1.0; 3],
+            opacity: 1.0,
+            inner_angle: 0.0,
+            outer_angle: 1.0,
+            gradient: 1.0,
+            inner_alpha: 0.5,
+            outer_alpha: 1.0,
+            outer_color: [0.799_102_84; 3],
+        };
+        let base = [0.859, 0.969, 0.239];
+        let vertex = base.map(srgb_to_linear);
+        let p = RadarPlaneParams {
+            disc_rgb: base,
+            alpha: 0.098,
+            disc_look: grid,
+            outer_ring_alpha: 0.0,
+            ship_marker: false,
+            ..Default::default()
+        };
+        let tex = RgbaImage::from_pixel(8, 8, Rgba([128, 128, 128, 255]));
+        let img = project_radar_disc(256, 256, &tex, None, None, &p);
+        let px = img.get_pixel(128 + 60, 128).0;
+        let texel = [128.0 / 255.0, 128.0 / 255.0, 128.0 / 255.0, 1.0];
+        let (c, a) = grid.shade(texel, [vertex[0], vertex[1], vertex[2], 0.098], 0.0);
+        assert!((px[3] as f32 - a * 255.0).abs() <= 1.0, "alpha {} vs {}", px[3], a * 255.0);
+        for i in 0..3 {
+            let want = crate::uimesh_look::linear_to_srgb(c[i]) * 255.0;
+            assert!((px[i] as f32 - want).abs() <= 1.5, "channel {i}: {} vs {want}", px[i]);
+        }
     }
 
     #[test]

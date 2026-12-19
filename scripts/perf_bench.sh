@@ -20,7 +20,9 @@
 #     --outdir D  where bench dirs+logs go (default <repo>/target/tmp)
 #
 #   Machine must be QUIET (the skill GATES benchmarking on asking the user).
-#   Timing runs carry NO --mem-cap (rule 4: it adds allocation-tracking overhead).
+#   Memory stats come from /proc/self/status at phase boundaries (debug log
+#   level); the old per-allocation TrackingAllocator (and its --mem-cap flag)
+#   was deleted 2026-08-03 — it taxed every alloc/free on all rayon workers.
 #   SC_DATA_P4K is NOT exported — the P4K is auto-detected.
 set -euo pipefail
 
@@ -55,8 +57,8 @@ while [[ $# -gt 0 ]]; do
 done
 [[ "$runs" =~ ^[0-9]+$ && "$runs" -ge 1 ]] || { echo "perf_bench: --runs must be a positive integer" >&2; exit 64; }
 
-bin="$repo_root/target/release/starbreaker"
-[[ -x "$bin" ]] || { echo "perf_bench: no release binary at $bin (cargo build --release -p starbreaker)" >&2; exit 1; }
+bin="${SB_BENCH_BIN:-$repo_root/target/release/starbreaker}"
+[[ -x "$bin" ]] || { echo "perf_bench: no binary at $bin (cargo build --release -p starbreaker, or set SB_BENCH_BIN)" >&2; exit 1; }
 
 mkdir -p "$outdir"
 

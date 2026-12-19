@@ -7,10 +7,11 @@
 //! bin's **cache version word** (`FXB1` header): across every build examined it
 //! changes exactly when the grammar does.
 //!
-//! So exactly one grammar ships — the latest known, in
-//! `grammar/cache-<version>.txt` — bound to [`SUPPORTED_CACHE_VERSION`].
-//! [`for_cache_version`] hands it out for that version and refuses every other
-//! one; there is no fallback and no guessing.
+//! So each grammar ships in `grammar/cache-<version>.txt`, bound to its
+//! version, one per game build in use (LIVE and PTU; [`SUPPORTED_CACHE_VERSIONS`]).
+//! A cache version whose table is proven unchanged maps onto an existing file.
+//! [`for_cache_version`] hands out the grammar of exactly that version and
+//! refuses every other one; there is no fallback and no guessing.
 //!
 //! Grammar text format: one token per line, `id<TAB>text`, the id decimal or
 //! `0x`-prefixed; blank lines and `#` comments are ignored.
@@ -70,28 +71,26 @@ impl Grammar {
     }
 }
 
-/// Cache version word of the shader bins the shipped grammar belongs to.
-pub const SUPPORTED_CACHE_VERSION: u32 = 0x00B2_22BE;
+/// Cache version words with a shipped grammar, oldest first: 0x00B222BE
+/// (4.10), 0x00CC58EA (5.0 PTU, P4 13405004) and 0x00CC82FA (5.0 PTU, P4
+/// 13461600). The bins of one build all carry one word.
+pub const SUPPORTED_CACHE_VERSIONS: [u32; 3] = [0x00B2_22BE, 0x00CC_58EA, 0x00CC_82FA];
 
-const SHIPPED_TEXT: &str = include_str!("../grammar/cache-00b222be.txt");
+/// Index into [`SHIPPED_TEXT`] for each entry of [`SUPPORTED_CACHE_VERSIONS`].
+/// A new cache version whose keyword table is proven unchanged reuses the
+/// table it was checked against (grammar/README.md, "Provenance").
+const GRAMMAR_OF_VERSION: [usize; 3] = [0, 1, 1];
 
-/// The shipped grammar (for [`SUPPORTED_CACHE_VERSION`]).
-pub fn shipped() -> &'static Grammar {
-    static SHIPPED: OnceLock<Grammar> = OnceLock::new();
-    SHIPPED.get_or_init(|| {
-        Grammar::parse(SHIPPED_TEXT).expect("the shipped grammar file is well formed")
-    })
-}
+const SHIPPED_TEXT: [&str; 2] =
+    [include_str!("../grammar/cache-00b222be.txt"), include_str!("../grammar/cache-00cc58ea.txt")];
 
-/// The grammar for a shader bin's cache version, or an error naming both
-/// versions when this build does not support it.
+/// The grammar for a shader bin's cache version, or an error naming the
+/// version and those this build supports.
 pub fn for_cache_version(version: u32) -> Result<&'static Grammar, ShaderCacheError> {
-    if version == SUPPORTED_CACHE_VERSION {
-        Ok(shipped())
-    } else {
-        Err(ShaderCacheError::UnsupportedCacheVersion {
-            found: version,
-            supported: SUPPORTED_CACHE_VERSION,
-        })
-    }
+    static SHIPPED: [OnceLock<Grammar>; 2] = [OnceLock::new(), OnceLock::new()];
+    let Some(v) = SUPPORTED_CACHE_VERSIONS.iter().position(|&v| v == version) else {
+        return Err(ShaderCacheError::UnsupportedCacheVersion { found: version, supported: &SUPPORTED_CACHE_VERSIONS });
+    };
+    let i = GRAMMAR_OF_VERSION[v];
+    Ok(SHIPPED[i].get_or_init(|| Grammar::parse(SHIPPED_TEXT[i]).expect("the shipped grammar files are well formed")))
 }

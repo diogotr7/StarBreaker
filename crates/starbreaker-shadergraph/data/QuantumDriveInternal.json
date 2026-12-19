@@ -1,0 +1,26 @@
+{
+  "family": "QuantumDriveInternal",
+  "forward": [
+    {
+      "entry": "MainPS",
+      "vertex_entry": "MainVS",
+      "blend": "alpha"
+    }
+  ],
+  "material_block": "PER_MATERIAL.",
+  "stage_input_prefix": "in.var.",
+  "view_prefixes": [
+    "CB_PER_VIEW_COMMON."
+  ],
+  "runtime_values": {
+    "PER_BATCH.vBlurDirectionCS.x": "the clip-space direction of the quantum-drive streak blur (vBlurDirectionCS, a plain constant of the shader with no UI annotation, so no material parameter): the engine sets it for each frame from the ship's motion, and no data has it",
+    "PER_BATCH.vBlurDirectionCS.y": "the clip-space direction of the quantum-drive streak blur (vBlurDirectionCS, a plain constant of the shader with no UI annotation, so no material parameter): the engine sets it for each frame from the ship's motion, and no data has it",
+    "PER_BATCH.vBlurDirectionCS.z": "the clip-space direction of the quantum-drive streak blur (vBlurDirectionCS, a plain constant of the shader with no UI annotation, so no material parameter): the engine sets it for each frame from the ship's motion, and no data has it",
+    "PER_BATCH.vBlurDirectionCS.w": "the clip-space direction of the quantum-drive streak blur (vBlurDirectionCS, a plain constant of the shader with no UI annotation, so no material parameter): the engine sets it for each frame from the ship's motion, and no data has it",
+    "PER_BATCH.EffectAlpha_ChromaticSep.x": "the opacity and the colour separation of the quantum-drive streak (EffectAlpha_ChromaticSep, a plain constant of the shader with no UI annotation, so no material parameter): the engine sets it for each frame from the state of the jump, and no data has it",
+    "PER_BATCH.EffectAlpha_ChromaticSep.y": "the opacity and the colour separation of the quantum-drive streak (EffectAlpha_ChromaticSep, a plain constant of the shader with no UI annotation, so no material parameter): the engine sets it for each frame from the state of the jump, and no data has it"
+  },
+  "runtime_textures": {
+    "srcTexture": "the source picture of the effect (srcTexture, register t0 of QuantumDriveInternal, no Texture = slot): MainPS blurs it along the streak; the engine binds a render target of the frame, the material has no slot for it, and Data.p4k has no file for it"
+  }
+}

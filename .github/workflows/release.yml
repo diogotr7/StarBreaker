@@ -49,6 +49,10 @@ jobs:
       - name: Build CLI
         run: cargo build --release --package starbreaker
 
+      - name: Stage CLI as the app's sidecar
+        shell: bash
+        run: scripts/stage-cli-sidecar.sh
+
       - name: Upload CLI (Windows)
         if: matrix.platform == 'windows-latest'
         uses: actions/upload-artifact@v7
@@ -74,7 +78,8 @@ jobs:
           releaseName: "StarBreaker ${{ github.ref_name }}"
           releaseDraft: true
           prerelease: false
-          args: ${{ matrix.args }}
+          # The sidecar config ships the staged CLI beside the app (WOR-1748).
+          args: --config src-tauri/tauri.sidecar.conf.json ${{ matrix.args }}
 
   upload-cli:
     needs: build

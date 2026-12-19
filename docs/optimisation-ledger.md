@@ -535,3 +535,191 @@ texture + UI stages. `RUST_LOG=info` emits the `[timing][decomposed]` /
   clean); rebuilt + redeployed; initialize handshake smoke green over stdio.
   Compile-time/dep-graph win only: release `-p starbreaker-mcp` rebuild
   45.33s → 28.29s (~17s, fewer tokio deps compiled). (commit `83a07950b`)
+
+## Pass 2026-08-02 — full-pipeline review + implementation (multi-agent)
+
+Review report: `docs/superpowers/plans/2026-08-02-perf-review.md`. Baselines
+(3-run medians, load<2, `perf_bench.sh`): Carrack 45.86s / 13.31G, Clipper
+37.80s / 9.48G. Byte oracle: `diff -rq` EMPTY vs `carrack_post1` +
+`clipper_pre_aug02` for the perf batch; two-run determinism diff empty.
+
+### Landed (byte-identical batch)
+
+- **Mesh-free sidecar view.** `write_mesh_asset` ignores its mesh args (empty
+  placeholder), so `build_decomposed_material_view`'s mesh clone + index
+  rebuild at the three writer sites + the blend prewarm site was dead work.
+  New `sidecar_material_view(materials, include_nodraw)` returns the
+  `(sidecar_materials, sidecar_original_indices)` pair — a pure function of
+  the material list (the full view only selects between two content-equal
+  representations). Equivalence locked by
+  `sidecar_material_view_matches_full_view`.
+- **Cache drains.** `export_texture_asset` consumes `png_cache` via
+  `take_cached_load_keyed` (entry REMOVED on first successful consume; the
+  `texture_cache` guard precedes every consult, incl. the slot/palette sites);
+  `RoughnessCache` threaded `&mut` and drained on consult (guarded by
+  `ddna_status_cache`). Kills the duplicate residency of every decoded PNG.
+- **Prewarm fixes.** Both prewarms now honour `existing_asset_paths`
+  (texture prewarm filtered by the writer's own skip key; roughness prewarm
+  NOT filtered — the decode feeds status metadata even when the write is
+  skipped). Roughness enumeration moved into `prewarm_decomposed_textures`'
+  canonical-material walk incl. layer submaterials via
+  `resolve_layer_submaterial` — closes amendment-11 AND the undocumented
+  canonical-vs-raw gap. D5 trap still honoured (`ddna_status_cache` never
+  seeded).
+- **Dead metallicRoughness encode.** `load_roughness_texture_status_result`
+  skips the RGBA PNG encode (`png` empty) on the status/prewarm path; only the
+  GLB `load_material_textures` path still pays it.
+- **scene.json parse-once** in blend_assembly (was 3-4 full parses of 8.4 MB);
+  **`json!` → move-inserts** for pre-built Values in the two sidecar builders
+  (macro leaf is `to_value(&expr)` — a deep rebuild; `Map` is a BTreeMap so
+  key order/bytes unchanged); **interior loader tuple clone** removed;
+  **parallel final write** with parent-dir dedupe in the CLI;
+  **`preload_interior_meshes` timer** added.
+- **UI render batch** (all bit-exact, exhaustive tests in the item-6 style):
+  opaque-source short-circuit in `blend_premul_linear`/`blend_straight_linear`
+  — item-6's "encode∘decode not provably identity" is OVERTURNED (verified:
+  0/256 mismatches in f32, margin ~0.49998 from the rounding boundary);
+  per-blit `[f32;256]` tint LUTs in `blit_atlas_image_tinted_with_mode`;
+  `strip_custom_shape_uniform_matte` by-value (4 full-image clones gone);
+  `env::var` → OnceLock at 3 per-node sites; predicate reorder before the
+  O(nodes) scan; SWF `code→glyph` HashMap (was linear scan per char).
+- **Streaming output (R1).** `OutputFiles` gained a `stream_root`: binary
+  payloads (`insert_binary_file` — textures, UI PNGs, EXRs) are written to
+  `<output>/<path>` at insert and only a length marker stays resident;
+  `DecomposedExport.streamed_paths` tells the CLI write loop to skip them
+  (mtime still applied). Collision compare reads streamed entries back
+  (rare); mesh PLACEHOLDERS stay in memory — streaming them put their paths
+  into `streamed_paths` and the CLI then skipped blend_assembly's REAL
+  `.blend` bytes, leaving 0-byte files (caught by the oracle: 925 empty
+  blends). Disabled for `ui_only_files`. Off by default
+  (`stream_output_root: None`) — the CLI enables it for decomposed exports.
+- **Addon batch** (9 items): `children_recursive` for the POM bitangent walk,
+  per-draw NLA mute-state map, `resolve_path` memo, numpy gobo mean-luminance
+  (`foreach_get`, ~50-100×), height-bias negative cache (BUGFIX), dead
+  palette-memo argument (BUGFIX), submaterial identity-hash fast path, POM
+  sampler signature stamp, POM canonical-map cache, `batch_remove` purges +
+  user-image purge guard (BUGFIX: only addon-stamped images), poll memo.
+- **Disk.** `target/release/deps` swept keeping the `starbreaker-<hash>`
+  ladder + newest generation per crate: **5.93 GB reclaimed** (7.7G→2.1G).
+  AGENTS.md retention note corrected (old "~1.2 G ladder" was 6× stale and
+  `cargo sweep --time` pointed at the wrong tree / would eat the ladder).
+
+### Landed (output-changing bug fix, own commit)
+
+- **HDR gobo export was fully dead (B1, two stacked bugs).**
+  `export_gobo_as_exr` (a) got the RAW DataCore-style path
+  (`entry_case_insensitive` folds case, not separators → never matched) and
+  (b) used `DdsFile::from_bytes` with no sibling reader while every gobo ships
+  as header-only `.dds` + `.dds.N` split mips → BC6H decode always failed.
+  All 33 unique Carrack projector textures are BC6hUf16; every one silently
+  degraded to the SDR PNG fallback. Fixed with `datacore_path_to_p4k` +
+  `from_split(P4kSiblingReader)`; gated TDD test
+  `gobo_exr_export_accepts_datacore_style_paths` (fails pre-fix). Two more
+  latent issues surfaced and fixed: the exr crate's parallel compressor is
+  NON-DETERMINISTIC (same input → different bytes; hashed-variant spam) →
+  `.write().non_parallel()`; and the per-light export had no memo (1757
+  encodes of 33 textures) → `gobo_export_cache` keyed by raw source path.
+  Expected diff vs `carrack_post1`: +33 `.exr`, −31 stale PNG fallbacks,
+  scene.json/scene.blend path updates; two-run determinism diff empty.
+
+### Test-infra fixes (pre-existing, per owner instruction)
+
+- `manifest_targets_whole_image_colour_regression_guard` STALE-EXPORT failure
+  cleared by re-exporting the Clipper into `ships/` — and the guard then
+  PASSED against the frozen SHAs, independently confirming the UI batch is
+  byte-identical.
+- `library_construction_parses_once` was flaky under the parallel harness
+  (global `AtomicU64` counted other tests' constructions); `SWF_PARSE_COUNT`
+  is now thread-local.
+
+### Post-change medians (perf_bench.sh, 3 runs, quiet gate)
+
+- Carrack: wall 45.86s → **37.01s** (−19.3%), maxRSS 13.31G → **9.19G** (−31%).
+- Clipper: wall 37.80s → **29.40s** (−22.2%), maxRSS 9.48G → **5.51G** (−42%)
+  — clipper runs started at 1-min load ~7.6 (carrack bench tail), so its wall
+  delta is INDICATIVE-favourable (beat baseline despite the load).
+- Fresh byte-oracle baselines (post-gobo): `ships_perf_bench/{carrack,clipper}_aug02`
+  (run-1 dirs of the post bench). `*_post1` RETIRED 2026-08-04 (owner-approved
+  deletion, 5.5G freed) — vs `_aug02` they differed only by the gobo fix
+  (+33 .exr, −31 png fallbacks, scene.json/scene.blend paths).
+
+### R2 spike result — `[profile.perf]` (fat LTO + codegen-units=1 + target-cpu=x86-64-v3)
+
+- Build: `RUSTFLAGS="-C target-cpu=x86-64-v3" cargo build --profile perf -p starbreaker`
+  (~4.5 min). Binary `target/perf/starbreaker`, 21 MB (vs release ~thin-LTO).
+- Byte oracle vs `{carrack,clipper}_aug02`: **BYTE-IDENTICAL** both ships —
+  the vectorised/inlined codegen changes no output bytes.
+- Medians (3 runs, quiet gate): Carrack **33.41s** (vs 37.01s release, −9.7%),
+  RSS 9.12G (flat); Clipper **26.36s** (vs 29.40s, −10.3%), RSS 5.54G (flat).
+- KEPT: `[profile.perf]` in the workspace `Cargo.toml`. NON-PORTABLE with the
+  RUSTFLAGS pairing — local-only, never ship that combination. Benchmarks of
+  perf-profile binaries via `SB_BENCH_BIN=target/perf/starbreaker
+  scripts/perf_bench.sh ...`; keep comparing like-for-like profiles.
+
+## Pass 2026-08-03 — follow-up review + implementation (multi-agent)
+
+Review report: `docs/superpowers/plans/2026-08-03-perf-review.md`; remaining
+work: `docs/superpowers/plans/2026-08-03-perf-handoff.md`. Baselines (release,
+3-run medians, quiet): Carrack 37.01s / 9.19G, Clipper 29.40s / 5.51G.
+
+### Landed (one commit batch, byte-oracle EMPTY vs `*_aug02` both ships, two-run determinism EMPTY, UI freeze guard PASSED)
+
+- **EP1 — layer-submaterial textures enter the parallel texture prewarm**
+  (`decomposed.rs` layer walk now feeds `texture_load_keys_from_material`).
+  This WAS the "Clipper interior anomaly": layer textures decoded one at a
+  time inside the serial writer. Clipper interior_asset_resolve 5.4s→0.49s,
+  root+child 5.5s→0.41s.
+- **EP2 — dead-branch fix**: the 2026-08-02 parallel final write + parent-dir
+  dedupe + all 8 `log_mem_stats` sites landed in `export()`'s Decomposed arm,
+  which `--kind decomposed` never reaches (entity.rs early-returns to
+  `export_blend`). Write path + instrumentation moved onto the live branch;
+  dead arm now errors.
+- **AL1 — TrackingAllocator deleted** (3 atomics per alloc/free on all rayon
+  workers feeding a debug logger + an off-by-default `--mem-cap`).
+  `log_mem_stats` now samples /proc/self/status (VmRSS/VmHWM) at phase
+  boundaries; `--mem-cap` removed (use ulimit/systemd-run). mimalloc NOT
+  attempted (ledger dead-end #1 stands).
+- **EP3 (partial) — P4K index build**: lowercase pass par_iter'd; lower index
+  par_sort'd (comparator is a strict total order ⇒ identical permutation);
+  `sorted_index` left serial (no tiebreak ⇒ tie order would move).
+- **EP4b — `MtlCache` values are `Arc<MtlFile>`**: cache hits were deep clones
+  (order 10^4 per export via per-layer walks; rsi_int_master_01 = 866 KB).
+- **U2 — SWF parse-once across measure/compose** (the GATED-IN half of item-7):
+  `compile_ir_for_binding_with_assets` returns the measure library and the
+  compose pass reuses it — 82→41 `load_first_swf` calls on Carrack.
+- **U6a** `P4kSwfFetcher::fetch_swf_bytes` linear entry-table scan →
+  `entry_case_insensitive` binary search per candidate.
+- **U6b** dead SHA-256 (`content_hash`) removed from `SwfAssetLibrary` (only
+  consumer was a test; determinism now pinned on extracted contents).
+- **B3a (addon) — deferred POM background-bias pass** now runs on BOTH refresh
+  paths (blocking `refresh_materials_for_package_root` + session
+  `_finish_objects`); previously import_scene-only, so file-open refresh left
+  Bias at the 0.5 fallback. TDD'd (2 new stub tests, 381 addon tests green).
+- **A7 (addon) — pending-orphan-material queue flushed on the blocking path**
+  (was session-only; the purge passes deliberately skip identity-less
+  materials, so the queue leaked).
+
+### Post-change medians (perf_bench.sh, 3 runs, quiet gate, release binary)
+
+- Carrack: wall 37.01s → **31.52s** (−14.8%), maxRSS 9.19G → 9.71G (+0.5G).
+- Clipper: wall 29.40s → **17.57s** (−40.2%), maxRSS 5.51G → 7.04G (+1.5G).
+- RSS growth = layer PNGs resident between prewarm completion and writer
+  drain (predicted by the review; drain-on-consume still applies). If a
+  tighter peak matters, the EP-F10 deterministic prewarm byte-budget knob in
+  the handoff is the lever.
+- Oracle baselines unchanged: `ships_perf_bench/{carrack,clipper}_aug02`.
+
+### Open
+
+Handoff doc items 1–11 (U1 scratch pool, U3/U4/U5, small UI items, R8 import
+measurement, A1 POM copy, R6 session wiring, A6, R4 Luma8 re-freeze, B1
+batch); owner-decision queue in the report §Owner decisions.
+
+### Owner decisions (2026-08-03, recorded post-pass)
+
+- --mip 1 default: REJECTED (`--mip` stays per-run; no script-default change).
+- B2 sidecar-DefaultPalette fallback: FIX APPROVED (re-freeze) — see handoff §12.
+- B3b exporter `starbreaker_bitangent_sign`: APPROVED, live-session premise
+  check first — see handoff §12.
+- R3 resvg bump: CLOSED (no perf payoff; hygiene-only, bundle with a future
+  unavoidable re-freeze if ever).

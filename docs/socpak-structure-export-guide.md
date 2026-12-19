@@ -272,10 +272,35 @@ These are two different coordinate representations for two different transform
 paths. Do not mix them. The socpak pipeline must use quaternion composition
 throughout.
 
-This is implemented: `socpak.rs` `read_child_socpak_refs` parses the root
-`<name>.xml` `<ChildObjectContainers>` (children with `external="1"`, any
-`class`, scale fixed at 1) and `collect_interior_tree_from_socpak` recurses
-into each child with `parent × local` composition.
+This is implemented: `socpak/child_manifest.rs` `read_child_socpak_refs`
+parses the root `<name>.xml` `<ChildObjectContainers>` (children with
+`external="1"`, any `class`, scale fixed at 1) and
+`collect_interior_tree_from_socpak` recurses into each child with
+`parent × local` composition.
+
+### Inline nested child lists (system manifests)
+
+A `<Child>` can carry its own `<ChildObjectContainers>`, nested to any depth.
+The system manifests do this: `stantonsystem.xml` lists Hurston under the star
+and Hurston's four moons inline under Hurston, each `pos` relative to Hurston
+(about 5×10⁷ m from it). These inline lists are **not** copies of the child's
+own manifest. `stanton1.socpak`'s own `stanton1.xml` lists only Hurston's
+surface content (229 entries), and no socpak path appears in both lists. A
+LIVE 4.x survey (WOR-1938) found the same for every inline list in Stanton
+(17), Pyro (`pyrostar`, `pyro5`) and Nyx (`nyxstar`). Some of these children
+(`pyrostar`, `pyro5`, `nyxstar`) have an empty own list, so their inline list
+is the only place their children appear.
+
+So a container's children are the union: the parent's inline list for it,
+then its own manifest list (`merge_child_refs`). An own entry with the same
+socpak path and `entityName` as an inline one is dropped, so an instance that
+both lists name loads once. No such pair exists in LIVE, so which copy's
+transform the engine would prefer is not observed; the inline one is kept.
+`read_child_socpak_refs` returns only the root's direct children, each with
+its `inline_children`, never inline grandchildren as root-level siblings.
+Regressions: `socpak/child_manifest_tests.rs` (synthetic archive, plus a live
+guard that every system's inline lists still add to the child's own manifest
+without repeating it).
 
 ### Cycle detection
 
@@ -665,38 +690,27 @@ Editor XML also lists many `Object type="Decal"` records:
 | `rs_ext_mic-leo1` | 468 |
 | `admin_small_orison_a` | 5 |
 
-In sampled editor XML, a decal object often only has `name`, `type`, and
-`guid`. That is not enough to reconstruct a projector. The actual transform,
-projection size, material, and flags are likely in the `.soc` CryXMLB entity
-payload or another binary chunk.
+In sampled editor XML, a decal object only has `name`, `type`, and `guid`.
+WOR-1064 decodes the corresponding binary IncludedObjects type-16 records,
+validated across the shop and industrial scenes above. The parsed records retain
+local position, XYZW rotation, source-box half extent, material-table reference,
+original authoring bounds and unknown bytes. See
+[the layout evidence](retirement/projector-record-layout.md) and
+[the scene contract](decomposed-export-contract.md#preserved-authored-projectors-wor-1064).
 
-### Decal entity CryXMLB structure (under investigation)
-
-Decal entities in `.soc` CryXMLB data have **not been fully characterized yet**.
-The editor XML shows entity class `"Decal"`, but the CryXMLB payload inside
-`.soc` files needs to be inspected to determine:
-
-- The exact entity class name(s) used in CryXMLB (candidate: `Decal`).
-- The full attribute list on the `<Entity>` element.
-- The `PropertiesDataCore` child structure, which likely contains projection
-  parameters (size, aspect ratio, depth), material path, and opacity.
-- Whether decal entities use the same `PropertiesDataCore → EntityGeometryResource`
-  path as other geometry entities, or a dedicated component.
-
-To investigate: extract a `.soc` CryXMLB chunk from a socpak with many decals
-(e.g., `orison_ind_lz_int` with 1019 editor decals) and search for entities
-with `EntityClass="Decal"` or similar. Log all attributes and children for
-those entities. The pipeline should add `Decal` to the entity processing path
-once the structure is known.
+The exporter preserves them in `interiors[].projectors[]`. It does not map editor
+GUIDs onto binary records, interpret unknown visibility/projection settings, or
+render them. Source record order is not a proven draw order. Receiver composition
+and unknown-field refusals remain explicit. No generated mesh plane substitutes
+for an engine projector.
 
 Exporter guidance:
 
-- Do not claim decal support from editor XML counts alone.
-- Parse `.soc` CryXMLB for `Decal` entities and inspect all attributes and
-  component children.
-- If a decal has projector/volume data, emit it as a decal projector or
-  generated mesh plane in the decomposed scene.
-- If it is mesh-backed, route it through the mesh/material path instead.
+- Do not claim rendered decal support from a decoded record or editor count.
+- Preserve source identity, all authored fields and unknown bytes.
+- Prove UV/depth axes, receiver exclusions and draw order before composition.
+- Use independent colour, normal and specular/gloss weights from the engine path.
+- Keep mesh-backed decals on the existing geometry/material path.
 
 ## POM
 

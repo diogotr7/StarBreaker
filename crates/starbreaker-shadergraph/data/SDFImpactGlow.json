@@ -1,0 +1,18 @@
+{
+  "family": "SDFImpactGlow",
+  "forward": [
+    {
+      "entry": "SDFImpactGlowPS",
+      "vertex_entry": "SDFImpactGlowVS",
+      "blend": "premultiplied"
+    }
+  ],
+  "material_block": "PER_MATERIAL.",
+  "stage_input_prefix": "in.var.",
+  "view_prefixes": [
+    "CB_PER_VIEW_COMMON."
+  ],
+  "runtime_values": {
+    "PerEmitterConstBuffer.g_sdfNodeCount": "the number of signed-distance fields of the shield impact that the particle emitter has in this frame (cbuffer PerEmitterConstBuffer of the include RParticleCommon): SDFImpactGlowPS marches the view ray through them (SearchSDFs) and the glow is the density it collects; the engine writes the fields (g_fieldData, Field3DTexture, RParticleMergeFieldsCS) at run time, the material has none and Data.p4k has no file for them"
+  }
+}

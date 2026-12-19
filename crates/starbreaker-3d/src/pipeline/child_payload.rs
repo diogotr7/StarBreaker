@@ -215,9 +215,8 @@ pub(crate) fn empty_child_mesh() -> crate::types::Mesh {
 
 pub(crate) fn normalize_decomposed_source_path(p4k: &MappedP4k, path: &str) -> String {
     let p4k_path = datacore_path_to_p4k(path);
-    p4k.entry_case_insensitive(&p4k_path)
-        .map(|entry| entry.name.replace('\\', "/"))
-        .unwrap_or_else(|| p4k_path.replace('\\', "/"))
+    let name = p4k.entry_case_insensitive(&p4k_path).map_or(p4k_path.as_str(), |entry| entry.name.as_str());
+    crate::decomposed::export_rooted_source_path(name)
 }
 
 pub(crate) fn replace_extension(path: &str, new_extension: &str) -> String {
@@ -336,36 +335,53 @@ pub(crate) fn load_child_payloads(
 
     // Pre-resolve physical screen canvases for each unique parent entity, keyed
     // by geometry name so physical bindings are matched by name, not position.
-    let physical_screen_canvases_by_parent: HashMap<String, HashMap<String, (String, Option<String>)>> = {
-        let mut map = HashMap::new();
+    // The same parent's manufacturer style brands the canvases it names (an
+    // `RSI_2025` dashboard on an `RSI` ship, WOR-2228).
+    type PhysicalCanvases = HashMap<String, (String, Option<String>)>;
+    let (physical_screen_canvases_by_parent, brand_style_by_parent) = {
+        let mut map: HashMap<String, PhysicalCanvases> = HashMap::new();
+        let mut styles: HashMap<String, Option<String>> = HashMap::new();
         for spec in &specs {
             let parent_name = &spec.parent_entity_name;
             if map.contains_key(parent_name) {
                 continue;
             }
-            let canvases = find_entity_record_by_name(db, parent_name)
+            let parent_record = find_entity_record_by_name(db, parent_name);
+            let canvases = parent_record
                 .map(|parent_record| collect_physical_screen_canvases(db, parent_record))
                 .unwrap_or_default();
             map.insert(parent_name.clone(), canvases);
+            styles.insert(
+                parent_name.clone(),
+                parent_record.and_then(|record| crate::ui_pipeline::entity_brand_style(db, record)),
+            );
         }
-        map
+        (map, styles)
     };
     // Pre-resolve MFD default content canvases keyed by geometry name (helper_name).
     // Each MFD binding is looked up by name rather than positionally.
-    let mfd_canvases_by_parent: HashMap<String, HashMap<String, (String, Option<String>, Option<String>)>> = {
-        let mut map = HashMap::new();
+    // The same dashboard also authors each MFD's `backgroundEnabled` (WOR-2158).
+    type MfdCanvases = HashMap<String, (String, Option<String>, Option<String>)>;
+    let (mfd_canvases_by_parent, mfd_backgrounds_by_parent) = {
+        let mut canvases_map: HashMap<String, MfdCanvases> = HashMap::new();
+        let mut backgrounds_map: HashMap<String, HashMap<String, bool>> = HashMap::new();
         for spec in &specs {
             let parent_name = &spec.parent_entity_name;
-            if map.contains_key(parent_name) {
+            if canvases_map.contains_key(parent_name) {
                 continue;
             }
-            let canvases = find_entity_record_by_name(db, parent_name)
-                .map(|parent_record| collect_mfd_default_canvases(db, parent_record))
+            let parent_record = find_entity_record_by_name(db, parent_name);
+            let canvases = parent_record
+                .map(|record| collect_mfd_default_canvases(db, record))
+                .unwrap_or_default();
+            let backgrounds = parent_record
+                .map(|record| collect_mfd_background_enabled(db, record))
                 .unwrap_or_default();
             // Always insert (even empty) to prevent re-querying the same parent.
-            map.insert(parent_name.clone(), canvases);
+            canvases_map.insert(parent_name.clone(), canvases);
+            backgrounds_map.insert(parent_name.clone(), backgrounds);
         }
-        map
+        (canvases_map, backgrounds_map)
     };
     let mut ui_bindings_by_parent = HashMap::<String, Vec<UiBinding>>::new();
     let mut direct_ui_bindings = Vec::with_capacity(specs.len());
@@ -377,12 +393,20 @@ pub(crate) fn load_child_payloads(
             } else {
                 Some(spec.parent_node_name.clone())
             };
-    // For bindings without an inline content canvas, attempt to resolve
+            if binding.binding_kind == "mfd" {
+                binding.mfd_background_enabled = binding.helper_name.as_deref().and_then(|h| {
+                    mfd_backgrounds_by_parent.get(&spec.parent_entity_name)?.get(h).copied()
+                });
+            }
+            // For bindings without an inline content canvas, attempt to resolve
             // one from the parent vehicle's data.  MFD screens and physical screens
             // are both matched by geometry name (helper_name).
             if binding.content_canvas_guid.is_none()
                 && matches!(binding.binding_kind.as_str(), "physical" | "mfd")
             {
+                let parent_style = || {
+                    brand_style_by_parent.get(&spec.parent_entity_name).cloned().flatten()
+                };
                 if binding.binding_kind == "mfd" {
                     // MFD content canvases carry the per-view screen-name loc key
                     // (from `SMFDView.name`) that labels the frame footer.
@@ -394,6 +418,7 @@ pub(crate) fn load_child_payloads(
                         binding.content_canvas_guid = Some(guid.clone());
                         binding.content_canvas_record_name = name.clone();
                         binding.screen_name_loc_key = screen_name_loc_key.clone();
+                        binding.owner_brand_style = parent_style();
                     }
                 } else if let Some((guid, name)) = binding.helper_name.as_deref().and_then(|h| {
                     physical_screen_canvases_by_parent
@@ -402,6 +427,7 @@ pub(crate) fn load_child_payloads(
                 }) {
                     binding.content_canvas_guid = Some(guid.clone());
                     binding.content_canvas_record_name = name.clone();
+                    binding.owner_brand_style = parent_style();
                 }
             }
             binding
@@ -530,6 +556,12 @@ pub(crate) fn load_child_payloads(
                                 loaded.materials.as_ref(),
                                 helper,
                             );
+                        b.ui_screen_corners = crate::ui_pipeline::screen_aspect::ui_screen_corners(
+                            &loaded.mesh,
+                            loaded.nmc.as_ref(),
+                            loaded.materials.as_ref(),
+                            helper,
+                        );
                         // SB_SCREEN_ASPECT_PROBE: per-screen aspect resolution.
                         // `aspect=None` with `mesh_verts=0` => empty mesh (wrong
                         // LOD: small HUD screens are culled in LOD1 — use
@@ -563,6 +595,7 @@ pub(crate) fn load_child_payloads(
                     no_rotation: spec.no_rotation,
                     offset_position: child.offset_position,
                     offset_rotation: child.offset_rotation,
+                    offset_in_owner_frame: child.offset_in_owner_frame,
                     detach_direction: child.detach_direction,
                     port_flags: child.port_flags.clone(),
                     ui_bindings,
@@ -586,6 +619,7 @@ pub(crate) fn load_child_payloads(
                     no_rotation: spec.no_rotation,
                     offset_position: child.offset_position,
                     offset_rotation: child.offset_rotation,
+                    offset_in_owner_frame: child.offset_in_owner_frame,
                     detach_direction: child.detach_direction,
                     port_flags: child.port_flags.clone(),
                     ui_bindings,
@@ -614,9 +648,21 @@ fn entity_record_attach_def_type(
         .filter(|attach_def_type| !attach_def_type.is_empty())
 }
 
+/// The UI binding of an entity record, plus its map frame type (radar/map
+/// displays: `UIMapEntityComponentParams.frameType`, see
+/// `UiBinding::ui_map_frame_type`).
 pub(crate) fn ui_binding_for_record(db: &Database, record: &Record) -> Option<UiBinding> {
+    let mut binding = ui_binding_from_components(db, record)?;
+    binding.ui_map_frame_type =
+        query_string_path(db, record, "Components[UIMapEntityComponentParams].frameType");
+    binding.holo_volume = super::holo_volume::holo_volume_for_record(db, record);
+    Some(binding)
+}
+
+fn ui_binding_from_components(db: &Database, record: &Record) -> Option<UiBinding> {
     let owner_source_file =
         query_string_path(db, record, "Components[UIOwnerEntityComponentParams].element.sourceFile");
+    let owner_visibility_tags = ui_owner_visibility_tags(db, record);
     let runtime_image_source = query_string_path(
         db,
         record,
@@ -658,9 +704,12 @@ pub(crate) fn ui_binding_for_record(db: &Database, record: &Record) -> Option<Ui
                 content_canvas_record_name: None,
                 screen_name_loc_key: None,
                 transit_location_loc_key: None,
+                mfd_background_enabled: None,
+                mfd_holographic: None,
                 dashboard_view_index: None,
                 dashboard_screen_slot: None,
                 owner_source_file,
+                owner_visibility_tags,
                 runtime_image_source,
                 generated_image_path: None,
                 generated_context_manifest_path: None,
@@ -669,6 +718,11 @@ pub(crate) fn ui_binding_for_record(db: &Database, record: &Record) -> Option<Ui
                 generated_provenance: None,
                 generated_confidence: None,
                 ui_screen_aspect_w_over_h: None,
+                ui_screen_corners: None,
+                ui_map_frame_type: None,
+                ui_rtt_stage: None,
+                owner_brand_style: None,
+                holo_volume: None,
             });
         }
     }
@@ -710,9 +764,12 @@ pub(crate) fn ui_binding_for_record(db: &Database, record: &Record) -> Option<Ui
                 content_canvas_record_name: None,
                 screen_name_loc_key: None,
                 transit_location_loc_key: None,
+                mfd_background_enabled: None,
+                mfd_holographic: None,
                 dashboard_view_index: None,
                 dashboard_screen_slot: None,
                 owner_source_file,
+                owner_visibility_tags,
                 runtime_image_source,
                 generated_image_path: None,
                 generated_context_manifest_path: None,
@@ -721,6 +778,11 @@ pub(crate) fn ui_binding_for_record(db: &Database, record: &Record) -> Option<Ui
                 generated_provenance: None,
                 generated_confidence: None,
                 ui_screen_aspect_w_over_h: None,
+                ui_screen_corners: None,
+                ui_map_frame_type: None,
+                ui_rtt_stage: None,
+                owner_brand_style: None,
+                holo_volume: None,
             });
         }
     }
@@ -859,9 +921,14 @@ pub(crate) fn ui_binding_for_record(db: &Database, record: &Record) -> Option<Ui
         content_canvas_record_name: None,
         screen_name_loc_key: None,
                 transit_location_loc_key: None,
+                mfd_background_enabled: None,
+                mfd_holographic: (binding_kind == "mfd")
+                    .then(|| query_mfd_is_holographic(db, record))
+                    .flatten(),
         dashboard_view_index: None,
         dashboard_screen_slot: None,
         owner_source_file,
+        owner_visibility_tags,
         runtime_image_source,
         generated_image_path: None,
         generated_context_manifest_path: None,
@@ -870,6 +937,11 @@ pub(crate) fn ui_binding_for_record(db: &Database, record: &Record) -> Option<Ui
         generated_provenance: None,
         generated_confidence: None,
         ui_screen_aspect_w_over_h: None,
+        ui_screen_corners: None,
+        ui_map_frame_type: None,
+        ui_rtt_stage: super::rtt_stage::ui_rtt_stage_for_record(db, record),
+        owner_brand_style: None,
+        holo_volume: None,
     })
 }
 
@@ -1275,41 +1347,26 @@ pub(crate) fn collect_mfd_default_canvases(
         "Components[SCItemSeatDashboardParams].MFDParams.primaryMFD.geometryName",
     );
 
-    let default_base =
+    // The game starts every MFD on the cast layout of `defaultConfiguration`
+    // (WOR-2027: the fleet capture shows Power / Scanning / Diagnostics, never
+    // the Self / Target Status pages of `operatorModeViewConfigurationsNoCasts`,
+    // which the game uses only when cast screens are off).
+    let base =
         "Components[SCItemSeatDashboardParams].MFDParams.modeConfiguration.defaultConfiguration";
-    let default_primary_view = query_string_path(
+    let primary_view = query_string_path(
         db,
         dashboard_entity_record,
-        &format!("{default_base}.primaryMFDScreenView"),
+        &format!("{base}.primaryMFDScreenView"),
     );
-    let default_secondary_views: Vec<Option<String>> = (1..=5)
+    let secondary_views: Vec<Option<String>> = (1..=5)
         .map(|i| {
             query_string_path(
                 db,
                 dashboard_entity_record,
-                &format!("{default_base}.secondaryMFDScreen{i}View"),
+                &format!("{base}.secondaryMFDScreen{i}View"),
             )
         })
         .collect();
-
-    // Prefer no-casts operator-mode profiles when present: these match in-game
-    // startup MFD layouts for dashboards that don't use cast screens.
-    let no_casts_profiles = collect_operator_mode_profiles(
-        db,
-        dashboard_entity_record,
-        "Components[SCItemSeatDashboardParams].MFDParams.modeConfiguration.operatorModeViewConfigurationsNoCasts[SMFDOperatorModeConfig]",
-    );
-    let cast_profiles = collect_operator_mode_profiles(
-        db,
-        dashboard_entity_record,
-        "Components[SCItemSeatDashboardParams].MFDParams.modeConfiguration.operatorModeViewConfigurations[SMFDOperatorModeConfig]",
-    );
-    let (primary_view, secondary_views) = select_mfd_mode_views(
-        default_primary_view,
-        default_secondary_views,
-        &no_casts_profiles,
-        &cast_profiles,
-    );
 
     let view_canvas = build_mfd_view_canvas_map(db);
     let mut result = HashMap::new();
@@ -1338,6 +1395,53 @@ pub(crate) fn collect_mfd_default_canvases(
     }
 
     result
+}
+
+/// Each MFD's `SMFD.backgroundEnabled` from a dashboard entity's
+/// `SCItemSeatDashboardParams.MFDParams.MFDs[]`, keyed by geometry name.
+/// The engine pushes it as the MFD namespace boolean `backgroundenabled`,
+/// which gates the content view's body background (WOR-2158: the 400i
+/// holographic pilot MFDs author `false`). Empty when the two arrays do not
+/// line up, so no screen is given another screen's flag.
+pub(crate) fn collect_mfd_background_enabled(
+    db: &Database,
+    dashboard_entity_record: &Record,
+) -> HashMap<String, bool> {
+    let base = "Components[SCItemSeatDashboardParams].MFDParams.MFDs[SMFD]";
+    let struct_id = dashboard_entity_record.struct_id();
+    let names: Vec<String> = db
+        .compile_path::<String>(struct_id, &format!("{base}.geometryName"))
+        .ok()
+        .and_then(|c| db.query::<String>(&c, dashboard_entity_record).ok())
+        .unwrap_or_default();
+    let flags: Vec<bool> = db
+        .compile_path::<bool>(struct_id, &format!("{base}.backgroundEnabled"))
+        .ok()
+        .and_then(|c| db.query::<bool>(&c, dashboard_entity_record).ok())
+        .unwrap_or_default();
+    if names.len() != flags.len() {
+        return HashMap::new();
+    }
+    names
+        .into_iter()
+        .zip(flags)
+        .filter(|(name, _)| !name.is_empty())
+        .collect()
+}
+
+/// The MFD screen item's `ItemDashboardScreenMFDParams.isHolographic`. The
+/// engine pushes it as the MFD boolean `holographicMFD` (next to the struct's
+/// field name in the client binary), which gates `M_Eng_MFDContent`'s
+/// full-frame `image_GroundingTexture` fill (WOR-2169). `None` when the item
+/// has no MFD params.
+pub(crate) fn query_mfd_is_holographic(db: &Database, record: &Record) -> Option<bool> {
+    let compiled = db
+        .compile_path::<bool>(
+            record.struct_id(),
+            "Components[ItemDashboardScreenMFDParams].isHolographic",
+        )
+        .ok()?;
+    db.query::<bool>(&compiled, record).ok()?.into_iter().next()
 }
 
 fn value_stringish(value: &Value<'_>) -> Option<String> {
@@ -1432,86 +1536,6 @@ fn query_string_path(db: &Database, record: &Record, path: &str) -> Option<Strin
         .filter(|value| !value.is_empty())
 }
 
-fn query_string_vec_path(db: &Database, record: &Record, path: &str) -> Vec<String> {
-    db.compile_path::<String>(record.struct_id(), path)
-        .ok()
-        .and_then(|compiled| db.query::<String>(&compiled, record).ok())
-        .unwrap_or_default()
-}
-
-fn collect_operator_mode_profiles(
-    db: &Database,
-    record: &Record,
-    base_path: &str,
-) -> Vec<(Option<String>, Vec<Option<String>>)> {
-    let primary = query_string_vec_path(db, record, &format!("{base_path}.primaryMFDScreenView"));
-    let secondary: Vec<Vec<String>> = (1..=5)
-        .map(|i| {
-            query_string_vec_path(
-                db,
-                record,
-                &format!("{base_path}.secondaryMFDScreen{i}View"),
-            )
-        })
-        .collect();
-
-    let mut count = primary.len();
-    for entries in &secondary {
-        count = count.max(entries.len());
-    }
-
-    let mut profiles = Vec::with_capacity(count);
-    for index in 0..count {
-        let primary_view = primary
-            .get(index)
-            .cloned()
-            .filter(|value| !value.is_empty());
-        let secondary_views: Vec<Option<String>> = secondary
-            .iter()
-            .map(|entries| entries.get(index).cloned().filter(|value| !value.is_empty()))
-            .collect();
-        profiles.push((primary_view, secondary_views));
-    }
-    profiles
-}
-
-fn is_view_off(view: &str) -> bool {
-    view.is_empty() || view == "eView_Off"
-}
-
-fn mode_profile_has_visible_view(primary: Option<&str>, secondary: &[Option<String>]) -> bool {
-    if let Some(value) = primary {
-        if !is_view_off(value) {
-            return true;
-        }
-    }
-    secondary
-        .iter()
-        .flatten()
-        .any(|value| !is_view_off(value.as_str()))
-}
-
-fn select_mfd_mode_views(
-    default_primary: Option<String>,
-    default_secondary: Vec<Option<String>>,
-    no_casts_profiles: &[(Option<String>, Vec<Option<String>>)],
-    cast_profiles: &[(Option<String>, Vec<Option<String>>)],
-) -> (Option<String>, Vec<Option<String>>) {
-    if let Some((primary, secondary)) = no_casts_profiles
-        .iter()
-        .find(|(primary, secondary)| mode_profile_has_visible_view(primary.as_deref(), secondary))
-    {
-        return (primary.clone(), secondary.clone());
-    }
-    if let Some((primary, secondary)) = cast_profiles
-        .iter()
-        .find(|(primary, secondary)| mode_profile_has_visible_view(primary.as_deref(), secondary))
-    {
-        return (primary.clone(), secondary.clone());
-    }
-    (default_primary, default_secondary)
-}
-
 fn query_stringish_path(db: &Database, record: &Record, path: &str) -> Option<String> {
     query_value_path(db, record, path).and_then(|value| match value {
         Value::String(text) => (!text.is_empty()).then_some(text.to_string()),
@@ -1527,6 +1551,32 @@ fn query_value_path<'a>(db: &'a Database<'a>, record: &'a Record, path: &str) ->
         .ok()
         .and_then(|compiled| db.query_no_references(&compiled, record).ok())
         .and_then(|mut values| if values.is_empty() { None } else { Some(values.remove(0)) })
+}
+
+/// The `Tag.tagName`s of the record's `UIOwnerEntityComponentParams.visibiltyTags`
+/// (the field name is misspelt in DataCore), in authored order. A tag reference
+/// that does not resolve is logged and left out.
+fn ui_owner_visibility_tags(db: &Database, record: &Record) -> Vec<String> {
+    let tag_name_path = db.struct_id("Tag").and_then(|id| db.compile_path::<String>(id, "tagName").ok());
+    let mut names = Vec::new();
+    for value in query_value_vec_path(db, record, "Components[UIOwnerEntityComponentParams].visibiltyTags") {
+        let items = match value {
+            Value::Array(items) => items,
+            other => vec![other],
+        };
+        for item in items {
+            let Value::Guid(id) = item else { continue };
+            let name = tag_name_path.as_ref().and_then(|path| {
+                let tag = db.record_by_id(&id)?;
+                db.query_single::<String>(path, tag).ok().flatten()
+            });
+            match name {
+                Some(name) if !name.is_empty() => names.push(name),
+                _ => log::warn!("UI owner visibility tag {id} does not resolve to a Tag.tagName"),
+            }
+        }
+    }
+    names
 }
 
 fn query_value_vec_path<'a>(db: &'a Database<'a>, record: &'a Record, path: &str) -> Vec<Value<'a>> {
@@ -1678,6 +1728,10 @@ fn classify_canvas_fallback_literal(value: String) -> (Option<String>, Option<St
         (None, Some(value))
     }
 }
+
+#[cfg(test)]
+#[path = "child_payload_map_frame_tests.rs"]
+mod map_frame_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1858,67 +1912,99 @@ mod tests {
         }
     }
 
+    /// Live data (skips without `Data.p4k`). The game starts every pilot MFD on
+    /// the cast layout of the dashboard's `SMFDModeConfig.defaultConfiguration`:
+    /// the WOR-2019 fleet capture shows Power Management / Scanning /
+    /// Diagnostics / Weapon Config on the Mustang, never Self or Target Status
+    /// (those two are the cast views). The `NoCasts` profile must not win.
     #[test]
-    fn mfd_mode_selection_prefers_no_casts_profile() {
-        let default_primary = Some("eView_ResourceNetwork".to_string());
-        let default_secondary = oviews(&[
-            Some("eView_Scanning"),
-            Some("eView_Diagnostics"),
-            None,
-            None,
-            None,
-        ]);
-        let no_casts_profiles = vec![
-            (
-                Some("eView_SelfStatus".to_string()),
-                oviews(&[
-                    Some("eView_TargetStatus"),
-                    Some("eView_ResourceNetwork"),
-                    Some("eView_Scanning"),
-                    None,
-                    None,
-                ]),
-            ),
-        ];
+    fn live_mfd_default_canvases_follow_default_configuration() {
+        let Ok(p4k) = starbreaker_p4k::open_p4k() else { return };
+        let dcb = p4k.read_file(r"Data\Game2.dcb").or_else(|_| p4k.read_file(r"Data\Game.dcb")).unwrap();
+        let db = Database::from_bytes(&dcb).unwrap();
+        let record = db.records_by_type_name("EntityClassDefinition")
+            .find(|r| db.resolve_string2(r.name_offset).rsplit('.').next() == Some("CNOU_Mustang_Dashboard"))
+            .expect("CNOU_Mustang_Dashboard record");
+        let base = "Components[SCItemSeatDashboardParams].MFDParams";
+        let primary = query_string_path(&db, record, &format!("{base}.primaryMFD.geometryName"))
+            .expect("primaryMFD");
+        let default_primary = query_string_path(
+            &db,
+            record,
+            &format!("{base}.modeConfiguration.defaultConfiguration.primaryMFDScreenView"),
+        )
+        .expect("defaultConfiguration.primaryMFDScreenView");
+        let views = build_mfd_view_canvas_map(&db);
+        let canvas_of = |view: &str| views.get(view).map(|c| c.0.clone());
 
-        let (primary, secondary) = select_mfd_mode_views(
-            default_primary,
-            default_secondary,
-            &no_casts_profiles,
-            &[],
-        );
-
-        assert_eq!(primary.as_deref(), Some("eView_SelfStatus"));
-        assert_eq!(secondary[0].as_deref(), Some("eView_TargetStatus"));
-        assert_eq!(secondary[1].as_deref(), Some("eView_ResourceNetwork"));
+        let got = collect_mfd_default_canvases(&db, record);
+        assert_eq!(got.get(&primary).map(|c| c.0.clone()), canvas_of(&default_primary), "{got:#?}");
+        for cast in ["eView_SelfStatus", "eView_TargetStatus"] {
+            let cast_canvas = canvas_of(cast).expect(cast);
+            assert!(got.values().all(|c| c.0 != cast_canvas), "{cast} on an MFD: {got:#?}");
+        }
     }
 
+    /// Live data (skips without `Data.p4k`). Each MFD's background gate is the
+    /// dashboard's own `SMFD.backgroundEnabled` (WOR-2158): the 400i
+    /// holographic pilot MFDs author `false` (the game shows lines only), the
+    /// Clipper's physical MFDs `true` (its captures show the backplate).
     #[test]
-    fn mfd_mode_selection_falls_back_to_default_when_profiles_off() {
-        let default_primary = Some("eView_ResourceNetwork".to_string());
-        let default_secondary = oviews(&[
-            Some("eView_Scanning"),
-            Some("eView_Diagnostics"),
-            None,
-            None,
-            None,
-        ]);
-        let off_profile = vec![
-            (
-                Some("eView_Off".to_string()),
-                oviews(&[Some("eView_Off"), Some("eView_Off"), None, None, None]),
-            ),
-        ];
+    fn live_mfd_background_enabled_follows_dashboard() {
+        let Ok(p4k) = starbreaker_p4k::open_p4k() else { return };
+        let dcb = p4k.read_file(r"Data\Game2.dcb").or_else(|_| p4k.read_file(r"Data\Game.dcb")).unwrap();
+        let db = Database::from_bytes(&dcb).unwrap();
+        let flags_of = |name: &str| {
+            let record = db.records_by_type_name("EntityClassDefinition")
+                .find(|r| db.resolve_string2(r.name_offset).rsplit('.').next() == Some(name))
+                .unwrap_or_else(|| panic!("{name} record"));
+            collect_mfd_background_enabled(&db, record)
+        };
+        let orig = flags_of("ORIG_400i_Dashboard_Pilot");
+        for screen in ["Screen_Support_Left", "Screen_Support_Right", "Screen_MFD_Left", "Screen_MFD_Right"] {
+            assert_eq!(orig.get(screen), Some(&false), "{screen}: {orig:?}");
+        }
+        let clipper = flags_of("DRAK_Clipper_Dashboard");
+        assert_eq!(clipper.len(), 3, "{clipper:?}");
+        assert!(clipper.values().all(|enabled| *enabled), "{clipper:?}");
+    }
 
-        let (primary, secondary) = select_mfd_mode_views(
-            default_primary,
-            default_secondary,
-            &off_profile,
-            &off_profile,
-        );
+    /// Live data (skips without `Data.p4k`). The MFD binding carries the screen
+    /// item's `isHolographic` (WOR-2169): the 400i holographic MFD items author
+    /// `true`, the physical `Vehicle_Screen_MFD` (Gladius, Clipper) `false`.
+    #[test]
+    fn live_mfd_binding_carries_is_holographic() {
+        let Ok(p4k) = starbreaker_p4k::open_p4k() else { return };
+        let dcb = p4k.read_file(r"Data\Game2.dcb").or_else(|_| p4k.read_file(r"Data\Game.dcb")).unwrap();
+        let db = Database::from_bytes(&dcb).unwrap();
+        let binding_of = |name: &str| {
+            let record = db.records_by_type_name("EntityClassDefinition")
+                .find(|r| db.resolve_string2(r.name_offset).rsplit('.').next() == Some(name))
+                .unwrap_or_else(|| panic!("{name} record"));
+            ui_binding_for_record(&db, record).unwrap_or_else(|| panic!("{name} binding"))
+        };
+        for name in ["Vehicle_Screen_MFD_Holographic_ORIG_400i_L", "Vehicle_Screen_MFD_Holographic_ORIG_400i_R"] {
+            let b = binding_of(name);
+            assert_eq!((b.binding_kind.as_str(), b.mfd_holographic), ("mfd", Some(true)), "{name}");
+        }
+        let b = binding_of("Vehicle_Screen_MFD");
+        assert_eq!((b.binding_kind.as_str(), b.mfd_holographic), ("mfd", Some(false)));
+    }
 
-        assert_eq!(primary.as_deref(), Some("eView_ResourceNetwork"));
-        assert_eq!(secondary[0].as_deref(), Some("eView_Scanning"));
-        assert_eq!(secondary[1].as_deref(), Some("eView_Diagnostics"));
+    /// Live data (skips without `Data.p4k`): the Gladius HUD projector's UI owner is tagged
+    /// `Vehicle` (hidden in free cam in the game, WOR-2191); the radar display's owner has no tags.
+    #[test]
+    fn live_owner_visibility_tags_follow_ui_owner() {
+        let Ok(p4k) = starbreaker_p4k::open_p4k() else { return };
+        let dcb = p4k.read_file(r"Data\Game2.dcb").or_else(|_| p4k.read_file(r"Data\Game.dcb")).unwrap();
+        let db = Database::from_bytes(&dcb).unwrap();
+        let tags_of = |name: &str| {
+            let record = db.records_by_type_name("EntityClassDefinition")
+                .find(|r| db.resolve_string2(r.name_offset).rsplit('.').next() == Some(name))
+                .unwrap_or_else(|| panic!("{name} record"));
+            ui_binding_for_record(&db, record).unwrap_or_else(|| panic!("{name} binding")).owner_visibility_tags
+        };
+        assert_eq!(tags_of("H_Dashboard_Projector_HUD_AEGS_Gladius_PU"), vec!["Vehicle".to_string()]);
+        assert!(tags_of("Radar_Display_Gladius_PU").is_empty());
     }
 }

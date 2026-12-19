@@ -1515,10 +1515,12 @@ pub(crate) fn namespace_child_scene_bindings(child_scene: &mut BbScene, namespac
         if op.get("inheritsNamespace").and_then(|v| v.as_bool()) == Some(false) {
             continue;
         }
+        // A leading `/` marks an absolute engine path (as the registry reads it):
+        // it does not take the instance namespace either.
         if let Some(binding) = op
             .get("binding")
             .and_then(|v| v.as_str())
-            .filter(|b| !b.is_empty())
+            .filter(|b| !b.is_empty() && !b.starts_with('/'))
             .map(str::to_owned)
             && let Some(map) = op.as_object_mut()
         {
@@ -1933,6 +1935,33 @@ mod tests_list_binding {
             "instance 1 binding must be namespaced; got {bindings:?}"
         );
     }
+
+    /// A binding with a leading `/` is an absolute engine path (the radar's
+    /// `/~/MapNamespace~/GeneralMapData/IsRTT`): the instance namespace must not
+    /// be prefixed to it, or it reads `ns//~/MapNamespace~/…` and misses its
+    /// registry value (WOR-2197: the DRAK radar lost its `_Screen` disc).
+    #[test]
+    fn absolute_binding_is_not_namespaced() {
+        let mut scene = parse_bb_canvas(&serde_json::json!({"_RecordValue_": {
+            "_Type_": "BuildingBlocks_Canvas",
+            "size": {"_Type_": "Vec3", "x": 100.0, "y": 100.0, "z": 0.0},
+            "scene": [],
+            "operations": [
+                {"_Pointer_": "ptr:1", "_Type_": "BuildingBlocks_BindingsBooleanVariable",
+                 "path": [], "binding": "/Abs/Flag", "inheritsNamespace": true},
+                {"_Pointer_": "ptr:2", "_Type_": "BuildingBlocks_BindingsBooleanVariable",
+                 "path": [], "binding": "Rel/Flag", "inheritsNamespace": true}
+            ]
+        }}))
+        .expect("canvas parses");
+        namespace_child_scene_bindings(&mut scene, "ns");
+        let bindings: Vec<&str> = scene
+            .operations
+            .iter()
+            .filter_map(|op| op.get("binding").and_then(|v| v.as_str()))
+            .collect();
+        assert_eq!(bindings, ["/Abs/Flag", "ns/Rel/Flag"]);
+    }
 }
 
 // arrayVariable-driven WidgetList materialisation.
@@ -1958,6 +1987,54 @@ mod tests_list_binding {
 /// machinery to the selected entry; style entries (the pip selector arrow's
 /// `PipBox_Selector_Arrow_Visibility`) condition on it.
 const LIST_SELECTED_TAG_UUID: &str = "797684dc-56d9-452f-9496-e0b7a2ae8dac";
+
+/// Stamp `_StaticArrayEntries_` on each WidgetList whose `arrayVariable` names one
+/// of this canvas's authored `staticVariables` arrays (a `_SynthStaticVariable_`
+/// op, already renamed under `namespace` by `namespace_child_scene_bindings`):
+/// the values of the array's single integer column, in list order. The radar
+/// `Headings` ring uses it to place its cardinal cells (WOR-2214). Arrays with no
+/// or several integer columns are left unstamped.
+pub(crate) fn stamp_static_array_lists(scene: &mut BbScene, namespace: &str) {
+    let lookup_name = |array_var: &str| {
+        if namespace.is_empty() {
+            array_var.to_owned()
+        } else {
+            format!("{namespace}/{array_var}")
+        }
+    };
+    let entries_of = |name: &str| -> Option<Vec<serde_json::Value>> {
+        let value = scene.operations.iter().find_map(|op| {
+            (op.get("_Type_").and_then(|t| t.as_str()) == Some("_SynthStaticVariable_")
+                && op.get("name").and_then(|n| n.as_str()) == Some(name))
+            .then(|| op.get("value"))
+            .flatten()
+        })?;
+        let integer_columns: Vec<&serde_json::Value> = value
+            .get("structureVariables")?
+            .as_array()?
+            .iter()
+            .filter(|v| v.get("_Type_").and_then(|t| t.as_str()) == Some("BuildingBlocks_StaticArrayDataInteger"))
+            .collect();
+        let [column] = integer_columns.as_slice() else {
+            return None;
+        };
+        column.get("values")?.as_array().cloned()
+    };
+    let stamps: Vec<(BbNodeId, Vec<serde_json::Value>)> = scene
+        .nodes
+        .iter()
+        .filter(|(_, node)| node.raw.get("_StaticArrayEntries_").is_none())
+        .filter_map(|(&id, node)| {
+            let array_var = node.raw.get("arrayVariable")?.as_str().filter(|s| !s.is_empty())?;
+            Some((id, entries_of(&lookup_name(array_var))?))
+        })
+        .collect();
+    for (id, entries) in stamps {
+        if let Some(map) = scene.nodes.get_mut(&id).and_then(|n| n.raw.as_object_mut()) {
+            map.insert("_StaticArrayEntries_".to_string(), serde_json::Value::Array(entries));
+        }
+    }
+}
 
 /// Materialise arrayVariable-bound WidgetLists in `scene` from the defaults
 /// registry. `namespace` is the instance namespace assigned to this scene by

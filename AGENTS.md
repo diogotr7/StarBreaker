@@ -1,8 +1,17 @@
 # StarBreaker - AI Agent Instructions
 
 This file covers the overall StarBreaker project (Rust crates, CLI, MCP
-server, export pipeline). Blender-addon-specific guidance lives in
-[blender_addon/AGENTS.md](blender_addon/AGENTS.md).
+server, export pipeline). Blender-addon guidance lives in
+[blender_addon/AGENTS.md](blender_addon/AGENTS.md). It holds only what most
+tasks need; detail lives in `docs/agents/` — open a file when its "read when"
+applies:
+
+- `docs/agents/hardcoding-rules.md` — read before adding any constant, fallback, colour, size or name match.
+- `docs/agents/testing.md` — read when a test result looks wrong, a guard skips, or you run from a worktree.
+- `docs/agents/building-and-disk.md` — read when changing build profiles or freeing disk.
+- `docs/agents/mcp-server.md` — read when deploying the MCP server, adding a tool, or picking a tool.
+- `docs/agents/graphify.md` — read when using the code knowledge graph (`graphify-out/`).
+- `docs/agents/reference-docs.md` — index of contracts, naming rules and UI process docs.
 
 ## Repository Layout
 
@@ -10,143 +19,83 @@ server, export pipeline). Blender-addon-specific guidance lives in
 - `crates/starbreaker-3d/` — scene graph, `.soc` / light / interior
   parsing, entity / character / armour assembly, GLB and decomposed
   export (`src/decomposed.rs`, `src/socpak.rs`, `src/types.rs`).
-- `crates/starbreaker-blend/` — `.blend` library writer used by the
-  decomposed export.
+- `crates/starbreaker-blend/` — `.blend` library writer used by the decomposed export.
 - `crates/starbreaker-ui/` — SWF atom extractor and BuildingBlocks canvas
   composer for ship screens (its own `AGENTS.md` and `docs/`).
+- `crates/starbreaker-shadergraph/` — shader graph contract (serde types,
+  reader, validator; `docs/shader-graph-contract.md`) and the translator:
+  SPIR-V to a scalar expression graph, reference interpreter, difference test
+  (`cargo run -p starbreaker-shadergraph --example difftest -- <Data.p4k>`),
+  per-material variant, binding tables (`data/<family>.json`) and graph
+  writer. The decomposed export calls it from
+  `crates/starbreaker-3d/src/shader_graph/` (always on; survey:
+  `cargo run -p starbreaker-3d --example shader_variants -- <Data.p4k> <material file>`).
+  Family census: `scripts/shader_census.py`; ship import proof:
+  `scripts/shader_import_probe.sh` (see `docs/retirement/README.md`, "Tools").
 - `crates/starbreaker-p4k/`, `-chunks/`, `-cryxml/`, `-datacore/`,
-  `-dds/`, `-wem/`, `-wwise/`, `-chf/`, `-dna/`, `-gfx/`, `-common/` —
-  format decoders.
-- `cli/` — package name is `starbreaker` (binary `starbreaker`), NOT
-  `starbreaker-cli`.
+  `-dds/`, `-wem/`, `-wwise/`, `-chf/`, `-dna/`, `-gfx/`, `-common/` — format decoders.
+- `crates/starbreaker-shadercache/` — the game's Vulkan shader cache
+  (permutations, SPIR-V, reflection, decoded source).
+- `cli/` — package name is `starbreaker` (binary `starbreaker`), NOT `starbreaker-cli`.
 - `mcp/` — MCP server (see §MCP).
-- `blender_addon/` — Python addon + tests. See its own AGENTS.md.
+- `blender_addon/` — Python addon + tests. See its own AGENTS.md. Every Blender render
+  follows its render rule: GPU denoise on, 64 samples default, 256 max.
 - `app/` — Tauri + React app (scripts in `app/package.json`).
-- `docs/` — in-repo reference: export contract, material authoring,
-  research notes, ledgers.
+- `docs/` — in-repo reference: export contract, material authoring, research notes, ledgers.
 
 ## Building
 
-Use `cargo build` (debug) for iteration, NOT `cargo build --release`.
-The dev profile is optimized in this workspace (`opt-level = 1`,
-dependencies at 3) with debuginfo — fast enough for testing. Release
-builds take much longer and are only needed for deployment (MCP
-server, final binaries, CLI re-exports).
-
-### Disk retention policy
-
-`target/` and generated caches regrow; keep them bounded without a blind
-`cargo clean` (the old hashed release binaries under `target/release/deps`
-are the time-travel-bisect ladder — see `docs/optimisation-ledger.md` item 4):
-
-- **Debug tree:** if a `target/debug` tree regrows, run `cargo sweep --time 30`
-  from the repo root (install `cargo-sweep` first). Never blind-`clean`.
-- **`release/deps` bisect ladder (~1.2 G):** leave it — it is the bisect
-  mechanism recorded in the optimisation ledger.
-- **`graphify-out/`** (only if graphify is in use): keep the live
-  `graph.json` (plus `cache/`, `cost.json`, `manifest.json`) and the 3
-  newest dated snapshot dirs; delete older ones:
-  `ls -d 20*/ | sort | head -n -3 | xargs -r rm -rf`.
-- **`ships/dcb_canvas`:** do NOT delete — the starbreaker-ui live-IR harness
-  reads it (`crates/starbreaker-ui/tests/live_ir_harness/mod.rs`), skipping
-  gracefully only if it is absent (deleting silently disables that guard).
+- Use `cargo build` (debug) for iteration, NOT `--release`. The dev profile
+  is optimized (`opt-level = 1`, deps at 3). Release only for deployment
+  (MCP server, final binaries, CLI re-exports).
+- Dev debug info is `line-tables-only` on purpose (WOR-1681). For a full
+  debugger session use `CARGO_PROFILE_DEV_DEBUG=true` for one build; do not
+  change `Cargo.toml`.
+- Disk: never blind-`cargo clean`. Use `scripts/sweep_stale_deps.sh` and
+  `cargo sweep --time 30` (never on `release/deps` — the bisect ladder).
+  Never delete `ships/dcb_canvas`. Full policy: `docs/agents/building-and-disk.md`.
 
 ## Coding Practices
 
-Shared across every language in the repo:
-
-- **Keep files small.** A source file that grows past ~500 lines is a
-  strong signal it wants to be split. Monolithic modules make diffs
-  noisier, searches slower, and tests harder to target.
-- **Split by responsibility, not by arbitrary line count.** Prefer
-  cohesive modules (one type of concern per file) over sprawling
-  "grab-bag" modules. Examples already in the tree:
-  - Rust: each CryEngine format lives in its own crate under
-    `crates/starbreaker-*`.
-  - Python: `runtime/importer/` is split into mixins
-    (`palette.py`, `decals.py`, `layers.py`, `materials.py`,
-    `builders.py`, `groups.py`, `orchestration.py`) rather than one
-    giant `importer.py`.
-- **Fix the root cause, not the symptom.** Do not add `.max(small
-  number)` style floors, clamp floors, fallback defaults, `.unwrap_or(0)`
-  silencers, or try/except-pass around broken data. If the data is
-  wrong, trace back to where it is written or parsed and fix it there;
-  if the exporter is wrong, fix the exporter.
-- **Never hard-code workarounds for specific assets.** Do not gate
-  logic on a particular object name, mesh name, material name, ship
-  name, texture path, socpak, item ID, exact instance suffix, or magic
-  number. If one asset misbehaves, find the generic property of its
-  category (NMC node metadata, transform basis, geometry flags, shader
-  family, blend mode flag, alpha usage, chrparams event type, etc.) and
-  fix the rule for the whole category. If the structural rule is not
-  known yet, stop and investigate it; do not commit a name-matched
-  workaround as a "temporary" fix. Named-asset branches rot the moment
-  upstream renames or adds siblings, and they are not acceptable
-  production fixes.
-- **Hard-coded game DATA VALUES are hard-coding too.** Copying a value
-  that exists in (or should come from) game data — a palette colour
-  (`RgbaColor { r: 240, g: 168, b: 104, .. }`), a font size, a layout
-  constant, a font-family list — into source code is banned in
-  production code, including "documented fallbacks": an invented
-  fallback palette is still invented. Derive the value from DataCore/P4K
-  at run time, or, where unit tests need real values without game data,
-  check in an EXTRACTED fixture with a provenance note and a validator
-  that re-checks it against live data when data is present (the
-  `default_value_registry_v1.json` + `.notes.md` pattern). Test-only
-  colours/values that are genuinely arbitrary must be visibly synthetic
-  and annotated where a guard requires it — never copies of real game
-  values. The discriminator between a LICENSED host-side fallback and a
-  banned copy is EVIDENCE LEVEL, not kind: a numeric constant is a
-  licensed host constant only when it is (a) proven absent from
-  DataCore/P4K/AVM1 by an exhausted, blocker-grade search AND (b)
-  registered in `crates/starbreaker-ui/docs/ui-fallback-register.md`
-  with owner, trigger signal, and sunset target. Anything plausibly
-  data-sourced — or unregistered — is a violation to fix or flag. A
-  blessed host constant (the MFD 44px inset, the annunciator 25px frame)
-  and a flagged hard-coded table (the heading font-size table) are the
-  same rule at two evidence levels, not two rules.
-- **The ban is self-correcting.** Finding existing hard-coded values
-  while working is part of the task: replace them with the data-derived
-  source, or — when out of scope — flag them explicitly (a tracking
-  entry/todo and a note in your handoff), in the same change. NEVER
-  extend an existing hard-coded pattern because it is already there;
-  "the file already does this" is evidence the file needs fixing, not
-  permission. Guards that detect hard-coding (e.g.
-  `scripts/check_ui_hardcoding.sh`, the starbreaker-ui hardcoding guard
-  test) must be extended alongside any newly discovered category.
-- **Match existing conventions.** Read the neighbours before
-  inventing a new pattern. Dataclass style in `manifest.py`, naming
-  in `blender-material-contract-naming-rules.md`, error taxonomy in
-  `starbreaker-common` — all of these exist so new code doesn't have
-  to make them up again.
-- **Don't over-engineer.** Only make changes that are directly
-  requested or clearly necessary. Avoid speculative abstractions,
-  "just in case" helpers, and refactors bundled into feature work.
-- **Tests track behaviour, not lines.** Add or update tests when a
-  behaviour changes; don't add tests just to bump coverage on
-  trivial getters.
-- **Every new Rust source file needs a `//!` module-doc header.** The
-  first lines of every `.rs` file must be a `//!` block (one or more
-  lines) describing the file's responsibility, key functions, and
-  public types. This allows agents and developers to understand a
-  file's purpose from its first line without reading it in full.
-  When you significantly change a file's responsibility — adding a
-  new group of functions, moving functions out, or changing the
-  primary type it owns — update the `//!` header to reflect the
-  current state. Stale headers mislead future readers.
+- **Keep files small.** Past ~500 lines, split by responsibility (one concern
+  per module), like the per-format crates and the `runtime/importer/` mixins.
+- **Fix the root cause, not the symptom.** No `.max(small number)` floors,
+  clamps, fallback defaults, `.unwrap_or(0)` silencers or try/except-pass
+  around broken data. Fix where the data is written or parsed.
+- **Never hard-code workarounds for specific assets** (object/mesh/material/
+  ship name, texture path, socpak, item ID, instance suffix, magic number).
+  Find the generic property of the category and fix the rule; if it is not
+  known, investigate — no "temporary" name-matched fix.
+- **Hard-coded game DATA VALUES are hard-coding too** (palette colours, font
+  sizes, layout constants, font lists), including "documented fallbacks".
+  Derive from DataCore/P4K, or use an extracted fixture with provenance and a
+  live validator. A host constant is licensed only when proven absent from
+  game data AND registered in `crates/starbreaker-ui/docs/ui-fallback-register.md`.
+- **The ban is self-correcting.** Fix or flag existing hard-coded values you
+  meet, in the same change; never extend the pattern; extend the hard-coding
+  guards with any new category. Full text: `docs/agents/hardcoding-rules.md`.
+- **Match existing conventions.** Read the neighbours first (`manifest.py`
+  dataclasses, `blender-material-contract-naming-rules.md`, the
+  `starbreaker-common` error taxonomy).
+- **Don't over-engineer.** Only requested or clearly necessary changes; no
+  speculative abstractions or bundled refactors.
+- **Tests track behaviour, not lines.**
+- **Every Rust source file starts with a `//!` module-doc header** describing
+  its responsibility, key functions and public types. Update it when the
+  file's responsibility changes.
 
 ## Testing
 
-**TDD rule:** When a bug is found, write a failing test that reproduces it
-*before* changing any code. Verify the test fails. Then fix the code.
-Verify the test passes. This ensures tests are genuine regressions, not
-written to match an already-known fix.
-
-How to run tests:
+**TDD rule:** for a bug, write a failing test first, see it fail, fix, see it pass.
 
 ```bash
-# Rust — all workspace tests
-cargo test --workspace
+# Rust — all workspace tests. Plain `cargo test --workspace` is red by
+# construction on a machine with the export tree (STALE EXPORT guards):
+UI_SKIP_VISUAL_GUARD=1 cargo test --workspace
+
+# Rust — UI / renderer work: THE entrypoint (ui-workflow.md); runs the
+# starbreaker-ui suite only, not a substitute for the workspace sweep.
+scripts/ui_check.sh                        # --full at workstream boundaries
 
 # Rust — targeted (faster during iteration)
 cargo test -p starbreaker-3d --lib
@@ -155,293 +104,82 @@ cargo test -p starbreaker-3d --lib
 cd blender_addon && python3 -m unittest discover -s tests -q
 ```
 
+- **Never pipe a test run into `tail` / `grep`** — the pipe reports the
+  filter's exit status. Trust `ALL GREEN`, check `PIPESTATUS`, or don't pipe.
+- **Some fixtures live outside this repo** (`ships/dcb_canvas`, the export
+  tree, in the sibling `scorg_tools/ships/`). In a worktree or bare clone the
+  guards skip; `--full` makes them fail instead. Relocate with
+  `UI_WORKSPACE_ROOT` (the whole set, never one input). Detail:
+  `docs/agents/testing.md`.
+
 ## Sub-Agent Delegation
 
-When splitting work across sub-agents:
-
-- **Builds are sequential.** Agents share one `target/` dir — concurrent
-  `cargo build` runs race it. Run build/test phases one at a time; only
-  read-only research is parallel-safe.
-- **Sub-agents default to Opus** (fewer tokens than Sonnet for the same
-  result).
-- **Self-review before reporting done.** Each agent checks its own work
-  against the conventions in this file (root-cause fixes, no
-  hard-coding, `//!` headers, matched neighbours) before claiming
-  completion.
-- **Completion check:** `cargo build` (debug) + `cargo test --workspace`
-  both green — NOT `--release`.
-- **No `Co-Authored-By` trailers** on any commit (see §Git).
+- **Builds are sequential** — agents share one `target/`. Only read-only
+  research is parallel-safe.
+- **Sub-agents default to Opus** (fewer tokens than Sonnet for the same result).
+- **Self-review before reporting done** against this file's conventions.
+- **Completion check:** `cargo build` (debug) + `UI_SKIP_VISUAL_GUARD=1 cargo
+  test --workspace` green (not `--release`); for UI / renderer changes also
+  `scripts/ui_check.sh` (`--full` at a workstream boundary).
+- **No `Co-Authored-By` trailers** (see §Git).
 
 ## Troubleshooting
 
-When a bug is found or something behaves unexpectedly, apply the
-root-cause and no-hard-coding rules in §Coding Practices, and:
+Apply the root-cause and no-hard-coding rules, and ask: **how does the game
+engine handle this?** Star Engine is CIG's fork of CryEngine / Lumberyard.
+When a fix is ambiguous (channel remap, coordinate space, material slot order,
+light unit), mirror the engine's logic from the `.chrparams`, `.dba`, `.mtl`
+and shader definitions in `Data.p4k` (shader MCP tools: §MCP).
 
-- **Ask: how does the game engine handle this?** Star Citizen runs on
-  Star Engine, Cloud Imperium's fork of CryEngine / Lumberyard. It
-  shares most CryEngine conventions but diverges in places. When the
-  fix is ambiguous — a channel remapping, a coordinate space, a
-  material slot ordering, a light unit — look at how Star Engine
-  would process the same data. The canonical source is the
-  `.chrparams`, `.dba`, `.mtl`, and shader definitions extracted from
-  `Data.p4k`. Mirroring the engine's own logic is almost always more
-  correct and more robust than a derived heuristic.
+## Tools and Python
 
-## Reading files in agent sessions
-
-Use the harness's Read/Grep tools, not `sed -n '<range>p'` or `grep -rn`
-via Bash — the dedicated tools are faster for the user to audit and
-transcript mining shows the shell forms dominate wasted calls. Reach for
-shell text tools only when a dedicated tool genuinely can't do the job
-(e.g. piping into another command).
-
-## Python
-
-Always use `uv run python` instead of `python`, `python3`, or `py`
-when running Python scripts or one-liners. This project uses `uv` for
-Python tooling.
-
-Exception: the Blender addon test suite runs with the system
-`python3` (see `blender_addon/AGENTS.md`), because it stubs `bpy`.
+- Use the Read/Grep tools, not `sed -n` / `grep -rn` via Bash, unless you
+  must pipe into another command.
+- Always `uv run python`, never bare `python` / `python3` / `py`. Exception:
+  the Blender addon tests use system `python3` (they stub `bpy`).
 
 ## CLI re-export
 
-After changing the Rust exporter, re-export a ship and reimport it in
-Blender to verify behaviour. The binary is `target/release/starbreaker`
-(package name `starbreaker`, not `starbreaker-cli`). Build it with
-`scripts/build-release-cli.sh` (don't hand-type the cargo invocation),
-then export with the wrapper:
+After changing the Rust exporter, re-export a ship and reimport it in Blender.
+Build the binary with `scripts/build-release-cli.sh` (output
+`target/release/starbreaker`; don't hand-type cargo), then:
 
 ```bash
 scripts/export_ship.sh <entity_name> <export_root>   # --lod N --mip N to override
 ```
 
-Do NOT set `SC_DATA_P4K`. The CLI, tests, examples and the MCP server
-all auto-discover `Data.p4k` in the standard RSI install locations;
-the variable only forces a non-default archive (a PTU/EPTU build or a
-copy elsewhere), and setting it by hand risks pointing at the wrong
-build. The wrapper refuses to run a stale binary (older than the newest cli/crates commit)
-so timings and artifact comparisons aren't poisoned by an old build.
-`--kind decomposed` (the wrapper's default) emits the reusable layout
-documented in `docs/decomposed-export-contract.md`:
-`Packages/<name>/scene.json` (plus `palettes.json` / `liveries.json`)
-and a shared `Data/` tree of mesh, material and texture assets that
-later exports to the same root reuse.
+Do NOT set `SC_DATA_P4K` — everything auto-discovers `Data.p4k`; the variable
+only forces a non-default archive (PTU/EPTU or a copy) and risks the wrong
+build. The wrapper refuses a binary older than the newest cli/crates commit.
+`--kind decomposed` (default) writes `Packages/<name>/scene.json` (+
+`palettes.json` / `liveries.json`) and a shared `Data/` tree, per
+`docs/decomposed-export-contract.md`.
 
 ## Naming & paths in repo content
 
-- **Never refer to the maintainer by name** in code, comments, docs,
-  commit messages, or freeze/audit metadata. Use the role word instead:
-  prose says "the owner"; audit fields use `--approver owner`.
-- **No machine-specific home prefixes** in repo content. Shell scripts
-  use `$HOME/...`; runnable command examples in docs use
-  `"$HOME/..."` (tilde does not expand inside quotes); prose path
-  mentions use `~/...`; Rust diagnostics/tests derive defaults from
-  `std::env::var("HOME")`; checked-in fixtures record workspace-relative
-  paths.
+- **Never name the maintainer** in code, comments, docs, commits or audit
+  metadata: prose says "the owner"; audit fields use `--approver owner`.
+- **No machine-specific home prefixes.** Shell scripts use `$HOME/...`; doc
+  commands use `"$HOME/..."`; prose uses `~/...`; Rust derives from
+  `std::env::var("HOME")`; fixtures record workspace-relative paths.
 
 ## Git
 
-The StarBreaker repo is self-contained (root = `StarBreaker/`); the
-parent workspace is not a git repo. Commit with whatever author identity is already configured in your
-environment. If git complains that `user.name` / `user.email` are
-unset, configure them via `git config` rather than inlining `-c
-user.name=... -c user.email=...` on every commit — doing that leaks
-whatever placeholder you happen to use into the repo history.
+The repo root is `StarBreaker/`; the parent workspace is not a git repo. Use
+the configured author identity; if unset, `git config` it — never inline
+`-c user.name=...`.
 
 - **Changes land on `main` through pull requests** (squash merge only).
-  Branch from `main` in the main checkout; avoid worktrees — a fresh
-  worktree has its own `target/` and rebuilds everything, which makes
-  Rust iteration slow.
-- **No trailers.** Do not append `Co-Authored-By` or any other
-  generated trailer to commit messages.
+  Branch from `main` in the main checkout; avoid worktrees — a fresh worktree
+  has its own `target/` and rebuilds everything.
+- **No trailers.** No `Co-Authored-By` or other generated trailer.
 
-## MCP Server
+## MCP
 
-The StarBreaker MCP server provides DataCore, P4k, geometry,
-animation, `.blend` and UI inspection tools for Claude Code. To deploy
-after making changes:
-
-```bash
-# Windows
-taskkill //F //IM starbreaker-mcp.exe 2>/dev/null; cargo build --release -p starbreaker-mcp && cp target/release/starbreaker-mcp.exe mcp/starbreaker-mcp.exe
-
-# Linux
-pkill -x starbreaker-mcp || true   # -x = exact process NAME; -f would match this very command line and kill the shell
-cargo build --release -p starbreaker-mcp && cp target/release/starbreaker-mcp mcp/starbreaker-mcp
-```
-
-You must kill the running MCP process before copying, or the file
-will be locked / busy. Then restart the client to pick up the new
-binary. Your local `.mcp.json` (gitignored, so each checkout writes
-its own) should point at the deployed copy, not the build artifact, so
-the running server isn't locked by workspace builds. The deployed copy
-only exposes the tools it was built with: redeploy after tools are
-added to `mcp/src/tools.rs`, or they will be missing from the client.
-
-### When to Add MCP Tools
-
-If you find yourself doing a task that MCP would be a good fit for
-(e.g., repeatedly querying game data, inspecting files, or doing
-lookups that shell commands are awkward for), add a new tool to the
-MCP server or note it as a task for later.
-
-### Available MCP Tools
-
-Use these tools (via ToolSearch for `starbreaker`) to research game
-data without shelling out to the CLI. The registered set is the
-`#[tool(...)]` functions in `mcp/src/tools.rs`:
-
-- **DataCore / P4k:**
-  - `search_entities` — EntityClassDefinition records by name substring
-  - `search_records` — ALL DataCore record types, optionally filtered by struct type
-  - `entity_loadout` — resolved loadout tree (processed — resolves entity references and geometry paths)
-  - `datacore_record` — full record as JSON (by GUID or name substring)
-  - `datacore_query` — one property path (e.g. `Components[VehicleComponentParams].vehicleDefinition`)
-  - `datacore_struct_def`, `datacore_enum_def`, `datacore_type_search` — DataCore schema: struct fields, enum values, type-name search
-  - `p4k_list`, `p4k_search`, `p4k_read` — browse, search and read P4k files (CryXML auto-decoded)
-  - `p4k_data_status`, `p4k_set_data_path` — show or switch the active `Data.p4k`
-  - `image_preview` — decode and view DDS/PNG/JPG textures (multimodal — you can see the image)
-  - `socpak_inspect`, `socpak_read_entry` — `.socpak` entries and chunk summaries; read one entry
-  - `mtl_summary` — compact `.mtl` sub-material / shader / texture-slot summary
-- **Geometry / animation:**
-  - `chunk_list`, `chunk_read` — IVO/CrCh chunk table (with NMC node summary) and chunk hex dumps
-  - `dba_dump` — `.dba` / `.caf` clips and channels, optionally resolved against a skeleton
-  - `animation_binding_report` — why exported clips fail to bind in Blender (report-only)
-  - `mannequin_dump` — an entity's Mannequin ADB + ControllerDef fragments
-  - `riglogic_dump` — a `.RigLogic` file or a `.skin` RigLogic chunk as JSON
-- **Shaders** (the game's Vulkan shader cache, `starbreaker-shadercache`):
-  - `shader_list` — shader bins: effects (`.cfxb`, one per family) and includes (`.cfib`)
-  - `shader_source` — one bin decoded to HLSL, one statement per line; `grep` with context, or page with `start`
-  - `shader_search` — text across every decoded bin (find where a function or uniform is defined or used)
-  - `shader_reflect` — a family's entry points, or one entry's permutations and a variant's SPIR-V reflection (bindings, inputs, outputs)
-  - Use these to answer "how does the engine handle this" from the game's own shader source (see §Troubleshooting). Decoded source is game content: never commit it.
-- **Blender `.blend`:**
-  - `blend_sdna`, `blend_block_inspect` — SDNA struct layouts and block hex dumps
-  - `blend_python_diff` — binary diff of the `.blend` files a before/after script pair saves
-  - `blend_run_script` — run a Python script against a `.blend` in headless Blender
-- **UI:**
-  - `ui_variant_styles` — authored-vs-applied style entries for a node; run it first when a font/size/colour looks wrong
-  - `ui_canvas_style_inventory`, `ui_scene_style_probe`, `ui_kit_sheet_entries`, `ui_tag_lookup` — style containers, matched styles, kit-sheet entries, style tags
-  - `ui_ir_query` — canonical IR nodes with layout/draw rects and resolved colours
-  - `ui_regression_registry`, `ui_regression_validate` — regression target registry and baseline validation
-
-### When to Use MCP vs CLI
-
-- **MCP tools** return raw/lightly-processed data for research. Use
-  them to investigate DataCore records, browse files, inspect
-  textures, and understand game data structure.
-- **CLI** (`cargo run --bin starbreaker` or the release binary
-  above) is for export operations and testing the full export
-  pipeline. Use it when you need to actually export a GLB or test
-  changes to the export code.
-- For raw DataCore loadout data, use `datacore_query` with path
-  `Components[SEntityComponentDefaultLoadoutParams]`. The
-  `entity_loadout` tool returns StarBreaker's processed/resolved tree
-  instead.
-
-## Code Knowledge Graph (graphify, optional)
-
-If [graphify](https://github.com/safishamsi/graphify) is installed, it
-builds a knowledge graph of the repo — an AST + semantic map of the
-codebase (functions, types, calls, cross-file relationships, plus
-concepts mined from the docs and the UI render screenshots). Use it to answer "where does X connect / what calls Y / trace
-the data flow through Z" instead of grepping blind. It is not part of
-the build and a checkout may not have it; build it with `/graphify .`
-first. The graph lives in `graphify-out/` at the repo root:
-
-- `graph.json` — the graph data (queried by the CLI and MCP server below)
-- `GRAPH_REPORT.md` — god nodes, communities, surprising connections,
-  suggested questions, and the EXTRACTED/INFERRED/AMBIGUOUS confidence audit
-- `graph.html` — interactive community-level visualization (open in a browser)
-
-`graphify-out/` is a generated artifact and is git-ignored — do not commit it.
-The semantic edges are model-reasoned (INFERRED/AMBIGUOUS); treat them as leads
-to verify, not ground truth — the report flags which edges need checking.
-
-### Skill (`/graphify`)
-
-In Claude Code (and other assistants) the `/graphify` skill drives the graph:
-
-- `/graphify <question>` — ask a natural-language question; once
-  `graphify-out/graph.json` exists it answers as a graph query (fast
-  path, no rebuild)
-- `/graphify .` — (re)build the whole-repo graph from scratch
-- `/graphify . --update` — incremental rebuild (only new/changed files; this
-  is the path to use when **docs or images** change, since their extraction
-  needs LLM subagents)
-- `/graphify path "A" "B"` — shortest path between two nodes
-- `/graphify explain "X"` — plain-language explanation of a node + neighbours
-
-### CLI (`graphify`)
-
-The `graphify` binary (installed with `uv tool install graphifyy`) operates on
-`graphify-out/graph.json` directly — **no LLM/API key is needed for queries**:
-
-```bash
-graphify query "how does the UI cascade resolve a brand style?"  # BFS Q&A over the graph
-graphify path "MaterialsMixin" "SubmaterialRecord"               # shortest path between nodes
-graphify explain "compile_ir_for_binding"                        # node + its neighbours
-graphify affected "load_material_textures"                       # reverse traversal: impact of a change
-graphify update .                                                # re-extract CODE (AST-only, free, no API)
-graphify export html                                             # regenerate graph.html
-graphify tree                                                    # collapsible-tree HTML view
-```
-
-A **post-commit git hook**, if installed with `graphify hook install`, keeps the
-graph fresh automatically: after every commit it re-extracts the changed CODE
-files and rebuilds `graph.json` — AST-only, no API cost. So the code graph
-tracks source as you commit, with nothing to remember. To refresh mid-arc before
-committing, run `graphify update .` by hand. Doc/image (semantic) changes are
-NOT covered by the hook — run `/graphify . --update` in an assistant for those
-(it dispatches extraction subagents). The UI-engine core is fully indexed since
-the 2026-07-02 review-F1 conversion of the former `engine_parts/*.part`
-include-splices to real `engine_NN.rs` submodules (ledger 104).
-
-### MCP server (`graphify-mcp`)
-
-`graphify-mcp` serves the graph to agents over MCP, exposing graph search
-(BFS/DFS), node details, neighbour lookup, community lookup, god-nodes, summary
-stats, and shortest-path tools, plus the report/stats/surprises/audit/questions
-as MCP resources. This is **separate** from the StarBreaker MCP server (§MCP
-Server). Point an MCP client entry at the binary:
-
-```bash
-graphify-mcp --graph graphify-out/graph.json     # stdio (default per-dev transport)
-graphify-mcp --transport http --port 8080        # or Streamable HTTP
-```
-
-## Reference Docs
-
-- `docs/decomposed-export-contract.md` — scene.json / palettes.json /
-  liveries.json / material-sidecar contract. Update when adding new
-  fields to the exporter.
-- `docs/blender-material-contract-naming-rules.md` — how shader
-  families and slots are named and reconstructed.
-- `docs/blender-material-slot-evidence.md` — evidence dumps used to
-  derive the naming rules.
-- `docs/blender-material-template-authoring.md` — how to author
-  reusable Blender material node templates.
-- `docs/blender-pom-parallax-occlusion.md` — POM (parallax-occlusion)
-  relief runbook: the `POM_Vector` ray-march pipeline, its
-  `Scale`/`Bias`/`Layers` parameters, and the failure modes (REPEAT vs
-  CLIP, background-referenced reference plane, mirrored-UV bitangent
-  sign). Read before changing POM.
-- `docs/blender-shader-family-inventory.json` — a generated snapshot of
-  shader-family usage across one export root's material sidecars,
-  written by `blender_addon/starbreaker_addon/shader_inventory.py`. Not
-  an exhaustive family list; regenerate it rather than editing by hand.
-- `crates/starbreaker-ui/docs/ui-workflow.md` — THE UI parity process (TDD loop, review
-  phase, guard adjudication, freezes); read before any UI matching work.
-- `crates/starbreaker-ui/docs/ui-reference.md` — UI commands, MCP usage, probes, data
-  locations, and the per-screen dossier. Validation entry point:
-  `scripts/ui_check.sh` (add `--full` at workstream boundaries).
-- `crates/starbreaker-ui/docs/ui-fallback-register.md` — active and retired UI fallback
-  register with owner, trigger signal, and sunset target.
-- `crates/starbreaker-ui/docs/ui-architecture-runbook.md` — UI pipeline architecture and
-  troubleshooting flow for source->IR->render drift.
-- `crates/starbreaker-ui/docs/ui-regression-policy.md` — required regression coverage,
-  contributor guardrails, and CI checks for UI changes.
-- `crates/starbreaker-ui/docs/ui-font-size-harness.md` — `SB_UI_FONT_DUMP` + `scripts/font_size_check.py`
-  for auditing per-element rendered font sizes against the platinum/gold baseline.
-  Run it whenever you touch anything affecting text size.
+The StarBreaker MCP server (`mcp/`, tools in `mcp/src/tools.rs`) answers
+DataCore, P4k, geometry, animation, shader-cache, `.blend` and UI questions
+— find them with ToolSearch `starbreaker`. Use MCP for research, the CLI for
+exports. Decoded shader source is game content: never commit it. If you keep
+doing a lookup by hand that MCP would suit, add a tool or note a task.
+Deploy steps (kill the server first; `pkill -x`, never `-f`) and the full tool
+list: `docs/agents/mcp-server.md`.

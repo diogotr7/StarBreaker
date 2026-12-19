@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import Iterable
+
 from .manifest import LiveryRecord, PackageBundle, PaletteRecord, SceneInstanceRecord, SubmaterialRecord
 from .templates import material_palette_channels
 
@@ -245,12 +247,38 @@ def palette_finish_glossiness_factor(
     palette: PaletteRecord | None,
     channel_name: str | None,
 ) -> float | None:
+    """The palette gloss as the exporter writes it: a fraction from 0 to 1.
+
+    ``None`` when the package has no such fraction. An older exporter wrote
+    null, or the DataCore byte (0 to 255). The add-on does not guess which one a
+    number is: a number that is not a fraction is not a value, and the package
+    needs a new export (see ``palette_finish_missing``)."""
     glossiness = palette_finish_glossiness(palette, channel_name)
-    if glossiness is None:
+    if glossiness is None or not 0.0 <= glossiness <= 1.0:
         return None
-    if glossiness > 1.0:
-        glossiness /= 255.0
-    return max(0.0, min(1.0, glossiness))
+    return glossiness
+
+
+#: Output of the palette node group -> (palette channel, finish part).
+PALETTE_FINISH_OUTPUTS: dict[str, tuple[str, str]] = {
+    f"{label} {suffix}": (label.lower(), part)
+    for label in ("Primary", "Secondary", "Tertiary", "Glass")
+    for suffix, part in (("SpecColor", "specular"), ("Glossiness", "gloss"))
+}
+
+
+def palette_finish_missing(palette: PaletteRecord | None, output_names: Iterable[str]) -> list[str]:
+    """Of the palette group outputs that a material reads (``output_names``): the
+    finish parts that the package has no value for, each as ``<channel> <part>``."""
+    missing: set[str] = set()
+    for output_name in output_names:
+        if output_name not in PALETTE_FINISH_OUTPUTS:
+            continue
+        channel, part = PALETTE_FINISH_OUTPUTS[output_name]
+        read = palette_finish_specular if part == "specular" else palette_finish_glossiness_factor
+        if read(palette, channel) is None:
+            missing.add(f"{channel} {part}")
+    return sorted(missing)
 
 
 def palette_decal_color(palette: PaletteRecord | None, channel_name: str | None) -> tuple[float, float, float] | None:

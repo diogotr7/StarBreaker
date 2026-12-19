@@ -96,7 +96,7 @@ Pipeline stages and the bug classes they own (deep dive:
 | Regression | `ui_snapshot/`, manifest tests, freeze fixtures | structural + whole-image comparison vs frozen baselines |
 
 Style cascade order (lowest first): canvas `style` record link < `sharedStyles`
-< selected `brandStyles[]` < `embeddedStyles` < node `inlineStyles` (applied
+< `embeddedStyles` < selected `brandStyles[]` (WOR-2239) < node `inlineStyles` (applied
 last in every pass; an inline `FontSize` is marked `__InlineFontSize` and
 outranks the brand-table standard in font resolution). Each tier is a
 `bb_style_engine::StyleSheet` with a `Tier`; the full pass list (incl.

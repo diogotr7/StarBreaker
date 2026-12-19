@@ -21,6 +21,7 @@ use std::sync::OnceLock;
 use tiny_skia::{BlendMode, Color, Paint, PathBuilder, Pixmap, Rect as TskRect, Stroke};
 
 use crate::bb_atlas::AtlasLibrary;
+use super::radial_bend::{draw_if_bent, BendPlan};
 use crate::bb_assets::UiAssetResolver;
 use crate::colour::{linear_channel_to_srgb, srgb_channel_to_linear, u8_to_linear};
 use crate::bb_layout::Rect;
@@ -65,6 +66,18 @@ pub fn render_ui_ir_document(
     ctx: &ComposeContext<'_>,
     atlas: &AtlasLibrary<'_>,
 ) -> Result<RgbaImage, UiError> {
+    render_ui_ir_document_cleared(document, ctx, atlas, ctx.style.background)
+}
+
+/// [`render_ui_ir_document`] onto a canvas cleared to `clear` instead of the
+/// style background. A transparent clear gives the UI's own coverage alpha,
+/// the alpha of the engine's render target (WOR-2147).
+pub(crate) fn render_ui_ir_document_cleared(
+    document: &UiIrDocument,
+    ctx: &ComposeContext<'_>,
+    atlas: &AtlasLibrary<'_>,
+    clear: crate::canvas::RgbaColor,
+) -> Result<RgbaImage, UiError> {
     validate_ui_ir_document(document)
         .map_err(|errors| UiError::RenderError(format!("invalid UI IR: {}", errors.join("; "))))?;
 
@@ -78,17 +91,34 @@ pub fn render_ui_ir_document(
     let mut pixmap = Pixmap::new(document.target_width, document.target_height)
         .ok_or_else(|| UiError::RenderError("pixmap allocation failed".into()))?;
 
-    let bg = &ctx.style.background;
-    pixmap.fill(Color::from_rgba8(bg.r, bg.g, bg.b, bg.a));
+    pixmap.fill(Color::from_rgba8(clear.r, clear.g, clear.b, clear.a));
 
     let mut draw_order: Vec<&UiIrNode> = document.nodes.iter().filter(|node| node.is_active).collect();
     // Keep authored IR order within each layer. Synthetic ids are an
     // implementation detail and must not affect visual stacking.
     draw_order.sort_by_key(|node| node.layer);
 
+    let bends = BendPlan::new(document, &draw_order);
+    render_node_passes(pixmap, &draw_order, document, ctx, atlas, &bends)
+}
+
+/// Draw `draw_order` onto `pixmap` (fills and assets, token borders, progress
+/// meters, then text) and return the image. Nodes under a radial bend in
+/// `bends` are drawn by `radial_bend` instead, at the first one's slot.
+pub(crate) fn render_node_passes(
+    mut pixmap: Pixmap,
+    draw_order: &[&UiIrNode],
+    document: &UiIrDocument,
+    ctx: &ComposeContext<'_>,
+    atlas: &AtlasLibrary<'_>,
+    bends: &BendPlan,
+) -> Result<RgbaImage, UiError> {
     let text_renderer = TextRenderer::new();
 
-    for node in &draw_order {
+    for node in draw_order {
+        if draw_if_bent(node, bends, document, ctx, atlas, &mut pixmap)? {
+            continue;
+        }
         with_node_clip(
             &mut pixmap,
             node.clip_rect.as_ref(),
@@ -96,6 +126,8 @@ pub fn render_ui_ir_document(
             |pixmap| draw_non_text_node(node, document, ctx, atlas, pixmap),
         );
     }
+    let draw_order: Vec<&UiIrNode> =
+        draw_order.iter().copied().filter(|node| !bends.is_member(node.id)).collect();
 
     // Token-driven borders are semantic overlays and should render after base
     // fills/assets so child card fills do not obscure parent outlines.
@@ -112,7 +144,7 @@ pub fn render_ui_ir_document(
             continue;
         }
         with_node_clip(&mut pixmap, node.clip_rect.as_ref(), rect, |pixmap| {
-            draw_ir_border(pixmap, rect, border, node.alpha, ctx, node.corner_radius);
+            draw_ir_border(pixmap, rect, border, node.alpha, ctx, node.corner_radius, node_corner_geometry(node));
         });
     }
 
@@ -205,14 +237,16 @@ fn draw_non_text_node(
     // and skip the flat authored fill. Falls through to the normal draw when no
     // fetcher / geometry is available (tests, non-vehicle exports).
     //
-    // The displayed hologram is the one carrying an authored holo tint
-    // (`background_fill_colour`); a sibling runtime-image without a tint (the
-    // self diagram's secondary "old man vehicle" placeholder) is not painted.
+    // The displayed hologram is the one carrying an authored holo tint (its
+    // background fill, as a resolved colour OR a style token such as `Bright` —
+    // resolved exactly as the flat fill below resolves it); a sibling
+    // runtime-image without a tint (the self diagram's secondary "old man
+    // vehicle" placeholder) is not painted.
     if node
         .node_type
         .eq_ignore_ascii_case("BuildingBlocks_WidgetRuntimeImage")
         && let Some(fetcher) = ctx.hologram_fetcher
-        && let Some(tint) = node.background_fill_colour
+        && let Some(tint) = resolved_background_fill(node, ctx)
     {
         // The hologram is a full-screen background 3D render, not 2D UI confined
         // to the inset MFD content sub-rect. Fill the image WIDTH and run from
@@ -278,12 +312,18 @@ fn draw_non_text_node(
         // list means no spoke nodes were loaded.
         let (spokes, spoke_material) = collect_radar_spokes(&document.nodes, ctx);
         let heading = collect_radar_heading_tape(&document.nodes);
+        // Each part's vertex colour is its own node's fill (WOR-2210).
+        let colours = crate::pipeline::RadarColours {
+            tint,
+            disc: radar_part_colour(&document.nodes, ctx, "radial_grid"),
+            sweep: radar_part_colour(&document.nodes, ctx, "radial_idle"),
+        };
         let win_w = rect.w.round().max(1.0) as u32;
         let win_h = rect.h.round().max(1.0) as u32;
         if let Some(plane) = fetcher.fetch_radar_plane(
             win_w,
             win_h,
-            tint,
+            colours,
             disc_material,
             sweep_material,
             spoke_material,
@@ -337,13 +377,6 @@ fn draw_non_text_node(
         return;
     }
 
-    if node
-        .node_type
-        .eq_ignore_ascii_case("BuildingBlocks_WidgetManufacturerLogo")
-    {
-        draw_manufacturer_logo_ir(node, document, ctx, atlas, pixmap);
-    }
-
     // A `WidgetList` is a pure layout container in the engine: it renders its
     // items, never its own authored background (the power screen's
     // `list_PowerAssignmentList` carries an enabled editor-yellow ColorSolid
@@ -353,16 +386,7 @@ fn draw_non_text_node(
     let skip_background_fill =
         (node.custom_shape.is_some() && node.asset_ref.is_some()) || is_list_container;
     if !skip_background_fill {
-        let resolved_background_fill = node.background_fill_colour.or_else(|| {
-            node.background_fill_colour_token
-                .as_deref()
-                .and_then(|token| resolve_surface_colour_token(ctx, token))
-                .map(|mut fill| {
-                    fill[3] *= node.background_fill_alpha.unwrap_or(1.0);
-                    fill
-                })
-        });
-        if let Some(fill) = resolved_background_fill
+        if let Some(fill) = resolved_background_fill(node, ctx)
             && fill[3] > 0.005
         {
             let fill_rect = inset_fill_rect_for_token_border(node, rect, tsk_rect);
@@ -457,7 +481,17 @@ fn draw_non_text_node(
             None
         } else if is_svg {
             effective_svg_bytes
-                .and_then(|bytes| rasterize_svg_for_node(node, bytes, iw, ih, fill_override))
+                .and_then(|bytes| {
+                    let logo_content = node
+                        .parent_id
+                        .and_then(|pid| document.nodes.iter().find(|n| n.id == pid))
+                        .is_some_and(|parent| {
+                            parent
+                                .node_type
+                                .eq_ignore_ascii_case("BuildingBlocks_WidgetManufacturerLogo")
+                        });
+                    rasterize_svg_for_node(node, bytes, iw, ih, fill_override, logo_content)
+                })
         } else {
             atlas.resolve(asset_ref, iw, ih).or_else(|| {
                 (normalised_asset_ref != asset_ref)
@@ -472,11 +506,10 @@ fn draw_non_text_node(
             // `BB_DRAW_RECT_PROBE`: `1` prints every asset draw, any other value is
             // a case-insensitive substring filter on the node name / asset path.
             // Render-neutral (stderr only when the var is set).
-            if let Ok(probe) = std::env::var("BB_DRAW_RECT_PROBE") {
-                let probe_lc = probe.to_ascii_lowercase();
-                if probe == "1"
-                    || node.name.to_ascii_lowercase().contains(&probe_lc)
-                    || normalised_asset_ref.to_ascii_lowercase().contains(&probe_lc)
+            if let Some(probe_lc) = draw_rect_probe_filter() {
+                if probe_lc == "1"
+                    || node.name.to_ascii_lowercase().contains(probe_lc)
+                    || normalised_asset_ref.to_ascii_lowercase().contains(probe_lc)
                 {
                     eprintln!(
                         "BB_DRAW_RECT_PROBE name={} rect=({:.0},{:.0},{:.0},{:.0}) raster={}x{} asset={}",
@@ -493,7 +526,7 @@ fn draw_non_text_node(
                 && fill_override.is_some()
                 && !is_nine_slice_custom_shape
             {
-                img = strip_custom_shape_uniform_matte(&img);
+                img = strip_custom_shape_uniform_matte(img);
             }
             img = apply_asset_layout_flip(node, img);
             let (rotated_img, rot_dx, rot_dy) = apply_node_rotation(node, img);
@@ -523,7 +556,7 @@ fn draw_non_text_node(
     if let Some(border) = &node.border
         && !border_uses_colour_tokens(border)
     {
-        draw_ir_border(pixmap, rect, border, node.alpha, ctx, node.corner_radius);
+        draw_ir_border(pixmap, rect, border, node.alpha, ctx, node.corner_radius, node_corner_geometry(node));
     }
 
     if node_draws_rect_stroke(node)
@@ -592,147 +625,6 @@ fn inset_fill_rect_for_token_border(node: &UiIrNode, rect: Rect, fallback: TskRe
     TskRect::from_xywh(rect.x + inset, rect.y + inset, inset_w, inset_h).unwrap_or(fallback)
 }
 
-fn brand_slug_from_ir(document: &UiIrDocument, ctx: &ComposeContext<'_>) -> String {
-    let source = document.selected_style_source.as_deref().unwrap_or(&ctx.style.name);
-    let token = source
-        .split(':')
-        .next_back()
-        .unwrap_or(source)
-        .trim()
-        .trim_start_matches("s_")
-        .to_ascii_lowercase();
-
-    token
-        .chars()
-        .filter(|ch| ch.is_ascii_alphanumeric() || *ch == '_')
-        .collect::<String>()
-}
-
-fn draw_manufacturer_logo_ir(
-    node: &UiIrNode,
-    document: &UiIrDocument,
-    ctx: &ComposeContext<'_>,
-    atlas: &AtlasLibrary<'_>,
-    pixmap: &mut Pixmap,
-) {
-    let draw_rect = ir_rect_to_layout_rect(node.computed_rect);
-    if draw_rect.w < 0.5 || draw_rect.h < 0.5 {
-        return;
-    }
-
-    let brand = brand_slug_from_ir(document, ctx);
-    let logo_brand = brand_logo_slug(&brand);
-    let brand_title = brand_title(logo_brand);
-    let candidates = [
-        format!("UI/Textures/Signs/Brands/{logo_brand}/{brand_title}_logo.svg"),
-        format!("UI/Textures/Vector/General/BrandLogos/logo_{logo_brand}_a.svg"),
-        format!("UI/Textures/Signs/Brands/{logo_brand}/{brand_title}_logo.dds"),
-    ];
-
-    let iw = draw_rect.w.round().max(1.0) as u32;
-    let ih = draw_rect.h.round().max(1.0) as u32;
-    let tint = manufacturer_logo_tint(node, ctx);
-    let fill_override = Some(tint);
-
-    for raw_path in candidates {
-        let norm = UiAssetResolver::normalise_path(&raw_path);
-        if UiAssetResolver::is_reference_overlay(&norm) {
-            continue;
-        }
-
-        if norm.ends_with(".svg") {
-            // The engine renders the logo SVG per its AUTHORED asset layout —
-            // contain-fit at the authored contain position (the medical
-            // footer's Logo authors Contain/0/0: the square Bioticorp SVG
-            // width-fits its 120×140 box top-anchored, reference rows
-            // 1016–1055). No alpha-balance recentring (a prior recentring
-            // offset drew the glyph ~11px low and the stretch ~15% tall).
-            let contained = node
-                .asset_layout
-                .as_ref()
-                .and_then(|layout| layout.scaling_behavior.as_deref())
-                .is_some_and(|behavior| behavior.eq_ignore_ascii_case("Contain"));
-            let rasterized = atlas.fetch_raw(&norm).and_then(|svg_bytes| {
-                if contained {
-                    let layout = node.asset_layout.as_ref().expect("contain layout");
-                    let (cx, cy) = flip_adjusted_contain_position(layout);
-                    crate::bb_svg::rasterize_svg_contained(
-                        &svg_bytes,
-                        iw,
-                        ih,
-                        fill_override,
-                        cx,
-                        cy,
-                    )
-                } else {
-                    crate::bb_svg::rasterize_svg(&svg_bytes, iw, ih, fill_override)
-                }
-            });
-            if let Some(img) = rasterized {
-                blit_atlas_image_tinted(
-                    pixmap,
-                    &img,
-                    draw_rect.x as i32,
-                    draw_rect.y as i32,
-                    [1.0, 1.0, 1.0, 1.0],
-                    node.alpha,
-                );
-                return;
-            }
-            continue;
-        }
-
-        if let Some(img) = atlas.resolve(&norm, iw, ih) {
-            blit_atlas_image_tinted(
-                pixmap,
-                &img,
-                draw_rect.x as i32,
-                draw_rect.y as i32,
-                tint,
-                node.alpha,
-            );
-            return;
-        }
-    }
-}
-
-pub(crate) fn manufacturer_logo_tint(node: &UiIrNode, ctx: &ComposeContext<'_>) -> [f32; 4] {
-    node.icon_tint_colour
-        .or_else(|| {
-            node.icon_tint_colour_token
-                .as_deref()
-                .and_then(|token| resolve_colour_token(ctx, token))
-        })
-        .or(node.background_fill_colour)
-        .or_else(|| {
-            node.background_fill_colour_token
-                .as_deref()
-                .and_then(|token| resolve_colour_token(ctx, token))
-        })
-        .or(node.stroke_colour)
-        .or_else(|| {
-            node.stroke_colour_token
-                .as_deref()
-                .and_then(|token| resolve_colour_token(ctx, token))
-        })
-        .unwrap_or([1.0, 1.0, 1.0, 1.0])
-}
-
-fn brand_logo_slug(slug: &str) -> &str {
-    match slug {
-        "bioc" => "bioticorp",
-        other => other,
-    }
-}
-
-fn brand_title(slug: &str) -> String {
-    let mut chars = slug.chars();
-    match chars.next() {
-        Some(first) => first.to_ascii_uppercase().to_string() + chars.as_str(),
-        None => String::new(),
-    }
-}
-
 /// FOREGROUND (glyph/icon) token resolution. The enum truth is
 /// [`crate::style::colour_roles::bb_colour_style_enum_index`]; divergences
 /// here are reference-verified:
@@ -768,6 +660,22 @@ pub(crate) fn resolve_colour_token(ctx: &ComposeContext<'_>, token: &str) -> Opt
     }
     crate::style::colour_roles::bb_colour_style_enum_index(&key)
         .and_then(|slot| style_colour_slot_rgba(ctx, slot))
+}
+
+/// A node's background fill: the resolved `background_fill_colour`, else its
+/// `background_fill_colour_token` resolved as a surface colour and scaled by
+/// `background_fill_alpha`. Shared by the flat fill and the runtime-image
+/// hologram tint so both read the authored fill the same way.
+fn resolved_background_fill(node: &UiIrNode, ctx: &ComposeContext<'_>) -> Option<[f32; 4]> {
+    node.background_fill_colour.or_else(|| {
+        node.background_fill_colour_token
+            .as_deref()
+            .and_then(|token| resolve_surface_colour_token(ctx, token))
+            .map(|mut fill| {
+                fill[3] *= node.background_fill_alpha.unwrap_or(1.0);
+                fill
+            })
+    })
 }
 
 /// SURFACE (shape-fill) token resolution: pure enum indexing — `Accent1`
@@ -960,6 +868,25 @@ pub(crate) fn rasterize_custom_shape_svg(
     fill_override: Option<[f32; 4]>,
 ) -> Option<RgbaImage> {
     let Some(shape) = node.custom_shape.as_ref() else {
+        // A plain widget's `svgFill` (e.g. a frame-art DisplayWidget) carries
+        // its nine-slice on the asset layout: corners keep source size. Only
+        // when the box is at least the source size — a 24px icon nine-sliced
+        // into a 20×12 box loses its whole centre band; the engine's
+        // downscale behaviour is unverified, so those keep the stretch.
+        if let Some(layout) = node.asset_layout.as_ref()
+            && let Some(nine_slice_rect) = layout.nine_slice_rect
+            && crate::bb_svg::svg_source_size(svg_bytes)
+                .is_some_and(|(w, h)| target_w >= w && target_h >= h)
+        {
+            return crate::bb_svg::rasterize_svg_nine_slice(
+                svg_bytes,
+                target_w,
+                target_h,
+                fill_override,
+                nine_slice_rect,
+                layout.nine_slice_scale.unwrap_or(1.0),
+            );
+        }
         return crate::bb_svg::rasterize_svg(svg_bytes, target_w, target_h, fill_override);
     };
 
@@ -992,6 +919,7 @@ pub(crate) fn rasterize_svg_for_node(
     target_w: u32,
     target_h: u32,
     fill_override: Option<[f32; 4]>,
+    logo_content: bool,
 ) -> Option<RgbaImage> {
     // `scalingBehavior: Contain` is the universal authored default on
     // `svgFill`, but the engine's rendering differs by widget role:
@@ -1006,6 +934,12 @@ pub(crate) fn rasterize_svg_for_node(
     // card/system glyphs (the battery/output card icons) are squashed to their
     // box in-game — the battery glyph fills its flex-shrunk slot at the box
     // aspect, not the SVG's — so they keep the nine-slice/stretch pipeline.
+    // `logo_content`: the shape is the content a `WidgetManufacturerLogo`
+    // instantiates (its ManufacturerLogoWidgetStandard root). It follows the
+    // same rule: the medical footer's Bioticorp logo contain-fits its 120×140
+    // box top-anchored in-game (reference rows 1016–1055); stretched it draws
+    // rows 1022–1067. (`canvas-proxy-root` alone is too broad: the power
+    // MFD's battery/system icons carry it and stretch in-game.)
     let is_icon_element_instance = node
         .resolved_style_tags
         .iter()
@@ -1014,7 +948,7 @@ pub(crate) fn rasterize_svg_for_node(
                 .as_deref()
                 .is_some_and(|name| name.eq_ignore_ascii_case("icon-element-instance"))
         });
-    if (node.custom_shape.is_none() || is_icon_element_instance)
+    if (node.custom_shape.is_none() || is_icon_element_instance || logo_content)
         && node
             .asset_layout
             .as_ref()
@@ -1118,7 +1052,7 @@ fn apply_node_rotation(node: &UiIrNode, img: RgbaImage) -> (RgbaImage, i32, i32)
 /// by alpha before interpolating so a rotated glyph does not pick up the RGB of
 /// transparent neighbours (which would darken its edges). Returns `None` outside
 /// the image.
-fn sample_bilinear_rgba(img: &RgbaImage, x: f32, y: f32) -> Option<image::Rgba<u8>> {
+pub(crate) fn sample_bilinear_rgba(img: &RgbaImage, x: f32, y: f32) -> Option<image::Rgba<u8>> {
     let (w, h) = (img.width() as i32, img.height() as i32);
     if x < -0.5 || y < -0.5 || x > w as f32 - 0.5 || y > h as f32 - 0.5 {
         return None;
@@ -1159,7 +1093,7 @@ fn sample_bilinear_rgba(img: &RgbaImage, x: f32, y: f32) -> Option<image::Rgba<u
 }
 
 
-pub(crate) fn strip_custom_shape_uniform_matte(img: &RgbaImage) -> RgbaImage {
+pub(crate) fn strip_custom_shape_uniform_matte(img: RgbaImage) -> RgbaImage {
     let (width, height) = img.dimensions();
     let total_pixels = (width as usize).saturating_mul(height as usize).max(1);
 
@@ -1176,7 +1110,7 @@ pub(crate) fn strip_custom_shape_uniform_matte(img: &RgbaImage) -> RgbaImage {
     }
 
     if opaque_counts.is_empty() || transparent_count == 0 {
-        return img.clone();
+        return img;
     }
 
     // Pick the dominant opaque colour as the matte candidate. `opaque_counts` is
@@ -1188,14 +1122,14 @@ pub(crate) fn strip_custom_shape_uniform_matte(img: &RgbaImage) -> RgbaImage {
         .max_by(|(px_a, count_a), (px_b, count_b)| count_a.cmp(count_b).then_with(|| px_a.cmp(px_b)))
         .map(|(px, count)| (*px, *count))
     else {
-        return img.clone();
+        return img;
     };
 
     let total_opaque: usize = opaque_counts.values().sum();
     let matte_fraction = matte_count as f32 / total_opaque.max(1) as f32;
     let full_image_fraction = matte_count as f32 / total_pixels as f32;
     if matte_fraction < 0.85 || full_image_fraction < 0.9 {
-        return img.clone();
+        return img;
     }
 
     let is_matte = |px: image::Rgba<u8>| {
@@ -1231,7 +1165,7 @@ pub(crate) fn strip_custom_shape_uniform_matte(img: &RgbaImage) -> RgbaImage {
     }
 
     if queue.is_empty() {
-        return img.clone();
+        return img;
     }
 
     while let Some((x, y)) = queue.pop_front() {
@@ -1281,7 +1215,7 @@ pub(crate) fn strip_custom_shape_uniform_matte(img: &RgbaImage) -> RgbaImage {
         }
     }
 
-    let mut out = img.clone();
+    let mut out = img;
     for y in 0..height {
         for x in 0..width {
             let idx = (y as usize)
@@ -1555,7 +1489,7 @@ fn draw_text_node(
         .unwrap_or(VerticalAlign::Centre)
     };
 
-    let mut colour = resolved_text_colour(node, node.text_style.as_ref(), ctx);
+    let mut colour = resolved_text_colour(node.text_style.as_ref(), ctx);
     colour[3] = ((colour[3] as f32) * node.alpha.clamp(0.0, 1.0)).round() as u8;
 
     let requested_font_symbol = font_symbol_from_text_style(node.text_style.as_ref()).unwrap_or("<none>");
@@ -1751,23 +1685,6 @@ fn is_large_wrapped_title3_heading(
         && text.split_whitespace().count() >= 3
 }
 
-pub(crate) fn resolved_text_colour(
-    node: &UiIrNode,
-    style: Option<&crate::ui_ir::UiIrTextStyle>,
-    ctx: &ComposeContext<'_>,
-) -> [u8; 4] {
-    let _ = node;
-    style
-        .and_then(|style| style.colour)
-        .or_else(|| {
-            style
-                .and_then(|style| style.colour_token.as_deref())
-                .and_then(|token| resolve_colour_token(ctx, token))
-        })
-        .map(rgba_to_u8)
-        .unwrap_or([255, 255, 255, 255])
-}
-
 pub fn debug_text_rects(node: &UiIrNode) -> Option<DebugTextRects> {
     let renderer = TextRenderer::new();
     debug_text_rects_with_renderer(node, &renderer, None)
@@ -1917,25 +1834,6 @@ fn center_anchored_heading_textfield_text_rect(
     if !node.node_type.eq_ignore_ascii_case("widget_text_field") {
         return None;
     }
-    // The anchored half-rect model belongs to the nested inline heading pair
-    // (the medical header: a Heading1 parent text field with a same-style
-    // text-field child sharing its band — both render in the band's lower
-    // half). A lone centre-anchored heading (the MFD footer's screen name)
-    // centres its glyph block ON the anchor line instead — verified against the
-    // Clipper target/power footer captures (cap centre == card midline).
-    if let Some(document) = document {
-        let has_same_style_text_child = document.nodes.iter().any(|candidate| {
-            candidate.parent_id == Some(node.id)
-                && candidate.node_type.eq_ignore_ascii_case("widget_text_field")
-                && candidate
-                    .text_style
-                    .as_ref()
-                    .is_some_and(|child| same_label_style(child, style))
-        });
-        if !has_same_style_text_child {
-            return None;
-        }
-    }
     if !style
         .label_style
         .as_deref()
@@ -1952,6 +1850,27 @@ fn center_anchored_heading_textfield_text_rect(
     }
     if node.anchor[1] > 0.0 && !(node.anchor[0] > 1.0 && node.pivot[0] >= 0.99) {
         return None;
+    }
+    // The anchored half-rect model belongs to the nested inline heading pair
+    // (the medical header: a Heading1 parent text field with a same-style
+    // text-field child sharing its band — both render in the band's lower
+    // half). A lone centre-anchored heading (the MFD footer's screen name)
+    // centres its glyph block ON the anchor line instead — verified against the
+    // Clipper target/power footer captures (cap centre == card midline).
+    // Last because it is the only O(nodes) test here; the cheap field checks
+    // above reject nearly every node first.
+    if let Some(document) = document {
+        let has_same_style_text_child = document.nodes.iter().any(|candidate| {
+            candidate.parent_id == Some(node.id)
+                && candidate.node_type.eq_ignore_ascii_case("widget_text_field")
+                && candidate
+                    .text_style
+                    .as_ref()
+                    .is_some_and(|child| same_label_style(child, style))
+        });
+        if !has_same_style_text_child {
+            return None;
+        }
     }
 
     let top = rect.y + rect.h * anchor_to_parent_y;
@@ -2224,6 +2143,19 @@ fn right_anchored_label_caption_pair_offset(
     // EXPERIMENT: zero the vertical offset (keep horizontal). The Y offset pushed
     // the right-anchored MEDGELS label down a stretched header band.
     (-(line_box_delta + stroke_pair_span), 0.0)
+}
+
+/// `BB_DRAW_RECT_PROBE` filter, read once and lower-cased (`1` = every draw,
+/// anything else is a substring filter on node name / asset path).
+fn draw_rect_probe_filter() -> Option<&'static str> {
+    static FILTER: OnceLock<Option<String>> = OnceLock::new();
+    FILTER
+        .get_or_init(|| {
+            std::env::var("BB_DRAW_RECT_PROBE")
+                .ok()
+                .map(|v| v.to_ascii_lowercase())
+        })
+        .as_deref()
 }
 
 fn font_telemetry_enabled() -> bool {
@@ -2514,9 +2446,20 @@ pub(crate) fn draw_ir_border(
     alpha: f32,
     ctx: &ComposeContext<'_>,
     corner_radius: Option<f32>,
+    corner_geometry: Option<([f32; 4], [bool; 4])>,
 ) {
+    // Per-corner radii/chamfers win, as for the background fill: the outline
+    // follows the same chamfered cut (the RSI annunciator buttons).
+    if let Some((radii, chamfers)) = corner_geometry
+        && radii.iter().any(|r| *r > 0.0)
+        && draw_shaped_uniform_border(pixmap, rect, border, alpha, ctx, |r| {
+            corner_geometry_path(r, radii, chamfers)
+        })
+    {
+        return;
+    }
     if let Some(radius) = corner_radius.filter(|r| *r > 0.0)
-        && draw_rounded_uniform_border(pixmap, rect, border, radius, alpha, ctx)
+        && draw_shaped_uniform_border(pixmap, rect, border, alpha, ctx, |r| rounded_rect_path(r, radius))
     {
         return;
     }
@@ -2756,23 +2699,12 @@ fn fill_rect_ts(pixmap: &mut Pixmap, rect: TskRect, rgba: [f32; 4], alpha: f32) 
 /// so a large radius on a small square yields a circle — the velocity / g-force
 /// ball centre dot). Falls back to a plain rect fill when the path degenerates.
 
-fn blit_atlas_image_tinted(
-    pixmap: &mut Pixmap,
-    img: &RgbaImage,
-    dx: i32,
-    dy: i32,
-    tint: [f32; 4],
-    alpha: f32,
-) {
-    blit_atlas_image_tinted_with_mode(
-        pixmap,
-        img,
-        dx,
-        dy,
-        tint,
-        alpha,
-        BlendMode::SourceOver,
-    );
+/// Per-blit LUT of the tinted-texel encode for one channel: the straight sRGB
+/// result (0..1) of modulating each of the 256 texel bytes by `tint_lin`.
+pub(crate) fn tint_channel_lut(tint_lin: f32) -> [f32; 256] {
+    std::array::from_fn(|v| {
+        linear_channel_to_srgb((u8_to_linear(v as u8) * tint_lin).clamp(0.0, 1.0))
+    })
 }
 
 pub(crate) fn blit_atlas_image_tinted_with_mode(
@@ -2788,6 +2720,14 @@ pub(crate) fn blit_atlas_image_tinted_with_mode(
         srgb_channel_to_linear(tint[0].clamp(0.0, 1.0)),
         srgb_channel_to_linear(tint[1].clamp(0.0, 1.0)),
         srgb_channel_to_linear(tint[2].clamp(0.0, 1.0)),
+    ];
+    // The tinted-texel encode is a pure function of the texel byte once
+    // `tint_lin` is fixed, so evaluate its 256 outcomes per channel up front
+    // instead of once per pixel. Same expression, same f32 bits.
+    let tint_lut = [
+        tint_channel_lut(tint_lin[0]),
+        tint_channel_lut(tint_lin[1]),
+        tint_channel_lut(tint_lin[2]),
     ];
     let opacity = alpha.clamp(0.0, 1.0);
     let pw = pixmap.width() as i32;
@@ -2813,11 +2753,11 @@ pub(crate) fn blit_atlas_image_tinted_with_mode(
                 continue;
             }
             let src = [
-                (linear_channel_to_srgb((u8_to_linear(texel.0[0]) * tint_lin[0]).clamp(0.0, 1.0)) * a * 255.0)
+                (tint_lut[0][texel.0[0] as usize] * a * 255.0)
                     .round().clamp(0.0, 255.0) as u8,
-                (linear_channel_to_srgb((u8_to_linear(texel.0[1]) * tint_lin[1]).clamp(0.0, 1.0)) * a * 255.0)
+                (tint_lut[1][texel.0[1] as usize] * a * 255.0)
                     .round().clamp(0.0, 255.0) as u8,
-                (linear_channel_to_srgb((u8_to_linear(texel.0[2]) * tint_lin[2]).clamp(0.0, 1.0)) * a * 255.0)
+                (tint_lut[2][texel.0[2] as usize] * a * 255.0)
                     .round().clamp(0.0, 255.0) as u8,
                 (a * 255.0).round().clamp(0.0, 255.0) as u8,
             ];

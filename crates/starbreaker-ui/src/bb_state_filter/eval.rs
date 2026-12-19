@@ -306,6 +306,12 @@ pub(super) fn contains_unset_non_state_variable(
         }
         serde_json::Value::Object(obj) => {
             let ty = obj.get("_Type_").and_then(|v| v.as_str()).unwrap_or("");
+            // The integer switch is the at-rest resolution of its integer
+            // input (see `eval_bool_ref`), so that input is not "unset": the
+            // event overlay it gates must stay at its resolved value.
+            if ty == "BuildingBlocks_BindingsBooleanFromIntegerSwitch" {
+                return false;
+            }
             if let Some(binding) = obj.get("binding").and_then(|v| v.as_str()) {
                 if !binding.is_empty() && !is_state_binding(binding) {
                     if ty == "BuildingBlocks_BindingsBooleanVariable" {

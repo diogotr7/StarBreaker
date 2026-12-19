@@ -1,10 +1,16 @@
-//! Socpak reader: opens ship interior containers from P4k, extracts geometry and lights.
+//! Socpak reader: extracts geometry, lights and authored projector records from P4k.
 //!
 //! Flow: P4k → socpak (ZIP) → main .soc (CrCh) → IncludedObjects + CryXMLB → InteriorPayload
 //!
 //! Also resolves CryEngine pak-mounted geometry (`read_geometry_file` /
 //! `read_socpak_internal_geometry`): designer "brush" meshes baked inside a
 //! `.socpak` are absent from the main P4k tree and must be read from the archive.
+//! Brushes and baked lights get matching `GeomLink` keys (`socpak/geom_link.rs`).
+//! Baked environment probes and their cube files: `socpak/environment_probe.rs`.
+//! Authored fog volumes (`FogVolumeComponentParams`): `socpak/fog_volume.rs`.
+//! Child containers a manifest names, including inline nested lists of a
+//! system manifest: `socpak/child_manifest.rs`; the tree walks
+//! (`collect_interior_tree_from_socpak`, the inspect walk) merge them.
 
 use std::collections::{HashMap, HashSet};
 
@@ -24,20 +30,33 @@ use crate::types::{InteriorMesh, InteriorPayload, LightInfo, LightStateInfo};
 #[cfg(test)]
 #[path = "socpak_light_tests.rs"]
 mod light_field_tests;
+#[cfg(test)]
+mod child_manifest_tests;
+mod child_manifest;
+pub(crate) use child_manifest::read_child_socpak_refs;
+use child_manifest::{ChildSocpakRef, merge_child_refs};
 
 pub(crate) mod light_component;
+mod light_clip_box;
 pub(crate) mod light_anchor;
 pub(crate) mod entity_links;
 #[cfg(test)]
 #[path = "socpak_entity_tests.rs"]
 mod entity_tests;
+#[cfg(test)]
+#[path = "socpak_geom_link_tests.rs"]
+mod geom_link_tests;
+mod geom_link;
 mod room_containment;
 pub(crate) mod room_volume;
+pub(crate) mod environment_probe;
+pub(crate) mod fog_volume;
 #[path = "socpak_light_fields.rs"]
 pub(crate) mod light_fields;
 
-// TODO: retain the compatibility proxy until physical intensity calibration
-// establishes the relationship between authored intensity and bulb size.
+// TODO(WOR-1049, Radagast): prove these proxy factors from source units or
+// retire them after physical calibration. They are not engine defaults.
+// Tracked by docs/retirement/retained-input-provenance.json and its scoped guard.
 const LIGHT_AUTHORED_INTENSITY_SCALE: f32 = 1500.0;
 const AMBIENT_PROXY_DIRECT_FACTOR: f32 = 0.25;
 
@@ -252,7 +271,11 @@ pub fn load_interior_from_socpak(
 
     let mut meshes = Vec::new();
     let mut lights = Vec::new();
+    let mut environment_probes = Vec::new();
+    let mut fog_volumes = Vec::new();
     let mut room_volumes = Vec::new();
+    let mut projectors = Vec::new();
+    let mut projector_refusals = Vec::new();
     let mut tint_palette_names = Vec::new();
 
     for soc_entry in &soc_entries {
@@ -285,6 +308,23 @@ pub fn load_interior_from_socpak(
                         .into_iter()
                         .map(|light| transform_non_item_port_light(light, non_item_port_transform_delta)),
                 );
+                environment_probes.extend(
+                    payload
+                        .environment_probes
+                        .into_iter()
+                        .map(|probe| probe.transformed(non_item_port_transform_delta)),
+                );
+                fog_volumes.extend(
+                    payload
+                        .fog_volumes
+                        .into_iter()
+                        .map(|volume| volume.transformed(non_item_port_transform_delta)),
+                );
+                projector_refusals.extend(payload.projector_refusals);
+                projectors.extend(payload.projectors.into_iter().map(|mut projector| {
+                    projector.source_to_container_transform = non_item_port_transform_delta;
+                    projector
+                }));
                 room_volumes.extend(
                     payload
                         .room_volumes
@@ -314,13 +354,19 @@ pub fn load_interior_from_socpak(
         );
     }
 
+    environment_probe::attach_cubes(&mut environment_probes, &inner, &p4k_path);
+
     Ok(InteriorPayload {
         name,
         parent_entity_name: None,
         parent_node_name: None,
         meshes,
         lights,
+        environment_probes,
+        fog_volumes,
         room_volumes,
+        projectors,
+        projector_refusals,
         container_transform,
         tint_palette_names,
     })
@@ -330,7 +376,9 @@ pub fn load_interior_from_socpak(
 ///
 /// Child manifests carry local quaternion transforms. Those transforms are
 /// composed into world/container space here so downstream interior export can
-/// flatten the recursive tree without losing repeated instances.
+/// flatten the recursive tree without losing repeated instances. A child's
+/// children are the parent's inline list for it plus its own manifest list
+/// (`child_manifest::merge_child_refs`).
 pub(crate) fn load_interior_tree_from_socpak_filtered_with_progress<F>(
     p4k: &MappedP4k,
     socpak_path: &str,
@@ -352,6 +400,7 @@ where
         container_transform,
         non_item_port_transform_delta,
         root_item_port_reference_candidates,
+        Vec::new(),
         0,
         &mut ancestors,
         &mut payloads,
@@ -379,7 +428,7 @@ pub(crate) fn inspect_interior_tree_from_socpak(
     socpak_path: &str,
 ) -> Result<SocpakHierarchyNode, Error> {
     let mut ancestors = HashSet::new();
-    inspect_interior_tree_from_socpak_inner(p4k, socpak_path, None, None, 0, &mut ancestors)
+    inspect_interior_tree_from_socpak_inner(p4k, socpak_path, None, None, Vec::new(), 0, &mut ancestors)
 }
 
 fn inspect_interior_tree_from_socpak_inner(
@@ -387,6 +436,7 @@ fn inspect_interior_tree_from_socpak_inner(
     socpak_path: &str,
     entity_name: Option<String>,
     class_name: Option<String>,
+    inline_children: Vec<ChildSocpakRef>,
     depth: usize,
     ancestors: &mut HashSet<String>,
 ) -> Result<SocpakHierarchyNode, Error> {
@@ -413,7 +463,7 @@ fn inspect_interior_tree_from_socpak_inner(
         identity,
         std::slice::from_ref(&identity),
     )?;
-    let child_refs = read_child_socpak_refs(p4k, socpak_path)?;
+    let child_refs = merge_child_refs(inline_children, read_child_socpak_refs(p4k, socpak_path)?);
     let mut children = Vec::with_capacity(child_refs.len());
     for child in child_refs {
         children.push(inspect_interior_tree_from_socpak_inner(
@@ -421,6 +471,7 @@ fn inspect_interior_tree_from_socpak_inner(
             &child.socpak_path,
             Some(child.entity_name),
             Some(child.class_name),
+            child.inline_children,
             depth + 1,
             ancestors,
         )?);
@@ -454,6 +505,7 @@ fn collect_interior_tree_from_socpak<F>(
     container_transform: [[f32; 4]; 4],
     non_item_port_transform_delta: [[f32; 4]; 4],
     root_item_port_reference_candidates: &[[[f32; 4]; 4]],
+    inline_children: Vec<ChildSocpakRef>,
     depth: usize,
     ancestors: &mut HashSet<String>,
     payloads: &mut Vec<InteriorPayload>,
@@ -492,7 +544,7 @@ where
     let light_count = payload.lights.len();
     payloads.push(payload);
 
-    let child_refs = read_child_socpak_refs(p4k, socpak_path)?;
+    let child_refs = merge_child_refs(inline_children, read_child_socpak_refs(p4k, socpak_path)?);
     progress(SocpakTreeProgress {
         socpak_path: socpak_path.to_string(),
         depth,
@@ -528,6 +580,7 @@ where
             child_transform,
             non_item_port_transform_delta,
             std::slice::from_ref(&child_transform),
+            child.inline_children,
             depth + 1,
             ancestors,
             payloads,
@@ -730,6 +783,23 @@ pub(crate) fn read_geometry_file(p4k: &MappedP4k, p4k_path: &str) -> Option<Vec<
     read_socpak_internal_geometry(p4k, p4k_path)
 }
 
+/// Scene projectors of one IncludedObjects chunk, each with its box proof.
+/// The proof fits the chunk's authoring frame, so it takes the whole chunk.
+pub(crate) fn scene_projectors(
+    soc_name: &str,
+    chunk_id: i32,
+    projectors: Vec<crate::IncludedProjector>,
+) -> Vec<crate::SceneProjector> {
+    let boxes = crate::prove_boxes(&projectors);
+    projectors
+        .into_iter()
+        .zip(boxes)
+        .map(|(authored, projection_box)| {
+            crate::SceneProjector::new(soc_name.to_string(), chunk_id, authored, projection_box)
+        })
+        .collect()
+}
+
 /// Parse a .soc file's CrCh chunks. Returns meshes/lights + tint palette names.
 fn parse_soc(
     data: &[u8],
@@ -748,16 +818,41 @@ fn parse_soc(
 
     let mut meshes = Vec::new();
     let mut lights = Vec::new();
+    let mut environment_probes = Vec::new();
+    let mut fog_volumes = Vec::new();
     let mut room_volumes = Vec::new();
+    let mut projectors = Vec::new();
+    let mut projector_refusals = Vec::new();
     let mut palette_names = Vec::new();
+    let mut included_chunks = 0usize;
 
     for chunk in crch_file.chunks() {
         let chunk_data = crch_file.chunk_data(chunk);
 
         match chunk.chunk_type {
+            crch::INCLUDED_OBJECTS if chunk.version != 1 || chunk.big_endian => {
+                let reason = format!("projector_chunk_layout_unsupported: version {} / big_endian {}", chunk.version, chunk.big_endian);
+                log::warn!("{name}: chunk {}: {reason}", chunk.id);
+                projector_refusals.push(crate::SceneProjectorRefusal {
+                    source_soc: name.to_string(), source_chunk_id: chunk.id,
+                    refusal: crate::ProjectorRefusal { record_offset: None, reason },
+                });
+            }
             crch::INCLUDED_OBJECTS => match IncludedObjects::from_bytes(chunk_data) {
                 Ok(io) => {
-                    meshes.extend(included_objects_to_meshes(&io));
+                    // A GeomLink BrushID indexes the .soc's object list. With a
+                    // second list in one .soc the id would be ambiguous: no keys.
+                    let keyed = included_chunks == 0;
+                    if !keyed {
+                        log::warn!("{name}: chunk {}: second IncludedObjects list, its brushes get no GeomLink key", chunk.id);
+                    }
+                    included_chunks += 1;
+                    meshes.extend(included_objects_to_meshes(&io, keyed.then_some(name)));
+                    projector_refusals.extend(io.projector_refusals.into_iter().map(|refusal| {
+                        log::warn!("{name}: chunk {}: {}", chunk.id, refusal.reason);
+                        crate::SceneProjectorRefusal { source_soc: name.to_string(), source_chunk_id: chunk.id, refusal }
+                    }));
+                    projectors.extend(scene_projectors(name, chunk.id, io.projectors));
                     if palette_names.is_empty() {
                         palette_names = io.tint_palette_paths.clone();
                     }
@@ -769,6 +864,8 @@ fn parse_soc(
                     let (entity_meshes, entity_lights) = extract_cryxml_entities(&xml);
                     meshes.extend(entity_meshes);
                     lights.extend(entity_lights);
+                    environment_probes.extend(environment_probe::extract(&xml));
+                    fog_volumes.extend(fog_volume::extract(&xml));
                     room_volumes.extend(room_volume::extract_room_volumes(&xml, room_guids));
                 }
                 Err(e) => log::warn!("failed to parse CryXMLB in {name}: {e}"),
@@ -776,6 +873,7 @@ fn parse_soc(
             _ => {}
         }
     }
+    geom_link::resolve(name, &meshes, &mut lights);
 
     Ok((InteriorPayload {
         name: name.to_string(),
@@ -783,7 +881,11 @@ fn parse_soc(
         parent_node_name: None,
         meshes,
         lights,
+        environment_probes,
+        fog_volumes,
         room_volumes,
+        projectors,
+        projector_refusals,
         container_transform,
         tint_palette_names: Vec::new(), // Set by caller from palette_names
     }, palette_names))
@@ -1127,6 +1229,7 @@ fn push_item_port_mesh(
         ui_canvas_guid: None,
         ui_location_loc_key: None,
         entity: Default::default(),
+        brush_key: None,
     });
 }
 
@@ -1304,7 +1407,9 @@ fn score_reference_transform_bounds(
 
 // ── IncludedObjects → InteriorMesh ──────────────────────────────────────────
 
-fn included_objects_to_meshes(io: &IncludedObjects) -> Vec<InteriorMesh> {
+/// `brush_key_prefix` is the `.soc` name when this chunk's object indices are
+/// the ids a `GeomLink` names, `None` when they are not.
+fn included_objects_to_meshes(io: &IncludedObjects, brush_key_prefix: Option<&str>) -> Vec<InteriorMesh> {
     log::debug!(
         "  IncludedObjects: {} CGFs, {} objects, {} materials, {} palettes",
         io.cgf_paths.len(),
@@ -1341,7 +1446,8 @@ fn included_objects_to_meshes(io: &IncludedObjects) -> Vec<InteriorMesh> {
 
     io.objects
         .iter()
-        .filter_map(|obj| {
+        .enumerate()
+        .filter_map(|(index, obj)| {
             let cgf_path = io.cgf_paths.get(obj.cgf_index as usize)?.clone();
             let transform = f64_3x4_to_f32_4x4(&obj.transform);
             Some(InteriorMesh {
@@ -1356,6 +1462,7 @@ fn included_objects_to_meshes(io: &IncludedObjects) -> Vec<InteriorMesh> {
                 ui_canvas_guid: None,
                 ui_location_loc_key: None,
                 entity: Default::default(),
+                brush_key: brush_key_prefix.map(|soc| geom_link::brush_key(soc, index)),
             })
         })
         .collect()
@@ -1514,6 +1621,10 @@ fn process_entity_children(
             .get("EntityClassGUID")
             .filter(|guid| is_nonzero_guid(guid))
             .map(|guid| guid.to_string());
+        // The instance's tint palette override is authored on the entity's
+        // `<RenderProxy Palette="...">`, the same record-path form as a brush's
+        // `tint_palette_paths` entry, so it resolves through the same path.
+        let tint_palette_name = extract_entity_render_proxy_palette(xml, entity);
         if let Some(geom_path) = extract_entity_geometry(xml, entity) {
             meshes.push(InteriorMesh {
                 cgf_path: geom_path,
@@ -1521,10 +1632,11 @@ fn process_entity_children(
                 transform,
                 entity_class_guid,
                 entity_class_name: None,
-                tint_palette_name: None,
+                tint_palette_name,
                 ui_canvas_guid,
                 ui_location_loc_key: None,
                 entity: entity_links::entity_ref(xml, entity),
+                brush_key: None,
             });
         } else if entity_class_guid.is_some() {
             // No inline geometry — resolve via DataCore using EntityClassGUID
@@ -1534,13 +1646,27 @@ fn process_entity_children(
                 transform,
                 entity_class_guid,
                 entity_class_name: None,
-                tint_palette_name: None,
+                tint_palette_name,
                 ui_canvas_guid,
                 ui_location_loc_key: None,
                 entity: entity_links::entity_ref(xml, entity),
+                brush_key: None,
             });
         }
     }
+}
+
+/// The per-instance tint palette record path on an entity's direct
+/// `<RenderProxy Palette="...">` child. An empty value is no override.
+fn extract_entity_render_proxy_palette(
+    xml: &CryXml,
+    entity: &starbreaker_cryxml::CryXmlNode,
+) -> Option<String> {
+    xml.node_children(entity)
+        .filter(|node| xml.node_tag(node) == "RenderProxy")
+        .flat_map(|node| xml.node_attributes(node))
+        .find(|(key, value)| *key == "Palette" && !value.is_empty())
+        .map(|(_, value)| value.to_owned())
 }
 
 fn extract_entity_geometry(
@@ -1786,13 +1912,25 @@ fn parse_light_group(
                 // Each Light node has its own EntityComponentLight child
                 for lc_child in xml.node_children(light_node) {
                     if xml.node_tag(lc_child) == "EntityComponentLight" {
-                        if let Some(light) = build_light_info_from_component(
+                        if let Some(mut light) = build_light_info_from_component(
                             xml,
                             lc_child,
                             &light_name,
                             &light_pos,
                             &light_rot,
                         ) {
+                            light.geom_link_brush_id = geom_link::brush_id(xml, light_node);
+                            // Kept unless the instance switches the box off; the
+                            // resolver decides on the class-merged flag.
+                            let group = light_clip_box::GroupFrame {
+                                position: base_pos,
+                                rotation: base_rot,
+                                scale: base_scale,
+                            };
+                            light.clip_box = light_clip_box::parse(xml, light_node, &group, &light_pos, &light_rot)
+                                .filter(|_| {
+                                    light.source_component.as_ref().and_then(light_clip_box::use_clip_box) != Some(false)
+                                });
                             lights.push(light);
                         }
                         break;
@@ -1861,6 +1999,51 @@ mod light_regressions {
         assert_eq!(lights[0].radius_m, Some(7.0));
         assert_eq!(lights[0].states["defaultState"].light_style, Some(3));
     }
+
+    /// Baked lights with a clip box: on, switched off, and not authored (left to
+    /// the class-merged flag in the resolver). Synthetic values.
+    #[test]
+    fn baked_light_keeps_its_clip_box_unless_the_instance_switches_it_off() {
+        let light = |flag: &str| {
+            format!(
+                r#"<Light><EntityComponentLight lightType="SoftOmni"><defaultState intensity="0.2"/><sizeParams lightRadius="9" bulbRadius="1"/>{flag}</EntityComponentLight><RelativeXForm translation="1,2,3"/><RelativeClipBounds col0="5,0,0" col1="0,6,0" col2="0,0,7" col3="-1,-1,-1"/><ClipFadeAABB min="0.1,0.1,0.2" max="0.9,0.9,0.5"/></Light>"#
+            )
+        };
+        let bytes = crate::test_xml::encode(&format!(
+            r#"<Entities><Entity EntityClass="LightGroup" Name="g" Pos="10,0,0"><EntityComponentLightGroup><BakedInLights>{}{}{}</BakedInLights></EntityComponentLightGroup></Entity></Entities>"#,
+            light(r#"<clipBoxParams useClipBox="1" autoDetectClipBox="0"/>"#),
+            light(r#"<clipBoxParams useClipBox="0" autoDetectClipBox="0"/>"#),
+            light(""),
+        ));
+        let xml = starbreaker_cryxml::from_bytes(&bytes).unwrap();
+        let lights = super::extract_cryxml_entities(&xml).1;
+        assert_eq!(lights.len(), 3);
+        let on = lights[0].clip_box.expect("useClipBox = 1 keeps the box");
+        // Corner (-1, -1, -1) in the group frame, light at (1, 2, 3) in it.
+        assert_eq!(on.origin, [-2.0, -3.0, -4.0]);
+        assert_eq!(on.fade_max, [0.9, 0.9, 0.5]);
+        assert_eq!(lights[1].clip_box, None, "useClipBox = 0");
+        assert!(lights[2].clip_box.is_some(), "not authored: the resolver decides");
+    }
+}
+
+#[cfg(test)]
+mod entity_palette_regressions {
+    /// A `.soc` CryXML entity sets its tint palette on `<RenderProxy Palette=..>`
+    /// (e.g. a hangar ship-elevator `LoadingPlatform`). It must reach the mesh
+    /// like a brush's per-object palette does (WOR-1359).
+    #[test]
+    fn entity_render_proxy_palette_is_the_mesh_tint_palette() {
+        let bytes = crate::test_xml::encode(r#"<Entities><Entity EntityClass="SyntheticPlatform" Name="pad"><PropertiesDataCore><EntityGeometryResource><Geometry><Geometry><Geometry path="objects/synthetic_pad.cga"/></Geometry></Geometry></EntityGeometryResource></PropertiesDataCore><RenderProxy AllowBakedRendering="1" Palette="Libs/Foundry/Records/TintPalettes/Synthetic/synthetic_palette"/></Entity><Entity EntityClass="SyntheticProp" Name="plain"><PropertiesDataCore><EntityGeometryResource><Geometry><Geometry><Geometry path="objects/synthetic_prop.cgf"/></Geometry></Geometry></EntityGeometryResource></PropertiesDataCore><RenderProxy AllowBakedRendering="1" Palette=""/></Entity></Entities>"#);
+        let xml = starbreaker_cryxml::from_bytes(&bytes).unwrap();
+        let (meshes, _) = super::extract_cryxml_entities(&xml);
+        assert_eq!(meshes.len(), 2);
+        assert_eq!(
+            meshes[0].tint_palette_name.as_deref(),
+            Some("Libs/Foundry/Records/TintPalettes/Synthetic/synthetic_palette")
+        );
+        assert_eq!(meshes[1].tint_palette_name, None, "an empty Palette is no override");
+    }
 }
 
 /// Build a LightInfo from an EntityComponentLight CryXML node.
@@ -1871,8 +2054,8 @@ mod light_regressions {
 ///   <sizeParams lightRadius="..." bulbRadius="..." planeWidth="..." planeHeight="..."/>
 ///   <defaultState intensity="..." temperature="..."><color r="..." g="..." b="..."/></defaultState>
 ///   <shadowParams shadowCasting="..." maxShadowCastDist="..."/>
-///   <fadeParams minDistance="..." maxDistance="..."/>
-///   <miscParams glowMultiplier="..." attenuationTweak="..." planeSoftness="..."/>
+///   <fadeParams minDistance="..." minFade="..." maxDistance="..." maxFade="..."/>
+///   <miscParams glowMultiplier="..." attenuationTweak="..." planeSoftness="..." specularMultiplier="..."/>
 /// </EntityComponentLight>
 /// ```
 fn build_light_info_from_component(
@@ -1962,7 +2145,7 @@ fn build_light_info_from_fields(
     let intensity_raw = active.and_then(|s| s.intensity_raw);
     let temperature = active.and_then(|s| s.temperature);
     let color = match (use_temperature, temperature) {
-        (Some(true), Some(temperature)) => Some(kelvin_to_rgb(temperature.clamp(1000.0, 40000.0))),
+        (Some(true), Some(temperature)) => Some(temperature_rgb(temperature)),
         _ => active.and_then(|s| s.color),
     };
     let radius = source.float("sizeParams.lightRadius");
@@ -1974,6 +2157,9 @@ fn build_light_info_from_fields(
         Some(fov) if light_type.as_deref() == Some("Projector") && fov > 0.0 => {
             (Some(fov * 0.5 * 0.8), Some(fov * 0.5))
         }
+        // A Planar light has a spot cone too (`GetSpotAttenuation`, WOR-2108); the
+        // engine derives its falloff from the half-angle alone, so no inner angle.
+        Some(fov) if light_type.as_deref() == Some("Planar") && fov > 0.0 => (None, Some(fov * 0.5)),
         _ => (None, None),
     };
     let candela = proxy(intensity_raw);
@@ -1987,7 +2173,9 @@ fn build_light_info_from_fields(
         shadow_casting: source.boolean("shadowParams.shadowCasting"),
         max_shadow_cast_distance_m: source.float("shadowParams.maxShadowCastDist"),
         affects_this_area_only: source.boolean("affectsThisAreaOnly"),
-        affect_gi: light_fields::affect_gi(
+        affects_objects: source.boolean("affectsObjects"),
+        affects_fog: source.boolean("affectsFog"),
+        affect_gi:light_fields::affect_gi(
             source.attr("affectGI"),
             source.boolean("affectsObjects"),
         ),
@@ -1998,12 +2186,19 @@ fn build_light_info_from_fields(
         plane_softness: source.float("miscParams.planeSoftness"),
         fade_min_distance_m: source.float("fadeParams.minDistance"),
         fade_max_distance_m: source.float("fadeParams.maxDistance"),
+        fade_min_fade_m: source.float("fadeParams.minFade"),
+        fade_max_fade_m: source.float("fadeParams.maxFade"),
         importance: source.attr("importance").and_then(|s| s.parse().ok()),
         importance_name: source
             .attr("importance")
             .filter(|s| s.parse::<i32>().is_err())
             .map(str::to_owned),
         glow_multiplier,
+        link_ignores_color: source.boolean("miscParams.linkIgnoresColor"),
+        specular_multiplier: source.float("miscParams.specularMultiplier"),
+        style_animation_speed: source.float("styleParams.animationSpeed"),
+        style_animation_phase: source.attr("styleParams.animationPhase").and_then(|v| v.parse().ok()),
+        style_random_animation_phase: source.boolean("styleParams.randomAnimationPhase"),
         intensity_candela_proxy_model: crate::types::light_proxy_model(),
         attachment: None,
         light_style: active.and_then(|s| s.light_style),
@@ -2031,6 +2226,9 @@ fn build_light_info_from_fields(
         projector_texture,
         active_state: active_state_name.to_owned(),
         states,
+        geom_link_brush_key: None,
+        geom_link_brush_id: None,
+        clip_box: None,
     }
 }
 
@@ -2048,6 +2246,12 @@ fn semantic_light_kind_for_light(
         _ if inner_angle.unwrap_or(0.0) > 0.0 || outer_angle.unwrap_or(0.0) > 0.0 => "spot",
         _ => "point",
     }
+}
+
+/// The colour of a light state with `useTemperature`: its temperature in
+/// Kelvin, clamped to 1000..40000, as linear RGB ([`kelvin_to_rgb`]).
+pub(crate) fn temperature_rgb(kelvin: f32) -> [f32; 3] {
+    kelvin_to_rgb(kelvin.clamp(1000.0, 40000.0))
 }
 
 /// Convert color temperature in Kelvin to linear sRGB [r, g, b] (0-1).
@@ -2190,7 +2394,7 @@ mod tests {
         build_container_transform, collect_object_container_refs,
         extract_item_port_meshes_from_text_xml, filter_item_port_meshes_to_editor_bounds,
         is_nonzero_guid, load_interior_from_socpak, normalize_item_port_entity_name,
-        parse_child_socpak_refs_from_text_xml, parse_container_ref, quat_mul, quat_rotate_vec,
+        parse_container_ref, quat_mul, quat_rotate_vec,
         semantic_light_kind_for_light, split_socpak_internal_path,
     };
 
@@ -2281,6 +2485,7 @@ mod tests {
             ui_canvas_guid: canvas.map(str::to_string),
             ui_location_loc_key: None,
             entity: Default::default(),
+            brush_key: None,
         };
         let destinations = vec![
             super::TransitDestination {
@@ -2462,6 +2667,8 @@ mod tests {
             cgf_paths: vec!["objects/props/toolbox.cgf".to_string()],
             material_paths: vec!["materials/container_default".to_string()],
             tint_palette_paths: Vec::new(),
+            projectors: Vec::new(),
+            projector_refusals: Vec::new(),
             objects: vec![IncludedObject {
                 cgf_index: 0,
                 unknown2: 0,
@@ -2472,7 +2679,7 @@ mod tests {
             }],
         };
 
-        let meshes = super::included_objects_to_meshes(&io);
+        let meshes = super::included_objects_to_meshes(&io, None);
 
         assert_eq!(meshes.len(), 1);
         assert_eq!(meshes[0].cgf_path, "objects/props/toolbox.cgf");
@@ -2650,6 +2857,7 @@ mod tests {
             ui_canvas_guid: None,
             ui_location_loc_key: None,
             entity: Default::default(),
+            brush_key: None,
         };
         let outside = InteriorMesh {
             cgf_path: String::new(),
@@ -2662,6 +2870,7 @@ mod tests {
             ui_canvas_guid: None,
             ui_location_loc_key: None,
             entity: Default::default(),
+            brush_key: None,
         };
 
         let filtered = filter_item_port_meshes_to_editor_bounds(
@@ -2672,140 +2881,6 @@ mod tests {
         assert_eq!(filtered.len(), 1);
         assert_eq!(filtered[0].entity_class_name.as_deref(), Some("InsideControl"));
     }
-
-    #[test]
-    fn parse_child_socpak_refs_from_text_xml_reads_manifest_refs_and_quaternion_transforms() {
-        let xml = r#"
-            <ObjectContainer>
-              <ChildObjectContainers>
-                <Child
-                  external="1"
-                  name="Data/objectcontainers/pu/loc/mod/common/hangar/hightech_a/hangar_component_module_cargo_elevator_xl.socpak"
-                  entityName="ObjectContainer_FreightElevator_XLTop-000"
-                  class="ObjectContainer"
-                  pos="-120,152,-112"
-                  rot="-0.70710678,0,0,0.70710678" />
-              </ChildObjectContainers>
-            </ObjectContainer>
-        "#;
-
-        let refs = parse_child_socpak_refs_from_text_xml(xml);
-
-        assert_eq!(refs.len(), 1);
-        assert_eq!(
-            refs[0].socpak_path,
-            "Data/objectcontainers/pu/loc/mod/common/hangar/hightech_a/hangar_component_module_cargo_elevator_xl.socpak"
-        );
-        assert_eq!(refs[0].entity_name, "ObjectContainer_FreightElevator_XLTop-000");
-        assert_eq!(refs[0].class_name, "ObjectContainer");
-        assert_eq!(refs[0].local_transform[3], [-120.0, 152.0, -112.0, 1.0]);
-        assert!((refs[0].local_transform[0][0]).abs() < 1e-5);
-        assert!((refs[0].local_transform[1][1]).abs() < 1e-5);
-        assert!((refs[0].local_transform[0][1] + 1.0).abs() < 1e-5);
-        assert!((refs[0].local_transform[1][0] - 1.0).abs() < 1e-5);
-    }
-}
-
-fn read_child_socpak_refs(
-    p4k: &MappedP4k,
-    socpak_path: &str,
-) -> Result<Vec<ChildSocpakRef>, Error> {
-    let p4k_path = normalize_socpak_path(socpak_path);
-    let entry = p4k
-        .entry_case_insensitive(&p4k_path)
-        .ok_or_else(|| Error::MissingSocpak(p4k_path.clone()))?;
-    let socpak_data = p4k
-        .read(entry)
-        .map_err(|e| Error::P4kRead(format!("{p4k_path}: {e}")))?;
-    let inner = P4kArchive::from_bytes(&socpak_data)
-        .map_err(|e| Error::P4kRead(format!("ZIP parse {p4k_path}: {e}")))?;
-
-    let root_name = socpak_path
-        .rsplit(&['/', '\\'])
-        .next()
-        .unwrap_or(socpak_path)
-        .strip_suffix(".socpak")
-        .unwrap_or(socpak_path)
-        .to_ascii_lowercase();
-    let root_xml_name = format!("{root_name}.xml");
-    let Some(entry) = inner.entries().iter().find(|entry| {
-        entry.name.replace('/', "\\").to_ascii_lowercase() == root_xml_name
-    }) else {
-        return Ok(Vec::new());
-    };
-
-    let data = inner
-        .read(entry)
-        .map_err(|e| Error::P4kRead(format!("{}: {e}", entry.name)))?;
-    let Ok(text) = std::str::from_utf8(&data) else {
-        return Ok(Vec::new());
-    };
-    Ok(parse_child_socpak_refs_from_text_xml(text))
-}
-
-fn parse_child_socpak_refs_from_text_xml(text: &str) -> Vec<ChildSocpakRef> {
-    let mut reader = Reader::from_str(text);
-    reader.config_mut().trim_text(true);
-    let mut buf = Vec::new();
-    let mut refs = Vec::new();
-    let mut inside_children = false;
-
-    loop {
-        match reader.read_event_into(&mut buf) {
-            Ok(Event::Start(e)) if e.name().as_ref() == "ChildObjectContainers" => {
-                inside_children = true;
-            }
-            Ok(Event::End(e)) if e.name().as_ref() == "ChildObjectContainers" => {
-                inside_children = false;
-            }
-            Ok(Event::Start(e)) | Ok(Event::Empty(e))
-                if inside_children && e.name().as_ref() == "Child" =>
-            {
-                let mut attrs = HashMap::new();
-                for attr in e.attributes().flatten() {
-                    let key = attr.key.as_ref().to_owned();
-                    if let Ok(value) = attr.normalized_value(XmlVersion::Implicit1_0) {
-                        attrs.insert(key, value.into_owned());
-                    }
-                }
-                if attrs.get("external").map(String::as_str) != Some("1") {
-                    buf.clear();
-                    continue;
-                }
-                let Some(socpak_path) = attrs.get("name").cloned() else {
-                    buf.clear();
-                    continue;
-                };
-                let entity_name = attrs.get("entityName").cloned().unwrap_or_default();
-                let class_name = attrs.get("class").cloned().unwrap_or_default();
-                let pos = parse_csv_f64(attrs.get("pos").map(String::as_str).unwrap_or("0,0,0"));
-                let rot = parse_csv_f64(attrs.get("rot").map(String::as_str).unwrap_or("1,0,0,0"));
-                refs.push(ChildSocpakRef {
-                    socpak_path,
-                    entity_name,
-                    class_name,
-                    local_transform: pos_rot_scale_to_4x4(&pos, &rot, &[1.0, 1.0, 1.0]),
-                });
-            }
-            Ok(Event::Eof) => break,
-            Ok(_) => {}
-            Err(e) => {
-                log::warn!("failed to parse socpak child manifest XML: {e}");
-                break;
-            }
-        }
-        buf.clear();
-    }
-
-    refs
-}
-
-#[derive(Debug, Clone)]
-pub(crate) struct ChildSocpakRef {
-    pub socpak_path: String,
-    pub entity_name: String,
-    pub class_name: String,
-    pub local_transform: [[f32; 4]; 4],
 }
 
 #[derive(Debug, Clone)]

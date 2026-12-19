@@ -1,0 +1,138 @@
+[
+  {
+    "path": "Materials/vehicles/manufacturer/RSI/rsi_int_master_01.mtl",
+    "index": 28,
+    "shader": "MeshDecal",
+    "scope": "non-planet",
+    "transition": "hand port -> graph",
+    "before": {
+      "decision": "hand port",
+      "cause": "not supported: integer_range: Scalar(IMul) is not proven within [-2^24, 2^24]",
+      "variant_key": ""
+    },
+    "after": {
+      "decision": "graph",
+      "cause": "",
+      "variant_key": "4ac103e9d14d3a92"
+    }
+  },
+  {
+    "path": "Objects/fps_weapons/weapons_v7/none/rifle/multi_01/none_rifle_multi_01_mat.mtl",
+    "index": 5,
+    "shader": "MeshDecal",
+    "scope": "non-planet",
+    "transition": "hand port -> graph",
+    "before": {
+      "decision": "hand port",
+      "cause": "not supported: integer_range: Scalar(IMul) is not proven within [-2^24, 2^24]",
+      "variant_key": ""
+    },
+    "after": {
+      "decision": "graph",
+      "cause": "",
+      "variant_key": "6801c15d6f007009"
+    }
+  },
+  {
+    "path": "Objects/fps_weapons/weapons_v7/none/lmg/ballistic_01/none_lmg_ballistic_01_mat.mtl",
+    "index": 2,
+    "shader": "MeshDecal",
+    "scope": "non-planet",
+    "transition": "hand port -> graph",
+    "before": {
+      "decision": "hand port",
+      "cause": "not supported: integer_range: Scalar(IMul) is not proven within [-2^24, 2^24]",
+      "variant_key": ""
+    },
+    "after": {
+      "decision": "graph",
+      "cause": "",
+      "variant_key": "699ba9260044f68a"
+    }
+  },
+  {
+    "path": "Objects/fps_weapons/weapons_v7/none/lmg/ballistic_01/cosmetics/none_lmg_ballistic_01_tint_04_mat.mtl",
+    "index": 2,
+    "shader": "MeshDecal",
+    "scope": "non-planet",
+    "transition": "hand port -> graph",
+    "before": {
+      "decision": "hand port",
+      "cause": "not supported: integer_range: Scalar(IMul) is not proven within [-2^24, 2^24]",
+      "variant_key": ""
+    },
+    "after": {
+      "decision": "graph",
+      "cause": "",
+      "variant_key": "699ba9260044f68a"
+    }
+  },
+  {
+    "path": "Objects/fps_weapons/weapons_v7/none/lmg/ballistic_01/cosmetics/none_lmg_ballistic_01_tint_05_mat.mtl",
+    "index": 2,
+    "shader": "MeshDecal",
+    "scope": "non-planet",
+    "transition": "hand port -> graph",
+    "before": {
+      "decision": "hand port",
+      "cause": "not supported: integer_range: Scalar(IMul) is not proven within [-2^24, 2^24]",
+      "variant_key": ""
+    },
+    "after": {
+      "decision": "graph",
+      "cause": "",
+      "variant_key": "699ba9260044f68a"
+    }
+  },
+  {
+    "path": "Objects/buildingsets/human/hightech/groundbase/prop/interactive/crafting/crafting_bench_1_b.mtl",
+    "index": 4,
+    "shader": "MeshDecal",
+    "scope": "non-planet",
+    "transition": "hand port -> graph",
+    "before": {
+      "decision": "hand port",
+      "cause": "not supported: integer_range: Scalar(IMul) is not proven within [-2^24, 2^24]",
+      "variant_key": ""
+    },
+    "after": {
+      "decision": "graph",
+      "cause": "",
+      "variant_key": "452d6f35759976d4"
+    }
+  },
+  {
+    "path": "Objects/fps_weapons/weapons_v7/none/rifle/multi_01/cosmetics/none_rifle_multi_01_collector_01_mat.mtl",
+    "index": 5,
+    "shader": "MeshDecal",
+    "scope": "non-planet",
+    "transition": "hand port -> graph",
+    "before": {
+      "decision": "hand port",
+      "cause": "not supported: integer_range: Scalar(IMul) is not proven within [-2^24, 2^24]",
+      "variant_key": ""
+    },
+    "after": {
+      "decision": "graph",
+      "cause": "",
+      "variant_key": "6801c15d6f007009"
+    }
+  },
+  {
+    "path": "Materials/vehicles/manufacturer/RSI/rsi_int_luxury_01.mtl",
+    "index": 28,
+    "shader": "MeshDecal",
+    "scope": "non-planet",
+    "transition": "hand port -> graph",
+    "before": {
+      "decision": "hand port",
+      "cause": "not supported: integer_range: Scalar(IMul) is not proven within [-2^24, 2^24]",
+      "variant_key": ""
+    },
+    "after": {
+      "decision": "graph",
+      "cause": "",
+      "variant_key": "4ac103e9d14d3a92"
+    }
+  }
+]

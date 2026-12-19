@@ -56,9 +56,10 @@ deltas, but they are parent-local.
   are also skinned to `FACIAL_*` joints (90–93 % of their weight) for expressions;
   scalp hair is weighted to `Head` and the `hh_*` physics bones.
   `character::items` resolves them structurally (by deformer). `character::wrap`
-  applies a smooth inverse-square (Shepard) field of the head's slot-18 deltas, using a 3 cm grid.
+  applies a modified Shepard field of the head's slot-18 deltas over the 16 nearest head vertices
+  (continuous and compact; WOR-1672 replaced the inverse-square field over 3 cm cells, which jumped at cell faces).
   On a pure `silas_t1` head the universal scalp keeps its authored clearance
-  within 0.03 mm, versus 3.6 mm unwrapped.
+  within 0.001 mm (0.03 mm with the old field), versus 3.6 mm unwrapped.
 
 Items are wrapped at the character's rest pose and then written as skinned
 parts bound by joint name (`character::shared::CharacterRig`), so brows,

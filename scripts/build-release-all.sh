@@ -15,7 +15,8 @@ if command -v pgrep >/dev/null 2>&1; then
   done < <(pgrep -f '/target/debug/starbreaker-app|/target/release/starbreaker-app' || true)
 fi
 
-npm run tauri build -- --no-sign --ci --bundles appimage
+# The CLI first: the bundle ships it as the app's sidecar (WOR-1748).
+(cd "$REPO_ROOT" && cargo build --release -p starbreaker -p starbreaker-mcp)
+"$REPO_ROOT/scripts/stage-cli-sidecar.sh"
 
-cd "$REPO_ROOT"
-cargo build --release -p starbreaker -p starbreaker-mcp
+npm run tauri build -- --no-sign --ci --bundles appimage --config src-tauri/tauri.sidecar.conf.json

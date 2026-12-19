@@ -413,3 +413,47 @@ fn engine_variable_size_source_distinguishes_genuine_zero_from_placeholder() {
         "an unwired component parameter is not engine-driven"
     );
 }
+
+/// `IntegerFromBitFlagDef` packs its boolean `inputs` into an integer, input
+/// `i` setting bit `i`. The OUTPUT card's ghost lead zeros run
+/// `LocalizationFromIntegerSwitch(BitFlags[v<1000, v<100, v<10])`: 14 sets
+/// bits 0 and 1 (= 3, `@hud_Leadzero_2`), so the card reads `0014`.
+#[test]
+fn integer_from_bit_flag_def_drives_lead_zero_switch() {
+    let ops = serde_json::json!([
+        {"_Type_": "BuildingBlocks_BindingsLocalizedField",
+         "widget": "_PointsTo_:ptr:1", "field": "ParamInput0", "input": "_PointsTo_:ptr:71"},
+        {"_Pointer_": "ptr:71", "_Type_": "BuildingBlocks_BindingsLocalizationFromIntegerSwitch",
+         "defaultValue": "@LOC_EMPTY", "defaultOverride": null,
+         "values": [
+            {"first": 7, "second": "@hud_Leadzero_3"},
+            {"first": 3, "second": "@hud_Leadzero_2"},
+            {"first": 1, "second": "@hud_Leadzero_1"}],
+         "input": "_PointsTo_:ptr:64"},
+        {"_Pointer_": "ptr:64", "_Type_": "BuildingBlocks_IntegerFromBitFlagDef",
+         "inputs": ["_PointsTo_:ptr:61", "_PointsTo_:ptr:62", "_PointsTo_:ptr:63"]},
+        {"_Pointer_": "ptr:61", "_Type_": "BuildingBlocks_BindingsBooleanFromInteger",
+         "type": "Less", "inputL": "_PointsTo_:ptr:39", "inputR": null, "value": 1000},
+        {"_Pointer_": "ptr:62", "_Type_": "BuildingBlocks_BindingsBooleanFromInteger",
+         "type": "Less", "inputL": "_PointsTo_:ptr:39", "inputR": null, "value": 100},
+        {"_Pointer_": "ptr:63", "_Type_": "BuildingBlocks_BindingsBooleanFromInteger",
+         "type": "Less", "inputL": "_PointsTo_:ptr:39", "inputR": null, "value": 10},
+        {"_Pointer_": "ptr:39", "_Type_": "BuildingBlocks_BindingsIntegerFromNumber",
+         "input": "_PointsTo_:ptr:50"},
+        {"_Pointer_": "ptr:50", "_Type_": "BuildingBlocks_BindingsNumberVariable",
+         "path": [], "binding": "availablepower", "inheritsNamespace": true}
+    ]);
+    let resolver = resolver_for(ops);
+    let mut defaults = DefaultValueRegistry::default();
+    defaults.insert_localization("hud_leadzero_3", "000".to_string());
+    defaults.insert_localization("hud_leadzero_2", "00".to_string());
+    defaults.insert_localization("hud_leadzero_1", "0".to_string());
+    for (value, zeros) in [(14.0, "00"), (2.0, "000"), (360.0, "0")] {
+        defaults.insert_path("availablepower", Value::Float(value));
+        assert_eq!(
+            resolver.resolve_field_text(1, "ParamInput0", &defaults).as_deref(),
+            Some(zeros),
+            "{value} pads to four digits"
+        );
+    }
+}

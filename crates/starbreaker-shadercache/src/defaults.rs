@@ -1,4 +1,7 @@
-//! Shader parameter defaults from decoded shader source ([`param_defaults`]).
+//! Shader parameter defaults from decoded shader source ([`param_defaults`]),
+//! the texture declarations of a family ([`texture_declarations`]), and the
+//! tags of its global script ([`effect_script`]), and its techniques with the
+//! render states of their passes ([`techniques`]).
 //!
 //! The decoded effect source (`hlsl::decode` of a family's `.cfxb` and its
 //! `.cfib` includes) declares every public parameter as
@@ -13,11 +16,24 @@
 //!   undefined name is 0; literals, `defined(X)`, `! - * / + - < <= > >= ==
 //!   != && ||` and parentheses;
 //! - `#ifdef` / `#ifndef` / `#else` / `#endif` / `#define` / `#undef`;
+//! - `#undefine %FLAG` / `#define %FLAG`: the source's own flag rules turn a
+//!   material flag off or on for the rest of the walk ([`source_flags`]);
 //! - `#include Name [code…]`: each stem is walked once, at its first include.
+//!
+//! [`source_flag_carriers`] names, for each flag that the source defines, the
+//! flags that the `#if` chains around its `#define` test.
 //!
 //! The last definition on the active path wins. An expression it cannot
 //! evaluate is an error naming the file and line, never a guess; a value it
-//! cannot parse (a macro, an expression) leaves that parameter out.
+//! cannot parse leaves that parameter out. Object-like macros in an
+//! initializer are expanded using the definitions active at its declaration;
+//! expressions outside the supported literal forms are still left out.
+
+mod macros;
+mod script;
+mod technique;
+
+pub use technique::{Technique, TechniquePass};
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -44,10 +60,26 @@ fn error(file: &str, line: usize, why: impl std::fmt::Display) -> ShaderCacheErr
 
 struct Walker<'a> {
     sources: &'a dyn Fn(&str) -> Option<String>,
-    flags: &'a BTreeSet<String>,
+    /// The material's flags, as the source's own rules leave them so far:
+    /// `#undefine %FLAG` removes a flag, `#define %FLAG` adds one.
+    flags: BTreeSet<String>,
     defines: HashMap<String, String>,
     visited: HashSet<String>,
     out: BTreeMap<String, ParamDefault>,
+    /// The texture that each texture declaration names: `Texture = $Name`.
+    textures: BTreeMap<String, String>,
+    /// The use that each texture declaration states: `TexUsage = Height`.
+    usages: BTreeMap<String, String>,
+    /// The tags of the global script that each file declares ([`effect_script`]).
+    scripts: BTreeMap<String, Vec<String>>,
+    /// The flags that the `#if` chains of the files that include the file
+    /// being walked test, at the `#include`.
+    enclosing: BTreeSet<String>,
+    /// For each flag that the source defines (`#define %FLAG`), the flags that
+    /// the `#if` chains around the definition test ([`source_flag_carriers`]).
+    carried: BTreeMap<String, BTreeSet<String>>,
+    /// The active code of each walked file, in order ([`techniques`]).
+    code: BTreeMap<String, String>,
 }
 
 /// `#if` stack frame.
@@ -55,6 +87,16 @@ struct Frame {
     parent: bool,
     taken: bool,
     active: bool,
+    /// The flags that the conditions of the chain so far test.
+    tested: BTreeSet<String>,
+}
+
+/// The flags (`%NAME`, without the `%`) that a condition names.
+fn condition_flags(expr: &str) -> impl Iterator<Item = String> + '_ {
+    expr.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '%'))
+        .filter_map(|word| word.strip_prefix('%'))
+        .filter(|flag| !flag.is_empty())
+        .map(str::to_owned)
 }
 
 impl Walker<'_> {
@@ -77,7 +119,11 @@ impl Walker<'_> {
                 }
                 continue;
             }
-            let (directive, rest) = t.split_once(char::is_whitespace).unwrap_or((t, ""));
+            // The directive is `#` and a word: the decoder can join a
+            // character that is not a space onto it (`#endif> {` in `Eye`,
+            // `#endif>;` in `Organic`).
+            let end = t[1..].find(|c: char| !c.is_ascii_alphabetic()).map_or(t.len(), |i| i + 1);
+            let (directive, rest) = t.split_at(end);
             let rest = rest.trim();
             // The decoder can join code onto a directive line; `tail` is that
             // code, kept when the directive leaves the path active.
@@ -97,7 +143,8 @@ impl Walker<'_> {
                     if directive != "#if" {
                         tail = after_first_word(rest);
                     }
-                    stack.push(Frame { parent, taken: cond, active: parent && cond });
+                    let tested = condition_flags(&rest[..rest.len() - tail.len()]).collect();
+                    stack.push(Frame { parent, taken: cond, active: parent && cond, tested });
                 }
                 "#elif" => {
                     let taken = stack.last().ok_or_else(|| error(stem, n, "#elif without #if"))?.taken;
@@ -109,6 +156,9 @@ impl Walker<'_> {
                         c
                     };
                     let f = stack.last_mut().expect("checked");
+                    if !taken {
+                        f.tested.extend(condition_flags(&rest[..rest.len() - tail.len()]));
+                    }
                     f.active = f.parent && cond;
                     f.taken |= cond;
                 }
@@ -123,16 +173,39 @@ impl Walker<'_> {
                     tail = rest;
                 }
                 "#define" if active(&stack) => {
-                    let (name, value) = rest.split_once(char::is_whitespace).unwrap_or((rest, "1"));
+                    self.scan(&std::mem::take(&mut code), stem);
+                    let (name, value) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
                     self.defines.insert(name.to_owned(), value.trim().to_owned());
+                    if let Some(flag) = name.strip_prefix('%') {
+                        self.flags.insert(flag.to_owned());
+                        let tested = stack.iter().flat_map(|f| f.tested.iter()).chain(&self.enclosing).cloned();
+                        self.carried.entry(flag.to_owned()).or_default().extend(tested);
+                    }
                 }
                 "#undef" if active(&stack) => {
+                    self.scan(&std::mem::take(&mut code), stem);
                     self.defines.remove(first_word(rest));
+                }
+                // The source's own flag rules: `IllumValidations` has
+                // `#if %BLENDLAYER` `#undefine %DECAL`. The flag is then off
+                // for the rest of the source, and the compiled shader does not
+                // have it.
+                "#undefine" if active(&stack) => {
+                    self.scan(&std::mem::take(&mut code), stem);
+                    let name = first_word(rest);
+                    self.defines.remove(name);
+                    if let Some(flag) = name.strip_prefix('%') {
+                        self.flags.remove(flag);
+                    }
                 }
                 "#include" if active(&stack) => {
                     let (name, tail) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
                     self.scan(&std::mem::take(&mut code), stem);
-                    self.walk(name)?;
+                    let outer = self.enclosing.clone();
+                    self.enclosing.extend(stack.iter().flat_map(|f| f.tested.iter()).cloned());
+                    let walked = self.walk(name);
+                    self.enclosing = outer;
+                    walked?;
                     code.push_str(tail);
                     code.push('\n');
                 }
@@ -194,6 +267,11 @@ impl Walker<'_> {
 
     /// Record every annotated declaration in `code`.
     fn scan(&mut self, code: &str, file: &str) {
+        self.code.entry(file.to_owned()).or_default().push_str(code);
+        self.scan_textures(code);
+        if let Some(tags) = script::tags(code) {
+            self.scripts.insert(file.to_owned(), tags);
+        }
         let b = code.as_bytes();
         let mut i = 0;
         while let Some(off) = code[i..].find('<') {
@@ -204,10 +282,58 @@ impl Walker<'_> {
             let after = code[gt + 1..].trim_start();
             let Some(rest) = after.strip_prefix('=') else { continue };
             let Some(end) = rest.find(';') else { continue };
-            if let Some(values) = parse_value(&rest[..end]) {
+            if let Some(values) = macros::expand(&rest[..end], &self.defines).and_then(|v| parse_value(&v)) {
                 self.out.insert(name.to_owned(), ParamDefault { ty: ty.to_owned(), values, file: file.to_owned() });
+            } else {
+                // A later unsupported initializer must not retain an older
+                // declaration's value.
+                self.out.remove(name);
             }
             i = gt + 1;
+        }
+    }
+}
+
+impl Walker<'_> {
+    /// Record the texture of each texture declaration in `code`:
+    /// `Texture2D <float4> BlendMapTexture: register (t9) { …; Texture = $Opacity; … };`
+    /// gives `BlendMapTexture` → `Opacity`, and its `TexUsage = …` when the
+    /// block has one. A declaration whose block has no `$` texture (a file
+    /// path) is left out.
+    fn scan_textures(&mut self, code: &str) {
+        let mut i = 0;
+        while let Some(off) = code[i..].find("Texture = $") {
+            let at = i + off;
+            i = at + 1;
+            let Some(open) = code[..at].rfind('{') else { continue };
+            if code[open..at].contains('}') {
+                continue;
+            }
+            let head = &code[..open];
+            let head = &head[head.rfind([';', '}']).map_or(0, |e| e + 1)..];
+            let head = head.split(':').next().unwrap_or("").trim();
+            if !head.starts_with("Texture") {
+                continue;
+            }
+            let Some(name) = head.rsplit(|c: char| !is_ident(c)).next().filter(|n| !n.is_empty()) else { continue };
+            let value = &code[at + "Texture = $".len()..];
+            let texture: String = value.chars().take_while(|&c| is_ident(c)).collect();
+            if texture.is_empty() {
+                continue;
+            }
+            let close = code[at..].find('}').map_or(code.len(), |c| at + c);
+            let usage: String = code[open..close]
+                .find("TexUsage = ")
+                .map(|u| code[open + u + "TexUsage = ".len()..].chars().take_while(|&c| is_ident(c)).collect())
+                .unwrap_or_default();
+            // A later declaration of the same name replaces the earlier one,
+            // its use included.
+            if usage.is_empty() {
+                self.usages.remove(name);
+            } else {
+                self.usages.insert(name.to_owned(), usage);
+            }
+            self.textures.insert(name.to_owned(), texture);
         }
     }
 }
@@ -444,7 +570,126 @@ pub fn param_defaults(
     sources: &dyn Fn(&str) -> Option<String>,
     flags: &BTreeSet<String>,
 ) -> Result<BTreeMap<String, ParamDefault>, ShaderCacheError> {
-    let mut w = Walker { sources, flags, defines: HashMap::new(), visited: HashSet::new(), out: BTreeMap::new() };
+    let mut w = walker(sources, flags);
     w.walk(family)?;
     Ok(w.out)
+}
+
+/// The flags of a material of `family` with the material's `flags` after the
+/// source's own flag rules (`#undefine %FLAG`, `#define %FLAG` on the path
+/// that the flags take). `IllumValidations` removes `%DECAL` when the
+/// material has `%BLENDLAYER`, and the tessellation flags when it has
+/// `%PARALLAX_OCCLUSION_MAPPING`: the compiled shader of such a material does
+/// not have the removed flags.
+pub fn source_flags(
+    family: &str,
+    sources: &dyn Fn(&str) -> Option<String>,
+    flags: &BTreeSet<String>,
+) -> Result<BTreeSet<String>, ShaderCacheError> {
+    let mut w = walker(sources, flags);
+    w.walk(family)?;
+    Ok(w.flags)
+}
+
+/// For each flag that the source of `family` defines (`#define %FLAG`) on the
+/// path of the material's `flags`, the flags that the `#if` chains around the
+/// definition test (also those of the files that include it). The engine
+/// gives a defined flag the generation bits of those flags: ScopePBR defines
+/// `%MONITOREFFECTS_HIGHTECH` under `#if !%MASK`, and its flag file has no
+/// bit for it, so a shader that tests it has the bit of `%MASK` in its cache
+/// key. A definition outside any `#if` carries nothing.
+pub fn source_flag_carriers(
+    family: &str,
+    sources: &dyn Fn(&str) -> Option<String>,
+    flags: &BTreeSet<String>,
+) -> Result<BTreeMap<String, BTreeSet<String>>, ShaderCacheError> {
+    let mut w = walker(sources, flags);
+    w.walk(family)?;
+    Ok(w.carried)
+}
+
+/// The texture that each texture of `family` names (`Texture = $Name`), by
+/// the name of the texture in the shader, with the material's `flags`. For
+/// example `BlendMapTexture` → `Opacity`. The `.ext` rules of a flag name a
+/// texture this way ([`crate::Dependency`]).
+pub fn texture_sources(
+    family: &str,
+    sources: &dyn Fn(&str) -> Option<String>,
+    flags: &BTreeSet<String>,
+) -> Result<BTreeMap<String, String>, ShaderCacheError> {
+    texture_declarations(family, sources, flags).map(|d| d.slots)
+}
+
+/// The texture declarations of a family with the material's flags
+/// ([`texture_declarations`]), by the name of the texture in the shader.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct TextureDeclarations {
+    /// The texture that each declaration names: `Texture = $Opacity` gives `Opacity`.
+    pub slots: BTreeMap<String, String>,
+    /// The use that each declaration states: `TexUsage = Height` gives `Height`.
+    /// A declaration with no `TexUsage` has no entry.
+    pub usages: BTreeMap<String, String>,
+}
+
+/// The texture ([`texture_sources`]) and the `TexUsage` of each texture
+/// declaration of `family`, with the material's `flags`, from one walk.
+pub fn texture_declarations(
+    family: &str,
+    sources: &dyn Fn(&str) -> Option<String>,
+    flags: &BTreeSet<String>,
+) -> Result<TextureDeclarations, ShaderCacheError> {
+    let mut w = walker(sources, flags);
+    w.walk(family)?;
+    Ok(TextureDeclarations { slots: w.textures, usages: w.usages })
+}
+
+/// The tags of the global script of `family` (`float Script: STANDARDSGLOBAL
+/// <string Script = " Public; " …>`) with the material's `flags`, in order:
+/// ScopePBR with `%MASK` has `WriteStencilMask`. Only the family's own file
+/// counts (an include can declare a script of its own). No declaration: no
+/// tags.
+pub fn effect_script(
+    family: &str,
+    sources: &dyn Fn(&str) -> Option<String>,
+    flags: &BTreeSet<String>,
+) -> Result<Vec<String>, ShaderCacheError> {
+    let mut w = walker(sources, flags);
+    w.walk(family)?;
+    Ok(w.scripts.remove(family).unwrap_or_default())
+}
+
+/// The techniques of `family` with the material's `flags`, by name, with the
+/// render states of their passes ([`Technique`]). A state under `#if` follows
+/// the flags: Illum's `#if %TRANSMITTANCE_LIGHTING CullMode = None; #else
+/// CullMode = Back;`. A technique in an include counts; one of the same name
+/// in the family's own file wins.
+pub fn techniques(
+    family: &str,
+    sources: &dyn Fn(&str) -> Option<String>,
+    flags: &BTreeSet<String>,
+) -> Result<BTreeMap<String, Technique>, ShaderCacheError> {
+    let mut w = walker(sources, flags);
+    w.walk(family)?;
+    let own = w.code.remove(family).unwrap_or_default();
+    let mut out = BTreeMap::new();
+    for code in w.code.values().chain([&own]) {
+        out.extend(technique::parse(code));
+    }
+    Ok(out)
+}
+
+fn walker<'a>(sources: &'a dyn Fn(&str) -> Option<String>, flags: &BTreeSet<String>) -> Walker<'a> {
+    Walker {
+        sources,
+        flags: flags.clone(),
+        defines: HashMap::new(),
+        visited: HashSet::new(),
+        out: BTreeMap::new(),
+        textures: BTreeMap::new(),
+        usages: BTreeMap::new(),
+        scripts: BTreeMap::new(),
+        enclosing: BTreeSet::new(),
+        carried: BTreeMap::new(),
+        code: BTreeMap::new(),
+    }
 }

@@ -739,11 +739,23 @@ pub(crate) fn text_colour_token_from_raw(raw: &serde_json::Value) -> Option<Stri
         .or_else(|| raw.get("FillColor").and_then(colour_style_token))
 }
 
+/// The authored alpha recorded beside a style-applied `FillColorToken`
+/// (`bb_brand_apply` writes `FillColorTokenAlpha`). Only meaningful while that
+/// token is the text's colour token, which `text_colour_token_from_raw` reads first.
+pub(crate) fn text_colour_alpha_from_raw(raw: &serde_json::Value) -> Option<f32> {
+    raw.get("FillColorToken")?;
+    raw.get("FillColorTokenAlpha")
+        .and_then(|value| value.as_f64())
+        .map(|value| (value as f32).clamp(0.0, 1.0))
+}
+
+/// True when the engine sizes this text to its field: `autoFontSize` on a
+/// `WidgetText`, or `fitToParent` on a `WidgetTextField` (the RSI 2025 MFD
+/// pill labels: a Heading1 field 100% of a small pill).
 pub(crate) fn auto_font_size_enabled(raw: &serde_json::Value) -> bool {
-    raw.get("autoFontSize")
-        .or_else(|| raw.get("AutoFontSize"))
-        .and_then(|value| value.as_bool())
-        .unwrap_or(false)
+    ["autoFontSize", "AutoFontSize", "fitToParent"]
+        .iter()
+        .any(|key| raw.get(*key).and_then(|value| value.as_bool()) == Some(true))
 }
 
 /// True when a text field is a HEIGHT-DRIVEN label: its HEIGHT is a `Percent` of
@@ -1973,7 +1985,9 @@ pub(crate) fn effective_alpha_for_node(
     animation_sample_percent: Option<f32>,
 ) -> f32 {
     let mut alpha = local_alpha_for_node(node, animation_sample_percent);
-    let mut current_parent = node.parent;
+    // The cascade stops at a node authored `inheritsAlpha: false` (engine
+    // default true): its world alpha is its own, not its ancestors' (WOR-2314).
+    let mut current_parent = node.parent.filter(|_| inherits_alpha(node));
     let mut visited = HashSet::from([node_id]);
 
     while let Some(parent_id) = current_parent {
@@ -1984,10 +1998,16 @@ pub(crate) fn effective_alpha_for_node(
             break;
         };
         alpha *= local_alpha_for_node(parent, animation_sample_percent);
-        current_parent = parent.parent;
+        current_parent = parent.parent.filter(|_| inherits_alpha(parent));
     }
 
     alpha.clamp(0.0, 1.0)
+}
+
+/// `BuildingBlocks_Widget.inheritsAlpha`; an unauthored field is the engine
+/// default (true).
+fn inherits_alpha(node: &BbNode) -> bool {
+    node.raw.get("inheritsAlpha").and_then(|v| v.as_bool()) != Some(false)
 }
 
 fn sampled_animation_alpha(raw: &serde_json::Value, sample_percent: f32) -> Option<f32> {
@@ -2072,5 +2092,21 @@ pub(crate) fn node_type_name(node_type: &BbNodeType) -> &str {
         BbNodeType::WidgetCustomShape => "widget_custom_shape",
         BbNodeType::WidgetBodyBackground => "widget_body_background",
         BbNodeType::Other(s) => s,
+    }
+}
+
+#[cfg(test)]
+mod fit_to_parent_tests {
+    use super::auto_font_size_enabled;
+
+    /// `fitToParent` (a `WidgetTextField` field) sizes the text to its field like
+    /// `autoFontSize` (WOR-2238: the RSI 2025 MFD pill labels drew at the 133 px
+    /// Heading1 size, clipped in a 57 px pill).
+    #[test]
+    fn fit_to_parent_text_field_fits_its_rect() {
+        assert!(auto_font_size_enabled(&serde_json::json!({"fitToParent": true})));
+        assert!(auto_font_size_enabled(&serde_json::json!({"autoFontSize": true})));
+        assert!(!auto_font_size_enabled(&serde_json::json!({"fitToParent": false})));
+        assert!(!auto_font_size_enabled(&serde_json::json!({})));
     }
 }

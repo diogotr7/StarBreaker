@@ -1,3 +1,9 @@
+//! IVO skin mesh chunk (`IvoSkin2`, the `.skinm` / `.cgfm` geometry):
+//! [`SkinMesh`] with its [`MeshInfo`], [`SubMeshDescriptor`]s and raw
+//! [`DataStreams`] (positions, UVs, indices, normals, tangents, colours,
+//! bone maps), as stored. The coincident-copy drop runs on the loaded mesh
+//! (`crate::mesh_dedup`).
+
 use starbreaker_common::ParseError;
 use starbreaker_common::reader::SpanReader;
 use zerocopy::{FromBytes, Immutable, KnownLayout};

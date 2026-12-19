@@ -231,6 +231,10 @@ fn trace_for_canvas(
         transit_location_loc_key: None,
         host_swf_path: None,
         screen_aspect_w_over_h: None,
+        rtt_stage: None,
+        owner_style: None,
+        mfd_background_enabled: None,
+        mfd_holographic: None,
     };
 
     let inputs = PipelineInputs {

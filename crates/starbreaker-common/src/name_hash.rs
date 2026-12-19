@@ -270,66 +270,96 @@ const KNOWN_NAMES: &[&str] = &[
     "straight_short_hair_31_m",
     "wavy_long_hair_02_m",
     "wavy_short_hair_02_m",
+    // Cracked from DataCore by `crack_chf_hashes` (WOR-1435): the beard and
+    // brow entries of a player CHF.
+    "facial_hair_034",
+    "brows",
+    // Found by the validator of `data/chf_manual_names.tsv` (WOR-1437): it
+    // was the manual label `BeardDye`.
+    "facial_hair_001",
 ];
 
-/// Manually-mapped hashes where the original name is not simply the CRC32C
-/// of the display string (or the original source string is unknown).
-///
-/// Material slot names (`Head Material`, `HairDyeMaterial`, …) are the CRC32
-/// (IEEE) of the lowercase attachment port they customize
-/// (`head_itemport_skinitemport`, `hair_itemport_skinitemport`, …).
-const MANUAL_MAPPINGS: &[(u32, &str)] = &[
-    (0xa98beb34, "Head Material"),
-    (0x6c836947, "HairDyeMaterial"),
-    (0x078ac8bd, "EyebrowDyeMaterial"),
-    (0xa047885e, "EyeMaterial"),
-    (0x9b274d93, "BeardDyeMaterial"),
-    (0x27424d58, "BodyMaterial"),
-    (0xa8770416, "DyeMaterial"),
-    (0xbd530797, "BodyColor"),
-    (0xb29b1d90, "EyeMakeupColor1"),
-    (0xe3230e2f, "EyeMakeupColor2"),
-    (0x2ec0e736, "EyeMakeupColor3"),
-    (0x1a081a93, "CheekMakeupColor1"),
-    (0x4bb0092c, "CheekMakeupColor2"),
-    (0x8653e035, "CheekMakeupColor3"),
-    (0x7d86e792, "LipMakeupColor1"),
-    (0x2c3ef42d, "LipMakeupColor2"),
-    (0xe1dd1d34, "LipMakeupColor3"),
-    (0x442a34ac, "EyeColor"),
-    // HairPBR shader params (see tests): colour 1 = DyeColor, 2 = BaseTintColor.
-    (0x15e90814, "DyeColor"),
-    (0xa2c7c909, "BaseTintColor"),
-    (0x4e865b74, "EyebrowDye"),
-    (0x3b73d344, "StubbleDye"),
-    (0x8792319b, "BeardDye"),
-    (0x2c6279e6, "HairDye"),
-    (0x75196d10, "EyebrowDye2"),
-    (0x9f37ad63, "EyebrowDye3"),
-    (0x1f1fad17, "HairDye2"),
-    (0x13170b02, "HairDye3"),
-];
+/// What a [`ManualName`] names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ManualKind {
+    /// A material slot: the target is its attachment name (the hash is the
+    /// CRC32 of the lower-case name).
+    Slot,
+    /// A colour key: the target is the shader parameter it sets.
+    Colour,
+    /// A submaterial name whose string is unknown: a label only.
+    Label,
+}
+
+/// One CHF name hash that is not the CRC32C of a known string, with our
+/// label for it (`data/chf_manual_names.tsv`; its provenance and validator
+/// are in `data/chf_manual_names.notes.md`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ManualName {
+    pub kind: ManualKind,
+    pub hash: u32,
+    pub label: &'static str,
+    /// The attachment name of a slot, or the shader parameter of a colour.
+    pub target: Option<&'static str>,
+}
+
+static MANUAL_NAMES: LazyLock<Vec<ManualName>> = LazyLock::new(|| {
+    include_str!("../data/chf_manual_names.tsv")
+        .lines()
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .map(|line| {
+            let mut cols = line.split('\t');
+            let mut next = || cols.next().unwrap_or_else(|| panic!("chf_manual_names.tsv: short row {line:?}"));
+            let kind = match next() {
+                "slot" => ManualKind::Slot,
+                "colour" => ManualKind::Colour,
+                "label" => ManualKind::Label,
+                other => panic!("chf_manual_names.tsv: kind {other:?}"),
+            };
+            let hash = next().strip_prefix("0x").and_then(|h| u32::from_str_radix(h, 16).ok());
+            let hash = hash.unwrap_or_else(|| panic!("chf_manual_names.tsv: hash in {line:?}"));
+            let label = next();
+            let target = cols.next();
+            ManualName { kind, hash, label, target }
+        })
+        .collect()
+});
+
+/// The CHF name hashes that are not the CRC32C of a known string.
+pub fn manual_names() -> &'static [ManualName] {
+    &MANUAL_NAMES
+}
+
+/// The shader parameter that the CHF colour labelled `label` sets, if the
+/// colour's key is a manual one. Another colour key is the CRC32C of its
+/// parameter's own name.
+pub fn colour_parameter(label: &str) -> Option<&'static str> {
+    MANUAL_NAMES.iter().find(|m| m.kind == ManualKind::Colour && m.label == label).and_then(|m| m.target)
+}
 
 static HASH_TO_NAME: LazyLock<HashMap<u32, &'static str>> = LazyLock::new(|| {
-    let mut map = HashMap::with_capacity(KNOWN_NAMES.len() + MANUAL_MAPPINGS.len());
+    let mut map = HashMap::with_capacity(KNOWN_NAMES.len() + MANUAL_NAMES.len());
     for &name in KNOWN_NAMES {
         map.insert(crc32c::crc32c(name.as_bytes()), name);
     }
-    for &(hash, name) in MANUAL_MAPPINGS {
-        map.insert(hash, name);
+    for m in MANUAL_NAMES.iter() {
+        map.insert(m.hash, m.label);
     }
     map
 });
 
 /// Earlier display names for manual mappings, accepted when parsing so
 /// previously exported JSON keeps round-tripping.
-const LEGACY_NAMES: &[(u32, &str)] = &[(0x15e90814, "HairDyeColor1"), (0xa2c7c909, "HairDyeColor2")];
+const LEGACY_NAMES: &[(u32, &str)] = &[(0x15e90814, "HairDyeColor1"), (0xa2c7c909, "HairDyeColor2"), (0x8792319b, "BeardDye")];
 
 /// Reverse lookup: display name -> hash value.
 /// Only needed for manual mappings where crc32c(name) != stored hash.
 static NAME_TO_HASH: LazyLock<HashMap<&'static str, u32>> = LazyLock::new(|| {
-    let mut map = HashMap::with_capacity(MANUAL_MAPPINGS.len() + LEGACY_NAMES.len());
-    for &(hash, name) in MANUAL_MAPPINGS.iter().chain(LEGACY_NAMES) {
+    let mut map = HashMap::with_capacity(MANUAL_NAMES.len() + LEGACY_NAMES.len());
+    for m in MANUAL_NAMES.iter() {
+        map.insert(m.label, m.hash);
+    }
+    for &(hash, name) in LEGACY_NAMES {
         map.insert(name, hash);
     }
     map

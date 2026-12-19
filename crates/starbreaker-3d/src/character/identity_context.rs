@@ -6,8 +6,11 @@
 //! as the entity pipeline loads them — [`PartSource`]) exactly once;
 //! `HeadAssets::rig_state` runs the per-CHF DNA matrix + neutral identity into
 //! a rest-pose [`shared::CharacterRig`]; `expression_rig_state` is the same rig
-//! playing a face clip. `HeadIdentityContext` wraps `HeadAssets` as a
-//! gender-keyed cache for repeated GLB builds (the app's character builder).
+//! playing a face clip; `skeleton_rig` is its skeleton and parts with no
+//! shape work (an outfit change of a package whose meshes exist). `HeadIdentityContext` wraps `HeadAssets` as a
+//! gender-keyed cache for repeated GLB builds (the app's character builder);
+//! its textured preview is `preview_look` (once per file) and
+//! `build_textured_glb` (each frame, [`super::preview_look`]).
 
 use starbreaker_chf::Dna;
 use starbreaker_common::NameHash;
@@ -16,7 +19,7 @@ use starbreaker_p4k::MappedP4k;
 
 use super::{
     apply, cdf, controls, dna_matrix, face_anim, head_skin, identity, load_head_submeshes, HeadSubMesh,
-    clips::CharacterAnimation, items::HeadItemMesh, morphing, outfit::Outfit, normals, p4k_read, part_source::PartSource, read_bshapes_gpu_from_skinm, shared,
+    clips::CharacterAnimation, items::HeadItemMesh, loadout::WornGeometry, morphing, outfit::Outfit, normals, p4k_read, part_source::{self, PartSource}, read_bshapes_gpu_from_skinm, shared,
     submesh, CharacterError,
 };
 use crate::riglogic::RigLogic;
@@ -24,16 +27,16 @@ use std::sync::Arc;
 
 /// Head rig assets loaded once and reused across many per-character renders.
 pub struct HeadAssets {
-    head: head_skin::HeadSkin,
-    rig: RigLogic,
+    pub(super) head: head_skin::HeadSkin,
+    pub(super) rig: RigLogic,
     /// Raw master `.dna` bytes. `DnaFile<'a>` borrows its backing buffer, so we
     /// keep the bytes and re-`DnaFile::read` them per rig
     /// (cheap; parsing is just a header + pointer-table scan) rather than store
     /// a self-referential `DnaFile`.
-    dna_bytes: Vec<u8>,
+    pub(super) dna_bytes: Vec<u8>,
     /// Raw `.skinm` buffer retained for `read_bshapes_gpu_from_skinm` per rig.
     skinm_bytes: Vec<u8>,
-    submeshes: Vec<HeadSubMesh>,
+    pub(super) submeshes: Vec<HeadSubMesh>,
     head_skin_path: String,
     /// The head as the entity pipeline loads it (with the `.skin`'s own
     /// material); every rig reshapes it.
@@ -75,6 +78,23 @@ impl HeadAssets {
         })
     }
 
+    /// Give each sub-mesh whose `.skin` names no material the `.mtl` of the
+    /// loadout part with the same `.skin` (`parts`:
+    /// [`super::items::default_loadout_parts`]). The CDF names no material
+    /// for the eye details; the engine binds the item's.
+    pub fn bind_part_materials(&mut self, p4k: &MappedP4k, parts: &[WornGeometry]) -> Result<(), CharacterError> {
+        for sm in &mut self.submeshes {
+            if sm.source.materials.is_some() {
+                continue;
+            }
+            let geometry = part_source::geometry_path(&sm.skin_path);
+            if let Some(part) = parts.iter().find(|p| !p.material.is_empty() && p.geometry.eq_ignore_ascii_case(&geometry)) {
+                sm.source = Arc::new(PartSource::load(p4k, &sm.skin_path, &part.material)?);
+            }
+        }
+        Ok(())
+    }
+
     /// The per-character NEUTRAL skeleton as a re-bound rest pose: slot-15
     /// per-variant parent-local joint translations folded by the DNA matrix
     /// (`morphing::compute_neutral_joint_offsets`), applied via
@@ -95,6 +115,64 @@ impl HeadAssets {
         apply::rebind_skeleton(&self.rig, &neutral, &self.head.skeleton)
     }
 
+    /// 4. The DNA matrix of `chf_dna`: its archetype weights, pruned to the
+    /// top blends of each pool.
+    fn dna_matrix(dna_file: &DnaFile, chf_dna: &Dna) -> Result<dna_matrix::DnaMatrix2D, CharacterError> {
+        let mesh_bpp = dna_file.header.mesh_blends_per_pool as usize;
+        let num_variants = dna_file.variant_records.len();
+        let weights_f64 = dna_matrix::chf_weights::compute_chf_weights(chf_dna, num_variants, mesh_bpp)?;
+        let weights_f32 = dna_matrix::top_k::prune_top_k(&weights_f64, num_variants, mesh_bpp)?;
+        Ok(dna_matrix::accumulator::build_dna_matrix(&weights_f32, num_variants, mesh_bpp)?)
+    }
+
+    /// 5-6. The joint deltas of the rest pose: the rest-pose controls
+    /// (CTL_PSD baseline) and their Section C correctives, then the joint
+    /// weights of slot 21 and the deltas of the slot-31 variants.
+    fn rest_joint_deltas(
+        &self,
+        dna_file: &DnaFile,
+        matrix: &dna_matrix::DnaMatrix2D,
+    ) -> Result<morphing::JointDeltas, CharacterError> {
+        let appearance_weights = controls::ControlInputs::rest_pose(&self.rig).into_appearance_weights();
+        let activations = crate::riglogic::compose_correctives(&self.rig, &appearance_weights)?;
+        let joint_weights = dna_file.joint_weights(self.rig.num_joints as usize)?;
+        Ok(morphing::compute_joint_deltas(
+            matrix,
+            &joint_weights,
+            dna_file,
+            &activations,
+            self.rig.num_joints as usize,
+            activations.len(),
+            9, // packed_low_bits for the human face rig (9-bit bs_idx / 23-bit coef)
+        )?)
+    }
+
+    /// The rig of [`Self::rig_state`] (with sub-meshes) with the same
+    /// skeleton, but no shape work: the head and the parts keep the meshes of
+    /// their files, with no blendshapes. For a package whose meshes exist
+    /// already (an outfit change, WOR-1984): what it reads of the rig is the
+    /// skeleton, the part names and their sources.
+    pub(crate) fn skeleton_rig(&self, chf_dna: &Dna, items: &[HeadItemMesh]) -> Result<shared::CharacterRig, CharacterError> {
+        let dna_file = DnaFile::read(&self.dna_bytes)?;
+        let matrix = Self::dna_matrix(&dna_file, chf_dna)?;
+        let deltas = self.rest_joint_deltas(&dna_file, &matrix)?;
+        let rest = self.neutral_rebound_skeleton(&dna_file, &matrix)?;
+        let posed = apply::apply_deltas(&self.rig, &deltas, &rest)?;
+        let meshes = self.submeshes.iter().map(|s| s.mesh.clone()).chain(items.iter().map(|i| i.mesh.clone())).collect();
+        Ok(shared::CharacterRig {
+            name: shared::stem(&self.head_skin_path),
+            head: self.head.mesh.clone(),
+            head_source: self.head_source.clone(),
+            rest,
+            posed,
+            blendshapes: None,
+            parts: self.parts(items, meshes),
+            animations: Vec::new(),
+            actor: Vec::new(),
+            head_hidden: false,
+        })
+    }
+
     /// One CHF's rig at rest: the per-CHF DNA-matrix pipeline, the neutral
     /// identity (slot-15 joints, slot-18 vertex shape) and the BShapesGpu
     /// decode. Parts (sub-meshes, then `items`) are at the character's rest
@@ -108,34 +186,8 @@ impl HeadAssets {
     ) -> Result<shared::CharacterRig, CharacterError> {
         let mut head = self.head.clone();
         let dna_file = DnaFile::read(&self.dna_bytes)?;
-
-        // 4. DNA matrix pipeline.
-        let mesh_bpp = dna_file.header.mesh_blends_per_pool as usize;
-        let num_variants = dna_file.variant_records.len();
-        let weights_f64 =
-            dna_matrix::chf_weights::compute_chf_weights(chf_dna, num_variants, mesh_bpp)?;
-        let weights_f32 = dna_matrix::top_k::prune_top_k(&weights_f64, num_variants, mesh_bpp)?;
-        let matrix =
-            dna_matrix::accumulator::build_dna_matrix(&weights_f32, num_variants, mesh_bpp)?;
-
-        // 5. Rest-pose controls (CTL_PSD baseline), then Section C correctives.
-        let appearance_weights = controls::ControlInputs::rest_pose(&self.rig).into_appearance_weights();
-        let activations = crate::riglogic::compose_correctives(&self.rig, &appearance_weights)?;
-        let num_blendshapes = activations.len();
-
-        // 6. Morph: joint-weights from slot 21, deltas from slot 31 variants.
-        // (slot-18 neutral vertex deltas, captured in 6c, are reused in §9 to make
-        //  the co-located sub-meshes follow the per-character head shape.)
-        let joint_weights = dna_file.joint_weights(self.rig.num_joints as usize)?;
-        let deltas = morphing::compute_joint_deltas(
-            &matrix,
-            &joint_weights,
-            &dna_file,
-            &activations,
-            self.rig.num_joints as usize,
-            num_blendshapes,
-            9, // packed_low_bits for the human face rig (9-bit bs_idx / 23-bit coef)
-        )?;
+        let matrix = Self::dna_matrix(&dna_file, chf_dna)?;
+        let deltas = self.rest_joint_deltas(&dna_file, &matrix)?;
 
         // 6b. NEUTRAL per-character identity: blend slot-15 per-variant neutral
         //     joint offsets by the DNA matrix and ADD to the (expression) deltas.
@@ -242,6 +294,7 @@ impl HeadAssets {
                 skeleton: skeleton.clone(),
                 source: source.clone(),
                 hidden_zones: Default::default(),
+                depth: 0,
             })
             .collect()
     }
@@ -365,6 +418,10 @@ impl HeadAssets {
     /// - Anything else: skinned against its own bind by `posed`.
     /// - CHF head `items` (hair, brows, lashes, beard, scalp — all `WD_*`):
     ///   surface-wrapped like the eye-details.
+    /// - Every wrapped part then follows the joint identity as the engine
+    ///   skins it, against its own bind: `Σ weight · joint offset` of the
+    ///   re-bound rest from the base skeleton (the hair crown rides
+    ///   `C_Skull`, WOR-2671). The head itself keeps the re-bind.
     ///
     /// Without `identity` every rigged part is skinned against its own bind
     /// and wrapped parts stay at the base head's surface.
@@ -405,11 +462,21 @@ impl HeadAssets {
         let skinned = submesh::skin_submeshes_to_head(&rigged, posed);
         if let Some(id) = identity {
             submesh::wrap_submeshes_to_head_deltas(&mut wrapped, id.head_base, id.head_deltas);
+            let offsets = submesh::joint_world_offsets(&self.head.skeleton, id.rest);
+            for (mesh, skeleton) in &mut wrapped {
+                submesh::follow_joint_offsets(mesh, skeleton, &offsets);
+            }
         }
         let pick = |&(is_wrapped, i): &(bool, usize)| {
             if is_wrapped { wrapped[i].0.clone() } else { skinned[i].clone() }
         };
         Ok(slots.iter().chain(&item_slots).map(pick).collect())
+    }
+
+    /// Number of source heads (the master `.dna`'s variant records): a CHF
+    /// blend's `head_id` is valid below it.
+    pub(crate) fn head_count(&self) -> Result<usize, CharacterError> {
+        Ok(DnaFile::read(&self.dna_bytes)?.variant_records.len())
     }
 
     /// P4k `.skin` path of the head.
@@ -459,6 +526,19 @@ impl HeadIdentityContext {
         })
     }
 
+    /// Bind the head sub-meshes' default-loadout materials
+    /// ([`HeadAssets::bind_part_materials`]); the eye details have none
+    /// otherwise.
+    pub fn bind_part_materials(&mut self, p4k: &MappedP4k, parts: &[WornGeometry]) -> Result<(), CharacterError> {
+        self.assets.bind_part_materials(p4k, parts)
+    }
+
+    /// Number of source heads for this gender ([`HeadAssets::head_count`]):
+    /// the editor offers `head_id`s `0..head_count`.
+    pub fn head_count(&self) -> Result<usize, CharacterError> {
+        self.assets.head_count()
+    }
+
     /// Build a rest-pose, per-character neutral-identity head GLB.
     ///
     /// - `full = true` includes eyes/teeth/eye-details sub-meshes; `false` is
@@ -475,6 +555,48 @@ impl HeadIdentityContext {
         self.assets.rig_state(dna, full, morph_targets, &[])?.to_glb()
     }
 
+    /// [`Self::build_glb`] with a character file's head `items` (hair,
+    /// brows, beard, lashes: [`super::items::load_head_items`]) fitted to the
+    /// head, each with the material the file selects for it.
+    pub fn build_glb_with_items(
+        &self,
+        dna: &Dna,
+        full: bool,
+        morph_targets: bool,
+        items: &[HeadItemMesh],
+    ) -> Result<Vec<u8>, CharacterError> {
+        self.assets.rig_state(dna, full, morph_targets, items)?.to_glb()
+    }
+
+    /// The look of the character file `chf_bytes` with its head `items`, on
+    /// this head rig, for [`Self::build_textured_glb`]: its materials as the
+    /// game draws them and their textures with the file's colours
+    /// ([`super::preview_look`]). Slow (DataCore, textures): load it once
+    /// per file.
+    pub fn preview_look(
+        &self,
+        p4k: &starbreaker_p4k::MappedP4k,
+        db: &starbreaker_datacore::Database,
+        chf_bytes: &[u8],
+        items: &[HeadItemMesh],
+    ) -> Result<super::preview_look::PreviewLook, CharacterError> {
+        super::preview_look::PreviewLook::load(p4k, db, &self.assets, chf_bytes, items)
+    }
+
+    /// [`Self::build_glb_with_items`] (no morph targets) in the file's
+    /// `look`: textured, with the file's skin tone, eye and hair colours.
+    pub fn build_textured_glb(
+        &self,
+        dna: &Dna,
+        full: bool,
+        items: &[HeadItemMesh],
+        look: &super::preview_look::PreviewLook,
+    ) -> Result<Vec<u8>, CharacterError> {
+        let mut rig = self.assets.rig_state(dna, full, false, items)?;
+        look.dress(&mut rig);
+        rig.to_textured_glb(&|mtl| look.textures(mtl))
+    }
+
     /// The whole character as a GLB — the rig the package writes
     /// ([`super::clips`]): CHF head `items`, dressed in `outfit` (body on
     /// its actor skeleton, garments), the head's blendshapes as morph
@@ -486,7 +608,7 @@ impl HeadIdentityContext {
         outfit: &Outfit,
         animation: &CharacterAnimation<'_>,
     ) -> Result<Vec<u8>, CharacterError> {
-        self.assets.character_rig(dna, items, outfit, animation)?.to_glb()
+        self.assets.character_rig(dna, items, outfit, animation, shared::Covered::Removed)?.to_glb()
     }
 
     /// Build a looping facial-expression animation GLB for `dna`, driven by the
@@ -567,6 +689,47 @@ mod tests {
         );
     }
 
+    /// `head_count` is the number of heads a CHF blend can name: every
+    /// `head_id` below it builds, the first one at it is out of range. This is
+    /// the bound the app's editor offers (WOR-1715), for both genders. Skipped
+    /// unless Data.p4k is discoverable.
+    #[test]
+    fn head_count_bounds_the_valid_head_ids() {
+        use starbreaker_chf::{DnaBlend, FacePart};
+        let Some(p4k) = crate::test_p4k::p4k() else { return };
+        for chf_name in ["masculinedefault.chf", "femininedefault.chf"] {
+            let chf_bytes = p4k
+                .read_file(&format!(r"Data\Libs\CharacterCustomizer\{chf_name}"))
+                .unwrap_or_else(|e| panic!("read {chf_name}: {e}"));
+            let dna = starbreaker_chf::ChfFile::from_chf(&chf_bytes).unwrap().parse().unwrap().dna;
+            let ctx = HeadIdentityContext::load(&p4k, dna.gender_hash).expect("ctx");
+            let count = ctx.head_count().expect("head count");
+            assert!(count > 1, "{chf_name}: head count {count}");
+            let with_nose_head = |head_id: u16| {
+                let mut d = dna.clone();
+                d.face_parts.insert(
+                    FacePart::Nose,
+                    [
+                        DnaBlend { value: 65535, head_id },
+                        DnaBlend { value: 0, head_id: 0 },
+                        DnaBlend { value: 0, head_id: 0 },
+                        DnaBlend { value: 0, head_id: 0 },
+                    ],
+                );
+                d.max_head_id = d.max_head_id.max(head_id);
+                d
+            };
+            let last = u16::try_from(count - 1).unwrap();
+            ctx.build_glb(&with_nose_head(last), false, false)
+                .unwrap_or_else(|e| panic!("{chf_name}: head_id {last} must build: {e}"));
+            assert!(
+                ctx.build_glb(&with_nose_head(last + 1), false, false).is_err(),
+                "{chf_name}: head_id {} must be out of range",
+                last + 1
+            );
+        }
+    }
+
     /// `build_expression_glb` must emit a parseable glTF carrying exactly one
     /// animation, for both the male and the female head paths (the female
     /// animated path is the spec's explicit risk). Skipped unless Data.p4k is
@@ -611,3 +774,4 @@ mod tests {
         }
     }
 }
+

@@ -1,7 +1,7 @@
 """Submaterial / layer / texture-reference record helpers.
 
 Extracted in Phase 7.3. Pure functions over ``SubmaterialRecord``,
-``LayerManifestEntry``, ``TextureReference``, and ``ContractInput``.
+``LayerManifestEntry`` and ``TextureReference``.
 """
 
 from __future__ import annotations
@@ -9,12 +9,10 @@ from __future__ import annotations
 from typing import Any
 
 from ..manifest import (
-    LayerManifestEntry,
     PaletteRecord,
     SubmaterialRecord,
     TextureReference,
 )
-from ..material_contract import ContractInput
 from ..palette import palette_color
 
 
@@ -61,44 +59,6 @@ def _optional_float_public_param(submaterial: SubmaterialRecord, *names: str) ->
     return None
 
 
-def _resolve_public_param_default(
-    submaterial: SubmaterialRecord, lowercase_name: str
-) -> float | tuple[float, float, float, float] | None:
-    """Resolve an authored public param for a ``public_param_<name>`` semantic.
-
-    The contract semantic is lowercased by convention; this helper matches it
-    case-insensitively against the submaterial's public-params dict and returns
-    a value suitable for assignment to a ``NodeSocketFloat.default_value`` or
-    ``NodeSocketColor.default_value`` (RGBA tuple). Returns ``None`` when the
-    param is absent or unparseable, so the socket retains its authored default.
-    """
-    if not lowercase_name:
-        return None
-    lookup = {key.lower(): value for key, value in submaterial.public_params.items()}
-    raw = lookup.get(lowercase_name)
-    if raw is None:
-        return None
-    try:
-        return float(raw)
-    except (TypeError, ValueError):
-        pass
-    triplet = _triplet_from_any(raw)
-    if triplet is not None:
-        return (triplet[0], triplet[1], triplet[2], 1.0)
-    return None
-
-
-def _authored_attribute_string(submaterial: SubmaterialRecord, *names: str) -> str | None:
-    wanted = set(names)
-    for attribute in submaterial.raw.get("authored_attributes", []):
-        if attribute.get("name") not in wanted:
-            continue
-        value = attribute.get("value")
-        if isinstance(value, str) and value:
-            return value
-    return None
-
-
 def _matching_texture_reference(
     textures: list[TextureReference],
     *,
@@ -141,88 +101,6 @@ def _submaterial_texture_reference(
     )
 
 
-def _layer_texture_reference(
-    layer: LayerManifestEntry,
-    *,
-    slots: tuple[str, ...] = (),
-    roles: tuple[str, ...] = (),
-    alpha_semantic: str | None = None,
-) -> TextureReference | None:
-    return _matching_texture_reference(layer.texture_slots, slots=slots, roles=roles, alpha_semantic=alpha_semantic)
-
-
-def _uses_virtual_tint_palette_decal(submaterial: SubmaterialRecord) -> bool:
-    texture = _submaterial_texture_reference(submaterial, slots=("TexSlot7",), roles=("tint_palette_decal",))
-    return texture is not None and bool(texture.is_virtual)
-
-
-def _is_virtual_tint_palette_stencil_decal(submaterial: SubmaterialRecord) -> bool:
-    if submaterial.shader_family != "MeshDecal" or not _uses_virtual_tint_palette_decal(submaterial):
-        return False
-    string_gen_mask = (_authored_attribute_string(submaterial, "StringGenMask") or "").upper()
-    if "STENCIL_MAP" in string_gen_mask:
-        return True
-    if any(
-        name in submaterial.public_params
-        for name in ("StencilOpacity", "StencilDiffuseBreakup", "StencilTiling", "StencilTintOverride")
-    ):
-        return True
-    lowered_name = (submaterial.submaterial_name or "").lower()
-    return "_stencil" in lowered_name or "branding" in lowered_name
-
-
-def _uses_vertex_color_tint(submaterial: SubmaterialRecord) -> bool:
-    """Return whether vertex colors should tint this submaterial."""
-    if not submaterial.decoded_feature_flags.has_vertex_colors:
-        return False
-    if submaterial.shader_family != "MeshDecal":
-        return True
-    # Virtual tint-palette stencil decals carry their tint from the palette
-    # decal source, so applying mesh vertex colors here double-tints/blue-shifts.
-    string_gen_mask = (_authored_attribute_string(submaterial, "StringGenMask") or "").upper()
-    has_stencil_semantics = (
-        "STENCIL_MAP" in string_gen_mask
-        or submaterial.decoded_feature_flags.has_stencil_map
-        or any(
-            name in submaterial.public_params
-            for name in ("StencilOpacity", "StencilDiffuseBreakup", "StencilTiling", "StencilTintOverride")
-        )
-    )
-    if _uses_virtual_tint_palette_decal(submaterial) and has_stencil_semantics:
-        return False
-    return True
-
-
-def _routes_virtual_tint_palette_decal_to_decal_source(
-    submaterial: SubmaterialRecord,
-    contract_input: ContractInput,
-) -> bool:
-    if not _is_virtual_tint_palette_stencil_decal(submaterial):
-        return False
-    return contract_input.source_slot == "TexSlot1" and (contract_input.semantic or contract_input.name).lower() == "decal_source"
-
-
-def _suppresses_virtual_tint_palette_stencil_input(
-    submaterial: SubmaterialRecord,
-    contract_input: ContractInput,
-) -> bool:
-    if not _is_virtual_tint_palette_stencil_decal(submaterial):
-        return False
-    return contract_input.source_slot == "TexSlot7" and (contract_input.semantic or contract_input.name).lower() in {
-        "stencil_source",
-        "stencil_source_alpha",
-    }
-
-
-def _routes_virtual_tint_palette_decal_alpha_to_decal_source(
-    submaterial: SubmaterialRecord,
-    contract_input: ContractInput,
-) -> bool:
-    if not _is_virtual_tint_palette_stencil_decal(submaterial):
-        return False
-    return contract_input.source_slot == "TexSlot1" and (contract_input.semantic or contract_input.name).lower() == "decal_source_alpha"
-
-
 def _public_param_triplet(submaterial: SubmaterialRecord, *names: str) -> tuple[float, float, float] | None:
     for name in names:
         triplet = _triplet_from_any(submaterial.public_params.get(name))
@@ -256,76 +134,3 @@ def _resolved_submaterial_palette_color(
     return None
 
 
-def _float_layer_public_param(layer: LayerManifestEntry, *names: str) -> float:
-    wanted = set(names)
-    for param in layer.resolved_material.get("authored_public_params", []):
-        if param.get("name") not in wanted:
-            continue
-        try:
-            return float(param.get("value"))
-        except (TypeError, ValueError):
-            continue
-    return 0.0
-
-
-def _layer_snapshot_triplet(layer: LayerManifestEntry, name: str) -> tuple[float, float, float] | None:
-    return _triplet_from_value(layer.layer_snapshot.get(name))
-
-
-def _layer_snapshot_float(layer: LayerManifestEntry, name: str) -> float:
-    value = layer.layer_snapshot.get(name)
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return 0.0
-
-
-def _float_public_param(submaterial: SubmaterialRecord, *names: str) -> float:
-    for name in names:
-        value = submaterial.public_params.get(name)
-        if value is None:
-            continue
-        try:
-            return float(value)
-        except (TypeError, ValueError):
-            continue
-    return 0.0
-
-
-def _float_authored_attribute(submaterial: SubmaterialRecord, *names: str) -> float:
-    wanted = set(names)
-    for attribute in submaterial.raw.get("authored_attributes", []):
-        if attribute.get("name") not in wanted:
-            continue
-        value = attribute.get("value")
-        try:
-            return float(value)
-        except (TypeError, ValueError):
-            continue
-    return 0.0
-
-
-def _mesh_decal_authored_emission_strength(
-    submaterial: SubmaterialRecord,
-    *,
-    emissive_texture_path: str | None = None,
-) -> float:
-    glow_value = _float_authored_attribute(submaterial, "Glow")
-    if glow_value > 0.0:
-        return glow_value
-    if emissive_texture_path:
-        return 1.0
-    return 0.0
-
-
-def _hard_surface_angle_shift_enabled(submaterial: SubmaterialRecord) -> bool:
-    if submaterial.decoded_feature_flags.has_iridescence:
-        return True
-    strength = _optional_float_public_param(submaterial, "IridescenceStrength")
-    if strength is None or strength <= 0.0:
-        return False
-    thickness_u = _optional_float_public_param(submaterial, "IridescenceThicknessU")
-    thickness_v = _optional_float_public_param(submaterial, "IridescenceThicknessV")
-    has_thickness = (thickness_u is not None and thickness_u > 0.0) or (thickness_v is not None and thickness_v > 0.0)
-    has_support_texture = any(texture.slot == "TexSlot10" and bool(texture.export_path) for texture in submaterial.texture_slots)
-    return has_thickness or has_support_texture

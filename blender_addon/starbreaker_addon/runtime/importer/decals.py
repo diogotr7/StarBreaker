@@ -2,12 +2,12 @@
 
 Extracted from ``runtime/_legacy.py``. Owns:
 
-* Virtual-tint palette decal sources for stencil/decal shaders
-  (``_virtual_tint_palette_decal_sockets``,
-  ``_virtual_tint_palette_decal_defaults``).
-* Surface→Output shadow wrapper wiring
-  (``_plan_casts_no_shadows``, ``_wire_surface_shader_to_output``,
-  ``_shadowless_surface_output``).
+* Virtual-tint palette decal defaults (``_virtual_tint_palette_decal_defaults``).
+* Surface→Output shadow and back-face wrapper wiring
+  (``_plan_casts_no_shadows``, ``_engine_culls_back_faces``,
+  ``_wire_surface_shader_to_output``, ``_shadowless_surface_output``) and the
+  EEVEE shadow-pass cull flag of a back-face-culled material
+  (``_sync_eevee_backface_shadow_culling``).
 * Primary-surface-node introspection used by the export pipeline
   (``_primary_surface_node``, ``_is_shadow_wrapper_mix``).
 
@@ -30,7 +30,21 @@ from ..record_utils import (
     _public_param_triplet,
     _resolved_submaterial_palette_color,
 )
-from .types import LayerSurfaceSockets
+
+BACKFACE_CULL_GROUP = "StarBreaker Runtime Backface Cull"
+
+
+def _engine_culls_back_faces(submaterial: SubmaterialRecord | None) -> bool:
+    """True when the sidecar says the engine culls this material's back faces.
+
+    ``alpha_config.cull_back`` is the exporter's verdict: the MTL lacks 2SIDED and the
+    variant's technique draws with ``CullMode = Back``. ``two_sided`` alone is not the
+    rule (a HairPBR card has two_sided false and CullMode = None). An export without
+    ``cull_back`` keeps both sides.
+    """
+    raw = getattr(submaterial, "raw", None) or {}
+    alpha_config = raw.get("alpha_config")
+    return isinstance(alpha_config, dict) and alpha_config.get("cull_back") is True
 
 
 class DecalsMixin:
@@ -45,102 +59,6 @@ class DecalsMixin:
     # ------------------------------------------------------------------
     # Virtual-tint palette decal sources
     # ------------------------------------------------------------------
-    def _virtual_tint_palette_decal_sockets(
-        self,
-        nodes: bpy.types.Nodes,
-        submaterial: SubmaterialRecord,
-        palette: PaletteRecord | None,
-        *,
-        x: int,
-        y: int,
-    ) -> Any:
-        has_decal_texture = self._has_palette_decal_texture(palette)
-        fallback_color, alpha = self._virtual_tint_palette_decal_defaults(
-            submaterial,
-            palette,
-            has_decal_texture=has_decal_texture,
-        )
-        if has_decal_texture:
-            group_node = self._palette_group_node(nodes, nodes.id_data.links, palette, x=x, y=y)
-            color_socket = _output_socket(group_node, "Decal Color")
-            alpha_socket = _output_socket(group_node, "Decal Alpha")
-            if color_socket is not None and alpha_socket is not None:
-                if abs(alpha - 1.0) < 1e-6:
-                    return LayerSurfaceSockets(color=color_socket, alpha=alpha_socket)
-                alpha_multiply = next(
-                    (
-                        node
-                        for node in nodes
-                        if node.bl_idname == "ShaderNodeMath"
-                        and getattr(node, "name", "")
-                        == "STARBREAKER_VIRTUAL_TINT_PALETTE_DECAL_ALPHA_MULTIPLY"
-                    ),
-                    None,
-                )
-                if alpha_multiply is None:
-                    alpha_multiply = nodes.new("ShaderNodeMath")
-                    alpha_multiply.name = (
-                        "STARBREAKER_VIRTUAL_TINT_PALETTE_DECAL_ALPHA_MULTIPLY"
-                    )
-                    alpha_multiply.label = "StarBreaker Virtual Tint Palette Decal Alpha"
-                    alpha_multiply.operation = "MULTIPLY"
-                alpha_multiply.location = (x + 220, y - 140)
-                alpha_multiply.inputs[1].default_value = alpha
-                nodes.id_data.links.new(alpha_socket, alpha_multiply.inputs[0])
-                return LayerSurfaceSockets(color=color_socket, alpha=alpha_multiply.outputs[0])
-
-        palette_color_socket = None
-        if palette is not None:
-            palette_channel = submaterial.palette_routing.material_channel
-            channel_name = (
-                palette_channel.name
-                if palette_channel is not None
-                else ("glass" if submaterial.shader_family == "GlassPBR" else None)
-            )
-            if channel_name is not None:
-                palette_color_socket = self._palette_color_socket(
-                    nodes, palette, channel_name, x=x, y=y
-                )
-
-        color_node = next(
-            (
-                node
-                for node in nodes
-                if node.bl_idname == "ShaderNodeRGB"
-                and getattr(node, "name", "") == "STARBREAKER_VIRTUAL_TINT_PALETTE_DECAL_COLOR"
-            ),
-            None,
-        )
-        alpha_node = next(
-            (
-                node
-                for node in nodes
-                if node.bl_idname == "ShaderNodeValue"
-                and getattr(node, "name", "") == "STARBREAKER_VIRTUAL_TINT_PALETTE_DECAL_ALPHA"
-            ),
-            None,
-        )
-
-        if color_node is None:
-            color_node = nodes.new("ShaderNodeRGB")
-            color_node.name = "STARBREAKER_VIRTUAL_TINT_PALETTE_DECAL_COLOR"
-            color_node.label = "StarBreaker Virtual Tint Palette Decal"
-        color_node.location = (x, y)
-
-        if alpha_node is None:
-            alpha_node = nodes.new("ShaderNodeValue")
-            alpha_node.name = "STARBREAKER_VIRTUAL_TINT_PALETTE_DECAL_ALPHA"
-            alpha_node.label = "StarBreaker Virtual Tint Palette Decal Alpha"
-        alpha_node.location = (x, y - 140)
-
-        if palette_color_socket is not None:
-            alpha_node.outputs[0].default_value = alpha
-            return LayerSurfaceSockets(color=palette_color_socket, alpha=alpha_node.outputs[0])
-
-        color_node.outputs[0].default_value = (*fallback_color, 1.0)
-        alpha_node.outputs[0].default_value = alpha
-        return LayerSurfaceSockets(color=color_node.outputs[0], alpha=alpha_node.outputs[0])
-
     def _virtual_tint_palette_decal_defaults(
         self,
         submaterial: SubmaterialRecord,
@@ -274,20 +192,46 @@ class DecalsMixin:
         If ``_plan_casts_no_shadows(plan, submaterial)`` is True, insert the
         shared ``StarBreaker Runtime Shadowless Wrapper`` group so the
         surface becomes invisible to shadow rays while preserving top-level
-        graph hygiene. Otherwise link directly.
+        graph hygiene. A material whose sidecar has ``alpha_config.cull_back``
+        then goes through ``StarBreaker Runtime Backface Cull``: the engine
+        draws it with ``CullMode = Back`` (WOR-1379). Otherwise link directly.
         """
         if surface_shader is None:
             return
+        wrappers = []
         if self._plan_casts_no_shadows(plan, submaterial):
+            wrappers.append((self._ensure_runtime_shadowless_wrapper_group(), "StarBreaker Shadowless"))
+        if _engine_culls_back_faces(submaterial):
+            wrappers.append((self._ensure_runtime_backface_cull_group(), "StarBreaker Backface Cull"))
+        for step, (group, label) in enumerate(wrappers):
             wrapper = nodes.new("ShaderNodeGroup")
-            wrapper.node_tree = self._ensure_runtime_shadowless_wrapper_group()
+            wrapper.node_tree = group
             _refresh_group_node_sockets(wrapper)
-            wrapper.location = (output_node.location.x - 180, output_node.location.y - 140)
-            wrapper.label = "StarBreaker Shadowless"
+            wrapper.location = (output_node.location.x - 180 * (len(wrappers) - step), output_node.location.y - 140)
+            wrapper.label = label
             links.new(surface_shader, wrapper.inputs["Shader"])
-            links.new(wrapper.outputs["Shader"], output_node.inputs[0])
-        else:
-            links.new(surface_shader, output_node.inputs[0])
+            surface_shader = wrapper.outputs["Shader"]
+        links.new(surface_shader, output_node.inputs[0])
+
+    @staticmethod
+    def _sync_eevee_backface_shadow_culling(material: bpy.types.Material) -> None:
+        """Cull the light's back faces in EEVEE's shadow pass when the material carries
+        the Backface Cull group.
+
+        EEVEE renders shadows from the light (Cycles traces from the point to the light);
+        the group tells the two apart by ``Ray Depth`` (WOR-2450). The flag makes EEVEE
+        cull the faces that the light sees from behind also with
+        ``use_transparent_shadow`` off, as the engine's ``CullMode = Back`` shadow pass
+        does. Cycles ignores the flag (WOR-2445).
+        """
+        if not hasattr(material, "use_backface_culling_shadow"):
+            return
+        node_tree = getattr(material, "node_tree", None)
+        material.use_backface_culling_shadow = node_tree is not None and any(
+            node.bl_idname == "ShaderNodeGroup"
+            and getattr(getattr(node, "node_tree", None), "name", "") == BACKFACE_CULL_GROUP
+            for node in node_tree.nodes
+        )
 
     def _shadowless_surface_output(
         self,

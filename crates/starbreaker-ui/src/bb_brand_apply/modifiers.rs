@@ -8,6 +8,7 @@ use super::colors::{
     ensure_border,
     parse_color_value,
     write_color_to_raw,
+    write_color_token_alpha_to_raw,
     write_color_token_to_raw,
 };
 pub(super) fn apply_inline_color_overlay(node: &mut BbNode, palette_source: &serde_json::Value) {
@@ -143,6 +144,7 @@ pub(super) fn apply_modifier(
                     }
                     write_color_token_to_raw(field_name, token.as_deref(), node);
                 }
+                write_color_token_alpha_to_raw(field_name, value, node);
             }
         }
         "BuildingBlocks_FieldModifierBoolean" => {
@@ -271,7 +273,14 @@ fn apply_string_field(field_name: &str, value: &str, node: &mut BbNode, loc_fetc
 /// Apply a color-typed modifier field.
 fn apply_color_field(field_name: &str, color: [f32; 4], token: Option<&str>, node: &mut BbNode) {
     match field_name {
-        "FillColor" | "StrokeColor" | "BackgroundColor" => {
+        // A stroke recolours the outline only: the IR reads it from raw
+        // `StrokeColor` (ui_ir/engine_02.rs), never from the background fill
+        // (WOR-2285).
+        "StrokeColor" => {
+            write_color_to_raw(field_name, color, node);
+            write_color_token_to_raw(field_name, token, node);
+        }
+        "FillColor" | "BackgroundColor" => {
             // Update node.background if it exists.
             if let Some(bg) = &mut node.background {
                 bg.fill_colour = Some(color);

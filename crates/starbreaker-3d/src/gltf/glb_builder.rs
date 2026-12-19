@@ -205,6 +205,17 @@ pub(crate) fn flatten_4x4(m: &[[f32; 4]; 4]) -> [f32; 16] {
     ]
 }
 
+/// A game tangent as a glTF `TANGENT`, with `w` negated.
+///
+/// The decoders in `dequant` give `cross(N, T) * w` = the game's bitangent,
+/// which points down the image. The GLB normal map is in glTF order (see
+/// `load_gltf_normal_texture`, WOR-714), and glTF wants `cross(N, T) * w` to
+/// point up the image, so the sign flips here. Only the GLB uses this;
+/// `Mesh.tangents` keeps the game's sign.
+pub(crate) fn gltf_tangent(t: &[f32; 4]) -> [f32; 4] {
+    [t[0], t[1], t[2], -t[3]]
+}
+
 /// Build a glTF 4x4 column-major matrix from an item port offset (position + Euler degrees).
 pub(crate) fn offset_to_gltf_matrix(
     position: [f32; 3],
@@ -326,6 +337,7 @@ impl GlbBuilder {
         if include_tangents {
             if let Some(tangents) = &mesh.tangents {
                 for t in tangents {
+                    let t = gltf_tangent(t);
                     self.bin.extend_from_slice(&t[0].to_le_bytes());
                     self.bin.extend_from_slice(&t[1].to_le_bytes());
                     self.bin.extend_from_slice(&t[2].to_le_bytes());
@@ -1107,7 +1119,18 @@ impl GlbBuilder {
         if child.no_rotation && resolved_local_matrix.is_none() {
             // noRotation: attach to scene root with translation-only parent position,
             // then apply the item port offset on top (which may include its own rotation).
-            let world_translation = self.compute_node_world_translation(target_idx as usize);
+            // An offset authored in the parent entity's frame starts from that
+            // entity's node instead of the port helper, which it already includes.
+            let frame_idx = if child.offset_in_owner_frame {
+                self.node_name_to_idx
+                    .get(&child.parent_entity_name.to_lowercase())
+                    .copied()
+                    .or_else(|| scene_nodes.first().map(|n| n.value() as u32))
+                    .unwrap_or(0)
+            } else {
+                target_idx
+            };
+            let world_translation = self.compute_node_world_translation(frame_idx as usize);
             let parent_trans = glam::Mat4::from_translation(glam::Vec3::new(
                 world_translation[0],
                 world_translation[1],
@@ -2182,6 +2205,7 @@ fn hash_mesh_for_reuse(mesh: &Mesh, include_tangents: bool) -> u64 {
         // Parity guard: no `..` — every SubMesh field that reaches the glTF
         // must be part of the reuse key.
         let SubMesh {
+            zone,
             material_name,
             material_id,
             source_material_id,
@@ -2199,6 +2223,7 @@ fn hash_mesh_for_reuse(mesh: &Mesh, include_tangents: bool) -> u64 {
         first_vertex.hash(&mut hasher);
         num_vertices.hash(&mut hasher);
         node_parent_index.hash(&mut hasher);
+        zone.hash(&mut hasher);
     }
 
     hasher.finish()
@@ -2646,7 +2671,7 @@ fn build_materials(
             // Seed through the highest referenced sidecar slot, including gaps.
             // These synthetic descriptors allocate materials, never geometry.
             let slot_count = submeshes.iter().map(|s| s.material_id as usize + 1).max().unwrap_or(0);
-            let slots: Vec<_> = materials.materials.iter().take(slot_count).enumerate().map(|(i, material)| SubMesh {
+            let slots: Vec<_> = materials.materials.iter().take(slot_count).enumerate().map(|(i, material)| SubMesh { zone: None,
                 material_id: i as u32,
                 source_material_id: Some(i as u32),
                 material_name: Some(material.name.clone()),
@@ -2744,8 +2769,11 @@ fn build_material(
 
     let (base_color_factor, alpha_mode, alpha_cutoff_value, double_sided, mat_name) =
         if let Some(m) = mtl_sub {
-            let ac = m.alpha_config();
-            let alpha = m.opacity;
+            let ac = texture_set
+                .and_then(|t| t.alpha.get(sub.material_id as usize).copied().flatten())
+                .unwrap_or_else(|| m.alpha_config());
+            // The opacity that the material's pass blends with (WOR-2133).
+            let alpha = crate::shader_graph::pass_opacity::pass_opacity(m);
             let (gltf_alpha_mode, cutoff) = match ac {
                 crate::mtl::AlphaConfig::Opaque => (json::material::AlphaMode::Opaque, None),
                 crate::mtl::AlphaConfig::Blend => (json::material::AlphaMode::Blend, None),
@@ -3053,8 +3081,6 @@ fn build_material(
             let mut semantic = serde_json::Map::new();
             let (activation_state, activation_reason) = if m.is_nodraw {
                 ("inactive", "nodraw")
-            } else if m.should_hide() {
-                ("inactive", "semantic_hidden")
             } else if m.is_decal()
                 && base_color_texture_idx.is_none()
                 && !preserve_textureless_decal_primitives
@@ -3065,7 +3091,7 @@ fn build_material(
             };
             semantic.insert(
                 "shader_family".into(),
-                serde_json::json!(m.shader_family().as_str()),
+                serde_json::json!(m.shader_family_name()),
             );
             semantic.insert("is_hidden".into(), serde_json::json!(m.should_hide()));
             semantic.insert("is_decal".into(), serde_json::json!(m.is_decal()));

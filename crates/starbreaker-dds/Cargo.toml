@@ -8,4 +8,5 @@ starbreaker-common = { workspace = true }
 zerocopy = { workspace = true }
 thiserror = { workspace = true }
 bcdec_rs = "0.2"
+half = "2"
 image = { workspace = true, features = ["png"] }

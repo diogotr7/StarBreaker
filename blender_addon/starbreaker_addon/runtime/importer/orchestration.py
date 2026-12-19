@@ -22,10 +22,13 @@ from typing import Any, Callable
 import bpy
 import mathutils
 from .layer_blend_decals import prepare_decal_coordinates
+from ..container_scope import container_only_material_names
+from ..instance_glow import linked_instance_glows, sync_instance_glow
+from ..decal_offset import limit_template_decal_offset
+from ..lighting_mode import clear_pilot_view_mark, is_pilot_view_only, sync_game_match_flag
+from ..render_rule import match_viewport_denoise
 
 from ..constants import (
-    DECAL_OFFSET_MODIFIER_NAME,
-    DECAL_OFFSET_TEMPLATE_CAP,
     PACKAGE_ROOT_PREFIX,
     PROP_ASSEMBLY_KIND,
     PROP_DECAL_HOST_CHANNEL,
@@ -35,7 +38,10 @@ from ..constants import (
     PROP_ENTITY_NAME,
     PROP_EXPORT_ROOT,
     PROP_INSTANCE_JSON,
+    PROP_INSTANCE_GLOW_JSON,
+    PROP_INTERIOR_INDEX,
     PROP_LIGHT_ACTIVE_STATE,
+    PROP_LIGHT_POWER_PER_INTENSITY,
     PROP_LIGHT_STATES_JSON,
     PROP_MATERIAL_IDENTITY,
     PROP_MATERIAL_SIDECAR,
@@ -51,6 +57,7 @@ from ..constants import (
     PROP_SUBMATERIAL_JSON,
     PROP_TEMPLATE_PATH,
     PROP_UI_DEFAULT_STATE_IS_OFF,
+    PROP_UI_PILOT_VIEW_ONLY,
     TEMPLATE_COLLECTION_NAME,
 )
 from ..package_ops import (
@@ -60,17 +67,22 @@ from ..package_ops import (
     _string_prop,
 )
 from ...manifest import MaterialSidecar, PackageBundle, SceneInstanceRecord, SubmaterialRecord
-from ...material_contract import TemplateContract
 from ...palette import palette_for_id, resolved_palette_id
 
 from .builders import BuildersMixin
 from .decals import DecalsMixin
 from .groups import GroupsMixin
 from .layers import LayersMixin
-from .materials import MaterialsMixin
+from .materials import MaterialsMixin, _material_datablock_is_valid
 from .palette import PaletteMixin
-from .hair import HairMixin
-from .skin import SkinMixin
+from .projected_decals import ProjectedDecalsMixin
+from .environment_probes import EnvironmentProbesMixin
+from .fog_volumes import FogVolumesMixin
+from .holo_volumes import HoloVolumesMixin
+from .area_lights import AreaLightsMixin
+from .skin_medium import SkinMediumMixin
+from .slot_ids import hidden_submaterial, release_generated_slot_overrides, slot_mtl_ids
+from .translated import TranslatedMixin
 from .types import BITANGENT_SIGN_ATTRIBUTE, ImportedTemplate, _bake_bitangent_sign_attribute
 from .utils import (
     _canonical_material_sidecar_path,
@@ -78,10 +90,11 @@ from .utils import (
     _gltf_matrix_to_blender_basis,
     _remapped_submaterial_for_slot,
     _scene_attachment_offset_to_blender,
+    _scene_container_matrix_to_blender,
     _scene_light_quaternion_to_blender,
     _scene_matrix_to_blender,
     _scene_position_to_blender,
-    _slot_mapping_from_slot_names,
+    _scene_quaternion_to_blender,
     _slot_mapping_for_object,
     _slot_mapping_source_sidecar_path,
     _slot_names_for_object,
@@ -108,7 +121,6 @@ class OrchestrationMixin:
         self.template_cache: dict[str, ImportedTemplate] = {}
         self.material_cache: dict[str, bpy.types.Material] = {}
         self.node_index_by_entity_name: dict[str, dict[str, bpy.types.Object]] = {}
-        self.bundled_template_contract: TemplateContract | None = None
         self.import_palette_override: str | None = None
         self.import_paint_variant_sidecar: str | None = None
         self.runtime_shared_groups_ready = False
@@ -180,21 +192,7 @@ class OrchestrationMixin:
     def _ensure_runtime_shared_groups(self) -> None:
         if self.runtime_shared_groups_ready:
             return
-        self._ensure_runtime_layer_surface_group()
-        self._ensure_runtime_hard_surface_group()
-        self._ensure_runtime_illum_group()
-        self._ensure_runtime_wear_input_group()
-        self._ensure_runtime_iridescence_input_group()
         self._ensure_runtime_nodraw_group()
-        self._ensure_runtime_glass_group()
-        self._ensure_runtime_screen_group()
-        self._ensure_runtime_effect_group()
-        self._ensure_runtime_layered_inputs_group()
-        self._ensure_runtime_principled_group()
-        self._ensure_runtime_hardsurface_stencil_group()
-        self._ensure_runtime_channel_split_group()
-        self._ensure_runtime_smoothness_roughness_group()
-        self._ensure_runtime_color_to_luma_group()
         self._ensure_runtime_shadowless_wrapper_group()
         self.runtime_shared_groups_ready = True
 
@@ -484,6 +482,7 @@ class OrchestrationMixin:
             return None
         source_names = self._source_names_from_payload(payload)
         fallback = None
+        helper_bindings = []
         for binding in bindings:
             if not isinstance(binding, dict):
                 continue
@@ -494,11 +493,16 @@ class OrchestrationMixin:
             if isinstance(helper_name, str) and helper_name:
                 if helper_name in source_names:
                     return binding
-                if fallback is None:
-                    fallback = binding
+                helper_bindings.append(binding)
                 continue
             if fallback is None:
                 fallback = binding
+        # A binding named after another helper belongs to that helper. Only when it is the
+        # instance's sole screen (a slot name such as `$slot_standing_screen` instead of a
+        # node name) is it unambiguously this object's; with several, an unmatched mesh
+        # would take whichever came first (WOR-2170: the radar canvas on the HUD quad).
+        if fallback is None and len(helper_bindings) == 1:
+            fallback = helper_bindings[0]
         return fallback
 
     def _sidecar_default_palette_id(self, sidecar_path: str) -> str | None:
@@ -534,6 +538,7 @@ class OrchestrationMixin:
         if prefer_cycles and hasattr(self.context.scene.render, "engine"):
             self.context.scene.render.engine = "CYCLES"
             self._ensure_cycles_denoising_support()
+            match_viewport_denoise(self.context.scene.cycles)  # WOR-2640
 
         self._ensure_runtime_shared_groups()
 
@@ -572,9 +577,10 @@ class OrchestrationMixin:
             self.node_index_by_entity_name.setdefault(child.entity_name, {}).update(self._index_nodes(child_nodes))
             import_entity_lights(self, child, anchor, child_nodes)
 
-        for interior in self.package.scene.interiors:
+        for interior_index, interior in enumerate(self.package.scene.interiors):
             self._advance_progress(f"Preparing {interior.name}")
-            self.import_interior_container(interior, scene_root_parent)
+            anchor = self.import_interior_container(interior, scene_root_parent, interior_index)
+            anchor[PROP_INTERIOR_INDEX] = interior_index
 
         # POM tangent_space reads a per-corner bitangent sign to correct
         # UV-mirrored faces (where parallax otherwise marches the wrong way
@@ -587,6 +593,18 @@ class OrchestrationMixin:
 
         # Final flush in case anything else deferred a depsgraph update.
         self._flush_pending_view_layer_update()
+        # Relief POM decal faces over another object take its host (WOR-2528).
+        self.apply_relief_pom_foreign_hosts(package_root)
+        # Projector Empties, and their composition when the scene setting is on.
+        self.apply_projected_decals(package_root)
+        self.apply_holo_volumes(package_root)  # Sphere3D radars (WOR-2208), before the pilot-view sync
+        sync_game_match_flag(self.context)  # the emission gate of the materials (WOR-1973)
+        self.apply_environment_probes(package_root)
+        self.apply_fog_volumes(package_root)
+        # Lamp shadows from shadow_casting; area lamps linked to their room (WOR-1863).
+        self.apply_area_lights(package_root)
+        # Skin meshes of one skeleton scatter as one medium (WOR-2292).
+        self.apply_skin_media(package_root)
         # Drain the per-template orphan-material queue with a single
         # ``bpy.data.batch_remove`` instead of N per-template ``remove`` calls.
         self._flush_pending_orphan_materials()
@@ -615,10 +633,10 @@ class OrchestrationMixin:
         from a baked template) are skipped.
         """
         seen: set[int] = set()
-        stack: list[bpy.types.Object] = [package_root]
-        while stack:
-            obj = stack.pop()
-            stack.extend(obj.children)
+        # ``Object.children`` costs O(len(bpy.data.objects)) per access, so the
+        # old stack walk was quadratic in scene size. ``children_recursive``
+        # builds the parent -> children map in a single pass.
+        for obj in [package_root, *package_root.children_recursive]:
             if getattr(obj, "type", None) != "MESH":
                 continue
             mesh = getattr(obj, "data", None)
@@ -645,6 +663,14 @@ class OrchestrationMixin:
                     return True
         return False
 
+    def _linked_instance_glows(self) -> dict[tuple[int, str], str]:
+        """``starbreaker_instance_glow`` by (interior index, brush key), from scene.json."""
+        glows = getattr(self, "_linked_instance_glows_cache", None)
+        if glows is None:
+            glows = linked_instance_glows(self.package.scene.raw)
+            self._linked_instance_glows_cache = glows
+        return glows
+
     def rebuild_object_materials(self, obj: bpy.types.Object, palette_id: str | None) -> int:
         self._ensure_runtime_shared_groups()
         if obj.type != "MESH":
@@ -668,68 +694,19 @@ class OrchestrationMixin:
             self.slot_mapping_cache[data_pointer] = slot_mapping
         target_submaterials_by_name = self._submaterials_by_unique_name(sidecar_path, sidecar)
         target_submaterials_by_name_all = self._submaterials_by_name_all(sidecar_path, sidecar)
+        source_sidecar_path = _slot_mapping_source_sidecar_path(obj, sidecar_path)
+        source_sidecar = self.package.load_material_sidecar(source_sidecar_path)
+        if source_sidecar is None:
+            source_sidecar = sidecar
         if slot_mapping is None:
-            slot_names = _slot_names_for_object(obj)
-            if slot_names is not None:
-                slot_mapping = _slot_mapping_from_slot_names(
-                    slot_names,
-                    target_submaterials_by_name,
-                    target_submaterials_by_name_all,
-                )
-        if slot_mapping is None:
-            inferred_slot_mapping: list[int | None] = []
-            inferred_matches = 0
-            if mesh_materials is not None:
-                for slot_material in mesh_materials:
-                    if slot_material is None:
-                        inferred_slot_mapping.append(None)
-                        continue
-                    canonical_slot_name = _canonical_source_name(slot_material.name)
-                    if canonical_slot_name is None:
-                        inferred_slot_mapping.append(None)
-                        continue
-                    matched_submaterial = target_submaterials_by_name.get(canonical_slot_name)
-                    if matched_submaterial is None:
-                        candidates = target_submaterials_by_name_all.get(canonical_slot_name)
-                        if candidates:
-                            matched_submaterial = min(
-                                candidates,
-                                key=lambda item: abs(item.index - len(inferred_slot_mapping)),
-                            )
-                    if matched_submaterial is None:
-                        inferred_slot_mapping.append(None)
-                        continue
-                    inferred_slot_mapping.append(matched_submaterial.index)
-                    inferred_matches += 1
-            if inferred_matches > 0:
-                slot_mapping = inferred_slot_mapping
-        if slot_mapping is None:
-            inferred_slot_mapping: list[int | None] = []
-            inferred_matches = 0
-            for slot_index, slot in enumerate(obj.material_slots):
-                slot_material = slot.material
-                if slot_material is None:
-                    inferred_slot_mapping.append(None)
-                    continue
-                canonical_slot_name = _canonical_source_name(slot_material.name)
-                if canonical_slot_name is None:
-                    inferred_slot_mapping.append(None)
-                    continue
-                matched_submaterial = target_submaterials_by_name.get(canonical_slot_name)
-                if matched_submaterial is None:
-                    candidates = target_submaterials_by_name_all.get(canonical_slot_name)
-                    if candidates:
-                        matched_submaterial = min(
-                            candidates,
-                            key=lambda item: abs(item.index - slot_index),
-                        )
-                if matched_submaterial is None:
-                    inferred_slot_mapping.append(None)
-                    continue
-                inferred_slot_mapping.append(matched_submaterial.index)
-                inferred_matches += 1
-            if inferred_matches > 0:
-                slot_mapping = inferred_slot_mapping
+            # Each slot's .mtl ID, resolved through the source sidecar (slot_ids.py).
+            slot_mapping = slot_mtl_ids(
+                [slot.material for slot in obj.material_slots],
+                list(mesh_materials) if mesh_materials is not None else None,
+                _slot_names_for_object(obj),
+                self._submaterials_by_unique_name(source_sidecar_path, source_sidecar),
+                self._submaterials_by_name_all(source_sidecar_path, source_sidecar),
+            )
         precomputed_host_channel, precomputed_host_rgb = self._precomputed_decal_host_route(
             obj,
             sidecar_path,
@@ -746,11 +723,16 @@ class OrchestrationMixin:
             obj[PROP_UI_DEFAULT_STATE_IS_OFF] = True
         elif callable(getattr(obj, "get", None)) and obj.get(PROP_UI_DEFAULT_STATE_IS_OFF) is not None:
             del obj[PROP_UI_DEFAULT_STATE_IS_OFF]
+        if isinstance(ui_binding, dict) and is_pilot_view_only(ui_binding):
+            obj[PROP_UI_PILOT_VIEW_ONLY] = True
+        elif callable(getattr(obj, "get", None)):
+            clear_pilot_view_mark(obj)
         if slot_mapping is not None:
             if mesh_materials is not None:
                 while len(mesh_materials) < len(slot_mapping):
                     mesh_materials.append(None)
-            source_sidecar_path = _slot_mapping_source_sidecar_path(obj, sidecar_path)
+            # Before the cached-layout return, so a saved file heals on any refresh (WOR-1580).
+            release_generated_slot_overrides(obj)
             layout_key = (
                 data_pointer,
                 sidecar_path,
@@ -769,6 +751,13 @@ class OrchestrationMixin:
                 material_slot_layout_cache = {}
                 self.material_slot_layout_cache = material_slot_layout_cache
             cached_layout = material_slot_layout_cache.get(layout_key)
+            if cached_layout is not None and not all(
+                material is None or _material_datablock_is_valid(material) for material in cached_layout[0]
+            ):
+                # A material of this layout was removed (do_unlink) since it was cached:
+                # build the layout again rather than assign a freed datablock (WOR-1353).
+                del material_slot_layout_cache[layout_key]
+                cached_layout = None
             if cached_layout is not None:
                 cached_materials, cached_applied = cached_layout
                 if len(obj.material_slots) >= len(cached_materials):
@@ -782,37 +771,25 @@ class OrchestrationMixin:
                     if effective_palette_id is not None:
                         obj[PROP_PALETTE_ID] = effective_palette_id
                     return cached_applied
-            source_sidecar = self.package.load_material_sidecar(source_sidecar_path)
-            if source_sidecar is None:
-                source_sidecar = sidecar
             source_submaterials_by_index = self._submaterials_by_index(source_sidecar_path, source_sidecar)
             target_submaterials_by_index = self._submaterials_by_index(sidecar_path, sidecar)
             for slot_index, mapped_index in enumerate(slot_mapping):
-                fallback_index = mapped_index if mapped_index is not None else slot_index
-                source_submaterial = source_submaterials_by_index.get(fallback_index)
-                slot_material = (
-                    obj.material_slots[slot_index].material
-                    if slot_index < len(obj.material_slots)
-                    else None
-                )
+                if mapped_index is None:
+                    # No .mtl ID for this slot: never guess one from its position.
+                    if slot_index < len(obj.material_slots) and obj.material_slots[slot_index].material is not None:
+                        print(f"StarBreaker: no .mtl ID for slot {slot_index} of {obj.name}")
+                    continue
+                source_submaterial = source_submaterials_by_index.get(mapped_index)
                 submaterial = _remapped_submaterial_for_slot(
                     source_submaterial,
-                    fallback_index,
+                    mapped_index,
                     target_submaterials_by_index,
                     target_submaterials_by_name,
                     target_submaterials_by_name_all,
                 )
-                if submaterial is None and slot_material is not None:
-                    canonical_slot_name = _canonical_source_name(slot_material.name)
-                    if canonical_slot_name is not None:
-                        submaterial = target_submaterials_by_name.get(canonical_slot_name)
                 if submaterial is None:
-                    if mapped_index is None and slot_material is None:
-                        continue
-                    print(
-                        f"StarBreaker: missing sidecar submaterial index {fallback_index} for {obj.name}"
-                    )
-                    continue
+                    # The target hides this ID (NoDraw): the game draws nothing there.
+                    submaterial = hidden_submaterial(mapped_index, source_submaterial)
                 if slot_index >= len(obj.material_slots):
                     print(
                         f"StarBreaker: slot index {slot_index} exceeds material slot count for {obj.name}"
@@ -910,9 +887,11 @@ class OrchestrationMixin:
             package_root[PROP_PALETTE_ID] = effective_palette_id
 
         allowed_sidecars = _effective_exterior_material_sidecars(self.package, package_root)
+        # Object-container brushes keep their authored palette (WOR-2032, container_scope).
+        container_only = container_only_material_names(package_root, self.package.scene.interiors)
 
         for material in bpy.data.materials:
-            if material.node_tree is None:
+            if material.node_tree is None or material.name in container_only:
                 continue
             if not material.get(PROP_SUBMATERIAL_JSON):
                 continue
@@ -1011,7 +990,9 @@ class OrchestrationMixin:
             self.rebuild_object_materials(clone, effective_palette_id)
         return anchor, clones
 
-    def import_interior_container(self, interior: Any, package_root: bpy.types.Object) -> bpy.types.Object:
+    def import_interior_container(
+        self, interior: Any, package_root: bpy.types.Object, interior_index: int | None = None
+    ) -> bpy.types.Object:
         anchor_name = interior.name if interior.name.startswith("interior_") else f"interior_{interior.name}"
         anchor = bpy.data.objects.new(anchor_name, None)
         anchor.empty_display_type = "CUBE"
@@ -1024,7 +1005,7 @@ class OrchestrationMixin:
                 or package_root
             )
         anchor.parent = parent
-        anchor.matrix_local = _scene_matrix_to_blender(interior.container_transform)
+        anchor.matrix_local = _scene_container_matrix_to_blender(interior.container_transform)
         interior_collection = self._ensure_interior_collection()
         interior_collection.objects.link(anchor)
 
@@ -1090,7 +1071,14 @@ class OrchestrationMixin:
                 target_collection=interior_collection,
             )
             self._apply_instance_metadata([placement_anchor, *clones], instance, effective_palette_id)
+            # The glow of a GeomLink-linked brush, as scene.blend carries it (WOR-1382).
+            glow = self._linked_instance_glows().get((interior_index, placement.raw.get("brush_key"))) if (
+                interior_index is not None and isinstance(placement.raw, dict)
+            ) else None
             for clone in clones:
+                if glow is not None:
+                    clone[PROP_INSTANCE_GLOW_JSON] = glow
+                    sync_instance_glow(clone)
                 self.rebuild_object_materials(clone, effective_palette_id)
 
         for light in interior.lights:
@@ -1101,7 +1089,7 @@ class OrchestrationMixin:
         self._flush_pending_view_layer_update()
         return anchor
 
-    def create_light(self, light: Any, parent: bpy.types.Object) -> bpy.types.Object:
+    def create_light(self, light: Any, parent: bpy.types.Object) -> bpy.types.Object | None:
         from .utils import _blender_light_type, _light_energy_to_blender
 
         blender_light_type = _blender_light_type(light)
@@ -1116,7 +1104,30 @@ class OrchestrationMixin:
         )
         light_intensity_candela_proxy = getattr(light, "intensity_candela_proxy", None)
         semantic_light_kind = str(getattr(light, "semantic_light_kind", "") or "").strip().lower()
+        from .light_power import (
+            build_clip_box,
+            build_planar_cone,
+            build_planar_window,
+            cycles_window,
+            lamp_clip_box,
+            makes_lamp,
+            planar_cone,
+            planar_window,
+            power_per_intensity,
+            window_factor,
+            wire_light_strength,
+        )
+
+        raw = getattr(light, "raw", None) or {}
+        if not makes_lamp(raw):
+            # A flare / fog light, or an Ambient light (it scales the engine's
+            # ambient term and adds no light); the exporter leaves it out of
+            # scene.blend too.
+            return None
+        engine_power = power_per_intensity(blender_light_type, raw)
         light_data = bpy.data.lights.new(name=light.name or "StarBreaker Light", type=blender_light_type)
+        if engine_power is not None:
+            light_data[PROP_LIGHT_POWER_PER_INTENSITY] = engine_power
         light_data.energy = _light_energy_to_blender(
             active_intensity_candela_proxy
             if active_intensity_candela_proxy is not None
@@ -1126,6 +1137,7 @@ class OrchestrationMixin:
             blender_light_type,
             intensity_raw=active_intensity_raw,
             semantic_light_kind=semantic_light_kind,
+            power_per_intensity=engine_power,
         )
         if light.color is not None:
             light_data.color = light.color
@@ -1158,6 +1170,33 @@ class OrchestrationMixin:
         apply_authored_light_fields(light_data, light)
 
         self._wire_light_gobo(light_data, light)
+        direction_quaternion = None
+        if blender_light_type in {"SPOT", "SUN"}:
+            direction_quaternion = self._scene_light_direction_to_blender(getattr(light, "direction_sc", None))
+        lamp_rotation = direction_quaternion or _scene_light_quaternion_to_blender(light.rotation)
+        # Cycles has no light cut-off or clip box: the engine's distance terms
+        # (rule section 2, "Cycles window"; Planar lights, WOR-1517) and the light
+        # clip box ("Light clip box") and a Planar light's cone go into the light's node tree.
+        # EEVEE ignores it.
+        factors = []
+        window = cycles_window(blender_light_type, raw)
+        if window is not None:
+            factors.append(window_factor(light_data, window))
+        planar_radius = planar_window(blender_light_type, raw)
+        if planar_radius is not None:
+            factors.append(lambda tree: build_planar_window(tree, planar_radius))
+        # A Planar light's spot cone (WOR-2108): its authored beam, in both lighting modes.
+        cone = planar_cone(blender_light_type, raw)
+        if cone is not None:
+            factors.append(lambda tree: build_planar_cone(tree, cone))
+        if blender_light_type != "SUN":
+            # The box is in the light's frame (scene rotation); the lamp may be turned
+            # another way (its basis correction, or a spot aimed by direction_sc).
+            lamp_from_light = lamp_rotation.inverted() @ _scene_quaternion_to_blender(light.rotation)
+            box = lamp_clip_box(raw.get("clip_box"), [tuple(row) for row in lamp_from_light.to_matrix()])
+            if box is not None:
+                factors.append(lambda tree: build_clip_box(tree, box))
+        wire_light_strength(light_data, factors)
 
         # Phase 28: stash the full state map + active state name on the Light
         # datablock so the runtime state switcher can swap between
@@ -1186,11 +1225,15 @@ class OrchestrationMixin:
         light_object.parent = parent
         light_object.location = _scene_position_to_blender(light.position)
         light_object.rotation_mode = "QUATERNION"
-        direction_quaternion = None
-        if blender_light_type in {"SPOT", "SUN"}:
-            direction_quaternion = self._scene_light_direction_to_blender(getattr(light, "direction_sc", None))
-        light_object.rotation_quaternion = direction_quaternion or _scene_light_quaternion_to_blender(light.rotation)
+        light_object.rotation_quaternion = lamp_rotation
         self.collection.objects.link(light_object)
+        # The engine scales the light's specular by its multiplier, not its diffuse.
+        from ..lamp_fog import apply_affects_fog
+        from ..light_specular import split_by_specular
+
+        lamps = split_by_specular(light_object, raw.get("specular_multiplier"))
+        # The engine leaves a light with affectsFog false out of fog (WOR-2468).
+        apply_affects_fog(lamps, raw.get("affects_fog"))
         return light_object
 
     def _scene_light_direction_to_blender(
@@ -1224,9 +1267,12 @@ class OrchestrationMixin:
         No-op when ``light.projector_texture`` is empty or the texture cannot
         be resolved under the current package. Uses the shared
         ``StarBreaker Runtime Gobo`` group so the light's top-level graph
-        stays minimal (TexCoord -> Mapping -> Image -> Gobo -> Output).
+        stays minimal (coordinate -> Image -> Gobo -> Output). A spot lamp looks
+        the image up from its centre over its cone (``light_power.build_gobo_uv``,
+        the engine's projector lookup, WOR-1570); another lamp uses Cycles' UV.
         """
-        from .utils import _light_gobo_strength, _light_gobo_texcoord_output_name
+        from .light_power import build_gobo_uv
+        from .utils import _light_gobo_texcoord_output_name
 
         projector_texture = getattr(light, "projector_texture", None)
         if not projector_texture:
@@ -1245,38 +1291,24 @@ class OrchestrationMixin:
         links = node_tree.links
         nodes.clear()
 
-        tex_coord = nodes.new("ShaderNodeTexCoord")
-        tex_coord.location = (-800, 0)
-        mapping = nodes.new("ShaderNodeMapping")
-        mapping.location = (-600, 0)
         tex_image = nodes.new("ShaderNodeTexImage")
         tex_image.location = (-400, 0)
-        tex_image.image = bpy.data.images.load(str(resolved), check_existing=True)
+        tex_image.image = self._load_shared_image(str(resolved), is_color=True)
         gobo = nodes.new("ShaderNodeGroup")
         gobo.node_tree = gobo_group
         gobo.location = (-100, 0)
-        image = tex_image.image
-        mean_luminance = image.get("starbreaker_gobo_mean_luminance") if image is not None else None
-        if image is not None and mean_luminance is None:
-            pixels = image.pixels[:]
-            luminance_total = 0.0
-            sample_count = 0
-            for index in range(0, len(pixels), 4):
-                luminance_total += (pixels[index] + pixels[index + 1] + pixels[index + 2]) / 3.0
-                sample_count += 1
-            mean_luminance = (luminance_total / sample_count) if sample_count else 0.0
-            image["starbreaker_gobo_mean_luminance"] = mean_luminance
-        # Headlight cookies are sparse masks; normalize them so the cookie
-        # shape does not erase most of the authored projector energy.
-        gobo.inputs["Strength"].default_value = _light_gobo_strength(
-            projector_texture,
-            mean_luminance=float(mean_luminance) if mean_luminance is not None else None,
-        )
+        # The engine multiplies the light by the projector texture sample as is
+        # (MergedTiledShading: attenuation *= SpotTexArray sample), so the gobo
+        # group's Strength stays at its default 1.0 for every gobo (WOR-1577).
+        self._refresh_image_source(tex_image.image, str(resolved))
         output = nodes.new("ShaderNodeOutputLight")
         output.location = (100, 0)
 
-        links.new(tex_coord.outputs[_light_gobo_texcoord_output_name()], mapping.inputs["Vector"])
-        links.new(mapping.outputs["Vector"], tex_image.inputs["Vector"])
+        if light_data.type == "SPOT":
+            coordinate = build_gobo_uv(node_tree, light_data.spot_size)
+        else:
+            coordinate = nodes.new("ShaderNodeTexCoord").outputs[_light_gobo_texcoord_output_name()]
+        links.new(coordinate, tex_image.inputs["Vector"])
         links.new(tex_image.outputs["Color"], gobo.inputs["Gobo Image"])
         links.new(gobo.outputs["Shader"], output.inputs["Surface"])
 
@@ -1399,7 +1431,7 @@ class OrchestrationMixin:
         if source.data is not None:
             clone.data = source.data
         clone.animation_data_clear()
-        OrchestrationMixin._normalize_template_decal_offset_modifier(clone)
+        limit_template_decal_offset(clone)
         clone.hide_set(False)
         clone.hide_render = False
         clone[PROP_TEMPLATE_PATH] = mesh_asset
@@ -1420,21 +1452,6 @@ class OrchestrationMixin:
             child_clone.parent = clone
             child_clone.matrix_parent_inverse = child.matrix_parent_inverse.copy()
         return clone
-
-    @staticmethod
-    def _normalize_template_decal_offset_modifier(obj: bpy.types.Object) -> None:
-        modifiers = getattr(obj, "modifiers", None)
-        if modifiers is None:
-            return
-        dimensions = tuple(float(value) for value in getattr(obj, "dimensions", ()) if float(value) > 0.0)
-        relative_strength = min(dimensions) * 0.005 if dimensions else DECAL_OFFSET_TEMPLATE_CAP
-        normalized_strength = min(DECAL_OFFSET_TEMPLATE_CAP, max(0.00001, relative_strength))
-        for modifier in modifiers:
-            if (
-                getattr(modifier, "name", "") == DECAL_OFFSET_MODIFIER_NAME
-                and getattr(modifier, "type", "") == "DISPLACE"
-            ):
-                modifier.strength = min(float(getattr(modifier, "strength", normalized_strength)), normalized_strength)
 
     def _ensure_cycles_denoising_support(self) -> None:
         cycles = getattr(self.context.scene, "cycles", None)
@@ -1575,9 +1592,14 @@ class PackageImporter(
     LayersMixin,
     MaterialsMixin,
     BuildersMixin,
-    SkinMixin,
-    HairMixin,
+    TranslatedMixin,
     GroupsMixin,
+    ProjectedDecalsMixin,
+    EnvironmentProbesMixin,
+    FogVolumesMixin,
+    HoloVolumesMixin,
+    AreaLightsMixin,
+    SkinMediumMixin,
     OrchestrationMixin,
 ):
     """Final composed importer. All behaviour lives in themed mixins."""

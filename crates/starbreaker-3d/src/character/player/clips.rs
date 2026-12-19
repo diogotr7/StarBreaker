@@ -7,7 +7,8 @@ use crate::skeleton::Bone;
 use serde_json::{Value, json};
 
 pub(super) fn asset_flags(flags: u32) -> (bool, bool) {
-    (flags & 1 != 0, flags & 2 != 0)
+    use crate::animation::anim_info::{FLAG_ADDITIVE, FLAG_CYCLE};
+    (flags & FLAG_ADDITIVE != 0, flags & FLAG_CYCLE != 0)
 }
 
 pub(super) fn parameter(name: &str, root: &Value, duration: f64, scale: f64) -> Result<f64> {

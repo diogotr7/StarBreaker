@@ -8,7 +8,6 @@ module (and the circular-import shim that went with it).
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
 
 import bpy
 import numpy as np
@@ -40,38 +39,6 @@ class MaterialNodeLayout:
 
 
 MATERIAL_NODE_LAYOUT = MaterialNodeLayout()
-
-
-@dataclass
-class LayerSurfaceSockets:
-    color: Any | None = None
-    alpha: Any | None = None
-    normal: Any | None = None
-    roughness: Any | None = None
-    specular: Any | None = None
-    specular_tint: Any | None = None
-    metallic: Any | None = None
-
-
-@dataclass
-class StencilOverlaySockets:
-    color: Any | None = None
-    color_factor: Any | None = None
-    factor: Any | None = None
-    roughness: Any | None = None
-    specular: Any | None = None
-    specular_tint: Any | None = None
-    stencil_diffuse_color: tuple[float, float, float] = (1.0, 1.0, 1.0)
-    stencil_diffuse_color_2: tuple[float, float, float] = (1.0, 1.0, 1.0)
-    stencil_diffuse_color_3: tuple[float, float, float] = (1.0, 1.0, 1.0)
-    tone_mode: float = 0.0
-
-
-@dataclass(frozen=True)
-class SocketRef:
-    node: Any
-    name: str
-    is_output: bool = True
 
 
 BITANGENT_SIGN_ATTRIBUTE = "starbreaker_bitangent_sign"

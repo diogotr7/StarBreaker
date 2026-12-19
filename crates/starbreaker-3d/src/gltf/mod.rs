@@ -368,7 +368,7 @@ mod tests {
             normals: None,
             tangents: None,
             colors: None,
-            submeshes: vec![SubMesh {
+            submeshes: vec![SubMesh { zone: None,
                 material_name: Some("test".into()),
                 material_id: 0,
                 source_material_id: None,
@@ -441,6 +441,7 @@ mod tests {
     fn shared_material_file() -> crate::mtl::MtlFile {
         crate::mtl::MtlFile {
             materials: vec![crate::mtl::SubMaterial {
+                editable: Default::default(),
                 name: "shared".into(),
                 shader: "Illum".into(),
                 diffuse: [1.0, 1.0, 1.0],
@@ -476,6 +477,7 @@ mod tests {
     fn layered_material_file() -> crate::mtl::MtlFile {
         crate::mtl::MtlFile {
             materials: vec![crate::mtl::SubMaterial {
+                editable: Default::default(),
                 name: "layered".into(),
                 shader: "LayerBlend_V2".into(),
                 diffuse: [1.0, 1.0, 1.0],
@@ -670,6 +672,7 @@ mod tests {
     fn phase_two_material_file() -> crate::mtl::MtlFile {
         crate::mtl::MtlFile {
             materials: vec![crate::mtl::SubMaterial {
+                editable: Default::default(),
                 name: "glass_console".into(),
                 shader: "GlassPBR".into(),
                 diffuse: [0.6, 0.7, 0.8],
@@ -718,8 +721,9 @@ mod tests {
     fn transparent_material_file() -> crate::mtl::MtlFile {
         crate::mtl::MtlFile {
             materials: vec![crate::mtl::SubMaterial {
+                editable: Default::default(),
                 name: "hidden_panel".into(),
-                shader: "HardSurface".into(),
+                shader: "Illum".into(),
                 diffuse: [1.0, 1.0, 1.0],
                 opacity: 0.0,
                 alpha_test: 0.0,
@@ -749,6 +753,7 @@ mod tests {
     fn screen_material_file() -> crate::mtl::MtlFile {
         crate::mtl::MtlFile {
             materials: vec![crate::mtl::SubMaterial {
+                editable: Default::default(),
                 name: "mfd_screen".into(),
                 shader: "DisplayScreen".into(),
                 diffuse: [0.1, 0.2, 0.3],
@@ -787,6 +792,7 @@ mod tests {
     fn semantic_variant_material_file(pattern_index: &str) -> crate::mtl::MtlFile {
         crate::mtl::MtlFile {
             materials: vec![crate::mtl::SubMaterial {
+                editable: Default::default(),
                 name: "shared".into(),
                 shader: "Illum".into(),
                 diffuse: [1.0, 1.0, 1.0],
@@ -825,6 +831,7 @@ mod tests {
     fn nodraw_material_file() -> crate::mtl::MtlFile {
         crate::mtl::MtlFile {
             materials: vec![crate::mtl::SubMaterial {
+                editable: Default::default(),
                 name: "nodraw_panel".into(),
                 shader: "NoDraw".into(),
                 diffuse: [1.0, 1.0, 1.0],
@@ -856,6 +863,7 @@ mod tests {
     fn decal_material_file() -> crate::mtl::MtlFile {
         crate::mtl::MtlFile {
             materials: vec![crate::mtl::SubMaterial {
+                editable: Default::default(),
                 name: "livery_decal".into(),
                 shader: "MeshDecal".into(),
                 diffuse: [1.0, 1.0, 1.0],
@@ -900,6 +908,7 @@ mod tests {
             roughness_transform: vec![None],
             emissive_transform: vec![None],
             occlusion_transform: vec![None],
+            alpha: vec![None],
             bundled_fallbacks: vec![Vec::new()],
         }
     }
@@ -931,6 +940,7 @@ mod tests {
                 scale: [1.0, 1.0],
                 tex_coord: 1,
             })],
+            alpha: vec![None],
             bundled_fallbacks: vec![vec![
                 "stencil_fallback".into(),
                 "screen_emissive_placeholder".into(),
@@ -954,6 +964,7 @@ mod tests {
             roughness_transform: vec![None],
             emissive_transform: vec![None],
             occlusion_transform: vec![None],
+            alpha: vec![None],
             bundled_fallbacks: vec![Vec::new()],
         }
     }
@@ -976,6 +987,7 @@ mod tests {
                 tex_coord: 1,
             })],
             occlusion_transform: vec![None],
+            alpha: vec![None],
             bundled_fallbacks: vec![vec![
                 "rtt_placeholder".into(),
                 "screen_emissive_placeholder".into(),
@@ -1005,6 +1017,7 @@ mod tests {
             no_rotation: false,
             offset_position: [0.0; 3],
             offset_rotation: [0.0; 3],
+            offset_in_owner_frame: false,
             detach_direction: [0.0; 3],
             port_flags: String::new(),
             ui_bindings: Vec::new(),
@@ -1771,6 +1784,9 @@ mod tests {
     }
 
     #[test]
+    /// Opacity 0 does not drop the primitive (only NoDraw does, WOR-2125):
+    /// an Illum material blends in its transparent pass with alpha 0, so it
+    /// still renders nothing (WOR-2133).
     fn write_glb_keeps_fully_transparent_materials_non_rendering() {
         let glb = write_glb(
             GlbInput {
@@ -1793,23 +1809,14 @@ mod tests {
         .expect("write_glb failed");
 
         let json = glb_json(&glb);
-        let semantic = &json["materials"][0]["extras"]["semantic"];
+        let material = &json["materials"][0];
         let primitives = json["meshes"][0]["primitives"]
             .as_array()
             .expect("mesh primitives should be present");
 
-        assert!(
-            primitives.is_empty(),
-            "fully transparent materials should not emit renderable primitives"
-        );
-        assert_eq!(
-            semantic["activation_state"]["state"],
-            serde_json::json!("inactive")
-        );
-        assert_eq!(
-            semantic["activation_state"]["reason"],
-            serde_json::json!("semantic_hidden")
-        );
+        assert_eq!(primitives.len(), 1, "opacity alone keeps the primitive");
+        assert_eq!(material["alphaMode"], serde_json::json!("BLEND"));
+        assert_eq!(material["pbrMetallicRoughness"]["baseColorFactor"][3], serde_json::json!(0.0));
     }
 
     #[test]
@@ -2166,10 +2173,12 @@ mod tests {
         let wearable_snapshot = material_snapshot(&glb_json(&wearable_glb)["materials"][0]);
         let environment_snapshot = material_snapshot(&glb_json(&environment_glb)["materials"][0]);
 
+        // GlassPBR's pass ignores material opacity (WOR-2133): opaque, and
+        // the glass look comes from KHR_materials_transmission.
         assert_eq!(
             ship_snapshot,
             serde_json::json!({
-                "alphaMode": "BLEND",
+                "alphaMode": "OPAQUE",
                 "hasBaseTransform": true,
                 "hasEmissiveTexture": true,
                 "hasOcclusionTexture": true,
@@ -2634,7 +2643,7 @@ mod tests {
             skin: None,
             morph_targets: Vec::new(),
             submeshes: vec![
-                SubMesh {
+                SubMesh { zone: None,
                     material_name: Some("mat_a".into()),
                     material_id: 0,
                     source_material_id: None,
@@ -2644,7 +2653,7 @@ mod tests {
                     num_vertices: 3,
                     node_parent_index: 0, // belongs to root node
                 },
-                SubMesh {
+                SubMesh { zone: None,
                     material_name: Some("mat_b".into()),
                     material_id: 0,
                     source_material_id: None,
@@ -2762,7 +2771,7 @@ mod tests {
             scaling_max: [1.0; 3],
             skin: None,
             morph_targets: Vec::new(),
-            submeshes: vec![SubMesh {
+            submeshes: vec![SubMesh { zone: None,
                 material_name: None,
                 material_id: 0,
                 source_material_id: None,

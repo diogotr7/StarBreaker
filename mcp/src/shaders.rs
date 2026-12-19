@@ -24,7 +24,7 @@ use std::path::Path;
 use std::sync::OnceLock;
 
 use rmcp::schemars;
-use starbreaker_shadercache::{SUPPORTED_CACHE_VERSION, ShaderPak, cfxb, hlsl};
+use starbreaker_shadercache::{SUPPORTED_CACHE_VERSIONS, ShaderPak, cfxb, hlsl};
 
 /// Default and maximum number of statements a `shader_source` call returns.
 const DEFAULT_LINES: usize = 200;
@@ -130,7 +130,7 @@ impl Shaders {
         }
         serde_json::to_string_pretty(&serde_json::json!({
             "api": self.pak.api(),
-            "grammar_cache_version": format!("{SUPPORTED_CACHE_VERSION:#010x}"),
+            "grammar_cache_versions": SUPPORTED_CACHE_VERSIONS.map(|v| format!("{v:#010x}")),
             "effects": effects,
             "includes": includes,
         }))

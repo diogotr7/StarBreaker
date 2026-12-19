@@ -54,7 +54,7 @@ When POM behaviour looks wrong, diff against this reference. The displace
 
 | Input | Meaning | How it's set |
 |---|---|---|
-| `Layers` (int) | ray-march resolution | `POM_VECTOR_LAYERS` = **40** (reference value). `apply_pom_detail_mode` can change it per the detail profile; it does **not** affect depth. |
+| `Layers` (int) | ray-march resolution | `POM_VECTOR_LAYERS` = **40** (reference value), fixed. There is no user setting (WOR-2432 removed the unused POM Detail option); it does **not** affect depth. |
 | `Scale` (float) | parallax depth | authored `PomDisplacement` × `POM_SCALE_MULTIPLIER` (30), clamped to `[POM_SCALE_MIN 1.5, POM_SCALE_MAX 3.0]`. The reference reads at ~1.5. |
 | `Bias` (float) | **reference plane** (height that = flush surface) | the height-map **background** = top-left-pixel luminance, or an authored `HeightBias`. NOT 0.5 unless the map is centred at 0.5. |
 | `Non-planar` (bool) | curved-surface mode | `True` (reference value). |
@@ -98,6 +98,13 @@ grow independently without the mid-level swimming.
    `:POM__host_*` overlays (the ones on rendered faces) must inherit the same
    bias resolution as the `:POM` relief: pass `None` (→ background), never a
    literal 0.5. `_wire_runtime_parallax`'s default `bias_value` is `None`.
+8. **Relief decal faces drawn as glass (jagged triangles at a lens edge).** A
+   relief-only POM decal face takes a clone of the nearest host face's material
+   (`__host_relief_<key>`). A MeshDecal is a deferred decal: only opaque
+   G-buffer surfaces get it, never a forward-drawn transparent one (glass,
+   holograms: `templates.FORWARD_TRANSPARENT_FAMILIES`).
+   `_material_is_mesh_decal_host_candidate` rejects those families, so a decal
+   frame around a lens binds to the hull, not the lens (WOR-2488).
 
 ## Reading the height image (gotcha)
 

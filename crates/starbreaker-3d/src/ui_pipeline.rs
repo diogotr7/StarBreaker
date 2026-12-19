@@ -16,6 +16,7 @@ use crate::types::UiBinding;
 
 mod canvas_fetcher;
 mod hologram_fetcher;
+mod manufacturer;
 mod p4k_fetchers;
 pub(crate) mod screen_aspect;
 mod ship_values;
@@ -23,6 +24,7 @@ mod style_fetcher;
 use canvas_fetcher::DatacoreCanvasFetcher;
 use hologram_fetcher::P4kHologramFetcher;
 use p4k_fetchers::{P4kAssetFetcher, P4kSwfFetcher};
+pub use manufacturer::{entity_brand_style, root_manufacturer_id};
 pub use ship_values::UiShipData;
 use style_fetcher::ManufacturerStyleFetcher;
 
@@ -128,6 +130,10 @@ pub fn render_ui_binding_png(
         transit_location_loc_key: binding.transit_location_loc_key.as_deref(),
         host_swf_path: binding.owner_source_file.as_deref(),
         screen_aspect_w_over_h: binding.ui_screen_aspect_w_over_h,
+        rtt_stage: binding.ui_rtt_stage,
+        owner_style: binding.owner_brand_style.as_deref(),
+        mfd_background_enabled: binding.mfd_background_enabled,
+        mfd_holographic: binding.mfd_holographic,
     };
     let effective_guid = binding
         .content_canvas_guid
@@ -217,6 +223,10 @@ pub fn compile_ui_binding_ir_json(
         transit_location_loc_key: binding.transit_location_loc_key.as_deref(),
         host_swf_path: binding.owner_source_file.as_deref(),
         screen_aspect_w_over_h: binding.ui_screen_aspect_w_over_h,
+        rtt_stage: binding.ui_rtt_stage,
+        owner_style: binding.owner_brand_style.as_deref(),
+        mfd_background_enabled: binding.mfd_background_enabled,
+        mfd_holographic: binding.mfd_holographic,
     };
     let effective_guid = binding
         .content_canvas_guid

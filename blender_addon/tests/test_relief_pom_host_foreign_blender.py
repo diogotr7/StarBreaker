@@ -1,0 +1,103 @@
+"""A relief POM decal face takes the host of another object under it (WOR-2524, WOR-2528).
+
+Runs ``relief_pom_host_foreign_blender_probe.py`` in headless Blender (skipped when Blender is
+not installed; ``BLENDER_BIN`` names the program). The exporter binds each decal face to a
+host in its own mesh only. At a ship's lens frame the frame is another object in a hole of
+the wing panel, and the decal strip over it must take the frame's host, not the wing paint.
+A snap Blender has its own ``/tmp``: set ``TMPDIR`` to a folder under your home.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+PROBE = Path(__file__).resolve().parent / "relief_pom_host_foreign_blender_probe.py"
+BLENDER = os.environ.get("BLENDER_BIN") or shutil.which("blender")
+
+
+@unittest.skipUnless(BLENDER and Path(BLENDER).is_file(), "requires Blender (set BLENDER_BIN)")
+class ReliefPomHostForeignBlenderTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            result = Path(directory) / "result.json"
+            run = subprocess.run(
+                [BLENDER, "-b", "--factory-startup", "--python-exit-code", "1", "--python", str(PROBE), "--", str(result)],
+                capture_output=True, text=True, timeout=600,
+            )
+            if not result.is_file():
+                raise AssertionError(run.stdout[-3000:] + run.stderr[-3000:])
+            cls.report = json.loads(result.read_text(encoding="utf-8"))
+
+    def assertClose(self, got, want, msg="", delta=1e-4):
+        self.assertEqual(len(got), len(want), msg)
+        for g, w in zip(got, want):
+            self.assertAlmostEqual(g, w, delta=delta, msg=f"{msg}: {got} != {want}")
+
+    def assertFrameValues(self, corners):
+        for corner, values in corners.items():
+            self.assertClose(values["host_uv"], values["want_uv"], f"host uv {corner}")
+            self.assertClose(values["host_uv2"], values["want_uv2"], f"host uv2 {corner}")
+            self.assertClose(values["host_color"], values["want_color"], f"host colour {corner}", delta=1 / 255)
+            self.assertClose(values["uv"], values["own_uv"], f"own uv {corner}")
+
+    def test_the_face_takes_the_clone_of_the_other_objects_host(self) -> None:
+        self.assertEqual(self.report["before"]["material"], "relief_decal__host_relief_paint_blue")
+        self.assertEqual(self.report["pass"], 1)
+        self.assertEqual(self.report["after"]["material"], "relief_decal__host_relief_matte_grey")
+
+    def test_a_host_that_faces_away_from_the_decal_is_not_its_host(self) -> None:
+        # WOR-2657: the ray down meets only a back face 19 mm below; the host is 30 um above.
+        triangle, distance = self.report["under_own_host"]
+        self.assertEqual(triangle, 0)
+        self.assertAlmostEqual(distance, 3e-5, delta=1e-6)
+
+    def test_a_mirrored_host_still_faces_the_decal(self) -> None:
+        # WOR-2657 review: a host placed with scale -1 keeps the side the game draws.
+        self.assertIsNotNone(self.report["under_mirrored_host"])
+        triangle, distance = self.report["under_mirrored_host"]
+        self.assertEqual(triangle, 0)
+        self.assertAlmostEqual(distance, 3e-5, delta=1e-6)
+
+    def test_the_host_layers_hold_the_other_objects_values_in_its_space(self) -> None:
+        self.assertFrameValues(self.report["after"]["corners"])
+
+    def test_the_new_slot_has_no_exporter_host(self) -> None:
+        self.assertEqual(self.report["after"]["slot"], 3)
+        self.assertEqual(self.report["after"]["host_slots"], [-1, -1, 0, -1])
+
+    def test_only_this_object_gets_its_own_mesh(self) -> None:
+        self.assertTrue(self.report["after"]["own_mesh"])
+        self.assertEqual(self.report["twin_material"], "relief_decal__host_relief_paint_blue")
+        self.assertClose(self.report["twin_host_uv"], [0.9, 0.1])
+
+    def test_a_second_pass_changes_nothing(self) -> None:
+        self.assertTrue(self.report["second_same_mesh"])
+        self.assertEqual(self.report["second_slots"], 4)
+        self.assertEqual(self.report["second"]["material"], self.report["after"]["material"])
+        self.assertEqual(self.report["second"]["corners"], self.report["after"]["corners"])
+
+    def test_each_palette_change_keeps_the_slots_and_draws_the_current_clone(self) -> None:
+        for number in (2, 3):
+            state = self.report[f"p{number}"]
+            with self.subTest(palette=number):
+                self.assertEqual(self.report[f"p{number}_pass"], 1)
+                self.assertEqual(state["slots"], 4)
+                self.assertEqual(state["face_slot_material"], state["want"])
+                self.assertEqual(state["added_slots"], [3])
+                self.assertEqual(state["unused_added_clone_slots"], [])
+                self.assertEqual(state["host_slots"], [-1, -1, 0, -1])
+                self.assertFrameValues(state["corners"])
+
+    def test_a_replaced_clone_is_handed_to_the_orphan_sweep(self) -> None:
+        self.assertIn("relief_decal__host_relief_matte_grey", self.report["removed"])
+        self.assertIn("relief_decal__host_relief_matte_grey_p2", self.report["removed"])
+
+if __name__ == "__main__":
+    unittest.main()

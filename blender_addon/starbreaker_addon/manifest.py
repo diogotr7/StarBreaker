@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import json
+import math
+import stat
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -482,6 +484,31 @@ class LightState:
 
 
 @dataclass(frozen=True)
+class LightStyle:
+    """One engine light-style curve (scene.json ``light_styles``, WOR-2150).
+
+    ``keyframes`` are the style's ``KeyFrameParams`` from ``Light.cfxb``
+    ``technique LightStyles``; each keyframe is an intensity multiplier
+    (a few styles write three numbers in a single keyframe).
+    """
+    speed: float | None
+    keyframes: tuple[tuple[float, ...], ...]
+
+    @property
+    def blinks(self) -> bool:
+        """The lamp goes dark for part of the cycle: the curve reaches 0 (contract)."""
+        return len(self.keyframes) > 1 and any(all(v == 0.0 for v in frame) for frame in self.keyframes)
+
+    @classmethod
+    def from_value(cls, value: Any) -> LightStyle:
+        data = _as_dict(value)
+        return cls(
+            speed=_optional_float(data.get("speed")),
+            keyframes=tuple(tuple(float(v) for v in frame) for frame in data.get("keyframes", [])),
+        )
+
+
+@dataclass(frozen=True)
 class LightRecord:
     name: str
     color: Color3 | None
@@ -571,6 +598,147 @@ class InteriorPlacementRecord:
 
 
 @dataclass(frozen=True)
+class ProjectionBox:
+    """The proved projection cube of a projector: ``[-half_extent, +half_extent]`` on each local axis."""
+
+    half_extent: float
+    evidence: str
+
+    @classmethod
+    def from_value(cls, value: Any) -> ProjectionBox | None:
+        data = _as_dict(value)
+        if data.get("half_extent") is None:
+            return None
+        return cls(half_extent=float(data["half_extent"]), evidence=str(data.get("evidence", "")))
+
+
+@dataclass(frozen=True)
+class ProjectorRecord:
+    """One authored type-16 projector of an interior (``interiors[].projectors[]``).
+
+    ``position``/``rotation_xyzw`` are in the SOC's CryEngine basis; the
+    ``source_to_container_transform`` follows them (``None`` when absent: never a
+    zero matrix). ``projection_box`` and ``material_sidecar`` are ``None`` when the
+    exporter refused them or wrote an older scene (WOR-1064).
+    """
+
+    source_soc: str
+    source_chunk_id: int
+    record_offset: int
+    position: Vec3
+    rotation_xyzw: Vec4
+    source_size: float
+    material_path: str | None
+    source_to_container_transform: Matrix4 | None
+    projection_box: ProjectionBox | None
+    material_sidecar: str | None
+    refusals: tuple[str, ...]
+    raw: JsonDict
+
+    @classmethod
+    def from_value(cls, value: Any) -> ProjectorRecord:
+        data = _as_dict(value)
+        authored = _as_dict(data.get("authored"))
+        transform = data.get("source_to_container_transform")
+        return cls(
+            source_soc=str(data.get("source_soc", "")),
+            source_chunk_id=int(data.get("source_chunk_id", 0)),
+            record_offset=int(authored.get("record_offset", 0)),
+            position=_float_tuple(authored.get("position"), 3),  # type: ignore[arg-type]
+            rotation_xyzw=_float_tuple(authored.get("rotation_xyzw"), 4),  # type: ignore[arg-type]
+            source_size=_as_float(authored.get("source_size")),
+            material_path=_as_str(authored.get("material_path")),
+            source_to_container_transform=_matrix4(transform) if transform is not None else None,
+            projection_box=ProjectionBox.from_value(data.get("projection_box")),
+            material_sidecar=_normalize_relative_path(_as_str(data.get("material_sidecar"))),
+            refusals=tuple(str(item) for item in data.get("refusals", []) or []),
+            raw=data,
+        )
+
+
+@dataclass(frozen=True)
+class EnvironmentProbeRecord:
+    """One ``interiors[].environment_probes[]`` entry (contract: "Environment probes (WOR-1823)").
+
+    ``position`` / ``rotation`` (``[w, x, y, z]``) are container-local in the frame of
+    ``lights[]``; ``box_size_m`` is the box's full edge lengths in the probe frame. The cube
+    paths are export-root relative ``.exr`` files in ``cube_layout``."""
+
+    name: str
+    position: Vec3
+    rotation: Vec4
+    box_size_m: Vec3
+    attenuation_falloff_max: float
+    active: bool
+    runtime: bool
+    active_state: str
+    intensity: float
+    color: Color3
+    specular_multiplier: float
+    sort_priority: int
+    is_global: bool
+    cubemap_source: str | None
+    specular_cube: str | None
+    diffuse_cube: str | None
+    cube_layout: str | None
+    raw: JsonDict
+
+    @classmethod
+    def from_value(cls, value: Any) -> EnvironmentProbeRecord:
+        data = _as_dict(value)
+        color = data.get("color")
+        return cls(
+            name=str(data.get("name", "")),
+            position=_float_tuple(data.get("position"), 3),  # type: ignore[arg-type]
+            rotation=_float_tuple(data.get("rotation"), 4),  # type: ignore[arg-type]
+            box_size_m=_float_tuple(data.get("box_size_m"), 3),  # type: ignore[arg-type]
+            attenuation_falloff_max=_as_float(data.get("attenuation_falloff_max")),
+            active=_as_bool(data.get("active")),
+            runtime=_as_bool(data.get("runtime")),
+            active_state=str(data.get("active_state") or ""),
+            intensity=_as_float(data.get("intensity")),
+            color=_float_tuple(color, 3) if color is not None else (1.0, 1.0, 1.0),  # type: ignore[arg-type]
+            specular_multiplier=_as_float(data.get("specular_multiplier"), 1.0),
+            sort_priority=int(_as_float(data.get("sort_priority"))),
+            is_global=_as_bool(data.get("global")),
+            cubemap_source=_as_str(data.get("cubemap_source")),
+            specular_cube=_normalize_relative_path(_as_str(data.get("specular_cube"))),
+            diffuse_cube=_normalize_relative_path(_as_str(data.get("diffuse_cube"))),
+            cube_layout=_as_str(data.get("cube_layout")),
+            raw=data,
+        )
+
+
+@dataclass(frozen=True)
+class FogVolumeRecord:
+    """One ``interiors[].fog_volumes[]`` entry (contract: "Fog volumes (WOR-1965)").
+
+    ``position`` / ``rotation`` (``[w, x, y, z]``) / ``scale`` are container-local in the
+    frame of ``lights[]``. ``params`` is the resolved ``FogVolumeComponentParams`` (DataCore
+    field names, record defaults applied by the exporter); ``fog_volume_utils`` reads it."""
+
+    name: str
+    position: Vec3
+    rotation: Vec4
+    scale: Vec3
+    params: JsonDict
+    raw: JsonDict
+
+    @classmethod
+    def from_value(cls, value: Any) -> FogVolumeRecord:
+        data = _as_dict(value)
+        scale = data.get("scale")
+        return cls(
+            name=str(data.get("name", "")),
+            position=_float_tuple(data.get("position"), 3),  # type: ignore[arg-type]
+            rotation=_float_tuple(data.get("rotation"), 4),  # type: ignore[arg-type]
+            scale=_float_tuple(scale, 3) if scale is not None else (1.0, 1.0, 1.0),  # type: ignore[arg-type]
+            params=_as_dict(data.get("params")),
+            raw=data,
+        )
+
+
+@dataclass(frozen=True)
 class InteriorContainerRecord:
     name: str
     parent_entity_name: str | None
@@ -580,6 +748,9 @@ class InteriorContainerRecord:
     placements: list[InteriorPlacementRecord]
     lights: list[LightRecord]
     raw: JsonDict
+    projectors: list[ProjectorRecord] = field(default_factory=list)
+    environment_probes: list[EnvironmentProbeRecord] = field(default_factory=list)
+    fog_volumes: list[FogVolumeRecord] = field(default_factory=list)
 
     @classmethod
     def from_value(cls, value: Any) -> InteriorContainerRecord:
@@ -592,6 +763,11 @@ class InteriorContainerRecord:
             container_transform=_matrix4(data.get("container_transform")),
             placements=[InteriorPlacementRecord.from_value(item) for item in data.get("placements", [])],
             lights=[LightRecord.from_value(item) for item in data.get("lights", [])],
+            projectors=[ProjectorRecord.from_value(item) for item in data.get("projectors", []) or []],
+            environment_probes=[
+                EnvironmentProbeRecord.from_value(item) for item in data.get("environment_probes", []) or []
+            ],
+            fog_volumes=[FogVolumeRecord.from_value(item) for item in data.get("fog_volumes", []) or []],
             raw=data,
         )
 
@@ -733,6 +909,29 @@ class EngineGlowControl:
 
 
 @dataclass(frozen=True)
+class SkyboxWorldRecord:
+    """A package's linear-radiance environment in the scene frame."""
+
+    environment: str
+    strength: float
+
+    @classmethod
+    def from_value(cls, value: Any) -> SkyboxWorldRecord | None:
+        data = _as_dict(value)
+        if data.get("kind") != "skybox" or data.get("projection") != "equirectangular":
+            return None
+        environment = _normalize_relative_path(_as_str(data.get("environment")))
+        strength = data.get("strength")
+        if not environment or not environment.lower().startswith("data/") or ".." in environment.split("/"):
+            raise ValueError("Skybox world needs an export-root-relative path under Data/")
+        if not isinstance(strength, (int, float)) or isinstance(strength, bool):
+            raise ValueError("Skybox world needs a numeric strength")
+        if not math.isfinite(strength) or strength < 0:
+            raise ValueError("Skybox world strength must be finite and nonnegative")
+        return cls(environment=environment, strength=float(strength))
+
+
+@dataclass(frozen=True)
 class SceneManifest:
     children: list[SceneInstanceRecord]
     interiors: list[InteriorContainerRecord]
@@ -741,6 +940,11 @@ class SceneManifest:
     engine_glow_control: EngineGlowControl | None
     version: int
     raw: JsonDict
+    world: SkyboxWorldRecord | None = None
+    light_styles: dict[int, LightStyle] = field(default_factory=dict)
+    # Why the exporter wrote no styles (WOR-2568), e.g. an unknown shader
+    # cache version; None when the table is complete.
+    light_styles_skipped: str | None = None
 
     @classmethod
     def from_file(cls, path: Path) -> SceneManifest:
@@ -758,6 +962,12 @@ class SceneManifest:
             engine_glow_control=EngineGlowControl.from_value(controls.get("engine_glow")),
             version=int(data.get("version", 1)),
             raw=data,
+            world=SkyboxWorldRecord.from_value(data.get("world")),
+            light_styles={
+                int(style_id): LightStyle.from_value(style)
+                for style_id, style in _as_dict(data.get("light_styles")).items()
+            },
+            light_styles_skipped=data.get("light_styles_skipped"),
         )
 
 
@@ -807,8 +1017,12 @@ class PackageBundle:
     palettes: dict[str, PaletteRecord]
     liveries: dict[str, LiveryRecord]
     paints: dict[str, PaintVariantRecord]
-    _material_cache: dict[str, tuple[int, MaterialSidecar]] = field(default_factory=dict, repr=False)
+    #: Sidecar path -> (file mtime, sidecar, check round of the last mtime check).
+    _material_cache: dict[str, tuple[int, MaterialSidecar, int]] = field(default_factory=dict, repr=False)
+    #: ``load`` starts a new round: a refresh checks each sidecar file one time.
+    _check_round: int = field(default=0, repr=False)
     _path_index: dict[str, Path] | None = field(default=None, repr=False)
+    _resolve_cache: dict[str, Path | None] = field(default_factory=dict, repr=False)
 
     @classmethod
     def load(cls, scene_path: str | Path) -> PackageBundle:
@@ -817,6 +1031,7 @@ class PackageBundle:
         manifest_signature = _package_bundle_manifest_signature(scene_path)
         cached = _PACKAGE_BUNDLE_CACHE.get(cache_key)
         if cached is not None and cached[0] == manifest_signature:
+            cached[1]._check_round += 1
             return cached[1]
         if not scene_path.is_file():
             raise FileNotFoundError(f"Scene manifest not found: {scene_path}")
@@ -866,14 +1081,25 @@ class PackageBundle:
         return self.scene_path.parent.name
 
     def resolve_path(self, relative_path: str | None) -> Path | None:
+        # Memoised per candidate string: an import resolves the same handful of
+        # relative paths thousands of times and each miss costs a stat() plus a
+        # dict lookup. A file that appears mid-import is not picked up — the
+        # export tree is static while the addon reads it.
         path_index = None
         for candidate in _candidate_relative_paths(relative_path):
+            if candidate in self._resolve_cache:
+                cached = self._resolve_cache[candidate]
+                if cached is not None:
+                    return cached
+                continue
             direct = self.export_root / Path(candidate)
             if direct.exists():
+                self._resolve_cache[candidate] = direct
                 return direct
             if path_index is None:
                 path_index = self._build_path_index()
             resolved = path_index.get(candidate.lower())
+            self._resolve_cache[candidate] = resolved
             if resolved is not None:
                 return resolved
         return None
@@ -882,15 +1108,25 @@ class PackageBundle:
         normalized = _normalize_relative_path(relative_path)
         if normalized is None:
             return None
-        resolved = self.resolve_path(normalized)
-        if resolved is None or not resolved.is_file():
-            return None
-        sidecar_mtime_ns = resolved.stat().st_mtime_ns
+        # A refresh asks for the sidecar of each object: thousands of calls for about a
+        # hundred files. Each file is checked one time in a round (``load``), because a
+        # ``stat`` costs about 1 ms on a network or FUSE disk.
         cached = self._material_cache.get(normalized)
-        if cached is not None and cached[0] == sidecar_mtime_ns:
+        if cached is not None and cached[2] == self._check_round:
+            return cached[1]
+        resolved = self.resolve_path(normalized)
+        try:
+            status = resolved.stat() if resolved is not None else None
+        except OSError:
+            status = None
+        if status is None or not stat.S_ISREG(status.st_mode):
+            self._material_cache.pop(normalized, None)
+            return None
+        if cached is not None and cached[0] == status.st_mtime_ns:
+            self._material_cache[normalized] = (cached[0], cached[1], self._check_round)
             return cached[1]
         sidecar = MaterialSidecar.from_file(resolved)
-        self._material_cache[normalized] = (sidecar_mtime_ns, sidecar)
+        self._material_cache[normalized] = (status.st_mtime_ns, sidecar, self._check_round)
         return sidecar
 
     def _build_path_index(self) -> dict[str, Path]:

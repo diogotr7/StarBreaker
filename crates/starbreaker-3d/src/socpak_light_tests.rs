@@ -46,6 +46,9 @@ fn cockpit_projector_deltas_inherit_entity_class_fields() {
             light["fade_min_distance_m"],
             base["fadeParams"]["minDistance"]
         );
+        // minFade comes from the class component; maxFade is the soc override.
+        assert_eq!(light["fade_min_fade_m"], base["fadeParams"]["minFade"]);
+        assert_eq!(light["fade_max_fade_m"], 50.0);
     }
 }
 
@@ -62,7 +65,8 @@ fn unknown_gi_and_unresolved_sparse_values_remain_unknown() {
     for key in ["use_temperature", "light_style", "preset_tag", "color"] {
         assert!(light["states"]["defaultState"][key].is_null(), "{key}");
     }
-    for key in ["light_type", "light_style", "color"] {
+    for key in ["light_type", "light_style", "color", "style_animation_speed",
+        "style_animation_phase", "style_random_animation_phase"] {
         assert!(light[key].is_null(), "{key}");
     }
     let inherited = parse(r#"<EntityComponentLight affectGI="InheritAffectsObjects"/>"#);
@@ -151,8 +155,9 @@ fn authored_fields_and_zero_default_survive() {
         affectsThisAreaOnly="1" affectGI="true" useTemperature="false">
         <sizeParams lightRadius="19" bulbRadius="0" planeWidth="2.25" planeHeight="3.75"/>
         <shadowParams shadowCasting="1" maxShadowCastDist="37"/>
-        <fadeParams minDistance="0" maxDistance="83"/>
-        <miscParams glowMultiplier="2.5" attenuationTweak="0.125" planeSoftness="0.375"/>
+        <fadeParams minDistance="0" minFade="6" maxDistance="83" maxFade="27"/>
+        <miscParams glowMultiplier="2.5" attenuationTweak="0.125" planeSoftness="0.375" linkIgnoresColor="1" specularMultiplier="0.0625"/>
+        <styleParams animationSpeed="1.5" animationPhase="12" randomAnimationPhase="1"/>
         <offState intensity="0"/>
         <defaultState intensity="0" temperature="4567" lightStyle="9"><color r="0.25" g="0.5" b="0.75"/></defaultState>
         <auxiliaryState intensity="3"/>
@@ -165,7 +170,10 @@ fn authored_fields_and_zero_default_survive() {
         "shadow_casting":true, "max_shadow_cast_distance_m":37.0,
         "affects_this_area_only":true, "affect_gi":true, "attenuation_tweak":0.125,
         "plane_softness":0.375, "fade_min_distance_m":0.0, "fade_max_distance_m":83.0,
-        "importance":-7, "glow_multiplier":2.5, "radius_m":19.0,
+        "fade_min_fade_m":6.0, "fade_max_fade_m":27.0,
+        "importance":-7, "glow_multiplier":2.5, "link_ignores_color":true, "radius_m":19.0,
+        "specular_multiplier":0.0625,
+        "style_animation_speed":1.5, "style_animation_phase":12, "style_random_animation_phase":true,
         "active_state":"defaultState", "intensity_raw":0.0, "intensity_candela_proxy":0.0,
         "intensity_candela_proxy_model":"raw_x1500", "color":[0.25,0.5,0.75], "light_style":9
     });
@@ -190,6 +198,22 @@ fn default_state_wins_even_when_off() {
     assert_eq!(light["active_state"], "defaultState");
     assert_eq!(light["intensity_raw"], 0.0);
     assert_eq!(light["color"], serde_json::json!([0.25, 0.5, 0.75]));
+}
+
+#[test]
+fn surface_and_fog_flags_are_exported() {
+    // WOR-1327: affectsObjects="0" lights do not light surfaces in the engine;
+    // consumers need the flag to leave them out of surface lighting.
+    for (objects, fog) in [(false, false), (false, true), (true, false), (true, true)] {
+        let light = parse(&format!(
+            r#"<EntityComponentLight affectsObjects="{objects}" affectsFog="{fog}"/>"#
+        ));
+        assert_eq!(light["affects_objects"], objects);
+        assert_eq!(light["affects_fog"], fog);
+    }
+    let light = parse(r#"<EntityComponentLight/>"#);
+    assert!(light["affects_objects"].is_null(), "missing flag stays null");
+    assert!(light["affects_fog"].is_null(), "missing flag stays null");
 }
 
 #[test]
@@ -274,6 +298,8 @@ fn sparse_component_keeps_optional_fields_unknown() {
     assert!((light["bulb_radius_m"].as_f64().unwrap() - 0.05).abs() < 1e-7);
     assert_eq!(light["attenuation_tweak"], 1.0);
     assert!(light["glow_multiplier"].is_null());
+    assert!(light["link_ignores_color"].is_null());
+    assert!(light["specular_multiplier"].is_null(), "missing multiplier stays null");
     for field in [
         "plane_width_m",
         "plane_height_m",
@@ -281,6 +307,8 @@ fn sparse_component_keeps_optional_fields_unknown() {
         "plane_softness",
         "fade_min_distance_m",
         "fade_max_distance_m",
+        "fade_min_fade_m",
+        "fade_max_fade_m",
         "importance",
     ] {
         assert!(light.as_object().unwrap().contains_key(field), "{field}");
@@ -460,4 +488,46 @@ fn live_class_fixture_and_projector_exports_match_datacore() {
             light.importance
         );
     }
+}
+
+#[test]
+fn resolver_keeps_a_clip_box_only_when_the_merged_flag_is_on() {
+    // Synthetic empty v8 database: no entity class supplies the flag.
+    let mut bytes = [0_u8; 120];
+    bytes[4..8].copy_from_slice(&8_u32.to_le_bytes());
+    let db = Database::from_bytes(&bytes).unwrap();
+    let mut resolver = light_component::LightResolver::new(&db);
+    for (flag, kept) in [
+        (r#"<clipBoxParams useClipBox="1"/>"#, true),
+        (r#"<clipBoxParams useClipBox="0"/>"#, false),
+        ("", false),
+    ] {
+        let bytes = crate::test_xml::encode(&format!(r#"<EntityComponentLight lightType="Omni">{flag}</EntityComponentLight>"#));
+        let xml = starbreaker_cryxml::from_bytes(&bytes).unwrap();
+        let mut light =
+            build_light_info_from_component(&xml, xml.root(), "synthetic", &[0.0; 3], &[1.0, 0.0, 0.0, 0.0]).unwrap();
+        light.clip_box = Some(crate::types::LightClipBox {
+            origin: [0.0; 3],
+            axes: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+            fade_min: [0.1; 3],
+            fade_max: [0.9; 3],
+        });
+        assert_eq!(resolver.resolve(light).clip_box.is_some(), kept, "{flag:?}");
+    }
+}
+
+#[test]
+fn planar_light_keeps_its_projector_fov_as_the_cone_half_angle() {
+    // WOR-2108: the engine runs GetSpotAttenuation on Planar lights with c = cos(FOV / 2)
+    // (TiledLight_ProcessLight); the FOV is half-angle `outer_angle`, as for a projector.
+    // Field values are synthetic.
+    let light = parse(
+        r#"<EntityComponentLight lightType="Planar"><sizeParams planeWidth="0.5" planeHeight="0.25"/>
+        <projectorParams texture="" FOV="70"/></EntityComponentLight>"#,
+    );
+    assert_eq!(light["outer_angle"], 35.0);
+    assert!(light["inner_angle"].is_null(), "the engine derives the falloff from c alone");
+    assert_eq!(light["semantic_light_kind"], "area");
+    let omni = parse(r#"<EntityComponentLight lightType="Omni"><projectorParams FOV="70"/></EntityComponentLight>"#);
+    assert!(omni["outer_angle"].is_null(), "an Omni has no cone");
 }

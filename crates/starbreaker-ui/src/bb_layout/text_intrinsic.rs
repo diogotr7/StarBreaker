@@ -2,13 +2,15 @@
 //! draw-metric measures (`auto_text_intrinsic_main`, `node_resolved_text_size`)
 //! and the draw-faithful wrapped variant (`auto_text_intrinsic_main_wrapped`,
 //! `wrapped_text_intrinsic_height`) that reproduces the renderer's greedy word
-//! wrap over annotated per-word advances (ledger 106). Split from `engine_02`
+//! wrap over annotated per-word advances (ledger 106), and the content-fit
+//! width of an overlay-placed normalised-Auto textfield
+//! (`overlay_textfield_content_fit_width`). Split from `engine_02`
 //! by responsibility (line-cap guard).
 
 #[allow(unused_imports)]
 use super::*;
 #[allow(unused_imports)]
-use crate::bb_scene::{BbNode, BbNodeId, BbScene, BbValue};
+use crate::bb_scene::{BbNode, BbNodeId, BbNodeType, BbScene, BbValue};
 
 // Intrinsic text measurement for Auto-sized flex children.
 //
@@ -164,3 +166,34 @@ pub(crate) fn node_resolved_text_size(
     Some(renderer.measure(text, crate::text::FontKind::Mono, size_px))
 }
 
+/// Width of an OVERLAY-placed `WidgetTextField` (its parent is not a flex
+/// container) whose width is a normalised `Auto` in (0,1]: content-fit, the
+/// measured text width, no wider than the parent it fits in (wider text wraps
+/// at the parent edge, as before). Filling the parent instead throws children
+/// anchored to the field's edge off-screen — e.g. the power MFD's
+/// `text_LeadZeroes` (anchor x 0, pivot x 0.96) under the right-hugging
+/// `text_TotalAvailable` landed at x=-317 instead of left of the digits.
+/// Flex-flow textfields keep their slot sizing (not proven here).
+pub(crate) fn overlay_textfield_content_fit_width(
+    node: &crate::bb_scene::BbNode,
+    v: &BbValue,
+    available_w: f32,
+    canvas_scale: f32,
+    scene: &BbScene,
+) -> Option<f32> {
+    if !matches!(node.ty, BbNodeType::WidgetTextField)
+        || !matches!(v, BbValue::Other { value, behavior } if behavior == "Auto" && *value > 0.0 && *value <= 1.0)
+        || textfield_auto_intrinsic_override(node, v, available_w, canvas_scale, true).is_some()
+    {
+        return None;
+    }
+    let parent_flows = node
+        .parent
+        .and_then(|p| scene.nodes.get(&p))
+        .is_some_and(|p| flex_container_policy(p).is_some());
+    if parent_flows {
+        return None;
+    }
+    let (text_w, _) = node_resolved_text_size(node, canvas_scale, &crate::text::TextRenderer::new())?;
+    Some(text_w.min(available_w))
+}

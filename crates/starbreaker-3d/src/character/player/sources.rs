@@ -5,9 +5,9 @@ use super::{
     loadouts::read,
     xml::{self, Result, error},
 };
-use crate::animation::{AnimationClip, parse_caf, parse_dba};
+use crate::chrparams::wildcard_match;
+use crate::animation::{AnimationClip, caf_anim_info, parse_caf, parse_dba, parse_dba_clip_infos};
 use serde_json::Value;
-use starbreaker_chunks::ChunkFile;
 use starbreaker_p4k::MappedP4k;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -23,26 +23,29 @@ fn norm(path: &str) -> String {
     let s = path.replace('\\', "/").to_ascii_lowercase();
     if s.starts_with("data/") { s } else { format!("data/{s}") }
 }
-fn matches(pattern: &str, path: &str) -> bool {
-    let parts = pattern.split('*').collect::<Vec<_>>();
-    if parts.len() == 1 {
-        return pattern == path;
-    }
-    let mut rest = path;
-    for (i, p) in parts.iter().enumerate() {
-        if p.is_empty() {
-            continue;
+/// Archive paths a chrparams search reaches: loose clips keyed by alias (a `*`
+/// alias keys by file stem; the first matching rule wins) and the sorted
+/// `$TracksDatabase` DBAs. Matching follows the engine (`chrparams::wildcard_match`).
+pub(super) fn select<'n>(
+    names: impl IntoIterator<Item = &'n str>,
+    patterns: &[(String, String)],
+    db_patterns: &[String],
+) -> (BTreeMap<String, String>, Vec<String>) {
+    let mut files = BTreeMap::new();
+    let mut dbas = Vec::new();
+    for name in names {
+        let n = norm(name);
+        if db_patterns.iter().any(|p| wildcard_match(p, &n)) {
+            dbas.push(name.to_owned());
         }
-        if i == 0 {
-            let Some(r) = rest.strip_prefix(p) else { return false };
-            rest = r;
-        } else if let Some(j) = rest.find(p) {
-            rest = &rest[j + p.len()..];
-        } else {
-            return false;
+        if let Some((alias, _)) = patterns.iter().find(|(_, p)| wildcard_match(p, &n)) {
+            let key = if alias.contains('*') { stem(&n) } else { alias.to_ascii_lowercase() };
+            files.entry(key).or_insert_with(|| name.to_owned());
         }
     }
-    parts.last() == Some(&"") || rest.is_empty()
+    dbas.sort();
+    dbas.dedup();
+    (files, dbas)
 }
 
 pub(super) struct Sources<'a> {
@@ -65,28 +68,7 @@ impl<'a> Sources<'a> {
             &mut |path| xml::parse(&read(p4k, path)?),
             &mut BTreeSet::from([path.to_ascii_lowercase()]),
         )?;
-        let mut files = BTreeMap::new();
-        let mut dbas = Vec::new();
-        for e in p4k.entries() {
-            let n = norm(&e.name);
-            if db_patterns.iter().any(|p| matches(p, &n)) {
-                dbas.push(e.name.clone());
-            }
-            for (alias, p) in &patterns {
-                if matches(p, &n) {
-                    files
-                        .entry(if alias.contains('*') {
-                            stem(&n)
-                        } else {
-                            alias.to_ascii_lowercase()
-                        })
-                        .or_insert(e.name.clone());
-                    break;
-                }
-            }
-        }
-        dbas.sort();
-        dbas.dedup();
+        let (files, dbas) = select(p4k.entries().iter().map(|e| e.name.as_str()), &patterns, &db_patterns);
         Ok(Self {
             p4k,
             files,
@@ -187,59 +169,12 @@ impl<'a> Sources<'a> {
     }
 }
 fn caf_flags(bytes: &[u8]) -> Result<u32> {
-    let ChunkFile::Ivo(f) = ChunkFile::from_bytes(bytes).map_err(|e| error(e.to_string()))? else {
-        return Err(error("CAF is not IVO"));
-    };
-    let c = f
-        .chunks()
-        .iter()
-        .find(|c| c.chunk_type == 0x4733C6ED)
-        .ok_or_else(|| error("CAF has no IvoAnimInfo"))?;
-    let b = f.chunk_data(c);
-    Ok(u32::from_le_bytes(
-        b.get(..4).ok_or_else(|| error("short AnimInfo"))?.try_into().unwrap(),
-    ))
+    caf_anim_info(bytes).map(|info| info.flags).map_err(|e| error(e.to_string()))
 }
+/// Each clip of a DBA with its `IvoAnimInfo` flags, from the metadata alone.
 fn metadata(bytes: &[u8]) -> Result<Vec<(String, u32)>> {
-    let ChunkFile::Ivo(f) = ChunkFile::from_bytes(bytes).map_err(|e| error(e.to_string()))? else {
-        return Err(error("DBA is not IVO"));
-    };
-    let c = f
-        .chunks()
-        .iter()
-        .find(|c| c.chunk_type == 0xF7351608)
-        .ok_or_else(|| error("DBA has no metadata"))?;
-    let b = f.chunk_data(c);
-    let count = u32::from_le_bytes(
-        b.get(..4)
-            .ok_or_else(|| error("short DBA metadata"))?
-            .try_into()
-            .unwrap(),
-    ) as usize;
-    let end = count
-        .checked_mul(48)
-        .and_then(|n| n.checked_add(4))
-        .filter(|n| *n <= b.len())
-        .ok_or_else(|| error("invalid DBA metadata length"))?;
-    let mut pos = end.next_multiple_of(8);
-    while b.get(pos) == Some(&0) {
-        pos += 1;
-    }
-    let mut out = Vec::new();
-    for i in 0..count {
-        let len = b
-            .get(pos..)
-            .and_then(|b| b.iter().position(|b| *b == 0))
-            .ok_or_else(|| error("DBA name missing terminator"))?;
-        let name = std::str::from_utf8(&b[pos..pos + len])
-            .map_err(|e| error(e.to_string()))?
-            .to_owned();
-        pos += len + 1;
-        // DBA v902 embeds AnimInfo after its four-byte entry prefix.
-        let flags = u32::from_le_bytes(b[8 + i * 48..12 + i * 48].try_into().unwrap());
-        out.push((name, flags));
-    }
-    Ok(out)
+    let infos = parse_dba_clip_infos(bytes).map_err(|e| error(e.to_string()))?;
+    Ok(infos.into_iter().map(|c| (c.name, c.info.flags)).collect())
 }
 /// Expand authored includes and path chains without inventing cross-rig roots.
 pub(super) fn search_rules(

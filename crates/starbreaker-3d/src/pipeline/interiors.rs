@@ -3,11 +3,13 @@
 //! Discovers interior CGF geometry from DataCore (`load_interiors`), builds
 //! interior containers from socpak payloads (`build_interiors_from_payloads`),
 //! preloads unique CGF meshes in parallel (`preload_interior_meshes`) and their
-//! associated texture sets (`preload_interior_textures`). Also contains
+//! associated texture sets (`preload_interior_textures`); `interior_keeps_rig`
+//! says which interior assets keep their NMC rig (a decomposed CGA). Also contains
 //! `tint_palette_hash` (hash for texture cache keys) and
 //! `expand_loadout_into_placements` (loadout→interior placement expansion).
 //! Placements carry their container entity identity and links, and containers
-//! their proximity sensors (resolved in `interior_entities.rs`).
+//! their proximity sensors (resolved in `interior_entities.rs`) and lossless
+//! authored projector metadata, separate from renderable placements.
 //! Public types: `LoadedInteriors`, `InteriorCgfEntry`, `InteriorContainerData`.
 
 use crate::socpak::light_component::LightResolver;
@@ -63,8 +65,17 @@ pub(crate) struct InteriorContainerData {
     /// tints independently of the parent socpak's tint palette.
     pub placements: Vec<crate::types::InteriorPlacement>,
     pub lights: Vec<crate::types::LightInfo>,
+    /// Baked environment probes, container-local (see `socpak::environment_probe`).
+    pub environment_probes: Vec<crate::socpak::environment_probe::EnvironmentProbe>,
+    /// Fog volumes, container-local, `params` resolved against the class
+    /// record (see `socpak::fog_volume`).
+    pub fog_volumes: Vec<crate::socpak::fog_volume::FogVolume>,
     /// Room extents in container-local space (see `socpak::room_volume`).
     pub room_volumes: Vec<crate::socpak::room_volume::RoomVolume>,
+    /// Lossless source records, never converted into mesh placements.
+    pub projectors: Vec<crate::SceneProjector>,
+    /// Explicit source refusals; these never discard unrelated geometry.
+    pub projector_refusals: Vec<crate::SceneProjectorRefusal>,
     /// Tint palette resolved from the socpak's IncludedObjects tint_palette_paths.
     pub palette: Option<mtl::TintPalette>,
     /// Proximity sensors (walk-up triggers) of this container.
@@ -306,15 +317,39 @@ fn root_container_owner_transform(
     helper_transform.unwrap_or(glam::Mat4::IDENTITY) * mat4_from_array(&container_transform)
 }
 
+/// The objectContainer Offset as it applies under `helper_transform`.
+///
+/// A helper-bound container takes its orientation from the helper. Across
+/// every `SVehicleObjectContainerParams` row (WOR-1652 scan, 4,833 rows) a
+/// helper-bound offset rotation is identity or the helper's own rotation
+/// restated in the ship frame (handled by `helper_transform_duplicates_offset`).
+/// So any other offset rotation is dropped. It is never composed on top of
+/// the helper, because the socpak content is authored in that frame already.
+/// The offset position is kept. Without a helper the offset is the whole
+/// placement.
+fn container_offset_transform(
+    offset_position: [f32; 3],
+    offset_rotation: [f32; 3],
+    helper_transform: Option<glam::Mat4>,
+) -> glam::Mat4 {
+    let offset = mat4_from_array(&crate::socpak::build_container_transform(
+        offset_position,
+        offset_rotation,
+    ));
+    match helper_transform {
+        Some(helper) if !helper_transform_duplicates_offset(helper, offset) => mat4_from_array(
+            &crate::socpak::build_container_transform(offset_position, [0.0, 0.0, 0.0]),
+        ),
+        _ => offset,
+    }
+}
+
 fn compose_root_container_transform(
     offset_position: [f32; 3],
     offset_rotation: [f32; 3],
     helper_transform: Option<glam::Mat4>,
 ) -> [[f32; 4]; 4] {
-    let offset = mat4_from_array(&crate::socpak::build_container_transform(
-        offset_position,
-        offset_rotation,
-    ));
+    let offset = container_offset_transform(offset_position, offset_rotation, helper_transform);
     let base = match helper_transform {
         Some(helper_transform) if helper_transform_duplicates_offset(helper_transform, offset) => offset,
         Some(helper_transform) => helper_transform * offset,
@@ -328,10 +363,7 @@ fn compose_helper_relative_container_transform(
     offset_rotation: [f32; 3],
     helper_transform: Option<glam::Mat4>,
 ) -> [[f32; 4]; 4] {
-    let offset = mat4_from_array(&crate::socpak::build_container_transform(
-        offset_position,
-        offset_rotation,
-    ));
+    let offset = container_offset_transform(offset_position, offset_rotation, helper_transform);
     let local = match helper_transform {
         Some(helper_transform) if helper_transform_duplicates_offset(helper_transform, offset) => {
             glam::Mat4::IDENTITY
@@ -407,7 +439,9 @@ fn normalize_root_light_only_container_transform(
     has_parent_helper: bool,
     payload: &crate::types::InteriorPayload,
 ) -> [[f32; 4]; 4] {
-    if has_parent_helper && payload.meshes.is_empty() && !payload.lights.is_empty() {
+    if has_parent_helper && payload.meshes.is_empty() && payload.projectors.is_empty()
+        && !payload.lights.is_empty()
+    {
         glam::Mat4::IDENTITY.to_cols_array_2d()
     } else {
         container_transform
@@ -620,18 +654,34 @@ pub(crate) fn merge_interiors(target: &mut LoadedInteriors, source: LoadedInteri
 /// `Libs/Foundry/Records/TintPalettes/brand/microtech/microtech_default`) to its
 /// colours. Matches the `TintPaletteTree` record by EXACT short name — the
 /// previous `ends_with` match could resolve `default` to any `*_default` record.
+/// A `|<child>` suffix selects a `root.children` node and a `<PST>` suffix
+/// swizzles the entries (`tint_palette_path`).
 fn resolve_interior_palette(db: &Database, palette_path: &str) -> Option<mtl::TintPalette> {
-    let short = palette_path
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or(palette_path)
-        .to_lowercase();
+    let Some(parsed) = super::tint_palette_path::parse_tint_palette_path(palette_path) else {
+        log::warn!("tint palette path {palette_path:?} has an unrecognised suffix");
+        return None;
+    };
+    let short = parsed.record.to_lowercase();
+    let source_name = Some(parsed.source_name());
     let tpt_si = db.struct_id("TintPaletteTree")?;
     let record = db.records_of_type(tpt_si).find(|r| {
         let name = db.resolve_string2(r.name_offset).to_lowercase();
         name.rsplit('.').next().unwrap_or(&name) == short
     })?;
-    query_tint_from_record(db, record, Some(short))
+    let mut palette = match parsed.child {
+        Some(child) => {
+            let palette = query_tint_child_from_record(db, record, child, source_name);
+            if palette.is_none() {
+                log::warn!("tint palette path {palette_path:?}: no child {child:?} in {short}");
+            }
+            palette?
+        }
+        None => query_tint_from_record(db, record, source_name)?,
+    };
+    if let Some(swizzle) = parsed.swizzle {
+        super::tint_palette_path::apply_swizzle(&mut palette, swizzle);
+    }
+    Some(palette)
 }
 
 /// Shared interior building: dedup CGFs, resolve GUIDs, collect placements and lights.
@@ -663,6 +713,7 @@ pub(crate) fn build_interiors_from_payloads(
     // Built lazily — only entities that resolve via GUID trigger loadout walks.
     let mut entity_index: Option<starbreaker_datacore::loadout::EntityIndex> = None;
     let mut sensor_resolver = super::interior_entities::SensorResolver::new(db);
+    let mut fog_defaults = crate::socpak::fog_volume::ClassDefaults::default();
 
     for payload in payloads {
         log::debug!(
@@ -677,6 +728,7 @@ pub(crate) fn build_interiors_from_payloads(
         let mut placement_keys: HashSet<(String, [u32; 16])> = HashSet::new();
         // Resolve each distinct per-object tint palette once per payload.
         let mut palette_cache: HashMap<String, Option<mtl::TintPalette>> = HashMap::new();
+        let mut class_palette_paths: HashMap<String, Option<String>> = HashMap::new();
 
         for im in &payload.meshes {
             // A walk-up trigger (e.g. a door's proximity sensor) is known by its
@@ -764,7 +816,15 @@ pub(crate) fn build_interiors_from_payloads(
                     continue;
                 }
                 let ui_bindings = interior_ui_bindings_for_mesh(db, im);
-                let palette = im.tint_palette_name.as_ref().and_then(|name| {
+                // The instance's `RenderProxy@Palette`, else its class's own TintPaletteRef.
+                let palette_name = im.tint_palette_name.clone().or_else(|| {
+                    let class_guid = im.entity_class_guid.as_ref()?;
+                    class_palette_paths
+                        .entry(class_guid.to_ascii_lowercase())
+                        .or_insert_with(|| super::interior_entities::class_tint_palette_path(db, im))
+                        .clone()
+                });
+                let palette = palette_name.as_ref().and_then(|name| {
                     palette_cache
                         .entry(name.clone())
                         .or_insert_with(|| resolve_interior_palette(db, name))
@@ -815,6 +875,8 @@ pub(crate) fn build_interiors_from_payloads(
             parent_node_name: payload.parent_node_name.clone(),
             container_transform: payload.container_transform,
             room_volumes: payload.room_volumes.clone(),
+            projectors: payload.projectors.clone(),
+            projector_refusals: payload.projector_refusals.clone(),
             placements,
             lights: if include_lights {
                 payload
@@ -823,6 +885,21 @@ pub(crate) fn build_interiors_from_payloads(
                     .cloned()
                     .map(|light| light_resolver.resolve(light))
                     .collect()
+            } else {
+                Vec::new()
+            },
+            // Probes are light: they follow the same switch.
+            environment_probes: if include_lights {
+                payload.environment_probes.clone()
+            } else {
+                Vec::new()
+            },
+            // Fog is lit volume: it follows the same switch.
+            fog_volumes: if include_lights {
+                payload.fog_volumes.iter().cloned().map(|mut volume| {
+                    volume.resolve(fog_defaults.get(db, volume.entity_class_guid.as_deref()));
+                    volume
+                }).collect()
             } else {
                 Vec::new()
             },
@@ -1371,6 +1448,14 @@ pub(crate) fn export_cgf_from_path(
     export_entity_from_paths_cached(p4k, geometry_path, mtl_path, opts, png_cache, use_model_bbox)
 }
 
+/// CGA is the authored animated-geometry category: its NMC nodes are the parts
+/// its clips move (an `SCItemDoor` leaf is the node a `door_open` clip turns).
+/// A decomposed export keeps that rig for an interior placement, in GLB and in
+/// native Blend, so a clip finds its nodes by name; a CGF is flattened.
+pub(crate) fn interior_keeps_rig(opts: &ExportOptions, cgf_path: &str) -> bool {
+    opts.kind == ExportKind::Decomposed && cgf_path.to_ascii_lowercase().ends_with(".cga")
+}
+
 pub(crate) fn load_interior_mesh_asset(
     p4k: &MappedP4k,
     entry: &InteriorCgfEntry,
@@ -1386,12 +1471,9 @@ pub(crate) fn load_interior_mesh_asset(
         false,
     ) {
         Ok((mesh, mtl, _tex, nmc, _palette, _, _, _bones, _skeleton_source_path)) => {
-            // CGA is the authored animated-geometry category. Decomposed GLB writes
-            // its NMC rig, so baking it here would apply those transforms twice.
-            let preserve_rig = opts.kind == ExportKind::Decomposed
-                && opts.format == ExportFormat::Glb
-                && entry.cgf_path.to_ascii_lowercase().ends_with(".cga");
-            let needs_bake = !preserve_rig && mesh
+            // A decomposed asset writes the NMC rig of a CGA, so baking it here
+            // would apply those transforms twice.
+            let needs_bake = !interior_keeps_rig(opts, &entry.cgf_path) && mesh
                 .scaling_min
                 .iter()
                 .zip(&mesh.model_min)
@@ -1638,9 +1720,12 @@ mod tests {
             content_canvas_record_name: None,
             screen_name_loc_key: None,
             transit_location_loc_key: None,
+            mfd_background_enabled: None,
+            mfd_holographic: None,
             dashboard_view_index: None,
             dashboard_screen_slot: None,
             owner_source_file: None,
+            owner_visibility_tags: Vec::new(),
             runtime_image_source: None,
             generated_image_path: None,
             generated_context_manifest_path: None,
@@ -1649,6 +1734,11 @@ mod tests {
             generated_provenance: None,
             generated_confidence: None,
             ui_screen_aspect_w_over_h: None,
+            ui_screen_corners: None,
+            ui_map_frame_type: None,
+            ui_rtt_stage: None,
+            owner_brand_style: None,
+            holo_volume: None,
         }
     }
 
@@ -1733,6 +1823,29 @@ mod tests {
         for (actual, expected) in actual.iter().zip(expected.iter()) {
             assert!((actual - expected).abs() < 1e-5);
         }
+    }
+
+    /// A helper-bound container takes its orientation from the helper; an
+    /// offset rotation that matches neither the helper nor identity (an
+    /// `Ang3(180,180,0)` on an unrotated helper) must not flip the content.
+    #[test]
+    fn helper_bound_container_ignores_offset_rotation_that_disagrees_with_helper() {
+        let helper = glam::Mat4::from_translation(glam::Vec3::new(0.0, 0.0, 2.0));
+        let relative = mat4_from_array(&compose_helper_relative_container_transform(
+            [0.0, 0.0, 0.0],
+            [180.0, 180.0, 0.0],
+            Some(helper),
+        ));
+        let (_, rotation, translation) = relative.to_scale_rotation_translation();
+        assert!(rotation.angle_between(glam::Quat::IDENTITY) < 1e-4, "{rotation:?}");
+        assert!(translation.abs_diff_eq(glam::Vec3::ZERO, 1e-5));
+
+        let root = mat4_from_array(&compose_root_container_transform(
+            [0.0, 0.0, 0.0],
+            [180.0, 180.0, 0.0],
+            Some(helper),
+        ));
+        assert!(root.abs_diff_eq(helper, 1e-5), "{root:?}");
     }
 
     #[test]
@@ -1958,6 +2071,10 @@ mod tests {
                     parent_node_name: None,
                     container_transform: identity,
                     room_volumes: Vec::new(),
+                    environment_probes: Vec::new(),
+                    fog_volumes: Vec::new(),
+                    projectors: Vec::new(),
+                    projector_refusals: Vec::new(),
                     placements: vec![root_placement(0), root_placement(1)],
                     lights: Vec::new(),
                     palette: None,
@@ -1972,6 +2089,10 @@ mod tests {
                     parent_node_name: Some("hardpoint_interior_oc".to_string()),
                     container_transform: identity,
                     room_volumes: Vec::new(),
+                    environment_probes: Vec::new(),
+                    fog_volumes: Vec::new(),
+                    projectors: Vec::new(),
+                    projector_refusals: Vec::new(),
                     placements: vec![root_placement(0), root_placement(1)],
                     lights: Vec::new(),
                     palette: None,
@@ -1985,6 +2106,10 @@ mod tests {
                     parent_node_name: Some("helper".to_string()),
                     container_transform: identity,
                     room_volumes: Vec::new(),
+                    environment_probes: Vec::new(),
+                    fog_volumes: Vec::new(),
+                    projectors: Vec::new(),
+                    projector_refusals: Vec::new(),
                     placements: vec![root_placement(0)],
                     lights: Vec::new(),
                     palette: None,
@@ -2015,6 +2140,7 @@ mod tests {
             no_rotation: false,
             offset_position: [0.0; 3],
             offset_rotation: [0.0; 3],
+            offset_in_owner_frame: false,
             detach_direction: [0.0; 3],
             port_flags: String::new(),
             nmc: None,
@@ -2060,6 +2186,7 @@ mod tests {
             no_rotation: false,
             offset_position: [0.0; 3],
             offset_rotation: [0.0; 3],
+            offset_in_owner_frame: false,
             detach_direction: [0.0; 3],
             port_flags: String::new(),
             nmc: None,
@@ -2102,6 +2229,10 @@ mod tests {
             parent_node_name: None,
             meshes: Vec::new(),
             room_volumes: Vec::new(),
+            environment_probes: Vec::new(),
+            fog_volumes: Vec::new(),
+            projectors: Vec::new(),
+            projector_refusals: Vec::new(),
             lights: vec![crate::types::LightInfo {
                 source_component: None,
                 // Synthetic fixture dimensions and flags.
@@ -2111,15 +2242,24 @@ mod tests {
                 shadow_casting: Some(false),
                 max_shadow_cast_distance_m: None,
                 affects_this_area_only: Some(false),
+                affects_objects: None,
+                affects_fog: None,
                 affect_gi: Some(false),
                 affect_gi_mode: None,
                 attenuation_tweak: 1.0,
                 plane_softness: None,
                 fade_min_distance_m: None,
                 fade_max_distance_m: None,
+                fade_min_fade_m: None,
+                fade_max_fade_m: None,
                 importance: None,
                 importance_name: None,
                 glow_multiplier: Some(1.0),
+                link_ignores_color: None,
+                specular_multiplier: None,
+                style_animation_speed: None,
+                style_animation_phase: None,
+                style_random_animation_phase: None,
                 intensity_candela_proxy_model: crate::types::light_proxy_model(),
                 attachment: None,
                 light_style: Some(0),
@@ -2142,6 +2282,9 @@ mod tests {
                 projector_texture: None,
                 active_state: String::new(),
                 states: std::collections::BTreeMap::new(),
+                geom_link_brush_key: None,
+                geom_link_brush_id: None,
+                clip_box: None,
             }],
             container_transform: crate::socpak::build_container_transform([0.0, -35.0, 0.0], [0.0, 0.0, 0.0]),
             tint_palette_names: Vec::new(),
@@ -2166,6 +2309,10 @@ mod tests {
             parent_node_name: None,
             meshes: Vec::new(),
             room_volumes: Vec::new(),
+            environment_probes: Vec::new(),
+            fog_volumes: Vec::new(),
+            projectors: Vec::new(),
+            projector_refusals: Vec::new(),
             lights: vec![crate::types::LightInfo {
                 source_component: None,
                 // Synthetic fixture dimensions and flags.
@@ -2175,15 +2322,24 @@ mod tests {
                 shadow_casting: Some(false),
                 max_shadow_cast_distance_m: None,
                 affects_this_area_only: Some(false),
+                affects_objects: None,
+                affects_fog: None,
                 affect_gi: Some(false),
                 affect_gi_mode: None,
                 attenuation_tweak: 1.0,
                 plane_softness: None,
                 fade_min_distance_m: None,
                 fade_max_distance_m: None,
+                fade_min_fade_m: None,
+                fade_max_fade_m: None,
                 importance: None,
                 importance_name: None,
                 glow_multiplier: Some(1.0),
+                link_ignores_color: None,
+                specular_multiplier: None,
+                style_animation_speed: None,
+                style_animation_phase: None,
+                style_random_animation_phase: None,
                 intensity_candela_proxy_model: crate::types::light_proxy_model(),
                 attachment: None,
                 light_style: Some(0),
@@ -2206,10 +2362,29 @@ mod tests {
                 projector_texture: None,
                 active_state: String::new(),
                 states: std::collections::BTreeMap::new(),
+                geom_link_brush_key: None,
+                geom_link_brush_id: None,
+                clip_box: None,
             }],
             container_transform: crate::socpak::build_container_transform(pos, [0.0, 0.0, 0.0]),
             tint_palette_names: Vec::new(),
         }
+    }
+
+    #[test]
+    fn projector_container_is_not_a_light_only_container() {
+        let mut payload = light_only_payload("synthetic", [12., 23., 34.]);
+        payload.projectors.push(crate::SceneProjector {
+             source_to_container_transform: glam::Mat4::IDENTITY.to_cols_array_2d(),
+             ..crate::SceneProjector::new("synthetic.soc".into(), 71, crate::IncludedObjects::from_bytes(
+                &crate::included_objects::projector_tests::chunk(
+                    &crate::included_objects::projector_tests::record(), 136
+                )
+            ).unwrap().projectors.remove(0), None)
+        });
+        assert_eq!(normalize_root_light_only_container_transform(
+            payload.container_transform, true, &payload
+        ), payload.container_transform);
     }
 
     #[test]

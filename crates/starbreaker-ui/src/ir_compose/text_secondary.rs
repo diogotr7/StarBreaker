@@ -32,7 +32,7 @@ pub(crate) fn draw_pair_secondary_text(
     if secondary.is_empty() {
         return;
     }
-    let mut secondary_colour = resolved_text_colour(node, node.secondary_text_style.as_ref(), ctx);
+    let mut secondary_colour = resolved_text_colour(node.secondary_text_style.as_ref(), ctx);
     secondary_colour[3] = ((secondary_colour[3] as f32) * node.alpha.clamp(0.0, 1.0)).round() as u8;
     let secondary_align = node
         .secondary_text_style

@@ -11,8 +11,8 @@ use crate::canvas::CanvasWidgetTreeResolver;
 use crate::compose::{ComposeContext, encode_png};
 use crate::defaults::DefaultValueRegistry;
 use crate::error::UiError;
-use crate::hybrid_compose::render_ui_ir_with_swf_overlay;
-use crate::ir_compose::render_ui_ir_document;
+use crate::hybrid_compose::render_ui_ir_with_swf_overlay_cleared;
+use crate::ir_compose::render_ui_ir_document_cleared;
 use crate::style::{ManufacturerStyle, StyleLoader};
 use crate::ui_ir::{UiIrDocument, UiIrTextPayload, UiRendererHint};
 
@@ -20,6 +20,7 @@ mod asset_manifest;
 mod aspect_tag;
 mod canvas_aspect;
 mod host_stage;
+mod rtt_alpha;
 mod style_projection;
 use style_projection::project_canvas_style_entries;
 mod style_selection;
@@ -146,7 +147,7 @@ pub trait HologramFetcher {
     /// `Circle_Radial_Grid` node's `ui_r_radarmapscreen_radial_grid.mtl` →
     /// `r_radarmapscreen_radial_gradients.dds`: concentric rings + tick scale +
     /// axis) and projects it as the RTT camera would (tilted disc → ellipse),
-    /// tinted by `tint` (the brand palette colour). Returns `None` when the
+    /// with each part shaded by its own node's colour (`colours`). Returns `None` when the
     /// material/texture is unavailable, leaving the window unrendered. Default
     /// `None` so non-radar callers / tests need not implement it.
     /// `spokes` are the authored `Circle_Line_*` bars (geometry + per-spoke colour
@@ -163,7 +164,7 @@ pub trait HologramFetcher {
         &self,
         width: u32,
         height: u32,
-        tint: [f32; 3],
+        colours: RadarColours,
         disc_material_path: &str,
         sweep_material_path: Option<&str>,
         spoke_material_path: Option<&str>,
@@ -173,7 +174,7 @@ pub trait HologramFetcher {
         let _ = (
             width,
             height,
-            tint,
+            colours,
             disc_material_path,
             sweep_material_path,
             spoke_material_path,
@@ -182,6 +183,22 @@ pub trait HologramFetcher {
         );
         None
     }
+}
+
+/// The vertex colours of the radar parts, straight sRGB RGBA from the IR. The
+/// game's `UIMesh` multiplies each part by its node's colour (`%VERTCOLORS`):
+/// a WOR-2210 RenderDoc replay reads the radial-grid vertex colour as the
+/// `Circle_Radial_Grid` node's brand `Base` (DRAK alpha 0.2, CNOU 0.098).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RadarColours {
+    /// The brand accent (`Accent1`, else `Base`): the cardinal markers.
+    pub tint: [f32; 3],
+    /// The `Circle_Radial_Grid` node's fill × node alpha: the disc. `None`
+    /// (no resolvable fill): the radar is not drawn.
+    pub disc: Option<[f32; 4]>,
+    /// The `Circle_Radial_Idle_Wave` node's fill × node alpha: the sweep.
+    /// `None`: no sweep.
+    pub sweep: Option<[f32; 4]>,
 }
 
 /// The outer heading-tape ring inputs: the brand-resolved tape material and the
@@ -199,6 +216,17 @@ pub struct RadarHeadingTape<'a> {
     /// alpha ~0.3) — data, per-manufacturer (the brand palette). The implementor
     /// scales it by the emissive brightness; not a picked constant.
     pub fill_alpha: f32,
+    /// The ring list the tape belongs to (`Headings` WidgetList): its in-plane
+    /// `orientation.z` (degrees; the radar authors 118) and its authored entry
+    /// values (one degree cell per entry). The implementor places the cardinal
+    /// markers from these. `entries` is empty when the list has no static array.
+    pub list_rotation_deg: f32,
+    pub list_entries: &'a [i64],
+    /// Coverage of one list item (the cardinal markers): the single-cell
+    /// Primitive under the same list (`HeadingDegreeReadout`, the list's
+    /// `target`), its `background` fill alpha × its node alpha. `None` when the
+    /// list has no such item.
+    pub cardinal_fill_alpha: Option<f32>,
 }
 
 /// Borrowed snapshot of UiBinding fields needed by the pipeline.
@@ -238,6 +266,33 @@ pub struct UiBindingView<'a> {
     /// `M_Physical_Screen` canvas or the SWF content-bounds heuristic. `None`
     /// keeps the prior canvas/SWF sizing; the `mfd` frame path ignores it.
     pub screen_aspect_w_over_h: Option<f32>,
+    /// The seat dashboard's `SMFD.backgroundEnabled` for this MFD screen
+    /// (`SCItemSeatDashboardParams.MFDParams.MFDs[]`, matched by geometry
+    /// name). The engine pushes it as the MFD namespace boolean
+    /// `backgroundenabled`, which gates the content view's body background
+    /// (`M_Eng_MFDContent.background_Main`): the 400i holographic pilot MFDs
+    /// author `false` and show lines only. When set, it overlays
+    /// [`MFD_BACKGROUND_ENABLED_PATH`]; `None` keeps the registry value.
+    pub mfd_background_enabled: Option<bool>,
+    /// The MFD screen item's `ItemDashboardScreenMFDParams.isHolographic`.
+    /// The engine pushes it as the MFD boolean `holographicMFD`, which gates
+    /// the content view's full-frame `image_GroundingTexture` fill
+    /// (`M_Eng_MFDContent`, `Background` @ 0.1): on for holographic MFDs, off
+    /// for physical MFD screens (WOR-2169). When set, it overlays
+    /// [`MFD_HOLOGRAPHIC_PATH`]; `None` leaves the binding unset.
+    pub mfd_holographic: Option<bool>,
+    /// The source entity's RTT camera when its preview scene is a world-root
+    /// RTT whose cards use the stage radius (HUD projectors): a `useRaw` canvas
+    /// is then authored in metres and laid out through this camera
+    /// ([`crate::bb_layout::metre_scene_to_canvas_units`]). `None` for every
+    /// pixel-space screen.
+    pub rtt_stage: Option<crate::bb_layout::RttStage>,
+    /// The `BuildingBlocks_Style` record name of the item that owns the screen
+    /// (its manufacturer's `BuildingBlocksStyle`, e.g. `s_rsi_hud_2025` for an
+    /// `RSI_2025` seat dashboard). A canvas with no `style` link, and every
+    /// canvas nested in it, picks its brand entry by it (WOR-2228). `None`
+    /// keeps the manufacturer-id brand pick.
+    pub owner_style: Option<&'a str>,
 }
 
 /// All inputs required by pipeline entrypoints.
@@ -283,6 +338,14 @@ pub struct UiRenderOutput {
     pub diagnostics: UiRenderDiagnostics,
 }
 
+/// Largest edge (px) of a render target sized from the cockpit screen mesh
+/// aspect: 16384 is the maximum 2D texture dimension D3D11 guarantees (and that
+/// desktop Vulkan drivers report), so the engine could not allocate a larger
+/// target either. The width stays the canvas width (1920), so a measured
+/// portrait strip (the RSI annunciator columns, w/h ≈ 0.22 → 1920×8600) fits; a
+/// smaller cap dropped those screens back to the landscape 16:9 canvas.
+const MAX_MESH_ASPECT_TARGET_EDGE: u32 = 16384;
+
 /// The engine variable a transit display component pushes its floor name
 /// into; the transit panel canvases read it via a `BindingsLocalizedVariable`
 /// caption (`OLD_TransitUIPanelExterior*` `Label_ThisFloor`). A binding path
@@ -291,30 +354,62 @@ pub struct UiRenderOutput {
 /// `SCTransitDestination` metadata via the binding's loc key.
 const TRANSIT_PANEL_LOCATION_PATH: &str = "transitdisplay.panelLocation";
 
-/// Per-binding registry overlay for a transit screen: resolve the binding's
-/// floor loc key to its LOCALIZED name and pin it at
-/// [`TRANSIT_PANEL_LOCATION_PATH`] (the engine pushes the already-localized
-/// string; `BindingsLocalizedVariable` stringifies the variable verbatim).
-/// Returns `None` for non-transit bindings so the shared registry is reused
-/// untouched — the clone (incl. the localization map) is paid only by the few
-/// transit screens per ship.
-fn transit_overlay_registry(
+/// The MFD namespace boolean the seat dashboard pushes from
+/// `SMFD.backgroundEnabled`; `M_Eng_MFDContent.background_Main` reads it
+/// (`BindingsBooleanVariable`, inherited namespace). A binding path, not a
+/// game-data value; the value comes from the dashboard record.
+const MFD_BACKGROUND_ENABLED_PATH: &str = "backgroundenabled";
+
+/// The MFD boolean the engine pushes from the screen item's
+/// `ItemDashboardScreenMFDParams.isHolographic`;
+/// `M_Eng_MFDContent.image_GroundingTexture.IsActive` reads it
+/// (`BindingsBooleanVariable`, root namespace). A binding path, not a
+/// game-data value; the value comes from the screen item record.
+const MFD_HOLOGRAPHIC_PATH: &str = "holographicmfd";
+
+/// Per-binding registry overlay: values the engine pushes per screen rather
+/// than per ship.
+/// - A transit screen: the binding's floor loc key, LOCALIZED, at
+///   [`TRANSIT_PANEL_LOCATION_PATH`] (the engine pushes the already-localized
+///   string; `BindingsLocalizedVariable` stringifies the variable verbatim).
+/// - An MFD screen: its dashboard `SMFD.backgroundEnabled` at
+///   [`MFD_BACKGROUND_ENABLED_PATH`] (WOR-2158), and its item's
+///   `isHolographic` at [`MFD_HOLOGRAPHIC_PATH`] (WOR-2169).
+///
+/// Returns `None` when the binding sets none of them, so the shared registry is
+/// reused untouched; the clone (incl. the localization map) is paid only by
+/// the few screens that need it.
+fn binding_overlay_registry(
     binding: &UiBindingView<'_>,
     defaults: &DefaultValueRegistry,
 ) -> Option<DefaultValueRegistry> {
-    let key = binding.transit_location_loc_key?.trim();
-    if key.is_empty() {
+    let transit_key = binding
+        .transit_location_loc_key
+        .map(str::trim)
+        .filter(|key| !key.is_empty());
+    if transit_key.is_none()
+        && binding.mfd_background_enabled.is_none()
+        && binding.mfd_holographic.is_none()
+    {
         return None;
     }
-    let localized = defaults
-        .lookup_localization(key)
-        .unwrap_or(key.trim_start_matches('@'))
-        .to_string();
     let mut overlay = defaults.clone();
-    overlay.insert_path(
-        TRANSIT_PANEL_LOCATION_PATH,
-        crate::canvas::Value::Str(localized),
-    );
+    if let Some(key) = transit_key {
+        let localized = defaults
+            .lookup_localization(key)
+            .unwrap_or(key.trim_start_matches('@'))
+            .to_string();
+        overlay.insert_path(
+            TRANSIT_PANEL_LOCATION_PATH,
+            crate::canvas::Value::Str(localized),
+        );
+    }
+    if let Some(enabled) = binding.mfd_background_enabled {
+        overlay.insert_path(MFD_BACKGROUND_ENABLED_PATH, crate::canvas::Value::Bool(enabled));
+    }
+    if let Some(holographic) = binding.mfd_holographic {
+        overlay.insert_path(MFD_HOLOGRAPHIC_PATH, crate::canvas::Value::Bool(holographic));
+    }
     Some(overlay)
 }
 
@@ -338,10 +433,23 @@ pub fn compile_ir_for_binding_with(
     inputs: &PipelineInputs<'_>,
     defaults: &DefaultValueRegistry,
 ) -> Result<UiIrDocument, UiError> {
-    // A transit screen overlays its floor name onto the shared registry
-    // (per-binding value; see `transit_overlay_registry`).
-    let transit_overlay = transit_overlay_registry(inputs.binding, defaults);
-    let defaults = transit_overlay.as_ref().unwrap_or(defaults);
+    compile_ir_for_binding_with_assets(inputs, defaults).map(|(ir, _)| ir)
+}
+
+/// Like [`compile_ir_for_binding_with`], but also returns the SWF asset
+/// library loaded for draw-faithful text measurement. The compose pass draws
+/// with the SAME library (measure == draw), so returning it lets
+/// [`render_for_binding_ir_with`] skip a second fetch + parse of the screen
+/// SWF, Canvas.swf and the shared `fonts_en.gfx` glyph sheet per render
+/// (ledger task 3, SWF parse-once across the measure/compose call sites).
+fn compile_ir_for_binding_with_assets(
+    inputs: &PipelineInputs<'_>,
+    defaults: &DefaultValueRegistry,
+) -> Result<(UiIrDocument, crate::swf_assets::SwfAssetLibrary), UiError> {
+    // Per-screen engine values (transit floor name, MFD background gate)
+    // overlay the shared registry; see `binding_overlay_registry`.
+    let binding_overlay = binding_overlay_registry(inputs.binding, defaults);
+    let defaults = binding_overlay.as_ref().unwrap_or(defaults);
     let b = inputs.binding;
 
     // Phase 6: for mfd bindings with a distinct frame canvas, compile the frame
@@ -444,6 +552,7 @@ pub fn compile_ir_for_binding_with(
             bound_view_record_name.as_deref(),
             &defaults,
             frame_host_stage,
+            b.owner_style,
         )
         .map_err(UiError::RenderError)
     })?;
@@ -522,7 +631,7 @@ pub fn compile_ir_for_binding_with(
         // height = width / (w/h); the mesh aspect IS the physical screen shape.
         let width = inputs.target_size.0.max(1);
         let height = ((width as f32) / aspect_w_over_h).round().max(1.0) as u32;
-        if width <= 8192 && height <= 8192 {
+        if width <= MAX_MESH_ASPECT_TARGET_EDGE && height <= MAX_MESH_ASPECT_TARGET_EDGE {
             effective_target_size = (width, height);
             // The cockpit screen MESH aspect is the authoritative display shape. A
             // `useRaw` canvas whose authored aspect differs from it (the g-force /
@@ -574,6 +683,13 @@ pub fn compile_ir_for_binding_with(
     // the screen has no matching aspect tag or content-scaling style.
     if use_frame_canvas && let Some(aspect_hw) = frame_aspect {
         apply_mfd_content_canvas_scaling(&mut scene, aspect_hw, &raw_root_json, inputs.canvas_fetcher);
+    }
+
+    // A world-root RTT screen (HUD projector, WOR-2179) authors its canvas in
+    // metres; map it through the RTT camera into canvas units, origin centred.
+    // Last scene edit before layout, so style-applied sizes are converted too.
+    if let Some(stage) = b.rtt_stage {
+        crate::bb_layout::metre_scene_to_canvas_units(&mut scene, stage);
     }
 
     let asset_manifest = timed("manifest", || build_asset_reference_manifest(&scene, inputs.asset_fetcher));
@@ -663,7 +779,7 @@ pub fn compile_ir_for_binding_with(
         }
     }
 
-    Ok(ir)
+    Ok((ir, measure_assets))
 }
 
 /// Render via IR compilation and IR-only rendering.
@@ -684,7 +800,8 @@ pub fn render_for_binding_ir_with(
     inputs: &PipelineInputs<'_>,
     defaults: &DefaultValueRegistry,
 ) -> Result<Vec<u8>, UiError> {
-    let ir = timed("compile", || compile_ir_for_binding_with(inputs, defaults))?;
+    let (ir, swf_assets) =
+        timed("compile", || compile_ir_for_binding_with_assets(inputs, defaults))?;
 
     let mut style = timed("style_load", || load_style_for_ir(&ir, inputs))?;
     // A SWF-hosted screen whose authored screen-name background image is
@@ -727,13 +844,22 @@ pub fn render_for_binding_ir_with(
     // the MFD frame body genuinely composite over it (the brand colour stays a
     // palette entry for those). Scoped by the cockpit-HUD canvas class
     // (`is_cockpit_hud_canvas`, the compass-arc classifier), not a name.
-    if ir
-        .canvas_name
-        .as_deref()
-        // canvas_name is `BuildingBlocks_Canvas.<RecordName>`; the classifier
-        // expects the bare record name.
-        .map(|name| name.rsplit('.').next().unwrap_or(name))
-        .is_some_and(crate::bb_brand_style::is_cockpit_hud_canvas)
+    //
+    // A RADAR binding (an entity with `UIMapEntityComponentParams`) clears black
+    // too: the WOR-2020 fleet capture's radar targets are exactly 0 wherever no
+    // element is drawn (CNOU Mustang, KRIG P72, GRIN MTC), and a brand that
+    // authors a radar backplate (DRAK `image_Background`) draws it as an element
+    // over that black. The brand "Background" clear read as a filled panel
+    // (WOR-2028).
+    let is_radar_binding = inputs.binding.binding_kind == Some("radar");
+    if is_radar_binding
+        || ir
+            .canvas_name
+            .as_deref()
+            // canvas_name is `BuildingBlocks_Canvas.<RecordName>`; the classifier
+            // expects the bare record name.
+            .map(|name| name.rsplit('.').next().unwrap_or(name))
+            .is_some_and(crate::bb_brand_style::is_cockpit_hud_canvas)
     {
         style.background = crate::canvas::RgbaColor {
             r: 0,
@@ -742,12 +868,11 @@ pub fn render_for_binding_ir_with(
             a: 255,
         };
     }
-    let swf_paths = ir
-        .selected_swf_source
-        .iter()
-        .cloned()
-        .collect::<Vec<_>>();
-    let assets = timed("swf_load", || load_first_swf(&swf_paths, inputs.swf_fetcher));
+    // Parse-once (ledger task 3): the compile pass loaded this library for
+    // draw-faithful measurement from the same path list (`selected_swf_source`
+    // is stored verbatim into the IR); reuse it instead of fetching + parsing
+    // everything a second time per render.
+    let assets = swf_assets;
     let ctx = ComposeContext {
         style: &style,
         defaults: &defaults,
@@ -761,16 +886,20 @@ pub fn render_for_binding_ir_with(
     });
     let atlas = crate::bb_atlas::AtlasLibrary::new(inputs.asset_fetcher, atlas_manufacturer_id);
 
-    let image = timed("render", || -> Result<_, UiError> {
-        match ir.renderer_hint {
-            UiRendererHint::Bb => render_ui_ir_document(&ir, &ctx, &atlas),
-            UiRendererHint::Swf | UiRendererHint::Hybrid => render_ui_ir_with_swf_overlay(
+    // The canvas alpha is the UI's coverage, as in the engine's render
+    // target; fully covered pixels keep the style background RGB, partial
+    // ones are straight UI colour (WOR-2147, WOR-2343, `rtt_alpha`).
+    let image = timed("render", || {
+        rtt_alpha::render_with_coverage_alpha(style.background, |clear| match ir.renderer_hint {
+            UiRendererHint::Bb => render_ui_ir_document_cleared(&ir, &ctx, &atlas, clear),
+            UiRendererHint::Swf | UiRendererHint::Hybrid => render_ui_ir_with_swf_overlay_cleared(
                 &ir,
                 &ctx,
                 &atlas,
                 &|key| inputs.loc_fetcher.and_then(|f| f.fetch_loc(key)),
+                clear,
             ),
-        }
+        })
     })?;
     timed("encode", || encode_png(&image))
 }

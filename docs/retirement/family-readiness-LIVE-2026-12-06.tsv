@@ -1,0 +1,65 @@
+family	graph rows	refusals	nodraw	source head	eligible	retained source route
+	0	3	0	d34b6ca3857b324d363a1209a8cd09b567153b89	NO	Named refusal retained; low priority is not an accepted exclusion
+AuxMesh	0	1	0	d34b6ca3857b324d363a1209a8cd09b567153b89	NO	Named refusal retained; low priority is not an accepted exclusion
+CharCustomizerHighlighting	0	2	0	d34b6ca3857b324d363a1209a8cd09b567153b89	NO	Named refusal retained; low priority is not an accepted exclusion
+Cloth	101	0	0	d34b6ca3857b324d363a1209a8cd09b567153b89	NO	Exporter availability includes unaccepted assumptions and unresolved rule proof
+Common.Cloud	0	11	0	d34b6ca3857b324d363a1209a8cd09b567153b89	NO	Named refusal retained; low priority is not an accepted exclusion
+CubemapBackdrop.General	0	1	0	d34b6ca3857b324d363a1209a8cd09b567153b89	NO	Named refusal retained; low priority is not an accepted exclusion
+Decal	0	1728	0	d34b6ca3857b324d363a1209a8cd09b567153b89	NO	No projector/receiver composition route
+DisplayScreen	2273	413	0	d34b6ca3857b324d363a1209a8cd09b567153b89	NO	Exporter availability includes unaccepted assumptions and unresolved rule proof
+DistanceClouds	0	32	0	d34b6ca3857b324d363a1209a8cd09b567153b89	NO	Named refusal retained; low priority is not an accepted exclusion
+DistanceNebula	0	128	0	d34b6ca3857b324d363a1209a8cd09b567153b89	NO	Named refusal retained; low priority is not an accepted exclusion
+Eye	308	11	0	d34b6ca3857b324d363a1209a8cd09b567153b89	NO	Exporter availability includes unaccepted assumptions and unresolved rule proof
+GeometryBeam	0	18	0	d34b6ca3857b324d363a1209a8cd09b567153b89	NO	Named refusal retained; low priority is not an accepted exclusion
+GlassPBR	8225	166	0	d34b6ca3857b324d363a1209a8cd09b567153b89	NO	Exporter availability includes unaccepted assumptions and unresolved rule proof
+Hair	0	4234	0	d34b6ca3857b324d363a1209a8cd09b567153b89	NO	No production binding or multi-lobe lighting / real selected-pass ordering proof
+HairPBR	3622	148	0	d34b6ca3857b324d363a1209a8cd09b567153b89	NO	Exporter availability includes unaccepted assumptions and unresolved rule proof
+HardSurface	23553	577	0	d34b6ca3857b324d363a1209a8cd09b567153b89	NO	Exporter availability includes unaccepted assumptions and unresolved rule proof
+Hologram	243	85	0	d34b6ca3857b324d363a1209a8cd09b567153b89	NO	Exporter availability includes unaccepted assumptions and unresolved rule proof
+HologramCIG	264	29	0	d34b6ca3857b324d363a1209a8cd09b567153b89	NO	Exporter availability includes unaccepted assumptions and unresolved rule proof
+Hologramcig	0	1	0	d34b6ca3857b324d363a1209a8cd09b567153b89	NO	Named refusal retained; low priority is not an accepted exclusion
+HolographicProjection	0	39	0	d34b6ca3857b324d363a1209a8cd09b567153b89	NO	Named refusal retained; low priority is not an accepted exclusion
+HumanSkin_V2	630	19	0	d34b6ca3857b324d363a1209a8cd09b567153b89	NO	Exporter availability includes unaccepted assumptions and unresolved rule proof
+Illum	62509	3401	29	d34b6ca3857b324d363a1209a8cd09b567153b89	NO	Exporter availability includes unaccepted assumptions and unresolved rule proof
+JumpPointTunnel	0	3	0	d34b6ca3857b324d363a1209a8cd09b567153b89	NO	Named refusal retained; low priority is not an accepted exclusion
+Laser_projectile	0	34	0	d34b6ca3857b324d363a1209a8cd09b567153b89	NO	Named refusal retained; low priority is not an accepted exclusion
+Layer	934	1307	0	d34b6ca3857b324d363a1209a8cd09b567153b89	NO	Exporter availability includes unaccepted assumptions and unresolved rule proof
+LayerBlend_V2	46821	619	0	d34b6ca3857b324d363a1209a8cd09b567153b89	NO	Exporter availability includes unaccepted assumptions and unresolved rule proof
+Lensoptics.Enable	0	1	0	d34b6ca3857b324d363a1209a8cd09b567153b89	NO	Named refusal retained; low priority is not an accepted exclusion
+LightBeam.LightBeam	0	71	0	d34b6ca3857b324d363a1209a8cd09b567153b89	NO	Named refusal retained; low priority is not an accepted exclusion
+Lightning	0	5	0	d34b6ca3857b324d363a1209a8cd09b567153b89	NO	Named refusal retained; low priority is not an accepted exclusion
+MeshDataDebug	0	10	0	d34b6ca3857b324d363a1209a8cd09b567153b89	NO	Named refusal retained; low priority is not an accepted exclusion
+MeshDecal	6613	467	58	d34b6ca3857b324d363a1209a8cd09b567153b89	NO	Exporter availability includes unaccepted assumptions and unresolved rule proof
+Monitor	1313	171	0	d34b6ca3857b324d363a1209a8cd09b567153b89	NO	Exporter availability includes unaccepted assumptions and unresolved rule proof
+NoDraw	0	0	25639	d34b6ca3857b324d363a1209a8cd09b567153b89	NO	Common visibility handling, not a shading backend
+Organic	498	214	0	d34b6ca3857b324d363a1209a8cd09b567153b89	NO	Exporter availability includes unaccepted assumptions and unresolved rule proof
+Particleimposter	0	36	0	d34b6ca3857b324d363a1209a8cd09b567153b89	NO	Named refusal retained; low priority is not an accepted exclusion
+Particles	0	286	0	d34b6ca3857b324d363a1209a8cd09b567153b89	NO	Named refusal retained; low priority is not an accepted exclusion
+Ping	0	63	0	d34b6ca3857b324d363a1209a8cd09b567153b89	NO	Named refusal retained; low priority is not an accepted exclusion
+PingCIG	0	4	0	d34b6ca3857b324d363a1209a8cd09b567153b89	NO	Named refusal retained; low priority is not an accepted exclusion
+QuantumDriveInternal	0	1	0	d34b6ca3857b324d363a1209a8cd09b567153b89	NO	Named refusal retained; low priority is not an accepted exclusion
+RaindropOccluder	0	1	0	d34b6ca3857b324d363a1209a8cd09b567153b89	NO	Named refusal retained; low priority is not an accepted exclusion
+ReferenceImage	0	1	0	d34b6ca3857b324d363a1209a8cd09b567153b89	NO	Named refusal retained; low priority is not an accepted exclusion
+SDFImpactGlow	0	8	0	d34b6ca3857b324d363a1209a8cd09b567153b89	NO	Named refusal retained; low priority is not an accepted exclusion
+ScopePBR	0	105	0	d34b6ca3857b324d363a1209a8cd09b567153b89	NO	Named refusal retained; low priority is not an accepted exclusion
+Scopes	0	1	0	d34b6ca3857b324d363a1209a8cd09b567153b89	NO	Named refusal retained; low priority is not an accepted exclusion
+SdfDebugDraw	0	1	0	d34b6ca3857b324d363a1209a8cd09b567153b89	NO	Named refusal retained; low priority is not an accepted exclusion
+Shield	0	3	0	d34b6ca3857b324d363a1209a8cd09b567153b89	NO	Named refusal retained; low priority is not an accepted exclusion
+Shield_FromConcept2	0	3	0	d34b6ca3857b324d363a1209a8cd09b567153b89	NO	Named refusal retained; low priority is not an accepted exclusion
+Shield_Holo	0	5	0	d34b6ca3857b324d363a1209a8cd09b567153b89	NO	Named refusal retained; low priority is not an accepted exclusion
+Shield_UVWVolume	0	2	0	d34b6ca3857b324d363a1209a8cd09b567153b89	NO	Named refusal retained; low priority is not an accepted exclusion
+Sky	0	2	0	d34b6ca3857b324d363a1209a8cd09b567153b89	NO	Named refusal retained; low priority is not an accepted exclusion
+SkyHDR	0	2	0	d34b6ca3857b324d363a1209a8cd09b567153b89	NO	Named refusal retained; low priority is not an accepted exclusion
+SpaceDust	0	76	0	d34b6ca3857b324d363a1209a8cd09b567153b89	NO	Named refusal retained; low priority is not an accepted exclusion
+Starfield	0	6	0	d34b6ca3857b324d363a1209a8cd09b567153b89	NO	Named refusal retained; low priority is not an accepted exclusion
+TemplBeamProc	0	109	0	d34b6ca3857b324d363a1209a8cd09b567153b89	NO	Named refusal retained; low priority is not an accepted exclusion
+UIMesh	409	191	0	d34b6ca3857b324d363a1209a8cd09b567153b89	NO	Exporter availability includes unaccepted assumptions and unresolved rule proof
+UIPlane	962	53	0	d34b6ca3857b324d363a1209a8cd09b567153b89	NO	Exporter availability includes unaccepted assumptions and unresolved rule proof
+UpscaleHalfRes	0	1	0	d34b6ca3857b324d363a1209a8cd09b567153b89	NO	Named refusal retained; low priority is not an accepted exclusion
+VFX_Transparent	0	200	0	d34b6ca3857b324d363a1209a8cd09b567153b89	NO	Named refusal retained; low priority is not an accepted exclusion
+Vegetation	0	286	0	d34b6ca3857b324d363a1209a8cd09b567153b89	NO	Named refusal retained; low priority is not an accepted exclusion
+VolumeObject	0	14	0	d34b6ca3857b324d363a1209a8cd09b567153b89	NO	Named refusal retained; low priority is not an accepted exclusion
+Water	0	4	0	d34b6ca3857b324d363a1209a8cd09b567153b89	NO	Named refusal retained; low priority is not an accepted exclusion
+WaterDecal	0	17	0	d34b6ca3857b324d363a1209a8cd09b567153b89	NO	Named refusal retained; low priority is not an accepted exclusion
+WaterVolume	0	29	0	d34b6ca3857b324d363a1209a8cd09b567153b89	NO	Named refusal retained; low priority is not an accepted exclusion
+Waterfall	0	15	0	d34b6ca3857b324d363a1209a8cd09b567153b89	NO	Named refusal retained; low priority is not an accepted exclusion

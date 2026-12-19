@@ -278,6 +278,10 @@ fn render_target(
         transit_location_loc_key: None,
         host_swf_path: None,
         screen_aspect_w_over_h: None,
+        rtt_stage: None,
+        owner_style: None,
+        mfd_background_enabled: None,
+        mfd_holographic: None,
     };
 
     let inputs = PipelineInputs {
@@ -461,6 +465,10 @@ fn main() -> Result<(), String> {
             transit_location_loc_key: None,
         host_swf_path: None,
         screen_aspect_w_over_h: None,
+        rtt_stage: None,
+        owner_style: None,
+        mfd_background_enabled: None,
+        mfd_holographic: None,
         };
         let ui_target_a_inputs = PipelineInputs {
             binding: &ui_target_a_binding,
@@ -490,6 +498,10 @@ fn main() -> Result<(), String> {
             transit_location_loc_key: None,
         host_swf_path: None,
         screen_aspect_w_over_h: None,
+        rtt_stage: None,
+        owner_style: None,
+        mfd_background_enabled: None,
+        mfd_holographic: None,
         };
         let ui_target_b_inputs = PipelineInputs {
             binding: &ui_target_b_binding,

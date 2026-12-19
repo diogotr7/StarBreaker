@@ -1,41 +1,81 @@
 # StarBreaker Blender Addon — AI Agent Instructions
 
-Project-wide notes live in [../AGENTS.md](../AGENTS.md). This file covers
-the Blender addon specifically: target versions, layout, deploy flow,
-tests, and hard-won lessons about driving Blender from an agent.
+Project-wide notes live in [../AGENTS.md](../AGENTS.md). This file holds what
+most add-on tasks need: hard rules, layout, deploy, tests. Reference detail and
+lessons live in `docs/agents/` — read a file when its line below matches the task.
 
 ## Agent Self-Maintenance Rule
 
 If you hit a problem during a session that cost real time and isn't already
-covered in this file — wrong operator name, confusing CLI output path, a
-Blender API pitfall — **document the fix here before committing**. Keep
-entries short and factual. This file must stay concise to limit token use;
-prefer a one-liner or a compact code block over prose.
+covered here or in `docs/agents/` — wrong operator name, confusing CLI output path, a
+Blender API pitfall — **document the fix before committing**. Put it in the
+matching `docs/agents/<topic>.md` (one short, factual bullet); only a rule that
+most add-on tasks need goes in this file. Keep this file under 15 KB: it is read
+on every add-on task and stays in context for the whole run.
 
-- Headless validation (`blender -b --factory-startup --python x.py`): the load-post
+## Reference docs (read when ...)
+
+- [docs/agents/testing-and-probes.md](docs/agents/testing-and-probes.md) — read when
+  writing or running a headless Blender probe or a `*_blender.py` test, fixture
+  exports (`STARBREAKER_TEST_WORKSPACE`), UI screenshots under a private Xvfb.
+- [docs/agents/cycles-and-bpy-pitfalls.md](docs/agents/cycles-and-bpy-pitfalls.md) — read when
+  a render is black or wrong for no clear reason (SVM stack, transparent bounces, light-link
+  limits), when building node trees in bulk (cost), or saving/linking `.blend` files and meshes.
+- [docs/agents/importer-pipeline.md](docs/agents/importer-pipeline.md) — read when touching
+  `runtime/importer/` mixins, translated materials, scene settings, glow or projected decals.
+- [docs/agents/material-pipeline.md](docs/agents/material-pipeline.md) — read when touching
+  material build/reuse/refresh, glass, sidedness, POM decals, emission gate, normals, colour spaces.
+- [docs/agents/light-pipeline.md](docs/agents/light-pipeline.md) — read when touching lamps,
+  light power, light states, lighting modes, environment probes or fog volumes.
+- [docs/agents/character-builder.md](docs/agents/character-builder.md) — read when touching
+  `character/` (builds, outfits, armour/gear, face and body controls, CLI server, app link).
+- [docs/agents/driving-blender-mcp.md](docs/agents/driving-blender-mcp.md) — read when driving
+  a live Blender over MCP, exporting and opening a ship, or using the animation tools.
+- `../docs/blender-pom-parallax-occlusion.md` — read before changing POM relief.
+- `../docs/blender-material-contract-naming-rules.md` — the material contract.
+- `../docs/decomposed-export-contract.md` — the export the add-on consumes (Durin owns it).
+
+## Hard rules
+
+- **Render rule** (the owner, WOR-1317/WOR-1986): every Cycles render has denoise on with a GPU denoiser,
+  64 samples by default, 256 at most: `runtime/render_rule.apply_render_rule(scene.cycles, n, prefs)`
+  (`prefs` = `bpy.context.preferences.addons["cycles"].preferences`: with no GPU device on there,
+  `denoising_use_gpu` denoises on the CPU without a message; a CPU render can denoise on the GPU).
+  Noise left at 256 with denoise is a scene or light-sampling fault: do not raise samples. The only
+  exception is a data render (1-sample position/normal/ID passes, a probe that reads pixel values;
+  see `docs/agents/testing-and-probes.md`).
+- **Lighting mode** (the owner, WOR-1317 / WOR-1994; scene setting `starbreaker_lighting_mode`,
+  `runtime/lighting_mode.py`, detail in `docs/agents/light-pipeline.md`): a change to shaders, lights or
+  effects that makes the render less physically real only to look like the game (an engine
+  shortcut: probe fill, no shadow, light linking, a light cut-off, glow that lights nothing) goes
+  in `GAME_MATCH` only. A real engine rule, missing data or a bug fix goes in both. Then check
+  `REALISTIC` for the side effect and compensate there in a realistic way: one rule for all
+  ships, from game data where possible, never so far that it looks wrong (a glowing strip must
+  still look lit). Not sure it is "less real"? Keep it in `GAME_MATCH` only and ask.
+- **`scene.blend` lamps are written by the exporter** (`blend_assembly.rs`), not by
+  `create_light` (that runs only for the `import_package` API). Change both.
+- **Headless validation** (`blender -b --factory-startup --python x.py`): the load-post
   material refresh is timer-driven and never runs. `sys.path.insert(0, blender_addon)`,
   `bpy.ops.wm.open_mainfile(<package>/scene.blend)`, *then* `starbreaker_addon.register()`
   (opening a file drops it), then `package_ops.refresh_materials_for_package_root`.
-- Run the stub suite with `PYTHONUTF8=1` on Windows (fixtures are UTF-8).
-- Load-post material auto-refresh must treat local placeholder materials with no
-  node tree as "needs refresh"; saved refreshed materials are local too, so
-  checking only for linked materials is insufficient.
-- VIEW_3D `Region.active_panel_category` may revert during load-post; reapply
-  the `StarBreaker` tab from a short deferred timer after the first load callback.
+  Use `--python-exit-code 1`. More in `docs/agents/testing-and-probes.md`.
+- **Reset a live scene only with** `bpy.ops.wm.read_homefile(app_template="")`; never clear it
+  by hand (see `docs/agents/driving-blender-mcp.md`).
+- **Default test target: LOD 0, TEX0** (`<entity>_LOD0_TEX0`), not TEX2.
 
 ## Target Blender
 
-- **Latest LTS** and **latest release** — currently Blender 5.1.x.
+- **Latest LTS** and **latest release**. Record the versions used for each release check.
   Cycles is the priority renderer; EEVEE parity should be considered
   where it's cheap, but do not compromise Cycles output for it.
-- Python 3.13 (bundled with Blender 5.1).
+- Use the Python bundled with the Blender version under test.
 - The addon is a legacy `bl_info` addon (not a Blender extension — there
   is no `blender_manifest.toml`). It installs into the user addons folder:
   - Windows: `%APPDATA%\Blender Foundation\Blender\5.1\scripts\addons\starbreaker_addon\`
   - Linux: `~/.config/blender/5.1/scripts/addons/starbreaker_addon/`
   - macOS: `~/Library/Application Support/Blender/5.1/scripts/addons/starbreaker_addon/`
 
-  Point-version bumps (5.2, 5.3, …) change the path; update the deploy
+  The 5.1 paths above are examples. Point-version bumps change the path; update the deploy
   commands below if the user moves to a newer Blender.
 
 ## Repository Layout
@@ -45,11 +85,15 @@ blender_addon/
 ├── starbreaker_addon/          # the addon itself (what gets deployed)
 │   ├── __init__.py             # bl_info, register/unregister
 │   ├── manifest.py             # scene.json → dataclass parsers
-│   ├── material_contract.py    # shader family / slot reconstruction
-│   ├── templates.py            # reusable node-group templates
+│   ├── templates.py            # template plan of a submaterial (blend mode, nodraw)
 │   ├── palette.py              # palette / livery record handling
 │   ├── shader_inventory.py     # CLI: shader-family usage summary of an export root
 │   ├── ui.py                   # N-panel + operators
+│   ├── preferences.py          # add-on preferences (incl. starbreaker program, Data.p4k)
+│   ├── character/              # character builder: link to `starbreaker character build`
+│   │                           #   (cli_command / cli_job / cli_result / source / app_link bpy-free;
+│   │                           #   operators, state, scene_import, panel; armour*, gear*,
+│   │                           #   face_*, choices*, face_shape*, body_shape*, clips*: sections 2 to 6)
 │   └── runtime/
 │       ├── constants.py        # tuning knobs (light gain, cd→W, …)
 │       ├── package_ops.py      # apply_paint / apply_palette / apply_light_state
@@ -57,24 +101,25 @@ blender_addon/
 │       ├── node_utils.py       # shared node-graph helpers
 │       ├── palette_utils.py
 │       ├── record_utils.py
-│       ├── skin_utils.py / hair_utils.py   # bpy-free character material params
 │       ├── validators.py
+│       ├── image_encoding.py   # bpy-free: the colour encoding mark of an exported PNG
+│       ├── render_rule.py      # bpy-free: the render rule (GPU denoise, 64 / 256 samples)
+│       ├── shader_graph.py     # bpy-free reader/validator of docs/shader-graph-contract.md
 │       └── importer/           # package import pipeline (mixins)
+├── docs/agents/                # agent reference notes (see "Reference docs")
 ├── tests/                      # unittest suite (stubs bpy)
-└── scripts/                    # material-template library tooling
+└── scripts/                    # headless verification scripts
 ```
 
 ### PackageImporter composition (runtime/importer/)
 
 `PackageImporter` is composed from mixins in this order:
 `(PaletteMixin, DecalsMixin, LayersMixin, MaterialsMixin,
-BuildersMixin, SkinMixin, HairMixin, GroupsMixin, OrchestrationMixin)`.
-`HairMixin` (`importer/hair.py`) builds `HairPBR` caps and fibres (params,
-incl. CHF dye bound via `applies_to`, in `runtime/hair_utils.py`). Shared node
-math for both builders lives in `importer/node_math.py` (`NodeMath`).
-`SkinMixin` (`importer/skin.py`) builds `HumanSkin_V2`; its parameters
-(incl. CHF overrides from `root_entity.character`) resolve in the bpy-free
-`runtime/skin_utils.py`. Tests that stub mixin modules by name
+BuildersMixin, TranslatedMixin, GroupsMixin,
+ProjectedDecalsMixin, EnvironmentProbesMixin, FogVolumesMixin,
+HoloVolumesMixin, AreaLightsMixin, SkinMediumMixin, OrchestrationMixin)`.
+Detail of each mixin and the scene settings: `docs/agents/importer-pipeline.md`.
+Tests that stub mixin modules by name
 (`test_scene_instances.py`) must list every mixin module.
 
 Orchestration owns `create_light`, interior placement, and the
@@ -101,7 +146,7 @@ Engine handles it). Addon-specific reinforcements:
   magic number inside a mixin.
 - **Never leave the scene dirty for the next test.** If an operator
   mutates `bpy.data` in a way that another test might observe, unwind
-  it or reset between fixtures (see "Reset the scene" below).
+  it or reset between fixtures (see "Reset the scene" in `docs/agents/driving-blender-mcp.md`).
 
 ## Deploy
 
@@ -126,7 +171,7 @@ Mirroring (`--delete` / `/MIR`) is important: it removes stray stale
 shadow the new code.
 
 After syncing, force-reload the addon in Blender before validating
-behaviour (see "Reload the addon after deploy"); Python module caching
+behaviour (see "Reload the addon after deploy" in `docs/agents/driving-blender-mcp.md`); Python module caching
 keeps stale function objects alive otherwise.
 
 ## Running the Tests
@@ -145,7 +190,10 @@ Blender — do not try to make them pass headless. Three tests
 `test_representative_textures_pick_exportable_maps`,
 `test_smoothness_texture_reference_falls_back_to_layer_texture_slots`)
 read `component_master_01_TEX0.materials.json` from a decomposed export at
-`../../ships/Data` and error when that export is absent.
+`../../ships/Data` and skip when that export is absent.
+CI (`.github/workflows/ci.yml`, job `addon`) runs this suite on Ubuntu and Windows,
+and on Windows also `test_character_cli_blender.py` in a downloaded Blender. That test
+compiles its fake `starbreaker` from `tests/fake_starbreaker.rs` with `rustc`.
 
 **TDD rule:** When a bug is found, write a failing test that reproduces
 it *before* changing any code. Verify the test fails. Then fix the code.
@@ -153,188 +201,3 @@ Verify the test passes. Pure-Python tests (no `bpy` calls) live in
 `tests/` and run immediately. Tests that require a live Blender session
 are decorated with `@unittest.skipUnless(HAVE_BPY, "requires bpy")`.
 Do not mark a test as skip-unless-bpy if it can be tested with stubs.
-
-## Driving Blender from an Agent (MCP)
-
-The Blender MCP's `execute_blender_code` tool runs Python inside a
-connected Blender instance. A few rules that have burned us:
-
-### Reset the scene
-
-Always reset between experiments in a live session — even if the scene
-looks empty.
-Leftover `SB_*` / `POM_*` / `StarBreaker*` node groups and `__host_*`
-materials silently poison the new import.
-
-```python
-import bpy
-bpy.ops.wm.read_homefile(app_template="")
-```
-
-**Do NOT** try to clear the scene by hand (`bpy.data.objects.remove`
-loops, `bpy.ops.wm.read_factory_settings`, scene unlinks, etc.).
-`read_homefile(app_template="")` is the only path that reliably
-restores a clean Blender default without leaving orphaned data,
-broken templates, or unregistered addons. Everything else either
-leaves residue (lights, world, view layers, node groups) or crashes
-Blender outright.
-
-### Reload the addon after deploy
-
-When iterating, modules get cached:
-
-```python
-import sys, bpy
-for name in [n for n in sys.modules if n.startswith("starbreaker_addon")]:
-    del sys.modules[name]
-try:
-    bpy.ops.preferences.addon_disable(module="starbreaker_addon")
-except Exception:
-    pass
-bpy.ops.wm.read_homefile(app_template="")
-bpy.ops.preferences.addon_enable(module="starbreaker_addon")
-```
-
-Without the `sys.modules` purge, `importlib.reload` is not enough —
-sub-modules keep serving stale code.
-
-### Export and open a ship
-
-Export with the wrapper from the root [AGENTS.md](../AGENTS.md#cli-re-export)
-(decomposed, `--lod 0 --mip 0 --materials all` by default; `Data.p4k`
-is auto-detected — do not set `SC_DATA_P4K`):
-
-```bash
-scripts/export_ship.sh aurora_mk2 ships
-```
-
-The output argument is the **shared export root** (the parent that
-holds `Packages/` and the deduplicated `Data/` tree), **not** the
-package folder. The package folder is named `<entity>_LOD<n>_TEX<n>`,
-so Aurora lands at `ships/Packages/RSI Aurora Mk2_LOD0_TEX0/scene.json`
-and shared meshes/textures/materials land in `ships/Data/...` for reuse
-across ships. Passing a package folder as the root produces a
-double-nested `Packages/.../Packages/...` layout.
-
-The exporter also assembles `scene.blend` next to `scene.json`. There is
-no import operator: open that file (`bpy.ops.wm.open_mainfile`), and with
-the addon enabled its load-post handler rebuilds the package materials
-(preference "Refresh unloaded materials after file load", on by default;
-the N-panel's **Refresh Materials** does the same on demand).
-
-**Default test target: LOD 0, TEX0.** Validate against the
-`<entity>_LOD0_TEX0` package; TEX0 is the canonical test baseline, not
-TEX2.
-
-### MCP animation tools
-
-`starbreaker_addon/runtime/animation_tools.py` provides MCP-friendly
-wrappers — no window-manager context or active-object selection required.
-
-```python
-from starbreaker_addon.runtime import animation_tools
-root = "StarBreaker RSI Scorpius_LOD0_TEX0"
-```
-
-**`get_animation_list(context, root)`** → list of dicts, one per clip.
-Each entry: `short_name` (e.g. `"Canopy"`), `long_name`
-(`"Canopy — canopy_open"`), `fragment`, `clip_names`, `clip_fps`,
-`frame_count`, `bone_count`, `modes`
-(`["none", "snap_first", "snap_last", "action"]`).
-
-**`apply_animation_mode(context, root, animation_name, mode)`**
-Resolves a human name (fragment or clip name) to the internal
-`fragment:<idx>:<clip>` key and applies it. Modes: `"none"`,
-`"snap_first"`, `"snap_last"`, `"action"`. Returns
-`{"status": "ok", "updated_count": N}`.
-
-```python
-animation_tools.apply_animation_mode(bpy.context, root, "Canopy", "snap_first")
-animation_tools.apply_animation_mode(bpy.context, root, "landing_gear_extend", "snap_last")
-```
-
-**`resolve_animation_key(context, root, animation_name)`** — low-level
-helper; returns the raw `fragment:<idx>:<clip>` key for use with
-`apply_animation_mode_to_package_root` directly.
-
-**`clear_animation_mode(context, root, animation_name)`** — shorthand
-for `apply_animation_mode(..., mode="none")`.
-
-To apply using the lower-level API directly (e.g. when you already have
-the fragment key from `scene.json`):
-
-```python
-from starbreaker_addon.runtime.package_ops import apply_animation_mode_to_package_root
-obj = bpy.data.objects.get("StarBreaker RSI Scorpius_LOD0_TEX0")
-apply_animation_mode_to_package_root(bpy.context, obj, "fragment:4:canopy_close", "action")
-```
-
-### MCP output size
-
-`execute_blender_code` will spill to a temp JSON file if stdout is
-big. Keep probes targeted; filter with list comprehensions before
-printing.
-
-## Light Pipeline
-
-- Exporter emits `color`, `intensity` (cd), `temperature` (K),
-  `use_temperature`, `radius`, `inner_angle`, `outer_angle`,
-  `projector_texture`, `active_state`, `states` on every light.
-- Addon stashes the full state map as JSON on the `bpy.types.Light`
-  datablock: `starbreaker_light_states`,
-  `starbreaker_light_active_state`.
-- Energy conversion (`runtime/importer/utils.py`, constants in
-  `runtime/constants.py`):
-  - Point / Spot: `energy_W = intensity_cd * (4π/683) * LIGHT_VISUAL_GAIN`
-    with `LIGHT_VISUAL_GAIN = 20.0` (ambient proxies skip the gain).
-  - Area: `energy_W = lumens / LUMENS_PER_WATT_WHITE`.
-  - Sun: `energy_W_per_m2 = intensity / 683`.
-  - Tune `LIGHT_VISUAL_GAIN` in `constants.py` if scenes are dim/bright.
-- Runtime state switcher: `STARBREAKER_OT_switch_light_state` (N-panel
-  buttons) calls `runtime.package_ops.apply_light_state(name)` which
-  reapplies colour, temperature, and energy per light from the
-  chosen state. Lights that lack that state keep their current values.
-
-The light schema is in `../docs/decomposed-export-contract.md` (Light
-Records); engine research is in `../docs/star-citizen-lighting-research.md`.
-
-## Material Pipeline Notes
-
-- **Glass** is rendered double-sided and uses a Light Path trick to
-  stay visible through stacked interior+exterior panes.
-- **POM decals** gate host-material tinting: decals with POM height
-  inherit the host palette; flat MeshDecals do not.
-- **Shimmerscale paint** green channel is documented as engine-authored
-  teal. Primary channel handling uses palette tint as the dominant colour.
-- **Interior palette** routes through the exterior palette for
-  specific ship parts (chairs) that DataCore marks as interior-paint
-  targets.
-- POM node groups collapse to a small fixed set instead of one per
-  texture.
-- **POM (parallax-occlusion) relief** is a port of the upstream
-  [scorg-tools/Blender-Tools](https://github.com/scorg-tools/Blender-Tools)
-  addon (not vendored in this repo). Before
-  touching it read `../docs/blender-pom-parallax-occlusion.md` — it
-  documents the `POM_Vector` chain, the `Scale`/`Bias`/`Layers`
-  parameters, and the failure modes that cost real time. The non-obvious
-  ones: the height sampler **must be `REPEAT`** (`CLIP` collapses the
-  ray-march → inert Bias + a constant UV shift); `Bias` is the
-  **reference plane** = the height-map background (top-left pixel), not
-  0.5 — getting it wrong reads as a recessed "hole", and that is a
-  mid-level problem, **not** a `Scale` problem; mirrored-UV faces need
-  the `starbreaker_bitangent_sign` correction or vertical parallax
-  inverts; and `image.pixels`/`image.size` are unreliable mid-import
-  (read the background from a fresh throwaway image load). Diagnose POM
-  with data (Bias/Scale distribution across nodes, pixel-diffs, UV
-  winding), not by eyeballing renders — motion artifacts don't show in
-  stills.
-- Imported meshes without authored normals get a **Weld** + **Weighted
-  Normal modifier** (Face Area, Weight=50, Threshold=0.01) to smooth
-  shading across flat faces. Meshes with authored normals carry
-  them as the `custom_normal` corner attribute instead and get neither
-  (both would override or misdecode them).
-
-See `../docs/blender-material-contract-naming-rules.md` for the
-in-repo material contract, `../docs/blender-material-template-authoring.md`
-for node templates, and `../docs/blender-pom-parallax-occlusion.md`
-for the POM runbook.

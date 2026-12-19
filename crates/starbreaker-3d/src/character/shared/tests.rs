@@ -120,6 +120,7 @@ fn rig(blendshapes: Option<BlendShapes>) -> CharacterRig {
             name: "teeth".into(),
             source: Arc::new(PartSource::from_head_mesh("teeth.skin", &part)),
             hidden_zones: Default::default(),
+            depth: 0,
             mesh: part,
             skeleton: BindPoseSkeleton {
                 bones: vec![head_bone("jaw", None, [1.0, 0.0, 0.0], [1.0, 0.0, 0.0]), head_bone("root", None, [0.0; 3], [0.0; 3])],
@@ -147,6 +148,31 @@ fn rig_bones_take_in_part_only_bones() {
     assert_eq!(braid.bind_world_position, [1.0, 1.0, 0.0]);
     let w = braid.world_position;
     assert!((w[0] - 0.0).abs() < 1e-5 && (w[1] - 0.0).abs() < 1e-5, "follows the turned jaw: {w:?}");
+}
+
+/// Two worn parts with a bone of one name at two places (a port helper that
+/// the undersuit and the core over it both carry): the item deeper in the
+/// item tree (the core, on the undersuit's port) gives the bone, as its port
+/// gives way to no one (`carry` module docs, `transferable`), whatever the
+/// part order (WOR-2119).
+#[test]
+fn a_shared_part_bone_is_the_deeper_items() {
+    let mut rig = rig(None);
+    let shallow = rig.parts.remove(0);
+    let part = |depth: usize, at: [f32; 3]| CharacterPart {
+        name: format!("piece_{depth}"),
+        mesh: shallow.mesh.clone(),
+        skeleton: BindPoseSkeleton { bones: vec![head_bone("root", None, [0.0; 3], [0.0; 3]), head_bone("port", Some(0), at, at)] },
+        source: shallow.source.clone(),
+        hidden_zones: Default::default(),
+        depth,
+    };
+    rig.parts = vec![part(2, [0.0, 0.1, 1.0]), part(3, [0.0, 0.2, 1.0])];
+    let port = |rig: &CharacterRig| rig.bones().into_iter().find(|b| b.name == "port").expect("port bone");
+    assert_eq!(port(&rig).bind_world_position, [0.0, 0.2, 1.0], "the core's (depth 3) port bone");
+    rig.parts.reverse();
+    assert_eq!(port(&rig).bind_world_position, [0.0, 0.2, 1.0], "also when it comes first");
+    assert_eq!(port(&rig).parent_index, Some(0), "under its parent by name");
 }
 
 /// A shared-model bone at its bind (world = bind world).
@@ -267,10 +293,9 @@ fn zoned_rig() -> CharacterRig {
     let mut source = PartSource::from_head_mesh("teeth.skin", &part.mesh);
     let first = source.mesh.submeshes[0].clone();
     source.mesh.submeshes = vec![
-        crate::types::SubMesh { num_indices: 3, num_vertices: 3, ..first.clone() },
-        crate::types::SubMesh { first_index: 3, num_indices: 3, first_vertex: 3, num_vertices: 3, ..first },
+        crate::types::SubMesh { num_indices: 3, num_vertices: 3, zone: Some(7), ..first.clone() },
+        crate::types::SubMesh { first_index: 3, num_indices: 3, first_vertex: 3, num_vertices: 3, zone: Some(8), ..first },
     ];
-    source.zones = vec![Some(7), Some(8)];
     part.source = Arc::new(source);
     rig
 }
@@ -281,7 +306,7 @@ fn zoned_rig() -> CharacterRig {
 fn covered_zones_are_not_written() {
     let mut rig = zoned_rig();
     rig.parts[0].hidden_zones = [7].into();
-    let payloads = rig.part_payloads("root", |_| String::new()).unwrap();
+    let payloads = rig.part_payloads("root", Covered::Removed, |_| String::new()).unwrap();
     assert_eq!(payloads.len(), 1);
     let mesh = &payloads[0].mesh;
     assert_eq!(mesh.submeshes.len(), 1);
@@ -290,13 +315,26 @@ fn covered_zones_are_not_written() {
     assert_eq!(mesh.skin.as_ref().map(|s| s.joints.len()), Some(3));
 }
 
+/// A package that keeps what is covered writes every zone, each submesh
+/// with its zone, also a part that is fully covered.
+#[test]
+fn kept_covered_zones_are_written_with_their_zone() {
+    let mut rig = zoned_rig();
+    rig.parts[0].hidden_zones = [7, 8].into();
+    let payloads = rig.part_payloads("root", Covered::Kept, |_| String::new()).unwrap();
+    assert_eq!(payloads.len(), 1);
+    let zones: Vec<_> = payloads[0].mesh.submeshes.iter().map(|s| s.zone).collect();
+    assert_eq!(zones, [Some(7), Some(8)]);
+    assert_eq!(payloads[0].mesh.positions.len(), 6);
+}
+
 /// A part with every submesh covered (a body under an undersuit) is not
 /// written at all; its bones stay in the skeleton.
 #[test]
 fn fully_covered_parts_are_not_written() {
     let mut rig = zoned_rig();
     rig.parts[0].hidden_zones = [7, 8].into();
-    assert!(rig.part_payloads("root", |_| String::new()).unwrap().is_empty());
+    assert!(rig.part_payloads("root", Covered::Removed, |_| String::new()).unwrap().is_empty());
     assert_eq!(rig.bones().len(), 2);
 }
 
@@ -360,6 +398,7 @@ fn rig_glb_poses_parts_through_the_skin() {
 /// A material file with one plain submaterial per name.
 fn materials(names: &[&str]) -> crate::mtl::MtlFile {
     let sub = |name: &str| crate::mtl::SubMaterial {
+        editable: Default::default(),
         name: name.into(),
         shader: "Illum".into(),
         diffuse: [1.0, 1.0, 1.0],
@@ -452,7 +491,7 @@ fn rig_glb_rejects_a_mismatched_part_source() {
 #[test]
 fn part_payloads_carry_materials_and_geometry_paths() {
     let rig = pipeline_rig();
-    let payloads = rig.part_payloads("character", |s| format!("Characters/x/{}", s.skin_path)).unwrap();
+    let payloads = rig.part_payloads("character", Covered::Removed, |s| format!("Characters/x/{}", s.skin_path)).unwrap();
     assert_eq!(payloads.len(), 1);
     let p = &payloads[0];
     assert_eq!(p.entity_name, "teeth");

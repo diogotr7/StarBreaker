@@ -2653,3 +2653,146 @@ report-only).
   master mode). `ui_arc_status.sh` fails loudly on those. For each one, either add a
   `ui_compare.py` preset first, as its own reviewed change, or compare it by hand with
   `ui_compare.py --box` regions and say so in the report.
+
+### 111 — The documented completion check could not pass from a fresh build, and the skip-if-missing gate was T5's remaining vacuous-pass hole
+
+_Landed on `feature/ui` via WOR-1313 (2026-12-09). Finding (3) was fixed independently upstream first — `5ae51bb8c` (#36) moved the freeze-file check ahead of every environment check (artifact dir, `magick`, `sha256sum`) — so the validator reorder described under (3) and its review correction was NOT landed; upstream's ordering stands. From the validator change only the `UI_WORKSPACE_ROOT` half landed._
+
+**Context:** reported from outside the arc (QA, WOR-39, found while working WOR-9): a first-time
+tester lost a run to each of two entrypoint mismatches. Neither of those was a product defect —
+both were documentation or a guard describing coverage it did not have. Running the check to
+confirm the doc fix then turned up a third, which was: see (3).
+
+**Observed (1) — the named completion check is red by construction.** `AGENTS.md` §Testing and the
+sub-agent **Completion check** both named `cargo test --workspace`, which on a machine that has the
+workspace export tree fails `manifest_targets_whole_image_colour_regression_guard` with
+`STALE EXPORT` *by design* after any rebuild (the export-coupled guards need a fresh export; 757
+passed / 1 failed). Note the asymmetry that hid this: a repo-only environment never reaches the
+staleness check (every pair is skipped for missing files), so this particular failure is confined
+to the machines that actually do the work. (An earlier draft of this entry concluded from that
+asymmetry that CI must therefore be green. Finding (3) below shows the sweep is red in a repo-only
+environment too, for an unrelated reason — the inference was wrong and is retracted.)
+`AGENTS.md` already named the
+real entrypoint — `scripts/ui_check.sh` — 270 lines further down, which is exactly the kind of
+split a newcomer resolves in favour of the first thing they read. The reporter also hit ledger 89
+twice in one session (`| tail` reporting the filter's exit status), on a run that had in fact
+failed: the warning existed only inside `ui_check.sh`, not where the test commands are documented.
+
+**Observed (2) — three guards reported green while checking nothing.** T5 (ledger 109) killed the
+vacuous-guard class at the *zero-targets* gate, but not at the *skip-if-missing* gate above it:
+`brand_palette_fixture_matches_live_records`, the live-IR harness guards, and
+`element_presence_all_frozen_targets` read the decompiled record mirror in the workspace `ships/`
+tree — a SIBLING of the repo, not in it — and returned early when it was absent, printing an
+`eprintln!` that a default `cargo test` run never shows. So "no mirror" and "mirror matches" were
+the same green. Worse, the relative walk (`CARGO_MANIFEST_DIR/../../..`) assumes the repo sits
+DIRECTLY inside the workspace holding `ships/`: from a git worktree it resolved to
+`.paperclip/worktrees/ships/...` and all three guards self-disabled on a machine that does have the
+mirror. The repo's own disk-retention note read as though the path were in-repo, which is how the
+reporter mis-sited it.
+
+**Observed (3) — the sweep was ALSO red from a fresh build, and only running it revealed that.**
+Found by actually executing the check this entry re-documents, rather than trusting the report's
+account of it: `UI_SKIP_VISUAL_GUARD=1 cargo test --workspace` still failed, on
+`ui_regression_validate_reports_missing_freeze_file` (`mcp/src/tools.rs`). The test asks the
+validator to report a missing `--freeze` path and asserts the message says so. But
+`scripts/validate_ui_regression_artifacts.sh` checked `test-artifacts/ui` — a GENERATED, gitignored
+directory — *before* validating any of its configured inputs, so in full mode it aborted with
+`artifact directory missing` and never reached the freeze check. That directory exists on a machine
+that has run a freeze and is absent in every fresh clone, CI runner and git worktree: a test
+passing only on the developer's own box, state checked before config. Nothing in `ci.yml` creates
+it, so CI's `cargo test --workspace --locked` cannot have been passing this test either — which is
+what retracts the CI claim in (1). The fix is the ordering, not the test: configured-input checks
+now run first, with the artifact-directory check kept (still enforced, just last) and a comment
+recording why the order is load-bearing. Deliberately NOT added: a regression test asserting the
+artifact-dir error, since it would pass only where the directory is *absent* — the same
+environment-coupling in mirror image. `UI_SKIP_VISUAL_GUARD=1 cargo test --workspace` is now
+green from a cold worktree, which is the first time this issue's title has actually been true.
+
+**Correction at review — that fix covered half of (3), and "green from a cold worktree" was
+specific to this machine.** The same script also checked for the ImageMagick 7 `magick` binary
+(and `sha256sum`) *before* its configured inputs. This box has IM7, so the sweep went green here;
+CI's `ubuntu-22.04` runner installs no ImageMagick, and the distro's IM6 ships `convert` but no
+`magick`, so full mode still aborted with `'magick' command is required` before reaching
+`freeze file not found`. The ordering rule above was right; it had been applied to one state check
+and not the other. Both tool checks now sit with the artifact-directory check, after every
+configured input. Verified with `magick` genuinely off PATH (note: this harness's `BASH_ENV`
+re-prepends `/usr/bin`, so a bare `PATH=...` override silently keeps `magick` visible; the proof
+needs `env -u BASH_ENV`): the committed script failed with the `magick` error, the fixed one reports
+`freeze file not found`, the `magick` check still fires once the artifact directory exists, and
+`cargo test -p starbreaker-mcp ui_regression_validate` is 3/3 green. The same review caught the
+validator ignoring `UI_WORKSPACE_ROOT` (it hard-derived `REPO_ROOT/..`), which contradicted the
+"one override moves the whole set" claim below; it now honours it. The CI claim stays one notch
+short of proven: nothing here runs `ci.yml` itself.
+
+**Improvement:** per 109's own finding (prose gets re-learned; only gates stick), (2) became a gate
+rather than a note. New shared `crates/starbreaker-ui/tests/live_records/mod.rs` owns the mirror
+resolution plus a PURE skip-or-fail verdict (unit-tested both ways, mirroring the
+`stale_export_failure` pattern): the skip message now states it *checked nothing* and names both
+escape hatches — though note what that message is and is not worth, because an earlier draft of
+this entry oversold it. `cargo test` captures a passing test's stderr, so the message is invisible
+in a default run (verified: `--nocapture` or a sibling failure is needed to see it) and it is
+therefore for the reader already investigating, not a signal anyone will notice in passing. The
+load-bearing half is the env var: `UI_REQUIRE_LIVE_RECORDS=1` turns the skip into a failure, and `ui_check.sh --full`
+sets it whenever the workspace tree exists — an authoritative tier can no longer pass on a deleted
+or mis-sited mirror, while a machine with no workspace data keeps the skip tolerance that tier
+already relies on elsewhere (no export, no stamp). `UI_WORKSPACE_ROOT` relocates the out-of-repo
+input set when the relative walk cannot reach it (worktree, relocated workspace), with `--full`
+defaulting it from its own `EXPORT_ROOT`. For (1), §Testing and the sub-agent completion
+check now carry the `UI_SKIP_VISUAL_GUARD=1` qualifier that makes the sweep passable and name
+`scripts/ui_check.sh` for UI/renderer work, the same qualifier was added to the two other live
+copies of the bare command (`.github/copilot-instructions.md`, `ui-reference.md` §1 — the historical
+plans under `docs/superpowers/plans/` were left as the records they are), the out-of-repo-fixture
+dependency is stated where
+tests are run (not only in the disk-retention bullet), and the ledger-89 pipe trap is stated there
+too. One correction to the report's suggested fix: `ui_check.sh` is NOT a drop-in replacement for
+the workspace sweep — its default tier runs the starbreaker-ui suite only, so the completion check
+is `UI_SKIP_VISUAL_GUARD=1 cargo test --workspace` (passable as written) *plus* `ui_check.sh` for
+UI/renderer changes, not one in place of the other. Also fixed in passing: `ui_check.sh --help`
+printed a hard-coded `sed -n '2,22p'` line range, which this very change would have silently
+truncated by growing the header — it now prints the whole leading comment block (`awk` up to the
+first non-comment line). **Flagged, not fixed:** every other `--help` in `scripts/` carries the same
+hard-coded range — thirteen of them, enumerated by
+`grep -rn "sed -n '[0-9]*,[0-9]*p'" scripts/`: `export_ship.sh`, `install_ui_precommit.sh`,
+`perf_bench.sh`, `perf_bisect.sh`, `perf_oracle.sh`, `perf_provenance.sh`, `ui_arc_status.sh`,
+`ui_dossier_lookup.sh`, `ui_export_smoke.sh`, `ui_freeze_cycle.sh`, `ui_iterate.sh`,
+`ui_render.sh`, `ui_render_canvas.sh`. Each is one header-edit away from the same silent
+truncation — converge them on the `awk` form when next in one of those files.
+
+**The sub-lesson, learned the expensive way: relocate the WORKSPACE, never one input.** The
+override started life as `UI_LIVE_RECORDS_ROOT` (mirror path only). Pointed at the real mirror from
+a worktree, `manifest_live_ir_guard` went RED — `text payload/case drift baseline=Some("ADMIN")
+current=Some("@MED_START_MANAGENETWORK")` plus absent `primary_text_top/left` on ~20 nodes. Not
+drift: the harness reads a SECOND workspace-relative input, the extracted localization INI
+(`target/Data/Localization/english/global.ini`), which was still resolving into the worktree
+container — so every label stayed an unresolved `@KEY` and the text positions never materialised. A
+per-input override had made a half-provisioned environment look like a regression, which is the
+same false-signal class the guard exists to prevent. The override is therefore
+`UI_WORKSPACE_ROOT`: one knob for the one wrong assumption (the relative walk), so every
+out-of-repo input moves together. Generalise it — when a guard reads N paths derived from one root,
+the override belongs at the root.
+
+**Action:** DONE on the WOR-39 issue branch. Verified from a Paperclip worktree (no `Data.p4k`, no
+bench data): the four-way matrix is green — mirror absent + no env → pass, skip message present on
+stderr under `--nocapture` (and only there);
+mirror absent + `UI_REQUIRE_LIVE_RECORDS=1` → fails naming guard, path and both env vars; mirror
+present via `UI_WORKSPACE_ROOT` (+ required) → **zero skips**, 18/18 pass, so the brand-palette,
+live-IR and element-presence guards genuinely compared against the live records (a half-resolved
+input set would have red-lined the live-IR guard with the `@KEY` drift described above, which is
+what makes zero-skips the load-bearing observation rather than just a pass); `--help` prints the
+whole grown header and mints no marker. The documented completion check itself —
+`UI_SKIP_VISUAL_GUARD=1 cargo test --workspace --no-fail-fast` — was then run unpiped from this
+cold worktree, which is the claim this entry exists to make: **1693 passed, 0 failed, exit 0**
+across 87 test binaries, after the (3) fix — on a box that has IM7 `magick`, which is why it did
+not prove the CI case (see the review correction under (3)). It was red before it (one failure), and the first
+attempt reported `exit code 0` in its own background notification while the log said
+`error: 1 target failed` — ledger 89 again, this time because the runner appended
+`; echo` after the redirect and the compound command's status was the `echo`'s. Hence the exit
+status is now captured INSIDE the log and read from there, not from the notification.
+
+**Not verified here, deliberately recorded as such:** `ui_check.sh --full`. With
+`UI_WORKSPACE_ROOT` now defaulting to the real workspace, the export-coupled guards *find*
+`ships/Data/UI/Generated` and then hit `STALE EXPORT` — clearing that needs a re-export and there
+is no `Data.p4k` in a Paperclip worktree. So the boundary tier's new
+`UI_REQUIRE_LIVE_RECORDS`/`UI_WORKSPACE_ROOT` wiring is verified by the matrix above and by
+reading, not by a `--full` run. Note the irony worth keeping: that is finding (1) of this very
+entry biting the fix for finding (2). Whoever next runs `--full` on the export machine closes it.

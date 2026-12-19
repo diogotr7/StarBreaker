@@ -1,0 +1,1759 @@
+[
+  {
+    "family": "",
+    "source_head": "d34b6ca3857b324d363a1209a8cd09b567153b89",
+    "census_head": "56f85fb3ea4cfef03070ffecfdb4f24eab6200b5",
+    "exporter_graph_rows": 0,
+    "refusals": 3,
+    "nodraw": 0,
+    "eligible": false,
+    "owner_authority": "No family removal decision granted",
+    "lifecycle": "No complete-family strict import, two-refresh, paint, palette, wear and RTT proof",
+    "render": "Complete-family lighting and engine-reference parity not established",
+    "retained_dependencies": [
+      "material_build dispatch and identity",
+      "decal host composition",
+      "RTT/glow helpers",
+      "common NoDraw handling"
+    ],
+    "source_route": "Named refusal retained; low priority is not an accepted exclusion",
+    "tested_live_datablocks": {
+      "Aurora": 0,
+      "CHF": 0
+    },
+    "first_refusal_causes": {
+      "no binding table for the family ": 3
+    },
+    "synthetic_lifecycle_only": false
+  },
+  {
+    "family": "AuxMesh",
+    "source_head": "d34b6ca3857b324d363a1209a8cd09b567153b89",
+    "census_head": "56f85fb3ea4cfef03070ffecfdb4f24eab6200b5",
+    "exporter_graph_rows": 0,
+    "refusals": 1,
+    "nodraw": 0,
+    "eligible": false,
+    "owner_authority": "No family removal decision granted",
+    "lifecycle": "No complete-family strict import, two-refresh, paint, palette, wear and RTT proof",
+    "render": "Complete-family lighting and engine-reference parity not established",
+    "retained_dependencies": [
+      "material_build dispatch and identity",
+      "decal host composition",
+      "RTT/glow helpers",
+      "common NoDraw handling"
+    ],
+    "source_route": "Named refusal retained; low priority is not an accepted exclusion",
+    "tested_live_datablocks": {
+      "Aurora": 0,
+      "CHF": 0
+    },
+    "first_refusal_causes": {
+      "no binding table for the family AuxMesh": 1
+    },
+    "synthetic_lifecycle_only": false
+  },
+  {
+    "family": "CharCustomizerHighlighting",
+    "source_head": "d34b6ca3857b324d363a1209a8cd09b567153b89",
+    "census_head": "56f85fb3ea4cfef03070ffecfdb4f24eab6200b5",
+    "exporter_graph_rows": 0,
+    "refusals": 2,
+    "nodraw": 0,
+    "eligible": false,
+    "owner_authority": "No family removal decision granted",
+    "lifecycle": "No complete-family strict import, two-refresh, paint, palette, wear and RTT proof",
+    "render": "Complete-family lighting and engine-reference parity not established",
+    "retained_dependencies": [
+      "material_build dispatch and identity",
+      "decal host composition",
+      "RTT/glow helpers",
+      "common NoDraw handling"
+    ],
+    "source_route": "Named refusal retained; low priority is not an accepted exclusion",
+    "tested_live_datablocks": {
+      "Aurora": 0,
+      "CHF": 0
+    },
+    "first_refusal_causes": {
+      "no binding table for the family CharCustomizerHighlighting": 2
+    },
+    "synthetic_lifecycle_only": false
+  },
+  {
+    "family": "Cloth",
+    "source_head": "d34b6ca3857b324d363a1209a8cd09b567153b89",
+    "census_head": "56f85fb3ea4cfef03070ffecfdb4f24eab6200b5",
+    "exporter_graph_rows": 101,
+    "refusals": 0,
+    "nodraw": 0,
+    "eligible": false,
+    "owner_authority": "No family removal decision granted",
+    "lifecycle": "No complete-family strict import, two-refresh, paint, palette, wear and RTT proof",
+    "render": "Complete-family lighting and engine-reference parity not established",
+    "retained_dependencies": [
+      "material_build dispatch and identity",
+      "decal host composition",
+      "RTT/glow helpers",
+      "common NoDraw handling"
+    ],
+    "source_route": "Exporter availability includes unaccepted assumptions and unresolved rule proof",
+    "tested_live_datablocks": {
+      "Aurora": 0,
+      "CHF": 0
+    },
+    "first_refusal_causes": {},
+    "synthetic_lifecycle_only": false
+  },
+  {
+    "family": "Common.Cloud",
+    "source_head": "d34b6ca3857b324d363a1209a8cd09b567153b89",
+    "census_head": "56f85fb3ea4cfef03070ffecfdb4f24eab6200b5",
+    "exporter_graph_rows": 0,
+    "refusals": 11,
+    "nodraw": 0,
+    "eligible": false,
+    "owner_authority": "No family removal decision granted",
+    "lifecycle": "No complete-family strict import, two-refresh, paint, palette, wear and RTT proof",
+    "render": "Complete-family lighting and engine-reference parity not established",
+    "retained_dependencies": [
+      "material_build dispatch and identity",
+      "decal host composition",
+      "RTT/glow helpers",
+      "common NoDraw handling"
+    ],
+    "source_route": "Named refusal retained; low priority is not an accepted exclusion",
+    "tested_live_datablocks": {
+      "Aurora": 0,
+      "CHF": 0
+    },
+    "first_refusal_causes": {
+      "no binding table for the family Common.Cloud": 11
+    },
+    "synthetic_lifecycle_only": false
+  },
+  {
+    "family": "CubemapBackdrop.General",
+    "source_head": "d34b6ca3857b324d363a1209a8cd09b567153b89",
+    "census_head": "56f85fb3ea4cfef03070ffecfdb4f24eab6200b5",
+    "exporter_graph_rows": 0,
+    "refusals": 1,
+    "nodraw": 0,
+    "eligible": false,
+    "owner_authority": "No family removal decision granted",
+    "lifecycle": "No complete-family strict import, two-refresh, paint, palette, wear and RTT proof",
+    "render": "Complete-family lighting and engine-reference parity not established",
+    "retained_dependencies": [
+      "material_build dispatch and identity",
+      "decal host composition",
+      "RTT/glow helpers",
+      "common NoDraw handling"
+    ],
+    "source_route": "Named refusal retained; low priority is not an accepted exclusion",
+    "tested_live_datablocks": {
+      "Aurora": 0,
+      "CHF": 0
+    },
+    "first_refusal_causes": {
+      "no binding table for the family CubemapBackdrop.General": 1
+    },
+    "synthetic_lifecycle_only": false
+  },
+  {
+    "family": "Decal",
+    "source_head": "d34b6ca3857b324d363a1209a8cd09b567153b89",
+    "census_head": "56f85fb3ea4cfef03070ffecfdb4f24eab6200b5",
+    "exporter_graph_rows": 0,
+    "refusals": 1728,
+    "nodraw": 0,
+    "eligible": false,
+    "owner_authority": "No family removal decision granted",
+    "lifecycle": "No complete-family strict import, two-refresh, paint, palette, wear and RTT proof",
+    "render": "Complete-family lighting and engine-reference parity not established",
+    "retained_dependencies": [
+      "material_build dispatch and identity",
+      "decal host composition",
+      "RTT/glow helpers",
+      "common NoDraw handling"
+    ],
+    "source_route": "No projector/receiver composition route",
+    "tested_live_datablocks": {
+      "Aurora": 0,
+      "CHF": 0
+    },
+    "first_refusal_causes": {
+      "no binding table for the family Decal": 1728
+    },
+    "synthetic_lifecycle_only": false
+  },
+  {
+    "family": "DisplayScreen",
+    "source_head": "d34b6ca3857b324d363a1209a8cd09b567153b89",
+    "census_head": "56f85fb3ea4cfef03070ffecfdb4f24eab6200b5",
+    "exporter_graph_rows": 2273,
+    "refusals": 413,
+    "nodraw": 0,
+    "eligible": false,
+    "owner_authority": "No family removal decision granted",
+    "lifecycle": "No complete-family strict import, two-refresh, paint, palette, wear and RTT proof",
+    "render": "Complete-family lighting and engine-reference parity not established",
+    "retained_dependencies": [
+      "material_build dispatch and identity",
+      "decal host composition",
+      "RTT/glow helpers",
+      "common NoDraw handling"
+    ],
+    "source_route": "Exporter availability includes unaccepted assumptions and unresolved rule proof",
+    "tested_live_datablocks": {
+      "Aurora": 9,
+      "CHF": 0
+    },
+    "first_refusal_causes": {
+      "no emission with the values of the material: the surface is a screen. The shader writes the screen image as emission times the glow of the material (MatEmissiveColor.w, from Glow) plus the glow of the instance. The game sets the glow of the instance at run time (nonMassInstData.glowRG and glowB, from the state of the entity); the game data has no value for it, so the record has 0. With Glow 0 the graph shows no screen image, but the hand-made shader shows it at Emission Strength 3 for each screen: blender_addon/starbreaker_addon/runtime/importer/builders.py:2224.": 346,
+      "not supported: input without a value: PER_MATERIAL.MatDecalOverlayTCMatrix[0].x": 40,
+      "the shader cache has no DisplayScreenZPassPS with the flags of the material (the nearest lacks nothing; it adds %EMISSIVE_MAP)": 15
+    },
+    "synthetic_lifecycle_only": true
+  },
+  {
+    "family": "DistanceClouds",
+    "source_head": "d34b6ca3857b324d363a1209a8cd09b567153b89",
+    "census_head": "56f85fb3ea4cfef03070ffecfdb4f24eab6200b5",
+    "exporter_graph_rows": 0,
+    "refusals": 32,
+    "nodraw": 0,
+    "eligible": false,
+    "owner_authority": "No family removal decision granted",
+    "lifecycle": "No complete-family strict import, two-refresh, paint, palette, wear and RTT proof",
+    "render": "Complete-family lighting and engine-reference parity not established",
+    "retained_dependencies": [
+      "material_build dispatch and identity",
+      "decal host composition",
+      "RTT/glow helpers",
+      "common NoDraw handling"
+    ],
+    "source_route": "Named refusal retained; low priority is not an accepted exclusion",
+    "tested_live_datablocks": {
+      "Aurora": 0,
+      "CHF": 0
+    },
+    "first_refusal_causes": {
+      "no binding table for the family DistanceClouds": 32
+    },
+    "synthetic_lifecycle_only": false
+  },
+  {
+    "family": "DistanceNebula",
+    "source_head": "d34b6ca3857b324d363a1209a8cd09b567153b89",
+    "census_head": "56f85fb3ea4cfef03070ffecfdb4f24eab6200b5",
+    "exporter_graph_rows": 0,
+    "refusals": 128,
+    "nodraw": 0,
+    "eligible": false,
+    "owner_authority": "No family removal decision granted",
+    "lifecycle": "No complete-family strict import, two-refresh, paint, palette, wear and RTT proof",
+    "render": "Complete-family lighting and engine-reference parity not established",
+    "retained_dependencies": [
+      "material_build dispatch and identity",
+      "decal host composition",
+      "RTT/glow helpers",
+      "common NoDraw handling"
+    ],
+    "source_route": "Named refusal retained; low priority is not an accepted exclusion",
+    "tested_live_datablocks": {
+      "Aurora": 0,
+      "CHF": 0
+    },
+    "first_refusal_causes": {
+      "no binding table for the family DistanceNebula": 128
+    },
+    "synthetic_lifecycle_only": false
+  },
+  {
+    "family": "Eye",
+    "source_head": "d34b6ca3857b324d363a1209a8cd09b567153b89",
+    "census_head": "56f85fb3ea4cfef03070ffecfdb4f24eab6200b5",
+    "exporter_graph_rows": 308,
+    "refusals": 11,
+    "nodraw": 0,
+    "eligible": false,
+    "owner_authority": "No family removal decision granted",
+    "lifecycle": "No complete-family strict import, two-refresh, paint, palette, wear and RTT proof",
+    "render": "Complete-family lighting and engine-reference parity not established",
+    "retained_dependencies": [
+      "material_build dispatch and identity",
+      "decal host composition",
+      "RTT/glow helpers",
+      "common NoDraw handling"
+    ],
+    "source_route": "Exporter availability includes unaccepted assumptions and unresolved rule proof",
+    "tested_live_datablocks": {
+      "Aurora": 0,
+      "CHF": 4
+    },
+    "first_refusal_causes": {
+      "the vertex stage binds the pixel input in.var.TEXCOORD0.x for PER_MATERIAL.MatDiffuseTCMatrix[3].w, but its material attribute has no value": 8,
+      "lighting model 0 has no lighting type": 2,
+      "texture without a file: DiffuseTex (objects/characters/human/heads/female/sq42/hayes/textures/hayes_t1_eye_diff.tif is not in the game data)": 1
+    },
+    "synthetic_lifecycle_only": false
+  },
+  {
+    "family": "GeometryBeam",
+    "source_head": "d34b6ca3857b324d363a1209a8cd09b567153b89",
+    "census_head": "56f85fb3ea4cfef03070ffecfdb4f24eab6200b5",
+    "exporter_graph_rows": 0,
+    "refusals": 18,
+    "nodraw": 0,
+    "eligible": false,
+    "owner_authority": "No family removal decision granted",
+    "lifecycle": "No complete-family strict import, two-refresh, paint, palette, wear and RTT proof",
+    "render": "Complete-family lighting and engine-reference parity not established",
+    "retained_dependencies": [
+      "material_build dispatch and identity",
+      "decal host composition",
+      "RTT/glow helpers",
+      "common NoDraw handling"
+    ],
+    "source_route": "Named refusal retained; low priority is not an accepted exclusion",
+    "tested_live_datablocks": {
+      "Aurora": 0,
+      "CHF": 0
+    },
+    "first_refusal_causes": {
+      "no binding table for the family GeometryBeam": 18
+    },
+    "synthetic_lifecycle_only": false
+  },
+  {
+    "family": "GlassPBR",
+    "source_head": "d34b6ca3857b324d363a1209a8cd09b567153b89",
+    "census_head": "56f85fb3ea4cfef03070ffecfdb4f24eab6200b5",
+    "exporter_graph_rows": 8225,
+    "refusals": 166,
+    "nodraw": 0,
+    "eligible": false,
+    "owner_authority": "No family removal decision granted",
+    "lifecycle": "No complete-family strict import, two-refresh, paint, palette, wear and RTT proof",
+    "render": "Complete-family lighting and engine-reference parity not established; GPU cost unproved",
+    "retained_dependencies": [
+      "material_build dispatch and identity",
+      "decal host composition",
+      "RTT/glow helpers",
+      "common NoDraw handling"
+    ],
+    "source_route": "Exporter availability includes unaccepted assumptions and unresolved rule proof",
+    "tested_live_datablocks": {
+      "Aurora": 9,
+      "CHF": 0
+    },
+    "first_refusal_causes": {
+      "the lit colour does not fit the rules of the table: no boundary value fits the normal rule": 40,
+      "the shader cache has no GlassPBR_PS with the flags of the material (the nearest lacks %MONITOREFFECTS_VIDEO; it adds nothing)": 27,
+      "not supported: input without a value: PER_MATERIAL.MatDecalOverlayTCMatrix[0].x": 14
+    },
+    "synthetic_lifecycle_only": true,
+    "gpu_evidence_path": "WOR-1055"
+  },
+  {
+    "family": "Hair",
+    "source_head": "d34b6ca3857b324d363a1209a8cd09b567153b89",
+    "census_head": "56f85fb3ea4cfef03070ffecfdb4f24eab6200b5",
+    "exporter_graph_rows": 0,
+    "refusals": 4234,
+    "nodraw": 0,
+    "eligible": false,
+    "owner_authority": "No family removal decision granted",
+    "lifecycle": "No complete-family strict import, two-refresh, paint, palette, wear and RTT proof",
+    "render": "Complete-family lighting and engine-reference parity not established",
+    "retained_dependencies": [
+      "material_build dispatch and identity",
+      "decal host composition",
+      "RTT/glow helpers",
+      "common NoDraw handling"
+    ],
+    "source_route": "No production binding or multi-lobe lighting / real selected-pass ordering proof",
+    "tested_live_datablocks": {
+      "Aurora": 0,
+      "CHF": 0
+    },
+    "first_refusal_causes": {
+      "no binding table for the family Hair": 4234
+    },
+    "synthetic_lifecycle_only": false
+  },
+  {
+    "family": "HairPBR",
+    "source_head": "d34b6ca3857b324d363a1209a8cd09b567153b89",
+    "census_head": "56f85fb3ea4cfef03070ffecfdb4f24eab6200b5",
+    "exporter_graph_rows": 3622,
+    "refusals": 148,
+    "nodraw": 0,
+    "eligible": false,
+    "owner_authority": "No family removal decision granted",
+    "lifecycle": "No complete-family strict import, two-refresh, paint, palette, wear and RTT proof",
+    "render": "Complete-family lighting and engine-reference parity not established",
+    "retained_dependencies": [
+      "material_build dispatch and identity",
+      "decal host composition",
+      "RTT/glow helpers",
+      "common NoDraw handling"
+    ],
+    "source_route": "Exporter availability includes unaccepted assumptions and unresolved rule proof",
+    "tested_live_datablocks": {
+      "Aurora": 0,
+      "CHF": 8
+    },
+    "first_refusal_causes": {
+      "texture without a file: OpacityMap (the slot is empty)": 122,
+      "texture without a file: ColorMap (the slot is empty)": 6,
+      "texture without a file: OpacityMap (objects/characters/human/heads/female/sq42/vallon/textures/vallon_t2_hair_01_hairstrands_01_diff.tif is not in the game data)": 4
+    },
+    "synthetic_lifecycle_only": false
+  },
+  {
+    "family": "HardSurface",
+    "source_head": "d34b6ca3857b324d363a1209a8cd09b567153b89",
+    "census_head": "56f85fb3ea4cfef03070ffecfdb4f24eab6200b5",
+    "exporter_graph_rows": 23553,
+    "refusals": 577,
+    "nodraw": 0,
+    "eligible": false,
+    "owner_authority": "No family removal decision granted",
+    "lifecycle": "No complete-family strict import, two-refresh, paint, palette, wear and RTT proof",
+    "render": "Complete-family lighting and engine-reference parity not established",
+    "retained_dependencies": [
+      "material_build dispatch and identity",
+      "decal host composition",
+      "RTT/glow helpers",
+      "common NoDraw handling"
+    ],
+    "source_route": "Exporter availability includes unaccepted assumptions and unresolved rule proof",
+    "tested_live_datablocks": {
+      "Aurora": 111,
+      "CHF": 0
+    },
+    "first_refusal_causes": {
+      "not supported: input without a value: PER_MATERIAL.Primary.Padding_TintIdx (the material has no layer Primary)": 133,
+      "not supported: input without a value: PER_MATERIAL.Wear.Padding_TintIdx (the material has no layer Wear)": 119,
+      "not supported: a screen derivative that is not the detail level of a texture read": 34
+    },
+    "synthetic_lifecycle_only": true
+  },
+  {
+    "family": "Hologram",
+    "source_head": "d34b6ca3857b324d363a1209a8cd09b567153b89",
+    "census_head": "56f85fb3ea4cfef03070ffecfdb4f24eab6200b5",
+    "exporter_graph_rows": 243,
+    "refusals": 85,
+    "nodraw": 0,
+    "eligible": false,
+    "owner_authority": "No family removal decision granted",
+    "lifecycle": "No complete-family strict import, two-refresh, paint, palette, wear and RTT proof",
+    "render": "Complete-family lighting and engine-reference parity not established",
+    "retained_dependencies": [
+      "material_build dispatch and identity",
+      "decal host composition",
+      "RTT/glow helpers",
+      "common NoDraw handling"
+    ],
+    "source_route": "Exporter availability includes unaccepted assumptions and unresolved rule proof",
+    "tested_live_datablocks": {
+      "Aurora": 0,
+      "CHF": 0
+    },
+    "first_refusal_causes": {
+      "the vertex stage binds the pixel input in.var.TEXCOORD0.x for PER_MATERIAL.MatDiffuseTCMatrix[3].w, but its material attribute has no value": 72,
+      "the vertex stage binds the pixel input in.var.TEXCOORD1.x for PER_MATERIAL.MatDecalOverlayTCMatrix[0].x, but its material attribute has no value": 12,
+      "texture without a file: normalMapTexture (Objects/Characters/Human/male_v7/armor/ksar/textures/m_ksar_specialist_light_helmet_01_jaws_ddn.tif is not in the game data)": 1
+    },
+    "synthetic_lifecycle_only": false
+  },
+  {
+    "family": "HologramCIG",
+    "source_head": "d34b6ca3857b324d363a1209a8cd09b567153b89",
+    "census_head": "56f85fb3ea4cfef03070ffecfdb4f24eab6200b5",
+    "exporter_graph_rows": 264,
+    "refusals": 29,
+    "nodraw": 0,
+    "eligible": false,
+    "owner_authority": "No family removal decision granted",
+    "lifecycle": "No complete-family strict import, two-refresh, paint, palette, wear and RTT proof",
+    "render": "Complete-family lighting and engine-reference parity not established",
+    "retained_dependencies": [
+      "material_build dispatch and identity",
+      "decal host composition",
+      "RTT/glow helpers",
+      "common NoDraw handling"
+    ],
+    "source_route": "Exporter availability includes unaccepted assumptions and unresolved rule proof",
+    "tested_live_datablocks": {
+      "Aurora": 0,
+      "CHF": 0
+    },
+    "first_refusal_causes": {
+      "the vertex stage binds the pixel input in.var.TEXCOORD3.x for PER_MATERIAL.MatDiffuseTCMatrix[3].w, but its material attribute has no value": 17,
+      "texture without a file: diffuseMap (the slot is empty)": 11,
+      "texture without a file: diffuseMap (textures/vfx/gravity generator/gravitygenerator_warningbox_01.tif is not in the game data)": 1
+    },
+    "synthetic_lifecycle_only": false
+  },
+  {
+    "family": "Hologramcig",
+    "source_head": "d34b6ca3857b324d363a1209a8cd09b567153b89",
+    "census_head": "56f85fb3ea4cfef03070ffecfdb4f24eab6200b5",
+    "exporter_graph_rows": 0,
+    "refusals": 1,
+    "nodraw": 0,
+    "eligible": false,
+    "owner_authority": "No family removal decision granted",
+    "lifecycle": "No complete-family strict import, two-refresh, paint, palette, wear and RTT proof",
+    "render": "Complete-family lighting and engine-reference parity not established",
+    "retained_dependencies": [
+      "material_build dispatch and identity",
+      "decal host composition",
+      "RTT/glow helpers",
+      "common NoDraw handling"
+    ],
+    "source_route": "Named refusal retained; low priority is not an accepted exclusion",
+    "tested_live_datablocks": {
+      "Aurora": 0,
+      "CHF": 0
+    },
+    "first_refusal_causes": {
+      "no binding table for the family Hologramcig": 1
+    },
+    "synthetic_lifecycle_only": false
+  },
+  {
+    "family": "HolographicProjection",
+    "source_head": "d34b6ca3857b324d363a1209a8cd09b567153b89",
+    "census_head": "56f85fb3ea4cfef03070ffecfdb4f24eab6200b5",
+    "exporter_graph_rows": 0,
+    "refusals": 39,
+    "nodraw": 0,
+    "eligible": false,
+    "owner_authority": "No family removal decision granted",
+    "lifecycle": "No complete-family strict import, two-refresh, paint, palette, wear and RTT proof",
+    "render": "Complete-family lighting and engine-reference parity not established",
+    "retained_dependencies": [
+      "material_build dispatch and identity",
+      "decal host composition",
+      "RTT/glow helpers",
+      "common NoDraw handling"
+    ],
+    "source_route": "Named refusal retained; low priority is not an accepted exclusion",
+    "tested_live_datablocks": {
+      "Aurora": 0,
+      "CHF": 0
+    },
+    "first_refusal_causes": {
+      "no binding table for the family HolographicProjection": 39
+    },
+    "synthetic_lifecycle_only": false
+  },
+  {
+    "family": "HumanSkin_V2",
+    "source_head": "d34b6ca3857b324d363a1209a8cd09b567153b89",
+    "census_head": "56f85fb3ea4cfef03070ffecfdb4f24eab6200b5",
+    "exporter_graph_rows": 630,
+    "refusals": 19,
+    "nodraw": 0,
+    "eligible": false,
+    "owner_authority": "No family removal decision granted",
+    "lifecycle": "No complete-family strict import, two-refresh, paint, palette, wear and RTT proof",
+    "render": "Complete-family lighting and engine-reference parity not established",
+    "retained_dependencies": [
+      "material_build dispatch and identity",
+      "decal host composition",
+      "RTT/glow helpers",
+      "common NoDraw handling"
+    ],
+    "source_route": "Exporter availability includes unaccepted assumptions and unresolved rule proof",
+    "tested_live_datablocks": {
+      "Aurora": 0,
+      "CHF": 4
+    },
+    "first_refusal_causes": {
+      "texture without a file: wrinkleDiffuseAtlas (the slot is empty)": 9,
+      "texture without a file: toneAdjustmentMaskTex (the slot is empty)": 6,
+      "texture without a file: diffuseMap (objects/characters/human/heads/male/sq42/chakma/textures/chakma_t3_head_diff.tif is not in the game data)": 1
+    },
+    "synthetic_lifecycle_only": true
+  },
+  {
+    "family": "Illum",
+    "source_head": "d34b6ca3857b324d363a1209a8cd09b567153b89",
+    "census_head": "56f85fb3ea4cfef03070ffecfdb4f24eab6200b5",
+    "exporter_graph_rows": 62509,
+    "refusals": 3401,
+    "nodraw": 29,
+    "eligible": false,
+    "owner_authority": "No family removal decision granted",
+    "lifecycle": "No complete-family strict import, two-refresh, paint, palette, wear and RTT proof",
+    "render": "Complete-family lighting and engine-reference parity not established",
+    "retained_dependencies": [
+      "material_build dispatch and identity",
+      "decal host composition",
+      "RTT/glow helpers",
+      "common NoDraw handling"
+    ],
+    "source_route": "Exporter availability includes unaccepted assumptions and unresolved rule proof",
+    "tested_live_datablocks": {
+      "Aurora": 60,
+      "CHF": 0
+    },
+    "first_refusal_causes": {
+      "texture without a file: BlendMapTexture (the slot is empty)": 628,
+      "the vertex stage binds the pixel input in.var.TEXCOORD0.x for PER_MATERIAL.MatDiffuseTCMatrix[3].w, but its material attribute has no value": 556,
+      "the vertex stage binds the pixel input in.var.TEXCOORD1.x for PER_MATERIAL.MatDiffuseTCMatrix[3].w, but its material attribute has no value": 524
+    },
+    "synthetic_lifecycle_only": false
+  },
+  {
+    "family": "JumpPointTunnel",
+    "source_head": "d34b6ca3857b324d363a1209a8cd09b567153b89",
+    "census_head": "56f85fb3ea4cfef03070ffecfdb4f24eab6200b5",
+    "exporter_graph_rows": 0,
+    "refusals": 3,
+    "nodraw": 0,
+    "eligible": false,
+    "owner_authority": "No family removal decision granted",
+    "lifecycle": "No complete-family strict import, two-refresh, paint, palette, wear and RTT proof",
+    "render": "Complete-family lighting and engine-reference parity not established",
+    "retained_dependencies": [
+      "material_build dispatch and identity",
+      "decal host composition",
+      "RTT/glow helpers",
+      "common NoDraw handling"
+    ],
+    "source_route": "Named refusal retained; low priority is not an accepted exclusion",
+    "tested_live_datablocks": {
+      "Aurora": 0,
+      "CHF": 0
+    },
+    "first_refusal_causes": {
+      "no binding table for the family JumpPointTunnel": 3
+    },
+    "synthetic_lifecycle_only": false
+  },
+  {
+    "family": "Laser_projectile",
+    "source_head": "d34b6ca3857b324d363a1209a8cd09b567153b89",
+    "census_head": "56f85fb3ea4cfef03070ffecfdb4f24eab6200b5",
+    "exporter_graph_rows": 0,
+    "refusals": 34,
+    "nodraw": 0,
+    "eligible": false,
+    "owner_authority": "No family removal decision granted",
+    "lifecycle": "No complete-family strict import, two-refresh, paint, palette, wear and RTT proof",
+    "render": "Complete-family lighting and engine-reference parity not established",
+    "retained_dependencies": [
+      "material_build dispatch and identity",
+      "decal host composition",
+      "RTT/glow helpers",
+      "common NoDraw handling"
+    ],
+    "source_route": "Named refusal retained; low priority is not an accepted exclusion",
+    "tested_live_datablocks": {
+      "Aurora": 0,
+      "CHF": 0
+    },
+    "first_refusal_causes": {
+      "no binding table for the family Laser_projectile": 34
+    },
+    "synthetic_lifecycle_only": false
+  },
+  {
+    "family": "Layer",
+    "source_head": "d34b6ca3857b324d363a1209a8cd09b567153b89",
+    "census_head": "56f85fb3ea4cfef03070ffecfdb4f24eab6200b5",
+    "exporter_graph_rows": 934,
+    "refusals": 1307,
+    "nodraw": 0,
+    "eligible": false,
+    "owner_authority": "No family removal decision granted",
+    "lifecycle": "No complete-family strict import, two-refresh, paint, palette, wear and RTT proof",
+    "render": "Complete-family lighting and engine-reference parity not established",
+    "retained_dependencies": [
+      "material_build dispatch and identity",
+      "decal host composition",
+      "RTT/glow helpers",
+      "common NoDraw handling"
+    ],
+    "source_route": "Exporter availability includes unaccepted assumptions and unresolved rule proof",
+    "tested_live_datablocks": {
+      "Aurora": 0,
+      "CHF": 0
+    },
+    "first_refusal_causes": {
+      "not supported: input without a value: size(LayerHeightSampler).x (the binding table has no slot for it)": 1238,
+      "not supported: input without a value: size(LayerHeightSampler).x (textures/squadron42/atlas/gen_pipes_atlas_c_displ.tif is not in the game data)": 4,
+      "the vertex stage binds the pixel input in.var.TEXCOORD1.x for PER_MATERIAL.MatDiffuseTCMatrix[3].w, but its material attribute has no value": 3
+    },
+    "synthetic_lifecycle_only": false
+  },
+  {
+    "family": "LayerBlend_V2",
+    "source_head": "d34b6ca3857b324d363a1209a8cd09b567153b89",
+    "census_head": "56f85fb3ea4cfef03070ffecfdb4f24eab6200b5",
+    "exporter_graph_rows": 46821,
+    "refusals": 619,
+    "nodraw": 0,
+    "eligible": false,
+    "owner_authority": "No family removal decision granted",
+    "lifecycle": "No complete-family strict import, two-refresh, paint, palette, wear and RTT proof",
+    "render": "Complete-family lighting and engine-reference parity not established",
+    "retained_dependencies": [
+      "material_build dispatch and identity",
+      "decal host composition",
+      "RTT/glow helpers",
+      "common NoDraw handling"
+    ],
+    "source_route": "Exporter availability includes unaccepted assumptions and unresolved rule proof",
+    "tested_live_datablocks": {
+      "Aurora": 78,
+      "CHF": 1
+    },
+    "first_refusal_causes": {
+      "not supported: input without a value: CustomMaterialData.g_layerBlendData[*].layerDefinition[0].Padding_TintIdx (the material has no layer BaseLayer1)": 346,
+      "not supported: input without a value: CustomMaterialData.g_layerBlendData[*].layerDefinition[3].Padding_TintIdx (the material has no layer BaseLayer4)": 41,
+      "texture without a file: HueAoLumMap (Objects/buildingsets/human/lowtech/prop/storage/box/textures/box_plastic_4_cinematics_hal.tif is not in the game data)": 23
+    },
+    "synthetic_lifecycle_only": false
+  },
+  {
+    "family": "Lensoptics.Enable",
+    "source_head": "d34b6ca3857b324d363a1209a8cd09b567153b89",
+    "census_head": "56f85fb3ea4cfef03070ffecfdb4f24eab6200b5",
+    "exporter_graph_rows": 0,
+    "refusals": 1,
+    "nodraw": 0,
+    "eligible": false,
+    "owner_authority": "No family removal decision granted",
+    "lifecycle": "No complete-family strict import, two-refresh, paint, palette, wear and RTT proof",
+    "render": "Complete-family lighting and engine-reference parity not established",
+    "retained_dependencies": [
+      "material_build dispatch and identity",
+      "decal host composition",
+      "RTT/glow helpers",
+      "common NoDraw handling"
+    ],
+    "source_route": "Named refusal retained; low priority is not an accepted exclusion",
+    "tested_live_datablocks": {
+      "Aurora": 0,
+      "CHF": 0
+    },
+    "first_refusal_causes": {
+      "no binding table for the family Lensoptics.Enable": 1
+    },
+    "synthetic_lifecycle_only": false
+  },
+  {
+    "family": "LightBeam.LightBeam",
+    "source_head": "d34b6ca3857b324d363a1209a8cd09b567153b89",
+    "census_head": "56f85fb3ea4cfef03070ffecfdb4f24eab6200b5",
+    "exporter_graph_rows": 0,
+    "refusals": 71,
+    "nodraw": 0,
+    "eligible": false,
+    "owner_authority": "No family removal decision granted",
+    "lifecycle": "No complete-family strict import, two-refresh, paint, palette, wear and RTT proof",
+    "render": "Complete-family lighting and engine-reference parity not established",
+    "retained_dependencies": [
+      "material_build dispatch and identity",
+      "decal host composition",
+      "RTT/glow helpers",
+      "common NoDraw handling"
+    ],
+    "source_route": "Named refusal retained; low priority is not an accepted exclusion",
+    "tested_live_datablocks": {
+      "Aurora": 0,
+      "CHF": 0
+    },
+    "first_refusal_causes": {
+      "no binding table for the family LightBeam.LightBeam": 71
+    },
+    "synthetic_lifecycle_only": false
+  },
+  {
+    "family": "Lightning",
+    "source_head": "d34b6ca3857b324d363a1209a8cd09b567153b89",
+    "census_head": "56f85fb3ea4cfef03070ffecfdb4f24eab6200b5",
+    "exporter_graph_rows": 0,
+    "refusals": 5,
+    "nodraw": 0,
+    "eligible": false,
+    "owner_authority": "No family removal decision granted",
+    "lifecycle": "No complete-family strict import, two-refresh, paint, palette, wear and RTT proof",
+    "render": "Complete-family lighting and engine-reference parity not established",
+    "retained_dependencies": [
+      "material_build dispatch and identity",
+      "decal host composition",
+      "RTT/glow helpers",
+      "common NoDraw handling"
+    ],
+    "source_route": "Named refusal retained; low priority is not an accepted exclusion",
+    "tested_live_datablocks": {
+      "Aurora": 0,
+      "CHF": 0
+    },
+    "first_refusal_causes": {
+      "no binding table for the family Lightning": 5
+    },
+    "synthetic_lifecycle_only": false
+  },
+  {
+    "family": "MeshDataDebug",
+    "source_head": "d34b6ca3857b324d363a1209a8cd09b567153b89",
+    "census_head": "56f85fb3ea4cfef03070ffecfdb4f24eab6200b5",
+    "exporter_graph_rows": 0,
+    "refusals": 10,
+    "nodraw": 0,
+    "eligible": false,
+    "owner_authority": "No family removal decision granted",
+    "lifecycle": "No complete-family strict import, two-refresh, paint, palette, wear and RTT proof",
+    "render": "Complete-family lighting and engine-reference parity not established",
+    "retained_dependencies": [
+      "material_build dispatch and identity",
+      "decal host composition",
+      "RTT/glow helpers",
+      "common NoDraw handling"
+    ],
+    "source_route": "Named refusal retained; low priority is not an accepted exclusion",
+    "tested_live_datablocks": {
+      "Aurora": 0,
+      "CHF": 0
+    },
+    "first_refusal_causes": {
+      "no binding table for the family MeshDataDebug": 10
+    },
+    "synthetic_lifecycle_only": false
+  },
+  {
+    "family": "MeshDecal",
+    "source_head": "d34b6ca3857b324d363a1209a8cd09b567153b89",
+    "census_head": "56f85fb3ea4cfef03070ffecfdb4f24eab6200b5",
+    "exporter_graph_rows": 6613,
+    "refusals": 467,
+    "nodraw": 58,
+    "eligible": false,
+    "owner_authority": "No family removal decision granted",
+    "lifecycle": "No complete-family strict import, two-refresh, paint, palette, wear and RTT proof",
+    "render": "Complete-family lighting and engine-reference parity not established",
+    "retained_dependencies": [
+      "material_build dispatch and identity",
+      "decal host composition",
+      "RTT/glow helpers",
+      "common NoDraw handling"
+    ],
+    "source_route": "Exporter availability includes unaccepted assumptions and unresolved rule proof",
+    "tested_live_datablocks": {
+      "Aurora": 71,
+      "CHF": 0
+    },
+    "first_refusal_causes": {
+      "texture without a file: StencilMap (the slot is empty)": 261,
+      "not supported: integer_range: Scalar(IMul) is not proven within [-2^24, 2^24]": 112,
+      "texture without a file: TintModeTexture (the slot is empty)": 59
+    },
+    "synthetic_lifecycle_only": true
+  },
+  {
+    "family": "Monitor",
+    "source_head": "d34b6ca3857b324d363a1209a8cd09b567153b89",
+    "census_head": "56f85fb3ea4cfef03070ffecfdb4f24eab6200b5",
+    "exporter_graph_rows": 1313,
+    "refusals": 171,
+    "nodraw": 0,
+    "eligible": false,
+    "owner_authority": "No family removal decision granted",
+    "lifecycle": "No complete-family strict import, two-refresh, paint, palette, wear and RTT proof",
+    "render": "Complete-family lighting and engine-reference parity not established",
+    "retained_dependencies": [
+      "material_build dispatch and identity",
+      "decal host composition",
+      "RTT/glow helpers",
+      "common NoDraw handling"
+    ],
+    "source_route": "Exporter availability includes unaccepted assumptions and unresolved rule proof",
+    "tested_live_datablocks": {
+      "Aurora": 0,
+      "CHF": 0
+    },
+    "first_refusal_causes": {
+      "the vertex stage binds the pixel input in.var.TEXCOORD0.x for PER_MATERIAL.MatDiffuseTCMatrix[3].w, but its material attribute has no value": 156,
+      "the vertex stage binds the pixel input in.var.TEXCOORD1.x for PER_MATERIAL.MatDecalOverlayTCMatrix[0].x, but its material attribute has no value": 5,
+      "texture without a file: diffuseMap (textures/squadron42/glows/foundry_screen_test_diff.tif is not in the game data)": 3
+    },
+    "synthetic_lifecycle_only": false
+  },
+  {
+    "family": "NoDraw",
+    "source_head": "d34b6ca3857b324d363a1209a8cd09b567153b89",
+    "census_head": "56f85fb3ea4cfef03070ffecfdb4f24eab6200b5",
+    "exporter_graph_rows": 0,
+    "refusals": 0,
+    "nodraw": 25639,
+    "eligible": false,
+    "owner_authority": "No family removal decision granted",
+    "lifecycle": "No complete-family strict import, two-refresh, paint, palette, wear and RTT proof",
+    "render": "Complete-family lighting and engine-reference parity not established",
+    "retained_dependencies": [
+      "material_build dispatch and identity",
+      "decal host composition",
+      "RTT/glow helpers",
+      "common NoDraw handling"
+    ],
+    "source_route": "Common visibility handling, not a shading backend",
+    "tested_live_datablocks": {
+      "Aurora": 0,
+      "CHF": 0
+    },
+    "first_refusal_causes": {},
+    "synthetic_lifecycle_only": false
+  },
+  {
+    "family": "Organic",
+    "source_head": "d34b6ca3857b324d363a1209a8cd09b567153b89",
+    "census_head": "56f85fb3ea4cfef03070ffecfdb4f24eab6200b5",
+    "exporter_graph_rows": 498,
+    "refusals": 214,
+    "nodraw": 0,
+    "eligible": false,
+    "owner_authority": "No family removal decision granted",
+    "lifecycle": "No complete-family strict import, two-refresh, paint, palette, wear and RTT proof",
+    "render": "Complete-family lighting and engine-reference parity not established",
+    "retained_dependencies": [
+      "material_build dispatch and identity",
+      "decal host composition",
+      "RTT/glow helpers",
+      "common NoDraw handling"
+    ],
+    "source_route": "Exporter availability includes unaccepted assumptions and unresolved rule proof",
+    "tested_live_datablocks": {
+      "Aurora": 0,
+      "CHF": 0
+    },
+    "first_refusal_causes": {
+      "not supported: input without a value: PER_MATERIAL.Layer1.Gloss_SSS_Falloff_ShadingModel (the layer file materials/squadron42/organics/ice_rocky.mtl is not in the game data)": 20,
+      "not supported: input without a value: PER_MATERIAL.Layer1.Gloss_SSS_Falloff_ShadingModel (the layer file materials/squadron42/organics/soil_mud_1.mtl is not in the game data)": 19,
+      "not supported: input without a value: PER_MATERIAL.Layer4.Tiling_DetailTiling (the material has no layer Layer4)": 18
+    },
+    "synthetic_lifecycle_only": false
+  },
+  {
+    "family": "Particleimposter",
+    "source_head": "d34b6ca3857b324d363a1209a8cd09b567153b89",
+    "census_head": "56f85fb3ea4cfef03070ffecfdb4f24eab6200b5",
+    "exporter_graph_rows": 0,
+    "refusals": 36,
+    "nodraw": 0,
+    "eligible": false,
+    "owner_authority": "No family removal decision granted",
+    "lifecycle": "No complete-family strict import, two-refresh, paint, palette, wear and RTT proof",
+    "render": "Complete-family lighting and engine-reference parity not established",
+    "retained_dependencies": [
+      "material_build dispatch and identity",
+      "decal host composition",
+      "RTT/glow helpers",
+      "common NoDraw handling"
+    ],
+    "source_route": "Named refusal retained; low priority is not an accepted exclusion",
+    "tested_live_datablocks": {
+      "Aurora": 0,
+      "CHF": 0
+    },
+    "first_refusal_causes": {
+      "no binding table for the family Particleimposter": 36
+    },
+    "synthetic_lifecycle_only": false
+  },
+  {
+    "family": "Particles",
+    "source_head": "d34b6ca3857b324d363a1209a8cd09b567153b89",
+    "census_head": "56f85fb3ea4cfef03070ffecfdb4f24eab6200b5",
+    "exporter_graph_rows": 0,
+    "refusals": 286,
+    "nodraw": 0,
+    "eligible": false,
+    "owner_authority": "No family removal decision granted",
+    "lifecycle": "No complete-family strict import, two-refresh, paint, palette, wear and RTT proof",
+    "render": "Complete-family lighting and engine-reference parity not established",
+    "retained_dependencies": [
+      "material_build dispatch and identity",
+      "decal host composition",
+      "RTT/glow helpers",
+      "common NoDraw handling"
+    ],
+    "source_route": "Named refusal retained; low priority is not an accepted exclusion",
+    "tested_live_datablocks": {
+      "Aurora": 0,
+      "CHF": 0
+    },
+    "first_refusal_causes": {
+      "no binding table for the family Particles": 286
+    },
+    "synthetic_lifecycle_only": false
+  },
+  {
+    "family": "Ping",
+    "source_head": "d34b6ca3857b324d363a1209a8cd09b567153b89",
+    "census_head": "56f85fb3ea4cfef03070ffecfdb4f24eab6200b5",
+    "exporter_graph_rows": 0,
+    "refusals": 63,
+    "nodraw": 0,
+    "eligible": false,
+    "owner_authority": "No family removal decision granted",
+    "lifecycle": "No complete-family strict import, two-refresh, paint, palette, wear and RTT proof",
+    "render": "Complete-family lighting and engine-reference parity not established",
+    "retained_dependencies": [
+      "material_build dispatch and identity",
+      "decal host composition",
+      "RTT/glow helpers",
+      "common NoDraw handling"
+    ],
+    "source_route": "Named refusal retained; low priority is not an accepted exclusion",
+    "tested_live_datablocks": {
+      "Aurora": 0,
+      "CHF": 0
+    },
+    "first_refusal_causes": {
+      "no binding table for the family Ping": 63
+    },
+    "synthetic_lifecycle_only": false
+  },
+  {
+    "family": "PingCIG",
+    "source_head": "d34b6ca3857b324d363a1209a8cd09b567153b89",
+    "census_head": "56f85fb3ea4cfef03070ffecfdb4f24eab6200b5",
+    "exporter_graph_rows": 0,
+    "refusals": 4,
+    "nodraw": 0,
+    "eligible": false,
+    "owner_authority": "No family removal decision granted",
+    "lifecycle": "No complete-family strict import, two-refresh, paint, palette, wear and RTT proof",
+    "render": "Complete-family lighting and engine-reference parity not established",
+    "retained_dependencies": [
+      "material_build dispatch and identity",
+      "decal host composition",
+      "RTT/glow helpers",
+      "common NoDraw handling"
+    ],
+    "source_route": "Named refusal retained; low priority is not an accepted exclusion",
+    "tested_live_datablocks": {
+      "Aurora": 0,
+      "CHF": 0
+    },
+    "first_refusal_causes": {
+      "no binding table for the family PingCIG": 4
+    },
+    "synthetic_lifecycle_only": false
+  },
+  {
+    "family": "QuantumDriveInternal",
+    "source_head": "d34b6ca3857b324d363a1209a8cd09b567153b89",
+    "census_head": "56f85fb3ea4cfef03070ffecfdb4f24eab6200b5",
+    "exporter_graph_rows": 0,
+    "refusals": 1,
+    "nodraw": 0,
+    "eligible": false,
+    "owner_authority": "No family removal decision granted",
+    "lifecycle": "No complete-family strict import, two-refresh, paint, palette, wear and RTT proof",
+    "render": "Complete-family lighting and engine-reference parity not established",
+    "retained_dependencies": [
+      "material_build dispatch and identity",
+      "decal host composition",
+      "RTT/glow helpers",
+      "common NoDraw handling"
+    ],
+    "source_route": "Named refusal retained; low priority is not an accepted exclusion",
+    "tested_live_datablocks": {
+      "Aurora": 0,
+      "CHF": 0
+    },
+    "first_refusal_causes": {
+      "no binding table for the family QuantumDriveInternal": 1
+    },
+    "synthetic_lifecycle_only": false
+  },
+  {
+    "family": "RaindropOccluder",
+    "source_head": "d34b6ca3857b324d363a1209a8cd09b567153b89",
+    "census_head": "56f85fb3ea4cfef03070ffecfdb4f24eab6200b5",
+    "exporter_graph_rows": 0,
+    "refusals": 1,
+    "nodraw": 0,
+    "eligible": false,
+    "owner_authority": "No family removal decision granted",
+    "lifecycle": "No complete-family strict import, two-refresh, paint, palette, wear and RTT proof",
+    "render": "Complete-family lighting and engine-reference parity not established",
+    "retained_dependencies": [
+      "material_build dispatch and identity",
+      "decal host composition",
+      "RTT/glow helpers",
+      "common NoDraw handling"
+    ],
+    "source_route": "Named refusal retained; low priority is not an accepted exclusion",
+    "tested_live_datablocks": {
+      "Aurora": 0,
+      "CHF": 0
+    },
+    "first_refusal_causes": {
+      "no binding table for the family RaindropOccluder": 1
+    },
+    "synthetic_lifecycle_only": false
+  },
+  {
+    "family": "ReferenceImage",
+    "source_head": "d34b6ca3857b324d363a1209a8cd09b567153b89",
+    "census_head": "56f85fb3ea4cfef03070ffecfdb4f24eab6200b5",
+    "exporter_graph_rows": 0,
+    "refusals": 1,
+    "nodraw": 0,
+    "eligible": false,
+    "owner_authority": "No family removal decision granted",
+    "lifecycle": "No complete-family strict import, two-refresh, paint, palette, wear and RTT proof",
+    "render": "Complete-family lighting and engine-reference parity not established",
+    "retained_dependencies": [
+      "material_build dispatch and identity",
+      "decal host composition",
+      "RTT/glow helpers",
+      "common NoDraw handling"
+    ],
+    "source_route": "Named refusal retained; low priority is not an accepted exclusion",
+    "tested_live_datablocks": {
+      "Aurora": 0,
+      "CHF": 0
+    },
+    "first_refusal_causes": {
+      "no binding table for the family ReferenceImage": 1
+    },
+    "synthetic_lifecycle_only": false
+  },
+  {
+    "family": "SDFImpactGlow",
+    "source_head": "d34b6ca3857b324d363a1209a8cd09b567153b89",
+    "census_head": "56f85fb3ea4cfef03070ffecfdb4f24eab6200b5",
+    "exporter_graph_rows": 0,
+    "refusals": 8,
+    "nodraw": 0,
+    "eligible": false,
+    "owner_authority": "No family removal decision granted",
+    "lifecycle": "No complete-family strict import, two-refresh, paint, palette, wear and RTT proof",
+    "render": "Complete-family lighting and engine-reference parity not established",
+    "retained_dependencies": [
+      "material_build dispatch and identity",
+      "decal host composition",
+      "RTT/glow helpers",
+      "common NoDraw handling"
+    ],
+    "source_route": "Named refusal retained; low priority is not an accepted exclusion",
+    "tested_live_datablocks": {
+      "Aurora": 0,
+      "CHF": 0
+    },
+    "first_refusal_causes": {
+      "no binding table for the family SDFImpactGlow": 8
+    },
+    "synthetic_lifecycle_only": false
+  },
+  {
+    "family": "ScopePBR",
+    "source_head": "d34b6ca3857b324d363a1209a8cd09b567153b89",
+    "census_head": "56f85fb3ea4cfef03070ffecfdb4f24eab6200b5",
+    "exporter_graph_rows": 0,
+    "refusals": 105,
+    "nodraw": 0,
+    "eligible": false,
+    "owner_authority": "No family removal decision granted",
+    "lifecycle": "No complete-family strict import, two-refresh, paint, palette, wear and RTT proof",
+    "render": "Complete-family lighting and engine-reference parity not established",
+    "retained_dependencies": [
+      "material_build dispatch and identity",
+      "decal host composition",
+      "RTT/glow helpers",
+      "common NoDraw handling"
+    ],
+    "source_route": "Named refusal retained; low priority is not an accepted exclusion",
+    "tested_live_datablocks": {
+      "Aurora": 0,
+      "CHF": 0
+    },
+    "first_refusal_causes": {
+      "no binding table for the family ScopePBR": 105
+    },
+    "synthetic_lifecycle_only": false
+  },
+  {
+    "family": "Scopes",
+    "source_head": "d34b6ca3857b324d363a1209a8cd09b567153b89",
+    "census_head": "56f85fb3ea4cfef03070ffecfdb4f24eab6200b5",
+    "exporter_graph_rows": 0,
+    "refusals": 1,
+    "nodraw": 0,
+    "eligible": false,
+    "owner_authority": "No family removal decision granted",
+    "lifecycle": "No complete-family strict import, two-refresh, paint, palette, wear and RTT proof",
+    "render": "Complete-family lighting and engine-reference parity not established",
+    "retained_dependencies": [
+      "material_build dispatch and identity",
+      "decal host composition",
+      "RTT/glow helpers",
+      "common NoDraw handling"
+    ],
+    "source_route": "Named refusal retained; low priority is not an accepted exclusion",
+    "tested_live_datablocks": {
+      "Aurora": 0,
+      "CHF": 0
+    },
+    "first_refusal_causes": {
+      "no binding table for the family Scopes": 1
+    },
+    "synthetic_lifecycle_only": false
+  },
+  {
+    "family": "SdfDebugDraw",
+    "source_head": "d34b6ca3857b324d363a1209a8cd09b567153b89",
+    "census_head": "56f85fb3ea4cfef03070ffecfdb4f24eab6200b5",
+    "exporter_graph_rows": 0,
+    "refusals": 1,
+    "nodraw": 0,
+    "eligible": false,
+    "owner_authority": "No family removal decision granted",
+    "lifecycle": "No complete-family strict import, two-refresh, paint, palette, wear and RTT proof",
+    "render": "Complete-family lighting and engine-reference parity not established",
+    "retained_dependencies": [
+      "material_build dispatch and identity",
+      "decal host composition",
+      "RTT/glow helpers",
+      "common NoDraw handling"
+    ],
+    "source_route": "Named refusal retained; low priority is not an accepted exclusion",
+    "tested_live_datablocks": {
+      "Aurora": 0,
+      "CHF": 0
+    },
+    "first_refusal_causes": {
+      "no binding table for the family SdfDebugDraw": 1
+    },
+    "synthetic_lifecycle_only": false
+  },
+  {
+    "family": "Shield",
+    "source_head": "d34b6ca3857b324d363a1209a8cd09b567153b89",
+    "census_head": "56f85fb3ea4cfef03070ffecfdb4f24eab6200b5",
+    "exporter_graph_rows": 0,
+    "refusals": 3,
+    "nodraw": 0,
+    "eligible": false,
+    "owner_authority": "No family removal decision granted",
+    "lifecycle": "No complete-family strict import, two-refresh, paint, palette, wear and RTT proof",
+    "render": "Complete-family lighting and engine-reference parity not established",
+    "retained_dependencies": [
+      "material_build dispatch and identity",
+      "decal host composition",
+      "RTT/glow helpers",
+      "common NoDraw handling"
+    ],
+    "source_route": "Named refusal retained; low priority is not an accepted exclusion",
+    "tested_live_datablocks": {
+      "Aurora": 0,
+      "CHF": 0
+    },
+    "first_refusal_causes": {
+      "no binding table for the family Shield": 3
+    },
+    "synthetic_lifecycle_only": false
+  },
+  {
+    "family": "Shield_FromConcept2",
+    "source_head": "d34b6ca3857b324d363a1209a8cd09b567153b89",
+    "census_head": "56f85fb3ea4cfef03070ffecfdb4f24eab6200b5",
+    "exporter_graph_rows": 0,
+    "refusals": 3,
+    "nodraw": 0,
+    "eligible": false,
+    "owner_authority": "No family removal decision granted",
+    "lifecycle": "No complete-family strict import, two-refresh, paint, palette, wear and RTT proof",
+    "render": "Complete-family lighting and engine-reference parity not established",
+    "retained_dependencies": [
+      "material_build dispatch and identity",
+      "decal host composition",
+      "RTT/glow helpers",
+      "common NoDraw handling"
+    ],
+    "source_route": "Named refusal retained; low priority is not an accepted exclusion",
+    "tested_live_datablocks": {
+      "Aurora": 0,
+      "CHF": 0
+    },
+    "first_refusal_causes": {
+      "no binding table for the family Shield_FromConcept2": 3
+    },
+    "synthetic_lifecycle_only": false
+  },
+  {
+    "family": "Shield_Holo",
+    "source_head": "d34b6ca3857b324d363a1209a8cd09b567153b89",
+    "census_head": "56f85fb3ea4cfef03070ffecfdb4f24eab6200b5",
+    "exporter_graph_rows": 0,
+    "refusals": 5,
+    "nodraw": 0,
+    "eligible": false,
+    "owner_authority": "No family removal decision granted",
+    "lifecycle": "No complete-family strict import, two-refresh, paint, palette, wear and RTT proof",
+    "render": "Complete-family lighting and engine-reference parity not established",
+    "retained_dependencies": [
+      "material_build dispatch and identity",
+      "decal host composition",
+      "RTT/glow helpers",
+      "common NoDraw handling"
+    ],
+    "source_route": "Named refusal retained; low priority is not an accepted exclusion",
+    "tested_live_datablocks": {
+      "Aurora": 0,
+      "CHF": 0
+    },
+    "first_refusal_causes": {
+      "no binding table for the family Shield_Holo": 5
+    },
+    "synthetic_lifecycle_only": false
+  },
+  {
+    "family": "Shield_UVWVolume",
+    "source_head": "d34b6ca3857b324d363a1209a8cd09b567153b89",
+    "census_head": "56f85fb3ea4cfef03070ffecfdb4f24eab6200b5",
+    "exporter_graph_rows": 0,
+    "refusals": 2,
+    "nodraw": 0,
+    "eligible": false,
+    "owner_authority": "No family removal decision granted",
+    "lifecycle": "No complete-family strict import, two-refresh, paint, palette, wear and RTT proof",
+    "render": "Complete-family lighting and engine-reference parity not established",
+    "retained_dependencies": [
+      "material_build dispatch and identity",
+      "decal host composition",
+      "RTT/glow helpers",
+      "common NoDraw handling"
+    ],
+    "source_route": "Named refusal retained; low priority is not an accepted exclusion",
+    "tested_live_datablocks": {
+      "Aurora": 0,
+      "CHF": 0
+    },
+    "first_refusal_causes": {
+      "no binding table for the family Shield_UVWVolume": 2
+    },
+    "synthetic_lifecycle_only": false
+  },
+  {
+    "family": "Sky",
+    "source_head": "d34b6ca3857b324d363a1209a8cd09b567153b89",
+    "census_head": "56f85fb3ea4cfef03070ffecfdb4f24eab6200b5",
+    "exporter_graph_rows": 0,
+    "refusals": 2,
+    "nodraw": 0,
+    "eligible": false,
+    "owner_authority": "No family removal decision granted",
+    "lifecycle": "No complete-family strict import, two-refresh, paint, palette, wear and RTT proof",
+    "render": "Complete-family lighting and engine-reference parity not established",
+    "retained_dependencies": [
+      "material_build dispatch and identity",
+      "decal host composition",
+      "RTT/glow helpers",
+      "common NoDraw handling"
+    ],
+    "source_route": "Named refusal retained; low priority is not an accepted exclusion",
+    "tested_live_datablocks": {
+      "Aurora": 0,
+      "CHF": 0
+    },
+    "first_refusal_causes": {
+      "no binding table for the family Sky": 2
+    },
+    "synthetic_lifecycle_only": false
+  },
+  {
+    "family": "SkyHDR",
+    "source_head": "d34b6ca3857b324d363a1209a8cd09b567153b89",
+    "census_head": "56f85fb3ea4cfef03070ffecfdb4f24eab6200b5",
+    "exporter_graph_rows": 0,
+    "refusals": 2,
+    "nodraw": 0,
+    "eligible": false,
+    "owner_authority": "No family removal decision granted",
+    "lifecycle": "No complete-family strict import, two-refresh, paint, palette, wear and RTT proof",
+    "render": "Complete-family lighting and engine-reference parity not established",
+    "retained_dependencies": [
+      "material_build dispatch and identity",
+      "decal host composition",
+      "RTT/glow helpers",
+      "common NoDraw handling"
+    ],
+    "source_route": "Named refusal retained; low priority is not an accepted exclusion",
+    "tested_live_datablocks": {
+      "Aurora": 0,
+      "CHF": 0
+    },
+    "first_refusal_causes": {
+      "no binding table for the family SkyHDR": 2
+    },
+    "synthetic_lifecycle_only": false
+  },
+  {
+    "family": "SpaceDust",
+    "source_head": "d34b6ca3857b324d363a1209a8cd09b567153b89",
+    "census_head": "56f85fb3ea4cfef03070ffecfdb4f24eab6200b5",
+    "exporter_graph_rows": 0,
+    "refusals": 76,
+    "nodraw": 0,
+    "eligible": false,
+    "owner_authority": "No family removal decision granted",
+    "lifecycle": "No complete-family strict import, two-refresh, paint, palette, wear and RTT proof",
+    "render": "Complete-family lighting and engine-reference parity not established",
+    "retained_dependencies": [
+      "material_build dispatch and identity",
+      "decal host composition",
+      "RTT/glow helpers",
+      "common NoDraw handling"
+    ],
+    "source_route": "Named refusal retained; low priority is not an accepted exclusion",
+    "tested_live_datablocks": {
+      "Aurora": 0,
+      "CHF": 0
+    },
+    "first_refusal_causes": {
+      "no binding table for the family SpaceDust": 76
+    },
+    "synthetic_lifecycle_only": false
+  },
+  {
+    "family": "Starfield",
+    "source_head": "d34b6ca3857b324d363a1209a8cd09b567153b89",
+    "census_head": "56f85fb3ea4cfef03070ffecfdb4f24eab6200b5",
+    "exporter_graph_rows": 0,
+    "refusals": 6,
+    "nodraw": 0,
+    "eligible": false,
+    "owner_authority": "No family removal decision granted",
+    "lifecycle": "No complete-family strict import, two-refresh, paint, palette, wear and RTT proof",
+    "render": "Complete-family lighting and engine-reference parity not established",
+    "retained_dependencies": [
+      "material_build dispatch and identity",
+      "decal host composition",
+      "RTT/glow helpers",
+      "common NoDraw handling"
+    ],
+    "source_route": "Named refusal retained; low priority is not an accepted exclusion",
+    "tested_live_datablocks": {
+      "Aurora": 0,
+      "CHF": 0
+    },
+    "first_refusal_causes": {
+      "no binding table for the family Starfield": 6
+    },
+    "synthetic_lifecycle_only": false
+  },
+  {
+    "family": "TemplBeamProc",
+    "source_head": "d34b6ca3857b324d363a1209a8cd09b567153b89",
+    "census_head": "56f85fb3ea4cfef03070ffecfdb4f24eab6200b5",
+    "exporter_graph_rows": 0,
+    "refusals": 109,
+    "nodraw": 0,
+    "eligible": false,
+    "owner_authority": "No family removal decision granted",
+    "lifecycle": "No complete-family strict import, two-refresh, paint, palette, wear and RTT proof",
+    "render": "Complete-family lighting and engine-reference parity not established",
+    "retained_dependencies": [
+      "material_build dispatch and identity",
+      "decal host composition",
+      "RTT/glow helpers",
+      "common NoDraw handling"
+    ],
+    "source_route": "Named refusal retained; low priority is not an accepted exclusion",
+    "tested_live_datablocks": {
+      "Aurora": 0,
+      "CHF": 0
+    },
+    "first_refusal_causes": {
+      "no binding table for the family TemplBeamProc": 109
+    },
+    "synthetic_lifecycle_only": false
+  },
+  {
+    "family": "UIMesh",
+    "source_head": "d34b6ca3857b324d363a1209a8cd09b567153b89",
+    "census_head": "56f85fb3ea4cfef03070ffecfdb4f24eab6200b5",
+    "exporter_graph_rows": 409,
+    "refusals": 191,
+    "nodraw": 0,
+    "eligible": false,
+    "owner_authority": "No family removal decision granted",
+    "lifecycle": "No complete-family strict import, two-refresh, paint, palette, wear and RTT proof",
+    "render": "Complete-family lighting and engine-reference parity not established",
+    "retained_dependencies": [
+      "material_build dispatch and identity",
+      "decal host composition",
+      "RTT/glow helpers",
+      "common NoDraw handling"
+    ],
+    "source_route": "Exporter availability includes unaccepted assumptions and unresolved rule proof",
+    "tested_live_datablocks": {
+      "Aurora": 0,
+      "CHF": 0
+    },
+    "first_refusal_causes": {
+      "the vertex stage binds the pixel input in.var.TEXCOORD0.x for PER_MATERIAL.MatDiffuseTCMatrix[3].w, but its material attribute has no value": 112,
+      "not supported: input without a rule: cbInstanceBuffer.InstanceBuffer[*].generalInstData.matWorld[0].x": 32,
+      "texture without a file: NoiseTexture (the slot is empty)": 22
+    },
+    "synthetic_lifecycle_only": false
+  },
+  {
+    "family": "UIPlane",
+    "source_head": "d34b6ca3857b324d363a1209a8cd09b567153b89",
+    "census_head": "56f85fb3ea4cfef03070ffecfdb4f24eab6200b5",
+    "exporter_graph_rows": 962,
+    "refusals": 53,
+    "nodraw": 0,
+    "eligible": false,
+    "owner_authority": "No family removal decision granted",
+    "lifecycle": "No complete-family strict import, two-refresh, paint, palette, wear and RTT proof",
+    "render": "Complete-family lighting and engine-reference parity not established",
+    "retained_dependencies": [
+      "material_build dispatch and identity",
+      "decal host composition",
+      "RTT/glow helpers",
+      "common NoDraw handling"
+    ],
+    "source_route": "Exporter availability includes unaccepted assumptions and unresolved rule proof",
+    "tested_live_datablocks": {
+      "Aurora": 3,
+      "CHF": 0
+    },
+    "first_refusal_causes": {
+      "texture without a file: emissiveTextureMat (the slot is empty)": 37,
+      "no vertex shader of a static mesh links to the pixel shader": 10,
+      "not supported: a texel offset with a detail level that is not an explicit constant": 3
+    },
+    "synthetic_lifecycle_only": false
+  },
+  {
+    "family": "UpscaleHalfRes",
+    "source_head": "d34b6ca3857b324d363a1209a8cd09b567153b89",
+    "census_head": "56f85fb3ea4cfef03070ffecfdb4f24eab6200b5",
+    "exporter_graph_rows": 0,
+    "refusals": 1,
+    "nodraw": 0,
+    "eligible": false,
+    "owner_authority": "No family removal decision granted",
+    "lifecycle": "No complete-family strict import, two-refresh, paint, palette, wear and RTT proof",
+    "render": "Complete-family lighting and engine-reference parity not established",
+    "retained_dependencies": [
+      "material_build dispatch and identity",
+      "decal host composition",
+      "RTT/glow helpers",
+      "common NoDraw handling"
+    ],
+    "source_route": "Named refusal retained; low priority is not an accepted exclusion",
+    "tested_live_datablocks": {
+      "Aurora": 0,
+      "CHF": 0
+    },
+    "first_refusal_causes": {
+      "no binding table for the family UpscaleHalfRes": 1
+    },
+    "synthetic_lifecycle_only": false
+  },
+  {
+    "family": "VFX_Transparent",
+    "source_head": "d34b6ca3857b324d363a1209a8cd09b567153b89",
+    "census_head": "56f85fb3ea4cfef03070ffecfdb4f24eab6200b5",
+    "exporter_graph_rows": 0,
+    "refusals": 200,
+    "nodraw": 0,
+    "eligible": false,
+    "owner_authority": "No family removal decision granted",
+    "lifecycle": "No complete-family strict import, two-refresh, paint, palette, wear and RTT proof",
+    "render": "Complete-family lighting and engine-reference parity not established",
+    "retained_dependencies": [
+      "material_build dispatch and identity",
+      "decal host composition",
+      "RTT/glow helpers",
+      "common NoDraw handling"
+    ],
+    "source_route": "Named refusal retained; low priority is not an accepted exclusion",
+    "tested_live_datablocks": {
+      "Aurora": 0,
+      "CHF": 0
+    },
+    "first_refusal_causes": {
+      "no binding table for the family VFX_Transparent": 200
+    },
+    "synthetic_lifecycle_only": false
+  },
+  {
+    "family": "Vegetation",
+    "source_head": "d34b6ca3857b324d363a1209a8cd09b567153b89",
+    "census_head": "56f85fb3ea4cfef03070ffecfdb4f24eab6200b5",
+    "exporter_graph_rows": 0,
+    "refusals": 286,
+    "nodraw": 0,
+    "eligible": false,
+    "owner_authority": "No family removal decision granted",
+    "lifecycle": "No complete-family strict import, two-refresh, paint, palette, wear and RTT proof",
+    "render": "Complete-family lighting and engine-reference parity not established",
+    "retained_dependencies": [
+      "material_build dispatch and identity",
+      "decal host composition",
+      "RTT/glow helpers",
+      "common NoDraw handling"
+    ],
+    "source_route": "Named refusal retained; low priority is not an accepted exclusion",
+    "tested_live_datablocks": {
+      "Aurora": 0,
+      "CHF": 0
+    },
+    "first_refusal_causes": {
+      "no binding table for the family Vegetation": 286
+    },
+    "synthetic_lifecycle_only": false
+  },
+  {
+    "family": "VolumeObject",
+    "source_head": "d34b6ca3857b324d363a1209a8cd09b567153b89",
+    "census_head": "56f85fb3ea4cfef03070ffecfdb4f24eab6200b5",
+    "exporter_graph_rows": 0,
+    "refusals": 14,
+    "nodraw": 0,
+    "eligible": false,
+    "owner_authority": "No family removal decision granted",
+    "lifecycle": "No complete-family strict import, two-refresh, paint, palette, wear and RTT proof",
+    "render": "Complete-family lighting and engine-reference parity not established",
+    "retained_dependencies": [
+      "material_build dispatch and identity",
+      "decal host composition",
+      "RTT/glow helpers",
+      "common NoDraw handling"
+    ],
+    "source_route": "Named refusal retained; low priority is not an accepted exclusion",
+    "tested_live_datablocks": {
+      "Aurora": 0,
+      "CHF": 0
+    },
+    "first_refusal_causes": {
+      "no binding table for the family VolumeObject": 14
+    },
+    "synthetic_lifecycle_only": false
+  },
+  {
+    "family": "Water",
+    "source_head": "d34b6ca3857b324d363a1209a8cd09b567153b89",
+    "census_head": "56f85fb3ea4cfef03070ffecfdb4f24eab6200b5",
+    "exporter_graph_rows": 0,
+    "refusals": 4,
+    "nodraw": 0,
+    "eligible": false,
+    "owner_authority": "No family removal decision granted",
+    "lifecycle": "No complete-family strict import, two-refresh, paint, palette, wear and RTT proof",
+    "render": "Complete-family lighting and engine-reference parity not established",
+    "retained_dependencies": [
+      "material_build dispatch and identity",
+      "decal host composition",
+      "RTT/glow helpers",
+      "common NoDraw handling"
+    ],
+    "source_route": "Named refusal retained; low priority is not an accepted exclusion",
+    "tested_live_datablocks": {
+      "Aurora": 0,
+      "CHF": 0
+    },
+    "first_refusal_causes": {
+      "no binding table for the family Water": 4
+    },
+    "synthetic_lifecycle_only": false
+  },
+  {
+    "family": "WaterDecal",
+    "source_head": "d34b6ca3857b324d363a1209a8cd09b567153b89",
+    "census_head": "56f85fb3ea4cfef03070ffecfdb4f24eab6200b5",
+    "exporter_graph_rows": 0,
+    "refusals": 17,
+    "nodraw": 0,
+    "eligible": false,
+    "owner_authority": "No family removal decision granted",
+    "lifecycle": "No complete-family strict import, two-refresh, paint, palette, wear and RTT proof",
+    "render": "Complete-family lighting and engine-reference parity not established",
+    "retained_dependencies": [
+      "material_build dispatch and identity",
+      "decal host composition",
+      "RTT/glow helpers",
+      "common NoDraw handling"
+    ],
+    "source_route": "Named refusal retained; low priority is not an accepted exclusion",
+    "tested_live_datablocks": {
+      "Aurora": 0,
+      "CHF": 0
+    },
+    "first_refusal_causes": {
+      "no binding table for the family WaterDecal": 17
+    },
+    "synthetic_lifecycle_only": false
+  },
+  {
+    "family": "WaterVolume",
+    "source_head": "d34b6ca3857b324d363a1209a8cd09b567153b89",
+    "census_head": "56f85fb3ea4cfef03070ffecfdb4f24eab6200b5",
+    "exporter_graph_rows": 0,
+    "refusals": 29,
+    "nodraw": 0,
+    "eligible": false,
+    "owner_authority": "No family removal decision granted",
+    "lifecycle": "No complete-family strict import, two-refresh, paint, palette, wear and RTT proof",
+    "render": "Complete-family lighting and engine-reference parity not established",
+    "retained_dependencies": [
+      "material_build dispatch and identity",
+      "decal host composition",
+      "RTT/glow helpers",
+      "common NoDraw handling"
+    ],
+    "source_route": "Named refusal retained; low priority is not an accepted exclusion",
+    "tested_live_datablocks": {
+      "Aurora": 0,
+      "CHF": 0
+    },
+    "first_refusal_causes": {
+      "no binding table for the family WaterVolume": 29
+    },
+    "synthetic_lifecycle_only": false
+  },
+  {
+    "family": "Waterfall",
+    "source_head": "d34b6ca3857b324d363a1209a8cd09b567153b89",
+    "census_head": "56f85fb3ea4cfef03070ffecfdb4f24eab6200b5",
+    "exporter_graph_rows": 0,
+    "refusals": 15,
+    "nodraw": 0,
+    "eligible": false,
+    "owner_authority": "No family removal decision granted",
+    "lifecycle": "No complete-family strict import, two-refresh, paint, palette, wear and RTT proof",
+    "render": "Complete-family lighting and engine-reference parity not established",
+    "retained_dependencies": [
+      "material_build dispatch and identity",
+      "decal host composition",
+      "RTT/glow helpers",
+      "common NoDraw handling"
+    ],
+    "source_route": "Named refusal retained; low priority is not an accepted exclusion",
+    "tested_live_datablocks": {
+      "Aurora": 0,
+      "CHF": 0
+    },
+    "first_refusal_causes": {
+      "no binding table for the family Waterfall": 15
+    },
+    "synthetic_lifecycle_only": false
+  }
+]

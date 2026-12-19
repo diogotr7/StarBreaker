@@ -1,0 +1,278 @@
+"""Headless Blender probe for ``test_relief_pom_host_foreign_blender.py`` (WOR-2524, WOR-2528).
+
+As at a ship's lens frame: object ``wing`` has its own host quad (slot 0, ``paint_blue``) far
+under a relief POM decal quad. As the exporter writes it, the decal face sits in a split slot
+(slot 2, host slot 0) that the object step gave the clone of ``paint_blue``, and the
+``starbreaker_decal_host_*`` layers hold the blue quad's values. Object ``frame``, moved by its
+own transform, has a host quad (``matte_grey``) just under the decal; ``hidden`` has one nearer
+still but does not render. A second object, ``twin``, shares the wing mesh (a linked mesh).
+The game blends the decal over the surface under each pixel, from any object, so the face
+takes the frame's host. Writes the results to the JSON file named after ``--``. All values
+are synthetic.
+"""
+
+import json
+import sys
+from pathlib import Path
+
+import bpy
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from starbreaker_addon.runtime.constants import PROP_SUBMATERIAL_JSON  # noqa: E402
+from starbreaker_addon.runtime.importer import relief_pom_host_binding as binding  # noqa: E402
+from starbreaker_addon.runtime.importer.builders import BuildersMixin  # noqa: E402
+from starbreaker_addon.runtime.importer.slot_ids import slot_mtl_ids  # noqa: E402
+from starbreaker_addon.runtime.importer import relief_pom_host_foreign as foreign  # noqa: E402
+from starbreaker_addon.runtime.importer.relief_pom_host_material import RELIEF_POM_HOST_MODE  # noqa: E402
+
+result_path = Path(sys.argv[sys.argv.index("--") + 1])
+HOST = {"UVMap": "starbreaker_decal_host_uv", "UVMap.001": "starbreaker_decal_host_uv2", "Color": "starbreaker_decal_host_color"}
+
+
+def frame_uv(p):  # in the frame's own space
+    return (0.1 * p[0] + 0.2, 0.05 * p[1] + 0.3)
+
+
+def frame_uv2(p):
+    return (0.25 * p[0], -0.5 * p[1] + 1.0)
+
+
+def frame_color(p):
+    return (0.3 + 0.1 * p[0], 0.2 * p[1], 0.5, 1.0)  # in 0..1: byte storage
+
+
+def material(name, mtl_id, **props):
+    mat = bpy.data.materials.new(name)
+    mat[PROP_SUBMATERIAL_JSON] = json.dumps({"index": mtl_id})  # the .mtl ID a built material records
+    for key, value in props.items():
+        mat[key] = value
+    return mat
+
+
+def make_object(name, mesh_or_verts, faces, slots, location):
+    if isinstance(mesh_or_verts, bpy.types.Mesh):
+        mesh = mesh_or_verts
+    else:
+        mesh = bpy.data.meshes.new(name)
+        mesh.from_pydata(mesh_or_verts, [], faces)
+        for mat in slots:
+            mesh.materials.append(mat)
+    obj = bpy.data.objects.new(name, mesh)
+    bpy.context.scene.collection.objects.link(obj)
+    obj.location = location
+    return obj
+
+
+def fake_clone(importer, decal_mat, host):
+    name = f"{BuildersMixin._decal_host_variant_base_name(decal_mat)}__host_relief_{host.name}"
+    clone = bpy.data.materials.get(name)
+    if clone is None:
+        clone = host.copy()
+        clone.name = name
+        clone["host"] = False
+        clone["starbreaker_mesh_decal_variant_mode"] = RELIEF_POM_HOST_MODE
+    return clone
+
+
+binding.ensure_relief_pom_host_clone = fake_clone
+
+blue = material("paint_blue", 0, host=True)
+grey = material("matte_grey", 0, host=True)
+red = material("hidden_red", 0, host=True)
+decal = material("relief_decal", 1, relief=True)
+blue_clone = fake_clone(None, decal, blue)
+
+wing_verts = [
+    (0.0, 0.0, -0.05), (4.0, 0.0, -0.05), (4.0, 4.0, -0.05), (0.0, 4.0, -0.05),  # own host, far under
+    (0.5, 0.5, 0.001), (3.5, 0.5, 0.001), (3.5, 1.5, 0.001), (0.5, 1.5, 0.001),  # decal
+]
+wing = make_object("wing", wing_verts, [(0, 1, 2, 3), (4, 5, 6, 7)], [blue, decal, decal], (0.0, 0.0, 0.0))
+wing.data.polygons[1].material_index = 2
+wing.data["starbreaker_decal_host_slots"] = [-1, -1, 0]
+own = {}
+for name in ("UVMap", "UVMap.001", HOST["UVMap"], HOST["UVMap.001"]):
+    wing.data.uv_layers.new(name=name)
+for name in ("Color", HOST["Color"]):
+    wing.data.color_attributes.new(name, "BYTE_COLOR", "CORNER")
+for loop in wing.data.loops:
+    i = loop.index
+    own[i] = {"uv": (0.9 - 0.01 * i, 0.7 + 0.02 * i), "uv2": (0.5, 0.5), "color": (0.3, 0.6, 0.9, 0.25)}
+    wing.data.uv_layers["UVMap"].data[i].uv = own[i]["uv"]
+    wing.data.uv_layers["UVMap.001"].data[i].uv = own[i]["uv2"]
+    wing.data.color_attributes["Color"].data[i].color = own[i]["color"]
+    wing.data.uv_layers[HOST["UVMap"]].data[i].uv = (0.9, 0.1)  # the blue quad's values
+    wing.data.uv_layers[HOST["UVMap.001"]].data[i].uv = (0.4, 0.4)
+    wing.data.color_attributes[HOST["Color"]].data[i].color = (0.1, 0.1, 0.8, 1.0)
+own = {i: {k: list(wing.data.uv_layers["UVMap"].data[i].uv) if k == "uv" else v for k, v in d.items()} for i, d in own.items()}
+# The object step: the split slot draws the clone of its exporter host, on the object.
+wing.material_slots[2].link = "OBJECT"
+wing.material_slots[2].material = blue_clone
+linked_mesh = wing.data
+twin = make_object("twin", linked_mesh, None, None, (10.0, 0.0, 0.0))
+twin.material_slots[2].link = "OBJECT"
+twin.material_slots[2].material = blue_clone
+
+# The frame's quad covers wing x 0..4, y 0..2 at z 0; in its own space it is moved by -1 in x.
+frame_verts = [(-1.0, 0.0, 0.0), (3.0, 0.0, 0.0), (3.0, 2.0, 0.0), (-1.0, 2.0, 0.0)]
+frame = make_object("frame", frame_verts, [(0, 1, 2, 3)], [grey], (1.0, 0.0, 0.0))
+uv = frame.data.uv_layers.new(name="UVMap")
+uv2 = frame.data.uv_layers.new(name="UVMap.001")
+color = frame.data.color_attributes.new("Color", "FLOAT_COLOR", "CORNER")
+for loop in frame.data.loops:
+    p = frame_verts[loop.vertex_index]
+    uv.data[loop.index].uv = frame_uv(p)
+    uv2.data[loop.index].uv = frame_uv2(p)
+    color.data[loop.index].color = frame_color(p)
+hidden_verts = [(0.0, 0.0, 0.0005), (4.0, 0.0, 0.0005), (4.0, 2.0, 0.0005), (0.0, 2.0, 0.0005)]
+hidden = make_object("hidden", hidden_verts, [(0, 1, 2, 3)], [red], (0.0, 0.0, 0.0))
+hidden.hide_render = True
+root = bpy.data.objects.new("root", None)
+bpy.context.scene.collection.objects.link(root)
+for obj in (wing, twin, frame, hidden):
+    obj.parent = root
+bpy.context.view_layer.update()
+
+
+class Importer(BuildersMixin):
+    """The real slot restore of a palette rebuild; these material tests read the probe's marks."""
+
+    removed: list[str] = []
+
+    def _remove_replaced_slot_material(self, mat):
+        if mat is not None:
+            self.removed.append(mat.name)
+
+    def _material_is_mesh_decal_host_candidate(self, mat):
+        return mat is not None and bool(mat.get("host"))
+
+    def _relief_pom_multiplies_host(self, mat):
+        return mat is not None and bool(mat.get("relief"))
+
+    def _decal_host_variant_base_material(self, mat):  # by name, as the real one (no node tree here)
+        return bpy.data.materials.get(self._decal_host_variant_base_name(mat), mat)
+
+
+def corners(mesh):
+    out = {}
+    for loop in range(4, 8):
+        p = wing_verts[mesh.loops[loop].vertex_index]
+        local = (p[0] - 1.0, p[1], 0.0)
+        out[str(loop)] = {
+            "host_uv": list(mesh.uv_layers[HOST["UVMap"]].data[loop].uv),
+            "host_uv2": list(mesh.uv_layers[HOST["UVMap.001"]].data[loop].uv),
+            "host_color": list(mesh.color_attributes[HOST["Color"]].data[loop].color),
+            "uv": list(mesh.uv_layers["UVMap"].data[loop].uv),
+            "own_uv": own[loop]["uv"],
+            "want_uv": list(frame_uv(local)),
+            "want_uv2": list(frame_uv2(local)),
+            "want_color": list(frame_color(local)),
+        }
+    return out
+
+
+def state(obj):
+    face = obj.data.polygons[1]
+    return {
+        "material": obj.material_slots[face.material_index].material.name,
+        "slot": face.material_index,
+        "own_mesh": obj.data != linked_mesh,
+        "host_slots": list(obj.data["starbreaker_decal_host_slots"]),
+        "corners": corners(obj.data),
+    }
+
+
+report = {"before": state(wing)}
+importer = Importer()
+report["pass"] = foreign.bind_relief_pom_foreign_hosts(importer, root)
+report["after"] = state(wing)
+report["twin_material"] = twin.material_slots[linked_mesh.polygons[1].material_index].material.name
+report["twin_host_uv"] = list(linked_mesh.uv_layers[HOST["UVMap"]].data[4].uv)
+mesh_after = wing.data.name
+report["second_pass"] = foreign.bind_relief_pom_foreign_hosts(importer, root)
+report["second"] = state(wing)
+report["second_same_mesh"] = wing.data.name == mesh_after
+report["second_slots"] = len(wing.data.materials)
+
+
+def palette_change(number):
+    """A palette rebuild as ``apply_material_sidecar`` does it (orchestration.py): each slot
+    with a .mtl ID gets the new palette's material (real ``slot_mtl_ids``), the real
+    ``_restore_generated_decal_host_variant_polygons`` folds faces of generated slots back to
+    their decal's first slot, then E2-Lite (simulated: its result for this layout) gives the
+    split slot the clone of its new host and the decal slot that now owns faces an
+    object-wide host variant that is not a relief clone. Then the pass runs."""
+    new_blue = material(f"paint_blue_p{number}", 0, host=True)
+    new_grey = material(f"matte_grey_p{number}", 0, host=True)
+    by_id = {"wing": {0: new_blue, 1: decal}, "twin": {0: new_blue, 1: decal}, "frame": {0: new_grey}, "hidden": {0: red}}
+    for obj in (wing, twin, frame, hidden):
+        ids = slot_mtl_ids([s.material for s in obj.material_slots], list(obj.data.materials), None, {}, {})
+        for index, mtl_id in enumerate(ids):
+            if mtl_id is not None:
+                obj.material_slots[index].link = "OBJECT"
+                obj.material_slots[index].material = by_id[obj.name][mtl_id]
+        importer._restore_generated_decal_host_variant_polygons(obj, protected_slot_count=min(len(ids), len(obj.material_slots)))
+    for obj in (wing, twin):
+        obj.material_slots[2].material = fake_clone(None, decal, new_blue)
+        used = {p.material_index for p in obj.data.polygons}
+        if 1 in used:
+            variant = decal.copy()
+            variant.name = f"relief_decal__host_rgb_p{number}"
+            variant["relief"] = False
+            obj.material_slots[1].material = variant
+    report[f"p{number}_pass"] = foreign.bind_relief_pom_foreign_hosts(importer, root)
+    face = wing.data.polygons[1]
+    used = {p.material_index for p in wing.data.polygons}
+    report[f"p{number}"] = {
+        **state(wing),
+        "slots": len(wing.data.materials),
+        "want": f"relief_decal__host_relief_matte_grey_p{number}",
+        "added_slots": list(wing.data.get("starbreaker_decal_foreign_host_slots", [])),
+        "unused_added_clone_slots": [  # a slot the pass added, with a clone but no face
+            index for index in wing.data.get("starbreaker_decal_foreign_host_slots", [])
+            if index not in used and wing.material_slots[index].material is not None
+        ],
+        "face_slot_material": wing.material_slots[face.material_index].material.name,
+    }
+
+
+palette_change(2)
+palette_change(3)
+report["removed"] = list(importer.removed)
+
+
+def under_own_host():
+    """A decal face 30 um under its own host, with the back of another surface 19 mm below
+    (an Aurora Mk2 door lock, WOR-2657): the ray down meets only the back face, which the
+    decal cannot blend over, so the first host is the one just above."""
+    from mathutils import Vector
+    from mathutils.bvhtree import BVHTree
+
+    above = [(-1.0, -1.0, 3e-5), (1.0, -1.0, 3e-5), (0.0, 1.0, 3e-5)]  # faces +z, as the decal
+    back = [(-1.0, -1.0, -0.019), (0.0, 1.0, -0.019), (1.0, -1.0, -0.019)]  # faces -z
+    tree = BVHTree.FromPolygons(above + back, [(0, 1, 2), (3, 4, 5)], all_triangles=True)
+    hit = foreign._first_host(tree, Vector((0.0, 0.0, 0.0)), Vector((0.0, 0.0, 1.0)), 0.027)
+    return None if hit is None else [hit[0], hit[1]]
+
+
+report["under_own_host"] = under_own_host()
+
+
+def under_mirrored_host():
+    """The same decal under a host object placed with a mirror (scale -1 on x): the mirror
+    turns the world winding round, but the side the game draws still faces the decal, so
+    the host 30 um above is still its first host (WOR-2657 review)."""
+    from mathutils import Vector
+
+    mesh = bpy.data.meshes.new("mirrored_host")
+    mesh.from_pydata([(-1.0, -1.0, 3e-5), (1.0, -1.0, 3e-5), (0.0, 1.0, 3e-5)], [], [(0, 1, 2)])
+    obj = bpy.data.objects.new("mirrored_host", mesh)
+    bpy.context.scene.collection.objects.link(obj)
+    obj.scale = (-1.0, 1.0, 1.0)
+    bpy.context.view_layer.update()
+    tree, _owners = foreign._world_host_tree([obj], [{0: None}])
+    hit = foreign._first_host(tree, Vector((0.0, 0.0, 0.0)), Vector((0.0, 0.0, 1.0)), 0.027)
+    return None if hit is None else [hit[0], hit[1]]
+
+
+report["under_mirrored_host"] = under_mirrored_host()
+result_path.write_text(json.dumps(report), encoding="utf-8")

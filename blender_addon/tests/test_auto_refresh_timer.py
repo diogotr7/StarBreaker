@@ -24,9 +24,10 @@ def _load_ui_function(name: str):
         "PROP_PACKAGE_ROOT": "starbreaker_package_root",
         "PROP_PALETTE_ID": "starbreaker_palette_id",
         "SCENE_ENGINE_GLOW_PROP": "starbreaker_engine_glow_strength",
+        "SCENE_ENGINE_GLOW_ON_PROP": "starbreaker_engine_glow_on",
         "SCENE_SHARED_GLOW_PROP": "starbreaker_shared_glow_strength",
         "bpy": types.SimpleNamespace(
-            context=object(),
+            context=types.SimpleNamespace(scene=types.SimpleNamespace(cycles=None)),
             data=types.SimpleNamespace(objects=[]),
             app=types.SimpleNamespace(timers=types.SimpleNamespace(register=lambda *args, **kwargs: None)),
         ),
@@ -71,7 +72,9 @@ class _MockObject(dict):
 
 
 class TestAutoRefreshPromptTimer(unittest.TestCase):
-    def test_refreshes_first_eligible_root_synchronously(self) -> None:
+    def test_starts_the_batched_load_and_does_not_block(self) -> None:
+        # WOR-2436: the load-post refresh runs in main-thread batches (a modal
+        # operator), so Blender redraws and reads Esc between them.
         prompt_timer, namespace = _load_material_refresh_prompt_timer()
         root = _MockObject(
             "StarBreaker Test",
@@ -79,10 +82,8 @@ class TestAutoRefreshPromptTimer(unittest.TestCase):
             starbreaker_package_name="Test Package",
             starbreaker_palette_id="palette/test",
         )
-        refresh_calls: list[tuple[object, object, str | None, bool, object, object, float]] = []
-        begin_calls: list[tuple[str, dict]] = []
-        end_calls: list[str] = []
-        session_created: list[tuple[object, object, str | None]] = []
+        refresh_calls: list[object] = []
+        start_calls: list[tuple] = []
         focus_calls: list[object] = []
         deferred_focus_calls: list[tuple[object, float, bool]] = []
 
@@ -93,48 +94,23 @@ class TestAutoRefreshPromptTimer(unittest.TestCase):
         namespace["_focus_loaded_package_root"] = lambda _context, package_root: focus_calls.append(package_root)
         namespace["_deferred_focus_loaded_package_root"] = lambda _root_name: None
         namespace["dirty_package_material_objects"] = lambda obj: [obj]
-        namespace["_begin_import_progress"] = (
-            lambda _context, description, **kwargs: begin_calls.append((description, kwargs))
-        )
-        namespace["_end_import_progress"] = lambda _context, description: end_calls.append(description)
-        namespace["refresh_materials_for_package_root"] = (
-            lambda context, package_root, palette_id, *, only_unloaded=False, target_objects=None, progress_callback=None, progress_interval_seconds=0.0: refresh_calls.append(
-                (context, package_root, palette_id, only_unloaded, target_objects, progress_callback, progress_interval_seconds)
-            )
-            or 7
-        )
-        namespace["bpy"].ops = types.SimpleNamespace(
-            wm=types.SimpleNamespace(redraw_timer=lambda **_kwargs: None)
-        )
+        namespace["match_viewport_denoise"] = lambda _cycles: None
+        namespace["refresh_materials_for_package_root"] = lambda *args, **kwargs: refresh_calls.append(args)
+        namespace["start_material_load"] = lambda *args: start_calls.append(args)
         namespace["bpy"].app.timers.register = (
             lambda callback, *, first_interval=0.0, persistent=False: deferred_focus_calls.append(
                 (callback, first_interval, persistent)
             )
         )
 
-        class _UnexpectedSession:
-            def __init__(self, context, package_root, palette_id=None):
-                session_created.append((context, package_root, palette_id))
-
-        namespace["MaterialRefreshSession"] = _UnexpectedSession
-
         result = prompt_timer(token=1)
 
         self.assertIsNone(result)
-        self.assertEqual(len(refresh_calls), 1)
-        self.assertEqual(refresh_calls[0][:5], (namespace["bpy"].context, root, "palette/test", True, [root]))
-        self.assertTrue(callable(refresh_calls[0][5]))
-        self.assertEqual(refresh_calls[0][6], 5.0)
+        self.assertEqual(refresh_calls, [])
+        self.assertEqual(start_calls, [(namespace["bpy"].context, root, "palette/test", [root], "Test Package")])
         self.assertEqual(focus_calls, [root])
         self.assertEqual(len(deferred_focus_calls), 1)
         self.assertEqual(deferred_focus_calls[0][1:], (0.25, False))
-        self.assertEqual(
-            begin_calls,
-            [("Loading materials, please wait", {"indeterminate": True, "text_only": True})],
-        )
-        self.assertEqual(end_calls, ["Refreshed 7 material slots for Test Package"])
-        self.assertEqual(session_created, [])
-        self.assertIsNone(namespace["_AUTO_MATERIAL_REFRESH_SESSION"])
 
     def test_skips_refresh_when_pref_disabled(self) -> None:
         prompt_timer, namespace = _load_material_refresh_prompt_timer()
@@ -151,6 +127,7 @@ class TestAutoRefreshPromptTimer(unittest.TestCase):
         namespace["_focus_loaded_package_root"] = lambda *_args: None
         namespace["_deferred_focus_loaded_package_root"] = lambda _root_name: None
         namespace["dirty_package_material_objects"] = lambda obj: [obj]
+        namespace["match_viewport_denoise"] = lambda _cycles: None
         namespace["_begin_import_progress"] = lambda *_args, **_kwargs: None
         namespace["_end_import_progress"] = lambda *_args: None
         namespace["refresh_materials_for_package_root"] = (
@@ -164,6 +141,20 @@ class TestAutoRefreshPromptTimer(unittest.TestCase):
 
         self.assertIsNone(result)
         self.assertEqual(refresh_calls, [])
+
+    def test_a_package_scene_gets_the_f12_denoise_in_the_viewport(self) -> None:
+        # WOR-2640: also with the material refresh turned off; a scene with no package is left alone.
+        for roots, expected in (([_MockObject("Root", starbreaker_package_root=True)], 1), ([], 0)):
+            prompt_timer, namespace = _load_material_refresh_prompt_timer()
+            cycles = object()
+            namespace["bpy"].context = types.SimpleNamespace(scene=types.SimpleNamespace(cycles=cycles))
+            matched: list[object] = []
+            namespace["match_viewport_denoise"] = matched.append
+            namespace["_get_prefs"] = lambda: object()
+            namespace["_should_auto_refresh_unloaded_materials_on_load"] = lambda _prefs: False
+            namespace["_loaded_package_roots"] = lambda _objects, max_depth=2, roots=roots: roots
+            prompt_timer(token=1)
+            self.assertEqual(matched, [cycles] * expected)
 
     def test_loaded_package_roots_filters_by_parent_depth(self) -> None:
         loaded_package_roots, _namespace = _load_loaded_package_roots()
@@ -218,10 +209,43 @@ class TestAutoRefreshPromptTimer(unittest.TestCase):
         self.assertEqual(view3d.regions[0].active_panel_category, "StarBreaker")
         self.assertEqual(view3d.redraws, 1)
 
+    def test_open_view3d_sidebar_leaves_an_undrawn_sidebar_for_the_retry(self) -> None:
+        # Blender 5.3.1: a sidebar that has not drawn yet reports "UNSUPPORTED" and its
+        # active_panel_category is read-only until the first draw (WOR-1480). The caller's
+        # deferred retry selects the tab after the redraw; no write is attempted now.
+        open_view3d_sidebar, _namespace = _load_open_view3d_sidebar()
+        writes: list[str] = []
+
+        class _UndrawnRegion:
+            type = "UI"
+
+            @property
+            def active_panel_category(self) -> str:
+                return "UNSUPPORTED"
+
+            @active_panel_category.setter
+            def active_panel_category(self, value: str) -> None:
+                writes.append(value)
+                raise AttributeError('bpy_struct: attribute "active_panel_category" from "Region" is read-only')
+
+        area = types.SimpleNamespace(
+            type="VIEW_3D",
+            regions=[_UndrawnRegion()],
+            spaces=types.SimpleNamespace(active=types.SimpleNamespace(show_region_ui=False)),
+            tag_redraw=lambda: None,
+        )
+        context = types.SimpleNamespace(window=types.SimpleNamespace(screen=types.SimpleNamespace(areas=[area])))
+
+        open_view3d_sidebar(context)
+
+        self.assertTrue(area.spaces.active.show_region_ui)
+        self.assertEqual(writes, [])
+
     def test_sync_scene_package_controls_defers_root_values(self) -> None:
         sync_controls, namespace = _load_sync_scene_package_controls()
         scene = types.SimpleNamespace(
             starbreaker_engine_glow_strength=3.0,
+            starbreaker_engine_glow_on=False,
             starbreaker_shared_glow_strength=1.0,
         )
         context = types.SimpleNamespace(scene=scene)
@@ -229,6 +253,7 @@ class TestAutoRefreshPromptTimer(unittest.TestCase):
         scheduled: list[tuple[object, float, bool]] = []
         namespace["engine_glow_control_enabled"] = lambda _root: True
         namespace["engine_glow_strength"] = lambda _root: 0.0
+        namespace["engine_glow_on"] = lambda _root: True
         namespace["shared_glow_control_enabled"] = lambda _root: True
         namespace["shared_glow_strength"] = lambda _root: 2.5
         namespace["bpy"].app.timers.register = (
@@ -247,6 +272,7 @@ class TestAutoRefreshPromptTimer(unittest.TestCase):
         callback = scheduled[0][0]
         self.assertIsNone(callback())
         self.assertEqual(scene.starbreaker_engine_glow_strength, 0.0)
+        self.assertIs(scene.starbreaker_engine_glow_on, True)
         self.assertEqual(scene.starbreaker_shared_glow_strength, 2.5)
         self.assertFalse(namespace["_CONTROL_PROP_SYNCING"])
 

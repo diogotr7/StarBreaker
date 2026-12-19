@@ -66,6 +66,7 @@ fn minimal_node(
         anchor: [0.5, 0.5],
         pivot: [0.5, 0.5],
         rotation_deg: None,
+        radial: None,
         authored_position: [0.0, 0.0],
         authored_size: [
             UiIrValue::Fixed { value: rect.2 },
@@ -105,6 +106,7 @@ fn minimal_node(
         primitive_material: None,
         primitive_uv_start: None,
         primitive_uv_size: None,
+        list_static_entries: None,
         asset_layout: None,
         custom_shape: None,
         style_tag_uuids: vec![],

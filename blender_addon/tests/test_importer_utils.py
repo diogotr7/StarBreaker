@@ -9,8 +9,10 @@ These tests run without a live Blender process (``bpy`` is stubbed out).
 
 from __future__ import annotations
 
+import json
 import sys
 import types
+from typing import Any
 import unittest
 from pathlib import Path
 
@@ -67,16 +69,14 @@ for _pkg in ("starbreaker_addon", "starbreaker_addon.runtime", "starbreaker_addo
         sys.modules[_pkg] = _mod
 
 from starbreaker_addon.manifest import MaterialSidecar, SubmaterialRecord
-from starbreaker_addon.material_contract import ContractInput, ShaderGroupContract
 from starbreaker_addon.runtime.importer.materials import MaterialsMixin
-from starbreaker_addon.runtime.record_utils import _mesh_decal_authored_emission_strength
-from starbreaker_addon.templates import screen_effects_apply_crt
+from starbreaker_addon.runtime.constants import PROP_SUBMATERIAL_JSON
+from starbreaker_addon.runtime.importer.slot_ids import slot_mtl_ids
 from starbreaker_addon.runtime.importer.utils import (
     _canonical_source_name,
     _material_identity,
     _managed_material_runtime_graph_is_sane,
     _remapped_submaterial_for_slot,
-    _slot_mapping_from_slot_names,
     _submaterials_by_name,
     _unique_submaterials_by_name,
 )
@@ -306,7 +306,9 @@ class TestSubmaterialsByName(unittest.TestCase):
             (3, "glow_mat"),
             (17, "stencil_decal"),
         )
-        mapping = _slot_mapping_from_slot_names(
+        mapping = slot_mtl_ids(
+            [None, None, None, None],
+            None,
             [
                 "bsnp_fps_behr_p6lr_mat_mtl_poms_00",
                 "bsnp_fps_behr_p6lr_mat_mtl_decals_01",
@@ -317,6 +319,63 @@ class TestSubmaterialsByName(unittest.TestCase):
             _submaterials_by_name(sidecar),
         )
         self.assertEqual(mapping, [1, 2, 3, 17])
+
+    def test_generated_decal_host_clone_slot_has_no_mtl_id(self) -> None:
+        # WOR-1549: a relief clone is a copy of its host material, so it carries the
+        # host's recorded .mtl ID. Its slot is generated, not authored: mapping it to
+        # the host ID makes a repaint draw the host there and strands the decal faces.
+        class _Material(dict):
+            def __init__(self, name: str, **props: Any) -> None:
+                super().__init__(props)
+                self.name = name
+
+        host = _Material("test:Panel_A", **{PROP_SUBMATERIAL_JSON: json.dumps({"index": 2})})
+        clone = _Material(
+            "test:Decal_POM_A__host_relief_0a1b2c3d",
+            **{
+                PROP_SUBMATERIAL_JSON: json.dumps({"index": 2}),
+                "starbreaker_decal_host_material_key": "0a1b2c3d",
+            },
+        )
+        sidecar = _make_sidecar((1, "Decal_POM_A"), (2, "Panel_A"))
+        mapping = slot_mtl_ids(
+            [None, host, clone],
+            None,
+            ["test_mtl_Decal_POM_A_01", "test_mtl_Panel_A_02", None],
+            _unique_submaterials_by_name(sidecar),
+            _submaterials_by_name(sidecar),
+        )
+        self.assertEqual(mapping, [1, 2, None])
+
+    def test_authored_slot_overridden_by_a_generated_variant_keeps_its_mesh_id(self) -> None:
+        # WOR-1580: an older build left a channel variant as the OBJECT override of the
+        # authored decal slot; the mesh still holds the exporter's placeholder. The slot
+        # is authored: it resolves from its mesh material and is rebuilt. Unmapped, the
+        # stale variant stayed the decal source, resolved as its own base (the decal is
+        # not in the file) and removed itself mid-refresh (ReferenceError).
+        class _Material(dict):
+            def __init__(self, name: str, **props: Any) -> None:
+                super().__init__(props)
+                self.name = name
+
+        variant = _Material(
+            "test:Decal_POM_A__host_secondary",
+            **{
+                PROP_SUBMATERIAL_JSON: json.dumps({"index": 1}),
+                "starbreaker_decal_host_channel": "secondary",
+            },
+        )
+        placeholder = _Material("test_mtl_Decal_POM_A_00")
+        host = _Material("test:Panel_A", **{PROP_SUBMATERIAL_JSON: json.dumps({"index": 2})})
+        sidecar = _make_sidecar((1, "Decal_POM_A"), (2, "Panel_A"))
+        mapping = slot_mtl_ids(
+            [variant, host, variant],
+            [placeholder, host, variant],
+            None,
+            _unique_submaterials_by_name(sidecar),
+            _submaterials_by_name(sidecar),
+        )
+        self.assertEqual(mapping, [1, 2, None])
 
     def test_clear_template_material_bindings_preserves_native_blend_slot_names(self) -> None:
         obj = _FakeMeshObject(
@@ -447,75 +506,6 @@ class TestRemappedSubmaterialForSlot(unittest.TestCase):
 # Tests for MeshDecal emission gating
 # ---------------------------------------------------------------------------
 
-class TestMeshDecalEmissionStrength(unittest.TestCase):
-    def test_linked_mesh_decal_requires_explicit_glow_signal(self) -> None:
-        linked = SubmaterialRecord.from_value(
-            {
-                "shader_family": "MeshDecal",
-                "authored_attributes": [
-                    {"name": "Emissive", "value": "1,1,1"},
-                ],
-                "texture_slots": [
-                    {
-                        "slot": "TexSlot1",
-                        "role": "base_color",
-                        "source_path": "Data/Textures/vehicles/manufacturer/CRUS/Glows/crus_glows_diff.tif",
-                        "export_path": "Data/Textures/vehicles/manufacturer/CRUS/Glows/crus_glows_diff_TEX0.png",
-                    }
-                ],
-            }
-        )
-        self.assertEqual(_mesh_decal_authored_emission_strength(linked), 0.0)
-
-    def test_unlinked_mesh_decal_keeps_authored_glow(self) -> None:
-        unlinked = SubmaterialRecord.from_value(
-            {
-                "shader_family": "MeshDecal",
-                "authored_attributes": [
-                    {"name": "Emissive", "value": "1,1,1"},
-                    {"name": "Glow", "value": "0.25"},
-                ],
-                "texture_slots": [
-                    {
-                        "slot": "TexSlot1",
-                        "role": "base_color",
-                        "source_path": "Data/Textures/vehicles/manufacturer/CRUS/Glows/crus_glows_diff.tif",
-                        "export_path": "Data/Textures/vehicles/manufacturer/CRUS/Glows/crus_glows_diff_TEX0.png",
-                    }
-                ],
-            }
-        )
-        self.assertAlmostEqual(_mesh_decal_authored_emission_strength(unlinked), 0.25)
-
-
-    def test_mesh_decal_emissive_texture_still_emits(self) -> None:
-        decal = SubmaterialRecord.from_value({"shader_family": "MeshDecal"})
-        self.assertEqual(
-            _mesh_decal_authored_emission_strength(
-                decal,
-                emissive_texture_path="Data/Textures/test_emissive.png",
-            ),
-            1.0,
-        )
-
-
-class TestScreenEffects(unittest.TestCase):
-    def test_screen_effects_apply_crt_reads_sidecar_flag(self) -> None:
-        submaterial = SubmaterialRecord.from_value(
-            {
-                "shader_family": "UIPlane",
-                "screen_effects": {"apply_crt": True},
-            }
-        )
-
-        self.assertTrue(screen_effects_apply_crt(submaterial))
-
-    def test_screen_effects_apply_crt_defaults_false(self) -> None:
-        submaterial = SubmaterialRecord.from_value({"shader_family": "UIPlane"})
-
-        self.assertFalse(screen_effects_apply_crt(submaterial))
-
-
 class TestMaterialAlphaSources(unittest.TestCase):
     def test_stencil_decal_alpha_prefers_texslot7_stencil_texture(self) -> None:
         submaterial = SubmaterialRecord.from_value(
@@ -575,70 +565,6 @@ class TestMaterialAlphaSources(unittest.TestCase):
 
         self.assertEqual(alpha, "Data/Textures/test/opacity.png:Color")
         self.assertEqual(probe.image_paths, [("Data/Textures/test/opacity.png", False)])
-
-    def test_stencil_decal_contract_does_not_fallback_without_adaptor(self) -> None:
-        submaterial = SubmaterialRecord.from_value(
-            {
-                "shader_family": "MeshDecal",
-                "decoded_feature_flags": {"has_stencil_map": True, "tokens": ["STENCIL_MAP"]},
-                "texture_slots": [
-                    {
-                        "slot": "TexSlot7",
-                        "role": "stencil",
-                        "export_path": "Data/Textures/test/stencil.png",
-                    },
-                ],
-            }
-        )
-        probe = _MaterialSocketProbe()
-        group_contract = ShaderGroupContract(
-            name="SB_MeshDecal_v1",
-            shader_families=["MeshDecal"],
-            version=1,
-            shader_output="Shader",
-            inputs=[],
-            metadata={},
-            raw={},
-        )
-
-        color = probe._contract_input_source_socket(
-            object(),
-            submaterial,
-            None,
-            group_contract,
-            ContractInput(
-                name="TexSlot1_DecalSource",
-                socket_type="NodeSocketColor",
-                semantic="decal_source",
-                source_slot="TexSlot1",
-                required=False,
-                default_value=None,
-                raw={},
-            ),
-            x=0,
-            y=0,
-        )
-        alpha = probe._contract_input_source_socket(
-            object(),
-            submaterial,
-            None,
-            group_contract,
-            ContractInput(
-                name="TexSlot1_DecalSource_alpha",
-                socket_type="NodeSocketFloat",
-                semantic="decal_source_alpha",
-                source_slot="TexSlot1",
-                required=False,
-                default_value=0.0,
-                raw={},
-            ),
-            x=0,
-            y=0,
-        )
-
-        self.assertIsNone(color)
-        self.assertIsNone(alpha)
-
 
 # ---------------------------------------------------------------------------
 # Tests for _material_identity  (Phase 57 cache-key dedup)
@@ -718,6 +644,121 @@ class TestMaterialIdentityCacheKey(unittest.TestCase):
         key1 = _material_identity("Data/hull.materials.json", sidecar, submaterial, None, "none")
         key2 = _material_identity("Data/hull.materials.json", sidecar, submaterial, None, "none")
         self.assertEqual(key1, key2)
+
+
+class TestReliefPomHostCloneRebuild(unittest.TestCase):
+    """WOR-1580: a relief clone from an earlier import is rebuilt, and every mesh slot that
+    used it gets the new one. Clone names are shared across meshes, so the first object to
+    reach a clone must not leave another mesh's decal faces on an empty slot."""
+
+    NAME = "m:Decal_POM_A__host_relief_93ce2c70"
+
+    def _ensure(self, builds: bool, illum_relief: bool = False):
+        from starbreaker_addon.runtime.importer import relief_pom_host_binding as binding
+
+        meshes: list[list[Any]] = []
+        removed: list[Any] = []
+
+        class _Mat(dict):
+            def __init__(self, name: str) -> None:
+                super().__init__()
+                self.name = name
+
+            def copy(self):
+                return _Mat(self.name + ".001")
+
+            def user_remap(self, new) -> None:
+                for mesh_slots in meshes:
+                    for i, material in enumerate(mesh_slots):
+                        if material is self:
+                            mesh_slots[i] = new
+
+        class _Materials(dict):
+            def remove(self, material, do_unlink=True):
+                removed.append(material)
+                for mesh_slots in meshes:
+                    for i, m in enumerate(mesh_slots):
+                        if m is material:
+                            mesh_slots[i] = None
+
+        stale = _Mat(self.NAME)
+        other_mesh = [stale]  # another mesh still drawing the stale clone
+        meshes.append(other_mesh)
+
+        class _Importer:
+            _decal_host_variant_base_material = staticmethod(lambda decal: decal)
+            _decal_host_material_key = staticmethod(lambda material: "93ce2c70")
+            _decal_host_variant_base_name = staticmethod(lambda decal: "m:Decal_POM_A")
+            _decal_host_variant_was_issued = staticmethod(lambda *args: False)
+            _set_decal_host_variant_identity = staticmethod(lambda *args: None)
+            _issue_decal_host_variant = staticmethod(lambda clone: None)
+            _illum_pom_is_relief_only = staticmethod(lambda material: illum_relief)
+
+        blend_normals: list[bool] = []
+
+        def build(clone, decal, *, blend_normal=True):
+            blend_normals.append(blend_normal)
+            return builds
+
+        saved_bpy, saved_build = binding.bpy, binding.build_relief_pom_host_material
+        binding.bpy = types.SimpleNamespace(data=types.SimpleNamespace(materials=_Materials({self.NAME: stale})))
+        binding.build_relief_pom_host_material = build
+        try:
+            clone = binding.ensure_relief_pom_host_clone(_Importer(), _Mat("m:Decal_POM_A"), _Mat("m:Panel_LF_Metal_A"))
+        finally:
+            binding.bpy, binding.build_relief_pom_host_material = saved_bpy, saved_build
+        self.blend_normals = blend_normals
+        return clone, stale, other_mesh, removed
+
+    def test_mesh_decal_clone_blends_the_decal_normal(self) -> None:
+        self._ensure(builds=True)
+        self.assertEqual(self.blend_normals, [True])
+
+    def test_illum_relief_clone_keeps_the_host_normal(self) -> None:
+        # WOR-2435: IllumDecalPS with _RT_MULTIPLYBLEND returns the albedo only.
+        self._ensure(builds=True, illum_relief=True)
+        self.assertEqual(self.blend_normals, [False])
+
+    def test_stale_clone_users_move_to_the_rebuilt_clone(self) -> None:
+        clone, stale, other_mesh, removed = self._ensure(builds=True)
+        self.assertIsNot(clone, stale)
+        self.assertEqual(clone.name, self.NAME)
+        self.assertTrue(any(m is stale for m in removed))
+        self.assertIs(other_mesh[0], clone)
+
+    def test_stale_clone_stays_when_no_clone_builds(self) -> None:
+        # Its users' own refresh folds their faces back to the decal slot; removing it
+        # here would leave those faces on an empty slot.
+        clone, stale, other_mesh, removed = self._ensure(builds=False)
+        self.assertIsNone(clone)
+        self.assertFalse(any(m is stale for m in removed))
+        self.assertIs(other_mesh[0], stale)
+
+
+class TestReleaseGeneratedSlotOverrides(unittest.TestCase):
+    """WOR-1580: before WOR-1549 a repaint overrode a relief clone's slot on the object
+    with the plain host. A refresh hands such a slot back to the mesh's clone."""
+
+    def test_object_override_on_a_generated_mesh_slot_goes_back_to_data(self) -> None:
+        from starbreaker_addon.runtime.importer.slot_ids import release_generated_slot_overrides
+
+        class _Mat(dict):
+            def __init__(self, name: str) -> None:
+                super().__init__()
+                self.name = name
+
+        host = _Mat("m:Panel_LF_Metal_A")
+        clone = _Mat("m:Decal_POM_A__host_relief_93ce2c70")
+        override = types.SimpleNamespace(link="OBJECT", material=host)
+        authored = types.SimpleNamespace(link="OBJECT", material=host)
+        obj = types.SimpleNamespace(
+            material_slots=[authored, override],
+            data=types.SimpleNamespace(materials=[host, clone]),
+        )
+
+        self.assertEqual(release_generated_slot_overrides(obj), 1)
+        self.assertEqual(override.link, "DATA")
+        self.assertEqual(authored.link, "OBJECT")
 
 
 if __name__ == "__main__":

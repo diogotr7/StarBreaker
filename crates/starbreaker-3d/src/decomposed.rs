@@ -1,8 +1,10 @@
 //! Shared decomposed scene, material, texture and animation package generation.
 //! GLB mesh assets retain the shared sidecar's material slot indices.
+//! Scene metadata also preserves authored projectors with explicit composition refusals.
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::time::Instant;
+use std::sync::Arc;
 
 use gltf_json as json;
 use rayon::prelude::*;
@@ -47,6 +49,8 @@ pub(crate) struct DecomposedInput {
     pub animations: Vec<crate::clip::Clip>,
     /// `root_entity.physics_grid` (see [`crate::physics_grid`]); only with `include_physics`.
     pub physics_grid: Option<serde_json::Value>,
+    /// `root_entity.landing` (see [`crate::landing`]); vehicles only.
+    pub landing: Option<serde_json::Value>,
 }
 
 pub(crate) type ExistingInteriorAssetMap = HashMap<String, (String, Option<String>)>;
@@ -136,7 +140,10 @@ pub(crate) struct DecomposedMaterialView {
     pub(crate) sidecar_materials: Option<MtlFile>,
     /// Original (pre-filter) index in the source `.mtl` for each entry in `sidecar_materials`.
     /// Empty when `sidecar_materials` is `None`; identity mapping (0, 1, 2, …) when no
-    /// materials were hidden.
+    /// materials were hidden. Production readers use the mesh-free
+    /// [`sidecar_material_view`] instead; this stays as the reference value for
+    /// the `sidecar_material_view_matches_full_view` equivalence guard.
+    #[allow(dead_code)]
     sidecar_original_indices: Vec<u32>,
     pub(crate) glb_materials: Option<MtlFile>,
     pub(crate) glb_nmc: Option<NodeMeshCombo>,
@@ -306,6 +313,44 @@ fn docking_entity_attachment_offset(
     Some(target_world.inverse().transform_point3(desired_world))
 }
 
+/// Local matrix of a `noRotation` child under the node it hangs from.
+///
+/// The child hangs from its port's helper node (or the parent entity node, or
+/// the scene root). A port whose offset is authored in the parent entity's frame
+/// (`offset_in_owner_frame`) is placed at `owner_world * offset` and expressed
+/// relative to that node, so the helper's own transform is not applied twice.
+fn no_rotation_child_local_matrix(
+    builder: &GlbBuilder,
+    scene_nodes: &[json::Index<json::Node>],
+    child: &crate::types::EntityPayload,
+) -> [f32; 16] {
+    let lookup = |name: &str| builder.node_name_to_idx.get(&name.to_lowercase()).copied();
+    let scene_root = scene_nodes.first().map(|node| node.value() as u32);
+    let owner_idx = lookup(&child.parent_entity_name).or(scene_root).unwrap_or(0) as usize;
+    let target_idx = lookup(&child.parent_node_name)
+        .or(lookup(&child.parent_entity_name))
+        .or(scene_root)
+        .unwrap_or(0) as usize;
+    let target_world = builder.compute_node_world_matrix(target_idx);
+    if let Some(docking_offset) = docking_entity_attachment_offset(builder, target_idx, child) {
+        // The docking offset is already local to the target node.
+        return resolve_no_rotation_local_matrix(
+            target_world,
+            [docking_offset.x, docking_offset.y, docking_offset.z],
+            child.offset_rotation,
+        );
+    }
+    if child.offset_in_owner_frame {
+        let offset = offset_to_gltf_matrix(child.offset_position, child.offset_rotation)
+            .unwrap_or(identity_flat_4x4());
+        let local = glam::Mat4::from_cols_array(&target_world).inverse()
+            * glam::Mat4::from_cols_array(&builder.compute_node_world_matrix(owner_idx))
+            * glam::Mat4::from_cols_array(&offset);
+        return local.to_cols_array();
+    }
+    resolve_no_rotation_local_matrix(target_world, child.offset_position, child.offset_rotation)
+}
+
 fn resolve_child_instance_transforms(input: &DecomposedInput) -> Vec<ResolvedChildTransform> {
     let mut builder = GlbBuilder::new();
     let dummy_packed = PackedMeshInfo {
@@ -338,33 +383,9 @@ fn resolve_child_instance_transforms(input: &DecomposedInput) -> Vec<ResolvedChi
     let mut resolved = Vec::with_capacity(input.children.len());
 
     for child in &input.children {
-        let resolved_local_matrix = if child.no_rotation {
-            let target_idx = builder
-                .node_name_to_idx
-                .get(&child.parent_node_name.to_lowercase())
-                .copied()
-                .or_else(|| {
-                    builder
-                        .node_name_to_idx
-                        .get(&child.parent_entity_name.to_lowercase())
-                        .copied()
-                })
-                .or_else(|| scene_nodes.first().map(|node| node.value() as u32))
-                .unwrap_or(0);
-            let mut offset_position = child.offset_position;
-            if let Some(docking_offset) =
-                docking_entity_attachment_offset(&builder, target_idx as usize, child)
-            {
-                offset_position = [docking_offset.x, docking_offset.y, docking_offset.z];
-            }
-            Some(resolve_no_rotation_local_matrix(
-                builder.compute_node_world_matrix(target_idx as usize),
-                offset_position,
-                child.offset_rotation,
-            ))
-        } else {
-            None
-        };
+        let resolved_local_matrix = child
+            .no_rotation
+            .then(|| no_rotation_child_local_matrix(&builder, &scene_nodes, child));
 
         let child_idx = builder.attach_child_entity(
             crate::types::EntityPayload {
@@ -385,6 +406,7 @@ fn resolve_child_instance_transforms(input: &DecomposedInput) -> Vec<ResolvedChi
                 no_rotation: child.no_rotation,
                 offset_position: child.offset_position,
                 offset_rotation: child.offset_rotation,
+                offset_in_owner_frame: child.offset_in_owner_frame,
                 detach_direction: child.detach_direction,
                 port_flags: child.port_flags.clone(),
                 ui_bindings: child.ui_bindings.clone(),
@@ -435,7 +457,11 @@ struct InteriorContainerRecord {
     container_transform: [[f32; 4]; 4],
     placements: Vec<InteriorPlacementRecord>,
     lights: Vec<serde_json::Value>,
+    environment_probes: Vec<serde_json::Value>,
+    fog_volumes: Vec<serde_json::Value>,
     room_volumes: Vec<serde_json::Value>,
+    projectors: Vec<crate::SceneProjector>,
+    projector_refusals: Vec<crate::SceneProjectorRefusal>,
     proximity_sensors: Vec<serde_json::Value>,
 }
 
@@ -490,6 +516,18 @@ fn package_directory_name(entity_name: &str, lod: u32, mip: u32) -> String {
         lod,
         mip,
     )
+}
+
+/// Export-root-relative path of the `scene.json` that a decomposed export of
+/// `entity_name` with `opts` writes (the package directory carries the LOD
+/// and texture mip).
+pub fn package_scene_path(entity_name: &str, opts: &crate::pipeline::ExportOptions) -> String {
+    let leaf = package_directory_name(entity_name, opts.lod_level, opts.texture_mip);
+    let name = match opts.decomposed_package_subdir.as_deref().and_then(normalize_package_subdir) {
+        Some(subdir) => format!("{subdir}/{leaf}"),
+        None => leaf,
+    };
+    package_relative_path(&name, "scene.json")
 }
 
 fn package_relative_path(package_name: &str, file_name: &str) -> String {
@@ -618,12 +656,74 @@ fn normalize_package_subdir(subdir: &str) -> Option<String> {
     }
 }
 
+/// Mesh-free projection of [`build_decomposed_material_view`]: just the
+/// `(sidecar_materials, sidecar_original_indices)` pair. Both values are pure
+/// functions of the material list — the full view's mesh work only selects
+/// between two content-equal representations of the same pair (the identity
+/// branch requires zero hidden materials and zero compaction, in which case the
+/// hide-filtered list equals the full clone). The decomposed writer consumes
+/// only this pair (`write_mesh_asset` emits an empty placeholder), so the
+/// per-asset mesh clone + index rebuild there was pure waste.
+/// Equivalence is locked by `sidecar_material_view_matches_full_view`.
+pub(crate) fn sidecar_material_view(
+    materials: Option<&MtlFile>,
+    include_nodraw: bool,
+    paint_drawn: &BTreeSet<u32>,
+) -> (Option<MtlFile>, Vec<u32>) {
+    let Some(materials) = materials else {
+        return (None, Vec::new());
+    };
+    if include_nodraw {
+        let identity = (0..materials.materials.len() as u32).collect();
+        return (Some(materials.clone()), identity);
+    }
+    let mut filtered_materials = Vec::with_capacity(materials.materials.len());
+    let mut sidecar_original_indices = Vec::with_capacity(materials.materials.len());
+    for (orig_idx, material) in materials.materials.iter().enumerate() {
+        if !crate::paint_drawn::hidden(materials, orig_idx, paint_drawn) {
+            sidecar_original_indices.push(orig_idx as u32);
+            filtered_materials.push(material.clone());
+        }
+    }
+    let non_hidden_materials = MtlFile {
+        materials: filtered_materials,
+        source_path: materials.source_path.clone(),
+        paint_override: materials.paint_override.clone(),
+        material_set: materials.material_set.clone(),
+    };
+    (Some(non_hidden_materials), sidecar_original_indices)
+}
+
+/// Filtered mesh view for a per-mesh GLB payload. Only the GLB format writes
+/// real mesh bytes in `write_mesh_asset`; the Blend format emits a placeholder
+/// that blend assembly fills, so the mesh clone + index rebuild is skipped
+/// there and the writer sites use [`sidecar_material_view`] alone.
+fn glb_mesh_view(
+    opts: &ExportOptions,
+    mesh: &Mesh,
+    materials: Option<&MtlFile>,
+    nmc: Option<&NodeMeshCombo>,
+    paint_drawn: &BTreeSet<u32>,
+) -> Option<DecomposedMaterialView> {
+    (opts.format == ExportFormat::Glb).then(|| {
+        build_decomposed_material_view(
+            mesh,
+            materials,
+            nmc,
+            opts.include_nodraw,
+            opts.include_shields,
+            paint_drawn,
+        )
+    })
+}
+
 pub(crate) fn build_decomposed_material_view(
     mesh: &Mesh,
     materials: Option<&MtlFile>,
     nmc: Option<&NodeMeshCombo>,
     include_nodraw: bool,
     include_shields: bool,
+    paint_drawn: &BTreeSet<u32>,
 ) -> DecomposedMaterialView {
     let Some(materials) = materials else {
         let filtered_mesh = filter_mesh_geometry(mesh, None, nmc, include_nodraw, include_shields);
@@ -656,7 +756,7 @@ pub(crate) fn build_decomposed_material_view(
     let mut material_id_map = Vec::with_capacity(materials.materials.len());
     let mut filtered_materials = Vec::with_capacity(materials.materials.len());
     for (orig_idx, material) in materials.materials.iter().enumerate() {
-        if material.should_hide() {
+        if crate::paint_drawn::hidden(materials, orig_idx, paint_drawn) {
             log::debug!(
                 "[material-map] filtering out mat_id={} ({}), reason={}",
                 orig_idx,
@@ -1022,7 +1122,7 @@ pub(crate) fn write_decomposed_export(
     existing_interior_assets: Option<&ExistingInteriorAssetMap>,
     png_cache: PngCache,
     roughness_cache: RoughnessCache,
-    mtl_cache: HashMap<String, Option<MtlFile>>,
+    mtl_cache: MtlCache,
     load_interior_mesh: &mut dyn FnMut(
         &InteriorCgfEntry,
     )
@@ -1033,9 +1133,27 @@ pub(crate) fn write_decomposed_export(
     const CHILD_ASSETS_END: f32 = 0.38;
     const INTERIOR_ASSETS_END: f32 = 0.99;
 
-    let mut files = OutputFiles::new();
+    // Streaming is disabled for ui_only exports: the CLI filters non-UI files
+    // out of the write set, which is impossible once bytes hit the disk here.
+    let mut files = OutputFiles::with_stream_root(if opts.ui_only_files {
+        None
+    } else {
+        opts.stream_output_root.clone()
+    });
+    let world = opts.world_socpak.as_deref()
+        .map(|path| crate::skybox::export_world(p4k, path, &mut files))
+        .transpose()?;
+    let mut shader_graphs = (opts.shader_graphs && !opts.ui_only_files).then(|| {
+        let opened = crate::shader_graph::ShaderGraphs::for_export(
+            p4k,
+            opts.stream_output_root.as_deref(),
+            opts.threads,
+        );
+        // The export does not stop: the materials then have no graph.
+        opened.map_err(|why| log::warn!("shader graphs: not written: {why}")).ok()
+    }).flatten();
     let root_manufacturer_id: Option<String> =
-        derive_manufacturer_id(export_entity_basename(&input.entity_name));
+        crate::ui_pipeline::root_manufacturer_id(db, &input.entity_name);
     // Per-ship UI values derived once from the root vehicle's DataCore
     // records (power pools → pip stacks, temps); every binding render below
     // receives them so screens show this ship's data, not static defaults.
@@ -1069,7 +1187,7 @@ pub(crate) fn write_decomposed_export(
     // re-use a small set of screens). Built before the child/interior loops so
     // both consume the same cache; the loops then look up renders instead of
     // rendering. See `prerender_ui_bindings`.
-    let ui_render_cache: HashMap<UiRenderKey, Result<Vec<u8>, String>> =
+    let ui_render_cache: UiRenderCache =
         match (ui_loc_data.as_ref(), ui_defaults_registry.as_ref()) {
             (Some(loc_data), Some(defaults_registry)) => {
                 let render_start = Instant::now();
@@ -1097,11 +1215,11 @@ pub(crate) fn write_decomposed_export(
                     "[timing][decomposed] prerender_ui: {:.2}s ({} bindings, {} unique)",
                     render_start.elapsed().as_secs_f32(),
                     all_bindings.len(),
-                    cache.len(),
+                    cache.renders.len(),
                 );
                 cache
             }
-            _ => HashMap::new(),
+            _ => UiRenderCache::default(),
         };
     let mut texture_cache: HashMap<(String, TextureFlavor, TextureContainer), String> = HashMap::new();
     // Memo for the DDNA→roughness derivation (exported ref + status metadata);
@@ -1117,8 +1235,8 @@ pub(crate) fn write_decomposed_export(
     // `prewarm_decomposed_textures`); otherwise it starts empty.
     let mut png_cache = png_cache;
     // Prewarmed, consult-only DDNA→roughness decode cache (see
-    // `prewarm_decomposed_roughness`); passed by `&` downstream.
-    let roughness_cache = roughness_cache;
+    // `prewarm_decomposed_roughness`); entries are DRAINED on consumption.
+    let mut roughness_cache = roughness_cache;
     let mut palette_records = BTreeMap::new();
     let mut livery_usage = BTreeMap::new();
     let package_leaf = package_directory_name(&input.entity_name, opts.lod_level, opts.texture_mip);
@@ -1145,12 +1263,14 @@ pub(crate) fn write_decomposed_export(
         register_palette(&mut palette_records, palette);
     }
 
-    let root_material_view = build_decomposed_material_view(
-        &input.root_mesh,
+    // Submaterial IDs a paint of this entity draws: kept in the meshes and
+    // sidecars of the entity's .mtl family even where that .mtl hides them.
+    let paint_drawn =
+        crate::paint_drawn::PaintDrawnIds::new(input.root_materials.as_ref(), &input.paint_variants);
+    let (root_sidecar_materials, root_sidecar_original_indices) = sidecar_material_view(
         input.root_materials.as_ref(),
-        input.root_nmc.as_ref(),
         opts.include_nodraw,
-        opts.include_shields,
+        paint_drawn.for_materials(input.root_materials.as_ref()),
     );
 
     // A root without geometry (no vertices, no NMC nodes) has no mesh asset.
@@ -1163,10 +1283,14 @@ pub(crate) fn write_decomposed_export(
                 p4k,
                 &input.entity_name,
                 &input.geometry_path,
-                &root_material_view.mesh,
-                root_material_view.sidecar_materials.as_ref(),
-                &root_material_view.sidecar_original_indices,
-                root_material_view.glb_nmc.as_ref(),
+                glb_mesh_view(
+                    opts,
+                    &input.root_mesh,
+                    input.root_materials.as_ref(),
+                    input.root_nmc.as_ref(),
+                    paint_drawn.for_materials(input.root_materials.as_ref()),
+                )
+                .as_ref(),
                 &input.root_bones,
                 opts.lod_level,
                 opts.format,
@@ -1175,7 +1299,7 @@ pub(crate) fn write_decomposed_export(
             )
         })
         .transpose()?;
-    let root_material_sidecar = root_material_view.sidecar_materials.as_ref().map(|materials| {
+    let root_material_sidecar = root_sidecar_materials.as_ref().map(|materials| {
         if opts.ui_only_files {
             projected_material_sidecar_path(
                 p4k,
@@ -1193,17 +1317,19 @@ pub(crate) fn write_decomposed_export(
                 &mut png_cache,
                 &mut texture_cache,
                 &mut ddna_status_cache,
-                &roughness_cache,
+                &mut roughness_cache,
                 &palettes_manifest_path,
                 &input.entity_name,
                 &input.geometry_path,
                 &input.material_path,
                 materials,
-                &root_material_view.sidecar_original_indices,
+                &root_sidecar_original_indices,
                 opts.texture_mip,
                 existing_asset_paths,
                 &mut mtl_cache,
                 opts.texture_container,
+                shader_graphs.as_mut(),
+                opts.reuse_existing_sidecars,
             )
         }
     }).map(|path| normalize_material_source_for_manifest(p4k, &path));
@@ -1244,24 +1370,32 @@ pub(crate) fn write_decomposed_export(
                     &mut mtl_cache,
                 )
             } else {
-                let identity: Vec<u32> = (0..materials.materials.len() as u32).collect();
+                // The paint's drawn submaterials, and the ones it hides that
+                // another member of its family draws (marked NoDraw).
+                let keep = paint_drawn.for_materials(Some(materials));
+                let indices: Vec<u32> = (0..materials.materials.len())
+                    .filter(|&index| !crate::paint_drawn::hidden(materials, index, keep))
+                    .map(|index| index as u32)
+                    .collect();
                 write_material_sidecar(
                     &mut files,
                     p4k,
                     &mut png_cache,
                     &mut texture_cache,
                     &mut ddna_status_cache,
-                    &roughness_cache,
+                    &mut roughness_cache,
                     &palettes_manifest_path,
                     &input.entity_name,
                     &input.geometry_path,
                     variant_material_path,
                     materials,
-                    &identity,
+                    &indices,
                     opts.texture_mip,
                     existing_asset_paths,
                     &mut mtl_cache,
                     opts.texture_container,
+                    shader_graphs.as_mut(),
+                    opts.reuse_existing_sidecars,
                 )
             }
         }).map(|path| normalize_material_source_for_manifest(p4k, &path));
@@ -1359,29 +1493,32 @@ pub(crate) fn write_decomposed_export(
     }
     let t_ui = ui_render_start.elapsed();
     for (index, child) in input.children.iter().enumerate() {
-        let child_material_view = build_decomposed_material_view(
-            &child.mesh,
-            child.materials.as_ref(),
-            child.nmc.as_ref(),
-            opts.include_nodraw,
-            opts.include_shields,
-        );
+        let (child_sidecar_materials, child_sidecar_original_indices) =
+            sidecar_material_view(
+                child.materials.as_ref(),
+                opts.include_nodraw,
+                paint_drawn.for_materials(child.materials.as_ref()),
+            );
         let mesh_asset = write_mesh_asset(
             &mut files,
             p4k,
             &child.entity_name,
             &child.geometry_path,
-            &child_material_view.mesh,
-            child_material_view.sidecar_materials.as_ref(),
-            &child_material_view.sidecar_original_indices,
-            child_material_view.glb_nmc.as_ref(),
+            glb_mesh_view(
+                opts,
+                &child.mesh,
+                child.materials.as_ref(),
+                child.nmc.as_ref(),
+                paint_drawn.for_materials(child.materials.as_ref()),
+            )
+            .as_ref(),
             &child.bones,
             opts.lod_level,
             opts.format,
             existing_asset_paths,
             opts.include_physics,
         )?;
-        let material_sidecar = child_material_view.sidecar_materials.as_ref().map(|materials| {
+        let material_sidecar = child_sidecar_materials.as_ref().map(|materials| {
             if opts.ui_only_files {
                 projected_material_sidecar_path(
                     p4k,
@@ -1399,26 +1536,28 @@ pub(crate) fn write_decomposed_export(
                     &mut png_cache,
                     &mut texture_cache,
                     &mut ddna_status_cache,
-                    &roughness_cache,
+                    &mut roughness_cache,
                     &palettes_manifest_path,
                     &child.entity_name,
                     &child.geometry_path,
                     &child.material_path,
                     materials,
-                    &child_material_view.sidecar_original_indices,
+                    &child_sidecar_original_indices,
                     opts.texture_mip,
                     existing_asset_paths,
                     &mut mtl_cache,
                     opts.texture_container,
+                    shader_graphs.as_mut(),
+                    opts.reuse_existing_sidecars,
                 )
             }
         }).map(|path| normalize_material_source_for_manifest(p4k, &path));
         if should_export_engine_glow_targets(child) {
             engine_glow_targets.extend(build_thruster_engine_glow_targets(
                 &child.mesh,
-                child_material_view.sidecar_materials.as_ref(),
+                child_sidecar_materials.as_ref(),
                 material_sidecar.as_deref(),
-                &child_material_view.sidecar_original_indices,
+                &child_sidecar_original_indices,
                 &crate::pipeline::engine_glow::glow_effect_materials(
                     db,
                     &child.entity_name,
@@ -1446,12 +1585,17 @@ pub(crate) fn write_decomposed_export(
         // above) and merge their generated PNG records into `files` at the same
         // point — and in the same child order — the serial path used, keeping
         // output byte-identical.
-        let (ui_bindings, ui_file_records) = std::mem::take(&mut precomputed_child_ui[index]);
+        let (mut ui_bindings, ui_file_records) = std::mem::take(&mut precomputed_child_ui[index]);
         for (export_path, png_bytes) in ui_file_records {
             if !files.contains_key(&export_path) {
                 insert_binary_file(&mut files, export_path, png_bytes);
             }
         }
+        write_holo_card_sidecars(
+            &mut ui_bindings, &mut files, p4k, &mut png_cache, &mut texture_cache,
+            &mut ddna_status_cache, &mut roughness_cache, &palettes_manifest_path, opts,
+            existing_asset_paths, &mut mtl_cache, shader_graphs.as_mut(),
+        );
 
         let resolved_transform = resolved_child_transforms[index];
         child_instances.push(SceneInstanceRecord {
@@ -1523,6 +1667,11 @@ pub(crate) fn write_decomposed_export(
     let resolved_lights = crate::pipeline::collect_entity_lights(
         &input.entity_name, &light_rigs, &light_ports, &input.interiors);
     let mut entity_light_records: HashMap<String, Vec<serde_json::Value>> = HashMap::new();
+    // Per-export memo for projector/gobo texture exports, keyed by the raw
+    // source path: thousands of lights reference a few dozen unique textures,
+    // and each BC6H decode + EXR encode is expensive.
+    let mut gobo_export_cache: HashMap<String, Option<String>> = HashMap::new();
+    let mut probe_cube_cache = env_probes::CubeCache::new();
     let mut interior_records = Vec::with_capacity(input.interiors.containers.len());
     let mut interior_placement_elapsed = std::time::Duration::ZERO;
     let mut interior_asset_resolve_elapsed = std::time::Duration::ZERO;
@@ -1633,7 +1782,7 @@ pub(crate) fn write_decomposed_export(
         let mut placements = Vec::with_capacity(container.placements.len());
         let precomputed_placement_ui = std::mem::take(&mut precomputed_interior_ui[index]);
         let placement_start = Instant::now();
-        for (placement, (ui_bindings, file_records)) in container
+        for (placement, (mut ui_bindings, file_records)) in container
             .placements
             .iter()
             .zip(precomputed_placement_ui.into_iter())
@@ -1712,19 +1861,12 @@ pub(crate) fn write_decomposed_export(
                         }
                         continue;
                     };
-                    let interior_material_view = build_decomposed_material_view(
-                        &mesh,
-                        materials.as_ref(),
-                        if entry.cgf_path.to_ascii_lowercase().ends_with(".cga") && opts.format == ExportFormat::Glb { nmc.as_ref() } else { None },
-                        opts.include_nodraw,
-                        opts.include_shields,
-                    );
-                    log::debug!(
-                        "[interior-asset] {} submeshes: {} before -> {} after filtering",
-                        entry.name,
-                        mesh.submeshes.len(),
-                        interior_material_view.mesh.submeshes.len()
-                    );
+                    let (interior_sidecar_materials, interior_sidecar_original_indices) =
+                        sidecar_material_view(
+                            materials.as_ref(),
+                            opts.include_nodraw,
+                            paint_drawn.for_materials(materials.as_ref()),
+                        );
                     let requested_mesh_asset = mesh_asset_relative_path(
                         p4k,
                         &entry.cgf_path,
@@ -1732,7 +1874,7 @@ pub(crate) fn write_decomposed_export(
                         opts.lod_level,
                         opts.format,
                     );
-                    let requested_material_sidecar = interior_material_view.sidecar_materials.as_ref().map(|materials| {
+                    let requested_material_sidecar = interior_sidecar_materials.as_ref().map(|materials| {
                         projected_material_sidecar_path(
                             p4k,
                             materials,
@@ -1743,7 +1885,7 @@ pub(crate) fn write_decomposed_export(
                             &mut mtl_cache,
                         )
                     }).map(|path| normalize_material_source_for_manifest(p4k, &path));
-                    let material_sidecar = interior_material_view.sidecar_materials.as_ref().map(|materials| {
+                    let material_sidecar = interior_sidecar_materials.as_ref().map(|materials| {
                         if opts.ui_only_files {
                             projected_material_sidecar_path(
                                 p4k,
@@ -1761,17 +1903,19 @@ pub(crate) fn write_decomposed_export(
                                 &mut png_cache,
                                 &mut texture_cache,
                                 &mut ddna_status_cache,
-                                &roughness_cache,
+                                &mut roughness_cache,
                                 &palettes_manifest_path,
                                 &entry.name,
                                 &entry.cgf_path,
                                 entry.material_path.as_deref().unwrap_or(""),
                                 materials,
-                                &interior_material_view.sidecar_original_indices,
+                                &interior_sidecar_original_indices,
                                 opts.texture_mip,
                                 existing_asset_paths,
                                 &mut mtl_cache,
                                 opts.texture_container,
+                                shader_graphs.as_mut(),
+                                opts.reuse_existing_sidecars,
                             )
                         }
                     }).map(|path| normalize_material_source_for_manifest(p4k, &path));
@@ -1788,12 +1932,20 @@ pub(crate) fn write_decomposed_export(
                             p4k,
                             &entry.name,
                             &entry.cgf_path,
-                            &interior_material_view.mesh,
-                            interior_material_view.sidecar_materials.as_ref(),
-                            &interior_material_view.sidecar_original_indices,
                             // Animated CGA interiors retain their receiving hierarchy; the loader
                             // leaves their vertices unbaked. Static CGFs retain the flat path.
-                            interior_material_view.glb_nmc.as_ref(),
+                            glb_mesh_view(
+                                opts,
+                                &mesh,
+                                materials.as_ref(),
+                                if entry.cgf_path.to_ascii_lowercase().ends_with(".cga") {
+                                    nmc.as_ref()
+                                } else {
+                                    None
+                                },
+                                paint_drawn.for_materials(materials.as_ref()),
+                            )
+                            .as_ref(),
                             &[],
                             opts.lod_level,
                             opts.format,
@@ -1820,6 +1972,11 @@ pub(crate) fn write_decomposed_export(
                     insert_binary_file(&mut files, export_path, png_bytes);
                 }
             }
+            write_holo_card_sidecars(
+                &mut ui_bindings, &mut files, p4k, &mut png_cache, &mut texture_cache,
+                &mut ddna_status_cache, &mut roughness_cache, &palettes_manifest_path, opts,
+                existing_asset_paths, &mut mtl_cache, shader_graphs.as_mut(),
+            );
 
             placements.push(InteriorPlacementRecord {
                 cgf_path: precomp.normalized_cgf_path.clone(),
@@ -1853,51 +2010,57 @@ pub(crate) fn write_decomposed_export(
             // EXR preserves float values >1.0, allowing Blender to sample full HDR energy.
             let projector_texture_export = if light.light_type.as_deref() == Some("Projector") {
                 light.projector_texture.as_deref().and_then(|src| {
-                    let normalized = normalize_source_path(p4k, src);
-                    let exr_path = replace_extension(&normalized, ".exr");
-                    if existing_asset_paths
-                        .is_some_and(|paths| paths.contains(&exr_path.to_ascii_lowercase()))
-                    {
-                        return Some(exr_path);
+                    if let Some(cached) = gobo_export_cache.get(src) {
+                        return cached.clone();
                     }
+                    let result = (|| {
+                        let normalized = normalize_source_path(p4k, src);
+                        let exr_path = replace_extension(&normalized, ".exr");
+                        if existing_asset_paths
+                            .is_some_and(|paths| paths.contains(&exr_path.to_ascii_lowercase()))
+                        {
+                            return Some(exr_path);
+                        }
 
-                    // Try HDR EXR export first (for BC6H gobos with values >1.0)
-                    if let Some(exr_data) = export_gobo_as_exr(p4k, src, opts.texture_mip) {
-                        return Some(insert_binary_file(&mut files, exr_path, exr_data));
-                    }
+                        // Try HDR EXR export first (for BC6H gobos with values >1.0)
+                        if let Some(exr_data) = export_gobo_as_exr(p4k, src, opts.texture_mip) {
+                            return Some(insert_binary_file(&mut files, exr_path, exr_data));
+                        }
 
-                    // Fall back to standard PNG export (for SDR or unsupported formats)
-                    if export_texture_asset(
-                        &mut files,
-                        p4k,
-                        &mut png_cache,
-                        &mut texture_cache,
-                        src,
-                        TextureFlavor::Generic,
-                        opts.texture_mip,
-                        existing_asset_paths,
-                        TextureContainer::Png,
-                    )
-                    .is_some()
-                    {
-                        return Some(texture_relative_path(
+                        // Fall back to standard PNG export (for SDR or unsupported formats)
+                        if export_texture_asset(
+                            &mut files,
                             p4k,
+                            &mut png_cache,
+                            &mut texture_cache,
                             src,
                             TextureFlavor::Generic,
                             opts.texture_mip,
+                            existing_asset_paths,
                             TextureContainer::Png,
-                        ));
-                    }
+                        )
+                        .is_some()
+                        {
+                            return Some(texture_relative_path(
+                                p4k,
+                                src,
+                                TextureFlavor::Generic,
+                                opts.texture_mip,
+                                TextureContainer::Png,
+                            ));
+                        }
 
-                    // Both EXR and PNG failed. Log a warning and use white PNG fallback.
-                    log::warn!(
-                        "Failed to export projector texture '{}' (EXR and PNG both failed). Using white PNG fallback.",
-                        src
-                    );
-                    let normalized = normalize_source_path(p4k, src);
-                    let fallback_path = replace_extension(&normalized, ".png");
-                    let fallback_png = create_white_png_fallback();
-                    Some(insert_binary_file(&mut files, fallback_path, fallback_png))
+                        // Both EXR and PNG failed. Log a warning and use white PNG fallback.
+                        log::warn!(
+                            "Failed to export projector texture '{}' (EXR and PNG both failed). Using white PNG fallback.",
+                            src
+                        );
+                        let fallback_path = replace_extension(&normalized, ".png");
+                        let fallback_png = create_white_png_fallback();
+                        Some(insert_binary_file(&mut files, fallback_path, fallback_png))
+                    })();
+                    gobo_export_cache.insert(src.to_string(), result.clone());
+                    result
                 })
             } else {
                 None
@@ -1918,6 +2081,9 @@ pub(crate) fn write_decomposed_export(
                 lights.push(value);
             }
         }
+        let environment_probes = container.environment_probes.iter()
+            .map(|probe| env_probes::probe_record(probe, &mut files, p4k, existing_asset_paths, &mut probe_cube_cache))
+            .collect::<Result<Vec<_>, _>>()?;
         interior_light_elapsed += light_start.elapsed();
 
         interior_records.push(InteriorContainerRecord {
@@ -1928,7 +2094,28 @@ pub(crate) fn write_decomposed_export(
             container_transform: container.container_transform,
             placements,
             lights,
+            environment_probes,
+            fog_volumes: container.fog_volumes.iter().map(serde_json::to_value).collect::<Result<_, _>>()?,
             room_volumes: container.room_volumes.iter().map(|volume| volume.to_json()).collect(),
+            projectors: container.projectors.iter().cloned().map(|projector| {
+                let source = projector.material_file();
+                let sidecar = (!opts.ui_only_files).then(|| load_mtl_cached(p4k, &mut mtl_cache, &source)).flatten().map(|materials| {
+                    let indices: Vec<u32> = (0..materials.materials.len())
+                        .filter(|&index| !materials.materials[index].should_hide())
+                        .map(|index| index as u32)
+                        .collect();
+                    let fallback_name = source.rsplit('/').next().unwrap_or(&source).trim_end_matches(".mtl").to_string();
+                    let path = write_material_sidecar_with(
+                        &mut files, p4k, &mut png_cache, &mut texture_cache, &mut ddna_status_cache,
+                        &mut roughness_cache, &palettes_manifest_path, &fallback_name, &source, &source,
+                        &materials, &indices, opts.texture_mip, existing_asset_paths, &mut mtl_cache,
+                        opts.texture_container, shader_graphs.as_mut(), true, opts.reuse_existing_sidecars,
+                    );
+                    normalize_material_source_for_manifest(p4k, &path)
+                });
+                projector.with_material_sidecar(sidecar)
+            }).collect(),
+            projector_refusals: container.projector_refusals.clone(),
             proximity_sensors: container.proximity_sensors.iter().map(|sensor| sensor.to_json()).collect(),
         });
 
@@ -2075,11 +2262,17 @@ pub(crate) fn write_decomposed_export(
         input.weapon_assembly.as_ref(),
         opts,
     );
+    if let Some(world) = world {
+        scene_manifest["world"] = world;
+    }
     scene_manifest["root_entity"]["lights"] = serde_json::json!(
         entity_light_records.remove(&input.entity_name).unwrap_or_default());
     scene_manifest["root_entity"]["vehicle_light_ports"] = serde_json::json!(light_ports.remove(&input.entity_name).unwrap_or_default());
     if let Some(grid) = &input.physics_grid {
         scene_manifest["root_entity"]["physics_grid"] = grid.clone();
+    }
+    if let Some(landing) = &input.landing {
+        scene_manifest["root_entity"]["landing"] = landing.clone();
     }
     for child in scene_manifest["children"].as_array_mut().expect("children array") {
         let name = child["entity_name"].as_str().expect("child name").to_owned();
@@ -2093,6 +2286,7 @@ pub(crate) fn write_decomposed_export(
     let package_dir = scene_manifest_path.rsplit_once('/').map_or("", |(dir, _)| dir).to_owned();
     insert_ui_export_stamp(&mut files, &package_dir, &crate::export_stamp::archive_build_id(p4k)?,
         &input.entity_name, opts)?;
+    crate::light_style_table::insert(&mut scene_manifest, p4k)?;
     insert_json_file(&mut files, scene_manifest_path, scene_manifest);
     if !opts.ui_only_files {
         finalize_palette_records(
@@ -2122,30 +2316,54 @@ pub(crate) fn write_decomposed_export(
             liveries_manifest_path,
             build_livery_manifest_value(&livery_usage),
         );
+        if let Some(shader_graphs) = &shader_graphs {
+            let report = package_relative_path(&package_name, crate::shader_graph::REPORT_FILE);
+            shader_graphs.finish(&mut files, report);
+        }
     }
     log::info!("[timing][decomposed] manifests: {:.2}s", phase_start.elapsed().as_secs_f32());
     log::info!("[timing][decomposed] total: {:.2}s", total_start.elapsed().as_secs_f32());
 
-    Ok(DecomposedExport {
-        files: files
-            .into_files()
-            .into_iter()
-            .map(|(relative_path, bytes)| ExportedFile {
+    let mut streamed_paths = std::collections::HashSet::new();
+    let files = files
+        .into_files()
+        .into_iter()
+        .map(|(relative_path, stored)| {
+            let bytes = match stored {
+                StoredBytes::Mem(bytes) => bytes,
+                StoredBytes::Streamed { .. } => {
+                    streamed_paths.insert(relative_path.clone());
+                    Vec::new()
+                }
+            };
+            ExportedFile {
                 kind: classify_exported_file_kind(&relative_path),
                 relative_path,
                 bytes,
-            })
-            .collect(),
-    })
+            }
+        })
+        .collect();
+    Ok(DecomposedExport { files, streamed_paths })
 }
 
-fn classify_exported_file_kind(relative_path: &str) -> ExportedFileKind {
+/// A graph file of `Data/ShaderGraphs/` (not its index).
+fn is_shader_graph_file(relative_path: &str) -> bool {
+    use crate::shader_graph::{GRAPH_DIR, INDEX_FILE};
+    relative_path
+        .strip_prefix(GRAPH_DIR)
+        .and_then(|rest| rest.strip_prefix('/'))
+        .is_some_and(|name| !name.contains('/') && name.ends_with(".json") && name != INDEX_FILE)
+}
+
+pub(crate) fn classify_exported_file_kind(relative_path: &str) -> ExportedFileKind {
     if relative_path.ends_with(".materials.json") {
         ExportedFileKind::MaterialSidecar
     } else if relative_path.ends_with(".glb") || relative_path.ends_with(".blend") {
         ExportedFileKind::MeshAsset
-    } else if relative_path.ends_with(".png") || relative_path.ends_with(".dds") {
+    } else if relative_path.ends_with(".png") || relative_path.ends_with(".dds") || relative_path.ends_with(".world.exr") {
         ExportedFileKind::TextureAsset
+    } else if is_shader_graph_file(relative_path) {
+        ExportedFileKind::ShaderGraph
     } else {
         ExportedFileKind::PackageManifest
     }
@@ -2217,6 +2435,11 @@ fn build_scene_manifest_value(
                 "min_strength": minimum,
                 "max_strength": maximum,
                 "default_strength": minimum,
+                // Every link is a tag or trigger effect: the engine writes
+                // Glow only while its tag is set (`Thrust`, `AfterBurn`). The
+                // exported ship is idle, so no link is active and each target
+                // keeps its `static_glow` (WOR-1958).
+                "default_state": "idle",
                 "targets": engine_glow_targets
                     .iter()
                     .map(|target| serde_json::json!({
@@ -2387,13 +2610,18 @@ fn interior_container_json(container: &InteriorContainerRecord) -> serde_json::V
                 "links": placement.identity.links,
                 "loadout_owner_entity_id": placement.identity.loadout_owner_entity_id,
                 "item_port_name": placement.identity.item_port_name,
+                "brush_key": placement.identity.brush_key,
                 "ui_bindings": placement.ui_bindings.iter().map(ui_binding_json).collect::<Vec<_>>(),
                 "transform": placement.transform,
                 "palette_id": placement.palette_id,
             })
         }).collect::<Vec<_>>(),
         "lights": container.lights,
+        "environment_probes": container.environment_probes,
+        "fog_volumes": container.fog_volumes,
         "room_volumes": container.room_volumes,
+        "projectors": container.projectors,
+        "projector_refusals": container.projector_refusals,
         "proximity_sensors": container.proximity_sensors,
     })
 }
@@ -2415,9 +2643,13 @@ fn ui_binding_json(binding: &UiBinding) -> serde_json::Value {
         "content_canvas_record_name": binding.content_canvas_record_name,
         "screen_name_loc_key": binding.screen_name_loc_key,
         "transit_location_loc_key": binding.transit_location_loc_key,
+        "mfd_background_enabled": binding.mfd_background_enabled,
+        "mfd_holographic": binding.mfd_holographic,
         "dashboard_view_index": binding.dashboard_view_index,
         "dashboard_screen_slot": binding.dashboard_screen_slot,
         "owner_source_file": binding.owner_source_file,
+        "owner_visibility_tags": binding.owner_visibility_tags,
+        "owner_brand_style": binding.owner_brand_style,
         "runtime_image_source": binding.runtime_image_source,
         "generated_image_path": binding.generated_image_path,
         "generated_context_manifest_path": binding.generated_context_manifest_path,
@@ -2426,6 +2658,13 @@ fn ui_binding_json(binding: &UiBinding) -> serde_json::Value {
         "generated_provenance": binding.generated_provenance,
         "generated_confidence": binding.generated_confidence,
         "ui_screen_aspect_w_over_h": binding.ui_screen_aspect_w_over_h,
+        "ui_screen_corners": binding.ui_screen_corners,
+        "ui_map_frame_type": binding.ui_map_frame_type,
+        "ui_rtt_stage": binding.ui_rtt_stage.map(|s| serde_json::json!({
+            "field_of_view_deg": s.field_of_view_deg,
+            "card_stage_radius_m": s.card_stage_radius_m,
+        })),
+        "holo_volume": binding.holo_volume,
     })
 }
 
@@ -2434,10 +2673,7 @@ fn write_mesh_asset(
     p4k: &MappedP4k,
     fallback_name: &str,
     geometry_path: &str,
-    mesh: &Mesh,
-    materials: Option<&MtlFile>,
-    sidecar_original_indices: &[u32],
-    nmc: Option<&NodeMeshCombo>,
+    glb_view: Option<&DecomposedMaterialView>,
     bones: &[Bone],
     lod_level: u32,
     format: ExportFormat,
@@ -2454,10 +2690,13 @@ fn write_mesh_asset(
     // The GLB decomposed format writes the per-mesh GLB
     // (untextured, material names preserved for sidecar slot mapping);
     // the Blend format keeps the placeholder that blend assembly fills later.
-    let bytes = if format == ExportFormat::Glb {
+    let nmc = glb_view.and_then(|view| view.glb_nmc.as_ref());
+    let bytes = if let Some(view) = glb_view {
+        let materials = view.sidecar_materials.as_ref();
+        let sidecar_original_indices = &view.sidecar_original_indices;
         // The shared sidecar contains all visible source slots, while the mesh
         // view compacts its used slots. Restore sidecar indices for GLB output.
-        let mut mesh = mesh.clone();
+        let mut mesh = view.mesh.clone();
         if materials.is_some() {
             for submesh in &mut mesh.submeshes {
                 let source = submesh.source_material_id.unwrap_or(submesh.material_id);
@@ -2512,16 +2751,21 @@ fn write_mesh_asset(
     } else {
         bytes
     };
-    Ok(insert_binary_file(files, requested_path, bytes))
+    // Stays IN MEMORY (plain insert): for the Blend format this is a placeholder
+    // that blend assembly regenerates at this same path, and a streamed
+    // placeholder would put the path into `streamed_paths`, making the CLI write
+    // loop skip the real file and leave a 0-byte .blend on disk.
+    Ok(files.insert_canonical(requested_path, bytes))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn write_material_sidecar(
     files: &mut OutputFiles,
     p4k: &MappedP4k,
     png_cache: &mut PngCache,
     texture_cache: &mut HashMap<(String, TextureFlavor, TextureContainer), String>,
     ddna_status_cache: &mut HashMap<String, (Option<TextureExportRef>, TextureDerivationStatus)>,
-    roughness_cache: &RoughnessCache,
+    roughness_cache: &mut RoughnessCache,
     palettes_manifest_path: &str,
     fallback_name: &str,
     geometry_path: &str,
@@ -2530,8 +2774,95 @@ fn write_material_sidecar(
     original_indices: &[u32],
     texture_mip: u32,
     existing_asset_paths: Option<&HashSet<String>>,
-    mtl_cache: &mut HashMap<String, Option<MtlFile>>,
+    mtl_cache: &mut MtlCache,
     texture_container: TextureContainer,
+    shader_graphs: Option<&mut crate::shader_graph::ShaderGraphs>,
+    reuse_existing: bool,
+) -> String {
+    write_material_sidecar_with(
+        files, p4k, png_cache, texture_cache, ddna_status_cache, roughness_cache,
+        palettes_manifest_path, fallback_name, geometry_path, material_path, materials,
+        original_indices, texture_mip, existing_asset_paths, mtl_cache, texture_container,
+        shader_graphs, false, reuse_existing,
+    )
+}
+
+/// Writes (with `ui_only_files`, only names) the card material sidecar of each
+/// `Sphere3D` binding and records it in `holo_volume.card_material_sidecar`
+/// (WOR-2220, [`holo_card`]). Same writer and shader graph as a screen mesh.
+#[allow(clippy::too_many_arguments)]
+fn write_holo_card_sidecars(
+    bindings: &mut [UiBinding],
+    files: &mut OutputFiles,
+    p4k: &MappedP4k,
+    png_cache: &mut PngCache,
+    texture_cache: &mut HashMap<(String, TextureFlavor, TextureContainer), String>,
+    ddna_status_cache: &mut HashMap<String, (Option<TextureExportRef>, TextureDerivationStatus)>,
+    roughness_cache: &mut RoughnessCache,
+    palettes_manifest_path: &str,
+    opts: &ExportOptions,
+    existing_asset_paths: Option<&HashSet<String>>,
+    mtl_cache: &mut MtlCache,
+    mut shader_graphs: Option<&mut crate::shader_graph::ShaderGraphs>,
+) {
+    for binding in bindings {
+        let Some(card_path) = holo_card::card_material_to_export(binding).map(str::to_string) else {
+            continue;
+        };
+        let Some(mtl) = load_mtl_cached(p4k, mtl_cache, &card_path) else {
+            log::warn!("holo card material {card_path} not found in the P4k");
+            continue;
+        };
+        let (Some(materials), indices) =
+            sidecar_material_view(Some(&mtl), opts.include_nodraw, &BTreeSet::new())
+        else {
+            continue;
+        };
+        let path = if opts.ui_only_files {
+            projected_material_sidecar_path(
+                p4k, &materials, &card_path, "", &card_path, opts.texture_mip, mtl_cache,
+            )
+        } else {
+            write_material_sidecar(
+                files, p4k, png_cache, texture_cache, ddna_status_cache, roughness_cache,
+                palettes_manifest_path, &card_path, "", &card_path, &materials, &indices,
+                opts.texture_mip, existing_asset_paths, mtl_cache, opts.texture_container,
+                shader_graphs.as_deref_mut(), opts.reuse_existing_sidecars,
+            )
+        };
+        if let Some(volume) = binding.holo_volume.as_mut() {
+            volume.card_material_sidecar = Some(normalize_material_source_for_manifest(p4k, &path));
+        }
+    }
+}
+
+/// [`write_material_sidecar`], and with `declared_defaults` each submaterial also
+/// gets `declared_param_defaults`: the parameter defaults its game shader declares
+/// for its flags (only with shader graphs on, which opens the shader cache). A
+/// projected Decal reads unauthored parameters from these, as the game does.
+/// With `reuse_existing` ([`ExportOptions::reuse_existing_sidecars`]) a
+/// sidecar in `existing_asset_paths` is named and not made again.
+#[allow(clippy::too_many_arguments)]
+fn write_material_sidecar_with(
+    files: &mut OutputFiles,
+    p4k: &MappedP4k,
+    png_cache: &mut PngCache,
+    texture_cache: &mut HashMap<(String, TextureFlavor, TextureContainer), String>,
+    ddna_status_cache: &mut HashMap<String, (Option<TextureExportRef>, TextureDerivationStatus)>,
+    roughness_cache: &mut RoughnessCache,
+    palettes_manifest_path: &str,
+    fallback_name: &str,
+    geometry_path: &str,
+    material_path: &str,
+    materials: &MtlFile,
+    original_indices: &[u32],
+    texture_mip: u32,
+    existing_asset_paths: Option<&HashSet<String>>,
+    mtl_cache: &mut MtlCache,
+    texture_container: TextureContainer,
+    shader_graphs: Option<&mut crate::shader_graph::ShaderGraphs>,
+    declared_defaults: bool,
+    reuse_existing: bool,
 ) -> String {
     let source_material_path = canonical_material_source_path(
         p4k,
@@ -2557,6 +2888,12 @@ fn write_material_sidecar(
     if files.contains_key(&relative_path) && !past_source {
         return relative_path;
     }
+    if reuse_existing
+        && !past_source
+        && existing_asset_paths.is_some_and(|paths| paths.contains(&relative_path.to_ascii_lowercase()))
+    {
+        return relative_path;
+    }
     let extracted = sidecar_materials
         .materials
         .iter()
@@ -2577,7 +2914,7 @@ fn write_material_sidecar(
             )
         })
         .collect::<Vec<_>>();
-    let value = build_material_sidecar_value(
+    let mut value = build_material_sidecar_value(
         &sidecar_materials,
         &source_material_path,
         &relative_path,
@@ -2585,26 +2922,73 @@ fn write_material_sidecar(
         &extracted,
         &sidecar_original_indices,
     );
+    if let Some(shader_graphs) = shader_graphs {
+        if declared_defaults {
+            add_declared_param_defaults(&mut value, p4k, shader_graphs, &sidecar_materials);
+        }
+        add_cull_back(&mut value, p4k, shader_graphs, &sidecar_materials);
+        shader_graphs.annotate_sidecar(files, p4k, &source_material_path, &mut value, &sidecar_materials);
+    }
     insert_json_file(files, relative_path, value)
 }
 
+/// Adds `alpha_config.cull_back` to each submaterial record: the engine culls
+/// its back faces ([`crate::shader_graph::ShaderGraphs::cull_back`]).
+fn add_cull_back(
+    value: &mut serde_json::Value,
+    p4k: &MappedP4k,
+    shader_graphs: &crate::shader_graph::ShaderGraphs,
+    materials: &MtlFile,
+) {
+    let Some(records) = value.get_mut("submaterials").and_then(|v| v.as_array_mut()) else { return };
+    for (record, sub) in records.iter_mut().zip(&materials.materials) {
+        if let Some(alpha) = record.get_mut("alpha_config").and_then(|v| v.as_object_mut()) {
+            alpha.insert("cull_back".into(), shader_graphs.cull_back(p4k, sub).into());
+        }
+    }
+}
+
+/// Adds `declared_param_defaults` (name -> lanes) to each submaterial record.
+fn add_declared_param_defaults(
+    value: &mut serde_json::Value,
+    p4k: &MappedP4k,
+    shader_graphs: &crate::shader_graph::ShaderGraphs,
+    materials: &MtlFile,
+) {
+    let Some(records) = value.get_mut("submaterials").and_then(|v| v.as_array_mut()) else { return };
+    for (record, sub) in records.iter_mut().zip(&materials.materials) {
+        let flags = sub.decoded_string_gen_mask().tokens.into_iter().collect();
+        if let (Some(defaults), Some(record)) =
+            (shader_graphs.declared_defaults(p4k, &sub.shader, &flags), record.as_object_mut())
+        {
+            record.insert("declared_param_defaults".into(), serde_json::json!(defaults));
+        }
+    }
+}
+
+/// The sidecar content of `source_material_path`, reloaded from the source so
+/// every mesh of one `.mtl` writes the same sidecar. A submaterial the source
+/// hides is left out unless `fallback_indices` lists it.
 fn canonical_sidecar_materials_from_source(
     p4k: &MappedP4k,
     source_material_path: &str,
     fallback_materials: &MtlFile,
     fallback_indices: &[u32],
-    mtl_cache: &mut HashMap<String, Option<MtlFile>>,
+    mtl_cache: &mut MtlCache,
 ) -> (MtlFile, Vec<u32>) {
     if let Some(parsed) = load_mtl_cached(p4k, mtl_cache, source_material_path) {
         let mut original_indices = Vec::new();
         let mut non_hidden = Vec::new();
         let source_count = parsed.materials.len() as u32;
-        for (idx, material) in parsed.materials.into_iter().enumerate() {
-            if material.should_hide() {
+        for (idx, material) in parsed.materials.iter().enumerate() {
+            // A hidden submaterial stays when the caller keeps it: a paint of
+            // the same family draws it, so its faces are in the mesh
+            // (`crate::paint_drawn`). The sidecar marks it NoDraw.
+            if material.should_hide() && !fallback_indices.contains(&(idx as u32)) {
                 continue;
             }
             original_indices.push(idx as u32);
-            non_hidden.push(material);
+            non_hidden.push(material.clone());
         }
         // Slots past the source's submaterials draw with the engine default
         // (`crate::material_slots`), appended to the loaded set after them.
@@ -2616,9 +3000,9 @@ fn canonical_sidecar_materials_from_source(
         }
         let canonical = MtlFile {
             materials: non_hidden,
-            source_path: parsed.source_path,
-            paint_override: parsed.paint_override,
-            material_set: parsed.material_set,
+            source_path: parsed.source_path.clone(),
+            paint_override: parsed.paint_override.clone(),
+            material_set: parsed.material_set.clone(),
         };
         return (canonical, original_indices);
     }
@@ -2627,17 +3011,22 @@ fn canonical_sidecar_materials_from_source(
     (fallback_materials.clone(), fallback_indices.to_vec())
 }
 
+/// Per-export `.mtl` parse memo keyed by lowercased P4K path. Values are
+/// `Arc`-shared: hot walks (per-layer, per-asset) previously deep-cloned the
+/// whole parsed `MtlFile` on every cache hit.
+pub(crate) type MtlCache = HashMap<String, Option<Arc<MtlFile>>>;
+
 fn load_mtl_cached(
     p4k: &MappedP4k,
-    cache: &mut HashMap<String, Option<MtlFile>>,
+    cache: &mut MtlCache,
     material_path: &str,
-) -> Option<MtlFile> {
+) -> Option<Arc<MtlFile>> {
     let p4k_path = crate::pipeline::datacore_path_to_p4k(material_path);
     let cache_key = p4k_path.to_ascii_lowercase();
     if let Some(cached) = cache.get(&cache_key) {
         return cached.clone();
     }
-    let loaded = crate::pipeline::try_load_mtl(p4k, &p4k_path);
+    let loaded = crate::pipeline::try_load_mtl(p4k, &p4k_path).map(Arc::new);
     cache.insert(cache_key, loaded.clone());
     loaded
 }
@@ -2648,11 +3037,11 @@ fn extract_material_entry(
     png_cache: &mut PngCache,
     texture_cache: &mut HashMap<(String, TextureFlavor, TextureContainer), String>,
     ddna_status_cache: &mut HashMap<String, (Option<TextureExportRef>, TextureDerivationStatus)>,
-    roughness_cache: &RoughnessCache,
+    roughness_cache: &mut RoughnessCache,
     material: &SubMaterial,
     texture_mip: u32,
     existing_asset_paths: Option<&HashSet<String>>,
-    mtl_cache: &mut HashMap<String, Option<MtlFile>>,
+    mtl_cache: &mut MtlCache,
     source_material_path: &str,
     texture_container: TextureContainer,
 ) -> ExtractedMaterialEntry {
@@ -2901,32 +3290,66 @@ fn build_material_sidecar_value(
     let blender_material_names =
         preferred_blender_material_names(&materials.materials, source_stem);
 
-    serde_json::json!({
+    let mut value = serde_json::json!({
         "version": 2,
         "source_material_path": source_material_path,
         "normalized_export_relative_path": relative_path,
-        "authored_material_set": {
-            "attributes": authored_attributes_json(&materials.material_set.attributes),
-            "public_params": raw_public_params_json(&materials.material_set.public_params),
-            "child_blocks": authored_blocks_json(&materials.material_set.child_blocks),
-        },
         "palette_contract": {
             "shared_manifest": palettes_manifest_path,
             "scene_instance_field": "palette_id",
         },
-        "paint_override": materials.paint_override.as_ref().map(paint_override_json),
-        "submaterials": materials.materials.iter().enumerate().map(|(i, material)| {
-            let source_index = original_indices.get(i).copied().unwrap_or(i as u32);
-            build_submaterial_json(
-                material,
-                source_material_path,
-                source_stem,
-                &blender_material_names[i],
-                source_index as usize,
-                &extracted[i],
-            )
-        }).collect::<Vec<_>>(),
-    })
+    });
+    // Pre-built `Value`s are moved in rather than routed through the `json!`
+    // leaf (`to_value(&expr)` — a deep rebuild). Map keys are content-sorted,
+    // so insertion order does not affect the serialized bytes.
+    let obj = value.as_object_mut().expect("sidecar json is an object");
+    let mut authored_material_set = serde_json::Map::new();
+    authored_material_set.insert(
+        "attributes".into(),
+        authored_attributes_json(&materials.material_set.attributes),
+    );
+    authored_material_set.insert(
+        "public_params".into(),
+        raw_public_params_json(&materials.material_set.public_params),
+    );
+    authored_material_set.insert(
+        "child_blocks".into(),
+        authored_blocks_json(&materials.material_set.child_blocks),
+    );
+    obj.insert(
+        "authored_material_set".into(),
+        serde_json::Value::Object(authored_material_set),
+    );
+    obj.insert(
+        "paint_override".into(),
+        materials
+            .paint_override
+            .as_ref()
+            .map(paint_override_json)
+            .unwrap_or(serde_json::Value::Null),
+    );
+    obj.insert(
+        "submaterials".into(),
+        serde_json::Value::Array(
+            materials
+                .materials
+                .iter()
+                .enumerate()
+                .map(|(i, material)| {
+                    let source_index = original_indices.get(i).copied().unwrap_or(i as u32);
+                    build_submaterial_json(
+                        material,
+                        source_material_path,
+                        source_stem,
+                        &blender_material_names[i],
+                        source_index as usize,
+                        &extracted[i],
+                    )
+                })
+                .collect(),
+        ),
+    );
+    value
 }
 
 fn preferred_blender_material_names(materials: &[SubMaterial], source_stem: &str) -> Vec<String> {
@@ -2951,6 +3374,24 @@ fn preferred_blender_material_names(materials: &[SubMaterial], source_stem: &str
             }
         })
         .collect()
+}
+
+/// The submaterial record of an export for a survey that writes no image:
+/// the texture slots of the material file stand for the exported images.
+pub(crate) fn survey_submaterial_json(material: &SubMaterial, source_material_path: &str, index: usize) -> serde_json::Value {
+    let slots = material
+        .texture_slots
+        .iter()
+        .map(|s| serde_json::json!({"slot": s.slot, "is_virtual": s.is_virtual, "source_path": s.path, "export_path": s.path}))
+        .collect();
+    let extracted = ExtractedMaterialEntry {
+        slot_exports: slots,
+        direct_texture_exports: Vec::new(),
+        layer_exports: Vec::new(),
+        derived_texture_exports: Vec::new(),
+        ddna_derivations: Vec::new(),
+    };
+    build_submaterial_json(material, source_material_path, "", &material.name, index, &extracted)
 }
 
 fn build_submaterial_json(
@@ -2982,7 +3423,7 @@ fn build_submaterial_json(
         "submaterial_name": material.name,
         "blender_material_name": blender_material_name,
         "shader": material.shader,
-        "shader_family": material.shader_family().as_str(),
+        "shader_family": material.shader_family_name(),
         "authored_attributes": authored_attributes_json(&material.authored_attributes),
         "authored_public_params": raw_public_params_json(&material.public_params),
         "authored_child_blocks": authored_blocks_json(&material.authored_child_blocks),
@@ -2998,17 +3439,7 @@ fn build_submaterial_json(
             "has_iridescence": decoded_flags.has_iridescence,
             "has_vertex_colors": decoded_flags.has_vertex_colors,
         },
-        "texture_slots": extracted.slot_exports,
         "virtual_inputs": virtual_inputs,
-        "screen_effects": screen_effects,
-        "public_params": public_params,
-        "direct_textures": extracted.direct_texture_exports.iter().map(texture_ref_json).collect::<Vec<_>>(),
-        "derived_textures": extracted.derived_texture_exports.iter().map(texture_ref_json).collect::<Vec<_>>(),
-        "ddna_derivations": extracted
-            .ddna_derivations
-            .iter()
-            .map(texture_derivation_status_json)
-            .collect::<Vec<_>>(),
         "layer_manifest": material.layers.iter().enumerate().map(|(layer_index, layer)| {
             let extracted_layer = extracted.layer_exports.get(layer_index);
             let palette_channel = palette_channel_json(layer.palette_tint, false);
@@ -3087,6 +3518,51 @@ fn build_submaterial_json(
             "layered": !material.layers.is_empty(),
         },
     });
+    // Pre-built `Value`s are MOVED into the object here instead of being routed
+    // through the `json!` macro, whose expression leaf is `to_value(&expr)` — a
+    // full serialize→deserialize deep rebuild of an already-built tree. Key
+    // order is content-sorted (`Map` is a BTreeMap), so bytes are unchanged.
+    let obj = value.as_object_mut().expect("submaterial json is an object");
+    obj.insert(
+        "authored_attributes".into(),
+        authored_attributes_json(&material.authored_attributes),
+    );
+    obj.insert(
+        "authored_public_params".into(),
+        raw_public_params_json(&material.public_params),
+    );
+    obj.insert(
+        "authored_child_blocks".into(),
+        authored_blocks_json(&material.authored_child_blocks),
+    );
+    obj.insert(
+        "texture_slots".into(),
+        serde_json::Value::Array(extracted.slot_exports.clone()),
+    );
+    obj.insert("screen_effects".into(), screen_effects);
+    obj.insert("public_params".into(), serde_json::Value::Object(public_params));
+    obj.insert(
+        "direct_textures".into(),
+        serde_json::Value::Array(
+            extracted.direct_texture_exports.iter().map(texture_ref_json).collect(),
+        ),
+    );
+    obj.insert(
+        "derived_textures".into(),
+        serde_json::Value::Array(
+            extracted.derived_texture_exports.iter().map(texture_ref_json).collect(),
+        ),
+    );
+    obj.insert(
+        "ddna_derivations".into(),
+        serde_json::Value::Array(
+            extracted
+                .ddna_derivations
+                .iter()
+                .map(texture_derivation_status_json)
+                .collect(),
+        ),
+    );
     value["emissive"] = crate::material_semantics::emissive(material);
     value["alpha_config"] = crate::material_semantics::alpha_config(material);
     value["decal"] = crate::material_semantics::decal(material).unwrap_or(serde_json::Value::Null);
@@ -3255,12 +3731,12 @@ fn generated_ui_binding_record(
     loc_data: &crate::ui_pipeline::UiLocData,
     defaults_registry: &starbreaker_ui::DefaultValueRegistry,
     ship_data: &crate::ui_pipeline::UiShipData,
-    render_cache: &HashMap<UiRenderKey, Result<Vec<u8>, String>>,
+    render_cache: &UiRenderCache,
 ) -> (UiBinding, Option<(String, Vec<u8>)>) {
     let mut binding = binding.clone();
     // Reuse the pre-rendered image for this screen if available (most screens
     // recur across placements/children); otherwise render live.
-    let render_result = match render_cache.get(&ui_render_key(&binding)) {
+    let render_result = match render_cache.renders.get(&ui_render_key(&binding)) {
         Some(result) => result.clone(),
         None => crate::ui_pipeline::render_ui_binding_png(
             &binding,
@@ -3281,6 +3757,7 @@ fn generated_ui_binding_record(
                 root_geometry_path,
                 root_manufacturer_id,
                 &binding,
+                &render_cache.brand_split_names,
             );
             let file_record = Some((export_path.clone(), png_bytes));
             binding.generated_image_path = Some(export_path);
@@ -3388,7 +3865,7 @@ fn generate_ui_binding_records_detached(
     loc_data: Option<&crate::ui_pipeline::UiLocData>,
     defaults_registry: Option<&starbreaker_ui::DefaultValueRegistry>,
     ship_data: &crate::ui_pipeline::UiShipData,
-    render_cache: &HashMap<UiRenderKey, Result<Vec<u8>, String>>,
+    render_cache: &UiRenderCache,
 ) -> (Vec<UiBinding>, Vec<(String, Vec<u8>)>) {
     // Most interior placements carry no UI bindings; skip all binding work for
     // them entirely.
@@ -3443,13 +3920,22 @@ fn generated_ui_binding_path(
     root_geometry_path: &str,
     root_manufacturer_id: Option<&str>,
     binding: &UiBinding,
+    brand_split_names: &HashSet<String>,
 ) -> String {
     let ui_type = generated_ui_type_segment(root_geometry_path);
     let manufacturer = root_manufacturer_id
         .map(sanitize_identifier)
         .unwrap_or_else(|| "unknown".to_string());
     let ship_name = generated_ui_ship_name(root_entity_name, root_manufacturer_id);
-    let asset_name = generated_ui_asset_name(binding);
+    let mut asset_name = generated_ui_asset_name(binding);
+    // The brand style is part of the render key (WOR-2228), so one canvas can
+    // render once per brand. Suffix the brand only where the export has more
+    // than one brand for this name, so the other paths stay the same (WOR-2366).
+    if brand_split_names.contains(&asset_name) {
+        if let Some(brand) = binding.owner_brand_style.as_deref().map(sanitize_identifier) {
+            asset_name = format!("{asset_name}_{brand}");
+        }
+    }
     format!(
         "Data/UI/Generated/{ui_type}/{manufacturer}/{ship_name}/{asset_name}.png"
     )
@@ -3497,6 +3983,21 @@ fn generated_ui_asset_name(binding: &UiBinding) -> String {
     for candidate in candidates.into_iter().flatten() {
         let cleaned = sanitize_identifier(candidate);
         if !cleaned.is_empty() {
+            // An MFD whose dashboard disables the body background renders the
+            // same content canvas without it (WOR-2158); keep it apart from a
+            // screen that shows the background.
+            let cleaned = if binding.mfd_background_enabled == Some(false) {
+                format!("{cleaned}_no_background")
+            } else {
+                cleaned
+            };
+            // A holographic MFD keeps the content view's grounding fill that a
+            // physical MFD screen hides (WOR-2169).
+            let cleaned = if binding.mfd_holographic == Some(true) {
+                format!("{cleaned}_holographic")
+            } else {
+                cleaned
+            };
             // Transit screens render per FLOOR (the loc key is part of the
             // render identity) — suffix the floor so per-floor PNGs don't
             // collide on the shared canvas name.
@@ -3510,37 +4011,6 @@ fn generated_ui_asset_name(binding: &UiBinding) -> String {
         }
     }
     "generated_ui".to_string()
-}
-
-/// Derive a short manufacturer id (lowercase, e.g. "drak", "rsi", "aegs") from
-/// a root entity name like `DRAK_Clipper` or `RSI_AuroraMk2`.
-///
-/// Returns `None` when the prefix does not match any known manufacturer code.
-/// Production code must NOT hard-code ship/helper names — only manufacturer
-/// **codes** appear here, which are stable DataCore identifiers (not specific
-/// to any single ship or component).  Per-component manufacturer overrides
-/// (e.g. a Bioticorp medical bay installed on a Drake ship) are deferred to
-/// Phase A5 of the UI plan and require DataCore record traversal.
-fn derive_manufacturer_id(root_entity_name: &str) -> Option<String> {
-    let prefix = root_entity_name
-        .split(|c: char| c == '_' || c == '-' || c.is_whitespace())
-        .next()
-        .unwrap_or("");
-    if prefix.is_empty() {
-        return None;
-    }
-    let lower = prefix.to_ascii_lowercase();
-    // Stable DataCore manufacturer prefixes (entity-record naming convention).
-    const KNOWN_PREFIXES: &[&str] = &[
-        "drak", "rsi", "aegs", "anvl", "misc", "crus", "orig", "xian", "banu",
-        "krgn", "tmbl", "gama", "grin", "btc", "koa", "expl", "cnou", "vncl",
-        "espe", "gatc", "argo", "ksar", "kgnp",
-    ];
-    if KNOWN_PREFIXES.iter().any(|known| *known == lower.as_str()) {
-        Some(lower)
-    } else {
-        None
-    }
 }
 
 #[cfg(test)]
@@ -3573,28 +4043,52 @@ mod interior_animation_naming_tests {
 #[cfg(test)]
 mod manufacturer_id_tests {
     use super::{
-        derive_manufacturer_id, generated_ui_asset_name, generated_ui_binding_path,
-        generated_ui_ship_name, generated_ui_type_segment,
+        generated_ui_asset_name, generated_ui_binding_path, generated_ui_ship_name,
+        generated_ui_type_segment,
     };
     use crate::types::UiBinding;
 
+    /// An MFD with the dashboard's body background disabled renders apart from
+    /// one with it (another render key and PNG name); enabled or unknown keep
+    /// the plain name (WOR-2158).
     #[test]
-    fn drake_prefix_is_recognised() {
-        assert_eq!(derive_manufacturer_id("DRAK_Clipper"), Some("drak".into()));
-        assert_eq!(derive_manufacturer_id("drak_pitbull"), Some("drak".into()));
+    fn mfd_without_background_renders_apart() {
+        let shown = UiBinding {
+            binding_kind: "mfd".into(),
+            content_canvas_record_name: Some("BuildingBlocks_Canvas.MC_S_Power_Master".into()),
+            mfd_background_enabled: Some(true),
+            ..Default::default()
+        };
+        let hidden = UiBinding { mfd_background_enabled: Some(false), ..shown.clone() };
+        let unknown = UiBinding { mfd_background_enabled: None, ..shown.clone() };
+        assert_eq!(generated_ui_asset_name(&shown), "buildingblocks_canvas_mc_s_power_master");
+        assert_eq!(generated_ui_asset_name(&unknown), "buildingblocks_canvas_mc_s_power_master");
+        assert_eq!(
+            generated_ui_asset_name(&hidden),
+            "buildingblocks_canvas_mc_s_power_master_no_background"
+        );
+        assert_ne!(super::ui_render_key(&shown), super::ui_render_key(&hidden));
     }
 
+    /// A holographic MFD keeps the grounding fill a physical one hides, so it
+    /// renders apart (another render key and PNG name); physical or unknown
+    /// keep the plain name (WOR-2169).
     #[test]
-    fn rsi_aegs_anvl_recognised() {
-        assert_eq!(derive_manufacturer_id("RSI_AuroraMk2"), Some("rsi".into()));
-        assert_eq!(derive_manufacturer_id("AEGS_Gladius"), Some("aegs".into()));
-        assert_eq!(derive_manufacturer_id("ANVL_Hawk"), Some("anvl".into()));
-    }
-
-    #[test]
-    fn unknown_prefix_returns_none() {
-        assert_eq!(derive_manufacturer_id("Vehicle_Screen_MFD"), None);
-        assert_eq!(derive_manufacturer_id(""), None);
+    fn holographic_mfd_renders_apart() {
+        let physical = UiBinding {
+            binding_kind: "mfd".into(),
+            content_canvas_record_name: Some("BuildingBlocks_Canvas.MC_S_Power_Master".into()),
+            mfd_background_enabled: Some(false),
+            mfd_holographic: Some(false),
+            ..Default::default()
+        };
+        let holo = UiBinding { mfd_holographic: Some(true), ..physical.clone() };
+        let unknown = UiBinding { mfd_holographic: None, ..physical.clone() };
+        let base = "buildingblocks_canvas_mc_s_power_master_no_background";
+        assert_eq!(generated_ui_asset_name(&physical), base);
+        assert_eq!(generated_ui_asset_name(&unknown), base);
+        assert_eq!(generated_ui_asset_name(&holo), format!("{base}_holographic"));
+        assert_ne!(super::ui_render_key(&physical), super::ui_render_key(&holo));
     }
 
     #[test]
@@ -3619,9 +4113,12 @@ mod manufacturer_id_tests {
             content_canvas_record_name: None,
             screen_name_loc_key: None,
             transit_location_loc_key: None,
+            mfd_background_enabled: None,
+            mfd_holographic: None,
             dashboard_view_index: None,
             dashboard_screen_slot: None,
             owner_source_file: None,
+            owner_visibility_tags: Vec::new(),
             runtime_image_source: None,
             generated_image_path: None,
             generated_context_manifest_path: None,
@@ -3630,6 +4127,11 @@ mod manufacturer_id_tests {
             generated_provenance: None,
             generated_confidence: None,
             ui_screen_aspect_w_over_h: None,
+            ui_screen_corners: None,
+            ui_map_frame_type: None,
+            ui_rtt_stage: None,
+            owner_brand_style: None,
+            holo_volume: None,
         };
 
         assert_eq!(generated_ui_type_segment("Objects/Spaceships/Ships/DRAK/Clipper/exterior/test.cga"), "ship");
@@ -3641,9 +4143,40 @@ mod manufacturer_id_tests {
                 "Objects/Spaceships/Ships/DRAK/Clipper/exterior/test.cga",
                 Some("drak"),
                 &binding,
+                &Default::default(),
             ),
             "Data/UI/Generated/ship/drak/Clipper/mesh_end_screen_plane.png"
         );
+    }
+
+    /// Two bindings of one canvas that differ only by brand style render apart
+    /// (WOR-2228), so they must not write one PNG; a name with one brand keeps
+    /// its plain path (WOR-2366).
+    #[test]
+    fn brand_styles_of_one_canvas_get_distinct_paths() {
+        let path = |b: &UiBinding, split| {
+            generated_ui_binding_path("DRAK_Clipper", "Ships/DRAK/x.cga", Some("drak"), b, split)
+        };
+        let drake = UiBinding {
+            binding_kind: "mfd".into(),
+            content_canvas_record_name: Some("BuildingBlocks_Canvas.MC_S_Power_Master".into()),
+            owner_brand_style: Some("BuildingBlocksStyle.S_DRAK".into()),
+            ..Default::default()
+        };
+        let other = UiBinding { owner_brand_style: Some("BuildingBlocksStyle.S_BEHR".into()), ..drake.clone() };
+        let none = UiBinding { owner_brand_style: None, ..drake.clone() };
+        assert_ne!(super::ui_render_key(&drake), super::ui_render_key(&other));
+
+        let single = super::ui_brand_split_names(&[&drake, &drake.clone()]);
+        assert!(single.is_empty());
+        let base = "Data/UI/Generated/ship/drak/Clipper/buildingblocks_canvas_mc_s_power_master";
+        assert_eq!(path(&drake, &single), format!("{base}.png"));
+
+        let split = super::ui_brand_split_names(&[&drake, &other, &none]);
+        let paths = [path(&drake, &split), path(&other, &split), path(&none, &split)];
+        assert_eq!(paths[0], format!("{base}_buildingblocksstyle_s_drak.png"));
+        assert_eq!(paths[1], format!("{base}_buildingblocksstyle_s_behr.png"));
+        assert_eq!(paths[2], format!("{base}.png"));
     }
 }
 
@@ -3700,7 +4233,7 @@ fn export_texture_asset(
     }
 
     let bytes = match flavor {
-        TextureFlavor::Generic => crate::pipeline::cached_load_keyed(
+        TextureFlavor::Generic => crate::pipeline::take_cached_load_keyed(
             p4k,
             source_path,
             texture_mip,
@@ -3708,7 +4241,7 @@ fn export_texture_asset(
             png_cache,
             crate::pipeline::load_diffuse_texture,
         ),
-        TextureFlavor::Normal => crate::pipeline::cached_load_keyed(
+        TextureFlavor::Normal => crate::pipeline::take_cached_load_keyed(
             p4k,
             source_path,
             texture_mip,
@@ -3716,7 +4249,7 @@ fn export_texture_asset(
             png_cache,
             crate::pipeline::load_normal_texture,
         ),
-        TextureFlavor::Roughness => crate::pipeline::cached_load_keyed(
+        TextureFlavor::Roughness => crate::pipeline::take_cached_load_keyed(
             p4k,
             source_path,
             texture_mip,
@@ -3884,7 +4417,7 @@ fn projected_material_sidecar_path(
     geometry_path: &str,
     fallback_name: &str,
     texture_mip: u32,
-    mtl_cache: &mut HashMap<String, Option<MtlFile>>,
+    mtl_cache: &mut MtlCache,
 ) -> String {
     let source_material_path = canonical_material_source_path(
         p4k,
@@ -3901,7 +4434,7 @@ fn canonical_material_source_path(
     materials: &MtlFile,
     material_path: &str,
     geometry_path: &str,
-    _mtl_cache: &mut HashMap<String, Option<MtlFile>>,
+    _mtl_cache: &mut MtlCache,
 ) -> String {
     let source_material_path = material_source_path(p4k, materials, material_path, geometry_path)
         .replace('\\', "/");
@@ -4112,14 +4645,24 @@ fn insert_stem_suffix(path: &str, suffix: &str) -> String {
     format!("{dir}{stem}{suffix}{ext}")
 }
 
+/// The path of a P4k entry in the export: with `/`, and under `Data/`. An
+/// engine asset (`Engine\EngineAssets\...`) keeps its game path under
+/// `Data/`, as the engine textures of the shader graphs do.
+/// [`crate::pipeline::datacore_path_to_p4k`] reads the path back.
+pub(crate) fn export_rooted_source_path(p4k_path: &str) -> String {
+    let path = p4k_path.replace('\\', "/");
+    let under_data = path.get(..5).is_some_and(|head| head.eq_ignore_ascii_case("Data/"));
+    if under_data { path } else { format!("Data/{path}") }
+}
+
 fn normalize_requested_source_path(path: &str) -> String {
-    crate::pipeline::datacore_path_to_p4k(path).replace('\\', "/")
+    export_rooted_source_path(&crate::pipeline::datacore_path_to_p4k(path))
 }
 
 pub(crate) fn normalize_source_path(p4k: &MappedP4k, path: &str) -> String {
     let p4k_path = crate::pipeline::datacore_path_to_p4k(path);
     p4k.entry_case_insensitive(&p4k_path)
-        .map(|entry| entry.name.replace('\\', "/"))
+        .map(|entry| export_rooted_source_path(&entry.name))
         .unwrap_or_else(|| normalize_requested_source_path(path))
 }
 
@@ -4152,12 +4695,28 @@ fn export_gobo_as_exr(p4k: &MappedP4k, source_path: &str, texture_mip: u32) -> O
     // If successful, export to EXR format so Blender can sample values >1.0.
     // This preserves light energy for gobos that use HDR formats.
 
-    // Look up the entry first
-    let entry = p4k.entry_case_insensitive(source_path)?;
-    let bytes = p4k.read(&entry).ok()?;
+    // Look up the entry first. The raw DataCore-style path (forward slashes,
+    // optional "Data/" prefix) never matches the backslash-separated P4K entry
+    // names (`cmp_lower_against` folds case only, not separators), so convert
+    // like every sibling P4K reader does. Without this the BC6H probe below
+    // never fired and every HDR gobo silently degraded to the SDR PNG fallback
+    // (1757 projector refs, 0 `.exr` in the corpus).
+    // Convert the DataCore-style path (forward slashes, optional "Data/"
+    // prefix) to a P4K entry name like every sibling reader does —
+    // `cmp_lower_against` folds case only, not separators, so the raw path
+    // never matched and the BC6H branch below never fired.
+    let p4k_path = crate::pipeline::datacore_path_to_p4k(source_path);
+    let entry = p4k.entry_case_insensitive(&p4k_path)?;
+    let bytes = p4k.read(entry).ok()?;
 
-    // Parse DDS and check if it's BC6H
-    let dds = starbreaker_dds::DdsFile::from_bytes(&bytes).ok()?;
+    // Parse DDS with split-sibling support: gobo sources ship as a header-only
+    // `.dds` plus `.dds.N` mip siblings (the second reason no `.exr` was ever
+    // produced — `from_bytes` alone cannot decode them).
+    let sibling_reader = crate::pipeline::P4kSiblingReader {
+        p4k,
+        base_path: p4k_path,
+    };
+    let dds = starbreaker_dds::DdsFile::from_split(&bytes, &sibling_reader).ok()?;
 
     // Attempt BC6H float decode
     let (width, height, float_rgb) = match dds.decode_bc6h_to_float_rgb(texture_mip as usize) {
@@ -4168,7 +4727,12 @@ fn export_gobo_as_exr(p4k: &MappedP4k, source_path: &str, texture_mip: u32) -> O
     if width == 0 || height == 0 {
         return None;
     }
+    float_rgb_to_exr(width, height, &float_rgb, false)
+}
 
+/// Encode interleaved float RGB as a lossless, byte-stable EXR; `half` stores
+/// 16-bit floats (lossless for a BC6H source, which decodes from halves).
+pub(crate) fn float_rgb_to_exr(width: u32, height: u32, float_rgb: &[f32], half: bool) -> Option<Vec<u8>> {
     // Build EXR image from float RGB data using the exr crate API.
     use exr::prelude::*;
     use std::io::Cursor;
@@ -4184,11 +4748,16 @@ fn export_gobo_as_exr(p4k: &MappedP4k, source_path: &str, texture_mip: u32) -> O
         b_channel.push(chunk[2]);
     }
 
+    let samples = |channel: Vec<f32>| if half {
+        FlatSamples::F16(channel.into_iter().map(f16::from_f32).collect())
+    } else {
+        FlatSamples::F32(channel)
+    };
     let channels: AnyChannels<FlatSamples> = AnyChannels::sort(
         vec![
-            AnyChannel::new("R", FlatSamples::F32(r_channel)),
-            AnyChannel::new("G", FlatSamples::F32(g_channel)),
-            AnyChannel::new("B", FlatSamples::F32(b_channel)),
+            AnyChannel::new("R", samples(r_channel)),
+            AnyChannel::new("G", samples(g_channel)),
+            AnyChannel::new("B", samples(b_channel)),
         ]
         .into(),
     );
@@ -4204,10 +4773,14 @@ fn export_gobo_as_exr(p4k: &MappedP4k, source_path: &str, texture_mip: u32) -> O
 
     let buffer = Vec::new();
     let mut cursor = Cursor::new(buffer);
-    match image.write().to_buffered(&mut cursor) {
+    // non_parallel: the exr crate's default parallel compressor is
+    // non-deterministic (chunk completion order varies), which spawned
+    // hashed-variant duplicates of every gobo EXR and breaks the two-run
+    // determinism oracle. Serial encode is byte-stable.
+    match image.write().non_parallel().to_buffered(&mut cursor) {
         Ok(_) => Some(cursor.into_inner()),
         Err(e) => {
-            log::warn!("Failed to encode gobo as EXR: {}", e);
+            log::warn!("Failed to encode EXR: {}", e);
             None
         }
     }
@@ -4253,11 +4826,24 @@ const UI_EXPORT_STAMP_NAME: &str = ".export_stamp.json";
 fn insert_ui_export_stamp(
     files: &mut OutputFiles, package_dir: &str, build_id: &str, entity: &str, opts: &ExportOptions,
 ) -> Result<(), Error> {
-    let generated: Vec<_> = files.iter()
-        .filter(|(path, _)| path.starts_with("Data/UI/Generated/"))
-        .map(|(path, bytes)| (path.as_str(), bytes.as_slice())).collect();
+    // `get` reads a streamed entry back from disk, so the payload hashes cover
+    // the bytes the export wrote whether or not they stayed in memory.
+    let generated: Vec<(String, Vec<u8>)> = files
+        .keys()
+        .filter(|path| path.starts_with("Data/UI/Generated/"))
+        .map(|path| {
+            files.get(path).map(|bytes| (path.clone(), bytes)).ok_or_else(|| {
+                Error::Other(format!("generated UI file {path} is unreadable for the export stamp"))
+            })
+        })
+        .collect::<Result<_, _>>()?;
     if generated.is_empty() { return Ok(()); }
-    let stamp = crate::export_stamp::stamp(build_id, entity, opts, generated.into_iter())?;
+    let stamp = crate::export_stamp::stamp(
+        build_id,
+        entity,
+        opts,
+        generated.iter().map(|(path, bytes)| (path.as_str(), bytes.as_slice())),
+    )?;
     insert_json_file(files, format!("{package_dir}/{UI_EXPORT_STAMP_NAME}"), stamp);
     Ok(())
 }
@@ -4268,56 +4854,140 @@ fn insert_ui_export_stamp(
 /// maps a lowercase path prefix to the canonical-cased final segment of the
 /// FIRST key that introduced it, exactly matching the previous "first key wins"
 /// behaviour.
+/// A stored output entry: bytes held in memory, or already written to disk
+/// under the export's stream root (only its length stays resident).
+pub(crate) enum StoredBytes {
+    Mem(Vec<u8>),
+    Streamed { len: u64 },
+}
+
 pub(crate) struct OutputFiles {
-    files: BTreeMap<String, Vec<u8>>,
+    files: BTreeMap<String, StoredBytes>,
     case_index: HashMap<String, String>,
+    /// When set, binary payloads inserted via [`Self::insert_canonical_streamed`]
+    /// are written straight to `<stream_root>/<canonical path>` and dropped from
+    /// memory. This is what keeps a capital-ship export from holding its whole
+    /// ~3 GB payload resident until the final CLI write loop.
+    stream_root: Option<std::path::PathBuf>,
 }
 
 impl OutputFiles {
     pub(crate) fn new() -> Self {
+        Self::with_stream_root(None)
+    }
+    pub(crate) fn with_stream_root(stream_root: Option<std::path::PathBuf>) -> Self {
         Self {
             files: BTreeMap::new(),
             case_index: HashMap::new(),
+            stream_root,
         }
     }
     pub(crate) fn contains_key(&self, key: &str) -> bool {
         self.files.contains_key(key)
     }
-    #[allow(dead_code)] // used by tests and the Phase-2 merge/logging
-    pub(crate) fn get(&self, key: &str) -> Option<&Vec<u8>> {
-        self.files.get(key)
+    /// Fetch a stored entry's bytes, reading a streamed entry back from disk.
+    /// Used by tests and the rare collision compare — not a hot path.
+    #[allow(dead_code)]
+    pub(crate) fn get(&self, key: &str) -> Option<Vec<u8>> {
+        match self.files.get(key)? {
+            StoredBytes::Mem(bytes) => Some(bytes.clone()),
+            StoredBytes::Streamed { .. } => {
+                let root = self.stream_root.as_ref()?;
+                std::fs::read(root.join(key)).ok()
+            }
+        }
     }
     #[allow(dead_code)] // used by tests and the Phase-2 merge/logging
     pub(crate) fn len(&self) -> usize {
         self.files.len()
     }
-    pub(crate) fn iter(&self) -> impl Iterator<Item = (&String, &Vec<u8>)> {
-        self.files.iter()
+    pub(crate) fn keys(&self) -> impl Iterator<Item = &String> {
+        self.files.keys()
     }
-    /// Consume the wrapper, yielding the underlying path→bytes map (no copy).
-    pub(crate) fn into_files(self) -> BTreeMap<String, Vec<u8>> {
+    /// Consume the wrapper, yielding path → (bytes-or-streamed marker).
+    pub(crate) fn into_files(self) -> BTreeMap<String, StoredBytes> {
         self.files
+    }
+    /// Exact byte comparison against a stored entry (reads a streamed entry
+    /// back from disk — collisions on the same canonical path are rare).
+    fn stored_eq(&self, key: &str, stored: &StoredBytes, bytes: &[u8]) -> bool {
+        match stored {
+            StoredBytes::Mem(existing) => existing == bytes,
+            StoredBytes::Streamed { len } => {
+                if *len != bytes.len() as u64 {
+                    return false;
+                }
+                let Some(root) = self.stream_root.as_ref() else {
+                    return false;
+                };
+                match std::fs::read(root.join(key)) {
+                    Ok(existing) => existing == bytes,
+                    Err(_) => false,
+                }
+            }
+        }
     }
     /// Canonicalize `requested_path`'s segment case against prior inserts, then
     /// insert `bytes` (deduping identical content, hashing genuine collisions).
     /// Returns the stored path.
     pub(crate) fn insert_canonical(&mut self, requested_path: String, bytes: Vec<u8>) -> String {
+        self.insert_canonical_impl(requested_path, bytes, false)
+    }
+    /// Like [`Self::insert_canonical`], but when a stream root is configured the
+    /// bytes are written to disk immediately and only a length marker stays in
+    /// the map. Byte-identical on disk either way — the CLI write loop skips
+    /// entries that were already streamed.
+    pub(crate) fn insert_canonical_streamed(
+        &mut self,
+        requested_path: String,
+        bytes: Vec<u8>,
+    ) -> String {
+        self.insert_canonical_impl(requested_path, bytes, true)
+    }
+    fn insert_canonical_impl(
+        &mut self,
+        requested_path: String,
+        bytes: Vec<u8>,
+        streamable: bool,
+    ) -> String {
         let requested_path = self.canonicalize_case(&requested_path);
         if let Some(existing) = self.files.get(&requested_path) {
-            if existing == &bytes {
+            if self.stored_eq(&requested_path, existing, &bytes) {
                 return requested_path;
             }
         }
         let mut candidate = requested_path.clone();
         while let Some(existing) = self.files.get(&candidate) {
-            if existing == &bytes {
+            if self.stored_eq(&candidate, existing, &bytes) {
                 return candidate;
             }
             candidate = hashed_variant_path(&requested_path, &bytes);
         }
         self.record_case(&candidate);
-        self.files.insert(candidate.clone(), bytes);
+        let stored = if streamable {
+            match self.stream_write(&candidate, &bytes) {
+                Ok(len) => StoredBytes::Streamed { len },
+                Err(_) => StoredBytes::Mem(bytes),
+            }
+        } else {
+            StoredBytes::Mem(bytes)
+        };
+        self.files.insert(candidate.clone(), stored);
         candidate
+    }
+    /// Write `bytes` to `<stream_root>/<path>`, creating parent dirs. Returns
+    /// `Err` when no stream root is configured (caller keeps bytes in memory).
+    fn stream_write(&self, relative_path: &str, bytes: &[u8]) -> std::io::Result<u64> {
+        let root = self
+            .stream_root
+            .as_ref()
+            .ok_or_else(|| std::io::Error::other("no stream root"))?;
+        let path = root.join(relative_path);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(&path, bytes)?;
+        Ok(bytes.len() as u64)
     }
     /// O(depth) replacement for the old `canonicalize_output_path_case` scan.
     fn canonicalize_case(&self, requested_path: &str) -> String {
@@ -4352,7 +5022,7 @@ impl OutputFiles {
     }
 }
 
-fn insert_json_file(
+pub(crate) fn insert_json_file(
     files: &mut OutputFiles,
     requested_path: String,
     value: serde_json::Value,
@@ -4361,8 +5031,8 @@ fn insert_json_file(
     files.insert_canonical(requested_path, bytes)
 }
 
-fn insert_binary_file(files: &mut OutputFiles, requested_path: String, bytes: Vec<u8>) -> String {
-    files.insert_canonical(requested_path, bytes)
+pub(crate) fn insert_binary_file(files: &mut OutputFiles, requested_path: String, bytes: Vec<u8>) -> String {
+    files.insert_canonical_streamed(requested_path, bytes)
 }
 
 fn hashed_variant_path(path: &str, bytes: &[u8]) -> String {
@@ -4838,26 +5508,38 @@ fn slot_texture_flavor(role: TextureSemanticRole) -> TextureFlavor {
 /// semantic slots plus direct diffuse (Generic) and normal-gloss (Normal)
 /// textures. Pure and P4K-free: paths are the verbatim slot paths, matching the
 /// keys `export_texture_asset` passes to `cached_load_keyed`. May contain
-/// duplicates; callers dedupe. Layer/decal textures are intentionally omitted —
-/// because the decode cache is flavor-aware, a missing path only forfeits
-/// pre-decode speedup, never correctness (it decodes serially as before).
+/// duplicates; callers dedupe. Layer submaterial textures are collected by the
+/// prewarm walk via [`texture_load_keys_from_material`] on each resolved layer
+/// submaterial (an unenumerated path only forfeits pre-decode speedup, never
+/// correctness — it decodes serially as before).
 fn texture_load_keys_from_materials(materials: &MtlFile) -> Vec<(String, TextureFlavor)> {
     let mut keys = Vec::new();
     for material in &materials.materials {
-        for binding in material.semantic_texture_slots() {
-            if binding.is_virtual {
-                continue;
-            }
-            keys.push((binding.path.clone(), slot_texture_flavor(binding.role)));
-        }
-        if let Some(path) = material.diffuse_tex.as_deref() {
-            keys.push((path.to_string(), TextureFlavor::Generic));
-        }
-        if let Some(path) = material.normal_tex.as_deref() {
-            keys.push((path.to_string(), TextureFlavor::Normal));
-        }
+        texture_load_keys_from_material(material, &mut keys);
     }
     keys
+}
+
+/// Collect the `(raw texture path, flavor)` pairs `export_texture_asset` would
+/// decode for one submaterial: non-virtual semantic slots plus direct diffuse
+/// (Generic) and normal-gloss (Normal). Shared by the top-level walk and the
+/// layer-submaterial walk so both feed the same prewarm request set.
+fn texture_load_keys_from_material(
+    material: &crate::mtl::SubMaterial,
+    keys: &mut Vec<(String, TextureFlavor)>,
+) {
+    for binding in material.semantic_texture_slots() {
+        if binding.is_virtual {
+            continue;
+        }
+        keys.push((binding.path.clone(), slot_texture_flavor(binding.role)));
+    }
+    if let Some(path) = material.diffuse_tex.as_deref() {
+        keys.push((path.to_string(), TextureFlavor::Generic));
+    }
+    if let Some(path) = material.normal_tex.as_deref() {
+        keys.push((path.to_string(), TextureFlavor::Normal));
+    }
 }
 
 /// Identity of a UI binding's rendered image. Two bindings with equal
@@ -4877,8 +5559,18 @@ struct UiRenderKey {
     /// Per-floor transit location: two lift-call consoles on different floors
     /// render different headings, so the loc key is part of render identity.
     transit_location_loc_key: Option<String>,
+    /// The dashboard's MFD background gate: the same content canvas renders
+    /// with or without the body background (WOR-2158).
+    mfd_background_enabled: Option<bool>,
+    /// The screen item's `isHolographic`: a holographic MFD keeps the
+    /// grounding fill a physical one hides (WOR-2169).
+    mfd_holographic: Option<bool>,
     owner_source_file: Option<String>,
+    /// The owning item's brand style picks the canvas brand (WOR-2228).
+    owner_brand_style: Option<String>,
     screen_aspect_bits: Option<u32>,
+    /// The RTT camera of a metre-space canvas (WOR-2179) changes its layout.
+    rtt_stage_bits: Option<(u32, u32)>,
 }
 
 /// Build the render-identity key for `binding` (see [`UiRenderKey`]).
@@ -4892,13 +5584,47 @@ fn ui_render_key(binding: &UiBinding) -> UiRenderKey {
         dashboard_screen_slot: binding.dashboard_screen_slot,
         screen_name_loc_key: binding.screen_name_loc_key.clone(),
         transit_location_loc_key: binding.transit_location_loc_key.clone(),
+        mfd_background_enabled: binding.mfd_background_enabled,
+        mfd_holographic: binding.mfd_holographic,
         owner_source_file: binding.owner_source_file.clone(),
+        owner_brand_style: binding.owner_brand_style.clone(),
         screen_aspect_bits: binding.ui_screen_aspect_w_over_h.map(f32::to_bits),
+        rtt_stage_bits: binding
+            .ui_rtt_stage
+            .map(|s| (s.field_of_view_deg.to_bits(), s.card_stage_radius_m.to_bits())),
     }
 }
 
+/// The export's pre-rendered UI screens (see [`prerender_ui_bindings`]).
+#[derive(Default)]
+struct UiRenderCache {
+    /// Render key to the rendered PNG (or the render error).
+    renders: HashMap<UiRenderKey, Result<Vec<u8>, String>>,
+    /// Generated asset names that more than one brand style renders in this
+    /// export; their PNG names take a brand suffix (WOR-2366).
+    brand_split_names: HashSet<String>,
+}
+
+/// Asset names (see [`generated_ui_asset_name`]) that bindings with more than
+/// one distinct `owner_brand_style` share in `bindings`.
+fn ui_brand_split_names(bindings: &[&UiBinding]) -> HashSet<String> {
+    let mut brands: HashMap<String, HashSet<Option<&str>>> = HashMap::new();
+    for binding in bindings {
+        brands
+            .entry(generated_ui_asset_name(binding))
+            .or_default()
+            .insert(binding.owner_brand_style.as_deref());
+    }
+    brands
+        .into_iter()
+        .filter(|(_, styles)| styles.len() > 1)
+        .map(|(name, _)| name)
+        .collect()
+}
+
 /// Render each DISTINCT UI binding once, in parallel, returning a map from
-/// render key to the rendered PNG (or the render error). Bindings that share a
+/// render key to the rendered PNG (or the render error), plus the names that
+/// need a brand suffix. Bindings that share a
 /// [`UiRenderKey`] render identically, so a representative is rendered once and
 /// every instance reuses the result. This collapses the per-instance render
 /// work (hundreds of screens, mostly duplicates) to one render per unique
@@ -4914,13 +5640,13 @@ fn prerender_ui_bindings(
     loc_data: &crate::ui_pipeline::UiLocData,
     defaults_registry: &starbreaker_ui::DefaultValueRegistry,
     ship_data: &crate::ui_pipeline::UiShipData,
-) -> HashMap<UiRenderKey, Result<Vec<u8>, String>> {
+) -> UiRenderCache {
     // One representative binding per unique key (first wins; any is equivalent).
     let mut representatives: HashMap<UiRenderKey, &UiBinding> = HashMap::new();
     for binding in bindings {
         representatives.entry(ui_render_key(binding)).or_insert(binding);
     }
-    representatives
+    let renders = representatives
         .par_iter()
         .map(|(key, binding)| {
             let result = crate::ui_pipeline::render_ui_binding_png(
@@ -4936,7 +5662,8 @@ fn prerender_ui_bindings(
             );
             (key.clone(), result)
         })
-        .collect()
+        .collect();
+    UiRenderCache { renders, brand_split_names: ui_brand_split_names(bindings) }
 }
 
 /// Decode, in parallel, every source texture the decomposed sidecar writer will
@@ -4958,12 +5685,19 @@ pub(crate) fn prewarm_decomposed_textures(
     assets: &[(MtlFile, String, String)],
     texture_mip: u32,
     texture_container: TextureContainer,
-) -> (PngCache, HashMap<String, Option<MtlFile>>) {
+    existing_asset_paths: Option<&HashSet<String>>,
+) -> (PngCache, MtlCache, Vec<String>) {
     // Resolve source materials + collect keys serially (cheap .mtl parses,
     // deduped via a local mtl cache). Texture DECODE is the expensive part and
     // is parallelized below.
-    let mut mtl_cache: HashMap<String, Option<MtlFile>> = HashMap::new();
+    let mut mtl_cache: MtlCache = HashMap::new();
     let mut requests: HashSet<(String, TextureFlavor)> = HashSet::new();
+    // DDNA→roughness sources, enumerated from the SAME canonical sidecar
+    // materials the writer walks — including layer submaterials via
+    // `resolve_layer_submaterial` (previously enumerated from the raw
+    // geometry-attached materials, which missed canonical-only sources and all
+    // layer submaterials; those decoded serially inside the writer loops).
+    let mut ddna_sources: HashSet<String> = HashSet::new();
     for (materials, material_path, geometry_path) in assets {
         let source_material_path = canonical_material_source_path(
             p4k,
@@ -4982,8 +5716,47 @@ pub(crate) fn prewarm_decomposed_textures(
         for key in texture_load_keys_from_materials(&sidecar_materials) {
             requests.insert(key);
         }
+        for material in &sidecar_materials.materials {
+            for src in normal_gloss_ddna_source_paths(material) {
+                ddna_sources.insert(src);
+            }
+            for layer in &material.layers {
+                let Some(layer_mtl) = load_mtl_cached(p4k, &mut mtl_cache, &layer.path) else {
+                    continue;
+                };
+                if let Some(layer_sub) =
+                    crate::mtl::resolve_layer_submaterial(&layer_mtl, &layer.sub_material)
+                {
+                    for src in normal_gloss_ddna_source_paths(layer_sub) {
+                        ddna_sources.insert(src);
+                    }
+                    // Layer submaterial textures were previously decoded one at
+                    // a time inside the serial writer (`layer_exports`); feed
+                    // them into the parallel prewarm with the same raw-path
+                    // keys the writer's `export_texture_asset` calls use.
+                    let mut layer_keys = Vec::new();
+                    texture_load_keys_from_material(layer_sub, &mut layer_keys);
+                    requests.extend(layer_keys);
+                }
+            }
+        }
     }
-    let jobs: Vec<(String, TextureFlavor)> = requests.into_iter().collect();
+    // Honour `--skip-existing-assets`: the writer short-circuits on
+    // `existing_asset_paths` BEFORE consulting the cache, so decoding those
+    // textures here would be paid in full and never consulted.
+    let jobs: Vec<(String, TextureFlavor)> = requests
+        .into_iter()
+        .filter(|(path, flavor)| {
+            !existing_asset_paths.is_some_and(|paths| {
+                // The PNG cache is consulted only on the writer's PNG path, so
+                // the skip key is the PNG one for either container.
+                paths.contains(
+                    &texture_relative_path(p4k, path, *flavor, texture_mip, TextureContainer::Png)
+                        .to_ascii_lowercase(),
+                )
+            })
+        })
+        .collect();
     let png_cache: PngCache = jobs
         .par_iter()
         .filter(|(path, flavor)| {
@@ -5007,8 +5780,8 @@ pub(crate) fn prewarm_decomposed_textures(
         .collect();
     // Return the source-material memo too: the serial writer seeds its own
     // `mtl_cache` from it so each `.mtl` is parsed once per export, not again
-    // during sidecar writing.
-    (png_cache, mtl_cache)
+    // during sidecar writing. `ddna_sources` feeds `prewarm_decomposed_roughness`.
+    (png_cache, mtl_cache, ddna_sources.into_iter().collect())
 }
 
 /// Parallel pre-decode of the DDNA→roughness sources the decomposed writer will
@@ -5019,30 +5792,24 @@ pub(crate) fn prewarm_decomposed_textures(
 /// `files`/`texture_cache`/`ddna_status_cache` inserts, so output is unchanged and
 /// a cache miss simply decodes serially as before.
 ///
-/// NOTE: layer submaterials resolved via `resolve_layer_submaterial` (the
-/// `.mtl`-layer branch in `extract_material_entry`) are NOT enumerated here and
-/// still decode serially on their first touch — byte-safe, partial speedup.
+/// The source set comes from `prewarm_decomposed_textures`' canonical-material
+/// walk (including layer submaterials — the former raw-material enumeration
+/// missed both, ledger amendment-11). NOT filtered by `existing_asset_paths`:
+/// the writer needs the decoded statistics for the sidecar status even when the
+/// roughness PNG itself is skipped as already-existing.
 pub(crate) fn prewarm_decomposed_roughness(
     p4k: &MappedP4k,
-    assets: &[(MtlFile, String, String)],
+    sources: &[String],
     texture_mip: u32,
     texture_container: TextureContainer,
 ) -> RoughnessCache {
     use rayon::prelude::*;
-    let mut sources: HashSet<String> = HashSet::new();
-    for (materials, _material_path, _geometry_path) in assets {
-        for material in &materials.materials {
-            for src in normal_gloss_ddna_source_paths(material) {
-                sources.insert(src);
-            }
-        }
-    }
-    let jobs: Vec<String> = sources.into_iter().collect();
-    jobs.par_iter()
+    sources
+        .par_iter()
         .map(|src| {
             (
                 src.clone(),
-                crate::pipeline::load_roughness_texture_result(
+                crate::pipeline::load_roughness_texture_status_result(
                     p4k,
                     src,
                     texture_mip,
@@ -5128,7 +5895,7 @@ fn export_ddna_roughness_asset_with_status(
     p4k: &MappedP4k,
     texture_cache: &mut HashMap<(String, TextureFlavor, TextureContainer), String>,
     ddna_status_cache: &mut HashMap<String, (Option<TextureExportRef>, TextureDerivationStatus)>,
-    roughness_cache: &RoughnessCache,
+    roughness_cache: &mut RoughnessCache,
     source_path: &str,
     texture_mip: u32,
     existing_asset_paths: Option<&HashSet<String>>,
@@ -5183,12 +5950,15 @@ fn export_ddna_roughness_asset_with_status(
     // Consult the prewarmed pure-decode cache (keyed by RAW source path) before
     // decoding. This is the ONLY roughness_cache use — the `ddna_status_cache`
     // memo above and all `files`/`texture_cache` inserts below stay serial, so a
-    // cache hit replays exactly what a cold decode would produce.
+    // cache hit replays exactly what a cold decode would produce. The entry is
+    // REMOVED on consumption (the status memo above short-circuits every repeat
+    // touch of the same raw path) so the two decoded PNG buffers per source do
+    // not stay resident for the rest of the write; a re-consult would fall back
+    // to the identical serial decode.
     let result = match roughness_cache
-        .get(source_path)
-        .cloned()
+        .remove(source_path)
         .unwrap_or_else(|| {
-            crate::pipeline::load_roughness_texture_result(
+            crate::pipeline::load_roughness_texture_status_result(
                 p4k,
                 source_path,
                 texture_mip,
@@ -5848,6 +6618,7 @@ mod tests {
 
     pub(super) fn sample_submaterial() -> SubMaterial {
         SubMaterial {
+            editable: Default::default(),
             name: "hull_panel".into(),
             shader: "LayerBlend_V2".into(),
             diffuse: [0.7, 0.7, 0.7],
@@ -6048,6 +6819,33 @@ mod tests {
     }
 
     #[test]
+    fn an_engine_texture_exports_under_data() {
+        // The export writes all assets under Data/. An engine texture keeps
+        // its game path under it, as the shader graph engine textures do.
+        assert_eq!(
+            normalize_requested_source_path("Data/engineassets/textures/perlinnoise2d.dds"),
+            "Data/Engine/engineassets/textures/perlinnoise2d.dds"
+        );
+        assert_eq!(
+            export_rooted_source_path("Engine\\EngineAssets\\Textures\\perlinNoise2d.dds"),
+            "Data/Engine/EngineAssets/Textures/perlinNoise2d.dds"
+        );
+        assert_eq!(
+            export_rooted_source_path("Data\\Objects\\Ships\\Test\\hull_diff.dds"),
+            "Data/Objects/Ships/Test/hull_diff.dds"
+        );
+        assert_eq!(
+            texture_relative_path_from_normalized(
+                &normalize_requested_source_path("engineassets/textures/perlinnoise2d.dds"),
+                TextureFlavor::Generic,
+                0,
+                TextureContainer::Png
+            ),
+            "Data/Engine/engineassets/textures/perlinnoise2d_TEX0.png"
+        );
+    }
+
+    #[test]
     fn texture_relative_paths_preserve_source_filenames() {
         assert_eq!(
             replace_extension(
@@ -6221,7 +7019,7 @@ mod tests {
             .map(|e| e.name.clone())
             .find(|n| {
                 n.to_ascii_lowercase().ends_with("_ddna.dds")
-                    && crate::pipeline::load_roughness_texture_result(&p4k, n, 0,
+                    && crate::pipeline::load_roughness_texture_status_result(&p4k, n, 0,
                     TextureContainer::Png,
                 ).is_ok()
             })
@@ -6231,16 +7029,17 @@ mod tests {
         let mut f0 = OutputFiles::new();
         let mut tc0 = HashMap::new();
         let mut sc0 = HashMap::new();
-        let empty = RoughnessCache::new();
+        let mut empty = RoughnessCache::new();
         let cold = export_ddna_roughness_asset_with_status(
-            &mut f0, &p4k, &mut tc0, &mut sc0, &empty, &src, 0, None,
+            &mut f0, &p4k, &mut tc0, &mut sc0, &mut empty, &src, 0, None,
             TextureContainer::Png,
         );
 
-        // Prewarmed path: cache pre-seeded with the pure decode result.
-        let warm_cache: RoughnessCache = std::iter::once((
+        // Prewarmed path: cache pre-seeded with the pure decode result (the
+        // status variant, exactly what `prewarm_decomposed_roughness` stores).
+        let mut warm_cache: RoughnessCache = std::iter::once((
             src.clone(),
-            crate::pipeline::load_roughness_texture_result(&p4k, &src, 0,
+            crate::pipeline::load_roughness_texture_status_result(&p4k, &src, 0,
             TextureContainer::Png,
         ),
         ))
@@ -6249,7 +7048,7 @@ mod tests {
         let mut tc1 = HashMap::new();
         let mut sc1 = HashMap::new();
         let warm = export_ddna_roughness_asset_with_status(
-            &mut f1, &p4k, &mut tc1, &mut sc1, &warm_cache, &src, 0, None,
+            &mut f1, &p4k, &mut tc1, &mut sc1, &mut warm_cache, &src, 0, None,
             TextureContainer::Png,
         );
 
@@ -6261,6 +7060,44 @@ mod tests {
         assert!(
             f1.contains_key(&rel),
             "roughness PNG must be inserted on the prewarmed path"
+        );
+        assert!(
+            warm_cache.is_empty(),
+            "the prewarmed entry must be consumed (drained) on first touch"
+        );
+    }
+
+    #[test]
+    #[ignore = "needs SC_DATA_P4K"]
+    fn gobo_exr_export_accepts_datacore_style_paths() {
+        let Ok(p) = std::env::var("SC_DATA_P4K") else {
+            return;
+        };
+        let p4k = MappedP4k::open(&p).unwrap();
+        // Find a BC6H gobo by probing `export_gobo_as_exr` itself with the
+        // P4K-native (backslashed) entry name — that form resolves on both the
+        // broken and fixed lookup — then assert the DataCore path style
+        // (forward slashes, no `Data\` prefix) that `light.projector_texture`
+        // actually carries also exports.
+        let candidate = p4k
+            .entries()
+            .iter()
+            .map(|e| e.name.clone())
+            .filter(|n| {
+                let l = n.to_ascii_lowercase();
+                l.ends_with(".dds") && (l.contains("gobo") || l.contains("projector"))
+            })
+            .find(|n| export_gobo_as_exr(&p4k, n, 0).is_some());
+        let Some(name) = candidate else {
+            panic!("no BC6H gobo/projector DDS found in this P4K — probe needs widening");
+        };
+        let datacore_style = name
+            .strip_prefix("Data\\")
+            .unwrap_or(&name)
+            .replace('\\', "/");
+        assert!(
+            export_gobo_as_exr(&p4k, &datacore_style, 0).is_some(),
+            "BC6H gobo '{datacore_style}' must export as EXR when addressed in DataCore path style"
         );
     }
 
@@ -6362,6 +7199,27 @@ mod tests {
         assert!(keys.contains(&(
             "Objects/Ships/Test/hull_ddna.dds".to_string(),
             TextureFlavor::Normal
+        )));
+    }
+
+    #[test]
+    fn texture_load_keys_from_single_material_matches_layer_walk_needs() {
+        // The prewarm layer walk feeds each resolved layer SUBMATERIAL through
+        // this collector; it must yield the same slot/diffuse/normal keys the
+        // whole-file collector yields for a top-level submaterial.
+        let material = sample_submaterial();
+        let mut keys = Vec::new();
+        texture_load_keys_from_material(&material, &mut keys);
+        let whole_file = texture_load_keys_from_materials(&MtlFile {
+            materials: vec![sample_submaterial()],
+            source_path: None,
+            paint_override: None,
+            material_set: Default::default(),
+        });
+        assert_eq!(keys, whole_file);
+        assert!(keys.contains(&(
+            "Objects/Ships/Test/hull_diff.dds".to_string(),
+            TextureFlavor::Generic
         )));
     }
 
@@ -7333,7 +8191,7 @@ mod tests {
             material_set: Default::default(),
         };
         let mesh = sample_mesh(vec![
-            crate::types::SubMesh {
+            crate::types::SubMesh { zone: None,
                 material_name: Some("proxy".into()),
                 material_id: 0,
                 source_material_id: None,
@@ -7343,7 +8201,7 @@ mod tests {
                 num_vertices: 3,
                 node_parent_index: 0,
             },
-            crate::types::SubMesh {
+            crate::types::SubMesh { zone: None,
                 material_name: Some("glass".into()),
                 material_id: 2,
                 source_material_id: None,
@@ -7353,7 +8211,7 @@ mod tests {
                 num_vertices: 3,
                 node_parent_index: 0,
             },
-            crate::types::SubMesh {
+            crate::types::SubMesh { zone: None,
                 material_name: Some("hull".into()),
                 material_id: 1,
                 source_material_id: None,
@@ -7365,7 +8223,7 @@ mod tests {
             },
         ]);
 
-        let view = build_decomposed_material_view(&mesh, Some(&materials), None, false, true);
+        let view = build_decomposed_material_view(&mesh, Some(&materials), None, false, true, &BTreeSet::new());
         let filtered_materials = view.sidecar_materials.expect("filtered sidecar materials");
         let glb_materials = view.glb_materials.expect("filtered glb materials");
 
@@ -7410,7 +8268,7 @@ mod tests {
             material_set: Default::default(),
         };
         let mesh = sample_mesh(vec![
-            crate::types::SubMesh {
+            crate::types::SubMesh { zone: None,
                 material_name: Some("proxy".into()),
                 material_id: 0,
                 source_material_id: None,
@@ -7420,7 +8278,7 @@ mod tests {
                 num_vertices: 3,
                 node_parent_index: 1,
             },
-            crate::types::SubMesh {
+            crate::types::SubMesh { zone: None,
                 material_name: Some("hull".into()),
                 material_id: 1,
                 source_material_id: None,
@@ -7430,7 +8288,7 @@ mod tests {
                 num_vertices: 3,
                 node_parent_index: 0,
             },
-            crate::types::SubMesh {
+            crate::types::SubMesh { zone: None,
                 material_name: Some("decal".into()),
                 material_id: 2,
                 source_material_id: None,
@@ -7443,7 +8301,7 @@ mod tests {
         ]);
         let nmc = sample_nmc(&["body", "proxy_mount"]);
 
-        let view = build_decomposed_material_view(&mesh, Some(&materials), Some(&nmc), false, true);
+        let view = build_decomposed_material_view(&mesh, Some(&materials), Some(&nmc), false, true, &BTreeSet::new());
         let sidecar = view.sidecar_materials.expect("sidecar materials");
         let glb_materials = view.glb_materials.expect("glb materials (used-only)");
 
@@ -7495,7 +8353,7 @@ mod tests {
             material_set: Default::default(),
         };
         let mesh = sample_mesh(vec![
-            crate::types::SubMesh {
+            crate::types::SubMesh { zone: None,
                 material_name: Some("hull".into()),
                 material_id: 0,
                 source_material_id: None,
@@ -7505,7 +8363,7 @@ mod tests {
                 num_vertices: 3,
                 node_parent_index: 0,
             },
-            crate::types::SubMesh {
+            crate::types::SubMesh { zone: None,
                 material_name: Some("trim".into()),
                 material_id: 1,
                 source_material_id: None,
@@ -7522,7 +8380,7 @@ mod tests {
         };
 
         let view =
-            build_decomposed_material_view(&mesh, Some(&materials), Some(&empty_nmc), false, true);
+            build_decomposed_material_view(&mesh, Some(&materials), Some(&empty_nmc), false, true, &BTreeSet::new());
 
         assert_eq!(view.mesh.submeshes.len(), 2);
         assert_eq!(
@@ -7553,7 +8411,7 @@ mod tests {
             material_set: Default::default(),
         };
         let mesh = sample_mesh(vec![
-            crate::types::SubMesh {
+            crate::types::SubMesh { zone: None,
                 material_name: Some("proxy_shield".into()),
                 material_id: 0,
                 source_material_id: None,
@@ -7563,7 +8421,7 @@ mod tests {
                 num_vertices: 3,
                 node_parent_index: 0,
             },
-            crate::types::SubMesh {
+            crate::types::SubMesh { zone: None,
                 material_name: Some("broken".into()),
                 material_id: 9,
                 source_material_id: None,
@@ -7573,7 +8431,7 @@ mod tests {
                 num_vertices: 3,
                 node_parent_index: 0,
             },
-            crate::types::SubMesh {
+            crate::types::SubMesh { zone: None,
                 material_name: Some("hull".into()),
                 material_id: 1,
                 source_material_id: None,
@@ -7585,7 +8443,7 @@ mod tests {
             },
         ]);
 
-        let view = build_decomposed_material_view(&mesh, Some(&materials), None, false, true);
+        let view = build_decomposed_material_view(&mesh, Some(&materials), None, false, true, &BTreeSet::new());
         let filtered_materials = view.sidecar_materials.expect("filtered sidecar materials");
         let glb_materials = view.glb_materials.expect("filtered glb materials");
 
@@ -7612,7 +8470,7 @@ mod tests {
             material_set: Default::default(),
         };
         let mesh = sample_mesh(vec![
-            crate::types::SubMesh {
+            crate::types::SubMesh { zone: None,
                 material_name: Some("hull".into()),
                 material_id: 0,
                 source_material_id: None,
@@ -7622,7 +8480,7 @@ mod tests {
                 num_vertices: 3,
                 node_parent_index: 0,
             },
-            crate::types::SubMesh {
+            crate::types::SubMesh { zone: None,
                 material_name: Some("hull".into()),
                 material_id: 0,
                 source_material_id: None,
@@ -7636,7 +8494,7 @@ mod tests {
         let nmc = sample_nmc(&["body", "shield_geo"]);
 
         let filtered =
-            build_decomposed_material_view(&mesh, Some(&materials), Some(&nmc), false, false);
+            build_decomposed_material_view(&mesh, Some(&materials), Some(&nmc), false, false, &BTreeSet::new());
         assert_eq!(filtered.mesh.submeshes.len(), 2);
         assert_eq!(
             filtered.glb_nmc.as_ref().map(|combo| combo.nodes.len()),
@@ -7656,7 +8514,7 @@ mod tests {
             material_set: Default::default(),
         };
         let mesh = sample_mesh(vec![
-            crate::types::SubMesh {
+            crate::types::SubMesh { zone: None,
                 material_name: Some("hull".into()),
                 material_id: 0,
                 source_material_id: None,
@@ -7666,7 +8524,7 @@ mod tests {
                 num_vertices: 3,
                 node_parent_index: 0,
             },
-            crate::types::SubMesh {
+            crate::types::SubMesh { zone: None,
                 material_name: Some("hull".into()),
                 material_id: 0,
                 source_material_id: None,
@@ -7680,7 +8538,7 @@ mod tests {
         let nmc = sample_nmc(&["body", "sheild_arm_a_geo"]);
 
         let filtered =
-            build_decomposed_material_view(&mesh, Some(&materials), Some(&nmc), false, false);
+            build_decomposed_material_view(&mesh, Some(&materials), Some(&nmc), false, false, &BTreeSet::new());
         assert_eq!(filtered.mesh.submeshes.len(), 2);
         assert_eq!(
             filtered.glb_nmc.as_ref().map(|combo| combo.nodes.len()),
@@ -7699,7 +8557,7 @@ mod tests {
             paint_override: None,
             material_set: Default::default(),
         };
-        let mesh = sample_mesh(vec![crate::types::SubMesh {
+        let mesh = sample_mesh(vec![crate::types::SubMesh { zone: None,
             material_name: Some("hull".into()),
             material_id: 0,
             source_material_id: None,
@@ -7712,7 +8570,7 @@ mod tests {
         let nmc = sample_nmc(&["body", "hardpoint_weapon_mining"]);
 
         let filtered =
-            build_decomposed_material_view(&mesh, Some(&materials), Some(&nmc), false, false);
+            build_decomposed_material_view(&mesh, Some(&materials), Some(&nmc), false, false, &BTreeSet::new());
 
         assert_eq!(filtered.mesh.submeshes.len(), 1);
         assert_eq!(
@@ -7744,7 +8602,7 @@ mod tests {
         let stamp = files
             .get("Packages/Synthetic/.export_stamp.json")
             .expect("stamp written in the package");
-        let value: serde_json::Value = serde_json::from_slice(stamp).expect("stamp parses");
+        let value: serde_json::Value = serde_json::from_slice(&stamp).expect("stamp parses");
         assert_eq!(value["schema_version"], 2);
         assert_eq!(value["archive_build_id"], "synthetic-build");
         assert_eq!(value["exporter"]["source_sha256"], crate::export_stamp::SOURCE_SHA256);
@@ -7789,6 +8647,44 @@ mod tests {
         assert_eq!(second, "scene.json");
         assert_ne!(third, "scene.json");
         assert_eq!(files.len(), 2);
+    }
+
+    #[test]
+    fn streamed_inserts_write_to_disk_and_keep_dedup_semantics() {
+        let root = std::env::temp_dir().join(format!(
+            "sb_stream_test_{}_{}",
+            std::process::id(),
+            std::thread::current().name().unwrap_or("t").replace("::", "_")
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let mut of = OutputFiles::with_stream_root(Some(root.clone()));
+
+        // Streamed insert lands on disk immediately; map keeps only a marker.
+        let p = of.insert_canonical_streamed("Data/Tex/a.png".to_string(), vec![1, 2, 3]);
+        assert_eq!(p, "Data/Tex/a.png");
+        assert_eq!(std::fs::read(root.join("Data/Tex/a.png")).unwrap(), vec![1, 2, 3]);
+        assert_eq!(of.get("Data/Tex/a.png"), Some(vec![1, 2, 3]));
+
+        // Identical re-insert dedupes to the same path without a rewrite.
+        let p2 = of.insert_canonical_streamed("Data/Tex/a.png".to_string(), vec![1, 2, 3]);
+        assert_eq!(p2, "Data/Tex/a.png");
+        // Different bytes at the same path hash to a variant, matching the
+        // in-memory collision semantics.
+        let p3 = of.insert_canonical_streamed("Data/Tex/a.png".to_string(), vec![9]);
+        assert_ne!(p3, "Data/Tex/a.png");
+        assert_eq!(std::fs::read(root.join(&p3)).unwrap(), vec![9]);
+
+        // Mixed: a mem insert colliding with a streamed entry compares
+        // byte-exactly via read-back.
+        let p4 = of.insert_canonical("Data/Tex/a.png".to_string(), vec![1, 2, 3]);
+        assert_eq!(p4, "Data/Tex/a.png");
+
+        // Case canonicalization applies before the disk write.
+        let p5 = of.insert_canonical_streamed("data/tex/b.png".to_string(), vec![7]);
+        assert_eq!(p5, "Data/Tex/b.png");
+        assert!(root.join("Data/Tex/b.png").is_file());
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -7844,6 +8740,7 @@ mod tests {
                     links: vec!["target-id".into()],
                     loadout_owner_entity_id: None,
                     item_port_name: None,
+                    brush_key: None,
                 },
                 ui_bindings: Vec::new(),
                 transform: [
@@ -7855,7 +8752,23 @@ mod tests {
                 palette_id: None,
             }],
             lights: vec![serde_json::json!({ "name": "light_a" })],
+            environment_probes: vec![serde_json::json!({ "name": "probe_a" })],
+            fog_volumes: vec![serde_json::json!({ "name": "fog_a" })],
             room_volumes: vec![serde_json::json!({ "kind": "box" })],
+            projector_refusals: vec![crate::SceneProjectorRefusal {
+                source_soc: "synthetic.soc".into(), source_chunk_id: 71,
+                refusal: crate::ProjectorRefusal { record_offset: Some(77), reason: "synthetic_refusal".into() },
+            }],
+            projectors: vec![crate::SceneProjector {
+                 source_to_container_transform: glam::Mat4::from_translation(
+                    glam::Vec3::new(23., 34., 45.)
+                ).to_cols_array_2d(),
+                 ..crate::SceneProjector::new("synthetic.soc".into(), 71, crate::IncludedObjects::from_bytes(
+                    &crate::included_objects::projector_tests::chunk(
+                        &crate::included_objects::projector_tests::record(), 136
+                    )
+                ).unwrap().projectors.remove(0), None)
+            }],
             proximity_sensors: vec![serde_json::json!({ "entity_id": "sensor-id", "links": ["door-id"] })],
         };
 
@@ -7910,6 +8823,23 @@ mod tests {
             serde_json::json!("Data/Objects/Ships/Test/interior_panel.glb")
         );
         // Container entity identity: joins links, sensors and loadout items.
+        let refusal = &value["interiors"][0]["projector_refusals"][0];
+        assert_eq!(refusal["source_soc"], "synthetic.soc");
+        assert_eq!(refusal["source_chunk_id"], 71);
+        assert_eq!(refusal["refusal"]["record_offset"], 77);
+        assert_eq!(refusal["refusal"]["reason"], "synthetic_refusal");
+        let projector = &value["interiors"][0]["projectors"][0];
+        assert_eq!(projector["source_soc"], "synthetic.soc");
+        assert_eq!(projector["source_chunk_id"], 71);
+        assert_eq!(projector["authored"]["position"], serde_json::json!([3.25, -7.5, 2.125]));
+        assert_eq!(projector["authored"]["material_path"], "synthetic/projector");
+        assert_eq!(projector["authored"]["unknown_tail"], serde_json::json!([1,2,3,4,5,6]));
+        assert_eq!(projector["source_to_container_transform"][3], serde_json::json!([23.,34.,45.,1.]));
+        assert_eq!(projector["refusals"], serde_json::json!([
+            "projector_unknown_fields", "projector_instance_opacity_unavailable",
+            "projector_draw_order_unproved", "projector_box_unproved"
+        ]));
+        assert!(projector["projection_box"].is_null());
         let placement = &value["interiors"][0]["placements"][0];
         assert_eq!(placement["entity_id"], "door-id");
         assert_eq!(placement["entity_class_guid"], "1234");
@@ -7920,6 +8850,8 @@ mod tests {
             value["interiors"][0]["proximity_sensors"][0]["links"],
             serde_json::json!(["door-id"])
         );
+        assert_eq!(value["interiors"][0]["environment_probes"][0]["name"], "probe_a");
+        assert_eq!(value["interiors"][0]["fog_volumes"][0]["name"], "fog_a");
         assert_eq!(
             value["package_rule"]["package_dir"],
             serde_json::json!("Packages/ARGO MOLE")
@@ -8024,6 +8956,10 @@ mod tests {
             value["controls"]["engine_glow"]["targets"][0]["source_material_index"],
             serde_json::json!(7)
         );
+        // WOR-1958: the links are tag effects (`Thrust`, `AfterBurn`); an idle
+        // ship has no tag set, so no link writes Glow and each target keeps
+        // its `static_glow`. The export's state is that idle ship.
+        assert_eq!(value["controls"]["engine_glow"]["default_state"], "idle");
     }
 
     #[test]
@@ -8040,7 +8976,7 @@ mod tests {
             paint_override: None,
             material_set: Default::default(),
         };
-        let mesh = sample_mesh(vec![crate::types::SubMesh {
+        let mesh = sample_mesh(vec![crate::types::SubMesh { zone: None,
             material_name: Some("Glow_Thrusters".into()),
             material_id: 0,
             source_material_id: Some(5),
@@ -8078,7 +9014,7 @@ mod tests {
             paint_override: None,
             material_set: Default::default(),
         };
-        let mesh = sample_mesh(vec![crate::types::SubMesh {
+        let mesh = sample_mesh(vec![crate::types::SubMesh { zone: None,
             material_name: None,
             material_id: 0,
             source_material_id: Some(7),
@@ -8117,6 +9053,7 @@ mod tests {
             no_rotation: false,
             offset_position: [0.0; 3],
             offset_rotation: [0.0; 3],
+            offset_in_owner_frame: false,
             detach_direction: [0.0; 3],
             port_flags: String::new(),
             ui_bindings: Vec::new(),
@@ -8271,6 +9208,7 @@ mod tests {
             no_rotation: true,
             offset_position: [0.0; 3],
             offset_rotation: [0.0; 3],
+            offset_in_owner_frame: false,
             detach_direction: [0.0; 3],
             port_flags: "Docking_Request_Accepting".to_string(),
             ui_bindings: Vec::new(),
@@ -8282,6 +9220,87 @@ mod tests {
         assert!((offset.x - 0.01448).abs() < 0.0001);
         assert!((offset.y - 3.24666).abs() < 0.0001);
         assert!((offset.z - 0.74132).abs() < 0.0001);
+    }
+
+    /// A component port with no helper (an entity attachment) authors its offset
+    /// in the ship's frame. Here the offset equals the world transform of the
+    /// `hardpoint_cooler_02` helper under a displaced `body` node, so the item
+    /// must land on the helper, not at helper + offset (WOR-1640, Hyun coolers).
+    #[test]
+    fn owner_frame_offset_is_not_applied_on_top_of_the_port_helper() {
+        let body = glam::Mat4::from_translation(glam::Vec3::new(0.0, -6.48, 7.86));
+        let helper_local = glam::Mat4::from_rotation_translation(
+            glam::Quat::from_euler(
+                glam::EulerRot::XYZ,
+                137.793_f32.to_radians(),
+                (-61.996_f32).to_radians(),
+                38.687_f32.to_radians(),
+            ),
+            glam::Vec3::new(-2.31, -8.949, 4.791),
+        );
+        let helper_world = body * helper_local;
+        let rows = |m: glam::Mat4| {
+            let r = m.transpose().to_cols_array_2d();
+            [r[0], r[1], r[2]]
+        };
+        let identity = rows(glam::Mat4::IDENTITY);
+        let root_nmc = NodeMeshCombo {
+            nodes: vec![
+                test_nmc_node("ship", None, identity),
+                test_nmc_node("body", Some(0), rows(body)),
+                // NMC `bone_to_world` holds the parent-relative transform.
+                test_nmc_node("hardpoint_cooler_02", Some(1), rows(helper_local)),
+            ],
+            material_indices: Vec::new(),
+        };
+        let mut builder = GlbBuilder::new();
+        let dummy_packed = PackedMeshInfo {
+            mesh_idx: 0,
+            newly_added_flat_mesh: false,
+            vertex: crate::gltf::VertexAccessors::default(),
+            submesh_mat_indices: Vec::new(),
+            submesh_idx_accessors: Vec::new(),
+        };
+        let scene_nodes: Vec<json::Index<json::Node>> = builder
+            .build_nmc_hierarchy(&dummy_packed, &root_nmc, &[], false)
+            .into_iter()
+            .map(json::Index::new)
+            .collect();
+        let (_, _, helper_translation) = helper_world.to_scale_rotation_translation();
+        let child = EntityPayload {
+            mesh: empty_test_mesh(),
+            materials: None,
+            textures: None,
+            nmc: None,
+            palette: None,
+            geometry_path: String::new(),
+            material_path: String::new(),
+            bones: Vec::new(),
+            skeleton_source_path: None,
+            entity_name: "cooler".to_string(),
+            entity_category: None,
+            attach_def_type: None,
+            parent_node_name: "hardpoint_cooler_02".to_string(),
+            parent_entity_name: "EntityClassDefinition.Ship".to_string(),
+            no_rotation: true,
+            offset_position: helper_translation.to_array(),
+            offset_rotation: [137.793, -61.996, 38.687],
+            offset_in_owner_frame: true,
+            detach_direction: [0.0; 3],
+            port_flags: String::new(),
+            ui_bindings: Vec::new(),
+        };
+
+        let local = glam::Mat4::from_cols_array(&no_rotation_child_local_matrix(
+            &builder,
+            &scene_nodes,
+            &child,
+        ));
+
+        assert!(
+            local.abs_diff_eq(glam::Mat4::IDENTITY, 1e-3),
+            "item should sit on its helper, got local {local:?}"
+        );
     }
 
     #[test]
@@ -8327,7 +9346,7 @@ mod tests {
         };
 
         let mesh = sample_mesh(vec![
-            crate::types::SubMesh {
+            crate::types::SubMesh { zone: None,
                 material_name: Some("hull".into()),
                 material_id: 1,
                 source_material_id: None,
@@ -8337,7 +9356,7 @@ mod tests {
                 num_vertices: 3,
                 node_parent_index: 0,
             },
-            crate::types::SubMesh {
+            crate::types::SubMesh { zone: None,
                 material_name: Some("decal".into()),
                 material_id: 2,
                 source_material_id: None,
@@ -8349,7 +9368,7 @@ mod tests {
             },
         ]);
 
-        let view = build_decomposed_material_view(&mesh, Some(&materials), None, false, false);
+        let view = build_decomposed_material_view(&mesh, Some(&materials), None, false, false, &BTreeSet::new());
 
         // GLB submesh 0 → hull (original index 1)
         assert_eq!(
@@ -8396,7 +9415,7 @@ mod tests {
         };
 
         // Only hull (0) is referenced by the mesh.
-        let mesh = sample_mesh(vec![crate::types::SubMesh {
+        let mesh = sample_mesh(vec![crate::types::SubMesh { zone: None,
             material_name: Some("hull".into()),
             material_id: 0,
             source_material_id: None,
@@ -8407,7 +9426,7 @@ mod tests {
             node_parent_index: 0,
         }]);
 
-        let view = build_decomposed_material_view(&mesh, Some(&materials), None, false, false);
+        let view = build_decomposed_material_view(&mesh, Some(&materials), None, false, false, &BTreeSet::new());
 
         // sidecar should contain the non-hidden set: hull (orig 0) + decal (orig 2)
         let sidecar = view.sidecar_materials.as_ref().expect("sidecar materials");
@@ -8437,7 +9456,7 @@ mod tests {
             material_set: Default::default(),
         };
 
-        let mesh_a = sample_mesh(vec![crate::types::SubMesh {
+        let mesh_a = sample_mesh(vec![crate::types::SubMesh { zone: None,
             material_name: Some("exterior".into()),
             material_id: 0,
             source_material_id: None,
@@ -8447,7 +9466,7 @@ mod tests {
             num_vertices: 3,
             node_parent_index: 0,
         }]);
-        let mesh_b = sample_mesh(vec![crate::types::SubMesh {
+        let mesh_b = sample_mesh(vec![crate::types::SubMesh { zone: None,
             material_name: Some("interior".into()),
             material_id: 1,
             source_material_id: None,
@@ -8458,8 +9477,8 @@ mod tests {
             node_parent_index: 0,
         }]);
 
-        let view_a = build_decomposed_material_view(&mesh_a, Some(&materials), None, false, false);
-        let view_b = build_decomposed_material_view(&mesh_b, Some(&materials), None, false, false);
+        let view_a = build_decomposed_material_view(&mesh_a, Some(&materials), None, false, false, &BTreeSet::new());
+        let view_b = build_decomposed_material_view(&mesh_b, Some(&materials), None, false, false, &BTreeSet::new());
 
         // Both sidecars must contain the same non-hidden set and same original indices.
         let sidecar_a = view_a.sidecar_materials.as_ref().expect("sidecar A");
@@ -8484,6 +9503,61 @@ mod tests {
         assert_eq!(view_a.sidecar_original_indices, vec![0u32, 1u32]);
     }
 
+    #[test]
+    fn sidecar_material_view_matches_full_view() {
+        // The mesh-free helper must reproduce the full view's sidecar pair for
+        // every branch: no materials, include_nodraw, hidden materials, and a
+        // mesh-triggered compaction (which the helper never sees — the full
+        // view returns the pre-compaction non-hidden set for the sidecar).
+        let mut hull = sample_submaterial();
+        hull.name = "hull".into();
+        let mut hidden = sample_submaterial();
+        hidden.name = "proxy".into();
+        hidden.shader = "NoDraw".into();
+        hidden.is_nodraw = true;
+        let mut decal = sample_submaterial();
+        decal.name = "decal".into();
+
+        let materials = MtlFile {
+            materials: vec![hull, hidden, decal],
+            source_path: Some("Data/Objects/Ships/Test/hull.mtl".into()),
+            paint_override: None,
+            material_set: Default::default(),
+        };
+        // Mesh referencing only material 0 → hide-filter AND compaction fire.
+        let mesh = sample_mesh(vec![crate::types::SubMesh { zone: None,
+            material_name: Some("hull".into()),
+            material_id: 0,
+            source_material_id: None,
+            first_index: 0,
+            num_indices: 3,
+            first_vertex: 0,
+            num_vertices: 3,
+            node_parent_index: 0,
+        }]);
+
+        for include_nodraw in [false, true] {
+            let full =
+                build_decomposed_material_view(&mesh, Some(&materials), None, include_nodraw, false, &BTreeSet::new());
+            let (sidecar, indices) = sidecar_material_view(Some(&materials), include_nodraw, &BTreeSet::new());
+            assert_eq!(
+                format!("{sidecar:?}"),
+                format!("{:?}", full.sidecar_materials),
+                "sidecar materials must match full view (include_nodraw={include_nodraw})"
+            );
+            assert_eq!(
+                indices, full.sidecar_original_indices,
+                "sidecar indices must match full view (include_nodraw={include_nodraw})"
+            );
+        }
+
+        // No materials → (None, []) on both paths.
+        let full = build_decomposed_material_view(&mesh, None, None, false, false, &BTreeSet::new());
+        let (sidecar, indices) = sidecar_material_view(None, false, &BTreeSet::new());
+        assert_eq!(format!("{sidecar:?}"), format!("{:?}", full.sidecar_materials));
+        assert_eq!(indices, full.sidecar_original_indices);
+    }
+
     // Phase 58 invariants (source-vs-geometry identity, mip encoding) and the
     // former `_normalizes_case` casing check now live in the data-gated
     // `path_builders_use_p4k_entry_casing_regardless_of_input_case` test above:
@@ -8491,6 +9565,16 @@ mod tests {
     // casing (there is no in-memory archive to assert literal casing against).
 }
 
+#[path = "decomposed_holo_card.rs"]
+mod holo_card;
+
+#[path = "decomposed_env_probes.rs"]
+mod env_probes;
+
 #[cfg(test)]
 #[path = "decomposed_texture_tests.rs"]
 mod texture_container_tests;
+
+#[cfg(test)]
+#[path = "decomposed_paint_drawn_tests.rs"]
+mod paint_drawn_tests;

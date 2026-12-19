@@ -92,6 +92,7 @@ fn synthetic_hybrid_document() -> UiIrDocument {
             anchor: [0.0, 0.0],
             pivot: [0.0, 0.0],
             rotation_deg: None,
+            radial: None,
             authored_position: [12.0, 10.0],
             authored_size: [
                 UiIrValue::Fixed { value: 96.0 },
@@ -136,6 +137,7 @@ fn synthetic_hybrid_document() -> UiIrDocument {
             primitive_material: None,
             primitive_uv_start: None,
             primitive_uv_size: None,
+            list_static_entries: None,
             asset_layout: None,
             custom_shape: None,
             style_tag_uuids: Vec::new(),

@@ -12,6 +12,13 @@ mod engine_01;
 mod engine_02;
 mod engine_03;
 mod engine_04;
+#[cfg(test)]
+mod brand_inherit_tests;
+#[cfg(test)]
+mod brand_over_embedded_tests;
+#[cfg(test)]
+mod static_array_tests;
+mod canvas_swap;
 
 pub use engine_01::*;
 // engines 02–04 currently export no `pub` items — their cross-module surface
@@ -19,3 +26,4 @@ pub use engine_01::*;
 pub(crate) use engine_02::*;
 pub(crate) use engine_03::*;
 pub(crate) use engine_04::*;
+pub(crate) use canvas_swap::*;

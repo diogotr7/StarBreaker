@@ -257,3 +257,61 @@ fn resolver() -> BindingResolver {
         assert_eq!(out.as_deref(), Some("3.5K"));
     }
 
+
+/// Debug-log capture for the label-miss tests: the fleet scoreboard counts the
+/// `unresolved labelProperties.label` debug lines as missing localization keys.
+mod label_miss_log {
+    use std::sync::{Mutex, Once};
+
+    static LINES: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    static INIT: Once = Once::new();
+
+    struct Capture;
+    impl log::Log for Capture {
+        fn enabled(&self, _: &log::Metadata) -> bool {
+            true
+        }
+        fn log(&self, record: &log::Record) {
+            let msg = record.args().to_string();
+            if msg.contains("unresolved labelProperties.label") {
+                LINES.lock().unwrap().push(msg);
+            }
+        }
+        fn flush(&self) {}
+    }
+
+    /// Lines logged so far that mention `key` (keys are unique per test).
+    pub(super) fn lines_for(key: &str) -> usize {
+        INIT.call_once(|| {
+            let _ = log::set_logger(&Capture);
+            log::set_max_level(log::LevelFilter::Debug);
+        });
+        LINES.lock().unwrap().iter().filter(|l| l.contains(key)).count()
+    }
+}
+
+/// A key that IS in the localization table with an empty value (the game INI
+/// has `LOC_EMPTY=` and the registry maps `LOC_PLACEHOLDER` to "") is resolved,
+/// not missing: it must not be logged as an unresolved key (WOR-2010: all 978
+/// "missing keys" in the WOR-1814 fleet table were these two sentinels).
+#[test]
+fn empty_valued_label_key_is_not_logged_as_unresolved() {
+    label_miss_log::lines_for("");
+    let r = resolver();
+    let mut defaults = DefaultValueRegistry::default();
+    defaults.merge_localization([("wor2010_empty_sentinel".to_string(), String::new())].into());
+    let raw = json!({"labelProperties": {"label": "@WOR2010_Empty_Sentinel"}});
+    assert_eq!(r.resolve_text_detailed(0, &raw, &defaults).text, "");
+    assert_eq!(label_miss_log::lines_for("WOR2010_Empty_Sentinel"), 0);
+}
+
+/// A key absent from the localization table is a real miss and stays logged.
+#[test]
+fn absent_label_key_is_logged_as_unresolved() {
+    label_miss_log::lines_for("");
+    let r = resolver();
+    let defaults = DefaultValueRegistry::default();
+    let raw = json!({"labelProperties": {"label": "@WOR2010_Absent_Key"}});
+    r.resolve_text_detailed(0, &raw, &defaults);
+    assert_eq!(label_miss_log::lines_for("WOR2010_Absent_Key"), 1);
+}

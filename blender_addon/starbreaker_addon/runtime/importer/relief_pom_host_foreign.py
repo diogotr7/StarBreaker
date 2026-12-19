@@ -1,0 +1,410 @@
+"""Relief POM decal faces whose host is another object's surface (WOR-2524, WOR-2528).
+
+The exporter binds each POM decal face to a host in its own mesh (``docs/decomposed-export-
+contract.md``, "Decal host split"): it sees one mesh at a time. The game blends a mesh decal
+over the surface under each pixel, whatever object it belongs to: a lens frame sits in a hole
+of the wing panel that the decal strip lies on, so the strip over the frame must take the
+frame's host, not the wing paint the exporter found beside it.
+
+This package pass runs after every object has its materials. One world-space ray tree holds
+the host triangles of every rendered object. From each relief POM face, the same rays as the
+exporter (down the face normal, up only when the ray down meets nothing, no further than the
+face's size; through a triangle that faces away from the decal, WOR-2657) find the first
+host. A face whose first host is another object's surface moves
+to a slot that draws the clone of that host material
+(``relief_pom_host_binding.ensure_relief_pom_host_clone``), and its corners get that surface's
+values in the ``starbreaker_decal_host_*`` layers (``HOST_LAYER_NAMES``); its own values in the
+graph layers do not change. Faces over their own mesh, and faces no ray meets, keep the
+exporter's binding. One ray per face cannot see a face that lies half over another object
+(WOR-2594): first, a face whose sample points (inside it, and near each corner) meet the hosts
+of more than one object is cut along those other objects' host borders
+(``relief_pom_host_foreign_cut``), as the exporter cuts along its own mesh's borders; then the
+tree is built again and each part binds by its own ray. Only an object with such a face gets its own copy of the mesh (the others
+stay linked). The mesh records the slots this pass adds (``PROP_DECAL_FOREIGN_HOST_SLOTS``). A
+palette rebuild gives those slots no .mtl ID (their mesh material is a generated clone), so it
+leaves the old clone in them; ``_restore_generated_decal_host_variant_polygons`` moves their
+faces back to the first slot of the decal, and E2-Lite can give that slot an object-wide host
+variant. So the pass finds a relief face in any slot that draws the decal or a variant of it,
+and puts each new clone in an added slot that holds no clone wanted now; an added slot left
+with no face is emptied. Idempotent: the slot count stays the same over palette changes.
+
+- ``bind_relief_pom_foreign_hosts(importer, package_root)`` -> faces bound to another
+  object's host.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from ..constants import PROP_DECAL_FOREIGN_HOST_SLOTS, PROP_DECAL_HOST_SLOTS
+from ..relief_pom_host import host_corner_values
+from . import relief_pom_host_binding as binding
+from .graph_emit import COLOR_ATTRIBUTE
+from .relief_pom_host_foreign_cut import cut_at_foreign_borders
+from .relief_pom_host_material import HOST_LAYER_NAMES
+
+#: How far a corner sample point moves toward the point inside the face, so that it lies
+#: inside the face and not on an edge shared with the host border (WOR-2594).
+_CORNER_INSET = 0.1
+
+#: How far (metres) a ray starts past a back face it went through, so that it does not meet
+#: that face again: the tree holds single-precision points, about 1 um apart at a ship's
+#: size (WOR-2657).
+_PAST_BACK_FACE = 1e-5
+
+
+def _host_slots(importer: Any, obj: Any) -> dict[int, Any]:
+    """Slot index -> material, for the slots of ``obj`` that a mesh decal can blend over."""
+    return {
+        index: slot.material
+        for index, slot in enumerate(obj.material_slots)
+        if importer._material_is_mesh_decal_host_candidate(slot.material)
+    }
+
+
+def _relief_decal(importer: Any, material: Any) -> Any:
+    """The relief POM decal that a slot material draws (the decal itself, or the decal of a
+    generated host variant: a relief clone, or the object-wide variant E2-Lite gives a decal
+    slot after a rebuild), or None."""
+    if material is None:
+        return None
+    if importer._material_is_decal_host_variant(material):
+        material = importer._decal_host_variant_base_material(material)
+    return material if importer._relief_pom_multiplies_host(material) else None
+
+
+def _world_host_tree(meshes: list[Any], host_slots: list[dict[int, Any]]) -> tuple[Any, list[tuple[int, int, int]]]:
+    """One world-space ray tree over the host triangles of every object of ``meshes``, and
+    (object number, loop triangle index, material slot) of each tree triangle. Array reads: a ship has
+    millions of triangles. Tree triangle normals face the side the game draws, also on an object
+    placed with a mirror."""
+    import numpy as np
+    from mathutils.bvhtree import BVHTree
+
+    points, triangles, owners = [], [], []
+    base = 0
+    for number, obj in enumerate(meshes):
+        mesh = obj.data
+        if not host_slots[number] or not len(mesh.polygons):
+            continue
+        mesh.calc_loop_triangles()
+        count = len(mesh.loop_triangles)
+        polygon_of = np.empty(count, np.int32)
+        mesh.loop_triangles.foreach_get("polygon_index", polygon_of)
+        materials = np.empty(len(mesh.polygons), np.int32)
+        mesh.polygons.foreach_get("material_index", materials)
+        keep = np.flatnonzero(np.isin(materials[polygon_of], list(host_slots[number])))
+        if not len(keep):
+            continue
+        corners = np.empty(3 * count, np.int32)
+        mesh.loop_triangles.foreach_get("vertices", corners)
+        corners = corners.reshape(-1, 3)[keep]
+        co = np.empty(3 * len(mesh.vertices), np.float64)
+        mesh.vertices.foreach_get("co", co)
+        matrix = np.array(obj.matrix_world)
+        used, local = np.unique(corners, return_inverse=True)
+        points.append(co.reshape(-1, 3)[used] @ matrix[:3, :3].T + matrix[:3, 3])
+        local = local.reshape(-1, 3)
+        if np.linalg.det(matrix[:3, :3]) < 0.0:
+            # A mirror turns the winding round; keep tree normals on the side the game draws.
+            local = local[:, ::-1]
+        triangles.append(local + base)
+        owners.extend((number, int(t), int(slot)) for t, slot in zip(keep, materials[polygon_of[keep]]))
+        base += len(used)
+    if not triangles:
+        return None, []
+    tree = BVHTree.FromPolygons(
+        np.concatenate(points).tolist(), np.concatenate(triangles).tolist(), all_triangles=True
+    )
+    return tree, owners
+
+
+def _face_size(mesh: Any, polygon: Any) -> float:
+    """The largest distance of a corner from the first corner (the exporter's ray reach)."""
+    first = mesh.vertices[polygon.vertices[0]].co
+    return max((mesh.vertices[v].co - first).length for v in polygon.vertices)
+
+
+def _points_inside(mesh: Any, faces: set[int]) -> dict[int, Any]:
+    """A point inside each face: the centre of its largest loop triangle (the centre of a
+    concave cut part can lie over the other host)."""
+    best: dict[int, tuple[float, Any]] = {}
+    for triangle in mesh.loop_triangles:
+        face = triangle.polygon_index
+        if face in faces and (face not in best or triangle.area > best[face][0]):
+            best[face] = (triangle.area, triangle.center)
+    return {face: center for face, (_area, center) in best.items()}
+
+
+def _first_host(tree: Any, point: Any, normal: Any, reach: float) -> tuple[int, float] | None:
+    """(tree triangle, distance) of the first host under ``point``: down the normal, up only
+    when the ray down meets nothing, no further than ``reach``. A triangle that faces away
+    from the decal is the back of a surface, which the decal cannot blend over: the ray goes
+    on through it (WOR-2657: a door lock decal 30 um under its own host, with the back of
+    the airlock frame 19 mm below)."""
+    for direction in (-normal, normal):
+        start, gone = point, 0.0
+        while gone < reach:
+            location, hit_normal, index, distance = tree.ray_cast(start, direction, reach - gone)
+            if index is None:
+                break
+            gone += distance
+            if hit_normal.dot(normal) > 0.0:
+                return index, gone
+            start, gone = location + direction * _PAST_BACK_FACE, gone + _PAST_BACK_FACE
+    return None
+
+
+def _face_rays(obj: Any, decal_faces: list[int]) -> Any:
+    """(face, point inside it, world normal, reach) of each decal face, world space."""
+    mesh = obj.data
+    matrix = obj.matrix_world
+    normal_matrix = matrix.to_3x3().inverted_safe().transposed()
+    scale = max(abs(s) for s in matrix.to_scale())
+    mesh.calc_loop_triangles()
+    for face, point in _points_inside(mesh, set(decal_faces)).items():
+        polygon = mesh.polygons[face]
+        yield face, point, (normal_matrix @ polygon.normal).normalized(), scale * _face_size(mesh, polygon)
+
+
+def _faces_over_others(
+    tree: Any, owners: list[tuple[int, int, int]], obj: Any, number: int, decal_faces: list[int]
+) -> dict[int, tuple[int, int]]:
+    """Decal face -> (object number, loop triangle) of the first host under it, for the
+    faces where that host is not on ``obj`` itself."""
+    out: dict[int, tuple[int, int]] = {}
+    for face, point, normal, reach in _face_rays(obj, decal_faces):
+        hit = _first_host(tree, obj.matrix_world @ point, normal, reach)
+        if hit is not None and owners[hit[0]][0] != number:
+            out[face] = owners[hit[0]][:2]
+    return out
+
+
+def _faces_across_others(
+    tree: Any, owners: list[tuple[int, int, int]], obj: Any, number: int, decal_faces: list[int]
+) -> dict[int, tuple[set[int], float]]:
+    """Decal face -> (the other objects with a host under it, its decal-to-host gap in
+    ``obj``'s space) for each face whose sample points (the point inside it, and each corner
+    moved ``_CORNER_INSET`` of the way to that point) meet more than one host (object and
+    material slot), at least one on another object: two host materials of one other object
+    have a border too (WOR-2637). A border that no sample point sees (a thin strip of another
+    host across the middle of the face) does not cut it."""
+    mesh = obj.data
+    matrix = obj.matrix_world
+    scale = max(abs(s) for s in matrix.to_scale())
+    out: dict[int, tuple[set[int], float]] = {}
+    for face, point, normal, reach in _face_rays(obj, decal_faces):
+        samples = [point] + [mesh.vertices[v].co.lerp(point, _CORNER_INSET) for v in mesh.polygons[face].vertices]
+        hits = [hit for p in samples if (hit := _first_host(tree, matrix @ p, normal, reach)) is not None]
+        hosts = {(owners[index][0], owners[index][2]) for index, _distance in hits}
+        objects = {obj_number for obj_number, _slot in hosts}
+        if len(hosts) > 1 and objects - {number}:
+            out[face] = (objects - {number}, max(distance for _index, distance in hits) / scale)
+    return out
+
+
+def _layers(mesh: Any) -> list[tuple[str, str, int]]:
+    """(graph layer, value property, width) of each graph layer with a host layer on
+    ``mesh``. A missing host layer is made as a copy of its graph layer: a corner that
+    binds nothing repeats its own value (the exporter's rule)."""
+    out = []
+    for name, host_name in HOST_LAYER_NAMES.items():
+        if name == COLOR_ATTRIBUTE:
+            layer = mesh.color_attributes.get(name)
+            if layer is None or layer.domain != "CORNER":
+                continue
+            prop, width = "color", 4
+            if mesh.color_attributes.get(host_name) is None:
+                values = _read(layer, prop, width)
+                mesh.color_attributes.new(host_name, layer.data_type, "CORNER")
+                mesh.color_attributes[host_name].data.foreach_set(prop, values)
+        else:
+            if mesh.uv_layers.get(name) is None:
+                continue
+            prop, width = "uv", 2
+            if mesh.uv_layers.get(host_name) is None:
+                values = _read(mesh.uv_layers[name], prop, width)
+                mesh.uv_layers.new(name=host_name, do_init=False)
+                mesh.uv_layers[host_name].data.foreach_set(prop, values)
+        out.append((name, prop, width))
+    return out
+
+
+def _collection(mesh: Any, prop: str) -> Any:
+    return mesh.color_attributes if prop == "color" else mesh.uv_layers
+
+
+def _read(layer: Any, prop: str, width: int) -> list[float]:
+    values = [0.0] * (width * len(layer.data))
+    layer.data.foreach_get(prop, values)
+    return values
+
+
+def _corner_values(mesh: Any, name: str, prop: str, width: int) -> list[float]:
+    """The values of graph layer ``name`` on another mesh, per corner. A layer that mesh
+    does not have reads as zero, as Blender gives its material; a point colour is read at
+    each corner's vertex."""
+    layer = _collection(mesh, prop).get(name)
+    if layer is None:
+        return [0.0] * (width * len(mesh.loops))
+    if prop == "color" and layer.domain == "POINT":
+        points = _read(layer, prop, width)
+        out: list[float] = []
+        for loop in mesh.loops:
+            out.extend(points[width * loop.vertex_index:width * loop.vertex_index + width])
+        return out
+    return _read(layer, prop, width)
+
+
+def _own_mesh(obj: Any) -> Any:
+    """The mesh of ``obj``, copied first when it is linked or shared: the edit must reach
+    this object only, and be saved (WOR-1367)."""
+    mesh = obj.data
+    if mesh.library is not None or mesh.users > 1:
+        obj.data = mesh.copy()
+    return obj.data
+
+
+def _free_added_slots(obj: Any, mesh: Any, wanted: list[Any]) -> list[int]:
+    """The slots this pass added earlier that hold none of the ``wanted`` clones (after a
+    palette rebuild they hold the clone of the old palette)."""
+    added = [int(index) for index in mesh.get(PROP_DECAL_FOREIGN_HOST_SLOTS, [])]
+    return [
+        index for index in added
+        if index < len(obj.material_slots)
+        and not any(obj.material_slots[index].material is clone for clone in wanted)
+    ]
+
+
+def _slot_for(obj: Any, mesh: Any, material: Any, free: list[int], replaced: list[Any]) -> int:
+    """The slot of ``obj`` that draws ``material``. Else the first ``free`` added slot, which
+    takes it (its old clone goes to ``replaced``); else a new mesh slot, recorded in
+    ``PROP_DECAL_FOREIGN_HOST_SLOTS``."""
+    for index, slot in enumerate(obj.material_slots):
+        if slot.material is material:
+            return index
+    if free:
+        index = free.pop(0)
+        replaced.append(mesh.materials[index])
+        mesh.materials[index] = material
+        return index
+    mesh.materials.append(material)
+    index = len(mesh.materials) - 1
+    mesh[PROP_DECAL_FOREIGN_HOST_SLOTS] = [*mesh.get(PROP_DECAL_FOREIGN_HOST_SLOTS, []), index]
+    host_slots = list(mesh.get(PROP_DECAL_HOST_SLOTS, []))
+    if host_slots:
+        mesh[PROP_DECAL_HOST_SLOTS] = host_slots + [-1] * (len(mesh.materials) - len(host_slots))
+    return index
+
+
+def _bind_object(
+    importer: Any,
+    obj: Any,
+    over: dict[int, tuple[int, int]],
+    decal_of: dict[int, Any],
+    meshes: list[Any],
+    host_slots: list[dict[int, Any]],
+) -> int:
+    """Move the faces of ``over`` to the clone of their foreign host and give their corners
+    that host's values. Returns the number of faces bound."""
+    plan = []  # (face, clone, other object, loop triangle)
+    for face, (number, triangle_index) in sorted(over.items()):
+        other = meshes[number]
+        triangle = other.data.loop_triangles[triangle_index]
+        host = host_slots[number][other.data.polygons[triangle.polygon_index].material_index]
+        clone = binding.ensure_relief_pom_host_clone(importer, decal_of[face], host)
+        if clone is not None:
+            plan.append((face, clone, other, triangle))
+    if not plan:
+        return 0
+    mesh = _own_mesh(obj)
+    layers = _layers(mesh)
+    data = {name: _read(_collection(mesh, prop)[HOST_LAYER_NAMES[name]], prop, width) for name, prop, width in layers}
+    byte_color = (
+        mesh.color_attributes.get(COLOR_ATTRIBUTE) is not None
+        and mesh.color_attributes[COLOR_ATTRIBUTE].data_type == "BYTE_COLOR"
+    )
+    to_local = obj.matrix_world.inverted()
+    sources: dict[str, dict[str, list[float]]] = {}
+    free = _free_added_slots(obj, mesh, [clone for _face, clone, _other, _triangle in plan])
+    replaced: list[Any] = []
+    bound = 0
+    for face, clone, other, triangle in plan:
+        polygon = mesh.polygons[face]
+        corners = [tuple(mesh.vertices[mesh.loops[loop].vertex_index].co) for loop in polygon.loop_indices]
+        matrix = to_local @ other.matrix_world
+        positions = [tuple(matrix @ other.data.vertices[v].co) for v in triangle.vertices]
+        if other.name not in sources:  # read each other mesh once
+            sources[other.name] = {name: _corner_values(other.data, name, prop, width) for name, prop, width in layers}
+        values = sources[other.name]
+        try:
+            moved = {
+                name: host_corner_values(
+                    corners, positions, [values[name][width * l:width * l + width] for l in triangle.loops]
+                )
+                for name, _prop, width in layers
+            }
+        except ValueError:  # a degenerate host triangle binds nothing
+            continue
+        for name, prop, width in layers:
+            for loop, value in zip(polygon.loop_indices, moved[name]):
+                if prop == "color" and byte_color:  # byte storage is 0..1
+                    value = tuple(min(1.0, max(0.0, c)) for c in value)
+                data[name][width * loop:width * loop + width] = value
+        polygon.material_index = _slot_for(obj, mesh, clone, free, replaced)
+        bound += 1
+    for name, prop, _width in layers:
+        _collection(mesh, prop)[HOST_LAYER_NAMES[name]].data.foreach_set(prop, data[name])
+    used = {polygon.material_index for polygon in mesh.polygons}
+    for index in free:  # an added slot no face uses keeps no stale clone
+        if index not in used:
+            replaced.append(mesh.materials[index])
+            mesh.materials[index] = None
+    for material in replaced:  # as a rebuild does with a slot material it replaces
+        importer._remove_replaced_slot_material(material)
+    return bound
+
+
+def _relief_faces(importer: Any, meshes: list[Any]) -> list[tuple[int, Any, dict[int, Any]]]:
+    """(object number, object, relief face -> its decal) of each object with a relief face."""
+    relief = []
+    for number, obj in enumerate(meshes):
+        decal_by_slot = {
+            index: decal
+            for index, slot in enumerate(obj.material_slots)
+            if (decal := _relief_decal(importer, slot.material)) is not None
+        }
+        decal_of = {p.index: decal_by_slot[p.material_index] for p in obj.data.polygons if p.material_index in decal_by_slot}
+        if decal_of:
+            relief.append((number, obj, decal_of))
+    return relief
+
+
+def bind_relief_pom_foreign_hosts(importer: Any, package_root: Any) -> int:
+    """Bind the relief POM decal faces whose first host is another object's surface; return
+    the number of faces bound (see the module doc)."""
+    meshes = [
+        obj for obj in [package_root, *package_root.children_recursive]
+        if getattr(obj, "type", None) == "MESH" and not obj.hide_render
+    ]
+    host_slots = [_host_slots(importer, obj) for obj in meshes]
+    relief = _relief_faces(importer, meshes)
+    if not relief:
+        return 0
+    tree, owners = _world_host_tree(meshes, host_slots)
+    if tree is None:
+        return 0
+    cuts, borders = 0, {}
+    for number, obj, decal_of in relief:  # cut first: the cut renumbers the faces it cuts
+        across = _faces_across_others(tree, owners, obj, number, sorted(decal_of))
+        if across:
+            cuts += cut_at_foreign_borders(obj, across, meshes, host_slots, borders)
+    if cuts:  # the tree's triangle numbers of a cut mesh are stale
+        relief = _relief_faces(importer, meshes)
+        tree, owners = _world_host_tree(meshes, host_slots)
+    bound = 0
+    for number, obj, decal_of in relief:
+        over = _faces_over_others(tree, owners, obj, number, sorted(decal_of))
+        if over:
+            bound += _bind_object(importer, obj, over, decal_of, meshes, host_slots)
+    return bound

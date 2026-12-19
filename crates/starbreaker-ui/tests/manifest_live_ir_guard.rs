@@ -7,6 +7,7 @@ use starbreaker_ui::{
 };
 
 mod live_ir_harness;
+mod live_records;
 use live_ir_harness::load_live_target_cases;
 
 /// Reference-anchored known-outlier overrides (committed numbers, no image).

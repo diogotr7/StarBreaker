@@ -50,6 +50,8 @@ pub fn export_player(p4k: &MappedP4k, db: &Database, request: &PlayerRequest) ->
         texture_mip: 2,
         apply_default_animation_pose: false,
         include_animations: true,
+        // WOR-2508: graph records in every shared material sidecar.
+        shader_graphs: true,
         ..Default::default()
     };
     let name = format!("player_{}", request.gender.to_ascii_lowercase());
@@ -209,6 +211,7 @@ fn override_children(node: &mut LoadoutNode, item: &Item, idx: &EntityIndex) -> 
             replacement.helper_bone_name = old.helper_bone_name;
             replacement.offset_position = old.offset_position;
             replacement.offset_rotation = old.offset_rotation;
+            replacement.offset_in_owner_frame = old.offset_in_owner_frame;
             replacement.port_flags = old.port_flags;
         } else if let Some(p) = port {
             replacement.item_port_name = name.into();

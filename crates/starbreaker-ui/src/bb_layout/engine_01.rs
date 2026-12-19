@@ -158,8 +158,10 @@ pub fn layout(scene: &BbScene, target_w: u32, target_h: u32) -> LayoutResult {
 /// applied (the g-force / velocity ball gauges author 16:9 but their screen is
 /// square), so the square `aspectRatio` ball-area covers the screen while the
 /// readouts crop. A no-op when aspects match (cover == contain) and for
-/// `aspectOverrides*` / `auto` canvases, which FILL the target (non-uniform `sx`/
-/// `sy`) regardless of `cover_fit` — the compass authors `auto` on its wide screen.
+/// `aspectOverrides*` / `auto` canvases, which FILL the target regardless of
+/// `cover_fit`: `auto` and `aspectOverridesHeight` non-uniformly (`sx`/`sy`; the
+/// compass authors `auto` on its wide screen), `aspectOverridesWidth` with the
+/// authored height kept and the width only narrowed (`max(sx, sy)` / `sy`).
 pub fn layout_with_animation_sample(
     scene: &BbScene,
     target_w: u32,
@@ -172,15 +174,31 @@ pub fn layout_with_animation_sample(
         let sx = target_w as f32 / scene.canvas_size.0;
         let sy = target_h as f32 / scene.canvas_size.1;
         match scene.coordinate_method {
-            // `auto` fills the target like `aspectOverrides*` (non-uniform `sx`/`sy`,
-            // root = full target) — NOT the uniform contain/cover of `useRaw`. The
+            // `auto` fills the target (non-uniform `sx`/`sy`, root = full
+            // target) — NOT the uniform contain/cover of `useRaw`. The
             // compass authors `auto` on a wide screen with a 16:9 canvas; without
             // filling, its bottom-anchored tick band overflows the shorter target and
             // crops off-screen. No frozen cockpit screen is `auto` (they are `useRaw`
             // / `aspectOverridesWidth`), so this only changes the compass.
-            BbCoordinateMethod::AspectOverridesWidth
-            | BbCoordinateMethod::AspectOverridesHeight
-            | BbCoordinateMethod::Auto => (
+            // `aspectOverridesWidth`: the authored HEIGHT is kept (`sy`) and the
+            // target aspect can make the width NARROWER, never wider: the canvas
+            // is `min(canvas_w, canvas_h × aspect)` units wide, so `sx' =
+            // max(sx, sy)` (root = full target). On a portrait annunciator
+            // column (aspect 0.223) the 5-button row is 241 units wide at one
+            // uniform scale and wraps to one button per line; on the wide
+            // Clipper strip (aspect 5.58) it stays 1920 units wide and the
+            // height is squeezed (`sx` 1, `sy` 0.32). Both as the fleet
+            // captures show (WOR-2029); a uniform `sy` made the wide strip's
+            // buttons and text ~9 % too big.
+            // `aspectOverridesHeight` keeps the old non-uniform fill: no capture
+            // checks the mirror rule yet.
+            BbCoordinateMethod::AspectOverridesWidth => (
+                Rect { x: 0.0, y: 0.0, w: target_w as f32, h: target_h as f32 },
+                sx.max(sy),
+                sy,
+                sy,
+            ),
+            BbCoordinateMethod::AspectOverridesHeight | BbCoordinateMethod::Auto => (
                 Rect { x: 0.0, y: 0.0, w: target_w as f32, h: target_h as f32 },
                 sx,
                 sy,
@@ -430,7 +448,8 @@ fn layout_node(
     let fills_body_background_surface = fills_body_background_surface(node);
     let width_value = sampled_sizing_value(&node.sizing.width, &node.raw, "SizeX", animation_sample_percent);
     let height_value = sampled_sizing_value(&node.sizing.height, &node.raw, "SizeY", animation_sample_percent);
-    let naive_w = resolve_value_for_node(node, &width_value, parent_inner.w, parent_inner.h, csx, true);
+    let naive_w = overlay_textfield_content_fit_width(node, &width_value, parent_inner.w, csx, scene)
+        .unwrap_or_else(|| resolve_value_for_node(node, &width_value, parent_inner.w, parent_inner.h, csx, true));
     let naive_h = resolve_value_for_node(node, &height_value, parent_inner.h, parent_inner.w, csy, false);
     let base_outer_w = if fills_body_background_surface {
         parent_inner.w
@@ -588,6 +607,12 @@ fn layout_node_with_rect(
     }
     draw_order.push(node_id);
 
+    // A nested `aspectOverridesWidth` canvas keeps its authored height and
+    // only narrows its width, even under a parent stretched to the screen
+    // mesh (WOR-2222; same rule as the top-level canvas above, with this
+    // node's inner rect as the target, WOR-2337).
+    let (csx, csy) = nested_canvas_scale(node, inner_rect, csx, csy).unwrap_or((csx, csy));
+
     // ── 5. Recurse into children ─────────────────────────────────────────────
     // If the sibling set includes synthetic node IDs (pointerless authored
     // nodes), keep authored order for equal layers. Otherwise keep the prior
@@ -605,14 +630,7 @@ fn layout_node_with_rect(
 
     // Detect FlexContainer layout policy — if present, use flex layout instead
     // of overlay for child positioning.
-    let flex_policy = node.raw.get("layoutPolicy").filter(|v| {
-        v.get("_Type_")
-            .and_then(|t| t.as_str())
-            .map(|t| t.contains("FlexContainer"))
-            .unwrap_or(false)
-    });
-
-    if let Some(flex) = flex_policy {
+    if let Some(flex) = flex_container_policy(node) {
         // FlexContainer FLOW order is the AUTHORED child order with each
         // item's `layoutItemCommon.order` override (CSS flex `order`) — layer
         // is a draw-order concern only (the power item authors its pip list
@@ -980,48 +998,73 @@ fn layout_flex_children(
         );
     }
 
-    let n = flex_children.len();
-    let total_spacing = item_spacing * (n as f32 - 1.0).max(0.0);
-    let total_grow: f32 = flex_children.iter().map(|c| c.grow).sum();
+    // Main axis: each line's space is shared by grow proportion and clamped to
+    // the item's authored min/max (max wins). With `wrap` (rows, as in the
+    // no-grow path) the items break into lines first (`flex_lines`, WOR-2029).
+    let (main_extent, cross_extent, main_scale) =
+        if is_row { (container.w, container.h, csx) } else { (container.h, container.w, csy) };
+    let wrap = is_row
+        && flex.get("wrap").and_then(|v| v.as_str()).is_some_and(|w| w.eq_ignore_ascii_case("Wrap"));
+    let items: Vec<GrowItem> = flex_children
+        .iter()
+        .map(|c| {
+            let (min, max) = scene
+                .nodes
+                .get(&c.id)
+                .map_or((None, None), |node| main_limits(node, is_row, main_extent, main_scale));
+            GrowItem { grow: c.grow, min, max }
+        })
+        .collect();
+    let lines = grow_lines(&items, main_extent, item_spacing, wrap);
 
-    // Main axis: available space divided by grow proportions.
-    let main_available = if is_row {
-        (container.w - total_spacing).max(0.0)
+    // Cross axis: one line fills the container (items stretch, the BB default
+    // `itemAlignment=Stretch`). Wrapped lines take their natural cross size
+    // (the tallest item) and are placed by `crossAxisJustification`.
+    let slots = if lines.len() == 1 {
+        vec![(0.0, cross_extent)]
     } else {
-        (container.h - total_spacing).max(0.0)
+        let cross_scale = if is_row { csy } else { csx };
+        let natural: Vec<f32> = lines
+            .iter()
+            .map(|line| {
+                line.iter()
+                    .filter_map(|&(i, _)| scene.nodes.get(&flex_children[i].id))
+                    .map(|node| {
+                        let v = if is_row { &node.sizing.height } else { &node.sizing.width };
+                        resolve_value_for_node(node, v, cross_extent, main_extent, cross_scale, !is_row)
+                    })
+                    .fold(0.0f32, f32::max)
+            })
+            .collect();
+        let cross_spacing = if is_row {
+            flex.get("rowSpacing").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32 * csy
+        } else {
+            flex.get("columnSpacing").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32 * csx
+        };
+        let cross_just = flex.get("crossAxisJustification").and_then(|v| v.as_str()).unwrap_or("Stretch");
+        line_cross_slots(&natural, cross_extent, cross_spacing, cross_just)
     };
 
-    let mut cursor = if is_row { container.x } else { container.y };
-
-    for FlexChild { id, grow } in &flex_children {
-        let main_size = (grow / total_grow) * main_available;
-        // Cross axis: stretch to fill container (BB default: itemAlignment=Stretch).
-        let child_rect = if is_row {
-            Rect {
-                x: cursor,
-                y: container.y,
-                w: main_size,
-                h: container.h,
-            }
-        } else {
-            Rect {
-                x: container.x,
-                y: cursor,
-                w: container.w,
-                h: main_size,
-            }
-        };
-        cursor += main_size + item_spacing;
-        layout_node_with_rect(
-            *id,
-            child_rect,
-            scene,
-            csx,
-            csy,
-            animation_sample_percent,
-            rects,
-            draw_order,
-        );
+    for (line, (cross_offset, cross_size)) in lines.into_iter().zip(slots) {
+        let mut cursor = if is_row { container.x } else { container.y };
+        for (i, main_size) in line {
+            let child_rect = if is_row {
+                Rect { x: cursor, y: container.y + cross_offset, w: main_size, h: cross_size }
+            } else {
+                Rect { x: container.x + cross_offset, y: cursor, w: cross_size, h: main_size }
+            };
+            cursor += main_size + item_spacing;
+            layout_node_with_rect(
+                flex_children[i].id,
+                child_rect,
+                scene,
+                csx,
+                csy,
+                animation_sample_percent,
+                rects,
+                draw_order,
+            );
+        }
     }
 }
 
@@ -1525,6 +1568,19 @@ fn layout_flex_no_grow_children(
             extra_between = slack / (item_count as f32 + 1.0);
             main_offset = extra_between;
         }
+        // `Stretch` (7th `BB_FlexAxisJustification` value) gives the free
+        // main-axis space to the items in equal shares, like `flex-grow: 1` on
+        // each: the two 1 px annunciator rows of a combined column become two
+        // half-height rows (WOR-2029; CSS has no main-axis stretch).
+        "stretch" if !wrap_enabled => {
+            let stretchable = sizes.iter().filter(|s| !s.3).count();
+            if stretchable > 0 {
+                let share = slack / stretchable as f32;
+                for s in sizes.iter_mut().filter(|s| !s.3) {
+                    if is_row { s.1 += share } else { s.2 += share }
+                }
+            }
+        }
         _ => {}
     }
     let mut cursor = if is_row { container.x + main_offset } else { container.y + main_offset };
@@ -1733,15 +1789,35 @@ fn layout_flex_wrap_children(
             lines.push(current);
         }
 
+        // Line cross sizes: the tallest item, or under `crossAxisJustification:
+        // Stretch` (align-content stretch) an equal share of the container's
+        // cross space (`line_cross_slots`, WOR-2029). Lines stay packed from the
+        // cross start otherwise, as before.
+        let natural_cross: Vec<f32> = lines
+            .iter()
+            .map(|line| {
+                line.iter()
+                    .filter(|item| !item.3)
+                    .map(|&(_, w, h, _)| if is_row { h } else { w })
+                    .fold(0.0f32, f32::max)
+            })
+            .collect();
+        let line_crosses: Vec<f32> = if cross_just.eq_ignore_ascii_case("stretch") {
+            let avail_cross = if is_row { container.h } else { container.w };
+            line_cross_slots(&natural_cross, avail_cross, cross_spacing, cross_just)
+                .into_iter()
+                .map(|(_, size)| size)
+                .collect()
+        } else {
+            natural_cross
+        };
         let mut line_cross_cursor = if is_row { container.y } else { container.x };
-        for line in lines {
+        for (line, line_cross) in lines.into_iter().zip(line_crosses) {
             let mut line_main = 0.0f32;
-            let mut line_cross = 0.0f32;
             let mut line_items = 0usize;
             for &(_, w, h, auto_main) in &line {
                 if auto_main { continue; }
                 line_main += if is_row { w } else { h };
-                line_cross = line_cross.max(if is_row { h } else { w });
                 line_items += 1;
             }
             if line_items > 1 {
@@ -1997,6 +2073,16 @@ fn is_tiny_fixed_value(v: &BbValue, primary_dim: f32, canvas_scale: f32) -> bool
     }
 }
 
+/// The node's `layoutPolicy` when it is a FlexContainer (its children flow),
+/// else `None` (its children are overlay-placed by anchor/pivot).
+pub(crate) fn flex_container_policy(node: &crate::bb_scene::BbNode) -> Option<&serde_json::Value> {
+    node.raw.get("layoutPolicy").filter(|v| {
+        v.get("_Type_")
+            .and_then(|t| t.as_str())
+            .is_some_and(|t| t.contains("FlexContainer"))
+    })
+}
+
 fn resolve_value_for_node(
     node: &crate::bb_scene::BbNode,
     v: &BbValue,
@@ -2101,7 +2187,7 @@ fn component_button_auto_intrinsic_override(
     Some(value * canvas_scale)
 }
 
-fn textfield_auto_intrinsic_override(
+pub(crate) fn textfield_auto_intrinsic_override(
     node: &crate::bb_scene::BbNode,
     v: &BbValue,
     primary_dim: f32,

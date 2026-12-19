@@ -45,79 +45,6 @@ use crate::ui_ir::{
 // renders through a scratch surface and composites only the clip region back
 // (boundary-crossing nodes — the power list's partially visible 4th column).
 
-/// Collect the authored radar spokes (`Circle_Line_*`) from the compiled radar
-/// plane: every Primitive node binding the `line_a` material. Geometry +
-/// per-spoke colour are read straight from the IR node — `anchor`, authored
-/// `sizing` width/height (Percent), `orientation.z`, and the resolved
-/// `background` fill (cardinals `Accent1`, diagonals `Base`; alpha 0.1/0.2).
-/// Returns the spoke list plus the brand-resolved spoke material path (the
-/// fetcher reads its `Gradient`/`InnerAlpha`/`OuterAlpha`/`Glow` for the soft-glow
-/// look). Nothing is invented — an empty list means no spoke nodes were loaded.
-pub(crate) fn collect_radar_spokes<'a>(
-    nodes: &'a [UiIrNode],
-    ctx: &ComposeContext<'_>,
-) -> (Vec<crate::pipeline::RadarSpokeInput>, Option<&'a str>) {
-    let is_line_a = |n: &UiIrNode| {
-        n.primitive_material
-            .as_deref()
-            .is_some_and(|m| m.to_ascii_lowercase().contains("line_a"))
-    };
-    let spokes = nodes
-        .iter()
-        .filter(|n| is_line_a(n))
-        .filter_map(|n| {
-            let fill = n.background_fill_colour.or_else(|| {
-                n.background_fill_colour_token
-                    .as_deref()
-                    .and_then(|t| resolve_surface_colour_token(ctx, t))
-                    .map(|mut c| {
-                        c[3] *= n.background_fill_alpha.unwrap_or(1.0);
-                        c
-                    })
-            })?;
-            Some(crate::pipeline::RadarSpokeInput {
-                anchor: n.anchor,
-                length_frac: ir_value_to_px(&n.authored_size[1]),
-                width_frac: ir_value_to_px(&n.authored_size[0]),
-                rotation_deg: n.rotation_deg.unwrap_or(0.0),
-                colour: [fill[0], fill[1], fill[2]],
-                alpha: fill[3],
-            })
-        })
-        .collect();
-    let material = nodes
-        .iter()
-        .find_map(|n| n.primitive_material.as_deref().filter(|m| m.to_ascii_lowercase().contains("line_a")));
-    (spokes, material)
-}
-
-/// The outer heading-tape ring (`HeadingTape`): the `headingtape` Primitive whose
-/// atlas window is TILED around the ring (`UVSize.x > 1`) — the structural
-/// discriminator vs the single-cell `NorthPoint`/readout glyphs that share the
-/// material. Returns its brand-resolved material + authored UV window + fill alpha
-/// (the brand `Base` ~0.3), all data. `None` when no tape is loaded.
-pub(crate) fn collect_radar_heading_tape(nodes: &[UiIrNode]) -> Option<crate::pipeline::RadarHeadingTape<'_>> {
-    nodes.iter().find_map(|n| {
-        let material = n
-            .primitive_material
-            .as_deref()
-            .filter(|m| m.to_ascii_lowercase().contains("headingtape"))?;
-        let uv_start = n.primitive_uv_start?;
-        let uv_size = n.primitive_uv_size?;
-        let fill_alpha = n
-            .background_fill_colour
-            .map(|c| c[3])
-            .or(n.background_fill_alpha)
-            .unwrap_or(1.0);
-        (uv_size[0].abs() > 1.0).then_some(crate::pipeline::RadarHeadingTape {
-            material_path: material,
-            uv_start,
-            uv_size,
-            fill_alpha,
-        })
-    })
-}
-
 enum ClipRelation {
     Inside,
     Outside,
@@ -279,6 +206,7 @@ mod tests {
             anchor_to_parent_y: None,
             colour: None,
             colour_token: None,
+            colour_alpha: None,
             label_style: None,
         }
     }
@@ -380,6 +308,7 @@ mod tests {
             anchor: [0.0, 0.0],
             pivot: [0.0, 0.0],
             rotation_deg: None,
+            radial: None,
             authored_position: [0.0, 0.0],
             authored_size: [
                 UiIrValue::Fixed { value: 10.0 },
@@ -418,6 +347,7 @@ mod tests {
             primitive_material: None,
             primitive_uv_start: None,
             primitive_uv_size: None,
+            list_static_entries: None,
             asset_layout: None,
             custom_shape: None,
             style_tag_uuids: Vec::new(),
@@ -501,6 +431,8 @@ mod tests {
             contain_position_y: None,
             flip_horizontal: Some(true),
             flip_vertical: None,
+            nine_slice_rect: None,
+            nine_slice_scale: None,
         });
 
         let mut img = RgbaImage::new(2, 1);
@@ -529,6 +461,7 @@ mod tests {
             anchor_to_parent_y: None,
             colour: None,
             colour_token: Some("Bright".to_string()),
+            colour_alpha: None,
             label_style: Some("Title3".to_string()),
         };
 
@@ -736,41 +669,6 @@ mod tests {
     }
 
 
-    #[test]
-    fn manufacturer_logo_tint_prefers_source_icon_tint_over_derived_accent() {
-        let style = stub_style();
-        let defaults = crate::defaults::DefaultValueRegistry::with_well_known_path_defaults();
-        let assets = minimal_swf_assets();
-        let ctx = ComposeContext {
-            style: &style,
-            defaults: &defaults,
-            assets: &assets,
-            hologram_fetcher: None,
-        };
-        let mut node = blank_node("widget_manufacturer_logo");
-        node.icon_tint_colour = Some([0.2, 0.6, 0.9, 1.0]);
-
-        assert_eq!(manufacturer_logo_tint(&node, &ctx), [0.2, 0.6, 0.9, 1.0]);
-    }
-
-
-    #[test]
-    fn manufacturer_logo_tint_falls_back_to_neutral_when_ir_has_no_style() {
-        let style = stub_style();
-        let defaults = crate::defaults::DefaultValueRegistry::with_well_known_path_defaults();
-        let assets = minimal_swf_assets();
-        let ctx = ComposeContext {
-            style: &style,
-            defaults: &defaults,
-            assets: &assets,
-            hologram_fetcher: None,
-        };
-        let node = blank_node("widget_manufacturer_logo");
-
-        assert_eq!(manufacturer_logo_tint(&node, &ctx), [1.0, 1.0, 1.0, 1.0]);
-    }
-
-
     fn uniform_test_border(width: f32, colour: [f32; 4]) -> UiIrBorder {
         let side = crate::ui_ir::UiIrBorderSide {
             width,
@@ -803,16 +701,36 @@ mod tests {
         let rect = Rect { x: 0.0, y: 0.0, w: 64.0, h: 64.0 };
 
         let mut rounded = Pixmap::new(64, 64).unwrap();
-        draw_ir_border(&mut rounded, rect, &border, 1.0, &ctx, Some(12.0));
+        draw_ir_border(&mut rounded, rect, &border, 1.0, &ctx, Some(12.0), None);
         let corner = rounded.pixel(1, 1).unwrap();
         let top_mid = rounded.pixel(32, 1).unwrap();
         assert_eq!(corner.alpha(), 0, "rounded corner pixel must stay empty");
         assert!(top_mid.alpha() > 0, "top edge midpoint must carry the border");
 
         let mut square = Pixmap::new(64, 64).unwrap();
-        draw_ir_border(&mut square, rect, &border, 1.0, &ctx, None);
+        draw_ir_border(&mut square, rect, &border, 1.0, &ctx, None, None);
         let square_corner = square.pixel(1, 1).unwrap();
         assert!(square_corner.alpha() > 0, "square border keeps the corner pixel");
+    }
+
+    /// A uniform border on a chamfered node (the RSI annunciator buttons) follows
+    /// the chamfer cut, like the fill: the corner stays empty and the diagonal
+    /// cut itself carries the border colour. Per-corner geometry wins over the
+    /// uniform radius.
+    #[test]
+    fn uniform_border_follows_chamfered_corners() {
+        let style = stub_style();
+        let defaults = crate::defaults::DefaultValueRegistry::with_well_known_path_defaults();
+        let assets = minimal_swf_assets();
+        let ctx = ComposeContext { style: &style, defaults: &defaults, assets: &assets, hologram_fetcher: None };
+        let border = uniform_test_border(3.0, [1.0, 0.0, 0.0, 1.0]);
+        let rect = Rect { x: 0.0, y: 0.0, w: 64.0, h: 64.0 };
+
+        let mut pm = Pixmap::new(64, 64).unwrap();
+        draw_ir_border(&mut pm, rect, &border, 1.0, &ctx, Some(2.0), Some(([20.0; 4], [true; 4])));
+        assert_eq!(pm.pixel(3, 3).unwrap().alpha(), 0, "chamfered corner stays empty");
+        assert!(pm.pixel(11, 11).unwrap().alpha() > 0, "the 45° chamfer cut carries the border");
+        assert!(pm.pixel(32, 1).unwrap().alpha() > 0, "top edge midpoint carries the border");
     }
 
 
@@ -921,13 +839,15 @@ mod tests {
             contain_position_y: Some(0.5),
             flip_horizontal: None,
             flip_vertical: None,
+            nine_slice_rect: None,
+            nine_slice_scale: None,
         });
         node.resolved_style_tags = vec![crate::ui_ir::UiIrStyleTag {
             uuid: "f530a994-2947-4fba-bd86-c4046c471ba2".to_string(),
             tag_name: Some("icon-element-instance".to_string()),
         }];
 
-        let img = rasterize_svg_for_node(&node, svg, 80, 40, None).expect("raster");
+        let img = rasterize_svg_for_node(&node, svg, 80, 40, None, false).expect("raster");
         assert_eq!((img.width(), img.height()), (80, 40));
         // Contained 10:20 into 80×40 → drawn width = 20px, centred (x 30..50);
         // the left margin must be fully transparent, the centre opaque.
@@ -935,6 +855,45 @@ mod tests {
         let centre_opaque = (0..40).any(|y| img.get_pixel(40, y)[3] > 0);
         assert!(!left_margin_opaque, "left margin must be transparent under Contain");
         assert!(centre_opaque, "glyph must draw in the centre");
+    }
+
+    /// The shape a `WidgetManufacturerLogo` instantiates (its
+    /// ManufacturerLogoWidgetStandard root) contain-fits at its authored
+    /// position: the square Bioticorp SVG width-fits its 120×140 box
+    /// top-anchored in-game. A square 10×10 glyph in a 40×80 box at
+    /// Contain/0/0 must occupy only the top 40 rows; the same shape that is
+    /// not logo content keeps the stretch.
+    #[test]
+    fn manufacturer_logo_content_svg_contain_fits_at_authored_position() {
+        let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="#ffffff"/></svg>"##;
+        let mut node = blank_node("widget_custom_shape");
+        node.custom_shape = Some(UiIrCustomShape {
+            shape_type: None,
+            shape: None,
+            svg_path: None,
+            render_shape: Some(true),
+            enable_nine_slice_rect: Some(false),
+            nine_slice_rect: Some([0.25, 0.25, 0.75, 0.75]),
+            nine_slice_scale: Some(1.0),
+        });
+        node.asset_layout = Some(UiIrAssetLayout {
+            scaling_behavior: Some("Contain".to_string()),
+            contain_position_x: Some(0.0),
+            contain_position_y: Some(0.0),
+            flip_horizontal: None,
+            flip_vertical: None,
+            nine_slice_rect: None,
+            nine_slice_scale: None,
+        });
+
+        let img = rasterize_svg_for_node(&node, svg, 40, 80, None, true).expect("raster");
+        assert!(img.get_pixel(20, 20)[3] > 0, "glyph fills the top square");
+        assert!(
+            (0..40).all(|x| img.get_pixel(x, 60)[3] == 0),
+            "below the contained square must be empty (a stretch fills it)"
+        );
+        let stretched = rasterize_svg_for_node(&node, svg, 40, 80, None, false).expect("raster");
+        assert!(stretched.get_pixel(20, 60)[3] > 0, "non-logo content keeps the stretch");
     }
 
     /// A plain custom shape (no icon-element-instance tag) keeps the
@@ -960,15 +919,60 @@ mod tests {
             contain_position_y: Some(0.5),
             flip_horizontal: None,
             flip_vertical: None,
+            nine_slice_rect: None,
+            nine_slice_scale: None,
         });
 
-        let img = rasterize_svg_for_node(&node, svg, 80, 40, None).expect("raster");
+        let img = rasterize_svg_for_node(&node, svg, 80, 40, None, false).expect("raster");
         // Stretched: the left edge stays opaque (the rect fills the width).
         let left_opaque = (0..40).any(|y| img.get_pixel(2, y)[3] > 0);
         assert!(left_opaque, "plain custom shape must stretch to the rect");
     }
 
+    /// A display widget's `svgFill` with `enableNineSliceRect` (no custom
+    /// shape) draws nine-sliced: corners keep their source pixel size, only
+    /// the centre bands stretch (in-game frame corners stay small ticks).
+    #[test]
+    fn display_widget_svg_fill_honours_nine_slice() {
+        // 20×20 source: an opaque 4×4 corner square at the top-left only.
+        let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><rect width="4" height="4" fill="#ffffff"/></svg>"##;
+        let mut node = blank_node("display_widget");
+        node.asset_layout = Some(UiIrAssetLayout {
+            scaling_behavior: Some("StretchXY".to_string()),
+            contain_position_x: None,
+            contain_position_y: None,
+            flip_horizontal: None,
+            flip_vertical: None,
+            nine_slice_rect: Some([0.25, 0.25, 0.75, 0.75]),
+            nine_slice_scale: Some(1.0),
+        });
 
+        let img = rasterize_svg_for_node(&node, svg, 200, 100, None, false).expect("raster");
+        assert_eq!((img.width(), img.height()), (200, 100));
+        assert!(img.get_pixel(2, 2)[3] > 0, "corner square must draw");
+        // Stretched 10×/5× it would cover (20,10); nine-sliced it stays 4×4.
+        assert_eq!(img.get_pixel(20, 10)[3], 0, "corner must keep its source size");
+    }
+
+    /// A nine-slice `svgFill` drawn into a box SMALLER than its source keeps
+    /// the stretch, or a 24px icon in a 20×12 box loses its centre band.
+    #[test]
+    fn display_widget_nine_slice_smaller_box_keeps_stretch() {
+        let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect x="0" y="9" width="24" height="6" fill="#ffffff"/></svg>"##;
+        let mut node = blank_node("display_widget");
+        node.asset_layout = Some(UiIrAssetLayout {
+            scaling_behavior: Some("StretchXY".to_string()),
+            contain_position_x: None,
+            contain_position_y: None,
+            flip_horizontal: None,
+            flip_vertical: None,
+            nine_slice_rect: Some([0.25, 0.25, 0.75, 0.75]),
+            nine_slice_scale: Some(1.0),
+        });
+
+        let img = rasterize_svg_for_node(&node, svg, 20, 12, None, false).expect("raster");
+        assert!(img.get_pixel(10, 6)[3] > 0, "centre band must survive in a smaller box");
+    }
 }
 
 #[cfg(test)]
@@ -999,6 +1003,7 @@ mod tests_c {
             anchor_to_parent_y: None,
             colour: None,
             colour_token: None,
+            colour_alpha: None,
             label_style: None,
         }
     }
@@ -1100,6 +1105,7 @@ mod tests_c {
             anchor: [0.0, 0.0],
             pivot: [0.0, 0.0],
             rotation_deg: None,
+            radial: None,
             authored_position: [0.0, 0.0],
             authored_size: [
                 UiIrValue::Fixed { value: 10.0 },
@@ -1138,6 +1144,7 @@ mod tests_c {
             primitive_material: None,
             primitive_uv_start: None,
             primitive_uv_size: None,
+            list_static_entries: None,
             asset_layout: None,
             custom_shape: None,
             style_tag_uuids: Vec::new(),
@@ -1156,7 +1163,7 @@ mod tests_c {
             img.put_pixel(5, y, image::Rgba([0, 0, 0, 255]));
         }
 
-        let stripped = strip_custom_shape_uniform_matte(&img);
+        let stripped = strip_custom_shape_uniform_matte(img);
         assert_eq!(stripped.get_pixel(5, 5).0, [0, 0, 0, 255]);
     }
 
@@ -1170,7 +1177,7 @@ mod tests_c {
             }
         }
 
-        let stripped = strip_custom_shape_uniform_matte(&img);
+        let stripped = strip_custom_shape_uniform_matte(img);
         assert_eq!(stripped.get_pixel(0, 0).0, [0, 0, 0, 0]);
         assert_eq!(stripped.get_pixel(9, 9).0, [0, 0, 0, 0]);
     }
@@ -1388,7 +1395,7 @@ mod tests_c {
         );
 
         let mut node = blank_node("widget_text_field");
-        assert_eq!(resolved_text_colour(&node, None, &ctx), [255, 255, 255, 255]);
+        assert_eq!(resolved_text_colour(None, &ctx), [255, 255, 255, 255]);
 
         node.text_style = Some(crate::ui_ir::UiIrTextStyle {
             font_record: None,
@@ -1402,10 +1409,11 @@ mod tests_c {
             anchor_to_parent_y: None,
             colour: None,
             colour_token: Some("Base".to_string()),
+            colour_alpha: None,
             label_style: None,
         });
         assert_eq!(
-            resolved_text_colour(&node, node.text_style.as_ref(), &ctx),
+            resolved_text_colour(node.text_style.as_ref(), &ctx),
             rgba_to_u8(style_primary_rgba(&ctx))
         );
     }
@@ -1435,11 +1443,12 @@ mod tests_c {
             anchor_to_parent_y: None,
             colour: None,
             colour_token: None,
+            colour_alpha: None,
             label_style: Some("Heading1".to_string()),
         });
 
         assert_eq!(
-            resolved_text_colour(&node, node.text_style.as_ref(), &ctx),
+            resolved_text_colour(node.text_style.as_ref(), &ctx),
             [255, 255, 255, 255]
         );
     }
@@ -1562,85 +1571,6 @@ mod tests_c {
     }
 
 
-    /// The manufacturer logo SVG renders per its AUTHORED asset layout —
-    /// contain-fit at the authored contain position, with no alpha-balance
-    /// recentring. Measured on the medical bed reference: the square
-    /// 1024-viewBox Bioticorp SVG contain-fits its 120×140 box top-anchored
-    /// (authored Contain/0/0), putting the glyph at rows 1016–1055; the old
-    /// stretch + recentring drew it ~11px lower and ~15% taller.
-    #[test]
-    fn manufacturer_logo_svg_renders_as_authored_without_recentring() {
-        // Square viewBox, bottom-heavy content, in a 40×80 box: contain-fit
-        // (width-bound, top-anchored) puts the glyph at rect-relative rows
-        // 24..32; a stretch puts it at 48..64; stretch+recentring at 42..58.
-        let svg = br#"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10' width='10' height='10'>
-            <rect x='1' y='6' width='8' height='2' fill='#ffffff'/>
-        </svg>"#.to_vec();
-        let mut images = HashMap::new();
-        images.insert(
-            "data/ui/textures/signs/brands/drak/drak_logo.svg".to_string(),
-            svg,
-        );
-        let fetcher = StubFetcher { images };
-        let atlas = AtlasLibrary::new(&fetcher, Some("drak"));
-        let style = stub_style();
-        let defaults = crate::defaults::DefaultValueRegistry::with_well_known_path_defaults();
-        let assets = minimal_swf_assets();
-        let ctx = ComposeContext {
-            style: &style,
-            defaults: &defaults,
-            assets: &assets,
-            hologram_fetcher: None,
-        };
-
-        let mut node = blank_node("BuildingBlocks_WidgetManufacturerLogo");
-        node.computed_rect = UiIrRect { x: 10.0, y: 10.0, w: 40.0, h: 80.0 };
-        node.asset_layout = Some(UiIrAssetLayout {
-            scaling_behavior: Some("Contain".to_string()),
-            contain_position_x: Some(0.0),
-            contain_position_y: Some(0.0),
-            flip_horizontal: None,
-            flip_vertical: None,
-        });
-
-        let document = UiIrDocument {
-            schema_version: UI_IR_SCHEMA_VERSION,
-            canvas_guid: "logo-test".to_string(),
-            canvas_name: Some("BuildingBlocks_Canvas.LogoPlacement".to_string()),
-            target_width: 100,
-            target_height: 100,
-            selected_style_source: None,
-            selected_swf_source: None,
-            renderer_hint: UiRendererHint::Bb,
-            confidence: 100,
-            warnings: Vec::new(),
-            unresolved_references: Vec::new(),
-            resolved_asset_refs: Vec::new(),
-            missing_asset_refs: Vec::new(),
-            nodes: vec![node],
-        };
-
-        let img = render_ui_ir_document(&document, &ctx, &atlas).expect("render");
-        // Contain in the 40×80 box is width-bound: the 10-unit viewBox maps
-        // to 40px anchored at containY 0.0, so the y=6..8 glyph occupies
-        // rect-relative rows 24..32 → absolute rows 34..42.
-        let bg = [ctx.style.background.r, ctx.style.background.g, ctx.style.background.b, ctx.style.background.a];
-        let glyph_rows: Vec<u32> = (0..img.height())
-            .filter(|&y| {
-                (0..img.width()).any(|x| {
-                    let p = img.get_pixel(x, y).0;
-                    p.iter().zip(bg.iter()).any(|(a, b)| (*a as i32 - *b as i32).abs() > 24)
-                })
-            })
-            .collect();
-        let top = *glyph_rows.first().expect("logo glyph visible");
-        assert!(
-            (top as i32 - 34).abs() <= 1,
-            "logo glyph contain-fits at the authored position (top ≈34), got top {top} \
-             (a stretch puts it at ~58; stretch + alpha-balance recentring at ~52)"
-        );
-    }
-
     #[test]
     fn render_ui_ir_document_renders_text_from_golden_fixture() {
         let document: UiIrDocument = serde_json::from_str(include_str!(
@@ -1699,6 +1629,7 @@ mod tests_c {
                 anchor: [0.0, 0.0],
                 pivot: [0.0, 0.0],
                 rotation_deg: None,
+                radial: None,
                 authored_position: [4.0, 4.0],
                 authored_size: [
                     UiIrValue::Fixed { value: 24.0 },
@@ -1742,6 +1673,7 @@ mod tests_c {
                 primitive_material: None,
                 primitive_uv_start: None,
                 primitive_uv_size: None,
+                list_static_entries: None,
                 asset_layout: None,
                 custom_shape: None,
                 style_tag_uuids: Vec::new(),
@@ -1865,6 +1797,70 @@ mod tests_c {
         );
     }
 
+    /// The live SELF-STATUS "Own Vehicle Hologram" authors its holo tint as a
+    /// style TOKEN (`BackgroundColor` → `Bright`), not a resolved colour. The
+    /// hologram gate must resolve the tint the same way the flat fill does;
+    /// otherwise the hologram is skipped and the full-screen `Bright` fill
+    /// paints the MFD blank (WOR-2026).
+    #[test]
+    fn hologram_tint_from_background_fill_token_still_composites() {
+        struct StubHolo;
+        impl crate::pipeline::HologramFetcher for StubHolo {
+            fn fetch_vehicle_hologram(
+                &self,
+                width: u32,
+                height: u32,
+                _tint: [f32; 4],
+            ) -> Option<crate::pipeline::HologramImage> {
+                // Synthetic marker: opaque GREEN.
+                Some(crate::pipeline::HologramImage {
+                    width,
+                    height,
+                    rgba: [0u8, 255, 0, 255].repeat((width * height) as usize),
+                })
+            }
+        }
+
+        let mut document: UiIrDocument = serde_json::from_str(include_str!(
+            "../../tests/fixtures/ui_ir/expected_testroot_ir.json"
+        ))
+        .expect("golden fixture should parse");
+        document.nodes.truncate(1);
+        let node = &mut document.nodes[0];
+        node.node_type = "BuildingBlocks_WidgetRuntimeImage".to_string();
+        node.background_fill_colour = None;
+        node.background_fill_colour_token = Some("Bright".to_string());
+        node.is_active = true;
+        node.custom_shape = None;
+        node.asset_ref = None;
+        node.alpha = 1.0;
+        let rect = node.computed_rect;
+
+        let asset_fetcher = StubFetcher { images: HashMap::new() };
+        let atlas = AtlasLibrary::new(&asset_fetcher, Some("drak"));
+        let style = stub_style();
+        let defaults = crate::defaults::DefaultValueRegistry::with_well_known_path_defaults();
+        let assets = minimal_swf_assets();
+        let holo = StubHolo;
+        let ctx = ComposeContext {
+            style: &style,
+            defaults: &defaults,
+            assets: &assets,
+            hologram_fetcher: Some(&holo),
+        };
+        let img = render_ui_ir_document(&document, &ctx, &atlas).expect("IR render should succeed");
+        let px = (rect.x + rect.w * 0.5) as u32;
+        let py = (rect.y + rect.h * 0.5) as u32;
+        let centre = img.get_pixel(px.min(img.width() - 1), py.min(img.height() - 1)).0;
+        // Flat Bright fill (the bug) reads ~[255, 255, 233]: red ≈ green. The
+        // composited hologram is green-dominant (the fixture node's own overlay
+        // chrome may lighten it, so compare channels rather than require pure green).
+        assert!(
+            centre[1] > 150 && centre[1] as i32 - centre[0] as i32 > 60 && centre[1] > centre[2],
+            "token-tinted hologram should composite (green), not the flat Bright fill; got {centre:?}"
+        );
+    }
+
     /// A `WidgetTextField`'s `StrokeColor` is its glyph outline, NOT a box around
     /// the field rect — `node_draws_rect_stroke` must exclude text fields so the
     /// DRAK velocity-num readouts (white ~0.64α text StrokeColor) don't render a
@@ -1914,6 +1910,7 @@ mod tests_c {
             anchor: [0.0, 0.0],
             pivot: [0.0, 0.0],
             rotation_deg: None,
+            radial: None,
             authored_position: [0.0, 0.0],
             authored_size: [
                 UiIrValue::Fixed { value: 100.0 },
@@ -1952,6 +1949,7 @@ mod tests_c {
             primitive_material: None,
             primitive_uv_start: None,
             primitive_uv_size: None,
+            list_static_entries: None,
             asset_layout: None,
             custom_shape: None,
             style_tag_uuids: Vec::new(),
@@ -2022,6 +2020,7 @@ mod tests_d {
             anchor_to_parent_y: None,
             colour: None,
             colour_token: None,
+            colour_alpha: None,
             label_style: None,
         }
     }
@@ -2123,6 +2122,7 @@ mod tests_d {
             anchor: [0.0, 0.0],
             pivot: [0.0, 0.0],
             rotation_deg: None,
+            radial: None,
             authored_position: [0.0, 0.0],
             authored_size: [
                 UiIrValue::Fixed { value: 10.0 },
@@ -2161,6 +2161,7 @@ mod tests_d {
             primitive_material: None,
             primitive_uv_start: None,
             primitive_uv_size: None,
+            list_static_entries: None,
             asset_layout: None,
             custom_shape: None,
             style_tag_uuids: Vec::new(),
@@ -2200,6 +2201,7 @@ mod tests_d {
                 anchor: [0.0, 0.0],
                 pivot: [0.0, 0.0],
                 rotation_deg: None,
+                radial: None,
                 authored_position: [5.0, 6.0],
                 authored_size: [
                     UiIrValue::Fixed { value: 18.0 },
@@ -2243,6 +2245,7 @@ mod tests_d {
                 primitive_material: None,
                 primitive_uv_start: None,
                 primitive_uv_size: None,
+                list_static_entries: None,
                 asset_layout: None,
                 custom_shape: None,
                 style_tag_uuids: Vec::new(),
@@ -2382,6 +2385,7 @@ mod tests_d {
             anchor_to_parent_y: Some(0.5),
             colour: None,
             colour_token: None,
+            colour_alpha: None,
             label_style: Some("Heading1".to_string()),
         });
 
@@ -2410,6 +2414,7 @@ mod tests_d {
             anchor_to_parent_y: Some(0.5),
             colour: None,
             colour_token: None,
+            colour_alpha: None,
             label_style: Some("Heading1".to_string()),
         });
 
@@ -2464,6 +2469,20 @@ mod tests_e {
 
     use super::*;
 
+    #[test]
+    fn tint_channel_lut_matches_direct_computation() {
+        for &tint in &[0.0f32, 0.15, 0.5, 0.73, 1.0] {
+            let tint_lin = crate::colour::srgb_channel_to_linear(tint);
+            let lut = tint_channel_lut(tint_lin);
+            for v in 0u16..=255 {
+                let direct = crate::colour::linear_channel_to_srgb(
+                    (crate::colour::u8_to_linear(v as u8) * tint_lin).clamp(0.0, 1.0),
+                );
+                assert_eq!(lut[v as usize], direct, "tint={tint} texel={v}");
+            }
+        }
+    }
+
     use std::collections::HashMap;
 
     use image::Rgba;
@@ -2487,6 +2506,7 @@ mod tests_e {
             anchor_to_parent_y: None,
             colour: None,
             colour_token: None,
+            colour_alpha: None,
             label_style: None,
         }
     }
@@ -2588,6 +2608,7 @@ mod tests_e {
             anchor: [0.0, 0.0],
             pivot: [0.0, 0.0],
             rotation_deg: None,
+            radial: None,
             authored_position: [0.0, 0.0],
             authored_size: [
                 UiIrValue::Fixed { value: 10.0 },
@@ -2626,6 +2647,7 @@ mod tests_e {
             primitive_material: None,
             primitive_uv_start: None,
             primitive_uv_size: None,
+            list_static_entries: None,
             asset_layout: None,
             custom_shape: None,
             style_tag_uuids: Vec::new(),
@@ -2651,6 +2673,7 @@ mod tests_e {
             anchor: [1.0, 0.0],
             pivot: [1.0, 0.0],
             rotation_deg: None,
+            radial: None,
             authored_position: [0.0, 0.0],
             authored_size: [
                 UiIrValue::Other {
@@ -2704,6 +2727,7 @@ mod tests_e {
                 anchor_to_parent_y: None,
                 colour: None,
                 colour_token: None,
+                colour_alpha: None,
                 label_style: None,
             }),
             meter_progress: None,
@@ -2719,12 +2743,14 @@ mod tests_e {
                 anchor_to_parent_y: Some(0.5),
                 colour: None,
                 colour_token: None,
+                colour_alpha: None,
                 label_style: None,
             }),
             asset_ref: None,
             primitive_material: None,
             primitive_uv_start: None,
             primitive_uv_size: None,
+            list_static_entries: None,
             asset_layout: None,
             custom_shape: None,
             style_tag_uuids: vec![],
@@ -2745,6 +2771,7 @@ mod tests_e {
             anchor: [0.0, 1.0],
             pivot: [0.0, 0.0],
             rotation_deg: None,
+            radial: None,
             authored_position: [0.0, 0.0],
             authored_size: [
                 UiIrValue::Fixed { value: 115.0 },
@@ -2783,6 +2810,7 @@ mod tests_e {
             primitive_material: None,
             primitive_uv_start: None,
             primitive_uv_size: None,
+            list_static_entries: None,
             asset_layout: None,
             custom_shape: None,
             style_tag_uuids: vec![],
@@ -2896,17 +2924,22 @@ fn uniform_border_style(
     Some((width, colour))
 }
 
-/// Stroke a uniform border as a rounded rect inset by half the border width
-/// (the stroke stays inside the node rect like the per-side fills do).
-/// Returns `false` when the border is not expressible as one rounded stroke,
-/// so the caller can fall back to per-side drawing.
-pub(crate) fn draw_rounded_uniform_border(
+/// A node's per-corner geometry (`corner_radii` + `corner_chamfers`), when set.
+pub(crate) fn node_corner_geometry(node: &UiIrNode) -> Option<([f32; 4], [bool; 4])> {
+    node.corner_radii.zip(node.corner_chamfers)
+}
+
+/// Stroke a uniform border along `shape` (rounded or chamfered rect) inset by
+/// half the border width (the stroke stays inside the node rect like the
+/// per-side fills do). Returns `false` when the border is not expressible as
+/// one stroke, so the caller can fall back to per-side drawing.
+pub(crate) fn draw_shaped_uniform_border(
     pixmap: &mut Pixmap,
     rect: Rect,
     border: &UiIrBorder,
-    radius: f32,
     alpha: f32,
     ctx: &ComposeContext<'_>,
+    shape: impl Fn(TskRect) -> Option<tiny_skia::Path>,
 ) -> bool {
     let Some((width, colour)) = uniform_border_style(border, ctx) else {
         return false;
@@ -2920,7 +2953,7 @@ pub(crate) fn draw_rounded_uniform_border(
     ) else {
         return false;
     };
-    let Some(path) = rounded_rect_path(tsk_rect, radius) else {
+    let Some(path) = shape(tsk_rect) else {
         return false;
     };
 

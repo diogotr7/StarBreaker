@@ -39,7 +39,7 @@ pub fn transfer_normals(
 }
 
 /// Map each vertex to a weld-group id (vertices at the same quantised position).
-fn weld_groups(positions: &[[f32; 3]]) -> Vec<usize> {
+pub(crate) fn weld_groups(positions: &[[f32; 3]]) -> Vec<usize> {
     let mut ids: HashMap<[i64; 3], usize> = HashMap::new();
     positions
         .iter()

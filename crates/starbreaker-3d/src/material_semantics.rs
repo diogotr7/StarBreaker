@@ -1,5 +1,7 @@
 //! Curated emissive and MeshDecal sidecar semantics from authored shader data.
 //! Slot references join the submaterial's texture_slots array; no texture-name heuristics.
+//! `alpha_config` carries the authored coverage flags; [`cull_back`] decides from the
+//! effect's techniques whether the engine culls back faces (`alpha_config.cull_back`).
 use crate::mtl::{ShaderFamily, SubMaterial, TextureSemanticRole};
 use serde_json::{Value, json};
 
@@ -28,21 +30,48 @@ pub(crate) fn emissive(material: &SubMaterial) -> Value {
         .find(|(name, _)| name.eq_ignore_ascii_case("AlphaGlowCutoff"))
         .map(|(_, value)| super::decomposed::string_value_to_json(value));
     json!({"color": color, "strength": material.emissive_strength(),
-        "forward_rendering": material.is_forward_rendered(),
+        "linked_glow": material.has_linked_glow(),
         "uses_base_texture": !material.has_emittance_map(),
         "emittance_texture": emittance.map(|s| &s.slot),
         "alpha_glow_cutoff": cutoff, "glow": material.glow})
 }
 
-/// Raw coverage controls; forward cards need soft alpha in the host renderer.
+/// Raw coverage controls from the authored MtlFlags and alpha attributes.
 /// This does not replace the bundled glTF alpha approximation in SubMaterial.
 pub(crate) fn alpha_config(material: &SubMaterial) -> Value {
     json!({
-        "forward_rendering": material.is_forward_rendered(),
         "two_sided": material.authored_two_sided(),
         "alpha_test": material.alpha_test,
         "opacity": material.opacity,
     })
+}
+
+/// True when the engine culls the back faces of a material in the main view:
+/// each pass of the effect's `General` technique and of the technique that its
+/// script names `TechniqueZ` (the G-buffer pass) draws with `CullMode = Back`,
+/// and the material's `MTL_FLAG_2SIDED` (`two_sided`) does not turn the cull
+/// off. A pass with `IgnoreMaterialState = true` keeps its own cull mode
+/// whatever the material says (HairPBR, Hair). Anything that does not resolve
+/// (no `General`, a named technique that is absent, a pass with no
+/// `CullMode`) keeps both sides: false.
+pub(crate) fn cull_back(
+    techniques: &std::collections::BTreeMap<String, starbreaker_shadercache::defaults::Technique>,
+    two_sided: bool,
+) -> bool {
+    let Some(general) = techniques.get("General") else { return false };
+    let z = match general.script_value("TechniqueZ") {
+        Some(name) => match techniques.get(name) {
+            Some(z) => Some(z),
+            None => return false,
+        },
+        None => None,
+    };
+    let mut passes = general.passes.iter().chain(z.into_iter().flat_map(|t| &t.passes)).peekable();
+    passes.peek().is_some()
+        && passes.all(|pass| {
+            let ignores_material = pass.state("IgnoreMaterialState").is_some_and(|v| v.eq_ignore_ascii_case("true"));
+            pass.state("CullMode").is_some_and(|v| v.eq_ignore_ascii_case("Back")) && (ignores_material || !two_sided)
+        })
 }
 
 pub(crate) fn decal(material: &SubMaterial) -> Option<Value> {
@@ -191,17 +220,18 @@ mod tests {
             ));
             assert_eq!(
                 alpha_config(&m),
-                json!({"forward_rendering":true,
-                "two_sided":true, "alpha_test":0.125, "opacity":0.625})
+                json!({"two_sided":true, "alpha_test":0.125, "opacity":0.625})
             );
         }
-        let m = material(r#"<Material Shader="MeshDecal" MtlFlags="0"/>"#);
+        let m = material(r#"<Material Shader="MeshDecal" MtlFlags="0" Opacity="1"/>"#);
         assert!(m.is_double_sided()); // Existing glTF policy is deliberately separate.
         assert_eq!(
             alpha_config(&m),
-            json!({"forward_rendering":false,
-            "two_sided":false, "alpha_test":0.0, "opacity":1.0})
+            json!({"two_sided":false, "alpha_test":0.0, "opacity":1.0})
         );
+        // No `Opacity`: the engine's value is 0 (WOR-2125).
+        let m = material(r#"<Material Shader="MeshDecal" MtlFlags="0"/>"#);
+        assert_eq!(alpha_config(&m)["opacity"], json!(0.0));
     }
     #[test]
     fn signed_material_flags_preserve_the_authored_bits() {
@@ -211,12 +241,12 @@ mod tests {
         ] {
             let m = material(&format!(r#"<Material Shader="Illum" MtlFlags="{flags}"/>"#));
             assert_eq!(m.material_flags(), bits);
-            assert!(m.is_forward_rendered());
+            assert!(m.has_linked_glow());
             assert!(m.authored_two_sided());
         }
     }
     #[test]
-    fn forward_illum_cards_emit_without_glow_but_other_families_do_not() {
+    fn linked_glow_illum_cards_emit_without_glow_but_other_families_do_not() {
         // Synthetic authored categories; names are deliberately irrelevant.
         for shader in ["Illum", "HardSurface"] {
             check_emission(
@@ -261,7 +291,8 @@ mod tests {
             );
         }
         let m = material(r#"<Material Shader="Illum" MtlFlags="32768" Emissive="1,1,1"/>"#);
-        assert_eq!(emissive(&m)["forward_rendering"], true);
+        assert_eq!(emissive(&m)["linked_glow"], true);
+        assert!(emissive(&m).get("forward_rendering").is_none());
     }
     #[test]
     fn emittance_token_is_a_signal_without_a_named_slot_or_glow() {
@@ -286,6 +317,62 @@ mod tests {
             r#"<Material Shader="HardSurface"><Textures><Texture Map="TexSlot14" File="emissive_name.tif"/></Textures></Material>"#,
         );
         assert_eq!(m.emissive_strength(), 0.0);
+    }
+
+    /// Synthetic effect text in the shape of the decoded techniques (WOR-1387):
+    /// a deferred family with `CullMode = Back` in both passes, a hair family
+    /// whose passes set `CullMode = None` unless `%HAIR_CAP` and ignore the
+    /// material state, and an Illum-like family whose cull follows
+    /// `%TRANSMITTANCE_LIGHTING`.
+    const DEFERRED: &str = "technique General <string Script = \" TechniqueZ = Deferred_ZPass;\n\" \" TechniqueShadowGen = SG;\n\"> {\npass p0 {\nPixelShader = GenPS () GeneralPS;\nCullMode = Back;\n}\n}\ntechnique Deferred_ZPass {\npass p0 {\nPixelShader = ZPS () ZPS;\nCullMode = Back;\n}\n}\ntechnique SG {\npass p0 {\nCullMode = None;\n}\n}\n";
+    const HAIR: &str = "technique General <string Script =\n#if !%HAIR_CAP \" TechniqueZ = ZPass; \"\n#endif \"\nTechniqueDebug = DebugPass;\n\"> {\npass opaque_pass {\nZEnable = true;\n#if !%HAIR_CAP\nCullMode = None;\n#endif\nIgnoreMaterialState = true;\n}\n}\ntechnique ZPass {\npass p0 {\nCullMode = None;\nIgnoreMaterialState = true;\n}\n}\n";
+    const LIT: &str = "technique General <string Script = \" TechniqueZ = ZPass;\n\"> {\npass p0 {\n#if %TRANSMITTANCE_LIGHTING\nCullMode = None;\n#else\nCullMode = Back;\n#endif } }\ntechnique ZPass {\npass p0 {\n#if %TRANSMITTANCE_LIGHTING\nCullMode = None;\n#else\nCullMode = Back;\n#endif } }\n";
+
+    fn culls(source: &str, flags: &[&str], two_sided: bool) -> bool {
+        let sources = |stem: &str| (stem == "Fam").then(|| source.to_owned());
+        let flags = flags.iter().map(|f| f.to_string()).collect();
+        let techniques = starbreaker_shadercache::defaults::techniques("Fam", &sources, &flags).unwrap();
+        cull_back(&techniques, two_sided)
+    }
+
+    #[test]
+    fn a_one_sided_back_culled_technique_culls_back_faces() {
+        assert!(culls(DEFERRED, &[], false));
+    }
+
+    #[test]
+    fn the_two_sided_flag_keeps_both_sides() {
+        for source in [DEFERRED, LIT] {
+            assert!(!culls(source, &[], true));
+        }
+    }
+
+    #[test]
+    fn a_hair_card_pass_with_cull_none_keeps_both_sides() {
+        assert!(!culls(HAIR, &["HAIR_CARDS"], false));
+        // The cap pass sets no cull mode: unresolved, both sides.
+        assert!(!culls(HAIR, &["HAIR_CAP"], false));
+    }
+
+    #[test]
+    fn transmittance_lighting_turns_the_cull_off() {
+        assert!(!culls(LIT, &["TRANSMITTANCE_LIGHTING"], false));
+        assert!(culls(LIT, &[], false));
+    }
+
+    #[test]
+    fn an_ignored_material_state_keeps_the_technique_cull() {
+        let src = "technique General {\npass p0 {\nCullMode = Back;\nIgnoreMaterialState = true;\n}\n}\n";
+        assert!(culls(src, &[], true));
+    }
+
+    #[test]
+    fn an_unresolved_technique_keeps_both_sides() {
+        // TechniqueZ names a technique that the source does not have.
+        let src = "technique General <string Script = \" TechniqueZ = Missing; \"> {\npass p0 {\nCullMode = Back;\n}\n}\n";
+        assert!(!culls(src, &[], false));
+        assert!(!culls("technique Other {\npass p0 {\nCullMode = Back;\n}\n}\n", &[], false));
+        assert!(!culls("technique General {\npass p0 {\nZEnable = true;\n}\n}\n", &[], false));
     }
 
     #[test]

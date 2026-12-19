@@ -16,10 +16,11 @@ use starbreaker_datacore::Database;
 use starbreaker_dds::{DdsFile, ReadSibling};
 use starbreaker_gfx::{
     project_radar_disc, render_vehicle_hologram, HeadingRingParams, HologramParams,
-    RadarPlaneParams, RadarSpoke,
+    RadarPlaneParams, RadarSpoke, UiMeshLook,
 };
 use starbreaker_p4k::MappedP4k;
-use starbreaker_ui::pipeline::{HologramFetcher, HologramImage, RadarHeadingTape, RadarSpokeInput};
+use starbreaker_ui::pipeline::{HologramFetcher, HologramImage, RadarColours, RadarHeadingTape, RadarSpokeInput};
+use starbreaker_shadergraph::binding::AttributeEncode;
 
 use crate::pipeline::datacore_path_to_p4k;
 
@@ -178,7 +179,7 @@ impl HologramFetcher for P4kHologramFetcher<'_> {
         &self,
         width: u32,
         height: u32,
-        tint: [f32; 3],
+        colours: RadarColours,
         disc_material_path: &str,
         sweep_material_path: Option<&str>,
         spoke_material_path: Option<&str>,
@@ -197,6 +198,8 @@ impl HologramFetcher for P4kHologramFetcher<'_> {
         // tinted by `tint` (the brand accent). The art + tint are DATA; only the
         // camera tilt is owner-tuned (the engine runtime camera transform is
         // absent at static rest — the hologram-camera boundary).
+        let tint = colours.tint;
+        let disc_colour = colours.disc?;
         let mtl_bytes = super::p4k_fetchers::read_p4k_asset(self.p4k, disc_material_path)?;
         let mtl = crate::mtl::parse_mtl(&mtl_bytes).ok()?;
         let sub = mtl.materials.first()?;
@@ -210,9 +213,12 @@ impl HologramFetcher for P4kHologramFetcher<'_> {
         // The rotating sweep wedge (`r_radarmapscreen_idle_animation`), loaded from
         // its brand-resolved material. The sweep is a live animation; at static
         // rest it's drawn once at an owner-tuned rest-frame angle.
-        let sweep_texture = sweep_material_path
+        let sweep_mtl = sweep_material_path
             .and_then(|path| super::p4k_fetchers::read_p4k_asset(self.p4k, path))
-            .and_then(|bytes| crate::mtl::parse_mtl(&bytes).ok())
+            .and_then(|bytes| crate::mtl::parse_mtl(&bytes).ok());
+        let sweep_look = sweep_mtl.as_ref().and_then(|m| m.materials.first()).and_then(uimesh_look);
+        let sweep_texture = sweep_mtl
+            .as_ref()
             .and_then(|m| m.materials.iter().find_map(|sm| sm.diffuse_tex.clone()))
             .and_then(|tex| decode_p4k_dds_rgba(self.p4k, &tex));
         // The wedge apex (pivot → disc centre) + radial extent are COMPUTED from
@@ -224,23 +230,18 @@ impl HologramFetcher for P4kHologramFetcher<'_> {
             .unwrap_or(([0.5, 0.5], 0.5));
 
         // The authored spokes (`Circle_Line_*`): their geometry + per-spoke colour
-        // arrive from the IR (`spokes`); the soft-glow APPEARANCE is read from the
-        // brand-resolved `line_a` material — `Glow` (the bloom amount), and the
-        // `OuterAlpha`/`InnerAlpha` PublicParams (the bar's `Gradient` fade from
-        // rim to centre). All data-backed + per-manufacturer (a brand-swapped
-        // material or a `.mtl` edit flows straight through). Defaults match the
-        // shader's own defaults when a param is absent.
+        // arrive from the IR (`spokes`); their shading is the brand-resolved
+        // `line_a` material (`UIMesh` look + its soft-edged white texture).
         let spoke_mtl = spoke_material_path
             .and_then(|path| super::p4k_fetchers::read_p4k_asset(self.p4k, path))
             .and_then(|bytes| crate::mtl::parse_mtl(&bytes).ok());
         let spoke_sub = spoke_mtl.as_ref().and_then(|m| m.materials.first());
-        let spoke_glow = spoke_sub.map(|s| s.glow).unwrap_or(0.0);
-        let spoke_outer_alpha = spoke_sub
-            .and_then(|s| s.public_param_f32(&["OuterAlpha"]))
-            .unwrap_or(1.0);
-        let spoke_inner_alpha = spoke_sub
-            .and_then(|s| s.public_param_f32(&["InnerAlpha"]))
-            .unwrap_or(1.0);
+        let spoke_look = spoke_sub.and_then(uimesh_look);
+        let spoke_texel = spoke_mtl
+            .as_ref()
+            .and_then(|m| m.materials.iter().find_map(|sm| sm.diffuse_tex.clone()))
+            .and_then(|tex| decode_p4k_dds_rgba(self.p4k, &tex))
+            .and_then(|tex| mean_texel(&tex));
         let radar_spokes: Vec<RadarSpoke> = spokes
             .iter()
             .map(|s| RadarSpoke {
@@ -253,27 +254,29 @@ impl HologramFetcher for P4kHologramFetcher<'_> {
             })
             .collect();
 
-        // The emissive/bloom brightness — the ONE render value (the radar screen is
-        // an emissive/bloomed surface; the absolute brightness is a render-pipeline
-        // effect not in the static data, shared by the disc + spokes + ring).
-        const RADAR_EMISSIVE: f32 = 3.0;
+        // Brightness and alpha: each radar part is a `UIMesh` material, shaded
+        // with its own material's look (`starbreaker_gfx::uimesh_look`).
+        let disc_look = uimesh_look(sub)?;
         // The outer heading-tape ring (`HeadingTape`): load the brand-resolved tape
         // material's atlas (`coordinates_novalue` tick row) + carry the node's
         // authored UV window. Atlas + UV + fill alpha are DATA; the ring alpha is
-        // the tape's authored fill (`fill_alpha`, the brand `Base` ~0.3) × the one
-        // emissive boost — not a picked constant.
-        let heading_texture = heading
+        // the tape's authored fill (`fill_alpha`, the brand `Base` ~0.3) × the tape
+        // material's `Glow` — not a picked constant.
+        let heading_mtl = heading
             .map(|h| h.material_path)
             .and_then(|path| super::p4k_fetchers::read_p4k_asset(self.p4k, path))
-            .and_then(|bytes| crate::mtl::parse_mtl(&bytes).ok())
+            .and_then(|bytes| crate::mtl::parse_mtl(&bytes).ok());
+        let heading_look = heading_mtl.as_ref().and_then(|m| m.materials.first()).and_then(uimesh_look);
+        let heading_texture = heading_mtl
+            .as_ref()
             .and_then(|m| m.materials.iter().find_map(|sm| sm.diffuse_tex.clone()))
             .and_then(|tex| decode_p4k_dds_rgba(self.p4k, &tex));
         // The cardinal "exit" markers (`⌐▽⌐`) are the 9th column of the atlas's
         // coordinate-label grid (the `coordinates_novalue` atlas has 8 degree
         // labels + 1 cardinal glyph per row → 9 columns; confirmed by the degree
         // readout's `1/9` cell width). The 9th column, top row, is the exit glyph;
-        // its row height is the tape's authored `UVSize.y`. Drawn at N/E/S/W,
-        // heading-rotated. Tinted by the brand accent (the `NorthPoint` cardinal
+        // its row height is the tape's authored `UVSize.y`. Drawn where the
+        // `Headings` list puts its cardinal-column items, heading-rotated. Tinted by the brand accent (the `NorthPoint` cardinal
         // colour family).
         // The `coordinates_novalue` atlas is a degree grid of 4 rows × 9 columns =
         // 36 cells (8 labels + 1 cardinal glyph per row); the 9th column is the
@@ -292,14 +295,26 @@ impl HologramFetcher for P4kHologramFetcher<'_> {
                 [(DEGREE_GRID_COLUMNS - 1.0) / DEGREE_GRID_COLUMNS, 0.0],
                 [1.0 / DEGREE_GRID_COLUMNS, 0.063],
             ));
-        let heading_ring = heading.map(|h| HeadingRingParams {
+        let heading_ring = heading.zip(heading_look).map(|(h, look)| HeadingRingParams {
             uv_start: h.uv_start,
             uv_size: h.uv_size,
-            alpha: h.fill_alpha * RADAR_EMISSIVE,
+            fill_alpha: h.fill_alpha,
+            look,
+            // A cardinal marker is a `Headings` list item (the list's `target`,
+            // `HeadingDegreeReadout`): it draws with the item's own fill alpha ×
+            // node alpha, not the tape's (WOR-2267). No item: no markers.
+            cardinal_alpha: h.cardinal_fill_alpha.unwrap_or(0.0),
             cardinal_uv_start,
             cardinal_uv_size,
             cardinal_colour: tint,
             cardinal_cell_fraction,
+            // The markers are the `Headings` list items whose degree cell is the
+            // cardinal column, placed by the list's rotation + entry order (WOR-2214).
+            cardinal_angles_deg: starbreaker_gfx::heading_list_cardinal_angles(
+                h.list_entries,
+                h.list_rotation_deg,
+                DEGREE_GRID_COLUMNS as u32,
+            ),
         });
 
         // ~37° matches the reference ellipse (minor/major ≈ 0.6). Owner-tuned.
@@ -307,13 +322,23 @@ impl HologramFetcher for P4kHologramFetcher<'_> {
         // Rest-frame sweep position (the beam rotates live; this is the captured
         // frame — owner-tuned, like the tilt).
         const RADAR_SWEEP_ANGLE_DEG: f32 = 45.0;
-        const RADAR_SWEEP_ALPHA: f32 = 0.5;
         let params = RadarPlaneParams {
             tilt_deg: RADAR_TILT_DEG,
             tint_rgb: tint,
-            intensity: RADAR_EMISSIVE,
+            disc_rgb: [disc_colour[0], disc_colour[1], disc_colour[2]],
+            alpha: disc_colour[3],
+            sweep_rgb: colours.sweep.map_or(tint, |c| [c[0], c[1], c[2]]),
+            disc_look,
+            sweep_look: sweep_look.unwrap_or(UiMeshLook::IDENTITY),
+            spoke_look: spoke_look.unwrap_or(UiMeshLook::IDENTITY),
+            spoke_texel: spoke_texel.unwrap_or([0.0; 4]),
             texture_rotation_deg,
-            sweep_alpha: if sweep_texture.is_some() { RADAR_SWEEP_ALPHA } else { 0.0 },
+            // The sweep draws with its node's colour, and only when its node,
+            // material and texture resolve.
+            sweep_alpha: match colours.sweep {
+                Some(c) if sweep_texture.is_some() && sweep_look.is_some() => c[3],
+                _ => 0.0,
+            },
             sweep_angle_deg: RADAR_SWEEP_ANGLE_DEG,
             sweep_apex,
             sweep_tex_radius,
@@ -321,10 +346,8 @@ impl HologramFetcher for P4kHologramFetcher<'_> {
             // The crisp `Circle_Ripple` boundary stroke is NOT in the reference —
             // the disc texture provides the soft rim. Leave it off.
             outer_ring_alpha: 0.0,
-            spokes: radar_spokes,
-            spoke_outer_alpha,
-            spoke_inner_alpha,
-            spoke_glow,
+            // A spoke draws only with its material look and texture resolved.
+            spokes: if spoke_look.is_some() && spoke_texel.is_some() { radar_spokes } else { Vec::new() },
             heading_ring,
             ..Default::default()
         };
@@ -342,6 +365,39 @@ impl HologramFetcher for P4kHologramFetcher<'_> {
             rgba: disc.into_raw(),
         })
     }
+}
+
+/// The `UIMesh` look of a radar material: `Glow`, `Diffuse`, `Opacity` and the
+/// view-angle PublicParams. `None` when a view-angle param is missing (every
+/// radar material authors them; a material without them is not this shader).
+fn uimesh_look(sub: &crate::mtl::SubMaterial) -> Option<UiMeshLook> {
+    let f = |name: &str| sub.public_param_f32(&[name]);
+    Some(UiMeshLook {
+        emissive: AttributeEncode::LinearGlow.encode(sub.glow),
+        diffuse: sub.diffuse,
+        opacity: sub.opacity,
+        inner_angle: f("InnerAngle")?,
+        outer_angle: f("OuterAngle")?,
+        gradient: f("Gradient")?,
+        inner_alpha: f("InnerAlpha")?,
+        outer_alpha: f("OuterAlpha")?,
+        outer_color: sub.public_param_rgb(&["OuterColor"])?,
+    })
+}
+
+/// Mean linear texel of a texture (the radar textures carry no sRGB-read flag).
+fn mean_texel(tex: &image::RgbaImage) -> Option<[f32; 4]> {
+    let n = (tex.width() as usize) * (tex.height() as usize);
+    if n == 0 {
+        return None;
+    }
+    let mut sum = [0.0f64; 4];
+    for px in tex.pixels() {
+        for i in 0..4 {
+            sum[i] += px.0[i] as f64;
+        }
+    }
+    Some(sum.map(|v| (v / n as f64 / 255.0) as f32))
 }
 
 /// Reads split-mip DDS sibling files (`.1`, `.2`, … / `.dds.a`) from the P4K for
@@ -375,4 +431,86 @@ fn decode_p4k_dds_rgba(p4k: &MappedP4k, tex_ref: &str) -> Option<image::RgbaImag
     let rgba = dds.decode_rgba(0).ok()?;
     let (w, h) = dds.dimensions(0);
     image::RgbaImage::from_raw(w, h, rgba)
+}
+
+#[cfg(test)]
+mod radar_brightness_tests {
+    //! Live data (skips without Data.p4k): the radar disc is shaded with its
+    //! material's `UIMesh` look (WOR-2028): its coverage is the texture alpha ×
+    //! the view-angle alpha × `Opacity`, and its colour carries the `Glow` gain.
+    use super::*;
+
+    const DISC_MTL: &str = "Materials/UI/Starmap/ui_r_radarmapscreen_radial_grid.mtl";
+
+    #[test]
+    fn radar_disc_coverage_is_the_shaded_texture() {
+        let Some(p4k) = crate::test_p4k::p4k() else { return };
+        let dcb = p4k
+            .read_file("Data\\Game2.dcb")
+            .or_else(|_| p4k.read_file("Data\\Game.dcb"))
+            .expect("Game.dcb should be readable");
+        let db = Database::from_bytes(&dcb).expect("Game.dcb should parse");
+        let mtl = crate::mtl::parse_mtl(&super::super::p4k_fetchers::read_p4k_asset(p4k, DISC_MTL).unwrap())
+            .unwrap();
+        let look = uimesh_look(&mtl.materials[0]).expect("disc material is a UIMesh look");
+        assert!(look.emissive > 0.0, "disc material emissive {}", look.emissive);
+        let texture = mtl.materials.iter().find_map(|sm| sm.diffuse_tex.clone()).unwrap();
+        let texture = decode_p4k_dds_rgba(p4k, &texture).unwrap();
+        let max_tex_a = texture.pixels().map(|px| px.0[3]).max().unwrap() as f32 / 255.0;
+        let fetcher = P4kHologramFetcher { p4k, db: &db, root_entity_name: None, radar_heading_deg: 0.0 };
+        let (w, h) = (256u32, 256u32);
+        let img = fetcher
+            .fetch_radar_plane(
+                w,
+                h,
+                RadarColours { tint: [1.0; 3], disc: Some([1.0; 4]), sweep: None },
+                DISC_MTL,
+                None,
+                None,
+                &[],
+                None,
+            )
+            .expect("radar plane renders");
+        // Max disc alpha outside the own-ship marker (a fixed white triangle at
+        // the centre, not part of the disc material).
+        let mut max_a = 0u8;
+        for y in 0..h {
+            for x in 0..w {
+                let (dx, dy) = (x as f32 - w as f32 / 2.0, y as f32 - h as f32 / 2.0);
+                if dx.hypot(dy) < 0.1 * w as f32 {
+                    continue;
+                }
+                max_a = max_a.max(img.rgba[((y * w + x) * 4 + 3) as usize]);
+            }
+        }
+        // Coverage never exceeds the brightest texel's shaded coverage (the
+        // old path drew sRGB-encoded `luminance × Glow` instead).
+        // The plane faces its RTT camera (WOR-2210): |N·V| = 1.
+        let t = look.inner_outer_blend(1.0);
+        let (_, limit) = look.shade([1.0, 1.0, 1.0, max_tex_a], [1.0; 4], t);
+        let limit = (limit * 255.0).ceil() as u8 + 1;
+        assert!(max_a > 0, "disc should draw");
+        assert!(max_a <= limit, "disc alpha {max_a} exceeds the shaded coverage ({limit})");
+    }
+
+    /// WOR-2210: the colour gain of a radar part is the shader's
+    /// `MatEmissiveColor.a`, which the engine fills from the material `Glow` as
+    /// `400 × Glow²`. RenderDoc replay of the DRAK Cutter Scout radar (LIVE
+    /// 4.10.201, eid 5349): `radial_grid_screen` (Glow 0.04) draws with
+    /// `MatEmissiveColor.a` = 0.64, `radial_idle_screen` (0.07) with 1.96,
+    /// `headingtape_simple_screen` (0.03) with 0.36.
+    #[test]
+    fn radar_part_gain_is_the_material_linear_glow() {
+        let Some(p4k) = crate::test_p4k::p4k() else { return };
+        for (mtl, captured) in [
+            ("Materials/UI/Starmap/ui_r_radarmapscreen_radial_grid_screen.mtl", 0.64),
+            ("Materials/UI/Starmap/ui_r_radarmapscreen_radial_idle_screen.mtl", 1.96),
+            ("Materials/UI/Starmap/ui_r_radarmapscreen_headingtape_simple_screen.mtl", 0.36),
+        ] {
+            let parsed = crate::mtl::parse_mtl(&super::super::p4k_fetchers::read_p4k_asset(p4k, mtl).unwrap())
+                .unwrap();
+            let look = uimesh_look(&parsed.materials[0]).expect("radar material is a UIMesh look");
+            assert!((look.emissive - captured).abs() < 1e-3, "{mtl}: gain {} != captured {captured}", look.emissive);
+        }
+    }
 }

@@ -27,16 +27,19 @@ thread_local! {
 use self::textures::*;
 pub(crate) use self::textures::cached_load;
 pub(crate) use self::textures::{
-    PngCache, RoughnessCache, cached_load_keyed, load_diffuse_texture, load_normal_texture,
-    load_roughness_texture, load_roughness_texture_result, load_package_texture_dds, png_cache_key,
+    PngCache, RoughnessCache, encode_png_rgba, load_diffuse_texture, load_material_textures, load_normal_texture, tag_png_color_encoding,
+    load_roughness_texture, load_roughness_texture_status_result, load_package_texture_dds,
+    png_cache_key, take_cached_load_keyed,
 };
 mod interiors;
 pub(crate) use self::interiors::*;
 pub use crate::socpak::SocpakHierarchyNode;
-mod nmc_bridge;
+pub(crate) mod nmc_bridge;
 pub(crate) use self::nmc_bridge::*;
 mod child_payload;
+mod rtt_stage;
 pub(crate) use self::child_payload::*;
+mod holo_volume;
 mod loadout;
 pub use self::loadout::resolve_loadout_meshes;
 pub(crate) use self::loadout::*;
@@ -47,8 +50,9 @@ pub(crate) use self::entity_export::*;
 mod weapon_assembly;
 pub(crate) use self::weapon_assembly::*;
 
-mod palette;
+pub(crate) mod palette;
 pub use self::palette::*;
+mod tint_palette_path;
 mod interior_animation;
 pub(crate) mod interior_entities;
 pub(crate) use self::interior_animation::*;
@@ -68,7 +72,7 @@ pub use clip_catalogue::entity_clip_catalogue;
 mod glb_assembly;
 pub(crate) use self::glb_assembly::path_is_shield_related;
 pub use self::glb_assembly::{assemble_glb_with_loadout, assemble_glb_with_loadout_with_progress};
-mod blend_assembly;
+pub(crate) mod blend_assembly;
 pub(crate) use blend_assembly::mesh_to_blend;
 pub use self::blend_assembly::write_decomposed_export_blend;
 
@@ -185,6 +189,9 @@ pub struct ExportOptions {
     /// Example: `ship` writes manifests to `Packages/ship/<package>/...` while
     /// still keeping shared assets under `Data/...`.
     pub decomposed_package_subdir: Option<String>,
+    /// Attach this Skybox OC's environment to a full decomposed package.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub world_socpak: Option<String>,
     /// Decomposed fast path: emit only UI-generated images and required scene manifests.
     /// Projected texture paths in this mode remain PNG-only.
     pub ui_only_files: bool,
@@ -193,6 +200,20 @@ pub struct ExportOptions {
     #[serde(serialize_with = "crate::export_stamp::serialize_socpak_filter")]
     pub socpak_path_filter: Option<HashSet<String>>,
     pub geometry_tag: Option<String>,
+    /// When set, large binary payloads (textures, UI renders, EXRs) are written
+    /// straight to `<root>/<relative path>` as they are produced instead of
+    /// accumulating in memory until the final write loop. The write loop skips
+    /// paths listed in `DecomposedExport::streamed_paths`.
+    pub stream_output_root: Option<std::path::PathBuf>,
+    /// Decomposed exports: translate the compiled shader of each material to
+    /// a shader graph (`docs/shader-graph-contract.md`). `false`: no graphs.
+    pub shader_graphs: bool,
+    /// Decomposed exports with existing asset paths: a material sidecar that
+    /// exists is named, not made again (no texture or shader graph work for
+    /// it). The caller then makes sure its shader graphs exist. For the
+    /// outfit form of a character package (WOR-1984).
+    #[serde(skip)]
+    pub reuse_existing_sidecars: bool,
 }
 
 impl Default for ExportOptions {
@@ -215,9 +236,13 @@ impl Default for ExportOptions {
             apply_default_animation_pose: true,
             default_animation_tags: vec!["landing_gear_extend".to_string()],
             decomposed_package_subdir: None,
+            world_socpak: None,
             ui_only_files: false,
             socpak_path_filter: None,
             geometry_tag: None,
+            stream_output_root: None,
+            shader_graphs: false,
+            reuse_existing_sidecars: false,
         }
     }
 }
@@ -250,6 +275,10 @@ impl ExportFormat {
 #[derive(Debug, Clone, Default)]
 pub struct DecomposedExport {
     pub files: Vec<ExportedFile>,
+    /// Relative paths whose bytes were already streamed to disk during the
+    /// export (see `ExportOptions::stream_output_root`); their `ExportedFile`
+    /// carries empty bytes and the write loop must not rewrite them.
+    pub streamed_paths: std::collections::HashSet<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -258,6 +287,10 @@ pub enum ExportedFileKind {
     MaterialSidecar,
     MeshAsset,
     TextureAsset,
+    /// One translated shader graph (`Data/ShaderGraphs/<variant_key>.json`).
+    /// Its name is a hash of what it holds, so it is shared like a mesh or a
+    /// texture. The graph index (`index.json`) is a manifest.
+    ShaderGraph,
 }
 
 impl ExportedFileKind {
@@ -268,8 +301,18 @@ impl ExportedFileKind {
     pub fn is_reusable_asset(self) -> bool {
         matches!(
             self,
-            Self::MeshAsset | Self::MaterialSidecar | Self::TextureAsset
+            Self::MeshAsset | Self::MaterialSidecar | Self::TextureAsset | Self::ShaderGraph
         )
+    }
+
+    /// A file that an existing copy may stand for when that copy has the time
+    /// of its source in Data.p4k (the writers' "skip existing assets"). Not a
+    /// material sidecar: it also holds the export's shader graph records and the
+    /// exporter's rules, so a sidecar of an older export or one written
+    /// without shader graphs has the same time and other content (WOR-2489: its
+    /// materials import as missing data). A sidecar is always written again.
+    pub fn may_keep_existing_copy(self) -> bool {
+        matches!(self, Self::MeshAsset | Self::TextureAsset | Self::ShaderGraph)
     }
 }
 
@@ -319,9 +362,9 @@ impl ExportResult {
 /// Interior layout data: unique CGF paths + placement transforms.
 /// Mesh data is NOT loaded here — it's loaded JIT during GLB packing.
 
-struct P4kSiblingReader<'a> {
-    p4k: &'a MappedP4k,
-    base_path: String,
+pub(crate) struct P4kSiblingReader<'a> {
+    pub(crate) p4k: &'a MappedP4k,
+    pub(crate) base_path: String,
 }
 
 impl ReadSibling for P4kSiblingReader<'_> {
@@ -352,7 +395,25 @@ pub(crate) fn datacore_path_to_p4k(path: &str) -> String {
         .or_else(|| path.strip_prefix("Data\\"))
         .or_else(|| path.strip_prefix("data\\"))
         .unwrap_or(path);
-    format!("Data\\{}", clean.replace('/', "\\"))
+    let clean = clean.replace('/', "\\");
+    // A material names an engine asset from the engine folder
+    // (`engineassets/textures/...`). The game data has engine assets only
+    // under `Engine\EngineAssets\`, not under `Data\`.
+    let first = clean.split('\\').next().unwrap_or_default();
+    if first.eq_ignore_ascii_case("Engine") {
+        clean
+    } else if first.eq_ignore_ascii_case("EngineAssets") {
+        format!("Engine\\{clean}")
+    } else {
+        format!("Data\\{clean}")
+    }
+}
+
+/// The archive path of the texture file a material names: the game data
+/// holds a `.tif` source as the `.dds` of the same name.
+pub fn texture_p4k_path(source: &str) -> String {
+    let dds = source.strip_suffix(".tif").map_or_else(|| source.to_owned(), |base| format!("{base}.dds"));
+    datacore_path_to_p4k(&dds)
 }
 
 ///
@@ -541,12 +602,26 @@ where
     use crate::decomposed::DecomposedInput;
     use crate::socpak;
 
-    ensure_supported_export_options(opts)?;
     check_socpak_decomposed_options(opts)?;
+
+    let mut options = opts.clone();
+    let skybox_only = if let [path] = socpak_paths {
+        crate::skybox::is_skybox(p4k, path)?
+    } else {
+        false
+    };
+    let interior_paths = if skybox_only {
+        options.world_socpak = Some(socpak_paths[0].clone());
+        &[][..]
+    } else {
+        socpak_paths
+    };
+    let opts = &options;
+    ensure_supported_export_options(opts)?;
 
     let identity = glam::Mat4::IDENTITY.to_cols_array_2d();
     let mut payloads = Vec::new();
-    for socpak_path in socpak_paths {
+    for socpak_path in interior_paths {
         if opts
             .socpak_path_filter
             .as_ref()
@@ -623,6 +698,7 @@ where
         paint_variants: Vec::new(),
         animations: Vec::new(),
         physics_grid: None,
+        landing: None,
     };
 
     write_decomposed_export_blend(db, p4k, input, opts, None, None, None, None)
@@ -928,6 +1004,7 @@ mod tests {
             no_rotation: false,
             offset_position: [0.0; 3],
             offset_rotation: [0.0; 3],
+            offset_in_owner_frame: false,
             detach_direction: [0.0; 3],
             port_flags: String::new(),
             nmc: with_nmc.then_some(crate::nmc::NodeMeshCombo {
@@ -948,7 +1025,7 @@ mod tests {
         let submeshes = node_parent_indices
             .iter()
             .enumerate()
-            .map(|(index, node_parent_index)| crate::types::SubMesh {
+            .map(|(index, node_parent_index)| crate::types::SubMesh { zone: None,
                 material_name: None,
                 material_id: index as u32,
                 source_material_id: None,
@@ -1043,7 +1120,7 @@ mod tests {
             tangents: None,
             colors: None,
             submeshes: vec![
-                crate::types::SubMesh {
+                crate::types::SubMesh { zone: None,
                     material_name: None,
                     material_id: 0,
                     source_material_id: None,
@@ -1053,7 +1130,7 @@ mod tests {
                     num_vertices: 3,
                     node_parent_index: 0,
                 },
-                crate::types::SubMesh {
+                crate::types::SubMesh { zone: None,
                     material_name: None,
                     material_id: 1,
                     source_material_id: None,
@@ -1236,6 +1313,31 @@ mod tests {
     #[test]
     fn test_datacore_path_to_p4k_no_slashes() {
         assert_eq!(datacore_path_to_p4k("file.skin"), "Data\\file.skin");
+    }
+
+    #[test]
+    fn an_engine_asset_path_is_under_the_engine_folder() {
+        // holovolume.mtl names engineassets/textures/perlinnoise2d.dds; the
+        // game data has it only as Engine\EngineAssets\Textures\perlinNoise2d.dds.
+        assert_eq!(
+            datacore_path_to_p4k("engineassets/textures/perlinnoise2d.dds"),
+            "Engine\\engineassets\\textures\\perlinnoise2d.dds"
+        );
+        assert_eq!(
+            datacore_path_to_p4k("Data/EngineAssets/Textures/perlinnoise2d.dds"),
+            "Engine\\EngineAssets\\Textures\\perlinnoise2d.dds"
+        );
+        assert_eq!(
+            datacore_path_to_p4k("Data/Engine/EngineAssets/Textures/perlinnoise2d.dds"),
+            "Engine\\EngineAssets\\Textures\\perlinnoise2d.dds"
+        );
+        assert_eq!(
+            datacore_path_to_p4k("Engine/EngineAssets/Textures/perlinnoise2d.dds"),
+            "Engine\\EngineAssets\\Textures\\perlinnoise2d.dds"
+        );
+        // A folder whose name only starts with the same letters is game data.
+        assert_eq!(datacore_path_to_p4k("EngineAssetsOld/a.dds"), "Data\\EngineAssetsOld\\a.dds");
+        assert_eq!(datacore_path_to_p4k("Objects/engineassets/a.dds"), "Data\\Objects\\engineassets\\a.dds");
     }
 
     #[test]

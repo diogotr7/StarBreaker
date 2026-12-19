@@ -753,8 +753,11 @@ pub fn uninstall_blender_addon(target_path: String) -> Result<BlenderAddonTarget
     Ok(build_targets_dto(discovery, build_version()))
 }
 
+/// Install the embedded add-on into `target_path`, with the link file that
+/// gives its character builder the app's `starbreaker` program and open
+/// `Data.p4k` (`crate::addon_link`).
 #[tauri::command]
-pub fn install_blender_addon(target_path: String) -> Result<BlenderAddonTargetsDto, AppError> {
+pub fn install_blender_addon(app: AppHandle, state: State<'_, AppState>, target_path: String) -> Result<BlenderAddonTargetsDto, AppError> {
     let addons_path = PathBuf::from(target_path);
     fs::create_dir_all(&addons_path)?;
     let destination = addons_path.join("starbreaker_addon");
@@ -792,6 +795,19 @@ pub fn install_blender_addon(target_path: String) -> Result<BlenderAddonTargetsD
         };
         let _ = fs::write(&init_path, patched);
     }
+    let program = match std::env::current_exe().ok().and_then(|exe| crate::addon_link::bundled_program(&exe)) {
+        Some(program) => {
+            use tauri::Manager;
+            let stable_dir = app.path().app_local_data_dir().map_err(|e| AppError::Internal(format!("no app data folder: {e}")))?;
+            // Tauri's own AppImage test: the `APPIMAGE` variable its runtime sets.
+            let appimage = std::env::var_os("APPIMAGE").is_some();
+            Some(crate::addon_link::stable_program(&program, appimage, &stable_dir.join("bin"))?)
+        }
+        None => None,
+    };
+    let p4k = state.p4k.lock().as_ref().map(|p| p.path().to_path_buf());
+    let linked = crate::addon_link::write_link(&destination, program.as_deref(), p4k.as_deref())?;
+    log::info!("[addon] link file: {linked:?}");
 
     let discovery = discover_blender_addon_targets();
     Ok(build_targets_dto(discovery, build_version()))
@@ -1238,7 +1254,7 @@ fn should_skip_existing_decomposed_asset(
     file: &starbreaker_3d::ExportedFile,
     overwrite_existing_assets: bool,
 ) -> bool {
-    !overwrite_existing_assets && file.kind.is_reusable_asset()
+    !overwrite_existing_assets && file.kind.may_keep_existing_copy()
 }
 
 fn write_decomposed_file(
@@ -1639,6 +1655,27 @@ fn normalize_socpak_path_filter(paths: &Vec<String>) -> HashSet<String> {
         .collect()
 }
 
+/// The export options every app export shares (entity and socpak). WOR-2508:
+/// shader graphs are always on, so no app export writes a material sidecar
+/// without graph records over a shared one that has them.
+fn app_export_options() -> starbreaker_3d::ExportOptions {
+    starbreaker_3d::ExportOptions {
+        include_shields: false,
+        default_animation_tags: vec!["landing_gear_extend".to_string()],
+        decomposed_package_subdir: None,
+        world_socpak: None,
+        ui_only_files: false,
+        socpak_path_filter: None,
+        geometry_tag: None,
+        texture_container: starbreaker_3d::TextureContainer::Png,
+        include_physics: false,
+        stream_output_root: None,
+        shader_graphs: true,
+        reuse_existing_sidecars: false,
+        ..Default::default()
+    }
+}
+
 #[tauri::command]
 pub async fn export_socpaks(
     app: AppHandle,
@@ -1680,19 +1717,13 @@ pub async fn export_socpaks(
             include_interior: true,
             include_lights: request.include_lights,
             include_nodraw: request.include_nodraw,
-            include_shields: false,
             texture_mip: request.mip,
             lod_level: request.lod,
             threads: 0,
             include_animations: false,
             apply_default_animation_pose: false,
-            default_animation_tags: vec!["landing_gear_extend".to_string()],
-            decomposed_package_subdir: None,
-            ui_only_files: false,
             socpak_path_filter: request.socpak_path_filter.as_ref().map(normalize_socpak_path_filter),
-            geometry_tag: None,
-            texture_container: starbreaker_3d::TextureContainer::Png,
-            include_physics: false,
+            ..app_export_options()
         };
         let output_root = PathBuf::from(&request.output_dir);
         let mut file_count = 0usize;
@@ -1965,19 +1996,13 @@ pub async fn start_export(
         include_interior: request.include_interior,
         include_lights: request.include_lights,
         include_nodraw: request.include_nodraw,
-        include_shields: false,
         texture_mip: request.mip,
         lod_level: request.lod,
         threads: request.threads,
         include_animations: request.include_animations,
         apply_default_animation_pose: !request.include_animations,
-        default_animation_tags: vec!["landing_gear_extend".to_string()],
-        ui_only_files: false,
-        decomposed_package_subdir: None,
-        socpak_path_filter: None,
         geometry_tag: request.geometry_tag.clone(),
-        texture_container: starbreaker_3d::TextureContainer::Png,
-        include_physics: false,
+        ..app_export_options()
     };
 
     log::info!(
@@ -2330,7 +2355,7 @@ fn sanitize_filename(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        decomposed_package_directory_name, export_entity_name,
+        app_export_options, decomposed_package_directory_name, export_entity_name,
         prepare_decomposed_output_root, sanitize_export_name, should_skip_existing_decomposed_asset,
         snapshot_export_progress, source_asset_candidates, ExportProgressSlot,
     };
@@ -2338,6 +2363,12 @@ mod tests {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn every_app_export_writes_shader_graph_records() {
+        // WOR-2508: a graphless sidecar would replace a shared one with records.
+        assert!(app_export_options().shader_graphs);
+    }
 
     #[test]
     fn export_entity_name_strips_record_prefix_and_quotes() {
@@ -2438,7 +2469,7 @@ mod tests {
     }
 
     #[test]
-    fn skip_existing_assets_applies_to_reusable_shared_assets() {
+    fn skip_existing_assets_applies_to_source_determined_shared_assets() {
         let mesh = starbreaker_3d::ExportedFile {
             relative_path: "Data/Objects/Test/root.glb".into(),
             bytes: Vec::new(),
@@ -2457,7 +2488,9 @@ mod tests {
 
         assert!(should_skip_existing_decomposed_asset(&mesh, false));
         assert!(should_skip_existing_decomposed_asset(&texture, false));
-        assert!(should_skip_existing_decomposed_asset(&material, false));
+        // WOR-2489: a sidecar holds more than its source `.mtl` (shader graph
+        // records, the exporter's rules): an existing one can be stale.
+        assert!(!should_skip_existing_decomposed_asset(&material, false));
         assert!(!should_skip_existing_decomposed_asset(&mesh, true));
     }
 

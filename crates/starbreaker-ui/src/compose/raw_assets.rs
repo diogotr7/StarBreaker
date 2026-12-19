@@ -8,7 +8,7 @@ use crate::bb_bindings::BindingResolver;
 use crate::bb_layout::Rect;
 use crate::bb_scene::BbNode;
 
-use super::{ComposeContext, blit_atlas_image, blit_atlas_image_alpha_mask_tinted, blit_atlas_image_tinted};
+use super::{blit_atlas_image, blit_atlas_image_alpha_mask_tinted, blit_atlas_image_tinted};
 
 pub(crate) fn draw_raw_asset(
     node: &BbNode,
@@ -98,72 +98,6 @@ pub(crate) fn draw_raw_asset(
     }
 
     false
-}
-
-pub(crate) fn draw_manufacturer_logo(
-    node: &BbNode,
-    rect: Rect,
-    atlas: &AtlasLibrary<'_>,
-    pixmap: &mut Pixmap,
-    alpha: f32,
-    ctx: &ComposeContext<'_>,
-) -> bool {
-    let brand = node_brand_slug(node, ctx);
-    let brand_title = brand_title(&brand);
-    let candidates = [
-        format!("UI/Textures/Vector/General/BrandLogos/logo_{brand}_a.svg"),
-        format!("UI/Textures/Signs/Brands/{brand}/{brand_title}_logo.dds"),
-        format!("UI/Textures/Signs/Brands/{brand}/{brand_title}_logo.svg"),
-    ];
-
-    let iw = rect.w.round().max(1.0) as u32;
-    let ih = rect.h.round().max(1.0) as u32;
-    let fill_override = node_fill_override(node);
-
-    for raw_path in candidates {
-        let norm = UiAssetResolver::normalise_path(&raw_path);
-        if UiAssetResolver::is_reference_overlay(&norm) {
-            continue;
-        }
-        if norm.ends_with(".svg") {
-            if let Some(svg_bytes) = atlas.fetch_raw(&norm)
-                && let Some(img) = crate::bb_svg::rasterize_svg(&svg_bytes, iw, ih, fill_override)
-            {
-                blit_atlas_image(pixmap, &img, rect.x as i32, rect.y as i32, alpha);
-                return true;
-            }
-        } else if let Some(img) = atlas.resolve(&norm, iw, ih) {
-            blit_atlas_image(pixmap, &img, rect.x as i32, rect.y as i32, alpha);
-            return true;
-        }
-    }
-
-    false
-}
-
-fn brand_slug(identifier: &str) -> String {
-    identifier
-        .to_ascii_lowercase()
-        .trim_start_matches("s_")
-        .chars()
-        .filter(|ch| ch.is_ascii_alphanumeric() || *ch == '_')
-        .collect::<String>()
-}
-
-fn node_brand_slug(node: &BbNode, ctx: &ComposeContext<'_>) -> String {
-    node.raw
-        .get("__BrandIdentifier")
-        .and_then(|v| v.as_str())
-        .map(brand_slug)
-        .unwrap_or_else(|| brand_slug(&ctx.style.name))
-}
-
-fn brand_title(slug: &str) -> String {
-    let mut chars = slug.chars();
-    match chars.next() {
-        Some(first) => first.to_ascii_uppercase().to_string() + chars.as_str(),
-        None => String::new(),
-    }
 }
 
 /// Extract fill-colour override for SVG tinting.

@@ -37,6 +37,38 @@ use serde_json::json;
     }
 
     #[test]
+    fn token_only_fill_color_keeps_its_authored_alpha() {
+        // An entries-only container (no `colorStyles`) records only the token;
+        // the role's authored alpha (annunciator `Off_Text` = Base@0.3) must
+        // survive for the render-time resolver, and a later full-alpha
+        // application must clear it.
+        let no_palette = json!({});
+        let dim = json!({
+            "_Type_": "BuildingBlocks_FieldModifierColor",
+            "field": "FillColor",
+            "color": {"_Type_": "BuildingBlocks_ColorStyle", "color": "Base", "alpha": 0.3}
+        });
+        let full = json!({
+            "_Type_": "BuildingBlocks_FieldModifierColor",
+            "field": "FillColor",
+            "color": {"_Type_": "BuildingBlocks_ColorStyle", "color": "Accent2", "alpha": 1.0}
+        });
+
+        let mut scene = make_test_scene();
+        let node = scene.nodes.get_mut(&1).expect("test node");
+        apply_modifier(&dim, node, &PaletteSources::uniform(&no_palette), None);
+        assert_eq!(node.raw.get("FillColorToken").and_then(|v| v.as_str()), Some("Base"));
+        let alpha = node.raw.get("FillColorTokenAlpha").and_then(|v| v.as_f64());
+        assert!(alpha.is_some_and(|a| (a - 0.3).abs() < 1e-6), "alpha recorded: {alpha:?}");
+
+        apply_modifier(&full, node, &PaletteSources::uniform(&no_palette), None);
+        assert!(
+            node.raw.get("FillColorTokenAlpha").is_none(),
+            "a full-alpha role drops the stale dim alpha"
+        );
+    }
+
+    #[test]
     fn literal_color_application_drops_stale_token_for_border_fields() {
         // A literal (`ColorSolid`) modifier carries no palette token; a stale
         // lower-tier token left in raw shadows the literal at draw time (the
@@ -429,3 +461,30 @@ use serde_json::json;
             "ConditionAnyOfTag should not match when node has none of the tags"
         );
     }
+
+/// A styled `StrokeColor` recolours the outline only. It shared the
+/// FillColor/BackgroundColor arm and overwrote `background.fill_colour`
+/// (WOR-2285).
+#[test]
+fn stroke_color_modifier_leaves_the_background_fill() {
+    let mut scene = make_test_scene();
+    let authored = [0.1, 0.2, 0.3, 1.0];
+    scene.nodes.get_mut(&1).unwrap().background =
+        Some(BbBackground { fill_colour: Some(authored), ..Default::default() });
+    let brand = BrandStyle {
+        identifier: "test_brand".to_string(),
+        entries: &[json!({"modifiers": [{
+            "_Type_": "BuildingBlocks_FieldModifierColor",
+            "field": "StrokeColor",
+            "color": {"_Type_": "BuildingBlocks_ColorSolid",
+                      "color": {"_Type_": "SRGBA8", "r": 255, "g": 0, "b": 0, "a": 255}}
+        }]})],
+        raw: &json!({}),
+    };
+
+    apply_brand_modifiers(&mut scene, &brand, None);
+
+    let node = scene.nodes.get(&1).unwrap();
+    assert_eq!(node.background.as_ref().and_then(|bg| bg.fill_colour), Some(authored));
+    assert!(node.raw.get("StrokeColor").is_some(), "stroke colour not written to raw");
+}

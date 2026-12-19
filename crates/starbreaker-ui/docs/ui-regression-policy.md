@@ -22,6 +22,27 @@ the list. Locally, `bash scripts/ui_check.sh` runs a superset (the whole UI test
 suite, not just `--lib`), and the hardcoding guard is
 `bash scripts/check_ui_hardcoding.sh`.
 
+Guards that read data from outside the repo must not pass vacuously when that
+data is absent (the skip-if-missing counterpart of the non-vacuous-target
+precondition):
+
+- The live-record guards (`brand_palette_fixture_matches_live_records`, the
+  live-IR harness guards, `element_presence_all_frozen_targets`) read the
+  decompiled mirror under the workspace `ships/` tree, a sibling of this repo.
+  They note the skip on stderr, but `cargo test` captures a passing test's
+  output, so a default run still shows nothing — do not rely on seeing it.
+  The enforceable signal is `UI_REQUIRE_LIVE_RECORDS=1`, which makes the skip a
+  failure; `scripts/ui_check.sh --full` sets it whenever the workspace tree
+  exists (so a deleted or mis-sited mirror reds the tier, while a machine with
+  no workspace data keeps the skip). **A tier that claims to be authoritative
+  must set it** — that env var, not the message, is the actual guarantee.
+- `UI_WORKSPACE_ROOT` relocates the guards' out-of-repo input set when their
+  relative walk cannot reach it (git worktree, relocated workspace). Override
+  the workspace, never a single input: the live-IR guards read the mirror AND
+  the extracted localization INI from workspace-relative paths, and resolving
+  only one of them makes them report environment artifacts as drift (observed:
+  unresolved `@MED_*` keys and absent text positions).
+
 ## Pixel Regression: generic, not targeted
 
 Rendered-output regressions are caught by a **content-agnostic, per-target

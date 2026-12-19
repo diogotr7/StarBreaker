@@ -44,7 +44,7 @@
 //! selection to the C++ runtime), the static export must still pick one
 //! sub-canvas as the visible "switched-on but not interacted-with" state.
 //!
-//! Three structural patterns name the cold-default state variable(s):
+//! Four structural patterns name the cold-default state variable(s):
 //!
 //! 0. **Sole-root pattern**: the canvas's only top-level `WidgetCanvas` is the
 //!    whole screen (its content arrives via a `CanvasReferenceRecord` style
@@ -74,12 +74,25 @@
 //!    sub-canvas has a direct variable and no framing widget uses the
 //!    Invert(Or) pattern.
 //!
-//! In both patterns the candidate must belong to a *mutual-exclusion
+//! 3. **And-gated state pattern**: a sibling canvas gated
+//!    `And(condition…, SingleVariable)` (the engineering terminal's
+//!    `And(Invert(commandTransferSwitch), state.StateMachine.LoggedOut)`)
+//!    names that one state variable as a candidate, in operations order,
+//!    like pattern 2.
+//!
+//! In all patterns the candidate must belong to a *mutual-exclusion
 //! group* — a set of `BindingsBooleanVariable` bindings sharing the same
 //! dotted prefix (e.g. `Bed/state.BaseScreens.*`).  The cold-default is
 //! applied only when no other group member has an explicit static-true
 //! override.  Capability flags (`_SV` suffix) are excluded from group
 //! membership.
+//!
+//! A *frame-excluding* candidate is skipped: its canvas sits outside the
+//! scene container that holds the group's other state canvases, and the
+//! `Invert` of its variable hides widgets in that container (the medical
+//! bed's `Attract` hides the Header/Footer frame around `MainMenu`, `Heal`,
+//! …). At rest every variable is false and the frame is up, so the first
+//! in-frame candidate is the cold default.
 
 use std::collections::{HashMap, HashSet};
 
@@ -92,6 +105,8 @@ mod integer;
 mod tests_a;
 #[cfg(test)]
 mod tests_b;
+#[cfg(test)]
+mod tests_c;
 
 mod component_params;
 
@@ -196,7 +211,7 @@ pub fn instantiated_false_widgets_with_param_inputs_inherited_bindings_and_defau
         None => return HashSet::new(),
     };
 
-    apply_idle_defaults(ops, &mut static_vals);
+    apply_idle_defaults(record_value, ops, &mut static_vals);
     let static_nums = numeric_variable_defaults(ops, defaults);
 
     let ptr_vals = evaluate_bool_ops(ops, &static_vals, &static_nums, &param_overrides);
@@ -670,7 +685,7 @@ pub fn forced_active_widgets_with_defaults(
         Some(a) => a,
         None => return HashSet::new(),
     };
-    apply_idle_defaults(ops, &mut static_vals);
+    apply_idle_defaults(record_value, ops, &mut static_vals);
     let static_nums = numeric_variable_defaults(ops, defaults);
     let ptr_vals = evaluate_bool_ops(ops, &static_vals, &static_nums, &param_overrides);
     let mut ptr_to_op: HashMap<BbNodeId, &serde_json::Value> = HashMap::new();
@@ -862,7 +877,7 @@ pub fn resolved_boolean_variable_bindings_with_param_inputs_and_inherited(
         return out;
     };
 
-    apply_idle_defaults(ops, &mut static_vals);
+    apply_idle_defaults(record_value, ops, &mut static_vals);
     // No registry here, so runtime numeric variables stay unresolved (the
     // heuristic path) — this entry point only reports boolean-variable values.
     let static_nums: HashMap<String, f64> = HashMap::new();

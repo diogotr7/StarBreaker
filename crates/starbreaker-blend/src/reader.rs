@@ -91,6 +91,16 @@ impl BlendFile {
             .unwrap_or_default()
     }
 
+    /// The names of the generic attributes (`Attribute` arrays) in the file.
+    pub fn attribute_names(&self) -> std::collections::BTreeSet<String> {
+        self.blocks()
+            .filter(|b| b.sdna == crate::SDNA_IDX_ATTRIBUTE)
+            .flat_map(|b| b.data.chunks_exact(crate::ATTRIBUTE_SIZE))
+            .filter_map(|attr| self.block(ptr_at(attr, 0)))
+            .map(|name| cstr(name.data, 0, name.data.len()).to_owned())
+            .collect()
+    }
+
     /// Walk a `ListBase` (`first` at `off`): each element's `next` is at 0.
     pub fn list(&self, data: &[u8], off: usize) -> Vec<Block<'_>> {
         let mut out = Vec::new();

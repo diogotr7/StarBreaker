@@ -129,9 +129,17 @@ Control-only POM note:
   alpha, `TexSlot3_NormalGloss`, and `TexSlot4_Height` into the host-material
   clone.
 - for non-FPS packages, keep the legacy `SB_MeshDecal_v1` material path and
-  rebind `Host Tint` with `decal_host_channel` or `decal_host_rgb`. These
-  packages still need visible host tint on the MeshDecal material; otherwise
-  the POM decal falls back to white.
+  rebind `Host Tint` for each connected POM decal island from the host face
+  nearest it: the host's palette channel, else its authored tint. A MeshDecal
+  blends over the G-buffer of the surface under each pixel (`MeshDecalZPassPS`,
+  `SetGBufferBlending`), so one channel for the whole object is wrong (WOR-1334).
+  `decal_host_channel` / `decal_host_rgb` only tint islands with no such host
+  (for example `dec_*` children with no host faces of their own).
+- a translated (shader-graph) relief-only POM takes none of these host routes: each
+  face draws `<decal>__host_relief_<host key>`, a clone of the host face's material
+  with the decal's diffuse and normal in it (`relief_pom_host_binding.py`, WOR-1388);
+  with no translated host it is a multiply over the surface below
+  (`relief_pom_overlay.py`, WOR-1378).
 
 ## UIPlane
 

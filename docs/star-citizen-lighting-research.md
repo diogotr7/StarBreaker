@@ -120,6 +120,12 @@ So MeshDecal emission needs to be gated by structural features
 (`has_parallax_occlusion_mapping`, texture class/path), not by the emissive
 triplet alone.
 
+`Decal_Glow_Linked` and `Glow_Linked` have no `Glow` at all, and their
+MtlFlags has bit `0x8000`. The `*_Unlinked` siblings do not have that bit and
+author `Glow`. A linked material gets its glow only from the brush's instance
+glow, which the light that names the brush in `<GeomLink BrushID>` drives
+(WOR-1372; contract: `geom_link_brush_key`).
+
 ## Evidence-backed hypothesis
 
 High confidence hypothesis from game files:

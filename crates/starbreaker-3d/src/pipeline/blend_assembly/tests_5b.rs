@@ -19,6 +19,8 @@ fn test_create_scene_blend_with_single_light() {
         energy_watts: 100.0,
         radius: 10.0,
         cutoff_distance: 10.0,
+        window: None,
+        clip_box: None,
         radius_source: 10.0,
         spot_size: 0.0,
         spot_blend: 0.0,
@@ -29,6 +31,12 @@ fn test_create_scene_blend_with_single_light() {
         active_state: "default".to_string(),
             states_json: None,
             semantic_light_kind: "point".to_string(),
+            hidden_rays: starbreaker_blend::OB_HIDE_CAMERA,
+            source_index: None,
+            helper: None,
+            specular_multiplier: None,
+            area_size_y: 0.0,
+            power_per_intensity: None,
     };
     let result = create_scene_blend("TestWithLight", 1, "Data/Objects", &[light]);
     assert!(result.is_ok(), "Should create scene with light");
@@ -52,6 +60,8 @@ fn test_create_scene_blend_with_multiple_lights() {
             energy_watts: 50.0,
             radius: 20.0,
             cutoff_distance: 20.0,
+            window: None,
+            clip_box: None,
             radius_source: 20.0,
             spot_size: 0.0,
             spot_blend: 0.0,
@@ -62,6 +72,12 @@ fn test_create_scene_blend_with_multiple_lights() {
             active_state: "default".to_string(),
             states_json: None,
             semantic_light_kind: "point".to_string(),
+            hidden_rays: starbreaker_blend::OB_HIDE_CAMERA,
+            source_index: None,
+            helper: None,
+            specular_multiplier: None,
+            area_size_y: 0.0,
+            power_per_intensity: None,
         },
         ExtractedLight {
             name: "Sun".to_string(),
@@ -78,6 +94,8 @@ fn test_create_scene_blend_with_multiple_lights() {
             energy_watts: 100.0,
             radius: 100.0,
             cutoff_distance: 0.0,
+            window: None,
+            clip_box: None,
             radius_source: 100.0,
             spot_size: 0.0,
             spot_blend: 0.0,
@@ -88,6 +106,12 @@ fn test_create_scene_blend_with_multiple_lights() {
             active_state: "default".to_string(),
             states_json: None,
             semantic_light_kind: "point".to_string(),
+            hidden_rays: starbreaker_blend::OB_HIDE_CAMERA,
+            source_index: None,
+            helper: None,
+            specular_multiplier: None,
+            area_size_y: 0.0,
+            power_per_intensity: None,
         },
     ];
     let result = create_scene_blend("MultiLight", 1, "Data/Objects", &lights);
@@ -111,6 +135,8 @@ fn test_create_scene_blend_lights_in_file() {
         energy_watts: 100.0,
         radius: 10.0,
         cutoff_distance: 10.0,
+        window: None,
+        clip_box: None,
         radius_source: 10.0,
         spot_size: 0.0,
         spot_blend: 0.0,
@@ -121,6 +147,12 @@ fn test_create_scene_blend_lights_in_file() {
         active_state: "default".to_string(),
             states_json: None,
             semantic_light_kind: "point".to_string(),
+            hidden_rays: starbreaker_blend::OB_HIDE_CAMERA,
+            source_index: None,
+            helper: None,
+            specular_multiplier: None,
+            area_size_y: 0.0,
+            power_per_intensity: None,
     };
     let result = create_scene_blend("FileTest", 1, "Data/Objects", &[light]);
     assert!(result.is_ok());

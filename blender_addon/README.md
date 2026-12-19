@@ -34,6 +34,14 @@ Typical flow:
 4. Use **Apply Paint**, **Apply Palette** or **Apply Livery** to switch variants, the light-state buttons to switch lighting, and the animation list to pose or play clips.
 5. Use **Dump Metadata** to inspect the scene-instance or material contract in Blender text datablocks.
 
+## Rendering Interiors in Cycles
+
+The add-on does not change your render settings. Blender's default keeps Cycles adaptive sampling on (Noise Threshold 0.01), and that can make interiors too dark. A cockpit or room often gets its light from one small lamp among hundreds in the ship. The light tree picks that lamp rarely, so a pixel can reach the noise threshold and stop sampling before it gets a hit. On the Hyun cockpit the ceiling rendered at 0.4× its brightness at 1024 samples.
+
+For final renders of interiors, turn adaptive sampling off (Render Properties > Sampling > Render > Noise Threshold unchecked), or lower the Noise Threshold a lot (for example to 0.001) and raise Min Samples. Leave it on for viewport previews if you want them fast.
+
+Keep denoise on, with the denoiser on the GPU (Render Properties > Sampling > Render > Denoise: OpenImageDenoise, Use GPU). 64 samples is usually enough; do not go past 256. Speckle in a dim interior is sample noise, and the denoiser removes it. More samples do not. If a surface is still noisy at 256 samples with denoise, the cause is in the scene or the light sampling.
+
 ## Material Node Layout
 
 Generated material nodes are laid out from the `MaterialNodeLayout` defaults in `starbreaker_addon/runtime/importer/types.py` (exposed as `MATERIAL_NODE_LAYOUT`).

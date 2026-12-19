@@ -45,11 +45,31 @@ every scene instance / object references one by **`palette_id`**.
 
 - **Ships:** the entity's `TintPaletteRef` selects the base palette; paint
   schemes / liveries swap it. Surfaced in `palettes.json` + `liveries.json`.
+  The ref is decoded whole (`pipeline/palette.rs` `tint_palette_from_ref`):
+  `RootRecord` tree, then the `ChildPath` node, then `SwizzleOverride`
+  (1-based ints, 1 = entryA). The same reader serves SubGeometry paint
+  palettes and the loadout children of socpak entities.
 - **Socpaks:** each `IncludedObject` carries a **`tint_palette_index`**
   (`crates/starbreaker-3d/src/included_objects.rs`) — an index into the socpak's
   `tint_palette_paths` list. `0xFFFF` / out-of-range / `unknown3 != 0` ⇒ no
   override ⇒ the **default** palette. The index is decoded at chunk offset
   **+172 (word2)**, NOT +170 (word1, which is flags) — see ledger item 1.
+  An index pointing at the socpak's own `TintPalettes/default` entry is an
+  explicit assignment, not "no override".
+- **Socpak entities** (the `.soc` CryXML `<Entity>`s, e.g. a hangar's ship
+  elevator `LoadingPlatform`) are not brushes: their palette is the
+  `<RenderProxy Palette="...">` attribute (same record-path form), decoded
+  into `InteriorMesh.tint_palette_name` — see ledger item 6. When the
+  instance authors no `Palette`, the entity CLASS's own `TintPaletteRef`
+  (`Components[SGeometryResourceParams].Geometry.Geometry.Palette`) applies:
+  `interior_entities::class_tint_palette_path` writes it in the same
+  `<record>[|<ChildPath>][<SwizzleOverride>]` path form and it resolves through
+  `resolve_interior_palette`, so it gets the same palette id an instance
+  palette would (WOR-1497: util_a's `Door_SpawnCloset_001_Hitech_001` →
+  `gen_midgrey_darkgrey_yellow`). A parent
+  `ObjectContainerModifier` can also set
+  `SEntityComponentProceduralOCModifierParams.OverrideTintPalette`; the
+  exporter does not read it yet (no New Babbage hangar instance sets it).
 - Resolution into a real palette happens in `pipeline/interiors.rs`
   (`resolve_interior_palette`, EXACT short-name match) and the per-object path
   flows `tint_palette_index → tint_palette_paths[i] → tint_palette_name →

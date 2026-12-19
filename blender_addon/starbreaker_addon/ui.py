@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 import time
 
@@ -8,18 +9,32 @@ import bpy
 import blf
 import gpu
 from bpy.app.handlers import persistent
-from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty, StringProperty
+from bpy.props import BoolProperty, EnumProperty, FloatProperty, StringProperty
 from bpy.types import Operator, Panel
 from gpu_extras.batch import batch_for_shader
 
 from .manifest import PackageBundle
-from .palette import resolved_palette_id
+from .material_load import BatchedStepsMixin, STARBREAKER_OT_load_materials, start_material_load
+from .preferences import STARBREAKER_AP_preferences
 from .palette import paint_list_canonical_id
+from .runtime.constants import LIGHTING_MODE_ITEMS, SCENE_LIGHTING_MODE_DEFAULT, SCENE_LIGHTING_MODE_PROP
+from .runtime.lighting_mode import apply_lighting_mode
+from .runtime.render_rule import match_viewport_denoise
+from . import system_sky_panel
 from .runtime import (
     DECAL_OFFSET_EXTERNAL_DEFAULT,
     DECAL_OFFSET_INTERNAL_DEFAULT,
-    POM_DETAIL_DEFAULT,
-    POM_DETAIL_ITEMS,
+    PROP_PALETTE_FINISH_REPORT,
+    PROP_PROJECTOR_REPORT,
+    PROP_TRANSLATION_REPORT,
+    SCENE_PROJECTED_DECALS_DEFAULT,
+    SCENE_PROJECTED_DECALS_PROP,
+    SCENE_TRANSLATED_PARALLAX_DEFAULT,
+    SCENE_TRANSLATED_PARALLAX_PROP,
+    SCENE_SEASON_PROP,
+    SCENE_ADAPTED_LUMINANCE_DEFAULT,
+    SCENE_ADAPTED_LUMINANCE_PROP,
+    SCENE_MEAN_LOG_LUMINANCE_PROP,
     PROP_DECAL_OFFSET_EXTERNAL,
     PROP_DECAL_OFFSET_INTERNAL,
     PROP_ENTITY_NAME,
@@ -30,25 +45,27 @@ from .runtime import (
     PROP_SHADER_FAMILY,
     PROP_SURFACE_SHADER_MODE,
     PROP_TEMPLATE_KEY,
-    SCENE_POM_DETAIL_PROP,
     SCENE_ENGINE_GLOW_PROP,
+    SCENE_ENGINE_GLOW_ON_PROP,
     SCENE_SHARED_GLOW_PROP,
-    apply_pom_detail_mode,
     SCENE_WEAR_STRENGTH_PROP,
     animation_overlap_warnings,
     apply_animation_mode_to_package_root,
     apply_decal_offsets_to_package_root,
     apply_engine_glow_to_package_root,
+    apply_engine_glow_idle,
     apply_shared_glow_to_package_root,
     apply_light_state,
     apply_livery_to_selected_package,
     apply_paint_to_selected_package,
+    iter_apply_paint_to_package_root,
     apply_palette_to_selected_package,
     available_package_animation_items,
     package_animation_diagnostics,
     available_light_state_names,
     engine_glow_control_enabled,
     engine_glow_strength,
+    engine_glow_on,
     shared_glow_control_enabled,
     shared_glow_strength,
     decal_offset_control_enabled,
@@ -63,6 +80,7 @@ from .runtime import (
     package_animation_mode_map,
     refresh_materials_for_package_root,
     resolve_package_scene_path,
+    anchor_package_roots_for_save,
     update_animation_instance_start_frame,
 )
 
@@ -163,11 +181,10 @@ def _open_view3d_sidebar(context: bpy.types.Context) -> None:
         if active_space is not None and hasattr(active_space, "show_region_ui"):
             active_space.show_region_ui = True
         ui_region = next((region for region in area.regions if region.type == "UI"), None)
-        if ui_region is not None and hasattr(ui_region, "active_panel_category"):
-            try:
-                ui_region.active_panel_category = "StarBreaker"
-            except Exception:
-                pass
+        # A sidebar that has not drawn yet has no tabs ("UNSUPPORTED") and its category is
+        # read-only until the first draw. The caller's deferred retry selects the tab after it.
+        if ui_region is not None and ui_region.active_panel_category != "UNSUPPORTED":
+            ui_region.active_panel_category = "StarBreaker"
         area.tag_redraw()
 
 
@@ -230,30 +247,65 @@ def _deferred_focus_loaded_package_root(
     return None
 
 
-def _update_pom_detail(_: bpy.types.ID, context: bpy.types.Context) -> None:
-    scene = getattr(context, "scene", None)
-    if scene is None:
-        return
+def _translation_report_lines(package_root: bpy.types.Object) -> list[str]:
+    """The last translated-shader report of the package: the counts, then each fallback reason,
+    then each missing-data cause with one example of why (WOR-1915)."""
     try:
-        apply_pom_detail_mode(getattr(scene, SCENE_POM_DETAIL_PROP, POM_DETAIL_DEFAULT))
-    except Exception:
-        return
-    _tag_view3d_redraws(context)
+        report = json.loads(package_root.get(PROP_TRANSLATION_REPORT) or "")
+        fallbacks = report["fallbacks"]
+        missing = report.get("missing_data") or {}
+        examples = report.get("missing_data_examples") or {}
+        lines = [f"Translated: {report['translated']}, hand port: {len(fallbacks)}, missing data: {sum(missing.values())}"]
+        reasons: dict[str, int] = {}
+        for entry in fallbacks:
+            reasons[entry["reason"]] = reasons.get(entry["reason"], 0) + 1
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return []
+    lines += [f"{count}: {reason}" for reason, count in reasons.items()]
+    for cause, count in missing.items():
+        lines.append(f"{count} missing data: {cause}")
+        if cause in examples:
+            lines.append(f"  e.g. {examples[cause]}")
+    return lines
+
+
+def _projector_report_lines(package_root: bpy.types.Object) -> list[str]:
+    """The last projected-decal run: decals composed under the owner's compatibility rule
+    (named assumptions, not proved), apart from the translated count."""
+    try:
+        report = json.loads(package_root.get(PROP_PROJECTOR_REPORT) or "")
+        return [f"Projected decals (assumed rule): {report['compatibility_rule']}, refused: {report['refused']}"]
+    except (ValueError, KeyError, TypeError):
+        return []
+
+
+def _palette_finish_report_lines(package_root: bpy.types.Object) -> list[str]:
+    """The materials that read a palette finish that the package does not have, and what to do."""
+    try:
+        report = json.loads(package_root.get(PROP_PALETTE_FINISH_REPORT) or "{}")
+        entries = [entry for name, entry in report.items() if bpy.data.materials.get(name) is not None]
+        parts = sorted({part for entry in entries for part in entry["missing"]})
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return []
+    if not entries:
+        return []
+    return [f"{len(entries)} materials: no palette {', '.join(parts)}", "Export the package again."]
 
 
 def _sync_scene_package_controls(context: bpy.types.Context, package_root: bpy.types.Object) -> None:
     scene = getattr(context, "scene", None)
     if scene is None:
         return
-    updates: list[tuple[str, float]] = []
+    updates: list[tuple[str, float | bool]] = []
     if engine_glow_control_enabled(package_root):
         updates.append((SCENE_ENGINE_GLOW_PROP, engine_glow_strength(package_root)))
+        updates.append((SCENE_ENGINE_GLOW_ON_PROP, engine_glow_on(package_root)))
     if shared_glow_control_enabled(package_root):
         updates.append((SCENE_SHARED_GLOW_PROP, shared_glow_strength(package_root)))
     if not updates:
         return
 
-    pending: list[tuple[str, float]] = []
+    pending: list[tuple[str, float | bool]] = []
     for prop_name, value in updates:
         try:
             current = float(getattr(scene, prop_name))
@@ -261,7 +313,7 @@ def _sync_scene_package_controls(context: bpy.types.Context, package_root: bpy.t
             current = None
         if current is not None and abs(current - float(value)) <= 1.0e-6:
             continue
-        pending.append((prop_name, float(value)))
+        pending.append((prop_name, value))
     if not pending:
         return
 
@@ -293,8 +345,30 @@ def _update_engine_glow(_: bpy.types.ID, context: bpy.types.Context) -> None:
     package_root = _package_root_from_context(context)
     if package_root is None or not engine_glow_control_enabled(package_root):
         return
+    if not engine_glow_on(package_root):
+        return
     try:
         apply_engine_glow_to_package_root(package_root, float(getattr(scene, SCENE_ENGINE_GLOW_PROP, 3.0)))
+    except Exception:
+        return
+    _tag_view3d_redraws(context)
+
+
+def _update_engine_glow_on(_: bpy.types.ID, context: bpy.types.Context) -> None:
+    """Engines idle / thrust: idle keeps each target's static glow (WOR-1967)."""
+    if _CONTROL_PROP_SYNCING:
+        return
+    scene = getattr(context, "scene", None)
+    if scene is None:
+        return
+    package_root = _package_root_from_context(context)
+    if package_root is None or not engine_glow_control_enabled(package_root):
+        return
+    try:
+        if bool(getattr(scene, SCENE_ENGINE_GLOW_ON_PROP, False)):
+            apply_engine_glow_to_package_root(package_root, float(getattr(scene, SCENE_ENGINE_GLOW_PROP, 3.0)))
+        else:
+            apply_engine_glow_idle(package_root)
     except Exception:
         return
     _tag_view3d_redraws(context)
@@ -780,11 +854,22 @@ class STARBREAKER_OT_refresh_materials(Operator):
     bl_description = "Rebuild StarBreaker materials without reimporting meshes, empties, or lights"
 
     package_root_name: StringProperty(options={"HIDDEN"}, default="")  # type: ignore[assignment]
+    #: ``(object count, any package root)`` — see :meth:`poll`.
+    _any_package_root_cache: tuple[int, bool] | None = None
+
     @classmethod
     def poll(cls, context: bpy.types.Context) -> bool:
-        return _package_root_from_context(context) is not None or any(
-            bool(obj.get(PROP_PACKAGE_ROOT)) for obj in bpy.data.objects
-        )
+        if _package_root_from_context(context) is not None:
+            return True
+        # The fallback scans every object in the file and this poll runs on
+        # every sidebar redraw. Package roots only appear or disappear when
+        # objects do, so memoise against the object count.
+        count = len(bpy.data.objects)
+        cached = cls._any_package_root_cache
+        if cached is None or cached[0] != count:
+            cached = (count, any(bool(obj.get(PROP_PACKAGE_ROOT)) for obj in bpy.data.objects))
+            cls._any_package_root_cache = cached
+        return cached[1]
 
     def _package_root(self, context: bpy.types.Context) -> bpy.types.Object | None:
         if self.package_root_name:
@@ -815,7 +900,7 @@ class STARBREAKER_OT_refresh_materials(Operator):
         return self.execute(context)
 
 
-class STARBREAKER_OT_apply_paint(Operator):
+class STARBREAKER_OT_apply_paint(BatchedStepsMixin, Operator):
     bl_idname = "starbreaker.apply_paint"
     bl_label = "Apply Paint"
     bl_options = {"REGISTER", "UNDO"}
@@ -830,9 +915,29 @@ class STARBREAKER_OT_apply_paint(Operator):
         if not self.paint_id:
             self.report({"ERROR"}, "No paint selected")
             return {"CANCELLED"}
-        apply_paint_to_selected_package(context, self.paint_id)
-        self.report({"INFO"}, f"Applied paint {self.paint_id}")
-        return {"FINISHED"}
+        if context.window is None or self.is_repeat():
+            # No event loop to drive batches (background, redo panel): one call.
+            apply_paint_to_selected_package(context, self.paint_id)
+            self.report({"INFO"}, f"Applied paint {self.paint_id}")
+            return {"FINISHED"}
+        package_root = find_package_root(context.active_object)
+        if package_root is None:
+            self.report({"ERROR"}, "Select an imported StarBreaker object first")
+            return {"CANCELLED"}
+        paint_id = self.paint_id
+        # bpy.context, not the operator context: the steps outlive this call (WOR-2490).
+        return self._start_batches(
+            context,
+            lambda should_stop: iter_apply_paint_to_package_root(
+                bpy.context, package_root, paint_id, should_stop=should_stop
+            ),
+            "Applying paint, Esc to stop",
+        )
+
+    def _finished_message(self, result) -> str:
+        if self._stop:
+            return f"Stopped: paint {self.paint_id} is on part of the ship. Apply it again to finish"
+        return f"Applied paint {self.paint_id} ({result} material slots)"
 
     def invoke(self, context: bpy.types.Context, event: bpy.types.Event) -> set[str]:
         if not self.paint_id:
@@ -952,6 +1057,55 @@ class STARBREAKER_OT_dump_metadata(Operator):
             self.report({"WARNING"}, "No StarBreaker metadata found on the current selection")
             return {"CANCELLED"}
         self.report({"INFO"}, f"Created {len(text_names)} text datablocks")
+        return {"FINISHED"}
+
+
+def _meter_view_window(context: bpy.types.Context):
+    """The 3D viewport's space and its ``WINDOW`` region, or ``(None, None)`` outside one."""
+    space = context.space_data
+    if space is None or space.type != "VIEW_3D" or context.area is None:
+        return None, None
+    return space, next((r for r in context.area.regions if r.type == "WINDOW"), None)
+
+
+class STARBREAKER_OT_meter_exposure(Operator):
+    """Render the current view once and set the view exposure by the game's auto exposure.
+In a 3D viewport this meters what the viewport shows; elsewhere, the scene camera"""
+
+    bl_idname = "starbreaker.meter_exposure"
+    bl_label = "Auto Exposure"
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context: bpy.types.Context) -> bool:
+        if context.scene is None:
+            return False
+        space, region = _meter_view_window(context)
+        if space is not None and region is not None and space.region_3d.view_perspective == "PERSP":
+            return True
+        return context.scene.camera is not None
+
+    def execute(self, context: bpy.types.Context) -> set[str]:
+        from .runtime.view_exposure import apply_view_exposure, meter_view, view_frame
+
+        space, region = _meter_view_window(context)
+        try:
+            frame = view_frame(space, region) if space is not None and region is not None else None
+            if frame is None and context.scene.camera is None:
+                raise RuntimeError("Auto Exposure needs a perspective 3D view or a scene camera")
+            settled = meter_view(context.scene, frame)
+        except RuntimeError as exc:
+            self.report({"ERROR"}, str(exc))
+            return {"CANCELLED"}
+        metering = settled.metering
+        stops = apply_view_exposure(context.scene, metering)
+        message = (f"Exposure {stops:+.2f} stops (x{metering.exposure:.3g}), "
+                   f"metered log2 luminance {metering.log_lum_metered:.2f}")
+        if not settled.settled:
+            self.report({"WARNING"}, f"{message}; the screen exposure state did not settle in "
+                                     f"{settled.passes} passes, run Auto Exposure again")
+        else:
+            self.report({"INFO"}, message)
         return {"FINISHED"}
 
 
@@ -1155,15 +1309,22 @@ class STARBREAKER_OT_delete_animation_instance(Operator):
         return {"FINISHED"}
 
 
-def _nla_track_mute_state(package_root: bpy.types.Object, track_name: str) -> bool:
-    """Return True when the named NLA track is muted on any object in the package."""
+def _nla_track_mute_states(package_root: bpy.types.Object) -> dict[str, bool]:
+    """Map track name -> mute state for every NLA track in the package.
+
+    First occurrence wins, matching the old per-track lookup that returned the
+    first match in this same traversal order. The sidebar asks about one track
+    per animation instance; querying each separately re-walked the whole
+    package (``children_recursive`` is ``O(len(bpy.data.objects))``) once per
+    instance, every redraw.
+    """
+    states: dict[str, bool] = {}
     for obj in [package_root, *package_root.children_recursive]:
         if not obj.animation_data:
             continue
         for track in obj.animation_data.nla_tracks:
-            if track.name == track_name:
-                return track.mute
-    return False
+            states.setdefault(track.name, track.mute)
+    return states
 
 
 def _set_nla_track_mute(
@@ -1327,7 +1488,20 @@ class STARBREAKER_PT_tools(Panel):
         layout.operator(STARBREAKER_OT_dump_metadata.bl_idname, icon="TEXT")
 
         tuning = layout.box()
-        tuning.prop(context.scene, SCENE_POM_DETAIL_PROP, text="POM Detail")
+        for line in _translation_report_lines(package_root):
+            tuning.label(text=line)
+        for line in _palette_finish_report_lines(package_root):
+            tuning.label(text=line, icon="ERROR")
+        tuning.prop(context.scene, SCENE_TRANSLATED_PARALLAX_PROP, text="Parallax")
+        tuning.prop(context.scene, SCENE_SEASON_PROP, text="Season")
+        tuning.prop(context.scene, SCENE_ADAPTED_LUMINANCE_PROP, text="Adapted Luminance")
+        tuning.prop(context.scene, SCENE_MEAN_LOG_LUMINANCE_PROP, text="Mean Log Luminance")
+        tuning.prop(context.scene, SCENE_LIGHTING_MODE_PROP, text="Lighting")
+        tuning.operator(STARBREAKER_OT_meter_exposure.bl_idname, icon="CAMERA_DATA")
+        system_sky_panel.draw(tuning, context, package)
+        tuning.prop(context.scene, SCENE_PROJECTED_DECALS_PROP, text="Projected Decals")
+        for line in _projector_report_lines(package_root):
+            tuning.label(text=line)
         tuning.label(text="Layered Wear")
         tuning.prop(context.scene, SCENE_WEAR_STRENGTH_PROP, slider=True)
         if decal_offset_control_enabled(package_root):
@@ -1386,7 +1560,10 @@ class STARBREAKER_PT_tools(Panel):
             elif engine_glow_control_enabled(package_root) or shared_glow_control_enabled(package_root):
                 light_box.label(text="Lighting Panel")
             if engine_glow_control_enabled(package_root):
-                light_box.prop(context.scene, SCENE_ENGINE_GLOW_PROP, text="Engine Glow Strength", slider=True)
+                light_box.prop(context.scene, SCENE_ENGINE_GLOW_ON_PROP, text="Engines: Thrust")
+                glow_row = light_box.row()
+                glow_row.active = bool(getattr(context.scene, SCENE_ENGINE_GLOW_ON_PROP, False))
+                glow_row.prop(context.scene, SCENE_ENGINE_GLOW_PROP, text="Engine Glow Strength", slider=True)
             if shared_glow_control_enabled(package_root):
                 light_box.prop(context.scene, SCENE_SHARED_GLOW_PROP, text="Shared Glow", slider=True)
 
@@ -1419,6 +1596,8 @@ class STARBREAKER_PT_tools(Panel):
                     for values in instances_by_animation.values():
                         values.sort(key=lambda item: float(item.get("start_frame", 1.0)))
                     fps_policy = getattr(context.scene, _SCENE_ANIMATION_FPS_POLICY_PROP, "adapt_scene")
+                    # One hierarchy walk per redraw, not one per instance row.
+                    nla_mute_states = _nla_track_mute_states(package_root)
                     for animation_name, animation_display_name in animation_items:
                         animation_box.label(text=animation_display_name)
                         current_mode = mode_map.get(animation_name, "none")
@@ -1439,7 +1618,7 @@ class STARBREAKER_PT_tools(Panel):
                                 start = int(round(float(instance.get("start_frame", 1.0))))
                                 instance_id = str(instance.get("id", ""))
                                 track_name = f"{animation_name}@{start}"
-                                is_muted = _nla_track_mute_state(package_root, track_name)
+                                is_muted = nla_mute_states.get(track_name, False)
 
                                 row = animation_box.row(align=True)
                                 row.label(text=animation_display_name)
@@ -1491,28 +1670,6 @@ class STARBREAKER_PT_tools(Panel):
                     animation_box.label(text=f"Animation UI error: {exc}")
 
 
-# ── Addon Preferences ────────────────────────────────────────────────────────
-
-class STARBREAKER_AP_preferences(bpy.types.AddonPreferences):
-    """User-configurable post-open behaviour for the StarBreaker addon."""
-
-    bl_idname = "starbreaker_addon"
-
-    auto_refresh_unloaded_materials_on_load: BoolProperty(  # type: ignore[assignment]
-        name="Refresh unloaded materials after file load",
-        description=(
-            "Automatically rebuild package materials after opening a generated "
-            ".blend file when placeholder or unloaded material slots still need refresh."
-        ),
-        default=True,
-    )
-
-    def draw(self, context: bpy.types.Context) -> None:
-        layout = self.layout
-        layout.label(text="Post-open behaviour:")
-        layout.prop(self, "auto_refresh_unloaded_materials_on_load")
-
-
 def _get_prefs() -> STARBREAKER_AP_preferences | None:
     """Return the addon preferences object, or None when not available."""
     addon_entry = bpy.context.preferences.addons.get("starbreaker_addon")
@@ -1543,11 +1700,15 @@ def _material_refresh_prompt_timer(token: int | None = None) -> float | None:
         return None
     context = bpy.context
     prefs = _get_prefs()
+    package_roots = _loaded_package_roots(bpy.data.objects, max_depth=2)
+    cycles = getattr(context.scene, "cycles", None)
+    if package_roots and cycles is not None:
+        # Blender's viewport denoise defaults are weaker than F12's (WOR-2640).
+        match_viewport_denoise(cycles)
 
     if not _should_auto_refresh_unloaded_materials_on_load(prefs):
         return None
 
-    package_roots = _loaded_package_roots(bpy.data.objects, max_depth=2)
     if package_roots:
         _focus_loaded_package_root(context, package_roots[0])
         try:
@@ -1568,35 +1729,12 @@ def _material_refresh_prompt_timer(token: int | None = None) -> float | None:
             continue
         palette_id = obj.get(PROP_PALETTE_ID, "")
         package_name = obj.get(PROP_PACKAGE_NAME, obj.name)
-        _begin_import_progress(
-            context,
-            "Loading materials, please wait",
-            indeterminate=True,
-            text_only=True,
-        )
-        try:
-            bpy.ops.wm.redraw_timer(type="DRAW_WIN_SWAP", iterations=1)
-        except Exception:
-            pass
-        progress_callback = lambda fraction, description: _update_import_progress(
-            context,
-            fraction,
-            "Loading materials, please wait",
-            force=True,
-            redraw=False,
-        )
-        applied = refresh_materials_for_package_root(
+        start_material_load(
             context,
             obj,
             palette_id if isinstance(palette_id, str) and palette_id else None,
-            only_unloaded=True,
-            target_objects=dirty_objects,
-            progress_callback=progress_callback,
-            progress_interval_seconds=5.0,
-        )
-        _end_import_progress(
-            context,
-            f"Refreshed {applied} material slots for {package_name}",
+            dirty_objects,
+            package_name,
         )
         return None
     return None
@@ -1614,14 +1752,23 @@ def _starbreaker_load_post(_dummy: object) -> None:
     )
 
 
+
+@persistent
+def _starbreaker_save_pre(filepath: object = "", *_args: object) -> None:
+    # A package .blend saved outside its export keeps its export (WOR-1338).
+    anchor_package_roots_for_save(filepath if isinstance(filepath, str) else "")
+
+
 CLASSES = [
     STARBREAKER_AP_preferences,
     STARBREAKER_OT_refresh_materials,
+    STARBREAKER_OT_load_materials,
     STARBREAKER_OT_apply_paint,
     STARBREAKER_OT_apply_palette,
     STARBREAKER_OT_apply_livery,
     STARBREAKER_OT_switch_light_state,
     STARBREAKER_OT_dump_metadata,
+    STARBREAKER_OT_meter_exposure,
     STARBREAKER_OT_make_instances_real,
     STARBREAKER_OT_apply_animation_mode,
     STARBREAKER_OT_edit_animation_instance,
@@ -1631,6 +1778,11 @@ CLASSES = [
     STARBREAKER_OT_dump_animation_diagnostics,
     STARBREAKER_PT_tools,
 ]
+
+
+def _lighting_mode_update(_self, context) -> None:
+    """Run the probe and area light passes again on every package (WOR-1897)."""
+    apply_lighting_mode(context)
 
 
 def register() -> None:
@@ -1666,17 +1818,87 @@ def register() -> None:
     )
     setattr(
         bpy.types.Scene,
-        SCENE_POM_DETAIL_PROP,
+        SCENE_LIGHTING_MODE_PROP,
         EnumProperty(
-            name="POM Detail",
+            name="Lighting",
             description=(
-                "Global quality preset for StarBreaker parallax-occlusion materials. "
-                "Updates the shared runtime POM detail group so imported POM materials "
-                "change quality together without rewriting each material node tree."
+                "Realistic: Cycles does bounce light, every lamp shadow and room reflections. "
+                "Game match: the engine's limits (baked probe fill, shadows only where the game "
+                "casts them, area lamps light only their room), for compares with the game. "
+                "The light calibration is the same in both"
             ),
-            items=POM_DETAIL_ITEMS,
-            default=POM_DETAIL_DEFAULT,
-            update=_update_pom_detail,
+            items=LIGHTING_MODE_ITEMS,
+            default=SCENE_LIGHTING_MODE_DEFAULT,
+            update=_lighting_mode_update,
+        ),
+    )
+    setattr(
+        bpy.types.Scene,
+        SCENE_PROJECTED_DECALS_PROP,
+        BoolProperty(
+            name="Projected Decals",
+            description=(
+                "Compose the authored projected decals (projector boxes) into the translated "
+                "materials they cover. A compatibility rule, not proved: instance opacity 1 "
+                "and scene order for overlapping boxes (named on each projector). "
+                "Use Refresh Materials after a change"
+            ),
+            default=SCENE_PROJECTED_DECALS_DEFAULT,
+        ),
+    )
+    setattr(
+        bpy.types.Scene,
+        SCENE_TRANSLATED_PARALLAX_PROP,
+        BoolProperty(
+            name="Parallax",
+            description=(
+                "For translated materials. When off, a material with parallax uses its "
+                "graph without parallax, which renders faster. "
+                "Use Refresh Materials after a change"
+            ),
+            default=SCENE_TRANSLATED_PARALLAX_DEFAULT,
+        ),
+    )
+    setattr(
+        bpy.types.Scene,
+        SCENE_SEASON_PROP,
+        FloatProperty(
+            name="Season",
+            description=(
+                "For translated materials: the season at the camera, 0 to 1 over one year. "
+                "In the game the planet sets it; no game data has it, so set it here. "
+                "Vegetation picks its albedo colour from it. Changes show with no refresh"
+            ),
+            default=0.0,
+            min=0.0,
+            max=1.0,
+        ),
+    )
+    setattr(
+        bpy.types.Scene,
+        SCENE_ADAPTED_LUMINANCE_PROP,
+        FloatProperty(
+            name="Adapted Luminance",
+            description=(
+                "For translated materials: the game's adapted scene luminance, 0.18 / exposure. "
+                "Game screens, holograms and glass with DBA_GLOBAL scale their glow by it / 0.18, "
+                "so they look the same at any exposure. Auto Exposure sets it. Changes show with no refresh"
+            ),
+            default=SCENE_ADAPTED_LUMINANCE_DEFAULT,
+            min=0.0,
+            precision=5,
+        ),
+    )
+    setattr(
+        bpy.types.Scene,
+        SCENE_MEAN_LOG_LUMINANCE_PROP,
+        FloatProperty(
+            name="Mean Log Luminance",
+            description=(
+                "For translated materials: the game's metered mean log2 scene luminance. "
+                "UI drop shadows scale by it. Auto Exposure sets it. Changes show with no refresh"
+            ),
+            default=math.log2(SCENE_ADAPTED_LUMINANCE_DEFAULT),
         ),
     )
     setattr(
@@ -1711,6 +1933,19 @@ def register() -> None:
             soft_min=0.0,
             soft_max=200.0,
             update=_update_engine_glow,
+        ),
+    )
+    setattr(
+        bpy.types.Scene,
+        SCENE_ENGINE_GLOW_ON_PROP,
+        BoolProperty(
+            name="Engines: Thrust",
+            description=(
+                "Off: engines idle, as the ship spawns in the game (thruster glow materials keep their "
+                "own glow). On: thruster glow follows Engine Glow Strength"
+            ),
+            default=False,
+            update=_update_engine_glow_on,
         ),
     )
     setattr(
@@ -1774,6 +2009,7 @@ def register() -> None:
             default="adapt_scene",
         ),
     )
+    system_sky_panel.register()
     for cls in CLASSES:
         bpy.utils.register_class(cls)
     for handler in list(bpy.app.handlers.load_post):
@@ -1784,22 +2020,40 @@ def register() -> None:
             bpy.app.handlers.load_post.remove(handler)
     if _starbreaker_load_post not in bpy.app.handlers.load_post:
         bpy.app.handlers.load_post.append(_starbreaker_load_post)
+    for handler in list(bpy.app.handlers.save_pre):
+        if getattr(handler, "__name__", "") == _starbreaker_save_pre.__name__:
+            bpy.app.handlers.save_pre.remove(handler)
+    bpy.app.handlers.save_pre.append(_starbreaker_save_pre)
 
 
 def unregister() -> None:
     if _starbreaker_load_post in bpy.app.handlers.load_post:
         bpy.app.handlers.load_post.remove(_starbreaker_load_post)
+    if _starbreaker_save_pre in bpy.app.handlers.save_pre:
+        bpy.app.handlers.save_pre.remove(_starbreaker_save_pre)
     for cls in reversed(CLASSES):
         try:
             bpy.utils.unregister_class(cls)
         except RuntimeError:
             pass
-    if hasattr(bpy.types.Scene, SCENE_POM_DETAIL_PROP):
-        delattr(bpy.types.Scene, SCENE_POM_DETAIL_PROP)
     if hasattr(bpy.types.Scene, SCENE_WEAR_STRENGTH_PROP):
         delattr(bpy.types.Scene, SCENE_WEAR_STRENGTH_PROP)
+    if hasattr(bpy.types.Scene, SCENE_TRANSLATED_PARALLAX_PROP):
+        delattr(bpy.types.Scene, SCENE_TRANSLATED_PARALLAX_PROP)
+    if hasattr(bpy.types.Scene, SCENE_SEASON_PROP):
+        delattr(bpy.types.Scene, SCENE_SEASON_PROP)
+    for prop in (SCENE_ADAPTED_LUMINANCE_PROP, SCENE_MEAN_LOG_LUMINANCE_PROP):
+        if hasattr(bpy.types.Scene, prop):
+            delattr(bpy.types.Scene, prop)
+    if hasattr(bpy.types.Scene, SCENE_PROJECTED_DECALS_PROP):
+        delattr(bpy.types.Scene, SCENE_PROJECTED_DECALS_PROP)
+    if hasattr(bpy.types.Scene, SCENE_LIGHTING_MODE_PROP):
+        delattr(bpy.types.Scene, SCENE_LIGHTING_MODE_PROP)
+    system_sky_panel.unregister()
     if hasattr(bpy.types.Scene, SCENE_ENGINE_GLOW_PROP):
         delattr(bpy.types.Scene, SCENE_ENGINE_GLOW_PROP)
+    if hasattr(bpy.types.Scene, SCENE_ENGINE_GLOW_ON_PROP):
+        delattr(bpy.types.Scene, SCENE_ENGINE_GLOW_ON_PROP)
     if hasattr(bpy.types.Scene, SCENE_SHARED_GLOW_PROP):
         delattr(bpy.types.Scene, SCENE_SHARED_GLOW_PROP)
     if hasattr(bpy.types.Object, PROP_DECAL_OFFSET_EXTERNAL):

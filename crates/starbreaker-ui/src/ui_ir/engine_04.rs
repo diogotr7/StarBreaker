@@ -907,6 +907,60 @@ mod tests_e {
         assert!((child.alpha - 0.31).abs() < 0.001, "expected inherited alpha 0.31, got {}", child.alpha);
     }
 
+    /// WOR-2314: `inheritsAlpha: false` cuts the alpha cascade at that node.
+    /// RSI_MC_S_PowerOutputInfo's battery OFFLINE box sits under `base_Battery`
+    /// (alpha 0.2) but is authored `inheritsAlpha: false`; the game draws it at
+    /// full strength. Its own (inheriting) children still take its alpha.
+    #[test]
+    fn compile_ir_inherits_alpha_false_stops_the_cascade() {
+        let sized = |w: f32, h: f32| serde_json::json!({
+            "width": {"behavior": "Fixed", "value": w},
+            "height": {"behavior": "Fixed", "value": h}
+        });
+        let canvas = serde_json::json!({
+            "_RecordName_": "BuildingBlocks_Canvas.TestInheritsAlphaFalse",
+            "_RecordValue_": {
+                "size": {"x": 100, "y": 100},
+                "scene": [
+                    {"_Pointer_": "ptr:1", "_Type_": "BuildingBlocks_DisplayWidget",
+                     "name": "dimmed", "isActive": true, "alpha": 0.2,
+                     "sizing": sized(80.0, 80.0)},
+                    {"_Pointer_": "ptr:2", "_Type_": "BuildingBlocks_DisplayWidget",
+                     "name": "box", "isActive": true, "parent": "_PointsTo_:ptr:1",
+                     "alpha": 0.8, "inheritsAlpha": false,
+                     "background": {"enable": true,
+                         "color": {"_Type_": "BuildingBlocks_ColorStyle", "color": "Background", "alpha": 1.0}},
+                     "sizing": sized(40.0, 20.0)},
+                    {"_Type_": "BuildingBlocks_WidgetTextField",
+                     "name": "label", "isActive": true, "parent": "_PointsTo_:ptr:2",
+                     "alpha": 0.5, "inheritsAlpha": true,
+                     "sizing": sized(40.0, 20.0)}
+                ],
+                "operations": []
+            }
+        });
+
+        let scene = crate::bb_scene::parse_bb_canvas(&canvas).expect("scene parse");
+        let ir = compile_ui_ir_from_scene(
+            &scene,
+            None,
+            "guid-inherits-alpha-false",
+            Some("BuildingBlocks_Canvas.TestInheritsAlphaFalse"),
+            (100, 100),
+            &defaults(),
+            None,
+            None,
+            &[],
+            Vec::new(),
+            Vec::new(),
+            100,
+        );
+
+        let alpha = |name: &str| ir.nodes.iter().find(|n| n.name == name).expect(name).alpha;
+        assert!((alpha("box") - 0.8).abs() < 0.001, "box keeps its own alpha, got {}", alpha("box"));
+        assert!((alpha("label") - 0.4).abs() < 0.001, "label inherits only the box, got {}", alpha("label"));
+    }
+
     #[test]
     fn compile_ir_emits_segmented_fill_metadata() {
         let canvas = serde_json::json!({
@@ -1099,6 +1153,7 @@ mod tests_e {
                 anchor: [0.0, 0.0],
                 pivot: [0.0, 0.0],
                 rotation_deg: None,
+                radial: None,
                 authored_position: [0.0, 0.0],
                 authored_size: [
                     UiIrValue::Fixed { value: 1.0 },
@@ -1142,6 +1197,7 @@ mod tests_e {
                 primitive_material: None,
                 primitive_uv_start: None,
                 primitive_uv_size: None,
+                list_static_entries: None,
                 asset_layout: None,
                 custom_shape: None,
                 style_tag_uuids: Vec::new(),

@@ -11,7 +11,7 @@ use crate::bb_scene::{BbNode, BbNodeId, BbNodeType, BbScene};
 use crate::swf_render;
 
 use super::{
-    ComposeContext, blit_atlas_image, blit_atlas_image_tinted, draw_border_ts, draw_manufacturer_logo,
+    ComposeContext, blit_atlas_image, blit_atlas_image_tinted, draw_border_ts,
     draw_raw_asset, fill_rect_ts, node_fill_rgba,
 };
 
@@ -116,14 +116,6 @@ pub(crate) fn draw_node(
                     .and_then(|i| i.tint_colour)
                     .unwrap_or([1.0, 1.0, 1.0, 1.0]);
                 blit_atlas_image_tinted(pixmap, &img, rect.x as i32, rect.y as i32, tint, alpha);
-            }
-        }
-        BbNodeType::Other(kind) if kind == "BuildingBlocks_WidgetManufacturerLogo" => {
-            if !draw_raw_asset(node, rect, resolver, atlas, pixmap, alpha)
-                && !draw_manufacturer_logo(node, rect, atlas, pixmap, alpha, ctx)
-                && let Some(img) = atlas.resolve_for_node(node, iw, ih)
-            {
-                blit_atlas_image(pixmap, &img, rect.x as i32, rect.y as i32, alpha);
             }
         }
         BbNodeType::WidgetTextField | BbNodeType::WidgetText => {}

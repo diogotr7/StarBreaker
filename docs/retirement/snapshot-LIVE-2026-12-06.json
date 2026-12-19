@@ -1,0 +1,73 @@
+{
+  "transformations": {
+    "family-readiness-LIVE-2026-12-06.tsv": "CRLF normalized to LF; records unchanged"
+  },
+  "snapshot_date": "2026-12-06",
+  "source_issue": "WOR-1054",
+  "refresh_issue": "WOR-1057",
+  "reviewed_source_head": "d34b6ca3857b324d363a1209a8cd09b567153b89",
+  "source_applicability": {
+    "final_head": "d34b6ca3857b324d363a1209a8cd09b567153b89",
+    "rust_validation_head": "d802b3e28abbb1e87670716eaa2e0553a70404b0",
+    "rust_cli_trees_equal": true,
+    "census_head": "56f85fb3ea4cfef03070ffecfdb4f24eab6200b5",
+    "census_translation_sources_equal": true,
+    "census_scope": "Material-file/submaterial survey, not entity/root-geometry selection or paint operations",
+    "binary_sha256": "3dcf4ee18ac34958aa4b4e63ae3f3931bae5f5e25951253e3449a6743f8321cf"
+  },
+  "archive_identity": {
+    "commit": "56f85fb3ea4cfef03070ffecfdb4f24eab6200b5",
+    "source_diff_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "archive_bytes": 162451169280,
+    "archive_entries": 1399137,
+    "archive_central_directory_sha256": "e7a2af85345a20cf79fb7d662fecccb1061afd8658b92a147405b3cdb2489f73",
+    "material_list_sha256": "3f628e3161fedf5d88346c5021edd5164242c3bf4139965a0163d0a17b3a13ca",
+    "binary_sha256": "82964af51ba43a31dfc7a866deb142615f5064a13a59adb3590b91e479f36f5c",
+    "rustc": "rustc 1.95.0 (59807616e 2026-04-14)"
+  },
+  "source_bundles": {
+    "census": {
+      "attachment_id": "fd4d4cb3-8160-4c1f-9401-d7e0b01f975a",
+      "sha256": "af0b5282fb2fb7a1d9a4c7b84c8034a1176c62b9333d6a747f629eb64ef4b31f"
+    },
+    "validation": {
+      "attachment_id": "090f1f7e-33a5-4e25-b09a-72008cb97f79",
+      "sha256": "e085cec5db80cc0589a7617fc405aea2c6afc4e999713462c56722cfde8862f1"
+    }
+  },
+  "source_file_sha256": {
+    "census/identity.json": "f0fdf5b9d167e1e94ca77c24caaa82077fb8a07cab0cbdceb839c045570925ad",
+    "census/materials.txt": "3f628e3161fedf5d88346c5021edd5164242c3bf4139965a0163d0a17b3a13ca",
+    "census/rows.jsonl.gz": "e0857e6d53b598a04e464218d34941e9495015d636637cdb11f363c6392ddc4c",
+    "census/transitions.jsonl.gz": "e93458f63c2c32d9fb32a820c42f5024fa081701c0c4316c893b34462e09f17a",
+    "census/refusals.tsv.gz": "35f05338459f004f5e1fa127bbe328f1a4c6fa8582c719540499bc68cca38f5b",
+    "census/summary.json": "b29e148810cb811c8b77c7049342fb633a21acc9acc8c87590be2ecca471d77a",
+    "census/losses.json": "18bb7e8e828d35bfa09c71434fafe19669fd05e4ffc2d227babf4c6dd661f40a",
+    "census/gains.json": "36e0763fc7612d5db4450eb1e8e7b9b534c24cd90ce91c81e35ac5bd9d196b31",
+    "census/changed-causes.json": "4a2ebaf22dd020cc5b1bcd46b1465a3f04eff87cd2a092941ffeed36dba3c74b",
+    "census/loss-summary.json": "bbeda980dd26b2dcaccd280255811865101a8f9c6afa3c7b3e1e1bdf880e9526",
+    "census/family-readiness.tsv": "a1580c9fca8cea35b9bc720247beed0a5037061e4e16af51dfb77f1fcb627dda",
+    "census/family-readiness.json": "d733096f025e7938b9e1c68bb3cd9ba557cd99495abc680af0d8e5958de97d39",
+    "validation/census/family-readiness.json": "d91408264beceb75d220424247959e60f36250ec797d7ebfe954eeac6c72f9da",
+    "validation/census/family-readiness.tsv": "3c66224a10d843731289bad8e5db363526330b6a1bf504d55360e866a50573bf",
+    "validation/source-applicability.json": "6641f818b08944caf6310aa33871d1b5427b7af2f1a4f111bb87053facfc2358",
+    "validation/REPRODUCE.md": "ee9b4293abca35a61cd2bb6d5ef9115f9e78eea6911bff1079843b756f1a4aad"
+  },
+  "key_encoding": "Sorted [material path, integer submaterial index] pairs, compact UTF-8 JSON plus newline",
+  "all_keys_sha256": "dbe36a3bbe8ae2c6bd6c28b034ce1c3daa8b51d50cff1dd11effbb9abfe63a7c",
+  "validated_rows": 203956,
+  "validated_refusal_rows": 18952,
+  "validated_family_dispositions": 64,
+  "verified_source_file_digests": {
+    "census": 12,
+    "validation": 85
+  },
+  "removal_list": [],
+  "output_sha256": {
+    "gains-LIVE-2026-12-06.json": "36e0763fc7612d5db4450eb1e8e7b9b534c24cd90ce91c81e35ac5bd9d196b31",
+    "result-LIVE-2026-12-06.json": "e8b406ab83e8ec37731a281c26d69b9b630f623805b911bf23e7cfa62d0c6f28",
+    "refusals-LIVE-2026-12-06.tsv.gz": "35f05338459f004f5e1fa127bbe328f1a4c6fa8582c719540499bc68cca38f5b",
+    "family-readiness-LIVE-2026-12-06.json": "d91408264beceb75d220424247959e60f36250ec797d7ebfe954eeac6c72f9da",
+    "family-readiness-LIVE-2026-12-06.tsv": "e41988b61f2454cad4fe649fcd9d5367c641b4fde317e997031cff17ae2167e4"
+  }
+}

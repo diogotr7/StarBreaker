@@ -1,0 +1,366 @@
+//! Tests of the decal host split (`decal_host`): the slot roles, the split of
+//! a POM decal face onto the host under it (slots, host-slots property, host
+//! corner values), the colour maths, and the layers in a written `.blend`.
+
+use super::decal_host::{
+    interpolate_color, needed_attributes, plan_split, submaterial_role, SlotRole, DECAL_TANGENT_LAYER,
+    HOST_COLOR_LAYER, HOST_CUT_PROPERTY, HOST_SLOTS_PROPERTY, HOST_UV2_LAYER, HOST_UV_LAYER,
+};
+use super::mesh_steps::has_attributes;
+use super::*;
+use crate::types::{Mesh, SubMesh};
+
+const POM: &str = "%PARALLAX_OCCLUSION_MAPPING";
+
+fn mtl(subs: &[(&str, &str)]) -> Option<MtlFile> {
+    let subs = subs
+        .iter()
+        .enumerate()
+        .map(|(i, (shader, flags))| format!(r#"<Material Name="m{i}" Shader="{shader}" StringGenMask="{flags}"/>"#))
+        .collect::<String>();
+    let xml = format!("<Material><SubMaterials>{subs}</SubMaterials></Material>");
+    Some(crate::mtl::parse_mtl(&crate::test_xml::encode(&xml)).unwrap())
+}
+
+fn submesh(material_id: u32, first_face: u32, faces: u32) -> SubMesh {
+    SubMesh {
+        zone: None,
+        material_name: None,
+        material_id,
+        source_material_id: None,
+        first_index: first_face * 3,
+        num_indices: faces * 3,
+        first_vertex: 0,
+        num_vertices: 0,
+        node_parent_index: 0,
+    }
+}
+
+const HOST_COLOR: [u8; 4] = [200, 100, 50, 128];
+
+/// A 2 x 2 host quad at z = 0 (UV = position / 2, one colour), a POM decal
+/// triangle just above it, and a glass triangle between them (a forward
+/// surface: never a host).
+fn scene() -> Mesh {
+    let mut positions = vec![[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [2.0, 2.0, 0.0], [0.0, 2.0, 0.0]];
+    let decal = [[0.2, 1.0], [0.6, 1.0], [0.2, 1.4]];
+    positions.extend(decal.iter().map(|p| [p[0], p[1], 0.01]));
+    positions.extend(decal.iter().map(|p| [p[0], p[1], 0.005]));
+    let mut uvs = positions[..4].iter().map(|p| [p[0] / 2.0, p[1] / 2.0]).collect::<Vec<_>>();
+    uvs.extend([[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]]);
+    uvs.extend([[0.5, 0.5]; 3]);
+    let mut colors = vec![HOST_COLOR; 4];
+    colors.extend([[1, 2, 3, 4]; 6]);
+    Mesh {
+        positions,
+        indices: vec![0, 1, 2, 0, 2, 3, 4, 5, 6, 7, 8, 9],
+        secondary_uvs: Some(uvs.iter().map(|uv| [uv[1], uv[0]]).collect()),
+        uvs: Some(uvs),
+        normals: None,
+        tangents: None,
+        colors: Some(colors),
+        submeshes: vec![submesh(0, 0, 2), submesh(1, 2, 1), submesh(2, 3, 1)],
+        model_min: [0.0; 3],
+        model_max: [2.0, 2.0, 0.01],
+        scaling_min: [0.0; 3],
+        scaling_max: [2.0, 2.0, 0.01],
+        skin: None,
+        morph_targets: Vec::new(),
+    }
+}
+
+fn scene_mtl() -> Option<MtlFile> {
+    mtl(&[("HardSurface", ""), ("MeshDecal", POM), ("GlassPBR", "")])
+}
+
+#[test]
+fn roles_follow_the_family_and_flags() {
+    let materials = mtl(&[
+        ("HardSurface", ""),
+        ("MeshDecal", POM),
+        ("MeshDecal", ""),
+        ("Illum", "%DECAL%PARALLAX_OCCLUSION_MAPPING"),
+        ("Illum", POM),
+        ("GlassPBR", ""),
+        ("UIMesh", ""),
+        ("NoDraw", ""),
+        ("SomethingNew", ""),
+    ])
+    .unwrap();
+    let roles = materials.materials.iter().map(submaterial_role).collect::<Vec<_>>();
+    use SlotRole::*;
+    assert_eq!(roles, vec![Host, PomDecal, Other, PomDecal, Other, Other, Other, Host, Host]);
+}
+
+#[test]
+fn a_pom_decal_face_moves_to_a_split_slot_with_the_host_values_under_it() {
+    let mesh = scene();
+    let plan = plan_split(&mesh, &scene_mtl(), &[0, 0, 1, 2], 3, None).unwrap();
+    assert_eq!(plan.material_indices, vec![0, 0, 3, 2]);
+    assert_eq!(plan.split_slots, vec![(1, 0)]);
+    assert_eq!(plan.host_slots, vec![-1, -1, -1, 0]);
+
+    let host_uv = plan.host_uv.unwrap();
+    let host_uv2 = plan.host_uv2.unwrap();
+    let host_color = plan.host_color.unwrap();
+    for corner in 0..12 {
+        let vertex = mesh.indices[corner] as usize;
+        let p = mesh.positions[vertex];
+        // Decal corners take the host's UV at their position; others keep their own.
+        let (uv, uv2, color) = if (6..9).contains(&corner) {
+            ([p[0] / 2.0, p[1] / 2.0], [p[1] / 2.0, p[0] / 2.0], HOST_COLOR)
+        } else {
+            (mesh.uvs.as_ref().unwrap()[vertex], mesh.secondary_uvs.as_ref().unwrap()[vertex], mesh.colors.as_ref().unwrap()[vertex])
+        };
+        let close = |a: [f32; 2], b: [f32; 2]| (a[0] - b[0]).abs() < 1e-6 && (a[1] - b[1]).abs() < 1e-6;
+        assert!(close(host_uv[corner], [uv[0], 1.0 - uv[1]]), "uv of corner {corner}: {:?}", host_uv[corner]);
+        assert!(close(host_uv2[corner], [uv2[0], 1.0 - uv2[1]]), "uv2 of corner {corner}: {:?}", host_uv2[corner]);
+        assert_eq!(host_color[corner], color, "colour of corner {corner}");
+    }
+}
+
+#[test]
+fn without_a_host_the_decal_keeps_its_slot() {
+    let mut mesh = scene();
+    mesh.submeshes = vec![submesh(1, 2, 1), submesh(2, 3, 1)];
+    let plan = plan_split(&mesh, &scene_mtl(), &[0, 0, 0, 1], 2, None).unwrap();
+    assert_eq!(plan.material_indices, vec![0, 0, 0, 1]);
+    assert!(plan.split_slots.is_empty());
+    assert_eq!(plan.host_slots, vec![-1, -1]);
+    assert!(plan.host_uv.is_none() && plan.host_color.is_none());
+}
+
+#[test]
+fn a_mesh_without_a_pom_decal_has_no_split() {
+    let mut mesh = scene();
+    mesh.submeshes = vec![submesh(0, 0, 2), submesh(2, 3, 1)];
+    assert!(plan_split(&mesh, &scene_mtl(), &[0, 0, 0, 1], 2, None).is_none());
+    assert!(needed_attributes(&mesh, &scene_mtl()).is_empty());
+    assert_eq!(needed_attributes(&scene(), &scene_mtl()), vec![HOST_SLOTS_PROPERTY, HOST_CUT_PROPERTY]);
+}
+
+#[test]
+fn colour_is_interpolated_in_linear_space() {
+    // Linear 0.5 is sRGB 0.7354 (byte 188); alpha is interpolated as stored.
+    assert_eq!(interpolate_color([[0, 0, 0, 0], [255, 255, 255, 255], [9, 9, 9, 9]], [0.5, 0.5, 0.0]), [188, 188, 188, 128]);
+    // Extrapolation is clamped.
+    assert_eq!(interpolate_color([[0; 4], [255; 4], [0; 4]], [-1.0, 2.0, 0.0]), [255; 4]);
+    assert_eq!(interpolate_color([[0; 4], [255; 4], [0; 4]], [2.0, -1.0, 0.0]), [0; 4]);
+}
+
+#[test]
+fn the_flat_writer_writes_the_split() {
+    let bytes = mesh_to_blend("decal_host", &scene(), &scene_mtl(), None, None, &[], &[]).unwrap();
+    assert!(has_attributes(&bytes, &[HOST_UV_LAYER, HOST_UV2_LAYER, HOST_COLOR_LAYER, HOST_SLOTS_PROPERTY, HOST_CUT_PROPERTY]));
+    // The split slot repeats the decal material: four slots, three materials.
+    let refs = mesh_object_refs_from_blend_bytes(&bytes);
+    assert_eq!(refs.len(), 1);
+    let names = &refs[0].material_names;
+    assert_eq!(names.len(), 4, "{names:?}");
+    assert_eq!(names[3], names[1]);
+
+    let mut plain = scene();
+    plain.submeshes = vec![submesh(0, 0, 2), submesh(2, 3, 1)];
+    let bytes = mesh_to_blend("plain", &plain, &scene_mtl(), None, None, &[], &[]).unwrap();
+    assert!(!has_attributes(&bytes, &[HOST_SLOTS_PROPERTY]));
+    assert!(!has_attributes(&bytes, &[HOST_UV_LAYER]));
+}
+
+#[test]
+fn the_hierarchy_writer_writes_the_split() {
+    let node = crate::nmc::NmcNode {
+        name: "part".to_string(),
+        parent_index: None,
+        world_to_bone: [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]],
+        bone_to_world: [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]],
+        scale: [1.0; 3],
+        geometry_type: 0,
+        properties: HashMap::new(),
+    };
+    let nmc = NodeMeshCombo { nodes: vec![node], material_indices: vec![0] };
+    let bytes = mesh_to_blend("decal_host", &scene(), &scene_mtl(), Some(&nmc), None, &[], &[]).unwrap();
+    assert!(has_attributes(&bytes, &[HOST_UV_LAYER, HOST_UV2_LAYER, HOST_COLOR_LAYER, HOST_SLOTS_PROPERTY, HOST_CUT_PROPERTY]));
+    let refs = mesh_object_refs_from_blend_bytes(&bytes);
+    let part = refs.iter().find(|r| r.object_name == "part").expect("the node mesh");
+    assert_eq!(part.material_names.len(), 4, "{:?}", part.material_names);
+    assert_eq!(part.material_names[3], part.material_names[1]);
+}
+
+/// A mesh asset on disk is reused only when its cut marker says the cut
+/// parts are polygons (WOR-2582); one written with triangle parts (marker 1,
+/// WOR-2527 builds) is written again.
+#[test]
+fn a_mesh_asset_with_triangle_cut_parts_is_written_again() {
+    let stored = mesh_to_blend("decal_host", &scene(), &scene_mtl(), None, None, &[], &[]).unwrap();
+    let job = BlendAssetJob {
+        blend_path: "Data/decal_host.blend".to_string(),
+        mesh_name: "decal_host".to_string(),
+        blend_key: "data/decal_host.blend".to_string(),
+    };
+    let entry = MeshDataEntry { mesh: scene(), materials: scene_mtl(), nmc: None, space: AssetSpace::Entity, parts: None };
+    let map = HashMap::from([(job.blend_key.clone(), entry)]);
+    let build = |bytes: Vec<u8>| {
+        let loader = move |_: &str| Some(bytes.clone());
+        build_native_blend_asset(&job, &map, &HashMap::new(), &[], Some(&loader)).unwrap()
+    };
+    assert!(build(stored.clone()).file.is_none(), "a current asset is reused");
+
+    let needle = format!("{HOST_CUT_PROPERTY}\0");
+    let at = stored.windows(needle.len()).position(|w| w == needle.as_bytes()).unwrap();
+    let mut old = stored;
+    old[at - 20 + 120..at - 20 + 124].copy_from_slice(&1i32.to_le_bytes());
+    assert!(build(old).file.is_some(), "an asset with marker 1 is written again");
+}
+
+/// A host floor at z = 0 and a host wall at x = 2.05 beside a POM decal part
+/// 0.1 above the floor: a large triangle and a small one at the wall side (as
+/// the triangulation of a cut part makes, WOR-2531). The part binds as one
+/// from its large triangle; the small one alone reaches no host under it and
+/// its nearest host is the wall.
+fn part_scene() -> (Mesh, Option<MtlFile>, Vec<i32>) {
+    let positions = vec![
+        [-1.0, -1.0, 0.0], [2.04, -1.0, 0.0], [2.04, 2.0, 0.0], [-1.0, 2.0, 0.0],
+        [2.05, -1.0, -1.0], [2.05, 2.0, -1.0], [2.05, 2.0, 1.0], [2.05, -1.0, 1.0],
+        [0.0, 0.0, 0.1], [2.0, 0.0, 0.1], [0.0, 1.0, 0.1], [1.99, 0.0, 0.1], [2.0, 0.005, 0.1],
+    ];
+    let mesh = Mesh {
+        uvs: Some(positions.iter().map(|p| [p[0], p[1]]).collect()),
+        positions,
+        indices: vec![0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7, 8, 9, 10, 11, 9, 12],
+        secondary_uvs: None,
+        normals: None,
+        tangents: None,
+        colors: None,
+        submeshes: vec![submesh(0, 0, 2), submesh(2, 2, 2), submesh(1, 4, 2)],
+        model_min: [-1.0; 3],
+        model_max: [2.05, 2.0, 1.0],
+        scaling_min: [-1.0; 3],
+        scaling_max: [2.05, 2.0, 1.0],
+        skin: None,
+        morph_targets: Vec::new(),
+    };
+    let materials = mtl(&[("HardSurface", ""), ("MeshDecal", POM), ("HardSurface", "")]);
+    (mesh, materials, vec![0, 0, 2, 2, 1, 1])
+}
+
+#[test]
+fn a_cut_part_binds_as_one_from_its_largest_triangle() {
+    let (mesh, materials, indices) = part_scene();
+    let host_of = |plan: &super::decal_host::SplitPlan, face: usize| plan.host_slots[plan.material_indices[face] as usize];
+    // Each triangle alone: the small one takes the wall.
+    let plan = plan_split(&mesh, &materials, &indices, 3, None).unwrap();
+    assert_eq!((host_of(&plan, 4), host_of(&plan, 5)), (0, 2));
+    // One part: both take the floor under the part.
+    let parts = [0, 1, 2, 3, 4, 4];
+    let plan = plan_split(&mesh, &materials, &indices, 3, Some(&parts)).unwrap();
+    assert_eq!((host_of(&plan, 4), host_of(&plan, 5)), (0, 0));
+    assert_eq!(plan.split_slots, vec![(1, 0)]);
+}
+
+/// WOR-2659: a decal face a few µm under its own host binds that host, not the
+/// back of another surface the ray down meets first (as the add-on's foreign
+/// pass, WOR-2657): a triangle that faces away from the decal is no host.
+#[test]
+fn a_back_face_under_the_decal_is_no_host() {
+    let mut mesh = scene();
+    for p in &mut mesh.positions[4..7] {
+        p[2] = -3e-5;
+    }
+    // A host quad 2 mm below, facing down (slot 3).
+    mesh.positions.extend([[0.0, 0.0, -0.002], [2.0, 0.0, -0.002], [2.0, 2.0, -0.002], [0.0, 2.0, -0.002]]);
+    mesh.indices.extend([10, 12, 11, 10, 13, 12]);
+    mesh.uvs.as_mut().unwrap().extend([[0.0; 2]; 4]);
+    mesh.secondary_uvs.as_mut().unwrap().extend([[0.0; 2]; 4]);
+    mesh.colors.as_mut().unwrap().extend([[0; 4]; 4]);
+    mesh.submeshes.push(submesh(3, 4, 2));
+    let materials = mtl(&[("HardSurface", ""), ("MeshDecal", POM), ("GlassPBR", ""), ("HardSurface", "")]);
+    let plan = plan_split(&mesh, &materials, &[0, 0, 1, 2, 3, 3], 4, None).unwrap();
+    assert_eq!(plan.split_slots, vec![(1, 0)]);
+}
+
+#[test]
+fn a_node_subset_keeps_the_parts_of_its_triangles() {
+    let (mesh, _, _) = part_scene();
+    let parts = [10, 11, 12, 13, 14, 14];
+    assert_eq!(subset_parts(&mesh, &[2, 0], Some(&parts)), Some(vec![14, 14, 10, 11]));
+    assert_eq!(subset_parts(&mesh, &[1], None), None);
+}
+
+/// The scene with a game tangent (xyz, bitangent sign) per vertex.
+fn tangent_scene() -> Mesh {
+    let mut mesh = scene();
+    mesh.tangents = Some((0..mesh.positions.len()).map(|v| [v as f32 / 10.0, 1.0, 0.0, if v % 2 == 0 { 1.0 } else { -1.0 }]).collect());
+    mesh
+}
+
+/// WOR-2618: a mesh with a POM decal face carries the game tangent of each
+/// corner in a corner layer (the decal tangent frame, not MikkTSpace on a UV
+/// set that can have zero area), on every corner and whether or not a face binds.
+#[test]
+fn a_pom_decal_mesh_carries_the_game_tangent_per_corner() {
+    let mesh = tangent_scene();
+    let plan = plan_split(&mesh, &scene_mtl(), &[0, 0, 1, 2], 3, None).unwrap();
+    let tangents = mesh.tangents.as_ref().unwrap();
+    let want = mesh.indices.iter().map(|&v| tangents[v as usize]).collect::<Vec<_>>();
+    assert_eq!(plan.decal_tangent, Some(want.clone()));
+
+    let mut unbound = tangent_scene();
+    unbound.submeshes = vec![submesh(1, 2, 1), submesh(2, 3, 1)];
+    let plan = plan_split(&unbound, &scene_mtl(), &[0, 0, 0, 1], 2, None).unwrap();
+    assert_eq!(plan.decal_tangent, Some(want));
+
+    let plan = plan_split(&scene(), &scene_mtl(), &[0, 0, 1, 2], 3, None).unwrap();
+    assert_eq!(plan.decal_tangent, None, "no layer without game tangents");
+}
+
+#[test]
+fn the_writers_write_the_tangent_layer_and_reuse_needs_it() {
+    let bytes = mesh_to_blend("decal_host", &tangent_scene(), &scene_mtl(), None, None, &[], &[]).unwrap();
+    assert!(has_attributes(&bytes, &[DECAL_TANGENT_LAYER]));
+    assert_eq!(
+        needed_attributes(&tangent_scene(), &scene_mtl()),
+        vec![HOST_SLOTS_PROPERTY, HOST_CUT_PROPERTY, DECAL_TANGENT_LAYER]
+    );
+    let mut plain = tangent_scene();
+    plain.submeshes = vec![submesh(0, 0, 2), submesh(2, 3, 1)];
+    let bytes = mesh_to_blend("plain", &plain, &scene_mtl(), None, None, &[], &[]).unwrap();
+    assert!(!has_attributes(&bytes, &[DECAL_TANGENT_LAYER]));
+    assert!(needed_attributes(&plain, &scene_mtl()).is_empty());
+}
+
+/// A vertex the border cut adds carries the blend of the tangents of the edge
+/// it cuts (normalised, the sign of the heaviest end), not an undefined one.
+#[test]
+fn a_cut_vertex_carries_the_blended_game_tangent() {
+    use super::tests_decal_host_split::{faces_of, first_scene, materials, DECAL};
+    let mut mesh = first_scene(false);
+    // Host vertices: +X. Decal vertices at x = 0.5: +X, at x = 3.5: +Y; all sign -1.
+    mesh.tangents = Some(
+        (0..12).map(|v| if v == 9 || v == 10 { [0.0, 1.0, 0.0, -1.0] } else { [1.0, 0.0, 0.0, -1.0] }).collect(),
+    );
+    let mtl = materials(3, DECAL);
+    let parts = super::decal_host_split::split_decal_faces_at_host_borders(&mut mesh, &mtl, false);
+    assert!(parts.is_some(), "the decal is cut at x = 2");
+    let mut indices = vec![0i32; mesh.indices.len() / 3];
+    for s in &mesh.submeshes {
+        for face in (s.first_index / 3) as usize..((s.first_index + s.num_indices) / 3) as usize {
+            indices[face] = s.material_id as i32;
+        }
+    }
+    let layer = plan_split(&mesh, &mtl, &indices, 3, None).unwrap().decal_tangent.expect("the tangent layer");
+    let half = std::f32::consts::FRAC_1_SQRT_2;
+    let mut cut_corners = 0;
+    for face in faces_of(&mesh, DECAL) {
+        for k in 0..3 {
+            let vertex = mesh.indices[face * 3 + k] as usize;
+            if (mesh.positions[vertex][0] - 2.0).abs() > 1e-4 {
+                continue;
+            }
+            cut_corners += 1;
+            let t = layer[face * 3 + k];
+            assert!((t[0] - half).abs() < 1e-4 && (t[1] - half).abs() < 1e-4 && t[2].abs() < 1e-6, "{t:?}");
+            assert_eq!(t[3], -1.0);
+        }
+    }
+    assert!(cut_corners > 0, "no decal corner on the cut");
+}

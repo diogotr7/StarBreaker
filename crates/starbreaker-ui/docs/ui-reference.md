@@ -28,7 +28,10 @@ bash scripts/ui_check.sh         # TDD tier: examples compile + the WHOLE ui sui
 bash scripts/ui_check.sh --full  # boundary tier: + those export-coupled visual
                                  #   guards, freeze+artifact validators, 3d lib,
                                  #   font harness
-cargo test --workspace           # everything (slow)
+UI_SKIP_VISUAL_GUARD=1 \
+  cargo test --workspace         # everything (slow). Without the env var this
+                                 #   is red by construction after a rebuild —
+                                 #   same staleness guard as --full, below.
 ```
 **`--full` does NOT re-export.** The export-coupled visual guards compare
 `ships/Data/UI/Generated/*.png`, which only refresh on a full export — run one
@@ -366,7 +369,7 @@ colour/size claim; ledger 68 still applies). If the graph looks stale mid-arc,
 
 | What | Where |
 |---|---|
-| Decompiled record mirror (grep-able authored canvases/styles/tags — the workhorse) | `~/projects/scorg_tools/ships/dcb_canvas/libs/foundry/records/` (ws); UI under `ui/buildingblocks/...` |
+| Decompiled record mirror (grep-able authored canvases/styles/tags — the workhorse) | `~/projects/scorg_tools/ships/dcb_canvas/libs/foundry/records/` (ws); UI under `ui/buildingblocks/...`. The guards that read it resolve it via `crates/starbreaker-ui/tests/live_records/mod.rs` and SKIP when it is absent — `UI_WORKSPACE_ROOT` relocates the whole out-of-repo input set (needed from a git worktree; override the workspace, not one input, or the live-IR guards report phantom drift from the unresolved localization INI), `UI_REQUIRE_LIVE_RECORDS=1` makes an absent mirror fail instead of skip (set by `scripts/ui_check.sh --full` on a machine that has the workspace tree) |
 | Decomposed export | `~/projects/scorg_tools/ships/Packages/<Ship>_LODn_TEXm/scene.json` (ws) |
 | Generated screen PNGs | `ships/Data/UI/Generated/ship/<mfr>/<Ship>/buildingblocks_canvas_*.png` (ws, refreshed by full export only) |
 | Reference screenshots | `~/projects/scorg_tools/reference/in-game/Clipper/` (ws) |
@@ -444,7 +447,7 @@ in the same commit that introduces them.
 | `BB_TEXT_FORMAT_PROBE=1` | `bb_brand_apply` | stderr (`eprintln`) | per pass: `TFPROBE` = text-format-route entry applications (FontSize/FillColor on tagged textfields); `TFPROBE-NORMAL` = normal-route entries carrying FontSize (with modifiers + conditions) |
 | `BB_DRAW_RECT_PROBE=<1\|filter>` | `ir_compose` custom-shape draw | stderr (`eprintln`) | per asset draw: node name, laid-out `rect`, actual `raster` WxH, asset path (`1` = all; else a name/asset substring filter). For element width from layout, not dim pixels (ledger 45) |
 | `SB_SCREEN_ASPECT_PROBE=1` | `starbreaker-3d` `child_payload` (per-screen aspect populate) | stderr (`eprintln`) | `SCREEN_ASPECT helper=… kind=… mesh_verts=… aspect=…` per UI binding. Diagnoses the per-screen render aspect (see §5 *screen-mesh → render aspect*): `aspect=None` + `mesh_verts=0` = empty mesh (WRONG LOD — small HUD screens are culled in LOD1, re-export `--lod 0`); `None` + non-zero verts = no `RTT_Screen` submesh on the helper node. Runs on `entity export` (the populate step) |
-| `SB_SCREEN_ASPECT_ORIENT_PROBE=1` | `starbreaker-3d` `screen_aspect::ui_screen_aspect` | stderr (`eprintln`) | `SCREEN_ORIENT node=… major_ax/minor_ax=… extents=… |major.z|/|minor.z|=… long/short=… w/h=…` per UI screen. Shows the in-plane PCA axes (world-space) + the world-up (+Z) classification that decides portrait vs landscape — diagnoses the ORIENTED `w/h` aspect (`<1` portrait, e.g. the LR-indicator 0.64; `≥1` landscape). Runs on `entity export` (the populate step), same as `SB_SCREEN_ASPECT_PROBE` |
+| `SB_SCREEN_ASPECT_ORIENT_PROBE=1` | `starbreaker-3d` `screen_aspect::ui_screen_aspect` | stderr (`eprintln`) | `SCREEN_ORIENT node=… major_ax/minor_ax=… extents=… u_dir=… long/short=… w/h=…` per UI screen. Shows the in-plane PCA axes + extents and the texture `u` direction (from the UV corners) that decides which extent is the WIDTH — diagnoses the ORIENTED `w/h` aspect (`<1` portrait, e.g. the LR-indicator 0.64 and the RSI annunciator columns 0.22; `≥1` landscape, e.g. the ORIG 125a strip 3.18 that lies flat in model space, which the former world-up rule read as 0.315 — WOR-2029). Runs on `entity export` (the populate step), same as `SB_SCREEN_ASPECT_PROBE` |
 | `ui render --dump-ir-dir <dir>` | CLI flag | files (`*.ir.json`) | composed `*.ir.json` per helper (nodes, rects, payloads, tints). FAST IR inspection of a bound screen (~15s, matches the render) — prefer over `mfd_ir_dump` |
 
 Example: `BB_SHRINK_PROBE=1 ./target/debug/starbreaker ui render --scene

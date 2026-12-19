@@ -149,6 +149,22 @@ pub struct SubMaterial {
     pub authored_textures: Vec<AuthoredTexture>,
     /// Raw authored non-texture child blocks such as `VertexDeform`.
     pub authored_child_blocks: Vec<AuthoredBlock>,
+    /// What the add-on edits after import (not in the `.mtl` file).
+    pub editable: EditableInputs,
+}
+
+/// The inputs of a submaterial that the add-on edits after import: the
+/// controls of the character customizer (WOR-1670). Empty for each material
+/// that is not a character's.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct EditableInputs {
+    /// Public parameters that stay graph inputs also when their value is 0
+    /// (`starbreaker_shadergraph::binding::MaterialValues::live_params`).
+    pub params: std::collections::BTreeSet<String>,
+    /// Texture slots (`TexSlotN`) that stay image reads when they are empty:
+    /// the engine's default texture of the slot is bound as an image, not
+    /// folded to its constant, so the add-on can put a pattern there.
+    pub texture_slots: std::collections::BTreeSet<String>,
 }
 
 /// A single layer from a LayerBlend/HardSurface material's MatLayers section.
@@ -359,7 +375,7 @@ impl SubMaterial {
         ResolvedLayerMaterial {
             name: self.name.clone(),
             shader: self.shader.clone(),
-            shader_family: self.shader_family().as_str().to_string(),
+            shader_family: self.shader_family_name(),
             authored_attributes: self.authored_attributes.clone(),
             public_params: self.public_params.clone(),
             authored_child_blocks: self.authored_child_blocks.clone(),
@@ -436,29 +452,40 @@ impl SubMaterial {
         layer.tint_color
     }
 
+    /// The family of the material's shader. The engine looks up a shader by
+    /// name without case (a material file may name `HologramCIG` `Hologramcig`).
     pub fn shader_family(&self) -> ShaderFamily {
-        match self.shader.as_str() {
-            "HardSurface" => ShaderFamily::HardSurface,
-            "Layer" => ShaderFamily::Layer,
-            "LayerBlend_V2" => ShaderFamily::LayerBlendV2,
-            "Illum" => ShaderFamily::Illum,
-            "MeshDecal" => ShaderFamily::MeshDecal,
-            "GlassPBR" | "ScopePBR" => ShaderFamily::GlassPbr,
-            "DisplayScreen" => ShaderFamily::DisplayScreen,
-            "Monitor" => ShaderFamily::Monitor,
-            "UIPlane" => ShaderFamily::UiPlane,
-            "HumanSkin_V2" => ShaderFamily::HumanSkinV2,
-            "Eye" => ShaderFamily::Eye,
-            "HairPBR" => ShaderFamily::HairPbr,
-            "Organic" => ShaderFamily::Organic,
-            "Hologram" => ShaderFamily::Hologram,
-            "HologramCIG" => ShaderFamily::HologramCig,
-            "Shield_Holo" => ShaderFamily::ShieldHolo,
-            "UIMesh" => ShaderFamily::UiMesh,
-            "NoDraw" if self.is_nodraw => ShaderFamily::NoDraw,
-            "NoDraw" => ShaderFamily::NoDraw,
+        match self.shader.to_ascii_lowercase().as_str() {
+            "hardsurface" => ShaderFamily::HardSurface,
+            "layer" => ShaderFamily::Layer,
+            "layerblend_v2" => ShaderFamily::LayerBlendV2,
+            "illum" => ShaderFamily::Illum,
+            "meshdecal" => ShaderFamily::MeshDecal,
+            "glasspbr" | "scopepbr" => ShaderFamily::GlassPbr,
+            "displayscreen" => ShaderFamily::DisplayScreen,
+            "monitor" => ShaderFamily::Monitor,
+            "uiplane" => ShaderFamily::UiPlane,
+            "humanskin_v2" => ShaderFamily::HumanSkinV2,
+            "eye" => ShaderFamily::Eye,
+            "hairpbr" => ShaderFamily::HairPbr,
+            "organic" => ShaderFamily::Organic,
+            "hologram" => ShaderFamily::Hologram,
+            "hologramcig" => ShaderFamily::HologramCig,
+            "shield_holo" => ShaderFamily::ShieldHolo,
+            "uimesh" => ShaderFamily::UiMesh,
+            "nodraw" => ShaderFamily::NoDraw,
             _ if self.is_nodraw => ShaderFamily::NoDraw,
             _ => ShaderFamily::Unknown,
+        }
+    }
+
+    /// The family name the export writes: the enum's name, or for a shader
+    /// with no enum entry (`Ping`, `Sky`, `Particles`) its `.mtl` shader name,
+    /// so the family survives into the sidecar (WOR-1420).
+    pub fn shader_family_name(&self) -> String {
+        match self.shader_family() {
+            ShaderFamily::Unknown => self.shader.clone(),
+            family => family.as_str().to_string(),
         }
     }
 
@@ -517,7 +544,7 @@ impl SubMaterial {
     }
 
     /// Determine alpha config from parsed .mtl attributes.
-    /// Priority: NoDraw → StringGenMask decal flags → AlphaTest → Opacity → Opaque.
+    /// Priority: NoDraw → StringGenMask decal flags → AlphaTest → pass opacity → Opaque.
     pub fn alpha_config(&self) -> AlphaConfig {
         if self.is_nodraw {
             return AlphaConfig::Blend;
@@ -532,14 +559,20 @@ impl SubMaterial {
         if self.alpha_test > 0.0 {
             return AlphaConfig::Mask(self.alpha_test);
         }
-        if self.opacity < 1.0 {
+        // Only a pass that blends with the material opacity (the shader
+        // graph's per-family pass rule) makes it transparent (WOR-2133).
+        if crate::shader_graph::pass_opacity::pass_opacity(self) < 1.0 {
             return AlphaConfig::Blend;
         }
         AlphaConfig::Opaque
     }
-    /// Whether this material should be hidden.
+    /// Whether this material draws nothing whatever its pass: the NoDraw
+    /// shader. Opacity does not hide geometry here: whether it hides or
+    /// blends depends on the shader's pass (an Illum material with opacity
+    /// below 1 draws in its transparent pass with that alpha; DisplayScreen
+    /// and GlassPBR ignore it), which the shader graph resolves (WOR-2125).
     pub fn should_hide(&self) -> bool {
-        self.is_nodraw || self.opacity <= f32::EPSILON
+        self.is_nodraw
     }
 
     /// Whether this material is a decal overlay (needs alpha texture to look
@@ -549,6 +582,15 @@ impl SubMaterial {
         // The whole `%DECAL` token: LayerBlend_V2's `%DECALS` (a decal sheet,
         // see `DecodedStringGenMask::has_decal`) is not a decal surface.
         self.string_gen_mask.split('%').any(|t| t.eq_ignore_ascii_case("DECAL")) || self.shader == "MeshDecal"
+    }
+
+    /// Whether the engine draws this material blended over what is behind
+    /// it: a decal, or a pass with a blend state (the shader family's pass
+    /// rule, [`crate::shader_graph::pass_opacity::pass_blends`]). Two
+    /// coincident copies of an opaque surface draw the same pixels; two
+    /// copies of a blended one draw it denser.
+    pub fn draws_blended(&self) -> bool {
+        self.is_decal() || crate::shader_graph::pass_opacity::pass_blends(self)
     }
 
     /// Whether this material uses a glass shader family.
@@ -646,9 +688,17 @@ impl SubMaterial {
         })
     }
 
-    /// CryEngine MTL_FLAG_REQUIRE_FORWARD_RENDERING.
-    pub fn is_forward_rendered(&self) -> bool {
+    /// Authored MtlFlags 0x8000: the editor's MATERIAL_PROPERTY_LINKED_GLOW. Every
+    /// `*_Linked` / `*_Unlinked` submaterial pair differs only by this bit, so it
+    /// marks a glow card driven at run time, not forward rendering.
+    pub fn has_linked_glow(&self) -> bool {
         self.material_flags() & 0x8000 != 0
+    }
+
+    /// Authored MTL_FLAG_ADDITIVE: the game adds the colour of a forward
+    /// pass to what is behind the surface.
+    pub fn is_additive(&self) -> bool {
+        self.material_flags() & 0x4 != 0
     }
 
     /// Authored MTL_FLAG_2SIDED, separate from the legacy decal-sidedness policy.
@@ -656,12 +706,12 @@ impl SubMaterial {
         self.material_flags() & 0x2 != 0
     }
 
-    /// Glow overrides forward Illum cards, which override emittance-map strength.
+    /// Glow overrides linked-glow Illum cards, which override emittance-map strength.
     pub fn emissive_strength(&self) -> f32 {
         if self.glow > 0.0 {
             self.glow
         } else if matches!(self.shader_family(), ShaderFamily::Illum | ShaderFamily::HardSurface)
-            && self.is_forward_rendered()
+            && self.has_linked_glow()
             && self.emissive.iter().any(|component| *component != 0.0)
         {
             1.0 // Emissive is applied once, as tint, never again as strength.
@@ -855,7 +905,13 @@ fn parse_sub_material(
     let mut specular = [0.04f32; 3];
     let mut shininess = 128.0f32;
     let mut surface_type = String::new();
-    let mut opacity = 1.0f32;
+    // The engine's opacity starts at 0 (CryEngine `CInputLightMaterial::
+    // m_Opacity`) and the material editor leaves `Opacity` out when it is 0
+    // (0 of ~70k ship submaterials write `Opacity="0"`). So a material with no
+    // `Opacity` has opacity 0: an Illum one draws in its transparent pass with
+    // alpha 0, which is how the game hides `fx_transparent_material.mtl`
+    // (WOR-2125). The shader graph binding tables assume the same value.
+    let mut opacity = 0.0f32;
     let mut alpha_test = 0.0f32;
     let mut emissive = [0.0f32; 3];
     let mut glow = 0.0f32;
@@ -1008,6 +1064,7 @@ fn parse_sub_material(
     }
 
     SubMaterial {
+        editable: Default::default(),
         name,
         shader,
         diffuse,
@@ -1256,8 +1313,25 @@ mod tests {
         }
     }
 
+    /// WOR-2125: the engine's opacity starts at 0 and the material editor
+    /// leaves `Opacity` out when it is 0, so a material with no `Opacity` has
+    /// opacity 0 (`fx_transparent_material.mtl`). Opacity alone never drops
+    /// geometry: the shader's pass decides (only NoDraw is hidden here).
+    #[test]
+    fn missing_opacity_is_zero_and_only_nodraw_hides() {
+        let parse = |xml: &str| parse_mtl(&crate::test_xml::encode(xml)).unwrap().materials.remove(0);
+        let missing = parse(r#"<Material Shader="Illum" Diffuse="0,0,0"/>"#);
+        assert_eq!(missing.opacity, 0.0);
+        assert!(!missing.should_hide());
+        let screen = parse(r#"<Material Shader="DisplayScreen"/>"#);
+        assert!(!screen.should_hide());
+        assert_eq!(parse(r#"<Material Shader="Illum" Opacity="1"/>"#).opacity, 1.0);
+        assert!(parse(r#"<Material Shader="NoDraw"/>"#).should_hide());
+    }
+
     fn dummy_submaterial(shader: &str, string_gen_mask: &str) -> SubMaterial {
         SubMaterial {
+            editable: Default::default(),
             name: String::new(),
             shader: shader.to_string(),
             diffuse: [1.0, 1.0, 1.0],
@@ -1344,6 +1418,26 @@ mod tests {
             dummy_submaterial("SomethingElse", "").shader_family(),
             ShaderFamily::Unknown
         );
+    }
+
+    #[test]
+    fn shader_family_name_keeps_the_mtl_name_of_a_shader_outside_the_enum() {
+        // WOR-1420: the sidecar's `shader_family` must name a shader with no
+        // enum entry (`Ping`) as its .mtl does, not `Unknown`, so the add-on
+        // can tell an excluded family from a refused one.
+        assert_eq!(dummy_submaterial("Ping", "").shader_family_name(), "Ping");
+        assert_eq!(dummy_submaterial("Particleimposter", "").shader_family_name(), "Particleimposter");
+        assert_eq!(dummy_submaterial("hologramcig", "").shader_family_name(), "HologramCIG");
+        assert_eq!(dummy_submaterial("ScopePBR", "").shader_family_name(), "GlassPBR");
+        assert_eq!(dummy_submaterial("Ping", "").resolved_layer_material().shader_family, "Ping");
+    }
+
+    #[test]
+    fn shader_family_ignores_the_case_of_the_shader_name() {
+        // The engine looks up a material's shader by name without case: a
+        // material file may name `HologramCIG` as `Hologramcig` (WOR-1124).
+        assert_eq!(dummy_submaterial("Hologramcig", "").shader_family(), ShaderFamily::HologramCig);
+        assert_eq!(dummy_submaterial("hardsurface", "").shader_family(), ShaderFamily::HardSurface);
     }
 
     #[test]
@@ -1551,6 +1645,7 @@ mod tests {
     #[test]
     fn submaterial_metallic_uses_authored_data_not_name() {
         let material = SubMaterial {
+            editable: Default::default(),
             name: "chrome".to_string(),
             shader: String::new(),
             diffuse: [1.0, 1.0, 1.0],

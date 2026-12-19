@@ -27,7 +27,8 @@
 //! delta[V] = Σ_{control c set in bitmask[V]}  coef[c] · (code_axis · scale[c]_axis + bias[c]_axis)
 //! ```
 //! walking the bitmask LSB-first and consuming the 3 codes per active control
-//! sequentially from `code_stream[(cursor[V] + k) * 3]`. `coef` is the per-control
+//! sequentially from `code_stream[(cursor[V] + k) * 3]`. [`NeutralMorphs::pairs`]
+//! lists the terms (the live face shape exports them). `coef` is the per-control
 //! DNA-archetype blend weight (neutral, no activation gate); supply it from the
 //! CHF's DNA matrix. Layout validated by `cursor[V+1] − cursor[V] ==
 //! popcount(bitmask[V])` for every vertex.
@@ -162,8 +163,31 @@ impl<'a> NeutralMorphs<'a> {
     /// `coef` shorter than [`Self::num_controls`] treats the rest as 0. Returns
     /// a `num_vertices`-length `Vec<[f32; 3]>` to add to the base mesh.
     pub fn decode(&self, coef: &[f32]) -> Vec<[f32; 3]> {
-        let data = self.data;
         let mut delta = vec![[0.0f32; 3]; self.num_vertices];
+        self.for_each_pair(|v, c, val| {
+            let cf = coef.get(c).copied().unwrap_or(0.0);
+            if cf != 0.0 {
+                for ax in 0..3 {
+                    delta[v][ax] += cf * val[ax];
+                }
+            }
+        });
+        delta
+    }
+
+    /// Every stored move: `(vertex, control, move)` with
+    /// `move = code · scale + bias` (metres), in vertex order. The decode is
+    /// `delta[vertex] = Σ coef[control] · move` over these.
+    pub fn pairs(&self) -> Vec<(u32, u32, [f32; 3])> {
+        let mut out = Vec::new();
+        self.for_each_pair(|v, c, val| out.push((v as u32, c as u32, val)));
+        out
+    }
+
+    /// Walk each active (vertex, control) pair with its move: the bitmask
+    /// LSB-first, 3 codes per active control from the vertex's cursor.
+    fn for_each_pair(&self, mut f: impl FnMut(usize, usize, [f32; 3])) {
+        let data = self.data;
         for v in 0..self.num_vertices {
             let cursor = u32_at(data, self.cursor_off + v * 4) as usize;
             let mut k = 0usize; // k-th active control of this vertex
@@ -171,24 +195,19 @@ impl<'a> NeutralMorphs<'a> {
                 let mut word = u32_at(data, v * self.mask_words * 4 + w * 4);
                 while word != 0 {
                     let c = w * 32 + word.trailing_zeros() as usize;
-                    if c < self.num_controls {
-                        let cf = coef.get(c).copied().unwrap_or(0.0);
-                        let code_o = self.codes_off + (cursor + k) * 3;
-                        if cf != 0.0 && code_o + 3 <= data.len() {
-                            let rec = self.records_off + c * RECORD_STRIDE;
-                            for ax in 0..3 {
-                                let val = data[code_o + ax] as f32 * f32_at(data, rec + ax * 4)
-                                    + f32_at(data, rec + 0x10 + ax * 4);
-                                delta[v][ax] += cf * val;
-                            }
-                        }
+                    let code_o = self.codes_off + (cursor + k) * 3;
+                    if c < self.num_controls && code_o + 3 <= data.len() {
+                        let rec = self.records_off + c * RECORD_STRIDE;
+                        let val = [0, 1, 2].map(|ax| {
+                            data[code_o + ax] as f32 * f32_at(data, rec + ax * 4) + f32_at(data, rec + 0x10 + ax * 4)
+                        });
+                        f(v, c, val);
                     }
                     k += 1;
                     word &= word - 1; // clear lowest set bit
                 }
             }
         }
-        delta
     }
 }
 
@@ -253,6 +272,22 @@ mod tests {
         // zero coefficient → zero delta.
         let z = m.decode(&[0.0]);
         assert_eq!(z[0], [0.0, 0.0, 0.0]);
+    }
+
+    /// `pairs` lists each stored move once, and the decode is their
+    /// coefficient-weighted sum.
+    #[test]
+    fn pairs_are_the_terms_of_the_decode() {
+        let data = build_slot18([0.01, 0.02, 0.03], [0.1, 0.2, 0.3], [100, 50, 200]);
+        let m = NeutralMorphs::new(&data, 2, 2, vec![0]).expect("valid");
+        let pairs = m.pairs();
+        assert_eq!(pairs.len(), 1);
+        let (v, c, mv) = pairs[0];
+        assert_eq!((v, c), (0, 0));
+        let d = m.decode(&[0.75]);
+        for ax in 0..3 {
+            assert!((d[0][ax] - 0.75 * mv[ax]).abs() < 1e-6);
+        }
     }
 
     #[test]

@@ -59,7 +59,7 @@ fn synthetic() -> (Mesh, Vec<crate::skeleton::Bone>, Clip) {
     mesh.normals = Some(vec![[0.0, 0.0, 1.0]; 4]);
     mesh.uvs = Some(vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0]]);
     mesh.colors = Some(vec![[255, 0, 0, 255]; 4]);
-    mesh.submeshes = vec![SubMesh {
+    mesh.submeshes = vec![SubMesh { zone: None,
         material_name: Some("skin".into()),
         material_id: 0,
         source_material_id: None,

@@ -75,6 +75,7 @@ mod tests {
 
     fn material(name: &str) -> SubMaterial {
         SubMaterial {
+            editable: Default::default(),
             name: name.to_owned(),
             shader: "Illum".to_owned(),
             diffuse: [1.0; 3],
@@ -112,7 +113,7 @@ mod tests {
         let mut mesh = Mesh::empty();
         mesh.submeshes = slots
             .iter()
-            .map(|&material_id| SubMesh {
+            .map(|&material_id| SubMesh { zone: None,
                 material_name: Some(format!("slot{material_id}")),
                 material_id,
                 source_material_id: None,

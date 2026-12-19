@@ -268,9 +268,17 @@ fn parse_ui_binding(v: &Value) -> Option<UiBinding> {
         content_canvas_record_name: opt_str("content_canvas_record_name"),
         screen_name_loc_key: opt_str("screen_name_loc_key"),
         transit_location_loc_key: opt_str("transit_location_loc_key"),
+        mfd_background_enabled: obj.get("mfd_background_enabled").and_then(|v| v.as_bool()),
+        mfd_holographic: obj.get("mfd_holographic").and_then(|v| v.as_bool()),
         dashboard_view_index: opt_u32("dashboard_view_index"),
         dashboard_screen_slot: opt_u32("dashboard_screen_slot"),
         owner_source_file: opt_str("owner_source_file"),
+        owner_visibility_tags: obj
+            .get("owner_visibility_tags")
+            .and_then(|v| v.as_array())
+            .map(|tags| tags.iter().filter_map(|t| t.as_str().map(str::to_string)).collect())
+            .unwrap_or_default(),
+        owner_brand_style: opt_str("owner_brand_style"),
         runtime_image_source: opt_str("runtime_image_source"),
         generated_image_path: opt_str("generated_image_path"),
         generated_context_manifest_path: opt_str("generated_context_manifest_path"),
@@ -282,6 +290,19 @@ fn parse_ui_binding(v: &Value) -> Option<UiBinding> {
             .get("ui_screen_aspect_w_over_h")
             .and_then(|v| v.as_f64())
             .map(|n| n as f32),
+        ui_screen_corners: obj
+            .get("ui_screen_corners")
+            .and_then(|v| serde_json::from_value(v.clone()).ok()),
+        ui_map_frame_type: opt_str("ui_map_frame_type"),
+        ui_rtt_stage: obj.get("ui_rtt_stage").and_then(|v| {
+            Some(starbreaker_3d::types::RttStage {
+                field_of_view_deg: v.get("field_of_view_deg")?.as_f64()? as f32,
+                card_stage_radius_m: v.get("card_stage_radius_m")?.as_f64()? as f32,
+            })
+        }),
+        holo_volume: obj
+            .get("holo_volume")
+            .and_then(|v| serde_json::from_value(v.clone()).ok()),
     })
 }
 

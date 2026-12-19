@@ -2,14 +2,22 @@ import { create } from "zustand";
 import type { DnaInput, Gender } from "../lib/dna";
 import { emptyDna } from "../lib/dna";
 import {
+  chfLoad,
+  chfUnload,
+  type LoadedChf,
   dnaPreviewGlb,
   dnaListExpressions,
+  dnaHeadIdMax,
   dnaExpressionAnimGlb,
   type ExpressionSet,
 } from "../lib/commands";
 
 interface CharacterState {
   dna: DnaInput;
+  /** The loaded .chf (the whole file is kept by the app); null: the game's default file. */
+  loaded: LoadedChf | null;
+  loadChf: (path: string) => Promise<void>;
+  unloadChf: () => void;
   full: boolean;
   glb: ArrayBuffer | null;
   loading: boolean;
@@ -19,6 +27,9 @@ interface CharacterState {
   setFull: (full: boolean) => void;
   setPart: (partIndex: number, blendIndex: number, value: number, headId: number) => void;
   regenerate: () => void;
+  /** Highest head id for the current gender (from the head .dna); null until loaded. */
+  headIdMax: number | null;
+  loadHeadIdMax: () => void;
   emotions: ExpressionSet[];
   emotion: string | null;
   variation: number;
@@ -42,10 +53,29 @@ let previewGen = 0;
 
 export const useCharacterStore = create<CharacterState>((set, get) => ({
   dna: emptyDna("Female"),
+  loaded: null,
+  loadChf: async (path) => {
+    try {
+      const loaded = await chfLoad(path);
+      set({ loaded, dna: loaded.dna, error: null });
+      get().regenerate();
+    } catch (e) {
+      set({ error: `Load .chf: ${String(e)}` });
+    }
+  },
+  unloadChf: () => {
+    chfUnload()
+      .then(() => {
+        set({ loaded: null });
+        get().regenerate();
+      })
+      .catch((e) => set({ error: String(e) }));
+  },
   full: true,
   glb: null,
   loading: false,
   error: null,
+  headIdMax: null,
   emotions: [],
   emotion: null,
   variation: 1,
@@ -105,6 +135,16 @@ export const useCharacterStore = create<CharacterState>((set, get) => ({
   },
   setVariation: (variation) => set({ variation }),
   setIntensity: (intensity) => set({ intensity }),
+
+  loadHeadIdMax: () => {
+    const gender = get().dna.gender;
+    set({ headIdMax: null });
+    dnaHeadIdMax(gender)
+      .then((max) => {
+        if (get().dna.gender === gender) set({ headIdMax: max });
+      })
+      .catch((e) => set({ error: String(e) }));
+  },
 
   loadExpressions: () => {
     const gender = get().dna.gender;

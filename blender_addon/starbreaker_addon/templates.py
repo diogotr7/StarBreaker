@@ -19,12 +19,19 @@ class MaterialTemplatePlan:
     uses_alpha: bool
 
 
+#: The sidecar field of a material that draws nothing seen (in place of ``shader_graph``).
+STENCIL_ONLY_FIELD = "stencil_only"
+
 BASE_COLOR_ROLES = ("base_color", "alternate_base_color", "diffuse", "decal_sheet")
 NORMAL_ROLES = ("normal_gloss",)
 ROUGHNESS_ROLES = ("roughness",)
 MASK_ROLES = ("wear_mask", "pattern_mask", "stencil", "tint_palette_decal", "hal_control")
 HEIGHT_ROLES = ("height",)
 OPACITY_ROLES = ("opacity",)
+
+#: Shader families the engine draws in the forward transparent pass, blended over the
+#: scene: they write no G-buffer, so no deferred decal (MeshDecal) lands on them.
+FORWARD_TRANSPARENT_FAMILIES = frozenset({"GlassPBR", "Hologram", "HologramCIG", "Shield_Holo", "UIMesh"})
 
 
 def active_submaterials(submaterials: list[SubmaterialRecord]) -> list[SubmaterialRecord]:
@@ -57,7 +64,8 @@ def template_plan_for_submaterial(submaterial: SubmaterialRecord) -> MaterialTem
     family = submaterial.shader_family
     flags = submaterial.decoded_feature_flags
 
-    if family == "NoDraw":
+    # `stencil_only` (docs/decomposed-export-contract.md): the pass only marks the stencil buffer.
+    if family == "NoDraw" or STENCIL_ONLY_FIELD in submaterial.raw:
         return MaterialTemplatePlan("nodraw", "NoDraw", "CLIP", "NONE", False, False, False, False, False, True)
     if _is_empty_livery_decal(submaterial):
         return MaterialTemplatePlan("nodraw", "NoDraw", "CLIP", "NONE", False, False, False, False, False, True)
@@ -75,7 +83,7 @@ def template_plan_for_submaterial(submaterial: SubmaterialRecord) -> MaterialTem
         return MaterialTemplatePlan("biological", "Biological", "OPAQUE", "OPAQUE", True, True, False, False, False, False)
     if family == "HairPBR":
         return MaterialTemplatePlan("hair", "Hair", "HASHED", "HASHED", True, True, False, False, False, True)
-    if family in {"Hologram", "HologramCIG", "Shield_Holo", "UIMesh"}:
+    if family in FORWARD_TRANSPARENT_FAMILIES - {"GlassPBR"}:
         return MaterialTemplatePlan("effects", "Effects", "BLEND", "NONE", True, False, False, False, True, True)
     if family == "GlassPBR":
         return MaterialTemplatePlan("physical_surface", "Physical Surface", "BLEND", "HASHED", True, True, False, True, False, True)
@@ -157,5 +165,3 @@ def has_virtual_input(submaterial: SubmaterialRecord, input_name: str) -> bool:
     return input_name in submaterial.virtual_inputs
 
 
-def screen_effects_apply_crt(submaterial: SubmaterialRecord) -> bool:
-    return bool(submaterial.screen_effects.get("apply_crt"))
