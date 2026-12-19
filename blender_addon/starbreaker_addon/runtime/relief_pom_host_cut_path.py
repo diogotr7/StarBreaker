@@ -35,11 +35,14 @@ class BoundaryPoint:
 
 @dataclass(frozen=True)
 class Run:
-    """One cut: in at ``start``, through chain points ``inner`` (indices), out at ``end``."""
+    """One cut: in at ``start``, through chain points ``inner`` (indices), out at ``end``.
+    ``span``: where ``start`` and ``end`` lie on the chain, as a point index plus the part of
+    the way to the next point (2.25: a quarter of the way from point 2 to point 3)."""
 
     start: BoundaryPoint
     inner: tuple[int, ...]
     end: BoundaryPoint
+    span: tuple[float, float]
 
 
 def border_chains(edges: Sequence[tuple[int, int]]) -> list[list[int]]:
@@ -135,8 +138,9 @@ def _inside(polygon: Sequence[Point], p: Point) -> bool:
     return inside
 
 
-def _crossings(polygon: Sequence[Point], p: Point, q: Point, eps: float) -> list[BoundaryPoint]:
-    """Points where segment p-q crosses the polygon boundary, in order from p, not at p or q."""
+def _crossings(polygon: Sequence[Point], p: Point, q: Point, eps: float) -> list[tuple[float, BoundaryPoint]]:
+    """(part of the way from p, point) where segment p-q crosses the polygon boundary, in
+    order from p, not at p or q."""
     found = []
     pq = _sub(q, p)
     for i, a in enumerate(polygon):
@@ -153,34 +157,39 @@ def _crossings(polygon: Sequence[Point], p: Point, q: Point, eps: float) -> list
             if _distance(point, p) > eps and _distance(point, q) > eps:
                 found.append((s, BoundaryPoint(i, t, point)))
     found.sort(key=lambda item: item[0])
-    return [point for _s, point in found]
+    return found
 
 
 def cut_runs(polygon: Sequence[Point], path: Sequence[Optional[Point]], eps: float) -> Iterator[Run]:
     """The runs of ``path`` across ``polygon``: between two boundary points, through the
     interior only. A ``None`` path point (too far from the face) breaks the path. A run along
     the boundary (an earlier cut) is no cut. ``eps``: the boundary tolerance."""
-    events: list[tuple[str, object]] = []  # ("in", index) | ("out", None) | ("on", BoundaryPoint)
+    # (kind, value, place on the chain): ("in", index, index) | ("out", None, index) |
+    # ("on", BoundaryPoint, index plus the part of the way to the next point)
+    events: list[tuple[str, object, float]] = []
 
     def point_event(index: int) -> None:
         p = path[index]
         if p is None:
-            events.append(("out", None))
+            events.append(("out", None, index))
             return
         on = _on_boundary(polygon, p, eps)
         if on is not None:
-            events.append(("on", on))
+            events.append(("on", on, index))
         else:
-            events.append(("in", index) if _inside(polygon, p) else ("out", None))
+            events.append(("in", index, index) if _inside(polygon, p) else ("out", None, index))
 
     for index in range(len(path)):
         point_event(index)
         if index + 1 < len(path) and path[index] is not None and path[index + 1] is not None:
-            events += [("on", crossing) for crossing in _crossings(polygon, path[index], path[index + 1], eps)]
+            events += [
+                ("on", crossing, index + s) for s, crossing in _crossings(polygon, path[index], path[index + 1], eps)
+            ]
 
     start: Optional[BoundaryPoint] = None
+    start_at = 0.0
     inner: list[int] = []
-    for kind, value in events:
+    for kind, value, at in events:
         if kind == "out":
             start, inner = None, []
         elif kind == "in":
@@ -192,6 +201,6 @@ def cut_runs(polygon: Sequence[Point], path: Sequence[Optional[Point]], eps: flo
                 middle = ((start.point[0] + end.point[0]) / 2, (start.point[1] + end.point[1]) / 2)
                 through = inner or (_inside(polygon, middle) and _on_boundary(polygon, middle, eps) is None)
                 if through:
-                    yield Run(start, tuple(inner), end)
+                    yield Run(start, tuple(inner), end, (start_at, at))
             if start is None or _distance(start.point, end.point) > eps:
-                start, inner = end, []
+                start, start_at, inner = end, at, []

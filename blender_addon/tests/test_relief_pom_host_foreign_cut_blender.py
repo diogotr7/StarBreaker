@@ -96,5 +96,28 @@ class ReliefPomHostForeignTwoHostsBlenderTests(unittest.TestCase):
         self.assertEqual(self.report["second_faces"], self.report["faces"])
 
 
+@unittest.skipUnless(BLENDER and Path(BLENDER).is_file(), "requires Blender (set BLENDER_BIN)")
+class ReliefPomHostForeignDivingBorderBlenderTests(unittest.TestCase):
+    """A host border with a vertex just inside the decal face that then curves far under it
+    (WOR-2650, the Aurora Mk2 inner door): the run crosses the face within its gap, so the
+    face is cut, though the next chain point beyond the face is far outside that gap."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.report = run_probe("dive")
+
+    def test_the_face_is_cut_at_the_host_material_border(self) -> None:
+        xs = [sorted({round(c["co"][0], 5) for c in face["corners"]}) for face in self.report["faces"]]
+        self.assertEqual(xs, [[0.5, 2.0], [2.0, 3.5]])
+
+    def test_each_part_takes_the_host_material_under_it(self) -> None:
+        self.assertEqual([face["material"] for face in self.report["faces"]],
+                         ["relief_decal__host_relief_matte_grey", "relief_decal__host_relief_matte_dark"])
+
+    def test_a_second_pass_cuts_nothing(self) -> None:
+        self.assertEqual(self.report["second_polygons"], self.report["polygons"])
+        self.assertEqual(self.report["second_faces"], self.report["faces"])
+
+
 if __name__ == "__main__":
     unittest.main()

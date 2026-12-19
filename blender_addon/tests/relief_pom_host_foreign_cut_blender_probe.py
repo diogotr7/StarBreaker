@@ -11,6 +11,12 @@ the results to the JSON file named after ``--``. All values are synthetic.
 Mode ``two_hosts`` (after the file name; WOR-2637, the Aurora Mk2 inner door): the frame
 spans the whole decal quad (wing x 0..4), so every sample point meets the frame only, but its
 two quads have two host materials, ``matte_grey`` up to wing x 2 and ``matte_dark`` after it.
+
+Mode ``dive`` (WOR-2650, the Aurora Mk2 inner door): as ``two_hosts``, but the border between
+the two materials has a vertex just inside the decal quad (wing y 1.49, the quad ends at 1.5),
+and past it the frame curves away: its far row (wing y 2) lies 50 mm under the decal, far
+outside the decal-to-host gap. The frame also tilts a little in x, so the gap of the decal's
+sample points (the band) is wider than the gap at the border.
 """
 
 import json
@@ -28,7 +34,8 @@ from starbreaker_addon.runtime.importer.relief_pom_host_material import RELIEF_P
 
 ARGS = sys.argv[sys.argv.index("--") + 1:]
 result_path = Path(ARGS[0])
-TWO_HOSTS = ARGS[1:] == ["two_hosts"]
+DIVE = ARGS[1:] == ["dive"]
+TWO_HOSTS = ARGS[1:] == ["two_hosts"] or DIVE
 HOST_UV = "starbreaker_decal_host_uv"
 
 
@@ -98,12 +105,19 @@ frame_verts = [
 ]
 if TWO_HOSTS:
     frame_verts = [(-1.0 + 2.0 * (v[0] + 1.0), v[1], v[2]) for v in frame_verts]
+frame_faces = [(0, 1, 2, 3), (4, 5, 6, 7)]
+if DIVE:  # rows at wing y 0, 1.49 and 2; wing x 0, 2 (two copies, one per material) and 4
+    def frame_point(x, y):
+        return (x - 1.0, y, -0.001 * (4.0 - x) - (0.05 if y == 2.0 else 0.0))
+    frame_verts = [frame_point(x, y) for y in (0.0, 1.49, 2.0) for x in (0.0, 2.0, 2.0, 4.0)]
+    frame_faces = [(0, 1, 5, 4), (4, 5, 9, 8), (2, 3, 7, 6), (6, 7, 11, 10)]
 frame_mesh = bpy.data.meshes.new("frame")
-frame_mesh.from_pydata(frame_verts, [], [(0, 1, 2, 3), (4, 5, 6, 7)])
+frame_mesh.from_pydata(frame_verts, [], frame_faces)
 frame_mesh.materials.append(grey)
 if TWO_HOSTS:
     frame_mesh.materials.append(dark)
-    frame_mesh.polygons[1].material_index = 1
+    for polygon in frame_mesh.polygons[len(frame_faces) // 2:]:
+        polygon.material_index = 1
 uv = frame_mesh.uv_layers.new(name="UVMap")
 for loop in frame_mesh.loops:
     uv.data[loop.index].uv = frame_uv(frame_verts[loop.vertex_index])

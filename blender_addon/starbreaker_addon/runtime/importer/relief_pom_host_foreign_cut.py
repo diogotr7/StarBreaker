@@ -182,9 +182,20 @@ def _cut_along(bmesh: Any, face: Any, run: Run, chain: list[Any], eps: float) ->
     return [face] if other is None else [face, other]
 
 
+def _within(heights: list[float], at: float, reach: float) -> bool:
+    """Whether the chain is within ``reach`` of the face plane at ``at`` (a point index plus
+    the part of the way to the next point; the height is linear between points)."""
+    index = min(int(at), len(heights) - 1)
+    part = at - index
+    height = heights[index] if part == 0.0 else heights[index] * (1.0 - part) + heights[index + 1] * part
+    return abs(height) <= reach
+
+
 def _cut_once(bmesh: Any, face: Any, chain: list[Any], band: float) -> list[Any] | None:
-    """Cut the face along the first run of the chain within ``band`` of its plane across it;
-    None when no run crosses it."""
+    """Cut the face along the first run of the chain across it that lies within ``band`` of
+    its plane where it crosses the face (at both boundary points and each chain point inside):
+    a chain point far from the plane outside the face does not stop a run (WOR-2650, a border
+    that curves away just past the face). None when no run crosses it."""
     normal = face.normal
     if normal.length == 0.0:
         return None
@@ -197,8 +208,11 @@ def _cut_once(bmesh: Any, face: Any, chain: list[Any], band: float) -> list[Any]
 
     polygon = [flat(vert.co) for vert in face.verts]
     eps = _on_boundary_tolerance(face, size)
-    path = [flat(p) if abs(normal.dot(p - origin)) <= band + eps else None for p in chain]
-    for run in cut_runs(polygon, path, eps):
+    heights = [normal.dot(p - origin) for p in chain]
+    reach = band + eps
+    for run in cut_runs(polygon, [flat(p) for p in chain], eps):
+        if not all(_within(heights, at, reach) for at in (*run.span, *run.inner)):
+            continue
         parts = _cut_along(bmesh, face, run, chain, eps)
         if len(parts) == 2:
             return parts
