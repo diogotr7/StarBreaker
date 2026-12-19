@@ -115,7 +115,9 @@ sub-directory, so they are not system skies.
   sorted by it.
 - `world` has the same keys as a package `world` above.
 - A sky that does not bake has `container` and `error` and no `world`.
-  The command fails only when no sky bakes.
+  The command fails only when no sky bakes. When the add-on reads the index,
+  it reports the system name and error in Blender's console. The System Sky
+  list contains only baked skies.
 - Every entry has `star`, the light of the system star. The star is the one
   entity with a `SunLightComponentParams` component in the ALE of a container
   in the sky's directory. The rule is the component, not the container name

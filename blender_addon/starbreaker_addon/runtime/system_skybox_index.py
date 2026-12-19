@@ -3,8 +3,9 @@
 ``starbreaker skybox export <export root>`` writes the index (format: the
 decomposed export contract, "System skybox index"). Each entry names a star
 system; an entry with ``world`` has a baked sky with the same keys as a package
-``world``. An entry with only ``container`` and ``error`` did not bake and is
-not offered. The system list comes from the file, never from a name list.
+``world``. For an entry with ``error`` in place of ``world``, the reader reports
+the bake failure in the console. The system list comes from the file and
+contains only baked skies.
 Each entry's ``star`` (the system's SunLight entity, contract "System skybox
 index") is read into ``SystemStar``: its linear ``color`` and the authored
 intensity curve. ``SystemStar.lamp_strength`` is the sun lamp strength of the
@@ -74,14 +75,19 @@ def index_path(export_root: Path) -> Path:
 
 
 def parse_index(value: object) -> list[SystemSkybox]:
-    """The baked system skies of an index document, sorted by system."""
+    """Report bake failures and return the baked skies, sorted by system."""
     if not isinstance(value, dict) or not isinstance(value.get("skyboxes"), list):
         raise ValueError("Skybox index needs a 'skyboxes' list")
     skies: list[SystemSkybox] = []
     for entry in value["skyboxes"]:
-        if not isinstance(entry, dict) or "world" not in entry:
+        if not isinstance(entry, dict):
             continue
         system = entry.get("system")
+        if "world" not in entry:
+            error = entry.get("error")
+            if isinstance(system, str) and system and isinstance(error, str):
+                print(f"[StarBreaker] WARNING: System sky '{system}' did not bake: {error}")
+            continue
         if not isinstance(system, str) or not system:
             raise ValueError("Skybox index entry needs a 'system' name")
         world = SkyboxWorldRecord.from_value(entry["world"])

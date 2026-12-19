@@ -5,7 +5,9 @@ choice sets the world background as a package ``world`` does. Each entry's
 ``star`` gives the lamp's game-data colour and strength (WOR-2494).
 """
 
+from contextlib import redirect_stdout
 import importlib
+from io import StringIO
 import json
 import math
 from pathlib import Path
@@ -192,13 +194,19 @@ class IndexTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "skyboxes"):
             INDEX.parse_index({})
 
-    def test_enum_items_come_from_the_index(self):
+    def test_enum_offers_baked_skies_and_reports_bake_errors(self):
         with tempfile.TemporaryDirectory() as root:
             root = Path(root)
             self.assertEqual([item[0] for item in SKY.system_sky_items(root)], [SKY.PACKAGE_WORLD])
             (root / "Data").mkdir()
             (root / "Data/skyboxes.json").write_text(json.dumps(DOC))
-            self.assertEqual([item[0] for item in SKY.system_sky_items(root)], [SKY.PACKAGE_WORLD, "nyx", "pyro"])
+            console = StringIO()
+            with redirect_stdout(console):
+                self.assertEqual([item[0] for item in SKY.system_sky_items(root)], [SKY.PACKAGE_WORLD, "nyx", "pyro"])
+                SKY.system_sky_items(root)  # a panel redraw uses the cached index
+            self.assertEqual(console.getvalue().splitlines(), [
+                "[StarBreaker] WARNING: System sky 'stanton' did not bake: layered cards",
+            ])
             self.assertEqual(SKY.system_sky_items(None), [SKY._PACKAGE_ITEM])
 
     def test_enum_numbers_do_not_move_when_a_system_is_added(self):
