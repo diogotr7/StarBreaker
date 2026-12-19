@@ -305,12 +305,19 @@ class StarLampTests(unittest.TestCase):
         theta, _, phi = euler
         return (-math.sin(phi) * math.sin(theta), math.cos(phi) * math.sin(theta), -math.cos(theta))
 
-    def test_rotation_points_the_sun_along_the_direction(self):
-        for direction in ((0, 0, -1), (1, 0, 0), (0, -2, 0), (1, 1, -1), (0, 0, 1)):
-            length = math.sqrt(sum(c * c for c in direction))
-            expected = tuple(c / length for c in direction)
-            for got, want in zip(self._minus_z(SKY.star_rotation(direction)), expected):
-                self.assertAlmostEqual(got, want)
+    def test_ball_lit_side_is_the_lit_side_of_the_ship(self):
+        # Blender's direction ball: x is screen right, y screen up, z toward the viewer;
+        # the ball is lit from where the vector points. The sun lamp shines along -Z,
+        # so the light travels opposite to the ship side that should be lit (WOR-2601).
+        cases = {
+            (0, 1, 0): (0, 0, -1),  # ball lit from the top: the ship's +Z side is lit
+            (0, 0, 1): (-1, 0, 0),  # ball lit from the front: the +X side is lit
+            (1, 0, 0): (0, -1, 0),  # ball lit from the right: the +Y side is lit
+            (0, 2, 0): (0, 0, -1),
+        }
+        for ball, travel in cases.items():
+            for got, want in zip(self._minus_z(SKY.star_rotation(ball)), travel):
+                self.assertAlmostEqual(got, want, msg=f"ball {ball}")
         with self.assertRaises(ValueError):
             SKY.star_rotation((0, 0, 0))
 

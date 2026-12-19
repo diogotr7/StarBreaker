@@ -153,10 +153,11 @@ _PROPS = {
     ),
     SCENE_STAR_DIRECTION_PROP: lambda: FloatVectorProperty(
         name="Star Direction",
-        description="The way the starlight travels, from the star toward the scene",
+        description="Where the star is: the lit side of the ball is the lit side of the ship "
+        "(top: +Z, front: +X, right: +Y)",
         subtype="DIRECTION",
         size=3,
-        default=(0.0, 0.0, -1.0),
+        default=(0.0, 1.0, 0.0),  # ball lit from the top: the star overhead
         update=_star_update,
     ),
 }

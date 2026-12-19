@@ -106,14 +106,17 @@ def apply_system_sky(
     apply_skybox_world(context, sky.world, package.export_root / sky.world.environment, f"{system} System Sky")
 
 
-def star_rotation(direction: tuple[float, float, float]) -> tuple[float, float, float]:
-    """XYZ Euler angles that point a sun lamp's -Z along ``direction``.
+def star_rotation(ball: tuple[float, float, float]) -> tuple[float, float, float]:
+    """XYZ Euler angles of the sun lamp for the Star Direction ball (WOR-2601).
 
-    ``direction`` is the way the starlight travels (from the star toward the
-    scene). A sun lamp shines along its local -Z: X by ``theta`` then Z by
-    ``phi`` takes -Z to (-sin phi sin theta, cos phi sin theta, -cos theta).
+    ``ball`` is the value of the panel's direction ball: x screen right, y
+    screen up, z toward the viewer, and the ball is lit from where it points.
+    The ship side to light is ball right -> +Y, top -> +Z, front -> +X, so the
+    starlight travels along -(z, x, y). A sun lamp shines along its local -Z:
+    X by ``theta`` then Z by ``phi`` takes -Z to
+    (-sin phi sin theta, cos phi sin theta, -cos theta).
     """
-    x, y, z = direction
+    x, y, z = (-ball[2], -ball[0], -ball[1])  # the way the starlight travels, in scene space
     length = math.sqrt(x * x + y * y + z * z)
     if length == 0.0:
         raise ValueError("Star direction needs a nonzero vector")
