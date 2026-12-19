@@ -391,7 +391,7 @@ mod tests {
 
     fn build(regions: &str, ops: &str, outputs: &str) -> ShaderGraph {
         let text = format!(
-            r#"{{"contract_version": 12, "source": {{"spirv_hash": "t", "translator_version": "t"}},
+            r#"{{"contract_version": 13, "source": {{"spirv_hash": "t", "translator_version": "t"}},
             "family": "Test", "variant_key": "t", "inputs": {INPUTS}, "regions": {regions},
             "ops": {ops}, "outputs": {{"lighting_type": "standard", {outputs}}}}}"#
         );

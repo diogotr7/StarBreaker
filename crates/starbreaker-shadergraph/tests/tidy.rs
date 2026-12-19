@@ -194,6 +194,38 @@ fn booleans_become_floats_and_a_select_becomes_a_mix() {
     assert_eq!(n(&count, OpKind::Pow), 1);
 }
 
+/// A footprint read (WOR-2664) that feeds the discard is a `sample_level`
+/// with its level, so that the add-on samples the mip the game discards
+/// with. A footprint read that only feeds the colour stays a `sample`: the
+/// renderer filters it as it filters every other texture.
+#[test]
+fn a_footprint_read_under_the_discard_is_a_sample_with_its_level() {
+    let mut g = Graph::new();
+    let [u, v, amount] = floats(&mut g, ["uv.x", "uv.y", "amount"]);
+    let footprint = |g: &mut Graph, image: &str| {
+        let read = TexRead { image: image.into(), sampler: "sampler".into(), mode: TexMode::Footprint, coords: 2 };
+        g.tex(read, &[u, v], Some(amount))
+    };
+    let cover = footprint(&mut g, "base_map");
+    let cover = g.tex_channel(cover, 0);
+    let half = g.float(0.5);
+    let discard = g.op(S::FLe, &[cover, half]);
+    let detail = footprint(&mut g, "detail_map");
+    let albedo = [0, 1, 2].map(|c| g.tex_channel(detail, c));
+    let (out, _) = run(&g, &Surface { albedo: Some(albedo), discard: Some(discard), ..Surface::default() });
+    let samples: Vec<(OpKind, &str, usize)> = out
+        .regions
+        .iter()
+        .flat_map(|r| &r.ops)
+        .chain(&out.ops)
+        .filter(|op| op.op.is_sample())
+        .map(|op| (op.op, op.texture.as_deref().unwrap(), op.args.len()))
+        .collect();
+    assert_eq!(samples.len(), 2, "{samples:?}");
+    assert!(samples.contains(&(OpKind::SampleLevel, "Test Base Map", 2)), "{samples:?}");
+    assert!(samples.contains(&(OpKind::Sample, "Test Detail Map", 1)), "{samples:?}");
+}
+
 #[test]
 fn a_select_on_a_negated_condition_needs_no_not_node() {
     let mut g = Graph::new();

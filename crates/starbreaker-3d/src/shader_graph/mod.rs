@@ -100,7 +100,7 @@ use starbreaker_shadergraph::tidy::surface::{Form, Targets, blended, lighting_mo
 use starbreaker_shadergraph::tidy::{Meta, TRANSLATOR_VERSION, tidy};
 use starbreaker_shadergraph::variant::{Binding, VARIANT_VERSION, Variant, specialize};
 use starbreaker_shadergraph::vertex::Assumption;
-use starbreaker_shadergraph::{CONTRACT_VERSION, Encoding, InputClass, LightingType, Module, OpKind, Source, cut, translate, translate_lit};
+use starbreaker_shadergraph::{CONTRACT_VERSION, Encoding, InputClass, LightingType, Module, Source, cut, translate, translate_lit};
 
 use crate::decomposed::OutputFiles;
 use crate::mtl::{MtlFile, ShaderFamily, SubMaterial, TextureSlotBinding};
