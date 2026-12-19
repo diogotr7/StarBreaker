@@ -7,6 +7,10 @@ ends at wing x 2, so the decal quad lies half over the frame and half over the w
 frame is two quads that meet at wing x 1 with their own copies of the vertices there (a UV
 seam inside one material, as the exporter writes them): that line is no host border. Writes
 the results to the JSON file named after ``--``. All values are synthetic.
+
+Mode ``two_hosts`` (after the file name; WOR-2637, the Aurora Mk2 inner door): the frame
+spans the whole decal quad (wing x 0..4), so every sample point meets the frame only, but its
+two quads have two host materials, ``matte_grey`` up to wing x 2 and ``matte_dark`` after it.
 """
 
 import json
@@ -22,7 +26,9 @@ from starbreaker_addon.runtime.importer import relief_pom_host_foreign as foreig
 from starbreaker_addon.runtime.importer.builders import BuildersMixin  # noqa: E402
 from starbreaker_addon.runtime.importer.relief_pom_host_material import RELIEF_POM_HOST_MODE  # noqa: E402
 
-result_path = Path(sys.argv[sys.argv.index("--") + 1])
+ARGS = sys.argv[sys.argv.index("--") + 1:]
+result_path = Path(ARGS[0])
+TWO_HOSTS = ARGS[1:] == ["two_hosts"]
 HOST_UV = "starbreaker_decal_host_uv"
 
 
@@ -57,6 +63,7 @@ binding.ensure_relief_pom_host_clone = fake_clone
 
 blue = material("paint_blue", 0, host=True)
 grey = material("matte_grey", 0, host=True)
+dark = material("matte_dark", 0, host=True)
 decal = material("relief_decal", 1, relief=True)
 blue_clone = fake_clone(None, decal, blue)
 
@@ -84,13 +91,19 @@ wing.material_slots[2].link = "OBJECT"
 wing.material_slots[2].material = blue_clone
 
 # Wing x 0..2, y 0..2 at z 0; in its own space moved by -1 in x. Two quads, split at wing x 1.
+# Mode two_hosts: wing x 0..4, split at wing x 2 between grey and dark.
 frame_verts = [
     (-1.0, 0.0, 0.0), (0.0, 0.0, 0.0), (0.0, 2.0, 0.0), (-1.0, 2.0, 0.0),
     (0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (1.0, 2.0, 0.0), (0.0, 2.0, 0.0),
 ]
+if TWO_HOSTS:
+    frame_verts = [(-1.0 + 2.0 * (v[0] + 1.0), v[1], v[2]) for v in frame_verts]
 frame_mesh = bpy.data.meshes.new("frame")
 frame_mesh.from_pydata(frame_verts, [], [(0, 1, 2, 3), (4, 5, 6, 7)])
 frame_mesh.materials.append(grey)
+if TWO_HOSTS:
+    frame_mesh.materials.append(dark)
+    frame_mesh.polygons[1].material_index = 1
 uv = frame_mesh.uv_layers.new(name="UVMap")
 for loop in frame_mesh.loops:
     uv.data[loop.index].uv = frame_uv(frame_verts[loop.vertex_index])

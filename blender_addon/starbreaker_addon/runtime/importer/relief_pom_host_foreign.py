@@ -67,9 +67,9 @@ def _relief_decal(importer: Any, material: Any) -> Any:
     return material if importer._relief_pom_multiplies_host(material) else None
 
 
-def _world_host_tree(meshes: list[Any], host_slots: list[dict[int, Any]]) -> tuple[Any, list[tuple[int, int]]]:
+def _world_host_tree(meshes: list[Any], host_slots: list[dict[int, Any]]) -> tuple[Any, list[tuple[int, int, int]]]:
     """One world-space ray tree over the host triangles of every object of ``meshes``, and
-    (object number, loop triangle index) of each tree triangle. Array reads: a ship has
+    (object number, loop triangle index, material slot) of each tree triangle. Array reads: a ship has
     millions of triangles."""
     import numpy as np
     from mathutils.bvhtree import BVHTree
@@ -98,7 +98,7 @@ def _world_host_tree(meshes: list[Any], host_slots: list[dict[int, Any]]) -> tup
         used, local = np.unique(corners, return_inverse=True)
         points.append(co.reshape(-1, 3)[used] @ matrix[:3, :3].T + matrix[:3, 3])
         triangles.append(local.reshape(-1, 3) + base)
-        owners.extend((number, int(t)) for t in keep)
+        owners.extend((number, int(t), int(slot)) for t, slot in zip(keep, materials[polygon_of[keep]]))
         base += len(used)
     if not triangles:
         return None, []
@@ -148,7 +148,7 @@ def _face_rays(obj: Any, decal_faces: list[int]) -> Any:
 
 
 def _faces_over_others(
-    tree: Any, owners: list[tuple[int, int]], obj: Any, number: int, decal_faces: list[int]
+    tree: Any, owners: list[tuple[int, int, int]], obj: Any, number: int, decal_faces: list[int]
 ) -> dict[int, tuple[int, int]]:
     """Decal face -> (object number, loop triangle) of the first host under it, for the
     faces where that host is not on ``obj`` itself."""
@@ -156,18 +156,19 @@ def _faces_over_others(
     for face, point, normal, reach in _face_rays(obj, decal_faces):
         hit = _first_host(tree, obj.matrix_world @ point, normal, reach)
         if hit is not None and owners[hit[0]][0] != number:
-            out[face] = owners[hit[0]]
+            out[face] = owners[hit[0]][:2]
     return out
 
 
 def _faces_across_others(
-    tree: Any, owners: list[tuple[int, int]], obj: Any, number: int, decal_faces: list[int]
+    tree: Any, owners: list[tuple[int, int, int]], obj: Any, number: int, decal_faces: list[int]
 ) -> dict[int, tuple[set[int], float]]:
     """Decal face -> (the other objects with a host under it, its decal-to-host gap in
     ``obj``'s space) for each face whose sample points (the point inside it, and each corner
-    moved ``_CORNER_INSET`` of the way to that point) meet the hosts of more than one object.
-    A border that no sample point sees (a thin strip of another host across the middle of
-    the face) does not cut it."""
+    moved ``_CORNER_INSET`` of the way to that point) meet more than one host (object and
+    material slot), at least one on another object: two host materials of one other object
+    have a border too (WOR-2637). A border that no sample point sees (a thin strip of another
+    host across the middle of the face) does not cut it."""
     mesh = obj.data
     matrix = obj.matrix_world
     scale = max(abs(s) for s in matrix.to_scale())
@@ -175,8 +176,9 @@ def _faces_across_others(
     for face, point, normal, reach in _face_rays(obj, decal_faces):
         samples = [point] + [mesh.vertices[v].co.lerp(point, _CORNER_INSET) for v in mesh.polygons[face].vertices]
         hits = [hit for p in samples if (hit := _first_host(tree, matrix @ p, normal, reach)) is not None]
-        objects = {owners[index][0] for index, _distance in hits}
-        if len(objects) > 1 and objects - {number}:
+        hosts = {(owners[index][0], owners[index][2]) for index, _distance in hits}
+        objects = {obj_number for obj_number, _slot in hosts}
+        if len(hosts) > 1 and objects - {number}:
             out[face] = (objects - {number}, max(distance for _index, distance in hits) / scale)
     return out
 
