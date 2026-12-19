@@ -37,7 +37,9 @@ use sha2::{Digest, Sha256};
 use crate::Error;
 use crate::contract::PalettePart;
 use crate::difftest::RandomInputs;
-use crate::graph::{Deriv, Graph, Inputs, Kind, NodeId, Op, ScalarOp, TexRead};
+use crate::graph::{Deriv, Graph, Inputs, Kind, NodeId, Op, ScalarOp, TexMode, TexRead};
+
+mod level;
 
 /// Version of the rules in this module. A change that can give another graph
 /// for the same shader and material gets a new number, so old graph files are
@@ -367,6 +369,12 @@ trait Rules {
     fn uniform(&mut self, _leaf: &str) -> bool {
         false
     }
+    /// The size of level 0 of `image` (width, height), if the material
+    /// knows it: an implicit read of it then gets its explicit level
+    /// ([`level::implicit_level`]).
+    fn texture_size(&mut self, _image: &str) -> Option<(u32, u32)> {
+        None
+    }
 }
 
 /// The derivative `which` of node `n` of `out` when each leaf under it has a
@@ -473,7 +481,10 @@ fn rebuild(g: &Graph, roots: &[NodeId], rules: &mut dyn Rules) -> Result<(Graph,
                 };
                 match rules.texture(&read.image) {
                     Some(texel) => Mapped::Texel(texel),
-                    None => Mapped::Node(out.tex(read, coords, extra.first().copied())),
+                    None => Mapped::Node(match level::implicit_level(&mut out, rules, &read, coords)? {
+                        Some(level) => out.tex(TexRead { mode: TexMode::Footprint, ..read }, coords, Some(level)),
+                        None => out.tex(read, coords, extra.first().copied()),
+                    }),
                 }
             }
             Op::TexChannel(c) => Mapped::Node(match map[&node.args[0]] {
@@ -675,6 +686,17 @@ impl Rules for Structural<'_> {
 
     fn uniform(&mut self, leaf: &str) -> bool {
         !self.binding.external(leaf)
+    }
+
+    fn texture_size(&mut self, image: &str) -> Option<(u32, u32)> {
+        let size = |c| self.binding.value(Kind::I, &crate::module::size_name(image, c));
+        let (width, height) = (size(0)?, size(1)?);
+        if width == 0 || height == 0 {
+            return None;
+        }
+        // The level depends on the shape of the texture: the key records it.
+        self.affine.insert(format!("texture_shape:{image}"), (height as f32 / width as f32).to_bits());
+        Some((width, height))
     }
 
     fn leaf(&mut self, out: &mut Graph, kind: Kind, name: &str) -> Result<Option<NodeId>, Error> {

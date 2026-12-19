@@ -14,6 +14,8 @@
 //! `mix`. An operation with no Blender node (integer
 //! bit logic or a screen derivative) is refused. Integer nodes need bounds
 //! from `range` that prove exact float representation before lowering.
+//! A texture read keeps its level only when it is a footprint read under the
+//! discard condition (`sample_level`, WOR-2664).
 
 use std::collections::{HashMap, HashSet};
 
@@ -80,6 +82,9 @@ struct Pass<'a> {
     making: HashSet<Triple>,
     scalars: HashMap<NodeId, TRef>,
     conditions: HashMap<NodeId, (TRef, bool)>,
+    /// The nodes under the discard condition: a footprint read there keeps
+    /// its level ([`Pass::sample`]).
+    discard_cone: &'a HashSet<NodeId>,
 }
 
 impl<'a> Pass<'a> {
@@ -294,8 +299,16 @@ impl<'a> Pass<'a> {
         if !self.types.get(binding.input.as_str()).is_some_and(|(class, _)| class.is_texture()) {
             return unsupported(format!("the binding of {} names {}, which is no texture input", read.image, binding.input));
         }
-        // The level or bias operand is dropped: Blender selects the detail level.
         let uv = self.vector([Some(node.args[0]), Some(node.args[1]), None])?;
+        // A footprint read (the implicit level made explicit) under the
+        // discard condition keeps its level (WOR-2664): a threshold on the
+        // texels of level 0 drops thin detail that the game's mip keeps, and
+        // supersampling cannot average a threshold back. Any other level or
+        // bias operand is dropped: Blender selects the detail level.
+        if read.mode == TexMode::Footprint && self.discard_cone.contains(&tex) {
+            let level = self.scalar(node.args[2])?;
+            return Ok(self.t.add(TOp::Sample(binding.input.clone()), vec![uv, level]));
+        }
         Ok(self.t.add(TOp::Sample(binding.input.clone()), vec![uv]))
     }
 
@@ -589,6 +602,7 @@ pub fn vectorize(g: &Graph, surface: &Surface, b: &Bindings) -> Result<(Tidy, Ro
     let types: HashMap<&str, _> = b.inputs.iter().map(|i| (i.name.as_str(), (i.class, input_type(i)))).collect();
     // A later pass knows which scalars are components of a vector.
     let mut part_of = HashMap::new();
+    let discard_cone: HashSet<NodeId> = surface.discard.iter().flat_map(|&d| g.live(&[d])).collect();
     let mut result = None;
     for _ in 0..4 {
         let mut pass = Pass {
@@ -604,6 +618,7 @@ pub fn vectorize(g: &Graph, surface: &Surface, b: &Bindings) -> Result<(Tidy, Ro
             making: HashSet::new(),
             scalars: HashMap::new(),
             conditions: HashMap::new(),
+            discard_cone: &discard_cone,
         };
         let roots = pass.roots(surface)?;
         let same = pass.found == part_of;

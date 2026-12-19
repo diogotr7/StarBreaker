@@ -1,5 +1,5 @@
 {
- "contract_version": 12,
+ "contract_version": 13,
  "source": {
   "spirv_hash": "synthetic-0000",
   "translator_version": "synthetic"
@@ -236,6 +236,12 @@
    "id": "sample",
    "op": "sample",
    "args": [{"input": "V"}],
+   "texture": "T"
+  },
+  {
+   "id": "sample_level",
+   "op": "sample_level",
+   "args": [{"input": "V"}, {"input": "A"}],
    "texture": "T"
   },
   {

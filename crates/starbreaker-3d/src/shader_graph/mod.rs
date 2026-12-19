@@ -1130,7 +1130,7 @@ impl Shared {
                 scalar_nodes: proof.scalar_nodes,
                 tidy_nodes: proof.tidy_nodes,
                 regions: tidy_graph.regions.len(),
-                texture_reads: tidy_graph.ops.iter().filter(|op| op.op == OpKind::Sample).count(),
+                texture_reads: tidy_graph.ops.iter().filter(|op| op.op.is_sample()).count(),
                 volume_textures: textures.inputs.values().filter(|t| t.volume.is_some()).count(),
                 inputs: tidy_graph.inputs.len(),
                 before_encode: forms

@@ -88,6 +88,7 @@ impl Inputs for RandomInputs {
             TexMode::Lod => 0.37,
             TexMode::Bias => 0.71,
             TexMode::Fetch => 0.53,
+            TexMode::Footprint => 0.29,
         };
         // A texture holds finite values wherever it is read: a coordinate, a
         // level or a bias that is not finite counts as 0.

@@ -1,11 +1,11 @@
 {
- "contract_version": 12,
+ "contract_version": 13,
  "source": {
   "spirv_hash": "synthetic-0000",
   "translator_version": "synthetic"
  },
  "family": "Synthetic",
- "variant_key": "glass_refraction",
+ "variant_key": "glass",
  "inputs": [],
  "regions": [],
  "ops": [],
@@ -29,14 +29,9 @@
    0.25
   ],
   "transmission": [
+   0.75,
    0.5,
-   0.25,
-   0.125
-  ],
-  "refraction": [
-   0.25,
-   0.25,
-   0.125
+   0.25
   ],
   "emission": [
    0.0,
