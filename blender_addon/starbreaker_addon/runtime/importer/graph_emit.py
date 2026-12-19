@@ -22,8 +22,9 @@ read the same way),
 the mesh steps (``position_step_*`` in world axes, ``uv_step_*`` and
 ``uv2_step_*`` as stored, and each ``*_step_y`` negated where the pair does not
 turn as the screen does), the exact UV change of one pixel (``uv_pixel_*``,
-``graph_emit_pixel.py``), the V flip of a texture coordinate, and the decode of
-a ``signed`` texture.
+``graph_emit_pixel.py``), the V flip of a texture coordinate, the decode of
+a ``signed`` texture, and the mip group of a ``sample_level`` read
+(``graph_emit_mip.py``).
 """
 
 from __future__ import annotations
@@ -41,6 +42,7 @@ from ..shader_graph_plan import (
     CAMERA_RIGHT, SCREEN_POSITION, UV_ATTRIBUTES, VIEW_ADAPTED_LUMINANCE, VIEW_DEPTH, VIEW_DISTANCE, VIEW_DITHER,
     VIEW_MEAN_LOG_LUMINANCE, VIEW_SEASON, VIEW_TANGENT, VIEW_TIME, GraphPlan, Stage,
 )
+from .graph_emit_mip import ensure_mip_group
 from .graph_emit_pixel import PIXEL_EXPRESSIONS, uv_pixel
 from .graph_layout import arrange
 
@@ -53,7 +55,7 @@ SCENE_VIEW_INPUTS = {
 
 #: A change to the nodes that this module makes for the same graph gets a new
 #: number. A group of another number is built again.
-EMITTER_VERSION = 3
+EMITTER_VERSION = 4
 GROUP_PREFIX = "SB "
 PROP_VARIANT_KEY = "starbreaker_variant_key"
 PROP_EMITTER_VERSION = "starbreaker_graph_emitter_version"
@@ -213,6 +215,8 @@ def ensure_graph_groups(plan: GraphPlan, load_image: ImageLoader) -> list[Any]:
             for index, socket in enumerate(stage.outputs):
                 if socket.key[0] == "uv":
                     value = body.blender_uv(ops[socket.key[1]].args[0])
+                elif socket.key[0] == "level":
+                    value = body.socket(ops[socket.key[1]].args[1])
                 elif socket.key[0] == "input":
                     value = body.socket(Ref("input", socket.key[1]))
                 else:
@@ -354,6 +358,15 @@ class _Body:
                     self.connect(arg, node.inputs[index], VECTOR if wanted[index] == SOCKET_TYPES[VECTOR] else FLOAT)
                 for index, item in enumerate(_interface(tree, "OUTPUT")):
                     self.results[(op.id, item.name)] = node.outputs[index]
+                continue
+            if op.op == "sample_level":
+                source = self.inputs[op.texture]
+                node = self.node("ShaderNodeGroup", op.label)
+                node.node_tree = ensure_mip_group(self.load_image(source))
+                self.link(self.blender_uv(op.args[0]), node.inputs[0])
+                self.connect(op.args[1], node.inputs[1], FLOAT)
+                self.results[(op.id, "color")] = self.signed(node.outputs[0]) if source.encoding == "signed" else node.outputs[0]
+                self.results[(op.id, "alpha")] = node.outputs[1]
                 continue
             node_type, properties, operand_inputs, outputs = _NODES[op.op]
             node = self.node(node_type, op.label, **properties)

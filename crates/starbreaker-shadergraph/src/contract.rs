@@ -10,7 +10,7 @@
 use serde::{Deserialize, Serialize};
 
 /// The contract version that this build reads and writes.
-pub const CONTRACT_VERSION: u32 = 12;
+pub const CONTRACT_VERSION: u32 = 13;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -384,6 +384,13 @@ macro_rules! operations {
     };
 }
 
+impl OpKind {
+    /// A texture read: `sample` or `sample_level`. Only these name a texture.
+    pub fn is_sample(self) -> bool {
+        matches!(self, OpKind::Sample | OpKind::SampleLevel)
+    }
+}
+
 operations! {
     Add: [F, F] => F, Sub: [F, F] => F, Mul: [F, F] => F, Div: [F, F] => F,
     Min: [F, F] => F, Max: [F, F] => F, Pow: [F, F] => F, Lt: [F, F] => F, Gt: [F, F] => F,
@@ -400,5 +407,8 @@ operations! {
     ;
     Separate => Signature::Fixed(&[V], OpOutputs::Named(&[("x", F), ("y", F), ("z", F)])),
     Sample => Signature::Fixed(&[V], OpOutputs::Named(&[("color", V), ("alpha", F)])),
+    // Since version 13: the detail level after the coordinates, relative to
+    // a texture one texel wide (WOR-2664).
+    SampleLevel => Signature::Fixed(&[V, F], OpOutputs::Named(&[("color", V), ("alpha", F)])),
     Call => Signature::Call,
 }

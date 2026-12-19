@@ -56,6 +56,12 @@ fn result_name(t: &Tidy, (n, out): Value) -> Option<String> {
     names.get(out as usize).map(|s| (*s).to_owned())
 }
 
+/// A texture read with only its coordinates is `sample`; one with a level
+/// after them is `sample_level`.
+fn sample_kind(operands: usize) -> OpKind {
+    if operands == 2 { OpKind::SampleLevel } else { OpKind::Sample }
+}
+
 fn value_type(vector: bool) -> ValueType {
     if vector { ValueType::Vector } else { ValueType::Float }
 }
@@ -170,12 +176,12 @@ pub fn write(t: &Tidy, roots: &Roots, parts: &Parts, b: &Bindings, meta: &Meta) 
         if parts.place[first as usize] == Place::Top {
             let node = t.node(first);
             let TOp::Sample(texture) = &node.op else { return Err(Error::Malformed("a top-level node is no texture read".into())) };
-            let uv = w.top_ref(node.args[0])?;
+            let args = node.args.iter().map(|&a| w.top_ref(a)).collect::<Result<Vec<_>, _>>()?;
             for (out, name) in ["color", "alpha"].into_iter().enumerate() {
                 w.top.insert((first, out as u8), Ref::Op { op: id.clone(), output: Some(name.to_owned()) });
                 w.labels.insert((first, out as u8), format!("{texture} {}", if out == 0 { "Color" } else { "Alpha" }));
             }
-            graph_ops.push(plain(OpKind::Sample, vec![uv], Some(texture.clone()), None));
+            graph_ops.push(plain(sample_kind(node.args.len()), args, Some(texture.clone()), None));
             continue;
         }
         let name = names[v as usize].clone();
@@ -191,7 +197,7 @@ pub fn write(t: &Tidy, roots: &Roots, parts: &Parts, b: &Bindings, meta: &Meta) 
             let op_id = format!("n{}", body.region.ops.len() + 1);
             let (kind, texture) = match &node.op {
                 TOp::Math(kind) => (*kind, None),
-                TOp::Sample(texture) => (OpKind::Sample, Some(texture.clone())),
+                TOp::Sample(texture) => (sample_kind(node.args.len()), Some(texture.clone())),
                 TOp::Input { .. } => return Err(Error::Malformed("an input in a region".into())),
             };
             body.region.ops.push(Op { id: op_id.clone(), op: kind, args, texture, region: None, label: None });

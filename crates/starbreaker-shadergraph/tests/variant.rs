@@ -533,6 +533,100 @@ fn a_pixel_derivative_follows_the_chain_rule_through_linear_operations() {
     assert_eq!(run(&v), [0.5]);
 }
 
+/// The game samples HairPBR's card opacity at the mip level of the pixel
+/// (WOR-2664). With a pixel derivative of each coordinate and a known texture
+/// size, an implicit read gets that level as graph arithmetic: a footprint
+/// level, relative to a texture one texel wide, with the height as a ratio.
+/// The key records the ratio. With no size, or no pixel derivative, the read
+/// keeps its implicit level.
+#[test]
+fn an_implicit_read_with_pixel_derivatives_gets_its_footprint_level() {
+    let mut g = Graph::new();
+    let (u, v) = (g.leaf(Kind::F, "mesh.u"), g.leaf(Kind::F, "mesh.v"));
+    let read = TexRead { image: "mask".into(), sampler: "wrap".into(), mode: TexMode::Auto, coords: 2 };
+    let tex = g.tex(read, &[u, v], None);
+    let out = g.tex_channel(tex, 0);
+    let mut t = Table::default();
+    t.pixel_inputs.extend([
+        (("mesh.u", true), "mesh.u_px"),
+        (("mesh.u", false), "mesh.u_py"),
+        (("mesh.v", true), "mesh.v_px"),
+        (("mesh.v", false), "mesh.v_py"),
+    ]);
+    let read_of = |v: &Variant| {
+        v.graph
+            .live(&v.roots)
+            .into_iter()
+            .find_map(|n| match &v.graph.node(n).op {
+                Op::Tex(read) => Some((read.mode, v.graph.node(n).args.clone())),
+                _ => None,
+            })
+            .unwrap()
+    };
+    // No size: the read stays implicit.
+    let implicit = specialize(&g, &[out], &t).unwrap();
+    assert_eq!(read_of(&implicit), (TexMode::Auto, read_of(&implicit).1[..2].to_vec()));
+
+    t.words.extend([("size(mask).x", 4096), ("size(mask).y", 2048)]);
+    let wide = specialize(&g, &[out], &t).unwrap();
+    let (mode, args) = read_of(&wide);
+    assert_eq!(mode, TexMode::Footprint);
+    assert_eq!(args.len(), 3);
+    // Each pixel derivative is 0.5 and the ratio 0.5: 0.5 * log2(0.25 + 0.0625).
+    let level = f32::from_bits(wide.graph.evaluate(&[args[2]], &mut Values(&BTreeMap::new()))[0]);
+    assert!((level - 0.5 * 0.3125f32.log2()).abs() < 1e-6, "{level}");
+    let found = leaves(&wide);
+    assert!(["mesh.u_px", "mesh.u_py", "mesh.v_px", "mesh.v_py"].iter().all(|l| found.contains(&l.to_string())), "{found:?}");
+
+    t.words.insert("size(mask).y", 4096);
+    let square = specialize(&g, &[out], &t).unwrap();
+    assert_ne!(wide.key("spirv"), square.key("spirv"));
+    // The width alone does not change the graph: the reader adds its log2.
+    t.words.extend([("size(mask).x", 1024), ("size(mask).y", 1024)]);
+    assert_eq!(square.key("spirv"), specialize(&g, &[out], &t).unwrap().key("spirv"));
+
+    t.pixel_inputs.remove(&("mesh.v", false));
+    assert_eq!(read_of(&specialize(&g, &[out], &t).unwrap()).0, TexMode::Auto);
+}
+
+/// `mask.SampleBias(uv, bias)`: the GPU adds the bias to the implicit level,
+/// so the footprint level is the implicit level plus the bias (the HairPBR
+/// card opacity read with a view-angle bias, WOR-2664).
+#[test]
+fn a_bias_read_with_pixel_derivatives_gets_its_footprint_level_plus_the_bias() {
+    let mut g = Graph::new();
+    let (u, v) = (g.leaf(Kind::F, "mesh.u"), g.leaf(Kind::F, "mesh.v"));
+    let bias = g.leaf(Kind::F, "mat.bias");
+    let read = TexRead { image: "mask".into(), sampler: "wrap".into(), mode: TexMode::Bias, coords: 2 };
+    let tex = g.tex(read, &[u, v], Some(bias));
+    let out = g.tex_channel(tex, 0);
+    let mut t = Table::default();
+    t.pixel_inputs.extend([
+        (("mesh.u", true), "mesh.u_px"),
+        (("mesh.u", false), "mesh.u_py"),
+        (("mesh.v", true), "mesh.v_px"),
+        (("mesh.v", false), "mesh.v_py"),
+    ]);
+    t.words.extend([("size(mask).x", 4096), ("size(mask).y", 4096)]);
+    t.floats.insert("mat.bias", -1.5);
+    let variant = specialize(&g, &[out], &t).unwrap();
+    let (mode, args) = variant
+        .graph
+        .live(&variant.roots)
+        .into_iter()
+        .find_map(|n| match &variant.graph.node(n).op {
+            Op::Tex(read) => Some((read.mode, variant.graph.node(n).args.clone())),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(mode, TexMode::Footprint);
+    assert_eq!(args.len(), 3);
+    // Pixel derivatives 0.5, ratio 1: 0.5 * log2(0.25 + 0.25) = -0.5; plus the bias.
+    let inputs = BTreeMap::from([("live:mat.bias".to_owned(), -1.5f32)]);
+    let level = f32::from_bits(variant.graph.evaluate(&[args[2]], &mut Values(&inputs))[0]);
+    assert!((level - (-0.5 - 1.5)).abs() < 1e-6, "{level}");
+}
+
 /// `arr[u, v, (ids >> 8) & 0xFF].r * a`: the index of the image array is a
 /// constant, and the read becomes a 2-D read of the image of that element.
 #[test]

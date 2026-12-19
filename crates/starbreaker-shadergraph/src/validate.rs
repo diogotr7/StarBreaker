@@ -206,8 +206,8 @@ fn check_shape(graph: &ShaderGraph) -> Check {
     for op in graph.regions.iter().flat_map(|r| &r.ops).chain(&graph.ops) {
         named("op id", &op.id)?;
         let has = (op.texture.is_some(), op.region.is_some());
-        if has != (op.op == OpKind::Sample, op.op == OpKind::Call) {
-            let rule = "`texture` is for sample only and `region` is for call only";
+        if has != (op.op.is_sample(), op.op == OpKind::Call) {
+            let rule = "`texture` is for sample and sample_level only and `region` is for call only";
             return refuse(Malformed, format!("op '{}': {rule}", op.id));
         }
     }

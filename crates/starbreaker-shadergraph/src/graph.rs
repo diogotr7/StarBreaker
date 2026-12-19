@@ -42,6 +42,10 @@ pub enum TexMode {
     Lod,
     /// Level bias: the operand after the coordinates.
     Bias,
+    /// The implicit level made explicit (WOR-2664): the operand after the
+    /// coordinates is the level relative to a texture one texel wide. The
+    /// level of an image is that operand plus `log2` of the image's width.
+    Footprint,
     /// One texel with no filter (a texel fetch). The coordinates and the
     /// level after them are integers, in texels. There is no sampler.
     Fetch,

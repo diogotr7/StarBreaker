@@ -5,13 +5,13 @@ the Blender add-on. The exporter translates a compiled pixel shader to a graph
 of simple operations. The add-on makes shared node groups from each graph: all
 materials of the variant use them.
 
-This document is the format. Version: **12**.
+This document is the format. Version: **13**.
 
 | Side | Code |
 |---|---|
 | Rust types, reader, validator | `crates/starbreaker-shadergraph` |
 | Add-on reader, validator (no `bpy`) | `blender_addon/starbreaker_addon/runtime/shader_graph.py` |
-| Fixtures that both sides run | `crates/starbreaker-shadergraph/tests/fixtures/contract_v12` |
+| Fixtures that both sides run | `crates/starbreaker-shadergraph/tests/fixtures/contract_v13` |
 
 Version 1 was the file format and its validation. Version 2 adds the
 operations `frem`, `exp` and `log`. Version 3 adds the palette part `decal`
@@ -30,9 +30,10 @@ and `uv2_step_y` (see [Mesh steps](#mesh-steps)). Version 11 adds the
 surface output `refraction` and gives `transmission` of lighting type
 `glass` only the blend share (see [Surface outputs](#surface-outputs)).
 Version 12 adds the mesh attributes `uv_pixel_x` and `uv_pixel_y` (see
-[Pixel derivatives](#pixel-derivatives)). A
-reader of version 12 refuses an earlier version (`unknown_version`). So an
-export made with version 11 or earlier needs
+[Pixel derivatives](#pixel-derivatives)). Version 13 adds the operation
+`sample_level` (see [Operations](#operations)). A
+reader of version 13 refuses an earlier version (`unknown_version`). So an
+export made with version 12 or earlier needs
 a new export:
 until then the add-on uses its hand-made shader for each material. The exporter writes graphs with its shader graph option: the path of
 the files in an export, and the fields that connect a material to its graph,
@@ -158,7 +159,8 @@ derivative of the first UV set the input `uv_pixel_x` or `uv_pixel_y` (table
 rule `pixel_derivatives`), through the chain rule of the linear operations
 on the way (`uv * size` gives `size * uv_pixel_x`). The add-on makes them per
 pixel: the camera's pixel step at the point's depth (Value nodes driven by
-the active scene's camera and render size), moved along the view ray onto
+the projection and size of the rendered viewport when one is open, otherwise
+by the active scene's camera and render size), moved along the view ray onto
 the surface (`w = e - D (N . e) / (N . D)`, `N` the true normal), and turned
 into a UV change with the deformed UV tangent frame and the mesh's UV metric
 (`starbreaker_uv_metric`, `docs/decomposed-export-contract.md`, "UV metric";
@@ -262,6 +264,7 @@ is the result of that node. `f` is a float and `v` is a vector.
 | `combine` | `f, f, f` | `v` | Combine XYZ |
 | `separate` | `v` | `x`, `y`, `z` (each `f`) | Separate XYZ |
 | `sample` | `uv` (`v`) | `color` (`v`), `alpha` (`f`) | Image Texture |
+| `sample_level` | `uv` (`v`), `level` (`f`) | `color` (`v`), `alpha` (`f`) | Group of Image Texture nodes, one for each mip (v13) |
 | `call` | one for each input of the region, in the region's order | the outputs of the region, by name | Group |
 
 The translator must write a shader operation that is not in the table as
@@ -320,6 +323,28 @@ Blender semantics, where the shader's result is not a finite number:
   groups. A step that is used many times and needs such a sample (for example
   one parallax step) cannot be one region: the sample is at the top level,
   between two `call` operations.
+
+`sample_level` (v13, WOR-2664):
+
+- As `sample`, with the texture's mip level as a second argument. All rules
+  of `sample` above apply (a `texture` input, so always at the top level).
+- `level` is relative to a texture one texel wide: the level of a texture
+  `W` texels wide is `level + log2(W)`. The translator writes it from the
+  screen derivatives (`uv_pixel_x`, `uv_pixel_y`): `0.5 * log2(max(|ddx|^2,
+  |ddy|^2))` of the UV in texels of a one-texel texture, with the texture's
+  height-to-width ratio from the variant (`texture_shape:<image>` in the
+  variant key). For a read with a bias (`SampleBias`), the bias is added:
+  the GPU's level is the footprint level plus the bias.
+- The translator writes it only for an implicit-level or bias read of a
+  texture input whose result reaches a discard (the `HairPBR` card opacity).
+  Other reads stay `sample` at level 0.
+- The add-on makes the mip chain of the image with a 2 by 2 box filter, as the
+  game's DDS mips. It samples trilinear: `L = clamp(level + log2(W), 0, K)`,
+  `K` the last mip, and mixes the two nearest levels by `fract(L)`
+  (`runtime/importer/graph_emit_mip.py`, group `SB Mip <image>`).
+- A `sample_level` node has no texture-slot property and no pattern binding.
+  A later texture-slot swap does not rebuild its mips; the mips stay those of
+  the image at import.
 
 ## Surface outputs
 
@@ -637,7 +662,7 @@ today. Code: `crates/starbreaker-shadergraph` (`variant.rs`, `binding.rs`,
 pass in `tidy/`) and `crates/starbreaker-3d/src/shader_graph/`.
 
 The exporter writes each graph with the tidy pass of the next section. It
-has no other writer. `source.translator_version` is `tidy-25` (WOR-2102: contract v12, the `HairPBR` pixel derivatives. `tidy-24`, WOR-2047: contract v11, the `refraction` output of a lit forward pass. `tidy-23`, WOR-1239: a texel offset at the implicit level is taken at level 0, owner's decision. `tidy-22`, WOR-1219: contract v10 and the `HardSurface` mesh steps. `tidy-21`, WOR-1116: integer bounds from selects and the vertex colour; WOR-1115's unlit cut. `tidy-20`, WOR-1068: contract v9 and the opt-in `hair_lobes` cut; for other families only `contract_version` changes against `tidy-19`).
+has no other writer. `source.translator_version` is `tidy-26` (WOR-2664: contract v13, `sample_level` for the opacity read of the `HairPBR` card discard. `tidy-25`, WOR-2102: contract v12, the `HairPBR` pixel derivatives. `tidy-24`, WOR-2047: contract v11, the `refraction` output of a lit forward pass. `tidy-23`, WOR-1239: a texel offset at the implicit level is taken at level 0, owner's decision. `tidy-22`, WOR-1219: contract v10 and the `HardSurface` mesh steps. `tidy-21`, WOR-1116: integer bounds from selects and the vertex colour; WOR-1115's unlit cut. `tidy-20`, WOR-1068: contract v9 and the opt-in `hair_lobes` cut; for other families only `contract_version` changes against `tidy-19`).
 
 - **Distance from the camera.** A pixel input that the vertex shader makes
   as the length of the position from the camera is the `view` input
@@ -1118,7 +1143,7 @@ has no other writer. `source.translator_version` is `tidy-25` (WOR-2102: contrac
   is absent. An invalid `controlled_with` attribute refuses the input instead
   of making it foldable. Valid numbers and absent-source defaults keep their
   existing rules. Consumed invalid values report `input without a value`
-  with the leaf name. `VARIANT_VERSION` is 7; the graph file schema is unchanged.
+  with the leaf name. `VARIANT_VERSION` was 7; the graph file schema was unchanged.
   `shader_material_attributes <Data.p4k>` derives the numeric consumers from
   the shipped tables and audits authored sources, reporting malformed rows,
   parse errors, and unresolved layer files separately.
@@ -1126,6 +1151,15 @@ has no other writer. `source.translator_version` is `tidy-25` (WOR-2102: contrac
   11,136,537 authored source reads, no invalid source reads and no parse
   errors. There were 900 unresolved layer-file references (occurrences,
   not unique files); their resolved material values could not be checked.
+- **Texture level from the footprint (WOR-2664).** In the variant, every
+  implicit-level or bias read of a texture of known size, in a shader with
+  pixel derivatives, gets its level from those derivatives
+  (`TexMode::Footprint`, `variant/level.rs`), wherever its result goes; a
+  bias read adds its bias. The key records the texture's shape
+  (`texture_shape:<image>`) for each such read. The tidy step
+  (`tidy/vector.rs`) keeps the level only for a read in the discard cone
+  (it becomes `sample_level`); every other read stays `sample` at level 0.
+  `VARIANT_VERSION` is 8.
 - **Edge of a stencil shape.** The `HardSurface` shader makes the edge of a
   stencil shape one pixel wide with a screen derivative, or with no width
   when the view value `g_SubpixelInfo.z` is above 1. A graph has no node for
@@ -2025,7 +2059,7 @@ Code: `crates/starbreaker-shadergraph/src/tidy`.
   has the node counts and the result. That report is the survey of the tidy
   pass on the user's own shaders.
 
-## Not in version 12
+## Not in version 13
 
 - The game lights the clear coat only for the light of the environment
   (`MergedTiledShading`); Blender's coat also has the direct lights.

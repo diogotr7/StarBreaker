@@ -3,7 +3,7 @@
 A graph file carries one translated shader variant from the exporter to the
 add-on. The format is specified in ``docs/shader-graph-contract.md``; the Rust
 side is ``crates/starbreaker-shadergraph``. Both sides run the fixtures in
-``crates/starbreaker-shadergraph/tests/fixtures/contract_v12`` and must give the
+``crates/starbreaker-shadergraph/tests/fixtures/contract_v13`` and must give the
 same refusal code for the same defect.
 
 ``load_graph`` / ``parse_graph_text`` / ``parse_graph`` return a
@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-CONTRACT_VERSION = 12
+CONTRACT_VERSION = 13
 
 ERROR_CODES = (
     "unknown_version",
@@ -81,8 +81,11 @@ OPERATIONS: dict[str, tuple[tuple[str, ...], str | dict[str, str]] | None] = {
     "combine": _fixed("fff", VECTOR),
     "separate": _fixed("v", {"x": FLOAT, "y": FLOAT, "z": FLOAT}),
     "sample": _fixed("v", {"color": VECTOR, "alpha": FLOAT}),
+    "sample_level": _fixed("vf", {"color": VECTOR, "alpha": FLOAT}),
     "call": None,
 }
+#: The operations that read a texture: ``sample_level`` also gives the detail level (v13).
+SAMPLE_OPS = ("sample", "sample_level")
 
 
 class GraphError(ValueError):
@@ -303,8 +306,8 @@ def _op(value: Any) -> Op:
         _text(raw["region"], "region") if "region" in raw else None,
         _text(raw["label"], "label") if "label" in raw else None,
     )
-    if (op.texture is not None, op.region is not None) != (op.op == "sample", op.op == "call"):
-        raise GraphError("malformed", f"op {op.id!r}: `texture` is for sample only and `region` is for call only")
+    if (op.texture is not None, op.region is not None) != (op.op in SAMPLE_OPS, op.op == "call"):
+        raise GraphError("malformed", f"op {op.id!r}: `texture` is for sample and sample_level only and `region` is for call only")
     return op
 
 

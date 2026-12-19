@@ -18,6 +18,7 @@ import tempfile
 import types
 import unittest
 import weakref
+from typing import Any
 from unittest import mock
 from pathlib import Path
 
@@ -56,7 +57,7 @@ from starbreaker_addon.runtime.importer.to_principled import ensure_to_principle
 from starbreaker_addon.runtime.importer.to_principled import TO_PRINCIPLED_INPUTS, to_principled_name  # noqa: E402
 from starbreaker_addon.runtime.importer.translated import NO_GRAPH_REASON, TranslatedMixin  # noqa: E402
 
-FIXTURES = Path(__file__).resolve().parents[2] / "crates" / "starbreaker-shadergraph" / "tests" / "fixtures" / "contract_v12"
+FIXTURES = Path(__file__).resolve().parents[2] / "crates" / "starbreaker-shadergraph" / "tests" / "fixtures" / "contract_v13"
 PALETTE = {
     "Primary": (0.8, 0.2, 0.1),
     "Primary SpecColor": (0.3, 0.4, 0.5),
@@ -259,7 +260,7 @@ class TranslatedCase(unittest.TestCase):
 
 class SameValuesTests(TranslatedCase):
     def test_each_operation_gives_the_value_of_the_graph(self) -> None:
-        self.assertEqual(set(samples.OPERANDS) | {"sample", "call"}, set(shader_graph.OPERATIONS))
+        self.assertEqual(set(samples.OPERANDS) | {"sample", "sample_level", "call"}, set(shader_graph.OPERATIONS))
         for op in samples.OPERANDS:
             with self.subTest(op=op):
                 self.assert_same_as_graph(samples.one_op(op), samples.OP_VALUES)
@@ -429,6 +430,25 @@ class PlanTests(unittest.TestCase):
         plan = self.plan(document)
         self.assertEqual(plan.outputs["normal"], planning.Source("stage", 0, 0))
         self.assertEqual(plan.outputs["alpha"], planning.Source("sample", "read", 1))
+
+    def test_a_read_at_a_level_gets_its_level_from_a_stage_as_its_coordinate(self) -> None:
+        # WOR-2664: the footprint level of a `sample_level` read is computed in a stage and
+        # exported from it as the coordinate is; a constant level needs no stage.
+        def level_document(level: Any) -> dict:
+            ops = [{"id": "lod", "op": "mul", "args": [{"input": "Bias"}, 2.0]}] if level is None else []
+            arg = {"op": "lod"} if level is None else level
+            return samples.document("level", [samples.UV, samples.parameter("Bias"), samples.texture("Map")],
+                                    ops + [{"id": "read", "op": "sample_level", "args": [{"input": "UV"}, arg], "texture": "Map"}],
+                                    {"alpha": {"op": "read", "output": "alpha"}})
+
+        plan = self.plan(level_document(None))
+        self.assertEqual(plan.samples[0].uv, planning.Source("attribute", "uv"))
+        self.assertEqual(plan.samples[0].level, planning.Source("stage", 0, 0))
+        self.assertEqual([(s.key, s.name, s.value_type) for s in plan.stages[0].outputs],
+                         [(("level", "read"), "Map Level", "float")])
+        constant = self.plan(level_document(-3.5))
+        self.assertEqual((constant.stages, constant.samples[0].level), ((), planning.Source("const", -3.5)))
+        self.assertIsNone(self.plan(samples.parallax(1)).samples[0].level)
 
 
 class BindingTests(unittest.TestCase):

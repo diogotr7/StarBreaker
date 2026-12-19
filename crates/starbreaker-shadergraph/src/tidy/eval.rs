@@ -262,7 +262,9 @@ impl Ctx<'_, '_> {
                 let names = ["x", "y", "z"];
                 Ok(Res::Named(names.iter().zip(v).map(|(n, x)| (n.to_string(), Val::F(x))).collect()))
             }
-            OpKind::Sample => {
+            // The reference reader has one level per texture: it ignores the
+            // level of `sample_level`.
+            OpKind::Sample | OpKind::SampleLevel => {
                 let uv = vector(0).ok_or_else(missing)?;
                 let name = op.texture.as_deref().ok_or_else(missing)?;
                 if !self.graph.inputs.iter().any(|i| i.name == name && i.class.is_texture()) {
@@ -389,7 +391,7 @@ mod tests {
 
     fn build(regions: &str, ops: &str, outputs: &str) -> ShaderGraph {
         let text = format!(
-            r#"{{"contract_version": 12, "source": {{"spirv_hash": "t", "translator_version": "t"}},
+            r#"{{"contract_version": 13, "source": {{"spirv_hash": "t", "translator_version": "t"}},
             "family": "Test", "variant_key": "t", "inputs": {INPUTS}, "regions": {regions},
             "ops": {ops}, "outputs": {{"lighting_type": "standard", {outputs}}}}}"#
         );
