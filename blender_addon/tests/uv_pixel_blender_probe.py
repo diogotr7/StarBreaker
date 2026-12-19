@@ -133,8 +133,8 @@ def main() -> None:
     scene.render.engine = "CYCLES"
     scene.cycles.samples, scene.cycles.use_denoising = 256, False
     scene.cycles.pixel_filter_type, scene.cycles.filter_width = "BOX", 1.0
-    scene.render.resolution_x = scene.render.resolution_y = SIZE
-    scene.render.resolution_percentage = 100
+    scene.render.resolution_x = scene.render.resolution_y = 2 * SIZE
+    scene.render.resolution_percentage = 50
     scene.render.film_transparent = True
     scene.render.image_settings.file_format = "OPEN_EXR"
     scene.render.image_settings.color_depth = "32"
@@ -144,8 +144,8 @@ def main() -> None:
     camera.data.lens, camera.data.sensor_width = 50.0, 36.0
     camera.location = (0.4, -0.3, 6.0)
     scene.collection.objects.link(camera)
-    scene.camera = camera
     obj = plane()
+    check_viewport_drivers(scene, obj, camera)
     front = obj.matrix_world.copy()
     rows = []
     # The front face, then the back face (the plane turned half a turn about its x axis).
@@ -169,4 +169,65 @@ def main() -> None:
     result.write_text(json.dumps({"blender": bpy.app.version_string, "rows": rows}, indent=1), encoding="utf-8")
 
 
+def check_viewport_drivers(scene, obj, camera):
+    from starbreaker_addon.runtime import viewport_pixel
+
+    viewport_pixel.register()
+    for axis in ("x", "y"):
+        obj.data.materials.append(material(axis))
+    projection = Matrix.Diagonal((2.0, 4.0, 1.0, 1.0))
+
+    def pixel_sizes():
+        graph = bpy.context.evaluated_depsgraph_get()
+        sizes = []
+        for material_slot in obj.material_slots:
+            tree = material_slot.material.node_tree
+            evaluated = tree.evaluated_get(graph)
+            for mode in ("persp", "ortho"):
+                for curve in tree.animation_data.drivers:
+                    socket = tree.path_resolve(curve.data_path.rsplit(".", 1)[0])
+                    if mode in socket.node.label:
+                        sizes.append(evaluated.path_resolve(curve.data_path))
+        return sizes
+
+    def check_sizes(expected):
+        sizes = pixel_sizes()
+        assert len(sizes) == len(expected), sizes
+        assert all(math.isclose(value, want, rel_tol=1e-6) for value, want in zip(sizes, expected)), sizes
+
+    # A synthetic 200 x 50 viewport has different horizontal and vertical steps.
+    viewport_pixel._set_footprint(scene, viewport_pixel._footprint(projection, 200, 50, True))
+    check_sizes((1 / 200, 0, 1 / 100, 0))
+    scene.camera = camera
+    check_sizes((1 / 200, 0, 1 / 100, 0))
+    viewport_pixel._set_footprint(scene, viewport_pixel._footprint(projection, 400, 50, False))
+    check_sizes((0, 1 / 400, 0, 1 / 100))
+    # Leave the viewport values active. The numerical camera render below must
+    # still use its own 64 x 64 frame and lens.
+
+
+def check_saved_pixel_groups():
+    from starbreaker_addon.runtime.constants import MATERIAL_BUILT_TRANSLATED, PROP_MATERIAL_SOURCE
+    from starbreaker_addon.runtime.importer.graph_emit import (
+        EMITTER_VERSION, PROP_EMITTER_VERSION, PROP_VARIANT_KEY,
+    )
+    from starbreaker_addon.runtime.importer.graph_emit_pixel import PIXEL_EXPRESSIONS
+    from starbreaker_addon.runtime.package_ops import _material_slot_needs_refresh
+
+    mat = material("uv")
+    mat[PROP_MATERIAL_SOURCE] = MATERIAL_BUILT_TRANSLATED
+    tree = mat.node_tree
+    for name in ("stage", "region"):
+        group = bpy.data.node_groups.new(name, "ShaderNodeTree")
+        group[PROP_VARIANT_KEY] = name
+        group[PROP_EMITTER_VERSION] = EMITTER_VERSION - 1
+        tree.nodes.new("ShaderNodeGroup").node_tree = group
+        tree = group
+    assert not _material_slot_needs_refresh(mat)
+    value = tree.nodes.new("ShaderNodeValue")
+    value.outputs[0].driver_add("default_value").driver.expression = PIXEL_EXPRESSIONS["persp"]
+    assert _material_slot_needs_refresh(mat)
+
+
+check_saved_pixel_groups()
 main()

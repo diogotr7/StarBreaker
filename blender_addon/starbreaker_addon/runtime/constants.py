@@ -137,6 +137,7 @@ SCENE_TRANSLATED_PARALLAX_DEFAULT = True
 # from the planet; WOR-1269). No game data has it: the user sets it. An
 # Attribute node of type View Layer reads it, so a change shows with no refresh.
 SCENE_SEASON_PROP = "starbreaker_season"
+SCENE_VIEWPORT_PIXEL_PROP = "starbreaker_viewport_pixel"
 # For translated materials: the exposure state of the frame (WOR-1547), the ``view``
 # inputs ``adapted_luminance`` (the engine's ``ExposureState[0].adaptedLuminance``,
 # linear) and ``mean_log_luminance`` (``logLumAvg``, log2). With DBA_GLOBAL a screen,

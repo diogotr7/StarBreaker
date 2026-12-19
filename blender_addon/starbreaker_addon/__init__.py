@@ -13,14 +13,17 @@ VERSION = "0.2.2+addon.6"
 
 try:
     from . import character, ui
+    from .runtime import viewport_pixel
 
     def register() -> None:
+        viewport_pixel.register()
         ui.register()
         character.register()
 
     def unregister() -> None:
         character.unregister()
         ui.unregister()
+        viewport_pixel.unregister()
 
 except ModuleNotFoundError as exc:
     if exc.name != "bpy":

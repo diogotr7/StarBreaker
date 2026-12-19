@@ -57,6 +57,9 @@ Lessons for the test suite, headless Blender probes and UI screenshots. Moved fr
   `LD_LIBRARY_PATH=~/.cache/xvfb/root/usr/lib/x86_64-linux-gnu Xvfb :97 -screen 0 1600x900x24 -xkbdir /usr/share/X11/xkb &`,
   then run Blender with `DISPLAY=:97 XDG_RUNTIME_DIR= WAYLAND_DISPLAY=` (else the snap picks Wayland and exits).
   Stop it with `pkill -f "Xvfb :97"` as its own command (never in the chain that needs the result).
+- If Xvfb crashes in `libEGL_nvidia.so` during startup, give the Xvfb process
+  `__EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json`
+  and `LIBGL_ALWAYS_SOFTWARE=1` (WOR-2633).
 - UI screenshots on a machine with no free display: a private Xvfb from the `xvfb` .deb
   (`apt-get download xvfb && dpkg-deb -x`, no root) on its own display number; never another
   user's display. Open a saved `.blend` (no splash). `Region.active_panel_category` can be set

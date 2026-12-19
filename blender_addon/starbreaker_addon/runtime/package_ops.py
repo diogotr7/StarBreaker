@@ -778,6 +778,10 @@ def _material_slot_needs_refresh(material: Any) -> bool:
     nodes = getattr(node_tree, "nodes", None)
     if nodes is not None and len(nodes) == 0:
         return True
+    if getattr(material, "get", None) and material.get(PROP_MATERIAL_SOURCE) == MATERIAL_BUILT_TRANSLATED:
+        from .importer.graph_emit import needs_pixel_driver_refresh
+
+        return needs_pixel_driver_refresh(node_tree)
     return False
 
 

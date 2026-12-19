@@ -85,7 +85,7 @@ from ..shader_graph_plan import (
     palette_output,
     plan_graph,
 )
-from .graph_emit import UV_LAYERS, ensure_graph_groups, set_socket_value
+from .graph_emit import UV_LAYERS, ensure_graph_groups, needs_pixel_driver_refresh, set_socket_value
 from .graph_layout import arrange
 from .to_principled import TO_PRINCIPLED_INPUTS, ensure_to_principled_group
 
@@ -262,6 +262,8 @@ class TranslatedMixin(MissingDataMixin):
         if translation is None:
             return False
         if material.get(PROP_TRANSLATED_VARIANT) != translation.binding.variant_key:
+            return True
+        if needs_pixel_driver_refresh(getattr(material, "node_tree", None)):
             return True
         return _uses_instance_wear(translation.plan) and material.get(PROP_TRANSLATED_WEAR) != self._wear_strength()
 

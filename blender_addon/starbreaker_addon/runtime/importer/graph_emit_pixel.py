@@ -6,9 +6,9 @@ game's pixel shader takes (``HairPBR``'s ``CalcMipLevel``, WOR-2102). Blender ha
 screen derivative, so the nodes make it:
 
 1. The pixel's step on the image plane at the point's depth: the camera axis times
-   ``depth * k_persp + k_ortho``. ``k_*`` are two Value nodes driven by the active
-   scene's camera and render size (``PIXEL_EXPRESSIONS``): the size of one pixel at
-   unit depth for a perspective camera, and of one pixel for an orthographic one.
+   ``depth * k_persp + k_ortho``. Two Value nodes read the active rendered viewport
+   projection or the scene camera and render size: the size of one pixel at unit
+   depth in perspective, and of one pixel in orthographic projection.
 2. The ray differential: that step moved along the view ray onto the surface's plane
    (the true normal), ``w = e - D (N . e) / (N . D)``, ``D`` the camera-to-point ray.
 3. The UV change of ``w``: from the deformed UV tangent frame (``T`` along ``Pu``,
@@ -20,13 +20,15 @@ screen derivative, so the nodes make it:
    metric is in the mesh's own units: the world step is scaled by the object's scale
    (the object-axes length of the world tangent; a uniform scale is exact).
 
-The camera values are read at render time, so a change of camera, lens or render size
-needs no new build.
+The drivers read the current projection, so a change of view, camera, lens or image
+size needs no new build.
 """
 
 from __future__ import annotations
 
 from typing import Any
+
+from ..constants import SCENE_VIEWPORT_PIXEL_PROP
 
 #: The point attribute that the exporter writes (``docs/decomposed-export-contract.md``).
 UV_METRIC_ATTRIBUTE = "starbreaker_uv_metric"
@@ -54,16 +56,21 @@ PIXEL_EXPRESSIONS = {
 }
 
 
-def _drive_pixel(socket: Any, expression: str) -> None:
+def _drive_pixel(socket: Any, expression: str, axis: int, mode: str) -> None:
     driver = socket.driver_add("default_value").driver
     driver.type = "SCRIPTED"
-    for name, path, fallback in PIXEL_VARIABLES:
+    viewport = (
+        ("vp", f"{SCENE_VIEWPORT_PIXEL_PROP}[{2 * axis}]", 0.0),
+        ("vo", f"{SCENE_VIEWPORT_PIXEL_PROP}[{2 * axis + 1}]", 0.0),
+    )
+    for name, path, fallback in (*PIXEL_VARIABLES, *viewport):
         variable = driver.variables.new()
         variable.name, variable.type = name, "CONTEXT_PROP"
         target = variable.targets[0]
         target.context_property, target.data_path = "ACTIVE_SCENE", path
         target.use_fallback_value, target.fallback_value = True, fallback
-    driver.expression = expression
+    size = "vp" if mode == "persp" else "vo"
+    driver.expression = f"{size} if vp or vo else ({expression})"
 
 
 def _dot(emit: Any, a: Any, b: Any, label: str | None = None) -> Any:
@@ -86,18 +93,22 @@ def _camera_axis(emit: Any, axis: int) -> Any:
     return node.outputs["Vector"]
 
 
+def _pixel_size(emit: Any, axis: int) -> Any:
+    camera = emit.once("camera", "ShaderNodeCameraData")
+    sizes = {}
+    for mode, expression in PIXEL_EXPRESSIONS.items():
+        value = emit.node("ShaderNodeValue", f"Pixel Size ({mode}, {'XY'[axis]})")
+        _drive_pixel(value.outputs[0], expression, axis, mode)
+        sizes[mode] = value.outputs[0]
+    return emit.math("MULTIPLY_ADD", camera.outputs["View Z Depth"], sizes["persp"], sizes["ortho"], label="Pixel Size")
+
+
 def _frame(emit: Any) -> dict[str, Any]:
     """The values that both axes share, made one time in the group."""
     if "pixel frame" in emit.shared:
         return emit.shared["pixel frame"]
     geometry = emit.once("geometry", "ShaderNodeNewGeometry")
     camera = emit.once("camera", "ShaderNodeCameraData")
-    sizes = {}
-    for name, expression in PIXEL_EXPRESSIONS.items():
-        value = emit.node("ShaderNodeValue", f"Pixel Size ({name})")
-        _drive_pixel(value.outputs[0], expression)
-        sizes[name] = value.outputs[0]
-    pixel = emit.math("MULTIPLY_ADD", camera.outputs["View Z Depth"], sizes["persp"], sizes["ortho"], label="Pixel Size")
     # The ray from the camera to the point (any length), in world axes.
     ray = emit.node("ShaderNodeVectorTransform", "View Ray", vector_type="VECTOR", convert_from="CAMERA", convert_to="WORLD")
     emit.link(camera.outputs["View Vector"], ray.inputs["Vector"])
@@ -123,7 +134,7 @@ def _frame(emit: Any) -> dict[str, Any]:
     length = emit.node("ShaderNodeVectorMath", "Object Units", operation="LENGTH")
     emit.link(own.outputs["Vector"], length.inputs[0])
     frame = {
-        "units": length.outputs["Value"], "normal": geometry.outputs["True Normal"], "ray": ray.outputs["Vector"], "pixel": pixel,
+        "units": length.outputs["Value"], "normal": geometry.outputs["True Normal"], "ray": ray.outputs["Vector"],
         "tangent": tangent, "bitangent": bitangent, "a": a, "c": c, "q": q,
     }
     frame["normal_ray"] = _dot(emit, frame["normal"], frame["ray"], "N . Ray")
@@ -134,7 +145,7 @@ def _frame(emit: Any) -> dict[str, Any]:
 def uv_pixel(emit: Any, axis: int) -> Any:
     """``uv_pixel_x`` (axis 0) or ``uv_pixel_y`` (axis 1): ``(du, dv, 0)``, game V down."""
     frame = _frame(emit)
-    step = _scale(emit, _camera_axis(emit, axis), frame["pixel"], "Pixel Step")
+    step = _scale(emit, _camera_axis(emit, axis), _pixel_size(emit, axis), "Pixel Step")
     # w = e - D (N . e) / (N . D): the step moved along the ray onto the surface plane.
     along = emit.math("DIVIDE", _dot(emit, frame["normal"], step), frame["normal_ray"])
     back = _scale(emit, frame["ray"], along)

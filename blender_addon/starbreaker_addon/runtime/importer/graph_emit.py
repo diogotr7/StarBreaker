@@ -41,7 +41,7 @@ from ..shader_graph_plan import (
     CAMERA_RIGHT, SCREEN_POSITION, UV_ATTRIBUTES, VIEW_ADAPTED_LUMINANCE, VIEW_DEPTH, VIEW_DISTANCE, VIEW_DITHER,
     VIEW_MEAN_LOG_LUMINANCE, VIEW_SEASON, VIEW_TANGENT, VIEW_TIME, GraphPlan, Stage,
 )
-from .graph_emit_pixel import uv_pixel
+from .graph_emit_pixel import PIXEL_EXPRESSIONS, uv_pixel
 from .graph_layout import arrange
 
 #: The float ``view`` inputs that are scene settings, to the property that holds each.
@@ -53,7 +53,7 @@ SCENE_VIEW_INPUTS = {
 
 #: A change to the nodes that this module makes for the same graph gets a new
 #: number. A group of another number is built again.
-EMITTER_VERSION = 2
+EMITTER_VERSION = 3
 GROUP_PREFIX = "SB "
 PROP_VARIANT_KEY = "starbreaker_variant_key"
 PROP_EMITTER_VERSION = "starbreaker_graph_emitter_version"
@@ -136,6 +136,20 @@ def region_group_name(family: str, key: str, region: str) -> str:
     """``SB <Family> <content key> <region>``, cut as Blender cuts an ID name, so the name of the
     group that it makes is the name that ``get`` looks for. The key comes first and is never cut."""
     return f"{GROUP_PREFIX}{family} {key[:12]} {region}".encode()[:ID_NAME_BYTES].decode(errors="ignore")
+
+
+def needs_pixel_driver_refresh(tree: Any) -> bool:
+    """Find camera-only pixel drivers in saved translated stages and regions."""
+    for node in getattr(tree, "nodes", ()):
+        group = getattr(node, "node_tree", None)
+        if group is None or not group.get(PROP_VARIANT_KEY) or group.get(PROP_EMITTER_VERSION) == EMITTER_VERSION:
+            continue
+        animation = group.animation_data
+        if animation is not None and any(curve.driver.expression in PIXEL_EXPRESSIONS.values() for curve in animation.drivers):
+            return True
+        if needs_pixel_driver_refresh(group):
+            return True
+    return False
 
 
 def ensure_graph_groups(plan: GraphPlan, load_image: ImageLoader) -> list[Any]:
